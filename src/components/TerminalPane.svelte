@@ -1,20 +1,28 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, tick, untrack } from "svelte";
+  import { listen } from "@tauri-apps/api/event";
   import { Terminal, type ITheme } from "@xterm/xterm";
   import { FitAddon } from "@xterm/addon-fit";
+  import { SearchAddon, type ISearchOptions } from "@xterm/addon-search";
   import { WebglAddon } from "@xterm/addon-webgl";
   import { api } from "../lib/api";
   import {
     app,
+    cancelReconnect,
     closePane,
     connectTab,
     focusPane,
     markExited,
+    openSearch,
+    RECONNECT_TRIES,
+    reconnectNow,
     restartPane,
     sendInput,
+    sessionLogFailed,
     setJoined,
     setPaneCwd,
     setPaneTerm,
+    stopSessionLog,
     tabStatus,
     type Pane,
     type Tab,
@@ -61,11 +69,102 @@
   let fit: FitAddon | undefined;
   let sent = { cols: 0, rows: 0 };
   let exitShown = false;
+  /** Bu bileşenin açtığı terminal (bölme sıfırlanınca pane.termId önce null olur) */
+  let openedId: string | null = null;
 
   const multi = $derived(app.multiExec && pane.joined);
   const focused = $derived(tab.focusedPane === pane.id);
   const status = $derived(tabStatus(tab));
   const lost = $derived(tab.kind === "ssh" && status === "closed");
+  const header = $derived(tab.panes.length > 1 || app.multiExec || pane.logging);
+
+  // ---- Arama ----
+  // Dekorasyon renkleri #RRGGBB olmalı: birincil renk terminal zemini üzerine önceden karıştırıldı
+  const DECORATIONS: ISearchOptions["decorations"] = {
+    matchBackground: "#5b273b",
+    matchOverviewRuler: "#f74a87",
+    activeMatchBackground: "#c02863",
+    activeMatchBorder: "#ff9bbd",
+    activeMatchColorOverviewRuler: "#ff9bbd",
+  };
+  let search: SearchAddon | undefined;
+  let searchOpen = $state(false);
+  let query = $state("");
+  let caseSensitive = $state(false);
+  let wholeWord = $state(false);
+  let regex = $state(false);
+  let invalid = $state(false);
+  let results = $state<{ index: number; count: number } | null>(null);
+  let searchInput = $state<HTMLInputElement>();
+  let seenSearchSeq = untrack(() => pane.searchSeq);
+
+  const resultText = $derived(
+    !results || !query
+      ? ""
+      : results.count === 0
+        ? "0/0"
+        : results.index < 0
+          ? `${results.count}+`
+          : `${results.index + 1}/${results.count}`,
+  );
+
+  function find(dir: 1 | -1, incremental = false): void {
+    if (!search) return;
+    invalid = false;
+    if (!query) {
+      search.clearDecorations();
+      results = null;
+      return;
+    }
+    const opts: ISearchOptions = { caseSensitive, wholeWord, regex, incremental, decorations: DECORATIONS };
+    try {
+      if (dir === 1) search.findNext(query, opts);
+      else search.findPrevious(query, opts);
+    } catch {
+      // Geçersiz düzenli ifade
+      invalid = true;
+      results = null;
+      search.clearDecorations();
+    }
+  }
+
+  // Eklenti seçenek değişikliğini algılamıyor (lastSearchOptions karşılaştırmadan önce yazılıyor): önbellek temizlenir
+  function refind(): void {
+    search?.clearDecorations();
+    find(1, true);
+  }
+
+  async function showSearch(): Promise<void> {
+    searchOpen = true;
+    await tick();
+    searchInput?.select();
+  }
+
+  function closeSearch(): void {
+    searchOpen = false;
+    search?.clearDecorations();
+    results = null;
+    term?.focus();
+  }
+
+  // Araç çubuğundaki arama düğmesi
+  $effect(() => {
+    if (pane.searchSeq === seenSearchSeq) return;
+    seenSearchSeq = pane.searchSeq;
+    void showSearch();
+  });
+
+  // ---- Yeniden bağlanma geri sayımı ----
+  let now = $state(Date.now());
+  $effect(() => {
+    if (!tab.reconnect) return;
+    now = Date.now();
+    const t = setInterval(() => (now = Date.now()), 500);
+    return () => clearInterval(t);
+  });
+  const reconnectSecs = $derived(
+    tab.reconnect?.at ? Math.max(0, Math.ceil((tab.reconnect.at - now) / 1000)) : null,
+  );
 
   function refit(): void {
     if (!term || !fit || !host.offsetWidth || !host.offsetHeight) return;
@@ -112,9 +211,16 @@
         cursorStyle: settings.cursorStyle,
         cursorBlink: settings.cursorBlink,
         theme: xtermTheme(),
+        // Arama dekorasyonları (eşleşme vurgusu ve sayacı) önerilen API'yi kullanır
+        allowProposedApi: true,
       });
       fit = new FitAddon();
       t.loadAddon(fit);
+      search = new SearchAddon();
+      t.loadAddon(search);
+      search.onDidChangeResults(({ resultIndex, resultCount }) => {
+        results = { index: resultIndex, count: resultCount };
+      });
       t.open(host);
       // GPU çizimi yoğun çıktıda çok daha hızlı; WebGL yoksa veya bağlam kaybolursa varsayılan DOM çizimine dönülür
       try {
@@ -128,6 +234,7 @@
         if (e.type !== "keydown" || !e.ctrlKey || !e.shiftKey || e.altKey) return true;
         if (e.code === "KeyC") copy();
         else if (e.code === "KeyV") void paste();
+        else if (e.code === "KeyF") openSearch(pane);
         else return true;
         e.preventDefault(); // tarayıcının kendi yapıştırması ikinci kez yazmasın
         return false;
@@ -159,6 +266,7 @@
           api.termClose(id).catch(() => {});
           return;
         }
+        openedId = id;
         setPaneTerm(pane, id);
         sent = { cols: t.cols, rows: t.rows };
         refit(); // açılış sırasında boyut değiştiyse
@@ -169,10 +277,17 @@
       }
     })();
 
+    const unlistenLog = listen<{ termId: string; message: string }>("session-log-error", (e) => {
+      if (openedId && e.payload.termId === openedId) sessionLogFailed(pane, e.payload.message);
+    });
+
     return () => {
       disposed = true;
       clearTimeout(timer);
       ro.disconnect();
+      void unlistenLog.then((u) => u());
+      // Bölme kapanınca veya yeniden başlatılınca kayıt da biter (kayıt yoksa arka uçta etkisiz)
+      if (openedId) api.sessionLogStop(openedId).catch(() => {});
       if (pane.termId) api.termClose(pane.termId).catch(() => {});
       term?.dispose();
     };
@@ -208,7 +323,7 @@
   class="relative flex min-h-0 min-w-0 flex-1 flex-col bg-term-bg"
   onfocusin={() => focusPane(tab, pane)}
 >
-  {#if tab.panes.length > 1 || app.multiExec}
+  {#if header}
     <!-- Bölme başlığı terminal yüzeyinde: iki temada da koyu token'lar -->
     <div
       class="dark flex h-7 shrink-0 items-center gap-2 border-b border-white/5 pr-1 pl-2 text-xs {multi
@@ -224,6 +339,20 @@
         </label>
       {/if}
       <span class="min-w-0 flex-1 truncate font-mono">{tab.title} #{tab.panes.indexOf(pane) + 1}</span>
+      {#if pane.logging}
+        <span class="flex shrink-0 items-center gap-1.5 rounded bg-red-500/15 px-1.5 py-0.5 text-[11px] font-medium text-red-300" title="Çıktı dosyaya kaydediliyor">
+          <span class="size-1.5 animate-pulse rounded-full bg-red-500" aria-hidden="true"></span>Kayıt
+        </span>
+        <button
+          type="button"
+          class="btn-icon size-5"
+          aria-label="Oturum kaydını durdur"
+          title="Kaydı durdur"
+          onclick={() => stopSessionLog(pane)}
+        >
+          <Icon name="stop" size={12} />
+        </button>
+      {/if}
       <button
         type="button"
         class="btn-icon size-5"
@@ -247,13 +376,77 @@
     }}
   ></div>
 
+  {#if searchOpen}
+    <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+    <div
+      class="dark absolute right-3 z-30 flex items-center gap-0.5 rounded-lg border border-line bg-raised p-1 text-fg-2 shadow-lg {header ? 'top-9' : 'top-2'}"
+      role="search"
+      onkeydown={(e) => {
+        if (e.key === "Escape") {
+          e.preventDefault();
+          closeSearch();
+        }
+      }}
+    >
+      <input
+        bind:this={searchInput}
+        bind:value={query}
+        class="field h-7 w-48 text-xs"
+        placeholder="Ara"
+        aria-label="Terminalde ara"
+        aria-invalid={invalid}
+        spellcheck="false"
+        autocomplete="off"
+        oninput={() => find(1, true)}
+        onkeydown={(e) => {
+          if (e.key !== "Enter") return;
+          e.preventDefault();
+          find(e.shiftKey ? -1 : 1);
+        }}
+      />
+      <span class="w-12 shrink-0 text-center font-mono text-[11px] text-muted" aria-live="polite">{invalid ? "hata" : resultText}</span>
+      <button type="button" class="btn-icon size-6 font-mono text-xs" aria-label="Büyük/küçük harf duyarlı" title="Büyük/küçük harf" aria-pressed={caseSensitive} onclick={() => ((caseSensitive = !caseSensitive), refind())}>Aa</button>
+      <button type="button" class="btn-icon size-6 font-mono text-xs underline" aria-label="Tam kelime" title="Tam kelime" aria-pressed={wholeWord} onclick={() => ((wholeWord = !wholeWord), refind())}>ab</button>
+      <button type="button" class="btn-icon size-6 font-mono text-xs" aria-label="Düzenli ifade" title="Regex" aria-pressed={regex} onclick={() => ((regex = !regex), refind())}>.*</button>
+      <button type="button" class="btn-icon size-6" aria-label="Önceki eşleşme" title="Önceki (Shift+Enter)" onclick={() => find(-1)}>
+        <Icon name="arrow-up" size={14} />
+      </button>
+      <button type="button" class="btn-icon size-6" aria-label="Sonraki eşleşme" title="Sonraki (Enter)" onclick={() => find(1)}>
+        <Icon name="arrow-down" size={14} />
+      </button>
+      <button type="button" class="btn-icon size-6" aria-label="Aramayı kapat" title="Kapat (Esc)" onclick={closeSearch}>
+        <Icon name="x" size={14} />
+      </button>
+    </div>
+  {/if}
+
   {#if multi}
     <div class="pointer-events-none absolute inset-0 z-10 ring-2 ring-primary-500 ring-inset"></div>
   {:else if focused && tab.panes.length > 1}
     <div class="pointer-events-none absolute inset-0 z-10 ring-1 ring-primary-500/50 ring-inset"></div>
   {/if}
 
-  {#if tab.connecting && tab.connId}
+  {#if tab.reconnect}
+    <div class="dark absolute inset-x-0 bottom-6 z-20 flex justify-center px-4">
+      <div class="toast items-center py-2 pr-2 text-fg-2">
+        <Icon name="refresh" size={14} class="animate-spin text-muted" />
+        <span role="status">
+          {tab.reconnect.offline ? "Ağ bekleniyor…" : "Yeniden bağlanıyor…"} (deneme {tab.reconnect.attempt}/{RECONNECT_TRIES}<span
+            aria-hidden="true">{reconnectSecs !== null ? `, ${reconnectSecs} sn` : ""}</span
+          >)
+        </span>
+        <button
+          type="button"
+          class="btn btn-primary btn-sm ml-1"
+          disabled={tab.connecting || tab.reconnect.offline}
+          onclick={() => reconnectNow(tab)}
+        >
+          Şimdi dene
+        </button>
+        <button type="button" class="btn btn-sm" onclick={() => cancelReconnect(tab)}>İptal</button>
+      </div>
+    </div>
+  {:else if tab.connecting && tab.connId}
     <div class="dark absolute inset-0 z-20 grid place-items-center bg-black/55 text-sm text-fg-2">
       <span class="flex items-center gap-2"><Icon name="refresh" size={14} class="animate-spin" />Yeniden bağlanıyor…</span>
     </div>

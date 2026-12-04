@@ -19,4 +19,6 @@ sha256sums=('@DEB_SHA256@'
 package() {
   bsdtar -xf data.tar.* -C "$pkgdir"
   install -Dm644 "LICENSE-${pkgver}" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+  # Uygulama içi güncellemeyi kapatır: güncellemeyi pacman yapar
+  echo pacman | install -Dm644 /dev/stdin "$pkgdir/usr/share/xaxa-terminal/package-manager"
 }

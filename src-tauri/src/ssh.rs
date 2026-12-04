@@ -1,5 +1,5 @@
 //! SSH bağlantıları: host anahtarı doğrulama (kasadaki known_hosts), kimlik doğrulama
-//! (parola / anahtar / agent), tek seviyeli ProxyJump ve kabuk kanalları.
+//! (parola / anahtar / agent / keyboard-interactive, 2FA), tek seviyeli ProxyJump ve kabuk kanalları.
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -8,11 +8,11 @@ use russh::client::{self, AuthResult, DisconnectReason, KeyboardInteractiveAuthR
 use russh::keys::agent::AgentIdentity;
 use russh::keys::agent::client::{AgentClient, AgentStream};
 use russh::keys::{HashAlg, PrivateKey, PrivateKeyWithHashAlg, PublicKey, PublicKeyOrCertificate};
-use russh::{ChannelMsg, ChannelReadHalf, ChannelWriteHalf, Disconnect, MethodKind};
+use russh::{ChannelMsg, ChannelReadHalf, ChannelWriteHalf, Disconnect, MethodKind, MethodSet};
 use serde::{Deserialize, Serialize};
 use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::{AppHandle, Emitter, Manager, State};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, oneshot};
 use zeroize::Zeroizing;
 
 use crate::profiles::{self, AuthMethod};
@@ -22,6 +22,9 @@ use crate::{external_edit, forward, secrets, sftp, stats, vault};
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 const KEEPALIVE: Duration = Duration::from_secs(30);
+/// Etkileşimli girişte (2FA) kullanıcı yanıtı için bekleme süresi; dolunca yarım oturum kapatılır.
+const AUTH_TIMEOUT: Duration = Duration::from_secs(180);
+const MAX_KI_ROUNDS: usize = 10;
 
 const HOP_JUMP: &str = "jump";
 const HOP_TARGET: &str = "target";
@@ -73,7 +76,27 @@ pub enum ConnectResult {
         message: String,
         hop: &'static str,
     },
+    /// Sunucu keyboard-interactive ile soru soruyor (ör. OTP); yanıt `ssh_auth_respond` ile.
+    #[serde(rename_all = "camelCase")]
+    NeedInteractive {
+        pending_id: String,
+        hop: &'static str,
+        name: String,
+        instructions: String,
+        prompts: Vec<InteractivePrompt>,
+    },
 }
+
+#[derive(Serialize)]
+pub struct InteractivePrompt {
+    text: String,
+    echo: bool,
+}
+
+/// Bağlantı akışının cevabı bekleyen tarafı (ssh_connect ya da ssh_auth_respond çağrısı).
+type Reply = oneshot::Sender<CmdResult<ConnectResult>>;
+/// Yarım kalmış girişe kullanıcı yanıtlarını ve sonraki sonucun gideceği yeri iletir.
+type AuthWaiter = oneshot::Sender<(Zeroizing<Vec<String>>, Reply)>;
 
 pub(crate) type SshHandle = client::Handle<Client>;
 
@@ -98,8 +121,8 @@ pub struct SshState {
     conns: Mutex<HashMap<String, Conn>>,
     /// Son bağlantı denemelerinde görülen, henüz güvenilmemiş anahtarlar: (host, port, parmak izi).
     pending: Mutex<HashMap<(String, u16, String), PublicKey>>,
-    /// Kasadaki known_hosts için oku-değiştir-yaz kilidi.
-    known_hosts_lock: Mutex<()>,
+    /// Kullanıcı yanıtı bekleyen etkileşimli girişler: bekleme kimliği → akışa giden kanal.
+    auth_waiters: Mutex<HashMap<String, AuthWaiter>>,
 }
 
 impl SshState {
@@ -392,6 +415,7 @@ impl Hop {
         known_hosts: &Arc<str>,
         creds: Creds,
         via: Option<&SshHandle>,
+        asker: &mut Asker,
     ) -> Result<SshHandle, Stop> {
         let rejected = Arc::new(Mutex::new(None));
         let handler = Client {
@@ -456,7 +480,7 @@ impl Hop {
             }
         };
 
-        let outcome = authenticate(&mut handle, &self.username, creds).await;
+        let outcome = authenticate(&mut handle, &self.username, creds, asker, self.label).await;
         if !matches!(outcome, Ok(None)) {
             let _ = handle.disconnect(Disconnect::ByApplication, "", "en").await;
             return Err(Stop::Result(ConnectResult::AuthFailed {
@@ -485,16 +509,78 @@ fn on_jump(s: Stop) -> Stop {
     }
 }
 
-#[tauri::command]
-pub async fn ssh_connect(app: AppHandle, req: ConnectRequest) -> CmdResult<ConnectResult> {
-    match connect(&app, req).await {
-        Ok(conn_id) => Ok(ConnectResult::Connected { conn_id }),
-        Err(Stop::Result(r)) => Ok(r),
-        Err(Stop::Fail(e)) => Err(e),
+/// Etkileşimli giriş sorularını bekleyen komuta iletir ve kullanıcının yanıtını bekler.
+struct Asker {
+    app: AppHandle,
+    /// Akışın bir sonraki sonucunu bekleyen çağrı; iptal/zaman aşımında None.
+    reply: Option<Reply>,
+}
+
+impl Asker {
+    /// İptal ya da zaman aşımında Err: yarım oturumu çağıran taraf kapatır.
+    async fn ask(
+        &mut self,
+        hop: &'static str,
+        name: String,
+        instructions: String,
+        prompts: Vec<InteractivePrompt>,
+    ) -> Result<Zeroizing<Vec<String>>, Stop> {
+        let reply = self.reply.take().ok_or("Doğrulama yanıtı beklenmiyordu")?;
+        let pending_id = uuid::Uuid::new_v4().to_string();
+        let (tx, rx) = oneshot::channel();
+        let state = self.app.state::<SshState>();
+        state.auth_waiters.lock().unwrap().insert(pending_id.clone(), tx);
+        let count = prompts.len();
+        let _ = reply.send(Ok(ConnectResult::NeedInteractive {
+            pending_id: pending_id.clone(),
+            hop,
+            name,
+            instructions,
+            prompts,
+        }));
+        let (responses, reply) = match tokio::time::timeout(AUTH_TIMEOUT, rx).await {
+            Ok(Ok(r)) => r,
+            Ok(Err(_)) => return Err("Doğrulama iptal edildi".into()),
+            Err(_) => {
+                state.auth_waiters.lock().unwrap().remove(&pending_id);
+                return Err("Doğrulama zaman aşımına uğradı".into());
+            }
+        };
+        self.reply = Some(reply);
+        if responses.len() != count {
+            return Err("Yanıt sayısı soru sayısıyla uyuşmuyor".into());
+        }
+        Ok(responses)
+    }
+
+    fn finish(self, result: Result<String, Stop>) {
+        if let Some(reply) = self.reply {
+            let _ = reply.send(match result {
+                Ok(conn_id) => Ok(ConnectResult::Connected { conn_id }),
+                Err(Stop::Result(r)) => Ok(r),
+                Err(Stop::Fail(e)) => Err(e),
+            });
+        }
     }
 }
 
-async fn connect(app: &AppHandle, req: ConnectRequest) -> Result<String, Stop> {
+#[tauri::command]
+pub async fn ssh_connect(app: AppHandle, req: ConnectRequest) -> CmdResult<ConnectResult> {
+    let (reply, rx) = oneshot::channel();
+    // Etkileşimli giriş birden çok komut çağrısına yayıldığı için akış ayrı görevde sürer;
+    // her ara sonuç (needInteractive) o an bekleyen çağrıya döner.
+    tokio::spawn(async move {
+        let mut asker = Asker {
+            app: app.clone(),
+            reply: Some(reply),
+        };
+        let result = connect(&app, req, &mut asker).await;
+        asker.finish(result);
+    });
+    rx.await.map_err(|_| "Bağlantı denemesi yarıda kesildi".to_string())?
+}
+
+async fn connect(app: &AppHandle, req: ConnectRequest, asker: &mut Asker) -> Result<String, Stop> {
     // Kasa kilitliyse "Kasa kilitli" hatası döner; metin bu deneme boyunca bir kez okunur.
     let known_hosts: Arc<str> = blocking(vault::known_hosts_get).await?.into();
     let mut target = Hop {
@@ -540,13 +626,16 @@ async fn connect(app: &AppHandle, req: ConnectRequest) -> Result<String, Stop> {
     let conn_id = uuid::Uuid::new_v4().to_string();
     let (jump_handle, jump_save) = match (&jump, jump_creds) {
         (Some(j), Some((c, save))) => {
-            let h = j.connect(app, &conn_id, &known_hosts, c, None).await.map_err(on_jump)?;
+            let h = j
+                .connect(app, &conn_id, &known_hosts, c, None, asker)
+                .await
+                .map_err(on_jump)?;
             (Some(Arc::new(h)), save)
         }
         _ => (None, None),
     };
     let handle = match target
-        .connect(app, &conn_id, &known_hosts, creds, jump_handle.as_deref())
+        .connect(app, &conn_id, &known_hosts, creds, jump_handle.as_deref(), asker)
         .await
     {
         Ok(h) => Arc::new(h),
@@ -586,28 +675,26 @@ async fn rsa_hash(h: &SshHandle, key: &PublicKey) -> Option<HashAlg> {
     h.best_supported_rsa_hash().await.ok().flatten().flatten()
 }
 
-/// Ok(None) = başarılı, Ok(Some(mesaj)) = sunucu reddetti.
-async fn authenticate(h: &mut SshHandle, user: &str, creds: Creds) -> CmdResult<Option<String>> {
-    let err = |e: russh::Error| format!("Kimlik doğrulama hatası: {e}");
-    match creds {
+/// Ok(None) = başarılı, Ok(Some(mesaj)) = sunucu reddetti. Parola reddedilirse ya da sunucu ek yöntem
+/// isterse (ör. `AuthenticationMethods publickey,keyboard-interactive`) keyboard-interactive bir kez denenir.
+async fn authenticate(
+    h: &mut SshHandle,
+    user: &str,
+    creds: Creds,
+    asker: &mut Asker,
+    hop: &'static str,
+) -> Result<Option<String>, Stop> {
+    let err = |e: russh::Error| Stop::Fail(format!("Kimlik doğrulama hatası: {e}"));
+    let (password, mut result, rejected) = match creds {
         Creds::Password(pass) => {
             let r = h.authenticate_password(user, pass.as_str()).await.map_err(err)?;
-            if r.success() {
-                return Ok(None);
-            }
-            if let AuthResult::Failure { remaining_methods, .. } = r
-                && remaining_methods.contains(&MethodKind::KeyboardInteractive)
-                && keyboard_interactive(h, user, &pass).await.map_err(err)?
-            {
-                return Ok(None);
-            }
-            Ok(Some("Kullanıcı adı veya parola hatalı".into()))
+            (Some(pass), r, "Kullanıcı adı veya parola hatalı")
         }
         Creds::Key(key) => {
             let hash = rsa_hash(h, key.public_key()).await;
             let key = PrivateKeyWithHashAlg::new(key, hash);
             let r = h.authenticate_publickey(user, key).await.map_err(err)?;
-            Ok((!r.success()).then(|| "Sunucu anahtarı kabul etmedi".into()))
+            (None, r, "Sunucu anahtarı kabul etmedi")
         }
         Creds::Agent => {
             let mut agent = match connect_agent().await {
@@ -622,45 +709,122 @@ async fn authenticate(h: &mut SshHandle, user: &str, creds: Creds) -> CmdResult<
                 .request_identities()
                 .await
                 .map_err(|e| format!("SSH agent hatası: {e}"))?;
+            let mut r = AuthResult::Failure {
+                remaining_methods: MethodSet::empty(),
+                partial_success: false,
+            };
             // shortcut: agent'taki sertifikalar atlanır; gerekirse authenticate_certificate_with eklenir.
             for id in ids {
                 let AgentIdentity::PublicKey { key, .. } = id else {
                     continue;
                 };
                 let hash = rsa_hash(h, &key).await;
-                if let Ok(r) = h.authenticate_publickey_with(user, key, hash, &mut agent).await
-                    && r.success()
-                {
-                    return Ok(None);
+                if let Ok(next) = h.authenticate_publickey_with(user, key, hash, &mut agent).await {
+                    r = next;
+                    if !matches!(r, AuthResult::Failure { partial_success: false, .. }) {
+                        break;
+                    }
                 }
             }
-            Ok(Some("SSH agent'taki anahtarların hiçbiri kabul edilmedi".into()))
+            (None, r, "SSH agent'taki anahtarların hiçbiri kabul edilmedi")
         }
+    };
+    let mut tried_ki = false;
+    let mut asked = false;
+    loop {
+        let AuthResult::Failure {
+            remaining_methods,
+            partial_success,
+        } = result
+        else {
+            return Ok(None);
+        };
+        if !tried_ki
+            && (partial_success || password.is_some())
+            && remaining_methods.contains(&MethodKind::KeyboardInteractive)
+        {
+            tried_ki = true;
+            let pass = password.as_ref().map(|p| p.as_str());
+            (result, asked) = keyboard_interactive(h, user, pass, asker, hop).await?;
+            continue;
+        }
+        return Ok(Some(if asked {
+            "Doğrulama başarısız: yanıt kabul edilmedi".into()
+        } else if partial_success {
+            let names: Vec<&str> = remaining_methods.iter().map(<&str>::from).collect();
+            format!("Sunucu desteklenmeyen ek doğrulama istiyor: {}", names.join(", "))
+        } else {
+            rejected.into()
+        }));
     }
 }
 
-/// Parolayı yalnızca ilk turdaki gizli (echo=false) istemlere verir; ek istem (ör. OTP) gelirse başarısız sayılır.
-async fn keyboard_interactive(h: &mut SshHandle, user: &str, pass: &str) -> Result<bool, russh::Error> {
-    let mut resp = h.authenticate_keyboard_interactive_start(user, None).await?;
-    let mut sent = false;
-    for _ in 0..10 {
-        match resp {
-            KeyboardInteractiveAuthResponse::Success => return Ok(true),
-            KeyboardInteractiveAuthResponse::Failure { .. } => return Ok(false),
-            KeyboardInteractiveAuthResponse::InfoRequest { prompts, .. } => {
-                if !prompts.is_empty() && sent {
-                    return Ok(false);
-                }
-                sent |= !prompts.is_empty();
-                let answers = prompts
-                    .iter()
-                    .map(|p| if p.echo { String::new() } else { pass.to_string() })
-                    .collect();
-                resp = h.authenticate_keyboard_interactive_respond(answers).await?;
+fn looks_like_password(prompt: &str) -> bool {
+    let p = prompt.to_lowercase();
+    ["password", "parola", "passphrase"].iter().any(|w| p.contains(w))
+}
+
+/// İlk dolu turda tek gizli parola istemi varsa parolayla yanıtlanır; diğer her soru (ör. OTP) kullanıcıya
+/// sorulur. İkinci değer: kullanıcıya soru soruldu mu.
+async fn keyboard_interactive(
+    h: &mut SshHandle,
+    user: &str,
+    pass: Option<&str>,
+    asker: &mut Asker,
+    hop: &'static str,
+) -> Result<(AuthResult, bool), Stop> {
+    let err = |e: russh::Error| Stop::Fail(format!("Kimlik doğrulama hatası: {e}"));
+    let mut resp = h.authenticate_keyboard_interactive_start(user, None).await.map_err(err)?;
+    let (mut first, mut asked) = (true, false);
+    for _ in 0..MAX_KI_ROUNDS {
+        let (name, instructions, prompts) = match resp {
+            KeyboardInteractiveAuthResponse::Success => return Ok((AuthResult::Success, asked)),
+            KeyboardInteractiveAuthResponse::Failure {
+                remaining_methods,
+                partial_success,
+            } => {
+                let r = AuthResult::Failure {
+                    remaining_methods,
+                    partial_success,
+                };
+                return Ok((r, asked));
             }
-        }
+            KeyboardInteractiveAuthResponse::InfoRequest {
+                name,
+                instructions,
+                prompts,
+            } => (name, instructions, prompts),
+        };
+        let answers = match (pass, prompts.as_slice()) {
+            (_, []) => Zeroizing::new(Vec::new()),
+            (Some(pass), [p]) if first && !p.echo && looks_like_password(&p.prompt) => {
+                Zeroizing::new(vec![pass.to_string()])
+            }
+            _ => {
+                asked = true;
+                let prompts = prompts
+                    .into_iter()
+                    .map(|p| InteractivePrompt {
+                        text: p.prompt,
+                        echo: p.echo,
+                    })
+                    .collect();
+                asker.ask(hop, name, instructions, prompts).await?
+            }
+        };
+        first &= answers.is_empty();
+        resp = h
+            .authenticate_keyboard_interactive_respond(answers.to_vec())
+            .await
+            .map_err(err)?;
     }
-    Ok(false)
+    Ok((
+        AuthResult::Failure {
+            remaining_methods: MethodSet::empty(),
+            partial_success: false,
+        },
+        asked,
+    ))
 }
 
 type DynAgent = AgentClient<Box<dyn AgentStream + Send + Unpin + 'static>>;
@@ -696,30 +860,37 @@ pub fn ssh_trust_host_key(
         .get(&pending_key)
         .cloned()
         .ok_or("Onaylanacak host anahtarı bulunamadı; yeniden bağlanmayı deneyin")?;
-    let _guard = state.known_hosts_lock.lock().unwrap();
-    let text = vault::known_hosts_get()?;
-    match host_status(&text, &host, port, &key) {
-        HostStatus::Trusted => {}
+    vault::known_hosts_update(|text| match host_status(text, &host, port, &key) {
+        HostStatus::Trusted => Ok(None),
         HostStatus::Changed(_) if !replace => {
-            return Err("Bu sunucu için farklı bir anahtar kayıtlı; değiştirmek için açık onay gerekli".into());
+            Err("Bu sunucu için farklı bir anahtar kayıtlı; değiştirmek için açık onay gerekli".into())
         }
-        _ => vault::known_hosts_set(add_known_host(&text, &host, port, &key, replace)?)?,
-    }
+        _ => add_known_host(text, &host, port, &key, replace).map(Some),
+    })?;
     state.pending.lock().unwrap().remove(&pending_key);
     Ok(())
 }
 
-/// 2FA / keyboard-interactive: bekleyen girişe kullanıcının yanıtlarını iletir. STUB: SSH ajanı gerçekler.
+/// 2FA / keyboard-interactive: bekleyen girişe kullanıcının yanıtlarını iletir; sonraki sonucu döndürür.
+/// Yanıtlar loglanmaz ve bırakılırken sıfırlanır.
 #[tauri::command]
-pub async fn ssh_auth_respond(pending_id: String, responses: Vec<String>) -> CmdResult<ConnectResult> {
-    let _ = (pending_id, responses);
-    Err("henüz uygulanmadı".into())
+pub async fn ssh_auth_respond(
+    state: State<'_, SshState>,
+    pending_id: String,
+    responses: Vec<String>,
+) -> CmdResult<ConnectResult> {
+    let responses = Zeroizing::new(responses);
+    let expired = "Doğrulama oturumu bulunamadı veya süresi doldu; yeniden bağlanın";
+    let waiter = state.auth_waiters.lock().unwrap().remove(&pending_id).ok_or(expired)?;
+    let (reply, rx) = oneshot::channel();
+    waiter.send((responses, reply)).map_err(|_| expired)?;
+    rx.await.map_err(|_| "Bağlantı denemesi yarıda kesildi".to_string())?
 }
 
-/// Bekleyen etkileşimli girişi iptal eder. STUB.
+/// Bekleyen etkileşimli girişi iptal eder; yarım oturum akış tarafından kapatılır.
 #[tauri::command]
-pub async fn ssh_auth_cancel(pending_id: String) -> CmdResult<()> {
-    let _ = pending_id;
+pub fn ssh_auth_cancel(state: State<'_, SshState>, pending_id: String) -> CmdResult<()> {
+    state.auth_waiters.lock().unwrap().remove(&pending_id);
     Ok(())
 }
 
@@ -851,6 +1022,11 @@ pub async fn open_sftp_channel(state: &SshState, conn_id: &str) -> CmdResult<rus
         .map_err(|e| format!("SFTP alt sistemi başlatılamadı: {e}"))?;
     Ok(ch)
 }
+
+/// Gerçek SSH sunucusuna karşı uçtan uca testler (bkz. src-tauri/tests/e2e).
+#[cfg(all(test, target_os = "linux"))]
+#[path = "../tests/e2e/mod.rs"]
+mod e2e;
 
 #[cfg(test)]
 mod tests {

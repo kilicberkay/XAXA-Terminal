@@ -127,6 +127,7 @@ Paketler `src-tauri/target/release/bundle/` altında oluşur. Geliştirme modu i
 | `Ctrl+Shift+D` | Paneli böl |
 | `Ctrl+Shift+C` / `Ctrl+Shift+V` | Kopyala / yapıştır |
 | `Ctrl+B` / `Ctrl+Shift+B` | Kenar çubuğunu aç/kapat (terminal odaktayken `Ctrl+Shift+B`) |
+| `Ctrl+Shift+F` | Terminalde ara |
 | `Ctrl+Shift+L` | Kasayı kilitle |
 
 ## Lisans
@@ -184,7 +185,7 @@ Bundles are written to `src-tauri/target/release/bundle/`.
 
 ### Keyboard shortcuts
 
-`Ctrl+Shift+T` new local terminal, `Ctrl+Shift+W` close tab, `Ctrl+Tab` / `Ctrl+Shift+Tab` next / previous tab, `Ctrl+Shift+D` split pane, `Ctrl+Shift+C` / `Ctrl+Shift+V` copy / paste, `Ctrl+B` / `Ctrl+Shift+B` toggle the sidebar (`Ctrl+Shift+B` while the terminal has focus), `Ctrl+Shift+L` lock vault.
+`Ctrl+Shift+T` new local terminal, `Ctrl+Shift+W` close tab, `Ctrl+Tab` / `Ctrl+Shift+Tab` next / previous tab, `Ctrl+Shift+D` split pane, `Ctrl+Shift+C` / `Ctrl+Shift+V` copy / paste, `Ctrl+B` / `Ctrl+Shift+B` toggle the sidebar (`Ctrl+Shift+B` while the terminal has focus), `Ctrl+Shift+F` search in terminal, `Ctrl+Shift+L` lock vault.
 
 ### License
 

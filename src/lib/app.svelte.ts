@@ -1,9 +1,12 @@
 import { tick } from "svelte";
+import { save } from "@tauri-apps/plugin-dialog";
 import {
   api,
   type ConnectRequest,
+  type ConnectResult,
   type HostKeyInfo,
   type Hop,
+  type InteractivePrompt,
   type Profile,
   type ShellInfo,
   type Snippet,
@@ -13,6 +16,7 @@ import {
 import { cdLine, OSC7_HOOK, unsafeForTerminal } from "./shell";
 import { LEGACY_SNIPPETS_KEY, mergeSnippets, parseSnippets } from "./snippets";
 import { errorText, toast } from "./toast.svelte";
+import { settings } from "./settings.svelte";
 
 export type TabKind = "local" | "ssh" | "sftp" | "forwards";
 export type Status = "connecting" | "connected" | "closed";
@@ -28,6 +32,18 @@ export interface Pane {
   joined: boolean;
   /** Kabuğun OSC 7 ile bildirdiği klasör (yalnızca SSH); henüz gelmediyse null */
   cwd: string | null;
+  /** Çıktı dosyaya kaydediliyor mu */
+  logging: boolean;
+  /** Artınca bölmede arama çubuğu açılır/odaklanır */
+  searchSeq: number;
+}
+
+/** Otomatik yeniden bağlanma durumu */
+export interface Reconnect {
+  attempt: number;
+  /** Sonraki denemenin zamanı (ms); null: deneme sürüyor veya ağ bekleniyor */
+  at: number | null;
+  offline: boolean;
 }
 
 export interface Tab {
@@ -48,6 +64,7 @@ export interface Tab {
   follow: boolean;
   /** Hızlı bağlantı için "Bu oturumu kaydet" önerisi gösterilsin mi */
   offerSave: boolean;
+  reconnect: Reconnect | null;
 }
 
 export interface Connection {
@@ -124,6 +141,7 @@ export async function vaultOpened(): Promise<void> {
   focusBeforeLock = null;
   if (el instanceof HTMLElement) void tick().then(() => el.isConnected && el.focus());
   await Promise.all([loadProfiles(), loadSnippets()]);
+  void restoreSession();
 }
 
 export function lockVault(): void {
@@ -216,7 +234,17 @@ export function forgetRecent(id: string): void {
 
 // ---- Sekmeler ----
 
-const newPane = (): Pane => ({ id: uid(), key: 0, termId: null, exited: false, exitCode: null, joined: true, cwd: null });
+const newPane = (): Pane => ({
+  id: uid(),
+  key: 0,
+  termId: null,
+  exited: false,
+  exitCode: null,
+  joined: true,
+  cwd: null,
+  logging: false,
+  searchSeq: 0,
+});
 
 function addTab(init: Pick<Tab, "kind" | "title"> & Partial<Tab>): Tab {
   const panes = init.kind === "local" || init.kind === "ssh" ? [newPane()] : [];
@@ -232,6 +260,7 @@ function addTab(init: Pick<Tab, "kind" | "title"> & Partial<Tab>): Tab {
     sidePanel: true,
     follow: localStorage.getItem(FOLLOW_KEY) !== "0",
     offerSave: false,
+    reconnect: null,
     ...init,
   });
   const tab = app.tabs[app.tabs.length - 1]; // reaktif proxy
@@ -265,7 +294,8 @@ const profileReq = (p: Profile): ConnectRequest => ({
   jumpSecret: null,
 });
 
-export function openProfile(p: Profile, kind: "ssh" | "sftp"): void {
+/** Bağlantı denemesi bitince çözülür (oturum geri yüklemede sıralı bağlanmak için) */
+export function openProfile(p: Profile, kind: "ssh" | "sftp"): Promise<void> {
   touchRecent(p.id);
   const req = profileReq(p);
   const title = kind === "sftp" ? `SFTP: ${p.name}` : p.name;
@@ -274,7 +304,8 @@ export function openProfile(p: Profile, kind: "ssh" | "sftp"): void {
     kind === "sftp" &&
     Object.entries(app.connections).find(([, c]) => c.profileId === p.id && c.status === "connected");
   if (live) addTab({ kind, title, req, connId: live[0] });
-  else void connectTab(addTab({ kind, title, req, connecting: true }));
+  else return connectTab(addTab({ kind, title, req, connecting: true }));
+  return Promise.resolve();
 }
 
 /** `user@host[:port]` biçimini parola ile açar; biçim hatalıysa false */
@@ -324,6 +355,7 @@ export function closeTab(id: string): void {
   const o = app.order.indexOf(id);
   app.order.splice(o, 1);
   if (app.activeId === id) app.activeId = app.order[Math.min(o, app.order.length - 1)] ?? null;
+  if (tab.reconnect) cancelReconnect(tab);
   if (tab.connId) releaseConn(tab.connId);
 }
 
@@ -411,6 +443,8 @@ export function markExited(p: Pane, code: number | null): void {
 }
 
 function resetPane(p: Pane): void {
+  // Kayıt bileşen kaldırılırken durdurulur
+  p.logging = false;
   p.termId = null;
   p.cwd = null;
   p.exited = false;
@@ -485,7 +519,12 @@ export async function connectTab(tab: Tab): Promise<void> {
     if (!tab.connId) closeTab(tab.id); // hiç bağlanmamış sekme kalmasın
     return;
   }
-  app.connections[connId] = { label: tab.title, profileId: tab.req.profileId, status: "connected" };
+  attachConn(tab, connId, tab.req.profileId);
+}
+
+/** Yeni bağlantıyı sekmeye bağlar: kabuklar yeniden açılır, dosya paneli (connId anahtarlı) yenilenir */
+function attachConn(tab: Tab, connId: string, profileId: string | null): void {
+  app.connections[connId] = { label: tab.title, profileId, status: "connected" };
   const old = tab.connId;
   tab.connId = connId;
   for (const p of tab.panes) resetPane(p);
@@ -494,7 +533,9 @@ export async function connectTab(tab: Tab): Promise<void> {
 
 export function handleTermExit(e: TermExitEvent): void {
   const p = allPanes().find((p) => p.termId === e.termId);
-  if (p) markExited(p, e.code);
+  if (!p) return;
+  stopSessionLog(p);
+  markExited(p, e.code);
 }
 
 export function handleSshClosed(e: SshClosedEvent): void {
@@ -502,6 +543,240 @@ export function handleSshClosed(e: SshClosedEvent): void {
   if (!c || c.status === "closed") return;
   c.status = "closed";
   toast(`${c.label}: bağlantı koptu${e.reason ? ` (${e.reason})` : ""}`, "error");
+  // reason null: kullanıcı kapattı; kendi kapattıklarımız (releaseConn) zaten connections'tan silinmiş olur
+  if (e.reason === null || !settings.autoReconnect) return;
+  for (const t of app.tabs)
+    if (t.kind === "ssh" && t.connId === e.connId && !t.reconnect && !t.connecting) void autoReconnect(t);
+}
+
+// ---- Otomatik yeniden bağlanma ----
+
+const BACKOFF_SEC = [2, 5, 10, 20, 30, 30];
+export const RECONNECT_TRIES = BACKOFF_SEC.length;
+/** Bekleyen yeniden bağlanma beklemesini hemen bitirir (Şimdi dene / İptal / sekme kapandı) */
+const wakers = new Map<string, () => void>();
+
+/** ms süre veya ms=null ise ağın geri gelmesini bekler; wakers ile erken uyandırılabilir */
+function pause(tab: Tab, ms: number | null): Promise<void> {
+  return new Promise((resolve) => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const done = () => {
+      clearTimeout(timer);
+      removeEventListener("online", done);
+      wakers.delete(tab.id);
+      resolve();
+    };
+    if (ms === null) addEventListener("online", done);
+    else timer = setTimeout(done, ms);
+    wakers.set(tab.id, done);
+  });
+}
+
+export const reconnectNow = (tab: Tab): void => wakers.get(tab.id)?.();
+
+export function cancelReconnect(tab: Tab): void {
+  tab.reconnect = null;
+  wakers.get(tab.id)?.();
+}
+
+/** Diyalogsuz bağlanma: kasadaki bilgilerle olmuyorsa (soru, host anahtarı, kimlik hatası) "user", ağ/sunucu hatasında "retry" */
+async function connectQuiet(req: ConnectRequest): Promise<{ connId: string } | "user" | "retry"> {
+  try {
+    const res = await api.sshConnect({ ...req, secret: null, saveSecret: false, jumpSecret: null });
+    if (res.status === "connected") return { connId: res.connId };
+    if (res.status === "needInteractive") api.sshAuthCancel(res.pendingId).catch(() => {});
+    return "user";
+  } catch {
+    return "retry";
+  }
+}
+
+async function autoReconnect(tab: Tab): Promise<void> {
+  const req = tab.req;
+  if (!req) return;
+  tab.reconnect = { attempt: 0, at: null, offline: false };
+  const r = tab.reconnect; // reaktif proxy: kimliği iptal/yeni döngü ayrımı için
+  // İptal veya sekme kapatma tab.reconnect'i null yapar
+  const alive = () => tab.reconnect === r && app.tabs.some((t) => t.id === tab.id);
+  for (const [i, sec] of BACKOFF_SEC.entries()) {
+    Object.assign(r, { attempt: i + 1, at: Date.now() + sec * 1000 });
+    await pause(tab, sec * 1000);
+    while (alive() && !navigator.onLine) {
+      Object.assign(r, { at: null, offline: true });
+      await pause(tab, null);
+    }
+    if (!alive()) return;
+    Object.assign(r, { at: null, offline: false });
+    tab.connecting = true;
+    const res = await connectQuiet(req);
+    tab.connecting = false;
+    if (!alive()) {
+      if (typeof res === "object") api.sshDisconnect(res.connId).catch(() => {});
+      return;
+    }
+    if (typeof res === "object") {
+      tab.reconnect = null;
+      attachConn(tab, res.connId, req.profileId);
+      return;
+    }
+    if (res === "user") break;
+  }
+  // Denemeler bitti veya kullanıcı girdisi gerekiyor: normal "Bağlantı koptu / Yeniden bağlan" görünür
+  if (alive()) tab.reconnect = null;
+}
+
+// ---- Oturum kaydı ----
+
+function logFileName(title: string): string {
+  const d = new Date();
+  const p = (n: number) => String(n).padStart(2, "0");
+  const stamp = `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
+  return `${title.replace(/[\\/:*?"<>|\s]+/g, "_")}-${stamp}.log`;
+}
+
+/** plain: ANSI renk/kontrol dizileri ayıklanır */
+export async function startSessionLog(tab: Tab, pane: Pane, plain: boolean): Promise<void> {
+  const termId = pane.termId;
+  if (!termId) return toast("Terminal açık değil");
+  try {
+    const path = await save({
+      title: "Oturumu kaydet",
+      defaultPath: logFileName(tab.title),
+      filters: [{ name: "Günlük dosyası", extensions: ["log", "txt"] }],
+    });
+    if (!path || pane.termId !== termId) return; // iptal veya diyalog açıkken terminal değişti
+    await api.sessionLogStart(termId, path, plain);
+    pane.logging = true;
+  } catch (e) {
+    toast(`Kayıt başlatılamadı: ${errorText(e)}`, "error");
+  }
+}
+
+export function stopSessionLog(pane: Pane): void {
+  if (!pane.logging) return;
+  pane.logging = false;
+  if (pane.termId) api.sessionLogStop(pane.termId).catch((e) => toast(errorText(e), "error"));
+}
+
+/** Arka uç yazamadığı kaydı kendisi bıraktı (session-log-error) */
+export function sessionLogFailed(pane: Pane, message: string): void {
+  pane.logging = false;
+  toast(message, "error");
+}
+
+export function openSearch(pane: Pane): void {
+  pane.searchSeq++;
+}
+
+// ---- Sekmeleri geri yükleme ----
+
+const SESSION_KEY = "xaxa.session";
+
+/** Yalnızca profil kimliği ve yerel kabuk yolu saklanır: host, kullanıcı adı veya gizli bilgi yok */
+interface SavedTab {
+  kind: TabKind;
+  shell: string | null;
+  profileId: string | null;
+  panes: number;
+  orientation: "row" | "col";
+  sidePanel: boolean;
+}
+interface SavedSession {
+  tabs: SavedTab[];
+  active: number;
+}
+
+/** Geri yükleme bitmeden kayıt yazılmaz (boş başlangıç listesi önceki oturumu ezmesin) */
+const session = $state({ restored: false });
+let restoreStarted = false;
+
+function snapshot(): SavedSession {
+  const out: SavedSession = { tabs: [], active: -1 };
+  for (const id of app.order) {
+    const t = app.tabs.find((x) => x.id === id);
+    if (!t) continue;
+    const profileId = t.req?.profileId ?? null;
+    if ((t.kind === "ssh" || t.kind === "sftp") && !profileId) continue; // hızlı bağlantı
+    if (id === app.activeId) out.active = out.tabs.length;
+    out.tabs.push({
+      kind: t.kind,
+      shell: t.kind === "local" ? t.shell : null,
+      profileId,
+      panes: t.panes.length,
+      orientation: t.orientation,
+      sidePanel: t.sidePanel,
+    });
+  }
+  return out;
+}
+
+let pendingSave: string | null = null;
+function flushSession(): void {
+  if (pendingSave !== null) localStorage.setItem(SESSION_KEY, pendingSave);
+  pendingSave = null;
+}
+addEventListener("beforeunload", flushSession);
+
+$effect.root(() => {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  $effect(() => {
+    clearTimeout(timer);
+    if (!settings.restoreTabs) {
+      pendingSave = null;
+      localStorage.removeItem(SESSION_KEY);
+      return;
+    }
+    if (!session.restored) return;
+    pendingSave = JSON.stringify(snapshot());
+    timer = setTimeout(flushSession, 500);
+  });
+});
+
+function loadSession(): SavedSession | null {
+  try {
+    const v = JSON.parse(localStorage.getItem(SESSION_KEY) ?? "null");
+    return v && Array.isArray(v.tabs) ? v : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Kasa bu çalıştırmada ilk kez açıldığında son sekmeleri sırayla açar (bağlantı diyalogları tek tek gelir) */
+async function restoreSession(): Promise<void> {
+  if (restoreStarted) return;
+  restoreStarted = true;
+  try {
+    const saved = settings.restoreTabs ? loadSession() : null;
+    if (!saved) return;
+    let activeId: string | null = null;
+    for (const [i, s] of saved.tabs.entries()) {
+      if (!s || typeof s !== "object") continue;
+      let pending: Promise<void> = Promise.resolve();
+      if (s.kind === "local") {
+        const path = typeof s.shell === "string" && s.shell ? s.shell : null;
+        openLocal(path ? (app.shells.find((x) => x.path === path) ?? { name: path.split(/[\\/]/).pop() || path, path }) : null);
+      } else if (s.kind === "forwards") {
+        openForwards();
+      } else if (s.kind === "ssh" || s.kind === "sftp") {
+        const p = app.profiles.find((x) => x.id === s.profileId);
+        if (!p) continue; // profil silinmiş
+        pending = openProfile(p, s.kind);
+      } else continue;
+      const tab = activeTab();
+      if (!tab) continue;
+      if (tab.kind === "local" || tab.kind === "ssh") {
+        const n = Math.min(MAX_PANES, Math.max(1, Math.trunc(Number(s.panes)) || 1));
+        while (tab.panes.length < n) tab.panes.push(newPane());
+        if (s.orientation === "row" || s.orientation === "col") tab.orientation = s.orientation;
+      }
+      if (typeof s.sidePanel === "boolean") tab.sidePanel = s.sidePanel;
+      if (i === saved.active) activeId = tab.id;
+      await pending;
+    }
+    if (activeId && app.tabs.some((t) => t.id === activeId)) app.activeId = activeId;
+  } finally {
+    session.restored = true;
+  }
 }
 
 // ---- Bağlanma akışı ve diyaloglar ----
@@ -514,7 +789,15 @@ export interface SecretAnswer {
 export type Prompt =
   | { type: "hostKeyUnknown"; info: HostKeyInfo }
   | { type: "hostKeyChanged"; info: HostKeyInfo; previous: string }
-  | { type: "secret"; kind: SecretKind; hop: Hop; target: string; error: string | null; canSave: boolean };
+  | { type: "secret"; kind: SecretKind; hop: Hop; target: string; error: string | null; canSave: boolean }
+  | {
+      type: "interactive";
+      hop: Hop;
+      target: string;
+      name: string;
+      instructions: string;
+      prompts: InteractivePrompt[];
+    };
 type ActivePrompt = Prompt & { resolve: (v: unknown) => void };
 
 class PromptState {
@@ -549,9 +832,13 @@ export async function connectSsh(base: ConnectRequest, target: string): Promise<
   let secret: string | null = null;
   let jumpSecret: string | null = null;
   let saveSecret = false;
+  // needInteractive yanıtından dönen sonuç: yeni sshConnect yerine bu işlenir
+  let next: ConnectResult | null = null;
+  let interactive = false;
   try {
     for (;;) {
-      const res = await api.sshConnect({ ...base, secret, saveSecret, jumpSecret });
+      const res: ConnectResult = next ?? (await api.sshConnect({ ...base, secret, saveSecret, jumpSecret }));
+      next = null;
       switch (res.status) {
         case "connected":
           if (saveSecret) void loadProfiles(); // hasSecret güncellensin
@@ -565,15 +852,28 @@ export async function connectSsh(base: ConnectRequest, target: string): Promise<
             return null;
           await api.sshTrustHostKey(res.host, res.port, res.fingerprint, true);
           break;
+        case "needInteractive": {
+          interactive = true;
+          const { pendingId, hop, name, instructions, prompts } = res;
+          const answers = await ask<string[]>({ type: "interactive", hop, target: labels[hop], name, instructions, prompts });
+          if (!answers) {
+            void api.sshAuthCancel(pendingId).catch(() => {});
+            return null;
+          }
+          next = await api.sshAuthRespond(pendingId, answers);
+          break;
+        }
         case "needSecret":
         case "authFailed": {
-          const hop = res.hop;
+          const hop: Hop = res.hop;
           if (res.status === "needSecret") kinds[hop] = res.kind;
-          else if (auths[hop] === "agent") {
+          // 2FA sonrası ret: anahtar/agent için yeniden sorulacak parola yok
+          else if (auths[hop] === "agent" || (interactive && auths[hop] !== "password")) {
             toast(`${labels[hop]}: ${res.message}`, "error");
             return null;
           }
-          const a = await ask<SecretAnswer>({
+          interactive = false;
+          const a: SecretAnswer | null = await ask<SecretAnswer>({
             type: "secret",
             kind: kinds[hop],
             hop,

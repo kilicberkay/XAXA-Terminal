@@ -35,7 +35,7 @@
   </button>
 {/if}
 
-{#if unlocked && settings.checkUpdates === null}
+{#if unlocked && settings.checkUpdates === null && !updates.managed}
   <!-- Mevcut kullanıcılara bir kez sorulur; yanıt verilene kadar hiçbir istek gönderilmez -->
   <div
     class="toast fixed bottom-10 left-4 z-50 w-80 max-w-[calc(100vw-2rem)] text-xs"
