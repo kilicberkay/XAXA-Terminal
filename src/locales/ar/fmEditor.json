@@ -1,0 +1,42 @@
+{
+  "fmEditor.saved": "تم الحفظ",
+  "fmEditor.dialogLabel": "تحرير: {path}",
+  "fmEditor.unsavedMark": "غير محفوظ",
+  "fmEditor.saveTitle": "حفظ (Ctrl+S)",
+  "fmEditor.save": "حفظ",
+  "fmEditor.close": "إغلاق",
+  "fmEditor.closeTitle": "إغلاق (Esc)",
+  "fmEditor.unsavedChanges": "لديك تغييرات غير محفوظة.",
+  "fmEditor.closeWithoutSaving": "إغلاق دون حفظ",
+  "fmEditor.saveAndClose": "حفظ وإغلاق",
+  "fmEditor.content": "محتوى الملف",
+  "fmEditor.lines": {
+    "zero": "{count} سطرًا",
+    "one": "{count} سطر",
+    "two": "{count} سطران",
+    "few": "{count} أسطر",
+    "many": "{count} سطرًا",
+    "other": "{count} سطرًا"
+  },
+  "fmEditor.chars": {
+    "zero": "{count} حرفًا",
+    "one": "{count} حرف",
+    "two": "{count} حرفان",
+    "few": "{count} أحرف",
+    "many": "{count} حرفًا",
+    "other": "{count} حرفًا"
+  },
+  "fmEditor.saving": "جارٍ الحفظ…",
+  "fmEditor.modified": "معدَّل",
+  "fmEditor.extUploading": "جارٍ الرفع…",
+  "fmEditor.extError": "خطأ: {error}",
+  "fmEditor.extUnknown": "غير معروف",
+  "fmEditor.extSavedAt": "تم الحفظ {time}",
+  "fmEditor.extOpened": "تم الفتح",
+  "fmEditor.extListLabel": "الملفات المفتوحة في المحرر الخارجي",
+  "fmEditor.extTitle": "المحرر الخارجي",
+  "fmEditor.extHelp": "التغييرات التي تحفظها في المحرر تُرفع إلى الخادم تلقائيًا.",
+  "fmEditor.extStopLabel": "إيقاف مراقبة {name}",
+  "fmEditor.extStopTitle": "إيقاف المراقبة وحذف الملف المؤقت",
+  "fmEditor.extStop": "إيقاف"
+}

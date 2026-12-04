@@ -46,6 +46,8 @@ test("boyut, port, loopback", () => {
   assert.equal(formatSize(512), "512 B");
   assert.equal(formatSize(1536), "1.5 KiB");
   assert.equal(formatSize(5 * 1024 * 1024), "5.0 MiB");
+  assert.equal(formatSize(1536, "tr"), "1,5 KiB");
+  assert.equal(formatSize(1536 * 1024 * 1024, "de"), "1,5 GiB");
   assert.equal(parsePort("22"), 22);
   for (const p of ["0", "65536", "", "1.5", "-1", "abc"]) assert.equal(parsePort(p), null, p);
   assert.ok(isLoopback("127.0.0.1") && isLoopback("localhost") && isLoopback("[::1]"));

@@ -1,0 +1,21 @@
+{
+  "fmTransfers.status.queued": "Antre",
+  "fmTransfers.status.running": "Mentransfer",
+  "fmTransfers.status.done": "Selesai",
+  "fmTransfers.status.error": "Kesalahan",
+  "fmTransfers.status.cancelled": "Dibatalkan",
+  "fmTransfers.progress": "{done} / {total} · {rate}/s",
+  "fmTransfers.eta": {
+    "other": "{count} dtk"
+  },
+  "fmTransfers.title": "Transfer",
+  "fmTransfers.show": "Tampilkan transfer",
+  "fmTransfers.hide": "Sembunyikan transfer",
+  "fmTransfers.active": {
+    "other": "{count} aktif"
+  },
+  "fmTransfers.clearFinished": "Bersihkan yang selesai",
+  "fmTransfers.progressLabel": "Progres {name}",
+  "fmTransfers.cancelLabel": "Batalkan transfer {name}",
+  "fmTransfers.cancel": "Batal"
+}

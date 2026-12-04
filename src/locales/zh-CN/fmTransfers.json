@@ -1,0 +1,21 @@
+{
+  "fmTransfers.status.queued": "排队中",
+  "fmTransfers.status.running": "传输中",
+  "fmTransfers.status.done": "已完成",
+  "fmTransfers.status.error": "错误",
+  "fmTransfers.status.cancelled": "已取消",
+  "fmTransfers.progress": "{done} / {total} · {rate}/s",
+  "fmTransfers.eta": {
+    "other": "{count} 秒"
+  },
+  "fmTransfers.title": "传输",
+  "fmTransfers.show": "显示传输",
+  "fmTransfers.hide": "隐藏传输",
+  "fmTransfers.active": {
+    "other": "{count} 个进行中"
+  },
+  "fmTransfers.clearFinished": "清除已完成",
+  "fmTransfers.progressLabel": "{name} 的进度",
+  "fmTransfers.cancelLabel": "取消 {name} 的传输",
+  "fmTransfers.cancel": "取消"
+}

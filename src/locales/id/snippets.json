@@ -1,0 +1,18 @@
+{
+  "snippets.new": "Snippet baru",
+  "snippets.saved": "Snippet tersimpan",
+  "snippets.noEnterTitle": "{command}\n(Enter tidak dikirim)",
+  "snippets.runLabel": "Jalankan snippet {name}",
+  "snippets.typeLabel": "Ketik snippet {name} ke terminal",
+  "snippets.editFor": "Edit: {name}",
+  "snippets.edit": "Edit",
+  "snippets.deleteFor": "Hapus: {name}",
+  "snippets.empty": "Simpan perintah yang sering Anda gunakan; klik salah satunya untuk mengirimnya ke terminal aktif.",
+  "snippets.editTitle": "Edit snippet",
+  "snippets.name": "Nama",
+  "snippets.command": "Perintah",
+  "snippets.multilineHelp": "Perintah multibaris dikirim baris demi baris.",
+  "snippets.executeOnEnter": "Jalankan dengan Enter",
+  "snippets.deleteTitle": "Hapus snippet",
+  "snippets.deleteConfirm": "Snippet “{name}” akan dihapus."
+}

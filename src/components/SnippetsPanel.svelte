@@ -1,6 +1,7 @@
 <script lang="ts">
   import { app, saveSnippets } from "../lib/app.svelte";
   import { NAME_MAX, snippetError, type Snippet } from "../lib/snippets";
+  import { t } from "../lib/i18n.svelte";
   import Icon from "./Icon.svelte";
   import Modal from "./Modal.svelte";
 
@@ -58,32 +59,32 @@
 <div class="text-sm">
   <div class="flex items-center justify-end px-2 py-0.5">
     <button type="button" class="btn btn-ghost btn-xs" onclick={() => edit()}>
-      <Icon name="plus" size={13} /> Yeni komut
+      <Icon name="plus" size={13} /> {t("snippets.new")}
     </button>
   </div>
 
   {#if snippets.length}
-    <ul aria-label="Kayıtlı komutlar">
+    <ul aria-label={t("snippets.saved")}>
       {#each snippets as s (s.id)}
         <li class="group relative flex items-center hover:bg-wash focus-within:bg-wash">
           <button
             type="button"
-            class="flex min-w-0 flex-1 items-center gap-2 py-1 pr-1 pl-3 text-left outline-none"
-            title="{s.command}{s.execute ? '' : '\n(Enter gönderilmez)'}"
-            aria-label="{s.name} komutunu {s.execute ? 'çalıştır' : 'terminale yaz'}"
+            class="flex min-w-0 flex-1 items-center gap-2 py-1 pe-1 ps-3 text-start outline-none"
+            title={s.execute ? s.command : t("snippets.noEnterTitle", { command: s.command })}
+            aria-label={t(s.execute ? "snippets.runLabel" : "snippets.typeLabel", { name: s.name })}
             onclick={() => onRun(s.command, s.execute)}
           >
             <Icon name={s.execute ? "play" : "terminal"} size={13} class="text-muted" />
             <span class="min-w-0 flex-1">
               <span class="block truncate text-fg">{s.name}</span>
-              <span class="block truncate font-mono text-[11px] text-muted">{s.command.split("\n")[0]}</span>
+              <span class="block truncate font-mono text-[11px] text-muted" dir="ltr">{s.command.split("\n")[0]}</span>
             </span>
           </button>
-          <div class="flex shrink-0 items-center pr-1 opacity-0 group-focus-within:opacity-100 group-hover:opacity-100">
-            <button type="button" class="btn-icon size-6" aria-label="Düzenle: {s.name}" title="Düzenle" onclick={() => edit(s)}>
+          <div class="flex shrink-0 items-center pe-1 opacity-0 group-focus-within:opacity-100 group-hover:opacity-100">
+            <button type="button" class="btn-icon size-6" aria-label={t("snippets.editFor", { name: s.name })} title={t("snippets.edit")} onclick={() => edit(s)}>
               <Icon name="pencil" size={13} />
             </button>
-            <button type="button" class="btn-icon size-6 hover:text-danger" aria-label="Sil: {s.name}" title="Sil" onclick={() => askDelete(s)}>
+            <button type="button" class="btn-icon size-6 hover:text-danger" aria-label={t("snippets.deleteFor", { name: s.name })} title={t("common.delete")} onclick={() => askDelete(s)}>
               <Icon name="trash" size={13} />
             </button>
           </div>
@@ -92,15 +93,15 @@
     </ul>
   {:else}
     <p class="px-3 py-2 text-xs text-muted">
-      Sık kullandığınız komutları kaydedin; tıklayınca etkin terminale gönderilir.
+      {t("snippets.empty")}
     </p>
   {/if}
 </div>
 
-<Modal bind:open={formOpen} title={form.id ? "Komutu düzenle" : "Yeni komut"} width="max-w-lg">
+<Modal bind:open={formOpen} title={t(form.id ? "snippets.editTitle" : "snippets.new")} width="max-w-lg">
   <form id="{uid}-form" class="space-y-3" onsubmit={save} novalidate>
     <div>
-      <label class="label" for="{uid}-name">Ad</label>
+      <label class="label" for="{uid}-name">{t("snippets.name")}</label>
       <!-- svelte-ignore a11y_autofocus -->
       <input
         id="{uid}-name"
@@ -113,36 +114,37 @@
       />
     </div>
     <div>
-      <label class="label" for="{uid}-cmd">Komut</label>
+      <label class="label" for="{uid}-cmd">{t("snippets.command")}</label>
       <textarea
         id="{uid}-cmd"
         class="textarea min-h-24 resize-y font-mono text-xs"
+        dir="ltr"
         rows="5"
         spellcheck="false"
         bind:value={form.command}
         aria-invalid={cmdBad}
         aria-describedby={cmdBad ? `${uid}-err` : `${uid}-cmd-help`}
       ></textarea>
-      <p id="{uid}-cmd-help" class="help">Çok satırlı komutlar satır satır gönderilir.</p>
+      <p id="{uid}-cmd-help" class="help">{t("snippets.multilineHelp")}</p>
     </div>
     <label class="check">
       <input type="checkbox" bind:checked={form.execute} />
-      Enter ile çalıştır
+      {t("snippets.executeOnEnter")}
     </label>
-    <p id="{uid}-err" class="field-error min-h-4" role="alert">{formError ?? ""}</p>
+    <p id="{uid}-err" class="field-error min-h-4" role="alert">{formError ? t(formError, { max: NAME_MAX }) : ""}</p>
   </form>
   {#snippet footer()}
-    <button type="button" class="btn" onclick={() => (formOpen = false)}>Vazgeç</button>
-    <button type="submit" form="{uid}-form" class="btn btn-primary" disabled={busy}>Kaydet</button>
+    <button type="button" class="btn" onclick={() => (formOpen = false)}>{t("common.dismiss")}</button>
+    <button type="submit" form="{uid}-form" class="btn btn-primary" disabled={busy}>{t("common.save")}</button>
   {/snippet}
 </Modal>
 
-<Modal bind:open={deleteOpen} title="Komutu sil">
-  <p>“{deleting?.name}” komutu silinecek.</p>
+<Modal bind:open={deleteOpen} title={t("snippets.deleteTitle")}>
+  <p>{t("snippets.deleteConfirm", { name: deleting?.name ?? "" })}</p>
   {#snippet footer()}
-    <button type="button" class="btn" onclick={() => (deleteOpen = false)}>Vazgeç</button>
+    <button type="button" class="btn" onclick={() => (deleteOpen = false)}>{t("common.dismiss")}</button>
     <button type="button" class="btn btn-danger" disabled={busy} onclick={doDelete}>
-      <Icon name="trash" size={14} /> Sil
+      <Icon name="trash" size={14} /> {t("common.delete")}
     </button>
   {/snippet}
 </Modal>

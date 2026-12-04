@@ -13,7 +13,7 @@ use crate::types::CmdResult;
 const TIMEOUT: Duration = Duration::from_secs(5);
 /// Çok bağlama noktalı (k8s/docker) sunucularda /proc/mounts ve df uzun olabilir.
 const OUTPUT_LIMIT: usize = 256 * 1024;
-const FAILED: &str = "Sunucu bilgisi okunamadı";
+const FAILED: &str = "err.stats.failed";
 const MAX_DISKS: usize = 8;
 
 /// Sabit komut (kullanıcı girdisi içermez). Kullanıcının giriş kabuğu fish/csh olabileceği için
@@ -83,13 +83,13 @@ pub async fn ssh_stats(ssh: State<'_, SshState>, st: State<'_, StatsState>, conn
     let mut ch = handle
         .channel_open_session()
         .await
-        .map_err(|e| format!("Oturum kanalı açılamadı: {e}"))?;
+        .map_err(|e| crate::err!("err.ssh.channel", error = e))?;
     ch.exec(true, STATS_CMD)
         .await
-        .map_err(|e| format!("Komut çalıştırılamadı: {e}"))?;
+        .map_err(|e| crate::err!("err.stats.exec", error = e))?;
     let out = tokio::time::timeout(TIMEOUT, read_output(&mut ch)).await;
     let _ = ch.close().await;
-    let out = out.map_err(|_| "Sunucu bilgisi zaman aşımına uğradı".to_string())??;
+    let out = out.map_err(|_| "err.stats.timeout".to_string())??;
 
     let (mut stats, sample) = parse_stats(&String::from_utf8_lossy(&out)).ok_or(FAILED)?;
     let mut prev = st.prev.lock().unwrap();

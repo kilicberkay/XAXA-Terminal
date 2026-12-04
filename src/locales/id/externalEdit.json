@@ -1,0 +1,6 @@
+{
+  "externalEdit.uploaded": "{name} diunggah ke server",
+  "externalEdit.error": "kesalahan pengeditan eksternal",
+  "externalEdit.openFailed": "Tidak dapat membuka di editor eksternal: {error}",
+  "externalEdit.stopFailed": "Tidak dapat menghentikan: {error}"
+}

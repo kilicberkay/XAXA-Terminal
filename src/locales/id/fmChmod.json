@@ -1,0 +1,15 @@
+{
+  "fmChmod.owner": "Pemilik",
+  "fmChmod.group": "Grup",
+  "fmChmod.other": "Lainnya",
+  "fmChmod.read": "Baca",
+  "fmChmod.write": "Tulis",
+  "fmChmod.execute": "Eksekusi",
+  "fmChmod.title": "Izin",
+  "fmChmod.who": "Siapa",
+  "fmChmod.cell": "{who}: {what}",
+  "fmChmod.octal": "Oktal",
+  "fmChmod.help": "Kotak centang dan nilai oktal saling memperbarui.",
+  "fmChmod.invalid": "Masukkan nilai oktal 3 atau 4 digit (mis. 755).",
+  "fmChmod.apply": "Terapkan"
+}

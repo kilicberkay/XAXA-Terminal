@@ -1,0 +1,21 @@
+{
+  "session.lockFailed": "Tidak dapat mengunci brankas: {error}",
+  "session.snippetsLoadFailed": "Tidak dapat memuat snippet: {error}",
+  "session.snippetsSaveFailed": "Tidak dapat menyimpan snippet: {error}",
+  "session.profilesLoadFailed": "Tidak dapat memuat sesi: {error}",
+  "session.shellsLoadFailed": "Tidak dapat memperoleh shell lokal: {error}",
+  "session.localTitle": "Terminal lokal",
+  "session.forwardsTitle": "Penerusan port",
+  "session.maxPanes": "Anda dapat membuka hingga {max} panel",
+  "session.splitNeedsConnection": "Koneksi harus terbuka untuk memisahkan",
+  "session.unsafeFolder": "Nama folder ini tidak dapat dikirim ke terminal",
+  "session.openTerminalFirst": "Buka terminal terlebih dahulu",
+  "session.connectionLost": "{label}: koneksi terputus",
+  "session.connectionLostReason": "{label}: koneksi terputus ({reason})",
+  "session.terminalNotOpen": "Terminal tidak terbuka",
+  "session.saveLogTitle": "Simpan sesi",
+  "session.logFileFilter": "Berkas log",
+  "session.logStartFailed": "Tidak dapat memulai perekaman: {error}",
+  "session.jumpHost": "jump host",
+  "session.labeledError": "{label}: {error}"
+}

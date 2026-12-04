@@ -1,0 +1,21 @@
+{
+  "session.lockFailed": "Não foi possível bloquear o cofre: {error}",
+  "session.snippetsLoadFailed": "Não foi possível carregar os comandos salvos: {error}",
+  "session.snippetsSaveFailed": "Não foi possível salvar os comandos: {error}",
+  "session.profilesLoadFailed": "Não foi possível carregar as sessões: {error}",
+  "session.shellsLoadFailed": "Não foi possível obter os shells locais: {error}",
+  "session.localTitle": "Terminal local",
+  "session.forwardsTitle": "Encaminhamento de portas",
+  "session.maxPanes": "Você pode abrir até {max} painéis",
+  "session.splitNeedsConnection": "A conexão precisa estar aberta para dividir",
+  "session.unsafeFolder": "Este nome de pasta não pode ser enviado ao terminal",
+  "session.openTerminalFirst": "Abra um terminal primeiro",
+  "session.connectionLost": "{label}: conexão perdida",
+  "session.connectionLostReason": "{label}: conexão perdida ({reason})",
+  "session.terminalNotOpen": "O terminal não está aberto",
+  "session.saveLogTitle": "Salvar sessão",
+  "session.logFileFilter": "Arquivo de log",
+  "session.logStartFailed": "Não foi possível iniciar a gravação: {error}",
+  "session.jumpHost": "host de salto",
+  "session.labeledError": "{label}: {error}"
+}

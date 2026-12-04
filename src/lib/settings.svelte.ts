@@ -1,4 +1,5 @@
 import { tick } from "svelte";
+import { isLocale, type Language } from "./locales";
 import { reveal } from "./theme-reveal";
 
 export type Theme = "light" | "dark" | "system";
@@ -25,6 +26,8 @@ export interface Settings {
   autoReconnect: boolean;
   /** Açılışta GitHub'dan imzalı güncelleme denetle; null = kullanıcı henüz seçmedi (kurulumda sorulur) */
   checkUpdates: boolean | null;
+  /** Arayüz dili; "system" = işletim sistemi dili */
+  language: Language;
 }
 
 export const AUTO_LOCK_OPTIONS = [0, 5, 15, 30, 60];
@@ -44,6 +47,7 @@ const DEFAULTS: Settings = {
   restoreTabs: true,
   autoReconnect: true,
   checkUpdates: null,
+  language: "system",
 };
 
 export const MAX_EDITOR_LEN = 260;
@@ -77,6 +81,7 @@ function load(): Settings {
     restoreTabs: typeof raw.restoreTabs === "boolean" ? raw.restoreTabs : DEFAULTS.restoreTabs,
     autoReconnect: typeof raw.autoReconnect === "boolean" ? raw.autoReconnect : DEFAULTS.autoReconnect,
     checkUpdates: typeof raw.checkUpdates === "boolean" ? raw.checkUpdates : null,
+    language: isLocale(raw.language) ? raw.language : "system",
   };
 }
 

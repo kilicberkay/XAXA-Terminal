@@ -1,0 +1,6 @@
+{
+  "externalEdit.uploaded": "{name} sunucuya yüklendi",
+  "externalEdit.error": "harici düzenleme hatası",
+  "externalEdit.openFailed": "Harici editörde açılamadı: {error}",
+  "externalEdit.stopFailed": "Durdurulamadı: {error}"
+}

@@ -1,0 +1,36 @@
+{
+  "fmEditor.saved": "Guardado",
+  "fmEditor.dialogLabel": "Editar: {path}",
+  "fmEditor.unsavedMark": "sin guardar",
+  "fmEditor.saveTitle": "Guardar (Ctrl+S)",
+  "fmEditor.save": "Guardar",
+  "fmEditor.close": "Cerrar",
+  "fmEditor.closeTitle": "Cerrar (Esc)",
+  "fmEditor.unsavedChanges": "Tienes cambios sin guardar.",
+  "fmEditor.closeWithoutSaving": "Cerrar sin guardar",
+  "fmEditor.saveAndClose": "Guardar y cerrar",
+  "fmEditor.content": "Contenido del archivo",
+  "fmEditor.lines": {
+    "one": "{count} línea",
+    "many": "{count} de líneas",
+    "other": "{count} líneas"
+  },
+  "fmEditor.chars": {
+    "one": "{count} carácter",
+    "many": "{count} de caracteres",
+    "other": "{count} caracteres"
+  },
+  "fmEditor.saving": "Guardando…",
+  "fmEditor.modified": "Modificado",
+  "fmEditor.extUploading": "Subiendo…",
+  "fmEditor.extError": "Error: {error}",
+  "fmEditor.extUnknown": "desconocido",
+  "fmEditor.extSavedAt": "Guardado {time}",
+  "fmEditor.extOpened": "Abierto",
+  "fmEditor.extListLabel": "Archivos abiertos en el editor externo",
+  "fmEditor.extTitle": "Editor externo",
+  "fmEditor.extHelp": "Los cambios que guardes en el editor se suben automáticamente al servidor.",
+  "fmEditor.extStopLabel": "Dejar de observar {name}",
+  "fmEditor.extStopTitle": "Dejar de observar y eliminar el archivo temporal",
+  "fmEditor.extStop": "Detener"
+}

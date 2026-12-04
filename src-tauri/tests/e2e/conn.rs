@@ -140,7 +140,7 @@ async fn keepalive_detects_silent_server() {
         proxy.freeze();
         let reason = wait_event(&closed, "connId", &c).await["reason"].clone();
         assert!(
-            reason.as_str().is_some_and(|r| r.starts_with("Bağlantı koptu")),
+            reason.as_str().is_some_and(|r| r.starts_with("err.ssh.lost")),
             "{}: {reason}",
             b.name
         );
@@ -167,21 +167,21 @@ async fn connect_errors() {
     // Kapalı port: hemen hata.
     let res = connect(&with("port", free_port().into())).await;
     assert!(
-        res.as_ref().is_err_and(|e| e.starts_with("Bağlantı kurulamadı")),
+        res.as_ref().is_err_and(|e| e.starts_with("err.ssh.connect|")),
         "{}",
         show(&res)
     );
 
     // Çözümlenemeyen ad (.invalid hiçbir zaman çözülmez).
     let res = connect(&with("host", "xaxa-e2e-yok.invalid".into())).await;
-    assert!(res.as_ref().is_err_and(|e| e.starts_with("Bağlantı")), "{}", show(&res));
+    assert!(res.as_ref().is_err_and(|e| e.starts_with("err.ssh.connect|") || e == "err.ssh.timeout"), "{}", show(&res));
 
     // Bağlantıyı kabul edip hiç konuşmayan sunucu: zaman aşımı.
     let silent = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let start = Instant::now();
     let res = connect(&with("port", silent.local_addr().unwrap().port().into())).await;
     assert!(
-        matches!(&res, Err(e) if e == "Bağlantı zaman aşımına uğradı"),
+        matches!(&res, Err(e) if e == "err.ssh.timeout"),
         "{}",
         show(&res)
     );
@@ -190,11 +190,11 @@ async fn connect_errors() {
 
     // Geçersiz girdiler ağa çıkmadan reddedilir.
     for (k, v, msg) in [
-        ("host", json!("a b"), "Geçersiz sunucu adresi"),
-        ("host", json!("kullanici@host"), "Geçersiz sunucu adresi"),
-        ("port", json!(0), "Port 1-65535 arasında olmalı"),
-        ("port", json!(70000), "Port 1-65535 arasında olmalı"),
-        ("username", json!(""), "Kullanıcı adı gerekli"),
+        ("host", json!("a b"), "err.ssh.invalidHost"),
+        ("host", json!("kullanici@host"), "err.ssh.invalidHost"),
+        ("port", json!(0), "err.common.port"),
+        ("port", json!(70000), "err.common.port"),
+        ("username", json!(""), "err.ssh.usernameRequired"),
     ] {
         let res = connect(&with(k, v)).await;
         assert!(matches!(&res, Err(e) if e == msg), "{k}: {}", show(&res));
@@ -216,14 +216,14 @@ async fn auth_rejections() {
         r["username"] = "xaxa-yok".into();
         let res = connect(&r).await;
         assert!(
-            failed(&res, "Kullanıcı adı veya parola hatalı"),
+            failed(&res, "err.ssh.badPassword"),
             "{}: {}",
             b.name,
             show(&res)
         );
         let res = connect(&key_req(&b, &other, None)).await;
         assert!(
-            failed(&res, "Sunucu anahtarı kabul etmedi"),
+            failed(&res, "err.ssh.keyRejected"),
             "{}: {}",
             b.name,
             show(&res)
@@ -234,17 +234,17 @@ async fn auth_rejections() {
             let mut r = req(&b);
             r["auth"] = "agent".into();
             let res = connect(&r).await;
-            assert!(failed(&res, "SSH agent'a bağlanılamadı"), "{}: {}", b.name, show(&res));
+            assert!(failed(&res, "err.ssh.agentConnect|"), "{}: {}", b.name, show(&res));
         }
         let res = connect(&key_req(&b, &work_dir().join("yok").to_string_lossy(), None)).await;
         assert!(
-            res.as_ref().is_err_and(|e| e.starts_with("Anahtar dosyası okunamadı")),
+            res.as_ref().is_err_and(|e| e.starts_with("err.ssh.keyFileRead|")),
             "{}",
             show(&res)
         );
         let res = connect(&key_req(&b, "", None)).await;
         assert!(
-            matches!(&res, Err(e) if e == "Anahtar dosyası seçilmedi"),
+            matches!(&res, Err(e) if e == "err.ssh.noKeyFile"),
             "{}",
             show(&res)
         );
@@ -259,7 +259,7 @@ async fn auth_rejections() {
     let res = drive(&key_req(&b, &b.key, None), None).await;
     assert!(
         res.as_ref()
-            .is_err_and(|e| e.contains("desteklenmeyen ek doğrulama istiyor: password")),
+            .is_err_and(|e| e.contains(r#"err.ssh.unsupportedAuth|{\"methods\":\"password"#)),
         "{res:?}"
     );
 }
@@ -411,7 +411,7 @@ async fn proxy_jump_key_auth_and_host_prompts() {
     r["jumpProfileId"] = nested.as_str().into();
     let res = connect(&r).await;
     assert!(
-        res.as_ref().is_err_and(|e| e.contains("başka bir atlama sunucusu")),
+        res.as_ref().is_err_and(|e| e == "err.ssh.jumpChained"),
         "{}",
         show(&res)
     );
@@ -457,7 +457,7 @@ async fn interactive_auth_expires() {
     assert!(start.elapsed() + Duration::from_millis(100) >= AUTH_TIMEOUT);
     let res = respond(&pending_id, &[OTP]).await;
     assert!(
-        res.as_ref().is_err_and(|e| e.contains("süresi doldu")),
+        res.as_ref().is_err_and(|e| e == "err.ssh.authExpired"),
         "{}",
         show(&res)
     );

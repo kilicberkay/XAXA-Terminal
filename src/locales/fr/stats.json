@@ -1,0 +1,41 @@
+{
+  "stats.group": "État du serveur",
+  "stats.hostTitle": "{hostname} · {cores} cœurs",
+  "stats.cpuTitle": "CPU : {cpu} · {cores} cœurs · charge (1 min) : {load}",
+  "stats.measuring": "mesure en cours",
+  "stats.cpuUsage": "Utilisation du CPU",
+  "stats.memTitle": "Mémoire : {used} / {total} ({pct})",
+  "stats.memUsage": "Utilisation de la mémoire",
+  "stats.meterText": "{pct}, {value}",
+  "stats.sent": "Envoyé",
+  "stats.sentTitle": "Envoyé : {value}",
+  "stats.received": "Reçu",
+  "stats.receivedTitle": "Reçu : {value}",
+  "stats.bytes": {
+    "one": "{n} octet",
+    "many": "{n} d’octets",
+    "other": "{n} octets"
+  },
+  "stats.bytesPerSec": {
+    "one": "{n} octet/s",
+    "many": "{n} d’octets/s",
+    "other": "{n} octets/s"
+  },
+  "stats.days": {
+    "one": "{count} jour",
+    "many": "{count} de jours",
+    "other": "{count} jours"
+  },
+  "stats.hours": {
+    "other": "{count} h"
+  },
+  "stats.minutes": {
+    "other": "{count} min"
+  },
+  "stats.uptimeTitle": "Durée de fonctionnement : {value}",
+  "stats.up": "Actif",
+  "stats.sessionsTitle": "Sessions : {users}",
+  "stats.sessions": "Sessions",
+  "stats.diskTitle": "{mount} : {value} utilisé ({pct}) · {used} / {total}",
+  "stats.diskUsage": "Utilisation du disque {mount}"
+}

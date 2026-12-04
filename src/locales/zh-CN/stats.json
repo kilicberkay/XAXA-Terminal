@@ -1,0 +1,35 @@
+{
+  "stats.group": "服务器状态",
+  "stats.hostTitle": "{hostname} · {cores} 核",
+  "stats.cpuTitle": "CPU：{cpu} · {cores} 核 · 负载（1 分钟）：{load}",
+  "stats.measuring": "测量中",
+  "stats.cpuUsage": "CPU 使用率",
+  "stats.memTitle": "内存：{used} / {total}（{pct}）",
+  "stats.memUsage": "内存使用率",
+  "stats.meterText": "{pct}，{value}",
+  "stats.sent": "已发送",
+  "stats.sentTitle": "已发送：{value}",
+  "stats.received": "已接收",
+  "stats.receivedTitle": "已接收：{value}",
+  "stats.bytes": {
+    "other": "{n} 字节"
+  },
+  "stats.bytesPerSec": {
+    "other": "{n} 字节/秒"
+  },
+  "stats.days": {
+    "other": "{count} 天"
+  },
+  "stats.hours": {
+    "other": "{count} 小时"
+  },
+  "stats.minutes": {
+    "other": "{count} 分钟"
+  },
+  "stats.uptimeTitle": "运行时间：{value}",
+  "stats.up": "运行",
+  "stats.sessionsTitle": "会话：{users}",
+  "stats.sessions": "会话",
+  "stats.diskTitle": "{mount}：已用 {value}（{pct}）· {used} / {total}",
+  "stats.diskUsage": "{mount} 磁盘使用率"
+}

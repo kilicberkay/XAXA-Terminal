@@ -70,7 +70,7 @@ pub fn drop_conn(app: &AppHandle, state: &ForwardState, conn_id: &str) {
             let app = app.clone();
             tauri::async_runtime::spawn(async move {
                 let _ = e.task.await;
-                let error = Some("SSH bağlantısı kapandı".into());
+                let error = Some("err.ssh.closed".into());
                 let _ = app.emit("forward-closed", ForwardClosed { forward_id: &id, error });
             });
         }
@@ -80,7 +80,7 @@ pub fn drop_conn(app: &AppHandle, state: &ForwardState, conn_id: &str) {
 fn port(p: Option<u32>) -> CmdResult<u16> {
     p.and_then(|p| u16::try_from(p).ok())
         .filter(|p| *p > 0)
-        .ok_or_else(|| "Port 1-65535 arasında olmalı".into())
+        .ok_or_else(|| "err.common.port".into())
 }
 
 #[tauri::command]
@@ -96,14 +96,14 @@ pub async fn forward_start(
         "" | "localhost" => IpAddr::V4(Ipv4Addr::LOCALHOST),
         h => h
             .parse()
-            .map_err(|_| "Dinleme adresi bir IP adresi veya localhost olmalı")?,
+            .map_err(|_| "err.forward.bindHost")?,
     };
     spec.bind_host = bind_ip.to_string();
     let dest = match spec.kind {
         ForwardKind::Local => {
             let host = spec.dest_host.clone().unwrap_or_default();
             if !ssh::valid_host(&host) {
-                return Err("Hedef adres geçersiz".into());
+                return Err("err.forward.target".into());
             }
             Some((host, port(spec.dest_port)?))
         }
@@ -114,9 +114,9 @@ pub async fn forward_start(
     let listener = TcpListener::bind((bind_ip, bind_port))
         .await
         .map_err(|e| match e.kind() {
-            io::ErrorKind::AddrInUse => format!("{bind_ip}:{bind_port} adresi zaten kullanımda"),
-            io::ErrorKind::PermissionDenied => format!("{bind_port} portunu dinleme izni yok"),
-            _ => format!("{bind_ip}:{bind_port} dinlenemedi: {e}"),
+            io::ErrorKind::AddrInUse => crate::err!("err.forward.inUse", addr = format!("{bind_ip}:{bind_port}")),
+            io::ErrorKind::PermissionDenied => crate::err!("err.forward.permission", port = bind_port),
+            _ => crate::err!("err.forward.listen", addr = format!("{bind_ip}:{bind_port}"), error = e),
         })?;
 
     let id = uuid::Uuid::new_v4().to_string();
@@ -167,7 +167,7 @@ async fn run_listener(listener: TcpListener, handle: Arc<SshHandle>, dest: Optio
                     });
                 }
                 Err(e) if matches!(e.kind(), io::ErrorKind::ConnectionAborted | io::ErrorKind::ConnectionReset) => {}
-                Err(e) => return format!("Dinleyici hatası: {e}"),
+                Err(e) => return crate::err!("err.forward.listener", error = e),
             },
             Some(_) = conns.join_next() => {}
         }

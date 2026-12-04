@@ -1,0 +1,23 @@
+{
+  "fmTransfers.status.queued": "En cola",
+  "fmTransfers.status.running": "Transfiriendo",
+  "fmTransfers.status.done": "Completada",
+  "fmTransfers.status.error": "Error",
+  "fmTransfers.status.cancelled": "Cancelada",
+  "fmTransfers.progress": "{done} / {total} · {rate}/s",
+  "fmTransfers.eta": {
+    "other": "{count} s"
+  },
+  "fmTransfers.title": "Transferencias",
+  "fmTransfers.show": "Mostrar transferencias",
+  "fmTransfers.hide": "Ocultar transferencias",
+  "fmTransfers.active": {
+    "one": "{count} activa",
+    "many": "{count} de activas",
+    "other": "{count} activas"
+  },
+  "fmTransfers.clearFinished": "Borrar finalizadas",
+  "fmTransfers.progressLabel": "Progreso de {name}",
+  "fmTransfers.cancelLabel": "Cancelar la transferencia de {name}",
+  "fmTransfers.cancel": "Cancelar"
+}

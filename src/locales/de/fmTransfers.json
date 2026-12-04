@@ -1,0 +1,21 @@
+{
+  "fmTransfers.status.queued": "In Warteschlange",
+  "fmTransfers.status.running": "Wird übertragen",
+  "fmTransfers.status.done": "Abgeschlossen",
+  "fmTransfers.status.error": "Fehler",
+  "fmTransfers.status.cancelled": "Abgebrochen",
+  "fmTransfers.progress": "{done} / {total} · {rate}/s",
+  "fmTransfers.eta": {
+    "other": "{count} s"
+  },
+  "fmTransfers.title": "Übertragungen",
+  "fmTransfers.show": "Übertragungen anzeigen",
+  "fmTransfers.hide": "Übertragungen ausblenden",
+  "fmTransfers.active": {
+    "other": "{count} aktiv"
+  },
+  "fmTransfers.clearFinished": "Abgeschlossene entfernen",
+  "fmTransfers.progressLabel": "Fortschritt von {name}",
+  "fmTransfers.cancelLabel": "Übertragung von {name} abbrechen",
+  "fmTransfers.cancel": "Abbrechen"
+}

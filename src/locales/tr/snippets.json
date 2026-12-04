@@ -1,0 +1,18 @@
+{
+  "snippets.new": "Yeni komut",
+  "snippets.saved": "Kayıtlı komutlar",
+  "snippets.noEnterTitle": "{command}\n(Enter gönderilmez)",
+  "snippets.runLabel": "{name} komutunu çalıştır",
+  "snippets.typeLabel": "{name} komutunu terminale yaz",
+  "snippets.editFor": "Düzenle: {name}",
+  "snippets.edit": "Düzenle",
+  "snippets.deleteFor": "Sil: {name}",
+  "snippets.empty": "Sık kullandığınız komutları kaydedin; tıklayınca etkin terminale gönderilir.",
+  "snippets.editTitle": "Komutu düzenle",
+  "snippets.name": "Ad",
+  "snippets.command": "Komut",
+  "snippets.multilineHelp": "Çok satırlı komutlar satır satır gönderilir.",
+  "snippets.executeOnEnter": "Enter ile çalıştır",
+  "snippets.deleteTitle": "Komutu sil",
+  "snippets.deleteConfirm": "“{name}” komutu silinecek."
+}

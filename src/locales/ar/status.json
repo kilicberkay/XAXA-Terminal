@@ -1,0 +1,26 @@
+{
+  "status.openConnections": "اتصالات SSH المفتوحة",
+  "status.connections": {
+    "zero": "{count} اتصالًا",
+    "one": "{count} اتصال",
+    "two": "{count} اتصالان",
+    "few": "{count} اتصالات",
+    "many": "{count} اتصالًا",
+    "other": "{count} اتصالًا"
+  },
+  "status.multiExecOn": {
+    "zero": "التنفيذ المتعدد قيد التشغيل: {count} طرفية",
+    "one": "التنفيذ المتعدد قيد التشغيل: {count} طرفية",
+    "two": "التنفيذ المتعدد قيد التشغيل: {count} طرفيتان",
+    "few": "التنفيذ المتعدد قيد التشغيل: {count} طرفيات",
+    "many": "التنفيذ المتعدد قيد التشغيل: {count} طرفية",
+    "other": "التنفيذ المتعدد قيد التشغيل: {count} طرفية"
+  },
+  "status.lockVault": "قفل الخزنة",
+  "status.lockVaultShortcut": "قفل الخزنة ({keys})",
+  "status.switchLight": "التبديل إلى السمة الفاتحة",
+  "status.switchDark": "التبديل إلى السمة الداكنة",
+  "status.lightTheme": "السمة الفاتحة",
+  "status.darkTheme": "السمة الداكنة",
+  "status.settings": "الإعدادات"
+}

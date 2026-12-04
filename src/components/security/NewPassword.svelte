@@ -1,10 +1,11 @@
 <script lang="ts">
   import { GOOD, MIN_PASSWORD, newPasswordErrors, passwordScore, STRENGTH_LABELS } from "../../lib/password";
+  import { rich, t } from "../../lib/i18n.svelte";
   import PasswordInput from "./PasswordInput.svelte";
 
   let {
     id,
-    label = "Ana parola",
+    label,
     value = $bindable(""),
     confirm = $bindable(""),
     tried = false,
@@ -30,11 +31,11 @@
   <div>
     <PasswordInput
       id="{id}-pw"
-      {label}
+      label={label ?? t("password.master")}
       bind:value
       autocomplete="new-password"
       describedby="{id}-strength"
-      error={tried ? errors.password : ""}
+      error={tried && errors.password ? t(errors.password, { min: MIN_PASSWORD }) : ""}
       {autofocus}
       {disabled}
     />
@@ -45,19 +46,20 @@
     </div>
     <p id="{id}-strength" class="help">
       {#if !value}
-        En az {MIN_PASSWORD} karakter. Uzun bir cümle veya karışık karakterler kullanın.
+        {t("password.hint", { min: MIN_PASSWORD })}
       {:else}
-        Güç: <span class="font-medium text-fg-2">{STRENGTH_LABELS[score]}</span>{#if score > 0 && score < GOOD}{" "}—
-          daha uzun bir parola veya büyük harf, rakam ve sembol ekleyin.{/if}
+        {#each rich("password.strength", { label: t(STRENGTH_LABELS[score]) }) as s, i (i)}{#if s.tag}<span
+              class="font-medium text-fg-2">{s.text}</span
+            >{:else}{s.text}{/if}{/each}{#if score > 0 && score < GOOD}{" "}{t("password.weakHint")}{/if}
       {/if}
     </p>
   </div>
   <PasswordInput
     id="{id}-confirm"
-    label="Parolayı tekrarla"
+    label={t("password.confirm")}
     bind:value={confirm}
     autocomplete="new-password"
-    error={tried ? errors.confirm : ""}
+    error={tried && errors.confirm ? t(errors.confirm) : ""}
     {disabled}
   />
 </div>

@@ -1,0 +1,34 @@
+{
+  "fmEditor.saved": "Gespeichert",
+  "fmEditor.dialogLabel": "Bearbeiten: {path}",
+  "fmEditor.unsavedMark": "ungespeichert",
+  "fmEditor.saveTitle": "Speichern (Ctrl+S)",
+  "fmEditor.save": "Speichern",
+  "fmEditor.close": "Schließen",
+  "fmEditor.closeTitle": "Schließen (Esc)",
+  "fmEditor.unsavedChanges": "Sie haben ungespeicherte Änderungen.",
+  "fmEditor.closeWithoutSaving": "Ohne Speichern schließen",
+  "fmEditor.saveAndClose": "Speichern und schließen",
+  "fmEditor.content": "Dateiinhalt",
+  "fmEditor.lines": {
+    "one": "{count} Zeile",
+    "other": "{count} Zeilen"
+  },
+  "fmEditor.chars": {
+    "one": "{count} Zeichen",
+    "other": "{count} Zeichen"
+  },
+  "fmEditor.saving": "Wird gespeichert …",
+  "fmEditor.modified": "Geändert",
+  "fmEditor.extUploading": "Wird hochgeladen …",
+  "fmEditor.extError": "Fehler: {error}",
+  "fmEditor.extUnknown": "unbekannt",
+  "fmEditor.extSavedAt": "Gespeichert {time}",
+  "fmEditor.extOpened": "Geöffnet",
+  "fmEditor.extListLabel": "Im externen Editor geöffnete Dateien",
+  "fmEditor.extTitle": "Externer Editor",
+  "fmEditor.extHelp": "Im Editor gespeicherte Änderungen werden automatisch auf den Server hochgeladen.",
+  "fmEditor.extStopLabel": "Überwachung von {name} beenden",
+  "fmEditor.extStopTitle": "Überwachung beenden und temporäre Datei löschen",
+  "fmEditor.extStop": "Beenden"
+}

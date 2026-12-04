@@ -1,0 +1,6 @@
+{
+  "externalEdit.uploaded": "تم رفع {name} إلى الخادم",
+  "externalEdit.error": "خطأ في التحرير الخارجي",
+  "externalEdit.openFailed": "تعذّر الفتح في المحرر الخارجي: {error}",
+  "externalEdit.stopFailed": "تعذّر الإيقاف: {error}"
+}

@@ -1,0 +1,14 @@
+{
+  "common.close": "Tutup",
+  "common.closeEsc": "Tutup (Esc)",
+  "common.toastError": "Kesalahan:",
+  "common.toastSuccess": "Berhasil:",
+  "common.toastInfo": "Info:",
+  "common.dismissToast": "Tutup notifikasi",
+  "common.delete": "Hapus",
+  "common.dismiss": "Batal",
+  "common.cancel": "Batal",
+  "common.save": "Simpan",
+  "common.loading": "Memuat…",
+  "common.retry": "Coba lagi"
+}

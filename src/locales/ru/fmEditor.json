@@ -1,0 +1,38 @@
+{
+  "fmEditor.saved": "Сохранено",
+  "fmEditor.dialogLabel": "Редактирование: {path}",
+  "fmEditor.unsavedMark": "не сохранено",
+  "fmEditor.saveTitle": "Сохранить (Ctrl+S)",
+  "fmEditor.save": "Сохранить",
+  "fmEditor.close": "Закрыть",
+  "fmEditor.closeTitle": "Закрыть (Esc)",
+  "fmEditor.unsavedChanges": "Есть несохранённые изменения.",
+  "fmEditor.closeWithoutSaving": "Закрыть без сохранения",
+  "fmEditor.saveAndClose": "Сохранить и закрыть",
+  "fmEditor.content": "Содержимое файла",
+  "fmEditor.lines": {
+    "one": "{count} строка",
+    "few": "{count} строки",
+    "many": "{count} строк",
+    "other": "{count} строки"
+  },
+  "fmEditor.chars": {
+    "one": "{count} символ",
+    "few": "{count} символа",
+    "many": "{count} символов",
+    "other": "{count} символа"
+  },
+  "fmEditor.saving": "Сохранение…",
+  "fmEditor.modified": "Изменено",
+  "fmEditor.extUploading": "Загрузка…",
+  "fmEditor.extError": "Ошибка: {error}",
+  "fmEditor.extUnknown": "неизвестно",
+  "fmEditor.extSavedAt": "Сохранено {time}",
+  "fmEditor.extOpened": "Открыто",
+  "fmEditor.extListLabel": "Файлы, открытые во внешнем редакторе",
+  "fmEditor.extTitle": "Внешний редактор",
+  "fmEditor.extHelp": "Изменения, сохранённые в редакторе, автоматически загружаются на сервер.",
+  "fmEditor.extStopLabel": "Прекратить отслеживание {name}",
+  "fmEditor.extStopTitle": "Прекратить отслеживание и удалить временный файл",
+  "fmEditor.extStop": "Стоп"
+}

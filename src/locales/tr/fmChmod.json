@@ -1,0 +1,15 @@
+{
+  "fmChmod.owner": "Sahip",
+  "fmChmod.group": "Grup",
+  "fmChmod.other": "Diğer",
+  "fmChmod.read": "Okuma",
+  "fmChmod.write": "Yazma",
+  "fmChmod.execute": "Çalıştırma",
+  "fmChmod.title": "İzinler",
+  "fmChmod.who": "Kim",
+  "fmChmod.cell": "{who}: {what}",
+  "fmChmod.octal": "Sekizlik (octal)",
+  "fmChmod.help": "Kutular ve sekizlik değer birbirini günceller.",
+  "fmChmod.invalid": "3 veya 4 haneli sekizlik değer girin (ör. 755).",
+  "fmChmod.apply": "Uygula"
+}

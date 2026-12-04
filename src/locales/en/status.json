@@ -1,0 +1,18 @@
+{
+  "status.openConnections": "Open SSH connections",
+  "status.connections": {
+    "one": "{count} connection",
+    "other": "{count} connections"
+  },
+  "status.multiExecOn": {
+    "one": "Multi-exec on: {count} terminal",
+    "other": "Multi-exec on: {count} terminals"
+  },
+  "status.lockVault": "Lock vault",
+  "status.lockVaultShortcut": "Lock vault ({keys})",
+  "status.switchLight": "Switch to light theme",
+  "status.switchDark": "Switch to dark theme",
+  "status.lightTheme": "Light theme",
+  "status.darkTheme": "Dark theme",
+  "status.settings": "Settings"
+}

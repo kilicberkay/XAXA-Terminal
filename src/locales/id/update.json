@@ -1,0 +1,26 @@
+{
+  "update.managed": "Instalasi ini diperbarui oleh pengelola paket (mis. pacman -Syu).",
+  "update.installFailed": "Tidak dapat memasang pembaruan: {error}",
+  "update.restartFailed": "Tidak dapat memulai ulang: {error}",
+  "update.badgeTitle": "Versi baru siap: detail",
+  "update.title": "Pembaruan: v{version}",
+  "update.consentTitle": "Periksa pembaruan secara otomatis?",
+  "update.consentText": "Hanya kueri versi yang dikirim ke GitHub; tidak ada informasi identitas yang dikirim. Anda dapat mengubahnya di Pengaturan.",
+  "update.no": "Tidak",
+  "update.yes": "Ya",
+  "update.newVersion": "Versi baru",
+  "update.currentVersion": "Versi saat ini",
+  "update.releaseDate": "Tanggal rilis",
+  "update.releaseNotes": "Catatan rilis",
+  "update.restartWarning": "Setelah pemasangan, aplikasi dimulai ulang dan sesi SSH yang terbuka ditutup. Tanda tangan paket diverifikasi sebelum pemasangan.",
+  "update.restartWarningLive": {
+    "other": "Setelah pemasangan, aplikasi dimulai ulang dan sesi SSH yang terbuka ditutup ({count} koneksi terbuka saat ini). Tanda tangan paket diverifikasi sebelum pemasangan."
+  },
+  "update.progress": "Progres unduhan",
+  "update.downloading": "Mengunduh…",
+  "update.downloadingPercent": "Mengunduh: {percent}",
+  "update.installed": "Pembaruan terpasang. Mulai ulang untuk menerapkannya.",
+  "update.close": "Tutup",
+  "update.restart": "Mulai ulang",
+  "update.install": "Unduh dan pasang"
+}

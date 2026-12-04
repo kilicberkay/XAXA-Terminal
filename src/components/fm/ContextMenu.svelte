@@ -11,6 +11,7 @@
 </script>
 
 <script lang="ts">
+  import { isRtl } from "../../lib/i18n.svelte";
   import Icon from "../Icon.svelte";
 
   let { x, y, items, onclose }: { x: number; y: number; items: MenuItem[]; onclose: () => void } = $props();
@@ -20,10 +21,11 @@
 
   $effect(() => {
     if (!menu) return;
-    // Pencere kenarından taşmasın
+    // Pencere kenarından taşmasın; sağdan sola dillerde menü imlecin soluna açılır
     const r = menu.getBoundingClientRect();
+    const want = isRtl() ? x - r.width : x;
     pos = {
-      left: Math.max(4, Math.min(x, window.innerWidth - r.width - 4)),
+      left: Math.max(4, Math.min(want, window.innerWidth - r.width - 4)),
       top: Math.max(4, Math.min(y, window.innerHeight - r.height - 4)),
     };
     menu.querySelector<HTMLButtonElement>("button")?.focus();

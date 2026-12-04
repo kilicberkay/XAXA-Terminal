@@ -1,0 +1,17 @@
+{
+  "home.local": "Terminal lokal",
+  "home.localDesc": "Terminal baru dengan shell bawaan",
+  "home.newSsh": "Sesi SSH baru",
+  "home.newSshDesc": "Buat dan simpan profil server",
+  "home.forwards": "Penerusan port",
+  "home.forwardsDesc": "Terowongan lokal dan dinamis (SOCKS)",
+  "home.keyNewLocal": "Terminal lokal baru",
+  "home.keyCloseTab": "Tutup tab",
+  "home.keyNextTab": "Tab berikutnya",
+  "home.keySplit": "Pisahkan terminal",
+  "home.keySidebar": "Bilah sisi",
+  "home.tagline": "SSH, SFTP, dan terminal lokal — dalam satu jendela.",
+  "home.recent": "Terbaru",
+  "home.noRecent": "Belum ada sesi yang tersambung.",
+  "home.shortcuts": "Pintasan"
+}

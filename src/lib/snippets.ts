@@ -6,12 +6,12 @@ export type { Snippet };
 export const LEGACY_SNIPPETS_KEY = "xaxa.snippets";
 export const NAME_MAX = 60;
 
-/** Form hatası; geçerliyse null */
+/** Form hatasının çeviri anahtarı (`t(key, { max: NAME_MAX })` ile gösterilir); geçerliyse null. Modül saf kalsın diye çeviri çağıranda. */
 export function snippetError(name: string, command: string): string | null {
   const n = name.trim();
-  if (!n) return "Ad gerekli";
-  if (n.length > NAME_MAX) return `Ad en fazla ${NAME_MAX} karakter olabilir`;
-  if (!command.trim()) return "Komut gerekli";
+  if (!n) return "snippetsLib.nameRequired";
+  if (n.length > NAME_MAX) return "snippetsLib.nameTooLong";
+  if (!command.trim()) return "snippetsLib.commandRequired";
   return null;
 }
 

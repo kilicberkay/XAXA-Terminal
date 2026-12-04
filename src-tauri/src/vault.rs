@@ -22,10 +22,10 @@ use zeroize::{Zeroize, Zeroizing};
 use crate::profiles::{self, ProfileInput};
 use crate::types::CmdResult;
 
-const LOCKED: &str = "Kasa kilitli";
-const WRONG_PASSWORD: &str = "Ana parola yanlış";
-const WRONG_FILE_PASSWORD: &str = "Dosya parolası yanlış veya dosya bozuk";
-const UNKNOWN_FORMAT: &str = "Dosya biçimi tanınmıyor veya bu sürümle uyumsuz";
+const LOCKED: &str = "err.vault.locked";
+const WRONG_PASSWORD: &str = "err.vault.wrongPassword";
+const WRONG_FILE_PASSWORD: &str = "err.vault.wrongFilePassword";
+const UNKNOWN_FORMAT: &str = "err.vault.unknownFormat";
 
 const VAULT_MAGIC: &[u8; 8] = b"XAXAVLT\0";
 const EXPORT_MAGIC: &[u8; 8] = b"XAXAEXP\0";
@@ -125,21 +125,21 @@ pub struct VaultStatus {
 // ---------- kriptografi ----------
 
 fn random<const N: usize>() -> CmdResult<[u8; N]> {
-    <[u8; N]>::try_generate().map_err(|e| format!("Rastgele sayı üretilemedi: {e}"))
+    <[u8; N]>::try_generate().map_err(|e| crate::err!("err.vault.random", error = e))
 }
 
 fn derive(password: &str, salt: &[u8], kdf: Kdf) -> CmdResult<Zeroizing<[u8; 32]>> {
     let params =
-        Params::new(kdf.m, kdf.t, kdf.p, Some(32)).map_err(|e| format!("Geçersiz KDF parametreleri: {e}"))?;
+        Params::new(kdf.m, kdf.t, kdf.p, Some(32)).map_err(|e| crate::err!("err.vault.kdfParams", error = e))?;
     let mut key = Zeroizing::new([0u8; 32]);
     Argon2::new(Algorithm::Argon2id, Version::V0x13, params)
         .hash_password_into(password.as_bytes(), salt, &mut *key)
-        .map_err(|e| format!("Anahtar türetilemedi: {e}"))?;
+        .map_err(|e| crate::err!("err.vault.derive", error = e))?;
     Ok(key)
 }
 
 fn cipher(key: &[u8; 32]) -> CmdResult<XChaCha20Poly1305> {
-    XChaCha20Poly1305::new_from_slice(key).map_err(|_| "Geçersiz anahtar".to_string())
+    XChaCha20Poly1305::new_from_slice(key).map_err(|_| "err.vault.invalidKey".to_string())
 }
 
 /// Düz metni yeniden ayırmadan (bellekte kopya bırakmadan) serileştirmek için boyut ölçer.
@@ -185,7 +185,7 @@ impl Sealer {
         serde_json::to_writer(&mut *buf, payload).map_err(|e| e.to_string())?;
         cipher(&self.key)?
             .encrypt_in_place(&XNonce::from(nonce), &out, &mut *buf)
-            .map_err(|_| "Şifreleme başarısız".to_string())?;
+            .map_err(|_| "err.vault.encrypt".to_string())?;
         out.extend_from_slice(&buf);
         Ok(out)
     }
@@ -215,7 +215,7 @@ fn unseal(magic: &[u8; 8], bytes: &[u8], password: &str, bad: &str) -> CmdResult
     cipher(&key)?
         .decrypt_in_place(&XNonce::from(nonce), header, &mut *buf)
         .map_err(|_| bad.to_string())?;
-    let payload: Payload = serde_json::from_slice(&buf).map_err(|_| "Kasa içeriği okunamadı".to_string())?;
+    let payload: Payload = serde_json::from_slice(&buf).map_err(|_| "err.vault.payload".to_string())?;
     if payload.version != PAYLOAD_VERSION {
         return Err(UNKNOWN_FORMAT.into());
     }
@@ -224,7 +224,7 @@ fn unseal(magic: &[u8; 8], bytes: &[u8], password: &str, bad: &str) -> CmdResult
 
 fn check_password(password: &str) -> CmdResult<()> {
     if password.chars().count() < MIN_PASSWORD_CHARS {
-        return Err(format!("Parola en az {MIN_PASSWORD_CHARS} karakter olmalı"));
+        return Err(crate::err!("err.vault.passwordMin", min = MIN_PASSWORD_CHARS));
     }
     Ok(())
 }
@@ -243,13 +243,13 @@ fn ensure_private_dir(dir: &Path) -> CmdResult<()> {
     builder.recursive(true);
     #[cfg(unix)]
     std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
-    builder.create(dir).map_err(|e| format!("Yapılandırma klasörü oluşturulamadı: {e}"))
+    builder.create(dir).map_err(|e| crate::err!("err.vault.mkdir", error = e))
 }
 
 /// Atomik yazım: aynı klasörde 0600 geçici dosya, fsync, ardından rename.
 fn write_atomic(path: &Path, bytes: &[u8]) -> CmdResult<()> {
-    let dir = path.parent().ok_or("Geçersiz dosya yolu")?;
-    let name = path.file_name().ok_or("Geçersiz dosya yolu")?.to_string_lossy();
+    let dir = path.parent().ok_or("err.fs.invalidPath")?;
+    let name = path.file_name().ok_or("err.fs.invalidPath")?.to_string_lossy();
     let tmp = dir.join(format!(".{name}.{}.tmp", uuid::Uuid::new_v4()));
     let mut opts = fs::OpenOptions::new();
     opts.write(true).create_new(true);
@@ -265,7 +265,7 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> CmdResult<()> {
         .and_then(|_| fs::rename(&tmp, path));
     if let Err(e) = result {
         let _ = fs::remove_file(&tmp);
-        return Err(format!("Dosya yazılamadı ({}): {e}", path.display()));
+        return Err(crate::err!("err.fs.writePath", path = path.display(), error = e));
     }
     #[cfg(unix)]
     if let Err(e) = fs::File::open(dir).and_then(|d| d.sync_all()) {
@@ -277,7 +277,7 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> CmdResult<()> {
 fn remove_if_exists(path: &Path) -> CmdResult<()> {
     match fs::remove_file(path) {
         Err(e) if e.kind() != io::ErrorKind::NotFound => {
-            Err(format!("Dosya silinemedi ({}): {e}", path.display()))
+            Err(crate::err!("err.fs.deletePath", path = path.display(), error = e))
         }
         _ => Ok(()),
     }
@@ -286,7 +286,7 @@ fn remove_if_exists(path: &Path) -> CmdResult<()> {
 fn absolute(path: &str) -> CmdResult<&Path> {
     let p = Path::new(path);
     if !p.is_absolute() {
-        return Err("Mutlak dosya yolu gerekli".into());
+        return Err("err.fs.absoluteFile".into());
     }
     Ok(p)
 }
@@ -296,26 +296,26 @@ fn absolute(path: &str) -> CmdResult<&Path> {
 fn validate_snippet(s: &Snippet) -> CmdResult<()> {
     let chars = |x: &str| x.chars().count();
     if s.id.is_empty() || chars(&s.id) > 64 || s.id.chars().any(char::is_control) {
-        return Err("Geçersiz komut kimliği".into());
+        return Err("err.snippet.invalidId".into());
     }
     if s.name.trim().is_empty() || chars(&s.name) > 60 || s.name.chars().any(char::is_control) {
-        return Err("Komut adı 1-60 karakter olmalı".into());
+        return Err("err.snippet.name".into());
     }
     if s.command.trim().is_empty() || chars(&s.command) > 10000 {
-        return Err("Komut 1-10000 karakter olmalı".into());
+        return Err("err.snippet.command".into());
     }
     Ok(())
 }
 
 fn validate_snippets(list: &[Snippet]) -> CmdResult<()> {
     if list.len() > MAX_SNIPPETS {
-        return Err(format!("En fazla {MAX_SNIPPETS} komut kaydedilebilir"));
+        return Err(crate::err!("err.snippet.max", max = MAX_SNIPPETS));
     }
     let mut ids = HashSet::new();
     for s in list {
         validate_snippet(s)?;
         if !ids.insert(s.id.as_str()) {
-            return Err("Yinelenen komut kimliği".into());
+            return Err("err.snippet.duplicate".into());
         }
     }
     Ok(())
@@ -427,7 +427,7 @@ impl Vault {
         match fs::read(&path) {
             Ok(old) => write_atomic(&self.backup_path(), &old)?,
             Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-            Err(e) => return Err(format!("Kasa okunamadı: {e}")),
+            Err(e) => return Err(crate::err!("err.vault.read", error = e)),
         }
         write_atomic(&path, &bytes)
     }
@@ -446,8 +446,8 @@ impl Vault {
 
     fn create(&mut self, password: &str) -> CmdResult<()> {
         check_password(password)?;
-        if self.path().try_exists().map_err(|e| format!("Kasa denetlenemedi: {e}"))? {
-            return Err("Kasa zaten var".into());
+        if self.path().try_exists().map_err(|e| crate::err!("err.vault.check", error = e))? {
+            return Err("err.vault.exists".into());
         }
         let mut data = Payload::empty();
         let mut ids = HashSet::new();
@@ -460,7 +460,7 @@ impl Vault {
         match fs::read_to_string(self.legacy_known_hosts()) {
             Ok(s) => data.known_hosts = s,
             Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-            Err(e) => return Err(format!("Eski known_hosts okunamadı: {e}")),
+            Err(e) => return Err(crate::err!("err.vault.legacyKnownHosts", error = e)),
         }
         let sealer = Sealer::new(password, self.kdf)?;
         self.write(&sealer, &data)?;
@@ -479,8 +479,8 @@ impl Vault {
     fn unlock(&mut self, password: &str) -> CmdResult<()> {
         let bytes = match fs::read(self.path()) {
             Ok(b) => b,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Err("Kasa bulunamadı".into()),
-            Err(e) => return Err(format!("Kasa okunamadı: {e}")),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Err("err.vault.notFound".into()),
+            Err(e) => return Err(crate::err!("err.vault.read", error = e)),
         };
         match unseal(VAULT_MAGIC, &bytes, password, WRONG_PASSWORD) {
             Ok((sealer, data)) => {
@@ -516,7 +516,7 @@ impl Vault {
         let sealer = Sealer::new(next, self.kdf)?;
         self.write(&sealer, &u.data)?;
         // Eski parolayla açılan yedek bırakma: parola sızdığı için değiştirilmiş olabilir.
-        write_atomic(&self.backup_path(), &fs::read(self.path()).map_err(|e| format!("Kasa okunamadı: {e}"))?)?;
+        write_atomic(&self.backup_path(), &fs::read(self.path()).map_err(|e| crate::err!("err.vault.read", error = e))?)?;
         if let Some(u) = self.open.as_mut() {
             u.sealer = sealer;
         }
@@ -544,11 +544,11 @@ impl Vault {
     fn import(&mut self, path: &str, password: &str) -> CmdResult<usize> {
         let path = absolute(path)?;
         self.data()?;
-        let size = fs::metadata(path).map_err(|e| format!("Dosya okunamadı: {e}"))?.len();
+        let size = fs::metadata(path).map_err(|e| crate::err!("err.fs.read", error = e))?.len();
         if size > MAX_IMPORT_BYTES {
-            return Err("Dosya çok büyük".into());
+            return Err("err.fs.tooBig".into());
         }
-        let bytes = fs::read(path).map_err(|e| format!("Dosya okunamadı: {e}"))?;
+        let bytes = fs::read(path).map_err(|e| crate::err!("err.fs.read", error = e))?;
         let (_, incoming) = unseal(EXPORT_MAGIC, &bytes, password, WRONG_FILE_PASSWORD)?;
         self.update(|d| Ok(merge(d, &incoming)))
     }
@@ -567,18 +567,18 @@ static GLOBAL: OnceLock<Global> = OnceLock::new();
 
 /// `setup` içinden bir kez çağrılır.
 pub fn init(app: &AppHandle) -> CmdResult<()> {
-    let config_dir = app.path().app_config_dir().map_err(|e| format!("Yapılandırma klasörü bulunamadı: {e}"))?;
-    let data_dir = app.path().app_data_dir().map_err(|e| format!("Veri klasörü bulunamadı: {e}"))?;
+    let config_dir = app.path().app_config_dir().map_err(|e| crate::err!("err.vault.configDir", error = e))?;
+    let data_dir = app.path().app_data_dir().map_err(|e| crate::err!("err.vault.dataDir", error = e))?;
     let global = Global {
         vault: Mutex::new(Vault::new(config_dir, data_dir, KDF_DEFAULT)),
         gate: Mutex::new(()),
         app: app.clone(),
     };
-    GLOBAL.set(global).map_err(|_| "Kasa zaten başlatıldı".to_string())
+    GLOBAL.set(global).map_err(|_| "err.vault.alreadyInit".to_string())
 }
 
 fn global() -> CmdResult<&'static Global> {
-    GLOBAL.get().ok_or_else(|| "Kasa başlatılmadı".into())
+    GLOBAL.get().ok_or_else(|| "err.vault.notInit".into())
 }
 
 fn lock_ignoring_poison<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -590,23 +590,23 @@ fn vault() -> CmdResult<MutexGuard<'static, Vault>> {
     Ok(lock_ignoring_poison(&global()?.vault))
 }
 
-/// Kilitliyken Err("Kasa kilitli").
+/// Kilitliyken Err("err.vault.locked").
 pub fn read<T>(f: impl FnOnce(&Payload) -> CmdResult<T>) -> CmdResult<T> {
     f(vault()?.data()?)
 }
 
-/// Değiştirir ve diske kaydeder (aynı kilit altında). Kilitliyken Err("Kasa kilitli").
+/// Değiştirir ve diske kaydeder (aynı kilit altında). Kilitliyken Err("err.vault.locked").
 pub fn update<T>(f: impl FnOnce(&mut Payload) -> CmdResult<T>) -> CmdResult<T> {
     vault()?.update(f)
 }
 
-/// Kasadaki known_hosts içeriği (OpenSSH biçimi; yoksa boş). Kilitliyken Err("Kasa kilitli").
+/// Kasadaki known_hosts içeriği (OpenSSH biçimi; yoksa boş). Kilitliyken Err("err.vault.locked").
 pub fn known_hosts_get() -> CmdResult<String> {
     read(|d| Ok(d.known_hosts.clone()))
 }
 
 /// known_hosts'u kasa kilidi altında oku-değiştir-yaz: `f` yeni içeriği (Some) ya da değişiklik yok (None) döndürür.
-/// Aynı kilit known_hosts_remove'u da korur; eşzamanlı ekleme/kaldırma birbirini ezmez. Kilitliyken Err("Kasa kilitli").
+/// Aynı kilit known_hosts_remove'u da korur; eşzamanlı ekleme/kaldırma birbirini ezmez. Kilitliyken Err("err.vault.locked").
 pub fn known_hosts_update(f: impl FnOnce(&str) -> CmdResult<Option<String>>) -> CmdResult<()> {
     update(|d| apply_known_hosts(d, f))
 }
@@ -614,7 +614,7 @@ pub fn known_hosts_update(f: impl FnOnce(&str) -> CmdResult<Option<String>>) -> 
 fn apply_known_hosts(d: &mut Payload, f: impl FnOnce(&str) -> CmdResult<Option<String>>) -> CmdResult<()> {
     if let Some(content) = f(&d.known_hosts)? {
         if content.len() > MAX_KNOWN_HOSTS_BYTES {
-            return Err("known_hosts çok büyük".into());
+            return Err("err.knownHosts.tooBig".into());
         }
         d.known_hosts = content;
     }
@@ -756,7 +756,7 @@ mod tests {
         assert_eq!(v.status(), VaultStatus { exists: false, unlocked: false, legacy_profiles: false });
         assert!(v.create("kisa").is_err());
         v.create(PW).unwrap();
-        assert!(v.create(PW).unwrap_err().contains("zaten"));
+        assert_eq!(v.create(PW).unwrap_err(), "err.vault.exists");
         assert_eq!(v.status(), VaultStatus { exists: true, unlocked: true, legacy_profiles: false });
         assert!(!v.backup_path().exists());
 
@@ -894,7 +894,7 @@ mod tests {
 
         let file = t.0.join("disa.xaxa");
         let file_str = file.display().to_string();
-        assert!(a.export("disa.xaxa", PW).unwrap_err().contains("Mutlak"));
+        assert_eq!(a.export("disa.xaxa", PW).unwrap_err(), "err.fs.absoluteFile");
         assert!(a.export(&file_str, "kisa").is_err());
         a.export(&file_str, PW).unwrap();
 
@@ -1166,11 +1166,11 @@ mod tests {
         let s = Sealer::new(PW, TINY).unwrap();
         assert_eq!(
             unseal_err(&seal_bytes(&s, b"{bozuk"), PW).as_deref(),
-            Some("Kasa içeriği okunamadı")
+            Some("err.vault.payload")
         );
         assert_eq!(
             unseal_err(&seal_bytes(&s, b"{}"), PW).as_deref(),
-            Some("Kasa içeriği okunamadı")
+            Some("err.vault.payload")
         );
         let mut future = Payload::empty();
         future.version = PAYLOAD_VERSION + 1;
@@ -1184,7 +1184,7 @@ mod tests {
     fn unlock_edge_cases() {
         let t = temp();
         let mut v = vault_in(&t);
-        assert_eq!(v.unlock(PW).unwrap_err(), "Kasa bulunamadı");
+        assert_eq!(v.unlock(PW).unwrap_err(), "err.vault.notFound");
         assert_eq!(v.fails, 0);
         v.create(PW).unwrap();
         // Açıkken de dosyadan doğrulanır: yanlış parolada kasa açık kalır, sayaç artar.
@@ -1213,9 +1213,9 @@ mod tests {
         fs::remove_file(v.path()).unwrap();
         fs::create_dir(v.path()).unwrap();
         let mut fresh = vault_in(&t);
-        assert!(fresh.unlock(PW).unwrap_err().starts_with("Kasa okunamadı"));
+        assert!(fresh.unlock(PW).unwrap_err().starts_with("err.vault.read|"));
         assert!(fresh.status().exists);
-        assert!(fresh.create(PW).unwrap_err().contains("zaten"));
+        assert_eq!(fresh.create(PW).unwrap_err(), "err.vault.exists");
     }
 
     #[test]
@@ -1371,7 +1371,7 @@ mod tests {
                 Ok(())
             })
             .unwrap_err();
-        assert!(e.starts_with("Kasa okunamadı"), "{e}");
+        assert!(e.starts_with("err.vault.read|"), "{e}");
         assert_eq!(snippet_ids(&v), ["a", "b"]);
         assert_eq!(fs::read(v.backup_path()).unwrap(), before.1);
 
@@ -1379,7 +1379,7 @@ mod tests {
         assert!(
             write_atomic(&v.path(), b"x")
                 .unwrap_err()
-                .starts_with("Dosya yazılamadı")
+                .starts_with("err.fs.writePath|")
         );
         let leftovers = fs::read_dir(&v.config_dir)
             .unwrap()
@@ -1461,8 +1461,8 @@ mod tests {
         add_snippet(&mut v, "s1");
         let file = t.0.join("disa.xaxa");
         let f = file.display().to_string();
-        assert!(v.import("goreli.xaxa", PW).unwrap_err().contains("Mutlak"));
-        assert!(v.import(&f, PW).unwrap_err().starts_with("Dosya okunamadı"));
+        assert_eq!(v.import("goreli.xaxa", PW).unwrap_err(), "err.fs.absoluteFile");
+        assert!(v.import(&f, PW).unwrap_err().starts_with("err.fs.read|"));
         assert!(v.export(&f, "kisa").is_err());
         assert!(!file.exists());
         assert!(
@@ -1488,13 +1488,13 @@ mod tests {
         // Boyut sınırı (seyrek dosya): sınırın üstü okunmadan reddedilir, sınır kendisi okunur.
         let sparse = fs::File::create(&file).unwrap();
         sparse.set_len(MAX_IMPORT_BYTES + 1).unwrap();
-        assert_eq!(v.import(&f, PW).unwrap_err(), "Dosya çok büyük");
+        assert_eq!(v.import(&f, PW).unwrap_err(), "err.fs.tooBig");
         sparse.set_len(MAX_IMPORT_BYTES).unwrap();
         assert_eq!(v.import(&f, PW).unwrap_err(), UNKNOWN_FORMAT);
         assert!(
             v.import(&t.0.display().to_string(), PW)
                 .unwrap_err()
-                .starts_with("Dosya okunamadı")
+                .starts_with("err.fs.read|")
         );
         // Başarısız içe aktarmalar kasayı ve yanlış parola sayacını değiştirmez.
         assert_eq!(snippet_ids(&v), ["s1"]);
@@ -1560,7 +1560,7 @@ mod tests {
         assert!(
             apply_known_hosts(&mut d, |_| Ok(Some(big.clone())))
                 .unwrap_err()
-                .contains("büyük")
+                .contains("err.knownHosts.tooBig")
         );
         assert_eq!(d.known_hosts, "eski\n");
         apply_known_hosts(&mut d, |old| {
@@ -1578,7 +1578,7 @@ mod tests {
         fs::create_dir_all(&v.data_dir).unwrap();
         // Bozuk eski dosya: kasa oluşturulmaz, dosya silinmez (veri kaybı yok); sıfırlama temizler.
         fs::write(v.legacy_profiles(), "{bozuk").unwrap();
-        assert!(v.create(PW).unwrap_err().contains("bozuk"));
+        assert!(v.create(PW).unwrap_err().starts_with("err.profile.corrupt|"));
         assert!(!v.path().exists() && v.legacy_profiles().exists());
         v.reset().unwrap();
         assert!(!v.legacy_profiles().exists());
@@ -1612,7 +1612,7 @@ mod tests {
         assert!(
             v2.create(PW)
                 .unwrap_err()
-                .starts_with("Eski known_hosts okunamadı")
+                .starts_with("err.vault.legacyKnownHosts|")
         );
         assert!(!v2.path().exists() && v2.legacy_known_hosts().exists());
     }
@@ -1634,7 +1634,7 @@ mod tests {
 // ---------- güvenilen sunucu anahtarları ekranı ----------
 
 /// known_hosts'ta hash'lenmiş (`|1|…`) adların gösterimi.
-const HASHED_HOST: &str = "(gizlenmiş ad)";
+const HASHED_HOST: &str = "err.knownHosts.hashed";
 
 #[derive(Serialize, Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "camelCase")]
@@ -1681,7 +1681,8 @@ fn list_known_hosts(text: &str) -> Vec<KnownHost> {
             })
         })
         .collect();
-    out.sort();
+    // Gizlenmiş adlar başta (anahtar metni sıralamayı belirlemesin)
+    out.sort_by(|a, b| (a.host != HASHED_HOST).cmp(&(b.host != HASHED_HOST)).then_with(|| a.cmp(b)));
     out.dedup();
     out
 }
@@ -1715,7 +1716,7 @@ fn remove_known_host(text: &str, host: &str, fingerprint: &str) -> CmdResult<Str
     }
 }
 
-/// Kasadaki güvenilen sunucu anahtarları (host'a göre sıralı). Kilitliyken Err("Kasa kilitli").
+/// Kasadaki güvenilen sunucu anahtarları (host'a göre sıralı). Kilitliyken Err("err.vault.locked").
 #[tauri::command(async)]
 pub fn known_hosts_list() -> CmdResult<Vec<KnownHost>> {
     read(|d| Ok(list_known_hosts(&d.known_hosts)))

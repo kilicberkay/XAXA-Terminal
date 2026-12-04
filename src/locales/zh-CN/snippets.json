@@ -1,0 +1,18 @@
+{
+  "snippets.new": "新建片段",
+  "snippets.saved": "已保存的片段",
+  "snippets.noEnterTitle": "{command}\n（不发送 Enter）",
+  "snippets.runLabel": "运行片段 {name}",
+  "snippets.typeLabel": "将片段 {name} 输入到终端",
+  "snippets.editFor": "编辑：{name}",
+  "snippets.edit": "编辑",
+  "snippets.deleteFor": "删除：{name}",
+  "snippets.empty": "保存常用命令；点击即可发送到当前终端。",
+  "snippets.editTitle": "编辑片段",
+  "snippets.name": "名称",
+  "snippets.command": "命令",
+  "snippets.multilineHelp": "多行命令将逐行发送。",
+  "snippets.executeOnEnter": "按 Enter 运行",
+  "snippets.deleteTitle": "删除片段",
+  "snippets.deleteConfirm": "将删除片段“{name}”。"
+}

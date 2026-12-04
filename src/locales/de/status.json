@@ -1,0 +1,18 @@
+{
+  "status.openConnections": "Offene SSH-Verbindungen",
+  "status.connections": {
+    "one": "{count} Verbindung",
+    "other": "{count} Verbindungen"
+  },
+  "status.multiExecOn": {
+    "one": "Multi-Exec aktiv: {count} Terminal",
+    "other": "Multi-Exec aktiv: {count} Terminals"
+  },
+  "status.lockVault": "Tresor sperren",
+  "status.lockVaultShortcut": "Tresor sperren ({keys})",
+  "status.switchLight": "Zum hellen Design wechseln",
+  "status.switchDark": "Zum dunklen Design wechseln",
+  "status.lightTheme": "Helles Design",
+  "status.darkTheme": "Dunkles Design",
+  "status.settings": "Einstellungen"
+}

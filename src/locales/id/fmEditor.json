@@ -1,0 +1,32 @@
+{
+  "fmEditor.saved": "Tersimpan",
+  "fmEditor.dialogLabel": "Edit: {path}",
+  "fmEditor.unsavedMark": "belum disimpan",
+  "fmEditor.saveTitle": "Simpan (Ctrl+S)",
+  "fmEditor.save": "Simpan",
+  "fmEditor.close": "Tutup",
+  "fmEditor.closeTitle": "Tutup (Esc)",
+  "fmEditor.unsavedChanges": "Ada perubahan yang belum disimpan.",
+  "fmEditor.closeWithoutSaving": "Tutup tanpa menyimpan",
+  "fmEditor.saveAndClose": "Simpan dan tutup",
+  "fmEditor.content": "Isi berkas",
+  "fmEditor.lines": {
+    "other": "{count} baris"
+  },
+  "fmEditor.chars": {
+    "other": "{count} karakter"
+  },
+  "fmEditor.saving": "Menyimpan…",
+  "fmEditor.modified": "Diubah",
+  "fmEditor.extUploading": "Mengunggah…",
+  "fmEditor.extError": "Kesalahan: {error}",
+  "fmEditor.extUnknown": "tidak diketahui",
+  "fmEditor.extSavedAt": "Disimpan {time}",
+  "fmEditor.extOpened": "Dibuka",
+  "fmEditor.extListLabel": "Berkas yang terbuka di editor eksternal",
+  "fmEditor.extTitle": "Editor eksternal",
+  "fmEditor.extHelp": "Perubahan yang Anda simpan di editor diunggah ke server secara otomatis.",
+  "fmEditor.extStopLabel": "Berhenti memantau {name}",
+  "fmEditor.extStopTitle": "Berhenti memantau dan hapus berkas sementara",
+  "fmEditor.extStop": "Berhenti"
+}

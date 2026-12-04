@@ -210,7 +210,7 @@ async fn sftp_transfer_cancel_mid_way() {
     cancel("e2e-iptal-down");
     gate.open.close();
     let r = tokio::time::timeout(WAIT, task).await.unwrap().unwrap();
-    assert_eq!(r, Err("İptal edildi".into()));
+    assert_eq!(r, Err("err.sftp.cancelled".into()));
     assert_eq!(std::fs::read_to_string(&dest).unwrap(), "eski içerik");
     assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1, ".part dosyası kaldı");
     assert_eq!(sftp::active_transfers(&app().state()), 0);
@@ -236,7 +236,7 @@ async fn sftp_transfer_cancel_mid_way() {
     cancel("e2e-iptal-up");
     gate.open.close();
     let r = tokio::time::timeout(WAIT, task).await.unwrap().unwrap();
-    assert_eq!(r, Err("İptal edildi".into()));
+    assert_eq!(r, Err("err.sftp.cancelled".into()));
     assert_eq!(
         std::fs::read_to_string(root.join("hedef.bin")).unwrap(),
         "eski uzak içerik"
@@ -269,7 +269,7 @@ async fn sftp_transfer_cancel_while_planning() {
     cancel("e2e-iptal-plan");
     gate.open.close();
     let r = tokio::time::timeout(WAIT, task).await.unwrap().unwrap();
-    assert_eq!(r, Err("İptal edildi".into()));
+    assert_eq!(r, Err("err.sftp.cancelled".into()));
     assert!(!dest.join("alt/a.txt").exists());
     assert_eq!(sftp::active_transfers(&app().state()), 0);
     disconnect(&c).await;
@@ -307,7 +307,7 @@ async fn sftp_server_disconnect_mid_transfer() {
         .unwrap();
     assert!(
         r.as_ref()
-            .is_err_and(|e| e.starts_with("Dosya hatası") || e.starts_with("SFTP hatası")),
+            .is_err_and(|e| e.starts_with("err.fs.error|") || e.starts_with("err.sftp.error|")),
         "{r:?}"
     );
     assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0, ".part dosyası kaldı");
@@ -328,7 +328,7 @@ async fn sftp_permission_denied() {
         let c = connect_ok(&req(&b)).await;
         let s = Sftp(c.clone());
         let denied = format!("{}/{DENIED}", s.home().await.trim_end_matches('/'));
-        let denied_err = Err("Erişim reddedildi".to_string());
+        let denied_err = Err("err.fs.denied".to_string());
         assert_eq!(
             s.upload(&local.join("a.txt"), &format!("{denied}/a.txt"), "e2e-yasak-1")
                 .await,
@@ -399,7 +399,7 @@ async fn sftp_chmod_and_modes() {
 
         assert_eq!(
             s.chmod(&format!("{base}/yok"), 0o600).await,
-            Err("Dosya veya klasör bulunamadı".into())
+            Err("err.fs.notFound".into())
         );
         s.remove(&base, true).await.unwrap();
         disconnect(&c).await;
@@ -494,12 +494,12 @@ async fn sftp_text_limits() {
             b.name
         );
         s.write(&p("fazla.txt"), &"a".repeat(LIMIT + 1)).await.unwrap();
-        assert_eq!(s.read(&p("fazla.txt")).await, Err("Dosya 5 MiB'tan büyük".into()));
+        assert_eq!(s.read(&p("fazla.txt")).await, Err("err.sftp.tooBig".into()));
         s.upload(&bin, &p("ikili.bin"), "e2e-ikili").await.unwrap();
-        assert_eq!(s.read(&p("ikili.bin")).await, Err("Dosya metin değil".into()));
+        assert_eq!(s.read(&p("ikili.bin")).await, Err("err.sftp.notText".into()));
         s.write(&p("boş.txt"), "").await.unwrap();
         assert_eq!(s.read(&p("boş.txt")).await.unwrap(), "");
-        assert_eq!(s.read(&p("yok.txt")).await, Err("Dosya veya klasör bulunamadı".into()));
+        assert_eq!(s.read(&p("yok.txt")).await, Err("err.fs.notFound".into()));
 
         // Klasörün üzerine kaydetme reddedilir; klasör yerinde kalır.
         s.mkdir(&p("klasör")).await.unwrap();
@@ -507,7 +507,7 @@ async fn sftp_text_limits() {
         assert!(
             s.write(&p("klasör"), "x")
                 .await
-                .is_err_and(|e| e.starts_with("Hedef bir klasör"))
+                .is_err_and(|e| e.starts_with("err.fs.targetIsDir|"))
         );
         assert_eq!(s.read(&p("klasör/iç.txt")).await.unwrap(), "iç");
         assert!(no_temp_files(&s.names(&base).await), "{}", b.name);
@@ -540,7 +540,7 @@ async fn sftp_rename_and_delete() {
         assert_eq!(s.read(&p("d/c.txt")).await.unwrap(), "A");
         assert_eq!(
             s.rename(&p("yok"), &p("z")).await,
-            Err("Dosya veya klasör bulunamadı".into())
+            Err("err.fs.notFound".into())
         );
 
         // Özyinelemeli silme: iç içe klasörler, boş klasörler, dosyalar.
@@ -549,16 +549,16 @@ async fn sftp_rename_and_delete() {
         }
         s.write(&p("d/e/f/g/derin.txt"), "derin").await.unwrap();
         s.write(&p("d/e/x.txt"), "x").await.unwrap();
-        assert_eq!(s.remove(&p("d"), false).await, Err("Klasör boş değil".into()));
+        assert_eq!(s.remove(&p("d"), false).await, Err("err.fs.notEmpty".into()));
         s.remove(&p("d"), true).await.unwrap();
         assert_eq!(s.names(&base).await, ["b.txt"]);
         s.remove(&p("d/boş"), true).await.unwrap_err();
         assert_eq!(
             s.remove(&p("yok"), false).await,
-            Err("Dosya veya klasör bulunamadı".into())
+            Err("err.fs.notFound".into())
         );
         for bad in ["", ".", "..", "/", "./"] {
-            assert_eq!(s.remove(bad, true).await, Err("Bu yol silinemez".into()), "{bad:?}");
+            assert_eq!(s.remove(bad, true).await, Err("err.fs.protected".into()), "{bad:?}");
         }
         s.remove(&base, true).await.unwrap();
         disconnect(&c).await;

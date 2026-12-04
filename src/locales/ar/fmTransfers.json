@@ -1,0 +1,31 @@
+{
+  "fmTransfers.status.queued": "في الانتظار",
+  "fmTransfers.status.running": "جارٍ النقل",
+  "fmTransfers.status.done": "اكتمل",
+  "fmTransfers.status.error": "خطأ",
+  "fmTransfers.status.cancelled": "أُلغي",
+  "fmTransfers.progress": "{done} / {total} · {rate}/s",
+  "fmTransfers.eta": {
+    "zero": "{count} ث",
+    "one": "{count} ث",
+    "two": "{count} ث",
+    "few": "{count} ث",
+    "many": "{count} ث",
+    "other": "{count} ث"
+  },
+  "fmTransfers.title": "عمليات النقل",
+  "fmTransfers.show": "إظهار عمليات النقل",
+  "fmTransfers.hide": "إخفاء عمليات النقل",
+  "fmTransfers.active": {
+    "zero": "{count} نشطة",
+    "one": "{count} نشطة",
+    "two": "{count} نشطتان",
+    "few": "{count} نشطة",
+    "many": "{count} نشطة",
+    "other": "{count} نشطة"
+  },
+  "fmTransfers.clearFinished": "مسح المكتملة",
+  "fmTransfers.progressLabel": "تقدم {name}",
+  "fmTransfers.cancelLabel": "إلغاء نقل {name}",
+  "fmTransfers.cancel": "إلغاء"
+}

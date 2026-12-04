@@ -1,0 +1,15 @@
+{
+  "fmChmod.owner": "所有者",
+  "fmChmod.group": "用户组",
+  "fmChmod.other": "其他用户",
+  "fmChmod.read": "读取",
+  "fmChmod.write": "写入",
+  "fmChmod.execute": "执行",
+  "fmChmod.title": "权限",
+  "fmChmod.who": "对象",
+  "fmChmod.cell": "{who}：{what}",
+  "fmChmod.octal": "八进制",
+  "fmChmod.help": "复选框与八进制值会相互同步更新。",
+  "fmChmod.invalid": "请输入 3 位或 4 位八进制值（例如 755）。",
+  "fmChmod.apply": "应用"
+}

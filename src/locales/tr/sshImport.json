@@ -1,0 +1,25 @@
+{
+  "sshImport.usernameRequired": "Kullanıcı adı gerekli",
+  "sshImport.importedFailed": {
+    "other": "{count} oturum içe aktarıldı, {failed} başarısız"
+  },
+  "sshImport.imported": {
+    "other": "{count} oturum içe aktarıldı"
+  },
+  "sshImport.title": "~/.ssh/config içe aktar",
+  "sshImport.empty": "~/.ssh/config dosyasında içe aktarılabilecek bir Host girdisi bulunamadı (joker karakterli girdiler atlanır).",
+  "sshImport.group": "Grup",
+  "sshImport.optional": "İsteğe bağlı",
+  "sshImport.select": "Seç",
+  "sshImport.name": "Ad",
+  "sshImport.connection": "Bağlantı",
+  "sshImport.key": "Anahtar",
+  "sshImport.importRow": "{name} içe aktar",
+  "sshImport.exists": "Zaten var",
+  "sshImport.userPlaceholder": "kullanıcı",
+  "sshImport.usernameFor": "{name} kullanıcı adı",
+  "sshImport.importCount": {
+    "other": "{count} oturumu içe aktar"
+  },
+  "sshImport.import": "İçe aktar"
+}

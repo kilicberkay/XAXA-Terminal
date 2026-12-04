@@ -1,0 +1,14 @@
+{
+  "fmMenu.edit": "تحرير",
+  "fmMenu.openExternal": "فتح في محرر خارجي",
+  "fmMenu.cdHere": "الانتقال إلى هنا في الطرفية",
+  "fmMenu.download": "تنزيل",
+  "fmMenu.uploadEllipsis": "رفع…",
+  "fmMenu.upload": "رفع",
+  "fmMenu.rename": "إعادة تسمية",
+  "fmMenu.permissions": "الأذونات…",
+  "fmMenu.delete": "حذف",
+  "fmMenu.copyPath": "نسخ المسار",
+  "fmMenu.newFolder": "مجلد جديد",
+  "fmMenu.refresh": "تحديث"
+}

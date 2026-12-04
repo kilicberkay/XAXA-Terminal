@@ -1,0 +1,40 @@
+{
+  "sshImport.usernameRequired": "اسم المستخدم مطلوب",
+  "sshImport.importedFailed": {
+    "zero": "تم استيراد {count} جلسة، وفشل {failed}",
+    "one": "تم استيراد {count} جلسة، وفشل {failed}",
+    "two": "تم استيراد {count} جلستين، وفشل {failed}",
+    "few": "تم استيراد {count} جلسات، وفشل {failed}",
+    "many": "تم استيراد {count} جلسة، وفشل {failed}",
+    "other": "تم استيراد {count} جلسة، وفشل {failed}"
+  },
+  "sshImport.imported": {
+    "zero": "تم استيراد {count} جلسة",
+    "one": "تم استيراد {count} جلسة",
+    "two": "تم استيراد {count} جلستين",
+    "few": "تم استيراد {count} جلسات",
+    "many": "تم استيراد {count} جلسة",
+    "other": "تم استيراد {count} جلسة"
+  },
+  "sshImport.title": "استيراد ~/.ssh/config",
+  "sshImport.empty": "لم يُعثر على إدخالات Host قابلة للاستيراد في ~/.ssh/config (تُتخطى الإدخالات التي تحتوي على أحرف بدل).",
+  "sshImport.group": "المجموعة",
+  "sshImport.optional": "اختياري",
+  "sshImport.select": "تحديد",
+  "sshImport.name": "الاسم",
+  "sshImport.connection": "الاتصال",
+  "sshImport.key": "المفتاح",
+  "sshImport.importRow": "استيراد {name}",
+  "sshImport.exists": "موجود بالفعل",
+  "sshImport.userPlaceholder": "user",
+  "sshImport.usernameFor": "اسم مستخدم {name}",
+  "sshImport.importCount": {
+    "zero": "استيراد {count} جلسة",
+    "one": "استيراد {count} جلسة",
+    "two": "استيراد {count} جلستين",
+    "few": "استيراد {count} جلسات",
+    "many": "استيراد {count} جلسة",
+    "other": "استيراد {count} جلسة"
+  },
+  "sshImport.import": "استيراد"
+}

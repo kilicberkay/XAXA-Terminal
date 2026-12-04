@@ -1,0 +1,15 @@
+{
+  "fmChmod.owner": "Propriétaire",
+  "fmChmod.group": "Groupe",
+  "fmChmod.other": "Autres",
+  "fmChmod.read": "Lecture",
+  "fmChmod.write": "Écriture",
+  "fmChmod.execute": "Exécution",
+  "fmChmod.title": "Permissions",
+  "fmChmod.who": "Qui",
+  "fmChmod.cell": "{who} : {what}",
+  "fmChmod.octal": "Octal",
+  "fmChmod.help": "Les cases à cocher et la valeur octale se mettent à jour mutuellement.",
+  "fmChmod.invalid": "Saisissez une valeur octale à 3 ou 4 chiffres (p. ex. 755).",
+  "fmChmod.apply": "Appliquer"
+}

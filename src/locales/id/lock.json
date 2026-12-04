@@ -1,0 +1,18 @@
+{
+  "lock.titleSetup": "Buat kata sandi utama",
+  "lock.titleLocked": "Brankas terkunci",
+  "lock.titleOpening": "Membuka brankas",
+  "lock.stateFailed": "Tidak dapat memperoleh status brankas: {error}",
+  "lock.retry": "Coba lagi",
+  "lock.loading": "Memuat…",
+  "lock.setupInfo": "Sesi, kata sandi, entri known_hosts, dan perintah Anda dienkripsi di perangkat ini dengan kata sandi utama Anda. Jika Anda lupa, semuanya <b>tidak dapat dipulihkan</b>.",
+  "lock.legacyMigrate": "Sesi Anda yang sudah ada akan dipindahkan ke brankas.",
+  "lock.checkUpdates": "Periksa pembaruan secara otomatis (hanya kueri versi yang dikirim ke GitHub)",
+  "lock.enterPassword": "Masukkan kata sandi utama Anda untuk melanjutkan.",
+  "lock.sessionsRunning": "Sesi yang terbuka tetap berjalan di latar belakang.",
+  "lock.creating": "Membuat…",
+  "lock.unlocking": "Membuka kunci…",
+  "lock.create": "Buat brankas",
+  "lock.unlock": "Buka kunci",
+  "lock.forgot": "Saya lupa kata sandi utama"
+}

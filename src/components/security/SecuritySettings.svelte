@@ -3,6 +3,7 @@
   import { open as openFile, save as saveFile } from "@tauri-apps/plugin-dialog";
   import { api } from "../../lib/api";
   import { loadProfiles, loadSnippets } from "../../lib/app.svelte";
+  import { rich, t } from "../../lib/i18n.svelte";
   import { newPasswordErrors } from "../../lib/password";
   import { AUTO_LOCK_OPTIONS, settings } from "../../lib/settings.svelte";
   import { errorText, toast } from "../../lib/toast.svelte";
@@ -15,11 +16,11 @@
 
   type Action = "change" | "export" | "import";
   const TITLES: Record<Action, string> = {
-    change: "Ana parolayı değiştir",
-    export: "Şifreli dışa aktar",
-    import: "İçe aktar",
+    change: "security.changeTitle",
+    export: "security.exportTitle",
+    import: "security.importTitle",
   };
-  const FILTERS = [{ name: "XAXA dışa aktarma", extensions: ["xaxa-export"] }];
+  const filters = () => [{ name: t("security.exportFilter"), extensions: ["xaxa-export"] }];
 
   const uid = $props.id();
   let action = $state<Action>("change");
@@ -35,7 +36,7 @@
   let busy = $state(false);
   let error = $state("");
 
-  const currentError = $derived(tried && !current ? "Parola gerekli" : "");
+  const currentError = $derived(tried && !current ? t("security.passwordRequired") : "");
 
   function clear(): void {
     current = next = confirm = "";
@@ -52,7 +53,11 @@
 
   async function pickExport(): Promise<void> {
     try {
-      const p = await saveFile({ title: "Şifreli dışa aktar", defaultPath: "xaxa-yedek.xaxa-export", filters: FILTERS });
+      const p = await saveFile({
+        title: t("security.exportTitle"),
+        defaultPath: t("security.exportFileName"),
+        filters: filters(),
+      });
       if (p) show("export", p);
     } catch (e) {
       toast(errorText(e), "error");
@@ -61,7 +66,7 @@
 
   async function pickImport(): Promise<void> {
     try {
-      const p = await openFile({ title: "İçe aktar", multiple: false, directory: false, filters: FILTERS });
+      const p = await openFile({ title: t("security.importTitle"), multiple: false, directory: false, filters: filters() });
       if (typeof p === "string") show("import", p);
     } catch (e) {
       toast(errorText(e), "error");
@@ -82,13 +87,13 @@
     try {
       if (a === "change") {
         await api.vaultChangePassword(cur, nw);
-        toast("Ana parola değiştirildi", "success");
+        toast(t("security.changed"), "success");
       } else if (a === "export") {
         await api.vaultExport(path, nw);
-        toast("Şifreli dışa aktarma kaydedildi", "success");
+        toast(t("security.exported"), "success");
       } else {
         const n = await api.vaultImport(path, cur);
-        toast(`${n} profil eklendi`, "success");
+        toast(t("security.imported", { count: n }), "success");
         await Promise.all([loadProfiles(), loadSnippets()]);
       }
       dlgOpen = false;
@@ -105,23 +110,23 @@
 
 <div class="space-y-4">
   <div>
-    <label class="label" for="{uid}-autolock">Hareketsizlikte otomatik kilitle</label>
+    <label class="label" for="{uid}-autolock">{t("security.autoLock")}</label>
     <select id="{uid}-autolock" class="field w-48" bind:value={settings.autoLockMinutes} aria-describedby="{uid}-autolock-help">
       {#each AUTO_LOCK_OPTIONS as m (m)}
-        <option value={m}>{m === 0 ? "Hiçbir zaman" : `${m} dakika`}</option>
+        <option value={m}>{m === 0 ? t("security.never") : t("security.minutes", { count: m })}</option>
       {/each}
     </select>
     <p id="{uid}-autolock-help" class="help">
-      Kasa kilitlenince açık oturumlar arka planda sürer. Elle kilitlemek için <span class="kbd">Ctrl+Shift+L</span>
+      {#each rich("security.autoLockHelp", { keys: "Ctrl+Shift+L" }) as s, i (i)}{#if s.tag}<span class="kbd" dir="ltr"
+            >{s.text}</span
+          >{:else}{s.text}{/if}{/each}
     </p>
   </div>
 
   <div class="flex items-start justify-between gap-4">
     <div>
-      <label class="text-sm text-fg" for="{uid}-cp">Ekran görüntüsü koruması</label>
-      <p id="{uid}-cp-help" class="help">
-        Windows/macOS'ta ekran kaydı ve görüntüsünde pencere boş görünür. Linux'ta desteklenmez.
-      </p>
+      <label class="text-sm text-fg" for="{uid}-cp">{t("security.contentProtection")}</label>
+      <p id="{uid}-cp-help" class="help">{t("security.contentProtectionHelp")}</p>
     </div>
     <input
       id="{uid}-cp"
@@ -135,8 +140,8 @@
 
   <div class="flex items-start justify-between gap-4">
     <div>
-      <p class="text-sm text-fg" id="{uid}-kh">Güvenilen sunucu anahtarları</p>
-      <p id="{uid}-kh-help" class="help">Bağlantıda onayladığınız sunucu anahtarlarını görüntüleyin veya kaldırın.</p>
+      <p class="text-sm text-fg" id="{uid}-kh">{t("security.khTitle")}</p>
+      <p id="{uid}-kh-help" class="help">{t("security.khHelp")}</p>
     </div>
     <button
       type="button"
@@ -145,45 +150,46 @@
       aria-describedby="{uid}-kh-help"
       onclick={() => (knownHostsOpen = true)}
     >
-      <Icon name="shield" size={14} /><span id="{uid}-kh-btn">Yönet…</span>
+      <Icon name="shield" size={14} /><span id="{uid}-kh-btn">{t("security.manage")}</span>
     </button>
   </div>
 
   <div class="flex flex-wrap gap-2">
-    <button type="button" class="btn" onclick={() => show("change")}><Icon name="key" size={14} />Ana parolayı değiştir</button>
-    <button type="button" class="btn" onclick={pickExport}><Icon name="download" size={14} />Dışa aktar (şifreli)</button>
-    <button type="button" class="btn" onclick={pickImport}><Icon name="upload" size={14} />İçe aktar</button>
+    <button type="button" class="btn" onclick={() => show("change")}><Icon name="key" size={14} />{t("security.changeTitle")}</button>
+    <button type="button" class="btn" onclick={pickExport}><Icon name="download" size={14} />{t("security.exportButton")}</button>
+    <button type="button" class="btn" onclick={pickImport}><Icon name="upload" size={14} />{t("security.importTitle")}</button>
   </div>
 
   <div class="rounded-lg border border-red-300 p-3 dark:border-red-900" role="group" aria-labelledby="{uid}-danger">
-    <h4 id="{uid}-danger" class="text-sm font-semibold text-danger">Tehlikeli bölge</h4>
+    <h4 id="{uid}-danger" class="text-sm font-semibold text-danger">{t("security.dangerZone")}</h4>
     <div class="mt-1 flex items-center justify-between gap-4">
-      <p class="help mt-0">Tüm oturumları, parolaları ve komutları kalıcı olarak siler.</p>
+      <p class="help mt-0">{t("security.resetHelp")}</p>
       <button type="button" class="btn btn-danger shrink-0" onclick={() => (resetOpen = true)}>
-        <Icon name="trash" size={14} />Kasayı sıfırla
+        <Icon name="trash" size={14} />{t("security.resetTitle")}
       </button>
     </div>
   </div>
 </div>
 
-<Modal bind:open={dlgOpen} title={TITLES[action]} onclose={clear}>
+<Modal bind:open={dlgOpen} title={t(TITLES[action])} onclose={clear}>
   <form id="{uid}-form" class="space-y-3" onsubmit={submit} novalidate>
     {#if action !== "change"}
-      <p class="text-xs text-muted">Dosya: <span class="font-mono break-all text-fg-2">{path}</span></p>
+      <p class="text-xs text-muted">
+        {#each rich("security.file", { path }) as s, i (i)}{#if s.tag}<span class="font-mono break-all text-fg-2" dir="ltr"
+              >{s.text}</span
+            >{:else}{s.text}{/if}{/each}
+      </p>
     {/if}
     {#if action === "export"}
       <div class="flex gap-2 rounded-lg border border-warn-line bg-warn-soft p-3 text-xs text-warn-fg">
         <Icon name="alert" size={14} class="mt-0.5 text-warn-strong" />
-        <p>
-          Dosya tüm oturumları ve kayıtlı parolaları içerir. Ana parolanızdan farklı, güçlü bir parola seçin; bu parolayı
-          unutursanız dosya açılamaz.
-        </p>
+        <p>{t("security.exportWarning")}</p>
       </div>
     {/if}
     {#if action !== "export"}
       <PasswordInput
         id="{uid}-cur"
-        label={action === "change" ? "Mevcut ana parola" : "Dosya parolası"}
+        label={t(action === "change" ? "security.currentPassword" : "security.filePassword")}
         bind:value={current}
         autocomplete={action === "change" ? "current-password" : "off"}
         error={currentError}
@@ -194,7 +200,7 @@
     {#if action !== "import"}
       <NewPassword
         id="{uid}-new"
-        label={action === "change" ? "Yeni ana parola" : "Dosya parolası"}
+        label={t(action === "change" ? "security.newPassword" : "security.filePassword")}
         bind:value={next}
         bind:confirm
         {tried}
@@ -205,10 +211,10 @@
     {#if error}<p class="field-error" role="alert">{error}</p>{/if}
   </form>
   {#snippet footer()}
-    <button type="button" class="btn" onclick={() => (dlgOpen = false)}>Vazgeç</button>
+    <button type="button" class="btn" onclick={() => (dlgOpen = false)}>{t("security.cancel")}</button>
     <button type="submit" form="{uid}-form" class="btn btn-primary" disabled={busy}>
       {#if busy}<Icon name="refresh" size={14} class="animate-spin" />{/if}
-      {action === "change" ? "Değiştir" : action === "export" ? "Dışa aktar" : "İçe aktar"}
+      {t(action === "change" ? "security.change" : action === "export" ? "security.export" : "security.importTitle")}
     </button>
   {/snippet}
 </Modal>
