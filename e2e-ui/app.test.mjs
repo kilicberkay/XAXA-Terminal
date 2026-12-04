@@ -1,0 +1,229 @@
+// Gerçek uygulama uçtan uca testleri: derlenmiş ikili tauri-driver ile başlatılır, gerçek arayüz sürülür.
+// Adımlar sıralıdır ve aynı yalıtılmış kasayı paylaşır.
+// Çalıştırma: npm run tauri build -- --debug --no-bundle && node --test e2e-ui/
+// (tauri-driver ~/.cargo/bin'de, WebKitWebDriver PATH'te ya da XAXA_E2E_NATIVE_DRIVER ile)
+import assert from "node:assert/strict";
+import { rmSync } from "node:fs";
+import { after, before, describe, test } from "node:test";
+import * as h from "./helpers.mjs";
+
+const { By, Key, button, click, field, label, text, type, visible, waitFor } = h;
+
+const PASSWORD = "E2e-Dogru-Parola-2026!";
+const tabs = By.css("header [data-tab]");
+let d = null;
+
+/** Hata olursa ekran görüntüsü alan test adımı */
+const step = (name, fn, opts = {}) => test(name, opts, () => h.shotOnFail(() => d, name, fn));
+
+async function restart() {
+  await h.quit(d);
+  d = null;
+  d = await h.launch();
+  await visible(d, text("Kasa kilitli"), { timeout: 30_000 });
+  await h.unlock(d, PASSWORD);
+}
+
+async function closeAllTabs() {
+  while ((await d.findElements(tabs)).length) {
+    const n = (await d.findElements(tabs)).length;
+    await click(d, By.css('[aria-label^="Sekmeyi kapat"]'));
+    await waitFor(async () => (await d.findElements(tabs)).length < n, { message: "sekme kapandı" });
+  }
+}
+
+/**
+ * Kenar çubuğundaki oturumun "Diğer işlemler" menüsünden bir işlem seçer. Satıra tıklamak onu odaklar ve
+ * işlem düğmelerini gösterir. Sağ tık (Actions contextClick) kullanılmaz: WebKitWebDriver'da ardından gelen
+ * klavye girdisinde Shift ve Enter kayboluyor.
+ */
+async function profileMenu(name, item) {
+  await click(d, By.xpath(`//nav[@aria-label="Oturum listesi"]//button[.//span[normalize-space()="${name}"]]`));
+  await click(d, label(`Diğer işlemler: ${name}`));
+  await click(d, By.xpath(`//*[@role="menuitem"][normalize-space()="${item}"]`));
+}
+
+const profileRow = (name) => By.xpath(`//nav[@aria-label="Oturum listesi"]//span[normalize-space()="${name}"]`);
+
+async function openSettings() {
+  await click(d, label("Ayarlar"));
+  await visible(d, By.css('dialog[aria-label="Ayarlar"]'));
+}
+
+async function closeDialog(title) {
+  await click(d, By.css(`dialog[aria-label="${title}"] [aria-label="Kapat"]`));
+  await waitFor(async () => !(await d.findElement(By.css(`dialog[aria-label="${title}"]`)).isDisplayed()), {
+    message: `${title} kapandı`,
+  });
+}
+
+before(async () => {
+  await h.startDriver();
+});
+
+after(async () => {
+  if (d) await h.quit(d);
+  h.stopDriver();
+  // shortcut: WebKit ağ süreci çıkışta depolamayı birkaç saniye içinde yazar; süreç izlenmiyor, sabit bekleme
+  await h.sleep(3000);
+  rmSync(h.home, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 });
+});
+
+describe("XAXA Terminal (gerçek uygulama)", () => {
+  step("ilk açılış: kasa oluşturulur, ana pencere açılır", async () => {
+    d = await h.launch();
+    await visible(d, text("Ana parola oluşturun"), { timeout: 30_000 });
+    await type(d, field("Ana parola"), PASSWORD);
+    await type(d, field("Parolayı tekrarla"), PASSWORD);
+    // Güncelleme denetimi kapalı: test ağa çıkmaz
+    const updates = await visible(d, By.css('dialog[aria-labelledby="lock-title"] input[type="checkbox"]'));
+    if (await updates.isSelected()) await updates.click();
+    assert.equal(await updates.isSelected(), false);
+    await click(d, button("Kasayı oluştur"));
+    await h.waitMain(d);
+    await visible(d, text("SSH, SFTP ve yerel terminal"));
+  });
+
+  step("kilit: Ctrl+Shift+L, yanlış parola hata verir, doğru parola açar", async () => {
+    await h.ctrlShift(d, "l");
+    await visible(d, text("Kasa kilitli"));
+    await type(d, By.id("lock-pw"), "yanlis-parola");
+    await click(d, button("Kilidi aç"));
+    const err = await visible(d, By.id("lock-pw-err"));
+    assert.match(await err.getText(), /yanlış/i);
+    await h.unlock(d, PASSWORD);
+  });
+
+  step("yerel terminal: komut çıktısı ve Ctrl+Shift+F araması", async () => {
+    await click(d, label("Yeni yerel terminal"));
+    await h.typeInTerminal(d, "echo xaxa-$((6*7))\n");
+    // Yazılan komut "xaxa-42" içermez: eşleşme yalnızca kabuğun gerçek çıktısından gelebilir
+    const found = await h.searchTerminal(d, "xaxa-42");
+    assert.ok(found);
+    // DOM çizicisinde (WebGL yoksa) metin satırlarda da görünür
+    const rows = await h.terminalRowsText(d);
+    if (rows) assert.match(rows, /xaxa-42/);
+  });
+
+  step("oturum profili: oluştur, düzenle, sil", async () => {
+    await click(d, label("Yeni oturum"));
+    await visible(d, By.css('dialog[aria-label="Yeni SSH oturumu"]'));
+    await type(d, field("Ad"), "e2e-profil");
+    await type(d, field("Sunucu"), "ornek.invalid");
+    await type(d, field("Kullanıcı adı"), "deneme");
+    await click(d, button("Kaydet"));
+    await visible(d, profileRow("e2e-profil"));
+
+    await profileMenu("e2e-profil", "Düzenle");
+    await visible(d, By.css('dialog[aria-label="Oturumu düzenle"]'));
+    await type(d, field("Ad"), "e2e-profil-2");
+    await type(d, field("Port"), "2200");
+    await click(d, button("Kaydet"));
+    await visible(d, profileRow("e2e-profil-2"));
+    await visible(d, text("deneme@ornek.invalid:2200"));
+
+    await profileMenu("e2e-profil-2", "Sil");
+    await click(d, By.xpath('//dialog[@aria-label="Oturumu sil"]//button[normalize-space()="Sil"]'));
+    await visible(d, text("Henüz kayıtlı oturum yok"));
+  });
+
+  step("ayarlar: tema ve Oturumlar anahtarları yeniden başlatmada korunur; kasa da korunur", async () => {
+    const dark = await h.isDark(d);
+    await click(d, label(dark ? "Açık temaya geç" : "Koyu temaya geç"));
+    // Dalga geçişi (View Transition) bitene kadar üstteki katman tıklamaları yutar
+    await waitFor(
+      () => d.executeScript("return !document.documentElement.classList.contains('theme-reveal')"),
+      { message: "tema geçişi bitti" },
+    );
+    assert.equal(await h.isDark(d), !dark);
+
+    await openSettings();
+    const reconnect = await visible(d, field("Kopunca yeniden bağlan"));
+    assert.equal(await reconnect.isSelected(), true);
+    await reconnect.click();
+    assert.equal(await reconnect.isSelected(), false);
+    assert.equal(await (await visible(d, field("Sekmeleri geri yükle"))).isSelected(), true);
+    await closeDialog("Ayarlar");
+
+    await restart();
+    assert.equal(await h.isDark(d), !dark);
+    await openSettings();
+    assert.equal(await (await visible(d, field("Kopunca yeniden bağlan"))).isSelected(), false);
+    assert.equal(await (await visible(d, field("Sekmeleri geri yükle"))).isSelected(), true);
+    await closeDialog("Ayarlar");
+  });
+
+  step("sekmeleri geri yükle: 2 yerel sekme yeniden başlatmada geri gelir", async () => {
+    await closeAllTabs();
+    await click(d, label("Yeni yerel terminal"));
+    await click(d, label("Yeni yerel terminal"));
+    await waitFor(async () => (await d.findElements(tabs)).length === 2, { message: "2 sekme" });
+    await restart();
+    await waitFor(async () => (await d.findElements(tabs)).length === 2, { message: "2 sekme geri yüklendi" });
+    await visible(d, By.css(".xterm-screen"));
+  });
+});
+
+// Gerçek OpenSSH sunucusu (CI): XAXA_E2E_SSH=host:port, XAXA_E2E_USER ve XAXA_E2E_PASSWORD (ya da XAXA_E2E_KEY)
+const sshEnv = process.env.XAXA_E2E_SSH;
+const sshUser = process.env.XAXA_E2E_USER;
+const sshPassword = process.env.XAXA_E2E_PASSWORD;
+const sshKey = process.env.XAXA_E2E_KEY;
+const skipSsh = !(sshEnv && sshUser && (sshPassword || sshKey)) && "XAXA_E2E_SSH, XAXA_E2E_USER ve XAXA_E2E_PASSWORD (ya da XAXA_E2E_KEY) tanımlı değil";
+
+describe("SSH (gerçek OpenSSH sunucusu)", { skip: skipSsh }, () => {
+  const [sshHost, sshPort = "22"] = (sshEnv ?? "").split(/:(?=\d+$)/);
+  const dir = `xaxa-e2e-${process.pid}`;
+
+  step("bağlan: sunucu anahtarına güven, kabukta komut çalışır", async () => {
+    await click(d, label("Yeni oturum"));
+    await type(d, field("Ad"), "e2e-ssh");
+    await type(d, field("Sunucu"), sshHost);
+    await type(d, field("Port"), sshPort);
+    await type(d, field("Kullanıcı adı"), sshUser);
+    if (!sshPassword) {
+      await click(d, button("Özel anahtar"));
+      await type(d, field("Özel anahtar dosyası"), sshKey);
+    }
+    await click(d, button("Kaydet"));
+    await profileMenu("e2e-ssh", "SSH terminali");
+
+    await visible(d, By.css('dialog[aria-label="Bilinmeyen sunucu anahtarı"]'), { timeout: 30_000 });
+    await click(d, button("Güven ve bağlan"));
+    if (sshPassword) {
+      await type(d, field("Parola"), sshPassword);
+      await click(d, button("Bağlan"));
+    }
+    // printf: uzak kullanıcının kabuğu ne olursa olsun (sh, bash, fish) aynı çıktı; girdi "ssh-42" içermez
+    await h.typeInTerminal(d, "printf 'ssh-%s\\n' 42\n");
+    assert.ok(await h.searchTerminal(d, "ssh-42", 30_000));
+  });
+
+  step("SFTP paneli ev klasörünü listeler, klasör oluşturur", async () => {
+    const pane = await visible(d, By.css('section[aria-label="Uzak dosyalar"]'), { timeout: 30_000 });
+    const pathInput = await pane.findElement(By.css('[aria-label="Uzak yol"]'));
+    await waitFor(async () => /^\/.+/.test(await pathInput.getAttribute("value")), { message: "uzak ev klasörü" });
+    await pane.findElement(By.css('[aria-label="Yeni klasör"]')).click();
+    const dialog = await visible(d, By.css('dialog[aria-label="Yeni klasör"]'));
+    await dialog.findElement(By.css("input")).sendKeys(dir);
+    await dialog.findElement(By.xpath('.//button[normalize-space()="Oluştur"]')).click();
+    await visible(d, By.xpath(`//table[@aria-label="Uzak dosya listesi"]//span[normalize-space()="${dir}"]`));
+    // Temizlik: klasör kabuktan silinir; çıktı da silmenin gerçekten olduğunu doğrular
+    await h.typeInTerminal(d, `rmdir ${dir} && printf 'silindi-%s\\n' 42\n`);
+    assert.ok(await h.searchTerminal(d, "silindi-42", 30_000));
+  });
+
+  step("known_hosts: kayıt listelenir ve kaldırılır", async () => {
+    await openSettings();
+    await click(d, button("Yönet…"));
+    const dlg = await visible(d, By.css('dialog[aria-label="Güvenilen sunucu anahtarları"]'));
+    const remove = await waitFor(async () => (await dlg.findElements(By.css('[aria-label$="anahtarını kaldır"]')))[0], {
+      message: "known_hosts kaydı",
+    });
+    assert.match(await remove.getAttribute("aria-label"), new RegExp(sshHost.replace(/\./g, "\\.")));
+    await remove.click();
+    await click(d, By.xpath('//dialog[@aria-label="Anahtarı kaldır"]//button[normalize-space()="Kaldır"]'));
+    await visible(d, text("Henüz güvenilen sunucu anahtarı yok"));
+    await d.actions().sendKeys(Key.ESCAPE).perform();
+  });
+});
