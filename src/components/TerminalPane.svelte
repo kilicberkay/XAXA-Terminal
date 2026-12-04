@@ -2,6 +2,7 @@
   import { onMount } from "svelte";
   import { Terminal, type ITheme } from "@xterm/xterm";
   import { FitAddon } from "@xterm/addon-fit";
+  import { WebglAddon } from "@xterm/addon-webgl";
   import { api } from "../lib/api";
   import {
     app,
@@ -115,6 +116,14 @@
       fit = new FitAddon();
       t.loadAddon(fit);
       t.open(host);
+      // GPU çizimi yoğun çıktıda çok daha hızlı; WebGL yoksa veya bağlam kaybolursa varsayılan DOM çizimine dönülür
+      try {
+        const gl = new WebglAddon();
+        gl.onContextLoss(() => gl.dispose());
+        t.loadAddon(gl);
+      } catch {
+        // WebGL desteklenmiyor: DOM çizimi
+      }
       t.attachCustomKeyEventHandler((e) => {
         if (e.type !== "keydown" || !e.ctrlKey || !e.shiftKey || e.altKey) return true;
         if (e.code === "KeyC") copy();
