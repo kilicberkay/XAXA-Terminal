@@ -97,7 +97,8 @@ struct LocalTerm {
     master: Mutex<Option<Box<dyn MasterPty + Send>>>,
     writer: Mutex<Box<dyn Write + Send>>,
     /// Süreç bitip toplandıktan sonra None (yeniden kullanılmış PID'e sinyal gitmesin).
-    killer: Mutex<Option<Box<dyn ChildKiller + Send + Sync>>>,
+    killer: Arc<Mutex<Option<Box<dyn ChildKiller + Send + Sync>>>>,
+    pid: Option<u32>,
 }
 
 impl TermHandle for LocalTerm {
@@ -124,6 +125,20 @@ impl TermHandle for LocalTerm {
         {
             // Süreç zaten bitmişse hata beklenir; sonuç waiter iş parçacığından gelir.
             let _ = k.kill();
+        }
+        // SIGHUP'u yok sayan kabuk (trap '' HUP) süreç, PTY ve iş parçacığı sızdırmasın.
+        #[cfg(unix)]
+        if let Some(pid) = self.pid {
+            let killer = self.killer.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_secs(2));
+                // Kilit tutulurken waiter süreci toplayıp killer'ı bırakamaz; Some ise süreç hâlâ bizim.
+                if let Ok(k) = killer.lock()
+                    && k.is_some()
+                {
+                    let _ = std::process::Command::new("kill").args(["-KILL", &pid.to_string()]).status();
+                }
+            });
         }
     }
 }
@@ -172,6 +187,7 @@ pub fn local_open<R: Runtime>(
     drop(pair.slave);
 
     let killer = child.clone_killer();
+    let pid = child.process_id();
     let setup = pair.master.try_clone_reader().and_then(|r| Ok((r, pair.master.take_writer()?)));
     let (mut reader, writer) = match setup {
         Ok(rw) => rw,
@@ -187,7 +203,8 @@ pub fn local_open<R: Runtime>(
     let handle = Arc::new(LocalTerm {
         master: Mutex::new(Some(pair.master)),
         writer: Mutex::new(writer),
-        killer: Mutex::new(Some(killer)),
+        killer: Arc::new(Mutex::new(Some(killer))),
+        pid,
     });
     terms.insert(id.clone(), handle.clone());
 
@@ -428,6 +445,19 @@ mod tests {
             // SIGHUP ile sonlanan süreç portable-pty'de 1 koduyla raporlanır.
             assert_eq!(wait_event(&app, &exits, "termId", &id)["code"], 1);
             term_close(app.state(), id).unwrap();
+        }
+
+        #[test]
+        fn pty_close_kills_shell_ignoring_hup() {
+            let app = mock_app();
+            let exits = collect(&app, "term-exit");
+            let (id, out) = open(&app, None, 80, 24).unwrap();
+            send(&app, &id, "trap '' HUP; echo tuzak-$((40+2))");
+            wait_output(&app, &out, "tuzak-42");
+
+            term_close(app.state(), id.clone()).unwrap();
+            // SIGHUP yok sayılır; ~2 sn sonra SIGKILL ile sonlanır ve term-exit gelir.
+            assert!(wait_event(&app, &exits, "termId", &id)["termId"] == id);
         }
 
         #[test]
