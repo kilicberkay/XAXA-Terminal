@@ -98,6 +98,8 @@ struct LocalTerm {
     writer: Mutex<Box<dyn Write + Send>>,
     /// Süreç bitip toplandıktan sonra None (yeniden kullanılmış PID'e sinyal gitmesin).
     killer: Arc<Mutex<Option<Box<dyn ChildKiller + Send + Sync>>>>,
+    /// Yalnızca unix: SIGHUP'u yok sayan kabuğa SIGKILL için (Windows'ta kill zaten TerminateProcess).
+    #[cfg_attr(not(unix), allow(dead_code))]
     pid: Option<u32>,
 }
 
