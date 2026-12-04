@@ -709,6 +709,20 @@ pub fn ssh_trust_host_key(
     Ok(())
 }
 
+/// 2FA / keyboard-interactive: bekleyen girişe kullanıcının yanıtlarını iletir. STUB: SSH ajanı gerçekler.
+#[tauri::command]
+pub async fn ssh_auth_respond(pending_id: String, responses: Vec<String>) -> CmdResult<ConnectResult> {
+    let _ = (pending_id, responses);
+    Err("henüz uygulanmadı".into())
+}
+
+/// Bekleyen etkileşimli girişi iptal eder. STUB.
+#[tauri::command]
+pub async fn ssh_auth_cancel(pending_id: String) -> CmdResult<()> {
+    let _ = pending_id;
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn ssh_disconnect(app: AppHandle, conn_id: String) -> CmdResult<()> {
     if let Some(conn) = close_conn(&app, &conn_id, None) {
@@ -773,6 +787,7 @@ async fn shell_reader(app: AppHandle, id: String, mut r: ChannelReadHalf, on_dat
     while let Some(msg) = r.wait().await {
         match msg {
             ChannelMsg::Data { data } | ChannelMsg::ExtendedData { data, .. } => {
+                crate::session_log::tee(&id, &data);
                 let _ = on_data.send(InvokeResponseBody::Raw(data.to_vec()));
             }
             ChannelMsg::ExitStatus { exit_status } => code = i32::try_from(exit_status).ok(),

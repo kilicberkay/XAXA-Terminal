@@ -976,3 +976,167 @@ mod tests {
         assert!(v.get("knownHosts").is_some());
     }
 }
+
+// ---------- güvenilen sunucu anahtarları ekranı ----------
+
+/// known_hosts'ta hash'lenmiş (`|1|…`) adların gösterimi.
+const HASHED_HOST: &str = "(gizlenmiş ad)";
+
+#[derive(Serialize, Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(rename_all = "camelCase")]
+pub struct KnownHost {
+    /// known_hosts'ta yazıldığı gibi (`host`, `[host]:port`) ya da HASHED_HOST
+    host: String,
+    algorithm: String,
+    /// `SHA256:…` (OpenSSH biçimi)
+    fingerprint: String,
+}
+
+/// `adlar algoritma base64 [yorum]` → (adlar, algoritma, SHA256 parmak izi).
+/// Yorum, boş, @işaretli (@cert-authority/@revoked: uygulama bunları ne yazar ne kullanır) ve anahtarı
+/// çözülemeyen satırlar None: listede görünmez, kaldırmada olduğu gibi korunur.
+fn parse_known_host_line(line: &str) -> Option<(&str, &str, String)> {
+    let line = line.trim_start();
+    if line.starts_with('#') || line.starts_with('@') {
+        return None;
+    }
+    let mut f = line.split_whitespace();
+    let (names, algo, b64) = (f.next()?, f.next()?, f.next()?);
+    let key = russh::keys::PublicKey::from_openssh(&format!("{algo} {b64}")).ok()?;
+    Some((names, algo, key.fingerprint(russh::keys::HashAlg::Sha256).to_string()))
+}
+
+fn shown_host(name: &str) -> &str {
+    if name.starts_with('|') {
+        HASHED_HOST
+    } else {
+        name
+    }
+}
+
+/// Her ad + anahtar için bir kayıt; aynı görünen kayıtlar birleştirilir (kaldırma da hepsini siler).
+fn list_known_hosts(text: &str) -> Vec<KnownHost> {
+    let mut out: Vec<KnownHost> = text
+        .lines()
+        .filter_map(parse_known_host_line)
+        .flat_map(|(names, algo, fingerprint)| {
+            names.split(',').filter(|n| !n.is_empty()).map(move |n| KnownHost {
+                host: shown_host(n).into(),
+                algorithm: algo.into(),
+                fingerprint: fingerprint.clone(),
+            })
+        })
+        .collect();
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// Bu ad + parmak izi eşleşmesini siler: çok adlı satırda yalnızca ad çıkarılır, son ad gidince satır silinir.
+fn remove_known_host(text: &str, host: &str, fingerprint: &str) -> CmdResult<String> {
+    let mut out = String::with_capacity(text.len());
+    let mut removed = false;
+    for line in text.lines() {
+        if let Some((names, _, fp)) = parse_known_host_line(line) {
+            let all: Vec<&str> = names.split(',').collect();
+            let kept: Vec<&str> = all.iter().copied().filter(|n| n.is_empty() || shown_host(n) != host).collect();
+            if fp == fingerprint && kept.len() < all.len() {
+                removed = true;
+                if !kept.is_empty() {
+                    // ad alanı, baştaki boşluk atılmış satırın ilk alanıdır; kalan (anahtar, yorum) aynen korunur
+                    out.push_str(&kept.join(","));
+                    out.push_str(&line.trim_start()[names.len()..]);
+                    out.push('\n');
+                }
+                continue;
+            }
+        }
+        out.push_str(line);
+        out.push('\n');
+    }
+    if removed {
+        Ok(out)
+    } else {
+        Err("Eşleşen sunucu anahtarı bulunamadı".into())
+    }
+}
+
+/// Kasadaki güvenilen sunucu anahtarları (host'a göre sıralı). Kilitliyken Err("Kasa kilitli").
+#[tauri::command(async)]
+pub fn known_hosts_list() -> CmdResult<Vec<KnownHost>> {
+    read(|d| Ok(list_known_hosts(&d.known_hosts)))
+}
+
+/// host: listedeki biçim (`host`, `[host]:port` veya gizlenmiş ad); yalnızca bu ad + parmak izi silinir.
+#[tauri::command(async)]
+pub fn known_hosts_remove(host: String, fingerprint: String) -> CmdResult<()> {
+    update(|d| {
+        d.known_hosts = remove_known_host(&d.known_hosts, &host, &fingerprint)?;
+        Ok(())
+    })
+}
+
+#[cfg(test)]
+mod known_hosts_tests {
+    use super::*;
+
+    const ED: &str = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJdD7y3aLq454yWBdwLWbieU1ebz9/cu7/QEXn9OIeZJ";
+
+    fn fp() -> String {
+        parse_known_host_line(&format!("h {ED}")).unwrap().2
+    }
+
+    fn kh(host: &str) -> KnownHost {
+        KnownHost { host: host.into(), algorithm: "ssh-ed25519".into(), fingerprint: fp() }
+    }
+
+    #[test]
+    fn parse_list() {
+        assert!(fp().starts_with("SHA256:"));
+        let text = format!(
+            "# yorum\n\n@cert-authority *.x {ED}\nzeta,[alfa]:2222 {ED} yorum\n|1|c2FsdA==|aGFzaA== {ED}\nbozuk ssh-ed25519 ???\nzeta {ED}\n"
+        );
+        assert_eq!(list_known_hosts(&text), vec![kh(HASHED_HOST), kh("[alfa]:2222"), kh("zeta")]);
+        assert!(list_known_hosts("").is_empty());
+    }
+
+    #[test]
+    fn remove_name_line_and_no_match() {
+        let text = format!("# yorum\na,b {ED} yorum\n|1|eA==|eQ== {ED}\n");
+        let fp = fp();
+        let once = remove_known_host(&text, "a", &fp).unwrap();
+        assert_eq!(once, format!("# yorum\nb {ED} yorum\n|1|eA==|eQ== {ED}\n"));
+        let twice = remove_known_host(&once, "b", &fp).unwrap();
+        assert_eq!(twice, format!("# yorum\n|1|eA==|eQ== {ED}\n"));
+        assert_eq!(remove_known_host(&twice, HASHED_HOST, &fp).unwrap(), "# yorum\n");
+        assert!(remove_known_host(&text, "a", "SHA256:baska").is_err());
+        assert!(remove_known_host(&text, "c", &fp).is_err());
+        assert!(remove_known_host(&text, "# yorum", &fp).is_err());
+    }
+
+    #[test]
+    fn locked_and_persisted() {
+        let dir = std::env::temp_dir().join(format!("xaxa-kh-{}", uuid::Uuid::new_v4()));
+        let tiny = Kdf { m: 8, t: 1, p: 1 };
+        let mut v = Vault::new(dir.clone(), dir.clone(), tiny);
+        assert_eq!(v.data().err().unwrap(), LOCKED);
+        v.create("dogru-parola-123").unwrap();
+        v.update(|d| {
+            d.known_hosts = format!("a,b {ED}\n");
+            Ok(())
+        })
+        .unwrap();
+        let fp = fp();
+        v.update(|d| {
+            d.known_hosts = remove_known_host(&d.known_hosts, "a", &fp)?;
+            Ok(())
+        })
+        .unwrap();
+        let mut fresh = Vault::new(dir.clone(), dir.clone(), tiny);
+        fresh.unlock("dogru-parola-123").unwrap();
+        assert_eq!(list_known_hosts(&fresh.data().unwrap().known_hosts), vec![kh("b")]);
+        v.lock();
+        assert_eq!(v.update(|d| remove_known_host(&d.known_hosts, "b", &fp)).unwrap_err(), LOCKED);
+        let _ = fs::remove_dir_all(&dir);
+    }
+}
