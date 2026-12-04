@@ -1,0 +1,95 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: build (${{ matrix.platform }} ${{ matrix.args }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: windows-latest
+            args: ''
+          - platform: ubuntu-22.04
+            args: ''
+          - platform: macos-latest
+            args: --target aarch64-apple-darwin
+          - platform: macos-latest
+            args: --target x86_64-apple-darwin
+    runs-on: ${{ matrix.platform }}
+    steps:
+      - name: Etiket kontrolü
+        if: github.ref_type != 'tag'
+        run: |
+          echo "::error::Elle çalıştırırken 'Use workflow from' listesinden bir v* etiketi seçin."
+          exit 1
+
+      - uses: actions/checkout@v7
+
+      - name: Linux bağımlılıkları
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential pkg-config libwebkit2gtk-4.1-dev libssl-dev libxdo-dev libayatana-appindicator3-dev librsvg2-dev patchelf xdg-utils
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: lts/*
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ runner.os == 'macOS' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+          key: ${{ matrix.args }}
+
+      - run: npm ci
+
+      - uses: tauri-apps/tauri-action@v1
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tagName: ${{ github.ref_name }}
+          releaseName: XAXA Terminal ${{ github.ref_name }}
+          releaseBody: |
+            Gizlilik odaklı SSH, SFTP ve yerel terminal istemcisi. Paketler imzasızdır.
+            Privacy-first SSH, SFTP and local terminal client. Packages are unsigned.
+
+            Kurulum / Installation: https://github.com/${{ github.repository }}#kurulum
+          releaseDraft: true
+          prerelease: false
+          args: ${{ matrix.args }}
+
+  arch:
+    name: Arch PKGBUILD
+    needs: build
+    runs-on: ubuntu-22.04
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: .deb indir
+        run: gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern '*_amd64.deb' --dir "$RUNNER_TEMP/deb"
+
+      - name: PKGBUILD ve .SRCINFO üret
+        run: |
+          deb=$(ls "$RUNNER_TEMP"/deb/*_amd64.deb)
+          bash packaging/arch/render.sh "${TAG#v}" "$deb" LICENSE "$RUNNER_TEMP/arch"
+
+      # GitHub nokta ile başlayan varlık adlarını değiştirdiği için .SRCINFO "SRCINFO" adıyla yüklenir.
+      - name: Sürüme yükle
+        run: |
+          cp "$RUNNER_TEMP/arch/.SRCINFO" "$RUNNER_TEMP/arch/SRCINFO"
+          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber "$RUNNER_TEMP/arch/PKGBUILD" "$RUNNER_TEMP/arch/SRCINFO"

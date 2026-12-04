@@ -1,0 +1,60 @@
+// xaxa-panel'deki dalgalı tema geçişi (resources/js/core/theme.js): kenarı iki sinüsün toplamı olan bir çokgen,
+// yarıçap yavaş başlar, hızlanır ve yumuşak durur. View Transitions yoksa, hareket azaltılmışsa
+// veya düğme bilinmiyorsa tema anında değişir.
+const WAVE = { duration: 900, depth: 0.075, mainWaves: 6, sideWaves: 3, mainSpin: 7.5, sideSpin: -5, points: 144, frames: 48 };
+
+const easeInOutCubic = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2);
+
+function waveFrames(x: number, y: number, cover: number): Keyframe[] {
+  // Son karede dalga çukuru bile en uzak köşeyi geçer
+  const end = cover / (1 - WAVE.depth) + 2;
+  const frames: Keyframe[] = [];
+  for (let step = 0; step <= WAVE.frames; step++) {
+    const t = step / WAVE.frames;
+    const radius = end * easeInOutCubic(t);
+    const vertices: string[] = [];
+    for (let i = 0; i < WAVE.points; i++) {
+      const angle = (i / WAVE.points) * Math.PI * 2;
+      const wave =
+        0.7 * Math.sin(WAVE.mainWaves * angle + t * WAVE.mainSpin) + 0.3 * Math.sin(WAVE.sideWaves * angle + t * WAVE.sideSpin);
+      const r = Math.max(0, radius * (1 + WAVE.depth * wave));
+      vertices.push(`${(x + r * Math.cos(angle)).toFixed(1)}px ${(y + r * Math.sin(angle)).toFixed(1)}px`);
+    }
+    frames.push({ clipPath: `polygon(${vertices.join(", ")})` });
+  }
+  return frames;
+}
+
+export function reveal(apply: () => void | Promise<void>, origin?: Element | null): void {
+  const root = document.documentElement;
+  const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  if (typeof document.startViewTransition !== "function" || !(origin instanceof Element) || reduced || document.hidden) {
+    void apply();
+    return;
+  }
+
+  const box = origin.getBoundingClientRect();
+  const x = box.left + box.width / 2;
+  const y = box.top + box.height / 2;
+  const cover = Math.hypot(Math.max(x, innerWidth - x), Math.max(y, innerHeight - y));
+
+  root.classList.add("theme-reveal");
+  let transition: ViewTransition;
+  try {
+    transition = document.startViewTransition(apply);
+  } catch {
+    root.classList.remove("theme-reveal");
+    void apply();
+    return;
+  }
+  transition.ready
+    .then(() =>
+      root.animate(waveFrames(x, y, cover), {
+        duration: WAVE.duration,
+        easing: "linear",
+        pseudoElement: "::view-transition-new(root)",
+      }),
+    )
+    .catch(() => {});
+  transition.finished.catch(() => {}).then(() => root.classList.remove("theme-reveal"));
+}

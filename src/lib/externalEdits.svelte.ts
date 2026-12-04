@@ -1,0 +1,71 @@
+// Harici editörde açık uzak dosyalar: durum external-edit olayından gelir; "closed" gelince listeden çıkar.
+import { api, onExternalEdit, type ExternalEditStatus } from "./api";
+import { settings } from "./settings.svelte";
+import { errorText, toast } from "./toast.svelte";
+
+export interface ExternalEdit {
+  editId: string;
+  connId: string;
+  remotePath: string;
+  name: string;
+  status: Exclude<ExternalEditStatus, "closed">;
+  message: string | null;
+  /** son başarılı yükleme (ms) */
+  savedAt: number | null;
+}
+
+export const externalEdits = $state<ExternalEdit[]>([]);
+let listening: Promise<unknown> | null = null;
+
+const nameOf = (p: string) => p.slice(p.lastIndexOf("/") + 1) || p;
+
+function remove(editId: string): void {
+  const i = externalEdits.findIndex((x) => x.editId === editId);
+  if (i >= 0) externalEdits.splice(i, 1);
+}
+
+function listen(): Promise<unknown> {
+  listening ??= onExternalEdit((e) => {
+    if (e.status === "closed") return remove(e.editId);
+    let x = externalEdits.find((v) => v.editId === e.editId);
+    if (!x) {
+      externalEdits.push({ ...e, status: e.status, name: nameOf(e.remotePath), savedAt: null });
+      x = externalEdits[externalEdits.length - 1];
+    }
+    x.status = e.status;
+    x.message = e.message;
+    if (e.status === "uploaded") {
+      x.savedAt = Date.now();
+      toast(`${x.name} sunucuya yüklendi`, "success", 2000);
+    } else if (e.status === "error") {
+      toast(`${x.name}: ${e.message ?? "harici düzenleme hatası"}`, "error");
+    }
+  }).catch((e) => {
+    listening = null;
+    throw e;
+  });
+  return listening;
+}
+
+export async function openExternal(connId: string, remotePath: string): Promise<void> {
+  try {
+    // Olaylar invoke dönmeden gelebilir: önce dinleyici kurulur
+    await listen();
+    // boş = sistem varsayılanı
+    const editor = settings.externalEditor || null;
+    const editId = await api.externalEditOpen(connId, remotePath, editor);
+    if (!externalEdits.some((x) => x.editId === editId))
+      externalEdits.push({ editId, connId, remotePath, name: nameOf(remotePath), status: "opened", message: null, savedAt: null });
+  } catch (e) {
+    toast(`Harici editörde açılamadı: ${errorText(e)}`, "error");
+  }
+}
+
+export async function stopExternal(editId: string): Promise<void> {
+  try {
+    await api.externalEditStop(editId);
+    remove(editId);
+  } catch (e) {
+    toast(`Durdurulamadı: ${errorText(e)}`, "error");
+  }
+}

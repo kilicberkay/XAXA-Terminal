@@ -1,0 +1,54 @@
+<script lang="ts">
+  import type { Snippet } from "svelte";
+  import Icon from "./Icon.svelte";
+
+  let {
+    open = $bindable(false),
+    title,
+    width = "max-w-md",
+    onclose,
+    children,
+    footer,
+  }: {
+    open?: boolean;
+    title: string;
+    width?: string;
+    onclose?: () => void;
+    children: Snippet;
+    footer?: Snippet;
+  } = $props();
+
+  let dialog: HTMLDialogElement | undefined = $state();
+
+  $effect(() => {
+    if (!dialog) return;
+    if (open && !dialog.open) dialog.showModal();
+    else if (!open && dialog.open) dialog.close();
+  });
+</script>
+
+<!-- Yerel <dialog>: odak hapsi, Esc ve erişilebilirlik tarayıcıdan gelir -->
+<dialog
+  bind:this={dialog}
+  aria-label={title}
+  class="modal m-auto w-[calc(100%-2rem)] {width} rounded-xl border border-line bg-surface p-0 text-fg backdrop:bg-black/40 backdrop:backdrop-blur-[2px] dark:backdrop:bg-black/60"
+  onclose={() => {
+    open = false;
+    onclose?.();
+  }}
+>
+  {#if open}
+    <div class="flex max-h-[85vh] flex-col">
+      <div class="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-line pr-2 pl-4">
+        <h2 class="truncate text-sm font-semibold text-fg-strong">{title}</h2>
+        <button type="button" class="btn-icon" aria-label="Kapat" title="Kapat (Esc)" onclick={() => (open = false)}>
+          <Icon name="x" />
+        </button>
+      </div>
+      <div class="min-h-0 flex-1 overflow-auto p-4 text-sm">{@render children()}</div>
+      {#if footer}
+        <div class="flex shrink-0 justify-end gap-2 border-t border-line bg-page/40 px-4 py-3">{@render footer()}</div>
+      {/if}
+    </div>
+  {/if}
+</dialog>

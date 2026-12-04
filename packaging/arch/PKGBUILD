@@ -1,0 +1,22 @@
+# Maintainer: Berkay KILIÇ <https://github.com/kilicberkay>
+# Bu dosya bir şablondur; @...@ alanlarını packaging/arch/render.sh doldurur.
+pkgname=xaxa-terminal-bin
+pkgver=@PKGVER@
+pkgrel=1
+pkgdesc="Privacy-first SSH, SFTP and local terminal client"
+arch=('x86_64')
+url="https://github.com/kilicberkay/xaxa-terminal"
+license=('MIT')
+depends=('webkit2gtk-4.1' 'gtk3' 'hicolor-icon-theme')
+provides=('xaxa-terminal')
+conflicts=('xaxa-terminal')
+options=('!strip' '!debug')
+source=("xaxa-terminal-${pkgver}.deb::${url}/releases/download/v${pkgver}/@DEB_ASSET@"
+        "LICENSE-${pkgver}::https://raw.githubusercontent.com/kilicberkay/xaxa-terminal/v${pkgver}/LICENSE")
+sha256sums=('@DEB_SHA256@'
+            '@LICENSE_SHA256@')
+
+package() {
+  bsdtar -xf data.tar.* -C "$pkgdir"
+  install -Dm644 "LICENSE-${pkgver}" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}

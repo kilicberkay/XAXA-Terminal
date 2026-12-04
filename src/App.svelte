@@ -1,0 +1,143 @@
+<script lang="ts">
+  import { onMount } from "svelte";
+  import type { UnlistenFn } from "@tauri-apps/api/event";
+  import { api, onSshClosed, onTermExit, onVaultLocked } from "./lib/api";
+  import {
+    activeTab,
+    app,
+    closeTab,
+    connectTab,
+    cycleTab,
+    handleSshClosed,
+    handleTermExit,
+    initVault,
+    liveConnections,
+    loadShells,
+    lockVault,
+    openLocal,
+    splitPane,
+    tabStatus,
+    vaultLocked,
+  } from "./lib/app.svelte";
+  import { settings } from "./lib/settings.svelte";
+  import { errorText, toast } from "./lib/toast.svelte";
+  import ConnectDialogs from "./components/ConnectDialogs.svelte";
+  import FileManager from "./components/FileManager.svelte";
+  import ForwardsView from "./components/ForwardsView.svelte";
+  import Home from "./components/Home.svelte";
+  import Icon from "./components/Icon.svelte";
+  import LockScreen from "./components/LockScreen.svelte";
+  import ProfileDialog from "./components/ProfileDialog.svelte";
+  import SettingsDialog from "./components/SettingsDialog.svelte";
+  import Sidebar from "./components/Sidebar.svelte";
+  import StatusBar from "./components/StatusBar.svelte";
+  import TabBar from "./components/TabBar.svelte";
+  import TerminalTab from "./components/TerminalTab.svelte";
+  import Toasts from "./components/Toasts.svelte";
+
+  const locked = $derived(app.vault !== "unlocked");
+
+  // Profiller ve komutlar kasa açılınca yüklenir (initVault → vaultOpened)
+  onMount(() => {
+    void initVault();
+    void loadShells();
+    const unlisten: UnlistenFn[] = [];
+    Promise.all([onTermExit(handleTermExit), onSshClosed(handleSshClosed), onVaultLocked(vaultLocked)]).then(
+      (fns) => unlisten.push(...fns),
+      (e) => console.error("Olay dinleyicileri kurulamadı", e),
+    );
+    const idleTimer = setInterval(() => {
+      const min = settings.autoLockMinutes;
+      if (min > 0 && Date.now() - lastActivity >= min * 60_000) lockVault();
+    }, 10_000);
+    return () => {
+      unlisten.forEach((u) => u());
+      clearInterval(idleTimer);
+    };
+  });
+
+  $effect(() => {
+    const on = settings.contentProtection;
+    api.setContentProtection(on).catch((e) => {
+      if (on) toast(`Ekran görüntüsü koruması açılamadı: ${errorText(e)}`, "error");
+    });
+  });
+
+  // Otomatik kilit: pencerede (xterm dahil) son klavye/fare/dokunma etkinliği
+  let lastActivity = Date.now();
+  const touch = () => (lastActivity = Date.now());
+
+  // Yakalama aşamasında: xterm görmeden önce yalnızca uygulama kısayollarını alır.
+  // Düz Ctrl+harf terminale bırakılır (Ctrl+B yalnızca terminal dışında).
+  function onKey(e: KeyboardEvent): void {
+    touch();
+    if (locked || !e.ctrlKey || e.altKey || e.metaKey) return;
+    const inTerminal = e.target instanceof Element && !!e.target.closest(".xterm");
+    const tab = activeTab();
+    if (e.key === "Tab") cycleTab(e.shiftKey ? -1 : 1);
+    else if (e.shiftKey && e.code === "KeyT") openLocal(null);
+    else if (e.shiftKey && e.code === "KeyW") tab && closeTab(tab.id);
+    else if (e.shiftKey && e.code === "KeyD") tab && splitPane(tab);
+    else if (e.code === "KeyB" && (e.shiftKey || !inTerminal)) app.sidebarOpen = !app.sidebarOpen;
+    else if (e.shiftKey && e.code === "KeyL") lockVault();
+    else return;
+    e.preventDefault();
+    e.stopPropagation();
+  }
+</script>
+
+<svelte:window onkeydowncapture={onKey} onmousedowncapture={touch} onwheelcapture={touch} ontouchstartcapture={touch} />
+
+<!-- Kilitliyken uygulama kaldırılmaz (terminaller ve oturumlar sürer), yalnızca gizlenir ve etkisizleşir -->
+<div class="flex h-screen flex-col bg-page text-fg {locked ? 'invisible' : ''}" inert={locked}>
+  <TabBar />
+  <div class="flex min-h-0 flex-1">
+    {#if app.sidebarOpen}<Sidebar />{/if}
+    <main class="relative min-w-0 flex-1">
+      {#if app.tabs.length === 0}<Home />{/if}
+      <!-- Sekmeler gizlenir ama kaldırılmaz: terminaller sekme değişiminde yaşar -->
+      {#each app.tabs as tab (tab.id)}
+        <div class="absolute inset-0 {tab.id === app.activeId ? '' : 'invisible'}">
+          {#if tab.kind === "local" || tab.kind === "ssh"}
+            <TerminalTab {tab} />
+          {:else if tab.kind === "sftp"}
+            {#if tab.connId && tabStatus(tab) === "connected"}
+              {#key tab.connId}
+                <FileManager connId={tab.connId} layout="dual" />
+              {/key}
+            {:else}
+              <div class="grid h-full place-items-center text-sm text-muted">
+                {#if tab.connecting}
+                  <span class="flex items-center gap-2"><Icon name="refresh" class="animate-spin" />Bağlanıyor…</span>
+                {:else}
+                  <div class="flex flex-col items-center gap-3">
+                    <span class="flex items-center gap-2"><Icon name="unplug" class="text-danger" />Bağlantı koptu</span>
+                    <button type="button" class="btn btn-primary" onclick={() => connectTab(tab)}>
+                      <Icon name="refresh" size={14} />Yeniden bağlan
+                    </button>
+                  </div>
+                {/if}
+              </div>
+            {/if}
+          {:else}
+            <ForwardsView connections={liveConnections()} />
+          {/if}
+        </div>
+      {/each}
+    </main>
+  </div>
+  <StatusBar />
+</div>
+
+{#if app.editor}
+  <ProfileDialog
+    profile={app.editor.profile}
+    draft={app.editor.draft}
+    onsaved={app.editor.onSaved}
+    onclose={() => (app.editor = null)}
+  />
+{/if}
+<SettingsDialog />
+<ConnectDialogs />
+<Toasts />
+{#if locked}<LockScreen />{/if}
