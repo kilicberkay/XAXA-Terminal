@@ -3,6 +3,7 @@
   import { app, joinedCount, liveConnections, lockVault, setMultiExec } from "../lib/app.svelte";
   import { toggleTheme, ui } from "../lib/settings.svelte";
   import Icon from "./Icon.svelte";
+  import UpdateNotice from "./UpdateNotice.svelte";
 
   const live = $derived(liveConnections().length);
 </script>
@@ -28,6 +29,7 @@
   {/if}
 
   <div class="ml-auto flex items-center gap-1">
+    <UpdateNotice />
     <button
       type="button"
       class="btn-icon size-6"

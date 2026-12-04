@@ -58,15 +58,20 @@ jobs:
       - uses: tauri-apps/tauri-action@v1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Güncelleme paketlerini (.sig) imzalar; ortak anahtar tauri.conf.json > plugins.updater.pubkey
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
           tagName: ${{ github.ref_name }}
           releaseName: XAXA Terminal ${{ github.ref_name }}
           releaseBody: |
-            Gizlilik odaklı SSH, SFTP ve yerel terminal istemcisi. Paketler imzasızdır.
-            Privacy-first SSH, SFTP and local terminal client. Packages are unsigned.
+            Gizlilik odaklı SSH, SFTP ve yerel terminal istemcisi. Paketler işletim sistemi tarafından imzalı değildir; uygulama içi güncellemeler XAXA anahtarıyla imzalıdır.
+            Privacy-first SSH, SFTP and local terminal client. Packages are not OS code-signed; in-app updates are signed with the XAXA updater key.
 
             Kurulum / Installation: https://github.com/${{ github.repository }}#kurulum
+          # latest.json taslak yayımlanınca releases/latest altında erişilebilir olur; o zamana kadar uygulamalar eski sürümü görür.
           releaseDraft: true
+          uploadUpdaterJson: true
           prerelease: false
           args: ${{ matrix.args }}
 

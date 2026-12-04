@@ -3,6 +3,7 @@
   import { api } from "../lib/api";
   import { app, initVault, vaultOpened } from "../lib/app.svelte";
   import { newPasswordErrors } from "../lib/password";
+  import { settings } from "../lib/settings.svelte";
   import { errorText } from "../lib/toast.svelte";
   import Icon from "./Icon.svelte";
   import NewPassword from "./security/NewPassword.svelte";
@@ -16,6 +17,7 @@
   let busy = $state(false);
   let error = $state("");
   let resetOpen = $state(false);
+  let checkUpdates = $state(true);
 
   const setup = $derived(app.vault === "setup");
 
@@ -49,6 +51,7 @@
     busy = true;
     try {
       await (setup ? api.vaultCreate(pw) : api.vaultUnlock(pw));
+      if (setup) settings.checkUpdates = checkUpdates;
       await vaultOpened();
     } catch (err) {
       error = errorText(err);
@@ -111,6 +114,10 @@
                 </p>
               {/if}
               <NewPassword id="lock-new" bind:value={password} bind:confirm {tried} disabled={busy} />
+              <label class="check items-start text-xs">
+                <input type="checkbox" class="mt-0.5" bind:checked={checkUpdates} disabled={busy} />
+                Güncellemeleri otomatik denetle (yalnızca GitHub'a sürüm sorgusu gönderilir)
+              </label>
             {:else}
               <p class="text-center text-sm text-fg-2">
                 Devam etmek için ana parolanızı girin.

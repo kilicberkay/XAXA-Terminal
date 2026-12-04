@@ -66,6 +66,18 @@
     },
     "macOS": {
       "minimumSystemVersion": "10.15"
+    },
+    "createUpdaterArtifacts": true
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDhEMDMxOTdBNzhFN0UwODkKUldTSjRPZDRlaGtEamNLYkpqWVRuL202UjYzdzlzajVwbFlFd1Vpd3dzdTQySnpPUUZkWXVQWS8K",
+      "endpoints": [
+        "https://github.com/kilicberkay/xaxa-terminal/releases/latest/download/latest.json"
+      ],
+      "windows": {
+        "installMode": "passive"
+      }
     }
   }
 }

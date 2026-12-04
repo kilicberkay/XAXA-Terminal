@@ -1,5 +1,6 @@
 <script lang="ts">
   import { open as openFile } from "@tauri-apps/plugin-dialog";
+  import { version } from "../../package.json";
   import { app } from "../lib/app.svelte";
   import {
     clamp,
@@ -11,6 +12,8 @@
     type Theme,
   } from "../lib/settings.svelte";
   import { errorText, toast } from "../lib/toast.svelte";
+  import { checkNow, updates } from "../lib/updates.svelte";
+  import Icon from "./Icon.svelte";
   import Modal from "./Modal.svelte";
   import SecuritySettings from "./security/SecuritySettings.svelte";
 
@@ -28,6 +31,18 @@
     { key: "cursorBlink", label: "İmleç yanıp sönsün", help: "Terminal imleci odaktayken yanıp söner." },
     { key: "copyOnSelect", label: "Seçince panoya kopyala", help: "Terminalde seçilen metin hemen panoya kopyalanır." },
   ];
+  const SESSION_SWITCHES: { key: "restoreTabs" | "autoReconnect"; label: string; help: string }[] = [
+    {
+      key: "restoreTabs",
+      label: "Sekmeleri geri yükle",
+      help: "Kasa açılınca son açık sekmeler ve bölmeler yeniden açılır. Yalnızca profil kimlikleri saklanır.",
+    },
+    {
+      key: "autoReconnect",
+      label: "Kopunca yeniden bağlan",
+      help: "Beklenmedik kopmada SSH bağlantısı kendiliğinden yeniden denenir (parola sormadan bağlanabilenler).",
+    },
+  ];
 
   // Aralık dışı değer sınıra çekilir ve alana geri yazılır
   function setNum(input: HTMLInputElement, key: "fontSize" | "scrollback", min: number, max: number): void {
@@ -38,6 +53,19 @@
   function setEditor(input: HTMLInputElement): void {
     settings.externalEditor = cleanEditor(input.value);
     input.value = settings.externalEditor;
+  }
+
+  let updateResult = $state("");
+
+  async function checkUpdatesNow(): Promise<void> {
+    updateResult = "";
+    try {
+      const u = await checkNow();
+      updateResult = u ? `Yeni sürüm var: v${u.version}` : "En güncel sürümü kullanıyorsunuz.";
+      if (u) updates.dialogOpen = true;
+    } catch (e) {
+      toast(`Güncelleme denetlenemedi: ${errorText(e)}`, "error");
+    }
   }
 
   async function browseEditor(): Promise<void> {
@@ -139,6 +167,26 @@
       {/each}
     </section>
 
+    <section class="space-y-3 py-5" aria-labelledby="st-h-sessions">
+      <h3 id="st-h-sessions" class="text-sm font-semibold text-fg-strong">Oturumlar</h3>
+      {#each SESSION_SWITCHES as s (s.key)}
+        <div class="flex items-start justify-between gap-4">
+          <div>
+            <label class="text-sm text-fg" for="st-{s.key}">{s.label}</label>
+            <p id="st-{s.key}-help" class="help">{s.help}</p>
+          </div>
+          <input
+            id="st-{s.key}"
+            type="checkbox"
+            class="switch mt-0.5"
+            role="switch"
+            aria-describedby="st-{s.key}-help"
+            bind:checked={settings[s.key]}
+          />
+        </div>
+      {/each}
+    </section>
+
     <section class="space-y-3 py-5" aria-labelledby="st-h-files">
       <h3 id="st-h-files" class="text-sm font-semibold text-fg-strong">Dosyalar</h3>
       <div>
@@ -164,6 +212,35 @@
     <section class="space-y-3 py-5" aria-labelledby="st-h-sec">
       <h3 id="st-h-sec" class="text-sm font-semibold text-fg-strong">Güvenlik ve gizlilik</h3>
       <SecuritySettings />
+    </section>
+
+    <section class="space-y-3 py-5" aria-labelledby="st-h-upd">
+      <h3 id="st-h-upd" class="text-sm font-semibold text-fg-strong">Güncellemeler</h3>
+      <div class="flex items-start justify-between gap-4">
+        <div>
+          <label class="text-sm text-fg" for="st-checkUpdates">Güncellemeleri otomatik denetle</label>
+          <p id="st-checkUpdates-help" class="help">
+            Açılışta ve günde bir kez GitHub'a yalnızca sürüm sorgusu gönderilir. Paketlerin imzası kurulmadan önce doğrulanır.
+          </p>
+        </div>
+        <input
+          id="st-checkUpdates"
+          type="checkbox"
+          class="switch mt-0.5"
+          role="switch"
+          aria-describedby="st-checkUpdates-help"
+          checked={settings.checkUpdates === true}
+          onchange={(e) => (settings.checkUpdates = e.currentTarget.checked)}
+        />
+      </div>
+      <div class="flex items-center gap-3">
+        <button type="button" class="btn btn-sm shrink-0" disabled={updates.checking} onclick={checkUpdatesNow}>
+          <Icon name="refresh" size={14} class={updates.checking ? "animate-spin" : ""} />Şimdi denetle
+        </button>
+        <p class="min-w-0 text-xs text-muted" role="status">
+          Kullanılan sürüm: <span class="font-mono">v{version}</span>{#if updateResult}<br />{updateResult}{/if}
+        </p>
+      </div>
     </section>
 
     <section class="space-y-2 pt-5" aria-labelledby="st-h-keys">

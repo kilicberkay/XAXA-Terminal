@@ -6015,6 +6015,7 @@ dependencies = [
  "argon2",
  "chacha20poly1305",
  "portable-pty",
+ "rand",
  "russh",
  "russh-sftp",
  "serde",
