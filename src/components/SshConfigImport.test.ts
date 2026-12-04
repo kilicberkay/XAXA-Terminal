@@ -1,0 +1,274 @@
+import { fireEvent, render, screen, within } from "@testing-library/svelte";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Profile, SshConfigHost } from "../lib/api";
+import { toasts } from "../lib/toast.svelte";
+import SshConfigImport from "./SshConfigImport.svelte";
+import { clearMocks, expectAccessibleNames, flush, mockApi, type Handler } from "./test-utils";
+
+const hosts: SshConfigHost[] = [
+  { alias: "web", host: "web.example.com", port: 22, username: "deploy", keyPath: "~/.ssh/id_ed25519" },
+  { alias: "db", host: "192.0.2.5", port: 2222, username: null, keyPath: null },
+  { alias: "old", host: "OLD.example.com", port: 22, username: "root", keyPath: null },
+];
+const existing: Profile = {
+  id: "p1",
+  name: "Eski",
+  group: null,
+  host: "old.example.com",
+  port: 22,
+  username: "root",
+  auth: "agent",
+  keyPath: null,
+  jumpProfileId: null,
+  hasSecret: false,
+};
+
+const dialog = () => document.querySelector('dialog[aria-label="~/.ssh/config içe aktar"]') as HTMLDialogElement;
+const box = (alias: string) => screen.getByRole("checkbox", { name: `${alias} içe aktar` }) as HTMLInputElement;
+const importBtn = () => within(dialog()).getByRole("button", { name: /(i|İ)çe aktar$/ }) as HTMLButtonElement;
+const rowOf = (alias: string) => box(alias).closest("tr") as HTMLElement;
+const toastList = () => toasts.map((t) => [t.kind, t.message]);
+
+async function setup(handlers: Record<string, Handler> = {}) {
+  const onImported = vi.fn();
+  const m = mockApi({
+    ssh_config_hosts: () => hosts,
+    profiles_list: () => [existing],
+    profile_save: (a) => ({ ...(a.profile as object), id: "new", hasSecret: false }),
+    ...handlers,
+  });
+  const r = render(SshConfigImport, { open: true, onImported });
+  await flush();
+  return { m, onImported, ...r };
+}
+
+describe("SshConfigImport", () => {
+  beforeEach(() => {
+    toasts.length = 0;
+  });
+  afterEach(() => {
+    clearMocks();
+  });
+
+  it("kapalıyken hiçbir şey yüklenmez", async () => {
+    const m = mockApi({ ssh_config_hosts: () => hosts, profiles_list: () => [] });
+    render(SshConfigImport, { open: false, onImported: vi.fn() });
+    await flush();
+    expect(m.calls).toEqual([]);
+  });
+
+  it("yüklenirken bekleme metni gösterilir", async () => {
+    let resolve!: (h: SshConfigHost[]) => void;
+    mockApi({ ssh_config_hosts: () => new Promise((r) => (resolve = r)), profiles_list: () => [] });
+    render(SshConfigImport, { open: true, onImported: vi.fn() });
+    await flush();
+    expect(within(dialog()).getByText("Yükleniyor…")).toBeTruthy();
+    expect(importBtn().disabled).toBe(true);
+    resolve(hosts);
+    await flush();
+    expect(within(dialog()).queryByText("Yükleniyor…")).toBeNull();
+  });
+
+  it("Host girdileri listelenir; mevcut profiller işaretlenir ve seçilmez", async () => {
+    const { m } = await setup();
+    expect(m.called("ssh_config_hosts")).toBe(true);
+    expect(m.called("profiles_list")).toBe(true);
+
+    expect(rowOf("web").textContent).toContain("deploy@web.example.com:22");
+    expect(rowOf("web").textContent).toContain("~/.ssh/id_ed25519");
+    expect(box("web").checked).toBe(true);
+
+    expect(rowOf("db").textContent).toContain("@192.0.2.5:2222");
+    expect(rowOf("db").textContent).toContain("agent");
+    expect(screen.getByRole("textbox", { name: "db kullanıcı adı" })).toBeTruthy();
+    expect(box("db").checked).toBe(true);
+
+    // Ana makine adı büyük/küçük harf duyarsız karşılaştırılır
+    expect(within(rowOf("old")).getByText("Zaten var")).toBeTruthy();
+    expect(box("old").checked).toBe(false);
+    expect(within(rowOf("web")).queryByText("Zaten var")).toBeNull();
+
+    expect(importBtn().textContent?.trim()).toBe("2 oturumu içe aktar");
+  });
+
+  it("seçim sayısı düğmeye yansır; hiçbiri seçili değilse düğme devre dışıdır", async () => {
+    await setup();
+    await fireEvent.click(box("old"));
+    expect(importBtn().textContent?.trim()).toBe("3 oturumu içe aktar");
+    await fireEvent.click(box("old"));
+    await fireEvent.click(box("web"));
+    await fireEvent.click(box("db"));
+    expect(importBtn().textContent?.trim()).toBe("İçe aktar");
+    expect(importBtn().disabled).toBe(true);
+  });
+
+  it("seçilenler doğru profil verisiyle içe aktarılır; başarıda kapanır", async () => {
+    const { m, onImported } = await setup();
+    await fireEvent.input(screen.getByLabelText("Grup"), { target: { value: "  Sunucular " } });
+    await fireEvent.input(screen.getByRole("textbox", { name: "db kullanıcı adı" }), { target: { value: " admin " } });
+    await fireEvent.click(importBtn());
+    await flush();
+
+    expect(m.argsOf("profile_save")).toEqual([
+      {
+        profile: {
+          id: "",
+          name: "web",
+          group: "Sunucular",
+          host: "web.example.com",
+          port: 22,
+          username: "deploy",
+          auth: "key",
+          keyPath: "~/.ssh/id_ed25519",
+          jumpProfileId: null,
+        },
+      },
+      {
+        profile: {
+          id: "",
+          name: "db",
+          group: "Sunucular",
+          host: "192.0.2.5",
+          port: 2222,
+          username: "admin",
+          auth: "agent",
+          keyPath: null,
+          jumpProfileId: null,
+        },
+      },
+    ]);
+    expect(toastList()).toEqual([["success", "2 oturum içe aktarıldı"]]);
+    expect(onImported).toHaveBeenCalledTimes(1);
+    expect(dialog().open).toBe(false);
+  });
+
+  it("varsayılan grup 'ssh config'; boş grup null gönderilir", async () => {
+    const { m } = await setup();
+    expect((screen.getByLabelText("Grup") as HTMLInputElement).value).toBe("ssh config");
+    await fireEvent.click(box("db"));
+    await fireEvent.input(screen.getByLabelText("Grup"), { target: { value: "   " } });
+    await fireEvent.click(importBtn());
+    await flush();
+    expect(m.argsOf("profile_save").map((a) => (a.profile as Profile).group)).toEqual([null]);
+  });
+
+  it("kullanıcı adı eksik seçili girdi varsa hiçbir şey kaydedilmez ve hata gösterilir", async () => {
+    const { m, onImported } = await setup();
+    await fireEvent.click(importBtn());
+    await flush();
+    expect(m.called("profile_save")).toBe(false);
+    const user = screen.getByRole("textbox", { name: "db kullanıcı adı" });
+    expect(within(rowOf("db")).getByText("Kullanıcı adı gerekli")).toBeTruthy();
+    expect(user.getAttribute("aria-invalid")).toBe("true");
+    expect(document.getElementById(user.getAttribute("aria-describedby")!)?.textContent).toBe("Kullanıcı adı gerekli");
+    expect(onImported).not.toHaveBeenCalled();
+    expect(dialog().open).toBe(true);
+
+    // Seçimden çıkarılınca diğerleri aktarılabilir
+    await fireEvent.click(box("db"));
+    await fireEvent.click(importBtn());
+    await flush();
+    expect(m.argsOf("profile_save").map((a) => (a.profile as Profile).name)).toEqual(["web"]);
+  });
+
+  it("kısmi hata: başarılılar tekrar gönderilmez, hata satırda ve bildirimde gösterilir", async () => {
+    let failDb = true;
+    const { m, onImported } = await setup({
+      profile_save: (a) => {
+        const p = a.profile as Profile;
+        if (p.name === "db" && failDb) throw "Kasa kilitli";
+        return { ...p, id: "new", hasSecret: false };
+      },
+    });
+    await fireEvent.input(screen.getByRole("textbox", { name: "db kullanıcı adı" }), { target: { value: "admin" } });
+    await fireEvent.click(importBtn());
+    await flush();
+
+    expect(m.argsOf("profile_save")).toHaveLength(2);
+    expect(toastList()).toEqual([["error", "1 oturum içe aktarıldı, 1 başarısız"]]);
+    expect(onImported).toHaveBeenCalledTimes(1);
+    expect(dialog().open).toBe(true);
+    expect(within(rowOf("db")).getByText("Kasa kilitli")).toBeTruthy();
+    expect(box("web").checked).toBe(false);
+    expect(within(rowOf("web")).getByText("Zaten var")).toBeTruthy();
+    expect(box("db").checked).toBe(true);
+
+    failDb = false;
+    await fireEvent.click(importBtn());
+    await flush();
+    expect(m.argsOf("profile_save").map((a) => (a.profile as Profile).name)).toEqual(["web", "db", "db"]);
+    expect(toastList().at(-1)).toEqual(["success", "1 oturum içe aktarıldı"]);
+    expect(onImported).toHaveBeenCalledTimes(2);
+    expect(dialog().open).toBe(false);
+  });
+
+  it("hepsi başarısızsa onImported çağrılmaz", async () => {
+    const { onImported } = await setup({
+      profile_save: () => {
+        throw "hata";
+      },
+    });
+    await fireEvent.click(box("db"));
+    await fireEvent.click(importBtn());
+    await flush();
+    expect(toastList()).toEqual([["error", "0 oturum içe aktarıldı, 1 başarısız"]]);
+    expect(onImported).not.toHaveBeenCalled();
+    expect(dialog().open).toBe(true);
+  });
+
+  it("içe aktarma sürerken seçim kutuları ve düğme devre dışıdır", async () => {
+    let resolve!: () => void;
+    await setup({ profile_save: () => new Promise<void>((r) => (resolve = r)) });
+    await fireEvent.click(box("db"));
+    await fireEvent.click(importBtn());
+    await flush();
+    expect(importBtn().disabled).toBe(true);
+    expect(box("web").disabled).toBe(true);
+    resolve();
+    await flush();
+    expect(dialog().open).toBe(false);
+  });
+
+  it("Host girdisi yoksa boş durum gösterilir", async () => {
+    await setup({ ssh_config_hosts: () => [] });
+    expect(within(dialog()).getByText(/içe aktarılabilecek bir Host girdisi bulunamadı/)).toBeTruthy();
+    expect(importBtn().disabled).toBe(true);
+  });
+
+  it("yükleme hatası gösterilir; Tekrar dene yeniden yükler", async () => {
+    let fail = true;
+    const { m } = await setup({
+      ssh_config_hosts: () => {
+        if (fail) throw "~/.ssh/config okunamadı";
+        return hosts;
+      },
+    });
+    const alert = within(dialog()).getByRole("alert");
+    expect(alert.textContent).toContain("~/.ssh/config okunamadı");
+    fail = false;
+    await fireEvent.click(within(alert).getByRole("button", { name: "Tekrar dene" }));
+    await flush();
+    expect(within(dialog()).queryByRole("alert")).toBeNull();
+    expect(m.argsOf("ssh_config_hosts")).toHaveLength(2);
+    expect(box("web")).toBeTruthy();
+  });
+
+  it("Vazgeç kapatır; yeniden açılınca liste tazelenir", async () => {
+    const { m, rerender, onImported } = await setup();
+    await fireEvent.click(within(dialog()).getByRole("button", { name: "Vazgeç" }));
+    expect(dialog().open).toBe(false);
+    expect(m.called("profile_save")).toBe(false);
+    expect(onImported).not.toHaveBeenCalled();
+    await rerender({ open: true });
+    await flush();
+    expect(m.argsOf("ssh_config_hosts")).toHaveLength(2);
+    expect(dialog().open).toBe(true);
+  });
+
+  it("erişilebilirlik: liste, hata ve boş durumlarda denetimlerin adı var", async () => {
+    await setup();
+    expectAccessibleNames(document.body);
+    await fireEvent.click(importBtn());
+    expectAccessibleNames(document.body);
+  });
+});
