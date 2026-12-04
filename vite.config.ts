@@ -1,11 +1,13 @@
+/// <reference types="vitest/config" />
 import { defineConfig } from "vite";
 import { svelte } from "@sveltejs/vite-plugin-svelte";
 import tailwindcss from "@tailwindcss/vite";
+import { svelteTesting } from "@testing-library/svelte/vite";
 
 const host = process.env.TAURI_DEV_HOST;
 
 export default defineConfig({
-  plugins: [tailwindcss(), svelte()],
+  plugins: [tailwindcss(), svelte(), ...(process.env.VITEST ? [svelteTesting()] : [])],
   clearScreen: false,
   server: {
     port: 1420,
@@ -15,4 +17,8 @@ export default defineConfig({
     watch: { ignored: ["**/src-tauri/**"] },
   },
   build: { target: "es2022", outDir: "dist" },
+  test: {
+    environment: "jsdom",
+    include: ["src/**/*.{test,spec}.ts"],
+  },
 });
