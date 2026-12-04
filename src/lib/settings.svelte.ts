@@ -55,7 +55,9 @@ export const clamp = (v: unknown, min: number, max: number, def: number): number
 function load(): Settings {
   let raw: Partial<Settings> = {};
   try {
-    raw = JSON.parse(localStorage.getItem(KEY) ?? "{}");
+    const v: unknown = JSON.parse(localStorage.getItem(KEY) ?? "{}");
+    // "null" kaydı raw.theme okumasında uygulamayı açılışta çökertirdi
+    if (v && typeof v === "object") raw = v;
   } catch {
     // bozuk kayıt: varsayılanlarla devam
   }

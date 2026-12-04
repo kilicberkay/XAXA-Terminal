@@ -485,8 +485,8 @@ export function runSnippet(command: string, execute: boolean): void {
   const tab = activeTab();
   const pane = tab && focusedPane(tab);
   if (!pane?.termId) return toast("Önce bir terminal açın");
-  const data = command.replace(/\r?\n/g, "\r") + (execute ? "\r" : "");
-  writeAll(app.multiExec ? allPanes().filter((p) => p.joined) : [pane], data);
+  // Gruptan çıkarılmış odaklı bölmeden çalıştırılan komut diğer sunuculara gitmesin
+  sendInput(pane, command.replace(/\r?\n/g, "\r") + (execute ? "\r" : ""));
 }
 
 // ---- Bağlantılar ----
