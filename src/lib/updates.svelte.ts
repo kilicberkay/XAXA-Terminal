@@ -1,5 +1,6 @@
 import { relaunch } from "@tauri-apps/plugin-process";
 import { check, type Update } from "@tauri-apps/plugin-updater";
+import { api } from "./api";
 import { settings } from "./settings.svelte";
 import { errorText, toast } from "./toast.svelte";
 
@@ -16,11 +17,20 @@ export const updates = $state({
   /** 0..1; boyut bilinmiyorsa null */
   progress: null as number | null,
   dialogOpen: false,
+  /** Paket yöneticisi güncelliyor (Arch): denetim ve onay kartı yok */
+  managed: false,
 });
+
+const MANAGED_TEXT = "Bu kurulum paket yöneticisiyle güncellenir (ör. pacman -Syu).";
+const managedReady = api.updatesManagedExternally().then(
+  (m) => (updates.managed = m),
+  () => false,
+);
 
 /** GitHub'daki latest.json'u sorgular; yeni sürüm yoksa null. Hata fırlatır. */
 export async function checkNow(): Promise<Update | null> {
   if (updates.available) return updates.available;
+  if (await managedReady) throw new Error(MANAGED_TEXT);
   updates.checking = true;
   try {
     updates.available = await check({ timeout: 30_000 });
@@ -32,7 +42,7 @@ export async function checkNow(): Promise<Update | null> {
 
 /** Otomatik denetim: yalnızca izin verildiyse; ağ yok / geliştirme sürümü gibi hatalar sessizce geçilir */
 export async function autoCheck(): Promise<void> {
-  if (settings.checkUpdates !== true || updates.checking) return;
+  if (settings.checkUpdates !== true || updates.checking || (await managedReady)) return;
   try {
     await checkNow();
   } catch (e) {

@@ -17,6 +17,20 @@
     answer(p, value);
   }
 
+  // Yanıtlar reaktif durumda tutulmaz: gönderimde formdan okunur, {#key} her turda alanları yeniler
+  function submitInteractive(e: SubmitEvent): void {
+    e.preventDefault();
+    const p = prompt.current;
+    if (p?.type !== "interactive") return;
+    const form = e.currentTarget as HTMLFormElement;
+    const data = new FormData(form);
+    const values = p.prompts.map((_, i) => String(data.get(`r${i}`) ?? ""));
+    form.reset();
+    answer(p, values);
+  }
+
+  const codeLike = (text: string): boolean => /code|kod|otp|token|verification|doğrulama|pin/i.test(text);
+
   function reset(): void {
     secret = "";
     save = false;
@@ -95,6 +109,39 @@
           >
             Anahtarı değiştir ve bağlan
           </button>
+        {/snippet}
+      </Modal>
+    {:else if p.type === "interactive"}
+      <Modal
+        open
+        title={p.hop === "jump" ? `Doğrulama — atlama sunucusu: ${p.target}` : "Doğrulama"}
+        onclose={() => answer(p, null)}
+      >
+        <form id="interactive-form" class="space-y-3" onsubmit={submitInteractive}>
+          <p class="text-fg-2">
+            <span class="font-mono text-fg-strong">{p.target}</span> ek doğrulama istiyor.
+          </p>
+          {#if p.name}<p class="font-medium text-fg-strong">{p.name}</p>{/if}
+          {#if p.instructions}<p class="help whitespace-pre-line">{p.instructions}</p>{/if}
+          {#each p.prompts as q, i (i)}
+            <div>
+              <label class="label" for="interactive-{i}">{q.text.trim() || `Yanıt ${i + 1}`}</label>
+              <!-- svelte-ignore a11y_autofocus -->
+              <input
+                id="interactive-{i}"
+                name="r{i}"
+                class="field"
+                type={q.echo ? "text" : "password"}
+                autocomplete={codeLike(q.text) ? "one-time-code" : "off"}
+                spellcheck="false"
+                autofocus={i === 0}
+              />
+            </div>
+          {/each}
+        </form>
+        {#snippet footer()}
+          <button type="button" class="btn" onclick={() => answer(p, null)}>İptal</button>
+          <button type="submit" form="interactive-form" class="btn btn-primary">Doğrula</button>
         {/snippet}
       </Modal>
     {:else}

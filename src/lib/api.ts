@@ -231,6 +231,9 @@ export const api = {
   snippetsSet: (snippets: Snippet[]) => invoke<void>("snippets_set", { snippets }),
 
   /** Pencere içeriğini ekran görüntüsü/kayıttan gizler (Windows, macOS; Linux'ta etkisiz) */
+  /** true: güncellemeleri işletim sisteminin paket yöneticisi yapar (Arch); uygulama içi güncelleme kapalı */
+  updatesManagedExternally: () => invoke<boolean>("updates_managed_externally"),
+
   setContentProtection: (enabled: boolean) => invoke<void>("set_content_protection", { enabled }),
 
   // Profiller ve gizli bilgiler (kasada)

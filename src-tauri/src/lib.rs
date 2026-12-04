@@ -14,6 +14,13 @@ mod term;
 mod types;
 mod vault;
 
+/// Paket yöneticisiyle kurulan dağıtımlarda (Arch PKGBUILD bu işaret dosyasını kurar) uygulama içi
+/// güncelleme kapalıdır: .deb tabanlı güncelleme orada kurulamaz, güncellemeyi pacman yapar.
+#[tauri::command]
+fn updates_managed_externally() -> bool {
+    cfg!(target_os = "linux") && std::path::Path::new("/usr/share/xaxa-terminal/package-manager").exists()
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -32,6 +39,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            updates_managed_externally,
             term::term_write,
             term::term_resize,
             term::term_close,

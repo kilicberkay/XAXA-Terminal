@@ -248,6 +248,8 @@
       <dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-xs text-fg-2">
         <dt><span class="kbd">Ctrl+Shift+C</span> / <span class="kbd">Ctrl+Shift+V</span></dt>
         <dd>Kopyala / yapıştır (veya sağ tık)</dd>
+        <dt><span class="kbd">Ctrl+Shift+F</span></dt>
+        <dd>Terminalde ara</dd>
         <dt><span class="kbd">Ctrl+Shift+L</span></dt>
         <dd>Kasayı kilitle</dd>
       </dl>

@@ -5,14 +5,19 @@
     dismissSaveOffer,
     enableCwdReport,
     focusedPane,
+    openSearch,
     saveTabAsProfile,
     splitPane,
+    startSessionLog,
+    stopSessionLog,
     tabStatus,
     toggleFollow,
     toggleSidePanel,
+    type Pane,
     type Tab,
   } from "../lib/app.svelte";
   import { settings } from "../lib/settings.svelte";
+  import ContextMenu, { type MenuItem } from "./fm/ContextMenu.svelte";
   import FileManager from "./FileManager.svelte";
   import Icon from "./Icon.svelte";
   import ServerStats from "./ServerStats.svelte";
@@ -21,6 +26,21 @@
   let { tab }: { tab: Tab } = $props();
 
   let body: HTMLDivElement;
+  /** "Oturumu kaydet" biçim menüsü */
+  let logMenu = $state<{ x: number; y: number; items: MenuItem[] } | null>(null);
+
+  // Bölme menü açıldığı anda sabitlenir (menü kapanınca odak değişse de aynı bölme kaydedilir)
+  function openLogMenu(el: HTMLElement, pane: Pane): void {
+    const r = el.getBoundingClientRect();
+    logMenu = {
+      x: r.left,
+      y: r.bottom + 4,
+      items: [
+        { label: "Düz metin (renk kodları olmadan)", icon: "file", run: () => startSessionLog(tab, pane, true) },
+        { label: "Ham (renk kodlarıyla)", icon: "terminal", run: () => startSessionLog(tab, pane, false) },
+      ],
+    };
+  }
   const status = $derived(tabStatus(tab));
   const focused = $derived(focusedPane(tab));
   const followPath = $derived(tab.follow ? (focused?.cwd ?? null) : null);
@@ -101,6 +121,41 @@
     <button
       type="button"
       class="btn-icon"
+      aria-label="Terminalde ara"
+      title="Ara (Ctrl+Shift+F)"
+      disabled={!focused}
+      onclick={() => focused && openSearch(focused)}
+    >
+      <Icon name="search" />
+    </button>
+    {#if focused?.logging}
+      <button
+        type="button"
+        class="btn-icon text-danger"
+        aria-label="Oturum kaydını durdur"
+        title="Kaydı durdur"
+        onclick={() => stopSessionLog(focused)}
+      >
+        <Icon name="stop" />
+      </button>
+    {:else}
+      <button
+        type="button"
+        class="btn-icon"
+        aria-label="Oturumu kaydet…"
+        aria-haspopup="menu"
+        aria-expanded={!!logMenu}
+        title="Oturumu kaydet…"
+        disabled={!focused?.termId}
+        onclick={(e) => focused && openLogMenu(e.currentTarget, focused)}
+      >
+        <Icon name="record" />
+      </button>
+    {/if}
+    <span class="toolbar-sep" aria-hidden="true"></span>
+    <button
+      type="button"
+      class="btn-icon"
       aria-label="Yan yana böl"
       title="Yan yana böl (Ctrl+Shift+D)"
       onclick={() => splitPane(tab, "row")}
@@ -157,6 +212,10 @@
       {/if}
     </div>
   </div>
+
+  {#if logMenu}
+    <ContextMenu x={logMenu.x} y={logMenu.y} items={logMenu.items} onclose={() => (logMenu = null)} />
+  {/if}
 
   {#if tab.kind === "ssh" && tab.connId}
     {#key tab.connId}

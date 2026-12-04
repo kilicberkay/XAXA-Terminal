@@ -598,13 +598,16 @@ pub fn known_hosts_get() -> CmdResult<String> {
     read(|d| Ok(d.known_hosts.clone()))
 }
 
-/// known_hosts içeriğini kasaya yazar ve kasayı diske kaydeder. Kilitliyken Err("Kasa kilitli").
-pub fn known_hosts_set(content: String) -> CmdResult<()> {
-    if content.len() > MAX_KNOWN_HOSTS_BYTES {
-        return Err("known_hosts çok büyük".into());
-    }
+/// known_hosts'u kasa kilidi altında oku-değiştir-yaz: `f` yeni içeriği (Some) ya da değişiklik yok (None) döndürür.
+/// Aynı kilit known_hosts_remove'u da korur; eşzamanlı ekleme/kaldırma birbirini ezmez. Kilitliyken Err("Kasa kilitli").
+pub fn known_hosts_update(f: impl FnOnce(&str) -> CmdResult<Option<String>>) -> CmdResult<()> {
     update(|d| {
-        d.known_hosts = content;
+        if let Some(content) = f(&d.known_hosts)? {
+            if content.len() > MAX_KNOWN_HOSTS_BYTES {
+                return Err("known_hosts çok büyük".into());
+            }
+            d.known_hosts = content;
+        }
         Ok(())
     })
 }
