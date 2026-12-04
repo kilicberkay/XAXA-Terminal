@@ -224,9 +224,9 @@
       ></div>
     {/if}
 
-    <div class="flex min-h-0 min-w-0 flex-1 gap-px bg-zinc-800 {tab.orientation === 'row' ? 'flex-row' : 'flex-col'}">
+    <div class="flex min-h-0 min-w-0 flex-1 gap-px bg-line {tab.orientation === 'row' ? 'flex-row' : 'flex-col'}">
       {#if tab.kind === "ssh" && !tab.connId}
-        <div class="grid flex-1 place-items-center bg-term-bg text-sm text-zinc-400">
+        <div class="grid flex-1 place-items-center bg-term-bg text-sm text-muted">
           <span class="flex items-center gap-2"><Icon name="refresh" size={14} class="animate-spin" />{t("terminal.connecting")}</span>
         </div>
       {:else}

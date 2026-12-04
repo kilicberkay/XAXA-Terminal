@@ -38,8 +38,8 @@
   let { tab, pane }: { tab: Tab; pane: Pane } = $props();
 
   const FONT = '"Geist Mono Variable", ui-monospace, monospace';
-  // Terminal yüzeyi iki temada da koyu: sabit, okunaklı 16 renk
-  const ANSI: ITheme = {
+  // Terminal yüzeyi uygulama temasını izler: her tema için okunaklı 16 renk
+  const DARK: ITheme = {
     foreground: "#e4e4e7",
     black: "#27272a",
     red: "#f87171",
@@ -57,14 +57,41 @@
     brightMagenta: "#f9a8d4",
     brightCyan: "#67e8f9",
     brightWhite: "#fafafa",
+    cursor: "#ff6fa1",
+    selectionBackground: "rgba(247, 74, 135, 0.35)",
     scrollbarSliderBackground: "rgba(255, 255, 255, 0.12)",
     scrollbarSliderHoverBackground: "rgba(255, 255, 255, 0.22)",
     scrollbarSliderActiveBackground: "rgba(255, 255, 255, 0.3)",
   };
+  // Açık zeminde sarı/beyaz okunmaz: koyulaştırılmış tonlar (zinc-100 zeminde normal renkler en az ~4.5:1)
+  const LIGHT: ITheme = {
+    foreground: "#27272a",
+    black: "#27272a",
+    red: "#b91c1c",
+    green: "#15803d",
+    yellow: "#946008",
+    blue: "#1d4ed8",
+    magenta: "#a21caf",
+    cyan: "#0e7490",
+    white: "#6a6a72",
+    brightBlack: "#52525b",
+    brightRed: "#dc2626",
+    brightGreen: "#16a34a",
+    brightYellow: "#ca8a04",
+    brightBlue: "#2563eb",
+    brightMagenta: "#c026d3",
+    brightCyan: "#0891b2",
+    brightWhite: "#a1a1aa",
+    cursor: "#c02863",
+    selectionBackground: "rgba(247, 74, 135, 0.25)",
+    scrollbarSliderBackground: "rgba(0, 0, 0, 0.15)",
+    scrollbarSliderHoverBackground: "rgba(0, 0, 0, 0.25)",
+    scrollbarSliderActiveBackground: "rgba(0, 0, 0, 0.35)",
+  };
 
   function xtermTheme(): ITheme {
     const bg = getComputedStyle(document.documentElement).getPropertyValue("--term-bg").trim() || "#18181b";
-    return { ...ANSI, background: bg, cursor: "#ff6fa1", cursorAccent: bg, selectionBackground: "rgba(247, 74, 135, 0.35)" };
+    return { ...(ui.dark ? DARK : LIGHT), background: bg, cursorAccent: bg };
   }
 
   let host: HTMLDivElement;
@@ -82,13 +109,22 @@
   const header = $derived(tab.panes.length > 1 || app.multiExec || pane.logging);
 
   // ---- Arama ----
-  // Dekorasyon renkleri #RRGGBB olmalı: birincil renk terminal zemini üzerine önceden karıştırıldı
-  const DECORATIONS: ISearchOptions["decorations"] = {
-    matchBackground: "#5b273b",
-    matchOverviewRuler: "#f74a87",
-    activeMatchBackground: "#c02863",
-    activeMatchBorder: "#ff9bbd",
-    activeMatchColorOverviewRuler: "#ff9bbd",
+  // Dekorasyon renkleri #RRGGBB olmalı: birincil renk her temanın terminal zemini üzerine önceden karıştırıldı
+  const DECORATIONS: Record<"dark" | "light", ISearchOptions["decorations"]> = {
+    dark: {
+      matchBackground: "#5b273b",
+      matchOverviewRuler: "#f74a87",
+      activeMatchBackground: "#c02863",
+      activeMatchBorder: "#ff9bbd",
+      activeMatchColorOverviewRuler: "#ff9bbd",
+    },
+    light: {
+      matchBackground: "#f5cfdd",
+      matchOverviewRuler: "#f74a87",
+      activeMatchBackground: "#f69fbe",
+      activeMatchBorder: "#c02863",
+      activeMatchColorOverviewRuler: "#c02863",
+    },
   };
   let search: SearchAddon | undefined;
   let searchOpen = $state(false);
@@ -119,7 +155,7 @@
       results = null;
       return;
     }
-    const opts: ISearchOptions = { caseSensitive, wholeWord, regex, incremental, decorations: DECORATIONS };
+    const opts: ISearchOptions = { caseSensitive, wholeWord, regex, incremental, decorations: DECORATIONS[ui.dark ? "dark" : "light"] };
     try {
       if (dir === 1) search.findNext(query, opts);
       else search.findPrevious(query, opts);
@@ -252,9 +288,11 @@
         results = { index: resultIndex, count: resultCount };
       });
       t.open(host);
-      // GPU çizimi yoğun çıktıda çok daha hızlı; WebGL yoksa veya bağlam kaybolursa varsayılan DOM çizimine dönülür
+      // GPU çizimi yoğun çıktıda çok daha hızlı; WebGL yoksa veya bağlam kaybolursa varsayılan DOM çizimine dönülür.
+      // preserveDrawingBuffer: WebKit dalgalı tema geçişinde tuvalin son karesini yakalayabilsin (yoksa terminal
+      // eski/yeni temayı dalgadan bağımsız gösteriyordu)
       try {
-        const gl = new WebglAddon();
+        const gl = new WebglAddon(true);
         gl.onContextLoss(() => gl.dispose());
         t.loadAddon(gl);
       } catch {
@@ -359,13 +397,12 @@
   onfocusin={() => focusPane(tab, pane)}
 >
   {#if header}
-    <!-- Bölme başlığı terminal yüzeyinde: iki temada da koyu token'lar -->
     <div
-      class="dark flex h-7 shrink-0 items-center gap-2 border-b border-white/5 ps-2 pe-1 text-xs {multi
-        ? 'bg-primary-500/15 text-primary-200'
+      class="flex h-7 shrink-0 items-center gap-2 border-b border-hairline ps-2 pe-1 text-xs {multi
+        ? 'bg-primary-500/15 text-primary-800 dark:text-primary-200'
         : focused
-          ? 'bg-white/[0.03] text-zinc-200'
-          : 'text-zinc-500'}"
+          ? 'bg-wash text-fg-2'
+          : 'text-muted'}"
     >
       {#if app.multiExec}
         <label class="check gap-1.5 text-xs text-inherit" title={t("terminal.joinTitle")}>
@@ -375,7 +412,7 @@
       {/if}
       <span class="min-w-0 flex-1 truncate font-mono" dir="auto">{tab.title} #{tab.panes.indexOf(pane) + 1}</span>
       {#if pane.logging}
-        <span class="flex shrink-0 items-center gap-1.5 rounded bg-red-500/15 px-1.5 py-0.5 text-[11px] font-medium text-red-300" title={t("terminal.recordingTitle")}>
+        <span class="flex shrink-0 items-center gap-1.5 rounded bg-red-500/15 px-1.5 py-0.5 text-[11px] font-medium text-danger" title={t("terminal.recordingTitle")}>
           <span class="size-1.5 animate-pulse rounded-full bg-red-500" aria-hidden="true"></span>{t("terminal.recording")}
         </span>
         <button
@@ -417,7 +454,7 @@
   {#if searchOpen}
     <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
     <div
-      class="dark absolute end-3 z-30 flex items-center gap-0.5 rounded-lg border border-line bg-raised p-1 text-fg-2 shadow-lg {header ? 'top-9' : 'top-2'}"
+      class="absolute end-3 z-30 flex items-center gap-0.5 rounded-lg border border-line bg-raised p-1 text-fg-2 shadow-lg {header ? 'top-9' : 'top-2'}"
       role="search"
       onkeydown={(e) => {
         if (e.key === "Escape") {
@@ -465,7 +502,7 @@
   {/if}
 
   {#if tab.reconnect}
-    <div class="dark absolute inset-x-0 bottom-6 z-20 flex justify-center px-4">
+    <div class="absolute inset-x-0 bottom-6 z-20 flex justify-center px-4">
       <div class="toast items-center py-2 pe-2 text-fg-2">
         <Icon name="refresh" size={14} class="animate-spin text-muted" />
         <span role="status">
@@ -491,7 +528,7 @@
       <span class="flex items-center gap-2"><Icon name="refresh" size={14} class="animate-spin" />{t("terminal.reconnecting")}</span>
     </div>
   {:else if lost || pane.exited}
-    <div class="dark absolute inset-x-0 bottom-6 z-20 flex justify-center px-4">
+    <div class="absolute inset-x-0 bottom-6 z-20 flex justify-center px-4">
       <div class="toast items-center py-2 pe-2 text-fg-2" role="status">
         <Icon name={lost ? "unplug" : "info"} class={lost ? "text-danger" : "text-muted"} />
         <span>{lost ? t("terminal.connectionLost") : t("terminal.sessionEnded")}</span>

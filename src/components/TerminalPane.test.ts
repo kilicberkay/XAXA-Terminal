@@ -1,8 +1,8 @@
 import { emit } from "@tauri-apps/api/event";
-import { cleanup, fireEvent, render, screen } from "@testing-library/svelte";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { app, handleSshClosed, handleTermExit, openLocal, quickConnect, setMultiExec } from "../lib/app.svelte";
-import { settings } from "../lib/settings.svelte";
+import { settings, ui } from "../lib/settings.svelte";
 import { toasts } from "../lib/toast.svelte";
 import TerminalPane from "./TerminalPane.svelte";
 import { fitSize, resetFakes, resizeCallbacks, terms } from "./terminal-fakes";
@@ -89,6 +89,18 @@ afterEach(async () => {
 });
 
 describe("TerminalPane — giriş ve çıkış", () => {
+  it("terminal renkleri uygulama temasını canlı izler", async () => {
+    settings.theme = "light";
+    await waitFor(() => expect(ui.dark).toBe(false));
+    const { term } = await mountLocal();
+    const theme = () => term.options.theme as { foreground: string };
+    expect(theme().foreground).toBe("#27272a");
+    settings.theme = "dark";
+    await waitFor(() => expect(theme().foreground).toBe("#e4e4e7"));
+    settings.theme = "light";
+    await waitFor(() => expect(theme().foreground).toBe("#27272a"));
+  });
+
   it("yerel kabuk terminal boyutlarıyla açılır; kanal çıktısı terminale yazılır", async () => {
     const { ipc, pane, term, outputs } = await mountLocal();
     expect(ipc.argsOf("local_open")).toEqual([{ shell: null, cwd: null, cols: 80, rows: 24, onData: outputs[0] }]);
