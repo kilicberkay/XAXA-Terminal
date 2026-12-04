@@ -57,9 +57,8 @@ jobs:
         working-directory: src-tauri
         run: cargo clippy --all-targets -- -D warnings
 
-      # Windows/macOS'a özgü kod clippy ile derlenip denetlenir; testler Linux'ta koşar (CI süresi yarıya iner)
+      # Birim testleri (PTY, dosya sistemi, kabuk algılama dahil) her işletim sisteminde koşar
       - name: cargo test
-        if: runner.os == 'Linux'
         working-directory: src-tauri
         run: cargo test --lib
 
