@@ -363,7 +363,8 @@ export function cycleTab(dir: 1 | -1): void {
   const n = app.order.length;
   if (!n) return;
   const i = app.activeId ? app.order.indexOf(app.activeId) : -1;
-  app.activeId = app.order[(i + dir + n) % n];
+  // Etkin sekme yoksa ileri ilk, geri son sekmeye gider.
+  app.activeId = app.order[i < 0 ? (dir > 0 ? 0 : n - 1) : (i + dir + n) % n];
 }
 
 export function moveTab(from: number, to: number): void {

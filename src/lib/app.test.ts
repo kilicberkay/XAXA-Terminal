@@ -288,6 +288,13 @@ describe("sekmeler", () => {
     expect(a.app.activeId).toBe(x);
   });
 
+  it("etkin sekme yokken geri yön son sekmeye gider", () => {
+    for (let i = 0; i < 3; i++) a.openLocal(null);
+    a.app.activeId = null;
+    a.cycleTab(-1);
+    expect(a.app.activeId).toBe(a.app.order[2]);
+  });
+
   it("moveTab yalnızca görünen sırayı değiştirir", () => {
     for (let i = 0; i < 3; i++) a.openLocal(null);
     const ids = [...a.app.order];
