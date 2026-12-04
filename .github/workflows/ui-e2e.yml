@@ -1,0 +1,82 @@
+name: UI e2e
+
+# Derlenmiş gerçek uygulama tauri-driver (WebKitWebDriver) ile başlatılır ve arayüz sürülür (e2e-ui/).
+# Windows işi yok: WebView2 sürümüyle eşleşen msedgedriver gerekir ve Tauri/WebView2 klasörleri
+# ortam değişkeniyle yalıtılamaz; yerelde doğrulanamadığı için eklenmedi.
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["**.md"]
+  pull_request:
+    branches: [main]
+    paths-ignore: ["**.md"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ui-e2e-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    name: ui-e2e (ubuntu-22.04)
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Linux bağımlılıkları
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential pkg-config libwebkit2gtk-4.1-dev libssl-dev libxdo-dev libayatana-appindicator3-dev librsvg2-dev webkit2gtk-driver xvfb
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: lts/*
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      # tauri-driver ikilisi ~/.cargo/bin altında önbelleğe alınır; yalnızca ilk çalıştırmada derlenir.
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          key: ui-e2e
+
+      - name: tauri-driver
+        run: command -v tauri-driver >/dev/null || cargo install tauri-driver --locked
+
+      - run: npm ci
+
+      # Hata ayıklama derlemesi, paket yok: ikili src-tauri/target/debug/xaxa-terminal
+      - name: Uygulamayı derle
+        run: npm run tauri build -- --debug --no-bundle
+
+      - name: OpenSSH test sunucusu
+        run: |
+          docker build -t xaxa-e2e-sshd --build-arg PUBKEYS= src-tauri/tests/docker
+          docker run -d --name xaxa-e2e-sshd --network host xaxa-e2e-sshd
+          for i in $(seq 30); do (exec 3<>/dev/tcp/127.0.0.1/2222) 2>/dev/null && break; sleep 1; done
+          {
+            echo "XAXA_E2E_SSH=127.0.0.1:2222"
+            echo "XAXA_E2E_USER=xaxa"
+            echo "XAXA_E2E_PASSWORD=e2e-parola"
+            echo "XAXA_E2E_SHOTS=$RUNNER_TEMP/ui-e2e-screenshots"
+          } >> "$GITHUB_ENV"
+
+      # Varsayılan Xvfb ekranı (640x480x8) 1280x800 pencereye yetmez
+      - name: Arayüz testleri
+        run: xvfb-run -a --server-args="-screen 0 1920x1080x24" node --test --test-reporter=spec e2e-ui/
+
+      - name: Ekran görüntüleri
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ui-e2e-screenshots
+          path: ${{ runner.temp }}/ui-e2e-screenshots
+          if-no-files-found: ignore
+
+      - name: sshd günlüğü
+        if: failure()
+        run: docker logs xaxa-e2e-sshd
