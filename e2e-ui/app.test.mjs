@@ -72,6 +72,10 @@ after(async () => {
 describe("XAXA Terminal (gerçek uygulama)", () => {
   step("ilk açılış: kasa oluşturulur, ana pencere açılır", async () => {
     d = await h.launch();
+    // Testler Türkçe metin arar; sistem dili (CI'da C.UTF-8) yerine arayüz dili sabitlenir, yeniden başlatmalarda korunur
+    await d.executeScript(
+      "localStorage.setItem('xaxa.settings', JSON.stringify({ ...JSON.parse(localStorage.getItem('xaxa.settings') || '{}'), language: 'tr' })); location.reload();",
+    );
     await visible(d, text("Ana parola oluşturun"), { timeout: 30_000 });
     await type(d, field("Ana parola"), PASSWORD);
     await type(d, field("Parolayı tekrarla"), PASSWORD);

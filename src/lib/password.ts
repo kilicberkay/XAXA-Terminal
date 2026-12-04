@@ -1,7 +1,14 @@
 // Ana parola kuralları. Saf yardımcılar (DOM yok; node --test: password.test.mjs). Son kontrol backend'de.
 
 export const MIN_PASSWORD = 10;
-export const STRENGTH_LABELS = ["Çok kısa", "Zayıf", "Orta", "İyi", "Güçlü"] as const;
+/** Güç etiketlerinin çeviri anahtarları (puan sırasıyla) */
+export const STRENGTH_LABELS = [
+  "password.strength0",
+  "password.strength1",
+  "password.strength2",
+  "password.strength3",
+  "password.strength4",
+] as const;
 /** Bu puanın altı uyarı gösterir */
 export const GOOD = 3;
 
@@ -14,10 +21,10 @@ export function passwordScore(pw: string): number {
   return Math.min(4, 1 + Number(chars.length >= 12) + Number(chars.length >= 16) + Number(classes >= 3));
 }
 
-/** Yeni parola formu hataları; boş string = geçerli */
+/** Yeni parola formu hataları (çeviri anahtarı; tooShort `min` parametresi alır); boş string = geçerli */
 export function newPasswordErrors(pw: string, confirm: string): { password: string; confirm: string } {
   return {
-    password: [...pw].length < MIN_PASSWORD ? `En az ${MIN_PASSWORD} karakter olmalı` : "",
-    confirm: pw !== confirm ? "Parolalar eşleşmiyor" : "",
+    password: [...pw].length < MIN_PASSWORD ? "password.tooShort" : "",
+    confirm: pw !== confirm ? "password.mismatch" : "",
   };
 }

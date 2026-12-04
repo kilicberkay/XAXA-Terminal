@@ -1,0 +1,14 @@
+{
+  "common.close": "Kapat",
+  "common.closeEsc": "Kapat (Esc)",
+  "common.toastError": "Hata:",
+  "common.toastSuccess": "Başarılı:",
+  "common.toastInfo": "Bilgi:",
+  "common.dismissToast": "Bildirimi kapat",
+  "common.delete": "Sil",
+  "common.dismiss": "Vazgeç",
+  "common.cancel": "İptal",
+  "common.save": "Kaydet",
+  "common.loading": "Yükleniyor…",
+  "common.retry": "Tekrar dene"
+}

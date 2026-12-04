@@ -1,0 +1,17 @@
+{
+  "home.local": "Local terminal",
+  "home.localDesc": "New terminal with the default shell",
+  "home.newSsh": "New SSH session",
+  "home.newSshDesc": "Create and save a server profile",
+  "home.forwards": "Port forwarding",
+  "home.forwardsDesc": "Local and dynamic (SOCKS) tunnels",
+  "home.keyNewLocal": "New local terminal",
+  "home.keyCloseTab": "Close tab",
+  "home.keyNextTab": "Next tab",
+  "home.keySplit": "Split terminal",
+  "home.keySidebar": "Sidebar",
+  "home.tagline": "SSH, SFTP and local terminal — in one window.",
+  "home.recent": "Recent",
+  "home.noRecent": "No sessions connected yet.",
+  "home.shortcuts": "Shortcuts"
+}

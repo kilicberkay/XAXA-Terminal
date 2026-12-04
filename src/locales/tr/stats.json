@@ -1,0 +1,35 @@
+{
+  "stats.group": "Sunucu durumu",
+  "stats.hostTitle": "{hostname} · {cores} çekirdek",
+  "stats.cpuTitle": "İşlemci: {cpu} · {cores} çekirdek · yük (1 dk): {load}",
+  "stats.measuring": "ölçülüyor",
+  "stats.cpuUsage": "İşlemci kullanımı",
+  "stats.memTitle": "Bellek: {used} / {total} ({pct})",
+  "stats.memUsage": "Bellek kullanımı",
+  "stats.meterText": "{pct}, {value}",
+  "stats.sent": "Gönderilen",
+  "stats.sentTitle": "Gönderilen: {value}",
+  "stats.received": "Alınan",
+  "stats.receivedTitle": "Alınan: {value}",
+  "stats.bytes": {
+    "other": "{n} bayt"
+  },
+  "stats.bytesPerSec": {
+    "other": "{n} bayt/sn"
+  },
+  "stats.days": {
+    "other": "{count} gün"
+  },
+  "stats.hours": {
+    "other": "{count} sa"
+  },
+  "stats.minutes": {
+    "other": "{count} dk"
+  },
+  "stats.uptimeTitle": "Çalışma süresi: {value}",
+  "stats.up": "Açık",
+  "stats.sessionsTitle": "Oturumlar: {users}",
+  "stats.sessions": "Oturum",
+  "stats.diskTitle": "{mount}: {value} kullanılıyor ({pct}) · {used} / {total}",
+  "stats.diskUsage": "{mount} disk kullanımı"
+}

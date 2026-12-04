@@ -1,5 +1,5 @@
 //! Profil parolaları/passphrase'leri: ana kasada (bkz. vault.rs), profil kimliğine göre.
-//! Değerler hiçbir zaman frontend'e dönmez. Kilitliyken her işlem Err("Kasa kilitli").
+//! Değerler hiçbir zaman frontend'e dönmez. Kilitliyken her işlem Err("err.vault.locked").
 use zeroize::Zeroizing;
 
 use crate::types::CmdResult;
@@ -16,7 +16,7 @@ pub fn set(profile_id: &str, secret: &str) -> CmdResult<()> {
 /// Yalnızca var olan profil için; öncekinin üzerine yazar.
 fn insert(d: &mut Payload, profile_id: &str, secret: &str) -> CmdResult<()> {
     if !d.profiles.iter().any(|p| p.id == profile_id) {
-        return Err("Profil bulunamadı".into());
+        return Err("err.profile.notFound".into());
     }
     d.secrets.insert(profile_id.to_string(), Secret(secret.to_string()));
     Ok(())
@@ -41,7 +41,7 @@ mod tests {
             "port": 22, "username": "u", "auth": "password", "keyPath": null
         }))
         .unwrap();
-        assert_eq!(insert(&mut d, &p.id, "x").unwrap_err(), "Profil bulunamadı");
+        assert_eq!(insert(&mut d, &p.id, "x").unwrap_err(), "err.profile.notFound");
         assert!(d.secrets.is_empty());
         d.profiles.push(p.clone());
         insert(&mut d, &p.id, "bir").unwrap();

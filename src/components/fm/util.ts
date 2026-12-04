@@ -51,7 +51,8 @@ export const toOctal = (mode: number): string => {
 
 export const parseOctal = (s: string): number | null => (/^[0-7]{3,4}$/.test(s.trim()) ? parseInt(s.trim(), 8) : null);
 
-export function formatSize(n: number): string {
+/** locale: ondalık ayırıcı için (tr: "1,5 KiB"); birimler IEC kısaltması olarak her dilde aynı kalır */
+export function formatSize(n: number, locale = "en"): string {
   if (n < 1024) return `${n} B`;
   const units = ["KiB", "MiB", "GiB", "TiB"];
   let v = n;
@@ -60,7 +61,9 @@ export function formatSize(n: number): string {
     v /= 1024;
     u++;
   } while (v >= 1024 && u < units.length - 1);
-  return `${v.toFixed(v < 10 ? 1 : 0)} ${units[u]}`;
+  const digits = v < 10 ? 1 : 0;
+  const num = new Intl.NumberFormat(locale, { minimumFractionDigits: digits, maximumFractionDigits: digits }).format(v);
+  return `${num} ${units[u]}`;
 }
 
 export const parsePort = (s: string | number): number | null => {

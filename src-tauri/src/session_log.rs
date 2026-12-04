@@ -57,7 +57,7 @@ pub fn tee(term_id: &str, data: &[u8]) {
         drop(logs);
         drop(log);
         if let Some(app) = APP.get() {
-            let _ = app.emit("session-log-error", LogError { term_id, message: format!("Oturum kaydı durdu: {e}") });
+            let _ = app.emit("session-log-error", LogError { term_id, message: crate::err!("err.log.stopped", error = e) });
         }
     }
 }
@@ -88,9 +88,9 @@ pub fn session_log_start(app: AppHandle, term_id: String, path: String, plain: b
 fn start(term_id: String, path: &str, plain: bool) -> CmdResult<()> {
     let path = Path::new(path);
     if !path.is_absolute() {
-        return Err("Kayıt dosyası için tam yol gerekli".into());
+        return Err("err.log.absolute".into());
     }
-    let file = create_file(path).map_err(|e| format!("Kayıt dosyası açılamadı: {e}"))?;
+    let file = create_file(path).map_err(|e| crate::err!("err.log.open", error = e))?;
     let log = Log { out: BufWriter::new(file), strip: plain.then(AnsiStrip::default) };
     let mut logs = LOGS.lock().unwrap();
     // Aynı terminalin önceki kaydı varsa drop ile boşaltılıp kapanır
@@ -106,7 +106,7 @@ pub fn session_log_stop(term_id: String) -> CmdResult<()> {
     ACTIVE.store(logs.len(), Ordering::Relaxed);
     drop(logs);
     if let Some(mut log) = log {
-        log.out.flush().map_err(|e| format!("Kayıt dosyası yazılamadı: {e}"))?;
+        log.out.flush().map_err(|e| crate::err!("err.log.write", error = e))?;
     }
     Ok(())
 }
@@ -346,12 +346,12 @@ mod tests {
         assert!(
             start("t-goreli".into(), "goreli.log", false)
                 .unwrap_err()
-                .contains("tam yol")
+                .contains("err.log.absolute")
         );
         assert!(
             start("t-klasor".into(), &s(&t.0), false)
                 .unwrap_err()
-                .starts_with("Kayıt dosyası açılamadı")
+                .starts_with("err.log.open|")
         );
         assert_eq!(active(), 0);
 
@@ -461,7 +461,7 @@ mod tests {
         assert!(
             session_log_stop("t-son".into())
                 .unwrap_err()
-                .starts_with("Kayıt dosyası yazılamadı")
+                .starts_with("err.log.write|")
         );
         assert_eq!(active(), 0);
         assert!(LOGS.lock().unwrap().is_empty());

@@ -108,7 +108,7 @@ impl TermHandle for LocalTerm {
         let mut w = self.writer.lock().map_err(|_| "Terminal kilidi bozuk")?;
         w.write_all(data)
             .and_then(|_| w.flush())
-            .map_err(|e| format!("Terminale yazılamadı: {e}"))
+            .map_err(|e| crate::err!("err.term.write", error = e))
     }
 
     fn resize(&self, cols: u16, rows: u16) -> CmdResult<()> {
@@ -116,7 +116,7 @@ impl TermHandle for LocalTerm {
         match master.as_ref() {
             Some(m) => m
                 .resize(PtySize { rows, cols, pixel_width: 0, pixel_height: 0 })
-                .map_err(|e| format!("Terminal boyutlandırılamadı: {e}")),
+                .map_err(|e| crate::err!("err.term.resize", error = e)),
             None => Ok(()),
         }
     }
@@ -158,20 +158,20 @@ pub fn local_open<R: Runtime>(
     // Webview yalnızca algılanan kabuklardan birini çalıştırabilir.
     let shells = detect_shells();
     let shell = match shell {
-        Some(s) => shells.into_iter().find(|i| i.path == s).ok_or("İzin verilmeyen kabuk")?,
-        None => shells.into_iter().next().ok_or("Kullanılabilir kabuk bulunamadı")?,
+        Some(s) => shells.into_iter().find(|i| i.path == s).ok_or("err.local.shellNotAllowed")?,
+        None => shells.into_iter().next().ok_or("err.local.noShell")?,
     };
     let cwd = match cwd {
         Some(c) => PathBuf::from(c),
-        None => app.path().home_dir().map_err(|e| format!("Ev klasörü bulunamadı: {e}"))?,
+        None => app.path().home_dir().map_err(|e| crate::err!("err.fs.home", error = e))?,
     };
     if !cwd.is_dir() {
-        return Err("Çalışma klasörü bulunamadı".into());
+        return Err("err.local.cwd".into());
     }
 
     let pair = native_pty_system()
         .openpty(PtySize { rows: rows.max(1), cols: cols.max(1), pixel_width: 0, pixel_height: 0 })
-        .map_err(|e| format!("Terminal açılamadı: {e}"))?;
+        .map_err(|e| crate::err!("err.local.open", error = e))?;
 
     let mut cmd = CommandBuilder::new(&shell.path);
     if cfg!(unix) && matches!(shell.name.as_str(), "bash" | "zsh" | "fish") {
@@ -184,7 +184,7 @@ pub fn local_open<R: Runtime>(
     let mut child = pair
         .slave
         .spawn_command(cmd)
-        .map_err(|e| format!("Kabuk başlatılamadı: {e}"))?;
+        .map_err(|e| crate::err!("err.term.shell", error = e))?;
     // Slave ucu bizde açık kalırsa süreç bitince okuyucu EOF almaz.
     drop(pair.slave);
 
@@ -197,7 +197,7 @@ pub fn local_open<R: Runtime>(
             let mut killer = killer;
             let _ = killer.kill();
             let _ = child.wait();
-            return Err(format!("Terminal açılamadı: {e}"));
+            return Err(crate::err!("err.local.open", error = e));
         }
     };
 
@@ -505,13 +505,13 @@ mod tests {
             };
             // Yalnızca algılanan kabuklar: listede olmayan program, göreli ad veya kabuk olmayan yol reddedilir.
             for bad in ["/bin/echo", "sh", "/usr/bin/tmux", "", "/bin/sh -c id"] {
-                assert_eq!(open_with(Some(bad), Some(dir.path())), Err("İzin verilmeyen kabuk".into()), "{bad}");
+                assert_eq!(open_with(Some(bad), Some(dir.path())), Err("err.local.shellNotAllowed".into()), "{bad}");
             }
             let missing = dir.path().join("yok");
-            assert_eq!(open_with(None, Some(&missing)), Err("Çalışma klasörü bulunamadı".into()));
+            assert_eq!(open_with(None, Some(&missing)), Err("err.local.cwd".into()));
             let file = dir.path().join("dosya");
             std::fs::write(&file, "").unwrap();
-            assert_eq!(open_with(None, Some(&file)), Err("Çalışma klasörü bulunamadı".into()));
+            assert_eq!(open_with(None, Some(&file)), Err("err.local.cwd".into()));
         }
 
         /// Sıfır boyut 1x1'e yükseltilir; cwd verilmezse ev klasöründe başlar.

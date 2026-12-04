@@ -1,5 +1,6 @@
 <script lang="ts">
   import { api, type KnownHost } from "../../lib/api";
+  import { rich, t } from "../../lib/i18n.svelte";
   import { errorText, toast } from "../../lib/toast.svelte";
   import Icon from "../Icon.svelte";
   import Modal from "../Modal.svelte";
@@ -7,6 +8,8 @@
   let { open = $bindable(false) }: { open?: boolean } = $props();
 
   let hosts = $state<KnownHost[]>([]);
+  // Hash'lenmiş kayıtlarda Rust "err.knownHosts.hashed" anahtarı döner; kimlik olarak ham değer kalır, gösterimde çevrilir
+  const hostName = (host: string): string => errorText(host);
   let loading = $state(false);
   let loadError = $state("");
   let query = $state("");
@@ -16,7 +19,7 @@
 
   const shown = $derived.by(() => {
     const q = query.trim().toLowerCase();
-    return q ? hosts.filter((h) => `${h.host} ${h.algorithm} ${h.fingerprint}`.toLowerCase().includes(q)) : hosts;
+    return q ? hosts.filter((h) => `${hostName(h.host)} ${h.algorithm} ${h.fingerprint}`.toLowerCase().includes(q)) : hosts;
   });
 
   $effect(() => {
@@ -30,7 +33,7 @@
       loadError = "";
     } catch (e) {
       loadError = errorText(e);
-      toast(`Sunucu anahtarları alınamadı: ${loadError}`, "error");
+      toast(t("security.khLoadFailed", { error: loadError }), "error");
     } finally {
       loading = false;
     }
@@ -39,9 +42,9 @@
   async function copy(fp: string): Promise<void> {
     try {
       await navigator.clipboard.writeText(fp);
-      toast("Parmak izi kopyalandı", "success");
+      toast(t("security.khCopied"), "success");
     } catch (e) {
-      toast(`Kopyalanamadı: ${errorText(e)}`, "error");
+      toast(t("security.khCopyFailed", { error: errorText(e) }), "error");
     }
   }
 
@@ -55,7 +58,7 @@
     busy = true;
     try {
       await api.knownHostsRemove(target.host, target.fingerprint);
-      toast(`${target.host} anahtarı kaldırıldı`, "success");
+      toast(t("security.khRemoved", { host: hostName(target.host) }), "success");
       confirmOpen = false;
       await load();
     } catch (e) {
@@ -66,58 +69,69 @@
   }
 </script>
 
-<Modal bind:open title="Güvenilen sunucu anahtarları" width="max-w-2xl" onclose={() => (query = "")}>
+<Modal bind:open title={t("security.khTitle")} width="max-w-2xl" onclose={() => (query = "")}>
   <div class="space-y-3">
     <div class="relative">
-      <Icon name="search" size={14} class="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-muted" />
-      <input class="field pl-8" type="search" placeholder="Ara" aria-label="Sunucu anahtarlarında ara" bind:value={query} />
+      <Icon name="search" size={14} class="pointer-events-none absolute start-2.5 top-1/2 -translate-y-1/2 text-muted" />
+      <input
+        class="field ps-8"
+        type="search"
+        placeholder={t("security.khSearch")}
+        aria-label={t("security.khSearchLabel")}
+        bind:value={query}
+      />
     </div>
     {#if loading && !hosts.length}
-      <p class="empty" role="status"><Icon name="refresh" class="animate-spin" />Yükleniyor…</p>
+      <p class="empty" role="status"><Icon name="refresh" class="animate-spin" />{t("security.loading")}</p>
     {:else if loadError && !hosts.length}
       <div class="empty" role="alert">
         <Icon name="alert" class="text-danger" />
-        <p class="text-danger">Sunucu anahtarları alınamadı: {loadError}</p>
+        <p class="text-danger">{t("security.khLoadFailed", { error: loadError })}</p>
       </div>
     {:else if !hosts.length}
       <div class="empty">
         <Icon name="shield" />
-        <p>Henüz güvenilen sunucu anahtarı yok. İlk bağlantıda onayladığınız anahtarlar burada listelenir.</p>
+        <p>{t("security.khEmpty")}</p>
       </div>
     {:else if !shown.length}
-      <p class="empty">Aramayla eşleşen kayıt yok.</p>
+      <p class="empty">{t("security.khNoMatch")}</p>
     {:else}
       <table class="table table-dense">
         <thead>
           <tr>
-            <th>Sunucu</th>
-            <th>Algoritma</th>
-            <th>Parmak izi</th>
-            <th><span class="sr-only">İşlemler</span></th>
+            <th>{t("security.khHost")}</th>
+            <th>{t("security.khAlgorithm")}</th>
+            <th>{t("security.khFingerprint")}</th>
+            <th><span class="sr-only">{t("security.khActions")}</span></th>
           </tr>
         </thead>
         <tbody>
           {#each shown as h (`${h.host} ${h.fingerprint}`)}
             <tr>
-              <td class="max-w-48 truncate font-mono text-xs" title={h.host}>{h.host}</td>
+              <td class="max-w-48 truncate font-mono text-xs" dir="ltr" title={hostName(h.host)}>{hostName(h.host)}</td>
               <td class="text-xs whitespace-nowrap text-subtle">{h.algorithm}</td>
               <td class="max-w-56">
                 <div class="flex items-center gap-1">
-                  <span class="min-w-0 truncate font-mono text-xs" title={h.fingerprint}>{h.fingerprint}</span>
+                  <span class="min-w-0 truncate font-mono text-xs" dir="ltr" title={h.fingerprint}>{h.fingerprint}</span>
                   <button
                     type="button"
                     class="btn-icon"
-                    aria-label="{h.host} parmak izini kopyala"
-                    title="Kopyala"
+                    aria-label={t("security.khCopyLabel", { host: hostName(h.host) })}
+                    title={t("security.khCopy")}
                     onclick={() => copy(h.fingerprint)}
                   >
                     <Icon name="copy" size={14} />
                   </button>
                 </div>
               </td>
-              <td class="text-right">
-                <button type="button" class="btn btn-sm" aria-label="{h.host} anahtarını kaldır" onclick={() => ask(h)}>
-                  <Icon name="trash" size={12} />Kaldır
+              <td class="text-end">
+                <button
+                  type="button"
+                  class="btn btn-sm"
+                  aria-label={t("security.khRemoveLabel", { host: hostName(h.host) })}
+                  onclick={() => ask(h)}
+                >
+                  <Icon name="trash" size={12} />{t("security.khRemove")}
                 </button>
               </td>
             </tr>
@@ -127,28 +141,26 @@
     {/if}
   </div>
   {#snippet footer()}
-    <button type="button" class="btn" onclick={() => (open = false)}>Kapat</button>
+    <button type="button" class="btn" onclick={() => (open = false)}>{t("security.close")}</button>
   {/snippet}
 </Modal>
 
-<Modal bind:open={confirmOpen} title="Anahtarı kaldır">
+<Modal bind:open={confirmOpen} title={t("security.khRemoveTitle")}>
   {#if target}
     <div class="space-y-2">
       <p>
-        <span class="font-mono text-fg-strong">{target.host}</span> için kayıtlı
-        <span class="font-mono">{target.algorithm}</span> anahtarı kaldırılsın mı?
+        {#each rich("security.khRemoveConfirm", { host: hostName(target.host), algorithm: target.algorithm }) as s, i (i)}{#if s.tag}<code
+              class="font-mono text-fg-strong">{s.text}</code
+            >{:else}{s.text}{/if}{/each}
       </p>
-      <p class="font-mono text-xs break-all text-muted">{target.fingerprint}</p>
-      <p class="help">
-        Bu sunucuya bir sonraki bağlantıda anahtar yeniden sorulur; parmak izini sunucu yöneticisinden doğrulayarak onaylamanız
-        gerekir.
-      </p>
+      <p class="font-mono text-xs break-all text-muted" dir="ltr">{target.fingerprint}</p>
+      <p class="help">{t("security.khRemoveHelp")}</p>
     </div>
   {/if}
   {#snippet footer()}
-    <button type="button" class="btn" onclick={() => (confirmOpen = false)}>Vazgeç</button>
+    <button type="button" class="btn" onclick={() => (confirmOpen = false)}>{t("security.cancel")}</button>
     <button type="button" class="btn btn-danger" disabled={busy} onclick={remove}>
-      <Icon name={busy ? "refresh" : "trash"} size={14} class={busy ? "animate-spin" : ""} />Kaldır
+      <Icon name={busy ? "refresh" : "trash"} size={14} class={busy ? "animate-spin" : ""} />{t("security.khRemove")}
     </button>
   {/snippet}
 </Modal>

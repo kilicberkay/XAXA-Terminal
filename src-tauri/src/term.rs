@@ -35,7 +35,7 @@ impl Terminals {
             .unwrap()
             .get(id)
             .cloned()
-            .ok_or_else(|| "Terminal oturumu bulunamadı".to_string())
+            .ok_or_else(|| "err.term.notFound".to_string())
     }
 
     fn remove(&self, id: &str) -> Option<Arc<dyn TermHandle>> {
@@ -202,7 +202,7 @@ mod tests {
         // Kapanan oturum kayıttan silinir; tekrar kapatmak zararsız ve handle'a ulaşmaz.
         term_close(app.state(), id.clone()).unwrap();
         assert_eq!(fake.closed.load(Ordering::SeqCst), 1);
-        assert_eq!(term_write(app.state(), id.clone(), "x".into()), Err("Terminal oturumu bulunamadı".into()));
+        assert_eq!(term_write(app.state(), id.clone(), "x".into()), Err("err.term.notFound".into()));
         assert!(term_resize(app.state(), id, 80, 24).is_err());
 
         // Diğer oturum etkilenmez.

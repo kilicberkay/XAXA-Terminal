@@ -142,7 +142,7 @@ impl SshState {
             .unwrap()
             .get(conn_id)
             .map(|c| c.target.clone())
-            .ok_or_else(|| "SSH bağlantısı bulunamadı".to_string())
+            .ok_or_else(|| "err.ssh.notFound".to_string())
     }
 }
 
@@ -211,7 +211,7 @@ fn add_known_host(old: &str, host: &str, port: u16, key: &PublicKey, replace: bo
     }
     let entry = PublicKey::new(key.key_data().clone(), "")
         .to_openssh()
-        .map_err(|e| format!("Anahtar yazılamadı: {e}"))?;
+        .map_err(|e| crate::err!("err.knownHosts.write", error = e))?;
     out.push_str(&format!("{pattern} {entry}\n"));
     Ok(out)
 }
@@ -254,13 +254,13 @@ impl client::Handler for Client {
     async fn disconnected(&mut self, reason: DisconnectReason<Self::Error>) -> Result<(), Self::Error> {
         let (msg, result) = match reason {
             DisconnectReason::ReceivedDisconnect(info) if !info.message.trim().is_empty() => {
-                (format!("Sunucu bağlantıyı kapattı: {}", info.message.trim()), Ok(()))
+                (crate::err!("err.ssh.serverClosedMessage", message = info.message.trim()), Ok(()))
             }
-            DisconnectReason::ReceivedDisconnect(_) => ("Sunucu bağlantıyı kapattı".into(), Ok(())),
-            DisconnectReason::Error(e) => (format!("Bağlantı koptu: {e}"), Err(e)),
+            DisconnectReason::ReceivedDisconnect(_) => ("err.ssh.serverClosed".into(), Ok(())),
+            DisconnectReason::Error(e) => (crate::err!("err.ssh.lostError", error = e), Err(e)),
         };
         let msg = if self.is_jump {
-            format!("Atlama sunucusu bağlantısı kesildi: {msg}")
+            crate::err!("err.ssh.jumpLost", error = msg)
         } else {
             msg
         };
@@ -358,13 +358,13 @@ impl Hop {
     fn validated(mut self) -> CmdResult<Self> {
         self.host = self.host.to_lowercase();
         if !valid_host(&self.host) {
-            return Err("Geçersiz sunucu adresi".into());
+            return Err("err.ssh.invalidHost".into());
         }
         if self.port == 0 {
-            return Err("Port 1-65535 arasında olmalı".into());
+            return Err("err.common.port".into());
         }
         if self.username.is_empty() || self.username.chars().any(char::is_control) {
-            return Err("Kullanıcı adı gerekli".into());
+            return Err("err.ssh.usernameRequired".into());
         }
         Ok(self)
     }
@@ -388,15 +388,15 @@ impl Hop {
                     .key_path
                     .clone()
                     .filter(|p| !p.trim().is_empty())
-                    .ok_or("Anahtar dosyası seçilmedi")?;
+                    .ok_or("err.ssh.noKeyFile")?;
                 let text = Zeroizing::new(
                     tokio::fs::read_to_string(&path)
                         .await
-                        .map_err(|e| format!("Anahtar dosyası okunamadı: {e}"))?,
+                        .map_err(|e| crate::err!("err.ssh.keyFileRead", error = e))?,
                 );
                 match russh::keys::decode_secret_key(&text, None) {
                     Ok(k) => Ok((Creds::Key(Arc::new(k)), None)),
-                    Err(e) if !looks_encrypted(&text, &e) => Err(format!("Anahtar okunamadı: {e}").into()),
+                    Err(e) if !looks_encrypted(&text, &e) => Err(crate::err!("err.ssh.keyParse", error = e).into()),
                     Err(_) => {
                         let from_req = secret.is_some();
                         let pass = match secret {
@@ -405,7 +405,7 @@ impl Hop {
                         };
                         let Ok(k) = russh::keys::decode_secret_key(&text, Some(&pass)) else {
                             return Err(Stop::Result(ConnectResult::AuthFailed {
-                                message: "Anahtar parolası (passphrase) hatalı".into(),
+                                message: "err.ssh.badPassphrase".into(),
                                 hop: label,
                             }));
                         };
@@ -444,7 +444,7 @@ impl Hop {
             ..Default::default()
         });
         let connect = async {
-            let fail = |e: russh::Error| format!("Bağlantı kurulamadı: {e}");
+            let fail = |e: russh::Error| crate::err!("err.ssh.connect", error = e);
             match via {
                 None => client::connect(config, (self.host.as_str(), self.port), handler)
                     .await
@@ -453,13 +453,13 @@ impl Hop {
                     let ch = jump
                         .channel_open_direct_tcpip(self.host.as_str(), self.port.into(), "127.0.0.1", 0)
                         .await
-                        .map_err(|e| format!("Atlama sunucusu hedefe bağlanamadı: {e}"))?;
+                        .map_err(|e| crate::err!("err.ssh.jumpConnect", error = e))?;
                     client::connect_stream(config, ch.into_stream(), handler).await.map_err(fail)
                 }
             }
         };
         let mut handle = match tokio::time::timeout(CONNECT_TIMEOUT, connect).await {
-            Err(_) => return Err("Bağlantı zaman aşımına uğradı".into()),
+            Err(_) => return Err("err.ssh.timeout".into()),
             Ok(Ok(h)) => h,
             Ok(Err(e)) => {
                 let Some((key, previous)) = rejected.lock().unwrap().take() else {
@@ -514,7 +514,7 @@ async fn save_secret(profile_id: Option<String>, secret: Option<Zeroizing<String
 
 fn on_jump(s: Stop) -> Stop {
     match s {
-        Stop::Fail(e) => Stop::Fail(format!("Atlama sunucusu: {e}")),
+        Stop::Fail(e) => Stop::Fail(crate::err!("err.ssh.jump", error = e)),
         r => r,
     }
 }
@@ -535,7 +535,7 @@ impl Asker {
         instructions: String,
         prompts: Vec<InteractivePrompt>,
     ) -> Result<Zeroizing<Vec<String>>, Stop> {
-        let reply = self.reply.take().ok_or("Doğrulama yanıtı beklenmiyordu")?;
+        let reply = self.reply.take().ok_or("err.ssh.unexpectedReply")?;
         let pending_id = uuid::Uuid::new_v4().to_string();
         let (tx, rx) = oneshot::channel();
         let state = self.app.state::<SshState>();
@@ -550,15 +550,15 @@ impl Asker {
         }));
         let (responses, reply) = match tokio::time::timeout(AUTH_TIMEOUT, rx).await {
             Ok(Ok(r)) => r,
-            Ok(Err(_)) => return Err("Doğrulama iptal edildi".into()),
+            Ok(Err(_)) => return Err("err.ssh.authCancelled".into()),
             Err(_) => {
                 state.auth_waiters.lock().unwrap().remove(&pending_id);
-                return Err("Doğrulama zaman aşımına uğradı".into());
+                return Err("err.ssh.authTimeout".into());
             }
         };
         self.reply = Some(reply);
         if responses.len() != count {
-            return Err("Yanıt sayısı soru sayısıyla uyuşmuyor".into());
+            return Err("err.ssh.answerCount".into());
         }
         Ok(responses)
     }
@@ -587,11 +587,11 @@ pub async fn ssh_connect(app: AppHandle, req: ConnectRequest) -> CmdResult<Conne
         let result = connect(&app, req, &mut asker).await;
         asker.finish(result);
     });
-    rx.await.map_err(|_| "Bağlantı denemesi yarıda kesildi".to_string())?
+    rx.await.map_err(|_| "err.ssh.aborted".to_string())?
 }
 
 async fn connect(app: &AppHandle, req: ConnectRequest, asker: &mut Asker) -> Result<String, Stop> {
-    // Kasa kilitliyse "Kasa kilitli" hatası döner; metin bu deneme boyunca bir kez okunur.
+    // Kasa kilitliyse "err.vault.locked" hatası döner; metin bu deneme boyunca bir kez okunur.
     let known_hosts: Arc<str> = blocking(vault::known_hosts_get).await?.into();
     let mut target = Hop {
         host: req.host,
@@ -610,7 +610,7 @@ async fn connect(app: &AppHandle, req: ConnectRequest, asker: &mut Asker) -> Res
             let get_id = id.clone();
             let p = blocking(move || profiles::get(&get_id)).await.map_err(Stop::Fail).map_err(on_jump)?;
             if p.jump_profile_id.is_some() {
-                return Err("Atlama sunucusu profili başka bir atlama sunucusu kullanamaz".into());
+                return Err("err.ssh.jumpChained".into());
             }
             let hop = Hop {
                 host: p.host,
@@ -670,10 +670,10 @@ async fn connect(app: &AppHandle, req: ConnectRequest, asker: &mut Asker) -> Res
     app.state::<SshState>().conns.lock().unwrap().insert(conn_id.clone(), conn);
     // Kayıttan önce kopmuşsa disconnected geri çağrısı kaydı bulamamıştır.
     if closed {
-        if let Some(conn) = close_conn(app, &conn_id, Some("Bağlantı koptu".into())) {
+        if let Some(conn) = close_conn(app, &conn_id, Some("err.ssh.lost".into())) {
             conn.disconnect().await;
         }
-        return Err("Bağlantı kimlik doğrulamadan hemen sonra koptu".into());
+        return Err("err.ssh.lostAfterAuth".into());
     }
     Ok(conn_id)
 }
@@ -694,22 +694,22 @@ async fn authenticate(
     asker: &mut Asker,
     hop: &'static str,
 ) -> Result<Option<String>, Stop> {
-    let err = |e: russh::Error| Stop::Fail(format!("Kimlik doğrulama hatası: {e}"));
+    let err = |e: russh::Error| Stop::Fail(crate::err!("err.ssh.authError", error = e));
     let (password, mut result, rejected) = match creds {
         Creds::Password(pass) => {
             let r = h.authenticate_password(user, pass.as_str()).await.map_err(err)?;
-            (Some(pass), r, "Kullanıcı adı veya parola hatalı")
+            (Some(pass), r, "err.ssh.badPassword")
         }
         Creds::Key(key) => {
             let hash = rsa_hash(h, key.public_key()).await;
             let key = PrivateKeyWithHashAlg::new(key, hash);
             let r = h.authenticate_publickey(user, key).await.map_err(err)?;
-            (None, r, "Sunucu anahtarı kabul etmedi")
+            (None, r, "err.ssh.keyRejected")
         }
         Creds::Agent => {
             let mut agent = match connect_agent().await {
                 Ok(a) => a,
-                Err(e) => return Ok(Some(format!("SSH agent'a bağlanılamadı: {e}"))),
+                Err(e) => return Ok(Some(crate::err!("err.ssh.agentConnect", error = e))),
             };
             if let Some(binding) = h.agent_session_binding() {
                 // Desteklemeyen agent'lar için hata önemsizdir.
@@ -718,7 +718,7 @@ async fn authenticate(
             let ids = agent
                 .request_identities()
                 .await
-                .map_err(|e| format!("SSH agent hatası: {e}"))?;
+                .map_err(|e| crate::err!("err.ssh.agentError", error = e))?;
             let mut r = AuthResult::Failure {
                 remaining_methods: MethodSet::empty(),
                 partial_success: false,
@@ -736,7 +736,7 @@ async fn authenticate(
                     }
                 }
             }
-            (None, r, "SSH agent'taki anahtarların hiçbiri kabul edilmedi")
+            (None, r, "err.ssh.agentRejected")
         }
     };
     let mut tried_ki = false;
@@ -759,10 +759,10 @@ async fn authenticate(
             continue;
         }
         return Ok(Some(if asked {
-            "Doğrulama başarısız: yanıt kabul edilmedi".into()
+            "err.ssh.kiRejected".into()
         } else if partial_success {
             let names: Vec<&str> = remaining_methods.iter().map(<&str>::from).collect();
-            format!("Sunucu desteklenmeyen ek doğrulama istiyor: {}", names.join(", "))
+            crate::err!("err.ssh.unsupportedAuth", methods = names.join(", "))
         } else {
             rejected.into()
         }));
@@ -783,7 +783,7 @@ async fn keyboard_interactive(
     asker: &mut Asker,
     hop: &'static str,
 ) -> Result<(AuthResult, bool), Stop> {
-    let err = |e: russh::Error| Stop::Fail(format!("Kimlik doğrulama hatası: {e}"));
+    let err = |e: russh::Error| Stop::Fail(crate::err!("err.ssh.authError", error = e));
     let mut resp = h.authenticate_keyboard_interactive_start(user, None).await.map_err(err)?;
     let (mut first, mut asked) = (true, false);
     for _ in 0..MAX_KI_ROUNDS {
@@ -869,11 +869,11 @@ pub fn ssh_trust_host_key(
         .unwrap()
         .get(&pending_key)
         .cloned()
-        .ok_or("Onaylanacak host anahtarı bulunamadı; yeniden bağlanmayı deneyin")?;
+        .ok_or("err.ssh.noPendingKey")?;
     vault::known_hosts_update(|text| match host_status(text, &host, port, &key) {
         HostStatus::Trusted => Ok(None),
         HostStatus::Changed(_) if !replace => {
-            Err("Bu sunucu için farklı bir anahtar kayıtlı; değiştirmek için açık onay gerekli".into())
+            Err("err.ssh.keyMismatch".into())
         }
         _ => add_known_host(text, &host, port, &key, replace).map(Some),
     })?;
@@ -890,11 +890,11 @@ pub async fn ssh_auth_respond(
     responses: Vec<String>,
 ) -> CmdResult<ConnectResult> {
     let responses = Zeroizing::new(responses);
-    let expired = "Doğrulama oturumu bulunamadı veya süresi doldu; yeniden bağlanın";
+    let expired = "err.ssh.authExpired";
     let waiter = state.auth_waiters.lock().unwrap().remove(&pending_id).ok_or(expired)?;
     let (reply, rx) = oneshot::channel();
     waiter.send((responses, reply)).map_err(|_| expired)?;
-    rx.await.map_err(|_| "Bağlantı denemesi yarıda kesildi".to_string())?
+    rx.await.map_err(|_| "err.ssh.aborted".to_string())?
 }
 
 /// Bekleyen etkileşimli girişi iptal eder; yarım oturum akış tarafından kapatılır.
@@ -929,13 +929,13 @@ impl TermHandle for SshTerm {
     fn write(&self, data: &[u8]) -> CmdResult<()> {
         self.tx
             .send(ShellCmd::Data(data.to_vec()))
-            .map_err(|_| "Terminal kapalı".to_string())
+            .map_err(|_| "err.term.closed".to_string())
     }
 
     fn resize(&self, cols: u16, rows: u16) -> CmdResult<()> {
         self.tx
             .send(ShellCmd::Resize(cols, rows))
-            .map_err(|_| "Terminal kapalı".to_string())
+            .map_err(|_| "err.term.closed".to_string())
     }
 
     fn close(&self) {
@@ -993,7 +993,7 @@ pub async fn ssh_open_shell(
     let channel = handle
         .channel_open_session()
         .await
-        .map_err(|e| format!("Oturum kanalı açılamadı: {e}"))?;
+        .map_err(|e| crate::err!("err.ssh.channel", error = e))?;
     channel
         .request_pty(
             true,
@@ -1005,11 +1005,11 @@ pub async fn ssh_open_shell(
             &[],
         )
         .await
-        .map_err(|e| format!("PTY istenemedi: {e}"))?;
+        .map_err(|e| crate::err!("err.ssh.pty", error = e))?;
     channel
         .request_shell(true)
         .await
-        .map_err(|e| format!("Kabuk başlatılamadı: {e}"))?;
+        .map_err(|e| crate::err!("err.term.shell", error = e))?;
 
     let (read, write) = channel.split();
     let (tx, rx) = mpsc::unbounded_channel();
@@ -1026,10 +1026,10 @@ pub async fn open_sftp_channel(state: &SshState, conn_id: &str) -> CmdResult<rus
     let ch = handle
         .channel_open_session()
         .await
-        .map_err(|e| format!("SFTP kanalı açılamadı: {e}"))?;
+        .map_err(|e| crate::err!("err.sftp.channel", error = e))?;
     ch.request_subsystem(true, "sftp")
         .await
-        .map_err(|e| format!("SFTP alt sistemi başlatılamadı: {e}"))?;
+        .map_err(|e| crate::err!("err.sftp.subsystem", error = e))?;
     Ok(ch)
 }
 

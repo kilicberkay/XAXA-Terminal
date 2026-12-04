@@ -1,5 +1,6 @@
 <script lang="ts">
   import { resetVault } from "../../lib/app.svelte";
+  import { locale, rich, t } from "../../lib/i18n.svelte";
   import { errorText } from "../../lib/toast.svelte";
   import Icon from "../Icon.svelte";
   import Modal from "../Modal.svelte";
@@ -7,12 +8,13 @@
   let { open = $bindable(false) }: { open?: boolean } = $props();
 
   const uid = $props.id();
-  const WORD = "SIFIRLA";
+  // Onay sözcüğü dile göre (tr: SIFIRLA)
+  const word = $derived(t("security.resetWord"));
   let typed = $state("");
   let busy = $state(false);
   let error = $state("");
-  // "sıfırla" da kabul: Türkçe büyük harfe çevrilince aynı
-  const ok = $derived(typed.trim().toLocaleUpperCase("tr") === WORD);
+  // Küçük harfle yazılan da kabul ("sıfırla" Türkçe büyük harfe çevrilince aynı)
+  const ok = $derived(typed.trim().toLocaleUpperCase(locale()) === word.toLocaleUpperCase(locale()));
 
   async function submit(e: SubmitEvent): Promise<void> {
     e.preventDefault();
@@ -32,7 +34,7 @@
 
 <Modal
   bind:open
-  title="Kasayı sıfırla"
+  title={t("security.resetTitle")}
   onclose={() => {
     typed = "";
     error = "";
@@ -42,12 +44,15 @@
     <div class="flex gap-3 rounded-lg bg-danger-soft p-3 text-danger">
       <Icon name="shield-alert" size={20} class="mt-0.5" />
       <p>
-        Kasadaki tüm oturumlar, kayıtlı parolalar, known_hosts kayıtları ve komutlar <strong>kalıcı olarak silinir</strong>.
-        Bu işlem geri alınamaz; ardından yeni bir ana parola belirlersiniz. Açık bağlantılar kapanmaz.
+        {#each rich("security.resetWarning") as s, i (i)}{#if s.tag}<strong>{s.text}</strong>{:else}{s.text}{/if}{/each}
       </p>
     </div>
     <div>
-      <label class="label" for="{uid}-word">Onaylamak için <span class="font-mono text-fg-strong">{WORD}</span> yazın</label>
+      <label class="label" for="{uid}-word"
+        >{#each rich("security.resetTypeWord", { word }) as s, i (i)}{#if s.tag}<span class="font-mono text-fg-strong"
+              >{s.text}</span
+            >{:else}{s.text}{/if}{/each}</label
+      >
       <!-- svelte-ignore a11y_autofocus -->
       <input
         id="{uid}-word"
@@ -63,9 +68,9 @@
     </div>
   </form>
   {#snippet footer()}
-    <button type="button" class="btn" onclick={() => (open = false)}>Vazgeç</button>
+    <button type="button" class="btn" onclick={() => (open = false)}>{t("security.cancel")}</button>
     <button type="submit" form="{uid}-form" class="btn btn-danger" disabled={!ok || busy}>
-      <Icon name={busy ? "refresh" : "trash"} size={14} class={busy ? "animate-spin" : ""} />Kasayı sıfırla
+      <Icon name={busy ? "refresh" : "trash"} size={14} class={busy ? "animate-spin" : ""} />{t("security.resetTitle")}
     </button>
   {/snippet}
 </Modal>

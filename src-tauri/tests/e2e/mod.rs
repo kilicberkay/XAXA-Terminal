@@ -711,7 +711,7 @@ async fn publickey_auth() {
         );
         let res = connect(&key_req(&b, &b.enc_key, Some("yanlis"))).await;
         assert!(
-            matches!(&res, Ok(ConnectResult::AuthFailed { message, .. }) if message.contains("passphrase")),
+            matches!(&res, Ok(ConnectResult::AuthFailed { message, .. }) if message == "err.ssh.badPassphrase"),
             "{}: {}",
             b.name,
             show(&res)
@@ -766,7 +766,7 @@ async fn keyboard_interactive_2fa() {
     let id = ask(connect(&r).await);
     let res = respond(&id, &["000000"]).await;
     assert!(
-        matches!(&res, Ok(ConnectResult::AuthFailed { message, hop: HOP_TARGET }) if message.contains("Doğrulama")),
+        matches!(&res, Ok(ConnectResult::AuthFailed { message, hop: HOP_TARGET }) if message == "err.ssh.kiRejected"),
         "{}",
         show(&res)
     );

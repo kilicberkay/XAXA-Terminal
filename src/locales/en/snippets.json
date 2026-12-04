@@ -1,0 +1,18 @@
+{
+  "snippets.new": "New snippet",
+  "snippets.saved": "Saved snippets",
+  "snippets.noEnterTitle": "{command}\n(Enter is not sent)",
+  "snippets.runLabel": "Run snippet {name}",
+  "snippets.typeLabel": "Type snippet {name} into the terminal",
+  "snippets.editFor": "Edit: {name}",
+  "snippets.edit": "Edit",
+  "snippets.deleteFor": "Delete: {name}",
+  "snippets.empty": "Save commands you use often; click one to send it to the active terminal.",
+  "snippets.editTitle": "Edit snippet",
+  "snippets.name": "Name",
+  "snippets.command": "Command",
+  "snippets.multilineHelp": "Multi-line commands are sent line by line.",
+  "snippets.executeOnEnter": "Run with Enter",
+  "snippets.deleteTitle": "Delete snippet",
+  "snippets.deleteConfirm": "The snippet “{name}” will be deleted."
+}

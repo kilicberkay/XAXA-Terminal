@@ -1,0 +1,21 @@
+{
+  "session.lockFailed": "Kasa kilitlenemedi: {error}",
+  "session.snippetsLoadFailed": "Komutlar yüklenemedi: {error}",
+  "session.snippetsSaveFailed": "Komutlar kaydedilemedi: {error}",
+  "session.profilesLoadFailed": "Oturumlar yüklenemedi: {error}",
+  "session.shellsLoadFailed": "Yerel kabuklar alınamadı: {error}",
+  "session.localTitle": "Yerel terminal",
+  "session.forwardsTitle": "Port yönlendirme",
+  "session.maxPanes": "En fazla {max} bölme açılabilir",
+  "session.splitNeedsConnection": "Bölmek için bağlantı açık olmalı",
+  "session.unsafeFolder": "Bu klasör adı terminale gönderilemez",
+  "session.openTerminalFirst": "Önce bir terminal açın",
+  "session.connectionLost": "{label}: bağlantı koptu",
+  "session.connectionLostReason": "{label}: bağlantı koptu ({reason})",
+  "session.terminalNotOpen": "Terminal açık değil",
+  "session.saveLogTitle": "Oturumu kaydet",
+  "session.logFileFilter": "Günlük dosyası",
+  "session.logStartFailed": "Kayıt başlatılamadı: {error}",
+  "session.jumpHost": "atlama sunucusu",
+  "session.labeledError": "{label}: {error}"
+}

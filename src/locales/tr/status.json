@@ -1,0 +1,16 @@
+{
+  "status.openConnections": "Açık SSH bağlantıları",
+  "status.connections": {
+    "other": "{count} bağlantı"
+  },
+  "status.multiExecOn": {
+    "other": "Çoklu komut açık: {count} terminal"
+  },
+  "status.lockVault": "Kasayı kilitle",
+  "status.lockVaultShortcut": "Kasayı kilitle ({keys})",
+  "status.switchLight": "Açık temaya geç",
+  "status.switchDark": "Koyu temaya geç",
+  "status.lightTheme": "Açık tema",
+  "status.darkTheme": "Koyu tema",
+  "status.settings": "Ayarlar"
+}
