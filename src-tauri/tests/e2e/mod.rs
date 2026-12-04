@@ -473,6 +473,7 @@ impl Sftp {
         sftp::sftp_remove(app().state(), app().state(), self.0.clone(), p.into(), recursive).await
     }
 
+    #[cfg(unix)] // tek kullanıcısı unix-only test
     async fn chmod(&self, p: &str, mode: u32) -> CmdResult<()> {
         sftp::sftp_chmod(app().state(), app().state(), self.0.clone(), p.into(), mode).await
     }
