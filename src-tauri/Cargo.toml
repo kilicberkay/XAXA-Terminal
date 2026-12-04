@@ -39,6 +39,9 @@ tauri-plugin-process = "2"
 [dev-dependencies]
 tauri = { version = "2", features = ["test"] }
 rand = { version = "0.10", default-features = false, features = ["thread_rng"] }
+# Birim testleri: geçici klasörler ve duraklatılmış tokio saati (ikisi de zaten bağımlılık ağacında).
+tempfile = "3"
+tokio = { version = "1.54.1", features = ["test-util"] }
 
 
 # Geliştirme: kendi kodumuzda yalnızca satır bilgisi, bağımlılıklarda hiç debug bilgisi yok
