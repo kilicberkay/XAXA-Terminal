@@ -1,0 +1,151 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { clearMocks } from "@tauri-apps/api/mocks";
+import { Channel } from "@tauri-apps/api/core";
+import { api, onExternalEdit, onForwardClosed, onSshClosed, onTermExit, onTransferProgress, onVaultLocked, type ConnectRequest, type ForwardSpec, type ProfileInput, type Snippet } from "./api";
+import { ipc } from "./test-utils";
+
+let io: ReturnType<typeof ipc>;
+beforeEach(() => {
+  io = ipc();
+});
+afterEach(() => clearMocks());
+
+const req: ConnectRequest = {
+  host: "h",
+  port: 22,
+  username: "u",
+  auth: "password",
+  keyPath: null,
+  profileId: "p1",
+  secret: "s",
+  saveSecret: true,
+  jumpProfileId: null,
+  jumpSecret: null,
+};
+const profile: ProfileInput = { id: "", name: "n", group: null, host: "h", port: 22, username: "u", auth: "key", keyPath: "/k", jumpProfileId: null };
+const snippets: Snippet[] = [{ id: "1", name: "a", command: "ls", execute: true }];
+const spec: ForwardSpec = { kind: "local", bindHost: "127.0.0.1", bindPort: 8080, destHost: "db", destPort: 5432 };
+
+type Case = [keyof typeof api, unknown[], string, Record<string, unknown>];
+// [fonksiyon, argümanlar, Rust komutu, beklenen camelCase argümanlar]
+const cases: Case[] = [
+  ["vaultStatus", [], "vault_status", {}],
+  ["vaultCreate", ["parola"], "vault_create", { password: "parola" }],
+  ["vaultUnlock", ["parola"], "vault_unlock", { password: "parola" }],
+  ["vaultLock", [], "vault_lock", {}],
+  ["vaultChangePassword", ["a", "b"], "vault_change_password", { current: "a", next: "b" }],
+  ["vaultReset", [], "vault_reset", {}],
+  ["vaultExport", ["/d.xaxa", "p"], "vault_export", { path: "/d.xaxa", password: "p" }],
+  ["vaultImport", ["/d.xaxa", "p"], "vault_import", { path: "/d.xaxa", password: "p" }],
+  ["snippetsGet", [], "snippets_get", {}],
+  ["snippetsSet", [snippets], "snippets_set", { snippets }],
+  ["updatesManagedExternally", [], "updates_managed_externally", {}],
+  ["setContentProtection", [true], "set_content_protection", { enabled: true }],
+  ["profilesList", [], "profiles_list", {}],
+  ["profileSave", [profile], "profile_save", { profile }],
+  ["profileDelete", ["p1"], "profile_delete", { id: "p1" }],
+  ["secretSet", ["p1", "s"], "secret_set", { profileId: "p1", secret: "s" }],
+  ["secretClear", ["p1"], "secret_clear", { profileId: "p1" }],
+  ["localShells", [], "local_shells", {}],
+  ["termWrite", ["t1", "ls\r"], "term_write", { termId: "t1", data: "ls\r" }],
+  ["termResize", ["t1", 80, 24], "term_resize", { termId: "t1", cols: 80, rows: 24 }],
+  ["termClose", ["t1"], "term_close", { termId: "t1" }],
+  ["sshConnect", [req], "ssh_connect", { req }],
+  ["sshTrustHostKey", ["h", 2222, "SHA256:x", true], "ssh_trust_host_key", { host: "h", port: 2222, fingerprint: "SHA256:x", replace: true }],
+  ["sshDisconnect", ["c1"], "ssh_disconnect", { connId: "c1" }],
+  ["sshAuthRespond", ["pd", ["123"]], "ssh_auth_respond", { pendingId: "pd", responses: ["123"] }],
+  ["sshAuthCancel", ["pd"], "ssh_auth_cancel", { pendingId: "pd" }],
+  ["knownHostsList", [], "known_hosts_list", {}],
+  ["knownHostsRemove", ["[h]:2222", "SHA256:x"], "known_hosts_remove", { host: "[h]:2222", fingerprint: "SHA256:x" }],
+  ["sessionLogStart", ["t1", "/a.log", true], "session_log_start", { termId: "t1", path: "/a.log", plain: true }],
+  ["sessionLogStop", ["t1"], "session_log_stop", { termId: "t1" }],
+  ["fsHome", [], "fs_home", {}],
+  ["fsList", ["/home"], "fs_list", { path: "/home" }],
+  ["sftpHome", ["c1"], "sftp_home", { connId: "c1" }],
+  ["sftpList", ["c1", "/"], "sftp_list", { connId: "c1", path: "/" }],
+  ["sftpMkdir", ["c1", "/d"], "sftp_mkdir", { connId: "c1", path: "/d" }],
+  ["sftpRename", ["c1", "/a", "/b"], "sftp_rename", { connId: "c1", from: "/a", to: "/b" }],
+  ["sftpRemove", ["c1", "/d", true], "sftp_remove", { connId: "c1", path: "/d", recursive: true }],
+  ["sftpChmod", ["c1", "/f", 0o644], "sftp_chmod", { connId: "c1", path: "/f", mode: 0o644 }],
+  ["sftpReadText", ["c1", "/f"], "sftp_read_text", { connId: "c1", path: "/f" }],
+  ["sftpWriteText", ["c1", "/f", "x"], "sftp_write_text", { connId: "c1", path: "/f", content: "x" }],
+  ["sftpDownload", ["c1", "/r", "/l", "tr"], "sftp_download", { connId: "c1", remotePath: "/r", localPath: "/l", transferId: "tr" }],
+  ["sftpUpload", ["c1", "/l", "/r", "tr"], "sftp_upload", { connId: "c1", localPath: "/l", remotePath: "/r", transferId: "tr" }],
+  ["transferCancel", ["tr"], "transfer_cancel", { transferId: "tr" }],
+  ["forwardStart", ["c1", spec], "forward_start", { connId: "c1", spec }],
+  ["forwardStop", ["f1"], "forward_stop", { forwardId: "f1" }],
+  ["forwardList", [], "forward_list", {}],
+  ["sshConfigHosts", [], "ssh_config_hosts", {}],
+  ["sshStats", ["c1"], "ssh_stats", { connId: "c1" }],
+  ["externalEditOpen", ["c1", "/f", null], "external_edit_open", { connId: "c1", remotePath: "/f", editor: null }],
+  ["externalEditStop", ["e1"], "external_edit_stop", { editId: "e1" }],
+];
+
+describe("api sarmalayıcıları", () => {
+  it("tablo tüm fonksiyonları kapsar", () => {
+    const tested = new Set([...cases.map((c) => c[0]), "localOpen", "sshOpenShell"]);
+    expect(Object.keys(api).filter((k) => !tested.has(k as keyof typeof api))).toEqual([]);
+  });
+
+  it.each(cases)("%s → %s", async (fn, args, cmd, expected) => {
+    io.handlers[cmd] = () => "yanıt";
+    const res = await (api[fn] as (...a: unknown[]) => Promise<unknown>)(...args);
+    expect(io.calls).toEqual([{ cmd, args: expected }]);
+    expect(res).toBe("yanıt");
+  });
+
+  it("Rust hata metni reddedilen söz olarak aynen gelir", async () => {
+    io.handlers.vault_unlock = () => Promise.reject("Ana parola yanlış");
+    await expect(api.vaultUnlock("x")).rejects.toBe("Ana parola yanlış");
+  });
+});
+
+describe("terminal çıktı kanalı", () => {
+  type Internals = { runCallback: (id: number, data: unknown) => void };
+  const internals = () => (window as unknown as { __TAURI_INTERNALS__: Internals }).__TAURI_INTERNALS__;
+
+  it.each([
+    ["localOpen", (cb: (b: Uint8Array) => void) => api.localOpen("/bin/zsh", "/tmp", 80, 24, cb), "local_open", { shell: "/bin/zsh", cwd: "/tmp", cols: 80, rows: 24 }],
+    ["sshOpenShell", (cb: (b: Uint8Array) => void) => api.sshOpenShell("c1", 120, 40, cb), "ssh_open_shell", { connId: "c1", cols: 120, rows: 40 }],
+  ] as const)("%s: argümanlar ve ArrayBuffer → Uint8Array teslimi (sıralı)", async (_, open, cmd, expected) => {
+    io.handlers[cmd] = () => "t1";
+    const got: number[][] = [];
+    expect(await open((b) => got.push([...b]))).toBe("t1");
+    const [call] = io.calls;
+    expect(call.cmd).toBe(cmd);
+    const { onData, ...rest } = call.args;
+    expect(rest).toEqual(expected);
+    expect(onData).toBeInstanceOf(Channel);
+    const id = (onData as Channel<ArrayBuffer>).id;
+    // Rust kanalı sıra numarasıyla gönderir; geç gelen önceki mesaj beklenir
+    internals().runCallback(id, { index: 1, message: new Uint8Array([3]).buffer });
+    expect(got).toEqual([]);
+    internals().runCallback(id, { index: 0, message: new Uint8Array([1, 2]).buffer });
+    expect(got).toEqual([[1, 2], [3]]);
+  });
+});
+
+describe("olaylar", () => {
+  it.each([
+    ["term-exit", onTermExit, { termId: "t1", code: 0 }],
+    ["ssh-closed", onSshClosed, { connId: "c1", reason: "EOF" }],
+    ["transfer-progress", onTransferProgress, { transferId: "x", done: 1, total: 2, current: "/a" }],
+    ["forward-closed", onForwardClosed, { forwardId: "f1", error: null }],
+    ["external-edit", onExternalEdit, { editId: "e", connId: "c", remotePath: "/a", status: "opened", message: null }],
+  ] as const)("%s yalnızca payload'ı iletir; dinleme bırakılabilir", async (event, on, payload) => {
+    const cb = vi.fn();
+    const unlisten = await (on as (cb: (p: unknown) => void) => Promise<() => void>)(cb);
+    await io.emit(event, payload);
+    expect(cb).toHaveBeenCalledWith(payload);
+    unlisten();
+    await io.emit(event, payload);
+    expect(cb).toHaveBeenCalledOnce();
+  });
+
+  it("vault-locked argümansız çağrılır", async () => {
+    const cb = vi.fn();
+    await onVaultLocked(cb);
+    await io.emit("vault-locked", { gereksiz: 1 });
+    expect(cb).toHaveBeenCalledWith();
+  });
+});
