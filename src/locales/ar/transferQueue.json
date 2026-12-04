@@ -1,0 +1,16 @@
+{
+  "transferQueue.status.paused": "متوقف مؤقتًا",
+  "transferQueue.pause": "إيقاف مؤقت",
+  "transferQueue.pauseLabel": "إيقاف نقل {name} مؤقتًا",
+  "transferQueue.resume": "استئناف",
+  "transferQueue.resumeLabel": "استئناف نقل {name}",
+  "transferQueue.retry": "إعادة المحاولة",
+  "transferQueue.retryLabel": "إعادة محاولة نقل {name}",
+  "transferQueue.moveUp": "تحريك لأعلى",
+  "transferQueue.moveUpLabel": "تحريك {name} لأعلى في قائمة الانتظار",
+  "transferQueue.moveDown": "تحريك لأسفل",
+  "transferQueue.moveDownLabel": "تحريك {name} لأسفل في قائمة الانتظار",
+  "transferQueue.pauseAll": "إيقاف الكل مؤقتًا",
+  "transferQueue.resumeAll": "استئناف الكل",
+  "transferQueue.pauseFailed": "تعذّر الإيقاف المؤقت: {error}"
+}

@@ -22,6 +22,7 @@
     setJoined,
     setPaneCwd,
     setPaneTerm,
+    splitPane,
     stopSessionLog,
     tabStatus,
     type Pane,
@@ -29,8 +30,9 @@
   } from "../lib/app.svelte";
   import { settings, ui } from "../lib/settings.svelte";
   import { parseOsc7 } from "../lib/shell";
-  import { t } from "../lib/i18n.svelte";
+  import { isRtl, t } from "../lib/i18n.svelte";
   import { errorText, toast } from "../lib/toast.svelte";
+  import ContextMenu, { type MenuItem } from "./fm/ContextMenu.svelte";
   import Icon from "./Icon.svelte";
 
   let { tab, pane }: { tab: Tab; pane: Pane } = $props();
@@ -191,6 +193,33 @@
     }
   }
 
+  // ---- Sağ tık menüsü ----
+  let menu = $state<{ x: number; y: number; items: MenuItem[] } | null>(null);
+
+  function openMenu(x: number, y: number): void {
+    const items: MenuItem[] = [];
+    if (term?.hasSelection()) items.push({ label: t("termMenu.copy"), icon: "copy", run: copy });
+    items.push(
+      { label: t("termMenu.paste"), icon: "import", run: () => void paste() },
+      { label: t("termMenu.selectAll"), icon: "check", run: () => term?.selectAll() },
+      { label: t("termMenu.find"), icon: "search", sep: true, run: () => openSearch(pane) },
+      { label: t("termMenu.clear"), icon: "trash", run: () => term?.clear() },
+      { label: t("terminal.splitRow"), icon: "split-h", sep: true, run: () => splitPane(tab, "row") },
+      { label: t("terminal.splitCol"), icon: "split-v", run: () => splitPane(tab, "col") },
+    );
+    menu = { x, y, items };
+  }
+
+  function menuAtHost(): void {
+    const r = host.getBoundingClientRect();
+    openMenu(isRtl() ? r.right - 24 : r.left + 24, r.top + 24);
+  }
+
+  function closeMenu(): void {
+    menu = null;
+    term?.focus();
+  }
+
   onMount(() => {
     let disposed = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -232,6 +261,11 @@
         // WebGL desteklenmiyor: DOM çizimi
       }
       t.attachCustomKeyEventHandler((e) => {
+        if (e.type === "keydown" && (e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey && !e.ctrlKey && !e.altKey))) {
+          e.preventDefault();
+          menuAtHost();
+          return false;
+        }
         if (e.type !== "keydown" || !e.ctrlKey || !e.shiftKey || e.altKey) return true;
         if (e.code === "KeyC") copy();
         else if (e.code === "KeyV") void paste();
@@ -374,7 +408,9 @@
     role="presentation"
     oncontextmenu={(e) => {
       e.preventDefault();
-      void paste();
+      // PuTTY alışkanlığı: ayar açıksa sağ tık doğrudan yapıştırır
+      if (settings.rightClickPaste) void paste();
+      else openMenu(e.clientX, e.clientY);
     }}
   ></div>
 
@@ -471,3 +507,7 @@
     </div>
   {/if}
 </div>
+
+{#if menu}
+  <ContextMenu x={menu.x} y={menu.y} items={menu.items} onclose={closeMenu} />
+{/if}

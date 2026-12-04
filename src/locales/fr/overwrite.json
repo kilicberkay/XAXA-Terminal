@@ -1,0 +1,10 @@
+{
+  "overwrite.source": "Source",
+  "overwrite.target": "Cible",
+  "overwrite.folder": "Dossier",
+  "overwrite.unknown": "Inconnu",
+  "overwrite.rename": "Renommer",
+  "overwrite.resume": "Reprendre",
+  "overwrite.resumeHelp": "Reprend un transfert interrompu si la cible est plus petite",
+  "overwrite.newer": "Si plus récent"
+}

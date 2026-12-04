@@ -60,6 +60,7 @@
   "err.profile.read": "Die Profildatei konnte nicht gelesen werden: {error}",
   "err.profile.username": "Der Benutzername muss 1–64 Zeichen lang sein",
   "err.sftp.cancelled": "Abgebrochen",
+  "err.transfer.paused": "Angehalten",
   "err.sftp.channel": "Der SFTP-Kanal konnte nicht geöffnet werden: {error}",
   "err.sftp.error": "SFTP-Fehler: {error}",
   "err.sftp.notText": "Die Datei ist keine Textdatei",
@@ -137,5 +138,6 @@
   "err.vault.read": "Der Tresor konnte nicht gelesen werden: {error}",
   "err.vault.unknownFormat": "Dateiformat nicht erkannt oder mit dieser Version nicht kompatibel",
   "err.vault.wrongFilePassword": "Falsches Dateipasswort oder die Datei ist beschädigt",
-  "err.vault.wrongPassword": "Falsches Master-Passwort"
+  "err.vault.wrongPassword": "Falsches Master-Passwort",
+  "err.drag.start": "Ziehen konnte nicht gestartet werden: {error}"
 }

@@ -1,0 +1,22 @@
+{
+  "dnd.items": {
+    "one": "{count} elemento",
+    "many": "{count} de elementos",
+    "other": "{count} elementos"
+  },
+  "dnd.moveTo": "Mover a…",
+  "dnd.moveTitle": "Mover",
+  "dnd.moveTarget": "Carpeta de destino",
+  "dnd.move": "Mover",
+  "dnd.moveInvalid": "Introduce una ruta de carpeta absoluta (que empiece por /).",
+  "dnd.moveIntoSelf": "Una carpeta no se puede mover dentro de sí misma.",
+  "dnd.moveExists": "{name} ya existe en la carpeta de destino; se omitió.",
+  "dnd.showLocal": "Mostrar panel local",
+  "dnd.showLocalTitle": "Archivos locales y remotos lado a lado (arrastra para transferir)",
+  "dnd.desktopPrepare": "Preparar para arrastrar al escritorio",
+  "dnd.desktopPreparing": "Descargando archivos para arrastrarlos…",
+  "dnd.desktopDrag": "Arrastra los archivos al escritorio",
+  "dnd.desktopFailed": "No se pudo preparar. Revisa la cola de transferencias.",
+  "dnd.desktopHide": "Ocultar barra de arrastre",
+  "dnd.desktopHold": "Preparando los elementos. Mantén pulsado el botón del ratón en el borde de la ventana."
+}

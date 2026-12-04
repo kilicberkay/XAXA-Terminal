@@ -1,0 +1,16 @@
+{
+  "transferQueue.status.paused": "Приостановлено",
+  "transferQueue.pause": "Приостановить",
+  "transferQueue.pauseLabel": "Приостановить передачу {name}",
+  "transferQueue.resume": "Продолжить",
+  "transferQueue.resumeLabel": "Продолжить передачу {name}",
+  "transferQueue.retry": "Повторить",
+  "transferQueue.retryLabel": "Повторить передачу {name}",
+  "transferQueue.moveUp": "Вверх",
+  "transferQueue.moveUpLabel": "Переместить {name} вверх в очереди",
+  "transferQueue.moveDown": "Вниз",
+  "transferQueue.moveDownLabel": "Переместить {name} вниз в очереди",
+  "transferQueue.pauseAll": "Приостановить все",
+  "transferQueue.resumeAll": "Продолжить все",
+  "transferQueue.pauseFailed": "Не удалось приостановить: {error}"
+}

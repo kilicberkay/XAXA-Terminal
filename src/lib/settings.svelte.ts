@@ -4,6 +4,10 @@ import { reveal } from "./theme-reveal";
 
 export type Theme = "light" | "dark" | "system";
 export type CursorStyle = "block" | "bar" | "underline";
+/** Hedefte aynı adlı öğe varsa: sor, üzerine yaz, kaynak daha yeniyse yaz, kaldığı yerden sürdür, yeni adla yaz, atla */
+export type OverwritePolicy = "ask" | "overwrite" | "newer" | "resume" | "rename" | "skip";
+export const OVERWRITE_POLICIES: OverwritePolicy[] = ["ask", "overwrite", "newer", "resume", "rename", "skip"];
+export const MAX_LIMIT_KBPS = 1_000_000;
 
 export interface Settings {
   theme: Theme;
@@ -28,6 +32,17 @@ export interface Settings {
   checkUpdates: boolean | null;
   /** Arayüz dili; "system" = işletim sistemi dili */
   language: Language;
+  /** Aynı anda çalışan aktarım sayısı (1–10) */
+  transferParallel: number;
+  /** İndirme / yükleme hız sınırı (KiB/s); 0 = sınırsız */
+  limitDownKBps: number;
+  limitUpKBps: number;
+  /** Hedefte aynı adlı öğe varsa varsayılan davranış */
+  overwritePolicy: OverwritePolicy;
+  /** Aktarım düğmeleri ve sürükle-bırak işlemlerinden önce onay penceresi göster */
+  confirmTransfer: boolean;
+  /** Terminalde sağ tık: true = PuTTY gibi yapıştır, false = menü */
+  rightClickPaste: boolean;
 }
 
 export const AUTO_LOCK_OPTIONS = [0, 5, 15, 30, 60];
@@ -48,6 +63,12 @@ const DEFAULTS: Settings = {
   autoReconnect: true,
   checkUpdates: null,
   language: "system",
+  transferParallel: 2,
+  limitDownKBps: 0,
+  limitUpKBps: 0,
+  overwritePolicy: "ask",
+  confirmTransfer: true,
+  rightClickPaste: false,
 };
 
 export const MAX_EDITOR_LEN = 260;
@@ -82,6 +103,14 @@ function load(): Settings {
     autoReconnect: typeof raw.autoReconnect === "boolean" ? raw.autoReconnect : DEFAULTS.autoReconnect,
     checkUpdates: typeof raw.checkUpdates === "boolean" ? raw.checkUpdates : null,
     language: isLocale(raw.language) ? raw.language : "system",
+    transferParallel: clamp(raw.transferParallel, 1, 10, DEFAULTS.transferParallel),
+    limitDownKBps: clamp(raw.limitDownKBps, 0, MAX_LIMIT_KBPS, 0),
+    limitUpKBps: clamp(raw.limitUpKBps, 0, MAX_LIMIT_KBPS, 0),
+    overwritePolicy: OVERWRITE_POLICIES.includes(raw.overwritePolicy as OverwritePolicy)
+      ? (raw.overwritePolicy as OverwritePolicy)
+      : "ask",
+    confirmTransfer: typeof raw.confirmTransfer === "boolean" ? raw.confirmTransfer : DEFAULTS.confirmTransfer,
+    rightClickPaste: raw.rightClickPaste === true,
   };
 }
 

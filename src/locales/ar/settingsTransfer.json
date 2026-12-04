@@ -1,0 +1,19 @@
+{
+  "settingsTransfer.title": "عمليات النقل",
+  "settingsTransfer.parallel": "عمليات النقل المتزامنة",
+  "settingsTransfer.parallelHelp": "بين {min} و{max}",
+  "settingsTransfer.limitDown": "حد التنزيل (KiB/ث)",
+  "settingsTransfer.limitUp": "حد الرفع (KiB/ث)",
+  "settingsTransfer.limitHelp": "0 = بلا حد. الحد مشترك بين كل عمليات النقل ويُطبَّق فورًا.",
+  "settingsTransfer.overwrite": "إذا كان الهدف موجودًا",
+  "settingsTransfer.policy.ask": "اسأل",
+  "settingsTransfer.policy.overwrite": "استبدال",
+  "settingsTransfer.policy.newer": "استبدال إذا كان المصدر أحدث",
+  "settingsTransfer.policy.resume": "استئناف",
+  "settingsTransfer.policy.rename": "حفظ باسم جديد",
+  "settingsTransfer.policy.skip": "تخطٍّ",
+  "settingsTransfer.rightClickPaste": "اللصق بالنقر الأيمن",
+  "settingsTransfer.rightClickPasteHelp": "عند التفعيل، يلصق النقر الأيمن في الطرفية محتوى الحافظة بدلًا من فتح قائمة (مثل PuTTY).",
+  "settingsTransfer.confirmTransfer": "التأكيد قبل النقل",
+  "settingsTransfer.confirmTransferHelp": "عند التفعيل، تعرض أزرار النقل والسحب والإفلات نافذة تأكيد تتضمن المصدر والوجهة وقائمة العناصر."
+}

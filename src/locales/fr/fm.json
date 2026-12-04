@@ -78,5 +78,46 @@
     "one": "Supprimer {count} élément",
     "many": "Supprimer {count} d’éléments",
     "other": "Supprimer {count} éléments"
+  },
+  "fm.compare": "Comparer les dossiers",
+  "fm.sync": "Navigation synchronisée",
+  "fm.syncStopped": "La navigation synchronisée a été arrêtée car le dossier correspondant est inaccessible.",
+  "fm.onlyHere": "Ici seulement",
+  "fm.different": "Différent",
+  "fm.bookmarks": "Signets",
+  "fm.bookmarkOpen": "Ouvrir",
+  "fm.bookmarkAdd": "Ajouter un signet",
+  "fm.bookmarkRemove": "Retirer",
+  "fm.confirmUploadTitle": "Confirmer l’envoi",
+  "fm.confirmDownloadTitle": "Confirmer le téléchargement",
+  "fm.confirmUploadText": {
+    "one": "{count} élément sera envoyé du dossier local vers le dossier distant.",
+    "many": "{count} d’éléments seront envoyés du dossier local vers le dossier distant.",
+    "other": "{count} éléments seront envoyés du dossier local vers le dossier distant."
+  },
+  "fm.confirmDownloadText": {
+    "one": "{count} élément sera téléchargé du dossier distant vers le dossier local.",
+    "many": "{count} d’éléments seront téléchargés du dossier distant vers le dossier local.",
+    "other": "{count} éléments seront téléchargés du dossier distant vers le dossier local."
+  },
+  "fm.transferFrom": "Depuis",
+  "fm.transferTo": "Vers",
+  "fm.localSystem": "Système local",
+  "fm.transferItems": "Éléments à transférer",
+  "fm.confirmDontAsk": "Ne plus demander",
+  "fm.deletingCount": {
+    "one": "Suppression de {count} élément…",
+    "many": "Suppression de {count} d’éléments…",
+    "other": "Suppression de {count} éléments…"
+  },
+  "fm.uploadCount": {
+    "one": "Envoyer {count} élément",
+    "many": "Envoyer {count} d’éléments",
+    "other": "Envoyer {count} éléments"
+  },
+  "fm.downloadCount": {
+    "one": "Télécharger {count} élément",
+    "many": "Télécharger {count} d’éléments",
+    "other": "Télécharger {count} éléments"
   }
 }

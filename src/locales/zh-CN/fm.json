@@ -70,5 +70,36 @@
   },
   "fm.deleteCount": {
     "other": "删除 {count} 个项目"
+  },
+  "fm.compare": "比较文件夹",
+  "fm.sync": "同步浏览",
+  "fm.syncStopped": "无法打开对应的文件夹，已停止同步浏览。",
+  "fm.onlyHere": "仅在此处",
+  "fm.different": "不同",
+  "fm.bookmarks": "书签",
+  "fm.bookmarkOpen": "打开",
+  "fm.bookmarkAdd": "添加书签",
+  "fm.bookmarkRemove": "移除",
+  "fm.confirmUploadTitle": "确认上传",
+  "fm.confirmDownloadTitle": "确认下载",
+  "fm.confirmUploadText": {
+    "other": "{count} 个项目将从本地文件夹上传到远程文件夹。"
+  },
+  "fm.confirmDownloadText": {
+    "other": "{count} 个项目将从远程文件夹下载到本地文件夹。"
+  },
+  "fm.transferFrom": "来源",
+  "fm.transferTo": "目标",
+  "fm.localSystem": "本地系统",
+  "fm.transferItems": "要传输的项目",
+  "fm.confirmDontAsk": "不再询问",
+  "fm.deletingCount": {
+    "other": "正在删除 {count} 个项目…"
+  },
+  "fm.uploadCount": {
+    "other": "上传 {count} 个项目"
+  },
+  "fm.downloadCount": {
+    "other": "下载 {count} 个项目"
   }
 }

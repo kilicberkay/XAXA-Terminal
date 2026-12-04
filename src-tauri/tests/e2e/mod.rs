@@ -479,6 +479,10 @@ impl Sftp {
     }
 
     async fn upload(&self, local: &std::path::Path, remote: &str, id: &str) -> CmdResult<()> {
+        self.upload_opt(local, remote, id, false).await
+    }
+
+    async fn upload_opt(&self, local: &std::path::Path, remote: &str, id: &str, resume: bool) -> CmdResult<()> {
         let local = local.to_string_lossy().into_owned();
         sftp::sftp_upload(
             app().clone(),
@@ -488,11 +492,16 @@ impl Sftp {
             local,
             remote.into(),
             id.into(),
+            resume,
         )
         .await
     }
 
     async fn download(&self, remote: &str, local: &std::path::Path, id: &str) -> CmdResult<()> {
+        self.download_opt(remote, local, id, false).await
+    }
+
+    async fn download_opt(&self, remote: &str, local: &std::path::Path, id: &str, resume: bool) -> CmdResult<()> {
         let local = local.to_string_lossy().into_owned();
         sftp::sftp_download(
             app().clone(),
@@ -502,6 +511,7 @@ impl Sftp {
             remote.into(),
             local,
             id.into(),
+            resume,
         )
         .await
     }
@@ -897,6 +907,7 @@ async fn sftp_operations() {
             local.to_string_lossy().into(),
             remote.clone(),
             "e2e-up".into(),
+            false,
         )
         .await
         .unwrap();
@@ -908,6 +919,7 @@ async fn sftp_operations() {
             remote.clone(),
             local_back.to_string_lossy().into(),
             "e2e-down".into(),
+            false,
         )
         .await
         .unwrap();

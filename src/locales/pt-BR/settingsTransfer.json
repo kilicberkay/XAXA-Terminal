@@ -1,0 +1,19 @@
+{
+  "settingsTransfer.title": "Transferências",
+  "settingsTransfer.parallel": "Transferências simultâneas",
+  "settingsTransfer.parallelHelp": "Entre {min} e {max}",
+  "settingsTransfer.limitDown": "Limite de download (KiB/s)",
+  "settingsTransfer.limitUp": "Limite de upload (KiB/s)",
+  "settingsTransfer.limitHelp": "0 = ilimitado. O limite é compartilhado por todas as transferências e aplicado na hora.",
+  "settingsTransfer.overwrite": "Se o destino já existir",
+  "settingsTransfer.policy.ask": "Perguntar",
+  "settingsTransfer.policy.overwrite": "Sobrescrever",
+  "settingsTransfer.policy.newer": "Sobrescrever se a origem for mais recente",
+  "settingsTransfer.policy.resume": "Retomar",
+  "settingsTransfer.policy.rename": "Salvar com novo nome",
+  "settingsTransfer.policy.skip": "Ignorar",
+  "settingsTransfer.rightClickPaste": "Clique direito cola",
+  "settingsTransfer.rightClickPasteHelp": "Quando ativado, o clique direito no terminal cola a área de transferência em vez de abrir um menu (como no PuTTY).",
+  "settingsTransfer.confirmTransfer": "Confirmar antes de transferir",
+  "settingsTransfer.confirmTransferHelp": "Quando ativado, os botões de transferência e o arrastar e soltar exibem uma confirmação com origem, destino e itens."
+}

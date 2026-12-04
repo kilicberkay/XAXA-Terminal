@@ -1,0 +1,21 @@
+{
+  "dnd.items": {
+    "one": "{count} Element",
+    "other": "{count} Elemente"
+  },
+  "dnd.moveTo": "Verschieben nach…",
+  "dnd.moveTitle": "Verschieben",
+  "dnd.moveTarget": "Zielordner",
+  "dnd.move": "Verschieben",
+  "dnd.moveInvalid": "Geben Sie einen absoluten Ordnerpfad ein (beginnend mit /).",
+  "dnd.moveIntoSelf": "Ein Ordner kann nicht in sich selbst verschoben werden.",
+  "dnd.moveExists": "{name} existiert bereits im Zielordner; übersprungen.",
+  "dnd.showLocal": "Lokalen Bereich anzeigen",
+  "dnd.showLocalTitle": "Lokale und entfernte Dateien nebeneinander (zum Übertragen ziehen)",
+  "dnd.desktopPrepare": "Für das Ziehen auf den Desktop vorbereiten",
+  "dnd.desktopPreparing": "Dateien werden zum Ziehen heruntergeladen…",
+  "dnd.desktopDrag": "Dateien auf den Desktop ziehen",
+  "dnd.desktopFailed": "Vorbereitung fehlgeschlagen. Übertragungswarteschlange prüfen.",
+  "dnd.desktopHide": "Ziehleiste ausblenden",
+  "dnd.desktopHold": "Elemente werden vorbereitet. Die Maustaste am Fensterrand gedrückt halten."
+}

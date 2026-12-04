@@ -17,5 +17,7 @@
   "fmTransfers.clearFinished": "Limpar concluídas",
   "fmTransfers.progressLabel": "Progresso de {name}",
   "fmTransfers.cancelLabel": "Cancelar a transferência de {name}",
-  "fmTransfers.cancel": "Cancelar"
+  "fmTransfers.cancel": "Cancelar",
+  "fmTransfers.log": "Registro de transferências",
+  "fmTransfers.noLog": "Ainda não há transferências registradas nesta sessão."
 }

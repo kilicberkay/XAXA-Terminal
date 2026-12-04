@@ -73,5 +73,41 @@
   "fm.deleteCount": {
     "one": "{count} Element löschen",
     "other": "{count} Elemente löschen"
+  },
+  "fm.compare": "Ordner vergleichen",
+  "fm.sync": "Synchronisiertes Navigieren",
+  "fm.syncStopped": "Die Navigation wurde angehalten, weil der entsprechende Ordner nicht geöffnet werden konnte.",
+  "fm.onlyHere": "Nur hier",
+  "fm.different": "Unterschiedlich",
+  "fm.bookmarks": "Lesezeichen",
+  "fm.bookmarkOpen": "Öffnen",
+  "fm.bookmarkAdd": "Lesezeichen hinzufügen",
+  "fm.bookmarkRemove": "Entfernen",
+  "fm.confirmUploadTitle": "Hochladen bestätigen",
+  "fm.confirmDownloadTitle": "Herunterladen bestätigen",
+  "fm.confirmUploadText": {
+    "one": "{count} Element wird vom lokalen Ordner in den Remote-Ordner hochgeladen.",
+    "other": "{count} Elemente werden vom lokalen Ordner in den Remote-Ordner hochgeladen."
+  },
+  "fm.confirmDownloadText": {
+    "one": "{count} Element wird vom Remote-Ordner in den lokalen Ordner heruntergeladen.",
+    "other": "{count} Elemente werden vom Remote-Ordner in den lokalen Ordner heruntergeladen."
+  },
+  "fm.transferFrom": "Von",
+  "fm.transferTo": "Nach",
+  "fm.localSystem": "Lokales System",
+  "fm.transferItems": "Zu übertragende Elemente",
+  "fm.confirmDontAsk": "Nicht mehr fragen",
+  "fm.deletingCount": {
+    "one": "{count} Element wird gelöscht…",
+    "other": "{count} Elemente werden gelöscht…"
+  },
+  "fm.uploadCount": {
+    "one": "{count} Element hochladen",
+    "other": "{count} Elemente hochladen"
+  },
+  "fm.downloadCount": {
+    "one": "{count} Element herunterladen",
+    "other": "{count} Elemente herunterladen"
   }
 }

@@ -60,6 +60,7 @@
   "err.profile.read": "Не удалось прочитать файл профиля: {error}",
   "err.profile.username": "Имя пользователя должно содержать от 1 до 64 символов",
   "err.sftp.cancelled": "Отменено",
+  "err.transfer.paused": "Приостановлено",
   "err.sftp.channel": "Не удалось открыть канал SFTP: {error}",
   "err.sftp.error": "Ошибка SFTP: {error}",
   "err.sftp.notText": "Файл не является текстовым",
@@ -137,5 +138,6 @@
   "err.vault.read": "Не удалось прочитать хранилище: {error}",
   "err.vault.unknownFormat": "Формат файла не распознан или несовместим с этой версией",
   "err.vault.wrongFilePassword": "Неверный пароль файла или файл повреждён",
-  "err.vault.wrongPassword": "Неверный мастер-пароль"
+  "err.vault.wrongPassword": "Неверный мастер-пароль",
+  "err.drag.start": "Не удалось начать перетаскивание: {error}"
 }

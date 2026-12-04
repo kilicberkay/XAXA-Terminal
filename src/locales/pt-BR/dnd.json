@@ -1,0 +1,22 @@
+{
+  "dnd.items": {
+    "one": "{count} item",
+    "many": "{count} de itens",
+    "other": "{count} itens"
+  },
+  "dnd.moveTo": "Mover para…",
+  "dnd.moveTitle": "Mover",
+  "dnd.moveTarget": "Pasta de destino",
+  "dnd.move": "Mover",
+  "dnd.moveInvalid": "Digite um caminho de pasta absoluto (começando com /).",
+  "dnd.moveIntoSelf": "Uma pasta não pode ser movida para dentro dela mesma.",
+  "dnd.moveExists": "{name} já existe na pasta de destino; ignorado.",
+  "dnd.showLocal": "Mostrar painel local",
+  "dnd.showLocalTitle": "Arquivos locais e remotos lado a lado (arraste para transferir)",
+  "dnd.desktopPrepare": "Preparar para arrastar para a área de trabalho",
+  "dnd.desktopPreparing": "Baixando arquivos para arrastar…",
+  "dnd.desktopDrag": "Arraste os arquivos para a área de trabalho",
+  "dnd.desktopFailed": "A preparação falhou. Verifique a fila de transferências.",
+  "dnd.desktopHide": "Ocultar barra de arraste",
+  "dnd.desktopHold": "Preparando os itens. Mantenha o botão do mouse pressionado na borda da janela."
+}

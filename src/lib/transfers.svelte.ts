@@ -1,9 +1,10 @@
-// SFTP aktarım kuyruğu: en fazla MAX_PARALLEL aktarım aynı anda çalışır; ilerleme transfer-progress olayından gelir.
+// SFTP aktarım kuyruğu: en fazla settings.transferParallel aktarım aynı anda çalışır; ilerleme transfer-progress olayından gelir.
 import { api, onTransferProgress } from "./api";
 import { t as tr } from "./i18n.svelte";
+import { settings } from "./settings.svelte";
 import { errorText, toast } from "./toast.svelte";
 
-export type TransferStatus = "queued" | "running" | "done" | "error" | "cancelled";
+export type TransferStatus = "queued" | "running" | "paused" | "done" | "error" | "cancelled";
 export type TransferDirection = "upload" | "download";
 
 export interface Transfer {
@@ -21,14 +22,45 @@ export interface Transfer {
   current: string;
   error: string | null;
   startedAt: number;
+  /** Bir sonraki çalıştırmada yarım parçadan sürdür (duraklatma, yeniden deneme, "Sürdür" kuralı) */
+  resume: boolean;
 }
 
-const MAX_PARALLEL = 2;
+/** Rust duraklatılan aktarımı bu hatayla bitirir: başarısızlık sayılmaz */
+const PAUSED = "err.transfer.paused";
 
 export const transfers = $state<Transfer[]>([]);
+export const transferLog = $state<(Pick<Transfer, "connId" | "direction" | "name" | "from" | "to" | "status" | "error"> & { at: number })[]>([]);
+
+function record({ connId, direction, name, from, to, status, error }: Transfer) {
+  transferLog.unshift({ connId, direction, name, from, to, status, error, at: Date.now() });
+  // ponytail: Günlük bellekte son 200 sonucu saklar. Sınır: Uygulama kapanınca silinir. Yükseltme: Kalıcı denetim kaydı istendiğinde.
+  if (transferLog.length > 200) transferLog.pop();
+}
 const onFinish = new Map<string, () => void>();
 const cancelRequested = new Set<string>();
+const pauseRequested = new Set<string>();
 let listening = false;
+
+let parallel = settings.transferParallel;
+let limits = "0/0"; // Rust tarafı sınırsız başlar: açılışta yalnızca kayıtlı sınır varsa gönderilir
+
+$effect.root(() => {
+  // Paralellik artınca bekleyenler hemen başlar (ilk çalıştırmada değil: sıraya alma zaten başlatır)
+  $effect(() => {
+    const n = settings.transferParallel;
+    if (n > parallel) pump();
+    parallel = n;
+  });
+  // Hız sınırı tüm aktarımlar için ortak; çalışanlara da anında uygulanır
+  $effect(() => {
+    const down = settings.limitDownKBps * 1024;
+    const up = settings.limitUpKBps * 1024;
+    if (`${down}/${up}` === limits) return;
+    limits = `${down}/${up}`;
+    api.transferSetLimits(down, up).catch((e) => console.error("hız sınırı uygulanamadı:", e));
+  });
+});
 
 function listenProgress(): void {
   if (listening) return;
@@ -43,21 +75,26 @@ function listenProgress(): void {
 }
 
 export function enqueue(
-  t: Pick<Transfer, "connId" | "direction" | "from" | "to" | "name">,
+  t: Pick<Transfer, "connId" | "direction" | "from" | "to" | "name"> & { resume?: boolean },
   onDone?: () => void,
-): void {
+  held = false,
+): Transfer {
   listenProgress();
   const id = crypto.randomUUID();
-  transfers.push({ ...t, id, status: "queued", done: 0, total: 0, current: "", error: null, startedAt: 0 });
+  const index = transfers.length;
+  transfers.push({ resume: false, ...t, id, status: held ? "paused" : "queued", done: 0, total: 0, current: "", error: null, startedAt: 0 });
   if (onDone) onFinish.set(id, onDone);
   pump();
+  return transfers[index];
 }
 
 function pump(): void {
   let running = transfers.filter((t) => t.status === "running").length;
   for (const t of transfers) {
-    if (running >= MAX_PARALLEL) break;
+    if (running >= settings.transferParallel) break;
     if (t.status !== "queued") continue;
+    if (transfers.some((other) => other.status === "running" && other.direction === t.direction &&
+      other.to === t.to && (t.direction === "download" || other.connId === t.connId))) continue;
     running++;
     void run(t);
   }
@@ -66,14 +103,18 @@ function pump(): void {
 async function run(t: Transfer): Promise<void> {
   t.status = "running";
   t.startedAt = Date.now();
+  t.error = null;
   try {
-    if (t.direction === "upload") await api.sftpUpload(t.connId, t.from, t.to, t.id);
-    else await api.sftpDownload(t.connId, t.from, t.to, t.id);
+    if (t.direction === "upload") await api.sftpUpload(t.connId, t.from, t.to, t.id, t.resume);
+    else await api.sftpDownload(t.connId, t.from, t.to, t.id, t.resume);
     t.status = "done";
     if (t.total) t.done = t.total;
   } catch (e) {
     if (cancelRequested.has(t.id)) {
       t.status = "cancelled";
+    } else if (pauseRequested.has(t.id) || e === PAUSED) {
+      t.status = "paused";
+      t.resume = true;
     } else {
       t.status = "error";
       t.error = errorText(e);
@@ -81,9 +122,14 @@ async function run(t: Transfer): Promise<void> {
     }
   } finally {
     // İptal/hata sonrası da hedefte yarım dosya olabilir: listeyi yine de yenile
-    onFinish.get(t.id)?.();
-    onFinish.delete(t.id);
+    // Duraklatılan aktarım sürdürülünce yine bitiş bildirimi alır
+    if (t.status !== "paused") {
+      record(t);
+      onFinish.get(t.id)?.();
+      if (t.status !== "error") onFinish.delete(t.id);
+    }
     cancelRequested.delete(t.id);
+    pauseRequested.delete(t.id);
     pump();
   }
 }
@@ -91,8 +137,11 @@ async function run(t: Transfer): Promise<void> {
 export async function cancelTransfer(id: string): Promise<void> {
   const t = transfers.find((x) => x.id === id);
   if (!t) return;
-  if (t.status === "queued") {
+  if (t.status === "queued" || t.status === "paused") {
+    // Duraklatılmışın yarım parçası (.part) artık gerekmez
+    if (t.status === "paused") discard(id);
     t.status = "cancelled";
+    record(t);
     onFinish.delete(id);
     return;
   }
@@ -106,9 +155,62 @@ export async function cancelTransfer(id: string): Promise<void> {
   }
 }
 
+/** Çalışan aktarım parçasını saklayarak durur; bekleyen sıradan çıkar ama listede kalır */
+export async function pauseTransfer(id: string): Promise<void> {
+  const t = transfers.find((x) => x.id === id);
+  if (t?.status === "queued") {
+    t.status = "paused";
+    return;
+  }
+  if (t?.status !== "running") return;
+  pauseRequested.add(id);
+  try {
+    await api.transferPause(id);
+  } catch (e) {
+    pauseRequested.delete(id);
+    toast(tr("transferQueue.pauseFailed", { error: errorText(e) }), "error");
+  }
+}
+
+/** Duraklatılmış ya da başarısız aktarımı yarım parçadan sürdürmek üzere sıraya alır */
+export function resumeTransfer(id: string): void {
+  const t = transfers.find((x) => x.id === id);
+  if (t?.status !== "paused" && t?.status !== "error") return;
+  if (t.status === "error") t.resume = true;
+  t.status = "queued";
+  t.error = null;
+  pump();
+}
+
+export function pauseAll(connId: string): void {
+  for (const t of transfers) if (t.connId === connId) void pauseTransfer(t.id);
+}
+
+export function resumeAll(connId: string): void {
+  for (const t of transfers) if (t.connId === connId && t.status === "paused") resumeTransfer(t.id);
+}
+
+/** Bekleyen aktarımı aynı bağlantının bir önceki/sonraki bekleyeniyle yer değiştirir (sıra = başlama sırası) */
+export function moveTransfer(id: string, delta: -1 | 1): void {
+  const i = transfers.findIndex((x) => x.id === id);
+  const t = transfers[i];
+  if (t?.status !== "queued") return;
+  let j = i + delta;
+  while (j >= 0 && j < transfers.length && (transfers[j].connId !== t.connId || transfers[j].status !== "queued")) j += delta;
+  if (j < 0 || j >= transfers.length) return;
+  [transfers[i], transfers[j]] = [transfers[j], transfers[i]];
+}
+
+const discard = (id: string): void => void api.transferDiscard(id).catch(() => {});
+
 export function clearFinished(connId: string): void {
   for (let i = transfers.length - 1; i >= 0; i--) {
     const t = transfers[i];
-    if (t.connId === connId && t.status !== "queued" && t.status !== "running") transfers.splice(i, 1);
+    if (t.connId === connId && (t.status === "done" || t.status === "error" || t.status === "cancelled")) {
+      // Başarısız aktarımın parçası yeniden deneme için saklanıyordu; listeden çıkınca silinir
+      if (t.status === "error") discard(t.id);
+      onFinish.delete(t.id);
+      transfers.splice(i, 1);
+    }
   }
 }

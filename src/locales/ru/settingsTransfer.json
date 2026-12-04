@@ -1,0 +1,19 @@
+{
+  "settingsTransfer.title": "Передачи",
+  "settingsTransfer.parallel": "Одновременных передач",
+  "settingsTransfer.parallelHelp": "От {min} до {max}",
+  "settingsTransfer.limitDown": "Ограничение загрузки (КиБ/с)",
+  "settingsTransfer.limitUp": "Ограничение отправки (КиБ/с)",
+  "settingsTransfer.limitHelp": "0 = без ограничений. Ограничение общее для всех передач и применяется сразу.",
+  "settingsTransfer.overwrite": "Если файл уже существует",
+  "settingsTransfer.policy.ask": "Спрашивать",
+  "settingsTransfer.policy.overwrite": "Перезаписать",
+  "settingsTransfer.policy.newer": "Перезаписать, если источник новее",
+  "settingsTransfer.policy.resume": "Докачать",
+  "settingsTransfer.policy.rename": "Сохранить под новым именем",
+  "settingsTransfer.policy.skip": "Пропустить",
+  "settingsTransfer.rightClickPaste": "Вставка правой кнопкой",
+  "settingsTransfer.rightClickPasteHelp": "Если включено, правый щелчок в терминале вставляет текст из буфера обмена вместо меню (как в PuTTY).",
+  "settingsTransfer.confirmTransfer": "Подтверждать перед передачей",
+  "settingsTransfer.confirmTransferHelp": "Если включено, кнопки передачи и перетаскивание показывают диалог подтверждения с источником, целью и списком элементов."
+}

@@ -1,16 +1,33 @@
 <script lang="ts">
-  import { isRtl, locale, t } from "../../lib/i18n.svelte";
-  import { cancelTransfer, clearFinished, transfers, type Transfer } from "../../lib/transfers.svelte";
+  import { fmtDate, isRtl, locale, t } from "../../lib/i18n.svelte";
+  import {
+    cancelTransfer,
+    clearFinished,
+    moveTransfer,
+    pauseAll,
+    pauseTransfer,
+    resumeAll,
+    resumeTransfer,
+    transfers,
+    transferLog,
+    type Transfer,
+  } from "../../lib/transfers.svelte";
   import Icon from "../Icon.svelte";
+  import Modal from "../Modal.svelte";
   import { formatSize } from "./util";
 
   let { connId }: { connId: string } = $props();
 
   const list = $derived(transfers.filter((x) => x.connId === connId));
   const active = $derived(list.filter((x) => x.status === "queued" || x.status === "running").length);
+  const paused = $derived(list.some((x) => x.status === "paused"));
+  const finished = $derived(list.some((x) => x.status === "done" || x.status === "error" || x.status === "cancelled"));
   let collapsed = $state(false);
+  let logOpen = $state(false);
+  const log = $derived(transferLog.filter((x) => x.connId === connId));
 
   function detail(x: Transfer): string {
+    if (x.status === "paused") return t("transferQueue.status.paused");
     if (x.status !== "running" || !x.total) return t(`fmTransfers.status.${x.status}`);
     const secs = (Date.now() - x.startedAt) / 1000;
     const rate = secs > 0 ? x.done / secs : 0;
@@ -23,7 +40,7 @@
   }
 </script>
 
-{#if list.length}
+{#if list.length || log.length}
   <section class="shrink-0 border-t border-line bg-surface text-xs" aria-label={t("fmTransfers.title")}>
     <div class="flex h-8 items-center gap-1 ps-1 pe-1.5">
       <button
@@ -38,7 +55,30 @@
       </button>
       <h3 class="eyebrow flex-1">{t("fmTransfers.title")}</h3>
       {#if active}<span class="badge">{t("fmTransfers.active", { count: active })}</span>{/if}
-      <button type="button" class="btn btn-ghost btn-xs" onclick={() => clearFinished(connId)} disabled={active === list.length}>
+      {#if active}
+        <button
+          type="button"
+          class="btn-icon size-6"
+          aria-label={t("transferQueue.pauseAll")}
+          title={t("transferQueue.pauseAll")}
+          onclick={() => pauseAll(connId)}
+        >
+          <Icon name="pause" size={14} />
+        </button>
+      {/if}
+      {#if paused}
+        <button
+          type="button"
+          class="btn-icon size-6"
+          aria-label={t("transferQueue.resumeAll")}
+          title={t("transferQueue.resumeAll")}
+          onclick={() => resumeAll(connId)}
+        >
+          <Icon name="play" size={14} class="rtl:-scale-x-100" />
+        </button>
+      {/if}
+      <button type="button" class="btn btn-ghost btn-xs" onclick={() => (logOpen = true)}>{t("fmTransfers.log")}</button>
+      <button type="button" class="btn btn-ghost btn-xs" onclick={() => clearFinished(connId)} disabled={!finished}>
         {t("fmTransfers.clearFinished")}
       </button>
     </div>
@@ -59,7 +99,7 @@
               </div>
               {#if x.status === "error"}
                 <p class="truncate text-danger" title={x.error}>{x.error}</p>
-              {:else if x.status === "running" || x.status === "queued"}
+              {:else if x.status === "running" || x.status === "queued" || x.status === "paused"}
                 <div
                   class="mt-1 h-1 overflow-hidden rounded-full bg-line"
                   role="progressbar"
@@ -73,7 +113,49 @@
                 {#if x.current && x.current !== x.name}<p class="truncate text-muted" title={x.current}>{x.current}</p>{/if}
               {/if}
             </div>
+            {#if x.status === "queued"}
+              <button
+                type="button"
+                class="btn-icon size-6"
+                aria-label={t("transferQueue.moveUpLabel", { name: x.name })}
+                title={t("transferQueue.moveUp")}
+                onclick={() => moveTransfer(x.id, -1)}
+              >
+                <Icon name="arrow-up" size={14} />
+              </button>
+              <button
+                type="button"
+                class="btn-icon size-6"
+                aria-label={t("transferQueue.moveDownLabel", { name: x.name })}
+                title={t("transferQueue.moveDown")}
+                onclick={() => moveTransfer(x.id, 1)}
+              >
+                <Icon name="arrow-down" size={14} />
+              </button>
+            {/if}
             {#if x.status === "running" || x.status === "queued"}
+              <button
+                type="button"
+                class="btn-icon size-6"
+                aria-label={t("transferQueue.pauseLabel", { name: x.name })}
+                title={t("transferQueue.pause")}
+                onclick={() => pauseTransfer(x.id)}
+              >
+                <Icon name="pause" size={14} />
+              </button>
+            {:else if x.status === "paused" || x.status === "error"}
+              {@const retry = x.status === "error"}
+              <button
+                type="button"
+                class="btn-icon size-6"
+                aria-label={t(retry ? "transferQueue.retryLabel" : "transferQueue.resumeLabel", { name: x.name })}
+                title={t(retry ? "transferQueue.retry" : "transferQueue.resume")}
+                onclick={() => resumeTransfer(x.id)}
+              >
+                <Icon name={retry ? "refresh" : "play"} size={14} class={retry ? "" : "rtl:-scale-x-100"} />
+              </button>
+            {/if}
+            {#if x.status === "running" || x.status === "queued" || x.status === "paused"}
               <button
                 type="button"
                 class="btn-icon size-6"
@@ -90,3 +172,26 @@
     {/if}
   </section>
 {/if}
+
+<Modal bind:open={logOpen} title={t("fmTransfers.log")}>
+  {#if log.length}
+    <ul class="max-h-72 divide-y divide-line overflow-auto text-xs">
+      {#each log as entry}
+        <li class="py-2">
+          <p class="flex flex-wrap items-center gap-x-2">
+            <Icon name={entry.direction === "upload" ? "upload" : "download"} size={14} />
+            <strong dir="auto">{entry.name}</strong>
+            <span>{t(`fmTransfers.status.${entry.status}`)}</span>
+            <time datetime={new Date(entry.at).toISOString()}>
+              {fmtDate(entry.at, { dateStyle: "short", timeStyle: "medium" })}
+            </time>
+          </p>
+          <p class="break-all" dir="ltr">{entry.from} → {entry.to}</p>
+          {#if entry.error}<p class="text-danger">{entry.error}</p>{/if}
+        </li>
+      {/each}
+    </ul>
+  {:else}
+    <p>{t("fmTransfers.noLog")}</p>
+  {/if}
+</Modal>

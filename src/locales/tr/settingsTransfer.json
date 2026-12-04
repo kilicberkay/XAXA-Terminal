@@ -1,0 +1,19 @@
+{
+  "settingsTransfer.title": "Aktarımlar",
+  "settingsTransfer.parallel": "Aynı anda aktarım",
+  "settingsTransfer.parallelHelp": "{min}–{max} arası",
+  "settingsTransfer.limitDown": "İndirme sınırı (KiB/s)",
+  "settingsTransfer.limitUp": "Yükleme sınırı (KiB/s)",
+  "settingsTransfer.limitHelp": "0 = sınırsız. Sınır tüm aktarımlar için ortaktır ve hemen uygulanır.",
+  "settingsTransfer.overwrite": "Hedefte aynı ad varsa",
+  "settingsTransfer.policy.ask": "Sor",
+  "settingsTransfer.policy.overwrite": "Üzerine yaz",
+  "settingsTransfer.policy.newer": "Kaynak daha yeniyse üzerine yaz",
+  "settingsTransfer.policy.resume": "Kaldığı yerden sürdür",
+  "settingsTransfer.policy.rename": "Yeni adla kaydet",
+  "settingsTransfer.policy.skip": "Atla",
+  "settingsTransfer.rightClickPaste": "Sağ tık yapıştırsın",
+  "settingsTransfer.rightClickPasteHelp": "Açıkken terminalde sağ tık menü yerine panodaki metni yapıştırır (PuTTY gibi).",
+  "settingsTransfer.confirmTransfer": "Aktarımdan önce onay sor",
+  "settingsTransfer.confirmTransferHelp": "Açıkken aktarım düğmeleri ve sürükle-bırak işlemlerinde kaynak, hedef ve öğe listesini gösteren bir onay penceresi açılır."
+}

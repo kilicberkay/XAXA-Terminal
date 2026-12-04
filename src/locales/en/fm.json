@@ -73,5 +73,41 @@
   "fm.deleteCount": {
     "one": "Delete {count} item",
     "other": "Delete {count} items"
+  },
+  "fm.compare": "Compare folders",
+  "fm.sync": "Synchronized browsing",
+  "fm.syncStopped": "Synchronized browsing stopped because the matching folder could not be opened.",
+  "fm.onlyHere": "Only here",
+  "fm.different": "Different",
+  "fm.bookmarks": "Bookmarks",
+  "fm.bookmarkOpen": "Open",
+  "fm.bookmarkAdd": "Add bookmark",
+  "fm.bookmarkRemove": "Remove",
+  "fm.confirmUploadTitle": "Confirm upload",
+  "fm.confirmDownloadTitle": "Confirm download",
+  "fm.confirmUploadText": {
+    "one": "{count} item will be uploaded from the local folder to the remote folder.",
+    "other": "{count} items will be uploaded from the local folder to the remote folder."
+  },
+  "fm.confirmDownloadText": {
+    "one": "{count} item will be downloaded from the remote folder to the local folder.",
+    "other": "{count} items will be downloaded from the remote folder to the local folder."
+  },
+  "fm.transferFrom": "From",
+  "fm.transferTo": "To",
+  "fm.localSystem": "Local system",
+  "fm.transferItems": "Items to transfer",
+  "fm.confirmDontAsk": "Don't ask again",
+  "fm.deletingCount": {
+    "one": "Deleting {count} item…",
+    "other": "Deleting {count} items…"
+  },
+  "fm.uploadCount": {
+    "one": "Upload {count} item",
+    "other": "Upload {count} items"
+  },
+  "fm.downloadCount": {
+    "one": "Download {count} item",
+    "other": "Download {count} items"
   }
 }

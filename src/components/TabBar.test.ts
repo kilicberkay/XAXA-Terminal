@@ -258,6 +258,51 @@ describe("TabBar — araç düğmeleri", () => {
   });
 });
 
+describe("TabBar — sekme menüsü", () => {
+  const labels = () => screen.queryAllByRole("menuitem").map((b) => b.textContent?.trim());
+
+  it("sağ tık menüsü: kapatma öğeleri sıraya göre çıkar ve çalışır", async () => {
+    render(TabBar);
+    await fireEvent.contextMenu(tabButton("web-1"));
+    expect(labels()).toEqual(["Kapat", "Diğer sekmeleri kapat", "Sağdaki sekmeleri kapat", "Çoğalt"]);
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Sağdaki sekmeleri kapat" }));
+    await tick();
+    expect(tabTitles()).toEqual(["bash", "web-1"]);
+    await fireEvent.contextMenu(tabButton("web-1"));
+    expect(labels()).toEqual(["Kapat", "Diğer sekmeleri kapat", "Çoğalt"]);
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Diğer sekmeleri kapat" }));
+    await tick();
+    expect(tabTitles()).toEqual(["web-1"]);
+  });
+
+  it("Shift+F10 menüyü açar; Esc kapatınca odak sekmeye döner", async () => {
+    render(TabBar);
+    const b = tabButton("bash");
+    b.focus();
+    await fireEvent.keyDown(b, { key: "F10", shiftKey: true });
+    expect(screen.getByRole("menu")).toBeTruthy();
+    await fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(document.activeElement).toBe(b);
+  });
+
+  it("yerel sekmeyi çoğaltır; kopuk SSH sekmesinde Yeniden bağlan çıkar", async () => {
+    ipc = mockApi({ local_open: () => "x", ssh_connect: () => ({ status: "connected", connId: "c9" }) });
+    app.tabs[1].req = { host: "h", port: 22, username: "u" } as unknown as Tab["req"];
+    app.connections = {};
+    render(TabBar);
+    await fireEvent.contextMenu(tabButton("bash"));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Çoğalt" }));
+    await tick();
+    expect(tabTitles()).toEqual(["bash", "web-1", "SFTP: web-1", "bash"]);
+    await fireEvent.contextMenu(tabButton("web-1"));
+    expect(labels()).toContain("Yeniden bağlan");
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Yeniden bağlan" }));
+    await flush();
+    expect(ipc.called("ssh_connect")).toBe(true);
+  });
+});
+
 describe("TabBar — erişilebilirlik", () => {
   it("tüm denetimlerin erişilebilir adı var (sekmeli ve sekmesiz)", () => {
     const { container, unmount } = render(TabBar);

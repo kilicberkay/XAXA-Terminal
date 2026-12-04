@@ -1,0 +1,16 @@
+{
+  "transferQueue.status.paused": "En pause",
+  "transferQueue.pause": "Suspendre",
+  "transferQueue.pauseLabel": "Suspendre le transfert de {name}",
+  "transferQueue.resume": "Reprendre",
+  "transferQueue.resumeLabel": "Reprendre le transfert de {name}",
+  "transferQueue.retry": "Réessayer",
+  "transferQueue.retryLabel": "Réessayer le transfert de {name}",
+  "transferQueue.moveUp": "Monter",
+  "transferQueue.moveUpLabel": "Monter {name} dans la file",
+  "transferQueue.moveDown": "Descendre",
+  "transferQueue.moveDownLabel": "Descendre {name} dans la file",
+  "transferQueue.pauseAll": "Tout suspendre",
+  "transferQueue.resumeAll": "Tout reprendre",
+  "transferQueue.pauseFailed": "Impossible de suspendre : {error}"
+}

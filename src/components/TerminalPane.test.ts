@@ -77,6 +77,7 @@ beforeEach(() => {
   app.multiExec = false;
   toasts.length = 0;
   settings.copyOnSelect = false;
+  settings.rightClickPaste = false;
 });
 
 afterEach(async () => {
@@ -495,7 +496,42 @@ describe("TerminalPane — pano", () => {
     expect(term.focusCount).toBe(focus + 1);
   });
 
-  it("sağ tık panodan yapıştırır ve tarayıcı menüsünü engeller; boş pano bir şey yazmaz", async () => {
+  it("sağ tık menü açar; seçim varsa Kopyala çıkar, öğeler çalışır", async () => {
+    clipboard.readText.mockResolvedValue("pwd");
+    const { ipc, container, term } = await mountLocal();
+    const host = container.querySelector('[role="presentation"]')!;
+    expect(await fireEvent.contextMenu(host)).toBe(false);
+    const labels = () => screen.queryAllByRole("menuitem").map((b) => b.textContent?.trim());
+    expect(labels()).toEqual(["Yapıştır", "Tümünü seç", "Bul…", "Temizle", "Yan yana böl", "Alt alta böl"]);
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Yapıştır" }));
+    await flush();
+    expect(ipc.argsOf("term_write")).toEqual([{ termId: "t1", data: "pwd" }]);
+    expect(screen.queryByRole("menu")).toBeNull();
+
+    term.selection = "seçili";
+    await fireEvent.contextMenu(host);
+    expect(labels()[0]).toBe("Kopyala");
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Kopyala" }));
+    expect(clipboard.writeText).toHaveBeenCalledWith("seçili");
+
+    await fireEvent.contextMenu(host);
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Yan yana böl" }));
+    await flush();
+    expect(app.tabs[0].panes).toHaveLength(2);
+  });
+
+  it("Shift+F10 menüyü klavyeyle açar, Esc kapatır", async () => {
+    const { term } = await mountLocal();
+    const ev = new KeyboardEvent("keydown", { key: "F10", shiftKey: true, cancelable: true });
+    expect(term.key(ev)).toBe(false);
+    await flush();
+    const menu = screen.getByRole("menu");
+    await fireEvent.keyDown(menu, { key: "Escape" });
+    expect(screen.queryByRole("menu")).toBeNull();
+  });
+
+  it("sağ tıkla yapıştır ayarı açıkken sağ tık panodan yapıştırır; boş pano bir şey yazmaz", async () => {
+    settings.rightClickPaste = true;
     clipboard.readText.mockResolvedValue("ls");
     const { ipc, container } = await mountLocal();
     const host = container.querySelector('[role="presentation"]')!;
@@ -507,6 +543,7 @@ describe("TerminalPane — pano", () => {
     await fireEvent.contextMenu(host);
     await flush();
     expect(ipc.argsOf("term_write")).toHaveLength(1);
+    expect(screen.queryByRole("menu")).toBeNull();
   });
 
   it("panodan okuma hatası bildirilir", async () => {

@@ -1,0 +1,16 @@
+{
+  "transferQueue.status.paused": "Duraklatıldı",
+  "transferQueue.pause": "Duraklat",
+  "transferQueue.pauseLabel": "{name} aktarımını duraklat",
+  "transferQueue.resume": "Sürdür",
+  "transferQueue.resumeLabel": "{name} aktarımını sürdür",
+  "transferQueue.retry": "Yeniden dene",
+  "transferQueue.retryLabel": "{name} aktarımını yeniden dene",
+  "transferQueue.moveUp": "Yukarı taşı",
+  "transferQueue.moveUpLabel": "{name} aktarımını sırada yukarı taşı",
+  "transferQueue.moveDown": "Aşağı taşı",
+  "transferQueue.moveDownLabel": "{name} aktarımını sırada aşağı taşı",
+  "transferQueue.pauseAll": "Tümünü duraklat",
+  "transferQueue.resumeAll": "Tümünü sürdür",
+  "transferQueue.pauseFailed": "Duraklatılamadı: {error}"
+}
