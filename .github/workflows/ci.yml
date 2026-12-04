@@ -62,6 +62,13 @@ jobs:
         working-directory: src-tauri
         run: cargo test --lib
 
+      # Süreç içi SSH test sunucusuyla uçtan uca testler (Linux'ta ayrı e2e işinde, OpenSSH ile de koşar).
+      # macOS'ta yok: Tauri olay döngüsü ana iş parçacığı ister, libtest testleri ayrı iş parçacığında çalıştırır.
+      - name: cargo test (e2e, süreç içi sunucu)
+        if: runner.os == 'Windows'
+        working-directory: src-tauri
+        run: cargo test --lib e2e -- --ignored --test-threads=1
+
   audit:
     name: audit
     runs-on: ubuntu-latest
