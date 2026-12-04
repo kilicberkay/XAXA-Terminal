@@ -8,6 +8,7 @@
 
   let hosts = $state<KnownHost[]>([]);
   let loading = $state(false);
+  let loadError = $state("");
   let query = $state("");
   let target = $state<KnownHost | null>(null);
   let confirmOpen = $state(false);
@@ -26,8 +27,10 @@
     loading = true;
     try {
       hosts = await api.knownHostsList();
+      loadError = "";
     } catch (e) {
-      toast(`Sunucu anahtarları alınamadı: ${errorText(e)}`, "error");
+      loadError = errorText(e);
+      toast(`Sunucu anahtarları alınamadı: ${loadError}`, "error");
     } finally {
       loading = false;
     }
@@ -71,6 +74,11 @@
     </div>
     {#if loading && !hosts.length}
       <p class="empty" role="status"><Icon name="refresh" class="animate-spin" />Yükleniyor…</p>
+    {:else if loadError && !hosts.length}
+      <div class="empty" role="alert">
+        <Icon name="alert" class="text-danger" />
+        <p class="text-danger">Sunucu anahtarları alınamadı: {loadError}</p>
+      </div>
     {:else if !hosts.length}
       <div class="empty">
         <Icon name="shield" />

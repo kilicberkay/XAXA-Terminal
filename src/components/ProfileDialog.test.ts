@@ -1,0 +1,471 @@
+import { fireEvent, render, screen } from "@testing-library/svelte";
+import { open as openFile } from "@tauri-apps/plugin-dialog";
+import { tick } from "svelte";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Profile } from "../lib/api";
+import { app } from "../lib/app.svelte";
+import { toasts } from "../lib/toast.svelte";
+import ProfileDialog from "./ProfileDialog.svelte";
+import { clearMocks, expectAccessibleNames, flush, mockApi } from "./test-utils";
+
+// settings.svelte.ts modül yüklenirken matchMedia kullanır; jsdom'da yok
+vi.hoisted(() => {
+  window.matchMedia ??= ((q: string) =>
+    ({ matches: false, media: q, addEventListener() {}, removeEventListener() {} }) as unknown as MediaQueryList);
+});
+vi.mock("@tauri-apps/plugin-dialog", () => ({ open: vi.fn(), save: vi.fn() }));
+
+const prof = (o: Partial<Profile> & { id: string }): Profile => ({
+  name: o.id,
+  group: null,
+  host: `${o.id}.example.com`,
+  port: 22,
+  username: "root",
+  auth: "password",
+  keyPath: null,
+  jumpProfileId: null,
+  hasSecret: false,
+  ...o,
+});
+
+const field = (label: string | RegExp) => screen.getByLabelText(label) as HTMLInputElement;
+const type = (label: string | RegExp, value: string) => fireEvent.input(field(label), { target: { value } });
+const btn = (name: string | RegExp) => screen.getByRole("button", { name });
+const submit = async () => {
+  await fireEvent.click(btn("Kaydet"));
+  await flush();
+};
+const dialogOpen = () => (document.querySelector("dialog") as HTMLDialogElement).open;
+
+async function fillValid(): Promise<void> {
+  await type("Ad", "  Web  ");
+  await type("Sunucu", " web.example.com ");
+  await type("Port", "2222");
+  await type("Kullanıcı adı", " deploy ");
+}
+
+let api: ReturnType<typeof mockApi>;
+let savedProfile: Profile;
+
+beforeEach(() => {
+  app.profiles = [];
+  toasts.length = 0;
+  vi.mocked(openFile).mockReset();
+  savedProfile = prof({ id: "new-id", name: "Web" });
+  api = mockApi({
+    profile_save: () => savedProfile,
+    profiles_list: () => [savedProfile],
+  });
+});
+afterEach(() => clearMocks());
+
+describe("ProfileDialog — yeni oturum", () => {
+  it("başlık ve varsayılanlar: port 22, Parola seçili, atlama yok", () => {
+    render(ProfileDialog, { profile: null, onclose: vi.fn() });
+    expect(screen.getByRole("dialog", { name: "Yeni SSH oturumu" })).toBeTruthy();
+    expect(field("Port").value).toBe("22");
+    expect(btn("Parola").getAttribute("aria-pressed")).toBe("true");
+    expect(btn("Özel anahtar").getAttribute("aria-pressed")).toBe("false");
+    expect((screen.getByLabelText("Atlama sunucusu (ProxyJump)") as HTMLSelectElement).value).toBe("");
+    expect(screen.queryByText("Kasada kayıtlı parola var")).toBeNull();
+  });
+
+  it("boş formda hata gösterilmez; Kaydet zorunlu alan hatalarını gösterir ve kaydetmez", async () => {
+    render(ProfileDialog, { profile: null, onclose: vi.fn() });
+    expect(screen.queryByText("Ad gerekli")).toBeNull();
+    await submit();
+    expect(screen.getByText("Ad gerekli")).toBeTruthy();
+    expect(screen.getByText("Sunucu gerekli")).toBeTruthy();
+    expect(screen.getByText("Kullanıcı adı gerekli")).toBeTruthy();
+    expect(field("Ad").getAttribute("aria-invalid")).toBe("true");
+    expect(field("Ad").getAttribute("aria-describedby")).toBe("pf-name-err");
+    expect(field("Port").getAttribute("aria-invalid")).toBe("false");
+    expect(api.called("profile_save")).toBe(false);
+    expect(dialogOpen()).toBe(true);
+  });
+
+  it("yalnızca boşluktan oluşan alanlar boş sayılır; sunucu adresinde boşluk reddedilir", async () => {
+    render(ProfileDialog, { profile: null, onclose: vi.fn() });
+    await type("Ad", "   ");
+    await type("Sunucu", "a b");
+    await type("Kullanıcı adı", "  ");
+    await submit();
+    expect(screen.getByText("Ad gerekli")).toBeTruthy();
+    expect(screen.getByText("Sunucu adresi boşluk içeremez")).toBeTruthy();
+    expect(screen.getByText("Kullanıcı adı gerekli")).toBeTruthy();
+    expect(api.called("profile_save")).toBe(false);
+  });
+
+  it.each([
+    ["0", true],
+    ["65536", true],
+    ["", true],
+    ["1.5", true],
+    ["1", false],
+    ["65535", false],
+  ])("port %j → hata: %s", async (value, invalid) => {
+    render(ProfileDialog, { profile: null, onclose: vi.fn() });
+    await fillValid();
+    await type("Port", value);
+    const port = field("Port");
+    await submit();
+    expect(!!screen.queryByText("Port 1–65535 arasında olmalı")).toBe(invalid);
+    expect(port.getAttribute("aria-invalid")).toBe(String(invalid));
+    expect(api.called("profile_save")).toBe(!invalid);
+    if (!invalid) expect(api.argsOf("profile_save")[0].profile).toMatchObject({ port: Number(value) });
+  });
+
+  it("hata düzeltilince mesaj kalkar", async () => {
+    render(ProfileDialog, { profile: null, onclose: vi.fn() });
+    await submit();
+    await type("Ad", "x");
+    expect(screen.queryByText("Ad gerekli")).toBeNull();
+    expect(field("Ad").getAttribute("aria-invalid")).toBe("false");
+  });
+
+  it("kimlik doğrulama yöntemi değişince ilgili alanlar gösterilir/gizlenir", async () => {
+    render(ProfileDialog, { profile: null, onclose: vi.fn() });
+    // Parola
+    expect(screen.queryByLabelText("Özel anahtar dosyası")).toBeNull();
+    expect(screen.getByRole("checkbox", { name: "Parolayı kasaya kaydet" })).toBeTruthy();
+
+    await fireEvent.click(btn("Özel anahtar"));
+    expect(btn("Özel anahtar").getAttribute("aria-pressed")).toBe("true");
+    expect(btn("Parola").getAttribute("aria-pressed")).toBe("false");
+    expect(field("Özel anahtar dosyası")).toBeTruthy();
+    expect(btn("Gözat")).toBeTruthy();
+    const cb = screen.getByRole("checkbox", { name: "Anahtar parolasını kasaya kaydet" });
+    await fireEvent.click(cb);
+    expect(field("Anahtar parolası").type).toBe("password");
+
+    await fireEvent.click(btn("SSH agent"));
+    expect(screen.queryByLabelText("Özel anahtar dosyası")).toBeNull();
+    expect(screen.queryByRole("checkbox")).toBeNull();
+    expect(screen.queryByLabelText(/parola/i)).toBeNull();
+    expect(screen.getByText("Çalışan SSH agent'taki anahtarlar kullanılır.")).toBeTruthy();
+
+    await fireEvent.click(btn("Parola"));
+    expect(screen.queryByText("Çalışan SSH agent'taki anahtarlar kullanılır.")).toBeNull();
+    expect(field("Parola").type).toBe("password");
+  });
+
+  it("özel anahtar seçiliyken dosya yolu zorunlu", async () => {
+    render(ProfileDialog, { profile: null, onclose: vi.fn() });
+    await fillValid();
+    await fireEvent.click(btn("Özel anahtar"));
+    await submit();
+    expect(screen.getByText("Özel anahtar dosyası gerekli")).toBeTruthy();
+    expect(field("Özel anahtar dosyası").getAttribute("aria-invalid")).toBe("true");
+    expect(api.called("profile_save")).toBe(false);
+  });
+
+  it("Gözat: seçilen dosya yolu alana yazılır; vazgeçilirse alan değişmez", async () => {
+    render(ProfileDialog, { profile: null, onclose: vi.fn() });
+    await fireEvent.click(btn("Özel anahtar"));
+    vi.mocked(openFile).mockResolvedValueOnce("/home/u/.ssh/id_ed25519");
+    await fireEvent.click(btn("Gözat"));
+    await flush();
+    expect(openFile).toHaveBeenCalledWith({ title: "Özel anahtar seç", multiple: false, directory: false });
+    expect(field("Özel anahtar dosyası").value).toBe("/home/u/.ssh/id_ed25519");
+
+    vi.mocked(openFile).mockResolvedValueOnce(null);
+    await fireEvent.click(btn("Gözat"));
+    await flush();
+    expect(field("Özel anahtar dosyası").value).toBe("/home/u/.ssh/id_ed25519");
+  });
+
+  it("Gözat hatası bildirim olarak gösterilir", async () => {
+    render(ProfileDialog, { profile: null, onclose: vi.fn() });
+    await fireEvent.click(btn("Özel anahtar"));
+    vi.mocked(openFile).mockRejectedValueOnce("izin yok");
+    await fireEvent.click(btn("Gözat"));
+    await flush();
+    expect(toasts.map((t) => [t.kind, t.message])).toEqual([["error", "izin yok"]]);
+  });
+
+  it("kaydet: profile_save'e kırpılmış tam nesne gider; ardından liste yenilenir, onsaved çağrılır, diyalog kapanır", async () => {
+    const onsaved = vi.fn();
+    const onclose = vi.fn();
+    render(ProfileDialog, { profile: null, onsaved, onclose });
+    await fillValid();
+    await type("Grup", "   ");
+    await submit();
+    expect(api.argsOf("profile_save")).toEqual([
+      {
+        profile: {
+          id: "",
+          name: "Web",
+          group: null,
+          host: "web.example.com",
+          port: 2222,
+          username: "deploy",
+          auth: "password",
+          keyPath: null,
+          jumpProfileId: null,
+        },
+      },
+    ]);
+    expect(api.called("secret_set")).toBe(false);
+    expect(api.called("profiles_list")).toBe(true);
+    expect(app.profiles).toEqual([savedProfile]);
+    expect(onsaved).toHaveBeenCalledWith(savedProfile);
+    expect(onclose).toHaveBeenCalledTimes(1);
+    expect(dialogOpen()).toBe(false);
+    expect(toasts.map((t) => t.message)).toContain("Oturum kaydedildi");
+  });
+
+  it("kaydet: anahtar yöntemi, grup ve atlama sunucusu yüke yansır", async () => {
+    app.profiles = [prof({ id: "bastion", name: "Bastion" })];
+    render(ProfileDialog, { profile: null, onclose: vi.fn() });
+    await fillValid();
+    await type("Grup", " Prod ");
+    await fireEvent.change(screen.getByLabelText("Atlama sunucusu (ProxyJump)"), { target: { value: "bastion" } });
+    await fireEvent.click(btn("Özel anahtar"));
+    await type("Özel anahtar dosyası", " ~/.ssh/id_rsa ");
+    await submit();
+    expect(api.argsOf("profile_save")[0].profile).toEqual({
+      id: "",
+      name: "Web",
+      group: "Prod",
+      host: "web.example.com",
+      port: 2222,
+      username: "deploy",
+      auth: "key",
+      keyPath: "~/.ssh/id_rsa",
+      jumpProfileId: "bastion",
+    });
+  });
+
+  it("anahtar yolu girilip parola yöntemine dönülürse keyPath null gider", async () => {
+    render(ProfileDialog, { profile: null, onclose: vi.fn() });
+    await fillValid();
+    await fireEvent.click(btn("Özel anahtar"));
+    await type("Özel anahtar dosyası", "/k");
+    await fireEvent.click(btn("SSH agent"));
+    await submit();
+    expect(api.argsOf("profile_save")[0].profile).toMatchObject({ auth: "agent", keyPath: null });
+  });
+
+  it("kasaya kaydet işaretliyse parola kaydedilen profilin kimliğiyle secret_set'e gider", async () => {
+    render(ProfileDialog, { profile: null, onclose: vi.fn() });
+    await fillValid();
+    await fireEvent.click(screen.getByRole("checkbox", { name: "Parolayı kasaya kaydet" }));
+    await type("Parola", "s3cret");
+    await submit();
+    expect(api.argsOf("secret_set")).toEqual([{ profileId: "new-id", secret: "s3cret" }]);
+  });
+
+  it.each([
+    ["kasaya kaydet işareti kaldırılırsa", () => fireEvent.click(screen.getByRole("checkbox", { name: "Parolayı kasaya kaydet" }))],
+    ["SSH agent seçilirse", () => fireEvent.click(btn("SSH agent"))],
+  ])("parola yazıldıktan sonra %s secret_set çağrılmaz", async (_, after) => {
+    render(ProfileDialog, { profile: null, onclose: vi.fn() });
+    await fillValid();
+    await fireEvent.click(screen.getByRole("checkbox", { name: "Parolayı kasaya kaydet" }));
+    await type("Parola", "s3cret");
+    await after();
+    expect(screen.queryByLabelText("Parola")).toBeNull();
+    await submit();
+    expect(api.called("profile_save")).toBe(true);
+    expect(api.called("secret_set")).toBe(false);
+  });
+
+  it("profile_save hatası: bildirim gösterilir, diyalog açık kalır, Kaydet yeniden etkin olur", async () => {
+    const onsaved = vi.fn();
+    api = mockApi({
+      profile_save: () => {
+        throw "Ad zaten kullanılıyor";
+      },
+    });
+    render(ProfileDialog, { profile: null, onsaved, onclose: vi.fn() });
+    await fillValid();
+    await submit();
+    expect(toasts.map((t) => [t.kind, t.message])).toEqual([["error", "Ad zaten kullanılıyor"]]);
+    expect(onsaved).not.toHaveBeenCalled();
+    expect(dialogOpen()).toBe(true);
+    expect((btn("Kaydet") as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("parola kaydı başarısız olursa tekrar denemede aynı profil güncellenir (kopya oluşmaz)", async () => {
+    let fail = true;
+    api = mockApi({
+      profile_save: () => savedProfile,
+      profiles_list: () => [savedProfile],
+      secret_set: () => {
+        if (fail) throw "kasa hatası";
+      },
+    });
+    render(ProfileDialog, { profile: null, onclose: vi.fn() });
+    await fillValid();
+    await fireEvent.click(screen.getByRole("checkbox", { name: "Parolayı kasaya kaydet" }));
+    await type("Parola", "pw");
+    await submit();
+    expect(dialogOpen()).toBe(true);
+    fail = false;
+    await submit();
+    expect(api.argsOf("profile_save").map((a) => (a.profile as Profile).id)).toEqual(["", "new-id"]);
+    expect(api.argsOf("secret_set")).toEqual([
+      { profileId: "new-id", secret: "pw" },
+      { profileId: "new-id", secret: "pw" },
+    ]);
+    expect(dialogOpen()).toBe(false);
+  });
+
+  it("Kaydet bekleme sırasında devre dışı", async () => {
+    let release!: (p: Profile) => void;
+    api = mockApi({ profile_save: () => new Promise<Profile>((r) => (release = r)), profiles_list: () => [] });
+    render(ProfileDialog, { profile: null, onclose: vi.fn() });
+    await fillValid();
+    await submit();
+    expect((btn("Kaydet") as HTMLButtonElement).disabled).toBe(true);
+    release(savedProfile);
+    await flush();
+    expect(dialogOpen()).toBe(false);
+  });
+
+  it("taslak (hızlı bağlantı) alanları doldurur ama yeni oturum olarak kaydeder", async () => {
+    render(ProfileDialog, {
+      profile: null,
+      draft: { id: "yoksayılır", host: "h.example", port: 2200, username: "u", name: "h" },
+      onclose: vi.fn(),
+    });
+    expect(screen.getByRole("dialog", { name: "Yeni SSH oturumu" })).toBeTruthy();
+    expect(field("Sunucu").value).toBe("h.example");
+    expect(field("Port").value).toBe("2200");
+    await submit();
+    expect(api.argsOf("profile_save")[0].profile).toMatchObject({ id: "", host: "h.example", port: 2200, username: "u" });
+  });
+
+  it("Vazgeç diyaloğu kaydetmeden kapatır", async () => {
+    const onclose = vi.fn();
+    render(ProfileDialog, { profile: null, onclose });
+    await fireEvent.click(btn("Vazgeç"));
+    await tick();
+    expect(dialogOpen()).toBe(false);
+    expect(onclose).toHaveBeenCalledTimes(1);
+    expect(api.called("profile_save")).toBe(false);
+  });
+
+  it("erişilebilirlik: tüm denetimlerin adı var (parola ve anahtar görünümü)", async () => {
+    app.profiles = [prof({ id: "a" })];
+    render(ProfileDialog, { profile: null, onclose: vi.fn() });
+    await fireEvent.click(screen.getByRole("checkbox", { name: "Parolayı kasaya kaydet" }));
+    expectAccessibleNames(document.body);
+    await fireEvent.click(btn("Özel anahtar"));
+    expectAccessibleNames(document.body);
+  });
+});
+
+describe("ProfileDialog — atlama sunucusu listesi", () => {
+  const options = () =>
+    [...(screen.getByLabelText("Atlama sunucusu (ProxyJump)") as HTMLSelectElement).options].map((o) => o.value);
+
+  it("profilin kendisi ve atlama kullanan profiller listelenmez", () => {
+    const self = prof({ id: "self" });
+    app.profiles = [self, prof({ id: "a" }), prof({ id: "b", jumpProfileId: "a" }), prof({ id: "c" })];
+    render(ProfileDialog, { profile: self, onclose: vi.fn() });
+    expect(options()).toEqual(["", "a", "c"]);
+    expect(screen.getByRole("option", { name: "a (root@a.example.com)" })).toBeTruthy();
+  });
+
+  it("şu an seçili atlama sunucusu sonradan atlama kullanmaya başlamışsa yine listede kalır", () => {
+    const self = prof({ id: "self", jumpProfileId: "b" });
+    app.profiles = [self, prof({ id: "a" }), prof({ id: "b", jumpProfileId: "a" })];
+    render(ProfileDialog, { profile: self, onclose: vi.fn() });
+    expect(options()).toEqual(["", "a", "b"]);
+    expect((screen.getByLabelText("Atlama sunucusu (ProxyJump)") as HTMLSelectElement).value).toBe("b");
+  });
+
+  it("başkalarının atlama sunucusu olan profilde seçim kapalıdır ve kayıtta jumpProfileId null gider", async () => {
+    const self = prof({ id: "self", jumpProfileId: "a" });
+    app.profiles = [self, prof({ id: "a" }), prof({ id: "child", jumpProfileId: "self" })];
+    api = mockApi({ profile_save: () => self, profiles_list: () => app.profiles });
+    render(ProfileDialog, { profile: self, onclose: vi.fn() });
+    const sel = screen.getByLabelText("Atlama sunucusu (ProxyJump)") as HTMLSelectElement;
+    expect(sel.disabled).toBe(true);
+    expect(document.getElementById(sel.getAttribute("aria-describedby")!)?.textContent?.trim()).toBe(
+      "Bu oturum başka oturumlar için atlama sunucusu; kendisi atlama kullanamaz.",
+    );
+    expect(screen.getByText("Bu oturum başka oturumlar için atlama sunucusu; kendisi atlama kullanamaz.")).toBeTruthy();
+    await submit();
+    expect(api.argsOf("profile_save")[0].profile).toMatchObject({ id: "self", jumpProfileId: null });
+  });
+});
+
+describe("ProfileDialog — düzenleme", () => {
+  const existing = prof({
+    id: "p1",
+    name: "DB",
+    group: "Prod",
+    host: "db.example.com",
+    port: 2022,
+    username: "admin",
+    auth: "key",
+    keyPath: "/k/id",
+    hasSecret: true,
+  });
+
+  it("başlık ve alanlar mevcut profilden doldurulur; kayıt aynı kimlikle gider", async () => {
+    savedProfile = existing;
+    render(ProfileDialog, { profile: existing, onclose: vi.fn() });
+    expect(screen.getByRole("dialog", { name: "Oturumu düzenle" })).toBeTruthy();
+    expect(field("Ad").value).toBe("DB");
+    expect(field("Grup").value).toBe("Prod");
+    expect(field("Sunucu").value).toBe("db.example.com");
+    expect(field("Port").value).toBe("2022");
+    expect(field("Kullanıcı adı").value).toBe("admin");
+    expect(btn("Özel anahtar").getAttribute("aria-pressed")).toBe("true");
+    expect(field("Özel anahtar dosyası").value).toBe("/k/id");
+    await submit();
+    expect(api.argsOf("profile_save")).toEqual([
+      {
+        profile: {
+          id: "p1",
+          name: "DB",
+          group: "Prod",
+          host: "db.example.com",
+          port: 2022,
+          username: "admin",
+          auth: "key",
+          keyPath: "/k/id",
+          jumpProfileId: null,
+        },
+      },
+    ]);
+  });
+
+  it("kayıtlı parola rozeti gösterilir; sil → secret_clear, rozet kalkar, liste yenilenir", async () => {
+    render(ProfileDialog, { profile: existing, onclose: vi.fn() });
+    expect(screen.getByText("Kasada kayıtlı parola var")).toBeTruthy();
+    await fireEvent.click(btn("Kayıtlı parolayı sil"));
+    await flush();
+    expect(api.argsOf("secret_clear")).toEqual([{ profileId: "p1" }]);
+    expect(api.called("profiles_list")).toBe(true);
+    expect(screen.queryByText("Kasada kayıtlı parola var")).toBeNull();
+    expect(toasts.map((t) => t.message)).toContain("Kayıtlı parola silindi");
+  });
+
+  it("parola silme hatası: rozet kalır, hata bildirilir", async () => {
+    mockApi({
+      secret_clear: () => {
+        throw "kasa kilitli";
+      },
+    });
+    render(ProfileDialog, { profile: existing, onclose: vi.fn() });
+    await fireEvent.click(btn("Kayıtlı parolayı sil"));
+    await flush();
+    expect(screen.getByText("Kasada kayıtlı parola var")).toBeTruthy();
+    expect(toasts.map((t) => [t.kind, t.message])).toEqual([["error", "kasa kilitli"]]);
+  });
+
+  it("SSH agent yönteminde kayıtlı parola bölümü gösterilmez", async () => {
+    render(ProfileDialog, { profile: existing, onclose: vi.fn() });
+    await fireEvent.click(btn("SSH agent"));
+    expect(screen.queryByText("Kasada kayıtlı parola var")).toBeNull();
+  });
+
+  it("erişilebilirlik: düzenleme görünümü", () => {
+    render(ProfileDialog, { profile: existing, onclose: vi.fn() });
+    expectAccessibleNames(document.body);
+  });
+});
