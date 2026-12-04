@@ -347,6 +347,10 @@ fn merge(d: &mut Payload, incoming: &Payload) -> usize {
 
     let mut lines: HashSet<String> = d.known_hosts.lines().map(|l| l.trim().to_string()).collect();
     for line in incoming.known_hosts.lines().map(str::trim) {
+        // Sınırı aşan satırlar alınmaz; aksi halde sonraki known_hosts_update çağrıları hep başarısız olur.
+        if d.known_hosts.len() + line.len() + 2 > MAX_KNOWN_HOSTS_BYTES {
+            break;
+        }
         if !line.is_empty() && lines.insert(line.to_string()) {
             if !d.known_hosts.is_empty() && !d.known_hosts.ends_with('\n') {
                 d.known_hosts.push('\n');
@@ -511,6 +515,8 @@ impl Vault {
         let u = self.open.as_ref().ok_or(LOCKED)?;
         let sealer = Sealer::new(next, self.kdf)?;
         self.write(&sealer, &u.data)?;
+        // Eski parolayla açılan yedek bırakma: parola sızdığı için değiştirilmiş olabilir.
+        write_atomic(&self.backup_path(), &fs::read(self.path()).map_err(|e| format!("Kasa okunamadı: {e}"))?)?;
         if let Some(u) = self.open.as_mut() {
             u.sealer = sealer;
         }
@@ -1298,13 +1304,12 @@ mod tests {
             ("h k\n", vec![snippet("s1", "ls")])
         );
 
-        // Belgelenen davranış: .bak değişiklikten önceki dosyadır (eski parolayla açılır);
-        // bir sonraki kayıtta yeni anahtarlı dosya ile değişir.
+        // Parola değişince .bak da yeni parolayla yazılır; eski parola hiçbir dosyayı açmaz.
         let bak_path = v.backup_path();
         let bak = || fs::read(&bak_path).unwrap();
-        assert!(unseal_err(&bak(), PW).is_none());
-        v.update(|_| Ok(())).unwrap();
         assert_eq!(unseal_err(&bak(), PW).as_deref(), Some(WRONG_PASSWORD));
+        assert!(unseal_err(&bak(), NEW_PW).is_none());
+        v.update(|_| Ok(())).unwrap();
         assert!(unseal_err(&bak(), NEW_PW).is_none());
 
         // Aynı parolaya geçiş de geçerli.
@@ -1494,6 +1499,18 @@ mod tests {
         // Başarısız içe aktarmalar kasayı ve yanlış parola sayacını değiştirmez.
         assert_eq!(snippet_ids(&v), ["s1"]);
         assert_eq!(v.fails, 0);
+    }
+
+    #[test]
+    fn merge_caps_known_hosts_size() {
+        let mut d = Payload::empty();
+        let mut incoming = Payload::empty();
+        let line = format!("h{} ssh-ed25519 {}\n", 0, "A".repeat(1000));
+        incoming.known_hosts = (0..5000).map(|i| line.replacen("h0", &format!("h{i}"), 1)).collect();
+        merge(&mut d, &incoming);
+        assert!(d.known_hosts.len() <= MAX_KNOWN_HOSTS_BYTES);
+        assert!(d.known_hosts.len() > MAX_KNOWN_HOSTS_BYTES - 2000);
+        assert!(d.known_hosts.ends_with('\n'));
     }
 
     #[test]
