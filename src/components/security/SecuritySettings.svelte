@@ -10,6 +10,7 @@
   import Modal from "../Modal.svelte";
   import NewPassword from "./NewPassword.svelte";
   import PasswordInput from "./PasswordInput.svelte";
+  import KnownHostsDialog from "./KnownHostsDialog.svelte";
   import ResetVaultDialog from "./ResetVaultDialog.svelte";
 
   type Action = "change" | "export" | "import";
@@ -24,6 +25,7 @@
   let action = $state<Action>("change");
   let dlgOpen = $state(false);
   let resetOpen = $state(false);
+  let knownHostsOpen = $state(false);
   let path = $state("");
   // change: current = mevcut ana parola; import: current = dosya parolası
   let current = $state("");
@@ -131,6 +133,22 @@
     />
   </div>
 
+  <div class="flex items-start justify-between gap-4">
+    <div>
+      <p class="text-sm text-fg" id="{uid}-kh">Güvenilen sunucu anahtarları</p>
+      <p id="{uid}-kh-help" class="help">Bağlantıda onayladığınız sunucu anahtarlarını görüntüleyin veya kaldırın.</p>
+    </div>
+    <button
+      type="button"
+      class="btn shrink-0"
+      aria-labelledby="{uid}-kh-btn {uid}-kh"
+      aria-describedby="{uid}-kh-help"
+      onclick={() => (knownHostsOpen = true)}
+    >
+      <Icon name="shield" size={14} /><span id="{uid}-kh-btn">Yönet…</span>
+    </button>
+  </div>
+
   <div class="flex flex-wrap gap-2">
     <button type="button" class="btn" onclick={() => show("change")}><Icon name="key" size={14} />Ana parolayı değiştir</button>
     <button type="button" class="btn" onclick={pickExport}><Icon name="download" size={14} />Dışa aktar (şifreli)</button>
@@ -196,3 +214,4 @@
 </Modal>
 
 <ResetVaultDialog bind:open={resetOpen} />
+<KnownHostsDialog bind:open={knownHostsOpen} />

@@ -179,12 +179,14 @@ pub fn local_open(
     });
     terms.insert(id.clone(), handle.clone());
 
+    let log_id = id.clone();
     let reader_thread = std::thread::spawn(move || {
         let mut buf = vec![0u8; 16 * 1024];
         loop {
             match reader.read(&mut buf) {
                 Ok(0) | Err(_) => break,
                 Ok(n) => {
+                    crate::session_log::tee(&log_id, &buf[..n]);
                     if on_data.send(InvokeResponseBody::Raw(buf[..n].to_vec())).is_err() {
                         break;
                     }

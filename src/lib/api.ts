@@ -54,7 +54,24 @@ export type ConnectResult =
   | ({ status: "hostKeyUnknown" } & HostKeyInfo)
   | ({ status: "hostKeyChanged"; previousFingerprint: string } & HostKeyInfo)
   | { status: "needSecret"; kind: "password" | "passphrase"; hop: Hop }
-  | { status: "authFailed"; message: string; hop: Hop };
+  | { status: "authFailed"; message: string; hop: Hop }
+  /** 2FA / keyboard-interactive: sunucu soru soruyor (ör. "Verification code:"). Yanıt: sshAuthRespond(pendingId, …) */
+  | { status: "needInteractive"; pendingId: string; hop: Hop; name: string; instructions: string; prompts: InteractivePrompt[] };
+
+export interface InteractivePrompt {
+  text: string;
+  /** false ise yanıt gizli girilir (parola/kod) */
+  echo: boolean;
+}
+
+/** Kasadaki güvenilen sunucu anahtarı */
+export interface KnownHost {
+  /** known_hosts biçimi: `host` veya `[host]:port` */
+  host: string;
+  algorithm: string;
+  /** SHA256:… */
+  fingerprint: string;
+}
 
 /** Hangi aşamada kullanıcıdan bilgi gerekiyor: atlama sunucusu mu hedef mi. Host anahtarı sonuçlarında host/port zaten aşamayı belirtir. */
 export type Hop = "jump" | "target";
@@ -239,6 +256,18 @@ export const api = {
   sshTrustHostKey: (host: string, port: number, fingerprint: string, replace: boolean) =>
     invoke<void>("ssh_trust_host_key", { host, port, fingerprint, replace }),
   sshDisconnect: (connId: string) => invoke<void>("ssh_disconnect", { connId }),
+  /** needInteractive yanıtları; sonuç yeniden ConnectResult (bağlandı, yeni soru, authFailed …) */
+  sshAuthRespond: (pendingId: string, responses: string[]) =>
+    invoke<ConnectResult>("ssh_auth_respond", { pendingId, responses }),
+  sshAuthCancel: (pendingId: string) => invoke<void>("ssh_auth_cancel", { pendingId }),
+
+  knownHostsList: () => invoke<KnownHost[]>("known_hosts_list"),
+  knownHostsRemove: (host: string, fingerprint: string) => invoke<void>("known_hosts_remove", { host, fingerprint }),
+
+  /** Terminal çıktısını dosyaya yazmaya başlar (path mutlak); plain=true ANSI renk/kontrol dizilerini ayıklar */
+  sessionLogStart: (termId: string, path: string, plain: boolean) =>
+    invoke<void>("session_log_start", { termId, path, plain }),
+  sessionLogStop: (termId: string) => invoke<void>("session_log_stop", { termId }),
 
   // Yerel dosya sistemi (çift panelli dosya yöneticisi)
   fsHome: () => invoke<string>("fs_home"),

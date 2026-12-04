@@ -5,6 +5,7 @@ mod fs_local;
 mod local;
 mod profiles;
 mod secrets;
+mod session_log;
 mod sftp;
 mod ssh;
 mod sshconfig;
@@ -55,6 +56,12 @@ pub fn run() {
             ssh::ssh_connect,
             ssh::ssh_trust_host_key,
             ssh::ssh_disconnect,
+            ssh::ssh_auth_respond,
+            ssh::ssh_auth_cancel,
+            session_log::session_log_start,
+            session_log::session_log_stop,
+            vault::known_hosts_list,
+            vault::known_hosts_remove,
             ssh::ssh_open_shell,
             sftp::sftp_home,
             sftp::sftp_list,
