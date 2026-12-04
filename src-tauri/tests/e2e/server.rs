@@ -1,12 +1,12 @@
 //! Süreç içi test SSH sunucusu (russh server + russh-sftp server): parola, açık anahtar,
 //! keyboard-interactive (parola + doğrulama kodu turları), publickey→kod kısmi başarı, sahte kabuk,
-//! gerçek dosya sistemi üzerinde SFTP ve direct-tcpip (yerel/SOCKS yönlendirme, ProxyJump).
+//! gerçek dosya sistemi üzerinde SFTP, sabit `ssh_stats` çıktısı ve direct-tcpip (yerel/SOCKS yönlendirme, ProxyJump).
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::fs;
 use std::net::SocketAddr;
-use std::os::unix::fs::{FileExt, PermissionsExt};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use russh::keys::{Algorithm, PrivateKey, PublicKey};
@@ -16,11 +16,14 @@ use russh_sftp::protocol::{
     Attrs, Data, File, FileAttributes, Handle, Name, OpenFlags, SftpHandle, SftpString, Status, StatusCode, Version,
 };
 use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::{Notify, Semaphore};
 use tokio::task::JoinHandle;
 
 pub const OTP: &str = "123456";
 pub const PASSWORD_PROMPT: &str = "Password: ";
 pub const CODE_PROMPT: &str = "Verification code: ";
+/// Bu adı taşıyan yol bileşeni altında her SFTP işlemi izin hatası verir (OpenSSH kabında root'a ait klasör).
+pub const DENIED: &str = "yasak";
 
 #[derive(Clone, Default)]
 pub struct Opts {
@@ -31,6 +34,40 @@ pub struct Opts {
     pub otp: bool,
     /// Anahtar kabul edilince ek olarak keyboard-interactive ile kod istenir (kısmi başarı).
     pub key_then_otp: bool,
+    /// Anahtar kabul edilince ek olarak parola istenir (istemcinin desteklemediği kısmi başarı).
+    pub key_then_password: bool,
+    pub gate: Option<Arc<Gate>>,
+}
+
+/// SFTP sunucusunu belirli bir noktada bekletir (iptal ve kopma testleri için belirlenimci "yarıda").
+pub struct Gate {
+    pub at: GateAt,
+    /// Sunucu beklemeye girince haber verir.
+    pub stalled: Notify,
+    /// Kapatılınca (`close`) bekleme biter ve bir daha beklenmez.
+    pub open: Semaphore,
+}
+
+pub enum GateAt {
+    /// Bu bayt konumu ve sonrasındaki okuma/yazma.
+    Offset(u64),
+    /// Klasör listeleme (aktarım planlama aşaması).
+    ReadDir,
+}
+
+impl Gate {
+    pub fn new(at: GateAt) -> Arc<Gate> {
+        Arc::new(Gate {
+            at,
+            stalled: Notify::new(),
+            open: Semaphore::new(0),
+        })
+    }
+
+    async fn pass(&self) {
+        self.stalled.notify_one();
+        let _ = self.open.acquire().await;
+    }
 }
 
 pub struct TestServer {
@@ -47,8 +84,13 @@ impl TestServer {
         let host_key = key.public_key().clone();
         let root = std::env::temp_dir().join(format!("xaxa-e2e-sftp-{}", uuid::Uuid::new_v4().simple()));
         fs::create_dir_all(&root).unwrap();
+        let canon_root = fs::canonicalize(&root).unwrap();
         let mut methods = MethodSet::empty();
-        for m in [MethodKind::Password, MethodKind::PublicKey, MethodKind::KeyboardInteractive] {
+        for m in [
+            MethodKind::Password,
+            MethodKind::PublicKey,
+            MethodKind::KeyboardInteractive,
+        ] {
             methods.push(m);
         }
         let config = Arc::new(server::Config {
@@ -56,11 +98,15 @@ impl TestServer {
             methods,
             auth_rejection_time: std::time::Duration::ZERO,
             auth_rejection_time_initial: Some(std::time::Duration::ZERO),
+            // İki uç da russh olunca, iki yönde birden çok MB bekleyen veride oturum döngüleri birbirine
+            // yazarken kilitlenebiliyor; küçük pencere uçuştaki veriyi sınırlar (OpenSSH bu durumda okumayı sürdürür).
+            window_size: 64 * 1024,
             ..Default::default()
         });
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         let sessions = Arc::new(Mutex::new(Vec::new()));
+        let stats_calls = Arc::new(AtomicU64::new(0));
         let task = {
             let (sessions, root) = (sessions.clone(), root.clone());
             tokio::spawn(async move {
@@ -68,7 +114,10 @@ impl TestServer {
                     let handler = Conn {
                         opts: opts.clone(),
                         root: root.clone(),
+                        canon_root: canon_root.clone(),
                         channels: HashMap::new(),
+                        sizes: Arc::default(),
+                        stats_calls: stats_calls.clone(),
                         ki_step: 0,
                         key_ok: false,
                     };
@@ -106,10 +155,16 @@ impl Drop for TestServer {
     }
 }
 
+type Sizes = Arc<Mutex<HashMap<ChannelId, (u32, u32)>>>;
+
 struct Conn {
     opts: Opts,
     root: PathBuf,
+    canon_root: PathBuf,
     channels: HashMap<ChannelId, Channel<Msg>>,
+    /// PTY boyutları (sütun, satır); sahte kabuktaki `stty size` için.
+    sizes: Sizes,
+    stats_calls: Arc<AtomicU64>,
     /// 0: başlamadı, 1: parola soruldu, 2: kod soruldu
     ki_step: u8,
     key_ok: bool,
@@ -133,18 +188,26 @@ impl server::Handler for Conn {
 
     async fn auth_publickey(&mut self, user: &str, key: VerifiedPublicKey<'_>) -> Result<Auth, Self::Error> {
         let ok = user == self.opts.user
-            && self.opts.user_key.as_ref().is_some_and(|k| k.key_data() == key.public_key.key_data());
+            && self
+                .opts
+                .user_key
+                .as_ref()
+                .is_some_and(|k| k.key_data() == key.public_key.key_data());
         if !ok {
             return Ok(Auth::reject());
         }
-        if !self.opts.key_then_otp {
+        let rest = if self.opts.key_then_otp {
+            MethodKind::KeyboardInteractive
+        } else if self.opts.key_then_password {
+            MethodKind::Password
+        } else {
             return Ok(Auth::Accept);
-        }
+        };
         self.key_ok = true;
-        let mut rest = MethodSet::empty();
-        rest.push(MethodKind::KeyboardInteractive);
+        let mut methods = MethodSet::empty();
+        methods.push(rest);
         Ok(Auth::Reject {
-            proceed_with_methods: Some(rest),
+            proceed_with_methods: Some(methods),
             partial_success: true,
         })
     }
@@ -160,7 +223,7 @@ impl server::Handler for Conn {
         }
         let answer = response.and_then(|mut r| r.next()).map(|b| b.to_vec());
         let (step, auth) = match (self.ki_step, answer) {
-            (0, None) if self.key_ok => (2, partial(CODE_PROMPT)),
+            (0, None) if self.key_ok && self.opts.key_then_otp => (2, partial(CODE_PROMPT)),
             (0, None) if self.opts.otp => (1, partial(PASSWORD_PROMPT)),
             (1, Some(a)) if a == self.opts.password.as_bytes() => (2, partial(CODE_PROMPT)),
             (2, Some(a)) if a == OTP.as_bytes() => (0, Auth::Accept),
@@ -185,14 +248,28 @@ impl server::Handler for Conn {
         &mut self,
         channel: ChannelId,
         _term: &str,
-        _cols: u32,
-        _rows: u32,
+        cols: u32,
+        rows: u32,
         _pw: u32,
         _ph: u32,
         _modes: &[(russh::Pty, u32)],
         session: &mut Session,
     ) -> Result<(), Self::Error> {
+        self.sizes.lock().unwrap().insert(channel, (cols, rows));
         session.channel_success(channel)
+    }
+
+    async fn window_change_request(
+        &mut self,
+        channel: ChannelId,
+        cols: u32,
+        rows: u32,
+        _pw: u32,
+        _ph: u32,
+        _session: &mut Session,
+    ) -> Result<(), Self::Error> {
+        self.sizes.lock().unwrap().insert(channel, (cols, rows));
+        Ok(())
     }
 
     async fn shell_request(&mut self, channel: ChannelId, session: &mut Session) -> Result<(), Self::Error> {
@@ -200,7 +277,29 @@ impl server::Handler for Conn {
             return session.channel_failure(channel);
         };
         session.channel_success(channel)?;
-        tokio::spawn(fake_shell(ch));
+        tokio::spawn(fake_shell(ch, self.sizes.clone()));
+        Ok(())
+    }
+
+    /// Yalnızca `ssh_stats` komutu (bölüm işaretleri `@@`) tanınır; her çağrıda sayaçlar ilerler.
+    async fn exec_request(
+        &mut self,
+        channel: ChannelId,
+        data: &[u8],
+        session: &mut Session,
+    ) -> Result<(), Self::Error> {
+        let ch = match self.channels.remove(&channel) {
+            Some(ch) if String::from_utf8_lossy(data).contains("@@host") => ch,
+            _ => return session.channel_failure(channel),
+        };
+        session.channel_success(channel)?;
+        let out = stats_output(self.stats_calls.fetch_add(1, Ordering::Relaxed));
+        tokio::spawn(async move {
+            let _ = ch.data_bytes(out.into_bytes()).await;
+            let _ = ch.exit_status(0).await;
+            let _ = ch.eof().await;
+            let _ = ch.close().await;
+        });
         Ok(())
     }
 
@@ -215,7 +314,11 @@ impl server::Handler for Conn {
                 session.channel_success(channel)?;
                 let fs = SftpFs {
                     root: self.root.clone(),
-                    ..Default::default()
+                    canon_root: self.canon_root.clone(),
+                    gate: self.opts.gate.clone(),
+                    files: HashMap::new(),
+                    dirs: HashMap::new(),
+                    next: 0,
                 };
                 russh_sftp::server::run(ch.into_stream(), fs).await;
                 Ok(())
@@ -252,34 +355,80 @@ impl server::Handler for Conn {
     }
 }
 
-/// Girdiyi yansıtır; `echo X` satırına X, `exit N` satırına N çıkış koduyla kapanır.
-async fn fake_shell(mut ch: Channel<Msg>) {
+/// `n`. çağrının çıktısı: 1 sn arayla alınmış gibi CPU (%40), ağ (2000/1000 B/sn) sayaçları ilerler.
+pub fn stats_output(n: u64) -> String {
+    let (busy, idle) = (100 + n * 40, 800 + n * 60);
+    let (rx, tx) = (10_000 + n * 2000, 5000 + n * 1000);
+    format!(
+        "@@host\nxaxa-test\n@@load\n0.25 0.20 0.10 1/99 1234\n@@uptime\n{}.00 0.00\n\
+         @@mem\nMemTotal:       2048000 kB\nMemAvailable:   1536000 kB\n@@cores\n4\n\
+         @@stat\ncpu  {busy} 0 0 {idle} 0 0 0 0 0 0\n\
+         @@net\nInter-|   Receive\n face |bytes\n    lo: 99999 1 0 0 0 0 0 0 99999 1 0 0 0 0 0 0\n  \
+         eth0: {rx} 1 0 0 0 0 0 0 {tx} 1 0 0 0 0 0 0\n\
+         @@who\nxaxa     pts/0        2026-12-04 10:00 (192.0.2.5)\n\
+         @@mounts\n/dev/vda1 / ext4 rw 0 0\n\
+         @@df\nFilesystem 1024-blocks Used Available Capacity Mounted on\n/dev/vda1 1000 400 600 40% /\n",
+        1000 + n
+    )
+}
+
+/// PTY çıkış dönüşümü (ONLCR): `\n` → `\r\n`.
+pub fn onlcr(data: &[u8]) -> Vec<u8> {
+    data.iter()
+        .flat_map(|b| {
+            if *b == b'\n' {
+                &b"\r\n"[..]
+            } else {
+                std::slice::from_ref(b)
+            }
+        })
+        .copied()
+        .collect()
+}
+
+/// Girdiyi yansıtır. Komutlar: `echo X`, `seq 1 N`, `bytes` (0..=255), `stty size`, `exit N`.
+async fn fake_shell(mut ch: Channel<Msg>, sizes: Sizes) {
     let _ = ch.data_bytes(&b"xaxa-test$ "[..]).await;
     let mut line = Vec::new();
     while let Some(msg) = ch.wait().await {
-        let ChannelMsg::Data { data } = msg else { continue };
+        let ChannelMsg::Data { data } = msg else {
+            continue;
+        };
         let _ = ch.data_bytes(data.to_vec()).await;
         line.extend_from_slice(&data);
         while let Some(pos) = line.iter().position(|b| *b == b'\n' || *b == b'\r') {
             let text: Vec<u8> = line.drain(..=pos).collect();
             let text = String::from_utf8_lossy(&text);
             let text = text.trim();
-            if let Some(rest) = text.strip_prefix("echo ") {
-                let _ = ch.data_bytes(format!("\r\n{rest}\r\n").into_bytes()).await;
+            let out: Vec<u8> = if let Some(rest) = text.strip_prefix("echo ") {
+                format!("\r\n{rest}\r\n").into_bytes()
+            } else if let Some(n) = text.strip_prefix("seq 1 ") {
+                let n: u32 = n.parse().unwrap_or(0);
+                (1..=n).flat_map(|i| format!("{i}\r\n").into_bytes()).collect()
+            } else if text == "bytes" {
+                onlcr(&(0..=255u8).collect::<Vec<_>>())
+            } else if text == "stty size" {
+                let (cols, rows) = sizes.lock().unwrap().get(&ch.id()).copied().unwrap_or_default();
+                format!("\r\n{rows} {cols}\r\n").into_bytes()
             } else if let Some(code) = text.strip_prefix("exit") {
                 let _ = ch.exit_status(code.trim().parse().unwrap_or(0)).await;
                 let _ = ch.eof().await;
                 let _ = ch.close().await;
                 return;
-            }
+            } else {
+                continue;
+            };
+            let _ = ch.data_bytes(out).await;
         }
     }
 }
 
-/// Gerçek dosya sistemi üzerinde SFTP; göreli yollar `root` altına çözülür (test amaçlı, kök hapsi yok).
-#[derive(Default)]
+/// Gerçek dosya sistemi üzerinde SFTP. İstemciye kök `/` olarak görünür (Windows'ta da POSIX yollar);
+/// `..` kökün dışına çıkamaz. Yeniden adlandırma SFTPv3 gibi mevcut hedefin üzerine yazmaz (OpenSSH ile aynı).
 struct SftpFs {
     root: PathBuf,
+    canon_root: PathBuf,
+    gate: Option<Arc<Gate>>,
     files: HashMap<String, fs::File>,
     dirs: HashMap<String, Option<Vec<File>>>,
     next: u64,
@@ -306,14 +455,76 @@ fn key(h: &SftpHandle) -> String {
     String::from_utf8_lossy(h.as_bytes()).into_owned()
 }
 
+#[cfg(unix)]
+fn read_at(f: &fs::File, buf: &mut [u8], offset: u64) -> std::io::Result<usize> {
+    std::os::unix::fs::FileExt::read_at(f, buf, offset)
+}
+
+#[cfg(windows)]
+fn read_at(f: &fs::File, buf: &mut [u8], offset: u64) -> std::io::Result<usize> {
+    std::os::windows::fs::FileExt::seek_read(f, buf, offset)
+}
+
+#[cfg(unix)]
+fn write_at(f: &fs::File, data: &[u8], offset: u64) -> std::io::Result<()> {
+    std::os::unix::fs::FileExt::write_all_at(f, data, offset)
+}
+
+#[cfg(windows)]
+fn write_at(f: &fs::File, mut data: &[u8], mut offset: u64) -> std::io::Result<()> {
+    while !data.is_empty() {
+        let n = std::os::windows::fs::FileExt::seek_write(f, data, offset)?;
+        data = &data[n..];
+        offset += n as u64;
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+fn set_mode(p: &std::path::Path, mode: u32) -> std::io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(p, fs::Permissions::from_mode(mode & 0o7777))
+}
+
+/// shortcut: Windows'ta unix izin bitleri yok; izin testleri yalnızca unix'te çalışır.
+#[cfg(windows)]
+fn set_mode(_: &std::path::Path, _: u32) -> std::io::Result<()> {
+    Ok(())
+}
+
 impl SftpFs {
-    fn path(&self, p: &SftpString) -> PathBuf {
-        self.root.join(p)
+    fn path(&self, p: &SftpString) -> Result<PathBuf, StatusCode> {
+        let mut parts = Vec::new();
+        for c in p.split('/') {
+            match c {
+                "" | "." => {}
+                ".." => {
+                    parts.pop();
+                }
+                c => parts.push(c),
+            }
+        }
+        if parts.contains(&DENIED) {
+            return Err(StatusCode::PermissionDenied);
+        }
+        Ok(parts.iter().fold(self.root.clone(), |p, c| p.join(c)))
     }
 
     fn handle(&mut self) -> String {
         self.next += 1;
         self.next.to_string()
+    }
+
+    async fn gate(&self, at_offset: Option<u64>) {
+        let Some(g) = &self.gate else { return };
+        let hit = match (&g.at, at_offset) {
+            (GateAt::Offset(after), Some(o)) => o >= *after,
+            (GateAt::ReadDir, None) => true,
+            _ => false,
+        };
+        if hit {
+            g.pass().await;
+        }
     }
 }
 
@@ -329,10 +540,14 @@ impl russh_sftp::server::Handler for SftpFs {
     }
 
     async fn realpath(&mut self, id: u32, path: SftpString) -> Result<Name, Self::Error> {
-        let p = fs::canonicalize(self.path(&path)).map_err(io)?;
+        let real = fs::canonicalize(self.path(&path)?).map_err(io)?;
+        let rel = real
+            .strip_prefix(&self.canon_root)
+            .map_err(|_| StatusCode::PermissionDenied)?;
+        let parts: Vec<_> = rel.components().map(|c| c.as_os_str().to_string_lossy()).collect();
         Ok(Name {
             id,
-            files: vec![File::dummy(p.to_string_lossy().into_owned())],
+            files: vec![File::dummy(format!("/{}", parts.join("/")))],
         })
     }
 
@@ -343,9 +558,10 @@ impl russh_sftp::server::Handler for SftpFs {
         pflags: OpenFlags,
         attrs: FileAttributes,
     ) -> Result<Handle, Self::Error> {
-        let file = fs::OpenOptions::from(pflags).open(self.path(&filename)).map_err(io)?;
+        let path = self.path(&filename)?;
+        let file = fs::OpenOptions::from(pflags).open(&path).map_err(io)?;
         if let Some(mode) = attrs.permissions {
-            file.set_permissions(fs::Permissions::from_mode(mode & 0o7777)).map_err(io)?;
+            set_mode(&path, mode).map_err(io)?;
         }
         let h = self.handle();
         self.files.insert(h.clone(), file);
@@ -360,9 +576,10 @@ impl russh_sftp::server::Handler for SftpFs {
     }
 
     async fn read(&mut self, id: u32, handle: SftpHandle, offset: u64, len: u32) -> Result<Data, Self::Error> {
+        self.gate(Some(offset)).await;
         let file = self.files.get(&key(&handle)).ok_or(StatusCode::Failure)?;
         let mut buf = vec![0; len.min(256 * 1024) as usize];
-        let n = file.read_at(&mut buf, offset).map_err(io)?;
+        let n = read_at(file, &mut buf, offset).map_err(io)?;
         if n == 0 {
             return Err(StatusCode::Eof);
         }
@@ -371,18 +588,19 @@ impl russh_sftp::server::Handler for SftpFs {
     }
 
     async fn write(&mut self, id: u32, handle: SftpHandle, offset: u64, data: Vec<u8>) -> Result<Status, Self::Error> {
+        self.gate(Some(offset)).await;
         let file = self.files.get(&key(&handle)).ok_or(StatusCode::Failure)?;
-        file.write_all_at(&data, offset).map_err(io)?;
+        write_at(file, &data, offset).map_err(io)?;
         Ok(ok(id))
     }
 
     async fn stat(&mut self, id: u32, path: SftpString) -> Result<Attrs, Self::Error> {
-        let m = fs::metadata(self.path(&path)).map_err(io)?;
+        let m = fs::metadata(self.path(&path)?).map_err(io)?;
         Ok(Attrs { id, attrs: (&m).into() })
     }
 
     async fn lstat(&mut self, id: u32, path: SftpString) -> Result<Attrs, Self::Error> {
-        let m = fs::symlink_metadata(self.path(&path)).map_err(io)?;
+        let m = fs::symlink_metadata(self.path(&path)?).map_err(io)?;
         Ok(Attrs { id, attrs: (&m).into() })
     }
 
@@ -393,15 +611,17 @@ impl russh_sftp::server::Handler for SftpFs {
     }
 
     async fn setstat(&mut self, id: u32, path: SftpString, attrs: FileAttributes) -> Result<Status, Self::Error> {
+        let path = self.path(&path)?;
         if let Some(mode) = attrs.permissions {
-            fs::set_permissions(self.path(&path), fs::Permissions::from_mode(mode & 0o7777)).map_err(io)?;
+            set_mode(&path, mode).map_err(io)?;
         }
         Ok(ok(id))
     }
 
     async fn opendir(&mut self, id: u32, path: SftpString) -> Result<Handle, Self::Error> {
+        self.gate(None).await;
         let mut files = Vec::new();
-        for e in fs::read_dir(self.path(&path)).map_err(io)? {
+        for e in fs::read_dir(self.path(&path)?).map_err(io)? {
             let e = e.map_err(io)?;
             let m = e.path().symlink_metadata().map_err(io)?;
             files.push(File::new(e.file_name().to_string_lossy().into_owned(), (&m).into()));
@@ -419,22 +639,26 @@ impl russh_sftp::server::Handler for SftpFs {
     }
 
     async fn mkdir(&mut self, id: u32, path: SftpString, _attrs: FileAttributes) -> Result<Status, Self::Error> {
-        fs::create_dir(self.path(&path)).map_err(io)?;
+        fs::create_dir(self.path(&path)?).map_err(io)?;
         Ok(ok(id))
     }
 
     async fn rmdir(&mut self, id: u32, path: SftpString) -> Result<Status, Self::Error> {
-        fs::remove_dir(self.path(&path)).map_err(io)?;
+        fs::remove_dir(self.path(&path)?).map_err(io)?;
         Ok(ok(id))
     }
 
     async fn remove(&mut self, id: u32, filename: SftpString) -> Result<Status, Self::Error> {
-        fs::remove_file(self.path(&filename)).map_err(io)?;
+        fs::remove_file(self.path(&filename)?).map_err(io)?;
         Ok(ok(id))
     }
 
     async fn rename(&mut self, id: u32, from: SftpString, to: SftpString) -> Result<Status, Self::Error> {
-        fs::rename(self.path(&from), self.path(&to)).map_err(io)?;
+        let (from, to) = (self.path(&from)?, self.path(&to)?);
+        if fs::symlink_metadata(&to).is_ok() {
+            return Err(StatusCode::Failure);
+        }
+        fs::rename(from, to).map_err(io)?;
         Ok(ok(id))
     }
 }
