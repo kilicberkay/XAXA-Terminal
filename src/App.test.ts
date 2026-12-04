@@ -96,6 +96,25 @@ describe("App", () => {
     expect(appMod.lockVault).toHaveBeenCalledOnce();
   });
 
+  it("WebView sağ tık menüsü yalnızca metin alanlarında açılır", async () => {
+    render(App);
+    await flush();
+    const menu = (el: Element) => {
+      const ev = new MouseEvent("contextmenu", { bubbles: true, cancelable: true });
+      el.dispatchEvent(ev);
+      return ev.defaultPrevented;
+    };
+    const input = document.body.appendChild(document.createElement("input"));
+    const term = document.body.appendChild(document.createElement("div"));
+    term.className = "xterm";
+    const termInput = term.appendChild(document.createElement("textarea"));
+    expect(menu(document.body)).toBe(true);
+    expect(menu(input)).toBe(false);
+    expect(menu(termInput)).toBe(true);
+    input.remove();
+    term.remove();
+  });
+
   it("sekme yokken Ctrl+Shift+W / D bir şey yapmaz", async () => {
     render(App);
     await flush();

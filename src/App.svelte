@@ -85,9 +85,19 @@
     e.preventDefault();
     e.stopPropagation();
   }
+
+  /**
+   * WebView'in kendi menüsü (Geri, Yeniden yükle, İncele) uygulamada anlamsız: yalnızca metin alanlarında
+   * (kes/kopyala/yapıştır) açılır. Kendi menüsü olan yerler (terminal, dosya listesi, oturumlar) zaten engeller.
+   */
+  function nativeMenu(e: MouseEvent): void {
+    const el = e.target as HTMLElement | null;
+    const editable = el?.closest("input, textarea, [contenteditable='true']") && !el.closest(".xterm");
+    if (!editable) e.preventDefault();
+  }
 </script>
 
-<svelte:window onkeydowncapture={onKey} onmousedowncapture={touch} onwheelcapture={touch} ontouchstartcapture={touch} />
+<svelte:window oncontextmenu={nativeMenu} onkeydowncapture={onKey} onmousedowncapture={touch} onwheelcapture={touch} ontouchstartcapture={touch} />
 
 <!-- Kilitliyken uygulama kaldırılmaz (terminaller ve oturumlar sürer), yalnızca gizlenir ve etkisizleşir -->
 <div class="flex h-screen flex-col bg-page text-fg {locked ? 'invisible' : ''}" inert={locked}>
