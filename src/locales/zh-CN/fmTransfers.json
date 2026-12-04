@@ -17,5 +17,7 @@
   "fmTransfers.clearFinished": "清除已完成",
   "fmTransfers.progressLabel": "{name} 的进度",
   "fmTransfers.cancelLabel": "取消 {name} 的传输",
-  "fmTransfers.cancel": "取消"
+  "fmTransfers.cancel": "取消",
+  "fmTransfers.log": "传输日志",
+  "fmTransfers.noLog": "此会话中尚无传输记录。"
 }

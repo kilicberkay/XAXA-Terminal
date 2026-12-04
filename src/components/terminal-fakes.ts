@@ -88,6 +88,12 @@ export class Terminal {
     this.lastKey = new KeyboardEvent("keydown", { code, ctrlKey: true, shiftKey: true, cancelable: true });
     return this.keyHandler!(this.lastKey);
   }
+  /** Herhangi bir tuş olayını özel tuş işleyicisine verir */
+  key(e: KeyboardEvent): boolean {
+    return this.keyHandler!(e);
+  }
+  selectAll(): void {}
+  clear(): void {}
   /** Kullanıcı fareyle metin seçmiş gibi */
   select(text: string): void {
     this.selection = text;

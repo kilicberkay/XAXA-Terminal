@@ -1,0 +1,20 @@
+{
+  "dnd.items": {
+    "other": "{count} 项"
+  },
+  "dnd.moveTo": "移动到…",
+  "dnd.moveTitle": "移动",
+  "dnd.moveTarget": "目标文件夹",
+  "dnd.move": "移动",
+  "dnd.moveInvalid": "请输入绝对文件夹路径（以 / 开头）。",
+  "dnd.moveIntoSelf": "文件夹不能移动到其自身内部。",
+  "dnd.moveExists": "目标文件夹中已存在 {name}，已跳过。",
+  "dnd.showLocal": "显示本地面板",
+  "dnd.showLocalTitle": "本地与远程文件并排显示（拖动即可传输）",
+  "dnd.desktopPrepare": "准备拖到桌面",
+  "dnd.desktopPreparing": "正在下载文件以便拖动…",
+  "dnd.desktopDrag": "将文件拖到桌面",
+  "dnd.desktopFailed": "准备失败。请检查传输队列。",
+  "dnd.desktopHide": "隐藏拖动栏",
+  "dnd.desktopHold": "正在准备项目。请在窗口边缘按住鼠标按钮。"
+}

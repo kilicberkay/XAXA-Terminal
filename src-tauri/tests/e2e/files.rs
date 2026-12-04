@@ -1,7 +1,8 @@
 //! SFTP: klasör aktarımı, özel adlar, büyük dosya ve ilerleme, iptal, kopma, izinler, sembolik bağlar,
 //! metin sınırları, yeniden adlandırma/silme, eşzamanlı aktarımlar ve harici editör yüklemesi.
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::time::Instant;
 
 use super::server::{DENIED, Gate, GateAt};
 use super::*;
@@ -65,7 +66,7 @@ fn special_names() -> Vec<&'static str> {
 }
 
 fn no_temp_files(names: &[String]) -> bool {
-    !names.iter().any(|n| n.contains(".xaxa-") || n.ends_with(".part"))
+    !names.iter().any(|n| n.contains(".xaxa-") || n.ends_with(".part") || n.ends_with(".part"))
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -204,7 +205,7 @@ async fn sftp_transfer_cancel_mid_way() {
     std::fs::write(&dest, "eski içerik").unwrap();
     let task = {
         let (s, dest) = (Sftp(c.clone()), dest.clone());
-        tokio::spawn(async move { s.download("/kaynak.bin", &dest, "e2e-iptal-down").await })
+        tokio::spawn(async move { s.download_opt("/kaynak.bin", &dest, "e2e-iptal-down", true).await })
     };
     stalled(&gate).await;
     cancel("e2e-iptal-down");
@@ -230,7 +231,7 @@ async fn sftp_transfer_cancel_mid_way() {
     let c = connect_ok(&req(&b)).await;
     let task = {
         let (s, src) = (Sftp(c.clone()), src.clone());
-        tokio::spawn(async move { s.upload(&src, "/hedef.bin", "e2e-iptal-up").await })
+        tokio::spawn(async move { s.upload_opt(&src, "/hedef.bin", "e2e-iptal-up", true).await })
     };
     stalled(&gate).await;
     cancel("e2e-iptal-up");
@@ -310,7 +311,13 @@ async fn sftp_server_disconnect_mid_transfer() {
             .is_err_and(|e| e.starts_with("err.fs.error|") || e.starts_with("err.sftp.error|")),
         "{r:?}"
     );
-    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0, ".part dosyası kaldı");
+    // Hata sonrası yarım parça yeniden deneme sürdürebilsin diye saklanır; hedef dosya oluşmaz.
+    let left: Vec<_> = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    assert_eq!(left.len(), 1, "yalnızca parça kalmalı");
+    assert!(left[0].to_string_lossy().ends_with(".part"));
     assert_eq!(sftp::active_transfers(&app().state()), 0);
     gate.open.close();
     app().unlisten(listener);
@@ -671,4 +678,179 @@ async fn external_edit_uploads_changes() {
         disconnect(&c).await;
     }
     app().unlisten(listener);
+}
+
+fn pause(id: &str) {
+    sftp::transfer_pause(app().state(), id.into()).unwrap();
+}
+
+fn flip_first_byte(p: &Path) {
+    let mut b = std::fs::read(p).unwrap();
+    b[0] ^= 0xFF;
+    std::fs::write(p, b).unwrap();
+}
+
+/// Sürdürülen aktarım: parçanın (işaretlenmiş) başı korunmuş, gerisi kaynakla aynı.
+fn assert_resumed(got: &[u8], data: &[u8]) {
+    assert_eq!(got.len(), data.len());
+    assert_eq!(got[0], data[0] ^ 0xFF, "parça baştan yazıldı, sürdürülmedi");
+    assert!(got[1..] == data[1..], "sürdürülen içerik farklı");
+}
+
+fn partial_file(dir: &Path) -> PathBuf {
+    std::fs::read_dir(dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .find(|path| path.extension().is_some_and(|ext| ext == "part"))
+        .expect("aktarım parçası")
+}
+
+/// Duraklatma parçayı saklar, `resume` kaldığı yerden tamamlar (indirme ve yükleme); kaynaktan büyük
+/// hedef baştan yazılır.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored"]
+async fn sftp_transfer_pause_and_resume() {
+    let data = pattern(4 * 1024 * 1024, 11);
+    let size = data.len() as u64;
+
+    // İndirme
+    let gate = Gate::new(GateAt::Offset(1024 * 1024));
+    let b = in_process(server::Opts {
+        gate: Some(gate.clone()),
+        ..Default::default()
+    })
+    .await;
+    let root = b.server.as_ref().unwrap().root.clone();
+    std::fs::write(root.join("kaynak.bin"), &data).unwrap();
+    let c = connect_ok(&req(&b)).await;
+    let s = Sftp(c.clone());
+    let dir = local_temp();
+    let dest = dir.join("hedef.bin");
+    let task = {
+        let (s, dest) = (Sftp(c.clone()), dest.clone());
+        tokio::spawn(async move { s.download("/kaynak.bin", &dest, "e2e-dur-down").await })
+    };
+    stalled(&gate).await;
+    pause("e2e-dur-down");
+    gate.open.close();
+    let r = tokio::time::timeout(WAIT, task).await.unwrap().unwrap();
+    assert_eq!(r, Err("err.transfer.paused".into()));
+    assert!(!dest.exists());
+    let part = partial_file(&dir);
+    let kept = std::fs::metadata(&part).unwrap().len();
+    assert!(kept > 0 && kept < size, "parça boyutu {kept}");
+    // Parçanın ilk baytı işaretlenir: baştan yazılsaydı işaret kaybolurdu, sürdürmede kalır.
+    flip_first_byte(&part);
+    s.download_opt("/kaynak.bin", &dest, "e2e-dur-down", true)
+        .await
+        .unwrap();
+    assert_resumed(&std::fs::read(&dest).unwrap(), &data);
+    assert!(!part.exists());
+
+    // Kaynaktan büyük parça: sürdürülmez, baştan yazılır
+    std::fs::write(&dest, pattern(size as usize + 10, 99)).unwrap();
+    s.download_opt("/kaynak.bin", &dest, "e2e-buyuk-parca", true)
+        .await
+        .unwrap();
+    assert!(
+        std::fs::read(&dest).unwrap() == data,
+        "büyük parça sonrası içerik farklı"
+    );
+    disconnect(&c).await;
+
+    // Yükleme
+    let gate = Gate::new(GateAt::Offset(1024 * 1024));
+    let b = in_process(server::Opts {
+        gate: Some(gate.clone()),
+        ..Default::default()
+    })
+    .await;
+    let root = b.server.as_ref().unwrap().root.clone();
+    let src = dir.join("kaynak.bin");
+    std::fs::write(&src, &data).unwrap();
+    let c = connect_ok(&req(&b)).await;
+    let s = Sftp(c.clone());
+    let task = {
+        let (s, src) = (Sftp(c.clone()), src.clone());
+        tokio::spawn(async move { s.upload(&src, "/hedef.bin", "e2e-dur-up").await })
+    };
+    stalled(&gate).await;
+    pause("e2e-dur-up");
+    gate.open.close();
+    let r = tokio::time::timeout(WAIT, task).await.unwrap().unwrap();
+    assert_eq!(r, Err("err.transfer.paused".into()));
+    let rpart = partial_file(&root);
+    let kept = std::fs::metadata(&rpart).unwrap().len();
+    assert!(kept > 0 && kept < size, "uzak parça boyutu {kept}");
+    assert!(!root.join("hedef.bin").exists());
+    flip_first_byte(&rpart);
+    s.upload_opt(&src, "/hedef.bin", "e2e-dur-up", true)
+        .await
+        .unwrap();
+    assert_resumed(&std::fs::read(root.join("hedef.bin")).unwrap(), &data);
+    assert_eq!(s.names("/").await, ["hedef.bin"], "parça kaldı");
+    assert_eq!(sftp::active_transfers(&app().state()), 0);
+    disconnect(&c).await;
+}
+
+/// Test bitince (panik dahil) hız sınırlarını kaldırır: durum testler arasında paylaşılıyor.
+struct Unlimited;
+impl Drop for Unlimited {
+    fn drop(&mut self) {
+        sftp::transfer_set_limits(app().state(), 0, 0).unwrap();
+    }
+}
+
+/// Hız sınırı aktarımı yavaşlatır; sınırın kaldırılması çalışan aktarıma hemen yansır.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored"]
+async fn sftp_transfer_speed_limit() {
+    let _guard = Unlimited;
+    let b = in_process(server::Opts::default()).await;
+    let root = b.server.as_ref().unwrap().root.clone();
+    let data = pattern(1024 * 1024, 21);
+    std::fs::write(root.join("bir.bin"), &data).unwrap();
+    let c = connect_ok(&req(&b)).await;
+    let s = Sftp(c.clone());
+    let dir = local_temp();
+
+    // 1 MiB, 256 KiB/sn: ilk parça beklemez, kalan ~3,9 sn
+    sftp::transfer_set_limits(app().state(), 256 * 1024, 0).unwrap();
+    let t = Instant::now();
+    s.download("/bir.bin", &dir.join("bir.bin"), "e2e-hiz-down")
+        .await
+        .unwrap();
+    let took = t.elapsed();
+    assert!(
+        took >= Duration::from_secs(3) && took < Duration::from_secs(60),
+        "indirme {took:?}"
+    );
+    assert!(std::fs::read(dir.join("bir.bin")).unwrap() == data);
+
+    // Yükleme sınırı ayrı: indirme sınırı yüklemeyi yavaşlatmaz, yükleme sınırı yavaşlatır
+    let src = dir.join("bir.bin");
+    sftp::transfer_set_limits(app().state(), 0, 256 * 1024).unwrap();
+    let t = Instant::now();
+    s.upload(&src, "/geri.bin", "e2e-hiz-up").await.unwrap();
+    let took = t.elapsed();
+    assert!(
+        took >= Duration::from_secs(3) && took < Duration::from_secs(60),
+        "yükleme {took:?}"
+    );
+
+    // Çok düşük sınırla başlayan aktarım, sınır kaldırılınca hemen biter (64 sn yerine)
+    sftp::transfer_set_limits(app().state(), 16 * 1024, 0).unwrap();
+    let task = {
+        let (s, dest) = (Sftp(c.clone()), dir.join("yavas.bin"));
+        tokio::spawn(async move { s.download("/bir.bin", &dest, "e2e-hiz-kaldir").await })
+    };
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    sftp::transfer_set_limits(app().state(), 0, 0).unwrap();
+    let r = tokio::time::timeout(Duration::from_secs(10), task)
+        .await
+        .expect("sınır kaldırıldıktan sonra aktarım hızlanmadı")
+        .unwrap();
+    r.unwrap();
+    assert!(std::fs::read(dir.join("yavas.bin")).unwrap() == data);
+    disconnect(&c).await;
 }

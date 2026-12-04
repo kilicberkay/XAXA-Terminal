@@ -1,0 +1,19 @@
+{
+  "settingsTransfer.title": "Transfer",
+  "settingsTransfer.parallel": "Transfer bersamaan",
+  "settingsTransfer.parallelHelp": "Antara {min} dan {max}",
+  "settingsTransfer.limitDown": "Batas unduh (KiB/s)",
+  "settingsTransfer.limitUp": "Batas unggah (KiB/s)",
+  "settingsTransfer.limitHelp": "0 = tanpa batas. Batas berlaku bersama untuk semua transfer dan langsung diterapkan.",
+  "settingsTransfer.overwrite": "Jika target sudah ada",
+  "settingsTransfer.policy.ask": "Tanya",
+  "settingsTransfer.policy.overwrite": "Timpa",
+  "settingsTransfer.policy.newer": "Timpa jika sumber lebih baru",
+  "settingsTransfer.policy.resume": "Lanjutkan",
+  "settingsTransfer.policy.rename": "Simpan dengan nama baru",
+  "settingsTransfer.policy.skip": "Lewati",
+  "settingsTransfer.rightClickPaste": "Klik kanan menempel",
+  "settingsTransfer.rightClickPasteHelp": "Jika aktif, klik kanan di terminal menempelkan isi papan klip alih-alih membuka menu (seperti PuTTY).",
+  "settingsTransfer.confirmTransfer": "Konfirmasi sebelum transfer",
+  "settingsTransfer.confirmTransferHelp": "Jika aktif, tombol transfer dan seret-dan-lepas menampilkan dialog konfirmasi berisi sumber, tujuan, dan item."
+}

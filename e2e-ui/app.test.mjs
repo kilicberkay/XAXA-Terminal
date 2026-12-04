@@ -3,7 +3,9 @@
 // Çalıştırma: npm run tauri build -- --debug --no-bundle && node --test e2e-ui/
 // (tauri-driver ~/.cargo/bin'de, WebKitWebDriver PATH'te ya da XAXA_E2E_NATIVE_DRIVER ile)
 import assert from "node:assert/strict";
-import { rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
 import * as h from "./helpers.mjs";
 
@@ -237,6 +239,44 @@ describe("SSH (gerçek OpenSSH sunucusu)", { skip: skipSsh }, () => {
     // Temizlik: klasör kabuktan silinir; çıktı da silmenin gerçekten olduğunu doğrular
     await h.typeInTerminal(d, `rmdir ${dir} && printf 'silindi-%s\\n' 42\n`);
     assert.ok(await h.searchTerminal(d, "silindi-42", 30_000));
+  });
+
+  step("SFTP çift panelinde fareyle yükleme ve indirme", async () => {
+    const local = mkdtempSync(join(tmpdir(), "xaxa-sftp-"));
+    const downloadDir = join(local, "indirilen");
+    const name = `${dir}-aktarim.txt`;
+    const payload = "Çift panel aktarımı\n";
+    mkdirSync(downloadDir);
+    writeFileSync(join(local, name), payload);
+    const fileCell = (side) => By.css(`table[aria-label="${side} dosya listesi"] td[title="${name}"]`);
+    const drag = async (from, to) => {
+      const source = await visible(d, fileCell(from));
+      const target = await visible(d, label(`${to} dosyalar`));
+      const center = (element) => d.executeScript(`
+        const { left, top, width, height } = arguments[0].getBoundingClientRect();
+        return { x: Math.round(left + width / 2), y: Math.round(top + height / 2) };
+      `, element);
+      await d.actions().move(await center(source)).press().move(await center(target)).release().perform();
+    };
+    const localPath = async (path) => {
+      const input = await type(d, label("Yerel yol"), path);
+      await input.sendKeys(Key.ENTER);
+    };
+
+    try {
+      await click(d, label("Yerel paneli göster"));
+      await localPath(local);
+      await drag("Yerel", "Uzak");
+      await visible(d, fileCell("Uzak"));
+      await localPath(downloadDir);
+      await drag("Uzak", "Yerel");
+      await visible(d, fileCell("Yerel"));
+      assert.equal(readFileSync(join(downloadDir, name), "utf8"), payload);
+      await click(d, label("Yerel paneli göster"));
+    } finally {
+      rmSync(local, { recursive: true, force: true });
+      await h.typeInTerminal(d, `rm -f -- ${name}\n`);
+    }
   });
 
   step("known_hosts: kayıt listelenir ve kaldırılır", async () => {

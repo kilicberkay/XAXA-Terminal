@@ -1,0 +1,21 @@
+{
+  "dnd.items": {
+    "one": "{count} item",
+    "other": "{count} items"
+  },
+  "dnd.moveTo": "Move to…",
+  "dnd.moveTitle": "Move",
+  "dnd.moveTarget": "Target folder",
+  "dnd.move": "Move",
+  "dnd.moveInvalid": "Enter an absolute folder path (starting with /).",
+  "dnd.moveIntoSelf": "A folder can't be moved into itself.",
+  "dnd.moveExists": "{name} already exists in the target folder; skipped.",
+  "dnd.showLocal": "Show local panel",
+  "dnd.showLocalTitle": "Local and remote files side by side (drag to transfer)",
+  "dnd.desktopPrepare": "Prepare to drag to desktop",
+  "dnd.desktopPreparing": "Downloading files for dragging…",
+  "dnd.desktopDrag": "Drag files to desktop",
+  "dnd.desktopFailed": "Preparation failed. Check the transfer queue.",
+  "dnd.desktopHide": "Hide drag bar",
+  "dnd.desktopHold": "Preparing items. Keep the mouse button held at the window edge."
+}

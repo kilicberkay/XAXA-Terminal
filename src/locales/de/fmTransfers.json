@@ -17,5 +17,7 @@
   "fmTransfers.clearFinished": "Abgeschlossene entfernen",
   "fmTransfers.progressLabel": "Fortschritt von {name}",
   "fmTransfers.cancelLabel": "Übertragung von {name} abbrechen",
-  "fmTransfers.cancel": "Abbrechen"
+  "fmTransfers.cancel": "Abbrechen",
+  "fmTransfers.log": "Übertragungsprotokoll",
+  "fmTransfers.noLog": "In dieser Sitzung gibt es noch keine Übertragungen."
 }

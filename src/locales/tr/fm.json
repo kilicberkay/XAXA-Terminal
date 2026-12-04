@@ -70,5 +70,36 @@
   },
   "fm.deleteCount": {
     "other": "{count} öğeyi sil"
+  },
+  "fm.compare": "Klasörleri karşılaştır",
+  "fm.sync": "Eşzamanlı gezinme",
+  "fm.syncStopped": "Karşılık gelen klasör açılamadığı için eşzamanlı gezinme kapatıldı.",
+  "fm.onlyHere": "Yalnız burada",
+  "fm.different": "Farklı",
+  "fm.bookmarks": "Yer imleri",
+  "fm.bookmarkOpen": "Aç",
+  "fm.bookmarkAdd": "Yer imi ekle",
+  "fm.bookmarkRemove": "Kaldır",
+  "fm.confirmUploadTitle": "Yüklemeyi onayla",
+  "fm.confirmDownloadTitle": "İndirmeyi onayla",
+  "fm.confirmUploadText": {
+    "other": "{count} öğe yerel klasörden uzak klasöre yüklenecek."
+  },
+  "fm.confirmDownloadText": {
+    "other": "{count} öğe uzak klasörden yerel klasöre indirilecek."
+  },
+  "fm.transferFrom": "Nereden",
+  "fm.transferTo": "Nereye",
+  "fm.localSystem": "Yerel sistem",
+  "fm.transferItems": "Aktarılacak öğeler",
+  "fm.confirmDontAsk": "Bir daha sorma",
+  "fm.deletingCount": {
+    "other": "{count} öğe siliniyor…"
+  },
+  "fm.uploadCount": {
+    "other": "{count} öğeyi yükle"
+  },
+  "fm.downloadCount": {
+    "other": "{count} öğeyi indir"
   }
 }

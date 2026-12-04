@@ -1,0 +1,19 @@
+{
+  "settingsTransfer.title": "Transferts",
+  "settingsTransfer.parallel": "Transferts simultanés",
+  "settingsTransfer.parallelHelp": "Entre {min} et {max}",
+  "settingsTransfer.limitDown": "Limite de téléchargement (Kio/s)",
+  "settingsTransfer.limitUp": "Limite d’envoi (Kio/s)",
+  "settingsTransfer.limitHelp": "0 = illimité. La limite est partagée par tous les transferts et s’applique immédiatement.",
+  "settingsTransfer.overwrite": "Si la cible existe déjà",
+  "settingsTransfer.policy.ask": "Demander",
+  "settingsTransfer.policy.overwrite": "Écraser",
+  "settingsTransfer.policy.newer": "Écraser si la source est plus récente",
+  "settingsTransfer.policy.resume": "Reprendre",
+  "settingsTransfer.policy.rename": "Enregistrer sous un nouveau nom",
+  "settingsTransfer.policy.skip": "Ignorer",
+  "settingsTransfer.rightClickPaste": "Clic droit pour coller",
+  "settingsTransfer.rightClickPasteHelp": "Si activé, un clic droit dans le terminal colle le presse-papiers au lieu d’ouvrir un menu (comme PuTTY).",
+  "settingsTransfer.confirmTransfer": "Confirmer avant le transfert",
+  "settingsTransfer.confirmTransferHelp": "Si activé, les boutons de transfert et le glisser-déposer affichent une confirmation avec la source, la destination et les éléments."
+}

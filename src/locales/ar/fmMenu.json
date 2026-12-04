@@ -10,5 +10,6 @@
   "fmMenu.delete": "حذف",
   "fmMenu.copyPath": "نسخ المسار",
   "fmMenu.newFolder": "مجلد جديد",
-  "fmMenu.refresh": "تحديث"
+  "fmMenu.refresh": "تحديث",
+  "fmMenu.queue": "إضافة إلى قائمة الانتظار"
 }

@@ -76,5 +76,46 @@
     "one": "Excluir {count} item",
     "many": "Excluir {count} de itens",
     "other": "Excluir {count} itens"
+  },
+  "fm.compare": "Comparar pastas",
+  "fm.sync": "Navegação sincronizada",
+  "fm.syncStopped": "A navegação sincronizada foi desativada porque a pasta correspondente não pôde ser aberta.",
+  "fm.onlyHere": "Somente aqui",
+  "fm.different": "Diferente",
+  "fm.bookmarks": "Favoritos",
+  "fm.bookmarkOpen": "Abrir",
+  "fm.bookmarkAdd": "Adicionar favorito",
+  "fm.bookmarkRemove": "Remover",
+  "fm.confirmUploadTitle": "Confirmar envio",
+  "fm.confirmDownloadTitle": "Confirmar download",
+  "fm.confirmUploadText": {
+    "one": "{count} item será enviado da pasta local para a pasta remota.",
+    "many": "{count} de itens serão enviados da pasta local para a pasta remota.",
+    "other": "{count} itens serão enviados da pasta local para a pasta remota."
+  },
+  "fm.confirmDownloadText": {
+    "one": "{count} item será baixado da pasta remota para a pasta local.",
+    "many": "{count} de itens serão baixados da pasta remota para a pasta local.",
+    "other": "{count} itens serão baixados da pasta remota para a pasta local."
+  },
+  "fm.transferFrom": "De",
+  "fm.transferTo": "Para",
+  "fm.localSystem": "Sistema local",
+  "fm.transferItems": "Itens a transferir",
+  "fm.confirmDontAsk": "Não perguntar novamente",
+  "fm.deletingCount": {
+    "one": "Excluindo {count} item…",
+    "many": "Excluindo {count} de itens…",
+    "other": "Excluindo {count} itens…"
+  },
+  "fm.uploadCount": {
+    "one": "Enviar {count} item",
+    "many": "Enviar {count} de itens",
+    "other": "Enviar {count} itens"
+  },
+  "fm.downloadCount": {
+    "one": "Baixar {count} item",
+    "many": "Baixar {count} de itens",
+    "other": "Baixar {count} itens"
   }
 }

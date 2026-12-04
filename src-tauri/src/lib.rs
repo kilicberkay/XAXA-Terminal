@@ -36,6 +36,7 @@ pub fn run() {
         .setup(|app| {
             vault::init(app.handle())?;
             external_edit::cleanup(app.handle());
+            sftp::clean_drag_cache(app.handle());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -82,14 +83,20 @@ pub fn run() {
             sftp::sftp_read_text,
             sftp::sftp_write_text,
             sftp::sftp_download,
+            sftp::sftp_drag_prepare,
+            sftp::sftp_drag_start,
             sftp::sftp_upload,
             sftp::transfer_cancel,
+            sftp::transfer_pause,
+            sftp::transfer_discard,
+            sftp::transfer_set_limits,
             forward::forward_start,
             forward::forward_stop,
             forward::forward_list,
             sshconfig::ssh_config_hosts,
             stats::ssh_stats,
             external_edit::external_edit_open,
+            external_edit::external_edit_local,
             external_edit::external_edit_stop,
         ])
         .run(tauri::generate_context!())

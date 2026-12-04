@@ -114,7 +114,7 @@
           {:else if tab.kind === "sftp"}
             {#if tab.connId && tabStatus(tab) === "connected"}
               {#key tab.connId}
-                <FileManager connId={tab.connId} layout="dual" />
+                <FileManager connId={tab.connId} bookmarkScope={tab.req?.profileId ?? (tab.req ? JSON.stringify([tab.req.host, tab.req.port, tab.req.username]) : "")} layout="dual" />
               {/key}
             {:else}
               <div class="grid h-full place-items-center text-sm text-muted">

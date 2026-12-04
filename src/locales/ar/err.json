@@ -60,6 +60,7 @@
   "err.profile.read": "تعذّرت قراءة ملف الجلسات: {error}",
   "err.profile.username": "يجب أن يتكون اسم المستخدم من 1 إلى 64 حرفًا",
   "err.sftp.cancelled": "أُلغي",
+  "err.transfer.paused": "متوقف مؤقتًا",
   "err.sftp.channel": "تعذّر فتح قناة SFTP: {error}",
   "err.sftp.error": "خطأ SFTP: {error}",
   "err.sftp.notText": "الملف ليس نصيًا",
@@ -137,5 +138,6 @@
   "err.vault.read": "تعذّرت قراءة الخزنة: {error}",
   "err.vault.unknownFormat": "تنسيق الملف غير معروف أو غير متوافق مع هذا الإصدار",
   "err.vault.wrongFilePassword": "كلمة مرور الملف خاطئة أو الملف تالف",
-  "err.vault.wrongPassword": "كلمة المرور الرئيسية خاطئة"
+  "err.vault.wrongPassword": "كلمة المرور الرئيسية خاطئة",
+  "err.drag.start": "تعذر بدء السحب: {error}"
 }

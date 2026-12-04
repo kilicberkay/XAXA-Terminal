@@ -32,6 +32,12 @@ const DEFAULTS = {
   autoReconnect: true,
   checkUpdates: null,
   language: "system",
+  transferParallel: 2,
+  limitDownKBps: 0,
+  limitUpKBps: 0,
+  overwritePolicy: "ask",
+  confirmTransfer: true,
+  rightClickPaste: false,
 };
 
 beforeEach(() => {
@@ -71,6 +77,12 @@ describe("yükleme", () => {
       autoReconnect: false,
       checkUpdates: true,
       language: "pt-BR",
+      transferParallel: 5,
+      limitDownKBps: 512,
+      limitUpKBps: 128,
+      overwritePolicy: "newer",
+      confirmTransfer: false,
+      rightClickPaste: true,
     };
     expect({ ...(await load(v)).settings }).toEqual(v);
   });
@@ -120,6 +132,16 @@ describe("yükleme", () => {
     ["language", "ar", "ar"],
     ["language", "pt", "system"],
     ["language", 7, "system"],
+    ["transferParallel", 0, 1],
+    ["transferParallel", 11, 10],
+    ["transferParallel", "3", 2],
+    ["limitDownKBps", -5, 0],
+    ["limitDownKBps", 2_000_000, 1_000_000],
+    ["limitUpKBps", "100", 0],
+    ["overwritePolicy", "resume", "resume"],
+    ["overwritePolicy", "delete", "ask"],
+    ["confirmTransfer", "false", true],
+    ["rightClickPaste", "true", false],
   ])("%s = %j → %j", async (key, value, expected) => {
     const m = await load(`{"${key}": ${value === 1e400 ? "1e400" : JSON.stringify(value)}}`, true);
     expect(m.settings[key as keyof typeof m.settings]).toEqual(expected);

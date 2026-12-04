@@ -9,6 +9,20 @@ export function joinPath(dir: string, name: string): string {
   return dir + (isWinPath(dir) ? "\\" : "/") + name;
 }
 
+/** Gezinme kökünün altındaki güvenli göreli yol bileşenleri. */
+export function relativeParts(root: string, path: string): string[] | null {
+  const windows = isWinPath(root);
+  const split = (p: string) => p.split(windows ? /[\\/]+/ : /\/+/).filter(Boolean);
+  const base = split(root);
+  const parts = split(path);
+  if (windows ? !isWinPath(path) : !path.startsWith("/")) return null;
+  if (parts.some((part) => part === "." || part === "..")) return null;
+  if (base.length > parts.length || base.some((part, i) => (windows ? part.toLowerCase() : part) !== (windows ? parts[i].toLowerCase() : parts[i])))
+    return null;
+  const relative = parts.slice(base.length);
+  return relative.every(isSafeName) ? relative : null;
+}
+
 /** Üst dizin; kökte null. Windows'ta "C:\" üstü sürücü listesidir (""). */
 export function parentPath(p: string): string | null {
   if (p === "") return null;

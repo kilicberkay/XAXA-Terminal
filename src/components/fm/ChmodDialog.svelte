@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onDestroy } from "svelte";
   import { api, type FileEntry } from "../../lib/api";
   import { t } from "../../lib/i18n.svelte";
   import { errorText, toast } from "../../lib/toast.svelte";
@@ -17,8 +18,11 @@
 
   let mode = $state(0o644);
   let octal = $state("644");
-  let busy = $state(false);
   const valid = $derived(parseOctal(octal) !== null);
+  let destroyed = false;
+  onDestroy(() => {
+    destroyed = true;
+  });
 
   $effect(() => {
     if (!open) return;
@@ -41,18 +45,19 @@
 
   async function apply(e: SubmitEvent) {
     e.preventDefault();
-    if (!valid || busy) return;
-    busy = true;
-    for (const en of entries) {
+    if (!valid) return;
+    const targetConn = connId;
+    const targetMode = mode;
+    const targets = [...entries];
+    open = false;
+    for (const en of targets) {
       try {
-        await api.sftpChmod(connId, en.path, mode);
+        await api.sftpChmod(targetConn, en.path, targetMode);
       } catch (err) {
         toast(`${en.name}: ${errorText(err)}`, "error");
       }
     }
-    busy = false;
-    open = false;
-    ondone();
+    if (!destroyed) ondone();
   }
 </script>
 
@@ -111,6 +116,6 @@
   </form>
   {#snippet footer()}
     <button type="button" class="btn" onclick={() => (open = false)}>{t("fm.cancel")}</button>
-    <button type="submit" form="chmod-form" class="btn btn-primary" disabled={!valid || busy}>{t("fmChmod.apply")}</button>
+    <button type="submit" form="chmod-form" class="btn btn-primary" disabled={!valid}>{t("fmChmod.apply")}</button>
   {/snippet}
 </Modal>

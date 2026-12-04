@@ -60,6 +60,7 @@
   "err.profile.read": "Não foi possível ler o arquivo de perfis: {error}",
   "err.profile.username": "O nome de usuário deve ter de 1 a 64 caracteres",
   "err.sftp.cancelled": "Cancelado",
+  "err.transfer.paused": "Pausado",
   "err.sftp.channel": "Não foi possível abrir o canal SFTP: {error}",
   "err.sftp.error": "Erro de SFTP: {error}",
   "err.sftp.notText": "O arquivo não é de texto",
@@ -137,5 +138,6 @@
   "err.vault.read": "Não foi possível ler o cofre: {error}",
   "err.vault.unknownFormat": "Formato de arquivo não reconhecido ou incompatível com esta versão",
   "err.vault.wrongFilePassword": "Senha do arquivo incorreta ou arquivo corrompido",
-  "err.vault.wrongPassword": "Senha mestra incorreta"
+  "err.vault.wrongPassword": "Senha mestra incorreta",
+  "err.drag.start": "Não foi possível iniciar o arraste: {error}"
 }

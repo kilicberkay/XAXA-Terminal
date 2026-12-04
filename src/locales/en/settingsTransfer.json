@@ -1,0 +1,19 @@
+{
+  "settingsTransfer.title": "Transfers",
+  "settingsTransfer.parallel": "Simultaneous transfers",
+  "settingsTransfer.parallelHelp": "Between {min} and {max}",
+  "settingsTransfer.limitDown": "Download limit (KiB/s)",
+  "settingsTransfer.limitUp": "Upload limit (KiB/s)",
+  "settingsTransfer.limitHelp": "0 = unlimited. The limit is shared by all transfers and applies immediately.",
+  "settingsTransfer.overwrite": "If the target already exists",
+  "settingsTransfer.policy.ask": "Ask",
+  "settingsTransfer.policy.overwrite": "Overwrite",
+  "settingsTransfer.policy.newer": "Overwrite if source is newer",
+  "settingsTransfer.policy.resume": "Resume",
+  "settingsTransfer.policy.rename": "Save with a new name",
+  "settingsTransfer.policy.skip": "Skip",
+  "settingsTransfer.rightClickPaste": "Right-click pastes",
+  "settingsTransfer.rightClickPasteHelp": "When on, right-clicking in the terminal pastes from the clipboard instead of opening a menu (like PuTTY).",
+  "settingsTransfer.confirmTransfer": "Confirm before transferring",
+  "settingsTransfer.confirmTransferHelp": "When on, transfer buttons and drag-and-drop show a confirmation dialog with source, destination, and items."
+}
