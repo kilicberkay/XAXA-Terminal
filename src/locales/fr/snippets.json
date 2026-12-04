@@ -1,0 +1,18 @@
+{
+  "snippets.new": "Nouvelle commande",
+  "snippets.saved": "Commandes enregistrées",
+  "snippets.noEnterTitle": "{command}\n(Entrée n’est pas envoyée)",
+  "snippets.runLabel": "Exécuter la commande {name}",
+  "snippets.typeLabel": "Saisir la commande {name} dans le terminal",
+  "snippets.editFor": "Modifier : {name}",
+  "snippets.edit": "Modifier",
+  "snippets.deleteFor": "Supprimer : {name}",
+  "snippets.empty": "Enregistrez les commandes que vous utilisez souvent ; cliquez sur l’une d’elles pour l’envoyer au terminal actif.",
+  "snippets.editTitle": "Modifier la commande",
+  "snippets.name": "Nom",
+  "snippets.command": "Commande",
+  "snippets.multilineHelp": "Les commandes multilignes sont envoyées ligne par ligne.",
+  "snippets.executeOnEnter": "Exécuter avec Entrée",
+  "snippets.deleteTitle": "Supprimer la commande",
+  "snippets.deleteConfirm": "La commande « {name} » sera supprimée."
+}

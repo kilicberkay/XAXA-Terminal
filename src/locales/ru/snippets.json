@@ -1,0 +1,18 @@
+{
+  "snippets.new": "Новая команда",
+  "snippets.saved": "Сохранённые команды",
+  "snippets.noEnterTitle": "{command}\n(Enter не отправляется)",
+  "snippets.runLabel": "Выполнить команду {name}",
+  "snippets.typeLabel": "Ввести команду {name} в терминал",
+  "snippets.editFor": "Изменить: {name}",
+  "snippets.edit": "Изменить",
+  "snippets.deleteFor": "Удалить: {name}",
+  "snippets.empty": "Сохраняйте часто используемые команды; щёлкните команду, чтобы отправить её в активный терминал.",
+  "snippets.editTitle": "Изменение команды",
+  "snippets.name": "Название",
+  "snippets.command": "Команда",
+  "snippets.multilineHelp": "Многострочные команды отправляются построчно.",
+  "snippets.executeOnEnter": "Выполнять по Enter",
+  "snippets.deleteTitle": "Удаление команды",
+  "snippets.deleteConfirm": "Команда «{name}» будет удалена."
+}

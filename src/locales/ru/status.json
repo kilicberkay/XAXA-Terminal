@@ -1,0 +1,22 @@
+{
+  "status.openConnections": "Открытые соединения SSH",
+  "status.connections": {
+    "one": "{count} соединение",
+    "few": "{count} соединения",
+    "many": "{count} соединений",
+    "other": "{count} соединения"
+  },
+  "status.multiExecOn": {
+    "one": "Мультивыполнение включено: {count} терминал",
+    "few": "Мультивыполнение включено: {count} терминала",
+    "many": "Мультивыполнение включено: {count} терминалов",
+    "other": "Мультивыполнение включено: {count} терминала"
+  },
+  "status.lockVault": "Заблокировать хранилище",
+  "status.lockVaultShortcut": "Заблокировать хранилище ({keys})",
+  "status.switchLight": "Переключить на светлую тему",
+  "status.switchDark": "Переключить на тёмную тему",
+  "status.lightTheme": "Светлая тема",
+  "status.darkTheme": "Тёмная тема",
+  "status.settings": "Настройки"
+}

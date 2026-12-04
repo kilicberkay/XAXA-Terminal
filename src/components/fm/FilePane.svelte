@@ -608,7 +608,7 @@
                 </span>
               </td>
               <td class="px-2 text-end whitespace-nowrap text-muted tabular-nums">
-                {e.kind === "dir" ? "" : formatSize(e.size, locale())}
+                {#if e.kind !== "dir"}<span dir="ltr">{formatSize(e.size, locale())}</span>{/if}
               </td>
               {#if !compact}
                 <td class="truncate px-2 text-muted tabular-nums">{e.mtime ? dateFmt.format(e.mtime * 1000) : ""}</td>

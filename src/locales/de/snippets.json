@@ -1,0 +1,18 @@
+{
+  "snippets.new": "Neues Snippet",
+  "snippets.saved": "Gespeicherte Snippets",
+  "snippets.noEnterTitle": "{command}\n(Eingabetaste wird nicht gesendet)",
+  "snippets.runLabel": "Snippet {name} ausführen",
+  "snippets.typeLabel": "Snippet {name} ins Terminal eingeben",
+  "snippets.editFor": "Bearbeiten: {name}",
+  "snippets.edit": "Bearbeiten",
+  "snippets.deleteFor": "Löschen: {name}",
+  "snippets.empty": "Speichern Sie häufig verwendete Befehle; ein Klick sendet den Befehl an das aktive Terminal.",
+  "snippets.editTitle": "Snippet bearbeiten",
+  "snippets.name": "Name",
+  "snippets.command": "Befehl",
+  "snippets.multilineHelp": "Mehrzeilige Befehle werden zeilenweise gesendet.",
+  "snippets.executeOnEnter": "Mit Eingabetaste ausführen",
+  "snippets.deleteTitle": "Snippet löschen",
+  "snippets.deleteConfirm": "Das Snippet „{name}“ wird gelöscht."
+}

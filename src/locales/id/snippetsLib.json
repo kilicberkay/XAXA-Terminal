@@ -1,0 +1,5 @@
+{
+  "snippetsLib.nameRequired": "Nama wajib diisi",
+  "snippetsLib.nameTooLong": "Nama maksimal {max} karakter",
+  "snippetsLib.commandRequired": "Perintah wajib diisi"
+}

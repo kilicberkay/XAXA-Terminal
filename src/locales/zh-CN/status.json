@@ -1,0 +1,16 @@
+{
+  "status.openConnections": "已打开的 SSH 连接",
+  "status.connections": {
+    "other": "{count} 个连接"
+  },
+  "status.multiExecOn": {
+    "other": "多终端同步已开启：{count} 个终端"
+  },
+  "status.lockVault": "锁定保管库",
+  "status.lockVaultShortcut": "锁定保管库 ({keys})",
+  "status.switchLight": "切换到浅色主题",
+  "status.switchDark": "切换到深色主题",
+  "status.lightTheme": "浅色主题",
+  "status.darkTheme": "深色主题",
+  "status.settings": "设置"
+}

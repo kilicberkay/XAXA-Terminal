@@ -1,0 +1,21 @@
+{
+  "session.lockFailed": "Не удалось заблокировать хранилище: {error}",
+  "session.snippetsLoadFailed": "Не удалось загрузить команды: {error}",
+  "session.snippetsSaveFailed": "Не удалось сохранить команды: {error}",
+  "session.profilesLoadFailed": "Не удалось загрузить сеансы: {error}",
+  "session.shellsLoadFailed": "Не удалось получить локальные оболочки: {error}",
+  "session.localTitle": "Локальный терминал",
+  "session.forwardsTitle": "Проброс портов",
+  "session.maxPanes": "Можно открыть не более {max} панелей",
+  "session.splitNeedsConnection": "Для разделения соединение должно быть открыто",
+  "session.unsafeFolder": "Это имя папки нельзя отправить в терминал",
+  "session.openTerminalFirst": "Сначала откройте терминал",
+  "session.connectionLost": "{label}: соединение потеряно",
+  "session.connectionLostReason": "{label}: соединение потеряно ({reason})",
+  "session.terminalNotOpen": "Терминал не открыт",
+  "session.saveLogTitle": "Сохранить сеанс",
+  "session.logFileFilter": "Файл журнала",
+  "session.logStartFailed": "Не удалось начать запись: {error}",
+  "session.jumpHost": "промежуточный хост",
+  "session.labeledError": "{label}: {error}"
+}

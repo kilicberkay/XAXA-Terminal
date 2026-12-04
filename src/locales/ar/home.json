@@ -1,0 +1,17 @@
+{
+  "home.local": "طرفية محلية",
+  "home.localDesc": "طرفية جديدة بالصَدَفة الافتراضية",
+  "home.newSsh": "جلسة SSH جديدة",
+  "home.newSshDesc": "إنشاء ملف تعريف خادم وحفظه",
+  "home.forwards": "تمرير المنافذ",
+  "home.forwardsDesc": "أنفاق محلية وديناميكية (SOCKS)",
+  "home.keyNewLocal": "طرفية محلية جديدة",
+  "home.keyCloseTab": "إغلاق التبويب",
+  "home.keyNextTab": "التبويب التالي",
+  "home.keySplit": "تقسيم الطرفية",
+  "home.keySidebar": "الشريط الجانبي",
+  "home.tagline": "SSH وSFTP وطرفية محلية — في نافذة واحدة.",
+  "home.recent": "الأخيرة",
+  "home.noRecent": "لم يتم الاتصال بأي جلسة بعد.",
+  "home.shortcuts": "الاختصارات"
+}

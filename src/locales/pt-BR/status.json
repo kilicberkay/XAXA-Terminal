@@ -1,0 +1,20 @@
+{
+  "status.openConnections": "Conexões SSH abertas",
+  "status.connections": {
+    "one": "{count} conexão",
+    "many": "{count} de conexões",
+    "other": "{count} conexões"
+  },
+  "status.multiExecOn": {
+    "one": "Multiexecução ativa: {count} terminal",
+    "many": "Multiexecução ativa: {count} de terminais",
+    "other": "Multiexecução ativa: {count} terminais"
+  },
+  "status.lockVault": "Bloquear cofre",
+  "status.lockVaultShortcut": "Bloquear cofre ({keys})",
+  "status.switchLight": "Mudar para o tema claro",
+  "status.switchDark": "Mudar para o tema escuro",
+  "status.lightTheme": "Tema claro",
+  "status.darkTheme": "Tema escuro",
+  "status.settings": "Configurações"
+}

@@ -1,0 +1,18 @@
+{
+  "snippets.new": "Novo comando",
+  "snippets.saved": "Comandos salvos",
+  "snippets.noEnterTitle": "{command}\n(Enter não é enviado)",
+  "snippets.runLabel": "Executar o comando {name}",
+  "snippets.typeLabel": "Digitar o comando {name} no terminal",
+  "snippets.editFor": "Editar: {name}",
+  "snippets.edit": "Editar",
+  "snippets.deleteFor": "Excluir: {name}",
+  "snippets.empty": "Salve os comandos que você usa com frequência; clique em um para enviá-lo ao terminal ativo.",
+  "snippets.editTitle": "Editar comando",
+  "snippets.name": "Nome",
+  "snippets.command": "Comando",
+  "snippets.multilineHelp": "Comandos de várias linhas são enviados linha por linha.",
+  "snippets.executeOnEnter": "Executar com Enter",
+  "snippets.deleteTitle": "Excluir comando",
+  "snippets.deleteConfirm": "O comando “{name}” será excluído."
+}

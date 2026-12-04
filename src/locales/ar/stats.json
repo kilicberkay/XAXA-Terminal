@@ -1,0 +1,60 @@
+{
+  "stats.group": "حالة الخادم",
+  "stats.hostTitle": "{hostname} · {cores} أنوية",
+  "stats.cpuTitle": "المعالج: {cpu} · {cores} أنوية · الحمل (دقيقة): {load}",
+  "stats.measuring": "جارٍ القياس",
+  "stats.cpuUsage": "استخدام المعالج",
+  "stats.memTitle": "الذاكرة: {used} / {total} ({pct})",
+  "stats.memUsage": "استخدام الذاكرة",
+  "stats.meterText": "{pct}، {value}",
+  "stats.sent": "المُرسَل",
+  "stats.sentTitle": "المُرسَل: {value}",
+  "stats.received": "المُستلَم",
+  "stats.receivedTitle": "المُستلَم: {value}",
+  "stats.bytes": {
+    "zero": "{n} بايت",
+    "one": "{n} بايت",
+    "two": "{n} بايتان",
+    "few": "{n} بايتات",
+    "many": "{n} بايتًا",
+    "other": "{n} بايت"
+  },
+  "stats.bytesPerSec": {
+    "zero": "{n} بايت/ث",
+    "one": "{n} بايت/ث",
+    "two": "{n} بايت/ث",
+    "few": "{n} بايت/ث",
+    "many": "{n} بايت/ث",
+    "other": "{n} بايت/ث"
+  },
+  "stats.days": {
+    "zero": "{count} يومًا",
+    "one": "{count} يوم",
+    "two": "{count} يومان",
+    "few": "{count} أيام",
+    "many": "{count} يومًا",
+    "other": "{count} يومًا"
+  },
+  "stats.hours": {
+    "zero": "{count} س",
+    "one": "{count} س",
+    "two": "{count} س",
+    "few": "{count} س",
+    "many": "{count} س",
+    "other": "{count} س"
+  },
+  "stats.minutes": {
+    "zero": "{count} د",
+    "one": "{count} د",
+    "two": "{count} د",
+    "few": "{count} د",
+    "many": "{count} د",
+    "other": "{count} د"
+  },
+  "stats.uptimeTitle": "مدة التشغيل: {value}",
+  "stats.up": "التشغيل",
+  "stats.sessionsTitle": "الجلسات: {users}",
+  "stats.sessions": "الجلسات",
+  "stats.diskTitle": "{mount}: مستخدم {value} ({pct}) · {used} / {total}",
+  "stats.diskUsage": "استخدام القرص {mount}"
+}

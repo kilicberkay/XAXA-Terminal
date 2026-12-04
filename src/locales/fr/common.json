@@ -1,0 +1,14 @@
+{
+  "common.close": "Fermer",
+  "common.closeEsc": "Fermer (Échap)",
+  "common.toastError": "Erreur :",
+  "common.toastSuccess": "Succès :",
+  "common.toastInfo": "Info :",
+  "common.dismissToast": "Masquer la notification",
+  "common.delete": "Supprimer",
+  "common.dismiss": "Annuler",
+  "common.cancel": "Annuler",
+  "common.save": "Enregistrer",
+  "common.loading": "Chargement…",
+  "common.retry": "Réessayer"
+}

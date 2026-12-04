@@ -1,0 +1,14 @@
+{
+  "tabs.toggleSidebar": "Seitenleiste ein-/ausblenden",
+  "tabs.sidebarShortcut": "Seitenleiste ({keys})",
+  "tabs.status.connecting": "verbindet",
+  "tabs.status.connected": "verbunden",
+  "tabs.status.closed": "geschlossen",
+  "tabs.closeTab": "Tab schließen: {title}",
+  "tabs.closeShortcut": "Schließen ({keys})",
+  "tabs.newLocal": "Neues lokales Terminal",
+  "tabs.newLocalShortcut": "Neues lokales Terminal ({keys})",
+  "tabs.multiExecHelp": "Multi-Exec: Eingaben in einem Terminal gehen an alle ausgewählten Terminals",
+  "tabs.multiExec": "Multi-Exec",
+  "tabs.forwards": "Portweiterleitung"
+}

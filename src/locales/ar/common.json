@@ -1,0 +1,14 @@
+{
+  "common.close": "إغلاق",
+  "common.closeEsc": "إغلاق (Esc)",
+  "common.toastError": "خطأ:",
+  "common.toastSuccess": "تم بنجاح:",
+  "common.toastInfo": "معلومة:",
+  "common.dismissToast": "إخفاء الإشعار",
+  "common.delete": "حذف",
+  "common.dismiss": "إلغاء",
+  "common.cancel": "إلغاء",
+  "common.save": "حفظ",
+  "common.loading": "جارٍ التحميل…",
+  "common.retry": "إعادة المحاولة"
+}

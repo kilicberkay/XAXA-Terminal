@@ -1,0 +1,26 @@
+{
+  "update.managed": "此安装由软件包管理器更新（例如 pacman -Syu）。",
+  "update.installFailed": "无法安装更新：{error}",
+  "update.restartFailed": "无法重新启动：{error}",
+  "update.badgeTitle": "新版本已就绪：查看详情",
+  "update.title": "更新：v{version}",
+  "update.consentTitle": "自动检查更新？",
+  "update.consentText": "仅向 GitHub 发送版本查询，不会发送任何身份识别信息。您可以随时在设置中更改。",
+  "update.no": "否",
+  "update.yes": "是",
+  "update.newVersion": "新版本",
+  "update.currentVersion": "当前版本",
+  "update.releaseDate": "发布日期",
+  "update.releaseNotes": "发行说明",
+  "update.restartWarning": "安装后应用会重新启动，已打开的 SSH 会话将被关闭。安装前会验证软件包签名。",
+  "update.restartWarningLive": {
+    "other": "安装后应用会重新启动，已打开的 SSH 会话将被关闭（当前有 {count} 个连接处于打开状态）。安装前会验证软件包签名。"
+  },
+  "update.progress": "下载进度",
+  "update.downloading": "正在下载…",
+  "update.downloadingPercent": "正在下载：{percent}",
+  "update.installed": "更新已安装。重新启动即可生效。",
+  "update.close": "关闭",
+  "update.restart": "重新启动",
+  "update.install": "下载并安装"
+}

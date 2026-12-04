@@ -1,0 +1,15 @@
+{
+  "fmChmod.owner": "Propietario",
+  "fmChmod.group": "Grupo",
+  "fmChmod.other": "Otros",
+  "fmChmod.read": "Lectura",
+  "fmChmod.write": "Escritura",
+  "fmChmod.execute": "Ejecución",
+  "fmChmod.title": "Permisos",
+  "fmChmod.who": "Quién",
+  "fmChmod.cell": "{who}: {what}",
+  "fmChmod.octal": "Octal",
+  "fmChmod.help": "Las casillas y el valor octal se actualizan entre sí.",
+  "fmChmod.invalid": "Introduce un valor octal de 3 o 4 dígitos (p. ej., 755).",
+  "fmChmod.apply": "Aplicar"
+}

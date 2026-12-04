@@ -1,0 +1,14 @@
+{
+  "tabs.toggleSidebar": "Alternar barra lateral",
+  "tabs.sidebarShortcut": "Barra lateral ({keys})",
+  "tabs.status.connecting": "conectando",
+  "tabs.status.connected": "conectado",
+  "tabs.status.closed": "fechado",
+  "tabs.closeTab": "Fechar aba: {title}",
+  "tabs.closeShortcut": "Fechar ({keys})",
+  "tabs.newLocal": "Novo terminal local",
+  "tabs.newLocalShortcut": "Novo terminal local ({keys})",
+  "tabs.multiExecHelp": "Multiexecução: o que for digitado em um terminal vai para todos os terminais selecionados",
+  "tabs.multiExec": "Multiexecução",
+  "tabs.forwards": "Encaminhamento de portas"
+}

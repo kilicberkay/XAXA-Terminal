@@ -1,0 +1,21 @@
+{
+  "session.lockFailed": "Impossible de verrouiller le coffre : {error}",
+  "session.snippetsLoadFailed": "Impossible de charger les commandes : {error}",
+  "session.snippetsSaveFailed": "Impossible d’enregistrer les commandes : {error}",
+  "session.profilesLoadFailed": "Impossible de charger les sessions : {error}",
+  "session.shellsLoadFailed": "Impossible d’obtenir les shells locaux : {error}",
+  "session.localTitle": "Terminal local",
+  "session.forwardsTitle": "Redirection de ports",
+  "session.maxPanes": "Vous pouvez ouvrir jusqu’à {max} volets",
+  "session.splitNeedsConnection": "La connexion doit être ouverte pour diviser",
+  "session.unsafeFolder": "Ce nom de dossier ne peut pas être envoyé au terminal",
+  "session.openTerminalFirst": "Ouvrez d’abord un terminal",
+  "session.connectionLost": "{label} : connexion perdue",
+  "session.connectionLostReason": "{label} : connexion perdue ({reason})",
+  "session.terminalNotOpen": "Le terminal n’est pas ouvert",
+  "session.saveLogTitle": "Enregistrer la session",
+  "session.logFileFilter": "Fichier journal",
+  "session.logStartFailed": "Impossible de démarrer l’enregistrement : {error}",
+  "session.jumpHost": "hôte de rebond",
+  "session.labeledError": "{label} : {error}"
+}

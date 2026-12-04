@@ -1,0 +1,6 @@
+{
+  "externalEdit.uploaded": "{name} загружен на сервер",
+  "externalEdit.error": "ошибка внешнего редактирования",
+  "externalEdit.openFailed": "Не удалось открыть во внешнем редакторе: {error}",
+  "externalEdit.stopFailed": "Не удалось остановить: {error}"
+}

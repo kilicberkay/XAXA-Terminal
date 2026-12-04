@@ -1,0 +1,15 @@
+{
+  "fmChmod.owner": "Besitzer",
+  "fmChmod.group": "Gruppe",
+  "fmChmod.other": "Andere",
+  "fmChmod.read": "Lesen",
+  "fmChmod.write": "Schreiben",
+  "fmChmod.execute": "Ausführen",
+  "fmChmod.title": "Berechtigungen",
+  "fmChmod.who": "Wer",
+  "fmChmod.cell": "{who}: {what}",
+  "fmChmod.octal": "Oktal",
+  "fmChmod.help": "Die Kontrollkästchen und der Oktalwert aktualisieren sich gegenseitig.",
+  "fmChmod.invalid": "Geben Sie einen 3- oder 4-stelligen Oktalwert ein (z. B. 755).",
+  "fmChmod.apply": "Anwenden"
+}

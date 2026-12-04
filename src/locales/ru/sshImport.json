@@ -1,0 +1,34 @@
+{
+  "sshImport.usernameRequired": "Укажите имя пользователя",
+  "sshImport.importedFailed": {
+    "one": "Импортирован {count} сеанс, не удалось: {failed}",
+    "few": "Импортировано {count} сеанса, не удалось: {failed}",
+    "many": "Импортировано {count} сеансов, не удалось: {failed}",
+    "other": "Импортировано {count} сеанса, не удалось: {failed}"
+  },
+  "sshImport.imported": {
+    "one": "Импортирован {count} сеанс",
+    "few": "Импортировано {count} сеанса",
+    "many": "Импортировано {count} сеансов",
+    "other": "Импортировано {count} сеанса"
+  },
+  "sshImport.title": "Импорт из ~/.ssh/config",
+  "sshImport.empty": "В ~/.ssh/config не найдено записей Host, пригодных для импорта (записи с подстановочными знаками пропускаются).",
+  "sshImport.group": "Группа",
+  "sshImport.optional": "Необязательно",
+  "sshImport.select": "Выбрать",
+  "sshImport.name": "Название",
+  "sshImport.connection": "Подключение",
+  "sshImport.key": "Ключ",
+  "sshImport.importRow": "Импортировать {name}",
+  "sshImport.exists": "Уже существует",
+  "sshImport.userPlaceholder": "user",
+  "sshImport.usernameFor": "Имя пользователя для {name}",
+  "sshImport.importCount": {
+    "one": "Импортировать {count} сеанс",
+    "few": "Импортировать {count} сеанса",
+    "many": "Импортировать {count} сеансов",
+    "other": "Импортировать {count} сеанса"
+  },
+  "sshImport.import": "Импортировать"
+}
