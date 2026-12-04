@@ -25,3 +25,88 @@ pub struct FileEntry {
 
 /// Komut hatası: kullanıcıya gösterilecek kısa mesaj.
 pub type CmdResult<T> = Result<T, String>;
+
+/// src/lib/api.ts ile sözleşme denetimi için yardımcılar (yalnızca testler).
+#[cfg(test)]
+pub(crate) mod api_ts {
+    const API_TS: &str = include_str!("../../src/lib/api.ts");
+
+    /// `export interface <name> { ... }` gövdesindeki alan adları (tanım sırasıyla).
+    pub fn fields(name: &str) -> Vec<String> {
+        let start = format!("export interface {name} {{");
+        API_TS
+            .lines()
+            .skip_while(|l| l.trim() != start)
+            .skip(1)
+            .take_while(|l| l.trim() != "}")
+            .filter_map(|l| {
+                let (key, _) = l.trim().split_once(':')?;
+                let key = key.trim_end_matches('?');
+                key.chars().all(|c| c.is_ascii_alphanumeric()).then(|| key.to_string())
+            })
+            .collect()
+    }
+
+    /// `export type <name> = "a" | "b";` birleşimindeki dize değerleri.
+    pub fn union(name: &str) -> Vec<String> {
+        let start = format!("export type {name} = ");
+        let line = API_TS.lines().find_map(|l| l.strip_prefix(&start)).unwrap_or_default();
+        line.split('"').skip(1).step_by(2).map(String::from).collect()
+    }
+
+    /// JSON nesnesinin anahtarları TS arayüzünün alanlarıyla birebir aynı mı?
+    pub fn assert_matches(name: &str, json: &serde_json::Value) {
+        let mut keys: Vec<String> = json.as_object().unwrap().keys().cloned().collect();
+        let mut ts = fields(name);
+        assert!(!ts.is_empty(), "api.ts içinde {name} bulunamadı");
+        keys.sort();
+        ts.sort();
+        assert_eq!(keys, ts, "{name}: Rust JSON alanları api.ts ile uyuşmuyor");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn entry_kind_json() {
+        let all = [EntryKind::File, EntryKind::Dir, EntryKind::Symlink, EntryKind::Other];
+        let got: Vec<_> = all.iter().map(|k| serde_json::to_value(k).unwrap()).collect();
+        assert_eq!(got, [json!("file"), json!("dir"), json!("symlink"), json!("other")]);
+        assert_eq!(got, api_ts::union("EntryKind").iter().map(|s| json!(s)).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn file_entry_json() {
+        let e = FileEntry {
+            name: "a b.txt".into(),
+            path: "/home/u/a b.txt".into(),
+            kind: EntryKind::Symlink,
+            size: u64::from(u32::MAX) + 1,
+            mtime: Some(1_700_000_000),
+            perms: Some(0o4755),
+        };
+        let v = serde_json::to_value(&e).unwrap();
+        assert_eq!(
+            v,
+            json!({"name": "a b.txt", "path": "/home/u/a b.txt", "kind": "symlink", "size": 4_294_967_296u64,
+                   "mtime": 1_700_000_000, "perms": 2541})
+        );
+        api_ts::assert_matches("FileEntry", &v);
+
+        // Bilinmeyen alanlar null olarak gönderilir (atlanmaz): TS tipi `number | null`.
+        let e = FileEntry { mtime: None, perms: None, ..e };
+        let v = serde_json::to_value(e).unwrap();
+        assert_eq!((&v["mtime"], &v["perms"]), (&json!(null), &json!(null)));
+    }
+
+    #[test]
+    fn api_ts_parser() {
+        assert_eq!(api_ts::fields("ShellInfo"), ["name", "path"]);
+        assert!(api_ts::fields("YokBoyleBirTip").is_empty());
+        assert_eq!(api_ts::union("EntryKind"), ["file", "dir", "symlink", "other"]);
+    }
+}

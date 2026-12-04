@@ -2,12 +2,12 @@
 use std::path::Path;
 use std::time::UNIX_EPOCH;
 
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Manager, Runtime};
 
 use crate::types::{CmdResult, EntryKind, FileEntry};
 
 #[tauri::command]
-pub fn fs_home(app: AppHandle) -> CmdResult<String> {
+pub fn fs_home<R: Runtime>(app: AppHandle<R>) -> CmdResult<String> {
     app.path()
         .home_dir()
         .map(|p| p.display().to_string())
@@ -76,6 +76,190 @@ pub fn fs_list(path: String) -> CmdResult<Vec<FileEntry>> {
             })
         })
         .collect();
-    entries.sort_by_cached_key(|e| (e.kind != EntryKind::Dir, e.name.to_lowercase()));
+    // Yalnızca büyük/küçük harfle ayrışan adlar da read_dir sırasından bağımsız, kararlı sıralansın.
+    entries.sort_by_cached_key(|e| (e.kind != EntryKind::Dir, e.name.to_lowercase(), e.name.clone()));
     Ok(entries)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::*;
+
+    fn list(dir: &Path) -> Vec<FileEntry> {
+        fs_list(dir.display().to_string()).unwrap()
+    }
+
+    fn names(entries: &[FileEntry]) -> Vec<&str> {
+        entries.iter().map(|e| e.name.as_str()).collect()
+    }
+
+    fn entry<'a>(entries: &'a [FileEntry], name: &str) -> &'a FileEntry {
+        entries.iter().find(|e| e.name == name).unwrap_or_else(|| panic!("{name} yok"))
+    }
+
+    #[test]
+    fn home_dir() {
+        let app = crate::term::testing::mock_app();
+        let home = fs_home(app.handle().clone()).unwrap();
+        assert!(Path::new(&home).is_absolute() && Path::new(&home).is_dir(), "{home}");
+        #[cfg(unix)]
+        if let Ok(env) = std::env::var("HOME") {
+            assert_eq!(home, env.trim_end_matches('/'));
+        }
+    }
+
+    #[test]
+    fn lists_sorted_with_metadata() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path();
+        std::fs::create_dir(p.join("beta")).unwrap();
+        std::fs::create_dir(p.join("Alfa")).unwrap();
+        std::fs::create_dir(p.join(".gizli-klasör")).unwrap();
+        std::fs::write(p.join("c.txt"), "12345").unwrap();
+        std::fs::write(p.join(".hidden"), "").unwrap();
+        std::fs::write(p.join("Zeta"), vec![0u8; 70_000]).unwrap();
+        std::fs::write(p.join("ünï cödé ğ.md"), "x").unwrap();
+        std::fs::write(p.join("boşluklu ad .txt"), "x").unwrap();
+        std::fs::write(p.join("ılık"), "x").unwrap();
+
+        let mtime = UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+        std::fs::File::options().write(true).open(p.join("c.txt")).unwrap().set_modified(mtime).unwrap();
+
+        let e = list(p);
+        // Önce klasörler, sonra diğerleri; harf büyüklüğünden bağımsız (kod noktası) ad sırası, gizli girdiler dahil.
+        assert_eq!(
+            names(&e),
+            [".gizli-klasör", "Alfa", "beta", ".hidden", "boşluklu ad .txt", "c.txt", "Zeta", "ünï cödé ğ.md", "ılık"]
+        );
+
+        let c = entry(&e, "c.txt");
+        assert_eq!((c.kind, c.size, c.mtime), (EntryKind::File, 5, Some(1_700_000_000)));
+        assert_eq!(c.path, p.join("c.txt").display().to_string());
+        assert_eq!(entry(&e, "Zeta").size, 70_000);
+        assert_eq!(entry(&e, "Alfa").kind, EntryKind::Dir);
+        assert!(entry(&e, "Alfa").mtime.is_some_and(|t| t > 1_700_000_000));
+        #[cfg(unix)]
+        assert!(e.iter().all(|x| x.perms.is_some()));
+        #[cfg(not(unix))]
+        assert!(e.iter().all(|x| x.perms.is_none()));
+        assert!(list(&p.join("beta")).is_empty());
+    }
+
+    #[test]
+    fn rejects_bad_paths() {
+        let d = tempfile::tempdir().unwrap();
+        for rel in ["", ".", "göreli/yol", "~"] {
+            #[cfg(windows)]
+            if rel.is_empty() {
+                continue; // Windows'ta boş yol sürücü listesidir.
+            }
+            assert_eq!(fs_list(rel.into()).unwrap_err(), "Mutlak yol gerekli", "{rel:?}");
+        }
+        let missing = fs_list(d.path().join("yok").display().to_string()).unwrap_err();
+        assert!(missing.starts_with("Klasör okunamadı: "), "{missing}");
+        std::fs::write(d.path().join("dosya"), "").unwrap();
+        assert!(fs_list(d.path().join("dosya").display().to_string()).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unix_special_entries() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path();
+        std::fs::create_dir(p.join("hedef-klasör")).unwrap();
+        std::fs::write(p.join("hedef.txt"), "içerik").unwrap();
+        symlink(p.join("hedef-klasör"), p.join("klasöre-bağ")).unwrap();
+        symlink("hedef.txt", p.join("dosyaya-bağ")).unwrap();
+        symlink(p.join("yok"), p.join("kırık-bağ")).unwrap();
+        let _sock = std::os::unix::net::UnixListener::bind(p.join("soket")).unwrap();
+        std::fs::write(p.join("satır\nsonu"), "").unwrap();
+        std::fs::write(p.join("izin"), "").unwrap();
+        std::fs::set_permissions(p.join("izin"), std::fs::Permissions::from_mode(0o4751)).unwrap();
+        std::fs::set_permissions(p.join("hedef.txt"), std::fs::Permissions::from_mode(0o640)).unwrap();
+
+        let e = list(p);
+        assert_eq!(
+            names(&e),
+            ["hedef-klasör", "dosyaya-bağ", "hedef.txt", "izin", "klasöre-bağ", "kırık-bağ", "satır\nsonu", "soket"]
+        );
+        // Bağlantılar izlenmez: klasöre bağlantı da kırık bağlantı da Symlink, boyut bağlantının kendisi.
+        for (name, target) in [("klasöre-bağ", p.join("hedef-klasör")), ("kırık-bağ", p.join("yok"))] {
+            let l = entry(&e, name);
+            assert_eq!((l.kind, l.size), (EntryKind::Symlink, target.as_os_str().len() as u64), "{name}");
+        }
+        assert_eq!(entry(&e, "dosyaya-bağ").size, "hedef.txt".len() as u64);
+        assert_eq!(entry(&e, "soket").kind, EntryKind::Other);
+        assert_eq!(entry(&e, "hedef.txt").perms, Some(0o640));
+        // Dosya türü bitleri atılır, setuid/setgid/sticky korunur.
+        assert_eq!(entry(&e, "izin").perms, Some(0o4751));
+        assert_eq!(entry(&e, "satır\nsonu").path, p.join("satır\nsonu").display().to_string());
+    }
+
+    /// Yalnızca harf büyüklüğüyle ayrışan adlar (büyük/küçük harf duyarlı dosya sistemi) kararlı sıralanır.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn case_only_names_have_stable_order() {
+        let d = tempfile::tempdir().unwrap();
+        for n in ["b", "a", "B", "A", "ab"] {
+            std::fs::write(d.path().join(n), "").unwrap();
+        }
+        assert_eq!(names(&list(d.path())), ["A", "a", "ab", "B", "b"]);
+    }
+
+    /// UTF-8 olmayan adlar kayıplı gösterilir (APFS bu adlara izin vermediği için yalnızca Linux).
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn non_utf8_name_is_lossy() {
+        use std::os::unix::ffi::OsStrExt;
+        let d = tempfile::tempdir().unwrap();
+        std::fs::write(d.path().join(std::ffi::OsStr::from_bytes(b"bad\xff.txt")), "").unwrap();
+        let e = list(d.path());
+        assert_eq!(names(&e), ["bad\u{fffd}.txt"]);
+        assert!(e[0].path.ends_with("/bad\u{fffd}.txt"));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn pre_epoch_mtime_is_none() {
+        let d = tempfile::tempdir().unwrap();
+        let f = d.path().join("eski");
+        std::fs::write(&f, "").unwrap();
+        let t = UNIX_EPOCH - Duration::from_secs(86_400);
+        std::fs::File::options().write(true).open(&f).unwrap().set_modified(t).unwrap();
+        assert_eq!(list(d.path())[0].mtime, None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn permission_denied() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tempfile::tempdir().unwrap();
+        let locked = d.path().join("kilitli");
+        std::fs::create_dir(&locked).unwrap();
+        std::fs::write(locked.join("gizli"), "").unwrap();
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+        // root izinlere takılmaz; bu durumda reddetme sınanamaz.
+        if std::fs::read_dir(&locked).is_err() {
+            let err = fs_list(locked.display().to_string()).unwrap_err();
+            assert!(err.starts_with("Klasör okunamadı: "), "{err}");
+            // Üst klasör listelenebilir, kilitli klasör izinleriyle görünür.
+            assert_eq!(entry(&list(d.path()), "kilitli").perms, Some(0));
+        }
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_drive_list() {
+        for root in ["", "/"] {
+            let drives = fs_list(root.into()).unwrap();
+            let sys = std::env::var("SystemDrive").unwrap_or_else(|_| "C:".into());
+            let c = drives.iter().find(|d| d.name.eq_ignore_ascii_case(&sys)).expect("sistem sürücüsü");
+            assert_eq!((c.kind, c.path.clone(), c.mtime, c.perms), (EntryKind::Dir, format!("{}\\", c.name), None, None));
+        }
+    }
 }
