@@ -1,5 +1,6 @@
 // SFTP aktarım kuyruğu: en fazla MAX_PARALLEL aktarım aynı anda çalışır; ilerleme transfer-progress olayından gelir.
 import { api, onTransferProgress } from "./api";
+import { t as tr } from "./i18n.svelte";
 import { errorText, toast } from "./toast.svelte";
 
 export type TransferStatus = "queued" | "running" | "done" | "error" | "cancelled";
@@ -76,7 +77,7 @@ async function run(t: Transfer): Promise<void> {
     } else {
       t.status = "error";
       t.error = errorText(e);
-      toast(`${t.name}: ${t.error}`, "error");
+      toast(tr("session.labeledError", { label: t.name, error: t.error }), "error");
     }
   } finally {
     // İptal/hata sonrası da hedefte yarım dosya olabilir: listeyi yine de yenile
@@ -101,7 +102,7 @@ export async function cancelTransfer(id: string): Promise<void> {
     await api.transferCancel(id);
   } catch (e) {
     cancelRequested.delete(id);
-    toast(`İptal edilemedi: ${errorText(e)}`, "error");
+    toast(tr("transfers.cancelFailed", { error: errorText(e) }), "error");
   }
 }
 

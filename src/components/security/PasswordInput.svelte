@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from "../../lib/i18n.svelte";
   import Icon from "../Icon.svelte";
 
   let {
@@ -44,7 +45,7 @@
       bind:this={input}
       bind:value
       {id}
-      class="field pr-16"
+      class="field pe-16"
       type={shown ? "text" : "password"}
       {autocomplete}
       {autofocus}
@@ -59,18 +60,18 @@
     />
     <button
       type="button"
-      class="btn btn-ghost absolute top-1/2 right-1 h-6 -translate-y-1/2 px-2 text-xs"
-      aria-label={shown ? `${label}: gizle` : `${label}: göster`}
+      class="btn btn-ghost absolute end-1 top-1/2 h-6 -translate-y-1/2 px-2 text-xs"
+      aria-label={t(shown ? "password.hideLabel" : "password.showLabel", { label })}
       aria-pressed={shown}
       aria-controls={id}
       {disabled}
       onclick={() => (shown = !shown)}
     >
-      {shown ? "Gizle" : "Göster"}
+      {t(shown ? "password.hide" : "password.show")}
     </button>
   </div>
   {#if caps}
-    <p id="{id}-caps" class="help flex items-center gap-1 text-warning"><Icon name="alert" size={12} />Caps Lock açık</p>
+    <p id="{id}-caps" class="help flex items-center gap-1 text-warning"><Icon name="alert" size={12} />{t("password.capsLock")}</p>
   {/if}
   {#if error}<p id="{id}-err" class="field-error" role="alert">{error}</p>{/if}
   {#if help}<p id="{id}-help" class="help">{help}</p>{/if}

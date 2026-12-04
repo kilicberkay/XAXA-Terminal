@@ -20,10 +20,10 @@ pub struct SshConfigHost {
 
 #[tauri::command]
 pub async fn ssh_config_hosts(app: AppHandle) -> CmdResult<Vec<SshConfigHost>> {
-    let home = app.path().home_dir().map_err(|e| format!("Ev klasörü bulunamadı: {e}"))?;
+    let home = app.path().home_dir().map_err(|e| crate::err!("err.fs.home", error = e))?;
     tauri::async_runtime::spawn_blocking(move || read_config(&home))
         .await
-        .map_err(|e| format!("~/.ssh/config okunamadı: {e}"))?
+        .map_err(|e| crate::err!("err.sshconfig.read", error = e))?
 }
 
 fn read_config(home: &Path) -> CmdResult<Vec<SshConfigHost>> {
@@ -31,7 +31,7 @@ fn read_config(home: &Path) -> CmdResult<Vec<SshConfigHost>> {
     let bytes = match std::fs::read(&path) {
         Ok(b) => b,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(e) => return Err(format!("~/.ssh/config okunamadı: {e}")),
+        Err(e) => return Err(crate::err!("err.sshconfig.read", error = e)),
     };
     // OpenSSH baytlarla çalışır: UTF-8 olmayan bir yorum dosyanın tamamını geçersiz kılmasın.
     Ok(parse_config(&String::from_utf8_lossy(&bytes), home, std::fs::canonicalize(&path).ok()))
@@ -583,7 +583,7 @@ Host *
         assert!(
             read_config(&t.0)
                 .unwrap_err()
-                .starts_with("~/.ssh/config okunamadı")
+                .starts_with("err.sshconfig.read|")
         );
     }
 

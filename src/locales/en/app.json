@@ -1,0 +1,6 @@
+{
+  "app.contentProtectionFailed": "Could not enable screen capture protection: {error}",
+  "app.connecting": "Connecting…",
+  "app.disconnected": "Connection lost",
+  "app.reconnect": "Reconnect"
+}

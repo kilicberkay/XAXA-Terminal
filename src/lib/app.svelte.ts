@@ -15,6 +15,7 @@ import {
 } from "./api";
 import { cdLine, OSC7_HOOK, unsafeForTerminal } from "./shell";
 import { LEGACY_SNIPPETS_KEY, mergeSnippets, parseSnippets } from "./snippets";
+import { t as tr } from "./i18n.svelte";
 import { errorText, toast } from "./toast.svelte";
 import { settings } from "./settings.svelte";
 
@@ -148,7 +149,7 @@ export function lockVault(): void {
   if (app.vault !== "unlocked") return;
   api.vaultLock().then(
     () => vaultLocked(),
-    (e) => toast(`Kasa kilitlenemedi: ${errorText(e)}`, "error"),
+    (e) => toast(tr("session.lockFailed", { error: errorText(e) }), "error"),
   );
 }
 
@@ -182,7 +183,7 @@ export async function loadSnippets(): Promise<void> {
     app.snippets = await api.snippetsGet();
   } catch (e) {
     app.snippets = [];
-    toast(`Komutlar yüklenemedi: ${errorText(e)}`, "error");
+    toast(tr("session.snippetsLoadFailed", { error: errorText(e) }), "error");
     return;
   }
   // Tek seferlik taşıma: eski sürümün localStorage kaydı kasaya eklenip silinir
@@ -197,7 +198,7 @@ export async function saveSnippets(next: Snippet[]): Promise<boolean> {
     app.snippets = next;
     return true;
   } catch (e) {
-    toast(`Komutlar kaydedilemedi: ${errorText(e)}`, "error");
+    toast(tr("session.snippetsSaveFailed", { error: errorText(e) }), "error");
     return false;
   }
 }
@@ -209,7 +210,7 @@ export async function loadProfiles(): Promise<void> {
     app.profiles = await api.profilesList();
   } catch (e) {
     app.profiles = [];
-    toast(`Oturumlar yüklenemedi: ${errorText(e)}`, "error");
+    toast(tr("session.profilesLoadFailed", { error: errorText(e) }), "error");
   }
 }
 
@@ -218,7 +219,7 @@ export async function loadShells(): Promise<void> {
     app.shells = await api.localShells();
   } catch (e) {
     app.shells = [];
-    toast(`Yerel kabuklar alınamadı: ${errorText(e)}`, "error");
+    toast(tr("session.shellsLoadFailed", { error: errorText(e) }), "error");
   }
 }
 
@@ -272,13 +273,13 @@ function addTab(init: Pick<Tab, "kind" | "title"> & Partial<Tab>): Tab {
 export const activeTab = (): Tab | undefined => app.tabs.find((t) => t.id === app.activeId);
 
 export function openLocal(shell: ShellInfo | null): void {
-  addTab({ kind: "local", title: shell?.name ?? "Yerel terminal", shell: shell?.path ?? null });
+  addTab({ kind: "local", title: shell?.name ?? tr("session.localTitle"), shell: shell?.path ?? null });
 }
 
 export function openForwards(): void {
   const t = app.tabs.find((t) => t.kind === "forwards");
   if (t) app.activeId = t.id;
-  else addTab({ kind: "forwards", title: "Port yönlendirme" });
+  else addTab({ kind: "forwards", title: tr("session.forwardsTitle") });
 }
 
 const profileReq = (p: Profile): ConnectRequest => ({
@@ -383,8 +384,8 @@ export function tabStatus(tab: Tab): Status | null {
 
 export function splitPane(tab: Tab, orientation?: "row" | "col"): void {
   if (tab.kind !== "local" && tab.kind !== "ssh") return;
-  if (tab.panes.length >= MAX_PANES) return toast(`En fazla ${MAX_PANES} bölme açılabilir`);
-  if (tab.kind === "ssh" && tabStatus(tab) !== "connected") return toast("Bölmek için bağlantı açık olmalı");
+  if (tab.panes.length >= MAX_PANES) return toast(tr("session.maxPanes", { max: MAX_PANES }));
+  if (tab.kind === "ssh" && tabStatus(tab) !== "connected") return toast(tr("session.splitNeedsConnection"));
   if (orientation) tab.orientation = orientation;
   const p = newPane();
   tab.panes.push(p);
@@ -433,7 +434,7 @@ export function enableCwdReport(tab: Tab): void {
 export function cdFocusedPane(tab: Tab, path: string): void {
   const p = focusedPane(tab);
   if (!p?.termId || p.cwd === path) return; // terminal zaten orada: takip döngüsü olmasın
-  if (unsafeForTerminal(path)) return toast("Bu klasör adı terminale gönderilemez", "error");
+  if (unsafeForTerminal(path)) return toast(tr("session.unsafeFolder"), "error");
   api.termWrite(p.termId, cdLine(path)).catch((e) => toast(errorText(e), "error"));
 }
 
@@ -485,7 +486,7 @@ export function sendInput(pane: Pane, data: string): void {
 export function runSnippet(command: string, execute: boolean): void {
   const tab = activeTab();
   const pane = tab && focusedPane(tab);
-  if (!pane?.termId) return toast("Önce bir terminal açın");
+  if (!pane?.termId) return toast(tr("session.openTerminalFirst"));
   // Gruptan çıkarılmış odaklı bölmeden çalıştırılan komut diğer sunuculara gitmesin
   sendInput(pane, command.replace(/\r?\n/g, "\r") + (execute ? "\r" : ""));
 }
@@ -543,7 +544,12 @@ export function handleSshClosed(e: SshClosedEvent): void {
   const c = app.connections[e.connId];
   if (!c || c.status === "closed") return;
   c.status = "closed";
-  toast(`${c.label}: bağlantı koptu${e.reason ? ` (${e.reason})` : ""}`, "error");
+  toast(
+    e.reason
+      ? tr("session.connectionLostReason", { label: c.label, reason: errorText(e.reason) })
+      : tr("session.connectionLost", { label: c.label }),
+    "error",
+  );
   // reason null: kullanıcı kapattı; kendi kapattıklarımız (releaseConn) zaten connections'tan silinmiş olur
   if (e.reason === null || !settings.autoReconnect) return;
   for (const t of app.tabs)
@@ -638,18 +644,18 @@ function logFileName(title: string): string {
 /** plain: ANSI renk/kontrol dizileri ayıklanır */
 export async function startSessionLog(tab: Tab, pane: Pane, plain: boolean): Promise<void> {
   const termId = pane.termId;
-  if (!termId) return toast("Terminal açık değil");
+  if (!termId) return toast(tr("session.terminalNotOpen"));
   try {
     const path = await save({
-      title: "Oturumu kaydet",
+      title: tr("session.saveLogTitle"),
       defaultPath: logFileName(tab.title),
-      filters: [{ name: "Günlük dosyası", extensions: ["log", "txt"] }],
+      filters: [{ name: tr("session.logFileFilter"), extensions: ["log", "txt"] }],
     });
     if (!path || pane.termId !== termId) return; // iptal veya diyalog açıkken terminal değişti
     await api.sessionLogStart(termId, path, plain);
     pane.logging = true;
   } catch (e) {
-    toast(`Kayıt başlatılamadı: ${errorText(e)}`, "error");
+    toast(tr("session.logStartFailed", { error: errorText(e) }), "error");
   }
 }
 
@@ -662,7 +668,7 @@ export function stopSessionLog(pane: Pane): void {
 /** Arka uç yazamadığı kaydı kendisi bıraktı (session-log-error) */
 export function sessionLogFailed(pane: Pane, message: string): void {
   pane.logging = false;
-  toast(message, "error");
+  toast(errorText(message), "error");
 }
 
 export function openSearch(pane: Pane): void {
@@ -823,7 +829,7 @@ export function answer(p: ActivePrompt, value: unknown): void {
 /** Host anahtarı, parola ve kimlik doğrulama adımlarını (atlama sunucusu dahil) diyaloglarla yürütür; iptal/hata → null */
 export async function connectSsh(base: ConnectRequest, target: string): Promise<string | null> {
   const jump = base.jumpProfileId ? app.profiles.find((p) => p.id === base.jumpProfileId) : undefined;
-  const labels: Record<Hop, string> = { jump: jump ? `${jump.username}@${jump.host}` : "atlama sunucusu", target };
+  const labels: Record<Hop, string> = { jump: jump ? `${jump.username}@${jump.host}` : tr("session.jumpHost"), target };
   const auths: Record<Hop, ConnectRequest["auth"] | undefined> = { jump: jump?.auth, target: base.auth };
   const kinds: Record<Hop, SecretKind> = {
     jump: jump?.auth === "key" ? "passphrase" : "password",
@@ -870,7 +876,7 @@ export async function connectSsh(base: ConnectRequest, target: string): Promise<
           if (res.status === "needSecret") kinds[hop] = res.kind;
           // 2FA sonrası ret: anahtar/agent için yeniden sorulacak parola yok
           else if (auths[hop] === "agent" || (interactive && auths[hop] !== "password")) {
-            toast(`${labels[hop]}: ${res.message}`, "error");
+            toast(tr("session.labeledError", { label: labels[hop], error: errorText(res.message) }), "error");
             return null;
           }
           interactive = false;
@@ -879,7 +885,7 @@ export async function connectSsh(base: ConnectRequest, target: string): Promise<
             kind: kinds[hop],
             hop,
             target: labels[hop],
-            error: res.status === "authFailed" ? res.message : null,
+            error: res.status === "authFailed" ? errorText(res.message) : null,
             // Sözleşmede atlama sunucusu parolasını kaydetme alanı yok: o profilin kendi diyaloğundan kaydedilir
             canSave: hop === "target" && !!base.profileId,
           });
@@ -893,7 +899,7 @@ export async function connectSsh(base: ConnectRequest, target: string): Promise<
       }
     }
   } catch (e) {
-    toast(`${target}: ${errorText(e)}`, "error");
+    toast(tr("session.labeledError", { label: target, error: errorText(e) }), "error");
     return null;
   } finally {
     secret = jumpSecret = null;

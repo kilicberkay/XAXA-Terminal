@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
+  import { t } from "../lib/i18n.svelte";
   import Icon from "./Icon.svelte";
 
   let {
@@ -39,9 +40,9 @@
 >
   {#if open}
     <div class="flex max-h-[85vh] flex-col">
-      <div class="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-line pr-2 pl-4">
+      <div class="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-line pe-2 ps-4">
         <h2 class="truncate text-sm font-semibold text-fg-strong">{title}</h2>
-        <button type="button" class="btn-icon" aria-label="Kapat" title="Kapat (Esc)" onclick={() => (open = false)}>
+        <button type="button" class="btn-icon" aria-label={t("common.close")} title={t("common.closeEsc")} onclick={() => (open = false)}>
           <Icon name="x" />
         </button>
       </div>

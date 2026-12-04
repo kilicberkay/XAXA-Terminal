@@ -2,6 +2,8 @@
   import { open as openFile } from "@tauri-apps/plugin-dialog";
   import { version } from "../../package.json";
   import { app } from "../lib/app.svelte";
+  import { AVAILABLE, rich, t } from "../lib/i18n.svelte";
+  import { detectLocale, LOCALES } from "../lib/locales";
   import {
     clamp,
     cleanEditor,
@@ -17,32 +19,23 @@
   import Modal from "./Modal.svelte";
   import SecuritySettings from "./security/SecuritySettings.svelte";
 
-  const THEMES: { value: Theme; label: string }[] = [
-    { value: "light", label: "Açık" },
-    { value: "dark", label: "Koyu" },
-    { value: "system", label: "Sistem" },
-  ];
-  const CURSORS: { value: CursorStyle; label: string }[] = [
-    { value: "block", label: "Blok" },
-    { value: "bar", label: "Çizgi" },
-    { value: "underline", label: "Alt çizgi" },
-  ];
-  const SWITCHES: { key: "cursorBlink" | "copyOnSelect"; label: string; help: string }[] = [
-    { key: "cursorBlink", label: "İmleç yanıp sönsün", help: "Terminal imleci odaktayken yanıp söner." },
-    { key: "copyOnSelect", label: "Seçince panoya kopyala", help: "Terminalde seçilen metin hemen panoya kopyalanır." },
-  ];
-  const SESSION_SWITCHES: { key: "restoreTabs" | "autoReconnect"; label: string; help: string }[] = [
-    {
-      key: "restoreTabs",
-      label: "Sekmeleri geri yükle",
-      help: "Kasa açılınca son açık sekmeler ve bölmeler yeniden açılır. Yalnızca profil kimlikleri saklanır.",
-    },
-    {
-      key: "autoReconnect",
-      label: "Kopunca yeniden bağlan",
-      help: "Beklenmedik kopmada SSH bağlantısı kendiliğinden yeniden denenir (parola sormadan bağlanabilenler).",
-    },
-  ];
+  // Etiketler çeviri anahtarı olarak saklanır; t() şablonda çağrılır (dil değişince güncellenir)
+  const THEMES: Theme[] = ["light", "dark", "system"];
+  const CURSORS: CursorStyle[] = ["block", "bar", "underline"];
+  const SWITCHES = ["cursorBlink", "copyOnSelect"] as const;
+  const SESSION_SWITCHES = ["restoreTabs", "autoReconnect"] as const;
+
+  /** Ayar "Sistem" iken kullanılan dilin kendi adı */
+  const systemName = $derived(
+    LOCALES.find(
+      (l) =>
+        l.code ===
+        detectLocale(
+          navigator.languages,
+          AVAILABLE.map((a) => a.code),
+        ),
+    )?.name ?? "",
+  );
 
   // Aralık dışı değer sınıra çekilir ve alana geri yazılır
   function setNum(input: HTMLInputElement, key: "fontSize" | "scrollback", min: number, max: number): void {
@@ -61,16 +54,16 @@
     updateResult = "";
     try {
       const u = await checkNow();
-      updateResult = u ? `Yeni sürüm var: v${u.version}` : "En güncel sürümü kullanıyorsunuz.";
+      updateResult = u ? t("settings.updateAvailable", { version: u.version }) : t("settings.upToDate");
       if (u) updates.dialogOpen = true;
     } catch (e) {
-      toast(`Güncelleme denetlenemedi: ${errorText(e)}`, "error");
+      toast(t("settings.updateCheckFailed", { error: errorText(e) }), "error");
     }
   }
 
   async function browseEditor(): Promise<void> {
     try {
-      const path = await openFile({ title: "Harici editör seç", multiple: false, directory: false });
+      const path = await openFile({ title: t("settings.pickEditor"), multiple: false, directory: false });
       if (typeof path === "string") settings.externalEditor = cleanEditor(path);
     } catch (e) {
       toast(errorText(e), "error");
@@ -78,32 +71,41 @@
   }
 </script>
 
-<Modal bind:open={app.settingsOpen} title="Ayarlar" width="max-w-xl">
+<Modal bind:open={app.settingsOpen} title={t("settings.title")} width="max-w-xl">
   <div class="divide-y divide-line">
     <section class="space-y-3 pb-5" aria-labelledby="st-h-look">
-      <h3 id="st-h-look" class="text-sm font-semibold text-fg-strong">Görünüm</h3>
+      <h3 id="st-h-look" class="text-sm font-semibold text-fg-strong">{t("settings.appearance")}</h3>
       <div>
-        <span class="label" id="st-theme">Tema</span>
+        <span class="label" id="st-theme">{t("settings.theme")}</span>
         <div class="segmented" role="group" aria-labelledby="st-theme">
-          {#each THEMES as t (t.value)}
+          {#each THEMES as theme (theme)}
             <button
               type="button"
               class="segment"
-              aria-pressed={settings.theme === t.value}
-              onclick={(e) => setTheme(t.value, e.currentTarget)}
+              aria-pressed={settings.theme === theme}
+              onclick={(e) => setTheme(theme, e.currentTarget)}
             >
-              {t.label}
+              {t(`settings.theme.${theme}`)}
             </button>
           {/each}
         </div>
       </div>
+      <div>
+        <label class="label" for="st-language">{t("settings.language")}</label>
+        <select id="st-language" class="field w-64" bind:value={settings.language}>
+          <option value="system">{t("settings.languageSystem", { name: systemName })}</option>
+          {#each AVAILABLE as l (l.code)}
+            <option value={l.code} lang={l.code}>{l.name}</option>
+          {/each}
+        </select>
+      </div>
     </section>
 
     <section class="space-y-4 py-5" aria-labelledby="st-h-term">
-      <h3 id="st-h-term" class="text-sm font-semibold text-fg-strong">Terminal</h3>
+      <h3 id="st-h-term" class="text-sm font-semibold text-fg-strong">{t("settings.terminal")}</h3>
       <div class="grid grid-cols-2 gap-3">
         <div>
-          <label class="label" for="st-font">Yazı boyutu</label>
+          <label class="label" for="st-font">{t("settings.fontSize")}</label>
           <!-- svelte-ignore a11y_autofocus -->
           <input
             id="st-font"
@@ -116,10 +118,10 @@
             value={settings.fontSize}
             onchange={(e) => setNum(e.currentTarget, "fontSize", 10, 24)}
           />
-          <p id="st-font-help" class="help">10–24 piksel</p>
+          <p id="st-font-help" class="help">{t("settings.fontSizeHelp", { min: 10, max: 24 })}</p>
         </div>
         <div>
-          <label class="label" for="st-scroll">Geri kaydırma</label>
+          <label class="label" for="st-scroll">{t("settings.scrollback")}</label>
           <input
             id="st-scroll"
             class="field"
@@ -131,66 +133,66 @@
             value={settings.scrollback}
             onchange={(e) => setNum(e.currentTarget, "scrollback", 1000, 100000)}
           />
-          <p id="st-scroll-help" class="help">1000–100000 satır</p>
+          <p id="st-scroll-help" class="help">{t("settings.scrollbackHelp", { min: 1000, max: 100000 })}</p>
         </div>
       </div>
       <div>
-        <span class="label" id="st-cursor">İmleç biçimi</span>
+        <span class="label" id="st-cursor">{t("settings.cursorStyle")}</span>
         <div class="segmented" role="group" aria-labelledby="st-cursor">
-          {#each CURSORS as c (c.value)}
+          {#each CURSORS as c (c)}
             <button
               type="button"
               class="segment"
-              aria-pressed={settings.cursorStyle === c.value}
-              onclick={() => (settings.cursorStyle = c.value)}
+              aria-pressed={settings.cursorStyle === c}
+              onclick={() => (settings.cursorStyle = c)}
             >
-              {c.label}
+              {t(`settings.cursor.${c}`)}
             </button>
           {/each}
         </div>
       </div>
-      {#each SWITCHES as s (s.key)}
+      {#each SWITCHES as key (key)}
         <div class="flex items-start justify-between gap-4">
           <div>
-            <label class="text-sm text-fg" for="st-{s.key}">{s.label}</label>
-            <p id="st-{s.key}-help" class="help">{s.help}</p>
+            <label class="text-sm text-fg" for="st-{key}">{t(`settings.${key}`)}</label>
+            <p id="st-{key}-help" class="help">{t(`settings.${key}Help`)}</p>
           </div>
           <input
-            id="st-{s.key}"
+            id="st-{key}"
             type="checkbox"
             class="switch mt-0.5"
             role="switch"
-            aria-describedby="st-{s.key}-help"
-            bind:checked={settings[s.key]}
+            aria-describedby="st-{key}-help"
+            bind:checked={settings[key]}
           />
         </div>
       {/each}
     </section>
 
     <section class="space-y-3 py-5" aria-labelledby="st-h-sessions">
-      <h3 id="st-h-sessions" class="text-sm font-semibold text-fg-strong">Oturumlar</h3>
-      {#each SESSION_SWITCHES as s (s.key)}
+      <h3 id="st-h-sessions" class="text-sm font-semibold text-fg-strong">{t("settings.sessions")}</h3>
+      {#each SESSION_SWITCHES as key (key)}
         <div class="flex items-start justify-between gap-4">
           <div>
-            <label class="text-sm text-fg" for="st-{s.key}">{s.label}</label>
-            <p id="st-{s.key}-help" class="help">{s.help}</p>
+            <label class="text-sm text-fg" for="st-{key}">{t(`settings.${key}`)}</label>
+            <p id="st-{key}-help" class="help">{t(`settings.${key}Help`)}</p>
           </div>
           <input
-            id="st-{s.key}"
+            id="st-{key}"
             type="checkbox"
             class="switch mt-0.5"
             role="switch"
-            aria-describedby="st-{s.key}-help"
-            bind:checked={settings[s.key]}
+            aria-describedby="st-{key}-help"
+            bind:checked={settings[key]}
           />
         </div>
       {/each}
     </section>
 
     <section class="space-y-3 py-5" aria-labelledby="st-h-files">
-      <h3 id="st-h-files" class="text-sm font-semibold text-fg-strong">Dosyalar</h3>
+      <h3 id="st-h-files" class="text-sm font-semibold text-fg-strong">{t("settings.files")}</h3>
       <div>
-        <label class="label" for="st-editor">Harici editör</label>
+        <label class="label" for="st-editor">{t("settings.externalEditor")}</label>
         <div class="flex gap-2">
           <input
             id="st-editor"
@@ -198,30 +200,29 @@
             maxlength={MAX_EDITOR_LEN}
             spellcheck="false"
             autocomplete="off"
-            placeholder="Sistem varsayılanı"
+            dir="ltr"
+            placeholder={t("settings.systemDefault")}
             aria-describedby="st-editor-help"
             value={settings.externalEditor}
             onchange={(e) => setEditor(e.currentTarget)}
           />
-          <button type="button" class="btn shrink-0" onclick={browseEditor}>Gözat</button>
+          <button type="button" class="btn shrink-0" onclick={browseEditor}>{t("settings.browse")}</button>
         </div>
-        <p id="st-editor-help" class="help">Uzak dosyaları açan komut veya yol. Boşsa sistem varsayılanı. Ör: code</p>
+        <p id="st-editor-help" class="help">{t("settings.externalEditorHelp")}</p>
       </div>
     </section>
 
     <section class="space-y-3 py-5" aria-labelledby="st-h-sec">
-      <h3 id="st-h-sec" class="text-sm font-semibold text-fg-strong">Güvenlik ve gizlilik</h3>
+      <h3 id="st-h-sec" class="text-sm font-semibold text-fg-strong">{t("settings.security")}</h3>
       <SecuritySettings />
     </section>
 
     <section class="space-y-3 py-5" aria-labelledby="st-h-upd">
-      <h3 id="st-h-upd" class="text-sm font-semibold text-fg-strong">Güncellemeler</h3>
+      <h3 id="st-h-upd" class="text-sm font-semibold text-fg-strong">{t("settings.updates")}</h3>
       <div class="flex items-start justify-between gap-4">
         <div>
-          <label class="text-sm text-fg" for="st-checkUpdates">Güncellemeleri otomatik denetle</label>
-          <p id="st-checkUpdates-help" class="help">
-            Açılışta ve günde bir kez GitHub'a yalnızca sürüm sorgusu gönderilir. Paketlerin imzası kurulmadan önce doğrulanır.
-          </p>
+          <label class="text-sm text-fg" for="st-checkUpdates">{t("settings.checkUpdates")}</label>
+          <p id="st-checkUpdates-help" class="help">{t("settings.checkUpdatesHelp")}</p>
         </div>
         <input
           id="st-checkUpdates"
@@ -235,23 +236,26 @@
       </div>
       <div class="flex items-center gap-3">
         <button type="button" class="btn btn-sm shrink-0" disabled={updates.checking} onclick={checkUpdatesNow}>
-          <Icon name="refresh" size={14} class={updates.checking ? "animate-spin" : ""} />Şimdi denetle
+          <Icon name="refresh" size={14} class={updates.checking ? "animate-spin" : ""} />{t("settings.checkNow")}
         </button>
         <p class="min-w-0 text-xs text-muted" role="status">
-          Kullanılan sürüm: <span class="font-mono">v{version}</span>{#if updateResult}<br />{updateResult}{/if}
+          {#each rich("settings.currentVersion", { version: `v${version}` }) as s, i (i)}{#if s.tag}<span
+                class="font-mono"
+                dir="ltr">{s.text}</span
+              >{:else}{s.text}{/if}{/each}{#if updateResult}<br />{updateResult}{/if}
         </p>
       </div>
     </section>
 
     <section class="space-y-2 pt-5" aria-labelledby="st-h-keys">
-      <h3 id="st-h-keys" class="text-sm font-semibold text-fg-strong">Kısayollar</h3>
+      <h3 id="st-h-keys" class="text-sm font-semibold text-fg-strong">{t("settings.shortcuts")}</h3>
       <dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-xs text-fg-2">
-        <dt><span class="kbd">Ctrl+Shift+C</span> / <span class="kbd">Ctrl+Shift+V</span></dt>
-        <dd>Kopyala / yapıştır (veya sağ tık)</dd>
-        <dt><span class="kbd">Ctrl+Shift+F</span></dt>
-        <dd>Terminalde ara</dd>
-        <dt><span class="kbd">Ctrl+Shift+L</span></dt>
-        <dd>Kasayı kilitle</dd>
+        <dt dir="ltr"><span class="kbd">Ctrl+Shift+C</span> / <span class="kbd">Ctrl+Shift+V</span></dt>
+        <dd>{t("settings.shortcutCopyPaste")}</dd>
+        <dt dir="ltr"><span class="kbd">Ctrl+Shift+F</span></dt>
+        <dd>{t("settings.shortcutSearch")}</dd>
+        <dt dir="ltr"><span class="kbd">Ctrl+Shift+L</span></dt>
+        <dd>{t("settings.shortcutLock")}</dd>
       </dl>
     </section>
   </div>

@@ -1,6 +1,7 @@
 import { relaunch } from "@tauri-apps/plugin-process";
 import { check, type Update } from "@tauri-apps/plugin-updater";
 import { api } from "./api";
+import { t } from "./i18n.svelte";
 import { settings } from "./settings.svelte";
 import { errorText, toast } from "./toast.svelte";
 
@@ -21,7 +22,6 @@ export const updates = $state({
   managed: false,
 });
 
-const MANAGED_TEXT = "Bu kurulum paket yöneticisiyle güncellenir (ör. pacman -Syu).";
 const managedReady = api.updatesManagedExternally().then(
   (m) => (updates.managed = m),
   () => false,
@@ -30,7 +30,7 @@ const managedReady = api.updatesManagedExternally().then(
 /** GitHub'daki latest.json'u sorgular; yeni sürüm yoksa null. Hata fırlatır. */
 export async function checkNow(): Promise<Update | null> {
   if (updates.available) return updates.available;
-  if (await managedReady) throw new Error(MANAGED_TEXT);
+  if (await managedReady) throw new Error(t("update.managed"));
   updates.checking = true;
   try {
     updates.available = await check({ timeout: 30_000 });
@@ -79,7 +79,7 @@ export async function downloadAndInstall(): Promise<void> {
   } catch (e) {
     updates.phase = "idle";
     updates.progress = null;
-    toast(`Güncelleme kurulamadı: ${errorText(e)}`, "error");
+    toast(t("update.installFailed", { error: errorText(e) }), "error");
   }
 }
 
@@ -87,6 +87,6 @@ export async function restart(): Promise<void> {
   try {
     await relaunch();
   } catch (e) {
-    toast(`Yeniden başlatılamadı: ${errorText(e)}`, "error");
+    toast(t("update.restartFailed", { error: errorText(e) }), "error");
   }
 }

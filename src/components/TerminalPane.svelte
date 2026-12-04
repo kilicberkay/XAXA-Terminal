@@ -29,6 +29,7 @@
   } from "../lib/app.svelte";
   import { settings, ui } from "../lib/settings.svelte";
   import { parseOsc7 } from "../lib/shell";
+  import { t } from "../lib/i18n.svelte";
   import { errorText, toast } from "../lib/toast.svelte";
   import Icon from "./Icon.svelte";
 
@@ -177,7 +178,7 @@
 
   function copy(): void {
     const s = term?.getSelection();
-    if (s) navigator.clipboard.writeText(s).catch((e) => toast(`Panoya kopyalanamadı: ${errorText(e)}`, "error"));
+    if (s) navigator.clipboard.writeText(s).catch((e) => toast(t("terminal.copyFailed", { error: errorText(e) }), "error"));
   }
 
   async function paste(): Promise<void> {
@@ -186,7 +187,7 @@
       if (text) term?.paste(text);
       term?.focus();
     } catch (e) {
-      toast(`Panodan okunamadı: ${errorText(e)}`, "error");
+      toast(t("terminal.pasteFailed", { error: errorText(e) }), "error");
     }
   }
 
@@ -309,7 +310,7 @@
   $effect(() => {
     if (term && pane.exited && !exitShown) {
       exitShown = true;
-      term.write(`\r\n\x1b[2m[oturum sonlandı: kod ${pane.exitCode ?? "?"}]\x1b[0m\r\n`);
+      term.write(`\r\n\x1b[2m[${t("terminal.exited", { code: pane.exitCode ?? "?" })}]\x1b[0m\r\n`);
     }
   });
 
@@ -326,28 +327,28 @@
   {#if header}
     <!-- Bölme başlığı terminal yüzeyinde: iki temada da koyu token'lar -->
     <div
-      class="dark flex h-7 shrink-0 items-center gap-2 border-b border-white/5 pr-1 pl-2 text-xs {multi
+      class="dark flex h-7 shrink-0 items-center gap-2 border-b border-white/5 ps-2 pe-1 text-xs {multi
         ? 'bg-primary-500/15 text-primary-200'
         : focused
           ? 'bg-white/[0.03] text-zinc-200'
           : 'text-zinc-500'}"
     >
       {#if app.multiExec}
-        <label class="check gap-1.5 text-xs text-inherit" title="Bu terminal çoklu komuta katılsın">
+        <label class="check gap-1.5 text-xs text-inherit" title={t("terminal.joinTitle")}>
           <input type="checkbox" class="size-3.5" checked={pane.joined} onchange={(e) => setJoined(pane, e.currentTarget.checked)} />
-          Çoklu
+          {t("terminal.join")}
         </label>
       {/if}
-      <span class="min-w-0 flex-1 truncate font-mono">{tab.title} #{tab.panes.indexOf(pane) + 1}</span>
+      <span class="min-w-0 flex-1 truncate font-mono" dir="auto">{tab.title} #{tab.panes.indexOf(pane) + 1}</span>
       {#if pane.logging}
-        <span class="flex shrink-0 items-center gap-1.5 rounded bg-red-500/15 px-1.5 py-0.5 text-[11px] font-medium text-red-300" title="Çıktı dosyaya kaydediliyor">
-          <span class="size-1.5 animate-pulse rounded-full bg-red-500" aria-hidden="true"></span>Kayıt
+        <span class="flex shrink-0 items-center gap-1.5 rounded bg-red-500/15 px-1.5 py-0.5 text-[11px] font-medium text-red-300" title={t("terminal.recordingTitle")}>
+          <span class="size-1.5 animate-pulse rounded-full bg-red-500" aria-hidden="true"></span>{t("terminal.recording")}
         </span>
         <button
           type="button"
           class="btn-icon size-5"
-          aria-label="Oturum kaydını durdur"
-          title="Kaydı durdur"
+          aria-label={t("terminal.stopRecording")}
+          title={t("terminal.stopRecordingShort")}
           onclick={() => stopSessionLog(pane)}
         >
           <Icon name="stop" size={12} />
@@ -356,8 +357,8 @@
       <button
         type="button"
         class="btn-icon size-5"
-        aria-label="Bölmeyi kapat"
-        title="Bölmeyi kapat"
+        aria-label={t("terminal.closePane")}
+        title={t("terminal.closePane")}
         onclick={() => closePane(tab, pane.id)}
       >
         <Icon name="x" size={12} />
@@ -369,6 +370,7 @@
   <div
     bind:this={host}
     class="min-h-0 flex-1 overflow-hidden [&>.xterm]:px-2 [&>.xterm]:pt-1"
+    dir="ltr"
     role="presentation"
     oncontextmenu={(e) => {
       e.preventDefault();
@@ -379,7 +381,7 @@
   {#if searchOpen}
     <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
     <div
-      class="dark absolute right-3 z-30 flex items-center gap-0.5 rounded-lg border border-line bg-raised p-1 text-fg-2 shadow-lg {header ? 'top-9' : 'top-2'}"
+      class="dark absolute end-3 z-30 flex items-center gap-0.5 rounded-lg border border-line bg-raised p-1 text-fg-2 shadow-lg {header ? 'top-9' : 'top-2'}"
       role="search"
       onkeydown={(e) => {
         if (e.key === "Escape") {
@@ -392,8 +394,8 @@
         bind:this={searchInput}
         bind:value={query}
         class="field h-7 w-48 text-xs"
-        placeholder="Ara"
-        aria-label="Terminalde ara"
+        placeholder={t("terminal.searchPlaceholder")}
+        aria-label={t("terminal.search")}
         aria-invalid={invalid}
         spellcheck="false"
         autocomplete="off"
@@ -404,17 +406,17 @@
           find(e.shiftKey ? -1 : 1);
         }}
       />
-      <span class="w-12 shrink-0 text-center font-mono text-[11px] text-muted" aria-live="polite">{invalid ? "hata" : resultText}</span>
-      <button type="button" class="btn-icon size-6 font-mono text-xs" aria-label="Büyük/küçük harf duyarlı" title="Büyük/küçük harf" aria-pressed={caseSensitive} onclick={() => ((caseSensitive = !caseSensitive), refind())}>Aa</button>
-      <button type="button" class="btn-icon size-6 font-mono text-xs underline" aria-label="Tam kelime" title="Tam kelime" aria-pressed={wholeWord} onclick={() => ((wholeWord = !wholeWord), refind())}>ab</button>
-      <button type="button" class="btn-icon size-6 font-mono text-xs" aria-label="Düzenli ifade" title="Regex" aria-pressed={regex} onclick={() => ((regex = !regex), refind())}>.*</button>
-      <button type="button" class="btn-icon size-6" aria-label="Önceki eşleşme" title="Önceki (Shift+Enter)" onclick={() => find(-1)}>
+      <span class="w-12 shrink-0 text-center font-mono text-[11px] text-muted" aria-live="polite">{invalid ? t("terminal.searchError") : resultText}</span>
+      <button type="button" class="btn-icon size-6 font-mono text-xs" aria-label={t("terminal.caseSensitive")} title={t("terminal.caseSensitiveShort")} aria-pressed={caseSensitive} onclick={() => ((caseSensitive = !caseSensitive), refind())}>Aa</button>
+      <button type="button" class="btn-icon size-6 font-mono text-xs underline" aria-label={t("terminal.wholeWord")} title={t("terminal.wholeWord")} aria-pressed={wholeWord} onclick={() => ((wholeWord = !wholeWord), refind())}>ab</button>
+      <button type="button" class="btn-icon size-6 font-mono text-xs" aria-label={t("terminal.regex")} title={t("terminal.regexShort")} aria-pressed={regex} onclick={() => ((regex = !regex), refind())}>.*</button>
+      <button type="button" class="btn-icon size-6" aria-label={t("terminal.prevMatch")} title={t("terminal.prevMatchTitle")} onclick={() => find(-1)}>
         <Icon name="arrow-up" size={14} />
       </button>
-      <button type="button" class="btn-icon size-6" aria-label="Sonraki eşleşme" title="Sonraki (Enter)" onclick={() => find(1)}>
+      <button type="button" class="btn-icon size-6" aria-label={t("terminal.nextMatch")} title={t("terminal.nextMatchTitle")} onclick={() => find(1)}>
         <Icon name="arrow-down" size={14} />
       </button>
-      <button type="button" class="btn-icon size-6" aria-label="Aramayı kapat" title="Kapat (Esc)" onclick={closeSearch}>
+      <button type="button" class="btn-icon size-6" aria-label={t("terminal.closeSearch")} title={t("terminal.closeSearchTitle")} onclick={closeSearch}>
         <Icon name="x" size={14} />
       </button>
     </div>
@@ -428,40 +430,42 @@
 
   {#if tab.reconnect}
     <div class="dark absolute inset-x-0 bottom-6 z-20 flex justify-center px-4">
-      <div class="toast items-center py-2 pr-2 text-fg-2">
+      <div class="toast items-center py-2 pe-2 text-fg-2">
         <Icon name="refresh" size={14} class="animate-spin text-muted" />
         <span role="status">
-          {tab.reconnect.offline ? "Ağ bekleniyor…" : "Yeniden bağlanıyor…"} (deneme {tab.reconnect.attempt}/{RECONNECT_TRIES}<span
-            aria-hidden="true">{reconnectSecs !== null ? `, ${reconnectSecs} sn` : ""}</span
+          {tab.reconnect.offline ? t("terminal.waitingNetwork") : t("terminal.reconnecting")} ({t("terminal.attempt", {
+            attempt: tab.reconnect.attempt,
+            total: RECONNECT_TRIES,
+          })}<span aria-hidden="true">{reconnectSecs !== null ? t("terminal.inSeconds", { count: reconnectSecs }) : ""}</span
           >)
         </span>
         <button
           type="button"
-          class="btn btn-primary btn-sm ml-1"
+          class="btn btn-primary btn-sm ms-1"
           disabled={tab.connecting || tab.reconnect.offline}
           onclick={() => reconnectNow(tab)}
         >
-          Şimdi dene
+          {t("terminal.retryNow")}
         </button>
-        <button type="button" class="btn btn-sm" onclick={() => cancelReconnect(tab)}>İptal</button>
+        <button type="button" class="btn btn-sm" onclick={() => cancelReconnect(tab)}>{t("terminal.cancel")}</button>
       </div>
     </div>
   {:else if tab.connecting && tab.connId}
     <div class="dark absolute inset-0 z-20 grid place-items-center bg-black/55 text-sm text-fg-2">
-      <span class="flex items-center gap-2"><Icon name="refresh" size={14} class="animate-spin" />Yeniden bağlanıyor…</span>
+      <span class="flex items-center gap-2"><Icon name="refresh" size={14} class="animate-spin" />{t("terminal.reconnecting")}</span>
     </div>
   {:else if lost || pane.exited}
     <div class="dark absolute inset-x-0 bottom-6 z-20 flex justify-center px-4">
-      <div class="toast items-center py-2 pr-2 text-fg-2" role="status">
+      <div class="toast items-center py-2 pe-2 text-fg-2" role="status">
         <Icon name={lost ? "unplug" : "info"} class={lost ? "text-danger" : "text-muted"} />
-        <span>{lost ? "Bağlantı koptu" : "Oturum sonlandı"}</span>
+        <span>{lost ? t("terminal.connectionLost") : t("terminal.sessionEnded")}</span>
         <button
           type="button"
-          class="btn btn-primary btn-sm ml-1"
+          class="btn btn-primary btn-sm ms-1"
           onclick={() => (lost ? connectTab(tab) : restartPane(tab, pane))}
         >
           <Icon name="refresh" size={14} />
-          {tab.kind === "local" ? "Yeniden başlat" : "Yeniden bağlan"}
+          {tab.kind === "local" ? t("terminal.restart") : t("terminal.reconnect")}
         </button>
       </div>
     </div>

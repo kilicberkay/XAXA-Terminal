@@ -1,5 +1,6 @@
 <script lang="ts">
   import { answer, app, prompt } from "../lib/app.svelte";
+  import { rich, t, type Segment } from "../lib/i18n.svelte";
   import Icon from "./Icon.svelte";
   import Modal from "./Modal.svelte";
 
@@ -43,61 +44,60 @@
   });
 </script>
 
+<!-- <b>: vurgulu sunucu adı, <code>: monospace hedef -->
+{#snippet segs(list: Segment[])}{#each list as s, i (i)}{#if s.tag === "b"}<strong class="font-semibold" dir="ltr">{s.text}</strong>{:else if s.tag === "code"}<span class="font-mono text-fg-strong" dir="ltr">{s.text}</span>{:else}{s.text}{/if}{/each}{/snippet}
+
 {#if prompt.current && app.vault === "unlocked"}
   {@const p = prompt.current}
   {#key p}
     {#if p.type === "hostKeyUnknown"}
-      <Modal open title="Bilinmeyen sunucu anahtarı" onclose={() => answer(p, false)}>
+      <Modal open title={t("connect.unknownTitle")} onclose={() => answer(p, false)}>
         <div class="space-y-3">
           <p class="text-fg-2">
-            <span class="font-mono text-fg-strong">{p.info.host}:{p.info.port}</span> sunucusuna ilk kez bağlanıyorsunuz.
-            Sunucunun kimliği doğrulanamadı.
+            {@render segs(rich("connect.unknownText", { address: `${p.info.host}:${p.info.port}` }))}
           </p>
           <dl class="space-y-1 rounded-lg border border-line bg-wash p-3 text-xs">
-            <dt class="text-muted">Algoritma</dt>
-            <dd class="font-mono text-fg">{p.info.algorithm}</dd>
-            <dt class="pt-1 text-muted">Parmak izi</dt>
-            <dd class="font-mono break-all text-fg-strong select-text">{p.info.fingerprint}</dd>
+            <dt class="text-muted">{t("connect.algorithm")}</dt>
+            <dd class="font-mono text-fg" dir="ltr">{p.info.algorithm}</dd>
+            <dt class="pt-1 text-muted">{t("connect.fingerprint")}</dt>
+            <dd class="font-mono break-all text-fg-strong select-text" dir="ltr">{p.info.fingerprint}</dd>
           </dl>
           <p class="text-xs text-subtle">
-            Parmak izini sunucu yöneticisinden aldığınız değerle karşılaştırın. Güvenirseniz anahtar known_hosts dosyasına
-            eklenir ve sonraki bağlantılarda doğrulanır.
+            {t("connect.unknownHelp")}
           </p>
         </div>
         {#snippet footer()}
-          <button type="button" class="btn" onclick={() => answer(p, false)}>İptal</button>
+          <button type="button" class="btn" onclick={() => answer(p, false)}>{t("common.cancel")}</button>
           <!-- svelte-ignore a11y_autofocus -->
           <button type="button" class="btn btn-primary" autofocus onclick={() => answer(p, true)}>
             <Icon name="shield" size={14} />
-            Güven ve bağlan
+            {t("connect.trust")}
           </button>
         {/snippet}
       </Modal>
     {:else if p.type === "hostKeyChanged"}
-      <Modal open title="UYARI: Sunucu anahtarı değişti" width="max-w-lg" onclose={() => (reset(), answer(p, false))}>
+      <Modal open title={t("connect.changedTitle")} width="max-w-lg" onclose={() => (reset(), answer(p, false))}>
         <div class="space-y-3">
           <div class="flex gap-3 rounded-lg border border-red-300 bg-danger-soft p-3 text-danger dark:border-red-900">
             <Icon name="shield-alert" size={20} class="mt-0.5" />
             <p class="text-sm">
-              <strong class="font-semibold">{p.info.host}:{p.info.port}</strong> sunucusunun anahtarı kayıtlı olandan farklı.
-              Bu, birinin bağlantınızı dinlediği (ortadaki adam saldırısı) anlamına gelebilir. Sunucu yeniden kurulmadıysa
-              veya anahtarı bilerek değiştirilmediyse bağlanmayın.
+              {@render segs(rich("connect.changedText", { address: `${p.info.host}:${p.info.port}` }))}
             </p>
           </div>
           <dl class="space-y-1 rounded-lg border border-line bg-wash p-3 text-xs">
-            <dt class="text-muted">Kayıtlı parmak izi</dt>
-            <dd class="font-mono break-all text-fg select-text">{p.previous}</dd>
-            <dt class="pt-1 text-muted">Yeni parmak izi ({p.info.algorithm})</dt>
-            <dd class="font-mono break-all text-danger select-text">{p.info.fingerprint}</dd>
+            <dt class="text-muted">{t("connect.savedFingerprint")}</dt>
+            <dd class="font-mono break-all text-fg select-text" dir="ltr">{p.previous}</dd>
+            <dt class="pt-1 text-muted">{t("connect.newFingerprint", { algorithm: p.info.algorithm })}</dt>
+            <dd class="font-mono break-all text-danger select-text" dir="ltr">{p.info.fingerprint}</dd>
           </dl>
           <label class="check items-start">
             <input type="checkbox" class="mt-0.5" bind:checked={confirmed} />
-            Anahtar değişikliğinin beklendiğini doğruladım; eski anahtarın yerine yenisi yazılsın.
+            {t("connect.confirmChange")}
           </label>
         </div>
         {#snippet footer()}
           <!-- svelte-ignore a11y_autofocus -->
-          <button type="button" class="btn" autofocus onclick={() => (reset(), answer(p, false))}>İptal</button>
+          <button type="button" class="btn" autofocus onclick={() => (reset(), answer(p, false))}>{t("common.cancel")}</button>
           <button
             type="button"
             class="btn btn-danger"
@@ -107,25 +107,25 @@
               answer(p, true);
             }}
           >
-            Anahtarı değiştir ve bağlan
+            {t("connect.replaceAndConnect")}
           </button>
         {/snippet}
       </Modal>
     {:else if p.type === "interactive"}
       <Modal
         open
-        title={p.hop === "jump" ? `Doğrulama — atlama sunucusu: ${p.target}` : "Doğrulama"}
+        title={p.hop === "jump" ? t("connect.verifyJumpTitle", { target: p.target }) : t("connect.verifyTitle")}
         onclose={() => answer(p, null)}
       >
         <form id="interactive-form" class="space-y-3" onsubmit={submitInteractive}>
           <p class="text-fg-2">
-            <span class="font-mono text-fg-strong">{p.target}</span> ek doğrulama istiyor.
+            {@render segs(rich("connect.verifyText", { target: p.target }))}
           </p>
           {#if p.name}<p class="font-medium text-fg-strong">{p.name}</p>{/if}
           {#if p.instructions}<p class="help whitespace-pre-line">{p.instructions}</p>{/if}
           {#each p.prompts as q, i (i)}
             <div>
-              <label class="label" for="interactive-{i}">{q.text.trim() || `Yanıt ${i + 1}`}</label>
+              <label class="label" for="interactive-{i}">{q.text.trim() || t("connect.answerN", { n: i + 1 })}</label>
               <!-- svelte-ignore a11y_autofocus -->
               <input
                 id="interactive-{i}"
@@ -140,22 +140,21 @@
           {/each}
         </form>
         {#snippet footer()}
-          <button type="button" class="btn" onclick={() => answer(p, null)}>İptal</button>
-          <button type="submit" form="interactive-form" class="btn btn-primary">Doğrula</button>
+          <button type="button" class="btn" onclick={() => answer(p, null)}>{t("common.cancel")}</button>
+          <button type="submit" form="interactive-form" class="btn btn-primary">{t("connect.verify")}</button>
         {/snippet}
       </Modal>
     {:else}
-      {@const label = p.kind === "passphrase" ? "Anahtar parolası" : "Parola"}
+      {@const label = t(p.kind === "passphrase" ? "connect.passphrase" : "connect.password")}
       <Modal
         open
-        title={p.hop === "jump" ? `Atlama sunucusu: ${p.target}` : label}
+        title={p.hop === "jump" ? t("connect.jumpTitle", { target: p.target }) : label}
         onclose={() => (reset(), answer(p, null))}
       >
         <form id="secret-form" class="space-y-3" onsubmit={submitSecret}>
           <p class="text-fg-2">
-            <span class="font-mono text-fg-strong">{p.target}</span>
-            {p.kind === "passphrase" ? "için özel anahtarın parolasını girin." : "için parolayı girin."}
-            {#if p.hop === "jump"}<span class="text-muted">Hedef sunucuya bu atlama sunucusu üzerinden bağlanılıyor.</span>{/if}
+            {@render segs(rich(p.kind === "passphrase" ? "connect.enterPassphrase" : "connect.enterPassword", { target: p.target }))}
+            {#if p.hop === "jump"}<span class="text-muted">{t("connect.viaJump")}</span>{/if}
           </p>
           {#if p.error}
             <p id="secret-err" class="flex items-center gap-2 rounded-lg bg-danger-soft px-3 py-2 text-xs text-danger" role="alert">
@@ -179,13 +178,13 @@
           {#if p.canSave}
             <label class="check">
               <input type="checkbox" bind:checked={save} />
-              Kasaya kaydet
+              {t("connect.saveToVault")}
             </label>
           {/if}
         </form>
         {#snippet footer()}
-          <button type="button" class="btn" onclick={() => (reset(), answer(p, null))}>İptal</button>
-          <button type="submit" form="secret-form" class="btn btn-primary" disabled={!secret}>Bağlan</button>
+          <button type="button" class="btn" onclick={() => (reset(), answer(p, null))}>{t("common.cancel")}</button>
+          <button type="submit" form="secret-form" class="btn btn-primary" disabled={!secret}>{t("connect.connect")}</button>
         {/snippet}
       </Modal>
     {/if}

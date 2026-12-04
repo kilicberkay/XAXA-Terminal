@@ -40,6 +40,25 @@ beforeEach(() => {
 afterEach(() => clearMocks());
 
 describe("SettingsDialog", () => {
+  it("dil seçici: sistem dili (tr) ve sözlüğü olan diller; seçim ayara ve html lang'a yansır", async () => {
+    render(SettingsDialog);
+    const select = screen.getByLabelText("Dil") as HTMLSelectElement;
+    const options = [...select.options];
+    expect(options[0].value).toBe("system");
+    expect(options[0].textContent).toBe("Sistem (Türkçe)");
+    expect(options.map((o) => o.value)).toEqual(expect.arrayContaining(["en", "tr"]));
+    expect(options.find((o) => o.value === "en")?.lang).toBe("en");
+    await fireEvent.change(select, { target: { value: "en" } });
+    await tick();
+    expect(settings.language).toBe("en");
+    expect(document.documentElement.lang).toBe("en");
+    // Arayüz yeniden yüklenmeden değişir
+    expect(screen.getByLabelText("Language")).toBe(select);
+    await fireEvent.change(select, { target: { value: "system" } });
+    await tick();
+    expect(document.documentElement.lang).toBe("tr");
+  });
+
   it("app.settingsOpen ile açılır; kapatınca bayrak sıfırlanır", async () => {
     render(SettingsDialog);
     expect(screen.getByRole("dialog", { name: "Ayarlar" })).toBeTruthy();

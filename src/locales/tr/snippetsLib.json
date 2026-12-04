@@ -1,0 +1,5 @@
+{
+  "snippetsLib.nameRequired": "Ad gerekli",
+  "snippetsLib.nameTooLong": "Ad en fazla {max} karakter olabilir",
+  "snippetsLib.commandRequired": "Komut gerekli"
+}

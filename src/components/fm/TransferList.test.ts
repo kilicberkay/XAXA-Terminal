@@ -55,8 +55,8 @@ describe("TransferList", () => {
     expect(region.querySelectorAll("li")).toHaveLength(5);
     expect(screen.queryByText("baska.bin")).toBeNull();
     expect(screen.getByText("2 etkin")).toBeTruthy();
-    // 4 MiB / 4 sn = 1 MiB/s; kalan 4 MiB → 4 sn
-    expect(screen.getByText("4.0 MiB / 8.0 MiB · 1.0 MiB/s · 4 sn")).toBeTruthy();
+    // 4 MiB / 4 sn = 1 MiB/s; kalan 4 MiB → 4 sn (sayılar tr biçiminde: ondalık virgül)
+    expect(screen.getByText("4,0 MiB / 8,0 MiB · 1,0 MiB/s · 4 sn")).toBeTruthy();
     expect(screen.getByText("Sırada")).toBeTruthy();
     expect(screen.getByText("Tamamlandı")).toBeTruthy();
     expect(screen.getByText("Hata")).toBeTruthy();

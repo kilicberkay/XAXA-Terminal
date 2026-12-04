@@ -19,6 +19,7 @@
     tabStatus,
     vaultLocked,
   } from "./lib/app.svelte";
+  import { t } from "./lib/i18n.svelte";
   import { settings } from "./lib/settings.svelte";
   import { errorText, toast } from "./lib/toast.svelte";
   import ConnectDialogs from "./components/ConnectDialogs.svelte";
@@ -59,7 +60,7 @@
   $effect(() => {
     const on = settings.contentProtection;
     api.setContentProtection(on).catch((e) => {
-      if (on) toast(`Ekran görüntüsü koruması açılamadı: ${errorText(e)}`, "error");
+      if (on) toast(t("app.contentProtectionFailed", { error: errorText(e) }), "error");
     });
   });
 
@@ -108,12 +109,12 @@
             {:else}
               <div class="grid h-full place-items-center text-sm text-muted">
                 {#if tab.connecting}
-                  <span class="flex items-center gap-2"><Icon name="refresh" class="animate-spin" />Bağlanıyor…</span>
+                  <span class="flex items-center gap-2"><Icon name="refresh" class="animate-spin" />{t("app.connecting")}</span>
                 {:else}
                   <div class="flex flex-col items-center gap-3">
-                    <span class="flex items-center gap-2"><Icon name="unplug" class="text-danger" />Bağlantı koptu</span>
+                    <span class="flex items-center gap-2"><Icon name="unplug" class="text-danger" />{t("app.disconnected")}</span>
                     <button type="button" class="btn btn-primary" onclick={() => connectTab(tab)}>
-                      <Icon name="refresh" size={14} />Yeniden bağlan
+                      <Icon name="refresh" size={14} />{t("app.reconnect")}
                     </button>
                   </div>
                 {/if}

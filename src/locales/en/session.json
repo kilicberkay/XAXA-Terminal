@@ -1,0 +1,21 @@
+{
+  "session.lockFailed": "Couldn't lock the vault: {error}",
+  "session.snippetsLoadFailed": "Couldn't load snippets: {error}",
+  "session.snippetsSaveFailed": "Couldn't save snippets: {error}",
+  "session.profilesLoadFailed": "Couldn't load sessions: {error}",
+  "session.shellsLoadFailed": "Couldn't get local shells: {error}",
+  "session.localTitle": "Local terminal",
+  "session.forwardsTitle": "Port forwarding",
+  "session.maxPanes": "You can open up to {max} panes",
+  "session.splitNeedsConnection": "The connection must be open to split",
+  "session.unsafeFolder": "This folder name can't be sent to the terminal",
+  "session.openTerminalFirst": "Open a terminal first",
+  "session.connectionLost": "{label}: connection lost",
+  "session.connectionLostReason": "{label}: connection lost ({reason})",
+  "session.terminalNotOpen": "Terminal isn't open",
+  "session.saveLogTitle": "Save session",
+  "session.logFileFilter": "Log file",
+  "session.logStartFailed": "Couldn't start recording: {error}",
+  "session.jumpHost": "jump host",
+  "session.labeledError": "{label}: {error}"
+}
