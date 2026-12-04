@@ -1,0 +1,258 @@
+//! Port yönlendirme: dolu port, durdurunca portun boşalması, çok istemci ve büyük veri, SOCKS5 uç durumları,
+//! bağlantı kopunca `forward-closed`. Uzak yönlendirme (-R) uygulamada yok.
+use super::*;
+
+fn local_spec(port: u16, dest: SocketAddr) -> Value {
+    json!({"kind": "local", "bindHost": "127.0.0.1", "bindPort": port,
+           "destHost": "127.0.0.1", "destPort": dest.port()})
+}
+
+async fn try_forward(conn_id: &str, spec: Value) -> CmdResult<String> {
+    let spec = serde_json::from_value(spec).unwrap();
+    forward::forward_start(app().clone(), app().state(), app().state(), conn_id.into(), spec).await
+}
+
+async fn stop_forward(id: &str) {
+    forward::forward_stop(app().state(), id.into()).await.unwrap();
+}
+
+fn listed(id: &str) -> bool {
+    forward::forward_list(app().state())
+        .unwrap()
+        .iter()
+        .any(|f| serde_json::to_value(f).unwrap()["id"] == id)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored"]
+async fn forward_bind_errors_and_port_reuse() {
+    let echo = echo_server().await;
+    for b in backends().await {
+        let c = connect_ok(&req(&b)).await;
+        let busy = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let busy_port = busy.local_addr().unwrap().port();
+        let res = try_forward(&c, local_spec(busy_port, echo)).await;
+        assert!(res.as_ref().is_err_and(|e| e.contains("zaten kullanımda")), "{res:?}");
+        drop(busy);
+        for (k, v) in [
+            ("bindHost", json!("bir.alan.adi")),
+            ("bindPort", json!(0)),
+            ("destHost", json!("a b")),
+            ("destPort", json!(70000)),
+        ] {
+            let mut spec = local_spec(free_port(), echo);
+            spec[k] = v;
+            assert!(try_forward(&c, spec).await.is_err(), "{k}");
+        }
+        assert!(
+            try_forward("bağlantı-yok", local_spec(free_port(), echo))
+                .await
+                .is_err()
+        );
+
+        // Durdurulan yönlendirmenin portu hemen yeniden kullanılabilir.
+        let port = free_port();
+        for i in 0..20u8 {
+            let id = try_forward(&c, local_spec(port, echo))
+                .await
+                .unwrap_or_else(|e| panic!("{}: tur {i}: {e}", b.name));
+            assert!(listed(&id));
+            let mut s = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+            echo_round_trip(&mut s, &[i; 100]).await;
+            stop_forward(&id).await;
+            assert!(!listed(&id));
+        }
+        // Durdurulan yönlendirme yeni bağlantı kabul etmez.
+        assert!(TcpStream::connect(("127.0.0.1", port)).await.is_err());
+        disconnect(&c).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored"]
+async fn local_forward_many_clients() {
+    let echo = echo_server().await;
+    for b in backends().await {
+        let c = connect_ok(&req(&b)).await;
+        let port = free_port();
+        let id = try_forward(&c, local_spec(port, echo)).await.unwrap();
+        let mut set = tokio::task::JoinSet::new();
+        for i in 0..8u32 {
+            set.spawn(async move {
+                let data = pattern(1024 * 1024, i);
+                let mut s = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+                let (mut r, mut w) = s.split();
+                let send = async {
+                    w.write_all(&data).await.unwrap();
+                    w.shutdown().await.unwrap();
+                };
+                let mut got = Vec::new();
+                let recv = tokio::time::timeout(WAIT, r.read_to_end(&mut got));
+                let (_, res) = tokio::join!(send, recv);
+                assert!(res.is_ok(), "istemci {i}: zaman aşımı, {} bayt alındı", got.len());
+                assert!(got == data, "istemci {i}: veri bozuk");
+            });
+        }
+        while let Some(r) = set.join_next().await {
+            r.unwrap();
+        }
+        stop_forward(&id).await;
+        disconnect(&c).await;
+    }
+}
+
+/// SOCKS5 isteği gönderir; yanıtın ilk iki baytını (sürüm, kod) döndürür.
+async fn socks(port: u16, greeting: &[u8], request: &[u8]) -> (TcpStream, Vec<u8>) {
+    let mut s = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+    s.write_all(greeting).await.unwrap();
+    let mut hello = [0; 2];
+    tokio::time::timeout(WAIT, s.read_exact(&mut hello))
+        .await
+        .unwrap()
+        .unwrap();
+    if hello[1] != 0 || request.is_empty() {
+        return (s, hello.to_vec());
+    }
+    s.write_all(request).await.unwrap();
+    let mut reply = [0; 10];
+    tokio::time::timeout(WAIT, s.read_exact(&mut reply[..4]))
+        .await
+        .unwrap()
+        .unwrap();
+    // Bağlı adres: IPv4 (4) ya da IPv6 (16) + port.
+    let rest = if reply[3] == 4 { 18 } else { 6 };
+    let mut tail = vec![0; rest];
+    tokio::time::timeout(WAIT, s.read_exact(&mut tail))
+        .await
+        .unwrap()
+        .unwrap();
+    (s, reply[..2].to_vec())
+}
+
+fn connect_req(atyp: u8, addr: &[u8], port: u16) -> Vec<u8> {
+    let mut r = vec![5, 1, 0, atyp];
+    r.extend_from_slice(addr);
+    r.extend_from_slice(&port.to_be_bytes());
+    r
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored"]
+async fn socks5_edge_cases() {
+    let echo = echo_server().await;
+    // IPv6 geri döngü yoksa (bazı kapsayıcılar) IPv6 adımı atlanır.
+    let echo6 = match TcpListener::bind("[::1]:0").await {
+        Ok(l) => {
+            let addr = l.local_addr().unwrap();
+            tokio::spawn(async move {
+                while let Ok((mut s, _)) = l.accept().await {
+                    tokio::spawn(async move {
+                        let (mut r, mut w) = s.split();
+                        let _ = tokio::io::copy(&mut r, &mut w).await;
+                    });
+                }
+            });
+            Some(addr)
+        }
+        Err(_) => None,
+    };
+    for b in backends().await {
+        let c = connect_ok(&req(&b)).await;
+        let port = free_port();
+        let id = try_forward(
+            &c,
+            json!({"kind": "dynamic", "bindHost": "localhost", "bindPort": port}),
+        )
+        .await
+        .unwrap();
+        let ok = [5u8, 0];
+
+        let mut domain = vec![9u8];
+        domain.extend_from_slice(b"localhost");
+        let (mut s, rep) = socks(port, &[5, 1, 0], &connect_req(3, &domain, echo.port())).await;
+        assert_eq!(rep, ok, "{}: alan adı", b.name);
+        echo_round_trip(&mut s, b"alan-adi").await;
+
+        let (mut s, rep) = socks(port, &[5, 2, 2, 0], &connect_req(1, &[127, 0, 0, 1], echo.port())).await;
+        assert_eq!(rep, ok, "{}: IPv4", b.name);
+        echo_round_trip(&mut s, b"ipv4").await;
+
+        if let Some(e6) = echo6 {
+            let (mut s, rep) = socks(
+                port,
+                &[5, 1, 0],
+                &connect_req(4, &std::net::Ipv6Addr::LOCALHOST.octets(), e6.port()),
+            )
+            .await;
+            assert_eq!(rep, ok, "{}: IPv6", b.name);
+            echo_round_trip(&mut s, b"ipv6").await;
+        }
+
+        // Yalnızca kullanıcı/parola yöntemi: "kabul edilebilir yöntem yok".
+        assert_eq!(socks(port, &[5, 1, 2], &[]).await.1, [5, 0xFF]);
+        // BIND komutu desteklenmez (7), bilinmeyen adres türü (8).
+        let mut bind = connect_req(1, &[127, 0, 0, 1], echo.port());
+        bind[1] = 2;
+        assert_eq!(socks(port, &[5, 1, 0], &bind).await.1, [5, 7]);
+        let (mut s, _) = socks(port, &[5, 1, 0], &[]).await;
+        s.write_all(&[5, 1, 0, 9]).await.unwrap();
+        let mut reply = [0; 10];
+        tokio::time::timeout(WAIT, s.read_exact(&mut reply))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(reply[..2], [5, 8]);
+        // Hedef bağlantıyı reddeder ya da ad geçersiz: genel hata (1).
+        let refused = connect_req(1, &[127, 0, 0, 1], free_port());
+        assert_eq!(
+            socks(port, &[5, 1, 0], &refused).await.1,
+            [5, 1],
+            "{}: reddeden hedef",
+            b.name
+        );
+        let mut bad = vec![3u8];
+        bad.extend_from_slice(b"a b");
+        assert_eq!(socks(port, &[5, 1, 0], &connect_req(3, &bad, 80)).await.1, [5, 1]);
+
+        stop_forward(&id).await;
+        disconnect(&c).await;
+    }
+}
+
+/// Bağlantı koparsa (TCP kesilir) tüm yönlendirmeler `forward-closed` ile kapanır ve portlar boşalır.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored"]
+async fn forwards_closed_when_connection_drops() {
+    let (closed_l, closed) = collect("forward-closed").await;
+    let (ssh_l, ssh_closed) = collect("ssh-closed").await;
+    let echo = echo_server().await;
+    for b in backends().await {
+        let proxy = Proxy::start((b.host.clone(), b.port)).await;
+        let mut r = req(&b);
+        r["host"] = "127.0.0.1".into();
+        r["port"] = proxy.port.into();
+        let c = connect_ok(&r).await;
+        let (p1, p2) = (free_port(), free_port());
+        let local = try_forward(&c, local_spec(p1, echo)).await.unwrap();
+        let dynamic = try_forward(&c, json!({"kind": "dynamic", "bindHost": "127.0.0.1", "bindPort": p2}))
+            .await
+            .unwrap();
+        let mut s = TcpStream::connect(("127.0.0.1", p1)).await.unwrap();
+        echo_round_trip(&mut s, b"kopmadan once").await;
+
+        drop(proxy);
+        assert!(wait_event(&ssh_closed, "connId", &c).await["reason"].is_string());
+        for id in [&local, &dynamic] {
+            let e = wait_event(&closed, "forwardId", id).await;
+            assert_eq!(e["error"], "SSH bağlantısı kapandı", "{}", b.name);
+            assert!(!listed(id));
+        }
+        // Portlar boşaldı: yeniden dinlenebilir.
+        for p in [p1, p2] {
+            std::net::TcpListener::bind(("127.0.0.1", p))
+                .unwrap_or_else(|e| panic!("{}: port {p} boşalmadı: {e}", b.name));
+        }
+    }
+    app().unlisten(closed_l);
+    app().unlisten(ssh_l);
+}

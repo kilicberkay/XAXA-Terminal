@@ -66,8 +66,13 @@ pub fn drop_conn(app: &AppHandle, state: &ForwardState, conn_id: &str) {
     for id in ids {
         if let Some(e) = map.remove(&id) {
             e.task.abort();
-            let error = Some("SSH bağlantısı kapandı".into());
-            let _ = app.emit("forward-closed", ForwardClosed { forward_id: &id, error });
+            // Olay, dinleyici (port) gerçekten kapandıktan sonra yayılır.
+            let app = app.clone();
+            tauri::async_runtime::spawn(async move {
+                let _ = e.task.await;
+                let error = Some("SSH bağlantısı kapandı".into());
+                let _ = app.emit("forward-closed", ForwardClosed { forward_id: &id, error });
+            });
         }
     }
 }
@@ -276,9 +281,12 @@ async fn serve_socks(mut sock: TcpStream, peer: SocketAddr, handle: &SshHandle) 
 }
 
 #[tauri::command]
-pub fn forward_stop(fwd_state: State<'_, ForwardState>, forward_id: String) -> CmdResult<()> {
-    if let Some(e) = fwd_state.inner.lock().unwrap().remove(&forward_id) {
+pub async fn forward_stop(fwd_state: State<'_, ForwardState>, forward_id: String) -> CmdResult<()> {
+    let entry = fwd_state.inner.lock().unwrap().remove(&forward_id);
+    if let Some(e) = entry {
         e.task.abort();
+        // abort eşzamansızdır; dinleyici görevle düşer. Beklenmezse aynı port hemen yeniden açılamaz.
+        let _ = e.task.await;
     }
     Ok(())
 }
