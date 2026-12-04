@@ -1,0 +1,21 @@
+{
+  "session.lockFailed": "No se pudo bloquear la bóveda: {error}",
+  "session.snippetsLoadFailed": "No se pudieron cargar los fragmentos: {error}",
+  "session.snippetsSaveFailed": "No se pudieron guardar los fragmentos: {error}",
+  "session.profilesLoadFailed": "No se pudieron cargar las sesiones: {error}",
+  "session.shellsLoadFailed": "No se pudieron obtener los shells locales: {error}",
+  "session.localTitle": "Terminal local",
+  "session.forwardsTitle": "Redirección de puertos",
+  "session.maxPanes": "Puedes abrir hasta {max} paneles",
+  "session.splitNeedsConnection": "La conexión debe estar abierta para dividir",
+  "session.unsafeFolder": "Este nombre de carpeta no se puede enviar al terminal",
+  "session.openTerminalFirst": "Abre primero un terminal",
+  "session.connectionLost": "{label}: conexión perdida",
+  "session.connectionLostReason": "{label}: conexión perdida ({reason})",
+  "session.terminalNotOpen": "El terminal no está abierto",
+  "session.saveLogTitle": "Guardar sesión",
+  "session.logFileFilter": "Archivo de registro",
+  "session.logStartFailed": "No se pudo iniciar la grabación: {error}",
+  "session.jumpHost": "host de salto",
+  "session.labeledError": "{label}: {error}"
+}

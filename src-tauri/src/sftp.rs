@@ -18,7 +18,7 @@ use crate::types::{CmdResult, EntryKind, FileEntry};
 
 const TEXT_LIMIT: u64 = 5 * 1024 * 1024;
 const CHUNK: usize = 256 * 1024;
-const CANCELLED: &str = "İptal edildi";
+const CANCELLED: &str = "err.sftp.cancelled";
 
 #[derive(Default)]
 pub struct SftpState {
@@ -45,7 +45,7 @@ pub(crate) async fn session(ssh: &SshState, st: &SftpState, conn_id: &str) -> Cm
         let ch = ssh::open_sftp_channel(ssh, conn_id).await?;
         let s = SftpSession::new(ch.into_stream())
             .await
-            .map_err(|e| format!("SFTP başlatılamadı: {e}"))?;
+            .map_err(|e| crate::err!("err.sftp.start", error = e))?;
         Ok::<_, String>(Arc::new(s))
     })
     .await
@@ -55,17 +55,17 @@ pub(crate) async fn session(ssh: &SshState, st: &SftpState, conn_id: &str) -> Cm
 pub(crate) fn sftp_err(e: SftpError) -> String {
     match &e {
         SftpError::Status(s) => match s.status_code {
-            StatusCode::NoSuchFile => "Dosya veya klasör bulunamadı".into(),
-            StatusCode::PermissionDenied => "Erişim reddedildi".into(),
-            _ if s.error_message.is_empty() => format!("SFTP hatası: {}", s.status_code),
-            _ => format!("SFTP hatası: {}", s.error_message),
+            StatusCode::NoSuchFile => "err.fs.notFound".into(),
+            StatusCode::PermissionDenied => "err.fs.denied".into(),
+            _ if s.error_message.is_empty() => crate::err!("err.sftp.error", error = s.status_code),
+            _ => crate::err!("err.sftp.error", error = s.error_message),
         },
-        _ => format!("SFTP hatası: {e}"),
+        _ => crate::err!("err.sftp.error", error = e),
     }
 }
 
 pub(crate) fn io_err(e: std::io::Error) -> String {
-    format!("Dosya hatası: {e}")
+    crate::err!("err.fs.error", error = e)
 }
 
 fn join(dir: &str, name: &str) -> String {
@@ -173,7 +173,7 @@ pub async fn sftp_remove(
     recursive: bool,
 ) -> CmdResult<()> {
     if matches!(path.trim_end_matches('/'), "" | "." | "..") {
-        return Err("Bu yol silinemez".into());
+        return Err("err.fs.protected".into());
     }
     let s = session(&ssh, &st, &conn_id).await?;
     if !s.symlink_metadata(&path).await.map_err(sftp_err)?.is_dir() {
@@ -181,7 +181,7 @@ pub async fn sftp_remove(
     }
     if !recursive {
         if s.read_dir(&path).await.map_err(sftp_err)?.next().is_some() {
-            return Err("Klasör boş değil".into());
+            return Err("err.fs.notEmpty".into());
         }
         return s.remove_dir(path).await.map_err(sftp_err);
     }
@@ -232,7 +232,7 @@ pub async fn sftp_read_text(
     path: String,
 ) -> CmdResult<String> {
     let s = session(&ssh, &st, &conn_id).await?;
-    let too_big = || "Dosya 5 MiB'tan büyük".to_string();
+    let too_big = || "err.sftp.tooBig".to_string();
     if s.metadata(&path).await.map_err(sftp_err)?.len() > TEXT_LIMIT {
         return Err(too_big());
     }
@@ -242,7 +242,7 @@ pub async fn sftp_read_text(
     if buf.len() as u64 > TEXT_LIMIT {
         return Err(too_big());
     }
-    String::from_utf8(buf).map_err(|_| "Dosya metin değil".to_string())
+    String::from_utf8(buf).map_err(|_| "err.sftp.notText".to_string())
 }
 
 #[tauri::command]
@@ -271,7 +271,7 @@ async fn write_via_temp<R: AsyncRead + Unpin>(
 ) -> CmdResult<()> {
     let (target, perms) = match s.metadata(path).await {
         // Klasörün üzerine taşımada yedekleme adımı klasörü gizli bir ada çevirirdi.
-        Ok(m) if m.is_dir() => return Err(format!("Hedef bir klasör: {path}")),
+        Ok(m) if m.is_dir() => return Err(crate::err!("err.fs.targetIsDir", path = path)),
         Ok(m) => (
             s.canonicalize(path).await.map_err(sftp_err)?,
             m.permissions.map(|p| p & 0o7777),
@@ -419,7 +419,7 @@ fn require_absolute(p: &str) -> CmdResult<PathBuf> {
     if p.is_absolute() {
         Ok(p)
     } else {
-        Err("Yerel yol mutlak olmalı".into())
+        Err("err.fs.localAbsolute".into())
     }
 }
 
@@ -471,7 +471,7 @@ pub async fn sftp_download(
                 for e in s.read_dir(&rdir).await.map_err(sftp_err)? {
                     let name = e.file_name();
                     if !safe_name(&name) {
-                        return Err(format!("Güvensiz dosya adı: {name}"));
+                        return Err(crate::err!("err.fs.unsafeName", name = name));
                     }
                     let rp = join(&rdir, &name);
                     match real_type(&s, &rp, e.file_type()).await? {
@@ -548,7 +548,7 @@ pub async fn sftp_upload(
                     let name = e
                         .file_name()
                         .into_string()
-                        .map_err(|_| "Dosya adı UTF-8 değil".to_string())?;
+                        .map_err(|_| "err.fs.notUtf8".to_string())?;
                     // file_type sembolik bağı izlemez; bağlar atlanır.
                     let ft = e.file_type().await.map_err(io_err)?;
                     if ft.is_dir() {

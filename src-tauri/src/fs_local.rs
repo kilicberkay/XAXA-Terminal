@@ -11,7 +11,7 @@ pub fn fs_home<R: Runtime>(app: AppHandle<R>) -> CmdResult<String> {
     app.path()
         .home_dir()
         .map(|p| p.display().to_string())
-        .map_err(|e| format!("Ev klasörü bulunamadı: {e}"))
+        .map_err(|e| crate::err!("err.fs.home", error = e))
 }
 
 #[cfg(windows)]
@@ -39,9 +39,9 @@ pub fn fs_list(path: String) -> CmdResult<Vec<FileEntry>> {
     }
     let dir = Path::new(&path);
     if !dir.is_absolute() {
-        return Err("Mutlak yol gerekli".into());
+        return Err("err.fs.absolute".into());
     }
-    let read = std::fs::read_dir(dir).map_err(|e| format!("Klasör okunamadı: {e}"))?;
+    let read = std::fs::read_dir(dir).map_err(|e| crate::err!("err.fs.readDir", error = e))?;
 
     let mut entries: Vec<FileEntry> = read
         .filter_map(Result::ok)
@@ -155,10 +155,10 @@ mod tests {
             if rel.is_empty() {
                 continue; // Windows'ta boş yol sürücü listesidir.
             }
-            assert_eq!(fs_list(rel.into()).unwrap_err(), "Mutlak yol gerekli", "{rel:?}");
+            assert_eq!(fs_list(rel.into()).unwrap_err(), "err.fs.absolute", "{rel:?}");
         }
         let missing = fs_list(d.path().join("yok").display().to_string()).unwrap_err();
-        assert!(missing.starts_with("Klasör okunamadı: "), "{missing}");
+        assert!(missing.starts_with("err.fs.readDir|"), "{missing}");
         std::fs::write(d.path().join("dosya"), "").unwrap();
         assert!(fs_list(d.path().join("dosya").display().to_string()).is_err());
     }
@@ -245,7 +245,7 @@ mod tests {
         // root izinlere takılmaz; bu durumda reddetme sınanamaz.
         if std::fs::read_dir(&locked).is_err() {
             let err = fs_list(locked.display().to_string()).unwrap_err();
-            assert!(err.starts_with("Klasör okunamadı: "), "{err}");
+            assert!(err.starts_with("err.fs.readDir|"), "{err}");
             // Üst klasör listelenebilir, kilitli klasör izinleriyle görünür.
             assert_eq!(entry(&list(d.path()), "kilitli").perms, Some(0));
         }

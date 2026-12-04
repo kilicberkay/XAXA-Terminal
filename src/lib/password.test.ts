@@ -34,23 +34,23 @@ describe("passwordScore sınırları", () => {
 
   it("etiketler puanlarla eşleşir, GOOD orta üstü", () => {
     expect(STRENGTH_LABELS).toHaveLength(5);
-    expect(STRENGTH_LABELS[GOOD]).toBe("İyi");
+    expect(STRENGTH_LABELS[GOOD]).toBe("password.strength3");
   });
 });
 
 describe("newPasswordErrors sınırları", () => {
   it("tam MIN_PASSWORD kabul, bir eksik ret; emoji kod noktası sayılır", () => {
     expect(newPasswordErrors("a".repeat(MIN_PASSWORD), "a".repeat(MIN_PASSWORD)).password).toBe("");
-    expect(newPasswordErrors("a".repeat(MIN_PASSWORD - 1), "").password).toBe("En az 10 karakter olmalı");
+    expect(newPasswordErrors("a".repeat(MIN_PASSWORD - 1), "").password).toBe("password.tooShort");
     expect(newPasswordErrors("🔑".repeat(MIN_PASSWORD), "🔑".repeat(MIN_PASSWORD))).toEqual({ password: "", confirm: "" });
   });
 
   it("boş parola ve onay: uzunluk hatası, eşleşme hatası yok", () => {
-    expect(newPasswordErrors("", "")).toEqual({ password: "En az 10 karakter olmalı", confirm: "" });
+    expect(newPasswordErrors("", "")).toEqual({ password: "password.tooShort", confirm: "" });
   });
 
   it("onay büyük/küçük harf ve boşluk duyarlı", () => {
-    expect(newPasswordErrors("abcdefghij", "ABCDEFGHIJ").confirm).toBe("Parolalar eşleşmiyor");
-    expect(newPasswordErrors("abcdefghij", "abcdefghij ").confirm).toBe("Parolalar eşleşmiyor");
+    expect(newPasswordErrors("abcdefghij", "ABCDEFGHIJ").confirm).toBe("password.mismatch");
+    expect(newPasswordErrors("abcdefghij", "abcdefghij ").confirm).toBe("password.mismatch");
   });
 });

@@ -1,0 +1,5 @@
+{
+  "snippetsLib.nameRequired": "الاسم مطلوب",
+  "snippetsLib.nameTooLong": "يجب ألا يتجاوز الاسم {max} حرفًا",
+  "snippetsLib.commandRequired": "الأمر مطلوب"
+}

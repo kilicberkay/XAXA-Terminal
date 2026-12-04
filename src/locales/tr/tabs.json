@@ -1,0 +1,14 @@
+{
+  "tabs.toggleSidebar": "Kenar çubuğunu aç/kapat",
+  "tabs.sidebarShortcut": "Kenar çubuğu ({keys})",
+  "tabs.status.connecting": "bağlanıyor",
+  "tabs.status.connected": "bağlı",
+  "tabs.status.closed": "kapalı",
+  "tabs.closeTab": "Sekmeyi kapat: {title}",
+  "tabs.closeShortcut": "Kapat ({keys})",
+  "tabs.newLocal": "Yeni yerel terminal",
+  "tabs.newLocalShortcut": "Yeni yerel terminal ({keys})",
+  "tabs.multiExecHelp": "Çoklu komut: bir terminale yazılan tüm seçili terminallere gider",
+  "tabs.multiExec": "Çoklu komut",
+  "tabs.forwards": "Port yönlendirme"
+}

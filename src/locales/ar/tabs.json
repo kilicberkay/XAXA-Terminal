@@ -1,0 +1,14 @@
+{
+  "tabs.toggleSidebar": "إظهار/إخفاء الشريط الجانبي",
+  "tabs.sidebarShortcut": "الشريط الجانبي ({keys})",
+  "tabs.status.connecting": "جارٍ الاتصال",
+  "tabs.status.connected": "متصل",
+  "tabs.status.closed": "مغلق",
+  "tabs.closeTab": "إغلاق التبويب: {title}",
+  "tabs.closeShortcut": "إغلاق ({keys})",
+  "tabs.newLocal": "طرفية محلية جديدة",
+  "tabs.newLocalShortcut": "طرفية محلية جديدة ({keys})",
+  "tabs.multiExecHelp": "التنفيذ المتعدد: ما تكتبه في طرفية يُرسل إلى جميع الطرفيات المحددة",
+  "tabs.multiExec": "تنفيذ متعدد",
+  "tabs.forwards": "تمرير المنافذ"
+}

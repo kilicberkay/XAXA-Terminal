@@ -1,0 +1,6 @@
+{
+  "externalEdit.uploaded": "{name} 已上传到服务器",
+  "externalEdit.error": "外部编辑错误",
+  "externalEdit.openFailed": "无法在外部编辑器中打开：{error}",
+  "externalEdit.stopFailed": "无法停止：{error}"
+}

@@ -23,8 +23,30 @@ pub struct FileEntry {
     pub perms: Option<u32>,
 }
 
-/// Komut hatası: kullanıcıya gösterilecek kısa mesaj.
+/// Komut hatası: kullanıcıya gösterilecek kısa mesaj; arayüzde çevrilen `err!` anahtarı ya da düz metin.
 pub type CmdResult<T> = Result<T, String>;
+
+/// Arayüzde çevrilen hata metni: `err.<anahtar>` ya da `err.<anahtar>|{"ad":"değer"}`
+/// (src/lib/i18n.svelte.ts translateError; sözlük src/locales/*/err.json).
+pub fn tr_err(key: &str, params: &[(&str, &dyn std::fmt::Display)]) -> String {
+    if params.is_empty() {
+        return key.into();
+    }
+    let map: serde_json::Map<String, serde_json::Value> =
+        params.iter().map(|(k, v)| (k.to_string(), v.to_string().into())).collect();
+    format!("{key}|{}", serde_json::Value::Object(map))
+}
+
+/// `err!("err.fs.notFound")`, `err!("err.fs.read", error = e)` → [`tr_err`]
+#[macro_export]
+macro_rules! err {
+    ($key:literal) => {
+        String::from($key)
+    };
+    ($key:literal, $($name:ident = $val:expr),+ $(,)?) => {
+        $crate::types::tr_err($key, &[$((stringify!($name), &$val as &dyn std::fmt::Display)),+])
+    };
+}
 
 /// src/lib/api.ts ile sözleşme denetimi için yardımcılar (yalnızca testler).
 #[cfg(test)]
@@ -70,6 +92,16 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn err_keys() {
+        assert_eq!(crate::err!("err.a.b"), "err.a.b");
+        let e = crate::err!("err.a.b", error = "x \"y\"", n = 5);
+        assert_eq!(e, r#"err.a.b|{"error":"x \"y\"","n":"5"}"#);
+        let (key, json) = e.split_once('|').unwrap();
+        assert_eq!(key, "err.a.b");
+        assert_eq!(serde_json::from_str::<serde_json::Value>(json).unwrap(), json!({"error": "x \"y\"", "n": "5"}));
+    }
 
     #[test]
     fn entry_kind_json() {

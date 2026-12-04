@@ -1,0 +1,18 @@
+{
+  "snippets.new": "Nuevo fragmento",
+  "snippets.saved": "Fragmentos guardados",
+  "snippets.noEnterTitle": "{command}\n(No se envía Intro)",
+  "snippets.runLabel": "Ejecutar el fragmento {name}",
+  "snippets.typeLabel": "Escribir el fragmento {name} en el terminal",
+  "snippets.editFor": "Editar: {name}",
+  "snippets.edit": "Editar",
+  "snippets.deleteFor": "Eliminar: {name}",
+  "snippets.empty": "Guarda los comandos que uses con frecuencia; haz clic en uno para enviarlo al terminal activo.",
+  "snippets.editTitle": "Editar fragmento",
+  "snippets.name": "Nombre",
+  "snippets.command": "Comando",
+  "snippets.multilineHelp": "Los comandos de varias líneas se envían línea por línea.",
+  "snippets.executeOnEnter": "Ejecutar con Intro",
+  "snippets.deleteTitle": "Eliminar fragmento",
+  "snippets.deleteConfirm": "Se eliminará el fragmento “{name}”."
+}

@@ -1,0 +1,18 @@
+{
+  "lock.titleSetup": "Créer un mot de passe principal",
+  "lock.titleLocked": "Coffre verrouillé",
+  "lock.titleOpening": "Ouverture du coffre",
+  "lock.stateFailed": "Impossible d’obtenir l’état du coffre : {error}",
+  "lock.retry": "Réessayer",
+  "lock.loading": "Chargement…",
+  "lock.setupInfo": "Vos sessions, mots de passe, entrées known_hosts et commandes sont chiffrés sur cet appareil avec votre mot de passe principal. Si vous l’oubliez, ils <b>ne pourront pas être récupérés</b>.",
+  "lock.legacyMigrate": "Vos sessions existantes seront transférées dans le coffre.",
+  "lock.checkUpdates": "Rechercher automatiquement les mises à jour (seule une requête de version est envoyée à GitHub)",
+  "lock.enterPassword": "Saisissez votre mot de passe principal pour continuer.",
+  "lock.sessionsRunning": "Les sessions ouvertes continuent de s’exécuter en arrière-plan.",
+  "lock.creating": "Création…",
+  "lock.unlocking": "Déverrouillage…",
+  "lock.create": "Créer le coffre",
+  "lock.unlock": "Déverrouiller",
+  "lock.forgot": "J’ai oublié mon mot de passe principal"
+}

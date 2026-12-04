@@ -1,6 +1,7 @@
 <script lang="ts">
   import { untrack } from "svelte";
   import { api, type ServerStats } from "../lib/api";
+  import { fmtNumber, isRtl, locale, t } from "../lib/i18n.svelte";
   import { usagePct } from "./fm/util";
   import Icon from "./Icon.svelte";
 
@@ -64,9 +65,11 @@
     };
   });
 
-  const fmt = [0, 1, 2].map(
-    (d) => new Intl.NumberFormat("tr-TR", { minimumFractionDigits: d, maximumFractionDigits: d }),
+  const fmt = $derived(
+    [0, 1, 2].map((d) => new Intl.NumberFormat(locale(), { minimumFractionDigits: d, maximumFractionDigits: d })),
   );
+  /** Dile göre yüzde: tr "%42", en "42%" */
+  const pct = (v: number, d = 0) => fmtNumber(v / 100, { style: "percent", minimumFractionDigits: d, maximumFractionDigits: d });
   const UNITS = ["B", "KB", "MB", "GB", "TB"];
   const unitOf = (n: number) => Math.min(UNITS.length - 1, Math.max(0, Math.floor(Math.log(n) / Math.log(1024))));
   const inUnit = (n: number, u: number, d: number) => fmt[u === 0 ? 0 : d].format(n / 1024 ** u);
@@ -82,17 +85,22 @@
     const u = unitOf(total);
     return `${inUnit(used, u, 2)} / ${inUnit(total, u, 2)} ${UNITS[u]}`;
   };
-  const bytes = (n: number) => `${fmt[0].format(n)} bayt`;
+  const bytes = (n: number) => t("stats.bytes", { count: n, n: fmt[0].format(n) });
+
+  const perSec = (n: number) => t("stats.bytesPerSec", { count: Math.round(n), n: fmt[0].format(Math.round(n)) });
 
   /** "137 gün", "3 sa 12 dk", "12 dk"; long=true ise gün + saat + dakika */
   function uptime(sec: number, long = false): string {
     const m = Math.floor(sec / 60);
     const h = Math.floor(m / 60);
     const d = Math.floor(h / 24);
-    if (long) return [d && `${d} gün`, (d || h) && `${h % 24} sa`, `${m % 60} dk`].filter(Boolean).join(" ");
-    if (d) return `${d} gün`;
-    if (h) return `${h} sa ${m % 60} dk`;
-    return `${m} dk`;
+    const days = t("stats.days", { count: d });
+    const hours = t("stats.hours", { count: long ? h % 24 : h });
+    const mins = t("stats.minutes", { count: m % 60 });
+    if (long) return [d && days, (d || h) && hours, mins].filter(Boolean).join(" ");
+    if (d) return days;
+    if (h) return `${hours} ${mins}`;
+    return t("stats.minutes", { count: m });
   }
 
   const level = (pct: number) => (pct >= 90 ? "danger" : pct >= 80 ? "warning" : "ok");
@@ -135,22 +143,25 @@
   <div
     class="flex h-7 shrink-0 items-stretch divide-x divide-hairline overflow-x-auto overflow-y-hidden border-t border-line bg-surface text-[11px] whitespace-nowrap text-fg-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden [&>*]:flex [&>*]:shrink-0 [&>*]:items-center [&>*]:gap-1.5 [&>*]:px-2.5"
     role="group"
-    aria-label="Sunucu durumu"
+    aria-label={t("stats.group")}
     onwheel={(e) => {
-      if (!e.deltaX) e.currentTarget.scrollLeft += e.deltaY;
+      // RTL'de scrollLeft sıfırdan negatife gider
+      if (!e.deltaX) e.currentTarget.scrollLeft += isRtl() ? -e.deltaY : e.deltaY;
     }}
   >
     {#if stats.hostname}
-      <span title="{stats.hostname} · {stats.cores} çekirdek">
+      <span title={t("stats.hostTitle", { hostname: stats.hostname, cores: stats.cores })}>
         <Icon name="server" size={12} class="text-muted" />
         <span class="max-w-48 truncate font-medium text-fg">{stats.hostname}</span>
       </span>
     {/if}
 
     <span
-      title="İşlemci: {stats.cpu === null ? 'ölçülüyor' : `%${fmt[1].format(stats.cpu)}`} · {stats.cores} çekirdek · yük (1 dk): {fmt[2].format(
-        stats.load1,
-      )}"
+      title={t("stats.cpuTitle", {
+        cpu: stats.cpu === null ? t("stats.measuring") : pct(stats.cpu, 1),
+        cores: stats.cores,
+        load: fmt[2].format(stats.load1),
+      })}
     >
       <span class="text-muted">CPU</span>
       <svg width={SPARK_W} height={SPARK_H} viewBox="0 0 {SPARK_W} {SPARK_H}" class="text-primary-500" aria-hidden="true">
@@ -161,62 +172,75 @@
         {/if}
       </svg>
       {#if cpu === null}
-        <span class="inline-block min-w-[4ch] text-right text-muted">—</span>
+        <span class="inline-block min-w-[4ch] text-end text-muted">—</span>
       {:else}
         <span
-          class="inline-block min-w-[4ch] text-right tabular-nums"
+          class="inline-block min-w-[4ch] text-end tabular-nums"
           role="meter"
-          aria-label="İşlemci kullanımı"
+          aria-label={t("stats.cpuUsage")}
           aria-valuemin={0}
           aria-valuemax={100}
           aria-valuenow={cpu}
-          aria-valuetext="%{cpu}">%{cpu}</span
+          aria-valuetext={pct(cpu)}>{pct(cpu)}</span
         >
       {/if}
     </span>
 
-    <span title="Bellek: {bytes(stats.memUsed)} / {bytes(stats.memTotal)} (%{mem})">
+    <span title={t("stats.memTitle", { used: bytes(stats.memUsed), total: bytes(stats.memTotal), pct: pct(mem) })}>
       <span class="text-muted">RAM</span>
-      {@render bar("Bellek kullanımı", mem, `%${mem}, ${pair(stats.memUsed, stats.memTotal)}`)}
-      <span class="tabular-nums">{pair(stats.memUsed, stats.memTotal)}</span>
+      {@render bar(t("stats.memUsage"), mem, t("stats.meterText", { pct: pct(mem), value: pair(stats.memUsed, stats.memTotal) }))}
+      <span class="tabular-nums" dir="ltr">{pair(stats.memUsed, stats.memTotal)}</span>
     </span>
 
-    <span title="Gönderilen: {stats.netTx === null ? 'ölçülüyor' : `${bytes(Math.round(stats.netTx))}/sn`}">
+    <span title={t("stats.sentTitle", { value: stats.netTx === null ? t("stats.measuring") : perSec(stats.netTx) })}>
       <Icon name="arrow-up" size={11} class="text-muted" />
-      <span class="sr-only">Gönderilen</span>
-      <span class="inline-block min-w-[9ch] tabular-nums">{rate(stats.netTx)}</span>
+      <span class="sr-only">{t("stats.sent")}</span>
+      <span class="inline-block min-w-[9ch] tabular-nums" dir="ltr">{rate(stats.netTx)}</span>
     </span>
-    <span title="Alınan: {stats.netRx === null ? 'ölçülüyor' : `${bytes(Math.round(stats.netRx))}/sn`}">
+    <span title={t("stats.receivedTitle", { value: stats.netRx === null ? t("stats.measuring") : perSec(stats.netRx) })}>
       <Icon name="arrow-up" size={11} class="rotate-180 text-muted" />
-      <span class="sr-only">Alınan</span>
-      <span class="inline-block min-w-[9ch] tabular-nums">{rate(stats.netRx)}</span>
+      <span class="sr-only">{t("stats.received")}</span>
+      <span class="inline-block min-w-[9ch] tabular-nums" dir="ltr">{rate(stats.netRx)}</span>
     </span>
 
-    <span title="Çalışma süresi: {uptime(stats.uptime, true)}">
-      <span class="text-muted">Açık</span>
+    <span title={t("stats.uptimeTitle", { value: uptime(stats.uptime, true) })}>
+      <span class="text-muted">{t("stats.up")}</span>
       <span class="tabular-nums">{uptime(stats.uptime)}</span>
     </span>
 
     {#if users.length}
-      <span title="Oturumlar: {usersTitle}">
-        <span class="text-muted">Oturum</span>
+      <span title={t("stats.sessionsTitle", { users: usersTitle })}>
+        <span class="text-muted">{t("stats.sessions")}</span>
         <span>
           {#each users.slice(0, MAX_USERS) as u, i (u.name)}
             {#if i}<span class="mx-1 text-muted">·</span>{/if}{u.name}{#if u.sessions > 1}<span class="text-muted tabular-nums"
                 >&nbsp;×{u.sessions}</span
               >{/if}
           {/each}
-          {#if users.length > MAX_USERS}<span class="ml-1 text-muted">+{users.length - MAX_USERS}</span>{/if}
+          {#if users.length > MAX_USERS}<span class="ms-1 text-muted">+{users.length - MAX_USERS}</span>{/if}
         </span>
       </span>
     {/if}
 
     {#each stats.disks as d (d.mount)}
-      {@const pct = usagePct(d.used, d.total)}
-      <span title="{d.mount}: {pair(d.used, d.total)} kullanılıyor (%{pct}) · {bytes(d.used)} / {bytes(d.total)}">
-        <span class="max-w-32 truncate text-muted">{d.mount}</span>
-        {@render bar(`${d.mount} disk kullanımı`, pct, `%${pct}, ${pair(d.used, d.total)}`, "w-8")}
-        <span class="inline-block min-w-[4ch] text-right tabular-nums {textColor[level(pct)]}">%{pct}</span>
+      {@const used = usagePct(d.used, d.total)}
+      <span
+        title={t("stats.diskTitle", {
+          mount: d.mount,
+          value: pair(d.used, d.total),
+          pct: pct(used),
+          used: bytes(d.used),
+          total: bytes(d.total),
+        })}
+      >
+        <span class="max-w-32 truncate text-muted" dir="ltr">{d.mount}</span>
+        {@render bar(
+          t("stats.diskUsage", { mount: d.mount }),
+          used,
+          t("stats.meterText", { pct: pct(used), value: pair(d.used, d.total) }),
+          "w-8",
+        )}
+        <span class="inline-block min-w-[4ch] text-end tabular-nums {textColor[level(used)]}">{pct(used)}</span>
       </span>
     {/each}
   </div>

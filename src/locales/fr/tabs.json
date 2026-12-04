@@ -1,0 +1,14 @@
+{
+  "tabs.toggleSidebar": "Afficher/masquer la barre latérale",
+  "tabs.sidebarShortcut": "Barre latérale ({keys})",
+  "tabs.status.connecting": "connexion",
+  "tabs.status.connected": "connecté",
+  "tabs.status.closed": "fermé",
+  "tabs.closeTab": "Fermer l’onglet : {title}",
+  "tabs.closeShortcut": "Fermer ({keys})",
+  "tabs.newLocal": "Nouveau terminal local",
+  "tabs.newLocalShortcut": "Nouveau terminal local ({keys})",
+  "tabs.multiExecHelp": "Multi-exécution : ce qui est saisi dans un terminal est envoyé à tous les terminaux sélectionnés",
+  "tabs.multiExec": "Multi-exécution",
+  "tabs.forwards": "Redirection de ports"
+}

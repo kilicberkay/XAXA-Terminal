@@ -1,0 +1,14 @@
+{
+  "fmMenu.edit": "Düzenle",
+  "fmMenu.openExternal": "Harici editörde aç",
+  "fmMenu.cdHere": "Terminalde buraya git",
+  "fmMenu.download": "İndir",
+  "fmMenu.uploadEllipsis": "Yükle…",
+  "fmMenu.upload": "Yükle",
+  "fmMenu.rename": "Yeniden adlandır",
+  "fmMenu.permissions": "İzinler…",
+  "fmMenu.delete": "Sil",
+  "fmMenu.copyPath": "Yolu kopyala",
+  "fmMenu.newFolder": "Yeni klasör",
+  "fmMenu.refresh": "Yenile"
+}

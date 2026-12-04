@@ -1,0 +1,6 @@
+{
+  "app.contentProtectionFailed": "Bildschirmaufnahmeschutz konnte nicht aktiviert werden: {error}",
+  "app.connecting": "Verbindung wird hergestellt …",
+  "app.disconnected": "Verbindung getrennt",
+  "app.reconnect": "Erneut verbinden"
+}

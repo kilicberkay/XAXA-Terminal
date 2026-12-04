@@ -46,9 +46,9 @@ pub struct Profile {
 pub(crate) fn load_legacy(path: &Path) -> CmdResult<Vec<ProfileInput>> {
     match fs::read(path) {
         Ok(bytes) => serde_json::from_slice(&bytes)
-            .map_err(|e| format!("Profil dosyası bozuk ({}): {e}", path.display())),
+            .map_err(|e| crate::err!("err.profile.corrupt", path = path.display(), error = e)),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
-        Err(e) => Err(format!("Profil dosyası okunamadı: {e}")),
+        Err(e) => Err(crate::err!("err.profile.read", error = e)),
     }
 }
 
@@ -64,28 +64,28 @@ pub(crate) fn validate(p: &mut ProfileInput) -> CmdResult<()> {
     if p.id.is_empty() {
         p.id = uuid::Uuid::new_v4().to_string();
     } else if uuid::Uuid::parse_str(&p.id).is_err() {
-        return Err("Geçersiz profil kimliği".into());
+        return Err("err.profile.invalidId".into());
     }
     if !(1..=100).contains(&len(&p.name)) || has_ctrl(&p.name) {
-        return Err("Profil adı 1-100 karakter olmalı".into());
+        return Err("err.profile.name".into());
     }
     if !(1..=253).contains(&len(&p.host)) || p.host.chars().any(|c| c.is_whitespace() || c.is_control()) {
-        return Err("Sunucu adresi 1-253 karakter olmalı ve boşluk içermemeli".into());
+        return Err("err.profile.host".into());
     }
     if p.port == 0 {
-        return Err("Port 1-65535 arasında olmalı".into());
+        return Err("err.common.port".into());
     }
     if !(1..=64).contains(&len(&p.username)) || has_ctrl(&p.username) {
-        return Err("Kullanıcı adı 1-64 karakter olmalı".into());
+        return Err("err.profile.username".into());
     }
     if p.group.as_deref().is_some_and(|g| len(g) > 100 || has_ctrl(g)) {
-        return Err("Grup adı en fazla 100 karakter olmalı".into());
+        return Err("err.profile.group".into());
     }
     if p.key_path.as_deref().is_some_and(has_ctrl) {
-        return Err("Geçersiz anahtar dosyası yolu".into());
+        return Err("err.profile.keyPath".into());
     }
     if p.auth == AuthMethod::Key && p.key_path.is_none() {
-        return Err("Anahtar ile kimlik doğrulama için anahtar dosyası gerekli".into());
+        return Err("err.profile.keyRequired".into());
     }
     Ok(())
 }
@@ -110,17 +110,14 @@ pub(crate) fn check_jump(profiles: &[ProfileInput], p: &ProfileInput) -> CmdResu
         return Ok(());
     };
     if jump_id == p.id {
-        return Err("Profil kendisini atlama sunucusu olarak kullanamaz".into());
+        return Err("err.profile.jumpSelf".into());
     }
-    let jump = profiles.iter().find(|o| o.id == jump_id).ok_or("Atlama sunucusu profili bulunamadı")?;
+    let jump = profiles.iter().find(|o| o.id == jump_id).ok_or("err.profile.jumpNotFound")?;
     if jump.jump_profile_id.is_some() {
-        return Err(format!("'{}' kendisi atlama sunucusu kullandığı için atlama sunucusu olamaz", jump.name));
+        return Err(crate::err!("err.profile.jumpChained", name = jump.name));
     }
     if let Some(user) = jump_user(profiles, &p.id) {
-        return Err(format!(
-            "Bu profil '{}' için atlama sunucusu olarak kullanılıyor; kendisi atlama sunucusu kullanamaz",
-            user.name
-        ));
+        return Err(crate::err!("err.profile.jumpInUseNoJump", name = user.name));
     }
     Ok(())
 }
@@ -148,7 +145,7 @@ fn save(d: &mut vault::Payload, profile: ProfileInput) -> CmdResult<Profile> {
 
 fn delete(d: &mut vault::Payload, id: &str) -> CmdResult<()> {
     if let Some(user) = jump_user(&d.profiles, id) {
-        return Err(format!("Bu profil '{}' için atlama sunucusu olarak kullanılıyor", user.name));
+        return Err(crate::err!("err.profile.jumpInUse", name = user.name));
     }
     d.profiles.retain(|p| p.id != id);
     d.secrets.remove(id);
@@ -185,7 +182,7 @@ pub fn secret_clear(profile_id: String) -> CmdResult<()> {
 
 /// ssh.rs için: kasadaki profili kimliğiyle döndürür (atlama sunucusunu çözmek için).
 pub fn get(id: &str) -> CmdResult<ProfileInput> {
-    vault::read(|d| d.profiles.iter().find(|p| p.id == id).cloned().ok_or_else(|| "Profil bulunamadı".into()))
+    vault::read(|d| d.profiles.iter().find(|p| p.id == id).cloned().ok_or_else(|| "err.profile.notFound".into()))
 }
 
 #[cfg(test)]
@@ -266,10 +263,10 @@ mod tests {
 
         let mut own = jump.clone();
         own.jump_profile_id = Some(jump.id.clone());
-        assert!(check_jump(&list, &own).unwrap_err().contains("kendisini"));
+        assert_eq!(check_jump(&list, &own).unwrap_err(), "err.profile.jumpSelf");
 
         target.jump_profile_id = Some(uuid::Uuid::new_v4().to_string());
-        assert!(check_jump(&list, &target).unwrap_err().contains("bulunamadı"));
+        assert_eq!(check_jump(&list, &target).unwrap_err(), "err.profile.jumpNotFound");
 
         // İç içe: atlama profilinin kendisi atlama kullanamaz.
         let other = valid("Diğer");
@@ -284,7 +281,7 @@ mod tests {
         list = vec![jump.clone(), target.clone(), other.clone()];
         let mut jump_with_jump = jump.clone();
         jump_with_jump.jump_profile_id = Some(other.id.clone());
-        assert!(check_jump(&list, &jump_with_jump).unwrap_err().contains("'Hedef'"));
+        assert_eq!(check_jump(&list, &jump_with_jump).unwrap_err(), r#"err.profile.jumpInUseNoJump|{"name":"Hedef"}"#);
 
         // Silme engeli (profile_delete aynı kontrolü kullanır).
         assert_eq!(jump_user(&list, &jump.id).unwrap().name, "Hedef");
@@ -468,7 +465,7 @@ mod tests {
         assert!(save(&mut d, missing).is_err());
         let mut own = target.clone();
         own.jump_profile_id = Some(own.id.clone());
-        assert!(save(&mut d, own).err().unwrap().contains("kendisini"));
+        assert_eq!(save(&mut d, own).err().unwrap(), "err.profile.jumpSelf");
         assert_eq!(d.profiles.len(), 1);
 
         target.jump_profile_id = Some(jump.id.clone());
@@ -489,7 +486,7 @@ mod tests {
 
         // Kullanımdaki atlama profili silinemez (parolası da kalır); önce bağlantı kaldırılmalı.
         d.secrets.insert(jump.id.clone(), vault::Secret("s".into()));
-        assert!(delete(&mut d, &jump.id).unwrap_err().contains("'Hedef'"));
+        assert_eq!(delete(&mut d, &jump.id).unwrap_err(), r#"err.profile.jumpInUse|{"name":"Hedef"}"#);
         assert_eq!((d.profiles.len(), d.secrets.len()), (2, 1));
         target.jump_profile_id = None;
         save(&mut d, target.clone()).unwrap();

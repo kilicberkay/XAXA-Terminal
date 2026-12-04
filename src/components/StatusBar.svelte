@@ -2,6 +2,7 @@
   import { version } from "../../package.json";
   import { app, joinedCount, liveConnections, lockVault, setMultiExec } from "../lib/app.svelte";
   import { toggleTheme, ui } from "../lib/settings.svelte";
+  import { t } from "../lib/i18n.svelte";
   import Icon from "./Icon.svelte";
   import UpdateNotice from "./UpdateNotice.svelte";
 
@@ -9,33 +10,33 @@
 </script>
 
 <footer class="flex h-7 shrink-0 items-center gap-3 border-t border-line bg-surface px-2 text-xs text-subtle">
-  <span class="flex items-center gap-1.5" title="Açık SSH bağlantıları">
+  <span class="flex items-center gap-1.5" title={t("status.openConnections")}>
     <Icon name="plug" size={13} class={live ? "text-success" : ""} />
-    {live} bağlantı
+    {t("status.connections", { count: live })}
   </span>
 
   {#if app.multiExec}
-    <div class="flex items-center gap-2 rounded bg-primary-700 py-0.5 pr-0.5 pl-2 font-medium text-white" role="status">
+    <div class="flex items-center gap-2 rounded bg-primary-700 py-0.5 pe-0.5 ps-2 font-medium text-white" role="status">
       <Icon name="broadcast" size={13} />
-      Çoklu komut açık: {joinedCount()} terminal
+      {t("status.multiExecOn", { count: joinedCount() })}
       <button
         type="button"
         class="rounded px-1.5 py-px hover:bg-white/20 focus-visible:outline-white"
         onclick={() => setMultiExec(false)}
       >
-        Kapat
+        {t("common.close")}
       </button>
     </div>
   {/if}
 
-  <div class="ml-auto flex items-center gap-1">
+  <div class="ms-auto flex items-center gap-1">
     <UpdateNotice />
     <button
       type="button"
       class="btn-icon size-6"
-      aria-label="Kasayı kilitle"
+      aria-label={t("status.lockVault")}
       aria-keyshortcuts="Control+Shift+L"
-      title="Kasayı kilitle (Ctrl+Shift+L)"
+      title={t("status.lockVaultShortcut", { keys: "Ctrl+Shift+L" })}
       onclick={lockVault}
     >
       <Icon name="lock" size={14} />
@@ -43,8 +44,8 @@
     <button
       type="button"
       class="btn-icon size-6"
-      aria-label={ui.dark ? "Açık temaya geç" : "Koyu temaya geç"}
-      title={ui.dark ? "Açık tema" : "Koyu tema"}
+      aria-label={t(ui.dark ? "status.switchLight" : "status.switchDark")}
+      title={t(ui.dark ? "status.lightTheme" : "status.darkTheme")}
       onclick={(e) => toggleTheme(e.currentTarget)}
     >
       <Icon name={ui.dark ? "sun" : "moon"} size={14} />
@@ -52,12 +53,12 @@
     <button
       type="button"
       class="btn-icon size-6"
-      aria-label="Ayarlar"
-      title="Ayarlar"
+      aria-label={t("status.settings")}
+      title={t("status.settings")}
       onclick={() => (app.settingsOpen = true)}
     >
       <Icon name="settings" size={14} />
     </button>
-    <span class="pl-1 font-mono text-muted">v{version}</span>
+    <span class="ps-1 font-mono text-muted">v{version}</span>
   </div>
 </footer>

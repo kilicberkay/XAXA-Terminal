@@ -1,0 +1,34 @@
+{
+  "fmEditor.saved": "Saved",
+  "fmEditor.dialogLabel": "Edit: {path}",
+  "fmEditor.unsavedMark": "unsaved",
+  "fmEditor.saveTitle": "Save (Ctrl+S)",
+  "fmEditor.save": "Save",
+  "fmEditor.close": "Close",
+  "fmEditor.closeTitle": "Close (Esc)",
+  "fmEditor.unsavedChanges": "You have unsaved changes.",
+  "fmEditor.closeWithoutSaving": "Close without saving",
+  "fmEditor.saveAndClose": "Save and close",
+  "fmEditor.content": "File contents",
+  "fmEditor.lines": {
+    "one": "{count} line",
+    "other": "{count} lines"
+  },
+  "fmEditor.chars": {
+    "one": "{count} character",
+    "other": "{count} characters"
+  },
+  "fmEditor.saving": "Saving…",
+  "fmEditor.modified": "Modified",
+  "fmEditor.extUploading": "Uploading…",
+  "fmEditor.extError": "Error: {error}",
+  "fmEditor.extUnknown": "unknown",
+  "fmEditor.extSavedAt": "Saved {time}",
+  "fmEditor.extOpened": "Opened",
+  "fmEditor.extListLabel": "Files open in external editor",
+  "fmEditor.extTitle": "External editor",
+  "fmEditor.extHelp": "Changes you save in the editor are uploaded to the server automatically.",
+  "fmEditor.extStopLabel": "Stop watching {name}",
+  "fmEditor.extStopTitle": "Stop watching and delete the temporary file",
+  "fmEditor.extStop": "Stop"
+}

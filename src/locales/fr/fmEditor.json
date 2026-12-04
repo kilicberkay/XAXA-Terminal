@@ -1,0 +1,36 @@
+{
+  "fmEditor.saved": "Enregistré",
+  "fmEditor.dialogLabel": "Modifier : {path}",
+  "fmEditor.unsavedMark": "non enregistré",
+  "fmEditor.saveTitle": "Enregistrer (Ctrl+S)",
+  "fmEditor.save": "Enregistrer",
+  "fmEditor.close": "Fermer",
+  "fmEditor.closeTitle": "Fermer (Échap)",
+  "fmEditor.unsavedChanges": "Vous avez des modifications non enregistrées.",
+  "fmEditor.closeWithoutSaving": "Fermer sans enregistrer",
+  "fmEditor.saveAndClose": "Enregistrer et fermer",
+  "fmEditor.content": "Contenu du fichier",
+  "fmEditor.lines": {
+    "one": "{count} ligne",
+    "many": "{count} de lignes",
+    "other": "{count} lignes"
+  },
+  "fmEditor.chars": {
+    "one": "{count} caractère",
+    "many": "{count} de caractères",
+    "other": "{count} caractères"
+  },
+  "fmEditor.saving": "Enregistrement…",
+  "fmEditor.modified": "Modifié",
+  "fmEditor.extUploading": "Envoi…",
+  "fmEditor.extError": "Erreur : {error}",
+  "fmEditor.extUnknown": "inconnue",
+  "fmEditor.extSavedAt": "Enregistré {time}",
+  "fmEditor.extOpened": "Ouvert",
+  "fmEditor.extListLabel": "Fichiers ouverts dans l’éditeur externe",
+  "fmEditor.extTitle": "Éditeur externe",
+  "fmEditor.extHelp": "Les modifications enregistrées dans l’éditeur sont envoyées automatiquement vers le serveur.",
+  "fmEditor.extStopLabel": "Arrêter la surveillance de {name}",
+  "fmEditor.extStopTitle": "Arrêter la surveillance et supprimer le fichier temporaire",
+  "fmEditor.extStop": "Arrêter"
+}

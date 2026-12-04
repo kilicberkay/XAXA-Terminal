@@ -1,0 +1,38 @@
+{
+  "stats.group": "Serverstatus",
+  "stats.hostTitle": "{hostname} · {cores} Kerne",
+  "stats.cpuTitle": "CPU: {cpu} · {cores} Kerne · Last (1 Min.): {load}",
+  "stats.measuring": "wird gemessen",
+  "stats.cpuUsage": "CPU-Auslastung",
+  "stats.memTitle": "Speicher: {used} / {total} ({pct})",
+  "stats.memUsage": "Speicherauslastung",
+  "stats.meterText": "{pct}, {value}",
+  "stats.sent": "Gesendet",
+  "stats.sentTitle": "Gesendet: {value}",
+  "stats.received": "Empfangen",
+  "stats.receivedTitle": "Empfangen: {value}",
+  "stats.bytes": {
+    "one": "{n} Byte",
+    "other": "{n} Bytes"
+  },
+  "stats.bytesPerSec": {
+    "one": "{n} Byte/s",
+    "other": "{n} Bytes/s"
+  },
+  "stats.days": {
+    "one": "{count} Tag",
+    "other": "{count} Tage"
+  },
+  "stats.hours": {
+    "other": "{count} Std."
+  },
+  "stats.minutes": {
+    "other": "{count} Min."
+  },
+  "stats.uptimeTitle": "Betriebszeit: {value}",
+  "stats.up": "Laufzeit",
+  "stats.sessionsTitle": "Sitzungen: {users}",
+  "stats.sessions": "Sitzungen",
+  "stats.diskTitle": "{mount}: {value} belegt ({pct}) · {used} / {total}",
+  "stats.diskUsage": "Datenträgerauslastung {mount}"
+}

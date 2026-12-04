@@ -1,5 +1,6 @@
 <script lang="ts">
   import { api, type FileEntry } from "../../lib/api";
+  import { t } from "../../lib/i18n.svelte";
   import { errorText, toast } from "../../lib/toast.svelte";
   import Modal from "../Modal.svelte";
   import { parseOctal, toOctal } from "./util";
@@ -11,8 +12,8 @@
     ondone,
   }: { open?: boolean; connId: string; entries: FileEntry[]; ondone: () => void } = $props();
 
-  const WHO = ["Sahip", "Grup", "Diğer"];
-  const WHAT = ["Okuma", "Yazma", "Çalıştırma"];
+  const WHO = ["fmChmod.owner", "fmChmod.group", "fmChmod.other"];
+  const WHAT = ["fmChmod.read", "fmChmod.write", "fmChmod.execute"];
 
   let mode = $state(0o644);
   let octal = $state("644");
@@ -55,30 +56,30 @@
   }
 </script>
 
-<Modal bind:open title="İzinler">
+<Modal bind:open title={t("fmChmod.title")}>
   <form id="chmod-form" onsubmit={apply} class="space-y-3">
-    <p class="truncate font-mono text-xs text-muted" title={entries.map((e) => e.path).join("\n")}>
-      {entries.length === 1 ? entries[0].path : `${entries.length} öğe`}
+    <p class="truncate font-mono text-xs text-muted" dir="ltr" title={entries.map((e) => e.path).join("\n")}>
+      {entries.length === 1 ? entries[0].path : t("fm.itemCount", { count: entries.length })}
     </p>
     <div class="overflow-hidden rounded-lg border border-line">
       <table class="table table-dense">
         <thead class="bg-wash">
           <tr>
-            <th><span class="sr-only">Kim</span></th>
-            {#each WHAT as w (w)}<th scope="col" class="text-center">{w}</th>{/each}
+            <th><span class="sr-only">{t("fmChmod.who")}</span></th>
+            {#each WHAT as w (w)}<th scope="col" class="text-center">{t(w)}</th>{/each}
           </tr>
         </thead>
         <tbody>
           {#each WHO as who, wi (who)}
             <tr>
-              <th scope="row" class="h-9 text-left text-sm font-medium text-fg-2">{who}</th>
+              <th scope="row" class="h-9 text-start text-sm font-medium text-fg-2">{t(who)}</th>
               {#each WHAT as what, ti (what)}
                 {@const b = bit(wi, ti)}
                 <td class="text-center">
                   <input
                     type="checkbox"
                     class="align-middle"
-                    aria-label="{who}: {what}"
+                    aria-label={t("fmChmod.cell", { who: t(who), what: t(what) })}
                     checked={(mode & b) !== 0}
                     onchange={(e) => toggle(b, e.currentTarget.checked)}
                   />
@@ -90,25 +91,26 @@
       </table>
     </div>
     <div>
-      <label class="label" for="chmod-octal">Sekizlik (octal)</label>
+      <label class="label" for="chmod-octal">{t("fmChmod.octal")}</label>
       <input
         id="chmod-octal"
         class="field w-28 font-mono"
         bind:value={octal}
         oninput={onOctal}
         maxlength="4"
+        dir="ltr"
         aria-invalid={!valid}
         {@attach (el: HTMLInputElement) => void requestAnimationFrame(() => (el.focus(), el.select()))}
       />
       {#if valid}
-        <p class="help">Kutular ve sekizlik değer birbirini günceller.</p>
+        <p class="help">{t("fmChmod.help")}</p>
       {:else}
-        <p class="field-error" role="alert">3 veya 4 haneli sekizlik değer girin (ör. 755).</p>
+        <p class="field-error" role="alert">{t("fmChmod.invalid")}</p>
       {/if}
     </div>
   </form>
   {#snippet footer()}
-    <button type="button" class="btn" onclick={() => (open = false)}>Vazgeç</button>
-    <button type="submit" form="chmod-form" class="btn btn-primary" disabled={!valid || busy}>Uygula</button>
+    <button type="button" class="btn" onclick={() => (open = false)}>{t("fm.cancel")}</button>
+    <button type="submit" form="chmod-form" class="btn btn-primary" disabled={!valid || busy}>{t("fmChmod.apply")}</button>
   {/snippet}
 </Modal>

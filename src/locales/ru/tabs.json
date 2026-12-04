@@ -1,0 +1,14 @@
+{
+  "tabs.toggleSidebar": "Показать или скрыть боковую панель",
+  "tabs.sidebarShortcut": "Боковая панель ({keys})",
+  "tabs.status.connecting": "подключение",
+  "tabs.status.connected": "подключено",
+  "tabs.status.closed": "закрыто",
+  "tabs.closeTab": "Закрыть вкладку: {title}",
+  "tabs.closeShortcut": "Закрыть ({keys})",
+  "tabs.newLocal": "Новый локальный терминал",
+  "tabs.newLocalShortcut": "Новый локальный терминал ({keys})",
+  "tabs.multiExecHelp": "Мультивыполнение: ввод в одном терминале отправляется во все выбранные терминалы",
+  "tabs.multiExec": "Мультивыполнение",
+  "tabs.forwards": "Проброс портов"
+}

@@ -1,0 +1,27 @@
+{
+  "update.managed": "This installation is updated by the package manager (e.g. pacman -Syu).",
+  "update.installFailed": "Could not install the update: {error}",
+  "update.restartFailed": "Could not restart: {error}",
+  "update.badgeTitle": "New version ready: details",
+  "update.title": "Update: v{version}",
+  "update.consentTitle": "Check for updates automatically?",
+  "update.consentText": "Only a version query is sent to GitHub; no identifying information is sent. You can change this in Settings.",
+  "update.no": "No",
+  "update.yes": "Yes",
+  "update.newVersion": "New version",
+  "update.currentVersion": "Current version",
+  "update.releaseDate": "Release date",
+  "update.releaseNotes": "Release notes",
+  "update.restartWarning": "After installation the app restarts and open SSH sessions are closed. The package signature is verified before installation.",
+  "update.restartWarningLive": {
+    "one": "After installation the app restarts and open SSH sessions are closed ({count} connection open now). The package signature is verified before installation.",
+    "other": "After installation the app restarts and open SSH sessions are closed ({count} connections open now). The package signature is verified before installation."
+  },
+  "update.progress": "Download progress",
+  "update.downloading": "Downloading…",
+  "update.downloadingPercent": "Downloading: {percent}",
+  "update.installed": "Update installed. Restart to apply it.",
+  "update.close": "Close",
+  "update.restart": "Restart",
+  "update.install": "Download and install"
+}

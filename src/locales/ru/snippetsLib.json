@@ -1,0 +1,5 @@
+{
+  "snippetsLib.nameRequired": "Укажите название",
+  "snippetsLib.nameTooLong": "Название не должно превышать {max} символов",
+  "snippetsLib.commandRequired": "Укажите команду"
+}

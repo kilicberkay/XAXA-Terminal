@@ -1,6 +1,7 @@
 // Harici editörde açık uzak dosyalar: durum external-edit olayından gelir; "closed" gelince listeden çıkar.
 import { api, onExternalEdit, type ExternalEditStatus } from "./api";
 import { settings } from "./settings.svelte";
+import { t } from "./i18n.svelte";
 import { errorText, toast } from "./toast.svelte";
 
 export interface ExternalEdit {
@@ -33,12 +34,12 @@ function listen(): Promise<unknown> {
       x = externalEdits[externalEdits.length - 1];
     }
     x.status = e.status;
-    x.message = e.message;
+    x.message = e.message === null ? null : errorText(e.message);
     if (e.status === "uploaded") {
       x.savedAt = Date.now();
-      toast(`${x.name} sunucuya yüklendi`, "success", 2000);
+      toast(t("externalEdit.uploaded", { name: x.name }), "success", 2000);
     } else if (e.status === "error") {
-      toast(`${x.name}: ${e.message ?? "harici düzenleme hatası"}`, "error");
+      toast(t("session.labeledError", { label: x.name, error: x.message ?? t("externalEdit.error") }), "error");
     }
   }).catch((e) => {
     listening = null;
@@ -57,7 +58,7 @@ export async function openExternal(connId: string, remotePath: string): Promise<
     if (!externalEdits.some((x) => x.editId === editId))
       externalEdits.push({ editId, connId, remotePath, name: nameOf(remotePath), status: "opened", message: null, savedAt: null });
   } catch (e) {
-    toast(`Harici editörde açılamadı: ${errorText(e)}`, "error");
+    toast(t("externalEdit.openFailed", { error: errorText(e) }), "error");
   }
 }
 
@@ -66,6 +67,6 @@ export async function stopExternal(editId: string): Promise<void> {
     await api.externalEditStop(editId);
     remove(editId);
   } catch (e) {
-    toast(`Durdurulamadı: ${errorText(e)}`, "error");
+    toast(t("externalEdit.stopFailed", { error: errorText(e) }), "error");
   }
 }

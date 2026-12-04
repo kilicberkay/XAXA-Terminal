@@ -3,6 +3,7 @@
   import { SvelteSet } from "svelte/reactivity";
   import { api, type FileEntry } from "../../lib/api";
   import { openExternal } from "../../lib/externalEdits.svelte";
+  import { isRtl, locale, t } from "../../lib/i18n.svelte";
   import { errorText, toast } from "../../lib/toast.svelte";
   import Icon from "../Icon.svelte";
   import Modal from "../Modal.svelte";
@@ -42,7 +43,7 @@
   const remote = $derived(side === "remote");
   const DRAG_MIME = "application/x-xaxa-fm-";
   const HIDDEN_KEY = "xaxa.fm.showHidden";
-  const dateFmt = new Intl.DateTimeFormat("tr-TR", { dateStyle: "short", timeStyle: "short" });
+  const dateFmt = $derived(new Intl.DateTimeFormat(locale(), { dateStyle: "short", timeStyle: "short" }));
 
   let entries = $state<FileEntry[]>([]);
   let loading = $state(false);
@@ -60,7 +61,7 @@
   let menu = $state<{ x: number; y: number; items: MenuItem[] } | null>(null);
   let reqSeq = 0;
 
-  const collator = new Intl.Collator("tr", { numeric: true, sensitivity: "base" });
+  const collator = $derived(new Intl.Collator(locale(), { numeric: true, sensitivity: "base" }));
   const view = $derived.by(() => {
     const q = filter.trim().toLowerCase();
     const list = entries.filter(
@@ -103,7 +104,7 @@
       if (seq !== reqSeq) return;
       error = errorText(e);
       loading = false;
-      toast(`${remote ? "Uzak" : "Yerel"} ana dizin alınamadı: ${error}`, "error");
+      toast(t(remote ? "fm.remoteHomeFailed" : "fm.localHomeFailed", { error }), "error");
     }
   }
 
@@ -261,7 +262,7 @@
   function openMenuAtCursor() {
     const row = document.getElementById(`${uid}-r${cursor}`);
     const r = (row ?? table)?.getBoundingClientRect();
-    if (r) showMenu(r.left + 24, r.top + (row ? r.height : 8));
+    if (r) showMenu(isRtl() ? r.right - 24 : r.left + 24, r.top + (row ? r.height : 8));
   }
 
   function onRowContext(e: MouseEvent, i: number) {
@@ -284,24 +285,24 @@
     const items: MenuItem[] = [];
     if (remote) {
       if (one && one.kind !== "dir") {
-        items.push({ label: "Düzenle", icon: "edit", run: () => openEditor(one) });
-        items.push({ label: "Harici editörde aç", icon: "file", run: () => openExternal(connId, one.path) });
+        items.push({ label: t("fmMenu.edit"), icon: "edit", run: () => openEditor(one) });
+        items.push({ label: t("fmMenu.openExternal"), icon: "file", run: () => openExternal(connId, one.path) });
       }
       if (oncd && (one?.kind === "dir" || !sel.length))
-        items.push({ label: "Terminalde buraya git", icon: "terminal", run: () => oncd(one?.path ?? path) });
-      if (sel.length && ontransfer) items.push({ label: "İndir", icon: "download", run: () => ontransfer(sel) });
-      if (onupload) items.push({ label: "Yükle…", icon: "upload", run: () => onupload(false) });
-      if (one) items.push({ label: "Yeniden adlandır", icon: "pencil", run: () => openPrompt("rename", one) });
+        items.push({ label: t("fmMenu.cdHere"), icon: "terminal", run: () => oncd(one?.path ?? path) });
+      if (sel.length && ontransfer) items.push({ label: t("fmMenu.download"), icon: "download", run: () => ontransfer(sel) });
+      if (onupload) items.push({ label: t("fmMenu.uploadEllipsis"), icon: "upload", run: () => onupload(false) });
+      if (one) items.push({ label: t("fmMenu.rename"), icon: "pencil", run: () => openPrompt("rename", one) });
       if (sel.length) {
-        items.push({ label: "İzinler…", icon: "lock", run: () => openChmod(sel) });
-        items.push({ label: "Sil", icon: "trash", danger: true, run: () => askDelete(sel) });
+        items.push({ label: t("fmMenu.permissions"), icon: "lock", run: () => openChmod(sel) });
+        items.push({ label: t("fmMenu.delete"), icon: "trash", danger: true, run: () => askDelete(sel) });
       }
     } else if (sel.length && ontransfer) {
-      items.push({ label: "Yükle", icon: "upload", run: () => ontransfer(sel) });
+      items.push({ label: t("fmMenu.upload"), icon: "upload", run: () => ontransfer(sel) });
     }
-    items.push({ label: "Yolu kopyala", icon: "copy", sep: items.length > 0, run: () => copyPath(one?.path ?? path) });
-    if (remote) items.push({ label: "Yeni klasör", icon: "folder-plus", run: () => openPrompt("mkdir") });
-    items.push({ label: "Yenile", icon: "refresh", run: refresh });
+    items.push({ label: t("fmMenu.copyPath"), icon: "copy", sep: items.length > 0, run: () => copyPath(one?.path ?? path) });
+    if (remote) items.push({ label: t("fmMenu.newFolder"), icon: "folder-plus", run: () => openPrompt("mkdir") });
+    items.push({ label: t("fmMenu.refresh"), icon: "refresh", run: refresh });
     menu = { x, y, items };
   }
 
@@ -313,9 +314,9 @@
   async function copyPath(p: string) {
     try {
       await navigator.clipboard.writeText(p);
-      toast("Yol kopyalandı", "success");
+      toast(t("fm.pathCopied"), "success");
     } catch (e) {
-      toast(`Kopyalanamadı: ${errorText(e)}`, "error");
+      toast(t("fm.copyFailed", { error: errorText(e) }), "error");
     }
   }
 
@@ -333,10 +334,10 @@
   }
 
   function validateName(name: string): string | null {
-    if (!name) return "Ad boş olamaz.";
-    if (name.includes("/")) return "Ad “/” içeremez.";
-    if (name === "." || name === "..") return "Geçersiz ad.";
-    if (name !== prompt.entry?.name && entries.some((e) => e.name === name)) return "Bu adda bir öğe zaten var.";
+    if (!name) return t("fm.nameEmpty");
+    if (name.includes("/")) return t("fm.nameSlash");
+    if (name === "." || name === "..") return t("fm.nameInvalid");
+    if (name !== prompt.entry?.name && entries.some((e) => e.name === name)) return t("fm.nameExists");
     return null;
   }
 
@@ -451,7 +452,7 @@
 
 <section
   class="flex h-full min-h-0 min-w-0 flex-col bg-surface {dropActive ? 'ring-2 ring-primary-500 ring-inset' : ''}"
-  aria-label={remote ? "Uzak dosyalar" : "Yerel dosyalar"}
+  aria-label={t(remote ? "fm.remoteFiles" : "fm.localFiles")}
   ondragover={(e) => {
     if (!acceptsDrag(e)) return;
     e.preventDefault();
@@ -470,12 +471,13 @@
   <!-- Yol çubuğu -->
   <div class="flex h-9 shrink-0 items-center gap-2 border-b border-line px-2">
     {#if !compact}
-      <span class="eyebrow shrink-0">{remote ? "Uzak" : "Yerel"}</span>
+      <span class="eyebrow shrink-0">{t(remote ? "fm.remote" : "fm.local")}</span>
     {/if}
     <input
       class="field field-sm min-w-0 flex-1 font-mono"
-      aria-label="{remote ? 'Uzak' : 'Yerel'} yol"
-      placeholder={remote ? "/" : "Sürücüler"}
+      aria-label={t(remote ? "fm.remotePath" : "fm.localPath")}
+      placeholder={remote ? "/" : t("fm.drives")}
+      dir="ltr"
       spellcheck="false"
       bind:value={pathInput}
       onkeydown={(e) => {
@@ -487,25 +489,25 @@
 
   <!-- Araç çubuğu + süzgeç (dar panelde süzgeç alt satıra iner) -->
   <div class="flex shrink-0 flex-wrap items-center gap-0.5 border-b border-line px-1.5 py-1">
-    <button type="button" class="btn-icon" aria-label="Yukarı" title="Yukarı (Backspace)" disabled={up === null} onclick={goUp}>
+    <button type="button" class="btn-icon" aria-label={t("fm.up")} title={t("fm.upTitle")} disabled={up === null} onclick={goUp}>
       <Icon name="arrow-up" />
     </button>
-    <button type="button" class="btn-icon" aria-label="Ana dizin" title="Ana dizin" onclick={goHome}>
+    <button type="button" class="btn-icon" aria-label={t("fm.home")} title={t("fm.home")} onclick={goHome}>
       <Icon name="home" />
     </button>
-    <button type="button" class="btn-icon" aria-label="Yenile" title="Yenile (F5)" onclick={refresh}>
+    <button type="button" class="btn-icon" aria-label={t("fm.refresh")} title={t("fm.refreshTitle")} onclick={refresh}>
       <Icon name="refresh" class={loading ? "animate-spin" : ""} />
     </button>
     {#if remote}
       <span class="toolbar-sep mx-0.5" aria-hidden="true"></span>
-      <button type="button" class="btn-icon" aria-label="Yeni klasör" title="Yeni klasör" onclick={() => openPrompt("mkdir")}>
+      <button type="button" class="btn-icon" aria-label={t("fm.newFolder")} title={t("fm.newFolder")} onclick={() => openPrompt("mkdir")}>
         <Icon name="folder-plus" />
       </button>
       {#if onupload}
-        <button type="button" class="btn-icon" aria-label="Dosya yükle" title="Dosya yükle" onclick={() => onupload(false)}>
+        <button type="button" class="btn-icon" aria-label={t("fm.uploadFile")} title={t("fm.uploadFile")} onclick={() => onupload(false)}>
           <Icon name="upload" />
         </button>
-        <button type="button" class="btn-icon" aria-label="Klasör yükle" title="Klasör yükle" onclick={() => onupload(true)}>
+        <button type="button" class="btn-icon" aria-label={t("fm.uploadFolder")} title={t("fm.uploadFolder")} onclick={() => onupload(true)}>
           <Icon name="folder" />
         </button>
       {/if}
@@ -513,8 +515,8 @@
         <button
           type="button"
           class="btn-icon"
-          aria-label="Seçilenleri indir"
-          title="Seçilenleri indir"
+          aria-label={t("fm.downloadSelected")}
+          title={t("fm.downloadSelected")}
           disabled={!selection.length}
           onclick={() => ontransfer(selection)}
         >
@@ -522,17 +524,17 @@
         </button>
       {/if}
     {/if}
-    <div class="ml-auto flex min-w-36 flex-1 items-center gap-0.5 pl-1">
+    <div class="ms-auto flex min-w-36 flex-1 items-center gap-0.5 ps-1">
       <div class="relative min-w-0 flex-1">
-        <Icon name="search" size={12} class="pointer-events-none absolute top-1/2 left-2 -translate-y-1/2 text-muted" />
-        <input class="field field-sm pl-6" placeholder="Süz…" aria-label="Dosya adına göre süz" bind:value={filter} />
+        <Icon name="search" size={12} class="pointer-events-none absolute start-2 top-1/2 -translate-y-1/2 text-muted" />
+        <input class="field field-sm ps-6" placeholder={t("fm.filter")} aria-label={t("fm.filterLabel")} bind:value={filter} />
       </div>
       <button
         type="button"
         class="btn-icon"
-        aria-label="Gizli dosyaları göster"
+        aria-label={t("fm.showHidden")}
         aria-pressed={showHidden}
-        title="Gizli dosyalar"
+        title={t("fm.hiddenFiles")}
         onclick={() => (showHidden = !showHidden)}
       >
         <Icon name={showHidden ? "eye" : "eye-off"} />
@@ -553,7 +555,7 @@
       <div class="empty" role="alert">
         <Icon name="alert" class="text-danger" />
         <p class="break-all text-danger">{error}</p>
-        <button type="button" class="btn btn-sm mt-1" onclick={() => (path ? refresh() : goHome())}>Tekrar dene</button>
+        <button type="button" class="btn btn-sm mt-1" onclick={() => (path ? refresh() : goHome())}>{t("fm.retry")}</button>
       </div>
     {:else}
       <table
@@ -561,19 +563,19 @@
         class="w-full table-fixed border-collapse text-xs outline-none focus-visible:ring-2 focus-visible:ring-primary-500/40 focus-visible:ring-inset"
         role="grid"
         aria-multiselectable="true"
-        aria-label="{remote ? 'Uzak' : 'Yerel'} dosya listesi"
+        aria-label={t(remote ? "fm.remoteList" : "fm.localList")}
         aria-busy={loading}
         aria-activedescendant={cursor >= 0 ? `${uid}-r${cursor}` : undefined}
         tabindex="0"
         onkeydown={onKeydown}
       >
-        <thead class="text-left text-muted">
+        <thead class="text-start text-muted">
           <tr>
-            {@render th("name", "Ad", "")}
-            {@render th("size", "Boyut", "w-20 text-right")}
+            {@render th("name", t("fm.colName"), "")}
+            {@render th("size", t("fm.colSize"), "w-20 text-end")}
             {#if !compact}
-              {@render th("mtime", "Değiştirilme", "w-32")}
-              {@render th("perms", "İzinler", "w-24")}
+              {@render th("mtime", t("fm.colModified"), "w-32")}
+              {@render th("perms", t("fm.colPerms"), "w-24")}
             {/if}
           </tr>
         </thead>
@@ -602,30 +604,32 @@
                     size={14}
                     class={e.kind === "dir" ? "text-primary-500" : "text-muted"}
                   />
-                  <span class="truncate">{e.name}</span>
+                  <span class="truncate" dir="auto">{e.name}</span>
                 </span>
               </td>
-              <td class="px-2 text-right whitespace-nowrap text-muted tabular-nums">
-                {e.kind === "dir" ? "" : formatSize(e.size)}
+              <td class="px-2 text-end whitespace-nowrap text-muted tabular-nums">
+                {#if e.kind !== "dir"}<span dir="ltr">{formatSize(e.size, locale())}</span>{/if}
               </td>
               {#if !compact}
                 <td class="truncate px-2 text-muted tabular-nums">{e.mtime ? dateFmt.format(e.mtime * 1000) : ""}</td>
-                <td class="px-2 font-mono text-[11px] text-muted">{e.perms !== null ? kindChar(e) + rwx(e.perms) : ""}</td>
+                <td class="px-2 font-mono text-[11px] text-muted" dir="ltr">{e.perms !== null ? kindChar(e) + rwx(e.perms) : ""}</td>
               {/if}
             </tr>
           {/each}
         </tbody>
       </table>
       {#if !view.length && !loading && (entries.length || !error)}
-        <p class="empty">{entries.length ? "Eşleşen öğe yok." : "Klasör boş."}</p>
+        <p class="empty">{t(entries.length ? "fm.noMatch" : "fm.emptyFolder")}</p>
       {:else if loading && !entries.length}
-        <p class="empty"><Icon name="refresh" size={14} class="animate-spin" />Yükleniyor…</p>
+        <p class="empty"><Icon name="refresh" size={14} class="animate-spin" />{t("fm.loading")}</p>
       {/if}
     {/if}
   </div>
 
   <div class="flex h-6 shrink-0 items-center border-t border-line px-2 text-[11px] text-muted tabular-nums" aria-live="polite">
-    {view.length} öğe{selection.length ? ` · ${selection.length} seçili` : ""}
+    {t("fm.itemCount", { count: view.length })}{selection.length
+      ? ` · ${t("fm.selectedCount", { count: selection.length })}`
+      : ""}
   </div>
 </section>
 
@@ -634,13 +638,14 @@
 {/if}
 
 {#if remote}
-  <Modal bind:open={promptOpen} title={prompt.mode === "mkdir" ? "Yeni klasör" : "Yeniden adlandır"}>
+  <Modal bind:open={promptOpen} title={t(prompt.mode === "mkdir" ? "fm.newFolder" : "fm.rename")}>
     <form id="{uid}-prompt" onsubmit={submitPrompt}>
-      <label class="label" for="{uid}-name">Ad</label>
+      <label class="label" for="{uid}-name">{t("fm.colName")}</label>
       <input
         id="{uid}-name"
         class="field"
         spellcheck="false"
+        dir="auto"
         bind:value={prompt.value}
         aria-invalid={!!prompt.error}
         aria-describedby="{uid}-name-err"
@@ -649,36 +654,38 @@
       <p id="{uid}-name-err" class="field-error min-h-4" role="alert">{prompt.error ?? ""}</p>
     </form>
     {#snippet footer()}
-      <button type="button" class="btn" onclick={() => (promptOpen = false)}>Vazgeç</button>
+      <button type="button" class="btn" onclick={() => (promptOpen = false)}>{t("fm.cancel")}</button>
       <button type="submit" form="{uid}-prompt" class="btn btn-primary">
-        {prompt.mode === "mkdir" ? "Oluştur" : "Yeniden adlandır"}
+        {t(prompt.mode === "mkdir" ? "fm.create" : "fm.rename")}
       </button>
     {/snippet}
   </Modal>
 
-  <Modal bind:open={deleteOpen} title="Silmeyi onayla">
+  <Modal bind:open={deleteOpen} title={t("fm.deleteTitle")}>
     <p class="mb-3 text-fg-2">
       {#if deleteHasDir}
-        <strong class="text-danger">Klasörler tüm içerikleriyle birlikte kalıcı olarak silinecek.</strong>
+        <strong class="text-danger">{t("fm.deleteDirsWarning")}</strong>
       {:else}
-        Aşağıdaki öğeler kalıcı olarak silinecek.
+        {t("fm.deleteWarning")}
       {/if}
-      Bu işlem geri alınamaz.
+      {t("fm.cannotUndo")}
     </p>
     <ul class="max-h-48 space-y-0.5 overflow-auto rounded-lg border border-line bg-wash p-2 font-mono text-xs text-fg-2">
       {#each deleteTargets.slice(0, 50) as en (en.path)}
         <li class="flex items-center gap-1.5 truncate">
           <Icon name={en.kind === "dir" ? "folder" : en.kind === "symlink" ? "link" : "file"} size={12} class="text-muted" />
-          {en.name}{en.kind === "dir" ? "/ (özyinelemeli)" : ""}
+          <span class="truncate" dir="auto">{en.name}{en.kind === "dir" ? "/" : ""}</span>{en.kind === "dir"
+            ? ` ${t("fm.recursive")}`
+            : ""}
         </li>
       {/each}
-      {#if deleteTargets.length > 50}<li class="text-muted">… ve {deleteTargets.length - 50} öğe daha</li>{/if}
+      {#if deleteTargets.length > 50}<li class="text-muted">{t("fm.andMore", { count: deleteTargets.length - 50 })}</li>{/if}
     </ul>
     {#snippet footer()}
-      <button type="button" class="btn" onclick={() => (deleteOpen = false)} disabled={deleting}>Vazgeç</button>
+      <button type="button" class="btn" onclick={() => (deleteOpen = false)} disabled={deleting}>{t("fm.cancel")}</button>
       <button type="button" class="btn btn-danger" onclick={doDelete} disabled={deleting}>
         <Icon name="trash" size={14} />
-        {deleteTargets.length} öğeyi sil
+        {t("fm.deleteCount", { count: deleteTargets.length })}
       </button>
     {/snippet}
   </Modal>

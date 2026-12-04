@@ -3,6 +3,7 @@
   import { open as openFile } from "@tauri-apps/plugin-dialog";
   import { api, type AuthMethod, type Profile } from "../lib/api";
   import { app, loadProfiles } from "../lib/app.svelte";
+  import { t } from "../lib/i18n.svelte";
   import { errorText, toast } from "../lib/toast.svelte";
   import Icon from "./Icon.svelte";
   import Modal from "./Modal.svelte";
@@ -41,32 +42,32 @@
   let saveSecret = $state(false);
   let secret = $state("");
 
-  const AUTHS: { value: AuthMethod; label: string }[] = [
-    { value: "password", label: "Parola" },
-    { value: "key", label: "Özel anahtar" },
-    { value: "agent", label: "SSH agent" },
+  const AUTHS: { value: AuthMethod; key: string }[] = [
+    { value: "password", key: "profile.authPassword" },
+    { value: "key", key: "profile.authKey" },
+    { value: "agent", key: "profile.authAgent" },
   ];
 
   // Atlama profilinin kendisi atlama kullanamaz (backend kuralı): ne seçenek olur ne de başkasının atlamasıyken atlama alır
   const jumpOptions = $derived(app.profiles.filter((p) => p.id !== f.id && (!p.jumpProfileId || p.id === f.jump)));
   const isJumpHost = $derived(!!f.id && app.profiles.some((p) => p.jumpProfileId === f.id));
-  const secretLabel = $derived(f.auth === "key" ? "Anahtar parolası" : "Parola");
+  const secretLabel = $derived(t(f.auth === "key" ? "profile.passphrase" : "profile.password"));
 
   const groups = $derived([...new Set(app.profiles.map((p) => p.group?.trim()).filter((g) => !!g))].sort());
 
   // Backend kurallarının aynısı; son kontrol yine sunucu tarafında
   const errors = $derived({
-    name: !f.name.trim() ? "Ad gerekli" : f.name.trim().length > 100 ? "Ad en fazla 100 karakter olabilir" : "",
-    host: !f.host.trim() ? "Sunucu gerekli" : /\s/.test(f.host.trim()) ? "Sunucu adresi boşluk içeremez" : "",
-    port: Number.isInteger(f.port) && f.port! >= 1 && f.port! <= 65535 ? "" : "Port 1–65535 arasında olmalı",
-    username: f.username.trim() ? "" : "Kullanıcı adı gerekli",
-    keyPath: f.auth === "key" && !f.keyPath.trim() ? "Özel anahtar dosyası gerekli" : "",
+    name: !f.name.trim() ? t("profile.nameRequired") : f.name.trim().length > 100 ? t("profile.nameTooLong", { max: 100 }) : "",
+    host: !f.host.trim() ? t("profile.hostRequired") : /\s/.test(f.host.trim()) ? t("profile.hostSpaces") : "",
+    port: Number.isInteger(f.port) && f.port! >= 1 && f.port! <= 65535 ? "" : t("profile.portRange"),
+    username: f.username.trim() ? "" : t("profile.usernameRequired"),
+    keyPath: f.auth === "key" && !f.keyPath.trim() ? t("profile.keyFileRequired") : "",
   });
   const err = (k: keyof typeof errors) => (tried ? errors[k] : "");
 
   async function browse(): Promise<void> {
     try {
-      const path = await openFile({ title: "Özel anahtar seç", multiple: false, directory: false });
+      const path = await openFile({ title: t("profile.chooseKey"), multiple: false, directory: false });
       if (typeof path === "string") f.keyPath = path;
     } catch (e) {
       toast(errorText(e), "error");
@@ -93,7 +94,7 @@
       f.id = saved.id; // gizli bilgi kaydı başarısız olursa tekrar denemede kopya oluşmasın
       if (saveSecret && secret && f.auth !== "agent") await api.secretSet(saved.id, secret);
       secret = "";
-      toast("Oturum kaydedildi", "success");
+      toast(t("profile.saved"), "success");
       await loadProfiles();
       onsaved?.(saved);
       open = false;
@@ -108,7 +109,7 @@
     try {
       await api.secretClear(f.id);
       hasSecret = false;
-      toast("Kayıtlı parola silindi", "success");
+      toast(t("profile.secretCleared"), "success");
       await loadProfiles();
     } catch (e) {
       toast(errorText(e), "error");
@@ -118,7 +119,7 @@
 
 <Modal
   bind:open
-  title={init ? "Oturumu düzenle" : "Yeni SSH oturumu"}
+  title={t(init ? "profile.editTitle" : "profile.newTitle")}
   width="max-w-lg"
   onclose={() => {
     secret = "";
@@ -127,7 +128,7 @@
 >
   <form id="profile-form" class="grid grid-cols-6 gap-x-3 gap-y-4" onsubmit={save} novalidate>
     <div class="col-span-3">
-      <label class="label" for="pf-name">Ad</label>
+      <label class="label" for="pf-name">{t("profile.name")}</label>
       <!-- svelte-ignore a11y_autofocus -->
       <input
         id="pf-name"
@@ -141,19 +142,20 @@
       {#if err("name")}<p id="pf-name-err" class="field-error">{err("name")}</p>{/if}
     </div>
     <div class="col-span-3">
-      <label class="label" for="pf-group">Grup</label>
-      <input id="pf-group" class="field" bind:value={f.group} list="pf-groups" placeholder="İsteğe bağlı" />
+      <label class="label" for="pf-group">{t("profile.group")}</label>
+      <input id="pf-group" class="field" bind:value={f.group} list="pf-groups" placeholder={t("profile.optional")} />
       <datalist id="pf-groups">
         {#each groups as g (g)}<option value={g}></option>{/each}
       </datalist>
     </div>
     <div class="col-span-4">
-      <label class="label" for="pf-host">Sunucu</label>
+      <label class="label" for="pf-host">{t("profile.host")}</label>
       <input
         id="pf-host"
         class="field font-mono"
+        dir="ltr"
         bind:value={f.host}
-        placeholder="ornek.com veya 10.0.0.5"
+        placeholder={t("profile.hostPlaceholder")}
         spellcheck="false"
         aria-invalid={!!err("host")}
         aria-describedby={err("host") ? "pf-host-err" : undefined}
@@ -161,10 +163,11 @@
       {#if err("host")}<p id="pf-host-err" class="field-error">{err("host")}</p>{/if}
     </div>
     <div class="col-span-2">
-      <label class="label" for="pf-port">Port</label>
+      <label class="label" for="pf-port">{t("profile.port")}</label>
       <input
         id="pf-port"
         class="field font-mono"
+        dir="ltr"
         type="number"
         min="1"
         max="65535"
@@ -175,10 +178,11 @@
       {#if err("port")}<p id="pf-port-err" class="field-error">{err("port")}</p>{/if}
     </div>
     <div class="col-span-6">
-      <label class="label" for="pf-user">Kullanıcı adı</label>
+      <label class="label" for="pf-user">{t("profile.username")}</label>
       <input
         id="pf-user"
         class="field font-mono"
+        dir="ltr"
         bind:value={f.username}
         spellcheck="false"
         autocomplete="off"
@@ -189,46 +193,45 @@
     </div>
 
     <div class="col-span-6">
-      <label class="label" for="pf-jump">Atlama sunucusu (ProxyJump)</label>
+      <label class="label" for="pf-jump">{t("profile.jump")}</label>
       <select id="pf-jump" class="field" bind:value={f.jump} disabled={isJumpHost} aria-describedby="pf-jump-help">
-        <option value="">Yok</option>
+        <option value="">{t("profile.jumpNone")}</option>
         {#each jumpOptions as p (p.id)}
           <option value={p.id}>{p.name} ({p.username}@{p.host})</option>
         {/each}
       </select>
       <p id="pf-jump-help" class="help">
-        {isJumpHost
-          ? "Bu oturum başka oturumlar için atlama sunucusu; kendisi atlama kullanamaz."
-          : "Bağlantı önce seçilen sunucu üzerinden kurulur. Atlama kullanan oturumlar listelenmez."}
+        {t(isJumpHost ? "profile.jumpIsHost" : "profile.jumpHelp")}
       </p>
     </div>
 
     <div class="col-span-6">
-      <span class="label" id="pf-auth">Kimlik doğrulama</span>
+      <span class="label" id="pf-auth">{t("profile.auth")}</span>
       <div class="segmented" role="group" aria-labelledby="pf-auth">
         {#each AUTHS as a (a.value)}
           <button type="button" class="segment" aria-pressed={f.auth === a.value} onclick={() => (f.auth = a.value)}>
-            {a.label}
+            {t(a.key)}
           </button>
         {/each}
       </div>
-      {#if f.auth === "agent"}<p class="help">Çalışan SSH agent'taki anahtarlar kullanılır.</p>{/if}
+      {#if f.auth === "agent"}<p class="help">{t("profile.agentHelp")}</p>{/if}
     </div>
 
     {#if f.auth === "key"}
       <div class="col-span-6">
-        <label class="label" for="pf-key">Özel anahtar dosyası</label>
+        <label class="label" for="pf-key">{t("profile.keyFile")}</label>
         <div class="flex gap-2">
           <input
             id="pf-key"
             class="field font-mono text-xs"
+            dir="ltr"
             bind:value={f.keyPath}
             placeholder="~/.ssh/id_ed25519"
             spellcheck="false"
             aria-invalid={!!err("keyPath")}
             aria-describedby={err("keyPath") ? "pf-key-err" : undefined}
           />
-          <button type="button" class="btn shrink-0" onclick={browse}>Gözat</button>
+          <button type="button" class="btn shrink-0" onclick={browse}>{t("profile.browse")}</button>
         </div>
         {#if err("keyPath")}<p id="pf-key-err" class="field-error">{err("keyPath")}</p>{/if}
       </div>
@@ -238,19 +241,19 @@
       <div class="col-span-6 space-y-3 rounded-lg border border-line p-3">
         <label class="check">
           <input type="checkbox" bind:checked={saveSecret} />
-          {f.auth === "key" ? "Anahtar parolasını" : "Parolayı"} kasaya kaydet
+          {t(f.auth === "key" ? "profile.savePassphrase" : "profile.savePassword")}
         </label>
         {#if saveSecret}
           <div>
             <label class="label" for="pf-secret">{secretLabel}</label>
             <input id="pf-secret" class="field" type="password" bind:value={secret} autocomplete="off" aria-describedby="pf-secret-help" />
-            <p id="pf-secret-help" class="help">Ana parolanızla şifrelenen kasada saklanır; bağlanırken sorulmaz.</p>
+            <p id="pf-secret-help" class="help">{t("profile.secretHelp")}</p>
           </div>
         {/if}
         {#if hasSecret && f.id}
           <div class="flex items-center justify-between gap-2">
-            <span class="badge"><Icon name="lock" size={11} />Kasada kayıtlı parola var</span>
-            <button type="button" class="btn btn-ghost btn-sm text-danger" onclick={clearSecret}>Kayıtlı parolayı sil</button>
+            <span class="badge"><Icon name="lock" size={11} />{t("profile.hasSecret")}</span>
+            <button type="button" class="btn btn-ghost btn-sm text-danger" onclick={clearSecret}>{t("profile.clearSecret")}</button>
           </div>
         {/if}
       </div>
@@ -258,7 +261,7 @@
   </form>
 
   {#snippet footer()}
-    <button type="button" class="btn" onclick={() => (open = false)}>Vazgeç</button>
-    <button type="submit" form="profile-form" class="btn btn-primary" disabled={busy}>Kaydet</button>
+    <button type="button" class="btn" onclick={() => (open = false)}>{t("common.dismiss")}</button>
+    <button type="submit" form="profile-form" class="btn btn-primary" disabled={busy}>{t("common.save")}</button>
   {/snippet}
 </Modal>

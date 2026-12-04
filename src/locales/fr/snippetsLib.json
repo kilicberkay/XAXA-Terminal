@@ -1,0 +1,5 @@
+{
+  "snippetsLib.nameRequired": "Le nom est obligatoire",
+  "snippetsLib.nameTooLong": "Le nom ne doit pas dépasser {max} caractères",
+  "snippetsLib.commandRequired": "La commande est obligatoire"
+}

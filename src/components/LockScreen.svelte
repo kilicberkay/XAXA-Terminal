@@ -2,6 +2,7 @@
   import { onMount, tick } from "svelte";
   import { api } from "../lib/api";
   import { app, initVault, vaultOpened } from "../lib/app.svelte";
+  import { rich, t } from "../lib/i18n.svelte";
   import { newPasswordErrors } from "../lib/password";
   import { settings } from "../lib/settings.svelte";
   import { errorText } from "../lib/toast.svelte";
@@ -87,45 +88,47 @@
               XAXA Terminal
             </p>
             <h1 id="lock-title" class="mt-1 text-lg font-semibold text-fg-strong">
-              {setup ? "Ana parola oluşturun" : app.vault === "locked" ? "Kasa kilitli" : "Kasa açılıyor"}
+              {t(setup ? "lock.titleSetup" : app.vault === "locked" ? "lock.titleLocked" : "lock.titleOpening")}
             </h1>
           </div>
         </div>
 
         {#if app.vault === "loading"}
           {#if app.vaultError}
-            <p class="field-error mb-3 text-center" role="alert">Kasa durumu alınamadı: {app.vaultError}</p>
-            <button type="button" class="btn w-full" onclick={initVault}><Icon name="refresh" size={14} />Tekrar dene</button>
+            <p class="field-error mb-3 text-center" role="alert">{t("lock.stateFailed", { error: app.vaultError })}</p>
+            <button type="button" class="btn w-full" onclick={initVault}
+              ><Icon name="refresh" size={14} />{t("lock.retry")}</button
+            >
           {:else}
             <p class="flex items-center justify-center gap-2 text-sm text-muted" role="status">
-              <Icon name="refresh" size={14} class="animate-spin" />Yükleniyor…
+              <Icon name="refresh" size={14} class="animate-spin" />{t("lock.loading")}
             </p>
           {/if}
         {:else}
           <form class="space-y-4" onsubmit={submit} novalidate>
             {#if setup}
               <p class="text-sm text-fg-2">
-                Oturumlarınız, parolalarınız, known_hosts kayıtları ve komutlarınız bu cihazda ana parolanızla şifrelenir.
-                Parolayı unutursanız <strong class="text-fg-strong">kurtarılamaz</strong>.
+                {#each rich("lock.setupInfo") as s, i (i)}{#if s.tag}<strong class="text-fg-strong">{s.text}</strong
+                    >{:else}{s.text}{/if}{/each}
               </p>
               {#if app.legacyProfiles}
                 <p class="flex items-center gap-2 rounded-lg bg-accent-soft px-3 py-2 text-xs text-fg-2">
-                  <Icon name="info" size={14} class="text-link" />Mevcut oturumlarınız kasaya taşınacak.
+                  <Icon name="info" size={14} class="text-link" />{t("lock.legacyMigrate")}
                 </p>
               {/if}
               <NewPassword id="lock-new" bind:value={password} bind:confirm {tried} disabled={busy} />
               <label class="check items-start text-xs">
                 <input type="checkbox" class="mt-0.5" bind:checked={checkUpdates} disabled={busy} />
-                Güncellemeleri otomatik denetle (yalnızca GitHub'a sürüm sorgusu gönderilir)
+                {t("lock.checkUpdates")}
               </label>
             {:else}
               <p class="text-center text-sm text-fg-2">
-                Devam etmek için ana parolanızı girin.
-                {#if app.tabs.length}<br /><span class="text-xs text-muted">Açık oturumlar arka planda çalışıyor.</span>{/if}
+                {t("lock.enterPassword")}
+                {#if app.tabs.length}<br /><span class="text-xs text-muted">{t("lock.sessionsRunning")}</span>{/if}
               </p>
               <PasswordInput
                 id="lock-pw"
-                label="Ana parola"
+                label={t("password.master")}
                 bind:value={password}
                 autocomplete="current-password"
                 {error}
@@ -136,16 +139,16 @@
 
             <button type="submit" class="btn btn-primary h-9 w-full" disabled={busy || !password}>
               {#if busy}
-                <Icon name="refresh" size={14} class="animate-spin" />{setup ? "Oluşturuluyor…" : "Açılıyor…"}
+                <Icon name="refresh" size={14} class="animate-spin" />{t(setup ? "lock.creating" : "lock.unlocking")}
               {:else}
-                <Icon name={setup ? "shield" : "key"} size={14} />{setup ? "Kasayı oluştur" : "Kilidi aç"}
+                <Icon name={setup ? "shield" : "key"} size={14} />{t(setup ? "lock.create" : "lock.unlock")}
               {/if}
             </button>
           </form>
           {#if !setup}
             <div class="mt-3 text-center">
               <button type="button" class="btn btn-ghost btn-sm text-muted" onclick={() => (resetOpen = true)}>
-                Ana parolamı unuttum
+                {t("lock.forgot")}
               </button>
             </div>
           {/if}

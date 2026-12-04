@@ -1,0 +1,28 @@
+{
+  "sshImport.usernameRequired": "Username is required",
+  "sshImport.importedFailed": {
+    "one": "{count} session imported, {failed} failed",
+    "other": "{count} sessions imported, {failed} failed"
+  },
+  "sshImport.imported": {
+    "one": "{count} session imported",
+    "other": "{count} sessions imported"
+  },
+  "sshImport.title": "Import ~/.ssh/config",
+  "sshImport.empty": "No importable Host entries found in ~/.ssh/config (entries with wildcards are skipped).",
+  "sshImport.group": "Group",
+  "sshImport.optional": "Optional",
+  "sshImport.select": "Select",
+  "sshImport.name": "Name",
+  "sshImport.connection": "Connection",
+  "sshImport.key": "Key",
+  "sshImport.importRow": "Import {name}",
+  "sshImport.exists": "Already exists",
+  "sshImport.userPlaceholder": "user",
+  "sshImport.usernameFor": "{name} username",
+  "sshImport.importCount": {
+    "one": "Import {count} session",
+    "other": "Import {count} sessions"
+  },
+  "sshImport.import": "Import"
+}

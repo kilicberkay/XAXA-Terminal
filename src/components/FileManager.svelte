@@ -4,6 +4,7 @@
   import { open as openDialog } from "@tauri-apps/plugin-dialog";
   import { onMount, untrack } from "svelte";
   import { api } from "../lib/api";
+  import { rich, t } from "../lib/i18n.svelte";
   import { errorText, toast } from "../lib/toast.svelte";
   import { enqueue, type TransferDirection } from "../lib/transfers.svelte";
   import ExternalEditList from "./fm/ExternalEditList.svelte";
@@ -61,7 +62,7 @@
 
   async function transfer(direction: TransferDirection, sources: Source[], targetDir: string) {
     if (!sources.length) return;
-    if (!targetDir) return toast("Hedef klasör seçilmedi.", "error");
+    if (!targetDir) return toast(t("fm.noTargetDir"), "error");
     let existing: Set<string>;
     try {
       const list = direction === "upload" ? await api.sftpList(connId, targetDir) : await api.fsList(targetDir);
@@ -73,7 +74,7 @@
     for (const s of sources) {
       // Sunucudan gelen ad yerel yola eklenir: "../" gibi adlar reddedilir
       if (!isSafeName(s.name)) {
-        toast(`Geçersiz ad atlandı: ${s.name}`, "error");
+        toast(t("fm.invalidNameSkipped", { name: s.name }), "error");
         continue;
       }
       if (existing.has(s.name)) {
@@ -97,7 +98,7 @@
   async function download(sources: Source[]) {
     if (layout === "dual") return transfer("download", sources, localPath);
     try {
-      const dest = await openDialog({ directory: true, title: "İndirme klasörünü seçin" });
+      const dest = await openDialog({ directory: true, title: t("fm.pickDownloadDir") });
       if (dest) await transfer("download", sources, dest);
     } catch (e) {
       toast(errorText(e), "error");
@@ -107,8 +108,8 @@
   async function pickUpload(directory: boolean) {
     try {
       const picked = directory
-        ? await openDialog({ directory: true, title: "Yüklenecek klasörü seçin" })
-        : await openDialog({ multiple: true, title: "Yüklenecek dosyaları seçin" });
+        ? await openDialog({ directory: true, title: t("fm.pickUploadDir") })
+        : await openDialog({ multiple: true, title: t("fm.pickUploadFiles") });
       const paths = picked === null ? [] : Array.isArray(picked) ? picked : [picked];
       await upload(paths.map((p) => ({ path: p, name: baseName(p) })));
     } catch (e) {
@@ -155,18 +156,18 @@
         <button
           type="button"
           class="btn h-auto w-full flex-col gap-1 px-1 py-2 text-[11px]"
-          title="Yerel seçimi uzak klasöre yükle"
+          title={t("fm.uploadSelectionTitle")}
           onclick={() => upload(localPane?.getSelected() ?? [])}
         >
-          <Icon name="arrow-right" size={14} /> Yükle
+          <Icon name="arrow-right" size={14} class="rtl:-scale-x-100" /> {t("fm.upload")}
         </button>
         <button
           type="button"
           class="btn h-auto w-full flex-col gap-1 px-1 py-2 text-[11px]"
-          title="Uzak seçimi yerel klasöre indir"
+          title={t("fm.downloadSelectionTitle")}
           onclick={() => download(remotePane?.getSelected() ?? [])}
         >
-          <Icon name="arrow-left" size={14} /> İndir
+          <Icon name="arrow-left" size={14} class="rtl:-scale-x-100" /> {t("fm.download")}
         </button>
       </div>
       <div class="min-w-0 flex-1" bind:this={remoteBox}>
@@ -200,16 +201,21 @@
   <TransferList {connId} />
 </div>
 
-<Modal bind:open={owOpen} title="Dosya zaten var" onclose={() => ow && answer(false)}>
+<Modal bind:open={owOpen} title={t("fm.overwriteTitle")} onclose={() => ow && answer(false)}>
   {#if ow}
-    <p class="mb-3 text-fg-2"><strong class="font-mono font-medium break-all text-fg-strong">{ow.name}</strong> hedef klasörde zaten var.</p>
+    <p class="mb-3 text-fg-2">
+      {#each rich("fm.overwriteText", { name: ow.name }) as s}{#if s.tag === "b"}<strong
+            class="font-mono font-medium break-all text-fg-strong"
+            dir="auto">{s.text}</strong
+          >{:else}{s.text}{/if}{/each}
+    </p>
     <label class="check">
       <input type="checkbox" bind:checked={ow.all} />
-      Kalan çakışmalar için de uygula
+      {t("fm.overwriteApplyAll")}
     </label>
   {/if}
   {#snippet footer()}
-    <button type="button" class="btn" onclick={() => answer(false)}>Atla</button>
-    <button type="button" class="btn btn-danger" onclick={() => answer(true)}>Üzerine yaz</button>
+    <button type="button" class="btn" onclick={() => answer(false)}>{t("fm.skip")}</button>
+    <button type="button" class="btn btn-danger" onclick={() => answer(true)}>{t("fm.overwrite")}</button>
   {/snippet}
 </Modal>

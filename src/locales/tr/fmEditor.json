@@ -1,0 +1,32 @@
+{
+  "fmEditor.saved": "Kaydedildi",
+  "fmEditor.dialogLabel": "Düzenle: {path}",
+  "fmEditor.unsavedMark": "kaydedilmemiş",
+  "fmEditor.saveTitle": "Kaydet (Ctrl+S)",
+  "fmEditor.save": "Kaydet",
+  "fmEditor.close": "Kapat",
+  "fmEditor.closeTitle": "Kapat (Esc)",
+  "fmEditor.unsavedChanges": "Kaydedilmemiş değişiklikler var.",
+  "fmEditor.closeWithoutSaving": "Kaydetmeden kapat",
+  "fmEditor.saveAndClose": "Kaydet ve kapat",
+  "fmEditor.content": "Dosya içeriği",
+  "fmEditor.lines": {
+    "other": "{count} satır"
+  },
+  "fmEditor.chars": {
+    "other": "{count} karakter"
+  },
+  "fmEditor.saving": "Kaydediliyor…",
+  "fmEditor.modified": "Değiştirildi",
+  "fmEditor.extUploading": "Yükleniyor…",
+  "fmEditor.extError": "Hata: {error}",
+  "fmEditor.extUnknown": "bilinmiyor",
+  "fmEditor.extSavedAt": "Kaydedildi {time}",
+  "fmEditor.extOpened": "Açıldı",
+  "fmEditor.extListLabel": "Harici editörde açık dosyalar",
+  "fmEditor.extTitle": "Harici editör",
+  "fmEditor.extHelp": "Editörde kaydettiğiniz değişiklikler sunucuya otomatik yüklenir.",
+  "fmEditor.extStopLabel": "{name} izlemesini durdur",
+  "fmEditor.extStopTitle": "İzlemeyi durdur ve geçici dosyayı sil",
+  "fmEditor.extStop": "Durdur"
+}

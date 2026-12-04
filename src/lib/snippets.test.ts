@@ -5,12 +5,12 @@ import { mergeSnippets, NAME_MAX, parseSnippets, snippetError } from "./snippets
 describe("snippetError uç durumları", () => {
   it("ad sınırı kırpılmış uzunluğa uygulanır", () => {
     expect(snippetError(`  ${"a".repeat(NAME_MAX)}  `, "ls")).toBeNull();
-    expect(snippetError("a".repeat(NAME_MAX + 1), "ls")).toBe("Ad en fazla 60 karakter olabilir");
+    expect(snippetError("a".repeat(NAME_MAX + 1), "ls")).toBe("snippetsLib.nameTooLong");
   });
 
   it("hata önceliği: ad, sonra komut", () => {
-    expect(snippetError("", "")).toBe("Ad gerekli");
-    expect(snippetError("ad", "\t")).toBe("Komut gerekli");
+    expect(snippetError("", "")).toBe("snippetsLib.nameRequired");
+    expect(snippetError("ad", "\t")).toBe("snippetsLib.commandRequired");
   });
 });
 

@@ -32,7 +32,7 @@ async fn forward_bind_errors_and_port_reuse() {
         let busy = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let busy_port = busy.local_addr().unwrap().port();
         let res = try_forward(&c, local_spec(busy_port, echo)).await;
-        assert!(res.as_ref().is_err_and(|e| e.contains("zaten kullanımda")), "{res:?}");
+        assert!(res.as_ref().is_err_and(|e| e.starts_with("err.forward.inUse|")), "{res:?}");
         drop(busy);
         for (k, v) in [
             ("bindHost", json!("bir.alan.adi")),
@@ -244,7 +244,7 @@ async fn forwards_closed_when_connection_drops() {
         assert!(wait_event(&ssh_closed, "connId", &c).await["reason"].is_string());
         for id in [&local, &dynamic] {
             let e = wait_event(&closed, "forwardId", id).await;
-            assert_eq!(e["error"], "SSH bağlantısı kapandı", "{}", b.name);
+            assert_eq!(e["error"], "err.ssh.closed", "{}", b.name);
             assert!(!listed(id));
         }
         // Portlar boşaldı: yeniden dinlenebilir.

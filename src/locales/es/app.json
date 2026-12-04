@@ -1,0 +1,6 @@
+{
+  "app.contentProtectionFailed": "No se pudo activar la protección contra captura de pantalla: {error}",
+  "app.connecting": "Conectando…",
+  "app.disconnected": "Conexión perdida",
+  "app.reconnect": "Reconectar"
+}

@@ -1,0 +1,18 @@
+{
+  "lock.titleSetup": "Crea una contraseña maestra",
+  "lock.titleLocked": "Bóveda bloqueada",
+  "lock.titleOpening": "Abriendo la bóveda",
+  "lock.stateFailed": "No se pudo obtener el estado de la bóveda: {error}",
+  "lock.retry": "Reintentar",
+  "lock.loading": "Cargando…",
+  "lock.setupInfo": "Tus sesiones, contraseñas, entradas de known_hosts y comandos se cifran en este dispositivo con tu contraseña maestra. Si la olvidas, <b>no se podrán recuperar</b>.",
+  "lock.legacyMigrate": "Tus sesiones existentes se trasladarán a la bóveda.",
+  "lock.checkUpdates": "Buscar actualizaciones automáticamente (solo se envía una consulta de versión a GitHub)",
+  "lock.enterPassword": "Introduce tu contraseña maestra para continuar.",
+  "lock.sessionsRunning": "Las sesiones abiertas siguen ejecutándose en segundo plano.",
+  "lock.creating": "Creando…",
+  "lock.unlocking": "Desbloqueando…",
+  "lock.create": "Crear bóveda",
+  "lock.unlock": "Desbloquear",
+  "lock.forgot": "He olvidado mi contraseña maestra"
+}

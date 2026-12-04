@@ -31,6 +31,7 @@ const DEFAULTS = {
   restoreTabs: true,
   autoReconnect: true,
   checkUpdates: null,
+  language: "system",
 };
 
 beforeEach(() => {
@@ -69,6 +70,7 @@ describe("yükleme", () => {
       restoreTabs: false,
       autoReconnect: false,
       checkUpdates: true,
+      language: "pt-BR",
     };
     expect({ ...(await load(v)).settings }).toEqual(v);
   });
@@ -115,6 +117,9 @@ describe("yükleme", () => {
     ["checkUpdates", false, false],
     ["checkUpdates", "true", null],
     ["checkUpdates", 1, null],
+    ["language", "ar", "ar"],
+    ["language", "pt", "system"],
+    ["language", 7, "system"],
   ])("%s = %j → %j", async (key, value, expected) => {
     const m = await load(`{"${key}": ${value === 1e400 ? "1e400" : JSON.stringify(value)}}`, true);
     expect(m.settings[key as keyof typeof m.settings]).toEqual(expected);

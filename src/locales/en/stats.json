@@ -1,0 +1,38 @@
+{
+  "stats.group": "Server status",
+  "stats.hostTitle": "{hostname} · {cores} cores",
+  "stats.cpuTitle": "CPU: {cpu} · {cores} cores · load (1 min): {load}",
+  "stats.measuring": "measuring",
+  "stats.cpuUsage": "CPU usage",
+  "stats.memTitle": "Memory: {used} / {total} ({pct})",
+  "stats.memUsage": "Memory usage",
+  "stats.meterText": "{pct}, {value}",
+  "stats.sent": "Sent",
+  "stats.sentTitle": "Sent: {value}",
+  "stats.received": "Received",
+  "stats.receivedTitle": "Received: {value}",
+  "stats.bytes": {
+    "one": "{n} byte",
+    "other": "{n} bytes"
+  },
+  "stats.bytesPerSec": {
+    "one": "{n} byte/s",
+    "other": "{n} bytes/s"
+  },
+  "stats.days": {
+    "one": "{count} day",
+    "other": "{count} days"
+  },
+  "stats.hours": {
+    "other": "{count} h"
+  },
+  "stats.minutes": {
+    "other": "{count} min"
+  },
+  "stats.uptimeTitle": "Uptime: {value}",
+  "stats.up": "Up",
+  "stats.sessionsTitle": "Sessions: {users}",
+  "stats.sessions": "Sessions",
+  "stats.diskTitle": "{mount}: {value} used ({pct}) · {used} / {total}",
+  "stats.diskUsage": "{mount} disk usage"
+}

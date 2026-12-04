@@ -1,6 +1,6 @@
 [package]
 name = "xaxa-terminal"
-version = "0.1.0"
+version = "0.2.0"
 description = "XAXA Terminal: SSH, SFTP ve yerel terminal istemcisi"
 authors = ["Berkay KILIÇ"]
 license = "MIT"

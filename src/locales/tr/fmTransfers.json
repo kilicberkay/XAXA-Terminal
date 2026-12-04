@@ -1,0 +1,21 @@
+{
+  "fmTransfers.status.queued": "Sırada",
+  "fmTransfers.status.running": "Aktarılıyor",
+  "fmTransfers.status.done": "Tamamlandı",
+  "fmTransfers.status.error": "Hata",
+  "fmTransfers.status.cancelled": "İptal edildi",
+  "fmTransfers.progress": "{done} / {total} · {rate}/s",
+  "fmTransfers.eta": {
+    "other": "{count} sn"
+  },
+  "fmTransfers.title": "Aktarımlar",
+  "fmTransfers.show": "Aktarımları göster",
+  "fmTransfers.hide": "Aktarımları gizle",
+  "fmTransfers.active": {
+    "other": "{count} etkin"
+  },
+  "fmTransfers.clearFinished": "Bitenleri temizle",
+  "fmTransfers.progressLabel": "{name} ilerleme",
+  "fmTransfers.cancelLabel": "{name} aktarımını iptal et",
+  "fmTransfers.cancel": "İptal"
+}

@@ -72,6 +72,10 @@ after(async () => {
 describe("XAXA Terminal (gerçek uygulama)", () => {
   step("ilk açılış: kasa oluşturulur, ana pencere açılır", async () => {
     d = await h.launch();
+    // Testler Türkçe metin arar; sistem dili (CI'da C.UTF-8) yerine arayüz dili sabitlenir, yeniden başlatmalarda korunur
+    await d.executeScript(
+      "localStorage.setItem('xaxa.settings', JSON.stringify({ ...JSON.parse(localStorage.getItem('xaxa.settings') || '{}'), language: 'tr' })); location.reload();",
+    );
     await visible(d, text("Ana parola oluşturun"), { timeout: 30_000 });
     await type(d, field("Ana parola"), PASSWORD);
     await type(d, field("Parolayı tekrarla"), PASSWORD);
@@ -150,6 +154,21 @@ describe("XAXA Terminal (gerçek uygulama)", () => {
     await openSettings();
     assert.equal(await (await visible(d, field("Kopunca yeniden bağlan"))).isSelected(), false);
     assert.equal(await (await visible(d, field("Sekmeleri geri yükle"))).isSelected(), true);
+    await closeDialog("Ayarlar");
+  });
+
+  step("dil: İngilizce ve Arapça (sağdan sola) anında uygulanır, Türkçeye dönülür", async () => {
+    const pick = (code) => click(d, By.css(`#st-language option[value="${code}"]`));
+    const html = (attr) => d.executeScript(`return document.documentElement.${attr}`);
+    await openSettings();
+    await pick("en");
+    await waitFor(async () => (await html("lang")) === "en", { message: "html lang=en" });
+    await visible(d, By.css('dialog[aria-label="Settings"]'));
+    await visible(d, label("New local terminal"));
+    await pick("ar");
+    await waitFor(async () => (await html("dir")) === "rtl", { message: "html dir=rtl" });
+    await pick("tr");
+    await waitFor(async () => (await html("dir")) === "ltr" && (await html("lang")) === "tr", { message: "Türkçe, ltr" });
     await closeDialog("Ayarlar");
   });
 

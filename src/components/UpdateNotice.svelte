@@ -1,5 +1,6 @@
 <script lang="ts">
   import { app, liveConnections } from "../lib/app.svelte";
+  import { fmtDate as fmt, fmtNumber, t } from "../lib/i18n.svelte";
   import { settings } from "../lib/settings.svelte";
   import { autoCheck, downloadAndInstall, restart, startAutoChecks, updates } from "../lib/updates.svelte";
   import Icon from "./Icon.svelte";
@@ -14,8 +15,8 @@
   });
 
   function fmtDate(d?: string): string {
-    const t = d ? new Date(d) : null;
-    return t && !Number.isNaN(t.getTime()) ? t.toLocaleDateString("tr-TR", { dateStyle: "long" }) : "";
+    const date = d ? new Date(d) : null;
+    return date && !Number.isNaN(date.getTime()) ? fmt(date, { dateStyle: "long" }) : "";
   }
 
   function consent(yes: boolean): void {
@@ -28,50 +29,48 @@
   <button
     type="button"
     class="badge border-transparent bg-accent-soft text-link hover:underline"
-    title="Yeni sürüm hazır: ayrıntılar"
+    title={t("update.badgeTitle")}
     onclick={() => (updates.dialogOpen = true)}
   >
-    <Icon name="download" size={12} />Güncelleme: v{u.version}
+    <Icon name="download" size={12} />{t("update.title", { version: u.version })}
   </button>
 {/if}
 
 {#if unlocked && settings.checkUpdates === null && !updates.managed}
   <!-- Mevcut kullanıcılara bir kez sorulur; yanıt verilene kadar hiçbir istek gönderilmez -->
   <div
-    class="toast fixed bottom-10 left-4 z-50 w-80 max-w-[calc(100vw-2rem)] text-xs"
+    class="toast fixed start-4 bottom-10 z-50 w-80 max-w-[calc(100vw-2rem)] text-xs"
     role="region"
     aria-labelledby="upd-consent-title"
   >
     <Icon name="info" class="mt-0.5 text-link" />
     <div class="min-w-0 flex-1 space-y-2 leading-5">
-      <p id="upd-consent-title" class="font-medium text-fg-strong">Güncellemeler otomatik denetlensin mi?</p>
-      <p class="text-fg-2">
-        Yalnızca GitHub'a sürüm sorgusu gönderilir; kimlik bilgisi gönderilmez. Ayarlardan değiştirebilirsiniz.
-      </p>
+      <p id="upd-consent-title" class="font-medium text-fg-strong">{t("update.consentTitle")}</p>
+      <p class="text-fg-2">{t("update.consentText")}</p>
       <div class="flex justify-end gap-2">
-        <button type="button" class="btn btn-sm" onclick={() => consent(false)}>Hayır</button>
-        <button type="button" class="btn btn-primary btn-sm" onclick={() => consent(true)}>Evet</button>
+        <button type="button" class="btn btn-sm" onclick={() => consent(false)}>{t("update.no")}</button>
+        <button type="button" class="btn btn-primary btn-sm" onclick={() => consent(true)}>{t("update.yes")}</button>
       </div>
     </div>
   </div>
 {/if}
 
 {#if u}
-  <Modal bind:open={updates.dialogOpen} title="Güncelleme: v{u.version}">
+  <Modal bind:open={updates.dialogOpen} title={t("update.title", { version: u.version })}>
     <div class="space-y-3">
       <dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-xs">
-        <dt class="text-muted">Yeni sürüm</dt>
-        <dd class="font-mono text-fg-strong">v{u.version}</dd>
-        <dt class="text-muted">Kullanılan sürüm</dt>
-        <dd class="font-mono">v{u.currentVersion}</dd>
+        <dt class="text-muted">{t("update.newVersion")}</dt>
+        <dd class="font-mono text-fg-strong" dir="ltr">v{u.version}</dd>
+        <dt class="text-muted">{t("update.currentVersion")}</dt>
+        <dd class="font-mono" dir="ltr">v{u.currentVersion}</dd>
         {#if fmtDate(u.date)}
-          <dt class="text-muted">Yayın tarihi</dt>
+          <dt class="text-muted">{t("update.releaseDate")}</dt>
           <dd>{fmtDate(u.date)}</dd>
         {/if}
       </dl>
       {#if u.body?.trim()}
         <div>
-          <span class="label">Sürüm notları</span>
+          <span class="label">{t("update.releaseNotes")}</span>
           <!-- Düz metin: Svelte metni kaçışlar, HTML yorumlanmaz -->
           <pre
             class="max-h-60 overflow-auto rounded-lg border border-line bg-wash p-3 font-sans text-xs leading-5 whitespace-pre-wrap text-fg-2">{u.body.trim()}</pre>
@@ -79,26 +78,25 @@
       {/if}
       <p class="flex items-start gap-2 rounded-lg bg-accent-soft px-3 py-2 text-xs text-fg-2">
         <Icon name="alert" size={14} class="mt-0.5 shrink-0 text-link" />
-        <span>
-          Kurulumdan sonra uygulama yeniden başlar ve açık SSH oturumları kapanır{live ? ` (şu an ${live} bağlantı açık)` : ""}.
-          Paketin imzası kurulmadan önce doğrulanır.
-        </span>
+        <span>{t(live ? "update.restartWarningLive" : "update.restartWarning", { count: live })}</span>
       </p>
       {#if updates.phase === "downloading"}
         <div class="space-y-1">
-          <progress class="w-full" max="1" value={updates.progress ?? undefined} aria-label="İndirme ilerlemesi"></progress>
+          <progress class="w-full" max="1" value={updates.progress ?? undefined} aria-label={t("update.progress")}></progress>
           <p class="text-xs text-muted" role="status">
-            İndiriliyor{updates.progress === null ? "…" : `: %${Math.round(updates.progress * 100)}`}
+            {updates.progress === null
+              ? t("update.downloading")
+              : t("update.downloadingPercent", { percent: fmtNumber(updates.progress, { style: "percent" }) })}
           </p>
         </div>
       {:else if updates.phase === "installed"}
-        <p class="text-xs text-success" role="status">Güncelleme kuruldu. Etkinleşmesi için yeniden başlatın.</p>
+        <p class="text-xs text-success" role="status">{t("update.installed")}</p>
       {/if}
     </div>
     {#snippet footer()}
-      <button type="button" class="btn" onclick={() => (updates.dialogOpen = false)}>Kapat</button>
+      <button type="button" class="btn" onclick={() => (updates.dialogOpen = false)}>{t("update.close")}</button>
       {#if updates.phase === "installed"}
-        <button type="button" class="btn btn-primary" onclick={restart}><Icon name="refresh" size={14} />Yeniden başlat</button>
+        <button type="button" class="btn btn-primary" onclick={restart}><Icon name="refresh" size={14} />{t("update.restart")}</button>
       {:else}
         <button
           type="button"
@@ -106,7 +104,7 @@
           disabled={updates.phase === "downloading"}
           onclick={downloadAndInstall}
         >
-          <Icon name="download" size={14} />İndir ve yükle
+          <Icon name="download" size={14} />{t("update.install")}
         </button>
       {/if}
     {/snippet}

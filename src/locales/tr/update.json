@@ -1,0 +1,26 @@
+{
+  "update.managed": "Bu kurulum paket yöneticisiyle güncellenir (ör. pacman -Syu).",
+  "update.installFailed": "Güncelleme kurulamadı: {error}",
+  "update.restartFailed": "Yeniden başlatılamadı: {error}",
+  "update.badgeTitle": "Yeni sürüm hazır: ayrıntılar",
+  "update.title": "Güncelleme: v{version}",
+  "update.consentTitle": "Güncellemeler otomatik denetlensin mi?",
+  "update.consentText": "Yalnızca GitHub'a sürüm sorgusu gönderilir; kimlik bilgisi gönderilmez. Ayarlardan değiştirebilirsiniz.",
+  "update.no": "Hayır",
+  "update.yes": "Evet",
+  "update.newVersion": "Yeni sürüm",
+  "update.currentVersion": "Kullanılan sürüm",
+  "update.releaseDate": "Yayın tarihi",
+  "update.releaseNotes": "Sürüm notları",
+  "update.restartWarning": "Kurulumdan sonra uygulama yeniden başlar ve açık SSH oturumları kapanır. Paketin imzası kurulmadan önce doğrulanır.",
+  "update.restartWarningLive": {
+    "other": "Kurulumdan sonra uygulama yeniden başlar ve açık SSH oturumları kapanır (şu an {count} bağlantı açık). Paketin imzası kurulmadan önce doğrulanır."
+  },
+  "update.progress": "İndirme ilerlemesi",
+  "update.downloading": "İndiriliyor…",
+  "update.downloadingPercent": "İndiriliyor: {percent}",
+  "update.installed": "Güncelleme kuruldu. Etkinleşmesi için yeniden başlatın.",
+  "update.close": "Kapat",
+  "update.restart": "Yeniden başlat",
+  "update.install": "İndir ve yükle"
+}

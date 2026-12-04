@@ -1,0 +1,25 @@
+{
+  "sshImport.usernameRequired": "必须输入用户名",
+  "sshImport.importedFailed": {
+    "other": "已导入 {count} 个会话，{failed} 个失败"
+  },
+  "sshImport.imported": {
+    "other": "已导入 {count} 个会话"
+  },
+  "sshImport.title": "导入 ~/.ssh/config",
+  "sshImport.empty": "在 ~/.ssh/config 中未找到可导入的 Host 条目（含通配符的条目会被跳过）。",
+  "sshImport.group": "分组",
+  "sshImport.optional": "可选",
+  "sshImport.select": "选择",
+  "sshImport.name": "名称",
+  "sshImport.connection": "连接",
+  "sshImport.key": "密钥",
+  "sshImport.importRow": "导入 {name}",
+  "sshImport.exists": "已存在",
+  "sshImport.userPlaceholder": "user",
+  "sshImport.usernameFor": "{name} 的用户名",
+  "sshImport.importCount": {
+    "other": "导入 {count} 个会话"
+  },
+  "sshImport.import": "导入"
+}

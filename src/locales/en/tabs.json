@@ -1,0 +1,14 @@
+{
+  "tabs.toggleSidebar": "Toggle sidebar",
+  "tabs.sidebarShortcut": "Sidebar ({keys})",
+  "tabs.status.connecting": "connecting",
+  "tabs.status.connected": "connected",
+  "tabs.status.closed": "closed",
+  "tabs.closeTab": "Close tab: {title}",
+  "tabs.closeShortcut": "Close ({keys})",
+  "tabs.newLocal": "New local terminal",
+  "tabs.newLocalShortcut": "New local terminal ({keys})",
+  "tabs.multiExecHelp": "Multi-exec: input typed in one terminal goes to all selected terminals",
+  "tabs.multiExec": "Multi-exec",
+  "tabs.forwards": "Port forwarding"
+}

@@ -16,7 +16,7 @@ use crate::ssh::SshState;
 use crate::types::CmdResult;
 
 const SIZE_LIMIT: u64 = 100 * 1024 * 1024;
-const TOO_BIG: &str = "Dosya 100 MiB'tan büyük";
+const TOO_BIG: &str = "err.editor.tooBig";
 const POLL: Duration = Duration::from_secs(1);
 const SETTLE: Duration = Duration::from_millis(500);
 
@@ -96,7 +96,7 @@ pub fn drop_conn<R: Runtime>(app: &AppHandle<R>, state: &EditState, conn_id: &st
     let edits: Vec<Edit> = ids.iter().filter_map(|id| map.remove(id)).collect();
     drop(map);
     for e in edits {
-        finish(app, e, Some("SSH bağlantısı kapandı".into()));
+        finish(app, e, Some("err.ssh.closed".into()));
     }
 }
 
@@ -112,7 +112,7 @@ fn edits_root<R: Runtime>(app: &AppHandle<R>) -> CmdResult<PathBuf> {
     app.path()
         .app_cache_dir()
         .map(|d| d.join("edit"))
-        .map_err(|e| format!("Önbellek klasörü bulunamadı: {e}"))
+        .map_err(|e| crate::err!("err.editor.cacheDir", error = e))
 }
 
 #[tauri::command]
@@ -131,16 +131,16 @@ pub async fn external_edit_open(
     };
     let name = remote_path.rsplit('/').next().unwrap_or_default();
     if !sftp::safe_name(name) {
-        return Err(format!("Güvensiz dosya adı: {name}"));
+        return Err(crate::err!("err.fs.unsafeName", name = name));
     }
     if editor.is_none() && runs_when_opened(name) {
-        return Err("Bu dosya türü varsayılan uygulamayla açılırsa çalıştırılır; bir editör seçin".into());
+        return Err("err.editor.executable".into());
     }
 
     let s = sftp::session(&ssh, &st, &conn_id).await?;
     let meta = s.metadata(&remote_path).await.map_err(sftp_err)?;
     if meta.is_dir() {
-        return Err("Klasörler harici editörde açılamaz".into());
+        return Err("err.editor.folder".into());
     }
     if meta.len() > SIZE_LIMIT {
         return Err(TOO_BIG.into());
@@ -192,9 +192,9 @@ pub async fn external_edit_open(
     // Bağlantı bu arada kapandıysa drop_conn bu kaydı görmemiştir.
     if ssh.handle(&conn_id).is_err() {
         if let Some(e) = edits.edits.lock().unwrap().remove(&edit_id) {
-            finish(&app, e, Some("SSH bağlantısı kapandı".into()));
+            finish(&app, e, Some("err.ssh.closed".into()));
         }
-        return Err("SSH bağlantısı kapandı".into());
+        return Err("err.ssh.closed".into());
     }
     Ok(edit_id)
 }
@@ -292,7 +292,7 @@ async fn watch<F: Future<Output = CmdResult<()>>>(
         }
         match r {
             Ok(()) => emit(Status::Uploaded, None),
-            Err(e) => emit(Status::Error, Some(format!("Dosya sunucuya yüklenemedi: {e}"))),
+            Err(e) => emit(Status::Error, Some(crate::err!("err.editor.upload", error = e))),
         }
     }
 }
@@ -324,14 +324,14 @@ fn resolve_editor(editor: &str, path_var: Option<&OsStr>) -> CmdResult<PathBuf> 
         return if is_executable(p) {
             Ok(p.to_path_buf())
         } else {
-            Err("Editör bulunamadı".into())
+            Err("err.editor.notFound".into())
         };
     }
     if editor.is_empty()
         || editor.contains(['/', '\\', '"', '\'', ':'])
         || editor.chars().any(|c| c.is_whitespace() || c.is_control())
     {
-        return Err("Geçersiz editör adı: mutlak yol ya da yalın program adı girin".into());
+        return Err("err.editor.invalidName".into());
     }
     // std::process::Command Windows'ta yalnızca .exe bulur; .cmd/.bat de aranır.
     let names: Vec<String> = if cfg!(windows) && p.extension().is_none() {
@@ -344,7 +344,7 @@ fn resolve_editor(editor: &str, path_var: Option<&OsStr>) -> CmdResult<PathBuf> 
         .filter(|d| d.is_absolute())
         .flat_map(|d| names.iter().map(move |n| d.join(n)))
         .find(|c| is_executable(c))
-        .ok_or_else(|| format!("Editör PATH içinde bulunamadı: {editor}"))
+        .ok_or_else(|| crate::err!("err.editor.notInPath", editor = editor))
 }
 
 fn is_executable(p: &Path) -> bool {
@@ -379,7 +379,7 @@ fn launch(editor: Option<&Path>, file: &Path) -> CmdResult<()> {
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
-        .map_err(|e| format!("Editör başlatılamadı: {e}"))?;
+        .map_err(|e| crate::err!("err.editor.launch", error = e))?;
     // Editör beklenmez; yalnızca çıkınca zombi süreç kalmasın diye toplanır.
     std::thread::spawn(move || {
         let _ = child.wait();
@@ -506,7 +506,7 @@ mod tests {
         // Bağlantı kapanınca yalnızca o bağlantının düzenlemeleri kapanır.
         drop_conn(app.handle(), &app.state::<EditState>(), "A");
         assert!(a2_stop.load(Ordering::Relaxed) && !a2_dir.exists());
-        assert_eq!(wait_event(&app, &events, "editId", &a2)["message"], "SSH bağlantısı kapandı");
+        assert_eq!(wait_event(&app, &events, "editId", &a2)["message"], "err.ssh.closed");
         assert!(!b1_stop.load(Ordering::Relaxed) && b1_dir.join("dosya.txt").exists());
         assert_eq!(app.state::<EditState>().edits.lock().unwrap().keys().collect::<Vec<_>>(), [&b1]);
 
@@ -581,7 +581,7 @@ mod tests {
         at(8200, t0).await;
         assert_eq!(
             log.lock().unwrap()[2..],
-            [(Uploading, None), (Error, Some("Dosya sunucuya yüklenemedi: bağlantı yok".into()))]
+            [(Uploading, None), (Error, Some(r#"err.editor.upload|{"error":"bağlantı yok"}"#.into()))]
         );
         // Başarısız sürüm yeniden denenmez; kullanıcı yeniden kaydedince yüklenir.
         at(11_200, t0).await;
@@ -700,7 +700,7 @@ mod tests {
         }
         assert_eq!(std::fs::read_to_string(out).unwrap(), format!("1|{}", file.display()));
         assert!(!dir.path().join("pwned").exists());
-        assert!(launch(Some(&dir.path().join("yok")), &file).unwrap_err().starts_with("Editör başlatılamadı"));
+        assert!(launch(Some(&dir.path().join("yok")), &file).unwrap_err().starts_with("err.editor.launch|"));
     }
 
     #[test]

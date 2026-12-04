@@ -1,0 +1,14 @@
+{
+  "common.close": "关闭",
+  "common.closeEsc": "关闭 (Esc)",
+  "common.toastError": "错误：",
+  "common.toastSuccess": "成功：",
+  "common.toastInfo": "提示：",
+  "common.dismissToast": "关闭通知",
+  "common.delete": "删除",
+  "common.dismiss": "取消",
+  "common.cancel": "取消",
+  "common.save": "保存",
+  "common.loading": "正在加载…",
+  "common.retry": "重试"
+}

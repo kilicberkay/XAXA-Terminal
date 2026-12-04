@@ -1,0 +1,15 @@
+{
+  "fmChmod.owner": "Owner",
+  "fmChmod.group": "Group",
+  "fmChmod.other": "Others",
+  "fmChmod.read": "Read",
+  "fmChmod.write": "Write",
+  "fmChmod.execute": "Execute",
+  "fmChmod.title": "Permissions",
+  "fmChmod.who": "Who",
+  "fmChmod.cell": "{who}: {what}",
+  "fmChmod.octal": "Octal",
+  "fmChmod.help": "The checkboxes and the octal value update each other.",
+  "fmChmod.invalid": "Enter a 3- or 4-digit octal value (e.g. 755).",
+  "fmChmod.apply": "Apply"
+}

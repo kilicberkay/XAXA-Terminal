@@ -1,0 +1,6 @@
+{
+  "externalEdit.uploaded": "{name} subido al servidor",
+  "externalEdit.error": "error de edición externa",
+  "externalEdit.openFailed": "No se pudo abrir en el editor externo: {error}",
+  "externalEdit.stopFailed": "No se pudo detener: {error}"
+}

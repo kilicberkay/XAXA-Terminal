@@ -1,0 +1,15 @@
+{
+  "fmChmod.owner": "Владелец",
+  "fmChmod.group": "Группа",
+  "fmChmod.other": "Остальные",
+  "fmChmod.read": "Чтение",
+  "fmChmod.write": "Запись",
+  "fmChmod.execute": "Выполнение",
+  "fmChmod.title": "Права доступа",
+  "fmChmod.who": "Кто",
+  "fmChmod.cell": "{who}: {what}",
+  "fmChmod.octal": "Восьмеричное",
+  "fmChmod.help": "Флажки и восьмеричное значение обновляют друг друга.",
+  "fmChmod.invalid": "Введите 3- или 4-значное восьмеричное число (например, 755).",
+  "fmChmod.apply": "Применить"
+}

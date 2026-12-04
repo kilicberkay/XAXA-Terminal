@@ -1,0 +1,17 @@
+{
+  "home.local": "Локальный терминал",
+  "home.localDesc": "Новый терминал с оболочкой по умолчанию",
+  "home.newSsh": "Новый сеанс SSH",
+  "home.newSshDesc": "Создать и сохранить профиль сервера",
+  "home.forwards": "Проброс портов",
+  "home.forwardsDesc": "Локальные и динамические (SOCKS) туннели",
+  "home.keyNewLocal": "Новый локальный терминал",
+  "home.keyCloseTab": "Закрыть вкладку",
+  "home.keyNextTab": "Следующая вкладка",
+  "home.keySplit": "Разделить терминал",
+  "home.keySidebar": "Боковая панель",
+  "home.tagline": "SSH, SFTP и локальный терминал — в одном окне.",
+  "home.recent": "Недавние",
+  "home.noRecent": "Подключений пока не было.",
+  "home.shortcuts": "Сочетания клавиш"
+}

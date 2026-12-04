@@ -1,0 +1,6 @@
+{
+  "app.contentProtectionFailed": "Tidak dapat mengaktifkan perlindungan tangkapan layar: {error}",
+  "app.connecting": "Menyambungkan…",
+  "app.disconnected": "Koneksi terputus",
+  "app.reconnect": "Sambungkan ulang"
+}

@@ -1,0 +1,14 @@
+{
+  "fmMenu.edit": "Изменить",
+  "fmMenu.openExternal": "Открыть во внешнем редакторе",
+  "fmMenu.cdHere": "Перейти сюда в терминале",
+  "fmMenu.download": "Скачать",
+  "fmMenu.uploadEllipsis": "Отправить…",
+  "fmMenu.upload": "Отправить",
+  "fmMenu.rename": "Переименовать",
+  "fmMenu.permissions": "Права доступа…",
+  "fmMenu.delete": "Удалить",
+  "fmMenu.copyPath": "Копировать путь",
+  "fmMenu.newFolder": "Новая папка",
+  "fmMenu.refresh": "Обновить"
+}
