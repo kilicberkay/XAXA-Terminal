@@ -188,12 +188,13 @@ describe("SSH (gerçek OpenSSH sunucusu)", { skip: skipSsh }, () => {
     await click(d, button("Kaydet"));
     await profileMenu("e2e-ssh", "SSH terminali");
 
-    await visible(d, By.css('dialog[aria-label="Bilinmeyen sunucu anahtarı"]'), { timeout: 30_000 });
-    await click(d, button("Güven ve bağlan"));
+    // Parola ağ bağlantısından önce sorulur (ssh.rs Hop::creds), host anahtarı onayı sonra gelir
     if (sshPassword) {
       await type(d, field("Parola"), sshPassword);
       await click(d, button("Bağlan"));
     }
+    await visible(d, By.css('dialog[aria-label="Bilinmeyen sunucu anahtarı"]'), { timeout: 30_000 });
+    await click(d, button("Güven ve bağlan"));
     // printf: uzak kullanıcının kabuğu ne olursa olsun (sh, bash, fish) aynı çıktı; girdi "ssh-42" içermez
     await h.typeInTerminal(d, "printf 'ssh-%s\\n' 42\n");
     assert.ok(await h.searchTerminal(d, "ssh-42", 30_000));
