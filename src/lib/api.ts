@@ -150,6 +150,7 @@ export interface SshConfigHost {
 
 /** Uzak Linux sunucu özeti; /proc yoksa ssh_stats hata döner */
 export interface ServerStats {
+  hostname: string;
   /** Önceki örneğe göre CPU kullanımı (%); ilk çağrıda null */
   cpu: number | null;
   cores: number;
@@ -157,11 +158,15 @@ export interface ServerStats {
   /** bayt */
   memTotal: number;
   memUsed: number;
-  /** kök dosya sistemi (/), bayt */
-  diskTotal: number;
-  diskUsed: number;
+  /** lo ve sanal arayüzler hariç ağ hızı, bayt/sn; ilk çağrıda veya sayaç sıfırlanınca null */
+  netRx: number | null;
+  netTx: number | null;
   /** saniye */
   uptime: number;
+  /** `who` oturumları, ada göre sıralı */
+  users: { name: string; sessions: number }[];
+  /** gerçek dosya sistemleri ("/" önce, en çok 8), bayt */
+  disks: { mount: string; total: number; used: number }[];
 }
 
 export type ExternalEditStatus = "opened" | "uploading" | "uploaded" | "error" | "closed";

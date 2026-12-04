@@ -3,7 +3,9 @@ name: CI
 on:
   push:
     branches: [main]
+    paths-ignore: ["**.md", "LICENSE", "packaging/**"]
   pull_request:
+    paths-ignore: ["**.md", "LICENSE", "packaging/**"]
 
 permissions:
   contents: read
@@ -43,8 +45,11 @@ jobs:
           workspaces: src-tauri
 
       - run: npm ci
-      - run: npm run check
-      - run: npm test
+      # Frontend kontrolleri platformdan bağımsız: yalnızca Linux'ta bir kez
+      - if: runner.os == 'Linux'
+        run: npm run check
+      - if: runner.os == 'Linux'
+        run: npm test
       # tauri::generate_context! derlemede frontendDist (dist/) klasörünü ister.
       - run: npm run build
 
@@ -52,6 +57,8 @@ jobs:
         working-directory: src-tauri
         run: cargo clippy --all-targets -- -D warnings
 
+      # Windows/macOS'a özgü kod clippy ile derlenip denetlenir; testler Linux'ta koşar (CI süresi yarıya iner)
       - name: cargo test
+        if: runner.os == 'Linux'
         working-directory: src-tauri
         run: cargo test --lib
