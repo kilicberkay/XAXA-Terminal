@@ -1,0 +1,834 @@
+// app.svelte.ts: kasa, profiller, sekmeler, bölmeler, çoklu komut, oturum kaydı ve bağlantı yaşam döngüsü
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { clearMocks } from "@tauri-apps/api/mocks";
+import type { Profile } from "./api";
+import { OSC7_HOOK } from "./shell";
+import { LEGACY_SNIPPETS_KEY } from "./snippets";
+import { deferred, disposeApp, loadApp, settle, type AppCtx } from "./test-utils";
+
+let a: AppCtx;
+
+const prof = (id: string, extra: Partial<Profile> = {}): Profile => ({
+  id,
+  name: `Sunucu ${id}`,
+  group: null,
+  host: `${id}.example`,
+  port: 22,
+  username: "root",
+  auth: "password",
+  keyPath: null,
+  jumpProfileId: null,
+  hasSecret: true,
+  ...extra,
+});
+
+beforeEach(async () => {
+  localStorage.clear();
+  vi.useFakeTimers();
+  a = await loadApp();
+});
+afterEach(async () => {
+  await disposeApp(a);
+  clearMocks();
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+const tab = (i = -1) => a.app.tabs.at(i)!;
+const lastToast = () => a.toasts.at(-1);
+/** connected dönen bir SSH sekmesi açar */
+async function sshTab(p = prof("p1"), connId = "c1") {
+  a.io.handlers.ssh_connect = () => ({ status: "connected", connId });
+  await a.openProfile(p, "ssh");
+  return tab();
+}
+
+describe("kasa", () => {
+  it.each([
+    [{ exists: false, unlocked: false, legacyProfiles: true }, "setup", true],
+    [{ exists: true, unlocked: false, legacyProfiles: false }, "locked", false],
+  ])("initVault %j → %s", async (status, mode, legacy) => {
+    a.io.handlers.vault_status = () => status;
+    await a.initVault();
+    expect(a.app.vault).toBe(mode);
+    expect(a.app.legacyProfiles).toBe(legacy);
+    expect(a.io.of("profiles_list")).toEqual([]);
+  });
+
+  it("initVault: açık kasada profiller ve komutlar yüklenir", async () => {
+    a.io.handlers.vault_status = () => ({ exists: true, unlocked: true, legacyProfiles: false });
+    a.io.handlers.profiles_list = () => [prof("p1")];
+    a.io.handlers.snippets_get = () => [{ id: "s", name: "n", command: "ls", execute: false }];
+    await a.initVault();
+    expect(a.app.vault).toBe("unlocked");
+    expect(a.app.profiles.map((p) => p.id)).toEqual(["p1"]);
+    expect(a.app.snippets).toHaveLength(1);
+  });
+
+  it("initVault: durum alınamazsa hata metni gösterilir, yeniden denemede temizlenir", async () => {
+    a.io.handlers.vault_status = () => Promise.reject("IPC yok");
+    await a.initVault();
+    expect(a.app.vaultError).toBe("IPC yok");
+    expect(a.app.vault).toBe("loading");
+    a.io.handlers.vault_status = () => ({ exists: false, unlocked: false, legacyProfiles: false });
+    await a.initVault();
+    expect(a.app.vaultError).toBeNull();
+  });
+
+  it("lockVault: kilitler, profil ve komutları bellekten siler; açık sekmeler sürer", async () => {
+    await a.vaultOpened();
+    a.app.profiles = [prof("p1")];
+    a.app.snippets = [{ id: "s", name: "n", command: "ls", execute: false }];
+    a.openLocal(null);
+    a.lockVault();
+    await settle();
+    expect(a.io.of("vault_lock")).toHaveLength(1);
+    expect(a.app.vault).toBe("locked");
+    expect(a.app.profiles).toEqual([]);
+    expect(a.app.snippets).toEqual([]);
+    expect(a.app.tabs).toHaveLength(1);
+  });
+
+  it("lockVault: hata bildirilir, kasa açık kalır; kilitliyken komut gönderilmez", async () => {
+    await a.vaultOpened();
+    a.io.handlers.vault_lock = () => Promise.reject("meşgul");
+    a.lockVault();
+    await settle();
+    expect(a.app.vault).toBe("unlocked");
+    expect(lastToast()).toMatchObject({ kind: "error", message: "Kasa kilitlenemedi: meşgul" });
+    a.app.vault = "locked";
+    a.lockVault();
+    expect(a.io.of("vault_lock")).toHaveLength(1);
+  });
+
+  it("vaultLocked olayı yalnızca açık kasada işlenir", () => {
+    a.app.vault = "setup";
+    a.app.profiles = [prof("p1")];
+    a.vaultLocked();
+    expect(a.app.vault).toBe("setup");
+    expect(a.app.profiles).toHaveLength(1);
+  });
+
+  it("kilit açılınca kilitlemeden önceki odak geri gelir", async () => {
+    const input = document.createElement("input");
+    document.body.append(input);
+    await a.vaultOpened();
+    input.focus();
+    a.vaultLocked();
+    input.blur();
+    await a.vaultOpened();
+    await settle();
+    expect(document.activeElement).toBe(input);
+    input.remove();
+  });
+
+  it("resetVault: her şeyi temizler ve kurulum ekranına döner", async () => {
+    await a.vaultOpened();
+    await sshTab();
+    Object.assign(a.app, { settingsOpen: true, editor: { profile: null }, legacyProfiles: true, profiles: [prof("p1")] });
+    await a.resetVault();
+    expect(a.io.of("vault_reset")).toHaveLength(1);
+    expect(a.app).toMatchObject({ vault: "setup", profiles: [], snippets: [], recent: [], settingsOpen: false, editor: null, legacyProfiles: false });
+    expect(localStorage.getItem("xaxa.recent")).toBeNull();
+    expect(a.app.tabs).toHaveLength(1); // açık oturumlar sürer
+  });
+
+  it("resetVault hatası fırlatılır, durum değişmez", async () => {
+    await a.vaultOpened();
+    a.app.profiles = [prof("p1")];
+    a.io.handlers.vault_reset = () => Promise.reject("izin yok");
+    await expect(a.resetVault()).rejects.toBe("izin yok");
+    expect(a.app.vault).toBe("unlocked");
+    expect(a.app.profiles).toHaveLength(1);
+  });
+});
+
+describe("profiller, kabuklar, komutlar", () => {
+  it("loadProfiles / loadShells hatası listeyi boşaltır ve bildirir", async () => {
+    a.app.profiles = [prof("p1")];
+    a.io.handlers.profiles_list = () => Promise.reject("kilitli");
+    await a.loadProfiles();
+    expect(a.app.profiles).toEqual([]);
+    expect(lastToast()?.message).toBe("Oturumlar yüklenemedi: kilitli");
+
+    a.io.handlers.local_shells = () => [{ name: "bash", path: "/bin/bash" }];
+    await a.loadShells();
+    expect(a.app.shells).toEqual([{ name: "bash", path: "/bin/bash" }]);
+    a.io.handlers.local_shells = () => Promise.reject("yok");
+    await a.loadShells();
+    expect(a.app.shells).toEqual([]);
+    expect(lastToast()?.message).toBe("Yerel kabuklar alınamadı: yok");
+  });
+
+  const s1 = { id: "1", name: "a", command: "ls", execute: false };
+  const s2 = { id: "2", name: "b", command: "df", execute: true };
+
+  it("eski localStorage komutları kasaya bir kez taşınır ve silinir", async () => {
+    localStorage.setItem(LEGACY_SNIPPETS_KEY, JSON.stringify([{ ...s1, name: "eski" }, s2]));
+    a.io.handlers.snippets_get = () => [s1];
+    await a.loadSnippets();
+    expect(a.io.of("snippets_set")).toEqual([{ snippets: [s1, s2] }]);
+    expect(a.app.snippets).toEqual([s1, s2]);
+    expect(localStorage.getItem(LEGACY_SNIPPETS_KEY)).toBeNull();
+    await a.loadSnippets();
+    expect(a.io.of("snippets_set")).toHaveLength(1);
+  });
+
+  it("taşıma kaydedilemezse eski kayıt korunur", async () => {
+    localStorage.setItem(LEGACY_SNIPPETS_KEY, JSON.stringify([s2]));
+    a.io.handlers.snippets_get = () => [s1];
+    a.io.handlers.snippets_set = () => Promise.reject("disk");
+    await a.loadSnippets();
+    expect(a.app.snippets).toEqual([s1]);
+    expect(localStorage.getItem(LEGACY_SNIPPETS_KEY)).not.toBeNull();
+    expect(lastToast()?.message).toBe("Komutlar kaydedilemedi: disk");
+  });
+
+  it("komutlar okunamazsa liste boşalır, taşıma denenmez", async () => {
+    localStorage.setItem(LEGACY_SNIPPETS_KEY, JSON.stringify([s2]));
+    a.app.snippets = [s1];
+    a.io.handlers.snippets_get = () => Promise.reject("kilitli");
+    await a.loadSnippets();
+    expect(a.app.snippets).toEqual([]);
+    expect(a.io.of("snippets_set")).toEqual([]);
+    expect(lastToast()?.message).toBe("Komutlar yüklenemedi: kilitli");
+  });
+
+  it("saveSnippets başarıda listeyi günceller, hatada korur", async () => {
+    expect(await a.saveSnippets([s1])).toBe(true);
+    expect(a.app.snippets).toEqual([s1]);
+    a.io.handlers.snippets_set = () => Promise.reject("x");
+    expect(await a.saveSnippets([s2])).toBe(false);
+    expect(a.app.snippets).toEqual([s1]);
+  });
+});
+
+describe("son kullanılanlar", () => {
+  it.each([
+    ['["a", 1, "b", null]', ["a", "b"]],
+    ["{bozuk", []],
+    ['{"a":1}', []],
+    ["null", []],
+  ])("kayıt %s → %j", async (raw, expected) => {
+    localStorage.setItem("xaxa.recent", raw);
+    a = await loadApp();
+    expect(a.app.recent).toEqual(expected);
+  });
+
+  it("açılan profil başa alınır, tekrar etmez, en fazla 8; forgetRecent siler", async () => {
+    a.io.handlers.ssh_connect = () => ({ status: "connected", connId: "c" });
+    for (let i = 1; i <= 9; i++) await a.openProfile(prof(`p${i}`), "ssh");
+    await a.openProfile(prof("p5"), "ssh");
+    const expected = ["p5", "p9", "p8", "p7", "p6", "p4", "p3", "p2"];
+    expect(a.app.recent).toEqual(expected);
+    expect(JSON.parse(localStorage.getItem("xaxa.recent")!)).toEqual(expected);
+    a.forgetRecent("p9");
+    expect(JSON.parse(localStorage.getItem("xaxa.recent")!)).toEqual(expected.filter((x) => x !== "p9"));
+  });
+});
+
+describe("sekmeler", () => {
+  it("openLocal: varsayılan ve seçilen kabuk; tek bölme, etkin sekme olur", () => {
+    a.openLocal(null);
+    expect(tab()).toMatchObject({ kind: "local", title: "Yerel terminal", shell: null, orientation: "row", sidePanel: true, follow: true });
+    expect(tab().panes).toHaveLength(1);
+    expect(tab().focusedPane).toBe(tab().panes[0].id);
+    a.openLocal({ name: "zsh", path: "/bin/zsh" });
+    expect(tab()).toMatchObject({ title: "zsh", shell: "/bin/zsh" });
+    expect(a.app.activeId).toBe(tab().id);
+    expect(a.app.order).toEqual(a.app.tabs.map((t) => t.id));
+    expect(a.activeTab()).toBe(tab());
+  });
+
+  it("openForwards tektir: ikinci çağrı mevcut sekmeyi etkinleştirir", () => {
+    a.openForwards();
+    const id = tab().id;
+    expect(tab()).toMatchObject({ kind: "forwards", title: "Port yönlendirme", panes: [], focusedPane: "" });
+    a.openLocal(null);
+    a.openForwards();
+    expect(a.app.tabs).toHaveLength(2);
+    expect(a.app.activeId).toBe(id);
+  });
+
+  it("closeTab: etkin sekme kapanınca aynı konumdaki (yoksa sondaki) sekme etkinleşir", () => {
+    for (let i = 0; i < 3; i++) a.openLocal(null);
+    const [x, y, z] = a.app.order;
+    a.app.activeId = y;
+    a.closeTab(y);
+    expect(a.app.activeId).toBe(z);
+    a.closeTab(z);
+    expect(a.app.activeId).toBe(x);
+    a.closeTab("yok");
+    expect(a.app.order).toEqual([x]);
+    a.closeTab(x);
+    expect(a.app.activeId).toBeNull();
+    expect(a.app.tabs).toEqual([]);
+  });
+
+  it("closeTab: etkin olmayan sekme kapanınca etkin sekme değişmez", () => {
+    a.openLocal(null);
+    a.openLocal(null);
+    const [x, y] = a.app.order;
+    a.closeTab(x);
+    expect(a.app.activeId).toBe(y);
+  });
+
+  it("cycleTab görünen sırada iki yönde döner; sekme yoksa etkisiz", () => {
+    a.cycleTab(1);
+    expect(a.app.activeId).toBeNull();
+    for (let i = 0; i < 3; i++) a.openLocal(null);
+    const [x, y, z] = a.app.order;
+    a.cycleTab(1);
+    expect(a.app.activeId).toBe(x);
+    a.cycleTab(-1);
+    expect(a.app.activeId).toBe(z);
+    a.moveTab(2, 0); // z, x, y
+    a.cycleTab(1);
+    expect(a.app.activeId).toBe(x);
+  });
+
+  it("moveTab yalnızca görünen sırayı değiştirir", () => {
+    for (let i = 0; i < 3; i++) a.openLocal(null);
+    const ids = [...a.app.order];
+    a.moveTab(0, 2);
+    expect(a.app.order).toEqual([ids[1], ids[2], ids[0]]);
+    expect(a.app.tabs.map((t) => t.id)).toEqual(ids);
+  });
+
+  it("tabStatus", async () => {
+    a.openForwards();
+    expect(a.tabStatus(tab())).toBeNull();
+    a.openLocal(null);
+    const local = tab();
+    expect(a.tabStatus(local)).toBe("connected");
+    a.splitPane(local);
+    a.markExited(local.panes[0], 0);
+    expect(a.tabStatus(local)).toBe("connected");
+    a.markExited(local.panes[1], 1);
+    expect(a.tabStatus(local)).toBe("closed");
+    const ssh = await sshTab();
+    expect(a.tabStatus(ssh)).toBe("connected");
+    ssh.connecting = true;
+    expect(a.tabStatus(ssh)).toBe("connecting");
+    ssh.connecting = false;
+    a.app.connections.c1.status = "closed";
+    expect(a.tabStatus(ssh)).toBe("closed");
+  });
+
+  it("takip tercihi yeni sekmelere taşınır", () => {
+    a.openLocal(null);
+    a.toggleFollow(tab());
+    expect(tab().follow).toBe(false);
+    expect(localStorage.getItem("xaxa.follow")).toBe("0");
+    a.openLocal(null);
+    expect(tab().follow).toBe(false);
+    a.toggleFollow(tab());
+    expect(localStorage.getItem("xaxa.follow")).toBe("1");
+  });
+
+  it("küçük durum yardımcıları", () => {
+    a.openLocal(null);
+    const t = tab();
+    const p = t.panes[0];
+    a.setPaneTerm(p, "t1");
+    a.setJoined(p, false);
+    a.setPaneCwd(p, "/srv");
+    a.openSearch(p);
+    a.toggleSidePanel(t);
+    t.offerSave = true;
+    a.dismissSaveOffer(t);
+    expect(p).toMatchObject({ termId: "t1", joined: false, cwd: "/srv", searchSeq: 1 });
+    expect(t).toMatchObject({ sidePanel: false, offerSave: false });
+  });
+});
+
+describe("bölmeler", () => {
+  it("splitPane: yön, odak ve en fazla 4 bölme", () => {
+    a.openLocal(null);
+    const t = tab();
+    a.splitPane(t, "col");
+    expect(t.orientation).toBe("col");
+    expect(t.focusedPane).toBe(t.panes[1].id);
+    a.splitPane(t);
+    a.splitPane(t);
+    expect(t.panes).toHaveLength(4);
+    expect(t.orientation).toBe("col");
+    a.splitPane(t);
+    expect(t.panes).toHaveLength(4);
+    expect(lastToast()?.message).toBe("En fazla 4 bölme açılabilir");
+    expect(new Set(t.panes.map((p) => p.id)).size).toBe(4);
+  });
+
+  it("splitPane: SFTP/forwards etkisiz; kopuk SSH bölünemez", async () => {
+    a.openForwards();
+    a.splitPane(tab());
+    expect(tab().panes).toEqual([]);
+    const ssh = await sshTab();
+    a.app.connections.c1.status = "closed";
+    a.splitPane(ssh);
+    expect(ssh.panes).toHaveLength(1);
+    expect(lastToast()?.message).toBe("Bölmek için bağlantı açık olmalı");
+    a.app.connections.c1.status = "connected";
+    a.splitPane(ssh);
+    expect(ssh.panes).toHaveLength(2);
+  });
+
+  it("closePane: odaktaki kapanırsa ilk bölme odaklanır; son bölme sekmeyi kapatır", () => {
+    a.openLocal(null);
+    const t = tab();
+    a.splitPane(t);
+    a.splitPane(t);
+    const [p1, p2, p3] = t.panes.map((p) => p.id);
+    a.closePane(t, p2);
+    expect(t.focusedPane).toBe(p3);
+    a.closePane(t, p3);
+    expect(t.focusedPane).toBe(p1);
+    a.closePane(t, p1);
+    expect(a.app.tabs).toEqual([]);
+  });
+
+  it("restartPane: yerel bölme yeniden kurulur", () => {
+    a.openLocal(null);
+    const p = tab().panes[0];
+    Object.assign(p, { termId: "t1", logging: true, cwd: "/x" });
+    a.markExited(p, 130);
+    expect(p).toMatchObject({ termId: null, exited: true, exitCode: 130 });
+    a.restartPane(tab(), p);
+    expect(p).toMatchObject({ key: 1, termId: null, exited: false, exitCode: null, cwd: null, logging: false });
+  });
+
+  it("restartPane: bağlı SSH bölmesi yeniden kurulur, kopuksa önce yeniden bağlanır", async () => {
+    const t = await sshTab();
+    const p = t.panes[0];
+    const key = p.key;
+    a.restartPane(t, p);
+    expect(p.key).toBe(key + 1);
+    expect(a.io.of("ssh_connect")).toHaveLength(1);
+    a.handleSshClosed({ connId: "c1", reason: null });
+    a.io.handlers.ssh_connect = () => ({ status: "connected", connId: "c2" });
+    a.restartPane(t, p);
+    await settle();
+    expect(a.io.of("ssh_connect")).toHaveLength(2);
+    expect(t.connId).toBe("c2");
+    expect(p.key).toBe(key + 2);
+  });
+});
+
+describe("çoklu komut ve girdi", () => {
+  function threePanes() {
+    a.openLocal(null);
+    a.splitPane(tab());
+    a.openLocal(null);
+    const [p1, p2, p3] = a.app.tabs.flatMap((t) => t.panes);
+    a.setPaneTerm(p1, "t1");
+    a.setPaneTerm(p2, "t2");
+    a.setPaneTerm(p3, "t3");
+    return [p1, p2, p3];
+  }
+  const writes = () => a.io.of("term_write").map((x) => [x.termId, x.data]);
+
+  it("kapalıyken yalnızca o bölmeye yazar", async () => {
+    const [p1] = threePanes();
+    a.sendInput(p1, "ls\r");
+    await settle();
+    expect(writes()).toEqual([["t1", "ls\r"]]);
+  });
+
+  it("açılınca tüm bölmeler katılır ve girdi hepsine gider; katılmayan bölme yalnızca kendine yazar", async () => {
+    const [p1, p2, p3] = threePanes();
+    a.setJoined(p3, false);
+    a.setMultiExec(true);
+    expect([p1, p2, p3].every((p) => p.joined)).toBe(true);
+    a.setJoined(p3, false);
+    expect(a.joinedCount()).toBe(2);
+    a.sendInput(p1, "x");
+    a.sendInput(p3, "y");
+    await settle();
+    expect(writes()).toEqual([["t1", "x"], ["t2", "x"], ["t3", "y"]]);
+  });
+
+  it("terminali olmayan bölme atlanır ve sayılmaz; yazma hatası sessiz geçilir", async () => {
+    const [p1, p2] = threePanes();
+    a.markExited(p2, 0);
+    a.setMultiExec(true);
+    expect(a.joinedCount()).toBe(2);
+    const before = a.toasts.length;
+    a.io.handlers.term_write = () => Promise.reject("kapandı");
+    a.sendInput(p1, "x");
+    await settle();
+    expect(writes()).toEqual([["t1", "x"], ["t3", "x"]]);
+    expect(a.toasts.length).toBe(before);
+  });
+
+  it("setMultiExec(false) katılımı değiştirmez", () => {
+    const [, , p3] = threePanes();
+    a.setJoined(p3, false);
+    a.setMultiExec(false);
+    expect(p3.joined).toBe(false);
+  });
+
+  it("runSnippet: terminal yoksa uyarır", () => {
+    a.runSnippet("ls", true);
+    expect(lastToast()?.message).toBe("Önce bir terminal açın");
+    a.openLocal(null);
+    a.runSnippet("ls", true);
+    expect(a.io.of("term_write")).toEqual([]);
+  });
+
+  it("runSnippet: satır sonları CR olur, execute Enter ekler; odaktaki bölmeye gider", async () => {
+    const [, , p3] = threePanes();
+    a.runSnippet("a\nb\r\nc", true);
+    a.runSnippet("d", false);
+    await settle();
+    expect(writes()).toEqual([["t3", "a\rb\rc\r"], ["t3", "d"]]);
+    expect(a.focusedPane(tab())).toBe(p3);
+  });
+
+  it("runSnippet: çoklu komutta katılan tüm bölmelere gider", async () => {
+    threePanes();
+    a.setMultiExec(true);
+    a.runSnippet("uptime", true);
+    await settle();
+    expect(writes()).toEqual([["t1", "uptime\r"], ["t2", "uptime\r"], ["t3", "uptime\r"]]);
+  });
+
+  it("runSnippet: odaktaki bölme gruptan çıkarıldıysa komut yalnızca ona gider (sendInput ile aynı kural)", async () => {
+    const [, , p3] = threePanes();
+    a.setMultiExec(true);
+    a.setJoined(p3, false);
+    a.runSnippet("rm -rf ./build", true);
+    await settle();
+    expect(writes()).toEqual([["t3", "rm -rf ./build\r"]]);
+  });
+});
+
+describe("klasör eşitleme (OSC 7)", () => {
+  it("enableCwdReport kancayı odaktaki terminale yazar; hata bildirilir", async () => {
+    a.openLocal(null);
+    a.enableCwdReport(tab());
+    a.setPaneTerm(tab().panes[0], "t1");
+    a.enableCwdReport(tab());
+    await settle();
+    expect(a.io.of("term_write")).toEqual([{ termId: "t1", data: OSC7_HOOK }]);
+    a.io.handlers.term_write = () => Promise.reject("kapalı");
+    a.enableCwdReport(tab());
+    await settle();
+    expect(lastToast()).toMatchObject({ kind: "error", message: "kapalı" });
+  });
+
+  it("cdFocusedPane: aynı klasörse yazmaz, güvensiz adı reddeder, yoksa güvenli cd gönderir", async () => {
+    a.openLocal(null);
+    const p = tab().panes[0];
+    a.cdFocusedPane(tab(), "/srv");
+    a.setPaneTerm(p, "t1");
+    a.setPaneCwd(p, "/srv");
+    a.cdFocusedPane(tab(), "/srv");
+    a.cdFocusedPane(tab(), "/a\nrm -rf ~");
+    expect(lastToast()).toMatchObject({ kind: "error", message: "Bu klasör adı terminale gönderilemez" });
+    a.cdFocusedPane(tab(), "/it's here");
+    await settle();
+    expect(a.io.of("term_write")).toEqual([{ termId: "t1", data: " cd -- '/it'\\''s here'\r" }]);
+    a.io.handlers.term_write = () => Promise.reject("kapalı");
+    a.cdFocusedPane(tab(), "/b");
+    await settle();
+    expect(lastToast()?.message).toBe("kapalı");
+  });
+});
+
+describe("oturum kaydı", () => {
+  beforeEach(() => {
+    vi.setSystemTime(new Date(2026, 0, 2, 3, 4, 5));
+  });
+
+  it("terminal yoksa uyarır", async () => {
+    a.openLocal(null);
+    await a.startSessionLog(tab(), tab().panes[0], false);
+    expect(lastToast()?.message).toBe("Terminal açık değil");
+  });
+
+  it("dosya seçilince kayıt başlar; dosya adı güvenli ve zaman damgalı", async () => {
+    a.openLocal({ name: 'root@h: "x"/y', path: "/bin/sh" });
+    const p = tab().panes[0];
+    a.setPaneTerm(p, "t1");
+    a.io.handlers["plugin:dialog|save"] = () => "/home/u/k.log";
+    await a.startSessionLog(tab(), p, true);
+    expect(a.io.of("plugin:dialog|save")).toEqual([
+      {
+        options: {
+          title: "Oturumu kaydet",
+          defaultPath: "root@h_x_y-20260102-030405.log",
+          filters: [{ name: "Günlük dosyası", extensions: ["log", "txt"] }],
+        },
+      },
+    ]);
+    expect(a.io.of("session_log_start")).toEqual([{ termId: "t1", path: "/home/u/k.log", plain: true }]);
+    expect(p.logging).toBe(true);
+  });
+
+  it("diyalog iptal edilirse veya bu sırada terminal değişirse başlamaz", async () => {
+    a.openLocal(null);
+    const p = tab().panes[0];
+    a.setPaneTerm(p, "t1");
+    a.io.handlers["plugin:dialog|save"] = () => null;
+    await a.startSessionLog(tab(), p, false);
+    a.io.handlers["plugin:dialog|save"] = () => {
+      a.setPaneTerm(p, "t2");
+      return "/k.log";
+    };
+    await a.startSessionLog(tab(), p, false);
+    expect(a.io.of("session_log_start")).toEqual([]);
+    expect(p.logging).toBe(false);
+  });
+
+  it("başlatma hatası bildirilir", async () => {
+    a.openLocal(null);
+    const p = tab().panes[0];
+    a.setPaneTerm(p, "t1");
+    a.io.handlers["plugin:dialog|save"] = () => "/k.log";
+    a.io.handlers.session_log_start = () => Promise.reject("izin yok");
+    await a.startSessionLog(tab(), p, false);
+    expect(p.logging).toBe(false);
+    expect(lastToast()).toMatchObject({ kind: "error", message: "Kayıt başlatılamadı: izin yok" });
+  });
+
+  it("stopSessionLog yalnızca kayıttayken durdurur; hata bildirilir", async () => {
+    a.openLocal(null);
+    const p = tab().panes[0];
+    a.setPaneTerm(p, "t1");
+    a.stopSessionLog(p);
+    p.logging = true;
+    a.io.handlers.session_log_stop = () => Promise.reject("yok");
+    a.stopSessionLog(p);
+    await settle();
+    expect(a.io.of("session_log_stop")).toEqual([{ termId: "t1" }]);
+    expect(p.logging).toBe(false);
+    expect(lastToast()?.message).toBe("yok");
+  });
+
+  it("sessionLogFailed kaydı bırakır ve bildirir", () => {
+    a.openLocal(null);
+    const p = tab().panes[0];
+    p.logging = true;
+    a.sessionLogFailed(p, "Disk dolu");
+    expect(p.logging).toBe(false);
+    expect(lastToast()).toMatchObject({ kind: "error", message: "Disk dolu" });
+  });
+});
+
+describe("term-exit", () => {
+  it("bölme sonlanır; kayıt önce (termId silinmeden) durdurulur", async () => {
+    a.openLocal(null);
+    const p = tab().panes[0];
+    a.setPaneTerm(p, "t1");
+    p.logging = true;
+    a.handleTermExit({ termId: "t1", code: 2 });
+    await settle();
+    expect(a.io.of("session_log_stop")).toEqual([{ termId: "t1" }]);
+    expect(p).toMatchObject({ termId: null, exited: true, exitCode: 2, logging: false });
+  });
+
+  it("bilinmeyen terminal yok sayılır", () => {
+    a.openLocal(null);
+    a.setPaneTerm(tab().panes[0], "t1");
+    a.handleTermExit({ termId: "t9", code: null });
+    expect(tab().panes[0].exited).toBe(false);
+  });
+});
+
+describe("hızlı bağlantı", () => {
+  it.each([
+    ["root@example.com", "root", "example.com", 22],
+    ["  admin@192.0.2.1:2222 ", "admin", "192.0.2.1", 2222],
+    ["u@[::1]:2200", "u", "::1", 2200],
+    ["u@[fe80::1]", "u", "fe80::1", 22],
+    ["u@h:65535", "u", "h", 65535],
+    ["u@h:1", "u", "h", 1],
+  ])("%s", async (text, username, host, port) => {
+    a.io.handlers.ssh_connect = () => ({ status: "connected", connId: "c1" });
+    expect(a.quickConnect(text)).toBe(true);
+    expect(tab()).toMatchObject({ kind: "ssh", title: `${username}@${host}`, offerSave: true, connecting: true });
+    expect(tab().req).toEqual({
+      host,
+      port,
+      username,
+      auth: "password",
+      keyPath: null,
+      profileId: null,
+      secret: null,
+      saveSecret: false,
+      jumpProfileId: null,
+      jumpSecret: null,
+    });
+    await settle();
+    expect(tab()).toMatchObject({ connecting: false, connId: "c1" });
+    expect(a.app.recent).toEqual([]); // kayıtlı profil değil
+  });
+
+  it.each(["", "example.com", "u@", "@h", "u@h:0", "u@h:65536", "u@h:123456", "u @h", "u@h:abc", "u@h@x", "u@::1", "u@[::1"])(
+    "geçersiz: %j",
+    (text) => {
+      expect(a.quickConnect(text)).toBe(false);
+      expect(a.app.tabs).toEqual([]);
+    },
+  );
+
+  it("saveTabAsProfile: taslak doldurulur; kaydedilince sekme ve bağlantı profile bağlanır", async () => {
+    a.io.handlers.ssh_connect = () => ({ status: "connected", connId: "c1" });
+    a.quickConnect("root@h:2222");
+    await settle();
+    const t = tab();
+    a.saveTabAsProfile(t);
+    expect(a.app.editor).toMatchObject({
+      profile: null,
+      draft: { name: "root@h", host: "h", port: 2222, username: "root", auth: "password", keyPath: null },
+    });
+    const p = prof("p7", { name: "Yeni", host: "h", port: 2222 });
+    a.app.editor!.onSaved!(p);
+    expect(t).toMatchObject({ offerSave: false, title: "Yeni" });
+    expect(t.req).toMatchObject({ profileId: "p7", host: "h", port: 2222, secret: null });
+    expect(a.app.connections.c1).toMatchObject({ profileId: "p7", label: "Yeni" });
+    expect(a.app.recent).toEqual(["p7"]);
+  });
+
+  it("saveTabAsProfile: isteği olmayan sekmede etkisiz", () => {
+    a.openLocal(null);
+    a.saveTabAsProfile(tab());
+    expect(a.app.editor).toBeNull();
+  });
+});
+
+describe("bağlantı yaşam döngüsü", () => {
+  it("openProfile: profil isteği gizli bilgisiz oluşturulur, bağlantı kurulunca kaydedilir", async () => {
+    const t = await sshTab(prof("p1", { auth: "key", keyPath: "/k", jumpProfileId: "j" }));
+    expect(a.io.of("ssh_connect")[0].req).toEqual({
+      host: "p1.example",
+      port: 22,
+      username: "root",
+      auth: "key",
+      keyPath: "/k",
+      profileId: "p1",
+      secret: null,
+      saveSecret: false,
+      jumpProfileId: "j",
+      jumpSecret: null,
+    });
+    expect(t).toMatchObject({ title: "Sunucu p1", connId: "c1", connecting: false });
+    expect(a.app.connections.c1).toEqual({ label: "Sunucu p1", profileId: "p1", status: "connected" });
+    expect(a.liveConnections()).toEqual([{ connId: "c1", label: "Sunucu p1" }]);
+  });
+
+  it("SFTP aynı profilin açık bağlantısını kullanır; bağlantı son sekmeyle kapanır", async () => {
+    const ssh = await sshTab();
+    await a.openProfile(prof("p1"), "sftp");
+    const sftp = tab();
+    expect(sftp).toMatchObject({ kind: "sftp", title: "SFTP: Sunucu p1", connId: "c1", connecting: false, panes: [] });
+    expect(a.io.of("ssh_connect")).toHaveLength(1);
+    a.closeTab(ssh.id);
+    expect(a.io.of("ssh_disconnect")).toEqual([]);
+    expect(a.app.connections.c1).toBeDefined();
+    a.closeTab(sftp.id);
+    await settle();
+    expect(a.io.of("ssh_disconnect")).toEqual([{ connId: "c1" }]);
+    expect(a.app.connections).toEqual({});
+  });
+
+  it("SFTP: açık bağlantı yoksa (veya kopuksa) yeni bağlantı kurulur", async () => {
+    await sshTab();
+    a.app.connections.c1.status = "closed";
+    a.io.handlers.ssh_connect = () => ({ status: "connected", connId: "c2" });
+    await a.openProfile(prof("p1"), "sftp");
+    expect(tab().connId).toBe("c2");
+  });
+
+  it("kopmuş bağlantının sekmesi kapanınca ssh_disconnect gönderilmez; hata bildirilir", async () => {
+    const t = await sshTab();
+    a.app.connections.c1.status = "closed";
+    a.closeTab(t.id);
+    await settle();
+    expect(a.io.of("ssh_disconnect")).toEqual([]);
+    const t2 = await sshTab(prof("p2"), "c2");
+    a.io.handlers.ssh_disconnect = () => Promise.reject("zaten yok");
+    a.closeTab(t2.id);
+    await settle();
+    expect(lastToast()).toMatchObject({ kind: "error", message: "zaten yok" });
+  });
+
+  it("ilk bağlantı başarısızsa sekme kapanır", async () => {
+    a.io.handlers.ssh_connect = () => Promise.reject("Bağlantı reddedildi");
+    await a.openProfile(prof("p1"), "ssh");
+    expect(a.app.tabs).toEqual([]);
+    expect(lastToast()).toMatchObject({ kind: "error", message: "Sunucu p1: Bağlantı reddedildi" });
+  });
+
+  it("yeniden bağlanma başarısızsa sekme ve eski bağlantı kalır", async () => {
+    const t = await sshTab();
+    a.handleSshClosed({ connId: "c1", reason: null });
+    a.io.handlers.ssh_connect = () => Promise.reject("zaman aşımı");
+    await a.connectTab(t);
+    expect(a.app.tabs).toHaveLength(1);
+    expect(t.connId).toBe("c1");
+    expect(a.tabStatus(t)).toBe("closed");
+  });
+
+  it("bağlanırken sekme kapatılırsa gelen bağlantı kapatılır", async () => {
+    const d = deferred<unknown>();
+    a.io.handlers.ssh_connect = () => d.promise;
+    const done = a.openProfile(prof("p1"), "ssh");
+    await settle();
+    expect(a.tabStatus(tab())).toBe("connecting");
+    a.closeTab(tab().id);
+    d.resolve({ status: "connected", connId: "c9" });
+    await done;
+    await settle();
+    expect(a.io.of("ssh_disconnect")).toEqual([{ connId: "c9" }]);
+    expect(a.app.connections).toEqual({});
+  });
+
+  it("yeniden bağlanınca bölmeler yeniden kurulur, eski açık bağlantı bırakılır", async () => {
+    const t = await sshTab();
+    a.splitPane(t);
+    t.panes.forEach((p, i) => a.setPaneTerm(p, `t${i}`));
+    a.io.handlers.ssh_connect = () => ({ status: "connected", connId: "c2" });
+    await a.connectTab(t);
+    await settle();
+    expect(t.connId).toBe("c2");
+    expect(t.panes.map((p) => [p.key, p.termId])).toEqual([[2, null], [1, null]]);
+    expect(a.io.of("ssh_disconnect")).toEqual([{ connId: "c1" }]);
+    expect(Object.keys(a.app.connections)).toEqual(["c2"]);
+  });
+
+  it("isteği olmayan sekmede connectTab etkisiz", async () => {
+    a.openLocal(null);
+    await a.connectTab(tab());
+    expect(a.io.of("ssh_connect")).toEqual([]);
+  });
+
+  it("liveConnections yalnızca açık bağlantıları verir", async () => {
+    await sshTab(prof("p1"), "c1");
+    await sshTab(prof("p2"), "c2");
+    a.handleSshClosed({ connId: "c1", reason: null });
+    expect(a.liveConnections()).toEqual([{ connId: "c2", label: "Sunucu p2" }]);
+  });
+});
+
+describe("ssh-closed", () => {
+  it("bağlantı kapalı işaretlenir, nedenli bildirim; tekrar gelen olay yok sayılır", async () => {
+    a.settings.autoReconnect = false;
+    await sshTab();
+    a.handleSshClosed({ connId: "c1", reason: "EOF" });
+    expect(a.app.connections.c1.status).toBe("closed");
+    expect(lastToast()).toMatchObject({ kind: "error", message: "Sunucu p1: bağlantı koptu (EOF)" });
+    const n = a.toasts.length;
+    a.handleSshClosed({ connId: "c1", reason: "EOF" });
+    a.handleSshClosed({ connId: "yok", reason: "EOF" });
+    expect(a.toasts.length).toBe(n);
+  });
+
+  it("nedensiz (kullanıcı kapattı) bildirimde parantez yok", async () => {
+    await sshTab();
+    a.handleSshClosed({ connId: "c1", reason: null });
+    expect(lastToast()?.message).toBe("Sunucu p1: bağlantı koptu");
+    expect(tab().reconnect).toBeNull();
+  });
+});

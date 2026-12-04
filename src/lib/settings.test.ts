@@ -1,0 +1,226 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { DARK, settle, stubMatchMedia } from "./test-utils";
+
+const KEY = "xaxa.settings";
+type Mod = typeof import("./settings.svelte");
+
+let media: ReturnType<typeof stubMatchMedia>;
+/** resetModules sonrası modülle aynı svelte çalışma zamanı */
+let flushSync: () => void;
+
+/** Modülü verilen localStorage kaydıyla baştan yükler */
+async function load(stored?: unknown, raw = false): Promise<Mod> {
+  localStorage.clear();
+  if (stored !== undefined) localStorage.setItem(KEY, raw ? (stored as string) : JSON.stringify(stored));
+  vi.resetModules();
+  ({ flushSync } = await import("svelte"));
+  return import("./settings.svelte");
+}
+
+const DEFAULTS = {
+  theme: "system",
+  fontSize: 13,
+  scrollback: 10000,
+  cursorStyle: "block",
+  cursorBlink: true,
+  copyOnSelect: false,
+  sidePanelWidth: 300,
+  externalEditor: "",
+  autoLockMinutes: 15,
+  contentProtection: false,
+  restoreTabs: true,
+  autoReconnect: true,
+  checkUpdates: null,
+};
+
+beforeEach(() => {
+  media = stubMatchMedia();
+  document.documentElement.classList.remove("dark");
+});
+afterEach(() => vi.unstubAllGlobals());
+
+describe("yükleme", () => {
+  it("kayıt yoksa varsayılanlar", async () => {
+    expect({ ...(await load()).settings }).toEqual(DEFAULTS);
+  });
+
+  it.each([
+    ["bozuk JSON", "{bozuk"],
+    ["null", "null"],
+    ["sayı", "5"],
+    ["metin", '"dark"'],
+    ["dizi", "[1,2]"],
+  ])("%s kaydında varsayılanlarla açılır", async (_, raw) => {
+    expect({ ...(await load(raw, true)).settings }).toEqual(DEFAULTS);
+  });
+
+  it("geçerli değerler korunur", async () => {
+    const v = {
+      theme: "dark",
+      fontSize: 18,
+      scrollback: 50000,
+      cursorStyle: "underline",
+      cursorBlink: false,
+      copyOnSelect: true,
+      sidePanelWidth: 500,
+      externalEditor: "code --wait",
+      autoLockMinutes: 0,
+      contentProtection: true,
+      restoreTabs: false,
+      autoReconnect: false,
+      checkUpdates: true,
+    };
+    expect({ ...(await load(v)).settings }).toEqual(v);
+  });
+
+  it("bilinmeyen anahtarlar atılır ve diske geri yazılmaz", async () => {
+    const m = await load({ fontSize: 14, gizli: "x", __proto__x: 1 });
+    expect(m.settings).not.toHaveProperty("gizli");
+    flushSync();
+    expect(JSON.parse(localStorage.getItem(KEY)!)).toEqual({ ...DEFAULTS, fontSize: 14 });
+  });
+
+  it.each([
+    ["theme", "mavi", "system"],
+    ["theme", 1, "system"],
+    ["theme", "light", "light"],
+    ["fontSize", 9, 10],
+    ["fontSize", 25, 24],
+    ["fontSize", 12.6, 13],
+    ["fontSize", "14", 13],
+    ["fontSize", null, 13],
+    ["fontSize", 1e400, 13], // JSON'da Infinity → sayı değil
+    ["scrollback", 999, 1000],
+    ["scrollback", 100001, 100000],
+    ["scrollback", -5, 1000],
+    ["cursorStyle", "bar", "bar"],
+    ["cursorStyle", "kutu", "block"],
+    ["cursorBlink", "true", true],
+    ["cursorBlink", 0, true],
+    ["copyOnSelect", "true", false],
+    ["copyOnSelect", 1, false],
+    ["sidePanelWidth", 100, 220],
+    ["sidePanelWidth", 5000, 4000],
+    ["sidePanelWidth", false, 300],
+    ["externalEditor", "  vim  ", "vim"],
+    ["externalEditor", 42, ""],
+    ["externalEditor", "x".repeat(300), "x".repeat(260)],
+    ["autoLockMinutes", 5, 5],
+    ["autoLockMinutes", 60, 60],
+    ["autoLockMinutes", 7, 15],
+    ["autoLockMinutes", "5", 15],
+    ["contentProtection", "yes", false],
+    ["restoreTabs", "false", true],
+    ["autoReconnect", null, true],
+    ["checkUpdates", false, false],
+    ["checkUpdates", "true", null],
+    ["checkUpdates", 1, null],
+  ])("%s = %j → %j", async (key, value, expected) => {
+    const m = await load(`{"${key}": ${value === 1e400 ? "1e400" : JSON.stringify(value)}}`, true);
+    expect(m.settings[key as keyof typeof m.settings]).toEqual(expected);
+  });
+});
+
+describe("yardımcılar", () => {
+  it("clamp: aralık, yuvarlama ve geçersiz değerler", async () => {
+    const { clamp } = await load();
+    expect(clamp(5, 1, 10, 3)).toBe(5);
+    expect(clamp(0, 1, 10, 3)).toBe(1);
+    expect(clamp(11, 1, 10, 3)).toBe(10);
+    expect(clamp(4.5, 1, 10, 3)).toBe(5);
+    expect(clamp(NaN, 1, 10, 3)).toBe(3);
+    expect(clamp(Infinity, 1, 10, 3)).toBe(3);
+    expect(clamp("5", 1, 10, 3)).toBe(3);
+    expect(clamp(undefined, 1, 10, 3)).toBe(3);
+  });
+
+  it("cleanEditor: kırpar, sınırlar, metin dışını boşaltır", async () => {
+    const { cleanEditor, MAX_EDITOR_LEN } = await load();
+    expect(cleanEditor(" /usr/bin/vim ")).toBe("/usr/bin/vim");
+    expect(cleanEditor("a".repeat(MAX_EDITOR_LEN + 1))).toHaveLength(MAX_EDITOR_LEN);
+    expect(cleanEditor(null)).toBe("");
+    expect(cleanEditor({})).toBe("");
+  });
+
+  it("AUTO_LOCK_OPTIONS 0 (hiçbir zaman) dahil", async () => {
+    expect((await load()).AUTO_LOCK_OPTIONS).toEqual([0, 5, 15, 30, 60]);
+  });
+});
+
+describe("kalıcılık", () => {
+  it("değişiklik localStorage'a yazılır", async () => {
+    const m = await load();
+    m.settings.fontSize = 20;
+    m.settings.checkUpdates = false;
+    flushSync();
+    expect(JSON.parse(localStorage.getItem(KEY)!)).toMatchObject({ fontSize: 20, checkUpdates: false });
+  });
+
+  it("yazılan kayıt yeniden yüklenince aynı ayarları verir", async () => {
+    const m = await load({ theme: "light", scrollback: 2000 });
+    flushSync();
+    const saved = localStorage.getItem(KEY)!;
+    const again = await load(saved, true);
+    expect({ ...again.settings }).toEqual({ ...m.settings });
+  });
+});
+
+describe("tema", () => {
+  const isDark = () => document.documentElement.classList.contains("dark");
+
+  it("sistem teması işletim sistemi tercihini izler", async () => {
+    media.set(DARK, true);
+    const m = await load();
+    expect(m.ui.dark).toBe(true);
+    expect(isDark()).toBe(true);
+    media.set(DARK, false);
+    expect(m.ui.dark).toBe(false);
+    expect(isDark()).toBe(false);
+  });
+
+  it("açık/koyu seçimi sistem tercihini geçersiz kılar", async () => {
+    media.set(DARK, true);
+    const m = await load({ theme: "light" });
+    expect(m.ui.dark).toBe(false);
+    media.set(DARK, true);
+    expect(isDark()).toBe(false);
+  });
+
+  it("setTheme kaydeder ve uygular; dalga kökeni verilse de View Transitions yoksa anında değişir", async () => {
+    const m = await load();
+    const btn = document.createElement("button");
+    m.setTheme("dark", btn);
+    flushSync();
+    await settle();
+    expect(m.settings.theme).toBe("dark");
+    expect(m.ui.dark).toBe(true);
+    expect(isDark()).toBe(true);
+    expect(JSON.parse(localStorage.getItem(KEY)!).theme).toBe("dark");
+  });
+
+  it("toggleTheme etkin temanın tersini seçer", async () => {
+    media.set(DARK, true);
+    const m = await load();
+    m.toggleTheme();
+    flushSync();
+    expect(m.settings.theme).toBe("light");
+    expect(m.ui.dark).toBe(false);
+    m.toggleTheme();
+    flushSync();
+    expect(m.settings.theme).toBe("dark");
+    expect(isDark()).toBe(true);
+  });
+
+  it("görünüm değişmiyorsa geçiş başlatılmaz", async () => {
+    const m = await load({ theme: "light" });
+    const start = vi.fn();
+    Object.assign(document, { startViewTransition: start });
+    try {
+      m.setTheme("system", document.body); // sistem de açık: değişiklik yok
+      flushSync();
+      expect(start).not.toHaveBeenCalled();
+    } finally {
+      delete (document as { startViewTransition?: unknown }).startViewTransition;
+    }
+  });
+});
