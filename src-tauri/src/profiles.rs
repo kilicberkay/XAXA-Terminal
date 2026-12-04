@@ -130,39 +130,46 @@ fn listed(d: &vault::Payload, profile: ProfileInput) -> Profile {
     Profile { profile, has_secret }
 }
 
+fn list(d: &vault::Payload) -> Vec<Profile> {
+    let mut profiles = d.profiles.clone();
+    sort(&mut profiles);
+    profiles.into_iter().map(|p| listed(d, p)).collect()
+}
+
+/// `profile` doğrulanmış olmalı (bkz. validate).
+fn save(d: &mut vault::Payload, profile: ProfileInput) -> CmdResult<Profile> {
+    check_jump(&d.profiles, &profile)?;
+    match d.profiles.iter_mut().find(|p| p.id == profile.id) {
+        Some(existing) => *existing = profile.clone(),
+        None => d.profiles.push(profile.clone()),
+    }
+    Ok(listed(d, profile))
+}
+
+fn delete(d: &mut vault::Payload, id: &str) -> CmdResult<()> {
+    if let Some(user) = jump_user(&d.profiles, id) {
+        return Err(format!("Bu profil '{}' için atlama sunucusu olarak kullanılıyor", user.name));
+    }
+    d.profiles.retain(|p| p.id != id);
+    d.secrets.remove(id);
+    Ok(())
+}
+
 #[tauri::command(async)]
 pub fn profiles_list() -> CmdResult<Vec<Profile>> {
-    vault::read(|d| {
-        let mut profiles = d.profiles.clone();
-        sort(&mut profiles);
-        Ok(profiles.into_iter().map(|p| listed(d, p)).collect())
-    })
+    vault::read(|d| Ok(list(d)))
 }
 
 #[tauri::command(async)]
 pub fn profile_save(mut profile: ProfileInput) -> CmdResult<Profile> {
     validate(&mut profile)?;
-    vault::update(|d| {
-        check_jump(&d.profiles, &profile)?;
-        match d.profiles.iter_mut().find(|p| p.id == profile.id) {
-            Some(existing) => *existing = profile.clone(),
-            None => d.profiles.push(profile.clone()),
-        }
-        Ok(listed(d, profile))
-    })
+    vault::update(|d| save(d, profile))
 }
 
 /// Profili ve kayıtlı parolasını siler.
 #[tauri::command(async)]
 pub fn profile_delete(id: String) -> CmdResult<()> {
-    vault::update(|d| {
-        if let Some(user) = jump_user(&d.profiles, &id) {
-            return Err(format!("Bu profil '{}' için atlama sunucusu olarak kullanılıyor", user.name));
-        }
-        d.profiles.retain(|p| p.id != id);
-        d.secrets.remove(&id);
-        Ok(())
-    })
+    vault::update(|d| delete(d, &id))
 }
 
 #[tauri::command(async)]
@@ -300,5 +307,200 @@ mod tests {
         assert_eq!(v["auth"], "password");
         assert_eq!(v["hasSecret"], true);
         assert!(v.get("keyPath").is_some());
+        let keys: Vec<_> = v.as_object().unwrap().keys().cloned().collect();
+        let mut want = [
+            "auth",
+            "group",
+            "hasSecret",
+            "host",
+            "id",
+            "jumpProfileId",
+            "keyPath",
+            "name",
+            "port",
+            "username",
+        ];
+        want.sort();
+        assert_eq!(keys, want);
+    }
+
+    /// src/lib/api.ts: ProfileInput = Omit<Profile, "hasSecret">; arayüz tam Profile da gönderebilir.
+    #[test]
+    fn deserializes_frontend_json() {
+        let base = serde_json::json!({
+            "id": "", "name": "Web", "group": "İş", "host": "web.example", "port": 2222, "username": "root",
+            "auth": "key", "keyPath": "/home/u/.ssh/id", "jumpProfileId": null
+        });
+        let p: ProfileInput = serde_json::from_value(base.clone()).unwrap();
+        assert_eq!(
+            (p.auth, p.port, p.key_path.as_deref()),
+            (AuthMethod::Key, 2222, Some("/home/u/.ssh/id"))
+        );
+        assert_eq!(p.jump_profile_id, None);
+
+        let mut extra = base.clone();
+        extra["hasSecret"] = true.into();
+        extra["jumpProfileId"] = "j".into();
+        let p: ProfileInput = serde_json::from_value(extra).unwrap();
+        assert_eq!(p.jump_profile_id.as_deref(), Some("j"));
+
+        let mut old = base.clone();
+        old.as_object_mut().unwrap().remove("jumpProfileId");
+        assert_eq!(
+            serde_json::from_value::<ProfileInput>(old)
+                .unwrap()
+                .jump_profile_id,
+            None
+        );
+
+        for auth in ["password", "key", "agent"] {
+            let mut v = base.clone();
+            v["auth"] = auth.into();
+            let p: ProfileInput = serde_json::from_value(v).unwrap();
+            assert_eq!(serde_json::to_value(p.auth).unwrap(), auth);
+        }
+        for (field, bad) in [
+            ("auth", serde_json::json!("Password")),
+            ("port", 70000.into()),
+            ("port", (-1).into()),
+            ("host", serde_json::Value::Null),
+        ] {
+            let mut v = base.clone();
+            v[field] = bad;
+            assert!(
+                serde_json::from_value::<ProfileInput>(v).is_err(),
+                "{field}"
+            );
+        }
+    }
+
+    #[test]
+    fn validate_edges() {
+        let mut p = input();
+        p.group = Some(" Grup ".into());
+        p.key_path = Some("  ".into());
+        p.name = "a".repeat(100);
+        p.host = "h".repeat(253);
+        p.username = "u".repeat(64);
+        p.port = 65535;
+        validate(&mut p).unwrap();
+        assert_eq!(
+            (p.group.as_deref(), p.key_path.as_deref()),
+            (Some("Grup"), None)
+        );
+
+        // Var olan geçerli kimlik korunur.
+        let id = uuid::Uuid::new_v4().to_string();
+        let mut q = input();
+        q.id = id.clone();
+        validate(&mut q).unwrap();
+        assert_eq!(q.id, id);
+
+        let mut agent = input();
+        agent.auth = AuthMethod::Agent;
+        validate(&mut agent).unwrap();
+        let mut key = input();
+        key.auth = AuthMethod::Key;
+        key.key_path = Some("~/.ssh/id".into());
+        validate(&mut key).unwrap();
+
+        let cases: Vec<fn(&mut ProfileInput)> = vec![
+            |p| p.name = "  ".into(),
+            |p| p.name = "a\tb".into(),
+            |p| p.host = "".into(),
+            |p| p.host = "a\tb".into(),
+            |p| p.group = Some("a\nb".into()),
+            |p| p.key_path = Some("/a\u{7}".into()),
+            |p| {
+                p.auth = AuthMethod::Key;
+                p.key_path = Some(" ".into());
+            },
+        ];
+        for (i, mutate) in cases.into_iter().enumerate() {
+            let mut p = input();
+            mutate(&mut p);
+            assert!(validate(&mut p).is_err(), "durum {i} reddedilmeliydi");
+        }
+    }
+
+    #[test]
+    fn save_list_delete() {
+        let mut d = vault::Payload::empty();
+        let a = valid("b-sunucu");
+        let mut b = valid("A-sunucu");
+        b.group = Some("Z".into());
+        let c = valid("C");
+        for p in [a.clone(), b.clone(), c.clone()] {
+            assert!(!save(&mut d, p).unwrap().has_secret);
+        }
+        d.secrets.insert(a.id.clone(), vault::Secret("s".into()));
+
+        // Güncelleme yerinde yapılır, kimlik ve parola korunur.
+        let mut renamed = a.clone();
+        renamed.name = "a-yeni".into();
+        let saved = save(&mut d, renamed).unwrap();
+        assert!(saved.has_secret);
+        assert_eq!(d.profiles.len(), 3);
+
+        // Grupsuzlar önce, sonra grup ve ad (büyük/küçük harf duyarsız).
+        let names: Vec<_> = list(&d).iter().map(|p| p.profile.name.clone()).collect();
+        assert_eq!(names, ["a-yeni", "C", "A-sunucu"]);
+        assert_eq!(list(&d).iter().filter(|p| p.has_secret).count(), 1);
+
+        // Silme parolayı da siler; olmayan kimliği silmek hata değildir.
+        delete(&mut d, &a.id).unwrap();
+        assert!(d.secrets.is_empty());
+        assert_eq!(d.profiles.len(), 2);
+        delete(&mut d, "yok").unwrap();
+        assert_eq!(d.profiles.len(), 2);
+    }
+
+    #[test]
+    fn save_and_delete_enforce_jump_rules() {
+        let mut d = vault::Payload::empty();
+        let jump = valid("Atlama");
+        let mut target = valid("Hedef");
+        save(&mut d, jump.clone()).unwrap();
+
+        // Var olmayan atlama profili ve kendine atlama kaydedilmez.
+        let mut missing = target.clone();
+        missing.jump_profile_id = Some(uuid::Uuid::new_v4().to_string());
+        assert!(save(&mut d, missing).is_err());
+        let mut own = target.clone();
+        own.jump_profile_id = Some(own.id.clone());
+        assert!(save(&mut d, own).err().unwrap().contains("kendisini"));
+        assert_eq!(d.profiles.len(), 1);
+
+        target.jump_profile_id = Some(jump.id.clone());
+        save(&mut d, target.clone()).unwrap();
+
+        // Döngü: atlama profili hedefi atlama olarak kullanamaz.
+        let mut cycle = jump.clone();
+        cycle.jump_profile_id = Some(target.id.clone());
+        assert!(save(&mut d, cycle).is_err());
+        assert_eq!(
+            d.profiles
+                .iter()
+                .find(|p| p.id == jump.id)
+                .unwrap()
+                .jump_profile_id,
+            None
+        );
+
+        // Kullanımdaki atlama profili silinemez (parolası da kalır); önce bağlantı kaldırılmalı.
+        d.secrets.insert(jump.id.clone(), vault::Secret("s".into()));
+        assert!(delete(&mut d, &jump.id).unwrap_err().contains("'Hedef'"));
+        assert_eq!((d.profiles.len(), d.secrets.len()), (2, 1));
+        target.jump_profile_id = None;
+        save(&mut d, target.clone()).unwrap();
+        delete(&mut d, &jump.id).unwrap();
+        assert_eq!((d.profiles.len(), d.secrets.len()), (1, 0));
+        // Atlama kullanan profilin silinmesi serbesttir.
+        let j2 = valid("J2");
+        save(&mut d, j2.clone()).unwrap();
+        target.jump_profile_id = Some(j2.id.clone());
+        save(&mut d, target.clone()).unwrap();
+        delete(&mut d, &target.id).unwrap();
+        assert_eq!(d.profiles.len(), 1);
     }
 }

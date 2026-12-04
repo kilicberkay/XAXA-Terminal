@@ -97,7 +97,7 @@ pub struct Payload {
 }
 
 impl Payload {
-    fn empty() -> Self {
+    pub(crate) fn empty() -> Self {
         Payload {
             version: PAYLOAD_VERSION,
             profiles: Vec::new(),
@@ -446,9 +446,10 @@ impl Vault {
             return Err("Kasa zaten var".into());
         }
         let mut data = Payload::empty();
+        let mut ids = HashSet::new();
         for mut p in profiles::load_legacy(&self.legacy_profiles())? {
             p.jump_profile_id = None;
-            if profiles::validate(&mut p).is_ok() {
+            if profiles::validate(&mut p).is_ok() && ids.insert(p.id.clone()) {
                 data.profiles.push(p);
             }
         }
@@ -601,29 +602,39 @@ pub fn known_hosts_get() -> CmdResult<String> {
 /// known_hosts'u kasa kilidi altında oku-değiştir-yaz: `f` yeni içeriği (Some) ya da değişiklik yok (None) döndürür.
 /// Aynı kilit known_hosts_remove'u da korur; eşzamanlı ekleme/kaldırma birbirini ezmez. Kilitliyken Err("Kasa kilitli").
 pub fn known_hosts_update(f: impl FnOnce(&str) -> CmdResult<Option<String>>) -> CmdResult<()> {
-    update(|d| {
-        if let Some(content) = f(&d.known_hosts)? {
-            if content.len() > MAX_KNOWN_HOSTS_BYTES {
-                return Err("known_hosts çok büyük".into());
-            }
-            d.known_hosts = content;
+    update(|d| apply_known_hosts(d, f))
+}
+
+fn apply_known_hosts(d: &mut Payload, f: impl FnOnce(&str) -> CmdResult<Option<String>>) -> CmdResult<()> {
+    if let Some(content) = f(&d.known_hosts)? {
+        if content.len() > MAX_KNOWN_HOSTS_BYTES {
+            return Err("known_hosts çok büyük".into());
         }
-        Ok(())
-    })
+        d.known_hosts = content;
+    }
+    Ok(())
 }
 
 /// Yanlış parolada gecikme kilit bırakıldıktan sonra uygulanır (durum sorguları beklemesin).
 fn with_fail_delay(op: impl FnOnce(&mut Vault) -> CmdResult<()>) -> CmdResult<()> {
     let g = global()?;
     let _gate = lock_ignoring_poison(&g.gate);
-    let mut v = lock_ignoring_poison(&g.vault);
-    let result = op(&mut v);
-    if matches!(&result, Err(e) if e == WRONG_PASSWORD) {
-        let delay = fail_delay(v.fails);
-        drop(v);
+    // Kasa kilidi bu ifadenin sonunda bırakılır; bekleme kilitsiz yapılır.
+    let (result, delay) = attempt(&mut lock_ignoring_poison(&g.vault), op);
+    if !delay.is_zero() {
         std::thread::sleep(delay);
     }
     result
+}
+
+/// İşlemi çalıştırır ve yanlış parolada uygulanacak gecikmeyi döner.
+fn attempt(v: &mut Vault, op: impl FnOnce(&mut Vault) -> CmdResult<()>) -> (CmdResult<()>, Duration) {
+    let result = op(v);
+    let delay = match &result {
+        Err(e) if e == WRONG_PASSWORD => fail_delay(v.fails),
+        _ => Duration::ZERO,
+    };
+    (result, delay)
 }
 
 #[tauri::command(async)]
@@ -977,6 +988,629 @@ mod tests {
         assert_eq!(v["version"], 1);
         assert_eq!(v["secrets"]["id"], "s");
         assert!(v.get("knownHosts").is_some());
+        let s = serde_json::to_value(snippet("i", "ls")).unwrap();
+        assert_eq!(
+            s,
+            serde_json::json!({"id": "i", "name": "Ad", "command": "ls", "execute": false})
+        );
+        let st = serde_json::to_value(VaultStatus {
+            exists: true,
+            unlocked: false,
+            legacy_profiles: true,
+        })
+        .unwrap();
+        assert_eq!(
+            st,
+            serde_json::json!({"exists": true, "unlocked": false, "legacyProfiles": true})
+        );
+    }
+
+    const NEW_PW: &str = "yeni-parola-123";
+    const NONCE_AT: usize = 21 + SALT_LEN;
+
+    fn u32_at(b: &[u8], i: usize) -> u32 {
+        u32::from_le_bytes(b[i..i + 4].try_into().unwrap())
+    }
+
+    fn unseal_err(bytes: &[u8], password: &str) -> Option<String> {
+        unseal(VAULT_MAGIC, bytes, password, WRONG_PASSWORD).err()
+    }
+
+    /// Geçerli başlık ve doğru anahtarla rastgele düz metin şifreler (bozuk JSON denemeleri için).
+    fn seal_bytes(s: &Sealer, plain: &[u8]) -> Vec<u8> {
+        let mut out = s.seal(VAULT_MAGIC, &Payload::empty()).unwrap();
+        out.truncate(HEADER_LEN);
+        let nonce: [u8; NONCE_LEN] = out[NONCE_AT..].try_into().unwrap();
+        let mut buf = plain.to_vec();
+        cipher(&s.key)
+            .unwrap()
+            .encrypt_in_place(&XNonce::from(nonce), &out, &mut buf)
+            .unwrap();
+        out.extend_from_slice(&buf);
+        out
+    }
+
+    fn snippet_ids(v: &Vault) -> Vec<String> {
+        v.data()
+            .unwrap()
+            .snippets
+            .iter()
+            .map(|s| s.id.clone())
+            .collect()
+    }
+
+    fn add_snippet(v: &mut Vault, id: &str) {
+        v.update(|d| {
+            d.snippets.push(snippet(id, "ls"));
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[cfg(unix)]
+    fn mode(p: &Path) -> u32 {
+        use std::os::unix::fs::PermissionsExt;
+        fs::metadata(p).unwrap().permissions().mode() & 0o777
+    }
+
+    #[test]
+    fn header_layout() {
+        let t = temp();
+        let mut v = vault_in(&t);
+        v.create(PW).unwrap();
+        let a = fs::read(v.path()).unwrap();
+        assert_eq!(&a[..8], VAULT_MAGIC);
+        assert_eq!(a[8], FORMAT_VERSION);
+        assert_eq!(
+            (u32_at(&a, 9), u32_at(&a, 13), u32_at(&a, 17)),
+            (TINY.m, TINY.t, TINY.p)
+        );
+        let json = serde_json::to_vec(v.data().unwrap()).unwrap();
+        assert_eq!(a.len(), HEADER_LEN + json.len() + TAG_LEN);
+        assert!(
+            !a.windows(10).any(|w| w == b"knownHosts"),
+            "düz metin dosyada görünmemeli"
+        );
+
+        // Her kayıtta salt aynı kalır, nonce yenilenir.
+        v.update(|_| Ok(())).unwrap();
+        let b = fs::read(v.path()).unwrap();
+        assert_eq!(a[21..NONCE_AT], b[21..NONCE_AT]);
+        assert_ne!(a[NONCE_AT..HEADER_LEN], b[NONCE_AT..HEADER_LEN]);
+        // Parola değişince salt da yenilenir.
+        v.change_password(PW, NEW_PW).unwrap();
+        let c = fs::read(v.path()).unwrap();
+        assert_ne!(b[21..NONCE_AT], c[21..NONCE_AT]);
+    }
+
+    #[test]
+    fn kdf_bounds() {
+        let ok = |m, t, p| Kdf { m, t, p }.sane();
+        assert!(ok(8, 1, 1) && ok(1 << 20, 64, 16));
+        for (m, t, p) in [
+            (7, 1, 1),
+            ((1 << 20) + 1, 1, 1),
+            (8, 0, 1),
+            (8, 65, 1),
+            (8, 1, 0),
+            (8, 1, 17),
+        ] {
+            assert!(!ok(m, t, p), "{m} {t} {p}");
+        }
+        // Sınırlar içinde ama Argon2'nin reddettiği (m < 8p) değerler panik değil hata verir.
+        let good = Sealer::new(PW, TINY)
+            .unwrap()
+            .seal(VAULT_MAGIC, &Payload::empty())
+            .unwrap();
+        let mut bad = good.clone();
+        bad[17..21].copy_from_slice(&2u32.to_le_bytes());
+        assert_eq!(unseal_err(&bad, PW).as_deref(), Some(WRONG_PASSWORD));
+    }
+
+    #[test]
+    fn every_bit_flip_and_truncation_rejected() {
+        let good = Sealer::new(PW, TINY)
+            .unwrap()
+            .seal(VAULT_MAGIC, &Payload::empty())
+            .unwrap();
+        assert!(unseal_err(&good, PW).is_none());
+        // Başlık (AAD: magic, sürüm, KDF, salt), nonce, şifreli metin ve etiketin her baytı.
+        for i in 0..good.len() {
+            for bit in [0x01u8, 0x80] {
+                let mut bad = good.clone();
+                bad[i] ^= bit;
+                let want = if i <= 8 {
+                    UNKNOWN_FORMAT
+                } else {
+                    WRONG_PASSWORD
+                };
+                assert_eq!(
+                    unseal_err(&bad, PW).as_deref(),
+                    Some(want),
+                    "bayt {i} bit {bit:#x}"
+                );
+            }
+        }
+        for n in 0..good.len() {
+            let want = if n < 9 {
+                UNKNOWN_FORMAT
+            } else {
+                WRONG_PASSWORD
+            };
+            assert_eq!(
+                unseal_err(&good[..n], PW).as_deref(),
+                Some(want),
+                "uzunluk {n}"
+            );
+        }
+        let mut longer = good.clone();
+        longer.push(0);
+        assert_eq!(unseal_err(&longer, PW).as_deref(), Some(WRONG_PASSWORD));
+        // Dışa aktarma magic'i kasa olarak, kasa magic'i dışa aktarma olarak tanınmaz.
+        assert_eq!(
+            unseal(EXPORT_MAGIC, &good, PW, WRONG_FILE_PASSWORD)
+                .err()
+                .as_deref(),
+            Some(UNKNOWN_FORMAT)
+        );
+    }
+
+    #[test]
+    fn decrypted_content_checked() {
+        let s = Sealer::new(PW, TINY).unwrap();
+        assert_eq!(
+            unseal_err(&seal_bytes(&s, b"{bozuk"), PW).as_deref(),
+            Some("Kasa içeriği okunamadı")
+        );
+        assert_eq!(
+            unseal_err(&seal_bytes(&s, b"{}"), PW).as_deref(),
+            Some("Kasa içeriği okunamadı")
+        );
+        let mut future = Payload::empty();
+        future.version = PAYLOAD_VERSION + 1;
+        assert_eq!(
+            unseal_err(&s.seal(VAULT_MAGIC, &future).unwrap(), PW).as_deref(),
+            Some(UNKNOWN_FORMAT)
+        );
+    }
+
+    #[test]
+    fn unlock_edge_cases() {
+        let t = temp();
+        let mut v = vault_in(&t);
+        assert_eq!(v.unlock(PW).unwrap_err(), "Kasa bulunamadı");
+        assert_eq!(v.fails, 0);
+        v.create(PW).unwrap();
+        // Açıkken de dosyadan doğrulanır: yanlış parolada kasa açık kalır, sayaç artar.
+        assert_eq!(v.unlock("yanlis-parola-1").unwrap_err(), WRONG_PASSWORD);
+        assert!(v.status().unlocked);
+        assert_eq!(v.fails, 1);
+        v.unlock(PW).unwrap();
+        assert_eq!(v.fails, 0);
+
+        // Boş dosya, gelecek sürüm, dışa aktarma dosyası: biçim hatası, sayaç artmaz.
+        let good = fs::read(v.path()).unwrap();
+        let mut future = good.clone();
+        future[8] = FORMAT_VERSION + 1;
+        let export = Sealer::new(PW, TINY)
+            .unwrap()
+            .seal(EXPORT_MAGIC, &Payload::empty())
+            .unwrap();
+        for bytes in [Vec::new(), future, export] {
+            fs::write(v.path(), &bytes).unwrap();
+            let mut fresh = vault_in(&t);
+            assert_eq!(fresh.unlock(PW).unwrap_err(), UNKNOWN_FORMAT);
+            assert_eq!(fresh.fails, 0);
+            assert!(!fresh.status().unlocked);
+        }
+        // Okunamayan kasa yolu (klasör) "var" sayılır ama açılamaz.
+        fs::remove_file(v.path()).unwrap();
+        fs::create_dir(v.path()).unwrap();
+        let mut fresh = vault_in(&t);
+        assert!(fresh.unlock(PW).unwrap_err().starts_with("Kasa okunamadı"));
+        assert!(fresh.status().exists);
+        assert!(fresh.create(PW).unwrap_err().contains("zaten"));
+    }
+
+    #[test]
+    fn attempt_delays_only_wrong_password() {
+        let t = temp();
+        let mut v = vault_in(&t);
+        v.create(PW).unwrap();
+        v.lock();
+        let ms = Duration::from_millis;
+        let (r, d) = attempt(&mut v, |v| v.unlock("yanlis-parola-1"));
+        assert_eq!((r.unwrap_err().as_str(), d), (WRONG_PASSWORD, ms(250)));
+        let (_, d) = attempt(&mut v, |v| v.unlock("yanlis-parola-2"));
+        assert_eq!(d, ms(500));
+        let (r, d) = attempt(&mut v, |v| v.unlock(PW));
+        assert_eq!((r, d, v.fails), (Ok(()), Duration::ZERO, 0));
+
+        // Parola değiştirmede yanlış mevcut parola aynı sayacı artırır.
+        let (r, d) = attempt(&mut v, |v| v.change_password("yanlis-parola-1", NEW_PW));
+        assert_eq!((r.unwrap_err().as_str(), d), (WRONG_PASSWORD, ms(250)));
+        // Kısa yeni parola ve biçim hataları gecikmesizdir.
+        let (r, d) = attempt(&mut v, |v| v.change_password(PW, "kisa"));
+        assert!(r.is_err());
+        assert_eq!((d, v.fails), (Duration::ZERO, 1));
+        fs::write(v.path(), b"").unwrap();
+        let (r, d) = attempt(&mut v, |v| v.unlock(PW));
+        assert_eq!(
+            (r.unwrap_err().as_str(), d),
+            (UNKNOWN_FORMAT, Duration::ZERO)
+        );
+    }
+
+    #[test]
+    fn lock_unlock_cycles_keep_data() {
+        let t = temp();
+        let mut v = vault_in(&t);
+        v.create(PW).unwrap();
+        add_snippet(&mut v, "s1");
+        let out = t.0.join("disa.xaxa").display().to_string();
+        for _ in 0..3 {
+            v.lock();
+            assert_eq!(
+                v.status(),
+                VaultStatus {
+                    exists: true,
+                    unlocked: false,
+                    legacy_profiles: false
+                }
+            );
+            assert_eq!(v.data().err().unwrap(), LOCKED);
+            assert_eq!(v.update(|_| Ok(())).unwrap_err(), LOCKED);
+            assert_eq!(v.change_password(PW, NEW_PW).unwrap_err(), LOCKED);
+            assert_eq!(v.export(&out, PW).unwrap_err(), LOCKED);
+            assert_eq!(v.import(&out, PW).unwrap_err(), LOCKED);
+            assert_eq!(v.fails, 0, "kilitliyken parola denemesi sayılmaz");
+            v.unlock(PW).unwrap();
+            assert_eq!(snippet_ids(&v), ["s1"]);
+        }
+        assert!(!Path::new(&out).exists());
+    }
+
+    #[test]
+    fn change_password_preserves_data_and_backup() {
+        let t = temp();
+        let mut v = vault_in(&t);
+        v.create(PW).unwrap();
+        let p = profile("A");
+        v.update(|d| {
+            d.secrets.insert(p.id.clone(), Secret("gizli".into()));
+            d.profiles.push(p.clone());
+            d.known_hosts = "h k\n".into();
+            d.snippets = vec![snippet("s1", "ls")];
+            Ok(())
+        })
+        .unwrap();
+        v.change_password(PW, NEW_PW).unwrap();
+        let mut fresh = vault_in(&t);
+        assert_eq!(fresh.unlock(PW).unwrap_err(), WRONG_PASSWORD);
+        fresh.unlock(NEW_PW).unwrap();
+        let d = fresh.data().unwrap();
+        assert_eq!(
+            (d.profiles[0].id.as_str(), d.secrets[&p.id].0.as_str()),
+            (p.id.as_str(), "gizli")
+        );
+        assert_eq!(
+            (d.known_hosts.as_str(), d.snippets.clone()),
+            ("h k\n", vec![snippet("s1", "ls")])
+        );
+
+        // Belgelenen davranış: .bak değişiklikten önceki dosyadır (eski parolayla açılır);
+        // bir sonraki kayıtta yeni anahtarlı dosya ile değişir.
+        let bak_path = v.backup_path();
+        let bak = || fs::read(&bak_path).unwrap();
+        assert!(unseal_err(&bak(), PW).is_none());
+        v.update(|_| Ok(())).unwrap();
+        assert_eq!(unseal_err(&bak(), PW).as_deref(), Some(WRONG_PASSWORD));
+        assert!(unseal_err(&bak(), NEW_PW).is_none());
+
+        // Aynı parolaya geçiş de geçerli.
+        v.change_password(NEW_PW, NEW_PW).unwrap();
+        vault_in(&t).unlock(NEW_PW).unwrap();
+    }
+
+    #[test]
+    fn backup_recovery_and_failed_writes() {
+        let t = temp();
+        let mut v = vault_in(&t);
+        v.create(PW).unwrap();
+        add_snippet(&mut v, "a");
+        add_snippet(&mut v, "b");
+        let (_, old) = unseal(
+            VAULT_MAGIC,
+            &fs::read(v.backup_path()).unwrap(),
+            PW,
+            WRONG_PASSWORD,
+        )
+        .unwrap();
+        assert_eq!(old.snippets, vec![snippet("a", "ls")]);
+
+        // Ana dosya bozulursa otomatik kurtarma yok: açma hata verir, .bak elle geri konabilir.
+        let main = fs::read(v.path()).unwrap();
+        let mut bad = main.clone();
+        *bad.last_mut().unwrap() ^= 1;
+        fs::write(v.path(), &bad).unwrap();
+        assert_eq!(vault_in(&t).unlock(PW).unwrap_err(), WRONG_PASSWORD);
+        fs::copy(v.backup_path(), v.path()).unwrap();
+        let mut restored = vault_in(&t);
+        restored.unlock(PW).unwrap();
+        assert_eq!(snippet_ids(&restored), ["a"]);
+        fs::write(v.path(), &main).unwrap();
+
+        // Kapanış işlevi hata dönerse hiçbir şey yazılmaz.
+        let before = (
+            fs::read(v.path()).unwrap(),
+            fs::read(v.backup_path()).unwrap(),
+        );
+        assert_eq!(
+            v.update(|_| Err::<(), _>("iptal".into())).unwrap_err(),
+            "iptal"
+        );
+        assert_eq!(
+            (
+                fs::read(v.path()).unwrap(),
+                fs::read(v.backup_path()).unwrap()
+            ),
+            before
+        );
+
+        // Diske yazılamazsa bellekteki durum ve .bak değişmez.
+        fs::remove_file(v.path()).unwrap();
+        fs::create_dir(v.path()).unwrap();
+        let e = v
+            .update(|d| {
+                d.snippets.push(snippet("c", "ls"));
+                Ok(())
+            })
+            .unwrap_err();
+        assert!(e.starts_with("Kasa okunamadı"), "{e}");
+        assert_eq!(snippet_ids(&v), ["a", "b"]);
+        assert_eq!(fs::read(v.backup_path()).unwrap(), before.1);
+
+        // Hedef klasör olduğu için rename başarısız: geçici dosya temizlenir.
+        assert!(
+            write_atomic(&v.path(), b"x")
+                .unwrap_err()
+                .starts_with("Dosya yazılamadı")
+        );
+        let leftovers = fs::read_dir(&v.config_dir)
+            .unwrap()
+            .filter(|e| {
+                e.as_ref()
+                    .unwrap()
+                    .file_name()
+                    .to_string_lossy()
+                    .ends_with(".tmp")
+            })
+            .count();
+        assert_eq!(leftovers, 0);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn written_files_are_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let t = temp();
+        let mut v = vault_in(&t);
+        v.create(PW).unwrap();
+        assert_eq!(mode(&v.config_dir), 0o700);
+        // Daha geniş izinli var olan dosya yerine 0600 dosya konur.
+        fs::set_permissions(v.path(), fs::Permissions::from_mode(0o644)).unwrap();
+        v.update(|_| Ok(())).unwrap();
+        assert_eq!((mode(&v.path()), mode(&v.backup_path())), (0o600, 0o600));
+        let out = t.0.join("disa.xaxa");
+        fs::write(&out, b"eski").unwrap();
+        fs::set_permissions(&out, fs::Permissions::from_mode(0o644)).unwrap();
+        v.export(&out.display().to_string(), PW).unwrap();
+        assert_eq!(mode(&out), 0o600);
+    }
+
+    #[test]
+    fn parallel_updates_lose_nothing() {
+        let t = temp();
+        let mut v = vault_in(&t);
+        v.create(PW).unwrap();
+        let v = std::sync::Arc::new(Mutex::new(v));
+        let threads: Vec<_> = (0..4)
+            .map(|i| {
+                let v = v.clone();
+                std::thread::spawn(move || {
+                    for j in 0..10 {
+                        add_snippet(&mut lock_ignoring_poison(&v), &format!("{i}-{j}"));
+                    }
+                })
+            })
+            .collect();
+        for th in threads {
+            th.join().unwrap();
+        }
+        let mut fresh = vault_in(&t);
+        fresh.unlock(PW).unwrap();
+        let mut ids = snippet_ids(&fresh);
+        ids.sort();
+        ids.dedup();
+        assert_eq!(ids.len(), 40);
+
+        // Değişiklik sırasında panik kilidi zehirler; durum kopya üzerinde değiştiği için tutarlı kalır.
+        let v2 = v.clone();
+        let _ = std::thread::spawn(move || {
+            lock_ignoring_poison(&v2).update(|d| -> CmdResult<()> {
+                d.snippets.clear();
+                panic!("test paniği")
+            })
+        })
+        .join();
+        assert!(v.is_poisoned());
+        assert_eq!(lock_ignoring_poison(&v).data().unwrap().snippets.len(), 40);
+        add_snippet(&mut lock_ignoring_poison(&v), "son");
+    }
+
+    #[test]
+    fn import_rejects_bad_files() {
+        let t = temp();
+        let mut v = vault_in(&t);
+        v.create(PW).unwrap();
+        add_snippet(&mut v, "s1");
+        let file = t.0.join("disa.xaxa");
+        let f = file.display().to_string();
+        assert!(v.import("goreli.xaxa", PW).unwrap_err().contains("Mutlak"));
+        assert!(v.import(&f, PW).unwrap_err().starts_with("Dosya okunamadı"));
+        assert!(v.export(&f, "kisa").is_err());
+        assert!(!file.exists());
+        assert!(
+            v.export(&t.0.join("yok/disa.xaxa").display().to_string(), PW)
+                .is_err()
+        );
+
+        v.export(&f, PW).unwrap();
+        let good = fs::read(&file).unwrap();
+        assert_eq!(&good[..8], EXPORT_MAGIC);
+        let mut flipped = good.clone();
+        flipped[HEADER_LEN] ^= 1;
+        let cases = [
+            (Vec::new(), UNKNOWN_FORMAT),
+            (good[..good.len() - 1].to_vec(), WRONG_FILE_PASSWORD),
+            (flipped, WRONG_FILE_PASSWORD),
+            (fs::read(v.path()).unwrap(), UNKNOWN_FORMAT),
+        ];
+        for (bytes, want) in cases {
+            fs::write(&file, &bytes).unwrap();
+            assert_eq!(v.import(&f, PW).unwrap_err(), want);
+        }
+        // Boyut sınırı (seyrek dosya): sınırın üstü okunmadan reddedilir, sınır kendisi okunur.
+        let sparse = fs::File::create(&file).unwrap();
+        sparse.set_len(MAX_IMPORT_BYTES + 1).unwrap();
+        assert_eq!(v.import(&f, PW).unwrap_err(), "Dosya çok büyük");
+        sparse.set_len(MAX_IMPORT_BYTES).unwrap();
+        assert_eq!(v.import(&f, PW).unwrap_err(), UNKNOWN_FORMAT);
+        assert!(
+            v.import(&t.0.display().to_string(), PW)
+                .unwrap_err()
+                .starts_with("Dosya okunamadı")
+        );
+        // Başarısız içe aktarmalar kasayı ve yanlış parola sayacını değiştirmez.
+        assert_eq!(snippet_ids(&v), ["s1"]);
+        assert_eq!(v.fails, 0);
+    }
+
+    #[test]
+    fn merge_skips_invalid_and_caps_snippets() {
+        let mut d = Payload::empty();
+        d.known_hosts = "a k".into();
+        d.snippets = (0..MAX_SNIPPETS - 1)
+            .map(|i| snippet(&format!("v{i}"), "ls"))
+            .collect();
+        let good = profile("İyi");
+        let mut bad = profile("Kötü");
+        bad.port = 0;
+        let mut dup = profile("Kopya");
+        dup.id = good.id.clone();
+        let mut no_id = profile("Kimliksiz");
+        no_id.id = String::new();
+        let mut self_jump = profile("Kendine");
+        self_jump.jump_profile_id = Some(self_jump.id.clone());
+        let mut inc = Payload::empty();
+        inc.profiles = vec![good.clone(), bad.clone(), dup, no_id, self_jump.clone()];
+        inc.secrets.insert(bad.id.clone(), Secret("x".into()));
+        inc.known_hosts = "  \nb k\r\na k\n".into();
+        inc.snippets = vec![snippet("", "ls"), snippet("y1", "ls"), snippet("y2", "ls")];
+
+        assert_eq!(merge(&mut d, &inc), 3);
+        let names: Vec<_> = d.profiles.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(names, ["İyi", "Kimliksiz", "Kendine"]);
+        assert!(uuid::Uuid::parse_str(&d.profiles[1].id).is_ok());
+        assert_eq!(d.profiles[2].jump_profile_id, None);
+        assert!(d.secrets.is_empty());
+        assert_eq!(d.known_hosts, "a k\nb k\n");
+        assert_eq!(d.snippets.len(), MAX_SNIPPETS);
+        assert_eq!(d.snippets.last().unwrap().id, "y1");
+    }
+
+    #[test]
+    fn known_hosts_size_limit() {
+        let mut d = Payload::empty();
+        d.known_hosts = "eski\n".into();
+        apply_known_hosts(&mut d, |_| Ok(None)).unwrap();
+        assert_eq!(d.known_hosts, "eski\n");
+        assert_eq!(
+            apply_known_hosts(&mut d, |_| Err("hata".into())).unwrap_err(),
+            "hata"
+        );
+        let big = "x".repeat(MAX_KNOWN_HOSTS_BYTES + 1);
+        assert!(
+            apply_known_hosts(&mut d, |_| Ok(Some(big.clone())))
+                .unwrap_err()
+                .contains("büyük")
+        );
+        assert_eq!(d.known_hosts, "eski\n");
+        apply_known_hosts(&mut d, |old| {
+            Ok(Some(format!("{old}{}", &big[..MAX_KNOWN_HOSTS_BYTES - 5])))
+        })
+        .unwrap();
+        assert_eq!(d.known_hosts.len(), MAX_KNOWN_HOSTS_BYTES);
+    }
+
+    #[test]
+    fn legacy_edge_cases() {
+        let t = temp();
+        let mut v = vault_in(&t);
+        fs::create_dir_all(&v.config_dir).unwrap();
+        fs::create_dir_all(&v.data_dir).unwrap();
+        // Bozuk eski dosya: kasa oluşturulmaz, dosya silinmez (veri kaybı yok); sıfırlama temizler.
+        fs::write(v.legacy_profiles(), "{bozuk").unwrap();
+        assert!(v.create(PW).unwrap_err().contains("bozuk"));
+        assert!(!v.path().exists() && v.legacy_profiles().exists());
+        v.reset().unwrap();
+        assert!(!v.legacy_profiles().exists());
+
+        // Atlama bağlantısı kaldırılır, geçersiz kayıt atlanır, yinelenen kimlik bir kez alınır.
+        let (id, other) = (uuid::Uuid::new_v4(), uuid::Uuid::new_v4());
+        let row = |id: &str, name: &str, jump: &str| {
+            format!(
+                r#"{{"id":"{id}","name":"{name}","group":null,"host":"h","port":22,"username":"u","auth":"password","keyPath":null,"jumpProfileId":{jump}}}"#
+            )
+        };
+        let legacy = format!(
+            "[{},{},{},{}]",
+            row(&id.to_string(), "A", &format!("\"{other}\"")),
+            row(&id.to_string(), "Kopya", "null"),
+            row("", "Kimliksiz", "null"),
+            row(&other.to_string(), "", "null"),
+        );
+        fs::write(v.legacy_profiles(), legacy).unwrap();
+        v.create(PW).unwrap();
+        let d = v.data().unwrap();
+        let names: Vec<_> = d.profiles.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(names, ["A", "Kimliksiz"]);
+        assert_eq!(d.profiles[0].jump_profile_id, None);
+
+        // UTF-8 olmayan eski known_hosts: kasa oluşturulmaz, dosya korunur.
+        let t2 = temp();
+        let mut v2 = vault_in(&t2);
+        fs::create_dir_all(&v2.data_dir).unwrap();
+        fs::write(v2.legacy_known_hosts(), [0xff, 0xfe]).unwrap();
+        assert!(
+            v2.create(PW)
+                .unwrap_err()
+                .starts_with("Eski known_hosts okunamadı")
+        );
+        assert!(!v2.path().exists() && v2.legacy_known_hosts().exists());
+    }
+
+    #[test]
+    fn reset_when_locked_or_empty() {
+        let t = temp();
+        let mut v = vault_in(&t);
+        v.reset().unwrap();
+        v.create(PW).unwrap();
+        v.lock();
+        v.reset().unwrap();
+        assert!(!v.path().exists());
+        v.create(NEW_PW).unwrap();
+        assert!(v.data().unwrap().profiles.is_empty());
     }
 }
 
