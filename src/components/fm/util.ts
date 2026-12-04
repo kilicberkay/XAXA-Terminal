@@ -1,0 +1,90 @@
+// Dosya yöneticisi için saf yardımcılar (DOM yok; node --test ile denenir: util.test.mjs).
+
+/** Windows yolu mu? (C:\…, C:/…, \\sunucu\paylaşım) Uzak yollar her zaman POSIX'tir. */
+export const isWinPath = (p: string): boolean => /^[A-Za-z]:/.test(p) || p.startsWith("\\\\");
+
+export function joinPath(dir: string, name: string): string {
+  if (dir === "") return name;
+  if (/[\\/]$/.test(dir)) return dir + name;
+  return dir + (isWinPath(dir) ? "\\" : "/") + name;
+}
+
+/** Üst dizin; kökte null. Windows'ta "C:\" üstü sürücü listesidir (""). */
+export function parentPath(p: string): string | null {
+  if (p === "") return null;
+  if (!isWinPath(p)) {
+    const t = p.replace(/\/+$/, "");
+    if (t === "") return null;
+    const i = t.lastIndexOf("/");
+    return i <= 0 ? (t.startsWith("/") ? "/" : null) : t.slice(0, i);
+  }
+  const t = p.replace(/[\\/]+$/, "");
+  if (/^[A-Za-z]:$/.test(t)) return "";
+  const i = Math.max(t.lastIndexOf("\\"), t.lastIndexOf("/"));
+  if (i < 0) return "";
+  const head = t.slice(0, i);
+  return /^[A-Za-z]:$/.test(head) ? head + "\\" : head;
+}
+
+export function baseName(p: string): string {
+  const t = p.replace(isWinPath(p) ? /[\\/]+$/ : /\/+$/, "");
+  const parts = t.split(isWinPath(p) ? /[\\/]/ : "/");
+  return parts[parts.length - 1] || t;
+}
+
+/** Sunucudan gelen adın yerel hedefe güvenle eklenebilir olması (yol geçişi engeli). */
+export const isSafeName = (name: string): boolean =>
+  name !== "" && name !== "." && name !== ".." && !/[\\/\0]/.test(name);
+
+export function rwx(mode: number): string {
+  const c = "rwxrwxrwx";
+  let s = "";
+  for (let i = 0; i < 9; i++) s += mode & (1 << (8 - i)) ? c[i] : "-";
+  return s;
+}
+
+/** 3 hane; setuid/setgid/sticky varsa 4 hane */
+export const toOctal = (mode: number): string => {
+  const m = mode & 0o7777;
+  return m.toString(8).padStart(m > 0o777 ? 4 : 3, "0");
+};
+
+export const parseOctal = (s: string): number | null => (/^[0-7]{3,4}$/.test(s.trim()) ? parseInt(s.trim(), 8) : null);
+
+export function formatSize(n: number): string {
+  if (n < 1024) return `${n} B`;
+  const units = ["KiB", "MiB", "GiB", "TiB"];
+  let v = n;
+  let u = -1;
+  do {
+    v /= 1024;
+    u++;
+  } while (v >= 1024 && u < units.length - 1);
+  return `${v.toFixed(v < 10 ? 1 : 0)} ${units[u]}`;
+}
+
+export const parsePort = (s: string | number): number | null => {
+  const t = String(s).trim();
+  if (!/^\d{1,5}$/.test(t)) return null;
+  const n = Number(t);
+  return n >= 1 && n <= 65535 ? n : null;
+};
+
+export const isLoopback = (host: string): boolean => {
+  const h = host.trim().toLowerCase().replace(/^\[|\]$/g, "");
+  return h === "localhost" || h === "::1" || /^127(\.\d{1,3}){3}$/.test(h);
+};
+
+/** Çalışma süresi: "3g 4s", "5s 12dk", "7dk" */
+export function formatUptime(sec: number): string {
+  const m = Math.floor(sec / 60);
+  const h = Math.floor(m / 60);
+  const d = Math.floor(h / 24);
+  if (d) return `${d}g ${h % 24}s`;
+  if (h) return `${h}s ${m % 60}dk`;
+  return `${m}dk`;
+}
+
+/** Kullanım yüzdesi (0–100, tamsayı); toplam 0 ise 0 */
+export const usagePct = (used: number, total: number): number =>
+  total > 0 ? Math.min(100, Math.max(0, Math.round((used / total) * 100))) : 0;

@@ -1,0 +1,114 @@
+<script lang="ts">
+  import { api, type FileEntry } from "../../lib/api";
+  import { errorText, toast } from "../../lib/toast.svelte";
+  import Modal from "../Modal.svelte";
+  import { parseOctal, toOctal } from "./util";
+
+  let {
+    open = $bindable(false),
+    connId,
+    entries,
+    ondone,
+  }: { open?: boolean; connId: string; entries: FileEntry[]; ondone: () => void } = $props();
+
+  const WHO = ["Sahip", "Grup", "Diğer"];
+  const WHAT = ["Okuma", "Yazma", "Çalıştırma"];
+
+  let mode = $state(0o644);
+  let octal = $state("644");
+  let busy = $state(false);
+  const valid = $derived(parseOctal(octal) !== null);
+
+  $effect(() => {
+    if (!open) return;
+    const m = (entries[0]?.perms ?? 0o644) & 0o7777;
+    mode = m;
+    octal = toOctal(m);
+  });
+
+  const bit = (who: number, what: number) => 1 << (8 - (who * 3 + what));
+
+  function toggle(b: number, on: boolean) {
+    mode = on ? mode | b : mode & ~b;
+    octal = toOctal(mode);
+  }
+
+  function onOctal() {
+    const m = parseOctal(octal);
+    if (m !== null) mode = m;
+  }
+
+  async function apply(e: SubmitEvent) {
+    e.preventDefault();
+    if (!valid || busy) return;
+    busy = true;
+    for (const en of entries) {
+      try {
+        await api.sftpChmod(connId, en.path, mode);
+      } catch (err) {
+        toast(`${en.name}: ${errorText(err)}`, "error");
+      }
+    }
+    busy = false;
+    open = false;
+    ondone();
+  }
+</script>
+
+<Modal bind:open title="İzinler">
+  <form id="chmod-form" onsubmit={apply} class="space-y-3">
+    <p class="truncate font-mono text-xs text-muted" title={entries.map((e) => e.path).join("\n")}>
+      {entries.length === 1 ? entries[0].path : `${entries.length} öğe`}
+    </p>
+    <div class="overflow-hidden rounded-lg border border-line">
+      <table class="table table-dense">
+        <thead class="bg-wash">
+          <tr>
+            <th><span class="sr-only">Kim</span></th>
+            {#each WHAT as w (w)}<th scope="col" class="text-center">{w}</th>{/each}
+          </tr>
+        </thead>
+        <tbody>
+          {#each WHO as who, wi (who)}
+            <tr>
+              <th scope="row" class="h-9 text-left text-sm font-medium text-fg-2">{who}</th>
+              {#each WHAT as what, ti (what)}
+                {@const b = bit(wi, ti)}
+                <td class="text-center">
+                  <input
+                    type="checkbox"
+                    class="align-middle"
+                    aria-label="{who}: {what}"
+                    checked={(mode & b) !== 0}
+                    onchange={(e) => toggle(b, e.currentTarget.checked)}
+                  />
+                </td>
+              {/each}
+            </tr>
+          {/each}
+        </tbody>
+      </table>
+    </div>
+    <div>
+      <label class="label" for="chmod-octal">Sekizlik (octal)</label>
+      <input
+        id="chmod-octal"
+        class="field w-28 font-mono"
+        bind:value={octal}
+        oninput={onOctal}
+        maxlength="4"
+        aria-invalid={!valid}
+        {@attach (el: HTMLInputElement) => void requestAnimationFrame(() => (el.focus(), el.select()))}
+      />
+      {#if valid}
+        <p class="help">Kutular ve sekizlik değer birbirini günceller.</p>
+      {:else}
+        <p class="field-error" role="alert">3 veya 4 haneli sekizlik değer girin (ör. 755).</p>
+      {/if}
+    </div>
+  </form>
+  {#snippet footer()}
+    <button type="button" class="btn" onclick={() => (open = false)}>Vazgeç</button>
+    <button type="submit" form="chmod-form" class="btn btn-primary" disabled={!valid || busy}>Uygula</button>
+  {/snippet}
+</Modal>

@@ -1,0 +1,277 @@
+// Rust backend ile IPC sözleşmesi. Komut adları ve alanlar src-tauri/src/*.rs ile birebir aynı olmalı.
+// Rust tarafı serde `rename_all = "camelCase"` kullanır; Tauri komut argümanları da camelCase gönderilir.
+import { Channel, invoke } from "@tauri-apps/api/core";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+
+export type AuthMethod = "password" | "key" | "agent";
+
+export interface Profile {
+  id: string;
+  name: string;
+  group: string | null;
+  host: string;
+  port: number;
+  username: string;
+  auth: AuthMethod;
+  keyPath: string | null;
+  /** Bu sunucuya bu profil üzerinden atlanarak bağlanılır (ProxyJump). Atlama profilinin kendisi atlama kullanamaz. */
+  jumpProfileId: string | null;
+  /** Kasada parola/passphrase kayıtlı mı (değerin kendisi hiçbir zaman frontend'e gelmez) */
+  hasSecret: boolean;
+}
+
+/** id boşsa yeni profil oluşturulur */
+export type ProfileInput = Omit<Profile, "hasSecret">;
+
+export interface ConnectRequest {
+  host: string;
+  port: number;
+  username: string;
+  auth: AuthMethod;
+  keyPath: string | null;
+  /** Kayıtlı profil ise kasadaki parola araması/kaydı için */
+  profileId: string | null;
+  /** Kullanıcının bu bağlantı için girdiği parola/passphrase; null ise kasaya bakılır */
+  secret: string | null;
+  /** true ise başarılı girişten sonra secret kasaya kaydedilir (profileId gerekir) */
+  saveSecret: boolean;
+  /** Atlama sunucusu profili (kasadan okunur); null = doğrudan bağlantı */
+  jumpProfileId: string | null;
+  /** Atlama sunucusu için kullanıcının girdiği parola/passphrase; null ise kasaya bakılır */
+  jumpSecret: string | null;
+}
+
+export interface HostKeyInfo {
+  host: string;
+  port: number;
+  algorithm: string;
+  /** SHA256:base64 biçimi (OpenSSH ile aynı) */
+  fingerprint: string;
+}
+
+export type ConnectResult =
+  | { status: "connected"; connId: string }
+  | ({ status: "hostKeyUnknown" } & HostKeyInfo)
+  | ({ status: "hostKeyChanged"; previousFingerprint: string } & HostKeyInfo)
+  | { status: "needSecret"; kind: "password" | "passphrase"; hop: Hop }
+  | { status: "authFailed"; message: string; hop: Hop };
+
+/** Hangi aşamada kullanıcıdan bilgi gerekiyor: atlama sunucusu mu hedef mi. Host anahtarı sonuçlarında host/port zaten aşamayı belirtir. */
+export type Hop = "jump" | "target";
+
+export interface VaultStatus {
+  /** Kasa dosyası var mı (yoksa ilk kurulum ekranı) */
+  exists: boolean;
+  unlocked: boolean;
+  /** Eski sürümden kalan şifresiz profiles.json var: kasa oluşturulunca içeri alınıp silinir */
+  legacyProfiles: boolean;
+}
+
+export interface Snippet {
+  id: string;
+  name: string;
+  command: string;
+  execute: boolean;
+}
+
+export interface ShellInfo {
+  name: string;
+  path: string;
+}
+
+export type EntryKind = "file" | "dir" | "symlink" | "other";
+
+export interface FileEntry {
+  name: string;
+  path: string;
+  kind: EntryKind;
+  size: number;
+  /** unix saniye */
+  mtime: number | null;
+  /** unix izin bitleri (ör. 0o755); bilinmiyorsa null */
+  perms: number | null;
+}
+
+export type ForwardKind = "local" | "dynamic";
+
+export interface ForwardSpec {
+  kind: ForwardKind;
+  bindHost: string;
+  bindPort: number;
+  /** yalnızca local */
+  destHost: string | null;
+  destPort: number | null;
+}
+
+export interface ActiveForward {
+  id: string;
+  connId: string;
+  spec: ForwardSpec;
+}
+
+// Olaylar (Rust `app.emit`)
+export interface TermExitEvent {
+  termId: string;
+  code: number | null;
+}
+export interface SshClosedEvent {
+  connId: string;
+  reason: string | null;
+}
+export interface TransferProgressEvent {
+  transferId: string;
+  done: number;
+  total: number;
+  /** o an aktarılan dosya (klasör aktarımında değişir) */
+  current: string;
+}
+export interface ForwardClosedEvent {
+  forwardId: string;
+  error: string | null;
+}
+
+export const onTermExit = (cb: (e: TermExitEvent) => void): Promise<UnlistenFn> =>
+  listen<TermExitEvent>("term-exit", (e) => cb(e.payload));
+export const onSshClosed = (cb: (e: SshClosedEvent) => void): Promise<UnlistenFn> =>
+  listen<SshClosedEvent>("ssh-closed", (e) => cb(e.payload));
+export const onTransferProgress = (cb: (e: TransferProgressEvent) => void): Promise<UnlistenFn> =>
+  listen<TransferProgressEvent>("transfer-progress", (e) => cb(e.payload));
+export const onForwardClosed = (cb: (e: ForwardClosedEvent) => void): Promise<UnlistenFn> =>
+  listen<ForwardClosedEvent>("forward-closed", (e) => cb(e.payload));
+
+/** ~/.ssh/config içindeki joker karakter içermeyen bir Host girdisi */
+export interface SshConfigHost {
+  alias: string;
+  host: string;
+  port: number;
+  username: string | null;
+  keyPath: string | null;
+}
+
+/** Uzak Linux sunucu özeti; /proc yoksa ssh_stats hata döner */
+export interface ServerStats {
+  /** Önceki örneğe göre CPU kullanımı (%); ilk çağrıda null */
+  cpu: number | null;
+  cores: number;
+  load1: number;
+  /** bayt */
+  memTotal: number;
+  memUsed: number;
+  /** kök dosya sistemi (/), bayt */
+  diskTotal: number;
+  diskUsed: number;
+  /** saniye */
+  uptime: number;
+}
+
+export type ExternalEditStatus = "opened" | "uploading" | "uploaded" | "error" | "closed";
+
+export interface ExternalEditEvent {
+  editId: string;
+  connId: string;
+  remotePath: string;
+  status: ExternalEditStatus;
+  message: string | null;
+}
+
+/** Kasa kilitlendi (elle, süre dolunca veya başka bir pencereden) */
+export const onVaultLocked = (cb: () => void): Promise<UnlistenFn> => listen("vault-locked", () => cb());
+
+export const onExternalEdit = (cb: (e: ExternalEditEvent) => void): Promise<UnlistenFn> =>
+  listen<ExternalEditEvent>("external-edit", (e) => cb(e.payload));
+
+/** Terminal çıktısı ham bayt olarak gelir (Channel<&[u8]> → ArrayBuffer) */
+export type TermOutput = (bytes: Uint8Array) => void;
+
+function outputChannel(onOutput: TermOutput): Channel<ArrayBuffer> {
+  const ch = new Channel<ArrayBuffer>();
+  ch.onmessage = (buf) => onOutput(new Uint8Array(buf));
+  return ch;
+}
+
+export const api = {
+  // Ana kasa: kilitliyken profil, parola, known_hosts ve komut gerektiren her komut "Kasa kilitli" hatası döner
+  vaultStatus: () => invoke<VaultStatus>("vault_status"),
+  /** İlk kurulum; en az 10 karakter. Eski profiles.json varsa içeri alır ve siler. Kasa açık döner. */
+  vaultCreate: (password: string) => invoke<void>("vault_create", { password }),
+  /** Yanlış parolada "Ana parola yanlış" (art arda denemelerde gecikme artar) */
+  vaultUnlock: (password: string) => invoke<void>("vault_unlock", { password }),
+  vaultLock: () => invoke<void>("vault_lock"),
+  vaultChangePassword: (current: string, next: string) => invoke<void>("vault_change_password", { current, next }),
+  /** Kasayı ve içindeki her şeyi kalıcı olarak siler (geri alınamaz) */
+  vaultReset: () => invoke<void>("vault_reset"),
+  /** Profilleri, parolaları, komutları ve known_hosts'u ayrı bir parolayla şifreli dosyaya yazar */
+  vaultExport: (path: string, password: string) => invoke<void>("vault_export", { path, password }),
+  /** Şifreli dışa aktarma dosyasını birleştirir; eklenen profil sayısını döner */
+  vaultImport: (path: string, password: string) => invoke<number>("vault_import", { path, password }),
+
+  snippetsGet: () => invoke<Snippet[]>("snippets_get"),
+  snippetsSet: (snippets: Snippet[]) => invoke<void>("snippets_set", { snippets }),
+
+  /** Pencere içeriğini ekran görüntüsü/kayıttan gizler (Windows, macOS; Linux'ta etkisiz) */
+  setContentProtection: (enabled: boolean) => invoke<void>("set_content_protection", { enabled }),
+
+  // Profiller ve gizli bilgiler (kasada)
+  profilesList: () => invoke<Profile[]>("profiles_list"),
+  profileSave: (profile: ProfileInput) => invoke<Profile>("profile_save", { profile }),
+  profileDelete: (id: string) => invoke<void>("profile_delete", { id }),
+  secretSet: (profileId: string, secret: string) => invoke<void>("secret_set", { profileId, secret }),
+  secretClear: (profileId: string) => invoke<void>("secret_clear", { profileId }),
+
+  // Terminaller (yerel ve SSH aynı kayıt defterini kullanır)
+  localShells: () => invoke<ShellInfo[]>("local_shells"),
+  localOpen: (shell: string | null, cwd: string | null, cols: number, rows: number, onOutput: TermOutput) =>
+    invoke<string>("local_open", { shell, cwd, cols, rows, onData: outputChannel(onOutput) }),
+  sshOpenShell: (connId: string, cols: number, rows: number, onOutput: TermOutput) =>
+    invoke<string>("ssh_open_shell", { connId, cols, rows, onData: outputChannel(onOutput) }),
+  termWrite: (termId: string, data: string) => invoke<void>("term_write", { termId, data }),
+  termResize: (termId: string, cols: number, rows: number) => invoke<void>("term_resize", { termId, cols, rows }),
+  termClose: (termId: string) => invoke<void>("term_close", { termId }),
+
+  // SSH bağlantısı ve host anahtarları
+  sshConnect: (req: ConnectRequest) => invoke<ConnectResult>("ssh_connect", { req }),
+  /** Son bağlantı denemesinde görülen anahtarı known_hosts'a yazar; replace=true değişmiş anahtarın yerine koyar */
+  sshTrustHostKey: (host: string, port: number, fingerprint: string, replace: boolean) =>
+    invoke<void>("ssh_trust_host_key", { host, port, fingerprint, replace }),
+  sshDisconnect: (connId: string) => invoke<void>("ssh_disconnect", { connId }),
+
+  // Yerel dosya sistemi (çift panelli dosya yöneticisi)
+  fsHome: () => invoke<string>("fs_home"),
+  fsList: (path: string) => invoke<FileEntry[]>("fs_list", { path }),
+
+  // SFTP (bağlantı başına tek SFTP oturumu, gerektiğinde açılır)
+  sftpHome: (connId: string) => invoke<string>("sftp_home", { connId }),
+  sftpList: (connId: string, path: string) => invoke<FileEntry[]>("sftp_list", { connId, path }),
+  sftpMkdir: (connId: string, path: string) => invoke<void>("sftp_mkdir", { connId, path }),
+  sftpRename: (connId: string, from: string, to: string) => invoke<void>("sftp_rename", { connId, from, to }),
+  sftpRemove: (connId: string, path: string, recursive: boolean) =>
+    invoke<void>("sftp_remove", { connId, path, recursive }),
+  sftpChmod: (connId: string, path: string, mode: number) => invoke<void>("sftp_chmod", { connId, path, mode }),
+  /** En fazla 5 MiB; daha büyükse hata */
+  sftpReadText: (connId: string, path: string) => invoke<string>("sftp_read_text", { connId, path }),
+  sftpWriteText: (connId: string, path: string, content: string) =>
+    invoke<void>("sftp_write_text", { connId, path, content }),
+  /** Dosya veya klasör (özyinelemeli). İlerleme: transfer-progress olayı */
+  sftpDownload: (connId: string, remotePath: string, localPath: string, transferId: string) =>
+    invoke<void>("sftp_download", { connId, remotePath, localPath, transferId }),
+  sftpUpload: (connId: string, localPath: string, remotePath: string, transferId: string) =>
+    invoke<void>("sftp_upload", { connId, localPath, remotePath, transferId }),
+  transferCancel: (transferId: string) => invoke<void>("transfer_cancel", { transferId }),
+
+  // Port yönlendirme
+  forwardStart: (connId: string, spec: ForwardSpec) => invoke<string>("forward_start", { connId, spec }),
+  forwardStop: (forwardId: string) => invoke<void>("forward_stop", { forwardId }),
+  forwardList: () => invoke<ActiveForward[]>("forward_list"),
+
+  // ~/.ssh/config içe aktarma (yalnızca okur)
+  sshConfigHosts: () => invoke<SshConfigHost[]>("ssh_config_hosts"),
+
+  // Sunucu durumu (exec kanalıyla /proc okunur)
+  sshStats: (connId: string) => invoke<ServerStats>("ssh_stats", { connId }),
+
+  /** Uzak dosyayı geçici klasöre indirip yerel editörde açar; her kaydedişte geri yükler. editor null = sistem varsayılanı */
+  externalEditOpen: (connId: string, remotePath: string, editor: string | null) =>
+    invoke<string>("external_edit_open", { connId, remotePath, editor }),
+  /** İzlemeyi bırakır ve geçici dosyayı siler */
+  externalEditStop: (editId: string) => invoke<void>("external_edit_stop", { editId }),
+};
