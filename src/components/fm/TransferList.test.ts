@@ -1,0 +1,135 @@
+import { fireEvent, render, screen } from "@testing-library/svelte";
+import { tick } from "svelte";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { transfers, type Transfer } from "../../lib/transfers.svelte";
+import { clearMocks, expectAccessibleNames, mockApi } from "../test-utils";
+import TransferList from "./TransferList.svelte";
+
+const NOW = 1_700_000_000_000;
+
+function add(t: Partial<Transfer> & Pick<Transfer, "id" | "name" | "status">): void {
+  transfers.push({
+    connId: "c1",
+    direction: "upload",
+    from: `/yerel/${t.name}`,
+    to: `/uzak/${t.name}`,
+    done: 0,
+    total: 0,
+    current: "",
+    error: null,
+    startedAt: NOW,
+    ...t,
+  });
+}
+
+const cancelBtn = (name: string) => screen.queryByRole("button", { name: `${name} aktarımını iptal et` });
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(NOW + 4000);
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+  transfers.splice(0);
+  clearMocks();
+});
+
+describe("TransferList", () => {
+  it("aktarım yokken hiçbir şey çizilmez", () => {
+    add({ id: "x", name: "baska.bin", status: "running", connId: "c2" });
+    const { container } = render(TransferList, { connId: "c1" });
+    expect(container.querySelector("section")).toBeNull();
+  });
+
+  it("yalnızca bu bağlantının aktarımlarını durumlarıyla gösterir", () => {
+    add({ id: "1", name: "çalışan.bin", status: "running", done: 4 * 1024 * 1024, total: 8 * 1024 * 1024 });
+    add({ id: "2", name: "sırada.txt", status: "queued", direction: "download" });
+    add({ id: "3", name: "bitti.txt", status: "done", total: 10, done: 10 });
+    add({ id: "4", name: "hatalı.txt", status: "error", error: "izin yok" });
+    add({ id: "5", name: "iptal.txt", status: "cancelled" });
+    add({ id: "6", name: "baska.bin", status: "running", connId: "c2" });
+    render(TransferList, { connId: "c1" });
+
+    const region = screen.getByRole("region", { name: "Aktarımlar" });
+    expect(region.querySelectorAll("li")).toHaveLength(5);
+    expect(screen.queryByText("baska.bin")).toBeNull();
+    expect(screen.getByText("2 etkin")).toBeTruthy();
+    // 4 MiB / 4 sn = 1 MiB/s; kalan 4 MiB → 4 sn
+    expect(screen.getByText("4.0 MiB / 8.0 MiB · 1.0 MiB/s · 4 sn")).toBeTruthy();
+    expect(screen.getByText("Sırada")).toBeTruthy();
+    expect(screen.getByText("Tamamlandı")).toBeTruthy();
+    expect(screen.getByText("Hata")).toBeTruthy();
+    expect(screen.getByText("izin yok")).toBeTruthy();
+    expect(screen.getByText("İptal edildi")).toBeTruthy();
+    expect(screen.getByText("çalışan.bin").getAttribute("title")).toBe("/yerel/çalışan.bin → /uzak/çalışan.bin");
+    expectAccessibleNames(document.body);
+  });
+
+  it("ilerleme çubuğu yalnızca etkin aktarımlarda, yüzde değeriyle", () => {
+    add({ id: "1", name: "a", status: "running", done: 25, total: 100 });
+    add({ id: "2", name: "b", status: "queued" });
+    add({ id: "3", name: "c", status: "done" });
+    render(TransferList, { connId: "c1" });
+    const bars = screen.getAllByRole("progressbar");
+    expect(bars.map((b) => [b.getAttribute("aria-label"), b.getAttribute("aria-valuenow")])).toEqual([
+      ["a ilerleme", "25"],
+      ["b ilerleme", "0"],
+    ]);
+  });
+
+  it("klasör aktarımında geçerli dosya adı gösterilir", () => {
+    add({ id: "1", name: "proje", status: "running", current: "proje/src/main.rs", total: 10, done: 1 });
+    render(TransferList, { connId: "c1" });
+    expect(screen.getByText("proje/src/main.rs")).toBeTruthy();
+  });
+
+  it("iptal düğmesi yalnızca etkin aktarımlarda; çalışan aktarımda transfer_cancel çağrılır", async () => {
+    const ipc = mockApi();
+    add({ id: "t-run", name: "a", status: "running", total: 10, done: 1 });
+    add({ id: "t-done", name: "b", status: "done" });
+    render(TransferList, { connId: "c1" });
+    expect(cancelBtn("b")).toBeNull();
+    await fireEvent.click(cancelBtn("a")!);
+    await vi.waitFor(() => expect(ipc.argsOf("transfer_cancel")).toEqual([{ transferId: "t-run" }]));
+  });
+
+  it("sıradaki aktarım arka uca gitmeden iptal edilir", async () => {
+    const ipc = mockApi();
+    add({ id: "t-q", name: "a", status: "queued" });
+    render(TransferList, { connId: "c1" });
+    await fireEvent.click(cancelBtn("a")!);
+    await tick();
+    expect(screen.getByText("İptal edildi")).toBeTruthy();
+    expect(cancelBtn("a")).toBeNull();
+    expect(ipc.called("transfer_cancel")).toBe(false);
+  });
+
+  it("'Bitenleri temizle' yalnızca bitmiş aktarımları kaldırır; hepsi etkinse devre dışı", async () => {
+    add({ id: "1", name: "a", status: "running" });
+    add({ id: "2", name: "b", status: "done" });
+    add({ id: "3", name: "c", status: "error", error: "x" });
+    add({ id: "4", name: "d", status: "done", connId: "c2" });
+    render(TransferList, { connId: "c1" });
+    const clear = screen.getByRole("button", { name: "Bitenleri temizle" }) as HTMLButtonElement;
+    expect(clear.disabled).toBe(false);
+    await fireEvent.click(clear);
+    expect(screen.queryByText("b")).toBeNull();
+    expect(screen.queryByText("c")).toBeNull();
+    expect(screen.getByText("a")).toBeTruthy();
+    expect(clear.disabled).toBe(true);
+    expect(transfers.map((t) => t.id)).toEqual(["1", "4"]);
+  });
+
+  it("daralt/genişlet düğmesi listeyi gizler ve durumunu bildirir", async () => {
+    add({ id: "1", name: "a", status: "running" });
+    render(TransferList, { connId: "c1" });
+    const toggle = screen.getByRole("button", { name: "Aktarımları gizle" });
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    await fireEvent.click(toggle);
+    expect(screen.queryByText("a")).toBeNull();
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(toggle.getAttribute("aria-label")).toBe("Aktarımları göster");
+    expect(screen.getByText("1 etkin")).toBeTruthy();
+  });
+});

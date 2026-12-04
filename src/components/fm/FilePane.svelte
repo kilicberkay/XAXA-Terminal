@@ -122,7 +122,7 @@
       if (changed) {
         filter = "";
         selected.clear();
-        cursor = -1;
+        cursor = anchor = -1;
       }
       if (opts.focus) {
         const i = view.findIndex((e) => e.name === opts.focus);
@@ -176,7 +176,8 @@
   }
 
   function selectRange(i: number) {
-    if (anchor < 0) anchor = i;
+    // Süzgeç listeyi daraltmış olabilir: görünmeyen çapa yok sayılır
+    if (anchor < 0 || anchor >= view.length) anchor = i;
     selected.clear();
     for (let k = Math.min(anchor, i); k <= Math.max(anchor, i); k++) selected.add(view[k].path);
     cursor = i;
