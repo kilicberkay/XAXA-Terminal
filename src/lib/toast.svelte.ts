@@ -1,3 +1,5 @@
+import { translateError } from "./i18n.svelte";
+
 export type ToastKind = "info" | "success" | "error";
 export interface Toast {
   id: number;
@@ -19,7 +21,7 @@ export function dismiss(id: number): void {
   if (i >= 0) toasts.splice(i, 1);
 }
 
-/** invoke hatalarını (Rust'tan gelen string) okunur mesaja çevirir */
+/** invoke hatalarını (Rust'tan gelen "err.*" anahtarı ya da düz metin) etkin dilde okunur mesaja çevirir */
 export function errorText(e: unknown): string {
-  return typeof e === "string" ? e : e instanceof Error ? e.message : String(e);
+  return translateError(typeof e === "string" ? e : e instanceof Error ? e.message : String(e));
 }
