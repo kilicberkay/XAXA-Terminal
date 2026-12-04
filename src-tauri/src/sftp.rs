@@ -257,15 +257,26 @@ pub async fn sftp_write_text(
     write_file(&s, path, content.as_bytes()).await
 }
 
-/// Dosyayı aynı klasörde geçici adla yazıp orijinalin üzerine taşır; mevcut izinler korunur.
 pub(crate) async fn write_file(s: &SftpSession, path: String, data: &[u8]) -> CmdResult<()> {
-    // Sembolik bağ ise hedef dosyanın kendisi güncellenir.
-    let (target, perms) = match s.metadata(&path).await {
+    write_via_temp(s, &path, &mut &data[..], None).await
+}
+
+/// Dosyayı aynı klasörde geçici adla yazıp hedefin üzerine taşır: yarıda kalan yazma (hata, iptal, kopma)
+/// mevcut dosyayı bozmaz. Sembolik bağ ise gösterdiği dosya güncellenir; mevcut izinler korunur.
+async fn write_via_temp<R: AsyncRead + Unpin>(
+    s: &SftpSession,
+    path: &str,
+    src: &mut R,
+    prog: Option<(&mut Progress<'_>, &str)>,
+) -> CmdResult<()> {
+    let (target, perms) = match s.metadata(path).await {
+        // Klasörün üzerine taşımada yedekleme adımı klasörü gizli bir ada çevirirdi.
+        Ok(m) if m.is_dir() => return Err(format!("Hedef bir klasör: {path}")),
         Ok(m) => (
-            s.canonicalize(&path).await.map_err(sftp_err)?,
+            s.canonicalize(path).await.map_err(sftp_err)?,
             m.permissions.map(|p| p & 0o7777),
         ),
-        Err(_) => (path, None),
+        Err(_) => (path.to_string(), None),
     };
     let (dir, name) = target.rsplit_once('/').unwrap_or(("", &target));
     let tmp_name = format!(".{name}.xaxa-{}.tmp", &uuid::Uuid::new_v4().simple().to_string()[..8]);
@@ -275,32 +286,40 @@ pub(crate) async fn write_file(s: &SftpSession, path: String, data: &[u8]) -> Cm
         tmp_name
     };
 
-    let result = write_and_replace(s, &tmp, &target, data, perms).await;
+    let result = async {
+        let attrs = FileAttributes {
+            permissions: perms,
+            ..Default::default()
+        };
+        let mut f = s
+            .open_with_flags_and_attributes(
+                tmp.as_str(),
+                OpenFlags::CREATE | OpenFlags::EXCLUDE | OpenFlags::WRITE,
+                attrs.clone(),
+            )
+            .await
+            .map_err(sftp_err)?;
+        match prog {
+            Some((prog, current)) => pump(src, &mut f, prog, current).await?,
+            None => {
+                tokio::io::copy(src, &mut f).await.map_err(io_err)?;
+                f.shutdown().await.map_err(io_err)?;
+            }
+        }
+        if perms.is_some() {
+            // umask izinleri kısmış olabilir.
+            s.set_metadata(tmp.as_str(), attrs).await.map_err(sftp_err)?;
+        }
+        replace(s, &tmp, &target).await
+    }
+    .await;
     if result.is_err() {
         let _ = s.remove_file(tmp.as_str()).await;
     }
     result
 }
 
-async fn write_and_replace(s: &SftpSession, tmp: &str, target: &str, data: &[u8], perms: Option<u32>) -> CmdResult<()> {
-    let attrs = FileAttributes {
-        permissions: perms,
-        ..Default::default()
-    };
-    let mut f = s
-        .open_with_flags_and_attributes(
-            tmp,
-            OpenFlags::CREATE | OpenFlags::EXCLUDE | OpenFlags::WRITE,
-            attrs.clone(),
-        )
-        .await
-        .map_err(sftp_err)?;
-    f.write_all(data).await.map_err(io_err)?;
-    f.shutdown().await.map_err(io_err)?;
-    if perms.is_some() {
-        // umask izinleri kısmış olabilir.
-        s.set_metadata(tmp, attrs).await.map_err(sftp_err)?;
-    }
+async fn replace(s: &SftpSession, tmp: &str, target: &str) -> CmdResult<()> {
     if s.posix_rename(tmp, target).await.map_err(sftp_err)? || s.rename(tmp, target).await.is_ok() {
         return Ok(());
     }
@@ -430,40 +449,43 @@ pub async fn sftp_download(
     let local = require_absolute(&local_path)?;
     let s = session(&ssh, &st, &conn_id).await?;
 
-    // Seçilen öğe sembolik bağsa izlenir; klasör içindeki bağlar atlanır.
-    let mut plan: Plan<String, PathBuf> = Plan::default();
-    let meta = s.metadata(&remote_path).await.map_err(sftp_err)?;
-    if meta.is_dir() {
-        let mut queue = vec![(remote_path.clone(), local.clone())];
-        while let Some((rdir, ldir)) = queue.pop() {
-            plan.dirs.push(ldir.clone());
-            for e in s.read_dir(&rdir).await.map_err(sftp_err)? {
-                let name = e.file_name();
-                if !safe_name(&name) {
-                    return Err(format!("Güvensiz dosya adı: {name}"));
-                }
-                let rp = join(&rdir, &name);
-                match real_type(&s, &rp, e.file_type()).await? {
-                    FileType::Dir => queue.push((rp, ldir.join(&name))),
-                    FileType::File => plan.files.push((rp, ldir.join(&name), e.metadata().len())),
-                    _ => {}
-                }
-            }
-        }
-    } else {
-        plan.files.push((remote_path.clone(), local.clone(), meta.len()));
-    }
-
+    // İptal bayrağı planlamadan önce kaydedilir: büyük klasör listelenirken verilen iptal kaybolmaz.
     let id = transfer_id.as_str();
     run_transfer(&st, id, |cancel| async move {
         let mut prog = Progress {
             app: &app,
             id,
             cancel,
-            total: plan.total(),
+            total: 0,
             done: 0,
             last: Instant::now(),
         };
+        // Seçilen öğe sembolik bağsa izlenir; klasör içindeki bağlar atlanır.
+        let mut plan: Plan<String, PathBuf> = Plan::default();
+        let meta = s.metadata(&remote_path).await.map_err(sftp_err)?;
+        if meta.is_dir() {
+            let mut queue = vec![(remote_path.clone(), local.clone())];
+            while let Some((rdir, ldir)) = queue.pop() {
+                prog.check()?;
+                plan.dirs.push(ldir.clone());
+                for e in s.read_dir(&rdir).await.map_err(sftp_err)? {
+                    let name = e.file_name();
+                    if !safe_name(&name) {
+                        return Err(format!("Güvensiz dosya adı: {name}"));
+                    }
+                    let rp = join(&rdir, &name);
+                    match real_type(&s, &rp, e.file_type()).await? {
+                        FileType::Dir => queue.push((rp, ldir.join(&name))),
+                        FileType::File => plan.files.push((rp, ldir.join(&name), e.metadata().len())),
+                        _ => {}
+                    }
+                }
+            }
+        } else {
+            plan.files.push((remote_path.clone(), local.clone(), meta.len()));
+        }
+        prog.total = plan.total();
+
         for d in &plan.dirs {
             tokio::fs::create_dir_all(d).await.map_err(io_err)?;
         }
@@ -504,42 +526,44 @@ pub async fn sftp_upload(
     let local = require_absolute(&local_path)?;
     let s = session(&ssh, &st, &conn_id).await?;
 
-    let mut plan: Plan<PathBuf, String> = Plan::default();
-    let meta = tokio::fs::metadata(&local).await.map_err(io_err)?;
-    if meta.is_dir() {
-        let mut stack = vec![(local.clone(), remote_path.clone())];
-        while let Some((ldir, rdir)) = stack.pop() {
-            plan.dirs.push(rdir.clone());
-            let mut rd = tokio::fs::read_dir(&ldir).await.map_err(io_err)?;
-            while let Some(e) = rd.next_entry().await.map_err(io_err)? {
-                let name = e
-                    .file_name()
-                    .into_string()
-                    .map_err(|_| "Dosya adı UTF-8 değil".to_string())?;
-                // file_type sembolik bağı izlemez; bağlar atlanır.
-                let ft = e.file_type().await.map_err(io_err)?;
-                if ft.is_dir() {
-                    stack.push((e.path(), join(&rdir, &name)));
-                } else if ft.is_file() {
-                    let len = e.metadata().await.map_err(io_err)?.len();
-                    plan.files.push((e.path(), join(&rdir, &name), len));
-                }
-            }
-        }
-    } else {
-        plan.files.push((local.clone(), remote_path.clone(), meta.len()));
-    }
-
     let id = transfer_id.as_str();
     run_transfer(&st, id, |cancel| async move {
         let mut prog = Progress {
             app: &app,
             id,
             cancel,
-            total: plan.total(),
+            total: 0,
             done: 0,
             last: Instant::now(),
         };
+        let mut plan: Plan<PathBuf, String> = Plan::default();
+        let meta = tokio::fs::metadata(&local).await.map_err(io_err)?;
+        if meta.is_dir() {
+            let mut stack = vec![(local.clone(), remote_path.clone())];
+            while let Some((ldir, rdir)) = stack.pop() {
+                prog.check()?;
+                plan.dirs.push(rdir.clone());
+                let mut rd = tokio::fs::read_dir(&ldir).await.map_err(io_err)?;
+                while let Some(e) = rd.next_entry().await.map_err(io_err)? {
+                    let name = e
+                        .file_name()
+                        .into_string()
+                        .map_err(|_| "Dosya adı UTF-8 değil".to_string())?;
+                    // file_type sembolik bağı izlemez; bağlar atlanır.
+                    let ft = e.file_type().await.map_err(io_err)?;
+                    if ft.is_dir() {
+                        stack.push((e.path(), join(&rdir, &name)));
+                    } else if ft.is_file() {
+                        let len = e.metadata().await.map_err(io_err)?.len();
+                        plan.files.push((e.path(), join(&rdir, &name), len));
+                    }
+                }
+            }
+        } else {
+            plan.files.push((local.clone(), remote_path.clone(), meta.len()));
+        }
+        prog.total = plan.total();
+
         for d in &plan.dirs {
             if let Err(e) = s.create_dir(d.as_str()).await {
                 // Zaten var olan klasör sorun değil.
@@ -550,16 +574,9 @@ pub async fn sftp_upload(
         }
         for (lp, rp, _) in &plan.files {
             let current = lp.to_string_lossy();
-            let r = async {
-                let mut src = tokio::fs::File::open(lp).await.map_err(io_err)?;
-                let mut dst = s.create(rp.as_str()).await.map_err(sftp_err)?;
-                pump(&mut src, &mut dst, &mut prog, &current).await
-            }
-            .await;
-            if r.is_err() {
-                let _ = s.remove_file(rp.as_str()).await;
-                return r;
-            }
+            let mut src = tokio::fs::File::open(lp).await.map_err(io_err)?;
+            // Geçici dosyaya yazılıp taşınır: iptal/hata mevcut uzak dosyayı silmez ya da kırpmaz.
+            write_via_temp(&s, rp, &mut src, Some((&mut prog, &current))).await?;
         }
         prog.emit(plan.files.last().map_or("", |f| f.1.as_str()));
         Ok(())
@@ -573,6 +590,12 @@ pub fn transfer_cancel(st: State<'_, SftpState>, transfer_id: String) -> CmdResu
         c.store(true, Ordering::Relaxed);
     }
     Ok(())
+}
+
+/// e2e testleri için: kayıtlı (sürmekte olan) aktarım sayısı.
+#[cfg(all(test, not(target_os = "macos")))]
+pub(crate) fn active_transfers(st: &SftpState) -> usize {
+    st.transfers.lock().unwrap().len()
 }
 
 #[cfg(test)]

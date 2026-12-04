@@ -1,0 +1,674 @@
+//! SFTP: klasör aktarımı, özel adlar, büyük dosya ve ilerleme, iptal, kopma, izinler, sembolik bağlar,
+//! metin sınırları, yeniden adlandırma/silme, eşzamanlı aktarımlar ve harici editör yüklemesi.
+use std::collections::BTreeMap;
+use std::path::Path;
+
+use super::server::{DENIED, Gate, GateAt};
+use super::*;
+use crate::types::EntryKind;
+
+/// Yerel ağaç: göreli yol (`/` ayraçlı) → dosya içeriği ya da klasör için None.
+fn local_tree(root: &Path) -> BTreeMap<String, Option<Vec<u8>>> {
+    let mut out = BTreeMap::new();
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        for e in std::fs::read_dir(&dir).unwrap() {
+            let p = e.unwrap().path();
+            let rel = p.strip_prefix(root).unwrap().to_string_lossy().replace('\\', "/");
+            if p.is_dir() {
+                out.insert(rel, None);
+                stack.push(p);
+            } else {
+                out.insert(rel, Some(std::fs::read(&p).unwrap()));
+            }
+        }
+    }
+    out
+}
+
+/// Uzak ağaç: göreli yol → (tür, boyut; klasörde 0).
+async fn remote_tree(s: &Sftp, root: &str) -> BTreeMap<String, (EntryKind, u64)> {
+    let mut out = BTreeMap::new();
+    let mut stack = vec![root.to_string()];
+    while let Some(dir) = stack.pop() {
+        for e in s.list(&dir).await.unwrap() {
+            let rel = e.path[root.len() + 1..].to_string();
+            let size = if e.kind == EntryKind::Dir { 0 } else { e.size };
+            if e.kind == EntryKind::Dir {
+                stack.push(e.path.clone());
+            }
+            out.insert(rel, (e.kind, size));
+        }
+    }
+    out
+}
+
+fn summary(tree: &BTreeMap<String, Option<Vec<u8>>>) -> BTreeMap<String, (EntryKind, u64)> {
+    tree.iter()
+        .map(|(k, v)| {
+            let v = match v {
+                Some(d) => (EntryKind::File, d.len() as u64),
+                None => (EntryKind::Dir, 0),
+            };
+            (k.clone(), v)
+        })
+        .collect()
+}
+
+/// Boşluk, Türkçe karakter, emoji ve tırnak içeren adlar (Windows çift tırnağa izin vermez).
+fn special_names() -> Vec<&'static str> {
+    let mut v = vec!["boşluk ve ünicode ğüşiöç.txt", "tek'tırnak.txt", "日本語 🎉.bin"];
+    if cfg!(unix) {
+        v.push("çift\"tırnak.txt");
+    }
+    v
+}
+
+fn no_temp_files(names: &[String]) -> bool {
+    !names.iter().any(|n| n.contains(".xaxa-") || n.ends_with(".part"))
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored"]
+async fn sftp_tree_round_trip_and_overwrite() {
+    for b in backends().await {
+        let c = connect_ok(&req(&b)).await;
+        let s = Sftp(c.clone());
+        let base = s.temp_dir().await;
+
+        let src = local_temp().join("ağaç kök");
+        for (i, name) in special_names().into_iter().enumerate() {
+            std::fs::create_dir_all(&src).unwrap();
+            std::fs::write(src.join(name), pattern(1000 + i * 777, i as u32)).unwrap();
+        }
+        std::fs::create_dir_all(src.join("iç içe/derin")).unwrap();
+        std::fs::create_dir_all(src.join("iç içe/boş")).unwrap();
+        std::fs::create_dir_all(src.join("boş klasör")).unwrap();
+        std::fs::write(src.join("iç içe/derin/dosya.txt"), "derin içerik\n").unwrap();
+        std::fs::write(src.join("iç içe/sıfır.txt"), "").unwrap();
+        let tree = local_tree(&src);
+
+        let remote = format!("{base}/ağaç kök");
+        s.upload(&src, &remote, "e2e-agac-up").await.unwrap();
+        assert_eq!(remote_tree(&s, &remote).await, summary(&tree), "{}", b.name);
+
+        let back = local_temp().join("indirilen");
+        s.download(&remote, &back, "e2e-agac-down").await.unwrap();
+        assert!(local_tree(&back) == tree, "{}: indirilen ağaç farklı", b.name);
+
+        // Üzerine yazma: kısalan dosyada eski baytlar kalmaz; ara dosya bırakılmaz.
+        std::fs::write(src.join("iç içe/derin/dosya.txt"), "kısa").unwrap();
+        s.upload(&src, &remote, "e2e-agac-up2").await.unwrap();
+        assert_eq!(
+            s.read(&format!("{remote}/iç içe/derin/dosya.txt")).await.unwrap(),
+            "kısa"
+        );
+        assert!(no_temp_files(&s.names(&format!("{remote}/iç içe/derin")).await));
+        std::fs::write(back.join("iç içe/derin/dosya.txt"), "yerelde değişti, uzunca bir metin").unwrap();
+        s.download(&remote, &back, "e2e-agac-down2").await.unwrap();
+        assert!(
+            local_tree(&back) == local_tree(&src),
+            "{}: indirme üzerine yazmadı",
+            b.name
+        );
+
+        s.remove(&base, true).await.unwrap();
+        disconnect(&c).await;
+    }
+}
+
+/// Aktarım ilerleme olayları: `transfer-progress` yükleri bu kimlik için.
+fn progress_of(events: &Mutex<Vec<Value>>, id: &str) -> Vec<(u64, u64)> {
+    events
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|e| e["transferId"] == id)
+        .map(|e| (e["done"].as_u64().unwrap(), e["total"].as_u64().unwrap()))
+        .collect()
+}
+
+async fn assert_progress(events: &Mutex<Vec<Value>>, id: &str, len: u64) {
+    wait_until("son ilerleme olayı", || {
+        let _ = app().emit(FLUSH_EVENT, ());
+        progress_of(events, id).last().is_some_and(|p| p.0 == len)
+    })
+    .await;
+    let p = progress_of(events, id);
+    // Ara olaylar en fazla 100 ms'de bir yayılır; hızlı aktarımda yalnızca son olay olabilir.
+    assert!(!p.is_empty(), "{id}: ilerleme olayı yok");
+    assert!(p.iter().all(|x| x.1 == len), "{id}: toplam sabit değil: {p:?}");
+    assert!(p.windows(2).all(|w| w[0].0 <= w[1].0), "{id}: ilerleme geriledi: {p:?}");
+    assert_eq!(p.last().unwrap().0, len, "{id}: %100'de bitmedi");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored"]
+async fn sftp_large_file_progress() {
+    let (listener, events) = collect("transfer-progress").await;
+    const LEN: usize = 20 * 1024 * 1024;
+    let data = pattern(LEN, 7);
+    let dir = local_temp();
+    let local = dir.join("buyuk.bin");
+    std::fs::write(&local, &data).unwrap();
+    for b in backends().await {
+        let c = connect_ok(&req(&b)).await;
+        let s = Sftp(c.clone());
+        let base = s.temp_dir().await;
+        let remote = format!("{base}/büyük.bin");
+        let (up, down) = (format!("e2e-buyuk-up-{}", b.port), format!("e2e-buyuk-down-{}", b.port));
+
+        s.upload(&local, &remote, &up).await.unwrap();
+        assert_progress(&events, &up, LEN as u64).await;
+        let back = dir.join(format!("geri-{}.bin", b.port));
+        s.download(&remote, &back, &down).await.unwrap();
+        assert_progress(&events, &down, LEN as u64).await;
+        assert!(std::fs::read(&back).unwrap() == data, "{}: içerik farklı", b.name);
+
+        s.remove(&base, true).await.unwrap();
+        disconnect(&c).await;
+    }
+    app().unlisten(listener);
+}
+
+async fn stalled(gate: &Gate) {
+    tokio::time::timeout(WAIT, gate.stalled.notified())
+        .await
+        .expect("sunucu bekleme noktasına gelmedi");
+}
+
+fn cancel(id: &str) {
+    sftp::transfer_cancel(app().state(), id.into()).unwrap();
+}
+
+/// Süreç içi: sunucu aktarımın ortasında bekletilir, iptal edilir, sonra serbest bırakılır.
+/// İndirme: mevcut yerel dosya bozulmaz, `.part` kalmaz. Yükleme: mevcut uzak dosya bozulmaz, ara dosya kalmaz.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored"]
+async fn sftp_transfer_cancel_mid_way() {
+    // Yüklemede kanal penceresi dolsun diye veri bekletme noktasından çok büyük.
+    let data = pattern(16 * 1024 * 1024, 3);
+
+    // İndirme
+    let gate = Gate::new(GateAt::Offset(1024 * 1024));
+    let b = in_process(server::Opts {
+        gate: Some(gate.clone()),
+        ..Default::default()
+    })
+    .await;
+    let root = b.server.as_ref().unwrap().root.clone();
+    std::fs::write(root.join("kaynak.bin"), &data).unwrap();
+    let c = connect_ok(&req(&b)).await;
+    let dir = local_temp();
+    let dest = dir.join("hedef.bin");
+    std::fs::write(&dest, "eski içerik").unwrap();
+    let task = {
+        let (s, dest) = (Sftp(c.clone()), dest.clone());
+        tokio::spawn(async move { s.download("/kaynak.bin", &dest, "e2e-iptal-down").await })
+    };
+    stalled(&gate).await;
+    cancel("e2e-iptal-down");
+    gate.open.close();
+    let r = tokio::time::timeout(WAIT, task).await.unwrap().unwrap();
+    assert_eq!(r, Err("İptal edildi".into()));
+    assert_eq!(std::fs::read_to_string(&dest).unwrap(), "eski içerik");
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1, ".part dosyası kaldı");
+    assert_eq!(sftp::active_transfers(&app().state()), 0);
+    disconnect(&c).await;
+
+    // Yükleme (mevcut dosyanın üzerine)
+    let gate = Gate::new(GateAt::Offset(1024 * 1024));
+    let b = in_process(server::Opts {
+        gate: Some(gate.clone()),
+        ..Default::default()
+    })
+    .await;
+    let root = b.server.as_ref().unwrap().root.clone();
+    std::fs::write(root.join("hedef.bin"), "eski uzak içerik").unwrap();
+    let src = dir.join("kaynak.bin");
+    std::fs::write(&src, &data).unwrap();
+    let c = connect_ok(&req(&b)).await;
+    let task = {
+        let (s, src) = (Sftp(c.clone()), src.clone());
+        tokio::spawn(async move { s.upload(&src, "/hedef.bin", "e2e-iptal-up").await })
+    };
+    stalled(&gate).await;
+    cancel("e2e-iptal-up");
+    gate.open.close();
+    let r = tokio::time::timeout(WAIT, task).await.unwrap().unwrap();
+    assert_eq!(r, Err("İptal edildi".into()));
+    assert_eq!(
+        std::fs::read_to_string(root.join("hedef.bin")).unwrap(),
+        "eski uzak içerik"
+    );
+    assert_eq!(Sftp(c.clone()).names("/").await, ["hedef.bin"], "ara dosya kaldı");
+    assert_eq!(sftp::active_transfers(&app().state()), 0);
+    disconnect(&c).await;
+}
+
+/// Klasör indirmesinin planlama (listeleme) aşamasında verilen iptal kaybolmamalı.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored"]
+async fn sftp_transfer_cancel_while_planning() {
+    let gate = Gate::new(GateAt::ReadDir);
+    let b = in_process(server::Opts {
+        gate: Some(gate.clone()),
+        ..Default::default()
+    })
+    .await;
+    let root = b.server.as_ref().unwrap().root.clone();
+    std::fs::create_dir_all(root.join("klasör/alt")).unwrap();
+    std::fs::write(root.join("klasör/alt/a.txt"), "a").unwrap();
+    let c = connect_ok(&req(&b)).await;
+    let dest = local_temp().join("klasör");
+    let task = {
+        let (s, dest) = (Sftp(c.clone()), dest.clone());
+        tokio::spawn(async move { s.download("/klasör", &dest, "e2e-iptal-plan").await })
+    };
+    stalled(&gate).await;
+    cancel("e2e-iptal-plan");
+    gate.open.close();
+    let r = tokio::time::timeout(WAIT, task).await.unwrap().unwrap();
+    assert_eq!(r, Err("İptal edildi".into()));
+    assert!(!dest.join("alt/a.txt").exists());
+    assert_eq!(sftp::active_transfers(&app().state()), 0);
+    disconnect(&c).await;
+}
+
+/// Süreç içi: aktarım sürerken sunucu bağlantıyı kapatır → komut hata döner, `ssh-closed` sebepli, `.part` kalmaz.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored"]
+async fn sftp_server_disconnect_mid_transfer() {
+    let (listener, closed) = collect("ssh-closed").await;
+    let gate = Gate::new(GateAt::Offset(1024 * 1024));
+    let b = in_process(server::Opts {
+        gate: Some(gate.clone()),
+        ..Default::default()
+    })
+    .await;
+    let server = b.server.as_ref().unwrap();
+    std::fs::write(server.root.join("kaynak.bin"), pattern(4 * 1024 * 1024, 5)).unwrap();
+    let c = connect_ok(&req(&b)).await;
+    let dir = local_temp();
+    let task = {
+        let (s, dest) = (Sftp(c.clone()), dir.join("hedef.bin"));
+        tokio::spawn(async move { s.download("/kaynak.bin", &dest, "e2e-kopma").await })
+    };
+    stalled(&gate).await;
+    server.kick().await;
+    let reason = wait_event(&closed, "connId", &c).await["reason"].clone();
+    assert!(
+        reason.as_str().is_some_and(|r| r.contains("test sunucusu kapandı")),
+        "{reason}"
+    );
+    let r = tokio::time::timeout(WAIT, task)
+        .await
+        .expect("aktarım kopmadan sonra takıldı")
+        .unwrap();
+    assert!(
+        r.as_ref()
+            .is_err_and(|e| e.starts_with("Dosya hatası") || e.starts_with("SFTP hatası")),
+        "{r:?}"
+    );
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0, ".part dosyası kaldı");
+    assert_eq!(sftp::active_transfers(&app().state()), 0);
+    gate.open.close();
+    app().unlisten(listener);
+}
+
+/// Süreç içi: `yasak` bileşenli yollar reddedilir; OpenSSH kabında `~/yasak` root'a ait.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored"]
+async fn sftp_permission_denied() {
+    let local = local_temp();
+    std::fs::write(local.join("a.txt"), "a").unwrap();
+    std::fs::create_dir_all(local.join("klasör")).unwrap();
+    std::fs::write(local.join("klasör/b.txt"), "b").unwrap();
+    for b in backends().await {
+        let c = connect_ok(&req(&b)).await;
+        let s = Sftp(c.clone());
+        let denied = format!("{}/{DENIED}", s.home().await.trim_end_matches('/'));
+        let denied_err = Err("Erişim reddedildi".to_string());
+        assert_eq!(
+            s.upload(&local.join("a.txt"), &format!("{denied}/a.txt"), "e2e-yasak-1")
+                .await,
+            denied_err,
+            "{}",
+            b.name
+        );
+        assert_eq!(
+            s.upload(&local.join("klasör"), &format!("{denied}/k"), "e2e-yasak-2")
+                .await,
+            denied_err,
+            "{}",
+            b.name
+        );
+        assert_eq!(s.mkdir(&format!("{denied}/yeni")).await, denied_err, "{}", b.name);
+        assert_eq!(
+            s.write(&format!("{denied}/not.txt"), "x").await,
+            denied_err,
+            "{}",
+            b.name
+        );
+        assert_eq!(sftp::active_transfers(&app().state()), 0);
+        disconnect(&c).await;
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored"]
+async fn sftp_chmod_and_modes() {
+    let local = local_temp().join("yeni.txt");
+    std::fs::write(&local, "yüklenen").unwrap();
+    for b in backends().await {
+        let c = connect_ok(&req(&b)).await;
+        let s = Sftp(c.clone());
+        let base = s.temp_dir().await;
+        let (file, dir) = (format!("{base}/dosya.txt"), format!("{base}/alt"));
+        s.write(&file, "ilk").await.unwrap();
+        s.mkdir(&dir).await.unwrap();
+        s.chmod(&file, 0o640).await.unwrap();
+        s.chmod(&dir, 0o750).await.unwrap();
+        let perms =
+            |list: Vec<crate::types::FileEntry>, name: &str| list.into_iter().find(|e| e.name == name).unwrap().perms;
+        assert_eq!(
+            perms(s.list(&base).await.unwrap(), "dosya.txt"),
+            Some(0o640),
+            "{}",
+            b.name
+        );
+        assert_eq!(perms(s.list(&base).await.unwrap(), "alt"), Some(0o750), "{}", b.name);
+
+        // Kaydetme ve üzerine yükleme mevcut izinleri korur.
+        s.write(&file, "ikinci").await.unwrap();
+        assert_eq!(
+            perms(s.list(&base).await.unwrap(), "dosya.txt"),
+            Some(0o640),
+            "{}",
+            b.name
+        );
+        s.upload(&local, &file, "e2e-chmod-up").await.unwrap();
+        assert_eq!(s.read(&file).await.unwrap(), "yüklenen");
+        assert_eq!(
+            perms(s.list(&base).await.unwrap(), "dosya.txt"),
+            Some(0o640),
+            "{}",
+            b.name
+        );
+
+        assert_eq!(
+            s.chmod(&format!("{base}/yok"), 0o600).await,
+            Err("Dosya veya klasör bulunamadı".into())
+        );
+        s.remove(&base, true).await.unwrap();
+        disconnect(&c).await;
+    }
+}
+
+/// `e2e-links`: `alt/`, `normal.txt`, `dir-link → klasör`, `file-link → dosya`, `dangling → yok`.
+/// OpenSSH kabında Dockerfile oluşturur; süreç içi sunucuda burada.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored"]
+async fn sftp_symlinks() {
+    use std::os::unix::fs::symlink;
+    for b in backends().await {
+        if let Some(srv) = &b.server {
+            let l = srv.root.join("e2e-links");
+            std::fs::create_dir_all(l.join("alt")).unwrap();
+            std::fs::create_dir_all(srv.root.join("hedef-klasör")).unwrap();
+            std::fs::write(srv.root.join("hedef-klasör/korunan.txt"), "dokunulmaz").unwrap();
+            std::fs::write(srv.root.join("hedef.txt"), "hedef").unwrap();
+            std::fs::write(l.join("normal.txt"), "merhaba\n").unwrap();
+            symlink("../hedef-klasör", l.join("dir-link")).unwrap();
+            symlink("../hedef.txt", l.join("file-link")).unwrap();
+            symlink("../yok", l.join("dangling")).unwrap();
+        }
+        let c = connect_ok(&req(&b)).await;
+        let s = Sftp(c.clone());
+        let links = format!("{}/e2e-links", s.home().await.trim_end_matches('/'));
+        let kinds: Vec<_> = s
+            .list(&links)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|e| (e.name, e.kind))
+            .collect();
+        let expected = [
+            ("alt", EntryKind::Dir),
+            ("dangling", EntryKind::Symlink),
+            ("dir-link", EntryKind::Symlink),
+            ("file-link", EntryKind::Symlink),
+            ("normal.txt", EntryKind::File),
+        ]
+        .map(|(n, k)| (n.to_string(), k));
+        assert_eq!(kinds, expected, "{}", b.name);
+
+        // Klasör indirmesi içindeki bağları izlemez.
+        let dest = local_temp().join("links");
+        s.download(&links, &dest, "e2e-links-down").await.unwrap();
+        let got: Vec<_> = local_tree(&dest).into_keys().collect();
+        assert_eq!(got, ["alt", "normal.txt"], "{}", b.name);
+
+        if let Some(srv) = &b.server {
+            // Bağ üzerinden kaydetme hedef dosyayı günceller, bağ bağ olarak kalır.
+            s.write("/e2e-links/file-link", "güncel").await.unwrap();
+            assert_eq!(std::fs::read_to_string(srv.root.join("hedef.txt")).unwrap(), "güncel");
+            assert!(
+                srv.root
+                    .join("e2e-links/file-link")
+                    .symlink_metadata()
+                    .unwrap()
+                    .is_symlink()
+            );
+            // Özyinelemeli silme klasör bağını izlemez.
+            s.remove("/e2e-links", true).await.unwrap();
+            assert!(!srv.root.join("e2e-links").exists());
+            assert_eq!(
+                std::fs::read_to_string(srv.root.join("hedef-klasör/korunan.txt")).unwrap(),
+                "dokunulmaz"
+            );
+        }
+        disconnect(&c).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored"]
+async fn sftp_text_limits() {
+    const LIMIT: usize = 5 * 1024 * 1024;
+    let bin = local_temp().join("ikili.bin");
+    std::fs::write(&bin, [0xff, 0xfe, 0x00, 0x80]).unwrap();
+    for b in backends().await {
+        let c = connect_ok(&req(&b)).await;
+        let s = Sftp(c.clone());
+        let base = s.temp_dir().await;
+        let p = |n: &str| format!("{base}/{n}");
+
+        let exact = "a".repeat(LIMIT);
+        s.write(&p("tam.txt"), &exact).await.unwrap();
+        assert!(
+            s.read(&p("tam.txt")).await.unwrap() == exact,
+            "{}: 5 MiB okunamadı",
+            b.name
+        );
+        s.write(&p("fazla.txt"), &"a".repeat(LIMIT + 1)).await.unwrap();
+        assert_eq!(s.read(&p("fazla.txt")).await, Err("Dosya 5 MiB'tan büyük".into()));
+        s.upload(&bin, &p("ikili.bin"), "e2e-ikili").await.unwrap();
+        assert_eq!(s.read(&p("ikili.bin")).await, Err("Dosya metin değil".into()));
+        s.write(&p("boş.txt"), "").await.unwrap();
+        assert_eq!(s.read(&p("boş.txt")).await.unwrap(), "");
+        assert_eq!(s.read(&p("yok.txt")).await, Err("Dosya veya klasör bulunamadı".into()));
+
+        // Klasörün üzerine kaydetme reddedilir; klasör yerinde kalır.
+        s.mkdir(&p("klasör")).await.unwrap();
+        s.write(&p("klasör/iç.txt"), "iç").await.unwrap();
+        assert!(
+            s.write(&p("klasör"), "x")
+                .await
+                .is_err_and(|e| e.starts_with("Hedef bir klasör"))
+        );
+        assert_eq!(s.read(&p("klasör/iç.txt")).await.unwrap(), "iç");
+        assert!(no_temp_files(&s.names(&base).await), "{}", b.name);
+
+        s.remove(&base, true).await.unwrap();
+        disconnect(&c).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored"]
+async fn sftp_rename_and_delete() {
+    for b in backends().await {
+        let c = connect_ok(&req(&b)).await;
+        let s = Sftp(c.clone());
+        let base = s.temp_dir().await;
+        let p = |n: &str| format!("{base}/{n}");
+        s.write(&p("a.txt"), "A").await.unwrap();
+        s.write(&p("b.txt"), "B").await.unwrap();
+        s.mkdir(&p("d")).await.unwrap();
+
+        // Mevcut hedefin üzerine yeniden adlandırma reddedilir, iki dosya da korunur.
+        assert!(s.rename(&p("a.txt"), &p("b.txt")).await.is_err(), "{}", b.name);
+        assert!(s.rename(&p("a.txt"), &p("d")).await.is_err(), "{}", b.name);
+        assert_eq!(
+            (s.read(&p("a.txt")).await.unwrap(), s.read(&p("b.txt")).await.unwrap()),
+            ("A".into(), "B".into())
+        );
+        s.rename(&p("a.txt"), &p("d/c.txt")).await.unwrap();
+        assert_eq!(s.read(&p("d/c.txt")).await.unwrap(), "A");
+        assert_eq!(
+            s.rename(&p("yok"), &p("z")).await,
+            Err("Dosya veya klasör bulunamadı".into())
+        );
+
+        // Özyinelemeli silme: iç içe klasörler, boş klasörler, dosyalar.
+        for d in ["d/e", "d/e/f", "d/boş", "d/e/f/g"] {
+            s.mkdir(&p(d)).await.unwrap();
+        }
+        s.write(&p("d/e/f/g/derin.txt"), "derin").await.unwrap();
+        s.write(&p("d/e/x.txt"), "x").await.unwrap();
+        assert_eq!(s.remove(&p("d"), false).await, Err("Klasör boş değil".into()));
+        s.remove(&p("d"), true).await.unwrap();
+        assert_eq!(s.names(&base).await, ["b.txt"]);
+        s.remove(&p("d/boş"), true).await.unwrap_err();
+        assert_eq!(
+            s.remove(&p("yok"), false).await,
+            Err("Dosya veya klasör bulunamadı".into())
+        );
+        for bad in ["", ".", "..", "/", "./"] {
+            assert_eq!(s.remove(bad, true).await, Err("Bu yol silinemez".into()), "{bad:?}");
+        }
+        s.remove(&base, true).await.unwrap();
+        disconnect(&c).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored"]
+async fn sftp_concurrent_transfers() {
+    const N: usize = 8;
+    let dir = local_temp();
+    let files: Vec<_> = (0..N)
+        .map(|i| {
+            let p = dir.join(format!("dosya-{i}.bin"));
+            std::fs::write(&p, pattern(512 * 1024 + i * 1001, i as u32)).unwrap();
+            p
+        })
+        .collect();
+    for b in backends().await {
+        let c = connect_ok(&req(&b)).await;
+        let base = Sftp(c.clone()).temp_dir().await;
+        let mut set = tokio::task::JoinSet::new();
+        for (i, f) in files.iter().enumerate() {
+            let (s, f, r) = (Sftp(c.clone()), f.clone(), format!("{base}/dosya-{i}.bin"));
+            set.spawn(async move { s.upload(&f, &r, &format!("e2e-es-up-{i}")).await });
+        }
+        while let Some(r) = set.join_next().await {
+            r.unwrap().unwrap();
+        }
+        let back = local_temp();
+        for i in 0..N {
+            let (s, r, l) = (
+                Sftp(c.clone()),
+                format!("{base}/dosya-{i}.bin"),
+                back.join(format!("{i}.bin")),
+            );
+            set.spawn(async move { s.download(&r, &l, &format!("e2e-es-down-{i}")).await });
+        }
+        while let Some(r) = set.join_next().await {
+            r.unwrap().unwrap();
+        }
+        for (i, f) in files.iter().enumerate() {
+            assert!(
+                std::fs::read(back.join(format!("{i}.bin"))).unwrap() == std::fs::read(f).unwrap(),
+                "{}: {i}",
+                b.name
+            );
+        }
+        assert_eq!(sftp::active_transfers(&app().state()), 0);
+        Sftp(c.clone()).remove(&base, true).await.unwrap();
+        disconnect(&c).await;
+    }
+}
+
+/// Harici editör: yerel kopya değişince SFTP ile geri yüklenir (sftp::write_file); durdurulunca kopya silinir.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored"]
+async fn external_edit_uploads_changes() {
+    let (listener, events) = collect("external-edit").await;
+    // "Editör" olarak test ikilisi: dosya yolunu test süzgeci sayar, hiçbir test çalıştırmadan çıkar.
+    let editor = std::env::current_exe().unwrap().to_string_lossy().into_owned();
+    for b in backends().await {
+        let c = connect_ok(&req(&b)).await;
+        let s = Sftp(c.clone());
+        let base = s.temp_dir().await;
+        let remote = format!("{base}/düzenle.txt");
+        s.write(&remote, "ilk sürüm\n").await.unwrap();
+
+        let id = external_edit::external_edit_open(
+            app().clone(),
+            app().state(),
+            app().state(),
+            app().state(),
+            c.clone(),
+            remote.clone(),
+            Some(editor.clone()),
+        )
+        .await
+        .unwrap();
+        let local = app()
+            .path()
+            .app_cache_dir()
+            .unwrap()
+            .join("edit")
+            .join(&id)
+            .join("düzenle.txt");
+        assert_eq!(std::fs::read_to_string(&local).unwrap(), "ilk sürüm\n");
+        let has = |status: &str| {
+            events
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|e| e["editId"] == id.as_str() && e["status"] == status)
+        };
+        std::fs::write(&local, "editörde değişti, daha uzun\n").unwrap();
+        wait_until("yüklendi olayı", || {
+            let _ = app().emit(FLUSH_EVENT, ());
+            has("uploaded") || has("error")
+        })
+        .await;
+        assert!(has("uploaded"), "{}: {:?}", b.name, events.lock().unwrap());
+        assert_eq!(s.read(&remote).await.unwrap(), "editörde değişti, daha uzun\n");
+        assert!(no_temp_files(&s.names(&base).await));
+
+        external_edit::external_edit_stop(app().clone(), app().state(), id.clone())
+            .await
+            .unwrap();
+        assert!(!local.exists(), "yerel kopya silinmedi");
+        s.remove(&base, true).await.unwrap();
+        disconnect(&c).await;
+    }
+    app().unlisten(listener);
+}

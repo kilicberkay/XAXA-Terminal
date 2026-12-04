@@ -20,10 +20,20 @@ use crate::term::{self, TermHandle, Terminals};
 use crate::types::CmdResult;
 use crate::{external_edit, forward, secrets, sftp, stats, vault};
 
+// Testlerde (e2e) zaman aşımı/keepalive/2FA bekleme senaryoları saniyeler içinde biter.
+#[cfg(not(test))]
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
+#[cfg(test)]
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
+#[cfg(not(test))]
 const KEEPALIVE: Duration = Duration::from_secs(30);
+#[cfg(test)]
+const KEEPALIVE: Duration = Duration::from_secs(1);
 /// Etkileşimli girişte (2FA) kullanıcı yanıtı için bekleme süresi; dolunca yarım oturum kapatılır.
+#[cfg(not(test))]
 const AUTH_TIMEOUT: Duration = Duration::from_secs(180);
+#[cfg(test)]
+const AUTH_TIMEOUT: Duration = Duration::from_secs(2);
 const MAX_KI_ROUNDS: usize = 10;
 
 const HOP_JUMP: &str = "jump";
@@ -1023,8 +1033,9 @@ pub async fn open_sftp_channel(state: &SshState, conn_id: &str) -> CmdResult<rus
     Ok(ch)
 }
 
-/// Gerçek SSH sunucusuna karşı uçtan uca testler (bkz. src-tauri/tests/e2e).
-#[cfg(all(test, target_os = "linux"))]
+/// Gerçek SSH sunucusuna karşı uçtan uca testler (bkz. src-tauri/tests/e2e). macOS'ta Tauri olay döngüsü
+/// yalnızca ana iş parçacığında kurulabildiği için derlenmez (bkz. tests/e2e/mod.rs).
+#[cfg(all(test, not(target_os = "macos")))]
 #[path = "../tests/e2e/mod.rs"]
 mod e2e;
 
