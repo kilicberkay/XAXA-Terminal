@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, Runtime, State};
 
 use crate::types::CmdResult;
 
@@ -51,7 +51,7 @@ struct TermExit<'a> {
 }
 
 /// Okuyucu görev/iş parçacığı, süreç veya kanal bittiğinde çağırır: kaydı siler ve `term-exit` yayar.
-pub fn finished(app: &AppHandle, id: &str, code: Option<i32>) {
+pub fn finished<R: Runtime>(app: &AppHandle<R>, id: &str, code: Option<i32>) {
     app.state::<Terminals>().remove(id);
     let _ = app.emit("term-exit", TermExit { term_id: id, code });
 }
@@ -75,4 +75,169 @@ pub fn term_close(terms: State<'_, Terminals>, term_id: String) -> CmdResult<()>
         h.close();
     }
     Ok(())
+}
+
+/// Testler için ekran gerektirmeyen sahte (MockRuntime) Tauri uygulaması ve olay toplayıcı.
+#[cfg(test)]
+pub(crate) mod testing {
+    use std::sync::{Arc, Mutex};
+    use std::time::{Duration, Instant};
+
+    use serde_json::Value;
+    use tauri::test::{MockRuntime, mock_builder, mock_context, noop_assets};
+    use tauri::{App, Emitter, Listener};
+
+    const FLUSH: &str = "test-flush";
+
+    pub fn mock_app() -> App<MockRuntime> {
+        build(None)
+    }
+
+    /// Uygulama klasörleri (önbellek: `<root>/caches`) gerçek kullanıcı klasörleri yerine `root` altında.
+    pub fn mock_app_at(root: &std::path::Path) -> App<MockRuntime> {
+        build(Some(root))
+    }
+
+    fn build(root: Option<&std::path::Path>) -> App<MockRuntime> {
+        let mut ctx = mock_context(noop_assets());
+        ctx.config_mut().app.app_directories_override =
+            root.map(|r| tauri::utils::config::AppDirectoriesOverride::Root(r.to_path_buf()));
+        let app = mock_builder().manage(super::Terminals::default()).build(ctx).unwrap();
+        // Dinleyici tablosu meşgulken yayılan olaylar kuyruğa alınır; dinleyicisi olan bir sonraki emit'te iletilir.
+        app.listen_any(FLUSH, |_| {});
+        app
+    }
+
+    /// `event` yüklerini JSON olarak toplar.
+    pub fn collect(app: &App<MockRuntime>, event: &str) -> Arc<Mutex<Vec<Value>>> {
+        let got = Arc::new(Mutex::new(Vec::new()));
+        let sink = got.clone();
+        app.listen_any(event, move |e| sink.lock().unwrap().push(serde_json::from_str(e.payload()).unwrap()));
+        got
+    }
+
+    /// `cond` sağlanana kadar (en çok 15 sn) bekler; kuyruktaki olaylar her turda boşaltılır.
+    pub fn wait_until(app: &App<MockRuntime>, what: &str, mut cond: impl FnMut() -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(15);
+        loop {
+            let _ = app.emit(FLUSH, ());
+            if cond() {
+                return;
+            }
+            assert!(Instant::now() < deadline, "zaman aşımı: {what}");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    /// `key == value` olan ilk olayı bekler.
+    pub fn wait_event(app: &App<MockRuntime>, events: &Mutex<Vec<Value>>, key: &str, value: &str) -> Value {
+        let find = || events.lock().unwrap().iter().find(|e| e[key] == value).cloned();
+        wait_until(app, &format!("{key}={value} olayı"), || find().is_some());
+        find().unwrap()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use super::testing::*;
+    use super::*;
+
+    #[derive(Default)]
+    struct Fake {
+        written: Mutex<Vec<u8>>,
+        sizes: Mutex<Vec<(u16, u16)>>,
+        closed: AtomicUsize,
+    }
+
+    impl TermHandle for Fake {
+        fn write(&self, data: &[u8]) -> CmdResult<()> {
+            self.written.lock().unwrap().extend_from_slice(data);
+            Ok(())
+        }
+        fn resize(&self, cols: u16, rows: u16) -> CmdResult<()> {
+            self.sizes.lock().unwrap().push((cols, rows));
+            Ok(())
+        }
+        fn close(&self) {
+            self.closed.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+
+    fn register(app: &tauri::App<tauri::test::MockRuntime>) -> (String, Arc<Fake>) {
+        let id = Terminals::new_id();
+        let fake = Arc::new(Fake::default());
+        app.state::<Terminals>().insert(id.clone(), fake.clone());
+        (id, fake)
+    }
+
+    #[test]
+    fn ids_are_unique() {
+        let a = Terminals::new_id();
+        assert_ne!(a, Terminals::new_id());
+        assert!(uuid::Uuid::parse_str(&a).is_ok());
+    }
+
+    #[test]
+    fn write_resize_close_route_to_handle() {
+        let app = mock_app();
+        let (id, fake) = register(&app);
+        let (other_id, other) = register(&app);
+
+        term_write(app.state(), id.clone(), "ls -la\r".into()).unwrap();
+        term_write(app.state(), id.clone(), "ğ".into()).unwrap();
+        assert_eq!(*fake.written.lock().unwrap(), "ls -la\rğ".as_bytes());
+        assert!(other.written.lock().unwrap().is_empty());
+
+        term_resize(app.state(), id.clone(), 120, 40).unwrap();
+        // Sıfır boyut (gizli sekme) yok sayılır; bilinmeyen oturumda bile hata vermez.
+        term_resize(app.state(), id.clone(), 0, 40).unwrap();
+        term_resize(app.state(), id.clone(), 120, 0).unwrap();
+        term_resize(app.state(), "yok".into(), 0, 0).unwrap();
+        assert_eq!(*fake.sizes.lock().unwrap(), [(120, 40)]);
+
+        term_close(app.state(), id.clone()).unwrap();
+        assert_eq!(fake.closed.load(Ordering::SeqCst), 1);
+        // Kapanan oturum kayıttan silinir; tekrar kapatmak zararsız ve handle'a ulaşmaz.
+        term_close(app.state(), id.clone()).unwrap();
+        assert_eq!(fake.closed.load(Ordering::SeqCst), 1);
+        assert_eq!(term_write(app.state(), id.clone(), "x".into()), Err("Terminal oturumu bulunamadı".into()));
+        assert!(term_resize(app.state(), id, 80, 24).is_err());
+
+        // Diğer oturum etkilenmez.
+        assert_eq!(other.closed.load(Ordering::SeqCst), 0);
+        term_write(app.state(), other_id, "y".into()).unwrap();
+    }
+
+    #[test]
+    fn unknown_session_errors() {
+        let app = mock_app();
+        assert!(term_write(app.state(), "yok".into(), "x".into()).is_err());
+        assert!(term_resize(app.state(), "yok".into(), 80, 24).is_err());
+        term_close(app.state(), "yok".into()).unwrap();
+    }
+
+    #[test]
+    fn finished_removes_and_emits_exit() {
+        let app = mock_app();
+        let exits = collect(&app, "term-exit");
+        let (id, fake) = register(&app);
+        let (id2, _) = register(&app);
+
+        finished(app.handle(), &id, Some(3));
+        let ev = wait_event(&app, &exits, "termId", &id);
+        assert_eq!(ev, serde_json::json!({"termId": id, "code": 3}));
+        crate::types::api_ts::assert_matches("TermExitEvent", &ev);
+        assert!(term_write(app.state(), id.clone(), "x".into()).is_err());
+        // Süreç kendiliğinden bittiğinde close çağrılmaz.
+        assert_eq!(fake.closed.load(Ordering::SeqCst), 0);
+
+        // Kod bilinmiyorsa null; kayıtta olmayan kimlik için de olay yayılır (term_close sonrası).
+        finished(app.handle(), &id2, None);
+        assert_eq!(wait_event(&app, &exits, "termId", &id2)["code"], serde_json::Value::Null);
+        assert!(term_write(app.state(), id2.clone(), "x".into()).is_err());
+        finished(app.handle(), &id2, Some(0));
+        wait_until(&app, "üçüncü olay", || exits.lock().unwrap().len() == 3);
+    }
 }

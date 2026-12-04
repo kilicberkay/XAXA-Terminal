@@ -7,10 +7,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
-use russh_sftp::client::SftpSession;
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, Manager, State};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tauri::{AppHandle, Emitter, Manager, Runtime, State};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 
 use crate::sftp::{self, SftpState, io_err, sftp_err};
 use crate::ssh::SshState;
@@ -21,7 +20,7 @@ const TOO_BIG: &str = "Dosya 100 MiB'tan büyük";
 const POLL: Duration = Duration::from_secs(1);
 const SETTLE: Duration = Duration::from_millis(500);
 
-#[derive(Serialize, Clone, Copy, Debug)]
+#[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 enum Status {
     Opened,
@@ -48,7 +47,7 @@ struct EditInfo {
 }
 
 impl EditInfo {
-    fn emit(&self, app: &AppHandle, status: Status, message: Option<String>) {
+    fn emit<R: Runtime>(&self, app: &AppHandle<R>, status: Status, message: Option<String>) {
         let ev = ExternalEditEvent {
             edit_id: &self.edit_id,
             conn_id: &self.conn_id,
@@ -72,7 +71,7 @@ pub struct EditState {
 }
 
 /// İzleme görevi bayrağı en geç bir turda görür; süren bir yükleme (rename adımları) yarıda kesilmez.
-fn finish(app: &AppHandle, edit: Edit, message: Option<String>) {
+fn finish<R: Runtime>(app: &AppHandle<R>, edit: Edit, message: Option<String>) {
     edit.stop.store(true, Ordering::Relaxed);
     remove_dir(&edit.dir);
     edit.info.emit(app, Status::Closed, message);
@@ -87,7 +86,7 @@ fn remove_dir(dir: &Path) {
 }
 
 /// ssh.rs bağlantı kapandığında çağırır: bu bağlantının tüm düzenlemelerini durdurur.
-pub fn drop_conn(app: &AppHandle, state: &EditState, conn_id: &str) {
+pub fn drop_conn<R: Runtime>(app: &AppHandle<R>, state: &EditState, conn_id: &str) {
     let mut map = state.edits.lock().unwrap();
     let ids: Vec<String> = map
         .iter()
@@ -102,10 +101,18 @@ pub fn drop_conn(app: &AppHandle, state: &EditState, conn_id: &str) {
 }
 
 /// Uygulama açılışında önceki oturumlardan kalan geçici kopyaları siler (gizli veri içerebilir).
-pub fn cleanup(app: &AppHandle) {
-    if let Ok(dir) = app.path().app_cache_dir() {
-        remove_dir(&dir.join("edit"));
+pub fn cleanup<R: Runtime>(app: &AppHandle<R>) {
+    if let Ok(dir) = edits_root(app) {
+        remove_dir(&dir);
     }
+}
+
+/// Geçici kopyaların kökü: <önbellek>/edit/<düzenleme kimliği>/<dosya adı>.
+fn edits_root<R: Runtime>(app: &AppHandle<R>) -> CmdResult<PathBuf> {
+    app.path()
+        .app_cache_dir()
+        .map(|d| d.join("edit"))
+        .map_err(|e| format!("Önbellek klasörü bulunamadı: {e}"))
 }
 
 #[tauri::command]
@@ -140,20 +147,11 @@ pub async fn external_edit_open(
     }
 
     let edit_id = uuid::Uuid::new_v4().to_string();
-    let dir = app
-        .path()
-        .app_cache_dir()
-        .map_err(|e| format!("Önbellek klasörü bulunamadı: {e}"))?
-        .join("edit")
-        .join(&edit_id);
+    let dir = edits_root(&app)?.join(&edit_id);
     let local = dir.join(name);
     let prepared = async {
-        let mut b = tokio::fs::DirBuilder::new();
-        b.recursive(true);
-        #[cfg(unix)]
-        b.mode(0o700);
-        b.create(&dir).await.map_err(io_err)?;
-        download(&s, &remote_path, &local).await?;
+        make_dir(&dir).await?;
+        download(s.open(&remote_path).await.map_err(sftp_err)?, &local).await?;
         let first = stamp(&local).await;
         launch(editor.as_deref(), &local)?;
         Ok::<_, String>(first)
@@ -179,7 +177,16 @@ pub async fn external_edit_open(
         stop: stop.clone(),
     };
     edits.edits.lock().unwrap().insert(edit_id.clone(), edit);
-    tokio::spawn(watch(app.clone(), info.clone(), local, first, stop));
+    let emit = {
+        let (app, info) = (app.clone(), info.clone());
+        move |status, message| info.emit(&app, status, message)
+    };
+    let (up_app, up_info, up_local) = (app.clone(), info.clone(), local.clone());
+    let reupload = move || {
+        let (app, info, local) = (up_app.clone(), up_info.clone(), up_local.clone());
+        async move { upload(&app, &info, &local).await }
+    };
+    tokio::spawn(watch(local, first, stop, emit, reupload));
     info.emit(&app, Status::Opened, None);
 
     // Bağlantı bu arada kapandıysa drop_conn bu kaydı görmemiştir.
@@ -193,7 +200,7 @@ pub async fn external_edit_open(
 }
 
 #[tauri::command]
-pub async fn external_edit_stop(app: AppHandle, edits: State<'_, EditState>, edit_id: String) -> CmdResult<()> {
+pub async fn external_edit_stop<R: Runtime>(app: AppHandle<R>, edits: State<'_, EditState>, edit_id: String) -> CmdResult<()> {
     let edit = edits.edits.lock().unwrap().remove(&edit_id);
     if let Some(e) = edit {
         finish(&app, e, None);
@@ -201,8 +208,17 @@ pub async fn external_edit_stop(app: AppHandle, edits: State<'_, EditState>, edi
     Ok(())
 }
 
-async fn download(s: &SftpSession, remote: &str, local: &Path) -> CmdResult<()> {
-    let src = s.open(remote).await.map_err(sftp_err)?;
+/// Klasör ve üst klasörleri yalnızca kullanıcıya açık oluşturulur (unix: 0700).
+async fn make_dir(dir: &Path) -> CmdResult<()> {
+    let mut b = tokio::fs::DirBuilder::new();
+    b.recursive(true);
+    #[cfg(unix)]
+    b.mode(0o700);
+    b.create(dir).await.map_err(io_err)
+}
+
+/// Yerel kopya yeni oluşturulur (var olanın üzerine yazılmaz; unix: 0600), en çok SIZE_LIMIT bayt.
+async fn download(src: impl AsyncRead + Unpin, local: &Path) -> CmdResult<()> {
     let mut opts = tokio::fs::OpenOptions::new();
     opts.write(true).create_new(true);
     #[cfg(unix)]
@@ -239,7 +255,13 @@ async fn stamp(p: &Path) -> Option<Stamp> {
 }
 
 /// (mtime, boyut) her saniye yoklanır; değişiklik SETTLE süresince sabit kalınca dosya geri yüklenir.
-async fn watch(app: AppHandle, info: Arc<EditInfo>, local: PathBuf, mut last: Option<Stamp>, stop: Arc<AtomicBool>) {
+async fn watch<F: Future<Output = CmdResult<()>>>(
+    local: PathBuf,
+    mut last: Option<Stamp>,
+    stop: Arc<AtomicBool>,
+    emit: impl Fn(Status, Option<String>),
+    upload: impl Fn() -> F,
+) {
     'poll: loop {
         tokio::time::sleep(POLL).await;
         if stop.load(Ordering::Relaxed) {
@@ -263,14 +285,14 @@ async fn watch(app: AppHandle, info: Arc<EditInfo>, local: PathBuf, mut last: Op
         }
         // Hata olsa da aynı sürüm tekrar denenmez; kullanıcı yeniden kaydedince yüklenir.
         last = Some(cur);
-        info.emit(&app, Status::Uploading, None);
-        let r = upload(&app, &info, &local).await;
+        emit(Status::Uploading, None);
+        let r = upload().await;
         if stop.load(Ordering::Relaxed) {
             return;
         }
         match r {
-            Ok(()) => info.emit(&app, Status::Uploaded, None),
-            Err(e) => info.emit(&app, Status::Error, Some(format!("Dosya sunucuya yüklenemedi: {e}"))),
+            Ok(()) => emit(Status::Uploaded, None),
+            Err(e) => emit(Status::Error, Some(format!("Dosya sunucuya yüklenemedi: {e}"))),
         }
     }
 }
@@ -378,10 +400,307 @@ mod tests {
             status: Status::Uploaded,
             message: None,
         };
+        let v = serde_json::to_value(ev).unwrap();
         assert_eq!(
-            serde_json::to_value(ev).unwrap(),
+            v,
             serde_json::json!({"editId": "e", "connId": "c", "remotePath": "/a", "status": "uploaded", "message": null})
         );
+        crate::types::api_ts::assert_matches("ExternalEditEvent", &v);
+        let all = [Status::Opened, Status::Uploading, Status::Uploaded, Status::Error, Status::Closed];
+        let names: Vec<_> = all.iter().map(|s| serde_json::to_value(s).unwrap()).collect();
+        assert_eq!(names, crate::types::api_ts::union("ExternalEditStatus"));
+    }
+
+    // ---------- geçici kopya ----------
+
+    #[tokio::test]
+    async fn private_dir_and_download() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("edit").join("kimlik");
+        make_dir(&dir).await.unwrap();
+        // Var olan klasör hata değildir (recursive).
+        make_dir(&dir).await.unwrap();
+        let local = dir.join("a b ğ.conf");
+        download(&b"satir1\r\nsatir2\n\xff"[..], &local).await.unwrap();
+        // İçerik bayt bayt korunur (CRLF ve UTF-8 olmayan baytlar dahil).
+        assert_eq!(std::fs::read(&local).unwrap(), b"satir1\r\nsatir2\n\xff");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode(&dir), 0o700);
+            assert_eq!(mode(&root.path().join("edit")), 0o700);
+            assert_eq!(mode(&local), 0o600);
+        }
+        // Var olan dosyanın üzerine yazılmaz (ör. bağlantıyla başka bir yere yönlendirme).
+        assert!(download(&b"yeni"[..], &local).await.is_err());
+        assert_eq!(std::fs::read(&local).unwrap(), b"satir1\r\nsatir2\n\xff");
+        #[cfg(unix)]
+        {
+            let target = root.path().join("hedef");
+            std::os::unix::fs::symlink(&target, dir.join("bag")).unwrap();
+            assert!(download(&b"x"[..], &dir.join("bag")).await.is_err());
+            assert!(!target.exists());
+        }
+        download(&b""[..], &dir.join("bos")).await.unwrap();
+        assert_eq!(std::fs::metadata(dir.join("bos")).unwrap().len(), 0);
+    }
+
+    #[tokio::test]
+    async fn download_size_limit() {
+        let dir = tempfile::tempdir().unwrap();
+        let local = dir.path().join("buyuk");
+        let src = tokio::io::repeat(b'a').take(SIZE_LIMIT + 1);
+        assert_eq!(download(src, &local).await, Err(TOO_BIG.into()));
+    }
+
+    #[test]
+    fn edit_dirs_and_cleanup() {
+        let root = tempfile::tempdir().unwrap();
+        let app = crate::term::testing::mock_app_at(root.path());
+        let edits = edits_root(app.handle()).unwrap();
+        assert_eq!(edits, root.path().join("caches").join("edit"));
+        std::fs::create_dir_all(edits.join("eski").join("alt")).unwrap();
+        std::fs::write(edits.join("eski").join("gizli.env"), "parola").unwrap();
+        cleanup(app.handle());
+        assert!(!edits.exists() && root.path().join("caches").exists());
+        // Klasör yoksa da sorun değil.
+        cleanup(app.handle());
+    }
+
+    // ---------- durdurma ve bağlantı kapanışı ----------
+
+    fn add_edit(app: &tauri::App<tauri::test::MockRuntime>, conn: &str) -> (String, PathBuf, Arc<AtomicBool>) {
+        let id = uuid::Uuid::new_v4().to_string();
+        let dir = edits_root(app.handle()).unwrap().join(&id);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("dosya.txt"), "x").unwrap();
+        let stop = Arc::new(AtomicBool::new(false));
+        let info = Arc::new(EditInfo { edit_id: id.clone(), conn_id: conn.into(), remote_path: format!("/srv/{id}") });
+        let edit = Edit { info, dir: dir.clone(), stop: stop.clone() };
+        app.state::<EditState>().edits.lock().unwrap().insert(id.clone(), edit);
+        (id, dir, stop)
+    }
+
+    #[tokio::test]
+    async fn stop_and_drop_conn_cleanup() {
+        use crate::term::testing::*;
+        let root = tempfile::tempdir().unwrap();
+        let app = mock_app_at(root.path());
+        app.manage(EditState::default());
+        let events = collect(&app, "external-edit");
+
+        let (a1, a1_dir, a1_stop) = add_edit(&app, "A");
+        let (a2, a2_dir, a2_stop) = add_edit(&app, "A");
+        let (b1, b1_dir, b1_stop) = add_edit(&app, "B");
+
+        external_edit_stop(app.handle().clone(), app.state(), a1.clone()).await.unwrap();
+        assert!(a1_stop.load(Ordering::Relaxed) && !a1_dir.exists());
+        let ev = wait_event(&app, &events, "editId", &a1);
+        assert_eq!((&ev["status"], &ev["message"], &ev["connId"]), (&"closed".into(), &serde_json::Value::Null, &"A".into()));
+        assert_eq!(ev["remotePath"], format!("/srv/{a1}"));
+        // Tekrar ya da bilinmeyen kimlikle durdurmak zararsız; olay yayılmaz.
+        external_edit_stop(app.handle().clone(), app.state(), a1.clone()).await.unwrap();
+        external_edit_stop(app.handle().clone(), app.state(), "yok".into()).await.unwrap();
+
+        // Bağlantı kapanınca yalnızca o bağlantının düzenlemeleri kapanır.
+        drop_conn(app.handle(), &app.state::<EditState>(), "A");
+        assert!(a2_stop.load(Ordering::Relaxed) && !a2_dir.exists());
+        assert_eq!(wait_event(&app, &events, "editId", &a2)["message"], "SSH bağlantısı kapandı");
+        assert!(!b1_stop.load(Ordering::Relaxed) && b1_dir.join("dosya.txt").exists());
+        assert_eq!(app.state::<EditState>().edits.lock().unwrap().keys().collect::<Vec<_>>(), [&b1]);
+
+        // Klasör zaten silinmişse de kapanış tamamlanır.
+        std::fs::remove_dir_all(&b1_dir).unwrap();
+        external_edit_stop(app.handle().clone(), app.state(), b1.clone()).await.unwrap();
+        assert!(b1_stop.load(Ordering::Relaxed));
+        wait_event(&app, &events, "editId", &b1);
+        assert!(app.state::<EditState>().edits.lock().unwrap().is_empty());
+        wait_until(&app, "tam olarak üç kapanış olayı", || events.lock().unwrap().len() == 3);
+    }
+
+    // ---------- değişiklik izleyici (duraklatılmış saat: POLL/SETTLE sanal zamanda) ----------
+
+    type Log = Arc<Mutex<Vec<(Status, Option<String>)>>>;
+
+    /// İzleyiciyi başlatır; yükleme dosyanın o anki içeriğini kaydeder, "hata" ile başlıyorsa başarısız olur.
+    async fn start_watch(local: &Path, stop: &Arc<AtomicBool>) -> (Log, Arc<Mutex<Vec<String>>>, tokio::task::JoinHandle<()>) {
+        let log: Log = Arc::default();
+        let uploads: Arc<Mutex<Vec<String>>> = Arc::default();
+        let first = stamp(local).await;
+        let (l, u, path) = (log.clone(), uploads.clone(), local.to_path_buf());
+        let task = tokio::spawn(watch(
+            local.to_path_buf(),
+            first,
+            stop.clone(),
+            move |s, m| l.lock().unwrap().push((s, m)),
+            move || {
+                let (u, path) = (u.clone(), path.clone());
+                async move {
+                    let text = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
+                    u.lock().unwrap().push(text.clone());
+                    if text.starts_with("hata") { Err("bağlantı yok".to_string()) } else { Ok(()) }
+                }
+            },
+        ));
+        (log, uploads, task)
+    }
+
+    async fn at(ms: u64, start: tokio::time::Instant) {
+        tokio::time::sleep_until(start + Duration::from_millis(ms)).await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn watcher_debounces_uploads_and_stops() {
+        let dir = tempfile::tempdir().unwrap();
+        let f = dir.path().join("a.txt");
+        std::fs::write(&f, "v1").unwrap();
+        let stop = Arc::new(AtomicBool::new(false));
+        let t0 = tokio::time::Instant::now();
+        let (log, uploads, task) = start_watch(&f, &stop).await;
+        use Status::*;
+
+        // Yoklama 1000, 2000, ... ms'de; her değişiklikten sonra SETTLE (500 ms) sabit kalması beklenir.
+        at(1200, t0).await;
+        assert!(uploads.lock().unwrap().is_empty(), "değişmeyen dosya yüklenmez");
+        std::fs::write(&f, "v22").unwrap();
+        at(2300, t0).await;
+        std::fs::write(&f, "v333").unwrap();
+        at(2800, t0).await;
+        std::fs::write(&f, "v4444").unwrap();
+        at(3400, t0).await;
+        assert!(uploads.lock().unwrap().is_empty(), "yazma sürerken yüklenmez");
+        at(3700, t0).await;
+        // Art arda kayıtlar tek yüklemede birleşir, son içerik gönderilir.
+        assert_eq!(*uploads.lock().unwrap(), ["v4444"]);
+        assert_eq!(*log.lock().unwrap(), [(Uploading, None), (Uploaded, None)]);
+
+        at(6700, t0).await;
+        assert_eq!(uploads.lock().unwrap().len(), 1, "aynı sürüm tekrar yüklenmez");
+        std::fs::write(&f, "hata!!").unwrap();
+        at(8200, t0).await;
+        assert_eq!(
+            log.lock().unwrap()[2..],
+            [(Uploading, None), (Error, Some("Dosya sunucuya yüklenemedi: bağlantı yok".into()))]
+        );
+        // Başarısız sürüm yeniden denenmez; kullanıcı yeniden kaydedince yüklenir.
+        at(11_200, t0).await;
+        assert_eq!(uploads.lock().unwrap().len(), 2);
+        std::fs::write(&f, "duzeltildi").unwrap();
+        at(13_200, t0).await;
+        assert_eq!(uploads.lock().unwrap().last().unwrap(), "duzeltildi");
+        assert_eq!(log.lock().unwrap().len(), 6);
+
+        stop.store(true, Ordering::Relaxed);
+        tokio::time::timeout(POLL * 2, task).await.expect("izleyici durmadı").unwrap();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn watcher_ignores_missing_file_and_stop_during_settle() {
+        let dir = tempfile::tempdir().unwrap();
+        let f = dir.path().join("a.txt");
+        std::fs::write(&f, "v1").unwrap();
+        let stop = Arc::new(AtomicBool::new(false));
+        let t0 = tokio::time::Instant::now();
+        let (log, uploads, task) = start_watch(&f, &stop).await;
+
+        // Editör dosyayı silip yeniden yazıyor (atomik kayıt): yokken yükleme olmaz.
+        std::fs::remove_file(&f).unwrap();
+        at(3200, t0).await;
+        assert!(uploads.lock().unwrap().is_empty() && log.lock().unwrap().is_empty());
+        std::fs::write(&f, "yeni").unwrap();
+        at(4700, t0).await;
+        assert_eq!(*uploads.lock().unwrap(), ["yeni"]);
+
+        // SETTLE sırasında dosya kaybolursa yoklamaya dönülür (yükleme 4500'de; yoklama 5500, 6500, ...).
+        at(5600, t0).await;
+        std::fs::write(&f, "yeni2").unwrap();
+        at(6700, t0).await; // 6500'de değişiklik görüldü, 7000'de SETTLE biter.
+        std::fs::remove_file(&f).unwrap();
+        at(8200, t0).await;
+        assert_eq!(uploads.lock().unwrap().len(), 1);
+
+        // Değişiklik görüldükten sonra, yüklemeden önce durdurulursa yükleme yapılmaz.
+        std::fs::write(&f, "son-surum").unwrap();
+        at(9200, t0).await; // 9000'de görüldü
+        stop.store(true, Ordering::Relaxed);
+        tokio::time::timeout(POLL * 2, task).await.expect("izleyici durmadı").unwrap();
+        assert_eq!(uploads.lock().unwrap().len(), 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn watcher_stop_during_upload_suppresses_result() {
+        let dir = tempfile::tempdir().unwrap();
+        let f = dir.path().join("a.txt");
+        std::fs::write(&f, "v1").unwrap();
+        let stop = Arc::new(AtomicBool::new(false));
+        let log: Log = Arc::default();
+        let l = log.clone();
+        let first = stamp(&f).await;
+        let task = tokio::spawn(watch(
+            f.clone(),
+            first,
+            stop.clone(),
+            move |s, m| l.lock().unwrap().push((s, m)),
+            || async {
+                tokio::time::sleep(Duration::from_secs(10)).await;
+                Ok(())
+            },
+        ));
+        std::fs::write(&f, "v22").unwrap();
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        assert_eq!(*log.lock().unwrap(), [(Status::Uploading, None)]);
+        stop.store(true, Ordering::Relaxed);
+        tokio::time::timeout(Duration::from_secs(20), task).await.unwrap().unwrap();
+        // Kapatılmış düzenleme için "uploaded" yayılmaz.
+        assert_eq!(log.lock().unwrap().len(), 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn concurrent_watchers_are_independent() {
+        let dir = tempfile::tempdir().unwrap();
+        let stop = Arc::new(AtomicBool::new(false));
+        let mut watchers = Vec::new();
+        for i in 0..4 {
+            let f = dir.path().join(format!("{i}.txt"));
+            std::fs::write(&f, "ilk").unwrap();
+            watchers.push((f.clone(), start_watch(&f, &stop).await));
+        }
+        // Yalnızca çift numaralı dosyalar değişir.
+        for (i, (f, _)) in watchers.iter().enumerate().filter(|(i, _)| i % 2 == 0) {
+            std::fs::write(f, format!("dosya-{i}")).unwrap();
+        }
+        tokio::time::sleep(Duration::from_millis(2600)).await;
+        for (i, (_, (_, uploads, _))) in watchers.iter().enumerate() {
+            let want: Vec<String> = if i % 2 == 0 { vec![format!("dosya-{i}")] } else { vec![] };
+            assert_eq!(*uploads.lock().unwrap(), want, "{i}");
+        }
+        stop.store(true, Ordering::Relaxed);
+        for (_, (_, _, task)) in watchers {
+            tokio::time::timeout(POLL * 2, task).await.unwrap().unwrap();
+        }
+    }
+
+    /// Editör kabuk olmadan, dosya yolu tek argüman olarak başlatılır (meta karakterler yorumlanmaz).
+    #[cfg(unix)]
+    #[test]
+    fn launch_passes_path_verbatim() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let editor = dir.path().join("editor");
+        std::fs::write(&editor, "#!/bin/sh\nprintf '%s|%s' \"$#\" \"$1\" > \"$0.out.tmp\" && mv \"$0.out.tmp\" \"$0.out\"\n").unwrap();
+        std::fs::set_permissions(&editor, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let file = dir.path().join("a b;$(touch pwned)`id`.txt");
+        launch(Some(&editor), &file).unwrap();
+        let out = dir.path().join("editor.out");
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while !out.exists() {
+            assert!(std::time::Instant::now() < deadline, "editör çalışmadı");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(std::fs::read_to_string(out).unwrap(), format!("1|{}", file.display()));
+        assert!(!dir.path().join("pwned").exists());
+        assert!(launch(Some(&dir.path().join("yok")), &file).unwrap_err().starts_with("Editör başlatılamadı"));
     }
 
     #[test]
