@@ -38,7 +38,7 @@ Hazır paketler [Releases](https://github.com/kilicberkay/xaxa-terminal/releases
 
 ### Windows
 
-`XAXA.Terminal_<sürüm>_x64-setup.exe` (önerilen, yönetici izni gerektirmez) veya `.msi` paketini indirip çalıştırın.
+`XAXA.Terminal_<sürüm>_x64-setup.exe` dosyasını indirip çalıştırın (yönetici izni gerektirmez).
 
 Windows SmartScreen "Windows bilgisayarınızı korudu" uyarısı gösterirse **Ek bilgi** ve ardından **Yine de çalıştır** seçeneğine tıklayın.
 
@@ -165,7 +165,7 @@ XAXA Terminal is a privacy-first, local-only SSH, SFTP and local terminal client
 
 Download a package from [Releases](https://github.com/kilicberkay/xaxa-terminal/releases). Builds are not OS code-signed; in-app updates are signed separately with the project's updater key.
 
-- **Windows:** run the `-setup.exe` (per-user, no admin needed) or the `.msi`. If SmartScreen warns, click **More info** then **Run anyway**.
+- **Windows:** run the `-setup.exe` (per-user, no admin needed). If SmartScreen warns, click **More info** then **Run anyway**.
 - **Debian / Ubuntu:** `sudo apt install ./XAXA.Terminal_<version>_amd64.deb`
 - **Fedora / openSUSE:** `sudo dnf install ./XAXA.Terminal-<version>-1.x86_64.rpm` or `sudo zypper install ...`
 - **AppImage:** `chmod +x` the file and run it.

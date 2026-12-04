@@ -32,7 +32,6 @@
       "appimage",
       "rpm",
       "nsis",
-      "msi",
       "app",
       "dmg"
     ],
@@ -59,9 +58,6 @@
       "nsis": {
         "installMode": "currentUser",
         "languages": ["Turkish", "English"]
-      },
-      "wix": {
-        "language": ["tr-TR", "en-US"]
       }
     },
     "macOS": {
