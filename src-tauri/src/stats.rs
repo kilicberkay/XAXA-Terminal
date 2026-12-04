@@ -159,13 +159,15 @@ fn parse_stats(out: &str) -> Option<(ServerStats, Sample)> {
     let cpu_total = v.iter().take(8).try_fold(0u64, |a, b| a.checked_add(*b))?;
     let cpu_idle = v[3].checked_add(v.get(4).copied().unwrap_or(0))?;
 
-    let uptime: f64 = first_field(out, "uptime")?;
+    // f64 ayrıştırması "nan"/"inf" kabul eder; JSON'da null olur (api.ts: number).
+    let finite = |x: &f64| x.is_finite();
+    let uptime: f64 = first_field(out, "uptime").filter(finite)?;
     let (rx, tx) = parse_net(out);
     let stats = ServerStats {
         hostname: section(out, "host").next().unwrap_or("").trim().to_string(),
         cpu: None,
         cores: first_field(out, "cores")?,
-        load1: first_field(out, "load")?,
+        load1: first_field(out, "load").filter(finite)?,
         mem_total,
         mem_used: mem_total.saturating_sub(mem_avail),
         net_rx: None,
@@ -212,7 +214,12 @@ fn unescape_mount(s: &str) -> String {
     let mut out = Vec::with_capacity(b.len());
     let mut i = 0;
     while i < b.len() {
-        if b[i] == b'\\' && i + 3 < b.len() && b[i + 1..i + 4].iter().all(|c| (b'0'..=b'7').contains(c)) {
+        // İlk hane en çok 3 (\377): daha büyüğü bayta sığmaz (u8 taşması), çekirdek de üretmez.
+        if b[i] == b'\\'
+            && i + 3 < b.len()
+            && (b'0'..=b'3').contains(&b[i + 1])
+            && b[i + 2..i + 4].iter().all(|c| (b'0'..=b'7').contains(c))
+        {
             out.push((b[i + 1] - b'0') * 64 + (b[i + 2] - b'0') * 8 + (b[i + 3] - b'0'));
             i += 4;
         } else {
@@ -412,5 +419,210 @@ tmpfs               1609180       32   1609148       1% /run/user/1000
         assert!(parse_stats(&OUT.replace("@@stat\ncpu ", "@@stat\nxyz ")).is_none());
         // Windows satır sonları da kabul edilir.
         assert!(parse_stats(&OUT.replace('\n', "\r\n")).is_some_and(|(s, _)| s.disks.len() == 4));
+    }
+
+    /// Alpine/BusyBox: `df -l -x` desteklenmez, yalnızca `df -kP /` yedeği; BusyBox `who` biçimi;
+    /// `nproc` yerine `grep -c` ve eski çekirdeklerin 4 alanlı cpu satırı.
+    const BUSYBOX: &str = "@@host
+alpine-01
+@@load
+0.00 0.01 0.05 1/63 1234
+@@uptime
+12.34 40.10
+@@mem
+MemTotal:         506144 kB
+MemAvailable:     401232 kB
+@@cores
+2
+@@stat
+cpu 10 20 30 40
+@@net
+Inter-|   Receive                                                |  Transmit
+ face |bytes    packets errs drop fifo frame compressed multicast|bytes    packets errs drop fifo colls carrier compressed
+    lo:       0       0    0    0    0     0          0         0        0       0    0    0    0     0       0          0
+  eth0:  123456     100    0    0    0     0          0         0    65432      90    0    0    0     0       0          0
+@@who
+root            pts/0           00:00   Dec  4 10:00:00  192.0.2.5
+@@mounts
+/dev/vda3 / ext4 rw,relatime 0 0
+/dev/vda1 /boot ext4 rw,relatime 0 0
+@@df
+Filesystem           1024-blocks    Used Available Capacity Mounted on
+/dev/vda3              10255636   2316588   7398376  24% /
+";
+
+    #[test]
+    fn busybox_alpine() {
+        let (s, sample) = parse_stats(BUSYBOX).unwrap();
+        assert_eq!(
+            (s.hostname.as_str(), s.cores, s.load1, s.uptime, s.mem_total, s.mem_used),
+            ("alpine-01", 2, 0.0, 12, 506144 * 1024, (506144 - 401232) * 1024)
+        );
+        assert_eq!(s.users, [UserSessions { name: "root".into(), sessions: 1 }]);
+        assert_eq!(s.disks, [disk("/", 10255636, 2316588)]);
+        assert_eq!(sample, Sample { cpu_total: 100, cpu_idle: 40, rx: 123456, tx: 65432, at: 12.34 });
+    }
+
+    #[test]
+    fn missing_or_invalid_fields() {
+        // Zorunlu alanlardan biri yoksa ya da sayı değilse (ör. MemAvailable'sız < 3.14 çekirdek) sonuç yok.
+        for (what, from, to) in [
+            ("MemAvailable", "MemAvailable:   12000000 kB\n", ""),
+            ("MemTotal", "MemTotal:       16314748 kB\n", ""),
+            ("cores", "@@cores\n8\n", "@@cores\n"),
+            ("load", "0.52 0.58", "x 0.58"),
+            ("uptime", "350735.47 1234567.89", "-"),
+            ("cpu alanı", "cpu  100 0 50 800 50", "cpu  100 0 50 abc 50"),
+            ("cpu kısa", "cpu  100 0 50 800 50 0 0 0 0 0", "cpu  100 0 50"),
+            ("cpu taşması", "cpu  100 0 50 800", "cpu  18446744073709551615 1 50 800"),
+            ("bellek taşması", "MemTotal:       16314748 kB", "MemTotal: 18446744073709551615 kB"),
+            ("sonsuz yük", "0.52 0.58", "inf 0.58"),
+            ("NaN uptime", "350735.47 1234567.89", "NaN 1"),
+        ] {
+            assert!(OUT.contains(from), "{what}");
+            assert!(parse_stats(&OUT.replacen(from, to, 1)).is_none(), "{what}");
+        }
+
+        // İsteğe bağlı bölümler: ağ yoksa sayaçlar 0, bozuk ağ/df/who satırları atlanır.
+        let out = OUT
+            .replace("  eth0: 1000 10", "  eth0: 1000 x")
+            .replace("  ens4:2000 20", "  ens4:2000 2x")
+            .replace("/dev/sda3           1000000   220000", "/dev/sda3           1000000   abc");
+        let (s, sample) = parse_stats(&out).unwrap();
+        assert_eq!((sample.rx, sample.tx), (0, 0));
+        assert_eq!(s.disks.iter().map(|d| d.mount.as_str()).collect::<Vec<_>>(), ["/", "/boot/efi", "/mnt/my data"]);
+
+        // Aşırı büyük değerler taşmaz: df doyurulur, toplam ağ sayacı sarar.
+        let big = u64::MAX / 2 + 1;
+        let out = OUT
+            .replace("102400000 88064000", "18446744073709551615 18446744073709551615")
+            .replace("  eth0: 1000", &format!("  eth0: {big}"))
+            .replace("  ens4:2000", &format!("  ens4:{big}"));
+        let (s, sample) = parse_stats(&out).unwrap();
+        assert_eq!((s.disks[0].total, s.disks[0].used), (u64::MAX, u64::MAX));
+        assert_eq!(sample.rx, 0);
+        // Bölüm başlığından önceki ve tanınmayan bölümler yok sayılır.
+        assert_eq!(parse_stats(&format!("motd satırı\n@@bilinmeyen\nx\n{OUT}")).unwrap().0, parse_stats(OUT).unwrap().0);
+    }
+
+    #[test]
+    fn zero_deltas_and_wraparound() {
+        let (_, prev) = parse_stats(OUT).unwrap();
+        // Aynı örnek: zaman ve CPU farkı sıfır, bölme yapılmaz (NaN/inf yok).
+        let (mut s, _) = parse_stats(OUT).unwrap();
+        apply_rates(&mut s, &prev, &prev);
+        assert_eq!((s.cpu, s.net_rx, s.net_tx), (None, None, None));
+
+        // Boşta geçen süre toplamdan fazla görünse de %0'ın altına inmez; tamamen meşgul %100.
+        assert_eq!(cpu_percent((1000, 850), (1100, 1000)), Some(0.0));
+        assert_eq!(cpu_percent((1000, 850), (1100, 850)), Some(100.0));
+        // Boşta sayacı geriledi (sanal makine, sayaç sıfırlandı): oran yok.
+        assert_eq!(cpu_percent((1000, 850), (1100, 800)), None);
+        // Sayaç sarması (u64 sınırında) geriye gidiş sayılır: oran yok, taşma panic'i yok.
+        assert_eq!(cpu_percent((u64::MAX, 0), (5, 0)), None);
+        let wrapped = Sample { rx: 5, tx: 5, at: prev.at + 1.0, ..prev };
+        apply_rates(&mut s, &Sample { rx: u64::MAX, tx: u64::MAX, ..prev }, &wrapped);
+        assert_eq!((s.net_rx, s.net_tx), (None, None));
+        // Ağ trafiği yoksa hız 0 (None değil).
+        apply_rates(&mut s, &prev, &Sample { at: prev.at + 2.0, ..prev });
+        assert_eq!((s.net_rx, s.net_tx), (Some(0.0), Some(0.0)));
+    }
+
+    #[test]
+    fn disk_selection() {
+        // zfs veri kümeleri /dev/ olmadan da gerçek dosya sistemidir; aynı aygıtın ikinci bağlaması atlanır.
+        let mut out = String::from("@@mounts\ntank/home /home zfs rw 0 0\n/dev/sda1 / ext4 rw 0 0\n/dev/sdz1 /bos ext4 rw 0 0\n");
+        let mut df = String::from("@@df\nFilesystem 1024-blocks Used Available Capacity Mounted on\n");
+        for i in 0..12 {
+            out += &format!("/dev/sd{i}1 /data/disk\\040{i} xfs rw 0 0\n");
+            df += &format!("/dev/sd{i}1 1000 {i} {} 1% /data/disk {i}\n", 1000 - i);
+        }
+        df += "tank/home 5000 100 4900 2% /home\n/dev/sda1 2000 1000 1000 50% /\n";
+        // Boyutu 0 olan ve /proc/mounts'ta olmayan (ağ, tmpfs) girdiler atlanır.
+        df += "/dev/sdz1 0 0 0 0% /bos\n//nas/paylaşım alanı 100 50 50 50% /mnt/nas\n";
+        let all = parse_disks(&(out.clone() + &df));
+        // "/" önce, sonra ada göre ("/data/disk 0", "/data/disk 1", "/data/disk 10", ...); en çok MAX_DISKS.
+        let mounts: Vec<&str> = all.iter().map(|x| x.mount.as_str()).collect();
+        assert_eq!(
+            mounts,
+            ["/", "/data/disk 0", "/data/disk 1", "/data/disk 10", "/data/disk 11", "/data/disk 2", "/data/disk 3", "/data/disk 4"]
+        );
+        assert_eq!((all[0].total, all[2].used), (2000 * 1024, 1024));
+        // Kesilmeden önce zfs de seçilir.
+        let few = parse_disks(&(out + "@@df\ntank/home 5000 100 4900 2% /home\n/dev/sdz1 0 0 0 0% /bos\n"));
+        assert_eq!(few, [disk("/home", 5000, 100)]);
+        // Kaynak adında boşluk: sayılar sondan dört sütundan alınır.
+        let d = parse_disks("@@mounts\n/dev/disk\\040a / ext4 rw 0 0\n@@df\n/dev/disk a 10 4 6 40% /\n");
+        assert_eq!(d, [disk("/", 10, 4)]);
+    }
+
+    #[test]
+    fn mount_unescape() {
+        assert_eq!(unescape_mount(r"/mnt/a\040b\011c\134d"), "/mnt/a b\tc\\d");
+        assert_eq!(unescape_mount(r"/mnt/\303\274"), "/mnt/ü");
+        // Geçersiz/eksik kaçışlar olduğu gibi kalır; bayta sığmayan sekizli sayı panic'e yol açmaz.
+        for s in [r"\777", r"\400", r"\04", r"\0", r"\", r"\08a", r"a\"] {
+            assert_eq!(unescape_mount(s), s);
+        }
+        assert_eq!(unescape_mount(r"\377"), "\u{fffd}");
+    }
+
+    /// Bozuk/kesik çıktı panic'e yol açmamalı: OUT'un her öneki, satır çıkarmaları ve rastgele baytlar.
+    #[test]
+    fn garbage_never_panics() {
+        for (i, _) in OUT.char_indices() {
+            let _ = parse_stats(&OUT[..i]);
+        }
+        let lines: Vec<&str> = OUT.lines().collect();
+        for skip in 0..lines.len() {
+            let out: Vec<&str> = lines.iter().enumerate().filter(|(i, _)| *i != skip).map(|(_, l)| *l).collect();
+            let _ = parse_stats(&out.join("\n"));
+        }
+        for junk in [
+            "@@", "@@@@@@", "@@df\n%", "@@df\n% /", "@@df\n1 2 3 % /", "@@mounts\n\\\n@@df\n\\ 1 2 3 4% /\\",
+            "@@net\n:\n::::\n@@who\n\n \t\n", "@@stat\ncpu\n", "@@mem\nMemTotal:\nMemAvailable:",
+            "\u{0}\u{1}@@host\n\u{fffd}", "@@df\n 1 1 1 1% /x\n@@mounts\n/dev/x /x\n",
+        ] {
+            let _ = parse_stats(junk);
+            let _ = parse_disks(junk);
+        }
+        // Deterministik sahte rastgele bayt dizileri (xorshift).
+        let mut x: u64 = 0x9e37_79b9_7f4a_7c15;
+        let alphabet = b"@@ \n\\0123456789%/:-abcdefcpuMemTotalAvailable:\r\t";
+        for _ in 0..500 {
+            let s: String = (0..200)
+                .map(|_| {
+                    x ^= x << 13;
+                    x ^= x >> 7;
+                    x ^= x << 17;
+                    alphabet[(x % alphabet.len() as u64) as usize] as char
+                })
+                .collect();
+            let _ = parse_stats(&s);
+            let _ = parse_stats(&format!("{OUT}{s}"));
+        }
+    }
+
+    #[test]
+    fn stats_json_contract() {
+        let (mut s, prev) = parse_stats(OUT).unwrap();
+        apply_rates(&mut s, &prev, &Sample { cpu_total: 1200, cpu_idle: 900, rx: 3100, tx: 2000, at: prev.at + 1.0 });
+        s.disks.truncate(1);
+        s.users.truncate(1);
+        let v = serde_json::to_value(&s).unwrap();
+        assert_eq!(
+            v,
+            serde_json::json!({
+                "hostname": "web-01", "cpu": 75.0, "cores": 8, "load1": 0.52,
+                "memTotal": 16314748u64 * 1024, "memUsed": (16314748u64 - 12000000) * 1024,
+                "netRx": 100.0, "netTx": 0.0, "uptime": 350735,
+                "users": [{"name": "alice", "sessions": 1}],
+                "disks": [{"mount": "/", "total": 102400000u64 * 1024, "used": 88064000u64 * 1024}],
+            })
+        );
+        crate::types::api_ts::assert_matches("ServerStats", &v);
+        // İlk çağrıda oranlar null.
+        let v = serde_json::to_value(parse_stats(OUT).unwrap().0).unwrap();
+        assert_eq!((&v["cpu"], &v["netRx"], &v["netTx"]), (&serde_json::Value::Null, &serde_json::Value::Null, &serde_json::Value::Null));
     }
 }
