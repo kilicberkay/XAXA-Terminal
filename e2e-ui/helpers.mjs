@@ -56,13 +56,20 @@ function waitPort(port, ms) {
 export async function startDriver() {
   const bin = process.env.TAURI_DRIVER ?? path.join(os.homedir(), ".cargo", "bin", `tauri-driver${exe}`);
   const args = process.env.XAXA_E2E_NATIVE_DRIVER ? ["--native-driver", process.env.XAXA_E2E_NATIVE_DRIVER] : [];
-  driverProc = spawn(bin, args, { env: isolatedEnv(), stdio: ["ignore", "inherit", "inherit"] });
+  // Kendi süreç grubunda: stopDriver WebKitWebDriver ve uygulamayı da kapatabilsin (yoksa stdout açık kalır, CI adımı asılı kalır)
+  driverProc = spawn(bin, args, { env: isolatedEnv(), stdio: ["ignore", "inherit", "inherit"], detached: !win });
   driverProc.on("error", (e) => console.error("tauri-driver başlatılamadı:", e));
   await waitPort(PORT, 15_000);
 }
 
 export function stopDriver() {
-  driverProc?.kill();
+  if (driverProc && !win) {
+    try {
+      process.kill(-driverProc.pid, "SIGTERM");
+    } catch {
+      // grup zaten kapanmış
+    }
+  } else driverProc?.kill();
   driverProc = null;
 }
 
