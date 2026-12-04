@@ -5,7 +5,7 @@ use std::fs::{File, OpenOptions};
 use std::io::{BufWriter, Write};
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{LazyLock, Mutex};
+use std::sync::{LazyLock, Mutex, OnceLock};
 
 use serde::Serialize;
 use tauri::{AppHandle, Emitter};
@@ -16,12 +16,13 @@ struct Log {
     out: BufWriter<File>,
     /// plain kipinde ANSI ayıklayıcı; None = ham bayt
     strip: Option<AnsiStrip>,
-    app: AppHandle,
 }
 
 /// Etkin kayıt sayısı: `tee` sıcak yolunda kilit almadan çıkmak için
 static ACTIVE: AtomicUsize = AtomicUsize::new(0);
 static LOGS: LazyLock<Mutex<HashMap<String, Log>>> = LazyLock::new(Default::default);
+/// Hata olayı için; ilk session_log_start'ta atanır (süreçte tek uygulama vardır).
+static APP: OnceLock<AppHandle> = OnceLock::new();
 
 #[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
@@ -54,10 +55,10 @@ pub fn tee(term_id: &str, data: &[u8]) {
         let log = logs.remove(term_id).expect("az önce bulundu");
         ACTIVE.store(logs.len(), Ordering::Relaxed);
         drop(logs);
-        let _ = log.app.emit(
-            "session-log-error",
-            LogError { term_id, message: format!("Oturum kaydı durdu: {e}") },
-        );
+        drop(log);
+        if let Some(app) = APP.get() {
+            let _ = app.emit("session-log-error", LogError { term_id, message: format!("Oturum kaydı durdu: {e}") });
+        }
     }
 }
 
@@ -80,12 +81,17 @@ fn create_file(path: &Path) -> std::io::Result<File> {
 /// Terminalin çıktısını `path` dosyasına yazmaya başlar. plain=true ise ANSI kaçış dizileri ayıklanır.
 #[tauri::command]
 pub fn session_log_start(app: AppHandle, term_id: String, path: String, plain: bool) -> CmdResult<()> {
-    let path = Path::new(&path);
+    APP.get_or_init(|| app);
+    start(term_id, &path, plain)
+}
+
+fn start(term_id: String, path: &str, plain: bool) -> CmdResult<()> {
+    let path = Path::new(path);
     if !path.is_absolute() {
         return Err("Kayıt dosyası için tam yol gerekli".into());
     }
     let file = create_file(path).map_err(|e| format!("Kayıt dosyası açılamadı: {e}"))?;
-    let log = Log { out: BufWriter::new(file), strip: plain.then(AnsiStrip::default), app };
+    let log = Log { out: BufWriter::new(file), strip: plain.then(AnsiStrip::default) };
     let mut logs = LOGS.lock().unwrap();
     // Aynı terminalin önceki kaydı varsa drop ile boşaltılıp kapanır
     logs.insert(term_id, log);
@@ -248,5 +254,216 @@ mod tests {
     #[test]
     fn utf8_and_bel_kept_or_dropped() {
         assert_eq!(strip("çğış\x07ü"), "çğışü");
+    }
+
+    /// Ayıklayıcının bütün durumlarından geçen derlem ve beklenen çıktısı.
+    const CORPUS: &[u8] = b"\x1b[1;31mk\xc4\xb1rm\xc4\xb1z\xc4\xb1\x1b[0m \x1b]0;ba\xc5\x9fl\xc4\xb1k\x07\x1b]7;file://h\x1b\\\x1bP+q\x1b\\a\r\nb\r\r\nc\rd\x1b(B\x1b7\x1b8e\x1b[12\x18f\x1b\x1b[0mg\x1b]2;t\x1b[1mh\x07\xc3\xbc\x1b[?2004h\x1b=\x1b ]ix\r\x1b[K\nson\r";
+    const CORPUS_OUT: &str = "kırmızı a\nb\nc\rdefghüix\nson";
+
+    #[test]
+    fn random_chunk_splits_match_whole_input() {
+        assert_eq!(strip_chunks(&[CORPUS]), CORPUS_OUT);
+        // Bütün iki parçalı bölmeler
+        for i in 0..=CORPUS.len() {
+            assert_eq!(
+                strip_chunks(&[&CORPUS[..i], &CORPUS[i..]]),
+                CORPUS_OUT,
+                "bölme {i}"
+            );
+        }
+        // Belirlenimci sözde rastgele bölmeler (xorshift), boş parçalar dahil
+        let mut seed = 0x2545_f491_4f6c_dd1du64;
+        let mut next = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        for round in 0..2000 {
+            let mut s = AnsiStrip::default();
+            let mut out = Vec::new();
+            let mut rest = CORPUS;
+            while !rest.is_empty() {
+                let n = (next() % 9) as usize;
+                let (head, tail) = rest.split_at(n.min(rest.len()));
+                s.feed(head, &mut out);
+                rest = tail;
+            }
+            assert_eq!(String::from_utf8(out).unwrap(), CORPUS_OUT, "tur {round}");
+        }
+    }
+
+    // ---------- dosyaya yazma (süreç geneli LOGS/ACTIVE: testler sırayla) ----------
+
+    static SERIAL: Mutex<()> = Mutex::new(());
+
+    fn serial() -> std::sync::MutexGuard<'static, ()> {
+        SERIAL.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    struct TempDir(std::path::PathBuf);
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn temp() -> TempDir {
+        let dir = std::env::temp_dir().join(format!("xaxa-log-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        TempDir(dir)
+    }
+
+    fn active() -> usize {
+        ACTIVE.load(Ordering::Relaxed)
+    }
+
+    fn read(p: &Path) -> Vec<u8> {
+        std::fs::read(p).unwrap()
+    }
+
+    /// Salt okunur tanıtıcı: her yazma girişimi hata verir (dolu disk benzeri).
+    fn failing_log(dir: &Path) -> Log {
+        let p = dir.join("salt-okunur.log");
+        std::fs::write(&p, "").unwrap();
+        Log {
+            out: BufWriter::new(File::open(&p).unwrap()),
+            strip: None,
+        }
+    }
+
+    #[test]
+    fn file_logging() {
+        let _g = serial();
+        let t = temp();
+        let s = |p: &Path| p.display().to_string();
+        let (raw, plain, raw2) = (
+            t.0.join("ham.log"),
+            t.0.join("duz.log"),
+            t.0.join("ham2.log"),
+        );
+
+        assert!(
+            start("t-goreli".into(), "goreli.log", false)
+                .unwrap_err()
+                .contains("tam yol")
+        );
+        assert!(
+            start("t-klasor".into(), &s(&t.0), false)
+                .unwrap_err()
+                .starts_with("Kayıt dosyası açılamadı")
+        );
+        assert_eq!(active(), 0);
+
+        // Var olan dosya kesilir ve 0600 yapılır.
+        std::fs::write(&raw, "eski içerik").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&raw, std::fs::Permissions::from_mode(0o644)).unwrap();
+        }
+        start("t-ham".into(), &s(&raw), false).unwrap();
+        start("t-duz".into(), &s(&plain), true).unwrap();
+        assert_eq!(active(), 2);
+        assert_eq!(read(&raw), b"");
+        #[cfg(unix)]
+        for p in [&raw, &plain] {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                std::fs::metadata(p).unwrap().permissions().mode() & 0o777,
+                0o600
+            );
+        }
+
+        // Her parça hemen diske yazılır (durdurmayı beklemeden); başka terminalin çıktısı karışmaz.
+        let data = b"\x1b[31mkirmizi\x1b[0m\r\n";
+        for id in ["t-ham", "t-duz", "t-baska"] {
+            tee(id, data);
+        }
+        assert_eq!(read(&raw), data);
+        assert_eq!(read(&plain), b"kirmizi\n");
+        // plain kipinde parçalara bölünmüş dizi de ayıklanır.
+        tee("t-duz", b"\x1b[3");
+        tee("t-duz", b"2mz\r");
+        tee("t-duz", b"\n");
+        assert_eq!(read(&plain), b"kirmizi\nz\n");
+
+        // Aynı terminal yeniden başlatılırsa önceki dosya kapanır, yeni dosyaya yazılır.
+        start("t-ham".into(), &s(&raw2), false).unwrap();
+        assert_eq!(active(), 2);
+        tee("t-ham", b"x");
+        assert_eq!((read(&raw), read(&raw2)), (data.to_vec(), b"x".to_vec()));
+        // Aynı dosyaya yeniden başlatma onu keser.
+        start("t-ham".into(), &s(&raw2), false).unwrap();
+        assert_eq!(read(&raw2), b"");
+
+        // Durdurma; başlamamış veya durmuş kaydı durdurmak hata değil.
+        session_log_stop("t-ham".into()).unwrap();
+        session_log_stop("t-ham".into()).unwrap();
+        session_log_stop("t-hic".into()).unwrap();
+        assert_eq!(active(), 1);
+        session_log_stop("t-duz".into()).unwrap();
+        assert_eq!(active(), 0);
+        tee("t-ham", b"y");
+        tee("t-duz", b"y");
+        assert_eq!(
+            (read(&raw2), read(&plain)),
+            (b"".to_vec(), b"kirmizi\nz\n".to_vec())
+        );
+    }
+
+    #[test]
+    fn tee_fast_path_skips_lock() {
+        let _g = serial();
+        assert_eq!(active(), 0);
+        let held = LOGS.lock().unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            tee("t-yok", b"veri");
+            tx.send(()).unwrap();
+        });
+        let fast = rx.recv_timeout(std::time::Duration::from_secs(5)).is_ok();
+        drop(held);
+        assert!(fast, "kayıt yokken tee kilidi beklememeli");
+    }
+
+    #[test]
+    fn write_error_drops_log() {
+        let _g = serial();
+        let t = temp();
+        let ok = t.0.join("iyi.log");
+        start("t-iyi".into(), &ok.display().to_string(), false).unwrap();
+        {
+            let mut logs = LOGS.lock().unwrap();
+            logs.insert("t-hata".into(), failing_log(&t.0));
+            ACTIVE.store(logs.len(), Ordering::Relaxed);
+        }
+        assert_eq!(active(), 2);
+        // Yazılamayan kayıt bırakılır (uygulama yoksa olay atlanır); diğer kayıt sürer.
+        tee("t-hata", b"veri");
+        assert!(!LOGS.lock().unwrap().contains_key("t-hata"));
+        assert_eq!(active(), 1);
+        tee("t-hata", b"tekrar");
+        tee("t-iyi", b"ok");
+        assert_eq!(read(&ok), b"ok");
+        session_log_stop("t-hata".into()).unwrap();
+        session_log_stop("t-iyi".into()).unwrap();
+        assert_eq!(active(), 0);
+
+        // Durdururken boşaltılamayan arabellek hata döner; kayıt yine de kaldırılır.
+        let mut log = failing_log(&t.0);
+        log.out.write_all(b"arabellekte").unwrap();
+        {
+            let mut logs = LOGS.lock().unwrap();
+            logs.insert("t-son".into(), log);
+            ACTIVE.store(logs.len(), Ordering::Relaxed);
+        }
+        assert!(
+            session_log_stop("t-son".into())
+                .unwrap_err()
+                .starts_with("Kayıt dosyası yazılamadı")
+        );
+        assert_eq!(active(), 0);
+        assert!(LOGS.lock().unwrap().is_empty());
     }
 }
