@@ -1,0 +1,432 @@
+import { fireEvent, render, screen, within } from "@testing-library/svelte";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { clearMocks, expectAccessibleNames, flush, mockApi } from "./test-utils";
+
+// jsdom matchMedia sağlamıyor; settings.svelte modül yüklenirken çağırıyor
+vi.hoisted(() => {
+  window.matchMedia ??= ((query: string) => ({
+    matches: false,
+    media: query,
+    onchange: null,
+    addEventListener() {},
+    removeEventListener() {},
+    addListener() {},
+    removeListener() {},
+    dispatchEvent: () => false,
+  })) as typeof window.matchMedia;
+});
+
+import type { Profile } from "../lib/api";
+import { app } from "../lib/app.svelte";
+import { toasts } from "../lib/toast.svelte";
+import Sidebar from "./Sidebar.svelte";
+
+const prof = (o: Partial<Profile> & Pick<Profile, "id" | "name">): Profile => ({
+  group: null,
+  host: `${o.id}.example.com`,
+  port: 22,
+  username: "root",
+  auth: "password",
+  keyPath: null,
+  jumpProfileId: null,
+  hasSecret: false,
+  ...o,
+});
+
+const PROFILES = [
+  prof({ id: "p1", name: "web-1", group: "Üretim", host: "192.0.2.1" }),
+  prof({ id: "p2", name: "db-1", group: "Üretim", host: "192.0.2.2", port: 2222, hasSecret: true }),
+  prof({ id: "p3", name: "test-box", group: "Dev", username: "deploy", host: "İSTANBUL.local" }),
+  prof({ id: "p4", name: "nas", host: "198.51.100.15" }),
+];
+
+let ipc: ReturnType<typeof mockApi>;
+let saved: Profile[];
+
+beforeEach(() => {
+  localStorage.clear();
+  saved = structuredClone(PROFILES);
+  ipc = mockApi({
+    profiles_list: () => saved,
+    // Bağlantı denemesi bekler: sekme "bağlanıyor" durumunda kalır
+    ssh_connect: () => new Promise(() => {}),
+    profile_save: (a) => ({ ...(a.profile as Profile), id: "new", hasSecret: false }),
+    ssh_config_hosts: () => [],
+  });
+  Object.assign(app, {
+    profiles: structuredClone(PROFILES),
+    shells: [
+      { name: "bash", path: "/bin/bash" },
+      { name: "zsh", path: "/usr/bin/zsh" },
+    ],
+    snippets: [],
+    tabs: [],
+    order: [],
+    activeId: null,
+    connections: {},
+    recent: [],
+    editor: null,
+  });
+  toasts.length = 0;
+});
+
+afterEach(() => clearMocks());
+
+const nav = () => screen.getByRole("navigation", { name: "Oturum listesi" });
+const profileButton = (name: string) => within(nav()).getByRole("button", { name: new RegExp(`^${name}`) });
+const visibleNames = () => [...nav().querySelectorAll("li span.block.truncate.leading-5")].map((e) => e.textContent);
+
+describe("Sidebar — profil listesi", () => {
+  it("profilleri gruplar: gruplar alfabetik, grupsuzlar en sonda, grup içinde ada göre sıralı ve sayılı", () => {
+    render(Sidebar);
+    const headers = within(nav())
+      .getAllByRole("button", { expanded: true })
+      .map((b) => b.textContent?.replace(/\s+/g, " ").trim());
+    expect(headers).toEqual(["Dev 1", "Üretim 2", "Grupsuz 1"]);
+    expect(visibleNames()).toEqual(["test-box", "db-1", "web-1", "nas"]);
+    // Varsayılan olmayan port gösterilir, 22 gösterilmez
+    expect(screen.getByText("root@192.0.2.2:2222")).toBeTruthy();
+    expect(screen.getByText("root@192.0.2.1")).toBeTruthy();
+  });
+
+  it("grup başlığı tıklanınca daralır ve yeniden açılır", async () => {
+    render(Sidebar);
+    const header = within(nav()).getByRole("button", { name: /Üretim/ });
+    await fireEvent.click(header);
+    expect(header.getAttribute("aria-expanded")).toBe("false");
+    expect(within(nav()).queryByRole("button", { name: /^web-1/ })).toBeNull();
+    expect(visibleNames()).toEqual(["test-box", "nas"]);
+    await fireEvent.click(header);
+    expect(header.getAttribute("aria-expanded")).toBe("true");
+    expect(profileButton("web-1")).toBeTruthy();
+  });
+
+  it("tek ve grupsuz liste başlıksız çizilir", () => {
+    app.profiles = [prof({ id: "a", name: "tek" })];
+    render(Sidebar);
+    expect(within(nav()).queryByRole("button", { expanded: true })).toBeNull();
+    expect(within(nav()).queryByText("Grupsuz")).toBeNull();
+    expect(profileButton("tek")).toBeTruthy();
+  });
+
+  it("profil yoksa boş durum mesajı gösterir", () => {
+    app.profiles = [];
+    render(Sidebar);
+    expect(screen.getByText(/Henüz kayıtlı oturum yok/)).toBeTruthy();
+  });
+});
+
+describe("Sidebar — arama", () => {
+  it("ada, kullanici@sunucu'ya ve gruba göre süzer; Türkçe büyük/küçük harf duyarsız", async () => {
+    render(Sidebar);
+    const search = screen.getByRole("searchbox", { name: "Oturumlarda ara" });
+
+    await fireEvent.input(search, { target: { value: "WEB" } });
+    expect(visibleNames()).toEqual(["web-1"]);
+
+    await fireEvent.input(search, { target: { value: "deploy@" } });
+    expect(visibleNames()).toEqual(["test-box"]);
+
+    await fireEvent.input(search, { target: { value: "üretim" } });
+    expect(visibleNames()).toEqual(["db-1", "web-1"]);
+
+    await fireEvent.input(search, { target: { value: "istanbul" } });
+    expect(visibleNames()).toEqual(["test-box"]);
+
+    await fireEvent.input(search, { target: { value: "yok-böyle" } });
+    expect(visibleNames()).toEqual([]);
+    expect(screen.getByText("Eşleşen oturum yok.")).toBeTruthy();
+
+    await fireEvent.input(search, { target: { value: "" } });
+    expect(visibleNames()).toHaveLength(4);
+  });
+});
+
+describe("Sidebar — oturum açma", () => {
+  it("çift tıklama SSH sekmesi açar, bağlanmayı başlatır ve son kullanılanlara ekler", async () => {
+    render(Sidebar);
+    await fireEvent.dblClick(profileButton("db-1"));
+    await flush();
+    expect(app.tabs).toHaveLength(1);
+    expect(app.tabs[0]).toMatchObject({ kind: "ssh", title: "db-1", connecting: true });
+    expect(app.activeId).toBe(app.tabs[0].id);
+    expect(ipc.argsOf("ssh_connect")[0].req).toMatchObject({
+      host: "192.0.2.2",
+      port: 2222,
+      username: "root",
+      profileId: "p2",
+    });
+    expect(app.recent).toEqual(["p2"]);
+  });
+
+  it("tek tıklama bağlantı açmaz", async () => {
+    render(Sidebar);
+    await fireEvent.click(profileButton("db-1"));
+    expect(app.tabs).toHaveLength(0);
+  });
+
+  it("Enter tuşu SSH sekmesi açar", async () => {
+    render(Sidebar);
+    await fireEvent.keyDown(profileButton("nas"), { key: "Enter" });
+    expect(app.tabs.map((t) => [t.kind, t.title])).toEqual([["ssh", "nas"]]);
+  });
+
+  it("satır düğmeleri SSH ve SFTP sekmesi açar", async () => {
+    render(Sidebar);
+    await fireEvent.click(screen.getByRole("button", { name: "SSH terminali: web-1" }));
+    await fireEvent.click(screen.getByRole("button", { name: "SFTP: web-1" }));
+    expect(app.tabs.map((t) => [t.kind, t.title])).toEqual([
+      ["ssh", "web-1"],
+      ["sftp", "SFTP: web-1"],
+    ]);
+  });
+});
+
+describe("Sidebar — bağlam menüsü", () => {
+  it("sağ tık menüyü açar; ilk öğe odaklanır; Esc kapatır", async () => {
+    render(Sidebar);
+    await fireEvent.contextMenu(screen.getByText("web-1"));
+    const menu = screen.getByRole("menu");
+    const items = within(menu).getAllByRole("menuitem").map((b) => b.textContent?.trim());
+    expect(items).toEqual(["SSH terminali", "SFTP", "Düzenle", "Kopyala", "Sil"]);
+    expect(document.activeElement).toBe(within(menu).getByRole("menuitem", { name: "SSH terminali" }));
+    await fireEvent.keyDown(menu, { key: "Escape" });
+    expect(screen.queryByRole("menu")).toBeNull();
+  });
+
+  it("Diğer işlemler düğmesi menüyü açar; kapanınca odak düğmeye döner", async () => {
+    render(Sidebar);
+    const more = screen.getByRole("button", { name: "Diğer işlemler: nas" });
+    expect(more.getAttribute("aria-haspopup")).toBe("menu");
+    await fireEvent.click(more);
+    await fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(document.activeElement).toBe(more);
+  });
+
+  it("Shift+F10 ve ContextMenu tuşu klavyeden menüyü açar", async () => {
+    render(Sidebar);
+    const btn = profileButton("nas");
+    await fireEvent.keyDown(btn, { key: "F10", shiftKey: true });
+    expect(screen.getByRole("menu")).toBeTruthy();
+    await fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+    expect(document.activeElement).toBe(btn);
+    await fireEvent.keyDown(btn, { key: "ContextMenu" });
+    expect(screen.getByRole("menu")).toBeTruthy();
+    // Shift'siz F10 menü açmaz
+    await fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+    await fireEvent.keyDown(btn, { key: "F10" });
+    expect(screen.queryByRole("menu")).toBeNull();
+  });
+
+  it("SSH terminali ve SFTP öğeleri ilgili sekmeyi açar ve menüyü kapatır", async () => {
+    render(Sidebar);
+    await fireEvent.contextMenu(screen.getByText("web-1"));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "SFTP" }));
+    expect(screen.queryByRole("menu")).toBeNull();
+    await fireEvent.contextMenu(screen.getByText("web-1"));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "SSH terminali" }));
+    expect(app.tabs.map((t) => [t.kind, t.title])).toEqual([
+      ["sftp", "SFTP: web-1"],
+      ["ssh", "web-1"],
+    ]);
+  });
+
+  it("Düzenle profil düzenleyicisini o profille açar", async () => {
+    render(Sidebar);
+    await fireEvent.contextMenu(screen.getByText("db-1"));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Düzenle" }));
+    expect(app.editor?.profile?.id).toBe("p2");
+  });
+
+  it("Kopyala yeni kimlikle '(kopya)' adlı profil kaydeder, hasSecret göndermez ve listeyi yeniler", async () => {
+    render(Sidebar);
+    await fireEvent.contextMenu(screen.getByText("db-1"));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Kopyala" }));
+    await flush();
+    const [{ profile }] = ipc.argsOf("profile_save") as [{ profile: Record<string, unknown> }];
+    const { hasSecret: _, ...rest } = PROFILES[1];
+    expect(profile).toEqual({ ...rest, id: "", name: "db-1 (kopya)" });
+    expect(ipc.called("profiles_list")).toBe(true);
+    expect(toasts.map((t) => [t.kind, t.message])).toEqual([["success", "Oturum kopyalandı"]]);
+  });
+
+  it("Kopyala hata verirse hata bildirimi gösterir", async () => {
+    mockApi({ profile_save: () => Promise.reject("Kasa kilitli") });
+    render(Sidebar);
+    await fireEvent.contextMenu(screen.getByText("db-1"));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Kopyala" }));
+    await flush();
+    expect(toasts.map((t) => [t.kind, t.message])).toEqual([["error", "Kasa kilitli"]]);
+  });
+});
+
+describe("Sidebar — silme", () => {
+  async function askDelete(name: string) {
+    await fireEvent.contextMenu(screen.getByText(name));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Sil" }));
+    return screen.getByRole("dialog", { name: "Oturumu sil" });
+  }
+
+  it("onay penceresi profil adını gösterir; Vazgeç silmeden kapatır", async () => {
+    render(Sidebar);
+    const dlg = await askDelete("web-1");
+    expect(within(dlg).getByText("web-1")).toBeTruthy();
+    await fireEvent.click(within(dlg).getByRole("button", { name: "Vazgeç" }));
+    expect((dlg as HTMLDialogElement).open).toBe(false);
+    expect(ipc.called("profile_delete")).toBe(false);
+  });
+
+  it("onaylanınca kayıtlı parolayı ve profili siler, son kullanılanlardan çıkarır, listeyi yeniler", async () => {
+    app.recent = ["p2", "p1"];
+    render(Sidebar);
+    const dlg = await askDelete("db-1");
+    saved = saved.filter((p) => p.id !== "p2");
+    await fireEvent.click(within(dlg).getByRole("button", { name: "Sil" }));
+    await flush();
+    expect(ipc.argsOf("secret_clear")).toEqual([{ profileId: "p2" }]);
+    expect(ipc.argsOf("profile_delete")).toEqual([{ id: "p2" }]);
+    expect(ipc.calls.findIndex((c) => c.cmd === "secret_clear")).toBeLessThan(
+      ipc.calls.findIndex((c) => c.cmd === "profile_delete"),
+    );
+    expect(app.recent).toEqual(["p1"]);
+    expect(JSON.parse(localStorage.getItem("xaxa.recent")!)).toEqual(["p1"]);
+    expect((dlg as HTMLDialogElement).open).toBe(false);
+    expect(within(nav()).queryByRole("button", { name: /^db-1/ })).toBeNull();
+    expect(toasts.map((t) => [t.kind, t.message])).toEqual([["success", '"db-1" silindi']]);
+  });
+
+  it("parolası olmayan profilde kasaya dokunmaz", async () => {
+    render(Sidebar);
+    const dlg = await askDelete("nas");
+    await fireEvent.click(within(dlg).getByRole("button", { name: "Sil" }));
+    await flush();
+    expect(ipc.called("secret_clear")).toBe(false);
+    expect(ipc.argsOf("profile_delete")).toEqual([{ id: "p4" }]);
+  });
+
+  it("silme hata verirse hata bildirir ve son kullanılanları korur", async () => {
+    mockApi({ profile_delete: () => Promise.reject("silinemedi") });
+    app.recent = ["p4"];
+    render(Sidebar);
+    const dlg = await askDelete("nas");
+    await fireEvent.click(within(dlg).getByRole("button", { name: "Sil" }));
+    await flush();
+    expect(app.recent).toEqual(["p4"]);
+    expect(toasts.map((t) => [t.kind, t.message])).toEqual([["error", "silinemedi"]]);
+  });
+});
+
+describe("Sidebar — hızlı bağlan", () => {
+  const quick = () => screen.getByRole("textbox", { name: /Hızlı bağlan/ }) as HTMLInputElement;
+  const submit = async (v: string) => {
+    await fireEvent.input(quick(), { target: { value: v } });
+    await fireEvent.submit(quick().form!);
+  };
+
+  it("geçerli girdi parola ile SSH sekmesi açar ve alanı temizler", async () => {
+    render(Sidebar);
+    await submit("deploy@example.com:2222");
+    expect(app.tabs.map((t) => [t.kind, t.title])).toEqual([["ssh", "deploy@example.com"]]);
+    expect(app.tabs[0].offerSave).toBe(true);
+    await flush();
+    expect(ipc.argsOf("ssh_connect")[0].req).toMatchObject({
+      host: "example.com",
+      port: 2222,
+      username: "deploy",
+      auth: "password",
+      profileId: null,
+    });
+    expect(quick().value).toBe("");
+    expect(quick().getAttribute("aria-invalid")).toBe("false");
+  });
+
+  it("IPv6 köşeli parantezli adresi kabul eder", async () => {
+    render(Sidebar);
+    await submit("u@[::1]");
+    expect(app.tabs[0].title).toBe("u@::1");
+  });
+
+  it("hatalı biçimde hata gösterir, alanı korur; yazmaya başlayınca hata kalkar", async () => {
+    render(Sidebar);
+    for (const bad of ["sadecesunucu", "u@h:70000", "u@h:0"]) {
+      await submit(bad);
+      expect(quick().getAttribute("aria-invalid")).toBe("true");
+      expect(quick().getAttribute("aria-describedby")).toBe("quick-error");
+      expect(screen.getByText("Biçim: kullanici@sunucu[:port]")).toBeTruthy();
+      expect(quick().value).toBe(bad);
+    }
+    expect(app.tabs).toHaveLength(0);
+    await fireEvent.input(quick(), { target: { value: "u@h" } });
+    expect(quick().getAttribute("aria-invalid")).toBe("false");
+    expect(screen.queryByText("Biçim: kullanici@sunucu[:port]")).toBeNull();
+  });
+
+  it("boş girdi hiçbir şey yapmaz", async () => {
+    render(Sidebar);
+    await submit("   ");
+    expect(app.tabs).toHaveLength(0);
+    expect(quick().getAttribute("aria-invalid")).toBe("false");
+  });
+});
+
+describe("Sidebar — üst düğmeler ve yerel kabuklar", () => {
+  it("Yeni oturum boş profil düzenleyicisini açar", async () => {
+    render(Sidebar);
+    await fireEvent.click(screen.getByRole("button", { name: "Yeni oturum" }));
+    expect(app.editor).toEqual({ profile: null });
+  });
+
+  it("içe aktar düğmesi ssh config içe aktarma penceresini açar", async () => {
+    render(Sidebar);
+    await fireEvent.click(screen.getByRole("button", { name: "~/.ssh/config'den içe aktar" }));
+    await flush();
+    expect(screen.getByRole("dialog", { name: "~/.ssh/config içe aktar" })).toBeTruthy();
+    expect(ipc.called("ssh_config_hosts")).toBe(true);
+  });
+
+  it("kabuk listesi: tıklanan kabukla yerel terminal açar; + varsayılan kabukla açar", async () => {
+    render(Sidebar);
+    await fireEvent.click(screen.getByRole("button", { name: "zsh" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Varsayılan kabukla yerel terminal aç" }));
+    expect(app.tabs.map((t) => [t.kind, t.title, t.shell])).toEqual([
+      ["local", "zsh", "/usr/bin/zsh"],
+      ["local", "Yerel terminal", null],
+    ]);
+  });
+
+  it("Yerel terminal bölümü daraltılabilir; kabuk yoksa bilgi gösterir", async () => {
+    app.shells = [];
+    render(Sidebar);
+    expect(screen.getByText("Kabuk bulunamadı")).toBeTruthy();
+    const toggle = screen.getByRole("button", { name: "Yerel terminal" });
+    await fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByText("Kabuk bulunamadı")).toBeNull();
+  });
+
+  it("Komutlar bölümü daraltılır ve tercih saklanır", async () => {
+    const { unmount } = render(Sidebar);
+    const toggle = screen.getByRole("button", { name: "Komutlar" });
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByRole("button", { name: "Yeni komut" })).toBeTruthy();
+    await fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByRole("button", { name: "Yeni komut" })).toBeNull();
+    expect(localStorage.getItem("xaxa.snippetsOpen")).toBe("0");
+    unmount();
+    render(Sidebar);
+    expect(screen.getByRole("button", { name: "Komutlar" }).getAttribute("aria-expanded")).toBe("false");
+  });
+});
+
+describe("Sidebar — erişilebilirlik", () => {
+  it("tüm denetimlerin erişilebilir adı var (liste, menü ve silme onayı açıkken)", async () => {
+    const { container } = render(Sidebar);
+    expectAccessibleNames(container);
+    await fireEvent.contextMenu(screen.getByText("web-1"));
+    expectAccessibleNames(document.body);
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Sil" }));
+    expectAccessibleNames(document.body);
+  });
+});

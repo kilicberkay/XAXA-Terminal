@@ -1,0 +1,563 @@
+import { emit } from "@tauri-apps/api/event";
+import { cleanup, fireEvent, render, screen } from "@testing-library/svelte";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { app, handleSshClosed, handleTermExit, openLocal, quickConnect, setMultiExec } from "../lib/app.svelte";
+import { settings } from "../lib/settings.svelte";
+import { toasts } from "../lib/toast.svelte";
+import TerminalPane from "./TerminalPane.svelte";
+import { fitSize, resetFakes, resizeCallbacks, terms } from "./terminal-fakes";
+import { clearMocks, expectAccessibleNames, flush, mockApi, type Handler } from "./test-utils";
+
+// settings.svelte.ts yüklenirken matchMedia ister; jsdom'da yok. vi.hoisted içe aktarmalardan önce çalışır.
+vi.hoisted(() => {
+  window.matchMedia ??= (media: string) =>
+    ({ matches: false, media, addEventListener() {}, removeEventListener() {} }) as unknown as MediaQueryList;
+});
+
+vi.mock("@xterm/xterm", () => import("./terminal-fakes"));
+vi.mock("@xterm/addon-fit", () => import("./terminal-fakes"));
+vi.mock("@xterm/addon-search", () => import("./terminal-fakes"));
+vi.mock("@xterm/addon-webgl", () => import("./terminal-fakes"));
+
+type Output = { onmessage: (b: ArrayBuffer) => void };
+
+const norm = (s: string | null | undefined) => (s ?? "").replace(/\s+/g, " ").trim();
+const statusText = () => norm(screen.getByRole("status").textContent);
+/** Sahte zamanlayıcılarla bekleyen zamanlayıcıları ve promise zincirlerini ilerletir */
+async function advance(ms = 0): Promise<void> {
+  await vi.advanceTimersByTimeAsync(ms);
+  for (let i = 0; i < 5; i++) await vi.advanceTimersByTimeAsync(0);
+}
+
+async function mountLocal(extra: Record<string, Handler> = {}) {
+  const outputs: Output[] = [];
+  let n = 0;
+  const ipc = mockApi({
+    local_open: (a) => {
+      outputs.push(a.onData as Output);
+      return `t${++n}`;
+    },
+    ...extra,
+  });
+  openLocal(null);
+  const tab = app.tabs.at(-1)!;
+  const pane = tab.panes[0];
+  const r = render(TerminalPane, { tab, pane });
+  await flush();
+  return { ipc, tab, pane, term: terms[0], outputs, ...r };
+}
+
+/** Bağlı SSH sekmesi; ilk ssh_connect c1 döner, sonrakiler `later` ile belirlenir */
+async function mountSsh(later: Handler) {
+  let n = 0;
+  const ipc = mockApi({
+    ssh_connect: (a) => (++n === 1 ? { status: "connected", connId: "c1" } : later(a)),
+    ssh_open_shell: () => "s1",
+  });
+  quickConnect("root@sunucu");
+  await flush();
+  const tab = app.tabs.at(-1)!;
+  render(TerminalPane, { tab, pane: tab.panes[0] });
+  await flush();
+  return { ipc, tab, term: terms[0] };
+}
+
+const openSearchBar = async (term: (typeof terms)[number]) => {
+  expect(term.pressCtrlShift("KeyF")).toBe(false);
+  await flush();
+  return screen.getByRole("textbox", { name: "Terminalde ara" }) as HTMLInputElement;
+};
+
+beforeEach(() => {
+  resetFakes();
+  app.tabs = [];
+  app.order = [];
+  app.activeId = null;
+  app.connections = {};
+  app.multiExec = false;
+  toasts.length = 0;
+  settings.copyOnSelect = false;
+});
+
+afterEach(async () => {
+  vi.useRealTimers();
+  cleanup();
+  await flush(); // kaldırma sırasındaki IPC çağrıları (unlisten, term_close) taklit kaldırılmadan bitsin
+  vi.restoreAllMocks();
+  clearMocks();
+});
+
+describe("TerminalPane — giriş ve çıkış", () => {
+  it("yerel kabuk terminal boyutlarıyla açılır; kanal çıktısı terminale yazılır", async () => {
+    const { ipc, pane, term, outputs } = await mountLocal();
+    expect(ipc.argsOf("local_open")).toEqual([{ shell: null, cwd: null, cols: 80, rows: 24, onData: outputs[0] }]);
+    expect(pane.termId).toBe("t1");
+
+    outputs[0].onmessage(new TextEncoder().encode("merhaba dünya").buffer as ArrayBuffer);
+    expect(term.writes.at(-1)).toBeInstanceOf(Uint8Array);
+    expect(term.text()).toContain("merhaba dünya");
+  });
+
+  it("klavye girdisi term_write ile bu terminale gönderilir", async () => {
+    const { ipc, term } = await mountLocal();
+    term.type("ls -la\r");
+    await flush();
+    expect(ipc.argsOf("term_write")).toEqual([{ termId: "t1", data: "ls -la\r" }]);
+  });
+
+  it("boyut değişince (60 ms sonra) term_resize gönderilir; aynı boyut tekrar gönderilmez", async () => {
+    vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(800);
+    vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(600);
+    const { ipc } = await mountLocal();
+    expect(ipc.called("term_resize")).toBe(false);
+
+    vi.useFakeTimers();
+    Object.assign(fitSize, { cols: 120, rows: 40 });
+    resizeCallbacks.forEach((cb) => cb());
+    await advance(59);
+    expect(ipc.called("term_resize")).toBe(false);
+    await advance(1);
+    expect(ipc.argsOf("term_resize")).toEqual([{ termId: "t1", cols: 120, rows: 40 }]);
+
+    resizeCallbacks.forEach((cb) => cb());
+    await advance(100);
+    expect(ipc.argsOf("term_resize")).toHaveLength(1);
+  });
+
+  it("SSH sekmesinde kabuk bağlantı üzerinde ssh_open_shell ile açılır", async () => {
+    const { ipc, tab } = await mountSsh(() => undefined);
+    expect(ipc.argsOf("ssh_open_shell")).toEqual([{ connId: "c1", cols: 80, rows: 24, onData: expect.anything() }]);
+    expect(tab.panes[0].termId).toBe("s1");
+  });
+
+  it("kabuk açılamazsa hata terminale yazılır ve bölme sonlanmış görünür", async () => {
+    const { pane, term } = await mountLocal({ local_open: () => Promise.reject("kabuk bulunamadı") });
+    expect(term.text()).toContain("kabuk bulunamadı");
+    expect(pane.exited).toBe(true);
+    expect(statusText()).toContain("Oturum sonlandı");
+  });
+
+  it("kaldırılınca terminal kapatılır ve xterm atılır", async () => {
+    const { ipc, term, unmount } = await mountLocal();
+    unmount();
+    await flush();
+    expect(ipc.argsOf("term_close")).toEqual([{ termId: "t1" }]);
+    expect(term.disposed).toBe(true);
+  });
+});
+
+describe("TerminalPane — arama", () => {
+  it("Ctrl+Shift+F arama çubuğunu açar; başka kısayollar xterm'e bırakılır", async () => {
+    const { term } = await mountLocal();
+    expect(screen.queryByRole("search")).toBeNull();
+    expect(term.pressCtrlShift("KeyX")).toBe(true);
+    await openSearchBar(term);
+    expect(screen.getByRole("search")).toBeTruthy();
+  });
+
+  it("yazarken artımlı arar; Enter sonraki, Shift+Enter önceki eşleşmeyi bulur", async () => {
+    const { term } = await mountLocal();
+    const input = await openSearchBar(term);
+    const search = term.search!;
+
+    await fireEvent.input(input, { target: { value: "hata" } });
+    const base = { caseSensitive: false, wholeWord: false, regex: false, decorations: expect.any(Object) };
+    expect(search.calls.at(-1)).toEqual({ dir: "next", query: "hata", opts: { ...base, incremental: true } });
+
+    await fireEvent.keyDown(input, { key: "Enter" });
+    expect(search.calls.at(-1)).toEqual({ dir: "next", query: "hata", opts: { ...base, incremental: false } });
+
+    await fireEvent.keyDown(input, { key: "Enter", shiftKey: true });
+    expect(search.calls.at(-1)).toEqual({ dir: "prev", query: "hata", opts: { ...base, incremental: false } });
+
+    await fireEvent.click(screen.getByRole("button", { name: "Önceki eşleşme" }));
+    expect(search.calls.at(-1)?.dir).toBe("prev");
+    await fireEvent.click(screen.getByRole("button", { name: "Sonraki eşleşme" }));
+    expect(search.calls.at(-1)?.dir).toBe("next");
+  });
+
+  it("sonuç sayacı eklentinin bildirdiği eşleşmeyi gösterir; boş sorgu vurguları temizler", async () => {
+    const { term } = await mountLocal();
+    const input = await openSearchBar(term);
+    const search = term.search!;
+    await fireEvent.input(input, { target: { value: "x" } });
+    search.emitResults(1, 3);
+    await flush();
+    expect(screen.getByText("2/3")).toBeTruthy();
+    search.emitResults(0, 0);
+    await flush();
+    expect(screen.getByText("0/0")).toBeTruthy();
+
+    const calls = search.calls.length;
+    const clears = search.clears;
+    await fireEvent.input(input, { target: { value: "" } });
+    expect(search.calls).toHaveLength(calls);
+    expect(search.clears).toBe(clears + 1);
+    expect(screen.queryByText("0/0")).toBeNull();
+  });
+
+  it("seçenek düğmeleri basılı durumunu değiştirir ve seçenekler eklentiye iletilir", async () => {
+    const { term } = await mountLocal();
+    const input = await openSearchBar(term);
+    const search = term.search!;
+    await fireEvent.input(input, { target: { value: "kelime" } });
+
+    const toggles = [
+      ["Büyük/küçük harf duyarlı", "caseSensitive"],
+      ["Tam kelime", "wholeWord"],
+      ["Düzenli ifade", "regex"],
+    ] as const;
+    for (const [name, opt] of toggles) {
+      const btn = screen.getByRole("button", { name });
+      expect(btn.getAttribute("aria-pressed")).toBe("false");
+      const clears = search.clears;
+      await fireEvent.click(btn);
+      expect(btn.getAttribute("aria-pressed")).toBe("true");
+      // Eklenti seçenek değişimini algılamadığı için önbellek temizlenip yeniden aranır
+      expect(search.clears).toBe(clears + 1);
+      expect(search.calls.at(-1)?.opts[opt]).toBe(true);
+    }
+    expect(search.calls.at(-1)?.opts).toMatchObject({ caseSensitive: true, wholeWord: true, regex: true, incremental: true });
+
+    await fireEvent.keyDown(input, { key: "Enter" });
+    expect(search.calls.at(-1)?.opts).toMatchObject({ caseSensitive: true, wholeWord: true, regex: true, incremental: false });
+  });
+
+  it("geçersiz düzenli ifade hata durumu gösterir ve vurguları temizler; düzeltilince hata kalkar", async () => {
+    const { term } = await mountLocal();
+    const input = await openSearchBar(term);
+    const search = term.search!;
+    await fireEvent.click(screen.getByRole("button", { name: "Düzenli ifade" }));
+
+    const calls = search.calls.length;
+    const clears = search.clears;
+    await fireEvent.input(input, { target: { value: "(abc" } });
+    expect(input.getAttribute("aria-invalid")).toBe("true");
+    expect(screen.getByText("hata")).toBeTruthy();
+    expect(search.calls).toHaveLength(calls);
+    expect(search.clears).toBe(clears + 1);
+
+    await fireEvent.keyDown(input, { key: "Enter" });
+    expect(input.getAttribute("aria-invalid")).toBe("true");
+
+    await fireEvent.input(input, { target: { value: "(abc)" } });
+    expect(input.getAttribute("aria-invalid")).toBe("false");
+    expect(screen.queryByText("hata")).toBeNull();
+    expect(search.calls.at(-1)).toMatchObject({ query: "(abc)", opts: { regex: true } });
+  });
+
+  it("Esc aramayı kapatır, vurguları temizler ve odağı terminale verir", async () => {
+    const { term } = await mountLocal();
+    const input = await openSearchBar(term);
+    await fireEvent.input(input, { target: { value: "a" } });
+    const clears = term.search!.clears;
+    const focus = term.focusCount;
+
+    await fireEvent.keyDown(input, { key: "Escape" });
+    expect(screen.queryByRole("search")).toBeNull();
+    expect(term.search!.clears).toBe(clears + 1);
+    expect(term.focusCount).toBe(focus + 1);
+  });
+
+  it("Kapat düğmesi de aramayı kapatır; yeniden açılınca önceki sorgu korunur", async () => {
+    const { term } = await mountLocal();
+    const input = await openSearchBar(term);
+    await fireEvent.input(input, { target: { value: "ssh" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Aramayı kapat" }));
+    expect(screen.queryByRole("search")).toBeNull();
+    expect((await openSearchBar(term)).value).toBe("ssh");
+  });
+});
+
+describe("TerminalPane — oturum sonu", () => {
+  it("term-exit sonrası çıkış kodu yazılır, durum gösterilir; Yeniden başlat bölmeyi sıfırlar", async () => {
+    const { pane, term } = await mountLocal();
+    expect(screen.queryByRole("status")).toBeNull();
+
+    handleTermExit({ termId: "t1", code: 130 });
+    await flush();
+    expect(term.text()).toContain("[oturum sonlandı: kod 130]");
+    expect(statusText()).toContain("Oturum sonlandı");
+    expect(pane.termId).toBeNull();
+
+    await fireEvent.click(screen.getByRole("button", { name: "Yeniden başlat" }));
+    expect(pane.exited).toBe(false);
+    expect(pane.key).toBe(1);
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  it("kayıt sürerken terminal kapanırsa kayıt durdurulur", async () => {
+    const { ipc, pane } = await mountLocal();
+    pane.logging = true;
+    handleTermExit({ termId: "t1", code: 0 });
+    await flush();
+    expect(pane.logging).toBe(false);
+    expect(ipc.argsOf("session_log_stop")).toEqual([{ termId: "t1" }]);
+  });
+});
+
+describe("TerminalPane — yeniden bağlanma", () => {
+  it("bağlantı koptuğunda geri sayımla bekler, sonra yeniden bağlanır", async () => {
+    const { ipc, tab } = await mountSsh(() => ({ status: "connected", connId: "c2" }));
+    vi.useFakeTimers();
+    handleSshClosed({ connId: "c1", reason: "zaman aşımı" });
+    await advance();
+    expect(statusText()).toBe("Yeniden bağlanıyor… (deneme 1/6, 2 sn)");
+    expect(screen.getByRole("button", { name: "Şimdi dene" }).hasAttribute("disabled")).toBe(false);
+
+    await advance(1000);
+    expect(statusText()).toBe("Yeniden bağlanıyor… (deneme 1/6, 1 sn)");
+    expect(ipc.argsOf("ssh_connect")).toHaveLength(1);
+
+    await advance(1000);
+    expect(ipc.argsOf("ssh_connect")).toHaveLength(2);
+    // Sessiz deneme: gizli bilgi gönderilmez
+    expect(ipc.argsOf("ssh_connect")[1]).toMatchObject({ req: { host: "sunucu", username: "root", secret: null } });
+    expect(tab.reconnect).toBeNull();
+    expect(tab.connId).toBe("c2");
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  it("Şimdi dene beklemeyi atlar; deneme sürerken düğme devre dışıdır", async () => {
+    let resolve!: (v: unknown) => void;
+    const { ipc } = await mountSsh(() => new Promise((r) => (resolve = r)));
+    vi.useFakeTimers();
+    handleSshClosed({ connId: "c1", reason: "eof" });
+    await advance();
+
+    await fireEvent.click(screen.getByRole("button", { name: "Şimdi dene" }));
+    await advance();
+    expect(ipc.argsOf("ssh_connect")).toHaveLength(2);
+    expect(statusText()).toBe("Yeniden bağlanıyor… (deneme 1/6)");
+    expect(screen.getByRole("button", { name: "Şimdi dene" }).hasAttribute("disabled")).toBe(true);
+
+    resolve({ status: "connected", connId: "c2" });
+    await advance();
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  it("denemeler tükenince 'Bağlantı koptu' gösterilir; Yeniden bağlan elle bağlanır", async () => {
+    let fail = true;
+    let resolve!: (v: unknown) => void;
+    const { ipc, tab } = await mountSsh(() =>
+      fail ? Promise.reject("ağ hatası") : new Promise((r) => (resolve = r)),
+    );
+    vi.useFakeTimers();
+    handleSshClosed({ connId: "c1", reason: "eof" });
+    await advance(2000);
+    expect(statusText()).toBe("Yeniden bağlanıyor… (deneme 2/6, 5 sn)");
+
+    await advance(5000 + 10000 + 20000 + 30000 + 30000);
+    expect(ipc.argsOf("ssh_connect")).toHaveLength(1 + 6);
+    expect(tab.reconnect).toBeNull();
+    expect(statusText()).toContain("Bağlantı koptu");
+
+    fail = false;
+    await fireEvent.click(screen.getByRole("button", { name: "Yeniden bağlan" }));
+    await advance();
+    expect(screen.getByText("Yeniden bağlanıyor…")).toBeTruthy();
+    expect(screen.queryByRole("status")).toBeNull();
+
+    resolve({ status: "connected", connId: "c9" });
+    await advance();
+    expect(tab.connId).toBe("c9");
+    expect(screen.queryByText("Yeniden bağlanıyor…")).toBeNull();
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  it("İptal yeniden bağlanmayı durdurur", async () => {
+    const { ipc, tab } = await mountSsh(() => ({ status: "connected", connId: "c2" }));
+    vi.useFakeTimers();
+    handleSshClosed({ connId: "c1", reason: "eof" });
+    await advance();
+    await fireEvent.click(screen.getByRole("button", { name: "İptal" }));
+    await advance(60_000);
+    expect(ipc.argsOf("ssh_connect")).toHaveLength(1);
+    expect(tab.reconnect).toBeNull();
+    expect(statusText()).toContain("Bağlantı koptu");
+  });
+
+  it("ağ yokken 'Ağ bekleniyor' gösterilir; ağ gelince denenir", async () => {
+    const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    const { ipc } = await mountSsh(() => ({ status: "connected", connId: "c2" }));
+    vi.useFakeTimers();
+    handleSshClosed({ connId: "c1", reason: "eof" });
+    await advance(2000);
+    expect(statusText()).toBe("Ağ bekleniyor… (deneme 1/6)");
+    expect(screen.getByRole("button", { name: "Şimdi dene" }).hasAttribute("disabled")).toBe(true);
+    expect(ipc.argsOf("ssh_connect")).toHaveLength(1);
+
+    online.mockReturnValue(true);
+    window.dispatchEvent(new Event("online"));
+    await advance();
+    expect(ipc.argsOf("ssh_connect")).toHaveLength(2);
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  it("kullanıcı kapattıysa (reason null) yeniden bağlanmaz", async () => {
+    const { ipc, tab } = await mountSsh(() => ({ status: "connected", connId: "c2" }));
+    vi.useFakeTimers();
+    handleSshClosed({ connId: "c1", reason: null });
+    await advance(10_000);
+    expect(tab.reconnect).toBeNull();
+    expect(ipc.argsOf("ssh_connect")).toHaveLength(1);
+    expect(statusText()).toContain("Bağlantı koptu");
+  });
+});
+
+describe("TerminalPane — başlık, kayıt ve çoklu komut", () => {
+  it("tek bölmede başlık yok; çoklu komutta 'Çoklu' kutusu katılımı değiştirir", async () => {
+    const { pane } = await mountLocal();
+    expect(screen.queryByRole("button", { name: "Bölmeyi kapat" })).toBeNull();
+
+    setMultiExec(true);
+    await flush();
+    const box = screen.getByRole("checkbox", { name: "Çoklu" }) as HTMLInputElement;
+    expect(box.checked).toBe(true);
+    await fireEvent.click(box);
+    expect(pane.joined).toBe(false);
+  });
+
+  it("kayıt rozeti görünür; başlıktaki durdur düğmesi session_log_stop çağırır", async () => {
+    const { ipc, pane } = await mountLocal();
+    pane.logging = true;
+    await flush();
+    expect(screen.getByText("Kayıt")).toBeTruthy();
+    await fireEvent.click(screen.getByRole("button", { name: "Oturum kaydını durdur" }));
+    await flush();
+    expect(ipc.argsOf("session_log_stop")).toEqual([{ termId: "t1" }]);
+    expect(screen.queryByText("Kayıt")).toBeNull();
+  });
+
+  it("session-log-error olayı yalnızca bu terminalin kaydını bitirir ve hata bildirir", async () => {
+    const { pane } = await mountLocal();
+    pane.logging = true;
+    await emit("session-log-error", { termId: "başka", message: "x" });
+    await flush();
+    expect(pane.logging).toBe(true);
+
+    await emit("session-log-error", { termId: "t1", message: "Disk dolu" });
+    await flush();
+    expect(pane.logging).toBe(false);
+    expect(screen.queryByText("Kayıt")).toBeNull();
+    expect(toasts.map((t) => [t.kind, t.message])).toContainEqual(["error", "Disk dolu"]);
+  });
+
+  it("erişilebilirlik: başlık, arama çubuğu ve sonlanma durumu adlandırılmış", async () => {
+    const { pane, term, container } = await mountLocal();
+    setMultiExec(true);
+    pane.logging = true;
+    await openSearchBar(term);
+    handleTermExit({ termId: "t1", code: 1 });
+    await flush();
+    expect(screen.getByRole("button", { name: "Yeniden başlat" })).toBeTruthy();
+    expectAccessibleNames(container);
+  });
+});
+
+describe("TerminalPane — pano", () => {
+  let clipboard: { writeText: ReturnType<typeof vi.fn>; readText: ReturnType<typeof vi.fn> };
+  beforeEach(() => {
+    clipboard = { writeText: vi.fn(() => Promise.resolve()), readText: vi.fn(() => Promise.resolve("")) };
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: clipboard });
+  });
+  const errorToasts = () => toasts.filter((t) => t.kind === "error").map((t) => t.message);
+
+  it("Ctrl+Shift+C seçimi panoya kopyalar; seçim yoksa panoya dokunmaz", async () => {
+    const { term } = await mountLocal();
+    expect(term.pressCtrlShift("KeyC")).toBe(false);
+    expect(term.lastKey!.defaultPrevented).toBe(true);
+    expect(clipboard.writeText).not.toHaveBeenCalled();
+
+    term.selection = "seçili metin";
+    term.pressCtrlShift("KeyC");
+    expect(clipboard.writeText).toHaveBeenCalledWith("seçili metin");
+  });
+
+  it("kopyalama hatası bildirilir", async () => {
+    clipboard.writeText.mockRejectedValue(new Error("izin yok"));
+    const { term } = await mountLocal();
+    term.selection = "x";
+    term.pressCtrlShift("KeyC");
+    await flush();
+    expect(errorToasts()).toEqual(["Panoya kopyalanamadı: izin yok"]);
+  });
+
+  it("Ctrl+Shift+V panodaki metni term_write ile yapıştırır ve terminali odaklar", async () => {
+    clipboard.readText.mockResolvedValue("echo 1\necho 2");
+    const { ipc, term } = await mountLocal();
+    const focus = term.focusCount;
+    expect(term.pressCtrlShift("KeyV")).toBe(false);
+    // Tarayıcının kendi yapıştırması ikinci kez yazmasın
+    expect(term.lastKey!.defaultPrevented).toBe(true);
+    await flush();
+    expect(ipc.argsOf("term_write")).toEqual([{ termId: "t1", data: "echo 1\recho 2" }]);
+    expect(term.focusCount).toBe(focus + 1);
+  });
+
+  it("sağ tık panodan yapıştırır ve tarayıcı menüsünü engeller; boş pano bir şey yazmaz", async () => {
+    clipboard.readText.mockResolvedValue("ls");
+    const { ipc, container } = await mountLocal();
+    const host = container.querySelector('[role="presentation"]')!;
+    expect(await fireEvent.contextMenu(host)).toBe(false);
+    await flush();
+    expect(ipc.argsOf("term_write")).toEqual([{ termId: "t1", data: "ls" }]);
+
+    clipboard.readText.mockResolvedValue("");
+    await fireEvent.contextMenu(host);
+    await flush();
+    expect(ipc.argsOf("term_write")).toHaveLength(1);
+  });
+
+  it("panodan okuma hatası bildirilir", async () => {
+    clipboard.readText.mockRejectedValue("erişim reddedildi");
+    const { ipc, term } = await mountLocal();
+    term.pressCtrlShift("KeyV");
+    await flush();
+    expect(ipc.called("term_write")).toBe(false);
+    expect(errorToasts()).toEqual(["Panodan okunamadı: erişim reddedildi"]);
+  });
+
+  it("seçince kopyala ayarı açıkken seçim panoya kopyalanır, kapalıyken kopyalanmaz", async () => {
+    const { term } = await mountLocal();
+    term.select("kapalı");
+    expect(clipboard.writeText).not.toHaveBeenCalled();
+
+    settings.copyOnSelect = true;
+    term.select("açık");
+    expect(clipboard.writeText).toHaveBeenCalledWith("açık");
+    // Seçim kaldırıldığında boş metin kopyalanmaz
+    term.select("");
+    expect(clipboard.writeText).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("TerminalPane — OSC 7 klasör bildirimi", () => {
+  it("SSH kabuğunun bildirdiği klasör bölmeye yazılır (yüzde kodu çözülür)", async () => {
+    const { tab, term } = await mountSsh(() => undefined);
+    const pane = tab.panes[0];
+    expect(term.osc(7, "file://web-01/home/root/Belgeler%20Yeni")).toBe(true);
+    expect(pane.cwd).toBe("/home/root/Belgeler Yeni");
+    // Kabuk kendi HOSTNAME'ini bildirir (bağlantı adresiyle eşleşmesi beklenemez): ana makine kısmı yok sayılır
+    term.osc(7, "file://baska-makine/var/log");
+    expect(pane.cwd).toBe("/var/log");
+    term.osc(7, "file:///tmp");
+    expect(pane.cwd).toBe("/tmp");
+  });
+
+  it("biçimi bozuk OSC 7 yok sayılır ama dizi tüketilir", async () => {
+    const { tab, term } = await mountSsh(() => undefined);
+    const pane = tab.panes[0];
+    term.osc(7, "file://web-01/srv");
+    for (const bad of ["", "/etc", "http://web-01/etc", "file://web-01", "file:/etc", "FILE://h/etc"]) {
+      expect(term.osc(7, bad)).toBe(true);
+      expect(pane.cwd).toBe("/srv");
+    }
+  });
+
+  it("yerel sekmede OSC 7 işleyicisi kaydedilmez", async () => {
+    const { pane, term } = await mountLocal();
+    expect(term.osc(7, "file://localhost/tmp")).toBeUndefined();
+    expect(pane.cwd).toBeNull();
+  });
+});
