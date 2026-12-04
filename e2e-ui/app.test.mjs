@@ -195,9 +195,15 @@ describe("SSH (gerçek OpenSSH sunucusu)", { skip: skipSsh }, () => {
     }
     await visible(d, By.css('dialog[aria-label="Bilinmeyen sunucu anahtarı"]'), { timeout: 30_000 });
     await click(d, button("Güven ve bağlan"));
-    // printf: uzak kullanıcının kabuğu ne olursa olsun (sh, bash, fish) aynı çıktı; girdi "ssh-42" içermez
-    await h.typeInTerminal(d, "printf 'ssh-%s\\n' 42\n");
-    assert.ok(await h.searchTerminal(d, "ssh-42", 30_000));
+    // printf: uzak kullanıcının kabuğu ne olursa olsun (sh, bash, fish) aynı çıktı; girdi "ssh-42" içermez.
+    // Kabuk açılmadan yazılan girdi kaybolur (uzak sunucuda bağlantı yerel docker'dan yavaş): çıktı gelene kadar yeniden yazılır
+    await waitFor(
+      async () => {
+        await h.typeInTerminal(d, "printf 'ssh-%s\\n' 42\n");
+        return h.searchTerminal(d, "ssh-42", 3000).catch(() => null);
+      },
+      { timeout: 45_000, interval: 0, message: 'terminalde "ssh-42"' },
+    );
   });
 
   step("SFTP paneli ev klasörünü listeler, klasör oluşturur", async () => {
