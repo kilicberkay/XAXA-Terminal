@@ -1,0 +1,14 @@
+{
+  "tabs.toggleSidebar": "显示/隐藏侧边栏",
+  "tabs.sidebarShortcut": "侧边栏 ({keys})",
+  "tabs.status.connecting": "连接中",
+  "tabs.status.connected": "已连接",
+  "tabs.status.closed": "已关闭",
+  "tabs.closeTab": "关闭标签页：{title}",
+  "tabs.closeShortcut": "关闭 ({keys})",
+  "tabs.newLocal": "新建本地终端",
+  "tabs.newLocalShortcut": "新建本地终端 ({keys})",
+  "tabs.multiExecHelp": "多终端同步：在一个终端中输入的内容会发送到所有选中的终端",
+  "tabs.multiExec": "多终端同步",
+  "tabs.forwards": "端口转发"
+}

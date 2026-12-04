@@ -1,0 +1,16 @@
+{
+  "status.openConnections": "Koneksi SSH terbuka",
+  "status.connections": {
+    "other": "{count} koneksi"
+  },
+  "status.multiExecOn": {
+    "other": "Multi-eksekusi aktif: {count} terminal"
+  },
+  "status.lockVault": "Kunci brankas",
+  "status.lockVaultShortcut": "Kunci brankas ({keys})",
+  "status.switchLight": "Beralih ke tema terang",
+  "status.switchDark": "Beralih ke tema gelap",
+  "status.lightTheme": "Tema terang",
+  "status.darkTheme": "Tema gelap",
+  "status.settings": "Pengaturan"
+}

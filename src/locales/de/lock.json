@@ -1,0 +1,18 @@
+{
+  "lock.titleSetup": "Master-Passwort erstellen",
+  "lock.titleLocked": "Tresor gesperrt",
+  "lock.titleOpening": "Tresor wird geöffnet",
+  "lock.stateFailed": "Tresorstatus konnte nicht abgerufen werden: {error}",
+  "lock.retry": "Erneut versuchen",
+  "lock.loading": "Wird geladen …",
+  "lock.setupInfo": "Ihre Sitzungen, Passwörter, known_hosts-Einträge und Befehle werden mit Ihrem Master-Passwort auf diesem Gerät verschlüsselt. Wenn Sie es vergessen, <b>können sie nicht wiederhergestellt werden</b>.",
+  "lock.legacyMigrate": "Ihre vorhandenen Sitzungen werden in den Tresor übernommen.",
+  "lock.checkUpdates": "Automatisch nach Updates suchen (es wird nur eine Versionsabfrage an GitHub gesendet)",
+  "lock.enterPassword": "Geben Sie Ihr Master-Passwort ein, um fortzufahren.",
+  "lock.sessionsRunning": "Geöffnete Sitzungen laufen im Hintergrund weiter.",
+  "lock.creating": "Wird erstellt …",
+  "lock.unlocking": "Wird entsperrt …",
+  "lock.create": "Tresor erstellen",
+  "lock.unlock": "Entsperren",
+  "lock.forgot": "Ich habe mein Master-Passwort vergessen"
+}

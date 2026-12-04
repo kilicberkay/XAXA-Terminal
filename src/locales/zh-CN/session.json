@@ -1,0 +1,21 @@
+{
+  "session.lockFailed": "无法锁定保管库：{error}",
+  "session.snippetsLoadFailed": "无法加载命令片段：{error}",
+  "session.snippetsSaveFailed": "无法保存命令片段：{error}",
+  "session.profilesLoadFailed": "无法加载会话：{error}",
+  "session.shellsLoadFailed": "无法获取本地 Shell：{error}",
+  "session.localTitle": "本地终端",
+  "session.forwardsTitle": "端口转发",
+  "session.maxPanes": "最多可打开 {max} 个窗格",
+  "session.splitNeedsConnection": "必须保持连接打开才能拆分",
+  "session.unsafeFolder": "此文件夹名称无法发送到终端",
+  "session.openTerminalFirst": "请先打开一个终端",
+  "session.connectionLost": "{label}：连接已断开",
+  "session.connectionLostReason": "{label}：连接已断开（{reason}）",
+  "session.terminalNotOpen": "终端未打开",
+  "session.saveLogTitle": "保存会话",
+  "session.logFileFilter": "日志文件",
+  "session.logStartFailed": "无法开始录制：{error}",
+  "session.jumpHost": "跳板机",
+  "session.labeledError": "{label}：{error}"
+}

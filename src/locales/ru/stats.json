@@ -1,0 +1,44 @@
+{
+  "stats.group": "Состояние сервера",
+  "stats.hostTitle": "{hostname} · ядер: {cores}",
+  "stats.cpuTitle": "ЦП: {cpu} · ядер: {cores} · нагрузка (1 мин): {load}",
+  "stats.measuring": "измерение",
+  "stats.cpuUsage": "Загрузка ЦП",
+  "stats.memTitle": "Память: {used} / {total} ({pct})",
+  "stats.memUsage": "Использование памяти",
+  "stats.meterText": "{pct}, {value}",
+  "stats.sent": "Отправлено",
+  "stats.sentTitle": "Отправлено: {value}",
+  "stats.received": "Получено",
+  "stats.receivedTitle": "Получено: {value}",
+  "stats.bytes": {
+    "one": "{n} байт",
+    "few": "{n} байта",
+    "many": "{n} байт",
+    "other": "{n} байта"
+  },
+  "stats.bytesPerSec": {
+    "one": "{n} байт/с",
+    "few": "{n} байта/с",
+    "many": "{n} байт/с",
+    "other": "{n} байта/с"
+  },
+  "stats.days": {
+    "one": "{count} день",
+    "few": "{count} дня",
+    "many": "{count} дней",
+    "other": "{count} дня"
+  },
+  "stats.hours": {
+    "other": "{count} ч"
+  },
+  "stats.minutes": {
+    "other": "{count} мин"
+  },
+  "stats.uptimeTitle": "Время работы: {value}",
+  "stats.up": "Работает",
+  "stats.sessionsTitle": "Сеансы: {users}",
+  "stats.sessions": "Сеансы",
+  "stats.diskTitle": "{mount}: занято {value} ({pct}) · {used} / {total}",
+  "stats.diskUsage": "Использование диска {mount}"
+}

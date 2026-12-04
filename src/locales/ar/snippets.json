@@ -1,0 +1,18 @@
+{
+  "snippets.new": "مقتطف جديد",
+  "snippets.saved": "المقتطفات المحفوظة",
+  "snippets.noEnterTitle": "{command}\n(لا يُرسل Enter)",
+  "snippets.runLabel": "تشغيل المقتطف {name}",
+  "snippets.typeLabel": "كتابة المقتطف {name} في الطرفية",
+  "snippets.editFor": "تحرير: {name}",
+  "snippets.edit": "تحرير",
+  "snippets.deleteFor": "حذف: {name}",
+  "snippets.empty": "احفظ الأوامر التي تستخدمها كثيرًا؛ انقر على أحدها لإرساله إلى الطرفية النشطة.",
+  "snippets.editTitle": "تحرير المقتطف",
+  "snippets.name": "الاسم",
+  "snippets.command": "الأمر",
+  "snippets.multilineHelp": "تُرسل الأوامر متعددة الأسطر سطرًا بسطر.",
+  "snippets.executeOnEnter": "التشغيل بـ Enter",
+  "snippets.deleteTitle": "حذف المقتطف",
+  "snippets.deleteConfirm": "سيُحذف المقتطف “{name}”."
+}

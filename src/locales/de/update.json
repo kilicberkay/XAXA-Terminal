@@ -1,0 +1,27 @@
+{
+  "update.managed": "Diese Installation wird vom Paketmanager aktualisiert (z. B. pacman -Syu).",
+  "update.installFailed": "Das Update konnte nicht installiert werden: {error}",
+  "update.restartFailed": "Neustart nicht möglich: {error}",
+  "update.badgeTitle": "Neue Version bereit: Details",
+  "update.title": "Update: v{version}",
+  "update.consentTitle": "Automatisch nach Updates suchen?",
+  "update.consentText": "Es wird nur eine Versionsabfrage an GitHub gesendet; es werden keine identifizierenden Informationen übermittelt. Sie können dies in den Einstellungen ändern.",
+  "update.no": "Nein",
+  "update.yes": "Ja",
+  "update.newVersion": "Neue Version",
+  "update.currentVersion": "Aktuelle Version",
+  "update.releaseDate": "Veröffentlichungsdatum",
+  "update.releaseNotes": "Versionshinweise",
+  "update.restartWarning": "Nach der Installation wird die App neu gestartet und geöffnete SSH-Sitzungen werden geschlossen. Die Paketsignatur wird vor der Installation geprüft.",
+  "update.restartWarningLive": {
+    "one": "Nach der Installation wird die App neu gestartet und geöffnete SSH-Sitzungen werden geschlossen (derzeit {count} Verbindung geöffnet). Die Paketsignatur wird vor der Installation geprüft.",
+    "other": "Nach der Installation wird die App neu gestartet und geöffnete SSH-Sitzungen werden geschlossen (derzeit {count} Verbindungen geöffnet). Die Paketsignatur wird vor der Installation geprüft."
+  },
+  "update.progress": "Download-Fortschritt",
+  "update.downloading": "Wird heruntergeladen …",
+  "update.downloadingPercent": "Download: {percent}",
+  "update.installed": "Update installiert. Starten Sie neu, um es anzuwenden.",
+  "update.close": "Schließen",
+  "update.restart": "Neu starten",
+  "update.install": "Herunterladen und installieren"
+}

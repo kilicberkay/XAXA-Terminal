@@ -1,0 +1,3 @@
+{
+  "transfers.cancelFailed": "No se pudo cancelar: {error}"
+}

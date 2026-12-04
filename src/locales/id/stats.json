@@ -1,0 +1,35 @@
+{
+  "stats.group": "Status server",
+  "stats.hostTitle": "{hostname} · {cores} inti",
+  "stats.cpuTitle": "CPU: {cpu} · {cores} inti · beban (1 menit): {load}",
+  "stats.measuring": "mengukur",
+  "stats.cpuUsage": "Penggunaan CPU",
+  "stats.memTitle": "Memori: {used} / {total} ({pct})",
+  "stats.memUsage": "Penggunaan memori",
+  "stats.meterText": "{pct}, {value}",
+  "stats.sent": "Terkirim",
+  "stats.sentTitle": "Terkirim: {value}",
+  "stats.received": "Diterima",
+  "stats.receivedTitle": "Diterima: {value}",
+  "stats.bytes": {
+    "other": "{n} byte"
+  },
+  "stats.bytesPerSec": {
+    "other": "{n} byte/dtk"
+  },
+  "stats.days": {
+    "other": "{count} hari"
+  },
+  "stats.hours": {
+    "other": "{count} j"
+  },
+  "stats.minutes": {
+    "other": "{count} mnt"
+  },
+  "stats.uptimeTitle": "Uptime: {value}",
+  "stats.up": "Aktif",
+  "stats.sessionsTitle": "Sesi: {users}",
+  "stats.sessions": "Sesi",
+  "stats.diskTitle": "{mount}: {value} terpakai ({pct}) · {used} / {total}",
+  "stats.diskUsage": "Penggunaan disk {mount}"
+}

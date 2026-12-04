@@ -1,0 +1,14 @@
+{
+  "fmMenu.edit": "Edit",
+  "fmMenu.openExternal": "Buka di editor eksternal",
+  "fmMenu.cdHere": "Buka di terminal",
+  "fmMenu.download": "Unduh",
+  "fmMenu.uploadEllipsis": "Unggah…",
+  "fmMenu.upload": "Unggah",
+  "fmMenu.rename": "Ganti nama",
+  "fmMenu.permissions": "Izin…",
+  "fmMenu.delete": "Hapus",
+  "fmMenu.copyPath": "Salin path",
+  "fmMenu.newFolder": "Folder baru",
+  "fmMenu.refresh": "Segarkan"
+}

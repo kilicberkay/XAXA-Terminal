@@ -1,0 +1,20 @@
+{
+  "status.openConnections": "Connexions SSH ouvertes",
+  "status.connections": {
+    "one": "{count} connexion",
+    "many": "{count} de connexions",
+    "other": "{count} connexions"
+  },
+  "status.multiExecOn": {
+    "one": "Multi-exécution activée : {count} terminal",
+    "many": "Multi-exécution activée : {count} de terminaux",
+    "other": "Multi-exécution activée : {count} terminaux"
+  },
+  "status.lockVault": "Verrouiller le coffre",
+  "status.lockVaultShortcut": "Verrouiller le coffre ({keys})",
+  "status.switchLight": "Passer au thème clair",
+  "status.switchDark": "Passer au thème sombre",
+  "status.lightTheme": "Thème clair",
+  "status.darkTheme": "Thème sombre",
+  "status.settings": "Paramètres"
+}

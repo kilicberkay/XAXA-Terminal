@@ -157,6 +157,21 @@ describe("XAXA Terminal (gerçek uygulama)", () => {
     await closeDialog("Ayarlar");
   });
 
+  step("dil: İngilizce ve Arapça (sağdan sola) anında uygulanır, Türkçeye dönülür", async () => {
+    const pick = (code) => click(d, By.css(`#st-language option[value="${code}"]`));
+    const html = (attr) => d.executeScript(`return document.documentElement.${attr}`);
+    await openSettings();
+    await pick("en");
+    await waitFor(async () => (await html("lang")) === "en", { message: "html lang=en" });
+    await visible(d, By.css('dialog[aria-label="Settings"]'));
+    await visible(d, label("New local terminal"));
+    await pick("ar");
+    await waitFor(async () => (await html("dir")) === "rtl", { message: "html dir=rtl" });
+    await pick("tr");
+    await waitFor(async () => (await html("dir")) === "ltr" && (await html("lang")) === "tr", { message: "Türkçe, ltr" });
+    await closeDialog("Ayarlar");
+  });
+
   step("sekmeleri geri yükle: 2 yerel sekme yeniden başlatmada geri gelir", async () => {
     await closeAllTabs();
     await click(d, label("Yeni yerel terminal"));

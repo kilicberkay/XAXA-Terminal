@@ -1,0 +1,28 @@
+{
+  "update.managed": "Cette installation est mise à jour par le gestionnaire de paquets (p. ex. pacman -Syu).",
+  "update.installFailed": "Impossible d’installer la mise à jour : {error}",
+  "update.restartFailed": "Impossible de redémarrer : {error}",
+  "update.badgeTitle": "Nouvelle version prête : détails",
+  "update.title": "Mise à jour : v{version}",
+  "update.consentTitle": "Rechercher automatiquement les mises à jour ?",
+  "update.consentText": "Seule une requête de version est envoyée à GitHub ; aucune information d’identification n’est transmise. Vous pouvez modifier ce choix dans les paramètres.",
+  "update.no": "Non",
+  "update.yes": "Oui",
+  "update.newVersion": "Nouvelle version",
+  "update.currentVersion": "Version actuelle",
+  "update.releaseDate": "Date de publication",
+  "update.releaseNotes": "Notes de version",
+  "update.restartWarning": "Après l’installation, l’application redémarre et les sessions SSH ouvertes sont fermées. La signature du paquet est vérifiée avant l’installation.",
+  "update.restartWarningLive": {
+    "one": "Après l’installation, l’application redémarre et les sessions SSH ouvertes sont fermées ({count} connexion ouverte actuellement). La signature du paquet est vérifiée avant l’installation.",
+    "many": "Après l’installation, l’application redémarre et les sessions SSH ouvertes sont fermées ({count} de connexions ouvertes actuellement). La signature du paquet est vérifiée avant l’installation.",
+    "other": "Après l’installation, l’application redémarre et les sessions SSH ouvertes sont fermées ({count} connexions ouvertes actuellement). La signature du paquet est vérifiée avant l’installation."
+  },
+  "update.progress": "Progression du téléchargement",
+  "update.downloading": "Téléchargement…",
+  "update.downloadingPercent": "Téléchargement : {percent}",
+  "update.installed": "Mise à jour installée. Redémarrez pour l’appliquer.",
+  "update.close": "Fermer",
+  "update.restart": "Redémarrer",
+  "update.install": "Télécharger et installer"
+}

@@ -1,0 +1,14 @@
+{
+  "fmMenu.edit": "Bearbeiten",
+  "fmMenu.openExternal": "Im externen Editor öffnen",
+  "fmMenu.cdHere": "Im Terminal hierhin wechseln",
+  "fmMenu.download": "Herunterladen",
+  "fmMenu.uploadEllipsis": "Hochladen …",
+  "fmMenu.upload": "Hochladen",
+  "fmMenu.rename": "Umbenennen",
+  "fmMenu.permissions": "Berechtigungen …",
+  "fmMenu.delete": "Löschen",
+  "fmMenu.copyPath": "Pfad kopieren",
+  "fmMenu.newFolder": "Neuer Ordner",
+  "fmMenu.refresh": "Aktualisieren"
+}

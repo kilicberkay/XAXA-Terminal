@@ -1,0 +1,14 @@
+{
+  "common.close": "Закрыть",
+  "common.closeEsc": "Закрыть (Esc)",
+  "common.toastError": "Ошибка:",
+  "common.toastSuccess": "Успешно:",
+  "common.toastInfo": "Информация:",
+  "common.dismissToast": "Скрыть уведомление",
+  "common.delete": "Удалить",
+  "common.dismiss": "Отмена",
+  "common.cancel": "Отмена",
+  "common.save": "Сохранить",
+  "common.loading": "Загрузка…",
+  "common.retry": "Повторить"
+}

@@ -1,0 +1,14 @@
+{
+  "tabs.toggleSidebar": "Tampilkan/sembunyikan bilah sisi",
+  "tabs.sidebarShortcut": "Bilah sisi ({keys})",
+  "tabs.status.connecting": "menyambung",
+  "tabs.status.connected": "tersambung",
+  "tabs.status.closed": "ditutup",
+  "tabs.closeTab": "Tutup tab: {title}",
+  "tabs.closeShortcut": "Tutup ({keys})",
+  "tabs.newLocal": "Terminal lokal baru",
+  "tabs.newLocalShortcut": "Terminal lokal baru ({keys})",
+  "tabs.multiExecHelp": "Multi-eksekusi: input yang diketik di satu terminal dikirim ke semua terminal yang dipilih",
+  "tabs.multiExec": "Multi-eksekusi",
+  "tabs.forwards": "Penerusan port"
+}

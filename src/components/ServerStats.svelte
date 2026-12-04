@@ -189,18 +189,18 @@
     <span title={t("stats.memTitle", { used: bytes(stats.memUsed), total: bytes(stats.memTotal), pct: pct(mem) })}>
       <span class="text-muted">RAM</span>
       {@render bar(t("stats.memUsage"), mem, t("stats.meterText", { pct: pct(mem), value: pair(stats.memUsed, stats.memTotal) }))}
-      <span class="tabular-nums">{pair(stats.memUsed, stats.memTotal)}</span>
+      <span class="tabular-nums" dir="ltr">{pair(stats.memUsed, stats.memTotal)}</span>
     </span>
 
     <span title={t("stats.sentTitle", { value: stats.netTx === null ? t("stats.measuring") : perSec(stats.netTx) })}>
       <Icon name="arrow-up" size={11} class="text-muted" />
       <span class="sr-only">{t("stats.sent")}</span>
-      <span class="inline-block min-w-[9ch] tabular-nums">{rate(stats.netTx)}</span>
+      <span class="inline-block min-w-[9ch] tabular-nums" dir="ltr">{rate(stats.netTx)}</span>
     </span>
     <span title={t("stats.receivedTitle", { value: stats.netRx === null ? t("stats.measuring") : perSec(stats.netRx) })}>
       <Icon name="arrow-up" size={11} class="rotate-180 text-muted" />
       <span class="sr-only">{t("stats.received")}</span>
-      <span class="inline-block min-w-[9ch] tabular-nums">{rate(stats.netRx)}</span>
+      <span class="inline-block min-w-[9ch] tabular-nums" dir="ltr">{rate(stats.netRx)}</span>
     </span>
 
     <span title={t("stats.uptimeTitle", { value: uptime(stats.uptime, true) })}>

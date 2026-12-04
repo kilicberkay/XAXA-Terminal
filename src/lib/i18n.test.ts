@@ -1,4 +1,3 @@
-import { flushSync } from "svelte";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { detectLocale } from "./locales";
 import { stubMatchMedia } from "./test-utils";
@@ -52,14 +51,16 @@ describe("t", () => {
 
   it("html lang ve dir ayarla izlenir", async () => {
     await load("en");
+    // resetModules sonrası yüklenen Svelte çalışma zamanı: üstte içe aktarılan flushSync başka örneğe ait
+    const { flushSync } = await import("svelte");
     const { settings } = await import("./settings.svelte");
     flushSync();
     expect(document.documentElement.lang).toBe("en");
     expect(document.documentElement.dir).toBe("ltr");
     settings.language = "ar";
     flushSync();
-    // ar sözlüğü yoksa sistem diline düşer; varsa sağdan sola
-    expect(document.documentElement.dir).toBe(dicts.ar ? "rtl" : "ltr");
+    expect(document.documentElement.lang).toBe("ar");
+    expect(document.documentElement.dir).toBe("rtl");
   });
 });
 

@@ -1,0 +1,5 @@
+{
+  "snippetsLib.nameRequired": "必须输入名称",
+  "snippetsLib.nameTooLong": "名称最多 {max} 个字符",
+  "snippetsLib.commandRequired": "必须输入命令"
+}

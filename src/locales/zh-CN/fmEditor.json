@@ -1,0 +1,32 @@
+{
+  "fmEditor.saved": "已保存",
+  "fmEditor.dialogLabel": "编辑：{path}",
+  "fmEditor.unsavedMark": "未保存",
+  "fmEditor.saveTitle": "保存 (Ctrl+S)",
+  "fmEditor.save": "保存",
+  "fmEditor.close": "关闭",
+  "fmEditor.closeTitle": "关闭 (Esc)",
+  "fmEditor.unsavedChanges": "您有未保存的更改。",
+  "fmEditor.closeWithoutSaving": "不保存并关闭",
+  "fmEditor.saveAndClose": "保存并关闭",
+  "fmEditor.content": "文件内容",
+  "fmEditor.lines": {
+    "other": "{count} 行"
+  },
+  "fmEditor.chars": {
+    "other": "{count} 个字符"
+  },
+  "fmEditor.saving": "正在保存…",
+  "fmEditor.modified": "已修改",
+  "fmEditor.extUploading": "正在上传…",
+  "fmEditor.extError": "错误：{error}",
+  "fmEditor.extUnknown": "未知",
+  "fmEditor.extSavedAt": "保存于 {time}",
+  "fmEditor.extOpened": "已打开",
+  "fmEditor.extListLabel": "在外部编辑器中打开的文件",
+  "fmEditor.extTitle": "外部编辑器",
+  "fmEditor.extHelp": "您在编辑器中保存的更改会自动上传到服务器。",
+  "fmEditor.extStopLabel": "停止监视 {name}",
+  "fmEditor.extStopTitle": "停止监视并删除临时文件",
+  "fmEditor.extStop": "停止"
+}

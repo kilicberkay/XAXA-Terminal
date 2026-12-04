@@ -1,0 +1,28 @@
+{
+  "update.managed": "Esta instalação é atualizada pelo gerenciador de pacotes (ex.: pacman -Syu).",
+  "update.installFailed": "Não foi possível instalar a atualização: {error}",
+  "update.restartFailed": "Não foi possível reiniciar: {error}",
+  "update.badgeTitle": "Nova versão pronta: detalhes",
+  "update.title": "Atualização: v{version}",
+  "update.consentTitle": "Verificar atualizações automaticamente?",
+  "update.consentText": "Apenas uma consulta de versão é enviada ao GitHub; nenhuma informação de identificação é enviada. Você pode mudar isso em Configurações.",
+  "update.no": "Não",
+  "update.yes": "Sim",
+  "update.newVersion": "Nova versão",
+  "update.currentVersion": "Versão atual",
+  "update.releaseDate": "Data de lançamento",
+  "update.releaseNotes": "Notas da versão",
+  "update.restartWarning": "Após a instalação, o aplicativo é reiniciado e as sessões SSH abertas são encerradas. A assinatura do pacote é verificada antes da instalação.",
+  "update.restartWarningLive": {
+    "one": "Após a instalação, o aplicativo é reiniciado e as sessões SSH abertas são encerradas ({count} conexão aberta agora). A assinatura do pacote é verificada antes da instalação.",
+    "many": "Após a instalação, o aplicativo é reiniciado e as sessões SSH abertas são encerradas ({count} conexões abertas agora). A assinatura do pacote é verificada antes da instalação.",
+    "other": "Após a instalação, o aplicativo é reiniciado e as sessões SSH abertas são encerradas ({count} conexões abertas agora). A assinatura do pacote é verificada antes da instalação."
+  },
+  "update.progress": "Progresso do download",
+  "update.downloading": "Baixando…",
+  "update.downloadingPercent": "Baixando: {percent}",
+  "update.installed": "Atualização instalada. Reinicie para aplicá-la.",
+  "update.close": "Fechar",
+  "update.restart": "Reiniciar",
+  "update.install": "Baixar e instalar"
+}

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { locale, t } from "../../lib/i18n.svelte";
+  import { isRtl, locale, t } from "../../lib/i18n.svelte";
   import { cancelTransfer, clearFinished, transfers, type Transfer } from "../../lib/transfers.svelte";
   import Icon from "../Icon.svelte";
   import { formatSize } from "./util";
@@ -15,7 +15,9 @@
     const secs = (Date.now() - x.startedAt) / 1000;
     const rate = secs > 0 ? x.done / secs : 0;
     const eta = rate > 0 ? Math.ceil((x.total - x.done) / rate) : null;
-    const size = (n: number) => formatSize(n, locale());
+    // LRI…PDI: Latin birimli boyut ("1,0 MiB") sağdan sola cümlede ters dizilmesin
+    const size = (n: number) =>
+      isRtl() ? String.fromCodePoint(0x2066) + formatSize(n, locale()) + String.fromCodePoint(0x2069) : formatSize(n, locale());
     const progress = t("fmTransfers.progress", { done: size(x.done), total: size(x.total), rate: size(rate) });
     return eta !== null ? `${progress} · ${t("fmTransfers.eta", { count: eta })}` : progress;
   }

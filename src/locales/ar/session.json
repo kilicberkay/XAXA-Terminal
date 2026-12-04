@@ -1,0 +1,21 @@
+{
+  "session.lockFailed": "تعذّر قفل الخزنة: {error}",
+  "session.snippetsLoadFailed": "تعذّر تحميل المقتطفات: {error}",
+  "session.snippetsSaveFailed": "تعذّر حفظ المقتطفات: {error}",
+  "session.profilesLoadFailed": "تعذّر تحميل الجلسات: {error}",
+  "session.shellsLoadFailed": "تعذّر الحصول على الصَدَفات المحلية: {error}",
+  "session.localTitle": "طرفية محلية",
+  "session.forwardsTitle": "تمرير المنافذ",
+  "session.maxPanes": "يمكنك فتح {max} أجزاء كحد أقصى",
+  "session.splitNeedsConnection": "يجب أن يكون الاتصال مفتوحًا للتقسيم",
+  "session.unsafeFolder": "لا يمكن إرسال اسم هذا المجلد إلى الطرفية",
+  "session.openTerminalFirst": "افتح طرفية أولًا",
+  "session.connectionLost": "{label}: انقطع الاتصال",
+  "session.connectionLostReason": "{label}: انقطع الاتصال ({reason})",
+  "session.terminalNotOpen": "الطرفية غير مفتوحة",
+  "session.saveLogTitle": "حفظ الجلسة",
+  "session.logFileFilter": "ملف سجل",
+  "session.logStartFailed": "تعذّر بدء التسجيل: {error}",
+  "session.jumpHost": "خادم وسيط",
+  "session.labeledError": "{label}: {error}"
+}

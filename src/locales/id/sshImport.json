@@ -1,0 +1,25 @@
+{
+  "sshImport.usernameRequired": "Nama pengguna wajib diisi",
+  "sshImport.importedFailed": {
+    "other": "{count} sesi diimpor, {failed} gagal"
+  },
+  "sshImport.imported": {
+    "other": "{count} sesi diimpor"
+  },
+  "sshImport.title": "Impor ~/.ssh/config",
+  "sshImport.empty": "Tidak ada entri Host yang dapat diimpor di ~/.ssh/config (entri dengan wildcard dilewati).",
+  "sshImport.group": "Grup",
+  "sshImport.optional": "Opsional",
+  "sshImport.select": "Pilih",
+  "sshImport.name": "Nama",
+  "sshImport.connection": "Koneksi",
+  "sshImport.key": "Kunci",
+  "sshImport.importRow": "Impor {name}",
+  "sshImport.exists": "Sudah ada",
+  "sshImport.userPlaceholder": "user",
+  "sshImport.usernameFor": "Nama pengguna {name}",
+  "sshImport.importCount": {
+    "other": "Impor {count} sesi"
+  },
+  "sshImport.import": "Impor"
+}
