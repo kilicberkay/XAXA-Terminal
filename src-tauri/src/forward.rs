@@ -245,13 +245,9 @@ async fn socks_handshake<S: AsyncRead + AsyncWrite + Unpin>(s: &mut S) -> io::Re
             s.read_exact(&mut len).await?;
             let mut name = vec![0u8; len[0].into()];
             s.read_exact(&mut name).await?;
-            match String::from_utf8(name) {
-                Ok(n) if ssh::valid_host(&n) => n,
-                _ => {
-                    socks_reply(s, REP_GENERAL_FAILURE).await?;
-                    return Ok(Err(REP_GENERAL_FAILURE));
-                }
-            }
+            // Geçersiz ad da port okunduktan sonra reddedilir: okunmamış veriyle kapanan soket Windows'ta RST
+            // gönderir ve istemci hata yanıtını alamaz.
+            String::from_utf8(name).ok().filter(|n| ssh::valid_host(n)).unwrap_or_default()
         }
         _ => {
             socks_reply(s, REP_ATYP_NOT_SUPPORTED).await?;
@@ -260,6 +256,10 @@ async fn socks_handshake<S: AsyncRead + AsyncWrite + Unpin>(s: &mut S) -> io::Re
     };
     let mut port = [0u8; 2];
     s.read_exact(&mut port).await?;
+    if host.is_empty() {
+        socks_reply(s, REP_GENERAL_FAILURE).await?;
+        return Ok(Err(REP_GENERAL_FAILURE));
+    }
     if req[1] != 1 {
         socks_reply(s, REP_CMD_NOT_SUPPORTED).await?;
         return Ok(Err(REP_CMD_NOT_SUPPORTED));
@@ -348,5 +348,16 @@ mod tests {
 
         // SOCKS4 reddedilir.
         assert!(run(&[4, 1]).await.0.is_err());
+    }
+
+    /// Geçersiz alan adında port da okunur: okunmamış veri kalırsa Windows kapanışta RST gönderir, yanıt kaybolur.
+    #[tokio::test]
+    async fn socks5_invalid_domain_consumes_request() {
+        let (mut client, mut server) = tokio::io::duplex(1024);
+        client.write_all(&[5, 1, 0, 5, 1, 0, 3, 3, b'a', b' ', b'b', 0, 80]).await.unwrap();
+        assert_eq!(socks_handshake(&mut server).await.unwrap(), Err(REP_GENERAL_FAILURE));
+        let mut rest = [0u8; 1];
+        let left = tokio::time::timeout(std::time::Duration::from_millis(50), server.read(&mut rest)).await;
+        assert!(left.is_err(), "istekte okunmamış bayt kaldı");
     }
 }
