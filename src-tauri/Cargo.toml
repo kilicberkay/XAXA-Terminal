@@ -35,6 +35,11 @@ chacha20poly1305 = { version = "0.11.0", features = ["zeroize"] }
 tauri-plugin-updater = "2"
 tauri-plugin-process = "2"
 
+# Uçtan uca testler (src-tauri/tests/e2e): tauri::test bağlamı, test sunucusu anahtarları için RNG (ikisi de zaten bağımlılık ağacında).
+[dev-dependencies]
+tauri = { version = "2", features = ["test"] }
+rand = { version = "0.10", default-features = false, features = ["thread_rng"] }
+
 
 # Geliştirme: kendi kodumuzda yalnızca satır bilgisi, bağımlılıklarda hiç debug bilgisi yok
 # (target/ klasörü onlarca GB yerine birkaç GB kalır); bağımlılıklar optimize edilir ki

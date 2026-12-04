@@ -62,3 +62,31 @@ jobs:
         if: runner.os == 'Linux'
         working-directory: src-tauri
         run: cargo test --lib
+
+  audit:
+    name: audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: lts/*
+          cache: npm
+
+      - name: npm audit
+        run: npm audit --omit=dev --audit-level=high
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      # cargo-audit ikilisi ~/.cargo/bin altında önbelleğe alınır; yalnızca ilk çalıştırmada derlenir.
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          key: cargo-audit
+
+      - name: cargo audit (RustSec)
+        working-directory: src-tauri
+        run: |
+          command -v cargo-audit >/dev/null || cargo install cargo-audit --locked
+          cargo audit

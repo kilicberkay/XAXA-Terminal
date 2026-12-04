@@ -21,7 +21,9 @@ Gizlilik odaklı, tamamen yerelde çalışan bir SSH, SFTP ve yerel terminal ist
 ## Güvenlik modeli
 
 - Uygulama tamamen yerelde çalışır. Hesap, bulut eşitlemesi veya sunucu bileşeni yoktur.
-- Telemetri, analiz veya otomatik güncelleme kontrolü yoktur. Makineden çıkan tek trafik, sizin başlattığınız SSH bağlantılarıdır.
+- Telemetri veya analiz yoktur. Sizin başlattığınız SSH bağlantıları dışındaki tek ağ trafiği, isteğe bağlı güncelleme denetimidir.
+- Güncelleme denetimi ilk kurulumda sorulur ve Ayarlar > Güncellemeler bölümünden kapatılabilir. Açıksa kasa açıldıktan kısa süre sonra ve günde bir kez GitHub'a (`github.com`, indirmeler için `objects.githubusercontent.com`) olağan bir HTTPS isteği gönderilerek `latest.json` okunur. İstekte hesap, cihaz kimliği veya kullanım verisi yoktur; GitHub yalnızca her web isteğinde gördüğü IP adresi gibi bilgileri görür.
+- Güncellemeler yalnızca onayınızla indirilir. Paketler proje anahtarıyla (minisign tabanlı Tauri updater imzası) imzalanır ve kurulumdan önce uygulamaya gömülü ortak anahtarla doğrulanır; imzası tutmayan paket kurulmaz.
 - Bağlantı profilleri, parolalar ve anahtar parolaları (passphrase), bilinen sunucu anahtarları (known_hosts) ve snippet'ler tek bir şifreli kasa dosyasında (`vault.xaxa`) tutulur. Özel anahtar dosyaları kopyalanmaz; kasada yalnızca dosya yolu saklanır, dosyanın kendisi bulunduğu yerde (ör. `~/.ssh/`) kalır. Ana parola diske yazılmaz; kasa kilitliyken anahtar ve çözülmüş veri bellekte tutulmaz.
 - Kasa dosyası işletim sisteminin uygulama yapılandırma klasöründedir:
   - Linux: `~/.config/com.xaxa.terminal/`
@@ -32,7 +34,7 @@ Gizlilik odaklı, tamamen yerelde çalışan bir SSH, SFTP ve yerel terminal ist
 
 ## Kurulum
 
-Hazır paketler [Releases](https://github.com/kilicberkay/xaxa-terminal/releases) sayfasındadır. Paketler kod imzalama sertifikası ile imzalanmamıştır; bu nedenle ilk açılışta işletim sistemi uyarı gösterebilir.
+Hazır paketler [Releases](https://github.com/kilicberkay/xaxa-terminal/releases) sayfasındadır. Paketler işletim sistemi kod imzalama sertifikası ile imzalanmamıştır; bu nedenle ilk açılışta işletim sistemi uyarı gösterebilir. Uygulama içi güncellemeler ise ayrıca proje anahtarıyla imzalıdır (bkz. Güvenlik modeli).
 
 ### Windows
 
@@ -150,7 +152,9 @@ XAXA Terminal is a privacy-first, local-only SSH, SFTP and local terminal client
 
 ### Security model
 
-- Everything runs locally. No accounts, no cloud sync, no telemetry, no update pings. The only traffic leaving your machine is the SSH connections you open.
+- Everything runs locally. No accounts, no cloud sync, no telemetry. Besides the SSH connections you open, the only network traffic is the optional update check.
+- The update check is offered at first setup and can be turned off in Settings > Güncellemeler. When enabled, shortly after unlocking and then once a day the app makes a plain HTTPS request to GitHub (`github.com`, and `objects.githubusercontent.com` for downloads) to read `latest.json`. No account, device identifier or usage data is sent; GitHub only sees what any web request reveals, such as your IP address.
+- Updates are downloaded only when you confirm. They are signed with the project's key (Tauri updater signature, minisign-based) and verified against the public key built into the app before installing; a package with a bad signature is rejected.
 - Connection profiles, passwords and key passphrases, known host keys and snippets live in a single vault file (`vault.xaxa`) encrypted with your master password, which is never written to disk. While locked, neither the key nor the decrypted data is kept in memory. Private key files are not copied; only their path is stored.
 - The vault file is stored in the OS app config directory: `~/.config/com.xaxa.terminal/` (Linux), `%APPDATA%\com.xaxa.terminal\` (Windows), `~/Library/Application Support/com.xaxa.terminal/` (macOS).
 - Non-sensitive UI settings (theme, font size, recent connections) are not encrypted and stay in the webview's local storage.
@@ -158,7 +162,7 @@ XAXA Terminal is a privacy-first, local-only SSH, SFTP and local terminal client
 
 ### Install
 
-Download a package from [Releases](https://github.com/kilicberkay/xaxa-terminal/releases). Builds are not code-signed.
+Download a package from [Releases](https://github.com/kilicberkay/xaxa-terminal/releases). Builds are not OS code-signed; in-app updates are signed separately with the project's updater key.
 
 - **Windows:** run the `-setup.exe` (per-user, no admin needed) or the `.msi`. If SmartScreen warns, click **More info** then **Run anyway**.
 - **Debian / Ubuntu:** `sudo apt install ./XAXA.Terminal_<version>_amd64.deb`
