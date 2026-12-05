@@ -165,7 +165,7 @@ mod tests {
 
     #[test]
     fn api_ts_parser() {
-        assert_eq!(api_ts::fields("ShellInfo"), ["name", "path"]);
+        assert_eq!(api_ts::fields("ShellInfo"), ["id", "name", "path", "args"]);
         assert!(api_ts::fields("YokBoyleBirTip").is_empty());
         assert_eq!(api_ts::union("EntryKind"), ["file", "dir", "symlink", "other"]);
     }

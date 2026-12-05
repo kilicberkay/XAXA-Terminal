@@ -43,6 +43,7 @@ const DEFAULTS = {
   terminalScheme: "default",
   confirmMultilinePaste: true,
   osc52Clipboard: "off",
+  defaultShell: "",
 };
 
 beforeEach(() => {
@@ -93,6 +94,7 @@ describe("yükleme", () => {
       terminalScheme: "dracula",
       confirmMultilinePaste: false,
       osc52Clipboard: "write",
+      defaultShell: "wsl:Ubuntu 24.04",
     };
     expect({ ...(await load(v)).settings }).toEqual(v);
   });
@@ -126,6 +128,9 @@ describe("yükleme", () => {
     ["sidePanelWidth", 100, 220],
     ["sidePanelWidth", 5000, 4000],
     ["sidePanelWidth", false, 300],
+    ["defaultShell", 7, ""],
+    ["defaultShell", null, ""],
+    ["defaultShell", "x".repeat(2000), "x".repeat(1024)],
     ["externalEditor", "  vim  ", "vim"],
     ["externalEditor", 42, ""],
     ["externalEditor", "x".repeat(300), "x".repeat(260)],
