@@ -31,7 +31,7 @@
 
   let { tab }: { tab: Tab } = $props();
 
-  let body: HTMLDivElement;
+  let body: HTMLDivElement | undefined = $state();
   /** "Oturumu kaydet" biçim menüsü */
   let logMenu = $state<{ x: number; y: number; items: MenuItem[]; opener: HTMLElement } | null>(null);
 
@@ -60,7 +60,7 @@
   );
 
   let dragWidth = $state<number | null>(null);
-  const clampWidth = (w: number) => Math.round(Math.max(220, Math.min(body.clientWidth * 0.6, w)));
+  const clampWidth = (w: number) => Math.round(Math.max(220, Math.min((body?.clientWidth ?? 1200) * 0.6, w)));
   const setWidth = (w: number) => (settings.sidePanelWidth = clampWidth(w));
   const sideWidth = $derived(dragWidth ?? settings.sidePanelWidth);
 
@@ -312,12 +312,18 @@
         aria-label={t("terminal.filePanelWidth")}
         aria-valuenow={settings.sidePanelWidth}
         aria-valuemin={220}
+        aria-valuemax={Math.round((body?.clientWidth ?? 1200) * 0.6)}
         tabindex="0"
         onpointerdown={startResize}
         onkeydown={(e) => {
           const step = isRtl() ? -20 : 20;
-          if (e.key === "ArrowLeft") setWidth(settings.sidePanelWidth - step);
-          else if (e.key === "ArrowRight") setWidth(settings.sidePanelWidth + step);
+          if (e.key === "ArrowLeft") {
+            e.preventDefault();
+            setWidth(settings.sidePanelWidth - step);
+          } else if (e.key === "ArrowRight") {
+            e.preventDefault();
+            setWidth(settings.sidePanelWidth + step);
+          }
         }}
       ></div>
     {/if}
@@ -338,6 +344,9 @@
               role="separator"
               aria-orientation={tab.orientation === "row" ? "vertical" : "horizontal"}
               aria-label={t("terminal.paneDivider")}
+              aria-valuemin={10}
+              aria-valuemax={90}
+              aria-valuenow={Math.round((paneSize(i - 1) / tab.panes.reduce((s, _, k) => s + paneSize(k), 0)) * 100)}
               tabindex="0"
               onpointerdown={(e) => startPaneResize(e, i - 1)}
               onkeydown={(e) => paneResizeKey(e, i - 1)}

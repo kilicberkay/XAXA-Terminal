@@ -138,6 +138,7 @@
 
   function handleWindowKey(e: KeyboardEvent): void {
     if (expanded && e.key === "Escape") {
+      e.preventDefault();
       e.stopPropagation();
       expanded = false;
     }
@@ -151,7 +152,7 @@
 </script>
 
 <svelte:document onvisibilitychange={() => (visible = document.visibilityState === "visible")} />
-<svelte:window onkeydown={handleWindowKey} onpointerdown={handleWindowPointerDown} />
+<svelte:window onkeydowncapture={handleWindowKey} onpointerdown={handleWindowPointerDown} />
 
 {#snippet bar(label: string, pct: number, text: string, cls = "w-10")}
   <span

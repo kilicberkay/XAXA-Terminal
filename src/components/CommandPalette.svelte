@@ -245,9 +245,20 @@
 
   function execute(item: PaletteItem | undefined, shift = false): void {
     if (!item) return;
+    const prev = prevFocus;
     prevFocus = null;
     open = false;
     item.run(shift);
+    void tick().then(() => {
+      if (
+        prev instanceof HTMLElement &&
+        prev.isConnected &&
+        !document.querySelector("dialog[open]") &&
+        (document.activeElement === null || document.activeElement === document.body)
+      ) {
+        prev.focus();
+      }
+    });
   }
 
   function onInputKeyDown(e: KeyboardEvent): void {

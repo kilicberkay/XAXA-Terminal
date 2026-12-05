@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onDestroy } from "svelte";
   import { api, type Profile } from "../lib/api";
   import {
     app,
@@ -96,8 +97,12 @@
     return has("sidebar.jumpBadge") ? t("sidebar.jumpBadge") : "ProxyJump";
   }
 
+  let cancelResize: (() => void) | null = null;
+  onDestroy(() => cancelResize?.());
+
   function startResize(e: PointerEvent): void {
     e.preventDefault();
+    cancelResize?.();
     resizing = true;
     const startX = e.clientX;
     const startW = width;
@@ -105,13 +110,18 @@
     const onMove = (ev: PointerEvent) => {
       width = Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, Math.round(startW + (ev.clientX - startX) * dir)));
     };
-    const onUp = () => {
+    const cleanup = () => {
       resizing = false;
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
       window.removeEventListener("pointercancel", onUp);
+      cancelResize = null;
+    };
+    const onUp = () => {
+      cleanup();
       localStorage.setItem(WIDTH_KEY, String(width));
     };
+    cancelResize = cleanup;
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp);
     window.addEventListener("pointercancel", onUp);

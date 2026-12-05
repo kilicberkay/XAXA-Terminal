@@ -1,6 +1,6 @@
 <script lang="ts">
   import { open as openDialog } from "@tauri-apps/plugin-dialog";
-  import { untrack } from "svelte";
+  import { onDestroy, untrack } from "svelte";
   import { api, type ImportedHost } from "../lib/api";
   import { app } from "../lib/app.svelte";
   import { has, t } from "../lib/i18n.svelte";
@@ -90,7 +90,16 @@
     });
   }
 
+  let loadSeq = 0;
+  let destroyed = false;
+  onDestroy(() => {
+    destroyed = true;
+    loadSeq++;
+  });
+
   async function load(filePath?: string | null) {
+    const seq = ++loadSeq;
+    const expectedSource = source;
     loading = true;
     loadError = null;
     rows = [];
@@ -98,7 +107,7 @@
     defaultUser = "";
     try {
       let hosts: ImportedHost[];
-      if (source === "ssh") {
+      if (expectedSource === "ssh") {
         const list = await api.sshConfigHosts();
         hosts = list.map((h) => ({
           name: h.alias,
@@ -108,35 +117,46 @@
           username: h.username,
           keyPath: h.keyPath,
         }));
-      } else if (source === "filezilla") {
+      } else if (expectedSource === "filezilla") {
         hosts = await api.importFilezilla(filePath ?? chosenFile);
       } else {
         const target = filePath ?? chosenFile;
         if (!target) {
-          loading = false;
+          if (!destroyed && seq === loadSeq) loading = false;
           return;
         }
-        hosts = source === "putty" ? await api.importPutty(target) : await api.importMobaxterm(target);
+        hosts = expectedSource === "putty" ? await api.importPutty(target) : await api.importMobaxterm(target);
       }
-      rows = await mapHosts(hosts);
+      if (destroyed || seq !== loadSeq || source !== expectedSource) return;
+      const mapped = await mapHosts(hosts);
+      if (destroyed || seq !== loadSeq || source !== expectedSource) return;
+      rows = mapped;
     } catch (e) {
+      if (destroyed || seq !== loadSeq || source !== expectedSource) return;
       loadError = errorText(e);
     } finally {
-      loading = false;
+      if (!destroyed && seq === loadSeq) loading = false;
     }
   }
 
   async function pickFile(): Promise<void> {
+    const expectedSource = source;
+    const seq = loadSeq;
     const filters =
-      source === "filezilla"
+      expectedSource === "filezilla"
         ? [{ name: "FileZilla XML", extensions: ["xml"] }]
-        : source === "putty"
+        : expectedSource === "putty"
           ? [{ name: "PuTTY (.reg)", extensions: ["reg"] }]
           : [{ name: "MobaXterm", extensions: ["mxtsessions", "ini"] }];
-    const picked = await openDialog({ multiple: false, directory: false, filters });
-    if (typeof picked !== "string" || !picked) return;
-    chosenFile = picked;
-    await load(picked);
+    try {
+      const picked = await openDialog({ multiple: false, directory: false, filters });
+      if (destroyed || !open || source !== expectedSource || loadSeq !== seq) return;
+      if (typeof picked !== "string" || !picked) return;
+      chosenFile = picked;
+      await load(picked);
+    } catch (e) {
+      if (!destroyed) toast(errorText(e), "error");
+    }
   }
 
   async function importSelected() {

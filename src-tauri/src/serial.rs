@@ -57,6 +57,17 @@ impl TermHandle for SerialTerm {
     }
 }
 
+fn validate_open_args(port: &str, baud: u32) -> CmdResult<&str> {
+    let port_name = port.trim();
+    if port_name.is_empty() {
+        return Err("err.serial.invalidPort".into());
+    }
+    if baud == 0 {
+        return Err("err.serial.invalidBaud".into());
+    }
+    Ok(port_name)
+}
+
 #[tauri::command(async)]
 pub fn serial_open<R: Runtime>(
     app: AppHandle<R>,
@@ -65,13 +76,7 @@ pub fn serial_open<R: Runtime>(
     baud: u32,
     on_data: Channel<InvokeResponseBody>,
 ) -> CmdResult<String> {
-    let port_name = port.trim();
-    if port_name.is_empty() {
-        return Err("err.serial.invalidPort".into());
-    }
-    if baud == 0 {
-        return Err("err.serial.invalidBaud".into());
-    }
+    let port_name = validate_open_args(&port, baud)?;
 
     let mut sp = SerialPort::open(port_name, baud)
         .map_err(|e| crate::err!("err.serial.open", error = e))?;
@@ -120,4 +125,29 @@ pub fn serial_open<R: Runtime>(
     });
 
     Ok(id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn validate_open_args_checks_port_and_baud() {
+        assert_eq!(validate_open_args("", 115200).unwrap_err(), "err.serial.invalidPort");
+        assert_eq!(validate_open_args("   ", 115200).unwrap_err(), "err.serial.invalidPort");
+        assert_eq!(validate_open_args("/dev/ttyUSB0", 0).unwrap_err(), "err.serial.invalidBaud");
+        assert_eq!(validate_open_args(" /dev/ttyUSB0 ", 115200).unwrap(), "/dev/ttyUSB0");
+    }
+
+    #[test]
+    fn closed_serial_term_rejects_write_and_allows_resize() {
+        let term = SerialTerm {
+            writer: Mutex::new(None),
+            closed: Arc::new(AtomicBool::new(false)),
+        };
+        assert!(term.resize(80, 24).is_ok());
+        assert_eq!(term.write(b"hi").unwrap_err(), "err.term.notFound");
+        term.close();
+        assert!(term.closed.load(Ordering::SeqCst));
+    }
 }
