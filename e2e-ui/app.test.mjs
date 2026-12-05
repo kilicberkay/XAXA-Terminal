@@ -274,6 +274,8 @@ describe("SSH (gerçek OpenSSH sunucusu)", { skip: skipSsh }, () => {
       await d.actions().move(await center(source)).press().move(await center(target)).release().perform();
     };
     const localPath = async (path) => {
+      const pane = await visible(d, label("Yerel dosyalar"));
+      await pane.findElement(label("Yolu düzenle")).click();
       const input = await type(d, label("Yerel yol"), path);
       await input.sendKeys(Key.ENTER);
     };
@@ -306,6 +308,7 @@ describe("SSH (gerçek OpenSSH sunucusu)", { skip: skipSsh }, () => {
     });
     writeFileSync(editor, '#!/bin/sh\nprintf "%s" "$1" > "$0.path"\nprintf "port=81\\n" > "$1"\n', { mode: 0o700 });
     await openSettings();
+    await click(d, button("Dosyalar ve Aktarımlar"));
     await type(d, field("Harici editör"), editor);
     await closeDialog("Ayarlar");
 
@@ -341,6 +344,7 @@ describe("SSH (gerçek OpenSSH sunucusu)", { skip: skipSsh }, () => {
 
   step("known_hosts: kayıt listelenir ve kaldırılır", async () => {
     await openSettings();
+    await click(d, button("Güvenlik ve Kasa"));
     await click(d, button("Yönet…"));
     const dlg = await visible(d, By.css('dialog[aria-label="Güvenilen sunucu anahtarları"]'));
     const remove = await waitFor(async () => (await dlg.findElements(By.css('[aria-label$="anahtarını kaldır"]')))[0], {

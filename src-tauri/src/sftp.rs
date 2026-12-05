@@ -685,6 +685,7 @@ pub(crate) async fn write_reviewed_text(
 
 #[derive(Clone, Copy, Default)]
 struct TargetMeta {
+    existed: bool,
     perms: Option<u32>,
     uid: Option<u32>,
     gid: Option<u32>,
@@ -699,6 +700,7 @@ async fn write_target(s: &SftpSession, path: &str) -> CmdResult<(String, TargetM
         Ok(m) => Ok((
             s.canonicalize(path).await.map_err(sftp_err)?,
             TargetMeta {
+                existed: true,
                 perms: m.permissions.map(|p| p & 0o7777),
                 uid: m.uid,
                 gid: m.gid,
@@ -792,8 +794,8 @@ async fn write_via_temp<R: AsyncRead + Unpin>(
 
     let mut f = match tmp_open {
         Ok(f) => f,
-        // Klasöre yazma izni yoksa (dosyaya varsa) doğrudan yerinde (TRUNCATE) yazmaya düş.
-        Err(SftpError::Status(st)) if st.status_code == StatusCode::PermissionDenied => {
+        // Mevcut dosyada klasöre yazma izni yoksa (dosyaya varsa) doğrudan yerinde (TRUNCATE) yazmaya düş.
+        Err(SftpError::Status(st)) if meta.existed && st.status_code == StatusCode::PermissionDenied => {
             if let Some((_, baseline)) = expected
                 && (s.canonicalize(path).await.map_err(sftp_err)? != target
                     || read_text(s, &target).await? != baseline)
