@@ -1747,7 +1747,7 @@ pub async fn sftp_upload(
                 continue;
             }
             let mut src = tokio::fs::File::open(lp).await.map_err(io_err)?;
-            let r = upload_file(&s, &target, meta, &mut src, *size, resume, &mut prog, &current, &mut kept).await;
+            let r = upload_file(&s, &target, meta, &mut src, *size, local_mtime, resume, &mut prog, &current, &mut kept).await;
             if let Some(path) = kept {
                 let prev = parts.lock().unwrap().insert(
                     id.to_string(),
@@ -1764,6 +1764,145 @@ pub async fn sftp_upload(
             r?;
         }
         let stale = parts.lock().unwrap().remove(id);
+        if let Some(stale) = stale {
+            cleanup_part(&ssh, st, stale, None).await;
+        }
+        prog.emit(plan.files.last().map_or("", |f| f.1.as_str()));
+        Ok(())
+    })
+    .await
+}
+
+async fn plan_remote_copy(
+    src_s: &SftpSession,
+    src_root: &str,
+    dst_root: &str,
+) -> CmdResult<Plan<String, String>> {
+    let mut plan = Plan {
+        dirs: Vec::new(),
+        files: Vec::new(),
+    };
+    let meta = src_s.symlink_metadata(src_root).await.map_err(sftp_err)?;
+    if !meta.is_dir() {
+        let size = meta.len();
+        plan.files.push((src_root.to_string(), dst_root.to_string(), size));
+        return Ok(plan);
+    }
+    plan.dirs.push(dst_root.to_string());
+    let mut queue = vec![(src_root.to_string(), dst_root.to_string())];
+    let mut i = 0usize;
+    while let Some((sr, dr)) = queue.get(i).cloned() {
+        i += 1;
+        for e in src_s.read_dir(&sr).await.map_err(sftp_err)? {
+            let name = e.file_name();
+            if name.contains('\u{fffd}') || !safe_name(&name) {
+                continue;
+            }
+            let sp = join(&sr, &name);
+            let dp = join(&dr, &name);
+            let ft = real_type(src_s, &sp, e.file_type()).await?;
+            if ft == FileType::Dir {
+                plan.dirs.push(dp.clone());
+                queue.push((sp, dp));
+            } else if ft == FileType::File {
+                let sz = e.metadata().len();
+                plan.files.push((sp, dp, sz));
+            }
+        }
+    }
+    Ok(plan)
+}
+
+/// Sunucudan sunucuya (Remote A -> Remote B) yerel diske yazmadan bellek üzerinden akışlı SFTP kopyalama.
+#[allow(clippy::too_many_arguments)]
+#[tauri::command]
+pub async fn sftp_remote_copy(
+    app: AppHandle,
+    ssh: State<'_, SshState>,
+    st: State<'_, SftpState>,
+    src_conn_id: String,
+    src_path: String,
+    dst_conn_id: String,
+    dst_path: String,
+    transfer_id: String,
+    resume: bool,
+) -> CmdResult<()> {
+    if !remote_abs(&src_path) || !remote_abs(&dst_path) {
+        return Err("err.fs.invalidPath".into());
+    }
+    if src_conn_id == dst_conn_id
+        && (src_path == dst_path || dst_path.starts_with(&format!("{}/", src_path.trim_end_matches('/'))))
+    {
+        return Err("err.fs.invalidPath".into());
+    }
+    let st = st.inner();
+    let parts = &st.parts;
+    run_transfer(st, &transfer_id, |state| async {
+        let src_s = session(&ssh, st, &src_conn_id).await?;
+        let dst_s = session(&ssh, st, &dst_conn_id).await?;
+        let plan = plan_remote_copy(&src_s, &src_path, &dst_path).await?;
+        for dir in &plan.dirs {
+            let _ = dst_s.create_dir(dir).await;
+        }
+        let mut prog = Progress {
+            app: &app,
+            id: &transfer_id,
+            done: 0,
+            total: plan.total(),
+            last: Instant::now() - Duration::from_secs(1),
+            state,
+            limit: &st.up_limit,
+        };
+        prog.emit(&src_path);
+        for (sp, dp, size) in &plan.files {
+            prog.check()?;
+            let (target, mut meta) = write_target(&dst_s, dp).await?;
+            let src_meta = src_s.symlink_metadata(sp).await.ok();
+            let src_mtime = src_meta.as_ref().and_then(|m| m.mtime);
+            if meta.perms.is_none() {
+                meta.perms = src_meta.as_ref().and_then(|m| m.permissions.map(|p| p & 0o777));
+            }
+            let saved = {
+                let mut map = parts.lock().unwrap();
+                let keep = matches!(
+                    map.get(&transfer_id),
+                    Some(Part::Remote { conn_id, target: t, .. }) if conn_id == &dst_conn_id && t == &target
+                );
+                if keep { map.remove(&transfer_id) } else { None }
+            };
+            let mut kept = match saved {
+                Some(Part::Remote { path, .. }) => Some(path),
+                _ => None,
+            };
+            if kept.is_none()
+                && resume
+                && let Ok(m) = dst_s.symlink_metadata(&target).await
+                && m.is_regular()
+                && m.len() == *size
+                && same_mtime(src_mtime, m.mtime)
+            {
+                prog.done += *size;
+                prog.emit(sp);
+                continue;
+            }
+            let mut src_file = src_s.open(sp).await.map_err(|e| session_err(st, &src_conn_id, &src_s, e))?;
+            let r = upload_file(&dst_s, &target, meta, &mut src_file, *size, src_mtime, resume, &mut prog, sp, &mut kept).await;
+            if let Some(path) = kept {
+                let prev = parts.lock().unwrap().insert(
+                    transfer_id.clone(),
+                    Part::Remote {
+                        conn_id: dst_conn_id.clone(),
+                        target,
+                        path: path.clone(),
+                    },
+                );
+                if let Some(prev) = prev {
+                    cleanup_part(&ssh, st, prev, Some(PartRef::Remote(&dst_conn_id, &path))).await;
+                }
+            }
+            r?;
+        }
+        let stale = parts.lock().unwrap().remove(&transfer_id);
         if let Some(stale) = stale {
             cleanup_part(&ssh, st, stale, None).await;
         }
@@ -1819,12 +1958,13 @@ where
 
 /// Uzak dosya geçici parçaya yazılır; son değiştirmeye kadar mevcut hedef yerinde kalır.
 #[allow(clippy::too_many_arguments)]
-async fn upload_file(
+async fn upload_file<S: AsyncRead + tokio::io::AsyncSeek + Unpin>(
     s: &SftpSession,
     target: &str,
     meta: TargetMeta,
-    src: &mut tokio::fs::File,
+    src: &mut S,
     size: u64,
+    local_mtime: Option<u32>,
     resume: bool,
     prog: &mut Progress<'_>,
     current: &str,
@@ -1901,7 +2041,6 @@ async fn upload_file(
         finish_part(&mut f, &mut part_valid).await?;
         copy?;
         prog.check()?;
-        let local_mtime = src.metadata().await.ok().as_ref().and_then(file_mtime_secs);
         if meta.perms.is_some() {
             s.set_metadata(part.as_str(), attrs)
                 .await

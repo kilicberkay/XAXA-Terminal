@@ -239,6 +239,7 @@ pub fn run() {
             sftp::sftp_drag_prepare,
             sftp::sftp_drag_start,
             sftp::sftp_upload,
+            sftp::sftp_remote_copy,
             sftp::ssh_remote_find,
             sftp::ssh_remote_archive,
             sftp::ssh_remote_extract,

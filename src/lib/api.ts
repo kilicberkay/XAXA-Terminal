@@ -352,6 +352,15 @@ export const api = {
     invoke<void>("sftp_download", { connId, remotePath, localPath, transferId, resume }),
   sftpUpload: (connId: string, localPath: string, remotePath: string, transferId: string, resume = false) =>
     invoke<void>("sftp_upload", { connId, localPath, remotePath, transferId, resume }),
+  /** Sunucudan sunucuya (Remote A -> Remote B) yerel diske yazmadan bellek üzerinden akışlı kopyalama */
+  sftpRemoteCopy: (
+    srcConnId: string,
+    srcPath: string,
+    dstConnId: string,
+    dstPath: string,
+    transferId: string,
+    resume = false,
+  ) => invoke<void>("sftp_remote_copy", { srcConnId, srcPath, dstConnId, dstPath, transferId, resume }),
   /** Durdurur ve parçayı siler; aktarım "err.sftp.cancelled" ile döner */
   sftpDragPrepare: (id: string, names: string[]) => invoke<string>("sftp_drag_prepare", { id, names }),
   sftpDragStart: (id: string, names: string[]) => invoke<void>("sftp_drag_start", { id, names }),
