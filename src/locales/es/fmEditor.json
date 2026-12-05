@@ -32,5 +32,19 @@
   "fmEditor.extHelp": "Los cambios que guardes en el editor se suben automáticamente al servidor.",
   "fmEditor.extStopLabel": "Dejar de observar {name}",
   "fmEditor.extStopTitle": "Dejar de observar y eliminar el archivo temporal",
-  "fmEditor.extStop": "Detener"
+  "fmEditor.extStop": "Detener",
+  "fmEditor.reviewOpen": "Editar con revisión",
+  "fmEditor.reviewInspect": "Revisar cambios",
+  "fmEditor.reviewTitle": "Cambios en el archivo remoto",
+  "fmEditor.reviewDraft": "Borrador local",
+  "fmEditor.reviewRemote": "Versión del servidor",
+  "fmEditor.reviewBaseline": "Versión original",
+  "fmEditor.reviewSend": "Guardar en el servidor",
+  "fmEditor.reviewPending": "Borrador pendiente",
+  "fmEditor.reviewOffline": "Conexión interrumpida",
+  "fmEditor.reviewOfflineTitle": "Borradores sin conexión",
+  "fmEditor.reviewConflict": "El archivo del servidor cambió. Tu borrador local se conserva.",
+  "fmEditor.reviewCopy": "Copiar borrador",
+  "fmEditor.reviewDiscard": "Descartar borrador",
+  "fmEditor.reviewDiscardConfirm": "¿Descartar la copia de edición local?"
 }

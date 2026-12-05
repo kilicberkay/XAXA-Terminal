@@ -30,5 +30,19 @@
   "fmEditor.extHelp": "Im Editor gespeicherte Änderungen werden automatisch auf den Server hochgeladen.",
   "fmEditor.extStopLabel": "Überwachung von {name} beenden",
   "fmEditor.extStopTitle": "Überwachung beenden und temporäre Datei löschen",
-  "fmEditor.extStop": "Beenden"
+  "fmEditor.extStop": "Beenden",
+  "fmEditor.reviewOpen": "Mit Prüfung bearbeiten",
+  "fmEditor.reviewInspect": "Änderungen prüfen",
+  "fmEditor.reviewTitle": "Änderungen an der entfernten Datei",
+  "fmEditor.reviewDraft": "Lokaler Entwurf",
+  "fmEditor.reviewRemote": "Serverversion",
+  "fmEditor.reviewBaseline": "Originalversion",
+  "fmEditor.reviewSend": "Auf Server speichern",
+  "fmEditor.reviewPending": "Entwurf ausstehend",
+  "fmEditor.reviewOffline": "Verbindung getrennt",
+  "fmEditor.reviewOfflineTitle": "Offline-Entwürfe",
+  "fmEditor.reviewConflict": "Die Datei auf dem Server wurde geändert. Der lokale Entwurf bleibt erhalten.",
+  "fmEditor.reviewCopy": "Entwurf kopieren",
+  "fmEditor.reviewDiscard": "Entwurf verwerfen",
+  "fmEditor.reviewDiscardConfirm": "Lokale Bearbeitungskopie verwerfen?"
 }

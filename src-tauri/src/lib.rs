@@ -14,6 +14,85 @@ mod term;
 mod types;
 mod vault;
 
+use std::sync::atomic::{AtomicBool, Ordering};
+use tauri::{AppHandle, Manager, WindowEvent};
+use tauri::menu::{Menu, MenuItem};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+
+const MAIN_TRAY: &str = "xaxa-main";
+
+#[derive(Default)]
+struct CloseToTray(AtomicBool);
+
+#[cfg(target_os = "linux")]
+fn tray_host_available() -> bool {
+    use gtk::{gio, glib};
+    use glib::variant::ToVariant;
+
+    let Ok(bus) = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE) else {
+        return false;
+    };
+    let watcher = "org.kde.StatusNotifierWatcher";
+    bus.call_sync(
+        Some(watcher), "/StatusNotifierWatcher", "org.freedesktop.DBus.Properties", "Get",
+        Some(&(watcher, "IsStatusNotifierHostRegistered").to_variant()), None,
+        gio::DBusCallFlags::NO_AUTO_START, 250, gio::Cancellable::NONE,
+    )
+    .ok()
+    .and_then(|reply| reply.get::<(glib::Variant,)>())
+    .and_then(|(property,)| property.get::<bool>())
+    .unwrap_or(false)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn tray_host_available() -> bool {
+    true
+}
+
+#[tauri::command]
+fn set_close_to_tray(app: AppHandle, enabled: bool, show_label: String, quit_label: String) -> types::CmdResult<()> {
+    let state = app.state::<CloseToTray>();
+    if !enabled {
+        state.0.store(false, Ordering::Relaxed);
+        if let Some(tray) = app.tray_by_id(MAIN_TRAY) {
+            tray.set_visible(false).map_err(|e| e.to_string())?;
+        }
+        return Ok(());
+    }
+    if !tray_host_available() {
+        return Ok(());
+    }
+
+    let show = MenuItem::with_id(&app, "tray-show", show_label, true, None::<&str>)
+        .map_err(|e| e.to_string())?;
+    let quit = MenuItem::with_id(&app, "tray-quit", quit_label, true, None::<&str>)
+        .map_err(|e| e.to_string())?;
+    let menu = Menu::with_items(&app, &[&show, &quit]).map_err(|e| e.to_string())?;
+    if let Some(tray) = app.tray_by_id(MAIN_TRAY) {
+        tray.set_menu(Some(menu)).map_err(|e| e.to_string())?;
+        tray.set_visible(true).map_err(|e| e.to_string())?;
+    } else {
+        let icon = app.default_window_icon().cloned().ok_or("XAXA simgesi bulunamadı")?;
+        TrayIconBuilder::with_id(MAIN_TRAY)
+            .icon(icon)
+            .tooltip("XAXA Terminal")
+            .menu(&menu)
+            .show_menu_on_left_click(false)
+            .build(&app)
+            .map_err(|e| e.to_string())?;
+    }
+    state.0.store(true, Ordering::Relaxed);
+    Ok(())
+}
+
+fn show_main_window(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.show();
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+    }
+}
+
 /// Paket yöneticisiyle kurulan dağıtımlarda (Arch PKGBUILD bu işaret dosyasını kurar) uygulama içi
 /// güncelleme kapalıdır: .deb tabanlı güncelleme orada kurulamaz, güncellemeyi pacman yapar.
 #[tauri::command]
@@ -33,6 +112,32 @@ pub fn run() {
         .manage(forward::ForwardState::default())
         .manage(stats::StatsState::default())
         .manage(external_edit::EditState::default())
+        .manage(CloseToTray::default())
+        .on_menu_event(|app, event| match event.id().as_ref() {
+            "tray-show" => show_main_window(app),
+            "tray-quit" => {
+                external_edit::cleanup(app);
+                app.exit(0);
+            }
+            _ => {}
+        })
+        .on_tray_icon_event(|app, event| {
+            if let TrayIconEvent::Click { id, button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = event
+                && id.as_ref() == MAIN_TRAY
+            {
+                show_main_window(app);
+            }
+        })
+        .on_window_event(|window, event| {
+            if let WindowEvent::CloseRequested { api, .. } = event
+                && window.label() == "main"
+                && window.state::<CloseToTray>().0.load(Ordering::Relaxed)
+                && tray_host_available()
+                && window.hide().is_ok()
+            {
+                api.prevent_close();
+            }
+        })
         .setup(|app| {
             vault::init(app.handle())?;
             external_edit::cleanup(app.handle());
@@ -41,6 +146,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             updates_managed_externally,
+            set_close_to_tray,
             term::term_write,
             term::term_resize,
             term::term_close,
@@ -98,7 +204,14 @@ pub fn run() {
             external_edit::external_edit_open,
             external_edit::external_edit_local,
             external_edit::external_edit_stop,
+            external_edit::external_edit_preview,
+            external_edit::external_edit_save_review,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while running tauri application")
+        .run(|app, event| {
+            if let tauri::RunEvent::Exit = event {
+                external_edit::cleanup(app);
+            }
+        });
 }

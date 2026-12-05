@@ -173,4 +173,42 @@ describe("TextEditor", () => {
     expect(area().value).toBe("a=1\nb=2");
     expect(screen.queryByRole("alert")).toBeNull();
   });
+
+  it("eski dosyanın geç dönen yanıtı veya hatası yeni açılan dosyayı ezmez ya da kapatmaz", async () => {
+    let resolveFirst!: (v: string) => void;
+    let rejectSecond!: (e: unknown) => void;
+    let call = 0;
+    mockApi({
+      sftp_read_text: () => {
+        call++;
+        if (call === 1) return new Promise<string>((r) => (resolveFirst = r));
+        if (call === 2) return Promise.resolve("ikinci içerik");
+        return new Promise<string>((_, rej) => (rejectSecond = rej));
+      },
+    });
+    const { rerender } = render(TextEditor, { open: true, connId: "c1", path: "/a.txt" });
+    await flush();
+    await rerender({ open: false });
+    await flush();
+    await rerender({ open: true, path: "/b.txt" });
+    await flush();
+    expect(area().value).toBe("ikinci içerik");
+
+    // İlk dosyanın geç yanıtı ikinciyi ezmemeli
+    resolveFirst("eski içerik");
+    await flush();
+    expect(area().value).toBe("ikinci içerik");
+    expect(dialog().open).toBe(true);
+
+    // Üçüncü dosya açılıp kapatıldıktan sonra geç gelen hata yeni açılanı kapatmamalı
+    await rerender({ open: false });
+    await flush();
+    await rerender({ open: true, path: "/c.txt" });
+    await flush();
+    await rerender({ open: false });
+    await flush();
+    rejectSecond("geç hata");
+    await flush();
+    expect(toasts).toHaveLength(0);
+  });
 });

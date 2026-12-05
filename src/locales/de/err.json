@@ -139,5 +139,9 @@
   "err.vault.unknownFormat": "Dateiformat nicht erkannt oder mit dieser Version nicht kompatibel",
   "err.vault.wrongFilePassword": "Falsches Dateipasswort oder die Datei ist beschädigt",
   "err.vault.wrongPassword": "Falsches Master-Passwort",
-  "err.drag.start": "Ziehen konnte nicht gestartet werden: {error}"
+  "err.drag.start": "Ziehen konnte nicht gestartet werden: {error}",
+  "err.editor.alreadyOpen": "Die Datei ist bereits in einer anderen Bearbeitungssitzung geöffnet.",
+  "err.editor.conflict": "Die Datei auf dem Server wurde geändert. Der lokale Entwurf bleibt erhalten.",
+  "err.editor.draftChanged": "Der Entwurf wurde nach der Vorschau geändert. Prüfen Sie die neuen Änderungen.",
+  "err.editor.reviewMissing": "Bearbeitungssitzung nicht gefunden."
 }

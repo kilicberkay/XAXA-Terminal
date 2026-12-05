@@ -610,3 +610,29 @@ describe("TerminalPane — OSC 7 klasör bildirimi", () => {
     expect(pane.cwd).toBeNull();
   });
 });
+
+describe("TerminalPane — odak koruması ve kaldırma temizliği", () => {
+  it("bölme içi etkileşimli denetim odaktayken term.focus() odağı çalmaz", async () => {
+    const { tab, term } = await mountLocal();
+    setMultiExec(true);
+    await flush();
+    const box = screen.getByRole("checkbox", { name: "Çoklu" }) as HTMLInputElement;
+    tab.focusedPane = "other";
+    await flush();
+    const before = term.focusCount;
+    box.focus();
+    await fireEvent.focusIn(box);
+    await flush();
+    expect(document.activeElement).toBe(box);
+    expect(term.focusCount).toBe(before);
+  });
+
+  it("kaldırılırken pane.termId sıfırlanmış olsa bile açtığı terminali kapatır", async () => {
+    const { ipc, pane, unmount } = await mountLocal();
+    expect(pane.termId).toBe("t1");
+    pane.termId = null;
+    unmount();
+    await flush();
+    expect(ipc.argsOf("term_close")).toEqual([{ termId: "t1" }]);
+  });
+});

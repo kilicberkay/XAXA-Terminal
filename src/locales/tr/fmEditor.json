@@ -28,5 +28,19 @@
   "fmEditor.extHelp": "Editörde kaydettiğiniz değişiklikler sunucuya otomatik yüklenir.",
   "fmEditor.extStopLabel": "{name} izlemesini durdur",
   "fmEditor.extStopTitle": "İzlemeyi durdur ve geçici dosyayı sil",
-  "fmEditor.extStop": "Durdur"
+  "fmEditor.extStop": "Durdur",
+  "fmEditor.reviewOpen": "İnceleyerek düzenle",
+  "fmEditor.reviewInspect": "Değişiklikleri incele",
+  "fmEditor.reviewTitle": "Uzak dosya değişiklikleri",
+  "fmEditor.reviewDraft": "Yerel taslak",
+  "fmEditor.reviewRemote": "Sunucudaki sürüm",
+  "fmEditor.reviewBaseline": "İlk açılan sürüm",
+  "fmEditor.reviewSend": "Sunucuya kaydet",
+  "fmEditor.reviewPending": "Taslak bekliyor",
+  "fmEditor.reviewOffline": "Bağlantı koptu",
+  "fmEditor.reviewOfflineTitle": "Çevrimdışı taslaklar",
+  "fmEditor.reviewConflict": "Sunucudaki dosya değişti. Yerel taslak korundu.",
+  "fmEditor.reviewCopy": "Taslağı kopyala",
+  "fmEditor.reviewDiscard": "Taslağı sil",
+  "fmEditor.reviewDiscardConfirm": "Yerel düzenleme kopyası silinsin mi?"
 }

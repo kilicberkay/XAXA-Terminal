@@ -133,7 +133,7 @@ describe("XAXA Terminal (gerçek uygulama)", () => {
     await visible(d, text("Henüz kayıtlı oturum yok"));
   });
 
-  step("ayarlar: tema ve Oturumlar anahtarları yeniden başlatmada korunur; kasa da korunur", async () => {
+  step("ayarlar: tema, sistem tepsisi ve Oturumlar anahtarları yeniden başlatmada korunur", async () => {
     const dark = await h.isDark(d);
     await click(d, label(dark ? "Açık temaya geç" : "Koyu temaya geç"));
     // Dalga geçişi (View Transition) bitene kadar üstteki katman tıklamaları yutar
@@ -144,6 +144,9 @@ describe("XAXA Terminal (gerçek uygulama)", () => {
     assert.equal(await h.isDark(d), !dark);
 
     await openSettings();
+    const tray = await visible(d, field("Kapatınca sistem tepsisine gönder"));
+    assert.equal(await tray.isSelected(), true);
+    await tray.click();
     const reconnect = await visible(d, field("Kopunca yeniden bağlan"));
     assert.equal(await reconnect.isSelected(), true);
     await reconnect.click();
@@ -154,6 +157,7 @@ describe("XAXA Terminal (gerçek uygulama)", () => {
     await restart();
     assert.equal(await h.isDark(d), !dark);
     await openSettings();
+    assert.equal(await (await visible(d, field("Kapatınca sistem tepsisine gönder"))).isSelected(), false);
     assert.equal(await (await visible(d, field("Kopunca yeniden bağlan"))).isSelected(), false);
     assert.equal(await (await visible(d, field("Sekmeleri geri yükle"))).isSelected(), true);
     await closeDialog("Ayarlar");
@@ -287,6 +291,52 @@ describe("SSH (gerçek OpenSSH sunucusu)", { skip: skipSsh }, () => {
     await visible(d, fileCell("Yerel"));
     assert.equal(readFileSync(join(downloadDir, name), "utf8"), payload);
     await click(d, label("Yerel paneli göster"));
+  });
+
+  step("uzak düzenleme: farkı incele, onayla ve çakışmada taslağı koru", async (context) => {
+    const dirLocal = mkdtempSync(join(tmpdir(), "xaxa-editor-e2e-"));
+    const editor = join(dirLocal, "editor");
+    const name = `${dir}-incele.conf`;
+    const title = "Uzak dosya değişiklikleri";
+    const modal = By.css(`dialog[aria-label="${title}"]`);
+    context.after(async () => {
+      rmSync(dirLocal, { recursive: true, force: true });
+      if ((await d.findElements(By.css(`dialog[aria-label="${title}"][open]`))).length) await closeDialog(title);
+      await h.typeInTerminal(d, `rm -f -- ${name}\n`);
+    });
+    writeFileSync(editor, '#!/bin/sh\nprintf "%s" "$1" > "$0.path"\nprintf "port=81\\n" > "$1"\n', { mode: 0o700 });
+    await openSettings();
+    await type(d, field("Harici editör"), editor);
+    await closeDialog("Ayarlar");
+
+    await h.typeInTerminal(d, `printf 'port=80\\n' > ${name} && printf 'taslak-%s\\n' hazir\n`);
+    await h.searchTerminal(d, "taslak-hazir");
+    const remote = await visible(d, label("Uzak dosyalar"));
+    await remote.findElement(label("Yenile")).click();
+    const cell = await visible(d, By.css(`table[aria-label="Uzak dosya listesi"] td[title="${name}"]`));
+    await cell.click();
+    await d.actions().keyDown(Key.SHIFT).sendKeys(Key.F10).keyUp(Key.SHIFT).perform();
+    await click(d, By.xpath('//*[@role="menuitem"][normalize-space()="İnceleyerek düzenle"]'));
+    await visible(d, text("Taslak bekliyor"));
+    await click(d, button("Değişiklikleri incele"));
+    const review = await visible(d, modal);
+    assert.match(await review.findElement(label("Sunucudaki sürüm")).getText(), /port=80/);
+    assert.match(await review.findElement(label("Yerel taslak")).getText(), /port=81/);
+    await click(d, button("Sunucuya kaydet"));
+    await waitFor(async () => !(await review.isDisplayed()));
+    await h.typeInTerminal(d, `grep -qx 'port=81' ${name} && printf 'sunucuya-%s\\n' yazildi\n`);
+    await h.searchTerminal(d, "sunucuya-yazildi");
+
+    writeFileSync(readFileSync(`${editor}.path`, "utf8"), "port=82\n");
+    await h.typeInTerminal(d, `printf 'port=83\\n' > ${name} && printf 'disaridan-%s\\n' degisti\n`);
+    await h.searchTerminal(d, "disaridan-degisti");
+    await click(d, button("Değişiklikleri incele"));
+    await visible(d, text("Sunucudaki dosya değişti. Yerel taslak korundu."));
+    assert.match(await review.findElement(label("Yerel taslak")).getText(), /port=82/);
+    assert.equal(await review.findElement(By.xpath('.//button[normalize-space()="Sunucuya kaydet"]')).isEnabled(), false);
+    await closeDialog(title);
+    await click(d, label(`Taslağı sil ${name}`));
+    await click(d, By.xpath('//dialog[@aria-label="Taslağı sil"]//button[normalize-space()="Taslağı sil"]'));
   });
 
   step("known_hosts: kayıt listelenir ve kaldırılır", async () => {

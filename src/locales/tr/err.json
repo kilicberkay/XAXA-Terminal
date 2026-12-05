@@ -139,5 +139,9 @@
   "err.vault.unknownFormat": "Dosya biçimi tanınmıyor veya bu sürümle uyumsuz",
   "err.vault.wrongFilePassword": "Dosya parolası yanlış veya dosya bozuk",
   "err.vault.wrongPassword": "Ana parola yanlış",
-  "err.drag.start": "Sürükleme başlatılamadı: {error}"
+  "err.drag.start": "Sürükleme başlatılamadı: {error}",
+  "err.editor.alreadyOpen": "Dosya başka bir düzenleme oturumunda açık.",
+  "err.editor.conflict": "Sunucudaki dosya değişti. Yerel taslak korundu.",
+  "err.editor.draftChanged": "Taslak önizlemeden sonra değişti. Yeni farkı inceleyin.",
+  "err.editor.reviewMissing": "Düzenleme oturumu bulunamadı."
 }

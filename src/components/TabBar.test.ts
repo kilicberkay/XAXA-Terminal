@@ -182,39 +182,40 @@ describe("TabBar — kapatma", () => {
 });
 
 describe("TabBar — sürükleyerek sıralama", () => {
-  it("bir sekmeyi diğerinin üzerine bırakmak sırayı değiştirir", async () => {
+  it("bir sekmeyi diğerinin üzerine pointer ile sürüklemek sırayı değiştirir", async () => {
     render(TabBar);
-    await fireEvent.dragStart(tabGroup("bash"));
-    await fireEvent.dragOver(tabGroup("SFTP: web-1"));
-    await fireEvent.drop(tabGroup("SFTP: web-1"));
+    expect(tabGroup("bash").getAttribute("draggable")).toBeNull();
+    await fireEvent.pointerDown(tabGroup("bash"), { button: 0, clientX: 10, clientY: 10, pointerId: 1 });
+    await fireEvent.pointerMove(tabGroup("SFTP: web-1"), { clientX: 200, clientY: 10, pointerId: 1, buttons: 1 });
+    await fireEvent.pointerUp(tabGroup("SFTP: web-1"), { clientX: 200, clientY: 10, pointerId: 1 });
     expect(app.order).toEqual(["t2", "t3", "t1"]);
     expect(tabTitles()).toEqual(["web-1", "SFTP: web-1", "bash"]);
   });
 
   it("aynı yere bırakmak veya sürüklemesiz bırakma sırayı değiştirmez", async () => {
     render(TabBar);
-    await fireEvent.dragStart(tabGroup("web-1"));
-    await fireEvent.drop(tabGroup("web-1"));
-    await fireEvent.drop(tabGroup("bash"));
+    await fireEvent.pointerDown(tabGroup("web-1"), { button: 0, clientX: 10, clientY: 10, pointerId: 1 });
+    await fireEvent.pointerMove(tabGroup("web-1"), { clientX: 20, clientY: 10, pointerId: 1, buttons: 1 });
+    await fireEvent.pointerUp(tabGroup("web-1"), { clientX: 20, clientY: 10, pointerId: 1 });
+    await fireEvent.pointerUp(tabGroup("bash"), { clientX: 20, clientY: 10, pointerId: 1 });
     expect(app.order).toEqual(["t1", "t2", "t3"]);
   });
 
-  it("iptal edilen sürükleme sonraki bırakmayı etkilemez", async () => {
+  it("pointercancel ile iptal edilen sürükleme sonraki bırakmayı etkilemez", async () => {
     render(TabBar);
-    await fireEvent.dragStart(tabGroup("bash"));
-    await fireEvent.dragEnd(tabGroup("bash"));
-    await fireEvent.drop(tabGroup("SFTP: web-1"));
+    await fireEvent.pointerDown(tabGroup("bash"), { button: 0, clientX: 10, clientY: 10, pointerId: 1 });
+    await fireEvent.pointerMove(tabGroup("SFTP: web-1"), { clientX: 200, clientY: 10, pointerId: 1, buttons: 1 });
+    await fireEvent.pointerCancel(window, { pointerId: 1 });
+    await fireEvent.pointerUp(tabGroup("SFTP: web-1"), { clientX: 200, clientY: 10, pointerId: 1 });
     expect(app.order).toEqual(["t1", "t2", "t3"]);
   });
 
-  it("sürüklemede sekme kimliği aktarılır ve dragover bırakmaya izin verir", async () => {
+  it("sürükleme eşiğinin altındaki hareket sırayı değiştirmez", async () => {
     render(TabBar);
-    const setData = vi.fn();
-    await fireEvent.dragStart(tabGroup("web-1"), { dataTransfer: { setData } });
-    expect(setData).toHaveBeenCalledWith("text/plain", "t2");
-    const over = new Event("dragover", { bubbles: true, cancelable: true });
-    tabGroup("bash").dispatchEvent(over);
-    expect(over.defaultPrevented).toBe(true);
+    await fireEvent.pointerDown(tabGroup("bash"), { button: 0, clientX: 10, clientY: 10, pointerId: 1 });
+    await fireEvent.pointerMove(tabGroup("SFTP: web-1"), { clientX: 12, clientY: 10, pointerId: 1, buttons: 1 });
+    await fireEvent.pointerUp(tabGroup("SFTP: web-1"), { clientX: 12, clientY: 10, pointerId: 1 });
+    expect(app.order).toEqual(["t1", "t2", "t3"]);
   });
 });
 

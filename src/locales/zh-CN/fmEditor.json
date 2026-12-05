@@ -28,5 +28,19 @@
   "fmEditor.extHelp": "您在编辑器中保存的更改会自动上传到服务器。",
   "fmEditor.extStopLabel": "停止监视 {name}",
   "fmEditor.extStopTitle": "停止监视并删除临时文件",
-  "fmEditor.extStop": "停止"
+  "fmEditor.extStop": "停止",
+  "fmEditor.reviewOpen": "编辑并审阅",
+  "fmEditor.reviewInspect": "审阅更改",
+  "fmEditor.reviewTitle": "远程文件更改",
+  "fmEditor.reviewDraft": "本地草稿",
+  "fmEditor.reviewRemote": "服务器版本",
+  "fmEditor.reviewBaseline": "原始版本",
+  "fmEditor.reviewSend": "保存到服务器",
+  "fmEditor.reviewPending": "草稿待提交",
+  "fmEditor.reviewOffline": "连接已断开",
+  "fmEditor.reviewOfflineTitle": "离线草稿",
+  "fmEditor.reviewConflict": "服务器上的文件已更改。本地草稿已保留。",
+  "fmEditor.reviewCopy": "复制草稿",
+  "fmEditor.reviewDiscard": "丢弃草稿",
+  "fmEditor.reviewDiscardConfirm": "丢弃本地编辑副本？"
 }

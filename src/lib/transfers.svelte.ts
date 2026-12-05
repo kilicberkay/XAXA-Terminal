@@ -1,4 +1,5 @@
 // SFTP aktarım kuyruğu: en fazla settings.transferParallel aktarım aynı anda çalışır; ilerleme transfer-progress olayından gelir.
+import { untrack } from "svelte";
 import { api, onTransferProgress } from "./api";
 import { t as tr } from "./i18n.svelte";
 import { settings } from "./settings.svelte";
@@ -40,7 +41,7 @@ function record({ connId, direction, name, from, to, status, error }: Transfer) 
 const onFinish = new Map<string, () => void>();
 const cancelRequested = new Set<string>();
 const pauseRequested = new Set<string>();
-let listening = false;
+let listening: Promise<unknown> | null = null;
 
 let parallel = settings.transferParallel;
 let limits = "0/0"; // Rust tarafı sınırsız başlar: açılışta yalnızca kayıtlı sınır varsa gönderilir
@@ -49,29 +50,36 @@ $effect.root(() => {
   // Paralellik artınca bekleyenler hemen başlar (ilk çalıştırmada değil: sıraya alma zaten başlatır)
   $effect(() => {
     const n = settings.transferParallel;
-    if (n > parallel) pump();
+    if (n > parallel) untrack(() => pump());
     parallel = n;
   });
   // Hız sınırı tüm aktarımlar için ortak; çalışanlara da anında uygulanır
   $effect(() => {
     const down = settings.limitDownKBps * 1024;
     const up = settings.limitUpKBps * 1024;
-    if (`${down}/${up}` === limits) return;
-    limits = `${down}/${up}`;
-    api.transferSetLimits(down, up).catch((e) => console.error("hız sınırı uygulanamadı:", e));
+    const next = `${down}/${up}`;
+    if (next === limits) return;
+    api.transferSetLimits(down, up).then(
+      () => {
+        if (`${settings.limitDownKBps * 1024}/${settings.limitUpKBps * 1024}` === next) limits = next;
+      },
+      (e) => console.error("hız sınırı uygulanamadı:", e),
+    );
   });
 });
 
-function listenProgress(): void {
-  if (listening) return;
-  listening = true;
-  onTransferProgress((p) => {
+function listenProgress(): Promise<unknown> {
+  listening ??= onTransferProgress((p) => {
     const t = transfers.find((x) => x.id === p.transferId);
     if (!t || t.status !== "running") return;
     t.done = p.done;
     t.total = p.total;
     t.current = p.current;
-  }).catch((e) => console.error("transfer-progress dinlenemedi:", e));
+  }).catch((e) => {
+    listening = null;
+    console.error("transfer-progress dinlenemedi:", e);
+  });
+  return listening;
 }
 
 export function enqueue(
@@ -79,7 +87,7 @@ export function enqueue(
   onDone?: () => void,
   held = false,
 ): Transfer {
-  listenProgress();
+  void listenProgress();
   const id = crypto.randomUUID();
   const index = transfers.length;
   transfers.push({ resume: false, ...t, id, status: held ? "paused" : "queued", done: 0, total: 0, current: "", error: null, startedAt: 0 });
@@ -105,12 +113,14 @@ async function run(t: Transfer): Promise<void> {
   t.startedAt = Date.now();
   t.error = null;
   try {
+    await listenProgress();
     if (t.direction === "upload") await api.sftpUpload(t.connId, t.from, t.to, t.id, t.resume);
     else await api.sftpDownload(t.connId, t.from, t.to, t.id, t.resume);
     t.status = "done";
     if (t.total) t.done = t.total;
   } catch (e) {
     if (cancelRequested.has(t.id)) {
+      if (pauseRequested.has(t.id) || e === PAUSED) discard(t.id);
       t.status = "cancelled";
     } else if (pauseRequested.has(t.id) || e === PAUSED) {
       t.status = "paused";
@@ -210,6 +220,19 @@ export function clearFinished(connId: string): void {
       // Başarısız aktarımın parçası yeniden deneme için saklanıyordu; listeden çıkınca silinir
       if (t.status === "error") discard(t.id);
       onFinish.delete(t.id);
+      transfers.splice(i, 1);
+    }
+  }
+}
+
+/** Bağlantı kapandığında o bağlantıya ait çalışmayan aktarımları ve bitiş geri çağrılarını temizler */
+export function dropConnTransfers(connId: string): void {
+  for (let i = transfers.length - 1; i >= 0; i--) {
+    const t = transfers[i];
+    if (t.connId !== connId) continue;
+    onFinish.delete(t.id);
+    if (t.status !== "running") {
+      if (t.status === "paused" || t.status === "error") discard(t.id);
       transfers.splice(i, 1);
     }
   }

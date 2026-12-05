@@ -139,5 +139,9 @@
   "err.vault.unknownFormat": "Formato de archivo no reconocido o incompatible con esta versión",
   "err.vault.wrongFilePassword": "Contraseña del archivo incorrecta o archivo dañado",
   "err.vault.wrongPassword": "Contraseña maestra incorrecta",
-  "err.drag.start": "No se pudo iniciar el arrastre: {error}"
+  "err.drag.start": "No se pudo iniciar el arrastre: {error}",
+  "err.editor.alreadyOpen": "Este archivo está abierto en otra sesión de edición.",
+  "err.editor.conflict": "El archivo del servidor cambió. Tu borrador local se conserva.",
+  "err.editor.draftChanged": "El borrador cambió después de la vista previa. Revisa los cambios nuevos.",
+  "err.editor.reviewMissing": "No se encontró la sesión de edición."
 }

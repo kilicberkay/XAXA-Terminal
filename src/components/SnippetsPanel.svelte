@@ -74,7 +74,7 @@
             aria-label={t(s.execute ? "snippets.runLabel" : "snippets.typeLabel", { name: s.name })}
             onclick={() => onRun(s.command, s.execute)}
           >
-            <Icon name={s.execute ? "play" : "terminal"} size={13} class="text-muted" />
+            <Icon name={s.execute ? "play" : "terminal"} size={13} class="text-muted {s.execute ? 'rtl:-scale-x-100' : ''}" />
             <span class="min-w-0 flex-1">
               <span class="block truncate text-fg">{s.name}</span>
               <span class="block truncate font-mono text-[11px] text-muted" dir="ltr">{s.command.split("\n")[0]}</span>

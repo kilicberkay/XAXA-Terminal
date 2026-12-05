@@ -27,8 +27,8 @@ export const OSC7_HOOK =
   "elif [ -n \"$BASH_VERSION\" ]; then case \";${PROMPT_COMMAND[*]-};\" in *__xaxa_osc7*) ;; " +
   "*) PROMPT_COMMAND=\"__xaxa_osc7${PROMPT_COMMAND:+;$PROMPT_COMMAND}\";; esac; fi\r";
 
-/** Kontrol karakteri içeren yol terminale yazılırsa satır düzenleyici komutu gibi yorumlanabilir */
-export const unsafeForTerminal = (path: string): boolean => /[\x00-\x1f\x7f]/.test(path);
+/** Kontrol karakteri, ters eğik çizgi (fish) veya ünlem (csh/tcsh) içeren yol terminale yazılırsa güvensiz yorumlanabilir */
+export const unsafeForTerminal = (path: string): boolean => /[\x00-\x1f\x7f\\!]/.test(path);
 
 /** ` cd -- '<yol>'` + Enter; tek tırnak `'\''` ile kaçırılır, baştaki boşluk geçmişe girmesin diye */
 export const cdLine = (path: string): string => ` cd -- '${path.replaceAll("'", "'\\''")}'\r`;

@@ -139,5 +139,9 @@
   "err.vault.unknownFormat": "文件格式无法识别，或与当前版本不兼容",
   "err.vault.wrongFilePassword": "文件密码错误，或文件已损坏",
   "err.vault.wrongPassword": "主密码错误",
-  "err.drag.start": "无法开始拖动：{error}"
+  "err.drag.start": "无法开始拖动：{error}",
+  "err.editor.alreadyOpen": "此文件已在另一个编辑会话中打开。",
+  "err.editor.conflict": "服务器上的文件已更改。本地草稿已保留。",
+  "err.editor.draftChanged": "草稿在预览后已更改。请审阅新的更改。",
+  "err.editor.reviewMissing": "找不到编辑会话。"
 }

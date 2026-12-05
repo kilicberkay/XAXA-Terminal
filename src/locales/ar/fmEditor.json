@@ -38,5 +38,19 @@
   "fmEditor.extHelp": "التغييرات التي تحفظها في المحرر تُرفع إلى الخادم تلقائيًا.",
   "fmEditor.extStopLabel": "إيقاف مراقبة {name}",
   "fmEditor.extStopTitle": "إيقاف المراقبة وحذف الملف المؤقت",
-  "fmEditor.extStop": "إيقاف"
+  "fmEditor.extStop": "إيقاف",
+  "fmEditor.reviewOpen": "تحرير مع المراجعة",
+  "fmEditor.reviewInspect": "مراجعة التغييرات",
+  "fmEditor.reviewTitle": "تغييرات الملف البعيد",
+  "fmEditor.reviewDraft": "المسودة المحلية",
+  "fmEditor.reviewRemote": "نسخة الخادم",
+  "fmEditor.reviewBaseline": "النسخة الأصلية",
+  "fmEditor.reviewSend": "حفظ على الخادم",
+  "fmEditor.reviewPending": "مسودة في الانتظار",
+  "fmEditor.reviewOffline": "انقطع الاتصال",
+  "fmEditor.reviewOfflineTitle": "مسودات دون اتصال",
+  "fmEditor.reviewConflict": "تغيّر الملف على الخادم. ما زالت مسودتك المحلية محفوظة.",
+  "fmEditor.reviewCopy": "نسخ المسودة",
+  "fmEditor.reviewDiscard": "حذف المسودة",
+  "fmEditor.reviewDiscardConfirm": "هل تريد حذف نسخة التحرير المحلية؟"
 }

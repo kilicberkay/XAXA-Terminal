@@ -25,6 +25,8 @@ function waveFrames(x: number, y: number, cover: number): Keyframe[] {
   return frames;
 }
 
+let currentSeq = 0;
+
 export function reveal(apply: () => void | Promise<void>, origin?: Element | null): void {
   const root = document.documentElement;
   const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -38,23 +40,27 @@ export function reveal(apply: () => void | Promise<void>, origin?: Element | nul
   const y = box.top + box.height / 2;
   const cover = Math.hypot(Math.max(x, innerWidth - x), Math.max(y, innerHeight - y));
 
+  const seq = ++currentSeq;
   root.classList.add("theme-reveal");
   let transition: ViewTransition;
   try {
     transition = document.startViewTransition(apply);
   } catch {
-    root.classList.remove("theme-reveal");
+    if (seq === currentSeq) root.classList.remove("theme-reveal");
     void apply();
     return;
   }
   transition.ready
-    .then(() =>
+    .then(() => {
+      if (seq !== currentSeq) return;
       root.animate(waveFrames(x, y, cover), {
         duration: WAVE.duration,
         easing: "linear",
         pseudoElement: "::view-transition-new(root)",
-      }),
-    )
+      });
+    })
     .catch(() => {});
-  transition.finished.catch(() => {}).then(() => root.classList.remove("theme-reveal"));
+  transition.finished.catch(() => {}).then(() => {
+    if (seq === currentSeq) root.classList.remove("theme-reveal");
+  });
 }

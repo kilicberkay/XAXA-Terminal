@@ -383,4 +383,37 @@ describe("TerminalTab — erişilebilirlik", () => {
     expect(localStorage.getItem("xaxa.sideDual")).toBe("1");
     expect(screen.getByRole("region", { name: "Yerel dosyalar" })).toBeTruthy();
   });
+
+  it("kayıt menüsü Esc ile kapanınca odak açan düğmeye döner", async () => {
+    await mountLocal();
+    const opener = btn("Oturumu kaydet…");
+    await fireEvent.click(opener);
+    const menu = screen.getByRole("menu");
+    await fireEvent.keyDown(menu, { key: "Escape" });
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(document.activeElement).toBe(opener);
+  });
+
+  it("yan panel boyutlandırması pointercancel ile dinleyicileri temizler", async () => {
+    localStorage.clear();
+    mockApi({
+      ssh_connect: () => ({ status: "connected", connId: "c1" }),
+      ssh_open_shell: () => "s1",
+      ssh_stats: () => Promise.reject("desteklenmiyor"),
+      sftp_home: () => "/root",
+      sftp_list: () => [],
+    });
+    quickConnect("root@sunucu");
+    const tab = app.tabs[0];
+    tab.sidePanel = true;
+    render(TerminalTab, { tab });
+    await flush();
+    const sep = screen.getByRole("separator", { name: "Dosya paneli genişliği" });
+    Object.defineProperty(sep.parentElement!, "clientWidth", { value: 1200, configurable: true });
+    await fireEvent.pointerDown(sep, { clientX: 300, pointerId: 1 });
+    await fireEvent.pointerCancel(sep, { pointerId: 1 });
+    const afterCancel = Number(sep.getAttribute("aria-valuenow"));
+    await fireEvent.pointerMove(sep, { clientX: 450, pointerId: 1 });
+    expect(Number(sep.getAttribute("aria-valuenow"))).toBe(afterCancel);
+  });
 });

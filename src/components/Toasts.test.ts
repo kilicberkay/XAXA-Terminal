@@ -5,7 +5,7 @@ import { toast, toasts } from "../lib/toast.svelte";
 import Toasts from "./Toasts.svelte";
 import { expectAccessibleNames } from "./test-utils";
 
-const region = () => screen.getByRole("status");
+const region = () => screen.getByRole("status", { hidden: true });
 const items = () => [...region().querySelectorAll(".toast")] as HTMLElement[];
 const texts = () => items().map((t) => t.querySelector("p")?.textContent);
 const iconClass =(el: HTMLElement) => el.querySelector("svg")?.getAttribute("class") ?? "";
@@ -97,5 +97,23 @@ describe("Toasts", () => {
     expect(texts()).toEqual(["Yeni"]);
     await vi.advanceTimersByTimeAsync(900);
     expect(items()).toHaveLength(0);
+  });
+
+  it("popover='manual' ile üst katmana çıkar ve bildirimler bitince kapanır", async () => {
+    render(Toasts);
+    const el = region();
+    expect(el.getAttribute("popover")).toBe("manual");
+    const showSpy = vi.spyOn(el, "showPopover");
+    const hideSpy = vi.spyOn(el, "hidePopover");
+
+    toast("Üst katman");
+    await tick();
+    expect(showSpy).toHaveBeenCalledTimes(1);
+    expect(el.hasAttribute("data-popover-open")).toBe(true);
+
+    await fireEvent.click(screen.getByRole("button", { name: "Bildirimi kapat" }));
+    await tick();
+    expect(hideSpy).toHaveBeenCalledTimes(1);
+    expect(el.hasAttribute("data-popover-open")).toBe(false);
   });
 });

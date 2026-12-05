@@ -32,5 +32,19 @@
   "fmEditor.extHelp": "As alterações salvas no editor são enviadas ao servidor automaticamente.",
   "fmEditor.extStopLabel": "Parar de monitorar {name}",
   "fmEditor.extStopTitle": "Parar de monitorar e excluir o arquivo temporário",
-  "fmEditor.extStop": "Parar"
+  "fmEditor.extStop": "Parar",
+  "fmEditor.reviewOpen": "Editar com revisão",
+  "fmEditor.reviewInspect": "Revisar alterações",
+  "fmEditor.reviewTitle": "Alterações no arquivo remoto",
+  "fmEditor.reviewDraft": "Rascunho local",
+  "fmEditor.reviewRemote": "Versão do servidor",
+  "fmEditor.reviewBaseline": "Versão original",
+  "fmEditor.reviewSend": "Salvar no servidor",
+  "fmEditor.reviewPending": "Rascunho pendente",
+  "fmEditor.reviewOffline": "Conexão interrompida",
+  "fmEditor.reviewOfflineTitle": "Rascunhos offline",
+  "fmEditor.reviewConflict": "O arquivo no servidor mudou. Seu rascunho local foi mantido.",
+  "fmEditor.reviewCopy": "Copiar rascunho",
+  "fmEditor.reviewDiscard": "Descartar rascunho",
+  "fmEditor.reviewDiscardConfirm": "Descartar a cópia de edição local?"
 }

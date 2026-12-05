@@ -96,7 +96,8 @@
     {:else if !shown.length}
       <p class="empty">{t("security.khNoMatch")}</p>
     {:else}
-      <table class="table table-dense">
+      <div class="overflow-x-auto">
+        <table class="table table-dense">
         <thead>
           <tr>
             <th>{t("security.khHost")}</th>
@@ -138,6 +139,7 @@
           {/each}
         </tbody>
       </table>
+      </div>
     {/if}
   </div>
   {#snippet footer()}

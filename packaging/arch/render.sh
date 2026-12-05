@@ -37,6 +37,7 @@ fi
   kv arch "${arch[@]}"
   kv license "${license[@]}"
   kv depends "${depends[@]}"
+  kv optdepends "${optdepends[@]}"
   kv provides "${provides[@]}"
   kv conflicts "${conflicts[@]}"
   kv options "${options[@]}"

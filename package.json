@@ -1,7 +1,7 @@
 {
   "name": "xaxa-terminal",
   "version": "0.3.0",
-  "description": "XAXA Terminal: SSH, SFTP ve yerel terminal istemcisi",
+  "description": "Privacy-first, local-only SSH, SFTP, and local terminal client",
   "author": "Berkay KILIÇ",
   "homepage": "https://github.com/kilicberkay/xaxa-terminal",
   "repository": {
@@ -17,7 +17,7 @@
     "build": "vite build",
     "check": "svelte-check --tsconfig ./tsconfig.json",
     "tauri": "tauri",
-    "test": "node --test \"src/**/*.test.mjs\" && vitest run"
+    "test": "vitest run"
   },
   "license": "MIT",
   "dependencies": {

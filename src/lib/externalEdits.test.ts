@@ -60,6 +60,16 @@ describe("açma", () => {
     expect(m.externalEdits).toHaveLength(1);
   });
 
+  it("closed olayı invoke dönmeden gelirse hayalet kayıt eklenmez", async () => {
+    io.handlers.external_edit_open = async () => {
+      await ev({ status: "opened" });
+      await ev({ status: "closed" });
+      return "e1";
+    };
+    await m.openExternal("c1", "/etc/nginx/nginx.conf");
+    expect(m.externalEdits).toEqual([]);
+  });
+
   it("açma hatası bildirilir, liste değişmez", async () => {
     io.handlers.external_edit_open = () => Promise.reject("editör bulunamadı");
     await m.openExternal("c1", "/a");

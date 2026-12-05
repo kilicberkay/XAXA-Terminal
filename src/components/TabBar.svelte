@@ -22,10 +22,58 @@
   const DOT = { connecting: "bg-warning animate-pulse", connected: "bg-success", closed: "bg-muted" };
 
   const ordered = $derived(app.order.map((id) => app.tabs.find((t) => t.id === id)).filter((t) => t !== undefined));
-  let dragFrom = -1;
+  const DRAG_THRESHOLD = 4;
+  let press: { x: number; y: number; from: number; pointer: number } | null = null;
+  let dragging = $state(false);
   let dropAt = $state(-1);
+  let suppressClick = false;
   let strip: HTMLDivElement | undefined = $state();
   let menu = $state<{ x: number; y: number; items: MenuItem[]; opener: HTMLElement } | null>(null);
+
+  function tabIndexAt(e: PointerEvent): number {
+    const el = document.elementFromPoint
+      ? document.elementFromPoint(e.clientX, e.clientY)
+      : e.target instanceof Element ? e.target : null;
+    const tabEl = el?.closest<HTMLElement>("[data-tab-index]");
+    if (!tabEl || !strip?.contains(tabEl)) return -1;
+    const idx = Number(tabEl.dataset.tabIndex);
+    return Number.isInteger(idx) ? idx : -1;
+  }
+
+  function onTabPointerDown(e: PointerEvent, index: number): void {
+    if (e.button !== 0) return;
+    if ((e.target as Element | null)?.closest("[data-tab-close]")) return;
+    press = { x: e.clientX, y: e.clientY, from: index, pointer: e.pointerId };
+  }
+
+  function endDrag(): void {
+    press = null;
+    dragging = false;
+    dropAt = -1;
+  }
+
+  function onWindowPointerMove(e: PointerEvent): void {
+    if (!press || e.pointerId !== press.pointer) return;
+    if (e.pointerType === "mouse" && !(e.buttons & 1)) return endDrag();
+    if (!dragging) {
+      if (Math.hypot(e.clientX - press.x, e.clientY - press.y) < DRAG_THRESHOLD) return;
+      dragging = true;
+    }
+    dropAt = tabIndexAt(e);
+  }
+
+  function onWindowPointerUp(e: PointerEvent): void {
+    if (!press || e.pointerId !== press.pointer) return;
+    const from = press.from;
+    const wasDragging = dragging;
+    const hit = wasDragging ? tabIndexAt(e) : -1;
+    const target = hit >= 0 ? hit : dropAt;
+    endDrag();
+    if (!wasDragging) return;
+    suppressClick = true;
+    setTimeout(() => (suppressClick = false));
+    if (target >= 0 && target !== from) moveTab(from, target);
+  }
 
   function openMenu(tab: Tab, x: number, y: number, opener: HTMLElement): void {
     const items: MenuItem[] = [{ label: t("tabMenu.close"), icon: "x", run: () => closeTab(tab.id) }];
@@ -49,6 +97,13 @@
     strip?.querySelector(`[data-tab="${CSS.escape(id ?? "")}"]`)?.scrollIntoView({ block: "nearest", inline: "nearest" });
   });
 </script>
+
+<svelte:window
+  onpointermove={onWindowPointerMove}
+  onpointerup={onWindowPointerUp}
+  onpointercancel={endDrag}
+  onblur={endDrag}
+/>
 
 <header class="flex h-10 shrink-0 items-stretch border-b border-line bg-page">
   <div class="flex items-center px-1.5">
@@ -77,27 +132,13 @@
       {@const st = tabStatus(tab)}
       <div
         data-tab={tab.id}
+        data-tab-index={i}
         class="group relative flex w-48 max-w-56 min-w-28 shrink items-center border-e border-line text-sm transition-colors {active
           ? 'bg-surface text-fg-strong'
           : 'text-subtle hover:bg-wash hover:text-fg'} {i === 0 ? 'border-s' : ''}"
-        draggable="true"
         role="group"
         aria-label={tab.title}
-        ondragstart={(e) => {
-          dragFrom = i;
-          e.dataTransfer?.setData("text/plain", tab.id);
-        }}
-        ondragover={(e) => {
-          e.preventDefault();
-          dropAt = i;
-        }}
-        ondragleave={() => (dropAt = -1)}
-        ondrop={(e) => {
-          e.preventDefault();
-          if (dragFrom >= 0 && dragFrom !== i) moveTab(dragFrom, i);
-          dragFrom = dropAt = -1;
-        }}
-        ondragend={() => (dragFrom = dropAt = -1)}
+        onpointerdown={(e) => onTabPointerDown(e, i)}
       >
         {#if active}<span class="absolute inset-x-0 top-0 h-0.5 bg-primary-500"></span>{/if}
         {#if dropAt === i}<span class="absolute inset-y-1 -start-px w-0.5 rounded-full bg-primary-500"></span>{/if}
@@ -106,7 +147,9 @@
           class="flex h-full min-w-0 flex-1 items-center gap-2 pe-1 ps-3 focus-visible:-outline-offset-2"
           aria-current={active ? "page" : undefined}
           title={tab.title}
-          onclick={() => (app.activeId = tab.id)}
+          onclick={() => {
+            if (!suppressClick) app.activeId = tab.id;
+          }}
           oncontextmenu={(e) => {
             e.preventDefault();
             openMenu(tab, e.clientX, e.clientY, e.currentTarget);
@@ -129,6 +172,7 @@
         </button>
         <button
           type="button"
+          data-tab-close
           class="btn-icon me-1 size-6 {active ? '' : 'opacity-0 group-focus-within:opacity-100 group-hover:opacity-100'}"
           aria-label={t("tabs.closeTab", { title: tab.title })}
           title={t("tabs.closeShortcut", { keys: "Ctrl+Shift+W" })}

@@ -1,4 +1,4 @@
-//! Harici editör: uzak dosya geçici klasöre indirilir, yerel editörde açılır ve her kayıtta geri yüklenir.
+//! Harici editör: geçici yerel kopyayı izler, otomatik yükler veya inceleme için bekletir.
 use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
@@ -10,6 +10,7 @@ use std::time::{Duration, SystemTime};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, Runtime, State};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
+use tokio::sync::Mutex as AsyncMutex;
 
 use crate::sftp::{self, SftpState, io_err, sftp_err};
 use crate::ssh::SshState;
@@ -24,6 +25,8 @@ const SETTLE: Duration = Duration::from_millis(500);
 #[serde(rename_all = "lowercase")]
 enum Status {
     Opened,
+    Draft,
+    Offline,
     Uploading,
     Uploaded,
     Error,
@@ -63,11 +66,27 @@ struct Edit {
     info: Arc<EditInfo>,
     dir: PathBuf,
     stop: Arc<AtomicBool>,
+    review: Option<Arc<AsyncMutex<Review>>>,
+}
+
+struct Review {
+    local: PathBuf,
+    target: String,
+    baseline: String,
+}
+
+#[derive(Serialize)]
+pub struct ReviewPreview {
+    baseline: String,
+    draft: String,
+    remote: Option<String>,
+    issue: Option<String>,
 }
 
 #[derive(Default)]
 pub struct EditState {
     edits: Mutex<HashMap<String, Edit>>,
+    opening: AsyncMutex<()>,
 }
 
 /// İzleme görevi bayrağı en geç bir turda görür; süren bir yükleme (rename adımları) yarıda kesilmez.
@@ -88,13 +107,20 @@ fn remove_dir(dir: &Path) {
 /// ssh.rs bağlantı kapandığında çağırır: bu bağlantının tüm düzenlemelerini durdurur.
 pub fn drop_conn<R: Runtime>(app: &AppHandle<R>, state: &EditState, conn_id: &str) {
     let mut map = state.edits.lock().unwrap();
+    let reviews: Vec<_> = map.values()
+        .filter(|edit| edit.info.conn_id == conn_id && edit.review.is_some())
+        .map(|edit| edit.info.clone())
+        .collect();
     let ids: Vec<String> = map
         .iter()
-        .filter(|(_, e)| e.info.conn_id == conn_id)
+        .filter(|(_, e)| e.info.conn_id == conn_id && e.review.is_none())
         .map(|(id, _)| id.clone())
         .collect();
     let edits: Vec<Edit> = ids.iter().filter_map(|id| map.remove(id)).collect();
     drop(map);
+    for info in reviews {
+        info.emit(app, Status::Offline, None);
+    }
     for e in edits {
         finish(app, e, Some("err.ssh.closed".into()));
     }
@@ -120,11 +146,13 @@ pub async fn external_edit_open(
     app: AppHandle,
     ssh: State<'_, SshState>,
     st: State<'_, SftpState>,
-    edits: State<'_, EditState>,
     conn_id: String,
     remote_path: String,
     editor: Option<String>,
+    review: Option<bool>,
 ) -> CmdResult<String> {
+    let edits = app.state::<EditState>();
+    let review = review.unwrap_or(false);
     let editor = match editor.as_deref().map(str::trim) {
         None | Some("") => None,
         Some(e) => Some(resolve_editor(e, std::env::var_os("PATH").as_deref())?),
@@ -136,8 +164,28 @@ pub async fn external_edit_open(
     if editor.is_none() && runs_when_opened(name) {
         return Err("err.editor.executable".into());
     }
+    let local_name = sanitize_temp_name(name);
 
+    let _opening = edits.opening.lock().await;
     let s = sftp::session(&ssh, &st, &conn_id).await?;
+    let target = if review {
+        Some(s.canonicalize(&remote_path).await.map_err(sftp_err)?)
+    } else {
+        None
+    };
+    {
+        let active = edits.edits.lock().unwrap();
+        if let Some((id, edit)) = active.iter().find(|(_, edit)| {
+            edit.info.conn_id == conn_id && edit.info.remote_path == remote_path
+                && (review || edit.review.is_some())
+        }) {
+            if review && edit.review.is_some() {
+                launch(editor.as_deref(), &edit.dir.join(&local_name))?;
+                return Ok(id.clone());
+            }
+            return Err("err.editor.alreadyOpen".into());
+        }
+    }
     let meta = s.metadata(&remote_path).await.map_err(sftp_err)?;
     if meta.is_dir() {
         return Err("err.editor.folder".into());
@@ -148,16 +196,23 @@ pub async fn external_edit_open(
 
     let edit_id = uuid::Uuid::new_v4().to_string();
     let dir = edits_root(&app)?.join(&edit_id);
-    let local = dir.join(name);
+    let local = dir.join(&local_name);
     let prepared = async {
         make_dir(&dir).await?;
-        download(s.open(&remote_path).await.map_err(sftp_err)?, &local).await?;
+        let review = if let Some(target) = target {
+            let baseline = sftp::read_text(&s, &target).await?;
+            download(baseline.as_bytes(), &local).await?;
+            Some(Arc::new(AsyncMutex::new(Review { local: local.clone(), target, baseline })))
+        } else {
+            download(s.open(&remote_path).await.map_err(sftp_err)?, &local).await?;
+            None
+        };
         let first = stamp(&local).await;
         launch(editor.as_deref(), &local)?;
-        Ok::<_, String>(first)
+        Ok::<_, String>((first, review))
     }
     .await;
-    let first = match prepared {
+    let (first, review_state) = match prepared {
         Ok(f) => f,
         Err(e) => {
             remove_dir(&dir);
@@ -175,6 +230,7 @@ pub async fn external_edit_open(
         info: info.clone(),
         dir,
         stop: stop.clone(),
+        review: review_state,
     };
     edits.edits.lock().unwrap().insert(edit_id.clone(), edit);
     let emit = {
@@ -186,11 +242,15 @@ pub async fn external_edit_open(
         let (app, info, local) = (up_app.clone(), up_info.clone(), up_local.clone());
         async move { upload(&app, &info, &local).await }
     };
-    tokio::spawn(watch(local, first, stop, emit, reupload));
+    tokio::spawn(watch(local, first, stop, emit, reupload, review));
     info.emit(&app, Status::Opened, None);
 
     // Bağlantı bu arada kapandıysa drop_conn bu kaydı görmemiştir.
     if ssh.handle(&conn_id).is_err() {
+        if review {
+            info.emit(&app, Status::Offline, None);
+            return Ok(edit_id);
+        }
         if let Some(e) = edits.edits.lock().unwrap().remove(&edit_id) {
             finish(&app, e, Some("err.ssh.closed".into()));
         }
@@ -201,10 +261,87 @@ pub async fn external_edit_open(
 
 #[tauri::command]
 pub async fn external_edit_stop<R: Runtime>(app: AppHandle<R>, edits: State<'_, EditState>, edit_id: String) -> CmdResult<()> {
+    let review = edits.edits.lock().unwrap().get(&edit_id).and_then(|edit| edit.review.clone());
+    let _review = match &review {
+        Some(review) => Some(review.lock().await),
+        None => None,
+    };
     let edit = edits.edits.lock().unwrap().remove(&edit_id);
     if let Some(e) = edit {
         finish(&app, e, None);
     }
+    Ok(())
+}
+
+type ReviewHandle = (Arc<EditInfo>, Arc<AtomicBool>, Arc<AsyncMutex<Review>>);
+
+fn review_edit(edits: &EditState, id: &str) -> CmdResult<ReviewHandle> {
+    let active = edits.edits.lock().unwrap();
+    let edit = active.get(id).ok_or("err.editor.reviewMissing")?;
+    let review = edit.review.clone().ok_or("err.editor.reviewMissing")?;
+    Ok((edit.info.clone(), edit.stop.clone(), review))
+}
+
+async fn draft_text(path: &Path) -> CmdResult<String> {
+    if !tokio::fs::symlink_metadata(path).await.map_err(io_err)?.is_file() {
+        return Err("err.fs.invalidPath".into());
+    }
+    let mut bytes = Vec::new();
+    tokio::fs::File::open(path).await.map_err(io_err)?
+        .take(sftp::TEXT_LIMIT + 1).read_to_end(&mut bytes).await.map_err(io_err)?;
+    if bytes.len() as u64 > sftp::TEXT_LIMIT {
+        return Err("err.sftp.tooBig".into());
+    }
+    String::from_utf8(bytes).map_err(|_| "err.sftp.notText".into())
+}
+
+#[tauri::command]
+pub async fn external_edit_preview(
+    ssh: State<'_, SshState>, st: State<'_, SftpState>, edits: State<'_, EditState>, edit_id: String,
+) -> CmdResult<ReviewPreview> {
+    tokio::task::spawn_blocking(|| crate::vault::read(|_| Ok(())))
+        .await
+        .map_err(|e| e.to_string())??;
+    let (info, stop, review) = review_edit(&edits, &edit_id)?;
+    let review = review.lock().await;
+    if stop.load(Ordering::Relaxed) {
+        return Err("err.editor.reviewMissing".into());
+    }
+    let draft = draft_text(&review.local).await?;
+    let remote = async {
+        let s = sftp::session(&ssh, &st, &info.conn_id).await?;
+        if s.canonicalize(&info.remote_path).await.map_err(sftp_err)? != review.target {
+            return Err("err.editor.conflict".into());
+        }
+        sftp::read_text(&s, &review.target).await
+    }.await;
+    let (remote, issue) = match remote {
+        Ok(text) => (Some(text), None),
+        Err(error) => (None, Some(error)),
+    };
+    Ok(ReviewPreview { baseline: review.baseline.clone(), draft, remote, issue })
+}
+
+#[tauri::command]
+pub async fn external_edit_save_review(
+    app: AppHandle, ssh: State<'_, SshState>, st: State<'_, SftpState>, edits: State<'_, EditState>,
+    edit_id: String, draft: String,
+) -> CmdResult<()> {
+    tokio::task::spawn_blocking(|| crate::vault::read(|_| Ok(())))
+        .await
+        .map_err(|e| e.to_string())??;
+    let (info, stop, review) = review_edit(&edits, &edit_id)?;
+    let mut review = review.lock().await;
+    if stop.load(Ordering::Relaxed) {
+        return Err("err.editor.reviewMissing".into());
+    }
+    if draft_text(&review.local).await? != draft {
+        return Err("err.editor.draftChanged".into());
+    }
+    let s = sftp::session(&ssh, &st, &info.conn_id).await?;
+    sftp::write_reviewed_text(&s, &info.remote_path, &review.target, &review.baseline, &draft).await?;
+    review.baseline = draft;
+    info.emit(&app, Status::Uploaded, None);
     Ok(())
 }
 
@@ -261,6 +398,7 @@ async fn watch<F: Future<Output = CmdResult<()>>>(
     stop: Arc<AtomicBool>,
     emit: impl Fn(Status, Option<String>),
     upload: impl Fn() -> F,
+    review: bool,
 ) {
     'poll: loop {
         tokio::time::sleep(POLL).await;
@@ -285,6 +423,10 @@ async fn watch<F: Future<Output = CmdResult<()>>>(
         }
         // Hata olsa da aynı sürüm tekrar denenmez; kullanıcı yeniden kaydedince yüklenir.
         last = Some(cur);
+        if review {
+            emit(Status::Draft, None);
+            continue;
+        }
         emit(Status::Uploading, None);
         let r = upload().await;
         if stop.load(Ordering::Relaxed) {
@@ -342,8 +484,22 @@ pub fn external_edit_local(path: String, editor: Option<String>) -> CmdResult<()
     }
 }
 
+/// Geçici yerel dosya adındaki Windows `cmd.exe` meta karakterlerini (`&`, `|`, `%`, `^`, `!`, `(`, `)`) temizler.
+fn sanitize_temp_name(name: &str) -> String {
+    name.chars()
+        .map(|c| match c {
+            '&' | '|' | '%' | '^' | '!' | '(' | ')' => '_',
+            _ => c,
+        })
+        .collect()
+}
+
 /// Varsayılan uygulamayla "açmak" bu türleri çalıştırır (ör. Windows'ta .bat); bunlar için editör seçilmeli.
 fn runs_when_opened(name: &str) -> bool {
+    runs_when_opened_for(name, std::env::consts::OS)
+}
+
+fn runs_when_opened_for(name: &str, os: &str) -> bool {
     // Windows sondaki nokta ve boşlukları atar ("a.bat." → "a.bat").
     let name = name.trim_end_matches(['.', ' ']);
     let ext = Path::new(name)
@@ -351,13 +507,21 @@ fn runs_when_opened(name: &str) -> bool {
         .and_then(OsStr::to_str)
         .unwrap_or_default()
         .to_ascii_lowercase();
-    let risky: &[&str] = if cfg!(windows) {
-        &[
-            "exe", "com", "bat", "cmd", "vbs", "vbe", "js", "jse", "wsf", "wsh", "msc", "ps1", "lnk", "url",
-            "hta", "reg", "scr", "msi", "msp", "cpl", "pif", "scf", "jar", "application", "appref-ms",
-        ]
-    } else {
-        &["desktop"]
+    let risky: &[&str] = match os {
+        "windows" => &[
+            "exe", "com", "bat", "cmd", "vbs", "vbe", "js", "jse", "wsf", "wsh", "msc", "ps1",
+            "ps1xml", "ps2", "ps2xml", "psc1", "psc2", "psd1", "psm1", "msh", "msh1", "msh2",
+            "mshxml", "msh1xml", "msh2xml", "lnk", "url", "hta", "reg", "scr", "msi", "msp",
+            "msu", "mst", "cpl", "pif", "scf", "sct", "shb", "shs", "jar", "gadget", "inf",
+            "ins", "isp", "job", "paf", "rgs", "u3p", "vb", "vbscript", "ws", "xbap", "chm",
+            "iso", "img", "vhd", "vhdx", "py", "pyw", "pyc", "pyo", "rb", "pl", "application",
+            "appref-ms", "settingcontent-ms", "library-ms", "searchconnector-ms",
+        ],
+        "macos" => &[
+            "command", "app", "terminal", "workflow", "scpt", "scptd", "applescript", "action",
+            "pkg", "mpkg", "dmg", "inetloc", "webloc",
+        ],
+        _ => &["desktop", "appimage"],
     };
     risky.contains(&ext.as_str())
 }
@@ -404,10 +568,15 @@ fn is_executable(p: &Path) -> bool {
 }
 
 fn launch(editor: Option<&Path>, file: &Path) -> CmdResult<()> {
-    // Windows'ta `cmd /c start` kullanılmaz: dosya adındaki cmd meta karakterleri komut çalıştırabilir.
+    // Windows'ta `cmd /c start` veya `explorer.exe` kullanılmaz: doğrudan metin editörü açılır.
     let mut cmd = match editor {
         Some(e) => Command::new(e),
-        None if cfg!(windows) => Command::new("explorer.exe"),
+        None if cfg!(target_os = "macos") => {
+            let mut c = Command::new("/usr/bin/open");
+            c.arg("-t");
+            c
+        }
+        None if cfg!(windows) => Command::new("notepad.exe"),
         None => Command::new("xdg-open"),
     };
     #[cfg(windows)]
@@ -455,7 +624,7 @@ mod tests {
             serde_json::json!({"editId": "e", "connId": "c", "remotePath": "/a", "status": "uploaded", "message": null})
         );
         crate::types::api_ts::assert_matches("ExternalEditEvent", &v);
-        let all = [Status::Opened, Status::Uploading, Status::Uploaded, Status::Error, Status::Closed];
+        let all = [Status::Opened, Status::Draft, Status::Offline, Status::Uploading, Status::Uploaded, Status::Error, Status::Closed];
         let names: Vec<_> = all.iter().map(|s| serde_json::to_value(s).unwrap()).collect();
         assert_eq!(names, crate::types::api_ts::union("ExternalEditStatus"));
     }
@@ -526,7 +695,7 @@ mod tests {
         std::fs::write(dir.join("dosya.txt"), "x").unwrap();
         let stop = Arc::new(AtomicBool::new(false));
         let info = Arc::new(EditInfo { edit_id: id.clone(), conn_id: conn.into(), remote_path: format!("/srv/{id}") });
-        let edit = Edit { info, dir: dir.clone(), stop: stop.clone() };
+        let edit = Edit { info, dir: dir.clone(), stop: stop.clone(), review: None };
         app.state::<EditState>().edits.lock().unwrap().insert(id.clone(), edit);
         (id, dir, stop)
     }
@@ -591,6 +760,7 @@ mod tests {
                     if text.starts_with("hata") { Err("bağlantı yok".to_string()) } else { Ok(()) }
                 }
             },
+            false,
         ));
         (log, uploads, task)
     }
@@ -695,6 +865,7 @@ mod tests {
                 tokio::time::sleep(Duration::from_secs(10)).await;
                 Ok(())
             },
+            false,
         ));
         std::fs::write(&f, "v22").unwrap();
         tokio::time::sleep(Duration::from_secs(3)).await;
@@ -784,11 +955,20 @@ mod tests {
     #[test]
     fn risky_types() {
         assert!(!runs_when_opened("notes.txt"));
-        if cfg!(windows) {
-            assert!(runs_when_opened("deploy.BAT"));
-            assert!(runs_when_opened("deploy.bat. "));
-        } else {
-            assert!(runs_when_opened("app.desktop"));
+        for name in ["deploy.BAT", "deploy.bat. ", "run.ps1xml", "script.chm", "disk.iso", "x.settingcontent-ms"] {
+            assert!(runs_when_opened_for(name, "windows"), "{name}");
         }
+        for name in ["run.command", "Tool.app", "init.terminal", "auto.workflow", "a.scpt"] {
+            assert!(runs_when_opened_for(name, "macos"), "{name}");
+        }
+        assert!(runs_when_opened_for("app.desktop", "linux"));
+        assert!(!runs_when_opened_for("notes.txt", "macos"));
+        assert!(!runs_when_opened_for("notes.txt", "windows"));
+    }
+
+    #[test]
+    fn temp_name_sanitizes_cmd_metachars() {
+        assert_eq!(sanitize_temp_name("a&b|c%d^e!f(g)h.txt"), "a_b_c_d_e_f_g_h.txt");
+        assert_eq!(sanitize_temp_name("normal-file_1.conf"), "normal-file_1.conf");
     }
 }

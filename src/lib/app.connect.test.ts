@@ -340,4 +340,24 @@ describe("hatalar ve diyalog yanıtı", () => {
     expect(await p).toBe("c1");
     expect(a.prompt.current).toBeNull();
   });
+
+  it("eşzamanlı SSH istemleri FIFO kuyruğuna alınır; ilki yanıtlanınca ikincisi gösterilir", async () => {
+    let n = 0;
+    a.io.handlers.ssh_connect = (args) => {
+      const req = args.req as { secret: string | null; host: string };
+      if (!req.secret) return { status: "needSecret", kind: "password", hop: "target" };
+      return { status: "connected", connId: `c${++n}-${req.host}` };
+    };
+    const p1 = a.connectSsh(base({ host: "h1" }), "Sunucu 1");
+    const p2 = a.connectSsh(base({ host: "h2" }), "Sunucu 2");
+    await settle();
+    expect(a.prompt.current).toMatchObject({ type: "secret", target: "Sunucu 1" });
+    a.answer(a.prompt.current!, { secret: "pw1", save: false });
+    await settle();
+    expect(await p1).toBe("c1-h1");
+    expect(a.prompt.current).toMatchObject({ type: "secret", target: "Sunucu 2" });
+    a.answer(a.prompt.current!, { secret: "pw2", save: false });
+    expect(await p2).toBe("c2-h2");
+    expect(a.prompt.current).toBeNull();
+  });
 });

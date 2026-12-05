@@ -5,7 +5,7 @@ use std::fs::{File, OpenOptions};
 use std::io::{BufWriter, Write};
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{LazyLock, Mutex, OnceLock};
+use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 
 use serde::Serialize;
 use tauri::{AppHandle, Emitter};
@@ -20,7 +20,7 @@ struct Log {
 
 /// Etkin kayıt sayısı: `tee` sıcak yolunda kilit almadan çıkmak için
 static ACTIVE: AtomicUsize = AtomicUsize::new(0);
-static LOGS: LazyLock<Mutex<HashMap<String, Log>>> = LazyLock::new(Default::default);
+static LOGS: LazyLock<Mutex<HashMap<String, Arc<Mutex<Log>>>>> = LazyLock::new(Default::default);
 /// Hata olayı için; ilk session_log_start'ta atanır (süreçte tek uygulama vardır).
 static APP: OnceLock<AppHandle> = OnceLock::new();
 
@@ -48,14 +48,29 @@ pub fn tee(term_id: &str, data: &[u8]) {
     if ACTIVE.load(Ordering::Relaxed) == 0 {
         return;
     }
-    let mut logs = LOGS.lock().unwrap();
-    let Some(log) = logs.get_mut(term_id) else { return };
-    if let Err(e) = write_chunk(log, data) {
+    let entry = {
+        let logs = LOGS.lock().unwrap();
+        logs.get(term_id).cloned()
+    };
+    let Some(entry) = entry else { return };
+    let err = {
+        let mut log = entry.lock().unwrap();
+        write_chunk(&mut log, data).err()
+    };
+    if let Some(e) = err {
         // Yazılamayan kayıt bırakılır; arayüz olayla bilgilendirilir
-        let log = logs.remove(term_id).expect("az önce bulundu");
-        ACTIVE.store(logs.len(), Ordering::Relaxed);
-        drop(logs);
-        drop(log);
+        let removed = {
+            let mut logs = LOGS.lock().unwrap();
+            if logs.get(term_id).is_some_and(|cur| Arc::ptr_eq(cur, &entry)) {
+                let r = logs.remove(term_id);
+                ACTIVE.store(logs.len(), Ordering::Relaxed);
+                r
+            } else {
+                None
+            }
+        };
+        drop(removed);
+        drop(entry);
         if let Some(app) = APP.get() {
             let _ = app.emit("session-log-error", LogError { term_id, message: crate::err!("err.log.stopped", error = e) });
         }
@@ -85,13 +100,13 @@ pub fn session_log_start(app: AppHandle, term_id: String, path: String, plain: b
     start(term_id, &path, plain)
 }
 
-fn start(term_id: String, path: &str, plain: bool) -> CmdResult<()> {
+pub(crate) fn start(term_id: String, path: &str, plain: bool) -> CmdResult<()> {
     let path = Path::new(path);
     if !path.is_absolute() {
         return Err("err.log.absolute".into());
     }
     let file = create_file(path).map_err(|e| crate::err!("err.log.open", error = e))?;
-    let log = Log { out: BufWriter::new(file), strip: plain.then(AnsiStrip::default) };
+    let log = Arc::new(Mutex::new(Log { out: BufWriter::new(file), strip: plain.then(AnsiStrip::default) }));
     let mut logs = LOGS.lock().unwrap();
     // Aynı terminalin önceki kaydı varsa drop ile boşaltılıp kapanır
     logs.insert(term_id, log);
@@ -99,16 +114,27 @@ fn start(term_id: String, path: &str, plain: bool) -> CmdResult<()> {
     Ok(())
 }
 
-#[tauri::command]
-pub fn session_log_stop(term_id: String) -> CmdResult<()> {
-    let mut logs = LOGS.lock().unwrap();
-    let log = logs.remove(&term_id);
-    ACTIVE.store(logs.len(), Ordering::Relaxed);
-    drop(logs);
-    if let Some(mut log) = log {
-        log.out.flush().map_err(|e| crate::err!("err.log.write", error = e))?;
+pub fn stop(term_id: &str) -> CmdResult<()> {
+    let entry = {
+        let mut logs = LOGS.lock().unwrap();
+        let entry = logs.remove(term_id);
+        ACTIVE.store(logs.len(), Ordering::Relaxed);
+        entry
+    };
+    if let Some(entry) = entry {
+        entry
+            .lock()
+            .unwrap()
+            .out
+            .flush()
+            .map_err(|e| crate::err!("err.log.write", error = e))?;
     }
     Ok(())
+}
+
+#[tauri::command]
+pub fn session_log_stop(term_id: String) -> CmdResult<()> {
+    stop(&term_id)
 }
 
 #[derive(Default, Clone, Copy, PartialEq, Debug)]
@@ -435,7 +461,7 @@ mod tests {
         start("t-iyi".into(), &ok.display().to_string(), false).unwrap();
         {
             let mut logs = LOGS.lock().unwrap();
-            logs.insert("t-hata".into(), failing_log(&t.0));
+            logs.insert("t-hata".into(), Arc::new(Mutex::new(failing_log(&t.0))));
             ACTIVE.store(logs.len(), Ordering::Relaxed);
         }
         assert_eq!(active(), 2);
@@ -455,7 +481,7 @@ mod tests {
         log.out.write_all(b"arabellekte").unwrap();
         {
             let mut logs = LOGS.lock().unwrap();
-            logs.insert("t-son".into(), log);
+            logs.insert("t-son".into(), Arc::new(Mutex::new(log)));
             ACTIVE.store(logs.len(), Ordering::Relaxed);
         }
         assert!(

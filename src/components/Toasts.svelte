@@ -2,9 +2,28 @@
   import { t } from "../lib/i18n.svelte";
   import { dismiss, toasts } from "../lib/toast.svelte";
   import Icon from "./Icon.svelte";
+
+  let container: HTMLDivElement | undefined = $state();
+
+  $effect(() => {
+    const el = container;
+    if (!el) return;
+    try {
+      if (toasts.length > 0) el.showPopover?.();
+      else el.hidePopover?.();
+    } catch {
+      // jsdom veya popover desteklemeyen ortamlar
+    }
+  });
 </script>
 
-<div class="pointer-events-none fixed end-4 bottom-10 z-50 flex w-80 max-w-[calc(100vw-2rem)] flex-col gap-2" role="status" aria-live="polite">
+<div
+  bind:this={container}
+  popover="manual"
+  class="pointer-events-none fixed inset-auto end-4 bottom-10 z-50 m-0 flex w-80 max-w-[calc(100vw-2rem)] flex-col gap-2 overflow-visible border-0 bg-transparent p-0"
+  role="status"
+  aria-live="polite"
+>
   {#each toasts as item (item.id)}
     <div class="toast pointer-events-auto">
       <Icon
@@ -19,3 +38,16 @@
     </div>
   {/each}
 </div>
+
+<style>
+  [popover] {
+    display: flex;
+    margin: 0;
+    border: 0;
+    padding: 0;
+    background: transparent;
+    inset: auto;
+    inset-inline-end: 1rem;
+    bottom: 2.5rem;
+  }
+</style>

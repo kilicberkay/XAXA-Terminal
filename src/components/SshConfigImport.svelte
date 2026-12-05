@@ -100,7 +100,8 @@
       <input id="{uid}-group" class="field" bind:value={group} placeholder={t("sshImport.optional")} />
     </div>
     <div class="overflow-hidden rounded-lg border border-line">
-      <table class="table table-dense text-xs">
+      <div class="overflow-x-auto">
+        <table class="table table-dense text-xs">
         <thead class="bg-wash">
           <tr>
             <th class="w-9 ps-3"><span class="sr-only">{t("sshImport.select")}</span></th>
@@ -147,6 +148,7 @@
           {/each}
         </tbody>
       </table>
+      </div>
     </div>
   {/if}
   {#snippet footer()}

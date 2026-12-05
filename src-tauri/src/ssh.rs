@@ -1,6 +1,8 @@
 //! SSH bağlantıları: host anahtarı doğrulama (kasadaki known_hosts), kimlik doğrulama
 //! (parola / anahtar / agent / keyboard-interactive, 2FA), tek seviyeli ProxyJump ve kabuk kanalları.
 use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -13,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::{AppHandle, Emitter, Manager, State};
 use tokio::sync::{mpsc, oneshot};
-use zeroize::Zeroizing;
+use zeroize::{Zeroize, Zeroizing};
 
 use crate::profiles::{self, AuthMethod};
 use crate::term::{self, TermHandle, Terminals};
@@ -35,6 +37,7 @@ const AUTH_TIMEOUT: Duration = Duration::from_secs(180);
 #[cfg(test)]
 const AUTH_TIMEOUT: Duration = Duration::from_secs(2);
 const MAX_KI_ROUNDS: usize = 10;
+const MAX_PENDING_KEYS: usize = 64;
 
 const HOP_JUMP: &str = "jump";
 const HOP_TARGET: &str = "target";
@@ -54,6 +57,13 @@ pub struct ConnectRequest {
     jump_profile_id: Option<String>,
     #[serde(default)]
     jump_secret: Option<String>,
+}
+
+impl Drop for ConnectRequest {
+    fn drop(&mut self) {
+        self.secret.zeroize();
+        self.jump_secret.zeroize();
+    }
 }
 
 #[derive(Serialize)]
@@ -126,11 +136,15 @@ impl Conn {
     }
 }
 
+type PendingKey = (String, u16, String);
+type PendingMap = HashMap<PendingKey, (u64, PublicKey)>;
+
 #[derive(Default)]
 pub struct SshState {
     conns: Mutex<HashMap<String, Conn>>,
-    /// Son bağlantı denemelerinde görülen, henüz güvenilmemiş anahtarlar: (host, port, parmak izi).
-    pending: Mutex<HashMap<(String, u16, String), PublicKey>>,
+    /// Son bağlantı denemelerinde görülen, henüz güvenilmemiş anahtarlar: (host, port, parmak izi) → (sıra, anahtar).
+    pending: Mutex<PendingMap>,
+    pending_seq: AtomicU64,
     /// Kullanıcı yanıtı bekleyen etkileşimli girişler: bekleme kimliği → akışa giden kanal.
     auth_waiters: Mutex<HashMap<String, AuthWaiter>>,
 }
@@ -143,6 +157,21 @@ impl SshState {
             .get(conn_id)
             .map(|c| c.target.clone())
             .ok_or_else(|| "err.ssh.notFound".to_string())
+    }
+
+    fn insert_pending(&self, key_id: PendingKey, key: PublicKey) {
+        let seq = self.pending_seq.fetch_add(1, Ordering::Relaxed);
+        let mut pending = self.pending.lock().unwrap();
+        if !pending.contains_key(&key_id)
+            && pending.len() >= MAX_PENDING_KEYS
+            && let Some(oldest) = pending
+                .iter()
+                .min_by_key(|(_, (s, _))| *s)
+                .map(|(k, _)| k.clone())
+        {
+            pending.remove(&oldest);
+        }
+        pending.insert(key_id, (seq, key));
     }
 }
 
@@ -175,6 +204,25 @@ fn stored_keys(text: &str, host: &str, port: u16) -> Vec<PublicKey> {
         .collect()
 }
 
+/// Metindeki bu host:port için `@revoked` ile iptal edilmiş anahtarlar.
+fn revoked_keys(text: &str, host: &str, port: u16) -> Vec<PublicKey> {
+    let pattern = host_pattern(host, port);
+    text.lines()
+        .filter_map(|l| {
+            let mut f = l.split_whitespace();
+            if f.next()? != "@revoked" {
+                return None;
+            }
+            let hosts = f.next()?;
+            if !hosts.split(',').any(|h| h == pattern) {
+                return None;
+            }
+            let (algo, b64) = (f.next()?, f.next()?);
+            PublicKey::from_openssh(&format!("{algo} {b64}")).ok()
+        })
+        .collect()
+}
+
 #[derive(Debug, PartialEq)]
 enum HostStatus {
     Trusted,
@@ -192,13 +240,31 @@ fn classify(stored: &[PublicKey], key: &PublicKey) -> HostStatus {
     }
 }
 
-/// Kasadaki known_hosts metni + kullanıcının ~/.ssh/known_hosts dosyası (yalnızca okunur).
-fn host_status(vault_text: &str, host: &str, port: u16, key: &PublicKey) -> HostStatus {
-    let mut stored = stored_keys(vault_text, host, port);
-    if let Ok(user) = russh::keys::known_hosts::known_host_keys(host, port) {
-        stored.extend(user.into_iter().map(|(_, k)| k));
+fn host_status_with(
+    vault_text: &str,
+    host: &str,
+    port: u16,
+    key: &PublicKey,
+    user_keys: impl FnOnce() -> Vec<PublicKey>,
+) -> HostStatus {
+    let revoked = revoked_keys(vault_text, host, port);
+    if revoked.iter().any(|k| k.key_data() == key.key_data()) {
+        return HostStatus::Changed(fingerprint(key));
     }
-    classify(&stored, key)
+    let stored = stored_keys(vault_text, host, port);
+    if !stored.is_empty() {
+        return classify(&stored, key);
+    }
+    classify(&user_keys(), key)
+}
+
+/// Kasadaki known_hosts metni; kasada kayıt yoksa kullanıcının ~/.ssh/known_hosts dosyası (yalnızca okunur).
+fn host_status(vault_text: &str, host: &str, port: u16, key: &PublicKey) -> HostStatus {
+    host_status_with(vault_text, host, port, key, || {
+        russh::keys::known_hosts::known_host_keys(host, port)
+            .map(|v| v.into_iter().map(|(_, k)| k).collect())
+            .unwrap_or_default()
+    })
 }
 
 /// Anahtarı ekleyip yeni metni döndürür; replace=true ise bu host:port'un eski kayıtları silinir.
@@ -341,6 +407,18 @@ fn looks_encrypted(text: &str, err: &russh::keys::Error) -> bool {
         || (text.trim_start().starts_with("PuTTY-User-Key-File-") && !text.contains("Encryption: none"))
 }
 
+fn expand_tilde(path: &str, home: Option<&Path>) -> PathBuf {
+    if let Some(home) = home {
+        if path == "~" {
+            return home.to_path_buf();
+        }
+        if let Some(rest) = path.strip_prefix("~/").or_else(|| path.strip_prefix("~\\")) {
+            return home.join(rest);
+        }
+    }
+    PathBuf::from(path)
+}
+
 /// Tek aşamanın (atlama sunucusu ya da hedef) bağlantı bilgileri.
 struct Hop {
     host: String,
@@ -371,7 +449,7 @@ impl Hop {
 
     /// Gizli bilgi ve anahtar ağ bağlantısından önce hazırlanır. İkinci değer: yalnızca
     /// istekte gelen ve gerçekten kullanılan gizli bilgi (başarılı girişten sonra kaydedilir).
-    async fn creds(&mut self) -> Result<(Creds, Option<Zeroizing<String>>), Stop> {
+    async fn creds(&mut self, home: Option<&Path>) -> Result<(Creds, Option<Zeroizing<String>>), Stop> {
         let secret = self.secret.take();
         let label = self.label;
         let need = move |kind| Stop::Result(ConnectResult::NeedSecret { kind, hop: label });
@@ -384,11 +462,12 @@ impl Hop {
                 },
             },
             AuthMethod::Key => {
-                let path = self
+                let raw_path = self
                     .key_path
                     .clone()
                     .filter(|p| !p.trim().is_empty())
                     .ok_or("err.ssh.noKeyFile")?;
+                let path = expand_tilde(raw_path.trim(), home);
                 let text = Zeroizing::new(
                     tokio::fs::read_to_string(&path)
                         .await
@@ -468,10 +547,7 @@ impl Hop {
                 let (host, port) = (self.host.clone(), self.port);
                 let (algorithm, fingerprint) = (key.algorithm().as_str().to_string(), fingerprint(&key));
                 app.state::<SshState>()
-                    .pending
-                    .lock()
-                    .unwrap()
-                    .insert((host.clone(), port, fingerprint.clone()), key);
+                    .insert_pending((host.clone(), port, fingerprint.clone()), key);
                 return Err(Stop::Result(match previous {
                     None => ConnectResult::HostKeyUnknown {
                         host,
@@ -590,21 +666,23 @@ pub async fn ssh_connect(app: AppHandle, req: ConnectRequest) -> CmdResult<Conne
     rx.await.map_err(|_| "err.ssh.aborted".to_string())?
 }
 
-async fn connect(app: &AppHandle, req: ConnectRequest, asker: &mut Asker) -> Result<String, Stop> {
+async fn connect(app: &AppHandle, mut req: ConnectRequest, asker: &mut Asker) -> Result<String, Stop> {
     // Kasa kilitliyse "err.vault.locked" hatası döner; metin bu deneme boyunca bir kez okunur.
     let known_hosts: Arc<str> = blocking(vault::known_hosts_get).await?.into();
+    let home = app.path().home_dir().ok();
+    let save_target_secret = req.save_secret;
     let mut target = Hop {
-        host: req.host,
+        host: std::mem::take(&mut req.host),
         port: u16::try_from(req.port).unwrap_or(0),
-        username: req.username,
+        username: std::mem::take(&mut req.username),
         auth: req.auth,
-        key_path: req.key_path,
-        profile_id: req.profile_id,
-        secret: req.secret.map(Zeroizing::new),
+        key_path: req.key_path.take(),
+        profile_id: req.profile_id.take(),
+        secret: req.secret.take().map(Zeroizing::new),
         label: HOP_TARGET,
     }
     .validated()?;
-    let mut jump = match req.jump_profile_id {
+    let mut jump = match req.jump_profile_id.take() {
         None => None,
         Some(id) => {
             let get_id = id.clone();
@@ -619,7 +697,7 @@ async fn connect(app: &AppHandle, req: ConnectRequest, asker: &mut Asker) -> Res
                 auth: p.auth,
                 key_path: p.key_path,
                 profile_id: Some(id),
-                secret: req.jump_secret.map(Zeroizing::new),
+                secret: req.jump_secret.take().map(Zeroizing::new),
                 label: HOP_JUMP,
             };
             Some(hop.validated().map_err(Stop::Fail).map_err(on_jump)?)
@@ -628,21 +706,21 @@ async fn connect(app: &AppHandle, req: ConnectRequest, asker: &mut Asker) -> Res
 
     // Her iki aşamanın gizli bilgileri ağa çıkmadan hazırlanır (önce atlama sunucusu).
     let jump_creds = match &mut jump {
-        Some(j) => Some(j.creds().await.map_err(on_jump)?),
+        Some(j) => Some(j.creds(home.as_deref()).await.map_err(on_jump)?),
         None => None,
     };
-    let (creds, to_save) = target.creds().await?;
+    let (creds, to_save) = target.creds(home.as_deref()).await?;
 
     let conn_id = uuid::Uuid::new_v4().to_string();
-    let (jump_handle, jump_save) = match (&jump, jump_creds) {
-        (Some(j), Some((c, save))) => {
+    let jump_handle = match (&jump, jump_creds) {
+        (Some(j), Some((c, _))) => {
             let h = j
                 .connect(app, &conn_id, &known_hosts, c, None, asker)
                 .await
                 .map_err(on_jump)?;
-            (Some(Arc::new(h)), save)
+            Some(Arc::new(h))
         }
-        _ => (None, None),
+        _ => None,
     };
     let handle = match target
         .connect(app, &conn_id, &known_hosts, creds, jump_handle.as_deref(), asker)
@@ -657,19 +735,20 @@ async fn connect(app: &AppHandle, req: ConnectRequest, asker: &mut Asker) -> Res
         }
     };
 
-    if req.save_secret {
+    if save_target_secret {
         save_secret(target.profile_id, to_save).await;
-        save_secret(jump.and_then(|j| j.profile_id), jump_save).await;
     }
 
-    let closed = handle.is_closed() || jump_handle.as_ref().is_some_and(|j| j.is_closed());
-    let conn = Conn {
-        target: handle,
-        jump: jump_handle,
-    };
-    app.state::<SshState>().conns.lock().unwrap().insert(conn_id.clone(), conn);
-    // Kayıttan önce kopmuşsa disconnected geri çağrısı kaydı bulamamıştır.
-    if closed {
+    let (target_check, jump_check) = (handle.clone(), jump_handle.clone());
+    app.state::<SshState>().conns.lock().unwrap().insert(
+        conn_id.clone(),
+        Conn {
+            target: handle,
+            jump: jump_handle,
+        },
+    );
+    // Kayıttan önce veya kayıt sırasında kopmuşsa disconnected geri çağrısı kaydı bulamamış olabilir.
+    if target_check.is_closed() || jump_check.as_ref().is_some_and(|j| j.is_closed()) {
         if let Some(conn) = close_conn(app, &conn_id, Some("err.ssh.lost".into())) {
             conn.disconnect().await;
         }
@@ -853,7 +932,7 @@ async fn connect_agent() -> Result<DynAgent, russh::keys::Error> {
     }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn ssh_trust_host_key(
     state: State<'_, SshState>,
     host: String,
@@ -868,14 +947,20 @@ pub fn ssh_trust_host_key(
         .lock()
         .unwrap()
         .get(&pending_key)
-        .cloned()
+        .map(|(_, k)| k.clone())
         .ok_or("err.ssh.noPendingKey")?;
-    vault::known_hosts_update(|text| match host_status(text, &host, port, &key) {
-        HostStatus::Trusted => Ok(None),
-        HostStatus::Changed(_) if !replace => {
-            Err("err.ssh.keyMismatch".into())
+    vault::known_hosts_update(|text| {
+        if revoked_keys(text, &host, port)
+            .iter()
+            .any(|k| k.key_data() == key.key_data())
+        {
+            return Err("err.ssh.keyMismatch".into());
         }
-        _ => add_known_host(text, &host, port, &key, replace).map(Some),
+        match host_status(text, &host, port, &key) {
+            HostStatus::Trusted => Ok(None),
+            HostStatus::Changed(_) if !replace => Err("err.ssh.keyMismatch".into()),
+            _ => add_known_host(text, &host, port, &key, replace).map(Some),
+        }
     })?;
     state.pending.lock().unwrap().remove(&pending_key);
     Ok(())
@@ -1151,5 +1236,67 @@ mod tests {
         assert_eq!(h.len(), 1);
         assert_eq!(classify(&h, &key(K2)), HostStatus::Trusted);
         assert_eq!(stored_keys(&text, "other", 22).len(), 1);
+    }
+
+    #[test]
+    fn revoked_and_user_fallback() {
+        let k1 = key(K1);
+        let k2 = key(K2);
+        // @revoked satırı kasa veya ~/.ssh/known_hosts'ta kayıtlı olsa bile anahtarı reddeder.
+        let vault_revoked = format!("h {K1}\n@revoked h {K1}\n");
+        assert_eq!(
+            host_status_with(&vault_revoked, "h", 22, &k1, || vec![k1.clone()]),
+            HostStatus::Changed(fingerprint(&k1))
+        );
+
+        // Kasada host için kayıt varsa ~/.ssh/known_hosts'a düşülmez (eski anahtar güvenilmez).
+        let vault_replaced = format!("h {K2}\n");
+        assert_eq!(
+            host_status_with(&vault_replaced, "h", 22, &k1, || vec![k1.clone()]),
+            HostStatus::Changed(fingerprint(&k2))
+        );
+        assert_eq!(
+            host_status_with(&vault_replaced, "h", 22, &k2, || vec![k1.clone()]),
+            HostStatus::Trusted
+        );
+
+        // Kasada bu host için kayıt yoksa ~/.ssh/known_hosts kullanılır.
+        assert_eq!(
+            host_status_with("", "h", 22, &k1, || vec![k1.clone()]),
+            HostStatus::Trusted
+        );
+        assert_eq!(
+            host_status_with("", "h", 22, &k2, || vec![k1.clone()]),
+            HostStatus::Changed(fingerprint(&k1))
+        );
+        assert_eq!(host_status_with("", "h", 22, &k1, Vec::new), HostStatus::Unknown);
+    }
+
+    #[test]
+    fn tilde_expansion() {
+        let home = Path::new("/home/alice");
+        assert_eq!(expand_tilde("~", Some(home)), PathBuf::from("/home/alice"));
+        assert_eq!(expand_tilde("~/.ssh/id_ed25519", Some(home)), PathBuf::from("/home/alice/.ssh/id_ed25519"));
+        assert_eq!(expand_tilde("~\\.ssh\\id", Some(home)), PathBuf::from("/home/alice/.ssh\\id"));
+        assert_eq!(expand_tilde("/etc/key", Some(home)), PathBuf::from("/etc/key"));
+        assert_eq!(expand_tilde("~bob/key", Some(home)), PathBuf::from("~bob/key"));
+        assert_eq!(expand_tilde("~/.ssh/id", None), PathBuf::from("~/.ssh/id"));
+    }
+
+    #[test]
+    fn pending_keys_bounded() {
+        let st = SshState::default();
+        let k1 = key(K1);
+        for i in 0..(MAX_PENDING_KEYS + 10) {
+            st.insert_pending((format!("h{i}"), 22, format!("fp{i}")), k1.clone());
+        }
+        let map = st.pending.lock().unwrap();
+        assert_eq!(map.len(), MAX_PENDING_KEYS);
+        assert!(!map.contains_key(&("h0".into(), 22, "fp0".into())));
+        assert!(map.contains_key(&(
+            format!("h{}", MAX_PENDING_KEYS + 9),
+            22,
+            format!("fp{}", MAX_PENDING_KEYS + 9),
+        )));
     }
 }

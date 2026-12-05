@@ -139,5 +139,9 @@
   "err.vault.unknownFormat": "تنسيق الملف غير معروف أو غير متوافق مع هذا الإصدار",
   "err.vault.wrongFilePassword": "كلمة مرور الملف خاطئة أو الملف تالف",
   "err.vault.wrongPassword": "كلمة المرور الرئيسية خاطئة",
-  "err.drag.start": "تعذر بدء السحب: {error}"
+  "err.drag.start": "تعذر بدء السحب: {error}",
+  "err.editor.alreadyOpen": "هذا الملف مفتوح في جلسة تحرير أخرى.",
+  "err.editor.conflict": "تغيّر الملف على الخادم. ما زالت مسودتك المحلية محفوظة.",
+  "err.editor.draftChanged": "تغيّرت المسودة بعد المعاينة. راجع التغييرات الجديدة.",
+  "err.editor.reviewMissing": "لم يتم العثور على جلسة التحرير."
 }

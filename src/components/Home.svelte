@@ -9,7 +9,7 @@
 
   const ACTIONS: { icon: IconName; key: string; run: () => void }[] = [
     { icon: "terminal", key: "home.local", run: () => openLocal(null) },
-    { icon: "server", key: "home.newSsh", run: () => (app.editor = { profile: null }) },
+    { icon: "server", key: "home.newSsh", run: () => { app.editor = { profile: null }; } },
     { icon: "network", key: "home.forwards", run: openForwards },
   ];
   const KEYS: [string, string][] = [

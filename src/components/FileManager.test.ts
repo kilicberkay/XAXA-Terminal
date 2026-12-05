@@ -727,3 +727,49 @@ describe("FileManager: terminal dizinini izleme (OSC 7)", () => {
     expect(ipc.argsOf("fs_list")).toHaveLength(1);
   });
 });
+
+describe("FileManager: gizli sekme bırakma koruması ve yer imi sıfırlama", () => {
+  it("visibility: hidden veya sıfır boyutlu sekmede işletim sistemi bırakması yok sayılır", async () => {
+    osDrop.tauri = true;
+    settings.confirmTransfer = false;
+    const { ipc, container } = await setup({ layout: "single" }, { sftp_upload: () => null });
+    const box = pane("Uzak").parentElement!;
+    vi.spyOn(box, "getBoundingClientRect").mockReturnValue({
+      left: 0, top: 0, right: 200, bottom: 200, width: 200, height: 200, x: 0, y: 0, toJSON: () => ({}),
+    });
+
+    // Etkin olmayan sekme App.svelte'de visibility: hidden ile gizlenir
+    (container as HTMLElement).style.visibility = "hidden";
+    osDrop.cb?.({ payload: { type: "drop", paths: ["/tmp/gizli.txt"], position: { toLogical: () => ({ x: 50, y: 50 }) } } });
+    await flush();
+    expect(ipc.called("sftp_upload")).toBe(false);
+
+    // Sıfır boyutlu kutu da yok sayılır
+    (container as HTMLElement).style.visibility = "visible";
+    vi.spyOn(box, "getBoundingClientRect").mockReturnValue({
+      left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0, x: 0, y: 0, toJSON: () => ({}),
+    });
+    osDrop.cb?.({ payload: { type: "drop", paths: ["/tmp/sifir.txt"], position: { toLogical: () => ({ x: 0, y: 0 }) } } });
+    await flush();
+    expect(ipc.called("sftp_upload")).toBe(false);
+  });
+
+  it("bookmarkScope değişince seçili yer imi dizini sıfırlanır", async () => {
+    localStorage.setItem("xaxa.fm.bookmarks.s1", JSON.stringify([{ local: "/home/me", remote: "/srv" }]));
+    localStorage.setItem("xaxa.fm.bookmarks.s2", JSON.stringify([{ local: "/home/me", remote: "/var/log" }]));
+    const scope = new SvelteMap([["s", "s1"]]);
+    await setup({
+      layout: "dual",
+      get bookmarkScope() {
+        return scope.get("s") ?? "";
+      },
+    });
+    const select = screen.getByLabelText("Yer imleri") as HTMLSelectElement;
+    await fireEvent.change(select, { target: { value: "0" } });
+    expect(select.value).toBe("0");
+
+    scope.set("s", "s2");
+    await flush();
+    expect(select.value).toBe("-1");
+  });
+});

@@ -18,6 +18,7 @@ import { LEGACY_SNIPPETS_KEY, mergeSnippets, parseSnippets } from "./snippets";
 import { t as tr } from "./i18n.svelte";
 import { errorText, toast } from "./toast.svelte";
 import { settings } from "./settings.svelte";
+import { dropConnTransfers } from "./transfers.svelte";
 
 export type TabKind = "local" | "ssh" | "sftp" | "forwards";
 export type Status = "connecting" | "connected" | "closed";
@@ -119,6 +120,7 @@ const uid = () => String(++seq);
 // ---- Kasa ----
 
 let focusBeforeLock: Element | null = null;
+let vaultGen = 0;
 
 export async function initVault(): Promise<void> {
   app.vaultError = null;
@@ -135,6 +137,7 @@ export async function initVault(): Promise<void> {
 
 /** Kasa açıldı (kurulum veya kilit açma): kasadaki veriler yeniden okunur */
 export async function vaultOpened(): Promise<void> {
+  const gen = vaultGen;
   app.vault = "unlocked";
   app.legacyProfiles = false;
   // Kullanıcı kilitlemeden önceki yerine döner (ör. terminal)
@@ -142,6 +145,7 @@ export async function vaultOpened(): Promise<void> {
   focusBeforeLock = null;
   if (el instanceof HTMLElement) void tick().then(() => el.isConnected && el.focus());
   await Promise.all([loadProfiles(), loadSnippets()]);
+  if (gen !== vaultGen || app.vault !== "unlocked") return;
   void restoreSession();
 }
 
@@ -156,6 +160,7 @@ export function lockVault(): void {
 /** vault-locked olayı veya elle kilitleme sonrası */
 export function vaultLocked(): void {
   if (app.vault !== "unlocked") return;
+  vaultGen++;
   focusBeforeLock = document.activeElement;
   app.vault = "locked";
   // Kasa içeriği kilitliyken arayüz belleğinde de kalmasın; açılınca yeniden yüklenir
@@ -166,6 +171,7 @@ export function vaultLocked(): void {
 /** Kasayı ve içindekileri siler; hata çağırana fırlatılır. Açık oturumlar sürer. */
 export async function resetVault(): Promise<void> {
   await api.vaultReset();
+  vaultGen++;
   app.profiles = [];
   app.snippets = [];
   app.recent = [];
@@ -179,9 +185,13 @@ export async function resetVault(): Promise<void> {
 // ---- Kayıtlı komutlar ----
 
 export async function loadSnippets(): Promise<void> {
+  const gen = vaultGen;
   try {
-    app.snippets = await api.snippetsGet();
+    const snippets = await api.snippetsGet();
+    if (gen !== vaultGen) return;
+    app.snippets = snippets;
   } catch (e) {
+    if (gen !== vaultGen) return;
     app.snippets = [];
     toast(tr("session.snippetsLoadFailed", { error: errorText(e) }), "error");
     return;
@@ -193,11 +203,14 @@ export async function loadSnippets(): Promise<void> {
 }
 
 export async function saveSnippets(next: Snippet[]): Promise<boolean> {
+  const gen = vaultGen;
   try {
     await api.snippetsSet(next);
+    if (gen !== vaultGen) return false;
     app.snippets = next;
     return true;
   } catch (e) {
+    if (gen !== vaultGen) return false;
     toast(tr("session.snippetsSaveFailed", { error: errorText(e) }), "error");
     return false;
   }
@@ -206,9 +219,13 @@ export async function saveSnippets(next: Snippet[]): Promise<boolean> {
 // ---- Profiller ve kabuklar ----
 
 export async function loadProfiles(): Promise<void> {
+  const gen = vaultGen;
   try {
-    app.profiles = await api.profilesList();
+    const profiles = await api.profilesList();
+    if (gen !== vaultGen) return;
+    app.profiles = profiles;
   } catch (e) {
+    if (gen !== vaultGen) return;
     app.profiles = [];
     toast(tr("session.profilesLoadFailed", { error: errorText(e) }), "error");
   }
@@ -305,7 +322,7 @@ export function openProfile(p: Profile, kind: "ssh" | "sftp"): Promise<void> {
     kind === "sftp" &&
     Object.entries(app.connections).find(([, c]) => c.profileId === p.id && c.status === "connected");
   if (live) addTab({ kind, title, req, connId: live[0] });
-  else return connectTab(addTab({ kind, title, req, connecting: true }));
+  else return connectTab(addTab({ kind, title, req }));
   return Promise.resolve();
 }
 
@@ -327,7 +344,7 @@ export function quickConnect(text: string): boolean {
     jumpProfileId: null,
     jumpSecret: null,
   };
-  void connectTab(addTab({ kind: "ssh", title: `${m[1]}@${host}`, req, connecting: true, offerSave: true }));
+  void connectTab(addTab({ kind: "ssh", title: `${m[1]}@${host}`, req, offerSave: true }));
   return true;
 }
 
@@ -354,8 +371,8 @@ export function closeTab(id: string): void {
   if (i < 0) return;
   const [tab] = app.tabs.splice(i, 1);
   const o = app.order.indexOf(id);
-  app.order.splice(o, 1);
-  if (app.activeId === id) app.activeId = app.order[Math.min(o, app.order.length - 1)] ?? null;
+  if (o >= 0) app.order.splice(o, 1);
+  if (app.activeId === id) app.activeId = app.order[Math.min(Math.max(0, o), app.order.length - 1)] ?? null;
   if (tab.reconnect) cancelReconnect(tab);
   if (tab.connId) releaseConn(tab.connId);
 }
@@ -376,7 +393,7 @@ export function duplicateTab(tab: Tab): void {
   if ((tab.kind !== "ssh" && tab.kind !== "sftp") || !tab.req) return;
   const p = tab.req.profileId ? app.profiles.find((x) => x.id === tab.req?.profileId) : undefined;
   if (p) void openProfile(p, tab.kind);
-  else void connectTab(addTab({ kind: tab.kind, title: tab.title, req: { ...tab.req }, connecting: true, offerSave: tab.offerSave }));
+  else void connectTab(addTab({ kind: tab.kind, title: tab.title, req: { ...tab.req }, offerSave: tab.offerSave }));
 }
 
 export function cycleTab(dir: 1 | -1): void {
@@ -522,12 +539,14 @@ function releaseConn(connId: string): void {
   if (app.tabs.some((t) => t.connId === connId)) return;
   const c = app.connections[connId];
   delete app.connections[connId];
+  dropConnTransfers(connId);
   if (c?.status !== "closed") api.sshDisconnect(connId).catch((e) => toast(errorText(e), "error"));
 }
 
 /** Sekmenin bağlantısını kurar (ilk bağlantı veya yeniden bağlanma) */
 export async function connectTab(tab: Tab): Promise<void> {
-  if (!tab.req) return;
+  if (!tab.req || tab.connecting) return;
+  if (tab.reconnect) cancelReconnect(tab);
   tab.connecting = true;
   const connId = await connectSsh(tab.req, tab.title);
   tab.connecting = false;
@@ -563,6 +582,7 @@ export function handleSshClosed(e: SshClosedEvent): void {
   const c = app.connections[e.connId];
   if (!c || c.status === "closed") return;
   c.status = "closed";
+  dropConnTransfers(e.connId);
   toast(
     e.reason
       ? tr("session.connectionLostReason", { label: c.label, reason: errorText(e.reason) })
@@ -831,17 +851,20 @@ class PromptState {
   current = $state.raw<ActivePrompt | null>(null);
 }
 export const prompt = new PromptState();
+const promptQueue: ActivePrompt[] = [];
 
 function ask<T>(p: Prompt): Promise<T | null> {
   return new Promise((resolve) => {
-    prompt.current = { ...p, resolve: resolve as (v: unknown) => void };
+    const item: ActivePrompt = { ...p, resolve: resolve as (v: unknown) => void };
+    if (prompt.current) promptQueue.push(item);
+    else prompt.current = item;
   });
 }
 
 /** Yalnızca hâlâ açık olan isteği yanıtlar; eski diyaloğun geç gelen close olayı yenisini iptal etmez */
 export function answer(p: ActivePrompt, value: unknown): void {
   if (prompt.current !== p) return;
-  prompt.current = null;
+  prompt.current = promptQueue.shift() ?? null;
   p.resolve(value);
 }
 

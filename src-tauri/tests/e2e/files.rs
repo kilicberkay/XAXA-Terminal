@@ -638,10 +638,10 @@ async fn external_edit_uploads_changes() {
             app().clone(),
             app().state(),
             app().state(),
-            app().state(),
             c.clone(),
             remote.clone(),
             Some(editor.clone()),
+            None,
         )
         .await
         .unwrap();
@@ -678,6 +678,56 @@ async fn external_edit_uploads_changes() {
         disconnect(&c).await;
     }
     app().unlisten(listener);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored"]
+async fn external_edit_review_preserves_draft_on_conflict() {
+    let backend = in_process(server::Opts::default()).await;
+    let conn = connect_ok(&req(&backend)).await;
+    let s = Sftp(conn.clone());
+    let path = format!("{}/xaxa.conf", s.temp_dir().await);
+    s.write(&path, "port=80\n").await.unwrap();
+    let editor = std::env::current_exe().unwrap().to_string_lossy().into_owned();
+    let open = || external_edit::external_edit_open(
+        app().clone(), app().state(), app().state(), conn.clone(), path.clone(),
+        Some(editor.clone()), Some(true),
+    );
+    let id = open().await.unwrap();
+    assert_eq!(open().await.unwrap(), id);
+    let draft = app().path().app_cache_dir().unwrap().join("edit").join(&id).join("xaxa.conf");
+    let preview = || async {
+        let snapshot = external_edit::external_edit_preview(app().state(), app().state(), app().state(), id.clone())
+            .await.unwrap();
+        serde_json::to_value(snapshot).unwrap()
+    };
+    let save = |text: &str| external_edit::external_edit_save_review(
+        app().clone(), app().state(), app().state(), app().state(), id.clone(), text.into(),
+    );
+
+    std::fs::write(&draft, "port=81\n").unwrap();
+    let first = preview().await;
+    assert_eq!(first["remote"], "port=80\n");
+    assert_eq!(first["draft"], "port=81\n");
+    std::fs::write(&draft, "port=82\n").unwrap();
+    assert_eq!(save("port=81\n").await, Err("err.editor.draftChanged".into()));
+    assert_eq!(s.read(&path).await.unwrap(), "port=80\n");
+    save("port=82\n").await.unwrap();
+    assert_eq!(s.read(&path).await.unwrap(), "port=82\n");
+
+    std::fs::write(&draft, "port=83\n").unwrap();
+    assert_eq!(preview().await["baseline"], "port=82\n");
+    s.write(&path, "port=84\n").await.unwrap();
+    assert_eq!(save("port=83\n").await, Err("err.editor.conflict".into()));
+    assert_eq!(s.read(&path).await.unwrap(), "port=84\n");
+    assert_eq!(preview().await["draft"], "port=83\n");
+
+    disconnect(&conn).await;
+    let offline = preview().await;
+    assert!(offline["remote"].is_null());
+    assert_eq!(offline["draft"], "port=83\n");
+    external_edit::external_edit_stop(app().clone(), app().state(), id.clone()).await.unwrap();
+    assert!(!draft.exists());
 }
 
 fn pause(id: &str) {

@@ -144,4 +144,32 @@ describe("dalgalı geçiş", () => {
     expect(t.animate).not.toHaveBeenCalled();
     expect(root.classList.contains("theme-reveal")).toBe(false);
   });
+
+  it("hızlı ardışık geçişte önceki geçişin finished olayı yenisinin theme-reveal sınıfını kaldırmaz", async () => {
+    const r1 = deferred<void>();
+    const f1 = deferred<void>();
+    const r2 = deferred<void>();
+    const f2 = deferred<void>();
+    let call = 0;
+    Object.assign(document, {
+      startViewTransition: vi.fn((cb: () => void) => {
+        cb();
+        call++;
+        return (call === 1 ? { ready: r1.promise, finished: f1.promise } : { ready: r2.promise, finished: f2.promise }) as unknown as ViewTransition;
+      }),
+    });
+    root.animate = vi.fn();
+
+    reveal(vi.fn(), button());
+    reveal(vi.fn(), button());
+    expect(root.classList.contains("theme-reveal")).toBe(true);
+
+    f1.reject(new Error("aborted"));
+    await settle();
+    expect(root.classList.contains("theme-reveal")).toBe(true);
+
+    f2.resolve();
+    await settle();
+    expect(root.classList.contains("theme-reveal")).toBe(false);
+  });
 });

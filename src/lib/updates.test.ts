@@ -86,6 +86,42 @@ describe("checkNow", () => {
     await expect(m.checkNow()).rejects.toThrow("ağ yok");
     expect(m.updates.checking).toBe(false);
   });
+
+  it("eşzamanlı checkNow çağrıları tek denetimi paylaşır", async () => {
+    const d = deferred<Update | null>();
+    h.check.mockReturnValue(d.promise);
+    const p1 = m.checkNow();
+    const p2 = m.checkNow();
+    await settle();
+    expect(h.check).toHaveBeenCalledOnce();
+    const u = new (class {
+      version = "3.0.0";
+      close = vi.fn().mockResolvedValue(undefined);
+    })() as unknown as Update;
+    d.resolve(u);
+    expect(await p1).toBe(u);
+    expect(await p2).toBe(u);
+  });
+
+  it("önceki available üzerine yazılmadan önce close() çağrılır", async () => {
+    const close = vi.fn().mockResolvedValue(undefined);
+    const old = new (class {
+      version = "1.0.0";
+      close = close;
+    })() as unknown as Update;
+    const next = new (class {
+      version = "2.0.0";
+      close = vi.fn().mockResolvedValue(undefined);
+    })() as unknown as Update;
+    const d = deferred<Update | null>();
+    h.check.mockReturnValue(d.promise);
+    const p = m.checkNow();
+    await settle();
+    m.updates.available = old;
+    d.resolve(next);
+    expect(await p).toBe(next);
+    expect(close).toHaveBeenCalledOnce();
+  });
 });
 
 describe("paket yöneticisiyle güncellenen kurulum (Arch)", () => {

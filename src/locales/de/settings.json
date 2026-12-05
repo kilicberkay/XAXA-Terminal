@@ -43,5 +43,10 @@
   "settings.shortcuts": "Tastenkürzel",
   "settings.shortcutCopyPaste": "Kopieren / Einfügen (oder Rechtsklick)",
   "settings.shortcutSearch": "Im Terminal suchen",
-  "settings.shortcutLock": "Tresor sperren"
+  "settings.shortcutLock": "Tresor sperren",
+  "settings.closeToTray": "Beim Schließen in den Infobereich",
+  "settings.closeToTrayHelp": "XAXA läuft nach dem Schließen des Fensters weiter. Öffnen oder beenden Sie die App über das Symbolmenü.",
+  "settings.trayShow": "XAXA öffnen",
+  "settings.trayQuit": "Beenden",
+  "settings.trayFailed": "Infobereich konnte nicht geöffnet werden: {error}"
 }

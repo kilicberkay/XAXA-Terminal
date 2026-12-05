@@ -34,5 +34,19 @@
   "fmEditor.extHelp": "Изменения, сохранённые в редакторе, автоматически загружаются на сервер.",
   "fmEditor.extStopLabel": "Прекратить отслеживание {name}",
   "fmEditor.extStopTitle": "Прекратить отслеживание и удалить временный файл",
-  "fmEditor.extStop": "Стоп"
+  "fmEditor.extStop": "Стоп",
+  "fmEditor.reviewOpen": "Редактировать с проверкой",
+  "fmEditor.reviewInspect": "Проверить изменения",
+  "fmEditor.reviewTitle": "Изменения удалённого файла",
+  "fmEditor.reviewDraft": "Локальный черновик",
+  "fmEditor.reviewRemote": "Версия на сервере",
+  "fmEditor.reviewBaseline": "Исходная версия",
+  "fmEditor.reviewSend": "Сохранить на сервере",
+  "fmEditor.reviewPending": "Черновик ожидает отправки",
+  "fmEditor.reviewOffline": "Соединение разорвано",
+  "fmEditor.reviewOfflineTitle": "Черновики без подключения",
+  "fmEditor.reviewConflict": "Файл на сервере изменился. Локальный черновик сохранён.",
+  "fmEditor.reviewCopy": "Копировать черновик",
+  "fmEditor.reviewDiscard": "Удалить черновик",
+  "fmEditor.reviewDiscardConfirm": "Удалить локальную рабочую копию?"
 }

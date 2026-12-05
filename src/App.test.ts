@@ -83,6 +83,30 @@ describe("App", () => {
     expect(unlisten.count).toBe(3);
   });
 
+  it("bileşen dinleyiciler kurulmadan kaldırılırsa geç çözülen dinleyiciler hemen temizlenir", async () => {
+    let resolveTerm!: (fn: () => void) => void;
+    const lateUnlisten = vi.fn();
+    vi.mocked(apiMod.onTermExit).mockImplementationOnce(
+      () => new Promise((r) => (resolveTerm = r)),
+    );
+    const { unmount } = render(App);
+    unmount();
+    resolveTerm(lateUnlisten);
+    await flush();
+    expect(lateUnlisten).toHaveBeenCalledOnce();
+  });
+
+  it("bir olay dinleyicisi başarısız olsa da diğerleri kurulup kapanışta temizlenir", async () => {
+    const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.mocked(apiMod.onSshClosed).mockRejectedValueOnce(new Error("dinlenemedi"));
+    const { unmount } = render(App);
+    await flush();
+    unlisten.count = 0;
+    unmount();
+    expect(unlisten.count).toBe(2);
+    errSpy.mockRestore();
+  });
+
   it("uygulama kısayolları doğru eylemi çağırır ve olayı tüketir", async () => {
     render(App);
     await flush();
