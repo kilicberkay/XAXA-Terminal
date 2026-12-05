@@ -143,5 +143,21 @@
   "err.editor.alreadyOpen": "Este archivo está abierto en otra sesión de edición.",
   "err.editor.conflict": "El archivo del servidor cambió. Tu borrador local se conserva.",
   "err.editor.draftChanged": "El borrador cambió después de la vista previa. Revisa los cambios nuevos.",
-  "err.editor.reviewMissing": "No se encontró la sesión de edición."
+  "err.editor.reviewMissing": "No se encontró la sesión de edición.",
+  "err.keygen.copyFailed": "No se pudo instalar la clave pública: {error}",
+  "err.keygen.exists": "Ya existe una clave con este nombre en ~/.ssh.",
+  "err.keygen.failed": "No se pudo crear la clave: {error}",
+  "err.keygen.invalidName": "Nombre de clave no válido. Usa letras, dígitos, punto, guion o guion bajo.",
+  "err.keygen.invalidPubKey": "El archivo seleccionado no es una clave pública válida.",
+  "err.keygen.timeout": "El servidor no respondió a tiempo.",
+  "err.profile.color": "Etiqueta de color no válida.",
+  "err.profile.startupCommand": "El comando de inicio puede tener como máximo 500 caracteres.",
+  "err.profile.tunnels": "Los túneles guardados no son válidos (máximo 20, con puertos y destinos válidos).",
+  "err.serial.invalidBaud": "Velocidad en baudios no válida.",
+  "err.serial.invalidPort": "Puerto serie no válido.",
+  "err.serial.list": "No se pudieron listar los puertos serie: {error}",
+  "err.serial.open": "No se pudo abrir el puerto serie: {error}",
+  "err.sftp.timeout": "Se agotó el tiempo del comando remoto.",
+  "err.sftp.unsupportedArchive": "Tipo de archivo comprimido no compatible. Usa .zip, .tar, .tar.gz, .tgz, .tar.bz2 o .tar.xz.",
+  "err.url.invalid": "Solo se pueden abrir enlaces http y https."
 }

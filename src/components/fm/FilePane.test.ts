@@ -685,6 +685,7 @@ describe("FilePane: bağlam menüsü", () => {
       "Yükle…",
       "Yeniden adlandır",
       "Taşı…",
+      "Sıkıştır (.tar.gz)",
       "İzinler…",
       "Sil",
       "Kuyruğa ekle",
@@ -705,6 +706,7 @@ describe("FilePane: bağlam menüsü", () => {
       "Yükle…",
       "Yeniden adlandır",
       "Taşı…",
+      "Sıkıştır (.tar.gz)",
       "İzinler…",
       "Sil",
       "Kuyruğa ekle",
@@ -718,7 +720,7 @@ describe("FilePane: bağlam menüsü", () => {
     // seçili satıra sağ tıklama seçimi korur
     await fireEvent.contextMenu(row("a.txt"));
     expect(selectedNames()).toEqual(["docs", "a.txt"]);
-    expect(menuItems()).toEqual(["İndir", "Yükle…", "Taşı…", "İzinler…", "Sil", "Kuyruğa ekle", "Yolu kopyala", "Yeni dosya", "Yeni klasör", "Yenile"]);
+    expect(menuItems()).toEqual(["İndir", "Yükle…", "Taşı…", "Sıkıştır (.tar.gz)", "İzinler…", "Sil", "Kuyruğa ekle", "Yolu kopyala", "Yeni dosya", "Yeni klasör", "Yenile"]);
     await fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
     await fireEvent.contextMenu(grid().parentElement!);
     expect(selectedNames()).toEqual([]);
@@ -728,7 +730,55 @@ describe("FilePane: bağlam menüsü", () => {
   it("geri çağrılar verilmezse ilgili öğeler çıkmaz", async () => {
     await remote();
     await fireEvent.contextMenu(row("docs"));
-    expect(menuItems()).toEqual(["Yeniden adlandır", "Taşı…", "İzinler…", "Sil", "Yolu kopyala", "Yeni dosya", "Yeni klasör", "Yenile"]);
+    expect(menuItems()).toEqual(["Yeniden adlandır", "Taşı…", "Sıkıştır (.tar.gz)", "İzinler…", "Sil", "Yolu kopyala", "Yeni dosya", "Yeni klasör", "Yenile"]);
+  });
+
+  it("Sıkıştır benzersiz arşiv adıyla çalışır; arşivde Buraya çıkar onaydan sonra çalışır", async () => {
+    tree["/home/u"].push(ent("/home/u", "a.txt.tar.gz", "file", 10));
+    const { ipc } = await remote({}, { ssh_remote_archive: () => undefined, ssh_remote_extract: () => undefined, sftp_mkdir: () => undefined });
+    await fireEvent.contextMenu(row("a.txt"));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Sıkıştır (.tar.gz)" }));
+    await flush();
+    expect(ipc.argsOf("ssh_remote_archive")).toEqual([
+      { connId: "c1", dir: "/home/u", names: ["a.txt"], archiveName: "a.txt-1.tar.gz" },
+    ]);
+
+    await fireEvent.contextMenu(row("a.txt.tar.gz"));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Buraya çıkar" }));
+    expect(ipc.argsOf("ssh_remote_extract")).toEqual([]);
+    // Varsayılan: arşiv adında yeni klasöre (var olan "a.txt" dosyası yüzünden a.txt-1)
+    await fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "a.txt-1 klasörüne çıkar" }));
+    await flush();
+    expect(ipc.argsOf("sftp_mkdir")).toEqual([{ connId: "c1", path: "/home/u/a.txt-1" }]);
+    expect(ipc.argsOf("ssh_remote_extract")).toEqual([
+      { connId: "c1", archivePath: "/home/u/a.txt.tar.gz", destDir: "/home/u/a.txt-1" },
+    ]);
+
+    await fireEvent.contextMenu(row("a.txt.tar.gz"));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Buraya çıkar" }));
+    await fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Buraya çıkar (üzerine yaz)" }));
+    await flush();
+    expect(ipc.argsOf("ssh_remote_extract").at(-1)).toEqual({ connId: "c1", archivePath: "/home/u/a.txt.tar.gz", destDir: "/home/u" });
+  });
+
+  it("görsel çift tıkla önizlenir; uzak arama sonucu klasörüne gider", async () => {
+    tree["/home/u"].push(ent("/home/u", "logo.png", "file", 10));
+    const { ipc } = await remote({}, { sftp_read_bytes: () => "iVBORw0KGgo=", ssh_remote_find: () => ["/home/u/docs/readme.md"] });
+    await fireEvent.dblClick(row("logo.png"));
+    await flush();
+    expect(ipc.argsOf("sftp_read_text")).toEqual([]);
+    expect((screen.getByRole("img", { name: "logo.png" }) as HTMLImageElement).src).toBe("data:image/png;base64,iVBORw0KGgo=");
+    await fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    await flush();
+
+    await fireEvent.click(screen.getByRole("button", { name: "Sunucuda ara" }));
+    await fireEvent.input(screen.getByRole("textbox", { name: "Dosya adı içerir" }), { target: { value: "readme" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Ara" }));
+    await flush();
+    expect(ipc.argsOf("ssh_remote_find")).toEqual([{ connId: "c1", dir: "/home/u", query: "readme" }]);
+    await fireEvent.click(screen.getByRole("button", { name: "/home/u/docs/readme.md" }));
+    await flush();
+    expect(ipc.argsOf("sftp_list").at(-1)).toEqual({ connId: "c1", path: "/home/u/docs" });
   });
 
   it("yerel panel öğeleri", async () => {

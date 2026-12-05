@@ -110,5 +110,21 @@
   "fm.compareBySize": "Size",
   "fm.compareByTime": "Date",
   "fm.newer": "Newer",
-  "fm.older": "Older"
+  "fm.older": "Older",
+  "fm.compressed": "已创建 {name}",
+  "fm.compressing": "正在压缩 {name}…",
+  "fm.extractConfirm": "{name} 将解压到名为 {dir} 的新文件夹。",
+  "fm.extractTitle": "解压压缩包",
+  "fm.extracted": "已解压 {name}",
+  "fm.extracting": "正在解压 {name}…",
+  "fm.remoteFind": "在服务器上搜索",
+  "fm.remoteFindHelp": "在 {path} 下最多搜索 5 层；最多 100 个结果。",
+  "fm.remoteFindNone": "没有匹配的文件。",
+  "fm.remoteFindPlaceholder": "例如 nginx.conf 或 *.log",
+  "fm.remoteFindQuery": "文件名包含",
+  "fm.remoteFindRun": "搜索",
+  "fm.remoteFindTitle": "在此文件夹及其子文件夹中搜索文件名",
+  "fm.extractOverwriteWarning": "解压到当前文件夹会覆盖同名的现有文件。",
+  "fm.extractOverwrite": "解压到此处（覆盖）",
+  "fm.extractToFolder": "解压到 {dir}"
 }

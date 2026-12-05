@@ -56,5 +56,13 @@
   "terminal.noConnection": "Bağlantı yok",
   "terminal.filePanelWidth": "Dosya paneli genişliği",
   "terminal.multilinePasteTitle": "{count} satır yapıştırılsın mı?",
-  "terminal.scrollToBottom": "En alta in"
+  "terminal.scrollToBottom": "En alta in",
+  "terminal.zoomPane": "Bölmeyi büyüt",
+  "terminal.restorePane": "Bölmeleri geri getir",
+  "terminal.paneDivider": "Bölmeleri boyutlandır",
+  "terminal.installPublicKey": "Açık anahtarı yükle",
+  "terminal.installPublicKeyTitle": "Açık anahtarı bu sunucuya yükle (ssh-copy-id)",
+  "terminal.choosePublicKey": "Açık anahtarı seçin (.pub)",
+  "terminal.publicKeyFilter": "Açık anahtar",
+  "terminal.publicKeyInstalled": "Açık anahtar ~/.ssh/authorized_keys dosyasına eklendi"
 }

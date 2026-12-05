@@ -35,5 +35,14 @@
   "forwards.copied": "Copied: {addr}",
   "forwards.copy": "Copy",
   "forwards.copyAddress": "Copy {addr}",
-  "forwards.stopAll": "Stop all"
+  "forwards.stopAll": "Stop all",
+  "forwards.kindRemote": "Удалённый (-R)",
+  "forwards.remote": "Удалённый",
+  "forwards.remoteBindHost": "Адрес прослушивания на сервере",
+  "forwards.remoteBindPort": "Порт сервера",
+  "forwards.remoteDestHost": "Назначение (с этого компьютера)",
+  "forwards.remoteHelp": "Открывает порт на SSH-сервере и перенаправляет его на адрес, доступный с этого компьютера (напр. открыть серверу доступ к локальному серверу разработки).",
+  "forwards.saveToProfile": "Сохранить в «{name}»",
+  "forwards.saveToProfileTitle": "Сохранить этот туннель в сеансе; он запускается автоматически при каждом подключении",
+  "forwards.savedToProfile": "Туннель сохранён в «{name}»"
 }

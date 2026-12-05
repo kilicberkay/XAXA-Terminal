@@ -5,7 +5,7 @@
   import Icon from "./Icon.svelte";
   import Modal from "./Modal.svelte";
 
-  let { onRun }: { onRun: (command: string, execute: boolean) => void } = $props();
+  let { onRun }: { onRun: (command: string, execute: boolean, name: string) => unknown } = $props();
 
   const uid = $props.id();
   const snippets = $derived(app.snippets);
@@ -70,7 +70,7 @@
       return;
     }
     confirmId = null;
-    onRun(s.command, s.execute);
+    onRun(s.command, s.execute, s.name);
   }
 
   function askDelete(s: Snippet) {
@@ -149,7 +149,7 @@
                     class="btn btn-xs btn-primary"
                     onclick={() => {
                       confirmId = null;
-                      onRun(s.command, s.execute);
+                      onRun(s.command, s.execute, s.name);
                     }}
                   >
                     {has("snippets.broadcastRun") ? t("snippets.broadcastRun") : "Run"}

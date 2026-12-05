@@ -110,5 +110,21 @@
   "fm.compareBySize": "Size",
   "fm.compareByTime": "Date",
   "fm.newer": "Newer",
-  "fm.older": "Older"
+  "fm.older": "Older",
+  "fm.compressed": "{name} dibuat",
+  "fm.compressing": "Mengompres {name}…",
+  "fm.extractConfirm": "{name} akan diekstrak ke folder baru bernama {dir}.",
+  "fm.extractTitle": "Ekstrak arsip",
+  "fm.extracted": "{name} diekstrak",
+  "fm.extracting": "Mengekstrak {name}…",
+  "fm.remoteFind": "Cari di server",
+  "fm.remoteFindHelp": "Mencari hingga 5 tingkat di bawah {path}; maksimal 100 hasil.",
+  "fm.remoteFindNone": "Tidak ada berkas yang cocok.",
+  "fm.remoteFindPlaceholder": "mis. nginx.conf atau *.log",
+  "fm.remoteFindQuery": "Nama berkas mengandung",
+  "fm.remoteFindRun": "Cari",
+  "fm.remoteFindTitle": "Cari nama berkas di folder ini dan subfoldernya",
+  "fm.extractOverwriteWarning": "Mengekstrak ke folder saat ini akan menimpa file yang sudah ada dengan nama yang sama.",
+  "fm.extractOverwrite": "Ekstrak di sini (timpa)",
+  "fm.extractToFolder": "Ekstrak ke {dir}"
 }

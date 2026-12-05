@@ -126,5 +126,21 @@
   "fm.compareBySize": "Size",
   "fm.compareByTime": "Date",
   "fm.newer": "Newer",
-  "fm.older": "Older"
+  "fm.older": "Older",
+  "fm.compressed": "{name} criado",
+  "fm.compressing": "Compactando {name}…",
+  "fm.extractConfirm": "{name} será extraído em uma nova pasta chamada {dir}.",
+  "fm.extractTitle": "Extrair arquivo compactado",
+  "fm.extracted": "{name} extraído",
+  "fm.extracting": "Extraindo {name}…",
+  "fm.remoteFind": "Pesquisar no servidor",
+  "fm.remoteFindHelp": "Pesquisa até 5 níveis abaixo de {path}; no máximo 100 resultados.",
+  "fm.remoteFindNone": "Nenhum arquivo correspondente.",
+  "fm.remoteFindPlaceholder": "ex.: nginx.conf ou *.log",
+  "fm.remoteFindQuery": "O nome do arquivo contém",
+  "fm.remoteFindRun": "Pesquisar",
+  "fm.remoteFindTitle": "Pesquisar nomes de arquivo nesta pasta e em suas subpastas",
+  "fm.extractOverwriteWarning": "Extrair na pasta atual substitui os arquivos existentes com o mesmo nome.",
+  "fm.extractOverwrite": "Extrair aqui (substituir)",
+  "fm.extractToFolder": "Extrair em {dir}"
 }

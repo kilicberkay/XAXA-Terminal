@@ -19,5 +19,9 @@
   "snippets.searchPlaceholder": "Filter snippets…",
   "snippets.noMatch": "No matching snippets.",
   "snippets.confirmBroadcast": "Broadcast to all panes?",
-  "snippets.broadcastRun": "Run"
+  "snippets.broadcastRun": "Run",
+  "snippets.varsHelp": "此代码片段包含变量。输入的值将原样键入终端。",
+  "snippets.varsHint": "对每次都要询问的值，请使用 {{name}}。",
+  "snippets.varsRun": "发送",
+  "snippets.varsTitle": "填写值"
 }

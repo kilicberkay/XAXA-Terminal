@@ -188,7 +188,7 @@ describe("Sidebar — bağlam menüsü", () => {
     await fireEvent.contextMenu(screen.getByText("web-1"));
     const menu = screen.getByRole("menu");
     const items = within(menu).getAllByRole("menuitem").map((b) => b.textContent?.trim());
-    expect(items).toEqual(["SSH terminali", "SFTP", "Düzenle", "Kopyala", "Sil"]);
+    expect(items).toEqual(["SSH terminali", "SFTP", "Düzenle", "Kopyala", "Favorilere ekle", "Sil"]);
     expect(document.activeElement).toBe(within(menu).getByRole("menuitem", { name: "SSH terminali" }));
     await fireEvent.keyDown(menu, { key: "Escape" });
     expect(screen.queryByRole("menu")).toBeNull();
@@ -533,3 +533,29 @@ describe("Sidebar — UX iyileştirmeleri", () => {
     expect((c2.querySelector("aside") as HTMLElement).style.width).toBe("256px");
   });
 });
+
+describe("Sidebar — favoriler, renk ve seri port", () => {
+  it("favoriler en üstte ayrı grup; renk etiketi ekran okuyucuya söylenir; menüden favori değişir", async () => {
+    app.profiles = [{ ...app.profiles[3], favorite: true, color: "red" }, ...app.profiles.slice(0, 3)];
+    render(Sidebar);
+    const headers = screen.getAllByRole("button", { expanded: true }).map((b) => b.textContent?.trim());
+    expect(headers[0]).toMatch(/^Favoriler/);
+    expect(screen.getAllByText("Kırmızı (canlı)").length).toBeGreaterThan(0);
+    await fireEvent.contextMenu(screen.getAllByText("nas")[0]);
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Favorilerden çıkar" }));
+    await flush();
+    expect(ipc.argsOf("profile_save")[0].profile).toMatchObject({ id: "p4", favorite: false, color: "red" });
+  });
+
+  it("seri port diyaloğu portları listeler ve seçilen hızla sekme açar", async () => {
+    ipc = mockApi({ serial_ports: () => ["/dev/ttyACM0"], profiles_list: () => saved });
+    render(Sidebar);
+    await fireEvent.click(screen.getByRole("button", { name: "Seri port…" }));
+    await flush();
+    expect((screen.getByLabelText("Aygıt") as HTMLInputElement).value).toBe("/dev/ttyACM0");
+    await fireEvent.change(screen.getByLabelText("Baud hızı"), { target: { value: "9600" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Aç" }));
+    expect(app.tabs.at(-1)).toMatchObject({ kind: "serial", serial: { port: "/dev/ttyACM0", baud: 9600 } });
+  });
+});
+

@@ -143,5 +143,21 @@
   "err.editor.alreadyOpen": "Ce fichier est déjà ouvert dans une autre session de modification.",
   "err.editor.conflict": "Le fichier sur le serveur a changé. Le brouillon local est conservé.",
   "err.editor.draftChanged": "Le brouillon a changé depuis l’aperçu. Vérifiez les nouvelles modifications.",
-  "err.editor.reviewMissing": "Session de modification introuvable."
+  "err.editor.reviewMissing": "Session de modification introuvable.",
+  "err.keygen.copyFailed": "Impossible d'installer la clé publique : {error}",
+  "err.keygen.exists": "Une clé portant ce nom existe déjà dans ~/.ssh.",
+  "err.keygen.failed": "Impossible de créer la clé : {error}",
+  "err.keygen.invalidName": "Nom de clé invalide. Utilisez des lettres, des chiffres, un point, un tiret ou un tiret bas.",
+  "err.keygen.invalidPubKey": "Le fichier sélectionné n'est pas une clé publique valide.",
+  "err.keygen.timeout": "Le serveur n'a pas répondu à temps.",
+  "err.profile.color": "Étiquette de couleur invalide.",
+  "err.profile.startupCommand": "La commande de démarrage ne peut pas dépasser 500 caractères.",
+  "err.profile.tunnels": "Les tunnels enregistrés sont invalides (20 au maximum, avec des ports et des cibles valides).",
+  "err.serial.invalidBaud": "Débit en bauds invalide.",
+  "err.serial.invalidPort": "Port série invalide.",
+  "err.serial.list": "Impossible de lister les ports série : {error}",
+  "err.serial.open": "Impossible d'ouvrir le port série : {error}",
+  "err.sftp.timeout": "La commande distante a expiré.",
+  "err.sftp.unsupportedArchive": "Type d'archive non pris en charge. Utilisez .zip, .tar, .tar.gz, .tgz, .tar.bz2 ou .tar.xz.",
+  "err.url.invalid": "Seuls les liens http et https peuvent être ouverts."
 }

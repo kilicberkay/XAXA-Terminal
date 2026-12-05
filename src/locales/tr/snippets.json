@@ -19,5 +19,9 @@
   "snippets.searchPlaceholder": "Komutları filtrele…",
   "snippets.noMatch": "Eşleşen komut yok.",
   "snippets.confirmBroadcast": "Tüm bölmelere gönderilsin mi?",
-  "snippets.broadcastRun": "Çalıştır"
+  "snippets.broadcastRun": "Çalıştır",
+  "snippets.varsTitle": "Değerleri girin",
+  "snippets.varsHelp": "Bu komutta değişkenler var. Değerler yazıldığı gibi terminale gönderilir.",
+  "snippets.varsRun": "Gönder",
+  "snippets.varsHint": "Her seferinde sorulacak değerler için {{name}} kullanın."
 }

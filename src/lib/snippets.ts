@@ -42,3 +42,15 @@ export function mergeSnippets(current: Snippet[], legacy: Snippet[]): Snippet[] 
   const ids = new Set(current.map((s) => s.id));
   return [...current, ...legacy.filter((s) => !ids.has(s.id))];
 }
+
+const VAR_RE = /\{\{\s*([A-Za-z_][\w.-]{0,39})\s*\}\}/g;
+
+/** Komuttaki `{{ad}}` değişkenleri, ilk görülme sırasıyla ve tekrarsız */
+export function snippetVars(command: string): string[] {
+  return [...new Set([...command.matchAll(VAR_RE)].map((m) => m[1]))];
+}
+
+/** Değişkenleri verilen değerlerle doldurur; değeri olmayan değişken boş kalır */
+export function fillSnippet(command: string, values: Record<string, string>): string {
+  return command.replace(VAR_RE, (_, name: string) => values[name] ?? "");
+}

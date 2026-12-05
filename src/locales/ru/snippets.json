@@ -19,5 +19,9 @@
   "snippets.searchPlaceholder": "Filter snippets…",
   "snippets.noMatch": "No matching snippets.",
   "snippets.confirmBroadcast": "Broadcast to all panes?",
-  "snippets.broadcastRun": "Run"
+  "snippets.broadcastRun": "Run",
+  "snippets.varsHelp": "В этом сниппете есть переменные. Значения вводятся в терминал как есть.",
+  "snippets.varsHint": "Используйте {{name}} для значений, которые запрашиваются каждый раз.",
+  "snippets.varsRun": "Отправить",
+  "snippets.varsTitle": "Введите значения"
 }

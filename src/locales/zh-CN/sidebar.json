@@ -33,5 +33,16 @@
   "sidebar.statusConnecting": "Connecting",
   "sidebar.jumpBadge": "Jump",
   "sidebar.jumpVia": "ProxyJump via {name}",
-  "sidebar.resize": "Resize sidebar"
+  "sidebar.resize": "Resize sidebar",
+  "sidebar.favorite": "添加到收藏",
+  "sidebar.favorites": "收藏",
+  "sidebar.serialBaud": "波特率",
+  "sidebar.serialConnect": "打开",
+  "sidebar.serialDevice": "设备",
+  "sidebar.serialFound": "找到的端口数：{count}",
+  "sidebar.serialNone": "未找到端口。请插入设备或输入其路径；在 Linux 上，你的用户可能需要加入 dialout 或 uucp 组。",
+  "sidebar.serialPort": "串口…",
+  "sidebar.serialRefresh": "刷新端口列表",
+  "sidebar.serialTitle": "打开串口",
+  "sidebar.unfavorite": "从收藏中移除"
 }

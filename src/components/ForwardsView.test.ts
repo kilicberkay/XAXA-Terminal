@@ -2,6 +2,7 @@ import { emit } from "@tauri-apps/api/event";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ActiveForward } from "../lib/api";
+import { app } from "../lib/app.svelte";
 import { toasts } from "../lib/toast.svelte";
 import ForwardsView from "./ForwardsView.svelte";
 import { clearMocks, expectAccessibleNames, flush, mockApi, type Handler } from "./test-utils";
@@ -48,13 +49,11 @@ describe("ForwardsView", () => {
     expect(screen.getByRole("button", { name: "127.0.0.1:8080 tünelini durdur" })).toBeTruthy();
   });
 
-  it("desteklenen türler yerel (-L) ve dinamik (-D); varsayılan yerel", async () => {
+  it("desteklenen türler yerel (-L), uzak (-R) ve dinamik (-D); varsayılan yerel", async () => {
     await setup();
     const radios = screen.getAllByRole("radio") as HTMLInputElement[];
-    expect(radios.map((r) => r.labels?.[0].textContent?.trim())).toEqual(["Yerel (-L)", "Dinamik SOCKS (-D)"]);
+    expect(radios.map((r) => r.labels?.[0].textContent?.trim())).toEqual(["Yerel (-L)", "Uzak (-R)", "Dinamik SOCKS (-D)"]);
     expect((screen.getByRole("radio", { name: "Yerel (-L)" }) as HTMLInputElement).checked).toBe(true);
-    // Uzak yönlendirme (-R) arayüzde ve api.ts ForwardKind'da yok
-    expect(screen.queryByRole("radio", { name: /-R/ })).toBeNull();
     expect(field("Hedef adres")).toBeTruthy();
     expect(field("Hedef port")).toBeTruthy();
   });
@@ -139,6 +138,38 @@ describe("ForwardsView", () => {
       { connId: "c1", spec: { kind: "dynamic", bindHost: "127.0.0.1", bindPort: 1080, destHost: null, destPort: null } },
     ]);
     expect(toastList()).toEqual([["success", "Tünel başlatıldı: 127.0.0.1:1080"]]);
+  });
+
+  it("uzak (-R): sunucu portu bu bilgisayardaki hedefe; profile kaydet tüneli profile ekler", async () => {
+    app.connections = { c1: { label: "web", profileId: "p1", status: "connected" } };
+    app.profiles = [
+      {
+        id: "p1",
+        name: "web",
+        group: null,
+        host: "web",
+        port: 22,
+        username: "u",
+        auth: "password",
+        keyPath: null,
+        jumpProfileId: null,
+        hasSecret: false,
+      },
+    ];
+    const { m } = await setup({ profile_save: (x) => ({ ...(x.profile as object), hasSecret: false }), profiles_list: () => app.profiles });
+    await fireEvent.click(screen.getByRole("radio", { name: "Uzak (-R)" }));
+    await type("Sunucu portu", "9000");
+    await type("Hedef (bu bilgisayardan)", "localhost");
+    await type("Hedef port", "3000");
+    const spec = { kind: "remote", bindHost: "127.0.0.1", bindPort: 9000, destHost: "localhost", destPort: 3000 };
+    await fireEvent.click(screen.getByRole("button", { name: "“web” oturumuna kaydet" }));
+    await flush();
+    expect(m.argsOf("profile_save")[0].profile).toMatchObject({ id: "p1", tunnels: [spec] });
+    await submit();
+    await flush();
+    expect(m.argsOf("forward_start")).toEqual([{ connId: "c1", spec }]);
+    app.connections = {};
+    app.profiles = [];
   });
 
   it("IPv6 dinleme adresi köşeli parantezle gösterilir", async () => {

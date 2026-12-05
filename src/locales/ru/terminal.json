@@ -56,5 +56,13 @@
   "terminal.noConnection": "Нет соединения",
   "terminal.filePanelWidth": "Ширина панели файлов",
   "terminal.multilinePasteTitle": "Paste {count} lines?",
-  "terminal.scrollToBottom": "Scroll to bottom"
+  "terminal.scrollToBottom": "Scroll to bottom",
+  "terminal.choosePublicKey": "Выберите открытый ключ (.pub)",
+  "terminal.installPublicKey": "Установить открытый ключ",
+  "terminal.installPublicKeyTitle": "Установить открытый ключ на этот сервер (ssh-copy-id)",
+  "terminal.paneDivider": "Изменить размер панелей",
+  "terminal.publicKeyFilter": "Открытый ключ",
+  "terminal.publicKeyInstalled": "Открытый ключ добавлен в ~/.ssh/authorized_keys",
+  "terminal.restorePane": "Восстановить панели",
+  "terminal.zoomPane": "Развернуть панель"
 }

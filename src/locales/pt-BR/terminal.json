@@ -56,5 +56,13 @@
   "terminal.noConnection": "Sem conexão",
   "terminal.filePanelWidth": "Largura do painel de arquivos",
   "terminal.multilinePasteTitle": "Paste {count} lines?",
-  "terminal.scrollToBottom": "Scroll to bottom"
+  "terminal.scrollToBottom": "Scroll to bottom",
+  "terminal.choosePublicKey": "Escolher chave pública (.pub)",
+  "terminal.installPublicKey": "Instalar chave pública",
+  "terminal.installPublicKeyTitle": "Instalar a chave pública neste servidor (ssh-copy-id)",
+  "terminal.paneDivider": "Redimensionar painéis",
+  "terminal.publicKeyFilter": "Chave pública",
+  "terminal.publicKeyInstalled": "Chave pública adicionada a ~/.ssh/authorized_keys",
+  "terminal.restorePane": "Restaurar painéis",
+  "terminal.zoomPane": "Maximizar painel"
 }

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { api, onForwardClosed, type ActiveForward, type ForwardKind, type ForwardSpec } from "../lib/api";
+  import { app, loadProfiles } from "../lib/app.svelte";
   import { has, rich, t } from "../lib/i18n.svelte";
   import { errorText, toast } from "../lib/toast.svelte";
   import { isLoopback, parsePort } from "./fm/util";
@@ -45,17 +46,46 @@
     }
   }
 
+  const KIND_FLAG: Record<ForwardKind, string> = { local: "-L", remote: "-R", dynamic: "-D" };
+  const KIND_LABEL: Record<ForwardKind, string> = { local: "forwards.local", remote: "forwards.remote", dynamic: "forwards.dynamic" };
+  const HELP: Record<ForwardKind, string> = { local: "forwards.localHelp", remote: "forwards.remoteHelp", dynamic: "forwards.dynamicHelp" };
+
+  const buildSpec = (): ForwardSpec => ({
+    kind,
+    bindHost: bindHost.trim(),
+    bindPort: parsePort(bindPort)!,
+    destHost: kind === "dynamic" ? null : destHost.trim(),
+    destPort: kind === "dynamic" ? null : parsePort(destPort),
+  });
+
+  /** Seçili bağlantının kayıtlı profili (hızlı bağlantıda yok) */
+  const profile = $derived.by(() => {
+    const id = app.connections[connId]?.profileId;
+    return id ? app.profiles.find((p) => p.id === id) : undefined;
+  });
+
+  async function saveToProfile() {
+    submitted = true;
+    if (!valid || !profile || busy) return;
+    const { hasSecret: _, ...rest } = profile;
+    busy = true;
+    try {
+      await api.profileSave({ ...rest, tunnels: [...(profile.tunnels ?? []), buildSpec()] });
+      await loadProfiles();
+      toast(t("forwards.savedToProfile", { name: profile.name }), "success");
+      submitted = false;
+    } catch (err) {
+      toast(errorText(err), "error");
+    } finally {
+      busy = false;
+    }
+  }
+
   async function start(e: SubmitEvent) {
     e.preventDefault();
     submitted = true;
     if (!valid || !connId || busy) return;
-    const spec: ForwardSpec = {
-      kind,
-      bindHost: bindHost.trim(),
-      bindPort: parsePort(bindPort)!,
-      destHost: kind === "local" ? destHost.trim() : null,
-      destPort: kind === "local" ? parsePort(destPort) : null,
-    };
+    const spec = buildSpec();
     busy = true;
     try {
       await api.forwardStart(connId, spec);
@@ -142,7 +172,7 @@
             <fieldset>
               <legend class="label">{t("forwards.kind")}</legend>
               <div class="segmented w-full">
-                {#each [["local", "forwards.kindLocal"], ["dynamic", "forwards.kindDynamic"]] as [v, l] (v)}
+                {#each [["local", "forwards.kindLocal"], ["remote", "forwards.kindRemote"], ["dynamic", "forwards.kindDynamic"]] as [v, l] (v)}
                   <label class="segment">
                     <input type="radio" class="sr-only" name="fw-kind" value={v} bind:group={kind} />
                     {t(l)}
@@ -153,12 +183,12 @@
           </div>
 
           <p class="-mt-1 text-xs leading-4 text-muted">
-            {kind === "local" ? t("forwards.localHelp") : t("forwards.dynamicHelp")}
+            {t(HELP[kind])}
           </p>
 
-          <div class="grid gap-x-3 gap-y-4 {kind === 'local' ? 'sm:grid-cols-[1fr_7rem_auto_1fr_7rem]' : 'sm:grid-cols-[1fr_7rem]'}">
+          <div class="grid gap-x-3 gap-y-4 {kind !== 'dynamic' ? 'sm:grid-cols-[1fr_7rem_auto_1fr_7rem]' : 'sm:grid-cols-[1fr_7rem]'}">
             <div>
-              <label class="label" for="fw-bhost">{t("forwards.bindHost")}</label>
+              <label class="label" for="fw-bhost">{t(kind === "remote" ? "forwards.remoteBindHost" : "forwards.bindHost")}</label>
               <input
                 id="fw-bhost"
                 class="field font-mono"
@@ -171,7 +201,7 @@
               {@render err("fw-bhost", errors.bindHost)}
             </div>
             <div>
-              <label class="label" for="fw-bport">{t("forwards.bindPort")}</label>
+              <label class="label" for="fw-bport">{t(kind === "remote" ? "forwards.remoteBindPort" : "forwards.bindPort")}</label>
               <input
                 id="fw-bport"
                 class="field font-mono"
@@ -184,10 +214,10 @@
               />
               {@render err("fw-bport", errors.bindPort)}
             </div>
-            {#if kind === "local"}
+            {#if kind !== "dynamic"}
               <div class="hidden items-end pb-2 text-muted select-none sm:flex" aria-hidden="true">→</div>
               <div>
-                <label class="label" for="fw-dhost">{t("forwards.destHost")}</label>
+                <label class="label" for="fw-dhost">{t(kind === "remote" ? "forwards.remoteDestHost" : "forwards.destHost")}</label>
                 <input
                   id="fw-dhost"
                   class="field font-mono"
@@ -228,7 +258,12 @@
             </p>
           {/if}
 
-          <div class="flex justify-end">
+          <div class="flex justify-end gap-2">
+            {#if profile}
+              <button type="button" class="btn" disabled={busy} title={t("forwards.saveToProfileTitle")} onclick={saveToProfile}>
+                <Icon name="save" size={14} /> {t("forwards.saveToProfile", { name: profile.name })}
+              </button>
+            {/if}
             <button type="submit" class="btn btn-primary" disabled={busy || !connId}>
               <Icon name="play" size={14} class="rtl:-scale-x-100" /> {t("forwards.start")}
             </button>
@@ -279,13 +314,13 @@
               <tr>
                 <td class="ps-4">
                   <span
-                    class="badge {f.spec.kind === 'local'
-                      ? 'border-primary-500/30 bg-accent-soft text-link'
-                      : 'border-warn-line bg-warn-soft text-warn-fg'}"
+                    class="badge {f.spec.kind === 'dynamic'
+                      ? 'border-warn-line bg-warn-soft text-warn-fg'
+                      : 'border-primary-500/30 bg-accent-soft text-link'}"
                   >
-                    {f.spec.kind === "local" ? "-L" : "-D"}
+                    {KIND_FLAG[f.spec.kind]}
                   </span>
-                  {f.spec.kind === "local" ? t("forwards.local") : t("forwards.dynamic")}
+                  {t(KIND_LABEL[f.spec.kind])}
                 </td>
                 <td class="font-mono text-xs" dir="ltr">
                   <div class="inline-flex items-center gap-1">

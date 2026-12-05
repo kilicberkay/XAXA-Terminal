@@ -3,6 +3,7 @@
   import {
     app,
     closeAllTabs,
+    COLOR_CLASS,
     closeOtherTabs,
     closeTab,
     closeTabsAfter,
@@ -13,6 +14,7 @@
     openLocal,
     renameTab,
     setMultiExec,
+    tabProfile,
     tabStatus,
     type Tab,
     type TabKind,
@@ -23,7 +25,7 @@
 
   const tr = (key: string, fallback: string): string => (has(key) ? t(key) : fallback);
 
-  const ICON: Record<TabKind, IconName> = { local: "terminal", ssh: "server", sftp: "folder", forwards: "network" };
+  const ICON: Record<TabKind, IconName> = { local: "terminal", ssh: "server", sftp: "folder", forwards: "network", serial: "usb" };
   const DOT = { connecting: "bg-warning animate-pulse", connected: "bg-success", closed: "bg-muted" };
 
   const ordered = $derived(app.order.map((id) => app.tabs.find((t) => t.id === id)).filter((t) => t !== undefined));
@@ -162,6 +164,7 @@
       {@const active = tab.id === app.activeId}
       {@const st = tabStatus(tab)}
       {@const broadcasting = app.multiExec && tab.panes.some((p) => p.joined)}
+      {@const color = tabProfile(tab)?.color}
       <div
         data-tab={tab.id}
         data-tab-index={i}
@@ -173,6 +176,7 @@
         onpointerdown={(e) => editingId !== tab.id && onTabPointerDown(e, i)}
       >
         {#if active}<span class="absolute inset-x-0 top-0 h-0.5 bg-primary-500"></span>{/if}
+        {#if color}<span class="absolute inset-x-0 bottom-0 h-[3px] {COLOR_CLASS[color]}" data-tab-color={color} aria-hidden="true"></span>{/if}
         {#if dropAt === i}<span class="absolute inset-y-1 -start-px w-0.5 rounded-full bg-primary-500"></span>{/if}
         {#if editingId === tab.id}
           <div class="flex h-full min-w-0 flex-1 items-center gap-1.5 pe-1 ps-3">
@@ -219,6 +223,7 @@
           >
             <Icon name={ICON[tab.kind]} size={14} class={active ? "text-link" : "text-muted"} />
             <span class="truncate {active ? 'font-medium' : ''}">{tab.title}</span>
+            {#if color}<span class="sr-only">({t(`profile.color_${color}`)})</span>{/if}
             {#if broadcasting}
               <span
                 class="size-2 shrink-0 rounded-full bg-warning"

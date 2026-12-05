@@ -17,5 +17,7 @@
   "session.logFileFilter": "Archivo de registro",
   "session.logStartFailed": "No se pudo iniciar la grabación: {error}",
   "session.jumpHost": "host de salto",
-  "session.labeledError": "{label}: {error}"
+  "session.labeledError": "{label}: {error}",
+  "session.serialTitle": "Serie",
+  "session.tunnelFailed": "No se pudo iniciar el túnel guardado en el puerto {port}: {error}"
 }

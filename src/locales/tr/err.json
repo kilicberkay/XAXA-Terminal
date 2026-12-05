@@ -143,5 +143,21 @@
   "err.editor.alreadyOpen": "Dosya başka bir düzenleme oturumunda açık.",
   "err.editor.conflict": "Sunucudaki dosya değişti. Yerel taslak korundu.",
   "err.editor.draftChanged": "Taslak önizlemeden sonra değişti. Yeni farkı inceleyin.",
-  "err.editor.reviewMissing": "Düzenleme oturumu bulunamadı."
+  "err.editor.reviewMissing": "Düzenleme oturumu bulunamadı.",
+  "err.keygen.copyFailed": "Açık anahtar sunucuya eklenemedi: {error}",
+  "err.keygen.exists": "~/.ssh içinde bu adda bir anahtar zaten var.",
+  "err.keygen.failed": "Anahtar oluşturulamadı: {error}",
+  "err.keygen.invalidName": "Geçersiz anahtar adı. Harf, rakam, nokta, tire veya alt çizgi kullanın.",
+  "err.keygen.invalidPubKey": "Seçilen dosya geçerli bir açık anahtar değil.",
+  "err.keygen.timeout": "Sunucu zamanında yanıt vermedi.",
+  "err.profile.color": "Geçersiz renk etiketi.",
+  "err.profile.startupCommand": "Başlangıç komutu en fazla 500 karakter olabilir.",
+  "err.profile.tunnels": "Kayıtlı tüneller geçersiz (en fazla 20, geçerli port ve hedeflerle).",
+  "err.serial.invalidBaud": "Geçersiz baud hızı.",
+  "err.serial.invalidPort": "Geçersiz seri port.",
+  "err.serial.list": "Seri portlar listelenemedi: {error}",
+  "err.serial.open": "Seri port açılamadı: {error}",
+  "err.sftp.timeout": "Uzak komut zaman aşımına uğradı.",
+  "err.sftp.unsupportedArchive": "Desteklenmeyen arşiv türü. .zip, .tar, .tar.gz, .tgz, .tar.bz2 veya .tar.xz kullanın.",
+  "err.url.invalid": "Yalnızca http ve https bağlantıları açılabilir."
 }

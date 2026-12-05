@@ -19,5 +19,9 @@
   "snippets.searchPlaceholder": "Filter snippets…",
   "snippets.noMatch": "No matching snippets.",
   "snippets.confirmBroadcast": "Broadcast to all panes?",
-  "snippets.broadcastRun": "Run"
+  "snippets.broadcastRun": "Run",
+  "snippets.varsHelp": "Este fragmento tiene variables. Los valores se escriben en el terminal tal como se introducen.",
+  "snippets.varsHint": "Usa {{name}} para los valores que se piden cada vez.",
+  "snippets.varsRun": "Enviar",
+  "snippets.varsTitle": "Introduce los valores"
 }

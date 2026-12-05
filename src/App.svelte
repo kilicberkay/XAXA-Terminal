@@ -18,6 +18,7 @@
     lockVault,
     openLocal,
     splitPane,
+    toggleZoom,
     tabStatus,
     vaultLocked,
   } from "./lib/app.svelte";
@@ -126,6 +127,8 @@
         else closeTab(tab.id);
       }
     } else if (e.shiftKey && e.code === "KeyD") tab && splitPane(tab);
+    // Yalnızca terminalde: metin alanlarında Ctrl+Shift+Z yinele olarak kalır
+    else if (e.shiftKey && e.code === "KeyZ" && inTerminal) tab && toggleZoom(tab);
     else if (e.code === "KeyB" && (e.shiftKey || !inTerminal)) app.sidebarOpen = !app.sidebarOpen;
     else if (e.shiftKey && e.code === "KeyL") lockVault();
     else if ((e.code === "KeyK" && !e.shiftKey && !inTerminal) || (e.shiftKey && e.code === "KeyP"))
@@ -175,7 +178,7 @@
       <!-- Sekmeler gizlenir ama kaldırılmaz: terminaller sekme değişiminde yaşar -->
       {#each app.tabs as tab (tab.id)}
         <div class="absolute inset-0 {tab.id === app.activeId ? '' : 'invisible'}">
-          {#if tab.kind === "local" || tab.kind === "ssh"}
+          {#if tab.kind === "local" || tab.kind === "ssh" || tab.kind === "serial"}
             <TerminalTab {tab} />
           {:else if tab.kind === "sftp"}
             {#if tab.connId && tabStatus(tab) === "connected"}

@@ -17,5 +17,7 @@
   "session.logFileFilter": "日志文件",
   "session.logStartFailed": "无法开始录制：{error}",
   "session.jumpHost": "跳板机",
-  "session.labeledError": "{label}：{error}"
+  "session.labeledError": "{label}：{error}",
+  "session.serialTitle": "串口",
+  "session.tunnelFailed": "无法启动端口 {port} 上已保存的隧道：{error}"
 }

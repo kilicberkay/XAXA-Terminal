@@ -23,6 +23,7 @@
     ssh: "server",
     sftp: "folder",
     forwards: "network",
+    serial: "usb",
   };
 
   type Category = "tab" | "profile" | "snippet" | "action";
@@ -110,7 +111,7 @@
         label: s.name,
         detail: s.command,
         icon: "zap",
-        run: () => runSnippet(s.command, s.execute),
+        run: () => void runSnippet(s.command, s.execute, s.name),
       });
     }
 

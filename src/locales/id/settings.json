@@ -82,5 +82,7 @@
   "settings.shortcutSettings": "Open settings",
   "settings.shortcutsEditor": "Editor",
   "settings.shortcutEditorSave": "Save file",
-  "settings.shortcutEditorFind": "Find in file"
+  "settings.shortcutEditorFind": "Find in file",
+  "settings.shortcutOpenLink": "Buka tautan di terminal pada browser",
+  "settings.shortcutZoomPane": "Maksimalkan / pulihkan panel yang difokuskan"
 }

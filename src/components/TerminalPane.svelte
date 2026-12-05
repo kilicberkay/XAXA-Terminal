@@ -5,6 +5,7 @@
   import { FitAddon } from "@xterm/addon-fit";
   import { SearchAddon, type ISearchOptions } from "@xterm/addon-search";
   import { WebglAddon } from "@xterm/addon-webgl";
+  import { WebLinksAddon } from "@xterm/addon-web-links";
   import { api } from "../lib/api";
   import {
     app,
@@ -17,6 +18,7 @@
     RECONNECT_TRIES,
     reconnectNow,
     restartPane,
+    runStartupCommand,
     sendInput,
     sessionLogFailed,
     setJoined,
@@ -26,6 +28,7 @@
     splitPane,
     stopSessionLog,
     tabStatus,
+    toggleZoom,
     type Pane,
     type Tab,
   } from "../lib/app.svelte";
@@ -410,9 +413,14 @@
       { label: t("termMenu.find"), icon: "search", sep: true, run: () => openSearch(pane) },
       { label: t("termMenu.clear"), icon: "trash", run: () => term?.clear() },
       { label: tr("termMenu.reset", "Reset terminal"), icon: "refresh", run: () => term?.reset?.() },
-      { label: t("terminal.splitRow"), icon: "split-h", sep: true, run: () => splitPane(tab, "row") },
-      { label: t("terminal.splitCol"), icon: "split-v", run: () => splitPane(tab, "col") },
     );
+    if (tab.kind !== "serial")
+      items.push(
+        { label: t("terminal.splitRow"), icon: "split-h", sep: true, run: () => splitPane(tab, "row") },
+        { label: t("terminal.splitCol"), icon: "split-v", run: () => splitPane(tab, "col") },
+      );
+    if (tab.panes.length > 1)
+      items.push({ label: t(tab.zoomed ? "terminal.restorePane" : "terminal.zoomPane"), icon: "maximize", run: () => toggleZoom(tab) });
     menu = { x, y, items };
   }
 
@@ -455,6 +463,14 @@
       t.loadAddon(fit);
       search = new SearchAddon();
       t.loadAddon(search);
+      // Bağlantılar Ctrl/Cmd+tıkla açılır: düz tıklama seçim ve fare destekli programlara kalır
+      t.loadAddon(
+        new WebLinksAddon((ev, uri) => {
+          if (!ev.ctrlKey && !ev.metaKey) return;
+          ev.preventDefault();
+          api.openExternalUrl(uri).catch((e) => toast(errorText(e), "error"));
+        }),
+      );
       search.onDidChangeResults(({ resultIndex, resultCount }) => {
         results = { index: resultIndex, count: resultCount };
       });
@@ -514,13 +530,16 @@
         const id =
           tab.kind === "ssh"
             ? await api.sshOpenShell(tab.connId!, t.cols, t.rows, out)
-            : await api.localOpen(tab.shell, null, t.cols, t.rows, out);
+            : tab.kind === "serial" && tab.serial
+              ? await api.serialOpen(tab.serial.port, tab.serial.baud, out)
+              : await api.localOpen(tab.shell, null, t.cols, t.rows, out);
         if (disposed) {
           api.termClose(id).catch(() => {});
           return;
         }
         openedId = id;
         setPaneTerm(pane, id);
+        if (tab.kind === "ssh") runStartupCommand(tab, id);
         sent = { cols: t.cols, rows: t.rows };
         refit(); // açılış sırasında boyut değiştiyse
       } catch (e) {
@@ -602,6 +621,21 @@
         </label>
       {/if}
       <span class="min-w-0 flex-1 truncate font-mono" dir="auto">{tab.title} #{tab.panes.indexOf(pane) + 1}</span>
+      {#if tab.panes.length > 1}
+        <button
+          type="button"
+          class="btn-icon size-5"
+          aria-label={t(tab.zoomed ? "terminal.restorePane" : "terminal.zoomPane")}
+          aria-pressed={tab.zoomed === pane.id}
+          title="{t(tab.zoomed ? 'terminal.restorePane' : 'terminal.zoomPane')} (Ctrl+Shift+Z)"
+          onclick={() => {
+            focusPane(tab, pane);
+            toggleZoom(tab);
+          }}
+        >
+          <Icon name="maximize" size={12} />
+        </button>
+      {/if}
       {#if pane.logging}
         <span class="flex shrink-0 items-center gap-1.5 rounded bg-red-500/15 px-1.5 py-0.5 text-[11px] font-medium text-danger" title={t("terminal.recordingTitle")}>
           <span class="size-1.5 animate-pulse rounded-full bg-red-500" aria-hidden="true"></span>{t("terminal.recording")}

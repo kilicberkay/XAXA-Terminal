@@ -33,5 +33,16 @@
   "sidebar.statusConnecting": "Connecting",
   "sidebar.jumpBadge": "Jump",
   "sidebar.jumpVia": "ProxyJump via {name}",
-  "sidebar.resize": "Resize sidebar"
+  "sidebar.resize": "Resize sidebar",
+  "sidebar.favorite": "Добавить в избранное",
+  "sidebar.favorites": "Избранное",
+  "sidebar.serialBaud": "Скорость в бодах",
+  "sidebar.serialConnect": "Открыть",
+  "sidebar.serialDevice": "Устройство",
+  "sidebar.serialFound": "Найдено портов: {count}",
+  "sidebar.serialNone": "Порты не найдены. Подключите устройство или введите его путь; в Linux пользователю может понадобиться членство в группе dialout или uucp.",
+  "sidebar.serialPort": "Последовательный порт…",
+  "sidebar.serialRefresh": "Обновить список портов",
+  "sidebar.serialTitle": "Открыть последовательный порт",
+  "sidebar.unfavorite": "Удалить из избранного"
 }

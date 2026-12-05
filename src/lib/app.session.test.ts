@@ -202,6 +202,28 @@ describe("geri yükleme", () => {
     expect(tab()).toMatchObject({ orientation: "row", sidePanel: true });
   });
 
+  it("seri port sekmesi aygıt ve hızla saklanır; aygıt takılı değilse geri yüklenmez", async () => {
+    await unlock();
+    a.openSerial("/dev/ttyUSB0", 115200);
+    await persist();
+    expect(saved().tabs).toEqual([expect.objectContaining({ kind: "serial", serial: { port: "/dev/ttyUSB0", baud: 115200 } })]);
+
+    for (const [ports, expected] of [
+      [["/dev/ttyUSB0"], 1],
+      [[], 0],
+    ] as const) {
+      await disposeApp(a);
+      a = await loadApp();
+      localStorage.setItem(
+        SESSION,
+        JSON.stringify({ tabs: [{ kind: "serial", shell: null, profileId: null, panes: 1, orientation: "row", sidePanel: true, serial: { port: "/dev/ttyUSB0", baud: 9600 } }], active: 0 }),
+      );
+      a.io.handlers.serial_ports = () => [...ports];
+      await unlock();
+      expect(a.app.tabs.map((t) => [t.kind, t.serial?.baud])).toEqual(expected ? [["serial", 9600]] : []);
+    }
+  });
+
   it("bağlantılar sırayla kurulur: önceki bitmeden sonraki diyalog/bağlantı başlamaz", async () => {
     store([
       { kind: "ssh", profileId: "p1", panes: 1 },

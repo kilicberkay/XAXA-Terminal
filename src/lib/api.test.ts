@@ -88,6 +88,15 @@ const cases: Case[] = [
   ["importFilezilla", [], "import_filezilla", { path: null }],
   ["importFilezilla", ["/tmp/sitemanager.xml"], "import_filezilla", { path: "/tmp/sitemanager.xml" }],
   ["importMobaxterm", ["/tmp/moba.mxtsessions"], "import_mobaxterm", { path: "/tmp/moba.mxtsessions" }],
+  ["importPutty", ["/tmp/putty.reg"], "import_putty", { path: "/tmp/putty.reg" }],
+  ["sshKeygen", ["id_xaxa"], "ssh_keygen", { name: "id_xaxa", passphrase: null }],
+  ["sshCopyId", ["c1", "~/.ssh/id_xaxa.pub"], "ssh_copy_id", { connId: "c1", pubKeyPath: "~/.ssh/id_xaxa.pub" }],
+  ["serialPorts", [], "serial_ports", {}],
+  ["openExternalUrl", ["https://example.com"], "open_external_url", { url: "https://example.com" }],
+  ["sftpReadBytes", ["c1", "/img.png"], "sftp_read_bytes", { connId: "c1", path: "/img.png" }],
+  ["sshRemoteFind", ["c1", "/srv", "nginx"], "ssh_remote_find", { connId: "c1", dir: "/srv", query: "nginx" }],
+  ["sshRemoteArchive", ["c1", "/srv", ["a", "b"], "out.tar.gz"], "ssh_remote_archive", { connId: "c1", dir: "/srv", names: ["a", "b"], archiveName: "out.tar.gz" }],
+  ["sshRemoteExtract", ["c1", "/srv/out.tar.gz", "/srv"], "ssh_remote_extract", { connId: "c1", archivePath: "/srv/out.tar.gz", destDir: "/srv" }],
   ["sshStats", ["c1"], "ssh_stats", { connId: "c1" }],
   ["externalEditOpen", ["c1", "/f", null], "external_edit_open", { connId: "c1", remotePath: "/f", editor: null }],
   ["externalEditOpen", ["c1", "/f", null, true], "external_edit_open", { connId: "c1", remotePath: "/f", editor: null, review: true }],
@@ -98,7 +107,7 @@ const cases: Case[] = [
 
 describe("api sarmalayıcıları", () => {
   it("tablo tüm fonksiyonları kapsar", () => {
-    const tested = new Set([...cases.map((c) => c[0]), "localOpen", "sshOpenShell"]);
+    const tested = new Set([...cases.map((c) => c[0]), "localOpen", "sshOpenShell", "serialOpen"]);
     expect(Object.keys(api).filter((k) => !tested.has(k as keyof typeof api))).toEqual([]);
   });
 

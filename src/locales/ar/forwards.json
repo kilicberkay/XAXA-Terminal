@@ -35,5 +35,14 @@
   "forwards.copied": "Copied: {addr}",
   "forwards.copy": "Copy",
   "forwards.copyAddress": "Copy {addr}",
-  "forwards.stopAll": "Stop all"
+  "forwards.stopAll": "Stop all",
+  "forwards.kindRemote": "بعيد (-R)",
+  "forwards.remote": "بعيد",
+  "forwards.remoteBindHost": "عنوان الاستماع على الخادم",
+  "forwards.remoteBindPort": "منفذ الخادم",
+  "forwards.remoteDestHost": "الوجهة (من هذا الكمبيوتر)",
+  "forwards.remoteHelp": "يفتح منفذًا على خادم SSH ويعيد توجيهه إلى عنوان يمكن الوصول إليه من هذا الكمبيوتر (مثل إتاحة خادم تطوير محلي للخادم).",
+  "forwards.saveToProfile": "حفظ في “{name}”",
+  "forwards.saveToProfileTitle": "احفظ هذا النفق في الجلسة؛ يبدأ تلقائيًا مع كل اتصال",
+  "forwards.savedToProfile": "تم حفظ النفق في “{name}”"
 }

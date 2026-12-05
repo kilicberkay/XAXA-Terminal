@@ -19,5 +19,9 @@
   "snippets.searchPlaceholder": "Filter snippets…",
   "snippets.noMatch": "No matching snippets.",
   "snippets.confirmBroadcast": "Broadcast to all panes?",
-  "snippets.broadcastRun": "Run"
+  "snippets.broadcastRun": "Run",
+  "snippets.varsHelp": "Dieses Snippet enthält Variablen. Die Werte werden so, wie sie eingegeben wurden, ins Terminal geschrieben.",
+  "snippets.varsHint": "Verwende {{name}} für Werte, die jedes Mal abgefragt werden.",
+  "snippets.varsRun": "Senden",
+  "snippets.varsTitle": "Werte eingeben"
 }

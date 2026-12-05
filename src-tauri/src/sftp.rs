@@ -5,6 +5,7 @@ use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
+use russh::ChannelMsg;
 use russh_sftp::client::SftpSession;
 use russh_sftp::client::error::Error as SftpError;
 use russh_sftp::protocol::{FileAttributes, FileType, OpenFlags, StatusCode};
@@ -410,7 +411,7 @@ pub async fn sftp_read_text(
     read_text(&s, &path).await
 }
 
-pub(crate) async fn read_text(s: &SftpSession, path: &str) -> CmdResult<String> {
+async fn read_bytes_capped(s: &SftpSession, path: &str) -> CmdResult<Vec<u8>> {
     let too_big = || "err.sftp.tooBig".to_string();
     if s.metadata(path).await.map_err(sftp_err)?.len() > TEXT_LIMIT {
         return Err(too_big());
@@ -424,7 +425,231 @@ pub(crate) async fn read_text(s: &SftpSession, path: &str) -> CmdResult<String> 
     if buf.len() as u64 > TEXT_LIMIT {
         return Err(too_big());
     }
+    Ok(buf)
+}
+
+pub(crate) async fn read_text(s: &SftpSession, path: &str) -> CmdResult<String> {
+    let buf = read_bytes_capped(s, path).await?;
     String::from_utf8(buf).map_err(|_| "err.sftp.notText".to_string())
+}
+
+fn encode_base64(input: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
+    for chunk in input.chunks(3) {
+        let b0 = u32::from(chunk[0]);
+        let b1 = chunk.get(1).copied().map(u32::from).unwrap_or(0);
+        let b2 = chunk.get(2).copied().map(u32::from).unwrap_or(0);
+        let triple = (b0 << 16) | (b1 << 8) | b2;
+        out.push(TABLE[((triple >> 18) & 0x3F) as usize] as char);
+        out.push(TABLE[((triple >> 12) & 0x3F) as usize] as char);
+        if chunk.len() > 1 {
+            out.push(TABLE[((triple >> 6) & 0x3F) as usize] as char);
+        } else {
+            out.push('=');
+        }
+        if chunk.len() > 2 {
+            out.push(TABLE[(triple & 0x3F) as usize] as char);
+        } else {
+            out.push('=');
+        }
+    }
+    out
+}
+
+#[tauri::command]
+pub async fn sftp_read_bytes(
+    ssh: State<'_, SshState>,
+    st: State<'_, SftpState>,
+    conn_id: String,
+    path: String,
+) -> CmdResult<String> {
+    let s = session(&ssh, &st, &conn_id).await?;
+    let buf = read_bytes_capped(&s, &path).await?;
+    Ok(encode_base64(&buf))
+}
+
+/// Uzak komutlara giden yollar mutlak olmalı: "-" ile başlayan yol find/tar seçeneği olarak yorumlanmasın
+fn remote_abs(p: &str) -> bool {
+    p.starts_with('/') && !p.contains(['\0', '\n', '\r'])
+}
+
+fn shell_quote(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push('\'');
+    for ch in s.chars() {
+        if ch == '\'' {
+            out.push_str("'\\''");
+        } else {
+            out.push(ch);
+        }
+    }
+    out.push('\'');
+    out
+}
+
+async fn run_ssh_exec(
+    ssh: &SshState,
+    conn_id: &str,
+    cmd: &str,
+    timeout: Duration,
+    max_stdout: usize,
+) -> CmdResult<(Vec<u8>, Vec<u8>, Option<u32>)> {
+    let handle = ssh.handle(conn_id)?;
+    let mut ch = handle
+        .channel_open_session()
+        .await
+        .map_err(|e| crate::err!("err.ssh.channel", error = e))?;
+    ch.exec(true, cmd)
+        .await
+        .map_err(|e| crate::err!("err.sftp.error", error = e))?;
+
+    let res = tokio::time::timeout(timeout, async {
+        let mut stdout = Vec::new();
+        let mut stderr = Vec::new();
+        let mut exit_code: Option<u32> = None;
+        while let Some(msg) = ch.wait().await {
+            match msg {
+                ChannelMsg::Data { data } => {
+                    let remain = max_stdout.saturating_sub(stdout.len());
+                    if remain > 0 {
+                        let take = remain.min(data.len());
+                        stdout.extend_from_slice(&data[..take]);
+                    }
+                }
+                ChannelMsg::ExtendedData { data, .. } if stderr.len() < 4096 => {
+                    let remain = 4096 - stderr.len();
+                    let take = remain.min(data.len());
+                    stderr.extend_from_slice(&data[..take]);
+                }
+                ChannelMsg::ExitStatus { exit_status } => exit_code = Some(exit_status),
+                ChannelMsg::Failure => return Err("err.sftp.error".to_string()),
+                // exit-status çoğu sunucuda EOF'tan sonra gelir: kanal kapanana kadar okunur
+                ChannelMsg::Close => break,
+                _ => {}
+            }
+        }
+        Ok((stdout, stderr, exit_code))
+    })
+    .await;
+    let _ = ch.close().await;
+    res.map_err(|_| "err.sftp.timeout".to_string())?
+}
+
+fn check_exec_status(exit_code: Option<u32>, stderr: &[u8]) -> CmdResult<()> {
+    match exit_code {
+        Some(0) => Ok(()),
+        Some(code) => {
+            let detail = String::from_utf8_lossy(stderr).trim().to_string();
+            let err = if detail.is_empty() {
+                format!("exit {code}")
+            } else {
+                detail
+            };
+            Err(crate::err!("err.sftp.error", error = err))
+        }
+        None => Err("err.sftp.error".into()),
+    }
+}
+
+#[tauri::command]
+pub async fn ssh_remote_find(
+    ssh: State<'_, SshState>,
+    conn_id: String,
+    dir: String,
+    query: String,
+) -> CmdResult<Vec<String>> {
+    let dir = dir.trim();
+    let query = query.trim();
+    if !remote_abs(dir) {
+        return Err("err.fs.invalidPath".into());
+    }
+    if query.is_empty() || query.contains(['\0', '\n', '\r']) {
+        return Err("err.fs.invalidPath".into());
+    }
+    let pattern = format!("*{query}*");
+    let cmd = format!(
+        "find {} -maxdepth 5 -iname {} 2>/dev/null | head -n 100",
+        shell_quote(dir),
+        shell_quote(&pattern)
+    );
+    let (stdout, _, _) = run_ssh_exec(&ssh, &conn_id, &cmd, Duration::from_secs(20), 256 * 1024).await?;
+    let text = String::from_utf8_lossy(&stdout);
+    Ok(text
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .take(100)
+        .map(ToString::to_string)
+        .collect())
+}
+
+#[tauri::command]
+pub async fn ssh_remote_archive(
+    ssh: State<'_, SshState>,
+    conn_id: String,
+    dir: String,
+    names: Vec<String>,
+    archive_name: String,
+) -> CmdResult<()> {
+    let dir = dir.trim();
+    if !remote_abs(dir) {
+        return Err("err.fs.invalidPath".into());
+    }
+    if names.is_empty() || !names.iter().all(|n| safe_name(n)) || !safe_name(&archive_name) {
+        return Err("err.fs.invalidPath".into());
+    }
+    let quoted_names: Vec<String> = names.iter().map(|n| shell_quote(n)).collect();
+    let cmd = if archive_name.to_ascii_lowercase().ends_with(".zip") {
+        format!(
+            "cd {} && zip -rq {} -- {}",
+            shell_quote(dir),
+            // "./" öneki: "-" ile başlayan arşiv adı zip seçeneği sayılmasın
+            shell_quote(&format!("./{archive_name}")),
+            quoted_names.join(" ")
+        )
+    } else {
+        let dest = join(dir, &archive_name);
+        format!(
+            "tar -czf {} -C {} -- {}",
+            shell_quote(&dest),
+            shell_quote(dir),
+            quoted_names.join(" ")
+        )
+    };
+    let (_, stderr, exit_code) = run_ssh_exec(&ssh, &conn_id, &cmd, Duration::from_secs(120), 16 * 1024).await?;
+    check_exec_status(exit_code, &stderr)
+}
+
+#[tauri::command]
+pub async fn ssh_remote_extract(
+    ssh: State<'_, SshState>,
+    conn_id: String,
+    archive_path: String,
+    dest_dir: String,
+) -> CmdResult<()> {
+    let archive_path = archive_path.trim();
+    let dest_dir = dest_dir.trim();
+    if !remote_abs(archive_path) || !remote_abs(dest_dir) {
+        return Err("err.fs.invalidPath".into());
+    }
+    let lower = archive_path.to_ascii_lowercase();
+    let cmd = if lower.ends_with(".zip") {
+        format!("unzip -oq {} -d {}", shell_quote(archive_path), shell_quote(dest_dir))
+    } else if lower.ends_with(".tar")
+        || lower.ends_with(".tar.gz")
+        || lower.ends_with(".tgz")
+        || lower.ends_with(".tar.bz2")
+        || lower.ends_with(".tbz2")
+        || lower.ends_with(".tar.xz")
+        || lower.ends_with(".txz")
+    {
+        format!("tar -xf {} -C {}", shell_quote(archive_path), shell_quote(dest_dir))
+    } else {
+        return Err("err.sftp.unsupportedArchive".into());
+    };
+    let (_, stderr, exit_code) = run_ssh_exec(&ssh, &conn_id, &cmd, Duration::from_secs(120), 16 * 1024).await?;
+    check_exec_status(exit_code, &stderr)
 }
 
 #[tauri::command]
@@ -1661,6 +1886,15 @@ pub(crate) fn active_transfers(st: &SftpState) -> usize {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn remote_abs_rejects_relative_and_option_like_paths() {
+        assert!(super::remote_abs("/srv/app"));
+        assert!(!super::remote_abs("-delete"));
+        assert!(!super::remote_abs("srv"));
+        assert!(!super::remote_abs(""));
+        assert!(!super::remote_abs("/srv\nrm"));
+    }
+
     use super::*;
 
     #[tokio::test]
@@ -1763,5 +1997,17 @@ mod tests {
         )
         .await;
         assert!(new_part.exists());
+    }
+
+    #[test]
+    fn base64_encodes_rfc4648_vectors() {
+        assert_eq!(encode_base64(b""), "");
+        assert_eq!(encode_base64(b"f"), "Zg==");
+        assert_eq!(encode_base64(b"fo"), "Zm8=");
+        assert_eq!(encode_base64(b"foo"), "Zm9v");
+        assert_eq!(encode_base64(b"foob"), "Zm9vYg==");
+        assert_eq!(encode_base64(b"fooba"), "Zm9vYmE=");
+        assert_eq!(encode_base64(b"foobar"), "Zm9vYmFy");
+        assert_eq!(encode_base64(&[0x00, 0xFF, 0x80]), "AP+A");
     }
 }

@@ -35,5 +35,14 @@
   "forwards.copied": "Copied: {addr}",
   "forwards.copy": "Copy",
   "forwards.copyAddress": "Copy {addr}",
-  "forwards.stopAll": "Stop all"
+  "forwards.stopAll": "Stop all",
+  "forwards.kindRemote": "Jarak jauh (-R)",
+  "forwards.remote": "Jarak jauh",
+  "forwards.remoteBindHost": "Alamat dengar di server",
+  "forwards.remoteBindPort": "Port server",
+  "forwards.remoteDestHost": "Tujuan (dari komputer ini)",
+  "forwards.remoteHelp": "Membuka port di server SSH dan meneruskannya ke alamat yang dapat dijangkau dari komputer ini (mis. menampilkan server pengembangan lokal ke server).",
+  "forwards.saveToProfile": "Simpan ke “{name}”",
+  "forwards.saveToProfileTitle": "Simpan terowongan ini di sesi; dimulai otomatis pada setiap koneksi",
+  "forwards.savedToProfile": "Terowongan disimpan ke “{name}”"
 }

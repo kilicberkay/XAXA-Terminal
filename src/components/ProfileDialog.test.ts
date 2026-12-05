@@ -140,7 +140,7 @@ describe("ProfileDialog — yeni oturum", () => {
 
     await fireEvent.click(btn("SSH agent"));
     expect(screen.queryByLabelText("Özel anahtar dosyası")).toBeNull();
-    expect(screen.queryByRole("checkbox")).toBeNull();
+    expect(screen.queryByRole("checkbox", { name: /kasaya kaydet/ })).toBeNull();
     expect(screen.queryByLabelText(/parola/i)).toBeNull();
     expect(screen.getByText("Çalışan SSH agent'taki anahtarlar kullanılır.")).toBeTruthy();
 
@@ -202,6 +202,10 @@ describe("ProfileDialog — yeni oturum", () => {
           auth: "password",
           keyPath: null,
           jumpProfileId: null,
+          color: null,
+          favorite: false,
+          startupCommand: null,
+          tunnels: [],
         },
       },
     ]);
@@ -233,6 +237,10 @@ describe("ProfileDialog — yeni oturum", () => {
       auth: "key",
       keyPath: "~/.ssh/id_rsa",
       jumpProfileId: "bastion",
+      color: null,
+      favorite: false,
+      startupCommand: null,
+      tunnels: [],
     });
   });
 
@@ -429,6 +437,10 @@ describe("ProfileDialog — düzenleme", () => {
           auth: "key",
           keyPath: "/k/id",
           jumpProfileId: null,
+          color: null,
+          favorite: false,
+          startupCommand: null,
+          tunnels: [],
         },
       },
     ]);
@@ -536,3 +548,58 @@ describe("ProfileDialog — düzenleme", () => {
     expectAccessibleNames(document.body);
   });
 });
+
+describe("ProfileDialog — renk, favori, başlangıç komutu, tüneller, anahtar üretici", () => {
+  it("diğer seçenekler yüke yansır; geçersiz tünel kaydı engeller ve bölümü açar", async () => {
+    render(ProfileDialog, { profile: null, onclose: vi.fn() });
+    await fillValid();
+    await fireEvent.click(screen.getByRole("radio", { name: "Kırmızı (canlı)" }));
+    await fireEvent.click(screen.getByRole("checkbox", { name: "Favorilere sabitle" }));
+    await type("Başlangıç komutu", "  tmux attach  ");
+    await fireEvent.click(btn("Tünel ekle"));
+    await submit();
+    expect(api.called("profile_save")).toBe(false);
+    expect(screen.getByText(/Her tünelde geçerli bir port olmalı/)).toBeTruthy();
+
+    await type("Dinleme portu", "8080");
+    await type("Hedef port", "5432");
+    await submit();
+    expect(api.argsOf("profile_save")[0].profile).toMatchObject({
+      color: "red",
+      favorite: true,
+      startupCommand: "tmux attach",
+      tunnels: [{ kind: "local", bindHost: "127.0.0.1", bindPort: 8080, destHost: "localhost", destPort: 5432 }],
+    });
+  });
+
+  it("mevcut profilin ek alanları korunur (kaydetmek renk ve tünelleri silmez)", async () => {
+    const tunnels = [{ kind: "dynamic" as const, bindHost: "127.0.0.1", bindPort: 1080, destHost: null, destPort: null }];
+    render(ProfileDialog, {
+      profile: prof({ id: "p1", name: "DB", color: "green", favorite: true, startupCommand: "htop", tunnels }),
+      onclose: vi.fn(),
+    });
+    await submit();
+    expect(api.argsOf("profile_save")[0].profile).toMatchObject({ color: "green", favorite: true, startupCommand: "htop", tunnels });
+  });
+
+  it("Yeni anahtar: ssh_keygen çağrılır, anahtar yolu doldurulur ve açık anahtar gösterilir", async () => {
+    api = mockApi({
+      ssh_keygen: () => ({
+        privatePath: "/home/u/.ssh/id_test",
+        publicPath: "/home/u/.ssh/id_test.pub",
+        publicKey: "ssh-ed25519 AAAA test",
+        fingerprint: "SHA256:abc",
+      }),
+    });
+    render(ProfileDialog, { profile: null, onclose: vi.fn() });
+    await fireEvent.click(btn("Özel anahtar"));
+    await fireEvent.click(btn("Yeni anahtar"));
+    await type("Dosya adı", "id_test");
+    await fireEvent.click(btn("Anahtar oluştur"));
+    await flush();
+    expect(api.argsOf("ssh_keygen")).toEqual([{ name: "id_test", passphrase: null }]);
+    expect(field("Özel anahtar dosyası").value).toBe("/home/u/.ssh/id_test");
+    expect(screen.getByText("ssh-ed25519 AAAA test")).toBeTruthy();
+  });
+});
+

@@ -143,5 +143,21 @@
   "err.editor.alreadyOpen": "This file is open in another editing session.",
   "err.editor.conflict": "The server file changed. Your local draft is still available.",
   "err.editor.draftChanged": "The draft changed after preview. Review the new changes.",
-  "err.editor.reviewMissing": "Editing session not found."
+  "err.editor.reviewMissing": "Editing session not found.",
+  "err.keygen.copyFailed": "Could not install the public key: {error}",
+  "err.keygen.exists": "A key with this name already exists in ~/.ssh.",
+  "err.keygen.failed": "Key could not be created: {error}",
+  "err.keygen.invalidName": "Invalid key name. Use letters, digits, dot, dash or underscore.",
+  "err.keygen.invalidPubKey": "The selected file is not a valid public key.",
+  "err.keygen.timeout": "The server did not respond in time.",
+  "err.profile.color": "Invalid color label.",
+  "err.profile.startupCommand": "The startup command can be at most 500 characters.",
+  "err.profile.tunnels": "Saved tunnels are invalid (at most 20, with valid ports and targets).",
+  "err.serial.invalidBaud": "Invalid baud rate.",
+  "err.serial.invalidPort": "Invalid serial port.",
+  "err.serial.list": "Serial ports could not be listed: {error}",
+  "err.serial.open": "Serial port could not be opened: {error}",
+  "err.sftp.timeout": "The remote command timed out.",
+  "err.sftp.unsupportedArchive": "Unsupported archive type. Use .zip, .tar, .tar.gz, .tgz, .tar.bz2 or .tar.xz.",
+  "err.url.invalid": "Only http and https links can be opened."
 }

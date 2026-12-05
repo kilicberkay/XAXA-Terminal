@@ -17,5 +17,7 @@
   "session.logFileFilter": "Файл журнала",
   "session.logStartFailed": "Не удалось начать запись: {error}",
   "session.jumpHost": "промежуточный хост",
-  "session.labeledError": "{label}: {error}"
+  "session.labeledError": "{label}: {error}",
+  "session.serialTitle": "Последовательный порт",
+  "session.tunnelFailed": "Не удалось запустить сохранённый туннель на порту {port}: {error}"
 }

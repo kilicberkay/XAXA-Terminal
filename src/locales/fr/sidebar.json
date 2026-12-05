@@ -33,5 +33,16 @@
   "sidebar.statusConnecting": "Connecting",
   "sidebar.jumpBadge": "Jump",
   "sidebar.jumpVia": "ProxyJump via {name}",
-  "sidebar.resize": "Resize sidebar"
+  "sidebar.resize": "Resize sidebar",
+  "sidebar.favorite": "Ajouter aux favoris",
+  "sidebar.favorites": "Favoris",
+  "sidebar.serialBaud": "Débit en bauds",
+  "sidebar.serialConnect": "Ouvrir",
+  "sidebar.serialDevice": "Périphérique",
+  "sidebar.serialFound": "Ports trouvés : {count}",
+  "sidebar.serialNone": "Aucun port trouvé. Branchez le périphérique ou saisissez son chemin ; sous Linux, votre utilisateur peut devoir appartenir au groupe dialout ou uucp.",
+  "sidebar.serialPort": "Port série…",
+  "sidebar.serialRefresh": "Actualiser la liste des ports",
+  "sidebar.serialTitle": "Ouvrir un port série",
+  "sidebar.unfavorite": "Retirer des favoris"
 }

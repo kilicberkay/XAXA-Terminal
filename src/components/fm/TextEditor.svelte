@@ -5,6 +5,7 @@
   import { has, t, type Params } from "../../lib/i18n.svelte";
   import { errorText, toast } from "../../lib/toast.svelte";
   import Icon from "../Icon.svelte";
+  import { highlight, languageOf } from "./highlight";
 
   const label = (key: string, fallback: string, params?: Params) =>
     has(key) ? t(key, params) : fallback;
@@ -43,6 +44,26 @@
 
   const dirty = $derived(text !== original);
   const lines = $derived((text.match(/\n/g)?.length ?? 0) + 1);
+
+  // Vurgulama büyük dosyada her tuşta yeniden çizim yapmasın diye sınırlı
+  const HL_LIMIT = 200_000;
+  const lang = $derived(languageOf(path));
+  const hlOn = $derived(!!lang && text.length <= HL_LIMIT);
+  // Sondaki satır sonu: katman textarea ile aynı yükseklikte kalsın
+  const highlighted = $derived(hlOn && lang ? highlight(text, lang) + "\n " : "");
+  // shortcut: satır kaydırma açıkken numaralar sarılan satırlarla hizalanamaz, gizlenir.
+  const lineNumbers = $derived(wordWrap ? "" : Array.from({ length: lines }, (_, i) => i + 1).join("\n") + "\n ");
+  let hlEl: HTMLPreElement | undefined = $state();
+  let gutterEl: HTMLPreElement | undefined = $state();
+
+  function syncScroll(): void {
+    if (!textarea) return;
+    if (hlEl) {
+      hlEl.scrollTop = textarea.scrollTop;
+      hlEl.scrollLeft = textarea.scrollLeft;
+    }
+    if (gutterEl) gutterEl.scrollTop = textarea.scrollTop;
+  }
   const matches = $derived.by(() => {
     if (!findQuery) return [] as number[];
     const q = findQuery.toLowerCase();
@@ -338,21 +359,44 @@
       {#if loading}
         <p class="empty absolute inset-0 text-sm"><Icon name="refresh" size={14} class="animate-spin" />{t("fm.loading")}</p>
       {/if}
-      <textarea
-        bind:this={textarea}
-        bind:value={text}
-        aria-label={t("fmEditor.content")}
-        spellcheck="false"
-        wrap={wordWrap ? "soft" : "off"}
-        dir="auto"
-        disabled={loading}
-        onkeydown={onTextareaKeydown}
-        oninput={updateCursor}
-        onclick={updateCursor}
-        onkeyup={updateCursor}
-        onselect={updateCursor}
-        class="size-full resize-none border-0 bg-transparent p-4 font-mono text-[13px] leading-5 outline-none"
-      ></textarea>
+      <div class="flex size-full">
+        {#if lineNumbers}
+          <pre
+            bind:this={gutterEl}
+            aria-hidden="true"
+            class="m-0 shrink-0 overflow-hidden border-e border-hairline bg-page/40 py-4 ps-3 pe-2 text-end font-mono text-[13px] leading-5 text-muted select-none"
+            dir="ltr">{lineNumbers}</pre>
+        {/if}
+        <div class="relative min-w-0 flex-1">
+          {#if hlOn}
+            <pre
+              bind:this={hlEl}
+              aria-hidden="true"
+              class="pointer-events-none absolute inset-0 m-0 overflow-hidden p-4 font-mono text-[13px] leading-5 text-fg {wordWrap
+                ? 'break-words whitespace-pre-wrap'
+                : 'whitespace-pre'}"
+              dir="ltr"><!-- highlight() çıktısı HTML kaçışlıdır -->{@html highlighted}</pre>
+          {/if}
+          <textarea
+            bind:this={textarea}
+            bind:value={text}
+            aria-label={t("fmEditor.content")}
+            spellcheck="false"
+            wrap={wordWrap ? "soft" : "off"}
+            dir={hlOn || lineNumbers ? "ltr" : "auto"}
+            disabled={loading}
+            onkeydown={onTextareaKeydown}
+            oninput={updateCursor}
+            onclick={updateCursor}
+            onkeyup={updateCursor}
+            onselect={updateCursor}
+            onscroll={syncScroll}
+            class="relative size-full resize-none border-0 bg-transparent p-4 font-mono text-[13px] leading-5 outline-none {hlOn
+              ? 'text-transparent caret-fg selection:bg-primary-500/30 selection:text-transparent'
+              : ''}"
+          ></textarea>
+        </div>
+      </div>
     {/if}
   </div>
 

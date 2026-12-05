@@ -3,9 +3,11 @@ mod external_edit;
 mod forward;
 mod fs_local;
 mod importers;
+mod keygen;
 mod local;
 mod profiles;
 mod secrets;
+mod serial;
 mod session_log;
 mod sftp;
 mod ssh;
@@ -101,6 +103,25 @@ fn updates_managed_externally() -> bool {
     cfg!(target_os = "linux") && std::path::Path::new("/usr/share/xaxa-terminal/package-manager").exists()
 }
 
+#[tauri::command]
+fn open_external_url(url: String) -> types::CmdResult<()> {
+    let url = url.trim();
+    if !(url.starts_with("http://") || url.starts_with("https://"))
+        || url.chars().any(|c| c.is_control() || c.is_whitespace())
+    {
+        return Err("err.url.invalid".into());
+    }
+    #[cfg(target_os = "linux")]
+    let res = std::process::Command::new("xdg-open").arg(url).spawn();
+    #[cfg(target_os = "macos")]
+    let res = std::process::Command::new("open").arg(url).spawn();
+    #[cfg(target_os = "windows")]
+    let res = std::process::Command::new("cmd")
+        .args(["/c", "start", "", url])
+        .spawn();
+    res.map(|_| ()).map_err(|e| e.to_string())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -147,12 +168,17 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             updates_managed_externally,
+            open_external_url,
             set_close_to_tray,
             term::term_write,
             term::term_resize,
             term::term_close,
             local::local_shells,
             local::local_open,
+            serial::serial_ports,
+            serial::serial_open,
+            keygen::ssh_keygen,
+            keygen::ssh_copy_id,
             vault::vault_status,
             vault::vault_create,
             vault::vault_unlock,
@@ -188,11 +214,15 @@ pub fn run() {
             sftp::sftp_remove,
             sftp::sftp_chmod,
             sftp::sftp_read_text,
+            sftp::sftp_read_bytes,
             sftp::sftp_write_text,
             sftp::sftp_download,
             sftp::sftp_drag_prepare,
             sftp::sftp_drag_start,
             sftp::sftp_upload,
+            sftp::ssh_remote_find,
+            sftp::ssh_remote_archive,
+            sftp::ssh_remote_extract,
             sftp::transfer_cancel,
             sftp::transfer_pause,
             sftp::transfer_discard,
@@ -203,6 +233,7 @@ pub fn run() {
             sshconfig::ssh_config_hosts,
             importers::import_filezilla,
             importers::import_mobaxterm,
+            importers::import_putty,
             stats::ssh_stats,
             external_edit::external_edit_open,
             external_edit::external_edit_local,

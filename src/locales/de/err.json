@@ -143,5 +143,21 @@
   "err.editor.alreadyOpen": "Die Datei ist bereits in einer anderen Bearbeitungssitzung geöffnet.",
   "err.editor.conflict": "Die Datei auf dem Server wurde geändert. Der lokale Entwurf bleibt erhalten.",
   "err.editor.draftChanged": "Der Entwurf wurde nach der Vorschau geändert. Prüfen Sie die neuen Änderungen.",
-  "err.editor.reviewMissing": "Bearbeitungssitzung nicht gefunden."
+  "err.editor.reviewMissing": "Bearbeitungssitzung nicht gefunden.",
+  "err.keygen.copyFailed": "Der öffentliche Schlüssel konnte nicht installiert werden: {error}",
+  "err.keygen.exists": "Im Ordner ~/.ssh existiert bereits ein Schlüssel mit diesem Namen.",
+  "err.keygen.failed": "Der Schlüssel konnte nicht erstellt werden: {error}",
+  "err.keygen.invalidName": "Ungültiger Schlüsselname. Verwende Buchstaben, Ziffern, Punkt, Bindestrich oder Unterstrich.",
+  "err.keygen.invalidPubKey": "Die ausgewählte Datei ist kein gültiger öffentlicher Schlüssel.",
+  "err.keygen.timeout": "Der Server hat nicht rechtzeitig geantwortet.",
+  "err.profile.color": "Ungültige Farbmarkierung.",
+  "err.profile.startupCommand": "Der Startbefehl darf höchstens 500 Zeichen lang sein.",
+  "err.profile.tunnels": "Gespeicherte Tunnel sind ungültig (höchstens 20, mit gültigen Ports und Zielen).",
+  "err.serial.invalidBaud": "Ungültige Baudrate.",
+  "err.serial.invalidPort": "Ungültiger serieller Port.",
+  "err.serial.list": "Serielle Ports konnten nicht aufgelistet werden: {error}",
+  "err.serial.open": "Der serielle Port konnte nicht geöffnet werden: {error}",
+  "err.sftp.timeout": "Zeitüberschreitung beim Remote-Befehl.",
+  "err.sftp.unsupportedArchive": "Nicht unterstützter Archivtyp. Verwende .zip, .tar, .tar.gz, .tgz, .tar.bz2 oder .tar.xz.",
+  "err.url.invalid": "Nur http- und https-Links können geöffnet werden."
 }
