@@ -44,7 +44,7 @@ const tab = (id: string, panes: Pane[]): Tab => ({
   connId: null,
   connecting: false,
   panes,
-  layout: { cols: 1, rows: 1 },
+  layout: { cols: Math.max(1, panes.length), rows: 1 },
   focusedPane: panes[0]?.id ?? "",
   sidePanel: true,
   follow: true,

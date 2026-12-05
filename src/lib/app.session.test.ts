@@ -206,7 +206,8 @@ describe("geri yükleme", () => {
     [{ cols: 2, rows: 2, main: true }, 3, { cols: 2, rows: 2, main: true }, 3],
     [{ cols: 3, rows: 3 }, 9, { cols: 3, rows: 3 }, 9],
     [{ cols: 3, rows: 3 }, 4, { cols: 3, rows: 2 }, 4],
-    [{ cols: 2, rows: 2 }, 7, { cols: 2, rows: 2 }, 4],
+    [{ cols: 2, rows: 2 }, 7, { cols: 2, rows: 2 }, 7], // fazlası gizli
+    [{ cols: 1, rows: 1 }, 20, { cols: 1, rows: 1 }, 9],
     [{ cols: 5, rows: 1 }, 2, { cols: 2, rows: 1 }, 2],
     [{ cols: 3, rows: 2, main: true }, 2, { cols: 2, rows: 1 }, 2],
     [{ cols: "2", rows: 2 }, 2, { cols: 2, rows: 1 }, 2],

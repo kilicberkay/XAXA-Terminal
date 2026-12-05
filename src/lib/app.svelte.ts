@@ -101,6 +101,7 @@ export const capacity = (l: Layout): number => (l.main ? l.rows + 1 : l.cols * l
 
 /** Düzen seçicideki hazır düzenler */
 export const LAYOUTS: Layout[] = [
+  { cols: 1, rows: 1 },
   { cols: 2, rows: 1 },
   { cols: 1, rows: 2 },
   { cols: 3, rows: 1 },
@@ -579,20 +580,28 @@ const canSplit = (tab: Tab): boolean => {
   return true;
 };
 
-const addPane = (tab: Tab): Pane => {
+const addPane = (tab: Tab, at = tab.panes.length): Pane => {
   const current = focusedPane(tab);
   const p = newPane(current ? current.joined : !app.multiExec);
-  tab.panes.push(p);
+  tab.panes.splice(at, 0, p);
   return p;
 };
 
-/** Yeni bölme açar: ızgarada boş hücre varsa oraya, yoksa istenen yönde büyür; o yönde yer yoksa daha büyük ızgaraya geçer */
+/** Düzene sığmayan bölmeler gizlenir ama kapatılmaz (kabuklar çalışır); sıra korunur, büyük düzen onları geri getirir */
+export const visibleCount = (tab: Tab): number => Math.min(tab.panes.length, capacity(tab.layout));
+export const hiddenPanes = (tab: Tab): Pane[] => tab.panes.slice(capacity(tab.layout));
+
+/**
+ * Yeni bölme açar: ızgarada boş hücre varsa oraya, yoksa istenen yönde büyür; o yönde yer yoksa daha büyük ızgaraya geçer.
+ * Gizli bölmeler varken yeni bölme ilk yeni hücreye yerleşir (gizlilerin arkasına düşmez).
+ */
 export function splitPane(tab: Tab, orientation?: "row" | "col"): void {
   if (tab.kind !== "local" && tab.kind !== "ssh") return;
   const n = tab.panes.length;
   if (n >= MAX_PANES) return toast(tr("session.maxPanes", { max: MAX_PANES }));
   if (!canSplit(tab)) return;
   const l = tab.layout;
+  const at = Math.min(n, capacity(l));
   if (n >= capacity(l)) {
     const dir = orientation ?? (l.cols === 1 && l.rows > 1 ? "col" : "row");
     if (dir === "row" && l.rows === 1 && l.cols < MAX_LINE) tab.layout = { cols: l.cols + 1, rows: 1 };
@@ -600,27 +609,58 @@ export function splitPane(tab: Tab, orientation?: "row" | "col"): void {
     else tab.layout = gridFor(n + 1);
     tab.sizes = null;
   }
-  tab.focusedPane = addPane(tab).id;
+  tab.focusedPane = addPane(tab, at).id;
   tab.zoomed = null;
 }
 
 /**
- * Hazır düzene geçer ve boş hücrelere yeni bölme açar. cell verilirse odaklı bölme o hücreye taşınır.
- * Açık bölmeler kapatılmaz: düzen mevcut bölmelerden küçükse uyarı verir.
+ * Hazır düzene geçer: önce gizli bölmeler geri gelir, kalan boş hücrelere yeni bölme açılır.
+ * Küçük düzende fazla bölmeler gizlenir, kapatılmaz. Odaklı bölme her zaman görünür kalır;
+ * cell verilirse o hücreye taşınır.
  */
 export function setLayout(tab: Tab, layout: Layout, cell?: number): void {
   const cap = capacity(layout);
-  if (tab.panes.length > cap) return toast(tr("terminal.layoutTooSmall"));
   if (tab.panes.length < cap && !canSplit(tab)) return;
   tab.layout = { ...layout };
   tab.sizes = null;
   tab.zoomed = null;
-  const from = tab.panes.findIndex((p) => p.id === tab.focusedPane);
   while (tab.panes.length < cap) addPane(tab);
-  if (cell !== undefined && from >= 0 && cell >= 0 && cell < cap && cell !== from) {
+  const from = tab.panes.findIndex((p) => p.id === tab.focusedPane);
+  const to = cell ?? Math.min(from, cap - 1);
+  if (from >= 0 && to >= 0 && to < cap && to !== from) {
     const [p] = tab.panes.splice(from, 1);
-    tab.panes.splice(cell, 0, p);
+    tab.panes.splice(to, 0, p);
   }
+}
+
+/** Gizli bölmeyi odaklı bölmenin hücresine getirir; odaklı bölme onun yerine gizlenir */
+export function showPane(tab: Tab, pane: Pane): void {
+  const i = tab.panes.indexOf(pane);
+  const cap = capacity(tab.layout);
+  if (i < cap) return focusPane(tab, pane);
+  const f = tab.panes.findIndex((p) => p.id === tab.focusedPane);
+  const j = f >= 0 && f < cap ? f : cap - 1;
+  [tab.panes[i], tab.panes[j]] = [tab.panes[j], tab.panes[i]];
+  tab.focusedPane = pane.id;
+  tab.zoomed = null;
+}
+
+/** Gizli bölmeleri onay alarak kapatır (içlerindeki süreçler sonlanır) */
+export async function closeHiddenPanes(tab: Tab): Promise<void> {
+  const count = hiddenPanes(tab).length;
+  if (!count) return;
+  const ok = await ask<boolean>({
+    type: "confirm",
+    title: tr("terminal.closeHiddenTitle"),
+    body: tr("terminal.closeHiddenBody", { count }),
+    action: tr("terminal.closeHiddenAction"),
+  });
+  if (!ok || !app.tabs.includes(tab)) return;
+  // Diyalog açıkken düzen değişmiş olabilir: güncel gizlileri kapat
+  const keep = tab.panes.slice(0, capacity(tab.layout));
+  tab.panes = keep;
+  if (!keep.some((p) => p.id === tab.focusedPane)) tab.focusedPane = keep[0].id;
+  if (tab.zoomed && !keep.some((p) => p.id === tab.zoomed)) tab.zoomed = null;
 }
 
 export function closePane(tab: Tab, paneId: string): void {
@@ -628,8 +668,9 @@ export function closePane(tab: Tab, paneId: string): void {
   tab.panes = tab.panes.filter((p) => p.id !== paneId);
   if (tab.focusedPane === paneId) tab.focusedPane = tab.panes[0].id;
   if (tab.zoomed === paneId) tab.zoomed = null;
+  // Gizli bölme varsa sıradaki görünür olur; düzen yalnız hücreler boşalınca küçülür
   const next = shrink(tab.layout, tab.panes.length);
-  if (!sameLayout(next, tab.layout)) {
+  if (tab.panes.length < capacity(tab.layout) && !sameLayout(next, tab.layout)) {
     tab.layout = next;
     tab.sizes = null;
   }
@@ -670,7 +711,7 @@ export const focusPane = (tab: Tab, pane: Pane): void => {
 };
 /** vertical: ızgarada bir satır yukarı/aşağı (sütun sayısı kadar atlar); ana bölmeli düzende sıra sırayla gezilir */
 export function focusAdjacentPane(tab: Tab, delta: number, vertical = false): void {
-  const n = tab.panes.length;
+  const n = visibleCount(tab);
   if (n <= 1) return;
   const step = vertical && !tab.layout.main ? delta * tab.layout.cols : delta;
   const i = tab.panes.findIndex((p) => p.id === tab.focusedPane);
@@ -738,6 +779,8 @@ export function restartPane(tab: Tab, pane: Pane): void {
 // ---- Çoklu komut ----
 
 const allPanes = (): Pane[] => app.tabs.flatMap((t) => t.panes);
+/** Gizli bölmeler çoklu komuta katılmaz: görünmeyen terminale farkında olmadan komut gitmesin */
+const visiblePanes = (): Pane[] => app.tabs.flatMap((t) => t.panes.slice(0, capacity(t.layout)));
 
 export function setMultiExec(on: boolean): void {
   app.multiExec = on;
@@ -750,7 +793,7 @@ export function setMultiExec(on: boolean): void {
   }
 }
 
-export const joinedCount = (): number => allPanes().filter((p) => p.joined && p.termId).length;
+export const joinedCount = (): number => visiblePanes().filter((p) => p.joined && p.termId).length;
 
 function writeAll(targets: Pane[], data: string): void {
   for (const p of targets) {
@@ -760,7 +803,7 @@ function writeAll(targets: Pane[], data: string): void {
 }
 
 export function sendInput(pane: Pane, data: string): void {
-  writeAll(app.multiExec && pane.joined ? allPanes().filter((p) => p.joined) : [pane], data);
+  writeAll(app.multiExec && pane.joined ? visiblePanes().filter((p) => p.joined) : [pane], data);
 }
 
 /** Kayıtlı komutu etkin terminale (çoklu komut açıksa katılan tüm bölmelere) gönderir */
@@ -1139,12 +1182,12 @@ async function restoreSession(): Promise<void> {
       if (!tab) continue;
       if (tab.kind === "local" || tab.kind === "ssh") {
         let n = Math.min(MAX_PANES, Math.max(1, Math.trunc(Number(s.panes)) || 1));
-        // Eski kayıtlarda düzen yerine yön (orientation) vardı
-        const line = Math.min(n, MAX_LINE);
-        const layout = validLayout(s.layout) ?? (s.orientation === "col" ? { cols: 1, rows: line } : { cols: line, rows: 1 });
-        n = Math.min(n, capacity(layout));
+        const valid = validLayout(s.layout);
+        // Eski kayıtlarda düzen yerine yön (orientation) ve en fazla 4 bölme vardı
+        if (!valid) n = Math.min(n, MAX_LINE);
+        const layout = valid ?? (s.orientation === "col" ? { cols: 1, rows: n } : { cols: n, rows: 1 });
         while (tab.panes.length < n) tab.panes.push(newPane());
-        tab.layout = shrink(layout, n);
+        tab.layout = n < capacity(layout) ? shrink(layout, n) : layout;
       }
       if (typeof s.sidePanel === "boolean") tab.sidePanel = s.sidePanel;
       if (i === saved.active) activeId = tab.id;
@@ -1175,7 +1218,9 @@ export type Prompt =
       instructions: string;
       prompts: InteractivePrompt[];
     }
-  | { type: "vars"; name: string; vars: string[] };
+  | { type: "vars"; name: string; vars: string[] }
+  /** Geri alınamaz bir işlem için genel onay (yanıt: true/false) */
+  | { type: "confirm"; title: string; body: string; action: string };
 type ActivePrompt = Prompt & { resolve: (v: unknown) => void };
 
 class PromptState {
