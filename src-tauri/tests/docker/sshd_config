@@ -6,4 +6,5 @@ PasswordAuthentication yes
 PubkeyAuthentication yes
 KbdInteractiveAuthentication no
 AllowTcpForwarding yes
+StrictModes no
 Subsystem sftp internal-sftp

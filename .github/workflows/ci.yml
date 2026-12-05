@@ -3,38 +3,73 @@ name: CI
 on:
   push:
     branches: [main]
-    paths-ignore: ["**.md", "LICENSE", "packaging/**"]
+    paths-ignore: ["**.md", "docs/**", "LICENSE"]
   pull_request:
-    paths-ignore: ["**.md", "LICENSE", "packaging/**"]
+    paths-ignore: ["**.md", "docs/**", "LICENSE"]
 
 permissions:
   contents: read
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
-  check:
-    name: check (${{ matrix.os }})
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-22.04, windows-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
+  frontend:
+    name: frontend & packaging
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-
-      - name: Linux bağımlılıkları
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y build-essential pkg-config libwebkit2gtk-4.1-dev libssl-dev libxdo-dev libayatana-appindicator3-dev librsvg2-dev
 
       - uses: actions/setup-node@v7
         with:
           node-version: lts/*
           cache: npm
+
+      - run: npm ci
+      - run: npm run check
+      - run: npm test
+      - run: npm run build
+
+      - name: ShellCheck & Arch PKGBUILD dry-run
+        run: |
+          shellcheck -x packaging/arch/render.sh
+          bash -n packaging/arch/PKGBUILD
+          dummy="$RUNNER_TEMP/XAXA.Terminal_0.0.1_amd64.deb"
+          printf 'dummy' > "$dummy"
+          bash packaging/arch/render.sh 0.0.1 "$dummy" LICENSE "$RUNNER_TEMP/arch-test"
+          test -s "$RUNNER_TEMP/arch-test/PKGBUILD" && test -s "$RUNNER_TEMP/arch-test/.SRCINFO"
+
+      - name: Upload frontend dist
+        uses: actions/upload-artifact@v4
+        with:
+          name: frontend-dist
+          path: dist
+          retention-days: 1
+
+  check:
+    name: rust (${{ matrix.os }})
+    needs: frontend
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Download frontend dist
+        uses: actions/download-artifact@v4
+        with:
+          name: frontend-dist
+          path: dist
+
+      - name: Linux bağımlılıkları
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential pkg-config libwebkit2gtk-4.1-dev libssl-dev libxdo-dev libayatana-appindicator3-dev librsvg2-dev xvfb
 
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -43,15 +78,6 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
-
-      - run: npm ci
-      # Frontend kontrolleri platformdan bağımsız: yalnızca Linux'ta bir kez
-      - if: runner.os == 'Linux'
-        run: npm run check
-      - if: runner.os == 'Linux'
-        run: npm test
-      # tauri::generate_context! derlemede frontendDist (dist/) klasörünü ister.
-      - run: npm run build
 
       - name: cargo clippy
         working-directory: src-tauri
@@ -62,78 +88,39 @@ jobs:
         working-directory: src-tauri
         run: cargo test --lib
 
-      # Süreç içi SSH test sunucusuyla uçtan uca testler (Linux'ta ayrı e2e işinde, OpenSSH ile de koşar).
-      # macOS'ta yok: Tauri olay döngüsü ana iş parçacığı ister, libtest testleri ayrı iş parçacığında çalıştırır.
+      # Süreç içi SSH test sunucusuyla uçtan uca testler (Windows)
       - name: cargo test (e2e, süreç içi sunucu)
         if: runner.os == 'Windows'
         working-directory: src-tauri
         run: cargo test --lib e2e -- --ignored --test-threads=1
 
-  audit:
-    name: audit
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
+      # Linux: mevcut derlenmiş test ikilisini yeniden kullanarak OpenSSH + süreç içi E2E çalıştır
+      - name: Docker Buildx
+        if: runner.os == 'Linux'
+        uses: docker/setup-buildx-action@v3
 
-      - uses: actions/setup-node@v7
+      - name: OpenSSH test sunucusu imajı
+        if: runner.os == 'Linux'
+        uses: docker/build-push-action@v6
         with:
-          node-version: lts/*
-          cache: npm
+          context: src-tauri/tests/docker
+          load: true
+          tags: xaxa-e2e-sshd:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
 
-      - name: npm audit
-        run: npm audit --omit=dev --audit-level=high
-
-      - uses: dtolnay/rust-toolchain@stable
-
-      # cargo-audit ikilisi ~/.cargo/bin altında önbelleğe alınır; yalnızca ilk çalıştırmada derlenir.
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: src-tauri
-          key: cargo-audit
-
-      - name: cargo audit (RustSec)
-        working-directory: src-tauri
-        run: |
-          command -v cargo-audit >/dev/null || cargo install cargo-audit --locked
-          cargo audit
-
-  # Gerçek SSH sunucusuna karşı uçtan uca testler (src-tauri/tests/e2e): süreç içi russh sunucusu +
-  # Docker'da OpenSSH (tests/docker). Komutlar gerçek Tauri uygulaması ister: GTK için xvfb.
-  e2e:
-    name: e2e (SSH)
-    runs-on: ubuntu-22.04
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v7
-
-      - name: Linux bağımlılıkları
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y build-essential pkg-config libwebkit2gtk-4.1-dev libssl-dev libxdo-dev libayatana-appindicator3-dev librsvg2-dev xvfb
-
-      - uses: actions/setup-node@v7
-        with:
-          node-version: lts/*
-          cache: npm
-
-      - uses: dtolnay/rust-toolchain@stable
-
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: src-tauri
-
-      - run: npm ci
-      # tauri::generate_context! derlemede dist/ klasörünü ister.
-      - run: npm run build
-
-      - name: OpenSSH test sunucusu
+      - name: OpenSSH test sunucusu başlat
+        if: runner.os == 'Linux'
         run: |
           K="$RUNNER_TEMP/e2e-keys"
           mkdir -p "$K"
           ssh-keygen -q -t ed25519 -N '' -f "$K/id_ed25519"
           ssh-keygen -q -t ed25519 -N 'e2e-anahtar-parolasi' -f "$K/id_ed25519_enc"
-          docker build -t xaxa-e2e-sshd --build-arg PUBKEYS="$(cat "$K/id_ed25519.pub" "$K/id_ed25519_enc.pub")" src-tauri/tests/docker
-          docker run -d --name xaxa-e2e-sshd --network host xaxa-e2e-sshd
+          cat "$K/id_ed25519.pub" "$K/id_ed25519_enc.pub" > "$K/authorized_keys"
+          chmod 644 "$K/authorized_keys"
+          docker run -d --name xaxa-e2e-sshd --network host \
+            -v "$K/authorized_keys:/home/xaxa/.ssh/authorized_keys:ro" \
+            xaxa-e2e-sshd:ci
           for i in $(seq 30); do (exec 3<>/dev/tcp/127.0.0.1/2222) 2>/dev/null && break; sleep 1; done
           {
             echo "XAXA_E2E_SSH=127.0.0.1:2222"
@@ -144,11 +131,32 @@ jobs:
             echo "XAXA_E2E_KEY_PASSPHRASE=e2e-anahtar-parolasi"
           } >> "$GITHUB_ENV"
 
-      # Harici sunucu testleri aynı host:port'un known_hosts kaydını paylaşır: tek iş parçacığı.
-      - name: cargo test (e2e)
+      - name: cargo test (e2e, Linux + OpenSSH)
+        if: runner.os == 'Linux'
         working-directory: src-tauri
         run: xvfb-run -a cargo test --lib e2e -- --ignored --test-threads=1
 
       - name: sshd günlüğü
-        if: failure()
+        if: runner.os == 'Linux' && failure()
         run: docker logs xaxa-e2e-sshd
+
+  audit:
+    name: audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: lts/*
+
+      - name: npm audit
+        run: |
+          npm audit --omit=dev --audit-level=moderate
+          npm audit --audit-level=high
+
+      - name: cargo deny (advisories, licenses, bans, sources)
+        uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          manifest-path: src-tauri/Cargo.toml
+          arguments: --config src-tauri/deny.toml
