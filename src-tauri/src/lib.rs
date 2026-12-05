@@ -2,6 +2,7 @@
 mod external_edit;
 mod forward;
 mod fs_local;
+mod importers;
 mod local;
 mod profiles;
 mod secrets;
@@ -200,6 +201,8 @@ pub fn run() {
             forward::forward_stop,
             forward::forward_list,
             sshconfig::ssh_config_hosts,
+            importers::import_filezilla,
+            importers::import_mobaxterm,
             stats::ssh_stats,
             external_edit::external_edit_open,
             external_edit::external_edit_local,
