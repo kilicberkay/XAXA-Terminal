@@ -131,14 +131,49 @@ const uid = () => String(++seq);
 let focusBeforeLock: Element | null = null;
 let vaultGen = 0;
 
+// ---- Bu cihazda hatırla (OS anahtarlığı) ----
+
+const REMEMBER_KEY = "xaxa.vaultRemembered";
+/** Arayüz durumu; anahtarın kendisi yalnızca OS anahtarlığında */
+export const remember = $state({ on: localStorage.getItem(REMEMBER_KEY) === "1" });
+
+function setRememberFlag(on: boolean): void {
+  remember.on = on;
+  if (on) localStorage.setItem(REMEMBER_KEY, "1");
+  else localStorage.removeItem(REMEMBER_KEY);
+}
+
+/** Açık kasanın anahtarını anahtarlığa yazar/siler; hata çağırana fırlatılır */
+export async function setRemember(on: boolean): Promise<void> {
+  await api.vaultRemember(on);
+  setRememberFlag(on);
+}
+
+/** Anahtarlıkla açmayı dener; anahtar yok/geçersizse işaret kalkar. Başarıda true. */
+export async function unlockRemembered(): Promise<boolean> {
+  try {
+    await api.vaultUnlockRemembered();
+  } catch (e) {
+    const msg = typeof e === "string" ? e : "";
+    if (msg.startsWith("err.vault.rememberMissing") || msg.startsWith("err.vault.rememberStale")) setRememberFlag(false);
+    toast(errorText(e), "error");
+    return false;
+  }
+  await vaultOpened();
+  return true;
+}
+
 export async function initVault(): Promise<void> {
   app.vaultError = null;
   try {
     const s = await api.vaultStatus();
     app.legacyProfiles = s.legacyProfiles;
     if (!s.exists) app.vault = "setup";
-    else if (!s.unlocked) app.vault = "locked";
-    else await vaultOpened();
+    else if (!s.unlocked) {
+      app.vault = "locked";
+      // Yalnızca uygulama açılışında otomatik: elle/otomatik kilitlemeden sonra kullanıcı düğmeyle açar
+      if (remember.on) await unlockRemembered();
+    } else await vaultOpened();
   } catch (e) {
     app.vaultError = errorText(e);
   }
@@ -180,6 +215,7 @@ export function vaultLocked(): void {
 /** Kasayı ve içindekileri siler; hata çağırana fırlatılır. Açık oturumlar sürer. */
 export async function resetVault(): Promise<void> {
   await api.vaultReset();
+  setRememberFlag(false);
   vaultGen++;
   app.profiles = [];
   app.snippets = [];

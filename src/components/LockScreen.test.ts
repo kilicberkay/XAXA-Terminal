@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, within } from "@testing-library/svelte";
 import { tick } from "svelte";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { app } from "../lib/app.svelte";
+import { app, remember } from "../lib/app.svelte";
 import { settings } from "../lib/settings.svelte";
 import LockScreen from "./LockScreen.svelte";
 import { clearMocks, expectAccessibleNames, flush, isModal, mockApi } from "./test-utils";
@@ -295,3 +295,22 @@ describe("LockScreen", () => {
     expectAccessibleNames(document.body);
   });
 });
+
+describe("LockScreen — anahtarlıkla açma", () => {
+  it("işaret yokken düğme görünmez; varken anahtarlıkla açar", async () => {
+    app.vault = "locked";
+    const ipc = mockApi({ vault_unlock_remembered: () => undefined, profiles_list: () => [], snippets_get: () => [] });
+    remember.on = false;
+    const { unmount } = render(LockScreen);
+    expect(screen.queryByRole("button", { name: "Sistem anahtarlığıyla aç" })).toBeNull();
+    unmount();
+    remember.on = true;
+    render(LockScreen);
+    await fireEvent.click(screen.getByRole("button", { name: "Sistem anahtarlığıyla aç" }));
+    await flush();
+    expect(ipc.called("vault_unlock_remembered")).toBe(true);
+    expect(app.vault).toBe("unlocked");
+    remember.on = false;
+  });
+});
+

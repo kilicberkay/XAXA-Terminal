@@ -14,5 +14,6 @@
   "lock.unlocking": "Desbloqueando…",
   "lock.create": "Criar cofre",
   "lock.unlock": "Desbloquear",
-  "lock.forgot": "Esqueci minha senha mestra"
+  "lock.forgot": "Esqueci minha senha mestra",
+  "lock.unlockRemembered": "Desbloquear com o chaveiro do sistema"
 }

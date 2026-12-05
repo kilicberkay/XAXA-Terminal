@@ -14,5 +14,6 @@
   "lock.unlocking": "Açılıyor…",
   "lock.create": "Kasayı oluştur",
   "lock.unlock": "Kilidi aç",
-  "lock.forgot": "Ana parolamı unuttum"
+  "lock.forgot": "Ana parolamı unuttum",
+  "lock.unlockRemembered": "Sistem anahtarlığıyla aç"
 }

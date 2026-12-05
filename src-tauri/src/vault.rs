@@ -26,6 +26,7 @@ const LOCKED: &str = "err.vault.locked";
 const WRONG_PASSWORD: &str = "err.vault.wrongPassword";
 const WRONG_FILE_PASSWORD: &str = "err.vault.wrongFilePassword";
 const UNKNOWN_FORMAT: &str = "err.vault.unknownFormat";
+const REMEMBER_STALE: &str = "err.vault.rememberStale";
 
 const VAULT_MAGIC: &[u8; 8] = b"XAXAVLT\0";
 const EXPORT_MAGIC: &[u8; 8] = b"XAXAEXP\0";
@@ -197,6 +198,16 @@ impl Sealer {
 
 /// Başlık bozulması ve yanlış parola çağırana aynı `bad` hatasıyla döner.
 fn unseal(magic: &[u8; 8], bytes: &[u8], password: &str, bad: &str) -> CmdResult<(Sealer, Payload)> {
+    unseal_with(magic, bytes, |salt, kdf| derive(password, salt, kdf), bad)
+}
+
+/// Anahtar parola yerine hazır verilebilir (OS anahtarlığında hatırlanan kasa anahtarı).
+fn unseal_with(
+    magic: &[u8; 8],
+    bytes: &[u8],
+    key_for: impl FnOnce(&[u8], Kdf) -> CmdResult<Zeroizing<[u8; 32]>>,
+    bad: &str,
+) -> CmdResult<(Sealer, Payload)> {
     if bytes.len() < 9 || &bytes[..8] != magic || bytes[8] != FORMAT_VERSION {
         return Err(UNKNOWN_FORMAT.into());
     }
@@ -214,7 +225,7 @@ fn unseal(magic: &[u8; 8], bytes: &[u8], password: &str, bad: &str) -> CmdResult
     let mut nonce = [0u8; NONCE_LEN];
     nonce.copy_from_slice(&header[21 + SALT_LEN..]);
 
-    let key = derive(password, &salt, kdf).map_err(|_| bad.to_string())?;
+    let key = key_for(&salt, kdf).map_err(|_| bad.to_string())?;
     let mut buf = Zeroizing::new(ciphertext.to_vec());
     cipher(&key)?
         .decrypt_in_place(&XNonce::from(nonce), header, &mut *buf)
@@ -501,6 +512,23 @@ impl Vault {
         }
     }
 
+    /// Hatırlanan anahtarla açar; anahtar bu kasaya ait değilse (parola değişmiş, kasa sıfırlanmış) REMEMBER_STALE.
+    fn unlock_with_key(&mut self, key: &[u8; 32]) -> CmdResult<()> {
+        let bytes = match fs::read(self.path()) {
+            Ok(b) => b,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Err("err.vault.notFound".into()),
+            Err(e) => return Err(crate::err!("err.vault.read", error = e)),
+        };
+        let (sealer, data) = unseal_with(VAULT_MAGIC, &bytes, |_, _| Ok(Zeroizing::new(*key)), REMEMBER_STALE)?;
+        self.open = Some(Unlocked { sealer, data });
+        self.fails = 0;
+        Ok(())
+    }
+
+    fn key(&self) -> CmdResult<Zeroizing<[u8; 32]>> {
+        Ok(self.open.as_ref().ok_or(LOCKED)?.sealer.key.clone())
+    }
+
     fn lock(&mut self) {
         self.open = None;
     }
@@ -673,12 +701,87 @@ pub fn vault_lock() -> CmdResult<()> {
 #[tauri::command(async)]
 pub fn vault_change_password(current: String, next: String) -> CmdResult<()> {
     let (current, next) = (Zeroizing::new(current), Zeroizing::new(next));
-    with_fail_delay(|v| v.change_password(&current, &next))
+    with_fail_delay(|v| v.change_password(&current, &next))?;
+    // Hatırlanan eski anahtar artık açmaz: varsa yenisiyle değiştirilir
+    if keychain::load().is_ok_and(|k| k.is_some()) {
+        keychain::store(&*vault()?.key()?)?;
+    }
+    Ok(())
 }
 
 #[tauri::command(async)]
 pub fn vault_reset() -> CmdResult<()> {
-    vault()?.reset()
+    vault()?.reset()?;
+    keychain::delete()
+}
+
+/// "Bu cihazda hatırla": açık kasanın anahtarı OS anahtarlığına yazılır ya da oradan silinir.
+#[tauri::command(async)]
+pub fn vault_remember(enabled: bool) -> CmdResult<()> {
+    if enabled {
+        keychain::store(&*vault()?.key()?)
+    } else {
+        keychain::delete()
+    }
+}
+
+/// Hatırlanan anahtarla açar. Anahtar yoksa err.vault.rememberMissing; geçersizse silinir ve err.vault.rememberStale.
+#[tauri::command(async)]
+pub fn vault_unlock_remembered() -> CmdResult<()> {
+    let key = keychain::load()?.ok_or("err.vault.rememberMissing")?;
+    let res = vault()?.unlock_with_key(&key);
+    if res.as_ref().is_err_and(|e| e == REMEMBER_STALE) {
+        keychain::delete()?;
+    }
+    res
+}
+
+/// OS anahtarlığı (macOS Keychain, Windows Credential Manager, Linux Secret Service). Değer: anahtarın hex hâli.
+mod keychain {
+    use zeroize::Zeroizing;
+
+    use crate::types::CmdResult;
+
+    fn entry() -> CmdResult<keyring::Entry> {
+        keyring::Entry::new("xaxa-terminal", "vault-key").map_err(|e| crate::err!("err.vault.keychain", error = e))
+    }
+
+    pub fn store(key: &[u8; 32]) -> CmdResult<()> {
+        let hex = Zeroizing::new(super::hex_encode(key));
+        entry()?.set_password(&hex).map_err(|e| crate::err!("err.vault.keychain", error = e))
+    }
+
+    pub fn load() -> CmdResult<Option<Zeroizing<[u8; 32]>>> {
+        match entry()?.get_password() {
+            Ok(s) => Ok(super::hex_decode(&Zeroizing::new(s))),
+            Err(keyring::Error::NoEntry) => Ok(None),
+            Err(e) => Err(crate::err!("err.vault.keychain", error = e)),
+        }
+    }
+
+    pub fn delete() -> CmdResult<()> {
+        match entry()?.delete_credential() {
+            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+            Err(e) => Err(crate::err!("err.vault.keychain", error = e)),
+        }
+    }
+}
+
+fn hex_encode(b: &[u8; 32]) -> String {
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+/// Bozuk değer None: çağıran "hatırlanan anahtar yok" gibi davranır
+fn hex_decode(s: &str) -> Option<Zeroizing<[u8; 32]>> {
+    let s = s.trim();
+    if s.len() != 64 || !s.is_ascii() {
+        return None;
+    }
+    let mut out = Zeroizing::new([0u8; 32]);
+    for (i, byte) in out.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(&s[i * 2..i * 2 + 2], 16).ok()?;
+    }
+    Some(out)
 }
 
 #[tauri::command(async)]
@@ -755,6 +858,31 @@ mod tests {
 
     fn snippet(id: &str, command: &str) -> Snippet {
         Snippet { id: id.into(), name: "Ad".into(), command: command.into(), execute: false }
+    }
+
+    #[test]
+    fn remembered_key_unlocks_until_password_changes() {
+        let t = temp();
+        let mut v = vault_in(&t);
+        assert_eq!(v.key().unwrap_err(), LOCKED);
+        v.create(PW).unwrap();
+        let key = v.key().unwrap();
+        assert_eq!(hex_decode(&hex_encode(&key)).as_deref(), Some(&*key));
+        assert!(hex_decode("zz").is_none());
+
+        v.lock();
+        v.unlock_with_key(&key).unwrap();
+        assert!(v.status().unlocked);
+
+        v.change_password(PW, "yeni-parola-123").unwrap();
+        v.lock();
+        assert_eq!(v.unlock_with_key(&key).unwrap_err(), REMEMBER_STALE);
+        assert!(!v.status().unlocked);
+        assert_eq!(v.fails, 0, "hatırlanan anahtar denemesi parola deneme sayacını artırmaz");
+        v.unlock("yeni-parola-123").unwrap();
+        let new_key = v.key().unwrap();
+        v.lock();
+        v.unlock_with_key(&new_key).unwrap();
     }
 
     #[test]

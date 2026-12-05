@@ -14,5 +14,6 @@
   "lock.unlocking": "Déverrouillage…",
   "lock.create": "Créer le coffre",
   "lock.unlock": "Déverrouiller",
-  "lock.forgot": "J’ai oublié mon mot de passe principal"
+  "lock.forgot": "J’ai oublié mon mot de passe principal",
+  "lock.unlockRemembered": "Déverrouiller avec le trousseau système"
 }

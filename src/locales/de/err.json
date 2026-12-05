@@ -159,5 +159,8 @@
   "err.serial.open": "Der serielle Port konnte nicht geöffnet werden: {error}",
   "err.sftp.timeout": "Zeitüberschreitung beim Remote-Befehl.",
   "err.sftp.unsupportedArchive": "Nicht unterstützter Archivtyp. Verwende .zip, .tar, .tar.gz, .tgz, .tar.bz2 oder .tar.xz.",
-  "err.url.invalid": "Nur http- und https-Links können geöffnet werden."
+  "err.url.invalid": "Nur http- und https-Links können geöffnet werden.",
+  "err.vault.keychain": "Fehler im Systemschlüsselbund: {error}",
+  "err.vault.rememberMissing": "Im Systemschlüsselbund ist kein Tresorschlüssel gespeichert. Geben Sie Ihr Master-Passwort ein.",
+  "err.vault.rememberStale": "Der gespeicherte Tresorschlüssel passt nicht mehr (Passwort geändert oder Tresor zurückgesetzt). Er wurde entfernt; geben Sie Ihr Master-Passwort ein."
 }

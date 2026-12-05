@@ -94,6 +94,7 @@ XAXA Terminal is designed to keep all credentials and infrastructure metadata st
 | **Vault Encryption** | Argon2id (`64 MiB`, `t=3`, `p=1`) key derivation + XChaCha20-Poly1305 AEAD with random salt, per-write 24-byte nonce, and header AAD. |
 | **Memory Hygiene** | Master password is never written to disk; keys and decrypted vault contents are zeroized and cleared from memory when locked. |
 | **Private Keys** | Key files are never copied into the vault; only their file path is stored. |
+| **Remember on this device (opt-in)** | Off by default. When enabled, the derived vault key (never the master password) is stored in the OS keychain (macOS Keychain, Windows Credential Manager, Linux Secret Service) so the vault opens without a password at startup. Anyone with access to your signed-in OS account can then open the vault. Changing the password updates the stored key; resetting the vault removes it. |
 | **Signed Updates** | Optional update checks (`github.com` / `objects.githubusercontent.com`) are opt-in and can be disabled in **Settings → Updates**. Packages are verified against the embedded minisign public key before installation. |
 
 **Vault file location (`vault.xaxa`):**

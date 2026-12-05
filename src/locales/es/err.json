@@ -159,5 +159,8 @@
   "err.serial.open": "No se pudo abrir el puerto serie: {error}",
   "err.sftp.timeout": "Se agotó el tiempo del comando remoto.",
   "err.sftp.unsupportedArchive": "Tipo de archivo comprimido no compatible. Usa .zip, .tar, .tar.gz, .tgz, .tar.bz2 o .tar.xz.",
-  "err.url.invalid": "Solo se pueden abrir enlaces http y https."
+  "err.url.invalid": "Solo se pueden abrir enlaces http y https.",
+  "err.vault.keychain": "Error del llavero del sistema: {error}",
+  "err.vault.rememberMissing": "No hay ninguna clave de bóveda en el llavero del sistema. Introduce tu contraseña maestra.",
+  "err.vault.rememberStale": "La clave de bóveda guardada ya no coincide (se cambió la contraseña o se restableció la bóveda). Se eliminó; introduce tu contraseña maestra."
 }

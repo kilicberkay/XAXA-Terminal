@@ -57,5 +57,9 @@
   "security.filePassword": "Dosya parolası",
   "security.change": "Değiştir",
   "security.export": "Dışa aktar",
-  "security.lockNow": "Kasayı şimdi kilitle"
+  "security.lockNow": "Kasayı şimdi kilitle",
+  "security.remember": "Bu cihazda hatırla",
+  "security.rememberHelp": "Kasa anahtarını (parolanızı değil) sistem anahtarlığında saklar (macOS Anahtar Zinciri, Windows Kimlik Bilgisi Yöneticisi, Linux Secret Service). Uygulama açılırken kasa parolasız açılır; kilit ekranında tek tıkla açılır. Oturumu açık hesabınıza erişen herkes kasayı açabilir.",
+  "security.rememberOn": "Kasa anahtarı sistem anahtarlığına kaydedildi",
+  "security.rememberOff": "Kasa anahtarı sistem anahtarlığından silindi"
 }

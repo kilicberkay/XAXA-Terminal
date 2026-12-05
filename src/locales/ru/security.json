@@ -63,5 +63,9 @@
   "security.filePassword": "Пароль файла",
   "security.change": "Изменить",
   "security.export": "Экспорт",
-  "security.lockNow": "Lock vault now"
+  "security.lockNow": "Lock vault now",
+  "security.remember": "Запомнить на этом устройстве",
+  "security.rememberHelp": "Хранит ключ хранилища (не пароль) в системной связке ключей (Связка ключей macOS, Диспетчер учётных данных Windows, Linux Secret Service). Хранилище открывается без пароля при запуске приложения и одним нажатием на экране блокировки. Любой, у кого есть доступ к вашей открытой учётной записи, сможет его открыть.",
+  "security.rememberOn": "Ключ хранилища сохранён в системной связке ключей",
+  "security.rememberOff": "Ключ хранилища удалён из системной связки ключей"
 }

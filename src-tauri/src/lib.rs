@@ -182,6 +182,8 @@ pub fn run() {
             vault::vault_status,
             vault::vault_create,
             vault::vault_unlock,
+            vault::vault_unlock_remembered,
+            vault::vault_remember,
             vault::vault_lock,
             vault::vault_change_password,
             vault::vault_reset,

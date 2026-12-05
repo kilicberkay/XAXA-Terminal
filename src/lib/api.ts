@@ -252,6 +252,10 @@ export const api = {
   vaultCreate: (password: string) => invoke<void>("vault_create", { password }),
   /** Yanlış parolada "Ana parola yanlış" (art arda denemelerde gecikme artar) */
   vaultUnlock: (password: string) => invoke<void>("vault_unlock", { password }),
+  /** OS anahtarlığında hatırlanan kasa anahtarıyla açar */
+  vaultUnlockRemembered: () => invoke<void>("vault_unlock_remembered"),
+  /** Açık kasanın anahtarını OS anahtarlığına yazar (true) ya da siler (false) */
+  vaultRemember: (enabled: boolean) => invoke<void>("vault_remember", { enabled }),
   vaultLock: () => invoke<void>("vault_lock"),
   vaultChangePassword: (current: string, next: string) => invoke<void>("vault_change_password", { current, next }),
   /** Kasayı ve içindeki her şeyi kalıcı olarak siler (geri alınamaz) */

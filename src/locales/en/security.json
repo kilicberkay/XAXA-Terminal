@@ -59,5 +59,9 @@
   "security.filePassword": "File password",
   "security.change": "Change",
   "security.export": "Export",
-  "security.lockNow": "Lock vault now"
+  "security.lockNow": "Lock vault now",
+  "security.remember": "Remember on this device",
+  "security.rememberHelp": "Stores the vault key (not your password) in the system keychain (macOS Keychain, Windows Credential Manager, Linux Secret Service). The vault opens without a password when the app starts, and with one click on the lock screen. Anyone with access to your signed-in account can open it.",
+  "security.rememberOn": "The vault key is stored in the system keychain",
+  "security.rememberOff": "The vault key was removed from the system keychain"
 }

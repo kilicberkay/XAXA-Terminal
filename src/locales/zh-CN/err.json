@@ -159,5 +159,8 @@
   "err.serial.open": "无法打开串口：{error}",
   "err.sftp.timeout": "远程命令超时。",
   "err.sftp.unsupportedArchive": "不支持的压缩包类型。请使用 .zip、.tar、.tar.gz、.tgz、.tar.bz2 或 .tar.xz。",
-  "err.url.invalid": "只能打开 http 和 https 链接。"
+  "err.url.invalid": "只能打开 http 和 https 链接。",
+  "err.vault.keychain": "系统钥匙串错误：{error}",
+  "err.vault.rememberMissing": "系统钥匙串中没有保存的保险库密钥。请输入主密码。",
+  "err.vault.rememberStale": "保存的保险库密钥已不匹配（密码已更改或保险库已重置）。已将其删除；请输入主密码。"
 }

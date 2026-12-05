@@ -159,5 +159,8 @@
   "err.serial.open": "Seri port açılamadı: {error}",
   "err.sftp.timeout": "Uzak komut zaman aşımına uğradı.",
   "err.sftp.unsupportedArchive": "Desteklenmeyen arşiv türü. .zip, .tar, .tar.gz, .tgz, .tar.bz2 veya .tar.xz kullanın.",
-  "err.url.invalid": "Yalnızca http ve https bağlantıları açılabilir."
+  "err.url.invalid": "Yalnızca http ve https bağlantıları açılabilir.",
+  "err.vault.keychain": "Sistem anahtarlığı hatası: {error}",
+  "err.vault.rememberMissing": "Sistem anahtarlığında kayıtlı kasa anahtarı yok. Ana parolanızı girin.",
+  "err.vault.rememberStale": "Kayıtlı kasa anahtarı artık geçerli değil (parola değişmiş veya kasa sıfırlanmış). Silindi; ana parolanızı girin."
 }
