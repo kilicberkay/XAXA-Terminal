@@ -48,7 +48,7 @@ fn default_filezilla_path(app: &AppHandle) -> Option<PathBuf> {
 }
 
 #[tauri::command]
-pub fn import_filezilla(app: AppHandle, path: Option<String>) -> CmdResult<Vec<ImportedHost>> {
+pub async fn import_filezilla(app: AppHandle, path: Option<String>) -> CmdResult<Vec<ImportedHost>> {
     let target = match path {
         Some(p) if !p.trim().is_empty() => PathBuf::from(p.trim()),
         _ => match default_filezilla_path(&app) {
@@ -56,18 +56,26 @@ pub fn import_filezilla(app: AppHandle, path: Option<String>) -> CmdResult<Vec<I
             _ => return Ok(Vec::new()),
         },
     };
-    let text = read_text_capped(&target)?;
-    Ok(parse_filezilla_xml(&text))
+    tokio::task::spawn_blocking(move || {
+        let text = read_text_capped(&target)?;
+        Ok(parse_filezilla_xml(&text))
+    })
+    .await
+    .map_err(|e| crate::err!("err.fs.read", error = e))?
 }
 
 #[tauri::command]
-pub fn import_mobaxterm(path: String) -> CmdResult<Vec<ImportedHost>> {
+pub async fn import_mobaxterm(path: String) -> CmdResult<Vec<ImportedHost>> {
     let p = PathBuf::from(path.trim());
     if p.as_os_str().is_empty() {
         return Err("err.fs.invalidPath".into());
     }
-    let text = read_text_capped(&p)?;
-    Ok(parse_mobaxterm(&text))
+    tokio::task::spawn_blocking(move || {
+        let text = read_text_capped(&p)?;
+        Ok(parse_mobaxterm(&text))
+    })
+    .await
+    .map_err(|e| crate::err!("err.fs.read", error = e))?
 }
 
 fn decode_reg_bytes(bytes: &[u8]) -> String {
@@ -102,13 +110,17 @@ fn read_reg_text_capped(path: &Path) -> CmdResult<String> {
 }
 
 #[tauri::command]
-pub fn import_putty(path: String) -> CmdResult<Vec<ImportedHost>> {
+pub async fn import_putty(path: String) -> CmdResult<Vec<ImportedHost>> {
     let p = PathBuf::from(path.trim());
     if p.as_os_str().is_empty() {
         return Err("err.fs.invalidPath".into());
     }
-    let text = read_reg_text_capped(&p)?;
-    Ok(parse_putty_reg(&text))
+    tokio::task::spawn_blocking(move || {
+        let text = read_reg_text_capped(&p)?;
+        Ok(parse_putty_reg(&text))
+    })
+    .await
+    .map_err(|e| crate::err!("err.fs.read", error = e))?
 }
 
 fn unescape_xml(s: &str) -> String {

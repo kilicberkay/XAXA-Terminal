@@ -475,25 +475,22 @@
         results = { index: resultIndex, count: resultCount };
       });
       t.open(host);
-      // GPU çizimi yoğun çıktıda çok daha hızlı; WebGL yoksa veya bağlam kaybolursa varsayılan DOM çizimine dönülür.
-      // preserveDrawingBuffer: WebKit dalgalı tema geçişinde tuvalin son karesini yakalayabilsin (yoksa terminal
-      // eski/yeni temayı dalgadan bağımsız gösteriyordu)
-      try {
-        const gl = new WebglAddon(true);
-        gl.onContextLoss(() => gl.dispose());
-        t.loadAddon(gl);
-      } catch {
-        // WebGL desteklenmiyor: DOM çizimi
-      }
+      const isMac =
+        typeof navigator !== "undefined" && /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent);
       t.attachCustomKeyEventHandler((e) => {
         if (e.type === "keydown" && (e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey && !e.ctrlKey && !e.altKey))) {
           e.preventDefault();
           menuAtHost();
           return false;
         }
-        if (e.type !== "keydown" || !e.ctrlKey || !e.shiftKey || e.altKey) return true;
-        if (e.code === "KeyC") copy();
-        else if (e.code === "KeyV") void paste();
+        if (e.type !== "keydown") return true;
+        const macCmd = isMac && e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey;
+        const ctrlShift = e.ctrlKey && e.shiftKey && !e.altKey && !e.metaKey;
+        if (!macCmd && !ctrlShift) return true;
+        if (e.code === "KeyC") {
+          if (macCmd && !t.hasSelection()) return false;
+          copy();
+        } else if (e.code === "KeyV") void paste();
         else if (e.code === "KeyF") openSearch(pane);
         else return true;
         e.preventDefault(); // tarayıcının kendi yapıştırması ikinci kez yazmasın
@@ -561,8 +558,47 @@
       // Bölme kapanınca veya yeniden başlatılınca kayıt da biter (kayıt yoksa arka uçta etkisiz)
       if (openedId) api.sessionLogStop(openedId).catch(() => {});
       if (openedId) api.termClose(openedId).catch(() => {});
+      webgl?.dispose();
+      webgl = undefined;
       term?.dispose();
     };
+  });
+
+  // Aktif sekmedeki görünür bölmeler yalnızca WebGL bağlamı tutar (≤4 bağlam; arka plan sekmeleri DOM'a döner)
+  let webgl: WebglAddon | undefined;
+  let webglFailed = false;
+  let pasteDialogEl: HTMLDivElement | undefined = $state();
+  let cancelPasteBtn: HTMLButtonElement | undefined = $state();
+
+  const webglEligible = $derived(
+    app.vault === "unlocked" && app.activeId === tab.id && (!tab.zoomed || tab.zoomed === pane.id),
+  );
+
+  $effect(() => {
+    const t = term;
+    const active = webglEligible;
+    if (!t) return;
+    if (active && !webgl && !webglFailed) {
+      try {
+        const gl = new WebglAddon(true);
+        gl.onContextLoss(() => {
+          gl.dispose();
+          if (webgl === gl) webgl = undefined;
+        });
+        t.loadAddon(gl);
+        webgl = gl;
+        t.refresh(0, t.rows - 1);
+      } catch {
+        webglFailed = true;
+      }
+    } else if (!active && webgl) {
+      webgl.dispose();
+      webgl = undefined;
+    }
+  });
+
+  $effect(() => {
+    if (pendingPaste !== null) void tick().then(() => cancelPasteBtn?.focus());
   });
 
   // Ayarlar ve tema açık terminallere canlı uygulanır
@@ -590,7 +626,7 @@
 
   // Etkin sekmede odaklı bölme klavye odağını alır (bölme içi etkileşimli kontrollerden odağı çalmaz)
   $effect(() => {
-    if (!term || app.activeId !== tab.id || !focused) return;
+    if (!term || app.activeId !== tab.id || !focused || pendingPaste !== null) return;
     const active = document.activeElement;
     if (active instanceof HTMLElement && root?.contains(active) && !host?.contains(active)) {
       if (active.closest("button, input, select, textarea, a, [tabindex]")) return;
@@ -729,14 +765,27 @@
   {#if pendingPaste !== null}
     <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
     <div
+      bind:this={pasteDialogEl}
       class="absolute inset-x-3 z-30 flex flex-col gap-2 rounded-lg border border-warning/50 bg-raised p-2.5 text-xs text-fg shadow-lg {header ? 'top-9' : 'top-2'}"
       role="alertdialog"
+      aria-modal="true"
       tabindex="-1"
       aria-label={tr("terminal.multilinePasteTitle", `Paste ${pasteLines} lines?`, { count: pasteLines })}
       onkeydown={(e) => {
         if (e.key === "Escape") {
           e.preventDefault();
+          e.stopPropagation();
           cancelPaste();
+        } else if (e.key === "Tab" && pasteDialogEl) {
+          const btns = [...pasteDialogEl.querySelectorAll<HTMLElement>("button:not([disabled])")];
+          if (btns.length > 0) {
+            const idx = btns.indexOf(document.activeElement as HTMLElement);
+            const next = e.shiftKey
+              ? btns[(idx - 1 + btns.length) % btns.length]
+              : btns[(idx + 1) % btns.length];
+            e.preventDefault();
+            next.focus();
+          }
         }
       }}
     >
@@ -748,7 +797,7 @@
         <button type="button" class="btn btn-primary btn-sm" onclick={confirmPaste}>
           {t("termMenu.paste")}
         </button>
-        <button type="button" class="btn btn-sm" onclick={cancelPaste}>
+        <button bind:this={cancelPasteBtn} type="button" class="btn btn-sm" onclick={cancelPaste}>
           {t("terminal.cancel")}
         </button>
       </div>

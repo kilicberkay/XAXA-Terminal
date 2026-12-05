@@ -406,24 +406,19 @@ async fn download(src: impl AsyncRead + Unpin, local: &Path) -> CmdResult<()> {
 // shortcut: uzak dosya bu arada başkası tarafından değiştirildiyse kayıtta üzerine yazılır;
 // gerekirse indirme anındaki uzak mtime yüklemeden önce karşılaştırılır.
 async fn upload(app: &AppHandle, info: &EditInfo, local: &Path) -> CmdResult<()> {
-    let mut data = Vec::new();
     let file = tokio::fs::File::open(local).await.map_err(io_err)?;
-    file.take(SIZE_LIMIT + 1).read_to_end(&mut data).await.map_err(io_err)?;
-    if data.len() as u64 > SIZE_LIMIT {
+    let meta = file.metadata().await.map_err(io_err)?;
+    if meta.len() > SIZE_LIMIT {
         return Err(TOO_BIG.into());
     }
+    let mut limited = file.take(SIZE_LIMIT);
     let s = sftp::session(&app.state::<SshState>(), &app.state::<SftpState>(), &info.conn_id).await?;
-    sftp::write_file(&s, info.remote_path.clone(), &data).await
+    sftp::write_stream(&s, &info.remote_path, &mut limited).await
 }
 
 type Stamp = (SystemTime, u64, u64);
 
-async fn stamp(p: &Path) -> Option<Stamp> {
-    let m = tokio::fs::metadata(p).await.ok()?;
-    let modified = m.modified().ok()?;
-    let len = m.len();
-    // 1-2 sn mtime çözünürlüklü dosya sistemlerinde (FAT/ağ dizinleri) aynı saniyedeki
-    // aynı boyutlu değişiklikleri de yakalamak için içerik özeti (FNV-1a) hesaplanır.
+async fn hash_file(p: &Path) -> Option<u64> {
     let mut file = tokio::fs::File::open(p).await.ok()?;
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
     let mut buf = [0u8; 16 * 1024];
@@ -437,6 +432,30 @@ async fn stamp(p: &Path) -> Option<Stamp> {
             hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
         }
     }
+    Some(hash)
+}
+
+async fn stamp(p: &Path) -> Option<Stamp> {
+    let m = tokio::fs::metadata(p).await.ok()?;
+    let modified = m.modified().ok()?;
+    let len = m.len();
+    let hash = hash_file(p).await?;
+    Some((modified, len, hash))
+}
+
+/// Boşta dosya okuması yapmamak için: (mtime, len) değişmemiş ve mtime > 2 sn eskiyse hash hesaplanmaz.
+async fn check_stamp(p: &Path, last: Option<Stamp>) -> Option<Stamp> {
+    let m = tokio::fs::metadata(p).await.ok()?;
+    let modified = m.modified().ok()?;
+    let len = m.len();
+    if let Some((prev_mod, prev_len, prev_hash)) = last
+        && prev_mod == modified
+        && prev_len == len
+        && modified.elapsed().is_ok_and(|d| d > Duration::from_secs(2))
+    {
+        return Some((prev_mod, prev_len, prev_hash));
+    }
+    let hash = hash_file(p).await?;
     Some((modified, len, hash))
 }
 
@@ -454,7 +473,7 @@ async fn watch<F: Future<Output = CmdResult<()>>>(
         if stop.load(Ordering::Relaxed) {
             return;
         }
-        let Some(mut cur) = stamp(&local).await else { continue };
+        let Some(mut cur) = check_stamp(&local, last).await else { continue };
         if Some(cur) == last {
             continue;
         }

@@ -41,8 +41,7 @@ fn write_chunk(out: &mut BufWriter<File>, strip: &mut Option<AnsiStrip>, data: &
         }
         None => out.write_all(data)?,
     }
-    // Parça başına bir yazma: boşta kalan terminalin son çıktısı da diskte olur
-    out.flush()
+    Ok(())
 }
 
 pub fn tee(term_id: &str, data: &[u8]) {
@@ -78,7 +77,7 @@ fn create_file(path: &Path) -> std::io::Result<File> {
 
 /// Terminalin çıktısını `path` dosyasına yazmaya başlar. plain=true ise ANSI kaçış dizileri ayıklanır.
 #[tauri::command]
-pub fn session_log_start(
+pub async fn session_log_start(
     app: AppHandle,
     terms: tauri::State<'_, Terminals>,
     term_id: String,
@@ -89,7 +88,9 @@ pub fn session_log_start(
         return Err("err.term.notFound".into());
     }
     APP.get_or_init(|| app);
-    start(term_id, &path, plain)
+    tokio::task::spawn_blocking(move || start(term_id, &path, plain))
+        .await
+        .map_err(|e| crate::err!("err.log.open", error = e))?
 }
 
 pub(crate) fn start(term_id: String, path: &str, plain: bool) -> CmdResult<()> {
@@ -114,7 +115,19 @@ fn start_with_file(term_id: String, file: File, plain: bool) {
         let mut out = BufWriter::new(file);
         let mut strip = plain.then(AnsiStrip::default);
         while let Ok(chunk) = rx.recv() {
-            if let Err(e) = write_chunk(&mut out, &mut strip, &chunk) {
+            let mut batch_bytes = chunk.len();
+            let mut write_res = write_chunk(&mut out, &mut strip, &chunk);
+            while write_res.is_ok() && batch_bytes < 256 * 1024 {
+                match rx.try_recv() {
+                    Ok(more) => {
+                        batch_bytes += more.len();
+                        write_res = write_chunk(&mut out, &mut strip, &more);
+                    }
+                    Err(_) => break,
+                }
+            }
+            let flush_res = write_res.and_then(|()| out.flush());
+            if let Err(e) = flush_res {
                 if let Some(entry) = entry_for_thread.upgrade() {
                     let mut logs = LOGS.lock().unwrap();
                     if logs.get(&id_for_thread).is_some_and(|cur| Arc::ptr_eq(cur, &entry)) {
@@ -186,8 +199,10 @@ pub fn stop_all() {
 }
 
 #[tauri::command]
-pub fn session_log_stop(term_id: String) -> CmdResult<()> {
-    stop(&term_id)
+pub async fn session_log_stop(term_id: String) -> CmdResult<()> {
+    tokio::task::spawn_blocking(move || stop(&term_id))
+        .await
+        .map_err(|e| crate::err!("err.log.write", error = e))?
 }
 
 #[derive(Default, Clone, Copy, PartialEq, Debug)]
@@ -486,11 +501,11 @@ mod tests {
         assert_eq!(read(&raw2), b"");
 
         // Durdurma; başlamamış veya durmuş kaydı durdurmak hata değil.
-        session_log_stop("t-ham".into()).unwrap();
-        session_log_stop("t-ham".into()).unwrap();
-        session_log_stop("t-hic".into()).unwrap();
+        stop("t-ham").unwrap();
+        stop("t-ham").unwrap();
+        stop("t-hic").unwrap();
         assert_eq!(active(), 1);
-        session_log_stop("t-duz".into()).unwrap();
+        stop("t-duz").unwrap();
         assert_eq!(active(), 0);
         tee("t-ham", b"y");
         tee("t-duz", b"y");
@@ -534,8 +549,8 @@ mod tests {
         tee("t-hata", b"tekrar");
         tee("t-iyi", b"ok");
         wait_read(&ok, b"ok");
-        session_log_stop("t-hata".into()).unwrap();
-        session_log_stop("t-iyi".into()).unwrap();
+        stop("t-hata").unwrap();
+        stop("t-iyi").unwrap();
         assert_eq!(active(), 0);
     }
 }

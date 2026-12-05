@@ -5,7 +5,7 @@
   import { has, t, type Params } from "../../lib/i18n.svelte";
   import { errorText, toast } from "../../lib/toast.svelte";
   import Icon from "../Icon.svelte";
-  import { highlight, languageOf } from "./highlight";
+  import { highlightLines, languageOf, type Lang } from "./highlight";
 
   const label = (key: string, fallback: string, params?: Params) =>
     has(key) ? t(key, params) : fallback;
@@ -42,15 +42,30 @@
   let findQuery = $state("");
   let matchIndex = $state(0);
 
-  const dirty = $derived(text !== original);
-  const lines = $derived((text.match(/\n/g)?.length ?? 0) + 1);
+  function countNewlines(s: string, end = s.length): number {
+    let n = 0;
+    for (let i = 0; i < end; i++) if (s.charCodeAt(i) === 10) n++;
+    return n;
+  }
 
-  // Vurgulama büyük dosyada her tuşta yeniden çizim yapmasın diye sınırlı
+  const dirty = $derived(text !== original);
+  const lines = $derived(countNewlines(text) + 1);
+
+  // Vurgulama büyük dosyada her tuşta yeniden çizim yapmasın diye sınırlı + satır önbellekli
   const HL_LIMIT = 200_000;
   const lang = $derived(languageOf(path));
   const hlOn = $derived(!!lang && text.length <= HL_LIMIT);
+  const hlCache = new Map<string, string>();
+  let hlCacheLang: Lang | null = null;
   // Sondaki satır sonu: katman textarea ile aynı yükseklikte kalsın
-  const highlighted = $derived(hlOn && lang ? highlight(text, lang) + "\n " : "");
+  const highlighted = $derived.by(() => {
+    if (!hlOn || !lang) return "";
+    if (hlCacheLang !== lang) {
+      hlCache.clear();
+      hlCacheLang = lang;
+    }
+    return highlightLines(text, lang, hlCache) + "\n ";
+  });
   // shortcut: satır kaydırma açıkken numaralar sarılan satırlarla hizalanamaz, gizlenir.
   const lineNumbers = $derived(wordWrap ? "" : Array.from({ length: lines }, (_, i) => i + 1).join("\n") + "\n ");
   let hlEl: HTMLPreElement | undefined = $state();
@@ -113,10 +128,9 @@
   function updateCursor() {
     if (!textarea) return;
     const pos = textarea.selectionStart ?? 0;
-    const before = text.slice(0, pos);
-    const nl = before.lastIndexOf("\n");
-    cursorLine = (before.match(/\n/g)?.length ?? 0) + 1;
-    cursorCol = pos - nl;
+    const nl = text.lastIndexOf("\n", Math.max(0, pos - 1));
+    cursorLine = countNewlines(text, pos) + 1;
+    cursorCol = nl < 0 ? pos + 1 : pos - nl;
   }
 
   async function load() {
@@ -223,6 +237,12 @@
       const el = e.currentTarget as HTMLTextAreaElement;
       const start = el.selectionStart;
       const end = el.selectionEnd;
+      // Tarayıcının yerleşik Ctrl+Z geri alma geçmişini korumak için önce insertText dene
+      if (typeof document.execCommand === "function" && document.execCommand("insertText", false, "  ")) {
+        text = el.value;
+        updateCursor();
+        return;
+      }
       text = text.slice(0, start) + "  " + text.slice(end);
       void tick().then(() => {
         if (textarea) {

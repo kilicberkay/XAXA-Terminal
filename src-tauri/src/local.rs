@@ -88,8 +88,10 @@ fn windows_shells(system_root: &Path, path_var: Option<&std::ffi::OsStr>) -> Vec
 }
 
 #[tauri::command]
-pub fn local_shells() -> CmdResult<Vec<ShellInfo>> {
-    Ok(detect_shells())
+pub async fn local_shells() -> CmdResult<Vec<ShellInfo>> {
+    tokio::task::spawn_blocking(detect_shells)
+        .await
+        .map_err(|e| e.to_string())
 }
 
 struct LocalTerm {

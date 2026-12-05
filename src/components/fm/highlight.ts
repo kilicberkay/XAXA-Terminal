@@ -67,13 +67,43 @@ export function languageOf(path: string): Lang | null {
 export function highlight(text: string, lang: Lang): string {
   const re = COMPILED[lang];
   const rules = RULES[lang];
-  let out = "";
+  const parts: string[] = [];
   let last = 0;
   for (const m of text.matchAll(re)) {
     if (!m[0]) continue;
-    const i = m.slice(1).findIndex((g) => g !== undefined);
-    out += escapeHtml(text.slice(last, m.index)) + `<span class="${CLASS[rules[i][0]]}">${escapeHtml(m[0])}</span>`;
+    let i = -1;
+    for (let k = 1; k < m.length; k++) {
+      if (m[k] !== undefined) {
+        i = k - 1;
+        break;
+      }
+    }
+    if (i < 0) continue;
+    if (m.index > last) parts.push(escapeHtml(text.slice(last, m.index)));
+    parts.push(`<span class="${CLASS[rules[i][0]]}">${escapeHtml(m[0])}</span>`);
     last = m.index + m[0].length;
   }
-  return out + escapeHtml(text.slice(last));
+  if (last < text.length) parts.push(escapeHtml(text.slice(last)));
+  return parts.join("");
+}
+
+/** Satır tabanlı önbellekli vurgulama: büyük dosyalarda tek satır düzenlemesinde %99 önbellek isabeti sağlar. */
+export function highlightLines(text: string, lang: Lang, cache: Map<string, string>): string {
+  if (cache.size > 20_000) cache.clear();
+  const lines = text.split("\n");
+  const out = new Array<string>(lines.length);
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (!line) {
+      out[i] = "";
+      continue;
+    }
+    let hit = cache.get(line);
+    if (hit === undefined) {
+      hit = highlight(line, lang);
+      cache.set(line, hit);
+    }
+    out[i] = hit;
+  }
+  return out.join("\n");
 }
