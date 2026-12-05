@@ -75,9 +75,10 @@
   }
 </script>
 
+<!-- Kilit ekranı uygulama temasından bağımsız hep koyu -->
 <dialog
   bind:this={dialog}
-  class="m-0 size-full max-h-none max-w-none border-0 bg-page p-0 text-fg backdrop:bg-page"
+  class="dark m-0 size-full max-h-none max-w-none border-0 bg-page p-0 text-fg backdrop:bg-page"
   aria-labelledby="lock-title"
   oncancel={(e) => e.preventDefault()}
   onclose={() => dialog.isConnected && dialog.showModal()}
