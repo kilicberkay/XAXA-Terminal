@@ -81,6 +81,12 @@ const cases: Case[] = [
   ["sftpDownload", ["c1", "/r", "/l", "tr", true], "sftp_download", { connId: "c1", remotePath: "/r", localPath: "/l", transferId: "tr", resume: true }],
   ["sftpUpload", ["c1", "/l", "/r", "tr"], "sftp_upload", { connId: "c1", localPath: "/l", remotePath: "/r", transferId: "tr", resume: false }],
   ["sftpUpload", ["c1", "/l", "/r", "tr", true], "sftp_upload", { connId: "c1", localPath: "/l", remotePath: "/r", transferId: "tr", resume: true }],
+  [
+    "sftpRemoteCopy",
+    ["c1", "/a", "c2", "/b", "tr", false],
+    "sftp_remote_copy",
+    { srcConnId: "c1", srcPath: "/a", dstConnId: "c2", dstPath: "/b", transferId: "tr", resume: false },
+  ],
   ["sftpDragPrepare", ["batch", ["file"]], "sftp_drag_prepare", { id: "batch", names: ["file"] }],
   ["sftpDragStart", ["batch", ["file"]], "sftp_drag_start", { id: "batch", names: ["file"] }],
   ["transferCancel", ["tr"], "transfer_cancel", { transferId: "tr" }],

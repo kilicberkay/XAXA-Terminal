@@ -6,11 +6,13 @@ import { settings } from "./settings.svelte";
 import { errorText, toast } from "./toast.svelte";
 
 export type TransferStatus = "queued" | "running" | "paused" | "done" | "error" | "cancelled";
-export type TransferDirection = "upload" | "download";
+export type TransferDirection = "upload" | "download" | "remote";
 
 export interface Transfer {
   id: string;
   connId: string;
+  /** remote yönünde hedef SSH bağlantı kimliği */
+  dstConnId?: string;
   direction: TransferDirection;
   /** upload: yerel yol, download: uzak yol */
   from: string;
@@ -118,6 +120,8 @@ async function run(t: Transfer): Promise<void> {
   try {
     await listenProgress();
     if (t.direction === "upload") await api.sftpUpload(t.connId, t.from, t.to, t.id, t.resume);
+    else if (t.direction === "remote" && t.dstConnId)
+      await api.sftpRemoteCopy(t.connId, t.from, t.dstConnId, t.to, t.id, t.resume);
     else await api.sftpDownload(t.connId, t.from, t.to, t.id, t.resume);
     t.status = "done";
     if (t.total) t.done = t.total;
@@ -235,7 +239,7 @@ export function clearFinished(connId: string): void {
 /** Geçici kopmada çalışmayan aktarımları silmeden durdurur; yeniden bağlanınca sürdürülebilir. */
 export function pauseConnTransfers(connId: string): void {
   for (const t of transfers) {
-    if (t.connId !== connId) continue;
+    if (t.connId !== connId && t.dstConnId !== connId) continue;
     if (t.status === "queued") {
       t.status = "paused";
       t.error = null;
@@ -251,6 +255,7 @@ export function pauseConnTransfers(connId: string): void {
 export function rebindConnTransfers(oldConnId: string, newConnId: string): void {
   for (const t of transfers) {
     if (t.connId === oldConnId) t.connId = newConnId;
+    if (t.dstConnId === oldConnId) t.dstConnId = newConnId;
   }
   for (const entry of transferLog) {
     if (entry.connId === oldConnId) entry.connId = newConnId;
