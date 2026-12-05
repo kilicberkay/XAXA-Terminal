@@ -73,14 +73,34 @@ describe("KnownHostsDialog", () => {
     expect(within(mainDialog()).queryByRole("table")).toBeNull();
   });
 
-  it("liste alınamazsa hata bildirimi gösterilir", async () => {
-    mockApi({ known_hosts_list: () => Promise.reject("Kasa kilitli") });
+  it("liste alınamazsa hata bildirimi ve Tekrar dene düğmesi gösterilir", async () => {
+    let fail = true;
+    const ipc = mockApi({
+      known_hosts_list: () => (fail ? Promise.reject("Kasa kilitli") : HOSTS),
+    });
     render(KnownHostsDialog, { open: true });
     await flush();
     expect(lastToast()).toMatchObject({ kind: "error", message: "Sunucu anahtarları alınamadı: Kasa kilitli" });
     expect(within(mainDialog()).queryByRole("table")).toBeNull();
-    expect(within(mainDialog()).getByRole("alert").textContent).toContain("Sunucu anahtarları alınamadı: Kasa kilitli");
+    const alert = within(mainDialog()).getByRole("alert");
+    expect(alert.textContent).toContain("Sunucu anahtarları alınamadı: Kasa kilitli");
     expect(screen.queryByText(/Henüz güvenilen sunucu anahtarı yok/)).toBeNull();
+    fail = false;
+    await fireEvent.click(within(alert).getByRole("button", { name: "Tekrar dene" }));
+    await flush();
+    expect(ipc.argsOf("known_hosts_list")).toHaveLength(2);
+    expect(rows()).toHaveLength(3);
+  });
+
+  it("sunucu sayısı rozeti toplam ve filtrelenen sayıyı gösterir", async () => {
+    mockApi({ known_hosts_list: () => HOSTS });
+    render(KnownHostsDialog, { open: true });
+    await flush();
+    expect(screen.getByTestId("kh-count").textContent?.trim()).toBe("3");
+    await search("web");
+    expect(screen.getByTestId("kh-count").textContent?.trim()).toBe("1 / 3");
+    await search("");
+    expect(screen.getByTestId("kh-count").textContent?.trim()).toBe("3");
   });
 
   it("arama sunucu, algoritma ve parmak izinde büyük/küçük harf duyarsız süzer", async () => {

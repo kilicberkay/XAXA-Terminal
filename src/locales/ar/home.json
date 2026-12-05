@@ -13,5 +13,8 @@
   "home.tagline": "SSH وSFTP وطرفية محلية — في نافذة واحدة.",
   "home.recent": "الأخيرة",
   "home.noRecent": "لم يتم الاتصال بأي جلسة بعد.",
-  "home.shortcuts": "الاختصارات"
+  "home.shortcuts": "الاختصارات",
+  "home.keyCommandPalette": "Command palette",
+  "home.keyPrevTab": "Previous tab",
+  "home.keyLockVault": "Lock vault"
 }

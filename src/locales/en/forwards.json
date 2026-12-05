@@ -31,5 +31,9 @@
   "forwards.exposed": "Exposed to the network",
   "forwards.exposedSr": "exposed to the network",
   "forwards.stopLabel": "Stop tunnel {addr}",
-  "forwards.stop": "Stop"
+  "forwards.stop": "Stop",
+  "forwards.copied": "Copied: {addr}",
+  "forwards.copy": "Copy",
+  "forwards.copyAddress": "Copy {addr}",
+  "forwards.stopAll": "Stop all"
 }

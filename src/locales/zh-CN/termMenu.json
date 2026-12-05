@@ -3,5 +3,6 @@
   "termMenu.paste": "粘贴",
   "termMenu.selectAll": "全选",
   "termMenu.find": "查找…",
-  "termMenu.clear": "清屏"
+  "termMenu.clear": "清屏",
+  "termMenu.reset": "Reset terminal"
 }

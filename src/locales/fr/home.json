@@ -13,5 +13,8 @@
   "home.tagline": "SSH, SFTP et terminal local — dans une seule fenêtre.",
   "home.recent": "Récents",
   "home.noRecent": "Aucune session connectée pour l’instant.",
-  "home.shortcuts": "Raccourcis"
+  "home.shortcuts": "Raccourcis",
+  "home.keyCommandPalette": "Command palette",
+  "home.keyPrevTab": "Previous tab",
+  "home.keyLockVault": "Lock vault"
 }

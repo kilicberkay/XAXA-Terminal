@@ -34,5 +34,12 @@
   "stats.sessionsTitle": "Sitzungen: {users}",
   "stats.sessions": "Sitzungen",
   "stats.diskTitle": "{mount}: {value} belegt ({pct}) · {used} / {total}",
-  "stats.diskUsage": "Datenträgerauslastung {mount}"
+  "stats.diskUsage": "Datenträgerauslastung {mount}",
+  "stats.details": "Server details",
+  "stats.toggleDetails": "Toggle server details",
+  "stats.refresh": "Refresh",
+  "stats.load1m": "Load 1m",
+  "stats.network": "Network",
+  "stats.uptimeLabel": "Uptime",
+  "stats.disks": "Disks"
 }

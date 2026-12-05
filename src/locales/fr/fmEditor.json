@@ -46,5 +46,15 @@
   "fmEditor.reviewConflict": "Le fichier sur le serveur a changé. Le brouillon local est conservé.",
   "fmEditor.reviewCopy": "Copier le brouillon",
   "fmEditor.reviewDiscard": "Supprimer le brouillon",
-  "fmEditor.reviewDiscardConfirm": "Supprimer la copie de travail locale ?"
+  "fmEditor.reviewDiscardConfirm": "Supprimer la copie de travail locale ?",
+  "fmEditor.findLabel": "Find in file",
+  "fmEditor.findPlaceholder": "Find…",
+  "fmEditor.findPrev": "Previous match",
+  "fmEditor.findNext": "Next match",
+  "fmEditor.findClose": "Close find",
+  "fmEditor.cursorPos": "Ln {line}, Col {col}",
+  "fmEditor.wrap": "Wrap",
+  "fmEditor.reviewCopied": "Copied",
+  "fmEditor.reviewDiscardTitle": "Discard local draft without saving to server",
+  "fmEditor.reviewNoChanges": "No changes detected yet"
 }

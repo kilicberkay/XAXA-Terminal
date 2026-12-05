@@ -14,5 +14,10 @@
   "snippets.multilineHelp": "تُرسل الأوامر متعددة الأسطر سطرًا بسطر.",
   "snippets.executeOnEnter": "التشغيل بـ Enter",
   "snippets.deleteTitle": "حذف المقتطف",
-  "snippets.deleteConfirm": "سيُحذف المقتطف “{name}”."
+  "snippets.deleteConfirm": "سيُحذف المقتطف “{name}”.",
+  "snippets.search": "Filter snippets",
+  "snippets.searchPlaceholder": "Filter snippets…",
+  "snippets.noMatch": "No matching snippets.",
+  "snippets.confirmBroadcast": "Broadcast to all panes?",
+  "snippets.broadcastRun": "Run"
 }

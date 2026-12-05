@@ -28,5 +28,10 @@
   "sidebar.localTerminalShortcut": "Локальный терминал ({keys})",
   "sidebar.noShells": "Оболочки не найдены",
   "sidebar.deleteTitle": "Удаление сеанса",
-  "sidebar.deleteConfirm": "Сеанс <b>{name}</b> и его сохранённый в хранилище пароль будут удалены. Это действие нельзя отменить."
+  "sidebar.deleteConfirm": "Сеанс <b>{name}</b> и его сохранённый в хранилище пароль будут удалены. Это действие нельзя отменить.",
+  "sidebar.statusConnected": "Connected",
+  "sidebar.statusConnecting": "Connecting",
+  "sidebar.jumpBadge": "Jump",
+  "sidebar.jumpVia": "ProxyJump via {name}",
+  "sidebar.resize": "Resize sidebar"
 }

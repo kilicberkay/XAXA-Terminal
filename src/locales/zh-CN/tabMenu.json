@@ -3,5 +3,7 @@
   "tabMenu.closeOthers": "关闭其他标签页",
   "tabMenu.closeAfter": "关闭右侧标签页",
   "tabMenu.duplicate": "复制标签页",
-  "tabMenu.reconnect": "重新连接"
+  "tabMenu.reconnect": "重新连接",
+  "tabMenu.closeAll": "Close all tabs",
+  "tabMenu.rename": "Rename tab"
 }

@@ -56,5 +56,6 @@
   "security.newPassword": "新主密码",
   "security.filePassword": "文件密码",
   "security.change": "更改",
-  "security.export": "导出"
+  "security.export": "导出",
+  "security.lockNow": "Lock vault now"
 }

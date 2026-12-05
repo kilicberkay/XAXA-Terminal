@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { api, onForwardClosed, type ActiveForward, type ForwardKind, type ForwardSpec } from "../lib/api";
-  import { rich, t } from "../lib/i18n.svelte";
+  import { has, rich, t } from "../lib/i18n.svelte";
   import { errorText, toast } from "../lib/toast.svelte";
   import { isLoopback, parsePort } from "./fm/util";
   import Icon from "./Icon.svelte";
@@ -79,6 +79,23 @@
     void load();
   }
 
+  async function stopAll() {
+    const list = [...forwards];
+    const results = await Promise.allSettled(list.map((f) => api.forwardStop(f.id)));
+    const firstErr = results.find((r): r is PromiseRejectedResult => r.status === "rejected");
+    if (firstErr) toast(errorText(firstErr.reason), "error");
+    void load();
+  }
+
+  async function copyAddr(address: string) {
+    try {
+      await navigator.clipboard.writeText(address);
+      toast(has("forwards.copied") ? t("forwards.copied", { addr: address }) : `Copied: ${address}`, "success");
+    } catch (e) {
+      toast(errorText(e), "error");
+    }
+  }
+
   onMount(() => {
     void load();
     let unlisten: (() => void) | undefined;
@@ -139,7 +156,7 @@
             {kind === "local" ? t("forwards.localHelp") : t("forwards.dynamicHelp")}
           </p>
 
-          <div class="grid gap-x-3 gap-y-4 sm:grid-cols-[1fr_7rem_1fr_7rem]">
+          <div class="grid gap-x-3 gap-y-4 {kind === 'local' ? 'sm:grid-cols-[1fr_7rem_auto_1fr_7rem]' : 'sm:grid-cols-[1fr_7rem]'}">
             <div>
               <label class="label" for="fw-bhost">{t("forwards.bindHost")}</label>
               <input
@@ -168,6 +185,7 @@
               {@render err("fw-bport", errors.bindPort)}
             </div>
             {#if kind === "local"}
+              <div class="hidden items-end pb-2 text-muted select-none sm:flex" aria-hidden="true">→</div>
               <div>
                 <label class="label" for="fw-dhost">{t("forwards.destHost")}</label>
                 <input
@@ -225,9 +243,16 @@
           {t("forwards.active")}
           {#if forwards.length}<span class="badge">{forwards.length}</span>{/if}
         </h2>
-        <button type="button" class="btn-icon" aria-label={t("forwards.refresh")} title={t("forwards.refresh")} onclick={load}>
-          <Icon name="refresh" />
-        </button>
+        <div class="flex items-center gap-1">
+          {#if forwards.length > 1}
+            <button type="button" class="btn btn-sm btn-ghost text-danger hover:bg-danger-soft" onclick={stopAll}>
+              <Icon name="stop" size={12} /> {has("forwards.stopAll") ? t("forwards.stopAll") : "Stop all"}
+            </button>
+          {/if}
+          <button type="button" class="btn-icon" aria-label={t("forwards.refresh")} title={t("forwards.refresh")} onclick={load}>
+            <Icon name="refresh" />
+          </button>
+        </div>
       </div>
       {#if loadError}
         <div class="empty" role="alert">
@@ -250,23 +275,46 @@
           </thead>
           <tbody>
             {#each forwards as f (f.id)}
+              {@const localAddr = addr(f.spec.bindHost, f.spec.bindPort)}
               <tr>
-                <td class="ps-4"><span class="badge">{f.spec.kind === "local" ? "-L" : "-D"}</span> {f.spec.kind === "local" ? t("forwards.local") : t("forwards.dynamic")}</td>
-                <td class="font-mono text-xs" dir="ltr">
-                  {addr(f.spec.bindHost, f.spec.bindPort)}
-                  {#if !isLoopback(f.spec.bindHost)}
-                    <span class="ms-1 text-warning" title={t("forwards.exposed")}><Icon name="shield-alert" size={12} class="inline" /><span class="sr-only">{t("forwards.exposedSr")}</span></span>
-                  {/if}
+                <td class="ps-4">
+                  <span
+                    class="badge {f.spec.kind === 'local'
+                      ? 'border-primary-500/30 bg-accent-soft text-link'
+                      : 'border-warn-line bg-warn-soft text-warn-fg'}"
+                  >
+                    {f.spec.kind === "local" ? "-L" : "-D"}
+                  </span>
+                  {f.spec.kind === "local" ? t("forwards.local") : t("forwards.dynamic")}
                 </td>
                 <td class="font-mono text-xs" dir="ltr">
-                  {f.spec.kind === "dynamic" ? "SOCKS5" : addr(f.spec.destHost ?? "", f.spec.destPort)}
+                  <div class="inline-flex items-center gap-1">
+                    <span class="select-text">{localAddr}</span>
+                    <button
+                      type="button"
+                      class="btn-icon size-5"
+                      aria-label={has("forwards.copyAddress") ? t("forwards.copyAddress", { addr: localAddr }) : `Copy ${localAddr}`}
+                      title={has("forwards.copy") ? t("forwards.copy") : "Copy"}
+                      onclick={() => copyAddr(localAddr)}
+                    >
+                      <Icon name="copy" size={12} />
+                    </button>
+                    {#if !isLoopback(f.spec.bindHost)}
+                      <span class="text-warning" title={t("forwards.exposed")}><Icon name="shield-alert" size={12} class="inline" /><span class="sr-only">{t("forwards.exposedSr")}</span></span>
+                    {/if}
+                  </div>
+                </td>
+                <td class="font-mono text-xs" dir="ltr">
+                  <span class="me-1.5 text-muted select-none" aria-hidden="true">→</span><span class="select-text">
+                    {f.spec.kind === "dynamic" ? "SOCKS5" : addr(f.spec.destHost ?? "", f.spec.destPort)}
+                  </span>
                 </td>
                 <td class="max-w-48 truncate text-subtle">{labelOf(f.connId)}</td>
                 <td class="pe-4 text-end">
                   <button
                     type="button"
                     class="btn btn-sm"
-                    aria-label={t("forwards.stopLabel", { addr: addr(f.spec.bindHost, f.spec.bindPort) })}
+                    aria-label={t("forwards.stopLabel", { addr: localAddr })}
                     onclick={() => stop(f)}
                   >
                     <Icon name="stop" size={12} /> {t("forwards.stop")}

@@ -146,5 +146,10 @@
     "few": "تنزيل {count} عناصر",
     "many": "تنزيل {count} عنصرًا",
     "other": "تنزيل {count} عنصر"
-  }
+  },
+  "fm.dropToUpload": "Drop files to upload",
+  "fm.breadcrumbs": "Path breadcrumbs",
+  "fm.editPath": "Edit path",
+  "fm.newFile": "New file",
+  "fm.clearFilter": "Clear filter"
 }

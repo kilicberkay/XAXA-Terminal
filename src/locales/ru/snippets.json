@@ -14,5 +14,10 @@
   "snippets.multilineHelp": "Многострочные команды отправляются построчно.",
   "snippets.executeOnEnter": "Выполнять по Enter",
   "snippets.deleteTitle": "Удаление команды",
-  "snippets.deleteConfirm": "Команда «{name}» будет удалена."
+  "snippets.deleteConfirm": "Команда «{name}» будет удалена.",
+  "snippets.search": "Filter snippets",
+  "snippets.searchPlaceholder": "Filter snippets…",
+  "snippets.noMatch": "No matching snippets.",
+  "snippets.confirmBroadcast": "Broadcast to all panes?",
+  "snippets.broadcastRun": "Run"
 }

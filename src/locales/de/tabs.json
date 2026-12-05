@@ -10,5 +10,7 @@
   "tabs.newLocalShortcut": "Neues lokales Terminal ({keys})",
   "tabs.multiExecHelp": "Multi-Exec: Eingaben in einem Terminal gehen an alle ausgewählten Terminals",
   "tabs.multiExec": "Multi-Exec",
-  "tabs.forwards": "Portweiterleitung"
+  "tabs.forwards": "Portweiterleitung",
+  "tabs.broadcasting": "Multi-exec active",
+  "tabs.activity": "New activity"
 }

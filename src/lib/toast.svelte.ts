@@ -7,16 +7,57 @@ export interface Toast {
   message: string;
 }
 
+interface TimerEntry {
+  timer: ReturnType<typeof setTimeout> | null;
+  remaining: number;
+  startedAt: number;
+}
+
 let next = 1;
 export const toasts = $state<Toast[]>([]);
+const timers = new Map<number, TimerEntry>();
+
+function scheduleDismiss(id: number, ms: number): void {
+  const prev = timers.get(id);
+  if (prev?.timer !== null && prev?.timer !== undefined) clearTimeout(prev.timer);
+  const timer = setTimeout(() => dismiss(id), ms);
+  timers.set(id, { timer, remaining: ms, startedAt: Date.now() });
+}
 
 export function toast(message: string, kind: ToastKind = "info", ms = kind === "error" ? 7000 : 3500): void {
+  const existing = toasts.find((t) => t.message === message && t.kind === kind);
+  if (existing) {
+    scheduleDismiss(existing.id, ms);
+    return;
+  }
   const id = next++;
   toasts.push({ id, kind, message });
-  setTimeout(() => dismiss(id), ms);
+  scheduleDismiss(id, ms);
+}
+
+export function pauseToast(id: number): void {
+  const entry = timers.get(id);
+  if (!entry || entry.timer === null) return;
+  clearTimeout(entry.timer);
+  entry.timer = null;
+  entry.remaining = Math.max(0, entry.remaining - (Date.now() - entry.startedAt));
+}
+
+export function resumeToast(id: number): void {
+  const entry = timers.get(id);
+  if (!entry || entry.timer !== null) return;
+  if (!toasts.some((t) => t.id === id)) {
+    timers.delete(id);
+    return;
+  }
+  if (entry.remaining <= 0) dismiss(id);
+  else scheduleDismiss(id, entry.remaining);
 }
 
 export function dismiss(id: number): void {
+  const entry = timers.get(id);
+  if (entry?.timer !== null && entry?.timer !== undefined) clearTimeout(entry.timer);
+  timers.delete(id);
   const i = toasts.findIndex((t) => t.id === id);
   if (i >= 0) toasts.splice(i, 1);
 }

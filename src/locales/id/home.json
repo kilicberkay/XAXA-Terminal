@@ -13,5 +13,8 @@
   "home.tagline": "SSH, SFTP, dan terminal lokal — dalam satu jendela.",
   "home.recent": "Terbaru",
   "home.noRecent": "Belum ada sesi yang tersambung.",
-  "home.shortcuts": "Pintasan"
+  "home.shortcuts": "Pintasan",
+  "home.keyCommandPalette": "Command palette",
+  "home.keyPrevTab": "Previous tab",
+  "home.keyLockVault": "Lock vault"
 }

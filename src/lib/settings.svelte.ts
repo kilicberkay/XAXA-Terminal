@@ -4,6 +4,8 @@ import { reveal } from "./theme-reveal";
 
 export type Theme = "light" | "dark" | "system";
 export type CursorStyle = "block" | "bar" | "underline";
+export type TerminalScheme = "default" | "dracula" | "nord" | "catppuccin" | "onedark" | "gruvbox";
+export const TERMINAL_SCHEMES: TerminalScheme[] = ["default", "dracula", "nord", "catppuccin", "onedark", "gruvbox"];
 /** Hedefte aynı adlı öğe varsa: sor, üzerine yaz, kaynak daha yeniyse yaz, kaldığı yerden sürdür, yeni adla yaz, atla */
 export type OverwritePolicy = "ask" | "overwrite" | "newer" | "resume" | "rename" | "skip";
 export const OVERWRITE_POLICIES: OverwritePolicy[] = ["ask", "overwrite", "newer", "resume", "rename", "skip"];
@@ -45,6 +47,12 @@ export interface Settings {
   confirmTransfer: boolean;
   /** Terminalde sağ tık: true = PuTTY gibi yapıştır, false = menü */
   rightClickPaste: boolean;
+  /** Özel terminal yazı tipi ailesi (boşsa varsayılan Geist Mono) */
+  fontFamily: string;
+  /** Terminal renk şeması */
+  terminalScheme: TerminalScheme;
+  /** Çok satırlı metin yapıştırırken onay iste */
+  confirmMultilinePaste: boolean;
 }
 
 export const AUTO_LOCK_OPTIONS = [0, 5, 15, 30, 60];
@@ -72,6 +80,9 @@ const DEFAULTS: Settings = {
   overwritePolicy: "ask",
   confirmTransfer: true,
   rightClickPaste: false,
+  fontFamily: "",
+  terminalScheme: "default",
+  confirmMultilinePaste: true,
 };
 
 export const MAX_EDITOR_LEN = 260;
@@ -115,6 +126,12 @@ function load(): Settings {
       : "ask",
     confirmTransfer: typeof raw.confirmTransfer === "boolean" ? raw.confirmTransfer : DEFAULTS.confirmTransfer,
     rightClickPaste: raw.rightClickPaste === true,
+    fontFamily: typeof raw.fontFamily === "string" ? raw.fontFamily.trim().slice(0, 120) : "",
+    terminalScheme: TERMINAL_SCHEMES.includes(raw.terminalScheme as TerminalScheme)
+      ? (raw.terminalScheme as TerminalScheme)
+      : "default",
+    confirmMultilinePaste:
+      typeof raw.confirmMultilinePaste === "boolean" ? raw.confirmMultilinePaste : DEFAULTS.confirmMultilinePaste,
   };
 }
 

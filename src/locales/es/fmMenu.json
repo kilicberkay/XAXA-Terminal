@@ -11,5 +11,6 @@
   "fmMenu.copyPath": "Copiar ruta",
   "fmMenu.newFolder": "Nueva carpeta",
   "fmMenu.refresh": "Actualizar",
-  "fmMenu.queue": "Añadir a la cola"
+  "fmMenu.queue": "Añadir a la cola",
+  "fmMenu.newFile": "New file"
 }

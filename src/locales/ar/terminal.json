@@ -59,5 +59,7 @@
   "terminal.splitCol": "تقسيم أعلى وأسفل",
   "terminal.connecting": "جارٍ الاتصال…",
   "terminal.noConnection": "لا يوجد اتصال",
-  "terminal.filePanelWidth": "عرض لوحة الملفات"
+  "terminal.filePanelWidth": "عرض لوحة الملفات",
+  "terminal.multilinePasteTitle": "Paste {count} lines?",
+  "terminal.scrollToBottom": "Scroll to bottom"
 }

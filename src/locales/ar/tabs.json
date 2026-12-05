@@ -10,5 +10,7 @@
   "tabs.newLocalShortcut": "طرفية محلية جديدة ({keys})",
   "tabs.multiExecHelp": "التنفيذ المتعدد: ما تكتبه في طرفية يُرسل إلى جميع الطرفيات المحددة",
   "tabs.multiExec": "تنفيذ متعدد",
-  "tabs.forwards": "تمرير المنافذ"
+  "tabs.forwards": "تمرير المنافذ",
+  "tabs.broadcasting": "Multi-exec active",
+  "tabs.activity": "New activity"
 }

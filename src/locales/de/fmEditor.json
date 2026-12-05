@@ -44,5 +44,15 @@
   "fmEditor.reviewConflict": "Die Datei auf dem Server wurde geändert. Der lokale Entwurf bleibt erhalten.",
   "fmEditor.reviewCopy": "Entwurf kopieren",
   "fmEditor.reviewDiscard": "Entwurf verwerfen",
-  "fmEditor.reviewDiscardConfirm": "Lokale Bearbeitungskopie verwerfen?"
+  "fmEditor.reviewDiscardConfirm": "Lokale Bearbeitungskopie verwerfen?",
+  "fmEditor.findLabel": "Find in file",
+  "fmEditor.findPlaceholder": "Find…",
+  "fmEditor.findPrev": "Previous match",
+  "fmEditor.findNext": "Next match",
+  "fmEditor.findClose": "Close find",
+  "fmEditor.cursorPos": "Ln {line}, Col {col}",
+  "fmEditor.wrap": "Wrap",
+  "fmEditor.reviewCopied": "Copied",
+  "fmEditor.reviewDiscardTitle": "Discard local draft without saving to server",
+  "fmEditor.reviewNoChanges": "No changes detected yet"
 }

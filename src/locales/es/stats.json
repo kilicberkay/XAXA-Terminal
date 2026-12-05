@@ -37,5 +37,12 @@
   "stats.sessionsTitle": "Sesiones: {users}",
   "stats.sessions": "Sesiones",
   "stats.diskTitle": "{mount}: {value} usado ({pct}) · {used} / {total}",
-  "stats.diskUsage": "Uso de disco de {mount}"
+  "stats.diskUsage": "Uso de disco de {mount}",
+  "stats.details": "Server details",
+  "stats.toggleDetails": "Toggle server details",
+  "stats.refresh": "Refresh",
+  "stats.load1m": "Load 1m",
+  "stats.network": "Network",
+  "stats.uptimeLabel": "Uptime",
+  "stats.disks": "Disks"
 }

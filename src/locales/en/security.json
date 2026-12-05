@@ -58,5 +58,6 @@
   "security.newPassword": "New master password",
   "security.filePassword": "File password",
   "security.change": "Change",
-  "security.export": "Export"
+  "security.export": "Export",
+  "security.lockNow": "Lock vault now"
 }

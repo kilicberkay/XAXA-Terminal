@@ -62,5 +62,6 @@
   "security.newPassword": "Новый мастер-пароль",
   "security.filePassword": "Пароль файла",
   "security.change": "Изменить",
-  "security.export": "Экспорт"
+  "security.export": "Экспорт",
+  "security.lockNow": "Lock vault now"
 }

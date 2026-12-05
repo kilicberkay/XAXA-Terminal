@@ -1,6 +1,6 @@
 import { emit } from "@tauri-apps/api/event";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/svelte";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ActiveForward } from "../lib/api";
 import { toasts } from "../lib/toast.svelte";
 import ForwardsView from "./ForwardsView.svelte";
@@ -230,10 +230,45 @@ describe("ForwardsView", () => {
     const rows = screen.getAllByRole("row").slice(1);
     const cells = rows.map((r) => within(r).getAllByRole("cell").map((c) => c.textContent?.replace(/\s+/g, " ").trim()));
     expect(cells).toEqual([
-      ["-L Yerel", "127.0.0.1:8080", "db.internal:5432", "web-01", "Durdur"],
-      ["-D Dinamik", "0.0.0.0:1080 ağa açık", "SOCKS5", "db-01", "Durdur"],
-      ["-L Yerel", "[::1]:2222", "[fe80::1]:22", "deadbeef (kapalı)", "Durdur"],
+      ["-L Yerel", "127.0.0.1:8080", "→db.internal:5432", "web-01", "Durdur"],
+      ["-D Dinamik", "0.0.0.0:1080 ağa açık", "→SOCKS5", "db-01", "Durdur"],
+      ["-L Yerel", "[::1]:2222", "→[fe80::1]:22", "deadbeef (kapalı)", "Durdur"],
     ]);
+    // -L ve -D rozetleri görsel olarak ayrılır, adresler seçilebilir
+    const badges = rows.map((r) => r.querySelector(".badge")?.className ?? "");
+    expect(badges[0]).toContain("bg-accent-soft");
+    expect(badges[1]).toContain("bg-warn-soft");
+    expect(rows[0].querySelector(".select-text")?.textContent).toBe("127.0.0.1:8080");
+  });
+
+  it("kopyala düğmesi yerel adresi panoya kopyalar ve bildirim gösterir", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    await setup({ forward_list: () => [fwd("f1")] });
+    await fireEvent.click(screen.getByRole("button", { name: "127.0.0.1:8080 kopyala" }));
+    await flush();
+    expect(writeText).toHaveBeenCalledWith("127.0.0.1:8080");
+    expect(toastList()).toEqual([["success", "Kopyalandı: 127.0.0.1:8080"]]);
+  });
+
+  it("birden fazla etkin tünel varken Stop all düğmesi görünür ve hepsini durdurur", async () => {
+    let list = [fwd("f1"), fwd("f2", { bindPort: 9090 })];
+    const { m } = await setup({
+      forward_list: () => list,
+      forward_stop: (a) => {
+        list = list.filter((f) => f.id !== a.forwardId);
+      },
+    });
+    const stopAllBtn = screen.getByRole("button", { name: "Tümünü durdur" });
+    await fireEvent.click(stopAllBtn);
+    await flush();
+    expect(m.argsOf("forward_stop")).toEqual([{ forwardId: "f1" }, { forwardId: "f2" }]);
+    expect(screen.queryByRole("button", { name: "Tümünü durdur" })).toBeNull();
+  });
+
+  it("tek tünel varken Stop all düğmesi gösterilmez", async () => {
+    await setup({ forward_list: () => [fwd("f1")] });
+    expect(screen.queryByRole("button", { name: "Tümünü durdur" })).toBeNull();
   });
 
   it("tünel yokken boş durum gösterilir", async () => {

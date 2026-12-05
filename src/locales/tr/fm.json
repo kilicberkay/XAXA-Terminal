@@ -101,5 +101,10 @@
   },
   "fm.downloadCount": {
     "other": "{count} öğeyi indir"
-  }
+  },
+  "fm.dropToUpload": "Yüklemek için dosyaları bırakın",
+  "fm.breadcrumbs": "Klasör yolu",
+  "fm.editPath": "Yolu düzenle",
+  "fm.newFile": "Yeni dosya",
+  "fm.clearFilter": "Filtreyi temizle"
 }

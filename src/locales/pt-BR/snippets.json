@@ -14,5 +14,10 @@
   "snippets.multilineHelp": "Comandos de várias linhas são enviados linha por linha.",
   "snippets.executeOnEnter": "Executar com Enter",
   "snippets.deleteTitle": "Excluir comando",
-  "snippets.deleteConfirm": "O comando “{name}” será excluído."
+  "snippets.deleteConfirm": "O comando “{name}” será excluído.",
+  "snippets.search": "Filter snippets",
+  "snippets.searchPlaceholder": "Filter snippets…",
+  "snippets.noMatch": "No matching snippets.",
+  "snippets.confirmBroadcast": "Broadcast to all panes?",
+  "snippets.broadcastRun": "Run"
 }

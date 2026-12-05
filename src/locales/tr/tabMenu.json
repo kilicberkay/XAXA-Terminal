@@ -3,5 +3,7 @@
   "tabMenu.closeOthers": "Diğer sekmeleri kapat",
   "tabMenu.closeAfter": "Sağdaki sekmeleri kapat",
   "tabMenu.duplicate": "Çoğalt",
-  "tabMenu.reconnect": "Yeniden bağlan"
+  "tabMenu.reconnect": "Yeniden bağlan",
+  "tabMenu.closeAll": "Tüm sekmeleri kapat",
+  "tabMenu.rename": "Sekmeyi yeniden adlandır"
 }

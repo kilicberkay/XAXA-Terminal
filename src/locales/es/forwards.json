@@ -31,5 +31,9 @@
   "forwards.exposed": "Expuesto a la red",
   "forwards.exposedSr": "expuesto a la red",
   "forwards.stopLabel": "Detener el túnel {addr}",
-  "forwards.stop": "Detener"
+  "forwards.stop": "Detener",
+  "forwards.copied": "Copied: {addr}",
+  "forwards.copy": "Copy",
+  "forwards.copyAddress": "Copy {addr}",
+  "forwards.stopAll": "Stop all"
 }

@@ -7,11 +7,11 @@
 </script>
 
 <script lang="ts">
-  import { onDestroy, untrack } from "svelte";
+  import { onDestroy, tick, untrack } from "svelte";
   import { SvelteSet } from "svelte/reactivity";
   import { api, type FileEntry } from "../../lib/api";
   import { openExternal } from "../../lib/externalEdits.svelte";
-  import { isRtl, locale, t } from "../../lib/i18n.svelte";
+  import { has, isRtl, locale, t, type Params } from "../../lib/i18n.svelte";
   import { settings } from "../../lib/settings.svelte";
   import { errorText, toast } from "../../lib/toast.svelte";
   import Icon from "../Icon.svelte";
@@ -19,7 +19,10 @@
   import ChmodDialog from "./ChmodDialog.svelte";
   import ContextMenu, { type MenuItem } from "./ContextMenu.svelte";
   import TextEditor from "./TextEditor.svelte";
-  import { formatSize, joinPath, parentPath, rwx } from "./util";
+  import { formatSize, isWinPath, joinPath, parentPath, rwx } from "./util";
+
+  const label = (key: string, fallback: string, params?: Params) =>
+    has(key) ? t(key, params) : fallback;
 
   type Side = "local" | "remote";
 
@@ -31,6 +34,7 @@
     ontransfer,
     onentries,
     onnavigate,
+    onselect,
     compared,
     onupload,
     ondesktop,
@@ -47,6 +51,7 @@
     ontransfer?: (entries: FileEntry[], held?: boolean) => void;
     onentries?: (entries: FileEntry[]) => void;
     onnavigate?: (path: string) => void;
+    onselect?: (count: number) => void;
     compared?: Map<string, "only" | "different">;
     /** Yerel dosya/klasör seçip bu (uzak) dizine yükle */
     onupload?: (directory: boolean) => void;
@@ -68,7 +73,10 @@
   let loading = $state(false);
   let error = $state<string | null>(null);
   let pathInput = $state("");
+  let editingPath = $state(false);
+  let pathInputEl: HTMLInputElement | undefined = $state();
   let filter = $state("");
+  let filterInputEl: HTMLInputElement | undefined = $state();
   const showHidden = $derived(prefs.showHidden);
   let sortKey = $state<"name" | "size" | "mtime" | "perms">("name");
   let sortAsc = $state(true);
@@ -98,7 +106,60 @@
     });
   });
   const selection = $derived(view.filter((e) => selected.has(e.path)));
+  const selectedSize = $derived(selection.reduce((sum, e) => sum + (e.kind !== "dir" ? e.size : 0), 0));
+  const hasSelectedFile = $derived(selection.some((e) => e.kind !== "dir"));
   const up = $derived(parentPath(path));
+  const breadcrumbs = $derived.by(() => {
+    if (!path) return [] as { label: string; path: string }[];
+    if (isWinPath(path)) {
+      const clean = path.replace(/[\\/]+$/, "");
+      const parts = clean.split(/[\\/]+/).filter(Boolean);
+      const out: { label: string; path: string }[] = [];
+      if (parts.length) {
+        const root = parts[0] + "\\";
+        out.push({ label: root, path: root });
+        let acc = root;
+        for (let i = 1; i < parts.length; i++) {
+          acc = joinPath(acc, parts[i]);
+          out.push({ label: parts[i], path: acc });
+        }
+      }
+      return out;
+    }
+    const out: { label: string; path: string }[] = [];
+    if (path.startsWith("/")) {
+      out.push({ label: "/", path: "/" });
+      const parts = path.split("/").filter(Boolean);
+      let acc = "";
+      for (const part of parts) {
+        acc += "/" + part;
+        out.push({ label: part, path: acc });
+      }
+    } else {
+      out.push({ label: path, path });
+    }
+    return out;
+  });
+
+  $effect(() => {
+    onselect?.(selection.length);
+  });
+
+  function startEditPath() {
+    pathInput = path;
+    editingPath = true;
+    void tick().then(() => {
+      pathInputEl?.focus();
+      pathInputEl?.select();
+    });
+  }
+
+  function onSectionKeydown(e: KeyboardEvent) {
+    if ((e.ctrlKey || e.metaKey) && (e.code === "KeyL" || (!e.code && e.key.toLowerCase() === "l"))) {
+      e.preventDefault();
+      startEditPath();
+    }
+  }
 
   function toggleShowHidden() {
     prefs.showHidden = !prefs.showHidden;
@@ -342,7 +403,10 @@
     }
     if (sel.length && ontransfer) items.push({ label: t("fmMenu.queue"), icon: "plus", run: () => ontransfer(sel, true) });
     items.push({ label: t("fmMenu.copyPath"), icon: "copy", sep: items.length > 0, run: () => copyPath(one?.path ?? path) });
-    if (remote) items.push({ label: t("fmMenu.newFolder"), icon: "folder-plus", run: () => openPrompt("mkdir") });
+    if (remote) {
+      items.push({ label: label("fmMenu.newFile", "New file"), icon: "file", run: () => openPrompt("mkfile") });
+      items.push({ label: t("fmMenu.newFolder"), icon: "folder-plus", run: () => openPrompt("mkdir") });
+    }
     items.push({ label: t("fmMenu.refresh"), icon: "refresh", run: refresh });
     menu = { x, y, items };
   }
@@ -361,8 +425,8 @@
     }
   }
 
-  // --- Uzak işlemler: klasör oluştur / yeniden adlandır ---
-  let prompt = $state<{ mode: "mkdir" | "rename" | "move"; entry?: FileEntry; value: string; error: string | null }>({
+  // --- Uzak işlemler: klasör/dosya oluştur / yeniden adlandır ---
+  let prompt = $state<{ mode: "mkdir" | "mkfile" | "rename" | "move"; entry?: FileEntry; value: string; error: string | null }>({
     mode: "mkdir",
     value: "",
     error: null,
@@ -370,7 +434,7 @@
   let promptOpen = $state(false);
   let promptBusy = $state(false);
 
-  function openPrompt(mode: "mkdir" | "rename", entry?: FileEntry) {
+  function openPrompt(mode: "mkdir" | "mkfile" | "rename", entry?: FileEntry) {
     prompt = { mode, entry, value: entry?.name ?? "", error: null };
     promptOpen = true;
   }
@@ -407,6 +471,7 @@
     promptBusy = true;
     try {
       if (prompt.mode === "mkdir") await api.sftpMkdir(connId, joinPath(path, name));
+      else if (prompt.mode === "mkfile") await api.sftpWriteText(connId, joinPath(path, name), "");
       else if (prompt.entry && name !== prompt.entry.name)
         await api.sftpRename(connId, prompt.entry.path, joinPath(path, name));
       promptOpen = false;
@@ -466,9 +531,11 @@
   }
 
   let editPath = $state("");
+  let editEntry = $state<FileEntry | null>(null);
   let editOpen = $state(false);
   function openEditor(e: FileEntry) {
     editPath = e.path;
+    editEntry = e;
     editOpen = true;
   }
 
@@ -577,13 +644,17 @@
     }
   }
 
-  function dropListener(el: HTMLElement) {
-    const h = (e: Event) => {
+  function paneAttachment(el: HTMLElement) {
+    const onDrop = (e: Event) => {
       const from = (e as CustomEvent<Side>).detail;
       if (from !== side) ondropfrom?.(from);
     };
-    el.addEventListener("fmdrop", h);
-    return () => el.removeEventListener("fmdrop", h);
+    el.addEventListener("fmdrop", onDrop);
+    el.addEventListener("keydown", onSectionKeydown);
+    return () => {
+      el.removeEventListener("fmdrop", onDrop);
+      el.removeEventListener("keydown", onSectionKeydown);
+    };
   }
 
   /** Uzak öğeleri klasöre taşır; hedefte aynı adlı öğe varsa o öğe atlanır (üzerine yazılmaz) */
@@ -658,23 +729,66 @@
   data-fm-side={side}
   data-fm-conn={connId}
   data-fm-accept={ondropfrom ? "1" : "0"}
-  {@attach dropListener}
+  {@attach paneAttachment}
 >
   <!-- Yol çubuğu -->
   <div class="flex h-9 shrink-0 items-center gap-2 border-b border-line px-2">
     {#if !compact}
       <span class="eyebrow shrink-0">{t(remote ? "fm.remote" : "fm.local")}</span>
     {/if}
+    {#if !editingPath}
+      <nav
+        aria-label={label("fm.breadcrumbs", "Path breadcrumbs")}
+        dir="ltr"
+        class="field field-sm flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto font-mono text-xs"
+      >
+        {#if breadcrumbs.length}
+          {#each breadcrumbs as seg, i (seg.path)}
+            {#if i > 0}
+              <Icon name="chevron-right" size={11} class="shrink-0 text-muted rtl:-scale-x-100" />
+            {/if}
+            <button
+              type="button"
+              class="shrink-0 rounded px-1 py-0.5 hover:bg-wash hover:text-fg-strong {i === breadcrumbs.length - 1 ? 'font-medium text-fg-strong' : 'text-fg-2'}"
+              onclick={() => void navigate(seg.path)}
+            >
+              {seg.label}
+            </button>
+          {/each}
+        {:else}
+          <span class="px-1 text-muted">{remote ? "/" : t("fm.drives")}</span>
+        {/if}
+        <button
+          type="button"
+          class="h-full min-w-4 flex-1 cursor-text"
+          aria-label={label("fm.editPath", "Edit path")}
+          title={label("fm.editPath", "Edit path")}
+          onclick={startEditPath}
+        ></button>
+      </nav>
+    {/if}
     <input
-      class="field field-sm min-w-0 flex-1 font-mono"
+      bind:this={pathInputEl}
+      class={editingPath ? "field field-sm min-w-0 flex-1 font-mono" : "sr-only"}
       aria-label={t(remote ? "fm.remotePath" : "fm.localPath")}
       placeholder={remote ? "/" : t("fm.drives")}
       dir="ltr"
       spellcheck="false"
       bind:value={pathInput}
+      onfocus={() => (editingPath = true)}
+      onblur={() => {
+        editingPath = false;
+        pathInput = path;
+      }}
       onkeydown={(e) => {
-        if (e.key === "Enter") void navigate(pathInput.trim());
-        else if (e.key === "Escape") pathInput = path;
+        if (e.key === "Enter") {
+          editingPath = false;
+          void navigate(pathInput.trim());
+        } else if (e.key === "Escape") {
+          pathInput = path;
+          editingPath = false;
+          table?.focus();
+        }
       }}
     />
   </div>
@@ -692,6 +806,9 @@
     </button>
     {#if remote}
       <span class="toolbar-sep mx-0.5" aria-hidden="true"></span>
+      <button type="button" class="btn-icon" aria-label={label("fm.newFile", "New file")} title={label("fm.newFile", "New file")} onclick={() => openPrompt("mkfile")}>
+        <Icon name="file" />
+      </button>
       <button type="button" class="btn-icon" aria-label={t("fm.newFolder")} title={t("fm.newFolder")} onclick={() => openPrompt("mkdir")}>
         <Icon name="folder-plus" />
       </button>
@@ -719,7 +836,34 @@
     <div class="ms-auto flex min-w-36 flex-1 items-center gap-0.5 ps-1">
       <div class="relative min-w-0 flex-1">
         <Icon name="search" size={12} class="pointer-events-none absolute start-2 top-1/2 -translate-y-1/2 text-muted" />
-        <input class="field field-sm ps-6" placeholder={t("fm.filter")} aria-label={t("fm.filterLabel")} bind:value={filter} />
+        <input
+          bind:this={filterInputEl}
+          class="field field-sm ps-6 pe-6"
+          placeholder={t("fm.filter")}
+          aria-label={t("fm.filterLabel")}
+          bind:value={filter}
+          onkeydown={(e) => {
+            if (e.key === "Escape" && filter) {
+              e.preventDefault();
+              e.stopPropagation();
+              filter = "";
+            }
+          }}
+        />
+        {#if filter}
+          <button
+            type="button"
+            class="absolute end-1 top-1/2 flex size-5 -translate-y-1/2 items-center justify-center rounded text-muted hover:text-fg"
+            aria-label={label("fm.clearFilter", "Clear filter")}
+            title={label("fm.clearFilter", "Clear filter")}
+            onclick={() => {
+              filter = "";
+              filterInputEl?.focus();
+            }}
+          >
+            <Icon name="x" size={12} />
+          </button>
+        {/if}
       </div>
       <button
         type="button"
@@ -826,7 +970,7 @@
   <div class="flex h-6 shrink-0 items-center gap-2 border-t border-line px-2 text-[11px] text-muted tabular-nums" aria-live="polite">
     <span>
       {t("fm.itemCount", { count: view.length })}{selection.length
-        ? ` · ${t("fm.selectedCount", { count: selection.length })}`
+        ? ` · ${t("fm.selectedCount", { count: selection.length })}${hasSelectedFile ? ` · ${formatSize(selectedSize, locale())}` : ""}`
         : ""}
     </span>
     {#if deletingCount > 0}
@@ -857,7 +1001,13 @@
 {#if remote}
   <Modal
     bind:open={promptOpen}
-    title={t(prompt.mode === "mkdir" ? "fm.newFolder" : prompt.mode === "move" ? "dnd.moveTitle" : "fm.rename")}
+    title={prompt.mode === "mkdir"
+      ? t("fm.newFolder")
+      : prompt.mode === "mkfile"
+        ? label("fm.newFile", "New file")
+        : prompt.mode === "move"
+          ? t("dnd.moveTitle")
+          : t("fm.rename")}
   >
     <form id="{uid}-prompt" onsubmit={submitPrompt}>
       <label class="label" for="{uid}-name">{t(prompt.mode === "move" ? "dnd.moveTarget" : "fm.colName")}</label>
@@ -876,7 +1026,7 @@
     {#snippet footer()}
       <button type="button" class="btn" onclick={() => (promptOpen = false)} disabled={promptBusy}>{t("fm.cancel")}</button>
       <button type="submit" form="{uid}-prompt" class="btn btn-primary" disabled={promptBusy}>
-        {t(prompt.mode === "mkdir" ? "fm.create" : prompt.mode === "move" ? "dnd.move" : "fm.rename")}
+        {t(prompt.mode === "mkdir" || prompt.mode === "mkfile" ? "fm.create" : prompt.mode === "move" ? "dnd.move" : "fm.rename")}
       </button>
     {/snippet}
   </Modal>
@@ -911,5 +1061,12 @@
   </Modal>
 
   <ChmodDialog bind:open={chmodOpen} {connId} entries={chmodTargets} ondone={refresh} />
-  <TextEditor bind:open={editOpen} {connId} path={editPath} onsaved={refresh} />
+  <TextEditor
+    bind:open={editOpen}
+    {connId}
+    path={editPath}
+    onsaved={refresh}
+    onOpenExternal={() => openExternal(connId, editPath)}
+    onDownload={ontransfer && editEntry ? () => ontransfer([editEntry!]) : undefined}
+  />
 {/if}

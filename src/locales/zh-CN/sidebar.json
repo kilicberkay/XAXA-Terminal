@@ -28,5 +28,10 @@
   "sidebar.localTerminalShortcut": "本地终端 ({keys})",
   "sidebar.noShells": "未找到 Shell",
   "sidebar.deleteTitle": "删除会话",
-  "sidebar.deleteConfirm": "将删除会话 <b>{name}</b> 及其保存在保管库中的密码。此操作无法撤销。"
+  "sidebar.deleteConfirm": "将删除会话 <b>{name}</b> 及其保存在保管库中的密码。此操作无法撤销。",
+  "sidebar.statusConnected": "Connected",
+  "sidebar.statusConnecting": "Connecting",
+  "sidebar.jumpBadge": "Jump",
+  "sidebar.jumpVia": "ProxyJump via {name}",
+  "sidebar.resize": "Resize sidebar"
 }

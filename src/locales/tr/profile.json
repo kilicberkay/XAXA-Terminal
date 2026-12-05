@@ -35,5 +35,12 @@
   "profile.savePassword": "Parolayı kasaya kaydet",
   "profile.secretHelp": "Ana parolanızla şifrelenen kasada saklanır; bağlanırken sorulmaz.",
   "profile.hasSecret": "Kasada kayıtlı parola var",
-  "profile.clearSecret": "Kayıtlı parolayı sil"
+  "profile.clearSecret": "Kayıtlı parolayı sil",
+  "profile.secretRequired": "Kasaya kaydetmek için parola gerekli",
+  "profile.unsavedChanges": "Kaydedilmemiş değişiklikler var. Vazgeçilsin mi?",
+  "profile.keepEditing": "Düzenlemeye devam et",
+  "profile.discard": "Vazgeç",
+  "profile.publicKeyWarning": "Bu bir açık anahtar (.pub) gibi görünüyor. Özel anahtar dosyasını seçin.",
+  "profile.clearSecretConfirm": "Kayıtlı parola silinsin mi?",
+  "profile.saveAndConnect": "Kaydet ve Bağlan"
 }

@@ -56,5 +56,6 @@
   "security.newPassword": "Kata sandi utama baru",
   "security.filePassword": "Kata sandi berkas",
   "security.change": "Ubah",
-  "security.export": "Ekspor"
+  "security.export": "Ekspor",
+  "security.lockNow": "Lock vault now"
 }

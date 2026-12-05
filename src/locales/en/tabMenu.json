@@ -3,5 +3,7 @@
   "tabMenu.closeOthers": "Close other tabs",
   "tabMenu.closeAfter": "Close tabs to the right",
   "tabMenu.duplicate": "Duplicate",
-  "tabMenu.reconnect": "Reconnect"
+  "tabMenu.reconnect": "Reconnect",
+  "tabMenu.closeAll": "Close all tabs",
+  "tabMenu.rename": "Rename tab"
 }

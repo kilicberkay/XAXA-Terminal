@@ -35,5 +35,12 @@
   "profile.savePassword": "Save password to vault",
   "profile.secretHelp": "Stored in the vault encrypted with your master password; you won't be asked when connecting.",
   "profile.hasSecret": "Password saved in vault",
-  "profile.clearSecret": "Delete saved password"
+  "profile.clearSecret": "Delete saved password",
+  "profile.secretRequired": "Password is required when saving to vault",
+  "profile.unsavedChanges": "You have unsaved changes. Discard them?",
+  "profile.keepEditing": "Keep editing",
+  "profile.discard": "Discard",
+  "profile.publicKeyWarning": "This looks like a public key (.pub). Select the private key file instead.",
+  "profile.clearSecretConfirm": "Delete saved password?",
+  "profile.saveAndConnect": "Save & Connect"
 }

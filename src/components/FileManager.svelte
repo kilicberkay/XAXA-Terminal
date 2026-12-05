@@ -58,8 +58,11 @@
   import { open as openDialog } from "@tauri-apps/plugin-dialog";
   import { onDestroy, onMount, untrack } from "svelte";
   import { api } from "../lib/api";
-  import { fmtDate, locale, rich, t } from "../lib/i18n.svelte";
+  import { fmtDate, has, locale, rich, t, type Params } from "../lib/i18n.svelte";
   import { settings } from "../lib/settings.svelte";
+
+  const label = (key: string, fallback: string, params?: Params) =>
+    has(key) ? t(key, params) : fallback;
   import { errorText, toast } from "../lib/toast.svelte";
   import { enqueue, transfers, type Transfer, type TransferDirection } from "../lib/transfers.svelte";
   import ExternalEditList from "./fm/ExternalEditList.svelte";
@@ -89,7 +92,10 @@
   let remotePane: ReturnType<typeof FilePane> | undefined = $state();
   let localPath = $state("");
   let remotePath = $state("");
+  let localSelectedCount = $state(0);
+  let remoteSelectedCount = $state(0);
   let remoteBox: HTMLElement | undefined = $state();
+  let osDragOver = $state(false);
 
   let localEntries = $state<FileEntry[]>([]);
   let remoteEntries = $state<FileEntry[]>([]);
@@ -138,7 +144,11 @@
     void bookmarkKey;
     bookmarkIndex = -1;
   });
-  const currentBookmarked = $derived(bookmarks.some((item) => item.local === localPath && item.remote === remotePath));
+  const currentBookmarked = $derived(
+    layout === "dual"
+      ? bookmarks.some((item) => item.local === localPath && item.remote === remotePath)
+      : bookmarks.some((item) => item.remote === remotePath),
+  );
 
   function saveBookmarks(next: Paths[]) {
     try {
@@ -150,13 +160,13 @@
     }
   }
 
-  function openBookmark() {
-    const item = bookmarks[bookmarkIndex];
+  function openBookmark(index = bookmarkIndex) {
+    const item = bookmarks[index];
     if (!item) return;
     syncRequest++;
     syncRoots = null;
-    void localPane?.navigateTo(item.local);
-    void remotePane?.navigateTo(item.remote);
+    if (layout === "dual" && item.local) void localPane?.navigateTo(item.local);
+    if (item.remote) void remotePane?.navigateTo(item.remote);
   }
 
 
@@ -430,6 +440,15 @@
     requestTransfer(from === "local" ? "upload" : "download");
   }
 
+  function isOverRemoteBox(position?: { toLogical: (dpr: number) => { x: number; y: number } }): boolean {
+    if (!remoteBox || !position) return false;
+    if (getComputedStyle(remoteBox).visibility === "hidden") return false;
+    const r = remoteBox.getBoundingClientRect();
+    if (r.width <= 0 || r.height <= 0) return false;
+    const { x, y } = position.toLogical(window.devicePixelRatio);
+    return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
+  }
+
   // İşletim sisteminden uzak panele dosya bırakma (yalnızca Tauri içinde)
   onMount(() => {
     if (!isTauri()) return;
@@ -437,13 +456,19 @@
     let destroyed = false;
     getCurrentWebview()
       .onDragDropEvent(({ payload: p }) => {
-        if (p.type !== "drop" || !p.paths.length || !remoteBox) return;
-        if (getComputedStyle(remoteBox).visibility === "hidden") return;
-        const r = remoteBox.getBoundingClientRect();
-        if (r.width <= 0 || r.height <= 0) return;
-        const { x, y } = p.position.toLogical(window.devicePixelRatio);
-        if (x >= r.left && x <= r.right && y >= r.top && y <= r.bottom)
-          void requestOsUpload(p.paths);
+        if (p.type === "enter" || p.type === "over") {
+          osDragOver = isOverRemoteBox(p.position);
+          return;
+        }
+        if (p.type === "leave") {
+          osDragOver = false;
+          return;
+        }
+        if (p.type === "drop") {
+          osDragOver = false;
+          if (!p.paths.length) return;
+          if (isOverRemoteBox(p.position)) void requestOsUpload(p.paths);
+        }
       })
       .then(
         (fn) => (destroyed ? fn() : (unlisten = fn)),
@@ -451,58 +476,91 @@
       );
     return () => {
       destroyed = true;
+      osDragOver = false;
       unlisten?.();
     };
   });
 </script>
 
 <div class="flex h-full min-h-0 flex-col bg-page">
-  {#if layout === "dual"}
-    <div class="flex shrink-0 flex-wrap items-center gap-1 border-b border-line bg-surface p-1">
+  <div class="flex shrink-0 flex-wrap items-center gap-1 border-b border-line bg-surface p-1">
+    {#if layout === "dual"}
       <button type="button" class="btn btn-xs" aria-pressed={comparing} onclick={() => (comparing = !comparing)}>
         {t("fm.compare")}
       </button>
       <button type="button" class="btn btn-xs" aria-pressed={!!syncRoots} disabled={!localPath || !remotePath} onclick={toggleSync}>
         {t("fm.sync")}
       </button>
-      <select class="field field-sm min-w-0 max-w-full flex-1" aria-label={t("fm.bookmarks")} bind:value={bookmarkIndex}>
-        <option value={-1}>{t("fm.bookmarks")}</option>
-        {#each bookmarks as item, index}
-          <option value={index}>{item.local} ↔ {item.remote}</option>
-        {/each}
-      </select>
-      <button type="button" class="btn btn-xs" disabled={bookmarkIndex < 0} onclick={openBookmark}>{t("fm.bookmarkOpen")}</button>
-      <button type="button" class="btn btn-xs" disabled={!localPath || !remotePath || currentBookmarked}
-        onclick={() => saveBookmarks([...bookmarks, { local: localPath, remote: remotePath }])}>{t("fm.bookmarkAdd")}</button>
-      <button type="button" class="btn btn-xs" disabled={bookmarkIndex < 0}
-        onclick={() => saveBookmarks(bookmarks.filter((_, index) => index !== bookmarkIndex))}>{t("fm.bookmarkRemove")}</button>
-    </div>
+    {/if}
+    <select
+      class="field field-sm min-w-0 max-w-full flex-1"
+      aria-label={t("fm.bookmarks")}
+      bind:value={bookmarkIndex}
+      onchange={() => {
+        if (bookmarkIndex >= 0) openBookmark(bookmarkIndex);
+      }}
+    >
+      <option value={-1}>{t("fm.bookmarks")}</option>
+      {#each bookmarks as item, index}
+        <option value={index}>{layout === "dual" && item.local ? `${item.local} ↔ ${item.remote}` : item.remote}</option>
+      {/each}
+    </select>
+    <button type="button" class="btn btn-xs" disabled={bookmarkIndex < 0} onclick={() => openBookmark()}>{t("fm.bookmarkOpen")}</button>
+    <button
+      type="button"
+      class="btn btn-xs"
+      disabled={layout === "dual" ? (!localPath || !remotePath || currentBookmarked) : (!remotePath || currentBookmarked)}
+      onclick={() => saveBookmarks([...bookmarks, { local: layout === "dual" ? localPath : "", remote: remotePath }])}
+    >{t("fm.bookmarkAdd")}</button>
+    <button
+      type="button"
+      class="btn btn-xs"
+      disabled={bookmarkIndex < 0}
+      onclick={() => saveBookmarks(bookmarks.filter((_, index) => index !== bookmarkIndex))}
+    >{t("fm.bookmarkRemove")}</button>
+  </div>
+  {#if layout === "dual"}
     <div class="flex min-h-0 flex-1 gap-px bg-line">
       <div class="min-w-0 flex-1">
         <FilePane bind:this={localPane} bind:path={localPath} side="local" {connId} ontransfer={upload} ondropfrom={onDropFrom}
-          onentries={(entries) => (localEntries = entries)} onnavigate={(path) => mirror("local", path)} compared={localDiff} />
+          onentries={(entries) => (localEntries = entries)} onnavigate={(path) => mirror("local", path)}
+          onselect={(count) => (localSelectedCount = count)} compared={localDiff} />
       </div>
       <div class="flex w-11 shrink-0 flex-col items-center justify-center gap-2 bg-surface px-1.5">
         <button
           type="button"
-          class="btn size-8 p-0"
+          class="btn relative size-8 p-0"
           aria-label={t("fm.upload")}
           title={t("fm.uploadSelectionTitle")}
+          disabled={localSelectedCount === 0}
           onclick={() => requestTransfer("upload")}
         >
           <Icon name="arrow-right" class="rtl:-scale-x-100" />
+          {#if localSelectedCount > 0}
+            <span
+              aria-hidden="true"
+              class="absolute -end-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-primary-500 px-1 text-[10px] font-medium text-white tabular-nums"
+            >{localSelectedCount}</span>
+          {/if}
         </button>
         <button
           type="button"
-          class="btn size-8 p-0"
+          class="btn relative size-8 p-0"
           aria-label={t("fm.download")}
           title={t("fm.downloadSelectionTitle")}
+          disabled={remoteSelectedCount === 0}
           onclick={() => requestTransfer("download")}
         >
           <Icon name="arrow-left" class="rtl:-scale-x-100" />
+          {#if remoteSelectedCount > 0}
+            <span
+              aria-hidden="true"
+              class="absolute -end-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-primary-500 px-1 text-[10px] font-medium text-white tabular-nums"
+            >{remoteSelectedCount}</span>
+          {/if}
         </button>
       </div>
-      <div class="min-w-0 flex-1" bind:this={remoteBox}>
+      <div class="relative min-w-0 flex-1" bind:this={remoteBox}>
         <FilePane
           bind:this={remotePane}
           bind:path={remotePath}
@@ -515,13 +573,25 @@
           ondropfrom={onDropFrom}
           onentries={(entries) => (remoteEntries = entries)}
           onnavigate={(path) => mirror("remote", path)}
+          onselect={(count) => (remoteSelectedCount = count)}
           compared={remoteDiff}
           oncd={onCd}
         />
+        {#if osDragOver}
+          <div
+            class="pointer-events-none absolute inset-0 z-20 flex flex-col items-center justify-center gap-2 rounded border-2 border-dashed border-primary-500 bg-primary-500/10 backdrop-blur-[1px]"
+            role="status"
+          >
+            <Icon name="upload" size={24} class="text-primary-500" />
+            <span class="rounded bg-surface/90 px-2.5 py-1 text-xs font-medium text-fg-strong shadow-sm">
+              {label("fm.dropToUpload", "Drop files to upload")}
+            </span>
+          </div>
+        {/if}
       </div>
     </div>
   {:else}
-    <div class="min-h-0 flex-1" bind:this={remoteBox}>
+    <div class="relative min-h-0 flex-1" bind:this={remoteBox}>
       <FilePane
         bind:this={remotePane}
         bind:path={remotePath}
@@ -534,6 +604,17 @@
         ondesktopdrag={prepareDesktop}
         oncd={onCd}
       />
+      {#if osDragOver}
+        <div
+          class="pointer-events-none absolute inset-0 z-20 flex flex-col items-center justify-center gap-2 rounded border-2 border-dashed border-primary-500 bg-primary-500/10 backdrop-blur-[1px]"
+          role="status"
+        >
+          <Icon name="upload" size={24} class="text-primary-500" />
+          <span class="rounded bg-surface/90 px-2.5 py-1 text-xs font-medium text-fg-strong shadow-sm">
+            {label("fm.dropToUpload", "Drop files to upload")}
+          </span>
+        </div>
+      {/if}
     </div>
   {/if}
   {#if desktopBatch || preparingDesktop}

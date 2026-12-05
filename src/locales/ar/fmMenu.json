@@ -11,5 +11,6 @@
   "fmMenu.copyPath": "نسخ المسار",
   "fmMenu.newFolder": "مجلد جديد",
   "fmMenu.refresh": "تحديث",
-  "fmMenu.queue": "إضافة إلى قائمة الانتظار"
+  "fmMenu.queue": "إضافة إلى قائمة الانتظار",
+  "fmMenu.newFile": "New file"
 }

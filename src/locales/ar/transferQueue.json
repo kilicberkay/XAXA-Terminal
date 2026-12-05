@@ -12,5 +12,6 @@
   "transferQueue.moveDownLabel": "تحريك {name} لأسفل في قائمة الانتظار",
   "transferQueue.pauseAll": "إيقاف الكل مؤقتًا",
   "transferQueue.resumeAll": "استئناف الكل",
-  "transferQueue.pauseFailed": "تعذّر الإيقاف المؤقت: {error}"
+  "transferQueue.pauseFailed": "تعذّر الإيقاف المؤقت: {error}",
+  "transferQueue.retryFailed": "Retry failed"
 }

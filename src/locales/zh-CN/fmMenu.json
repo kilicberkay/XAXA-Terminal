@@ -11,5 +11,6 @@
   "fmMenu.copyPath": "复制路径",
   "fmMenu.newFolder": "新建文件夹",
   "fmMenu.refresh": "刷新",
-  "fmMenu.queue": "添加到队列"
+  "fmMenu.queue": "添加到队列",
+  "fmMenu.newFile": "New file"
 }

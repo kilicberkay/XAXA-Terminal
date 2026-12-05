@@ -35,5 +35,12 @@
   "profile.savePassword": "Salvar senha no cofre",
   "profile.secretHelp": "Armazenada no cofre, criptografada com a sua senha mestra; ela não será solicitada ao conectar.",
   "profile.hasSecret": "Senha salva no cofre",
-  "profile.clearSecret": "Excluir senha salva"
+  "profile.clearSecret": "Excluir senha salva",
+  "profile.secretRequired": "Password is required when saving to vault",
+  "profile.unsavedChanges": "You have unsaved changes. Discard them?",
+  "profile.keepEditing": "Keep editing",
+  "profile.discard": "Discard",
+  "profile.publicKeyWarning": "This looks like a public key (.pub). Select the private key file instead.",
+  "profile.clearSecretConfirm": "Delete saved password?",
+  "profile.saveAndConnect": "Save & Connect"
 }

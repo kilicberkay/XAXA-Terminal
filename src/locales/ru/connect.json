@@ -23,5 +23,6 @@
   "connect.enterPassword": "Введите пароль для <code>{target}</code>.",
   "connect.viaJump": "Целевой сервер доступен через этот промежуточный хост.",
   "connect.saveToVault": "Сохранить в хранилище",
-  "connect.connect": "Подключиться"
+  "connect.connect": "Подключиться",
+  "connect.copyFingerprint": "Copy fingerprint"
 }

@@ -54,5 +54,7 @@
   "terminal.splitCol": "Diviser en haut et en bas",
   "terminal.connecting": "Connexion…",
   "terminal.noConnection": "Aucune connexion",
-  "terminal.filePanelWidth": "Largeur du panneau de fichiers"
+  "terminal.filePanelWidth": "Largeur du panneau de fichiers",
+  "terminal.multilinePasteTitle": "Paste {count} lines?",
+  "terminal.scrollToBottom": "Scroll to bottom"
 }

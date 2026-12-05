@@ -54,5 +54,7 @@
   "terminal.splitCol": "Разделить по вертикали",
   "terminal.connecting": "Подключение…",
   "terminal.noConnection": "Нет соединения",
-  "terminal.filePanelWidth": "Ширина панели файлов"
+  "terminal.filePanelWidth": "Ширина панели файлов",
+  "terminal.multilinePasteTitle": "Paste {count} lines?",
+  "terminal.scrollToBottom": "Scroll to bottom"
 }

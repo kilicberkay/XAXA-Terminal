@@ -31,5 +31,9 @@
   "forwards.exposed": "已暴露到网络",
   "forwards.exposedSr": "已暴露到网络",
   "forwards.stopLabel": "停止隧道 {addr}",
-  "forwards.stop": "停止"
+  "forwards.stop": "停止",
+  "forwards.copied": "Copied: {addr}",
+  "forwards.copy": "Copy",
+  "forwards.copyAddress": "Copy {addr}",
+  "forwards.stopAll": "Stop all"
 }

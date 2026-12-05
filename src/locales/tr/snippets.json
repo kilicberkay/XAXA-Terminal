@@ -14,5 +14,10 @@
   "snippets.multilineHelp": "Çok satırlı komutlar satır satır gönderilir.",
   "snippets.executeOnEnter": "Enter ile çalıştır",
   "snippets.deleteTitle": "Komutu sil",
-  "snippets.deleteConfirm": "“{name}” komutu silinecek."
+  "snippets.deleteConfirm": "“{name}” komutu silinecek.",
+  "snippets.search": "Komutları filtrele",
+  "snippets.searchPlaceholder": "Komutları filtrele…",
+  "snippets.noMatch": "Eşleşen komut yok.",
+  "snippets.confirmBroadcast": "Tüm bölmelere gönderilsin mi?",
+  "snippets.broadcastRun": "Çalıştır"
 }

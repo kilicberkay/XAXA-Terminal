@@ -11,5 +11,6 @@
   "fmMenu.copyPath": "Pfad kopieren",
   "fmMenu.newFolder": "Neuer Ordner",
   "fmMenu.refresh": "Aktualisieren",
-  "fmMenu.queue": "Zur Warteschlange hinzufügen"
+  "fmMenu.queue": "Zur Warteschlange hinzufügen",
+  "fmMenu.newFile": "New file"
 }

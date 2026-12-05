@@ -23,5 +23,6 @@
   "connect.enterPassword": "Enter the password for <code>{target}</code>.",
   "connect.viaJump": "The target server is reached through this jump host.",
   "connect.saveToVault": "Save to vault",
-  "connect.connect": "Connect"
+  "connect.connect": "Connect",
+  "connect.copyFingerprint": "Copy fingerprint"
 }

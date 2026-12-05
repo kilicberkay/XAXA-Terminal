@@ -54,5 +54,7 @@
   "terminal.splitCol": "上下拆分",
   "terminal.connecting": "正在连接…",
   "terminal.noConnection": "无连接",
-  "terminal.filePanelWidth": "文件面板宽度"
+  "terminal.filePanelWidth": "文件面板宽度",
+  "terminal.multilinePasteTitle": "Paste {count} lines?",
+  "terminal.scrollToBottom": "Scroll to bottom"
 }

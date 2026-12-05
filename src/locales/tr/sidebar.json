@@ -28,5 +28,10 @@
   "sidebar.localTerminalShortcut": "Yerel terminal ({keys})",
   "sidebar.noShells": "Kabuk bulunamadı",
   "sidebar.deleteTitle": "Oturumu sil",
-  "sidebar.deleteConfirm": "<b>{name}</b> oturumu ve kasadaki kayıtlı parolası silinecek. Bu işlem geri alınamaz."
+  "sidebar.deleteConfirm": "<b>{name}</b> oturumu ve kasadaki kayıtlı parolası silinecek. Bu işlem geri alınamaz.",
+  "sidebar.statusConnected": "Bağlı",
+  "sidebar.statusConnecting": "Bağlanıyor",
+  "sidebar.jumpBadge": "Atlama",
+  "sidebar.jumpVia": "{name} üzerinden ProxyJump",
+  "sidebar.resize": "Kenar çubuğunu yeniden boyutlandır"
 }

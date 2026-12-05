@@ -11,5 +11,6 @@
   "fmMenu.copyPath": "Copiar caminho",
   "fmMenu.newFolder": "Nova pasta",
   "fmMenu.refresh": "Atualizar",
-  "fmMenu.queue": "Adicionar à fila"
+  "fmMenu.queue": "Adicionar à fila",
+  "fmMenu.newFile": "New file"
 }

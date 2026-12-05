@@ -21,5 +21,11 @@
   "sshImport.importCount": {
     "other": "{count} oturumu içe aktar"
   },
-  "sshImport.import": "İçe aktar"
+  "sshImport.import": "İçe aktar",
+  "sshImport.defaultUser": "Varsayılan kullanıcı adı",
+  "sshImport.searchLabel": "Sunucuları filtrele",
+  "sshImport.searchPlaceholder": "Sunucuları filtrele…",
+  "sshImport.noMatch": "Filtreyle eşleşen sunucu yok.",
+  "sshImport.selectAll": "Tümünü seç",
+  "sshImport.deselectAll": "Seçimi kaldır"
 }

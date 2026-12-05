@@ -54,5 +54,7 @@
   "terminal.splitCol": "Alt alta böl",
   "terminal.connecting": "Bağlanıyor…",
   "terminal.noConnection": "Bağlantı yok",
-  "terminal.filePanelWidth": "Dosya paneli genişliği"
+  "terminal.filePanelWidth": "Dosya paneli genişliği",
+  "terminal.multilinePasteTitle": "{count} satır yapıştırılsın mı?",
+  "terminal.scrollToBottom": "En alta in"
 }

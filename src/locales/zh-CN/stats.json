@@ -31,5 +31,12 @@
   "stats.sessionsTitle": "会话：{users}",
   "stats.sessions": "会话",
   "stats.diskTitle": "{mount}：已用 {value}（{pct}）· {used} / {total}",
-  "stats.diskUsage": "{mount} 磁盘使用率"
+  "stats.diskUsage": "{mount} 磁盘使用率",
+  "stats.details": "Server details",
+  "stats.toggleDetails": "Toggle server details",
+  "stats.refresh": "Refresh",
+  "stats.load1m": "Load 1m",
+  "stats.network": "Network",
+  "stats.uptimeLabel": "Uptime",
+  "stats.disks": "Disks"
 }

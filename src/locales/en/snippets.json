@@ -14,5 +14,10 @@
   "snippets.multilineHelp": "Multi-line commands are sent line by line.",
   "snippets.executeOnEnter": "Run with Enter",
   "snippets.deleteTitle": "Delete snippet",
-  "snippets.deleteConfirm": "The snippet “{name}” will be deleted."
+  "snippets.deleteConfirm": "The snippet “{name}” will be deleted.",
+  "snippets.search": "Filter snippets",
+  "snippets.searchPlaceholder": "Filter snippets…",
+  "snippets.noMatch": "No matching snippets.",
+  "snippets.confirmBroadcast": "Broadcast to all panes?",
+  "snippets.broadcastRun": "Run"
 }

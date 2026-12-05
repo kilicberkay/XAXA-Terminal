@@ -23,5 +23,6 @@
   "connect.enterPassword": "Saisissez le mot de passe pour <code>{target}</code>.",
   "connect.viaJump": "Le serveur cible est atteint via cet hôte de rebond.",
   "connect.saveToVault": "Enregistrer dans le coffre",
-  "connect.connect": "Se connecter"
+  "connect.connect": "Se connecter",
+  "connect.copyFingerprint": "Copy fingerprint"
 }

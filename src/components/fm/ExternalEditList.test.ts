@@ -94,4 +94,45 @@ describe("ExternalEditList", () => {
     expect(screen.getByText("a.txt")).toBeTruthy();
     expect(toasts.map((t) => t.message)).toEqual(["Durdurulamadı: bulunamadı"]);
   });
+
+  it("inceleme modalı: değişiklik yok ipucu, kopyala bildirimi, eşzamanlı kaydırma ve taslağı sil ipucu", async () => {
+    const writeText = vi.fn(async () => {});
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    mockApi({
+      external_edit_preview: () => ({
+        baseline: "line1\nline2",
+        remote: "line1\nline2",
+        draft: "line1\nline2",
+        issue: null,
+      }),
+    });
+    add({ editId: "r1", name: "cfg.ini", review: true, status: "draft" });
+    render(ExternalEditList, { connId: "c1" });
+
+    // Taslağı sil düğmesinin ipucu normal izleme durdurma ipucundan farklıdır
+    const discardBtn = screen.getByRole("button", { name: "Taslağı sil cfg.ini" });
+    expect(discardBtn.getAttribute("title")).toBe("Sunucuya kaydetmeden yerel taslağı sil");
+
+    await fireEvent.click(screen.getByRole("button", { name: "Değişiklikleri incele" }));
+    await flush();
+
+    // Değişiklik yokken ipucu görünür ve kaydetme düğmesi devre dışıdır
+    expect(screen.getByText("Henüz değişiklik algılanmadı")).toBeTruthy();
+    expect((screen.getByRole("button", { name: "Sunucuya kaydet" }) as HTMLButtonElement).disabled).toBe(true);
+
+    // Taslağı kopyala bildirimi gösterir
+    await fireEvent.click(screen.getByRole("button", { name: "Taslağı kopyala" }));
+    await flush();
+    expect(writeText).toHaveBeenCalledWith("line1\nline2");
+    expect(toasts.map((t) => t.message)).toEqual(["Kopyalandı"]);
+
+    // İki inceleme paneli arasında eşzamanlı kaydırma
+    const left = screen.getByRole("region", { name: "Sunucudaki sürüm" }).querySelector("div.overflow-auto") as HTMLElement;
+    const right = screen.getByRole("region", { name: "Yerel taslak" }).querySelector("div.overflow-auto") as HTMLElement;
+    left.scrollTop = 120;
+    left.scrollLeft = 24;
+    await fireEvent.scroll(left);
+    expect(right.scrollTop).toBe(120);
+    expect(right.scrollLeft).toBe(24);
+  });
 });

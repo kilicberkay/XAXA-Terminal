@@ -31,5 +31,9 @@
   "forwards.exposed": "Im Netzwerk erreichbar",
   "forwards.exposedSr": "im Netzwerk erreichbar",
   "forwards.stopLabel": "Tunnel {addr} beenden",
-  "forwards.stop": "Beenden"
+  "forwards.stop": "Beenden",
+  "forwards.copied": "Copied: {addr}",
+  "forwards.copy": "Copy",
+  "forwards.copyAddress": "Copy {addr}",
+  "forwards.stopAll": "Stop all"
 }

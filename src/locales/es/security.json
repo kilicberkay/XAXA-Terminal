@@ -60,5 +60,6 @@
   "security.newPassword": "Nueva contraseña maestra",
   "security.filePassword": "Contraseña del archivo",
   "security.change": "Cambiar",
-  "security.export": "Exportar"
+  "security.export": "Exportar",
+  "security.lockNow": "Lock vault now"
 }

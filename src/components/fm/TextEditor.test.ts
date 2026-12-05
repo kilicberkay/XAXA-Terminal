@@ -211,4 +211,110 @@ describe("TextEditor", () => {
     await flush();
     expect(toasts).toHaveLength(0);
   });
+
+  it("Ctrl+S temizken kaydetmez, code='KeyS' ile çalışır ve onay çubuğunu sıfırlar", async () => {
+    const { ipc } = await setup();
+    // Temizken Ctrl+S çağrı yapmamalı
+    const cleanEv = new KeyboardEvent("keydown", { key: "s", code: "KeyS", ctrlKey: true, bubbles: true, cancelable: true });
+    area().dispatchEvent(cleanEv);
+    await flush();
+    expect(cleanEv.defaultPrevented).toBe(true);
+    expect(ipc.called("sftp_write_text")).toBe(false);
+
+    // Kirli + onay çubuğu açıkken farklı klavye düzenindeki key + code='KeyS' kaydeder ve onay çubuğunu kapatır
+    await edit("yeni");
+    await fireEvent.click(screen.getByRole("button", { name: "Kapat" }));
+    expect(screen.getByRole("alert")).toBeTruthy();
+    const saveEv = new KeyboardEvent("keydown", { key: "ş", code: "KeyS", ctrlKey: true, bubbles: true, cancelable: true });
+    area().dispatchEvent(saveEv);
+    await flush();
+    expect(ipc.argsOf("sftp_write_text")).toEqual([{ connId: "c1", path: PATH, content: "yeni" }]);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("Tab tuşu odak kaçırmadan 2 boşluk ekler", async () => {
+    await setup();
+    const el = area();
+    el.setSelectionRange(0, 0);
+    const ev = new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true });
+    el.dispatchEvent(ev);
+    await flush();
+    expect(ev.defaultPrevented).toBe(true);
+    expect(el.value).toBe("  a=1\nb=2");
+    expect(el.selectionStart).toBe(2);
+    expect(el.selectionEnd).toBe(2);
+  });
+
+  it("imleç konumu (Ln, Col) ve sözcük kaydırma (Wrap) düğmesi çalışır", async () => {
+    await setup();
+    expect(screen.getByText("Satır 1, Sütun 1")).toBeTruthy();
+    const el = area();
+    el.setSelectionRange(6, 6);
+    await fireEvent.keyUp(el);
+    expect(screen.getByText("Satır 2, Sütun 3")).toBeTruthy();
+
+    const wrapBtn = screen.getByRole("button", { name: "Satır kaydır" });
+    expect(wrapBtn.getAttribute("aria-pressed")).toBe("false");
+    expect(el.getAttribute("wrap")).toBe("off");
+    await fireEvent.click(wrapBtn);
+    expect(wrapBtn.getAttribute("aria-pressed")).toBe("true");
+    expect(el.getAttribute("wrap")).toBe("soft");
+  });
+
+  it("Ctrl+F arama çubuğunu açar, eşleşmeleri sayar, ileri/geri gider ve Esc ile kapanır", async () => {
+    await setup({ sftp_read_text: () => "foo bar\nFOO baz\nfoo" });
+    const ev = new KeyboardEvent("keydown", { key: "f", code: "KeyF", ctrlKey: true, bubbles: true, cancelable: true });
+    area().dispatchEvent(ev);
+    await flush();
+    expect(ev.defaultPrevented).toBe(true);
+
+    const input = screen.getByRole("textbox", { name: "Dosyada ara" }) as HTMLInputElement;
+    await fireEvent.input(input, { target: { value: "foo" } });
+    expect(screen.getByText("1 / 3")).toBeTruthy();
+
+    await fireEvent.click(screen.getByRole("button", { name: "Sonraki eşleşme" }));
+    expect(screen.getByText("2 / 3")).toBeTruthy();
+    expect(area().selectionStart).toBe(8);
+    expect(area().selectionEnd).toBe(11);
+
+    await fireEvent.click(screen.getByRole("button", { name: "Önceki eşleşme" }));
+    expect(screen.getByText("1 / 3")).toBeTruthy();
+    expect(area().selectionStart).toBe(0);
+    expect(area().selectionEnd).toBe(3);
+
+    await fireEvent.keyDown(input, { key: "Escape" });
+    await flush();
+    expect(screen.queryByRole("textbox", { name: "Dosyada ara" })).toBeNull();
+    expect(dialog().open).toBe(true);
+  });
+
+  it("kaydedilmemiş • işareti truncate kapsayıcısının dışındadır", async () => {
+    await setup();
+    await edit("changed");
+    const mark = dirtyMark()!;
+    expect(mark.classList.contains("truncate")).toBe(false);
+    expect(mark.parentElement?.querySelector(".truncate")?.contains(mark)).toBe(false);
+  });
+
+  it("ikili veya büyük dosya hatasında pencere açık kalır ve kurtarma düğmeleri gösterilir", async () => {
+    const onOpenExternal = vi.fn();
+    const onDownload = vi.fn();
+    mockApi({
+      sftp_read_text: () => {
+        throw "err.sftp.notText";
+      },
+    });
+    render(TextEditor, { open: true, connId: "c1", path: PATH, onOpenExternal, onDownload });
+    await flush();
+    expect(dialog().open).toBe(true);
+    expect(screen.getByRole("alert")).toBeTruthy();
+    expect(screen.queryByLabelText("Dosya içeriği")).toBeNull();
+    expect(screen.getByRole("button", { name: "Harici editörde aç" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "İndir" })).toBeTruthy();
+
+    await fireEvent.click(screen.getByRole("button", { name: "Harici editörde aç" }));
+    await flush();
+    expect(onOpenExternal).toHaveBeenCalledOnce();
+    expect(dialog().open).toBe(false);
+  });
 });

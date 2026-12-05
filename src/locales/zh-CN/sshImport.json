@@ -21,5 +21,11 @@
   "sshImport.importCount": {
     "other": "导入 {count} 个会话"
   },
-  "sshImport.import": "导入"
+  "sshImport.import": "导入",
+  "sshImport.defaultUser": "Default username",
+  "sshImport.searchLabel": "Filter hosts",
+  "sshImport.searchPlaceholder": "Filter hosts…",
+  "sshImport.noMatch": "No hosts match your filter.",
+  "sshImport.selectAll": "Select all",
+  "sshImport.deselectAll": "Deselect all"
 }

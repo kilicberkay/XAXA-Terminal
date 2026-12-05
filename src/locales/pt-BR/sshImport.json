@@ -27,5 +27,11 @@
     "many": "Importar {count} de sessões",
     "other": "Importar {count} sessões"
   },
-  "sshImport.import": "Importar"
+  "sshImport.import": "Importar",
+  "sshImport.defaultUser": "Default username",
+  "sshImport.searchLabel": "Filter hosts",
+  "sshImport.searchPlaceholder": "Filter hosts…",
+  "sshImport.noMatch": "No hosts match your filter.",
+  "sshImport.selectAll": "Select all",
+  "sshImport.deselectAll": "Deselect all"
 }

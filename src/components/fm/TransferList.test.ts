@@ -18,6 +18,7 @@ function add(t: Partial<Transfer> & Pick<Transfer, "id" | "name" | "status">): v
     current: "",
     error: null,
     startedAt: NOW,
+    resumedDone: 0,
     resume: false,
     ...t,
   });
@@ -56,8 +57,8 @@ describe("TransferList", () => {
     expect(region.querySelectorAll("li")).toHaveLength(5);
     expect(screen.queryByText("baska.bin")).toBeNull();
     expect(screen.getByText("2 etkin")).toBeTruthy();
-    // 4 MiB / 4 sn = 1 MiB/s; kalan 4 MiB → 4 sn (sayılar tr biçiminde: ondalık virgül)
-    expect(screen.getByText("4,0 MiB / 8,0 MiB · 1,0 MiB/s · 4 sn")).toBeTruthy();
+    // 4 MiB / 4 sn = 1 MiB/s; kalan 4 MiB → 4s (sayılar tr biçiminde: ondalık virgül)
+    expect(screen.getByText("4,0 MiB / 8,0 MiB · 1,0 MiB/s · 4s")).toBeTruthy();
     expect(screen.getByText("Sırada")).toBeTruthy();
     expect(screen.getByText("Tamamlandı")).toBeTruthy();
     expect(screen.getByText("Hata")).toBeTruthy();
@@ -166,5 +167,48 @@ describe("TransferList", () => {
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
     expect(toggle.getAttribute("aria-label")).toBe("Aktarımları göster");
     expect(screen.getByText("1 etkin")).toBeTruthy();
+  });
+
+  it("duraklat-sürdür sonrası hız ve ETA yalnızca resumedDone üstündeki baytlardan hesaplanır", () => {
+    // 10 MiB toplam; 6 MiB önceden aktarılmış (resumedDone), son 4 saniyede +2 MiB = 512 KiB/s; kalan 2 MiB -> 4s
+    add({
+      id: "1",
+      name: "resume.bin",
+      status: "running",
+      done: 8 * 1024 * 1024,
+      resumedDone: 6 * 1024 * 1024,
+      total: 10 * 1024 * 1024,
+    });
+    render(TransferList, { connId: "c1" });
+    expect(screen.getByText("8,0 MiB / 10 MiB · 512 KiB/s · 4s")).toBeTruthy();
+  });
+
+  it("ETA insan okunur biçimde (3m 15s, 1h 2m) biçimlendirilir", () => {
+    // 4 saniyede 400 B -> 100 B/s. Kalan 19500 B -> 195s = 3m 15s
+    add({ id: "1", name: "min.bin", status: "running", done: 400, total: 19_900 });
+    // 4 saniyede 400 B -> 100 B/s. Kalan 372000 B -> 3720s = 1h 2m
+    add({ id: "2", name: "hr.bin", status: "running", done: 400, total: 372_400 });
+    render(TransferList, { connId: "c1" });
+    expect(screen.getByText(/3m 15s/)).toBeTruthy();
+    expect(screen.getByText(/1h 2m/)).toBeTruthy();
+  });
+
+  it("hatalı aktarım varsa 'Retry failed' düğmesi görünür ve tüm hatalıları yeniden dener", async () => {
+    mockApi();
+    add({ id: "e1", name: "a.bin", status: "error", error: "err1" });
+    add({ id: "e2", name: "b.bin", status: "error", error: "err2" });
+    render(TransferList, { connId: "c1" });
+    const btn = screen.getByRole("button", { name: "Başarısızları yeniden dene" });
+    await fireEvent.click(btn);
+    expect(transfers.every((x) => x.status !== "error")).toBe(true);
+  });
+
+  it("daraltılmış başlıkta etkin aktarımlar için genel ilerleme çubuğu gösterilir", async () => {
+    add({ id: "1", name: "a.bin", status: "running", done: 50, total: 100 });
+    add({ id: "2", name: "b.bin", status: "queued", done: 0, total: 100 });
+    render(TransferList, { connId: "c1" });
+    await fireEvent.click(screen.getByRole("button", { name: "Aktarımları gizle" }));
+    const bar = screen.getByRole("progressbar", { name: "Genel aktarım ilerlemesi" });
+    expect(bar.getAttribute("aria-valuenow")).toBe("25");
   });
 });

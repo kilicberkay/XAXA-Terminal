@@ -14,5 +14,10 @@
   "snippets.multilineHelp": "Les commandes multilignes sont envoyées ligne par ligne.",
   "snippets.executeOnEnter": "Exécuter avec Entrée",
   "snippets.deleteTitle": "Supprimer la commande",
-  "snippets.deleteConfirm": "La commande « {name} » sera supprimée."
+  "snippets.deleteConfirm": "La commande « {name} » sera supprimée.",
+  "snippets.search": "Filter snippets",
+  "snippets.searchPlaceholder": "Filter snippets…",
+  "snippets.noMatch": "No matching snippets.",
+  "snippets.confirmBroadcast": "Broadcast to all panes?",
+  "snippets.broadcastRun": "Run"
 }

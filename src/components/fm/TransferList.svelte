@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { fmtDate, isRtl, locale, t } from "../../lib/i18n.svelte";
+  import { fmtDate, has, isRtl, locale, t, type Params } from "../../lib/i18n.svelte";
   import {
     cancelTransfer,
     clearFinished,
@@ -8,6 +8,7 @@
     pauseTransfer,
     resumeAll,
     resumeTransfer,
+    retryFailed,
     transfers,
     transferLog,
     type Transfer,
@@ -16,27 +17,48 @@
   import Modal from "../Modal.svelte";
   import { formatSize } from "./util";
 
+  const label = (key: string, fallback: string, params?: Params) =>
+    has(key) ? t(key, params) : fallback;
+
   let { connId }: { connId: string } = $props();
 
   const list = $derived(transfers.filter((x) => x.connId === connId));
   const active = $derived(list.filter((x) => x.status === "queued" || x.status === "running").length);
   const paused = $derived(list.some((x) => x.status === "paused"));
+  const failed = $derived(list.some((x) => x.status === "error"));
   const finished = $derived(list.some((x) => x.status === "done" || x.status === "error" || x.status === "cancelled"));
+  const overallPct = $derived.by(() => {
+    const activeItems = list.filter((x) => x.status === "running" || x.status === "queued");
+    const total = activeItems.reduce((sum, x) => sum + x.total, 0);
+    if (total <= 0) return 0;
+    const done = activeItems.reduce((sum, x) => sum + x.done, 0);
+    return Math.min(100, Math.round((done / total) * 100));
+  });
   let collapsed = $state(false);
   let logOpen = $state(false);
   const log = $derived(transferLog.filter((x) => x.connId === connId));
+
+  function formatEta(secs: number): string {
+    if (secs < 60) return `${secs}s`;
+    const h = Math.floor(secs / 3600);
+    const m = Math.floor((secs % 3600) / 60);
+    const s = secs % 60;
+    if (h > 0) return m > 0 ? `${h}h ${m}m` : `${h}h`;
+    return s > 0 ? `${m}m ${s}s` : `${m}m`;
+  }
 
   function detail(x: Transfer): string {
     if (x.status === "paused") return t("transferQueue.status.paused");
     if (x.status !== "running" || !x.total) return t(`fmTransfers.status.${x.status}`);
     const secs = (Date.now() - x.startedAt) / 1000;
-    const rate = secs > 0 ? x.done / secs : 0;
+    const transferred = Math.max(0, x.done - (x.resumedDone ?? 0));
+    const rate = secs > 0 ? transferred / secs : 0;
     const eta = rate > 0 ? Math.ceil((x.total - x.done) / rate) : null;
     // LRI…PDI: Latin birimli boyut ("1,0 MiB") sağdan sola cümlede ters dizilmesin
     const size = (n: number) =>
       isRtl() ? String.fromCodePoint(0x2066) + formatSize(n, locale()) + String.fromCodePoint(0x2069) : formatSize(n, locale());
     const progress = t("fmTransfers.progress", { done: size(x.done), total: size(x.total), rate: size(rate) });
-    return eta !== null ? `${progress} · ${t("fmTransfers.eta", { count: eta })}` : progress;
+    return eta !== null ? `${progress} · ${formatEta(eta)}` : progress;
   }
 </script>
 
@@ -77,11 +99,33 @@
           <Icon name="play" size={14} class="rtl:-scale-x-100" />
         </button>
       {/if}
+      {#if failed}
+        <button
+          type="button"
+          class="btn btn-ghost btn-xs"
+          onclick={() => retryFailed(connId)}
+        >
+          <Icon name="refresh" size={12} />
+          {label("transferQueue.retryFailed", "Retry failed")}
+        </button>
+      {/if}
       <button type="button" class="btn btn-ghost btn-xs" onclick={() => (logOpen = true)}>{t("fmTransfers.log")}</button>
       <button type="button" class="btn btn-ghost btn-xs" onclick={() => clearFinished(connId)} disabled={!finished}>
         {t("fmTransfers.clearFinished")}
       </button>
     </div>
+    {#if collapsed && active}
+      <div
+        class="h-1 w-full overflow-hidden bg-line"
+        role="progressbar"
+        aria-label={label("fmTransfers.overallProgress", "Overall transfer progress")}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={overallPct}
+      >
+        <div class="h-full bg-primary-500 transition-[width]" style="inline-size: {overallPct}%"></div>
+      </div>
+    {/if}
     {#if !collapsed}
       <ul class="max-h-36 overflow-auto border-t border-hairline">
         {#each list as x (x.id)}

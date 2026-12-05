@@ -21,5 +21,6 @@
   "fmTransfers.cancelLabel": "Annuler le transfert de {name}",
   "fmTransfers.cancel": "Annuler",
   "fmTransfers.log": "Journal des transferts",
-  "fmTransfers.noLog": "Aucun transfert enregistré dans cette session."
+  "fmTransfers.noLog": "Aucun transfert enregistré dans cette session.",
+  "fmTransfers.overallProgress": "Overall transfer progress"
 }

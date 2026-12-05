@@ -31,5 +31,9 @@
   "forwards.exposed": "Ağa açık",
   "forwards.exposedSr": "ağa açık",
   "forwards.stopLabel": "{addr} tünelini durdur",
-  "forwards.stop": "Durdur"
+  "forwards.stop": "Durdur",
+  "forwards.copied": "Kopyalandı: {addr}",
+  "forwards.copy": "Kopyala",
+  "forwards.copyAddress": "{addr} kopyala",
+  "forwards.stopAll": "Tümünü durdur"
 }

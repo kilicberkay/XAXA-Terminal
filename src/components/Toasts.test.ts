@@ -116,4 +116,31 @@ describe("Toasts", () => {
     expect(hideSpy).toHaveBeenCalledTimes(1);
     expect(el.hasAttribute("data-popover-open")).toBe(false);
   });
+
+  it("bildirim metni seçilebilir ve hata bildirimleri role='alert' taşır", async () => {
+    render(Toasts);
+    toast("Bilgi", "info");
+    toast("Kritik hata", "error");
+    await tick();
+    const list = items();
+    expect(list[0].getAttribute("role")).toBeNull();
+    expect(list[1].getAttribute("role")).toBe("alert");
+    expect(list[1].querySelector("p")?.className).toContain("select-text");
+  });
+
+  it("üzerine gelinince zamanlayıcı duraklar, ayrılınca kalan süreyle devam eder", async () => {
+    render(Toasts);
+    toast("Duraklat", "info", 2000);
+    await tick();
+    const el = items()[0];
+    await vi.advanceTimersByTimeAsync(1000);
+    await fireEvent.pointerEnter(el);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(items()).toHaveLength(1);
+    await fireEvent.pointerLeave(el);
+    await vi.advanceTimersByTimeAsync(999);
+    expect(items()).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(items()).toHaveLength(0);
+  });
 });

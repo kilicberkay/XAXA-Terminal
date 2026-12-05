@@ -405,4 +405,44 @@ describe("dayanıklılık ve bağlantı kapanışı", () => {
     expect(onDoneRun).not.toHaveBeenCalled();
     expect(onDoneQueued).not.toHaveBeenCalled();
   });
+
+  it("duraklatıp sürdürünce resumedDone başlangıç baytını kaydeder", async () => {
+    m.enqueue(up("a"));
+    await settle();
+    const t = byName("a");
+    expect(t.resumedDone).toBe(0);
+    await progress(t.id, 500, 1000);
+    await m.pauseTransfer(t.id);
+    jobs.get(t.id)!.reject("err.transfer.paused");
+    await settle();
+    expect(t.status).toBe("paused");
+    expect(t.done).toBe(500);
+
+    m.resumeTransfer(t.id);
+    await settle();
+    expect(t.status).toBe("running");
+    expect(t.resumedDone).toBe(500);
+  });
+
+  it("retryFailed yalnızca o bağlantının hatalı aktarımlarını yeniden sıraya alır", async () => {
+    settings.transferParallel = 2;
+    m.enqueue(up("a", "c1"));
+    m.enqueue(up("b", "c1"));
+    m.enqueue(up("other", "c2"));
+    await settle();
+    jobs.get(byName("a").id)!.reject("hata1");
+    jobs.get(byName("b").id)!.reject("hata2");
+    await settle();
+    jobs.get(byName("other").id)!.reject("hata3");
+    await settle();
+    expect(byName("a").status).toBe("error");
+    expect(byName("b").status).toBe("error");
+    expect(byName("other").status).toBe("error");
+
+    m.retryFailed("c1");
+    await settle();
+    expect(byName("a").status).toBe("running");
+    expect(byName("b").status).toBe("running");
+    expect(byName("other").status).toBe("error");
+  });
 });

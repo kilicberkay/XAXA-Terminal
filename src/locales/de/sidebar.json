@@ -28,5 +28,10 @@
   "sidebar.localTerminalShortcut": "Lokales Terminal ({keys})",
   "sidebar.noShells": "Keine Shells gefunden",
   "sidebar.deleteTitle": "Sitzung löschen",
-  "sidebar.deleteConfirm": "Die Sitzung <b>{name}</b> und ihr im Tresor gespeichertes Passwort werden gelöscht. Dies kann nicht rückgängig gemacht werden."
+  "sidebar.deleteConfirm": "Die Sitzung <b>{name}</b> und ihr im Tresor gespeichertes Passwort werden gelöscht. Dies kann nicht rückgängig gemacht werden.",
+  "sidebar.statusConnected": "Connected",
+  "sidebar.statusConnecting": "Connecting",
+  "sidebar.jumpBadge": "Jump",
+  "sidebar.jumpVia": "ProxyJump via {name}",
+  "sidebar.resize": "Resize sidebar"
 }

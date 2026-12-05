@@ -31,5 +31,12 @@
   "stats.sessionsTitle": "Oturumlar: {users}",
   "stats.sessions": "Oturum",
   "stats.diskTitle": "{mount}: {value} kullanılıyor ({pct}) · {used} / {total}",
-  "stats.diskUsage": "{mount} disk kullanımı"
+  "stats.diskUsage": "{mount} disk kullanımı",
+  "stats.details": "Sunucu ayrıntıları",
+  "stats.toggleDetails": "Sunucu ayrıntılarını aç/kapat",
+  "stats.refresh": "Yenile",
+  "stats.load1m": "Yük (1 dk)",
+  "stats.network": "Ağ",
+  "stats.uptimeLabel": "Çalışma süresi",
+  "stats.disks": "Diskler"
 }
