@@ -39,7 +39,8 @@
         ? t("terminal.layoutSingle")
         : t("terminal.layoutGrid", { cols: l.cols, rows: l.rows });
 
-  // Önizlemede tıklanan hücre: odaklı bölme oraya taşınır; klavyeyle seçimde yer değişmez
+  // Üstüne gelinen düzenin tüm hücreleri açık, imlecin altındaki hücre koyu yanar: tıklanan hücreye odaklı bölme taşınır;
+  // klavyeyle seçimde yer değişmez
   function pick(e: MouseEvent, l: Layout): void {
     const cell = (e.target as HTMLElement).closest<HTMLElement>("[data-cell]")?.dataset.cell;
     setLayout(tab, l, cell === undefined ? undefined : Number(cell));
@@ -81,7 +82,7 @@
       {#each LAYOUTS as l (label(l))}
         <button
           type="button"
-          class="grid h-10 w-14 cursor-pointer gap-0.5 rounded-md border border-line p-0.5 outline-none hover:bg-wash focus-visible:border-primary-500 aria-pressed:border-primary-500 [&>span:hover]:bg-primary-500"
+          class="grid h-10 w-14 cursor-pointer gap-0.5 rounded-md border border-line p-0.5 outline-none hover:border-primary-500 focus-visible:border-primary-500 aria-pressed:border-primary-500 [&:focus-visible>span]:bg-primary-500/40 [&:hover>span]:bg-primary-500/40 [&>span:hover]:bg-primary-500!"
           style:grid-template-columns="repeat({l.cols}, minmax(0, 1fr))"
           style:grid-template-rows="repeat({l.rows}, minmax(0, 1fr))"
           aria-label={label(l)}
