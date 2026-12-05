@@ -55,8 +55,11 @@
   "terminal.connecting": "Verbindung wird hergestellt …",
   "terminal.noConnection": "Keine Verbindung",
   "terminal.filePanelWidth": "Breite des Dateibereichs",
-  "terminal.multilinePasteTitle": "Paste {count} lines?",
-  "terminal.scrollToBottom": "Scroll to bottom",
+  "terminal.multilinePasteTitle": {
+    "one": "{count} Zeile einfügen?",
+    "other": "{count} Zeilen einfügen?"
+  },
+  "terminal.scrollToBottom": "Nach unten scrollen",
   "terminal.choosePublicKey": "Öffentlichen Schlüssel auswählen (.pub)",
   "terminal.installPublicKey": "Öffentlichen Schlüssel installieren",
   "terminal.installPublicKeyTitle": "Öffentlichen Schlüssel auf diesem Server installieren (ssh-copy-id)",

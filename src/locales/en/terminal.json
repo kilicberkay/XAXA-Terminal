@@ -55,7 +55,10 @@
   "terminal.connecting": "Connecting…",
   "terminal.noConnection": "No connection",
   "terminal.filePanelWidth": "File panel width",
-  "terminal.multilinePasteTitle": "Paste {count} lines?",
+  "terminal.multilinePasteTitle": {
+    "one": "Paste {count} line?",
+    "other": "Paste {count} lines?"
+  },
   "terminal.scrollToBottom": "Scroll to bottom",
   "terminal.zoomPane": "Maximize pane",
   "terminal.restorePane": "Restore panes",

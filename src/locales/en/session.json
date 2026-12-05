@@ -18,6 +18,5 @@
   "session.logStartFailed": "Couldn't start recording: {error}",
   "session.jumpHost": "jump host",
   "session.labeledError": "{label}: {error}",
-  "session.tunnelFailed": "Saved tunnel on port {port} could not start: {error}",
-  "session.serialTitle": "Serial"
+  "session.tunnelFailed": "Saved tunnel on port {port} could not start: {error}"
 }

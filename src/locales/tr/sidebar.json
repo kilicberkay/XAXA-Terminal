@@ -41,7 +41,9 @@
   "sidebar.serialTitle": "Seri port aç",
   "sidebar.serialDevice": "Aygıt",
   "sidebar.serialRefresh": "Port listesini yenile",
-  "sidebar.serialFound": "Bulunan port: {count}",
+  "sidebar.serialFound": {
+    "other": "{count} seri aygıt bulundu"
+  },
   "sidebar.serialNone": "Port bulunamadı. Aygıtı takın veya yolunu yazın; Linux'ta kullanıcınızın dialout veya uucp grubunda olması gerekebilir.",
   "sidebar.serialBaud": "Baud hızı",
   "sidebar.serialConnect": "Aç"

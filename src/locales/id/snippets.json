@@ -15,13 +15,12 @@
   "snippets.executeOnEnter": "Jalankan dengan Enter",
   "snippets.deleteTitle": "Hapus snippet",
   "snippets.deleteConfirm": "Snippet “{name}” akan dihapus.",
-  "snippets.search": "Filter snippets",
-  "snippets.searchPlaceholder": "Filter snippets…",
-  "snippets.noMatch": "No matching snippets.",
-  "snippets.confirmBroadcast": "Broadcast to all panes?",
-  "snippets.broadcastRun": "Run",
+  "snippets.search": "Filter cuplikan",
+  "snippets.searchPlaceholder": "Filter cuplikan…",
+  "snippets.noMatch": "Tidak ada cuplikan yang cocok.",
+  "snippets.confirmBroadcast": "Siarkan ke semua panel?",
+  "snippets.broadcastRun": "Jalankan",
   "snippets.varsHelp": "Snippet ini memiliki variabel. Nilainya diketik ke terminal apa adanya.",
-  "snippets.varsHint": "Gunakan {{name}} untuk nilai yang ditanyakan setiap kali.",
   "snippets.varsRun": "Kirim",
   "snippets.varsTitle": "Isi nilai"
 }

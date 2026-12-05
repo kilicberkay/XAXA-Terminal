@@ -5,9 +5,6 @@
   "fmTransfers.status.error": "错误",
   "fmTransfers.status.cancelled": "已取消",
   "fmTransfers.progress": "{done} / {total} · {rate}/s",
-  "fmTransfers.eta": {
-    "other": "{count} 秒"
-  },
   "fmTransfers.title": "传输",
   "fmTransfers.show": "显示传输",
   "fmTransfers.hide": "隐藏传输",
@@ -20,5 +17,5 @@
   "fmTransfers.cancel": "取消",
   "fmTransfers.log": "传输日志",
   "fmTransfers.noLog": "此会话中尚无传输记录。",
-  "fmTransfers.overallProgress": "Overall transfer progress"
+  "fmTransfers.overallProgress": "总体传输进度"
 }

@@ -35,11 +35,11 @@
   "stats.sessions": "Sitzungen",
   "stats.diskTitle": "{mount}: {value} belegt ({pct}) · {used} / {total}",
   "stats.diskUsage": "Datenträgerauslastung {mount}",
-  "stats.details": "Server details",
-  "stats.toggleDetails": "Toggle server details",
-  "stats.refresh": "Refresh",
-  "stats.load1m": "Load 1m",
-  "stats.network": "Network",
-  "stats.uptimeLabel": "Uptime",
-  "stats.disks": "Disks"
+  "stats.details": "Serverdetails",
+  "stats.toggleDetails": "Serverdetails umschalten",
+  "stats.refresh": "Aktualisieren",
+  "stats.load1m": "Last 1m",
+  "stats.network": "Netzwerk",
+  "stats.uptimeLabel": "Laufzeit",
+  "stats.disks": "Datenträger"
 }

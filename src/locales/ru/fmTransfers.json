@@ -5,9 +5,6 @@
   "fmTransfers.status.error": "Ошибка",
   "fmTransfers.status.cancelled": "Отменено",
   "fmTransfers.progress": "{done} / {total} · {rate}/с",
-  "fmTransfers.eta": {
-    "other": "{count} с"
-  },
   "fmTransfers.title": "Передачи",
   "fmTransfers.show": "Показать передачи",
   "fmTransfers.hide": "Скрыть передачи",
@@ -20,5 +17,5 @@
   "fmTransfers.cancel": "Отмена",
   "fmTransfers.log": "Журнал передач",
   "fmTransfers.noLog": "В этом сеансе ещё нет записей о передачах.",
-  "fmTransfers.overallProgress": "Overall transfer progress"
+  "fmTransfers.overallProgress": "Общий прогресс передачи"
 }

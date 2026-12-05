@@ -14,7 +14,7 @@
   "home.recent": "最近使用",
   "home.noRecent": "尚未连接过任何会话。",
   "home.shortcuts": "快捷键",
-  "home.keyCommandPalette": "Command palette",
-  "home.keyPrevTab": "Previous tab",
-  "home.keyLockVault": "Lock vault"
+  "home.keyCommandPalette": "命令面板",
+  "home.keyPrevTab": "上一个标签页",
+  "home.keyLockVault": "锁定保险库"
 }

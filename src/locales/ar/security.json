@@ -67,7 +67,7 @@
   "security.filePassword": "كلمة مرور الملف",
   "security.change": "تغيير",
   "security.export": "تصدير",
-  "security.lockNow": "Lock vault now",
+  "security.lockNow": "قفل الخزنة الآن",
   "security.remember": "التذكر على هذا الجهاز",
   "security.rememberHelp": "يخزّن مفتاح الخزنة (وليس كلمة المرور) في سلسلة مفاتيح النظام (سلسلة مفاتيح macOS، مدير بيانات الاعتماد في Windows، Linux Secret Service). تُفتح الخزنة دون كلمة مرور عند بدء التطبيق، وبنقرة واحدة في شاشة القفل. يمكن لأي شخص لديه وصول إلى حسابك المسجَّل الدخول فتحها.",
   "security.rememberOn": "تم حفظ مفتاح الخزنة في سلسلة مفاتيح النظام",

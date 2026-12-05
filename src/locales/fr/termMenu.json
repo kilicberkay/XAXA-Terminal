@@ -4,5 +4,5 @@
   "termMenu.selectAll": "Tout sélectionner",
   "termMenu.find": "Rechercher…",
   "termMenu.clear": "Effacer",
-  "termMenu.reset": "Reset terminal"
+  "termMenu.reset": "Réinitialiser le terminal"
 }

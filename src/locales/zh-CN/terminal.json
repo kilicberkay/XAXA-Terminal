@@ -55,8 +55,10 @@
   "terminal.connecting": "正在连接…",
   "terminal.noConnection": "无连接",
   "terminal.filePanelWidth": "文件面板宽度",
-  "terminal.multilinePasteTitle": "Paste {count} lines?",
-  "terminal.scrollToBottom": "Scroll to bottom",
+  "terminal.multilinePasteTitle": {
+    "other": "粘贴 {count} 行？"
+  },
+  "terminal.scrollToBottom": "滚动到底部",
   "terminal.choosePublicKey": "选择公钥 (.pub)",
   "terminal.installPublicKey": "安装公钥",
   "terminal.installPublicKeyTitle": "将公钥安装到此服务器 (ssh-copy-id)",

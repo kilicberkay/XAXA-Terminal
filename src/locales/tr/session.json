@@ -18,6 +18,5 @@
   "session.logStartFailed": "Kayıt başlatılamadı: {error}",
   "session.jumpHost": "atlama sunucusu",
   "session.labeledError": "{label}: {error}",
-  "session.tunnelFailed": "{port} portundaki kayıtlı tünel başlatılamadı: {error}",
-  "session.serialTitle": "Seri"
+  "session.tunnelFailed": "{port} portundaki kayıtlı tünel başlatılamadı: {error}"
 }

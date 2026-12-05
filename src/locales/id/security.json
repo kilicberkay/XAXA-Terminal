@@ -57,7 +57,7 @@
   "security.filePassword": "Kata sandi berkas",
   "security.change": "Ubah",
   "security.export": "Ekspor",
-  "security.lockNow": "Lock vault now",
+  "security.lockNow": "Kunci brankas sekarang",
   "security.remember": "Ingat di perangkat ini",
   "security.rememberHelp": "Menyimpan kunci brankas (bukan kata sandi Anda) di keychain sistem (macOS Keychain, Windows Credential Manager, Linux Secret Service). Brankas terbuka tanpa kata sandi saat aplikasi dimulai, dan dengan satu klik di layar kunci. Siapa pun yang dapat mengakses akun Anda yang sedang masuk dapat membukanya.",
   "security.rememberOn": "Kunci brankas disimpan di keychain sistem",

@@ -232,6 +232,24 @@ export function clearFinished(connId: string): void {
   }
 }
 
+/** Geçici kopmada çalışmayan aktarımları silmeden durdurur; yeniden bağlanınca sürdürülebilir. */
+export function pauseConnTransfers(connId: string): void {
+  for (const t of transfers) {
+    if (t.connId !== connId) continue;
+    if (t.status === "queued" || t.status === "running") {
+      t.status = "paused";
+      t.error = null;
+    }
+  }
+}
+
+/** Yeniden bağlanmada eski bağlantının bekleyen/duraklatılmış aktarımlarını yeni connId'ye taşır. */
+export function rebindConnTransfers(oldConnId: string, newConnId: string): void {
+  for (const t of transfers) {
+    if (t.connId === oldConnId) t.connId = newConnId;
+  }
+}
+
 /** Bağlantı kapandığında o bağlantıya ait çalışmayan aktarımları ve bitiş geri çağrılarını temizler */
 export function dropConnTransfers(connId: string): void {
   for (let i = transfers.length - 1; i >= 0; i--) {

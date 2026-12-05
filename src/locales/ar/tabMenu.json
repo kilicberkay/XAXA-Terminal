@@ -4,6 +4,6 @@
   "tabMenu.closeAfter": "إغلاق علامات التبويب إلى اليسار",
   "tabMenu.duplicate": "تكرار",
   "tabMenu.reconnect": "إعادة الاتصال",
-  "tabMenu.closeAll": "Close all tabs",
-  "tabMenu.rename": "Rename tab"
+  "tabMenu.closeAll": "إغلاق جميع التبويبات",
+  "tabMenu.rename": "إعادة تسمية التبويب"
 }

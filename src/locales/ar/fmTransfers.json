@@ -5,14 +5,6 @@
   "fmTransfers.status.error": "خطأ",
   "fmTransfers.status.cancelled": "أُلغي",
   "fmTransfers.progress": "{done} / {total} · {rate}/s",
-  "fmTransfers.eta": {
-    "zero": "{count} ث",
-    "one": "{count} ث",
-    "two": "{count} ث",
-    "few": "{count} ث",
-    "many": "{count} ث",
-    "other": "{count} ث"
-  },
   "fmTransfers.title": "عمليات النقل",
   "fmTransfers.show": "إظهار عمليات النقل",
   "fmTransfers.hide": "إخفاء عمليات النقل",
@@ -30,5 +22,5 @@
   "fmTransfers.cancel": "إلغاء",
   "fmTransfers.log": "سجل النقل",
   "fmTransfers.noLog": "لا توجد سجلات نقل في هذه الجلسة بعد.",
-  "fmTransfers.overallProgress": "Overall transfer progress"
+  "fmTransfers.overallProgress": "تقدم النقل الإجمالي"
 }

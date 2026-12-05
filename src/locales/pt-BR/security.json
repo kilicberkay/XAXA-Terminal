@@ -61,7 +61,7 @@
   "security.filePassword": "Senha do arquivo",
   "security.change": "Alterar",
   "security.export": "Exportar",
-  "security.lockNow": "Lock vault now",
+  "security.lockNow": "Bloquear cofre agora",
   "security.remember": "Lembrar neste dispositivo",
   "security.rememberHelp": "Guarda a chave do cofre (não sua senha) no chaveiro do sistema (Chaveiro do macOS, Gerenciador de Credenciais do Windows, Linux Secret Service). O cofre abre sem senha ao iniciar o aplicativo e com um clique na tela de bloqueio. Qualquer pessoa com acesso à sua conta conectada pode abri-lo.",
   "security.rememberOn": "A chave do cofre foi salva no chaveiro do sistema",

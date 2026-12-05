@@ -11,6 +11,6 @@
   "tabs.multiExecHelp": "التنفيذ المتعدد: ما تكتبه في طرفية يُرسل إلى جميع الطرفيات المحددة",
   "tabs.multiExec": "تنفيذ متعدد",
   "tabs.forwards": "تمرير المنافذ",
-  "tabs.broadcasting": "Multi-exec active",
-  "tabs.activity": "New activity"
+  "tabs.broadcasting": "التنفيذ المتعدد نشط",
+  "tabs.activity": "نشاط جديد"
 }

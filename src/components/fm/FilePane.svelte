@@ -113,8 +113,24 @@
     if (!path) return [] as { label: string; path: string }[];
     if (isWinPath(path)) {
       const clean = path.replace(/[\\/]+$/, "");
-      const parts = clean.split(/[\\/]+/).filter(Boolean);
       const out: { label: string; path: string }[] = [];
+      if (clean.startsWith("\\\\")) {
+        const parts = clean.slice(2).split(/[\\/]+/).filter(Boolean);
+        if (parts.length >= 2) {
+          const root = `\\\\${parts[0]}\\${parts[1]}`;
+          out.push({ label: root, path: root });
+          let acc = root;
+          for (let i = 2; i < parts.length; i++) {
+            acc = joinPath(acc, parts[i]);
+            out.push({ label: parts[i], path: acc });
+          }
+        } else if (parts.length === 1) {
+          const root = `\\\\${parts[0]}`;
+          out.push({ label: root, path: root });
+        }
+        return out;
+      }
+      const parts = clean.split(/[\\/]+/).filter(Boolean);
       if (parts.length) {
         const root = parts[0] + "\\";
         out.push({ label: root, path: root });
@@ -227,8 +243,8 @@
       if (seq !== reqSeq) return false;
       if (opts.quiet) return false;
       const msg = errorText(e);
-      // İlk yükleme / yenileme hatası panelde gösterilir; gezinme hatasında mevcut liste korunur
-      if (opts.initial || p === path) error = msg;
+      // İlk yükleme / yenileme hatası veya henüz hiç klasör yüklenmediyse panelde gösterilir
+      if (opts.initial || p === path || path === "") error = msg;
       toast(`${p}: ${msg}`, "error");
       pathInput = path;
       return false;
@@ -251,7 +267,8 @@
 
   function goUp() {
     if (up === null) return;
-    const child = path.replace(/[\\/]+$/, "").split(/[\\/]/).pop();
+    const win = isWinPath(path);
+    const child = path.replace(win ? /[\\/]+$/ : /\/+$/, "").split(win ? /[\\/]/ : "/").pop();
     void navigate(up, { focus: child });
   }
 
@@ -274,19 +291,23 @@
     svg: "image/svg+xml",
   };
   const imageMime = (name: string): string | undefined => IMAGE_MIME[name.split(".").pop()?.toLowerCase() ?? ""];
-  let preview = $state<{ name: string; url: string | null } | null>(null);
+  let preview = $state<{ name: string; path: string; url: string | null } | null>(null);
+  let previewSeq = 0;
 
   async function openPreview(e: FileEntry) {
     const mime = imageMime(e.name);
     if (!mime) return;
-    preview = { name: e.name, url: null };
+    const seq = ++previewSeq;
+    preview = { name: e.name, path: e.path, url: null };
     try {
       const b64 = await api.sftpReadBytes(connId, e.path);
       // SVG <img> içinde betik çalıştırmaz; veri URL'si yalnızca bu önizlemede kullanılır
-      if (preview?.name === e.name) preview.url = `data:${mime};base64,${b64}`;
+      if (seq === previewSeq && preview?.path === e.path) preview.url = `data:${mime};base64,${b64}`;
     } catch (err) {
-      preview = null;
-      toast(errorText(err), "error");
+      if (seq === previewSeq) {
+        preview = null;
+        toast(errorText(err), "error");
+      }
     }
   }
 
@@ -319,6 +340,7 @@
   // --- Uzak arşivleme ---
   const ARCHIVE_RE = /\.(zip|tar|tar\.gz|tgz|tar\.bz2|tbz2|tar\.xz|txz)$/i;
   let extractTarget = $state<FileEntry | null>(null);
+  let extractBaseDir = "";
 
   async function compress(sel: FileEntry[]) {
     const base = sel.length === 1 ? sel[0].name : (path.replace(/\/+$/, "").split("/").pop() || "archive");
@@ -348,15 +370,16 @@
   async function extract(intoNewDir: boolean) {
     const target = extractTarget;
     const dir = extractDir;
+    const baseDir = extractBaseDir || path;
     extractTarget = null;
     if (!target) return;
     toast(t("fm.extracting", { name: target.name }));
     try {
-      const dest = intoNewDir ? joinPath(path, dir) : path;
+      const dest = intoNewDir ? joinPath(baseDir, dir) : baseDir;
       if (intoNewDir) await api.sftpMkdir(connId, dest);
       await api.sshRemoteExtract(connId, target.path, dest);
       toast(t("fm.extracted", { name: target.name }), "success");
-      refresh();
+      if (path === baseDir) refresh();
     } catch (err) {
       toast(errorText(err), "error");
     }
@@ -450,6 +473,14 @@
     } else if (mod && e.key.toLowerCase() === "a") {
       e.preventDefault();
       for (const en of view) selected.add(en.path);
+    } else if (mod && (e.code === "Space" || e.key === " ")) {
+      e.preventDefault();
+      const item = view[cursor];
+      if (item) {
+        if (selected.has(item.path)) selected.delete(item.path);
+        else selected.add(item.path);
+        anchor = cursor;
+      }
     }
   }
 
@@ -484,20 +515,27 @@
       if (one && one.kind !== "dir") {
         items.push({ label: t("fmMenu.edit"), icon: "edit", run: () => openEditor(one) });
         items.push({ label: t("fmMenu.openExternal"), icon: "file", run: () => openExternal(connId, one.path) });
-        items.push({ label: t("fmEditor.reviewOpen"), icon: "edit", run: () => openExternal(connId, one.path, true) });
+        items.push({ label: t("fmEditor.reviewOpen"), icon: "eye", run: () => openExternal(connId, one.path, true) });
       }
       if (oncd && (one?.kind === "dir" || !sel.length))
         items.push({ label: t("fmMenu.cdHere"), icon: "terminal", run: () => oncd(one?.path ?? path) });
       if (sel.length && ontransfer) items.push({ label: t("fmMenu.download"), icon: "download", run: () => ontransfer(sel) });
       if (ondesktop && sel.length && sel.every((entry) => entry.kind === "file" || entry.kind === "dir")) {
-        items.push({ label: t("dnd.desktopPrepare"), icon: "download", run: () => ondesktop(sel) });
+        items.push({ label: t("dnd.desktopPrepare"), icon: "folder", run: () => ondesktop(sel) });
       }
       if (onupload) items.push({ label: t("fmMenu.uploadEllipsis"), icon: "upload", run: () => onupload(false) });
       if (one) items.push({ label: t("fmMenu.rename"), icon: "pencil", run: () => openPrompt("rename", one) });
       if (sel.length) items.push({ label: t("dnd.moveTo"), icon: "folder", run: () => openMove(sel) });
       if (sel.length) items.push({ label: t("fmMenu.compress"), icon: "archive", sep: true, run: () => void compress(sel) });
       if (one?.kind === "file" && ARCHIVE_RE.test(one.name))
-        items.push({ label: t("fmMenu.extractHere"), icon: "archive", run: () => (extractTarget = one) });
+        items.push({
+          label: t("fmMenu.extractHere"),
+          icon: "archive",
+          run: () => {
+            extractBaseDir = path;
+            extractTarget = one;
+          },
+        });
       if (sel.length) {
         items.push({ label: t("fmMenu.permissions"), icon: "lock", sep: true, run: () => openChmod(sel) });
         items.push({ label: t("fmMenu.delete"), icon: "trash", danger: true, run: () => askDelete(sel) });
@@ -508,7 +546,12 @@
       if (sel.length && ontransfer) items.push({ label: t("fmMenu.upload"), icon: "upload", run: () => ontransfer(sel) });
     }
     if (sel.length && ontransfer) items.push({ label: t("fmMenu.queue"), icon: "plus", run: () => ontransfer(sel, true) });
-    items.push({ label: t("fmMenu.copyPath"), icon: "copy", sep: items.length > 0, run: () => copyPath(one?.path ?? path) });
+    items.push({
+      label: t("fmMenu.copyPath"),
+      icon: "copy",
+      sep: items.length > 0,
+      run: () => copyPath(sel.length ? sel.map((e) => e.path).join("\n") : path),
+    });
     if (remote) {
       items.push({ label: label("fmMenu.newFile", "New file"), icon: "file", run: () => openPrompt("mkfile") });
       items.push({ label: t("fmMenu.newFolder"), icon: "folder-plus", run: () => openPrompt("mkdir") });
@@ -532,8 +575,9 @@
   }
 
   // --- Uzak işlemler: klasör/dosya oluştur / yeniden adlandır ---
-  let prompt = $state<{ mode: "mkdir" | "mkfile" | "rename" | "move"; entry?: FileEntry; value: string; error: string | null }>({
+  let prompt = $state<{ mode: "mkdir" | "mkfile" | "rename" | "move"; entry?: FileEntry; baseDir: string; value: string; error: string | null }>({
     mode: "mkdir",
+    baseDir: "",
     value: "",
     error: null,
   });
@@ -541,7 +585,7 @@
   let promptBusy = $state(false);
 
   function openPrompt(mode: "mkdir" | "mkfile" | "rename", entry?: FileEntry) {
-    prompt = { mode, entry, value: entry?.name ?? "", error: null };
+    prompt = { mode, entry, baseDir: path, value: entry?.name ?? "", error: null };
     promptOpen = true;
   }
 
@@ -556,19 +600,20 @@
   let moveItems: FileEntry[] = [];
   function openMove(sel: FileEntry[]) {
     moveItems = [...sel];
-    prompt = { mode: "move", value: path, error: null };
+    prompt = { mode: "move", baseDir: path, value: path, error: null };
     promptOpen = true;
   }
 
   async function submitPrompt(e: SubmitEvent) {
     e.preventDefault();
     if (promptBusy) return;
+    const baseDir = prompt.baseDir || path;
     if (prompt.mode === "move") {
       const dir = prompt.value.trim().replace(/(.)\/+$/, "$1");
       if (!dir.startsWith("/")) return void (prompt.error = t("dnd.moveInvalid"));
       if (!canMoveInto(moveItems, dir)) return void (prompt.error = t("dnd.moveIntoSelf"));
       promptOpen = false;
-      if (dir !== path) await moveInto(moveItems, dir);
+      if (dir !== baseDir) await moveInto(moveItems, dir);
       return;
     }
     const name = prompt.value.trim();
@@ -576,12 +621,12 @@
     if (prompt.error) return;
     promptBusy = true;
     try {
-      if (prompt.mode === "mkdir") await api.sftpMkdir(connId, joinPath(path, name));
-      else if (prompt.mode === "mkfile") await api.sftpWriteText(connId, joinPath(path, name), "");
+      if (prompt.mode === "mkdir") await api.sftpMkdir(connId, joinPath(baseDir, name));
+      else if (prompt.mode === "mkfile") await api.sftpWriteText(connId, joinPath(baseDir, name), "");
       else if (prompt.entry && name !== prompt.entry.name)
-        await api.sftpRename(connId, prompt.entry.path, joinPath(path, name));
+        await api.sftpRename(connId, prompt.entry.path, joinPath(baseDir, name));
       promptOpen = false;
-      await navigate(path, { focus: name });
+      if (path === baseDir) await navigate(baseDir, { focus: name });
     } catch (err) {
       prompt.error = errorText(err);
     } finally {
@@ -844,18 +889,20 @@
     {/if}
     {#if !editingPath}
       <nav
-        aria-label={label("fm.breadcrumbs", "Path breadcrumbs")}
+        aria-label={t("fm.breadcrumbs")}
         dir="ltr"
-        class="field field-sm flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto font-mono text-xs"
+        class="field field-sm flex min-w-0 flex-1 items-center gap-0.5 overflow-hidden font-mono text-xs"
       >
         {#if breadcrumbs.length}
           {#each breadcrumbs as seg, i (seg.path)}
             {#if i > 0}
-              <Icon name="chevron-right" size={11} class="shrink-0 text-muted rtl:-scale-x-100" />
+              <Icon name="chevron-right" size={11} class="shrink-0 text-muted" />
             {/if}
             <button
               type="button"
-              class="shrink-0 rounded px-1 py-0.5 hover:bg-wash hover:text-fg-strong {i === breadcrumbs.length - 1 ? 'font-medium text-fg-strong' : 'text-fg-2'}"
+              class="{i === 0 ? 'shrink-0' : 'min-w-0 truncate'} rounded px-1 py-0.5 hover:bg-wash hover:text-fg-strong {i === breadcrumbs.length - 1 ? 'font-medium text-fg-strong' : 'text-fg-2'}"
+              title={seg.path}
+              aria-current={i === breadcrumbs.length - 1 ? "location" : undefined}
               onclick={() => void navigate(seg.path)}
             >
               {seg.label}
@@ -867,8 +914,8 @@
         <button
           type="button"
           class="h-full min-w-4 flex-1 cursor-text"
-          aria-label={label("fm.editPath", "Edit path")}
-          title={label("fm.editPath", "Edit path")}
+          aria-label={t("fm.editPath")}
+          title={t("fm.editPath")}
           onclick={startEditPath}
         ></button>
       </nav>
@@ -876,6 +923,7 @@
     <input
       bind:this={pathInputEl}
       class={editingPath ? "field field-sm min-w-0 flex-1 font-mono" : "sr-only"}
+      tabindex={editingPath ? 0 : -1}
       aria-label={t(remote ? "fm.remotePath" : "fm.localPath")}
       placeholder={remote ? "/" : t("fm.drives")}
       dir="ltr"
@@ -998,7 +1046,7 @@
 
   <!-- Liste -->
   <div
-    class="min-h-0 flex-1 overflow-auto"
+    class="min-h-0 flex-1 overflow-auto scroll-pt-7"
     role="presentation"
     oncontextmenu={onBlankContext}
     onclick={(e) => {
@@ -1045,7 +1093,7 @@
               data-dir={e.kind === "dir" ? e.path : undefined}
               class="h-6 cursor-default {sel ? 'bg-accent-soft text-fg-strong' : 'text-fg-2 hover:bg-wash'} {i === cursor
                 ? 'outline-1 -outline-offset-1 outline-primary-500/60'
-                : ''} {dnd.over === uid && dnd.overDir === e.path ? 'ring-2 ring-primary-500 ring-inset' : ''}"
+                : ''} {dnd.over === uid && dnd.overDir === e.path ? 'bg-accent-soft outline-2 -outline-offset-2 outline-primary-500' : ''}"
               onpointerdown={(ev) => onRowPointerDown(ev, i)}
               onclick={(ev) => onRowClick(ev, i)}
               ondblclick={() => openEntry(e)}
@@ -1060,13 +1108,13 @@
                   />
                   <span class="truncate" dir="auto">{e.name}</span>
                   {#if compared?.get(e.name) === "only"}
-                    <span class="shrink-0 text-[10px] text-success">{t("fm.onlyHere")}</span>
+                    <span class="shrink-0 text-[11px] font-medium text-emerald-700 dark:text-emerald-400">{t("fm.onlyHere")}</span>
                   {:else if compared?.get(e.name) === "newer"}
-                    <span class="shrink-0 text-[10px] text-success">{label("fm.newer", "Newer")}</span>
+                    <span class="shrink-0 text-[11px] font-medium text-emerald-700 dark:text-emerald-400">{t("fm.newer")}</span>
                   {:else if compared?.get(e.name) === "older"}
-                    <span class="shrink-0 text-[10px] text-muted">{label("fm.older", "Older")}</span>
+                    <span class="shrink-0 text-[11px] text-muted">{t("fm.older")}</span>
                   {:else if compared?.get(e.name) === "different"}
-                    <span class="shrink-0 text-[10px] text-danger">{t("fm.different")}</span>
+                    <span class="shrink-0 text-[11px] font-medium text-danger">{t("fm.different")}</span>
                   {/if}
                 </span>
               </td>
@@ -1089,14 +1137,14 @@
     {/if}
   </div>
 
-  <div class="flex h-6 shrink-0 items-center gap-2 border-t border-line px-2 text-[11px] text-muted tabular-nums" aria-live="polite">
-    <span>
+  <div class="flex h-6 shrink-0 items-center gap-2 border-t border-line px-2 text-[11px] text-muted tabular-nums">
+    <span class="min-w-0 truncate" aria-live="polite">
       {t("fm.itemCount", { count: view.length })}{selection.length
         ? ` · ${t("fm.selectedCount", { count: selection.length })}${hasSelectedFile ? ` · ${formatSize(selectedSize, locale())}` : ""}`
         : ""}
     </span>
     {#if deletingCount > 0}
-      <span class="ms-auto inline-flex items-center gap-1 text-fg-2">
+      <span class="ms-auto inline-flex shrink-0 items-center gap-1 text-fg-2">
         <Icon name="refresh" size={11} class="animate-spin" />
         {t("fm.deletingCount", { count: deletingCount })}
       </span>

@@ -55,8 +55,13 @@
   "terminal.connecting": "Подключение…",
   "terminal.noConnection": "Нет соединения",
   "terminal.filePanelWidth": "Ширина панели файлов",
-  "terminal.multilinePasteTitle": "Paste {count} lines?",
-  "terminal.scrollToBottom": "Scroll to bottom",
+  "terminal.multilinePasteTitle": {
+    "one": "Вставить {count} строку?",
+    "few": "Вставить {count} строки?",
+    "many": "Вставить {count} строк?",
+    "other": "Вставить {count} строк?"
+  },
+  "terminal.scrollToBottom": "Прокрутить вниз",
   "terminal.choosePublicKey": "Выберите открытый ключ (.pub)",
   "terminal.installPublicKey": "Установить открытый ключ",
   "terminal.installPublicKeyTitle": "Установить открытый ключ на этот сервер (ssh-copy-id)",

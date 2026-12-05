@@ -14,7 +14,7 @@
   "home.recent": "Recientes",
   "home.noRecent": "Aún no te has conectado a ninguna sesión.",
   "home.shortcuts": "Atajos",
-  "home.keyCommandPalette": "Command palette",
-  "home.keyPrevTab": "Previous tab",
-  "home.keyLockVault": "Lock vault"
+  "home.keyCommandPalette": "Paleta de comandos",
+  "home.keyPrevTab": "Pestaña anterior",
+  "home.keyLockVault": "Bloquear bóveda"
 }

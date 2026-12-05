@@ -14,7 +14,7 @@
   "home.recent": "Zuletzt verwendet",
   "home.noRecent": "Noch keine Sitzungen verbunden.",
   "home.shortcuts": "Tastenkürzel",
-  "home.keyCommandPalette": "Command palette",
-  "home.keyPrevTab": "Previous tab",
-  "home.keyLockVault": "Lock vault"
+  "home.keyCommandPalette": "Befehlspalette",
+  "home.keyPrevTab": "Vorheriger Tab",
+  "home.keyLockVault": "Tresor sperren"
 }

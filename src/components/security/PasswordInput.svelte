@@ -39,13 +39,13 @@
 
 <div>
   <label class="label" for={id}>{label}</label>
-  <div class="relative">
+  <div class="flex items-center gap-1.5">
     <!-- svelte-ignore a11y_autofocus -->
     <input
       bind:this={input}
       bind:value
       {id}
-      class="field pe-16"
+      class="field min-w-0 flex-1"
       type={shown ? "text" : "password"}
       {autocomplete}
       {autofocus}
@@ -60,7 +60,7 @@
     />
     <button
       type="button"
-      class="btn btn-ghost absolute end-1 top-1/2 h-6 -translate-y-1/2 px-2 text-xs"
+      class="btn btn-ghost shrink-0 px-2.5 text-xs"
       aria-label={t(shown ? "password.hideLabel" : "password.showLabel", { label })}
       aria-pressed={shown}
       aria-controls={id}

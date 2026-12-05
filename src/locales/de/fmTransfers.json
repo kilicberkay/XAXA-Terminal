@@ -5,9 +5,6 @@
   "fmTransfers.status.error": "Fehler",
   "fmTransfers.status.cancelled": "Abgebrochen",
   "fmTransfers.progress": "{done} / {total} · {rate}/s",
-  "fmTransfers.eta": {
-    "other": "{count} s"
-  },
   "fmTransfers.title": "Übertragungen",
   "fmTransfers.show": "Übertragungen anzeigen",
   "fmTransfers.hide": "Übertragungen ausblenden",
@@ -20,5 +17,5 @@
   "fmTransfers.cancel": "Abbrechen",
   "fmTransfers.log": "Übertragungsprotokoll",
   "fmTransfers.noLog": "In dieser Sitzung gibt es noch keine Übertragungen.",
-  "fmTransfers.overallProgress": "Overall transfer progress"
+  "fmTransfers.overallProgress": "Gesamtfortschritt der Übertragung"
 }

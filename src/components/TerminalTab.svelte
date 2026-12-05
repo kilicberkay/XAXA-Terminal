@@ -59,8 +59,10 @@
         : (tab.shell ?? t("terminal.defaultShell")),
   );
 
-  const setWidth = (w: number) =>
-    (settings.sidePanelWidth = Math.round(Math.max(220, Math.min(body.clientWidth * 0.6, w))));
+  let dragWidth = $state<number | null>(null);
+  const clampWidth = (w: number) => Math.round(Math.max(220, Math.min(body.clientWidth * 0.6, w)));
+  const setWidth = (w: number) => (settings.sidePanelWidth = clampWidth(w));
+  const sideWidth = $derived(dragWidth ?? settings.sidePanelWidth);
 
   // Yan panelde yerel + uzak (FileZilla gibi) görünüm; tercih tüm sekmeler için kalıcı
   const DUAL_KEY = "xaxa.sideDual";
@@ -143,8 +145,14 @@
     el.setPointerCapture?.(e.pointerId);
     // RTL'de panel sağda: sola sürüklemek genişletir
     const dir = isRtl() ? -1 : 1;
-    const move = (ev: PointerEvent) => setWidth(startW + dir * (ev.clientX - startX));
+    const move = (ev: PointerEvent) => {
+      dragWidth = clampWidth(startW + dir * (ev.clientX - startX));
+    };
     const stop = () => {
+      if (dragWidth !== null) {
+        settings.sidePanelWidth = dragWidth;
+        dragWidth = null;
+      }
       el.removeEventListener("pointermove", move);
       el.removeEventListener("pointerup", stop);
       el.removeEventListener("pointercancel", stop);
@@ -284,7 +292,7 @@
 
   <div bind:this={body} class="flex min-h-0 flex-1">
     {#if tab.kind === "ssh" && tab.sidePanel}
-      <aside class="flex min-w-[220px] shrink-0 flex-col overflow-hidden bg-surface" style="width: {settings.sidePanelWidth}px; max-width: 60%">
+      <aside class="flex min-w-[220px] shrink-0 flex-col overflow-hidden bg-surface" style="width: {sideWidth}px; max-width: 60%">
         {#if tab.connId && status === "connected"}
           {#key tab.connId}
             <FileManager connId={tab.connId} bookmarkScope={tab.req?.profileId ?? (tab.req ? JSON.stringify([tab.req.host, tab.req.port, tab.req.username]) : "")} layout={dual ? "dual" : "single"} {followPath} onCd={(path) => cdFocusedPane(tab, path)} />

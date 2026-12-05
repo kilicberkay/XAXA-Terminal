@@ -5,9 +5,6 @@
   "fmTransfers.status.error": "Erro",
   "fmTransfers.status.cancelled": "Cancelada",
   "fmTransfers.progress": "{done} / {total} · {rate}/s",
-  "fmTransfers.eta": {
-    "other": "{count} s"
-  },
   "fmTransfers.title": "Transferências",
   "fmTransfers.show": "Mostrar transferências",
   "fmTransfers.hide": "Ocultar transferências",
@@ -20,5 +17,5 @@
   "fmTransfers.cancel": "Cancelar",
   "fmTransfers.log": "Registro de transferências",
   "fmTransfers.noLog": "Ainda não há transferências registradas nesta sessão.",
-  "fmTransfers.overallProgress": "Overall transfer progress"
+  "fmTransfers.overallProgress": "Progresso geral da transferência"
 }

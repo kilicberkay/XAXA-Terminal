@@ -4,6 +4,6 @@
   "tabMenu.closeAfter": "Fermer les onglets à droite",
   "tabMenu.duplicate": "Dupliquer",
   "tabMenu.reconnect": "Reconnecter",
-  "tabMenu.closeAll": "Close all tabs",
-  "tabMenu.rename": "Rename tab"
+  "tabMenu.closeAll": "Fermer tous les onglets",
+  "tabMenu.rename": "Renommer l'onglet"
 }

@@ -5,9 +5,6 @@
   "fmTransfers.status.error": "Error",
   "fmTransfers.status.cancelled": "Cancelled",
   "fmTransfers.progress": "{done} / {total} · {rate}/s",
-  "fmTransfers.eta": {
-    "other": "{count} s"
-  },
   "fmTransfers.title": "Transfers",
   "fmTransfers.show": "Show transfers",
   "fmTransfers.hide": "Hide transfers",

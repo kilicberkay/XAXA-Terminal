@@ -116,10 +116,15 @@ fn open_external_url(url: String) -> types::CmdResult<()> {
     #[cfg(target_os = "macos")]
     let res = std::process::Command::new("open").arg(url).spawn();
     #[cfg(target_os = "windows")]
-    let res = std::process::Command::new("cmd")
-        .args(["/c", "start", "", url])
+    let res = std::process::Command::new("rundll32")
+        .args(["url.dll,FileProtocolHandler", url])
         .spawn();
-    res.map(|_| ()).map_err(|e| e.to_string())
+    let mut child = res.map_err(|e| e.to_string())?;
+    // Alt süreç bitince topla: Linux/macOS'ta zombi süreç birikmesin.
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+    Ok(())
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]

@@ -18,6 +18,5 @@
   "session.logStartFailed": "Die Aufzeichnung konnte nicht gestartet werden: {error}",
   "session.jumpHost": "Jump-Host",
   "session.labeledError": "{label}: {error}",
-  "session.serialTitle": "Seriell",
   "session.tunnelFailed": "Gespeicherter Tunnel auf Port {port} konnte nicht gestartet werden: {error}"
 }

@@ -5,9 +5,6 @@
   "fmTransfers.status.error": "Hata",
   "fmTransfers.status.cancelled": "İptal edildi",
   "fmTransfers.progress": "{done} / {total} · {rate}/s",
-  "fmTransfers.eta": {
-    "other": "{count} sn"
-  },
   "fmTransfers.title": "Aktarımlar",
   "fmTransfers.show": "Aktarımları göster",
   "fmTransfers.hide": "Aktarımları gizle",

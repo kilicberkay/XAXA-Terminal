@@ -186,9 +186,129 @@ fn host_pattern(host: &str, port: u16) -> String {
     }
 }
 
+/// OpenSSH `|1|base64_salt|base64_hash` hashlenmiş known_hosts girdisini eşler (HMAC-SHA1).
+fn matches_hashed_host(entry: &str, pattern: &str) -> bool {
+    let Some(rest) = entry.strip_prefix("|1|") else {
+        return false;
+    };
+    let Some((salt_b64, hash_b64)) = rest.split_once('|') else {
+        return false;
+    };
+    let (Some(salt), Some(expected)) = (b64_decode(salt_b64), b64_decode(hash_b64)) else {
+        return false;
+    };
+    if expected.len() != 20 {
+        return false;
+    }
+    let digest = hmac_sha1(&salt, pattern.as_bytes());
+    digest.iter().zip(expected.iter()).fold(0u8, |acc, (a, b)| acc | (a ^ b)) == 0
+}
+
+fn b64_decode(s: &str) -> Option<Vec<u8>> {
+    let bytes = s.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len() * 3 / 4);
+    let mut buf = 0u32;
+    let mut bits = 0u32;
+    for &b in bytes {
+        if b == b'=' {
+            break;
+        }
+        let val = match b {
+            b'A'..=b'Z' => b - b'A',
+            b'a'..=b'z' => b - b'a' + 26,
+            b'0'..=b'9' => b - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            _ => return None,
+        };
+        buf = (buf << 6) | u32::from(val);
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push((buf >> bits) as u8);
+        }
+    }
+    Some(out)
+}
+
+fn sha1(data: &[u8]) -> [u8; 20] {
+    let mut h = [0x6745_2301u32, 0xEFCD_AB89, 0x98BA_DCFE, 0x1032_5476, 0xC3D2_E1F0];
+    let bit_len = (data.len() as u64).wrapping_mul(8);
+    let mut msg = Vec::with_capacity(data.len() + 72);
+    msg.extend_from_slice(data);
+    msg.push(0x80);
+    while msg.len() % 64 != 56 {
+        msg.push(0);
+    }
+    msg.extend_from_slice(&bit_len.to_be_bytes());
+    for chunk in msg.as_chunks::<64>().0 {
+        let mut w = [0u32; 80];
+        for i in 0..16 {
+            w[i] = u32::from_be_bytes([chunk[i * 4], chunk[i * 4 + 1], chunk[i * 4 + 2], chunk[i * 4 + 3]]);
+        }
+        for i in 16..80 {
+            w[i] = (w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16]).rotate_left(1);
+        }
+        let (mut a, mut b, mut c, mut d, mut e) = (h[0], h[1], h[2], h[3], h[4]);
+        for (i, &wi) in w.iter().enumerate() {
+            let (f, k) = match i {
+                0..=19 => ((b & c) | ((!b) & d), 0x5A82_7999u32),
+                20..=39 => (b ^ c ^ d, 0x6ED9_EBA1u32),
+                40..=59 => ((b & c) | (b & d) | (c & d), 0x8F1B_BCDCu32),
+                _ => (b ^ c ^ d, 0xCA62_C1D6u32),
+            };
+            let temp = a.rotate_left(5).wrapping_add(f).wrapping_add(e).wrapping_add(k).wrapping_add(wi);
+            e = d;
+            d = c;
+            c = b.rotate_left(30);
+            b = a;
+            a = temp;
+        }
+        h[0] = h[0].wrapping_add(a);
+        h[1] = h[1].wrapping_add(b);
+        h[2] = h[2].wrapping_add(c);
+        h[3] = h[3].wrapping_add(d);
+        h[4] = h[4].wrapping_add(e);
+    }
+    let mut out = [0u8; 20];
+    for (i, word) in h.iter().enumerate() {
+        out[i * 4..i * 4 + 4].copy_from_slice(&word.to_be_bytes());
+    }
+    out
+}
+
+fn hmac_sha1(key: &[u8], data: &[u8]) -> [u8; 20] {
+    let mut k = [0u8; 64];
+    if key.len() > 64 {
+        k[..20].copy_from_slice(&sha1(key));
+    } else {
+        k[..key.len()].copy_from_slice(key);
+    }
+    let mut ipad = [0x36u8; 64];
+    let mut opad = [0x5cu8; 64];
+    for i in 0..64 {
+        ipad[i] ^= k[i];
+        opad[i] ^= k[i];
+    }
+    let mut inner = Vec::with_capacity(64 + data.len());
+    inner.extend_from_slice(&ipad);
+    inner.extend_from_slice(data);
+    let inner_hash = sha1(&inner);
+    let mut outer = [0u8; 84];
+    outer[..64].copy_from_slice(&opad);
+    outer[64..].copy_from_slice(&inner_hash);
+    sha1(&outer)
+}
+
+fn host_token_matches(token: &str, pattern: &str) -> bool {
+    token == pattern || matches_hashed_host(token, pattern)
+}
+
 fn line_matches(line: &str, pattern: &str) -> bool {
     let hosts = line.split_whitespace().next().unwrap_or("");
-    !hosts.starts_with('#') && !hosts.starts_with('@') && hosts.split(',').any(|h| h == pattern)
+    !hosts.starts_with('#')
+        && !hosts.starts_with('@')
+        && hosts.split(',').any(|h| host_token_matches(h, pattern))
 }
 
 /// Metindeki bu host:port için kayıtlı anahtarlar; okunamayan satırlar atlanır.
@@ -214,7 +334,7 @@ fn revoked_keys(text: &str, host: &str, port: u16) -> Vec<PublicKey> {
                 return None;
             }
             let hosts = f.next()?;
-            if !hosts.split(',').any(|h| h == pattern) {
+            if !hosts.split(',').any(|h| host_token_matches(h, &pattern)) {
                 return None;
             }
             let (algo, b64) = (f.next()?, f.next()?);
@@ -233,7 +353,7 @@ enum HostStatus {
 fn classify(stored: &[PublicKey], key: &PublicKey) -> HostStatus {
     if stored.iter().any(|k| k.key_data() == key.key_data()) {
         HostStatus::Trusted
-    } else if let Some(prev) = stored.first() {
+    } else if let Some(prev) = stored.iter().find(|k| k.algorithm() == key.algorithm()) {
         HostStatus::Changed(fingerprint(prev))
     } else {
         HostStatus::Unknown
@@ -335,18 +455,26 @@ impl client::Handler for Client {
             .app
             .state::<forward::ForwardState>()
             .lookup_remote(&self.conn_id, connected_address, connected_port);
-        let Some((dest_host, dest_port)) = target else {
+        let Some((dest_host, dest_port, mut cancel)) = target else {
             reply.reject(russh::ChannelOpenFailure::AdministrativelyProhibited).await;
             return Ok(());
         };
         tokio::spawn(async move {
-            match tokio::net::TcpStream::connect((dest_host.as_str(), dest_port)).await {
-                Ok(mut sock) => {
+            let conn = tokio::time::timeout(
+                Duration::from_secs(15),
+                tokio::net::TcpStream::connect((dest_host.as_str(), dest_port)),
+            )
+            .await;
+            match conn {
+                Ok(Ok(mut sock)) => {
                     reply.accept().await;
                     let mut ch = channel.into_stream();
-                    let _ = tokio::io::copy_bidirectional(&mut sock, &mut ch).await;
+                    tokio::select! {
+                        _ = tokio::io::copy_bidirectional(&mut sock, &mut ch) => {}
+                        _ = cancel.changed() => {}
+                    }
                 }
-                Err(_) => {
+                _ => {
                     reply.reject(russh::ChannelOpenFailure::ConnectFailed).await;
                 }
             }
@@ -433,9 +561,27 @@ async fn blocking<T: Send + 'static>(f: impl FnOnce() -> CmdResult<T> + Send + '
 }
 
 /// Hata "kayıtlı gizli bilgi yok" sayılır.
-async fn stored_secret(profile_id: &Option<String>) -> Option<Zeroizing<String>> {
+/// Güvenlik: kayıtlı gizli bilgi yalnızca profilin kayıtlı host/port/kullanıcı üçlüsüyle eşleşirse döner
+/// (ele geçirilmiş bir frontend başka bir sunucuya kayıtlı parolayı gönderemesin).
+async fn stored_secret(
+    profile_id: &Option<String>,
+    host: &str,
+    port: u16,
+    username: &str,
+) -> Option<Zeroizing<String>> {
     let id = profile_id.clone()?;
-    blocking(move || secrets::get(&id)).await.ok().flatten()
+    let host = host.to_lowercase();
+    let username = username.to_string();
+    blocking(move || {
+        let p = profiles::get(&id)?;
+        if p.host.to_lowercase() != host || p.port != port || p.username != username {
+            return Ok(None);
+        }
+        secrets::get(&id)
+    })
+    .await
+    .ok()
+    .flatten()
 }
 
 fn looks_encrypted(text: &str, err: &russh::keys::Error) -> bool {
@@ -493,7 +639,7 @@ impl Hop {
         match self.auth {
             AuthMethod::Password => match secret {
                 Some(s) => Ok((Creds::Password(s.clone()), Some(s))),
-                None => match stored_secret(&self.profile_id).await {
+                None => match stored_secret(&self.profile_id, &self.host, self.port, &self.username).await {
                     Some(s) => Ok((Creds::Password(s), None)),
                     None => Err(need("password")),
                 },
@@ -504,6 +650,9 @@ impl Hop {
                     .clone()
                     .filter(|p| !p.trim().is_empty())
                     .ok_or("err.ssh.noKeyFile")?;
+                if crate::profiles::is_unc_path(&raw_path) {
+                    return Err("err.profile.keyPath".into());
+                }
                 let path = expand_tilde(raw_path.trim(), home);
                 let text = Zeroizing::new(
                     tokio::fs::read_to_string(&path)
@@ -517,7 +666,9 @@ impl Hop {
                         let from_req = secret.is_some();
                         let pass = match secret {
                             Some(s) => s,
-                            None => stored_secret(&self.profile_id).await.ok_or_else(|| need("passphrase"))?,
+                            None => stored_secret(&self.profile_id, &self.host, self.port, &self.username)
+                                .await
+                                .ok_or_else(|| need("passphrase"))?,
                         };
                         let Ok(k) = russh::keys::decode_secret_key(&text, Some(&pass)) else {
                             return Err(Stop::Result(ConnectResult::AuthFailed {
@@ -1037,50 +1188,63 @@ pub async fn ssh_disconnect(app: AppHandle, conn_id: String) -> CmdResult<()> {
 
 // ---------- kabuk ----------
 
-enum ShellCmd {
-    Data(Vec<u8>),
-    Resize(u16, u16),
-    Close,
-}
-
 /// Yazma/boyutlandırma kanalın yazma yarısını tutan göreve iletilir.
+/// Veri kuyruğu sınırlıdır; boyutlandırma ve kapatma verinin arkasında beklemez.
 struct SshTerm {
-    tx: mpsc::UnboundedSender<ShellCmd>,
+    data_tx: mpsc::Sender<Vec<u8>>,
+    resize_tx: tokio::sync::watch::Sender<Option<(u16, u16)>>,
+    close_tx: tokio::sync::watch::Sender<bool>,
 }
 
 impl TermHandle for SshTerm {
     fn write(&self, data: &[u8]) -> CmdResult<()> {
-        self.tx
-            .send(ShellCmd::Data(data.to_vec()))
-            .map_err(|_| "err.term.closed".to_string())
+        match self.data_tx.try_send(data.to_vec()) {
+            Ok(()) => Ok(()),
+            Err(mpsc::error::TrySendError::Closed(_)) => Err("err.term.closed".to_string()),
+            Err(mpsc::error::TrySendError::Full(_)) => Err("err.term.busy".to_string()),
+        }
     }
 
     fn resize(&self, cols: u16, rows: u16) -> CmdResult<()> {
-        self.tx
-            .send(ShellCmd::Resize(cols, rows))
-            .map_err(|_| "err.term.closed".to_string())
+        if *self.close_tx.borrow() || self.data_tx.is_closed() {
+            return Err("err.term.closed".to_string());
+        }
+        let _ = self.resize_tx.send(Some((cols, rows)));
+        Ok(())
     }
 
     fn close(&self) {
-        let _ = self.tx.send(ShellCmd::Close);
+        let _ = self.close_tx.send(true);
     }
 }
 
-async fn shell_writer(w: ChannelWriteHalf<Msg>, mut rx: mpsc::UnboundedReceiver<ShellCmd>) {
-    while let Some(cmd) = rx.recv().await {
-        match cmd {
-            ShellCmd::Data(d) => {
-                if w.data_bytes(d).await.is_err() {
+async fn shell_writer(
+    w: ChannelWriteHalf<Msg>,
+    mut data_rx: mpsc::Receiver<Vec<u8>>,
+    mut resize_rx: tokio::sync::watch::Receiver<Option<(u16, u16)>>,
+    mut close_rx: tokio::sync::watch::Receiver<bool>,
+) {
+    loop {
+        tokio::select! {
+            biased;
+            res = close_rx.changed() => {
+                if res.is_err() || *close_rx.borrow() {
+                    let _ = w.eof().await;
+                    let _ = w.close().await;
                     break;
                 }
             }
-            ShellCmd::Resize(c, r) => {
-                let _ = w.window_change(c.into(), r.into(), 0, 0).await;
+            res = resize_rx.changed() => {
+                let dims = if res.is_ok() { *resize_rx.borrow_and_update() } else { None };
+                if let Some((c, r)) = dims {
+                    let _ = w.window_change(c.into(), r.into(), 0, 0).await;
+                }
             }
-            ShellCmd::Close => {
-                let _ = w.eof().await;
-                let _ = w.close().await;
-                break;
+            maybe = data_rx.recv() => {
+                let Some(d) = maybe else { break };
+                if w.data_bytes(d).await.is_err() {
+                    break;
+                }
             }
         }
     }
@@ -1117,7 +1281,7 @@ pub async fn ssh_open_shell(
         .channel_open_session()
         .await
         .map_err(|e| crate::err!("err.ssh.channel", error = e))?;
-    channel
+    if let Err(e) = channel
         .request_pty(
             true,
             "xterm-256color",
@@ -1128,17 +1292,22 @@ pub async fn ssh_open_shell(
             &[],
         )
         .await
-        .map_err(|e| crate::err!("err.ssh.pty", error = e))?;
-    channel
-        .request_shell(true)
-        .await
-        .map_err(|e| crate::err!("err.term.shell", error = e))?;
+    {
+        let _ = channel.close().await;
+        return Err(crate::err!("err.ssh.pty", error = e));
+    }
+    if let Err(e) = channel.request_shell(true).await {
+        let _ = channel.close().await;
+        return Err(crate::err!("err.term.shell", error = e));
+    }
 
     let (read, write) = channel.split();
-    let (tx, rx) = mpsc::unbounded_channel();
+    let (data_tx, data_rx) = mpsc::channel(1024);
+    let (resize_tx, resize_rx) = tokio::sync::watch::channel(None);
+    let (close_tx, close_rx) = tokio::sync::watch::channel(false);
     let id = Terminals::new_id();
-    terms.insert(id.clone(), Arc::new(SshTerm { tx }));
-    tokio::spawn(shell_writer(write, rx));
+    terms.insert(id.clone(), Arc::new(SshTerm { data_tx, resize_tx, close_tx }));
+    tokio::spawn(shell_writer(write, data_rx, resize_rx, close_rx));
     tokio::spawn(shell_reader(app, id.clone(), read, on_data));
     Ok(id)
 }
@@ -1150,9 +1319,10 @@ pub async fn open_sftp_channel(state: &SshState, conn_id: &str) -> CmdResult<rus
         .channel_open_session()
         .await
         .map_err(|e| crate::err!("err.sftp.channel", error = e))?;
-    ch.request_subsystem(true, "sftp")
-        .await
-        .map_err(|e| crate::err!("err.sftp.subsystem", error = e))?;
+    if let Err(e) = ch.request_subsystem(true, "sftp").await {
+        let _ = ch.close().await;
+        return Err(crate::err!("err.sftp.subsystem", error = e));
+    }
     Ok(ch)
 }
 

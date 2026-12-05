@@ -15,13 +15,12 @@
   "snippets.executeOnEnter": "Exécuter avec Entrée",
   "snippets.deleteTitle": "Supprimer la commande",
   "snippets.deleteConfirm": "La commande « {name} » sera supprimée.",
-  "snippets.search": "Filter snippets",
-  "snippets.searchPlaceholder": "Filter snippets…",
-  "snippets.noMatch": "No matching snippets.",
-  "snippets.confirmBroadcast": "Broadcast to all panes?",
-  "snippets.broadcastRun": "Run",
+  "snippets.search": "Filtrer les extraits",
+  "snippets.searchPlaceholder": "Filtrer les extraits…",
+  "snippets.noMatch": "Aucun extrait correspondant.",
+  "snippets.confirmBroadcast": "Diffuser vers tous les volets ?",
+  "snippets.broadcastRun": "Exécuter",
   "snippets.varsHelp": "Ce snippet contient des variables. Les valeurs sont saisies dans le terminal telles qu'elles ont été entrées.",
-  "snippets.varsHint": "Utilisez {{name}} pour les valeurs demandées à chaque fois.",
   "snippets.varsRun": "Envoyer",
   "snippets.varsTitle": "Renseigner les valeurs"
 }

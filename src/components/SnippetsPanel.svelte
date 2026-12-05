@@ -135,12 +135,12 @@
               </div>
             </div>
             {#if confirmId === s.id && app.multiExec}
-              <div class="mx-2 mb-1 flex items-center justify-between gap-2 rounded-md border border-warn-line bg-warn-soft px-2 py-1 text-xs text-warn-fg">
-                <span class="flex min-w-0 items-center gap-1.5 truncate">
-                  <Icon name="broadcast" size={12} />
-                  <span class="truncate">{has("snippets.confirmBroadcast") ? t("snippets.confirmBroadcast") : "Broadcast to all panes?"}</span>
+              <div class="mx-2 mb-1 flex flex-wrap items-center justify-between gap-2 rounded-md border border-warn-line bg-warn-soft px-2 py-1.5 text-xs text-warn-fg">
+                <span class="flex min-w-0 items-center gap-1.5">
+                  <Icon name="broadcast" size={12} class="shrink-0" />
+                  <span class="leading-4">{t("snippets.confirmBroadcast")}</span>
                 </span>
-                <span class="flex shrink-0 items-center gap-1">
+                <span class="ms-auto flex shrink-0 items-center gap-1">
                   <button type="button" class="btn btn-xs" onclick={() => (confirmId = null)}>
                     {t("common.cancel")}
                   </button>
@@ -152,7 +152,7 @@
                       onRun(s.command, s.execute, s.name);
                     }}
                   >
-                    {has("snippets.broadcastRun") ? t("snippets.broadcastRun") : "Run"}
+                    {t("snippets.broadcastRun")}
                   </button>
                 </span>
               </div>

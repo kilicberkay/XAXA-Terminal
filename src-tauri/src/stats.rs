@@ -84,9 +84,10 @@ pub async fn ssh_stats(ssh: State<'_, SshState>, st: State<'_, StatsState>, conn
         .channel_open_session()
         .await
         .map_err(|e| crate::err!("err.ssh.channel", error = e))?;
-    ch.exec(true, STATS_CMD)
-        .await
-        .map_err(|e| crate::err!("err.stats.exec", error = e))?;
+    if let Err(e) = ch.exec(true, STATS_CMD).await {
+        let _ = ch.close().await;
+        return Err(crate::err!("err.stats.exec", error = e));
+    }
     let out = tokio::time::timeout(TIMEOUT, read_output(&mut ch)).await;
     let _ = ch.close().await;
     let out = out.map_err(|_| "err.stats.timeout".to_string())??;

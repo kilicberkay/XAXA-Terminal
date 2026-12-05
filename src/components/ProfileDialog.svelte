@@ -178,11 +178,27 @@
     }
   }
 
+  let saveError = $state<string | null>(null);
+  let discardBannerEl = $state<HTMLDivElement>();
+
+  $effect(() => {
+    if (confirmDiscard && discardBannerEl) {
+      discardBannerEl.scrollIntoView?.({ block: "nearest" });
+      discardBannerEl.querySelector<HTMLButtonElement>("button")?.focus();
+    }
+  });
+
   async function doSave(andConnect = false): Promise<void> {
     if (busy) return;
     tried = true;
+    saveError = null;
     if (errors.startupCommand || errors.tunnels) moreOpen = true; // hata kapalı bölümde kalmasın
-    if (Object.values(errors).some(Boolean)) return;
+    if (Object.values(errors).some(Boolean)) {
+      requestAnimationFrame(() => {
+        document.querySelector<HTMLElement>('#profile-form [aria-invalid="true"]')?.focus();
+      });
+      return;
+    }
     busy = true;
     try {
       const saved = await api.profileSave({
@@ -216,7 +232,9 @@
       open = false;
       if (andConnect) void openProfile(saved, "ssh");
     } catch (e) {
-      toast(errorText(e), "error");
+      const msg = errorText(e);
+      saveError = msg;
+      toast(msg, "error");
     } finally {
       busy = false;
     }
@@ -252,8 +270,18 @@
     onclose();
   }}
 >
+  {#if saveError}
+    <div class="mb-4 flex items-center gap-2 rounded-lg border border-danger/30 bg-danger-soft p-3 text-xs text-danger" role="alert">
+      <Icon name="alert" size={14} class="shrink-0" />
+      <span class="min-w-0 flex-1 break-words">{saveError}</span>
+    </div>
+  {/if}
   {#if confirmDiscard}
-    <div class="mb-4 flex items-center justify-between gap-3 rounded-lg border border-warn-line bg-warn-soft p-3 text-xs text-warn-fg" role="alert">
+    <div
+      bind:this={discardBannerEl}
+      class="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-warn-line bg-warn-soft p-3 text-xs text-warn-fg"
+      role="alert"
+    >
       <span class="flex items-center gap-2">
         <Icon name="alert" size={14} class="text-warn-strong" />
         {tr("profile.unsavedChanges", "You have unsaved changes. Discard them?")}
@@ -495,32 +523,56 @@
             spellcheck="false"
             autocomplete="off"
             aria-invalid={!!err("startupCommand")}
-            aria-describedby="pf-startup-help"
+            aria-describedby={err("startupCommand") ? "pf-startup-err pf-startup-help" : "pf-startup-help"}
           />
-          {#if err("startupCommand")}<p class="field-error">{err("startupCommand")}</p>{/if}
+          {#if err("startupCommand")}<p id="pf-startup-err" class="field-error" role="alert">{err("startupCommand")}</p>{/if}
           <p id="pf-startup-help" class="help">{t("profile.startupHelp")}</p>
         </div>
         <fieldset>
           <legend class="label">{t("profile.tunnels")}</legend>
           {#each f.tunnels as r, i (i)}
-            <div class="mb-2 flex flex-wrap items-center gap-1.5">
+            <div class="mb-2 flex flex-wrap items-center gap-1.5" dir="ltr">
               <select class="field w-auto" bind:value={r.kind} aria-label={t("forwards.kind")}>
                 <option value="local">-L</option>
                 <option value="remote">-R</option>
                 <option value="dynamic">-D</option>
               </select>
-              <input class="field w-20 font-mono text-xs" dir="ltr" inputmode="numeric" bind:value={r.bindPort} placeholder="8080" aria-label={t("profile.tunnelBindPort")} />
+              <input
+                class="field w-20 font-mono text-xs"
+                dir="ltr"
+                inputmode="numeric"
+                bind:value={r.bindPort}
+                placeholder="8080"
+                aria-label={t("profile.tunnelBindPort")}
+                aria-invalid={tried && parsePort(r.bindPort) === null}
+              />
               {#if r.kind !== "dynamic"}
                 <span class="text-muted" aria-hidden="true">→</span>
-                <input class="field min-w-0 flex-1 font-mono text-xs" dir="ltr" bind:value={r.destHost} placeholder="localhost" spellcheck="false" aria-label={t("profile.tunnelDestHost")} />
-                <input class="field w-20 font-mono text-xs" dir="ltr" inputmode="numeric" bind:value={r.destPort} placeholder="80" aria-label={t("profile.tunnelDestPort")} />
+                <input
+                  class="field min-w-0 flex-1 font-mono text-xs"
+                  dir="ltr"
+                  bind:value={r.destHost}
+                  placeholder="localhost"
+                  spellcheck="false"
+                  aria-label={t("profile.tunnelDestHost")}
+                  aria-invalid={tried && !r.destHost.trim()}
+                />
+                <input
+                  class="field w-20 font-mono text-xs"
+                  dir="ltr"
+                  inputmode="numeric"
+                  bind:value={r.destPort}
+                  placeholder="80"
+                  aria-label={t("profile.tunnelDestPort")}
+                  aria-invalid={tried && parsePort(r.destPort) === null}
+                />
               {/if}
               <button type="button" class="btn-icon" aria-label={t("profile.removeTunnel")} title={t("profile.removeTunnel")} onclick={() => f.tunnels.splice(i, 1)}>
                 <Icon name="x" size={14} />
               </button>
             </div>
           {/each}
-          {#if err("tunnels")}<p class="field-error">{err("tunnels")}</p>{/if}
+          {#if err("tunnels")}<p class="field-error" role="alert">{err("tunnels")}</p>{/if}
           <button
             type="button"
             class="btn btn-sm"

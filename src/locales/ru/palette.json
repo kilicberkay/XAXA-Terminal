@@ -1,15 +1,15 @@
 {
-  "palette.title": "Command Palette",
-  "palette.placeholder": "Type a command, session, tab, or snippet…",
-  "palette.results": "Commands",
-  "palette.noResults": "No matching commands",
-  "palette.tabs": "Open Tabs",
-  "palette.activeTab": "Active",
-  "palette.profiles": "SSH Sessions",
+  "palette.title": "Палитра команд",
+  "palette.placeholder": "Введите команду, сессию, вкладку или сниппет…",
+  "palette.results": "Команды",
+  "palette.noResults": "Подходящих команд нет",
+  "palette.tabs": "Открытые вкладки",
+  "palette.activeTab": "Активна",
+  "palette.profiles": "SSH-сессии",
   "palette.shiftSftp": "Shift+↵ SFTP",
-  "palette.snippets": "Snippets",
-  "palette.actions": "Actions",
-  "palette.toggleMultiExec": "Toggle Multi-exec",
-  "palette.on": "On",
-  "palette.off": "Off"
+  "palette.snippets": "Сниппеты",
+  "palette.actions": "Действия",
+  "palette.toggleMultiExec": "Переключить мульти-ввод",
+  "palette.on": "Вкл",
+  "palette.off": "Выкл"
 }

@@ -22,6 +22,5 @@
   "snippets.broadcastRun": "Run",
   "snippets.varsTitle": "Fill in values",
   "snippets.varsHelp": "This snippet has variables. The values are typed into the terminal as entered.",
-  "snippets.varsRun": "Send",
-  "snippets.varsHint": "Use {{name}} for values that are asked each time."
+  "snippets.varsRun": "Send"
 }

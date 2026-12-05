@@ -260,7 +260,12 @@
   <div class="flex h-12 shrink-0 items-center gap-2 border-b border-line ps-4 pe-2">
     <Icon name="edit" size={14} class="text-muted" />
     <h2 class="flex min-w-0 flex-1 items-center gap-1 font-mono text-sm text-fg-strong" title={path}>
-      <span class="min-w-0 truncate" dir="ltr">{path}</span>{#if dirty}<span class="shrink-0 text-warning" aria-label={t("fmEditor.unsavedMark")}>•</span>{/if}
+      {#if path.includes("/")}
+        {@const i = path.lastIndexOf("/")}
+        <span class="min-w-0 truncate text-muted" dir="ltr">{path.slice(0, i + 1)}</span><span class="shrink-0" dir="ltr">{path.slice(i + 1)}</span>
+      {:else}
+        <span class="min-w-0 truncate" dir="ltr">{path}</span>
+      {/if}{#if dirty}<span class="shrink-0 text-warning" aria-label={t("fmEditor.unsavedMark")}>•</span>{/if}
     </h2>
     {#if !loadError}
       <button type="button" class="btn btn-primary btn-sm" onclick={save} disabled={!dirty || saving || loading} title={t("fmEditor.saveTitle")}>

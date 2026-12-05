@@ -253,7 +253,8 @@ pub fn parse_filezilla_xml(text: &str) -> Vec<ImportedHost> {
                 .filter(|n| !n.is_empty())
                 .unwrap_or_else(|| host.clone());
             let username = xml_tag_text(block, "User").filter(|u| !u.is_empty());
-            let key_path = xml_tag_text(block, "Keyfile").filter(|k| !k.is_empty());
+            let key_path = xml_tag_text(block, "Keyfile")
+                .filter(|k| !k.is_empty() && !crate::profiles::is_unc_path(k));
             let group_str: Vec<&str> = folders.iter().map(String::as_str).filter(|s| !s.is_empty()).collect();
             let group = (!group_str.is_empty()).then(|| group_str.join("/"));
 
@@ -342,13 +343,25 @@ pub fn parse_mobaxterm(text: &str) -> Vec<ImportedHost> {
             fields
                 .get(14)
                 .map(|s| s.trim())
-                .filter(|s| !s.is_empty() && *s != "_Std_" && *s != "0" && *s != "1")
+                .filter(|s| {
+                    !s.is_empty()
+                        && *s != "_Std_"
+                        && *s != "0"
+                        && *s != "1"
+                        && !crate::profiles::is_unc_path(s)
+                })
                 .map(ToString::to_string)
         } else {
             fields
                 .get(7)
                 .map(|s| s.trim())
-                .filter(|s| !s.is_empty() && *s != "_Std_" && *s != "0" && *s != "1")
+                .filter(|s| {
+                    !s.is_empty()
+                        && *s != "_Std_"
+                        && *s != "0"
+                        && *s != "1"
+                        && !crate::profiles::is_unc_path(s)
+                })
                 .map(ToString::to_string)
         };
         let name = if key.is_empty() {
@@ -462,7 +475,7 @@ impl PuttySession {
             host,
             port: self.port.filter(|&p| p > 0).unwrap_or(22),
             username,
-            key_path: self.key_path.filter(|k| !k.is_empty()),
+            key_path: self.key_path.filter(|k| !k.is_empty() && !crate::profiles::is_unc_path(k)),
         })
     }
 }

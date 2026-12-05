@@ -1,6 +1,6 @@
 <script lang="ts">
   import { app, loadProfiles, openForwards, openLocal, openProfile } from "../lib/app.svelte";
-  import { has, t } from "../lib/i18n.svelte";
+  import { t } from "../lib/i18n.svelte";
   import Icon, { type IconName } from "./Icon.svelte";
   import SshConfigImport from "./SshConfigImport.svelte";
 
@@ -15,43 +15,43 @@
     { icon: "server", key: "home.newSsh", run: () => { app.editor = { profile: null }; } },
     { icon: "network", key: "home.forwards", run: openForwards },
   ];
-  const KEYS: [string, string, string?][] = [
-    ["Ctrl+K", "home.keyCommandPalette", "Command palette"],
+  const KEYS: [string, string][] = [
+    ["Ctrl+K", "home.keyCommandPalette"],
     ["Ctrl+Shift+T", "home.keyNewLocal"],
     ["Ctrl+Shift+W", "home.keyCloseTab"],
     ["Ctrl+Tab", "home.keyNextTab"],
-    ["Ctrl+Shift+Tab", "home.keyPrevTab", "Previous tab"],
+    ["Ctrl+Shift+Tab", "home.keyPrevTab"],
     ["Ctrl+Shift+D", "home.keySplit"],
     ["Ctrl+Shift+B", "home.keySidebar"],
-    ["Ctrl+Shift+L", "home.keyLockVault", "Lock vault"],
+    ["Ctrl+Shift+L", "home.keyLockVault"],
   ];
 </script>
 
-<div class="h-full overflow-y-auto bg-page">
-  <div class="mx-auto max-w-3xl px-8 py-12">
+<div class="@container h-full overflow-y-auto bg-page">
+  <div class="mx-auto max-w-3xl px-6 py-10 @md:px-8 @md:py-12">
     <h1 class="text-xl font-semibold tracking-tight text-fg-strong">
       XAXA <span class="text-primary-700 dark:text-primary-400">Terminal</span>
     </h1>
     <p class="mt-1 text-sm text-subtle">{t("home.tagline")}</p>
 
-    <div class="mt-8 grid gap-3 sm:grid-cols-3">
+    <div class="mt-8 grid gap-3 @md:grid-cols-3">
       {#each ACTIONS as a (a.key)}
         <button
           type="button"
-          class="card group p-4 text-start transition-colors hover:border-primary-500/40 hover:bg-raised"
+          class="card group min-w-0 p-4 text-start transition-colors hover:border-primary-500/40 hover:bg-raised"
           onclick={a.run}
         >
           <span class="grid size-8 place-items-center rounded-lg bg-accent-soft text-link">
             <Icon name={a.icon} />
           </span>
-          <span class="mt-3 block text-sm font-medium text-fg-strong">{t(a.key)}</span>
-          <span class="mt-0.5 block text-xs leading-4 text-muted">{t(`${a.key}Desc`)}</span>
+          <span class="mt-3 block text-sm font-medium break-words text-fg-strong">{t(a.key)}</span>
+          <span class="mt-0.5 block text-xs leading-4 break-words text-muted">{t(`${a.key}Desc`)}</span>
         </button>
       {/each}
     </div>
 
-    <div class="mt-10 grid gap-8 sm:grid-cols-[1fr_auto]">
-      <section aria-labelledby="home-recent">
+    <div class="mt-10 grid gap-8 @lg:grid-cols-[minmax(0,1fr)_auto]">
+      <section class="min-w-0" aria-labelledby="home-recent">
         <h2 id="home-recent" class="eyebrow">{t("home.recent")}</h2>
         {#if recent.length}
           <ul class="card mt-2 divide-y divide-hairline overflow-hidden">
@@ -62,9 +62,9 @@
                   class="flex h-10 w-full items-center gap-3 px-3 text-start text-sm hover:bg-wash focus-visible:-outline-offset-2"
                   onclick={() => openProfile(p, "ssh")}
                 >
-                  <Icon name="server" size={14} class="text-muted" />
+                  <Icon name="server" size={14} class="shrink-0 text-muted" />
                   <span class="min-w-0 flex-1 truncate text-fg">{p.name}</span>
-                  <span class="truncate font-mono text-xs text-muted" dir="ltr">{p.username}@{p.host}{p.port !== 22 ? `:${p.port}` : ""}</span>
+                  <span class="max-w-[50%] shrink-[2] truncate font-mono text-xs text-muted" dir="ltr">{p.username}@{p.host}{p.port !== 22 ? `:${p.port}` : ""}</span>
                 </button>
               </li>
             {/each}
@@ -89,10 +89,10 @@
       <section aria-labelledby="home-keys">
         <h2 id="home-keys" class="eyebrow">{t("home.shortcuts")}</h2>
         <dl class="mt-2 space-y-2 text-sm">
-          {#each KEYS as [k, d, fallback] (k)}
+          {#each KEYS as [k, d] (k)}
             <div class="flex items-center justify-between gap-6">
-              <dt class="text-subtle">{has(d) ? t(d) : (fallback ?? d)}</dt>
-              <dd><kbd class="kbd" dir="ltr">{k}</kbd></dd>
+              <dt class="text-subtle">{t(d)}</dt>
+              <dd class="shrink-0"><kbd class="kbd whitespace-nowrap" dir="ltr">{k}</kbd></dd>
             </div>
           {/each}
         </dl>

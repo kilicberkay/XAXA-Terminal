@@ -49,6 +49,8 @@ struct Parser<'a> {
     aliases: Vec<String>,
     /// Okunmakta olan dosyalar (döngü önleme).
     stack: Vec<PathBuf>,
+    /// Toplam dahil edilen dosya sayısı (üstel dallanmaya karşı).
+    included: usize,
 }
 
 fn parse_config(text: &str, home: &Path, self_path: Option<PathBuf>) -> Vec<SshConfigHost> {
@@ -57,6 +59,7 @@ fn parse_config(text: &str, home: &Path, self_path: Option<PathBuf>) -> Vec<SshC
         blocks: Vec::new(),
         aliases: Vec::new(),
         stack: self_path.into_iter().collect(),
+        included: 0,
     };
     p.parse(text, &[], 0);
     let mut seen: Vec<&str> = Vec::new();
@@ -113,15 +116,23 @@ impl Parser<'_> {
     }
 
     fn include(&mut self, file: &Path, ctx: &[Vec<String>], depth: usize) {
-        if depth + 1 > MAX_INCLUDE_DEPTH {
+        const MAX_INCLUDE_FILES: usize = 64;
+        const MAX_CONFIG_BYTES: u64 = 4 << 20;
+        if depth + 1 > MAX_INCLUDE_DEPTH || self.included >= MAX_INCLUDE_FILES {
             return;
         }
         let Ok(real) = std::fs::canonicalize(file) else { return };
         if self.stack.contains(&real) {
             return;
         }
+        // Özel dosyalar (/dev/zero, FIFO) ve aşırı büyük dosyalar atlanır.
+        let Ok(meta) = std::fs::metadata(&real) else { return };
+        if !meta.is_file() || meta.len() > MAX_CONFIG_BYTES {
+            return;
+        }
         // Okunamayan dosyalar OpenSSH'taki gibi sessizce atlanır.
         let Ok(bytes) = std::fs::read(&real) else { return };
+        self.included += 1;
         self.stack.push(real);
         self.parse(&String::from_utf8_lossy(&bytes), ctx, depth + 1);
         self.stack.pop();

@@ -10,13 +10,13 @@
     setMultiExec,
     type TabKind,
   } from "../lib/app.svelte";
-  import { has, t } from "../lib/i18n.svelte";
+  import { locale, t } from "../lib/i18n.svelte";
   import { toggleTheme, ui } from "../lib/settings.svelte";
   import Icon, { type IconName } from "./Icon.svelte";
 
   let { open = $bindable(false) }: { open?: boolean } = $props();
 
-  const tr = (key: string, fallback: string): string => (has(key) ? t(key) : fallback);
+  const tr = (key: string, _fallback?: string): string => t(key);
 
   const TAB_ICON: Record<TabKind, IconName> = {
     local: "terminal",
@@ -41,12 +41,15 @@
 
   let query = $state("");
   let selected = $state(0);
+  let dialogEl = $state<HTMLDialogElement>();
   let inputEl = $state<HTMLInputElement>();
   let listEl = $state<HTMLDivElement>();
+  let prevFocus: Element | null = null;
 
   function fuzzyScore(needle: string, haystack: string): number {
-    const q = needle.toLowerCase();
-    const h = haystack.toLowerCase();
+    const loc = locale();
+    const q = needle.toLocaleLowerCase(loc);
+    const h = haystack.toLocaleLowerCase(loc);
     if (!q) return 1;
     if (h.startsWith(q)) return 1000 - h.length;
     const idx = h.indexOf(q);
@@ -200,10 +203,23 @@
   });
 
   $effect(() => {
-    if (!open) return;
-    query = "";
+    const dlg = dialogEl;
+    if (!dlg) return;
+    if (open) {
+      prevFocus = document.activeElement;
+      query = "";
+      selected = 0;
+      if (!dlg.open) dlg.showModal?.();
+      void tick().then(() => inputEl?.focus());
+    } else if (dlg.open) {
+      dlg.close?.();
+    }
+  });
+
+  // Arama metni değişince seçim her zaman en iyi eşleşmeye (0) sıfırlanır
+  $effect(() => {
+    void query;
     selected = 0;
-    void tick().then(() => inputEl?.focus());
   });
 
   $effect(() => {
@@ -216,12 +232,20 @@
     el?.scrollIntoView?.({ block: "nearest" });
   });
 
+  function restoreFocus(): void {
+    const el = prevFocus;
+    prevFocus = null;
+    if (el instanceof HTMLElement && el.isConnected) void tick().then(() => el.focus());
+  }
+
   function close(): void {
     open = false;
+    restoreFocus();
   }
 
   function execute(item: PaletteItem | undefined, shift = false): void {
     if (!item) return;
+    prevFocus = null;
     open = false;
     item.run(shift);
   }
@@ -250,20 +274,23 @@
   }
 </script>
 
-{#if open}
-  <!-- svelte-ignore a11y_no_static_element_interactions -->
-  <div
-    class="fixed inset-0 z-50 flex items-start justify-center bg-black/50 px-4 pt-[12vh]"
-    onmousedown={(e) => {
-      if (e.target === e.currentTarget) close();
-    }}
-  >
-    <div
-      class="flex max-h-[70vh] w-full max-w-xl flex-col overflow-hidden rounded-xl border border-line bg-raised text-fg shadow-2xl"
-      role="dialog"
-      aria-modal="true"
-      aria-label={tr("palette.title", "Command Palette")}
-    >
+<dialog
+  bind:this={dialogEl}
+  aria-label={tr("palette.title")}
+  class="modal fixed inset-x-0 top-[12vh] mx-auto mb-auto w-[calc(100%-2rem)] max-w-xl overflow-hidden rounded-xl border border-line bg-raised p-0 text-fg shadow-2xl backdrop:bg-black/50 not-open:hidden"
+  oncancel={(e) => {
+    e.preventDefault();
+    close();
+  }}
+  onclose={() => {
+    if (open) close();
+  }}
+  onmousedown={(e) => {
+    if (e.target === e.currentTarget) close();
+  }}
+>
+  {#if open}
+    <div class="flex max-h-[70vh] flex-col">
       <div class="flex items-center gap-2 border-b border-line px-3 py-2.5">
         <Icon name="search" size={16} class="text-muted" />
         <input
@@ -275,8 +302,8 @@
           aria-controls="command-palette-list"
           aria-autocomplete="list"
           aria-activedescendant={filtered[selected] ? `palette-item-${selected}` : undefined}
-          aria-label={tr("palette.placeholder", "Type a command, session, tab, or snippet…")}
-          placeholder={tr("palette.placeholder", "Type a command, session, tab, or snippet…")}
+          aria-label={tr("palette.placeholder")}
+          placeholder={tr("palette.placeholder")}
           class="min-w-0 flex-1 bg-transparent text-sm text-fg placeholder:text-muted focus:outline-none"
           spellcheck="false"
           autocomplete="off"
@@ -289,12 +316,12 @@
         bind:this={listEl}
         id="command-palette-list"
         role="listbox"
-        aria-label={tr("palette.results", "Commands")}
+        aria-label={tr("palette.results")}
         class="min-h-0 flex-1 overflow-y-auto p-1.5"
       >
         {#if filtered.length === 0}
           <div class="px-3 py-6 text-center text-sm text-muted">
-            {tr("palette.noResults", "No matching commands")}
+            {tr("palette.noResults")}
           </div>
         {:else}
           {#each filtered as item, i (item.id)}
@@ -315,7 +342,7 @@
               <div class="min-w-0 flex-1">
                 <div class="truncate font-medium">{item.label}</div>
                 {#if item.detail}
-                  <div class="truncate font-mono text-xs text-muted">{item.detail}</div>
+                  <div class="truncate font-mono text-xs text-muted" dir="ltr">{item.detail}</div>
                 {/if}
               </div>
               <span class="shrink-0 rounded bg-surface px-1.5 py-0.5 text-[10px] text-muted">
@@ -331,5 +358,5 @@
         {/if}
       </div>
     </div>
-  </div>
-{/if}
+  {/if}
+</dialog>

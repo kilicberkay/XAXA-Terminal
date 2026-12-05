@@ -1,15 +1,15 @@
 {
-  "palette.title": "Command Palette",
-  "palette.placeholder": "Type a command, session, tab, or snippet…",
-  "palette.results": "Commands",
-  "palette.noResults": "No matching commands",
-  "palette.tabs": "Open Tabs",
-  "palette.activeTab": "Active",
-  "palette.profiles": "SSH Sessions",
+  "palette.title": "Paleta de Comandos",
+  "palette.placeholder": "Digite um comando, sessão, aba ou snippet…",
+  "palette.results": "Comandos",
+  "palette.noResults": "Nenhum comando correspondente",
+  "palette.tabs": "Abas Abertas",
+  "palette.activeTab": "Ativa",
+  "palette.profiles": "Sessões SSH",
   "palette.shiftSftp": "Shift+↵ SFTP",
   "palette.snippets": "Snippets",
-  "palette.actions": "Actions",
-  "palette.toggleMultiExec": "Toggle Multi-exec",
-  "palette.on": "On",
-  "palette.off": "Off"
+  "palette.actions": "Ações",
+  "palette.toggleMultiExec": "Alternar execução múltipla",
+  "palette.on": "Ativado",
+  "palette.off": "Desativado"
 }

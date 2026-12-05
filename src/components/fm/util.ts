@@ -39,8 +39,9 @@ export const isWinPath = (p: string): boolean => /^[A-Za-z]:/.test(p) || p.start
 
 export function joinPath(dir: string, name: string): string {
   if (dir === "") return name;
-  if (/[\\/]$/.test(dir)) return dir + name;
-  return dir + (isWinPath(dir) ? "\\" : "/") + name;
+  const win = isWinPath(dir);
+  if (win ? /[\\/]$/.test(dir) : dir.endsWith("/")) return dir + name;
+  return dir + (win ? "\\" : "/") + name;
 }
 
 /** Gezinme kökünün altındaki güvenli göreli yol bileşenleri. */
@@ -67,10 +68,13 @@ export function parentPath(p: string): string | null {
     return i <= 0 ? (t.startsWith("/") ? "/" : null) : t.slice(0, i);
   }
   const t = p.replace(/[\\/]+$/, "");
+  // Windows UNC paylaşım kökü (\\sunucu\paylaşım) daha yukarı çıkamaz.
+  if (/^\\\\[^\\/]+[\\/][^\\/]+$/.test(t)) return null;
   if (/^[A-Za-z]:$/.test(t)) return "";
   const i = Math.max(t.lastIndexOf("\\"), t.lastIndexOf("/"));
   if (i < 0) return "";
   const head = t.slice(0, i);
+  if (/^\\\\[^\\/]+$/.test(head)) return null;
   return /^[A-Za-z]:$/.test(head) ? head + "\\" : head;
 }
 
