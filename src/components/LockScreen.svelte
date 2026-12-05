@@ -83,22 +83,21 @@
   onclose={() => dialog.isConnected && dialog.showModal()}
 >
   <div
-    class="grid min-h-full place-items-center overflow-auto bg-[radial-gradient(ellipse_at_top,rgb(var(--primary-rgb)/0.14),transparent_60%)] p-6"
+    class="grid min-h-full place-items-center overflow-auto bg-[radial-gradient(ellipse_at_top,rgb(var(--primary-rgb)/0.06),transparent_55%)] p-6"
   >
-    <div class="card w-full max-w-sm overflow-hidden shadow-2xl">
-      <div class="h-1 bg-linear-to-r from-primary-400 via-primary-600 to-primary-800" aria-hidden="true"></div>
+    <div class="card w-full max-w-sm overflow-hidden shadow-xl">
       <div class="p-6">
-        <div class="mb-5 flex flex-col items-center gap-3 text-center">
+        <div class="mb-5 flex flex-col items-center gap-2.5 text-center">
           <span
-            class="grid size-12 place-items-center rounded-2xl bg-linear-to-br from-primary-500 to-primary-800 text-white shadow-lg shadow-primary-700/30"
+            class="grid size-10 place-items-center rounded-xl border border-line bg-wash text-primary-700 dark:text-primary-400"
           >
-            <Icon name={setup ? "shield" : "lock"} size={22} />
+            <Icon name={setup ? "shield" : "lock"} size={18} />
           </span>
           <div>
-            <p lang="en" class="text-[11px] font-semibold tracking-[0.2em] text-primary-700 uppercase dark:text-primary-400">
+            <p lang="en" class="text-[11px] font-medium tracking-[0.16em] text-muted uppercase">
               XAXA Terminal
             </p>
-            <h1 id="lock-title" class="mt-1 text-lg font-semibold text-fg-strong">
+            <h1 id="lock-title" class="mt-0.5 text-lg font-semibold tracking-tight text-fg-strong">
               {t(setup ? "lock.titleSetup" : app.vault === "locked" ? "lock.titleLocked" : "lock.titleOpening")}
             </h1>
           </div>
