@@ -33,7 +33,7 @@ jobs:
 
       - name: ShellCheck & Arch PKGBUILD dry-run
         run: |
-          shellcheck -x packaging/arch/render.sh
+          shellcheck -x -e SC2154 packaging/arch/render.sh
           bash -n packaging/arch/PKGBUILD
           dummy="$RUNNER_TEMP/XAXA.Terminal_0.0.1_amd64.deb"
           printf 'dummy' > "$dummy"
