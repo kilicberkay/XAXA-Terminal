@@ -517,6 +517,7 @@ impl Hop {
             rejected: rejected.clone(),
         };
         let config = Arc::new(client::Config {
+            window_size: 16 * 1024 * 1024,
             keepalive_interval: Some(KEEPALIVE),
             keepalive_max: 3,
             nodelay: true,
