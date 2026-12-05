@@ -12,5 +12,6 @@
   "transferQueue.moveDownLabel": "Переместить {name} вниз в очереди",
   "transferQueue.pauseAll": "Приостановить все",
   "transferQueue.resumeAll": "Продолжить все",
-  "transferQueue.pauseFailed": "Не удалось приостановить: {error}"
+  "transferQueue.pauseFailed": "Не удалось приостановить: {error}",
+  "transferQueue.retryFailed": "Retry failed"
 }

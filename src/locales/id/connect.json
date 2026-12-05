@@ -23,5 +23,6 @@
   "connect.enterPassword": "Masukkan kata sandi untuk <code>{target}</code>.",
   "connect.viaJump": "Server tujuan dijangkau melalui jump host ini.",
   "connect.saveToVault": "Simpan ke brankas",
-  "connect.connect": "Sambungkan"
+  "connect.connect": "Sambungkan",
+  "connect.copyFingerprint": "Copy fingerprint"
 }

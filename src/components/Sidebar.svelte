@@ -1,7 +1,7 @@
 <script lang="ts">
   import { api, type Profile } from "../lib/api";
   import { app, forgetRecent, loadProfiles, openLocal, openProfile, quickConnect, runSnippet } from "../lib/app.svelte";
-  import { isRtl, locale, rich, t } from "../lib/i18n.svelte";
+  import { has, isRtl, locale, rich, t } from "../lib/i18n.svelte";
   import { errorText, toast } from "../lib/toast.svelte";
   import ContextMenu, { type MenuItem } from "./fm/ContextMenu.svelte";
   import Icon from "./Icon.svelte";
@@ -9,18 +9,115 @@
   import SnippetsPanel from "./SnippetsPanel.svelte";
   import SshConfigImport from "./SshConfigImport.svelte";
 
+  const COLLAPSED_KEY = "xaxa.sidebarCollapsed";
+  const SHELLS_KEY = "xaxa.shellsOpen";
+  const SNIPPETS_KEY = "xaxa.snippetsOpen";
+  const WIDTH_KEY = "xaxa.sidebarWidth";
+  const MIN_WIDTH = 200;
+  const MAX_WIDTH = 420;
+  const DEFAULT_WIDTH = 256;
+
+  function loadCollapsed(): Record<string, boolean> {
+    try {
+      const v = JSON.parse(localStorage.getItem(COLLAPSED_KEY) ?? "{}");
+      if (!v || typeof v !== "object" || Array.isArray(v)) return {};
+      const out: Record<string, boolean> = {};
+      for (const [k, val] of Object.entries(v)) if (typeof val === "boolean") out[k] = val;
+      return out;
+    } catch {
+      return {};
+    }
+  }
+
+  function loadWidth(): number {
+    const raw = localStorage.getItem(WIDTH_KEY);
+    const n = raw !== null ? Number(raw) : NaN;
+    return Number.isFinite(n) ? Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, Math.round(n))) : DEFAULT_WIDTH;
+  }
+
   let search = $state("");
   let quick = $state("");
   let quickError = $state(false);
-  let collapsed = $state<Record<string, boolean>>({});
-  let shellsOpen = $state(true);
-  const SNIPPETS_KEY = "xaxa.snippetsOpen";
+  let collapsed = $state<Record<string, boolean>>(loadCollapsed());
+  let shellsOpen = $state(localStorage.getItem(SHELLS_KEY) !== "0");
   let snippetsOpen = $state(localStorage.getItem(SNIPPETS_KEY) !== "0");
+  let selectedId = $state<string | null>(null);
+  let width = $state(loadWidth());
+  let resizing = $state(false);
   let importOpen = $state(false);
+
+  const searching = $derived(search.trim().length > 0);
+
+  function toggleGroup(group: string): void {
+    collapsed[group] = !collapsed[group];
+    try {
+      localStorage.setItem(COLLAPSED_KEY, JSON.stringify(collapsed));
+    } catch {}
+  }
+
+  function toggleShells(): void {
+    shellsOpen = !shellsOpen;
+    localStorage.setItem(SHELLS_KEY, shellsOpen ? "1" : "0");
+  }
 
   function toggleSnippets(): void {
     snippetsOpen = !snippetsOpen;
     localStorage.setItem(SNIPPETS_KEY, snippetsOpen ? "1" : "0");
+  }
+
+  function profileStatus(id: string): "connected" | "connecting" | null {
+    const conns = Object.values(app.connections);
+    if (conns.some((c) => c.profileId === id && c.status === "connected")) return "connected";
+    if (
+      conns.some((c) => c.profileId === id && c.status === "connecting") ||
+      app.tabs.some((tab) => tab.req?.profileId === id && tab.connecting)
+    ) {
+      return "connecting";
+    }
+    return null;
+  }
+
+  function jumpTitle(jumpId: string): string {
+    const target = app.profiles.find((x) => x.id === jumpId)?.name;
+    if (target) {
+      return has("sidebar.jumpVia") ? t("sidebar.jumpVia", { name: target }) : `ProxyJump via ${target}`;
+    }
+    return has("sidebar.jumpBadge") ? t("sidebar.jumpBadge") : "ProxyJump";
+  }
+
+  function startResize(e: PointerEvent): void {
+    e.preventDefault();
+    resizing = true;
+    const startX = e.clientX;
+    const startW = width;
+    const dir = isRtl() ? -1 : 1;
+    const onMove = (ev: PointerEvent) => {
+      width = Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, Math.round(startW + (ev.clientX - startX) * dir)));
+    };
+    const onUp = () => {
+      resizing = false;
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
+      localStorage.setItem(WIDTH_KEY, String(width));
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
+  }
+
+  function resizeKey(e: KeyboardEvent): void {
+    const step = 16;
+    const dir = isRtl() ? -1 : 1;
+    if (e.key === "ArrowRight") {
+      e.preventDefault();
+      width = Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, width + step * dir));
+      localStorage.setItem(WIDTH_KEY, String(width));
+    } else if (e.key === "ArrowLeft") {
+      e.preventDefault();
+      width = Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, width - step * dir));
+      localStorage.setItem(WIDTH_KEY, String(width));
+    }
   }
   let menu = $state<{ x: number; y: number; items: MenuItem[]; trigger: HTMLElement | null } | null>(null);
   let deleting = $state<Profile | null>(null);
@@ -97,7 +194,11 @@
 
 </script>
 
-<aside class="flex w-64 shrink-0 flex-col border-e border-line bg-surface" aria-label={t("sidebar.sessions")}>
+<aside
+  class="relative flex shrink-0 flex-col border-e border-line bg-surface"
+  style="width: {width}px"
+  aria-label={t("sidebar.sessions")}
+>
   <div class="flex h-10 shrink-0 items-center gap-0.5 border-b border-line pe-1.5 ps-3">
     <h2 class="eyebrow flex-1">{t("sidebar.sessions")}</h2>
     <button
@@ -151,32 +252,38 @@
   <nav class="min-h-0 flex-1 overflow-y-auto p-1.5 text-sm" aria-label={t("sidebar.sessionList")}>
     {#each groups as [group, list] (group)}
       {@const showHeader = groups.length > 1 || group !== UNGROUPED}
+      {@const isExpanded = searching || !collapsed[group]}
       {#if showHeader}
         <button
           type="button"
           class="flex h-7 w-full items-center gap-1 rounded-md px-1.5 text-xs font-medium text-subtle hover:bg-wash hover:text-fg focus-visible:-outline-offset-2"
-          aria-expanded={!collapsed[group]}
-          onclick={() => (collapsed[group] = !collapsed[group])}
+          aria-expanded={isExpanded}
+          onclick={() => toggleGroup(group)}
         >
-          <Icon name={collapsed[group] ? "chevron-right" : "chevron-down"} size={14} class="text-muted rtl:-scale-x-100" />
+          <Icon name={isExpanded ? "chevron-down" : "chevron-right"} size={14} class="text-muted rtl:-scale-x-100" />
           <span class="truncate">{group || t("sidebar.ungrouped")}</span>
           <span class="ms-auto tabular-nums text-muted">{list.length}</span>
         </button>
       {/if}
-      {#if !collapsed[group] || !showHeader}
+      {#if isExpanded || !showHeader}
         <ul class="mb-1">
           {#each list as p (p.id)}
+            {@const status = profileStatus(p.id)}
+            {@const selected = selectedId === p.id}
             <li
-              class="group relative flex items-center rounded-md hover:bg-wash"
+              class="group relative flex items-center rounded-md {selected ? 'bg-accent-soft' : 'hover:bg-wash'}"
+              data-selected={selected || undefined}
               oncontextmenu={(e) => {
                 e.preventDefault();
+                selectedId = p.id;
                 openMenu(p, e.clientX, e.clientY);
               }}
             >
               <button
                 type="button"
-                class="flex min-w-0 flex-1 items-center gap-2 rounded-md py-1.5 pe-1 focus-visible:-outline-offset-2 {showHeader ? 'ps-6' : 'ps-2'}"
+                class="flex min-w-0 flex-1 items-center gap-2 rounded-md py-1.5 pe-2 focus-visible:-outline-offset-2 {showHeader ? 'ps-6' : 'ps-2'}"
                 title={t("sidebar.rowHelp", { name: p.name })}
+                onclick={() => (selectedId = p.id)}
                 ondblclick={() => openProfile(p, "ssh")}
                 onkeydown={(e) => {
                   if (e.key === "Enter") {
@@ -189,13 +296,38 @@
                   }
                 }}
               >
-                <Icon name="server" size={14} class="text-muted" />
+                <span class="relative shrink-0">
+                  <Icon name="server" size={14} class="text-muted" />
+                  {#if status}
+                    <span
+                      class="absolute -end-0.5 -bottom-0.5 size-2 rounded-full ring-1 ring-surface {status === 'connected'
+                        ? 'bg-success'
+                        : 'bg-warning animate-pulse'}"
+                      data-status={status}
+                      title={status === "connected"
+                        ? (has("sidebar.statusConnected") ? t("sidebar.statusConnected") : "Connected")
+                        : (has("sidebar.statusConnecting") ? t("sidebar.statusConnecting") : "Connecting")}
+                    ></span>
+                  {/if}
+                </span>
                 <span class="min-w-0 flex-1 text-start">
-                  <span class="block truncate leading-5 text-fg">{p.name}</span>
+                  <span class="flex items-center gap-1.5">
+                    <span class="block truncate leading-5 text-fg">{p.name}</span>
+                    {#if p.jumpProfileId}
+                      <span
+                        class="inline-flex shrink-0 items-center rounded bg-wash px-1 text-[10px] leading-4 font-medium text-muted"
+                        title={jumpTitle(p.jumpProfileId)}
+                      >
+                        {has("sidebar.jumpBadge") ? t("sidebar.jumpBadge") : "Jump"}
+                      </span>
+                    {/if}
+                  </span>
                   <span class="block truncate font-mono text-[11px] leading-4 text-muted" dir="ltr">{p.username}@{p.host}{p.port !== 22 ? `:${p.port}` : ""}</span>
                 </span>
               </button>
-              <div class="hidden shrink-0 items-center pe-1 group-focus-within:flex group-hover:flex">
+              <div
+                class="pointer-events-none absolute inset-y-0 inset-e-1 flex items-center bg-gradient-to-l from-surface via-surface/95 to-transparent ps-6 opacity-0 transition-opacity group-focus-within:pointer-events-auto group-focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100 rtl:bg-gradient-to-r"
+              >
                 <button type="button" class="btn-icon size-6" aria-label={t("sidebar.sshTerminalFor", { name: p.name })} title={t("sidebar.sshTerminal")} onclick={() => openProfile(p, "ssh")}>
                   <Icon name="terminal" size={14} />
                 </button>
@@ -250,7 +382,7 @@
         type="button"
         class="flex h-7 flex-1 items-center gap-1 rounded-md px-1.5 hover:bg-wash focus-visible:-outline-offset-2"
         aria-expanded={shellsOpen}
-        onclick={() => (shellsOpen = !shellsOpen)}
+        onclick={toggleShells}
       >
         <Icon name={shellsOpen ? "chevron-down" : "chevron-right"} size={14} class="text-muted rtl:-scale-x-100" />
         <span class="eyebrow">{t("sidebar.localTerminal")}</span>
@@ -285,6 +417,24 @@
       </ul>
     {/if}
   </div>
+
+  <!-- svelte-ignore a11y_no_noninteractive_element_interactions, a11y_no_noninteractive_tabindex -->
+  <div
+    role="separator"
+    aria-orientation="vertical"
+    aria-label={has("sidebar.resize") ? t("sidebar.resize") : "Resize sidebar"}
+    aria-valuenow={width}
+    aria-valuemin={MIN_WIDTH}
+    aria-valuemax={MAX_WIDTH}
+    tabindex="0"
+    class="absolute inset-y-0 -end-1 z-10 w-2 cursor-col-resize transition-colors hover:bg-primary-500/30 focus-visible:bg-primary-500/40 {resizing ? 'bg-primary-500/40' : ''}"
+    onpointerdown={startResize}
+    ondblclick={() => {
+      width = DEFAULT_WIDTH;
+      localStorage.setItem(WIDTH_KEY, String(width));
+    }}
+    onkeydown={resizeKey}
+  ></div>
 </aside>
 
 {#if menu}

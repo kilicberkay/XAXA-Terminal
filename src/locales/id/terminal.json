@@ -54,5 +54,7 @@
   "terminal.splitCol": "Pisah atas dan bawah",
   "terminal.connecting": "Menyambungkan…",
   "terminal.noConnection": "Tidak ada koneksi",
-  "terminal.filePanelWidth": "Lebar panel berkas"
+  "terminal.filePanelWidth": "Lebar panel berkas",
+  "terminal.multilinePasteTitle": "Paste {count} lines?",
+  "terminal.scrollToBottom": "Scroll to bottom"
 }

@@ -14,5 +14,10 @@
   "snippets.multilineHelp": "多行命令将逐行发送。",
   "snippets.executeOnEnter": "按 Enter 运行",
   "snippets.deleteTitle": "删除片段",
-  "snippets.deleteConfirm": "将删除片段“{name}”。"
+  "snippets.deleteConfirm": "将删除片段“{name}”。",
+  "snippets.search": "Filter snippets",
+  "snippets.searchPlaceholder": "Filter snippets…",
+  "snippets.noMatch": "No matching snippets.",
+  "snippets.confirmBroadcast": "Broadcast to all panes?",
+  "snippets.broadcastRun": "Run"
 }

@@ -28,5 +28,10 @@
   "sidebar.localTerminalShortcut": "طرفية محلية ({keys})",
   "sidebar.noShells": "لم يُعثر على صَدَفات",
   "sidebar.deleteTitle": "حذف الجلسة",
-  "sidebar.deleteConfirm": "ستُحذف الجلسة <b>{name}</b> وكلمة مرورها المحفوظة في الخزنة. لا يمكن التراجع عن ذلك."
+  "sidebar.deleteConfirm": "ستُحذف الجلسة <b>{name}</b> وكلمة مرورها المحفوظة في الخزنة. لا يمكن التراجع عن ذلك.",
+  "sidebar.statusConnected": "Connected",
+  "sidebar.statusConnecting": "Connecting",
+  "sidebar.jumpBadge": "Jump",
+  "sidebar.jumpVia": "ProxyJump via {name}",
+  "sidebar.resize": "Resize sidebar"
 }

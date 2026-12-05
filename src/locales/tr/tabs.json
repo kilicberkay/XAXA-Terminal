@@ -10,5 +10,7 @@
   "tabs.newLocalShortcut": "Yeni yerel terminal ({keys})",
   "tabs.multiExecHelp": "Çoklu komut: bir terminale yazılan tüm seçili terminallere gider",
   "tabs.multiExec": "Çoklu komut",
-  "tabs.forwards": "Port yönlendirme"
+  "tabs.forwards": "Port yönlendirme",
+  "tabs.broadcasting": "Çoklu komut etkin",
+  "tabs.activity": "Yeni etkinlik"
 }

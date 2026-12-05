@@ -71,15 +71,22 @@
 
 <Modal bind:open title={t("security.khTitle")} width="max-w-2xl" onclose={() => (query = "")}>
   <div class="space-y-3">
-    <div class="relative">
-      <Icon name="search" size={14} class="pointer-events-none absolute start-2.5 top-1/2 -translate-y-1/2 text-muted" />
-      <input
-        class="field ps-8"
-        type="search"
-        placeholder={t("security.khSearch")}
-        aria-label={t("security.khSearchLabel")}
-        bind:value={query}
-      />
+    <div class="flex items-center gap-2">
+      <div class="relative flex-1">
+        <Icon name="search" size={14} class="pointer-events-none absolute start-2.5 top-1/2 -translate-y-1/2 text-muted" />
+        <input
+          class="field ps-8"
+          type="search"
+          placeholder={t("security.khSearch")}
+          aria-label={t("security.khSearchLabel")}
+          bind:value={query}
+        />
+      </div>
+      {#if hosts.length}
+        <span class="badge shrink-0" data-testid="kh-count">
+          {query.trim() ? `${shown.length} / ${hosts.length}` : hosts.length}
+        </span>
+      {/if}
     </div>
     {#if loading && !hosts.length}
       <p class="empty" role="status"><Icon name="refresh" class="animate-spin" />{t("security.loading")}</p>
@@ -87,6 +94,7 @@
       <div class="empty" role="alert">
         <Icon name="alert" class="text-danger" />
         <p class="text-danger">{t("security.khLoadFailed", { error: loadError })}</p>
+        <button type="button" class="btn btn-sm mt-1" onclick={load}>{t("common.retry")}</button>
       </div>
     {:else if !hosts.length}
       <div class="empty">

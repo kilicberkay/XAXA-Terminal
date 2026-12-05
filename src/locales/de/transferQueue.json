@@ -12,5 +12,6 @@
   "transferQueue.moveDownLabel": "{name} in der Warteschlange nach unten",
   "transferQueue.pauseAll": "Alle pausieren",
   "transferQueue.resumeAll": "Alle fortsetzen",
-  "transferQueue.pauseFailed": "Pausieren fehlgeschlagen: {error}"
+  "transferQueue.pauseFailed": "Pausieren fehlgeschlagen: {error}",
+  "transferQueue.retryFailed": "Retry failed"
 }

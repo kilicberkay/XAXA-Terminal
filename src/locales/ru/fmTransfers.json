@@ -19,5 +19,6 @@
   "fmTransfers.cancelLabel": "Отменить передачу {name}",
   "fmTransfers.cancel": "Отмена",
   "fmTransfers.log": "Журнал передач",
-  "fmTransfers.noLog": "В этом сеансе ещё нет записей о передачах."
+  "fmTransfers.noLog": "В этом сеансе ещё нет записей о передачах.",
+  "fmTransfers.overallProgress": "Overall transfer progress"
 }

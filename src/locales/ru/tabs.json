@@ -10,5 +10,7 @@
   "tabs.newLocalShortcut": "Новый локальный терминал ({keys})",
   "tabs.multiExecHelp": "Мультивыполнение: ввод в одном терминале отправляется во все выбранные терминалы",
   "tabs.multiExec": "Мультивыполнение",
-  "tabs.forwards": "Проброс портов"
+  "tabs.forwards": "Проброс портов",
+  "tabs.broadcasting": "Multi-exec active",
+  "tabs.activity": "New activity"
 }

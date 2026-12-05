@@ -23,5 +23,6 @@
   "connect.enterPassword": "أدخل كلمة المرور لـ <code>{target}</code>.",
   "connect.viaJump": "يتم الوصول إلى الخادم الهدف عبر هذا الخادم الوسيط.",
   "connect.saveToVault": "حفظ في الخزنة",
-  "connect.connect": "اتصال"
+  "connect.connect": "اتصال",
+  "connect.copyFingerprint": "Copy fingerprint"
 }

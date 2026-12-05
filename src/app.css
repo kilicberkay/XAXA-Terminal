@@ -127,7 +127,7 @@
     --fg-strong: var(--color-white);
     --fg-2: var(--color-zinc-200);
     --fg-3: var(--color-zinc-300);
-    --subtle: var(--color-zinc-400);
+    --subtle: var(--color-zinc-300);
     --muted: var(--color-zinc-400);
     --link: var(--color-primary-400);
     --danger: var(--color-red-400);
@@ -136,7 +136,7 @@
     --surface: var(--color-zinc-900);
     --raised: #1f1f23;
     --line: var(--color-zinc-800);
-    --line-2: var(--color-zinc-800);
+    --line-2: var(--color-zinc-700);
     --hairline: color-mix(in oklab, var(--color-white) 7%, transparent);
     --wash: color-mix(in oklab, var(--color-white) 6%, transparent);
     --danger-soft: color-mix(in oklab, var(--color-red-500) 12%, transparent);
@@ -450,7 +450,7 @@
 @layer components {
   /* Düğmeler */
   .btn {
-    @apply inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-lg border px-3 text-sm font-medium whitespace-nowrap select-none;
+    @apply inline-flex h-8 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg border px-3 text-sm font-medium whitespace-nowrap select-none active:scale-[0.98];
     border-color: var(--btn-border);
     background-color: var(--btn-bg);
     color: var(--fg-2);
@@ -458,7 +458,8 @@
     transition:
       background-color 120ms var(--ease-smooth),
       border-color 120ms var(--ease-smooth),
-      color 120ms var(--ease-smooth);
+      color 120ms var(--ease-smooth),
+      transform 120ms var(--ease-smooth);
   }
   .btn:hover {
     border-color: var(--btn-border-hover);
@@ -510,7 +511,7 @@
     @apply h-6 gap-1 rounded-md px-2 text-xs;
   }
   .btn-icon {
-    @apply inline-flex size-7 shrink-0 items-center justify-center rounded-md text-subtle transition-colors hover:bg-wash hover:text-fg disabled:pointer-events-none disabled:opacity-40;
+    @apply inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-subtle transition-[color,background-color,transform] hover:bg-wash hover:text-fg active:scale-[0.98] disabled:pointer-events-none disabled:opacity-40;
   }
   .btn-icon[aria-pressed="true"] {
     @apply bg-accent-soft text-link;

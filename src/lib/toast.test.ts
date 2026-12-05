@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { dismiss, errorText, toasts, toast } from "./toast.svelte";
+import { dismiss, errorText, pauseToast, resumeToast, toasts, toast } from "./toast.svelte";
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -54,6 +54,31 @@ describe("toast", () => {
     // elle kapatılanın zamanlayıcısı sonradan başka bildirimi silmez
     vi.advanceTimersByTime(3499);
     expect(toasts.map((t) => t.id)).toEqual([b]);
+  });
+
+  it("aynı etkin mesajı ve türü tekilleştirir ve zamanlayıcıyı sıfırlar", () => {
+    toast("Tekrar", "info", 2000);
+    vi.advanceTimersByTime(1500);
+    toast("Tekrar", "info", 2000);
+    expect(toasts).toHaveLength(1);
+    vi.advanceTimersByTime(1500);
+    expect(toasts).toHaveLength(1);
+    vi.advanceTimersByTime(500);
+    expect(toasts).toHaveLength(0);
+  });
+
+  it("pauseToast ve resumeToast kalan süreyi koruyarak zamanlayıcıyı duraklatır", () => {
+    toast("Bekle", "info", 2000);
+    const id = toasts[0].id;
+    vi.advanceTimersByTime(1200);
+    pauseToast(id);
+    vi.advanceTimersByTime(10_000);
+    expect(toasts).toHaveLength(1);
+    resumeToast(id);
+    vi.advanceTimersByTime(799);
+    expect(toasts).toHaveLength(1);
+    vi.advanceTimersByTime(1);
+    expect(toasts).toHaveLength(0);
   });
 });
 

@@ -42,5 +42,15 @@
   "fmEditor.reviewConflict": "Sunucudaki dosya değişti. Yerel taslak korundu.",
   "fmEditor.reviewCopy": "Taslağı kopyala",
   "fmEditor.reviewDiscard": "Taslağı sil",
-  "fmEditor.reviewDiscardConfirm": "Yerel düzenleme kopyası silinsin mi?"
+  "fmEditor.reviewDiscardConfirm": "Yerel düzenleme kopyası silinsin mi?",
+  "fmEditor.findLabel": "Dosyada ara",
+  "fmEditor.findPlaceholder": "Ara…",
+  "fmEditor.findPrev": "Önceki eşleşme",
+  "fmEditor.findNext": "Sonraki eşleşme",
+  "fmEditor.findClose": "Aramayı kapat",
+  "fmEditor.cursorPos": "Satır {line}, Sütun {col}",
+  "fmEditor.wrap": "Satır kaydır",
+  "fmEditor.reviewCopied": "Kopyalandı",
+  "fmEditor.reviewDiscardTitle": "Sunucuya kaydetmeden yerel taslağı sil",
+  "fmEditor.reviewNoChanges": "Henüz değişiklik algılanmadı"
 }

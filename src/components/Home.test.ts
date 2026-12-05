@@ -110,10 +110,36 @@ describe("Home", () => {
   it("kısayol listesini gösterir", () => {
     render(Home);
     const keys = within(screen.getByRole("region", { name: "Kısayollar" }));
+    expect(keys.getByText("Ctrl+K")).toBeTruthy();
     expect(keys.getByText("Ctrl+Shift+T")).toBeTruthy();
     expect(keys.getByText("Yeni yerel terminal")).toBeTruthy();
-    expect(keys.getByText("Ctrl+B")).toBeTruthy();
-    expect(keys.getAllByRole("definition")).toHaveLength(5);
+    expect(keys.getByText("Ctrl+Shift+Tab")).toBeTruthy();
+    expect(keys.getByText("Ctrl+Shift+B")).toBeTruthy();
+    expect(keys.getByText("Ctrl+Shift+L")).toBeTruthy();
+    expect(keys.getAllByRole("definition")).toHaveLength(8);
+  });
+
+  it("hiç profil yokken yeni SSH ve ~/.ssh/config içe aktarma düğmelerini gösterir", async () => {
+    mockApi({ ssh_config_hosts: () => [] });
+    app.profiles = [];
+    render(Home);
+    const sec = recentSection();
+    await fireEvent.click(within(sec).getByRole("button", { name: "Yeni SSH oturumu" }));
+    expect(app.editor).toEqual({ profile: null });
+    await fireEvent.click(within(sec).getByRole("button", { name: "~/.ssh/config'den içe aktar" }));
+    await flush();
+    expect(screen.getByRole("dialog", { name: "~/.ssh/config içe aktar" })).toBeTruthy();
+  });
+
+  it("son kullanılan kartında varsayılan olmayan portu gösterir", () => {
+    app.profiles = [{ ...prof("a", "alfa", "a.example"), port: 2222 }, prof("b", "beta", "b.example")];
+    app.recent = ["a", "b"];
+    render(Home);
+    const items = within(recentSection()).getAllByRole("button");
+    expect(items.map((b) => b.textContent?.replace(/\s+/g, " ").trim())).toEqual([
+      "alfa root@a.example:2222",
+      "beta root@b.example",
+    ]);
   });
 
   it("tüm denetimlerin erişilebilir adı var (boş ve dolu son kullanılanlar)", () => {

@@ -14,5 +14,10 @@
   "snippets.multilineHelp": "Los comandos de varias líneas se envían línea por línea.",
   "snippets.executeOnEnter": "Ejecutar con Intro",
   "snippets.deleteTitle": "Eliminar fragmento",
-  "snippets.deleteConfirm": "Se eliminará el fragmento “{name}”."
+  "snippets.deleteConfirm": "Se eliminará el fragmento “{name}”.",
+  "snippets.search": "Filter snippets",
+  "snippets.searchPlaceholder": "Filter snippets…",
+  "snippets.noMatch": "No matching snippets.",
+  "snippets.confirmBroadcast": "Broadcast to all panes?",
+  "snippets.broadcastRun": "Run"
 }

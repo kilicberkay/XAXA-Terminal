@@ -134,6 +134,30 @@ describe("ConnectDialogs — sunucu anahtarı", () => {
     expect(btn("Anahtarı değiştir ve bağlan").disabled).toBe(true);
   });
 
+  it("bilinmeyen anahtar: İptal autofocus taşır (Güven taşımaz) ve parmak izi kopyalanabilir", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    render(ConnectDialogs);
+    await ask({ type: "hostKeyUnknown", info: hostKey });
+    expect(btn("İptal").hasAttribute("autofocus")).toBe(true);
+    expect(btn("Güven ve bağlan").hasAttribute("autofocus")).toBe(false);
+    await fireEvent.click(btn("Parmak izini kopyala"));
+    await flush();
+    expect(writeText).toHaveBeenCalledExactlyOnceWith("SHA256:NEWfp+abc/123");
+    Reflect.deleteProperty(navigator, "clipboard");
+  });
+
+  it("değişen anahtar: parmak izi kopyalanabilir", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    render(ConnectDialogs);
+    await ask({ type: "hostKeyChanged", info: hostKey, previous: "SHA256:OLDfp" });
+    await fireEvent.click(btn("Parmak izini kopyala"));
+    await flush();
+    expect(writeText).toHaveBeenCalledExactlyOnceWith("SHA256:NEWfp+abc/123");
+    Reflect.deleteProperty(navigator, "clipboard");
+  });
+
   it("erişilebilirlik: anahtar diyalogları", async () => {
     render(ConnectDialogs);
     await ask({ type: "hostKeyUnknown", info: hostKey });
@@ -161,6 +185,11 @@ describe("ConnectDialogs — parola istemi", () => {
     expect(screen.getByRole("dialog", { name: "Parola" })).toBeTruthy();
     expect(screen.getByText(/için parolayı girin\./)).toBeTruthy();
     const input = screen.getByLabelText("Parola", { selector: "input" }) as HTMLInputElement;
+    expect(input.type).toBe("password");
+    // PasswordInput Göster/Gizle düğmesi
+    await fireEvent.click(btn("Parola: göster"));
+    expect(input.type).toBe("text");
+    await fireEvent.click(btn("Parola: gizle"));
     expect(input.type).toBe("password");
     expect(btn("Bağlan").disabled).toBe(true);
     await fireEvent.input(input, { target: { value: "hunter2" } });

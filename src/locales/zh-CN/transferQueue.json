@@ -12,5 +12,6 @@
   "transferQueue.moveDownLabel": "在队列中下移 {name}",
   "transferQueue.pauseAll": "全部暂停",
   "transferQueue.resumeAll": "全部继续",
-  "transferQueue.pauseFailed": "无法暂停：{error}"
+  "transferQueue.pauseFailed": "无法暂停：{error}",
+  "transferQueue.retryFailed": "Retry failed"
 }

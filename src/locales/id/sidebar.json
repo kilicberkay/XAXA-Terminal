@@ -28,5 +28,10 @@
   "sidebar.localTerminalShortcut": "Terminal lokal ({keys})",
   "sidebar.noShells": "Shell tidak ditemukan",
   "sidebar.deleteTitle": "Hapus sesi",
-  "sidebar.deleteConfirm": "Sesi <b>{name}</b> beserta kata sandi tersimpannya di brankas akan dihapus. Tindakan ini tidak dapat dibatalkan."
+  "sidebar.deleteConfirm": "Sesi <b>{name}</b> beserta kata sandi tersimpannya di brankas akan dihapus. Tindakan ini tidak dapat dibatalkan.",
+  "sidebar.statusConnected": "Connected",
+  "sidebar.statusConnecting": "Connecting",
+  "sidebar.jumpBadge": "Jump",
+  "sidebar.jumpVia": "ProxyJump via {name}",
+  "sidebar.resize": "Resize sidebar"
 }

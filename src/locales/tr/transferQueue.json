@@ -12,5 +12,6 @@
   "transferQueue.moveDownLabel": "{name} aktarımını sırada aşağı taşı",
   "transferQueue.pauseAll": "Tümünü duraklat",
   "transferQueue.resumeAll": "Tümünü sürdür",
-  "transferQueue.pauseFailed": "Duraklatılamadı: {error}"
+  "transferQueue.pauseFailed": "Duraklatılamadı: {error}",
+  "transferQueue.retryFailed": "Başarısızları yeniden dene"
 }

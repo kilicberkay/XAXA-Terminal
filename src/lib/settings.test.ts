@@ -39,6 +39,9 @@ const DEFAULTS = {
   overwritePolicy: "ask",
   confirmTransfer: true,
   rightClickPaste: false,
+  fontFamily: "",
+  terminalScheme: "default",
+  confirmMultilinePaste: true,
 };
 
 beforeEach(() => {
@@ -85,6 +88,9 @@ describe("yükleme", () => {
       overwritePolicy: "newer",
       confirmTransfer: false,
       rightClickPaste: true,
+      fontFamily: "JetBrainsMono Nerd Font",
+      terminalScheme: "dracula",
+      confirmMultilinePaste: false,
     };
     expect({ ...(await load(v)).settings }).toEqual(v);
   });

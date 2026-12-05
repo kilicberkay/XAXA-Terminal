@@ -21,5 +21,11 @@
   "sshImport.importCount": {
     "other": "Impor {count} sesi"
   },
-  "sshImport.import": "Impor"
+  "sshImport.import": "Impor",
+  "sshImport.defaultUser": "Default username",
+  "sshImport.searchLabel": "Filter hosts",
+  "sshImport.searchPlaceholder": "Filter hosts…",
+  "sshImport.noMatch": "No hosts match your filter.",
+  "sshImport.selectAll": "Select all",
+  "sshImport.deselectAll": "Deselect all"
 }

@@ -67,6 +67,8 @@ export interface Tab {
   /** Hızlı bağlantı için "Bu oturumu kaydet" önerisi gösterilsin mi */
   offerSave: boolean;
   reconnect: Reconnect | null;
+  /** Arka plan sekmesinde terminal zili çaldı mı */
+  bell?: boolean;
 }
 
 export interface Connection {
@@ -326,16 +328,46 @@ export function openProfile(p: Profile, kind: "ssh" | "sftp"): Promise<void> {
   return Promise.resolve();
 }
 
-/** `user@host[:port]` biçimini parola ile açar; biçim hatalıysa false */
-export function quickConnect(text: string): boolean {
-  const m = /^([^@\s]+)@(\[[^\]\s]+\]|[^:\s@]+)(?::(\d{1,5}))?$/.exec(text.trim());
-  const port = m?.[3] ? Number(m[3]) : 22;
-  if (!m || port < 1 || port > 65535) return false;
+function parseQuickConnect(raw: string): { username: string; host: string; port: number } | null {
+  let s = raw.trim();
+  if (!s) return null;
+  let flagPort: number | null = null;
+  if (/^ssh\s+/i.test(s)) {
+    const tokens = s.replace(/^ssh\s+/i, "").trim().split(/\s+/);
+    const rest: string[] = [];
+    for (let i = 0; i < tokens.length; i++) {
+      const tok = tokens[i];
+      if (tok === "-p") {
+        const next = tokens[++i];
+        if (!next || !/^\d{1,5}$/.test(next)) return null;
+        flagPort = Number(next);
+      } else if (/^-p\d{1,5}$/.test(tok)) {
+        flagPort = Number(tok.slice(2));
+      } else {
+        rest.push(tok);
+      }
+    }
+    if (rest.length !== 1) return null;
+    s = rest[0];
+  }
+  const m = /^([^@\s]+)@(\[[^\]\s]+\]|[^:\s@]+)(?::(\d{1,5}))?$/.exec(s);
+  if (!m) return null;
+  if (flagPort !== null && m[3]) return null;
+  const port = flagPort ?? (m[3] ? Number(m[3]) : 22);
+  if (port < 1 || port > 65535) return null;
   const host = m[2].replace(/^\[|\]$/g, "");
+  return { username: m[1], host, port };
+}
+
+/** `user@host[:port]` veya `ssh [-p port] user@host [-p port]` biçimini parola ile açar; biçim hatalıysa false */
+export function quickConnect(text: string): boolean {
+  const parsed = parseQuickConnect(text);
+  if (!parsed) return false;
+  const { username, host, port } = parsed;
   const req: ConnectRequest = {
     host,
     port,
-    username: m[1],
+    username,
     auth: "password",
     keyPath: null,
     profileId: null,
@@ -344,7 +376,7 @@ export function quickConnect(text: string): boolean {
     jumpProfileId: null,
     jumpSecret: null,
   };
-  void connectTab(addTab({ kind: "ssh", title: `${m[1]}@${host}`, req, offerSave: true }));
+  void connectTab(addTab({ kind: "ssh", title: `${username}@${host}`, req, offerSave: true }));
   return true;
 }
 
@@ -385,6 +417,21 @@ export function closeOtherTabs(id: string): void {
 export function closeTabsAfter(id: string): void {
   const i = app.order.indexOf(id);
   if (i >= 0) for (const other of app.order.slice(i + 1)) closeTab(other);
+}
+
+export function closeAllTabs(): void {
+  for (const id of [...app.order]) closeTab(id);
+}
+
+export function renameTab(id: string, title: string): void {
+  const clean = title.trim();
+  if (!clean) return;
+  const t = app.tabs.find((x) => x.id === id);
+  if (t) t.title = clean;
+}
+
+export function setTabBell(tab: Tab, on: boolean): void {
+  tab.bell = on;
 }
 
 /** Aynı kabuğu ya da aynı sunucuyu yeni sekmede açar (kayıtlı profil varsa profilden) */
@@ -438,6 +485,13 @@ export function closePane(tab: Tab, paneId: string): void {
 export const focusPane = (tab: Tab, pane: Pane): void => {
   tab.focusedPane = pane.id;
 };
+export function focusAdjacentPane(tab: Tab, delta: number): void {
+  const n = tab.panes.length;
+  if (n <= 1) return;
+  const i = tab.panes.findIndex((p) => p.id === tab.focusedPane);
+  const next = i < 0 ? 0 : (((i + delta) % n) + n) % n;
+  tab.focusedPane = tab.panes[next].id;
+}
 export const setPaneTerm = (pane: Pane, termId: string): void => {
   pane.termId = termId;
 };
@@ -502,7 +556,13 @@ const allPanes = (): Pane[] => app.tabs.flatMap((t) => t.panes);
 
 export function setMultiExec(on: boolean): void {
   app.multiExec = on;
-  if (on) for (const p of allPanes()) p.joined = true;
+  if (on) {
+    const active = activeTab();
+    for (const t of app.tabs) {
+      const isActive = t === active;
+      for (const p of t.panes) p.joined = isActive;
+    }
+  }
 }
 
 export const joinedCount = (): number => allPanes().filter((p) => p.joined && p.termId).length;
@@ -764,6 +824,10 @@ function flushSession(): void {
 addEventListener("beforeunload", flushSession);
 
 $effect.root(() => {
+  $effect(() => {
+    const t = activeTab();
+    if (t?.bell) t.bell = false;
+  });
   let timer: ReturnType<typeof setTimeout> | undefined;
   $effect(() => {
     clearTimeout(timer);

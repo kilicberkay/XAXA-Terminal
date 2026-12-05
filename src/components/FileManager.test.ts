@@ -772,4 +772,65 @@ describe("FileManager: gizli sekme bırakma koruması ve yer imi sıfırlama", (
     await flush();
     expect(select.value).toBe("-1");
   });
+
+  it("OS sürükle-bırak enter/over/leave görsel katmanı yalnızca görünür uzak panelde gösterir", async () => {
+    osDrop.tauri = true;
+    const { container } = await setup();
+    const box = pane("Uzak").parentElement!;
+    vi.spyOn(box, "getBoundingClientRect").mockReturnValue({
+      left: 100, right: 400, top: 0, bottom: 300, width: 300, height: 300, x: 100, y: 0, toJSON: () => ({}),
+    });
+
+    osDrop.cb?.({ payload: { type: "enter", paths: [], position: { toLogical: () => ({ x: 200, y: 100 }) } } });
+    await flush();
+    expect(screen.getByText("Yüklemek için dosyaları bırakın")).toBeTruthy();
+
+    osDrop.cb?.({ payload: { type: "over", paths: [], position: { toLogical: () => ({ x: 10, y: 100 }) } } });
+    await flush();
+    expect(screen.queryByText("Yüklemek için dosyaları bırakın")).toBeNull();
+
+    osDrop.cb?.({ payload: { type: "over", paths: [], position: { toLogical: () => ({ x: 200, y: 100 }) } } });
+    await flush();
+    expect(screen.getByText("Yüklemek için dosyaları bırakın")).toBeTruthy();
+
+    osDrop.cb?.({ payload: { type: "leave", paths: [], position: { toLogical: () => ({ x: 200, y: 100 }) } } });
+    await flush();
+    expect(screen.queryByText("Yüklemek için dosyaları bırakın")).toBeNull();
+
+    // Gizli sekmede gösterilmez
+    (container as HTMLElement).style.visibility = "hidden";
+    osDrop.cb?.({ payload: { type: "enter", paths: [], position: { toLogical: () => ({ x: 200, y: 100 }) } } });
+    await flush();
+    expect(screen.queryByText("Yüklemek için dosyaları bırakın")).toBeNull();
+  });
+
+  it("çift panel ok düğmeleri seçim yokken devre dışı, seçimle sayı rozeti gösterir", async () => {
+    await setup();
+    const upBtn = screen.getByRole("button", { name: "Yükle" }) as HTMLButtonElement;
+    const dlBtn = screen.getByRole("button", { name: "İndir" }) as HTMLButtonElement;
+    expect(upBtn.disabled).toBe(true);
+    expect(dlBtn.disabled).toBe(true);
+
+    await fireEvent.click(rowIn("Yerel", "a.txt"));
+    await fireEvent.click(rowIn("Yerel", "c.txt"), { ctrlKey: true });
+    expect(upBtn.disabled).toBe(false);
+    expect(upBtn.textContent?.trim()).toBe("2");
+
+    await fireEvent.click(rowIn("Uzak", "b.txt"));
+    expect(dlBtn.disabled).toBe(false);
+    expect(dlBtn.textContent?.trim()).toBe("1");
+  });
+
+  it("yer imleri tek panelde de çalışır ve seçim değişince anında gider", async () => {
+    const view = await setup({ layout: "single", bookmarkScope: "single-bm" });
+    await goTo("Uzak", "/var/log");
+    await fireEvent.click(screen.getByRole("button", { name: "Yer imi ekle" }));
+    view.unmount();
+
+    await setup({ layout: "single", bookmarkScope: "single-bm" });
+    expect(pathOf("Uzak")).toBe("/srv");
+    await fireEvent.change(screen.getByRole("combobox", { name: "Yer imleri" }), { target: { value: "0" } });
+    await flush();
+    expect(pathOf("Uzak")).toBe("/var/log");
+  });
 });

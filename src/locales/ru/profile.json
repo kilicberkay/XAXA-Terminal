@@ -35,5 +35,12 @@
   "profile.savePassword": "Сохранить пароль в хранилище",
   "profile.secretHelp": "Хранится в хранилище, зашифрованном вашим мастер-паролем; при подключении запрашиваться не будет.",
   "profile.hasSecret": "Пароль сохранён в хранилище",
-  "profile.clearSecret": "Удалить сохранённый пароль"
+  "profile.clearSecret": "Удалить сохранённый пароль",
+  "profile.secretRequired": "Password is required when saving to vault",
+  "profile.unsavedChanges": "You have unsaved changes. Discard them?",
+  "profile.keepEditing": "Keep editing",
+  "profile.discard": "Discard",
+  "profile.publicKeyWarning": "This looks like a public key (.pub). Select the private key file instead.",
+  "profile.clearSecretConfirm": "Delete saved password?",
+  "profile.saveAndConnect": "Save & Connect"
 }

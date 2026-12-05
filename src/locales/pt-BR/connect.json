@@ -23,5 +23,6 @@
   "connect.enterPassword": "Digite a senha de <code>{target}</code>.",
   "connect.viaJump": "O servidor de destino é acessado por meio deste host de salto.",
   "connect.saveToVault": "Salvar no cofre",
-  "connect.connect": "Conectar"
+  "connect.connect": "Conectar",
+  "connect.copyFingerprint": "Copy fingerprint"
 }

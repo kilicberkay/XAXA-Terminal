@@ -10,5 +10,7 @@
   "tabs.newLocalShortcut": "Terminal lokal baru ({keys})",
   "tabs.multiExecHelp": "Multi-eksekusi: input yang diketik di satu terminal dikirim ke semua terminal yang dipilih",
   "tabs.multiExec": "Multi-eksekusi",
-  "tabs.forwards": "Penerusan port"
+  "tabs.forwards": "Penerusan port",
+  "tabs.broadcasting": "Multi-exec active",
+  "tabs.activity": "New activity"
 }

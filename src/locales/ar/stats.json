@@ -56,5 +56,12 @@
   "stats.sessionsTitle": "الجلسات: {users}",
   "stats.sessions": "الجلسات",
   "stats.diskTitle": "{mount}: مستخدم {value} ({pct}) · {used} / {total}",
-  "stats.diskUsage": "استخدام القرص {mount}"
+  "stats.diskUsage": "استخدام القرص {mount}",
+  "stats.details": "Server details",
+  "stats.toggleDetails": "Toggle server details",
+  "stats.refresh": "Refresh",
+  "stats.load1m": "Load 1m",
+  "stats.network": "Network",
+  "stats.uptimeLabel": "Uptime",
+  "stats.disks": "Disks"
 }

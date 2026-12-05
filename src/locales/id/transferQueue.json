@@ -12,5 +12,6 @@
   "transferQueue.moveDownLabel": "Turunkan {name} dalam antrean",
   "transferQueue.pauseAll": "Jeda semua",
   "transferQueue.resumeAll": "Lanjutkan semua",
-  "transferQueue.pauseFailed": "Tidak dapat menjeda: {error}"
+  "transferQueue.pauseFailed": "Tidak dapat menjeda: {error}",
+  "transferQueue.retryFailed": "Retry failed"
 }

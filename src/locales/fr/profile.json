@@ -35,5 +35,12 @@
   "profile.savePassword": "Enregistrer le mot de passe dans le coffre",
   "profile.secretHelp": "Stocké dans le coffre, chiffré avec votre mot de passe principal ; il ne vous sera pas demandé à la connexion.",
   "profile.hasSecret": "Mot de passe enregistré dans le coffre",
-  "profile.clearSecret": "Supprimer le mot de passe enregistré"
+  "profile.clearSecret": "Supprimer le mot de passe enregistré",
+  "profile.secretRequired": "Password is required when saving to vault",
+  "profile.unsavedChanges": "You have unsaved changes. Discard them?",
+  "profile.keepEditing": "Keep editing",
+  "profile.discard": "Discard",
+  "profile.publicKeyWarning": "This looks like a public key (.pub). Select the private key file instead.",
+  "profile.clearSecretConfirm": "Delete saved password?",
+  "profile.saveAndConnect": "Save & Connect"
 }

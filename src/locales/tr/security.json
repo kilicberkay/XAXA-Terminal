@@ -56,5 +56,6 @@
   "security.newPassword": "Yeni ana parola",
   "security.filePassword": "Dosya parolası",
   "security.change": "Değiştir",
-  "security.export": "Dışa aktar"
+  "security.export": "Dışa aktar",
+  "security.lockNow": "Kasayı şimdi kilitle"
 }

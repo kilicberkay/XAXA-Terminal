@@ -236,16 +236,37 @@ describe("TabBar — araç düğmeleri", () => {
     expect(tabButton("Yerel terminal").getAttribute("aria-current")).toBe("page");
   });
 
-  it("Çoklu komut açılınca tüm bölmeler katılır; tekrar tıklayınca kapanır", async () => {
+  it("Çoklu komut açılınca yalnızca etkin sekmenin bölmeleri katılır ve rozet görünür; tekrar tıklayınca kapanır", async () => {
     render(TabBar);
     const btn = screen.getByRole("button", { name: "Çoklu komut" });
     expect(btn.getAttribute("aria-pressed")).toBe("false");
     await fireEvent.click(btn);
     expect(app.multiExec).toBe(true);
     expect(btn.getAttribute("aria-pressed")).toBe("true");
-    expect(app.tabs.flatMap((t) => t.panes).every((p) => p.joined)).toBe(true);
+    // Etkin sekme t1 (bash) katılır; arka plandaki t2 (web-1) katılmaz
+    expect(app.tabs[0].panes.every((p) => p.joined)).toBe(true);
+    expect(app.tabs[1].panes.every((p) => !p.joined)).toBe(true);
+    expect(tabGroup("bash").querySelector("[data-broadcast-badge]")).not.toBeNull();
+    expect(tabGroup("web-1").querySelector("[data-broadcast-badge]")).toBeNull();
     await fireEvent.click(btn);
     expect(app.multiExec).toBe(false);
+    expect(tabGroup("bash").querySelector("[data-broadcast-badge]")).toBeNull();
+  });
+
+  it("arka plan sekmesinde bell etkinliği nokta gösterir, etkinleşince gizlenir", async () => {
+    app.tabs[1].bell = true;
+    render(TabBar);
+    expect(tabGroup("web-1").querySelector("[data-bell-dot]")).not.toBeNull();
+    await fireEvent.click(tabButton("web-1"));
+    await tick();
+    expect(tabGroup("web-1").querySelector("[data-bell-dot]")).toBeNull();
+  });
+
+  it("boş alana çift tıklamak yeni yerel terminal açar", async () => {
+    const { container } = render(TabBar);
+    const spacer = container.querySelector("[data-tab-spacer]")!;
+    await fireEvent.dblClick(spacer);
+    expect(tabTitles()).toEqual(["bash", "web-1", "SFTP: web-1", "Yerel terminal"]);
   });
 
   it("Port yönlendirme düğmesi yönlendirme sekmesini açar; varsa ona geçer", async () => {
@@ -265,15 +286,36 @@ describe("TabBar — sekme menüsü", () => {
   it("sağ tık menüsü: kapatma öğeleri sıraya göre çıkar ve çalışır", async () => {
     render(TabBar);
     await fireEvent.contextMenu(tabButton("web-1"));
-    expect(labels()).toEqual(["Kapat", "Diğer sekmeleri kapat", "Sağdaki sekmeleri kapat", "Çoğalt"]);
+    expect(labels()).toEqual(["Kapat", "Diğer sekmeleri kapat", "Sağdaki sekmeleri kapat", "Tüm sekmeleri kapat", "Sekmeyi yeniden adlandır", "Çoğalt"]);
     await fireEvent.click(screen.getByRole("menuitem", { name: "Sağdaki sekmeleri kapat" }));
     await tick();
     expect(tabTitles()).toEqual(["bash", "web-1"]);
     await fireEvent.contextMenu(tabButton("web-1"));
-    expect(labels()).toEqual(["Kapat", "Diğer sekmeleri kapat", "Çoğalt"]);
+    expect(labels()).toEqual(["Kapat", "Diğer sekmeleri kapat", "Tüm sekmeleri kapat", "Sekmeyi yeniden adlandır", "Çoğalt"]);
     await fireEvent.click(screen.getByRole("menuitem", { name: "Diğer sekmeleri kapat" }));
     await tick();
     expect(tabTitles()).toEqual(["web-1"]);
+  });
+
+  it("sekmeyi yeniden adlandırma ve tüm sekmeleri kapatma çalışır; bağlı SSH sekmesinde Yeniden bağlan çıkar", async () => {
+    app.tabs[1].req = { host: "h", port: 22, username: "u" } as unknown as Tab["req"];
+    render(TabBar);
+
+    // Bağlı SSH sekmesinde de Yeniden bağlan görünür
+    await fireEvent.contextMenu(tabButton("web-1"));
+    expect(labels()).toContain("Yeniden bağlan");
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Sekmeyi yeniden adlandır" }));
+    await tick();
+    const input = screen.getByRole("textbox", { name: "Sekmeyi yeniden adlandır" }) as HTMLInputElement;
+    await fireEvent.input(input, { target: { value: "prod-api" } });
+    await fireEvent.keyDown(input, { key: "Enter" });
+    await tick();
+    expect(tabTitles()).toContain("prod-api");
+
+    await fireEvent.contextMenu(tabButton("prod-api"));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Tüm sekmeleri kapat" }));
+    await tick();
+    expect(screen.queryAllByRole("group")).toHaveLength(0);
   });
 
   it("Shift+F10 menüyü açar; Esc kapatınca odak sekmeye döner", async () => {

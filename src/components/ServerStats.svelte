@@ -1,7 +1,7 @@
 <script lang="ts">
   import { untrack } from "svelte";
   import { api, type ServerStats } from "../lib/api";
-  import { fmtNumber, isRtl, locale, t } from "../lib/i18n.svelte";
+  import { fmtNumber, has, isRtl, locale, t } from "../lib/i18n.svelte";
   import { usagePct } from "./fm/util";
   import Icon from "./Icon.svelte";
 
@@ -19,6 +19,9 @@
   /** İlk çağrı başarısız (ör. Linux olmayan sunucu): connId değişene kadar gizli ve sessiz */
   let unsupported = $state(false);
   let visible = $state(document.visibilityState === "visible");
+  let expanded = $state(false);
+  let refreshSeq = $state(0);
+  let rootEl: HTMLDivElement | undefined = $state();
   let inflight: Promise<unknown> | null = null;
 
   $effect(() => {
@@ -27,10 +30,12 @@
       stats = null;
       history = [];
       unsupported = false;
+      expanded = false;
     });
   });
 
   $effect(() => {
+    void refreshSeq;
     if (!active || !visible || unsupported) return;
     const id = connId;
     let stopped = false;
@@ -121,9 +126,27 @@
 
   const users = $derived(stats?.users ?? []);
   const usersTitle = $derived(users.map((u) => `${u.name} (${u.sessions})`).join(", "));
+
+  function refreshNow(): void {
+    refreshSeq++;
+  }
+
+  function handleWindowKey(e: KeyboardEvent): void {
+    if (expanded && e.key === "Escape") {
+      e.stopPropagation();
+      expanded = false;
+    }
+  }
+
+  function handleWindowPointerDown(e: PointerEvent): void {
+    if (expanded && rootEl && !rootEl.contains(e.target as Node)) {
+      expanded = false;
+    }
+  }
 </script>
 
 <svelte:document onvisibilitychange={() => (visible = document.visibilityState === "visible")} />
+<svelte:window onkeydown={handleWindowKey} onpointerdown={handleWindowPointerDown} />
 
 {#snippet bar(label: string, pct: number, text: string, cls = "w-10")}
   <span
@@ -140,108 +163,237 @@
 {/snippet}
 
 {#if stats && !unsupported}
-  <div
-    class="flex h-7 shrink-0 items-stretch divide-x divide-hairline overflow-x-auto overflow-y-hidden border-t border-line bg-surface text-[11px] whitespace-nowrap text-fg-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden [&>*]:flex [&>*]:shrink-0 [&>*]:items-center [&>*]:gap-1.5 [&>*]:px-2.5"
-    role="group"
-    aria-label={t("stats.group")}
-    onwheel={(e) => {
-      // RTL'de scrollLeft sıfırdan negatife gider
-      if (!e.deltaX) e.currentTarget.scrollLeft += isRtl() ? -e.deltaY : e.deltaY;
-    }}
-  >
-    {#if stats.hostname}
-      <span title={t("stats.hostTitle", { hostname: stats.hostname, cores: stats.cores })}>
-        <Icon name="server" size={12} class="text-muted" />
-        <span class="max-w-48 truncate font-medium text-fg">{stats.hostname}</span>
-      </span>
-    {/if}
+  <div bind:this={rootEl} class="relative shrink-0">
+    {#if expanded}
+      <div
+        class="absolute inset-x-2 bottom-full z-40 mb-1.5 max-h-80 max-w-md overflow-y-auto rounded-xl border border-line bg-raised p-3 text-xs text-fg-2"
+        style="box-shadow: var(--shadow-pop)"
+        role="region"
+        aria-label={has("stats.details") ? t("stats.details") : "Server details"}
+      >
+        <div class="mb-2.5 flex items-center justify-between gap-2 border-b border-hairline pb-2">
+          <div class="flex min-w-0 items-center gap-1.5">
+            <Icon name="server" size={13} class="text-muted" />
+            <span class="truncate font-semibold text-fg-strong">{stats.hostname || t("stats.group")}</span>
+            <span class="shrink-0 text-muted">· {stats.cores}c</span>
+          </div>
+          <div class="flex shrink-0 items-center gap-0.5">
+            <button
+              type="button"
+              class="btn-icon size-6"
+              aria-label={has("stats.refresh") ? t("stats.refresh") : "Refresh"}
+              title={has("stats.refresh") ? t("stats.refresh") : "Refresh"}
+              onclick={refreshNow}
+            >
+              <Icon name="refresh" size={13} />
+            </button>
+            <button
+              type="button"
+              class="btn-icon size-6"
+              aria-label={t("common.close")}
+              title={t("common.close")}
+              onclick={() => (expanded = false)}
+            >
+              <Icon name="x" size={13} />
+            </button>
+          </div>
+        </div>
 
-    <span
-      title={t("stats.cpuTitle", {
-        cpu: stats.cpu === null ? t("stats.measuring") : pct(stats.cpu, 1),
-        cores: stats.cores,
-        load: fmt[2].format(stats.load1),
-      })}
-    >
-      <span class="text-muted">CPU</span>
-      <svg width={SPARK_W} height={SPARK_H} viewBox="0 0 {SPARK_W} {SPARK_H}" class="text-primary-500" aria-hidden="true">
-        <line x1="0" y1={SPARK_H - 0.5} x2={SPARK_W} y2={SPARK_H - 0.5} class="stroke-line" stroke-width="1" />
-        {#if spark}
-          <path d={spark.area} fill="currentColor" fill-opacity="0.15" />
-          <polyline points={spark.line} fill="none" stroke="currentColor" stroke-width="1.25" stroke-linejoin="round" />
+        <div class="grid grid-cols-2 gap-x-4 gap-y-2">
+          <div>
+            <div class="text-[11px] text-muted">CPU</div>
+            <div class="mt-0.5 flex items-baseline gap-2 tabular-nums">
+              <span class="font-medium {cpu !== null ? textColor[level(cpu)] : 'text-muted'}">
+                {stats.cpu === null ? "—" : pct(stats.cpu, 1)}
+              </span>
+              <span class="text-[11px] text-muted">
+                {has("stats.load1m") ? t("stats.load1m") : "Load 1m"}: {fmt[2].format(stats.load1)}
+              </span>
+            </div>
+          </div>
+
+          <div>
+            <div class="text-[11px] text-muted">RAM</div>
+            <div class="mt-0.5 flex items-center gap-1.5 tabular-nums">
+              <span class="font-medium {textColor[level(mem)]}" dir="ltr">{pair(stats.memUsed, stats.memTotal)}</span>
+              <span class="text-[11px] {textColor[level(mem)] || 'text-muted'}">({pct(mem)})</span>
+            </div>
+            <div class="mt-1 h-1 w-full overflow-hidden rounded-full bg-line">
+              <div class="h-full rounded-full {barColor[level(mem)]}" style="width: {mem}%"></div>
+            </div>
+          </div>
+
+          <div>
+            <div class="text-[11px] text-muted">{has("stats.network") ? t("stats.network") : "Network"}</div>
+            <div class="mt-0.5 flex items-center gap-2.5 tabular-nums" dir="ltr">
+              <span class="inline-flex items-center gap-1">
+                <Icon name="arrow-up" size={11} class="text-muted" />{rate(stats.netTx)}
+              </span>
+              <span class="inline-flex items-center gap-1">
+                <Icon name="arrow-up" size={11} class="rotate-180 text-muted" />{rate(stats.netRx)}
+              </span>
+            </div>
+          </div>
+
+          <div>
+            <div class="text-[11px] text-muted">{has("stats.uptimeLabel") ? t("stats.uptimeLabel") : "Uptime"}</div>
+            <div class="mt-0.5 tabular-nums">{uptime(stats.uptime, true)}</div>
+          </div>
+        </div>
+
+        {#if stats.disks.length}
+          <div class="mt-3 border-t border-hairline pt-2">
+            <div class="mb-1.5 text-[11px] text-muted">{has("stats.disks") ? t("stats.disks") : "Disks"}</div>
+            <div class="space-y-1.5">
+              {#each stats.disks as d (d.mount)}
+                {@const used = usagePct(d.used, d.total)}
+                <div class="flex items-center gap-2">
+                  <span class="min-w-0 flex-1 truncate font-mono text-[11px] text-fg" dir="ltr">{d.mount}</span>
+                  <span class="shrink-0 tabular-nums text-[11px] text-muted" dir="ltr">{pair(d.used, d.total)}</span>
+                  <span class="h-1 w-14 shrink-0 overflow-hidden rounded-full bg-line">
+                    <span class="block h-full rounded-full {barColor[level(used)]}" style="width: {used}%"></span>
+                  </span>
+                  <span class="w-9 shrink-0 text-end tabular-nums {textColor[level(used)]}">{pct(used)}</span>
+                </div>
+              {/each}
+            </div>
+          </div>
         {/if}
-      </svg>
-      {#if cpu === null}
-        <span class="inline-block min-w-[4ch] text-end text-muted">—</span>
-      {:else}
-        <span
-          class="inline-block min-w-[4ch] text-end tabular-nums"
-          role="meter"
-          aria-label={t("stats.cpuUsage")}
-          aria-valuemin={0}
-          aria-valuemax={100}
-          aria-valuenow={cpu}
-          aria-valuetext={pct(cpu)}>{pct(cpu)}</span
-        >
-      {/if}
-    </span>
 
-    <span title={t("stats.memTitle", { used: bytes(stats.memUsed), total: bytes(stats.memTotal), pct: pct(mem) })}>
-      <span class="text-muted">RAM</span>
-      {@render bar(t("stats.memUsage"), mem, t("stats.meterText", { pct: pct(mem), value: pair(stats.memUsed, stats.memTotal) }))}
-      <span class="tabular-nums" dir="ltr">{pair(stats.memUsed, stats.memTotal)}</span>
-    </span>
-
-    <span title={t("stats.sentTitle", { value: stats.netTx === null ? t("stats.measuring") : perSec(stats.netTx) })}>
-      <Icon name="arrow-up" size={11} class="text-muted" />
-      <span class="sr-only">{t("stats.sent")}</span>
-      <span class="inline-block min-w-[9ch] tabular-nums" dir="ltr">{rate(stats.netTx)}</span>
-    </span>
-    <span title={t("stats.receivedTitle", { value: stats.netRx === null ? t("stats.measuring") : perSec(stats.netRx) })}>
-      <Icon name="arrow-up" size={11} class="rotate-180 text-muted" />
-      <span class="sr-only">{t("stats.received")}</span>
-      <span class="inline-block min-w-[9ch] tabular-nums" dir="ltr">{rate(stats.netRx)}</span>
-    </span>
-
-    <span title={t("stats.uptimeTitle", { value: uptime(stats.uptime, true) })}>
-      <span class="text-muted">{t("stats.up")}</span>
-      <span class="tabular-nums">{uptime(stats.uptime)}</span>
-    </span>
-
-    {#if users.length}
-      <span title={t("stats.sessionsTitle", { users: usersTitle })}>
-        <span class="text-muted">{t("stats.sessions")}</span>
-        <span>
-          {#each users.slice(0, MAX_USERS) as u, i (u.name)}
-            {#if i}<span class="mx-1 text-muted">·</span>{/if}{u.name}{#if u.sessions > 1}<span class="text-muted tabular-nums"
-                >&nbsp;×{u.sessions}</span
-              >{/if}
-          {/each}
-          {#if users.length > MAX_USERS}<span class="ms-1 text-muted">+{users.length - MAX_USERS}</span>{/if}
-        </span>
-      </span>
+        {#if users.length}
+          <div class="mt-3 border-t border-hairline pt-2">
+            <div class="mb-1 text-[11px] text-muted">{t("stats.sessions")}</div>
+            <div class="flex flex-wrap gap-1.5">
+              {#each users as u (u.name)}
+                <span class="badge">
+                  {u.name}{#if u.sessions > 1}<span class="text-muted tabular-nums">×{u.sessions}</span>{/if}
+                </span>
+              {/each}
+            </div>
+          </div>
+        {/if}
+      </div>
     {/if}
 
-    {#each stats.disks as d (d.mount)}
-      {@const used = usagePct(d.used, d.total)}
+    <!-- svelte-ignore a11y_click_events_have_key_events -->
+    <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+    <div
+      class="flex h-7 shrink-0 cursor-pointer items-stretch divide-x divide-hairline overflow-x-auto overflow-y-hidden border-t border-line bg-surface text-[11px] whitespace-nowrap text-fg-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden [&>*]:flex [&>*]:shrink-0 [&>*]:items-center [&>*]:gap-1.5 [&>*]:px-2.5"
+      role="group"
+      aria-label={t("stats.group")}
+      onclick={() => (expanded = !expanded)}
+      onwheel={(e) => {
+        // RTL'de scrollLeft sıfırdan negatife gider
+        if (!e.deltaX) e.currentTarget.scrollLeft += isRtl() ? -e.deltaY : e.deltaY;
+      }}
+    >
+      {#if stats.hostname}
+        <span title={t("stats.hostTitle", { hostname: stats.hostname, cores: stats.cores })}>
+          <Icon name="server" size={12} class="text-muted" />
+          <span class="max-w-48 truncate font-medium text-fg">{stats.hostname}</span>
+        </span>
+      {/if}
+
       <span
-        title={t("stats.diskTitle", {
-          mount: d.mount,
-          value: pair(d.used, d.total),
-          pct: pct(used),
-          used: bytes(d.used),
-          total: bytes(d.total),
+        title={t("stats.cpuTitle", {
+          cpu: stats.cpu === null ? t("stats.measuring") : pct(stats.cpu, 1),
+          cores: stats.cores,
+          load: fmt[2].format(stats.load1),
         })}
       >
-        <span class="max-w-32 truncate text-muted" dir="ltr">{d.mount}</span>
-        {@render bar(
-          t("stats.diskUsage", { mount: d.mount }),
-          used,
-          t("stats.meterText", { pct: pct(used), value: pair(d.used, d.total) }),
-          "w-8",
-        )}
-        <span class="inline-block min-w-[4ch] text-end tabular-nums {textColor[level(used)]}">{pct(used)}</span>
+        <span class="text-muted">CPU</span>
+        <svg width={SPARK_W} height={SPARK_H} viewBox="0 0 {SPARK_W} {SPARK_H}" class={cpu !== null && level(cpu) !== "ok" ? textColor[level(cpu)] : "text-primary-500"} aria-hidden="true">
+          <line x1="0" y1={SPARK_H - 0.5} x2={SPARK_W} y2={SPARK_H - 0.5} class="stroke-line" stroke-width="1" />
+          {#if spark}
+            <path d={spark.area} fill="currentColor" fill-opacity="0.15" />
+            <polyline points={spark.line} fill="none" stroke="currentColor" stroke-width="1.25" stroke-linejoin="round" />
+          {/if}
+        </svg>
+        {#if cpu === null}
+          <span class="inline-block min-w-[4ch] text-end text-muted">—</span>
+        {:else}
+          <span
+            class="inline-block min-w-[4ch] text-end tabular-nums {textColor[level(cpu)]}"
+            role="meter"
+            aria-label={t("stats.cpuUsage")}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={cpu}
+            aria-valuetext={pct(cpu)}>{pct(cpu)}</span
+          >
+        {/if}
       </span>
-    {/each}
+
+      <span title={t("stats.memTitle", { used: bytes(stats.memUsed), total: bytes(stats.memTotal), pct: pct(mem) })}>
+        <span class="text-muted">RAM</span>
+        {@render bar(t("stats.memUsage"), mem, t("stats.meterText", { pct: pct(mem), value: pair(stats.memUsed, stats.memTotal) }))}
+        <span class="tabular-nums {textColor[level(mem)]}" dir="ltr">{pair(stats.memUsed, stats.memTotal)}</span>
+      </span>
+
+      <span title={t("stats.sentTitle", { value: stats.netTx === null ? t("stats.measuring") : perSec(stats.netTx) })}>
+        <Icon name="arrow-up" size={11} class="text-muted" />
+        <span class="sr-only">{t("stats.sent")}</span>
+        <span class="inline-block min-w-[9ch] tabular-nums" dir="ltr">{rate(stats.netTx)}</span>
+      </span>
+      <span title={t("stats.receivedTitle", { value: stats.netRx === null ? t("stats.measuring") : perSec(stats.netRx) })}>
+        <Icon name="arrow-up" size={11} class="rotate-180 text-muted" />
+        <span class="sr-only">{t("stats.received")}</span>
+        <span class="inline-block min-w-[9ch] tabular-nums" dir="ltr">{rate(stats.netRx)}</span>
+      </span>
+
+      <span title={t("stats.uptimeTitle", { value: uptime(stats.uptime, true) })}>
+        <span class="text-muted">{t("stats.up")}</span>
+        <span class="tabular-nums">{uptime(stats.uptime)}</span>
+      </span>
+
+      {#if users.length}
+        <span title={t("stats.sessionsTitle", { users: usersTitle })}>
+          <span class="text-muted">{t("stats.sessions")}</span>
+          <span>
+            {#each users.slice(0, MAX_USERS) as u, i (u.name)}
+              {#if i}<span class="mx-1 text-muted">·</span>{/if}{u.name}{#if u.sessions > 1}<span class="text-muted tabular-nums"
+                  >&nbsp;×{u.sessions}</span
+                >{/if}
+            {/each}
+            {#if users.length > MAX_USERS}<span class="ms-1 text-muted">+{users.length - MAX_USERS}</span>{/if}
+          </span>
+        </span>
+      {/if}
+
+      {#each stats.disks as d (d.mount)}
+        {@const used = usagePct(d.used, d.total)}
+        <span
+          title={t("stats.diskTitle", {
+            mount: d.mount,
+            value: pair(d.used, d.total),
+            pct: pct(used),
+            used: bytes(d.used),
+            total: bytes(d.total),
+          })}
+        >
+          <span class="max-w-32 truncate text-muted" dir="ltr">{d.mount}</span>
+          {@render bar(
+            t("stats.diskUsage", { mount: d.mount }),
+            used,
+            t("stats.meterText", { pct: pct(used), value: pair(d.used, d.total) }),
+            "w-8",
+          )}
+          <span class="inline-block min-w-[4ch] text-end tabular-nums {textColor[level(used)]}">{pct(used)}</span>
+        </span>
+      {/each}
+
+      <button
+        type="button"
+        class="ms-auto !px-2 text-muted hover:bg-wash hover:text-fg focus-visible:-outline-offset-2"
+        aria-expanded={expanded}
+        aria-label={has("stats.toggleDetails") ? t("stats.toggleDetails") : "Toggle server details"}
+        onclick={(e) => {
+          e.stopPropagation();
+          expanded = !expanded;
+        }}
+      >
+        <Icon name="chevron-down" size={12} class={expanded ? "" : "rotate-180"} />
+      </button>
+    </div>
   </div>
 {/if}

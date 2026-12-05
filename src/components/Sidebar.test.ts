@@ -421,12 +421,115 @@ describe("Sidebar — üst düğmeler ve yerel kabuklar", () => {
 });
 
 describe("Sidebar — erişilebilirlik", () => {
-  it("tüm denetimlerin erişilebilir adı var (liste, menü ve silme onayı açıkken)", async () => {
+  it("erişilebilirlik: tüm denetimlerin erişilebilir adı var (liste, menü ve silme onayı açıkken)", async () => {
     const { container } = render(Sidebar);
     expectAccessibleNames(container);
     await fireEvent.contextMenu(screen.getByText("web-1"));
     expectAccessibleNames(document.body);
     await fireEvent.click(screen.getByRole("menuitem", { name: "Sil" }));
     expectAccessibleNames(document.body);
+  });
+});
+
+describe("Sidebar — UX iyileştirmeleri", () => {
+  it("arama yaparken daraltılmış gruplar zorla açılır, arama silinince daraltılmış kalır", async () => {
+    render(Sidebar);
+    const header = within(nav()).getByRole("button", { name: /Üretim/ });
+    await fireEvent.click(header);
+    expect(within(nav()).queryByRole("button", { name: /^web-1/ })).toBeNull();
+
+    const search = screen.getByRole("searchbox", { name: "Oturumlarda ara" });
+    await fireEvent.input(search, { target: { value: "web" } });
+    expect(profileButton("web-1")).toBeTruthy();
+
+    await fireEvent.input(search, { target: { value: "" } });
+    expect(within(nav()).queryByRole("button", { name: /^web-1/ })).toBeNull();
+  });
+
+  it("canlı bağlantı durumu noktası: bağlıysa yeşil, bağlanıyorsa yanıp sönen kehribar", () => {
+    app.connections = {
+      c1: { label: "web-1", profileId: "p1", status: "connected" },
+      c2: { label: "db-1", profileId: "p2", status: "connecting" },
+    };
+    render(Sidebar);
+    const connectedDot = profileButton("web-1").querySelector("[data-status='connected']") as HTMLElement;
+    expect(connectedDot).toBeTruthy();
+    expect(connectedDot.className).toContain("bg-success");
+
+    const connectingDot = profileButton("db-1").querySelector("[data-status='connecting']") as HTMLElement;
+    expect(connectingDot).toBeTruthy();
+    expect(connectingDot.className).toContain("bg-warning");
+    expect(connectingDot.className).toContain("animate-pulse");
+
+    expect(profileButton("nas").querySelector("[data-status]")).toBeNull();
+  });
+
+  it("ProxyJump ayarlı profilde Jump rozeti ve açıklama gösterir", () => {
+    app.profiles = [
+      prof({ id: "p1", name: "bastion", host: "10.0.0.1" }),
+      prof({ id: "p2", name: "internal", host: "10.0.0.2", jumpProfileId: "p1" }),
+    ];
+    render(Sidebar);
+    const badge = within(profileButton("internal")).getByText("Atlama");
+    expect(badge.getAttribute("title")).toContain("bastion");
+    expect(within(profileButton("bastion")).queryByText("Atlama")).toBeNull();
+  });
+
+  it("tek tıklama satırı seçer (vurgular), eylem düğmeleri overlay olarak konumlanır", async () => {
+    render(Sidebar);
+    const btn = profileButton("web-1");
+    const li = btn.closest("li") as HTMLElement;
+    expect(li.hasAttribute("data-selected")).toBe(false);
+    await fireEvent.click(btn);
+    expect(li.getAttribute("data-selected")).toBe("true");
+    expect(li.className).toContain("bg-accent-soft");
+    expect(app.tabs).toHaveLength(0);
+    const actions = li.querySelector("div.absolute");
+    expect(actions?.className).toContain("inset-e-1");
+  });
+
+  it("daraltılan gruplar ve Yerel terminal durumu localStorage'a kaydedilir", async () => {
+    const { unmount } = render(Sidebar);
+    await fireEvent.click(within(nav()).getByRole("button", { name: /Üretim/ }));
+    await fireEvent.click(screen.getByRole("button", { name: "Yerel terminal" }));
+    expect(JSON.parse(localStorage.getItem("xaxa.sidebarCollapsed")!)).toEqual({ Üretim: true });
+    expect(localStorage.getItem("xaxa.shellsOpen")).toBe("0");
+
+    unmount();
+    render(Sidebar);
+    expect(within(nav()).getByRole("button", { name: /Üretim/ }).getAttribute("aria-expanded")).toBe("false");
+    expect(screen.getByRole("button", { name: "Yerel terminal" }).getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it("kenar çubuğu genişliği sürüklenerek 200-420px arasında ayarlanır ve saklanır", async () => {
+    const { container, unmount } = render(Sidebar);
+    const aside = container.querySelector("aside") as HTMLElement;
+    expect(aside.style.width).toBe("256px");
+
+    const sep = screen.getByRole("separator", { name: "Kenar çubuğunu yeniden boyutlandır" });
+    await fireEvent.pointerDown(sep, { clientX: 256 });
+    await fireEvent.pointerMove(window, { clientX: 320 });
+    await fireEvent.pointerUp(window);
+    expect(aside.style.width).toBe("320px");
+    expect(localStorage.getItem("xaxa.sidebarWidth")).toBe("320");
+
+    // Üst sınır (420px) ve alt sınır (200px)
+    await fireEvent.pointerDown(sep, { clientX: 320 });
+    await fireEvent.pointerMove(window, { clientX: 600 });
+    await fireEvent.pointerUp(window);
+    expect(aside.style.width).toBe("420px");
+
+    await fireEvent.pointerDown(sep, { clientX: 420 });
+    await fireEvent.pointerMove(window, { clientX: 100 });
+    await fireEvent.pointerUp(window);
+    expect(aside.style.width).toBe("200px");
+
+    unmount();
+    const { container: c2 } = render(Sidebar);
+    expect((c2.querySelector("aside") as HTMLElement).style.width).toBe("200px");
+
+    // Çift tıklama varsayılana (256px) döndürür
+    await fireEvent.dblClick(screen.getByRole("separator", { name: "Kenar çubuğunu yeniden boyutlandır" }));
+    expect((c2.querySelector("aside") as HTMLElement).style.width).toBe("256px");
   });
 });

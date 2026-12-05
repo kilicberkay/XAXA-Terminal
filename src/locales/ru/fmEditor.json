@@ -48,5 +48,15 @@
   "fmEditor.reviewConflict": "Файл на сервере изменился. Локальный черновик сохранён.",
   "fmEditor.reviewCopy": "Копировать черновик",
   "fmEditor.reviewDiscard": "Удалить черновик",
-  "fmEditor.reviewDiscardConfirm": "Удалить локальную рабочую копию?"
+  "fmEditor.reviewDiscardConfirm": "Удалить локальную рабочую копию?",
+  "fmEditor.findLabel": "Find in file",
+  "fmEditor.findPlaceholder": "Find…",
+  "fmEditor.findPrev": "Previous match",
+  "fmEditor.findNext": "Next match",
+  "fmEditor.findClose": "Close find",
+  "fmEditor.cursorPos": "Ln {line}, Col {col}",
+  "fmEditor.wrap": "Wrap",
+  "fmEditor.reviewCopied": "Copied",
+  "fmEditor.reviewDiscardTitle": "Discard local draft without saving to server",
+  "fmEditor.reviewNoChanges": "No changes detected yet"
 }

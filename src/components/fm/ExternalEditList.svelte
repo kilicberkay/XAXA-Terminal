@@ -2,11 +2,14 @@
   import { externalEdits, stopExternal, type ExternalEdit } from "../../lib/externalEdits.svelte";
   import { api, type ExternalEditPreview } from "../../lib/api";
   import { app } from "../../lib/app.svelte";
-  import { locale, t } from "../../lib/i18n.svelte";
+  import { has, locale, t, type Params } from "../../lib/i18n.svelte";
   import { errorText, toast } from "../../lib/toast.svelte";
   import Icon from "../Icon.svelte";
   import Modal from "../Modal.svelte";
   import { reviewLines } from "./util";
+
+  const label = (key: string, fallback: string, params?: Params) =>
+    has(key) ? t(key, params) : fallback;
 
   let { connId }: { connId?: string } = $props();
 
@@ -20,9 +23,36 @@
   let discard = $state<ExternalEdit | null>(null);
   let discardOpen = $state(false);
   let request = 0;
+  let leftPane: HTMLElement | undefined = $state();
+  let rightPane: HTMLElement | undefined = $state();
+  let syncingScroll = false;
   const conflict = $derived(preview !== null && preview.remote !== null && preview.remote !== preview.baseline);
+  const noChanges = $derived(preview !== null && !conflict && !preview.issue && preview.remote != null && preview.draft === preview.baseline);
   const canSave = $derived(!busy && !conflict && preview?.remote != null && preview.draft !== preview.baseline);
   const comparison = $derived(preview && reviewLines(preview.remote ?? preview.baseline, preview.draft));
+
+  function syncScroll(side: "left" | "right", el: HTMLElement) {
+    if (syncingScroll) return;
+    const other = side === "left" ? rightPane : leftPane;
+    if (!other) return;
+    syncingScroll = true;
+    other.scrollTop = el.scrollTop;
+    other.scrollLeft = el.scrollLeft;
+    queueMicrotask(() => {
+      syncingScroll = false;
+    });
+  }
+
+  function bindPane(side: "left" | "right") {
+    return (el: HTMLElement) => {
+      if (side === "left") leftPane = el;
+      else rightPane = el;
+      return () => {
+        if (side === "left" && leftPane === el) leftPane = undefined;
+        if (side === "right" && rightPane === el) rightPane = undefined;
+      };
+    };
+  }
 
   $effect(() => {
     if (app.vault === "locked") {
@@ -75,8 +105,14 @@
     }
   }
 
-  function copyDraft() {
-    if (preview) void navigator.clipboard.writeText(preview.draft).catch((e) => toast(errorText(e), "error"));
+  async function copyDraft() {
+    if (!preview) return;
+    try {
+      await navigator.clipboard.writeText(preview.draft);
+      toast(label("fmEditor.reviewCopied", "Copied"), "success");
+    } catch (e) {
+      toast(errorText(e), "error");
+    }
   }
 
   function stop(edit: ExternalEdit) {
@@ -130,7 +166,7 @@
               type="button"
               class="btn btn-ghost btn-xs"
               aria-label={x.review ? `${t("fmEditor.reviewDiscard")} ${x.name}` : t("fmEditor.extStopLabel", { name: x.name })}
-              title={t("fmEditor.extStopTitle")}
+              title={x.review ? label("fmEditor.reviewDiscardTitle", "Discard local draft without saving to server") : t("fmEditor.extStopTitle")}
               onclick={() => stop(x)}
             >
               {t(x.review ? "fmEditor.reviewDiscard" : "fmEditor.extStop")}
@@ -142,11 +178,16 @@
   </section>
 {/if}
 
-{#snippet textPane(title: string, text: string, lines: { text: string; changed: boolean }[] | undefined, added: boolean)}
+{#snippet textPane(side: "left" | "right", title: string, text: string, lines: { text: string; changed: boolean }[] | undefined, added: boolean)}
   <section aria-label={title} class="min-w-0 overflow-hidden rounded-lg border border-line bg-page">
     <h3 class="border-b border-line bg-surface px-3 py-2 text-xs font-medium text-fg-2">{title}</h3>
     {#if lines}
-      <div class="max-h-[45vh] overflow-auto py-2 font-mono text-xs" dir="ltr">
+      <div
+        class="max-h-[45vh] overflow-auto py-2 font-mono text-xs"
+        dir="ltr"
+        {@attach bindPane(side)}
+        onscroll={(e) => syncScroll(side, e.currentTarget)}
+      >
         {#each lines as line, i (i)}
           <div class="flex min-w-max {line.changed ? (added ? 'bg-success/10 text-success' : 'bg-danger/10 text-danger') : ''}">
             <span aria-hidden="true" class="w-10 shrink-0 select-none pe-2 text-end tabular-nums text-muted">{i + 1}</span>
@@ -156,7 +197,12 @@
         {/each}
       </div>
     {:else}
-      <pre dir="ltr" class="max-h-[45vh] overflow-auto p-3 text-xs">{text}</pre>
+      <pre
+        dir="ltr"
+        class="max-h-[45vh] overflow-auto p-3 text-xs"
+        {@attach bindPane(side)}
+        onscroll={(e) => syncScroll(side, e.currentTarget)}
+      >{text}</pre>
     {/if}
   </section>
 {/snippet}
@@ -172,8 +218,8 @@
   {/if}
   {#if preview}
     <div class="grid gap-3 md:grid-cols-2">
-      {@render textPane(t(preview.remote === null ? "fmEditor.reviewBaseline" : "fmEditor.reviewRemote"), preview.remote ?? preview.baseline, comparison?.oldLines, false)}
-      {@render textPane(t("fmEditor.reviewDraft"), preview.draft, comparison?.newLines, true)}
+      {@render textPane("left", t(preview.remote === null ? "fmEditor.reviewBaseline" : "fmEditor.reviewRemote"), preview.remote ?? preview.baseline, comparison?.oldLines, false)}
+      {@render textPane("right", t("fmEditor.reviewDraft"), preview.draft, comparison?.newLines, true)}
     </div>
     {#if conflict}
       <details class="mt-3">
@@ -185,7 +231,10 @@
     <p role="status" class="empty py-8"><Icon name="refresh" class="animate-spin" />{t("fm.loading")}</p>
   {/if}
   {#snippet footer()}
-    <button type="button" class="btn btn-ghost btn-sm" disabled={!preview} onclick={copyDraft}>{t("fmEditor.reviewCopy")}</button>
+    {#if noChanges}
+      <span class="me-auto text-xs text-muted">{label("fmEditor.reviewNoChanges", "No changes detected yet")}</span>
+    {/if}
+    <button type="button" class="btn btn-ghost btn-sm" disabled={!preview} onclick={() => void copyDraft()}>{t("fmEditor.reviewCopy")}</button>
     <button type="button" class="btn btn-sm" disabled={busy || !selected} onclick={() => selected && void loadReview(selected)}>{t("fmMenu.refresh")}</button>
     <button type="button" class="btn btn-primary btn-sm" disabled={!canSave} onclick={() => void saveReview()}>
       <Icon name="upload" size={14} />{t(busy && preview ? "fmEditor.saving" : "fmEditor.reviewSend")}

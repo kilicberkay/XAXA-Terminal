@@ -11,5 +11,6 @@
   "fmMenu.copyPath": "Копировать путь",
   "fmMenu.newFolder": "Новая папка",
   "fmMenu.refresh": "Обновить",
-  "fmMenu.queue": "Добавить в очередь"
+  "fmMenu.queue": "Добавить в очередь",
+  "fmMenu.newFile": "New file"
 }

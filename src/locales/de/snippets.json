@@ -14,5 +14,10 @@
   "snippets.multilineHelp": "Mehrzeilige Befehle werden zeilenweise gesendet.",
   "snippets.executeOnEnter": "Mit Eingabetaste ausführen",
   "snippets.deleteTitle": "Snippet löschen",
-  "snippets.deleteConfirm": "Das Snippet „{name}“ wird gelöscht."
+  "snippets.deleteConfirm": "Das Snippet „{name}“ wird gelöscht.",
+  "snippets.search": "Filter snippets",
+  "snippets.searchPlaceholder": "Filter snippets…",
+  "snippets.noMatch": "No matching snippets.",
+  "snippets.confirmBroadcast": "Broadcast to all panes?",
+  "snippets.broadcastRun": "Run"
 }

@@ -245,4 +245,65 @@ describe("SnippetsPanel", () => {
     await fireEvent.click(screen.getByRole("button", { name: "Sil: Disk" }));
     expectAccessibleNames(document.body);
   });
+
+  it("5'ten fazla komut varken arama kutusu görünür ve ad/komuta göre süzer", async () => {
+    const many: Snippet[] = Array.from({ length: 6 }, (_, i) => ({
+      id: `s${i}`,
+      name: `Komut ${i}`,
+      command: i === 3 ? "docker ps" : `echo ${i}`,
+      execute: false,
+    }));
+    setup({}, many);
+    const search = screen.getByRole("searchbox", { name: "Komutları filtrele" });
+    await fireEvent.input(search, { target: { value: "docker" } });
+    expect(within(screen.getByRole("list", { name: "Kayıtlı komutlar" })).getAllByRole("listitem")).toHaveLength(1);
+
+    await fireEvent.input(search, { target: { value: "olmayan-komut" } });
+    expect(screen.queryByRole("list")).toBeNull();
+    expect(screen.getByText("Eşleşen komut yok.")).toBeTruthy();
+  });
+
+  it("Ctrl+Enter / Cmd+Enter ile komut metin alanından kaydedilir", async () => {
+    const { m } = setup();
+    await fireEvent.click(screen.getByRole("button", { name: "Düzenle: Disk" }));
+    const cmd = screen.getByLabelText("Komut");
+    await fireEvent.keyDown(cmd, { key: "Enter", ctrlKey: true });
+    await flush();
+    expect(m.argsOf("snippets_set")).toHaveLength(1);
+    expect(openDialogs()).toEqual([]);
+  });
+
+  it("klavye odak halkası focus-visible:ring-2 kullanır", () => {
+    setup();
+    const btn = screen.getByRole("button", { name: "Disk komutunu çalıştır" });
+    expect(btn.className).toContain("focus-visible:ring-2");
+  });
+
+  it("çoklu komut etkinken execute=true komutlarda satır içi yayın onayı ister", async () => {
+    app.multiExec = true;
+    try {
+      const { onRun } = setup();
+      // execute=false olan doğrudan gönderilir
+      await fireEvent.click(screen.getByRole("button", { name: "Güncelle komutunu terminale yaz" }));
+      expect(onRun).toHaveBeenCalledTimes(1);
+
+      // execute=true olan önce onay ister
+      await fireEvent.click(screen.getByRole("button", { name: "Disk komutunu çalıştır" }));
+      expect(onRun).toHaveBeenCalledTimes(1);
+      expect(screen.getByText("Tüm bölmelere gönderilsin mi?")).toBeTruthy();
+
+      // Vazgeç onayı kapatır, çalıştırmaz
+      await fireEvent.click(screen.getByRole("button", { name: "İptal" }));
+      expect(screen.queryByText("Tüm bölmelere gönderilsin mi?")).toBeNull();
+      expect(onRun).toHaveBeenCalledTimes(1);
+
+      // Tekrar tıklayıp Çalıştır ile onaylayınca çalışır
+      await fireEvent.click(screen.getByRole("button", { name: "Disk komutunu çalıştır" }));
+      await fireEvent.click(screen.getByRole("button", { name: "Çalıştır" }));
+      expect(onRun).toHaveBeenCalledTimes(2);
+      expect(onRun).toHaveBeenLastCalledWith("df -h", true);
+    } finally {
+      app.multiExec = false;
+    }
+  });
 });

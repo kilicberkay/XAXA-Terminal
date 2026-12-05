@@ -2,11 +2,14 @@
   import { untrack } from "svelte";
   import { open as openFile } from "@tauri-apps/plugin-dialog";
   import { api, type AuthMethod, type Profile } from "../lib/api";
-  import { app, loadProfiles } from "../lib/app.svelte";
-  import { t } from "../lib/i18n.svelte";
+  import { app, loadProfiles, openProfile } from "../lib/app.svelte";
+  import { has, t } from "../lib/i18n.svelte";
   import { errorText, toast } from "../lib/toast.svelte";
   import Icon from "./Icon.svelte";
   import Modal from "./Modal.svelte";
+  import PasswordInput from "./security/PasswordInput.svelte";
+
+  const tr = (key: string, fallback: string) => (has(key) ? t(key) : fallback);
 
   let {
     profile,
@@ -41,6 +44,37 @@
   let hasSecret = $state(init?.hasSecret ?? false);
   let saveSecret = $state(false);
   let secret = $state("");
+  let confirmDiscard = $state(false);
+  let confirmClearSecret = $state(false);
+
+  const initialSnapshot = untrack(() => ({
+    name: src?.name ?? "",
+    group: src?.group ?? "",
+    host: src?.host ?? "",
+    port: (src?.port ?? 22) as number | null,
+    username: src?.username ?? "",
+    auth: src?.auth ?? ("password" as AuthMethod),
+    keyPath: src?.keyPath ?? "",
+    jump: src?.jumpProfileId ?? "",
+  }));
+
+  const dirty = $derived(
+    f.name !== initialSnapshot.name ||
+      f.group !== initialSnapshot.group ||
+      f.host !== initialSnapshot.host ||
+      f.port !== initialSnapshot.port ||
+      f.username !== initialSnapshot.username ||
+      f.auth !== initialSnapshot.auth ||
+      f.keyPath !== initialSnapshot.keyPath ||
+      f.jump !== initialSnapshot.jump ||
+      (saveSecret && secret.length > 0),
+  );
+
+  $effect(() => {
+    if (!dirty) confirmDiscard = false;
+  });
+
+  const isPublicKey = $derived(f.auth === "key" && /\.pub$/i.test(f.keyPath.trim()));
 
   const AUTHS: { value: AuthMethod; key: string }[] = [
     { value: "password", key: "profile.authPassword" },
@@ -62,8 +96,30 @@
     port: Number.isInteger(f.port) && f.port! >= 1 && f.port! <= 65535 ? "" : t("profile.portRange"),
     username: f.username.trim() ? "" : t("profile.usernameRequired"),
     keyPath: f.auth === "key" && !f.keyPath.trim() ? t("profile.keyFileRequired") : "",
+    secret:
+      f.auth !== "agent" && saveSecret && !secret
+        ? tr("profile.secretRequired", "Password is required when saving to vault")
+        : "",
   });
   const err = (k: keyof typeof errors) => (tried ? errors[k] : "");
+
+  function handleBeforeClose(): boolean {
+    if (!dirty || confirmDiscard) return true;
+    confirmDiscard = true;
+    return false;
+  }
+
+  function requestClose(): void {
+    if (handleBeforeClose()) open = false;
+  }
+
+  function onKeydown(e: KeyboardEvent): void {
+    if (!open || busy) return;
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.code === "KeyS") {
+      e.preventDefault();
+      void doSave(false);
+    }
+  }
 
   async function browse(): Promise<void> {
     try {
@@ -74,8 +130,8 @@
     }
   }
 
-  async function save(e: SubmitEvent): Promise<void> {
-    e.preventDefault();
+  async function doSave(andConnect = false): Promise<void> {
+    if (busy) return;
     tried = true;
     if (Object.values(errors).some(Boolean)) return;
     busy = true;
@@ -94,10 +150,12 @@
       f.id = saved.id; // gizli bilgi kaydı başarısız olursa tekrar denemede kopya oluşmasın
       if (saveSecret && secret && f.auth !== "agent") await api.secretSet(saved.id, secret);
       secret = "";
+      confirmDiscard = false;
       toast(t("profile.saved"), "success");
       await loadProfiles();
       onsaved?.(saved);
       open = false;
+      if (andConnect) void openProfile(saved, "ssh");
     } catch (e) {
       toast(errorText(e), "error");
     } finally {
@@ -105,10 +163,16 @@
     }
   }
 
+  function save(e: SubmitEvent): void {
+    e.preventDefault();
+    void doSave(false);
+  }
+
   async function clearSecret(): Promise<void> {
     try {
       await api.secretClear(f.id);
       hasSecret = false;
+      confirmClearSecret = false;
       toast(t("profile.secretCleared"), "success");
       await loadProfiles();
     } catch (e) {
@@ -117,15 +181,34 @@
   }
 </script>
 
+<svelte:window onkeydown={onKeydown} />
+
 <Modal
   bind:open
   title={t(init ? "profile.editTitle" : "profile.newTitle")}
   width="max-w-lg"
+  onBeforeClose={handleBeforeClose}
   onclose={() => {
     secret = "";
     onclose();
   }}
 >
+  {#if confirmDiscard}
+    <div class="mb-4 flex items-center justify-between gap-3 rounded-lg border border-warn-line bg-warn-soft p-3 text-xs text-warn-fg" role="alert">
+      <span class="flex items-center gap-2">
+        <Icon name="alert" size={14} class="text-warn-strong" />
+        {tr("profile.unsavedChanges", "You have unsaved changes. Discard them?")}
+      </span>
+      <div class="flex shrink-0 gap-1.5">
+        <button type="button" class="btn btn-sm" onclick={() => (confirmDiscard = false)}>
+          {tr("profile.keepEditing", "Keep editing")}
+        </button>
+        <button type="button" class="btn btn-danger btn-sm" onclick={() => (open = false)}>
+          {tr("profile.discard", "Discard")}
+        </button>
+      </div>
+    </div>
+  {/if}
   <form id="profile-form" class="grid grid-cols-6 gap-x-3 gap-y-4" onsubmit={save} novalidate>
     <div class="col-span-3">
       <label class="label" for="pf-name">{t("profile.name")}</label>
@@ -234,6 +317,12 @@
           <button type="button" class="btn shrink-0" onclick={browse}>{t("profile.browse")}</button>
         </div>
         {#if err("keyPath")}<p id="pf-key-err" class="field-error">{err("keyPath")}</p>{/if}
+        {#if isPublicKey}
+          <p class="help flex items-center gap-1.5 text-warn-fg" role="status">
+            <Icon name="alert" size={12} class="text-warn-strong" />
+            {tr("profile.publicKeyWarning", "This looks like a public key (.pub). Select the private key file instead.")}
+          </p>
+        {/if}
       </div>
     {/if}
 
@@ -244,24 +333,42 @@
           {t(f.auth === "key" ? "profile.savePassphrase" : "profile.savePassword")}
         </label>
         {#if saveSecret}
-          <div>
-            <label class="label" for="pf-secret">{secretLabel}</label>
-            <input id="pf-secret" class="field" type="password" bind:value={secret} autocomplete="off" aria-describedby="pf-secret-help" />
-            <p id="pf-secret-help" class="help">{t("profile.secretHelp")}</p>
-          </div>
+          <PasswordInput
+            id="pf-secret"
+            label={secretLabel}
+            bind:value={secret}
+            error={err("secret")}
+            help={t("profile.secretHelp")}
+            autocomplete="off"
+          />
         {/if}
         {#if hasSecret && f.id}
-          <div class="flex items-center justify-between gap-2">
-            <span class="badge"><Icon name="lock" size={11} />{t("profile.hasSecret")}</span>
-            <button type="button" class="btn btn-ghost btn-sm text-danger" onclick={clearSecret}>{t("profile.clearSecret")}</button>
-          </div>
+          {#if confirmClearSecret}
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-xs text-danger">{tr("profile.clearSecretConfirm", "Delete saved password?")}</span>
+              <div class="flex shrink-0 gap-1.5">
+                <button type="button" class="btn btn-sm" onclick={() => (confirmClearSecret = false)}>{t("common.cancel")}</button>
+                <button type="button" class="btn btn-danger btn-sm" onclick={clearSecret}>{t("common.delete")}</button>
+              </div>
+            </div>
+          {:else}
+            <div class="flex items-center justify-between gap-2">
+              <span class="badge"><Icon name="lock" size={11} />{t("profile.hasSecret")}</span>
+              <button type="button" class="btn btn-ghost btn-sm text-danger" onclick={() => (confirmClearSecret = true)}>
+                {t("profile.clearSecret")}
+              </button>
+            </div>
+          {/if}
         {/if}
       </div>
     {/if}
   </form>
 
   {#snippet footer()}
-    <button type="button" class="btn" onclick={() => (open = false)}>{t("common.dismiss")}</button>
+    <button type="button" class="btn" onclick={requestClose}>{t("common.dismiss")}</button>
+    <button type="button" class="btn" disabled={busy} onclick={() => void doSave(true)}>
+      <Icon name="plug" size={14} />{tr("profile.saveAndConnect", "Save & Connect")}
+    </button>
     <button type="submit" form="profile-form" class="btn btn-primary" disabled={busy}>{t("common.save")}</button>
   {/snippet}
 </Modal>

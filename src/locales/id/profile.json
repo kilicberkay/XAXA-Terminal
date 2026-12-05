@@ -35,5 +35,12 @@
   "profile.savePassword": "Simpan kata sandi ke brankas",
   "profile.secretHelp": "Disimpan di brankas dan dienkripsi dengan kata sandi utama Anda; Anda tidak akan ditanya saat menyambung.",
   "profile.hasSecret": "Kata sandi tersimpan di brankas",
-  "profile.clearSecret": "Hapus kata sandi tersimpan"
+  "profile.clearSecret": "Hapus kata sandi tersimpan",
+  "profile.secretRequired": "Password is required when saving to vault",
+  "profile.unsavedChanges": "You have unsaved changes. Discard them?",
+  "profile.keepEditing": "Keep editing",
+  "profile.discard": "Discard",
+  "profile.publicKeyWarning": "This looks like a public key (.pub). Select the private key file instead.",
+  "profile.clearSecretConfirm": "Delete saved password?",
+  "profile.saveAndConnect": "Save & Connect"
 }

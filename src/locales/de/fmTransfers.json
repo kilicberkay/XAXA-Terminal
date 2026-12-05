@@ -19,5 +19,6 @@
   "fmTransfers.cancelLabel": "Übertragung von {name} abbrechen",
   "fmTransfers.cancel": "Abbrechen",
   "fmTransfers.log": "Übertragungsprotokoll",
-  "fmTransfers.noLog": "In dieser Sitzung gibt es noch keine Übertragungen."
+  "fmTransfers.noLog": "In dieser Sitzung gibt es noch keine Übertragungen.",
+  "fmTransfers.overallProgress": "Overall transfer progress"
 }

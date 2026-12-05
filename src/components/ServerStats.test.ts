@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/svelte";
+import { fireEvent, render, screen, within } from "@testing-library/svelte";
 import { SvelteMap } from "svelte/reactivity";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ServerStats as Stats } from "../lib/api";
@@ -296,5 +296,35 @@ describe("ServerStats", () => {
     await step();
     expectAccessibleNames(container);
     for (const m of screen.getAllByRole("meter")) expect(m.getAttribute("aria-label")).toBeTruthy();
+  });
+
+  it("CPU ve RAM yüksek kullanım eşiklerinde renklenir (warning/danger)", async () => {
+    mockApi({ ssh_stats: () => sample({ cpu: 92.5, memUsed: 13.5 * GB, memTotal: 16 * GB }) });
+    render(ServerStats, { connId: "c1", active: true });
+    await step();
+    expect(meter("İşlemci kullanımı").className).toContain("text-danger");
+    expect(tile("RAM").querySelector("span[dir='ltr']")?.className).toContain("text-warning");
+  });
+
+  it("tıklayınca ayrıntı açılır penceresini gösterir, tüm oturum/diskleri listeler ve elle yeniler", async () => {
+    const m = mockApi({ ssh_stats: () => sample() });
+    const { container } = render(ServerStats, { connId: "c1", active: true });
+    await step();
+    expect(screen.queryByRole("region", { name: "Sunucu ayrıntıları" })).toBeNull();
+
+    await fireEvent.click(group()!);
+    const pop = screen.getByRole("region", { name: "Sunucu ayrıntıları" });
+    expect(within(pop).getByText("web-01")).toBeTruthy();
+    expect(within(pop).getByText(/0,53/)).toBeTruthy();
+    expect(within(pop).getByText("dave")).toBeTruthy();
+    expect(within(pop).getByText("/home")).toBeTruthy();
+    expectAccessibleNames(container);
+
+    await fireEvent.click(within(pop).getByRole("button", { name: "Yenile" }));
+    await step();
+    expect(m.argsOf("ssh_stats")).toHaveLength(2);
+
+    await fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByRole("region", { name: "Sunucu ayrıntıları" })).toBeNull();
   });
 });

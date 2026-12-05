@@ -78,6 +78,9 @@ beforeEach(() => {
   toasts.length = 0;
   settings.copyOnSelect = false;
   settings.rightClickPaste = false;
+  settings.fontFamily = "";
+  settings.terminalScheme = "default";
+  settings.confirmMultilinePaste = true;
 });
 
 afterEach(async () => {
@@ -99,6 +102,19 @@ describe("TerminalPane — giriş ve çıkış", () => {
     await waitFor(() => expect(theme().foreground).toBe("#e4e4e7"));
     settings.theme = "light";
     await waitFor(() => expect(theme().foreground).toBe("#27272a"));
+  });
+
+  it("fontFamily ve terminalScheme ayarları terminale canlı uygulanır", async () => {
+    const { term } = await mountLocal();
+    settings.fontFamily = "JetBrains Mono";
+    settings.terminalScheme = "dracula";
+    await flush();
+    expect(term.options.fontFamily).toBe('"JetBrains Mono", "Geist Mono Variable", ui-monospace, monospace');
+    expect((term.options.theme as { background: string }).background).toBe("#282a36");
+
+    settings.terminalScheme = "nord";
+    await flush();
+    expect((term.options.theme as { background: string }).background).toBe("#2e3440");
   });
 
   it("yerel kabuk terminal boyutlarıyla açılır; kanal çıktısı terminale yazılır", async () => {
@@ -279,6 +295,19 @@ describe("TerminalPane — arama", () => {
     await fireEvent.click(screen.getByRole("button", { name: "Aramayı kapat" }));
     expect(screen.queryByRole("search")).toBeNull();
     expect((await openSearchBar(term)).value).toBe("ssh");
+  });
+
+  it("arama açılırken seçili metin sorguya doldurulur; F3 / Shift+F3 sonraki/önceki eşleşmeye gider", async () => {
+    const { term } = await mountLocal();
+    term.selection = "nginx";
+    const input = await openSearchBar(term);
+    expect(input.value).toBe("nginx");
+    const search = term.search!;
+
+    await fireEvent.keyDown(input, { key: "F3" });
+    expect(search.calls.at(-1)?.dir).toBe("next");
+    await fireEvent.keyDown(input, { key: "F3", shiftKey: true });
+    expect(search.calls.at(-1)?.dir).toBe("prev");
   });
 });
 
@@ -496,7 +525,8 @@ describe("TerminalPane — pano", () => {
     expect(errorToasts()).toEqual(["Panoya kopyalanamadı: izin yok"]);
   });
 
-  it("Ctrl+Shift+V panodaki metni term_write ile yapıştırır ve terminali odaklar", async () => {
+  it("Ctrl+Shift+V panodaki metni term_write ile yapıştırır ve terminali odaklar (onay kapalıyken)", async () => {
+    settings.confirmMultilinePaste = false;
     clipboard.readText.mockResolvedValue("echo 1\necho 2");
     const { ipc, term } = await mountLocal();
     const focus = term.focusCount;
@@ -508,13 +538,37 @@ describe("TerminalPane — pano", () => {
     expect(term.focusCount).toBe(focus + 1);
   });
 
+  it("çok satırlı yapıştırma onayı açıkken onay çubuğu gösterir; Yapıştır veya İptal çalışır", async () => {
+    settings.confirmMultilinePaste = true;
+    clipboard.readText.mockResolvedValue("echo 1\necho 2");
+    const { ipc, term } = await mountLocal();
+    term.pressCtrlShift("KeyV");
+    await flush();
+    expect(ipc.called("term_write")).toBe(false);
+    const dialog = screen.getByRole("alertdialog");
+    expect(dialog.textContent).toContain("2");
+    expect(dialog.textContent).toContain("echo 1");
+
+    await fireEvent.click(screen.getByRole("button", { name: "İptal" }));
+    await flush();
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(ipc.called("term_write")).toBe(false);
+
+    term.pressCtrlShift("KeyV");
+    await flush();
+    await fireEvent.click(screen.getByRole("button", { name: "Yapıştır" }));
+    await flush();
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(ipc.argsOf("term_write")).toEqual([{ termId: "t1", data: "echo 1\recho 2" }]);
+  });
+
   it("sağ tık menü açar; seçim varsa Kopyala çıkar, öğeler çalışır", async () => {
     clipboard.readText.mockResolvedValue("pwd");
     const { ipc, container, term } = await mountLocal();
     const host = container.querySelector('[role="presentation"]')!;
     expect(await fireEvent.contextMenu(host)).toBe(false);
     const labels = () => screen.queryAllByRole("menuitem").map((b) => b.textContent?.trim());
-    expect(labels()).toEqual(["Yapıştır", "Tümünü seç", "Bul…", "Temizle", "Yan yana böl", "Alt alta böl"]);
+    expect(labels()).toEqual(["Yapıştır", "Tümünü seç", "Bul…", "Temizle", "Terminali sıfırla", "Yan yana böl", "Alt alta böl"]);
     await fireEvent.click(screen.getByRole("menuitem", { name: "Yapıştır" }));
     await flush();
     expect(ipc.argsOf("term_write")).toEqual([{ termId: "t1", data: "pwd" }]);
@@ -556,6 +610,10 @@ describe("TerminalPane — pano", () => {
     await flush();
     expect(ipc.argsOf("term_write")).toHaveLength(1);
     expect(screen.queryByRole("menu")).toBeNull();
+
+    // Shift+Sağ tık rightClickPaste açıkken bile menüyü açar
+    await fireEvent.contextMenu(host, { shiftKey: true });
+    expect(screen.getByRole("menu")).toBeTruthy();
   });
 
   it("panodan okuma hatası bildirilir", async () => {

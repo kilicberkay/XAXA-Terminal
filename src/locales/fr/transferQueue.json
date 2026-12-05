@@ -12,5 +12,6 @@
   "transferQueue.moveDownLabel": "Descendre {name} dans la file",
   "transferQueue.pauseAll": "Tout suspendre",
   "transferQueue.resumeAll": "Tout reprendre",
-  "transferQueue.pauseFailed": "Impossible de suspendre : {error}"
+  "transferQueue.pauseFailed": "Impossible de suspendre : {error}",
+  "transferQueue.retryFailed": "Retry failed"
 }

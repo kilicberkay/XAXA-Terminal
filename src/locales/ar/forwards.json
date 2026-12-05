@@ -31,5 +31,9 @@
   "forwards.exposed": "مكشوف للشبكة",
   "forwards.exposedSr": "مكشوف للشبكة",
   "forwards.stopLabel": "إيقاف النفق {addr}",
-  "forwards.stop": "إيقاف"
+  "forwards.stop": "إيقاف",
+  "forwards.copied": "Copied: {addr}",
+  "forwards.copy": "Copy",
+  "forwards.copyAddress": "Copy {addr}",
+  "forwards.stopAll": "Stop all"
 }

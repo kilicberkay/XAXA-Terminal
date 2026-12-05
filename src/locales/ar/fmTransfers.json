@@ -29,5 +29,6 @@
   "fmTransfers.cancelLabel": "إلغاء نقل {name}",
   "fmTransfers.cancel": "إلغاء",
   "fmTransfers.log": "سجل النقل",
-  "fmTransfers.noLog": "لا توجد سجلات نقل في هذه الجلسة بعد."
+  "fmTransfers.noLog": "لا توجد سجلات نقل في هذه الجلسة بعد.",
+  "fmTransfers.overallProgress": "Overall transfer progress"
 }

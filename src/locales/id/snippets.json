@@ -14,5 +14,10 @@
   "snippets.multilineHelp": "Perintah multibaris dikirim baris demi baris.",
   "snippets.executeOnEnter": "Jalankan dengan Enter",
   "snippets.deleteTitle": "Hapus snippet",
-  "snippets.deleteConfirm": "Snippet “{name}” akan dihapus."
+  "snippets.deleteConfirm": "Snippet “{name}” akan dihapus.",
+  "snippets.search": "Filter snippets",
+  "snippets.searchPlaceholder": "Filter snippets…",
+  "snippets.noMatch": "No matching snippets.",
+  "snippets.confirmBroadcast": "Broadcast to all panes?",
+  "snippets.broadcastRun": "Run"
 }

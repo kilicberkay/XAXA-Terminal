@@ -1,0 +1,15 @@
+{
+  "palette.title": "Komut Paleti",
+  "palette.placeholder": "Komut, oturum, sekme veya snippet yazın…",
+  "palette.results": "Komutlar",
+  "palette.noResults": "Eşleşen komut yok",
+  "palette.tabs": "Açık Sekmeler",
+  "palette.activeTab": "Etkin",
+  "palette.profiles": "SSH Oturumları",
+  "palette.shiftSftp": "Shift+↵ SFTP",
+  "palette.snippets": "Komutlar",
+  "palette.actions": "Eylemler",
+  "palette.toggleMultiExec": "Çoklu komutu aç/kapat",
+  "palette.on": "Açık",
+  "palette.off": "Kapalı"
+}

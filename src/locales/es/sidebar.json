@@ -28,5 +28,10 @@
   "sidebar.localTerminalShortcut": "Terminal local ({keys})",
   "sidebar.noShells": "No se encontraron shells",
   "sidebar.deleteTitle": "Eliminar sesión",
-  "sidebar.deleteConfirm": "Se eliminarán la sesión <b>{name}</b> y su contraseña guardada en la bóveda. Esta acción no se puede deshacer."
+  "sidebar.deleteConfirm": "Se eliminarán la sesión <b>{name}</b> y su contraseña guardada en la bóveda. Esta acción no se puede deshacer.",
+  "sidebar.statusConnected": "Connected",
+  "sidebar.statusConnecting": "Connecting",
+  "sidebar.jumpBadge": "Jump",
+  "sidebar.jumpVia": "ProxyJump via {name}",
+  "sidebar.resize": "Resize sidebar"
 }

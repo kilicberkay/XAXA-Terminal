@@ -60,4 +60,35 @@ describe("Modal", () => {
     render(Modal, { open: true, title: "X", children });
     expect(screen.getAllByRole("button")).toHaveLength(1);
   });
+
+  it("flush=true iken gövde kabında p-4 olmaz", () => {
+    const { rerender } = render(Modal, { open: true, title: "X", children });
+    const body = () => screen.getByText(/İçerik/).parentElement!;
+    expect(body().classList.contains("p-4")).toBe(true);
+    rerender({ open: true, title: "X", flush: true, children });
+    expect(body().classList.contains("p-4")).toBe(false);
+  });
+
+  it("onBeforeClose false dönerse Kapat düğmesi ve Esc kapanmayı engeller", async () => {
+    let allow = false;
+    const onBeforeClose = vi.fn(() => allow);
+    const onclose = vi.fn();
+    render(Modal, { open: true, title: "X", children, onBeforeClose, onclose });
+
+    await fireEvent.click(screen.getByRole("button", { name: "Kapat" }));
+    await tick();
+    expect(dialog().open).toBe(true);
+    expect(onclose).not.toHaveBeenCalled();
+
+    await fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+    await tick();
+    expect(dialog().open).toBe(true);
+    expect(onclose).not.toHaveBeenCalled();
+
+    allow = true;
+    await fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+    await tick();
+    expect(dialog().open).toBe(false);
+    expect(onclose).toHaveBeenCalledTimes(1);
+  });
 });

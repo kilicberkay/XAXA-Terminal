@@ -117,5 +117,10 @@
     "one": "Baixar {count} item",
     "many": "Baixar {count} de itens",
     "other": "Baixar {count} itens"
-  }
+  },
+  "fm.dropToUpload": "Drop files to upload",
+  "fm.breadcrumbs": "Path breadcrumbs",
+  "fm.editPath": "Edit path",
+  "fm.newFile": "New file",
+  "fm.clearFilter": "Clear filter"
 }

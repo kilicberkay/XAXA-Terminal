@@ -1,7 +1,7 @@
 <script lang="ts">
   import { app, saveSnippets } from "../lib/app.svelte";
   import { NAME_MAX, snippetError, type Snippet } from "../lib/snippets";
-  import { t } from "../lib/i18n.svelte";
+  import { has, locale, t } from "../lib/i18n.svelte";
   import Icon from "./Icon.svelte";
   import Modal from "./Modal.svelte";
 
@@ -9,6 +9,21 @@
 
   const uid = $props.id();
   const snippets = $derived(app.snippets);
+  let filter = $state("");
+  const filtered = $derived.by(() => {
+    const q = filter.trim().toLocaleLowerCase(locale());
+    if (!q) return snippets;
+    return snippets.filter(
+      (s) =>
+        s.name.toLocaleLowerCase(locale()).includes(q) ||
+        s.command.toLocaleLowerCase(locale()).includes(q),
+    );
+  });
+
+  let confirmId = $state<string | null>(null);
+  $effect(() => {
+    if (!app.multiExec) confirmId = null;
+  });
 
   let form = $state({ id: "", name: "", command: "", execute: false });
   let formOpen = $state(false);
@@ -36,13 +51,26 @@
     formOpen = true;
   }
 
-  async function save(e: SubmitEvent) {
-    e.preventDefault();
+  async function submitForm() {
     tried = true;
     if (busy || snippetError(form.name, form.command)) return;
     const s: Snippet = { ...form, id: form.id || crypto.randomUUID(), name: form.name.trim() };
     const next = form.id ? snippets.map((x) => (x.id === s.id ? s : x)) : [...snippets, s];
     if (await persist(next)) formOpen = false;
+  }
+
+  async function save(e: SubmitEvent) {
+    e.preventDefault();
+    await submitForm();
+  }
+
+  function handleRun(s: Snippet) {
+    if (app.multiExec && s.execute && confirmId !== s.id) {
+      confirmId = s.id;
+      return;
+    }
+    confirmId = null;
+    onRun(s.command, s.execute);
   }
 
   function askDelete(s: Snippet) {
@@ -63,34 +91,80 @@
     </button>
   </div>
 
+  {#if snippets.length > 5}
+    <div class="px-2 pb-1">
+      <div class="relative">
+        <Icon name="search" size={12} class="pointer-events-none absolute start-2 top-1/2 -translate-y-1/2 text-muted" />
+        <input
+          type="search"
+          class="field field-sm ps-7"
+          placeholder={has("snippets.searchPlaceholder") ? t("snippets.searchPlaceholder") : "Filter snippets…"}
+          aria-label={has("snippets.search") ? t("snippets.search") : "Filter snippets"}
+          bind:value={filter}
+        />
+      </div>
+    </div>
+  {/if}
+
   {#if snippets.length}
-    <ul aria-label={t("snippets.saved")}>
-      {#each snippets as s (s.id)}
-        <li class="group relative flex items-center hover:bg-wash focus-within:bg-wash">
-          <button
-            type="button"
-            class="flex min-w-0 flex-1 items-center gap-2 py-1 pe-1 ps-3 text-start outline-none"
-            title={s.execute ? s.command : t("snippets.noEnterTitle", { command: s.command })}
-            aria-label={t(s.execute ? "snippets.runLabel" : "snippets.typeLabel", { name: s.name })}
-            onclick={() => onRun(s.command, s.execute)}
-          >
-            <Icon name={s.execute ? "play" : "terminal"} size={13} class="text-muted {s.execute ? 'rtl:-scale-x-100' : ''}" />
-            <span class="min-w-0 flex-1">
-              <span class="block truncate text-fg">{s.name}</span>
-              <span class="block truncate font-mono text-[11px] text-muted" dir="ltr">{s.command.split("\n")[0]}</span>
-            </span>
-          </button>
-          <div class="flex shrink-0 items-center pe-1 opacity-0 group-focus-within:opacity-100 group-hover:opacity-100">
-            <button type="button" class="btn-icon size-6" aria-label={t("snippets.editFor", { name: s.name })} title={t("snippets.edit")} onclick={() => edit(s)}>
-              <Icon name="pencil" size={13} />
-            </button>
-            <button type="button" class="btn-icon size-6 hover:text-danger" aria-label={t("snippets.deleteFor", { name: s.name })} title={t("common.delete")} onclick={() => askDelete(s)}>
-              <Icon name="trash" size={13} />
-            </button>
-          </div>
-        </li>
-      {/each}
-    </ul>
+    {#if filtered.length}
+      <ul aria-label={t("snippets.saved")}>
+        {#each filtered as s (s.id)}
+          <li class="group relative rounded-md hover:bg-wash focus-within:bg-wash">
+            <div class="flex items-center">
+              <button
+                type="button"
+                class="flex min-w-0 flex-1 items-center gap-2 rounded-md py-1 pe-1 ps-3 text-start focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary-500/60"
+                title={s.execute ? s.command : t("snippets.noEnterTitle", { command: s.command })}
+                aria-label={t(s.execute ? "snippets.runLabel" : "snippets.typeLabel", { name: s.name })}
+                onclick={() => handleRun(s)}
+              >
+                <Icon name={s.execute ? "play" : "terminal"} size={13} class="text-muted {s.execute ? 'rtl:-scale-x-100' : ''}" />
+                <span class="min-w-0 flex-1">
+                  <span class="block truncate text-fg">{s.name}</span>
+                  <span class="block truncate font-mono text-[11px] text-muted" dir="ltr">{s.command.split("\n")[0]}</span>
+                </span>
+              </button>
+              <div class="flex shrink-0 items-center pe-1 opacity-0 group-focus-within:opacity-100 group-hover:opacity-100">
+                <button type="button" class="btn-icon size-6" aria-label={t("snippets.editFor", { name: s.name })} title={t("snippets.edit")} onclick={() => edit(s)}>
+                  <Icon name="pencil" size={13} />
+                </button>
+                <button type="button" class="btn-icon size-6 hover:text-danger" aria-label={t("snippets.deleteFor", { name: s.name })} title={t("common.delete")} onclick={() => askDelete(s)}>
+                  <Icon name="trash" size={13} />
+                </button>
+              </div>
+            </div>
+            {#if confirmId === s.id && app.multiExec}
+              <div class="mx-2 mb-1 flex items-center justify-between gap-2 rounded-md border border-warn-line bg-warn-soft px-2 py-1 text-xs text-warn-fg">
+                <span class="flex min-w-0 items-center gap-1.5 truncate">
+                  <Icon name="broadcast" size={12} />
+                  <span class="truncate">{has("snippets.confirmBroadcast") ? t("snippets.confirmBroadcast") : "Broadcast to all panes?"}</span>
+                </span>
+                <span class="flex shrink-0 items-center gap-1">
+                  <button type="button" class="btn btn-xs" onclick={() => (confirmId = null)}>
+                    {t("common.cancel")}
+                  </button>
+                  <button
+                    type="button"
+                    class="btn btn-xs btn-primary"
+                    onclick={() => {
+                      confirmId = null;
+                      onRun(s.command, s.execute);
+                    }}
+                  >
+                    {has("snippets.broadcastRun") ? t("snippets.broadcastRun") : "Run"}
+                  </button>
+                </span>
+              </div>
+            {/if}
+          </li>
+        {/each}
+      </ul>
+    {:else}
+      <p class="px-3 py-2 text-xs text-muted">
+        {has("snippets.noMatch") ? t("snippets.noMatch") : "No matching snippets."}
+      </p>
+    {/if}
   {:else}
     <p class="px-3 py-2 text-xs text-muted">
       {t("snippets.empty")}
@@ -124,6 +198,12 @@
         bind:value={form.command}
         aria-invalid={cmdBad}
         aria-describedby={cmdBad ? `${uid}-err` : `${uid}-cmd-help`}
+        onkeydown={(e) => {
+          if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+            e.preventDefault();
+            void submitForm();
+          }
+        }}
       ></textarea>
       <p id="{uid}-cmd-help" class="help">{t("snippets.multilineHelp")}</p>
     </div>

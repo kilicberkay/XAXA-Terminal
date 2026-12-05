@@ -23,5 +23,6 @@
   "connect.enterPassword": "<code>{target}</code> için parolayı girin.",
   "connect.viaJump": "Hedef sunucuya bu atlama sunucusu üzerinden bağlanılıyor.",
   "connect.saveToVault": "Kasaya kaydet",
-  "connect.connect": "Bağlan"
+  "connect.connect": "Bağlan",
+  "connect.copyFingerprint": "Parmak izini kopyala"
 }

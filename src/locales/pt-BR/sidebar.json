@@ -28,5 +28,10 @@
   "sidebar.localTerminalShortcut": "Terminal local ({keys})",
   "sidebar.noShells": "Nenhum shell encontrado",
   "sidebar.deleteTitle": "Excluir sessão",
-  "sidebar.deleteConfirm": "A sessão <b>{name}</b> e a senha salva dela no cofre serão excluídas. Esta ação não pode ser desfeita."
+  "sidebar.deleteConfirm": "A sessão <b>{name}</b> e a senha salva dela no cofre serão excluídas. Esta ação não pode ser desfeita.",
+  "sidebar.statusConnected": "Connected",
+  "sidebar.statusConnecting": "Connecting",
+  "sidebar.jumpBadge": "Jump",
+  "sidebar.jumpVia": "ProxyJump via {name}",
+  "sidebar.resize": "Resize sidebar"
 }

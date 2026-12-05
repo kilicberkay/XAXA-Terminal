@@ -22,22 +22,32 @@
     setJoined,
     setPaneCwd,
     setPaneTerm,
+    setTabBell,
     splitPane,
     stopSessionLog,
     tabStatus,
     type Pane,
     type Tab,
   } from "../lib/app.svelte";
-  import { settings, ui } from "../lib/settings.svelte";
+  import { settings, ui, type TerminalScheme } from "../lib/settings.svelte";
   import { parseOsc7 } from "../lib/shell";
-  import { isRtl, t } from "../lib/i18n.svelte";
+  import { has, isRtl, t } from "../lib/i18n.svelte";
   import { errorText, toast } from "../lib/toast.svelte";
   import ContextMenu, { type MenuItem } from "./fm/ContextMenu.svelte";
   import Icon from "./Icon.svelte";
 
   let { tab, pane }: { tab: Tab; pane: Pane } = $props();
 
-  const FONT = '"Geist Mono Variable", ui-monospace, monospace';
+  const tr = (key: string, fallback: string, params?: Record<string, string | number>): string =>
+    has(key) ? t(key, params) : fallback;
+
+  const BASE_FONT = '"Geist Mono Variable", ui-monospace, monospace';
+  function xtermFont(): string {
+    const custom = settings.fontFamily.trim();
+    if (!custom) return BASE_FONT;
+    const fam = /\s/.test(custom) && !/["',]/.test(custom) ? `"${custom}"` : custom;
+    return `${fam}, ${BASE_FONT}`;
+  }
   // Terminal yüzeyi uygulama temasını izler: her tema için okunaklı 16 renk
   const DARK: ITheme = {
     foreground: "#e4e4e7",
@@ -89,10 +99,135 @@
     scrollbarSliderActiveBackground: "rgba(0, 0, 0, 0.35)",
   };
 
+  const SCHEMES: Record<Exclude<TerminalScheme, "default">, ITheme> = {
+    dracula: {
+      background: "#282a36",
+      foreground: "#f8f8f2",
+      cursor: "#f8f8f2",
+      cursorAccent: "#282a36",
+      selectionBackground: "rgba(68, 71, 90, 0.7)",
+      black: "#21222c",
+      red: "#ff5555",
+      green: "#50fa7b",
+      yellow: "#f1fa8c",
+      blue: "#bd93f9",
+      magenta: "#ff79c6",
+      cyan: "#8be9fd",
+      white: "#f8f8f2",
+      brightBlack: "#6272a4",
+      brightRed: "#ff6e6e",
+      brightGreen: "#69ff94",
+      brightYellow: "#ffffa5",
+      brightBlue: "#d6acff",
+      brightMagenta: "#ff92df",
+      brightCyan: "#a4ffff",
+      brightWhite: "#ffffff",
+    },
+    nord: {
+      background: "#2e3440",
+      foreground: "#d8dee9",
+      cursor: "#d8dee9",
+      cursorAccent: "#2e3440",
+      selectionBackground: "rgba(67, 76, 94, 0.8)",
+      black: "#3b4252",
+      red: "#bf616a",
+      green: "#a3be8c",
+      yellow: "#ebcb8b",
+      blue: "#81a1c1",
+      magenta: "#b48ead",
+      cyan: "#88c0d0",
+      white: "#e5e9f0",
+      brightBlack: "#4c566a",
+      brightRed: "#bf616a",
+      brightGreen: "#a3be8c",
+      brightYellow: "#ebcb8b",
+      brightBlue: "#81a1c1",
+      brightMagenta: "#b48ead",
+      brightCyan: "#8fbcbb",
+      brightWhite: "#eceff4",
+    },
+    catppuccin: {
+      background: "#1e1e2e",
+      foreground: "#cdd6f4",
+      cursor: "#f5e0dc",
+      cursorAccent: "#1e1e2e",
+      selectionBackground: "rgba(88, 91, 112, 0.6)",
+      black: "#45475a",
+      red: "#f38ba8",
+      green: "#a6e3a1",
+      yellow: "#f9e2af",
+      blue: "#89b4fa",
+      magenta: "#f5c2e7",
+      cyan: "#94e2d5",
+      white: "#bac2de",
+      brightBlack: "#585b70",
+      brightRed: "#f38ba8",
+      brightGreen: "#a6e3a1",
+      brightYellow: "#f9e2af",
+      brightBlue: "#89b4fa",
+      brightMagenta: "#f5c2e7",
+      brightCyan: "#94e2d5",
+      brightWhite: "#a6adc8",
+    },
+    onedark: {
+      background: "#282c34",
+      foreground: "#abb2bf",
+      cursor: "#528bff",
+      cursorAccent: "#282c34",
+      selectionBackground: "rgba(62, 68, 81, 0.75)",
+      black: "#282c34",
+      red: "#e06c75",
+      green: "#98c379",
+      yellow: "#e5c07b",
+      blue: "#61afef",
+      magenta: "#c678dd",
+      cyan: "#56b6c2",
+      white: "#abb2bf",
+      brightBlack: "#5c6370",
+      brightRed: "#e06c75",
+      brightGreen: "#98c379",
+      brightYellow: "#e5c07b",
+      brightBlue: "#61afef",
+      brightMagenta: "#c678dd",
+      brightCyan: "#56b6c2",
+      brightWhite: "#ffffff",
+    },
+    gruvbox: {
+      background: "#282828",
+      foreground: "#ebdbb2",
+      cursor: "#ebdbb2",
+      cursorAccent: "#282828",
+      selectionBackground: "rgba(80, 73, 69, 0.75)",
+      black: "#282828",
+      red: "#cc241d",
+      green: "#98971a",
+      yellow: "#d79921",
+      blue: "#458588",
+      magenta: "#b16286",
+      cyan: "#689d6a",
+      white: "#a89984",
+      brightBlack: "#928374",
+      brightRed: "#fb4934",
+      brightGreen: "#b8bb26",
+      brightYellow: "#fabd2f",
+      brightBlue: "#83a598",
+      brightMagenta: "#d3869b",
+      brightCyan: "#8ec07c",
+      brightWhite: "#ebdbb2",
+    },
+  };
+
   function xtermTheme(): ITheme {
+    if (settings.terminalScheme !== "default") {
+      return { ...SCHEMES[settings.terminalScheme] };
+    }
     const bg = getComputedStyle(document.documentElement).getPropertyValue("--term-bg").trim() || "#18181b";
     return { ...(ui.dark ? DARK : LIGHT), background: bg, cursorAccent: bg };
   }
+
+  const schemeBg = $derived(
+    settings.terminalScheme === "default" ? undefined : SCHEMES[settings.terminalScheme].background,
+  );
 
   let root: HTMLDivElement | undefined = $state();
   let host: HTMLDivElement;
@@ -175,9 +310,15 @@
   }
 
   async function showSearch(): Promise<void> {
+    const sel = term?.getSelection();
+    if (sel) {
+      const firstLine = sel.split(/\r?\n/)[0].trim();
+      if (firstLine) query = firstLine;
+    }
     searchOpen = true;
     await tick();
     searchInput?.select();
+    if (sel && query) find(1, true);
   }
 
   function closeSearch(): void {
@@ -220,10 +361,37 @@
     if (s) navigator.clipboard.writeText(s).catch((e) => toast(t("terminal.copyFailed", { error: errorText(e) }), "error"));
   }
 
+  let pendingPaste = $state<string | null>(null);
+  const pasteLines = $derived(pendingPaste ? pendingPaste.split(/\r?\n/).length : 0);
+  const pastePreview = $derived(
+    pendingPaste ? pendingPaste.split(/\r?\n/).slice(0, 3).join("\n").slice(0, 200) : "",
+  );
+  let scrolledUp = $state(false);
+
+  function confirmPaste(): void {
+    const text = pendingPaste;
+    pendingPaste = null;
+    if (text) term?.paste(text);
+    term?.focus();
+  }
+
+  function cancelPaste(): void {
+    pendingPaste = null;
+    term?.focus();
+  }
+
   async function paste(): Promise<void> {
     try {
       const text = await navigator.clipboard.readText();
-      if (text) term?.paste(text);
+      if (!text) {
+        term?.focus();
+        return;
+      }
+      if (settings.confirmMultilinePaste && /\r?\n/.test(text)) {
+        pendingPaste = text;
+        return;
+      }
+      term?.paste(text);
       term?.focus();
     } catch (e) {
       toast(t("terminal.pasteFailed", { error: errorText(e) }), "error");
@@ -241,6 +409,7 @@
       { label: t("termMenu.selectAll"), icon: "check", run: () => term?.selectAll() },
       { label: t("termMenu.find"), icon: "search", sep: true, run: () => openSearch(pane) },
       { label: t("termMenu.clear"), icon: "trash", run: () => term?.clear() },
+      { label: tr("termMenu.reset", "Reset terminal"), icon: "refresh", run: () => term?.reset?.() },
       { label: t("terminal.splitRow"), icon: "split-h", sep: true, run: () => splitPane(tab, "row") },
       { label: t("terminal.splitCol"), icon: "split-v", run: () => splitPane(tab, "col") },
     );
@@ -267,12 +436,13 @@
 
     (async () => {
       // Ölçüm doğru olsun diye font yüklenmeden terminal açılmaz
-      await document.fonts.load(`${settings.fontSize}px ${FONT}`).catch(() => {});
+      const font = xtermFont();
+      await document.fonts.load(`${settings.fontSize}px ${font}`).catch(() => {});
       await document.fonts.ready;
       if (disposed) return;
 
       const t = new Terminal({
-        fontFamily: FONT,
+        fontFamily: font,
         fontSize: settings.fontSize,
         scrollback: settings.scrollback,
         cursorStyle: settings.cursorStyle,
@@ -324,6 +494,15 @@
       t.onSelectionChange(() => {
         if (settings.copyOnSelect && t.hasSelection()) copy();
       });
+      const updateScrolled = () => {
+        const buf = t.buffer?.active;
+        scrolledUp = !!buf && buf.viewportY < buf.baseY;
+      };
+      t.onScroll?.(updateScrolled);
+      t.onLineFeed?.(updateScrolled);
+      t.onBell?.(() => {
+        if (app.activeId !== tab.id) setTabBell(tab, true);
+      });
       term = t;
       if (host.offsetWidth && host.offsetHeight) fit.fit();
       ro.observe(host);
@@ -369,9 +548,12 @@
 
   // Ayarlar ve tema açık terminallere canlı uygulanır
   $effect(() => {
-    const { fontSize, scrollback, cursorStyle, cursorBlink } = settings;
+    const { fontFamily, fontSize, scrollback, cursorStyle, cursorBlink, terminalScheme } = settings;
+    void fontFamily;
+    void terminalScheme;
     void ui.dark;
     if (!term) return;
+    term.options.fontFamily = xtermFont();
     term.options.fontSize = fontSize;
     term.options.scrollback = scrollback;
     term.options.cursorStyle = cursorStyle;
@@ -402,12 +584,13 @@
 <div
   bind:this={root}
   class="relative flex min-h-0 min-w-0 flex-1 flex-col bg-term-bg"
+  style:background-color={schemeBg}
   onfocusin={() => focusPane(tab, pane)}
 >
   {#if header}
     <div
       class="flex h-7 shrink-0 items-center gap-2 border-b border-hairline ps-2 pe-1 text-xs {multi
-        ? 'bg-primary-500/15 text-primary-800 dark:text-primary-200'
+        ? 'bg-warning/15 text-warning'
         : focused
           ? 'bg-wash text-fg-2'
           : 'text-muted'}"
@@ -453,8 +636,8 @@
     role="presentation"
     oncontextmenu={(e) => {
       e.preventDefault();
-      // PuTTY alışkanlığı: ayar açıksa sağ tık doğrudan yapıştırır
-      if (settings.rightClickPaste) void paste();
+      // PuTTY alışkanlığı: ayar açıksa sağ tık doğrudan yapıştırır (Shift+sağ tık yine menü açar)
+      if (settings.rightClickPaste && !e.shiftKey) void paste();
       else openMenu(e.clientX, e.clientY);
     }}
   ></div>
@@ -468,6 +651,12 @@
         if (e.key === "Escape") {
           e.preventDefault();
           closeSearch();
+        } else if (e.key === "F3") {
+          e.preventDefault();
+          find(e.shiftKey ? -1 : 1);
+        } else if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.code === "KeyF") {
+          e.preventDefault();
+          searchInput?.select();
         }
       }}
     >
@@ -503,8 +692,54 @@
     </div>
   {/if}
 
+  {#if pendingPaste !== null}
+    <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+    <div
+      class="absolute inset-x-3 z-30 flex flex-col gap-2 rounded-lg border border-warning/50 bg-raised p-2.5 text-xs text-fg shadow-lg {header ? 'top-9' : 'top-2'}"
+      role="alertdialog"
+      tabindex="-1"
+      aria-label={tr("terminal.multilinePasteTitle", `Paste ${pasteLines} lines?`, { count: pasteLines })}
+      onkeydown={(e) => {
+        if (e.key === "Escape") {
+          e.preventDefault();
+          cancelPaste();
+        }
+      }}
+    >
+      <div class="flex items-center gap-2">
+        <Icon name="alert" size={14} class="text-warning" />
+        <span class="min-w-0 flex-1 font-medium">
+          {tr("terminal.multilinePasteTitle", `Paste ${pasteLines} lines?`, { count: pasteLines })}
+        </span>
+        <button type="button" class="btn btn-primary btn-sm" onclick={confirmPaste}>
+          {t("termMenu.paste")}
+        </button>
+        <button type="button" class="btn btn-sm" onclick={cancelPaste}>
+          {t("terminal.cancel")}
+        </button>
+      </div>
+      <pre class="max-h-20 overflow-auto rounded bg-surface px-2 py-1 font-mono text-[11px] text-subtle">{pastePreview}</pre>
+    </div>
+  {/if}
+
+  {#if scrolledUp}
+    <button
+      type="button"
+      class="btn-icon absolute end-4 bottom-4 z-20 size-8 rounded-full border border-line bg-raised/90 text-fg shadow-md hover:bg-raised"
+      aria-label={tr("terminal.scrollToBottom", "Scroll to bottom")}
+      title={tr("terminal.scrollToBottom", "Scroll to bottom")}
+      onclick={() => {
+        term?.scrollToBottom?.();
+        scrolledUp = false;
+        term?.focus();
+      }}
+    >
+      <Icon name="arrow-down" size={14} />
+    </button>
+  {/if}
+
   {#if multi}
-    <div class="pointer-events-none absolute inset-0 z-10 ring-2 ring-primary-500 ring-inset"></div>
+    <div class="pointer-events-none absolute inset-0 z-10 ring-2 ring-warning ring-inset"></div>
   {:else if focused && tab.panes.length > 1}
     <div class="pointer-events-none absolute inset-0 z-10 ring-1 ring-primary-500/50 ring-inset"></div>
   {/if}

@@ -35,5 +35,12 @@
   "profile.savePassword": "Passwort im Tresor speichern",
   "profile.secretHelp": "Wird mit Ihrem Master-Passwort verschlüsselt im Tresor gespeichert; beim Verbinden werden Sie nicht gefragt.",
   "profile.hasSecret": "Passwort im Tresor gespeichert",
-  "profile.clearSecret": "Gespeichertes Passwort löschen"
+  "profile.clearSecret": "Gespeichertes Passwort löschen",
+  "profile.secretRequired": "Password is required when saving to vault",
+  "profile.unsavedChanges": "You have unsaved changes. Discard them?",
+  "profile.keepEditing": "Keep editing",
+  "profile.discard": "Discard",
+  "profile.publicKeyWarning": "This looks like a public key (.pub). Select the private key file instead.",
+  "profile.clearSecretConfirm": "Delete saved password?",
+  "profile.saveAndConnect": "Save & Connect"
 }

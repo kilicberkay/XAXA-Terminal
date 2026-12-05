@@ -31,5 +31,9 @@
   "forwards.exposed": "Доступен из сети",
   "forwards.exposedSr": "доступен из сети",
   "forwards.stopLabel": "Остановить туннель {addr}",
-  "forwards.stop": "Стоп"
+  "forwards.stop": "Стоп",
+  "forwards.copied": "Copied: {addr}",
+  "forwards.copy": "Copy",
+  "forwards.copyAddress": "Copy {addr}",
+  "forwards.stopAll": "Stop all"
 }

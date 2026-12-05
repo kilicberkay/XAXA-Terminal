@@ -28,5 +28,10 @@
   "sidebar.localTerminalShortcut": "Terminal local ({keys})",
   "sidebar.noShells": "Aucun shell trouvé",
   "sidebar.deleteTitle": "Supprimer la session",
-  "sidebar.deleteConfirm": "La session <b>{name}</b> et son mot de passe enregistré dans le coffre seront supprimés. Cette action est irréversible."
+  "sidebar.deleteConfirm": "La session <b>{name}</b> et son mot de passe enregistré dans le coffre seront supprimés. Cette action est irréversible.",
+  "sidebar.statusConnected": "Connected",
+  "sidebar.statusConnecting": "Connecting",
+  "sidebar.jumpBadge": "Jump",
+  "sidebar.jumpVia": "ProxyJump via {name}",
+  "sidebar.resize": "Resize sidebar"
 }

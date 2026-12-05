@@ -30,5 +30,11 @@
     "many": "Импортировать {count} сеансов",
     "other": "Импортировать {count} сеанса"
   },
-  "sshImport.import": "Импортировать"
+  "sshImport.import": "Импортировать",
+  "sshImport.defaultUser": "Default username",
+  "sshImport.searchLabel": "Filter hosts",
+  "sshImport.searchPlaceholder": "Filter hosts…",
+  "sshImport.noMatch": "No hosts match your filter.",
+  "sshImport.selectAll": "Select all",
+  "sshImport.deselectAll": "Deselect all"
 }

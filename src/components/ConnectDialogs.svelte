@@ -1,8 +1,21 @@
 <script lang="ts">
   import { answer, app, prompt } from "../lib/app.svelte";
-  import { rich, t, type Segment } from "../lib/i18n.svelte";
+  import { has, rich, t, type Segment } from "../lib/i18n.svelte";
+  import { errorText, toast } from "../lib/toast.svelte";
   import Icon from "./Icon.svelte";
   import Modal from "./Modal.svelte";
+  import PasswordInput from "./security/PasswordInput.svelte";
+
+  const tr = (key: string, fallback: string) => (has(key) ? t(key) : fallback);
+
+  async function copyFingerprint(fp: string): Promise<void> {
+    try {
+      await navigator.clipboard.writeText(fp);
+      toast(t("security.khCopied"), "success");
+    } catch (e) {
+      toast(t("security.khCopyFailed", { error: errorText(e) }), "error");
+    }
+  }
 
   // Gizli bilgi yalnızca gönderilene kadar burada durur
   let secret = $state("");
@@ -24,8 +37,7 @@
     const p = prompt.current;
     if (p?.type !== "interactive") return;
     const form = e.currentTarget as HTMLFormElement;
-    const data = new FormData(form);
-    const values = p.prompts.map((_, i) => String(data.get(`r${i}`) ?? ""));
+    const values = p.prompts.map((_, i) => (form.querySelector(`#interactive-${i}`) as HTMLInputElement | null)?.value ?? "");
     form.reset();
     answer(p, values);
   }
@@ -60,16 +72,22 @@
             <dt class="text-muted">{t("connect.algorithm")}</dt>
             <dd class="font-mono text-fg" dir="ltr">{p.info.algorithm}</dd>
             <dt class="pt-1 text-muted">{t("connect.fingerprint")}</dt>
-            <dd class="font-mono break-all text-fg-strong select-text" dir="ltr">{p.info.fingerprint}</dd>
+            <dd class="flex items-center justify-between gap-2 font-mono break-all text-fg-strong select-text" dir="ltr"><span>{p.info.fingerprint}</span><button
+                type="button"
+                class="btn-icon shrink-0"
+                aria-label={tr("connect.copyFingerprint", "Copy fingerprint")}
+                title={tr("connect.copyFingerprint", "Copy fingerprint")}
+                onclick={() => copyFingerprint(p.info.fingerprint)}
+              ><Icon name="copy" size={14} /></button></dd>
           </dl>
           <p class="text-xs text-subtle">
             {t("connect.unknownHelp")}
           </p>
         </div>
         {#snippet footer()}
-          <button type="button" class="btn" onclick={() => answer(p, false)}>{t("common.cancel")}</button>
           <!-- svelte-ignore a11y_autofocus -->
-          <button type="button" class="btn btn-primary" autofocus onclick={() => answer(p, true)}>
+          <button type="button" class="btn" autofocus onclick={() => answer(p, false)}>{t("common.cancel")}</button>
+          <button type="button" class="btn btn-primary" onclick={() => answer(p, true)}>
             <Icon name="shield" size={14} />
             {t("connect.trust")}
           </button>
@@ -88,7 +106,13 @@
             <dt class="text-muted">{t("connect.savedFingerprint")}</dt>
             <dd class="font-mono break-all text-fg select-text" dir="ltr">{p.previous}</dd>
             <dt class="pt-1 text-muted">{t("connect.newFingerprint", { algorithm: p.info.algorithm })}</dt>
-            <dd class="font-mono break-all text-danger select-text" dir="ltr">{p.info.fingerprint}</dd>
+            <dd class="flex items-center justify-between gap-2 font-mono break-all text-danger select-text" dir="ltr"><span>{p.info.fingerprint}</span><button
+                type="button"
+                class="btn-icon shrink-0"
+                aria-label={tr("connect.copyFingerprint", "Copy fingerprint")}
+                title={tr("connect.copyFingerprint", "Copy fingerprint")}
+                onclick={() => copyFingerprint(p.info.fingerprint)}
+              ><Icon name="copy" size={14} /></button></dd>
           </dl>
           <label class="check items-start">
             <input type="checkbox" class="mt-0.5" bind:checked={confirmed} />
@@ -124,19 +148,29 @@
           {#if p.name}<p class="font-medium text-fg-strong">{p.name}</p>{/if}
           {#if p.instructions}<p class="help whitespace-pre-line">{p.instructions}</p>{/if}
           {#each p.prompts as q, i (i)}
-            <div>
-              <label class="label" for="interactive-{i}">{q.text.trim() || t("connect.answerN", { n: i + 1 })}</label>
-              <!-- svelte-ignore a11y_autofocus -->
-              <input
+            {@const qLabel = q.text.trim() || t("connect.answerN", { n: i + 1 })}
+            {#if q.echo}
+              <div>
+                <label class="label" for="interactive-{i}">{qLabel}</label>
+                <!-- svelte-ignore a11y_autofocus -->
+                <input
+                  id="interactive-{i}"
+                  name="r{i}"
+                  class="field"
+                  type="text"
+                  autocomplete={codeLike(q.text) ? "one-time-code" : "off"}
+                  spellcheck="false"
+                  autofocus={i === 0}
+                />
+              </div>
+            {:else}
+              <PasswordInput
                 id="interactive-{i}"
-                name="r{i}"
-                class="field"
-                type={q.echo ? "text" : "password"}
-                autocomplete={codeLike(q.text) ? "one-time-code" : "off"}
-                spellcheck="false"
+                label={qLabel}
+                autocomplete={codeLike(q.text) ? ("one-time-code" as "off") : "off"}
                 autofocus={i === 0}
               />
-            </div>
+            {/if}
           {/each}
         </form>
         {#snippet footer()}
@@ -156,25 +190,14 @@
             {@render segs(rich(p.kind === "passphrase" ? "connect.enterPassphrase" : "connect.enterPassword", { target: p.target }))}
             {#if p.hop === "jump"}<span class="text-muted">{t("connect.viaJump")}</span>{/if}
           </p>
-          {#if p.error}
-            <p id="secret-err" class="flex items-center gap-2 rounded-lg bg-danger-soft px-3 py-2 text-xs text-danger" role="alert">
-              <Icon name="alert" size={14} />{p.error}
-            </p>
-          {/if}
-          <div>
-            <label class="label" for="secret-input">{label}</label>
-            <!-- svelte-ignore a11y_autofocus -->
-            <input
-              id="secret-input"
-              class="field"
-              type="password"
-              autocomplete="off"
-              autofocus
-              aria-invalid={!!p.error}
-              aria-describedby={p.error ? "secret-err" : undefined}
-              bind:value={secret}
-            />
-          </div>
+          <PasswordInput
+            id="secret"
+            {label}
+            bind:value={secret}
+            error={p.error ?? ""}
+            autocomplete="off"
+            autofocus
+          />
           {#if p.canSave}
             <label class="check">
               <input type="checkbox" bind:checked={save} />

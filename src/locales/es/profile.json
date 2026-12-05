@@ -35,5 +35,12 @@
   "profile.savePassword": "Guardar la contraseña en la bóveda",
   "profile.secretHelp": "Se almacena en la bóveda cifrada con tu contraseña maestra; no se te pedirá al conectar.",
   "profile.hasSecret": "Contraseña guardada en la bóveda",
-  "profile.clearSecret": "Eliminar contraseña guardada"
+  "profile.clearSecret": "Eliminar contraseña guardada",
+  "profile.secretRequired": "Password is required when saving to vault",
+  "profile.unsavedChanges": "You have unsaved changes. Discard them?",
+  "profile.keepEditing": "Keep editing",
+  "profile.discard": "Discard",
+  "profile.publicKeyWarning": "This looks like a public key (.pub). Select the private key file instead.",
+  "profile.clearSecretConfirm": "Delete saved password?",
+  "profile.saveAndConnect": "Save & Connect"
 }

@@ -1,6 +1,8 @@
 <script lang="ts">
+  import { tick } from "svelte";
   import {
     app,
+    closeAllTabs,
     closeOtherTabs,
     closeTab,
     closeTabsAfter,
@@ -9,14 +11,17 @@
     moveTab,
     openForwards,
     openLocal,
+    renameTab,
     setMultiExec,
     tabStatus,
     type Tab,
     type TabKind,
   } from "../lib/app.svelte";
-  import { isRtl, t } from "../lib/i18n.svelte";
+  import { has, isRtl, t } from "../lib/i18n.svelte";
   import ContextMenu, { type MenuItem } from "./fm/ContextMenu.svelte";
   import Icon, { type IconName } from "./Icon.svelte";
+
+  const tr = (key: string, fallback: string): string => (has(key) ? t(key) : fallback);
 
   const ICON: Record<TabKind, IconName> = { local: "terminal", ssh: "server", sftp: "folder", forwards: "network" };
   const DOT = { connecting: "bg-warning animate-pulse", connected: "bg-success", closed: "bg-muted" };
@@ -29,6 +34,29 @@
   let suppressClick = false;
   let strip: HTMLDivElement | undefined = $state();
   let menu = $state<{ x: number; y: number; items: MenuItem[]; opener: HTMLElement } | null>(null);
+  let editingId = $state<string | null>(null);
+  let editTitle = $state("");
+  let editInput = $state<HTMLInputElement>();
+
+  async function startRename(tab: Tab): Promise<void> {
+    editingId = tab.id;
+    editTitle = tab.title;
+    await tick();
+    editInput?.focus();
+    editInput?.select();
+  }
+
+  function commitRename(): void {
+    if (!editingId) return;
+    const id = editingId;
+    const next = editTitle;
+    editingId = null;
+    renameTab(id, next);
+  }
+
+  function cancelRename(): void {
+    editingId = null;
+  }
 
   function tabIndexAt(e: PointerEvent): number {
     const el = document.elementFromPoint
@@ -80,8 +108,11 @@
     if (app.order.length > 1) items.push({ label: t("tabMenu.closeOthers"), icon: "x", run: () => closeOtherTabs(tab.id) });
     if (app.order.indexOf(tab.id) < app.order.length - 1)
       items.push({ label: t("tabMenu.closeAfter"), icon: "x", run: () => closeTabsAfter(tab.id) });
-    if (tab.kind !== "forwards") items.push({ label: t("tabMenu.duplicate"), icon: "copy", sep: true, run: () => duplicateTab(tab) });
-    if ((tab.kind === "ssh" || tab.kind === "sftp") && tab.req && tabStatus(tab) === "closed")
+    if (app.order.length > 1)
+      items.push({ label: tr("tabMenu.closeAll", "Close all tabs"), icon: "x", run: () => closeAllTabs() });
+    items.push({ label: tr("tabMenu.rename", "Rename tab"), icon: "pencil", sep: true, run: () => void startRename(tab) });
+    if (tab.kind !== "forwards") items.push({ label: t("tabMenu.duplicate"), icon: "copy", run: () => duplicateTab(tab) });
+    if (tab.req && (tab.kind === "ssh" || (tab.kind === "sftp" && tabStatus(tab) === "closed")))
       items.push({ label: t("tabMenu.reconnect"), icon: "refresh", run: () => void connectTab(tab) });
     menu = { x, y, items, opener };
   }
@@ -94,7 +125,7 @@
   // Etkin sekme taşma alanındaysa görünür yere kaydır (ör. Ctrl+Tab ile geçişte)
   $effect(() => {
     const id = app.activeId;
-    strip?.querySelector(`[data-tab="${CSS.escape(id ?? "")}"]`)?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    strip?.querySelector(`[data-tab="${CSS.escape(id ?? "")}"]`)?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
   });
 </script>
 
@@ -130,6 +161,7 @@
     {#each ordered as tab, i (tab.id)}
       {@const active = tab.id === app.activeId}
       {@const st = tabStatus(tab)}
+      {@const broadcasting = app.multiExec && tab.panes.some((p) => p.joined)}
       <div
         data-tab={tab.id}
         data-tab-index={i}
@@ -138,38 +170,75 @@
           : 'text-subtle hover:bg-wash hover:text-fg'} {i === 0 ? 'border-s' : ''}"
         role="group"
         aria-label={tab.title}
-        onpointerdown={(e) => onTabPointerDown(e, i)}
+        onpointerdown={(e) => editingId !== tab.id && onTabPointerDown(e, i)}
       >
         {#if active}<span class="absolute inset-x-0 top-0 h-0.5 bg-primary-500"></span>{/if}
         {#if dropAt === i}<span class="absolute inset-y-1 -start-px w-0.5 rounded-full bg-primary-500"></span>{/if}
-        <button
-          type="button"
-          class="flex h-full min-w-0 flex-1 items-center gap-2 pe-1 ps-3 focus-visible:-outline-offset-2"
-          aria-current={active ? "page" : undefined}
-          title={tab.title}
-          onclick={() => {
-            if (!suppressClick) app.activeId = tab.id;
-          }}
-          oncontextmenu={(e) => {
-            e.preventDefault();
-            openMenu(tab, e.clientX, e.clientY, e.currentTarget);
-          }}
-          onkeydown={(e) => {
-            if (e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey)) {
+        {#if editingId === tab.id}
+          <div class="flex h-full min-w-0 flex-1 items-center gap-1.5 pe-1 ps-3">
+            <Icon name={ICON[tab.kind]} size={14} class={active ? "text-link" : "text-muted"} />
+            <input
+              bind:this={editInput}
+              bind:value={editTitle}
+              type="text"
+              class="field h-6 min-w-0 flex-1 px-1.5 text-xs"
+              aria-label={tr("tabMenu.rename", "Rename tab")}
+              onblur={commitRename}
+              onkeydown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  commitRename();
+                } else if (e.key === "Escape") {
+                  e.preventDefault();
+                  cancelRename();
+                }
+              }}
+            />
+          </div>
+        {:else}
+          <button
+            type="button"
+            class="flex h-full min-w-0 flex-1 items-center gap-2 pe-1 ps-3 focus-visible:-outline-offset-2"
+            aria-current={active ? "page" : undefined}
+            title={tab.title}
+            onclick={() => {
+              if (!suppressClick) app.activeId = tab.id;
+            }}
+            oncontextmenu={(e) => {
               e.preventDefault();
-              menuAtElement(tab, e.currentTarget);
-            }
-          }}
-          onmousedown={(e) => e.button === 1 && e.preventDefault()}
-          onauxclick={(e) => e.button === 1 && closeTab(tab.id)}
-        >
-          <Icon name={ICON[tab.kind]} size={14} class={active ? "text-link" : "text-muted"} />
-          <span class="truncate {active ? 'font-medium' : ''}">{tab.title}</span>
-          {#if st}
-            <span class="size-1.5 shrink-0 rounded-full {DOT[st]}" title={t(`tabs.status.${st}`)}></span>
-            <span class="sr-only">({t(`tabs.status.${st}`)})</span>
-          {/if}
-        </button>
+              openMenu(tab, e.clientX, e.clientY, e.currentTarget);
+            }}
+            onkeydown={(e) => {
+              if (e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey)) {
+                e.preventDefault();
+                menuAtElement(tab, e.currentTarget);
+              }
+            }}
+            onmousedown={(e) => e.button === 1 && e.preventDefault()}
+            onauxclick={(e) => e.button === 1 && closeTab(tab.id)}
+          >
+            <Icon name={ICON[tab.kind]} size={14} class={active ? "text-link" : "text-muted"} />
+            <span class="truncate {active ? 'font-medium' : ''}">{tab.title}</span>
+            {#if broadcasting}
+              <span
+                class="size-2 shrink-0 rounded-full bg-warning"
+                data-broadcast-badge
+                title={tr("tabs.broadcasting", "Multi-exec active")}
+              ></span>
+            {/if}
+            {#if tab.bell && !active}
+              <span
+                class="size-1.5 shrink-0 animate-pulse rounded-full bg-primary-500"
+                data-bell-dot
+                title={tr("tabs.activity", "New activity")}
+              ></span>
+            {/if}
+            {#if st}
+              <span class="size-1.5 shrink-0 rounded-full {DOT[st]}" title={t(`tabs.status.${st}`)}></span>
+              <span class="sr-only">({t(`tabs.status.${st}`)})</span>
+            {/if}
+          </button>
+        {/if}
         <button
           type="button"
           data-tab-close
@@ -194,7 +263,8 @@
       <Icon name="plus" />
     </button>
   </div>
-  <div class="flex-1"></div>
+  <!-- svelte-ignore a11y_no_static_element_interactions -->
+  <div class="flex-1" data-tab-spacer ondblclick={() => openLocal(null)}></div>
 
   <div class="flex items-center gap-1 px-2">
     <button
@@ -221,7 +291,7 @@
     onclose={() => {
       const el = menu?.opener;
       menu = null;
-      if (el?.isConnected) el.focus();
+      if (!editingId && el?.isConnected) el.focus();
     }}
   />
 {/if}

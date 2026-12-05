@@ -3,5 +3,6 @@
   "termMenu.paste": "Paste",
   "termMenu.selectAll": "Select all",
   "termMenu.find": "Find…",
-  "termMenu.clear": "Clear"
+  "termMenu.clear": "Clear",
+  "termMenu.reset": "Reset terminal"
 }

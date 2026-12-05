@@ -28,5 +28,10 @@
   "sidebar.localTerminalShortcut": "Local terminal ({keys})",
   "sidebar.noShells": "No shells found",
   "sidebar.deleteTitle": "Delete session",
-  "sidebar.deleteConfirm": "The session <b>{name}</b> and its saved password in the vault will be deleted. This cannot be undone."
+  "sidebar.deleteConfirm": "The session <b>{name}</b> and its saved password in the vault will be deleted. This cannot be undone.",
+  "sidebar.statusConnected": "Connected",
+  "sidebar.statusConnecting": "Connecting",
+  "sidebar.jumpBadge": "Jump",
+  "sidebar.jumpVia": "ProxyJump via {name}",
+  "sidebar.resize": "Resize sidebar"
 }

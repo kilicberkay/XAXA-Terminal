@@ -13,5 +13,8 @@
   "home.tagline": "SSH, SFTP и локальный терминал — в одном окне.",
   "home.recent": "Недавние",
   "home.noRecent": "Подключений пока не было.",
-  "home.shortcuts": "Сочетания клавиш"
+  "home.shortcuts": "Сочетания клавиш",
+  "home.keyCommandPalette": "Command palette",
+  "home.keyPrevTab": "Previous tab",
+  "home.keyLockVault": "Lock vault"
 }

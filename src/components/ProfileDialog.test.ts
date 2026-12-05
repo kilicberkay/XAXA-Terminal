@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/svelte";
+import { fireEvent, render, screen, within } from "@testing-library/svelte";
 import { open as openFile } from "@tauri-apps/plugin-dialog";
 import { tick } from "svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -434,10 +434,15 @@ describe("ProfileDialog — düzenleme", () => {
     ]);
   });
 
-  it("kayıtlı parola rozeti gösterilir; sil → secret_clear, rozet kalkar, liste yenilenir", async () => {
+  it("kayıtlı parola rozeti gösterilir; 2 adımlı onay → secret_clear, rozet kalkar, liste yenilenir", async () => {
     render(ProfileDialog, { profile: existing, onclose: vi.fn() });
     expect(screen.getByText("Kasada kayıtlı parola var")).toBeTruthy();
     await fireEvent.click(btn("Kayıtlı parolayı sil"));
+    expect(api.called("secret_clear")).toBe(false);
+    await fireEvent.click(btn("İptal"));
+    expect(api.called("secret_clear")).toBe(false);
+    await fireEvent.click(btn("Kayıtlı parolayı sil"));
+    await fireEvent.click(btn("Sil"));
     await flush();
     expect(api.argsOf("secret_clear")).toEqual([{ profileId: "p1" }]);
     expect(api.called("profiles_list")).toBe(true);
@@ -453,9 +458,71 @@ describe("ProfileDialog — düzenleme", () => {
     });
     render(ProfileDialog, { profile: existing, onclose: vi.fn() });
     await fireEvent.click(btn("Kayıtlı parolayı sil"));
+    await fireEvent.click(btn("Sil"));
     await flush();
-    expect(screen.getByText("Kasada kayıtlı parola var")).toBeTruthy();
+    expect(screen.getByText("Kayıtlı parola silinsin mi?")).toBeTruthy();
     expect(toasts.map((t) => [t.kind, t.message])).toEqual([["error", "kasa kilitli"]]);
+  });
+
+  it("Ctrl+S kısayolu profili kaydeder", async () => {
+    savedProfile = existing;
+    render(ProfileDialog, { profile: existing, onclose: vi.fn() });
+    await fireEvent.keyDown(window, { key: "s", code: "KeyS", ctrlKey: true });
+    await flush();
+    expect(api.called("profile_save")).toBe(true);
+    expect(dialogOpen()).toBe(false);
+  });
+
+  it("Kaydet ve bağlan profili kaydeder ve SSH sekmesi açar", async () => {
+    app.tabs = [];
+    app.order = [];
+    api = mockApi({
+      profile_save: () => savedProfile,
+      profiles_list: () => [savedProfile],
+      ssh_connect: () => ({ status: "connected", connId: "c-new" }),
+    });
+    render(ProfileDialog, { profile: null, onclose: vi.fn() });
+    await fillValid();
+    await fireEvent.click(btn("Kaydet ve Bağlan"));
+    await flush();
+    expect(api.called("profile_save")).toBe(true);
+    expect(api.called("ssh_connect")).toBe(true);
+    expect(dialogOpen()).toBe(false);
+  });
+
+  it("kaydedilmemiş değişiklik varken kapatma onay uyarısı gösterir", async () => {
+    const onclose = vi.fn();
+    render(ProfileDialog, { profile: null, onclose });
+    await type("Ad", "Değişti");
+    await fireEvent.click(btn("Vazgeç"));
+    await tick();
+    expect(dialogOpen()).toBe(true);
+    expect(screen.getByRole("alert").textContent).toContain("Kaydedilmemiş değişiklikler var");
+    await fireEvent.click(btn("Düzenlemeye devam et"));
+    expect(screen.queryByRole("alert")).toBeNull();
+    await fireEvent.keyDown(document.body, { key: "Escape" });
+    await tick();
+    expect(dialogOpen()).toBe(true);
+    await fireEvent.click(within(screen.getByRole("alert")).getByRole("button", { name: "Vazgeç" }));
+    await tick();
+    expect(dialogOpen()).toBe(false);
+    expect(onclose).toHaveBeenCalledTimes(1);
+  });
+
+  it(".pub uzantılı anahtar dosyasında uyarı gösterilir", async () => {
+    render(ProfileDialog, { profile: null, onclose: vi.fn() });
+    await fireEvent.click(btn("Özel anahtar"));
+    await type("Özel anahtar dosyası", "~/.ssh/id_ed25519.pub");
+    expect(screen.getByRole("status").textContent).toContain(".pub");
+  });
+
+  it("kasaya kaydet işaretli ama parola boşsa doğrulama hatası verir", async () => {
+    render(ProfileDialog, { profile: null, onclose: vi.fn() });
+    await fillValid();
+    await fireEvent.click(screen.getByRole("checkbox", { name: "Parolayı kasaya kaydet" }));
+    await submit();
+    expect(api.called("profile_save")).toBe(false);
+    expect(screen.getByRole("alert").textContent).toContain("Kasaya kaydetmek için parola gerekli");
   });
 
   it("SSH agent yönteminde kayıtlı parola bölümü gösterilmez", async () => {

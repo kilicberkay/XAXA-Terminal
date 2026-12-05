@@ -5,7 +5,7 @@ import { tick } from "svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { version } from "../../package.json";
 import { app } from "../lib/app.svelte";
-import { settings, type Settings } from "../lib/settings.svelte";
+import { settings, TERMINAL_SCHEMES, type Settings } from "../lib/settings.svelte";
 import { toasts } from "../lib/toast.svelte";
 import { updates } from "../lib/updates.svelte";
 import SettingsDialog from "./SettingsDialog.svelte";
@@ -25,6 +25,12 @@ const sw = (name: string) => screen.getByRole("switch", { name }) as HTMLInputEl
 const btn = (name: string | RegExp) => screen.getByRole("button", { name }) as HTMLButtonElement;
 const num = (label: string) => screen.getByLabelText(label) as HTMLInputElement;
 const status = () => screen.getByRole("status");
+
+async function openCat(name: string): Promise<void> {
+  const nav = screen.getByRole("navigation", { name: "Ayarlar" });
+  await fireEvent.click(within(nav).getByRole("button", { name }));
+  await tick();
+}
 
 beforeEach(() => {
   Object.assign(settings, initial);
@@ -67,16 +73,31 @@ describe("SettingsDialog", () => {
     expect(app.settingsOpen).toBe(false);
   });
 
+  it("sol menü araması kategorileri süzer ve eşleşene geçer", async () => {
+    render(SettingsDialog);
+    const search = screen.getByRole("searchbox", { name: "Ayarlarda ara" });
+    await fireEvent.input(search, { target: { value: "scrollback" } });
+    await tick();
+    const nav = screen.getByRole("navigation", { name: "Ayarlar" });
+    expect(within(nav).getAllByRole("button").map((b) => b.textContent?.trim())).toEqual(["Terminal"]);
+    expect(screen.getByLabelText("Geri kaydırma")).toBeTruthy();
+    await fireEvent.input(search, { target: { value: "zzzz-no-match" } });
+    await tick();
+    expect(screen.getByText("Filtreyle eşleşen ayar yok.")).toBeTruthy();
+  });
+
   it.each([
-    ["İmleç yanıp sönsün", "cursorBlink"],
-    ["Seçince panoya kopyala", "copyOnSelect"],
-    ["Sekmeleri geri yükle", "restoreTabs"],
-    ["Kopunca yeniden bağlan", "autoReconnect"],
-    ["Ekran görüntüsü koruması", "contentProtection"],
-  ] as const)("anahtar '%s' ayarın ilk değerini gösterir ve değiştirir (%s)", async (name, key) => {
+    ["Genel", "Sekmeleri geri yükle", "restoreTabs"],
+    ["Genel", "Kopunca yeniden bağlan", "autoReconnect"],
+    ["Terminal", "İmleç yanıp sönsün", "cursorBlink"],
+    ["Terminal", "Seçince panoya kopyala", "copyOnSelect"],
+    ["Terminal", "Çok satırlı yapıştırmayı onayla", "confirmMultilinePaste"],
+    ["Güvenlik ve Kasa", "Ekran görüntüsü koruması", "contentProtection"],
+  ] as const)("anahtar '%s' → '%s' ayarın ilk değerini gösterir ve değiştirir (%s)", async (cat, name, key) => {
     for (const start of [true, false]) {
       settings[key] = start;
       const { unmount } = render(SettingsDialog);
+      if (cat !== "Genel") await openCat(cat);
       expect(sw(name).checked).toBe(start);
       await fireEvent.click(sw(name));
       expect(settings[key]).toBe(!start);
@@ -87,6 +108,7 @@ describe("SettingsDialog", () => {
 
   it("anahtar dış değişikliği yansıtır", async () => {
     render(SettingsDialog);
+    await openCat("Terminal");
     settings.copyOnSelect = true;
     await tick();
     expect(sw("Seçince panoya kopyala").checked).toBe(true);
@@ -95,6 +117,7 @@ describe("SettingsDialog", () => {
   it("otomatik denetim: seçilmemişse (null) kapalı görünür; açınca true, kapatınca false olur", async () => {
     settings.checkUpdates = null;
     render(SettingsDialog);
+    await openCat("Hakkında ve Güncellemeler");
     const s = sw("Güncellemeleri otomatik denetle");
     expect(s.checked).toBe(false);
     await fireEvent.click(s);
@@ -103,9 +126,10 @@ describe("SettingsDialog", () => {
     expect(settings.checkUpdates).toBe(false);
   });
 
-  it("otomatik denetim: true ise açık görünür", () => {
+  it("otomatik denetim: true ise açık görünür", async () => {
     settings.checkUpdates = true;
     render(SettingsDialog);
+    await openCat("Hakkında ve Güncellemeler");
     expect(sw("Güncellemeleri otomatik denetle").checked).toBe(true);
   });
 
@@ -129,12 +153,27 @@ describe("SettingsDialog", () => {
   it("imleç biçimi düğmeleri seçili biçimi gösterir ve değiştirir", async () => {
     settings.cursorStyle = "bar";
     render(SettingsDialog);
+    await openCat("Terminal");
     const group = screen.getByRole("group", { name: "İmleç biçimi" });
     expect(within(group).getByRole("button", { name: "Çizgi" }).getAttribute("aria-pressed")).toBe("true");
     await fireEvent.click(within(group).getByRole("button", { name: "Alt çizgi" }));
     expect(settings.cursorStyle).toBe("underline");
     expect(within(group).getByRole("button", { name: "Alt çizgi" }).getAttribute("aria-pressed")).toBe("true");
     expect(within(group).getByRole("button", { name: "Çizgi" }).getAttribute("aria-pressed")).toBe("false");
+  });
+
+  it("Terminal: yazı tipi ailesi ve renk şeması ayarlanır", async () => {
+    render(SettingsDialog);
+    await openCat("Terminal");
+    const ff = screen.getByLabelText("Yazı tipi ailesi") as HTMLInputElement;
+    expect(ff.placeholder).toBe("Geist Mono (varsayılan)");
+    await fireEvent.input(ff, { target: { value: "  JetBrains Mono  " } });
+    expect(settings.fontFamily).toBe("JetBrains Mono");
+
+    const scheme = screen.getByLabelText("Renk şeması") as HTMLSelectElement;
+    expect([...scheme.options].map((o) => o.value)).toEqual(TERMINAL_SCHEMES);
+    await fireEvent.change(scheme, { target: { value: "nord" } });
+    expect(settings.terminalScheme).toBe("nord");
   });
 
   it.each([
@@ -147,15 +186,27 @@ describe("SettingsDialog", () => {
     ["Geri kaydırma", "scrollback", "1", 1000],
   ] as const)("%s alanı %j → %d (sınıra çekilip alana geri yazılır)", async (label, key, input, expected) => {
     render(SettingsDialog);
+    await openCat("Terminal");
     expect(num(label).value).toBe(String(initial[key]));
     await fireEvent.change(num(label), { target: { value: input } });
     expect(settings[key]).toBe(expected);
     expect(num(label).value).toBe(String(expected));
   });
 
+  it("sayısal alanlar oninput ile anında kaydedilir (hemen Esc basılsa da kaybolmaz)", async () => {
+    render(SettingsDialog);
+    await openCat("Terminal");
+    await fireEvent.input(num("Yazı boyutu"), { target: { value: "18" } });
+    await fireEvent.keyDown(document.body, { key: "Escape" });
+    await tick();
+    expect(app.settingsOpen).toBe(false);
+    expect(settings.fontSize).toBe(18);
+  });
+
   it("otomatik kilit seçimi ayarı gösterir ve sayı olarak yazar", async () => {
     settings.autoLockMinutes = 5;
     render(SettingsDialog);
+    await openCat("Güvenlik ve Kasa");
     const sel = screen.getByLabelText("Hareketsizlikte otomatik kilitle") as HTMLSelectElement;
     expect(sel.value).toBe("5");
     await fireEvent.change(sel, { target: { value: "0" } });
@@ -165,6 +216,7 @@ describe("SettingsDialog", () => {
 
   it("Aktarımlar: paralel sayı ve hız sınırları aralığa çekilir; üzerine yazma kuralı seçilir", async () => {
     render(SettingsDialog);
+    await openCat("Dosyalar ve Aktarımlar");
     const par = num("Aynı anda aktarım");
     await fireEvent.change(par, { target: { value: "25" } });
     expect(settings.transferParallel).toBe(10);
@@ -184,22 +236,29 @@ describe("SettingsDialog", () => {
 
   it("Terminal: 'Sağ tık yapıştırsın' anahtarı ayarı değiştirir", async () => {
     render(SettingsDialog);
+    await openCat("Terminal");
     expect(sw("Sağ tık yapıştırsın").checked).toBe(false);
     await fireEvent.click(sw("Sağ tık yapıştırsın"));
     expect(settings.rightClickPaste).toBe(true);
   });
 
-  it("harici editör: yazılan değer kırpılarak kaydedilir", async () => {
+  it("harici editör: yazılan değer kırpılarak kaydedilir ve Temizle düğmesi alanı boşaltır", async () => {
     render(SettingsDialog);
+    await openCat("Dosyalar ve Aktarımlar");
     const input = screen.getByLabelText("Harici editör") as HTMLInputElement;
+    expect(screen.queryByRole("button", { name: "Harici düzenleyiciyi temizle" })).toBeNull();
     await fireEvent.change(input, { target: { value: "  code --wait  " } });
     expect(settings.externalEditor).toBe("code --wait");
     expect(input.value).toBe("code --wait");
+    await fireEvent.click(btn("Harici düzenleyiciyi temizle"));
+    expect(settings.externalEditor).toBe("");
+    expect(input.value).toBe("");
   });
 
   it("harici editör: Gözat ile seçilen yol yazılır, vazgeçilirse değişmez", async () => {
     settings.externalEditor = "vim";
     render(SettingsDialog);
+    await openCat("Dosyalar ve Aktarımlar");
     const files = screen.getByRole("region", { name: "Dosyalar" });
     vi.mocked(openFile).mockResolvedValueOnce(null);
     await fireEvent.click(within(files).getByRole("button", { name: "Gözat" }));
@@ -224,35 +283,47 @@ describe("SettingsDialog", () => {
     expect(within(group).getByText(/Yalnızca profil kimlikleri saklanır/)).toBeTruthy();
   });
 
-  it("kısayollar listelenir", () => {
+  it("kısayollar gruplanmış olarak listelenir", async () => {
     render(SettingsDialog);
+    await openCat("Kısayollar");
     const keys = screen.getByRole("region", { name: "Kısayollar" });
     const rows = [...keys.querySelectorAll("dt")].map((dt) => [
       dt.textContent?.replace(/\s+/g, " ").trim(),
       dt.nextElementSibling?.textContent?.trim(),
     ]);
-    expect(rows).toEqual([
-      ["Ctrl+Shift+C / Ctrl+Shift+V", "Kopyala / yapıştır (veya sağ tık)"],
-      ["Ctrl+Shift+F", "Terminalde ara"],
-      ["Ctrl+Shift+L", "Kasayı kilitle"],
-    ]);
+    expect(rows).toEqual(
+      expect.arrayContaining([
+        ["Ctrl+Shift+C / Ctrl+Shift+V", "Kopyala / yapıştır (veya sağ tık)"],
+        ["Ctrl+Shift+F", "Terminalde ara"],
+        ["Ctrl+= / Ctrl+- / Ctrl+0", "Yazı boyutunu büyüt / küçült / sıfırla"],
+        ["Ctrl+Shift+T", "Yeni yerel terminal sekmesi"],
+        ["Ctrl+Shift+L", "Kasayı kilitle"],
+        ["Ctrl+K", "Hızlı bağlan / komut paleti"],
+        ["Ctrl+S", "Dosyayı kaydet"],
+      ]),
+    );
   });
 
-  it("erişilebilirlik: tüm denetimlerin adı var", () => {
+  it("erişilebilirlik: tüm kategorilerdeki denetimlerin adı var", async () => {
     render(SettingsDialog);
-    expectAccessibleNames(document.body);
+    for (const cat of ["Genel", "Terminal", "Dosyalar ve Aktarımlar", "Güvenlik ve Kasa", "Kısayollar", "Hakkında ve Güncellemeler"]) {
+      await openCat(cat);
+      expectAccessibleNames(document.body);
+    }
   });
 });
 
 describe("SettingsDialog — güncellemeler", () => {
-  it("kullanılan sürüm gösterilir", () => {
+  it("kullanılan sürüm gösterilir", async () => {
     render(SettingsDialog);
+    await openCat("Hakkında ve Güncellemeler");
     expect(status().textContent).toBe(`Kullanılan sürüm: v${version}`);
   });
 
   it("güncel: sonuç metni gösterilir, güncelleme diyaloğu açılmaz", async () => {
     vi.mocked(check).mockResolvedValueOnce(null);
     render(SettingsDialog);
+    await openCat("Hakkında ve Güncellemeler");
     await fireEvent.click(btn("Şimdi denetle"));
     await flush();
     expect(check).toHaveBeenCalledWith({ timeout: 30_000 });
@@ -263,6 +334,7 @@ describe("SettingsDialog — güncellemeler", () => {
   it("yeni sürüm: sürüm metni gösterilir ve güncelleme diyaloğu açılır", async () => {
     vi.mocked(check).mockResolvedValueOnce({ version: "9.9.9" } as Update);
     render(SettingsDialog);
+    await openCat("Hakkında ve Güncellemeler");
     await fireEvent.click(btn("Şimdi denetle"));
     await flush();
     expect(status().textContent).toContain("Yeni sürüm var: v9.9.9");
@@ -272,6 +344,7 @@ describe("SettingsDialog — güncellemeler", () => {
   it("hata: bildirim gösterilir, önceki sonuç metni temizlenir", async () => {
     vi.mocked(check).mockResolvedValueOnce(null).mockRejectedValueOnce("ağ yok");
     render(SettingsDialog);
+    await openCat("Hakkında ve Güncellemeler");
     await fireEvent.click(btn("Şimdi denetle"));
     await flush();
     expect(status().textContent).toContain("En güncel");
@@ -286,6 +359,7 @@ describe("SettingsDialog — güncellemeler", () => {
     let release!: (u: Update | null) => void;
     vi.mocked(check).mockReturnValueOnce(new Promise((r) => (release = r)));
     render(SettingsDialog);
+    await openCat("Hakkında ve Güncellemeler");
     await fireEvent.click(btn("Şimdi denetle"));
     await flush();
     expect(btn("Şimdi denetle").disabled).toBe(true);

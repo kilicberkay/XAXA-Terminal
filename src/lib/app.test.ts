@@ -334,7 +334,7 @@ describe("sekmeler", () => {
     expect(localStorage.getItem("xaxa.follow")).toBe("1");
   });
 
-  it("küçük durum yardımcıları", () => {
+  it("küçük durum yardımcıları", async () => {
     a.openLocal(null);
     const t = tab();
     const p = t.panes[0];
@@ -347,6 +347,32 @@ describe("sekmeler", () => {
     a.dismissSaveOffer(t);
     expect(p).toMatchObject({ termId: "t1", joined: false, cwd: "/srv", searchSeq: 1 });
     expect(t).toMatchObject({ sidePanel: false, offerSave: false });
+
+    // renameTab, focusAdjacentPane, bell, closeAllTabs
+    a.renameTab(t.id, "  Üretim  ");
+    expect(t.title).toBe("Üretim");
+    a.renameTab(t.id, "   ");
+    expect(t.title).toBe("Üretim");
+
+    a.splitPane(t);
+    const [p1, p2] = t.panes;
+    expect(t.focusedPane).toBe(p2.id);
+    a.focusAdjacentPane(t, 1);
+    expect(t.focusedPane).toBe(p1.id);
+    a.focusAdjacentPane(t, -1);
+    expect(t.focusedPane).toBe(p2.id);
+
+    a.openLocal(null);
+    const t2 = tab();
+    a.setTabBell(t, true);
+    expect(t.bell).toBe(true);
+    a.app.activeId = t.id;
+    await settle();
+    expect(t.bell).toBe(false);
+
+    a.closeAllTabs();
+    expect(a.app.tabs).toEqual([]);
+    expect(t2.id).toBeTruthy();
   });
 });
 
@@ -442,29 +468,37 @@ describe("çoklu komut ve girdi", () => {
     expect(writes()).toEqual([["t1", "ls\r"]]);
   });
 
-  it("açılınca tüm bölmeler katılır ve girdi hepsine gider; katılmayan bölme yalnızca kendine yazar", async () => {
+  it("açılınca yalnızca etkin sekmenin bölmeleri katılır; arka plan sekmeleri güvende kalır", async () => {
     const [p1, p2, p3] = threePanes();
+    // Tab 2 (p3) etkin, Tab 1 (p1, p2) arka planda
     a.setJoined(p3, false);
     a.setMultiExec(true);
-    expect([p1, p2, p3].every((p) => p.joined)).toBe(true);
-    a.setJoined(p3, false);
+    expect(p3.joined).toBe(true);
+    expect(p1.joined).toBe(false);
+    expect(p2.joined).toBe(false);
+    expect(a.joinedCount()).toBe(1);
+
+    // Kullanıcı arka plandaki p1'i elle katarsa ona da gider
+    a.setJoined(p1, true);
     expect(a.joinedCount()).toBe(2);
     a.sendInput(p1, "x");
-    a.sendInput(p3, "y");
+    a.sendInput(p2, "y");
     await settle();
-    expect(writes()).toEqual([["t1", "x"], ["t2", "x"], ["t3", "y"]]);
+    expect(writes()).toEqual([["t1", "x"], ["t3", "x"], ["t2", "y"]]);
   });
 
   it("terminali olmayan bölme atlanır ve sayılmaz; yazma hatası sessiz geçilir", async () => {
     const [p1, p2] = threePanes();
+    // İlk sekmeyi etkinleştir (p1, p2 burada)
+    a.app.activeId = a.app.tabs[0].id;
     a.markExited(p2, 0);
     a.setMultiExec(true);
-    expect(a.joinedCount()).toBe(2);
+    expect(a.joinedCount()).toBe(1);
     const before = a.toasts.length;
     a.io.handlers.term_write = () => Promise.reject("kapandı");
     a.sendInput(p1, "x");
     await settle();
-    expect(writes()).toEqual([["t1", "x"], ["t3", "x"]]);
+    expect(writes()).toEqual([["t1", "x"]]);
     expect(a.toasts.length).toBe(before);
   });
 
@@ -492,12 +526,13 @@ describe("çoklu komut ve girdi", () => {
     expect(a.focusedPane(tab())).toBe(p3);
   });
 
-  it("runSnippet: çoklu komutta katılan tüm bölmelere gider", async () => {
+  it("runSnippet: çoklu komutta etkin sekmenin katılan tüm bölmelerine gider", async () => {
     threePanes();
+    a.app.activeId = a.app.tabs[0].id;
     a.setMultiExec(true);
     a.runSnippet("uptime", true);
     await settle();
-    expect(writes()).toEqual([["t1", "uptime\r"], ["t2", "uptime\r"], ["t3", "uptime\r"]]);
+    expect(writes()).toEqual([["t1", "uptime\r"], ["t2", "uptime\r"]]);
   });
 
   it("runSnippet: odaktaki bölme gruptan çıkarıldıysa komut yalnızca ona gider (sendInput ile aynı kural)", async () => {
@@ -651,6 +686,11 @@ describe("hızlı bağlantı", () => {
     ["u@[fe80::1]", "u", "fe80::1", 22],
     ["u@h:65535", "u", "h", 65535],
     ["u@h:1", "u", "h", 1],
+    ["ssh user@host -p 2222", "user", "host", 2222],
+    ["ssh -p 2222 user@host", "user", "host", 2222],
+    ["ssh -p2222 user@host", "user", "host", 2222],
+    ["ssh user@host", "user", "host", 22],
+    ["ssh user@[::1] -p 2200", "user", "::1", 2200],
   ])("%s", async (text, username, host, port) => {
     a.io.handlers.ssh_connect = () => ({ status: "connected", connId: "c1" });
     expect(a.quickConnect(text)).toBe(true);
@@ -672,7 +712,24 @@ describe("hızlı bağlantı", () => {
     expect(a.app.recent).toEqual([]); // kayıtlı profil değil
   });
 
-  it.each(["", "example.com", "u@", "@h", "u@h:0", "u@h:65536", "u@h:123456", "u @h", "u@h:abc", "u@h@x", "u@::1", "u@[::1"])(
+  it.each([
+    "",
+    "example.com",
+    "u@",
+    "@h",
+    "u@h:0",
+    "u@h:65536",
+    "u@h:123456",
+    "u @h",
+    "u@h:abc",
+    "u@h@x",
+    "u@::1",
+    "u@[::1",
+    "ssh",
+    "ssh user@host -p 0",
+    "ssh user@host -p abc",
+    "ssh -p 2222",
+  ])(
     "geçersiz: %j",
     (text) => {
       expect(a.quickConnect(text)).toBe(false);

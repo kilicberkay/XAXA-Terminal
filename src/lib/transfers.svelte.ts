@@ -23,6 +23,8 @@ export interface Transfer {
   current: string;
   error: string | null;
   startedAt: number;
+  /** Sürdürme başlangıcındaki bayt sayısı (hız/ETA yalnızca yeni aktarılan baytlardan hesaplanır) */
+  resumedDone: number;
   /** Bir sonraki çalıştırmada yarım parçadan sürdür (duraklatma, yeniden deneme, "Sürdür" kuralı) */
   resume: boolean;
 }
@@ -90,7 +92,7 @@ export function enqueue(
   void listenProgress();
   const id = crypto.randomUUID();
   const index = transfers.length;
-  transfers.push({ resume: false, ...t, id, status: held ? "paused" : "queued", done: 0, total: 0, current: "", error: null, startedAt: 0 });
+  transfers.push({ resume: false, ...t, id, status: held ? "paused" : "queued", done: 0, total: 0, current: "", error: null, startedAt: 0, resumedDone: 0 });
   if (onDone) onFinish.set(id, onDone);
   pump();
   return transfers[index];
@@ -111,6 +113,7 @@ function pump(): void {
 async function run(t: Transfer): Promise<void> {
   t.status = "running";
   t.startedAt = Date.now();
+  t.resumedDone = t.done;
   t.error = null;
   try {
     await listenProgress();
@@ -198,6 +201,10 @@ export function pauseAll(connId: string): void {
 
 export function resumeAll(connId: string): void {
   for (const t of transfers) if (t.connId === connId && t.status === "paused") resumeTransfer(t.id);
+}
+
+export function retryFailed(connId: string): void {
+  for (const t of transfers) if (t.connId === connId && t.status === "error") resumeTransfer(t.id);
 }
 
 /** Bekleyen aktarımı aynı bağlantının bir önceki/sonraki bekleyeniyle yer değiştirir (sıra = başlama sırası) */

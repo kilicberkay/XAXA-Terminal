@@ -23,5 +23,6 @@
   "connect.enterPassword": "Geben Sie das Passwort für <code>{target}</code> ein.",
   "connect.viaJump": "Der Zielserver wird über diesen Jump-Host erreicht.",
   "connect.saveToVault": "Im Tresor speichern",
-  "connect.connect": "Verbinden"
+  "connect.connect": "Verbinden",
+  "connect.copyFingerprint": "Copy fingerprint"
 }

@@ -12,5 +12,6 @@
   "transferQueue.moveDownLabel": "Bajar {name} en la cola",
   "transferQueue.pauseAll": "Pausar todo",
   "transferQueue.resumeAll": "Reanudar todo",
-  "transferQueue.pauseFailed": "No se pudo pausar: {error}"
+  "transferQueue.pauseFailed": "No se pudo pausar: {error}",
+  "transferQueue.retryFailed": "Retry failed"
 }

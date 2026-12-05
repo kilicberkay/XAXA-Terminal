@@ -11,5 +11,6 @@
   "fmMenu.copyPath": "Yolu kopyala",
   "fmMenu.newFolder": "Yeni klasör",
   "fmMenu.refresh": "Yenile",
-  "fmMenu.queue": "Kuyruğa ekle"
+  "fmMenu.queue": "Kuyruğa ekle",
+  "fmMenu.newFile": "Yeni dosya"
 }

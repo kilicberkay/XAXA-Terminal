@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, within } from "@testing-library/svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Profile, SshConfigHost } from "../lib/api";
+import { app } from "../lib/app.svelte";
 import { toasts } from "../lib/toast.svelte";
 import SshConfigImport from "./SshConfigImport.svelte";
 import { clearMocks, expectAccessibleNames, flush, mockApi, type Handler } from "./test-utils";
@@ -44,6 +45,7 @@ async function setup(handlers: Record<string, Handler> = {}) {
 
 describe("SshConfigImport", () => {
   beforeEach(() => {
+    app.profiles = [];
     toasts.length = 0;
   });
   afterEach(() => {
@@ -263,6 +265,46 @@ describe("SshConfigImport", () => {
     await flush();
     expect(m.argsOf("ssh_config_hosts")).toHaveLength(2);
     expect(dialog().open).toBe(true);
+  });
+
+  it("tümünü seç / kaldır, arama filtresi, grup önerileri, varsayılan kullanıcı adı ve form gönderimi çalışır", async () => {
+    app.profiles = [{ ...existing, group: "Prod" }, { ...existing, id: "p2", group: "Dev" }];
+    const { m } = await setup();
+
+    // Grup datalist önerileri
+    const datalist = dialog().querySelector("datalist");
+    expect([...datalist!.querySelectorAll("option")].map((o) => o.value)).toEqual(["Dev", "Prod"]);
+
+    // Varsayılan kullanıcı adı eksik satıra uygulanır
+    await fireEvent.input(screen.getByLabelText("Varsayılan kullanıcı adı"), { target: { value: "ubuntu" } });
+    expect((screen.getByRole("textbox", { name: "db kullanıcı adı" }) as HTMLInputElement).value).toBe("ubuntu");
+
+    // Arama filtresi
+    await fireEvent.input(screen.getByRole("searchbox", { name: "Sunucuları filtrele" }), { target: { value: "db" } });
+    expect(screen.queryByRole("checkbox", { name: "web içe aktar" })).toBeNull();
+    expect(box("db")).toBeTruthy();
+    await fireEvent.input(screen.getByRole("searchbox", { name: "Sunucuları filtrele" }), { target: { value: "" } });
+
+    // Tümünü seç / kaldır
+    const selectAll = screen.getByRole("checkbox", { name: "Tümünü seç" }) as HTMLInputElement;
+    await fireEvent.click(selectAll);
+    expect(box("old").checked).toBe(true);
+    expect(importBtn().textContent?.trim()).toBe("3 oturumu içe aktar");
+
+    const deselectAll = screen.getByRole("checkbox", { name: "Seçimi kaldır" }) as HTMLInputElement;
+    await fireEvent.click(deselectAll);
+    expect(box("web").checked).toBe(false);
+    expect(box("db").checked).toBe(false);
+    expect(box("old").checked).toBe(false);
+
+    // Form submit (Enter)
+    await fireEvent.click(box("db"));
+    const form = dialog().querySelector("form") as HTMLFormElement;
+    expect(importBtn().type).toBe("submit");
+    expect(importBtn().form).toBe(form);
+    await fireEvent.submit(form);
+    await flush();
+    expect(m.argsOf("profile_save").map((a) => (a.profile as Profile).username)).toEqual(["ubuntu"]);
   });
 
   it("erişilebilirlik: liste, hata ve boş durumlarda denetimlerin adı var", async () => {

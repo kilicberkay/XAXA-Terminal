@@ -119,5 +119,10 @@
     "one": "Descargar {count} elemento",
     "many": "Descargar {count} de elementos",
     "other": "Descargar {count} elementos"
-  }
+  },
+  "fm.dropToUpload": "Drop files to upload",
+  "fm.breadcrumbs": "Path breadcrumbs",
+  "fm.editPath": "Edit path",
+  "fm.newFile": "New file",
+  "fm.clearFilter": "Clear filter"
 }

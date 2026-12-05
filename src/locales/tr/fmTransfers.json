@@ -19,5 +19,6 @@
   "fmTransfers.cancelLabel": "{name} aktarımını iptal et",
   "fmTransfers.cancel": "İptal",
   "fmTransfers.log": "Aktarım günlüğü",
-  "fmTransfers.noLog": "Bu oturumda henüz aktarım kaydı yok."
+  "fmTransfers.noLog": "Bu oturumda henüz aktarım kaydı yok.",
+  "fmTransfers.overallProgress": "Genel aktarım ilerlemesi"
 }

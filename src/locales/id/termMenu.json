@@ -3,5 +3,6 @@
   "termMenu.paste": "Tempel",
   "termMenu.selectAll": "Pilih semua",
   "termMenu.find": "Cari…",
-  "termMenu.clear": "Bersihkan"
+  "termMenu.clear": "Bersihkan",
+  "termMenu.reset": "Reset terminal"
 }

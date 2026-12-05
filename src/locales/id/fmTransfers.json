@@ -19,5 +19,6 @@
   "fmTransfers.cancelLabel": "Batalkan transfer {name}",
   "fmTransfers.cancel": "Batal",
   "fmTransfers.log": "Log transfer",
-  "fmTransfers.noLog": "Belum ada catatan transfer dalam sesi ini."
+  "fmTransfers.noLog": "Belum ada catatan transfer dalam sesi ini.",
+  "fmTransfers.overallProgress": "Overall transfer progress"
 }

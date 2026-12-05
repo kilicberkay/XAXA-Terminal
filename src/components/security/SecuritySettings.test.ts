@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, within } from "@testing-library/svelte";
 import { tick } from "svelte";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { app } from "../../lib/app.svelte";
 import { settings } from "../../lib/settings.svelte";
 import { toasts } from "../../lib/toast.svelte";
 import { clearMocks, expectAccessibleNames, flush, mockApi } from "../test-utils";
@@ -288,6 +289,16 @@ describe("SecuritySettings", () => {
     await flush();
     expect(openDialog("Güvenilen sunucu anahtarları").open).toBe(true);
     expect(ipc.called("known_hosts_list")).toBe(true);
+  });
+
+  it("Kasayı şimdi kilitle düğmesi lockVault çağırır", async () => {
+    app.vault = "unlocked";
+    const ipc = mockApi({ vault_lock: () => undefined });
+    render(SecuritySettings);
+    await fireEvent.click(screen.getByRole("button", { name: "Kasayı şimdi kilitle" }));
+    await flush();
+    expect(ipc.called("vault_lock")).toBe(true);
+    expect(app.vault).toBe("locked");
   });
 
   it("Tehlikeli bölgedeki Kasayı sıfırla onay diyaloğunu açar, kendisi sıfırlamaz", async () => {

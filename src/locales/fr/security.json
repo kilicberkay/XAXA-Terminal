@@ -60,5 +60,6 @@
   "security.newPassword": "Nouveau mot de passe principal",
   "security.filePassword": "Mot de passe du fichier",
   "security.change": "Changer",
-  "security.export": "Exporter"
+  "security.export": "Exporter",
+  "security.lockNow": "Lock vault now"
 }

@@ -13,5 +13,8 @@
   "home.tagline": "SSH、SFTP 和本地终端，集于一个窗口。",
   "home.recent": "最近使用",
   "home.noRecent": "尚未连接过任何会话。",
-  "home.shortcuts": "快捷键"
+  "home.shortcuts": "快捷键",
+  "home.keyCommandPalette": "Command palette",
+  "home.keyPrevTab": "Previous tab",
+  "home.keyLockVault": "Lock vault"
 }

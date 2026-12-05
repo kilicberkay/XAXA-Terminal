@@ -3,5 +3,6 @@
   "termMenu.paste": "Yapıştır",
   "termMenu.selectAll": "Tümünü seç",
   "termMenu.find": "Bul…",
-  "termMenu.clear": "Temizle"
+  "termMenu.clear": "Temizle",
+  "termMenu.reset": "Terminali sıfırla"
 }

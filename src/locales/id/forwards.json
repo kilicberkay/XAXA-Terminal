@@ -31,5 +31,9 @@
   "forwards.exposed": "Terbuka ke jaringan",
   "forwards.exposedSr": "terbuka ke jaringan",
   "forwards.stopLabel": "Hentikan terowongan {addr}",
-  "forwards.stop": "Hentikan"
+  "forwards.stop": "Hentikan",
+  "forwards.copied": "Copied: {addr}",
+  "forwards.copy": "Copy",
+  "forwards.copyAddress": "Copy {addr}",
+  "forwards.stopAll": "Stop all"
 }

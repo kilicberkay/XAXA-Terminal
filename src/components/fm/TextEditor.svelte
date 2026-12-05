@@ -1,26 +1,65 @@
 <script lang="ts">
-  import { onDestroy } from "svelte";
+  import { onDestroy, tick } from "svelte";
   import { api } from "../../lib/api";
-  import { t } from "../../lib/i18n.svelte";
+  import { openExternal } from "../../lib/externalEdits.svelte";
+  import { has, t, type Params } from "../../lib/i18n.svelte";
   import { errorText, toast } from "../../lib/toast.svelte";
   import Icon from "../Icon.svelte";
+
+  const label = (key: string, fallback: string, params?: Params) =>
+    has(key) ? t(key, params) : fallback;
 
   let {
     open = $bindable(false),
     connId,
     path,
     onsaved,
-  }: { open?: boolean; connId: string; path: string; onsaved?: () => void } = $props();
+    onOpenExternal,
+    onDownload,
+  }: {
+    open?: boolean;
+    connId: string;
+    path: string;
+    onsaved?: () => void;
+    onOpenExternal?: () => void;
+    onDownload?: () => void;
+  } = $props();
 
   let dialog: HTMLDialogElement | undefined = $state();
   let textarea: HTMLTextAreaElement | undefined = $state();
+  let findInput: HTMLInputElement | undefined = $state();
   let text = $state("");
   let original = $state("");
   let loading = $state(false);
   let saving = $state(false);
   let confirmClose = $state(false);
+  let loadError = $state<string | null>(null);
+  let wordWrap = $state(false);
+  let cursorLine = $state(1);
+  let cursorCol = $state(1);
+  let findOpen = $state(false);
+  let findQuery = $state("");
+  let matchIndex = $state(0);
+
   const dirty = $derived(text !== original);
   const lines = $derived((text.match(/\n/g)?.length ?? 0) + 1);
+  const matches = $derived.by(() => {
+    if (!findQuery) return [] as number[];
+    const q = findQuery.toLowerCase();
+    const hay = text.toLowerCase();
+    const out: number[] = [];
+    let idx = 0;
+    while ((idx = hay.indexOf(q, idx)) !== -1) {
+      out.push(idx);
+      idx += Math.max(1, q.length);
+    }
+    return out;
+  });
+
+  $effect(() => {
+    void findQuery;
+    matchIndex = 0;
+  });
 
   let loadSeq = 0;
   let destroyed = false;
@@ -40,34 +79,67 @@
     }
   });
 
+  function isRecoverableReadError(e: unknown): boolean {
+    const raw = typeof e === "string" ? e : e instanceof Error ? e.message : String(e);
+    return (
+      raw === "err.sftp.notText" ||
+      raw === "err.sftp.tooBig" ||
+      raw.startsWith("err.sftp.notText|") ||
+      raw.startsWith("err.sftp.tooBig|")
+    );
+  }
+
+  function updateCursor() {
+    if (!textarea) return;
+    const pos = textarea.selectionStart ?? 0;
+    const before = text.slice(0, pos);
+    const nl = before.lastIndexOf("\n");
+    cursorLine = (before.match(/\n/g)?.length ?? 0) + 1;
+    cursorCol = pos - nl;
+  }
+
   async function load() {
     const seq = ++loadSeq;
     loading = true;
     confirmClose = false;
+    loadError = null;
+    findOpen = false;
+    findQuery = "";
+    matchIndex = 0;
+    cursorLine = 1;
+    cursorCol = 1;
     text = original = "";
     try {
       const content = await api.sftpReadText(connId, path);
       if (destroyed || seq !== loadSeq) return;
       text = original = content;
-      requestAnimationFrame(() => {
-        if (!destroyed && seq === loadSeq) textarea?.focus();
-      });
+      await tick();
+      if (!destroyed && seq === loadSeq && textarea) {
+        textarea.setSelectionRange(0, 0);
+        textarea.focus();
+        updateCursor();
+      }
     } catch (e) {
       if (destroyed || seq !== loadSeq) return;
-      toast(errorText(e), "error");
-      open = false;
+      if (isRecoverableReadError(e)) {
+        loadError = errorText(e);
+      } else {
+        toast(errorText(e), "error");
+        open = false;
+      }
     } finally {
       if (!destroyed && seq === loadSeq) loading = false;
     }
   }
 
   async function save(): Promise<boolean> {
-    if (saving || loading) return false;
+    if (!dirty || saving || loading || loadError) return false;
     saving = true;
     const content = text;
     try {
       await api.sftpWriteText(connId, path, content);
       original = content;
+      confirmClose = false;
       toast(t("fmEditor.saved"), "success");
       onsaved?.();
       return true;
@@ -84,11 +156,71 @@
     else open = false;
   }
 
+  function openFind() {
+    if (loading || loadError) return;
+    if (textarea && textarea.selectionStart !== textarea.selectionEnd) {
+      const sel = text.slice(textarea.selectionStart, textarea.selectionEnd);
+      if (sel && !sel.includes("\n")) findQuery = sel;
+    }
+    findOpen = true;
+    void tick().then(() => {
+      findInput?.focus();
+      findInput?.select();
+    });
+  }
+
+  function closeFind() {
+    findOpen = false;
+    textarea?.focus();
+  }
+
+  function jumpToMatch(nextIdx: number) {
+    if (!matches.length || !textarea) return;
+    matchIndex = ((nextIdx % matches.length) + matches.length) % matches.length;
+    const pos = matches[matchIndex];
+    textarea.setSelectionRange(pos, pos + findQuery.length);
+    updateCursor();
+  }
+
   function onkeydown(e: KeyboardEvent) {
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
+    if ((e.ctrlKey || e.metaKey) && (e.code === "KeyS" || (!e.code && e.key.toLowerCase() === "s"))) {
       e.preventDefault();
       void save();
+    } else if ((e.ctrlKey || e.metaKey) && (e.code === "KeyF" || (!e.code && e.key.toLowerCase() === "f"))) {
+      e.preventDefault();
+      openFind();
+    } else if (e.key === "Escape" && findOpen) {
+      e.preventDefault();
+      e.stopPropagation();
+      closeFind();
     }
+  }
+
+  function onTextareaKeydown(e: KeyboardEvent) {
+    if (e.key === "Tab" && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      e.preventDefault();
+      const el = e.currentTarget as HTMLTextAreaElement;
+      const start = el.selectionStart;
+      const end = el.selectionEnd;
+      text = text.slice(0, start) + "  " + text.slice(end);
+      void tick().then(() => {
+        if (textarea) {
+          textarea.selectionStart = textarea.selectionEnd = start + 2;
+          updateCursor();
+        }
+      });
+    }
+  }
+
+  function handleOpenExternal() {
+    if (onOpenExternal) onOpenExternal();
+    else void openExternal(connId, path);
+    open = false;
+  }
+
+  function handleDownload() {
+    onDownload?.();
+    open = false;
   }
 </script>
 
@@ -98,19 +230,22 @@
   class="modal m-auto flex h-[85vh] w-[min(1100px,95vw)] max-w-none flex-col rounded-xl border border-line bg-surface p-0 text-fg backdrop:bg-black/40 backdrop:backdrop-blur-[2px] not-open:hidden dark:backdrop:bg-black/60"
   oncancel={(e) => {
     e.preventDefault();
-    requestClose();
+    if (findOpen) closeFind();
+    else requestClose();
   }}
   onclose={() => (open = false)}
   {onkeydown}
 >
   <div class="flex h-12 shrink-0 items-center gap-2 border-b border-line ps-4 pe-2">
     <Icon name="edit" size={14} class="text-muted" />
-    <h2 class="min-w-0 flex-1 truncate font-mono text-sm text-fg-strong" dir="ltr" title={path}>
-      {path}{#if dirty}<span class="text-warning" aria-label={t("fmEditor.unsavedMark")}> •</span>{/if}
+    <h2 class="flex min-w-0 flex-1 items-center gap-1 font-mono text-sm text-fg-strong" title={path}>
+      <span class="min-w-0 truncate" dir="ltr">{path}</span>{#if dirty}<span class="shrink-0 text-warning" aria-label={t("fmEditor.unsavedMark")}>•</span>{/if}
     </h2>
-    <button type="button" class="btn btn-primary btn-sm" onclick={save} disabled={!dirty || saving || loading} title={t("fmEditor.saveTitle")}>
-      <Icon name="save" size={14} /> {t("fmEditor.save")}
-    </button>
+    {#if !loadError}
+      <button type="button" class="btn btn-primary btn-sm" onclick={save} disabled={!dirty || saving || loading} title={t("fmEditor.saveTitle")}>
+        <Icon name="save" size={14} /> {t("fmEditor.save")}
+      </button>
+    {/if}
     <button type="button" class="btn-icon" aria-label={t("fmEditor.close")} title={t("fmEditor.closeTitle")} onclick={requestClose}>
       <Icon name="x" />
     </button>
@@ -125,24 +260,121 @@
     </div>
   {/if}
 
+  {#if findOpen && !loadError}
+    <div class="flex flex-wrap items-center gap-1.5 border-b border-line bg-page/60 px-3 py-1.5 text-xs">
+      <Icon name="search" size={13} class="text-muted" />
+      <input
+        bind:this={findInput}
+        bind:value={findQuery}
+        class="field field-sm w-56 max-w-full"
+        aria-label={label("fmEditor.findLabel", "Find in file")}
+        placeholder={label("fmEditor.findPlaceholder", "Find…")}
+        onkeydown={(e) => {
+          if (e.key === "Enter") {
+            e.preventDefault();
+            jumpToMatch(e.shiftKey ? matchIndex - 1 : matchIndex + 1);
+          } else if (e.key === "Escape") {
+            e.preventDefault();
+            e.stopPropagation();
+            closeFind();
+          }
+        }}
+      />
+      <span class="min-w-12 text-center text-muted tabular-nums">
+        {#if findQuery}{matches.length ? `${matchIndex + 1} / ${matches.length}` : "0 / 0"}{/if}
+      </span>
+      <button
+        type="button"
+        class="btn-icon size-6"
+        aria-label={label("fmEditor.findPrev", "Previous match")}
+        title={label("fmEditor.findPrev", "Previous match")}
+        disabled={!matches.length}
+        onclick={() => jumpToMatch(matchIndex - 1)}
+      >
+        <Icon name="arrow-up" size={13} />
+      </button>
+      <button
+        type="button"
+        class="btn-icon size-6"
+        aria-label={label("fmEditor.findNext", "Next match")}
+        title={label("fmEditor.findNext", "Next match")}
+        disabled={!matches.length}
+        onclick={() => jumpToMatch(matchIndex + 1)}
+      >
+        <Icon name="arrow-down" size={13} />
+      </button>
+      <button
+        type="button"
+        class="btn-icon size-6 ms-auto"
+        aria-label={label("fmEditor.findClose", "Close find")}
+        title={label("fmEditor.findClose", "Close find")}
+        onclick={closeFind}
+      >
+        <Icon name="x" size={13} />
+      </button>
+    </div>
+  {/if}
+
   <div class="relative min-h-0 flex-1">
-    {#if loading}
-      <p class="empty absolute inset-0 text-sm"><Icon name="refresh" size={14} class="animate-spin" />{t("fm.loading")}</p>
+    {#if loadError}
+      <div class="empty h-full gap-3 px-6 text-center" role="alert">
+        <Icon name="alert" size={24} class="text-warning" />
+        <p class="text-sm font-medium text-fg-strong">{loadError}</p>
+        <div class="flex flex-wrap items-center justify-center gap-2">
+          <button type="button" class="btn btn-primary btn-sm" onclick={handleOpenExternal}>
+            <Icon name="file" size={14} /> {t("fmMenu.openExternal")}
+          </button>
+          {#if onDownload}
+            <button type="button" class="btn btn-sm" onclick={handleDownload}>
+              <Icon name="download" size={14} /> {t("fm.download")}
+            </button>
+          {/if}
+          <button type="button" class="btn btn-ghost btn-sm" onclick={() => (open = false)}>
+            {t("fmEditor.close")}
+          </button>
+        </div>
+      </div>
+    {:else}
+      {#if loading}
+        <p class="empty absolute inset-0 text-sm"><Icon name="refresh" size={14} class="animate-spin" />{t("fm.loading")}</p>
+      {/if}
+      <textarea
+        bind:this={textarea}
+        bind:value={text}
+        aria-label={t("fmEditor.content")}
+        spellcheck="false"
+        wrap={wordWrap ? "soft" : "off"}
+        dir="auto"
+        disabled={loading}
+        onkeydown={onTextareaKeydown}
+        oninput={updateCursor}
+        onclick={updateCursor}
+        onkeyup={updateCursor}
+        onselect={updateCursor}
+        class="size-full resize-none border-0 bg-transparent p-4 font-mono text-[13px] leading-5 outline-none"
+      ></textarea>
     {/if}
-    <textarea
-      bind:this={textarea}
-      bind:value={text}
-      aria-label={t("fmEditor.content")}
-      spellcheck="false"
-      wrap="off"
-      dir="auto"
-      disabled={loading}
-      class="size-full resize-none border-0 bg-transparent p-4 font-mono text-[13px] leading-5 outline-none"
-    ></textarea>
   </div>
 
-  <div class="flex h-7 shrink-0 items-center justify-between border-t border-line bg-page/40 px-4 text-[11px] text-muted tabular-nums">
-    <span>{t("fmEditor.lines", { count: lines })} · {t("fmEditor.chars", { count: text.length })}</span>
-    <span>{t(saving ? "fmEditor.saving" : dirty ? "fmEditor.modified" : "fmEditor.saved")}</span>
+  <div class="flex h-7 shrink-0 items-center justify-between gap-2 border-t border-line bg-page/40 px-4 text-[11px] text-muted tabular-nums">
+    <div class="flex items-center gap-3">
+      <span>{t("fmEditor.lines", { count: lines })} · {t("fmEditor.chars", { count: text.length })}</span>
+      {#if !loadError}
+        <span>{label("fmEditor.cursorPos", `Ln ${cursorLine}, Col ${cursorCol}`, { line: cursorLine, col: cursorCol })}</span>
+      {/if}
+    </div>
+    <div class="flex items-center gap-2">
+      {#if !loadError}
+        <button
+          type="button"
+          class="btn btn-ghost btn-xs h-5 px-1.5 text-[11px]"
+          aria-pressed={wordWrap}
+          onclick={() => (wordWrap = !wordWrap)}
+        >
+          {label("fmEditor.wrap", "Wrap")}
+        </button>
+      {/if}
+      <span>{t(saving ? "fmEditor.saving" : dirty ? "fmEditor.modified" : "fmEditor.saved")}</span>
+    </div>
   </div>
 </dialog>
