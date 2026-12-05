@@ -1,0 +1,10 @@
+{
+  "overwrite.source": "Quelle",
+  "overwrite.target": "Ziel",
+  "overwrite.folder": "Ordner",
+  "overwrite.unknown": "Unbekannt",
+  "overwrite.rename": "Umbenennen",
+  "overwrite.resume": "Fortsetzen",
+  "overwrite.resumeHelp": "Setzt eine abgebrochene Übertragung fort, wenn das Ziel kleiner ist",
+  "overwrite.newer": "Wenn neuer"
+}

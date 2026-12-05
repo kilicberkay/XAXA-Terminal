@@ -60,6 +60,7 @@
   "err.profile.read": "No se pudo leer el archivo de perfiles: {error}",
   "err.profile.username": "El nombre de usuario debe tener entre 1 y 64 caracteres",
   "err.sftp.cancelled": "Cancelado",
+  "err.transfer.paused": "En pausa",
   "err.sftp.channel": "No se pudo abrir el canal SFTP: {error}",
   "err.sftp.error": "Error de SFTP: {error}",
   "err.sftp.notText": "El archivo no es de texto",
@@ -137,5 +138,6 @@
   "err.vault.read": "No se pudo leer la bóveda: {error}",
   "err.vault.unknownFormat": "Formato de archivo no reconocido o incompatible con esta versión",
   "err.vault.wrongFilePassword": "Contraseña del archivo incorrecta o archivo dañado",
-  "err.vault.wrongPassword": "Contraseña maestra incorrecta"
+  "err.vault.wrongPassword": "Contraseña maestra incorrecta",
+  "err.drag.start": "No se pudo iniciar el arrastre: {error}"
 }

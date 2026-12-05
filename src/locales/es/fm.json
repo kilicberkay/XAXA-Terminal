@@ -78,5 +78,46 @@
     "one": "Eliminar {count} elemento",
     "many": "Eliminar {count} de elementos",
     "other": "Eliminar {count} elementos"
+  },
+  "fm.compare": "Comparar carpetas",
+  "fm.sync": "Navegación sincronizada",
+  "fm.syncStopped": "La navegación sincronizada se detuvo porque no se pudo abrir la carpeta correspondiente.",
+  "fm.onlyHere": "Solo aquí",
+  "fm.different": "Diferente",
+  "fm.bookmarks": "Marcadores",
+  "fm.bookmarkOpen": "Abrir",
+  "fm.bookmarkAdd": "Añadir marcador",
+  "fm.bookmarkRemove": "Eliminar",
+  "fm.confirmUploadTitle": "Confirmar subida",
+  "fm.confirmDownloadTitle": "Confirmar descarga",
+  "fm.confirmUploadText": {
+    "one": "{count} elemento se subirá de la carpeta local a la carpeta remota.",
+    "many": "{count} de elementos se subirán de la carpeta local a la carpeta remota.",
+    "other": "{count} elementos se subirán de la carpeta local a la carpeta remota."
+  },
+  "fm.confirmDownloadText": {
+    "one": "{count} elemento se descargará de la carpeta remota a la carpeta local.",
+    "many": "{count} de elementos se descargarán de la carpeta remota a la carpeta local.",
+    "other": "{count} elementos se descargarán de la carpeta remota a la carpeta local."
+  },
+  "fm.transferFrom": "Origen",
+  "fm.transferTo": "Destino",
+  "fm.localSystem": "Sistema local",
+  "fm.transferItems": "Elementos a transferir",
+  "fm.confirmDontAsk": "No volver a preguntar",
+  "fm.deletingCount": {
+    "one": "Eliminando {count} elemento…",
+    "many": "Eliminando {count} de elementos…",
+    "other": "Eliminando {count} elementos…"
+  },
+  "fm.uploadCount": {
+    "one": "Subir {count} elemento",
+    "many": "Subir {count} de elementos",
+    "other": "Subir {count} elementos"
+  },
+  "fm.downloadCount": {
+    "one": "Descargar {count} elemento",
+    "many": "Descargar {count} de elementos",
+    "other": "Descargar {count} elementos"
   }
 }

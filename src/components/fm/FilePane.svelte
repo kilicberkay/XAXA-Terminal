@@ -1,9 +1,15 @@
+<script lang="ts" module>
+  /** Pointer ile sürükleme vurgusu: paneller arasında paylaşılır (hedef panel kimliği ve klasör) */
+  const dnd = $state<{ over: string | null; overDir: string | null }>({ over: null, overDir: null });
+</script>
+
 <script lang="ts">
-  import { untrack } from "svelte";
+  import { onDestroy, untrack } from "svelte";
   import { SvelteSet } from "svelte/reactivity";
   import { api, type FileEntry } from "../../lib/api";
   import { openExternal } from "../../lib/externalEdits.svelte";
   import { isRtl, locale, t } from "../../lib/i18n.svelte";
+  import { settings } from "../../lib/settings.svelte";
   import { errorText, toast } from "../../lib/toast.svelte";
   import Icon from "../Icon.svelte";
   import Modal from "../Modal.svelte";
@@ -20,7 +26,12 @@
     compact = false,
     path = $bindable(""),
     ontransfer,
+    onentries,
+    onnavigate,
+    compared,
     onupload,
+    ondesktop,
+    ondesktopdrag,
     ondropfrom,
     oncd,
   }: {
@@ -30,9 +41,14 @@
     compact?: boolean;
     path?: string;
     /** Seçimi diğer tarafa gönder (uzak: İndir, yerel: Yükle) */
-    ontransfer?: (entries: FileEntry[]) => void;
+    ontransfer?: (entries: FileEntry[], held?: boolean) => void;
+    onentries?: (entries: FileEntry[]) => void;
+    onnavigate?: (path: string) => void;
+    compared?: Map<string, "only" | "different">;
     /** Yerel dosya/klasör seçip bu (uzak) dizine yükle */
     onupload?: (directory: boolean) => void;
+    ondesktop?: (entries: FileEntry[]) => void;
+    ondesktopdrag?: (entries: FileEntry[], signal: AbortSignal) => void;
     /** Diğer panelden sürükle-bırak */
     ondropfrom?: (from: Side) => void;
     /** Uzak: terminalde bu dizine geç */
@@ -41,7 +57,6 @@
 
   const uid = $props.id();
   const remote = $derived(side === "remote");
-  const DRAG_MIME = "application/x-xaxa-fm-";
   const HIDDEN_KEY = "xaxa.fm.showHidden";
   const dateFmt = $derived(new Intl.DateTimeFormat(locale(), { dateStyle: "short", timeStyle: "short" }));
 
@@ -56,7 +71,6 @@
   const selected = new SvelteSet<string>();
   let cursor = $state(-1);
   let anchor = -1;
-  let dropActive = $state(false);
   let table: HTMLTableElement | undefined = $state();
   let menu = $state<{ x: number; y: number; items: MenuItem[] } | null>(null);
   let reqSeq = 0;
@@ -109,14 +123,15 @@
   }
 
   /** false: listelenemedi (sembolik bağ ise dosya olarak ele alınır) */
-  async function navigate(p: string, opts: { focus?: string; initial?: boolean; quiet?: boolean } = {}): Promise<boolean> {
+  async function navigate(p: string, opts: { focus?: string; initial?: boolean; quiet?: boolean; mirrored?: boolean } = {}): Promise<boolean> {
     const seq = ++reqSeq;
     loading = true;
     try {
       const result = await list(p);
-      if (seq !== reqSeq) return true;
+      if (seq !== reqSeq) return false;
       const changed = p !== path;
       entries = result;
+      onentries?.(result);
       path = p;
       pathInput = p;
       error = null;
@@ -124,6 +139,7 @@
         filter = "";
         selected.clear();
         cursor = anchor = -1;
+        if (!opts.mirrored) onnavigate?.(p);
       }
       if (opts.focus) {
         const i = view.findIndex((e) => e.name === opts.focus);
@@ -149,7 +165,7 @@
   }
 
   export function navigateTo(p: string) {
-    void navigate(p);
+    return navigate(p, { mirrored: true });
   }
 
   export function getSelected(): FileEntry[] {
@@ -190,6 +206,7 @@
   }
 
   function onRowClick(e: MouseEvent, i: number) {
+    if (suppressClick) return;
     if (e.shiftKey) selectRange(i);
     else if (e.ctrlKey || e.metaKey) {
       const p = view[i].path;
@@ -291,15 +308,22 @@
       if (oncd && (one?.kind === "dir" || !sel.length))
         items.push({ label: t("fmMenu.cdHere"), icon: "terminal", run: () => oncd(one?.path ?? path) });
       if (sel.length && ontransfer) items.push({ label: t("fmMenu.download"), icon: "download", run: () => ontransfer(sel) });
+      if (ondesktop && sel.length && sel.every((entry) => entry.kind === "file" || entry.kind === "dir")) {
+        items.push({ label: t("dnd.desktopPrepare"), icon: "download", run: () => ondesktop(sel) });
+      }
       if (onupload) items.push({ label: t("fmMenu.uploadEllipsis"), icon: "upload", run: () => onupload(false) });
       if (one) items.push({ label: t("fmMenu.rename"), icon: "pencil", run: () => openPrompt("rename", one) });
+      if (sel.length) items.push({ label: t("dnd.moveTo"), icon: "folder", run: () => openMove(sel) });
       if (sel.length) {
         items.push({ label: t("fmMenu.permissions"), icon: "lock", run: () => openChmod(sel) });
         items.push({ label: t("fmMenu.delete"), icon: "trash", danger: true, run: () => askDelete(sel) });
       }
-    } else if (sel.length && ontransfer) {
-      items.push({ label: t("fmMenu.upload"), icon: "upload", run: () => ontransfer(sel) });
+    } else {
+      if (one?.kind === "file") items.push({ label: t("fmMenu.edit"), icon: "edit", run: () =>
+        api.externalEditLocal(one.path, settings.externalEditor || null).catch((e) => toast(errorText(e), "error")) });
+      if (sel.length && ontransfer) items.push({ label: t("fmMenu.upload"), icon: "upload", run: () => ontransfer(sel) });
     }
+    if (sel.length && ontransfer) items.push({ label: t("fmMenu.queue"), icon: "plus", run: () => ontransfer(sel, true) });
     items.push({ label: t("fmMenu.copyPath"), icon: "copy", sep: items.length > 0, run: () => copyPath(one?.path ?? path) });
     if (remote) items.push({ label: t("fmMenu.newFolder"), icon: "folder-plus", run: () => openPrompt("mkdir") });
     items.push({ label: t("fmMenu.refresh"), icon: "refresh", run: refresh });
@@ -321,12 +345,13 @@
   }
 
   // --- Uzak işlemler: klasör oluştur / yeniden adlandır ---
-  let prompt = $state<{ mode: "mkdir" | "rename"; entry?: FileEntry; value: string; error: string | null }>({
+  let prompt = $state<{ mode: "mkdir" | "rename" | "move"; entry?: FileEntry; value: string; error: string | null }>({
     mode: "mkdir",
     value: "",
     error: null,
   });
   let promptOpen = $state(false);
+  let promptBusy = $state(false);
 
   function openPrompt(mode: "mkdir" | "rename", entry?: FileEntry) {
     prompt = { mode, entry, value: entry?.name ?? "", error: null };
@@ -341,11 +366,28 @@
     return null;
   }
 
+  let moveItems: FileEntry[] = [];
+  function openMove(sel: FileEntry[]) {
+    moveItems = [...sel];
+    prompt = { mode: "move", value: path, error: null };
+    promptOpen = true;
+  }
+
   async function submitPrompt(e: SubmitEvent) {
     e.preventDefault();
+    if (promptBusy) return;
+    if (prompt.mode === "move") {
+      const dir = prompt.value.trim().replace(/(.)\/+$/, "$1");
+      if (!dir.startsWith("/")) return void (prompt.error = t("dnd.moveInvalid"));
+      if (!canMoveInto(moveItems, dir)) return void (prompt.error = t("dnd.moveIntoSelf"));
+      promptOpen = false;
+      if (dir !== path) await moveInto(moveItems, dir);
+      return;
+    }
     const name = prompt.value.trim();
     prompt.error = validateName(name);
     if (prompt.error) return;
+    promptBusy = true;
     try {
       if (prompt.mode === "mkdir") await api.sftpMkdir(connId, joinPath(path, name));
       else if (prompt.entry && name !== prompt.entry.name)
@@ -354,13 +396,15 @@
       await navigate(path, { focus: name });
     } catch (err) {
       prompt.error = errorText(err);
+    } finally {
+      promptBusy = false;
     }
   }
 
   function selectStem(el: HTMLInputElement) {
     requestAnimationFrame(() => {
       el.focus();
-      const dot = el.value.lastIndexOf(".");
+      const dot = prompt.mode === "move" ? -1 : el.value.lastIndexOf(".");
       el.setSelectionRange(0, dot > 0 ? dot : el.value.length);
     });
   }
@@ -368,7 +412,7 @@
   // --- Silme ---
   let deleteTargets = $state<FileEntry[]>([]);
   let deleteOpen = $state(false);
-  let deleting = $state(false);
+  let deletingCount = $state(0);
   const deleteHasDir = $derived(deleteTargets.some((e) => e.kind === "dir"));
 
   function askDelete(sel: FileEntry[]) {
@@ -377,18 +421,23 @@
   }
 
   async function doDelete() {
-    deleting = true;
-    for (const en of deleteTargets) {
+    const targets = [...deleteTargets];
+    const targetDir = path;
+    deleteOpen = false;
+    deleteTargets = [];
+    if (!targets.length) return;
+    deletingCount += targets.length;
+    for (const en of targets) {
       try {
         // Sembolik bağ özyinelemeli silinmez: yalnızca bağ kaldırılır
         await api.sftpRemove(connId, en.path, en.kind === "dir");
       } catch (err) {
         toast(`${en.name}: ${errorText(err)}`, "error");
+      } finally {
+        deletingCount = Math.max(0, deletingCount - 1);
       }
     }
-    deleting = false;
-    deleteOpen = false;
-    refresh();
+    if (!destroyed && path === targetDir) refresh();
   }
 
   // --- İzinler / düzenleyici ---
@@ -406,17 +455,141 @@
     editOpen = true;
   }
 
-  // --- Sürükle-bırak (çift panel) ---
-  const other: Side = $derived(remote ? "local" : "remote");
+  // --- Sürükle-bırak (pointer olaylarıyla) ---
+  // HTML5 DnD kullanılmaz: Tauri'nin dosya bırakma desteği Windows'ta (WebView2) onu kapatır.
+  // Diğer panele bırakma: hedef panele "fmdrop" olayı gönderilir, o da kendi ondropfrom'unu çağırır.
+  // Aynı panelde (uzak) bir klasöre bırakma: seçim o klasöre taşınır.
+  const DRAG_THRESHOLD = 4;
+  const DESKTOP_EDGE = 40;
+  let press: { x: number; y: number; i: number; pointer: number; row: HTMLElement } | null = null;
+  let desktopEdge: AbortController | null = null;
+  let drag = $state<{ x: number; y: number; items: FileEntry[] } | null>(null);
+  let suppressClick = false;
 
-  function onDragStart(e: DragEvent, i: number) {
-    if (!selected.has(view[i].path)) selectOnly(i);
-    e.dataTransfer?.setData(DRAG_MIME + side, side);
-    if (e.dataTransfer) e.dataTransfer.effectAllowed = "copy";
+  /** Klasör, taşınan öğelerden biri ya da onun alt klasörü değilse */
+  const canMoveInto = (items: FileEntry[], dir: string) =>
+    !items.some((it) => dir === it.path || dir.startsWith(it.path.replace(/\/+$/, "") + "/"));
+
+  function onRowPointerDown(e: PointerEvent, i: number) {
+    if (e.button === 0 && !e.shiftKey && !e.ctrlKey && !e.metaKey && e.currentTarget instanceof HTMLElement) {
+      press = { x: e.clientX, y: e.clientY, i, pointer: e.pointerId, row: e.currentTarget };
+    }
   }
 
-  function acceptsDrag(e: DragEvent) {
-    return !!ondropfrom && !!e.dataTransfer?.types.includes(DRAG_MIME + other);
+  // Dokunmatikte olay hep basılan öğeye gider: konumdan bulunur (jsdom'da elementFromPoint yok)
+  const hit = (e: PointerEvent): Element | null =>
+    document.elementFromPoint
+      ? document.elementFromPoint(e.clientX, e.clientY)
+      : e.target instanceof Element ? e.target : null;
+
+  function dropTarget(el: Element | null, items: FileEntry[]): { pane: HTMLElement; dir: string | null } | null {
+    const pane = el?.closest<HTMLElement>("[data-fm-pane]");
+    if (!pane) return null;
+    if (pane.dataset.fmPane === uid) {
+      const dir = remote ? (el?.closest<HTMLElement>("tr[data-dir]")?.dataset.dir ?? null) : null;
+      return dir && canMoveInto(items, dir) ? { pane, dir } : null;
+    }
+    const ok = pane.dataset.fmSide !== side && pane.dataset.fmConn === connId && pane.dataset.fmAccept === "1";
+    return ok ? { pane, dir: null } : null;
+  }
+
+  function leaveDesktopEdge() {
+    desktopEdge?.abort();
+    desktopEdge = null;
+  }
+
+  function endDrag() {
+    leaveDesktopEdge();
+    if (press?.row.hasPointerCapture?.(press.pointer)) press.row.releasePointerCapture(press.pointer);
+    press = null;
+    drag = null;
+    dnd.over = dnd.overDir = null;
+  }
+
+  let destroyed = false;
+  onDestroy(() => {
+    destroyed = true;
+    if (press) endDrag();
+  });
+
+  function onWindowPointerMove(e: PointerEvent) {
+    if (!press || e.pointerId !== press.pointer) return;
+    if (e.pointerType === "mouse" && !(e.buttons & 1)) return endDrag();
+    if (!drag) {
+      if (Math.hypot(e.clientX - press.x, e.clientY - press.y) < DRAG_THRESHOLD) return;
+      if (!view[press.i]) return endDrag();
+      if (!selected.has(view[press.i].path)) selectOnly(press.i);
+      drag = { x: e.clientX, y: e.clientY, items: [...selection] };
+      if (ondesktopdrag && e.pointerType === "mouse") press.row.setPointerCapture?.(press.pointer);
+    }
+    drag.x = e.clientX;
+    drag.y = e.clientY;
+    const target = dropTarget(hit(e), drag.items);
+    dnd.over = target?.pane.dataset.fmPane ?? null;
+    dnd.overDir = target?.dir ?? null;
+    const viewportEdge = Math.min(e.clientX, e.clientY, window.innerWidth - e.clientX, window.innerHeight - e.clientY);
+    if (target || viewportEdge > DESKTOP_EDGE) {
+      leaveDesktopEdge();
+    } else if (ondesktopdrag && e.pointerType === "mouse" && (e.buttons & 1) && !desktopEdge
+      && drag.items.length && drag.items.every((entry) => entry.kind === "file" || entry.kind === "dir")) {
+      desktopEdge = new AbortController();
+      ondesktopdrag(drag.items, desktopEdge.signal);
+    }
+  }
+
+  function onWindowPointerUp(e: PointerEvent) {
+    if (!press || e.pointerId !== press.pointer) return;
+    const d = drag;
+    const target = d ? dropTarget(hit(e), d.items) : null;
+    endDrag();
+    if (!d) return;
+    // Bırakmanın ardından gelen tıklama seçimi tek öğeye indirmesin
+    suppressClick = true;
+    setTimeout(() => (suppressClick = false));
+    if (target?.dir) void moveInto(d.items, target.dir);
+    else target?.pane.dispatchEvent(new CustomEvent("fmdrop", { detail: side }));
+  }
+
+  function onWindowKeydown(e: KeyboardEvent) {
+    if (e.key !== "Escape" || !press) return;
+    const dragging = !!drag;
+    endDrag();
+    if (dragging) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+  }
+
+  function dropListener(el: HTMLElement) {
+    const h = (e: Event) => {
+      const from = (e as CustomEvent<Side>).detail;
+      if (from !== side) ondropfrom?.(from);
+    };
+    el.addEventListener("fmdrop", h);
+    return () => el.removeEventListener("fmdrop", h);
+  }
+
+  /** Uzak öğeleri klasöre taşır; hedefte aynı adlı öğe varsa o öğe atlanır (üzerine yazılmaz) */
+  async function moveInto(items: FileEntry[], dir: string) {
+    if (!canMoveInto(items, dir)) return toast(t("dnd.moveIntoSelf"), "error");
+    let names: Set<string>;
+    try {
+      names = new Set((await api.sftpList(connId, dir)).map((e) => e.name));
+    } catch (e) {
+      return toast(`${dir}: ${errorText(e)}`, "error");
+    }
+    for (const it of items) {
+      if (names.has(it.name)) {
+        toast(t("dnd.moveExists", { name: it.name }), "error");
+        continue;
+      }
+      try {
+        await api.sftpRename(connId, it.path, joinPath(dir, it.name));
+      } catch (e) {
+        toast(`${it.name}: ${errorText(e)}`, "error");
+      }
+    }
+    refresh();
   }
 
   function kindChar(e: FileEntry) {
@@ -450,23 +623,22 @@
   </th>
 {/snippet}
 
+<svelte:window
+  onpointermove={onWindowPointerMove}
+  onpointerup={onWindowPointerUp}
+  onpointercancel={endDrag}
+  onblur={endDrag}
+  onkeydowncapture={onWindowKeydown}
+/>
+
 <section
-  class="flex h-full min-h-0 min-w-0 flex-col bg-surface {dropActive ? 'ring-2 ring-primary-500 ring-inset' : ''}"
+  class="@container flex h-full min-h-0 min-w-0 flex-col bg-surface {dnd.over === uid && !dnd.overDir ? 'ring-2 ring-primary-500 ring-inset' : ''}"
   aria-label={t(remote ? "fm.remoteFiles" : "fm.localFiles")}
-  ondragover={(e) => {
-    if (!acceptsDrag(e)) return;
-    e.preventDefault();
-    dropActive = true;
-  }}
-  ondragleave={(e) => {
-    if (!(e.currentTarget as HTMLElement).contains(e.relatedTarget as Node)) dropActive = false;
-  }}
-  ondrop={(e) => {
-    dropActive = false;
-    if (!acceptsDrag(e)) return;
-    e.preventDefault();
-    ondropfrom?.(other);
-  }}
+  data-fm-pane={uid}
+  data-fm-side={side}
+  data-fm-conn={connId}
+  data-fm-accept={ondropfrom ? "1" : "0"}
+  {@attach dropListener}
 >
   <!-- Yol çubuğu -->
   <div class="flex h-9 shrink-0 items-center gap-2 border-b border-line px-2">
@@ -560,7 +732,7 @@
     {:else}
       <table
         bind:this={table}
-        class="w-full table-fixed border-collapse text-xs outline-none focus-visible:ring-2 focus-visible:ring-primary-500/40 focus-visible:ring-inset"
+        class="w-full table-fixed border-collapse text-xs outline-none select-none focus-visible:ring-2 focus-visible:ring-primary-500/40 focus-visible:ring-inset"
         role="grid"
         aria-multiselectable="true"
         aria-label={t(remote ? "fm.remoteList" : "fm.localList")}
@@ -574,8 +746,8 @@
             {@render th("name", t("fm.colName"), "")}
             {@render th("size", t("fm.colSize"), "w-20 text-end")}
             {#if !compact}
-              {@render th("mtime", t("fm.colModified"), "w-32")}
-              {@render th("perms", t("fm.colPerms"), "w-24")}
+              {@render th("mtime", t("fm.colModified"), "hidden w-32 @min-[22rem]:table-cell")}
+              {@render th("perms", t("fm.colPerms"), "hidden w-24 @min-[28rem]:table-cell")}
             {/if}
           </tr>
         </thead>
@@ -588,14 +760,14 @@
             <tr
               id="{uid}-r{i}"
               aria-selected={sel}
-              draggable={!!ondropfrom}
+              data-dir={e.kind === "dir" ? e.path : undefined}
               class="h-6 cursor-default {sel ? 'bg-accent-soft text-fg-strong' : 'text-fg-2 hover:bg-wash'} {i === cursor
                 ? 'outline-1 -outline-offset-1 outline-primary-500/60'
-                : ''}"
+                : ''} {dnd.over === uid && dnd.overDir === e.path ? 'ring-2 ring-primary-500 ring-inset' : ''}"
+              onpointerdown={(ev) => onRowPointerDown(ev, i)}
               onclick={(ev) => onRowClick(ev, i)}
               ondblclick={() => openEntry(e)}
               oncontextmenu={(ev) => onRowContext(ev, i)}
-              ondragstart={(ev) => onDragStart(ev, i)}
             >
               <td class="truncate px-2" title={e.name}>
                 <span class="inline-flex max-w-full items-center gap-1.5 align-middle">
@@ -605,14 +777,19 @@
                     class={e.kind === "dir" ? "text-primary-500" : "text-muted"}
                   />
                   <span class="truncate" dir="auto">{e.name}</span>
+                  {#if compared?.get(e.name) === "only"}
+                    <span class="shrink-0 text-[10px] text-success">{t("fm.onlyHere")}</span>
+                  {:else if compared?.get(e.name) === "different"}
+                    <span class="shrink-0 text-[10px] text-danger">{t("fm.different")}</span>
+                  {/if}
                 </span>
               </td>
               <td class="px-2 text-end whitespace-nowrap text-muted tabular-nums">
                 {#if e.kind !== "dir"}<span dir="ltr">{formatSize(e.size, locale())}</span>{/if}
               </td>
               {#if !compact}
-                <td class="truncate px-2 text-muted tabular-nums">{e.mtime ? dateFmt.format(e.mtime * 1000) : ""}</td>
-                <td class="px-2 font-mono text-[11px] text-muted" dir="ltr">{e.perms !== null ? kindChar(e) + rwx(e.perms) : ""}</td>
+                <td class="hidden truncate px-2 text-muted tabular-nums @min-[22rem]:table-cell">{e.mtime ? dateFmt.format(e.mtime * 1000) : ""}</td>
+                <td class="hidden px-2 font-mono text-[11px] text-muted @min-[28rem]:table-cell" dir="ltr">{e.perms !== null ? kindChar(e) + rwx(e.perms) : ""}</td>
               {/if}
             </tr>
           {/each}
@@ -626,10 +803,18 @@
     {/if}
   </div>
 
-  <div class="flex h-6 shrink-0 items-center border-t border-line px-2 text-[11px] text-muted tabular-nums" aria-live="polite">
-    {t("fm.itemCount", { count: view.length })}{selection.length
-      ? ` · ${t("fm.selectedCount", { count: selection.length })}`
-      : ""}
+  <div class="flex h-6 shrink-0 items-center gap-2 border-t border-line px-2 text-[11px] text-muted tabular-nums" aria-live="polite">
+    <span>
+      {t("fm.itemCount", { count: view.length })}{selection.length
+        ? ` · ${t("fm.selectedCount", { count: selection.length })}`
+        : ""}
+    </span>
+    {#if deletingCount > 0}
+      <span class="ms-auto inline-flex items-center gap-1 text-fg-2">
+        <Icon name="refresh" size={11} class="animate-spin" />
+        {t("fm.deletingCount", { count: deletingCount })}
+      </span>
+    {/if}
   </div>
 </section>
 
@@ -637,15 +822,30 @@
   <ContextMenu x={menu.x} y={menu.y} items={menu.items} onclose={closeMenu} />
 {/if}
 
+{#if drag}
+  <div
+    class="pointer-events-none fixed z-50 rounded-md bg-primary-600 px-2 py-0.5 text-[11px] font-medium text-white shadow-lg {isRtl()
+      ? '-translate-x-full'
+      : ''}"
+    style="left: {drag.x + (isRtl() ? -12 : 12)}px; top: {drag.y + 12}px"
+    aria-hidden="true"
+  >
+    {t("dnd.items", { count: drag.items.length })}
+  </div>
+{/if}
+
 {#if remote}
-  <Modal bind:open={promptOpen} title={t(prompt.mode === "mkdir" ? "fm.newFolder" : "fm.rename")}>
+  <Modal
+    bind:open={promptOpen}
+    title={t(prompt.mode === "mkdir" ? "fm.newFolder" : prompt.mode === "move" ? "dnd.moveTitle" : "fm.rename")}
+  >
     <form id="{uid}-prompt" onsubmit={submitPrompt}>
-      <label class="label" for="{uid}-name">{t("fm.colName")}</label>
+      <label class="label" for="{uid}-name">{t(prompt.mode === "move" ? "dnd.moveTarget" : "fm.colName")}</label>
       <input
         id="{uid}-name"
-        class="field"
+        class="field {prompt.mode === 'move' ? 'font-mono' : ''}"
         spellcheck="false"
-        dir="auto"
+        dir={prompt.mode === "move" ? "ltr" : "auto"}
         bind:value={prompt.value}
         aria-invalid={!!prompt.error}
         aria-describedby="{uid}-name-err"
@@ -654,9 +854,9 @@
       <p id="{uid}-name-err" class="field-error min-h-4" role="alert">{prompt.error ?? ""}</p>
     </form>
     {#snippet footer()}
-      <button type="button" class="btn" onclick={() => (promptOpen = false)}>{t("fm.cancel")}</button>
-      <button type="submit" form="{uid}-prompt" class="btn btn-primary">
-        {t(prompt.mode === "mkdir" ? "fm.create" : "fm.rename")}
+      <button type="button" class="btn" onclick={() => (promptOpen = false)} disabled={promptBusy}>{t("fm.cancel")}</button>
+      <button type="submit" form="{uid}-prompt" class="btn btn-primary" disabled={promptBusy}>
+        {t(prompt.mode === "mkdir" ? "fm.create" : prompt.mode === "move" ? "dnd.move" : "fm.rename")}
       </button>
     {/snippet}
   </Modal>
@@ -682,8 +882,8 @@
       {#if deleteTargets.length > 50}<li class="text-muted">{t("fm.andMore", { count: deleteTargets.length - 50 })}</li>{/if}
     </ul>
     {#snippet footer()}
-      <button type="button" class="btn" onclick={() => (deleteOpen = false)} disabled={deleting}>{t("fm.cancel")}</button>
-      <button type="button" class="btn btn-danger" onclick={doDelete} disabled={deleting}>
+      <button type="button" class="btn" onclick={() => (deleteOpen = false)}>{t("fm.cancel")}</button>
+      <button type="button" class="btn btn-danger" onclick={doDelete}>
         <Icon name="trash" size={14} />
         {t("fm.deleteCount", { count: deleteTargets.length })}
       </button>

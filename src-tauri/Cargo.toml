@@ -1,6 +1,6 @@
 [package]
 name = "xaxa-terminal"
-version = "0.2.0"
+version = "0.3.0"
 description = "XAXA Terminal: SSH, SFTP ve yerel terminal istemcisi"
 authors = ["Berkay KILIÇ"]
 license = "MIT"
@@ -127,3 +127,9 @@ opt-level = 3
 
 [profile.release.package.sha2]
 opt-level = 3
+
+[target.'cfg(target_os = "linux")'.dependencies]
+gtk = "0.19"
+
+[target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
+drag = { git = "https://github.com/crabnebula-dev/drag-rs.git", rev = "c86aad16b0829e61fd26eab57b8dec03b8f6870c", version = "2.1.1" }

@@ -1,0 +1,10 @@
+{
+  "overwrite.source": "源",
+  "overwrite.target": "目标",
+  "overwrite.folder": "文件夹",
+  "overwrite.unknown": "未知",
+  "overwrite.rename": "重命名",
+  "overwrite.resume": "续传",
+  "overwrite.resumeHelp": "目标较小时继续未完成的传输",
+  "overwrite.newer": "较新时"
+}

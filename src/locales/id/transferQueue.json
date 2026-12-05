@@ -1,0 +1,16 @@
+{
+  "transferQueue.status.paused": "Dijeda",
+  "transferQueue.pause": "Jeda",
+  "transferQueue.pauseLabel": "Jeda transfer {name}",
+  "transferQueue.resume": "Lanjutkan",
+  "transferQueue.resumeLabel": "Lanjutkan transfer {name}",
+  "transferQueue.retry": "Coba lagi",
+  "transferQueue.retryLabel": "Coba lagi transfer {name}",
+  "transferQueue.moveUp": "Naikkan",
+  "transferQueue.moveUpLabel": "Naikkan {name} dalam antrean",
+  "transferQueue.moveDown": "Turunkan",
+  "transferQueue.moveDownLabel": "Turunkan {name} dalam antrean",
+  "transferQueue.pauseAll": "Jeda semua",
+  "transferQueue.resumeAll": "Lanjutkan semua",
+  "transferQueue.pauseFailed": "Tidak dapat menjeda: {error}"
+}

@@ -10,5 +10,6 @@
   "fmMenu.delete": "Löschen",
   "fmMenu.copyPath": "Pfad kopieren",
   "fmMenu.newFolder": "Neuer Ordner",
-  "fmMenu.refresh": "Aktualisieren"
+  "fmMenu.refresh": "Aktualisieren",
+  "fmMenu.queue": "Zur Warteschlange hinzufügen"
 }

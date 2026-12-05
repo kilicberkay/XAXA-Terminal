@@ -1,0 +1,16 @@
+{
+  "transferQueue.status.paused": "Pausado",
+  "transferQueue.pause": "Pausar",
+  "transferQueue.pauseLabel": "Pausar transferência de {name}",
+  "transferQueue.resume": "Retomar",
+  "transferQueue.resumeLabel": "Retomar transferência de {name}",
+  "transferQueue.retry": "Tentar novamente",
+  "transferQueue.retryLabel": "Tentar novamente a transferência de {name}",
+  "transferQueue.moveUp": "Mover para cima",
+  "transferQueue.moveUpLabel": "Mover {name} para cima na fila",
+  "transferQueue.moveDown": "Mover para baixo",
+  "transferQueue.moveDownLabel": "Mover {name} para baixo na fila",
+  "transferQueue.pauseAll": "Pausar tudo",
+  "transferQueue.resumeAll": "Retomar tudo",
+  "transferQueue.pauseFailed": "Não foi possível pausar: {error}"
+}

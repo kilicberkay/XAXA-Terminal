@@ -27,5 +27,7 @@
   "fmTransfers.clearFinished": "مسح المكتملة",
   "fmTransfers.progressLabel": "تقدم {name}",
   "fmTransfers.cancelLabel": "إلغاء نقل {name}",
-  "fmTransfers.cancel": "إلغاء"
+  "fmTransfers.cancel": "إلغاء",
+  "fmTransfers.log": "سجل النقل",
+  "fmTransfers.noLog": "لا توجد سجلات نقل في هذه الجلسة بعد."
 }

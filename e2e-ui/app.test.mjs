@@ -3,7 +3,9 @@
 // Çalıştırma: npm run tauri build -- --debug --no-bundle && node --test e2e-ui/
 // (tauri-driver ~/.cargo/bin'de, WebKitWebDriver PATH'te ya da XAXA_E2E_NATIVE_DRIVER ile)
 import assert from "node:assert/strict";
-import { rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
 import * as h from "./helpers.mjs";
 
@@ -14,7 +16,7 @@ const tabs = By.css("header [data-tab]");
 let d = null;
 
 /** Hata olursa ekran görüntüsü alan test adımı */
-const step = (name, fn, opts = {}) => test(name, opts, () => h.shotOnFail(() => d, name, fn));
+const step = (name, fn, opts = {}) => test(name, opts, (context) => h.shotOnFail(() => d, name, () => fn(context)));
 
 async function restart() {
   await h.quit(d);
@@ -237,6 +239,54 @@ describe("SSH (gerçek OpenSSH sunucusu)", { skip: skipSsh }, () => {
     // Temizlik: klasör kabuktan silinir; çıktı da silmenin gerçekten olduğunu doğrular
     await h.typeInTerminal(d, `rmdir ${dir} && printf 'silindi-%s\\n' 42\n`);
     assert.ok(await h.searchTerminal(d, "silindi-42", 30_000));
+  });
+
+  step("SFTP çift panelinde fareyle yükleme ve indirme", async (context) => {
+    const local = mkdtempSync(join(tmpdir(), "xaxa-sftp-"));
+    const downloadDir = join(local, "indirilen");
+    const name = `${dir}-aktarim.txt`;
+    const payload = "Çift panel aktarımı\n";
+    const uploadDialog = 'dialog[aria-label="Yüklemeyi onayla"]';
+    const downloadDialog = 'dialog[aria-label="İndirmeyi onayla"]';
+    context.after(async () => {
+      rmSync(local, { recursive: true, force: true });
+      const openConfirm = `${uploadDialog}[open], ${downloadDialog}[open]`;
+      if ((await d.findElements(By.css(openConfirm))).length) {
+        await d.actions().sendKeys(Key.ESCAPE).perform();
+        await waitFor(async () => !(await d.findElements(By.css(openConfirm))).length);
+      }
+      await h.typeInTerminal(d, `rm -f -- ${name}\n`);
+    });
+    mkdirSync(downloadDir);
+    writeFileSync(join(local, name), payload);
+    const fileCell = (side) => By.css(`table[aria-label="${side} dosya listesi"] td[title="${name}"]`);
+    const drag = async (from, to) => {
+      const source = await visible(d, fileCell(from));
+      const target = await visible(d, label(`${to} dosyalar`));
+      const center = (element) => d.executeScript(`
+        const { left, top, width, height } = arguments[0].getBoundingClientRect();
+        return { x: Math.round(left + width / 2), y: Math.round(top + height / 2) };
+      `, element);
+      await d.actions().move(await center(source)).press().move(await center(target)).release().perform();
+    };
+    const localPath = async (path) => {
+      const input = await type(d, label("Yerel yol"), path);
+      await input.sendKeys(Key.ENTER);
+    };
+
+    await click(d, label("Yerel paneli göster"));
+    await localPath(local);
+    await drag("Yerel", "Uzak");
+    const upload = await visible(d, By.css(uploadDialog));
+    await upload.findElement(By.xpath('.//button[normalize-space()="1 öğeyi yükle"]')).click();
+    await visible(d, fileCell("Uzak"));
+    await localPath(downloadDir);
+    await drag("Uzak", "Yerel");
+    const download = await visible(d, By.css(downloadDialog));
+    await download.findElement(By.xpath('.//button[normalize-space()="1 öğeyi indir"]')).click();
+    await visible(d, fileCell("Yerel"));
+    assert.equal(readFileSync(join(downloadDir, name), "utf8"), payload);
+    await click(d, label("Yerel paneli göster"));
   });
 
   step("known_hosts: kayıt listelenir ve kaldırılır", async () => {

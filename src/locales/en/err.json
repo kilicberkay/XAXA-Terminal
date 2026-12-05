@@ -60,6 +60,7 @@
   "err.profile.read": "Couldn't read the profile file: {error}",
   "err.profile.username": "Username must be 1–64 characters",
   "err.sftp.cancelled": "Cancelled",
+  "err.transfer.paused": "Paused",
   "err.sftp.channel": "Couldn't open the SFTP channel: {error}",
   "err.sftp.error": "SFTP error: {error}",
   "err.sftp.notText": "File is not text",
@@ -137,5 +138,6 @@
   "err.vault.read": "Couldn't read the vault: {error}",
   "err.vault.unknownFormat": "File format not recognized or incompatible with this version",
   "err.vault.wrongFilePassword": "Wrong file password or the file is corrupt",
-  "err.vault.wrongPassword": "Wrong master password"
+  "err.vault.wrongPassword": "Wrong master password",
+  "err.drag.start": "Could not start dragging: {error}"
 }

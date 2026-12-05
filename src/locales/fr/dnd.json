@@ -1,0 +1,22 @@
+{
+  "dnd.items": {
+    "one": "{count} élément",
+    "many": "{count} d’éléments",
+    "other": "{count} éléments"
+  },
+  "dnd.moveTo": "Déplacer vers…",
+  "dnd.moveTitle": "Déplacer",
+  "dnd.moveTarget": "Dossier de destination",
+  "dnd.move": "Déplacer",
+  "dnd.moveInvalid": "Saisissez un chemin de dossier absolu (commençant par /).",
+  "dnd.moveIntoSelf": "Un dossier ne peut pas être déplacé dans lui-même.",
+  "dnd.moveExists": "{name} existe déjà dans le dossier de destination ; ignoré.",
+  "dnd.showLocal": "Afficher le panneau local",
+  "dnd.showLocalTitle": "Fichiers locaux et distants côte à côte (glissez pour transférer)",
+  "dnd.desktopPrepare": "Préparer le glisser-déposer vers le bureau",
+  "dnd.desktopPreparing": "Téléchargement des fichiers à glisser…",
+  "dnd.desktopDrag": "Glisser les fichiers vers le bureau",
+  "dnd.desktopFailed": "Échec de la préparation. Vérifiez la file de transfert.",
+  "dnd.desktopHide": "Masquer la barre de glissement",
+  "dnd.desktopHold": "Préparation des éléments. Maintenez le bouton de la souris enfoncé au bord de la fenêtre."
+}

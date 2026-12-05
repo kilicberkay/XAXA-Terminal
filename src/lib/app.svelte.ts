@@ -360,6 +360,25 @@ export function closeTab(id: string): void {
   if (tab.connId) releaseConn(tab.connId);
 }
 
+export function closeOtherTabs(id: string): void {
+  for (const other of app.order.filter((x) => x !== id)) closeTab(other);
+}
+
+/** Sıradaki (soldan sağa dillerde sağdaki) sekmeleri kapatır */
+export function closeTabsAfter(id: string): void {
+  const i = app.order.indexOf(id);
+  if (i >= 0) for (const other of app.order.slice(i + 1)) closeTab(other);
+}
+
+/** Aynı kabuğu ya da aynı sunucuyu yeni sekmede açar (kayıtlı profil varsa profilden) */
+export function duplicateTab(tab: Tab): void {
+  if (tab.kind === "local") return void addTab({ kind: "local", title: tab.title, shell: tab.shell });
+  if ((tab.kind !== "ssh" && tab.kind !== "sftp") || !tab.req) return;
+  const p = tab.req.profileId ? app.profiles.find((x) => x.id === tab.req?.profileId) : undefined;
+  if (p) void openProfile(p, tab.kind);
+  else void connectTab(addTab({ kind: tab.kind, title: tab.title, req: { ...tab.req }, connecting: true, offerSave: tab.offerSave }));
+}
+
 export function cycleTab(dir: 1 | -1): void {
   const n = app.order.length;
   if (!n) return;

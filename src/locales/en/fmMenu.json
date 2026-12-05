@@ -10,5 +10,6 @@
   "fmMenu.delete": "Delete",
   "fmMenu.copyPath": "Copy path",
   "fmMenu.newFolder": "New folder",
-  "fmMenu.refresh": "Refresh"
+  "fmMenu.refresh": "Refresh",
+  "fmMenu.queue": "Add to queue"
 }

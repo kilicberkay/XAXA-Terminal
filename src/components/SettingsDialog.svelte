@@ -8,6 +8,8 @@
     clamp,
     cleanEditor,
     MAX_EDITOR_LEN,
+    MAX_LIMIT_KBPS,
+    OVERWRITE_POLICIES,
     setTheme,
     settings,
     type CursorStyle,
@@ -38,7 +40,12 @@
   );
 
   // Aralık dışı değer sınıra çekilir ve alana geri yazılır
-  function setNum(input: HTMLInputElement, key: "fontSize" | "scrollback", min: number, max: number): void {
+  function setNum(
+    input: HTMLInputElement,
+    key: "fontSize" | "scrollback" | "transferParallel" | "limitDownKBps" | "limitUpKBps",
+    min: number,
+    max: number,
+  ): void {
     settings[key] = clamp(input.valueAsNumber, min, max, settings[key]);
     input.value = String(settings[key]);
   }
@@ -167,6 +174,20 @@
           />
         </div>
       {/each}
+      <div class="flex items-start justify-between gap-4">
+        <div>
+          <label class="text-sm text-fg" for="st-rightClickPaste">{t("settingsTransfer.rightClickPaste")}</label>
+          <p id="st-rightClickPaste-help" class="help">{t("settingsTransfer.rightClickPasteHelp")}</p>
+        </div>
+        <input
+          id="st-rightClickPaste"
+          type="checkbox"
+          class="switch mt-0.5"
+          role="switch"
+          aria-describedby="st-rightClickPaste-help"
+          bind:checked={settings.rightClickPaste}
+        />
+      </div>
     </section>
 
     <section class="space-y-3 py-5" aria-labelledby="st-h-sessions">
@@ -209,6 +230,77 @@
           <button type="button" class="btn shrink-0" onclick={browseEditor}>{t("settings.browse")}</button>
         </div>
         <p id="st-editor-help" class="help">{t("settings.externalEditorHelp")}</p>
+      </div>
+    </section>
+
+    <section class="space-y-4 py-5" aria-labelledby="st-h-xfer">
+      <h3 id="st-h-xfer" class="text-sm font-semibold text-fg-strong">{t("settingsTransfer.title")}</h3>
+      <div class="grid grid-cols-3 gap-3">
+        <div>
+          <label class="label" for="st-parallel">{t("settingsTransfer.parallel")}</label>
+          <input
+            id="st-parallel"
+            class="field"
+            type="number"
+            min="1"
+            max="10"
+            aria-describedby="st-parallel-help"
+            value={settings.transferParallel}
+            onchange={(e) => setNum(e.currentTarget, "transferParallel", 1, 10)}
+          />
+          <p id="st-parallel-help" class="help">{t("settingsTransfer.parallelHelp", { min: 1, max: 10 })}</p>
+        </div>
+        <div>
+          <label class="label" for="st-limit-down">{t("settingsTransfer.limitDown")}</label>
+          <input
+            id="st-limit-down"
+            class="field"
+            type="number"
+            min="0"
+            max={MAX_LIMIT_KBPS}
+            step="64"
+            aria-describedby="st-limit-help"
+            value={settings.limitDownKBps}
+            onchange={(e) => setNum(e.currentTarget, "limitDownKBps", 0, MAX_LIMIT_KBPS)}
+          />
+        </div>
+        <div>
+          <label class="label" for="st-limit-up">{t("settingsTransfer.limitUp")}</label>
+          <input
+            id="st-limit-up"
+            class="field"
+            type="number"
+            min="0"
+            max={MAX_LIMIT_KBPS}
+            step="64"
+            aria-describedby="st-limit-help"
+            value={settings.limitUpKBps}
+            onchange={(e) => setNum(e.currentTarget, "limitUpKBps", 0, MAX_LIMIT_KBPS)}
+          />
+        </div>
+      </div>
+      <p id="st-limit-help" class="help -mt-2">{t("settingsTransfer.limitHelp")}</p>
+      <div>
+        <label class="label" for="st-overwrite">{t("settingsTransfer.overwrite")}</label>
+        <select id="st-overwrite" class="field w-72" bind:value={settings.overwritePolicy}>
+          {#each OVERWRITE_POLICIES as p (p)}
+            <option value={p}>{t(`settingsTransfer.policy.${p}`)}</option>
+          {/each}
+        </select>
+      </div>
+      <div class="flex items-start justify-between gap-4">
+        <div>
+          <label class="text-sm text-fg" for="st-confirmTransfer">{t("settingsTransfer.confirmTransfer")}</label>
+          <p id="st-confirmTransfer-help" class="help">{t("settingsTransfer.confirmTransferHelp")}</p>
+        </div>
+        <input
+          id="st-confirmTransfer"
+          type="checkbox"
+          class="switch mt-0.5"
+          role="switch"
+          aria-describedby="st-confirmTransfer-help"
+          bind:checked={settings.confirmTransfer}
+        />
       </div>
     </section>
 

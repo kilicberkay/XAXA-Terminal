@@ -10,5 +10,6 @@
   "fmMenu.delete": "Excluir",
   "fmMenu.copyPath": "Copiar caminho",
   "fmMenu.newFolder": "Nova pasta",
-  "fmMenu.refresh": "Atualizar"
+  "fmMenu.refresh": "Atualizar",
+  "fmMenu.queue": "Adicionar à fila"
 }

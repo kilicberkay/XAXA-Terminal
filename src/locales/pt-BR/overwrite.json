@@ -1,0 +1,10 @@
+{
+  "overwrite.source": "Origem",
+  "overwrite.target": "Destino",
+  "overwrite.folder": "Pasta",
+  "overwrite.unknown": "Desconhecido",
+  "overwrite.rename": "Renomear",
+  "overwrite.resume": "Retomar",
+  "overwrite.resumeHelp": "Continua uma transferência interrompida quando o destino é menor",
+  "overwrite.newer": "Se mais recente"
+}

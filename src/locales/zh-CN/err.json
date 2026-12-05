@@ -60,6 +60,7 @@
   "err.profile.read": "无法读取配置文件：{error}",
   "err.profile.username": "用户名必须为 1–64 个字符",
   "err.sftp.cancelled": "已取消",
+  "err.transfer.paused": "已暂停",
   "err.sftp.channel": "无法打开 SFTP 通道：{error}",
   "err.sftp.error": "SFTP 错误：{error}",
   "err.sftp.notText": "文件不是文本文件",
@@ -137,5 +138,6 @@
   "err.vault.read": "无法读取保管库：{error}",
   "err.vault.unknownFormat": "文件格式无法识别，或与当前版本不兼容",
   "err.vault.wrongFilePassword": "文件密码错误，或文件已损坏",
-  "err.vault.wrongPassword": "主密码错误"
+  "err.vault.wrongPassword": "主密码错误",
+  "err.drag.start": "无法开始拖动：{error}"
 }

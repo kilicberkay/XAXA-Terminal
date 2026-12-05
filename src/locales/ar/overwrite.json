@@ -1,0 +1,10 @@
+{
+  "overwrite.source": "المصدر",
+  "overwrite.target": "الهدف",
+  "overwrite.folder": "مجلد",
+  "overwrite.unknown": "غير معروف",
+  "overwrite.rename": "إعادة تسمية",
+  "overwrite.resume": "استئناف",
+  "overwrite.resumeHelp": "يستأنف نقلًا متوقفًا إذا كان الهدف أصغر",
+  "overwrite.newer": "إذا كان أحدث"
+}

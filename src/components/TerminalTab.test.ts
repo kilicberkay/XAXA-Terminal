@@ -357,4 +357,30 @@ describe("TerminalTab — erişilebilirlik", () => {
     expect(btn("Bu oturumu kaydet")).toBeTruthy();
     expectAccessibleNames(container);
   });
+
+  it("Yerel paneli göster: yan paneli açar, çift görünüme geçer, tercih kalıcı", async () => {
+    localStorage.clear();
+    mockApi({
+      ssh_connect: () => ({ status: "connected", connId: "c1" }),
+      ssh_open_shell: () => "s1",
+      ssh_stats: () => Promise.reject("desteklenmiyor"),
+      sftp_home: () => "/root",
+      sftp_list: () => [],
+      fs_home: () => "/home/me",
+      fs_list: () => [],
+    });
+    quickConnect("root@sunucu");
+    const tab = app.tabs[0];
+    tab.sidePanel = false;
+    render(TerminalTab, { tab });
+    await flush();
+    const b = btn("Yerel paneli göster");
+    expect(b.getAttribute("aria-pressed")).toBe("false");
+    await fireEvent.click(b);
+    await flush();
+    expect(b.getAttribute("aria-pressed")).toBe("true");
+    expect(tab.sidePanel).toBe(true);
+    expect(localStorage.getItem("xaxa.sideDual")).toBe("1");
+    expect(screen.getByRole("region", { name: "Yerel dosyalar" })).toBeTruthy();
+  });
 });

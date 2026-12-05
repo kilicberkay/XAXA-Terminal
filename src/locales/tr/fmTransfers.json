@@ -17,5 +17,7 @@
   "fmTransfers.clearFinished": "Bitenleri temizle",
   "fmTransfers.progressLabel": "{name} ilerleme",
   "fmTransfers.cancelLabel": "{name} aktarımını iptal et",
-  "fmTransfers.cancel": "İptal"
+  "fmTransfers.cancel": "İptal",
+  "fmTransfers.log": "Aktarım günlüğü",
+  "fmTransfers.noLog": "Bu oturumda henüz aktarım kaydı yok."
 }
