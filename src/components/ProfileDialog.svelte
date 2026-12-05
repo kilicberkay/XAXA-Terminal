@@ -53,6 +53,9 @@
     color: (src?.color ?? "") as ProfileColor | "",
     favorite: src?.favorite ?? false,
     startupCommand: src?.startupCommand ?? "",
+    forwardAgent: src?.forwardAgent ?? false,
+    keepaliveSecs: src?.keepaliveSecs == null ? "" : String(src.keepaliveSecs),
+    compression: src?.compression ?? false,
     tunnels: (src?.tunnels ?? []).map(
       (x): TunnelRow => ({
         kind: x.kind,
@@ -64,7 +67,20 @@
     ),
   });
   let f = $state({ id: init?.id ?? "", ...untrack(form) });
-  let moreOpen = $state(untrack(() => !!(src?.color || src?.favorite || src?.startupCommand || src?.tunnels?.length)));
+  let moreOpen = $state(
+    untrack(
+      () =>
+        !!(
+          src?.color ||
+          src?.favorite ||
+          src?.startupCommand ||
+          src?.tunnels?.length ||
+          src?.forwardAgent ||
+          src?.keepaliveSecs != null ||
+          src?.compression
+        ),
+    ),
+  );
   let hasSecret = $state(init?.hasSecret ?? false);
   let saveSecret = $state(false);
   let secret = $state("");
@@ -128,9 +144,21 @@
     { value: "agent", key: "profile.authAgent" },
   ];
 
-  // Atlama profilinin kendisi atlama kullanamaz (backend kuralı): ne seçenek olur ne de başkasının atlamasıyken atlama alır
-  const jumpOptions = $derived(app.profiles.filter((p) => p.id !== f.id && (!p.jumpProfileId || p.id === f.jump)));
-  const isJumpHost = $derived(!!f.id && app.profiles.some((p) => p.jumpProfileId === f.id));
+  // Çoklu atlama (Multi-Hop ProxyJump): döngü oluşturacak profiller elenir
+  const createsJumpCycle = (candidateId: string): boolean => {
+    if (!f.id) return false;
+    let cur: string | null = candidateId;
+    const seen = new Set<string>([f.id]);
+    let depth = 0;
+    while (cur) {
+      if (seen.has(cur) || ++depth > 5) return true;
+      seen.add(cur);
+      cur = app.profiles.find((x) => x.id === cur)?.jumpProfileId ?? null;
+    }
+    return false;
+  };
+  const jumpOptions = $derived(app.profiles.filter((p) => p.id !== f.id && (!createsJumpCycle(p.id) || p.id === f.jump)));
+  const isJumpHost = false;
   const secretLabel = $derived(t(f.auth === "key" ? "profile.passphrase" : "profile.password"));
 
   const groups = $derived([...new Set(app.profiles.map((p) => p.group?.trim()).filter((g) => !!g))].sort());
@@ -214,6 +242,9 @@
         color: f.color || null,
         favorite: f.favorite,
         startupCommand: f.startupCommand.trim() || null,
+        forwardAgent: f.forwardAgent,
+        keepaliveSecs: f.keepaliveSecs.trim() === "" ? null : Number(f.keepaliveSecs.trim()),
+        compression: f.compression,
         tunnels: f.tunnels.map((r) => ({
           kind: r.kind,
           bindHost: r.bindHost.trim(),
@@ -512,6 +543,30 @@
           <input type="checkbox" bind:checked={f.favorite} />
           {t("profile.favorite")}
         </label>
+        <div class="grid grid-cols-2 gap-3">
+          <label class="check">
+            <input type="checkbox" bind:checked={f.forwardAgent} />
+            {tr("profile.forwardAgent", "Forward SSH agent (-A)")}
+          </label>
+          <label class="check">
+            <input type="checkbox" bind:checked={f.compression} />
+            {tr("profile.compression", "Compression (-C)")}
+          </label>
+        </div>
+        <div>
+          <label class="label" for="pf-keepalive">{tr("profile.keepaliveSecs", "KeepAlive interval (seconds)")}</label>
+          <input
+            id="pf-keepalive"
+            class="field w-36 font-mono text-xs"
+            dir="ltr"
+            type="number"
+            min="0"
+            max="3600"
+            placeholder="30"
+            bind:value={f.keepaliveSecs}
+          />
+          <p class="help">{tr("profile.keepaliveHelp", "Empty = 30s default, 0 = disabled, 5–3600s.")}</p>
+        </div>
         <div>
           <label class="label" for="pf-startup">{t("profile.startupCommand")}</label>
           <input

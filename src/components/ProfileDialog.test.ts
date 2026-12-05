@@ -205,6 +205,9 @@ describe("ProfileDialog — yeni oturum", () => {
           color: null,
           favorite: false,
           startupCommand: null,
+          forwardAgent: false,
+          keepaliveSecs: null,
+          compression: false,
           tunnels: [],
         },
       },
@@ -240,6 +243,9 @@ describe("ProfileDialog — yeni oturum", () => {
       color: null,
       favorite: false,
       startupCommand: null,
+      forwardAgent: false,
+      keepaliveSecs: null,
+      compression: false,
       tunnels: [],
     });
   });
@@ -368,11 +374,11 @@ describe("ProfileDialog — atlama sunucusu listesi", () => {
   const options = () =>
     [...(screen.getByLabelText("Atlama sunucusu (ProxyJump)") as HTMLSelectElement).options].map((o) => o.value);
 
-  it("profilin kendisi ve atlama kullanan profiller listelenmez", () => {
+  it("profilin kendisi ve döngü oluşturan profiller listelenmez (çoklu atlama desteklenir)", () => {
     const self = prof({ id: "self" });
-    app.profiles = [self, prof({ id: "a" }), prof({ id: "b", jumpProfileId: "a" }), prof({ id: "c" })];
+    app.profiles = [self, prof({ id: "a" }), prof({ id: "b", jumpProfileId: "a" }), prof({ id: "c", jumpProfileId: "self" })];
     render(ProfileDialog, { profile: self, onclose: vi.fn() });
-    expect(options()).toEqual(["", "a", "c"]);
+    expect(options()).toEqual(["", "a", "b"]);
     expect(screen.getByRole("option", { name: "a (root@a.example.com)" })).toBeTruthy();
   });
 
@@ -384,19 +390,16 @@ describe("ProfileDialog — atlama sunucusu listesi", () => {
     expect((screen.getByLabelText("Atlama sunucusu (ProxyJump)") as HTMLSelectElement).value).toBe("b");
   });
 
-  it("başkalarının atlama sunucusu olan profilde seçim kapalıdır ve kayıtta jumpProfileId null gider", async () => {
+  it("başkalarının atlama sunucusu olan profilde de çoklu atlama seçilebilir (döngü hariç)", async () => {
     const self = prof({ id: "self", jumpProfileId: "a" });
     app.profiles = [self, prof({ id: "a" }), prof({ id: "child", jumpProfileId: "self" })];
     api = mockApi({ profile_save: () => self, profiles_list: () => app.profiles });
     render(ProfileDialog, { profile: self, onclose: vi.fn() });
     const sel = screen.getByLabelText("Atlama sunucusu (ProxyJump)") as HTMLSelectElement;
-    expect(sel.disabled).toBe(true);
-    expect(document.getElementById(sel.getAttribute("aria-describedby")!)?.textContent?.trim()).toBe(
-      "Bu oturum başka oturumlar için atlama sunucusu; kendisi atlama kullanamaz.",
-    );
-    expect(screen.getByText("Bu oturum başka oturumlar için atlama sunucusu; kendisi atlama kullanamaz.")).toBeTruthy();
+    expect(sel.disabled).toBe(false);
+    expect(options()).toEqual(["", "a"]);
     await submit();
-    expect(api.argsOf("profile_save")[0].profile).toMatchObject({ id: "self", jumpProfileId: null });
+    expect(api.argsOf("profile_save")[0].profile).toMatchObject({ id: "self", jumpProfileId: "a" });
   });
 });
 
@@ -440,6 +443,9 @@ describe("ProfileDialog — düzenleme", () => {
           color: null,
           favorite: false,
           startupCommand: null,
+          forwardAgent: false,
+          keepaliveSecs: null,
+          compression: false,
           tunnels: [],
         },
       },

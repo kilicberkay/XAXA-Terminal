@@ -1016,6 +1016,9 @@ mod tests {
             favorite: false,
             startup_command: None,
             tunnels: Vec::new(),
+            forward_agent: false,
+            keepalive_secs: None,
+            compression: false,
         }
     }
 

@@ -57,6 +57,12 @@ pub struct ConnectRequest {
     jump_profile_id: Option<String>,
     #[serde(default)]
     jump_secret: Option<String>,
+    #[serde(default)]
+    forward_agent: bool,
+    #[serde(default)]
+    keepalive_secs: Option<u16>,
+    #[serde(default)]
+    compression: bool,
 }
 
 impl Drop for ConnectRequest {
@@ -123,14 +129,16 @@ pub(crate) type SshHandle = client::Handle<Client>;
 /// Kayıtlı bağlantı: diğer modüller yalnızca hedef oturumu kullanır.
 struct Conn {
     target: Arc<SshHandle>,
-    jump: Option<Arc<SshHandle>>,
+    /// En dıştan en içe atlama sunucuları (kapatılırken tersten kapatılır).
+    jumps: Vec<Arc<SshHandle>>,
+    forward_agent: bool,
 }
 
 impl Conn {
-    /// Önce hedef, sonra atlama sunucusu kapatılır.
+    /// Önce hedef, sonra atlama sunucuları içten dışa kapatılır.
     async fn disconnect(self) {
         let _ = self.target.disconnect(Disconnect::ByApplication, "", "en").await;
-        if let Some(j) = self.jump {
+        for j in self.jumps.into_iter().rev() {
             let _ = j.disconnect(Disconnect::ByApplication, "", "en").await;
         }
     }
@@ -442,6 +450,7 @@ pub(crate) struct Client {
     /// Bu bağlantı denemesi için kasadan bir kez okunan known_hosts metni.
     known_hosts: Arc<str>,
     is_jump: bool,
+    forward_agent: bool,
     /// Anahtar reddedilirse ssh_connect'e iletilir: (anahtar, değişmişse önceki parmak izi).
     rejected: Arc<Mutex<Option<RejectedKey>>>,
 }
@@ -504,6 +513,40 @@ impl client::Handler for Client {
                     reply.reject(russh::ChannelOpenFailure::ConnectFailed).await;
                 }
             }
+        });
+        Ok(())
+    }
+
+    async fn server_channel_open_agent_forward(
+        &mut self,
+        channel: russh::Channel<Msg>,
+        reply: client::ChannelOpenHandle,
+        _session: &mut client::Session,
+    ) -> Result<(), Self::Error> {
+        // Güvenlik: atlama sunucularında (jump) ve -A kapalıyken agent yönlendirme kesinlikle reddedilir.
+        if self.is_jump || !self.forward_agent {
+            reply.reject(russh::ChannelOpenFailure::AdministrativelyProhibited).await;
+            return Ok(());
+        }
+        tokio::spawn(async move {
+            #[cfg(unix)]
+            let agent_stream = match std::env::var("SSH_AUTH_SOCK") {
+                Ok(sock) if !sock.is_empty() => tokio::net::UnixStream::connect(sock).await.ok(),
+                _ => None,
+            };
+            #[cfg(windows)]
+            let agent_stream = {
+                let pipe = std::env::var("SSH_AUTH_SOCK")
+                    .unwrap_or_else(|_| r"\\.\pipe\openssh-ssh-agent".into());
+                tokio::net::windows::named_pipe::ClientOptions::new().open(pipe).ok()
+            };
+            let Some(mut agent) = agent_stream else {
+                reply.reject(russh::ChannelOpenFailure::ConnectFailed).await;
+                return;
+            };
+            reply.accept().await;
+            let mut ch = channel.into_stream();
+            let _ = tokio::io::copy_bidirectional(&mut agent, &mut ch).await;
         });
         Ok(())
     }
@@ -736,6 +779,7 @@ impl Hop {
     }
 
     /// Bağlan (doğrudan TCP ya da `via` üzerinden direct-tcpip), host anahtarını doğrula, kimlik doğrula.
+    #[allow(clippy::too_many_arguments)]
     async fn connect(
         &self,
         app: &AppHandle,
@@ -743,6 +787,9 @@ impl Hop {
         known_hosts: &Arc<str>,
         creds: Creds,
         via: Option<&SshHandle>,
+        forward_agent: bool,
+        keepalive_secs: Option<u16>,
+        compression: bool,
         asker: &mut Asker,
     ) -> Result<SshHandle, Stop> {
         let rejected = Arc::new(Mutex::new(None));
@@ -753,13 +800,28 @@ impl Hop {
             port: self.port,
             known_hosts: known_hosts.clone(),
             is_jump: self.label == HOP_JUMP,
+            forward_agent: self.label != HOP_JUMP && forward_agent,
             rejected: rejected.clone(),
         };
+        let keepalive_interval = match keepalive_secs {
+            Some(0) => None,
+            Some(s) => Some(Duration::from_secs(u64::from(s))),
+            None => Some(KEEPALIVE),
+        };
+        let mut preferred = russh::Preferred::default();
+        if compression {
+            preferred.compression = std::borrow::Cow::Borrowed(&[
+                russh::compression::ZLIB_LEGACY,
+                russh::compression::ZLIB,
+                russh::compression::NONE,
+            ]);
+        }
         let config = Arc::new(client::Config {
             window_size: 16 * 1024 * 1024,
-            keepalive_interval: Some(KEEPALIVE),
+            keepalive_interval,
             keepalive_max: 3,
             nodelay: true,
+            preferred,
             ..Default::default()
         });
         let connect = async {
@@ -922,53 +984,82 @@ async fn connect(app: &AppHandle, mut req: ConnectRequest, asker: &mut Asker) ->
         label: HOP_TARGET,
     }
     .validated()?;
-    let mut jump = match req.jump_profile_id.take() {
-        None => None,
-        Some(id) => {
-            let get_id = id.clone();
-            let p = blocking(move || profiles::get(&get_id)).await.map_err(Stop::Fail).map_err(on_jump)?;
-            if p.jump_profile_id.is_some() {
-                return Err("err.ssh.jumpChained".into());
-            }
-            let hop = Hop {
-                host: p.host,
-                port: p.port,
-                username: p.username,
-                auth: p.auth,
-                key_path: p.key_path,
-                profile_id: Some(id),
-                secret: req.jump_secret.take().map(Zeroizing::new),
-                label: HOP_JUMP,
-            };
-            Some(hop.validated().map_err(Stop::Fail).map_err(on_jump)?)
+    let forward_agent = req.forward_agent;
+    let keepalive_secs = req.keepalive_secs;
+    let compression = req.compression;
+    // Çoklu atlama (Multi-Hop ProxyJump) zincirini çöz: en içten dışa oku, sonra en dıştan içe ters çevir.
+    let mut jumps: Vec<Hop> = Vec::new();
+    let mut next_jump_id = req.jump_profile_id.take();
+    let mut jump_secret = req.jump_secret.take().map(Zeroizing::new);
+    let mut visited_jumps = std::collections::HashSet::new();
+    if let Some(ref tid) = target.profile_id {
+        visited_jumps.insert(tid.clone());
+    }
+    while let Some(id) = next_jump_id {
+        if !visited_jumps.insert(id.clone()) || jumps.len() >= profiles::MAX_JUMP_HOPS {
+            return Err("err.ssh.jumpChained".into());
         }
-    };
+        let get_id = id.clone();
+        let p = blocking(move || profiles::get(&get_id)).await.map_err(Stop::Fail).map_err(on_jump)?;
+        next_jump_id = p.jump_profile_id;
+        let hop = Hop {
+            host: p.host,
+            port: p.port,
+            username: p.username,
+            auth: p.auth,
+            key_path: p.key_path,
+            profile_id: Some(id),
+            secret: jump_secret.take(),
+            label: HOP_JUMP,
+        };
+        jumps.push(hop.validated().map_err(Stop::Fail).map_err(on_jump)?);
+    }
+    jumps.reverse(); // en dış atlama sunucusu ilk sırada
 
-    // Her iki aşamanın gizli bilgileri ağa çıkmadan hazırlanır (önce atlama sunucusu).
-    let jump_creds = match &mut jump {
-        Some(j) => Some(j.creds(home.as_deref()).await.map_err(on_jump)?),
-        None => None,
-    };
+    // Tüm aşamaların gizli bilgileri ağa çıkmadan hazırlanır (en dıştan içe, sonra hedef).
+    let mut jump_creds = Vec::with_capacity(jumps.len());
+    for j in &mut jumps {
+        let (c, _) = j.creds(home.as_deref()).await.map_err(on_jump)?;
+        jump_creds.push(c);
+    }
     let (creds, to_save) = target.creds(home.as_deref()).await?;
 
     let conn_id = uuid::Uuid::new_v4().to_string();
-    let jump_handle = match (&jump, jump_creds) {
-        (Some(j), Some((c, _))) => {
-            let h = j
-                .connect(app, &conn_id, &known_hosts, c, None, asker)
-                .await
-                .map_err(on_jump)?;
-            Some(Arc::new(h))
+    let mut jump_handles: Vec<Arc<SshHandle>> = Vec::with_capacity(jumps.len());
+    for (j, c) in jumps.iter().zip(jump_creds) {
+        let via = jump_handles.last().map(Arc::as_ref);
+        match j
+            .connect(app, &conn_id, &known_hosts, c, via, false, keepalive_secs, compression, asker)
+            .await
+            .map_err(on_jump)
+        {
+            Ok(h) => jump_handles.push(Arc::new(h)),
+            Err(e) => {
+                for prev in jump_handles.into_iter().rev() {
+                    let _ = prev.disconnect(Disconnect::ByApplication, "", "en").await;
+                }
+                return Err(e);
+            }
         }
-        _ => None,
-    };
+    }
+    let via_target = jump_handles.last().map(Arc::as_ref);
     let handle = match target
-        .connect(app, &conn_id, &known_hosts, creds, jump_handle.as_deref(), asker)
+        .connect(
+            app,
+            &conn_id,
+            &known_hosts,
+            creds,
+            via_target,
+            forward_agent,
+            keepalive_secs,
+            compression,
+            asker,
+        )
         .await
     {
         Ok(h) => Arc::new(h),
         Err(e) => {
-            if let Some(j) = jump_handle {
+            for j in jump_handles.into_iter().rev() {
                 let _ = j.disconnect(Disconnect::ByApplication, "", "en").await;
             }
             return Err(e);
@@ -979,16 +1070,17 @@ async fn connect(app: &AppHandle, mut req: ConnectRequest, asker: &mut Asker) ->
         save_secret(target.profile_id, to_save).await;
     }
 
-    let (target_check, jump_check) = (handle.clone(), jump_handle.clone());
+    let (target_check, jumps_check) = (handle.clone(), jump_handles.clone());
     app.state::<SshState>().conns.lock().unwrap().insert(
         conn_id.clone(),
         Conn {
             target: handle,
-            jump: jump_handle,
+            jumps: jump_handles,
+            forward_agent,
         },
     );
     // Kayıttan önce veya kayıt sırasında kopmuşsa disconnected geri çağrısı kaydı bulamamış olabilir.
-    if target_check.is_closed() || jump_check.as_ref().is_some_and(|j| j.is_closed()) {
+    if target_check.is_closed() || jumps_check.iter().any(|j| j.is_closed()) {
         if let Some(conn) = close_conn(app, &conn_id, Some("err.ssh.lost".into())) {
             conn.disconnect().await;
         }
@@ -1374,7 +1466,11 @@ pub async fn ssh_open_shell(
     rows: u16,
     on_data: Channel,
 ) -> CmdResult<String> {
-    let handle = state.handle(&conn_id)?;
+    let (handle, forward_agent) = {
+        let map = state.conns.lock().unwrap();
+        let c = map.get(&conn_id).ok_or_else(|| "err.ssh.notFound".to_string())?;
+        (c.target.clone(), c.forward_agent)
+    };
     let channel = handle
         .channel_open_session()
         .await
@@ -1393,6 +1489,9 @@ pub async fn ssh_open_shell(
     {
         let _ = channel.close().await;
         return Err(crate::err!("err.ssh.pty", error = e));
+    }
+    if forward_agent {
+        let _ = channel.agent_forward(true).await;
     }
     if let Err(e) = channel.request_shell(true).await {
         let _ = channel.close().await;
