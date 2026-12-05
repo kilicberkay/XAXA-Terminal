@@ -114,8 +114,12 @@ export interface Snippet {
 }
 
 export interface ShellInfo {
+  /** local_open bununla seçer; çoğu kabukta yolun kendisi */
+  id: string;
   name: string;
   path: string;
+  /** Algılamadan gelen argümanlar (ör. WSL: -d <dağıtım>); webview değiştiremez */
+  args: string[];
 }
 
 export type EntryKind = "file" | "dir" | "symlink" | "other";

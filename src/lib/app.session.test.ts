@@ -61,7 +61,7 @@ describe("oturum kaydı (xaxa.session)", () => {
     expect(saved()).toEqual({ tabs: [], active: -1 });
     a.openLocal(null);
     await persist(300);
-    a.openLocal({ name: "zsh", path: "/bin/zsh" });
+    a.openLocal({ id: "/bin/zsh", name: "zsh", path: "/bin/zsh", args: [] });
     await persist(300);
     expect(saved().tabs).toHaveLength(0);
     await persist(200);
@@ -80,7 +80,7 @@ describe("oturum kaydı (xaxa.session)", () => {
   it("yalnızca profil kimliği ve kabuk yolu saklanır; hızlı bağlantı atlanır; sıra ve etkin sekme korunur", async () => {
     await unlock([prof("p1")]);
     a.io.handlers.ssh_connect = () => ({ status: "connected", connId: "c1" });
-    a.openLocal({ name: "zsh", path: "/bin/zsh" });
+    a.openLocal({ id: "/bin/zsh", name: "zsh", path: "/bin/zsh", args: [] });
     a.splitPane(tab(), "col");
     a.toggleSidePanel(tab());
     a.quickConnect("root@gizli.example");
@@ -167,7 +167,7 @@ describe("geri yükleme", () => {
       ],
       4,
     );
-    a.app.shells = [{ name: "Zsh", path: "/bin/zsh" }];
+    a.app.shells = [{ id: "/bin/zsh", name: "Zsh", path: "/bin/zsh", args: [] }];
     a.io.handlers.ssh_connect = () => ({ status: "connected", connId: "c1" });
     await unlock([prof("p1")]);
     expect(a.app.tabs.map((t) => [t.kind, t.title, t.shell])).toEqual([
@@ -216,6 +216,23 @@ describe("geri yükleme", () => {
     await unlock();
     expect(tab().layout).toEqual(want);
     expect(tab().panes).toHaveLength(n);
+  });
+
+  it("WSL dağıtımı kimliğiyle geri yüklenir; eski kayıttaki yol argümansız kabukla eşleşir", async () => {
+    const wsl = "C:\\Windows\\System32\\wsl.exe";
+    store([
+      { kind: "local", shell: "wsl:Debian", panes: 1 },
+      { kind: "local", shell: wsl, panes: 1 }, // eski kayıt: yalnızca yol
+    ]);
+    a.app.shells = [
+      { id: "wsl:Debian", name: "Debian", path: wsl, args: ["-d", "Debian", "--cd", "~"] },
+      { id: wsl, name: "wsl", path: wsl, args: [] },
+    ];
+    await unlock();
+    expect(a.app.tabs.map((t) => [t.title, t.shell])).toEqual([
+      ["Debian", "wsl:Debian"],
+      ["wsl", wsl],
+    ]);
   });
 
   it("seri port sekmesi aygıt ve hızla saklanır; aygıt takılı değilse geri yüklenmez", async () => {

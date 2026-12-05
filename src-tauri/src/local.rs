@@ -14,8 +14,12 @@ use crate::types::CmdResult;
 #[derive(Serialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct ShellInfo {
+    /// Webview kabuğu bununla seçer; çoğu kabukta yolun kendisi (eski oturum kayıtları yolla eşleşir)
+    pub id: String,
     pub name: String,
     pub path: String,
+    /// Yalnızca algılamadan gelir; webview argüman gönderemez (ör. WSL: -d <dağıtım>)
+    pub args: Vec<String>,
 }
 
 fn shell_info(path: &Path) -> ShellInfo {
@@ -23,7 +27,24 @@ fn shell_info(path: &Path) -> ShellInfo {
         .file_stem()
         .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_else(|| path.display().to_string());
-    ShellInfo { name, path: path.display().to_string() }
+    let path = path.display().to_string();
+    ShellInfo { id: path.clone(), name, path, args: Vec::new() }
+}
+
+/// Algılama her terminal açılışında tekrarlanmasın (Windows'ta wsl.exe çalıştırır); liste local_shells ile yenilenir.
+static SHELLS: Mutex<Option<Vec<ShellInfo>>> = Mutex::new(None);
+
+fn refresh_shells() -> Vec<ShellInfo> {
+    let shells = detect_shells();
+    if let Ok(mut cache) = SHELLS.lock() {
+        *cache = Some(shells.clone());
+    }
+    shells
+}
+
+fn cached_shells() -> Vec<ShellInfo> {
+    let cached = SHELLS.lock().ok().and_then(|c| c.clone());
+    cached.unwrap_or_else(refresh_shells)
 }
 
 /// /etc/shells kabuk olmayan girdiler de içerebilir (tmux, screen, git-shell...).
@@ -62,34 +83,156 @@ fn unix_shells(env_shell: Option<String>, etc_shells: &str) -> Vec<ShellInfo> {
 
 #[cfg(windows)]
 fn detect_shells() -> Vec<ShellInfo> {
-    let root = PathBuf::from(std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into()));
-    windows_shells(&root, std::env::var_os("PATH").as_deref())
+    let var = |k: &str| std::env::var_os(k).map(PathBuf::from);
+    let system_root = var("SystemRoot").unwrap_or_else(|| "C:\\Windows".into());
+    let path_var = std::env::var_os("PATH");
+    let program_files: Vec<PathBuf> =
+        ["ProgramW6432", "ProgramFiles", "ProgramFiles(x86)"].iter().filter_map(|k| var(k)).collect();
+    let wsl = system_root.join("System32").join("wsl.exe");
+    let wsl_distros = if wsl.is_file() { wsl_distros(&wsl) } else { Vec::new() };
+    windows_shells(&WinEnv {
+        system_root: &system_root,
+        path_var: path_var.as_deref(),
+        program_files: &program_files,
+        local_app_data: var("LOCALAPPDATA").as_deref(),
+        user_profile: var("USERPROFILE").as_deref(),
+        wsl_distros: &wsl_distros,
+    })
 }
 
-/// PATH'teki ilk pwsh.exe, sonra System32 kabukları; yalnızca var olanlar.
-/// Saf yol işlemi olduğu için testler her platformda çalışır.
+/// Windows algılamasının girdileri: ortam değişkenleri ve WSL dağıtım listesi dışarıdan gelir, testler her platformda çalışır.
 #[cfg(any(windows, test))]
-fn windows_shells(system_root: &Path, path_var: Option<&std::ffi::OsStr>) -> Vec<ShellInfo> {
-    let sys32 = system_root.join("System32");
-    let pwsh = std::env::split_paths(path_var.unwrap_or_default())
+struct WinEnv<'a> {
+    system_root: &'a Path,
+    path_var: Option<&'a std::ffi::OsStr>,
+    program_files: &'a [PathBuf],
+    local_app_data: Option<&'a Path>,
+    user_profile: Option<&'a Path>,
+    wsl_distros: &'a [String],
+}
+
+/// Sıra: PowerShell 7, Windows PowerShell, cmd, Git Bash, WSL dağıtımları; yalnızca var olanlar.
+#[cfg(any(windows, test))]
+fn windows_shells(env: &WinEnv) -> Vec<ShellInfo> {
+    let sys32 = env.system_root.join("System32");
+    let mut shells: Vec<ShellInfo> = find_pwsh(env)
+        .into_iter()
+        .chain([sys32.join("WindowsPowerShell").join("v1.0").join("powershell.exe"), sys32.join("cmd.exe")])
+        .filter(|p| p.is_file())
+        .map(|p| shell_info(&p))
+        .collect();
+
+    // Git for Windows: bin\bash.exe ortamı (PATH, HOME) kurup MSYS bash'i başlatır
+    let git_roots = env.program_files.iter().cloned().chain(env.local_app_data.map(|d| d.join("Programs")));
+    if let Some(bash) = git_roots.map(|r| r.join("Git").join("bin").join("bash.exe")).find(|p| p.is_file()) {
+        let path = bash.display().to_string();
+        shells.push(ShellInfo { id: path.clone(), name: "Git Bash".into(), path, args: vec!["--login".into(), "-i".into()] });
+    }
+
+    let wsl = sys32.join("wsl.exe");
+    if wsl.is_file() {
+        if env.wsl_distros.is_empty() {
+            shells.push(shell_info(&wsl));
+        }
+        let path = wsl.display().to_string();
+        for name in env.wsl_distros {
+            // Dağıtım adı ayrı argüman: boşluklu veya özel karakterli adlar komut satırını bozmaz
+            shells.push(ShellInfo {
+                id: format!("wsl:{name}"),
+                name: name.clone(),
+                path: path.clone(),
+                args: vec!["-d".into(), name.clone(), "--cd".into(), "~".into()],
+            });
+        }
+    }
+    shells
+}
+
+/// PATH'teki ilk pwsh.exe; yoksa Windows Terminal'in de baktığı kurulum yerleri (Program Files'ta en yüksek sürüm, scoop, dotnet tool).
+#[cfg(any(windows, test))]
+fn find_pwsh(env: &WinEnv) -> Option<PathBuf> {
+    let on_path = std::env::split_paths(env.path_var.unwrap_or_default())
         // Göreli PATH girdileri ("", ".") çalışma klasöründeki bir pwsh.exe'yi kabuk olarak kabul ettirir.
         .filter(|d| d.is_absolute())
         .map(|d| d.join("pwsh.exe"))
         .find(|p| p.is_file());
-    pwsh.into_iter()
-        .chain([
-            sys32.join("WindowsPowerShell").join("v1.0").join("powershell.exe"),
-            sys32.join("cmd.exe"),
-            sys32.join("wsl.exe"),
-        ])
-        .filter(|p| p.is_file())
-        .map(|p| shell_info(&p))
+    if on_path.is_some() {
+        return on_path;
+    }
+    let mut installed: Vec<(u32, PathBuf)> = env
+        .program_files
+        .iter()
+        .filter_map(|pf| std::fs::read_dir(pf.join("PowerShell")).ok())
+        .flatten()
+        .flatten()
+        // Yalnızca kararlı sürümler ("7"); "7-preview" atlanır
+        .filter_map(|e| Some((e.file_name().to_str()?.parse::<u32>().ok()?, e.path().join("pwsh.exe"))))
+        .filter(|(_, p)| p.is_file())
+        .collect();
+    installed.sort_by_key(|(v, _)| std::cmp::Reverse(*v));
+    let user = env.user_profile.into_iter().flat_map(|u| {
+        [u.join("scoop").join("shims").join("pwsh.exe"), u.join(".dotnet").join("tools").join("pwsh.exe")]
+    });
+    installed.into_iter().map(|(_, p)| p).chain(user).find(|p| p.is_file())
+}
+
+/// `wsl -l -q` çıktısı: UTF-16LE (genelde BOM'suz); WSL_UTF8 ayarlıysa UTF-8. Docker/Rancher iç dağıtımları gizlenir.
+#[cfg(any(windows, test))]
+fn parse_wsl_list(out: &[u8]) -> Vec<String> {
+    let text = if out.len().is_multiple_of(2) && out.iter().skip(1).step_by(2).any(|&b| b == 0) {
+        let units: Vec<u16> = out.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).collect();
+        String::from_utf16_lossy(&units)
+    } else {
+        String::from_utf8_lossy(out).into_owned()
+    };
+    text.lines()
+        .map(|l| l.trim_matches(|c: char| c.is_whitespace() || c == '\u{feff}' || c == '\0'))
+        .filter(|l| !l.is_empty() && !l.starts_with("docker-desktop") && !l.starts_with("rancher-desktop"))
+        .map(str::to_owned)
         .collect()
+}
+
+/// WSL kurulu değilse wsl.exe yardım metni basıp hata koduyla çıkar: boş liste. Takılırsa 3 sn sonra bırakılır.
+#[cfg(windows)]
+fn wsl_distros(wsl: &Path) -> Vec<String> {
+    use std::os::windows::process::CommandExt;
+    use std::process::{Command, Stdio};
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let Ok(mut child) = Command::new(wsl)
+        .args(["-l", "-q"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .creation_flags(CREATE_NO_WINDOW)
+        .spawn()
+    else {
+        return Vec::new();
+    };
+    let Some(mut out) = child.stdout.take() else { return Vec::new() };
+    let reader = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        let _ = out.read_to_end(&mut buf);
+        buf
+    });
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(s)) => break s,
+            Ok(None) if std::time::Instant::now() < deadline => std::thread::sleep(std::time::Duration::from_millis(50)),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Vec::new();
+            }
+        }
+    };
+    let out = reader.join().unwrap_or_default();
+    if status.success() { parse_wsl_list(&out) } else { Vec::new() }
 }
 
 #[tauri::command]
 pub async fn local_shells() -> CmdResult<Vec<ShellInfo>> {
-    tokio::task::spawn_blocking(detect_shells)
+    tokio::task::spawn_blocking(refresh_shells)
         .await
         .map_err(|e| e.to_string())
 }
@@ -172,10 +315,10 @@ pub fn local_open<R: Runtime>(
     rows: u16,
     on_data: Channel,
 ) -> CmdResult<String> {
-    // Webview yalnızca algılanan kabuklardan birini çalıştırabilir.
-    let shells = detect_shells();
+    // Webview yalnızca algılanan kabuklardan birini (kimliğiyle) çalıştırabilir; argümanlar algılamadan gelir.
+    let shells = cached_shells();
     let shell = match shell {
-        Some(s) => shells.into_iter().find(|i| i.path == s).ok_or("err.local.shellNotAllowed")?,
+        Some(s) => shells.into_iter().find(|i| i.id == s).ok_or("err.local.shellNotAllowed")?,
         None => shells.into_iter().next().ok_or("err.local.noShell")?,
     };
     let cwd = match cwd {
@@ -191,6 +334,7 @@ pub fn local_open<R: Runtime>(
         .map_err(|e| crate::err!("err.local.open", error = e))?;
 
     let mut cmd = CommandBuilder::new(&shell.path);
+    cmd.args(&shell.args);
     if cfg!(unix) && matches!(shell.name.as_str(), "bash" | "zsh" | "fish") {
         cmd.arg("-l");
     }
@@ -269,11 +413,16 @@ mod tests {
     #[test]
     fn shell_info_json() {
         let v = serde_json::to_value(shell_info(Path::new("/usr/bin/bash"))).unwrap();
-        assert_eq!(v, serde_json::json!({"name": "bash", "path": "/usr/bin/bash"}));
+        assert_eq!(v, serde_json::json!({"id": "/usr/bin/bash", "name": "bash", "path": "/usr/bin/bash", "args": []}));
         crate::types::api_ts::assert_matches("ShellInfo", &v);
         // Uzantı adda görünmez; adsız yol kendisiyle adlandırılır.
         assert_eq!(shell_info(Path::new("pwsh.exe")).name, "pwsh");
         assert_eq!(shell_info(Path::new("/")).name, "/");
+    }
+
+    /// Yalnızca SystemRoot ve PATH verilmiş (kurulum klasörleri ve WSL dağıtımları yok) ortam
+    fn win_env<'a>(system_root: &'a Path, path_var: Option<&'a std::ffi::OsStr>) -> WinEnv<'a> {
+        WinEnv { system_root, path_var, program_files: &[], local_app_data: None, user_profile: None, wsl_distros: &[] }
     }
 
     /// Windows algılaması saf yol işlemidir: sahte SystemRoot ve PATH ile her platformda sınanır.
@@ -289,7 +438,7 @@ mod tests {
         std::fs::create_dir(sys32.join("wsl.exe")).unwrap();
 
         let names = |path: Option<&std::ffi::OsStr>| -> Vec<String> {
-            windows_shells(root.path(), path).into_iter().map(|s| s.name).collect()
+            windows_shells(&win_env(root.path(), path)).into_iter().map(|s| s.name).collect()
         };
         assert_eq!(names(None), ["powershell", "cmd"]);
 
@@ -299,14 +448,68 @@ mod tests {
         std::fs::write(pwsh1.path().join("pwsh.exe"), "").unwrap();
         std::fs::write(pwsh2.path().join("pwsh.exe"), "").unwrap();
         let path = std::env::join_paths([empty.path(), pwsh1.path(), pwsh2.path()]).unwrap();
-        let shells = windows_shells(root.path(), Some(&path));
+        let shells = windows_shells(&win_env(root.path(), Some(&path)));
         // PATH'teki ilk pwsh önce gelir; System32 kabukları sabit sırada.
         assert_eq!(shells.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["pwsh", "powershell", "cmd"]);
         assert_eq!(shells[0].path, pwsh1.path().join("pwsh.exe").display().to_string());
         assert_eq!(shells[2].path, sys32.join("cmd.exe").display().to_string());
 
         // SystemRoot yoksa yalnızca PATH'teki pwsh.
-        assert_eq!(windows_shells(&root.path().join("yok"), Some(&path)).len(), 1);
+        assert_eq!(windows_shells(&win_env(&root.path().join("yok"), Some(&path))).len(), 1);
+    }
+
+    /// PATH'te pwsh yoksa Program Files'taki en yüksek kararlı sürüm; Git Bash; WSL dağıtımları ayrı kabuk olur.
+    #[test]
+    fn windows_installed_shells_and_wsl() {
+        let root = tempfile::tempdir().unwrap();
+        let sys32 = root.path().join("System32");
+        std::fs::create_dir_all(&sys32).unwrap();
+        std::fs::write(sys32.join("wsl.exe"), "").unwrap();
+        let pf = tempfile::tempdir().unwrap();
+        for v in ["6", "7", "7-preview", "notes"] {
+            std::fs::create_dir_all(pf.path().join("PowerShell").join(v)).unwrap();
+            std::fs::write(pf.path().join("PowerShell").join(v).join("pwsh.exe"), "").unwrap();
+        }
+        let local = tempfile::tempdir().unwrap();
+        let git_bin = local.path().join("Programs").join("Git").join("bin");
+        std::fs::create_dir_all(&git_bin).unwrap();
+        std::fs::write(git_bin.join("bash.exe"), "").unwrap();
+        let program_files = [pf.path().join("yok"), pf.path().to_path_buf()];
+        let distros = ["Ubuntu 24.04".to_string(), "Debian".to_string()];
+        let shells = windows_shells(&WinEnv {
+            system_root: root.path(),
+            path_var: None,
+            program_files: &program_files,
+            local_app_data: Some(local.path()),
+            user_profile: None,
+            wsl_distros: &distros,
+        });
+        let ids: Vec<&str> = shells.iter().map(|s| s.id.as_str()).collect();
+        let pwsh7 = pf.path().join("PowerShell").join("7").join("pwsh.exe").display().to_string();
+        let bash = git_bin.join("bash.exe").display().to_string();
+        assert_eq!(ids, [pwsh7.as_str(), bash.as_str(), "wsl:Ubuntu 24.04", "wsl:Debian"]);
+        assert_eq!(shells[1].name, "Git Bash");
+        assert_eq!(shells[1].args, ["--login", "-i"]);
+        // Boşluklu dağıtım adı tek argüman olarak kalır; çıplak wsl.exe dağıtım varken listelenmez
+        assert_eq!(shells[2].name, "Ubuntu 24.04");
+        assert_eq!(shells[2].path, sys32.join("wsl.exe").display().to_string());
+        assert_eq!(shells[2].args, ["-d", "Ubuntu 24.04", "--cd", "~"]);
+
+        // Dağıtım yoksa wsl.exe varsayılan dağıtımla tek kabuk olarak kalır
+        let shells = windows_shells(&win_env(root.path(), None));
+        assert_eq!(shells.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["wsl"]);
+    }
+
+    #[test]
+    fn wsl_list_parsing() {
+        let utf16 = |s: &str| -> Vec<u8> { s.encode_utf16().flat_map(u16::to_le_bytes).collect() };
+        // BOM, CRLF, sondaki NUL ve Docker iç dağıtımları
+        let out = utf16("\u{feff}Ubuntu-24.04\r\ndocker-desktop\r\ndocker-desktop-data\r\nArch Linux\r\n\r\n\0");
+        assert_eq!(parse_wsl_list(&out), ["Ubuntu-24.04", "Arch Linux"]);
+        // WSL_UTF8=1 ile UTF-8; Türkçe karakterli ad bozulmaz
+        assert_eq!(parse_wsl_list("Ubuntu\nÇalışma\n".as_bytes()), ["Ubuntu", "Çalışma"]);
+        assert!(parse_wsl_list(b"").is_empty());
+        assert!(parse_wsl_list(&utf16("rancher-desktop\r\n")).is_empty());
     }
 
     /// Göreli PATH girdisi (çalışma klasörüne göre çözülür) pwsh.exe olarak kabul edilmez.
@@ -319,7 +522,7 @@ mod tests {
         let up: PathBuf = cwd.components().skip(1).map(|_| "..").collect();
         let relative = up.join(dir.path().strip_prefix("/").unwrap());
         assert!(relative.is_relative() && relative.join("pwsh.exe").is_file());
-        assert!(windows_shells(Path::new("/yok"), Some(relative.as_os_str())).is_empty());
+        assert!(windows_shells(&win_env(Path::new("/yok"), Some(relative.as_os_str()))).is_empty());
     }
 
     #[cfg(unix)]

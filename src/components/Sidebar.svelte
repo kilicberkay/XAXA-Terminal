@@ -478,12 +478,12 @@
     </div>
     {#if shellsOpen}
       <ul class="max-h-40 overflow-y-auto">
-        {#each app.shells as s (s.path)}
+        {#each app.shells as s (s.id)}
           <li>
             <button
               type="button"
               class="flex h-7 w-full items-center gap-2 rounded-md pe-2 ps-6 text-fg-2 hover:bg-wash focus-visible:-outline-offset-2"
-              title={s.path}
+              title={[s.path, ...s.args].join(" ")}
               onclick={() => openLocal(s)}
             >
               <Icon name="terminal" size={14} class="text-muted" />
