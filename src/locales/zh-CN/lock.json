@@ -14,5 +14,6 @@
   "lock.unlocking": "正在解锁…",
   "lock.create": "创建保管库",
   "lock.unlock": "解锁",
-  "lock.forgot": "我忘记了主密码"
+  "lock.forgot": "我忘记了主密码",
+  "lock.unlockRemembered": "使用系统钥匙串解锁"
 }

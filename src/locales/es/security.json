@@ -61,5 +61,9 @@
   "security.filePassword": "Contraseña del archivo",
   "security.change": "Cambiar",
   "security.export": "Exportar",
-  "security.lockNow": "Lock vault now"
+  "security.lockNow": "Lock vault now",
+  "security.remember": "Recordar en este dispositivo",
+  "security.rememberHelp": "Guarda la clave de la bóveda (no tu contraseña) en el llavero del sistema (Llavero de macOS, Administrador de credenciales de Windows, Linux Secret Service). La bóveda se abre sin contraseña al iniciar la aplicación y con un clic en la pantalla de bloqueo. Cualquiera con acceso a tu sesión iniciada puede abrirla.",
+  "security.rememberOn": "La clave de la bóveda se guardó en el llavero del sistema",
+  "security.rememberOff": "La clave de la bóveda se eliminó del llavero del sistema"
 }

@@ -66,6 +66,42 @@ describe("kasa", () => {
     expect(a.app.snippets).toHaveLength(1);
   });
 
+  it("hatırla: açılışta anahtarlıkla açılır; anahtar geçersizse işaret kalkar ve kilit ekranı kalır", async () => {
+    a.io.handlers.vault_remember = () => undefined;
+    await a.setRemember(true);
+    expect(a.io.of("vault_remember")).toEqual([{ enabled: true }]);
+    expect(localStorage.getItem("xaxa.vaultRemembered")).toBe("1");
+
+    a.io.handlers.vault_status = () => ({ exists: true, unlocked: false, legacyProfiles: false });
+    a.io.handlers.vault_unlock_remembered = () => undefined;
+    await a.initVault();
+    expect(a.app.vault).toBe("unlocked");
+
+    a.vaultLocked();
+    a.io.handlers.vault_unlock_remembered = () => Promise.reject("err.vault.rememberStale");
+    await a.initVault();
+    expect(a.app.vault).toBe("locked");
+    expect(a.remember.on).toBe(false);
+    expect(localStorage.getItem("xaxa.vaultRemembered")).toBeNull();
+    expect(a.io.of("vault_unlock_remembered")).toHaveLength(2);
+
+    // İşaret yokken denenmez; anahtarlık geçici hata verirse işaret kalır
+    await a.initVault();
+    expect(a.io.of("vault_unlock_remembered")).toHaveLength(2);
+    await a.setRemember(true);
+    a.io.handlers.vault_unlock_remembered = () => Promise.reject("err.vault.keychain|{\"error\":\"dbus\"}");
+    expect(await a.unlockRemembered()).toBe(false);
+    expect(a.remember.on).toBe(true);
+  });
+
+  it("resetVault hatırlama işaretini kaldırır", async () => {
+    a.io.handlers.vault_remember = () => undefined;
+    a.io.handlers.vault_reset = () => undefined;
+    await a.setRemember(true);
+    await a.resetVault();
+    expect(a.remember.on).toBe(false);
+  });
+
   it("initVault: durum alınamazsa hata metni gösterilir, yeniden denemede temizlenir", async () => {
     a.io.handlers.vault_status = () => Promise.reject("IPC yok");
     await a.initVault();

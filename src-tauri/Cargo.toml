@@ -35,6 +35,7 @@ argon2 = { version = "0.6.0", default-features = false, features = ["alloc", "ze
 chacha20poly1305 = { version = "0.11.0", features = ["zeroize"] }
 tauri-plugin-updater = "2"
 tauri-plugin-process = "2"
+keyring = { version = "3.6", features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust"] }
 
 # Uçtan uca testler (src-tauri/tests/e2e): tauri::test bağlamı, test sunucusu anahtarları için RNG (ikisi de zaten bağımlılık ağacında).
 [dev-dependencies]

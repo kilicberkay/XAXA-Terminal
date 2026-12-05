@@ -2,7 +2,7 @@
   import { tick } from "svelte";
   import { open as openFile, save as saveFile } from "@tauri-apps/plugin-dialog";
   import { api } from "../../lib/api";
-  import { loadProfiles, loadSnippets, lockVault } from "../../lib/app.svelte";
+  import { loadProfiles, loadSnippets, lockVault, remember, setRemember } from "../../lib/app.svelte";
   import { has, rich, t } from "../../lib/i18n.svelte";
   import { newPasswordErrors } from "../../lib/password";
   import { AUTO_LOCK_OPTIONS, settings } from "../../lib/settings.svelte";
@@ -35,6 +35,22 @@
   let tried = $state(false);
   let busy = $state(false);
   let error = $state("");
+
+  let rememberBusy = $state(false);
+  async function toggleRemember(e: Event): Promise<void> {
+    const el = e.currentTarget as HTMLInputElement;
+    const on = el.checked;
+    rememberBusy = true;
+    try {
+      await setRemember(on);
+      toast(t(on ? "security.rememberOn" : "security.rememberOff"), "success");
+    } catch (err) {
+      el.checked = !on;
+      toast(errorText(err), "error");
+    } finally {
+      rememberBusy = false;
+    }
+  }
 
   const currentError = $derived(tried && !current ? t("security.passwordRequired") : "");
 
@@ -121,6 +137,23 @@
             >{s.text}</span
           >{:else}{s.text}{/if}{/each}
     </p>
+  </div>
+
+  <div class="flex items-start justify-between gap-4">
+    <div>
+      <label class="text-sm text-fg" for="{uid}-remember">{t("security.remember")}</label>
+      <p id="{uid}-remember-help" class="help">{t("security.rememberHelp")}</p>
+    </div>
+    <input
+      id="{uid}-remember"
+      type="checkbox"
+      class="switch mt-0.5"
+      role="switch"
+      checked={remember.on}
+      disabled={rememberBusy}
+      onchange={toggleRemember}
+      aria-describedby="{uid}-remember-help"
+    />
   </div>
 
   <div class="flex items-start justify-between gap-4">

@@ -159,5 +159,8 @@
   "err.serial.open": "Serial port could not be opened: {error}",
   "err.sftp.timeout": "The remote command timed out.",
   "err.sftp.unsupportedArchive": "Unsupported archive type. Use .zip, .tar, .tar.gz, .tgz, .tar.bz2 or .tar.xz.",
-  "err.url.invalid": "Only http and https links can be opened."
+  "err.url.invalid": "Only http and https links can be opened.",
+  "err.vault.keychain": "System keychain error: {error}",
+  "err.vault.rememberMissing": "No vault key is stored in the system keychain. Enter your master password.",
+  "err.vault.rememberStale": "The stored vault key no longer matches (the password was changed or the vault was reset). It was removed; enter your master password."
 }

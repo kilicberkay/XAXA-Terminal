@@ -159,5 +159,8 @@
   "err.serial.open": "Port serial tidak dapat dibuka: {error}",
   "err.sftp.timeout": "Perintah jarak jauh melewati batas waktu.",
   "err.sftp.unsupportedArchive": "Jenis arsip tidak didukung. Gunakan .zip, .tar, .tar.gz, .tgz, .tar.bz2, atau .tar.xz.",
-  "err.url.invalid": "Hanya tautan http dan https yang dapat dibuka."
+  "err.url.invalid": "Hanya tautan http dan https yang dapat dibuka.",
+  "err.vault.keychain": "Kesalahan keychain sistem: {error}",
+  "err.vault.rememberMissing": "Tidak ada kunci brankas di keychain sistem. Masukkan kata sandi utama Anda.",
+  "err.vault.rememberStale": "Kunci brankas yang tersimpan tidak lagi cocok (kata sandi diubah atau brankas direset). Kunci telah dihapus; masukkan kata sandi utama Anda."
 }

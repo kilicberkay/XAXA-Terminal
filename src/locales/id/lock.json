@@ -14,5 +14,6 @@
   "lock.unlocking": "Membuka kunci…",
   "lock.create": "Buat brankas",
   "lock.unlock": "Buka kunci",
-  "lock.forgot": "Saya lupa kata sandi utama"
+  "lock.forgot": "Saya lupa kata sandi utama",
+  "lock.unlockRemembered": "Buka dengan keychain sistem"
 }

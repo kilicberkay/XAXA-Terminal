@@ -14,5 +14,6 @@
   "lock.unlocking": "Unlocking…",
   "lock.create": "Create vault",
   "lock.unlock": "Unlock",
-  "lock.forgot": "I forgot my master password"
+  "lock.forgot": "I forgot my master password",
+  "lock.unlockRemembered": "Unlock with system keychain"
 }

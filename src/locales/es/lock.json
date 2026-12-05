@@ -14,5 +14,6 @@
   "lock.unlocking": "Desbloqueando…",
   "lock.create": "Crear bóveda",
   "lock.unlock": "Desbloquear",
-  "lock.forgot": "He olvidado mi contraseña maestra"
+  "lock.forgot": "He olvidado mi contraseña maestra",
+  "lock.unlockRemembered": "Desbloquear con el llavero del sistema"
 }

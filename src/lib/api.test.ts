@@ -35,6 +35,8 @@ const cases: Case[] = [
   ["vaultLock", [], "vault_lock", {}],
   ["vaultChangePassword", ["a", "b"], "vault_change_password", { current: "a", next: "b" }],
   ["vaultReset", [], "vault_reset", {}],
+  ["vaultUnlockRemembered", [], "vault_unlock_remembered", {}],
+  ["vaultRemember", [true], "vault_remember", { enabled: true }],
   ["vaultExport", ["/d.xaxa", "p"], "vault_export", { path: "/d.xaxa", password: "p" }],
   ["vaultImport", ["/d.xaxa", "p"], "vault_import", { path: "/d.xaxa", password: "p" }],
   ["snippetsGet", [], "snippets_get", {}],

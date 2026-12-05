@@ -159,5 +159,8 @@
   "err.serial.open": "Não foi possível abrir a porta serial: {error}",
   "err.sftp.timeout": "O comando remoto excedeu o tempo limite.",
   "err.sftp.unsupportedArchive": "Tipo de arquivo compactado não compatível. Use .zip, .tar, .tar.gz, .tgz, .tar.bz2 ou .tar.xz.",
-  "err.url.invalid": "Somente links http e https podem ser abertos."
+  "err.url.invalid": "Somente links http e https podem ser abertos.",
+  "err.vault.keychain": "Erro no chaveiro do sistema: {error}",
+  "err.vault.rememberMissing": "Nenhuma chave do cofre está salva no chaveiro do sistema. Digite sua senha mestra.",
+  "err.vault.rememberStale": "A chave do cofre salva não corresponde mais (a senha foi alterada ou o cofre foi redefinido). Ela foi removida; digite sua senha mestra."
 }

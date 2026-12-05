@@ -14,5 +14,6 @@
   "lock.unlocking": "Wird entsperrt …",
   "lock.create": "Tresor erstellen",
   "lock.unlock": "Entsperren",
-  "lock.forgot": "Ich habe mein Master-Passwort vergessen"
+  "lock.forgot": "Ich habe mein Master-Passwort vergessen",
+  "lock.unlockRemembered": "Mit Systemschlüsselbund entsperren"
 }

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount, tick } from "svelte";
   import { api } from "../lib/api";
-  import { app, initVault, vaultOpened } from "../lib/app.svelte";
+  import { app, initVault, remember, unlockRemembered, vaultOpened } from "../lib/app.svelte";
   import { rich, t } from "../lib/i18n.svelte";
   import { newPasswordErrors } from "../lib/password";
   import { settings } from "../lib/settings.svelte";
@@ -36,6 +36,17 @@
 
   function focusFirst(): void {
     dialog?.querySelector<HTMLInputElement>("form input")?.focus();
+  }
+
+  async function openRemembered(): Promise<void> {
+    if (busy) return;
+    busy = true;
+    error = "";
+    if (!(await unlockRemembered())) {
+      busy = false;
+      await tick();
+      focusFirst();
+    }
   }
 
   async function submit(e: SubmitEvent): Promise<void> {
@@ -145,6 +156,11 @@
               {/if}
             </button>
           </form>
+          {#if !setup && remember.on}
+            <button type="button" class="btn mt-2 h-9 w-full" disabled={busy} onclick={openRemembered}>
+              <Icon name="shield" size={14} />{t("lock.unlockRemembered")}
+            </button>
+          {/if}
           {#if !setup}
             <div class="mt-3 text-center">
               <button type="button" class="btn btn-ghost btn-sm text-muted" onclick={() => (resetOpen = true)}>

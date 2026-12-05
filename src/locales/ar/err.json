@@ -159,5 +159,8 @@
   "err.serial.open": "تعذّر فتح المنفذ التسلسلي: {error}",
   "err.sftp.timeout": "انتهت مهلة الأمر البعيد.",
   "err.sftp.unsupportedArchive": "نوع الأرشيف غير مدعوم. استخدم .zip أو .tar أو .tar.gz أو .tgz أو .tar.bz2 أو .tar.xz.",
-  "err.url.invalid": "يمكن فتح روابط http وhttps فقط."
+  "err.url.invalid": "يمكن فتح روابط http وhttps فقط.",
+  "err.vault.keychain": "خطأ في سلسلة مفاتيح النظام: {error}",
+  "err.vault.rememberMissing": "لا يوجد مفتاح خزنة محفوظ في سلسلة مفاتيح النظام. أدخل كلمة المرور الرئيسية.",
+  "err.vault.rememberStale": "لم يعد مفتاح الخزنة المحفوظ مطابقًا (تم تغيير كلمة المرور أو إعادة تعيين الخزنة). تمت إزالته؛ أدخل كلمة المرور الرئيسية."
 }

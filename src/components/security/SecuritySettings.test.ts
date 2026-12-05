@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, within } from "@testing-library/svelte";
 import { tick } from "svelte";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { app } from "../../lib/app.svelte";
+import { app, remember } from "../../lib/app.svelte";
 import { settings } from "../../lib/settings.svelte";
 import { toasts } from "../../lib/toast.svelte";
 import { clearMocks, expectAccessibleNames, flush, mockApi } from "../test-utils";
@@ -320,3 +320,27 @@ describe("SecuritySettings", () => {
     expectAccessibleNames(document.body);
   });
 });
+
+describe("SecuritySettings — bu cihazda hatırla", () => {
+  it("anahtar açılınca vault_remember çağrılır; hata olursa anahtar geri döner", async () => {
+    remember.on = false;
+    let fail = false;
+    const ipc = mockApi({ vault_remember: () => (fail ? Promise.reject("err.vault.keychain|{\"error\":\"yok\"}") : undefined) });
+    render(SecuritySettings);
+    const sw = screen.getByRole("switch", { name: "Bu cihazda hatırla" }) as HTMLInputElement;
+    await fireEvent.click(sw);
+    await flush();
+    expect(ipc.argsOf("vault_remember")).toEqual([{ enabled: true }]);
+    expect(remember.on).toBe(true);
+
+    fail = true;
+    await fireEvent.click(sw);
+    await flush();
+    expect(sw.checked).toBe(true);
+    expect(remember.on).toBe(true);
+    expect(toasts.at(-1)?.message).toContain("Sistem anahtarlığı hatası");
+    remember.on = false;
+    localStorage.clear();
+  });
+});
+
