@@ -55,8 +55,11 @@
   "terminal.connecting": "Connexion…",
   "terminal.noConnection": "Aucune connexion",
   "terminal.filePanelWidth": "Largeur du panneau de fichiers",
-  "terminal.multilinePasteTitle": "Paste {count} lines?",
-  "terminal.scrollToBottom": "Scroll to bottom",
+  "terminal.multilinePasteTitle": {
+    "one": "Coller {count} ligne ?",
+    "other": "Coller {count} lignes ?"
+  },
+  "terminal.scrollToBottom": "Défiler vers le bas",
   "terminal.choosePublicKey": "Choisir la clé publique (.pub)",
   "terminal.installPublicKey": "Installer la clé publique",
   "terminal.installPublicKeyTitle": "Installer la clé publique sur ce serveur (ssh-copy-id)",

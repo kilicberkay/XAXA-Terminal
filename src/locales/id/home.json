@@ -14,7 +14,7 @@
   "home.recent": "Terbaru",
   "home.noRecent": "Belum ada sesi yang tersambung.",
   "home.shortcuts": "Pintasan",
-  "home.keyCommandPalette": "Command palette",
-  "home.keyPrevTab": "Previous tab",
-  "home.keyLockVault": "Lock vault"
+  "home.keyCommandPalette": "Palet perintah",
+  "home.keyPrevTab": "Tab sebelumnya",
+  "home.keyLockVault": "Kunci brankas"
 }

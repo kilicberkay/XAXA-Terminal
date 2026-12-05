@@ -29,6 +29,10 @@ impl Terminals {
         self.inner.lock().unwrap().insert(id, handle);
     }
 
+    pub fn contains(&self, id: &str) -> bool {
+        self.inner.lock().unwrap().contains_key(id)
+    }
+
     fn get(&self, id: &str) -> CmdResult<Arc<dyn TermHandle>> {
         self.inner
             .lock()

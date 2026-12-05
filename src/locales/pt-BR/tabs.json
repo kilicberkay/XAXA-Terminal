@@ -11,6 +11,6 @@
   "tabs.multiExecHelp": "Multiexecução: o que for digitado em um terminal vai para todos os terminais selecionados",
   "tabs.multiExec": "Multiexecução",
   "tabs.forwards": "Encaminhamento de portas",
-  "tabs.broadcasting": "Multi-exec active",
-  "tabs.activity": "New activity"
+  "tabs.broadcasting": "Execução múltipla ativa",
+  "tabs.activity": "Nova atividade"
 }

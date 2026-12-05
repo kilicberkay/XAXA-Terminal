@@ -216,7 +216,8 @@ describe("ServerStats", () => {
     }
   });
 
-  it("ilk istek başarısızsa (desteklenmeyen sunucu) gizli kalır ve yoklamayı bırakır", async () => {
+  it("ilk istekler art arda başarısızsa (desteklenmeyen sunucu) gizli kalır ve yoklamayı bırakır", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const m = mockApi({
       ssh_stats: () => {
         throw "/proc bulunamadı";
@@ -226,7 +227,9 @@ describe("ServerStats", () => {
     await step();
     expect(group()).toBeNull();
     await step(30_000);
-    expect(m.argsOf("ssh_stats")).toHaveLength(1);
+    // Geçici kopmalara karşı 3 deneme sonra bırakır
+    expect(m.argsOf("ssh_stats")).toHaveLength(3);
+    warn.mockRestore();
   });
 
   it("sonraki bir istek başarısızsa son veri kalır ve yoklama sürer", async () => {

@@ -1,15 +1,15 @@
 {
-  "palette.title": "Command Palette",
-  "palette.placeholder": "Type a command, session, tab, or snippet…",
-  "palette.results": "Commands",
-  "palette.noResults": "No matching commands",
-  "palette.tabs": "Open Tabs",
-  "palette.activeTab": "Active",
-  "palette.profiles": "SSH Sessions",
+  "palette.title": "لوحة الأوامر",
+  "palette.placeholder": "اكتب أمراً أو جلسة أو تبويباً أو مقتطفاً…",
+  "palette.results": "الأوامر",
+  "palette.noResults": "لا توجد أوامر مطابقة",
+  "palette.tabs": "التبويبات المفتوحة",
+  "palette.activeTab": "نشط",
+  "palette.profiles": "جلسات SSH",
   "palette.shiftSftp": "Shift+↵ SFTP",
-  "palette.snippets": "Snippets",
-  "palette.actions": "Actions",
-  "palette.toggleMultiExec": "Toggle Multi-exec",
-  "palette.on": "On",
-  "palette.off": "Off"
+  "palette.snippets": "المقتطفات",
+  "palette.actions": "الإجراءات",
+  "palette.toggleMultiExec": "تبديل التنفيذ المتعدد",
+  "palette.on": "مفعّل",
+  "palette.off": "معطّل"
 }

@@ -40,6 +40,7 @@
     const id = connId;
     let stopped = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let initialFails = 0;
 
     async function tick() {
       // Önceki istek hâlâ sürüyorsa (ör. sekme hızla gizlenip açıldı) üst üste binmesin
@@ -50,13 +51,17 @@
       try {
         const s = await req;
         if (stopped) return;
+        initialFails = 0;
         stats = s;
         if (s.cpu !== null) history = [...history, s.cpu].slice(-HISTORY);
       } catch (e) {
         if (stopped) return;
         if (!stats) {
-          unsupported = true;
-          return;
+          // Bağlantı yeni kurulmuşken tek bir geçici hata çubuğu kalıcı gizlemesin
+          if (++initialFails >= 3) {
+            unsupported = true;
+            return;
+          }
         }
         console.warn("Sunucu durumu alınamadı:", e);
       }
@@ -181,8 +186,8 @@
             <button
               type="button"
               class="btn-icon size-6"
-              aria-label={has("stats.refresh") ? t("stats.refresh") : "Refresh"}
-              title={has("stats.refresh") ? t("stats.refresh") : "Refresh"}
+              aria-label={t("stats.refresh")}
+              title={t("stats.refresh")}
               onclick={refreshNow}
             >
               <Icon name="refresh" size={13} />
@@ -275,18 +280,19 @@
       </div>
     {/if}
 
-    <!-- svelte-ignore a11y_click_events_have_key_events -->
-    <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-    <div
-      class="flex h-7 shrink-0 cursor-pointer items-stretch divide-x divide-hairline overflow-x-auto overflow-y-hidden border-t border-line bg-surface text-[11px] whitespace-nowrap text-fg-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden [&>*]:flex [&>*]:shrink-0 [&>*]:items-center [&>*]:gap-1.5 [&>*]:px-2.5"
-      role="group"
-      aria-label={t("stats.group")}
-      onclick={() => (expanded = !expanded)}
-      onwheel={(e) => {
-        // RTL'de scrollLeft sıfırdan negatife gider
-        if (!e.deltaX) e.currentTarget.scrollLeft += isRtl() ? -e.deltaY : e.deltaY;
-      }}
-    >
+    <div class="flex h-7 shrink-0 items-stretch border-t border-line bg-surface text-[11px] text-fg-2">
+      <!-- svelte-ignore a11y_click_events_have_key_events -->
+      <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+      <div
+        class="flex min-w-0 flex-1 cursor-pointer items-stretch divide-x divide-hairline overflow-x-auto overflow-y-hidden whitespace-nowrap [mask-image:linear-gradient(to_right,black_calc(100%-16px),transparent)] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden [&>*]:flex [&>*]:shrink-0 [&>*]:items-center [&>*]:gap-1.5 [&>*]:px-2.5"
+        role="group"
+        aria-label={t("stats.group")}
+        onclick={() => (expanded = !expanded)}
+        onwheel={(e) => {
+          // RTL'de scrollLeft sıfırdan negatife gider
+          if (!e.deltaX) e.currentTarget.scrollLeft += isRtl() ? -e.deltaY : e.deltaY;
+        }}
+      >
       {#if stats.hostname}
         <span title={t("stats.hostTitle", { hostname: stats.hostname, cores: stats.cores })}>
           <Icon name="server" size={12} class="text-muted" />
@@ -382,11 +388,12 @@
         </span>
       {/each}
 
+      </div>
       <button
         type="button"
-        class="ms-auto !px-2 text-muted hover:bg-wash hover:text-fg focus-visible:-outline-offset-2"
+        class="flex shrink-0 items-center border-s border-hairline px-2 text-muted hover:bg-wash hover:text-fg focus-visible:-outline-offset-2"
         aria-expanded={expanded}
-        aria-label={has("stats.toggleDetails") ? t("stats.toggleDetails") : "Toggle server details"}
+        aria-label={t("stats.toggleDetails")}
         onclick={(e) => {
           e.stopPropagation();
           expanded = !expanded;

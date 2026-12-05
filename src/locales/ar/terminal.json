@@ -60,8 +60,15 @@
   "terminal.connecting": "جارٍ الاتصال…",
   "terminal.noConnection": "لا يوجد اتصال",
   "terminal.filePanelWidth": "عرض لوحة الملفات",
-  "terminal.multilinePasteTitle": "Paste {count} lines?",
-  "terminal.scrollToBottom": "Scroll to bottom",
+  "terminal.multilinePasteTitle": {
+    "zero": "لصق {count} سطر؟",
+    "one": "لصق سطر واحد؟",
+    "two": "لصق سطرين؟",
+    "few": "لصق {count} أسطر؟",
+    "many": "لصق {count} سطراً؟",
+    "other": "لصق {count} سطر؟"
+  },
+  "terminal.scrollToBottom": "التمرير إلى الأسفل",
   "terminal.choosePublicKey": "اختر المفتاح العام (.pub)",
   "terminal.installPublicKey": "تثبيت المفتاح العام",
   "terminal.installPublicKeyTitle": "تثبيت المفتاح العام على هذا الخادم (ssh-copy-id)",

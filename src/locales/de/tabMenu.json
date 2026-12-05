@@ -4,6 +4,6 @@
   "tabMenu.closeAfter": "Tabs rechts schließen",
   "tabMenu.duplicate": "Duplizieren",
   "tabMenu.reconnect": "Neu verbinden",
-  "tabMenu.closeAll": "Close all tabs",
-  "tabMenu.rename": "Rename tab"
+  "tabMenu.closeAll": "Alle Tabs schließen",
+  "tabMenu.rename": "Tab umbenennen"
 }

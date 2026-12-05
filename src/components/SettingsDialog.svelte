@@ -168,8 +168,8 @@
   flush={true}
   onclose={() => (filter = "")}
 >
-  <div class="flex min-h-[460px] max-h-[75vh]">
-    <aside class="flex w-[190px] shrink-0 flex-col gap-2 border-e border-line bg-wash/40 p-2.5">
+  <div class="flex min-h-[min(460px,calc(85vh-3rem))] max-h-[75vh]">
+    <aside class="flex w-[210px] shrink-0 flex-col gap-2 border-e border-line bg-wash/40 p-2.5">
       <div class="relative">
         <Icon name="search" size={14} class="pointer-events-none absolute start-2.5 top-1/2 -translate-y-1/2 text-muted" />
         <input
@@ -185,8 +185,9 @@
           <button
             type="button"
             class="flex items-center gap-2 rounded-lg px-2.5 py-2 text-start text-xs font-medium transition-colors {active === cat.id
-              ? 'bg-accent-soft text-accent-fg'
+              ? 'bg-accent-soft text-link'
               : 'text-fg-2 hover:bg-wash hover:text-fg-strong'}"
+            title={cat.label()}
             aria-current={active === cat.id ? "page" : undefined}
             onclick={() => (active = cat.id)}
           >

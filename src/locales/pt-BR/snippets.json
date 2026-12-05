@@ -15,13 +15,12 @@
   "snippets.executeOnEnter": "Executar com Enter",
   "snippets.deleteTitle": "Excluir comando",
   "snippets.deleteConfirm": "O comando “{name}” será excluído.",
-  "snippets.search": "Filter snippets",
-  "snippets.searchPlaceholder": "Filter snippets…",
-  "snippets.noMatch": "No matching snippets.",
-  "snippets.confirmBroadcast": "Broadcast to all panes?",
-  "snippets.broadcastRun": "Run",
+  "snippets.search": "Filtrar snippets",
+  "snippets.searchPlaceholder": "Filtrar snippets…",
+  "snippets.noMatch": "Nenhum snippet correspondente.",
+  "snippets.confirmBroadcast": "Transmitir para todos os painéis?",
+  "snippets.broadcastRun": "Executar",
   "snippets.varsHelp": "Este snippet tem variáveis. Os valores são digitados no terminal como foram informados.",
-  "snippets.varsHint": "Use {{name}} para valores que serão perguntados a cada vez.",
   "snippets.varsRun": "Enviar",
   "snippets.varsTitle": "Preencha os valores"
 }

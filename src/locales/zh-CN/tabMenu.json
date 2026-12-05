@@ -4,6 +4,6 @@
   "tabMenu.closeAfter": "关闭右侧标签页",
   "tabMenu.duplicate": "复制标签页",
   "tabMenu.reconnect": "重新连接",
-  "tabMenu.closeAll": "Close all tabs",
-  "tabMenu.rename": "Rename tab"
+  "tabMenu.closeAll": "关闭所有标签页",
+  "tabMenu.rename": "重命名标签页"
 }

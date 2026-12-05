@@ -4,5 +4,5 @@
   "termMenu.selectAll": "Выделить всё",
   "termMenu.find": "Найти…",
   "termMenu.clear": "Очистить",
-  "termMenu.reset": "Reset terminal"
+  "termMenu.reset": "Сбросить терминал"
 }

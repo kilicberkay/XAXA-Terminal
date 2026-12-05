@@ -15,13 +15,12 @@
   "snippets.executeOnEnter": "التشغيل بـ Enter",
   "snippets.deleteTitle": "حذف المقتطف",
   "snippets.deleteConfirm": "سيُحذف المقتطف “{name}”.",
-  "snippets.search": "Filter snippets",
-  "snippets.searchPlaceholder": "Filter snippets…",
-  "snippets.noMatch": "No matching snippets.",
-  "snippets.confirmBroadcast": "Broadcast to all panes?",
-  "snippets.broadcastRun": "Run",
+  "snippets.search": "تصفية المقتطفات",
+  "snippets.searchPlaceholder": "تصفية المقتطفات…",
+  "snippets.noMatch": "لا توجد مقتطفات مطابقة.",
+  "snippets.confirmBroadcast": "البث إلى جميع الأجزاء؟",
+  "snippets.broadcastRun": "تشغيل",
   "snippets.varsHelp": "يحتوي هذا المقطع على متغيرات. تُكتب القيم في الطرفية كما أُدخلت.",
-  "snippets.varsHint": "استخدم {{name}} للقيم التي يُسأل عنها في كل مرة.",
   "snippets.varsRun": "إرسال",
   "snippets.varsTitle": "أدخل القيم"
 }

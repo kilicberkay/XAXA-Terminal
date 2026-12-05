@@ -32,11 +32,11 @@
   "stats.sessions": "Sesi",
   "stats.diskTitle": "{mount}: {value} terpakai ({pct}) · {used} / {total}",
   "stats.diskUsage": "Penggunaan disk {mount}",
-  "stats.details": "Server details",
-  "stats.toggleDetails": "Toggle server details",
-  "stats.refresh": "Refresh",
-  "stats.load1m": "Load 1m",
-  "stats.network": "Network",
-  "stats.uptimeLabel": "Uptime",
-  "stats.disks": "Disks"
+  "stats.details": "Detail server",
+  "stats.toggleDetails": "Alihkan detail server",
+  "stats.refresh": "Segarkan",
+  "stats.load1m": "Beban 1m",
+  "stats.network": "Jaringan",
+  "stats.uptimeLabel": "Waktu aktif",
+  "stats.disks": "Disk"
 }

@@ -145,7 +145,7 @@ impl TermHandle for LocalTerm {
     }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn local_open<R: Runtime>(
     app: AppHandle<R>,
     terms: State<'_, Terminals>,
@@ -211,7 +211,8 @@ pub fn local_open<R: Runtime>(
     terms.insert(id.clone(), handle.clone());
 
     let log_id = id.clone();
-    let reader_thread = std::thread::spawn(move || {
+    let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
+    std::thread::spawn(move || {
         let mut buf = vec![0u8; 16 * 1024];
         loop {
             match reader.read(&mut buf) {
@@ -224,6 +225,7 @@ pub fn local_open<R: Runtime>(
                 }
             }
         }
+        let _ = done_tx.send(());
     });
 
     let term_id = id.clone();
@@ -235,8 +237,8 @@ pub fn local_open<R: Runtime>(
         if let Ok(mut m) = handle.master.lock() {
             m.take();
         }
-        // Kalan çıktı gönderilsin, sonra term-exit.
-        let _ = reader_thread.join();
+        // Kalan çıktının akması için kısa süre bekle; arka planda süreç PTY'yi açık tutsa bile sekme sonsuza kadar asılı kalmasın.
+        let _ = done_rx.recv_timeout(std::time::Duration::from_millis(300));
         term::finished(&app, &term_id, code);
     });
 

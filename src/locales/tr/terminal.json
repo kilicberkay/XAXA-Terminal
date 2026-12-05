@@ -55,7 +55,9 @@
   "terminal.connecting": "Bağlanıyor…",
   "terminal.noConnection": "Bağlantı yok",
   "terminal.filePanelWidth": "Dosya paneli genişliği",
-  "terminal.multilinePasteTitle": "{count} satır yapıştırılsın mı?",
+  "terminal.multilinePasteTitle": {
+    "other": "{count} satır yapıştırılsın mı?"
+  },
   "terminal.scrollToBottom": "En alta in",
   "terminal.zoomPane": "Bölmeyi büyüt",
   "terminal.restorePane": "Bölmeleri geri getir",

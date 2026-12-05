@@ -13,5 +13,5 @@
   "transferQueue.pauseAll": "Tout suspendre",
   "transferQueue.resumeAll": "Tout reprendre",
   "transferQueue.pauseFailed": "Impossible de suspendre : {error}",
-  "transferQueue.retryFailed": "Retry failed"
+  "transferQueue.retryFailed": "Réessayer les échecs"
 }

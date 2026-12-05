@@ -7,10 +7,22 @@
 
   $effect(() => {
     const el = container;
+    // Her yeni toast'ta popover'ı gizleyip yeniden aç: açık <dialog> modalının üst katmanında kalsın.
+    const count = toasts.length;
+    const latestId = toasts[count - 1]?.id;
+    void latestId;
     if (!el) return;
     try {
-      if (toasts.length > 0) el.showPopover?.();
-      else el.hidePopover?.();
+      if (count > 0) {
+        try {
+          el.hidePopover?.();
+        } catch {
+          // henüz açık değilse yoksay
+        }
+        el.showPopover?.();
+      } else {
+        el.hidePopover?.();
+      }
     } catch {
       // jsdom veya popover desteklemeyen ortamlar
     }
@@ -20,14 +32,13 @@
 <div
   bind:this={container}
   popover="manual"
-  class="pointer-events-none fixed inset-auto end-4 bottom-10 z-50 m-0 flex w-80 max-w-[calc(100vw-2rem)] flex-col gap-2 overflow-visible border-0 bg-transparent p-0"
-  role="status"
-  aria-live="polite"
+  class="pointer-events-none fixed inset-auto end-4 bottom-10 z-50 m-0 flex max-h-[calc(100vh-6rem)] w-80 max-w-[calc(100vw-2rem)] flex-col gap-2 overflow-y-auto border-0 bg-transparent p-0"
 >
-  {#each toasts as item (item.id)}
+  {#each toasts.slice(-5) as item (item.id)}
     <div
       class="toast pointer-events-auto"
-      role={item.kind === "error" ? "alert" : undefined}
+      role={item.kind === "error" ? "alert" : "status"}
+      aria-live={item.kind === "error" ? "assertive" : "polite"}
       onpointerenter={() => pauseToast(item.id)}
       onpointerleave={() => resumeToast(item.id)}
     >

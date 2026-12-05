@@ -14,7 +14,7 @@
   "home.recent": "Recentes",
   "home.noRecent": "Nenhuma sessão conectada ainda.",
   "home.shortcuts": "Atalhos",
-  "home.keyCommandPalette": "Command palette",
-  "home.keyPrevTab": "Previous tab",
-  "home.keyLockVault": "Lock vault"
+  "home.keyCommandPalette": "Paleta de comandos",
+  "home.keyPrevTab": "Aba anterior",
+  "home.keyLockVault": "Bloquear cofre"
 }

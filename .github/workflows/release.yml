@@ -12,6 +12,13 @@ jobs:
   build:
     name: build (${{ matrix.platform }} ${{ matrix.args }})
     env:
+      RELEASE_NOTES_0_4_0: |
+        ## 0.4.0 yenilikleri / What's new in 0.4.0
+
+        - **Power-user features**: Profile color tags, favorites, startup commands, saved auto-start tunnels, serial port terminal, SSH key generator, FileZilla XML & MobaXterm importers, and optional OS keychain "Remember on this device" vault unlock.
+        - **UX & UI**: Categorized settings with search, Command Palette (`Ctrl+K` / `Ctrl+Shift+P`), fixed breadcrumb overflow in File Manager, responsive Port Forwarding & Home layouts, native top-layer `<dialog>` Command Palette, improved keyboard navigation & contrast.
+        - **Security & Reliability**: Eliminated Windows URL shell injection (`rundll32`), hardened vault import (`known_hosts` & auto-run stripping, KDF cap), bound saved secrets to profile host/port/user, UNC `key_path` rejection, hashed `known_hosts` (`|1|`) support, SFTP owner/permission preservation & atomic fallback, cooperative folder transfer cancellation, non-blocking session logging, and multi-exec isolation for newly opened tabs.
+        - **i18n**: Completed 116+ missing translations across all 8 non-TR/EN locales (`ar`, `de`, `es`, `fr`, `id`, `pt-BR`, `ru`, `zh-CN`) and proper pluralization across all 10 locales.
       RELEASE_NOTES_0_3_0: |
         ## 0.3.0 yenilikleri
 
@@ -81,8 +88,8 @@ jobs:
 
             Kurulum / Installation: https://github.com/${{ github.repository }}#kurulum
 
-            ${{ github.ref_name == 'v0.3.0' && env.RELEASE_NOTES_0_3_0 || '' }}
-          generateReleaseNotes: ${{ github.ref_name != 'v0.3.0' }}
+            ${{ github.ref_name == 'v0.4.0' && env.RELEASE_NOTES_0_4_0 || (github.ref_name == 'v0.3.0' && env.RELEASE_NOTES_0_3_0 || '') }}
+          generateReleaseNotes: ${{ github.ref_name != 'v0.4.0' && github.ref_name != 'v0.3.0' }}
           # latest.json taslak yayımlanınca releases/latest altında erişilebilir olur; o zamana kadar uygulamalar eski sürümü görür.
           releaseDraft: true
           uploadUpdaterJson: true

@@ -56,12 +56,13 @@ struct Entry {
 }
 
 type RemoteKey = (String, String, u32);
+type RemoteTarget = (String, u16, tokio::sync::watch::Sender<bool>);
 
 #[derive(Default)]
 pub struct ForwardState {
     inner: Mutex<HashMap<String, Entry>>,
-    /// Uzak (-R) yönlendirme hedefleri: (conn_id, bind_host, bind_port) -> (dest_host, dest_port).
-    remote_targets: Mutex<HashMap<RemoteKey, (String, u16)>>,
+    /// Uzak (-R) yönlendirme hedefleri: (conn_id, bind_host, bind_port) -> (dest_host, dest_port, cancel_tx).
+    remote_targets: Mutex<HashMap<RemoteKey, RemoteTarget>>,
 }
 
 impl ForwardState {
@@ -71,15 +72,17 @@ impl ForwardState {
         conn_id: &str,
         connected_address: &str,
         connected_port: u32,
-    ) -> Option<(String, u16)> {
+    ) -> Option<(String, u16, tokio::sync::watch::Receiver<bool>)> {
         let targets = self.remote_targets.lock().unwrap();
-        if let Some(dest) = targets.get(&(conn_id.to_string(), connected_address.to_string(), connected_port)) {
-            return Some(dest.clone());
+        if let Some((host, port, cancel)) =
+            targets.get(&(conn_id.to_string(), connected_address.to_string(), connected_port))
+        {
+            return Some((host.clone(), *port, cancel.subscribe()));
         }
         targets
             .iter()
             .find(|((cid, _, port), _)| cid == conn_id && *port == connected_port)
-            .map(|(_, dest)| dest.clone())
+            .map(|(_, (host, port, cancel))| (host.clone(), *port, cancel.subscribe()))
     }
 }
 
@@ -92,11 +95,17 @@ struct ForwardClosed<'a> {
 
 /// ssh.rs bağlantı kapandığında çağırır: bu bağlantının tüm yönlendirmelerini durdurur.
 pub fn drop_conn(app: &AppHandle, state: &ForwardState, conn_id: &str) {
-    state
-        .remote_targets
-        .lock()
-        .unwrap()
-        .retain(|(cid, _, _), _| cid != conn_id);
+    {
+        let mut targets = state.remote_targets.lock().unwrap();
+        targets.retain(|(cid, _, _), (_, _, cancel)| {
+            if cid == conn_id {
+                let _ = cancel.send(true);
+                false
+            } else {
+                true
+            }
+        });
+    }
     let mut map = state.inner.lock().unwrap();
     let ids: Vec<String> = map
         .iter()
@@ -166,11 +175,17 @@ pub async fn forward_start(
     if spec.kind == ForwardKind::Remote {
         let (dest_host, dest_port) = dest.expect("remote forward requires target");
         let requested_port = u32::from(bind_port);
+        let (cancel_tx, _) = tokio::sync::watch::channel(false);
         if requested_port > 0 {
-            fwd_state.remote_targets.lock().unwrap().insert(
-                (conn_id.clone(), spec.bind_host.clone(), requested_port),
-                (dest_host.clone(), dest_port),
-            );
+            let mut targets = fwd_state.remote_targets.lock().unwrap();
+            let key = (conn_id.clone(), spec.bind_host.clone(), requested_port);
+            if targets.contains_key(&key) {
+                return Err(crate::err!(
+                    "err.forward.inUse",
+                    addr = format!("{}:{}", spec.bind_host, requested_port)
+                ));
+            }
+            targets.insert(key, (dest_host.clone(), dest_port, cancel_tx.clone()));
         }
         let returned_port = match handle.tcpip_forward(&spec.bind_host, requested_port).await {
             Ok(p) => p,
@@ -201,7 +216,7 @@ pub async fn forward_start(
             }
             targets.insert(
                 (conn_id.clone(), spec.bind_host.clone(), actual_port),
-                (dest_host, dest_port),
+                (dest_host, dest_port, cancel_tx),
             );
         }
         spec.bind_port = actual_port;
@@ -307,8 +322,17 @@ async fn run_listener(listener: TcpListener, handle: Arc<SshHandle>, dest: Optio
                         };
                     });
                 }
-                Err(e) if matches!(e.kind(), io::ErrorKind::ConnectionAborted | io::ErrorKind::ConnectionReset) => {}
-                Err(e) => return crate::err!("err.forward.listener", error = e),
+                Err(e) if matches!(
+                    e.kind(),
+                    io::ErrorKind::ConnectionAborted
+                        | io::ErrorKind::ConnectionReset
+                        | io::ErrorKind::Interrupted
+                        | io::ErrorKind::WouldBlock
+                ) => {}
+                // EMFILE/ENFILE gibi geçici dosya tanıtıcı hatalarında tüm yönlendirmeyi düşürmek yerine kısa bekle.
+                Err(_) => {
+                    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                }
             },
             Some(_) = conns.join_next() => {}
         }
@@ -445,11 +469,14 @@ pub async fn forward_stop(fwd_state: State<'_, ForwardState>, forward_id: String
                 bind_host,
                 bind_port,
             } => {
-                fwd_state
+                if let Some((_, _, cancel)) = fwd_state
                     .remote_targets
                     .lock()
                     .unwrap()
-                    .remove(&(e.info.conn_id, bind_host.clone(), bind_port));
+                    .remove(&(e.info.conn_id, bind_host.clone(), bind_port))
+                {
+                    let _ = cancel.send(true);
+                }
                 let _ = handle.cancel_tcpip_forward(bind_host, bind_port).await;
             }
         }

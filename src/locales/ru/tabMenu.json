@@ -4,6 +4,6 @@
   "tabMenu.closeAfter": "Закрыть вкладки справа",
   "tabMenu.duplicate": "Дублировать",
   "tabMenu.reconnect": "Переподключиться",
-  "tabMenu.closeAll": "Close all tabs",
-  "tabMenu.rename": "Rename tab"
+  "tabMenu.closeAll": "Закрыть все вкладки",
+  "tabMenu.rename": "Переименовать вкладку"
 }

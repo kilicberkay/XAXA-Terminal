@@ -5,9 +5,6 @@
   "fmTransfers.status.error": "Kesalahan",
   "fmTransfers.status.cancelled": "Dibatalkan",
   "fmTransfers.progress": "{done} / {total} · {rate}/s",
-  "fmTransfers.eta": {
-    "other": "{count} dtk"
-  },
   "fmTransfers.title": "Transfer",
   "fmTransfers.show": "Tampilkan transfer",
   "fmTransfers.hide": "Sembunyikan transfer",
@@ -20,5 +17,5 @@
   "fmTransfers.cancel": "Batal",
   "fmTransfers.log": "Log transfer",
   "fmTransfers.noLog": "Belum ada catatan transfer dalam sesi ini.",
-  "fmTransfers.overallProgress": "Overall transfer progress"
+  "fmTransfers.overallProgress": "Kemajuan transfer keseluruhan"
 }

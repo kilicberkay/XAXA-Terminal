@@ -55,8 +55,10 @@
   "terminal.connecting": "Menyambungkan…",
   "terminal.noConnection": "Tidak ada koneksi",
   "terminal.filePanelWidth": "Lebar panel berkas",
-  "terminal.multilinePasteTitle": "Paste {count} lines?",
-  "terminal.scrollToBottom": "Scroll to bottom",
+  "terminal.multilinePasteTitle": {
+    "other": "Tempel {count} baris?"
+  },
+  "terminal.scrollToBottom": "Gulir ke bawah",
   "terminal.choosePublicKey": "Pilih kunci publik (.pub)",
   "terminal.installPublicKey": "Pasang kunci publik",
   "terminal.installPublicKeyTitle": "Pasang kunci publik di server ini (ssh-copy-id)",

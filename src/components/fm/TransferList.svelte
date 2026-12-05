@@ -64,7 +64,7 @@
 
 {#if list.length || log.length}
   <section class="shrink-0 border-t border-line bg-surface text-xs" aria-label={t("fmTransfers.title")}>
-    <div class="flex h-8 items-center gap-1 ps-1 pe-1.5">
+    <div class="flex min-h-8 flex-wrap items-center gap-1 ps-1 pe-1.5 py-0.5">
       <button
         type="button"
         class="btn-icon size-6"
@@ -75,7 +75,7 @@
       >
         <Icon name={collapsed ? "chevron-right" : "chevron-down"} size={14} class="rtl:-scale-x-100" />
       </button>
-      <h3 class="eyebrow flex-1">{t("fmTransfers.title")}</h3>
+      <h3 class="eyebrow min-w-0 flex-1 truncate">{t("fmTransfers.title")}</h3>
       {#if active}<span class="badge">{t("fmTransfers.active", { count: active })}</span>{/if}
       {#if active}
         <button
@@ -224,7 +224,7 @@
         <li class="py-2">
           <p class="flex flex-wrap items-center gap-x-2">
             <Icon name={entry.direction === "upload" ? "upload" : "download"} size={14} />
-            <strong dir="auto">{entry.name}</strong>
+            <strong class="break-all" dir="auto">{entry.name}</strong>
             <span>{t(`fmTransfers.status.${entry.status}`)}</span>
             <time datetime={new Date(entry.at).toISOString()}>
               {fmtDate(entry.at, { dateStyle: "short", timeStyle: "medium" })}

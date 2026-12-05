@@ -369,8 +369,10 @@
                       </span>
                       {#if r.error}<p id="{uid}-err{i}" class="field-error mt-1 font-sans">{r.error}</p>{/if}
                     </td>
-                    <td class="max-w-48 truncate font-mono text-muted" dir="ltr" title={r.h.keyPath ?? ""}>
-                      {r.h.keyPath ?? "agent"}
+                    <td class="font-mono text-muted">
+                      <div class="max-w-48 truncate" dir="ltr" title={r.h.keyPath ?? ""}>
+                        {r.h.keyPath ?? "agent"}
+                      </div>
                     </td>
                   </tr>
                 {/each}

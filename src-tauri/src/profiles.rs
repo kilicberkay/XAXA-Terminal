@@ -65,6 +65,12 @@ pub(crate) fn load_legacy(path: &Path) -> CmdResult<Vec<ProfileInput>> {
     }
 }
 
+/// Windows UNC (`\\server\share`), cihaz (`\\.\`, `\\?\`) ve ileri eğik çizgili ağ yollarını (`//server/...`) reddeder.
+pub(crate) fn is_unc_path(path: &str) -> bool {
+    let t = path.trim();
+    t.starts_with(r"\\") || t.starts_with("//")
+}
+
 pub(crate) fn validate(p: &mut ProfileInput) -> CmdResult<()> {
     let has_ctrl = |s: &str| s.chars().any(char::is_control);
     let len = |s: &str| s.chars().count();
@@ -101,7 +107,7 @@ pub(crate) fn validate(p: &mut ProfileInput) -> CmdResult<()> {
     if p.group.as_deref().is_some_and(|g| len(g) > 100 || has_ctrl(g)) {
         return Err("err.profile.group".into());
     }
-    if p.key_path.as_deref().is_some_and(has_ctrl) {
+    if p.key_path.as_deref().is_some_and(|k| has_ctrl(k) || is_unc_path(k)) {
         return Err("err.profile.keyPath".into());
     }
     if p.auth == AuthMethod::Key && p.key_path.is_none() {

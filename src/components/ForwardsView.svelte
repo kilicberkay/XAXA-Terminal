@@ -120,11 +120,19 @@
   async function copyAddr(address: string) {
     try {
       await navigator.clipboard.writeText(address);
-      toast(has("forwards.copied") ? t("forwards.copied", { addr: address }) : `Copied: ${address}`, "success");
+      toast(t("forwards.copied", { addr: address }), "success");
     } catch (e) {
       toast(errorText(e), "error");
     }
   }
+
+  // Yeni bağlantı kurulup kayıtlı tüneller otomatik başladığında listeyi güncel tut
+  let prevConnKey: string | null = null;
+  $effect(() => {
+    const key = connections.map((c) => c.connId).join(",");
+    if (prevConnKey !== null && prevConnKey !== key) void load();
+    prevConnKey = key;
+  });
 
   onMount(() => {
     void load();
@@ -148,7 +156,7 @@
   {#if submitted && msg}<p id="{id}-err" class="field-error" role="alert">{msg}</p>{/if}
 {/snippet}
 
-<div class="h-full overflow-auto bg-page p-4">
+<div class="@container h-full overflow-auto bg-page p-4">
   <div class="mx-auto max-w-4xl space-y-4">
     <section class="card p-4" aria-labelledby="fw-new">
       <h2 id="fw-new" class="mb-4 flex items-center gap-2 text-sm font-semibold text-fg-strong">
@@ -162,20 +170,20 @@
         </p>
       {:else}
         <form onsubmit={start} class="space-y-4" novalidate>
-          <div class="grid gap-4 sm:grid-cols-2">
-            <div>
+          <div class="grid gap-4 @lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+            <div class="min-w-0">
               <label class="label" for="fw-conn">{t("forwards.connection")}</label>
               <select id="fw-conn" class="field" bind:value={connId}>
                 {#each connections as c (c.connId)}<option value={c.connId}>{c.label}</option>{/each}
               </select>
             </div>
-            <fieldset>
+            <fieldset class="min-w-0">
               <legend class="label">{t("forwards.kind")}</legend>
               <div class="segmented w-full">
                 {#each [["local", "forwards.kindLocal"], ["remote", "forwards.kindRemote"], ["dynamic", "forwards.kindDynamic"]] as [v, l] (v)}
-                  <label class="segment">
+                  <label class="segment min-w-0 truncate" title={t(l)}>
                     <input type="radio" class="sr-only" name="fw-kind" value={v} bind:group={kind} />
-                    {t(l)}
+                    <span class="truncate">{t(l)}</span>
                   </label>
                 {/each}
               </div>
@@ -186,12 +194,12 @@
             {t(HELP[kind])}
           </p>
 
-          <div class="grid gap-x-3 gap-y-4 {kind !== 'dynamic' ? 'sm:grid-cols-[1fr_7rem_auto_1fr_7rem]' : 'sm:grid-cols-[1fr_7rem]'}">
-            <div>
+          <div class="grid gap-x-3 gap-y-4 {kind !== 'dynamic' ? '@xl:grid-cols-[minmax(0,1fr)_7rem_auto_minmax(0,1fr)_7rem]' : '@md:grid-cols-[minmax(0,1fr)_7rem]'}">
+            <div class="min-w-0">
               <label class="label" for="fw-bhost">{t(kind === "remote" ? "forwards.remoteBindHost" : "forwards.bindHost")}</label>
               <input
                 id="fw-bhost"
-                class="field font-mono"
+                class="field min-w-0 font-mono"
                 aria-invalid={submitted && !!errors.bindHost}
                 aria-describedby={submitted && errors.bindHost ? "fw-bhost-err" : undefined}
                 spellcheck="false"
@@ -200,11 +208,11 @@
               />
               {@render err("fw-bhost", errors.bindHost)}
             </div>
-            <div>
+            <div class="min-w-0">
               <label class="label" for="fw-bport">{t(kind === "remote" ? "forwards.remoteBindPort" : "forwards.bindPort")}</label>
               <input
                 id="fw-bport"
-                class="field font-mono"
+                class="field min-w-0 font-mono"
                 aria-invalid={submitted && !!errors.bindPort}
                 aria-describedby={submitted && errors.bindPort ? "fw-bport-err" : undefined}
                 inputmode="numeric"
@@ -215,12 +223,12 @@
               {@render err("fw-bport", errors.bindPort)}
             </div>
             {#if kind !== "dynamic"}
-              <div class="hidden items-end pb-2 text-muted select-none sm:flex" aria-hidden="true">→</div>
-              <div>
+              <div class="hidden items-end pb-2 text-muted select-none @xl:flex" aria-hidden="true">→</div>
+              <div class="min-w-0">
                 <label class="label" for="fw-dhost">{t(kind === "remote" ? "forwards.remoteDestHost" : "forwards.destHost")}</label>
                 <input
                   id="fw-dhost"
-                  class="field font-mono"
+                  class="field min-w-0 font-mono"
                   aria-invalid={submitted && !!errors.destHost}
                   aria-describedby={submitted && errors.destHost ? "fw-dhost-err" : undefined}
                   spellcheck="false"
@@ -230,11 +238,11 @@
                 />
                 {@render err("fw-dhost", errors.destHost)}
               </div>
-              <div>
+              <div class="min-w-0">
                 <label class="label" for="fw-dport">{t("forwards.destPort")}</label>
                 <input
                   id="fw-dport"
-                  class="field font-mono"
+                  class="field min-w-0 font-mono"
                   aria-invalid={submitted && !!errors.destPort}
                   aria-describedby={submitted && errors.destPort ? "fw-dport-err" : undefined}
                   inputmode="numeric"
@@ -258,10 +266,11 @@
             </p>
           {/if}
 
-          <div class="flex justify-end gap-2">
+          <div class="flex flex-wrap justify-end gap-2">
             {#if profile}
-              <button type="button" class="btn" disabled={busy} title={t("forwards.saveToProfileTitle")} onclick={saveToProfile}>
-                <Icon name="save" size={14} /> {t("forwards.saveToProfile", { name: profile.name })}
+              <button type="button" class="btn max-w-full min-w-0" disabled={busy} title={t("forwards.saveToProfileTitle")} onclick={saveToProfile}>
+                <Icon name="save" size={14} class="shrink-0" />
+                <span class="max-w-56 truncate">{t("forwards.saveToProfile", { name: profile.name })}</span>
               </button>
             {/if}
             <button type="submit" class="btn btn-primary" disabled={busy || !connId}>
@@ -281,7 +290,7 @@
         <div class="flex items-center gap-1">
           {#if forwards.length > 1}
             <button type="button" class="btn btn-sm btn-ghost text-danger hover:bg-danger-soft" onclick={stopAll}>
-              <Icon name="stop" size={12} /> {has("forwards.stopAll") ? t("forwards.stopAll") : "Stop all"}
+              <Icon name="stop" size={12} /> {t("forwards.stopAll")}
             </button>
           {/if}
           <button type="button" class="btn-icon" aria-label={t("forwards.refresh")} title={t("forwards.refresh")} onclick={load}>
@@ -304,7 +313,7 @@
               <th class="ps-4">{t("forwards.kind")}</th>
               <th>{t("forwards.localAddress")}</th>
               <th>{t("forwards.destination")}</th>
-              <th>{t("forwards.connection")}</th>
+              <th class="hidden @lg:table-cell">{t("forwards.connection")}</th>
               <th class="pe-4"><span class="sr-only">{t("forwards.actions")}</span></th>
             </tr>
           </thead>
@@ -328,8 +337,8 @@
                     <button
                       type="button"
                       class="btn-icon size-5"
-                      aria-label={has("forwards.copyAddress") ? t("forwards.copyAddress", { addr: localAddr }) : `Copy ${localAddr}`}
-                      title={has("forwards.copy") ? t("forwards.copy") : "Copy"}
+                      aria-label={t("forwards.copyAddress", { addr: localAddr })}
+                      title={t("forwards.copy")}
                       onclick={() => copyAddr(localAddr)}
                     >
                       <Icon name="copy" size={12} />
@@ -340,11 +349,15 @@
                   </div>
                 </td>
                 <td class="font-mono text-xs" dir="ltr">
-                  <span class="me-1.5 text-muted select-none" aria-hidden="true">→</span><span class="select-text">
-                    {f.spec.kind === "dynamic" ? "SOCKS5" : addr(f.spec.destHost ?? "", f.spec.destPort)}
-                  </span>
+                  <div class="flex max-w-52 items-center">
+                    <span class="me-1.5 shrink-0 text-muted select-none" aria-hidden="true">→</span><span class="truncate select-text" title={f.spec.kind === "dynamic" ? "SOCKS5" : addr(f.spec.destHost ?? "", f.spec.destPort)}>
+                      {f.spec.kind === "dynamic" ? "SOCKS5" : addr(f.spec.destHost ?? "", f.spec.destPort)}
+                    </span>
+                  </div>
                 </td>
-                <td class="max-w-48 truncate text-subtle">{labelOf(f.connId)}</td>
+                <td class="hidden text-subtle @lg:table-cell">
+                  <div class="max-w-48 truncate" title={labelOf(f.connId)}>{labelOf(f.connId)}</div>
+                </td>
                 <td class="pe-4 text-end">
                   <button
                     type="button"

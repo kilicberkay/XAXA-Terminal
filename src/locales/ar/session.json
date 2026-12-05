@@ -18,6 +18,5 @@
   "session.logStartFailed": "تعذّر بدء التسجيل: {error}",
   "session.jumpHost": "خادم وسيط",
   "session.labeledError": "{label}: {error}",
-  "session.serialTitle": "تسلسلي",
   "session.tunnelFailed": "تعذّر بدء النفق المحفوظ على المنفذ {port}: {error}"
 }

@@ -15,13 +15,12 @@
   "snippets.executeOnEnter": "Mit Eingabetaste ausführen",
   "snippets.deleteTitle": "Snippet löschen",
   "snippets.deleteConfirm": "Das Snippet „{name}“ wird gelöscht.",
-  "snippets.search": "Filter snippets",
-  "snippets.searchPlaceholder": "Filter snippets…",
-  "snippets.noMatch": "No matching snippets.",
-  "snippets.confirmBroadcast": "Broadcast to all panes?",
-  "snippets.broadcastRun": "Run",
+  "snippets.search": "Snippets filtern",
+  "snippets.searchPlaceholder": "Snippets filtern…",
+  "snippets.noMatch": "Keine passenden Snippets.",
+  "snippets.confirmBroadcast": "An alle Bereiche senden?",
+  "snippets.broadcastRun": "Ausführen",
   "snippets.varsHelp": "Dieses Snippet enthält Variablen. Die Werte werden so, wie sie eingegeben wurden, ins Terminal geschrieben.",
-  "snippets.varsHint": "Verwende {{name}} für Werte, die jedes Mal abgefragt werden.",
   "snippets.varsRun": "Senden",
   "snippets.varsTitle": "Werte eingeben"
 }

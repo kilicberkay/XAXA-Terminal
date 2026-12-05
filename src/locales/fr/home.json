@@ -14,7 +14,7 @@
   "home.recent": "Récents",
   "home.noRecent": "Aucune session connectée pour l’instant.",
   "home.shortcuts": "Raccourcis",
-  "home.keyCommandPalette": "Command palette",
-  "home.keyPrevTab": "Previous tab",
-  "home.keyLockVault": "Lock vault"
+  "home.keyCommandPalette": "Palette de commandes",
+  "home.keyPrevTab": "Onglet précédent",
+  "home.keyLockVault": "Verrouiller le coffre"
 }

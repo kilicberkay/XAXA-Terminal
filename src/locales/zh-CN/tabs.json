@@ -11,6 +11,6 @@
   "tabs.multiExecHelp": "多终端同步：在一个终端中输入的内容会发送到所有选中的终端",
   "tabs.multiExec": "多终端同步",
   "tabs.forwards": "端口转发",
-  "tabs.broadcasting": "Multi-exec active",
-  "tabs.activity": "New activity"
+  "tabs.broadcasting": "多窗格同步输入已启用",
+  "tabs.activity": "新活动"
 }

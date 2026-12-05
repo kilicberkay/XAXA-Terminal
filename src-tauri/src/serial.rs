@@ -53,7 +53,7 @@ impl TermHandle for SerialTerm {
     }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn serial_open<R: Runtime>(
     app: AppHandle<R>,
     terms: State<'_, Terminals>,

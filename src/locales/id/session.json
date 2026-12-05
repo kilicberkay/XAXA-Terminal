@@ -18,6 +18,5 @@
   "session.logStartFailed": "Tidak dapat memulai perekaman: {error}",
   "session.jumpHost": "jump host",
   "session.labeledError": "{label}: {error}",
-  "session.serialTitle": "Serial",
   "session.tunnelFailed": "Terowongan tersimpan di port {port} tidak dapat dimulai: {error}"
 }

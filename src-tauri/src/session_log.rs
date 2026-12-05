@@ -5,22 +5,23 @@ use std::fs::{File, OpenOptions};
 use std::io::{BufWriter, Write};
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, LazyLock, Mutex, OnceLock};
+use std::sync::{Arc, LazyLock, Mutex, OnceLock, mpsc};
+use std::thread::JoinHandle;
 
 use serde::Serialize;
 use tauri::{AppHandle, Emitter};
 
+use crate::term::Terminals;
 use crate::types::CmdResult;
 
-struct Log {
-    out: BufWriter<File>,
-    /// plain kipinde ANSI ayıklayıcı; None = ham bayt
-    strip: Option<AnsiStrip>,
+struct LogHandle {
+    tx: Mutex<Option<mpsc::SyncSender<Vec<u8>>>>,
+    writer: Mutex<Option<JoinHandle<std::io::Result<()>>>>,
 }
 
 /// Etkin kayıt sayısı: `tee` sıcak yolunda kilit almadan çıkmak için
 static ACTIVE: AtomicUsize = AtomicUsize::new(0);
-static LOGS: LazyLock<Mutex<HashMap<String, Arc<Mutex<Log>>>>> = LazyLock::new(Default::default);
+static LOGS: LazyLock<Mutex<HashMap<String, Arc<LogHandle>>>> = LazyLock::new(Default::default);
 /// Hata olayı için; ilk session_log_start'ta atanır (süreçte tek uygulama vardır).
 static APP: OnceLock<AppHandle> = OnceLock::new();
 
@@ -31,17 +32,17 @@ struct LogError<'a> {
     message: String,
 }
 
-fn write_chunk(log: &mut Log, data: &[u8]) -> std::io::Result<()> {
-    match &mut log.strip {
+fn write_chunk(out: &mut BufWriter<File>, strip: &mut Option<AnsiStrip>, data: &[u8]) -> std::io::Result<()> {
+    match strip {
         Some(s) => {
             let mut buf = Vec::with_capacity(data.len());
             s.feed(data, &mut buf);
-            log.out.write_all(&buf)?;
+            out.write_all(&buf)?;
         }
-        None => log.out.write_all(data)?,
+        None => out.write_all(data)?,
     }
     // Parça başına bir yazma: boşta kalan terminalin son çıktısı da diskte olur
-    log.out.flush()
+    out.flush()
 }
 
 pub fn tee(term_id: &str, data: &[u8]) {
@@ -53,27 +54,9 @@ pub fn tee(term_id: &str, data: &[u8]) {
         logs.get(term_id).cloned()
     };
     let Some(entry) = entry else { return };
-    let err = {
-        let mut log = entry.lock().unwrap();
-        write_chunk(&mut log, data).err()
-    };
-    if let Some(e) = err {
-        // Yazılamayan kayıt bırakılır; arayüz olayla bilgilendirilir
-        let removed = {
-            let mut logs = LOGS.lock().unwrap();
-            if logs.get(term_id).is_some_and(|cur| Arc::ptr_eq(cur, &entry)) {
-                let r = logs.remove(term_id);
-                ACTIVE.store(logs.len(), Ordering::Relaxed);
-                r
-            } else {
-                None
-            }
-        };
-        drop(removed);
-        drop(entry);
-        if let Some(app) = APP.get() {
-            let _ = app.emit("session-log-error", LogError { term_id, message: crate::err!("err.log.stopped", error = e) });
-        }
+    // Disk yazımı ayrı iş parçacığında yapılır; tokio görevini bloklamaz.
+    if let Some(tx) = entry.tx.lock().unwrap().as_ref() {
+        let _ = tx.try_send(data.to_vec());
     }
 }
 
@@ -95,7 +78,16 @@ fn create_file(path: &Path) -> std::io::Result<File> {
 
 /// Terminalin çıktısını `path` dosyasına yazmaya başlar. plain=true ise ANSI kaçış dizileri ayıklanır.
 #[tauri::command]
-pub fn session_log_start(app: AppHandle, term_id: String, path: String, plain: bool) -> CmdResult<()> {
+pub fn session_log_start(
+    app: AppHandle,
+    terms: tauri::State<'_, Terminals>,
+    term_id: String,
+    path: String,
+    plain: bool,
+) -> CmdResult<()> {
+    if !terms.contains(&term_id) {
+        return Err("err.term.notFound".into());
+    }
     APP.get_or_init(|| app);
     start(term_id, &path, plain)
 }
@@ -106,11 +98,65 @@ pub(crate) fn start(term_id: String, path: &str, plain: bool) -> CmdResult<()> {
         return Err("err.log.absolute".into());
     }
     let file = create_file(path).map_err(|e| crate::err!("err.log.open", error = e))?;
-    let log = Arc::new(Mutex::new(Log { out: BufWriter::new(file), strip: plain.then(AnsiStrip::default) }));
-    let mut logs = LOGS.lock().unwrap();
-    // Aynı terminalin önceki kaydı varsa drop ile boşaltılıp kapanır
-    logs.insert(term_id, log);
-    ACTIVE.store(logs.len(), Ordering::Relaxed);
+    start_with_file(term_id, file, plain);
+    Ok(())
+}
+
+fn start_with_file(term_id: String, file: File, plain: bool) {
+    let (tx, rx) = mpsc::sync_channel::<Vec<u8>>(512);
+    let handle = Arc::new(LogHandle {
+        tx: Mutex::new(Some(tx)),
+        writer: Mutex::new(None),
+    });
+    let id_for_thread = term_id.clone();
+    let entry_for_thread = Arc::downgrade(&handle);
+    let jh = std::thread::spawn(move || {
+        let mut out = BufWriter::new(file);
+        let mut strip = plain.then(AnsiStrip::default);
+        while let Ok(chunk) = rx.recv() {
+            if let Err(e) = write_chunk(&mut out, &mut strip, &chunk) {
+                if let Some(entry) = entry_for_thread.upgrade() {
+                    let mut logs = LOGS.lock().unwrap();
+                    if logs.get(&id_for_thread).is_some_and(|cur| Arc::ptr_eq(cur, &entry)) {
+                        logs.remove(&id_for_thread);
+                        ACTIVE.store(logs.len(), Ordering::Relaxed);
+                    }
+                }
+                if let Some(app) = APP.get() {
+                    let _ = app.emit(
+                        "session-log-error",
+                        LogError {
+                            term_id: &id_for_thread,
+                            message: crate::err!("err.log.stopped", error = e),
+                        },
+                    );
+                }
+                return Err(e);
+            }
+        }
+        out.flush()
+    });
+    *handle.writer.lock().unwrap() = Some(jh);
+    let prev = {
+        let mut logs = LOGS.lock().unwrap();
+        let prev = logs.insert(term_id, handle);
+        ACTIVE.store(logs.len(), Ordering::Relaxed);
+        prev
+    };
+    if let Some(prev) = prev {
+        let _ = finish_handle(&prev);
+    }
+}
+
+fn finish_handle(entry: &LogHandle) -> CmdResult<()> {
+    entry.tx.lock().unwrap().take();
+    if let Some(jh) = entry.writer.lock().unwrap().take() {
+        match jh.join() {
+            Ok(Ok(())) => {}
+            Ok(Err(e)) => return Err(crate::err!("err.log.write", error = e)),
+            Err(_) => return Err("err.log.write".into()),
+        }
+    }
     Ok(())
 }
 
@@ -122,12 +168,7 @@ pub fn stop(term_id: &str) -> CmdResult<()> {
         entry
     };
     if let Some(entry) = entry {
-        entry
-            .lock()
-            .unwrap()
-            .out
-            .flush()
-            .map_err(|e| crate::err!("err.log.write", error = e))?;
+        finish_handle(&entry)?;
     }
     Ok(())
 }
@@ -349,13 +390,21 @@ mod tests {
     }
 
     /// Salt okunur tanıtıcı: her yazma girişimi hata verir (dolu disk benzeri).
-    fn failing_log(dir: &Path) -> Log {
+    fn failing_file(dir: &Path) -> File {
         let p = dir.join("salt-okunur.log");
         std::fs::write(&p, "").unwrap();
-        Log {
-            out: BufWriter::new(File::open(&p).unwrap()),
-            strip: None,
+        File::open(&p).unwrap()
+    }
+
+    fn wait_read(p: &Path, expected: &[u8]) {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        while std::time::Instant::now() < deadline {
+            if read(p) == expected {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
         }
+        assert_eq!(read(p), expected);
     }
 
     #[test]
@@ -401,24 +450,25 @@ mod tests {
             );
         }
 
-        // Her parça hemen diske yazılır (durdurmayı beklemeden); başka terminalin çıktısı karışmaz.
+        // Her parça diske yazılır (durdurmayı beklemeden); başka terminalin çıktısı karışmaz.
         let data = b"\x1b[31mkirmizi\x1b[0m\r\n";
         for id in ["t-ham", "t-duz", "t-baska"] {
             tee(id, data);
         }
-        assert_eq!(read(&raw), data);
-        assert_eq!(read(&plain), b"kirmizi\n");
+        wait_read(&raw, data);
+        wait_read(&plain, b"kirmizi\n");
         // plain kipinde parçalara bölünmüş dizi de ayıklanır.
         tee("t-duz", b"\x1b[3");
         tee("t-duz", b"2mz\r");
         tee("t-duz", b"\n");
-        assert_eq!(read(&plain), b"kirmizi\nz\n");
+        wait_read(&plain, b"kirmizi\nz\n");
 
         // Aynı terminal yeniden başlatılırsa önceki dosya kapanır, yeni dosyaya yazılır.
         start("t-ham".into(), &s(&raw2), false).unwrap();
         assert_eq!(active(), 2);
         tee("t-ham", b"x");
-        assert_eq!((read(&raw), read(&raw2)), (data.to_vec(), b"x".to_vec()));
+        wait_read(&raw2, b"x");
+        assert_eq!(read(&raw), data);
         // Aynı dosyaya yeniden başlatma onu keser.
         start("t-ham".into(), &s(&raw2), false).unwrap();
         assert_eq!(read(&raw2), b"");
@@ -459,37 +509,21 @@ mod tests {
         let t = temp();
         let ok = t.0.join("iyi.log");
         start("t-iyi".into(), &ok.display().to_string(), false).unwrap();
-        {
-            let mut logs = LOGS.lock().unwrap();
-            logs.insert("t-hata".into(), Arc::new(Mutex::new(failing_log(&t.0))));
-            ACTIVE.store(logs.len(), Ordering::Relaxed);
-        }
+        start_with_file("t-hata".into(), failing_file(&t.0), false);
         assert_eq!(active(), 2);
         // Yazılamayan kayıt bırakılır (uygulama yoksa olay atlanır); diğer kayıt sürer.
         tee("t-hata", b"veri");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        while active() != 1 && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
         assert!(!LOGS.lock().unwrap().contains_key("t-hata"));
         assert_eq!(active(), 1);
         tee("t-hata", b"tekrar");
         tee("t-iyi", b"ok");
-        assert_eq!(read(&ok), b"ok");
+        wait_read(&ok, b"ok");
         session_log_stop("t-hata".into()).unwrap();
         session_log_stop("t-iyi".into()).unwrap();
         assert_eq!(active(), 0);
-
-        // Durdururken boşaltılamayan arabellek hata döner; kayıt yine de kaldırılır.
-        let mut log = failing_log(&t.0);
-        log.out.write_all(b"arabellekte").unwrap();
-        {
-            let mut logs = LOGS.lock().unwrap();
-            logs.insert("t-son".into(), Arc::new(Mutex::new(log)));
-            ACTIVE.store(logs.len(), Ordering::Relaxed);
-        }
-        assert!(
-            session_log_stop("t-son".into())
-                .unwrap_err()
-                .starts_with("err.log.write|")
-        );
-        assert_eq!(active(), 0);
-        assert!(LOGS.lock().unwrap().is_empty());
     }
 }

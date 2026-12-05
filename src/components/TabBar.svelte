@@ -216,6 +216,14 @@
               if (e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey)) {
                 e.preventDefault();
                 menuAtElement(tab, e.currentTarget);
+              } else if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
+                e.preventDefault();
+                const delta = (e.key === "ArrowRight" ? 1 : -1) * (isRtl() ? -1 : 1);
+                const next = ordered[(i + delta + ordered.length) % ordered.length];
+                if (next) {
+                  app.activeId = next.id;
+                  strip?.querySelector<HTMLElement>(`[data-tab="${next.id}"] button`)?.focus();
+                }
               }
             }}
             onmousedown={(e) => e.button === 1 && e.preventDefault()}
@@ -228,15 +236,17 @@
               <span
                 class="size-2 shrink-0 rounded-full bg-warning"
                 data-broadcast-badge
-                title={tr("tabs.broadcasting", "Multi-exec active")}
+                title={t("tabs.broadcasting")}
               ></span>
+              <span class="sr-only">({t("tabs.broadcasting")})</span>
             {/if}
             {#if tab.bell && !active}
               <span
                 class="size-1.5 shrink-0 animate-pulse rounded-full bg-primary-500"
                 data-bell-dot
-                title={tr("tabs.activity", "New activity")}
+                title={t("tabs.activity")}
               ></span>
+              <span class="sr-only">({t("tabs.activity")})</span>
             {/if}
             {#if st}
               <span class="size-1.5 shrink-0 rounded-full {DOT[st]}" title={t(`tabs.status.${st}`)}></span>

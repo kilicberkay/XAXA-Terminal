@@ -15,13 +15,12 @@
   "snippets.executeOnEnter": "按 Enter 运行",
   "snippets.deleteTitle": "删除片段",
   "snippets.deleteConfirm": "将删除片段“{name}”。",
-  "snippets.search": "Filter snippets",
-  "snippets.searchPlaceholder": "Filter snippets…",
-  "snippets.noMatch": "No matching snippets.",
-  "snippets.confirmBroadcast": "Broadcast to all panes?",
-  "snippets.broadcastRun": "Run",
+  "snippets.search": "筛选命令片段",
+  "snippets.searchPlaceholder": "筛选命令片段…",
+  "snippets.noMatch": "没有匹配的命令片段。",
+  "snippets.confirmBroadcast": "广播到所有窗格？",
+  "snippets.broadcastRun": "运行",
   "snippets.varsHelp": "此代码片段包含变量。输入的值将原样键入终端。",
-  "snippets.varsHint": "对每次都要询问的值，请使用 {{name}}。",
   "snippets.varsRun": "发送",
   "snippets.varsTitle": "填写值"
 }

@@ -62,7 +62,7 @@
   bind:this={menu}
   role="menu"
   tabindex="-1"
-  class="menu fixed z-50"
+  class="menu fixed z-50 max-h-[calc(100vh-8px)] overflow-y-auto"
   style="left: {pos.left}px; top: {pos.top}px"
   {onkeydown}
 >

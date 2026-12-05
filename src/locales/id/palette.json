@@ -1,15 +1,15 @@
 {
-  "palette.title": "Command Palette",
-  "palette.placeholder": "Type a command, session, tab, or snippet…",
-  "palette.results": "Commands",
-  "palette.noResults": "No matching commands",
-  "palette.tabs": "Open Tabs",
-  "palette.activeTab": "Active",
-  "palette.profiles": "SSH Sessions",
+  "palette.title": "Palet Perintah",
+  "palette.placeholder": "Ketik perintah, sesi, tab, atau cuplikan…",
+  "palette.results": "Perintah",
+  "palette.noResults": "Tidak ada perintah yang cocok",
+  "palette.tabs": "Tab Terbuka",
+  "palette.activeTab": "Aktif",
+  "palette.profiles": "Sesi SSH",
   "palette.shiftSftp": "Shift+↵ SFTP",
-  "palette.snippets": "Snippets",
-  "palette.actions": "Actions",
-  "palette.toggleMultiExec": "Toggle Multi-exec",
-  "palette.on": "On",
-  "palette.off": "Off"
+  "palette.snippets": "Cuplikan",
+  "palette.actions": "Tindakan",
+  "palette.toggleMultiExec": "Alihkan eksekusi ganda",
+  "palette.on": "Aktif",
+  "palette.off": "Nonaktif"
 }

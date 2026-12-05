@@ -59,7 +59,7 @@
   "security.filePassword": "Dateipasswort",
   "security.change": "Ändern",
   "security.export": "Exportieren",
-  "security.lockNow": "Lock vault now",
+  "security.lockNow": "Tresor jetzt sperren",
   "security.remember": "Auf diesem Gerät merken",
   "security.rememberHelp": "Speichert den Tresorschlüssel (nicht Ihr Passwort) im Systemschlüsselbund (macOS-Schlüsselbund, Windows-Anmeldeinformationsverwaltung, Linux Secret Service). Der Tresor öffnet sich beim App-Start ohne Passwort und auf dem Sperrbildschirm mit einem Klick. Jeder mit Zugriff auf Ihr angemeldetes Konto kann ihn öffnen.",
   "security.rememberOn": "Der Tresorschlüssel wurde im Systemschlüsselbund gespeichert",

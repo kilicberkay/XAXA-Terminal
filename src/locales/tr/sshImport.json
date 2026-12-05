@@ -10,7 +10,6 @@
   "sshImport.empty": "~/.ssh/config dosyasında içe aktarılabilecek bir Host girdisi bulunamadı (joker karakterli girdiler atlanır).",
   "sshImport.group": "Grup",
   "sshImport.optional": "İsteğe bağlı",
-  "sshImport.select": "Seç",
   "sshImport.name": "Ad",
   "sshImport.connection": "Bağlantı",
   "sshImport.key": "Anahtar",

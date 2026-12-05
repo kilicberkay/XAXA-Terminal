@@ -131,8 +131,11 @@
     else if (e.shiftKey && e.code === "KeyZ" && inTerminal) tab && toggleZoom(tab);
     else if (e.code === "KeyB" && (e.shiftKey || !inTerminal)) app.sidebarOpen = !app.sidebarOpen;
     else if (e.shiftKey && e.code === "KeyL") lockVault();
-    else if ((e.code === "KeyK" && !e.shiftKey && !inTerminal) || (e.shiftKey && e.code === "KeyP"))
+    else if ((e.code === "KeyK" && !e.shiftKey && !inTerminal) || (e.shiftKey && e.code === "KeyP")) {
+      // Başka bir modal (<dialog open>) açıkken komut paleti açılmasın
+      if (!paletteOpen && document.querySelector("dialog[open]")) return;
       paletteOpen = !paletteOpen;
+    }
     else if (e.code === "Comma" && !e.shiftKey) app.settingsOpen = true;
     else if (!e.shiftKey && /^Digit[1-9]$/.test(e.code)) {
       const id = app.order[Number(e.code.slice(5)) - 1];
@@ -144,9 +147,13 @@
     } else if (!e.shiftKey && (e.code === "Digit0" || e.code === "Numpad0")) {
       settings.fontSize = 13;
     } else {
-      // Tarayıcıya özgü kısayollar (Kaydet/Yazdır/Yenile) terminal dışında engellenir;
+      // Tarayıcıya özgü kısayollar (Kaydet/Yazdır/Yenile) engellenir;
+      // Ctrl+Shift+R terminalde de engellenir ki WebView2 sayfayı yenileyip oturumları düşürmesin.
       // stopPropagation çağrılmaz ki açık metin düzenleyici (Ctrl+S) olayı alabilsin.
-      if (!inTerminal && (e.code === "KeyS" || (!e.shiftKey && e.code === "KeyP") || e.code === "KeyR")) {
+      if (
+        (e.shiftKey && e.code === "KeyR") ||
+        (!inTerminal && (e.code === "KeyS" || (!e.shiftKey && e.code === "KeyP") || e.code === "KeyR"))
+      ) {
         e.preventDefault();
       }
       return;

@@ -57,7 +57,7 @@
   "security.filePassword": "文件密码",
   "security.change": "更改",
   "security.export": "导出",
-  "security.lockNow": "Lock vault now",
+  "security.lockNow": "立即锁定保险库",
   "security.remember": "在此设备上记住",
   "security.rememberHelp": "将保险库密钥（而非您的密码）存储在系统钥匙串中（macOS 钥匙串、Windows 凭据管理器、Linux Secret Service）。应用启动时无需密码即可打开保险库，在锁定屏幕上一键即可打开。任何能访问您已登录帐户的人都可以打开它。",
   "security.rememberOn": "保险库密钥已存储在系统钥匙串中",

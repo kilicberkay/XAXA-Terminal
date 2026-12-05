@@ -4,6 +4,6 @@
   "tabMenu.closeAfter": "Cerrar pestañas a la derecha",
   "tabMenu.duplicate": "Duplicar",
   "tabMenu.reconnect": "Reconectar",
-  "tabMenu.closeAll": "Close all tabs",
-  "tabMenu.rename": "Rename tab"
+  "tabMenu.closeAll": "Cerrar todas las pestañas",
+  "tabMenu.rename": "Renombrar pestaña"
 }

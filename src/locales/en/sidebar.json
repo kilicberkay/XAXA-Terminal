@@ -41,7 +41,10 @@
   "sidebar.serialTitle": "Open serial port",
   "sidebar.serialDevice": "Device",
   "sidebar.serialRefresh": "Refresh port list",
-  "sidebar.serialFound": "Ports found: {count}",
+  "sidebar.serialFound": {
+    "one": "{count} serial device found",
+    "other": "{count} serial devices found"
+  },
   "sidebar.serialNone": "No ports found. Plug in the device or type its path; on Linux your user may need the dialout or uucp group.",
   "sidebar.serialBaud": "Baud rate",
   "sidebar.serialConnect": "Open"

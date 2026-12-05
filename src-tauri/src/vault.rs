@@ -60,6 +60,14 @@ impl Kdf {
             && (1..=16).contains(&self.p)
             && u64::from(self.m) * u64::from(self.t) <= (2 << 20)
     }
+
+    /// Güvenilmeyen dışa aktarma (import) dosyaları için daha sıkı bellek sınırı: m ≤ 256 MiB, m * t ≤ 512 MiB·tur.
+    fn sane_import(self) -> bool {
+        (8..=256 << 10).contains(&self.m)
+            && (1..=32).contains(&self.t)
+            && (1..=16).contains(&self.p)
+            && u64::from(self.m) * u64::from(self.t) <= (512 << 10)
+    }
 }
 
 /// Kayıtlı parola/passphrase; bellekten bırakılırken sıfırlanır.
@@ -196,7 +204,7 @@ impl Sealer {
     }
 }
 
-/// Başlık bozulması ve yanlış parola çağırana aynı `bad` hatasıyla döner.
+/// Başlık bozulması UNKNOWN_FORMAT, yanlış parola `bad` hatasıyla döner.
 fn unseal(magic: &[u8; 8], bytes: &[u8], password: &str, bad: &str) -> CmdResult<(Sealer, Payload)> {
     unseal_with(magic, bytes, |salt, kdf| derive(password, salt, kdf), bad)
 }
@@ -212,13 +220,14 @@ fn unseal_with(
         return Err(UNKNOWN_FORMAT.into());
     }
     if bytes.len() < HEADER_LEN + TAG_LEN {
-        return Err(bad.into());
+        return Err(UNKNOWN_FORMAT.into());
     }
     let (header, ciphertext) = bytes.split_at(HEADER_LEN);
     let u32_at = |i: usize| u32::from_le_bytes([header[i], header[i + 1], header[i + 2], header[i + 3]]);
     let kdf = Kdf { m: u32_at(9), t: u32_at(13), p: u32_at(17) };
-    if !kdf.sane() {
-        return Err(bad.into());
+    let kdf_ok = if magic == EXPORT_MAGIC { kdf.sane_import() } else { kdf.sane() };
+    if !kdf_ok {
+        return Err(UNKNOWN_FORMAT.into());
     }
     let mut salt = [0u8; SALT_LEN];
     salt.copy_from_slice(&header[21..21 + SALT_LEN]);
@@ -258,7 +267,14 @@ fn ensure_private_dir(dir: &Path) -> CmdResult<()> {
     builder.recursive(true);
     #[cfg(unix)]
     std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
-    builder.create(dir).map_err(|e| crate::err!("err.vault.mkdir", error = e))
+    builder.create(dir).map_err(|e| crate::err!("err.vault.mkdir", error = e))?;
+    // Mevcut klasör geniş izinlerle oluşmuşsa 0700'e sıkılaştırılır.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(dir, fs::Permissions::from_mode(0o700));
+    }
+    Ok(())
 }
 
 /// Atomik yazım: aynı klasörde 0600 geçici dosya, fsync, ardından rename.
@@ -345,6 +361,9 @@ fn merge(d: &mut Payload, incoming: &Payload) -> usize {
             continue;
         }
         let mut p = p.clone();
+        // İçe aktarılan profillerde otomatik çalışan komut ve tüneller güvenlik için temizlenir.
+        p.startup_command = None;
+        p.tunnels.clear();
         if profiles::validate(&mut p).is_err() || !seen.insert(p.id.clone()) {
             continue;
         }
@@ -361,12 +380,37 @@ fn merge(d: &mut Payload, incoming: &Payload) -> usize {
     }
 
     let mut lines: HashSet<String> = d.known_hosts.lines().map(|l| l.trim().to_string()).collect();
+    // Mevcut known_hosts'ta zaten kayıtlı olan sunucu adları toplanır: içe aktarma var olan bir
+    // sunucu için ikinci/farklı bir anahtar ekleyip MITM uyarısını bastıramasın.
+    let existing_hosts: HashSet<String> = d
+        .known_hosts
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        .flat_map(|l| {
+            let mut f = l.split_whitespace();
+            let first = f.next().unwrap_or("");
+            let host_field = if first.starts_with('@') { f.next().unwrap_or("") } else { first };
+            host_field.split(',').map(str::to_string).collect::<Vec<_>>()
+        })
+        .collect();
     for line in incoming.known_hosts.lines().map(str::trim) {
         // Sınırı aşan satırlar alınmaz; aksi halde sonraki known_hosts_update çağrıları hep başarısız olur.
         if d.known_hosts.len() + line.len() + 2 > MAX_KNOWN_HOSTS_BYTES {
             break;
         }
-        if !line.is_empty() && lines.insert(line.to_string()) {
+        if line.is_empty() || lines.contains(line) {
+            continue;
+        }
+        let mut f = line.split_whitespace();
+        let first = f.next().unwrap_or("");
+        if !first.starts_with('#') {
+            let host_field = if first.starts_with('@') { f.next().unwrap_or("") } else { first };
+            if host_field.split(',').any(|h| existing_hosts.contains(h)) {
+                continue;
+            }
+        }
+        if lines.insert(line.to_string()) {
             if !d.known_hosts.is_empty() && !d.known_hosts.ends_with('\n') {
                 d.known_hosts.push('\n');
             }
@@ -491,13 +535,24 @@ impl Vault {
     }
 
     /// Her zaman dosyadan doğrular (açıkken de); yanlış parolada `fails` artar.
+    /// Ana dosya bozuksa (biçim/JSON hatası) `.bak` yedeğiyle açmayı otomatik dener.
     fn unlock(&mut self, password: &str) -> CmdResult<()> {
         let bytes = match fs::read(self.path()) {
             Ok(b) => b,
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Err("err.vault.notFound".into()),
             Err(e) => return Err(crate::err!("err.vault.read", error = e)),
         };
-        match unseal(VAULT_MAGIC, &bytes, password, WRONG_PASSWORD) {
+        let res = match unseal(VAULT_MAGIC, &bytes, password, WRONG_PASSWORD) {
+            Err(ref e) if e == UNKNOWN_FORMAT || e == "err.vault.payload" => {
+                if let Ok(bak) = fs::read(self.backup_path()) {
+                    unseal(VAULT_MAGIC, &bak, password, WRONG_PASSWORD)
+                } else {
+                    Err(e.clone())
+                }
+            }
+            other => other,
+        };
+        match res {
             Ok((sealer, data)) => {
                 self.open = Some(Unlocked { sealer, data });
                 self.fails = 0;
@@ -513,13 +568,24 @@ impl Vault {
     }
 
     /// Hatırlanan anahtarla açar; anahtar bu kasaya ait değilse (parola değişmiş, kasa sıfırlanmış) REMEMBER_STALE.
+    /// Ana dosya bozuksa `.bak` yedeğiyle açmayı dener; bozuk dosyada hatırlanan anahtar silinmez.
     fn unlock_with_key(&mut self, key: &[u8; 32]) -> CmdResult<()> {
         let bytes = match fs::read(self.path()) {
             Ok(b) => b,
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Err("err.vault.notFound".into()),
             Err(e) => return Err(crate::err!("err.vault.read", error = e)),
         };
-        let (sealer, data) = unseal_with(VAULT_MAGIC, &bytes, |_, _| Ok(Zeroizing::new(*key)), REMEMBER_STALE)?;
+        let res = match unseal_with(VAULT_MAGIC, &bytes, |_, _| Ok(Zeroizing::new(*key)), REMEMBER_STALE) {
+            Err(ref e) if e == UNKNOWN_FORMAT || e == "err.vault.payload" => {
+                if let Ok(bak) = fs::read(self.backup_path()) {
+                    unseal_with(VAULT_MAGIC, &bak, |_, _| Ok(Zeroizing::new(*key)), REMEMBER_STALE)
+                } else {
+                    Err(e.clone())
+                }
+            }
+            other => other,
+        };
+        let (sealer, data) = res?;
         self.open = Some(Unlocked { sealer, data });
         self.fails = 0;
         Ok(())
@@ -559,7 +625,22 @@ impl Vault {
     fn reset(&mut self) -> CmdResult<()> {
         self.open = None;
         self.fails = 0;
-        for p in [self.path(), self.backup_path(), self.legacy_profiles(), self.legacy_known_hosts()] {
+        // Bozuk/yanlışlıkla sıfırlanan kasanın kurtarılabilmesi için silmek yerine zaman damgalı yedek olarak taşınır.
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        for p in [self.path(), self.backup_path()] {
+            if p.exists() {
+                let mut archived = p.as_os_str().to_os_string();
+                archived.push(format!(".reset-{stamp}"));
+                let _ = fs::rename(&p, &archived);
+                if p.exists() {
+                    remove_if_exists(&p)?;
+                }
+            }
+        }
+        for p in [self.legacy_profiles(), self.legacy_known_hosts()] {
             remove_if_exists(&p)?;
         }
         Ok(())
@@ -747,7 +828,7 @@ mod keychain {
     }
 
     pub fn store(key: &[u8; 32]) -> CmdResult<()> {
-        let hex = Zeroizing::new(super::hex_encode(key));
+        let hex = super::hex_encode(key);
         entry()?.set_password(&hex).map_err(|e| crate::err!("err.vault.keychain", error = e))
     }
 
@@ -767,8 +848,14 @@ mod keychain {
     }
 }
 
-fn hex_encode(b: &[u8; 32]) -> String {
-    b.iter().map(|x| format!("{x:02x}")).collect()
+fn hex_encode(b: &[u8; 32]) -> Zeroizing<String> {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut buf = Zeroizing::new([0u8; 64]);
+    for (i, &byte) in b.iter().enumerate() {
+        buf[i * 2] = HEX[(byte >> 4) as usize];
+        buf[i * 2 + 1] = HEX[(byte & 0x0f) as usize];
+    }
+    Zeroizing::new(String::from_utf8(buf.to_vec()).unwrap_or_default())
 }
 
 /// Bozuk değer None: çağıran "hatırlanan anahtar yok" gibi davranır
@@ -959,17 +1046,21 @@ mod tests {
             bad[offset] ^= 1;
             fs::write(v.path(), &bad).unwrap();
             let mut fresh = vault_in(&t);
-            assert_eq!(fresh.unlock(PW).unwrap_err(), WRONG_PASSWORD, "bayt {offset}");
+            let err = fresh.unlock(PW).unwrap_err();
+            assert!(
+                err == WRONG_PASSWORD || (offset < salt_offset && err == UNKNOWN_FORMAT),
+                "bayt {offset}: {err}"
+            );
             assert_eq!(fs::read(v.path()).unwrap(), bad);
         }
-        // Aşırı bellek parametresi KDF çalıştırılmadan reddedilir.
+        // Aşırı bellek parametresi KDF çalıştırılmadan UNKNOWN_FORMAT ile reddedilir.
         let mut bad = good.clone();
         bad[m_offset..m_offset + 4].copy_from_slice(&(2u32 << 20).to_le_bytes());
         fs::write(v.path(), &bad).unwrap();
-        assert_eq!(vault_in(&t).unlock(PW).unwrap_err(), WRONG_PASSWORD);
+        assert_eq!(vault_in(&t).unlock(PW).unwrap_err(), UNKNOWN_FORMAT);
         // Kesilmiş dosya
         fs::write(v.path(), &good[..HEADER_LEN]).unwrap();
-        assert_eq!(vault_in(&t).unlock(PW).unwrap_err(), WRONG_PASSWORD);
+        assert_eq!(vault_in(&t).unlock(PW).unwrap_err(), UNKNOWN_FORMAT);
         // Başka magic
         fs::write(v.path(), b"not a vault file at all").unwrap();
         assert_eq!(vault_in(&t).unlock(PW).unwrap_err(), UNKNOWN_FORMAT);
@@ -1265,20 +1356,21 @@ mod tests {
             for bit in [0x01u8, 0x80] {
                 let mut bad = good.clone();
                 bad[i] ^= bit;
-                let want = if i <= 8 {
-                    UNKNOWN_FORMAT
+                let err = unseal_err(&bad, PW);
+                if i <= 8 {
+                    assert_eq!(err.as_deref(), Some(UNKNOWN_FORMAT), "bayt {i} bit {bit:#x}");
+                } else if i < 21 {
+                    assert!(
+                        matches!(err.as_deref(), Some(UNKNOWN_FORMAT) | Some(WRONG_PASSWORD)),
+                        "bayt {i} bit {bit:#x}: {err:?}"
+                    );
                 } else {
-                    WRONG_PASSWORD
-                };
-                assert_eq!(
-                    unseal_err(&bad, PW).as_deref(),
-                    Some(want),
-                    "bayt {i} bit {bit:#x}"
-                );
+                    assert_eq!(err.as_deref(), Some(WRONG_PASSWORD), "bayt {i} bit {bit:#x}");
+                }
             }
         }
         for n in 0..good.len() {
-            let want = if n < 9 {
+            let want = if n < HEADER_LEN + TAG_LEN {
                 UNKNOWN_FORMAT
             } else {
                 WRONG_PASSWORD

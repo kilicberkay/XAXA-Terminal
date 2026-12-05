@@ -14,7 +14,7 @@
   "home.recent": "الأخيرة",
   "home.noRecent": "لم يتم الاتصال بأي جلسة بعد.",
   "home.shortcuts": "الاختصارات",
-  "home.keyCommandPalette": "Command palette",
-  "home.keyPrevTab": "Previous tab",
-  "home.keyLockVault": "Lock vault"
+  "home.keyCommandPalette": "لوحة الأوامر",
+  "home.keyPrevTab": "التبويب السابق",
+  "home.keyLockVault": "قفل الخزنة"
 }

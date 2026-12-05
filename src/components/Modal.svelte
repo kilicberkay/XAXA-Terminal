@@ -53,14 +53,14 @@
   {#if open}
     <div class="flex max-h-[85vh] flex-col">
       <div class="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-line pe-2 ps-4">
-        <h2 class="truncate text-sm font-semibold text-fg-strong">{title}</h2>
+        <h2 class="truncate text-sm font-semibold text-fg-strong" title={title}>{title}</h2>
         <button type="button" class="btn-icon" aria-label={t("common.close")} title={t("common.closeEsc")} onclick={requestClose}>
           <Icon name="x" />
         </button>
       </div>
       <div class="min-h-0 flex-1 {flush ? 'overflow-hidden' : 'overflow-auto p-4'} text-sm">{@render children()}</div>
       {#if footer}
-        <div class="flex shrink-0 justify-end gap-2 border-t border-line bg-page/40 px-4 py-3">{@render footer()}</div>
+        <div class="flex shrink-0 flex-wrap justify-end gap-2 border-t border-line bg-page/40 px-4 py-3">{@render footer()}</div>
       {/if}
     </div>
   {/if}

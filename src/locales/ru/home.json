@@ -14,7 +14,7 @@
   "home.recent": "Недавние",
   "home.noRecent": "Подключений пока не было.",
   "home.shortcuts": "Сочетания клавиш",
-  "home.keyCommandPalette": "Command palette",
-  "home.keyPrevTab": "Previous tab",
-  "home.keyLockVault": "Lock vault"
+  "home.keyCommandPalette": "Палитра команд",
+  "home.keyPrevTab": "Предыдущая вкладка",
+  "home.keyLockVault": "Заблокировать хранилище"
 }

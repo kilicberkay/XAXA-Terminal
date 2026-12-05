@@ -12,7 +12,6 @@
   "sshImport.empty": "No importable Host entries found in ~/.ssh/config (entries with wildcards are skipped).",
   "sshImport.group": "Group",
   "sshImport.optional": "Optional",
-  "sshImport.select": "Select",
   "sshImport.name": "Name",
   "sshImport.connection": "Connection",
   "sshImport.key": "Key",

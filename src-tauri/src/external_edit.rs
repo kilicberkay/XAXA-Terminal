@@ -1,5 +1,5 @@
 //! Harici editör: geçici yerel kopyayı izler, otomatik yükler veya inceleme için bekletir.
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -86,7 +86,19 @@ pub struct ReviewPreview {
 #[derive(Default)]
 pub struct EditState {
     edits: Mutex<HashMap<String, Edit>>,
-    opening: AsyncMutex<()>,
+    /// Aynı anda aynı uzak dosyanın iki kez açılmasını engeller; farklı dosyalar/bağlantılar birbirini beklemez.
+    opening: Mutex<HashSet<(String, String)>>,
+}
+
+struct OpeningGuard<'a> {
+    set: &'a Mutex<HashSet<(String, String)>>,
+    key: (String, String),
+}
+
+impl Drop for OpeningGuard<'_> {
+    fn drop(&mut self) {
+        self.set.lock().unwrap().remove(&self.key);
+    }
 }
 
 /// İzleme görevi bayrağı en geç bir turda görür; süren bir yükleme (rename adımları) yarıda kesilmez.
@@ -166,27 +178,47 @@ pub async fn external_edit_open(
     }
     let local_name = sanitize_temp_name(name);
 
-    let _opening = edits.opening.lock().await;
-    let s = sftp::session(&ssh, &st, &conn_id).await?;
-    let target = if review {
-        Some(s.canonicalize(&remote_path).await.map_err(sftp_err)?)
-    } else {
-        None
+    let open_key = (conn_id.clone(), remote_path.clone());
+    {
+        let mut opening = edits.opening.lock().unwrap();
+        if !opening.insert(open_key.clone()) {
+            return Err("err.editor.alreadyOpen".into());
+        }
+    }
+    let _opening_guard = OpeningGuard {
+        set: &edits.opening,
+        key: open_key,
     };
+
     {
         let active = edits.edits.lock().unwrap();
-        if let Some((id, edit)) = active.iter().find(|(_, edit)| {
-            edit.info.conn_id == conn_id && edit.info.remote_path == remote_path
-                && (review || edit.review.is_some())
-        }) {
-            if review && edit.review.is_some() {
+        if let Some((id, edit)) = active
+            .iter()
+            .find(|(_, edit)| edit.info.conn_id == conn_id && edit.info.remote_path == remote_path)
+        {
+            // Aynı kipte (normal veya inceleme) zaten açıksa yeni kopya açmak yerine mevcut kopyayı öne getir.
+            if review == edit.review.is_some() {
                 launch(editor.as_deref(), &edit.dir.join(&local_name))?;
                 return Ok(id.clone());
             }
             return Err("err.editor.alreadyOpen".into());
         }
     }
-    let meta = s.metadata(&remote_path).await.map_err(sftp_err)?;
+
+    let s = sftp::session(&ssh, &st, &conn_id).await?;
+    let target = if review {
+        Some(
+            s.canonicalize(&remote_path)
+                .await
+                .map_err(|e| sftp::session_err(&st, &conn_id, &s, e))?,
+        )
+    } else {
+        None
+    };
+    let meta = s
+        .metadata(&remote_path)
+        .await
+        .map_err(|e| sftp::session_err(&st, &conn_id, &s, e))?;
     if meta.is_dir() {
         return Err("err.editor.folder".into());
     }
@@ -384,11 +416,28 @@ async fn upload(app: &AppHandle, info: &EditInfo, local: &Path) -> CmdResult<()>
     sftp::write_file(&s, info.remote_path.clone(), &data).await
 }
 
-type Stamp = (SystemTime, u64);
+type Stamp = (SystemTime, u64, u64);
 
 async fn stamp(p: &Path) -> Option<Stamp> {
     let m = tokio::fs::metadata(p).await.ok()?;
-    Some((m.modified().ok()?, m.len()))
+    let modified = m.modified().ok()?;
+    let len = m.len();
+    // 1-2 sn mtime çözünürlüklü dosya sistemlerinde (FAT/ağ dizinleri) aynı saniyedeki
+    // aynı boyutlu değişiklikleri de yakalamak için içerik özeti (FNV-1a) hesaplanır.
+    let mut file = tokio::fs::File::open(p).await.ok()?;
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut buf = [0u8; 16 * 1024];
+    loop {
+        let n = file.read(&mut buf).await.ok()?;
+        if n == 0 {
+            break;
+        }
+        for &b in &buf[..n] {
+            hash ^= u64::from(b);
+            hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+    }
+    Some((modified, len, hash))
 }
 
 /// (mtime, boyut) her saniye yoklanır; değişiklik SETTLE süresince sabit kalınca dosya geri yüklenir.
@@ -521,7 +570,10 @@ fn runs_when_opened_for(name: &str, os: &str) -> bool {
             "command", "app", "terminal", "workflow", "scpt", "scptd", "applescript", "action",
             "pkg", "mpkg", "dmg", "inetloc", "webloc",
         ],
-        _ => &["desktop", "appimage"],
+        _ => &[
+            "desktop", "appimage", "exe", "msi", "jar", "sh", "bash", "zsh", "csh", "ksh",
+            "bat", "cmd", "com", "scr", "vbs", "ps1", "deb", "rpm", "flatpakref", "run",
+        ],
     };
     risky.contains(&ext.as_str())
 }

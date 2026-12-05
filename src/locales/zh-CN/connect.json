@@ -24,5 +24,5 @@
   "connect.viaJump": "将通过此跳板机连接到目标服务器。",
   "connect.saveToVault": "保存到保管库",
   "connect.connect": "连接",
-  "connect.copyFingerprint": "Copy fingerprint"
+  "connect.copyFingerprint": "复制指纹"
 }

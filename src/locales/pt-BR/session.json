@@ -18,6 +18,5 @@
   "session.logStartFailed": "Não foi possível iniciar a gravação: {error}",
   "session.jumpHost": "host de salto",
   "session.labeledError": "{label}: {error}",
-  "session.serialTitle": "Serial",
   "session.tunnelFailed": "Não foi possível iniciar o túnel salvo na porta {port}: {error}"
 }

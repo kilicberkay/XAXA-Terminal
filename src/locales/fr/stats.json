@@ -38,11 +38,11 @@
   "stats.sessions": "Sessions",
   "stats.diskTitle": "{mount} : {value} utilisé ({pct}) · {used} / {total}",
   "stats.diskUsage": "Utilisation du disque {mount}",
-  "stats.details": "Server details",
-  "stats.toggleDetails": "Toggle server details",
-  "stats.refresh": "Refresh",
-  "stats.load1m": "Load 1m",
-  "stats.network": "Network",
-  "stats.uptimeLabel": "Uptime",
-  "stats.disks": "Disks"
+  "stats.details": "Détails du serveur",
+  "stats.toggleDetails": "Afficher/masquer les détails du serveur",
+  "stats.refresh": "Actualiser",
+  "stats.load1m": "Charge 1m",
+  "stats.network": "Réseau",
+  "stats.uptimeLabel": "Temps actif",
+  "stats.disks": "Disques"
 }

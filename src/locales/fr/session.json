@@ -18,6 +18,5 @@
   "session.logStartFailed": "Impossible de démarrer l’enregistrement : {error}",
   "session.jumpHost": "hôte de rebond",
   "session.labeledError": "{label} : {error}",
-  "session.serialTitle": "Série",
   "session.tunnelFailed": "Le tunnel enregistré sur le port {port} n'a pas pu démarrer : {error}"
 }

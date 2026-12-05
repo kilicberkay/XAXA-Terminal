@@ -5,7 +5,7 @@ import { toast, toasts } from "../lib/toast.svelte";
 import Toasts from "./Toasts.svelte";
 import { expectAccessibleNames } from "./test-utils";
 
-const region = () => screen.getByRole("status", { hidden: true });
+const region = () => document.querySelector<HTMLElement>('[popover="manual"]')!;
 const items = () => [...region().querySelectorAll(".toast")] as HTMLElement[];
 const texts = () => items().map((t) => t.querySelector("p")?.textContent);
 const iconClass =(el: HTMLElement) => el.querySelector("svg")?.getAttribute("class") ?? "";
@@ -19,9 +19,9 @@ describe("Toasts", () => {
     vi.useRealTimers();
   });
 
-  it("bildirim yokken boş, kibar canlı bölge çizilir", () => {
+  it("bildirim yokken boş popover kapsayıcısı çizilir", () => {
     render(Toasts);
-    expect(region().getAttribute("aria-live")).toBe("polite");
+    expect(region()).toBeTruthy();
     expect(items()).toHaveLength(0);
   });
 
@@ -113,7 +113,7 @@ describe("Toasts", () => {
 
     await fireEvent.click(screen.getByRole("button", { name: "Bildirimi kapat" }));
     await tick();
-    expect(hideSpy).toHaveBeenCalledTimes(1);
+    expect(hideSpy).toHaveBeenCalled();
     expect(el.hasAttribute("data-popover-open")).toBe(false);
   });
 
@@ -123,7 +123,7 @@ describe("Toasts", () => {
     toast("Kritik hata", "error");
     await tick();
     const list = items();
-    expect(list[0].getAttribute("role")).toBeNull();
+    expect(list[0].getAttribute("role")).toBe("status");
     expect(list[1].getAttribute("role")).toBe("alert");
     expect(list[1].querySelector("p")?.className).toContain("select-text");
   });

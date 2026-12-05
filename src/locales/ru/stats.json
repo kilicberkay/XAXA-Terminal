@@ -41,11 +41,11 @@
   "stats.sessions": "Сеансы",
   "stats.diskTitle": "{mount}: занято {value} ({pct}) · {used} / {total}",
   "stats.diskUsage": "Использование диска {mount}",
-  "stats.details": "Server details",
-  "stats.toggleDetails": "Toggle server details",
-  "stats.refresh": "Refresh",
-  "stats.load1m": "Load 1m",
-  "stats.network": "Network",
-  "stats.uptimeLabel": "Uptime",
-  "stats.disks": "Disks"
+  "stats.details": "Сведения о сервере",
+  "stats.toggleDetails": "Показать/скрыть сведения о сервере",
+  "stats.refresh": "Обновить",
+  "stats.load1m": "Нагр. 1м",
+  "stats.network": "Сеть",
+  "stats.uptimeLabel": "Время работы",
+  "stats.disks": "Диски"
 }

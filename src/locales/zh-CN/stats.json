@@ -32,11 +32,11 @@
   "stats.sessions": "会话",
   "stats.diskTitle": "{mount}：已用 {value}（{pct}）· {used} / {total}",
   "stats.diskUsage": "{mount} 磁盘使用率",
-  "stats.details": "Server details",
-  "stats.toggleDetails": "Toggle server details",
-  "stats.refresh": "Refresh",
-  "stats.load1m": "Load 1m",
-  "stats.network": "Network",
-  "stats.uptimeLabel": "Uptime",
-  "stats.disks": "Disks"
+  "stats.details": "服务器详情",
+  "stats.toggleDetails": "切换服务器详情",
+  "stats.refresh": "刷新",
+  "stats.load1m": "1分钟负载",
+  "stats.network": "网络",
+  "stats.uptimeLabel": "运行时间",
+  "stats.disks": "磁盘"
 }

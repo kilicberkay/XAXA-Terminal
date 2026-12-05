@@ -4,5 +4,5 @@
   "termMenu.selectAll": "全选",
   "termMenu.find": "查找…",
   "termMenu.clear": "清屏",
-  "termMenu.reset": "Reset terminal"
+  "termMenu.reset": "重置终端"
 }

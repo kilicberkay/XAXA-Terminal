@@ -66,11 +66,11 @@
     --fg-2: var(--color-zinc-800);
     --fg-3: var(--color-zinc-700);
     --subtle: var(--color-zinc-600);
-    --muted: oklch(54% 0.016 285.938);
+    --muted: oklch(48% 0.016 285.938);
     --link: var(--color-primary-700);
     --danger: var(--color-red-600);
     --warning: var(--color-amber-700);
-    --success: var(--color-emerald-600);
+    --success: var(--color-emerald-700);
     --surface: var(--color-white);
     /* Menü, toast, açılır yüzeyler: koyu temada surface'tan bir kademe açık */
     --raised: var(--color-white);

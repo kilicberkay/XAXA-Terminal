@@ -19,7 +19,7 @@ import { fillSnippet, LEGACY_SNIPPETS_KEY, mergeSnippets, parseSnippets, snippet
 import { t as tr } from "./i18n.svelte";
 import { errorText, toast } from "./toast.svelte";
 import { settings } from "./settings.svelte";
-import { dropConnTransfers } from "./transfers.svelte";
+import { dropConnTransfers, pauseConnTransfers, rebindConnTransfers } from "./transfers.svelte";
 
 export type TabKind = "local" | "ssh" | "sftp" | "forwards" | "serial";
 export type Status = "connecting" | "connected" | "closed";
@@ -188,9 +188,9 @@ export async function vaultOpened(): Promise<void> {
   const el = focusBeforeLock;
   focusBeforeLock = null;
   if (el instanceof HTMLElement) void tick().then(() => el.isConnected && el.focus());
-  await Promise.all([loadProfiles(), loadSnippets()]);
+  const [profilesOk] = await Promise.all([loadProfiles(), loadSnippets()]);
   if (gen !== vaultGen || app.vault !== "unlocked") return;
-  void restoreSession();
+  if (profilesOk) void restoreSession();
 }
 
 export function lockVault(): void {
@@ -263,16 +263,18 @@ export async function saveSnippets(next: Snippet[]): Promise<boolean> {
 
 // ---- Profiller ve kabuklar ----
 
-export async function loadProfiles(): Promise<void> {
+export async function loadProfiles(): Promise<boolean> {
   const gen = vaultGen;
   try {
     const profiles = await api.profilesList();
-    if (gen !== vaultGen) return;
+    if (gen !== vaultGen) return false;
     app.profiles = profiles;
+    return true;
   } catch (e) {
-    if (gen !== vaultGen) return;
+    if (gen !== vaultGen) return false;
     app.profiles = [];
     toast(tr("session.profilesLoadFailed", { error: errorText(e) }), "error");
+    return false;
   }
 }
 
@@ -297,13 +299,13 @@ export function forgetRecent(id: string): void {
 
 // ---- Sekmeler ----
 
-const newPane = (): Pane => ({
+const newPane = (joined = !app.multiExec): Pane => ({
   id: uid(),
   key: 0,
   termId: null,
   exited: false,
   exitCode: null,
-  joined: true,
+  joined,
   cwd: null,
   logging: false,
   searchSeq: 0,
@@ -520,7 +522,8 @@ export function splitPane(tab: Tab, orientation?: "row" | "col"): void {
   if (tab.panes.length >= MAX_PANES) return toast(tr("session.maxPanes", { max: MAX_PANES }));
   if (tab.kind === "ssh" && tabStatus(tab) !== "connected") return toast(tr("session.splitNeedsConnection"));
   if (orientation) tab.orientation = orientation;
-  const p = newPane();
+  const current = focusedPane(tab);
+  const p = newPane(current ? current.joined : !app.multiExec);
   tab.panes.push(p);
   tab.focusedPane = p.id;
   tab.zoomed = null;
@@ -667,8 +670,12 @@ export async function runSnippet(command: string, execute: boolean, name = ""): 
     if (!values) return;
     command = fillSnippet(command, values);
   }
+  // Diyalog açıkken sekme veya odak değişmiş olabilir: güncel odaklı bölmeyi yeniden al
+  const targetTab = activeTab();
+  const targetPane = targetTab && focusedPane(targetTab);
+  if (!targetPane?.termId) return toast(tr("session.openTerminalFirst"));
   // Gruptan çıkarılmış odaklı bölmeden çalıştırılan komut diğer sunuculara gitmesin
-  sendInput(pane, command.replace(/\r?\n/g, "\r") + (execute ? "\r" : ""));
+  sendInput(targetPane, command.replace(/\r?\n/g, "\r") + (execute ? "\r" : ""));
 }
 
 // ---- Profil ekleri: renk, başlangıç komutu, kayıtlı tüneller ----
@@ -756,7 +763,10 @@ function attachConn(tab: Tab, connId: string, profileId: string | null): void {
   const old = tab.connId;
   tab.connId = connId;
   for (const p of tab.panes) resetPane(p);
-  if (old) releaseConn(old);
+  if (old) {
+    rebindConnTransfers(old, connId);
+    releaseConn(old);
+  }
   startSavedTunnels(tab, connId);
 }
 
@@ -771,7 +781,8 @@ export function handleSshClosed(e: SshClosedEvent): void {
   const c = app.connections[e.connId];
   if (!c || c.status === "closed") return;
   c.status = "closed";
-  dropConnTransfers(e.connId);
+  // Geçici kopmada aktarım kuyruğu ve .part dosyaları korunur; sekme kapanınca (releaseConn) silinir.
+  pauseConnTransfers(e.connId);
   toast(
     e.reason
       ? tr("session.connectionLostReason", { label: c.label, reason: errorText(e.reason) })
