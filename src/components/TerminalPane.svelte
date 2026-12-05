@@ -574,7 +574,7 @@
     };
   });
 
-  // Aktif sekmedeki görünür bölmeler yalnızca WebGL bağlamı tutar (≤4 bağlam; arka plan sekmeleri DOM'a döner)
+  // Aktif sekmedeki görünür bölmeler yalnızca WebGL bağlamı tutar (≤9 bağlam; arka plan sekmeleri DOM'a döner)
   let webgl: WebglAddon | undefined;
   let webglFailed = false;
   let pasteDialogEl: HTMLDivElement | undefined = $state();

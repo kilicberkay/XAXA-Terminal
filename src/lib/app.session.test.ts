@@ -93,10 +93,10 @@ describe("oturum kaydı (xaxa.session)", () => {
     await persist();
     expect(saved()).toEqual({
       tabs: [
-        { kind: "forwards", shell: null, profileId: null, panes: 0, orientation: "row", sidePanel: true },
-        { kind: "local", shell: "/bin/zsh", profileId: null, panes: 2, orientation: "col", sidePanel: false },
-        { kind: "ssh", shell: null, profileId: "p1", panes: 1, orientation: "row", sidePanel: true },
-        { kind: "sftp", shell: null, profileId: "p1", panes: 0, orientation: "row", sidePanel: true },
+        { kind: "forwards", shell: null, profileId: null, panes: 0, layout: { cols: 1, rows: 1 }, sidePanel: true },
+        { kind: "local", shell: "/bin/zsh", profileId: null, panes: 2, layout: { cols: 1, rows: 2 }, sidePanel: false },
+        { kind: "ssh", shell: null, profileId: "p1", panes: 1, layout: { cols: 1, rows: 1 }, sidePanel: true },
+        { kind: "sftp", shell: null, profileId: "p1", panes: 0, layout: { cols: 1, rows: 1 }, sidePanel: true },
       ],
       active: 2,
     });
@@ -180,7 +180,7 @@ describe("geri yükleme", () => {
       ["forwards", "Port yönlendirme", null],
     ]);
     const ssh = tab(4);
-    expect(ssh).toMatchObject({ orientation: "col", sidePanel: false, connId: "c1" });
+    expect(ssh).toMatchObject({ layout: { cols: 1, rows: 3 }, sidePanel: false, connId: "c1" });
     expect(ssh.panes).toHaveLength(3);
     expect(tab(5)).toMatchObject({ sidePanel: false, connId: "c1" });
     expect(a.io.of("ssh_connect")).toHaveLength(1); // SFTP açık bağlantıyı kullandı
@@ -199,7 +199,22 @@ describe("geri yükleme", () => {
     await unlock();
     expect(tab().panes).toHaveLength(n);
     expect(new Set(tab().panes.map((p) => p.id)).size).toBe(n);
-    expect(tab()).toMatchObject({ orientation: "row", sidePanel: true });
+    expect(tab()).toMatchObject({ layout: { cols: n, rows: 1 }, sidePanel: true });
+  });
+
+  it.each([
+    [{ cols: 2, rows: 2, main: true }, 3, { cols: 2, rows: 2, main: true }, 3],
+    [{ cols: 3, rows: 3 }, 9, { cols: 3, rows: 3 }, 9],
+    [{ cols: 3, rows: 3 }, 4, { cols: 3, rows: 2 }, 4],
+    [{ cols: 2, rows: 2 }, 7, { cols: 2, rows: 2 }, 4],
+    [{ cols: 5, rows: 1 }, 2, { cols: 2, rows: 1 }, 2],
+    [{ cols: 3, rows: 2, main: true }, 2, { cols: 2, rows: 1 }, 2],
+    [{ cols: "2", rows: 2 }, 2, { cols: 2, rows: 1 }, 2],
+  ])("düzen %j, %d bölme → %j, %d bölme", async (layout, panes, want, n) => {
+    store([{ kind: "local", shell: null, panes, layout, sidePanel: true }]);
+    await unlock();
+    expect(tab().layout).toEqual(want);
+    expect(tab().panes).toHaveLength(n);
   });
 
   it("seri port sekmesi aygıt ve hızla saklanır; aygıt takılı değilse geri yüklenmez", async () => {
