@@ -16,7 +16,7 @@ const tabs = By.css("header [data-tab]");
 let d = null;
 
 /** Hata olursa ekran görüntüsü alan test adımı */
-const step = (name, fn, opts = {}) => test(name, opts, () => h.shotOnFail(() => d, name, fn));
+const step = (name, fn, opts = {}) => test(name, opts, (context) => h.shotOnFail(() => d, name, () => fn(context)));
 
 async function restart() {
   await h.quit(d);
@@ -241,11 +241,22 @@ describe("SSH (gerçek OpenSSH sunucusu)", { skip: skipSsh }, () => {
     assert.ok(await h.searchTerminal(d, "silindi-42", 30_000));
   });
 
-  step("SFTP çift panelinde fareyle yükleme ve indirme", async () => {
+  step("SFTP çift panelinde fareyle yükleme ve indirme", async (context) => {
     const local = mkdtempSync(join(tmpdir(), "xaxa-sftp-"));
     const downloadDir = join(local, "indirilen");
     const name = `${dir}-aktarim.txt`;
     const payload = "Çift panel aktarımı\n";
+    const uploadDialog = 'dialog[aria-label="Yüklemeyi onayla"]';
+    const downloadDialog = 'dialog[aria-label="İndirmeyi onayla"]';
+    context.after(async () => {
+      rmSync(local, { recursive: true, force: true });
+      const openConfirm = `${uploadDialog}[open], ${downloadDialog}[open]`;
+      if ((await d.findElements(By.css(openConfirm))).length) {
+        await d.actions().sendKeys(Key.ESCAPE).perform();
+        await waitFor(async () => !(await d.findElements(By.css(openConfirm))).length);
+      }
+      await h.typeInTerminal(d, `rm -f -- ${name}\n`);
+    });
     mkdirSync(downloadDir);
     writeFileSync(join(local, name), payload);
     const fileCell = (side) => By.css(`table[aria-label="${side} dosya listesi"] td[title="${name}"]`);
@@ -263,20 +274,19 @@ describe("SSH (gerçek OpenSSH sunucusu)", { skip: skipSsh }, () => {
       await input.sendKeys(Key.ENTER);
     };
 
-    try {
-      await click(d, label("Yerel paneli göster"));
-      await localPath(local);
-      await drag("Yerel", "Uzak");
-      await visible(d, fileCell("Uzak"));
-      await localPath(downloadDir);
-      await drag("Uzak", "Yerel");
-      await visible(d, fileCell("Yerel"));
-      assert.equal(readFileSync(join(downloadDir, name), "utf8"), payload);
-      await click(d, label("Yerel paneli göster"));
-    } finally {
-      rmSync(local, { recursive: true, force: true });
-      await h.typeInTerminal(d, `rm -f -- ${name}\n`);
-    }
+    await click(d, label("Yerel paneli göster"));
+    await localPath(local);
+    await drag("Yerel", "Uzak");
+    const upload = await visible(d, By.css(uploadDialog));
+    await upload.findElement(By.xpath('.//button[normalize-space()="1 öğeyi yükle"]')).click();
+    await visible(d, fileCell("Uzak"));
+    await localPath(downloadDir);
+    await drag("Uzak", "Yerel");
+    const download = await visible(d, By.css(downloadDialog));
+    await download.findElement(By.xpath('.//button[normalize-space()="1 öğeyi indir"]')).click();
+    await visible(d, fileCell("Yerel"));
+    assert.equal(readFileSync(join(downloadDir, name), "utf8"), payload);
+    await click(d, label("Yerel paneli göster"));
   });
 
   step("known_hosts: kayıt listelenir ve kaldırılır", async () => {

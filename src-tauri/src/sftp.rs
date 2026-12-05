@@ -481,6 +481,7 @@ async fn pump<R, W>(
     dst: &mut W,
     prog: &mut Progress<'_>,
     current: &str,
+    part_valid: &mut bool,
 ) -> CmdResult<()>
 where
     R: AsyncRead + Unpin,
@@ -497,10 +498,25 @@ where
             break;
         }
         prog.limit.take(n).await;
-        dst.write_all(&buf[..n]).await.map_err(io_err)?;
+        write_part(dst, &buf[..n], part_valid).await?;
         prog.add(n, current)?;
     }
-    dst.shutdown().await.map_err(io_err)
+    Ok(())
+}
+
+async fn write_part<W: AsyncWrite + Unpin>(dst: &mut W, data: &[u8], part_valid: &mut bool) -> CmdResult<()> {
+    dst.write_all(data).await.map_err(|err| {
+        *part_valid = false;
+        io_err(err)
+    })
+}
+
+/// Duraklatma veya okuma hatası sonrası da bekleyen yazılar bitmeden parça kullanılmamalı.
+async fn finish_part<W: AsyncWrite + Unpin>(dst: &mut W, part_valid: &mut bool) -> CmdResult<()> {
+    dst.shutdown().await.map_err(|err| {
+        *part_valid = false;
+        io_err(err)
+    })
 }
 
 /// Aktarım planı: oluşturulacak klasörler ve (kaynak, hedef, boyut) dosyaları.
@@ -627,6 +643,7 @@ pub async fn sftp_download(
                 ),
             };
             let mut owned = existed;
+            let mut part_valid = true;
             let r = async {
                 let mut src = s.open(rp.as_str()).await.map_err(sftp_err)?;
                 let mut offset = 0;
@@ -649,39 +666,44 @@ pub async fn sftp_download(
                     owned = true;
                     file
                 };
-                if !existed
-                    && resume
-                    && let Ok(m) = tokio::fs::symlink_metadata(lp).await
-                    && m.is_file()
-                    && m.len() > 0
-                    && m.len() < *size
-                {
-                    let input = tokio::fs::File::open(lp).await.map_err(io_err)?;
-                    if let Some(copied) =
-                        copy_prefix(input, &mut src, &mut dst, m.len(), &prog, true).await?
+                let copy = async {
+                    if !existed
+                        && resume
+                        && let Ok(m) = tokio::fs::symlink_metadata(lp).await
+                        && m.is_file()
+                        && m.len() > 0
+                        && m.len() < *size
                     {
-                        offset = copied;
-                    } else {
-                        dst.set_len(0).await.map_err(io_err)?;
-                        dst.seek(std::io::SeekFrom::Start(0))
-                            .await
-                            .map_err(io_err)?;
+                        let input = tokio::fs::File::open(lp).await.map_err(io_err)?;
+                        if let Some(copied) =
+                            copy_prefix(input, &mut src, &mut dst, m.len(), &prog, true, &mut part_valid).await?
+                        {
+                            offset = copied;
+                        } else {
+                            dst.set_len(0).await.map_err(io_err)?;
+                            dst.seek(std::io::SeekFrom::Start(0))
+                                .await
+                                .map_err(io_err)?;
+                        }
                     }
+                    src.seek(std::io::SeekFrom::Start(offset))
+                        .await
+                        .map_err(io_err)?;
+                    prog.done += offset;
+                    pump(&mut src, &mut dst, &mut prog, rp, &mut part_valid).await
                 }
-                src.seek(std::io::SeekFrom::Start(offset))
-                    .await
-                    .map_err(io_err)?;
-                prog.done += offset;
-                pump(&mut src, &mut dst, &mut prog, rp).await?;
+                .await;
+                finish_part(&mut dst, &mut part_valid).await?;
+                copy?;
                 dst.sync_all().await.map_err(io_err)?;
                 drop(dst);
                 tokio::fs::rename(&part, lp).await.map_err(io_err)
             }
             .await;
             if let Err(e) = r {
-                // Duraklatma ve hata sonrası parça sürdürme için saklanır; yalnızca iptal siler.
+                // Yalnızca yazıları doğrulanan parça yeniden kullanılabilir.
                 if owned {
-                    if e == CANCELLED {
+                    if e == CANCELLED || !part_valid {
                         let _ = tokio::fs::remove_file(&part).await;
                     } else {
                         parts.lock().unwrap().insert(
@@ -806,6 +828,7 @@ async fn copy_prefix<R, S, W>(
     size: u64,
     prog: &Progress<'_>,
     downloading: bool,
+    part_valid: &mut bool,
 ) -> CmdResult<Option<u64>>
 where
     R: AsyncRead + Unpin,
@@ -835,7 +858,7 @@ where
         if !downloading {
             prog.limit.take(n).await;
         }
-        dst.write_all(&buf[..n]).await.map_err(io_err)?;
+        write_part(dst, &buf[..n], part_valid).await?;
         copied += n as u64;
     }
     Ok(Some(copied))
@@ -862,6 +885,7 @@ async fn upload_file(
         permissions: perms,
         ..Default::default()
     };
+    let mut part_valid = true;
     let result = async {
         let mut offset = 0;
         let mut f = if existed {
@@ -895,29 +919,34 @@ async fn upload_file(
             *kept = Some(part.clone());
             f
         };
-        if !existed
-            && resume
-            && let Ok(m) = s.symlink_metadata(target).await
-            && m.is_regular()
-            && !m.is_empty()
-            && m.len() < size
-        {
-            let input = s.open(target).await.map_err(sftp_err)?;
-            if let Some(copied) = copy_prefix(input, src, &mut f, m.len(), prog, false).await? {
-                offset = copied;
-            } else {
-                f.shutdown().await.map_err(io_err)?;
-                f = s
-                    .open_with_flags(part.as_str(), OpenFlags::TRUNCATE | OpenFlags::WRITE)
-                    .await
-                    .map_err(sftp_err)?;
+        let copy = async {
+            if !existed
+                && resume
+                && let Ok(m) = s.symlink_metadata(target).await
+                && m.is_regular()
+                && !m.is_empty()
+                && m.len() < size
+            {
+                let input = s.open(target).await.map_err(sftp_err)?;
+                if let Some(copied) = copy_prefix(input, src, &mut f, m.len(), prog, false, &mut part_valid).await? {
+                    offset = copied;
+                } else {
+                    finish_part(&mut f, &mut part_valid).await?;
+                    f = s
+                        .open_with_flags(part.as_str(), OpenFlags::TRUNCATE | OpenFlags::WRITE)
+                        .await
+                        .map_err(sftp_err)?;
+                }
             }
+            src.seek(std::io::SeekFrom::Start(offset))
+                .await
+                .map_err(io_err)?;
+            prog.done += offset;
+            pump(src, &mut f, prog, current, &mut part_valid).await
         }
-        src.seek(std::io::SeekFrom::Start(offset))
-            .await
-            .map_err(io_err)?;
-        prog.done += offset;
-        pump(src, &mut f, prog, current).await?;
+        .await;
+        finish_part(&mut f, &mut part_valid).await?;
+        copy?;
         if perms.is_some() {
             s.set_metadata(part.as_str(), attrs)
                 .await
@@ -927,7 +956,7 @@ async fn upload_file(
     }
     .await;
     match &result {
-        Err(e) if e == CANCELLED => {
+        Err(e) if e == CANCELLED || !part_valid => {
             if kept.take().is_some() {
                 let _ = s.remove_file(part.as_str()).await;
             }

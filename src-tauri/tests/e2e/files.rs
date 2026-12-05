@@ -684,17 +684,19 @@ fn pause(id: &str) {
     sftp::transfer_pause(app().state(), id.into()).unwrap();
 }
 
-fn flip_first_byte(p: &Path) {
+fn mark_verified_part(p: &Path, data: &[u8], direction: &str) {
     let mut b = std::fs::read(p).unwrap();
+    assert!(!b.is_empty() && b.len() < data.len(), "{direction} parça boyutu {}", b.len());
+    assert!(data.starts_with(&b), "{direction} duraklatıldığında parça kaynakla eşleşmedi");
     b[0] ^= 0xFF;
     std::fs::write(p, b).unwrap();
 }
 
 /// Sürdürülen aktarım: parçanın (işaretlenmiş) başı korunmuş, gerisi kaynakla aynı.
-fn assert_resumed(got: &[u8], data: &[u8]) {
-    assert_eq!(got.len(), data.len());
-    assert_eq!(got[0], data[0] ^ 0xFF, "parça baştan yazıldı, sürdürülmedi");
-    assert!(got[1..] == data[1..], "sürdürülen içerik farklı");
+fn assert_resumed(got: &[u8], data: &[u8], direction: &str) {
+    assert_eq!(got.len(), data.len(), "{direction} boyutu farklı");
+    assert_eq!(got[0], data[0] ^ 0xFF, "{direction} parçası baştan yazıldı");
+    assert!(got[1..] == data[1..], "sürdürülen {direction} içeriği farklı");
 }
 
 fn partial_file(dir: &Path) -> PathBuf {
@@ -737,14 +739,12 @@ async fn sftp_transfer_pause_and_resume() {
     assert_eq!(r, Err("err.transfer.paused".into()));
     assert!(!dest.exists());
     let part = partial_file(&dir);
-    let kept = std::fs::metadata(&part).unwrap().len();
-    assert!(kept > 0 && kept < size, "parça boyutu {kept}");
     // Parçanın ilk baytı işaretlenir: baştan yazılsaydı işaret kaybolurdu, sürdürmede kalır.
-    flip_first_byte(&part);
+    mark_verified_part(&part, &data, "indirme");
     s.download_opt("/kaynak.bin", &dest, "e2e-dur-down", true)
         .await
         .unwrap();
-    assert_resumed(&std::fs::read(&dest).unwrap(), &data);
+    assert_resumed(&std::fs::read(&dest).unwrap(), &data, "indirme");
     assert!(!part.exists());
 
     // Kaynaktan büyük parça: sürdürülmez, baştan yazılır
@@ -780,14 +780,12 @@ async fn sftp_transfer_pause_and_resume() {
     let r = tokio::time::timeout(WAIT, task).await.unwrap().unwrap();
     assert_eq!(r, Err("err.transfer.paused".into()));
     let rpart = partial_file(&root);
-    let kept = std::fs::metadata(&rpart).unwrap().len();
-    assert!(kept > 0 && kept < size, "uzak parça boyutu {kept}");
     assert!(!root.join("hedef.bin").exists());
-    flip_first_byte(&rpart);
+    mark_verified_part(&rpart, &data, "yükleme");
     s.upload_opt(&src, "/hedef.bin", "e2e-dur-up", true)
         .await
         .unwrap();
-    assert_resumed(&std::fs::read(root.join("hedef.bin")).unwrap(), &data);
+    assert_resumed(&std::fs::read(root.join("hedef.bin")).unwrap(), &data, "yükleme");
     assert_eq!(s.names("/").await, ["hedef.bin"], "parça kaldı");
     assert_eq!(sftp::active_transfers(&app().state()), 0);
     disconnect(&c).await;
