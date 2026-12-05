@@ -195,7 +195,7 @@
               <PasswordInput
                 id="interactive-{i}"
                 label={qLabel}
-                autocomplete={codeLike(q.text) ? ("one-time-code" as "off") : "off"}
+                autocomplete={codeLike(q.text) ? "one-time-code" : "off"}
                 autofocus={i === 0}
               />
             {/if}

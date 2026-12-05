@@ -129,7 +129,11 @@
     } else if (e.shiftKey && e.code === "KeyD") tab && splitPane(tab);
     // Yalnızca terminalde: metin alanlarında Ctrl+Shift+Z yinele olarak kalır
     else if (e.shiftKey && e.code === "KeyZ" && inTerminal) tab && toggleZoom(tab);
-    else if (e.code === "KeyB" && (e.shiftKey || !inTerminal)) app.sidebarOpen = !app.sidebarOpen;
+    else if (e.code === "KeyB" && !e.shiftKey && !inTerminal) app.sidebarOpen = !app.sidebarOpen;
+    else if (e.code === "KeyB" && e.shiftKey) {
+      if (tab?.kind === "ssh") tab.sidePanel = !tab.sidePanel;
+      else app.sidebarOpen = !app.sidebarOpen;
+    }
     else if (e.shiftKey && e.code === "KeyL") lockVault();
     else if ((e.code === "KeyK" && !e.shiftKey && !inTerminal) || (e.shiftKey && e.code === "KeyP")) {
       // Başka bir modal (<dialog open>) açıkken komut paleti açılmasın
@@ -184,7 +188,7 @@
       {#if app.tabs.length === 0}<Home />{/if}
       <!-- Sekmeler gizlenir ama kaldırılmaz: terminaller sekme değişiminde yaşar -->
       {#each app.tabs as tab (tab.id)}
-        <div class="absolute inset-0 {tab.id === app.activeId ? '' : 'invisible'}">
+        <div class="absolute inset-0 {tab.id === app.activeId ? '' : 'invisible'}" inert={tab.id !== app.activeId}>
           {#if tab.kind === "local" || tab.kind === "ssh" || tab.kind === "serial"}
             <TerminalTab {tab} />
           {:else if tab.kind === "sftp"}

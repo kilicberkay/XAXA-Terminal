@@ -1,5 +1,5 @@
 //! Port yönlendirme: dolu port, durdurunca portun boşalması, çok istemci ve büyük veri, SOCKS5 uç durumları,
-//! bağlantı kopunca `forward-closed`. Uzak yönlendirme (-R) uygulamada yok.
+//! bağlantı kopunca `forward-closed`.
 use super::*;
 
 fn local_spec(port: u16, dest: SocketAddr) -> Value {

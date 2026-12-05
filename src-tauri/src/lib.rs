@@ -96,21 +96,30 @@ fn show_main_window(app: &AppHandle) {
     }
 }
 
+fn updates_managed_externally_at(marker: &std::path::Path) -> bool {
+    cfg!(target_os = "linux") && marker.exists()
+}
+
 /// Paket yöneticisiyle kurulan dağıtımlarda (Arch PKGBUILD bu işaret dosyasını kurar) uygulama içi
 /// güncelleme kapalıdır: .deb tabanlı güncelleme orada kurulamaz, güncellemeyi pacman yapar.
 #[tauri::command]
 fn updates_managed_externally() -> bool {
-    cfg!(target_os = "linux") && std::path::Path::new("/usr/share/xaxa-terminal/package-manager").exists()
+    updates_managed_externally_at(std::path::Path::new("/usr/share/xaxa-terminal/package-manager"))
 }
 
-#[tauri::command]
-fn open_external_url(url: String) -> types::CmdResult<()> {
+fn validate_external_url(url: &str) -> types::CmdResult<&str> {
     let url = url.trim();
     if !(url.starts_with("http://") || url.starts_with("https://"))
         || url.chars().any(|c| c.is_control() || c.is_whitespace())
     {
         return Err("err.url.invalid".into());
     }
+    Ok(url)
+}
+
+#[tauri::command]
+fn open_external_url(url: String) -> types::CmdResult<()> {
+    let url = validate_external_url(&url)?;
     #[cfg(target_os = "linux")]
     let res = std::process::Command::new("xdg-open").arg(url).spawn();
     #[cfg(target_os = "macos")]
@@ -259,4 +268,40 @@ pub fn run() {
                 vault::lock_all();
             }
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn external_url_validation() {
+        assert_eq!(
+            validate_external_url("  https://example.com/a?b=1#c  ").unwrap(),
+            "https://example.com/a?b=1#c"
+        );
+        assert_eq!(validate_external_url("http://127.0.0.1:8080").unwrap(), "http://127.0.0.1:8080");
+        for bad in [
+            "",
+            "file:///etc/passwd",
+            "javascript:alert(1)",
+            "ssh://host",
+            "https://example.com/a b",
+            "https://example.com/a\r\nb",
+            "https://example.com/\0",
+        ] {
+            assert_eq!(validate_external_url(bad).unwrap_err(), "err.url.invalid", "{bad}");
+        }
+    }
+
+    #[test]
+    fn external_update_marker_detection() {
+        let dir = std::env::temp_dir().join(format!("xaxa-marker-{}", uuid::Uuid::new_v4()));
+        let marker = dir.join("package-manager");
+        assert!(!updates_managed_externally_at(&marker));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(&marker, "pacman\n").unwrap();
+        assert_eq!(updates_managed_externally_at(&marker), cfg!(target_os = "linux"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

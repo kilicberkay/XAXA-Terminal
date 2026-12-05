@@ -1,0 +1,141 @@
+import { fireEvent, render } from "@testing-library/svelte";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { Profile } from "../lib/api";
+import { app, openLocal } from "../lib/app.svelte";
+import CommandPalette from "./CommandPalette.svelte";
+import { clearMocks, expectAccessibleNames, flush, isModal, mockApi } from "./test-utils";
+
+const profile = (id: string, name: string, host: string): Profile => ({
+  id,
+  name,
+  group: null,
+  host,
+  port: 22,
+  username: "deploy",
+  auth: "password",
+  keyPath: null,
+  hasSecret: false,
+  jumpProfileId: null,
+  color: null,
+  favorite: false,
+  startupCommand: null,
+  tunnels: [],
+});
+
+beforeEach(() => {
+  clearMocks();
+  mockApi({
+    ssh_connect: () => ({ status: "connected", connId: "c-1" }),
+    term_write: () => null,
+    vault_lock: () => null,
+  });
+  app.tabs.splice(0);
+  app.order.splice(0);
+  app.activeId = null;
+  app.profiles = [profile("p1", "Prod Web", "192.0.2.1"), profile("p2", "Staging DB", "192.0.2.2")];
+  app.snippets = [{ id: "s1", name: "Disk Kullanımı", command: "df -h", execute: true }];
+  app.multiExec = false;
+  app.settingsOpen = false;
+  app.editor = null;
+});
+
+describe("CommandPalette", () => {
+  it("açılınca modal combobox ve erişilebilir adları kurar", async () => {
+    const { container, getByRole } = render(CommandPalette, { props: { open: true } });
+    await flush();
+    const dialog = container.querySelector("dialog") as HTMLDialogElement;
+    expect(isModal(dialog)).toBe(true);
+    expectAccessibleNames(container);
+    const input = getByRole("combobox") as HTMLInputElement;
+    expect(input.getAttribute("aria-activedescendant")).toBe("palette-item-0");
+  });
+
+  it("fuzzy arama, sıralama ve eşleşme yok durumunu yönetir", async () => {
+    const { getByRole, queryByRole } = render(CommandPalette, { props: { open: true } });
+    await flush();
+    const input = getByRole("combobox") as HTMLInputElement;
+
+    await fireEvent.input(input, { target: { value: "prod" } });
+    await flush();
+    const first = getByRole("option", { selected: true });
+    expect(first.textContent).toContain("Prod Web");
+
+    await fireEvent.input(input, { target: { value: "eslesmeyen-sorgu-xyz" } });
+    await flush();
+    expect(queryByRole("option")).toBeNull();
+    expect(input.getAttribute("aria-activedescendant")).toBeNull();
+  });
+
+  it("klavye yön tuşları (ArrowDown/ArrowUp/Home/End) ile seçenekler arasında dolaşır", async () => {
+    const { getByRole, getAllByRole } = render(CommandPalette, { props: { open: true } });
+    await flush();
+    const input = getByRole("combobox");
+    const options = getAllByRole("option");
+    expect(options.length).toBeGreaterThan(3);
+
+    await fireEvent.keyDown(input, { key: "ArrowDown" });
+    expect(input.getAttribute("aria-activedescendant")).toBe("palette-item-1");
+
+    await fireEvent.keyDown(input, { key: "End" });
+    expect(input.getAttribute("aria-activedescendant")).toBe(`palette-item-${options.length - 1}`);
+
+    await fireEvent.keyDown(input, { key: "ArrowDown" });
+    expect(input.getAttribute("aria-activedescendant")).toBe("palette-item-0");
+
+    await fireEvent.keyDown(input, { key: "Home" });
+    expect(input.getAttribute("aria-activedescendant")).toBe("palette-item-0");
+  });
+
+  it("Enter ile açık sekmeye geçer ve modal dışı aksiyonda odağı geri yükler", async () => {
+    const btn = document.createElement("button");
+    document.body.appendChild(btn);
+    btn.focus();
+
+    openLocal(null);
+    const firstId = app.activeId;
+    openLocal(null);
+    const secondId = app.activeId;
+    expect(secondId).not.toBe(firstId);
+
+    const { getByRole } = render(CommandPalette, { props: { open: true } });
+    await flush();
+    const input = getByRole("combobox");
+
+    await fireEvent.input(input, { target: { value: "Çoklu komut" } });
+    await flush();
+    await fireEvent.keyDown(input, { key: "Enter" });
+    await flush();
+    expect(app.multiExec).toBe(true);
+    expect(document.activeElement).toBe(btn);
+    btn.remove();
+  });
+
+  it("Escape ile kapanır ve önceki odağı geri yükler", async () => {
+    const btn = document.createElement("button");
+    document.body.appendChild(btn);
+    btn.focus();
+
+    const { container, getByRole } = render(CommandPalette, { props: { open: true } });
+    await flush();
+    const dialog = container.querySelector("dialog") as HTMLDialogElement;
+    expect(dialog.open).toBe(true);
+
+    await fireEvent.keyDown(getByRole("combobox"), { key: "Escape" });
+    await flush();
+    expect(dialog.open).toBe(false);
+    expect(document.activeElement).toBe(btn);
+    btn.remove();
+  });
+
+  it("profil üzerinde Shift+Enter SFTP sekmesi açar", async () => {
+    const { getByRole } = render(CommandPalette, { props: { open: true } });
+    await flush();
+    const input = getByRole("combobox");
+    await fireEvent.input(input, { target: { value: "Staging DB" } });
+    await flush();
+    await fireEvent.keyDown(input, { key: "Enter", shiftKey: true });
+    await flush();
+    expect(app.tabs.some((tab) => tab.kind === "sftp" && tab.title.includes("Staging DB"))).toBe(true);
+    vi.restoreAllMocks();
+  });
+});
