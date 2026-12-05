@@ -445,7 +445,7 @@ describe("bölmeler", () => {
     expect(t.layout).toEqual({ cols: 2, rows: 2 });
   });
 
-  it("setLayout: eksik bölmeleri açar, odaklı bölmeyi seçilen hücreye taşır; küçük düzen bölme kapatmaz", () => {
+  it("setLayout: eksik bölmeleri açar, odaklı bölmeyi seçilen hücreye taşır; küçük düzen gizler, büyük geri getirir", () => {
     a.openLocal(null);
     const t = tab();
     const first = t.panes[0].id;
@@ -458,10 +458,79 @@ describe("bölmeler", () => {
     a.setLayout(t, { cols: 3, rows: 3 });
     expect(t.panes).toHaveLength(9);
     expect(t.panes[2].id).toBe(first); // hücre verilmezse yer değişmez
+    const order = t.panes.map((p) => p.id);
+    t.focusedPane = order[7];
+    a.setLayout(t, { cols: 1, rows: 1 });
+    expect(t.layout).toEqual({ cols: 1, rows: 1 });
+    expect(t.panes).toHaveLength(9); // hiçbiri kapanmadı
+    expect(t.panes[0].id).toBe(order[7]); // odaklı bölme görünür kaldı
+    expect(a.hiddenPanes(t)).toHaveLength(8);
+    expect(a.visibleCount(t)).toBe(1);
+    a.setLayout(t, { cols: 3, rows: 3 });
+    expect(t.panes).toHaveLength(9); // gizliler geri geldi, yeni kabuk açılmadı
+    expect(a.hiddenPanes(t)).toEqual([]);
+  });
+
+  it("showPane: gizli bölme odaklı hücreye gelir, odaklı olan gizlenir", () => {
+    a.openLocal(null);
+    const t = tab();
     a.setLayout(t, { cols: 2, rows: 2 });
-    expect(t.panes).toHaveLength(9);
-    expect(t.layout).toEqual({ cols: 3, rows: 3 });
-    expect(lastToast()?.message).toBe("Bu düzen açık bölmelerden küçük; önce bölme kapatın");
+    a.setLayout(t, { cols: 2, rows: 1 });
+    const [p1, p2, p3, p4] = t.panes;
+    t.focusedPane = p2.id;
+    a.showPane(t, p4);
+    expect(t.panes.map((p) => p.id)).toEqual([p1.id, p4.id, p3.id, p2.id]);
+    expect(t.focusedPane).toBe(p4.id);
+    a.showPane(t, p1); // zaten görünür: yalnızca odaklanır
+    expect(t.focusedPane).toBe(p1.id);
+    expect(t.panes[0]).toBe(p1);
+  });
+
+  it("closeHiddenPanes: onay ister; iptalde dokunmaz, onayda yalnızca gizlileri kapatır", async () => {
+    a.openLocal(null);
+    const t = tab();
+    a.setLayout(t, { cols: 2, rows: 2 });
+    a.setLayout(t, { cols: 2, rows: 1 });
+    const visible = t.panes.slice(0, 2).map((p) => p.id);
+    let run = a.closeHiddenPanes(t);
+    expect(a.prompt.current).toMatchObject({ type: "confirm", body: "Gizli terminal sayısı: 2. İçlerinde çalışan komutlar sonlanır." });
+    a.answer(a.prompt.current!, false);
+    await run;
+    expect(t.panes).toHaveLength(4);
+    run = a.closeHiddenPanes(t);
+    a.answer(a.prompt.current!, true);
+    await run;
+    expect(t.panes.map((p) => p.id)).toEqual(visible);
+    expect(t.layout).toEqual({ cols: 2, rows: 1 });
+    await a.closeHiddenPanes(t); // gizli yoksa sormaz
+    expect(a.prompt.current).toBeNull();
+  });
+
+  it("gizli bölme varken: kapatılan görünür bölmenin yerine sıradaki gelir; yeni bölme gizlilerin önüne yerleşir", () => {
+    a.openLocal(null);
+    const t = tab();
+    a.setLayout(t, { cols: 2, rows: 2 });
+    a.setLayout(t, { cols: 1, rows: 1 });
+    const [p1, p2] = t.panes;
+    a.closePane(t, p1.id);
+    expect(t.layout).toEqual({ cols: 1, rows: 1 });
+    expect(t.panes[0]).toBe(p2);
+    expect(t.focusedPane).toBe(p2.id);
+    a.splitPane(t, "row");
+    expect(t.layout).toEqual({ cols: 2, rows: 1 });
+    expect(t.panes).toHaveLength(4);
+    expect(t.panes[1].id).toBe(t.focusedPane); // yeni bölme görünür hücrede
+  });
+
+  it("focusAdjacentPane gizli bölmelere geçmez", () => {
+    a.openLocal(null);
+    const t = tab();
+    a.setLayout(t, { cols: 2, rows: 2 });
+    a.setLayout(t, { cols: 2, rows: 1 });
+    const [p1, p2] = t.panes;
+    t.focusedPane = p2.id;
+    a.focusAdjacentPane(t, 1);
+    expect(t.focusedPane).toBe(p1.id);
   });
 
   it("setLayout: kopuk SSH'de yeni bölme açılmaz", async () => {
@@ -661,6 +730,21 @@ describe("çoklu komut ve girdi", () => {
     await settle();
     expect(writes()).toEqual([["t1", "x"]]);
     expect(a.toasts.length).toBe(before);
+  });
+
+  it("çoklu komut gizli bölmelere gitmez", async () => {
+    a.openLocal(null);
+    const t = tab();
+    a.setLayout(t, { cols: 2, rows: 1 });
+    a.setMultiExec(true);
+    const [p1, p2] = t.panes;
+    a.setPaneTerm(p1, "t1");
+    a.setPaneTerm(p2, "t2");
+    a.setLayout(t, { cols: 1, rows: 1 });
+    expect(a.joinedCount()).toBe(1);
+    a.sendInput(p1, "rm -rf build\r");
+    await settle();
+    expect(writes()).toEqual([["t1", "rm -rf build\r"]]);
   });
 
   it("setMultiExec(false) katılımı değiştirmez", () => {
