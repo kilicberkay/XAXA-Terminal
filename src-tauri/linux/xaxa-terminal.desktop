@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=XAXA Terminal
+Exec=xaxa-terminal
+Icon=xaxa-terminal
+NoDisplay=true

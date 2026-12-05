@@ -51,7 +51,15 @@
     ],
     "linux": {
       "deb": {
-        "section": "net"
+        "section": "net",
+        "files": {
+          "/usr/share/applications/xaxa-terminal.desktop": "linux/xaxa-terminal.desktop"
+        }
+      },
+      "rpm": {
+        "files": {
+          "/usr/share/applications/xaxa-terminal.desktop": "linux/xaxa-terminal.desktop"
+        }
       }
     },
     "windows": {
