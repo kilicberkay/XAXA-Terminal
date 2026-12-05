@@ -76,32 +76,6 @@
     scrollbarSliderHoverBackground: "rgba(255, 255, 255, 0.22)",
     scrollbarSliderActiveBackground: "rgba(255, 255, 255, 0.3)",
   };
-  // Açık zeminde sarı/beyaz okunmaz: koyulaştırılmış tonlar (zinc-100 zeminde normal renkler en az ~4.5:1)
-  const LIGHT: ITheme = {
-    foreground: "#27272a",
-    black: "#27272a",
-    red: "#b91c1c",
-    green: "#15803d",
-    yellow: "#946008",
-    blue: "#1d4ed8",
-    magenta: "#a21caf",
-    cyan: "#0e7490",
-    white: "#6a6a72",
-    brightBlack: "#52525b",
-    brightRed: "#dc2626",
-    brightGreen: "#16a34a",
-    brightYellow: "#ca8a04",
-    brightBlue: "#2563eb",
-    brightMagenta: "#c026d3",
-    brightCyan: "#0891b2",
-    brightWhite: "#a1a1aa",
-    cursor: "#c02863",
-    selectionBackground: "rgba(247, 74, 135, 0.25)",
-    scrollbarSliderBackground: "rgba(0, 0, 0, 0.15)",
-    scrollbarSliderHoverBackground: "rgba(0, 0, 0, 0.25)",
-    scrollbarSliderActiveBackground: "rgba(0, 0, 0, 0.35)",
-  };
-
   const SCHEMES: Record<Exclude<TerminalScheme, "default">, ITheme> = {
     dracula: {
       background: "#282a36",
@@ -224,13 +198,9 @@
     if (settings.terminalScheme !== "default") {
       return { ...SCHEMES[settings.terminalScheme] };
     }
-    const bg = getComputedStyle(document.documentElement).getPropertyValue("--term-bg").trim() || "#18181b";
-    return { ...(ui.dark ? DARK : LIGHT), background: bg, cursorAccent: bg };
-  }
-
-  // Programların sabit RGB renkleri (ör. Claude Code'un koyu teması) açık zeminde soluk kalmasın; 4.5 = WCAG AA
-  function xtermContrast(): number {
-    return settings.terminalScheme === "default" && !ui.dark ? 4.5 : 1;
+    // Bölme hep koyu (.dark): zemin bölmenin kendi kapsamından okunur
+    const bg = (root && getComputedStyle(root).getPropertyValue("--term-bg").trim()) || "#09090b";
+    return { ...DARK, background: bg, cursorAccent: bg };
   }
 
   const schemeBg = $derived(
@@ -253,22 +223,13 @@
   const header = $derived(tab.panes.length > 1 || app.multiExec || pane.logging);
 
   // ---- Arama ----
-  // Dekorasyon renkleri #RRGGBB olmalı: birincil renk her temanın terminal zemini üzerine önceden karıştırıldı
-  const DECORATIONS: Record<"dark" | "light", ISearchOptions["decorations"]> = {
-    dark: {
-      matchBackground: "#5b273b",
-      matchOverviewRuler: "#f74a87",
-      activeMatchBackground: "#c02863",
-      activeMatchBorder: "#ff9bbd",
-      activeMatchColorOverviewRuler: "#ff9bbd",
-    },
-    light: {
-      matchBackground: "#f5cfdd",
-      matchOverviewRuler: "#f74a87",
-      activeMatchBackground: "#f69fbe",
-      activeMatchBorder: "#c02863",
-      activeMatchColorOverviewRuler: "#c02863",
-    },
+  // Dekorasyon renkleri #RRGGBB olmalı: birincil renk koyu terminal zemini üzerine önceden karıştırıldı
+  const DECORATIONS: ISearchOptions["decorations"] = {
+    matchBackground: "#5b273b",
+    matchOverviewRuler: "#f74a87",
+    activeMatchBackground: "#c02863",
+    activeMatchBorder: "#ff9bbd",
+    activeMatchColorOverviewRuler: "#ff9bbd",
   };
   let search: SearchAddon | undefined;
   let searchOpen = $state(false);
@@ -299,7 +260,7 @@
       results = null;
       return;
     }
-    const opts: ISearchOptions = { caseSensitive, wholeWord, regex, incremental, decorations: DECORATIONS[ui.dark ? "dark" : "light"] };
+    const opts: ISearchOptions = { caseSensitive, wholeWord, regex, incremental, decorations: DECORATIONS };
     try {
       if (dir === 1) search.findNext(query, opts);
       else search.findPrevious(query, opts);
@@ -461,7 +422,6 @@
         cursorStyle: settings.cursorStyle,
         cursorBlink: settings.cursorBlink,
         theme: xtermTheme(),
-        minimumContrastRatio: xtermContrast(),
         // Arama dekorasyonları (eşleşme vurgusu ve sayacı) önerilen API'yi kullanır
         allowProposedApi: true,
       });
@@ -664,7 +624,6 @@
     term.options.cursorStyle = cursorStyle;
     term.options.cursorBlink = cursorBlink;
     term.options.theme = xtermTheme();
-    term.options.minimumContrastRatio = xtermContrast();
     refit();
   });
 
@@ -689,7 +648,7 @@
 
 <div
   bind:this={root}
-  class="relative flex min-h-0 min-w-0 flex-1 flex-col bg-term-bg"
+  class="dark relative flex min-h-0 min-w-0 flex-1 flex-col bg-term-bg"
   style:background-color={schemeBg}
   onfocusin={() => focusPane(tab, pane)}
 >

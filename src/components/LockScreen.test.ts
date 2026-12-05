@@ -41,6 +41,14 @@ describe("LockScreen", () => {
     expect(lock().open).toBe(true);
   });
 
+  it("açık temada da koyu görünür", () => {
+    app.vault = "locked";
+    settings.theme = "light";
+    mockApi();
+    render(LockScreen);
+    expect(lock().classList.contains("dark")).toBe(true);
+  });
+
   describe("yükleniyor", () => {
     it("durum mesajı gösterir", () => {
       mockApi();
