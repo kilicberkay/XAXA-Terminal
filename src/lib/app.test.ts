@@ -188,9 +188,9 @@ describe("profiller, kabuklar, komutlar", () => {
     expect(a.app.profiles).toEqual([]);
     expect(lastToast()?.message).toBe("Oturumlar yüklenemedi: kilitli");
 
-    a.io.handlers.local_shells = () => [{ name: "bash", path: "/bin/bash" }];
+    a.io.handlers.local_shells = () => [{ id: "/bin/bash", name: "bash", path: "/bin/bash", args: [] }];
     await a.loadShells();
-    expect(a.app.shells).toEqual([{ name: "bash", path: "/bin/bash" }]);
+    expect(a.app.shells).toEqual([{ id: "/bin/bash", name: "bash", path: "/bin/bash", args: [] }]);
     a.io.handlers.local_shells = () => Promise.reject("yok");
     await a.loadShells();
     expect(a.app.shells).toEqual([]);
@@ -270,11 +270,24 @@ describe("sekmeler", () => {
     expect(tab()).toMatchObject({ kind: "local", title: "Yerel terminal", shell: null, layout: { cols: 1, rows: 1 }, sidePanel: true, follow: true });
     expect(tab().panes).toHaveLength(1);
     expect(tab().focusedPane).toBe(tab().panes[0].id);
-    a.openLocal({ name: "zsh", path: "/bin/zsh" });
+    a.openLocal({ id: "/bin/zsh", name: "zsh", path: "/bin/zsh", args: [] });
     expect(tab()).toMatchObject({ title: "zsh", shell: "/bin/zsh" });
     expect(a.app.activeId).toBe(tab().id);
     expect(a.app.order).toEqual(a.app.tabs.map((t) => t.id));
     expect(a.activeTab()).toBe(tab());
+  });
+
+  it("openLocal(null) ayardaki varsayılan kabuğu kullanır; kabuk artık yoksa arka uca bırakır", () => {
+    const ubuntu = { id: "wsl:Ubuntu 24.04", name: "Ubuntu 24.04", path: "C:\\Windows\\System32\\wsl.exe", args: ["-d", "Ubuntu 24.04"] };
+    a.app.shells = [{ id: "/bin/bash", name: "bash", path: "/bin/bash", args: [] }, ubuntu];
+    a.settings.defaultShell = "wsl:Ubuntu 24.04";
+    a.openLocal(null);
+    expect(tab()).toMatchObject({ title: "Ubuntu 24.04", shell: "wsl:Ubuntu 24.04" });
+    a.settings.defaultShell = "wsl:Silinmis";
+    a.openLocal(null);
+    expect(tab()).toMatchObject({ title: "Yerel terminal", shell: null });
+    a.settings.defaultShell = "";
+    a.app.shells = [];
   });
 
   it("openForwards tektir: ikinci çağrı mevcut sekmeyi etkinleştirir", () => {
@@ -849,7 +862,7 @@ describe("oturum kaydı", () => {
   });
 
   it("dosya seçilince kayıt başlar; dosya adı güvenli ve zaman damgalı", async () => {
-    a.openLocal({ name: 'root@h: "x"/y', path: "/bin/sh" });
+    a.openLocal({ id: "/bin/sh", name: 'root@h: "x"/y', path: "/bin/sh", args: [] });
     const p = tab().panes[0];
     a.setPaneTerm(p, "t1");
     a.io.handlers["plugin:dialog|save"] = () => "/home/u/k.log";

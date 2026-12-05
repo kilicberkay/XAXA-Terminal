@@ -57,6 +57,8 @@ export interface Settings {
   confirmMultilinePaste: boolean;
   /** OSC 52 pano erişimi (uzak tmux/vim kopyalama): kapalı / yalnızca yaz / oku+yaz */
   osc52Clipboard: Osc52Mode;
+  /** Yeni yerel terminalin kabuk kimliği (ShellInfo.id); boşsa arka ucun ilk kabuğu */
+  defaultShell: string;
 }
 
 export const AUTO_LOCK_OPTIONS = [0, 5, 15, 30, 60];
@@ -88,6 +90,7 @@ const DEFAULTS: Settings = {
   terminalScheme: "default",
   confirmMultilinePaste: true,
   osc52Clipboard: "off",
+  defaultShell: "",
 };
 
 export const MAX_EDITOR_LEN = 260;
@@ -140,6 +143,8 @@ function load(): Settings {
     osc52Clipboard: OSC52_MODES.includes(raw.osc52Clipboard as Osc52Mode)
       ? (raw.osc52Clipboard as Osc52Mode)
       : "off",
+    // Yalnızca seçim anahtarı: arka uç kimliği algılanan listede arar, burada yol çalıştırılmaz
+    defaultShell: typeof raw.defaultShell === "string" ? raw.defaultShell.slice(0, 1024) : "",
   };
 }
 
