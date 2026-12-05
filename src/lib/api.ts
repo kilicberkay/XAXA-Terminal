@@ -165,6 +165,16 @@ export interface SshConfigHost {
   keyPath: string | null;
 }
 
+/** FileZilla / MobaXterm içe aktarım girdisi */
+export interface ImportedHost {
+  name: string;
+  group: string | null;
+  host: string;
+  port: number;
+  username: string | null;
+  keyPath: string | null;
+}
+
 /** Uzak Linux sunucu özeti; /proc yoksa ssh_stats hata döner */
 export interface ServerStats {
   hostname: string;
@@ -320,8 +330,10 @@ export const api = {
   forwardStop: (forwardId: string) => invoke<void>("forward_stop", { forwardId }),
   forwardList: () => invoke<ActiveForward[]>("forward_list"),
 
-  // ~/.ssh/config içe aktarma (yalnızca okur)
+  // ~/.ssh/config, FileZilla ve MobaXterm içe aktarma (yalnızca okur)
   sshConfigHosts: () => invoke<SshConfigHost[]>("ssh_config_hosts"),
+  importFilezilla: (path?: string | null) => invoke<ImportedHost[]>("import_filezilla", { path: path ?? null }),
+  importMobaxterm: (path: string) => invoke<ImportedHost[]>("import_mobaxterm", { path }),
 
   // Sunucu durumu (exec kanalıyla /proc okunur)
   sshStats: (connId: string) => invoke<ServerStats>("ssh_stats", { connId }),

@@ -48,7 +48,7 @@
 - **Authentication:** Password, private key (with passphrase), SSH agent, and 2FA / keyboard-interactive prompts.
 - **ProxyJump:** Connect through jump/bastion hosts with per-hop authentication and host key verification.
 - **Host Key Verification:** Strict `known_hosts` validation with SHA-256 fingerprints, key-change warnings, `@revoked` enforcement, and a built-in Known Hosts manager.
-- **SSH Config Import:** Import existing hosts directly from `~/.ssh/config` (including `Include` directives).
+- **Session Import:** Import existing hosts directly from `~/.ssh/config` (including `Include` directives), **FileZilla** (`sitemanager.xml`), and **MobaXterm** (`.mxtsessions` / `MobaXterm.ini`).
 - **Encrypted Master-Password Vault:** Profiles, secrets, known hosts, and snippets are encrypted with **Argon2id + XChaCha20-Poly1305** in a single local file, with configurable auto-lock and password-protected export/import backups.
 - **Screenshot Protection:** Hides window contents from screen capture and recording tools on Windows and macOS.
 

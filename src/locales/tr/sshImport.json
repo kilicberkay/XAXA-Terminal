@@ -27,5 +27,12 @@
   "sshImport.searchPlaceholder": "Sunucuları filtrele…",
   "sshImport.noMatch": "Filtreyle eşleşen sunucu yok.",
   "sshImport.selectAll": "Tümünü seç",
-  "sshImport.deselectAll": "Seçimi kaldır"
+  "sshImport.deselectAll": "Seçimi kaldır",
+  "sshImport.sourceSsh": "~/.ssh/config",
+  "sshImport.sourceFilezilla": "FileZilla",
+  "sshImport.sourceMobaxterm": "MobaXterm",
+  "sshImport.pickFilezilla": "XML dosyası seç…",
+  "sshImport.pickMobaxterm": ".mxtsessions / .ini seç…",
+  "sshImport.emptyFilezilla": "FileZilla'da SFTP sunucusu bulunamadı. Dışa aktarılmış Site Manager XML dosyası seçin.",
+  "sshImport.emptyMobaxterm": "SSH/SFTP oturumlarını almak için bir MobaXterm .mxtsessions veya MobaXterm.ini dosyası seçin."
 }

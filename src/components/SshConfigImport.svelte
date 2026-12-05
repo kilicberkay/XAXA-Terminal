@@ -1,6 +1,7 @@
 <script lang="ts">
+  import { open as openDialog } from "@tauri-apps/plugin-dialog";
   import { untrack } from "svelte";
-  import { api, type SshConfigHost } from "../lib/api";
+  import { api, type ImportedHost } from "../lib/api";
   import { app } from "../lib/app.svelte";
   import { has, t } from "../lib/i18n.svelte";
   import { errorText, toast } from "../lib/toast.svelte";
@@ -11,8 +12,10 @@
 
   let { open = $bindable(false), onImported }: { open: boolean; onImported: () => void } = $props();
 
+  type SourceKind = "ssh" | "filezilla" | "mobaxterm";
+
   interface Row {
-    h: SshConfigHost;
+    h: ImportedHost;
     checked: boolean;
     exists: boolean;
     username: string;
@@ -20,6 +23,7 @@
   }
 
   const uid = $props.id();
+  let source = $state<SourceKind>("ssh");
   let rows = $state<Row[]>([]);
   let group = $state("ssh config");
   let query = $state("");
@@ -27,6 +31,7 @@
   let loading = $state(false);
   let loadError = $state<string | null>(null);
   let busy = $state(false);
+  let chosenFile = $state<string | null>(null);
 
   const selectedCount = $derived(rows.filter((r) => r.checked).length);
   const groups = $derived([...new Set(app.profiles.map((p) => p.group?.trim()).filter((g) => !!g))].sort());
@@ -34,15 +39,36 @@
   const filteredRows = $derived.by(() => {
     const q = query.trim().toLowerCase();
     return q
-      ? rows.filter((r) => `${r.h.alias} ${r.h.host} ${r.username} ${r.h.keyPath ?? ""}`.toLowerCase().includes(q))
+      ? rows.filter((r) =>
+          `${r.h.name} ${r.h.group ?? ""} ${r.h.host} ${r.username} ${r.h.keyPath ?? ""}`.toLowerCase().includes(q),
+        )
       : rows;
   });
   const allSelected = $derived(filteredRows.length > 0 && filteredRows.every((r) => r.checked));
   const someSelected = $derived(filteredRows.some((r) => r.checked) && !allSelected);
 
   $effect(() => {
-    if (open) untrack(load);
+    if (open) {
+      untrack(() => {
+        source = "ssh";
+        group = "ssh config";
+        chosenFile = null;
+        void load();
+      });
+    }
   });
+
+  function switchSource(next: SourceKind): void {
+    if (source === next) return;
+    source = next;
+    chosenFile = null;
+    group = next === "ssh" ? "ssh config" : "";
+    rows = [];
+    loadError = null;
+    query = "";
+    defaultUser = "";
+    if (next === "ssh" || next === "filezilla") void load();
+  }
 
   function applyDefaultUser(next: string): void {
     const prev = defaultUser;
@@ -54,25 +80,61 @@
     }
   }
 
-  async function load() {
+  async function mapHosts(hosts: ImportedHost[]): Promise<Row[]> {
+    const profiles = await api.profilesList();
+    return hosts.map((h) => {
+      const exists = profiles.some(
+        (p) => p.host.toLowerCase() === h.host.toLowerCase() && p.port === h.port && p.username === h.username,
+      );
+      return { h, checked: !exists, exists, username: h.username ?? "", error: null };
+    });
+  }
+
+  async function load(filePath?: string | null) {
     loading = true;
     loadError = null;
     rows = [];
     query = "";
     defaultUser = "";
     try {
-      const [hosts, profiles] = await Promise.all([api.sshConfigHosts(), api.profilesList()]);
-      rows = hosts.map((h) => {
-        const exists = profiles.some(
-          (p) => p.host.toLowerCase() === h.host.toLowerCase() && p.port === h.port && p.username === h.username,
-        );
-        return { h, checked: !exists, exists, username: h.username ?? "", error: null };
-      });
+      let hosts: ImportedHost[];
+      if (source === "ssh") {
+        const list = await api.sshConfigHosts();
+        hosts = list.map((h) => ({
+          name: h.alias,
+          group: null,
+          host: h.host,
+          port: h.port,
+          username: h.username,
+          keyPath: h.keyPath,
+        }));
+      } else if (source === "filezilla") {
+        hosts = await api.importFilezilla(filePath ?? chosenFile);
+      } else {
+        const target = filePath ?? chosenFile;
+        if (!target) {
+          loading = false;
+          return;
+        }
+        hosts = await api.importMobaxterm(target);
+      }
+      rows = await mapHosts(hosts);
     } catch (e) {
       loadError = errorText(e);
     } finally {
       loading = false;
     }
+  }
+
+  async function pickFile(): Promise<void> {
+    const filters =
+      source === "filezilla"
+        ? [{ name: "FileZilla XML", extensions: ["xml"] }]
+        : [{ name: "MobaXterm", extensions: ["mxtsessions", "ini"] }];
+    const picked = await openDialog({ multiple: false, directory: false, filters });
+    if (typeof picked !== "string" || !picked) return;
+    chosenFile = picked;
+    await load(picked);
   }
 
   async function importSelected() {
@@ -86,8 +148,8 @@
       try {
         await api.profileSave({
           id: "",
-          name: r.h.alias,
-          group: group.trim() || null,
+          name: r.h.name,
+          group: group.trim() || r.h.group || null,
           host: r.h.host,
           port: r.h.port,
           username: r.username.trim(),
@@ -118,16 +180,77 @@
 </script>
 
 <Modal bind:open title={t("sshImport.title")} width="max-w-3xl">
+  <div class="mb-4 flex flex-wrap items-center justify-between gap-2 border-b border-line pb-3">
+    <div class="inline-flex overflow-hidden rounded-lg border border-line bg-wash p-0.5" role="tablist">
+      <button
+        type="button"
+        role="tab"
+        aria-selected={source === "ssh"}
+        class="rounded-md px-2.5 py-1 text-xs font-medium transition-colors {source === 'ssh' ? 'bg-surface text-fg shadow-xs' : 'text-muted hover:text-fg'}"
+        onclick={() => switchSource("ssh")}
+      >
+        {tr("sshImport.sourceSsh", "~/.ssh/config")}
+      </button>
+      <button
+        type="button"
+        role="tab"
+        aria-selected={source === "filezilla"}
+        class="rounded-md px-2.5 py-1 text-xs font-medium transition-colors {source === 'filezilla' ? 'bg-surface text-fg shadow-xs' : 'text-muted hover:text-fg'}"
+        onclick={() => switchSource("filezilla")}
+      >
+        {tr("sshImport.sourceFilezilla", "FileZilla")}
+      </button>
+      <button
+        type="button"
+        role="tab"
+        aria-selected={source === "mobaxterm"}
+        class="rounded-md px-2.5 py-1 text-xs font-medium transition-colors {source === 'mobaxterm' ? 'bg-surface text-fg shadow-xs' : 'text-muted hover:text-fg'}"
+        onclick={() => switchSource("mobaxterm")}
+      >
+        {tr("sshImport.sourceMobaxterm", "MobaXterm")}
+      </button>
+    </div>
+    {#if source === "filezilla"}
+      <button type="button" class="btn btn-sm" onclick={pickFile}>
+        <Icon name="folder" size={13} />
+        {tr("sshImport.pickFilezilla", "Choose XML file…")}
+      </button>
+    {:else if source === "mobaxterm"}
+      <button type="button" class="btn btn-sm" onclick={pickFile}>
+        <Icon name="folder" size={13} />
+        {tr("sshImport.pickMobaxterm", "Choose .mxtsessions / .ini…")}
+      </button>
+    {/if}
+  </div>
+
   {#if loading}
     <p class="empty"><Icon name="refresh" size={14} class="animate-spin" />{t("common.loading")}</p>
   {:else if loadError}
     <div class="empty" role="alert">
       <Icon name="alert" class="text-danger" />
       <p class="text-danger">{loadError}</p>
-      <button type="button" class="btn btn-sm mt-1" onclick={load}>{t("common.retry")}</button>
+      <button type="button" class="btn btn-sm mt-1" onclick={() => load()}>{t("common.retry")}</button>
     </div>
   {:else if !rows.length}
-    <p class="empty">{t("sshImport.empty")}</p>
+    <div class="empty">
+      <p>
+        {#if source === "filezilla"}
+          {tr("sshImport.emptyFilezilla", "No SFTP servers found in FileZilla. Choose an exported Site Manager XML file.")}
+        {:else if source === "mobaxterm"}
+          {tr("sshImport.emptyMobaxterm", "Choose a MobaXterm .mxtsessions or MobaXterm.ini file to import SSH/SFTP sessions.")}
+        {:else}
+          {t("sshImport.empty")}
+        {/if}
+      </p>
+      {#if source !== "ssh"}
+        <button type="button" class="btn btn-sm mt-2" onclick={pickFile}>
+          <Icon name="folder" size={13} />
+          {source === "filezilla"
+            ? tr("sshImport.pickFilezilla", "Choose XML file…")
+            : tr("sshImport.pickMobaxterm", "Choose .mxtsessions / .ini…")}
+        </button>
+      {/if}
+    </div>
   {:else}
     <form id="{uid}-form" {onsubmit} novalidate>
       <div class="mb-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
@@ -195,14 +318,15 @@
                 </tr>
               </thead>
               <tbody>
-                {#each filteredRows as r, i (`${r.h.alias}-${r.h.host}-${r.h.port}`)}
+                {#each filteredRows as r, i (`${r.h.name}-${r.h.host}-${r.h.port}-${i}`)}
                   <tr class={r.checked ? "bg-accent-soft/60" : ""}>
                     <td class="ps-3">
-                      <input type="checkbox" class="align-middle" bind:checked={r.checked} aria-label={t("sshImport.importRow", { name: r.h.alias })} disabled={busy} />
+                      <input type="checkbox" class="align-middle" bind:checked={r.checked} aria-label={t("sshImport.importRow", { name: r.h.name })} disabled={busy} />
                     </td>
                     <td>
-                      <span class="inline-flex items-center gap-1.5">
-                        <span class="font-medium text-fg-2">{r.h.alias}</span>
+                      <span class="inline-flex flex-wrap items-center gap-1.5">
+                        <span class="font-medium text-fg-2">{r.h.name}</span>
+                        {#if r.h.group}<span class="badge">{r.h.group}</span>{/if}
                         {#if r.exists}<span class="badge">{t("sshImport.exists")}</span>{/if}
                       </span>
                     </td>
@@ -216,7 +340,7 @@
                             placeholder={t("sshImport.userPlaceholder")}
                             spellcheck="false"
                             autocomplete="off"
-                            aria-label={t("sshImport.usernameFor", { name: r.h.alias })}
+                            aria-label={t("sshImport.usernameFor", { name: r.h.name })}
                             aria-invalid={!!r.error && !r.username.trim()}
                             aria-describedby={r.error ? `${uid}-err${i}` : undefined}
                             bind:value={r.username}
