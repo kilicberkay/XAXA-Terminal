@@ -94,6 +94,7 @@
     return { ...(ui.dark ? DARK : LIGHT), background: bg, cursorAccent: bg };
   }
 
+  let root: HTMLDivElement | undefined = $state();
   let host: HTMLDivElement;
   let term = $state.raw<Terminal>();
   let fit: FitAddon | undefined;
@@ -361,7 +362,7 @@
       void unlistenLog.then((u) => u());
       // Bölme kapanınca veya yeniden başlatılınca kayıt da biter (kayıt yoksa arka uçta etkisiz)
       if (openedId) api.sessionLogStop(openedId).catch(() => {});
-      if (pane.termId) api.termClose(pane.termId).catch(() => {});
+      if (openedId) api.termClose(openedId).catch(() => {});
       term?.dispose();
     };
   });
@@ -386,13 +387,20 @@
     }
   });
 
-  // Etkin sekmede odaklı bölme klavye odağını alır
+  // Etkin sekmede odaklı bölme klavye odağını alır (bölme içi etkileşimli kontrollerden odağı çalmaz)
   $effect(() => {
-    if (term && app.activeId === tab.id && focused) term.focus();
+    if (!term || app.activeId !== tab.id || !focused) return;
+    const active = document.activeElement;
+    if (active instanceof HTMLElement && root?.contains(active) && !host?.contains(active)) {
+      if (active.closest("button, input, select, textarea, a, [tabindex]")) return;
+      if (untrack(() => searchOpen) && active.closest('[role="search"]')) return;
+    }
+    term.focus();
   });
 </script>
 
 <div
+  bind:this={root}
   class="relative flex min-h-0 min-w-0 flex-1 flex-col bg-term-bg"
   onfocusin={() => focusPane(tab, pane)}
 >

@@ -28,6 +28,7 @@ const DEFAULTS = {
   externalEditor: "",
   autoLockMinutes: 15,
   contentProtection: false,
+  closeToTray: true,
   restoreTabs: true,
   autoReconnect: true,
   checkUpdates: null,
@@ -73,6 +74,7 @@ describe("yükleme", () => {
       externalEditor: "code --wait",
       autoLockMinutes: 0,
       contentProtection: true,
+      closeToTray: false,
       restoreTabs: false,
       autoReconnect: false,
       checkUpdates: true,
@@ -124,6 +126,7 @@ describe("yükleme", () => {
     ["autoLockMinutes", 7, 15],
     ["autoLockMinutes", "5", 15],
     ["contentProtection", "yes", false],
+    ["closeToTray", "false", true],
     ["restoreTabs", "false", true],
     ["autoReconnect", null, true],
     ["checkUpdates", false, false],
@@ -189,6 +192,23 @@ describe("kalıcılık", () => {
     const saved = localStorage.getItem(KEY)!;
     const again = await load(saved, true);
     expect({ ...again.settings }).toEqual({ ...m.settings });
+  });
+
+  it("tema değişimi localStorage.setItem'ı yalnızca bir kez çağırır ve yazma hatası temayı bozmaz", async () => {
+    const m = await load({ theme: "light" });
+    flushSync();
+    const spy = vi.spyOn(Storage.prototype, "setItem");
+    m.setTheme("dark");
+    flushSync();
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(m.ui.dark).toBe(true);
+    spy.mockImplementation(() => {
+      throw new Error("QuotaExceededError");
+    });
+    m.setTheme("light");
+    flushSync();
+    expect(m.ui.dark).toBe(false);
+    spy.mockRestore();
   });
 });
 

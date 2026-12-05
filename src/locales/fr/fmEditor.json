@@ -32,5 +32,19 @@
   "fmEditor.extHelp": "Les modifications enregistrées dans l’éditeur sont envoyées automatiquement vers le serveur.",
   "fmEditor.extStopLabel": "Arrêter la surveillance de {name}",
   "fmEditor.extStopTitle": "Arrêter la surveillance et supprimer le fichier temporaire",
-  "fmEditor.extStop": "Arrêter"
+  "fmEditor.extStop": "Arrêter",
+  "fmEditor.reviewOpen": "Modifier avec vérification",
+  "fmEditor.reviewInspect": "Vérifier les modifications",
+  "fmEditor.reviewTitle": "Modifications du fichier distant",
+  "fmEditor.reviewDraft": "Brouillon local",
+  "fmEditor.reviewRemote": "Version du serveur",
+  "fmEditor.reviewBaseline": "Version d’origine",
+  "fmEditor.reviewSend": "Enregistrer sur le serveur",
+  "fmEditor.reviewPending": "Brouillon en attente",
+  "fmEditor.reviewOffline": "Connexion interrompue",
+  "fmEditor.reviewOfflineTitle": "Brouillons hors ligne",
+  "fmEditor.reviewConflict": "Le fichier sur le serveur a changé. Le brouillon local est conservé.",
+  "fmEditor.reviewCopy": "Copier le brouillon",
+  "fmEditor.reviewDiscard": "Supprimer le brouillon",
+  "fmEditor.reviewDiscardConfirm": "Supprimer la copie de travail locale ?"
 }

@@ -79,9 +79,10 @@ jobs:
             Gizlilik odaklı SSH, SFTP ve yerel terminal istemcisi. Paketler işletim sistemi tarafından imzalı değildir; uygulama içi güncellemeler XAXA anahtarıyla imzalıdır.
             Privacy-first SSH, SFTP and local terminal client. Packages are not OS code-signed; in-app updates are signed with the XAXA updater key.
 
-            ${{ github.ref_name == 'v0.3.0' && env.RELEASE_NOTES_0_3_0 || '' }}
-
             Kurulum / Installation: https://github.com/${{ github.repository }}#kurulum
+
+            ${{ github.ref_name == 'v0.3.0' && env.RELEASE_NOTES_0_3_0 || '' }}
+          generateReleaseNotes: ${{ github.ref_name != 'v0.3.0' }}
           # latest.json taslak yayımlanınca releases/latest altında erişilebilir olur; o zamana kadar uygulamalar eski sürümü görür.
           releaseDraft: true
           uploadUpdaterJson: true
@@ -119,7 +120,10 @@ jobs:
 
       - name: PKGBUILD ve .SRCINFO üret
         run: |
-          deb=$(ls "$RUNNER_TEMP"/deb/*_amd64.deb)
+          shopt -s nullglob
+          debs=("$RUNNER_TEMP"/deb/*_amd64.deb)
+          (( ${#debs[@]} == 1 )) || { echo "Tam olarak bir *_amd64.deb bekleniyor, bulunan: ${#debs[@]}" >&2; exit 1; }
+          deb="${debs[0]}"
           bash packaging/arch/render.sh "${TAG#v}" "$deb" LICENSE "$RUNNER_TEMP/arch"
 
       # GitHub nokta ile başlayan varlık adlarını değiştirdiği için .SRCINFO "SRCINFO" adıyla yüklenir.

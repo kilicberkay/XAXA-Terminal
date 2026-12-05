@@ -53,10 +53,11 @@ struct TermExit<'a> {
 /// Okuyucu görev/iş parçacığı, süreç veya kanal bittiğinde çağırır: kaydı siler ve `term-exit` yayar.
 pub fn finished<R: Runtime>(app: &AppHandle<R>, id: &str, code: Option<i32>) {
     app.state::<Terminals>().remove(id);
+    let _ = crate::session_log::stop(id);
     let _ = app.emit("term-exit", TermExit { term_id: id, code });
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn term_write(terms: State<'_, Terminals>, term_id: String, data: String) -> CmdResult<()> {
     terms.get(&term_id)?.write(data.as_bytes())
 }
@@ -74,6 +75,7 @@ pub fn term_close(terms: State<'_, Terminals>, term_id: String) -> CmdResult<()>
     if let Some(h) = terms.remove(&term_id) {
         h.close();
     }
+    let _ = crate::session_log::stop(&term_id);
     Ok(())
 }
 
@@ -239,5 +241,29 @@ mod tests {
         assert!(term_write(app.state(), id2.clone(), "x".into()).is_err());
         finished(app.handle(), &id2, Some(0));
         wait_until(&app, "üçüncü olay", || exits.lock().unwrap().len() == 3);
+    }
+
+    #[test]
+    fn close_and_finished_stop_session_log() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = mock_app();
+        let (id1, _) = register(&app);
+        let (id2, _) = register(&app);
+        let p1 = dir.path().join("t1.log");
+        let p2 = dir.path().join("t2.log");
+
+        crate::session_log::start(id1.clone(), &p1.display().to_string(), false).unwrap();
+        crate::session_log::start(id2.clone(), &p2.display().to_string(), false).unwrap();
+        crate::session_log::tee(&id1, b"a");
+        crate::session_log::tee(&id2, b"b");
+
+        term_close(app.state(), id1.clone()).unwrap();
+        finished(app.handle(), &id2, Some(0));
+
+        // Kapatıldıktan sonra tee artık dosyaya yazmamalı.
+        crate::session_log::tee(&id1, b"x");
+        crate::session_log::tee(&id2, b"y");
+        assert_eq!(std::fs::read(&p1).unwrap(), b"a");
+        assert_eq!(std::fs::read(&p2).unwrap(), b"b");
     }
 }

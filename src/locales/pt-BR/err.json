@@ -139,5 +139,9 @@
   "err.vault.unknownFormat": "Formato de arquivo não reconhecido ou incompatível com esta versão",
   "err.vault.wrongFilePassword": "Senha do arquivo incorreta ou arquivo corrompido",
   "err.vault.wrongPassword": "Senha mestra incorreta",
-  "err.drag.start": "Não foi possível iniciar o arraste: {error}"
+  "err.drag.start": "Não foi possível iniciar o arraste: {error}",
+  "err.editor.alreadyOpen": "Este arquivo está aberto em outra sessão de edição.",
+  "err.editor.conflict": "O arquivo no servidor mudou. Seu rascunho local foi mantido.",
+  "err.editor.draftChanged": "O rascunho mudou após a prévia. Revise as novas alterações.",
+  "err.editor.reviewMissing": "Sessão de edição não encontrada."
 }

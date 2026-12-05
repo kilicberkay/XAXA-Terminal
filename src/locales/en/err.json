@@ -139,5 +139,9 @@
   "err.vault.unknownFormat": "File format not recognized or incompatible with this version",
   "err.vault.wrongFilePassword": "Wrong file password or the file is corrupt",
   "err.vault.wrongPassword": "Wrong master password",
-  "err.drag.start": "Could not start dragging: {error}"
+  "err.drag.start": "Could not start dragging: {error}",
+  "err.editor.alreadyOpen": "This file is open in another editing session.",
+  "err.editor.conflict": "The server file changed. Your local draft is still available.",
+  "err.editor.draftChanged": "The draft changed after preview. Review the new changes.",
+  "err.editor.reviewMissing": "Editing session not found."
 }

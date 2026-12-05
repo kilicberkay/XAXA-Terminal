@@ -43,5 +43,10 @@
   "settings.shortcuts": "Raccourcis",
   "settings.shortcutCopyPaste": "Copier / coller (ou clic droit)",
   "settings.shortcutSearch": "Rechercher dans le terminal",
-  "settings.shortcutLock": "Verrouiller le coffre"
+  "settings.shortcutLock": "Verrouiller le coffre",
+  "settings.closeToTray": "Fermer vers la zone de notification",
+  "settings.closeToTrayHelp": "XAXA continue de fonctionner après la fermeture de la fenêtre. Rouvrez-le ou quittez-le depuis le menu de la zone de notification.",
+  "settings.trayShow": "Ouvrir XAXA",
+  "settings.trayQuit": "Quitter",
+  "settings.trayFailed": "Impossible d’ouvrir la zone de notification : {error}"
 }

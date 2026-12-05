@@ -27,22 +27,41 @@ const managedReady = api.updatesManagedExternally().then(
   () => false,
 );
 
+let inflight: Promise<Update | null> | null = null;
+
 /** GitHub'daki latest.json'u sorgular; yeni sürüm yoksa null. Hata fırlatır. */
 export async function checkNow(): Promise<Update | null> {
   if (updates.available) return updates.available;
-  if (await managedReady) throw new Error(t("update.managed"));
-  updates.checking = true;
-  try {
-    updates.available = await check({ timeout: 30_000 });
-    return updates.available;
-  } finally {
-    updates.checking = false;
-  }
+  if (inflight) return inflight;
+  if (updates.checking) return null;
+  let run: Promise<Update | null> | null = null;
+  run = (async () => {
+    try {
+      if (await managedReady) throw new Error(t("update.managed"));
+      if (updates.available) return updates.available;
+      updates.checking = true;
+      try {
+        const next = await check({ timeout: 30_000 });
+        const old = updates.available as Update | null;
+        if (old && old !== next) void old.close?.().catch(() => {});
+        updates.available = next;
+        return updates.available;
+      } finally {
+        updates.checking = false;
+      }
+    } finally {
+      if (inflight === run) inflight = null;
+    }
+  })();
+  inflight = run;
+  return run;
 }
 
 /** Otomatik denetim: yalnızca izin verildiyse; ağ yok / geliştirme sürümü gibi hatalar sessizce geçilir */
 export async function autoCheck(): Promise<void> {
-  if (settings.checkUpdates !== true || updates.checking || (await managedReady)) return;
+  if (settings.checkUpdates !== true || updates.checking || inflight) return;
+  if (await managedReady) return;
+  if (settings.checkUpdates !== true || updates.checking || inflight) return;
   try {
     await checkNow();
   } catch (e) {

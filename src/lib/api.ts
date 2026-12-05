@@ -186,7 +186,14 @@ export interface ServerStats {
   disks: { mount: string; total: number; used: number }[];
 }
 
-export type ExternalEditStatus = "opened" | "uploading" | "uploaded" | "error" | "closed";
+export type ExternalEditStatus = "opened" | "draft" | "offline" | "uploading" | "uploaded" | "error" | "closed";
+
+export interface ExternalEditPreview {
+  baseline: string;
+  draft: string;
+  remote: string | null;
+  issue: string | null;
+}
 
 export interface ExternalEditEvent {
   editId: string;
@@ -235,6 +242,8 @@ export const api = {
 
   /** Pencere içeriğini ekran görüntüsü/kayıttan gizler (Windows, macOS; Linux'ta etkisiz) */
   setContentProtection: (enabled: boolean) => invoke<void>("set_content_protection", { enabled }),
+  setCloseToTray: (enabled: boolean, showLabel: string, quitLabel: string) =>
+    invoke<void>("set_close_to_tray", { enabled, showLabel, quitLabel }),
 
   // Profiller ve gizli bilgiler (kasada)
   profilesList: () => invoke<Profile[]>("profiles_list"),
@@ -319,8 +328,10 @@ export const api = {
 
   /** Uzak dosyayı geçici klasöre indirip yerel editörde açar; her kaydedişte geri yükler. editor null = sistem varsayılanı */
   externalEditLocal: (path: string, editor: string | null) => invoke<void>("external_edit_local", { path, editor }),
-  externalEditOpen: (connId: string, remotePath: string, editor: string | null) =>
-    invoke<string>("external_edit_open", { connId, remotePath, editor }),
+  externalEditOpen: (connId: string, remotePath: string, editor: string | null, review?: true) =>
+    invoke<string>("external_edit_open", { connId, remotePath, editor, ...(review && { review }) }),
+  externalEditPreview: (editId: string) => invoke<ExternalEditPreview>("external_edit_preview", { editId }),
+  externalEditSaveReview: (editId: string, draft: string) => invoke<void>("external_edit_save_review", { editId, draft }),
   /** İzlemeyi bırakır ve geçici dosyayı siler */
   externalEditStop: (editId: string) => invoke<void>("external_edit_stop", { editId }),
 };

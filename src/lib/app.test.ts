@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearMocks } from "@tauri-apps/api/mocks";
 import type { Profile } from "./api";
 import { OSC7_HOOK } from "./shell";
-import { LEGACY_SNIPPETS_KEY } from "./snippets";
+import { LEGACY_SNIPPETS_KEY, type Snippet } from "./snippets";
 import { deferred, disposeApp, loadApp, settle, type AppCtx } from "./test-utils";
 
 let a: AppCtx;
@@ -837,5 +837,49 @@ describe("ssh-closed", () => {
     a.handleSshClosed({ connId: "c1", reason: null });
     expect(lastToast()?.message).toBe("Sunucu p1: bağlantı koptu");
     expect(tab().reconnect).toBeNull();
+  });
+});
+
+describe("eşzamanlılık ve savunmacı korumalar", () => {
+  it("connectTab sürerken ikinci çağrı yok sayılır; aktif autoReconnect iptal edilir", async () => {
+    const t = await sshTab();
+    a.handleSshClosed({ connId: "c1", reason: "EOF" });
+    expect(t.reconnect).not.toBeNull();
+    const d = deferred<unknown>();
+    a.io.handlers.ssh_connect = () => d.promise;
+    const first = a.connectTab(t);
+    expect(t.reconnect).toBeNull();
+    expect(t.connecting).toBe(true);
+    const second = a.connectTab(t);
+    await second;
+    expect(a.io.of("ssh_connect")).toHaveLength(2); // ilk bağlantı + 1 yeniden bağlanma
+    d.resolve({ status: "connected", connId: "c2" });
+    await first;
+    expect(t.connId).toBe("c2");
+  });
+
+  it("kasa yüklenirken kilitlenirse geç gelen profil/komut verisi belleğe yazılmaz", async () => {
+    const dp = deferred<Profile[]>();
+    const ds = deferred<Snippet[]>();
+    a.io.handlers.profiles_list = () => dp.promise;
+    a.io.handlers.snippets_get = () => ds.promise;
+    const opening = a.vaultOpened();
+    a.vaultLocked();
+    dp.resolve([prof("p1")]);
+    ds.resolve([{ id: "s1", name: "ls", command: "ls", execute: true }]);
+    await opening;
+    expect(a.app.vault).toBe("locked");
+    expect(a.app.profiles).toEqual([]);
+    expect(a.app.snippets).toEqual([]);
+  });
+
+  it("closeTab id order içinde yoksa son sekmeyi yanlışlıkla silmez", () => {
+    a.openLocal(null);
+    a.openLocal(null);
+    const [t1, t2] = a.app.tabs;
+    a.app.order.splice(a.app.order.indexOf(t1.id), 1);
+    a.closeTab(t1.id);
+    expect(a.app.order).toEqual([t2.id]);
+    expect(a.app.tabs.map((t) => t.id)).toEqual([t2.id]);
   });
 });

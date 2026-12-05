@@ -334,3 +334,75 @@ describe("sıra", () => {
     expect(m.transfers.map((t) => t.name)).toEqual(["a"]);
   });
 });
+
+describe("dayanıklılık ve bağlantı kapanışı", () => {
+  it("duraklatıp hemen iptal edince (err.transfer.paused) yarım parça silinir", async () => {
+    m.enqueue(up("a"));
+    await settle();
+    const t = byName("a");
+    await m.pauseTransfer(t.id);
+    await m.cancelTransfer(t.id);
+    jobs.get(t.id)!.reject("err.transfer.paused");
+    await settle();
+    expect(t.status).toBe("cancelled");
+    expect(io.of("transfer_discard")).toEqual([{ transferId: t.id }]);
+  });
+
+  it("transfer_set_limits başarısız olursa önbellek zehirlenmez", async () => {
+    const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    let fail = true;
+    io.handlers.transfer_set_limits = () => (fail ? Promise.reject("hata") : undefined);
+    settings.limitDownKBps = 50;
+    await settle();
+    expect(io.of("transfer_set_limits")).toHaveLength(1);
+    fail = false;
+    settings.limitDownKBps = 0;
+    await settle();
+    // önbellek 0/0 olarak kaldığı için 0'a dönünce çağrı gerekmez; tekrar 50'ye geçince yeniden gönderilir
+    settings.limitDownKBps = 50;
+    await settle();
+    expect(io.of("transfer_set_limits")).toHaveLength(2);
+    errSpy.mockRestore();
+  });
+
+  it("transfer-progress dinleyicisi ilk denemede başarısız olursa sonraki aktarımda yeniden kurulur", async () => {
+    const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const internals = (window as unknown as { __TAURI_INTERNALS__: { invoke: (...a: unknown[]) => Promise<unknown> } })
+      .__TAURI_INTERNALS__;
+    const real = internals.invoke;
+    let fail = true;
+    internals.invoke = (cmd, ...rest) => {
+      if (cmd === "plugin:event|listen" && fail) {
+        fail = false;
+        return Promise.reject("dinlenemedi");
+      }
+      return real(cmd, ...rest);
+    };
+    m.enqueue(up("a"));
+    await settle();
+    jobs.get(byName("a").id)!.resolve();
+    await settle();
+    m.enqueue(up("b"));
+    await settle();
+    const b = byName("b");
+    await progress(b.id, 40, 100);
+    expect(b).toMatchObject({ done: 40, total: 100 });
+    errSpy.mockRestore();
+  });
+
+  it("dropConnTransfers yalnızca o bağlantının çalışmayan aktarımlarını ve onFinish geri çağrılarını temizler", async () => {
+    settings.transferParallel = 1;
+    const onDoneRun = vi.fn();
+    const onDoneQueued = vi.fn();
+    m.enqueue(up("run", "c1"), onDoneRun);
+    m.enqueue(up("q", "c1"), onDoneQueued);
+    m.enqueue(up("other", "c2"));
+    await settle();
+    m.dropConnTransfers("c1");
+    expect(m.transfers.map((t) => t.name)).toEqual(["run", "other"]);
+    jobs.get(byName("run").id)!.reject("kapandı");
+    await settle();
+    expect(onDoneRun).not.toHaveBeenCalled();
+    expect(onDoneQueued).not.toHaveBeenCalled();
+  });
+});

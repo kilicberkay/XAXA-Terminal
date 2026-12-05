@@ -43,5 +43,10 @@
   "settings.shortcuts": "Shortcuts",
   "settings.shortcutCopyPaste": "Copy / paste (or right-click)",
   "settings.shortcutSearch": "Search in terminal",
-  "settings.shortcutLock": "Lock vault"
+  "settings.shortcutLock": "Lock vault",
+  "settings.closeToTray": "Close to system tray",
+  "settings.closeToTrayHelp": "Keep XAXA running when the window closes. Reopen or quit from the tray menu.",
+  "settings.trayShow": "Show XAXA",
+  "settings.trayQuit": "Quit",
+  "settings.trayFailed": "Could not open the system tray: {error}"
 }

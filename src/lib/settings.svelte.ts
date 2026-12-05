@@ -1,4 +1,4 @@
-import { tick } from "svelte";
+import { tick, untrack } from "svelte";
 import { isLocale, type Language } from "./locales";
 import { reveal } from "./theme-reveal";
 
@@ -24,6 +24,8 @@ export interface Settings {
   autoLockMinutes: number;
   /** Pencereyi ekran görüntüsü/kayıttan gizle (Windows, macOS) */
   contentProtection: boolean;
+  /** Pencere kapatıldığında uygulamayı sistem tepsisinde çalışır bırakır */
+  closeToTray: boolean;
   /** Kasa açılınca son açık sekmeleri (yerel kabuklar, SSH profilleri, bölmeler) geri yükle */
   restoreTabs: boolean;
   /** Beklenmedik kopmada SSH bağlantısını kendiliğinden yeniden kur (yalnızca sorusuz bağlanabilenler) */
@@ -59,6 +61,7 @@ const DEFAULTS: Settings = {
   externalEditor: "",
   autoLockMinutes: 15,
   contentProtection: false,
+  closeToTray: true,
   restoreTabs: true,
   autoReconnect: true,
   checkUpdates: null,
@@ -99,6 +102,7 @@ function load(): Settings {
       ? (raw.autoLockMinutes as number)
       : DEFAULTS.autoLockMinutes,
     contentProtection: raw.contentProtection === true,
+    closeToTray: typeof raw.closeToTray === "boolean" ? raw.closeToTray : DEFAULTS.closeToTray,
     restoreTabs: typeof raw.restoreTabs === "boolean" ? raw.restoreTabs : DEFAULTS.restoreTabs,
     autoReconnect: typeof raw.autoReconnect === "boolean" ? raw.autoReconnect : DEFAULTS.autoReconnect,
     checkUpdates: typeof raw.checkUpdates === "boolean" ? raw.checkUpdates : null,
@@ -140,8 +144,15 @@ media.addEventListener("change", applyTheme);
 
 $effect.root(() => {
   $effect(() => {
-    localStorage.setItem(KEY, JSON.stringify(settings));
-    applyTheme();
+    try {
+      localStorage.setItem(KEY, JSON.stringify(settings));
+    } catch {
+      // depolama dolu veya kısıtlı
+    }
+  });
+  $effect(() => {
+    void settings.theme;
+    untrack(() => applyTheme());
   });
 });
 

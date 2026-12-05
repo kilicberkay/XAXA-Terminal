@@ -45,6 +45,18 @@ if (!Object.prototype.hasOwnProperty.call(proto, "showModal")) {
 /** Modal'ın tarayıcıda modal olarak (showModal) açılıp açılmadığı */
 export const isModal = (d: Element): boolean => !!(d as HTMLDialogElement & { __modal?: boolean }).__modal;
 
+// jsdom Popover API'sini (showPopover/hidePopover) uygulamıyor ama UA stilinde [popover] { display: none } var.
+if (!Object.prototype.hasOwnProperty.call(HTMLElement.prototype, "showPopover")) {
+  HTMLElement.prototype.showPopover = function (this: HTMLElement) {
+    this.setAttribute("data-popover-open", "");
+    this.style.display = "flex";
+  };
+  HTMLElement.prototype.hidePopover = function (this: HTMLElement) {
+    this.removeAttribute("data-popover-open");
+    this.style.display = "";
+  };
+}
+
 export type Handler = (args: Record<string, unknown>) => unknown;
 
 /**

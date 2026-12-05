@@ -28,14 +28,15 @@
 
   let body: HTMLDivElement;
   /** "Oturumu kaydet" biçim menüsü */
-  let logMenu = $state<{ x: number; y: number; items: MenuItem[] } | null>(null);
+  let logMenu = $state<{ x: number; y: number; items: MenuItem[]; opener: HTMLElement } | null>(null);
 
   // Bölme menü açıldığı anda sabitlenir (menü kapanınca odak değişse de aynı bölme kaydedilir)
   function openLogMenu(el: HTMLElement, pane: Pane): void {
     const r = el.getBoundingClientRect();
     logMenu = {
-      x: r.left,
+      x: isRtl() ? r.right : r.left,
       y: r.bottom + 4,
+      opener: el,
       items: [
         { label: t("terminal.logPlain"), icon: "file", run: () => startSessionLog(tab, pane, true) },
         { label: t("terminal.logRaw"), icon: "terminal", run: () => startSessionLog(tab, pane, false) },
@@ -66,16 +67,20 @@
     const el = e.currentTarget as HTMLElement;
     const startX = e.clientX;
     const startW = settings.sidePanelWidth;
-    el.setPointerCapture(e.pointerId);
+    el.setPointerCapture?.(e.pointerId);
     // RTL'de panel sağda: sola sürüklemek genişletir
     const dir = isRtl() ? -1 : 1;
     const move = (ev: PointerEvent) => setWidth(startW + dir * (ev.clientX - startX));
-    const up = () => {
+    const stop = () => {
       el.removeEventListener("pointermove", move);
-      el.removeEventListener("pointerup", up);
+      el.removeEventListener("pointerup", stop);
+      el.removeEventListener("pointercancel", stop);
+      el.removeEventListener("lostpointercapture", stop);
     };
     el.addEventListener("pointermove", move);
-    el.addEventListener("pointerup", up);
+    el.addEventListener("pointerup", stop);
+    el.addEventListener("pointercancel", stop);
+    el.addEventListener("lostpointercapture", stop);
   }
 </script>
 
@@ -240,7 +245,16 @@
   </div>
 
   {#if logMenu}
-    <ContextMenu x={logMenu.x} y={logMenu.y} items={logMenu.items} onclose={() => (logMenu = null)} />
+    <ContextMenu
+      x={logMenu.x}
+      y={logMenu.y}
+      items={logMenu.items}
+      onclose={() => {
+        const opener = logMenu?.opener;
+        logMenu = null;
+        if (opener?.isConnected) opener.focus();
+      }}
+    />
   {/if}
 
   {#if tab.kind === "ssh" && tab.connId}

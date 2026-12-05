@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onDestroy } from "svelte";
   import { api } from "../../lib/api";
   import { t } from "../../lib/i18n.svelte";
   import { errorText, toast } from "../../lib/toast.svelte";
@@ -21,26 +22,42 @@
   const dirty = $derived(text !== original);
   const lines = $derived((text.match(/\n/g)?.length ?? 0) + 1);
 
+  let loadSeq = 0;
+  let destroyed = false;
+  onDestroy(() => {
+    destroyed = true;
+    loadSeq++;
+  });
+
   $effect(() => {
     if (!dialog) return;
     if (open && !dialog.open) {
       dialog.showModal();
       void load();
-    } else if (!open && dialog.open) dialog.close();
+    } else if (!open && dialog.open) {
+      loadSeq++;
+      dialog.close();
+    }
   });
 
   async function load() {
+    const seq = ++loadSeq;
     loading = true;
     confirmClose = false;
     text = original = "";
     try {
-      text = original = await api.sftpReadText(connId, path);
-      requestAnimationFrame(() => textarea?.focus());
+      const content = await api.sftpReadText(connId, path);
+      if (destroyed || seq !== loadSeq) return;
+      text = original = content;
+      requestAnimationFrame(() => {
+        if (!destroyed && seq === loadSeq) textarea?.focus();
+      });
     } catch (e) {
+      if (destroyed || seq !== loadSeq) return;
       toast(errorText(e), "error");
       open = false;
     } finally {
-      loading = false;
+      if (!destroyed && seq === loadSeq) loading = false;
     }
   }
 

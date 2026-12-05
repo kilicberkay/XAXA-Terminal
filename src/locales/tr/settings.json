@@ -43,5 +43,10 @@
   "settings.shortcuts": "Kısayollar",
   "settings.shortcutCopyPaste": "Kopyala / yapıştır (veya sağ tık)",
   "settings.shortcutSearch": "Terminalde ara",
-  "settings.shortcutLock": "Kasayı kilitle"
+  "settings.shortcutLock": "Kasayı kilitle",
+  "settings.closeToTray": "Kapatınca sistem tepsisine gönder",
+  "settings.closeToTrayHelp": "Pencere kapanınca XAXA arka planda çalışır. Tepsi menüsünden yeniden açabilir veya çıkabilirsiniz.",
+  "settings.trayShow": "XAXA’yı aç",
+  "settings.trayQuit": "Çık",
+  "settings.trayFailed": "Sistem tepsisi açılamadı: {error}"
 }

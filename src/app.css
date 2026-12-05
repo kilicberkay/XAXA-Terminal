@@ -343,17 +343,23 @@
   input[type="checkbox"].switch:checked::before {
     transform: translateX(0.75rem);
   }
+  [dir="rtl"] input[type="checkbox"].switch:checked::before {
+    transform: translateX(-0.75rem);
+  }
 
   /* Select: yerel ok yerine tema uyumlu chevron */
   select {
     appearance: none;
     -webkit-appearance: none;
-    padding-right: 1.75rem !important;
+    padding-inline-end: 1.75rem !important;
     background-image: var(--select-chevron);
     background-repeat: no-repeat;
     background-position: right 0.5rem center;
     background-size: 0.875rem;
     cursor: pointer;
+  }
+  [dir="rtl"] select {
+    background-position: left 0.5rem center;
   }
   select:disabled {
     cursor: not-allowed;
@@ -364,7 +370,7 @@
     -webkit-appearance: none;
     width: 0.75rem;
     height: 0.75rem;
-    margin-left: 0.25rem;
+    margin-inline-start: 0.25rem;
     background: var(--icon-x) center / contain no-repeat;
     cursor: pointer;
   }
@@ -633,7 +639,7 @@
     @apply w-full border-collapse text-sm;
   }
   .table thead th {
-    @apply h-8 border-b border-line px-3 text-left text-xs font-medium whitespace-nowrap text-muted;
+    @apply h-8 border-b border-line px-3 text-start text-xs font-medium whitespace-nowrap text-muted;
   }
   .table td,
   .table tbody th {
@@ -664,7 +670,7 @@
     animation: pop-in 120ms var(--ease-smooth);
   }
   .menu-item {
-    @apply flex h-8 w-full cursor-default items-center gap-2 rounded-md px-2 text-left whitespace-nowrap text-fg-2 outline-none;
+    @apply flex h-8 w-full cursor-default items-center gap-2 rounded-md px-2 text-start whitespace-nowrap text-fg-2 outline-none;
   }
   .menu-item > svg {
     @apply text-muted;

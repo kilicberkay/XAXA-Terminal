@@ -30,5 +30,19 @@
   "fmEditor.extHelp": "Changes you save in the editor are uploaded to the server automatically.",
   "fmEditor.extStopLabel": "Stop watching {name}",
   "fmEditor.extStopTitle": "Stop watching and delete the temporary file",
-  "fmEditor.extStop": "Stop"
+  "fmEditor.extStop": "Stop",
+  "fmEditor.reviewOpen": "Edit with review",
+  "fmEditor.reviewInspect": "Review changes",
+  "fmEditor.reviewTitle": "Remote file changes",
+  "fmEditor.reviewDraft": "Local draft",
+  "fmEditor.reviewRemote": "Server version",
+  "fmEditor.reviewBaseline": "Original version",
+  "fmEditor.reviewSend": "Save to server",
+  "fmEditor.reviewPending": "Draft pending",
+  "fmEditor.reviewOffline": "Disconnected",
+  "fmEditor.reviewOfflineTitle": "Offline drafts",
+  "fmEditor.reviewConflict": "The server file changed. Your local draft is still available.",
+  "fmEditor.reviewCopy": "Copy draft",
+  "fmEditor.reviewDiscard": "Discard draft",
+  "fmEditor.reviewDiscardConfirm": "Discard the local editing copy?"
 }

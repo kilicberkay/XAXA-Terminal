@@ -212,7 +212,7 @@
 
           <div class="flex justify-end">
             <button type="submit" class="btn btn-primary" disabled={busy || !connId}>
-              <Icon name="play" size={14} /> {t("forwards.start")}
+              <Icon name="play" size={14} class="rtl:-scale-x-100" /> {t("forwards.start")}
             </button>
           </div>
         </form>
@@ -237,7 +237,8 @@
       {:else if !forwards.length}
         <p class="empty">{t("forwards.none")}</p>
       {:else}
-        <table class="table">
+        <div class="overflow-x-auto">
+          <table class="table">
           <thead>
             <tr>
               <th class="ps-4">{t("forwards.kind")}</th>
@@ -275,6 +276,7 @@
             {/each}
           </tbody>
         </table>
+        </div>
       {/if}
     </section>
   </div>

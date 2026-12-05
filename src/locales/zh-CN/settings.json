@@ -43,5 +43,10 @@
   "settings.shortcuts": "快捷键",
   "settings.shortcutCopyPaste": "复制 / 粘贴（或右键单击）",
   "settings.shortcutSearch": "在终端中搜索",
-  "settings.shortcutLock": "锁定保管库"
+  "settings.shortcutLock": "锁定保管库",
+  "settings.closeToTray": "关闭时隐藏到系统托盘",
+  "settings.closeToTrayHelp": "关闭窗口后 XAXA 继续运行。可从托盘菜单重新打开或退出。",
+  "settings.trayShow": "打开 XAXA",
+  "settings.trayQuit": "退出",
+  "settings.trayFailed": "无法打开系统托盘：{error}"
 }

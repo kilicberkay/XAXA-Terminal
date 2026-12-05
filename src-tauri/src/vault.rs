@@ -51,9 +51,13 @@ struct Kdf {
 const KDF_DEFAULT: Kdf = Kdf { m: 65536, t: 3, p: 1 };
 
 impl Kdf {
-    /// Dosyadan okunan değerler için üst sınır (bellek/zaman tüketme saldırısına karşı); m ≤ 1 GiB.
+    /// Dosyadan okunan değerler için üst sınır (bellek/zaman tüketme saldırısına karşı):
+    /// m ≤ 1 GiB, t ≤ 32, p ≤ 16 ve toplam m * t ≤ 2 GiB·tur.
     fn sane(self) -> bool {
-        (8..=1 << 20).contains(&self.m) && (1..=64).contains(&self.t) && (1..=16).contains(&self.p)
+        (8..=1 << 20).contains(&self.m)
+            && (1..=32).contains(&self.t)
+            && (1..=16).contains(&self.p)
+            && u64::from(self.m) * u64::from(self.t) <= (2 << 20)
     }
 }
 
@@ -1092,14 +1096,18 @@ mod tests {
     #[test]
     fn kdf_bounds() {
         let ok = |m, t, p| Kdf { m, t, p }.sane();
-        assert!(ok(8, 1, 1) && ok(1 << 20, 64, 16));
+        assert!(KDF_DEFAULT.sane());
+        assert!(ok(8, 1, 1) && ok(1 << 20, 2, 16) && ok(65536, 32, 1));
         for (m, t, p) in [
             (7, 1, 1),
             ((1 << 20) + 1, 1, 1),
             (8, 0, 1),
-            (8, 65, 1),
+            (8, 33, 1),
             (8, 1, 0),
             (8, 1, 17),
+            (1 << 20, 3, 1),
+            (1 << 20, 64, 16),
+            (512 << 10, 5, 1),
         ] {
             assert!(!ok(m, t, p), "{m} {t} {p}");
         }

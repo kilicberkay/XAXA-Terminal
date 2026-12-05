@@ -28,5 +28,19 @@
   "fmEditor.extHelp": "Perubahan yang Anda simpan di editor diunggah ke server secara otomatis.",
   "fmEditor.extStopLabel": "Berhenti memantau {name}",
   "fmEditor.extStopTitle": "Berhenti memantau dan hapus berkas sementara",
-  "fmEditor.extStop": "Berhenti"
+  "fmEditor.extStop": "Berhenti",
+  "fmEditor.reviewOpen": "Edit dengan peninjauan",
+  "fmEditor.reviewInspect": "Tinjau perubahan",
+  "fmEditor.reviewTitle": "Perubahan berkas jarak jauh",
+  "fmEditor.reviewDraft": "Draf lokal",
+  "fmEditor.reviewRemote": "Versi server",
+  "fmEditor.reviewBaseline": "Versi awal",
+  "fmEditor.reviewSend": "Simpan ke server",
+  "fmEditor.reviewPending": "Draf menunggu",
+  "fmEditor.reviewOffline": "Koneksi terputus",
+  "fmEditor.reviewOfflineTitle": "Draf luring",
+  "fmEditor.reviewConflict": "Berkas di server berubah. Draf lokal tetap tersedia.",
+  "fmEditor.reviewCopy": "Salin draf",
+  "fmEditor.reviewDiscard": "Buang draf",
+  "fmEditor.reviewDiscardConfirm": "Buang salinan edit lokal?"
 }

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { api, type Profile } from "../lib/api";
   import { app, forgetRecent, loadProfiles, openLocal, openProfile, quickConnect, runSnippet } from "../lib/app.svelte";
-  import { locale, rich, t } from "../lib/i18n.svelte";
+  import { isRtl, locale, rich, t } from "../lib/i18n.svelte";
   import { errorText, toast } from "../lib/toast.svelte";
   import ContextMenu, { type MenuItem } from "./fm/ContextMenu.svelte";
   import Icon from "./Icon.svelte";
@@ -57,7 +57,7 @@
       items: [
         { icon: "terminal", label: t("sidebar.sshTerminal"), run: () => openProfile(p, "ssh") },
         { icon: "folder", label: "SFTP", run: () => openProfile(p, "sftp") },
-        { icon: "pencil", label: t("sidebar.edit"), run: () => (app.editor = { profile: p }) },
+        { icon: "pencil", label: t("sidebar.edit"), run: () => { app.editor = { profile: p }; } },
         { icon: "copy", label: t("sidebar.duplicate"), run: () => duplicate(p) },
         { icon: "trash", label: t("common.delete"), danger: true, sep: true, run: () => (deleting = p) },
       ],
@@ -185,7 +185,7 @@
                   } else if (e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey)) {
                     e.preventDefault();
                     const r = e.currentTarget.getBoundingClientRect();
-                    openMenu(p, r.left + 24, r.bottom, e.currentTarget);
+                    openMenu(p, isRtl() ? r.right - 24 : r.left + 24, r.bottom, e.currentTarget);
                   }
                 }}
               >
@@ -210,7 +210,7 @@
                   title={t("sidebar.more")}
                   onclick={(e) => {
                     const r = e.currentTarget.getBoundingClientRect();
-                    openMenu(p, r.left, r.bottom + 4, e.currentTarget);
+                    openMenu(p, isRtl() ? r.right : r.left, r.bottom + 4, e.currentTarget);
                   }}
                 >
                   <Icon name="more" size={14} />

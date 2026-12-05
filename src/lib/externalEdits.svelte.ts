@@ -13,12 +13,24 @@ export interface ExternalEdit {
   message: string | null;
   /** son başarılı yükleme (ms) */
   savedAt: number | null;
+  review?: true;
+  offline?: true;
 }
 
 export const externalEdits = $state<ExternalEdit[]>([]);
 let listening: Promise<unknown> | null = null;
+const MAX_CLOSED = 200;
+const recentlyClosed = new Set<string>();
 
 const nameOf = (p: string) => p.slice(p.lastIndexOf("/") + 1) || p;
+
+function markClosed(editId: string): void {
+  recentlyClosed.add(editId);
+  if (recentlyClosed.size > MAX_CLOSED) {
+    const oldest = recentlyClosed.values().next().value;
+    if (oldest !== undefined) recentlyClosed.delete(oldest);
+  }
+}
 
 function remove(editId: string): void {
   const i = externalEdits.findIndex((x) => x.editId === editId);
@@ -27,13 +39,18 @@ function remove(editId: string): void {
 
 function listen(): Promise<unknown> {
   listening ??= onExternalEdit((e) => {
-    if (e.status === "closed") return remove(e.editId);
+    if (e.status === "closed") {
+      markClosed(e.editId);
+      return remove(e.editId);
+    }
     let x = externalEdits.find((v) => v.editId === e.editId);
     if (!x) {
       externalEdits.push({ ...e, status: e.status, name: nameOf(e.remotePath), savedAt: null });
       x = externalEdits[externalEdits.length - 1];
     }
     x.status = e.status;
+    if (e.status === "draft" || e.status === "offline") x.review = true;
+    if (e.status === "offline") x.offline = true;
     x.message = e.message === null ? null : errorText(e.message);
     if (e.status === "uploaded") {
       x.savedAt = Date.now();
@@ -48,15 +65,21 @@ function listen(): Promise<unknown> {
   return listening;
 }
 
-export async function openExternal(connId: string, remotePath: string): Promise<void> {
+export async function openExternal(connId: string, remotePath: string, review?: true): Promise<void> {
   try {
     // Olaylar invoke dönmeden gelebilir: önce dinleyici kurulur
     await listen();
     // boş = sistem varsayılanı
     const editor = settings.externalEditor || null;
-    const editId = await api.externalEditOpen(connId, remotePath, editor);
-    if (!externalEdits.some((x) => x.editId === editId))
-      externalEdits.push({ editId, connId, remotePath, name: nameOf(remotePath), status: "opened", message: null, savedAt: null });
+    const editId = await api.externalEditOpen(connId, remotePath, editor, review);
+    if (recentlyClosed.delete(editId)) return;
+    const active = externalEdits.find((x) => x.editId === editId);
+    if (active) {
+      if (review) active.review = true;
+    } else {
+      externalEdits.push({ editId, connId, remotePath, name: nameOf(remotePath), status: "opened", message: null, savedAt: null,
+        ...(review && { review }) });
+    }
   } catch (e) {
     toast(t("externalEdit.openFailed", { error: errorText(e) }), "error");
   }

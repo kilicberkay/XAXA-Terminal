@@ -1,8 +1,17 @@
-// password.test.mjs'deki temel durumlara ek sınır değerleri
 import { describe, expect, it } from "vitest";
 import { GOOD, MIN_PASSWORD, newPasswordErrors, passwordScore, STRENGTH_LABELS } from "./password";
 
-describe("passwordScore sınırları", () => {
+describe("passwordScore", () => {
+  it("temel parola gücü örnekleri", () => {
+    expect(passwordScore("")).toBe(0);
+    expect(passwordScore("aaaaaaaaaaaaaaaaaaaa")).toBe(1);
+    expect(passwordScore("Abcdefgh1j")).toBe(2);
+    expect(passwordScore("Abcdefgh1jkl")).toBeGreaterThanOrEqual(GOOD);
+    expect(passwordScore("dört kelimelik uzun parola")).toBeGreaterThanOrEqual(GOOD);
+    expect(passwordScore("Çok-Güçlü-Parola-2026!")).toBe(4);
+    expect(passwordScore("🔑".repeat(9))).toBe(0);
+  });
+
   it("uzunluk eşikleri: 9/10, 11/12, 15/16 (tek karakter sınıfı)", () => {
     expect(passwordScore("abcdefghi")).toBe(0);
     expect(passwordScore("abcdefghij")).toBe(1);

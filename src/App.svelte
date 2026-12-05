@@ -24,6 +24,7 @@
   import { errorText, toast } from "./lib/toast.svelte";
   import ConnectDialogs from "./components/ConnectDialogs.svelte";
   import FileManager from "./components/FileManager.svelte";
+  import ExternalEditList from "./components/fm/ExternalEditList.svelte";
   import ForwardsView from "./components/ForwardsView.svelte";
   import Home from "./components/Home.svelte";
   import Icon from "./components/Icon.svelte";
@@ -42,16 +43,23 @@
   onMount(() => {
     void initVault();
     void loadShells();
+    let disposed = false;
     const unlisten: UnlistenFn[] = [];
-    Promise.all([onTermExit(handleTermExit), onSshClosed(handleSshClosed), onVaultLocked(vaultLocked)]).then(
-      (fns) => unlisten.push(...fns),
-      (e) => console.error("Olay dinleyicileri kurulamadı", e),
-    );
+    for (const p of [onTermExit(handleTermExit), onSshClosed(handleSshClosed), onVaultLocked(vaultLocked)]) {
+      p.then(
+        (fn) => {
+          if (disposed) fn();
+          else unlisten.push(fn);
+        },
+        (e) => console.error("Olay dinleyicisi kurulamadı", e),
+      );
+    }
     const idleTimer = setInterval(() => {
       const min = settings.autoLockMinutes;
       if (min > 0 && Date.now() - lastActivity >= min * 60_000) lockVault();
     }, 10_000);
     return () => {
+      disposed = true;
       unlisten.forEach((u) => u());
       clearInterval(idleTimer);
     };
@@ -61,6 +69,13 @@
     const on = settings.contentProtection;
     api.setContentProtection(on).catch((e) => {
       if (on) toast(t("app.contentProtectionFailed", { error: errorText(e) }), "error");
+    });
+  });
+
+  $effect(() => {
+    const enabled = settings.closeToTray;
+    api.setCloseToTray(enabled, t("settings.trayShow"), t("settings.trayQuit")).catch((e) => {
+      if (enabled) toast(t("settings.trayFailed", { error: errorText(e) }), "error");
     });
   });
 
@@ -137,6 +152,7 @@
       {/each}
     </main>
   </div>
+  <ExternalEditList />
   <StatusBar />
 </div>
 

@@ -43,5 +43,10 @@
   "settings.shortcuts": "Pintasan",
   "settings.shortcutCopyPaste": "Salin / tempel (atau klik kanan)",
   "settings.shortcutSearch": "Cari di terminal",
-  "settings.shortcutLock": "Kunci brankas"
+  "settings.shortcutLock": "Kunci brankas",
+  "settings.closeToTray": "Tutup ke baki sistem",
+  "settings.closeToTrayHelp": "XAXA tetap berjalan setelah jendela ditutup. Buka kembali atau keluar dari menu baki.",
+  "settings.trayShow": "Buka XAXA",
+  "settings.trayQuit": "Keluar",
+  "settings.trayFailed": "Tidak dapat membuka baki sistem: {error}"
 }

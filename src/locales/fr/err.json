@@ -139,5 +139,9 @@
   "err.vault.unknownFormat": "Format de fichier non reconnu ou incompatible avec cette version",
   "err.vault.wrongFilePassword": "Mot de passe du fichier incorrect ou fichier corrompu",
   "err.vault.wrongPassword": "Mot de passe principal incorrect",
-  "err.drag.start": "Impossible de commencer le glissement : {error}"
+  "err.drag.start": "Impossible de commencer le glissement : {error}",
+  "err.editor.alreadyOpen": "Ce fichier est déjà ouvert dans une autre session de modification.",
+  "err.editor.conflict": "Le fichier sur le serveur a changé. Le brouillon local est conservé.",
+  "err.editor.draftChanged": "Le brouillon a changé depuis l’aperçu. Vérifiez les nouvelles modifications.",
+  "err.editor.reviewMissing": "Session de modification introuvable."
 }

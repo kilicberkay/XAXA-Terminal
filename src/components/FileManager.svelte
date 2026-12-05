@@ -134,6 +134,10 @@
     }
   });
   let bookmarkIndex = $state(-1);
+  $effect(() => {
+    void bookmarkKey;
+    bookmarkIndex = -1;
+  });
   const currentBookmarked = $derived(bookmarks.some((item) => item.local === localPath && item.remote === remotePath));
 
   function saveBookmarks(next: Paths[]) {
@@ -434,7 +438,9 @@
     getCurrentWebview()
       .onDragDropEvent(({ payload: p }) => {
         if (p.type !== "drop" || !p.paths.length || !remoteBox) return;
+        if (getComputedStyle(remoteBox).visibility === "hidden") return;
         const r = remoteBox.getBoundingClientRect();
+        if (r.width <= 0 || r.height <= 0) return;
         const { x, y } = p.position.toLogical(window.devicePixelRatio);
         if (x >= r.left && x <= r.right && y >= r.top && y <= r.bottom)
           void requestOsUpload(p.paths);

@@ -139,5 +139,9 @@
   "err.vault.unknownFormat": "Format berkas tidak dikenali atau tidak kompatibel dengan versi ini",
   "err.vault.wrongFilePassword": "Kata sandi berkas salah atau berkas rusak",
   "err.vault.wrongPassword": "Kata sandi utama salah",
-  "err.drag.start": "Tidak dapat mulai menyeret: {error}"
+  "err.drag.start": "Tidak dapat mulai menyeret: {error}",
+  "err.editor.alreadyOpen": "Berkas ini terbuka di sesi pengeditan lain.",
+  "err.editor.conflict": "Berkas di server berubah. Draf lokal tetap tersedia.",
+  "err.editor.draftChanged": "Draf berubah setelah dipratinjau. Tinjau perubahan baru.",
+  "err.editor.reviewMissing": "Sesi pengeditan tidak ditemukan."
 }

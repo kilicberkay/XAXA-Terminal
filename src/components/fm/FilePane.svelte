@@ -1,6 +1,9 @@
 <script lang="ts" module>
+  const HIDDEN_KEY = "xaxa.fm.showHidden";
   /** Pointer ile sürükleme vurgusu: paneller arasında paylaşılır (hedef panel kimliği ve klasör) */
   const dnd = $state<{ over: string | null; overDir: string | null }>({ over: null, overDir: null });
+  /** Gizli dosya görünürlüğü: çift panelde tüm FilePane örnekleri arasında paylaşılır */
+  const prefs = $state({ showHidden: localStorage.getItem(HIDDEN_KEY) === "1" });
 </script>
 
 <script lang="ts">
@@ -57,15 +60,16 @@
 
   const uid = $props.id();
   const remote = $derived(side === "remote");
-  const HIDDEN_KEY = "xaxa.fm.showHidden";
   const dateFmt = $derived(new Intl.DateTimeFormat(locale(), { dateStyle: "short", timeStyle: "short" }));
+
+  prefs.showHidden = localStorage.getItem(HIDDEN_KEY) === "1";
 
   let entries = $state<FileEntry[]>([]);
   let loading = $state(false);
   let error = $state<string | null>(null);
   let pathInput = $state("");
   let filter = $state("");
-  let showHidden = $state(localStorage.getItem(HIDDEN_KEY) === "1");
+  const showHidden = $derived(prefs.showHidden);
   let sortKey = $state<"name" | "size" | "mtime" | "perms">("name");
   let sortAsc = $state(true);
   const selected = new SvelteSet<string>();
@@ -96,7 +100,19 @@
   const selection = $derived(view.filter((e) => selected.has(e.path)));
   const up = $derived(parentPath(path));
 
-  $effect(() => localStorage.setItem(HIDDEN_KEY, showHidden ? "1" : "0"));
+  function toggleShowHidden() {
+    prefs.showHidden = !prefs.showHidden;
+    localStorage.setItem(HIDDEN_KEY, prefs.showHidden ? "1" : "0");
+  }
+
+  $effect(() => {
+    const len = view.length;
+    if (len === 0) {
+      if (cursor !== -1) cursor = -1;
+    } else if (cursor >= len) {
+      cursor = len - 1;
+    }
+  });
 
   // connId değişince (yeniden bağlanma) baştan yükle
   $effect(() => {
@@ -304,6 +320,7 @@
       if (one && one.kind !== "dir") {
         items.push({ label: t("fmMenu.edit"), icon: "edit", run: () => openEditor(one) });
         items.push({ label: t("fmMenu.openExternal"), icon: "file", run: () => openExternal(connId, one.path) });
+        items.push({ label: t("fmEditor.reviewOpen"), icon: "edit", run: () => openExternal(connId, one.path, true) });
       }
       if (oncd && (one?.kind === "dir" || !sel.length))
         items.push({ label: t("fmMenu.cdHere"), icon: "terminal", run: () => oncd(one?.path ?? path) });
@@ -576,9 +593,12 @@
     try {
       names = new Set((await api.sftpList(connId, dir)).map((e) => e.name));
     } catch (e) {
-      return toast(`${dir}: ${errorText(e)}`, "error");
+      if (!destroyed) toast(`${dir}: ${errorText(e)}`, "error");
+      return;
     }
+    if (destroyed) return;
     for (const it of items) {
+      if (destroyed) return;
       if (names.has(it.name)) {
         toast(t("dnd.moveExists", { name: it.name }), "error");
         continue;
@@ -586,10 +606,10 @@
       try {
         await api.sftpRename(connId, it.path, joinPath(dir, it.name));
       } catch (e) {
-        toast(`${it.name}: ${errorText(e)}`, "error");
+        if (!destroyed) toast(`${it.name}: ${errorText(e)}`, "error");
       }
     }
-    refresh();
+    if (!destroyed) refresh();
   }
 
   function kindChar(e: FileEntry) {
@@ -707,7 +727,7 @@
         aria-label={t("fm.showHidden")}
         aria-pressed={showHidden}
         title={t("fm.hiddenFiles")}
-        onclick={() => (showHidden = !showHidden)}
+        onclick={toggleShowHidden}
       >
         <Icon name={showHidden ? "eye" : "eye-off"} />
       </button>
@@ -737,7 +757,7 @@
         aria-multiselectable="true"
         aria-label={t(remote ? "fm.remoteList" : "fm.localList")}
         aria-busy={loading}
-        aria-activedescendant={cursor >= 0 ? `${uid}-r${cursor}` : undefined}
+        aria-activedescendant={cursor >= 0 && cursor < view.length ? `${uid}-r${cursor}` : undefined}
         tabindex="0"
         onkeydown={onKeydown}
       >
@@ -753,7 +773,7 @@
         </thead>
         <tbody>
           {#if error}
-            <tr><td colspan="4" class="bg-danger-soft px-2 py-1 text-danger">{error}</td></tr>
+            <tr><td colspan={compact ? 2 : 4} class="bg-danger-soft px-2 py-1 text-danger">{error}</td></tr>
           {/if}
           {#each view as e, i (e.path)}
             {@const sel = selected.has(e.path)}

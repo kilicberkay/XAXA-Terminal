@@ -1,8 +1,15 @@
-// snippets.test.mjs'deki temel durumlara ek uç durumlar
 import { describe, expect, it } from "vitest";
 import { mergeSnippets, NAME_MAX, parseSnippets, snippetError } from "./snippets";
 
-describe("snippetError uç durumları", () => {
+describe("snippetError", () => {
+  it("temel doğrulama kuralları", () => {
+    expect(snippetError("ad", "ls")).toBeNull();
+    expect(snippetError("  ", "ls")).toBeTruthy();
+    expect(snippetError("a".repeat(61), "ls")).toBeTruthy();
+    expect(snippetError("a".repeat(60), "ls")).toBeNull();
+    expect(snippetError("ad", " \n ")).toBeTruthy();
+  });
+
   it("ad sınırı kırpılmış uzunluğa uygulanır", () => {
     expect(snippetError(`  ${"a".repeat(NAME_MAX)}  `, "ls")).toBeNull();
     expect(snippetError("a".repeat(NAME_MAX + 1), "ls")).toBe("snippetsLib.nameTooLong");
@@ -14,7 +21,26 @@ describe("snippetError uç durumları", () => {
   });
 });
 
-describe("parseSnippets uç durumları", () => {
+describe("parseSnippets", () => {
+  it("null, bozuk JSON, nesne ve karışık dizide geçerli kayıtları ayıklar", () => {
+    expect(parseSnippets(null)).toEqual([]);
+    expect(parseSnippets("{bozuk")).toEqual([]);
+    expect(parseSnippets('{"a":1}')).toEqual([]);
+    const raw = JSON.stringify([
+      { id: "1", name: " Disk ", command: "df -h", execute: true },
+      { id: "1", name: "kopya", command: "x", execute: false },
+      { id: "2", name: "", command: "x" },
+      { id: "3", name: "çok satır", command: "a\nb", execute: "evet" },
+      { name: "id yok", command: "x" },
+      null,
+      "metin",
+    ]);
+    expect(parseSnippets(raw)).toEqual([
+      { id: "1", name: "Disk", command: "df -h", execute: true },
+      { id: "3", name: "çok satır", command: "a\nb", execute: false },
+    ]);
+  });
+
   it("boş id, sayı id, eksik komut atlanır; komut kırpılmaz", () => {
     const raw = JSON.stringify([
       { id: "", name: "a", command: "x" },
@@ -40,6 +66,13 @@ describe("parseSnippets uç durumları", () => {
 });
 
 describe("mergeSnippets", () => {
+  it("aynı kimlikte mevcut kaydı korur, yenileri ekler", () => {
+    const a = { id: "1", name: "a", command: "x", execute: false };
+    const b = { id: "2", name: "b", command: "y", execute: true };
+    expect(mergeSnippets([a], [{ ...a, name: "eski" }, b])).toEqual([a, b]);
+    expect(mergeSnippets([], [])).toEqual([]);
+  });
+
   it("girdileri değiştirmez, sırayı korur", () => {
     const a = [{ id: "1", name: "a", command: "x", execute: false }];
     const b = [{ id: "2", name: "b", command: "y", execute: false }];

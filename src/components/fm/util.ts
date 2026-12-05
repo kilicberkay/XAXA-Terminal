@@ -1,4 +1,38 @@
-// Dosya yöneticisi için saf yardımcılar (DOM yok; node --test ile denenir: util.test.mjs).
+// Dosya yöneticisi için saf yardımcılar (DOM yok; Vitest ile denenir: util.test.ts).
+
+/** Küçük metinlerde değişen satırları, ekleme/silme sonrasındaki kaymaları hesaba katarak işaretler. */
+export function reviewLines(before: string, after: string) {
+  const left = before.split("\n");
+  const right = after.split("\n");
+  // ponytail: Büyük metinleri yan yana göster. Sınır: sütun başına 500 satır. Yükseltme: büyük dosyalarda da vurgu istenirse bellek sınırlı diff kullan.
+  if (left.length > 500 || right.length > 500) return null;
+  const width = right.length + 1;
+  const matches = new Uint16Array((left.length + 1) * width);
+  for (let i = left.length - 1; i >= 0; i--) {
+    for (let j = right.length - 1; j >= 0; j--) {
+      const cell = i * width + j;
+      matches[cell] = left[i] === right[j]
+        ? 1 + matches[cell + width + 1]
+        : Math.max(matches[cell + width], matches[cell + 1]);
+    }
+  }
+  const oldLines = left.map((text) => ({ text, changed: true }));
+  const newLines = right.map((text) => ({ text, changed: true }));
+  let i = 0;
+  let j = 0;
+  while (i < left.length && j < right.length) {
+    const cell = i * width + j;
+    if (left[i] === right[j]) {
+      oldLines[i++].changed = false;
+      newLines[j++].changed = false;
+    } else if (matches[cell + width] >= matches[cell + 1]) {
+      i++;
+    } else {
+      j++;
+    }
+  }
+  return { oldLines, newLines };
+}
 
 /** Windows yolu mu? (C:\…, C:/…, \\sunucu\paylaşım) Uzak yollar her zaman POSIX'tir. */
 export const isWinPath = (p: string): boolean => /^[A-Za-z]:/.test(p) || p.startsWith("\\\\");
@@ -91,16 +125,6 @@ export const isLoopback = (host: string): boolean => {
   const h = host.trim().toLowerCase().replace(/^\[|\]$/g, "");
   return h === "localhost" || h === "::1" || /^127(\.\d{1,3}){3}$/.test(h);
 };
-
-/** Çalışma süresi: "3g 4s", "5s 12dk", "7dk" */
-export function formatUptime(sec: number): string {
-  const m = Math.floor(sec / 60);
-  const h = Math.floor(m / 60);
-  const d = Math.floor(h / 24);
-  if (d) return `${d}g ${h % 24}s`;
-  if (h) return `${h}s ${m % 60}dk`;
-  return `${m}dk`;
-}
 
 /** Kullanım yüzdesi (0–100, tamsayı); toplam 0 ise 0 */
 export const usagePct = (used: number, total: number): number =>

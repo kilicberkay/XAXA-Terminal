@@ -43,5 +43,10 @@
   "settings.shortcuts": "الاختصارات",
   "settings.shortcutCopyPaste": "نسخ / لصق (أو النقر بزر الفأرة الأيمن)",
   "settings.shortcutSearch": "البحث في الطرفية",
-  "settings.shortcutLock": "قفل الخزنة"
+  "settings.shortcutLock": "قفل الخزنة",
+  "settings.closeToTray": "النقل إلى علبة النظام عند الإغلاق",
+  "settings.closeToTrayHelp": "يستمر XAXA في العمل بعد إغلاق النافذة. يمكنك إعادة فتحه أو الخروج من قائمة علبة النظام.",
+  "settings.trayShow": "فتح XAXA",
+  "settings.trayQuit": "خروج",
+  "settings.trayFailed": "تعذّر فتح علبة النظام: {error}"
 }

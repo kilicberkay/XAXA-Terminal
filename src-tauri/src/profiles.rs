@@ -69,7 +69,7 @@ pub(crate) fn validate(p: &mut ProfileInput) -> CmdResult<()> {
     if !(1..=100).contains(&len(&p.name)) || has_ctrl(&p.name) {
         return Err("err.profile.name".into());
     }
-    if !(1..=253).contains(&len(&p.host)) || p.host.chars().any(|c| c.is_whitespace() || c.is_control()) {
+    if !(1..=253).contains(&len(&p.host)) || !crate::ssh::valid_host(&p.host) {
         return Err("err.profile.host".into());
     }
     if p.port == 0 {
@@ -219,6 +219,15 @@ mod tests {
             |p| p.name = "a".repeat(101),
             |p| p.host = "bad host".into(),
             |p| p.host = "a\nb".into(),
+            |p| p.host = "a,b".into(),
+            |p| p.host = "user@host".into(),
+            |p| p.host = "[::1]".into(),
+            |p| p.host = "host#1".into(),
+            |p| p.host = "host*".into(),
+            |p| p.host = "host?1".into(),
+            |p| p.host = "host!1".into(),
+            |p| p.host = "host/path".into(),
+            |p| p.host = "host\\path".into(),
             |p| p.host = "a".repeat(254),
             |p| p.port = 0,
             |p| p.username = "".into(),

@@ -680,6 +680,7 @@ describe("FilePane: bağlam menüsü", () => {
     expect(menuItems()).toEqual([
       "Düzenle",
       "Harici editörde aç",
+      "İnceleyerek düzenle",
       "İndir",
       "Yükle…",
       "Yeniden adlandır",
@@ -924,5 +925,81 @@ describe("FilePane: sürükleme", () => {
     await fireEvent.submit(box.closest("form")!);
     await flush();
     expect(ipc.argsOf("sftp_rename")).toEqual([{ connId: "c1", from: "/home/u/docs", to: "/home/u/src/docs" }]);
+  });
+
+  it("taşıma sırasında bileşen kaldırılırsa döngü durur ve yenileme yapılmaz", async () => {
+    let resolveList!: (v: FileEntry[]) => void;
+    const { ipc, unmount } = await remote(
+      {},
+      {
+        sftp_list: (a) => {
+          if (a.path === "/home/u/docs") return new Promise<FileEntry[]>((r) => (resolveList = r));
+          return structuredClone(tree[String(a.path)] ?? []);
+        },
+        sftp_rename: () => null,
+      },
+    );
+    await fireEvent.click(row("a.txt"));
+    const movePromise = dragRow("a.txt", (row("docs") as HTMLTableRowElement).cells[0]);
+    await flush();
+    unmount();
+    resolveList([]);
+    await movePromise;
+    expect(ipc.called("sftp_rename")).toBe(false);
+  });
+});
+
+describe("FilePane: imleç sıkıştırma, dar hata sütunu ve gizli dosya eşitlemesi", () => {
+  it("süzgeç listeyi daraltınca cursor ve aria-activedescendant güncellenir; boşalınca kalkar", async () => {
+    await remote();
+    await fireEvent.click(row("b.log"));
+    expect(grid().getAttribute("aria-activedescendant")).toMatch(/-r3$/);
+
+    const filterBox = screen.getByRole("textbox", { name: "Dosya adına göre süz" });
+    await fireEvent.input(filterBox, { target: { value: "a.txt" } });
+    await flush();
+    expect(grid().getAttribute("aria-activedescendant")).toMatch(/-r0$/);
+
+    await fireEvent.input(filterBox, { target: { value: "yok-boyle-dosya" } });
+    await flush();
+    expect(grid().hasAttribute("aria-activedescendant")).toBe(false);
+  });
+
+  it("compact kipinde satır içi hata hücresi colspan=2 kullanır", async () => {
+    let fail = false;
+    await remote(
+      { compact: true },
+      {
+        sftp_list: (a) => {
+          if (fail) throw "yenileme hatası";
+          return structuredClone(tree[String(a.path)] ?? []);
+        },
+      },
+    );
+    fail = true;
+    await fireEvent.click(screen.getByRole("button", { name: "Yenile" }));
+    await flush();
+    const cell = screen.getByText("yenileme hatası").closest("td")!;
+    expect(cell.getAttribute("colspan")).toBe("2");
+  });
+
+  it("çift panelde gizli dosya ayarı bir panelde değişince diğeri de hemen güncellenir", async () => {
+    localStorage.clear();
+    mockApi({
+      fs_home: () => "/home/u",
+      fs_list: () => structuredClone(tree["/home/u"]),
+      sftp_home: () => "/home/u",
+      sftp_list: () => structuredClone(tree["/home/u"]),
+    });
+    render(FilePane, { side: "local", connId: "c1" });
+    render(FilePane, { side: "remote", connId: "c1" });
+    await flush();
+    const buttons = screen.getAllByRole("button", { name: "Gizli dosyaları göster" });
+    expect(buttons.map((b) => b.getAttribute("aria-pressed"))).toEqual(["false", "false"]);
+
+    await fireEvent.click(buttons[0]);
+    await flush();
+    expect(buttons.map((b) => b.getAttribute("aria-pressed"))).toEqual(["true", "true"]);
+    expect(screen.getAllByText(".bashrc")).toHaveLength(2);
   });
 });

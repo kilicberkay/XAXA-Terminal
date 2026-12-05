@@ -41,6 +41,7 @@ const cases: Case[] = [
   ["snippetsSet", [snippets], "snippets_set", { snippets }],
   ["updatesManagedExternally", [], "updates_managed_externally", {}],
   ["setContentProtection", [true], "set_content_protection", { enabled: true }],
+  ["setCloseToTray", [false, "XAXA’yı aç", "Çık"], "set_close_to_tray", { enabled: false, showLabel: "XAXA’yı aç", quitLabel: "Çık" }],
   ["profilesList", [], "profiles_list", {}],
   ["profileSave", [profile], "profile_save", { profile }],
   ["profileDelete", ["p1"], "profile_delete", { id: "p1" }],
@@ -86,6 +87,9 @@ const cases: Case[] = [
   ["sshConfigHosts", [], "ssh_config_hosts", {}],
   ["sshStats", ["c1"], "ssh_stats", { connId: "c1" }],
   ["externalEditOpen", ["c1", "/f", null], "external_edit_open", { connId: "c1", remotePath: "/f", editor: null }],
+  ["externalEditOpen", ["c1", "/f", null, true], "external_edit_open", { connId: "c1", remotePath: "/f", editor: null, review: true }],
+  ["externalEditPreview", ["e1"], "external_edit_preview", { editId: "e1" }],
+  ["externalEditSaveReview", ["e1", "taslak"], "external_edit_save_review", { editId: "e1", draft: "taslak" }],
   ["externalEditStop", ["e1"], "external_edit_stop", { editId: "e1" }],
 ];
 

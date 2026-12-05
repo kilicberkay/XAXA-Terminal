@@ -43,5 +43,10 @@
   "settings.shortcuts": "Atalhos",
   "settings.shortcutCopyPaste": "Copiar / colar (ou clique direito)",
   "settings.shortcutSearch": "Pesquisar no terminal",
-  "settings.shortcutLock": "Bloquear cofre"
+  "settings.shortcutLock": "Bloquear cofre",
+  "settings.closeToTray": "Fechar na bandeja do sistema",
+  "settings.closeToTrayHelp": "O XAXA continua em execução ao fechar a janela. Reabra ou saia pelo menu da bandeja.",
+  "settings.trayShow": "Abrir XAXA",
+  "settings.trayQuit": "Sair",
+  "settings.trayFailed": "Não foi possível abrir a bandeja do sistema: {error}"
 }

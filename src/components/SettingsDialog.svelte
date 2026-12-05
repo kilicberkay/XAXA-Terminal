@@ -106,6 +106,14 @@
           {/each}
         </select>
       </div>
+      <div class="flex items-start justify-between gap-4">
+        <div>
+          <label class="text-sm text-fg" for="st-close-to-tray">{t("settings.closeToTray")}</label>
+          <p id="st-close-to-tray-help" class="help">{t("settings.closeToTrayHelp")}</p>
+        </div>
+        <input id="st-close-to-tray" type="checkbox" class="switch mt-0.5" role="switch"
+          aria-describedby="st-close-to-tray-help" bind:checked={settings.closeToTray} />
+      </div>
     </section>
 
     <section class="space-y-4 py-5" aria-labelledby="st-h-term">
@@ -113,14 +121,12 @@
       <div class="grid grid-cols-2 gap-3">
         <div>
           <label class="label" for="st-font">{t("settings.fontSize")}</label>
-          <!-- svelte-ignore a11y_autofocus -->
           <input
             id="st-font"
             class="field"
             type="number"
             min="10"
             max="24"
-            autofocus
             aria-describedby="st-font-help"
             value={settings.fontSize}
             onchange={(e) => setNum(e.currentTarget, "fontSize", 10, 24)}

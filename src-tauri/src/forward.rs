@@ -3,6 +3,7 @@ use std::collections::HashMap;
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -120,34 +121,46 @@ pub async fn forward_start(
         })?;
 
     let id = uuid::Uuid::new_v4().to_string();
-    let mut map = fwd_state.inner.lock().unwrap();
-    let task = {
-        let (app, id) = (app.clone(), id.clone());
-        tokio::spawn(async move {
-            let error = run_listener(listener, handle, dest).await;
-            // Kayıt hâlâ varsa (durdurulmadıysa) kapandığını bildir.
-            if app.state::<ForwardState>().inner.lock().unwrap().remove(&id).is_some() {
-                let _ = app.emit(
-                    "forward-closed",
-                    ForwardClosed {
-                        forward_id: &id,
-                        error: Some(error),
-                    },
-                );
-            }
-        })
-    };
-    map.insert(
-        id.clone(),
-        Entry {
-            info: ActiveForward {
-                id: id.clone(),
-                conn_id,
-                spec,
+    let handle_check = handle.clone();
+    {
+        let mut map = fwd_state.inner.lock().unwrap();
+        let task = {
+            let (app, id) = (app.clone(), id.clone());
+            tokio::spawn(async move {
+                let error = run_listener(listener, handle, dest).await;
+                // Kayıt hâlâ varsa (durdurulmadıysa) kapandığını bildir.
+                if app.state::<ForwardState>().inner.lock().unwrap().remove(&id).is_some() {
+                    let _ = app.emit(
+                        "forward-closed",
+                        ForwardClosed {
+                            forward_id: &id,
+                            error: Some(error),
+                        },
+                    );
+                }
+            })
+        };
+        map.insert(
+            id.clone(),
+            Entry {
+                info: ActiveForward {
+                    id: id.clone(),
+                    conn_id: conn_id.clone(),
+                    spec,
+                },
+                task,
             },
-            task,
-        },
-    );
+        );
+    }
+    // bind sırasında SSH bağlantısı kapandıysa yönlendirmeyi temizle.
+    if ssh_state.handle(&conn_id).is_err() || handle_check.is_closed() {
+        let entry = fwd_state.inner.lock().unwrap().remove(&id);
+        if let Some(e) = entry {
+            e.task.abort();
+            let _ = e.task.await;
+        }
+        return Err("err.ssh.notFound".into());
+    }
     Ok(id)
 }
 
@@ -200,6 +213,7 @@ async fn serve_local(
 
 // ---------- SOCKS5 (RFC 1928): yalnızca kimlik doğrulamasız CONNECT ----------
 
+const SOCKS_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(15);
 const REP_GENERAL_FAILURE: u8 = 1;
 const REP_CMD_NOT_SUPPORTED: u8 = 7;
 const REP_ATYP_NOT_SUPPORTED: u8 = 8;
@@ -267,8 +281,16 @@ async fn socks_handshake<S: AsyncRead + AsyncWrite + Unpin>(s: &mut S) -> io::Re
     Ok(Ok((host, u16::from_be_bytes(port))))
 }
 
+async fn socks_handshake_timed<S: AsyncRead + AsyncWrite + Unpin>(
+    s: &mut S,
+) -> io::Result<Result<(String, u16), u8>> {
+    tokio::time::timeout(SOCKS_HANDSHAKE_TIMEOUT, socks_handshake(s))
+        .await
+        .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "SOCKS5 handshake timeout"))?
+}
+
 async fn serve_socks(mut sock: TcpStream, peer: SocketAddr, handle: &SshHandle) -> io::Result<()> {
-    let Ok((host, port)) = socks_handshake(&mut sock).await? else {
+    let Ok((host, port)) = socks_handshake_timed(&mut sock).await? else {
         return Ok(());
     };
     match open_direct(handle, host, port, peer).await {
@@ -359,5 +381,12 @@ mod tests {
         let mut rest = [0u8; 1];
         let left = tokio::time::timeout(std::time::Duration::from_millis(50), server.read(&mut rest)).await;
         assert!(left.is_err(), "istekte okunmamış bayt kaldı");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn socks5_handshake_times_out() {
+        let (_client, mut server) = tokio::io::duplex(64);
+        let err = socks_handshake_timed(&mut server).await.unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::TimedOut);
     }
 }
