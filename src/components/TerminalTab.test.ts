@@ -73,23 +73,24 @@ describe("TerminalTab — bölmeler", () => {
     expect(screen.queryByRole("button", { name: "Bölmeyi kapat" })).toBeNull();
   });
 
-  it("yan yana ve alt alta bölme yeni kabuk açar, yönü değiştirir ve yeni bölmeye odaklanır", async () => {
+  it("yan yana ve alt alta bölme yeni kabuk açar, ızgarayı büyütür ve yeni bölmeye odaklanır", async () => {
     const { ipc, tab, container } = await mountLocal();
-    const layout = () => container.querySelector("[data-panes]")!.classList;
+    const grid = () => container.querySelector<HTMLElement>("[data-panes]")!.style;
 
     await fireEvent.click(btn("Yan yana böl"));
     await flush();
     expect(ipc.argsOf("local_open")).toHaveLength(2);
     expect(tab.panes.map((p) => p.termId)).toEqual(["t1", "t2"]);
     expect(tab.focusedPane).toBe(tab.panes[1].id);
-    expect(layout().contains("flex-row")).toBe(true);
+    expect(grid().gridTemplateColumns).toBe("minmax(0px, 0.5fr) minmax(0px, 0.5fr)");
     expect(screen.getByText("Yerel terminal #1")).toBeTruthy();
     expect(screen.getByText("Yerel terminal #2")).toBeTruthy();
 
     await fireEvent.click(btn("Alt alta böl"));
     await flush();
     expect(tab.panes).toHaveLength(3);
-    expect(layout().contains("flex-col")).toBe(true);
+    expect(tab.layout).toEqual({ cols: 2, rows: 2, main: true });
+    expect(grid().gridTemplateRows).toBe("minmax(0px, 0.5fr) minmax(0px, 0.5fr)");
     expect(tab.focusedPane).toBe(tab.panes[2].id);
   });
 
@@ -99,27 +100,64 @@ describe("TerminalTab — bölmeler", () => {
     await flush();
     const sep = screen.getByRole("separator", { name: "Bölmeleri boyutlandır" });
     await fireEvent.keyDown(sep, { key: "ArrowRight" });
-    expect(tab.sizes?.[0]).toBeCloseTo(0.55);
-    expect(tab.sizes?.[1]).toBeCloseTo(0.45);
+    expect(tab.sizes?.cols[0]).toBeCloseTo(0.55);
+    expect(tab.sizes?.cols[1]).toBeCloseTo(0.45);
     await fireEvent.dblClick(sep);
     expect(tab.sizes).toBeNull();
 
     await fireEvent.click(screen.getAllByRole("button", { name: "Bölmeyi büyüt" })[0]);
     expect(tab.zoomed).toBe(tab.panes[0].id);
     const wrappers = container.querySelectorAll("[data-panes] > div:not([role=separator])");
+    expect(container.querySelector<HTMLElement>("[data-panes]")!.style.gridTemplateColumns).toBe("minmax(0px, 1fr)");
     expect(wrappers[1].classList.contains("hidden")).toBe(true);
     expect(screen.queryByRole("separator", { name: "Bölmeleri boyutlandır" })).toBeNull();
     await fireEvent.click(screen.getAllByRole("button", { name: "Bölmeleri geri getir" })[0]);
     expect(tab.zoomed).toBeNull();
   });
 
-  it("en fazla 4 bölme açılır", async () => {
+  it("en fazla 9 bölme açılır", async () => {
     const { tab } = await mountLocal();
-    for (let i = 0; i < 4; i++) await fireEvent.click(btn("Yan yana böl"));
+    for (let i = 0; i < 9; i++) await fireEvent.click(btn("Yan yana böl"));
+    await flush();
+    expect(tab.panes).toHaveLength(9);
+    expect(tab.layout).toEqual({ cols: 3, rows: 3 });
+    expect(terms).toHaveLength(9);
+    expect(toasts.map((t) => t.message)).toContain("En fazla 9 bölme açılabilir");
+  });
+
+  it("düzen seçici: hücreye tıklamak düzeni kurar ve odaklı bölmeyi oraya taşır; küçük düzenler devre dışı", async () => {
+    const { tab } = await mountLocal();
+    const first = tab.panes[0].id;
+    await fireEvent.click(btn("Bölme düzeni"));
+    const preset = btn("Büyük bölme + 2");
+    expect(preset.getAttribute("aria-pressed")).toBe("false");
+    await fireEvent.click(preset.querySelector('[data-cell="1"]')!);
+    await flush();
+    expect(tab.layout).toEqual({ cols: 2, rows: 2, main: true });
+    expect(tab.panes.map((p) => p.id).indexOf(first)).toBe(1);
+    expect(terms).toHaveLength(3);
+    expect(screen.queryByRole("group", { name: "Bölme düzeni" })).toBeNull();
+
+    await fireEvent.click(btn("Bölme düzeni"));
+    expect(btn("Büyük bölme + 2").getAttribute("aria-pressed")).toBe("true");
+    expect(btn("2 sütun × 1 satır").disabled).toBe(true);
+    expect(btn("2 sütun × 2 satır").disabled).toBe(false);
+    await fireEvent.keyDown(btn("2 sütun × 2 satır"), { key: "Escape" });
+    expect(screen.queryByRole("group", { name: "Bölme düzeni" })).toBeNull();
+  });
+
+  it("ızgarada boş hücre yeni terminal açar", async () => {
+    const { tab } = await mountLocal();
+    await fireEvent.click(btn("Bölme düzeni"));
+    await fireEvent.click(btn("2 sütun × 2 satır"));
+    await flush();
+    await fireEvent.click(within(paneRoot("Yerel terminal #4")).getByRole("button", { name: "Bölmeyi kapat" }));
+    await flush();
+    expect(tab.panes).toHaveLength(3);
+    await fireEvent.click(btn("Yeni terminal"));
     await flush();
     expect(tab.panes).toHaveLength(4);
-    expect(terms).toHaveLength(4);
-    expect(toasts.map((t) => t.message)).toContain("En fazla 4 bölme açılabilir");
+    expect(screen.queryByRole("button", { name: "Yeni terminal" })).toBeNull();
   });
 
   it("bölmeyi kapatmak yalnızca o terminali kapatır", async () => {
