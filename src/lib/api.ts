@@ -335,7 +335,13 @@ export const api = {
   sftpRename: (connId: string, from: string, to: string) => invoke<void>("sftp_rename", { connId, from, to }),
   sftpRemove: (connId: string, path: string, recursive: boolean) =>
     invoke<void>("sftp_remove", { connId, path, recursive }),
-  sftpChmod: (connId: string, path: string, mode: number) => invoke<void>("sftp_chmod", { connId, path, mode }),
+  sftpChmod: (connId: string, path: string, mode: number, recursive?: boolean) =>
+    invoke<void>("sftp_chmod", recursive ? { connId, path, mode, recursive } : { connId, path, mode }),
+  sftpChown: (connId: string, path: string, uid: number | null, gid: number | null, recursive = false) =>
+    invoke<void>("sftp_chown", { connId, path, uid, gid, recursive }),
+  sftpReadlink: (connId: string, path: string) => invoke<string>("sftp_readlink", { connId, path }),
+  sftpSymlink: (connId: string, target: string, linkPath: string) =>
+    invoke<void>("sftp_symlink", { connId, target, linkPath }),
   /** En fazla 5 MiB; daha büyükse hata */
   sftpReadText: (connId: string, path: string) => invoke<string>("sftp_read_text", { connId, path }),
   sftpWriteText: (connId: string, path: string, content: string) =>

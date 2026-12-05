@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onDestroy } from "svelte";
   import { api, type FileEntry } from "../../lib/api";
-  import { t } from "../../lib/i18n.svelte";
+  import { t, tFallback } from "../../lib/i18n.svelte";
   import { errorText, toast } from "../../lib/toast.svelte";
   import Modal from "../Modal.svelte";
   import { parseOctal, toOctal } from "./util";
@@ -18,6 +18,8 @@
 
   let mode = $state(0o644);
   let octal = $state("644");
+  let recursive = $state(false);
+  const hasDir = $derived(entries.some((e) => e.kind === "dir"));
   const valid = $derived(parseOctal(octal) !== null);
   let destroyed = false;
   onDestroy(() => {
@@ -29,6 +31,7 @@
     const m = (entries[0]?.perms ?? 0o644) & 0o7777;
     mode = m;
     octal = toOctal(m);
+    recursive = false;
   });
 
   const bit = (who: number, what: number) => 1 << (8 - (who * 3 + what));
@@ -48,11 +51,12 @@
     if (!valid) return;
     const targetConn = connId;
     const targetMode = mode;
+    const targetRecursive = recursive && hasDir;
     const targets = [...entries];
     open = false;
     for (const en of targets) {
       try {
-        await api.sftpChmod(targetConn, en.path, targetMode);
+        await api.sftpChmod(targetConn, en.path, targetMode, targetRecursive && en.kind === "dir" ? true : undefined);
       } catch (err) {
         toast(`${en.name}: ${errorText(err)}`, "error");
       }
@@ -113,6 +117,12 @@
         <p class="field-error" role="alert">{t("fmChmod.invalid")}</p>
       {/if}
     </div>
+    {#if hasDir}
+      <label class="check">
+        <input type="checkbox" bind:checked={recursive} />
+        {tFallback("fmChmod.recursive", "Apply recursively to subfolders and files")}
+      </label>
+    {/if}
   </form>
   {#snippet footer()}
     <button type="button" class="btn" onclick={() => (open = false)}>{t("fm.cancel")}</button>

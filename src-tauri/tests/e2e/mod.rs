@@ -475,7 +475,7 @@ impl Sftp {
 
     #[cfg(unix)] // tek kullanıcısı unix-only test
     async fn chmod(&self, p: &str, mode: u32) -> CmdResult<()> {
-        sftp::sftp_chmod(app().state(), app().state(), self.0.clone(), p.into(), mode).await
+        sftp::sftp_chmod(app().state(), app().state(), self.0.clone(), p.into(), mode, None).await
     }
 
     async fn upload(&self, local: &std::path::Path, remote: &str, id: &str) -> CmdResult<()> {
