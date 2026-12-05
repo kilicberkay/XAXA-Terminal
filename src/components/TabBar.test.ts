@@ -39,7 +39,7 @@ const tab = (o: Partial<Tab> & Pick<Tab, "id" | "kind" | "title">): Tab => ({
   connId: null,
   connecting: false,
   panes: o.kind === "local" || o.kind === "ssh" ? [pane()] : [],
-  orientation: "row",
+  layout: { cols: 1, rows: 1 },
   focusedPane: "",
   sidePanel: true,
   follow: true,

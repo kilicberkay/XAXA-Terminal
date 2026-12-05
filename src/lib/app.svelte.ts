@@ -60,7 +60,7 @@ export interface Tab {
   connId: string | null;
   connecting: boolean;
   panes: Pane[];
-  orientation: "row" | "col";
+  layout: Layout;
   focusedPane: string;
   sidePanel: boolean;
   /** Dosya paneli terminalin klasörünü izlesin mi */
@@ -74,8 +74,15 @@ export interface Tab {
   serial?: { port: string; baud: number } | null;
   /** Geçici olarak tek başına gösterilen bölme (Ctrl+Shift+Z) */
   zoomed?: string | null;
-  /** Bölme boyutları (flex oranı, bölme sırasıyla); yoksa eşit */
-  sizes?: number[] | null;
+  /** Sütun ve satır oranları (grid fr); yoksa eşit */
+  sizes?: { cols: number[]; rows: number[] } | null;
+}
+
+/** Bölme ızgarası. main: ilk bölme soldaki sütunun tamamını kaplar, diğerleri sağda alt alta (cols = 2) */
+export interface Layout {
+  cols: number;
+  rows: number;
+  main?: boolean;
 }
 
 export interface Connection {
@@ -86,7 +93,50 @@ export interface Connection {
 
 const RECENT_KEY = "xaxa.recent";
 const FOLLOW_KEY = "xaxa.follow";
-const MAX_PANES = 4;
+const MAX_PANES = 9;
+/** Tek sırada (yan yana ya da alt alta) en fazla bölme; fazlası ızgaraya geçer */
+const MAX_LINE = 4;
+
+export const capacity = (l: Layout): number => (l.main ? l.rows + 1 : l.cols * l.rows);
+
+/** Düzen seçicideki hazır düzenler */
+export const LAYOUTS: Layout[] = [
+  { cols: 2, rows: 1 },
+  { cols: 1, rows: 2 },
+  { cols: 3, rows: 1 },
+  { cols: 2, rows: 2 },
+  { cols: 2, rows: 2, main: true },
+  { cols: 2, rows: 3, main: true },
+  { cols: 3, rows: 2 },
+  { cols: 3, rows: 3 },
+];
+
+export const sameLayout = (a: Layout, b: Layout): boolean => a.cols === b.cols && a.rows === b.rows && !a.main === !b.main;
+
+/** Dışarıdan (oturum kaydı) gelen düzeni doğrular */
+function validLayout(v: unknown): Layout | null {
+  if (!v || typeof v !== "object") return null;
+  const { cols, rows, main } = v as Record<string, unknown>;
+  const ok = (n: unknown): n is number => Number.isInteger(n) && (n as number) >= 1 && (n as number) <= MAX_LINE;
+  if (!ok(cols) || !ok(rows) || (main !== undefined && typeof main !== "boolean")) return null;
+  const l: Layout = main ? { cols, rows, main } : { cols, rows };
+  if (main && (cols !== 2 || rows < 2)) return null;
+  return capacity(l) <= MAX_PANES ? l : null;
+}
+
+/** Izgara dolunca bölme sayısına göre seçilen düzen */
+const gridFor = (n: number): Layout =>
+  n <= 3 ? { cols: 2, rows: 2, main: true } : n <= 4 ? { cols: 2, rows: 2 } : n <= 6 ? { cols: 3, rows: 2 } : { cols: 3, rows: 3 };
+
+/** Bölme kapanınca boş kalan son satır/sütun atılır */
+function shrink(l: Layout, n: number): Layout {
+  if (n <= 1) return { cols: 1, rows: 1 };
+  if (l.main && n <= l.rows) return l.rows > 2 ? shrink({ ...l, rows: l.rows - 1 }, n) : { cols: 2, rows: 1 };
+  if (l.main) return l;
+  if (l.rows === 1) return { cols: n, rows: 1 };
+  if (l.cols === 1) return { cols: 1, rows: n };
+  return n <= l.cols * (l.rows - 1) ? shrink({ ...l, rows: l.rows - 1 }, n) : l;
+}
 
 function loadRecent(): string[] {
   try {
@@ -322,7 +372,7 @@ function addTab(init: Pick<Tab, "kind" | "title"> & Partial<Tab>): Tab {
     connId: null,
     connecting: false,
     panes,
-    orientation: "row",
+    layout: { cols: 1, rows: 1 },
     focusedPane: panes[0]?.id ?? "",
     sidePanel: true,
     follow: localStorage.getItem(FOLLOW_KEY) !== "0",
@@ -520,17 +570,57 @@ export function tabStatus(tab: Tab): Status | null {
 
 // ---- Bölmeler ----
 
-export function splitPane(tab: Tab, orientation?: "row" | "col"): void {
-  if (tab.kind !== "local" && tab.kind !== "ssh") return;
-  if (tab.panes.length >= MAX_PANES) return toast(tr("session.maxPanes", { max: MAX_PANES }));
-  if (tab.kind === "ssh" && tabStatus(tab) !== "connected") return toast(tr("session.splitNeedsConnection"));
-  if (orientation) tab.orientation = orientation;
+const canSplit = (tab: Tab): boolean => {
+  if (tab.kind !== "local" && tab.kind !== "ssh") return false;
+  if (tab.kind === "ssh" && tabStatus(tab) !== "connected") {
+    toast(tr("session.splitNeedsConnection"));
+    return false;
+  }
+  return true;
+};
+
+const addPane = (tab: Tab): Pane => {
   const current = focusedPane(tab);
   const p = newPane(current ? current.joined : !app.multiExec);
   tab.panes.push(p);
-  tab.focusedPane = p.id;
+  return p;
+};
+
+/** Yeni bölme açar: ızgarada boş hücre varsa oraya, yoksa istenen yönde büyür; o yönde yer yoksa daha büyük ızgaraya geçer */
+export function splitPane(tab: Tab, orientation?: "row" | "col"): void {
+  if (tab.kind !== "local" && tab.kind !== "ssh") return;
+  const n = tab.panes.length;
+  if (n >= MAX_PANES) return toast(tr("session.maxPanes", { max: MAX_PANES }));
+  if (!canSplit(tab)) return;
+  const l = tab.layout;
+  if (n >= capacity(l)) {
+    const dir = orientation ?? (l.cols === 1 && l.rows > 1 ? "col" : "row");
+    if (dir === "row" && l.rows === 1 && l.cols < MAX_LINE) tab.layout = { cols: l.cols + 1, rows: 1 };
+    else if (dir === "col" && l.cols === 1 && l.rows < MAX_LINE) tab.layout = { cols: 1, rows: l.rows + 1 };
+    else tab.layout = gridFor(n + 1);
+    tab.sizes = null;
+  }
+  tab.focusedPane = addPane(tab).id;
   tab.zoomed = null;
+}
+
+/**
+ * Hazır düzene geçer ve boş hücrelere yeni bölme açar. cell verilirse odaklı bölme o hücreye taşınır.
+ * Açık bölmeler kapatılmaz: düzen mevcut bölmelerden küçükse uyarı verir.
+ */
+export function setLayout(tab: Tab, layout: Layout, cell?: number): void {
+  const cap = capacity(layout);
+  if (tab.panes.length > cap) return toast(tr("terminal.layoutTooSmall"));
+  if (tab.panes.length < cap && !canSplit(tab)) return;
+  tab.layout = { ...layout };
   tab.sizes = null;
+  tab.zoomed = null;
+  const from = tab.panes.findIndex((p) => p.id === tab.focusedPane);
+  while (tab.panes.length < cap) addPane(tab);
+  if (cell !== undefined && from >= 0 && cell >= 0 && cell < cap && cell !== from) {
+    const [p] = tab.panes.splice(from, 1);
+    tab.panes.splice(cell, 0, p);
+  }
 }
 
 export function closePane(tab: Tab, paneId: string): void {
@@ -538,7 +628,11 @@ export function closePane(tab: Tab, paneId: string): void {
   tab.panes = tab.panes.filter((p) => p.id !== paneId);
   if (tab.focusedPane === paneId) tab.focusedPane = tab.panes[0].id;
   if (tab.zoomed === paneId) tab.zoomed = null;
-  tab.sizes = null;
+  const next = shrink(tab.layout, tab.panes.length);
+  if (!sameLayout(next, tab.layout)) {
+    tab.layout = next;
+    tab.sizes = null;
+  }
 }
 
 /** Odaklı bölmeyi geçici olarak tüm alana büyütür / geri alır */
@@ -551,28 +645,36 @@ export const resetPaneSizes = (tab: Tab): void => {
   tab.sizes = null;
 };
 
-/** Bölme çizgisi sürüklenince iki komşu bölmenin oranı değişir; her bölme en az %10 kalır */
-export function resizePanes(tab: Tab, index: number, delta: number): void {
-  const n = tab.panes.length;
-  if (index < 0 || index >= n - 1) return;
-  const sizes = tab.sizes?.length === n ? [...tab.sizes] : Array(n).fill(1 / n);
+/** Sütun ya da satır oranları (kayıtlı değilse eşit) */
+export function trackSizes(tab: Tab, axis: "cols" | "rows"): number[] {
+  const n = tab.layout[axis];
+  const s = tab.sizes?.[axis];
+  return s?.length === n ? s : Array(n).fill(1 / n);
+}
+
+/** Bölme çizgisi sürüklenince iki komşu sütunun/satırın oranı değişir; her biri en az %10 kalır */
+export function resizePanes(tab: Tab, axis: "cols" | "rows", index: number, delta: number): void {
+  const sizes = [...trackSizes(tab, axis)];
+  if (index < 0 || index >= sizes.length - 1) return;
   const total = sizes[index] + sizes[index + 1];
   const min = Math.min(0.1, total / 2);
   const a = Math.min(total - min, Math.max(min, sizes[index] + delta));
   sizes[index] = a;
   sizes[index + 1] = total - a;
-  tab.sizes = sizes;
+  tab.sizes = { cols: trackSizes(tab, "cols"), rows: trackSizes(tab, "rows"), [axis]: sizes };
 }
 
 // Bileşenler prop'ları doğrudan değiştirmesin diye durum değişiklikleri burada
 export const focusPane = (tab: Tab, pane: Pane): void => {
   tab.focusedPane = pane.id;
 };
-export function focusAdjacentPane(tab: Tab, delta: number): void {
+/** vertical: ızgarada bir satır yukarı/aşağı (sütun sayısı kadar atlar); ana bölmeli düzende sıra sırayla gezilir */
+export function focusAdjacentPane(tab: Tab, delta: number, vertical = false): void {
   const n = tab.panes.length;
   if (n <= 1) return;
+  const step = vertical && !tab.layout.main ? delta * tab.layout.cols : delta;
   const i = tab.panes.findIndex((p) => p.id === tab.focusedPane);
-  const next = i < 0 ? 0 : (((i + delta) % n) + n) % n;
+  const next = i < 0 ? 0 : (((i + step) % n) + n) % n;
   tab.focusedPane = tab.panes[next].id;
 }
 export const setPaneTerm = (pane: Pane, termId: string): void => {
@@ -929,7 +1031,9 @@ interface SavedTab {
   serial?: { port: string; baud: number } | null;
   profileId: string | null;
   panes: number;
-  orientation: "row" | "col";
+  layout: Layout;
+  /** Eski kayıtlar: düzen yerine yalnızca yön */
+  orientation?: unknown;
   sidePanel: boolean;
 }
 interface SavedSession {
@@ -955,7 +1059,7 @@ function snapshot(): SavedSession {
       ...(t.kind === "serial" && t.serial ? { serial: { ...t.serial } } : {}),
       profileId,
       panes: t.panes.length,
-      orientation: t.orientation,
+      layout: { ...t.layout },
       sidePanel: t.sidePanel,
     });
   }
@@ -1034,9 +1138,13 @@ async function restoreSession(): Promise<void> {
       const tab = activeTab();
       if (!tab) continue;
       if (tab.kind === "local" || tab.kind === "ssh") {
-        const n = Math.min(MAX_PANES, Math.max(1, Math.trunc(Number(s.panes)) || 1));
+        let n = Math.min(MAX_PANES, Math.max(1, Math.trunc(Number(s.panes)) || 1));
+        // Eski kayıtlarda düzen yerine yön (orientation) vardı
+        const line = Math.min(n, MAX_LINE);
+        const layout = validLayout(s.layout) ?? (s.orientation === "col" ? { cols: 1, rows: line } : { cols: line, rows: 1 });
+        n = Math.min(n, capacity(layout));
         while (tab.panes.length < n) tab.panes.push(newPane());
-        if (s.orientation === "row" || s.orientation === "col") tab.orientation = s.orientation;
+        tab.layout = shrink(layout, n);
       }
       if (typeof s.sidePanel === "boolean") tab.sidePanel = s.sidePanel;
       if (i === saved.active) activeId = tab.id;

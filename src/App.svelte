@@ -22,7 +22,7 @@
     tabStatus,
     vaultLocked,
   } from "./lib/app.svelte";
-  import { t } from "./lib/i18n.svelte";
+  import { isRtl, t } from "./lib/i18n.svelte";
   import { clamp, settings } from "./lib/settings.svelte";
   import { errorText, toast } from "./lib/toast.svelte";
   import CommandPalette from "./components/CommandPalette.svelte";
@@ -104,10 +104,11 @@
 
     // Ctrl+Alt+Ok: bölünmüş paneller arasında odak geçişi
     if (e.ctrlKey && e.altKey && !e.metaKey && !e.shiftKey) {
-      if (e.key === "ArrowLeft" || e.key === "ArrowUp") {
-        if (tab) focusAdjacentPane(tab, -1);
-      } else if (e.key === "ArrowRight" || e.key === "ArrowDown") {
-        if (tab) focusAdjacentPane(tab, 1);
+      const vertical = e.key === "ArrowUp" || e.key === "ArrowDown";
+      // RTL'de ızgara sütunları sağdan sola dizilir
+      const back = vertical ? "ArrowUp" : isRtl() ? "ArrowRight" : "ArrowLeft";
+      if (vertical || e.key === "ArrowLeft" || e.key === "ArrowRight") {
+        if (tab) focusAdjacentPane(tab, e.key === back ? -1 : 1, vertical);
       } else {
         return;
       }

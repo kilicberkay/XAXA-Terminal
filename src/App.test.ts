@@ -256,8 +256,8 @@ describe("App", () => {
 
   it("macOS Cmd desteği, Ctrl+, ayarlar, Ctrl+1..9 sekme geçişi ve yazı tipi boyutu kısayolları çalışır", async () => {
     app.tabs = [
-      { id: "t1", kind: "local", title: "one", shell: null, req: null, connId: null, connecting: false, panes: [], orientation: "row", focusedPane: "", sidePanel: true, follow: true, offerSave: false, reconnect: null },
-      { id: "t2", kind: "local", title: "two", shell: null, req: null, connId: null, connecting: false, panes: [], orientation: "row", focusedPane: "", sidePanel: true, follow: true, offerSave: false, reconnect: null },
+      { id: "t1", kind: "local", title: "one", shell: null, req: null, connId: null, connecting: false, panes: [], layout: { cols: 1, rows: 1 }, focusedPane: "", sidePanel: true, follow: true, offerSave: false, reconnect: null },
+      { id: "t2", kind: "local", title: "two", shell: null, req: null, connId: null, connecting: false, panes: [], layout: { cols: 1, rows: 1 }, focusedPane: "", sidePanel: true, follow: true, offerSave: false, reconnect: null },
     ];
     app.order = ["t1", "t2"];
     app.activeId = "t1";
@@ -295,7 +295,7 @@ describe("App", () => {
     const p2 = { id: "p2", key: 0, termId: null, exited: false, exitCode: null, joined: true, cwd: null, logging: false, searchSeq: 0 };
     const tab = {
       id: "t1", kind: "sftp" as const, title: "one", shell: null, req: null, connId: null, connecting: false,
-      panes: [p1, p2], orientation: "row" as const, focusedPane: "p2", sidePanel: true, follow: true, offerSave: false, reconnect: null,
+      panes: [p1, p2], layout: { cols: 2, rows: 1 }, focusedPane: "p2", sidePanel: true, follow: true, offerSave: false, reconnect: null,
     };
     app.tabs = [tab];
     app.order = ["t1"];
@@ -304,9 +304,13 @@ describe("App", () => {
     await flush();
 
     key({ key: "ArrowRight", code: "ArrowRight", ctrlKey: true, altKey: true });
-    expect(appMod.focusAdjacentPane).toHaveBeenLastCalledWith(app.tabs[0], 1);
+    expect(appMod.focusAdjacentPane).toHaveBeenLastCalledWith(app.tabs[0], 1, false);
     key({ key: "ArrowLeft", code: "ArrowLeft", ctrlKey: true, altKey: true });
-    expect(appMod.focusAdjacentPane).toHaveBeenLastCalledWith(app.tabs[0], -1);
+    expect(appMod.focusAdjacentPane).toHaveBeenLastCalledWith(app.tabs[0], -1, false);
+    key({ key: "ArrowUp", code: "ArrowUp", ctrlKey: true, altKey: true });
+    expect(appMod.focusAdjacentPane).toHaveBeenLastCalledWith(app.tabs[0], -1, true);
+    key({ key: "ArrowDown", code: "ArrowDown", ctrlKey: true, altKey: true });
+    expect(appMod.focusAdjacentPane).toHaveBeenLastCalledWith(app.tabs[0], 1, true);
 
     key({ key: "W", code: "KeyW", ctrlKey: true, shiftKey: true });
     expect(appMod.closePane).toHaveBeenCalledWith(app.tabs[0], "p2");
