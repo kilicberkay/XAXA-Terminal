@@ -6,6 +6,8 @@ export type Theme = "light" | "dark" | "system";
 export type CursorStyle = "block" | "bar" | "underline";
 export type TerminalScheme = "default" | "dracula" | "nord" | "catppuccin" | "onedark" | "gruvbox";
 export const TERMINAL_SCHEMES: TerminalScheme[] = ["default", "dracula", "nord", "catppuccin", "onedark", "gruvbox"];
+export type Osc52Mode = "off" | "write" | "readwrite";
+export const OSC52_MODES: Osc52Mode[] = ["off", "write", "readwrite"];
 /** Hedefte aynı adlı öğe varsa: sor, üzerine yaz, kaynak daha yeniyse yaz, kaldığı yerden sürdür, yeni adla yaz, atla */
 export type OverwritePolicy = "ask" | "overwrite" | "newer" | "resume" | "rename" | "skip";
 export const OVERWRITE_POLICIES: OverwritePolicy[] = ["ask", "overwrite", "newer", "resume", "rename", "skip"];
@@ -53,6 +55,8 @@ export interface Settings {
   terminalScheme: TerminalScheme;
   /** Çok satırlı metin yapıştırırken onay iste */
   confirmMultilinePaste: boolean;
+  /** OSC 52 pano erişimi (uzak tmux/vim kopyalama): kapalı / yalnızca yaz / oku+yaz */
+  osc52Clipboard: Osc52Mode;
 }
 
 export const AUTO_LOCK_OPTIONS = [0, 5, 15, 30, 60];
@@ -83,6 +87,7 @@ const DEFAULTS: Settings = {
   fontFamily: "",
   terminalScheme: "default",
   confirmMultilinePaste: true,
+  osc52Clipboard: "off",
 };
 
 export const MAX_EDITOR_LEN = 260;
@@ -132,6 +137,9 @@ function load(): Settings {
       : "default",
     confirmMultilinePaste:
       typeof raw.confirmMultilinePaste === "boolean" ? raw.confirmMultilinePaste : DEFAULTS.confirmMultilinePaste,
+    osc52Clipboard: OSC52_MODES.includes(raw.osc52Clipboard as Osc52Mode)
+      ? (raw.osc52Clipboard as Osc52Mode)
+      : "off",
   };
 }
 

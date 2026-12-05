@@ -42,6 +42,7 @@ const DEFAULTS = {
   fontFamily: "",
   terminalScheme: "default",
   confirmMultilinePaste: true,
+  osc52Clipboard: "off",
 };
 
 beforeEach(() => {
@@ -91,6 +92,7 @@ describe("yükleme", () => {
       fontFamily: "JetBrainsMono Nerd Font",
       terminalScheme: "dracula",
       confirmMultilinePaste: false,
+      osc52Clipboard: "write",
     };
     expect({ ...(await load(v)).settings }).toEqual(v);
   });

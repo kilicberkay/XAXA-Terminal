@@ -504,6 +504,50 @@
           if (cwd && cwd !== pane.cwd) setPaneCwd(pane, cwd);
           return true;
         });
+      // OSC 52 (pano): varsayılan kapalı; yalnızca ayardan açılırsa uzak tmux/vim kopyalamasına izin verilir
+      let osc52Times: number[] = [];
+      t.parser.registerOscHandler(52, (data) => {
+        const mode = settings.osc52Clipboard;
+        if (mode === "off") return true;
+        const semi = data.indexOf(";");
+        if (semi < 0) return true;
+        const sel = data.slice(0, semi) || "c";
+        const payload = data.slice(semi + 1).trim();
+        if (payload === "?") {
+          if (mode !== "readwrite" || !document.hasFocus() || app.activeId !== tab.id || !openedId) return true;
+          const targetId = openedId;
+          void navigator.clipboard
+            ?.readText()
+            .then((txt) => {
+              if (disposed || !txt) return;
+              const bytes = new TextEncoder().encode(txt);
+              if (bytes.length > 100 * 1024) return;
+              let bin = "";
+              for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+              const b64 = btoa(bin);
+              // Doğrudan bu pane'e yaz: multiExec ile diğer panellere yayınlanmasın
+              return api.termWrite(targetId, `\x1b]52;${sel};${b64}\x07`);
+            })
+            .catch(() => {});
+          return true;
+        }
+        // Yazma: 1 MiB ve saniyede en fazla 5 yazma sınırı
+        const now = Date.now();
+        osc52Times = osc52Times.filter((ts) => now - ts < 1000);
+        if (osc52Times.length >= 5 || payload.length > 1_400_000) return true;
+        osc52Times.push(now);
+        try {
+          const raw = atob(payload);
+          if (raw.length > 1024 * 1024) return true;
+          const bytes = new Uint8Array(raw.length);
+          for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+          const text = new TextDecoder().decode(bytes);
+          void navigator.clipboard?.writeText(text).catch(() => {});
+        } catch {
+          // geçersiz base64 sessizce yoksayılır
+        }
+        return true;
+      });
       t.onSelectionChange(() => {
         if (settings.copyOnSelect && t.hasSelection()) copy();
       });

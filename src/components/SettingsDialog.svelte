@@ -397,6 +397,23 @@
               bind:checked={settings.confirmMultilinePaste}
             />
           </div>
+
+          <div>
+            <label class="label" for="st-osc52">
+              {tr("settings.osc52Clipboard", "OSC 52 clipboard (tmux / vim)")}
+            </label>
+            <select id="st-osc52" class="field w-64" bind:value={settings.osc52Clipboard}>
+              <option value="off">{tr("settings.osc52.off", "Off (Recommended)")}</option>
+              <option value="write">{tr("settings.osc52.write", "Write only (copy from remote)")}</option>
+              <option value="readwrite">{tr("settings.osc52.readwrite", "Read & write")}</option>
+            </select>
+            <p class="help">
+              {tr(
+                "settings.osc52ClipboardHelp",
+                "Allow remote terminal apps like tmux or neovim to copy to your local clipboard.",
+              )}
+            </p>
+          </div>
         </section>
       {:else if active === "files"}
         <div class="divide-y divide-line">
