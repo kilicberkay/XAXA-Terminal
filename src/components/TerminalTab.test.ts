@@ -1,7 +1,7 @@
 import { save } from "@tauri-apps/plugin-dialog";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { app, handleSshClosed, handleTermExit, openLocal, quickConnect, setMultiExec } from "../lib/app.svelte";
+import { answer, app, handleSshClosed, handleTermExit, openLocal, prompt, quickConnect, setMultiExec } from "../lib/app.svelte";
 import { OSC7_HOOK } from "../lib/shell";
 import { toasts } from "../lib/toast.svelte";
 import TerminalTab from "./TerminalTab.svelte";
@@ -125,7 +125,7 @@ describe("TerminalTab — bölmeler", () => {
     expect(toasts.map((t) => t.message)).toContain("En fazla 9 bölme açılabilir");
   });
 
-  it("düzen seçici: hücreye tıklamak düzeni kurar ve odaklı bölmeyi oraya taşır; küçük düzenler devre dışı", async () => {
+  it("düzen seçici: hücreye tıklamak düzeni kurar ve odaklı bölmeyi oraya taşır; küçük düzen gizler", async () => {
     const { tab } = await mountLocal();
     const first = tab.panes[0].id;
     await fireEvent.click(btn("Bölme düzeni"));
@@ -140,10 +140,59 @@ describe("TerminalTab — bölmeler", () => {
 
     await fireEvent.click(btn("Bölme düzeni"));
     expect(btn("Büyük bölme + 2").getAttribute("aria-pressed")).toBe("true");
-    expect(btn("2 sütun × 1 satır").disabled).toBe(true);
-    expect(btn("2 sütun × 2 satır").disabled).toBe(false);
+    expect(btn("Tek bölme").title).toBe("Tek bölme · Gizlenecek terminal: 2");
     await fireEvent.keyDown(btn("2 sütun × 2 satır"), { key: "Escape" });
     expect(screen.queryByRole("group", { name: "Bölme düzeni" })).toBeNull();
+  });
+
+  it("düzen seçici: fareyle üstüne gelince açılır, ardından tıklamak kapatmaz; ayrılınca kapanır", async () => {
+    await mountLocal();
+    vi.useFakeTimers();
+    const opener = btn("Bölme düzeni");
+    const group = () => screen.queryByRole("group", { name: "Bölme düzeni" });
+    await fireEvent.pointerEnter(opener.parentElement!, { pointerType: "mouse" });
+    expect(group()).not.toBeNull();
+    await fireEvent.click(opener);
+    expect(group()).not.toBeNull();
+    await fireEvent.click(opener); // ikinci tıklama kapatır
+    expect(group()).toBeNull();
+    await fireEvent.click(opener);
+    expect(group()).not.toBeNull();
+    await fireEvent.pointerLeave(opener.parentElement!, { pointerType: "mouse" });
+    await vi.advanceTimersByTimeAsync(250);
+    expect(group()).toBeNull();
+    // Dokunmatikte üstüne gelme açmaz
+    await fireEvent.pointerEnter(opener.parentElement!, { pointerType: "touch" });
+    expect(group()).toBeNull();
+  });
+
+  it("tek bölmeye dönüş: diğerleri gizlenir, menüden geri getirilir veya onayla kapatılır", async () => {
+    const { tab, container } = await mountLocal();
+    await fireEvent.click(btn("Bölme düzeni"));
+    await fireEvent.click(btn("2 sütun × 2 satır"));
+    await flush();
+    expect(terms).toHaveLength(4);
+    await fireEvent.click(btn("Bölme düzeni"));
+    await fireEvent.click(btn("Tek bölme"));
+    await flush();
+    expect(tab.panes).toHaveLength(4);
+    const wrappers = [...container.querySelectorAll("[data-panes] > div:not([role=separator])")];
+    expect(wrappers.filter((w) => !w.classList.contains("hidden"))).toHaveLength(1);
+    expect(screen.queryByRole("separator", { name: "Bölmeleri boyutlandır" })).toBeNull();
+
+    await fireEvent.click(btn("Gizli: 3"));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Yerel terminal #3" }));
+    expect(tab.focusedPane).toBe(tab.panes[0].id);
+    expect(screen.getByText("Yerel terminal #1")).toBeTruthy();
+
+    await fireEvent.click(btn("Gizli: 3"));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Gizlileri kapat" }));
+    expect(prompt.current).toMatchObject({ type: "confirm", title: "Gizli terminaller kapatılsın mı?" });
+    expect(tab.panes).toHaveLength(4); // onay bekleniyor
+    answer(prompt.current!, true);
+    await flush();
+    expect(tab.panes).toHaveLength(1);
+    expect(screen.queryByRole("button", { name: /^Gizli:/ })).toBeNull();
   });
 
   it("ızgarada boş hücre yeni terminal açar", async () => {
