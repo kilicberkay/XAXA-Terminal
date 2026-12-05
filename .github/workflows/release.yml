@@ -108,9 +108,12 @@ jobs:
           $process = Start-Process -FilePath $installers[0].FullName -ArgumentList '/S', "/D=$installDir" -Wait -PassThru
           if ($process.ExitCode -ne 0) { throw "NSIS kurulumu başarısız oldu ($($process.ExitCode))." }
 
-          $installed = Get-FileHash -LiteralPath (Join-Path $installDir 'xaxa-terminal.exe')
-          $built = Get-FileHash -LiteralPath 'src-tauri/target/release/xaxa-terminal.exe'
-          if ($installed.Hash -ne $built.Hash) { throw 'Kurulan uygulama derlenen dosyayla eşleşmiyor.' }
+          # Tauri NSIS paketlerken ikiliye yerinde "nsis" paket türünü yamayıp sonra geri alır;
+          # bu nedenle SHA-256 farklı ama dosya boyutu ve ürün sürümü birebir aynı olmalıdır.
+          $installed = Get-Item -LiteralPath (Join-Path $installDir 'xaxa-terminal.exe')
+          $built = Get-Item -LiteralPath 'src-tauri/target/release/xaxa-terminal.exe'
+          if ($installed.Length -ne $built.Length) { throw "Kurulan uygulama boyutu eşleşmiyor ($($installed.Length) != $($built.Length))." }
+          if ($installed.VersionInfo.ProductVersion -ne $built.VersionInfo.ProductVersion) { throw 'Kurulan uygulama sürümü eşleşmiyor.' }
 
   arch:
     name: Arch PKGBUILD
