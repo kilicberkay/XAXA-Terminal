@@ -152,8 +152,8 @@ pub(crate) async fn session(
                 russh_sftp::client::Config {
                     max_packet_len: 262_144,
                     max_write_packet_len: 262_144,
-                    max_concurrent_reads: 64,
-                    max_concurrent_writes: 64,
+                    max_concurrent_reads: 32,
+                    max_concurrent_writes: 8,
                     request_timeout_secs: 60,
                 },
             )
@@ -1316,6 +1316,7 @@ pub async fn sftp_download(
                 .await;
                 finish_part(&mut dst, &mut part_valid).await?;
                 copy?;
+                prog.check()?;
                 dst.sync_all().await.map_err(io_err)?;
                 let std_dst = dst.into_std().await;
                 apply_local_perms(&std_dst, remote_perms);
@@ -1753,6 +1754,7 @@ async fn upload_file(
         .await;
         finish_part(&mut f, &mut part_valid).await?;
         copy?;
+        prog.check()?;
         let local_mtime = src.metadata().await.ok().as_ref().and_then(file_mtime_secs);
         if meta.perms.is_some() {
             s.set_metadata(part.as_str(), attrs)
