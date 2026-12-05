@@ -106,5 +106,9 @@
   "fm.breadcrumbs": "Klasör yolu",
   "fm.editPath": "Yolu düzenle",
   "fm.newFile": "Yeni dosya",
-  "fm.clearFilter": "Filtreyi temizle"
+  "fm.clearFilter": "Filtreyi temizle",
+  "fm.compareBySize": "Boyut",
+  "fm.compareByTime": "Tarih",
+  "fm.newer": "Daha yeni",
+  "fm.older": "Daha eski"
 }

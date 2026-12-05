@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use russh_sftp::client::SftpSession;
 use russh_sftp::client::error::Error as SftpError;
@@ -595,6 +595,20 @@ impl Progress<'_> {
     }
 }
 
+fn file_mtime_secs(meta: &std::fs::Metadata) -> Option<u32> {
+    meta.modified()
+        .ok()?
+        .duration_since(UNIX_EPOCH)
+        .ok()
+        .and_then(|d| u32::try_from(d.as_secs()).ok())
+}
+
+fn apply_local_mtime(file: &std::fs::File, mtime: Option<u32>) {
+    if let Some(secs) = mtime {
+        let _ = file.set_modified(UNIX_EPOCH + Duration::from_secs(u64::from(secs)));
+    }
+}
+
 fn check_state(state: &AtomicU8) -> CmdResult<()> {
     match state.load(Ordering::Relaxed) {
         RUN => Ok(()),
@@ -821,6 +835,7 @@ pub async fn sftp_download(
                     let part = lp.with_file_name(format!(".xaxa-{}.part", Uuid::new_v4()));
                     let r = async {
                         let mut src = s.open(rp.as_str()).await.map_err(sftp_err)?;
+                        let remote_mtime = src.metadata().await.ok().and_then(|m| m.mtime);
                         let mut dst = tokio::fs::File::create_new(&part).await.map_err(io_err)?;
                         let mut buf = vec![0u8; CHUNK];
                         loop {
@@ -834,7 +849,9 @@ pub async fn sftp_download(
                         }
                         dst.shutdown().await.map_err(io_err)?;
                         dst.sync_all().await.map_err(io_err)?;
-                        drop(dst);
+                        let std_dst = dst.into_std().await;
+                        apply_local_mtime(&std_dst, remote_mtime);
+                        drop(std_dst);
                         tokio::fs::rename(&part, &lp).await.map_err(io_err)
                     }
                     .await;
@@ -901,6 +918,7 @@ pub async fn sftp_download(
             let mut part_valid = true;
             let r = async {
                 let mut src = s.open(rp.as_str()).await.map_err(|e| session_err(st, conn, &s, e))?;
+                let remote_mtime = src.metadata().await.ok().and_then(|m| m.mtime);
                 let mut offset = 0;
                 let mut dst = if existed {
                     let meta = tokio::fs::symlink_metadata(&part).await.map_err(io_err)?;
@@ -951,7 +969,9 @@ pub async fn sftp_download(
                 finish_part(&mut dst, &mut part_valid).await?;
                 copy?;
                 dst.sync_all().await.map_err(io_err)?;
-                drop(dst);
+                let std_dst = dst.into_std().await;
+                apply_local_mtime(&std_dst, remote_mtime);
+                drop(std_dst);
                 tokio::fs::rename(&part, lp).await.map_err(io_err)
             }
             .await;
@@ -1098,6 +1118,7 @@ pub async fn sftp_upload(
                     let part = sibling(&target, ".xaxa-", &format!("{}.part", Uuid::new_v4()));
                     let r = async {
                         let mut src = tokio::fs::File::open(&lp).await.map_err(io_err)?;
+                        let local_mtime = src.metadata().await.ok().as_ref().and_then(file_mtime_secs);
                         let mut dst = s
                             .open_with_flags(
                                 part.as_str(),
@@ -1116,12 +1137,14 @@ pub async fn sftp_upload(
                             add_shared_progress(&app, &id_owned, &done, &last, total, n as u64, &current);
                         }
                         dst.shutdown().await.map_err(io_err)?;
-                        if let Some(p) = perms {
+                        if perms.is_some() || local_mtime.is_some() {
                             let _ = s
                                 .set_metadata(
                                     part.as_str(),
                                     FileAttributes {
-                                        permissions: Some(p),
+                                        permissions: perms,
+                                        atime: local_mtime,
+                                        mtime: local_mtime,
                                         ..Default::default()
                                     },
                                 )
@@ -1341,10 +1364,23 @@ async fn upload_file(
         .await;
         finish_part(&mut f, &mut part_valid).await?;
         copy?;
+        let local_mtime = src.metadata().await.ok().as_ref().and_then(file_mtime_secs);
         if perms.is_some() {
             s.set_metadata(part.as_str(), attrs)
                 .await
                 .map_err(sftp_err)?;
+        }
+        if let Some(m) = local_mtime {
+            let _ = s
+                .set_metadata(
+                    part.as_str(),
+                    FileAttributes {
+                        atime: Some(m),
+                        mtime: Some(m),
+                        ..Default::default()
+                    },
+                )
+                .await;
         }
         replace(s, &part, target).await
     }

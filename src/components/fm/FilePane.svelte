@@ -52,7 +52,7 @@
     onentries?: (entries: FileEntry[]) => void;
     onnavigate?: (path: string) => void;
     onselect?: (count: number) => void;
-    compared?: Map<string, "only" | "different">;
+    compared?: Map<string, "only" | "different" | "newer" | "older">;
     /** Yerel dosya/klasör seçip bu (uzak) dizine yükle */
     onupload?: (directory: boolean) => void;
     ondesktop?: (entries: FileEntry[]) => void;
@@ -943,6 +943,10 @@
                   <span class="truncate" dir="auto">{e.name}</span>
                   {#if compared?.get(e.name) === "only"}
                     <span class="shrink-0 text-[10px] text-success">{t("fm.onlyHere")}</span>
+                  {:else if compared?.get(e.name) === "newer"}
+                    <span class="shrink-0 text-[10px] text-success">{label("fm.newer", "Newer")}</span>
+                  {:else if compared?.get(e.name) === "older"}
+                    <span class="shrink-0 text-[10px] text-muted">{label("fm.older", "Older")}</span>
                   {:else if compared?.get(e.name) === "different"}
                     <span class="shrink-0 text-[10px] text-danger">{t("fm.different")}</span>
                   {/if}

@@ -2,15 +2,27 @@
   import type { FileEntry } from "../lib/api";
   import type { OverwritePolicy } from "../lib/settings.svelte";
 
-  function differences(entries: FileEntry[], others: FileEntry[]) {
+  export type CompareMark = "only" | "different" | "newer" | "older";
+  export type CompareMode = "size" | "time";
+
+  function differences(entries: FileEntry[], others: FileEntry[], mode: CompareMode) {
     const byName = new Map(others.map((entry) => [entry.name, entry]));
-    const result = new Map<string, "only" | "different">();
+    const result = new Map<string, CompareMark>();
     for (const entry of entries) {
       const other = byName.get(entry.name);
-      if (!other) result.set(entry.name, "only");
-      else if (entry.kind !== other.kind || (entry.kind !== "dir" &&
-        (entry.size !== other.size || (entry.mtime !== null && other.mtime !== null && entry.mtime !== other.mtime))))
+      if (!other) {
+        result.set(entry.name, "only");
+      } else if (entry.kind !== other.kind) {
         result.set(entry.name, "different");
+      } else if (entry.kind !== "dir") {
+        if (mode === "size") {
+          if (entry.size !== other.size) result.set(entry.name, "different");
+        } else if (entry.mtime !== null && other.mtime !== null && Math.abs(entry.mtime - other.mtime) > 2) {
+          result.set(entry.name, entry.mtime > other.mtime ? "newer" : "older");
+        } else if (entry.size !== other.size) {
+          result.set(entry.name, "different");
+        }
+      }
     }
     return result;
   }
@@ -100,8 +112,9 @@
   let localEntries = $state<FileEntry[]>([]);
   let remoteEntries = $state<FileEntry[]>([]);
   let comparing = $state(false);
-  const localDiff = $derived(comparing ? differences(localEntries, remoteEntries) : undefined);
-  const remoteDiff = $derived(comparing ? differences(remoteEntries, localEntries) : undefined);
+  let compareBy = $state<CompareMode>("size");
+  const localDiff = $derived(comparing ? differences(localEntries, remoteEntries, compareBy) : undefined);
+  const remoteDiff = $derived(comparing ? differences(remoteEntries, localEntries, compareBy) : undefined);
 
   type Paths = { local: string; remote: string };
   let syncRoots = $state<Paths | null>(null);
@@ -488,6 +501,26 @@
       <button type="button" class="btn btn-xs" aria-pressed={comparing} onclick={() => (comparing = !comparing)}>
         {t("fm.compare")}
       </button>
+      {#if comparing}
+        <div class="inline-flex overflow-hidden rounded-md border border-line" role="group" aria-label={t("fm.compare")}>
+          <button
+            type="button"
+            class="px-1.5 py-0.5 text-[11px] {compareBy === 'size' ? 'bg-accent-soft text-link font-medium' : 'bg-surface text-muted hover:text-fg'}"
+            aria-pressed={compareBy === "size"}
+            onclick={() => (compareBy = "size")}
+          >
+            {label("fm.compareBySize", "Size")}
+          </button>
+          <button
+            type="button"
+            class="border-s border-line px-1.5 py-0.5 text-[11px] {compareBy === 'time' ? 'bg-accent-soft text-link font-medium' : 'bg-surface text-muted hover:text-fg'}"
+            aria-pressed={compareBy === "time"}
+            onclick={() => (compareBy = "time")}
+          >
+            {label("fm.compareByTime", "Date")}
+          </button>
+        </div>
+      {/if}
       <button type="button" class="btn btn-xs" aria-pressed={!!syncRoots} disabled={!localPath || !remotePath} onclick={toggleSync}>
         {t("fm.sync")}
       </button>
