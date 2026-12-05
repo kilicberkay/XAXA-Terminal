@@ -297,6 +297,51 @@ async fn watch<F: Future<Output = CmdResult<()>>>(
     }
 }
 
+/// Yerel dosyayı seçili editöre gönderir.
+#[tauri::command(async)]
+pub fn external_edit_local(path: String, editor: Option<String>) -> CmdResult<()> {
+    let path = Path::new(&path);
+    if !path.is_absolute() {
+        return Err("err.fs.invalidPath".into());
+    }
+    let file = path.canonicalize().map_err(io_err)?;
+    if !file.is_file() {
+        return Err("err.editor.folder".into());
+    }
+    let path_var = std::env::var_os("PATH");
+    if let Some(editor) = editor
+        .as_deref()
+        .map(str::trim)
+        .filter(|editor| !editor.is_empty())
+    {
+        return launch(Some(&resolve_editor(editor, path_var.as_deref())?), &file);
+    }
+    #[cfg(target_os = "macos")]
+    {
+        launch_command(Command::new("/usr/bin/open").arg("-t"), &file)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let defaults: &[&str] = if cfg!(windows) {
+            &["notepad.exe"]
+        } else {
+            &[
+                "gnome-text-editor",
+                "kate",
+                "mousepad",
+                "gedit",
+                "xed",
+                "code",
+            ]
+        };
+        let editor = defaults
+            .iter()
+            .find_map(|name| resolve_editor(name, path_var.as_deref()).ok())
+            .ok_or_else(|| "err.editor.notFound".to_string())?;
+        launch(Some(&editor), &file)
+    }
+}
+
 /// Varsayılan uygulamayla "açmak" bu türleri çalıştırır (ör. Windows'ta .bat); bunlar için editör seçilmeli.
 fn runs_when_opened(name: &str) -> bool {
     // Windows sondaki nokta ve boşlukları atar ("a.bat." → "a.bat").
@@ -373,6 +418,10 @@ fn launch(editor: Option<&Path>, file: &Path) -> CmdResult<()> {
         // .cmd/.bat sarmalayıcıları (ör. code.cmd) için konsol penceresi açılmasın: CREATE_NO_WINDOW.
         std::os::windows::process::CommandExt::creation_flags(&mut cmd, 0x0800_0000);
     }
+    launch_command(&mut cmd, file)
+}
+
+fn launch_command(cmd: &mut Command, file: &Path) -> CmdResult<()> {
     let mut child = cmd
         .arg(file)
         .stdin(Stdio::null())

@@ -17,5 +17,7 @@
   "fmTransfers.clearFinished": "Очистить завершённые",
   "fmTransfers.progressLabel": "Ход передачи {name}",
   "fmTransfers.cancelLabel": "Отменить передачу {name}",
-  "fmTransfers.cancel": "Отмена"
+  "fmTransfers.cancel": "Отмена",
+  "fmTransfers.log": "Журнал передач",
+  "fmTransfers.noLog": "В этом сеансе ещё нет записей о передачах."
 }

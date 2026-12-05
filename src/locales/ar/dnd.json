@@ -1,0 +1,25 @@
+{
+  "dnd.items": {
+    "zero": "لا عناصر",
+    "one": "عنصر واحد",
+    "two": "عنصران",
+    "few": "{count} عناصر",
+    "many": "{count} عنصرًا",
+    "other": "{count} عنصر"
+  },
+  "dnd.moveTo": "نقل إلى…",
+  "dnd.moveTitle": "نقل",
+  "dnd.moveTarget": "المجلد الهدف",
+  "dnd.move": "نقل",
+  "dnd.moveInvalid": "أدخل مسار مجلد مطلقًا (يبدأ بـ /).",
+  "dnd.moveIntoSelf": "لا يمكن نقل مجلد إلى داخله.",
+  "dnd.moveExists": "{name} موجود بالفعل في المجلد الهدف؛ تم تخطيه.",
+  "dnd.showLocal": "إظهار اللوحة المحلية",
+  "dnd.showLocalTitle": "الملفات المحلية والبعيدة جنبًا إلى جنب (اسحب للنقل)",
+  "dnd.desktopPrepare": "التجهيز للسحب إلى سطح المكتب",
+  "dnd.desktopPreparing": "جارٍ تنزيل الملفات للسحب…",
+  "dnd.desktopDrag": "اسحب الملفات إلى سطح المكتب",
+  "dnd.desktopFailed": "تعذر التجهيز. تحقق من قائمة انتظار النقل.",
+  "dnd.desktopHide": "إخفاء شريط السحب",
+  "dnd.desktopHold": "جارٍ تجهيز العناصر. أبقِ زر الفأرة مضغوطًا عند حافة النافذة."
+}

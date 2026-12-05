@@ -1,0 +1,10 @@
+{
+  "overwrite.source": "Sumber",
+  "overwrite.target": "Target",
+  "overwrite.folder": "Folder",
+  "overwrite.unknown": "Tidak diketahui",
+  "overwrite.rename": "Ganti nama",
+  "overwrite.resume": "Lanjutkan",
+  "overwrite.resumeHelp": "Melanjutkan transfer yang terputus jika target lebih kecil",
+  "overwrite.newer": "Jika lebih baru"
+}

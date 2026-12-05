@@ -163,6 +163,32 @@ describe("SettingsDialog", () => {
     expect(sel.selectedOptions[0].textContent).toBe("Hiçbir zaman");
   });
 
+  it("Aktarımlar: paralel sayı ve hız sınırları aralığa çekilir; üzerine yazma kuralı seçilir", async () => {
+    render(SettingsDialog);
+    const par = num("Aynı anda aktarım");
+    await fireEvent.change(par, { target: { value: "25" } });
+    expect(settings.transferParallel).toBe(10);
+    expect(par.value).toBe("10");
+    await fireEvent.change(num("İndirme sınırı (KiB/s)"), { target: { value: "512" } });
+    await fireEvent.change(num("Yükleme sınırı (KiB/s)"), { target: { value: "-3" } });
+    expect([settings.limitDownKBps, settings.limitUpKBps]).toEqual([512, 0]);
+    const sel = screen.getByLabelText("Hedefte aynı ad varsa") as HTMLSelectElement;
+    expect(sel.value).toBe("ask");
+    await fireEvent.change(sel, { target: { value: "newer" } });
+    expect(settings.overwritePolicy).toBe("newer");
+    expect([...sel.options].map((o) => o.value)).toEqual(["ask", "overwrite", "newer", "resume", "rename", "skip"]);
+    expect(sw("Aktarımdan önce onay sor").checked).toBe(true);
+    await fireEvent.click(sw("Aktarımdan önce onay sor"));
+    expect(settings.confirmTransfer).toBe(false);
+  });
+
+  it("Terminal: 'Sağ tık yapıştırsın' anahtarı ayarı değiştirir", async () => {
+    render(SettingsDialog);
+    expect(sw("Sağ tık yapıştırsın").checked).toBe(false);
+    await fireEvent.click(sw("Sağ tık yapıştırsın"));
+    expect(settings.rightClickPaste).toBe(true);
+  });
+
   it("harici editör: yazılan değer kırpılarak kaydedilir", async () => {
     render(SettingsDialog);
     const input = screen.getByLabelText("Harici editör") as HTMLInputElement;

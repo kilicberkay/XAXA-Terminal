@@ -5,6 +5,7 @@ import { deferred, ipc, settle, type Args } from "./test-utils";
 type Mod = typeof import("./transfers.svelte");
 let m: Mod;
 let toasts: typeof import("./toast.svelte").toasts;
+let settings: typeof import("./settings.svelte").settings;
 let io: ReturnType<typeof ipc>;
 /** transferId → arka uçtaki bekleyen aktarım */
 let jobs: Map<string, ReturnType<typeof deferred<void>>>;
@@ -20,10 +21,15 @@ beforeEach(async () => {
   };
   io.handlers.sftp_upload = job;
   io.handlers.sftp_download = job;
+  io.handlers.transfer_discard = () => undefined;
   m = await import("./transfers.svelte");
+  ({ settings } = await import("./settings.svelte"));
   ({ toasts } = await import("./toast.svelte"));
 });
-afterEach(() => clearMocks());
+afterEach(() => {
+  clearMocks();
+  localStorage.clear();
+});
 
 const up = (name: string, connId = "c1") => ({ connId, direction: "upload" as const, from: `/yerel/${name}`, to: `/uzak/${name}`, name });
 const byName = (name: string) => m.transfers.find((t) => t.name === name)!;
@@ -36,10 +42,10 @@ describe("kuyruk", () => {
     m.enqueue({ connId: "c2", direction: "download", from: "/uzak/b", to: "/yerel/b", name: "b" });
     await settle();
     expect(io.of("sftp_upload")).toEqual([
-      { connId: "c1", localPath: "/yerel/a.txt", remotePath: "/uzak/a.txt", transferId: byName("a.txt").id },
+      { connId: "c1", localPath: "/yerel/a.txt", remotePath: "/uzak/a.txt", transferId: byName("a.txt").id, resume: false },
     ]);
     expect(io.of("sftp_download")).toEqual([
-      { connId: "c2", remotePath: "/uzak/b", localPath: "/yerel/b", transferId: byName("b").id },
+      { connId: "c2", remotePath: "/uzak/b", localPath: "/yerel/b", transferId: byName("b").id, resume: false },
     ]);
     expect(byName("a.txt")).toMatchObject({ status: "running", done: 0, total: 0, error: null });
     expect(byName("a.txt").startedAt).toBeGreaterThan(0);
@@ -180,5 +186,151 @@ describe("temizleme", () => {
     expect(m.transfers.map((t) => t.name)).toEqual(["run", "q", "baska", "q2"]);
     m.clearFinished("c2");
     expect(m.transfers.map((t) => t.name)).toEqual(["run", "q", "q2"]);
+  });
+});
+
+describe("paralellik ve hız sınırı (ayarlar)", () => {
+  it("paralel sayısı ayardan gelir ve artınca bekleyenler hemen başlar", async () => {
+    settings.transferParallel = 1;
+    for (const n of ["1", "2", "3"]) m.enqueue(up(n));
+    await settle();
+    expect(m.transfers.map((t) => t.status)).toEqual(["running", "queued", "queued"]);
+    settings.transferParallel = 3;
+    await settle();
+    expect(m.transfers.map((t) => t.status)).toEqual(["running", "running", "running"]);
+  });
+
+  it("hız sınırı değişince bayt/sn olarak gönderilir; sınırsız varsayılan açılışta gönderilmez", async () => {
+    await settle();
+    expect(io.of("transfer_set_limits")).toEqual([]);
+    settings.limitDownKBps = 100;
+    settings.limitUpKBps = 2;
+    await settle();
+    expect(io.of("transfer_set_limits").at(-1)).toEqual({ downloadBps: 102400, uploadBps: 2048 });
+  });
+
+  it("kayıtlı sınır açılışta uygulanır", async () => {
+    localStorage.setItem("xaxa.settings", JSON.stringify({ limitUpKBps: 10 }));
+    vi.resetModules();
+    io = ipc();
+    await import("./transfers.svelte");
+    await settle();
+    expect(io.of("transfer_set_limits")).toEqual([{ downloadBps: 0, uploadBps: 10240 }]);
+  });
+});
+
+describe("duraklat, sürdür, yeniden dene", () => {
+  it("çalışan aktarım duraklatılır (bildirim yok, onDone bekler); sürdürünce resume=true ile yeniden başlar", async () => {
+    const onDone = vi.fn();
+    m.enqueue(up("a"), onDone);
+    await settle();
+    const t = byName("a");
+    const before = toasts.length;
+    await m.pauseTransfer(t.id);
+    expect(io.of("transfer_pause")).toEqual([{ transferId: t.id }]);
+    jobs.get(t.id)!.reject("err.transfer.paused");
+    await settle();
+    expect(t).toMatchObject({ status: "paused", error: null, resume: true });
+    expect(toasts.length).toBe(before);
+    expect(onDone).not.toHaveBeenCalled();
+
+    m.resumeTransfer(t.id);
+    await settle();
+    expect(t.status).toBe("running");
+    expect(io.of("sftp_upload").at(-1)).toMatchObject({ transferId: t.id, resume: true });
+    jobs.get(t.id)!.resolve();
+    await settle();
+    expect(t.status).toBe("done");
+    expect(onDone).toHaveBeenCalledOnce();
+  });
+
+  it("'err.transfer.paused' hatası istek olmadan da duraklatma sayılır", async () => {
+    m.enqueue(up("a"));
+    await settle();
+    jobs.get(byName("a").id)!.reject("err.transfer.paused");
+    await settle();
+    expect(byName("a").status).toBe("paused");
+  });
+
+  it("başarısız aktarım resume=true ile yeniden denenir; bekleyen duraklatılırsa hiç başlamaz", async () => {
+    settings.transferParallel = 1;
+    const refresh = vi.fn();
+    m.enqueue(up("a"), refresh);
+    m.enqueue(up("b"));
+    await settle();
+    await m.pauseTransfer(byName("b").id);
+    expect(byName("b").status).toBe("paused");
+    jobs.get(byName("a").id)!.reject("bağlantı koptu");
+    await settle();
+    expect(byName("a").status).toBe("error");
+    expect(io.of("sftp_upload")).toHaveLength(1);
+    m.resumeTransfer(byName("a").id);
+    await settle();
+    expect(byName("a")).toMatchObject({ status: "running", error: null });
+    expect(io.of("sftp_upload").at(-1)).toMatchObject({ transferId: byName("a").id, resume: true });
+    jobs.get(byName("a").id)!.resolve();
+    await settle();
+    expect(refresh).toHaveBeenCalledTimes(2);
+  });
+
+  it("tümünü duraklat / sürdür yalnızca o bağlantıda; duraklatılmış aktarım iptal edilebilir", async () => {
+    settings.transferParallel = 1;
+    m.enqueue(up("a"));
+    m.enqueue(up("b"));
+    m.enqueue(up("x", "c2"));
+    await settle();
+    m.pauseAll("c1");
+    await settle();
+    jobs.get(byName("a").id)!.reject("err.transfer.paused");
+    await settle();
+    expect(["a", "b"].map((n) => byName(n).status)).toEqual(["paused", "paused"]);
+    expect(byName("x").status).toBe("running");
+    await m.cancelTransfer(byName("b").id);
+    expect(byName("b").status).toBe("cancelled");
+    // Duraklatılmış aktarımın yarım parçası iptalde silinir
+    expect(io.of("transfer_discard")).toEqual([{ transferId: byName("b").id }]);
+    m.resumeAll("c1");
+    expect(byName("a").status).toBe("queued");
+    expect(byName("b").status).toBe("cancelled");
+  });
+});
+
+describe("sıra", () => {
+  it("bekleyen aktarım aynı bağlantının bekleyenleri arasında yukarı/aşağı taşınır", async () => {
+    settings.transferParallel = 1;
+    for (const n of ["run", "a", "b"]) m.enqueue(up(n));
+    m.enqueue(up("x", "c2"));
+    m.enqueue(up("c"));
+    await settle();
+    m.moveTransfer(byName("c").id, -1);
+    expect(m.transfers.map((t) => t.name)).toEqual(["run", "a", "c", "x", "b"]);
+    m.moveTransfer(byName("a").id, -1); // önünde bekleyen yok (run çalışıyor)
+    m.moveTransfer(byName("run").id, 1); // çalışan taşınmaz
+    expect(m.transfers.map((t) => t.name)).toEqual(["run", "a", "c", "x", "b"]);
+    m.moveTransfer(byName("a").id, 1);
+    expect(m.transfers.map((t) => t.name)).toEqual(["run", "c", "a", "x", "b"]);
+  });
+
+  it("temizleme başarısız aktarımın saklanan parçasını siler, bitenlerinkini istemez", async () => {
+    m.enqueue(up("ok"));
+    m.enqueue(up("bad"));
+    await settle();
+    jobs.get(byName("ok").id)!.resolve();
+    jobs.get(byName("bad").id)!.reject("err.sftp.error");
+    await settle();
+    const bad = byName("bad").id;
+    m.clearFinished("c1");
+    await settle();
+    expect(m.transfers).toEqual([]);
+    expect(io.of("transfer_discard")).toEqual([{ transferId: bad }]);
+  });
+
+  it("temizleme duraklatılmışları silmez", async () => {
+    m.enqueue(up("a"));
+    await settle();
+    jobs.get(byName("a").id)!.reject("err.transfer.paused");
+    await settle();
+    m.clearFinished("c1");
+    expect(m.transfers.map((t) => t.name)).toEqual(["a"]);
   });
 });

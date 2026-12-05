@@ -1,16 +1,71 @@
+<script lang="ts" module>
+  import type { FileEntry } from "../lib/api";
+  import type { OverwritePolicy } from "../lib/settings.svelte";
+
+  function differences(entries: FileEntry[], others: FileEntry[]) {
+    const byName = new Map(others.map((entry) => [entry.name, entry]));
+    const result = new Map<string, "only" | "different">();
+    for (const entry of entries) {
+      const other = byName.get(entry.name);
+      if (!other) result.set(entry.name, "only");
+      else if (entry.kind !== other.kind || (entry.kind !== "dir" &&
+        (entry.size !== other.size || (entry.mtime !== null && other.mtime !== null && entry.mtime !== other.mtime))))
+        result.set(entry.name, "different");
+    }
+    return result;
+  }
+
+  /** Aktarım kaynağı; boyut/tarih/tür biliniyorsa çakışma kuralları kullanır */
+  export type Source = { path: string; name: string } & Partial<Pick<FileEntry, "kind" | "size" | "mtime">>;
+  export type Decision = { action: "skip" } | { action: "write"; name: string; resume: boolean };
+
+  /** "Sürdür" yalnızca hedef, kaynaktan küçük bir dosyaysa anlamlı */
+  export const canResume = (src: Source, dst: FileEntry): boolean =>
+    dst.kind === "file" && src.kind !== "dir" && src.size != null && dst.size < src.size;
+
+  /** "ad (1).uzantı", "ad (2).uzantı"…; klasörde ve uzantısız adda sona eklenir, gizli dosyanın ilk noktası uzantı sayılmaz */
+  export function uniqueName(name: string, taken: Set<string>, isDir: boolean): string {
+    const dot = isDir ? -1 : name.lastIndexOf(".");
+    const [stem, ext] = dot > 0 ? [name.slice(0, dot), name.slice(dot)] : [name, ""];
+    for (let i = 1; ; i++) {
+      const n = `${stem} (${i})${ext}`;
+      if (!taken.has(n)) return n;
+    }
+  }
+
+  /** Hedefte aynı adlı öğe (dst) varken kurala göre karar ("ask" burada gelmez: önce kullanıcıya sorulur) */
+  export function decide(policy: Exclude<OverwritePolicy, "ask">, src: Source, dst: FileEntry, taken: Set<string>): Decision {
+    switch (policy) {
+      case "overwrite":
+        return { action: "write", name: src.name, resume: false };
+      case "newer":
+        return src.mtime != null && dst.mtime != null && src.mtime > dst.mtime
+          ? { action: "write", name: src.name, resume: false }
+          : { action: "skip" };
+      case "resume":
+        return canResume(src, dst) ? { action: "write", name: src.name, resume: true } : { action: "skip" };
+      case "rename":
+        return { action: "write", name: uniqueName(src.name, taken, src.kind === "dir"), resume: false };
+      case "skip":
+        return { action: "skip" };
+    }
+  }
+</script>
+
 <script lang="ts">
   import { isTauri } from "@tauri-apps/api/core";
   import { getCurrentWebview } from "@tauri-apps/api/webview";
   import { open as openDialog } from "@tauri-apps/plugin-dialog";
-  import { onMount, untrack } from "svelte";
+  import { onDestroy, onMount, untrack } from "svelte";
   import { api } from "../lib/api";
-  import { rich, t } from "../lib/i18n.svelte";
+  import { fmtDate, locale, rich, t } from "../lib/i18n.svelte";
+  import { settings } from "../lib/settings.svelte";
   import { errorText, toast } from "../lib/toast.svelte";
-  import { enqueue, type TransferDirection } from "../lib/transfers.svelte";
+  import { enqueue, transfers, type Transfer, type TransferDirection } from "../lib/transfers.svelte";
   import ExternalEditList from "./fm/ExternalEditList.svelte";
   import FilePane from "./fm/FilePane.svelte";
   import TransferList from "./fm/TransferList.svelte";
-  import { baseName, isSafeName, joinPath } from "./fm/util";
+  import { baseName, formatSize, isSafeName, joinPath, parentPath, relativeParts } from "./fm/util";
   import Icon from "./Icon.svelte";
   import Modal from "./Modal.svelte";
 
@@ -18,17 +73,17 @@
     connId,
     layout,
     followPath = null,
+    bookmarkScope = "",
     onCd = null,
   }: {
     connId: string;
     layout: "dual" | "single";
+    bookmarkScope?: string;
     /** Terminalin geçerli dizini: değiştikçe uzak panel oraya gider (elle gezinme bir sonraki değişikliği engellemez) */
     followPath?: string | null;
     /** Verilirse uzak bağlam menüsünde "Terminalde buraya git" çıkar */
     onCd?: ((path: string) => void) | null;
   } = $props();
-
-  type Source = { path: string; name: string };
 
   let localPane: ReturnType<typeof FilePane> | undefined = $state();
   let remotePane: ReturnType<typeof FilePane> | undefined = $state();
@@ -36,70 +91,320 @@
   let remotePath = $state("");
   let remoteBox: HTMLElement | undefined = $state();
 
+  let localEntries = $state<FileEntry[]>([]);
+  let remoteEntries = $state<FileEntry[]>([]);
+  let comparing = $state(false);
+  const localDiff = $derived(comparing ? differences(localEntries, remoteEntries) : undefined);
+  const remoteDiff = $derived(comparing ? differences(remoteEntries, localEntries) : undefined);
+
+  type Paths = { local: string; remote: string };
+  let syncRoots = $state<Paths | null>(null);
+  let syncRequest = 0;
+
+  function toggleSync() {
+    syncRequest++;
+    syncRoots = syncRoots ? null : { local: localPath, remote: remotePath };
+  }
+
+  async function mirror(side: keyof Paths, path: string) {
+    const roots = syncRoots;
+    if (layout !== "dual" || !roots) return;
+    const seq = ++syncRequest;
+    const other = side === "local" ? "remote" : "local";
+    const parts = relativeParts(roots[side], path);
+    const pane = other === "local" ? localPane : remotePane;
+    if (parts && await pane?.navigateTo(parts.reduce(joinPath, roots[other]))) return;
+    if (seq !== syncRequest) return;
+    syncRoots = null;
+    toast(t("fm.syncStopped"), "error");
+  }
+
+  $effect(() => {
+    if (layout === "single") syncRoots = null;
+  });
+
+  const bookmarkKey = $derived(`xaxa.fm.bookmarks.${bookmarkScope || connId}`);
+  let bookmarks = $derived.by((): Paths[] => {
+    try {
+      const saved: unknown = JSON.parse(localStorage.getItem(bookmarkKey) ?? "[]");
+      return Array.isArray(saved) ? saved.filter((item) =>
+        item && typeof item.local === "string" && typeof item.remote === "string") : [];
+    } catch {
+      return [];
+    }
+  });
+  let bookmarkIndex = $state(-1);
+  const currentBookmarked = $derived(bookmarks.some((item) => item.local === localPath && item.remote === remotePath));
+
+  function saveBookmarks(next: Paths[]) {
+    try {
+      localStorage.setItem(bookmarkKey, JSON.stringify(next));
+      bookmarks = next;
+      bookmarkIndex = -1;
+    } catch (e) {
+      toast(errorText(e), "error");
+    }
+  }
+
+  function openBookmark() {
+    const item = bookmarks[bookmarkIndex];
+    if (!item) return;
+    syncRequest++;
+    syncRoots = null;
+    void localPane?.navigateTo(item.local);
+    void remotePane?.navigateTo(item.remote);
+  }
+
+
   $effect(() => {
     const p = followPath;
     if (!remotePane || !p?.startsWith("/")) return;
-    if (p !== untrack(() => remotePath)) remotePane.navigateTo(p);
+    if (p !== untrack(() => remotePath)) {
+      const pane = remotePane;
+      void pane.navigateTo(p).then((ok) => {
+        if (ok) void mirror("remote", p);
+      });
+    }
   });
 
+  // --- Orta düğme ve sürükle-bırak aktarım onayı ---
+  type ConfirmTransfer = {
+    direction: TransferDirection;
+    entries: Source[];
+    sourceDir: string | null;
+    targetDir: string;
+    dontAsk: boolean;
+  };
+  let confirm = $state<ConfirmTransfer | null>(null);
+  let confirmOpen = $state(false);
+
+  function requestTransfer(direction: TransferDirection) {
+    const entries = (direction === "upload" ? localPane : remotePane)?.getSelected() ?? [];
+    if (!entries.length) return;
+    const sourceDir = direction === "upload" ? localPath : remotePath;
+    const targetDir = direction === "upload" ? remotePath : localPath;
+    if (!targetDir) return toast(t("fm.noTargetDir"), "error");
+    if (!settings.confirmTransfer) {
+      void transfer(direction, entries, targetDir);
+      return;
+    }
+    confirm = { direction, entries, sourceDir, targetDir, dontAsk: false };
+    confirmOpen = true;
+  }
+
+  async function requestOsUpload(paths: string[]) {
+    if (!paths.length) return;
+    if (!remotePath) return toast(t("fm.noTargetDir"), "error");
+    const targetDir = remotePath;
+    const raw = paths.map((path) => ({ path, name: baseName(path) }));
+    if (!settings.confirmTransfer) {
+      void transfer("upload", raw, targetDir);
+      return;
+    }
+    const entries = await withLocalMeta(raw);
+    if (destroyed) return;
+    const parents = [...new Set(paths.map((p) => parentPath(p)).filter((d): d is string => d !== null))];
+    confirm = {
+      direction: "upload",
+      entries,
+      sourceDir: parents.length === 1 ? parents[0] : null,
+      targetDir,
+      dontAsk: false,
+    };
+    confirmOpen = true;
+  }
+
+  function closeConfirm() {
+    confirm = null;
+    confirmOpen = false;
+  }
+
+  function submitConfirm() {
+    const cur = confirm;
+    closeConfirm();
+    if (!cur) return;
+    if (cur.dontAsk) settings.confirmTransfer = false;
+    void transfer(cur.direction, cur.entries, cur.targetDir);
+  }
+
   // --- Üzerine yazma sorusu ---
-  let ow = $state<{ name: string; all: boolean; resolve: (r: { ok: boolean; all: boolean }) => void } | null>(null);
+  type Ask = { src: Source; dst: FileEntry; all: boolean; resolve: (r: { policy: Exclude<OverwritePolicy, "ask">; all: boolean }) => void };
+  let ow = $state<Ask | null>(null);
   let owOpen = $state(false);
 
-  function askOverwrite(name: string): Promise<{ ok: boolean; all: boolean }> {
-    return new Promise((resolve) => {
-      ow = { name, all: false, resolve };
+  function askOverwrite(src: Source, dst: FileEntry) {
+    return new Promise<{ policy: Exclude<OverwritePolicy, "ask">; all: boolean }>((resolve) => {
+      ow = { src, dst, all: false, resolve };
       owOpen = true;
     });
   }
 
-  function answer(ok: boolean) {
+  function answer(policy: Exclude<OverwritePolicy, "ask">) {
     const cur = ow;
     ow = null;
     owOpen = false;
-    cur?.resolve({ ok, all: cur.all });
+    cur?.resolve({ policy, all: cur.all });
   }
 
-  async function transfer(direction: TransferDirection, sources: Source[], targetDir: string) {
-    if (!sources.length) return;
+  /** İşletim sisteminden ya da dosya seçiciden gelen yerel kaynakların boyut/tarih bilgisi (üst klasör listesinden) */
+  async function withLocalMeta(sources: Source[]): Promise<Source[]> {
+    const dirs = new Map<string, Promise<FileEntry[]>>();
+    return Promise.all(
+      sources.map(async (s) => {
+        const dir = s.size === undefined ? parentPath(s.path) : null;
+        if (dir === null) return s;
+        if (!dirs.has(dir)) dirs.set(dir, api.fsList(dir).catch(() => []));
+        const e = (await dirs.get(dir)!).find((x) => x.name === s.name);
+        return e ? { ...s, kind: e.kind, size: e.size, mtime: e.mtime } : s;
+      }),
+    );
+  }
+
+  let pending = Promise.resolve();
+  let destroyed = false;
+  onDestroy(() => {
+    destroyed = true;
+    if (ow) answer("skip");
+  });
+
+  function transfer(direction: TransferDirection, sources: Source[], targetDir: string, held = false) {
+    pending = pending.then(() => prepareTransfer(direction, sources, targetDir, held))
+      .catch((e) => { if (!destroyed) toast(errorText(e), "error"); });
+    return pending;
+  }
+
+  async function prepareTransfer(direction: TransferDirection, sources: Source[], targetDir: string, held: boolean) {
+    if (destroyed || !sources.length) return;
     if (!targetDir) return toast(t("fm.noTargetDir"), "error");
-    let existing: Set<string>;
+    let existing: Map<string, FileEntry>;
     try {
       const list = direction === "upload" ? await api.sftpList(connId, targetDir) : await api.fsList(targetDir);
-      existing = new Set(list.map((e) => e.name));
+      existing = new Map(list.map((e) => [e.name, e]));
     } catch (e) {
       return toast(`${targetDir}: ${errorText(e)}`, "error");
     }
-    let decideAll: boolean | null = null;
+    if (direction === "upload") sources = await withLocalMeta(sources);
+    // Yeniden adlandırılanlar da dolu sayılır: aynı aktarımdaki iki "a (1).txt" çakışmasın
+    const taken = new Set(existing.keys());
+    const reserved = new Set(transfers.filter((job) =>
+      job.direction === direction && (direction === "download" || job.connId === connId) &&
+      (job.status === "queued" || job.status === "running" || job.status === "paused") &&
+      joinPath(targetDir, baseName(job.to)) === job.to,
+    ).map((job) => baseName(job.to)));
+    for (const name of reserved) taken.add(name);
+    let all: Exclude<OverwritePolicy, "ask"> | null = settings.overwritePolicy === "ask" ? null : settings.overwritePolicy;
     for (const s of sources) {
+      if (destroyed) return;
       // Sunucudan gelen ad yerel yola eklenir: "../" gibi adlar reddedilir
       if (!isSafeName(s.name)) {
         toast(t("fm.invalidNameSkipped", { name: s.name }), "error");
         continue;
       }
-      if (existing.has(s.name)) {
-        let ok = decideAll;
-        if (ok === null) {
-          const r = await askOverwrite(s.name);
-          ok = r.ok;
-          if (r.all) decideAll = r.ok;
+      const dst: FileEntry | undefined = reserved.has(s.name)
+        ? { name: s.name, path: joinPath(targetDir, s.name), kind: "other", size: 0, mtime: null, perms: null }
+        : existing.get(s.name);
+      let d: Decision = { action: "write", name: s.name, resume: false };
+      if (dst) {
+        let policy = all;
+        if (policy === null) {
+          const r = await askOverwrite(s, dst);
+          policy = r.policy;
+          if (r.all) all = r.policy;
         }
-        if (!ok) continue;
+        d = decide(policy, s, dst, taken);
       }
+      if (d.action === "skip" || destroyed) continue;
+      taken.add(d.name);
+      reserved.add(d.name);
       enqueue(
-        { connId, direction, from: s.path, to: joinPath(targetDir, s.name), name: s.name },
-        () => (direction === "upload" ? remotePane : localPane)?.refresh(),
+        { connId, direction, from: s.path, to: joinPath(targetDir, d.name), name: d.name, resume: d.resume },
+        () => {
+          if (!destroyed) (direction === "upload" ? remotePane : localPane)?.refresh();
+        },
+        held,
       );
     }
   }
 
-  const upload = (sources: Source[]) => transfer("upload", sources, remotePath);
+  type DesktopBatch = { id: string; items: { source: FileEntry; transfer: Transfer }[] };
+  let preparingDesktop = $state(false);
+  let desktopBatch = $state<DesktopBatch | null>(null);
+  let desktopGesture = $state<{ id: string; signal: AbortSignal } | null>(null);
+  let stagedEntries: FileEntry[] | null = null;
+  let stagedId: string | null = null;
+  const readyDesktop = $derived(desktopBatch?.items.every((item) => item.transfer.status === "done") ?? false);
+  const failedDesktop = $derived(desktopBatch?.items.some((item) => item.transfer.status === "error" || item.transfer.status === "cancelled") ?? false);
 
-  async function download(sources: Source[]) {
-    if (layout === "dual") return transfer("download", sources, localPath);
+  function followDesktopGesture(id: string, signal: AbortSignal) {
+    if (signal.aborted) return;
+    desktopGesture = { id, signal };
+    signal.addEventListener("abort", () => {
+      if (desktopGesture?.signal === signal) desktopGesture = null;
+    }, { once: true });
+  }
+
+  async function prepareDesktop(entries: FileEntry[], signal?: AbortSignal) {
+    if (!entries.length) return;
+    if (signal && stagedId && stagedEntries === entries && (preparingDesktop || (desktopBatch?.id === stagedId && !failedDesktop))) {
+      followDesktopGesture(stagedId, signal);
+      return;
+    }
+    if (preparingDesktop) return;
+    const id = crypto.randomUUID();
+    stagedEntries = entries;
+    stagedId = id;
+    preparingDesktop = true;
+    if (signal) followDesktopGesture(id, signal);
+    try {
+      const dir = await api.sftpDragPrepare(id, entries.map(({ name }) => name));
+      if (destroyed) return;
+      desktopBatch = {
+        id,
+        items: entries.map((source) => {
+          const { path, name } = source;
+          return { source, transfer: enqueue({ connId, direction: "download", from: path, to: joinPath(dir, name), name }) };
+        }),
+      };
+    } catch (e) {
+      if (desktopGesture?.id === id) desktopGesture = null;
+      toast(errorText(e), "error");
+    } finally {
+      preparingDesktop = false;
+    }
+  }
+
+  async function beginDesktopDrag(batch: DesktopBatch) {
+    try {
+      await api.sftpDragStart(batch.id, batch.items.map(({ source }) => source.name));
+    } catch (e) {
+      toast(errorText(e), "error");
+    }
+  }
+
+  $effect(() => {
+    if (!desktopBatch || !desktopGesture || desktopGesture.id !== desktopBatch.id ||
+      desktopGesture.signal.aborted || !readyDesktop) return;
+    desktopGesture = null;
+    void beginDesktopDrag(desktopBatch);
+  });
+
+  function startDesktopDrag(e: PointerEvent) {
+    if (e.button !== 0 || e.pointerType === "touch" || !readyDesktop || !desktopBatch) return;
+    e.preventDefault();
+    void beginDesktopDrag(desktopBatch);
+  }
+
+  const upload = (sources: Source[], held = false) => transfer("upload", sources, remotePath, held);
+
+  async function download(sources: Source[], held = false) {
+    if (layout === "dual") return transfer("download", sources, localPath, held);
+    await downloadIntoFolder(sources, held);
+  }
+
+  async function downloadIntoFolder(sources: Source[], held = false) {
     try {
       const dest = await openDialog({ directory: true, title: t("fm.pickDownloadDir") });
-      if (dest) await transfer("download", sources, dest);
+      if (dest) await transfer("download", sources, dest, held);
     } catch (e) {
       toast(errorText(e), "error");
     }
@@ -118,8 +423,7 @@
   }
 
   function onDropFrom(from: "local" | "remote") {
-    if (from === "local") void upload(localPane?.getSelected() ?? []);
-    else void download(remotePane?.getSelected() ?? []);
+    requestTransfer(from === "local" ? "upload" : "download");
   }
 
   // İşletim sisteminden uzak panele dosya bırakma (yalnızca Tauri içinde)
@@ -133,7 +437,7 @@
         const r = remoteBox.getBoundingClientRect();
         const { x, y } = p.position.toLogical(window.devicePixelRatio);
         if (x >= r.left && x <= r.right && y >= r.top && y <= r.bottom)
-          void upload(p.paths.map((path) => ({ path, name: baseName(path) })));
+          void requestOsUpload(p.paths);
       })
       .then(
         (fn) => (destroyed ? fn() : (unlisten = fn)),
@@ -148,26 +452,48 @@
 
 <div class="flex h-full min-h-0 flex-col bg-page">
   {#if layout === "dual"}
+    <div class="flex shrink-0 flex-wrap items-center gap-1 border-b border-line bg-surface p-1">
+      <button type="button" class="btn btn-xs" aria-pressed={comparing} onclick={() => (comparing = !comparing)}>
+        {t("fm.compare")}
+      </button>
+      <button type="button" class="btn btn-xs" aria-pressed={!!syncRoots} disabled={!localPath || !remotePath} onclick={toggleSync}>
+        {t("fm.sync")}
+      </button>
+      <select class="field field-sm min-w-0 max-w-full flex-1" aria-label={t("fm.bookmarks")} bind:value={bookmarkIndex}>
+        <option value={-1}>{t("fm.bookmarks")}</option>
+        {#each bookmarks as item, index}
+          <option value={index}>{item.local} ↔ {item.remote}</option>
+        {/each}
+      </select>
+      <button type="button" class="btn btn-xs" disabled={bookmarkIndex < 0} onclick={openBookmark}>{t("fm.bookmarkOpen")}</button>
+      <button type="button" class="btn btn-xs" disabled={!localPath || !remotePath || currentBookmarked}
+        onclick={() => saveBookmarks([...bookmarks, { local: localPath, remote: remotePath }])}>{t("fm.bookmarkAdd")}</button>
+      <button type="button" class="btn btn-xs" disabled={bookmarkIndex < 0}
+        onclick={() => saveBookmarks(bookmarks.filter((_, index) => index !== bookmarkIndex))}>{t("fm.bookmarkRemove")}</button>
+    </div>
     <div class="flex min-h-0 flex-1 gap-px bg-line">
       <div class="min-w-0 flex-1">
-        <FilePane bind:this={localPane} bind:path={localPath} side="local" {connId} ontransfer={upload} ondropfrom={onDropFrom} />
+        <FilePane bind:this={localPane} bind:path={localPath} side="local" {connId} ontransfer={upload} ondropfrom={onDropFrom}
+          onentries={(entries) => (localEntries = entries)} onnavigate={(path) => mirror("local", path)} compared={localDiff} />
       </div>
-      <div class="flex w-16 shrink-0 flex-col items-center justify-center gap-2 bg-surface px-1.5">
+      <div class="flex w-11 shrink-0 flex-col items-center justify-center gap-2 bg-surface px-1.5">
         <button
           type="button"
-          class="btn h-auto w-full flex-col gap-1 px-1 py-2 text-[11px]"
+          class="btn size-8 p-0"
+          aria-label={t("fm.upload")}
           title={t("fm.uploadSelectionTitle")}
-          onclick={() => upload(localPane?.getSelected() ?? [])}
+          onclick={() => requestTransfer("upload")}
         >
-          <Icon name="arrow-right" size={14} class="rtl:-scale-x-100" /> {t("fm.upload")}
+          <Icon name="arrow-right" class="rtl:-scale-x-100" />
         </button>
         <button
           type="button"
-          class="btn h-auto w-full flex-col gap-1 px-1 py-2 text-[11px]"
+          class="btn size-8 p-0"
+          aria-label={t("fm.download")}
           title={t("fm.downloadSelectionTitle")}
-          onclick={() => download(remotePane?.getSelected() ?? [])}
+          onclick={() => requestTransfer("download")}
         >
-          <Icon name="arrow-left" size={14} class="rtl:-scale-x-100" /> {t("fm.download")}
+          <Icon name="arrow-left" class="rtl:-scale-x-100" />
         </button>
       </div>
       <div class="min-w-0 flex-1" bind:this={remoteBox}>
@@ -178,7 +504,12 @@
           {connId}
           ontransfer={download}
           onupload={pickUpload}
+          ondesktop={prepareDesktop}
+          ondesktopdrag={prepareDesktop}
           ondropfrom={onDropFrom}
+          onentries={(entries) => (remoteEntries = entries)}
+          onnavigate={(path) => mirror("remote", path)}
+          compared={remoteDiff}
           oncd={onCd}
         />
       </div>
@@ -193,29 +524,128 @@
         compact
         ontransfer={download}
         onupload={pickUpload}
+        ondesktop={prepareDesktop}
+        ondesktopdrag={prepareDesktop}
         oncd={onCd}
       />
+    </div>
+  {/if}
+  {#if desktopBatch || preparingDesktop}
+    <div class="flex shrink-0 flex-wrap items-center gap-2 border-t border-line bg-surface px-2 py-1">
+      {#if !preparingDesktop && readyDesktop && desktopBatch}
+        <button type="button" class="btn btn-xs cursor-grab" onpointerdown={startDesktopDrag}
+          onclick={(event) => {
+            if ((event.detail === 0 || (event instanceof PointerEvent && event.pointerType === "touch")) && desktopBatch)
+              void downloadIntoFolder(desktopBatch.items.map(({ source }) => source));
+          }}>
+          <Icon name="download" size={14} />
+          {t("dnd.desktopDrag")}
+        </button>
+      {:else}
+        <span class="text-xs text-muted" role="status">{t(failedDesktop ? "dnd.desktopFailed" : desktopGesture ? "dnd.desktopHold" : "dnd.desktopPreparing")}</span>
+      {/if}
+      <button type="button" class="btn-icon size-6 ms-auto" aria-label={t("dnd.desktopHide")} title={t("dnd.desktopHide")}
+        disabled={preparingDesktop} onclick={() => (desktopBatch = null)}>
+        <Icon name="x" size={14} />
+      </button>
     </div>
   {/if}
   <ExternalEditList {connId} />
   <TransferList {connId} />
 </div>
 
-<Modal bind:open={owOpen} title={t("fm.overwriteTitle")} onclose={() => ow && answer(false)}>
-  {#if ow}
+<Modal
+  bind:open={confirmOpen}
+  title={confirm ? t(confirm.direction === "upload" ? "fm.confirmUploadTitle" : "fm.confirmDownloadTitle") : ""}
+  onclose={closeConfirm}
+>
+  {#if confirm}
     <p class="mb-3 text-fg-2">
-      {#each rich("fm.overwriteText", { name: ow.name }) as s}{#if s.tag === "b"}<strong
+      {t(confirm.direction === "upload" ? "fm.confirmUploadText" : "fm.confirmDownloadText", { count: confirm.entries.length })}
+    </p>
+    <dl class="mb-3 grid grid-cols-[auto_1fr] items-baseline gap-x-3 gap-y-1.5 rounded-lg bg-wash px-3 py-2 text-xs">
+      <dt class="text-muted">{t("fm.transferFrom")}</dt>
+      <dd class="flex min-w-0 items-baseline gap-1.5">
+        {#if confirm.sourceDir !== null}
+          <span class="shrink-0 font-medium text-fg-2">{t(confirm.direction === "upload" ? "fm.local" : "fm.remote")}:</span>
+          <span class="min-w-0 break-all font-mono text-fg-strong" dir="ltr">{confirm.sourceDir || t("fm.drives")}</span>
+        {:else}
+          <span class="font-medium text-fg-2">{t("fm.localSystem")}</span>
+        {/if}
+      </dd>
+      <dt class="text-muted">{t("fm.transferTo")}</dt>
+      <dd class="flex min-w-0 items-baseline gap-1.5">
+        <span class="shrink-0 font-medium text-fg-2">{t(confirm.direction === "upload" ? "fm.remote" : "fm.local")}:</span>
+        <span class="min-w-0 break-all font-mono text-fg-strong" dir="ltr">{confirm.targetDir}</span>
+      </dd>
+    </dl>
+    <p class="mb-1.5 text-xs font-medium text-muted">{t("fm.transferItems")}</p>
+    <ul class="max-h-48 space-y-0.5 overflow-auto rounded-lg border border-line bg-wash p-2 font-mono text-xs text-fg-2">
+      {#each confirm.entries.slice(0, 50) as en (en.path)}
+        <li class="flex items-center gap-1.5">
+          <Icon name={en.kind === "dir" ? "folder" : en.kind === "symlink" ? "link" : "file"} size={12} class="shrink-0 text-muted" />
+          <span class="min-w-0 flex-1 truncate" dir="auto">{en.name}{en.kind === "dir" ? "/" : ""}</span>
+          {#if en.kind === "file" && en.size != null}
+            <span class="shrink-0 text-muted tabular-nums">{formatSize(en.size, locale())}</span>
+          {/if}
+        </li>
+      {/each}
+      {#if confirm.entries.length > 50}
+        <li class="text-muted">{t("fm.andMore", { count: confirm.entries.length - 50 })}</li>
+      {/if}
+    </ul>
+    <label class="check mt-3">
+      <input type="checkbox" bind:checked={confirm.dontAsk} />
+      {t("fm.confirmDontAsk")}
+    </label>
+  {/if}
+  {#snippet footer()}
+    <button type="button" class="btn" onclick={closeConfirm}>{t("fm.cancel")}</button>
+    {#if confirm}
+      <button type="button" class="btn btn-primary" onclick={submitConfirm}>
+        <Icon name={confirm.direction === "upload" ? "upload" : "download"} size={14} />
+        {t(confirm.direction === "upload" ? "fm.uploadCount" : "fm.downloadCount", { count: confirm.entries.length })}
+      </button>
+    {/if}
+  {/snippet}
+</Modal>
+
+<Modal bind:open={owOpen} title={t("fm.overwriteTitle")} onclose={() => ow && answer("skip")}>
+  {#if ow}
+    {@const info = (e: Source) =>
+      e.kind === "dir"
+        ? t("overwrite.folder")
+        : [e.size != null ? formatSize(e.size, locale()) : null, e.mtime ? fmtDate(e.mtime * 1000, { dateStyle: "medium", timeStyle: "short" }) : null]
+            .filter(Boolean)
+            .join(" · ") || t("overwrite.unknown")}
+    <p class="mb-3 text-fg-2">
+      {#each rich("fm.overwriteText", { name: ow.src.name }) as s}{#if s.tag === "b"}<strong
             class="font-mono font-medium break-all text-fg-strong"
             dir="auto">{s.text}</strong
           >{:else}{s.text}{/if}{/each}
     </p>
+    <dl class="mb-3 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 rounded-lg bg-wash px-3 py-2 text-xs">
+      <dt class="text-muted">{t("overwrite.source")}</dt>
+      <dd class="tabular-nums" dir="auto">{info(ow.src)}</dd>
+      <dt class="text-muted">{t("overwrite.target")}</dt>
+      <dd class="tabular-nums" dir="auto">{info(ow.dst)}</dd>
+    </dl>
     <label class="check">
       <input type="checkbox" bind:checked={ow.all} />
       {t("fm.overwriteApplyAll")}
     </label>
   {/if}
   {#snippet footer()}
-    <button type="button" class="btn" onclick={() => answer(false)}>{t("fm.skip")}</button>
-    <button type="button" class="btn btn-danger" onclick={() => answer(true)}>{t("fm.overwrite")}</button>
+    <button type="button" class="btn" onclick={() => answer("skip")}>{t("fm.skip")}</button>
+    <button type="button" class="btn" onclick={() => answer("rename")}>{t("overwrite.rename")}</button>
+    <button
+      type="button"
+      class="btn"
+      disabled={!ow || !canResume(ow.src, ow.dst)}
+      title={t("overwrite.resumeHelp")}
+      onclick={() => answer("resume")}>{t("overwrite.resume")}</button
+    >
+    <button type="button" class="btn" onclick={() => answer("newer")}>{t("overwrite.newer")}</button>
+    <button type="button" class="btn btn-danger" onclick={() => answer("overwrite")}>{t("fm.overwrite")}</button>
   {/snippet}
 </Modal>

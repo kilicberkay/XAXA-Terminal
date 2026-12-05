@@ -60,6 +60,7 @@
   "err.profile.read": "Tidak dapat membaca berkas profil: {error}",
   "err.profile.username": "Nama pengguna harus 1–64 karakter",
   "err.sftp.cancelled": "Dibatalkan",
+  "err.transfer.paused": "Dijeda",
   "err.sftp.channel": "Tidak dapat membuka kanal SFTP: {error}",
   "err.sftp.error": "Kesalahan SFTP: {error}",
   "err.sftp.notText": "Berkas bukan teks",
@@ -137,5 +138,6 @@
   "err.vault.read": "Tidak dapat membaca brankas: {error}",
   "err.vault.unknownFormat": "Format berkas tidak dikenali atau tidak kompatibel dengan versi ini",
   "err.vault.wrongFilePassword": "Kata sandi berkas salah atau berkas rusak",
-  "err.vault.wrongPassword": "Kata sandi utama salah"
+  "err.vault.wrongPassword": "Kata sandi utama salah",
+  "err.drag.start": "Tidak dapat mulai menyeret: {error}"
 }

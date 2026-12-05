@@ -1,0 +1,16 @@
+{
+  "transferQueue.status.paused": "已暂停",
+  "transferQueue.pause": "暂停",
+  "transferQueue.pauseLabel": "暂停 {name} 的传输",
+  "transferQueue.resume": "继续",
+  "transferQueue.resumeLabel": "继续 {name} 的传输",
+  "transferQueue.retry": "重试",
+  "transferQueue.retryLabel": "重试 {name} 的传输",
+  "transferQueue.moveUp": "上移",
+  "transferQueue.moveUpLabel": "在队列中上移 {name}",
+  "transferQueue.moveDown": "下移",
+  "transferQueue.moveDownLabel": "在队列中下移 {name}",
+  "transferQueue.pauseAll": "全部暂停",
+  "transferQueue.resumeAll": "全部继续",
+  "transferQueue.pauseFailed": "无法暂停：{error}"
+}

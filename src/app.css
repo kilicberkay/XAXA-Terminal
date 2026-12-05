@@ -95,8 +95,8 @@
     --field-shadow: 0 1px 2px rgb(24 24 27 / 0.05);
     /* zinc-500: beyaz üzerinde 4.8:1 */
     --placeholder: var(--color-zinc-500);
-    /* Terminal yüzeyi iki temada da koyu kalır (xaxa-panel'deki --prose-pre-bg gibi) */
-    --term-bg: #18181b;
+    /* Terminal yüzeyi temayı izler (koyudaki gibi sayfa zemini tonu, saf beyaz göz yorar); ANSI paleti TerminalPane'de */
+    --term-bg: #f4f4f5;
     --control-border: var(--color-zinc-300);
     --control-border-hover: var(--color-zinc-400);
     --control-off: var(--color-zinc-300);
@@ -760,4 +760,9 @@ html.theme-reveal *,
 html.theme-reveal *::before,
 html.theme-reveal *::after {
   transition: none !important;
+}
+
+/* xterm.css görünüm alanını #000 boyar; dolgu ve kaydırma şeridi terminal zeminiyle aynı olsun (açık temada siyah kalıyordu) */
+.xterm .xterm-viewport {
+  background-color: var(--term-bg);
 }

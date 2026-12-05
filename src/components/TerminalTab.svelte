@@ -50,6 +50,18 @@
   const setWidth = (w: number) =>
     (settings.sidePanelWidth = Math.round(Math.max(220, Math.min(body.clientWidth * 0.6, w))));
 
+  // Yan panelde yerel + uzak (FileZilla gibi) görünüm; tercih tüm sekmeler için kalıcı
+  const DUAL_KEY = "xaxa.sideDual";
+  const DUAL_MIN_WIDTH = 620;
+  let dual = $state(localStorage.getItem(DUAL_KEY) === "1");
+
+  function toggleDual(): void {
+    dual = !dual;
+    localStorage.setItem(DUAL_KEY, dual ? "1" : "0");
+    if (dual && !tab.sidePanel) toggleSidePanel(tab);
+    if (dual && settings.sidePanelWidth < DUAL_MIN_WIDTH) setWidth(DUAL_MIN_WIDTH);
+  }
+
   function startResize(e: PointerEvent): void {
     const el = e.currentTarget as HTMLElement;
     const startX = e.clientX;
@@ -79,6 +91,16 @@
         onclick={() => toggleSidePanel(tab)}
       >
         <Icon name="panel-left" class="rtl:-scale-x-100" />
+      </button>
+      <button
+        type="button"
+        class="btn-icon"
+        aria-label={t("dnd.showLocal")}
+        aria-pressed={dual}
+        title={t("dnd.showLocalTitle")}
+        onclick={toggleDual}
+      >
+        <Icon name="split-h" />
       </button>
       <button
         type="button"
@@ -175,7 +197,7 @@
       <aside class="flex min-w-[220px] shrink-0 flex-col overflow-hidden bg-surface" style="width: {settings.sidePanelWidth}px; max-width: 60%">
         {#if tab.connId && status === "connected"}
           {#key tab.connId}
-            <FileManager connId={tab.connId} layout="single" {followPath} onCd={(path) => cdFocusedPane(tab, path)} />
+            <FileManager connId={tab.connId} bookmarkScope={tab.req?.profileId ?? (tab.req ? JSON.stringify([tab.req.host, tab.req.port, tab.req.username]) : "")} layout={dual ? "dual" : "single"} {followPath} onCd={(path) => cdFocusedPane(tab, path)} />
           {/key}
         {:else}
           <p class="empty">
@@ -202,9 +224,9 @@
       ></div>
     {/if}
 
-    <div class="flex min-h-0 min-w-0 flex-1 gap-px bg-zinc-800 {tab.orientation === 'row' ? 'flex-row' : 'flex-col'}">
+    <div class="flex min-h-0 min-w-0 flex-1 gap-px bg-line {tab.orientation === 'row' ? 'flex-row' : 'flex-col'}">
       {#if tab.kind === "ssh" && !tab.connId}
-        <div class="grid flex-1 place-items-center bg-term-bg text-sm text-zinc-400">
+        <div class="grid flex-1 place-items-center bg-term-bg text-sm text-muted">
           <span class="flex items-center gap-2"><Icon name="refresh" size={14} class="animate-spin" />{t("terminal.connecting")}</span>
         </div>
       {:else}

@@ -70,5 +70,36 @@
   },
   "fm.deleteCount": {
     "other": "Hapus {count} item"
+  },
+  "fm.compare": "Bandingkan folder",
+  "fm.sync": "Penelusuran tersinkron",
+  "fm.syncStopped": "Penelusuran tersinkron dihentikan karena folder yang sesuai tidak dapat dibuka.",
+  "fm.onlyHere": "Hanya di sini",
+  "fm.different": "Berbeda",
+  "fm.bookmarks": "Markah",
+  "fm.bookmarkOpen": "Buka",
+  "fm.bookmarkAdd": "Tambah markah",
+  "fm.bookmarkRemove": "Hapus",
+  "fm.confirmUploadTitle": "Konfirmasi unggahan",
+  "fm.confirmDownloadTitle": "Konfirmasi unduhan",
+  "fm.confirmUploadText": {
+    "other": "{count} item akan diunggah dari folder lokal ke folder jarak jauh."
+  },
+  "fm.confirmDownloadText": {
+    "other": "{count} item akan diunduh dari folder jarak jauh ke folder lokal."
+  },
+  "fm.transferFrom": "Dari",
+  "fm.transferTo": "Ke",
+  "fm.localSystem": "Sistem lokal",
+  "fm.transferItems": "Item yang akan ditransfer",
+  "fm.confirmDontAsk": "Jangan tanya lagi",
+  "fm.deletingCount": {
+    "other": "Menghapus {count} item…"
+  },
+  "fm.uploadCount": {
+    "other": "Unggah {count} item"
+  },
+  "fm.downloadCount": {
+    "other": "Unduh {count} item"
   }
 }

@@ -1,0 +1,20 @@
+{
+  "dnd.items": {
+    "other": "{count} item"
+  },
+  "dnd.moveTo": "Pindahkan ke…",
+  "dnd.moveTitle": "Pindahkan",
+  "dnd.moveTarget": "Folder tujuan",
+  "dnd.move": "Pindahkan",
+  "dnd.moveInvalid": "Masukkan jalur folder absolut (diawali /).",
+  "dnd.moveIntoSelf": "Folder tidak dapat dipindahkan ke dalam dirinya sendiri.",
+  "dnd.moveExists": "{name} sudah ada di folder tujuan; dilewati.",
+  "dnd.showLocal": "Tampilkan panel lokal",
+  "dnd.showLocalTitle": "File lokal dan jarak jauh berdampingan (seret untuk mentransfer)",
+  "dnd.desktopPrepare": "Siapkan untuk diseret ke desktop",
+  "dnd.desktopPreparing": "Mengunduh berkas untuk diseret…",
+  "dnd.desktopDrag": "Seret berkas ke desktop",
+  "dnd.desktopFailed": "Persiapan gagal. Periksa antrean transfer.",
+  "dnd.desktopHide": "Sembunyikan bilah seret",
+  "dnd.desktopHold": "Menyiapkan item. Tahan tombol tetikus di tepi jendela."
+}

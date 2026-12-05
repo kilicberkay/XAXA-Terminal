@@ -1,0 +1,10 @@
+{
+  "overwrite.source": "Источник",
+  "overwrite.target": "Назначение",
+  "overwrite.folder": "Папка",
+  "overwrite.unknown": "Неизвестно",
+  "overwrite.rename": "Переименовать",
+  "overwrite.resume": "Докачать",
+  "overwrite.resumeHelp": "Продолжает прерванную передачу, если файл назначения меньше",
+  "overwrite.newer": "Если новее"
+}

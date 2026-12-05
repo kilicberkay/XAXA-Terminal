@@ -60,6 +60,7 @@
   "err.profile.read": "Impossible de lire le fichier de profil : {error}",
   "err.profile.username": "Le nom d’utilisateur doit comporter de 1 à 64 caractères",
   "err.sftp.cancelled": "Annulé",
+  "err.transfer.paused": "En pause",
   "err.sftp.channel": "Impossible d’ouvrir le canal SFTP : {error}",
   "err.sftp.error": "Erreur SFTP : {error}",
   "err.sftp.notText": "Le fichier n’est pas un fichier texte",
@@ -137,5 +138,6 @@
   "err.vault.read": "Impossible de lire le coffre : {error}",
   "err.vault.unknownFormat": "Format de fichier non reconnu ou incompatible avec cette version",
   "err.vault.wrongFilePassword": "Mot de passe du fichier incorrect ou fichier corrompu",
-  "err.vault.wrongPassword": "Mot de passe principal incorrect"
+  "err.vault.wrongPassword": "Mot de passe principal incorrect",
+  "err.drag.start": "Impossible de commencer le glissement : {error}"
 }

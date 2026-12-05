@@ -1,0 +1,16 @@
+{
+  "transferQueue.status.paused": "Paused",
+  "transferQueue.pause": "Pause",
+  "transferQueue.pauseLabel": "Pause transfer of {name}",
+  "transferQueue.resume": "Resume",
+  "transferQueue.resumeLabel": "Resume transfer of {name}",
+  "transferQueue.retry": "Retry",
+  "transferQueue.retryLabel": "Retry transfer of {name}",
+  "transferQueue.moveUp": "Move up",
+  "transferQueue.moveUpLabel": "Move {name} up in the queue",
+  "transferQueue.moveDown": "Move down",
+  "transferQueue.moveDownLabel": "Move {name} down in the queue",
+  "transferQueue.pauseAll": "Pause all",
+  "transferQueue.resumeAll": "Resume all",
+  "transferQueue.pauseFailed": "Could not pause: {error}"
+}

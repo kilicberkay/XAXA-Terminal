@@ -1,6 +1,21 @@
 <script lang="ts">
-  import { app, closeTab, moveTab, openForwards, openLocal, setMultiExec, tabStatus, type TabKind } from "../lib/app.svelte";
+  import {
+    app,
+    closeOtherTabs,
+    closeTab,
+    closeTabsAfter,
+    connectTab,
+    duplicateTab,
+    moveTab,
+    openForwards,
+    openLocal,
+    setMultiExec,
+    tabStatus,
+    type Tab,
+    type TabKind,
+  } from "../lib/app.svelte";
   import { isRtl, t } from "../lib/i18n.svelte";
+  import ContextMenu, { type MenuItem } from "./fm/ContextMenu.svelte";
   import Icon, { type IconName } from "./Icon.svelte";
 
   const ICON: Record<TabKind, IconName> = { local: "terminal", ssh: "server", sftp: "folder", forwards: "network" };
@@ -10,6 +25,23 @@
   let dragFrom = -1;
   let dropAt = $state(-1);
   let strip: HTMLDivElement | undefined = $state();
+  let menu = $state<{ x: number; y: number; items: MenuItem[]; opener: HTMLElement } | null>(null);
+
+  function openMenu(tab: Tab, x: number, y: number, opener: HTMLElement): void {
+    const items: MenuItem[] = [{ label: t("tabMenu.close"), icon: "x", run: () => closeTab(tab.id) }];
+    if (app.order.length > 1) items.push({ label: t("tabMenu.closeOthers"), icon: "x", run: () => closeOtherTabs(tab.id) });
+    if (app.order.indexOf(tab.id) < app.order.length - 1)
+      items.push({ label: t("tabMenu.closeAfter"), icon: "x", run: () => closeTabsAfter(tab.id) });
+    if (tab.kind !== "forwards") items.push({ label: t("tabMenu.duplicate"), icon: "copy", sep: true, run: () => duplicateTab(tab) });
+    if ((tab.kind === "ssh" || tab.kind === "sftp") && tab.req && tabStatus(tab) === "closed")
+      items.push({ label: t("tabMenu.reconnect"), icon: "refresh", run: () => void connectTab(tab) });
+    menu = { x, y, items, opener };
+  }
+
+  function menuAtElement(tab: Tab, el: HTMLElement): void {
+    const r = el.getBoundingClientRect();
+    openMenu(tab, isRtl() ? r.right : r.left, r.bottom, el);
+  }
 
   // Etkin sekme taşma alanındaysa görünür yere kaydır (ör. Ctrl+Tab ile geçişte)
   $effect(() => {
@@ -75,6 +107,16 @@
           aria-current={active ? "page" : undefined}
           title={tab.title}
           onclick={() => (app.activeId = tab.id)}
+          oncontextmenu={(e) => {
+            e.preventDefault();
+            openMenu(tab, e.clientX, e.clientY, e.currentTarget);
+          }}
+          onkeydown={(e) => {
+            if (e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey)) {
+              e.preventDefault();
+              menuAtElement(tab, e.currentTarget);
+            }
+          }}
           onmousedown={(e) => e.button === 1 && e.preventDefault()}
           onauxclick={(e) => e.button === 1 && closeTab(tab.id)}
         >
@@ -126,3 +168,16 @@
     </button>
   </div>
 </header>
+
+{#if menu}
+  <ContextMenu
+    x={menu.x}
+    y={menu.y}
+    items={menu.items}
+    onclose={() => {
+      const el = menu?.opener;
+      menu = null;
+      if (el?.isConnected) el.focus();
+    }}
+  />
+{/if}

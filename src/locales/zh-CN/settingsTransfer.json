@@ -1,0 +1,19 @@
+{
+  "settingsTransfer.title": "传输",
+  "settingsTransfer.parallel": "同时传输数",
+  "settingsTransfer.parallelHelp": "{min} 到 {max} 之间",
+  "settingsTransfer.limitDown": "下载限速 (KiB/s)",
+  "settingsTransfer.limitUp": "上传限速 (KiB/s)",
+  "settingsTransfer.limitHelp": "0 = 不限速。限速由所有传输共享，并立即生效。",
+  "settingsTransfer.overwrite": "目标已存在时",
+  "settingsTransfer.policy.ask": "询问",
+  "settingsTransfer.policy.overwrite": "覆盖",
+  "settingsTransfer.policy.newer": "源文件较新时覆盖",
+  "settingsTransfer.policy.resume": "断点续传",
+  "settingsTransfer.policy.rename": "以新名称保存",
+  "settingsTransfer.policy.skip": "跳过",
+  "settingsTransfer.rightClickPaste": "右键粘贴",
+  "settingsTransfer.rightClickPasteHelp": "开启后，在终端中右键会粘贴剪贴板内容而不是打开菜单（类似 PuTTY）。",
+  "settingsTransfer.confirmTransfer": "传输前确认",
+  "settingsTransfer.confirmTransferHelp": "开启后，使用传输按钮和拖放时会显示包含来源、目标和项目列表的确认窗口。"
+}

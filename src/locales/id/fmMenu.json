@@ -10,5 +10,6 @@
   "fmMenu.delete": "Hapus",
   "fmMenu.copyPath": "Salin path",
   "fmMenu.newFolder": "Folder baru",
-  "fmMenu.refresh": "Segarkan"
+  "fmMenu.refresh": "Segarkan",
+  "fmMenu.queue": "Tambahkan ke antrean"
 }

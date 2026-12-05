@@ -1,0 +1,19 @@
+{
+  "settingsTransfer.title": "Übertragungen",
+  "settingsTransfer.parallel": "Gleichzeitige Übertragungen",
+  "settingsTransfer.parallelHelp": "Zwischen {min} und {max}",
+  "settingsTransfer.limitDown": "Download-Limit (KiB/s)",
+  "settingsTransfer.limitUp": "Upload-Limit (KiB/s)",
+  "settingsTransfer.limitHelp": "0 = unbegrenzt. Das Limit gilt gemeinsam für alle Übertragungen und sofort.",
+  "settingsTransfer.overwrite": "Wenn das Ziel bereits existiert",
+  "settingsTransfer.policy.ask": "Fragen",
+  "settingsTransfer.policy.overwrite": "Überschreiben",
+  "settingsTransfer.policy.newer": "Überschreiben, wenn Quelle neuer ist",
+  "settingsTransfer.policy.resume": "Fortsetzen",
+  "settingsTransfer.policy.rename": "Unter neuem Namen speichern",
+  "settingsTransfer.policy.skip": "Überspringen",
+  "settingsTransfer.rightClickPaste": "Rechtsklick fügt ein",
+  "settingsTransfer.rightClickPasteHelp": "Wenn aktiv, fügt ein Rechtsklick im Terminal die Zwischenablage ein, statt ein Menü zu öffnen (wie PuTTY).",
+  "settingsTransfer.confirmTransfer": "Vor Übertragung bestätigen",
+  "settingsTransfer.confirmTransferHelp": "Wenn aktiv, zeigen Übertragungsschaltflächen und Drag-and-drop einen Bestätigungsdialog mit Quelle, Ziel und Elementen."
+}

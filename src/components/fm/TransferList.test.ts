@@ -18,6 +18,7 @@ function add(t: Partial<Transfer> & Pick<Transfer, "id" | "name" | "status">): v
     current: "",
     error: null,
     startedAt: NOW,
+    resume: false,
     ...t,
   });
 }
@@ -119,6 +120,40 @@ describe("TransferList", () => {
     expect(screen.getByText("a")).toBeTruthy();
     expect(clear.disabled).toBe(true);
     expect(transfers.map((t) => t.id)).toEqual(["1", "4"]);
+  });
+
+  it("sıra denetimleri: duraklat, sürdür, yeniden dene, taşı ve tümünü duraklat/sürdür", async () => {
+    const ipc = mockApi();
+    add({ id: "r", name: "a", status: "running", total: 10, done: 1 });
+    add({ id: "q1", name: "b", status: "queued" });
+    add({ id: "q2", name: "c", status: "queued" });
+    add({ id: "p", name: "d", status: "paused", total: 10, done: 4, resume: true });
+    add({ id: "e", name: "f", status: "error", error: "koptu" });
+    render(TransferList, { connId: "c1" });
+    const btn = (name: string) => screen.queryByRole("button", { name });
+
+    expect(screen.getByText("Duraklatıldı")).toBeTruthy();
+    expect(btn("a aktarımını sırada yukarı taşı")).toBeNull();
+    expect(btn("d aktarımını duraklat")).toBeNull();
+    expect(btn("f aktarımını iptal et")).toBeNull();
+    expectAccessibleNames(document.body);
+
+    await fireEvent.click(btn("c aktarımını sırada yukarı taşı")!);
+    expect(transfers.map((t) => t.id)).toEqual(["r", "q2", "q1", "p", "e"]);
+
+    await fireEvent.click(btn("a aktarımını duraklat")!);
+    await vi.waitFor(() => expect(ipc.argsOf("transfer_pause")).toEqual([{ transferId: "r" }]));
+
+    await fireEvent.click(btn("Tümünü duraklat")!);
+    expect(transfers.find((t) => t.id === "q1")!.status).toBe("paused");
+
+    await fireEvent.click(btn("d aktarımını sürdür")!);
+    await fireEvent.click(btn("f aktarımını yeniden dene")!);
+    expect(transfers.find((t) => t.id === "e")).toMatchObject({ resume: true, error: null });
+    expect(transfers.find((t) => t.id === "p")!.resume).toBe(true);
+
+    await fireEvent.click(btn("Tümünü sürdür")!);
+    expect(transfers.find((t) => t.id === "q1")!.status).not.toBe("paused");
   });
 
   it("daralt/genişlet düğmesi listeyi gizler ve durumunu bildirir", async () => {

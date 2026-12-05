@@ -1,0 +1,10 @@
+{
+  "overwrite.source": "Kaynak",
+  "overwrite.target": "Hedef",
+  "overwrite.folder": "Klasör",
+  "overwrite.unknown": "Bilinmiyor",
+  "overwrite.rename": "Yeni adla",
+  "overwrite.resume": "Sürdür",
+  "overwrite.resumeHelp": "Hedef daha küçükse yarım kalan aktarımı sürdürür",
+  "overwrite.newer": "Daha yeniyse"
+}

@@ -124,4 +124,18 @@ describe("ChmodDialog", () => {
     expect(ipc.called("sftp_chmod")).toBe(false);
     expect(ondone).not.toHaveBeenCalled();
   });
+
+  it("Uygula modalı hemen kapatır ve sftp_chmod arka planda tamamlanınca ondone çağrılır", async () => {
+    let finish!: () => void;
+    const { ondone } = setup([entry("a", 0o755)], {
+      sftp_chmod: () => new Promise<void>((r) => { finish = r; }),
+    });
+    await fireEvent.click(applyBtn());
+    await flush();
+    expect((document.querySelector("dialog") as HTMLDialogElement).open).toBe(false);
+    expect(ondone).not.toHaveBeenCalled();
+    finish();
+    await flush();
+    expect(ondone).toHaveBeenCalledTimes(1);
+  });
 });

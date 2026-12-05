@@ -60,6 +60,7 @@
   "err.profile.read": "Profil dosyası okunamadı: {error}",
   "err.profile.username": "Kullanıcı adı 1-64 karakter olmalı",
   "err.sftp.cancelled": "İptal edildi",
+  "err.transfer.paused": "Duraklatıldı",
   "err.sftp.channel": "SFTP kanalı açılamadı: {error}",
   "err.sftp.error": "SFTP hatası: {error}",
   "err.sftp.notText": "Dosya metin değil",
@@ -137,5 +138,6 @@
   "err.vault.read": "Kasa okunamadı: {error}",
   "err.vault.unknownFormat": "Dosya biçimi tanınmıyor veya bu sürümle uyumsuz",
   "err.vault.wrongFilePassword": "Dosya parolası yanlış veya dosya bozuk",
-  "err.vault.wrongPassword": "Ana parola yanlış"
+  "err.vault.wrongPassword": "Ana parola yanlış",
+  "err.drag.start": "Sürükleme başlatılamadı: {error}"
 }

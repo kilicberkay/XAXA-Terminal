@@ -289,11 +289,22 @@ export const api = {
   sftpWriteText: (connId: string, path: string, content: string) =>
     invoke<void>("sftp_write_text", { connId, path, content }),
   /** Dosya veya klasör (özyinelemeli). İlerleme: transfer-progress olayı */
-  sftpDownload: (connId: string, remotePath: string, localPath: string, transferId: string) =>
-    invoke<void>("sftp_download", { connId, remotePath, localPath, transferId }),
-  sftpUpload: (connId: string, localPath: string, remotePath: string, transferId: string) =>
-    invoke<void>("sftp_upload", { connId, localPath, remotePath, transferId }),
+  /** resume: yarım parça (`.part`) kaynaktan küçükse kaldığı yerden sürer; hata/duraklatmada parça saklanır */
+  sftpDownload: (connId: string, remotePath: string, localPath: string, transferId: string, resume = false) =>
+    invoke<void>("sftp_download", { connId, remotePath, localPath, transferId, resume }),
+  sftpUpload: (connId: string, localPath: string, remotePath: string, transferId: string, resume = false) =>
+    invoke<void>("sftp_upload", { connId, localPath, remotePath, transferId, resume }),
+  /** Durdurur ve parçayı siler; aktarım "err.sftp.cancelled" ile döner */
+  sftpDragPrepare: (id: string, names: string[]) => invoke<string>("sftp_drag_prepare", { id, names }),
+  sftpDragStart: (id: string, names: string[]) => invoke<void>("sftp_drag_start", { id, names }),
   transferCancel: (transferId: string) => invoke<void>("transfer_cancel", { transferId }),
+  /** Durdurur, parçayı sürdürme için saklar; aktarım "err.transfer.paused" ile döner */
+  transferPause: (transferId: string) => invoke<void>("transfer_pause", { transferId }),
+  /** Duraklatılmış/başarısız aktarımın saklanan yarım parçasını siler */
+  transferDiscard: (transferId: string) => invoke<void>("transfer_discard", { transferId }),
+  /** Yön başına ortak hız sınırı (bayt/sn, 0 = sınırsız), çalışan aktarımlara hemen uygulanır */
+  transferSetLimits: (downloadBps: number, uploadBps: number) =>
+    invoke<void>("transfer_set_limits", { downloadBps, uploadBps }),
 
   // Port yönlendirme
   forwardStart: (connId: string, spec: ForwardSpec) => invoke<string>("forward_start", { connId, spec }),
@@ -307,6 +318,7 @@ export const api = {
   sshStats: (connId: string) => invoke<ServerStats>("ssh_stats", { connId }),
 
   /** Uzak dosyayı geçici klasöre indirip yerel editörde açar; her kaydedişte geri yükler. editor null = sistem varsayılanı */
+  externalEditLocal: (path: string, editor: string | null) => invoke<void>("external_edit_local", { path, editor }),
   externalEditOpen: (connId: string, remotePath: string, editor: string | null) =>
     invoke<string>("external_edit_open", { connId, remotePath, editor }),
   /** İzlemeyi bırakır ve geçici dosyayı siler */

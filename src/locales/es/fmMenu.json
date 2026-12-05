@@ -10,5 +10,6 @@
   "fmMenu.delete": "Eliminar",
   "fmMenu.copyPath": "Copiar ruta",
   "fmMenu.newFolder": "Nueva carpeta",
-  "fmMenu.refresh": "Actualizar"
+  "fmMenu.refresh": "Actualizar",
+  "fmMenu.queue": "Añadir a la cola"
 }

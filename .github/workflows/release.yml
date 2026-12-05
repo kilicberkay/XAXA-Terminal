@@ -11,6 +11,17 @@ permissions:
 jobs:
   build:
     name: build (${{ matrix.platform }} ${{ matrix.args }})
+    env:
+      RELEASE_NOTES_0_3_0: |
+        ## 0.3.0 yenilikleri
+
+        - SFTP dosya yöneticisinde yerel ve uzak dosyaları yan yana görüntüleyin, sürükleyip bırakın ve aktarım öncesinde kaynak ile hedefi kontrol edin.
+        - Klasörleri karşılaştırın, iki panelde eşzamanlı gezinin ve sık kullandığınız konumları yer imlerine ekleyin.
+        - Aktarımları duraklatın, sürdürün, yeniden deneyin ve kuyruk sırasını değiştirin. Eşzamanlı aktarım sayısını ve hız sınırlarını ayarlayın.
+        - Hedefte aynı adlı bir dosya varsa üzerine yazma, yeni adla kaydetme veya yarım kalan aktarımı sürdürme seçeneklerini kullanın.
+        - Dosya silme ve izin değiştirme işlemleri arka planda çalışır.
+        - Terminal uygulamanın açık ve koyu temasını izler. Terminal ve sekmeler için sağ tık menüleri eklendi.
+        - Windows kurulumunda MSI paketinin yerini NSIS tabanlı `setup.exe` aldı.
     strategy:
       fail-fast: false
       matrix:
@@ -68,12 +79,30 @@ jobs:
             Gizlilik odaklı SSH, SFTP ve yerel terminal istemcisi. Paketler işletim sistemi tarafından imzalı değildir; uygulama içi güncellemeler XAXA anahtarıyla imzalıdır.
             Privacy-first SSH, SFTP and local terminal client. Packages are not OS code-signed; in-app updates are signed with the XAXA updater key.
 
+            ${{ github.ref_name == 'v0.3.0' && env.RELEASE_NOTES_0_3_0 || '' }}
+
             Kurulum / Installation: https://github.com/${{ github.repository }}#kurulum
           # latest.json taslak yayımlanınca releases/latest altında erişilebilir olur; o zamana kadar uygulamalar eski sürümü görür.
           releaseDraft: true
           uploadUpdaterJson: true
           prerelease: false
           args: ${{ matrix.args }}
+
+      - name: Windows kurulumunu doğrula
+        if: runner.os == 'Windows'
+        timeout-minutes: 5
+        shell: pwsh
+        run: |
+          $installers = @(Get-ChildItem src-tauri/target/release/bundle/nsis -Filter '*-setup.exe' -File)
+          if ($installers.Count -ne 1) { throw 'Tam olarak bir NSIS kurulum paketi bekleniyor.' }
+
+          $installDir = Join-Path $env:RUNNER_TEMP 'xaxa-kurulum-testi'
+          $process = Start-Process -FilePath $installers[0].FullName -ArgumentList '/S', "/D=$installDir" -Wait -PassThru
+          if ($process.ExitCode -ne 0) { throw "NSIS kurulumu başarısız oldu ($($process.ExitCode))." }
+
+          $installed = Get-FileHash -LiteralPath (Join-Path $installDir 'xaxa-terminal.exe')
+          $built = Get-FileHash -LiteralPath 'src-tauri/target/release/xaxa-terminal.exe'
+          if ($installed.Hash -ne $built.Hash) { throw 'Kurulan uygulama derlenen dosyayla eşleşmiyor.' }
 
   arch:
     name: Arch PKGBUILD
