@@ -1,8 +1,9 @@
 <script lang="ts">
   import { untrack } from "svelte";
   import { open as openFile } from "@tauri-apps/plugin-dialog";
-  import { api, type AuthMethod, type Profile } from "../lib/api";
-  import { app, loadProfiles, openProfile } from "../lib/app.svelte";
+  import { api, PROFILE_COLORS, type AuthMethod, type ForwardKind, type GeneratedKey, type Profile, type ProfileColor } from "../lib/api";
+  import { app, COLOR_CLASS, loadProfiles, openProfile } from "../lib/app.svelte";
+  import { parsePort } from "./fm/util";
   import { has, t } from "../lib/i18n.svelte";
   import { errorText, toast } from "../lib/toast.svelte";
   import Icon from "./Icon.svelte";
@@ -29,8 +30,16 @@
   let open = $state(true);
   let busy = $state(false);
   let tried = $state(false);
-  let f = $state({
-    id: init?.id ?? "",
+
+  /** Formdaki tünel satırı: portlar düzenlenirken metin olarak tutulur */
+  interface TunnelRow {
+    kind: ForwardKind;
+    bindHost: string;
+    bindPort: string;
+    destHost: string;
+    destPort: string;
+  }
+  const form = () => ({
     name: src?.name ?? "",
     group: src?.group ?? "",
     host: src?.host ?? "",
@@ -40,35 +49,72 @@
     keyPath: src?.keyPath ?? "",
     /** "" = atlama yok */
     jump: src?.jumpProfileId ?? "",
+    /** "" = renk yok */
+    color: (src?.color ?? "") as ProfileColor | "",
+    favorite: src?.favorite ?? false,
+    startupCommand: src?.startupCommand ?? "",
+    tunnels: (src?.tunnels ?? []).map(
+      (x): TunnelRow => ({
+        kind: x.kind,
+        bindHost: x.bindHost,
+        bindPort: String(x.bindPort),
+        destHost: x.destHost ?? "",
+        destPort: x.destPort == null ? "" : String(x.destPort),
+      }),
+    ),
   });
+  let f = $state({ id: init?.id ?? "", ...untrack(form) });
+  let moreOpen = $state(untrack(() => !!(src?.color || src?.favorite || src?.startupCommand || src?.tunnels?.length)));
   let hasSecret = $state(init?.hasSecret ?? false);
   let saveSecret = $state(false);
   let secret = $state("");
   let confirmDiscard = $state(false);
   let confirmClearSecret = $state(false);
 
-  const initialSnapshot = untrack(() => ({
-    name: src?.name ?? "",
-    group: src?.group ?? "",
-    host: src?.host ?? "",
-    port: (src?.port ?? 22) as number | null,
-    username: src?.username ?? "",
-    auth: src?.auth ?? ("password" as AuthMethod),
-    keyPath: src?.keyPath ?? "",
-    jump: src?.jumpProfileId ?? "",
-  }));
+  const initialSnapshot = untrack(() => JSON.stringify(form()));
 
-  const dirty = $derived(
-    f.name !== initialSnapshot.name ||
-      f.group !== initialSnapshot.group ||
-      f.host !== initialSnapshot.host ||
-      f.port !== initialSnapshot.port ||
-      f.username !== initialSnapshot.username ||
-      f.auth !== initialSnapshot.auth ||
-      f.keyPath !== initialSnapshot.keyPath ||
-      f.jump !== initialSnapshot.jump ||
-      (saveSecret && secret.length > 0),
-  );
+  const dirty = $derived.by(() => {
+    const { id: _, ...rest } = f;
+    return JSON.stringify(rest) !== initialSnapshot || (saveSecret && secret.length > 0);
+  });
+
+  const tunnelInvalid = (r: TunnelRow): boolean =>
+    !r.bindHost.trim() ||
+    !parsePort(r.bindPort) ||
+    (r.kind !== "dynamic" && (!r.destHost.trim() || !parsePort(r.destPort)));
+
+  // ---- Anahtar üretici ----
+  let keygenOpen = $state(false);
+  let keyName = $state("id_xaxa_ed25519");
+  let keyPass = $state("");
+  let keygenBusy = $state(false);
+  let generated = $state<GeneratedKey | null>(null);
+
+  async function generateKey(): Promise<void> {
+    if (keygenBusy) return;
+    keygenBusy = true;
+    try {
+      generated = await api.sshKeygen(keyName.trim(), keyPass || null);
+      f.keyPath = generated.privatePath;
+      keyPass = "";
+      keygenOpen = false;
+      toast(t("profile.keyCreated"), "success");
+    } catch (e) {
+      toast(errorText(e), "error");
+    } finally {
+      keygenBusy = false;
+    }
+  }
+
+  async function copyPublicKey(): Promise<void> {
+    if (!generated) return;
+    try {
+      await navigator.clipboard.writeText(generated.publicKey);
+      toast(t("profile.publicKeyCopied"), "success");
+    } catch (e) {
+      toast(errorText(e), "error");
+    }
+  }
 
   $effect(() => {
     if (!dirty) confirmDiscard = false;
@@ -100,6 +146,8 @@
       f.auth !== "agent" && saveSecret && !secret
         ? tr("profile.secretRequired", "Password is required when saving to vault")
         : "",
+    startupCommand: f.startupCommand.trim().length > 500 ? t("profile.startupTooLong", { max: 500 }) : "",
+    tunnels: f.tunnels.some(tunnelInvalid) ? t("profile.tunnelInvalid") : "",
   });
   const err = (k: keyof typeof errors) => (tried ? errors[k] : "");
 
@@ -133,6 +181,7 @@
   async function doSave(andConnect = false): Promise<void> {
     if (busy) return;
     tried = true;
+    if (errors.startupCommand || errors.tunnels) moreOpen = true; // hata kapalı bölümde kalmasın
     if (Object.values(errors).some(Boolean)) return;
     busy = true;
     try {
@@ -146,6 +195,16 @@
         auth: f.auth,
         keyPath: f.auth === "key" ? f.keyPath.trim() : null,
         jumpProfileId: isJumpHost ? null : f.jump || null,
+        color: f.color || null,
+        favorite: f.favorite,
+        startupCommand: f.startupCommand.trim() || null,
+        tunnels: f.tunnels.map((r) => ({
+          kind: r.kind,
+          bindHost: r.bindHost.trim(),
+          bindPort: parsePort(r.bindPort)!,
+          destHost: r.kind === "dynamic" ? null : r.destHost.trim(),
+          destPort: r.kind === "dynamic" ? null : parsePort(r.destPort),
+        })),
       });
       f.id = saved.id; // gizli bilgi kaydı başarısız olursa tekrar denemede kopya oluşmasın
       if (saveSecret && secret && f.auth !== "agent") await api.secretSet(saved.id, secret);
@@ -315,7 +374,36 @@
             aria-describedby={err("keyPath") ? "pf-key-err" : undefined}
           />
           <button type="button" class="btn shrink-0" onclick={browse}>{t("profile.browse")}</button>
+          <button type="button" class="btn shrink-0" aria-expanded={keygenOpen} onclick={() => (keygenOpen = !keygenOpen)}>
+            <Icon name="key" size={14} />{t("profile.generateKey")}
+          </button>
         </div>
+        {#if keygenOpen}
+          <div class="mt-2 space-y-2 rounded-lg border border-line bg-wash p-3">
+            <p class="help mt-0">{t("profile.generateHelp")}</p>
+            <div>
+              <label class="label" for="pf-keyname">{t("profile.keyName")}</label>
+              <input id="pf-keyname" class="field font-mono text-xs" dir="ltr" bind:value={keyName} maxlength="64" spellcheck="false" />
+            </div>
+            <PasswordInput id="pf-keypass" label={t("profile.keyPassphraseOptional")} bind:value={keyPass} autocomplete="new-password" />
+            <div class="flex justify-end">
+              <button type="button" class="btn btn-primary btn-sm" disabled={keygenBusy || !keyName.trim()} onclick={generateKey}>
+                {t("profile.createKey")}
+              </button>
+            </div>
+          </div>
+        {/if}
+        {#if generated}
+          <div class="mt-2 space-y-1.5 rounded-lg border border-line p-3 text-xs" role="status">
+            <div class="flex items-center justify-between gap-2">
+              <span class="font-medium text-fg-strong">{t("profile.publicKey")}</span>
+              <button type="button" class="btn btn-sm" onclick={copyPublicKey}><Icon name="copy" size={12} />{t("profile.copyPublicKey")}</button>
+            </div>
+            <p class="font-mono break-all text-fg-2 select-text" dir="ltr">{generated.publicKey}</p>
+            <p class="font-mono text-muted" dir="ltr">{generated.fingerprint}</p>
+            <p class="help">{t("profile.publicKeyHelp")}</p>
+          </div>
+        {/if}
         {#if err("keyPath")}<p id="pf-key-err" class="field-error">{err("keyPath")}</p>{/if}
         {#if isPublicKey}
           <p class="help flex items-center gap-1.5 text-warn-fg" role="status">
@@ -362,6 +450,89 @@
         {/if}
       </div>
     {/if}
+
+    <details class="col-span-6 rounded-lg border border-line" bind:open={moreOpen}>
+      <summary class="cursor-pointer px-3 py-2 text-sm font-medium text-fg-2 select-none">{t("profile.moreOptions")}</summary>
+      <div class="space-y-4 border-t border-line p-3">
+        <div>
+          <span class="label" id="pf-color">{t("profile.color")}</span>
+          <div class="flex flex-wrap items-center gap-2" role="radiogroup" aria-labelledby="pf-color">
+            <button
+              type="button"
+              role="radio"
+              aria-checked={f.color === ""}
+              class="btn btn-sm {f.color === '' ? 'btn-primary' : ''}"
+              onclick={() => (f.color = "")}
+            >
+              {t("profile.colorNone")}
+            </button>
+            {#each PROFILE_COLORS as c (c)}
+              <button
+                type="button"
+                role="radio"
+                aria-checked={f.color === c}
+                aria-label={t(`profile.color_${c}`)}
+                title={t(`profile.color_${c}`)}
+                class="size-6 rounded-full {COLOR_CLASS[c]} ring-offset-2 ring-offset-surface {f.color === c ? 'ring-2 ring-fg' : ''}"
+                onclick={() => (f.color = c)}
+              ></button>
+            {/each}
+          </div>
+          <p class="help">{t("profile.colorHelp")}</p>
+        </div>
+        <label class="check">
+          <input type="checkbox" bind:checked={f.favorite} />
+          {t("profile.favorite")}
+        </label>
+        <div>
+          <label class="label" for="pf-startup">{t("profile.startupCommand")}</label>
+          <input
+            id="pf-startup"
+            class="field font-mono text-xs"
+            dir="ltr"
+            bind:value={f.startupCommand}
+            placeholder="cd /srv/app && tmux attach"
+            spellcheck="false"
+            autocomplete="off"
+            aria-invalid={!!err("startupCommand")}
+            aria-describedby="pf-startup-help"
+          />
+          {#if err("startupCommand")}<p class="field-error">{err("startupCommand")}</p>{/if}
+          <p id="pf-startup-help" class="help">{t("profile.startupHelp")}</p>
+        </div>
+        <fieldset>
+          <legend class="label">{t("profile.tunnels")}</legend>
+          {#each f.tunnels as r, i (i)}
+            <div class="mb-2 flex flex-wrap items-center gap-1.5">
+              <select class="field w-auto" bind:value={r.kind} aria-label={t("forwards.kind")}>
+                <option value="local">-L</option>
+                <option value="remote">-R</option>
+                <option value="dynamic">-D</option>
+              </select>
+              <input class="field w-20 font-mono text-xs" dir="ltr" inputmode="numeric" bind:value={r.bindPort} placeholder="8080" aria-label={t("profile.tunnelBindPort")} />
+              {#if r.kind !== "dynamic"}
+                <span class="text-muted" aria-hidden="true">→</span>
+                <input class="field min-w-0 flex-1 font-mono text-xs" dir="ltr" bind:value={r.destHost} placeholder="localhost" spellcheck="false" aria-label={t("profile.tunnelDestHost")} />
+                <input class="field w-20 font-mono text-xs" dir="ltr" inputmode="numeric" bind:value={r.destPort} placeholder="80" aria-label={t("profile.tunnelDestPort")} />
+              {/if}
+              <button type="button" class="btn-icon" aria-label={t("profile.removeTunnel")} title={t("profile.removeTunnel")} onclick={() => f.tunnels.splice(i, 1)}>
+                <Icon name="x" size={14} />
+              </button>
+            </div>
+          {/each}
+          {#if err("tunnels")}<p class="field-error">{err("tunnels")}</p>{/if}
+          <button
+            type="button"
+            class="btn btn-sm"
+            disabled={f.tunnels.length >= 20}
+            onclick={() => f.tunnels.push({ kind: "local", bindHost: "127.0.0.1", bindPort: "", destHost: "localhost", destPort: "" })}
+          >
+            <Icon name="plus" size={12} />{t("profile.addTunnel")}
+          </button>
+          <p class="help">{t("profile.tunnelsHelp")}</p>
+        </fieldset>
+      </div>
+    </details>
   </form>
 
   {#snippet footer()}

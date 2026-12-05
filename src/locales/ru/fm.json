@@ -134,5 +134,21 @@
   "fm.compareBySize": "Size",
   "fm.compareByTime": "Date",
   "fm.newer": "Newer",
-  "fm.older": "Older"
+  "fm.older": "Older",
+  "fm.compressed": "Создано: {name}",
+  "fm.compressing": "Сжатие {name}…",
+  "fm.extractConfirm": "{name} будет распакован в новую папку {dir}.",
+  "fm.extractTitle": "Распаковать архив",
+  "fm.extracted": "Распаковано: {name}",
+  "fm.extracting": "Распаковка {name}…",
+  "fm.remoteFind": "Поиск на сервере",
+  "fm.remoteFindHelp": "Ищет до 5 уровней вглубь от {path}; не более 100 результатов.",
+  "fm.remoteFindNone": "Подходящих файлов нет.",
+  "fm.remoteFindPlaceholder": "напр. nginx.conf или *.log",
+  "fm.remoteFindQuery": "Имя файла содержит",
+  "fm.remoteFindRun": "Найти",
+  "fm.remoteFindTitle": "Искать имена файлов в этой папке и её подпапках",
+  "fm.extractOverwriteWarning": "При распаковке в текущую папку существующие файлы с теми же именами будут перезаписаны.",
+  "fm.extractOverwrite": "Распаковать сюда (с перезаписью)",
+  "fm.extractToFolder": "Распаковать в {dir}"
 }

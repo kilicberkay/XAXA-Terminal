@@ -155,5 +155,21 @@
   "fm.compareBySize": "Size",
   "fm.compareByTime": "Date",
   "fm.newer": "Newer",
-  "fm.older": "Older"
+  "fm.older": "Older",
+  "fm.compressed": "تم إنشاء {name}",
+  "fm.compressing": "جارٍ ضغط {name}…",
+  "fm.extractConfirm": "سيتم استخراج {name} إلى مجلد جديد باسم {dir}.",
+  "fm.extractTitle": "استخراج الأرشيف",
+  "fm.extracted": "تم استخراج {name}",
+  "fm.extracting": "جارٍ استخراج {name}…",
+  "fm.remoteFind": "بحث على الخادم",
+  "fm.remoteFindHelp": "يبحث حتى 5 مستويات أسفل {path}؛ بحد أقصى 100 نتيجة.",
+  "fm.remoteFindNone": "لا توجد ملفات مطابقة.",
+  "fm.remoteFindPlaceholder": "مثل nginx.conf أو *.log",
+  "fm.remoteFindQuery": "اسم الملف يحتوي على",
+  "fm.remoteFindRun": "بحث",
+  "fm.remoteFindTitle": "البحث عن أسماء الملفات في هذا المجلد ومجلداته الفرعية",
+  "fm.extractOverwriteWarning": "الاستخراج إلى المجلد الحالي يستبدل الملفات الموجودة التي تحمل الأسماء نفسها.",
+  "fm.extractOverwrite": "استخراج هنا (استبدال)",
+  "fm.extractToFolder": "استخراج إلى {dir}"
 }

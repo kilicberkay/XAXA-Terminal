@@ -12,5 +12,8 @@
   "fmMenu.newFolder": "New folder",
   "fmMenu.refresh": "Refresh",
   "fmMenu.queue": "Add to queue",
-  "fmMenu.newFile": "New file"
+  "fmMenu.newFile": "New file",
+  "fmMenu.preview": "Preview",
+  "fmMenu.compress": "Compress (.tar.gz)",
+  "fmMenu.extractHere": "Extract here"
 }

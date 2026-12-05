@@ -18,6 +18,7 @@ vi.mock("@xterm/xterm", () => import("./terminal-fakes"));
 vi.mock("@xterm/addon-fit", () => import("./terminal-fakes"));
 vi.mock("@xterm/addon-search", () => import("./terminal-fakes"));
 vi.mock("@xterm/addon-webgl", () => import("./terminal-fakes"));
+vi.mock("@xterm/addon-web-links", () => import("./terminal-fakes"));
 vi.mock("@tauri-apps/plugin-dialog", async (orig) => ({
   ...(await orig<typeof import("@tauri-apps/plugin-dialog")>()),
   save: vi.fn(),
@@ -74,7 +75,7 @@ describe("TerminalTab — bölmeler", () => {
 
   it("yan yana ve alt alta bölme yeni kabuk açar, yönü değiştirir ve yeni bölmeye odaklanır", async () => {
     const { ipc, tab, container } = await mountLocal();
-    const layout = () => container.querySelector(".gap-px")!.classList;
+    const layout = () => container.querySelector("[data-panes]")!.classList;
 
     await fireEvent.click(btn("Yan yana böl"));
     await flush();
@@ -90,6 +91,26 @@ describe("TerminalTab — bölmeler", () => {
     expect(tab.panes).toHaveLength(3);
     expect(layout().contains("flex-col")).toBe(true);
     expect(tab.focusedPane).toBe(tab.panes[2].id);
+  });
+
+  it("bölme çizgisi klavyeyle boyutlandırır; büyütme diğer bölmeyi gizler ve geri alınır", async () => {
+    const { tab, container } = await mountLocal();
+    await fireEvent.click(btn("Yan yana böl"));
+    await flush();
+    const sep = screen.getByRole("separator", { name: "Bölmeleri boyutlandır" });
+    await fireEvent.keyDown(sep, { key: "ArrowRight" });
+    expect(tab.sizes?.[0]).toBeCloseTo(0.55);
+    expect(tab.sizes?.[1]).toBeCloseTo(0.45);
+    await fireEvent.dblClick(sep);
+    expect(tab.sizes).toBeNull();
+
+    await fireEvent.click(screen.getAllByRole("button", { name: "Bölmeyi büyüt" })[0]);
+    expect(tab.zoomed).toBe(tab.panes[0].id);
+    const wrappers = container.querySelectorAll("[data-panes] > div:not([role=separator])");
+    expect(wrappers[1].classList.contains("hidden")).toBe(true);
+    expect(screen.queryByRole("separator", { name: "Bölmeleri boyutlandır" })).toBeNull();
+    await fireEvent.click(screen.getAllByRole("button", { name: "Bölmeleri geri getir" })[0]);
+    expect(tab.zoomed).toBeNull();
   });
 
   it("en fazla 4 bölme açılır", async () => {

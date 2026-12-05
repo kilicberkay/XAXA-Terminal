@@ -258,7 +258,108 @@
   async function openEntry(e: FileEntry) {
     if (e.kind === "dir") return void navigate(e.path);
     if (e.kind === "symlink" && (await navigate(e.path, { quiet: true }))) return;
-    if (remote) openEditor(e);
+    if (remote && imageMime(e.name)) void openPreview(e);
+    else if (remote) openEditor(e);
+  }
+
+  // --- Görsel önizleme (uzak) ---
+  const IMAGE_MIME: Record<string, string> = {
+    png: "image/png",
+    jpg: "image/jpeg",
+    jpeg: "image/jpeg",
+    gif: "image/gif",
+    webp: "image/webp",
+    bmp: "image/bmp",
+    ico: "image/x-icon",
+    svg: "image/svg+xml",
+  };
+  const imageMime = (name: string): string | undefined => IMAGE_MIME[name.split(".").pop()?.toLowerCase() ?? ""];
+  let preview = $state<{ name: string; url: string | null } | null>(null);
+
+  async function openPreview(e: FileEntry) {
+    const mime = imageMime(e.name);
+    if (!mime) return;
+    preview = { name: e.name, url: null };
+    try {
+      const b64 = await api.sftpReadBytes(connId, e.path);
+      // SVG <img> içinde betik çalıştırmaz; veri URL'si yalnızca bu önizlemede kullanılır
+      if (preview?.name === e.name) preview.url = `data:${mime};base64,${b64}`;
+    } catch (err) {
+      preview = null;
+      toast(errorText(err), "error");
+    }
+  }
+
+  // --- Uzak arama ---
+  let findOpen = $state(false);
+  let findQuery = $state("");
+  let findBusy = $state(false);
+  let findResults = $state<string[] | null>(null);
+
+  async function runFind(ev: SubmitEvent) {
+    ev.preventDefault();
+    const q = findQuery.trim();
+    if (!q || findBusy) return;
+    findBusy = true;
+    try {
+      findResults = await api.sshRemoteFind(connId, path, q);
+    } catch (err) {
+      toast(errorText(err), "error");
+    } finally {
+      findBusy = false;
+    }
+  }
+
+  function goToResult(p: string) {
+    findOpen = false;
+    const dir = parentPath(p);
+    if (dir !== null) void navigate(dir, { focus: p.split("/").pop() });
+  }
+
+  // --- Uzak arşivleme ---
+  const ARCHIVE_RE = /\.(zip|tar|tar\.gz|tgz|tar\.bz2|tbz2|tar\.xz|txz)$/i;
+  let extractTarget = $state<FileEntry | null>(null);
+
+  async function compress(sel: FileEntry[]) {
+    const base = sel.length === 1 ? sel[0].name : (path.replace(/\/+$/, "").split("/").pop() || "archive");
+    const taken = new Set(entries.map((x) => x.name));
+    let name = `${base}.tar.gz`;
+    for (let i = 1; taken.has(name); i++) name = `${base}-${i}.tar.gz`; // var olan dosyanın üzerine yazılmasın
+    toast(t("fm.compressing", { name }));
+    try {
+      await api.sshRemoteArchive(connId, path, sel.map((x) => x.name), name);
+      toast(t("fm.compressed", { name }), "success");
+      await navigate(path, { focus: name, quiet: true });
+    } catch (err) {
+      toast(errorText(err), "error");
+    }
+  }
+
+  /** Arşiv adından türetilmiş, bu klasörde olmayan alt klasör adı (çıkarma hiçbir dosyanın üzerine yazmasın) */
+  const extractDir = $derived.by(() => {
+    if (!extractTarget) return "";
+    const base = extractTarget.name.replace(ARCHIVE_RE, "") || "archive";
+    const taken = new Set(entries.map((x) => x.name));
+    let name = base;
+    for (let i = 1; taken.has(name); i++) name = `${base}-${i}`;
+    return name;
+  });
+
+  async function extract(intoNewDir: boolean) {
+    const target = extractTarget;
+    const dir = extractDir;
+    extractTarget = null;
+    if (!target) return;
+    toast(t("fm.extracting", { name: target.name }));
+    try {
+      const dest = intoNewDir ? joinPath(path, dir) : path;
+      if (intoNewDir) await api.sftpMkdir(connId, dest);
+      await api.sshRemoteExtract(connId, target.path, dest);
+      toast(t("fm.extracted", { name: target.name }), "success");
+      refresh();
+    } catch (err) {
+      toast(errorText(err), "error");
+    }
   }
 
   // --- Seçim ---
@@ -378,6 +479,8 @@
     const one = sel.length === 1 ? sel[0] : null;
     const items: MenuItem[] = [];
     if (remote) {
+      if (one && one.kind !== "dir" && imageMime(one.name))
+        items.push({ label: t("fmMenu.preview"), icon: "image", run: () => void openPreview(one) });
       if (one && one.kind !== "dir") {
         items.push({ label: t("fmMenu.edit"), icon: "edit", run: () => openEditor(one) });
         items.push({ label: t("fmMenu.openExternal"), icon: "file", run: () => openExternal(connId, one.path) });
@@ -392,8 +495,11 @@
       if (onupload) items.push({ label: t("fmMenu.uploadEllipsis"), icon: "upload", run: () => onupload(false) });
       if (one) items.push({ label: t("fmMenu.rename"), icon: "pencil", run: () => openPrompt("rename", one) });
       if (sel.length) items.push({ label: t("dnd.moveTo"), icon: "folder", run: () => openMove(sel) });
+      if (sel.length) items.push({ label: t("fmMenu.compress"), icon: "archive", sep: true, run: () => void compress(sel) });
+      if (one?.kind === "file" && ARCHIVE_RE.test(one.name))
+        items.push({ label: t("fmMenu.extractHere"), icon: "archive", run: () => (extractTarget = one) });
       if (sel.length) {
-        items.push({ label: t("fmMenu.permissions"), icon: "lock", run: () => openChmod(sel) });
+        items.push({ label: t("fmMenu.permissions"), icon: "lock", sep: true, run: () => openChmod(sel) });
         items.push({ label: t("fmMenu.delete"), icon: "trash", danger: true, run: () => askDelete(sel) });
       }
     } else {
@@ -805,6 +911,18 @@
       <Icon name="refresh" class={loading ? "animate-spin" : ""} />
     </button>
     {#if remote}
+      <button
+        type="button"
+        class="btn-icon"
+        aria-label={t("fm.remoteFind")}
+        title={t("fm.remoteFindTitle")}
+        onclick={() => {
+          findResults = null;
+          findOpen = true;
+        }}
+      >
+        <Icon name="search" />
+      </button>
       <span class="toolbar-sep mx-0.5" aria-hidden="true"></span>
       <button type="button" class="btn-icon" aria-label={label("fm.newFile", "New file")} title={label("fm.newFile", "New file")} onclick={() => openPrompt("mkfile")}>
         <Icon name="file" />
@@ -1065,6 +1183,60 @@
   </Modal>
 
   <ChmodDialog bind:open={chmodOpen} {connId} entries={chmodTargets} ondone={refresh} />
+
+  <Modal open={!!preview} title={preview?.name ?? ""} width="max-w-4xl" onclose={() => (preview = null)}>
+    {#if preview?.url}
+      <img src={preview.url} alt={preview.name} class="mx-auto max-h-[70vh] max-w-full object-contain" />
+    {:else}
+      <p class="empty"><Icon name="refresh" size={14} class="animate-spin" />{t("fm.loading")}</p>
+    {/if}
+  </Modal>
+
+  <Modal bind:open={findOpen} title={t("fm.remoteFind")} width="max-w-xl">
+    <form id="{uid}-find" class="flex gap-2" onsubmit={runFind}>
+      <!-- svelte-ignore a11y_autofocus -->
+      <input
+        class="field"
+        bind:value={findQuery}
+        aria-label={t("fm.remoteFindQuery")}
+        placeholder={t("fm.remoteFindPlaceholder")}
+        spellcheck="false"
+        autocomplete="off"
+        autofocus
+      />
+      <button type="submit" class="btn btn-primary shrink-0" disabled={findBusy || !findQuery.trim()}>
+        <Icon name={findBusy ? "refresh" : "search"} size={14} class={findBusy ? "animate-spin" : ""} />{t("fm.remoteFindRun")}
+      </button>
+    </form>
+    <p class="help">{t("fm.remoteFindHelp", { path })}</p>
+    {#if findResults}
+      {#if findResults.length}
+        <ul class="mt-3 max-h-80 overflow-y-auto rounded-lg border border-line text-xs">
+          {#each findResults as r (r)}
+            <li>
+              <button type="button" class="block w-full truncate px-3 py-1.5 text-start font-mono hover:bg-wash" dir="ltr" title={r} onclick={() => goToResult(r)}>
+                {r}
+              </button>
+            </li>
+          {/each}
+        </ul>
+      {:else}
+        <p class="empty">{t("fm.remoteFindNone")}</p>
+      {/if}
+    {/if}
+  </Modal>
+
+  <Modal open={!!extractTarget} title={t("fm.extractTitle")} onclose={() => (extractTarget = null)}>
+    <p class="text-fg-2">{t("fm.extractConfirm", { name: extractTarget?.name ?? "", dir: extractDir })}</p>
+    <p class="help">{t("fm.extractOverwriteWarning")}</p>
+    {#snippet footer()}
+      <button type="button" class="btn" onclick={() => (extractTarget = null)}>{t("fm.cancel")}</button>
+      <button type="button" class="btn btn-danger" onclick={() => extract(false)}>{t("fm.extractOverwrite")}</button>
+      <button type="button" class="btn btn-primary" onclick={() => extract(true)}>
+        <Icon name="archive" size={14} />{t("fm.extractToFolder", { dir: extractDir })}
+      </button>
+    {/snippet}
+  </Modal>
   <TextEditor
     bind:open={editOpen}
     {connId}

@@ -143,5 +143,21 @@
   "err.editor.alreadyOpen": "此文件已在另一个编辑会话中打开。",
   "err.editor.conflict": "服务器上的文件已更改。本地草稿已保留。",
   "err.editor.draftChanged": "草稿在预览后已更改。请审阅新的更改。",
-  "err.editor.reviewMissing": "找不到编辑会话。"
+  "err.editor.reviewMissing": "找不到编辑会话。",
+  "err.keygen.copyFailed": "无法安装公钥：{error}",
+  "err.keygen.exists": "~/.ssh 中已存在同名密钥。",
+  "err.keygen.failed": "无法创建密钥：{error}",
+  "err.keygen.invalidName": "密钥名称无效。请使用字母、数字、点、连字符或下划线。",
+  "err.keygen.invalidPubKey": "所选文件不是有效的公钥。",
+  "err.keygen.timeout": "服务器未及时响应。",
+  "err.profile.color": "颜色标签无效。",
+  "err.profile.startupCommand": "启动命令最多 500 个字符。",
+  "err.profile.tunnels": "已保存的隧道无效（最多 20 个，且端口和目标必须有效）。",
+  "err.serial.invalidBaud": "波特率无效。",
+  "err.serial.invalidPort": "串口无效。",
+  "err.serial.list": "无法列出串口：{error}",
+  "err.serial.open": "无法打开串口：{error}",
+  "err.sftp.timeout": "远程命令超时。",
+  "err.sftp.unsupportedArchive": "不支持的压缩包类型。请使用 .zip、.tar、.tar.gz、.tgz、.tar.bz2 或 .tar.xz。",
+  "err.url.invalid": "只能打开 http 和 https 链接。"
 }

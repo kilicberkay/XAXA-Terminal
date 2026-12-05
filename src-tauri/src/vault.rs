@@ -746,6 +746,10 @@ mod tests {
             auth: AuthMethod::Password,
             key_path: None,
             jump_profile_id: None,
+            color: None,
+            favorite: false,
+            startup_command: None,
+            tunnels: Vec::new(),
         }
     }
 

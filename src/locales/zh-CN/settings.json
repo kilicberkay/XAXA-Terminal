@@ -82,5 +82,7 @@
   "settings.shortcutSettings": "Open settings",
   "settings.shortcutsEditor": "Editor",
   "settings.shortcutEditorSave": "Save file",
-  "settings.shortcutEditorFind": "Find in file"
+  "settings.shortcutEditorFind": "Find in file",
+  "settings.shortcutOpenLink": "在浏览器中打开终端里的链接",
+  "settings.shortcutZoomPane": "最大化 / 还原当前聚焦的窗格"
 }

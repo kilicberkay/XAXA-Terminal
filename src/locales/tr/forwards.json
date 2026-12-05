@@ -35,5 +35,14 @@
   "forwards.copied": "Kopyalandı: {addr}",
   "forwards.copy": "Kopyala",
   "forwards.copyAddress": "{addr} kopyala",
-  "forwards.stopAll": "Tümünü durdur"
+  "forwards.stopAll": "Tümünü durdur",
+  "forwards.kindRemote": "Uzak (-R)",
+  "forwards.remoteHelp": "SSH sunucusunda bir port açar ve bu bilgisayardan erişilebilen bir adrese yönlendirir (ör. yerel geliştirme sunucusunu sunucuya açmak).",
+  "forwards.remoteBindHost": "Sunucudaki dinleme adresi",
+  "forwards.remoteBindPort": "Sunucu portu",
+  "forwards.remoteDestHost": "Hedef (bu bilgisayardan)",
+  "forwards.remote": "Uzak",
+  "forwards.saveToProfile": "“{name}” oturumuna kaydet",
+  "forwards.saveToProfileTitle": "Bu tüneli oturuma kaydet; her bağlantıda otomatik başlar",
+  "forwards.savedToProfile": "Tünel “{name}” oturumuna kaydedildi"
 }

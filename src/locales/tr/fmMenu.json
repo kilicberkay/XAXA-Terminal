@@ -12,5 +12,8 @@
   "fmMenu.newFolder": "Yeni klasör",
   "fmMenu.refresh": "Yenile",
   "fmMenu.queue": "Kuyruğa ekle",
-  "fmMenu.newFile": "Yeni dosya"
+  "fmMenu.newFile": "Yeni dosya",
+  "fmMenu.preview": "Önizle",
+  "fmMenu.compress": "Sıkıştır (.tar.gz)",
+  "fmMenu.extractHere": "Buraya çıkar"
 }

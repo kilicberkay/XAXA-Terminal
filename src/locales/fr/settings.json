@@ -82,5 +82,7 @@
   "settings.shortcutSettings": "Open settings",
   "settings.shortcutsEditor": "Editor",
   "settings.shortcutEditorSave": "Save file",
-  "settings.shortcutEditorFind": "Find in file"
+  "settings.shortcutEditorFind": "Find in file",
+  "settings.shortcutOpenLink": "Ouvrir dans le navigateur le lien du terminal",
+  "settings.shortcutZoomPane": "Agrandir / restaurer le volet actif"
 }

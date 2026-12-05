@@ -71,9 +71,9 @@ describe("SnippetsPanel", () => {
   it("tıklanınca komut, çalıştırma (Enter) bilgisiyle gönderilir", async () => {
     const { onRun, m } = setup();
     await fireEvent.click(screen.getByRole("button", { name: "Disk komutunu çalıştır" }));
-    expect(onRun).toHaveBeenLastCalledWith("df -h", true);
+    expect(onRun).toHaveBeenLastCalledWith("df -h", true, "Disk");
     await fireEvent.click(screen.getByRole("button", { name: "Güncelle komutunu terminale yaz" }));
-    expect(onRun).toHaveBeenLastCalledWith("sudo apt update\nsudo apt upgrade", false);
+    expect(onRun).toHaveBeenLastCalledWith("sudo apt update\nsudo apt upgrade", false, "Güncelle");
     expect(onRun).toHaveBeenCalledTimes(2);
     expect(m.called("snippets_set")).toBe(false);
   });
@@ -301,7 +301,7 @@ describe("SnippetsPanel", () => {
       await fireEvent.click(screen.getByRole("button", { name: "Disk komutunu çalıştır" }));
       await fireEvent.click(screen.getByRole("button", { name: "Çalıştır" }));
       expect(onRun).toHaveBeenCalledTimes(2);
-      expect(onRun).toHaveBeenLastCalledWith("df -h", true);
+      expect(onRun).toHaveBeenLastCalledWith("df -h", true, "Disk");
     } finally {
       app.multiExec = false;
     }

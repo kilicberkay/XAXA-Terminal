@@ -1,5 +1,5 @@
 // TerminalTab/TerminalPane testleri için xterm ve eklentilerinin jsdom sahtesi (jsdom'da canvas yok).
-// Kullanım: vi.mock("@xterm/xterm", () => import("./terminal-fakes")) — dört paket de aynı modülle taklit edilir.
+// Kullanım: vi.mock("@xterm/xterm", () => import("./terminal-fakes")) — beş paket de aynı modülle taklit edilir.
 import type { ISearchOptions } from "@xterm/addon-search";
 
 const disposable = { dispose() {} };
@@ -164,6 +164,16 @@ export class WebglAddon {
   onContextLoss() {
     return disposable;
   }
+  dispose(): void {}
+}
+
+/** Bağlantı tıklaması testte doğrudan handler ile tetiklenir */
+export class WebLinksAddon {
+  static last: WebLinksAddon | null = null;
+  constructor(public handler: (e: MouseEvent, uri: string) => void) {
+    WebLinksAddon.last = this;
+  }
+  activate(): void {}
   dispose(): void {}
 }
 

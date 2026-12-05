@@ -33,5 +33,16 @@
   "sidebar.statusConnecting": "Connecting",
   "sidebar.jumpBadge": "Jump",
   "sidebar.jumpVia": "ProxyJump via {name}",
-  "sidebar.resize": "Resize sidebar"
+  "sidebar.resize": "Resize sidebar",
+  "sidebar.favorite": "Tambahkan ke favorit",
+  "sidebar.favorites": "Favorit",
+  "sidebar.serialBaud": "Baud rate",
+  "sidebar.serialConnect": "Buka",
+  "sidebar.serialDevice": "Perangkat",
+  "sidebar.serialFound": "Port ditemukan: {count}",
+  "sidebar.serialNone": "Tidak ada port ditemukan. Colokkan perangkat atau ketik path-nya; di Linux, pengguna Anda mungkin perlu berada di grup dialout atau uucp.",
+  "sidebar.serialPort": "Port serial…",
+  "sidebar.serialRefresh": "Segarkan daftar port",
+  "sidebar.serialTitle": "Buka port serial",
+  "sidebar.unfavorite": "Hapus dari favorit"
 }

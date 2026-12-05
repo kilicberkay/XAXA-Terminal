@@ -82,5 +82,7 @@
   "settings.shortcutSettings": "Open settings",
   "settings.shortcutsEditor": "Editor",
   "settings.shortcutEditorSave": "Save file",
-  "settings.shortcutEditorFind": "Find in file"
+  "settings.shortcutEditorFind": "Find in file",
+  "settings.shortcutOpenLink": "Link im Terminal im Browser öffnen",
+  "settings.shortcutZoomPane": "Fokussierten Bereich maximieren / wiederherstellen"
 }

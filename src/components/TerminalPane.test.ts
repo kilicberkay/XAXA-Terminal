@@ -1,11 +1,11 @@
 import { emit } from "@tauri-apps/api/event";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { app, handleSshClosed, handleTermExit, openLocal, quickConnect, setMultiExec } from "../lib/app.svelte";
+import { app, handleSshClosed, handleTermExit, openLocal, openSerial, quickConnect, setMultiExec } from "../lib/app.svelte";
 import { settings, ui } from "../lib/settings.svelte";
 import { toasts } from "../lib/toast.svelte";
 import TerminalPane from "./TerminalPane.svelte";
-import { fitSize, resetFakes, resizeCallbacks, terms } from "./terminal-fakes";
+import { fitSize, resetFakes, resizeCallbacks, terms, WebLinksAddon } from "./terminal-fakes";
 import { clearMocks, expectAccessibleNames, flush, mockApi, type Handler } from "./test-utils";
 
 // settings.svelte.ts yüklenirken matchMedia ister; jsdom'da yok. vi.hoisted içe aktarmalardan önce çalışır.
@@ -18,6 +18,7 @@ vi.mock("@xterm/xterm", () => import("./terminal-fakes"));
 vi.mock("@xterm/addon-fit", () => import("./terminal-fakes"));
 vi.mock("@xterm/addon-search", () => import("./terminal-fakes"));
 vi.mock("@xterm/addon-webgl", () => import("./terminal-fakes"));
+vi.mock("@xterm/addon-web-links", () => import("./terminal-fakes"));
 
 type Output = { onmessage: (b: ArrayBuffer) => void };
 
@@ -157,6 +158,53 @@ describe("TerminalPane — giriş ve çıkış", () => {
     const { ipc, tab } = await mountSsh(() => undefined);
     expect(ipc.argsOf("ssh_open_shell")).toEqual([{ connId: "c1", cols: 80, rows: 24, onData: expect.anything() }]);
     expect(tab.panes[0].termId).toBe("s1");
+  });
+
+  it("profilin başlangıç komutu açılan SSH kabuğuna yazılır", async () => {
+    const ipc = mockApi({ ssh_connect: () => ({ status: "connected", connId: "c1" }), ssh_open_shell: () => "s1" });
+    app.profiles = [
+      {
+        id: "p1",
+        name: "web",
+        group: null,
+        host: "web",
+        port: 22,
+        username: "root",
+        auth: "password",
+        keyPath: null,
+        jumpProfileId: null,
+        startupCommand: "cd /srv && tmux attach",
+        hasSecret: false,
+      },
+    ];
+    quickConnect("root@web");
+    await flush();
+    const tab = app.tabs.at(-1)!;
+    tab.req!.profileId = "p1";
+    render(TerminalPane, { tab, pane: tab.panes[0] });
+    await flush();
+    expect(ipc.argsOf("term_write")).toContainEqual({ termId: "s1", data: "cd /srv && tmux attach\r" });
+    app.profiles = [];
+  });
+
+  it("seri port sekmesi serial_open ile aygıtı ve hızı açar", async () => {
+    const ipc = mockApi({ serial_open: () => "ser1" });
+    openSerial("/dev/ttyUSB0", 9600);
+    const tab = app.tabs.at(-1)!;
+    expect(tab.title).toBe("ttyUSB0 @ 9600");
+    render(TerminalPane, { tab, pane: tab.panes[0] });
+    await flush();
+    expect(ipc.argsOf("serial_open")).toEqual([{ port: "/dev/ttyUSB0", baud: 9600, onData: expect.anything() }]);
+    expect(tab.panes[0].termId).toBe("ser1");
+  });
+
+  it("bağlantı yalnızca Ctrl/Cmd+tıkla tarayıcıda açılır", async () => {
+    const { ipc } = await mountLocal({ open_external_url: () => undefined });
+    const links = WebLinksAddon.last!;
+    links.handler(new MouseEvent("click"), "https://example.com");
+    links.handler(new MouseEvent("click", { ctrlKey: true }), "https://example.com");
+    await flush();
+    expect(ipc.argsOf("open_external_url")).toEqual([{ url: "https://example.com" }]);
   });
 
   it("kabuk açılamazsa hata terminale yazılır ve bölme sonlanmış görünür", async () => {

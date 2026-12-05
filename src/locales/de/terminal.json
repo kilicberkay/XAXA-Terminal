@@ -56,5 +56,13 @@
   "terminal.noConnection": "Keine Verbindung",
   "terminal.filePanelWidth": "Breite des Dateibereichs",
   "terminal.multilinePasteTitle": "Paste {count} lines?",
-  "terminal.scrollToBottom": "Scroll to bottom"
+  "terminal.scrollToBottom": "Scroll to bottom",
+  "terminal.choosePublicKey": "Öffentlichen Schlüssel auswählen (.pub)",
+  "terminal.installPublicKey": "Öffentlichen Schlüssel installieren",
+  "terminal.installPublicKeyTitle": "Öffentlichen Schlüssel auf diesem Server installieren (ssh-copy-id)",
+  "terminal.paneDivider": "Bereiche anpassen",
+  "terminal.publicKeyFilter": "Öffentlicher Schlüssel",
+  "terminal.publicKeyInstalled": "Öffentlicher Schlüssel zu ~/.ssh/authorized_keys hinzugefügt",
+  "terminal.restorePane": "Bereiche wiederherstellen",
+  "terminal.zoomPane": "Bereich maximieren"
 }

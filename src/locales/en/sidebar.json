@@ -33,5 +33,16 @@
   "sidebar.statusConnecting": "Connecting",
   "sidebar.jumpBadge": "Jump",
   "sidebar.jumpVia": "ProxyJump via {name}",
-  "sidebar.resize": "Resize sidebar"
+  "sidebar.resize": "Resize sidebar",
+  "sidebar.favorites": "Favorites",
+  "sidebar.favorite": "Add to favorites",
+  "sidebar.unfavorite": "Remove from favorites",
+  "sidebar.serialPort": "Serial port…",
+  "sidebar.serialTitle": "Open serial port",
+  "sidebar.serialDevice": "Device",
+  "sidebar.serialRefresh": "Refresh port list",
+  "sidebar.serialFound": "Ports found: {count}",
+  "sidebar.serialNone": "No ports found. Plug in the device or type its path; on Linux your user may need the dialout or uucp group.",
+  "sidebar.serialBaud": "Baud rate",
+  "sidebar.serialConnect": "Open"
 }

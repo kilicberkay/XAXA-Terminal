@@ -12,5 +12,8 @@
   "fmMenu.newFolder": "مجلد جديد",
   "fmMenu.refresh": "تحديث",
   "fmMenu.queue": "إضافة إلى قائمة الانتظار",
-  "fmMenu.newFile": "New file"
+  "fmMenu.newFile": "New file",
+  "fmMenu.compress": "ضغط (.tar.gz)",
+  "fmMenu.extractHere": "استخراج هنا",
+  "fmMenu.preview": "معاينة"
 }

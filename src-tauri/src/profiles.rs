@@ -6,6 +6,7 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
+use crate::forward::{ForwardKind, ForwardSpec};
 use crate::types::CmdResult;
 use crate::{secrets, vault};
 
@@ -32,6 +33,18 @@ pub struct ProfileInput {
     /// ProxyJump: bu profile atlama sunucusu olarak başka bir profil üzerinden bağlanılır
     #[serde(default)]
     pub jump_profile_id: Option<String>,
+    /// Profil renk etiketi ("red", "amber", "green", "blue", "purple")
+    #[serde(default)]
+    pub color: Option<String>,
+    /// Favori profil
+    #[serde(default)]
+    pub favorite: bool,
+    /// Bağlantı sonrası otomatik çalıştırılacak başlangıç komutu (en fazla 500 karakter)
+    #[serde(default)]
+    pub startup_command: Option<String>,
+    /// Kayıtlı tüneller: bağlanınca otomatik başlatılır (ssh_config LocalForward/RemoteForward gibi)
+    #[serde(default)]
+    pub tunnels: Vec<ForwardSpec>,
 }
 
 #[derive(Serialize)]
@@ -60,6 +73,13 @@ pub(crate) fn validate(p: &mut ProfileInput) -> CmdResult<()> {
     p.group = p.group.as_deref().map(str::trim).filter(|g| !g.is_empty()).map(String::from);
     p.key_path = p.key_path.take().filter(|k| !k.trim().is_empty());
     p.jump_profile_id = p.jump_profile_id.take().filter(|j| !j.is_empty());
+    p.color = p.color.as_deref().map(str::trim).filter(|c| !c.is_empty()).map(String::from);
+    p.startup_command = p
+        .startup_command
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from);
 
     if p.id.is_empty() {
         p.id = uuid::Uuid::new_v4().to_string();
@@ -86,6 +106,27 @@ pub(crate) fn validate(p: &mut ProfileInput) -> CmdResult<()> {
     }
     if p.auth == AuthMethod::Key && p.key_path.is_none() {
         return Err("err.profile.keyRequired".into());
+    }
+    if p.color
+        .as_deref()
+        .is_some_and(|c| !matches!(c, "red" | "amber" | "green" | "blue" | "purple"))
+    {
+        return Err("err.profile.color".into());
+    }
+    if p.startup_command.as_deref().is_some_and(|s| len(s) > 500) {
+        return Err("err.profile.startupCommand".into());
+    }
+    // Biçim burada, adres/port geçerliliği tünel başlatılırken (forward_start) denetlenir
+    let bad_host = |h: &str| h.trim().is_empty() || len(h) > 255 || has_ctrl(h);
+    let bad_tunnel = |t: &ForwardSpec| {
+        t.bind_port > 65535
+            || t.dest_port.is_some_and(|d| d == 0 || d > 65535)
+            || bad_host(&t.bind_host)
+            || (t.kind != ForwardKind::Dynamic
+                && (t.dest_host.as_deref().is_none_or(bad_host) || t.dest_port.is_none()))
+    };
+    if p.tunnels.len() > 20 || p.tunnels.iter().any(bad_tunnel) {
+        return Err("err.profile.tunnels".into());
     }
     Ok(())
 }
@@ -200,6 +241,10 @@ mod tests {
             auth: AuthMethod::Password,
             key_path: None,
             jump_profile_id: None,
+            color: None,
+            favorite: false,
+            startup_command: None,
+            tunnels: Vec::new(),
         }
     }
 
@@ -316,6 +361,8 @@ mod tests {
         let keys: Vec<_> = v.as_object().unwrap().keys().cloned().collect();
         let mut want = [
             "auth",
+            "color",
+            "favorite",
             "group",
             "hasSecret",
             "host",
@@ -324,6 +371,8 @@ mod tests {
             "keyPath",
             "name",
             "port",
+            "startupCommand",
+            "tunnels",
             "username",
         ];
         want.sort();
@@ -508,5 +557,67 @@ mod tests {
         save(&mut d, target.clone()).unwrap();
         delete(&mut d, &target.id).unwrap();
         assert_eq!(d.profiles.len(), 1);
+    }
+
+    #[test]
+    fn validate_color_favorite_and_startup_command() {
+        for c in ["red", "amber", "green", "blue", "purple"] {
+            let mut p = input();
+            p.color = Some(format!(" {c} "));
+            p.favorite = true;
+            p.startup_command = Some("  tmux attach  ".into());
+            validate(&mut p).unwrap();
+            assert_eq!(p.color.as_deref(), Some(c));
+            assert!(p.favorite);
+            assert_eq!(p.startup_command.as_deref(), Some("tmux attach"));
+        }
+
+        let mut p = input();
+        p.color = Some("   ".into());
+        p.startup_command = Some("   ".into());
+        validate(&mut p).unwrap();
+        assert_eq!(p.color, None);
+        assert_eq!(p.startup_command, None);
+
+        let mut bad_color = input();
+        bad_color.color = Some("pink".into());
+        assert_eq!(validate(&mut bad_color).unwrap_err(), "err.profile.color");
+
+        let mut long_cmd = input();
+        long_cmd.startup_command = Some("x".repeat(501));
+        assert_eq!(validate(&mut long_cmd).unwrap_err(), "err.profile.startupCommand");
+
+        let mut max_cmd = input();
+        max_cmd.startup_command = Some("x".repeat(500));
+        validate(&mut max_cmd).unwrap();
+    }
+
+    #[test]
+    fn validate_tunnels() {
+        let spec = |v: serde_json::Value| serde_json::from_value::<ForwardSpec>(v).unwrap();
+        let mut p = input();
+        p.tunnels = vec![
+            spec(serde_json::json!({"kind":"local","bindHost":"127.0.0.1","bindPort":8080,"destHost":"db","destPort":5432})),
+            spec(serde_json::json!({"kind":"dynamic","bindHost":"127.0.0.1","bindPort":1080,"destHost":null,"destPort":null})),
+            spec(serde_json::json!({"kind":"remote","bindHost":"127.0.0.1","bindPort":0,"destHost":"localhost","destPort":3000})),
+        ];
+        validate(&mut p).unwrap();
+
+        for bad in [
+            serde_json::json!({"kind":"local","bindHost":"127.0.0.1","bindPort":8080,"destHost":null,"destPort":5432}),
+            serde_json::json!({"kind":"local","bindHost":"127.0.0.1","bindPort":70000,"destHost":"db","destPort":5432}),
+            serde_json::json!({"kind":"remote","bindHost":" ","bindPort":80,"destHost":"db","destPort":80}),
+            serde_json::json!({"kind":"local","bindHost":"127.0.0.1","bindPort":80,"destHost":"db","destPort":0}),
+        ] {
+            let mut p = input();
+            p.tunnels = vec![spec(bad)];
+            assert_eq!(validate(&mut p).unwrap_err(), "err.profile.tunnels");
+        }
+
+        let mut many = input();
+        many.tunnels = (0..21)
+            .map(|i| spec(serde_json::json!({"kind":"dynamic","bindHost":"127.0.0.1","bindPort":1000 + i,"destHost":null,"destPort":null})))
+            .collect();
+        assert_eq!(validate(&mut many).unwrap_err(), "err.profile.tunnels");
     }
 }

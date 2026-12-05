@@ -33,5 +33,16 @@
   "sidebar.statusConnecting": "Bağlanıyor",
   "sidebar.jumpBadge": "Atlama",
   "sidebar.jumpVia": "{name} üzerinden ProxyJump",
-  "sidebar.resize": "Kenar çubuğunu yeniden boyutlandır"
+  "sidebar.resize": "Kenar çubuğunu yeniden boyutlandır",
+  "sidebar.favorites": "Favoriler",
+  "sidebar.favorite": "Favorilere ekle",
+  "sidebar.unfavorite": "Favorilerden çıkar",
+  "sidebar.serialPort": "Seri port…",
+  "sidebar.serialTitle": "Seri port aç",
+  "sidebar.serialDevice": "Aygıt",
+  "sidebar.serialRefresh": "Port listesini yenile",
+  "sidebar.serialFound": "Bulunan port: {count}",
+  "sidebar.serialNone": "Port bulunamadı. Aygıtı takın veya yolunu yazın; Linux'ta kullanıcınızın dialout veya uucp grubunda olması gerekebilir.",
+  "sidebar.serialBaud": "Baud hızı",
+  "sidebar.serialConnect": "Aç"
 }

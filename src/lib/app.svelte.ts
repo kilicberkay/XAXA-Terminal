@@ -8,19 +8,20 @@ import {
   type Hop,
   type InteractivePrompt,
   type Profile,
+  type ProfileColor,
   type ShellInfo,
   type Snippet,
   type SshClosedEvent,
   type TermExitEvent,
 } from "./api";
 import { cdLine, OSC7_HOOK, unsafeForTerminal } from "./shell";
-import { LEGACY_SNIPPETS_KEY, mergeSnippets, parseSnippets } from "./snippets";
+import { fillSnippet, LEGACY_SNIPPETS_KEY, mergeSnippets, parseSnippets, snippetVars } from "./snippets";
 import { t as tr } from "./i18n.svelte";
 import { errorText, toast } from "./toast.svelte";
 import { settings } from "./settings.svelte";
 import { dropConnTransfers } from "./transfers.svelte";
 
-export type TabKind = "local" | "ssh" | "sftp" | "forwards";
+export type TabKind = "local" | "ssh" | "sftp" | "forwards" | "serial";
 export type Status = "connecting" | "connected" | "closed";
 
 export interface Pane {
@@ -69,6 +70,12 @@ export interface Tab {
   reconnect: Reconnect | null;
   /** Arka plan sekmesinde terminal zili çaldı mı */
   bell?: boolean;
+  /** Seri port sekmesi: aygıt yolu ve hız */
+  serial?: { port: string; baud: number } | null;
+  /** Geçici olarak tek başına gösterilen bölme (Ctrl+Shift+Z) */
+  zoomed?: string | null;
+  /** Bölme boyutları (flex oranı, bölme sırasıyla); yoksa eşit */
+  sizes?: number[] | null;
 }
 
 export interface Connection {
@@ -266,8 +273,10 @@ const newPane = (): Pane => ({
   searchSeq: 0,
 });
 
+const hasTerminal = (kind: TabKind): boolean => kind === "local" || kind === "ssh" || kind === "serial";
+
 function addTab(init: Pick<Tab, "kind" | "title"> & Partial<Tab>): Tab {
-  const panes = init.kind === "local" || init.kind === "ssh" ? [newPane()] : [];
+  const panes = hasTerminal(init.kind) ? [newPane()] : [];
   app.tabs.push({
     id: uid(),
     shell: null,
@@ -293,6 +302,11 @@ export const activeTab = (): Tab | undefined => app.tabs.find((t) => t.id === ap
 
 export function openLocal(shell: ShellInfo | null): void {
   addTab({ kind: "local", title: shell?.name ?? tr("session.localTitle"), shell: shell?.path ?? null });
+}
+
+/** Seri port terminali (aygıt tek sekmede açılabilir; ikinci açılış arka uçta hata verir) */
+export function openSerial(port: string, baud: number): void {
+  addTab({ kind: "serial", title: `${port.split(/[\\/]/).pop() || port} @ ${baud}`, serial: { port, baud } });
 }
 
 export function openForwards(): void {
@@ -458,7 +472,7 @@ export function moveTab(from: number, to: number): void {
 
 export function tabStatus(tab: Tab): Status | null {
   if (tab.kind === "forwards") return null;
-  if (tab.kind === "local") return tab.panes.every((p) => p.exited) ? "closed" : "connected";
+  if (tab.kind === "local" || tab.kind === "serial") return tab.panes.every((p) => p.exited) ? "closed" : "connected";
   if (tab.connecting) return "connecting";
   return tab.connId && app.connections[tab.connId]?.status === "connected" ? "connected" : "closed";
 }
@@ -473,12 +487,39 @@ export function splitPane(tab: Tab, orientation?: "row" | "col"): void {
   const p = newPane();
   tab.panes.push(p);
   tab.focusedPane = p.id;
+  tab.zoomed = null;
+  tab.sizes = null;
 }
 
 export function closePane(tab: Tab, paneId: string): void {
   if (tab.panes.length <= 1) return closeTab(tab.id);
   tab.panes = tab.panes.filter((p) => p.id !== paneId);
   if (tab.focusedPane === paneId) tab.focusedPane = tab.panes[0].id;
+  if (tab.zoomed === paneId) tab.zoomed = null;
+  tab.sizes = null;
+}
+
+/** Odaklı bölmeyi geçici olarak tüm alana büyütür / geri alır */
+export function toggleZoom(tab: Tab): void {
+  if (tab.panes.length < 2 && !tab.zoomed) return;
+  tab.zoomed = tab.zoomed ? null : tab.focusedPane;
+}
+
+export const resetPaneSizes = (tab: Tab): void => {
+  tab.sizes = null;
+};
+
+/** Bölme çizgisi sürüklenince iki komşu bölmenin oranı değişir; her bölme en az %10 kalır */
+export function resizePanes(tab: Tab, index: number, delta: number): void {
+  const n = tab.panes.length;
+  if (index < 0 || index >= n - 1) return;
+  const sizes = tab.sizes?.length === n ? [...tab.sizes] : Array(n).fill(1 / n);
+  const total = sizes[index] + sizes[index + 1];
+  const min = Math.min(0.1, total / 2);
+  const a = Math.min(total - min, Math.max(min, sizes[index] + delta));
+  sizes[index] = a;
+  sizes[index + 1] = total - a;
+  tab.sizes = sizes;
 }
 
 // Bileşenler prop'ları doğrudan değiştirmesin diye durum değişiklikleri burada
@@ -579,12 +620,62 @@ export function sendInput(pane: Pane, data: string): void {
 }
 
 /** Kayıtlı komutu etkin terminale (çoklu komut açıksa katılan tüm bölmelere) gönderir */
-export function runSnippet(command: string, execute: boolean): void {
+export async function runSnippet(command: string, execute: boolean, name = ""): Promise<void> {
   const tab = activeTab();
   const pane = tab && focusedPane(tab);
   if (!pane?.termId) return toast(tr("session.openTerminalFirst"));
+  // {{değişken}} içeren komutta değerler önce sorulur
+  const vars = snippetVars(command);
+  if (vars.length) {
+    const values = await ask<Record<string, string>>({ type: "vars", name, vars });
+    if (!values) return;
+    command = fillSnippet(command, values);
+  }
   // Gruptan çıkarılmış odaklı bölmeden çalıştırılan komut diğer sunuculara gitmesin
   sendInput(pane, command.replace(/\r?\n/g, "\r") + (execute ? "\r" : ""));
+}
+
+// ---- Profil ekleri: renk, başlangıç komutu, kayıtlı tüneller ----
+
+export const COLOR_CLASS: Record<ProfileColor, string> = {
+  red: "bg-red-500",
+  amber: "bg-amber-500",
+  green: "bg-green-500",
+  blue: "bg-blue-500",
+  purple: "bg-purple-500",
+};
+
+export const tabProfile = (tab: Tab): Profile | undefined =>
+  tab.req?.profileId ? app.profiles.find((p) => p.id === tab.req?.profileId) : undefined;
+
+/** Başlangıç komutunun çalıştığı bağlantılar: bölme açmak komutu (ör. tmux attach) tekrar çalıştırmasın */
+const startupDone = new Set<string>();
+
+/** Bağlantıda açılan ilk SSH kabuğunda profilin başlangıç komutunu bir kez çalıştırır (yeniden bağlanınca yine) */
+export function runStartupCommand(tab: Tab, termId: string): void {
+  const cmd = tabProfile(tab)?.startupCommand?.trim();
+  if (!cmd || !tab.connId || startupDone.has(tab.connId)) return;
+  startupDone.add(tab.connId);
+  api.termWrite(termId, cmd.replace(/\r?\n/g, "\r") + "\r").catch(() => {});
+}
+
+/** Profildeki kayıtlı tünelleri yeni bağlantıda başlatır (bağlantı kapanınca arka uç hepsini durdurur) */
+function startSavedTunnels(tab: Tab, connId: string): void {
+  if (tab.kind !== "ssh") return;
+  for (const spec of tabProfile(tab)?.tunnels ?? [])
+    api.forwardStart(connId, spec).catch((e) =>
+      toast(tr("session.tunnelFailed", { port: spec.bindPort, error: errorText(e) }), "error"),
+    );
+}
+
+export async function toggleFavorite(p: Profile): Promise<void> {
+  const { hasSecret: _, ...rest } = p;
+  try {
+    await api.profileSave({ ...rest, favorite: !p.favorite });
+    await loadProfiles();
+  } catch (e) {
+    toast(errorText(e), "error");
+  }
 }
 
 // ---- Bağlantılar ----
@@ -599,6 +690,7 @@ function releaseConn(connId: string): void {
   if (app.tabs.some((t) => t.connId === connId)) return;
   const c = app.connections[connId];
   delete app.connections[connId];
+  startupDone.delete(connId);
   dropConnTransfers(connId);
   if (c?.status !== "closed") api.sshDisconnect(connId).catch((e) => toast(errorText(e), "error"));
 }
@@ -629,6 +721,7 @@ function attachConn(tab: Tab, connId: string, profileId: string | null): void {
   tab.connId = connId;
   for (const p of tab.panes) resetPane(p);
   if (old) releaseConn(old);
+  startSavedTunnels(tab, connId);
 }
 
 export function handleTermExit(e: TermExitEvent): void {
@@ -782,6 +875,8 @@ const SESSION_KEY = "xaxa.session";
 interface SavedTab {
   kind: TabKind;
   shell: string | null;
+  /** Seri port: aygıt yolu ve hız (gizli bilgi değil) */
+  serial?: { port: string; baud: number } | null;
   profileId: string | null;
   panes: number;
   orientation: "row" | "col";
@@ -807,6 +902,7 @@ function snapshot(): SavedSession {
     out.tabs.push({
       kind: t.kind,
       shell: t.kind === "local" ? t.shell : null,
+      ...(t.kind === "serial" && t.serial ? { serial: { ...t.serial } } : {}),
       profileId,
       panes: t.panes.length,
       orientation: t.orientation,
@@ -851,6 +947,13 @@ function loadSession(): SavedSession | null {
   }
 }
 
+let portsCache: Promise<string[]> | null = null;
+/** Geri yükleme sırasında port listesi bir kez alınır */
+function serialPorts(): Promise<string[]> {
+  portsCache ??= api.serialPorts().catch(() => []);
+  return portsCache;
+}
+
 /** Kasa bu çalıştırmada ilk kez açıldığında son sekmeleri sırayla açar (bağlantı diyalogları tek tek gelir) */
 async function restoreSession(): Promise<void> {
   if (restoreStarted) return;
@@ -867,6 +970,12 @@ async function restoreSession(): Promise<void> {
         openLocal(path ? (app.shells.find((x) => x.path === path) ?? { name: path.split(/[\\/]/).pop() || path, path }) : null);
       } else if (s.kind === "forwards") {
         openForwards();
+      } else if (s.kind === "serial") {
+        const port = typeof s.serial?.port === "string" ? s.serial.port : "";
+        const baud = Number(s.serial?.baud);
+        // Aygıt takılı değilse sekme açılmaz (hata veren boş sekme kalmasın)
+        if (!port || !Number.isInteger(baud) || baud <= 0 || !(await serialPorts()).includes(port)) continue;
+        openSerial(port, baud);
       } else if (s.kind === "ssh" || s.kind === "sftp") {
         const p = app.profiles.find((x) => x.id === s.profileId);
         if (!p) continue; // profil silinmiş
@@ -907,7 +1016,8 @@ export type Prompt =
       name: string;
       instructions: string;
       prompts: InteractivePrompt[];
-    };
+    }
+  | { type: "vars"; name: string; vars: string[] };
 type ActivePrompt = Prompt & { resolve: (v: unknown) => void };
 
 class PromptState {

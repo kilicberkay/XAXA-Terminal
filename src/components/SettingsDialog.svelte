@@ -540,6 +540,10 @@
               <dd>{tr("settings.shortcutCloseTab", "Close active tab or pane")}</dd>
               <dt dir="ltr"><span class="kbd">Ctrl+Shift+D</span></dt>
               <dd>{tr("settings.shortcutSplitPane", "Split active pane")}</dd>
+              <dt dir="ltr"><span class="kbd">Ctrl+Shift+Z</span></dt>
+              <dd>{t("settings.shortcutZoomPane")}</dd>
+              <dt dir="ltr"><span class="kbd">Ctrl+Click</span></dt>
+              <dd>{t("settings.shortcutOpenLink")}</dd>
               <dt dir="ltr"><span class="kbd">Ctrl+Tab</span> / <span class="kbd">Ctrl+Shift+Tab</span></dt>
               <dd>{tr("settings.shortcutCycleTabs", "Next / previous tab")}</dd>
               <dt dir="ltr"><span class="kbd">Ctrl+1..9</span></dt>

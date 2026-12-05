@@ -70,6 +70,50 @@ pub fn import_mobaxterm(path: String) -> CmdResult<Vec<ImportedHost>> {
     Ok(parse_mobaxterm(&text))
 }
 
+fn decode_reg_bytes(bytes: &[u8]) -> String {
+    if let Some(rest) = bytes.strip_prefix(&[0xFF, 0xFE]) {
+        let units: Vec<u16> = rest
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|c| u16::from_le_bytes(*c))
+            .collect();
+        String::from_utf16_lossy(&units)
+    } else if let Some(rest) = bytes.strip_prefix(&[0xFE, 0xFF]) {
+        let units: Vec<u16> = rest
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|c| u16::from_be_bytes(*c))
+            .collect();
+        String::from_utf16_lossy(&units)
+    } else {
+        String::from_utf8_lossy(bytes).into_owned()
+    }
+}
+
+fn read_reg_text_capped(path: &Path) -> CmdResult<String> {
+    let meta = fs::metadata(path).map_err(|e| crate::err!("err.fs.read", error = e))?;
+    if !meta.is_file() {
+        return Err("err.fs.invalidPath".into());
+    }
+    if meta.len() > MAX_IMPORT_FILE_BYTES {
+        return Err("err.sftp.tooBig".into());
+    }
+    let bytes = fs::read(path).map_err(|e| crate::err!("err.fs.read", error = e))?;
+    Ok(decode_reg_bytes(&bytes))
+}
+
+#[tauri::command]
+pub fn import_putty(path: String) -> CmdResult<Vec<ImportedHost>> {
+    let p = PathBuf::from(path.trim());
+    if p.as_os_str().is_empty() {
+        return Err("err.fs.invalidPath".into());
+    }
+    let text = read_reg_text_capped(&p)?;
+    Ok(parse_putty_reg(&text))
+}
+
 fn unescape_xml(s: &str) -> String {
     if !s.contains('&') {
         return s.to_string();
@@ -325,6 +369,179 @@ pub fn parse_mobaxterm(text: &str) -> Vec<ImportedHost> {
     out
 }
 
+fn percent_decode(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%'
+            && i + 2 < b.len()
+            && let (Some(hi), Some(lo)) = (hex_val(b[i + 1]), hex_val(b[i + 2]))
+        {
+            out.push((hi << 4) | lo);
+            i += 3;
+            continue;
+        }
+        out.push(b[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn hex_val(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
+}
+
+fn unescape_reg_str(s: &str) -> Option<String> {
+    let inner = s.strip_prefix('"')?.strip_suffix('"')?;
+    let mut out = String::with_capacity(inner.len());
+    let mut chars = inner.chars();
+    while let Some(ch) = chars.next() {
+        if ch == '\\' {
+            match chars.next() {
+                Some('\\') => out.push('\\'),
+                Some('"') => out.push('"'),
+                Some(other) => {
+                    out.push('\\');
+                    out.push(other);
+                }
+                None => out.push('\\'),
+            }
+        } else {
+            out.push(ch);
+        }
+    }
+    Some(out)
+}
+
+#[derive(Default)]
+struct PuttySession {
+    name: String,
+    host: Option<String>,
+    port: Option<u16>,
+    username: Option<String>,
+    key_path: Option<String>,
+    protocol: Option<String>,
+}
+
+impl PuttySession {
+    fn into_host(self) -> Option<ImportedHost> {
+        if let Some(proto) = self.protocol.as_deref()
+            && !proto.is_empty()
+            && !proto.eq_ignore_ascii_case("ssh")
+        {
+            return None;
+        }
+        let raw_host = self.host?.trim().to_string();
+        if raw_host.is_empty() {
+            return None;
+        }
+        let (host, username) = match raw_host.rsplit_once('@') {
+            Some((u, h)) if !u.is_empty() && !h.is_empty() => (
+                h.to_string(),
+                self.username.filter(|s| !s.is_empty()).or_else(|| Some(u.to_string())),
+            ),
+            _ => (raw_host, self.username.filter(|s| !s.is_empty())),
+        };
+        if !ssh::valid_host(&host) {
+            return None;
+        }
+        let name = if self.name.trim().is_empty() {
+            host.clone()
+        } else {
+            self.name
+        };
+        Some(ImportedHost {
+            name,
+            group: None,
+            host,
+            port: self.port.filter(|&p| p > 0).unwrap_or(22),
+            username,
+            key_path: self.key_path.filter(|k| !k.is_empty()),
+        })
+    }
+}
+
+/// Windows Kayıt Defteri `.reg` dışa aktarımından PuTTY SSH oturumlarını ayıklar.
+pub fn parse_putty_reg(text: &str) -> Vec<ImportedHost> {
+    const PREFIX: &str = r"HKEY_CURRENT_USER\Software\SimonTatham\PuTTY\Sessions\";
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let mut out = Vec::new();
+    let mut current: Option<PuttySession> = None;
+
+    let flush = |cur: &mut Option<PuttySession>, out: &mut Vec<ImportedHost>| {
+        if out.len() < MAX_HOSTS
+            && let Some(sess) = cur.take()
+            && let Some(host) = sess.into_host()
+        {
+            out.push(host);
+        } else {
+            *cur = None;
+        }
+    };
+
+    for raw_line in text.lines() {
+        let line = raw_line.trim();
+        if line.is_empty() || line.starts_with(';') {
+            continue;
+        }
+        if line.starts_with('[') && line.ends_with(']') {
+            flush(&mut current, &mut out);
+            if out.len() >= MAX_HOSTS {
+                break;
+            }
+            let sec = &line[1..line.len() - 1];
+            if sec.len() > PREFIX.len() && sec[..PREFIX.len()].eq_ignore_ascii_case(PREFIX) {
+                let raw_name = &sec[PREFIX.len()..];
+                if !raw_name.is_empty()
+                    && !raw_name.contains('\\')
+                    && !raw_name.eq_ignore_ascii_case("Default%20Settings")
+                {
+                    current = Some(PuttySession {
+                        name: percent_decode(raw_name),
+                        ..Default::default()
+                    });
+                }
+            }
+            continue;
+        }
+        let Some(sess) = current.as_mut() else {
+            continue;
+        };
+        let Some((lhs, rhs)) = line.split_once('=') else {
+            continue;
+        };
+        let Some(key) = unescape_reg_str(lhs.trim()) else {
+            continue;
+        };
+        let val = rhs.trim();
+        if key.eq_ignore_ascii_case("HostName") {
+            sess.host = unescape_reg_str(val);
+        } else if key.eq_ignore_ascii_case("UserName") {
+            sess.username = unescape_reg_str(val);
+        } else if key.eq_ignore_ascii_case("PublicKeyFile") {
+            sess.key_path = unescape_reg_str(val);
+        } else if key.eq_ignore_ascii_case("Protocol") {
+            sess.protocol = unescape_reg_str(val);
+        } else if key.eq_ignore_ascii_case("PortNumber")
+            && let Some(hex) = val
+                .strip_prefix("dword:")
+                .or_else(|| val.strip_prefix("DWORD:"))
+            && let Ok(n) = u32::from_str_radix(hex.trim(), 16)
+            && let Ok(p) = u16::try_from(n)
+        {
+            sess.port = Some(p);
+        }
+    }
+    flush(&mut current, &mut out);
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -427,5 +644,64 @@ ignored=#109#0%ignored.example.com%22%root%\r\n";
                 key_path: Some("/home/u/.ssh/sftp_key".into()),
             }
         );
+    }
+
+    #[test]
+    fn parses_putty_reg_sessions() {
+        let reg = "Windows Registry Editor Version 5.00\r\n\
+\r\n\
+[HKEY_CURRENT_USER\\Software\\SimonTatham\\PuTTY\\Sessions\\Default%20Settings]\r\n\
+\"HostName\"=\"ignored.example.com\"\r\n\
+\"PortNumber\"=dword:00000016\r\n\
+\r\n\
+[HKEY_CURRENT_USER\\Software\\SimonTatham\\PuTTY\\Sessions\\Prod%20Web%2001]\r\n\
+\"Protocol\"=\"ssh\"\r\n\
+\"HostName\"=\"10.0.1.50\"\r\n\
+\"PortNumber\"=dword:000008ae\r\n\
+\"UserName\"=\"deploy\"\r\n\
+\"PublicKeyFile\"=\"C:\\\\Users\\\\alice\\\\.ssh\\\\prod.ppk\"\r\n\
+\r\n\
+[HKEY_CURRENT_USER\\Software\\SimonTatham\\PuTTY\\Sessions\\Legacy%20Telnet]\r\n\
+\"Protocol\"=\"telnet\"\r\n\
+\"HostName\"=\"10.0.1.99\"\r\n\
+\"PortNumber\"=dword:00000017\r\n\
+\r\n\
+[HKEY_CURRENT_USER\\Software\\SimonTatham\\PuTTY\\Sessions\\InlineUser]\r\n\
+\"HostName\"=\"admin@db.example.com\"\r\n\
+\"PortNumber\"=dword:00000016\r\n\
+\"UserName\"=\"\"\r\n\
+\"PublicKeyFile\"=\"\"\r\n";
+
+        let hosts = parse_putty_reg(reg);
+        assert_eq!(hosts.len(), 2);
+        assert_eq!(
+            hosts[0],
+            ImportedHost {
+                name: "Prod Web 01".into(),
+                group: None,
+                host: "10.0.1.50".into(),
+                port: 2222,
+                username: Some("deploy".into()),
+                key_path: Some(r"C:\Users\alice\.ssh\prod.ppk".into()),
+            }
+        );
+        assert_eq!(
+            hosts[1],
+            ImportedHost {
+                name: "InlineUser".into(),
+                group: None,
+                host: "db.example.com".into(),
+                port: 22,
+                username: Some("admin".into()),
+                key_path: None,
+            }
+        );
+
+        // UTF-16LE BOM kod çözümü
+        let mut utf16 = vec![0xFFu8, 0xFEu8];
+        for u in reg.encode_utf16() {
+            utf16.extend_from_slice(&u.to_le_bytes());
+        }
+        assert_eq!(parse_putty_reg(&decode_reg_bytes(&utf16)), hosts);
     }
 }

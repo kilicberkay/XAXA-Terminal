@@ -143,5 +143,21 @@
   "err.editor.alreadyOpen": "Berkas ini terbuka di sesi pengeditan lain.",
   "err.editor.conflict": "Berkas di server berubah. Draf lokal tetap tersedia.",
   "err.editor.draftChanged": "Draf berubah setelah dipratinjau. Tinjau perubahan baru.",
-  "err.editor.reviewMissing": "Sesi pengeditan tidak ditemukan."
+  "err.editor.reviewMissing": "Sesi pengeditan tidak ditemukan.",
+  "err.keygen.copyFailed": "Kunci publik tidak dapat dipasang: {error}",
+  "err.keygen.exists": "Kunci dengan nama ini sudah ada di ~/.ssh.",
+  "err.keygen.failed": "Kunci tidak dapat dibuat: {error}",
+  "err.keygen.invalidName": "Nama kunci tidak valid. Gunakan huruf, angka, titik, tanda hubung, atau garis bawah.",
+  "err.keygen.invalidPubKey": "Berkas yang dipilih bukan kunci publik yang valid.",
+  "err.keygen.timeout": "Server tidak merespons tepat waktu.",
+  "err.profile.color": "Label warna tidak valid.",
+  "err.profile.startupCommand": "Perintah awal maksimal 500 karakter.",
+  "err.profile.tunnels": "Terowongan tersimpan tidak valid (maksimal 20, dengan port dan target yang valid).",
+  "err.serial.invalidBaud": "Baud rate tidak valid.",
+  "err.serial.invalidPort": "Port serial tidak valid.",
+  "err.serial.list": "Port serial tidak dapat didaftar: {error}",
+  "err.serial.open": "Port serial tidak dapat dibuka: {error}",
+  "err.sftp.timeout": "Perintah jarak jauh melewati batas waktu.",
+  "err.sftp.unsupportedArchive": "Jenis arsip tidak didukung. Gunakan .zip, .tar, .tar.gz, .tgz, .tar.bz2, atau .tar.xz.",
+  "err.url.invalid": "Hanya tautan http dan https yang dapat dibuka."
 }

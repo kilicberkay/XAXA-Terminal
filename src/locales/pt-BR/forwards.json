@@ -35,5 +35,14 @@
   "forwards.copied": "Copied: {addr}",
   "forwards.copy": "Copy",
   "forwards.copyAddress": "Copy {addr}",
-  "forwards.stopAll": "Stop all"
+  "forwards.stopAll": "Stop all",
+  "forwards.kindRemote": "Remoto (-R)",
+  "forwards.remote": "Remoto",
+  "forwards.remoteBindHost": "Endereço de escuta no servidor",
+  "forwards.remoteBindPort": "Porta do servidor",
+  "forwards.remoteDestHost": "Destino (a partir deste computador)",
+  "forwards.remoteHelp": "Abre uma porta no servidor SSH e a encaminha para um endereço acessível a partir deste computador (ex.: expor um servidor de desenvolvimento local ao servidor).",
+  "forwards.saveToProfile": "Salvar em “{name}”",
+  "forwards.saveToProfileTitle": "Salvar este túnel na sessão; ele inicia automaticamente a cada conexão",
+  "forwards.savedToProfile": "Túnel salvo em “{name}”"
 }

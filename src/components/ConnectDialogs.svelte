@@ -42,6 +42,17 @@
     answer(p, values);
   }
 
+  function submitVars(e: SubmitEvent): void {
+    e.preventDefault();
+    const p = prompt.current;
+    if (p?.type !== "vars") return;
+    const form = e.currentTarget as HTMLFormElement;
+    const values = Object.fromEntries(
+      p.vars.map((v, i) => [v, (form.querySelector(`#snippet-var-${i}`) as HTMLInputElement | null)?.value ?? ""]),
+    );
+    answer(p, values);
+  }
+
   const codeLike = (text: string): boolean => /code|kod|otp|token|verification|doğrulama|pin/i.test(text);
 
   function reset(): void {
@@ -133,6 +144,23 @@
           >
             {t("connect.replaceAndConnect")}
           </button>
+        {/snippet}
+      </Modal>
+    {:else if p.type === "vars"}
+      <Modal open title={p.name || t("snippets.varsTitle")} onclose={() => answer(p, null)}>
+        <form id="vars-form" class="space-y-3" onsubmit={submitVars}>
+          <p class="help">{t("snippets.varsHelp")}</p>
+          {#each p.vars as v, i (v)}
+            <div>
+              <label class="label font-mono" for="snippet-var-{i}" dir="ltr">{v}</label>
+              <!-- svelte-ignore a11y_autofocus -->
+              <input id="snippet-var-{i}" class="field font-mono" dir="ltr" spellcheck="false" autocomplete="off" autofocus={i === 0} />
+            </div>
+          {/each}
+        </form>
+        {#snippet footer()}
+          <button type="button" class="btn" onclick={() => answer(p, null)}>{t("common.cancel")}</button>
+          <button type="submit" form="vars-form" class="btn btn-primary">{t("snippets.varsRun")}</button>
         {/snippet}
       </Modal>
     {:else if p.type === "interactive"}

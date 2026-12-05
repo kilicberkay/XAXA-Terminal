@@ -143,5 +143,21 @@
   "err.editor.alreadyOpen": "هذا الملف مفتوح في جلسة تحرير أخرى.",
   "err.editor.conflict": "تغيّر الملف على الخادم. ما زالت مسودتك المحلية محفوظة.",
   "err.editor.draftChanged": "تغيّرت المسودة بعد المعاينة. راجع التغييرات الجديدة.",
-  "err.editor.reviewMissing": "لم يتم العثور على جلسة التحرير."
+  "err.editor.reviewMissing": "لم يتم العثور على جلسة التحرير.",
+  "err.keygen.copyFailed": "تعذّر تثبيت المفتاح العام: {error}",
+  "err.keygen.exists": "يوجد مفتاح بهذا الاسم بالفعل في ~/.ssh.",
+  "err.keygen.failed": "تعذّر إنشاء المفتاح: {error}",
+  "err.keygen.invalidName": "اسم المفتاح غير صالح. استخدم الأحرف أو الأرقام أو النقطة أو الشرطة أو الشرطة السفلية.",
+  "err.keygen.invalidPubKey": "الملف المحدد ليس مفتاحًا عامًا صالحًا.",
+  "err.keygen.timeout": "لم يستجب الخادم في الوقت المناسب.",
+  "err.profile.color": "تسمية اللون غير صالحة.",
+  "err.profile.startupCommand": "يمكن أن يصل أمر البدء إلى 500 حرف كحد أقصى.",
+  "err.profile.tunnels": "الأنفاق المحفوظة غير صالحة (20 كحد أقصى، بمنافذ ووجهات صالحة).",
+  "err.serial.invalidBaud": "معدل الباود غير صالح.",
+  "err.serial.invalidPort": "المنفذ التسلسلي غير صالح.",
+  "err.serial.list": "تعذّر سرد المنافذ التسلسلية: {error}",
+  "err.serial.open": "تعذّر فتح المنفذ التسلسلي: {error}",
+  "err.sftp.timeout": "انتهت مهلة الأمر البعيد.",
+  "err.sftp.unsupportedArchive": "نوع الأرشيف غير مدعوم. استخدم .zip أو .tar أو .tar.gz أو .tgz أو .tar.bz2 أو .tar.xz.",
+  "err.url.invalid": "يمكن فتح روابط http وhttps فقط."
 }

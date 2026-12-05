@@ -448,6 +448,38 @@ describe("bölmeler", () => {
   });
 });
 
+describe("bölme boyutu ve büyütme", () => {
+  it("resizePanes komşu bölmeleri değiştirir, toplam korunur ve en az %10 kalır", () => {
+    a.openLocal(null);
+    a.splitPane(tab());
+    a.splitPane(tab());
+    a.resizePanes(tab(), 0, 0.1);
+    const s = tab().sizes!;
+    expect(s[0]).toBeCloseTo(1 / 3 + 0.1);
+    expect(s[1]).toBeCloseTo(1 / 3 - 0.1);
+    expect(s[2]).toBeCloseTo(1 / 3);
+    a.resizePanes(tab(), 0, 5);
+    expect(tab().sizes![1]).toBeCloseTo(0.1);
+    a.resizePanes(tab(), 2, 0.1); // son bölmenin sağında çizgi yok
+    expect(tab().sizes![1]).toBeCloseTo(0.1);
+  });
+
+  it("toggleZoom odaklı bölmeyi büyütür; bölme kapanınca ve yeni bölmede büyütme kalkar", () => {
+    a.openLocal(null);
+    a.toggleZoom(tab()); // tek bölmede etkisiz
+    expect(tab().zoomed ?? null).toBeNull();
+    a.splitPane(tab());
+    a.toggleZoom(tab());
+    expect(tab().zoomed).toBe(tab().focusedPane);
+    a.closePane(tab(), tab().focusedPane);
+    expect(tab().zoomed).toBeNull();
+    a.splitPane(tab());
+    a.toggleZoom(tab());
+    a.splitPane(tab());
+    expect(tab().zoomed).toBeNull();
+  });
+});
+
 describe("çoklu komut ve girdi", () => {
   function threePanes() {
     a.openLocal(null);
@@ -507,6 +539,20 @@ describe("çoklu komut ve girdi", () => {
     a.setJoined(p3, false);
     a.setMultiExec(false);
     expect(p3.joined).toBe(false);
+  });
+
+  it("runSnippet: {{değişken}} değerleri sorulur; iptalde hiçbir şey gönderilmez", async () => {
+    threePanes();
+    const run = a.runSnippet("systemctl restart {{svc}} && journalctl -u {{svc}}", true, "Yeniden başlat");
+    const p = a.prompt.current!;
+    expect(p).toMatchObject({ type: "vars", name: "Yeniden başlat", vars: ["svc"] });
+    a.answer(p, { svc: "nginx" });
+    await run;
+    const cancelled = a.runSnippet("echo {{x}}", true);
+    a.answer(a.prompt.current!, null);
+    await cancelled;
+    await settle();
+    expect(writes()).toEqual([["t3", "systemctl restart nginx && journalctl -u nginx\r"]]);
   });
 
   it("runSnippet: terminal yoksa uyarır", () => {
@@ -873,6 +919,50 @@ describe("bağlantı yaşam döngüsü", () => {
     await sshTab(prof("p2"), "c2");
     a.handleSshClosed({ connId: "c1", reason: null });
     expect(a.liveConnections()).toEqual([{ connId: "c2", label: "Sunucu p2" }]);
+  });
+});
+
+describe("kayıtlı tüneller", () => {
+  it("SSH sekmesi bağlanınca profilin tünelleri başlatılır; SFTP sekmesinde başlatılmaz; hata bildirilir", async () => {
+    const tunnels = [
+      { kind: "local" as const, bindHost: "127.0.0.1", bindPort: 8080, destHost: "db", destPort: 5432 },
+      { kind: "remote" as const, bindHost: "127.0.0.1", bindPort: 9000, destHost: "localhost", destPort: 3000 },
+    ];
+    const p = prof("p1", { tunnels });
+    a.app.profiles = [p];
+    a.io.handlers.forward_start = (x) => {
+      if ((x.spec as { bindPort: number }).bindPort === 9000) throw "err.forward.inUse";
+      return "f1";
+    };
+    await sshTab(p, "c1");
+    await settle();
+    expect(a.io.of("forward_start")).toEqual(tunnels.map((spec) => ({ connId: "c1", spec })));
+    expect(lastToast()?.message).toContain("9000");
+
+    a.io.handlers.ssh_connect = () => ({ status: "connected", connId: "c2" });
+    const p2 = prof("p2", { tunnels });
+    a.app.profiles = [p, p2];
+    await a.openProfile(p2, "sftp");
+    await settle();
+    expect(a.io.of("forward_start")).toHaveLength(2);
+  });
+});
+
+describe("başlangıç komutu", () => {
+  it("bağlantı başına bir kez çalışır; bölme açmak tekrarlamaz; yeni bağlantıda yine çalışır", async () => {
+    const p = prof("p1", { startupCommand: "tmux attach" });
+    a.app.profiles = [p];
+    const t = await sshTab(p, "c1");
+    a.runStartupCommand(t, "s1");
+    a.runStartupCommand(t, "s2"); // bölme
+    a.io.handlers.ssh_connect = () => ({ status: "connected", connId: "c2" });
+    await a.connectTab(t);
+    a.runStartupCommand(t, "s3");
+    await settle();
+    expect(a.io.of("term_write").map((x) => [x.termId, x.data])).toEqual([
+      ["s1", "tmux attach\r"],
+      ["s3", "tmux attach\r"],
+    ]);
   });
 });
 

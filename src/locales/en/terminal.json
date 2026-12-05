@@ -56,5 +56,13 @@
   "terminal.noConnection": "No connection",
   "terminal.filePanelWidth": "File panel width",
   "terminal.multilinePasteTitle": "Paste {count} lines?",
-  "terminal.scrollToBottom": "Scroll to bottom"
+  "terminal.scrollToBottom": "Scroll to bottom",
+  "terminal.zoomPane": "Maximize pane",
+  "terminal.restorePane": "Restore panes",
+  "terminal.paneDivider": "Resize panes",
+  "terminal.installPublicKey": "Install public key",
+  "terminal.installPublicKeyTitle": "Install public key on this server (ssh-copy-id)",
+  "terminal.choosePublicKey": "Choose public key (.pub)",
+  "terminal.publicKeyFilter": "Public key",
+  "terminal.publicKeyInstalled": "Public key added to ~/.ssh/authorized_keys"
 }

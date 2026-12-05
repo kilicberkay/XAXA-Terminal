@@ -35,5 +35,14 @@
   "forwards.copied": "Copied: {addr}",
   "forwards.copy": "Copy",
   "forwards.copyAddress": "Copy {addr}",
-  "forwards.stopAll": "Stop all"
+  "forwards.stopAll": "Stop all",
+  "forwards.kindRemote": "Distant (-R)",
+  "forwards.remote": "Distant",
+  "forwards.remoteBindHost": "Adresse d'écoute du serveur",
+  "forwards.remoteBindPort": "Port du serveur",
+  "forwards.remoteDestHost": "Destination (depuis cet ordinateur)",
+  "forwards.remoteHelp": "Ouvre un port sur le serveur SSH et le redirige vers une adresse accessible depuis cet ordinateur (p. ex. exposer un serveur de développement local au serveur).",
+  "forwards.saveToProfile": "Enregistrer dans « {name} »",
+  "forwards.saveToProfileTitle": "Enregistrer ce tunnel dans la session ; il démarre automatiquement à chaque connexion",
+  "forwards.savedToProfile": "Tunnel enregistré dans « {name} »"
 }

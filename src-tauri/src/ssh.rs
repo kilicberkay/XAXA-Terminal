@@ -317,6 +317,43 @@ impl client::Handler for Client {
         Ok(false)
     }
 
+    async fn server_channel_open_forwarded_tcpip(
+        &mut self,
+        channel: russh::Channel<Msg>,
+        connected_address: &str,
+        connected_port: u32,
+        _originator_address: &str,
+        _originator_port: u32,
+        reply: client::ChannelOpenHandle,
+        _session: &mut client::Session,
+    ) -> Result<(), Self::Error> {
+        if self.is_jump {
+            reply.reject(russh::ChannelOpenFailure::AdministrativelyProhibited).await;
+            return Ok(());
+        }
+        let target = self
+            .app
+            .state::<forward::ForwardState>()
+            .lookup_remote(&self.conn_id, connected_address, connected_port);
+        let Some((dest_host, dest_port)) = target else {
+            reply.reject(russh::ChannelOpenFailure::AdministrativelyProhibited).await;
+            return Ok(());
+        };
+        tokio::spawn(async move {
+            match tokio::net::TcpStream::connect((dest_host.as_str(), dest_port)).await {
+                Ok(mut sock) => {
+                    reply.accept().await;
+                    let mut ch = channel.into_stream();
+                    let _ = tokio::io::copy_bidirectional(&mut sock, &mut ch).await;
+                }
+                Err(_) => {
+                    reply.reject(russh::ChannelOpenFailure::ConnectFailed).await;
+                }
+            }
+        });
+        Ok(())
+    }
+
     async fn disconnected(&mut self, reason: DisconnectReason<Self::Error>) -> Result<(), Self::Error> {
         let (msg, result) = match reason {
             DisconnectReason::ReceivedDisconnect(info) if !info.message.trim().is_empty() => {

@@ -1,6 +1,17 @@
 <script lang="ts">
   import { api, type Profile } from "../lib/api";
-  import { app, forgetRecent, loadProfiles, openLocal, openProfile, quickConnect, runSnippet } from "../lib/app.svelte";
+  import {
+    app,
+    COLOR_CLASS,
+    forgetRecent,
+    loadProfiles,
+    openLocal,
+    openProfile,
+    openSerial,
+    quickConnect,
+    runSnippet,
+    toggleFavorite,
+  } from "../lib/app.svelte";
   import { has, isRtl, locale, rich, t } from "../lib/i18n.svelte";
   import { errorText, toast } from "../lib/toast.svelte";
   import ContextMenu, { type MenuItem } from "./fm/ContextMenu.svelte";
@@ -123,21 +134,59 @@
   let deleting = $state<Profile | null>(null);
 
   const UNGROUPED = "";
+  /** Favoriler en üstte ayrı grup olarak da listelenir (profil kendi grubunda da kalır) */
+  const FAVORITES = "\u0000favorites";
   const lower = (s: string) => s.toLocaleLowerCase(locale());
 
   const groups = $derived.by(() => {
     const q = lower(search.trim());
     const map = new Map<string, Profile[]>();
+    const favs: Profile[] = [];
     for (const p of app.profiles) {
       const hay = lower(`${p.name} ${p.username}@${p.host} ${p.group ?? ""}`);
       if (q && !hay.includes(q)) continue;
       const g = p.group?.trim() || UNGROUPED;
       map.set(g, [...(map.get(g) ?? []), p]);
+      if (p.favorite) favs.push(p);
     }
-    for (const list of map.values()) list.sort((a, b) => a.name.localeCompare(b.name, locale()));
+    for (const list of [...map.values(), favs]) list.sort((a, b) => a.name.localeCompare(b.name, locale()));
     // Grupsuz profiller en sonda
-    return [...map].sort(([a], [b]) => (a === UNGROUPED ? 1 : b === UNGROUPED ? -1 : a.localeCompare(b, locale())));
+    const sorted = [...map].sort(([a], [b]) => (a === UNGROUPED ? 1 : b === UNGROUPED ? -1 : a.localeCompare(b, locale())));
+    return favs.length && !q ? [[FAVORITES, favs] as [string, Profile[]], ...sorted] : sorted;
   });
+
+  // ---- Seri port ----
+  const BAUDS = [1200, 2400, 4800, 9600, 19200, 38400, 57600, 115200, 230400, 460800, 921600];
+  let serialOpen = $state(false);
+  let serialPorts = $state<string[]>([]);
+  let serialPort = $state("");
+  let serialBaud = $state(115200);
+  let serialLoading = $state(false);
+
+  async function loadSerialPorts(): Promise<void> {
+    serialLoading = true;
+    try {
+      serialPorts = await api.serialPorts();
+      if (!serialPorts.includes(serialPort)) serialPort = serialPorts[0] ?? "";
+    } catch (e) {
+      serialPorts = [];
+      toast(errorText(e), "error");
+    } finally {
+      serialLoading = false;
+    }
+  }
+
+  function showSerial(): void {
+    serialOpen = true;
+    void loadSerialPorts();
+  }
+
+  function connectSerial(e: SubmitEvent): void {
+    e.preventDefault();
+    if (!serialPort.trim()) return;
+    openSerial(serialPort.trim(), serialBaud);
+    serialOpen = false;
+  }
 
   function submitQuick(e: SubmitEvent): void {
     e.preventDefault();
@@ -156,6 +205,11 @@
         { icon: "folder", label: "SFTP", run: () => openProfile(p, "sftp") },
         { icon: "pencil", label: t("sidebar.edit"), run: () => { app.editor = { profile: p }; } },
         { icon: "copy", label: t("sidebar.duplicate"), run: () => duplicate(p) },
+        {
+          icon: "star",
+          label: t(p.favorite ? "sidebar.unfavorite" : "sidebar.favorite"),
+          run: () => void toggleFavorite(p),
+        },
         { icon: "trash", label: t("common.delete"), danger: true, sep: true, run: () => (deleting = p) },
       ],
     };
@@ -261,7 +315,8 @@
           onclick={() => toggleGroup(group)}
         >
           <Icon name={isExpanded ? "chevron-down" : "chevron-right"} size={14} class="text-muted rtl:-scale-x-100" />
-          <span class="truncate">{group || t("sidebar.ungrouped")}</span>
+          {#if group === FAVORITES}<Icon name="star" size={12} class="text-warning" />{/if}
+          <span class="truncate">{group === FAVORITES ? t("sidebar.favorites") : group || t("sidebar.ungrouped")}</span>
           <span class="ms-auto tabular-nums text-muted">{list.length}</span>
         </button>
       {/if}
@@ -273,6 +328,7 @@
             <li
               class="group relative flex items-center rounded-md {selected ? 'bg-accent-soft' : 'hover:bg-wash'}"
               data-selected={selected || undefined}
+              data-color={p.color || undefined}
               oncontextmenu={(e) => {
                 e.preventDefault();
                 selectedId = p.id;
@@ -296,6 +352,10 @@
                   }
                 }}
               >
+                {#if p.color}
+                  <span class="absolute inset-y-1.5 start-1 w-1 rounded-full {COLOR_CLASS[p.color]}" aria-hidden="true"></span>
+                  <span class="sr-only">{t(`profile.color_${p.color}`)}</span>
+                {/if}
                 <span class="relative shrink-0">
                   <Icon name="server" size={14} class="text-muted" />
                   {#if status}
@@ -390,6 +450,15 @@
       <button
         type="button"
         class="btn-icon size-6"
+        aria-label={t("sidebar.serialPort")}
+        title={t("sidebar.serialPort")}
+        onclick={showSerial}
+      >
+        <Icon name="usb" size={14} />
+      </button>
+      <button
+        type="button"
+        class="btn-icon size-6"
         aria-label={t("sidebar.openDefaultShell")}
         title={t("sidebar.localTerminalShortcut", { keys: "Ctrl+Shift+T" })}
         onclick={() => openLocal(null)}
@@ -442,6 +511,52 @@
 {/if}
 
 <SshConfigImport bind:open={importOpen} onImported={loadProfiles} />
+
+<Modal bind:open={serialOpen} title={t("sidebar.serialTitle")}>
+  <form id="serial-form" class="space-y-3" onsubmit={connectSerial}>
+    <div>
+      <label class="label" for="serial-port">{t("sidebar.serialDevice")}</label>
+      <div class="flex gap-2">
+        <input
+          id="serial-port"
+          class="field font-mono text-xs"
+          dir="ltr"
+          list="serial-ports"
+          bind:value={serialPort}
+          placeholder="/dev/ttyUSB0 · COM3"
+          spellcheck="false"
+          autocomplete="off"
+        />
+        <datalist id="serial-ports">
+          {#each serialPorts as sp (sp)}<option value={sp}></option>{/each}
+        </datalist>
+        <button
+          type="button"
+          class="btn-icon shrink-0"
+          aria-label={t("sidebar.serialRefresh")}
+          title={t("sidebar.serialRefresh")}
+          disabled={serialLoading}
+          onclick={loadSerialPorts}
+        >
+          <Icon name="refresh" size={14} class={serialLoading ? "animate-spin" : ""} />
+        </button>
+      </div>
+      <p class="help">{serialPorts.length ? t("sidebar.serialFound", { count: serialPorts.length }) : t("sidebar.serialNone")}</p>
+    </div>
+    <div>
+      <label class="label" for="serial-baud">{t("sidebar.serialBaud")}</label>
+      <select id="serial-baud" class="field" bind:value={serialBaud}>
+        {#each BAUDS as b (b)}<option value={b}>{b}</option>{/each}
+      </select>
+    </div>
+  </form>
+  {#snippet footer()}
+    <button type="button" class="btn" onclick={() => (serialOpen = false)}>{t("common.cancel")}</button>
+    <button type="submit" form="serial-form" class="btn btn-primary" disabled={!serialPort.trim()}>
+      <Icon name="plug" size={14} />{t("sidebar.serialConnect")}
+    </button>
+  {/snippet}
+</Modal>
 
 <Modal open={!!deleting} title={t("sidebar.deleteTitle")} onclose={() => (deleting = null)}>
   <p class="text-fg-2">

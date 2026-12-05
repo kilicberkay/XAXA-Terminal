@@ -118,5 +118,21 @@
   "fm.compareBySize": "Size",
   "fm.compareByTime": "Date",
   "fm.newer": "Newer",
-  "fm.older": "Older"
+  "fm.older": "Older",
+  "fm.compressed": "{name} erstellt",
+  "fm.compressing": "{name} wird komprimiert…",
+  "fm.extractConfirm": "{name} wird in einen neuen Ordner namens {dir} entpackt.",
+  "fm.extractTitle": "Archiv entpacken",
+  "fm.extracted": "{name} entpackt",
+  "fm.extracting": "{name} wird entpackt…",
+  "fm.remoteFind": "Auf dem Server suchen",
+  "fm.remoteFindHelp": "Durchsucht bis zu 5 Ebenen unterhalb von {path}; höchstens 100 Ergebnisse.",
+  "fm.remoteFindNone": "Keine passenden Dateien.",
+  "fm.remoteFindPlaceholder": "z. B. nginx.conf oder *.log",
+  "fm.remoteFindQuery": "Dateiname enthält",
+  "fm.remoteFindRun": "Suchen",
+  "fm.remoteFindTitle": "Dateinamen in diesem Ordner und seinen Unterordnern suchen",
+  "fm.extractOverwriteWarning": "Beim Entpacken in den aktuellen Ordner werden vorhandene Dateien mit gleichem Namen überschrieben.",
+  "fm.extractOverwrite": "Hier entpacken (überschreiben)",
+  "fm.extractToFolder": "Nach {dir} entpacken"
 }

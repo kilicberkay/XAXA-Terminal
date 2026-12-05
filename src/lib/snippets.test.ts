@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { mergeSnippets, NAME_MAX, parseSnippets, snippetError } from "./snippets";
+import { fillSnippet, mergeSnippets, NAME_MAX, parseSnippets, snippetError, snippetVars } from "./snippets";
 
 describe("snippetError", () => {
   it("temel doğrulama kuralları", () => {
@@ -80,5 +80,16 @@ describe("mergeSnippets", () => {
     expect(out).toEqual([...a, ...b]);
     expect(a).toHaveLength(1);
     expect(out).not.toBe(a);
+  });
+});
+
+describe("snippetVars / fillSnippet", () => {
+  it("değişkenleri sırayla ve tekrarsız bulur, boşlukları yok sayar", () => {
+    expect(snippetVars("systemctl restart {{service}} && journalctl -u {{ service }} -n {{lines}}")).toEqual(["service", "lines"]);
+    expect(snippetVars("echo {{}} {{1x}} {x}")).toEqual([]);
+  });
+  it("değerleri yerleştirir, eksik değer boş kalır", () => {
+    expect(fillSnippet("tail -n {{n}} {{file}}", { n: "50" })).toBe("tail -n 50 ");
+    expect(fillSnippet("echo {{ a }}{{a}}", { a: "$1" })).toBe("echo $1$1");
   });
 });

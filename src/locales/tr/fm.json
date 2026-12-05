@@ -110,5 +110,21 @@
   "fm.compareBySize": "Boyut",
   "fm.compareByTime": "Tarih",
   "fm.newer": "Daha yeni",
-  "fm.older": "Daha eski"
+  "fm.older": "Daha eski",
+  "fm.compressing": "{name} sıkıştırılıyor…",
+  "fm.compressed": "{name} oluşturuldu",
+  "fm.extracting": "{name} çıkarılıyor…",
+  "fm.extracted": "{name} çıkarıldı",
+  "fm.remoteFind": "Sunucuda ara",
+  "fm.remoteFindTitle": "Bu klasörde ve alt klasörlerinde dosya adı ara",
+  "fm.remoteFindQuery": "Dosya adı içerir",
+  "fm.remoteFindPlaceholder": "ör. nginx.conf veya *.log",
+  "fm.remoteFindRun": "Ara",
+  "fm.remoteFindHelp": "{path} altında en fazla 5 seviye arar; en çok 100 sonuç.",
+  "fm.remoteFindNone": "Eşleşen dosya yok.",
+  "fm.extractTitle": "Arşivi çıkar",
+  "fm.extractConfirm": "{name}, {dir} adlı yeni bir klasöre çıkarılacak.",
+  "fm.extractOverwriteWarning": "Geçerli klasöre çıkarmak, aynı adlı mevcut dosyaların üzerine yazar.",
+  "fm.extractOverwrite": "Buraya çıkar (üzerine yaz)",
+  "fm.extractToFolder": "{dir} klasörüne çıkar"
 }

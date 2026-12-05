@@ -143,5 +143,21 @@
   "err.editor.alreadyOpen": "Este arquivo está aberto em outra sessão de edição.",
   "err.editor.conflict": "O arquivo no servidor mudou. Seu rascunho local foi mantido.",
   "err.editor.draftChanged": "O rascunho mudou após a prévia. Revise as novas alterações.",
-  "err.editor.reviewMissing": "Sessão de edição não encontrada."
+  "err.editor.reviewMissing": "Sessão de edição não encontrada.",
+  "err.keygen.copyFailed": "Não foi possível instalar a chave pública: {error}",
+  "err.keygen.exists": "Já existe uma chave com este nome em ~/.ssh.",
+  "err.keygen.failed": "Não foi possível criar a chave: {error}",
+  "err.keygen.invalidName": "Nome de chave inválido. Use letras, dígitos, ponto, hífen ou sublinhado.",
+  "err.keygen.invalidPubKey": "O arquivo selecionado não é uma chave pública válida.",
+  "err.keygen.timeout": "O servidor não respondeu a tempo.",
+  "err.profile.color": "Etiqueta de cor inválida.",
+  "err.profile.startupCommand": "O comando de inicialização pode ter no máximo 500 caracteres.",
+  "err.profile.tunnels": "Os túneis salvos são inválidos (no máximo 20, com portas e destinos válidos).",
+  "err.serial.invalidBaud": "Taxa de baud inválida.",
+  "err.serial.invalidPort": "Porta serial inválida.",
+  "err.serial.list": "Não foi possível listar as portas seriais: {error}",
+  "err.serial.open": "Não foi possível abrir a porta serial: {error}",
+  "err.sftp.timeout": "O comando remoto excedeu o tempo limite.",
+  "err.sftp.unsupportedArchive": "Tipo de arquivo compactado não compatível. Use .zip, .tar, .tar.gz, .tgz, .tar.bz2 ou .tar.xz.",
+  "err.url.invalid": "Somente links http e https podem ser abertos."
 }

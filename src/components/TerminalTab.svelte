@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { open as openFile } from "@tauri-apps/plugin-dialog";
+  import { api } from "../lib/api";
   import {
     app,
     cdFocusedPane,
@@ -6,6 +8,8 @@
     enableCwdReport,
     focusedPane,
     openSearch,
+    resetPaneSizes,
+    resizePanes,
     saveTabAsProfile,
     splitPane,
     startSessionLog,
@@ -18,6 +22,7 @@
   } from "../lib/app.svelte";
   import { isRtl, t } from "../lib/i18n.svelte";
   import { settings } from "../lib/settings.svelte";
+  import { errorText, toast } from "../lib/toast.svelte";
   import ContextMenu, { type MenuItem } from "./fm/ContextMenu.svelte";
   import FileManager from "./FileManager.svelte";
   import Icon from "./Icon.svelte";
@@ -46,7 +51,13 @@
   const status = $derived(tabStatus(tab));
   const focused = $derived(focusedPane(tab));
   const followPath = $derived(tab.follow ? (focused?.cwd ?? null) : null);
-  const target = $derived(tab.req ? `${tab.req.username}@${tab.req.host}:${tab.req.port}` : (tab.shell ?? t("terminal.defaultShell")));
+  const target = $derived(
+    tab.req
+      ? `${tab.req.username}@${tab.req.host}:${tab.req.port}`
+      : tab.serial
+        ? `${tab.serial.port} @ ${tab.serial.baud}`
+        : (tab.shell ?? t("terminal.defaultShell")),
+  );
 
   const setWidth = (w: number) =>
     (settings.sidePanelWidth = Math.round(Math.max(220, Math.min(body.clientWidth * 0.6, w))));
@@ -61,6 +72,68 @@
     localStorage.setItem(DUAL_KEY, dual ? "1" : "0");
     if (dual && !tab.sidePanel) toggleSidePanel(tab);
     if (dual && settings.sidePanelWidth < DUAL_MIN_WIDTH) setWidth(DUAL_MIN_WIDTH);
+  }
+
+  // ---- ssh-copy-id ----
+  let copyingKey = $state(false);
+  async function installPublicKey(): Promise<void> {
+    const connId = tab.connId;
+    if (!connId || copyingKey) return;
+    try {
+      const path = await openFile({
+        title: t("terminal.choosePublicKey"),
+        multiple: false,
+        directory: false,
+        filters: [{ name: t("terminal.publicKeyFilter"), extensions: ["pub"] }],
+      });
+      if (typeof path !== "string") return;
+      copyingKey = true;
+      await api.sshCopyId(connId, path);
+      toast(t("terminal.publicKeyInstalled"), "success");
+    } catch (e) {
+      toast(errorText(e), "error");
+    } finally {
+      copyingKey = false;
+    }
+  }
+
+  // ---- Bölme çizgileri ----
+  let panesEl: HTMLDivElement | undefined = $state();
+  const paneSize = (i: number): number => (tab.sizes?.length === tab.panes.length ? tab.sizes[i] : 1);
+
+  function startPaneResize(e: PointerEvent, index: number): void {
+    if (!panesEl) return;
+    const el = e.currentTarget as HTMLElement;
+    el.setPointerCapture?.(e.pointerId);
+    const row = tab.orientation === "row";
+    const total = row ? panesEl.clientWidth : panesEl.clientHeight;
+    // Satır düzeninde RTL'de bölmeler sağdan sola dizilir
+    const dir = row && isRtl() ? -1 : 1;
+    let last = row ? e.clientX : e.clientY;
+    const move = (ev: PointerEvent) => {
+      const pos = row ? ev.clientX : ev.clientY;
+      if (total > 0) resizePanes(tab, index, (dir * (pos - last)) / total);
+      last = pos;
+    };
+    const stop = () => {
+      el.removeEventListener("pointermove", move);
+      el.removeEventListener("pointerup", stop);
+      el.removeEventListener("pointercancel", stop);
+      el.removeEventListener("lostpointercapture", stop);
+    };
+    el.addEventListener("pointermove", move);
+    el.addEventListener("pointerup", stop);
+    el.addEventListener("pointercancel", stop);
+    el.addEventListener("lostpointercapture", stop);
+  }
+
+  function paneResizeKey(e: KeyboardEvent, index: number): void {
+    const row = tab.orientation === "row";
+    const back = row ? (isRtl() ? "ArrowRight" : "ArrowLeft") : "ArrowUp";
+    const fwd = row ? (isRtl() ? "ArrowLeft" : "ArrowRight") : "ArrowDown";
+    if (e.key !== back && e.key !== fwd) return;
+    e.preventDefault();
+    resizePanes(tab, index, e.key === fwd ? 0.05 : -0.05);
   }
 
   function startResize(e: PointerEvent): void {
@@ -116,6 +189,16 @@
         onclick={() => toggleFollow(tab)}
       >
         <Icon name="locate" />
+      </button>
+      <button
+        type="button"
+        class="btn-icon"
+        aria-label={t("terminal.installPublicKey")}
+        title={t("terminal.installPublicKeyTitle")}
+        disabled={status !== "connected" || copyingKey}
+        onclick={installPublicKey}
+      >
+        <Icon name="key" />
       </button>
       {#if tab.follow && status === "connected" && focused?.termId && !focused.cwd}
         <button
@@ -182,19 +265,21 @@
         <Icon name="record" />
       </button>
     {/if}
-    <span class="toolbar-sep" aria-hidden="true"></span>
-    <button
-      type="button"
-      class="btn-icon"
-      aria-label={t("terminal.splitRow")}
-      title={t("terminal.splitRowTitle")}
-      onclick={() => splitPane(tab, "row")}
-    >
-      <Icon name="split-h" />
-    </button>
-    <button type="button" class="btn-icon" aria-label={t("terminal.splitCol")} title={t("terminal.splitCol")} onclick={() => splitPane(tab, "col")}>
-      <Icon name="split-v" />
-    </button>
+    {#if tab.kind !== "serial"}
+      <span class="toolbar-sep" aria-hidden="true"></span>
+      <button
+        type="button"
+        class="btn-icon"
+        aria-label={t("terminal.splitRow")}
+        title={t("terminal.splitRowTitle")}
+        onclick={() => splitPane(tab, "row")}
+      >
+        <Icon name="split-h" />
+      </button>
+      <button type="button" class="btn-icon" aria-label={t("terminal.splitCol")} title={t("terminal.splitCol")} onclick={() => splitPane(tab, "col")}>
+        <Icon name="split-v" />
+      </button>
+    {/if}
   </div>
 
   <div bind:this={body} class="flex min-h-0 flex-1">
@@ -229,16 +314,37 @@
       ></div>
     {/if}
 
-    <div class="flex min-h-0 min-w-0 flex-1 gap-px bg-line {tab.orientation === 'row' ? 'flex-row' : 'flex-col'}">
+    <div bind:this={panesEl} data-panes class="flex min-h-0 min-w-0 flex-1 bg-line {tab.orientation === 'row' ? 'flex-row' : 'flex-col'}">
       {#if tab.kind === "ssh" && !tab.connId}
         <div class="grid flex-1 place-items-center bg-term-bg text-sm text-muted">
           <span class="flex items-center gap-2"><Icon name="refresh" size={14} class="animate-spin" />{t("terminal.connecting")}</span>
         </div>
       {:else}
-        {#each tab.panes as pane (pane.id)}
-          {#key pane.key}
-            <TerminalPane {tab} {pane} />
-          {/key}
+        {#each tab.panes as pane, i (pane.id)}
+          {#if i > 0 && !tab.zoomed}
+            <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
+            <div
+              class="relative shrink-0 bg-line transition-colors hover:bg-primary-500 focus-visible:bg-primary-500 focus-visible:outline-none {tab.orientation === 'row'
+                ? 'w-px cursor-col-resize after:absolute after:inset-y-0 after:-start-1 after:-end-1'
+                : 'h-px cursor-row-resize after:absolute after:inset-x-0 after:-top-1 after:-bottom-1'} after:content-['']"
+              role="separator"
+              aria-orientation={tab.orientation === "row" ? "vertical" : "horizontal"}
+              aria-label={t("terminal.paneDivider")}
+              tabindex="0"
+              onpointerdown={(e) => startPaneResize(e, i - 1)}
+              onkeydown={(e) => paneResizeKey(e, i - 1)}
+              ondblclick={() => resetPaneSizes(tab)}
+            ></div>
+          {/if}
+          <!-- Büyütülmüş bölme dışındakiler gizlenir ama kaldırılmaz: kabuklar yaşamaya devam eder -->
+          <div
+            class="flex min-h-0 min-w-0 {tab.zoomed && tab.zoomed !== pane.id ? 'hidden' : ''}"
+            style:flex="{tab.zoomed ? 1 : paneSize(i)} 1 0"
+          >
+            {#key pane.key}
+              <TerminalPane {tab} {pane} />
+            {/key}
+          </div>
         {/each}
       {/if}
     </div>

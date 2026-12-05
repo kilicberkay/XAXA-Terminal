@@ -12,7 +12,7 @@
 
   let { open = $bindable(false), onImported }: { open: boolean; onImported: () => void } = $props();
 
-  type SourceKind = "ssh" | "filezilla" | "mobaxterm";
+  type SourceKind = "ssh" | "filezilla" | "mobaxterm" | "putty";
 
   interface Row {
     h: ImportedHost;
@@ -116,7 +116,7 @@
           loading = false;
           return;
         }
-        hosts = await api.importMobaxterm(target);
+        hosts = source === "putty" ? await api.importPutty(target) : await api.importMobaxterm(target);
       }
       rows = await mapHosts(hosts);
     } catch (e) {
@@ -130,7 +130,9 @@
     const filters =
       source === "filezilla"
         ? [{ name: "FileZilla XML", extensions: ["xml"] }]
-        : [{ name: "MobaXterm", extensions: ["mxtsessions", "ini"] }];
+        : source === "putty"
+          ? [{ name: "PuTTY (.reg)", extensions: ["reg"] }]
+          : [{ name: "MobaXterm", extensions: ["mxtsessions", "ini"] }];
     const picked = await openDialog({ multiple: false, directory: false, filters });
     if (typeof picked !== "string" || !picked) return;
     chosenFile = picked;
@@ -209,6 +211,15 @@
       >
         {tr("sshImport.sourceMobaxterm", "MobaXterm")}
       </button>
+      <button
+        type="button"
+        role="tab"
+        aria-selected={source === "putty"}
+        class="rounded-md px-2.5 py-1 text-xs font-medium transition-colors {source === 'putty' ? 'bg-surface text-fg shadow-xs' : 'text-muted hover:text-fg'}"
+        onclick={() => switchSource("putty")}
+      >
+        PuTTY
+      </button>
     </div>
     {#if source === "filezilla"}
       <button type="button" class="btn btn-sm" onclick={pickFile}>
@@ -219,6 +230,11 @@
       <button type="button" class="btn btn-sm" onclick={pickFile}>
         <Icon name="folder" size={13} />
         {tr("sshImport.pickMobaxterm", "Choose .mxtsessions / .ini…")}
+      </button>
+    {:else if source === "putty"}
+      <button type="button" class="btn btn-sm" onclick={pickFile}>
+        <Icon name="folder" size={13} />
+        {t("sshImport.pickPutty")}
       </button>
     {/if}
   </div>
@@ -238,6 +254,8 @@
           {tr("sshImport.emptyFilezilla", "No SFTP servers found in FileZilla. Choose an exported Site Manager XML file.")}
         {:else if source === "mobaxterm"}
           {tr("sshImport.emptyMobaxterm", "Choose a MobaXterm .mxtsessions or MobaXterm.ini file to import SSH/SFTP sessions.")}
+        {:else if source === "putty"}
+          {t("sshImport.emptyPutty")}
         {:else}
           {t("sshImport.empty")}
         {/if}
@@ -247,7 +265,9 @@
           <Icon name="folder" size={13} />
           {source === "filezilla"
             ? tr("sshImport.pickFilezilla", "Choose XML file…")
-            : tr("sshImport.pickMobaxterm", "Choose .mxtsessions / .ini…")}
+            : source === "putty"
+              ? t("sshImport.pickPutty")
+              : tr("sshImport.pickMobaxterm", "Choose .mxtsessions / .ini…")}
         </button>
       {/if}
     </div>

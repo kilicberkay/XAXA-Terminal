@@ -128,5 +128,21 @@
   "fm.compareBySize": "Size",
   "fm.compareByTime": "Date",
   "fm.newer": "Newer",
-  "fm.older": "Older"
+  "fm.older": "Older",
+  "fm.compressed": "{name} créé",
+  "fm.compressing": "Compression de {name}…",
+  "fm.extractConfirm": "{name} sera extrait dans un nouveau dossier nommé {dir}.",
+  "fm.extractTitle": "Extraire l'archive",
+  "fm.extracted": "{name} extrait",
+  "fm.extracting": "Extraction de {name}…",
+  "fm.remoteFind": "Rechercher sur le serveur",
+  "fm.remoteFindHelp": "Recherche jusqu'à 5 niveaux sous {path} ; 100 résultats au maximum.",
+  "fm.remoteFindNone": "Aucun fichier correspondant.",
+  "fm.remoteFindPlaceholder": "p. ex. nginx.conf ou *.log",
+  "fm.remoteFindQuery": "Le nom du fichier contient",
+  "fm.remoteFindRun": "Rechercher",
+  "fm.remoteFindTitle": "Rechercher des noms de fichiers dans ce dossier et ses sous-dossiers",
+  "fm.extractOverwriteWarning": "L'extraction dans le dossier actuel écrase les fichiers existants portant le même nom.",
+  "fm.extractOverwrite": "Extraire ici (écraser)",
+  "fm.extractToFolder": "Extraire dans {dir}"
 }

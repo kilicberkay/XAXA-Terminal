@@ -19,5 +19,9 @@
   "snippets.searchPlaceholder": "Filter snippets…",
   "snippets.noMatch": "No matching snippets.",
   "snippets.confirmBroadcast": "Broadcast to all panes?",
-  "snippets.broadcastRun": "Run"
+  "snippets.broadcastRun": "Run",
+  "snippets.varsHelp": "يحتوي هذا المقطع على متغيرات. تُكتب القيم في الطرفية كما أُدخلت.",
+  "snippets.varsHint": "استخدم {{name}} للقيم التي يُسأل عنها في كل مرة.",
+  "snippets.varsRun": "إرسال",
+  "snippets.varsTitle": "أدخل القيم"
 }

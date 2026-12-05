@@ -12,5 +12,8 @@
   "fmMenu.newFolder": "新建文件夹",
   "fmMenu.refresh": "刷新",
   "fmMenu.queue": "添加到队列",
-  "fmMenu.newFile": "New file"
+  "fmMenu.newFile": "New file",
+  "fmMenu.compress": "压缩 (.tar.gz)",
+  "fmMenu.extractHere": "解压到此处",
+  "fmMenu.preview": "预览"
 }

@@ -4,6 +4,8 @@ import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 
 export type AuthMethod = "password" | "key" | "agent";
+export type ProfileColor = "red" | "amber" | "green" | "blue" | "purple";
+export const PROFILE_COLORS: ProfileColor[] = ["red", "amber", "green", "blue", "purple"];
 
 export interface Profile {
   id: string;
@@ -16,6 +18,14 @@ export interface Profile {
   keyPath: string | null;
   /** Bu sunucuya bu profil üzerinden atlanarak bağlanılır (ProxyJump). Atlama profilinin kendisi atlama kullanamaz. */
   jumpProfileId: string | null;
+  /** Ortam renk etiketi (red, amber, green, blue, purple) */
+  color?: ProfileColor | null;
+  /** Kenar çubuğunda favorilere sabitli */
+  favorite?: boolean;
+  /** Bağlanınca otomatik çalıştırılacak başlangıç komutu */
+  startupCommand?: string | null;
+  /** Kayıtlı tüneller: bağlanınca otomatik başlatılır */
+  tunnels?: ForwardSpec[];
   /** Kasada parola/passphrase kayıtlı mı (değerin kendisi hiçbir zaman frontend'e gelmez) */
   hasSecret: boolean;
 }
@@ -109,7 +119,7 @@ export interface FileEntry {
   perms: number | null;
 }
 
-export type ForwardKind = "local" | "dynamic";
+export type ForwardKind = "local" | "dynamic" | "remote";
 
 export interface ForwardSpec {
   kind: ForwardKind;
@@ -165,7 +175,7 @@ export interface SshConfigHost {
   keyPath: string | null;
 }
 
-/** FileZilla / MobaXterm içe aktarım girdisi */
+/** FileZilla / MobaXterm / PuTTY içe aktarım girdisi */
 export interface ImportedHost {
   name: string;
   group: string | null;
@@ -173,6 +183,13 @@ export interface ImportedHost {
   port: number;
   username: string | null;
   keyPath: string | null;
+}
+
+export interface GeneratedKey {
+  privatePath: string;
+  publicPath: string;
+  publicKey: string;
+  fingerprint: string;
 }
 
 /** Uzak Linux sunucu özeti; /proc yoksa ssh_stats hata döner */
@@ -330,10 +347,33 @@ export const api = {
   forwardStop: (forwardId: string) => invoke<void>("forward_stop", { forwardId }),
   forwardList: () => invoke<ActiveForward[]>("forward_list"),
 
-  // ~/.ssh/config, FileZilla ve MobaXterm içe aktarma (yalnızca okur)
+  // ~/.ssh/config, FileZilla, MobaXterm ve PuTTY içe aktarma (yalnızca okur)
   sshConfigHosts: () => invoke<SshConfigHost[]>("ssh_config_hosts"),
   importFilezilla: (path?: string | null) => invoke<ImportedHost[]>("import_filezilla", { path: path ?? null }),
   importMobaxterm: (path: string) => invoke<ImportedHost[]>("import_mobaxterm", { path }),
+  importPutty: (path: string) => invoke<ImportedHost[]>("import_putty", { path }),
+
+  // SSH anahtar üretici ve ssh-copy-id
+  sshKeygen: (name: string, passphrase?: string | null) =>
+    invoke<GeneratedKey>("ssh_keygen", { name, passphrase: passphrase ?? null }),
+  sshCopyId: (connId: string, pubKeyPath: string) => invoke<void>("ssh_copy_id", { connId, pubKeyPath }),
+
+  // Seri port oturumları
+  serialPorts: () => invoke<string[]>("serial_ports"),
+  serialOpen: (port: string, baud: number, onOutput: (data: Uint8Array) => void) =>
+    invoke<string>("serial_open", { port, baud, onData: outputChannel(onOutput) }),
+
+  // Harici URL açıcı (yalnızca http/https)
+  openExternalUrl: (url: string) => invoke<void>("open_external_url", { url }),
+
+  // SFTP görsel önizleme, uzak arama ve arşivleme
+  sftpReadBytes: (connId: string, path: string) => invoke<string>("sftp_read_bytes", { connId, path }),
+  sshRemoteFind: (connId: string, dir: string, query: string) =>
+    invoke<string[]>("ssh_remote_find", { connId, dir, query }),
+  sshRemoteArchive: (connId: string, dir: string, names: string[], archiveName: string) =>
+    invoke<void>("ssh_remote_archive", { connId, dir, names, archiveName }),
+  sshRemoteExtract: (connId: string, archivePath: string, destDir: string) =>
+    invoke<void>("ssh_remote_extract", { connId, archivePath, destDir }),
 
   // Sunucu durumu (exec kanalıyla /proc okunur)
   sshStats: (connId: string) => invoke<ServerStats>("ssh_stats", { connId }),

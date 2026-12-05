@@ -19,5 +19,9 @@
   "snippets.searchPlaceholder": "Filter snippets…",
   "snippets.noMatch": "No matching snippets.",
   "snippets.confirmBroadcast": "Broadcast to all panes?",
-  "snippets.broadcastRun": "Run"
+  "snippets.broadcastRun": "Run",
+  "snippets.varsHelp": "Snippet ini memiliki variabel. Nilainya diketik ke terminal apa adanya.",
+  "snippets.varsHint": "Gunakan {{name}} untuk nilai yang ditanyakan setiap kali.",
+  "snippets.varsRun": "Kirim",
+  "snippets.varsTitle": "Isi nilai"
 }

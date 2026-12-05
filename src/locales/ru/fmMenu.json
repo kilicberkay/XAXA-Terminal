@@ -12,5 +12,8 @@
   "fmMenu.newFolder": "Новая папка",
   "fmMenu.refresh": "Обновить",
   "fmMenu.queue": "Добавить в очередь",
-  "fmMenu.newFile": "New file"
+  "fmMenu.newFile": "New file",
+  "fmMenu.compress": "Сжать (.tar.gz)",
+  "fmMenu.extractHere": "Распаковать сюда",
+  "fmMenu.preview": "Просмотр"
 }

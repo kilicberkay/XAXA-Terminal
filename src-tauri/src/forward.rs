@@ -1,4 +1,4 @@
-//! Port yönlendirme: yerel (-L) ve dinamik SOCKS5 (-D), SSH direct-tcpip kanalları üzerinden.
+//! Port yönlendirme: yerel (-L), uzak/ters (-R) ve dinamik SOCKS5 (-D), SSH direct-tcpip ve tcpip-forward üzerinden.
 use std::collections::HashMap;
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
@@ -18,17 +18,19 @@ use crate::types::CmdResult;
 #[serde(rename_all = "camelCase")]
 pub enum ForwardKind {
     Local,
+    #[serde(rename = "remote")]
+    Remote,
     Dynamic,
 }
 
 #[derive(Deserialize, Serialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct ForwardSpec {
-    kind: ForwardKind,
-    bind_host: String,
-    bind_port: u32,
-    dest_host: Option<String>,
-    dest_port: Option<u32>,
+    pub(crate) kind: ForwardKind,
+    pub(crate) bind_host: String,
+    pub(crate) bind_port: u32,
+    pub(crate) dest_host: Option<String>,
+    pub(crate) dest_port: Option<u32>,
 }
 
 #[derive(Serialize, Clone)]
@@ -39,14 +41,46 @@ pub struct ActiveForward {
     spec: ForwardSpec,
 }
 
+enum EntryKind {
+    LocalTask(JoinHandle<()>),
+    Remote {
+        handle: Arc<SshHandle>,
+        bind_host: String,
+        bind_port: u32,
+    },
+}
+
 struct Entry {
     info: ActiveForward,
-    task: JoinHandle<()>,
+    kind: EntryKind,
 }
+
+type RemoteKey = (String, String, u32);
 
 #[derive(Default)]
 pub struct ForwardState {
     inner: Mutex<HashMap<String, Entry>>,
+    /// Uzak (-R) yönlendirme hedefleri: (conn_id, bind_host, bind_port) -> (dest_host, dest_port).
+    remote_targets: Mutex<HashMap<RemoteKey, (String, u16)>>,
+}
+
+impl ForwardState {
+    /// ssh.rs `server_channel_open_forwarded_tcpip` tarafından çağrılır: uzak bağlantı için yerel hedefi bulur.
+    pub(crate) fn lookup_remote(
+        &self,
+        conn_id: &str,
+        connected_address: &str,
+        connected_port: u32,
+    ) -> Option<(String, u16)> {
+        let targets = self.remote_targets.lock().unwrap();
+        if let Some(dest) = targets.get(&(conn_id.to_string(), connected_address.to_string(), connected_port)) {
+            return Some(dest.clone());
+        }
+        targets
+            .iter()
+            .find(|((cid, _, port), _)| cid == conn_id && *port == connected_port)
+            .map(|(_, dest)| dest.clone())
+    }
 }
 
 #[derive(Serialize, Clone)]
@@ -58,6 +92,11 @@ struct ForwardClosed<'a> {
 
 /// ssh.rs bağlantı kapandığında çağırır: bu bağlantının tüm yönlendirmelerini durdurur.
 pub fn drop_conn(app: &AppHandle, state: &ForwardState, conn_id: &str) {
+    state
+        .remote_targets
+        .lock()
+        .unwrap()
+        .retain(|(cid, _, _), _| cid != conn_id);
     let mut map = state.inner.lock().unwrap();
     let ids: Vec<String> = map
         .iter()
@@ -66,14 +105,22 @@ pub fn drop_conn(app: &AppHandle, state: &ForwardState, conn_id: &str) {
         .collect();
     for id in ids {
         if let Some(e) = map.remove(&id) {
-            e.task.abort();
-            // Olay, dinleyici (port) gerçekten kapandıktan sonra yayılır.
             let app = app.clone();
-            tauri::async_runtime::spawn(async move {
-                let _ = e.task.await;
-                let error = Some("err.ssh.closed".into());
-                let _ = app.emit("forward-closed", ForwardClosed { forward_id: &id, error });
-            });
+            match e.kind {
+                EntryKind::LocalTask(task) => {
+                    task.abort();
+                    // Olay, dinleyici (port) gerçekten kapandıktan sonra yayılır.
+                    tauri::async_runtime::spawn(async move {
+                        let _ = task.await;
+                        let error = Some("err.ssh.closed".into());
+                        let _ = app.emit("forward-closed", ForwardClosed { forward_id: &id, error });
+                    });
+                }
+                EntryKind::Remote { .. } => {
+                    let error = Some("err.ssh.closed".into());
+                    let _ = app.emit("forward-closed", ForwardClosed { forward_id: &id, error });
+                }
+            }
         }
     }
 }
@@ -92,7 +139,11 @@ pub async fn forward_start(
     conn_id: String,
     mut spec: ForwardSpec,
 ) -> CmdResult<String> {
-    let bind_port = port(Some(spec.bind_port))?;
+    let bind_port: u16 = if spec.kind == ForwardKind::Remote && spec.bind_port == 0 {
+        0
+    } else {
+        port(Some(spec.bind_port))?
+    };
     let bind_ip: IpAddr = match spec.bind_host.trim() {
         "" | "localhost" => IpAddr::V4(Ipv4Addr::LOCALHOST),
         h => h
@@ -101,7 +152,7 @@ pub async fn forward_start(
     };
     spec.bind_host = bind_ip.to_string();
     let dest = match spec.kind {
-        ForwardKind::Local => {
+        ForwardKind::Local | ForwardKind::Remote => {
             let host = spec.dest_host.clone().unwrap_or_default();
             if !ssh::valid_host(&host) {
                 return Err("err.forward.target".into());
@@ -111,6 +162,79 @@ pub async fn forward_start(
         ForwardKind::Dynamic => None,
     };
     let handle = ssh_state.handle(&conn_id)?;
+
+    if spec.kind == ForwardKind::Remote {
+        let (dest_host, dest_port) = dest.expect("remote forward requires target");
+        let requested_port = u32::from(bind_port);
+        if requested_port > 0 {
+            fwd_state.remote_targets.lock().unwrap().insert(
+                (conn_id.clone(), spec.bind_host.clone(), requested_port),
+                (dest_host.clone(), dest_port),
+            );
+        }
+        let returned_port = match handle.tcpip_forward(&spec.bind_host, requested_port).await {
+            Ok(p) => p,
+            Err(e) => {
+                if requested_port > 0 {
+                    fwd_state
+                        .remote_targets
+                        .lock()
+                        .unwrap()
+                        .remove(&(conn_id.clone(), spec.bind_host.clone(), requested_port));
+                }
+                return Err(crate::err!(
+                    "err.forward.listen",
+                    addr = format!("{}:{}", spec.bind_host, requested_port),
+                    error = e
+                ));
+            }
+        };
+        let actual_port = if requested_port == 0 || returned_port > 0 {
+            returned_port
+        } else {
+            requested_port
+        };
+        if actual_port != requested_port {
+            let mut targets = fwd_state.remote_targets.lock().unwrap();
+            if requested_port > 0 {
+                targets.remove(&(conn_id.clone(), spec.bind_host.clone(), requested_port));
+            }
+            targets.insert(
+                (conn_id.clone(), spec.bind_host.clone(), actual_port),
+                (dest_host, dest_port),
+            );
+        }
+        spec.bind_port = actual_port;
+
+        let id = uuid::Uuid::new_v4().to_string();
+        let bind_host = spec.bind_host.clone();
+        fwd_state.inner.lock().unwrap().insert(
+            id.clone(),
+            Entry {
+                info: ActiveForward {
+                    id: id.clone(),
+                    conn_id: conn_id.clone(),
+                    spec,
+                },
+                kind: EntryKind::Remote {
+                    handle: handle.clone(),
+                    bind_host: bind_host.clone(),
+                    bind_port: actual_port,
+                },
+            },
+        );
+        if ssh_state.handle(&conn_id).is_err() || handle.is_closed() {
+            fwd_state.inner.lock().unwrap().remove(&id);
+            fwd_state
+                .remote_targets
+                .lock()
+                .unwrap()
+                .remove(&(conn_id, bind_host.clone(), actual_port));
+            let _ = handle.cancel_tcpip_forward(bind_host, actual_port).await;
+            return Err("err.ssh.notFound".into());
+        }
+        return Ok(id);
+    }
 
     let listener = TcpListener::bind((bind_ip, bind_port))
         .await
@@ -148,16 +272,20 @@ pub async fn forward_start(
                     conn_id: conn_id.clone(),
                     spec,
                 },
-                task,
+                kind: EntryKind::LocalTask(task),
             },
         );
     }
     // bind sırasında SSH bağlantısı kapandıysa yönlendirmeyi temizle.
     if ssh_state.handle(&conn_id).is_err() || handle_check.is_closed() {
         let entry = fwd_state.inner.lock().unwrap().remove(&id);
-        if let Some(e) = entry {
-            e.task.abort();
-            let _ = e.task.await;
+        if let Some(Entry {
+            kind: EntryKind::LocalTask(task),
+            ..
+        }) = entry
+        {
+            task.abort();
+            let _ = task.await;
         }
         return Err("err.ssh.notFound".into());
     }
@@ -306,9 +434,25 @@ async fn serve_socks(mut sock: TcpStream, peer: SocketAddr, handle: &SshHandle) 
 pub async fn forward_stop(fwd_state: State<'_, ForwardState>, forward_id: String) -> CmdResult<()> {
     let entry = fwd_state.inner.lock().unwrap().remove(&forward_id);
     if let Some(e) = entry {
-        e.task.abort();
-        // abort eşzamansızdır; dinleyici görevle düşer. Beklenmezse aynı port hemen yeniden açılamaz.
-        let _ = e.task.await;
+        match e.kind {
+            EntryKind::LocalTask(task) => {
+                task.abort();
+                // abort eşzamansızdır; dinleyici görevle düşer. Beklenmezse aynı port hemen yeniden açılamaz.
+                let _ = task.await;
+            }
+            EntryKind::Remote {
+                handle,
+                bind_host,
+                bind_port,
+            } => {
+                fwd_state
+                    .remote_targets
+                    .lock()
+                    .unwrap()
+                    .remove(&(e.info.conn_id, bind_host.clone(), bind_port));
+                let _ = handle.cancel_tcpip_forward(bind_host, bind_port).await;
+            }
+        }
     }
     Ok(())
 }

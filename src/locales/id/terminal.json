@@ -56,5 +56,13 @@
   "terminal.noConnection": "Tidak ada koneksi",
   "terminal.filePanelWidth": "Lebar panel berkas",
   "terminal.multilinePasteTitle": "Paste {count} lines?",
-  "terminal.scrollToBottom": "Scroll to bottom"
+  "terminal.scrollToBottom": "Scroll to bottom",
+  "terminal.choosePublicKey": "Pilih kunci publik (.pub)",
+  "terminal.installPublicKey": "Pasang kunci publik",
+  "terminal.installPublicKeyTitle": "Pasang kunci publik di server ini (ssh-copy-id)",
+  "terminal.paneDivider": "Ubah ukuran panel",
+  "terminal.publicKeyFilter": "Kunci publik",
+  "terminal.publicKeyInstalled": "Kunci publik ditambahkan ke ~/.ssh/authorized_keys",
+  "terminal.restorePane": "Pulihkan panel",
+  "terminal.zoomPane": "Maksimalkan panel"
 }
