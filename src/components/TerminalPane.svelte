@@ -228,6 +228,11 @@
     return { ...(ui.dark ? DARK : LIGHT), background: bg, cursorAccent: bg };
   }
 
+  // Programların sabit RGB renkleri (ör. Claude Code'un koyu teması) açık zeminde soluk kalmasın; 4.5 = WCAG AA
+  function xtermContrast(): number {
+    return settings.terminalScheme === "default" && !ui.dark ? 4.5 : 1;
+  }
+
   const schemeBg = $derived(
     settings.terminalScheme === "default" ? undefined : SCHEMES[settings.terminalScheme].background,
   );
@@ -456,6 +461,7 @@
         cursorStyle: settings.cursorStyle,
         cursorBlink: settings.cursorBlink,
         theme: xtermTheme(),
+        minimumContrastRatio: xtermContrast(),
         // Arama dekorasyonları (eşleşme vurgusu ve sayacı) önerilen API'yi kullanır
         allowProposedApi: true,
       });
@@ -658,6 +664,7 @@
     term.options.cursorStyle = cursorStyle;
     term.options.cursorBlink = cursorBlink;
     term.options.theme = xtermTheme();
+    term.options.minimumContrastRatio = xtermContrast();
     refit();
   });
 
