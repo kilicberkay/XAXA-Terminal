@@ -159,6 +159,20 @@ impl SshState {
             .ok_or_else(|| "err.ssh.notFound".to_string())
     }
 
+    pub fn drop_all(app: &AppHandle) {
+        let ids: Vec<String> = app
+            .state::<SshState>()
+            .conns
+            .lock()
+            .unwrap()
+            .keys()
+            .cloned()
+            .collect();
+        for id in ids {
+            close_conn(app, &id, None);
+        }
+    }
+
     fn insert_pending(&self, key_id: PendingKey, key: PublicKey) {
         let seq = self.pending_seq.fetch_add(1, Ordering::Relaxed);
         let mut pending = self.pending.lock().unwrap();
@@ -177,17 +191,18 @@ impl SshState {
 
 // ---------- known_hosts ----------
 
-/// OpenSSH biçimi: 22 dışındaki portlar `[host]:port`.
+/// OpenSSH biçimi: 22 dışındaki portlar `[host]:port` (küçük harf).
 fn host_pattern(host: &str, port: u16) -> String {
+    let host = host.to_ascii_lowercase();
     if port == 22 {
-        host.to_string()
+        host
     } else {
         format!("[{host}]:{port}")
     }
 }
 
 /// OpenSSH `|1|base64_salt|base64_hash` hashlenmiş known_hosts girdisini eşler (HMAC-SHA1).
-fn matches_hashed_host(entry: &str, pattern: &str) -> bool {
+pub(crate) fn matches_hashed_host(entry: &str, pattern: &str) -> bool {
     let Some(rest) = entry.strip_prefix("|1|") else {
         return false;
     };
@@ -300,8 +315,12 @@ fn hmac_sha1(key: &[u8], data: &[u8]) -> [u8; 20] {
     sha1(&outer)
 }
 
-fn host_token_matches(token: &str, pattern: &str) -> bool {
-    token == pattern || matches_hashed_host(token, pattern)
+pub(crate) fn host_token_matches(token: &str, pattern: &str) -> bool {
+    if token.starts_with('|') {
+        matches_hashed_host(token, pattern)
+    } else {
+        token.eq_ignore_ascii_case(pattern)
+    }
 }
 
 fn line_matches(line: &str, pattern: &str) -> bool {
@@ -353,7 +372,11 @@ enum HostStatus {
 fn classify(stored: &[PublicKey], key: &PublicKey) -> HostStatus {
     if stored.iter().any(|k| k.key_data() == key.key_data()) {
         HostStatus::Trusted
-    } else if let Some(prev) = stored.iter().find(|k| k.algorithm() == key.algorithm()) {
+    } else if let Some(prev) = stored
+        .iter()
+        .find(|k| k.algorithm() == key.algorithm())
+        .or_else(|| stored.first())
+    {
         HostStatus::Changed(fingerprint(prev))
     } else {
         HostStatus::Unknown
@@ -451,15 +474,18 @@ impl client::Handler for Client {
             reply.reject(russh::ChannelOpenFailure::AdministrativelyProhibited).await;
             return Ok(());
         }
-        let target = self
-            .app
-            .state::<forward::ForwardState>()
-            .lookup_remote(&self.conn_id, connected_address, connected_port);
-        let Some((dest_host, dest_port, mut cancel)) = target else {
-            reply.reject(russh::ChannelOpenFailure::AdministrativelyProhibited).await;
-            return Ok(());
-        };
+        let app = self.app.clone();
+        let conn_id = self.conn_id.clone();
+        let connected_address = connected_address.to_string();
         tokio::spawn(async move {
+            let target = app
+                .state::<forward::ForwardState>()
+                .lookup_remote_wait(&conn_id, &connected_address, connected_port)
+                .await;
+            let Some((dest_host, dest_port, mut cancel)) = target else {
+                reply.reject(russh::ChannelOpenFailure::AdministrativelyProhibited).await;
+                return;
+            };
             let conn = tokio::time::timeout(
                 Duration::from_secs(15),
                 tokio::net::TcpStream::connect((dest_host.as_str(), dest_port)),
@@ -654,12 +680,30 @@ impl Hop {
                     return Err("err.profile.keyPath".into());
                 }
                 let path = expand_tilde(raw_path.trim(), home);
+                const MAX_KEY_FILE_BYTES: u64 = 1 << 20;
+                let key_path = path.clone();
+                let raw_bytes = tokio::task::spawn_blocking(move || {
+                    crate::types::read_bytes_capped(&key_path, MAX_KEY_FILE_BYTES)
+                })
+                .await
+                .map_err(|e| crate::err!("err.ssh.keyFileRead", error = e))?
+                .map_err(|e| match e {
+                    crate::types::ReadCappedErr::NotFile => "err.fs.invalidPath".to_string(),
+                    crate::types::ReadCappedErr::TooBig => "err.sftp.tooBig".to_string(),
+                    crate::types::ReadCappedErr::Io(io) => crate::err!("err.ssh.keyFileRead", error = io),
+                })?;
+                let raw_bytes = Zeroizing::new(raw_bytes);
                 let text = Zeroizing::new(
-                    tokio::fs::read_to_string(&path)
-                        .await
+                    String::from_utf8(raw_bytes.to_vec())
                         .map_err(|e| crate::err!("err.ssh.keyFileRead", error = e))?,
                 );
-                match russh::keys::decode_secret_key(&text, None) {
+                let text_for_decode = text.clone();
+                let first_decode = tokio::task::spawn_blocking(move || {
+                    russh::keys::decode_secret_key(&text_for_decode, None)
+                })
+                .await
+                .map_err(|e| crate::err!("err.ssh.keyParse", error = e))?;
+                match first_decode {
                     Ok(k) => Ok((Creds::Key(Arc::new(k)), None)),
                     Err(e) if !looks_encrypted(&text, &e) => Err(crate::err!("err.ssh.keyParse", error = e).into()),
                     Err(_) => {
@@ -670,7 +714,14 @@ impl Hop {
                                 .await
                                 .ok_or_else(|| need("passphrase"))?,
                         };
-                        let Ok(k) = russh::keys::decode_secret_key(&text, Some(&pass)) else {
+                        let text_for_pass = text.clone();
+                        let pass_for_decode = pass.clone();
+                        let decoded = tokio::task::spawn_blocking(move || {
+                            russh::keys::decode_secret_key(&text_for_pass, Some(&pass_for_decode))
+                        })
+                        .await
+                        .map_err(|e| crate::err!("err.ssh.keyParse", error = e))?;
+                        let Ok(k) = decoded else {
                             return Err(Stop::Result(ConnectResult::AuthFailed {
                                 message: "err.ssh.badPassphrase".into(),
                                 hop: label,
@@ -1073,7 +1124,7 @@ async fn keyboard_interactive(
                 prompts,
             } => (name, instructions, prompts),
         };
-        let answers = match (pass, prompts.as_slice()) {
+        let mut answers = match (pass, prompts.as_slice()) {
             (_, []) => Zeroizing::new(Vec::new()),
             (Some(pass), [p]) if first && !p.echo && looks_like_password(&p.prompt) => {
                 Zeroizing::new(vec![pass.to_string()])
@@ -1092,7 +1143,7 @@ async fn keyboard_interactive(
         };
         first &= answers.is_empty();
         resp = h
-            .authenticate_keyboard_interactive_respond(answers.to_vec())
+            .authenticate_keyboard_interactive_respond(std::mem::take(&mut *answers))
             .await
             .map_err(err)?;
     }
@@ -1427,6 +1478,16 @@ mod tests {
         assert_eq!(classify(&stored, &key(K2)), HostStatus::Changed(fingerprint(&key(K1))));
         assert_eq!(classify(&[], &key(K2)), HostStatus::Unknown);
         assert!(fingerprint(&key(K1)).starts_with("SHA256:"));
+
+        // Farklı algoritma (Ed25519 kayıtlıyken ECDSA gelmesi) Unknown'a düşmemeli, Changed olmalı.
+        const K_ECDSA: &str = "ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBEmKSENjQEezOmxkZMy7opKgwFB9nkt5YRrYMjNuG5N87uRgg6CLrbo5wAdT/y6v0mKV0U2w0WZ2YB/++Tpockg=";
+        let other_algo = key(K_ECDSA);
+        assert_eq!(classify(&stored, &other_algo), HostStatus::Changed(fingerprint(&key(K1))));
+
+        // Büyük/küçük harf duyarsız eşleşme
+        let upper = format!("Example.COM {K1}\n@revoked [EX.COM]:2222 {K2}\n");
+        assert_eq!(stored_keys(&upper, "example.com", 22).len(), 1);
+        assert_eq!(revoked_keys(&upper, "ex.com", 2222).len(), 1);
     }
 
     #[test]

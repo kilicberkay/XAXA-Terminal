@@ -63,6 +63,47 @@ pub struct ForwardState {
     inner: Mutex<HashMap<String, Entry>>,
     /// Uzak (-R) yönlendirme hedefleri: (conn_id, bind_host, bind_port) -> (dest_host, dest_port, cancel_tx).
     remote_targets: Mutex<HashMap<RemoteKey, RemoteTarget>>,
+    /// Port 0 ile açılmakta olan -R istekleri: bekleyen sayı + bildirim (yarış önleme).
+    pending_remote: Mutex<HashMap<String, (usize, Arc<tokio::sync::Notify>)>>,
+}
+
+struct PendingRemoteGuard<'a> {
+    state: &'a ForwardState,
+    conn_id: String,
+}
+
+impl<'a> PendingRemoteGuard<'a> {
+    fn enter(state: &'a ForwardState, conn_id: &str) -> Self {
+        let mut map = state.pending_remote.lock().unwrap();
+        let entry = map
+            .entry(conn_id.to_string())
+            .or_insert_with(|| (0, Arc::new(tokio::sync::Notify::new())));
+        entry.0 += 1;
+        Self {
+            state,
+            conn_id: conn_id.to_string(),
+        }
+    }
+}
+
+impl Drop for PendingRemoteGuard<'_> {
+    fn drop(&mut self) {
+        let notify = {
+            let mut map = self.state.pending_remote.lock().unwrap();
+            let mut notify = None;
+            if let Some(entry) = map.get_mut(&self.conn_id) {
+                entry.0 = entry.0.saturating_sub(1);
+                notify = Some(entry.1.clone());
+                if entry.0 == 0 {
+                    map.remove(&self.conn_id);
+                }
+            }
+            notify
+        };
+        if let Some(n) = notify {
+            n.notify_waiters();
+        }
+    }
 }
 
 impl ForwardState {
@@ -83,6 +124,35 @@ impl ForwardState {
             .iter()
             .find(|((cid, _, port), _)| cid == conn_id && *port == connected_port)
             .map(|(_, (host, port, cancel))| (host.clone(), *port, cancel.subscribe()))
+    }
+
+    /// Port 0 ile açılmakta olan bir `-R` isteği tamamlanana kadar bekleyip hedefi arar.
+    pub(crate) async fn lookup_remote_wait(
+        &self,
+        conn_id: &str,
+        connected_address: &str,
+        connected_port: u32,
+    ) -> Option<(String, u16, tokio::sync::watch::Receiver<bool>)> {
+        loop {
+            if let Some(found) = self.lookup_remote(conn_id, connected_address, connected_port) {
+                return Some(found);
+            }
+            let notify = {
+                let map = self.pending_remote.lock().unwrap();
+                map.get(conn_id).map(|(_, n)| n.clone())
+            };
+            let n = notify?;
+            let notified = n.notified();
+            if let Some(found) = self.lookup_remote(conn_id, connected_address, connected_port) {
+                return Some(found);
+            }
+            if tokio::time::timeout(std::time::Duration::from_secs(5), notified)
+                .await
+                .is_err()
+            {
+                return self.lookup_remote(conn_id, connected_address, connected_port);
+            }
+        }
     }
 }
 
@@ -159,6 +229,9 @@ pub async fn forward_start(
             .parse()
             .map_err(|_| "err.forward.bindHost")?,
     };
+    if spec.kind == ForwardKind::Dynamic && !bind_ip.is_loopback() {
+        return Err("err.forward.bindHost".into());
+    }
     spec.bind_host = bind_ip.to_string();
     let dest = match spec.kind {
         ForwardKind::Local | ForwardKind::Remote => {
@@ -187,6 +260,11 @@ pub async fn forward_start(
             }
             targets.insert(key, (dest_host.clone(), dest_port, cancel_tx.clone()));
         }
+        let _pending_guard = if requested_port == 0 {
+            Some(PendingRemoteGuard::enter(&fwd_state, &conn_id))
+        } else {
+            None
+        };
         let returned_port = match handle.tcpip_forward(&spec.bind_host, requested_port).await {
             Ok(p) => p,
             Err(e) => {
@@ -209,16 +287,37 @@ pub async fn forward_start(
         } else {
             requested_port
         };
-        if actual_port != requested_port {
-            let mut targets = fwd_state.remote_targets.lock().unwrap();
-            if requested_port > 0 {
-                targets.remove(&(conn_id.clone(), spec.bind_host.clone(), requested_port));
-            }
-            targets.insert(
-                (conn_id.clone(), spec.bind_host.clone(), actual_port),
-                (dest_host, dest_port, cancel_tx),
-            );
+        if actual_port == 0 || actual_port > u32::from(u16::MAX) {
+            let _ = handle.cancel_tcpip_forward(&spec.bind_host, actual_port).await;
+            return Err(crate::err!(
+                "err.forward.listen",
+                addr = format!("{}:{}", spec.bind_host, requested_port),
+                error = "invalid remote port"
+            ));
         }
+        if actual_port != requested_port {
+            let occupied = {
+                let mut targets = fwd_state.remote_targets.lock().unwrap();
+                if requested_port > 0 {
+                    targets.remove(&(conn_id.clone(), spec.bind_host.clone(), requested_port));
+                }
+                let key = (conn_id.clone(), spec.bind_host.clone(), actual_port);
+                if let std::collections::hash_map::Entry::Vacant(e) = targets.entry(key) {
+                    e.insert((dest_host, dest_port, cancel_tx));
+                    false
+                } else {
+                    true
+                }
+            };
+            if occupied {
+                let _ = handle.cancel_tcpip_forward(&spec.bind_host, actual_port).await;
+                return Err(crate::err!(
+                    "err.forward.inUse",
+                    addr = format!("{}:{}", spec.bind_host, actual_port)
+                ));
+            }
+        }
+        drop(_pending_guard);
         spec.bind_port = actual_port;
 
         let id = uuid::Uuid::new_v4().to_string();
@@ -309,13 +408,19 @@ pub async fn forward_start(
 
 /// Görev iptal edildiğinde JoinSet düşer ve tüm bağlantı görevleri de iptal olur.
 async fn run_listener(listener: TcpListener, handle: Arc<SshHandle>, dest: Option<(String, u16)>) -> String {
+    const MAX_FORWARD_CONNS: usize = 128;
+    let sem = Arc::new(tokio::sync::Semaphore::new(MAX_FORWARD_CONNS));
     let mut conns = JoinSet::new();
     loop {
+        let Ok(permit) = sem.clone().acquire_owned().await else {
+            return String::new();
+        };
         tokio::select! {
             r = listener.accept() => match r {
                 Ok((sock, peer)) => {
                     let (handle, dest) = (handle.clone(), dest.clone());
                     conns.spawn(async move {
+                        let _permit = permit;
                         let _ = match dest {
                             Some((host, port)) => serve_local(sock, peer, &handle, host, port).await,
                             None => serve_socks(sock, peer, &handle).await,

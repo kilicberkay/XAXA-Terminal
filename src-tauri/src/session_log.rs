@@ -173,6 +173,18 @@ pub fn stop(term_id: &str) -> CmdResult<()> {
     Ok(())
 }
 
+pub fn stop_all() {
+    let entries: Vec<Arc<LogHandle>> = {
+        let mut logs = LOGS.lock().unwrap();
+        let list = logs.drain().map(|(_, e)| e).collect();
+        ACTIVE.store(0, Ordering::Relaxed);
+        list
+    };
+    for entry in entries {
+        let _ = finish_handle(&entry);
+    }
+}
+
 #[tauri::command]
 pub fn session_log_stop(term_id: String) -> CmdResult<()> {
     stop(&term_id)

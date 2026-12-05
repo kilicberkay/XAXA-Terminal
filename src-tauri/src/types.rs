@@ -26,6 +26,34 @@ pub struct FileEntry {
 /// Komut hatası: kullanıcıya gösterilecek kısa mesaj; arayüzde çevrilen `err!` anahtarı ya da düz metin.
 pub type CmdResult<T> = Result<T, String>;
 
+/// Sınırlı dosya okuma hatası (TOCTOU önlemek için önce açılır, fd üzerinde `fstat` ve `.take()` uygulanır).
+pub enum ReadCappedErr {
+    NotFile,
+    TooBig,
+    Io(std::io::Error),
+}
+
+/// Dosyayı açıp fd üzerinde normal dosya olduğunu ve `limit` baytı aşmadığını doğrulayarak okur.
+pub fn read_bytes_capped(path: &std::path::Path, limit: u64) -> Result<Vec<u8>, ReadCappedErr> {
+    use std::io::Read;
+    let file = std::fs::File::open(path).map_err(ReadCappedErr::Io)?;
+    let meta = file.metadata().map_err(ReadCappedErr::Io)?;
+    if !meta.is_file() {
+        return Err(ReadCappedErr::NotFile);
+    }
+    if meta.len() > limit {
+        return Err(ReadCappedErr::TooBig);
+    }
+    let mut buf = Vec::with_capacity(usize::try_from(meta.len().min(limit)).unwrap_or(0));
+    file.take(limit.saturating_add(1))
+        .read_to_end(&mut buf)
+        .map_err(ReadCappedErr::Io)?;
+    if buf.len() as u64 > limit {
+        return Err(ReadCappedErr::TooBig);
+    }
+    Ok(buf)
+}
+
 /// Arayüzde çevrilen hata metni: `err.<anahtar>` ya da `err.<anahtar>|{"ad":"değer"}`
 /// (src/lib/i18n.svelte.ts translateError; sözlük src/locales/*/err.json).
 pub fn tr_err(key: &str, params: &[(&str, &dyn std::fmt::Display)]) -> String {

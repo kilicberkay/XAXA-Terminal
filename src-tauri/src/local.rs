@@ -122,15 +122,25 @@ impl TermHandle for LocalTerm {
     }
 
     fn close(&self) {
+        // Master PTY hemen bırakılır: çekirdek ön plan süreç grubuna SIGHUP gönderir (Windows'ta ConPTY kapanır).
+        if let Ok(mut master) = self.master.lock() {
+            master.take();
+        }
         if let Ok(mut killer) = self.killer.lock()
             && let Some(k) = killer.as_mut()
         {
             // Süreç zaten bitmişse hata beklenir; sonuç waiter iş parçacığından gelir.
             let _ = k.kill();
         }
-        // SIGHUP'u yok sayan kabuk (trap '' HUP) süreç, PTY ve iş parçacığı sızdırmasın.
+        // SIGHUP'u yok sayan kabuk (trap '' HUP) veya arka plan çocuk süreçleri yetim kalmasın.
         #[cfg(unix)]
         if let Some(pid) = self.pid {
+            let pgrp = format!("-{pid}");
+            let _ = std::process::Command::new("/bin/kill")
+                .args(["-HUP", "--", &pgrp])
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status();
             let killer = self.killer.clone();
             std::thread::spawn(move || {
                 std::thread::sleep(std::time::Duration::from_secs(2));
@@ -138,7 +148,12 @@ impl TermHandle for LocalTerm {
                 if let Ok(k) = killer.lock()
                     && k.is_some()
                 {
-                    let _ = std::process::Command::new("kill").args(["-KILL", &pid.to_string()]).status();
+                    let pid_str = pid.to_string();
+                    let _ = std::process::Command::new("/bin/kill")
+                        .args(["-KILL", "--", &pgrp, &pid_str])
+                        .stdout(std::process::Stdio::null())
+                        .stderr(std::process::Stdio::null())
+                        .status();
                 }
             });
         }
