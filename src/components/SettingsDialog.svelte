@@ -62,7 +62,7 @@
       icon: "terminal",
       label: () => t("settings.terminal"),
       keywords: () =>
-        `${t("settings.terminal")} ${t("settings.fontSize")} ${tr("settings.fontFamily", "Font family")} ${tr("settings.terminalScheme", "Color scheme")} ${t("settings.scrollback")} ${t("settings.cursorStyle")} ${t("settings.cursorBlink")} ${t("settings.copyOnSelect")} ${t("settingsTransfer.rightClickPaste")} ${tr("settings.confirmMultilinePaste", "Confirm multi-line paste")} font color scheme scrollback cursor paste`,
+        `${t("settings.terminal")} ${t("settings.fontSize")} ${tr("settings.fontFamily", "Font family")} ${tr("settings.terminalScheme", "Color scheme")} ${t("settings.scrollback")} ${t("settings.cursorStyle")} ${t("settings.cursorBlink")} ${t("settings.copyOnSelect")} ${t("settingsTransfer.rightClickPaste")} ${tr("settings.confirmMultilinePaste", "Confirm multi-line paste")} ${t("settings.defaultShell")} font color scheme scrollback cursor paste shell wsl powershell bash`,
     },
     {
       id: "files",
@@ -326,6 +326,21 @@
                 {/each}
               </select>
             </div>
+          </div>
+
+          <div>
+            <label class="label" for="st-default-shell">{t("settings.defaultShell")}</label>
+            <select id="st-default-shell" class="field w-72" aria-describedby="st-default-shell-help" bind:value={settings.defaultShell}>
+              <option value="">{t("settings.defaultShellSystem")}</option>
+              {#each app.shells as s (s.id)}
+                <option value={s.id}>{s.name}</option>
+              {/each}
+              <!-- Kayıtlı kabuk artık bulunamıyorsa seçim sessizce değişmesin -->
+              {#if settings.defaultShell && !app.shells.some((s) => s.id === settings.defaultShell)}
+                <option value={settings.defaultShell}>{t("settings.defaultShellMissing", { id: settings.defaultShell })}</option>
+              {/if}
+            </select>
+            <p id="st-default-shell-help" class="help">{t("settings.defaultShellHelp")}</p>
           </div>
 
           <div>

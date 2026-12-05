@@ -389,8 +389,10 @@ function addTab(init: Pick<Tab, "kind" | "title"> & Partial<Tab>): Tab {
 
 export const activeTab = (): Tab | undefined => app.tabs.find((t) => t.id === app.activeId);
 
+/** Kabuk verilmezse ayardaki varsayılan; o da yoksa (veya artık bulunmuyorsa) arka ucun ilk kabuğu */
 export function openLocal(shell: ShellInfo | null): void {
-  addTab({ kind: "local", title: shell?.name ?? tr("session.localTitle"), shell: shell?.path ?? null });
+  const s = shell ?? app.shells.find((x) => x.id === settings.defaultShell) ?? null;
+  addTab({ kind: "local", title: s?.name ?? tr("session.localTitle"), shell: s?.id ?? null });
 }
 
 /** Seri port terminali (aygıt tek sekmede açılabilir; ikinci açılış arka uçta hata verir) */
@@ -1163,8 +1165,10 @@ async function restoreSession(): Promise<void> {
       if (!s || typeof s !== "object") continue;
       let pending: Promise<void> = Promise.resolve();
       if (s.kind === "local") {
-        const path = typeof s.shell === "string" && s.shell ? s.shell : null;
-        openLocal(path ? (app.shells.find((x) => x.path === path) ?? { name: path.split(/[\\/]/).pop() || path, path }) : null);
+        // Kayıtta kabuk kimliği; eski kayıtlarda yolu (çoğu kabukta ikisi aynı)
+        const id = typeof s.shell === "string" && s.shell ? s.shell : null;
+        const known = id ? app.shells.find((x) => x.id === id) ?? app.shells.find((x) => x.path === id && !x.args.length) : null;
+        openLocal(id ? (known ?? { id, name: id.split(/[\\/]/).pop() || id, path: id, args: [] }) : null);
       } else if (s.kind === "forwards") {
         openForwards();
       } else if (s.kind === "serial") {

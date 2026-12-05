@@ -56,8 +56,8 @@ beforeEach(() => {
   Object.assign(app, {
     profiles: structuredClone(PROFILES),
     shells: [
-      { name: "bash", path: "/bin/bash" },
-      { name: "zsh", path: "/usr/bin/zsh" },
+      { id: "/bin/bash", name: "bash", path: "/bin/bash", args: [] },
+      { id: "/usr/bin/zsh", name: "zsh", path: "/usr/bin/zsh", args: [] },
     ],
     snippets: [],
     tabs: [],
