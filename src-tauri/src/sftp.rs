@@ -19,6 +19,9 @@ use crate::types::{CmdResult, EntryKind, FileEntry};
 
 pub(crate) const TEXT_LIMIT: u64 = 5 * 1024 * 1024;
 const CHUNK: usize = 256 * 1024;
+/// Klasör aktarımlarında bu boyutun altındaki dosyalar aynı SFTP oturumunda paralel aktarılır.
+const FOLDER_SMALL_MAX: u64 = 1024 * 1024;
+const FOLDER_WORKERS: usize = 6;
 const CANCELLED: &str = "err.sftp.cancelled";
 const PAUSED: &str = "err.transfer.paused";
 
@@ -143,9 +146,18 @@ pub(crate) async fn session(
     let res = cell
         .get_or_try_init(|| async {
             let ch = ssh::open_sftp_channel(ssh, conn_id).await?;
-            let s = SftpSession::new(ch.into_stream())
-                .await
-                .map_err(|e| crate::err!("err.sftp.start", error = e))?;
+            let s = SftpSession::new_with_config(
+                ch.into_stream(),
+                russh_sftp::client::Config {
+                    max_packet_len: 262_144,
+                    max_write_packet_len: 262_144,
+                    max_concurrent_reads: 64,
+                    max_concurrent_writes: 64,
+                    request_timeout_secs: 60,
+                },
+            )
+            .await
+            .map_err(|e| crate::err!("err.sftp.start", error = e))?;
             Ok::<_, String>(Arc::new(s))
         })
         .await
@@ -583,6 +595,40 @@ impl Progress<'_> {
     }
 }
 
+fn check_state(state: &AtomicU8) -> CmdResult<()> {
+    match state.load(Ordering::Relaxed) {
+        RUN => Ok(()),
+        CANCEL => Err(CANCELLED.into()),
+        _ => Err(PAUSED.into()),
+    }
+}
+
+fn add_shared_progress(
+    app: &AppHandle,
+    id: &str,
+    done: &AtomicU64,
+    last: &Mutex<Instant>,
+    total: u64,
+    n: u64,
+    current: &str,
+) {
+    let cur = done.fetch_add(n, Ordering::Relaxed) + n;
+    let mut guard = last.lock().unwrap();
+    if guard.elapsed() >= Duration::from_millis(100) {
+        *guard = Instant::now();
+        drop(guard);
+        let _ = app.emit(
+            "transfer-progress",
+            TransferProgress {
+                transfer_id: id,
+                done: cur,
+                total,
+                current,
+            },
+        );
+    }
+}
+
 async fn pump<R, W>(
     src: &mut R,
     dst: &mut W,
@@ -732,7 +778,98 @@ pub async fn sftp_download(
         for d in &plan.dirs {
             tokio::fs::create_dir_all(d).await.map_err(io_err)?;
         }
-        for (rp, lp, size) in &plan.files {
+        let saved_target = parts.lock().unwrap().get(id).and_then(|p| match p {
+            Part::Local { target, .. } => Some(target.clone()),
+            _ => None,
+        });
+        let (small_files, seq_files): (Vec<_>, Vec<_>) =
+            if plan.files.len() > 1 && limit.rate.load(Ordering::Relaxed) == 0 {
+                plan.files.iter().partition(|(_, lp, size)| {
+                    *size <= FOLDER_SMALL_MAX && saved_target.as_ref() != Some(lp)
+                })
+            } else {
+                (Vec::new(), plan.files.iter().collect())
+            };
+        if !small_files.is_empty() {
+            let done = Arc::new(AtomicU64::new(prog.done));
+            let last = Arc::new(Mutex::new(prog.last));
+            let sem = Arc::new(tokio::sync::Semaphore::new(FOLDER_WORKERS));
+            let mut set = tokio::task::JoinSet::new();
+            for (rp, lp, size) in small_files {
+                let s = s.clone();
+                let app = app.clone();
+                let id_owned = id.to_string();
+                let state = prog.state.clone();
+                let done = done.clone();
+                let last = last.clone();
+                let sem = sem.clone();
+                let total = prog.total;
+                let rp = rp.clone();
+                let lp = lp.clone();
+                let size = *size;
+                set.spawn(async move {
+                    let _permit = sem.acquire().await.map_err(|_| CANCELLED.to_string())?;
+                    check_state(&state)?;
+                    if resume
+                        && let Ok(m) = tokio::fs::symlink_metadata(&lp).await
+                        && m.is_file()
+                        && m.len() == size
+                    {
+                        add_shared_progress(&app, &id_owned, &done, &last, total, size, &rp);
+                        return Ok(());
+                    }
+                    let part = lp.with_file_name(format!(".xaxa-{}.part", Uuid::new_v4()));
+                    let r = async {
+                        let mut src = s.open(rp.as_str()).await.map_err(sftp_err)?;
+                        let mut dst = tokio::fs::File::create_new(&part).await.map_err(io_err)?;
+                        let mut buf = vec![0u8; CHUNK];
+                        loop {
+                            check_state(&state)?;
+                            let n = src.read(&mut buf).await.map_err(io_err)?;
+                            if n == 0 {
+                                break;
+                            }
+                            dst.write_all(&buf[..n]).await.map_err(io_err)?;
+                            add_shared_progress(&app, &id_owned, &done, &last, total, n as u64, &rp);
+                        }
+                        dst.shutdown().await.map_err(io_err)?;
+                        dst.sync_all().await.map_err(io_err)?;
+                        drop(dst);
+                        tokio::fs::rename(&part, &lp).await.map_err(io_err)
+                    }
+                    .await;
+                    if r.is_err() {
+                        let _ = tokio::fs::remove_file(&part).await;
+                    }
+                    r
+                });
+            }
+            let mut first_err: Option<String> = None;
+            while let Some(res) = set.join_next().await {
+                match res {
+                    Ok(Ok(())) => {}
+                    Ok(Err(e)) => {
+                        if first_err.is_none() {
+                            first_err = Some(e);
+                            set.abort_all();
+                        }
+                    }
+                    Err(e) if !e.is_cancelled() => {
+                        if first_err.is_none() {
+                            first_err = Some(e.to_string());
+                            set.abort_all();
+                        }
+                    }
+                    Err(_) => {}
+                }
+            }
+            prog.done = done.load(Ordering::Relaxed);
+            prog.last = *last.lock().unwrap();
+            if let Some(e) = first_err {
+                return Err(e);
+            }
+        }
+        for (rp, lp, size) in seq_files {
             prog.check()?;
             let saved = {
                 let mut saved = parts.lock().unwrap();
@@ -916,7 +1053,115 @@ pub async fn sftp_upload(
                 }
             }
         }
-        for (lp, rp, size) in &plan.files {
+        let saved_target = parts.lock().unwrap().get(id).and_then(|p| match p {
+            Part::Remote { conn_id, target, .. } if conn_id == conn => Some(target.clone()),
+            _ => None,
+        });
+        let (small_files, seq_files): (Vec<_>, Vec<_>) =
+            if plan.files.len() > 1 && limit.rate.load(Ordering::Relaxed) == 0 {
+                plan.files.iter().partition(|(_, rp, size)| {
+                    *size <= FOLDER_SMALL_MAX && saved_target.as_ref() != Some(rp)
+                })
+            } else {
+                (Vec::new(), plan.files.iter().collect())
+            };
+        if !small_files.is_empty() {
+            let done = Arc::new(AtomicU64::new(prog.done));
+            let last = Arc::new(Mutex::new(prog.last));
+            let sem = Arc::new(tokio::sync::Semaphore::new(FOLDER_WORKERS));
+            let mut set = tokio::task::JoinSet::new();
+            for (lp, rp, size) in small_files {
+                let s = s.clone();
+                let app = app.clone();
+                let id_owned = id.to_string();
+                let state = prog.state.clone();
+                let done = done.clone();
+                let last = last.clone();
+                let sem = sem.clone();
+                let total = prog.total;
+                let lp = lp.clone();
+                let rp = rp.clone();
+                let size = *size;
+                set.spawn(async move {
+                    let _permit = sem.acquire().await.map_err(|_| CANCELLED.to_string())?;
+                    check_state(&state)?;
+                    let current = lp.to_string_lossy().into_owned();
+                    let (target, perms) = write_target(&s, &rp).await?;
+                    if resume
+                        && let Ok(m) = s.symlink_metadata(&target).await
+                        && m.is_regular()
+                        && m.len() == size
+                    {
+                        add_shared_progress(&app, &id_owned, &done, &last, total, size, &current);
+                        return Ok(());
+                    }
+                    let part = sibling(&target, ".xaxa-", &format!("{}.part", Uuid::new_v4()));
+                    let r = async {
+                        let mut src = tokio::fs::File::open(&lp).await.map_err(io_err)?;
+                        let mut dst = s
+                            .open_with_flags(
+                                part.as_str(),
+                                OpenFlags::CREATE | OpenFlags::TRUNCATE | OpenFlags::WRITE,
+                            )
+                            .await
+                            .map_err(sftp_err)?;
+                        let mut buf = vec![0u8; CHUNK];
+                        loop {
+                            check_state(&state)?;
+                            let n = src.read(&mut buf).await.map_err(io_err)?;
+                            if n == 0 {
+                                break;
+                            }
+                            dst.write_all(&buf[..n]).await.map_err(io_err)?;
+                            add_shared_progress(&app, &id_owned, &done, &last, total, n as u64, &current);
+                        }
+                        dst.shutdown().await.map_err(io_err)?;
+                        if let Some(p) = perms {
+                            let _ = s
+                                .set_metadata(
+                                    part.as_str(),
+                                    FileAttributes {
+                                        permissions: Some(p),
+                                        ..Default::default()
+                                    },
+                                )
+                                .await;
+                        }
+                        replace(&s, &part, &target).await
+                    }
+                    .await;
+                    if r.is_err() {
+                        let _ = s.remove_file(part.as_str()).await;
+                    }
+                    r
+                });
+            }
+            let mut first_err: Option<String> = None;
+            while let Some(res) = set.join_next().await {
+                match res {
+                    Ok(Ok(())) => {}
+                    Ok(Err(e)) => {
+                        if first_err.is_none() {
+                            first_err = Some(e);
+                            set.abort_all();
+                        }
+                    }
+                    Err(e) if !e.is_cancelled() => {
+                        if first_err.is_none() {
+                            first_err = Some(e.to_string());
+                            set.abort_all();
+                        }
+                    }
+                    Err(_) => {}
+                }
+            }
+            prog.done = done.load(Ordering::Relaxed);
+            prog.last = *last.lock().unwrap();
+            if let Some(e) = first_err {
+                return Err(e);
+            }
+        }
+        for (lp, rp, size) in seq_files {
             let current = lp.to_string_lossy();
             prog.check()?;
             let (target, perms) = write_target(&s, rp).await?;
