@@ -403,6 +403,22 @@ mod tests {
     }
 
     #[test]
+    fn jump_hop_limit() {
+        // hops[0] doğrudan bağlanır, her biri bir öncekinden atlar.
+        let mut hops: Vec<ProfileInput> = Vec::new();
+        for i in 0..=MAX_JUMP_HOPS {
+            let mut p = valid(&format!("Atlama {i}"));
+            p.jump_profile_id = hops.last().map(|h| h.id.clone());
+            hops.push(p);
+        }
+        let mut target = valid("Hedef");
+        target.jump_profile_id = Some(hops[MAX_JUMP_HOPS - 1].id.clone());
+        check_jump(&hops, &target).unwrap();
+        target.jump_profile_id = Some(hops[MAX_JUMP_HOPS].id.clone());
+        assert!(check_jump(&hops, &target).unwrap_err().starts_with("err.profile.jumpChained"));
+    }
+
+    #[test]
     fn validate_normalizes_empty_jump() {
         let mut p = input();
         p.jump_profile_id = Some(String::new());
