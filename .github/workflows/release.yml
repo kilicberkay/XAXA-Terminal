@@ -7,41 +7,20 @@ on:
 
 permissions:
   contents: write
+  id-token: write
+  attestations: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
-  build:
-    name: build (${{ matrix.platform }} ${{ matrix.args }})
-    env:
-      RELEASE_NOTES_0_4_0: |
-        ## 0.4.0 yenilikleri / What's new in 0.4.0
-
-        - **Power-user features**: Profile color tags, favorites, startup commands, saved auto-start tunnels, serial port terminal, SSH key generator, FileZilla XML & MobaXterm importers, and optional OS keychain "Remember on this device" vault unlock.
-        - **UX & UI**: Categorized settings with search, Command Palette (`Ctrl+K` / `Ctrl+Shift+P`), fixed breadcrumb overflow in File Manager, responsive Port Forwarding & Home layouts, native top-layer `<dialog>` Command Palette, improved keyboard navigation & contrast.
-        - **Security & Reliability**: Eliminated Windows URL shell injection (`rundll32`), hardened vault import (`known_hosts` & auto-run stripping, KDF cap), bound saved secrets to profile host/port/user, UNC `key_path` rejection, hashed `known_hosts` (`|1|`) support, SFTP owner/permission preservation & atomic fallback, cooperative folder transfer cancellation, non-blocking session logging, and multi-exec isolation for newly opened tabs.
-        - **i18n**: Completed 116+ missing translations across all 8 non-TR/EN locales (`ar`, `de`, `es`, `fr`, `id`, `pt-BR`, `ru`, `zh-CN`) and proper pluralization across all 10 locales.
-      RELEASE_NOTES_0_3_0: |
-        ## 0.3.0 yenilikleri
-
-        - SFTP dosya yöneticisinde yerel ve uzak dosyaları yan yana görüntüleyin, sürükleyip bırakın ve aktarım öncesinde kaynak ile hedefi kontrol edin.
-        - Klasörleri karşılaştırın, iki panelde eşzamanlı gezinin ve sık kullandığınız konumları yer imlerine ekleyin.
-        - Aktarımları duraklatın, sürdürün, yeniden deneyin ve kuyruk sırasını değiştirin. Eşzamanlı aktarım sayısını ve hız sınırlarını ayarlayın.
-        - Hedefte aynı adlı bir dosya varsa üzerine yazma, yeni adla kaydetme veya yarım kalan aktarımı sürdürme seçeneklerini kullanın.
-        - Dosya silme ve izin değiştirme işlemleri arka planda çalışır.
-        - Terminal uygulamanın açık ve koyu temasını izler. Terminal ve sekmeler için sağ tık menüleri eklendi.
-        - Windows kurulumunda MSI paketinin yerini NSIS tabanlı `setup.exe` aldı.
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - platform: windows-latest
-            args: ''
-          - platform: ubuntu-22.04
-            args: ''
-          - platform: macos-latest
-            args: --target aarch64-apple-darwin
-          - platform: macos-latest
-            args: --target x86_64-apple-darwin
-    runs-on: ${{ matrix.platform }}
+  preflight:
+    name: preflight & release notes
+    runs-on: ubuntu-22.04
+    outputs:
+      body: ${{ steps.notes.outputs.body }}
+      auto: ${{ steps.notes.outputs.auto }}
     steps:
       - name: Etiket kontrolü
         if: github.ref_type != 'tag'
@@ -50,12 +29,24 @@ jobs:
           exit 1
 
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Sürüm tutarlılığı
+        run: |
+          VER="${GITHUB_REF_NAME#v}"
+          PKG=$(node -p "require('./package.json').version")
+          CONF=$(node -p "require('./src-tauri/tauri.conf.json').version")
+          CARGO=$(awk -F'"' '/^version = / { print $2; exit }' src-tauri/Cargo.toml)
+          if [[ "$VER" != "$PKG" || "$VER" != "$CONF" || "$VER" != "$CARGO" ]]; then
+            echo "::error::Sürüm uyumsuzluğu: tag=$VER package.json=$PKG tauri.conf.json=$CONF Cargo.toml=$CARGO"
+            exit 1
+          fi
 
       - name: Linux bağımlılıkları
-        if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential pkg-config libwebkit2gtk-4.1-dev libssl-dev libxdo-dev libayatana-appindicator3-dev librsvg2-dev patchelf xdg-utils
+          sudo apt-get install -y --no-install-recommends build-essential pkg-config libwebkit2gtk-4.1-dev libssl-dev libxdo-dev libayatana-appindicator3-dev librsvg2-dev
 
       - uses: actions/setup-node@v7
         with:
@@ -64,12 +55,92 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ runner.os == 'macOS' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+          components: clippy
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - run: npm ci
+      - run: npm run check
+      - run: npm test
+      - run: npm run build
+
+      - name: Rust kalite kapısı
+        working-directory: src-tauri
+        run: |
+          cargo clippy --all-targets -- -D warnings
+          cargo test --lib
+
+      - name: Sürüm notlarını çıkar
+        id: notes
+        shell: bash
+        run: |
+          VER="${GITHUB_REF_NAME#v}"
+          BODY=""
+          if [[ -f CHANGELOG.md ]]; then
+            BODY=$(awk -v ver="$VER" '
+              $0 ~ "^## \\[" ver "\\]" { flag=1; next }
+              /^## \[/ && flag { exit }
+              flag { print }
+            ' CHANGELOG.md)
+          fi
+          if [[ -z "${BODY//[$'\t\r\n ']}" ]]; then
+            BODY=$(git tag -l --format='%(contents)' "$GITHUB_REF_NAME")
+          fi
+          {
+            echo "body<<EOF_NOTES"
+            printf '%s\n' "$BODY"
+            echo "EOF_NOTES"
+            if [[ -z "${BODY//[$'\t\r\n ']}" ]]; then
+              echo "auto=true"
+            else
+              echo "auto=false"
+            fi
+          } >> "$GITHUB_OUTPUT"
+
+  build:
+    name: build (${{ matrix.platform }} ${{ matrix.target }})
+    needs: preflight
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: windows-latest
+            target: x86_64-pc-windows-msvc
+            args: ''
+          - platform: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+            args: ''
+          - platform: macos-latest
+            target: aarch64-apple-darwin
+            args: --target aarch64-apple-darwin
+          - platform: macos-latest
+            target: x86_64-apple-darwin
+            args: --target x86_64-apple-darwin
+    runs-on: ${{ matrix.platform }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Linux bağımlılıkları
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential pkg-config libwebkit2gtk-4.1-dev libssl-dev libxdo-dev libayatana-appindicator3-dev librsvg2-dev patchelf xdg-utils
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: lts/*
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
 
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri -> target
-          key: ${{ matrix.args }}
+          key: ${{ matrix.target }}
 
       - run: npm ci
 
@@ -88,8 +159,8 @@ jobs:
 
             Kurulum / Installation: https://github.com/${{ github.repository }}#kurulum
 
-            ${{ github.ref_name == 'v0.4.0' && env.RELEASE_NOTES_0_4_0 || (github.ref_name == 'v0.3.0' && env.RELEASE_NOTES_0_3_0 || '') }}
-          generateReleaseNotes: ${{ github.ref_name != 'v0.4.0' && github.ref_name != 'v0.3.0' }}
+            ${{ needs.preflight.outputs.body }}
+          generateReleaseNotes: ${{ needs.preflight.outputs.auto == 'true' }}
           # latest.json taslak yayımlanınca releases/latest altında erişilebilir olur; o zamana kadar uygulamalar eski sürümü görür.
           releaseDraft: true
           uploadUpdaterJson: true
@@ -101,7 +172,8 @@ jobs:
         timeout-minutes: 5
         shell: pwsh
         run: |
-          $installers = @(Get-ChildItem src-tauri/target/release/bundle/nsis -Filter '*-setup.exe' -File)
+          $targetDir = if ('${{ matrix.args }}') { "src-tauri/target/${{ matrix.target }}/release" } else { 'src-tauri/target/release' }
+          $installers = @(Get-ChildItem "$targetDir/bundle/nsis" -Filter '*-setup.exe' -File)
           if ($installers.Count -ne 1) { throw 'Tam olarak bir NSIS kurulum paketi bekleniyor.' }
 
           $installDir = Join-Path $env:RUNNER_TEMP 'xaxa-kurulum-testi'
@@ -111,7 +183,7 @@ jobs:
           # Tauri NSIS paketlerken ikiliye yerinde "nsis" paket türünü yamayıp sonra geri alır;
           # bu nedenle SHA-256 farklı ama dosya boyutu ve ürün sürümü birebir aynı olmalıdır.
           $installed = Get-Item -LiteralPath (Join-Path $installDir 'xaxa-terminal.exe')
-          $built = Get-Item -LiteralPath 'src-tauri/target/release/xaxa-terminal.exe'
+          $built = Get-Item -LiteralPath "$targetDir/xaxa-terminal.exe"
           if ($installed.Length -ne $built.Length) { throw "Kurulan uygulama boyutu eşleşmiyor ($($installed.Length) != $($built.Length))." }
           if ($installed.VersionInfo.ProductVersion -ne $built.VersionInfo.ProductVersion) { throw 'Kurulan uygulama sürümü eşleşmiyor.' }
 
@@ -141,3 +213,26 @@ jobs:
         run: |
           cp "$RUNNER_TEMP/arch/.SRCINFO" "$RUNNER_TEMP/arch/SRCINFO"
           gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber "$RUNNER_TEMP/arch/PKGBUILD" "$RUNNER_TEMP/arch/SRCINFO"
+
+  finalize:
+    name: Checksums & Provenance
+    needs: [build, arch]
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - name: Sürüm varlıklarını indir
+        run: gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/assets"
+
+      - name: SHA256SUMS.txt üret ve yükle
+        working-directory: ${{ runner.temp }}/assets
+        run: |
+          rm -f SHA256SUMS.txt
+          sha256sum -- * > SHA256SUMS.txt
+          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber SHA256SUMS.txt
+
+      - name: SLSA build provenance
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: '${{ runner.temp }}/assets/*'
