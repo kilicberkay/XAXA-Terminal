@@ -45,6 +45,15 @@ pub struct ProfileInput {
     /// Kayıtlı tüneller: bağlanınca otomatik başlatılır (ssh_config LocalForward/RemoteForward gibi)
     #[serde(default)]
     pub tunnels: Vec<ForwardSpec>,
+    /// SSH Agent Forwarding (-A): uzak sunucuda yerel SSH agent'ı kullanmaya izin verir (varsayılan kapalı)
+    #[serde(default)]
+    pub forward_agent: bool,
+    /// SSH keepalive aralığı (saniye): None = 30s varsayılan, Some(0) = kapalı, Some(5..=3600)
+    #[serde(default)]
+    pub keepalive_secs: Option<u16>,
+    /// SSH sıkıştırma (-C)
+    #[serde(default)]
+    pub compression: bool,
 }
 
 #[derive(Serialize)]
@@ -141,6 +150,9 @@ pub(crate) fn validate(p: &mut ProfileInput) -> CmdResult<()> {
     if p.tunnels.len() > 20 || p.tunnels.iter().any(bad_tunnel) {
         return Err("err.profile.tunnels".into());
     }
+    if p.keepalive_secs.is_some_and(|s| s != 0 && !(5..=3600).contains(&s)) {
+        return Err("err.common.port".into());
+    }
     Ok(())
 }
 
@@ -158,20 +170,53 @@ fn jump_user<'a>(profiles: &'a [ProfileInput], id: &str) -> Option<&'a ProfileIn
     profiles.iter().find(|o| o.id != id && o.jump_profile_id.as_deref() == Some(id))
 }
 
-/// ProxyJump kuralları: atlama profili var olmalı, kendisi olamaz, tek seviye.
+pub(crate) const MAX_JUMP_HOPS: usize = 5;
+
+/// ProxyJump kuralları: atlama profili var olmalı, döngü oluşturmamalı ve en fazla `MAX_JUMP_HOPS` atlama olabilir.
 pub(crate) fn check_jump(profiles: &[ProfileInput], p: &ProfileInput) -> CmdResult<()> {
-    let Some(jump_id) = p.jump_profile_id.as_deref() else {
+    let Some(mut cur_id) = p.jump_profile_id.as_deref() else {
         return Ok(());
     };
-    if jump_id == p.id {
+    if cur_id == p.id {
         return Err("err.profile.jumpSelf".into());
     }
-    let jump = profiles.iter().find(|o| o.id == jump_id).ok_or("err.profile.jumpNotFound")?;
-    if jump.jump_profile_id.is_some() {
-        return Err(crate::err!("err.profile.jumpChained", name = jump.name));
+    let mut visited = std::collections::HashSet::new();
+    visited.insert(p.id.as_str());
+    let mut depth = 0usize;
+    loop {
+        if !visited.insert(cur_id) {
+            return Err("err.profile.jumpSelf".into());
+        }
+        let jump = profiles.iter().find(|o| o.id == cur_id).ok_or("err.profile.jumpNotFound")?;
+        depth += 1;
+        if depth > MAX_JUMP_HOPS {
+            return Err(crate::err!("err.profile.jumpChained", name = jump.name));
+        }
+        match jump.jump_profile_id.as_deref() {
+            Some(next_id) => cur_id = next_id,
+            None => break,
+        }
     }
-    if let Some(user) = jump_user(profiles, &p.id) {
-        return Err(crate::err!("err.profile.jumpInUseNoJump", name = user.name));
+    // Bu profili atlama olarak kullanan zincirler de dahil toplam derinlik sınırı ve döngü kontrolü
+    for other in profiles.iter().filter(|o| o.id != p.id) {
+        let mut seen = std::collections::HashSet::new();
+        seen.insert(other.id.as_str());
+        let mut next = other.jump_profile_id.as_deref();
+        let mut d = 0usize;
+        while let Some(id) = next {
+            if !seen.insert(id) {
+                return Err(crate::err!("err.profile.jumpInUseNoJump", name = other.name));
+            }
+            d += 1;
+            if d > MAX_JUMP_HOPS {
+                return Err(crate::err!("err.profile.jumpInUseNoJump", name = other.name));
+            }
+            next = if id == p.id {
+                p.jump_profile_id.as_deref()
+            } else {
+                profiles.iter().find(|o| o.id == id).and_then(|o| o.jump_profile_id.as_deref())
+            };
+        }
     }
     Ok(())
 }
@@ -258,6 +303,9 @@ mod tests {
             favorite: false,
             startup_command: None,
             tunnels: Vec::new(),
+            forward_agent: false,
+            keepalive_secs: None,
+            compression: false,
         }
     }
 
@@ -335,20 +383,19 @@ mod tests {
         target.jump_profile_id = Some(uuid::Uuid::new_v4().to_string());
         assert_eq!(check_jump(&list, &target).unwrap_err(), "err.profile.jumpNotFound");
 
-        // İç içe: atlama profilinin kendisi atlama kullanamaz.
+        // Çoklu atlama (Multi-Hop): 2-5 atlama zinciri geçerlidir, döngü ve >5 derinlik reddedilir.
         let other = valid("Diğer");
         let mut nested_jump = jump.clone();
         nested_jump.jump_profile_id = Some(other.id.clone());
-        list = vec![nested_jump, other.clone()];
+        list = vec![nested_jump.clone(), other.clone()];
         target.jump_profile_id = Some(jump.id.clone());
-        assert!(check_jump(&list, &target).is_err());
+        check_jump(&list, &target).unwrap();
 
-        // Başkasının atlama sunucusu olan profile atlama eklenemez.
-        target.jump_profile_id = Some(jump.id.clone());
-        list = vec![jump.clone(), target.clone(), other.clone()];
-        let mut jump_with_jump = jump.clone();
-        jump_with_jump.jump_profile_id = Some(other.id.clone());
-        assert_eq!(check_jump(&list, &jump_with_jump).unwrap_err(), r#"err.profile.jumpInUseNoJump|{"name":"Hedef"}"#);
+        // Döngü reddedilir: other -> target -> jump -> other
+        let mut cycle_other = other.clone();
+        cycle_other.jump_profile_id = Some(target.id.clone());
+        list = vec![nested_jump, target.clone(), other.clone()];
+        assert!(check_jump(&list, &cycle_other).is_err());
 
         // Silme engeli (profile_delete aynı kontrolü kullanır).
         assert_eq!(jump_user(&list, &jump.id).unwrap().name, "Hedef");
@@ -375,12 +422,15 @@ mod tests {
         let mut want = [
             "auth",
             "color",
+            "compression",
             "favorite",
+            "forwardAgent",
             "group",
             "hasSecret",
             "host",
             "id",
             "jumpProfileId",
+            "keepaliveSecs",
             "keyPath",
             "name",
             "port",

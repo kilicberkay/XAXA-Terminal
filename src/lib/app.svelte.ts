@@ -364,6 +364,9 @@ const profileReq = (p: Profile): ConnectRequest => ({
   saveSecret: false,
   jumpProfileId: p.jumpProfileId,
   jumpSecret: null,
+  ...(p.forwardAgent ? { forwardAgent: true } : {}),
+  ...(p.keepaliveSecs != null ? { keepaliveSecs: p.keepaliveSecs } : {}),
+  ...(p.compression ? { compression: true } : {}),
 });
 
 /** Bağlantı denemesi bitince çözülür (oturum geri yüklemede sıralı bağlanmak için) */

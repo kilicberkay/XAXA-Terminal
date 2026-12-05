@@ -26,6 +26,12 @@ export interface Profile {
   startupCommand?: string | null;
   /** Kayıtlı tüneller: bağlanınca otomatik başlatılır */
   tunnels?: ForwardSpec[];
+  /** SSH Agent Forwarding (-A): uzak sunucuda yerel SSH agent'ı kullan */
+  forwardAgent?: boolean;
+  /** SSH keepalive aralığı (saniye): null/undefined = 30s varsayılan, 0 = kapalı, 5–3600 */
+  keepaliveSecs?: number | null;
+  /** SSH sıkıştırma (-C) */
+  compression?: boolean;
   /** Kasada parola/passphrase kayıtlı mı (değerin kendisi hiçbir zaman frontend'e gelmez) */
   hasSecret: boolean;
 }
@@ -49,6 +55,12 @@ export interface ConnectRequest {
   jumpProfileId: string | null;
   /** Atlama sunucusu için kullanıcının girdiği parola/passphrase; null ise kasaya bakılır */
   jumpSecret: string | null;
+  /** SSH Agent Forwarding (-A) */
+  forwardAgent?: boolean;
+  /** SSH keepalive aralığı (saniye) */
+  keepaliveSecs?: number | null;
+  /** SSH sıkıştırma (-C) */
+  compression?: boolean;
 }
 
 export interface HostKeyInfo {
