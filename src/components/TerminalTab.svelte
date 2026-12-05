@@ -5,13 +5,16 @@
     app,
     capacity,
     cdFocusedPane,
+    closeHiddenPanes,
     dismissSaveOffer,
     enableCwdReport,
     focusedPane,
+    hiddenPanes,
     openSearch,
     resetPaneSizes,
     resizePanes,
     saveTabAsProfile,
+    showPane,
     splitPane,
     startSessionLog,
     stopSessionLog,
@@ -51,6 +54,21 @@
       ],
     };
   }
+  // Küçük düzende gizlenen bölmeler: tıklanan odaklı hücreye gelir
+  const hidden = $derived(hiddenPanes(tab));
+  function openHiddenMenu(el: HTMLElement): void {
+    const r = el.getBoundingClientRect();
+    logMenu = {
+      x: isRtl() ? r.right : r.left,
+      y: r.bottom + 4,
+      opener: el,
+      items: [
+        ...hidden.map((p) => ({ label: `${tab.title} #${tab.panes.indexOf(p) + 1}`, icon: "terminal" as const, run: () => showPane(tab, p) })),
+        { label: t("terminal.closeHidden"), icon: "x", danger: true, sep: true, run: () => void closeHiddenPanes(tab) },
+      ],
+    };
+  }
+
   const status = $derived(tabStatus(tab));
   const focused = $derived(focusedPane(tab));
   const followPath = $derived(tab.follow ? (focused?.cwd ?? null) : null);
@@ -307,6 +325,19 @@
         <Icon name="split-v" />
       </button>
       <LayoutPicker {tab} />
+      {#if hidden.length}
+        <button
+          type="button"
+          class="btn btn-ghost btn-xs text-subtle"
+          aria-haspopup="menu"
+          aria-expanded={!!logMenu}
+          title={t("terminal.hiddenPanesTitle")}
+          onclick={(e) => openHiddenMenu(e.currentTarget)}
+        >
+          <Icon name="eye-off" size={14} />
+          {t("terminal.hiddenPanes", { count: hidden.length })}
+        </button>
+      {/if}
     {/if}
   </div>
 
@@ -361,9 +392,9 @@
         </div>
       {:else}
         {#each tab.panes as pane, i (pane.id)}
-          <!-- Büyütülmüş bölme dışındakiler gizlenir ama kaldırılmaz: kabuklar yaşamaya devam eder -->
+          <!-- Büyütülmüş bölme dışındakiler ve düzene sığmayanlar gizlenir ama kaldırılmaz: kabuklar yaşamaya devam eder -->
           <div
-            class="flex min-h-0 min-w-0 {tab.zoomed && tab.zoomed !== pane.id ? 'hidden' : ''}"
+            class="flex min-h-0 min-w-0 {(tab.zoomed && tab.zoomed !== pane.id) || i >= capacity(tab.layout) ? 'hidden' : ''}"
             style:grid-row={tab.layout.main && i === 0 && !tab.zoomed ? "1 / -1" : null}
           >
             {#key pane.key}

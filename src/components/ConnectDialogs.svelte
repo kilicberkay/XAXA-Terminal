@@ -146,6 +146,15 @@
           </button>
         {/snippet}
       </Modal>
+    {:else if p.type === "confirm"}
+      <Modal open title={p.title} onclose={() => answer(p, false)}>
+        <p class="text-fg-2">{p.body}</p>
+        {#snippet footer()}
+          <!-- svelte-ignore a11y_autofocus -->
+          <button type="button" class="btn" autofocus onclick={() => answer(p, false)}>{t("common.cancel")}</button>
+          <button type="button" class="btn btn-danger" onclick={() => answer(p, true)}>{p.action}</button>
+        {/snippet}
+      </Modal>
     {:else if p.type === "vars"}
       <Modal open title={p.name || t("snippets.varsTitle")} onclose={() => answer(p, null)}>
         <form id="vars-form" class="space-y-3" onsubmit={submitVars}>

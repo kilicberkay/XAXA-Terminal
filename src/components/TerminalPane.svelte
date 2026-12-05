@@ -10,6 +10,7 @@
   import {
     app,
     cancelReconnect,
+    capacity,
     closePane,
     connectTab,
     focusPane,
@@ -581,7 +582,10 @@
   let cancelPasteBtn: HTMLButtonElement | undefined = $state();
 
   const webglEligible = $derived(
-    app.vault === "unlocked" && app.activeId === tab.id && (!tab.zoomed || tab.zoomed === pane.id),
+    app.vault === "unlocked" &&
+      app.activeId === tab.id &&
+      (!tab.zoomed || tab.zoomed === pane.id) &&
+      tab.panes.indexOf(pane) < capacity(tab.layout),
   );
 
   $effect(() => {
