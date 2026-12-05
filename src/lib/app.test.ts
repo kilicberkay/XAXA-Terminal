@@ -267,7 +267,7 @@ describe("son kullanılanlar", () => {
 describe("sekmeler", () => {
   it("openLocal: varsayılan ve seçilen kabuk; tek bölme, etkin sekme olur", () => {
     a.openLocal(null);
-    expect(tab()).toMatchObject({ kind: "local", title: "Yerel terminal", shell: null, orientation: "row", sidePanel: true, follow: true });
+    expect(tab()).toMatchObject({ kind: "local", title: "Yerel terminal", shell: null, layout: { cols: 1, rows: 1 }, sidePanel: true, follow: true });
     expect(tab().panes).toHaveLength(1);
     expect(tab().focusedPane).toBe(tab().panes[0].id);
     a.openLocal({ name: "zsh", path: "/bin/zsh" });
@@ -413,20 +413,100 @@ describe("sekmeler", () => {
 });
 
 describe("bölmeler", () => {
-  it("splitPane: yön, odak ve en fazla 4 bölme", () => {
+  it("splitPane: yön, odak; sıra 4'te dolunca ızgaraya geçer; en fazla 9 bölme", () => {
     a.openLocal(null);
     const t = tab();
     a.splitPane(t, "col");
-    expect(t.orientation).toBe("col");
+    expect(t.layout).toEqual({ cols: 1, rows: 2 });
     expect(t.focusedPane).toBe(t.panes[1].id);
     a.splitPane(t);
     a.splitPane(t);
     expect(t.panes).toHaveLength(4);
-    expect(t.orientation).toBe("col");
+    expect(t.layout).toEqual({ cols: 1, rows: 4 });
     a.splitPane(t);
-    expect(t.panes).toHaveLength(4);
-    expect(lastToast()?.message).toBe("En fazla 4 bölme açılabilir");
-    expect(new Set(t.panes.map((p) => p.id)).size).toBe(4);
+    expect(t.layout).toEqual({ cols: 3, rows: 2 });
+    for (let i = 0; i < 4; i++) a.splitPane(t);
+    expect(t.panes).toHaveLength(9);
+    expect(t.layout).toEqual({ cols: 3, rows: 3 });
+    a.splitPane(t);
+    expect(t.panes).toHaveLength(9);
+    expect(lastToast()?.message).toBe("En fazla 9 bölme açılabilir");
+    expect(new Set(t.panes.map((p) => p.id)).size).toBe(9);
+  });
+
+  it("splitPane: yan yana düzende alt alta bölmek ana bölmeli ızgaraya geçer", () => {
+    a.openLocal(null);
+    const t = tab();
+    a.splitPane(t, "row");
+    expect(t.layout).toEqual({ cols: 2, rows: 1 });
+    a.splitPane(t, "col");
+    expect(t.layout).toEqual({ cols: 2, rows: 2, main: true });
+    a.splitPane(t, "col");
+    expect(t.layout).toEqual({ cols: 2, rows: 2 });
+  });
+
+  it("setLayout: eksik bölmeleri açar, odaklı bölmeyi seçilen hücreye taşır; küçük düzen bölme kapatmaz", () => {
+    a.openLocal(null);
+    const t = tab();
+    const first = t.panes[0].id;
+    t.sizes = { cols: [0.7, 0.3], rows: [1] };
+    a.setLayout(t, { cols: 2, rows: 2, main: true }, 2);
+    expect(t.panes).toHaveLength(3);
+    expect(t.panes[2].id).toBe(first);
+    expect(t.focusedPane).toBe(first);
+    expect(t.sizes).toBeNull();
+    a.setLayout(t, { cols: 3, rows: 3 });
+    expect(t.panes).toHaveLength(9);
+    expect(t.panes[2].id).toBe(first); // hücre verilmezse yer değişmez
+    a.setLayout(t, { cols: 2, rows: 2 });
+    expect(t.panes).toHaveLength(9);
+    expect(t.layout).toEqual({ cols: 3, rows: 3 });
+    expect(lastToast()?.message).toBe("Bu düzen açık bölmelerden küçük; önce bölme kapatın");
+  });
+
+  it("setLayout: kopuk SSH'de yeni bölme açılmaz", async () => {
+    const ssh = await sshTab();
+    a.app.connections.c1.status = "closed";
+    a.setLayout(ssh, { cols: 2, rows: 2 });
+    expect(ssh.panes).toHaveLength(1);
+    expect(ssh.layout).toEqual({ cols: 1, rows: 1 });
+  });
+
+  it("closePane: boş kalan satır ve sütunlar atılır; ızgarada tek boş hücre kalabilir", () => {
+    a.openLocal(null);
+    const t = tab();
+    a.setLayout(t, { cols: 3, rows: 3 });
+    for (let i = 0; i < 3; i++) a.closePane(t, t.panes[8 - i].id);
+    expect(t.layout).toEqual({ cols: 3, rows: 2 });
+    a.closePane(t, t.panes[0].id);
+    expect(t.layout).toEqual({ cols: 3, rows: 2 }); // 5 bölme, bir boş hücre
+    a.closePane(t, t.panes[0].id);
+    a.closePane(t, t.panes[0].id);
+    expect(t.layout).toEqual({ cols: 3, rows: 1 });
+    a.closePane(t, t.panes[0].id);
+    expect(t.layout).toEqual({ cols: 2, rows: 1 });
+    a.closePane(t, t.panes[0].id);
+    expect(t.layout).toEqual({ cols: 1, rows: 1 });
+
+    a.setLayout(t, { cols: 2, rows: 3, main: true });
+    a.closePane(t, t.panes[3].id);
+    expect(t.layout).toEqual({ cols: 2, rows: 2, main: true });
+    a.closePane(t, t.panes[2].id);
+    expect(t.layout).toEqual({ cols: 2, rows: 1 });
+  });
+
+  it("focusAdjacentPane: ızgarada dikey geçiş bir satır atlar", () => {
+    a.openLocal(null);
+    const t = tab();
+    a.setLayout(t, { cols: 2, rows: 2 });
+    const ids = t.panes.map((p) => p.id);
+    t.focusedPane = ids[0];
+    a.focusAdjacentPane(t, 1, true);
+    expect(t.focusedPane).toBe(ids[2]);
+    a.focusAdjacentPane(t, 1);
+    expect(t.focusedPane).toBe(ids[3]);
+    a.focusAdjacentPane(t, 1, true);
+    expect(t.focusedPane).toBe(ids[1]);
   });
 
   it("splitPane: SFTP/forwards etkisiz; kopuk SSH bölünemez", async () => {
@@ -485,19 +565,32 @@ describe("bölmeler", () => {
 });
 
 describe("bölme boyutu ve büyütme", () => {
-  it("resizePanes komşu bölmeleri değiştirir, toplam korunur ve en az %10 kalır", () => {
+  it("resizePanes komşu sütunları değiştirir, toplam korunur ve en az %10 kalır", () => {
     a.openLocal(null);
     a.splitPane(tab());
     a.splitPane(tab());
-    a.resizePanes(tab(), 0, 0.1);
-    const s = tab().sizes!;
+    a.resizePanes(tab(), "cols", 0, 0.1);
+    const s = tab().sizes!.cols;
     expect(s[0]).toBeCloseTo(1 / 3 + 0.1);
     expect(s[1]).toBeCloseTo(1 / 3 - 0.1);
     expect(s[2]).toBeCloseTo(1 / 3);
-    a.resizePanes(tab(), 0, 5);
-    expect(tab().sizes![1]).toBeCloseTo(0.1);
-    a.resizePanes(tab(), 2, 0.1); // son bölmenin sağında çizgi yok
-    expect(tab().sizes![1]).toBeCloseTo(0.1);
+    expect(tab().sizes!.rows).toEqual([1]);
+    a.resizePanes(tab(), "cols", 0, 5);
+    expect(tab().sizes!.cols[1]).toBeCloseTo(0.1);
+    a.resizePanes(tab(), "cols", 2, 0.1); // son sütunun sağında çizgi yok
+    expect(tab().sizes!.cols[1]).toBeCloseTo(0.1);
+    a.resizePanes(tab(), "rows", 0, 0.1); // tek satırda çizgi yok
+    expect(tab().sizes!.rows).toEqual([1]);
+  });
+
+  it("resizePanes ızgarada satırları sütunlardan bağımsız değiştirir", () => {
+    a.openLocal(null);
+    a.setLayout(tab(), { cols: 2, rows: 2 });
+    a.resizePanes(tab(), "rows", 0, -0.2);
+    expect(tab().sizes!.rows[0]).toBeCloseTo(0.3);
+    expect(tab().sizes!.cols).toEqual([0.5, 0.5]);
+    a.resetPaneSizes(tab());
+    expect(a.trackSizes(tab(), "rows")).toEqual([0.5, 0.5]);
   });
 
   it("toggleZoom odaklı bölmeyi büyütür; bölme kapanınca ve yeni bölmede büyütme kalkar", () => {

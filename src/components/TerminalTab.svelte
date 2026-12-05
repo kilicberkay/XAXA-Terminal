@@ -3,6 +3,7 @@
   import { api } from "../lib/api";
   import {
     app,
+    capacity,
     cdFocusedPane,
     dismissSaveOffer,
     enableCwdReport,
@@ -17,6 +18,7 @@
     tabStatus,
     toggleFollow,
     toggleSidePanel,
+    trackSizes,
     type Pane,
     type Tab,
   } from "../lib/app.svelte";
@@ -26,6 +28,7 @@
   import ContextMenu, { type MenuItem } from "./fm/ContextMenu.svelte";
   import FileManager from "./FileManager.svelte";
   import Icon from "./Icon.svelte";
+  import LayoutPicker from "./LayoutPicker.svelte";
   import ServerStats from "./ServerStats.svelte";
   import TerminalPane from "./TerminalPane.svelte";
 
@@ -99,22 +102,38 @@
     }
   }
 
-  // ---- Bölme çizgileri ----
+  // ---- Bölme ızgarası ve çizgileri ----
+  type Axis = "cols" | "rows";
   let panesEl: HTMLDivElement | undefined = $state();
-  const paneSize = (i: number): number => (tab.sizes?.length === tab.panes.length ? tab.sizes[i] : 1);
+  const colSizes = $derived(trackSizes(tab, "cols"));
+  const rowSizes = $derived(trackSizes(tab, "rows"));
+  const template = (sizes: number[]): string => sizes.map((f) => `minmax(0, ${f}fr)`).join(" ");
+  /** Izgarada boş kalan hücreler (bölme kapanınca); tıklayınca yeni terminal açılır */
+  const emptyCells = $derived(tab.zoomed ? 0 : Math.max(0, capacity(tab.layout) - tab.panes.length));
+  /** Çizginin kapsayıcı başlangıcından uzaklığı (%) */
+  const offset = (sizes: number[], k: number): number => (sizes.slice(0, k + 1).reduce((a, b) => a + b, 0) / sizes.reduce((a, b) => a + b, 0)) * 100;
+  const dividers = $derived(
+    tab.zoomed
+      ? []
+      : [
+          ...colSizes.slice(1).map((_, k) => ({ axis: "cols" as Axis, k, at: offset(colSizes, k), from: 0 })),
+          // Ana bölmeli düzende satır çizgileri yalnızca sağ sütunda
+          ...rowSizes.slice(1).map((_, k) => ({ axis: "rows" as Axis, k, at: offset(rowSizes, k), from: tab.layout.main ? offset(colSizes, 0) : 0 })),
+        ],
+  );
 
-  function startPaneResize(e: PointerEvent, index: number): void {
+  function startPaneResize(e: PointerEvent, axis: Axis, index: number): void {
     if (!panesEl) return;
     const el = e.currentTarget as HTMLElement;
     el.setPointerCapture?.(e.pointerId);
-    const row = tab.orientation === "row";
+    const row = axis === "cols";
     const total = row ? panesEl.clientWidth : panesEl.clientHeight;
-    // Satır düzeninde RTL'de bölmeler sağdan sola dizilir
+    // RTL'de sütunlar sağdan sola dizilir
     const dir = row && isRtl() ? -1 : 1;
     let last = row ? e.clientX : e.clientY;
     const move = (ev: PointerEvent) => {
       const pos = row ? ev.clientX : ev.clientY;
-      if (total > 0) resizePanes(tab, index, (dir * (pos - last)) / total);
+      if (total > 0) resizePanes(tab, axis, index, (dir * (pos - last)) / total);
       last = pos;
     };
     const stop = () => {
@@ -129,13 +148,13 @@
     el.addEventListener("lostpointercapture", stop);
   }
 
-  function paneResizeKey(e: KeyboardEvent, index: number): void {
-    const row = tab.orientation === "row";
+  function paneResizeKey(e: KeyboardEvent, axis: Axis, index: number): void {
+    const row = axis === "cols";
     const back = row ? (isRtl() ? "ArrowRight" : "ArrowLeft") : "ArrowUp";
     const fwd = row ? (isRtl() ? "ArrowLeft" : "ArrowRight") : "ArrowDown";
     if (e.key !== back && e.key !== fwd) return;
     e.preventDefault();
-    resizePanes(tab, index, e.key === fwd ? 0.05 : -0.05);
+    resizePanes(tab, axis, index, e.key === fwd ? 0.05 : -0.05);
   }
 
   function startResize(e: PointerEvent): void {
@@ -287,6 +306,7 @@
       <button type="button" class="btn-icon" aria-label={t("terminal.splitCol")} title={t("terminal.splitCol")} onclick={() => splitPane(tab, "col")}>
         <Icon name="split-v" />
       </button>
+      <LayoutPicker {tab} />
     {/if}
   </div>
 
@@ -328,40 +348,58 @@
       ></div>
     {/if}
 
-    <div bind:this={panesEl} data-panes class="flex min-h-0 min-w-0 flex-1 bg-line {tab.orientation === 'row' ? 'flex-row' : 'flex-col'}">
+    <div
+      bind:this={panesEl}
+      data-panes
+      class="relative grid min-h-0 min-w-0 flex-1 gap-px bg-line"
+      style:grid-template-columns={tab.zoomed ? "minmax(0, 1fr)" : template(colSizes)}
+      style:grid-template-rows={tab.zoomed ? "minmax(0, 1fr)" : template(rowSizes)}
+    >
       {#if tab.kind === "ssh" && !tab.connId}
-        <div class="dark grid flex-1 place-items-center bg-term-bg text-sm text-muted">
+        <div class="dark col-span-full row-span-full grid place-items-center bg-term-bg text-sm text-muted">
           <span class="flex items-center gap-2"><Icon name="refresh" size={14} class="animate-spin" />{t("terminal.connecting")}</span>
         </div>
       {:else}
         {#each tab.panes as pane, i (pane.id)}
-          {#if i > 0 && !tab.zoomed}
-            <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
-            <div
-              class="relative shrink-0 bg-line transition-colors hover:bg-primary-500 focus-visible:bg-primary-500 focus-visible:outline-none {tab.orientation === 'row'
-                ? 'w-px cursor-col-resize after:absolute after:inset-y-0 after:-start-1 after:-end-1'
-                : 'h-px cursor-row-resize after:absolute after:inset-x-0 after:-top-1 after:-bottom-1'} after:content-['']"
-              role="separator"
-              aria-orientation={tab.orientation === "row" ? "vertical" : "horizontal"}
-              aria-label={t("terminal.paneDivider")}
-              aria-valuemin={10}
-              aria-valuemax={90}
-              aria-valuenow={Math.round((paneSize(i - 1) / tab.panes.reduce((s, _, k) => s + paneSize(k), 0)) * 100)}
-              tabindex="0"
-              onpointerdown={(e) => startPaneResize(e, i - 1)}
-              onkeydown={(e) => paneResizeKey(e, i - 1)}
-              ondblclick={() => resetPaneSizes(tab)}
-            ></div>
-          {/if}
           <!-- Büyütülmüş bölme dışındakiler gizlenir ama kaldırılmaz: kabuklar yaşamaya devam eder -->
           <div
             class="flex min-h-0 min-w-0 {tab.zoomed && tab.zoomed !== pane.id ? 'hidden' : ''}"
-            style:flex="{tab.zoomed ? 1 : paneSize(i)} 1 0"
+            style:grid-row={tab.layout.main && i === 0 && !tab.zoomed ? "1 / -1" : null}
           >
             {#key pane.key}
               <TerminalPane {tab} {pane} />
             {/key}
           </div>
+        {/each}
+        {#each { length: emptyCells }, i (i)}
+          <button
+            type="button"
+            class="dark flex items-center justify-center gap-2 bg-term-bg text-sm text-muted transition-colors hover:text-fg focus-visible:text-fg focus-visible:outline-none"
+            onclick={() => splitPane(tab)}
+          >
+            <Icon name="plus" size={14} />{t("terminal.newPane")}
+          </button>
+        {/each}
+        {#each dividers as d (`${d.axis}${d.k}`)}
+          {@const vertical = d.axis === "cols"}
+          <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
+          <div
+            class="absolute z-10 bg-transparent transition-colors hover:bg-primary-500 focus-visible:bg-primary-500 focus-visible:outline-none after:absolute after:content-[''] {vertical
+              ? 'inset-y-0 w-px -translate-x-1/2 cursor-col-resize after:inset-y-0 after:-start-1 after:-end-1 rtl:translate-x-1/2'
+              : 'end-0 h-px -translate-y-1/2 cursor-row-resize after:inset-x-0 after:-top-1 after:-bottom-1'}"
+            style:inset-inline-start="{vertical ? d.at : d.from}%"
+            style:top={vertical ? null : `${d.at}%`}
+            role="separator"
+            aria-orientation={vertical ? "vertical" : "horizontal"}
+            aria-label={t("terminal.paneDivider")}
+            aria-valuemin={10}
+            aria-valuemax={90}
+            aria-valuenow={Math.round(d.at)}
+            tabindex="0"
+            onpointerdown={(e) => startPaneResize(e, d.axis, d.k)}
+            onkeydown={(e) => paneResizeKey(e, d.axis, d.k)}
+            ondblclick={() => resetPaneSizes(tab)}
+          ></div>
         {/each}
       {/if}
     </div>
