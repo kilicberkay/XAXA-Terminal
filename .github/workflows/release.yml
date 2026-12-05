@@ -88,6 +88,22 @@ jobs:
           prerelease: false
           args: ${{ matrix.args }}
 
+      - name: Windows kurulumunu doğrula
+        if: runner.os == 'Windows'
+        timeout-minutes: 5
+        shell: pwsh
+        run: |
+          $installers = @(Get-ChildItem src-tauri/target/release/bundle/nsis -Filter '*-setup.exe' -File)
+          if ($installers.Count -ne 1) { throw 'Tam olarak bir NSIS kurulum paketi bekleniyor.' }
+
+          $installDir = Join-Path $env:RUNNER_TEMP 'xaxa-kurulum-testi'
+          $process = Start-Process -FilePath $installers[0].FullName -ArgumentList '/S', "/D=$installDir" -Wait -PassThru
+          if ($process.ExitCode -ne 0) { throw "NSIS kurulumu başarısız oldu ($($process.ExitCode))." }
+
+          $installed = Get-FileHash -LiteralPath (Join-Path $installDir 'xaxa-terminal.exe')
+          $built = Get-FileHash -LiteralPath 'src-tauri/target/release/xaxa-terminal.exe'
+          if ($installed.Hash -ne $built.Hash) { throw 'Kurulan uygulama derlenen dosyayla eşleşmiyor.' }
+
   arch:
     name: Arch PKGBUILD
     needs: build
