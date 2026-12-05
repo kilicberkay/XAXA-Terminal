@@ -330,7 +330,7 @@
 
     <div bind:this={panesEl} data-panes class="flex min-h-0 min-w-0 flex-1 bg-line {tab.orientation === 'row' ? 'flex-row' : 'flex-col'}">
       {#if tab.kind === "ssh" && !tab.connId}
-        <div class="grid flex-1 place-items-center bg-term-bg text-sm text-muted">
+        <div class="dark grid flex-1 place-items-center bg-term-bg text-sm text-muted">
           <span class="flex items-center gap-2"><Icon name="refresh" size={14} class="animate-spin" />{t("terminal.connecting")}</span>
         </div>
       {:else}
