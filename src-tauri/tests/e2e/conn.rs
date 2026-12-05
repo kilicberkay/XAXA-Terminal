@@ -375,7 +375,7 @@ async fn user_known_hosts_read_only() {
     std::fs::remove_file(&file).unwrap();
 }
 
-/// Anahtarla giren atlama sunucusu: önce atlama, sonra hedef host anahtarı sorulur; iç içe atlama reddedilir.
+/// Anahtarla giren atlama sunucusu: önce atlama, sonra hedef host anahtarı sorulur; iç içe (çoklu) atlama bağlanır.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored"]
 async fn proxy_jump_key_auth_and_host_prompts() {
@@ -406,15 +406,14 @@ async fn proxy_jump_key_auth_and_host_prompts() {
     assert!(s.names(&s.home().await).await.contains(&"hedef-isareti".to_string()));
     disconnect(&conn_id).await;
 
-    // Atlama profilinin kendi atlaması olamaz.
+    // Çoklu atlama: hedef <- nested <- jump_profile zinciri bağlanır.
     let nested = save_profile(&jump, Some(&jump_profile), Some(&jump.key));
     r["jumpProfileId"] = nested.as_str().into();
     let res = connect(&r).await;
-    assert!(
-        res.as_ref().is_err_and(|e| e == "err.ssh.jumpChained"),
-        "{}",
-        show(&res)
-    );
+    let Ok(ConnectResult::Connected { conn_id }) = res else {
+        panic!("{}", show(&res));
+    };
+    disconnect(&conn_id).await;
 
     // Harici: aynı OpenSSH sunucusu anahtarla atlama, parolayla hedef.
     if let (Some(j), Some(t)) = (external(), external()) {
