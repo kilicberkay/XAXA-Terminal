@@ -99,10 +99,13 @@ describe("TerminalPane — giriş ve çıkış", () => {
     const { term } = await mountLocal();
     const theme = () => term.options.theme as { foreground: string };
     expect(theme().foreground).toBe("#27272a");
+    expect(term.options.minimumContrastRatio).toBe(4.5);
     settings.theme = "dark";
     await waitFor(() => expect(theme().foreground).toBe("#e4e4e7"));
+    expect(term.options.minimumContrastRatio).toBe(1);
     settings.theme = "light";
     await waitFor(() => expect(theme().foreground).toBe("#27272a"));
+    expect(term.options.minimumContrastRatio).toBe(4.5);
   });
 
   it("fontFamily ve terminalScheme ayarları terminale canlı uygulanır", async () => {
@@ -112,6 +115,8 @@ describe("TerminalPane — giriş ve çıkış", () => {
     await flush();
     expect(term.options.fontFamily).toBe('"JetBrains Mono", "Geist Mono Variable", ui-monospace, monospace');
     expect((term.options.theme as { background: string }).background).toBe("#282a36");
+    // Koyu şemalarda programın renkleri olduğu gibi kalır
+    expect(term.options.minimumContrastRatio).toBe(1);
 
     settings.terminalScheme = "nord";
     await flush();
