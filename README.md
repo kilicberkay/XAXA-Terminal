@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="src-tauri/icons/128x128.png" alt="XAXA Terminal" width="88" height="88" />
+  <img src="src-tauri/icons/icon.svg" alt="XAXA Terminal" width="88" height="88" />
   <h1>XAXA Terminal</h1>
   <p>
     <strong>A privacy-first, local-only SSH, SFTP, and local terminal client.</strong><br />
