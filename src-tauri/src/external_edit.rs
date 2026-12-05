@@ -619,7 +619,30 @@ fn is_executable(p: &Path) -> bool {
     m.is_file()
 }
 
+fn is_batch_script(p: &Path) -> bool {
+    p.extension()
+        .is_some_and(|x| x.eq_ignore_ascii_case("cmd") || x.eq_ignore_ascii_case("bat"))
+}
+
+fn has_cmd_metachars(p: &Path) -> bool {
+    p.to_string_lossy().chars().any(|c| {
+        matches!(c, '&' | '|' | '%' | '^' | '!' | '(' | ')' | '<' | '>' | '"' | '\r' | '\n')
+    })
+}
+
+fn check_batch_launch(editor: Option<&Path>, file: &Path, is_windows: bool) -> CmdResult<()> {
+    if is_windows
+        && let Some(e) = editor
+        && is_batch_script(e)
+        && (has_cmd_metachars(file) || has_cmd_metachars(e))
+    {
+        return Err("err.fs.invalidPath".into());
+    }
+    Ok(())
+}
+
 fn launch(editor: Option<&Path>, file: &Path) -> CmdResult<()> {
+    check_batch_launch(editor, file, cfg!(windows))?;
     // Windows'ta `cmd /c start` veya `explorer.exe` kullanılmaz: doğrudan metin editörü açılır.
     let mut cmd = match editor {
         Some(e) => Command::new(e),
@@ -1022,5 +1045,17 @@ mod tests {
     fn temp_name_sanitizes_cmd_metachars() {
         assert_eq!(sanitize_temp_name("a&b|c%d^e!f(g)h.txt"), "a_b_c_d_e_f_g_h.txt");
         assert_eq!(sanitize_temp_name("normal-file_1.conf"), "normal-file_1.conf");
+    }
+
+    #[test]
+    fn check_batch_launch_blocks_cmd_metachars_on_windows() {
+        let cmd = Path::new("code.cmd");
+        let exe = Path::new("Code.exe");
+        let bad = Path::new(r"C:\tmp\a&calc.txt");
+        let ok = Path::new(r"C:\tmp\notes.txt");
+        assert!(check_batch_launch(Some(cmd), bad, true).is_err());
+        assert!(check_batch_launch(Some(cmd), ok, true).is_ok());
+        assert!(check_batch_launch(Some(exe), bad, true).is_ok());
+        assert!(check_batch_launch(Some(cmd), bad, false).is_ok());
     }
 }

@@ -124,10 +124,17 @@ pub(crate) fn validate(p: &mut ProfileInput) -> CmdResult<()> {
     }
     // Biçim burada, adres/port geçerliliği tünel başlatılırken (forward_start) denetlenir
     let bad_host = |h: &str| h.trim().is_empty() || len(h) > 255 || has_ctrl(h);
+    let is_loopback_host = |h: &str| {
+        let t = h.trim();
+        t.is_empty()
+            || t.eq_ignore_ascii_case("localhost")
+            || t.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback())
+    };
     let bad_tunnel = |t: &ForwardSpec| {
         t.bind_port > 65535
             || t.dest_port.is_some_and(|d| d == 0 || d > 65535)
             || bad_host(&t.bind_host)
+            || (t.kind == ForwardKind::Dynamic && !is_loopback_host(&t.bind_host))
             || (t.kind != ForwardKind::Dynamic
                 && (t.dest_host.as_deref().is_none_or(bad_host) || t.dest_port.is_none()))
     };

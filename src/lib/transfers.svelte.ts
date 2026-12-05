@@ -236,27 +236,37 @@ export function clearFinished(connId: string): void {
 export function pauseConnTransfers(connId: string): void {
   for (const t of transfers) {
     if (t.connId !== connId) continue;
-    if (t.status === "queued" || t.status === "running") {
+    if (t.status === "queued") {
       t.status = "paused";
       t.error = null;
+    } else if (t.status === "running") {
+      // Statüyü run() catch bloğuna bırak: çift başlatma yarışını önler ve resume = true yapar.
+      pauseRequested.add(t.id);
+      void api.transferPause(t.id).catch(() => {});
     }
   }
 }
 
-/** Yeniden bağlanmada eski bağlantının bekleyen/duraklatılmış aktarımlarını yeni connId'ye taşır. */
+/** Yeniden bağlanmada eski bağlantının bekleyen/duraklatılmış aktarımlarını ve geçmişini yeni connId'ye taşır. */
 export function rebindConnTransfers(oldConnId: string, newConnId: string): void {
   for (const t of transfers) {
     if (t.connId === oldConnId) t.connId = newConnId;
   }
+  for (const entry of transferLog) {
+    if (entry.connId === oldConnId) entry.connId = newConnId;
+  }
 }
 
-/** Bağlantı kapandığında o bağlantıya ait çalışmayan aktarımları ve bitiş geri çağrılarını temizler */
+/** Bağlantı kapandığında o bağlantıya ait aktarımları ve bitiş geri çağrılarını temizler */
 export function dropConnTransfers(connId: string): void {
   for (let i = transfers.length - 1; i >= 0; i--) {
     const t = transfers[i];
     if (t.connId !== connId) continue;
     onFinish.delete(t.id);
-    if (t.status !== "running") {
+    if (t.status === "running") {
+      cancelRequested.add(t.id);
+      void api.transferCancel(t.id).catch(() => {});
+    } else {
       if (t.status === "paused" || t.status === "error") discard(t.id);
       transfers.splice(i, 1);
     }

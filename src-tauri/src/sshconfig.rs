@@ -27,11 +27,18 @@ pub async fn ssh_config_hosts(app: AppHandle) -> CmdResult<Vec<SshConfigHost>> {
 }
 
 fn read_config(home: &Path) -> CmdResult<Vec<SshConfigHost>> {
+    const MAX_CONFIG_BYTES: u64 = 4 << 20;
     let path = home.join(".ssh").join("config");
-    let bytes = match std::fs::read(&path) {
+    let bytes = match crate::types::read_bytes_capped(&path, MAX_CONFIG_BYTES) {
         Ok(b) => b,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(e) => return Err(crate::err!("err.sshconfig.read", error = e)),
+        Err(crate::types::ReadCappedErr::Io(e)) if e.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(Vec::new());
+        }
+        Err(crate::types::ReadCappedErr::NotFile) => {
+            return Err(crate::err!("err.sshconfig.read", error = "not a regular file"));
+        }
+        Err(crate::types::ReadCappedErr::TooBig) => return Err("err.sftp.tooBig".into()),
+        Err(crate::types::ReadCappedErr::Io(e)) => return Err(crate::err!("err.sshconfig.read", error = e)),
     };
     // OpenSSH baytlarla çalışır: UTF-8 olmayan bir yorum dosyanın tamamını geçersiz kılmasın.
     Ok(parse_config(&String::from_utf8_lossy(&bytes), home, std::fs::canonicalize(&path).ok()))
@@ -126,12 +133,7 @@ impl Parser<'_> {
             return;
         }
         // Özel dosyalar (/dev/zero, FIFO) ve aşırı büyük dosyalar atlanır.
-        let Ok(meta) = std::fs::metadata(&real) else { return };
-        if !meta.is_file() || meta.len() > MAX_CONFIG_BYTES {
-            return;
-        }
-        // Okunamayan dosyalar OpenSSH'taki gibi sessizce atlanır.
-        let Ok(bytes) = std::fs::read(&real) else { return };
+        let Ok(bytes) = crate::types::read_bytes_capped(&real, MAX_CONFIG_BYTES) else { return };
         self.included += 1;
         self.stack.push(real);
         self.parse(&String::from_utf8_lossy(&bytes), ctx, depth + 1);

@@ -95,9 +95,12 @@ impl Limiter {
     }
 }
 
-/// ssh.rs bağlantı kapandığında çağırır: bu bağlantıya ait SFTP oturumunu bırakır.
+/// ssh.rs bağlantı kapandığında çağırır: bu bağlantıya ait SFTP oturumunu ve uzak yarım parçaları bırakır.
 pub fn drop_conn(state: &SftpState, conn_id: &str) {
     state.sessions.lock().unwrap().remove(conn_id);
+    state.parts.lock().unwrap().retain(|_, part| {
+        !matches!(part, Part::Remote { conn_id: cid, .. } if cid == conn_id)
+    });
 }
 
 fn remove_cell_if_same(st: &SftpState, conn_id: &str, cell: &Arc<OnceCell<Arc<SftpSession>>>) {
@@ -413,9 +416,41 @@ pub async fn sftp_read_text(
     path: String,
 ) -> CmdResult<String> {
     let s = session(&ssh, &st, &conn_id).await?;
-    read_text(&s, &path)
+    let buf = read_bytes_capped_session(&st, &conn_id, &s, &path).await?;
+    String::from_utf8(buf).map_err(|_| "err.sftp.notText".to_string())
+}
+
+async fn read_bytes_capped_session(
+    st: &SftpState,
+    conn_id: &str,
+    s: &Arc<SftpSession>,
+    path: &str,
+) -> CmdResult<Vec<u8>> {
+    let too_big = || "err.sftp.tooBig".to_string();
+    if s.metadata(path)
         .await
-        .inspect_err(|_| evict_session(&st, &conn_id, &s))
+        .map_err(|e| session_err(st, conn_id, s, e))?
+        .len()
+        > TEXT_LIMIT
+    {
+        return Err(too_big());
+    }
+    let mut buf = Vec::new();
+    let file = s
+        .open(path)
+        .await
+        .map_err(|e| session_err(st, conn_id, s, e))?;
+    file.take(TEXT_LIMIT + 1)
+        .read_to_end(&mut buf)
+        .await
+        .map_err(|e| {
+            evict_session(st, conn_id, s);
+            io_err(e)
+        })?;
+    if buf.len() as u64 > TEXT_LIMIT {
+        return Err(too_big());
+    }
+    Ok(buf)
 }
 
 async fn read_bytes_capped(s: &SftpSession, path: &str) -> CmdResult<Vec<u8>> {
@@ -472,7 +507,7 @@ pub async fn sftp_read_bytes(
     path: String,
 ) -> CmdResult<String> {
     let s = session(&ssh, &st, &conn_id).await?;
-    let buf = read_bytes_capped(&s, &path).await?;
+    let buf = read_bytes_capped_session(&st, &conn_id, &s, &path).await?;
     Ok(encode_base64(&buf))
 }
 
@@ -670,7 +705,14 @@ pub async fn sftp_write_text(
     content: String,
 ) -> CmdResult<()> {
     let s = session(&ssh, &st, &conn_id).await?;
-    write_file(&s, path, content.as_bytes()).await
+    write_file(&s, path, content.as_bytes()).await.inspect_err(|e| {
+        if !matches!(
+            e.split_once('|').map(|(k, _)| k).unwrap_or(e.as_str()),
+            "err.fs.targetIsDir" | "err.fs.denied" | "err.fs.notFound" | "err.editor.conflict"
+        ) {
+            evict_session(&st, &conn_id, &s);
+        }
+    })
 }
 
 pub(crate) async fn write_file(s: &SftpSession, path: String, data: &[u8]) -> CmdResult<()> {

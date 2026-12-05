@@ -45,6 +45,19 @@ impl Terminals {
     fn remove(&self, id: &str) -> Option<Arc<dyn TermHandle>> {
         self.inner.lock().unwrap().remove(id)
     }
+
+    pub fn close_all(&self) {
+        let handles: Vec<Arc<dyn TermHandle>> = self
+            .inner
+            .lock()
+            .unwrap()
+            .drain()
+            .map(|(_, h)| h)
+            .collect();
+        for h in handles {
+            h.close();
+        }
+    }
 }
 
 #[derive(Serialize, Clone)]

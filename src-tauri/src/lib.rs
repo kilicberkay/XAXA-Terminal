@@ -252,7 +252,11 @@ pub fn run() {
         .expect("error while running tauri application")
         .run(|app, event| {
             if let tauri::RunEvent::Exit = event {
+                app.state::<term::Terminals>().close_all();
+                session_log::stop_all();
+                ssh::SshState::drop_all(app);
                 external_edit::cleanup(app);
+                vault::lock_all();
             }
         });
 }

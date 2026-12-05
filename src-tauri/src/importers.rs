@@ -1,5 +1,4 @@
 //! FileZilla (`sitemanager.xml`) ve MobaXterm (`.mxtsessions` / `MobaXterm.ini`) oturum içe aktarıcıları.
-use std::fs;
 use std::path::{Path, PathBuf};
 
 use serde::Serialize;
@@ -25,14 +24,12 @@ pub struct ImportedHost {
 }
 
 fn read_text_capped(path: &Path) -> CmdResult<String> {
-    let meta = fs::metadata(path).map_err(|e| crate::err!("err.fs.read", error = e))?;
-    if !meta.is_file() {
-        return Err("err.fs.invalidPath".into());
-    }
-    if meta.len() > MAX_IMPORT_FILE_BYTES {
-        return Err("err.sftp.tooBig".into());
-    }
-    fs::read_to_string(path).map_err(|e| crate::err!("err.fs.read", error = e))
+    let bytes = crate::types::read_bytes_capped(path, MAX_IMPORT_FILE_BYTES).map_err(|e| match e {
+        crate::types::ReadCappedErr::NotFile => "err.fs.invalidPath".to_string(),
+        crate::types::ReadCappedErr::TooBig => "err.sftp.tooBig".to_string(),
+        crate::types::ReadCappedErr::Io(io) => crate::err!("err.fs.read", error = io),
+    })?;
+    String::from_utf8(bytes).map_err(|e| crate::err!("err.fs.read", error = e))
 }
 
 fn default_filezilla_path(app: &AppHandle) -> Option<PathBuf> {
@@ -96,14 +93,11 @@ fn decode_reg_bytes(bytes: &[u8]) -> String {
 }
 
 fn read_reg_text_capped(path: &Path) -> CmdResult<String> {
-    let meta = fs::metadata(path).map_err(|e| crate::err!("err.fs.read", error = e))?;
-    if !meta.is_file() {
-        return Err("err.fs.invalidPath".into());
-    }
-    if meta.len() > MAX_IMPORT_FILE_BYTES {
-        return Err("err.sftp.tooBig".into());
-    }
-    let bytes = fs::read(path).map_err(|e| crate::err!("err.fs.read", error = e))?;
+    let bytes = crate::types::read_bytes_capped(path, MAX_IMPORT_FILE_BYTES).map_err(|e| match e {
+        crate::types::ReadCappedErr::NotFile => "err.fs.invalidPath".to_string(),
+        crate::types::ReadCappedErr::TooBig => "err.sftp.tooBig".to_string(),
+        crate::types::ReadCappedErr::Io(io) => crate::err!("err.fs.read", error = io),
+    })?;
     Ok(decode_reg_bytes(&bytes))
 }
 
@@ -512,17 +506,17 @@ pub fn parse_putty_reg(text: &str) -> Vec<ImportedHost> {
                 break;
             }
             let sec = &line[1..line.len() - 1];
-            if sec.len() > PREFIX.len() && sec[..PREFIX.len()].eq_ignore_ascii_case(PREFIX) {
-                let raw_name = &sec[PREFIX.len()..];
-                if !raw_name.is_empty()
-                    && !raw_name.contains('\\')
-                    && !raw_name.eq_ignore_ascii_case("Default%20Settings")
-                {
-                    current = Some(PuttySession {
-                        name: percent_decode(raw_name),
-                        ..Default::default()
-                    });
-                }
+            if let Some(head) = sec.get(..PREFIX.len())
+                && head.eq_ignore_ascii_case(PREFIX)
+                && let Some(raw_name) = sec.get(PREFIX.len()..)
+                && !raw_name.is_empty()
+                && !raw_name.contains('\\')
+                && !raw_name.eq_ignore_ascii_case("Default%20Settings")
+            {
+                current = Some(PuttySession {
+                    name: percent_decode(raw_name),
+                    ..Default::default()
+                });
             }
             continue;
         }
@@ -546,8 +540,9 @@ pub fn parse_putty_reg(text: &str) -> Vec<ImportedHost> {
             sess.protocol = unescape_reg_str(val);
         } else if key.eq_ignore_ascii_case("PortNumber")
             && let Some(hex) = val
-                .strip_prefix("dword:")
-                .or_else(|| val.strip_prefix("DWORD:"))
+                .get(..6)
+                .filter(|p| p.eq_ignore_ascii_case("dword:"))
+                .and_then(|_| val.get(6..))
             && let Ok(n) = u32::from_str_radix(hex.trim(), 16)
             && let Ok(p) = u16::try_from(n)
         {
@@ -719,5 +714,15 @@ ignored=#109#0%ignored.example.com%22%root%\r\n";
             utf16.extend_from_slice(&u.to_le_bytes());
         }
         assert_eq!(parse_putty_reg(&decode_reg_bytes(&utf16)), hosts);
+    }
+
+    #[test]
+    fn putty_reg_multibyte_utf8_header_does_not_panic() {
+        let reg = format!(
+            "[a{}]\r\n\"HostName\"=\"x\"\r\n[{}]\r\n",
+            "é".repeat(27),
+            "ğ".repeat(40)
+        );
+        assert!(parse_putty_reg(&reg).is_empty());
     }
 }

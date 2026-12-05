@@ -380,20 +380,28 @@ fn merge(d: &mut Payload, incoming: &Payload) -> usize {
     }
 
     let mut lines: HashSet<String> = d.known_hosts.lines().map(|l| l.trim().to_string()).collect();
-    // Mevcut known_hosts'ta zaten kayıtlı olan sunucu adları toplanır: içe aktarma var olan bir
-    // sunucu için ikinci/farklı bir anahtar ekleyip MITM uyarısını bastıramasın.
-    let existing_hosts: HashSet<String> = d
+    // Mevcut known_hosts'ta zaten kayıtlı olan sunucu adları toplanır (küçük harf + hash'li satırlar):
+    // içe aktarma var olan bir sunucu için ikinci/farklı bir anahtar ekleyip MITM uyarısını bastıramasın.
+    let mut existing_plain: HashSet<String> = HashSet::new();
+    let mut existing_hashed: Vec<String> = Vec::new();
+    for l in d
         .known_hosts
         .lines()
         .map(str::trim)
         .filter(|l| !l.is_empty() && !l.starts_with('#'))
-        .flat_map(|l| {
-            let mut f = l.split_whitespace();
-            let first = f.next().unwrap_or("");
-            let host_field = if first.starts_with('@') { f.next().unwrap_or("") } else { first };
-            host_field.split(',').map(str::to_string).collect::<Vec<_>>()
-        })
-        .collect();
+    {
+        let mut f = l.split_whitespace();
+        let first = f.next().unwrap_or("");
+        let host_field = if first.starts_with('@') { f.next().unwrap_or("") } else { first };
+        for h in host_field.split(',').filter(|s| !s.is_empty()) {
+            if h.starts_with("|1|") {
+                existing_hashed.push(h.to_string());
+            } else {
+                existing_plain.insert(h.to_ascii_lowercase());
+            }
+        }
+    }
+    let has_existing_hosts = !existing_plain.is_empty() || !existing_hashed.is_empty();
     for line in incoming.known_hosts.lines().map(str::trim) {
         // Sınırı aşan satırlar alınmaz; aksi halde sonraki known_hosts_update çağrıları hep başarısız olur.
         if d.known_hosts.len() + line.len() + 2 > MAX_KNOWN_HOSTS_BYTES {
@@ -406,7 +414,22 @@ fn merge(d: &mut Payload, incoming: &Payload) -> usize {
         let first = f.next().unwrap_or("");
         if !first.starts_with('#') {
             let host_field = if first.starts_with('@') { f.next().unwrap_or("") } else { first };
-            if host_field.split(',').any(|h| existing_hosts.contains(h)) {
+            if host_field.is_empty() {
+                continue;
+            }
+            let conflicts = host_field.split(',').filter(|s| !s.is_empty()).any(|h| {
+                if h.starts_with('|') {
+                    !h.starts_with("|1|")
+                        || !existing_hashed.is_empty()
+                        || existing_plain.iter().any(|p| crate::ssh::matches_hashed_host(h, p))
+                } else {
+                    let hl = h.to_ascii_lowercase();
+                    existing_plain.contains(&hl)
+                        || existing_hashed.iter().any(|eh| crate::ssh::matches_hashed_host(eh, &hl))
+                        || ((h.contains('*') || h.contains('?')) && has_existing_hosts)
+                }
+            });
+            if conflicts {
                 continue;
             }
         }
@@ -612,13 +635,18 @@ impl Vault {
         check_password(next)?;
         let u = self.open.as_ref().ok_or(LOCKED)?;
         let sealer = Sealer::new(next, self.kdf)?;
-        self.write(&sealer, &u.data)?;
-        // Eski parolayla açılan yedek bırakma: parola sızdığı için değiştirilmiş olabilir.
-        write_atomic(&self.backup_path(), &fs::read(self.path()).map_err(|e| crate::err!("err.vault.read", error = e))?)?;
+        let bytes = sealer.seal(VAULT_MAGIC, &u.data)?;
+        ensure_private_dir(&self.config_dir)?;
+        write_atomic(&self.path(), &bytes)?;
         if let Some(u) = self.open.as_mut() {
             u.sealer = sealer;
         }
         self.fails = 0;
+        // Eski parolayla açılan yedek bırakma: parola sızdığı için değiştirilmiş olabilir.
+        if let Err(e) = write_atomic(&self.backup_path(), &bytes) {
+            let _ = remove_if_exists(&self.backup_path());
+            eprintln!("Yedek kasa güncellenemedi: {e}");
+        }
         Ok(())
     }
 
@@ -657,11 +685,11 @@ impl Vault {
     fn import(&mut self, path: &str, password: &str) -> CmdResult<usize> {
         let path = absolute(path)?;
         self.data()?;
-        let size = fs::metadata(path).map_err(|e| crate::err!("err.fs.read", error = e))?.len();
-        if size > MAX_IMPORT_BYTES {
-            return Err("err.fs.tooBig".into());
-        }
-        let bytes = fs::read(path).map_err(|e| crate::err!("err.fs.read", error = e))?;
+        let bytes = crate::types::read_bytes_capped(path, MAX_IMPORT_BYTES).map_err(|e| match e {
+            crate::types::ReadCappedErr::NotFile => crate::err!("err.fs.read", error = "not a regular file"),
+            crate::types::ReadCappedErr::TooBig => "err.fs.tooBig".to_string(),
+            crate::types::ReadCappedErr::Io(io) => crate::err!("err.fs.read", error = io),
+        })?;
         let (_, incoming) = unseal(EXPORT_MAGIC, &bytes, password, WRONG_FILE_PASSWORD)?;
         self.update(|d| Ok(merge(d, &incoming)))
     }
@@ -677,6 +705,13 @@ struct Global {
 }
 
 static GLOBAL: OnceLock<Global> = OnceLock::new();
+
+/// Uygulama kapanırken bellekteki kasa anahtarını ve verilerini temizler.
+pub fn lock_all() {
+    if let Some(g) = GLOBAL.get() {
+        lock_ignoring_poison(&g.vault).lock();
+    }
+}
 
 /// `setup` içinden bir kez çağrılır.
 pub fn init(app: &AppHandle) -> CmdResult<()> {
@@ -1776,6 +1811,27 @@ mod tests {
         assert_eq!(d.known_hosts, "a k\nb k\n");
         assert_eq!(d.snippets.len(), MAX_SNIPPETS);
         assert_eq!(d.snippets.last().unwrap().id, "y1");
+    }
+
+    #[test]
+    fn merge_blocks_case_and_hashed_host_key_injection() {
+        let mut d = Payload::empty();
+        d.known_hosts = "prod.example.com ssh-ed25519 AAAA1\n".into();
+        let mut inc = Payload::empty();
+        // Büyük harf çakışması + OpenSSH hash'li |1|... satırı + joker satırı engellenmeli
+        inc.known_hosts = concat!(
+            "PROD.EXAMPLE.COM ssh-ed25519 AAAA2\n",
+            "new.example.com,prod.example.com ssh-ed25519 AAAA3\n",
+            "*.example.com ssh-ed25519 AAAA4\n",
+            "safe.example.com ssh-ed25519 AAAA5\n",
+        )
+        .into();
+        merge(&mut d, &inc);
+        assert!(d.known_hosts.contains("prod.example.com ssh-ed25519 AAAA1"));
+        assert!(d.known_hosts.contains("safe.example.com ssh-ed25519 AAAA5"));
+        assert!(!d.known_hosts.contains("AAAA2"));
+        assert!(!d.known_hosts.contains("AAAA3"));
+        assert!(!d.known_hosts.contains("AAAA4"));
     }
 
     #[test]
