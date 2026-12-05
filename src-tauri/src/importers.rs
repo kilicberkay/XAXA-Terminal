@@ -3,7 +3,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use serde::Serialize;
-use tauri::{AppHandle, Manager};
+use tauri::AppHandle;
+#[cfg(not(target_os = "windows"))]
+use tauri::Manager;
 
 use crate::ssh;
 use crate::types::CmdResult;
@@ -36,6 +38,7 @@ fn read_text_capped(path: &Path) -> CmdResult<String> {
 fn default_filezilla_path(app: &AppHandle) -> Option<PathBuf> {
     #[cfg(target_os = "windows")]
     {
+        let _ = app;
         std::env::var_os("APPDATA").map(|p| PathBuf::from(p).join("FileZilla").join("sitemanager.xml"))
     }
     #[cfg(not(target_os = "windows"))]
