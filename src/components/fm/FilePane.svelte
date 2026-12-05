@@ -510,6 +510,17 @@
     const one = sel.length === 1 ? sel[0] : null;
     const items: MenuItem[] = [];
     if (remote) {
+      if (one?.kind === "symlink")
+        items.push({
+          label: label("fmMenu.showLinkTarget", "Show link target"),
+          icon: "link",
+          run: () => {
+            void api
+              .sftpReadlink(connId, one.path)
+              .then((target) => toast(`${one.name} → ${target}`, "info"))
+              .catch((e) => toast(errorText(e), "error"));
+          },
+        });
       if (one && one.kind !== "dir" && imageMime(one.name))
         items.push({ label: t("fmMenu.preview"), icon: "image", run: () => void openPreview(one) });
       if (one && one.kind !== "dir") {

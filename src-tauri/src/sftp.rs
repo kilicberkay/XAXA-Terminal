@@ -390,6 +390,55 @@ pub async fn sftp_remove(
     Ok(())
 }
 
+async fn apply_metadata_recursive(
+    st: &SftpState,
+    conn_id: &str,
+    s: &Arc<SftpSession>,
+    path: String,
+    attrs: FileAttributes,
+    recursive: bool,
+) -> CmdResult<()> {
+    let err = |e| session_err(st, conn_id, s, e);
+    if !recursive {
+        return s.set_metadata(path, attrs).await.map_err(err);
+    }
+    if is_protected_remove_path(&path) {
+        return Err("err.fs.protected".into());
+    }
+    const MAX_RECURSIVE_ENTRIES: usize = 100_000;
+    let is_dir = s.symlink_metadata(&path).await.map_err(err)?.is_dir();
+    s.set_metadata(&path, attrs.clone()).await.map_err(err)?;
+    if !is_dir {
+        return Ok(());
+    }
+    let mut dirs = vec![path];
+    let mut i = 0usize;
+    let mut touched = 1usize;
+    while let Some(dir) = dirs.get(i).cloned() {
+        i += 1;
+        for e in s.read_dir(&dir).await.map_err(err)? {
+            let name = e.file_name();
+            if name.contains('\u{fffd}') {
+                continue;
+            }
+            touched += 1;
+            if touched > MAX_RECURSIVE_ENTRIES {
+                return Err("err.sftp.tooBig".into());
+            }
+            let p = join(&dir, &name);
+            let ft = real_type(s, &p, e.file_type()).await?;
+            if ft == FileType::Symlink {
+                continue;
+            }
+            s.set_metadata(&p, attrs.clone()).await.map_err(err)?;
+            if ft == FileType::Dir {
+                dirs.push(p);
+            }
+        }
+    }
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn sftp_chmod(
     ssh: State<'_, SshState>,
@@ -397,13 +446,64 @@ pub async fn sftp_chmod(
     conn_id: String,
     path: String,
     mode: u32,
+    recursive: Option<bool>,
 ) -> CmdResult<()> {
     let attrs = FileAttributes {
         permissions: Some(mode & 0o7777),
         ..Default::default()
     };
     let s = session(&ssh, &st, &conn_id).await?;
-    s.set_metadata(path, attrs)
+    apply_metadata_recursive(&st, &conn_id, &s, path, attrs, recursive.unwrap_or(false)).await
+}
+
+#[tauri::command]
+pub async fn sftp_chown(
+    ssh: State<'_, SshState>,
+    st: State<'_, SftpState>,
+    conn_id: String,
+    path: String,
+    uid: Option<u32>,
+    gid: Option<u32>,
+    recursive: Option<bool>,
+) -> CmdResult<()> {
+    if uid.is_none() && gid.is_none() {
+        return Ok(());
+    }
+    let attrs = FileAttributes {
+        uid,
+        gid,
+        ..Default::default()
+    };
+    let s = session(&ssh, &st, &conn_id).await?;
+    apply_metadata_recursive(&st, &conn_id, &s, path, attrs, recursive.unwrap_or(false)).await
+}
+
+#[tauri::command]
+pub async fn sftp_readlink(
+    ssh: State<'_, SshState>,
+    st: State<'_, SftpState>,
+    conn_id: String,
+    path: String,
+) -> CmdResult<String> {
+    let s = session(&ssh, &st, &conn_id).await?;
+    s.read_link(&path)
+        .await
+        .map_err(|e| session_err(&st, &conn_id, &s, e))
+}
+
+#[tauri::command]
+pub async fn sftp_symlink(
+    ssh: State<'_, SshState>,
+    st: State<'_, SftpState>,
+    conn_id: String,
+    target: String,
+    link_path: String,
+) -> CmdResult<()> {
+    if target.is_empty() || target.contains('\0') || !remote_abs(&link_path) {
+        return Err("err.fs.invalidPath".into());
+    }
+    let s = session(&ssh, &st, &conn_id).await?;
+    s.symlink(target, link_path)
         .await
         .map_err(|e| session_err(&st, &conn_id, &s, e))
 }
