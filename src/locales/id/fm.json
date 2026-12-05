@@ -106,5 +106,9 @@
   "fm.breadcrumbs": "Path breadcrumbs",
   "fm.editPath": "Edit path",
   "fm.newFile": "New file",
-  "fm.clearFilter": "Clear filter"
+  "fm.clearFilter": "Clear filter",
+  "fm.compareBySize": "Size",
+  "fm.compareByTime": "Date",
+  "fm.newer": "Newer",
+  "fm.older": "Older"
 }
