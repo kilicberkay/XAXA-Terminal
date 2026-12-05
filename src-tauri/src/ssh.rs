@@ -1301,19 +1301,66 @@ async fn shell_writer(
     }
 }
 
-async fn shell_reader(app: AppHandle, id: String, mut r: ChannelReadHalf, on_data: Channel) {
+async fn shell_reader(
+    app: AppHandle,
+    id: String,
+    mut r: ChannelReadHalf,
+    on_data: Channel,
+    close_tx: tokio::sync::watch::Sender<bool>,
+) {
+    const FLUSH_INTERVAL: Duration = Duration::from_millis(8);
+    const FLUSH_MAX_BYTES: usize = 64 * 1024;
+
     let mut code = None;
-    while let Some(msg) = r.wait().await {
-        match msg {
-            ChannelMsg::Data { data } | ChannelMsg::ExtendedData { data, .. } => {
-                crate::session_log::tee(&id, &data);
-                let _ = on_data.send(InvokeResponseBody::Raw(data.to_vec()));
+    let mut buf = Vec::with_capacity(FLUSH_MAX_BYTES);
+    let mut flush_timer: Option<std::pin::Pin<Box<tokio::time::Sleep>>> = None;
+
+    let flush = |buf: &mut Vec<u8>| -> bool {
+        if buf.is_empty() {
+            return true;
+        }
+        crate::session_log::tee(&id, buf);
+        on_data.send(InvokeResponseBody::Raw(std::mem::take(buf))).is_ok()
+    };
+
+    loop {
+        tokio::select! {
+            biased;
+            msg = r.wait() => match msg {
+                Some(ChannelMsg::Data { data }) | Some(ChannelMsg::ExtendedData { data, .. }) => {
+                    buf.extend_from_slice(&data);
+                    if buf.len() >= FLUSH_MAX_BYTES {
+                        flush_timer = None;
+                        if !flush(&mut buf) {
+                            let _ = close_tx.send(true);
+                            break;
+                        }
+                    } else if flush_timer.is_none() {
+                        flush_timer = Some(Box::pin(tokio::time::sleep(FLUSH_INTERVAL)));
+                    }
+                }
+                Some(ChannelMsg::ExitStatus { exit_status }) => {
+                    code = i32::try_from(exit_status).ok();
+                }
+                Some(ChannelMsg::Close) | None => break,
+                Some(_) => {}
+            },
+            _ = async {
+                if let Some(t) = flush_timer.as_mut() {
+                    t.await;
+                } else {
+                    std::future::pending::<()>().await;
+                }
+            } => {
+                flush_timer = None;
+                if !flush(&mut buf) {
+                    let _ = close_tx.send(true);
+                    break;
+                }
             }
-            ChannelMsg::ExitStatus { exit_status } => code = i32::try_from(exit_status).ok(),
-            ChannelMsg::Close => break,
-            _ => {}
         }
     }
+    let _ = flush(&mut buf);
     term::finished(&app, &id, code);
 }
 
@@ -1357,9 +1404,10 @@ pub async fn ssh_open_shell(
     let (resize_tx, resize_rx) = tokio::sync::watch::channel(None);
     let (close_tx, close_rx) = tokio::sync::watch::channel(false);
     let id = Terminals::new_id();
+    let close_for_reader = close_tx.clone();
     terms.insert(id.clone(), Arc::new(SshTerm { data_tx, resize_tx, close_tx }));
     tokio::spawn(shell_writer(write, data_rx, resize_rx, close_rx));
-    tokio::spawn(shell_reader(app, id.clone(), read, on_data));
+    tokio::spawn(shell_reader(app, id.clone(), read, on_data, close_for_reader));
     Ok(id)
 }
 

@@ -103,6 +103,8 @@ export const toOctal = (mode: number): string => {
 
 export const parseOctal = (s: string): number | null => (/^[0-7]{3,4}$/.test(s.trim()) ? parseInt(s.trim(), 8) : null);
 
+const sizeFmtCache = new Map<string, Intl.NumberFormat>();
+
 /** locale: ondalık ayırıcı için (tr: "1,5 KiB"); birimler IEC kısaltması olarak her dilde aynı kalır */
 export function formatSize(n: number, locale = "en"): string {
   if (n < 1024) return `${n} B`;
@@ -114,8 +116,14 @@ export function formatSize(n: number, locale = "en"): string {
     u++;
   } while (v >= 1024 && u < units.length - 1);
   const digits = v < 10 ? 1 : 0;
-  const num = new Intl.NumberFormat(locale, { minimumFractionDigits: digits, maximumFractionDigits: digits }).format(v);
-  return `${num} ${units[u]}`;
+  const key = `${locale}:${digits}`;
+  let fmt = sizeFmtCache.get(key);
+  if (!fmt) {
+    if (sizeFmtCache.size >= 32) sizeFmtCache.clear();
+    fmt = new Intl.NumberFormat(locale, { minimumFractionDigits: digits, maximumFractionDigits: digits });
+    sizeFmtCache.set(key, fmt);
+  }
+  return `${fmt.format(v)} ${units[u]}`;
 }
 
 export const parsePort = (s: string | number): number | null => {

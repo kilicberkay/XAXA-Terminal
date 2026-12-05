@@ -88,7 +88,7 @@ fn app() -> &'static AppHandle {
             vault::init(app.handle()).unwrap();
             // Bekleyen olay kuyruğu yalnızca dinleyicisi olan bir emit'te boşaltılır (bkz. wait_event).
             app.listen_any(FLUSH_EVENT, |_| {});
-            vault::vault_create("e2e-ana-parola-123".into()).unwrap();
+            tauri::async_runtime::block_on(vault::vault_create("e2e-ana-parola-123".into())).unwrap();
             tx.send(app.handle().clone()).unwrap();
             // Uygulama (olay döngüsü sahibi) bu iş parçacığında yaşar.
             loop {

@@ -719,6 +719,10 @@ pub(crate) async fn write_file(s: &SftpSession, path: String, data: &[u8]) -> Cm
     write_via_temp(s, &path, &mut &data[..], None).await
 }
 
+pub(crate) async fn write_stream<R: AsyncRead + Unpin>(s: &SftpSession, path: &str, src: &mut R) -> CmdResult<()> {
+    write_via_temp(s, path, src, None).await
+}
+
 pub(crate) async fn write_reviewed_text(
     s: &SftpSession, path: &str, target: &str, baseline: &str, draft: &str,
 ) -> CmdResult<()> {

@@ -37,8 +37,25 @@ function lookup(key: string): string | Plural | undefined {
   return dicts[locale()]?.[key] ?? dicts.en?.[key];
 }
 
+const pluralCache = new Map<Locale, Intl.PluralRules>();
+const numFmtCache = new Map<string, Intl.NumberFormat>();
+const dateFmtCache = new Map<string, Intl.DateTimeFormat>();
+
+function getPluralRules(loc: Locale): Intl.PluralRules {
+  let pr = pluralCache.get(loc);
+  if (!pr) {
+    pr = new Intl.PluralRules(loc);
+    pluralCache.set(loc, pr);
+  }
+  return pr;
+}
+
 /** Anahtar sözlükte var mı (etkin dil ya da İngilizce) */
 export const has = (key: string): boolean => lookup(key) !== undefined;
+
+/** Çeviri yoksa güvenli yedek metin döner. */
+export const tFallback = (key: string, fallback: string, params?: Params): string =>
+  has(key) ? t(key, params) : fallback;
 
 /**
  * Çeviri: `{ad}` yer tutucuları params ile doldurulur. Değer çoğul nesnesiyse params.count ile biçim seçilir.
@@ -49,7 +66,7 @@ export function t(key: string, params?: Params): string {
   if (v === undefined) return key;
   if (typeof v !== "string") {
     const n = Number(params?.count ?? 0);
-    v = v[new Intl.PluralRules(locale()).select(n)] ?? v.other;
+    v = v[getPluralRules(locale()).select(n)] ?? v.other;
   }
   return params ? v.replace(/\{(\w+)\}/g, (m, name: string) => (name in params ? String(params[name]) : m)) : v;
 }
@@ -77,11 +94,29 @@ export function rich(key: string, params?: Params): Segment[] {
   return out;
 }
 
-export const fmtNumber = (n: number, opts?: Intl.NumberFormatOptions): string =>
-  new Intl.NumberFormat(locale(), opts).format(n);
+export function fmtNumber(n: number, opts?: Intl.NumberFormatOptions): string {
+  const loc = locale();
+  const key = opts ? `${loc}|${JSON.stringify(opts)}` : loc;
+  let fmt = numFmtCache.get(key);
+  if (!fmt) {
+    if (numFmtCache.size >= 64) numFmtCache.clear();
+    fmt = new Intl.NumberFormat(loc, opts);
+    numFmtCache.set(key, fmt);
+  }
+  return fmt.format(n);
+}
 
-export const fmtDate = (d: Date | number, opts?: Intl.DateTimeFormatOptions): string =>
-  new Intl.DateTimeFormat(locale(), opts).format(d);
+export function fmtDate(d: Date | number, opts?: Intl.DateTimeFormatOptions): string {
+  const loc = locale();
+  const key = opts ? `${loc}|${JSON.stringify(opts)}` : loc;
+  let fmt = dateFmtCache.get(key);
+  if (!fmt) {
+    if (dateFmtCache.size >= 64) dateFmtCache.clear();
+    fmt = new Intl.DateTimeFormat(loc, opts);
+    dateFmtCache.set(key, fmt);
+  }
+  return fmt.format(d);
+}
 
 /**
  * Rust komut hataları: "err.anahtar" ya da "err.anahtar|{json parametreler}". Sözlükte olmayan ya da

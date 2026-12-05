@@ -16,10 +16,38 @@ export default defineConfig({
     hmr: host ? { protocol: "ws", host, port: 1421 } : undefined,
     watch: { ignored: ["**/src-tauri/**"] },
   },
-  build: { target: "es2022", outDir: "dist" },
+  build: {
+    target: "es2022",
+    outDir: "dist",
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (id.includes("node_modules/@xterm/")) return "xterm";
+          if (id.includes("/src/components/fm/TextEditor") || id.includes("/src/components/fm/highlight"))
+            return "text-editor";
+          if (id.includes("/src/components/FileManager") || id.includes("/src/components/fm/")) return "file-manager";
+          if (id.includes("/src/components/SettingsDialog") || id.includes("/src/components/security/"))
+            return "settings";
+        },
+      },
+    },
+  },
   test: {
     environment: "jsdom",
     include: ["src/**/*.{test,spec}.ts"],
     setupFiles: ["src/test-setup.ts"],
+    coverage: {
+      provider: "v8",
+      reporter: ["text", "lcov", "html"],
+      reportsDirectory: "coverage",
+      include: ["src/**/*.{ts,svelte}"],
+      exclude: [
+        "src/**/*.{test,spec}.ts",
+        "src/test-setup.ts",
+        "src/components/test-utils.ts",
+        "src/lib/test-utils.ts",
+        "src/main.ts",
+      ],
+    },
   },
 });

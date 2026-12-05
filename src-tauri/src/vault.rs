@@ -700,7 +700,7 @@ impl Vault {
 struct Global {
     vault: Mutex<Vault>,
     /// Açma denemelerini sıraya koyar: gecikme paralel denemelerle atlatılamasın.
-    gate: Mutex<()>,
+    gate: tokio::sync::Mutex<()>,
     app: AppHandle,
 }
 
@@ -719,7 +719,7 @@ pub fn init(app: &AppHandle) -> CmdResult<()> {
     let data_dir = app.path().app_data_dir().map_err(|e| crate::err!("err.vault.dataDir", error = e))?;
     let global = Global {
         vault: Mutex::new(Vault::new(config_dir, data_dir, KDF_DEFAULT)),
-        gate: Mutex::new(()),
+        gate: tokio::sync::Mutex::new(()),
         app: app.clone(),
     };
     GLOBAL.set(global).map_err(|_| "err.vault.alreadyInit".to_string())
@@ -769,14 +769,15 @@ fn apply_known_hosts(d: &mut Payload, f: impl FnOnce(&str) -> CmdResult<Option<S
     Ok(())
 }
 
-/// Yanlış parolada gecikme kilit bırakıldıktan sonra uygulanır (durum sorguları beklemesin).
-fn with_fail_delay(op: impl FnOnce(&mut Vault) -> CmdResult<()>) -> CmdResult<()> {
+/// Yanlış parolada gecikme kilit bırakıldıktan sonra Tokio zamanlayıcısıyla uygulanır (worker bloklamaz).
+async fn with_fail_delay(op: impl FnOnce(&mut Vault) -> CmdResult<()> + Send + 'static) -> CmdResult<()> {
     let g = global()?;
-    let _gate = lock_ignoring_poison(&g.gate);
-    // Kasa kilidi bu ifadenin sonunda bırakılır; bekleme kilitsiz yapılır.
-    let (result, delay) = attempt(&mut lock_ignoring_poison(&g.vault), op);
+    let _gate = g.gate.lock().await;
+    let (result, delay) = tokio::task::spawn_blocking(move || attempt(&mut lock_ignoring_poison(&g.vault), op))
+        .await
+        .map_err(|e| crate::err!("err.vault.read", error = e))?;
     if !delay.is_zero() {
-        std::thread::sleep(delay);
+        tokio::time::sleep(delay).await;
     }
     result
 }
@@ -791,65 +792,91 @@ fn attempt(v: &mut Vault, op: impl FnOnce(&mut Vault) -> CmdResult<()>) -> (CmdR
     (result, delay)
 }
 
-#[tauri::command(async)]
-pub fn vault_status() -> CmdResult<VaultStatus> {
-    Ok(vault()?.status())
+#[tauri::command]
+pub async fn vault_status() -> CmdResult<VaultStatus> {
+    tokio::task::spawn_blocking(|| Ok(vault()?.status()))
+        .await
+        .map_err(|e| crate::err!("err.vault.read", error = e))?
 }
 
-#[tauri::command(async)]
-pub fn vault_create(password: String) -> CmdResult<()> {
+#[tauri::command]
+pub async fn vault_create(password: String) -> CmdResult<()> {
+    tokio::task::spawn_blocking(move || {
+        let password = Zeroizing::new(password);
+        vault()?.create(&password)
+    })
+    .await
+    .map_err(|e| crate::err!("err.vault.write", error = e))?
+}
+
+#[tauri::command]
+pub async fn vault_unlock(password: String) -> CmdResult<()> {
     let password = Zeroizing::new(password);
-    vault()?.create(&password)
+    with_fail_delay(move |v| v.unlock(&password)).await
 }
 
-#[tauri::command(async)]
-pub fn vault_unlock(password: String) -> CmdResult<()> {
-    let password = Zeroizing::new(password);
-    with_fail_delay(|v| v.unlock(&password))
+#[tauri::command]
+pub async fn vault_lock() -> CmdResult<()> {
+    tokio::task::spawn_blocking(|| {
+        vault()?.lock();
+        global()?.app.emit("vault-locked", ()).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
-#[tauri::command(async)]
-pub fn vault_lock() -> CmdResult<()> {
-    vault()?.lock();
-    global()?.app.emit("vault-locked", ()).map_err(|e| e.to_string())
-}
-
-#[tauri::command(async)]
-pub fn vault_change_password(current: String, next: String) -> CmdResult<()> {
+#[tauri::command]
+pub async fn vault_change_password(current: String, next: String) -> CmdResult<()> {
     let (current, next) = (Zeroizing::new(current), Zeroizing::new(next));
-    with_fail_delay(|v| v.change_password(&current, &next))?;
+    with_fail_delay(move |v| v.change_password(&current, &next)).await?;
     // Hatırlanan eski anahtar artık açmaz: varsa yenisiyle değiştirilir
-    if keychain::load().is_ok_and(|k| k.is_some()) {
-        keychain::store(&*vault()?.key()?)?;
-    }
-    Ok(())
+    tokio::task::spawn_blocking(|| {
+        if keychain::load().is_ok_and(|k| k.is_some()) {
+            keychain::store(&*vault()?.key()?)?;
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|e| crate::err!("err.vault.keychain", error = e))?
 }
 
-#[tauri::command(async)]
-pub fn vault_reset() -> CmdResult<()> {
-    vault()?.reset()?;
-    keychain::delete()
+#[tauri::command]
+pub async fn vault_reset() -> CmdResult<()> {
+    tokio::task::spawn_blocking(|| {
+        vault()?.reset()?;
+        keychain::delete()
+    })
+    .await
+    .map_err(|e| crate::err!("err.vault.write", error = e))?
 }
 
 /// "Bu cihazda hatırla": açık kasanın anahtarı OS anahtarlığına yazılır ya da oradan silinir.
-#[tauri::command(async)]
-pub fn vault_remember(enabled: bool) -> CmdResult<()> {
-    if enabled {
-        keychain::store(&*vault()?.key()?)
-    } else {
-        keychain::delete()
-    }
+#[tauri::command]
+pub async fn vault_remember(enabled: bool) -> CmdResult<()> {
+    tokio::task::spawn_blocking(move || {
+        if enabled {
+            keychain::store(&*vault()?.key()?)
+        } else {
+            keychain::delete()
+        }
+    })
+    .await
+    .map_err(|e| crate::err!("err.vault.keychain", error = e))?
 }
 
 /// Hatırlanan anahtarla açar. Anahtar yoksa err.vault.rememberMissing; geçersizse silinir ve err.vault.rememberStale.
-#[tauri::command(async)]
-pub fn vault_unlock_remembered() -> CmdResult<()> {
-    let key = keychain::load()?.ok_or("err.vault.rememberMissing")?;
-    let res = vault()?.unlock_with_key(&key);
-    if res.as_ref().is_err_and(|e| e == REMEMBER_STALE) {
-        keychain::delete()?;
-    }
-    res
+#[tauri::command]
+pub async fn vault_unlock_remembered() -> CmdResult<()> {
+    tokio::task::spawn_blocking(|| {
+        let key = keychain::load()?.ok_or("err.vault.rememberMissing")?;
+        let res = vault()?.unlock_with_key(&key);
+        if res.as_ref().is_err_and(|e| e == REMEMBER_STALE) {
+            keychain::delete()?;
+        }
+        res
+    })
+    .await
+    .map_err(|e| crate::err!("err.vault.keychain", error = e))?
 }
 
 /// OS anahtarlığı (macOS Keychain, Windows Credential Manager, Linux Secret Service). Değer: anahtarın hex hâli.
@@ -906,30 +933,44 @@ fn hex_decode(s: &str) -> Option<Zeroizing<[u8; 32]>> {
     Some(out)
 }
 
-#[tauri::command(async)]
-pub fn vault_export(path: String, password: String) -> CmdResult<()> {
-    let password = Zeroizing::new(password);
-    vault()?.export(&path, &password)
-}
-
-#[tauri::command(async)]
-pub fn vault_import(path: String, password: String) -> CmdResult<usize> {
-    let password = Zeroizing::new(password);
-    vault()?.import(&path, &password)
-}
-
-#[tauri::command(async)]
-pub fn snippets_get() -> CmdResult<Vec<Snippet>> {
-    read(|d| Ok(d.snippets.clone()))
-}
-
-#[tauri::command(async)]
-pub fn snippets_set(snippets: Vec<Snippet>) -> CmdResult<()> {
-    validate_snippets(&snippets)?;
-    update(|d| {
-        d.snippets = snippets;
-        Ok(())
+#[tauri::command]
+pub async fn vault_export(path: String, password: String) -> CmdResult<()> {
+    tokio::task::spawn_blocking(move || {
+        let password = Zeroizing::new(password);
+        vault()?.export(&path, &password)
     })
+    .await
+    .map_err(|e| crate::err!("err.vault.write", error = e))?
+}
+
+#[tauri::command]
+pub async fn vault_import(path: String, password: String) -> CmdResult<usize> {
+    tokio::task::spawn_blocking(move || {
+        let password = Zeroizing::new(password);
+        vault()?.import(&path, &password)
+    })
+    .await
+    .map_err(|e| crate::err!("err.vault.read", error = e))?
+}
+
+#[tauri::command]
+pub async fn snippets_get() -> CmdResult<Vec<Snippet>> {
+    tokio::task::spawn_blocking(|| read(|d| Ok(d.snippets.clone())))
+        .await
+        .map_err(|e| crate::err!("err.vault.read", error = e))?
+}
+
+#[tauri::command]
+pub async fn snippets_set(snippets: Vec<Snippet>) -> CmdResult<()> {
+    validate_snippets(&snippets)?;
+    tokio::task::spawn_blocking(move || {
+        update(|d| {
+            d.snippets = snippets;
+            Ok(())
+        })
+    })
+    .await
+    .map_err(|e| crate::err!("err.vault.write", error = e))?
 }
 
 #[tauri::command]

@@ -14,15 +14,19 @@ use crate::types::CmdResult;
 const READ_TIMEOUT: Duration = Duration::from_millis(200);
 
 #[tauri::command]
-pub fn serial_ports() -> CmdResult<Vec<String>> {
-    let ports = SerialPort::available_ports()
-        .map_err(|e| crate::err!("err.serial.list", error = e))?;
-    let mut list: Vec<String> = ports
-        .into_iter()
-        .map(|p| p.to_string_lossy().into_owned())
-        .collect();
-    list.sort();
-    Ok(list)
+pub async fn serial_ports() -> CmdResult<Vec<String>> {
+    tokio::task::spawn_blocking(|| {
+        let ports = SerialPort::available_ports()
+            .map_err(|e| crate::err!("err.serial.list", error = e))?;
+        let mut list: Vec<String> = ports
+            .into_iter()
+            .map(|p| p.to_string_lossy().into_owned())
+            .collect();
+        list.sort();
+        Ok(list)
+    })
+    .await
+    .map_err(|e| crate::err!("err.serial.list", error = e))?
 }
 
 struct SerialTerm {
