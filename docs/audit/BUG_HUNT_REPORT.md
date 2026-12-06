@@ -39,12 +39,12 @@ Denetim sürüyor. Başlangıç noktası `d0270e3` (v0.9.0), dal `audit/deep-bug
 
 | Kimlik | Önem | Kaynak kanıtı ve kalan iş |
 | --- | --- | --- |
-| SSH-04 | P1 | [SSH kimlik doğrulamasında](../../src-tauri/src/ssh.rs) protokol bekleme sürelerinin kapsaması gerekiyor. Yerel sunucu fikstürüyle gecikme kapsamı açık. |
-| RUST-05 | P2 | [Yerel dosya işlemlerinin çalışma havuzu](../../src-tauri/src/fs_local.rs) için kaynak bulgusu var. Kaynak etkisi ölçümü açık. |
-| SEC-02 | P2 | [Kasa okuma](../../src-tauri/src/vault.rs) çağrılarında ithalat boyut sınırı tutarlı uygulanmıyor. |
-| SVE-02 / UI-02 | P2 | Yetim profil bölmesi diyaloğu ve bağlam menüsü Tab sırası. |
-| XPL-01 / XPL-02 | P1 | [Linux tepsi yaşam döngüsü](../../src-tauri/src/lib.rs). Tepsi kurulumu başarısızlığı ve sonradan kaybolan tepsi hizmeti için gerçek masaüstü doğrulaması açık. |
-| PERF-01 / PERF-02 | P2 aday | PTY okuyucu ömrü ile IPC/xterm çıktı kuyruğunun etkisi ölçülmeli. |
+| SSH-04 | P1 · **0.9.1'de kapandı** (`auth_reply` süre sınırı, `connect_errors` e2e) | [SSH kimlik doğrulamasında](../../src-tauri/src/ssh.rs) protokol bekleme sürelerinin kapsaması gerekiyor. Yerel sunucu fikstürüyle gecikme kapsamı açık. |
+| RUST-05 | P2 · **0.9.1'de kapandı** (`fs_local::cmd`, `spawn_blocking`) | [Yerel dosya işlemlerinin çalışma havuzu](../../src-tauri/src/fs_local.rs) için kaynak bulgusu var. Kaynak etkisi ölçümü açık. |
+| SEC-02 | P2 · **0.9.1'de kapandı** (`read_vault_file`, yazımda da sınır) | [Kasa okuma](../../src-tauri/src/vault.rs) çağrılarında ithalat boyut sınırı tutarlı uygulanmıyor. |
+| SVE-02 / UI-02 | P2 · **0.9.1'de kapandı** (sekmeyle diyalog kapanır, menü odağı geri verir) | Yetim profil bölmesi diyaloğu ve bağlam menüsü Tab sırası. |
+| XPL-01 / XPL-02 | P1 · **0.9.1'de kodda kapandı**, gerçek masaüstü doğrulaması yok | [Linux tepsi yaşam döngüsü](../../src-tauri/src/lib.rs). Tepsi kurulumu başarısızlığı ve sonradan kaybolan tepsi hizmeti için gerçek masaüstü doğrulaması açık. |
+| PERF-01 / PERF-02 | P2 aday · PERF-02 0.9.1'de kapandı (birleştirme + akış denetimi), PERF-01 açık | PTY okuyucu ömrü ile IPC/xterm çıktı kuyruğunun etkisi ölçülmeli. |
 | CI-04 | P2 | [Profil CRUD Selenium adımı](../../e2e-ui/app.test.mjs) önceki WebView koşularında `Diğer işlemler` düğmesi civarında zaman aşımına uğradı. Oturum portu değişikliği sonrasında güncel DEB ikilisiyle iki kez geçti. Kesin kök neden açık, son koşularda tekrar görülmedi. |
 
 ## Elenen adaylar
