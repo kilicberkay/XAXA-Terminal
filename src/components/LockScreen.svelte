@@ -156,7 +156,7 @@
               {/if}
             </button>
           </form>
-          {#if !setup && remember.on}
+          {#if !setup && remember.on && !remember.lockedInSession}
             <button type="button" class="btn mt-2 h-9 w-full" disabled={busy} onclick={openRemembered}>
               <Icon name="shield" size={14} />{t("lock.unlockRemembered")}
             </button>

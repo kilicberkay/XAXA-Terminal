@@ -436,9 +436,15 @@
 
   function scrollTo(i: number) {
     if (virtualized && scrollEl) {
-      const top = i * ROW_H;
+      // Satır konumu yapışkan başlık ve hata satırı payıyla hesaplanır; satır başlığın altında kalmasın
+      const headH = table?.tHead?.offsetHeight ?? 0;
+      const first = document.getElementById(`${uid}-r${winStart}`);
+      const base = first
+        ? first.getBoundingClientRect().top - scrollEl.getBoundingClientRect().top + scrollEl.scrollTop - winStart * ROW_H
+        : headH;
+      const top = base + i * ROW_H;
       const bottom = top + ROW_H;
-      if (top < scrollEl.scrollTop) scrollEl.scrollTop = top;
+      if (top - headH < scrollEl.scrollTop) scrollEl.scrollTop = Math.max(0, top - headH);
       else if (bottom > scrollEl.scrollTop + scrollEl.clientHeight) scrollEl.scrollTop = bottom - scrollEl.clientHeight;
       scrollTop = scrollEl.scrollTop;
       return;
@@ -530,10 +536,8 @@
       typeAhead += e.key.toLowerCase();
       typeAheadTimer = setTimeout(() => (typeAhead = ""), 700);
       const start = Math.max(0, cursor);
-      const hit =
-        view.findIndex((en, idx) => idx >= start && en.name.toLowerCase().startsWith(typeAhead)) !== -1
-          ? view.findIndex((en, idx) => idx >= start && en.name.toLowerCase().startsWith(typeAhead))
-          : view.findIndex((en) => en.name.toLowerCase().startsWith(typeAhead));
+      const after = view.findIndex((en, idx) => idx >= start && en.name.toLowerCase().startsWith(typeAhead));
+      const hit = after !== -1 ? after : view.findIndex((en) => en.name.toLowerCase().startsWith(typeAhead));
       if (hit >= 0) {
         e.preventDefault();
         selectOnly(hit);
@@ -661,6 +665,8 @@
     if (!name) return t("fm.nameEmpty");
     if (name.includes("/")) return t("fm.nameSlash");
     if (name === "." || name === "..") return t("fm.nameInvalid");
+    // Windows'ta "\" yol ayıracıdır: ad alt klasöre kaçmasın
+    if (!remote && isWinPath(prompt.baseDir || path) && name.includes("\\")) return t("fm.nameInvalid");
     if (name !== prompt.entry?.name && entries.some((e) => e.name === name)) return t("fm.nameExists");
     return null;
   }
@@ -817,9 +823,21 @@
     dnd.over = dnd.overDir = null;
   }
 
+  // Görünür yükseklik yalnız kaydırmada değil boyut değişiminde de güncellenir (uzun bölmede boş alt kısım kalmasın)
+  $effect(() => {
+    const el = scrollEl;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => {
+      if (el.clientHeight) viewportH = el.clientHeight;
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  });
+
   let destroyed = false;
   onDestroy(() => {
     destroyed = true;
+    clearTimeout(typeAheadTimer);
     if (press) endDrag();
   });
 
@@ -1228,9 +1246,7 @@
 
   <div class="flex h-6 shrink-0 items-center gap-2 border-t border-line px-2 text-[11px] text-muted tabular-nums">
     <span class="min-w-0 truncate" aria-live="polite">
-      {t("fm.itemCount", { count: view.length })}{selection.length
-        ? ` · ${t("fm.selectedCount", { count: selection.length })}${hasSelectedFile ? ` · ${formatSize(selectedSize, locale())}` : ""}`
-        : ""}
+      {t("fm.itemCount", { count: view.length })}{#if selection.length}{` · ${t("fm.selectedCount", { count: selection.length })}`}{#if hasSelectedFile}{" · "}<bdi dir="ltr">{formatSize(selectedSize, locale())}</bdi>{/if}{/if}
     </span>
     {#if deletingCount > 0}
       <span class="ms-auto inline-flex shrink-0 items-center gap-1 text-fg-2">
@@ -1257,8 +1273,8 @@
   </div>
 {/if}
 
-{#if remote}
-  <Modal
+<!-- Oluştur / yeniden adlandır / sil yerel bölmede de kullanılır -->
+<Modal
     bind:open={promptOpen}
     title={prompt.mode === "mkdir"
       ? t("fm.newFolder")
@@ -1319,6 +1335,7 @@
     {/snippet}
   </Modal>
 
+{#if remote}
   <ChmodDialog bind:open={chmodOpen} {connId} entries={chmodTargets} ondone={refresh} />
 
   <Modal open={!!preview} title={preview?.name ?? ""} width="max-w-4xl" onclose={() => (preview = null)}>

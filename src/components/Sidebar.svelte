@@ -349,12 +349,18 @@
                 type="button"
                 class="flex min-w-0 flex-1 items-center gap-2 rounded-md py-1.5 pe-2 focus-visible:-outline-offset-2 {showHeader ? 'ps-6' : 'ps-2'}"
                 title={t("sidebar.rowHelp", { name: p.name })}
+                data-row
                 onclick={() => (selectedId = p.id)}
                 ondblclick={() => openProfile(p, "ssh")}
                 onkeydown={(e) => {
                   if (e.key === "Enter") {
                     e.preventDefault();
                     openProfile(p, "ssh");
+                  } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+                    // Satırlar arasında ok tuşlarıyla gezinme (her satırın düğmeleri Tab ile kalır)
+                    e.preventDefault();
+                    const rows = [...(e.currentTarget.closest("nav")?.querySelectorAll<HTMLButtonElement>("[data-row]") ?? [])];
+                    rows[rows.indexOf(e.currentTarget) + (e.key === "ArrowDown" ? 1 : -1)]?.focus();
                   } else if (e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey)) {
                     e.preventDefault();
                     const r = e.currentTarget.getBoundingClientRect();
@@ -395,8 +401,11 @@
                   <span class="block truncate font-mono text-[11px] leading-4 text-muted" dir="ltr">{p.username}@{p.host}{p.port !== 22 ? `:${p.port}` : ""}</span>
                 </span>
               </button>
+              <!-- Arka plan satırın rengiyle aynı (yüzey + seçim/üzerine gelme tonu); sol kenar maskeyle solar -->
               <div
-                class="pointer-events-none absolute inset-y-0 inset-e-1 flex items-center bg-gradient-to-l from-surface via-surface/95 to-transparent ps-6 opacity-0 transition-opacity group-focus-within:pointer-events-auto group-focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100 rtl:bg-gradient-to-r"
+                class="pointer-events-none absolute inset-y-0 inset-e-1 flex items-center ps-6 opacity-0 transition-opacity [mask-image:linear-gradient(to_left,#000_calc(100%-1.5rem),transparent)] group-focus-within:pointer-events-auto group-focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100 rtl:[mask-image:linear-gradient(to_right,#000_calc(100%-1.5rem),transparent)] {selected
+                  ? 'bg-[linear-gradient(var(--accent-soft),var(--accent-soft)),linear-gradient(var(--surface),var(--surface))]'
+                  : 'bg-[linear-gradient(var(--wash),var(--wash)),linear-gradient(var(--surface),var(--surface))]'}"
               >
                 <button type="button" class="btn-icon size-6" aria-label={t("sidebar.sshTerminalFor", { name: p.name })} title={t("sidebar.sshTerminal")} onclick={() => openProfile(p, "ssh")}>
                   <Icon name="terminal" size={14} />

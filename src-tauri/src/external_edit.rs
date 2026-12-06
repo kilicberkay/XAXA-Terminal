@@ -45,15 +45,21 @@ struct ExternalEditEvent<'a> {
 
 struct EditInfo {
     edit_id: String,
-    conn_id: String,
+    /// Yeniden bağlanınca inceleme düzenlemesi yeni bağlantıya taşınır (`rebind_conn`).
+    conn_id: Mutex<String>,
     remote_path: String,
 }
 
 impl EditInfo {
+    fn conn(&self) -> String {
+        self.conn_id.lock().unwrap().clone()
+    }
+
     fn emit<R: Runtime>(&self, app: &AppHandle<R>, status: Status, message: Option<String>) {
+        let conn_id = self.conn();
         let ev = ExternalEditEvent {
             edit_id: &self.edit_id,
-            conn_id: &self.conn_id,
+            conn_id: &conn_id,
             remote_path: &self.remote_path,
             status,
             message,
@@ -112,20 +118,24 @@ fn remove_dir(dir: &Path) {
     if let Err(e) = std::fs::remove_dir_all(dir)
         && e.kind() != std::io::ErrorKind::NotFound
     {
-        eprintln!("Geçici düzenleme klasörü silinemedi ({}): {e}", dir.display());
+        eprintln!(
+            "Geçici düzenleme klasörü silinemedi ({}): {e}",
+            dir.display()
+        );
     }
 }
 
 /// ssh.rs bağlantı kapandığında çağırır: bu bağlantının tüm düzenlemelerini durdurur.
 pub fn drop_conn<R: Runtime>(app: &AppHandle<R>, state: &EditState, conn_id: &str) {
     let mut map = state.edits.lock().unwrap();
-    let reviews: Vec<_> = map.values()
-        .filter(|edit| edit.info.conn_id == conn_id && edit.review.is_some())
+    let reviews: Vec<_> = map
+        .values()
+        .filter(|edit| edit.info.conn() == conn_id && edit.review.is_some())
         .map(|edit| edit.info.clone())
         .collect();
     let ids: Vec<String> = map
         .iter()
-        .filter(|(_, e)| e.info.conn_id == conn_id && e.review.is_none())
+        .filter(|(_, e)| e.info.conn() == conn_id && e.review.is_none())
         .map(|(id, _)| id.clone())
         .collect();
     let edits: Vec<Edit> = ids.iter().filter_map(|id| map.remove(id)).collect();
@@ -135,6 +145,27 @@ pub fn drop_conn<R: Runtime>(app: &AppHandle<R>, state: &EditState, conn_id: &st
     }
     for e in edits {
         finish(app, e, Some("err.ssh.closed".into()));
+    }
+}
+
+/// Yeniden bağlanınca bekleyen inceleme düzenlemeleri yeni bağlantıya taşınır (çevrimdışı kalmasınlar).
+pub fn rebind_conn<R: Runtime>(
+    app: &AppHandle<R>,
+    state: &EditState,
+    old_conn_id: &str,
+    new_conn_id: &str,
+) {
+    let infos: Vec<_> = state
+        .edits
+        .lock()
+        .unwrap()
+        .values()
+        .filter(|e| e.review.is_some() && e.info.conn() == old_conn_id)
+        .map(|e| e.info.clone())
+        .collect();
+    for info in infos {
+        *info.conn_id.lock().unwrap() = new_conn_id.to_string();
+        info.emit(app, Status::Draft, None);
     }
 }
 
@@ -169,6 +200,14 @@ pub async fn external_edit_open(
         None | Some("") => None,
         Some(e) => Some(resolve_editor(e, std::env::var_os("PATH").as_deref())?),
     };
+    // Linux'ta xdg-open .html/.svg'yi tarayıcıda açabilir: önce bilinen metin editörleri denenir.
+    let editor = editor.or_else(|| default_text_editor(std::env::var_os("PATH").as_deref()));
+    // Aynı dosyanın farklı yazımları (`/a//b`, sembolik bağ) iki ayrı düzenleme açmasın.
+    let s = sftp::session(&ssh, &st, &conn_id).await?;
+    let remote_path = s
+        .canonicalize(&remote_path)
+        .await
+        .map_err(|e| sftp::session_err(&st, &conn_id, &s, e))?;
     let name = remote_path.rsplit('/').next().unwrap_or_default();
     if !sftp::safe_name(name) {
         return Err(crate::err!("err.fs.unsafeName", name = name));
@@ -194,7 +233,7 @@ pub async fn external_edit_open(
         let active = edits.edits.lock().unwrap();
         if let Some((id, edit)) = active
             .iter()
-            .find(|(_, edit)| edit.info.conn_id == conn_id && edit.info.remote_path == remote_path)
+            .find(|(_, edit)| edit.info.conn() == conn_id && edit.info.remote_path == remote_path)
         {
             // Aynı kipte (normal veya inceleme) zaten açıksa yeni kopya açmak yerine mevcut kopyayı öne getir.
             if review == edit.review.is_some() {
@@ -205,16 +244,7 @@ pub async fn external_edit_open(
         }
     }
 
-    let s = sftp::session(&ssh, &st, &conn_id).await?;
-    let target = if review {
-        Some(
-            s.canonicalize(&remote_path)
-                .await
-                .map_err(|e| sftp::session_err(&st, &conn_id, &s, e))?,
-        )
-    } else {
-        None
-    };
+    let target = review.then(|| remote_path.clone());
     let meta = s
         .metadata(&remote_path)
         .await
@@ -234,9 +264,19 @@ pub async fn external_edit_open(
         let review = if let Some(target) = target {
             let baseline = sftp::read_text(&s, &target).await?;
             download(baseline.as_bytes(), &local).await?;
-            Some(Arc::new(AsyncMutex::new(Review { local: local.clone(), target, baseline })))
+            Some(Arc::new(AsyncMutex::new(Review {
+                local: local.clone(),
+                target,
+                baseline,
+            })))
         } else {
-            download(s.open(&remote_path).await.map_err(sftp_err)?, &local).await?;
+            download(
+                s.open(&remote_path)
+                    .await
+                    .map_err(|e| sftp::session_err(&st, &conn_id, &s, e))?,
+                &local,
+            )
+            .await?;
             None
         };
         let first = stamp(&local).await;
@@ -254,7 +294,7 @@ pub async fn external_edit_open(
 
     let info = Arc::new(EditInfo {
         edit_id: edit_id.clone(),
-        conn_id: conn_id.clone(),
+        conn_id: Mutex::new(conn_id.clone()),
         remote_path,
     });
     let stop = Arc::new(AtomicBool::new(false));
@@ -292,8 +332,17 @@ pub async fn external_edit_open(
 }
 
 #[tauri::command]
-pub async fn external_edit_stop<R: Runtime>(app: AppHandle<R>, edits: State<'_, EditState>, edit_id: String) -> CmdResult<()> {
-    let review = edits.edits.lock().unwrap().get(&edit_id).and_then(|edit| edit.review.clone());
+pub async fn external_edit_stop<R: Runtime>(
+    app: AppHandle<R>,
+    edits: State<'_, EditState>,
+    edit_id: String,
+) -> CmdResult<()> {
+    let review = edits
+        .edits
+        .lock()
+        .unwrap()
+        .get(&edit_id)
+        .and_then(|edit| edit.review.clone());
     let _review = match &review {
         Some(review) => Some(review.lock().await),
         None => None,
@@ -315,12 +364,21 @@ fn review_edit(edits: &EditState, id: &str) -> CmdResult<ReviewHandle> {
 }
 
 async fn draft_text(path: &Path) -> CmdResult<String> {
-    if !tokio::fs::symlink_metadata(path).await.map_err(io_err)?.is_file() {
+    if !tokio::fs::symlink_metadata(path)
+        .await
+        .map_err(io_err)?
+        .is_file()
+    {
         return Err("err.fs.invalidPath".into());
     }
     let mut bytes = Vec::new();
-    tokio::fs::File::open(path).await.map_err(io_err)?
-        .take(sftp::TEXT_LIMIT + 1).read_to_end(&mut bytes).await.map_err(io_err)?;
+    tokio::fs::File::open(path)
+        .await
+        .map_err(io_err)?
+        .take(sftp::TEXT_LIMIT + 1)
+        .read_to_end(&mut bytes)
+        .await
+        .map_err(io_err)?;
     if bytes.len() as u64 > sftp::TEXT_LIMIT {
         return Err("err.sftp.tooBig".into());
     }
@@ -329,7 +387,10 @@ async fn draft_text(path: &Path) -> CmdResult<String> {
 
 #[tauri::command]
 pub async fn external_edit_preview(
-    ssh: State<'_, SshState>, st: State<'_, SftpState>, edits: State<'_, EditState>, edit_id: String,
+    ssh: State<'_, SshState>,
+    st: State<'_, SftpState>,
+    edits: State<'_, EditState>,
+    edit_id: String,
 ) -> CmdResult<ReviewPreview> {
     tokio::task::spawn_blocking(|| crate::vault::read(|_| Ok(())))
         .await
@@ -340,24 +401,36 @@ pub async fn external_edit_preview(
         return Err("err.editor.reviewMissing".into());
     }
     let draft = draft_text(&review.local).await?;
+    let conn_id = info.conn();
     let remote = async {
-        let s = sftp::session(&ssh, &st, &info.conn_id).await?;
+        let s = sftp::session(&ssh, &st, &conn_id).await?;
         if s.canonicalize(&info.remote_path).await.map_err(sftp_err)? != review.target {
             return Err("err.editor.conflict".into());
         }
         sftp::read_text(&s, &review.target).await
-    }.await;
+    }
+    .await;
+    sftp::evict_if_dead(&st, &conn_id, &remote).await;
     let (remote, issue) = match remote {
         Ok(text) => (Some(text), None),
         Err(error) => (None, Some(error)),
     };
-    Ok(ReviewPreview { baseline: review.baseline.clone(), draft, remote, issue })
+    Ok(ReviewPreview {
+        baseline: review.baseline.clone(),
+        draft,
+        remote,
+        issue,
+    })
 }
 
 #[tauri::command]
 pub async fn external_edit_save_review(
-    app: AppHandle, ssh: State<'_, SshState>, st: State<'_, SftpState>, edits: State<'_, EditState>,
-    edit_id: String, draft: String,
+    app: AppHandle,
+    ssh: State<'_, SshState>,
+    st: State<'_, SftpState>,
+    edits: State<'_, EditState>,
+    edit_id: String,
+    draft: String,
 ) -> CmdResult<()> {
     tokio::task::spawn_blocking(|| crate::vault::read(|_| Ok(())))
         .await
@@ -370,8 +443,18 @@ pub async fn external_edit_save_review(
     if draft_text(&review.local).await? != draft {
         return Err("err.editor.draftChanged".into());
     }
-    let s = sftp::session(&ssh, &st, &info.conn_id).await?;
-    sftp::write_reviewed_text(&s, &info.remote_path, &review.target, &review.baseline, &draft).await?;
+    let conn_id = info.conn();
+    let s = sftp::session(&ssh, &st, &conn_id).await?;
+    let r = sftp::write_reviewed_text(
+        &s,
+        &info.remote_path,
+        &review.target,
+        &review.baseline,
+        &draft,
+    )
+    .await;
+    sftp::evict_if_dead(&st, &conn_id, &r).await;
+    r?;
     review.baseline = draft;
     info.emit(&app, Status::Uploaded, None);
     Ok(())
@@ -411,16 +494,16 @@ async fn upload(app: &AppHandle, info: &EditInfo, local: &Path) -> CmdResult<()>
     if meta.len() > SIZE_LIMIT {
         return Err(TOO_BIG.into());
     }
-    let mut buf = Vec::with_capacity(usize::try_from(meta.len().min(SIZE_LIMIT)).unwrap_or(0));
-    file.take(SIZE_LIMIT + 1)
-        .read_to_end(&mut buf)
-        .await
-        .map_err(io_err)?;
-    if buf.len() as u64 > SIZE_LIMIT {
-        return Err(TOO_BIG.into());
-    }
-    let s = sftp::session(&app.state::<SshState>(), &app.state::<SftpState>(), &info.conn_id).await?;
-    sftp::write_file(&s, info.remote_path.clone(), &buf).await
+    let (ssh, st, conn_id) = (
+        app.state::<SshState>(),
+        app.state::<SftpState>(),
+        info.conn(),
+    );
+    let s = sftp::session(&ssh, &st, &conn_id).await?;
+    // Bellekte toplanmadan akışla yazılır; yükleme sırasında büyüyen dosya bir sonraki turda reddedilir.
+    let r = sftp::write_stream(&s, &info.remote_path, &mut file.take(SIZE_LIMIT)).await;
+    sftp::evict_if_dead(&st, &conn_id, &r).await;
+    r
 }
 
 type Stamp = (SystemTime, u64, u64);
@@ -442,11 +525,20 @@ async fn hash_file(p: &Path) -> Option<u64> {
     Some(hash)
 }
 
+/// Sınırı aşan dosya hiç yüklenmeyeceği için tamamı okunup özetlenmez.
+async fn hash_capped(p: &Path, len: u64) -> Option<u64> {
+    if len > SIZE_LIMIT {
+        Some(0)
+    } else {
+        hash_file(p).await
+    }
+}
+
 async fn stamp(p: &Path) -> Option<Stamp> {
     let m = tokio::fs::metadata(p).await.ok()?;
     let modified = m.modified().ok()?;
     let len = m.len();
-    let hash = hash_file(p).await?;
+    let hash = hash_capped(p, len).await?;
     Some((modified, len, hash))
 }
 
@@ -458,11 +550,12 @@ async fn check_stamp(p: &Path, last: Option<Stamp>) -> Option<Stamp> {
     if let Some((prev_mod, prev_len, prev_hash)) = last
         && prev_mod == modified
         && prev_len == len
-        && modified.elapsed().is_ok_and(|d| d > Duration::from_secs(2))
+        // Gelecekteki mtime (saat kayması) da eski sayılır; yoksa her turda dosya yeniden okunurdu.
+        && modified.elapsed().ok().is_none_or(|d| d > Duration::from_secs(2))
     {
         return Some((prev_mod, prev_len, prev_hash));
     }
-    let hash = hash_file(p).await?;
+    let hash = hash_capped(p, len).await?;
     Some((modified, len, hash))
 }
 
@@ -480,7 +573,9 @@ async fn watch<F: Future<Output = CmdResult<()>>>(
         if stop.load(Ordering::Relaxed) {
             return;
         }
-        let Some(mut cur) = check_stamp(&local, last).await else { continue };
+        let Some(mut cur) = check_stamp(&local, last).await else {
+            continue;
+        };
         if Some(cur) == last {
             continue;
         }
@@ -509,7 +604,10 @@ async fn watch<F: Future<Output = CmdResult<()>>>(
         }
         match r {
             Ok(()) => emit(Status::Uploaded, None),
-            Err(e) => emit(Status::Error, Some(crate::err!("err.editor.upload", error = e))),
+            Err(e) => emit(
+                Status::Error,
+                Some(crate::err!("err.editor.upload", error = e)),
+            ),
         }
     }
 }
@@ -537,26 +635,35 @@ pub fn external_edit_local(path: String, editor: Option<String>) -> CmdResult<()
     {
         launch_command(Command::new("/usr/bin/open").arg("-t"), &file)
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(windows)]
     {
-        let defaults: &[&str] = if cfg!(windows) {
-            &["notepad.exe"]
-        } else {
-            &[
-                "gnome-text-editor",
-                "kate",
-                "mousepad",
-                "gedit",
-                "xed",
-                "code",
-            ]
-        };
-        let editor = defaults
-            .iter()
-            .find_map(|name| resolve_editor(name, path_var.as_deref()).ok())
+        let editor = resolve_editor("notepad.exe", path_var.as_deref())
+            .map_err(|_| "err.editor.notFound".to_string())?;
+        launch(Some(&editor), &file)
+    }
+    #[cfg(not(any(target_os = "macos", windows)))]
+    {
+        let editor = default_text_editor(path_var.as_deref())
             .ok_or_else(|| "err.editor.notFound".to_string())?;
         launch(Some(&editor), &file)
     }
+}
+
+/// Linux/BSD: PATH'teki bilinen grafik metin editörlerinden ilki (macOS/Windows kendi yolunu kullanır).
+fn default_text_editor(path_var: Option<&OsStr>) -> Option<PathBuf> {
+    if cfg!(any(target_os = "macos", windows)) {
+        return None;
+    }
+    [
+        "gnome-text-editor",
+        "kate",
+        "mousepad",
+        "gedit",
+        "xed",
+        "code",
+    ]
+    .iter()
+    .find_map(|name| resolve_editor(name, path_var).ok())
 }
 
 /// Geçici yerel dosya adındaki Windows `cmd.exe` meta karakterlerini (`&`, `|`, `%`, `^`, `!`, `(`, `)`) temizler.
@@ -584,21 +691,121 @@ fn runs_when_opened_for(name: &str, os: &str) -> bool {
         .to_ascii_lowercase();
     let risky: &[&str] = match os {
         "windows" => &[
-            "exe", "com", "bat", "cmd", "vbs", "vbe", "js", "jse", "wsf", "wsh", "msc", "ps1",
-            "ps1xml", "ps2", "ps2xml", "psc1", "psc2", "psd1", "psm1", "msh", "msh1", "msh2",
-            "mshxml", "msh1xml", "msh2xml", "lnk", "url", "hta", "reg", "scr", "msi", "msp",
-            "msu", "mst", "cpl", "pif", "scf", "sct", "shb", "shs", "jar", "gadget", "inf",
-            "ins", "isp", "job", "paf", "rgs", "u3p", "vb", "vbscript", "ws", "xbap", "chm",
-            "iso", "img", "vhd", "vhdx", "py", "pyw", "pyc", "pyo", "rb", "pl", "application",
-            "appref-ms", "settingcontent-ms", "library-ms", "searchconnector-ms",
+            "exe",
+            "com",
+            "bat",
+            "cmd",
+            "vbs",
+            "vbe",
+            "js",
+            "jse",
+            "wsf",
+            "wsh",
+            "msc",
+            "ps1",
+            "ps1xml",
+            "ps2",
+            "ps2xml",
+            "psc1",
+            "psc2",
+            "psd1",
+            "psm1",
+            "msh",
+            "msh1",
+            "msh2",
+            "mshxml",
+            "msh1xml",
+            "msh2xml",
+            "lnk",
+            "url",
+            "hta",
+            "reg",
+            "scr",
+            "msi",
+            "msp",
+            "msu",
+            "mst",
+            "cpl",
+            "pif",
+            "scf",
+            "sct",
+            "shb",
+            "shs",
+            "jar",
+            "gadget",
+            "inf",
+            "ins",
+            "isp",
+            "job",
+            "paf",
+            "rgs",
+            "u3p",
+            "vb",
+            "vbscript",
+            "ws",
+            "xbap",
+            "chm",
+            "iso",
+            "img",
+            "vhd",
+            "vhdx",
+            "py",
+            "pyw",
+            "pyc",
+            "pyo",
+            "rb",
+            "pl",
+            "application",
+            "appref-ms",
+            "settingcontent-ms",
+            "library-ms",
+            "searchconnector-ms",
         ],
         "macos" => &[
-            "command", "app", "terminal", "workflow", "scpt", "scptd", "applescript", "action",
-            "pkg", "mpkg", "dmg", "inetloc", "webloc",
+            "command",
+            "app",
+            "terminal",
+            "workflow",
+            "scpt",
+            "scptd",
+            "applescript",
+            "action",
+            "pkg",
+            "mpkg",
+            "dmg",
+            "inetloc",
+            "webloc",
         ],
         _ => &[
-            "desktop", "appimage", "exe", "msi", "jar", "sh", "bash", "zsh", "csh", "ksh",
-            "bat", "cmd", "com", "scr", "vbs", "ps1", "deb", "rpm", "flatpakref", "run",
+            "desktop",
+            "appimage",
+            "exe",
+            "msi",
+            "jar",
+            "sh",
+            "bash",
+            "zsh",
+            "csh",
+            "ksh",
+            "bat",
+            "cmd",
+            "com",
+            "scr",
+            "vbs",
+            "ps1",
+            "deb",
+            "rpm",
+            "flatpakref",
+            "run",
+            // xdg-open bunları tarayıcıda açabilir ya da yorumlayıcıyla çalıştırabilir.
+            "html",
+            "htm",
+            "xhtml",
+            "svg",
+            "js",
+            "py",
+            "rb",
+            "pl",
         ],
     };
     risky.contains(&ext.as_str())
@@ -622,7 +829,10 @@ fn resolve_editor(editor: &str, path_var: Option<&OsStr>) -> CmdResult<PathBuf> 
     }
     // std::process::Command Windows'ta yalnızca .exe bulur; .cmd/.bat de aranır.
     let names: Vec<String> = if cfg!(windows) && p.extension().is_none() {
-        [".exe", ".cmd", ".bat"].iter().map(|x| format!("{editor}{x}")).collect()
+        [".exe", ".cmd", ".bat"]
+            .iter()
+            .map(|x| format!("{editor}{x}"))
+            .collect()
     } else {
         vec![editor.to_string()]
     };
@@ -635,7 +845,9 @@ fn resolve_editor(editor: &str, path_var: Option<&OsStr>) -> CmdResult<PathBuf> 
 }
 
 fn is_executable(p: &Path) -> bool {
-    let Ok(m) = std::fs::metadata(p) else { return false };
+    let Ok(m) = std::fs::metadata(p) else {
+        return false;
+    };
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -652,7 +864,10 @@ fn is_batch_script(p: &Path) -> bool {
 
 fn has_cmd_metachars(p: &Path) -> bool {
     p.to_string_lossy().chars().any(|c| {
-        matches!(c, '&' | '|' | '%' | '^' | '!' | '(' | ')' | '<' | '>' | '"' | '\r' | '\n')
+        matches!(
+            c,
+            '&' | '|' | '%' | '^' | '!' | '(' | ')' | '<' | '>' | '"' | '\r' | '\n'
+        )
     })
 }
 
@@ -710,6 +925,57 @@ fn launch_command(cmd: &mut Command, file: &Path) -> CmdResult<()> {
 mod tests {
     use super::*;
 
+    /// Yerel dosya editörde açılır: göreli yol, klasör, geçersiz/çalıştırılamaz editör reddedilir;
+    /// PATH içindeki editör dosyayla çalıştırılır (`touch` değişiklik zamanını günceller).
+    #[cfg(unix)]
+    #[test]
+    fn external_edit_local_validates_and_launches() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("not.txt");
+        std::fs::write(&file, "x").unwrap();
+        let old = std::time::SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000);
+        std::fs::File::options()
+            .write(true)
+            .open(&file)
+            .unwrap()
+            .set_modified(old)
+            .unwrap();
+        let s = |p: &Path| p.to_string_lossy().into_owned();
+        let run = |p: String, e: Option<&str>| external_edit_local(p, e.map(Into::into));
+
+        assert_eq!(
+            run("not.txt".into(), None),
+            Err("err.fs.invalidPath".into())
+        );
+        assert!(run(s(&dir.path().join("yok.txt")), Some("touch")).is_err());
+        assert_eq!(
+            run(s(dir.path()), Some("touch")),
+            Err("err.editor.folder".into())
+        );
+        assert_eq!(
+            run(s(&file), Some("kötü editör")),
+            Err("err.editor.invalidName".into())
+        );
+        // Çalıştırılamaz mutlak yol (dosyanın kendisi) editör sayılmaz
+        assert_eq!(
+            run(s(&file), Some(&s(&file))),
+            Err("err.editor.notFound".into())
+        );
+
+        // `..` içeren mutlak yol kabul edilir; editör adı kırpılıp PATH içinde aranır
+        let dotted = dir.path().join("alt").join("..").join("not.txt");
+        std::fs::create_dir(dir.path().join("alt")).unwrap();
+        run(s(&dotted), Some(" touch ")).unwrap();
+        let start = std::time::Instant::now();
+        while std::fs::metadata(&file).unwrap().modified().unwrap() == old {
+            assert!(
+                start.elapsed() < Duration::from_secs(10),
+                "editör çalışmadı"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
     #[test]
     fn event_json() {
         let ev = ExternalEditEvent {
@@ -725,8 +991,19 @@ mod tests {
             serde_json::json!({"editId": "e", "connId": "c", "remotePath": "/a", "status": "uploaded", "message": null})
         );
         crate::types::api_ts::assert_matches("ExternalEditEvent", &v);
-        let all = [Status::Opened, Status::Draft, Status::Offline, Status::Uploading, Status::Uploaded, Status::Error, Status::Closed];
-        let names: Vec<_> = all.iter().map(|s| serde_json::to_value(s).unwrap()).collect();
+        let all = [
+            Status::Opened,
+            Status::Draft,
+            Status::Offline,
+            Status::Uploading,
+            Status::Uploaded,
+            Status::Error,
+            Status::Closed,
+        ];
+        let names: Vec<_> = all
+            .iter()
+            .map(|s| serde_json::to_value(s).unwrap())
+            .collect();
         assert_eq!(names, crate::types::api_ts::union("ExternalEditStatus"));
     }
 
@@ -740,7 +1017,9 @@ mod tests {
         // Var olan klasör hata değildir (recursive).
         make_dir(&dir).await.unwrap();
         let local = dir.join("a b ğ.conf");
-        download(&b"satir1\r\nsatir2\n\xff"[..], &local).await.unwrap();
+        download(&b"satir1\r\nsatir2\n\xff"[..], &local)
+            .await
+            .unwrap();
         // İçerik bayt bayt korunur (CRLF ve UTF-8 olmayan baytlar dahil).
         assert_eq!(std::fs::read(&local).unwrap(), b"satir1\r\nsatir2\n\xff");
         #[cfg(unix)]
@@ -789,15 +1068,31 @@ mod tests {
 
     // ---------- durdurma ve bağlantı kapanışı ----------
 
-    fn add_edit(app: &tauri::App<tauri::test::MockRuntime>, conn: &str) -> (String, PathBuf, Arc<AtomicBool>) {
+    fn add_edit(
+        app: &tauri::App<tauri::test::MockRuntime>,
+        conn: &str,
+    ) -> (String, PathBuf, Arc<AtomicBool>) {
         let id = uuid::Uuid::new_v4().to_string();
         let dir = edits_root(app.handle()).unwrap().join(&id);
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("dosya.txt"), "x").unwrap();
         let stop = Arc::new(AtomicBool::new(false));
-        let info = Arc::new(EditInfo { edit_id: id.clone(), conn_id: conn.into(), remote_path: format!("/srv/{id}") });
-        let edit = Edit { info, dir: dir.clone(), stop: stop.clone(), review: None };
-        app.state::<EditState>().edits.lock().unwrap().insert(id.clone(), edit);
+        let info = Arc::new(EditInfo {
+            edit_id: id.clone(),
+            conn_id: Mutex::new(conn.into()),
+            remote_path: format!("/srv/{id}"),
+        });
+        let edit = Edit {
+            info,
+            dir: dir.clone(),
+            stop: stop.clone(),
+            review: None,
+        };
+        app.state::<EditState>()
+            .edits
+            .lock()
+            .unwrap()
+            .insert(id.clone(), edit);
         (id, dir, stop)
     }
 
@@ -813,29 +1108,107 @@ mod tests {
         let (a2, a2_dir, a2_stop) = add_edit(&app, "A");
         let (b1, b1_dir, b1_stop) = add_edit(&app, "B");
 
-        external_edit_stop(app.handle().clone(), app.state(), a1.clone()).await.unwrap();
+        external_edit_stop(app.handle().clone(), app.state(), a1.clone())
+            .await
+            .unwrap();
         assert!(a1_stop.load(Ordering::Relaxed) && !a1_dir.exists());
         let ev = wait_event(&app, &events, "editId", &a1);
-        assert_eq!((&ev["status"], &ev["message"], &ev["connId"]), (&"closed".into(), &serde_json::Value::Null, &"A".into()));
+        assert_eq!(
+            (&ev["status"], &ev["message"], &ev["connId"]),
+            (&"closed".into(), &serde_json::Value::Null, &"A".into())
+        );
         assert_eq!(ev["remotePath"], format!("/srv/{a1}"));
         // Tekrar ya da bilinmeyen kimlikle durdurmak zararsız; olay yayılmaz.
-        external_edit_stop(app.handle().clone(), app.state(), a1.clone()).await.unwrap();
-        external_edit_stop(app.handle().clone(), app.state(), "yok".into()).await.unwrap();
+        external_edit_stop(app.handle().clone(), app.state(), a1.clone())
+            .await
+            .unwrap();
+        external_edit_stop(app.handle().clone(), app.state(), "yok".into())
+            .await
+            .unwrap();
 
         // Bağlantı kapanınca yalnızca o bağlantının düzenlemeleri kapanır.
         drop_conn(app.handle(), &app.state::<EditState>(), "A");
         assert!(a2_stop.load(Ordering::Relaxed) && !a2_dir.exists());
-        assert_eq!(wait_event(&app, &events, "editId", &a2)["message"], "err.ssh.closed");
+        assert_eq!(
+            wait_event(&app, &events, "editId", &a2)["message"],
+            "err.ssh.closed"
+        );
         assert!(!b1_stop.load(Ordering::Relaxed) && b1_dir.join("dosya.txt").exists());
-        assert_eq!(app.state::<EditState>().edits.lock().unwrap().keys().collect::<Vec<_>>(), [&b1]);
+        assert_eq!(
+            app.state::<EditState>()
+                .edits
+                .lock()
+                .unwrap()
+                .keys()
+                .collect::<Vec<_>>(),
+            [&b1]
+        );
 
         // Klasör zaten silinmişse de kapanış tamamlanır.
         std::fs::remove_dir_all(&b1_dir).unwrap();
-        external_edit_stop(app.handle().clone(), app.state(), b1.clone()).await.unwrap();
+        external_edit_stop(app.handle().clone(), app.state(), b1.clone())
+            .await
+            .unwrap();
         assert!(b1_stop.load(Ordering::Relaxed));
         wait_event(&app, &events, "editId", &b1);
         assert!(app.state::<EditState>().edits.lock().unwrap().is_empty());
-        wait_until(&app, "tam olarak üç kapanış olayı", || events.lock().unwrap().len() == 3);
+        wait_until(&app, "tam olarak üç kapanış olayı", || {
+            events.lock().unwrap().len() == 3
+        });
+    }
+
+    #[tokio::test]
+    async fn rebind_moves_only_review_edits() {
+        use crate::term::testing::*;
+        let root = tempfile::tempdir().unwrap();
+        let app = mock_app_at(root.path());
+        app.manage(EditState::default());
+        let events = collect(&app, "external-edit");
+        let (normal, _, _) = add_edit(&app, "A");
+        let (rev, dir, _) = add_edit(&app, "A");
+        let review = Review {
+            local: dir.join("dosya.txt"),
+            target: "/srv/x".into(),
+            baseline: String::new(),
+        };
+        app.state::<EditState>()
+            .edits
+            .lock()
+            .unwrap()
+            .get_mut(&rev)
+            .unwrap()
+            .review = Some(Arc::new(AsyncMutex::new(review)));
+
+        rebind_conn(app.handle(), &app.state::<EditState>(), "A", "B");
+        let ev = wait_event(&app, &events, "editId", &rev);
+        assert_eq!(
+            (&ev["status"], &ev["connId"]),
+            (&"draft".into(), &"B".into())
+        );
+        let edits = app.state::<EditState>();
+        let map = edits.edits.lock().unwrap();
+        assert_eq!(
+            (map[&rev].info.conn(), map[&normal].info.conn()),
+            ("B".into(), "A".into())
+        );
+    }
+
+    #[tokio::test]
+    async fn future_mtime_does_not_rehash_every_poll() {
+        let d = tempfile::tempdir().unwrap();
+        let f = d.path().join("a.txt");
+        std::fs::write(&f, "x").unwrap();
+        let future = SystemTime::now() + Duration::from_secs(3600);
+        std::fs::File::options()
+            .write(true)
+            .open(&f)
+            .unwrap()
+            .set_modified(future)
+            .unwrap();
+        let first = stamp(&f).await.unwrap();
+        // Sahte önceki özet korunuyorsa dosya yeniden okunmamıştır.
+        let fake = (first.0, first.1, 42);
+        assert_eq!(check_stamp(&f, Some(fake)).await, Some(fake));
     }
 
     // ---------- değişiklik izleyici (duraklatılmış saat: POLL/SETTLE sanal zamanda) ----------
@@ -843,7 +1216,10 @@ mod tests {
     type Log = Arc<Mutex<Vec<(Status, Option<String>)>>>;
 
     /// İzleyiciyi başlatır; yükleme dosyanın o anki içeriğini kaydeder, "hata" ile başlıyorsa başarısız olur.
-    async fn start_watch(local: &Path, stop: &Arc<AtomicBool>) -> (Log, Arc<Mutex<Vec<String>>>, tokio::task::JoinHandle<()>) {
+    async fn start_watch(
+        local: &Path,
+        stop: &Arc<AtomicBool>,
+    ) -> (Log, Arc<Mutex<Vec<String>>>, tokio::task::JoinHandle<()>) {
         let log: Log = Arc::default();
         let uploads: Arc<Mutex<Vec<String>>> = Arc::default();
         let first = stamp(local).await;
@@ -858,7 +1234,11 @@ mod tests {
                 async move {
                     let text = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
                     u.lock().unwrap().push(text.clone());
-                    if text.starts_with("hata") { Err("bağlantı yok".to_string()) } else { Ok(()) }
+                    if text.starts_with("hata") {
+                        Err("bağlantı yok".to_string())
+                    } else {
+                        Ok(())
+                    }
                 }
             },
             false,
@@ -882,26 +1262,42 @@ mod tests {
 
         // Yoklama 1000, 2000, ... ms'de; her değişiklikten sonra SETTLE (500 ms) sabit kalması beklenir.
         at(1200, t0).await;
-        assert!(uploads.lock().unwrap().is_empty(), "değişmeyen dosya yüklenmez");
+        assert!(
+            uploads.lock().unwrap().is_empty(),
+            "değişmeyen dosya yüklenmez"
+        );
         std::fs::write(&f, "v22").unwrap();
         at(2300, t0).await;
         std::fs::write(&f, "v333").unwrap();
         at(2800, t0).await;
         std::fs::write(&f, "v4444").unwrap();
         at(3400, t0).await;
-        assert!(uploads.lock().unwrap().is_empty(), "yazma sürerken yüklenmez");
+        assert!(
+            uploads.lock().unwrap().is_empty(),
+            "yazma sürerken yüklenmez"
+        );
         at(3700, t0).await;
         // Art arda kayıtlar tek yüklemede birleşir, son içerik gönderilir.
         assert_eq!(*uploads.lock().unwrap(), ["v4444"]);
         assert_eq!(*log.lock().unwrap(), [(Uploading, None), (Uploaded, None)]);
 
         at(6700, t0).await;
-        assert_eq!(uploads.lock().unwrap().len(), 1, "aynı sürüm tekrar yüklenmez");
+        assert_eq!(
+            uploads.lock().unwrap().len(),
+            1,
+            "aynı sürüm tekrar yüklenmez"
+        );
         std::fs::write(&f, "hata!!").unwrap();
         at(8200, t0).await;
         assert_eq!(
             log.lock().unwrap()[2..],
-            [(Uploading, None), (Error, Some(r#"err.editor.upload|{"error":"bağlantı yok"}"#.into()))]
+            [
+                (Uploading, None),
+                (
+                    Error,
+                    Some(r#"err.editor.upload|{"error":"bağlantı yok"}"#.into())
+                )
+            ]
         );
         // Başarısız sürüm yeniden denenmez; kullanıcı yeniden kaydedince yüklenir.
         at(11_200, t0).await;
@@ -912,7 +1308,10 @@ mod tests {
         assert_eq!(log.lock().unwrap().len(), 6);
 
         stop.store(true, Ordering::Relaxed);
-        tokio::time::timeout(POLL * 2, task).await.expect("izleyici durmadı").unwrap();
+        tokio::time::timeout(POLL * 2, task)
+            .await
+            .expect("izleyici durmadı")
+            .unwrap();
     }
 
     #[tokio::test(start_paused = true)]
@@ -944,7 +1343,10 @@ mod tests {
         std::fs::write(&f, "son-surum").unwrap();
         at(9200, t0).await; // 9000'de görüldü
         stop.store(true, Ordering::Relaxed);
-        tokio::time::timeout(POLL * 2, task).await.expect("izleyici durmadı").unwrap();
+        tokio::time::timeout(POLL * 2, task)
+            .await
+            .expect("izleyici durmadı")
+            .unwrap();
         assert_eq!(uploads.lock().unwrap().len(), 1);
     }
 
@@ -972,7 +1374,10 @@ mod tests {
         tokio::time::sleep(Duration::from_secs(3)).await;
         assert_eq!(*log.lock().unwrap(), [(Status::Uploading, None)]);
         stop.store(true, Ordering::Relaxed);
-        tokio::time::timeout(Duration::from_secs(20), task).await.unwrap().unwrap();
+        tokio::time::timeout(Duration::from_secs(20), task)
+            .await
+            .unwrap()
+            .unwrap();
         // Kapatılmış düzenleme için "uploaded" yayılmaz.
         assert_eq!(log.lock().unwrap().len(), 1);
     }
@@ -993,7 +1398,11 @@ mod tests {
         }
         tokio::time::sleep(Duration::from_millis(2600)).await;
         for (i, (_, (_, uploads, _))) in watchers.iter().enumerate() {
-            let want: Vec<String> = if i % 2 == 0 { vec![format!("dosya-{i}")] } else { vec![] };
+            let want: Vec<String> = if i % 2 == 0 {
+                vec![format!("dosya-{i}")]
+            } else {
+                vec![]
+            };
             assert_eq!(*uploads.lock().unwrap(), want, "{i}");
         }
         stop.store(true, Ordering::Relaxed);
@@ -1019,14 +1428,30 @@ mod tests {
             assert!(std::time::Instant::now() < deadline, "editör çalışmadı");
             std::thread::sleep(Duration::from_millis(20));
         }
-        assert_eq!(std::fs::read_to_string(out).unwrap(), format!("1|{}", file.display()));
+        assert_eq!(
+            std::fs::read_to_string(out).unwrap(),
+            format!("1|{}", file.display())
+        );
         assert!(!dir.path().join("pwned").exists());
-        assert!(launch(Some(&dir.path().join("yok")), &file).unwrap_err().starts_with("err.editor.launch|"));
+        assert!(
+            launch(Some(&dir.path().join("yok")), &file)
+                .unwrap_err()
+                .starts_with("err.editor.launch|")
+        );
     }
 
     #[test]
     fn editor_names() {
-        for bad in ["", "a/b", "a\\b", "code --wait", "\"code\"", "'code'", "c:code", "./code"] {
+        for bad in [
+            "",
+            "a/b",
+            "a\\b",
+            "code --wait",
+            "\"code\"",
+            "'code'",
+            "c:code",
+            "./code",
+        ] {
             assert!(resolve_editor(bad, None).is_err(), "{bad:?}");
         }
         assert!(resolve_editor("xaxa-olmayan-editor", None).is_err());
@@ -1036,7 +1461,11 @@ mod tests {
     fn editor_path_lookup() {
         let dir = std::env::temp_dir().join(format!("xaxa-editor-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
-        let file = if cfg!(windows) { "myedit.cmd" } else { "myedit" };
+        let file = if cfg!(windows) {
+            "myedit.cmd"
+        } else {
+            "myedit"
+        };
         let exe = dir.join(file);
         std::fs::write(&exe, "").unwrap();
         #[cfg(unix)]
@@ -1056,10 +1485,23 @@ mod tests {
     #[test]
     fn risky_types() {
         assert!(!runs_when_opened("notes.txt"));
-        for name in ["deploy.BAT", "deploy.bat. ", "run.ps1xml", "script.chm", "disk.iso", "x.settingcontent-ms"] {
+        for name in [
+            "deploy.BAT",
+            "deploy.bat. ",
+            "run.ps1xml",
+            "script.chm",
+            "disk.iso",
+            "x.settingcontent-ms",
+        ] {
             assert!(runs_when_opened_for(name, "windows"), "{name}");
         }
-        for name in ["run.command", "Tool.app", "init.terminal", "auto.workflow", "a.scpt"] {
+        for name in [
+            "run.command",
+            "Tool.app",
+            "init.terminal",
+            "auto.workflow",
+            "a.scpt",
+        ] {
             assert!(runs_when_opened_for(name, "macos"), "{name}");
         }
         assert!(runs_when_opened_for("app.desktop", "linux"));
@@ -1069,8 +1511,14 @@ mod tests {
 
     #[test]
     fn temp_name_sanitizes_cmd_metachars() {
-        assert_eq!(sanitize_temp_name("a&b|c%d^e!f(g)h.txt"), "a_b_c_d_e_f_g_h.txt");
-        assert_eq!(sanitize_temp_name("normal-file_1.conf"), "normal-file_1.conf");
+        assert_eq!(
+            sanitize_temp_name("a&b|c%d^e!f(g)h.txt"),
+            "a_b_c_d_e_f_g_h.txt"
+        );
+        assert_eq!(
+            sanitize_temp_name("normal-file_1.conf"),
+            "normal-file_1.conf"
+        );
     }
 
     #[test]

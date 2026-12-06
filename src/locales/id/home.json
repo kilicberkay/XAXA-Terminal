@@ -1,10 +1,7 @@
 {
   "home.local": "Terminal lokal",
-  "home.localDesc": "Terminal baru dengan shell bawaan",
   "home.newSsh": "Sesi SSH baru",
-  "home.newSshDesc": "Buat dan simpan profil server",
   "home.forwards": "Penerusan port",
-  "home.forwardsDesc": "Terowongan lokal dan dinamis (SOCKS)",
   "home.keyNewLocal": "Terminal lokal baru",
   "home.keyCloseTab": "Tutup tab",
   "home.keyNextTab": "Tab berikutnya",

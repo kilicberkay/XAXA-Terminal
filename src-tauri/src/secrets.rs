@@ -6,7 +6,11 @@ use crate::types::CmdResult;
 use crate::vault::{self, Payload, Secret};
 
 pub fn get(profile_id: &str) -> CmdResult<Option<Zeroizing<String>>> {
-    vault::read(|d| Ok(d.secrets.get(profile_id).map(|s| Zeroizing::new(s.0.clone()))))
+    vault::read(|d| {
+        Ok(d.secrets
+            .get(profile_id)
+            .map(|s| Zeroizing::new(s.0.clone())))
+    })
 }
 
 pub fn set(profile_id: &str, secret: &str) -> CmdResult<()> {
@@ -18,7 +22,8 @@ fn insert(d: &mut Payload, profile_id: &str, secret: &str) -> CmdResult<()> {
     if !d.profiles.iter().any(|p| p.id == profile_id) {
         return Err("err.profile.notFound".into());
     }
-    d.secrets.insert(profile_id.to_string(), Secret(secret.to_string()));
+    d.secrets
+        .insert(profile_id.to_string(), Secret(secret.to_string()));
     Ok(())
 }
 
@@ -41,7 +46,10 @@ mod tests {
             "port": 22, "username": "u", "auth": "password", "keyPath": null
         }))
         .unwrap();
-        assert_eq!(insert(&mut d, &p.id, "x").unwrap_err(), "err.profile.notFound");
+        assert_eq!(
+            insert(&mut d, &p.id, "x").unwrap_err(),
+            "err.profile.notFound"
+        );
         assert!(d.secrets.is_empty());
         d.profiles.push(p.clone());
         insert(&mut d, &p.id, "bir").unwrap();

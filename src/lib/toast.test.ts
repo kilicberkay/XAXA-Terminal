@@ -13,6 +13,11 @@ describe("toast", () => {
     expect(toasts.at(-1)).toMatchObject({ message: "merhaba", kind: "error" });
   });
 
+  it("en fazla 5 bildirim tutulur; en eski düşer", () => {
+    for (let i = 1; i <= 7; i++) toast(`m${i}`);
+    expect(toasts.map((t) => t.message)).toEqual(["m3", "m4", "m5", "m6", "m7"]);
+  });
+
   it("varsayılan tür info, kimlikler artan ve benzersiz", () => {
     toast("a");
     toast("b");

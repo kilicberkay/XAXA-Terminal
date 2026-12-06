@@ -16,6 +16,8 @@ interface TimerEntry {
 let next = 1;
 export const toasts = $state<Toast[]>([]);
 const timers = new Map<number, TimerEntry>();
+/** Hata patlamasında ekran dolmasın: en eski bildirim düşer */
+const MAX_TOASTS = 5;
 
 function scheduleDismiss(id: number, ms: number): void {
   const prev = timers.get(id);
@@ -33,6 +35,7 @@ export function toast(message: string, kind: ToastKind = "info", ms = kind === "
   const id = next++;
   toasts.push({ id, kind, message });
   scheduleDismiss(id, ms);
+  while (toasts.length > MAX_TOASTS) dismiss(toasts[0].id);
 }
 
 export function pauseToast(id: number): void {

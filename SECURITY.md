@@ -9,6 +9,10 @@ Only the latest minor release receives security fixes.
 | 0.7.x   | Yes       |
 | < 0.7   | No        |
 
+## Code Signing
+
+Release packages are not OS code-signed (no Windows Authenticode, no Apple Developer ID / notarization). Verify downloads with `SHA256SUMS.txt` and the GitHub build provenance attestation. In-app updates are verified against the embedded minisign public key.
+
 ## Reporting a Vulnerability
 
 If you discover a security vulnerability in XAXA Terminal (such as vault cryptography, host key verification, SFTP path handling, or terminal injection issues), please **do not** open a public GitHub issue.

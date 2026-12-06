@@ -47,13 +47,8 @@ impl Terminals {
     }
 
     pub fn close_all(&self) {
-        let handles: Vec<Arc<dyn TermHandle>> = self
-            .inner
-            .lock()
-            .unwrap()
-            .drain()
-            .map(|(_, h)| h)
-            .collect();
+        let handles: Vec<Arc<dyn TermHandle>> =
+            self.inner.lock().unwrap().drain().map(|(_, h)| h).collect();
         for h in handles {
             h.close();
         }
@@ -70,7 +65,8 @@ struct TermExit<'a> {
 /// Okuyucu görev/iş parçacığı, süreç veya kanal bittiğinde çağırır: kaydı siler ve `term-exit` yayar.
 pub fn finished<R: Runtime>(app: &AppHandle<R>, id: &str, code: Option<i32>) {
     app.state::<Terminals>().remove(id);
-    let _ = crate::session_log::stop(id);
+    // Okuyucu tokio görevinden çağrılır: kayıt dosyasının diske yazılması beklenmez.
+    crate::session_log::stop_detached(id);
     let _ = app.emit("term-exit", TermExit { term_id: id, code });
 }
 
@@ -79,8 +75,13 @@ pub fn term_write(terms: State<'_, Terminals>, term_id: String, data: String) ->
     terms.get(&term_id)?.write(data.as_bytes())
 }
 
-#[tauri::command]
-pub fn term_resize(terms: State<'_, Terminals>, term_id: String, cols: u16, rows: u16) -> CmdResult<()> {
+#[tauri::command(async)]
+pub fn term_resize(
+    terms: State<'_, Terminals>,
+    term_id: String,
+    cols: u16,
+    rows: u16,
+) -> CmdResult<()> {
     if cols == 0 || rows == 0 {
         return Ok(());
     }
@@ -92,7 +93,7 @@ pub fn term_close(terms: State<'_, Terminals>, term_id: String) -> CmdResult<()>
     if let Some(h) = terms.remove(&term_id) {
         h.close();
     }
-    let _ = crate::session_log::stop(&term_id);
+    crate::session_log::stop_detached(&term_id);
     Ok(())
 }
 
@@ -121,7 +122,10 @@ pub(crate) mod testing {
         let mut ctx = mock_context(noop_assets());
         ctx.config_mut().app.app_directories_override =
             root.map(|r| tauri::utils::config::AppDirectoriesOverride::Root(r.to_path_buf()));
-        let app = mock_builder().manage(super::Terminals::default()).build(ctx).unwrap();
+        let app = mock_builder()
+            .manage(super::Terminals::default())
+            .build(ctx)
+            .unwrap();
         // Dinleyici tablosu meşgulken yayılan olaylar kuyruğa alınır; dinleyicisi olan bir sonraki emit'te iletilir.
         app.listen_any(FLUSH, |_| {});
         app
@@ -131,7 +135,11 @@ pub(crate) mod testing {
     pub fn collect(app: &App<MockRuntime>, event: &str) -> Arc<Mutex<Vec<Value>>> {
         let got = Arc::new(Mutex::new(Vec::new()));
         let sink = got.clone();
-        app.listen_any(event, move |e| sink.lock().unwrap().push(serde_json::from_str(e.payload()).unwrap()));
+        app.listen_any(event, move |e| {
+            sink.lock()
+                .unwrap()
+                .push(serde_json::from_str(e.payload()).unwrap())
+        });
         got
     }
 
@@ -149,8 +157,20 @@ pub(crate) mod testing {
     }
 
     /// `key == value` olan ilk olayı bekler.
-    pub fn wait_event(app: &App<MockRuntime>, events: &Mutex<Vec<Value>>, key: &str, value: &str) -> Value {
-        let find = || events.lock().unwrap().iter().find(|e| e[key] == value).cloned();
+    pub fn wait_event(
+        app: &App<MockRuntime>,
+        events: &Mutex<Vec<Value>>,
+        key: &str,
+        value: &str,
+    ) -> Value {
+        let find = || {
+            events
+                .lock()
+                .unwrap()
+                .iter()
+                .find(|e| e[key] == value)
+                .cloned()
+        };
         wait_until(app, &format!("{key}={value} olayı"), || find().is_some());
         find().unwrap()
     }
@@ -221,7 +241,10 @@ mod tests {
         // Kapanan oturum kayıttan silinir; tekrar kapatmak zararsız ve handle'a ulaşmaz.
         term_close(app.state(), id.clone()).unwrap();
         assert_eq!(fake.closed.load(Ordering::SeqCst), 1);
-        assert_eq!(term_write(app.state(), id.clone(), "x".into()), Err("err.term.notFound".into()));
+        assert_eq!(
+            term_write(app.state(), id.clone(), "x".into()),
+            Err("err.term.notFound".into())
+        );
         assert!(term_resize(app.state(), id, 80, 24).is_err());
 
         // Diğer oturum etkilenmez.
@@ -254,7 +277,10 @@ mod tests {
 
         // Kod bilinmiyorsa null; kayıtta olmayan kimlik için de olay yayılır (term_close sonrası).
         finished(app.handle(), &id2, None);
-        assert_eq!(wait_event(&app, &exits, "termId", &id2)["code"], serde_json::Value::Null);
+        assert_eq!(
+            wait_event(&app, &exits, "termId", &id2)["code"],
+            serde_json::Value::Null
+        );
         assert!(term_write(app.state(), id2.clone(), "x".into()).is_err());
         finished(app.handle(), &id2, Some(0));
         wait_until(&app, "üçüncü olay", || exits.lock().unwrap().len() == 3);
@@ -277,10 +303,15 @@ mod tests {
         term_close(app.state(), id1.clone()).unwrap();
         finished(app.handle(), &id2, Some(0));
 
-        // Kapatıldıktan sonra tee artık dosyaya yazmamalı.
+        // Kapatıldıktan sonra tee artık dosyaya yazmamalı; kuyruktaki veri arka planda yazılır.
         crate::session_log::tee(&id1, b"x");
         crate::session_log::tee(&id2, b"y");
-        assert_eq!(std::fs::read(&p1).unwrap(), b"a");
-        assert_eq!(std::fs::read(&p2).unwrap(), b"b");
+        let read = |p: &std::path::Path| std::fs::read(p).unwrap();
+        wait_until(&app, "kayıtlar diske yazıldı", || {
+            read(&p1) == b"a" && read(&p2) == b"b"
+        });
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        assert_eq!(read(&p1), b"a");
+        assert_eq!(read(&p2), b"b");
     }
 }

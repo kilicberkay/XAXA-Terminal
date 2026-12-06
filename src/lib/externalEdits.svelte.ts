@@ -49,8 +49,11 @@ function listen(): Promise<unknown> {
       x = externalEdits[externalEdits.length - 1];
     }
     x.status = e.status;
+    // Yeniden bağlanınca arka uç düzenlemeyi yeni bağlantıya taşır ve "draft" gönderir.
+    x.connId = e.connId;
     if (e.status === "draft" || e.status === "offline") x.review = true;
     if (e.status === "offline") x.offline = true;
+    else delete x.offline;
     x.message = e.message === null ? null : errorText(e.message);
     if (e.status === "uploaded") {
       x.savedAt = Date.now();

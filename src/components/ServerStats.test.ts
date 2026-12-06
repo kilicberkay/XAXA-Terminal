@@ -327,7 +327,10 @@ describe("ServerStats", () => {
     await step();
     expect(m.argsOf("ssh_stats")).toHaveLength(2);
 
+    // Odak açılır penceredeyken Esc odağı açma düğmesine geri verir
+    within(pop).getByRole("button", { name: "Yenile" }).focus();
     await fireEvent.keyDown(window, { key: "Escape" });
     expect(screen.queryByRole("region", { name: "Sunucu ayrıntıları" })).toBeNull();
+    expect(document.activeElement?.getAttribute("aria-expanded")).toBe("false");
   });
 });

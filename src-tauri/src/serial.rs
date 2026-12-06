@@ -1,6 +1,7 @@
 //! Seri port (UART / COM / ttyUSB / ttyACM) terminalleri (`serial2`).
 use std::io::ErrorKind;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{SyncSender, TrySendError};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -12,12 +13,14 @@ use crate::term::{self, TermHandle, Terminals};
 use crate::types::CmdResult;
 
 const READ_TIMEOUT: Duration = Duration::from_millis(200);
+/// Akış denetimi takılırsa yazıcı iş parçacığı sonsuza kadar beklemesin.
+const WRITE_TIMEOUT: Duration = Duration::from_secs(3);
 
 #[tauri::command]
 pub async fn serial_ports() -> CmdResult<Vec<String>> {
     tokio::task::spawn_blocking(|| {
-        let ports = SerialPort::available_ports()
-            .map_err(|e| crate::err!("err.serial.list", error = e))?;
+        let ports =
+            SerialPort::available_ports().map_err(|e| crate::err!("err.serial.list", error = e))?;
         let mut list: Vec<String> = ports
             .into_iter()
             .map(|p| p.to_string_lossy().into_owned())
@@ -29,19 +32,24 @@ pub async fn serial_ports() -> CmdResult<Vec<String>> {
     .map_err(|e| crate::err!("err.serial.list", error = e))?
 }
 
+/// Yazma, LocalTerm gibi ayrı iş parçacığına sınırlı kanalla iletilir: komut ve kapatma
+/// takılı bir porta yazılırken asla beklemez.
 struct SerialTerm {
-    writer: Mutex<Option<SerialPort>>,
+    write_tx: Mutex<Option<SyncSender<Vec<u8>>>>,
     closed: Arc<AtomicBool>,
 }
 
 impl TermHandle for SerialTerm {
     fn write(&self, data: &[u8]) -> CmdResult<()> {
-        let guard = self.writer.lock().map_err(|_| "Terminal kilidi bozuk")?;
-        let Some(port) = guard.as_ref() else {
-            return Err("err.term.notFound".into());
+        let tx = self.write_tx.lock().map_err(|_| "err.term.lock")?;
+        let Some(tx) = tx.as_ref() else {
+            return Err("err.term.closed".into());
         };
-        port.write_all(data)
-            .map_err(|e| crate::err!("err.term.write", error = e))
+        match tx.try_send(data.to_vec()) {
+            Ok(()) => Ok(()),
+            Err(TrySendError::Full(_)) => Err("err.term.busy".into()),
+            Err(TrySendError::Disconnected(_)) => Err("err.term.closed".into()),
+        }
     }
 
     fn resize(&self, _cols: u16, _rows: u16) -> CmdResult<()> {
@@ -51,8 +59,8 @@ impl TermHandle for SerialTerm {
 
     fn close(&self) {
         self.closed.store(true, Ordering::SeqCst);
-        if let Ok(mut guard) = self.writer.lock() {
-            guard.take();
+        if let Ok(mut tx) = self.write_tx.lock() {
+            tx.take();
         }
     }
 }
@@ -68,28 +76,43 @@ fn validate_open_args(port: &str, baud: u32) -> CmdResult<&str> {
     Ok(port_name)
 }
 
-#[tauri::command(async)]
-pub fn serial_open<R: Runtime>(
+fn open_port(port_name: &str, baud: u32) -> std::io::Result<(SerialPort, SerialPort)> {
+    let mut sp = SerialPort::open(port_name, baud)?;
+    sp.set_read_timeout(READ_TIMEOUT)?;
+    sp.set_write_timeout(WRITE_TIMEOUT)?;
+    let reader = sp.try_clone()?;
+    Ok((sp, reader))
+}
+
+#[tauri::command]
+pub async fn serial_open<R: Runtime>(
     app: AppHandle<R>,
     terms: State<'_, Terminals>,
     port: String,
     baud: u32,
     on_data: Channel<InvokeResponseBody>,
 ) -> CmdResult<String> {
-    let port_name = validate_open_args(&port, baud)?;
+    let port_name = validate_open_args(&port, baud)?.to_string();
 
-    let mut sp = SerialPort::open(port_name, baud)
+    // Bazı sürücülerde açma uzun sürebilir: tokio iş parçacığı bloklanmaz.
+    let (writer, reader) = tokio::task::spawn_blocking(move || open_port(&port_name, baud))
+        .await
+        .map_err(|e| crate::err!("err.serial.open", error = e))?
         .map_err(|e| crate::err!("err.serial.open", error = e))?;
-    sp.set_read_timeout(READ_TIMEOUT)
-        .map_err(|e| crate::err!("err.serial.open", error = e))?;
-    let reader = sp
-        .try_clone()
-        .map_err(|e| crate::err!("err.serial.open", error = e))?;
+
+    let (write_tx, write_rx) = std::sync::mpsc::sync_channel::<Vec<u8>>(1024);
+    std::thread::spawn(move || {
+        while let Ok(data) = write_rx.recv() {
+            if writer.write_all(&data).is_err() {
+                break;
+            }
+        }
+    });
 
     let id = Terminals::new_id();
     let closed = Arc::new(AtomicBool::new(false));
     let handle = Arc::new(SerialTerm {
-        writer: Mutex::new(Some(sp)),
+        write_tx: Mutex::new(Some(write_tx)),
         closed: closed.clone(),
     });
     terms.insert(id.clone(), handle);
@@ -133,21 +156,48 @@ mod tests {
 
     #[test]
     fn validate_open_args_checks_port_and_baud() {
-        assert_eq!(validate_open_args("", 115200).unwrap_err(), "err.serial.invalidPort");
-        assert_eq!(validate_open_args("   ", 115200).unwrap_err(), "err.serial.invalidPort");
-        assert_eq!(validate_open_args("/dev/ttyUSB0", 0).unwrap_err(), "err.serial.invalidBaud");
-        assert_eq!(validate_open_args(" /dev/ttyUSB0 ", 115200).unwrap(), "/dev/ttyUSB0");
+        assert_eq!(
+            validate_open_args("", 115200).unwrap_err(),
+            "err.serial.invalidPort"
+        );
+        assert_eq!(
+            validate_open_args("   ", 115200).unwrap_err(),
+            "err.serial.invalidPort"
+        );
+        assert_eq!(
+            validate_open_args("/dev/ttyUSB0", 0).unwrap_err(),
+            "err.serial.invalidBaud"
+        );
+        assert_eq!(
+            validate_open_args(" /dev/ttyUSB0 ", 115200).unwrap(),
+            "/dev/ttyUSB0"
+        );
     }
 
     #[test]
     fn closed_serial_term_rejects_write_and_allows_resize() {
         let term = SerialTerm {
-            writer: Mutex::new(None),
+            write_tx: Mutex::new(None),
             closed: Arc::new(AtomicBool::new(false)),
         };
         assert!(term.resize(80, 24).is_ok());
-        assert_eq!(term.write(b"hi").unwrap_err(), "err.term.notFound");
+        assert_eq!(term.write(b"hi").unwrap_err(), "err.term.closed");
         term.close();
         assert!(term.closed.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn write_never_blocks_on_stalled_writer() {
+        // Yazıcı hiç okumuyor (takılı port): kuyruk dolunca hata döner, close beklemeden çalışır.
+        let (tx, rx) = std::sync::mpsc::sync_channel(1);
+        let term = SerialTerm {
+            write_tx: Mutex::new(Some(tx)),
+            closed: Arc::new(AtomicBool::new(false)),
+        };
+        term.write(b"a").unwrap();
+        assert_eq!(term.write(b"b").unwrap_err(), "err.term.busy");
+        term.close();
+        assert_eq!(term.write(b"c").unwrap_err(), "err.term.closed");
+        drop(rx);
     }
 }

@@ -77,5 +77,6 @@
   "profile.forwardAgent": "Reenviar agente SSH (-A)",
   "profile.compression": "Compresión (-C)",
   "profile.keepaliveSecs": "Intervalo KeepAlive (segundos)",
-  "profile.keepaliveHelp": "Vacío = 30 s por defecto, 0 = desactivado, 5–3600 s."
+  "profile.keepaliveHelp": "Vacío = 30 s por defecto, 0 = desactivado, 5–3600 s.",
+  "profile.keepaliveRange": "Introduce 0 o un número entero entre 5 y 3600."
 }

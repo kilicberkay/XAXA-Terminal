@@ -77,5 +77,6 @@
   "profile.forwardAgent": "Transférer l’agent SSH (-A)",
   "profile.compression": "Compression (-C)",
   "profile.keepaliveSecs": "Intervalle KeepAlive (secondes)",
-  "profile.keepaliveHelp": "Vide = 30 s par défaut, 0 = désactivé, 5–3600 s."
+  "profile.keepaliveHelp": "Vide = 30 s par défaut, 0 = désactivé, 5–3600 s.",
+  "profile.keepaliveRange": "Saisissez 0 ou un nombre entier entre 5 et 3600."
 }

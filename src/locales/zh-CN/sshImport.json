@@ -35,5 +35,8 @@
   "sshImport.emptyFilezilla": "未在 FileZilla 中找到 SFTP 服务器。请选择从站点管理器导出的 XML 文件。",
   "sshImport.emptyMobaxterm": "选择 MobaXterm 的 .mxtsessions 或 MobaXterm.ini 文件以导入 SSH/SFTP 会话。",
   "sshImport.emptyPutty": "使用以下命令导出 PuTTY 会话：reg export HKCU\\Software\\SimonTatham\\PuTTY\\Sessions putty.reg，然后选择该文件。",
-  "sshImport.pickPutty": "选择 .reg 文件…"
+  "sshImport.pickPutty": "选择 .reg 文件…",
+  "sshImport.mobaMasterPassword": "MobaXterm 主密码（可选）",
+  "sshImport.mobaMasterPlaceholder": "输入以解密 MobaXterm.ini 中的密码",
+  "sshImport.decrypt": "解密"
 }

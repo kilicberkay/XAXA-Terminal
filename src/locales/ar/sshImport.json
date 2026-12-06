@@ -50,5 +50,8 @@
   "sshImport.emptyFilezilla": "لم يتم العثور على خوادم SFTP في FileZilla. اختر ملف XML مصدّر من مدير المواقع.",
   "sshImport.emptyMobaxterm": "اختر ملف .mxtsessions أو MobaXterm.ini لاستيراد جلسات SSH/SFTP.",
   "sshImport.emptyPutty": "صدّر جلسات PuTTY بالأمر: reg export HKCU\\Software\\SimonTatham\\PuTTY\\Sessions putty.reg، ثم اختر الملف.",
-  "sshImport.pickPutty": "اختر ملف .reg…"
+  "sshImport.pickPutty": "اختر ملف .reg…",
+  "sshImport.mobaMasterPassword": "MobaXterm كلمة المرور الرئيسية (اختياري)",
+  "sshImport.mobaMasterPlaceholder": "أدخلها لفك تشفير كلمات مرور MobaXterm.ini",
+  "sshImport.decrypt": "فك التشفير"
 }

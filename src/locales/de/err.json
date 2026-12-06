@@ -17,7 +17,6 @@
   "err.forward.bindHost": "Die Abhöradresse muss eine IP-Adresse oder localhost sein",
   "err.forward.inUse": "{addr} wird bereits verwendet",
   "err.forward.listen": "Auf {addr} kann nicht gelauscht werden: {error}",
-  "err.forward.listener": "Listener-Fehler: {error}",
   "err.forward.permission": "Keine Berechtigung zum Lauschen auf Port {port}",
   "err.forward.target": "Ungültige Zieladresse",
   "err.fs.absolute": "Ein absoluter Pfad ist erforderlich",
@@ -167,5 +166,14 @@
   "err.tray.noIcon": "Anwendungssymbol nicht gefunden.",
   "err.vault.hostKeyNotFound": "Passender Host-Schlüssel nicht gefunden.",
   "err.totp.invalidSecret": "Ungültiges TOTP-Geheimnis (Base32 oder otpauth://-URI erwartet).",
-  "err.totp.notFound": "Kein TOTP-Geheimnis für dieses Profil gespeichert."
+  "err.totp.notFound": "Kein TOTP-Geheimnis für dieses Profil gespeichert.",
+  "err.term.lock": "Terminal-Sperre beschädigt",
+  "err.forward.invalidPort": "Ungültiger Remote-Port",
+  "err.sshconfig.notFile": "Keine reguläre Datei",
+  "err.fs.write": "Schreiben fehlgeschlagen: {error}",
+  "err.vault.write": "Der Tresor konnte nicht geschrieben werden: {error}",
+  "err.vault.externalChanged": "Die Tresordatei wurde von einem anderen Gerät oder Programm geändert und lässt sich mit dem aktuellen Schlüssel nicht öffnen. Sperren Sie den Tresor und entsperren Sie ihn mit seinem aktuellen Passwort.",
+  "err.vault.passwordRequired": "Geben Sie Ihr Master-Passwort ein, um den gesperrten Tresor zu entsperren.",
+  "err.totp.unsupported": "Nur TOTP mit SHA-1, 6 Ziffern und 30 Sekunden Gültigkeit wird unterstützt.",
+  "err.totp.clock": "Die Systemuhr steht vor 1970; TOTP-Codes können nicht erzeugt werden."
 }

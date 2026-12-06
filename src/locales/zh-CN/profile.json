@@ -77,5 +77,6 @@
   "profile.forwardAgent": "转发 SSH 代理 (-A)",
   "profile.compression": "压缩 (-C)",
   "profile.keepaliveSecs": "KeepAlive 间隔（秒）",
-  "profile.keepaliveHelp": "留空 = 默认 30 秒，0 = 禁用，5–3600 秒。"
+  "profile.keepaliveHelp": "留空 = 默认 30 秒，0 = 禁用，5–3600 秒。",
+  "profile.keepaliveRange": "请输入 0 或 5 到 3600 之间的整数。"
 }

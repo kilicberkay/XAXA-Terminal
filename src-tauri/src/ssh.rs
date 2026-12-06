@@ -1,5 +1,5 @@
 //! SSH bağlantıları: host anahtarı doğrulama (kasadaki known_hosts), kimlik doğrulama
-//! (parola / anahtar / agent / keyboard-interactive, 2FA), tek seviyeli ProxyJump ve kabuk kanalları.
+//! (parola / anahtar / agent / keyboard-interactive, 2FA), çok seviyeli ProxyJump ve kabuk kanalları.
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -137,7 +137,10 @@ struct Conn {
 impl Conn {
     /// Önce hedef, sonra atlama sunucuları içten dışa kapatılır.
     async fn disconnect(self) {
-        let _ = self.target.disconnect(Disconnect::ByApplication, "", "en").await;
+        let _ = self
+            .target
+            .disconnect(Disconnect::ByApplication, "", "en")
+            .await;
         for j in self.jumps.into_iter().rev() {
             let _ = j.disconnect(Disconnect::ByApplication, "", "en").await;
         }
@@ -167,6 +170,8 @@ impl SshState {
             .ok_or_else(|| "err.ssh.notFound".to_string())
     }
 
+    /// Uygulama çıkışında çağrılır (tokio dışında, ana iş parçacığı): sunuculara düzgün kapanış bildirilir;
+    /// ağ takılırsa çıkış en çok 1 sn gecikir.
     pub fn drop_all(app: &AppHandle) {
         let ids: Vec<String> = app
             .state::<SshState>()
@@ -176,9 +181,21 @@ impl SshState {
             .keys()
             .cloned()
             .collect();
-        for id in ids {
-            close_conn(app, &id, None);
+        let conns: Vec<Conn> = ids
+            .iter()
+            .filter_map(|id| close_conn(app, id, None))
+            .collect();
+        if conns.is_empty() {
+            return;
         }
+        tauri::async_runtime::block_on(async {
+            let all = async {
+                for c in conns {
+                    c.disconnect().await;
+                }
+            };
+            let _ = tokio::time::timeout(Duration::from_secs(1), all).await;
+        });
     }
 
     fn insert_pending(&self, key_id: PendingKey, key: PublicKey) {
@@ -224,7 +241,11 @@ pub(crate) fn matches_hashed_host(entry: &str, pattern: &str) -> bool {
         return false;
     }
     let digest = hmac_sha1(&salt, pattern.as_bytes());
-    digest.iter().zip(expected.iter()).fold(0u8, |acc, (a, b)| acc | (a ^ b)) == 0
+    digest
+        .iter()
+        .zip(expected.iter())
+        .fold(0u8, |acc, (a, b)| acc | (a ^ b))
+        == 0
 }
 
 fn b64_decode(s: &str) -> Option<Vec<u8>> {
@@ -255,7 +276,13 @@ fn b64_decode(s: &str) -> Option<Vec<u8>> {
 }
 
 fn sha1(data: &[u8]) -> [u8; 20] {
-    let mut h = [0x6745_2301u32, 0xEFCD_AB89, 0x98BA_DCFE, 0x1032_5476, 0xC3D2_E1F0];
+    let mut h = [
+        0x6745_2301u32,
+        0xEFCD_AB89,
+        0x98BA_DCFE,
+        0x1032_5476,
+        0xC3D2_E1F0,
+    ];
     let bit_len = (data.len() as u64).wrapping_mul(8);
     let mut msg = Vec::with_capacity(data.len() + 72);
     msg.extend_from_slice(data);
@@ -267,7 +294,12 @@ fn sha1(data: &[u8]) -> [u8; 20] {
     for chunk in msg.as_chunks::<64>().0 {
         let mut w = [0u32; 80];
         for i in 0..16 {
-            w[i] = u32::from_be_bytes([chunk[i * 4], chunk[i * 4 + 1], chunk[i * 4 + 2], chunk[i * 4 + 3]]);
+            w[i] = u32::from_be_bytes([
+                chunk[i * 4],
+                chunk[i * 4 + 1],
+                chunk[i * 4 + 2],
+                chunk[i * 4 + 3],
+            ]);
         }
         for i in 16..80 {
             w[i] = (w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16]).rotate_left(1);
@@ -280,7 +312,12 @@ fn sha1(data: &[u8]) -> [u8; 20] {
                 40..=59 => ((b & c) | (b & d) | (c & d), 0x8F1B_BCDCu32),
                 _ => (b ^ c ^ d, 0xCA62_C1D6u32),
             };
-            let temp = a.rotate_left(5).wrapping_add(f).wrapping_add(e).wrapping_add(k).wrapping_add(wi);
+            let temp = a
+                .rotate_left(5)
+                .wrapping_add(f)
+                .wrapping_add(e)
+                .wrapping_add(k)
+                .wrapping_add(wi);
             e = d;
             d = c;
             c = b.rotate_left(30);
@@ -391,38 +428,77 @@ fn classify(stored: &[PublicKey], key: &PublicKey) -> HostStatus {
     }
 }
 
-fn host_status_with(
+/// Bir bağlantı denemesinde kullanılan iki known_hosts metni.
+#[derive(Clone)]
+struct KnownHosts {
+    vault: Arc<str>,
+    /// Kullanıcının ~/.ssh/known_hosts dosyası (yalnızca okunur); yoksa boş.
+    user: Arc<str>,
+}
+
+/// Dosya async okunur: tokio iş parçacığı disk için bloklanmaz.
+async fn user_known_hosts(app: &AppHandle) -> Arc<str> {
+    let Ok(home) = app.path().home_dir() else {
+        return "".into();
+    };
+    tokio::fs::read_to_string(home.join(".ssh").join("known_hosts"))
+        .await
+        .unwrap_or_default()
+        .into()
+}
+
+/// `@revoked` iki dosyada da geçerlidir.
+fn is_revoked(vault_text: &str, user_text: &str, host: &str, port: u16, key: &PublicKey) -> bool {
+    [vault_text, user_text].iter().any(|t| {
+        revoked_keys(t, host, port)
+            .iter()
+            .any(|k| k.key_data() == key.key_data())
+    })
+}
+
+/// Kasadaki known_hosts metni; kasada bu host için kayıt yoksa kullanıcının ~/.ssh/known_hosts dosyası.
+fn host_status(
     vault_text: &str,
+    user_text: &str,
     host: &str,
     port: u16,
     key: &PublicKey,
-    user_keys: impl FnOnce() -> Vec<PublicKey>,
 ) -> HostStatus {
-    let revoked = revoked_keys(vault_text, host, port);
-    if revoked.iter().any(|k| k.key_data() == key.key_data()) {
+    if is_revoked(vault_text, user_text, host, port, key) {
         return HostStatus::Changed(fingerprint(key));
     }
     let stored = stored_keys(vault_text, host, port);
     if !stored.is_empty() {
         return classify(&stored, key);
     }
-    classify(&user_keys(), key)
-}
-
-/// Kasadaki known_hosts metni; kasada kayıt yoksa kullanıcının ~/.ssh/known_hosts dosyası (yalnızca okunur).
-fn host_status(vault_text: &str, host: &str, port: u16, key: &PublicKey) -> HostStatus {
-    host_status_with(vault_text, host, port, key, || {
-        russh::keys::known_hosts::known_host_keys(host, port)
-            .map(|v| v.into_iter().map(|(_, k)| k).collect())
-            .unwrap_or_default()
-    })
+    classify(&stored_keys(user_text, host, port), key)
 }
 
 /// Anahtarı ekleyip yeni metni döndürür; replace=true ise bu host:port'un eski kayıtları silinir.
-fn add_known_host(old: &str, host: &str, port: u16, key: &PublicKey, replace: bool) -> CmdResult<String> {
+/// Çok hostlu satırlarda (`h1,h2 anahtar`) yalnızca eşleşen host çıkarılır; diğerlerinin kaydı korunur.
+fn add_known_host(
+    old: &str,
+    host: &str,
+    port: u16,
+    key: &PublicKey,
+    replace: bool,
+) -> CmdResult<String> {
     let pattern = host_pattern(host, port);
     let mut out = String::new();
-    for line in old.lines().filter(|l| !(replace && line_matches(l, &pattern))) {
+    for line in old.lines() {
+        if replace && line_matches(line, &pattern) {
+            let Some((hosts, rest)) = line.trim_start().split_once(char::is_whitespace) else {
+                continue;
+            };
+            let kept: Vec<&str> = hosts
+                .split(',')
+                .filter(|h| !host_token_matches(h, &pattern))
+                .collect();
+            if !kept.is_empty() {
+                out.push_str(&format!("{} {rest}\n", kept.join(",")));
+            }
+            continue;
+        }
         out.push_str(line);
         out.push('\n');
     }
@@ -447,8 +523,8 @@ pub(crate) struct Client {
     conn_id: String,
     host: String,
     port: u16,
-    /// Bu bağlantı denemesi için kasadan bir kez okunan known_hosts metni.
-    known_hosts: Arc<str>,
+    /// Bu bağlantı denemesi için bir kez okunan known_hosts metinleri.
+    known_hosts: KnownHosts,
     is_jump: bool,
     forward_agent: bool,
     /// Uzak port yönlendirme (-R) için eşzamanlı bağlantı sınırı.
@@ -460,9 +536,13 @@ pub(crate) struct Client {
 impl client::Handler for Client {
     type Error = russh::Error;
 
-    async fn check_server_key(&mut self, key: &PublicKeyOrCertificate) -> Result<bool, Self::Error> {
+    async fn check_server_key(
+        &mut self,
+        key: &PublicKeyOrCertificate,
+    ) -> Result<bool, Self::Error> {
         let key = key.public_key();
-        let previous = match host_status(&self.known_hosts, &self.host, self.port, &key) {
+        let kh = &self.known_hosts;
+        let previous = match host_status(&kh.vault, &kh.user, &self.host, self.port, &key) {
             HostStatus::Trusted => return Ok(true),
             HostStatus::Unknown => None,
             HostStatus::Changed(prev) => Some(prev),
@@ -482,11 +562,15 @@ impl client::Handler for Client {
         _session: &mut client::Session,
     ) -> Result<(), Self::Error> {
         if self.is_jump {
-            reply.reject(russh::ChannelOpenFailure::AdministrativelyProhibited).await;
+            reply
+                .reject(russh::ChannelOpenFailure::AdministrativelyProhibited)
+                .await;
             return Ok(());
         }
         let Ok(permit) = self.remote_fwd_sem.clone().try_acquire_owned() else {
-            reply.reject(russh::ChannelOpenFailure::ResourceShortage).await;
+            reply
+                .reject(russh::ChannelOpenFailure::ResourceShortage)
+                .await;
             return Ok(());
         };
         let app = self.app.clone();
@@ -499,7 +583,9 @@ impl client::Handler for Client {
                 .lookup_remote_wait(&conn_id, &connected_address, connected_port)
                 .await;
             let Some((dest_host, dest_port, mut cancel)) = target else {
-                reply.reject(russh::ChannelOpenFailure::AdministrativelyProhibited).await;
+                reply
+                    .reject(russh::ChannelOpenFailure::AdministrativelyProhibited)
+                    .await;
                 return;
             };
             let conn = tokio::time::timeout(
@@ -532,21 +618,24 @@ impl client::Handler for Client {
     ) -> Result<(), Self::Error> {
         // Güvenlik: atlama sunucularında (jump) ve -A kapalıyken agent yönlendirme kesinlikle reddedilir.
         if self.is_jump || !self.forward_agent {
-            reply.reject(russh::ChannelOpenFailure::AdministrativelyProhibited).await;
+            reply
+                .reject(russh::ChannelOpenFailure::AdministrativelyProhibited)
+                .await;
             return Ok(());
         }
+        // Kötü niyetli sunucu sınırsız agent kanalı açıp tanıtıcıları tüketemesin (-R ile ortak sınır).
+        let Ok(permit) = self.remote_fwd_sem.clone().try_acquire_owned() else {
+            reply
+                .reject(russh::ChannelOpenFailure::ResourceShortage)
+                .await;
+            return Ok(());
+        };
         tokio::spawn(async move {
-            #[cfg(unix)]
-            let agent_stream = match std::env::var("SSH_AUTH_SOCK") {
-                Ok(sock) if !sock.is_empty() => tokio::net::UnixStream::connect(sock).await.ok(),
-                _ => None,
-            };
-            #[cfg(windows)]
-            let agent_stream = {
-                let pipe = std::env::var("SSH_AUTH_SOCK")
-                    .unwrap_or_else(|_| r"\\.\pipe\openssh-ssh-agent".into());
-                tokio::net::windows::named_pipe::ClientOptions::new().open(pipe).ok()
-            };
+            let _permit = permit;
+            let agent_stream = tokio::time::timeout(Duration::from_secs(5), open_agent_stream())
+                .await
+                .ok()
+                .flatten();
             let Some(mut agent) = agent_stream else {
                 reply.reject(russh::ChannelOpenFailure::ConnectFailed).await;
                 return;
@@ -558,11 +647,15 @@ impl client::Handler for Client {
         Ok(())
     }
 
-    async fn disconnected(&mut self, reason: DisconnectReason<Self::Error>) -> Result<(), Self::Error> {
+    async fn disconnected(
+        &mut self,
+        reason: DisconnectReason<Self::Error>,
+    ) -> Result<(), Self::Error> {
         let (msg, result) = match reason {
-            DisconnectReason::ReceivedDisconnect(info) if !info.message.trim().is_empty() => {
-                (crate::err!("err.ssh.serverClosedMessage", message = info.message.trim()), Ok(()))
-            }
+            DisconnectReason::ReceivedDisconnect(info) if !info.message.trim().is_empty() => (
+                crate::err!("err.ssh.serverClosedMessage", message = info.message.trim()),
+                Ok(()),
+            ),
             DisconnectReason::ReceivedDisconnect(_) => ("err.ssh.serverClosed".into(), Ok(())),
             DisconnectReason::Error(e) => (crate::err!("err.ssh.lostError", error = e), Err(e)),
         };
@@ -579,6 +672,32 @@ impl client::Handler for Client {
     }
 }
 
+#[cfg(unix)]
+async fn open_agent_stream() -> Option<tokio::net::UnixStream> {
+    match std::env::var("SSH_AUTH_SOCK") {
+        Ok(sock) if !sock.is_empty() => tokio::net::UnixStream::connect(sock).await.ok(),
+        _ => None,
+    }
+}
+
+/// Agent başka istemciye hizmet verirken boru meşgul (ERROR_PIPE_BUSY) dönebilir: kısa aralıklarla yeniden denenir
+/// (toplam süre çağıranın zaman aşımıyla sınırlı).
+#[cfg(windows)]
+async fn open_agent_stream() -> Option<tokio::net::windows::named_pipe::NamedPipeClient> {
+    const ERROR_PIPE_BUSY: i32 = 231;
+    let pipe =
+        std::env::var("SSH_AUTH_SOCK").unwrap_or_else(|_| r"\\.\pipe\openssh-ssh-agent".into());
+    loop {
+        match tokio::net::windows::named_pipe::ClientOptions::new().open(&pipe) {
+            Ok(c) => return Some(c),
+            Err(e) if e.raw_os_error() == Some(ERROR_PIPE_BUSY) => {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            Err(_) => return None,
+        }
+    }
+}
+
 #[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 struct SshClosed<'a> {
@@ -588,7 +707,12 @@ struct SshClosed<'a> {
 
 /// Bağlantıyı kayıttan çıkarır, SFTP/yönlendirme/istatistik/harici düzenlemeleri bırakır ve `ssh-closed` yayar (yalnızca ilk çağrıda).
 fn close_conn(app: &AppHandle, conn_id: &str, reason: Option<String>) -> Option<Conn> {
-    let conn = app.state::<SshState>().conns.lock().unwrap().remove(conn_id)?;
+    let conn = app
+        .state::<SshState>()
+        .conns
+        .lock()
+        .unwrap()
+        .remove(conn_id)?;
     sftp::drop_conn(&app.state::<sftp::SftpState>(), conn_id);
     forward::drop_conn(app, &app.state::<forward::ForwardState>(), conn_id);
     stats::drop_conn(&app.state::<stats::StatsState>(), conn_id);
@@ -632,8 +756,12 @@ impl From<&str> for Stop {
 }
 
 /// Kasa çağrıları Mutex alır; async yürütücüyü bloklamamak için ayrı iş parçacığında çalıştırılır.
-async fn blocking<T: Send + 'static>(f: impl FnOnce() -> CmdResult<T> + Send + 'static) -> CmdResult<T> {
-    tokio::task::spawn_blocking(f).await.map_err(|e| e.to_string())?
+async fn blocking<T: Send + 'static>(
+    f: impl FnOnce() -> CmdResult<T> + Send + 'static,
+) -> CmdResult<T> {
+    tokio::task::spawn_blocking(f)
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 /// Hata "kayıtlı gizli bilgi yok" sayılır.
@@ -663,7 +791,8 @@ async fn stored_secret(
 fn looks_encrypted(text: &str, err: &russh::keys::Error) -> bool {
     matches!(err, russh::keys::Error::KeyIsEncrypted)
         || text.contains("ENCRYPTED")
-        || (text.trim_start().starts_with("PuTTY-User-Key-File-") && !text.contains("Encryption: none"))
+        || (text.trim_start().starts_with("PuTTY-User-Key-File-")
+            && !text.contains("Encryption: none"))
 }
 
 fn expand_tilde(path: &str, home: Option<&Path>) -> PathBuf {
@@ -708,17 +837,24 @@ impl Hop {
 
     /// Gizli bilgi ve anahtar ağ bağlantısından önce hazırlanır. İkinci değer: yalnızca
     /// istekte gelen ve gerçekten kullanılan gizli bilgi (başarılı girişten sonra kaydedilir).
-    async fn creds(&mut self, home: Option<&Path>) -> Result<(Creds, Option<Zeroizing<String>>), Stop> {
+    async fn creds(
+        &mut self,
+        home: Option<&Path>,
+    ) -> Result<(Creds, Option<Zeroizing<String>>), Stop> {
         let secret = self.secret.take();
         let label = self.label;
         let need = move |kind| Stop::Result(ConnectResult::NeedSecret { kind, hop: label });
         match self.auth {
             AuthMethod::Password => match secret {
                 Some(s) => Ok((Creds::Password(s.clone()), Some(s))),
-                None => match stored_secret(&self.profile_id, &self.host, self.port, &self.username).await {
-                    Some(s) => Ok((Creds::Password(s), None)),
-                    None => Err(need("password")),
-                },
+                None => {
+                    match stored_secret(&self.profile_id, &self.host, self.port, &self.username)
+                        .await
+                    {
+                        Some(s) => Ok((Creds::Password(s), None)),
+                        None => Err(need("password")),
+                    }
+                }
             },
             AuthMethod::Key => {
                 let raw_path = self
@@ -740,7 +876,9 @@ impl Hop {
                 .map_err(|e| match e {
                     crate::types::ReadCappedErr::NotFile => "err.fs.invalidPath".to_string(),
                     crate::types::ReadCappedErr::TooBig => "err.sftp.tooBig".to_string(),
-                    crate::types::ReadCappedErr::Io(io) => crate::err!("err.ssh.keyFileRead", error = io),
+                    crate::types::ReadCappedErr::Io(io) => {
+                        crate::err!("err.ssh.keyFileRead", error = io)
+                    }
                 })?;
                 let raw_bytes = Zeroizing::new(raw_bytes);
                 let text = Zeroizing::new(
@@ -755,14 +893,21 @@ impl Hop {
                 .map_err(|e| crate::err!("err.ssh.keyParse", error = e))?;
                 match first_decode {
                     Ok(k) => Ok((Creds::Key(Arc::new(k)), None)),
-                    Err(e) if !looks_encrypted(&text, &e) => Err(crate::err!("err.ssh.keyParse", error = e).into()),
+                    Err(e) if !looks_encrypted(&text, &e) => {
+                        Err(crate::err!("err.ssh.keyParse", error = e).into())
+                    }
                     Err(_) => {
                         let from_req = secret.is_some();
                         let pass = match secret {
                             Some(s) => s,
-                            None => stored_secret(&self.profile_id, &self.host, self.port, &self.username)
-                                .await
-                                .ok_or_else(|| need("passphrase"))?,
+                            None => stored_secret(
+                                &self.profile_id,
+                                &self.host,
+                                self.port,
+                                &self.username,
+                            )
+                            .await
+                            .ok_or_else(|| need("passphrase"))?,
                         };
                         let text_for_pass = text.clone();
                         let pass_for_decode = pass.clone();
@@ -791,7 +936,7 @@ impl Hop {
         &self,
         app: &AppHandle,
         conn_id: &str,
-        known_hosts: &Arc<str>,
+        known_hosts: &KnownHosts,
         creds: Creds,
         via: Option<&SshHandle>,
         forward_agent: bool,
@@ -819,14 +964,16 @@ impl Hop {
         let mut preferred = russh::Preferred::default();
         // OpenSSH uyumlu HostKeyAlgorithms önceliği: known_hosts'ta kayıtlı algoritmaları öne al
         // (ECDSA kayıtlıyken sunucunun Ed25519 sunup sahte MITM uyarısı vermesini önler).
-        let mut known_algos: Vec<russh::keys::Algorithm> = stored_keys(known_hosts, &self.host, self.port)
-            .into_iter()
-            .map(|k| k.algorithm())
-            .collect();
-        if known_algos.is_empty()
-            && let Ok(user_keys) = russh::keys::known_hosts::known_host_keys(&self.host, self.port)
-        {
-            known_algos = user_keys.into_iter().map(|(_, k)| k.algorithm()).collect();
+        let mut known_algos: Vec<russh::keys::Algorithm> =
+            stored_keys(&known_hosts.vault, &self.host, self.port)
+                .into_iter()
+                .map(|k| k.algorithm())
+                .collect();
+        if known_algos.is_empty() {
+            known_algos = stored_keys(&known_hosts.user, &self.host, self.port)
+                .into_iter()
+                .map(|k| k.algorithm())
+                .collect();
         }
         if !known_algos.is_empty() {
             let mut ordered: Vec<russh::keys::Algorithm> = Vec::new();
@@ -865,10 +1012,17 @@ impl Hop {
                     .map_err(fail),
                 Some(jump) => {
                     let ch = jump
-                        .channel_open_direct_tcpip(self.host.as_str(), self.port.into(), "127.0.0.1", 0)
+                        .channel_open_direct_tcpip(
+                            self.host.as_str(),
+                            self.port.into(),
+                            "127.0.0.1",
+                            0,
+                        )
                         .await
                         .map_err(|e| crate::err!("err.ssh.jumpConnect", error = e))?;
-                    client::connect_stream(config, ch.into_stream(), handler).await.map_err(fail)
+                    client::connect_stream(config, ch.into_stream(), handler)
+                        .await
+                        .map_err(fail)
                 }
             }
         };
@@ -880,7 +1034,8 @@ impl Hop {
                     return Err(e.into());
                 };
                 let (host, port) = (self.host.clone(), self.port);
-                let (algorithm, fingerprint) = (key.algorithm().as_str().to_string(), fingerprint(&key));
+                let (algorithm, fingerprint) =
+                    (key.algorithm().as_str().to_string(), fingerprint(&key));
                 app.state::<SshState>()
                     .insert_pending((host.clone(), port, fingerprint.clone()), key);
                 return Err(Stop::Result(match previous {
@@ -950,15 +1105,24 @@ impl Asker {
         let pending_id = uuid::Uuid::new_v4().to_string();
         let (tx, rx) = oneshot::channel();
         let state = self.app.state::<SshState>();
-        state.auth_waiters.lock().unwrap().insert(pending_id.clone(), tx);
+        state
+            .auth_waiters
+            .lock()
+            .unwrap()
+            .insert(pending_id.clone(), tx);
         let count = prompts.len();
-        let _ = reply.send(Ok(ConnectResult::NeedInteractive {
+        let sent = reply.send(Ok(ConnectResult::NeedInteractive {
             pending_id: pending_id.clone(),
             hop,
             name,
             instructions,
             prompts,
         }));
+        // Çağıran zaten gitti: yanıt hiç gelmeyecek, yarım oturum AUTH_TIMEOUT beklemeden kapatılır.
+        if sent.is_err() {
+            state.auth_waiters.lock().unwrap().remove(&pending_id);
+            return Err("err.ssh.authCancelled".into());
+        }
         let (responses, reply) = match tokio::time::timeout(AUTH_TIMEOUT, rx).await {
             Ok(Ok(r)) => r,
             Ok(Err(_)) => return Err("err.ssh.authCancelled".into()),
@@ -1001,9 +1165,16 @@ pub async fn ssh_connect(app: AppHandle, req: ConnectRequest) -> CmdResult<Conne
     rx.await.map_err(|_| "err.ssh.aborted".to_string())?
 }
 
-async fn connect(app: &AppHandle, mut req: ConnectRequest, asker: &mut Asker) -> Result<String, Stop> {
+async fn connect(
+    app: &AppHandle,
+    mut req: ConnectRequest,
+    asker: &mut Asker,
+) -> Result<String, Stop> {
     // Kasa kilitliyse "err.vault.locked" hatası döner; metin bu deneme boyunca bir kez okunur.
-    let known_hosts: Arc<str> = blocking(vault::known_hosts_get).await?.into();
+    let known_hosts = KnownHosts {
+        vault: blocking(vault::known_hosts_get).await?.into(),
+        user: user_known_hosts(app).await,
+    };
     let home = app.path().home_dir().ok();
     let save_target_secret = req.save_secret;
     let mut target = Hop {
@@ -1033,7 +1204,10 @@ async fn connect(app: &AppHandle, mut req: ConnectRequest, asker: &mut Asker) ->
             return Err("err.ssh.jumpChained".into());
         }
         let get_id = id.clone();
-        let p = blocking(move || profiles::get(&get_id)).await.map_err(Stop::Fail).map_err(on_jump)?;
+        let p = blocking(move || profiles::get(&get_id))
+            .await
+            .map_err(Stop::Fail)
+            .map_err(on_jump)?;
         next_jump_id = p.jump_profile_id;
         let hop = Hop {
             host: p.host,
@@ -1070,7 +1244,17 @@ async fn connect(app: &AppHandle, mut req: ConnectRequest, asker: &mut Asker) ->
     for (j, c) in jumps.iter().zip(jump_creds) {
         let via = jump_handles.last().map(Arc::as_ref);
         match j
-            .connect(app, &conn_id, &known_hosts, c, via, false, keepalive_secs, compression, asker)
+            .connect(
+                app,
+                &conn_id,
+                &known_hosts,
+                c,
+                via,
+                false,
+                keepalive_secs,
+                compression,
+                asker,
+            )
             .await
             .map_err(on_jump)
         {
@@ -1149,7 +1333,10 @@ async fn authenticate(
     let err = |e: russh::Error| Stop::Fail(crate::err!("err.ssh.authError", error = e));
     let (password, mut result, rejected) = match creds {
         Creds::Password(pass) => {
-            let r = h.authenticate_password(user, pass.as_str()).await.map_err(err)?;
+            let r = h
+                .authenticate_password(user, pass.as_str())
+                .await
+                .map_err(err)?;
             (Some(pass), r, "err.ssh.badPassword")
         }
         Creds::Key(key) => {
@@ -1181,11 +1368,28 @@ async fn authenticate(
                     continue;
                 };
                 let hash = rsa_hash(h, &key).await;
-                if let Ok(next) = h.authenticate_publickey_with(user, key, hash, &mut agent).await {
-                    r = next;
-                    if !matches!(r, AuthResult::Failure { partial_success: false, .. }) {
-                        break;
+                match h
+                    .authenticate_publickey_with(user, key, hash, &mut agent)
+                    .await
+                {
+                    Ok(next) => {
+                        r = next;
+                        if !matches!(
+                            r,
+                            AuthResult::Failure {
+                                partial_success: false,
+                                ..
+                            }
+                        ) {
+                            break;
+                        }
                     }
+                    // Bağlantı koptuysa "agent reddetti" yerine gerçek hata gösterilir.
+                    Err(e) if h.is_closed() => {
+                        return Err(Stop::Fail(crate::err!("err.ssh.authError", error = e)));
+                    }
+                    // Tek anahtarın imzalama hatası (ör. onay reddedildi) sonraki anahtarı engellemez.
+                    Err(_) => {}
                 }
             }
             (None, r, "err.ssh.agentRejected")
@@ -1201,8 +1405,11 @@ async fn authenticate(
         else {
             return Ok(None);
         };
+        // Sunucu parola yöntemini hâlâ sunuyorsa parola gerçekten yanlıştır: aynı parolayı
+        // keyboard-interactive ile yeniden göndermek başarısız deneme sayısını ikiye katlar (fail2ban/faillock).
         if !tried_ki
-            && (partial_success || password.is_some())
+            && (partial_success
+                || (password.is_some() && !remaining_methods.contains(&MethodKind::Password)))
             && remaining_methods.contains(&MethodKind::KeyboardInteractive)
         {
             tried_ki = true;
@@ -1228,7 +1435,9 @@ async fn authenticate(
 
 fn looks_like_password(prompt: &str) -> bool {
     let p = prompt.to_lowercase();
-    ["password", "parola", "passphrase"].iter().any(|w| p.contains(w))
+    ["password", "parola", "passphrase"]
+        .iter()
+        .any(|w| p.contains(w))
 }
 
 /// İlk dolu turda tek gizli parola istemi varsa parolayla yanıtlanır; diğer her soru (ör. OTP) kullanıcıya
@@ -1241,7 +1450,10 @@ async fn keyboard_interactive(
     hop: &'static str,
 ) -> Result<(AuthResult, bool), Stop> {
     let err = |e: russh::Error| Stop::Fail(crate::err!("err.ssh.authError", error = e));
-    let mut resp = h.authenticate_keyboard_interactive_start(user, None).await.map_err(err)?;
+    let mut resp = h
+        .authenticate_keyboard_interactive_start(user, None)
+        .await
+        .map_err(err)?;
     let (mut first, mut asked) = (true, false);
     for _ in 0..MAX_KI_ROUNDS {
         let (name, instructions, prompts) = match resp {
@@ -1303,7 +1515,8 @@ async fn connect_agent() -> Result<DynAgent, russh::keys::Error> {
 
 #[cfg(windows)]
 async fn connect_agent() -> Result<DynAgent, russh::keys::Error> {
-    let pipe = std::env::var("SSH_AUTH_SOCK").unwrap_or_else(|_| r"\\.\pipe\openssh-ssh-agent".into());
+    let pipe =
+        std::env::var("SSH_AUTH_SOCK").unwrap_or_else(|_| r"\\.\pipe\openssh-ssh-agent".into());
     match AgentClient::connect_named_pipe(pipe).await {
         Ok(a) => Ok(a.dynamic()),
         Err(_) => Ok(AgentClient::connect_pageant().await?.dynamic()),
@@ -1317,7 +1530,8 @@ pub async fn ssh_default_keys(app: AppHandle) -> CmdResult<Vec<String>> {
     };
     blocking(move || {
         let ssh_dir = home.join(".ssh");
-        let candidates = ["id_ed25519", "id_ecdsa", "id_rsa", "id_ed25519_sk", "id_ecdsa_sk"];
+        // FIDO2 (_sk) anahtarları dosyadan imzalanamaz; önerilmez (agent ile kullanılabilir).
+        let candidates = ["id_ed25519", "id_ecdsa", "id_rsa"];
         let mut found = Vec::new();
         for name in candidates {
             let p = ssh_dir.join(name);
@@ -1332,6 +1546,7 @@ pub async fn ssh_default_keys(app: AppHandle) -> CmdResult<Vec<String>> {
 
 #[tauri::command]
 pub async fn ssh_trust_host_key(
+    app: AppHandle,
     state: State<'_, SshState>,
     host: String,
     port: u16,
@@ -1347,15 +1562,13 @@ pub async fn ssh_trust_host_key(
         .get(&pending_key)
         .map(|(_, k)| k.clone())
         .ok_or("err.ssh.noPendingKey")?;
+    let user = user_known_hosts(&app).await;
     blocking(move || {
         vault::known_hosts_update(|text| {
-            if revoked_keys(text, &host, port)
-                .iter()
-                .any(|k| k.key_data() == key.key_data())
-            {
+            if is_revoked(text, &user, &host, port, &key) {
                 return Err("err.ssh.keyMismatch".into());
             }
-            match host_status(text, &host, port, &key) {
+            match host_status(text, &user, &host, port, &key) {
                 HostStatus::Trusted => Ok(None),
                 HostStatus::Changed(_) if !replace => Err("err.ssh.keyMismatch".into()),
                 _ => add_known_host(text, &host, port, &key, replace).map(Some),
@@ -1377,7 +1590,12 @@ pub async fn ssh_auth_respond(
 ) -> CmdResult<ConnectResult> {
     let responses = Zeroizing::new(responses);
     let expired = "err.ssh.authExpired";
-    let waiter = state.auth_waiters.lock().unwrap().remove(&pending_id).ok_or(expired)?;
+    let waiter = state
+        .auth_waiters
+        .lock()
+        .unwrap()
+        .remove(&pending_id)
+        .ok_or(expired)?;
     let (reply, rx) = oneshot::channel();
     waiter.send((responses, reply)).map_err(|_| expired)?;
     rx.await.map_err(|_| "err.ssh.aborted".to_string())?
@@ -1454,7 +1672,18 @@ async fn shell_writer(
             }
             maybe = data_rx.recv() => {
                 let Some(d) = maybe else { break };
-                if w.data_bytes(d).await.is_err() {
+                // Uzak taraf okumazsa (pencere dolu) yazma takılır; kapatma yine de beklemez.
+                let closing = tokio::select! {
+                    res = w.data_bytes(d) => {
+                        if res.is_err() {
+                            break;
+                        }
+                        false
+                    }
+                    _ = close_rx.wait_for(|c| *c) => true,
+                };
+                if closing {
+                    let _ = w.close().await;
                     break;
                 }
             }
@@ -1543,35 +1772,44 @@ pub async fn ssh_open_shell(
 ) -> CmdResult<String> {
     let (handle, forward_agent) = {
         let map = state.conns.lock().unwrap();
-        let c = map.get(&conn_id).ok_or_else(|| "err.ssh.notFound".to_string())?;
+        let c = map
+            .get(&conn_id)
+            .ok_or_else(|| "err.ssh.notFound".to_string())?;
         (c.target.clone(), c.forward_agent)
     };
-    let channel = handle
-        .channel_open_session()
+    // Sunucu yanıt vermezse (keepalive kapalıyken sonsuza dek) komut asılı kalmasın.
+    let setup = async {
+        let channel = handle
+            .channel_open_session()
+            .await
+            .map_err(|e| crate::err!("err.ssh.channel", error = e))?;
+        if let Err(e) = channel
+            .request_pty(
+                true,
+                "xterm-256color",
+                cols.max(1).into(),
+                rows.max(1).into(),
+                0,
+                0,
+                &[(russh::Pty::IUTF8, 1)],
+            )
+            .await
+        {
+            let _ = channel.close().await;
+            return Err(crate::err!("err.ssh.pty", error = e));
+        }
+        if forward_agent {
+            let _ = channel.agent_forward(true).await;
+        }
+        if let Err(e) = channel.request_shell(true).await {
+            let _ = channel.close().await;
+            return Err(crate::err!("err.term.shell", error = e));
+        }
+        Ok(channel)
+    };
+    let channel = tokio::time::timeout(CONNECT_TIMEOUT, setup)
         .await
-        .map_err(|e| crate::err!("err.ssh.channel", error = e))?;
-    if let Err(e) = channel
-        .request_pty(
-            true,
-            "xterm-256color",
-            cols.max(1).into(),
-            rows.max(1).into(),
-            0,
-            0,
-            &[(russh::Pty::IUTF8, 1)],
-        )
-        .await
-    {
-        let _ = channel.close().await;
-        return Err(crate::err!("err.ssh.pty", error = e));
-    }
-    if forward_agent {
-        let _ = channel.agent_forward(true).await;
-    }
-    if let Err(e) = channel.request_shell(true).await {
-        let _ = channel.close().await;
-        return Err(crate::err!("err.term.shell", error = e));
-    }
+        .map_err(|_| "err.ssh.timeout".to_string())??;
 
     let (read, write) = channel.split();
     let (data_tx, data_rx) = mpsc::channel(1024);
@@ -1579,24 +1817,42 @@ pub async fn ssh_open_shell(
     let (close_tx, close_rx) = tokio::sync::watch::channel(false);
     let id = Terminals::new_id();
     let close_for_reader = close_tx.clone();
-    terms.insert(id.clone(), Arc::new(SshTerm { data_tx, resize_tx, close_tx }));
+    terms.insert(
+        id.clone(),
+        Arc::new(SshTerm {
+            data_tx,
+            resize_tx,
+            close_tx,
+        }),
+    );
     tokio::spawn(shell_writer(write, data_rx, resize_rx, close_rx));
-    tokio::spawn(shell_reader(app, id.clone(), read, on_data, close_for_reader));
+    tokio::spawn(shell_reader(
+        app,
+        id.clone(),
+        read,
+        on_data,
+        close_for_reader,
+    ));
     Ok(id)
 }
 
 /// sftp.rs bunu kullanır: bağlantı üzerinde yeni bir oturum kanalı açıp "sftp" alt sistemini ister.
 pub async fn open_sftp_channel(state: &SshState, conn_id: &str) -> CmdResult<russh::Channel<Msg>> {
     let handle = state.handle(conn_id)?;
-    let ch = handle
-        .channel_open_session()
+    let setup = async {
+        let ch = handle
+            .channel_open_session()
+            .await
+            .map_err(|e| crate::err!("err.sftp.channel", error = e))?;
+        if let Err(e) = ch.request_subsystem(true, "sftp").await {
+            let _ = ch.close().await;
+            return Err(crate::err!("err.sftp.subsystem", error = e));
+        }
+        Ok(ch)
+    };
+    tokio::time::timeout(CONNECT_TIMEOUT, setup)
         .await
-        .map_err(|e| crate::err!("err.sftp.channel", error = e))?;
-    if let Err(e) = ch.request_subsystem(true, "sftp").await {
-        let _ = ch.close().await;
-        return Err(crate::err!("err.sftp.subsystem", error = e));
-    }
-    Ok(ch)
+        .map_err(|_| "err.ssh.timeout".to_string())?
 }
 
 /// Gerçek SSH sunucusuna karşı uçtan uca testler (bkz. src-tauri/tests/e2e). macOS'ta Tauri olay döngüsü
@@ -1609,8 +1865,10 @@ mod e2e;
 mod tests {
     use super::*;
 
-    const K1: &str = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJdD7y3aLq454yWBdwLWbieU1ebz9/cu7/QEXn9OIeZJ";
-    const K2: &str = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILIG2T/B0l0gaqj3puu510tu9N1OkQ4znY3LYuEm5zCF";
+    const K1: &str =
+        "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJdD7y3aLq454yWBdwLWbieU1ebz9/cu7/QEXn9OIeZJ";
+    const K2: &str =
+        "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILIG2T/B0l0gaqj3puu510tu9N1OkQ4znY3LYuEm5zCF";
 
     fn key(s: &str) -> PublicKey {
         PublicKey::from_openssh(s).unwrap()
@@ -1628,7 +1886,10 @@ mod tests {
         .unwrap();
         assert_eq!(v["status"], "hostKeyChanged");
         assert_eq!(v["previousFingerprint"], "SHA256:b");
-        let v = serde_json::to_value(ConnectResult::Connected { conn_id: "c".into() }).unwrap();
+        let v = serde_json::to_value(ConnectResult::Connected {
+            conn_id: "c".into(),
+        })
+        .unwrap();
         assert_eq!(v, serde_json::json!({"status": "connected", "connId": "c"}));
         let v = serde_json::to_value(ConnectResult::NeedSecret {
             kind: "password",
@@ -1697,14 +1958,20 @@ mod tests {
 
         let stored = stored_keys(&text, "h", 2222);
         assert_eq!(classify(&stored, &key(K1)), HostStatus::Trusted);
-        assert_eq!(classify(&stored, &key(K2)), HostStatus::Changed(fingerprint(&key(K1))));
+        assert_eq!(
+            classify(&stored, &key(K2)),
+            HostStatus::Changed(fingerprint(&key(K1)))
+        );
         assert_eq!(classify(&[], &key(K2)), HostStatus::Unknown);
         assert!(fingerprint(&key(K1)).starts_with("SHA256:"));
 
         // Farklı algoritma (Ed25519 kayıtlıyken ECDSA gelmesi) Unknown'a düşmemeli, Changed olmalı.
         const K_ECDSA: &str = "ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBEmKSENjQEezOmxkZMy7opKgwFB9nkt5YRrYMjNuG5N87uRgg6CLrbo5wAdT/y6v0mKV0U2w0WZ2YB/++Tpockg=";
         let other_algo = key(K_ECDSA);
-        assert_eq!(classify(&stored, &other_algo), HostStatus::Changed(fingerprint(&key(K1))));
+        assert_eq!(
+            classify(&stored, &other_algo),
+            HostStatus::Changed(fingerprint(&key(K1)))
+        );
 
         // Büyük/küçük harf duyarsız eşleşme
         let upper = format!("Example.COM {K1}\n@revoked [EX.COM]:2222 {K2}\n");
@@ -1733,44 +2000,80 @@ mod tests {
     fn revoked_and_user_fallback() {
         let k1 = key(K1);
         let k2 = key(K2);
+        let user_k1 = format!("h {K1}\n");
         // @revoked satırı kasa veya ~/.ssh/known_hosts'ta kayıtlı olsa bile anahtarı reddeder.
         let vault_revoked = format!("h {K1}\n@revoked h {K1}\n");
         assert_eq!(
-            host_status_with(&vault_revoked, "h", 22, &k1, || vec![k1.clone()]),
+            host_status(&vault_revoked, &user_k1, "h", 22, &k1),
             HostStatus::Changed(fingerprint(&k1))
         );
+        // Kullanıcı dosyasındaki @revoked, kasada güvenilir kayıt olsa da geçerlidir.
+        let user_revoked = format!("@revoked x,h {K1}\n");
+        assert_eq!(
+            host_status(&user_k1, &user_revoked, "h", 22, &k1),
+            HostStatus::Changed(fingerprint(&k1))
+        );
+        assert!(is_revoked("", &user_revoked, "h", 22, &k1));
+        assert!(!is_revoked("", &user_revoked, "h", 22, &k2));
 
         // Kasada host için kayıt varsa ~/.ssh/known_hosts'a düşülmez (eski anahtar güvenilmez).
         let vault_replaced = format!("h {K2}\n");
         assert_eq!(
-            host_status_with(&vault_replaced, "h", 22, &k1, || vec![k1.clone()]),
+            host_status(&vault_replaced, &user_k1, "h", 22, &k1),
             HostStatus::Changed(fingerprint(&k2))
         );
         assert_eq!(
-            host_status_with(&vault_replaced, "h", 22, &k2, || vec![k1.clone()]),
+            host_status(&vault_replaced, &user_k1, "h", 22, &k2),
             HostStatus::Trusted
         );
 
-        // Kasada bu host için kayıt yoksa ~/.ssh/known_hosts kullanılır.
+        // Kasada bu host için kayıt yoksa ~/.ssh/known_hosts kullanılır (büyük/küçük harf ve hash dahil).
+        assert_eq!(host_status("", &user_k1, "h", 22, &k1), HostStatus::Trusted);
         assert_eq!(
-            host_status_with("", "h", 22, &k1, || vec![k1.clone()]),
+            host_status("", &format!("# yorum\nH {K1}\n"), "h", 22, &k1),
             HostStatus::Trusted
         );
         assert_eq!(
-            host_status_with("", "h", 22, &k2, || vec![k1.clone()]),
+            host_status("", &user_k1, "h", 22, &k2),
             HostStatus::Changed(fingerprint(&k1))
         );
-        assert_eq!(host_status_with("", "h", 22, &k1, Vec::new), HostStatus::Unknown);
+        assert_eq!(host_status("", "", "h", 22, &k1), HostStatus::Unknown);
+    }
+
+    #[test]
+    fn replace_keeps_other_hosts_on_shared_line() {
+        let text = format!("a,h,b {K1}\n[h]:2222 {K1}\nh {K1}\n");
+        let out = add_known_host(&text, "h", 22, &key(K2), true).unwrap();
+        // Paylaşılan satırdan yalnızca h çıkar; başka port korunur; tek hostlu satır silinir.
+        assert_eq!(stored_keys(&out, "a", 22).len(), 1);
+        assert_eq!(stored_keys(&out, "b", 22).len(), 1);
+        assert_eq!(stored_keys(&out, "h", 2222).len(), 1);
+        let h = stored_keys(&out, "h", 22);
+        assert_eq!(h.len(), 1);
+        assert_eq!(h[0].key_data(), key(K2).key_data());
+        assert!(out.starts_with(&format!("a,b {K1}\n")));
     }
 
     #[test]
     fn tilde_expansion() {
         let home = Path::new("/home/alice");
         assert_eq!(expand_tilde("~", Some(home)), PathBuf::from("/home/alice"));
-        assert_eq!(expand_tilde("~/.ssh/id_ed25519", Some(home)), PathBuf::from("/home/alice/.ssh/id_ed25519"));
-        assert_eq!(expand_tilde("~\\.ssh\\id", Some(home)), PathBuf::from("/home/alice/.ssh\\id"));
-        assert_eq!(expand_tilde("/etc/key", Some(home)), PathBuf::from("/etc/key"));
-        assert_eq!(expand_tilde("~bob/key", Some(home)), PathBuf::from("~bob/key"));
+        assert_eq!(
+            expand_tilde("~/.ssh/id_ed25519", Some(home)),
+            PathBuf::from("/home/alice/.ssh/id_ed25519")
+        );
+        assert_eq!(
+            expand_tilde("~\\.ssh\\id", Some(home)),
+            PathBuf::from("/home/alice/.ssh\\id")
+        );
+        assert_eq!(
+            expand_tilde("/etc/key", Some(home)),
+            PathBuf::from("/etc/key")
+        );
+        assert_eq!(
+            expand_tilde("~bob/key", Some(home)),
+            PathBuf::from("~bob/key")
+        );
         assert_eq!(expand_tilde("~/.ssh/id", None), PathBuf::from("~/.ssh/id"));
     }
 

@@ -320,5 +320,16 @@ describe("LockScreen — anahtarlıkla açma", () => {
     expect(app.vault).toBe("unlocked");
     remember.on = false;
   });
+
+  it("oturum içinde kilitlendiyse düğme görünmez (ana parola gerekir)", () => {
+    app.vault = "locked";
+    mockApi();
+    remember.on = true;
+    remember.lockedInSession = true;
+    render(LockScreen);
+    expect(screen.queryByRole("button", { name: "Sistem anahtarlığıyla aç" })).toBeNull();
+    remember.on = false;
+    remember.lockedInSession = false;
+  });
 });
 

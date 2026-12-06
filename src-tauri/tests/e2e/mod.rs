@@ -88,7 +88,7 @@ fn app() -> &'static AppHandle {
             vault::init(app.handle()).unwrap();
             // Bekleyen olay kuyruğu yalnızca dinleyicisi olan bir emit'te boşaltılır (bkz. wait_event).
             app.listen_any(FLUSH_EVENT, |_| {});
-            tauri::async_runtime::block_on(vault::vault_create("e2e-ana-parola-123".into())).unwrap();
+            tauri::async_runtime::block_on(vault::vault_create(MASTER.into())).unwrap();
             tx.send(app.handle().clone()).unwrap();
             // Uygulama (olay döngüsü sahibi) bu iş parçacığında yaşar.
             loop {
@@ -119,7 +119,8 @@ fn keys() -> &'static Keys {
             std::fs::write(&path, k.to_openssh(LineEnding::LF).unwrap().as_bytes()).unwrap();
             // ssh-add (agent testi) grup/diğerlerinin okuyabildiği anahtarı reddeder.
             #[cfg(unix)]
-            std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o600)).unwrap();
+            std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o600))
+                .unwrap();
             path.to_string_lossy().into_owned()
         };
         Keys {
@@ -179,7 +180,8 @@ async fn in_process(opts: Opts) -> Backend {
 
 fn external() -> Option<Backend> {
     let addr = std::env::var("XAXA_E2E_SSH").ok()?;
-    let env = |k: &str| std::env::var(k).unwrap_or_else(|_| panic!("XAXA_E2E_SSH için {k} gerekli"));
+    let env =
+        |k: &str| std::env::var(k).unwrap_or_else(|_| panic!("XAXA_E2E_SSH için {k} gerekli"));
     let (host, port) = addr.rsplit_once(':').expect("XAXA_E2E_SSH=host:port");
     Some(Backend {
         name: "harici OpenSSH",
@@ -236,6 +238,7 @@ async fn respond(pending_id: &str, answers: &[&str]) -> CmdResult<ConnectResult>
 fn trust(host: &str, port: u16, fingerprint: &str, replace: bool) -> CmdResult<()> {
     tokio::task::block_in_place(|| {
         tokio::runtime::Handle::current().block_on(ssh_trust_host_key(
+            app().clone(),
             app().state(),
             host.into(),
             port,
@@ -297,7 +300,9 @@ async fn collect(event: &str) -> (tauri::EventId, Arc<Mutex<Vec<Value>>>) {
     let got = Arc::new(Mutex::new(Vec::new()));
     let sink = got.clone();
     let id = app().listen_any(event, move |e| {
-        sink.lock().unwrap().push(serde_json::from_str(e.payload()).unwrap());
+        sink.lock()
+            .unwrap()
+            .push(serde_json::from_str(e.payload()).unwrap());
     });
     // Kayıt da kuyruğa alınabilir; etkin olduğu bir yoklama olayıyla doğrulanır.
     let probe = format!("yoklama-{id}");
@@ -310,12 +315,20 @@ async fn collect(event: &str) -> (tauri::EventId, Arc<Mutex<Vec<Value>>>) {
 }
 
 fn has_event(events: &Mutex<Vec<Value>>, key: &str, value: &str) -> Option<Value> {
-    events.lock().unwrap().iter().find(|e| e[key] == value).cloned()
+    events
+        .lock()
+        .unwrap()
+        .iter()
+        .find(|e| e[key] == value)
+        .cloned()
 }
 
 async fn wait_event(events: &Mutex<Vec<Value>>, key: &str, value: &str) -> Value {
     // Tauri, dinleyici tablosu meşgulken olayı kuyruğa alır ve ancak dinleyicisi olan sonraki bir emit'te iletir.
-    let what = format!("{key}={value} olayı ({} olay alındı)", events.lock().unwrap().len());
+    let what = format!(
+        "{key}={value} olayı ({} olay alındı)",
+        events.lock().unwrap().len()
+    );
     wait_until(&what, || {
         let _ = app().emit(FLUSH_EVENT, ());
         has_event(events, key, value).is_some()
@@ -364,9 +377,15 @@ async fn echo_round_trip(s: &mut TcpStream, msg: &[u8]) {
 
 async fn start_forward(conn_id: &str, spec: Value) -> String {
     let spec = serde_json::from_value(spec).unwrap();
-    forward::forward_start(app().clone(), app().state(), app().state(), conn_id.into(), spec)
-        .await
-        .unwrap()
+    forward::forward_start(
+        app().clone(),
+        app().state(),
+        app().state(),
+        conn_id.into(),
+        spec,
+    )
+    .await
+    .unwrap()
 }
 
 /// `key` verilirse profil anahtar ile, yoksa parola ile doğrular.
@@ -462,7 +481,12 @@ impl Sftp {
     }
 
     async fn names(&self, p: &str) -> Vec<String> {
-        self.list(p).await.unwrap().into_iter().map(|e| e.name).collect()
+        self.list(p)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|e| e.name)
+            .collect()
     }
 
     async fn read(&self, p: &str) -> CmdResult<String> {
@@ -470,27 +494,63 @@ impl Sftp {
     }
 
     async fn write(&self, p: &str, text: &str) -> CmdResult<()> {
-        sftp::sftp_write_text(app().state(), app().state(), self.0.clone(), p.into(), text.into(), None).await
+        sftp::sftp_write_text(
+            app().state(),
+            app().state(),
+            self.0.clone(),
+            p.into(),
+            text.into(),
+            None,
+        )
+        .await
     }
 
     async fn rename(&self, from: &str, to: &str) -> CmdResult<()> {
-        sftp::sftp_rename(app().state(), app().state(), self.0.clone(), from.into(), to.into()).await
+        sftp::sftp_rename(
+            app().state(),
+            app().state(),
+            self.0.clone(),
+            from.into(),
+            to.into(),
+        )
+        .await
     }
 
     async fn remove(&self, p: &str, recursive: bool) -> CmdResult<()> {
-        sftp::sftp_remove(app().state(), app().state(), self.0.clone(), p.into(), recursive).await
+        sftp::sftp_remove(
+            app().state(),
+            app().state(),
+            self.0.clone(),
+            p.into(),
+            recursive,
+        )
+        .await
     }
 
     #[cfg(unix)] // tek kullanıcısı unix-only test
     async fn chmod(&self, p: &str, mode: u32) -> CmdResult<()> {
-        sftp::sftp_chmod(app().state(), app().state(), self.0.clone(), p.into(), mode, None).await
+        sftp::sftp_chmod(
+            app().state(),
+            app().state(),
+            self.0.clone(),
+            p.into(),
+            mode,
+            None,
+        )
+        .await
     }
 
     async fn upload(&self, local: &std::path::Path, remote: &str, id: &str) -> CmdResult<()> {
         self.upload_opt(local, remote, id, false).await
     }
 
-    async fn upload_opt(&self, local: &std::path::Path, remote: &str, id: &str, resume: bool) -> CmdResult<()> {
+    async fn upload_opt(
+        &self,
+        local: &std::path::Path,
+        remote: &str,
+        id: &str,
+        resume: bool,
+    ) -> CmdResult<()> {
         let local = local.to_string_lossy().into_owned();
         sftp::sftp_upload(
             app().clone(),
@@ -509,7 +569,13 @@ impl Sftp {
         self.download_opt(remote, local, id, false).await
     }
 
-    async fn download_opt(&self, remote: &str, local: &std::path::Path, id: &str, resume: bool) -> CmdResult<()> {
+    async fn download_opt(
+        &self,
+        remote: &str,
+        local: &std::path::Path,
+        id: &str,
+        resume: bool,
+    ) -> CmdResult<()> {
         let local = local.to_string_lossy().into_owned();
         sftp::sftp_download(
             app().clone(),
@@ -592,7 +658,8 @@ impl Proxy {
     }
 
     fn freeze(&self) {
-        self.frozen.store(true, std::sync::atomic::Ordering::Relaxed);
+        self.frozen
+            .store(true, std::sync::atomic::Ordering::Relaxed);
     }
 }
 
@@ -687,7 +754,13 @@ async fn password_auth() {
         r["secret"] = "yanlis-parola".into();
         let res = connect(&r).await;
         assert!(
-            matches!(&res, Ok(ConnectResult::AuthFailed { hop: HOP_TARGET, .. })),
+            matches!(
+                &res,
+                Ok(ConnectResult::AuthFailed {
+                    hop: HOP_TARGET,
+                    ..
+                })
+            ),
             "{}: {}",
             b.name,
             show(&res)
@@ -769,7 +842,10 @@ async fn keyboard_interactive_2fa() {
             assert_eq!(name, "XAXA 2FA");
             assert!(!instructions.is_empty());
             assert_eq!(prompts.len(), 1, "parola turu otomatik yanıtlanmalı");
-            assert_eq!((prompts[0].text.as_str(), prompts[0].echo), (CODE_PROMPT, false));
+            assert_eq!(
+                (prompts[0].text.as_str(), prompts[0].echo),
+                (CODE_PROMPT, false)
+            );
             pending_id
         }
         other => panic!("2FA sorusu beklendi: {}", show(&other)),
@@ -807,10 +883,20 @@ async fn keyboard_interactive_2fa() {
         panic!("{}", show(&res));
     };
     assert_eq!(
-        secrets::get(&profile).unwrap().as_deref().map(String::as_str),
+        secrets::get(&profile)
+            .unwrap()
+            .as_deref()
+            .map(String::as_str),
         Some(PASSWORD)
     );
-    assert!(app().state::<SshState>().auth_waiters.lock().unwrap().is_empty());
+    assert!(
+        app()
+            .state::<SshState>()
+            .auth_waiters
+            .lock()
+            .unwrap()
+            .is_empty()
+    );
     disconnect(&conn_id).await;
 }
 
@@ -856,7 +942,12 @@ async fn shell_open_write_read_exit() {
         )
         .await
         .unwrap();
-        term::term_write(app().state(), term_id.clone(), "echo xaxa-e2e-$((6*7))\n".into()).unwrap();
+        term::term_write(
+            app().state(),
+            term_id.clone(),
+            "echo xaxa-e2e-$((6*7))\n".into(),
+        )
+        .unwrap();
         term::term_resize(app().state(), term_id.clone(), 100, 30).unwrap();
         let text = || String::from_utf8_lossy(&out.lock().unwrap()).into_owned();
         // Gerçek kabuk ifadeyi hesaplar; sahte kabuk argümanı olduğu gibi yeni satıra yazar.
@@ -867,7 +958,12 @@ async fn shell_open_write_read_exit() {
         };
         wait_until("kabuk çıktısı", || text().contains(expected)).await;
         term::term_write(app().state(), term_id.clone(), "exit 3\n".into()).unwrap();
-        assert_eq!(wait_event(&exits, "termId", &term_id).await["code"], 3, "{}", b.name);
+        assert_eq!(
+            wait_event(&exits, "termId", &term_id).await["code"],
+            3,
+            "{}",
+            b.name
+        );
         assert!(term::term_write(app().state(), term_id, "x".into()).is_err());
         disconnect(&conn_id).await;
     }
@@ -880,10 +976,14 @@ async fn sftp_operations() {
     for b in backends().await {
         let c = connect_ok(&req(&b)).await;
         let (ssh, st) = (app().state::<SshState>(), app().state::<sftp::SftpState>());
-        let home = sftp::sftp_home(ssh.clone(), st.clone(), c.clone()).await.unwrap();
+        let home = sftp::sftp_home(ssh.clone(), st.clone(), c.clone())
+            .await
+            .unwrap();
         let dir_name = format!("xaxa-e2e-{}", uuid::Uuid::new_v4().simple());
         let base = format!("{}/{dir_name}", home.trim_end_matches('/'));
-        let names = |list: Vec<crate::types::FileEntry>| list.into_iter().map(|e| e.name).collect::<Vec<_>>();
+        let names = |list: Vec<crate::types::FileEntry>| {
+            list.into_iter().map(|e| e.name).collect::<Vec<_>>()
+        };
         let list = |p: String| sftp::sftp_list(app().state(), app().state(), c.clone(), p);
 
         sftp::sftp_mkdir(ssh.clone(), st.clone(), c.clone(), base.clone())
@@ -891,9 +991,16 @@ async fn sftp_operations() {
             .unwrap();
         let note = format!("{base}/not.txt");
         for text in ["merhaba dünya\n", "ikinci sürüm\n"] {
-            sftp::sftp_write_text(ssh.clone(), st.clone(), c.clone(), note.clone(), text.into(), None)
-                .await
-                .unwrap();
+            sftp::sftp_write_text(
+                ssh.clone(),
+                st.clone(),
+                c.clone(),
+                note.clone(),
+                text.into(),
+                None,
+            )
+            .await
+            .unwrap();
             let read = sftp::sftp_read_text(ssh.clone(), st.clone(), c.clone(), note.clone())
                 .await
                 .unwrap();
@@ -936,13 +1043,28 @@ async fn sftp_operations() {
             "{}: indirilen veri farklı",
             b.name
         );
-        let _ = (std::fs::remove_file(&local), std::fs::remove_file(&local_back));
+        let _ = (
+            std::fs::remove_file(&local),
+            std::fs::remove_file(&local_back),
+        );
 
-        assert_eq!(names(list(base.clone()).await.unwrap()), ["not.txt", "veri.bin"]);
-        sftp::sftp_rename(ssh.clone(), st.clone(), c.clone(), note, format!("{base}/yeni.txt"))
-            .await
-            .unwrap();
-        assert_eq!(names(list(base.clone()).await.unwrap()), ["veri.bin", "yeni.txt"]);
+        assert_eq!(
+            names(list(base.clone()).await.unwrap()),
+            ["not.txt", "veri.bin"]
+        );
+        sftp::sftp_rename(
+            ssh.clone(),
+            st.clone(),
+            c.clone(),
+            note,
+            format!("{base}/yeni.txt"),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            names(list(base.clone()).await.unwrap()),
+            ["veri.bin", "yeni.txt"]
+        );
         sftp::sftp_remove(ssh.clone(), st.clone(), c.clone(), remote, false)
             .await
             .unwrap();
@@ -995,7 +1117,9 @@ async fn socks5_connect_round_trip() {
         s.read_exact(&mut hello).await.unwrap();
         assert_eq!(hello, [5, 0]);
         let [hi, lo] = echo.port().to_be_bytes();
-        s.write_all(&[5, 1, 0, 1, 127, 0, 0, 1, hi, lo]).await.unwrap();
+        s.write_all(&[5, 1, 0, 1, 127, 0, 0, 1, hi, lo])
+            .await
+            .unwrap();
         let mut reply = [0; 10];
         tokio::time::timeout(WAIT, s.read_exact(&mut reply))
             .await
@@ -1029,9 +1153,14 @@ async fn proxy_jump() {
         r["jumpSecret"] = jump.password.as_str().into();
         let (c, asked) = drive(&r, Some(OTP)).await.unwrap();
         if jump.server.is_some() {
-            assert!(!asked.is_empty() && asked.iter().all(|h| *h == HOP_JUMP), "{asked:?}");
+            assert!(
+                !asked.is_empty() && asked.iter().all(|h| *h == HOP_JUMP),
+                "{asked:?}"
+            );
         }
-        let home = sftp::sftp_home(app().state(), app().state(), c.clone()).await.unwrap();
+        let home = sftp::sftp_home(app().state(), app().state(), c.clone())
+            .await
+            .unwrap();
         assert!(!home.is_empty());
         // SFTP atlama sunucusuna değil hedefe açılır: yalnızca hedefin kökünde olan işaret dosyası görünür.
         if let Some(s) = &target.server {
@@ -1077,7 +1206,9 @@ async fn disconnect_cleanup() {
                    "destHost": "127.0.0.1", "destPort": echo.port()}),
         )
         .await;
-        sftp::sftp_home(app().state(), app().state(), c.clone()).await.unwrap();
+        sftp::sftp_home(app().state(), app().state(), c.clone())
+            .await
+            .unwrap();
 
         disconnect(&c).await;
         assert!(app().state::<SshState>().handle(&c).is_err());
@@ -1086,8 +1217,18 @@ async fn disconnect_cleanup() {
             "kullanıcı kapatması sebepsiz"
         );
         let forwards = serde_json::to_value(forward::forward_list(app().state()).unwrap()).unwrap();
-        assert!(forwards.as_array().unwrap().iter().all(|f| f["id"] != fwd.as_str()));
-        assert!(sftp::sftp_home(app().state(), app().state(), c.clone()).await.is_err());
+        assert!(
+            forwards
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|f| f["id"] != fwd.as_str())
+        );
+        assert!(
+            sftp::sftp_home(app().state(), app().state(), c.clone())
+                .await
+                .is_err()
+        );
         let mut refused = false;
         for _ in 0..50 {
             if TcpStream::connect(("127.0.0.1", port)).await.is_err() {
@@ -1112,4 +1253,138 @@ async fn disconnect_cleanup() {
         }
     }
     app().unlisten(closed_listener);
+}
+
+// ---------- kasa komutları (SSH gerekmez) ----------
+
+const MASTER: &str = "e2e-ana-parola-123";
+
+fn has_totp(id: &str) -> bool {
+    let list = serde_json::to_value(profiles::profiles_list().unwrap()).unwrap();
+    let p = list
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["id"] == id)
+        .cloned();
+    // false iken alan yazılmaz
+    p.unwrap()["hasTotp"] == true
+}
+
+/// TOTP sırrı profile bağlı saklanır (otpauth:// adresi de kabul edilir), kod üretilir, silinir.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored"]
+async fn totp_commands() {
+    let _ = app();
+    const SECRET: &str = "JBSWY3DPEHPK3PXP";
+    let id = uuid::Uuid::new_v4().to_string();
+    let p: profiles::ProfileInput = serde_json::from_value(json!({
+        "id": id, "name": "e2e totp", "group": null, "host": "127.0.0.1", "port": 22,
+        "username": "u", "auth": "password", "keyPath": null, "jumpProfileId": null,
+    }))
+    .unwrap();
+    profiles::profile_save(p).unwrap();
+    assert!(!has_totp(&id));
+    assert_eq!(
+        profiles::totp_code(id.clone()).unwrap_err(),
+        "err.totp.notFound"
+    );
+    assert_eq!(
+        profiles::totp_set("yok".into(), SECRET.into()).unwrap_err(),
+        "err.profile.notFound"
+    );
+    assert!(profiles::totp_set(id.clone(), "kisa".into()).is_err());
+    assert!(!has_totp(&id));
+
+    let uri = format!("otpauth://totp/XAXA:u?secret={SECRET}&issuer=XAXA");
+    profiles::totp_set(id.clone(), uri).unwrap();
+    assert!(has_totp(&id));
+    // 30 sn sınırı çağrılar arasına düşebilir: kod önceki ya da sonraki pencereyle eşleşmeli
+    let before = crate::totp::generate_now(SECRET).unwrap();
+    let got = profiles::totp_code(id.clone()).unwrap();
+    let after = crate::totp::generate_now(SECRET).unwrap();
+    assert!(
+        got.code == before.code || got.code == after.code,
+        "{}",
+        got.code
+    );
+    assert!((1..=30).contains(&got.remaining_secs));
+
+    profiles::totp_clear(id.clone()).unwrap();
+    assert!(!has_totp(&id));
+    assert_eq!(
+        profiles::totp_code(id.clone()).unwrap_err(),
+        "err.totp.notFound"
+    );
+    profiles::profile_delete(id).unwrap();
+}
+
+/// Kasa klasörü taşınır (kopya + işaretçi), yazımlar yeni klasöre gider; hedefte kasa varsa kasa kilitlenir
+/// ve o kasa açılır. Göreli/olmayan klasör reddedilir.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored"]
+async fn vault_location_move_and_back() {
+    let _ = app();
+    let (locked_l, locked) = collect("vault-locked").await;
+    let default = vault::vault_location_get().unwrap();
+    assert!(!default.is_custom);
+    for bad in ["göreli/klasor", "/xaxa-e2e-olmayan-klasor"] {
+        assert_eq!(
+            vault::vault_location_set(Some(bad.into())).unwrap_err(),
+            "err.fs.invalidPath"
+        );
+    }
+
+    let target = work_dir().join(format!("senkron-{}", uuid::Uuid::new_v4().simple()));
+    std::fs::create_dir_all(&target).unwrap();
+    let loc = vault::vault_location_set(Some(target.to_string_lossy().into())).unwrap();
+    assert!(loc.is_custom);
+    assert_eq!(PathBuf::from(&loc.dir), target);
+    let moved = target.join("vault.xaxa");
+    let before = std::fs::read(&moved).unwrap();
+    // Kasa açık kalır; yazım yeni klasördeki dosyaya gider
+    let id = uuid::Uuid::new_v4().to_string();
+    let p: profiles::ProfileInput = serde_json::from_value(json!({
+        "id": id, "name": "e2e konum", "group": null, "host": "127.0.0.1", "port": 22,
+        "username": "u", "auth": "password", "keyPath": null, "jumpProfileId": null,
+    }))
+    .unwrap();
+    profiles::profile_save(p).unwrap();
+    assert_ne!(
+        std::fs::read(&moved).unwrap(),
+        before,
+        "yazım taşınan kasaya gitmedi"
+    );
+
+    // Varsayılana dönüş: oradaki bayat kopya kenara alınır, güncel kasa taşınır ve açık kalır
+    let back = vault::vault_location_set(None).unwrap();
+    assert!(!back.is_custom);
+    assert_eq!(back.dir, default.dir);
+    let status = serde_json::to_value(vault::vault_status().await.unwrap()).unwrap();
+    assert_eq!(status["unlocked"], true);
+    assert!(
+        profiles::profiles_list()
+            .unwrap()
+            .iter()
+            .any(|p| serde_json::to_value(p).unwrap()["id"] == id.as_str()),
+        "özel klasördeki değişiklik varsayılana taşınmadı"
+    );
+    let stale = std::fs::read_dir(&default.dir)
+        .unwrap()
+        .filter_map(|e| e.ok())
+        .any(|e| {
+            e.file_name()
+                .to_string_lossy()
+                .starts_with("vault.xaxa.stale-")
+        });
+    assert!(stale, "bayat kopya silinmemeli, kenara alınmalı");
+    assert!(
+        locked
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|e| e.get("probe").is_some()),
+        "dönüşte kasa kilitlenmemeli"
+    );
+    app().unlisten(locked_l);
 }

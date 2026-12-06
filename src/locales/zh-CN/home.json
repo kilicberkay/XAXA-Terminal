@@ -1,10 +1,7 @@
 {
   "home.local": "本地终端",
-  "home.localDesc": "使用默认 Shell 打开新终端",
   "home.newSsh": "新建 SSH 会话",
-  "home.newSshDesc": "创建并保存服务器配置",
   "home.forwards": "端口转发",
-  "home.forwardsDesc": "本地和动态 (SOCKS) 隧道",
   "home.keyNewLocal": "新建本地终端",
   "home.keyCloseTab": "关闭标签页",
   "home.keyNextTab": "下一个标签页",

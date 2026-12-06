@@ -1,10 +1,7 @@
 {
   "home.local": "Yerel terminal",
-  "home.localDesc": "Varsayılan kabukla yeni terminal",
   "home.newSsh": "Yeni SSH oturumu",
-  "home.newSshDesc": "Sunucu profili oluştur ve kaydet",
   "home.forwards": "Port yönlendirme",
-  "home.forwardsDesc": "Yerel ve dinamik (SOCKS) tüneller",
   "home.keyNewLocal": "Yeni yerel terminal",
   "home.keyCloseTab": "Sekmeyi kapat",
   "home.keyNextTab": "Sonraki sekme",

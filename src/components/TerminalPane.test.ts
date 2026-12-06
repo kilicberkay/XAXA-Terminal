@@ -613,6 +613,23 @@ describe("TerminalPane — pano", () => {
     expect(ipc.argsOf("term_write")).toEqual([{ termId: "t1", data: "echo 1\recho 2" }]);
   });
 
+  it("yerel paste olayı (Shift+Insert, orta tık) da çok satırlı onaydan geçer; tek satır xterm'e bırakılır", async () => {
+    settings.confirmMultilinePaste = true;
+    const { ipc, container } = await mountLocal();
+    const host = container.querySelector('[role="presentation"][dir="ltr"]')!;
+    const pasteEvent = (text: string) => {
+      const ev = new Event("paste", { bubbles: true, cancelable: true });
+      Object.defineProperty(ev, "clipboardData", { value: { getData: () => text } });
+      host.dispatchEvent(ev);
+      return ev;
+    };
+    expect(pasteEvent("ls").defaultPrevented).toBe(false);
+    expect(pasteEvent("rm a\nrm b").defaultPrevented).toBe(true);
+    await flush();
+    expect(screen.getByRole("alertdialog").textContent).toContain("rm a");
+    expect(ipc.called("term_write")).toBe(false);
+  });
+
   it("sağ tık menü açar; seçim varsa Kopyala çıkar, öğeler çalışır", async () => {
     clipboard.readText.mockResolvedValue("pwd");
     const { ipc, container, term } = await mountLocal();
@@ -678,17 +695,21 @@ describe("TerminalPane — pano", () => {
 
   it("seçince kopyala ayarı açıkken seçim panoya kopyalanır, kapalıyken kopyalanmaz", async () => {
     const { term } = await mountLocal();
+    vi.useFakeTimers();
     term.select("kapalı");
-    await new Promise((r) => setTimeout(r, 150));
+    await advance(150);
     expect(clipboard.writeText).not.toHaveBeenCalled();
 
     settings.copyOnSelect = true;
     term.select("açık");
-    await new Promise((r) => setTimeout(r, 150));
+    // Seçim 120 ms durulduktan sonra kopyalanır
+    await advance(119);
+    expect(clipboard.writeText).not.toHaveBeenCalled();
+    await advance(1);
     expect(clipboard.writeText).toHaveBeenCalledWith("açık");
     // Seçim kaldırıldığında boş metin kopyalanmaz
     term.select("");
-    await new Promise((r) => setTimeout(r, 150));
+    await advance(150);
     expect(clipboard.writeText).toHaveBeenCalledTimes(1);
   });
 });
@@ -737,6 +758,19 @@ describe("TerminalPane — odak koruması ve kaldırma temizliği", () => {
     await flush();
     expect(document.activeElement).toBe(box);
     expect(term.focusCount).toBe(before);
+  });
+
+  it("açık bir diyalog varken bölme odağı çalmaz", async () => {
+    const { tab, pane, term } = await mountLocal();
+    tab.focusedPane = "other";
+    await flush();
+    const dlg = document.body.appendChild(document.createElement("dialog"));
+    dlg.setAttribute("open", "");
+    const before = term.focusCount;
+    tab.focusedPane = pane.id;
+    await flush();
+    expect(term.focusCount).toBe(before);
+    dlg.remove();
   });
 
   it("kaldırılırken pane.termId sıfırlanmış olsa bile açtığı terminali kapatır", async () => {

@@ -23,7 +23,7 @@
   "profile.hostPlaceholder": "example.com atau 10.0.0.5",
   "profile.port": "Port",
   "profile.username": "Nama pengguna",
-  "profile.jump": "Jump host (ProxyJump)",
+  "profile.jump": "Host lompat (ProxyJump)",
   "profile.jumpNone": "Tidak ada",
   "profile.jumpIsHost": "Sesi ini adalah jump host untuk sesi lain; sesi ini sendiri tidak dapat menggunakan jump host.",
   "profile.jumpHelp": "Koneksi dibuat melalui server yang dipilih terlebih dahulu. Sesi yang menggunakan jump host tidak ditampilkan.",
@@ -77,5 +77,6 @@
   "profile.forwardAgent": "Teruskan agen SSH (-A)",
   "profile.compression": "Kompresi (-C)",
   "profile.keepaliveSecs": "Interval KeepAlive (detik)",
-  "profile.keepaliveHelp": "Kosong = 30 dtk bawaan, 0 = nonaktif, 5–3600 dtk."
+  "profile.keepaliveHelp": "Kosong = 30 dtk bawaan, 0 = nonaktif, 5–3600 dtk.",
+  "profile.keepaliveRange": "Masukkan 0 atau bilangan bulat antara 5 dan 3600."
 }

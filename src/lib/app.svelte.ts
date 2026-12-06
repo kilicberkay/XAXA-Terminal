@@ -105,6 +105,23 @@ export interface Connection {
 }
 
 const RECENT_KEY = "xaxa.recent";
+
+/** localStorage dolu/kısıtlıysa hata akışı (sekme açma, kaydetme zamanlayıcısı) bozmasın: değer yalnızca saklanmaz */
+function readStore(key: string): string | null {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+function writeStore(key: string, value: string | null): void {
+  try {
+    if (value === null) localStorage.removeItem(key);
+    else localStorage.setItem(key, value);
+  } catch {
+    // depolama dolu veya kısıtlı
+  }
+}
 const FOLLOW_KEY = "xaxa.follow";
 const MAX_PANES = 9;
 /** Tek sırada (yan yana ya da alt alta) en fazla bölme; fazlası ızgaraya geçer */
@@ -154,7 +171,7 @@ function shrink(l: Layout, n: number): Layout {
 
 function loadRecent(): string[] {
   try {
-    const v = JSON.parse(localStorage.getItem(RECENT_KEY) ?? "[]");
+    const v = JSON.parse(readStore(RECENT_KEY) ?? "[]");
     return Array.isArray(v) ? v.filter((x) => typeof x === "string") : [];
   } catch {
     return [];
@@ -199,12 +216,15 @@ let vaultGen = 0;
 
 const REMEMBER_KEY = "xaxa.vaultRemembered";
 /** Arayüz durumu; anahtarın kendisi yalnızca OS anahtarlığında */
-export const remember = $state({ on: localStorage.getItem(REMEMBER_KEY) === "1" });
+export const remember = $state({
+  on: readStore(REMEMBER_KEY) === "1",
+  /** Bu oturumda kasa kilitlendiyse anahtarlıkla açma kapalı: ana parola gerekir (backend de reddeder) */
+  lockedInSession: false,
+});
 
 function setRememberFlag(on: boolean): void {
   remember.on = on;
-  if (on) localStorage.setItem(REMEMBER_KEY, "1");
-  else localStorage.removeItem(REMEMBER_KEY);
+  writeStore(REMEMBER_KEY, on ? "1" : null);
 }
 
 /** Açık kasanın anahtarını anahtarlığa yazar/siler; hata çağırana fırlatılır */
@@ -236,7 +256,7 @@ export async function initVault(): Promise<void> {
     else if (!s.unlocked) {
       app.vault = "locked";
       // Yalnızca uygulama açılışında otomatik: elle/otomatik kilitlemeden sonra kullanıcı düğmeyle açar
-      if (remember.on) await unlockRemembered();
+      if (remember.on && !remember.lockedInSession) await unlockRemembered();
     } else await vaultOpened();
   } catch (e) {
     app.vaultError = errorText(e);
@@ -271,9 +291,16 @@ export function vaultLocked(): void {
   vaultGen++;
   focusBeforeLock = document.activeElement;
   app.vault = "locked";
+  remember.lockedInSession = true;
   // Kasa içeriği kilitliyken arayüz belleğinde de kalmasın; açılınca yeniden yüklenir
   app.profiles = [];
   app.snippets = [];
+  app.editor = null;
+  app.settingsOpen = false;
+  // Açık/sıradaki bağlantı soruları iptal: kilit ekranının üst katmanında açılıp bilgi göstermesinler
+  const pending = [...(prompt.current ? [prompt.current] : []), ...promptQueue.splice(0)];
+  prompt.current = null;
+  for (const p of pending) p.resolve(null);
 }
 
 /** Kasayı ve içindekileri siler; hata çağırana fırlatılır. Açık oturumlar sürer. */
@@ -284,7 +311,7 @@ export async function resetVault(): Promise<void> {
   app.profiles = [];
   app.snippets = [];
   app.recent = [];
-  localStorage.removeItem(RECENT_KEY);
+  writeStore(RECENT_KEY, null);
   app.settingsOpen = false;
   app.editor = null;
   app.legacyProfiles = false;
@@ -306,9 +333,9 @@ export async function loadSnippets(): Promise<void> {
     return;
   }
   // Tek seferlik taşıma: eski sürümün localStorage kaydı kasaya eklenip silinir
-  const legacy = localStorage.getItem(LEGACY_SNIPPETS_KEY);
+  const legacy = readStore(LEGACY_SNIPPETS_KEY);
   if (legacy !== null && (await saveSnippets(mergeSnippets(app.snippets, parseSnippets(legacy)))))
-    localStorage.removeItem(LEGACY_SNIPPETS_KEY);
+    writeStore(LEGACY_SNIPPETS_KEY, null);
 }
 
 export async function saveSnippets(next: Snippet[]): Promise<boolean> {
@@ -342,23 +369,29 @@ export async function loadProfiles(): Promise<boolean> {
   }
 }
 
-export async function loadShells(): Promise<void> {
-  try {
-    app.shells = await api.localShells();
-  } catch (e) {
-    app.shells = [];
-    toast(tr("session.shellsLoadFailed", { error: errorText(e) }), "error");
-  }
+/** Geri yükleme kabuk listesini bekler: varsayılan kabuk ve WSL adları boş listeyle çözülmesin */
+let shellsLoaded: Promise<void> = Promise.resolve();
+
+export function loadShells(): Promise<void> {
+  shellsLoaded = (async () => {
+    try {
+      app.shells = await api.localShells();
+    } catch (e) {
+      app.shells = [];
+      toast(tr("session.shellsLoadFailed", { error: errorText(e) }), "error");
+    }
+  })();
+  return shellsLoaded;
 }
 
 function touchRecent(id: string): void {
   app.recent = [id, ...app.recent.filter((x) => x !== id)].slice(0, 8);
-  localStorage.setItem(RECENT_KEY, JSON.stringify(app.recent));
+  writeStore(RECENT_KEY, JSON.stringify(app.recent));
 }
 
 export function forgetRecent(id: string): void {
   app.recent = app.recent.filter((x) => x !== id);
-  localStorage.setItem(RECENT_KEY, JSON.stringify(app.recent));
+  writeStore(RECENT_KEY, JSON.stringify(app.recent));
 }
 
 // ---- Sekmeler ----
@@ -389,7 +422,7 @@ function addTab(init: Pick<Tab, "kind" | "title"> & Partial<Tab>): Tab {
     layout: { cols: 1, rows: 1 },
     focusedPane: panes[0]?.id ?? "",
     sidePanel: true,
-    follow: localStorage.getItem(FOLLOW_KEY) !== "0",
+    follow: readStore(FOLLOW_KEY) !== "0",
     offerSave: false,
     reconnect: null,
     ...init,
@@ -551,6 +584,7 @@ export function closeTab(id: string): void {
   if (o >= 0) app.order.splice(o, 1);
   if (app.activeId === id) app.activeId = app.order[Math.min(Math.max(0, o), app.order.length - 1)] ?? null;
   if (tab.reconnect) cancelReconnect(tab);
+  dismissPrompts(tab.id);
   for (const c of new Set([tab.connId, ...tab.panes.map(paneConn)])) if (c) releaseConn(c);
 }
 
@@ -597,6 +631,7 @@ export function cycleTab(dir: 1 | -1): void {
 }
 
 export function moveTab(from: number, to: number): void {
+  if (from < 0 || from >= app.order.length || to < 0 || to >= app.order.length) return;
   const [id] = app.order.splice(from, 1);
   app.order.splice(to, 0, id);
 }
@@ -788,7 +823,7 @@ export const setPaneCwd = (pane: Pane, cwd: string): void => {
 };
 export function toggleFollow(tab: Tab): void {
   tab.follow = !tab.follow;
-  localStorage.setItem(FOLLOW_KEY, tab.follow ? "1" : "0"); // yeni sekmeler son seçimi kullanır
+  writeStore(FOLLOW_KEY, tab.follow ? "1" : "0"); // yeni sekmeler son seçimi kullanır
 }
 
 export const focusedPane = (tab: Tab): Pane | undefined => tab.panes.find((p) => p.id === tab.focusedPane);
@@ -829,11 +864,15 @@ export function restartPane(tab: Tab, pane: Pane): void {
   if (src?.kind === "ssh") {
     if (app.connections[src.connId]?.status === "connected") return resetPane(pane);
     // Bu bağlantıyı bir sekme zaten yeniden bağlamaya çalışıyorsa çift bağlantı açma; sekmenin beklemesini uyandır.
-    const ownerTab = app.tabs.find((t) => t.kind === "ssh" && t.connId === src.connId && (t.reconnect || t.connecting));
+    const ownerTab = app.tabs.find(
+      (t) => (t.kind === "ssh" || t.kind === "sftp") && t.connId === src.connId && (t.reconnect || t.connecting),
+    );
     if (ownerTab) {
       reconnectNow(ownerTab);
       return;
     }
+    const wake = paneReconnecting.get(src.connId);
+    if (wake) return wake();
     const profile = app.profiles.find((p) => p.id === src.profileId);
     if (profile) void openInPane(tab, pane, { kind: "ssh", profile });
     else toast(tr("session.profileMissing"));
@@ -902,6 +941,13 @@ const localSource = (shell: ShellInfo | null): PaneSource => {
 };
 
 const paneConnectSeq = new WeakMap<Pane, number>();
+/** Profil bağlantısını bekleyen bölme sayısı: bekleyen varken iptal edilen bölme paylaşılan bağlantıyı kapatmasın */
+const profileWaiters = new Map<string, number>();
+
+/** Bekleyen başka bölme yoksa bağlantıyı bırakır (o bölme bağlantıyı henüz kendine bağlamamış olabilir) */
+function releaseUnclaimed(profileId: string, connId: string | null): void {
+  if (connId && !profileWaiters.has(profileId)) releaseConn(connId);
+}
 
 /**
  * Bölmede başka bir kaynak açar: mevcut süreç kapanır, seçilen kabuk/sunucu başlar.
@@ -917,15 +963,23 @@ export async function openInPane(tab: Tab, pane: Pane, target: LaunchTarget): Pr
   }
   const p = target.profile;
   pane.connecting = true;
-  const connId = await connectProfile(p);
+  profileWaiters.set(p.id, (profileWaiters.get(p.id) ?? 0) + 1);
+  let connId: string | null;
+  try {
+    connId = await connectProfile(p);
+  } finally {
+    const n = (profileWaiters.get(p.id) ?? 1) - 1;
+    if (n > 0) profileWaiters.set(p.id, n);
+    else profileWaiters.delete(p.id);
+  }
   if (paneConnectSeq.get(pane) !== seq) {
-    if (connId) releaseConn(connId);
+    releaseUnclaimed(p.id, connId);
     return false;
   }
   pane.connecting = false;
   const alive = app.tabs.some((t) => t.id === tab.id && t.panes.some((x) => x.id === pane.id));
   if (!connId || !alive) {
-    if (connId) releaseConn(connId);
+    releaseUnclaimed(p.id, connId);
     if (alive && !pane.termId && !pane.exited) resetPane(pane);
     return false;
   }
@@ -1030,7 +1084,7 @@ function startSavedTunnels(tab: Tab, connId: string): void {
 }
 
 export async function toggleFavorite(p: Profile): Promise<void> {
-  const { hasSecret: _, ...rest } = p;
+  const { hasSecret: _, hasTotp: __, ...rest } = p;
   try {
     await api.profileSave({ ...rest, favorite: !p.favorite });
     await loadProfiles();
@@ -1061,7 +1115,7 @@ export async function connectTab(tab: Tab): Promise<void> {
   if (!tab.req || tab.connecting) return;
   if (tab.reconnect) cancelReconnect(tab);
   tab.connecting = true;
-  const connId = await connectSsh(tab.req, tab.title);
+  const connId = await connectSsh(tab.req, tab.title, tab.id);
   tab.connecting = false;
   if (!app.tabs.some((t) => t.id === tab.id)) {
     // Bağlanırken sekme kapatıldı
@@ -1081,13 +1135,15 @@ function attachConn(tab: Tab, connId: string, profileId: string | null): void {
   const old = tab.connId;
   tab.connId = connId;
   for (const p of tab.panes) if (!p.source) resetPane(p);
-  // Bu bağlantıyı kendi kaynağı olarak kullanan bölmeler de yeni bağlantıya geçer
-  for (const t of app.tabs)
+  // Bu bağlantıyı paylaşan sekmeler (ör. aynı profilin SFTP sekmesi) ve kendi kaynağı olarak kullanan bölmeler de yeni bağlantıya geçer
+  for (const t of app.tabs) {
+    if (old && t !== tab && t.connId === old) t.connId = connId;
     for (const p of t.panes)
       if (old && p.source?.kind === "ssh" && p.source.connId === old) {
         p.source.connId = connId;
         resetPane(p);
       }
+  }
   if (old) {
     rebindConnTransfers(old, connId);
     releaseConn(old);
@@ -1107,23 +1163,42 @@ export function handleTermExit(e: TermExitEvent): void {
   markExited(p, e.code);
 }
 
-const paneReconnecting = new Set<string>();
+/** Yeniden bağlanan bölme bağlantıları → beklemeyi erken bitiren işlev (restartPane "şimdi dene" için) */
+const paneReconnecting = new Map<string, () => void>();
+
+/**
+ * ms bekler; online verilirse ağ gelince de biter. Dinleyici her turda kaldırılır: bölme kapanınca
+ * en geç ms sonra döngü biter, sızan dinleyici kalmaz.
+ */
+function paneWait(connId: string, ms: number, online = false): Promise<void> {
+  return new Promise((resolve) => {
+    const done = () => {
+      clearTimeout(timer);
+      removeEventListener("online", done);
+      resolve();
+    };
+    const timer = setTimeout(done, ms);
+    if (online) addEventListener("online", done);
+    paneReconnecting.set(connId, done);
+  });
+}
 
 async function autoReconnectPaneConn(oldConnId: string, profileId: string): Promise<void> {
   if (paneReconnecting.has(oldConnId)) return;
-  paneReconnecting.add(oldConnId);
+  // İstek şimdi alınır: kasa beklerken kilitlenirse app.profiles boşalır
+  const profile = app.profiles.find((p) => p.id === profileId);
+  if (!profile) return;
+  const req = profileReq(profile);
+  paneReconnecting.set(oldConnId, () => {});
   try {
     const stillUsed = () => allPanes().some((p) => p.source?.kind === "ssh" && p.source.connId === oldConnId);
     for (const sec of BACKOFF_SEC) {
-      await new Promise<void>((r) => setTimeout(r, sec * 1000));
+      await paneWait(oldConnId, sec * 1000);
       if (!stillUsed()) return;
-      while (stillUsed() && !navigator.onLine) {
-        await new Promise<void>((r) => addEventListener("online", () => r(), { once: true }));
-      }
+      // Ağ yokken veya kasa kilitliyken deneme hakkı harcanmaz
+      while (stillUsed() && (!navigator.onLine || app.vault === "locked")) await paneWait(oldConnId, 5000, true);
       if (!stillUsed()) return;
-      const profile = app.profiles.find((p) => p.id === profileId);
-      if (!profile) return;
-      const res = await connectQuiet(profileReq(profile));
+      const res = await connectQuiet(req);
       if (!stillUsed()) {
         if (typeof res === "object") api.sshDisconnect(res.connId).catch(() => {});
         return;
@@ -1160,13 +1235,13 @@ export function handleSshClosed(e: SshClosedEvent): void {
   notifyDisconnect(c.label, lostMsg);
   // reason null: kullanıcı kapattı; kendi kapattıklarımız (releaseConn) zaten connections'tan silinmiş olur
   if (e.reason === null || !settings.autoReconnect) return;
-  let ownedByTab = false;
-  for (const t of app.tabs)
-    if (t.kind === "ssh" && t.connId === e.connId) {
-      ownedByTab = true;
-      if (!t.reconnect && !t.connecting) void autoReconnect(t);
-    }
-  if (!ownedByTab && c.profileId) {
+  // Bağlantıyı tek sekme yeniden kurar (SSH öncelikli, yoksa SFTP); attachConn paylaşan sekmeleri de taşır
+  const owner =
+    app.tabs.find((t) => t.kind === "ssh" && t.connId === e.connId) ??
+    app.tabs.find((t) => t.kind === "sftp" && t.connId === e.connId);
+  if (owner) {
+    if (!owner.reconnect && !owner.connecting) void autoReconnect(owner);
+  } else if (c.profileId) {
     const usedByPane = allPanes().some((p) => p.source?.kind === "ssh" && p.source.connId === e.connId);
     if (usedByPane) void autoReconnectPaneConn(e.connId, c.profileId);
   }
@@ -1224,9 +1299,10 @@ async function autoReconnect(tab: Tab): Promise<void> {
   for (const [i, sec] of BACKOFF_SEC.entries()) {
     Object.assign(r, { attempt: i + 1, at: Date.now() + sec * 1000 });
     await pause(tab, sec * 1000);
-    while (alive() && !navigator.onLine) {
-      Object.assign(r, { at: null, offline: true });
-      await pause(tab, null);
+    // Kasa kilitliyken bağlantı reddedilir: deneme hakkı harcanmadan açılması beklenir
+    while (alive() && (!navigator.onLine || app.vault === "locked")) {
+      Object.assign(r, { at: null, offline: !navigator.onLine });
+      await pause(tab, navigator.onLine ? 2000 : null);
     }
     if (!alive()) return;
     Object.assign(r, { at: null, offline: false });
@@ -1330,6 +1406,8 @@ interface SavedSession {
 /** Geri yükleme bitmeden kayıt yazılmaz (boş başlangıç listesi önceki oturumu ezmesin) */
 const session = $state({ restored: false });
 let restoreStarted = false;
+/** Kilitle yarıda kalan geri yükleme bu kayıttan sürer (açılmış sekmeler yinelenmesin) */
+let restoreNext = 0;
 
 function snapshot(): SavedSession {
   const out: SavedSession = { tabs: [], active: -1 };
@@ -1361,7 +1439,7 @@ function snapshot(): SavedSession {
 
 let pendingSave: string | null = null;
 function flushSession(): void {
-  if (pendingSave !== null) localStorage.setItem(SESSION_KEY, pendingSave);
+  if (pendingSave !== null) writeStore(SESSION_KEY, pendingSave);
   pendingSave = null;
 }
 addEventListener("beforeunload", flushSession);
@@ -1376,7 +1454,7 @@ $effect.root(() => {
     clearTimeout(timer);
     if (!settings.restoreTabs) {
       pendingSave = null;
-      localStorage.removeItem(SESSION_KEY);
+      writeStore(SESSION_KEY, null);
       return;
     }
     if (!session.restored) return;
@@ -1387,7 +1465,7 @@ $effect.root(() => {
 
 function loadSession(): SavedSession | null {
   try {
-    const v = JSON.parse(localStorage.getItem(SESSION_KEY) ?? "null");
+    const v = JSON.parse(readStore(SESSION_KEY) ?? "null");
     return v && Array.isArray(v.tabs) ? v : null;
   } catch {
     return null;
@@ -1426,15 +1504,18 @@ async function restoreSession(): Promise<void> {
   restoreStarted = true;
   let lockedMidRestore = false;
   try {
+    await shellsLoaded;
     const saved = settings.restoreTabs ? loadSession() : null;
     if (!saved) return;
     let activeId: string | null = null;
     const sshLater: [Pane, Profile][] = [];
     for (const [i, s] of saved.tabs.entries()) {
+      if (i < restoreNext) continue;
       if (app.vault !== "unlocked") {
         lockedMidRestore = true;
         return;
       }
+      restoreNext = i + 1;
       if (!s || typeof s !== "object") continue;
       let pending: Promise<void> = Promise.resolve();
       if (s.kind === "local") {
@@ -1481,8 +1562,15 @@ async function restoreSession(): Promise<void> {
       await pending;
       // Başka sunuculara bağlanan bölmeler sekmenin bağlantısından sonra, sırayla (diyaloglar üst üste binmesin)
       // Sekmenin bağlantısı iptal edildiyse sekme kapanmıştır: bölmeler için diyalog açılmasın
-      for (const [pane, profile] of sshLater.splice(0))
-        if (app.tabs.some((t) => t.id === tab.id)) await openInPane(tab, pane, { kind: "ssh", profile });
+      for (const [pane, profile] of sshLater.splice(0)) {
+        if (app.vault !== "unlocked") {
+          // Kilitliyken bağlanılmaz: bölme sekmenin kaynağıyla açılır
+          lockedMidRestore = true;
+          pane.connecting = false;
+          resetPane(pane);
+        } else if (app.tabs.some((t) => t.id === tab.id)) await openInPane(tab, pane, { kind: "ssh", profile });
+      }
+      if (lockedMidRestore) return;
     }
     if (activeId && app.tabs.some((t) => t.id === activeId)) app.activeId = activeId;
   } finally {
@@ -1516,7 +1604,8 @@ export type Prompt =
   | { type: "vars"; name: string; vars: string[] }
   /** Geri alınamaz bir işlem için genel onay (yanıt: true/false) */
   | { type: "confirm"; title: string; body: string; action: string };
-type ActivePrompt = Prompt & { resolve: (v: unknown) => void };
+/** owner: diyaloğu açan sekme; sekme kapanınca diyaloğu da iptal edilir */
+type ActivePrompt = Prompt & { resolve: (v: unknown) => void; owner?: string };
 
 class PromptState {
   // raw: kimlik karşılaştırması (answer) proxy yüzünden bozulmasın
@@ -1525,9 +1614,11 @@ class PromptState {
 export const prompt = new PromptState();
 const promptQueue: ActivePrompt[] = [];
 
-function ask<T>(p: Prompt): Promise<T | null> {
+function ask<T>(p: Prompt, owner?: string): Promise<T | null> {
+  // Kilitliyken soru açılmaz (iptal sayılır): kilit ekranının üst katmanında açılmasın
+  if (app.vault === "locked") return Promise.resolve(null);
   return new Promise((resolve) => {
-    const item: ActivePrompt = { ...p, resolve: resolve as (v: unknown) => void };
+    const item: ActivePrompt = { ...p, resolve: resolve as (v: unknown) => void, owner };
     if (prompt.current) promptQueue.push(item);
     else prompt.current = item;
   });
@@ -1540,8 +1631,15 @@ export function answer(p: ActivePrompt, value: unknown): void {
   p.resolve(value);
 }
 
+/** Sekme kapanınca onun açık/sıradaki bağlantı diyalogları iptal (null) yanıtlanır */
+function dismissPrompts(owner: string): void {
+  for (let i = promptQueue.length - 1; i >= 0; i--)
+    if (promptQueue[i].owner === owner) promptQueue.splice(i, 1)[0].resolve(null);
+  if (prompt.current?.owner === owner) answer(prompt.current, null);
+}
+
 /** Host anahtarı, parola ve kimlik doğrulama adımlarını (atlama sunucusu dahil) diyaloglarla yürütür; iptal/hata → null */
-export async function connectSsh(base: ConnectRequest, target: string): Promise<string | null> {
+export async function connectSsh(base: ConnectRequest, target: string, owner?: string): Promise<string | null> {
   const jump = base.jumpProfileId ? app.profiles.find((p) => p.id === base.jumpProfileId) : undefined;
   const labels: Record<Hop, string> = { jump: jump ? `${jump.username}@${jump.host}` : tr("session.jumpHost"), target };
   const auths: Record<Hop, ConnectRequest["auth"] | undefined> = { jump: jump?.auth, target: base.auth };
@@ -1565,18 +1663,18 @@ export async function connectSsh(base: ConnectRequest, target: string): Promise<
           if (saveSecret) void loadProfiles(); // hasSecret güncellensin
           return res.connId;
         case "hostKeyUnknown":
-          if (!(await ask<boolean>({ type: "hostKeyUnknown", info: res }))) return null;
+          if (!(await ask<boolean>({ type: "hostKeyUnknown", info: res }, owner))) return null;
           await api.sshTrustHostKey(res.host, res.port, res.fingerprint, false);
           break;
         case "hostKeyChanged":
-          if (!(await ask<boolean>({ type: "hostKeyChanged", info: res, previous: res.previousFingerprint })))
+          if (!(await ask<boolean>({ type: "hostKeyChanged", info: res, previous: res.previousFingerprint }, owner)))
             return null;
           await api.sshTrustHostKey(res.host, res.port, res.fingerprint, true);
           break;
         case "needInteractive": {
           interactive = true;
           const { pendingId, hop, name, instructions, prompts } = res;
-          const answers = await ask<string[]>({ type: "interactive", hop, target: labels[hop], name, instructions, prompts });
+          const answers = await ask<string[]>({ type: "interactive", hop, target: labels[hop], name, instructions, prompts }, owner);
           if (!answers) {
             void api.sshAuthCancel(pendingId).catch(() => {});
             return null;
@@ -1602,7 +1700,7 @@ export async function connectSsh(base: ConnectRequest, target: string): Promise<
             error: res.status === "authFailed" ? errorText(res.message) : null,
             // Sözleşmede atlama sunucusu parolasını kaydetme alanı yok: o profilin kendi diyaloğundan kaydedilir
             canSave: hop === "target" && !!base.profileId,
-          });
+          }, owner);
           if (!a) return null;
           if (hop === "jump") jumpSecret = a.secret;
           else {

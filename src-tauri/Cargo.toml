@@ -1,11 +1,12 @@
 [package]
 name = "xaxa-terminal"
-version = "0.7.0"
+version = "0.8.0"
 description = "Privacy-first, local-only SSH, SFTP, and local terminal client"
 authors = ["Berkay KILIÇ"]
 license = "MIT"
 repository = "https://github.com/kilicberkay/xaxa-terminal"
 edition = "2024"
+readme = "../README.md"
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 

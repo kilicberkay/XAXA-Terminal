@@ -77,7 +77,13 @@ pub fn fs_list(path: String) -> CmdResult<Vec<FileEntry>> {
         })
         .collect();
     // Yalnızca büyük/küçük harfle ayrışan adlar da read_dir sırasından bağımsız, kararlı sıralansın.
-    entries.sort_by_cached_key(|e| (e.kind != EntryKind::Dir, e.name.to_lowercase(), e.name.clone()));
+    entries.sort_by_cached_key(|e| {
+        (
+            e.kind != EntryKind::Dir,
+            e.name.to_lowercase(),
+            e.name.clone(),
+        )
+    });
     Ok(entries)
 }
 
@@ -89,8 +95,9 @@ fn require_abs(path: &str) -> CmdResult<&Path> {
     Ok(p)
 }
 
+/// Kök ya da `..` içeren yol: `/tmp/..` gibi yollar `parent()` denetimini geçip köke çözülebilir.
 fn is_root(p: &Path) -> bool {
-    p.parent().is_none()
+    p.parent().is_none() || p.components().any(|c| c == std::path::Component::ParentDir)
 }
 
 #[tauri::command(async)]
@@ -116,6 +123,11 @@ pub fn fs_remove(path: String, recursive: bool) -> CmdResult<()> {
         return Err("err.fs.invalidPath".into());
     }
     let meta = std::fs::symlink_metadata(p).map_err(|e| crate::err!("err.fs.read", error = e))?;
+    // Windows'ta klasör bağlantıları ve NTFS bağlantı noktaları remove_file ile değil remove_dir ile silinir.
+    #[cfg(windows)]
+    if std::os::windows::fs::FileTypeExt::is_symlink_dir(&meta.file_type()) {
+        return std::fs::remove_dir(p).map_err(|e| crate::err!("err.fs.write", error = e));
+    }
     if meta.is_dir() && !meta.file_type().is_symlink() {
         if recursive {
             std::fs::remove_dir_all(p).map_err(|e| crate::err!("err.fs.write", error = e))
@@ -130,11 +142,12 @@ pub fn fs_remove(path: String, recursive: bool) -> CmdResult<()> {
 #[tauri::command(async)]
 pub fn fs_read_text(path: String) -> CmdResult<String> {
     let p = require_abs(&path)?;
-    let bytes = crate::types::read_bytes_capped(p, crate::sftp::TEXT_LIMIT).map_err(|e| match e {
-        crate::types::ReadCappedErr::NotFile => "err.fs.invalidPath".to_string(),
-        crate::types::ReadCappedErr::TooBig => "err.sftp.tooBig".to_string(),
-        crate::types::ReadCappedErr::Io(io) => crate::err!("err.fs.read", error = io),
-    })?;
+    let bytes =
+        crate::types::read_bytes_capped(p, crate::sftp::TEXT_LIMIT).map_err(|e| match e {
+            crate::types::ReadCappedErr::NotFile => "err.fs.invalidPath".to_string(),
+            crate::types::ReadCappedErr::TooBig => "err.sftp.tooBig".to_string(),
+            crate::types::ReadCappedErr::Io(io) => crate::err!("err.fs.read", error = io),
+        })?;
     if bytes.contains(&0) {
         return Err("err.sftp.notText".into());
     }
@@ -150,7 +163,44 @@ pub fn fs_write_text(path: String, content: String) -> CmdResult<()> {
     if content.len() as u64 > crate::sftp::TEXT_LIMIT {
         return Err("err.sftp.tooBig".into());
     }
-    std::fs::write(p, content.as_bytes()).map_err(|e| crate::err!("err.fs.write", error = e))
+    // Var olan dosya bağlantı üzerinden açıldıysa hedefi yazılır; FIFO/aygıt gibi özel dosyalar reddedilir.
+    let (target, perms) = match std::fs::metadata(p) {
+        Ok(m) if m.is_file() => (
+            std::fs::canonicalize(p).map_err(|e| crate::err!("err.fs.write", error = e))?,
+            Some(m.permissions()),
+        ),
+        Ok(_) => return Err("err.fs.invalidPath".into()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => (p.to_path_buf(), None),
+        Err(e) => return Err(crate::err!("err.fs.write", error = e)),
+    };
+    write_atomic(&target, content.as_bytes(), perms)
+        .map_err(|e| crate::err!("err.fs.write", error = e))
+}
+
+/// Aynı klasörde geçici dosyaya yazıp rename: çökme ya da dolu diskte özgün dosya yarım kalmaz.
+fn write_atomic(
+    path: &Path,
+    bytes: &[u8],
+    perms: Option<std::fs::Permissions>,
+) -> std::io::Result<()> {
+    use std::io::Write;
+    let invalid = || std::io::Error::from(std::io::ErrorKind::InvalidInput);
+    let dir = path.parent().ok_or_else(invalid)?;
+    let name = path.file_name().ok_or_else(invalid)?.to_string_lossy();
+    let tmp = dir.join(format!(".{name}.{}.tmp", uuid::Uuid::new_v4()));
+    let result = std::fs::File::create_new(&tmp)
+        .and_then(|mut f| {
+            f.write_all(bytes)?;
+            if let Some(perms) = perms {
+                f.set_permissions(perms)?;
+            }
+            f.sync_all()
+        })
+        .and_then(|_| std::fs::rename(&tmp, path));
+    if result.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    result
 }
 
 #[cfg(test)]
@@ -168,14 +218,20 @@ mod tests {
     }
 
     fn entry<'a>(entries: &'a [FileEntry], name: &str) -> &'a FileEntry {
-        entries.iter().find(|e| e.name == name).unwrap_or_else(|| panic!("{name} yok"))
+        entries
+            .iter()
+            .find(|e| e.name == name)
+            .unwrap_or_else(|| panic!("{name} yok"))
     }
 
     #[test]
     fn home_dir() {
         let app = crate::term::testing::mock_app();
         let home = fs_home(app.handle().clone()).unwrap();
-        assert!(Path::new(&home).is_absolute() && Path::new(&home).is_dir(), "{home}");
+        assert!(
+            Path::new(&home).is_absolute() && Path::new(&home).is_dir(),
+            "{home}"
+        );
         #[cfg(unix)]
         if let Ok(env) = std::env::var("HOME") {
             assert_eq!(home, env.trim_end_matches('/'));
@@ -197,17 +253,35 @@ mod tests {
         std::fs::write(p.join("ılık"), "x").unwrap();
 
         let mtime = UNIX_EPOCH + Duration::from_secs(1_700_000_000);
-        std::fs::File::options().write(true).open(p.join("c.txt")).unwrap().set_modified(mtime).unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(p.join("c.txt"))
+            .unwrap()
+            .set_modified(mtime)
+            .unwrap();
 
         let e = list(p);
         // Önce klasörler, sonra diğerleri; harf büyüklüğünden bağımsız (kod noktası) ad sırası, gizli girdiler dahil.
         assert_eq!(
             names(&e),
-            [".gizli-klasör", "Alfa", "beta", ".hidden", "boşluklu ad .txt", "c.txt", "Zeta", "ünï cödé ğ.md", "ılık"]
+            [
+                ".gizli-klasör",
+                "Alfa",
+                "beta",
+                ".hidden",
+                "boşluklu ad .txt",
+                "c.txt",
+                "Zeta",
+                "ünï cödé ğ.md",
+                "ılık"
+            ]
         );
 
         let c = entry(&e, "c.txt");
-        assert_eq!((c.kind, c.size, c.mtime), (EntryKind::File, 5, Some(1_700_000_000)));
+        assert_eq!(
+            (c.kind, c.size, c.mtime),
+            (EntryKind::File, 5, Some(1_700_000_000))
+        );
         assert_eq!(c.path, p.join("c.txt").display().to_string());
         assert_eq!(entry(&e, "Zeta").size, 70_000);
         assert_eq!(entry(&e, "Alfa").kind, EntryKind::Dir);
@@ -227,7 +301,11 @@ mod tests {
             if rel.is_empty() {
                 continue; // Windows'ta boş yol sürücü listesidir.
             }
-            assert_eq!(fs_list(rel.into()).unwrap_err(), "err.fs.absolute", "{rel:?}");
+            assert_eq!(
+                fs_list(rel.into()).unwrap_err(),
+                "err.fs.absolute",
+                "{rel:?}"
+            );
         }
         let missing = fs_list(d.path().join("yok").display().to_string()).unwrap_err();
         assert!(missing.starts_with("err.fs.readDir|"), "{missing}");
@@ -251,24 +329,44 @@ mod tests {
         std::fs::write(p.join("satır\nsonu"), "").unwrap();
         std::fs::write(p.join("izin"), "").unwrap();
         std::fs::set_permissions(p.join("izin"), std::fs::Permissions::from_mode(0o4751)).unwrap();
-        std::fs::set_permissions(p.join("hedef.txt"), std::fs::Permissions::from_mode(0o640)).unwrap();
+        std::fs::set_permissions(p.join("hedef.txt"), std::fs::Permissions::from_mode(0o640))
+            .unwrap();
 
         let e = list(p);
         assert_eq!(
             names(&e),
-            ["hedef-klasör", "dosyaya-bağ", "hedef.txt", "izin", "klasöre-bağ", "kırık-bağ", "satır\nsonu", "soket"]
+            [
+                "hedef-klasör",
+                "dosyaya-bağ",
+                "hedef.txt",
+                "izin",
+                "klasöre-bağ",
+                "kırık-bağ",
+                "satır\nsonu",
+                "soket"
+            ]
         );
         // Bağlantılar izlenmez: klasöre bağlantı da kırık bağlantı da Symlink, boyut bağlantının kendisi.
-        for (name, target) in [("klasöre-bağ", p.join("hedef-klasör")), ("kırık-bağ", p.join("yok"))] {
+        for (name, target) in [
+            ("klasöre-bağ", p.join("hedef-klasör")),
+            ("kırık-bağ", p.join("yok")),
+        ] {
             let l = entry(&e, name);
-            assert_eq!((l.kind, l.size), (EntryKind::Symlink, target.as_os_str().len() as u64), "{name}");
+            assert_eq!(
+                (l.kind, l.size),
+                (EntryKind::Symlink, target.as_os_str().len() as u64),
+                "{name}"
+            );
         }
         assert_eq!(entry(&e, "dosyaya-bağ").size, "hedef.txt".len() as u64);
         assert_eq!(entry(&e, "soket").kind, EntryKind::Other);
         assert_eq!(entry(&e, "hedef.txt").perms, Some(0o640));
         // Dosya türü bitleri atılır, setuid/setgid/sticky korunur.
         assert_eq!(entry(&e, "izin").perms, Some(0o4751));
-        assert_eq!(entry(&e, "satır\nsonu").path, p.join("satır\nsonu").display().to_string());
+        assert_eq!(
+            entry(&e, "satır\nsonu").path,
+            p.join("satır\nsonu").display().to_string()
+        );
     }
 
     /// Yalnızca harf büyüklüğüyle ayrışan adlar (büyük/küçük harf duyarlı dosya sistemi) kararlı sıralanır.
@@ -288,7 +386,11 @@ mod tests {
     fn non_utf8_name_is_lossy() {
         use std::os::unix::ffi::OsStrExt;
         let d = tempfile::tempdir().unwrap();
-        std::fs::write(d.path().join(std::ffi::OsStr::from_bytes(b"bad\xff.txt")), "").unwrap();
+        std::fs::write(
+            d.path().join(std::ffi::OsStr::from_bytes(b"bad\xff.txt")),
+            "",
+        )
+        .unwrap();
         let e = list(d.path());
         assert_eq!(names(&e), ["bad\u{fffd}.txt"]);
         assert!(e[0].path.ends_with("/bad\u{fffd}.txt"));
@@ -301,7 +403,12 @@ mod tests {
         let f = d.path().join("eski");
         std::fs::write(&f, "").unwrap();
         let t = UNIX_EPOCH - Duration::from_secs(86_400);
-        std::fs::File::options().write(true).open(&f).unwrap().set_modified(t).unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&f)
+            .unwrap()
+            .set_modified(t)
+            .unwrap();
         assert_eq!(list(d.path())[0].mtime, None);
     }
 
@@ -330,8 +437,14 @@ mod tests {
         for root in ["", "/"] {
             let drives = fs_list(root.into()).unwrap();
             let sys = std::env::var("SystemDrive").unwrap_or_else(|_| "C:".into());
-            let c = drives.iter().find(|d| d.name.eq_ignore_ascii_case(&sys)).expect("sistem sürücüsü");
-            assert_eq!((c.kind, c.path.clone(), c.mtime, c.perms), (EntryKind::Dir, format!("{}\\", c.name), None, None));
+            let c = drives
+                .iter()
+                .find(|d| d.name.eq_ignore_ascii_case(&sys))
+                .expect("sistem sürücüsü");
+            assert_eq!(
+                (c.kind, c.path.clone(), c.mtime, c.perms),
+                (EntryKind::Dir, format!("{}\\", c.name), None, None)
+            );
         }
     }
 
@@ -356,6 +469,60 @@ mod tests {
         // Göreli yollar ve kök dizin silme reddedilir
         assert_eq!(fs_mkdir("goreli".into()), Err("err.fs.absolute".into()));
         #[cfg(unix)]
-        assert_eq!(fs_remove("/".into(), true), Err("err.fs.invalidPath".into()));
+        assert_eq!(
+            fs_remove("/".into(), true),
+            Err("err.fs.invalidPath".into())
+        );
+    }
+
+    #[test]
+    fn parent_dir_segments_are_rejected() {
+        let d = tempfile::tempdir().unwrap();
+        let keep = d.path().join("kalsın");
+        std::fs::create_dir(&keep).unwrap();
+        let sneaky = keep.join("..").display().to_string();
+        assert_eq!(
+            fs_remove(sneaky.clone(), true),
+            Err("err.fs.invalidPath".into())
+        );
+        assert_eq!(
+            fs_write_text(sneaky.clone(), "x".into()),
+            Err("err.fs.invalidPath".into())
+        );
+        assert_eq!(
+            fs_rename(keep.display().to_string(), sneaky),
+            Err("err.fs.invalidPath".into())
+        );
+        assert!(keep.is_dir());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn write_text_is_atomic_keeps_perms_and_follows_symlink() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        let d = tempfile::tempdir().unwrap();
+        let real = d.path().join("gerçek.txt");
+        std::fs::write(&real, "eski").unwrap();
+        std::fs::set_permissions(&real, std::fs::Permissions::from_mode(0o600)).unwrap();
+        let link = d.path().join("bağ.txt");
+        symlink(&real, &link).unwrap();
+        fs_write_text(link.display().to_string(), "yeni".into()).unwrap();
+        assert!(
+            std::fs::symlink_metadata(&link)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+        assert_eq!(std::fs::read_to_string(&real).unwrap(), "yeni");
+        assert_eq!(
+            std::fs::metadata(&real).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        // Geçici dosya kalmaz; klasöre yazmak reddedilir.
+        assert_eq!(std::fs::read_dir(d.path()).unwrap().count(), 2);
+        assert_eq!(
+            fs_write_text(d.path().display().to_string(), "x".into()),
+            Err("err.fs.invalidPath".into())
+        );
     }
 }

@@ -6,6 +6,7 @@
     capacity,
     cdFocusedPane,
     closeHiddenPanes,
+    connectTab,
     dismissSaveOffer,
     enableCwdReport,
     focusedPane,
@@ -42,12 +43,14 @@
 
   let body: HTMLDivElement | undefined = $state();
   /** "Oturumu kaydet" biçim menüsü */
-  let logMenu = $state<{ x: number; y: number; items: MenuItem[]; opener: HTMLElement } | null>(null);
+  // kind: aria-expanded yalnız menüyü açan düğmede true olsun
+  let logMenu = $state<{ kind: "log" | "hidden" | "launch"; x: number; y: number; items: MenuItem[]; opener: HTMLElement } | null>(null);
 
   // Bölme menü açıldığı anda sabitlenir (menü kapanınca odak değişse de aynı bölme kaydedilir)
   function openLogMenu(el: HTMLElement, pane: Pane): void {
     const r = el.getBoundingClientRect();
     logMenu = {
+      kind: "log",
       x: isRtl() ? r.right : r.left,
       y: r.bottom + 4,
       opener: el,
@@ -62,6 +65,7 @@
   function openHiddenMenu(el: HTMLElement): void {
     const r = el.getBoundingClientRect();
     logMenu = {
+      kind: "hidden",
       x: isRtl() ? r.right : r.left,
       y: r.bottom + 4,
       opener: el,
@@ -100,6 +104,7 @@
   function openLauncher(el: HTMLElement): void {
     const r = el.getBoundingClientRect();
     logMenu = {
+      kind: "launch",
       x: isRtl() ? r.right : r.left,
       y: r.bottom + 4,
       opener: el,
@@ -336,7 +341,7 @@
         class="btn-icon"
         aria-label={t("terminal.recordSession")}
         aria-haspopup="menu"
-        aria-expanded={!!logMenu}
+        aria-expanded={logMenu?.kind === "log"}
         title={t("terminal.recordSession")}
         disabled={!focused?.termId}
         onclick={(e) => focused && openLogMenu(e.currentTarget, focused)}
@@ -364,7 +369,7 @@
           type="button"
           class="btn btn-ghost btn-xs text-subtle"
           aria-haspopup="menu"
-          aria-expanded={!!logMenu}
+          aria-expanded={logMenu?.kind === "hidden"}
           title={t("terminal.hiddenPanesTitle")}
           onclick={(e) => openHiddenMenu(e.currentTarget)}
         >
@@ -430,7 +435,17 @@
     >
       {#if tab.kind === "ssh" && !tab.connId}
         <div class="dark col-span-full row-span-full grid place-items-center bg-term-bg text-sm text-muted">
-          <span class="flex items-center gap-2"><Icon name="refresh" size={14} class="animate-spin" />{t("terminal.connecting")}</span>
+          {#if tab.connecting}
+            <span class="flex items-center gap-2" role="status"><Icon name="refresh" size={14} class="animate-spin" />{t("terminal.connecting")}</span>
+          {:else}
+            <!-- İlk bağlantı başarısız: sonsuz "Bağlanıyor" yerine yeniden dene -->
+            <div class="flex flex-col items-center gap-3">
+              <span class="flex items-center gap-2" role="status"><Icon name="unplug" class="text-danger" />{t("app.disconnected")}</span>
+              <button type="button" class="btn btn-primary" onclick={() => connectTab(tab)}>
+                <Icon name="refresh" size={14} />{t("app.reconnect")}
+              </button>
+            </div>
+          {/if}
         </div>
       {:else}
         {#each tab.panes as pane, i (pane.id)}

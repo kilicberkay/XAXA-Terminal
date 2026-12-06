@@ -28,7 +28,12 @@ fn shell_info(path: &Path) -> ShellInfo {
         .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_else(|| path.display().to_string());
     let path = path.display().to_string();
-    ShellInfo { id: path.clone(), name, path, args: Vec::new() }
+    ShellInfo {
+        id: path.clone(),
+        name,
+        path,
+        args: Vec::new(),
+    }
 }
 
 /// Algılama her terminal açılışında tekrarlanmasın (Windows'ta wsl.exe çalıştırır); liste local_shells ile yenilenir.
@@ -51,7 +56,10 @@ fn cached_shells() -> Vec<ShellInfo> {
 #[cfg(unix)]
 fn is_login_shell(path: &Path) -> bool {
     let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-    !matches!(name, "" | "tmux" | "screen" | "git-shell" | "nologin" | "false")
+    !matches!(
+        name,
+        "" | "tmux" | "screen" | "git-shell" | "nologin" | "false"
+    )
 }
 
 #[cfg(unix)]
@@ -72,11 +80,17 @@ fn unix_shells(env_shell: Option<String>, etc_shells: &str) -> Vec<ShellInfo> {
     let mut seen = Vec::new();
     let mut shells = Vec::new();
     for c in candidates {
-        let Ok(real) = std::fs::canonicalize(&c) else { continue };
+        let Ok(real) = std::fs::canonicalize(&c) else {
+            continue;
+        };
         if real.is_file() && !seen.contains(&real) {
             seen.push(real);
             shells.push(shell_info(Path::new(&c)));
         }
+    }
+    // /etc/shells yok/boş ve $SHELL tanımsız (küçük sistemler, kapsayıcılar): POSIX kabuğu her zaman vardır.
+    if shells.is_empty() && Path::new("/bin/sh").is_file() {
+        shells.push(shell_info(Path::new("/bin/sh")));
     }
     shells
 }
@@ -86,10 +100,16 @@ fn detect_shells() -> Vec<ShellInfo> {
     let var = |k: &str| std::env::var_os(k).map(PathBuf::from);
     let system_root = var("SystemRoot").unwrap_or_else(|| "C:\\Windows".into());
     let path_var = std::env::var_os("PATH");
-    let program_files: Vec<PathBuf> =
-        ["ProgramW6432", "ProgramFiles", "ProgramFiles(x86)"].iter().filter_map(|k| var(k)).collect();
+    let program_files: Vec<PathBuf> = ["ProgramW6432", "ProgramFiles", "ProgramFiles(x86)"]
+        .iter()
+        .filter_map(|k| var(k))
+        .collect();
     let wsl = system_root.join("System32").join("wsl.exe");
-    let wsl_distros = if wsl.is_file() { wsl_distros(&wsl) } else { Vec::new() };
+    let wsl_distros = if wsl.is_file() {
+        wsl_distros(&wsl)
+    } else {
+        Vec::new()
+    };
     windows_shells(&WinEnv {
         system_root: &system_root,
         path_var: path_var.as_deref(),
@@ -117,16 +137,34 @@ fn windows_shells(env: &WinEnv) -> Vec<ShellInfo> {
     let sys32 = env.system_root.join("System32");
     let mut shells: Vec<ShellInfo> = find_pwsh(env)
         .into_iter()
-        .chain([sys32.join("WindowsPowerShell").join("v1.0").join("powershell.exe"), sys32.join("cmd.exe")])
+        .chain([
+            sys32
+                .join("WindowsPowerShell")
+                .join("v1.0")
+                .join("powershell.exe"),
+            sys32.join("cmd.exe"),
+        ])
         .filter(|p| p.is_file())
         .map(|p| shell_info(&p))
         .collect();
 
     // Git for Windows: bin\bash.exe ortamı (PATH, HOME) kurup MSYS bash'i başlatır
-    let git_roots = env.program_files.iter().cloned().chain(env.local_app_data.map(|d| d.join("Programs")));
-    if let Some(bash) = git_roots.map(|r| r.join("Git").join("bin").join("bash.exe")).find(|p| p.is_file()) {
+    let git_roots = env
+        .program_files
+        .iter()
+        .cloned()
+        .chain(env.local_app_data.map(|d| d.join("Programs")));
+    if let Some(bash) = git_roots
+        .map(|r| r.join("Git").join("bin").join("bash.exe"))
+        .find(|p| p.is_file())
+    {
         let path = bash.display().to_string();
-        shells.push(ShellInfo { id: path.clone(), name: "Git Bash".into(), path, args: vec!["--login".into(), "-i".into()] });
+        shells.push(ShellInfo {
+            id: path.clone(),
+            name: "Git Bash".into(),
+            path,
+            args: vec!["--login".into(), "-i".into()],
+        });
     }
 
     let wsl = sys32.join("wsl.exe");
@@ -166,28 +204,47 @@ fn find_pwsh(env: &WinEnv) -> Option<PathBuf> {
         .flatten()
         .flatten()
         // Yalnızca kararlı sürümler ("7"); "7-preview" atlanır
-        .filter_map(|e| Some((e.file_name().to_str()?.parse::<u32>().ok()?, e.path().join("pwsh.exe"))))
+        .filter_map(|e| {
+            Some((
+                e.file_name().to_str()?.parse::<u32>().ok()?,
+                e.path().join("pwsh.exe"),
+            ))
+        })
         .filter(|(_, p)| p.is_file())
         .collect();
     installed.sort_by_key(|(v, _)| std::cmp::Reverse(*v));
     let user = env.user_profile.into_iter().flat_map(|u| {
-        [u.join("scoop").join("shims").join("pwsh.exe"), u.join(".dotnet").join("tools").join("pwsh.exe")]
+        [
+            u.join("scoop").join("shims").join("pwsh.exe"),
+            u.join(".dotnet").join("tools").join("pwsh.exe"),
+        ]
     });
-    installed.into_iter().map(|(_, p)| p).chain(user).find(|p| p.is_file())
+    installed
+        .into_iter()
+        .map(|(_, p)| p)
+        .chain(user)
+        .find(|p| p.is_file())
 }
 
 /// `wsl -l -q` çıktısı: UTF-16LE (genelde BOM'suz); WSL_UTF8 ayarlıysa UTF-8. Docker/Rancher iç dağıtımları gizlenir.
 #[cfg(any(windows, test))]
 fn parse_wsl_list(out: &[u8]) -> Vec<String> {
     let text = if out.len().is_multiple_of(2) && out.iter().skip(1).step_by(2).any(|&b| b == 0) {
-        let units: Vec<u16> = out.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).collect();
+        let units: Vec<u16> = out
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|c| u16::from_le_bytes(*c))
+            .collect();
         String::from_utf16_lossy(&units)
     } else {
         String::from_utf8_lossy(out).into_owned()
     };
     text.lines()
         .map(|l| l.trim_matches(|c: char| c.is_whitespace() || c == '\u{feff}' || c == '\0'))
-        .filter(|l| !l.is_empty() && !l.starts_with("docker-desktop") && !l.starts_with("rancher-desktop"))
+        .filter(|l| {
+            !l.is_empty() && !l.starts_with("docker-desktop") && !l.starts_with("rancher-desktop")
+        })
         .map(str::to_owned)
         .collect()
 }
@@ -208,7 +265,9 @@ fn wsl_distros(wsl: &Path) -> Vec<String> {
     else {
         return Vec::new();
     };
-    let Some(mut out) = child.stdout.take() else { return Vec::new() };
+    let Some(mut out) = child.stdout.take() else {
+        return Vec::new();
+    };
     let reader = std::thread::spawn(move || {
         let mut buf = Vec::new();
         let _ = out.read_to_end(&mut buf);
@@ -218,7 +277,9 @@ fn wsl_distros(wsl: &Path) -> Vec<String> {
     let status = loop {
         match child.try_wait() {
             Ok(Some(s)) => break s,
-            Ok(None) if std::time::Instant::now() < deadline => std::thread::sleep(std::time::Duration::from_millis(50)),
+            Ok(None) if std::time::Instant::now() < deadline => {
+                std::thread::sleep(std::time::Duration::from_millis(50))
+            }
             _ => {
                 let _ = child.kill();
                 let _ = child.wait();
@@ -227,7 +288,11 @@ fn wsl_distros(wsl: &Path) -> Vec<String> {
         }
     };
     let out = reader.join().unwrap_or_default();
-    if status.success() { parse_wsl_list(&out) } else { Vec::new() }
+    if status.success() {
+        parse_wsl_list(&out)
+    } else {
+        Vec::new()
+    }
 }
 
 #[tauri::command]
@@ -251,7 +316,7 @@ struct LocalTerm {
 
 impl TermHandle for LocalTerm {
     fn write(&self, data: &[u8]) -> CmdResult<()> {
-        let tx = self.write_tx.lock().map_err(|_| "Terminal kilidi bozuk")?;
+        let tx = self.write_tx.lock().map_err(|_| "err.term.lock")?;
         let Some(tx) = tx.as_ref() else {
             return Err("err.term.closed".into());
         };
@@ -263,10 +328,15 @@ impl TermHandle for LocalTerm {
     }
 
     fn resize(&self, cols: u16, rows: u16) -> CmdResult<()> {
-        let master = self.master.lock().map_err(|_| "Terminal kilidi bozuk")?;
+        let master = self.master.lock().map_err(|_| "err.term.lock")?;
         match master.as_ref() {
             Some(m) => m
-                .resize(PtySize { rows, cols, pixel_width: 0, pixel_height: 0 })
+                .resize(PtySize {
+                    rows,
+                    cols,
+                    pixel_width: 0,
+                    pixel_height: 0,
+                })
                 .map_err(|e| crate::err!("err.term.resize", error = e)),
             None => Ok(()),
         }
@@ -287,31 +357,39 @@ impl TermHandle for LocalTerm {
             let _ = k.kill();
         }
         // SIGHUP'u yok sayan kabuk (trap '' HUP) veya arka plan çocuk süreçleri yetim kalmasın.
+        // shortcut: uygulama çıkarken 2 sn'lik SIGKILL iş parçacığı süreçle birlikte biter; yalnız SIGHUP gider.
         #[cfg(unix)]
         if let Some(pid) = self.pid {
             let killer = self.killer.clone();
             std::thread::spawn(move || {
                 let pgrp = format!("-{pid}");
-                let _ = std::process::Command::new("/bin/kill")
-                    .args(["-HUP", "--", &pgrp])
-                    .stdout(std::process::Stdio::null())
-                    .stderr(std::process::Stdio::null())
-                    .status();
+                // Kilit tutulurken waiter killer'ı bırakamaz; Some ise PID hâlâ bizim (yeniden kullanılmamış).
+                let signal = |args: &[&str]| {
+                    if let Ok(k) = killer.lock()
+                        && k.is_some()
+                    {
+                        let _ = std::process::Command::new(kill_program())
+                            .args(args)
+                            .stdout(std::process::Stdio::null())
+                            .stderr(std::process::Stdio::null())
+                            .status();
+                    }
+                };
+                signal(&["-HUP", "--", &pgrp]);
                 std::thread::sleep(std::time::Duration::from_secs(2));
-                // Kilit tutulurken waiter süreci toplayıp killer'ı bırakamaz; Some ise süreç hâlâ bizim.
-                if let Ok(k) = killer.lock()
-                    && k.is_some()
-                {
-                    let pid_str = pid.to_string();
-                    let _ = std::process::Command::new("/bin/kill")
-                        .args(["-KILL", "--", &pgrp, &pid_str])
-                        .stdout(std::process::Stdio::null())
-                        .stderr(std::process::Stdio::null())
-                        .status();
-                }
+                signal(&["-KILL", "--", &pgrp, &pid.to_string()]);
             });
         }
     }
+}
+
+/// NixOS/Guix gibi sistemlerde /bin/kill yoktur; o zaman PATH'teki kill kullanılır.
+#[cfg(unix)]
+fn kill_program() -> &'static str {
+    ["/bin/kill", "/usr/bin/kill"]
+        .into_iter()
+        .find(|p| Path::new(p).is_file())
+        .unwrap_or("kill")
 }
 
 #[tauri::command]
@@ -339,19 +417,30 @@ fn local_open_sync<R: Runtime>(
     // Webview yalnızca algılanan kabuklardan birini (kimliğiyle) çalıştırabilir; argümanlar algılamadan gelir.
     let shells = cached_shells();
     let shell = match shell {
-        Some(s) => shells.into_iter().find(|i| i.id == s).ok_or("err.local.shellNotAllowed")?,
+        Some(s) => shells
+            .into_iter()
+            .find(|i| i.id == s)
+            .ok_or("err.local.shellNotAllowed")?,
         None => shells.into_iter().next().ok_or("err.local.noShell")?,
     };
     let cwd = match cwd {
         Some(c) => PathBuf::from(c),
-        None => app.path().home_dir().map_err(|e| crate::err!("err.fs.home", error = e))?,
+        None => app
+            .path()
+            .home_dir()
+            .map_err(|e| crate::err!("err.fs.home", error = e))?,
     };
     if !cwd.is_dir() {
         return Err("err.local.cwd".into());
     }
 
     let pair = native_pty_system()
-        .openpty(PtySize { rows: rows.max(1), cols: cols.max(1), pixel_width: 0, pixel_height: 0 })
+        .openpty(PtySize {
+            rows: rows.max(1),
+            cols: cols.max(1),
+            pixel_width: 0,
+            pixel_height: 0,
+        })
         .map_err(|e| crate::err!("err.local.open", error = e))?;
 
     let mut cmd = CommandBuilder::new(&shell.path);
@@ -372,7 +461,10 @@ fn local_open_sync<R: Runtime>(
 
     let killer = child.clone_killer();
     let pid = child.process_id();
-    let setup = pair.master.try_clone_reader().and_then(|r| Ok((r, pair.master.take_writer()?)));
+    let setup = pair
+        .master
+        .try_clone_reader()
+        .and_then(|r| Ok((r, pair.master.take_writer()?)));
     let (mut reader, mut writer) = match setup {
         Ok(rw) => rw,
         Err(e) => {
@@ -402,6 +494,7 @@ fn local_open_sync<R: Runtime>(
     app.state::<Terminals>().insert(id.clone(), handle.clone());
 
     let log_id = id.clone();
+    let reader_handle = handle.clone();
     let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
     std::thread::spawn(move || {
         let mut buf = vec![0u8; 64 * 1024];
@@ -410,7 +503,12 @@ fn local_open_sync<R: Runtime>(
                 Ok(0) | Err(_) => break,
                 Ok(n) => {
                     crate::session_log::tee(&log_id, &buf[..n]);
-                    if on_data.send(InvokeResponseBody::Raw(buf[..n].to_vec())).is_err() {
+                    if on_data
+                        .send(InvokeResponseBody::Raw(buf[..n].to_vec()))
+                        .is_err()
+                    {
+                        // Webview kanalı kapandı: kabuk sahipsiz çalışmasın; waiter `finished` çağırır.
+                        reader_handle.close();
                         break;
                     }
                 }
@@ -446,7 +544,10 @@ mod tests {
     #[test]
     fn shell_info_json() {
         let v = serde_json::to_value(shell_info(Path::new("/usr/bin/bash"))).unwrap();
-        assert_eq!(v, serde_json::json!({"id": "/usr/bin/bash", "name": "bash", "path": "/usr/bin/bash", "args": []}));
+        assert_eq!(
+            v,
+            serde_json::json!({"id": "/usr/bin/bash", "name": "bash", "path": "/usr/bin/bash", "args": []})
+        );
         crate::types::api_ts::assert_matches("ShellInfo", &v);
         // Uzantı adda görünmez; adsız yol kendisiyle adlandırılır.
         assert_eq!(shell_info(Path::new("pwsh.exe")).name, "pwsh");
@@ -455,7 +556,14 @@ mod tests {
 
     /// Yalnızca SystemRoot ve PATH verilmiş (kurulum klasörleri ve WSL dağıtımları yok) ortam
     fn win_env<'a>(system_root: &'a Path, path_var: Option<&'a std::ffi::OsStr>) -> WinEnv<'a> {
-        WinEnv { system_root, path_var, program_files: &[], local_app_data: None, user_profile: None, wsl_distros: &[] }
+        WinEnv {
+            system_root,
+            path_var,
+            program_files: &[],
+            local_app_data: None,
+            user_profile: None,
+            wsl_distros: &[],
+        }
     }
 
     /// Windows algılaması saf yol işlemidir: sahte SystemRoot ve PATH ile her platformda sınanır.
@@ -471,7 +579,10 @@ mod tests {
         std::fs::create_dir(sys32.join("wsl.exe")).unwrap();
 
         let names = |path: Option<&std::ffi::OsStr>| -> Vec<String> {
-            windows_shells(&win_env(root.path(), path)).into_iter().map(|s| s.name).collect()
+            windows_shells(&win_env(root.path(), path))
+                .into_iter()
+                .map(|s| s.name)
+                .collect()
         };
         assert_eq!(names(None), ["powershell", "cmd"]);
 
@@ -483,12 +594,21 @@ mod tests {
         let path = std::env::join_paths([empty.path(), pwsh1.path(), pwsh2.path()]).unwrap();
         let shells = windows_shells(&win_env(root.path(), Some(&path)));
         // PATH'teki ilk pwsh önce gelir; System32 kabukları sabit sırada.
-        assert_eq!(shells.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["pwsh", "powershell", "cmd"]);
-        assert_eq!(shells[0].path, pwsh1.path().join("pwsh.exe").display().to_string());
+        assert_eq!(
+            shells.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(),
+            ["pwsh", "powershell", "cmd"]
+        );
+        assert_eq!(
+            shells[0].path,
+            pwsh1.path().join("pwsh.exe").display().to_string()
+        );
         assert_eq!(shells[2].path, sys32.join("cmd.exe").display().to_string());
 
         // SystemRoot yoksa yalnızca PATH'teki pwsh.
-        assert_eq!(windows_shells(&win_env(&root.path().join("yok"), Some(&path))).len(), 1);
+        assert_eq!(
+            windows_shells(&win_env(&root.path().join("yok"), Some(&path))).len(),
+            1
+        );
     }
 
     /// PATH'te pwsh yoksa Program Files'taki en yüksek kararlı sürüm; Git Bash; WSL dağıtımları ayrı kabuk olur.
@@ -518,9 +638,23 @@ mod tests {
             wsl_distros: &distros,
         });
         let ids: Vec<&str> = shells.iter().map(|s| s.id.as_str()).collect();
-        let pwsh7 = pf.path().join("PowerShell").join("7").join("pwsh.exe").display().to_string();
+        let pwsh7 = pf
+            .path()
+            .join("PowerShell")
+            .join("7")
+            .join("pwsh.exe")
+            .display()
+            .to_string();
         let bash = git_bin.join("bash.exe").display().to_string();
-        assert_eq!(ids, [pwsh7.as_str(), bash.as_str(), "wsl:Ubuntu 24.04", "wsl:Debian"]);
+        assert_eq!(
+            ids,
+            [
+                pwsh7.as_str(),
+                bash.as_str(),
+                "wsl:Ubuntu 24.04",
+                "wsl:Debian"
+            ]
+        );
         assert_eq!(shells[1].name, "Git Bash");
         assert_eq!(shells[1].args, ["--login", "-i"]);
         // Boşluklu dağıtım adı tek argüman olarak kalır; çıplak wsl.exe dağıtım varken listelenmez
@@ -530,17 +664,25 @@ mod tests {
 
         // Dağıtım yoksa wsl.exe varsayılan dağıtımla tek kabuk olarak kalır
         let shells = windows_shells(&win_env(root.path(), None));
-        assert_eq!(shells.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["wsl"]);
+        assert_eq!(
+            shells.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(),
+            ["wsl"]
+        );
     }
 
     #[test]
     fn wsl_list_parsing() {
         let utf16 = |s: &str| -> Vec<u8> { s.encode_utf16().flat_map(u16::to_le_bytes).collect() };
         // BOM, CRLF, sondaki NUL ve Docker iç dağıtımları
-        let out = utf16("\u{feff}Ubuntu-24.04\r\ndocker-desktop\r\ndocker-desktop-data\r\nArch Linux\r\n\r\n\0");
+        let out = utf16(
+            "\u{feff}Ubuntu-24.04\r\ndocker-desktop\r\ndocker-desktop-data\r\nArch Linux\r\n\r\n\0",
+        );
         assert_eq!(parse_wsl_list(&out), ["Ubuntu-24.04", "Arch Linux"]);
         // WSL_UTF8=1 ile UTF-8; Türkçe karakterli ad bozulmaz
-        assert_eq!(parse_wsl_list("Ubuntu\nÇalışma\n".as_bytes()), ["Ubuntu", "Çalışma"]);
+        assert_eq!(
+            parse_wsl_list("Ubuntu\nÇalışma\n".as_bytes()),
+            ["Ubuntu", "Çalışma"]
+        );
         assert!(parse_wsl_list(b"").is_empty());
         assert!(parse_wsl_list(&utf16("rancher-desktop\r\n")).is_empty());
     }
@@ -564,7 +706,14 @@ mod tests {
         for ok in ["/bin/bash", "/usr/bin/zsh", "/usr/bin/fish"] {
             assert!(is_login_shell(Path::new(ok)), "{ok}");
         }
-        for bad in ["/usr/bin/tmux", "/usr/bin/screen", "/usr/bin/git-shell", "/sbin/nologin", "/bin/false", "/"] {
+        for bad in [
+            "/usr/bin/tmux",
+            "/usr/bin/screen",
+            "/usr/bin/git-shell",
+            "/sbin/nologin",
+            "/bin/false",
+            "/",
+        ] {
             assert!(!is_login_shell(Path::new(bad)), "{bad}");
         }
     }
@@ -592,7 +741,9 @@ mod tests {
             missing = p("missing"),
             zsh = p("zsh"),
         );
-        let paths = |env: Option<String>| -> Vec<String> { unix_shells(env, &etc).into_iter().map(|s| s.path).collect() };
+        let paths = |env: Option<String>| -> Vec<String> {
+            unix_shells(env, &etc).into_iter().map(|s| s.path).collect()
+        };
         // Boşluklar kırpılır; yorum, göreli yol, kabuk olmayan, klasör, eksik ve aynı dosyaya bağlantı atlanır.
         assert_eq!(paths(None), [p("sh"), p("zsh")]);
         // $SHELL önce gelir ve listede tekrarlanmaz.
@@ -602,7 +753,14 @@ mod tests {
         // Geçersiz $SHELL yok sayılır.
         assert_eq!(paths(Some("zsh".into())), [p("sh"), p("zsh")]);
         assert_eq!(paths(Some(p("tmux"))), [p("sh"), p("zsh")]);
-        assert!(unix_shells(None, "").is_empty());
+        // Hiç kabuk bulunamazsa /bin/sh'a düşülür.
+        let fallback: Vec<String> = unix_shells(None, "").into_iter().map(|s| s.path).collect();
+        let expected: &[&str] = if Path::new("/bin/sh").is_file() {
+            &["/bin/sh"]
+        } else {
+            &[]
+        };
+        assert_eq!(fallback, expected);
         assert_eq!(unix_shells(None, &etc)[1].name, "zsh");
     }
 
@@ -623,7 +781,10 @@ mod tests {
         /// Algılanan kabuklardan POSIX uyumlu olanı (yoksa ilkini) seçer.
         fn test_shell() -> String {
             let shells = detect_shells();
-            assert!(!shells.is_empty(), "/etc/shells veya $SHELL ile en az bir kabuk gerekli");
+            assert!(
+                !shells.is_empty(),
+                "/etc/shells veya $SHELL ile en az bir kabuk gerekli"
+            );
             shells
                 .iter()
                 .find(|s| matches!(s.name.as_str(), "sh" | "dash" | "bash"))
@@ -632,7 +793,12 @@ mod tests {
                 .clone()
         }
 
-        fn open(app: &tauri::App<MockRuntime>, cwd: Option<&Path>, cols: u16, rows: u16) -> CmdResult<(String, Out)> {
+        fn open(
+            app: &tauri::App<MockRuntime>,
+            cwd: Option<&Path>,
+            cols: u16,
+            rows: u16,
+        ) -> CmdResult<(String, Out)> {
             let out: Out = Arc::default();
             let sink = out.clone();
             let on_data = Channel::new(move |body| {
@@ -642,7 +808,14 @@ mod tests {
                 Ok(())
             });
             let cwd = cwd.map(|c| c.display().to_string());
-            let id = local_open_sync(app.handle().clone(), Some(test_shell()), cwd, cols, rows, on_data)?;
+            let id = local_open_sync(
+                app.handle().clone(),
+                Some(test_shell()),
+                cwd,
+                cols,
+                rows,
+                on_data,
+            )?;
             Ok((id, out))
         }
 
@@ -651,7 +824,9 @@ mod tests {
         }
 
         fn wait_output(app: &tauri::App<MockRuntime>, out: &Out, needle: &str) {
-            wait_until(app, &format!("çıktıda {needle:?}"), || text(out).contains(needle));
+            wait_until(app, &format!("çıktıda {needle:?}"), || {
+                text(out).contains(needle)
+            });
         }
 
         fn send(app: &tauri::App<MockRuntime>, id: &str, line: &str) {
@@ -680,10 +855,17 @@ mod tests {
             wait_output(&app, &out, "43 132");
 
             send(&app, &id, "pwd -P");
-            wait_output(&app, &out, &dir.path().canonicalize().unwrap().display().to_string());
+            wait_output(
+                &app,
+                &out,
+                &dir.path().canonicalize().unwrap().display().to_string(),
+            );
 
             send(&app, &id, "exit 3");
-            assert_eq!(wait_event(&app, &exits, "termId", &id), serde_json::json!({"termId": id, "code": 3}));
+            assert_eq!(
+                wait_event(&app, &exits, "termId", &id),
+                serde_json::json!({"termId": id, "code": 3})
+            );
             // Kayıt silinir: sızan oturum kalmaz.
             assert!(term_write(app.state(), id.clone(), "x".into()).is_err());
             assert!(term_resize(app.state(), id, 80, 24).is_err());
@@ -721,7 +903,8 @@ mod tests {
         fn pty_many_sessions() {
             let app = mock_app();
             let exits = collect(&app, "term-exit");
-            let sessions: Vec<(String, Out)> = (0..8).map(|_| open(&app, None, 80, 24).unwrap()).collect();
+            let sessions: Vec<(String, Out)> =
+                (0..8).map(|_| open(&app, None, 80, 24).unwrap()).collect();
             for (i, (id, _)) in sessions.iter().enumerate() {
                 send(&app, id, &format!("echo oturum-{i}-$((1+{i}))"));
             }
@@ -731,13 +914,21 @@ mod tests {
             // Çıktılar karışmaz.
             for (i, (_, out)) in sessions.iter().enumerate() {
                 let t = text(out);
-                assert!((0..8).filter(|j| *j != i).all(|j| !t.contains(&format!("oturum-{j}-"))), "{i}: {t}");
+                assert!(
+                    (0..8)
+                        .filter(|j| *j != i)
+                        .all(|j| !t.contains(&format!("oturum-{j}-"))),
+                    "{i}: {t}"
+                );
             }
             for (i, (id, _)) in sessions.iter().enumerate() {
                 send(&app, id, &format!("exit {}", i + 10));
             }
             for (i, (id, _)) in sessions.iter().enumerate() {
-                assert_eq!(wait_event(&app, &exits, "termId", id)["code"], Value::from(i + 10));
+                assert_eq!(
+                    wait_event(&app, &exits, "termId", id)["code"],
+                    Value::from(i + 10)
+                );
                 assert!(term_write(app.state(), id.clone(), "x".into()).is_err());
             }
         }
@@ -759,7 +950,11 @@ mod tests {
             };
             // Yalnızca algılanan kabuklar: listede olmayan program, göreli ad veya kabuk olmayan yol reddedilir.
             for bad in ["/bin/echo", "sh", "/usr/bin/tmux", "", "/bin/sh -c id"] {
-                assert_eq!(open_with(Some(bad), Some(dir.path())), Err("err.local.shellNotAllowed".into()), "{bad}");
+                assert_eq!(
+                    open_with(Some(bad), Some(dir.path())),
+                    Err("err.local.shellNotAllowed".into()),
+                    "{bad}"
+                );
             }
             let missing = dir.path().join("yok");
             assert_eq!(open_with(None, Some(&missing)), Err("err.local.cwd".into()));

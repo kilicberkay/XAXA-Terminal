@@ -1,10 +1,7 @@
 {
   "home.local": "طرفية محلية",
-  "home.localDesc": "طرفية جديدة بالصَدَفة الافتراضية",
   "home.newSsh": "جلسة SSH جديدة",
-  "home.newSshDesc": "إنشاء ملف تعريف خادم وحفظه",
   "home.forwards": "تمرير المنافذ",
-  "home.forwardsDesc": "أنفاق محلية وديناميكية (SOCKS)",
   "home.keyNewLocal": "طرفية محلية جديدة",
   "home.keyCloseTab": "إغلاق التبويب",
   "home.keyNextTab": "التبويب التالي",

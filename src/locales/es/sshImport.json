@@ -41,5 +41,8 @@
   "sshImport.emptyFilezilla": "No se encontraron servidores SFTP en FileZilla. Elige un archivo XML exportado del Gestor de sitios.",
   "sshImport.emptyMobaxterm": "Elige un archivo .mxtsessions o MobaXterm.ini para importar sesiones SSH/SFTP.",
   "sshImport.emptyPutty": "Exporta las sesiones de PuTTY con: reg export HKCU\\Software\\SimonTatham\\PuTTY\\Sessions putty.reg, y luego elige el archivo.",
-  "sshImport.pickPutty": "Elegir archivo .reg…"
+  "sshImport.pickPutty": "Elegir archivo .reg…",
+  "sshImport.mobaMasterPassword": "Contraseña maestra de MobaXterm (opcional)",
+  "sshImport.mobaMasterPlaceholder": "Introdúcela para descifrar las contraseñas de MobaXterm.ini",
+  "sshImport.decrypt": "Descifrar"
 }

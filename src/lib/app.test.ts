@@ -1,7 +1,7 @@
 // app.svelte.ts: kasa, profiller, sekmeler, bölmeler, çoklu komut, oturum kaydı ve bağlantı yaşam döngüsü
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearMocks } from "@tauri-apps/api/mocks";
-import type { Profile } from "./api";
+import type { ConnectResult, Profile } from "./api";
 import { OSC7_HOOK } from "./shell";
 import { LEGACY_SNIPPETS_KEY, type Snippet } from "./snippets";
 import { deferred, disposeApp, loadApp, settle, type AppCtx } from "./test-utils";
@@ -77,7 +77,14 @@ describe("kasa", () => {
     await a.initVault();
     expect(a.app.vault).toBe("unlocked");
 
+    // Oturum içinde kilitlenince anahtarlıkla otomatik açılmaz: ana parola gerekir
     a.vaultLocked();
+    expect(a.remember.lockedInSession).toBe(true);
+    await a.initVault();
+    expect(a.app.vault).toBe("locked");
+    expect(a.io.of("vault_unlock_remembered")).toHaveLength(1);
+
+    a.remember.lockedInSession = false; // yeni uygulama açılışı gibi
     a.io.handlers.vault_unlock_remembered = () => Promise.reject("err.vault.rememberStale");
     await a.initVault();
     expect(a.app.vault).toBe("locked");
@@ -136,6 +143,26 @@ describe("kasa", () => {
     a.app.vault = "locked";
     a.lockVault();
     expect(a.io.of("vault_lock")).toHaveLength(1);
+  });
+
+  it("vaultLocked: profil düzenleyici, ayarlar ve bağlantı soruları kapanır; kilitliyken soru açılmaz", async () => {
+    await a.vaultOpened();
+    a.app.editor = { profile: prof("p1") };
+    a.app.settingsOpen = true;
+    a.io.handlers.ssh_connect = () => ({ status: "hostKeyUnknown", host: "h", port: 22, keyType: "ssh-ed25519", fingerprint: "SHA256:x" });
+    const pending = a.connectSsh({ host: "h", port: 22, username: "u", auth: "password" } as never, "u@h");
+    await settle();
+    expect(a.prompt.current?.type).toBe("hostKeyUnknown");
+    a.vaultLocked();
+    expect(a.app.editor).toBeNull();
+    expect(a.app.settingsOpen).toBe(false);
+    expect(a.prompt.current).toBeNull();
+    expect(await pending).toBeNull();
+    // Kilitliyken gelen yeni soru hiç gösterilmez
+    const again = a.connectSsh({ host: "h", port: 22, username: "u", auth: "password" } as never, "u@h");
+    await settle();
+    expect(a.prompt.current).toBeNull();
+    expect(await again).toBeNull();
   });
 
   it("vaultLocked olayı yalnızca açık kasada işlenir", () => {
@@ -1336,5 +1363,132 @@ describe("eşzamanlılık ve savunmacı korumalar", () => {
     a.closeTab(t1.id);
     expect(a.app.order).toEqual([t2.id]);
     expect(a.app.tabs.map((t) => t.id)).toEqual([t2.id]);
+  });
+});
+
+describe("denetim düzeltmeleri", () => {
+  it("aynı profile eşzamanlı bağlanan iki bölmeden biri kapanırsa paylaşılan bağlantı kapatılmaz", async () => {
+    a.openLocal(null);
+    const t = tab();
+    const d = deferred<ConnectResult>();
+    a.io.handlers.ssh_connect = () => d.promise;
+    const pA = a.splitPane(t)!;
+    const pB = a.splitPane(t)!;
+    const A = a.openInPane(t, pA, { kind: "ssh", profile: prof("p1") });
+    const B = a.openInPane(t, pB, { kind: "ssh", profile: prof("p1") });
+    a.closePane(t, pA.id);
+    d.resolve({ status: "connected", connId: "c1" });
+    expect(await A).toBe(false);
+    expect(await B).toBe(true);
+    await settle();
+    expect(a.io.of("ssh_connect")).toHaveLength(1);
+    expect(a.io.of("ssh_disconnect")).toEqual([]);
+    expect(pB.source).toMatchObject({ kind: "ssh", connId: "c1" });
+  });
+
+  it("SSH sekmesi yeniden bağlanınca aynı bağlantıyı paylaşan SFTP sekmesi de yeni bağlantıya geçer", async () => {
+    const t = await sshTab();
+    await a.openProfile(prof("p1"), "sftp");
+    const s = tab();
+    expect(s.connId).toBe("c1");
+    a.io.handlers.ssh_connect = () => ({ status: "connected", connId: "c2" });
+    a.handleSshClosed({ connId: "c1", reason: "EOF" });
+    await vi.advanceTimersByTimeAsync(2000);
+    await settle();
+    expect(t.connId).toBe("c2");
+    expect(s.connId).toBe("c2");
+    expect(a.app.connections.c1).toBeUndefined();
+  });
+
+  it("tek başına SFTP sekmesi kopunca kendisi yeniden bağlanır", async () => {
+    a.io.handlers.ssh_connect = () => ({ status: "connected", connId: "c1" });
+    await a.openProfile(prof("p1"), "sftp");
+    const s = tab();
+    a.io.handlers.ssh_connect = () => ({ status: "connected", connId: "c2" });
+    a.handleSshClosed({ connId: "c1", reason: "EOF" });
+    expect(s.reconnect).not.toBeNull();
+    await vi.advanceTimersByTimeAsync(2000);
+    await settle();
+    expect(s.connId).toBe("c2");
+  });
+
+  it("sekme yeniden bağlanırken kasa kilitliyse deneme hakkı harcanmaz", async () => {
+    const t = await sshTab();
+    a.io.handlers.ssh_connect = () => Promise.reject("ağ hatası");
+    a.app.vault = "locked";
+    a.handleSshClosed({ connId: "c1", reason: "EOF" });
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(a.io.of("ssh_connect")).toHaveLength(1);
+    expect(t.reconnect).toMatchObject({ attempt: 1 });
+    a.app.vault = "unlocked";
+    a.io.handlers.ssh_connect = () => ({ status: "connected", connId: "c2" });
+    await vi.advanceTimersByTimeAsync(2000);
+    await settle();
+    expect(t.connId).toBe("c2");
+  });
+
+  describe("bölme bağlantısının yeniden kurulması", () => {
+    async function paneOnConn() {
+      a.app.profiles = [prof("p1")];
+      a.openLocal(null);
+      const t = tab();
+      a.io.handlers.ssh_connect = () => ({ status: "connected", connId: "c9" });
+      await a.launchInNewPane(t, { kind: "ssh", profile: prof("p1") });
+      a.io.handlers.ssh_connect = () => ({ status: "connected", connId: "c10" });
+      return { t, p: t.panes[1] };
+    }
+
+    it("kasa kilitliyken beklenir (profiller boşalsa da vazgeçilmez); açılınca bağlanır", async () => {
+      const { p } = await paneOnConn();
+      a.handleSshClosed({ connId: "c9", reason: "EOF" });
+      a.app.vault = "locked";
+      a.app.profiles = [];
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(a.io.of("ssh_connect")).toHaveLength(1);
+      a.app.vault = "unlocked";
+      await vi.advanceTimersByTimeAsync(5000);
+      await settle();
+      expect(p.source).toMatchObject({ kind: "ssh", connId: "c10" });
+    });
+
+    it("restartPane bekleyen denemeyi hemen başlatır, ikinci bağlantı açmaz", async () => {
+      const { t, p } = await paneOnConn();
+      a.handleSshClosed({ connId: "c9", reason: "EOF" });
+      a.restartPane(t, p);
+      await settle();
+      expect(a.io.of("ssh_connect")).toHaveLength(2);
+      expect(p.source).toMatchObject({ kind: "ssh", connId: "c10" });
+    });
+  });
+
+  it("bağlanırken sekme kapatılırsa açık parola diyaloğu iptal edilir", async () => {
+    a.app.vault = "unlocked";
+    a.io.handlers.ssh_connect = () => ({ status: "needSecret", kind: "password", hop: "target" });
+    const done = a.openProfile(prof("p1"), "ssh");
+    await settle();
+    expect(a.prompt.current).toMatchObject({ type: "secret" });
+    a.closeTab(tab().id);
+    expect(a.prompt.current).toBeNull();
+    await done;
+    expect(a.io.of("ssh_connect")).toHaveLength(1);
+  });
+
+  it("localStorage yazılamazsa sekme açma ve izleme ayarı bozulmaz", async () => {
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new DOMException("dolu", "QuotaExceededError");
+    });
+    const t = await sshTab();
+    expect(() => a.toggleFollow(t)).not.toThrow();
+    expect(a.app.recent).toEqual(["p1"]);
+  });
+
+  it("moveTab sınır dışı dizinleri yok sayar", () => {
+    a.openLocal(null);
+    a.openLocal(null);
+    const order = [...a.app.order];
+    a.moveTab(5, 0);
+    a.moveTab(0, 5);
+    a.moveTab(-1, 0);
+    expect(a.app.order).toEqual(order);
   });
 });

@@ -77,5 +77,6 @@
   "profile.forwardAgent": "تمرير وكيل SSH (-A)",
   "profile.compression": "الضغط (-C)",
   "profile.keepaliveSecs": "فترة KeepAlive (بالثواني)",
-  "profile.keepaliveHelp": "فارغ = 30 ثانية افتراضيًا، 0 = معطّل، 5–3600 ثانية."
+  "profile.keepaliveHelp": "فارغ = 30 ثانية افتراضيًا، 0 = معطّل، 5–3600 ثانية.",
+  "profile.keepaliveRange": "أدخل 0 أو عددًا صحيحًا بين 5 و3600."
 }

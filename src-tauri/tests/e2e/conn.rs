@@ -39,7 +39,8 @@ async fn concurrent_connections_independent_shells() {
             sh.write(&format!("echo kabuk-{i}-isareti\n"));
         }
         for (i, sh) in shells.iter().enumerate() {
-            sh.wait_for(format!("\r\nkabuk-{i}-isareti\r\n").as_bytes()).await;
+            sh.wait_for(format!("\r\nkabuk-{i}-isareti\r\n").as_bytes())
+                .await;
         }
         for (i, sh) in shells.iter().enumerate() {
             let out = sh.out.lock().unwrap().clone();
@@ -98,7 +99,9 @@ async fn multiple_shells_and_resize() {
 #[ignore = "e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored"]
 async fn large_and_binary_output() {
     const N: u32 = 400_000;
-    let expected: Vec<u8> = (1..=N).flat_map(|i| format!("{i}\r\n").into_bytes()).collect();
+    let expected: Vec<u8> = (1..=N)
+        .flat_map(|i| format!("{i}\r\n").into_bytes())
+        .collect();
     let tail = format!("\r\n{N}\r\n").into_bytes();
     for b in backends().await {
         let c = connect_ok(&req(&b)).await;
@@ -106,12 +109,17 @@ async fn large_and_binary_output() {
         sh.write(&format!("seq 1 {N}\n"));
         wait_until("seq çıktısının sonu", || {
             let out = sh.out.lock().unwrap();
-            out.len() >= expected.len() && find(&out[out.len().saturating_sub(4096)..], &tail).is_some()
+            out.len() >= expected.len()
+                && find(&out[out.len().saturating_sub(4096)..], &tail).is_some()
         })
         .await;
         let out = std::mem::take(&mut *sh.out.lock().unwrap());
         let start = find(&out, b"\n1\r\n2\r\n").expect("seq başlangıcı") + 1;
-        assert!(out.len() >= start + expected.len(), "{}: çıktı eksik", b.name);
+        assert!(
+            out.len() >= start + expected.len(),
+            "{}: çıktı eksik",
+            b.name
+        );
         assert!(
             out[start..start + expected.len()] == expected[..],
             "{}: çıktı bozuk ya da sırasız",
@@ -140,7 +148,9 @@ async fn keepalive_detects_silent_server() {
         proxy.freeze();
         let reason = wait_event(&closed, "connId", &c).await["reason"].clone();
         assert!(
-            reason.as_str().is_some_and(|r| r.starts_with("err.ssh.lost")),
+            reason
+                .as_str()
+                .is_some_and(|r| r.starts_with("err.ssh.lost")),
             "{}: {reason}",
             b.name
         );
@@ -167,14 +177,20 @@ async fn connect_errors() {
     // Kapalı port: hemen hata.
     let res = connect(&with("port", free_port().into())).await;
     assert!(
-        res.as_ref().is_err_and(|e| e.starts_with("err.ssh.connect|")),
+        res.as_ref()
+            .is_err_and(|e| e.starts_with("err.ssh.connect|")),
         "{}",
         show(&res)
     );
 
     // Çözümlenemeyen ad (.invalid hiçbir zaman çözülmez).
     let res = connect(&with("host", "xaxa-e2e-yok.invalid".into())).await;
-    assert!(res.as_ref().is_err_and(|e| e.starts_with("err.ssh.connect|") || e == "err.ssh.timeout"), "{}", show(&res));
+    assert!(
+        res.as_ref()
+            .is_err_and(|e| e.starts_with("err.ssh.connect|") || e == "err.ssh.timeout"),
+        "{}",
+        show(&res)
+    );
 
     // Bağlantıyı kabul edip hiç konuşmayan sunucu: zaman aşımı.
     let silent = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -234,11 +250,22 @@ async fn auth_rejections() {
             let mut r = req(&b);
             r["auth"] = "agent".into();
             let res = connect(&r).await;
-            assert!(failed(&res, "err.ssh.agentConnect|"), "{}: {}", b.name, show(&res));
+            assert!(
+                failed(&res, "err.ssh.agentConnect|"),
+                "{}: {}",
+                b.name,
+                show(&res)
+            );
         }
-        let res = connect(&key_req(&b, &work_dir().join("yok").to_string_lossy(), None)).await;
+        let res = connect(&key_req(
+            &b,
+            &work_dir().join("yok").to_string_lossy(),
+            None,
+        ))
+        .await;
         assert!(
-            res.as_ref().is_err_and(|e| e.starts_with("err.ssh.keyFileRead|")),
+            res.as_ref()
+                .is_err_and(|e| e.starts_with("err.ssh.keyFileRead|")),
             "{}",
             show(&res)
         );
@@ -322,7 +349,10 @@ async fn agent_auth() {
 #[ignore = "e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored"]
 async fn user_known_hosts_read_only() {
     let file = home_dir().join(".ssh").join("known_hosts");
-    let (known, stale_srv) = (in_process(Opts::default()).await, in_process(Opts::default()).await);
+    let (known, stale_srv) = (
+        in_process(Opts::default()).await,
+        in_process(Opts::default()).await,
+    );
     let stale = PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519).unwrap();
     let text = add_known_host(
         "# kullanıcı dosyası\n",
@@ -332,7 +362,14 @@ async fn user_known_hosts_read_only() {
         false,
     )
     .unwrap();
-    let text = add_known_host(&text, &stale_srv.host, stale_srv.port, stale.public_key(), false).unwrap();
+    let text = add_known_host(
+        &text,
+        &stale_srv.host,
+        stale_srv.port,
+        stale.public_key(),
+        false,
+    )
+    .unwrap();
     std::fs::write(&file, &text).unwrap();
     let in_vault = |b: &Backend| {
         let pattern = host_pattern(&b.host, b.port);
@@ -344,7 +381,10 @@ async fn user_known_hosts_read_only() {
 
     let res = connect(&req(&known)).await;
     let Ok(ConnectResult::Connected { conn_id }) = res else {
-        panic!("kullanıcı dosyasındaki anahtar güvenilir olmalı: {}", show(&res));
+        panic!(
+            "kullanıcı dosyasındaki anahtar güvenilir olmalı: {}",
+            show(&res)
+        );
     };
     disconnect(&conn_id).await;
     assert!(!in_vault(&known), "kasaya kopyalanmamalı");
@@ -379,7 +419,10 @@ async fn user_known_hosts_read_only() {
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored"]
 async fn proxy_jump_key_auth_and_host_prompts() {
-    let (jump, target) = (in_process(Opts::default()).await, in_process(Opts::default()).await);
+    let (jump, target) = (
+        in_process(Opts::default()).await,
+        in_process(Opts::default()).await,
+    );
     let jump_profile = save_profile(&jump, None, Some(&jump.key));
     let mut r = req(&target);
     r["jumpProfileId"] = jump_profile.as_str().into();
@@ -401,9 +444,17 @@ async fn proxy_jump_key_auth_and_host_prompts() {
         assert!(asked.len() <= 2, "{asked:?}");
     };
     assert_eq!(asked, [jump.port, target.port]);
-    std::fs::write(target.server.as_ref().unwrap().root.join("hedef-isareti"), "").unwrap();
+    std::fs::write(
+        target.server.as_ref().unwrap().root.join("hedef-isareti"),
+        "",
+    )
+    .unwrap();
     let s = Sftp(conn_id.clone());
-    assert!(s.names(&s.home().await).await.contains(&"hedef-isareti".to_string()));
+    assert!(
+        s.names(&s.home().await)
+            .await
+            .contains(&"hedef-isareti".to_string())
+    );
     disconnect(&conn_id).await;
 
     // Çoklu atlama: hedef <- nested <- jump_profile zinciri bağlanır.
@@ -489,10 +540,70 @@ async fn server_stats() {
             assert_eq!(second.uptime, 1001);
         } else {
             assert!(!first.hostname.is_empty() && first.cores > 0, "{first:?}");
-            assert!(first.mem_total > 0 && first.mem_used <= first.mem_total, "{first:?}");
+            assert!(
+                first.mem_total > 0 && first.mem_used <= first.mem_total,
+                "{first:?}"
+            );
             assert!(second.uptime >= first.uptime);
         }
         disconnect(&c).await;
         assert!(get(&c).await.is_err());
+    }
+}
+
+/// ssh-copy-id: açık anahtar uzak `~/.ssh/authorized_keys` dosyasına bir kez eklenir (tekrar eklemez),
+/// klasör/dosya izinleri sıkıdır; geçersiz yol ve anahtar komut çalıştırılmadan reddedilir.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored"]
+async fn ssh_copy_id_appends_once() {
+    let dir = local_temp();
+    let key =
+        russh::keys::PrivateKey::random(&mut rand::rng(), russh::keys::Algorithm::Ed25519).unwrap();
+    let line = key.public_key().to_openssh().unwrap();
+    let pub_path = dir.join("id_test.pub");
+    std::fs::write(&pub_path, format!("{line}\n")).unwrap();
+    let bad = dir.join("bozuk.pub");
+    std::fs::write(&bad, "ssh-ed25519 bozuk; rm -rf ~\n").unwrap();
+    let copy = |c: &str, p: &str| crate::keygen::ssh_copy_id(app().state(), c.into(), p.into());
+
+    for b in backends().await {
+        let c = connect_ok(&req(&b)).await;
+        let s = Sftp(c.clone());
+        let ssh_dir = format!("{}/.ssh", s.home().await.trim_end_matches('/'));
+        for _ in 0..2 {
+            copy(&c, &pub_path.to_string_lossy()).await.unwrap();
+        }
+        let text = s.read(&format!("{ssh_dir}/authorized_keys")).await.unwrap();
+        assert_eq!(
+            text.lines().filter(|l| *l == line).count(),
+            1,
+            "{}: {text}",
+            b.name
+        );
+        let perms = |name: &str, list: &[crate::types::FileEntry]| {
+            list.iter()
+                .find(|e| e.name == name)
+                .and_then(|e| e.perms)
+                .map(|p| p & 0o777)
+        };
+        let home_list = s.list(&s.home().await).await.unwrap();
+        assert_eq!(perms(".ssh", &home_list), Some(0o700), "{}", b.name);
+        let ssh_list = s.list(&ssh_dir).await.unwrap();
+        assert_eq!(
+            perms("authorized_keys", &ssh_list),
+            Some(0o600),
+            "{}",
+            b.name
+        );
+
+        assert_eq!(copy(&c, "  ").await, Err("err.fs.invalidPath".into()));
+        assert_eq!(
+            copy(&c, &bad.to_string_lossy()).await,
+            Err("err.keygen.invalidPubKey".into())
+        );
+        let missing = copy(&c, &dir.join("yok.pub").to_string_lossy()).await;
+        assert!(missing.is_err_and(|e| e.starts_with("err.fs.read|")));
+        disconnect(&c).await;
     }
 }
