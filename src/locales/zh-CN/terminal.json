@@ -56,6 +56,8 @@
   "terminal.layoutGrid": "{cols} 列 × {rows} 行",
   "terminal.layoutMain": "大窗格 + {count}",
   "terminal.newPane": "新终端",
+  "terminal.openInPane": "在此窗格中打开…",
+  "terminal.chooseSource": "选择…",
   "terminal.layoutSingle": "单窗格",
   "terminal.layoutHides": "将隐藏的终端：{count}",
   "terminal.hiddenPanes": "已隐藏：{count}",

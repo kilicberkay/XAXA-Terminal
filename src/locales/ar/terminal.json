@@ -61,6 +61,8 @@
   "terminal.layoutGrid": "{cols} أعمدة × {rows} صفوف",
   "terminal.layoutMain": "جزء كبير + {count}",
   "terminal.newPane": "طرفية جديدة",
+  "terminal.openInPane": "فتح في هذا الجزء…",
+  "terminal.chooseSource": "اختيار…",
   "terminal.layoutSingle": "جزء واحد",
   "terminal.layoutHides": "الطرفيات التي ستُخفى: {count}",
   "terminal.hiddenPanes": "مخفية: {count}",

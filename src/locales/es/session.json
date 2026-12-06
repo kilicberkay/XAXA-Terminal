@@ -7,6 +7,7 @@
   "session.localTitle": "Terminal local",
   "session.forwardsTitle": "Redirección de puertos",
   "session.maxPanes": "Puedes abrir hasta {max} paneles",
+  "session.profileMissing": "La sesión de este panel se eliminó",
   "session.splitNeedsConnection": "La conexión debe estar abierta para dividir",
   "session.unsafeFolder": "Este nombre de carpeta no se puede enviar al terminal",
   "session.openTerminalFirst": "Abre primero un terminal",

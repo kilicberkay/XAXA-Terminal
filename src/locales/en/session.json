@@ -7,6 +7,7 @@
   "session.localTitle": "Local terminal",
   "session.forwardsTitle": "Port forwarding",
   "session.maxPanes": "You can open up to {max} panes",
+  "session.profileMissing": "The session for this pane was deleted",
   "session.splitNeedsConnection": "The connection must be open to split",
   "session.unsafeFolder": "This folder name can't be sent to the terminal",
   "session.openTerminalFirst": "Open a terminal first",

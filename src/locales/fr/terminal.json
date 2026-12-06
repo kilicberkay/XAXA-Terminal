@@ -56,6 +56,8 @@
   "terminal.layoutGrid": "{cols} colonnes × {rows} lignes",
   "terminal.layoutMain": "Grand volet + {count}",
   "terminal.newPane": "Nouveau terminal",
+  "terminal.openInPane": "Ouvrir dans ce volet…",
+  "terminal.chooseSource": "Choisir…",
   "terminal.layoutSingle": "Volet unique",
   "terminal.layoutHides": "Terminaux à masquer : {count}",
   "terminal.hiddenPanes": "Masqués : {count}",

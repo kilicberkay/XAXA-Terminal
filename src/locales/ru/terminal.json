@@ -56,6 +56,8 @@
   "terminal.layoutGrid": "Столбцов: {cols} × строк: {rows}",
   "terminal.layoutMain": "Большая панель + {count}",
   "terminal.newPane": "Новый терминал",
+  "terminal.openInPane": "Открыть в этой панели…",
+  "terminal.chooseSource": "Выбрать…",
   "terminal.layoutSingle": "Одна панель",
   "terminal.layoutHides": "Будет скрыто терминалов: {count}",
   "terminal.hiddenPanes": "Скрыто: {count}",

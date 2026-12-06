@@ -15,6 +15,7 @@
     connectTab,
     focusPane,
     markExited,
+    openInPane,
     openSearch,
     RECONNECT_TRIES,
     reconnectNow,
@@ -38,6 +39,7 @@
   import { has, isRtl, t } from "../lib/i18n.svelte";
   import { errorText, toast } from "../lib/toast.svelte";
   import ContextMenu, { type MenuItem } from "./fm/ContextMenu.svelte";
+  import { launchItems } from "./launchItems";
   import Icon from "./Icon.svelte";
 
   let { tab, pane }: { tab: Tab; pane: Pane } = $props();
@@ -220,8 +222,16 @@
   const multi = $derived(app.multiExec && pane.joined);
   const focused = $derived(tab.focusedPane === pane.id);
   const status = $derived(tabStatus(tab));
-  const lost = $derived(tab.kind === "ssh" && status === "closed");
-  const header = $derived(tab.panes.length > 1 || app.multiExec || pane.logging);
+  /** Bölme sekmenin kaynağını (kabuk, bağlantı, seri port) kullanıyor; kendi kaynağı varsa sekmenin bağlantı durumu ilgilendirmez */
+  const ownSource = $derived(pane.source ?? null);
+  const isSsh = $derived(ownSource ? ownSource.kind === "ssh" : tab.kind === "ssh");
+  const lost = $derived(
+    ownSource
+      ? ownSource.kind === "ssh" && app.connections[ownSource.connId]?.status !== "connected"
+      : tab.kind === "ssh" && status === "closed",
+  );
+  // Kendi kaynağı olan bölmede başlık hep görünür: sekme adı başka bir kabuğu/sunucuyu gösterebilir
+  const header = $derived(tab.panes.length > 1 || app.multiExec || pane.logging || !!pane.source);
 
   // ---- Arama ----
   // Dekorasyon renkleri #RRGGBB olmalı: birincil renk koyu terminal zemini üzerine önceden karıştırıldı
@@ -386,6 +396,13 @@
         { label: t("terminal.splitRow"), icon: "split-h", sep: true, run: () => splitPane(tab, "row") },
         { label: t("terminal.splitCol"), icon: "split-v", run: () => splitPane(tab, "col") },
       );
+    if (tab.kind !== "serial")
+      items.push({
+        label: t("terminal.openInPane"),
+        icon: "terminal",
+        // Menü kapanınca aynı yerde başlatıcı açılır
+        run: () => (menu = { x, y, items: launchItems((target) => void openInPane(tab, pane, target)) }),
+      });
     if (tab.panes.length > 1)
       items.push({ label: t(tab.zoomed ? "terminal.restorePane" : "terminal.zoomPane"), icon: "maximize", run: () => toggleZoom(tab) });
     menu = { x, y, items };
@@ -465,7 +482,7 @@
       });
       t.onData((d) => sendInput(pane, d));
       // OSC 7 (file://host/yol): uzak kabuğun klasörü dosya panelince izlenir; yerel sekmelerde şimdilik yok
-      if (tab.kind === "ssh")
+      if (isSsh)
         t.parser.registerOscHandler(7, (data) => {
           const cwd = parseOsc7(data);
           if (cwd && cwd !== pane.cwd) setPaneCwd(pane, cwd);
@@ -534,20 +551,27 @@
       const out = (b: Uint8Array) => {
         if (!disposed) t.write(b);
       };
+      // Bölmenin bağlantısı kuruluyor: kabuk bağlantı bitince (bileşen yeniden kurulunca) açılır
+      if (pane.connecting) return;
+      const src = pane.source;
       try {
         const id =
-          tab.kind === "ssh"
-            ? await api.sshOpenShell(tab.connId!, t.cols, t.rows, out)
-            : tab.kind === "serial" && tab.serial
-              ? await api.serialOpen(tab.serial.port, tab.serial.baud, out)
-              : await api.localOpen(tab.shell, null, t.cols, t.rows, out);
+          src?.kind === "local"
+            ? await api.localOpen(src.shell, null, t.cols, t.rows, out)
+            : src?.kind === "ssh"
+              ? await api.sshOpenShell(src.connId, t.cols, t.rows, out)
+              : tab.kind === "ssh"
+                ? await api.sshOpenShell(tab.connId!, t.cols, t.rows, out)
+                : tab.kind === "serial" && tab.serial
+                  ? await api.serialOpen(tab.serial.port, tab.serial.baud, out)
+                  : await api.localOpen(tab.shell, null, t.cols, t.rows, out);
         if (disposed) {
           api.termClose(id).catch(() => {});
           return;
         }
         openedId = id;
         setPaneTerm(pane, id);
-        if (tab.kind === "ssh") runStartupCommand(tab, id);
+        if (!src && tab.kind === "ssh") runStartupCommand(tab, id);
         sent = { cols: t.cols, rows: t.rows };
         refit(); // açılış sırasında boyut değiştiyse
       } catch (e) {
@@ -670,7 +694,7 @@
           {t("terminal.join")}
         </label>
       {/if}
-      <span class="min-w-0 flex-1 truncate font-mono" dir="auto">{tab.title} #{tab.panes.indexOf(pane) + 1}</span>
+      <span class="min-w-0 flex-1 truncate font-mono" dir="auto">{pane.source?.title ?? tab.title} #{tab.panes.indexOf(pane) + 1}</span>
       {#if tab.panes.length > 1}
         <button
           type="button"
@@ -841,7 +865,11 @@
     <div class="pointer-events-none absolute inset-0 z-10 ring-1 ring-primary-500/50 ring-inset"></div>
   {/if}
 
-  {#if tab.reconnect}
+  {#if pane.connecting}
+    <div class="dark absolute inset-0 z-20 grid place-items-center bg-black/55 text-sm text-fg-2">
+      <span class="flex items-center gap-2" role="status"><Icon name="refresh" size={14} class="animate-spin" />{t("terminal.connecting")}</span>
+    </div>
+  {:else if tab.reconnect && !ownSource}
     <div class="absolute inset-x-0 bottom-6 z-20 flex justify-center px-4">
       <div class="toast items-center py-2 pe-2 text-fg-2">
         <Icon name="refresh" size={14} class="animate-spin text-muted" />
@@ -863,7 +891,7 @@
         <button type="button" class="btn btn-sm" onclick={() => cancelReconnect(tab)}>{t("terminal.cancel")}</button>
       </div>
     </div>
-  {:else if tab.connecting && tab.connId}
+  {:else if tab.connecting && tab.connId && !ownSource}
     <div class="dark absolute inset-0 z-20 grid place-items-center bg-black/55 text-sm text-fg-2">
       <span class="flex items-center gap-2"><Icon name="refresh" size={14} class="animate-spin" />{t("terminal.reconnecting")}</span>
     </div>
@@ -875,10 +903,10 @@
         <button
           type="button"
           class="btn btn-primary btn-sm ms-1"
-          onclick={() => (lost ? connectTab(tab) : restartPane(tab, pane))}
+          onclick={() => (lost && !ownSource ? connectTab(tab) : restartPane(tab, pane))}
         >
           <Icon name="refresh" size={14} />
-          {tab.kind === "local" ? t("terminal.restart") : t("terminal.reconnect")}
+          {lost ? t("terminal.reconnect") : t("terminal.restart")}
         </button>
       </div>
     </div>
@@ -886,5 +914,8 @@
 </div>
 
 {#if menu}
-  <ContextMenu x={menu.x} y={menu.y} items={menu.items} onclose={closeMenu} />
+  <!-- Başlatıcı aynı yerde yeni öğelerle açılır: konum ve ilk odak yeniden hesaplansın -->
+  {#key menu}
+    <ContextMenu x={menu.x} y={menu.y} items={menu.items} onclose={closeMenu} />
+  {/key}
 {/if}

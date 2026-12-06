@@ -7,6 +7,7 @@
   "session.localTitle": "Terminal local",
   "session.forwardsTitle": "Redirection de ports",
   "session.maxPanes": "Vous pouvez ouvrir jusqu’à {max} volets",
+  "session.profileMissing": "La session de ce volet a été supprimée",
   "session.splitNeedsConnection": "La connexion doit être ouverte pour diviser",
   "session.unsafeFolder": "Ce nom de dossier ne peut pas être envoyé au terminal",
   "session.openTerminalFirst": "Ouvrez d’abord un terminal",

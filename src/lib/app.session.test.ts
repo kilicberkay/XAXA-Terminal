@@ -235,6 +235,36 @@ describe("geri yükleme", () => {
     ]);
   });
 
+  it("bölme kaynakları saklanır ve geri yüklenir; SSH bölmesi sekmeden sonra bağlanır, silinmiş profil sekmenin kaynağına düşer", async () => {
+    const debian = { id: "wsl:Debian", name: "Debian", path: "wsl.exe", args: [] };
+    a.app.shells = [debian];
+    await unlock([prof("p1")]);
+    a.openLocal(null);
+    a.launchInNewPane(tab(), { kind: "local", shell: debian });
+    a.io.handlers.ssh_connect = () => ({ status: "connected", connId: "c1" });
+    await a.launchInNewPane(tab(), { kind: "ssh", profile: prof("p1") });
+    await persist();
+    const raw = saved().tabs[0];
+    expect(raw.sources).toEqual([null, { kind: "local", shell: "wsl:Debian" }, { kind: "ssh", profileId: "p1" }]);
+    expect(JSON.stringify(raw)).not.toContain("example");
+
+    await disposeApp(a);
+    a = await loadApp();
+    store([{ ...raw, sources: [null, { kind: "local", shell: "wsl:Debian" }, { kind: "ssh", profileId: "p1" }, { kind: "ssh", profileId: "yok" }], panes: 4, layout: { cols: 2, rows: 2 } }]);
+    a.app.shells = [debian];
+    a.io.handlers.ssh_connect = () => ({ status: "connected", connId: "c2" });
+    await unlock([prof("p1")]);
+    const t = tab();
+    expect(t.panes.map((p) => p.source?.kind ?? null)).toEqual([null, "local", "ssh", null]);
+    expect(t.panes[2]).toMatchObject({ connecting: false, source: { connId: "c2", profileId: "p1" } });
+  });
+
+  it("bozuk kaynak kaydı yok sayılır", async () => {
+    store([{ kind: "local", shell: null, panes: 2, layout: { cols: 2, rows: 1 }, sources: [{ kind: "ssh" }, "x"] }]);
+    await unlock();
+    expect(tab().panes.map((p) => p.source ?? null)).toEqual([null, null]);
+  });
+
   it("seri port sekmesi aygıt ve hızla saklanır; aygıt takılı değilse geri yüklenmez", async () => {
     await unlock();
     a.openSerial("/dev/ttyUSB0", 115200);
