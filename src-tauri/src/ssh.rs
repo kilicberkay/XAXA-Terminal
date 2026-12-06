@@ -1216,6 +1216,13 @@ impl Hop {
         }
         let config = Arc::new(client::Config {
             window_size: 16 * 1024 * 1024,
+            // Atlama oturumu iç oturumun ~32 KiB'lik paketlerini taşır; varsayılan 32 KiB sınırında her biri
+            // ikiye bölünür (ProxyJump aktarımı ~%36 yavaş, benchmarks/findings/03-ssh.md). russh 65535 üstünü önermez.
+            maximum_packet_size: if self.label == HOP_JUMP {
+                65535
+            } else {
+                32 * 1024
+            },
             keepalive_interval,
             keepalive_max: 3,
             nodelay: true,
@@ -1954,6 +1961,7 @@ async fn shell_reader(
     mut early: VecDeque<ChannelMsg>,
     on_data: Channel,
     close_tx: tokio::sync::watch::Sender<bool>,
+    flow: Arc<term::Flow>,
 ) {
     use term::{FLUSH_INTERVAL, FLUSH_MAX_BYTES};
 
@@ -1969,10 +1977,13 @@ async fn shell_reader(
         }
         crate::session_log::tee(&id, buf);
         let chunk = std::mem::replace(buf, Vec::with_capacity(FLUSH_MAX_BYTES));
+        flow.sent(chunk.len());
         on_data.send(InvokeResponseBody::Raw(chunk)).is_ok()
     };
 
     loop {
+        // xterm geride kaldıysa kanal okunmaz: russh penceresi dolar, sunucu göndermeyi keser.
+        flow.wait().await;
         tokio::select! {
             biased;
             msg = async {
@@ -2119,6 +2130,7 @@ pub async fn ssh_open_shell(
     let (close_tx, close_rx) = tokio::sync::watch::channel(false);
     let id = Terminals::new_id();
     let close_for_reader = close_tx.clone();
+    let flow = terms.flow(&id);
     terms.insert(
         id.clone(),
         Arc::new(SshTerm {
@@ -2135,6 +2147,7 @@ pub async fn ssh_open_shell(
         early,
         on_data,
         close_for_reader,
+        flow,
     ));
     Ok(id)
 }

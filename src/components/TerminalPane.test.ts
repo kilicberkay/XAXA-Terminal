@@ -131,6 +131,25 @@ describe("TerminalPane — giriş ve çıkış", () => {
     expect(term.text()).toContain("merhaba dünya");
   });
 
+  it("akış denetimi: xterm işledikçe baytlar 128 KiB adımlarla term_ack ile bildirilir", async () => {
+    const { ipc, term, outputs } = await mountLocal({ term_ack: () => undefined });
+    const chunk = new Uint8Array(64 * 1024).buffer as ArrayBuffer;
+    outputs[0].onmessage(chunk);
+    outputs[0].onmessage(chunk);
+    outputs[0].onmessage(chunk);
+    // xterm henüz işlemedi: onay yok
+    expect(ipc.argsOf("term_ack")).toEqual([]);
+    term.flushWrites();
+    // 192 KiB işlendi: 128 KiB'ı geçince bir kez, birikenle birlikte bildirilir
+    expect(ipc.argsOf("term_ack")).toEqual([{ termId: "t1", bytes: 128 * 1024 }]);
+    outputs[0].onmessage(chunk);
+    term.flushWrites();
+    expect(ipc.argsOf("term_ack")).toEqual([
+      { termId: "t1", bytes: 128 * 1024 },
+      { termId: "t1", bytes: 128 * 1024 },
+    ]);
+  });
+
   it("local_open çözülmeden önce gelen ilk çıktı termId atanınca yazılır (DA1 yanıtı kaybolmaz)", async () => {
     let resolveOpen!: (id: string) => void;
     let out!: Output;

@@ -1,8 +1,9 @@
 //! Yerel ve SSH terminallerinin ortak kayıt defteri. Uygulayıcılar `TermHandle`'ı gerçekler,
 //! `Terminals::insert` ile kaydeder ve süreç/kanal bittiğinde `finished` çağırır.
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
@@ -20,6 +21,75 @@ pub trait TermHandle: Send + Sync {
 #[derive(Default)]
 pub struct Terminals {
     inner: Mutex<HashMap<String, Arc<dyn TermHandle>>>,
+    flows: Mutex<HashMap<String, Arc<Flow>>>,
+}
+
+/// Akış denetimi: webview'a gönderilip xterm'in henüz işlemediği bayt sayısı. Okuyucular `FLOW_HIGH`
+/// üstünde bekler; böylece hızlı çıktı (ör. `yes`) webview belleğini şişirmez, xterm'in 50 MB yazma
+/// sınırında parça düşmez ve geri basınç kabuğa/sunucuya ulaşır. Ön yüz işlenen baytları `term_ack` ile bildirir.
+#[derive(Default)]
+pub struct Flow {
+    /// Onaylanmamış bayt sayısı
+    unacked: Mutex<usize>,
+    closed: AtomicBool,
+    cv: Condvar,
+    notify: tokio::sync::Notify,
+}
+
+pub const FLOW_HIGH: usize = 4 * 1024 * 1024;
+/// Onay hiç gelmezse (ör. kaybolan IPC) terminal donmasın: bu süreden sonra beklemeden gönderilir.
+const FLOW_STALL: Duration = Duration::from_secs(2);
+
+impl Flow {
+    fn over(&self, unacked: usize) -> bool {
+        !self.closed.load(Ordering::Acquire) && unacked > FLOW_HIGH
+    }
+
+    pub fn sent(&self, n: usize) {
+        *self.unacked.lock().unwrap() += n;
+    }
+
+    pub fn ack(&self, n: usize) {
+        let mut u = self.unacked.lock().unwrap();
+        *u = u.saturating_sub(n);
+        self.cv.notify_all();
+        self.notify.notify_waiters();
+    }
+
+    fn close(&self) {
+        let _u = self.unacked.lock().unwrap();
+        self.closed.store(true, Ordering::Release);
+        self.cv.notify_all();
+        self.notify.notify_waiters();
+    }
+
+    /// İş parçacığı okuyucuları için (yerel PTY).
+    pub fn wait_blocking(&self) {
+        let deadline = Instant::now() + FLOW_STALL;
+        let mut u = self.unacked.lock().unwrap();
+        while self.over(*u) {
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return;
+            }
+            u = self.cv.wait_timeout(u, left).unwrap().0;
+        }
+    }
+
+    /// Async okuyucular için (SSH).
+    pub async fn wait(&self) {
+        let deadline = tokio::time::Instant::now() + FLOW_STALL;
+        loop {
+            // notified() kontrolden önce oluşturulur: arada gelen onay kaçmaz.
+            let notified = self.notify.notified();
+            if !self.over(*self.unacked.lock().unwrap()) {
+                return;
+            }
+            if tokio::time::timeout_at(deadline, notified).await.is_err() {
+                return;
+            }
+        }
+    }
 }
 
 impl Terminals {
@@ -29,6 +99,16 @@ impl Terminals {
 
     pub fn insert(&self, id: String, handle: Arc<dyn TermHandle>) {
         self.inner.lock().unwrap().insert(id, handle);
+    }
+
+    /// Okuyucunun bekleyeceği akış denetimi kaydı; terminal kapanınca bekleyen okuyucu serbest kalır.
+    pub fn flow(&self, id: &str) -> Arc<Flow> {
+        self.flows
+            .lock()
+            .unwrap()
+            .entry(id.to_string())
+            .or_default()
+            .clone()
     }
 
     pub fn contains(&self, id: &str) -> bool {
@@ -45,10 +125,16 @@ impl Terminals {
     }
 
     fn remove(&self, id: &str) -> Option<Arc<dyn TermHandle>> {
+        if let Some(f) = self.flows.lock().unwrap().remove(id) {
+            f.close();
+        }
         self.inner.lock().unwrap().remove(id)
     }
 
     pub fn close_all(&self) {
+        for (_, f) in self.flows.lock().unwrap().drain() {
+            f.close();
+        }
         let handles: Vec<Arc<dyn TermHandle>> =
             self.inner.lock().unwrap().drain().map(|(_, h)| h).collect();
         for h in handles {
@@ -128,6 +214,14 @@ pub fn term_write_raw(
     data: Vec<u8>,
 ) -> CmdResult<()> {
     terms.get(&term_id)?.write(&data)
+}
+
+/// xterm'in işlediği bayt sayısı (akış denetimi). Bilinmeyen terminal sessizce yok sayılır.
+#[tauri::command]
+pub fn term_ack(terms: State<'_, Terminals>, term_id: String, bytes: usize) {
+    if let Some(f) = terms.flows.lock().unwrap().get(&term_id) {
+        f.ack(bytes);
+    }
 }
 
 #[tauri::command(async)]
@@ -264,6 +358,56 @@ mod tests {
         let fake = Arc::new(Fake::default());
         app.state::<Terminals>().insert(id.clone(), fake.clone());
         (id, fake)
+    }
+
+    #[test]
+    fn flow_blocks_over_budget_until_ack_or_close() {
+        let flow = Arc::new(Flow::default());
+        flow.sent(FLOW_HIGH);
+        let t = Instant::now();
+        flow.wait_blocking(); // sınırda beklemez
+        assert!(t.elapsed() < Duration::from_millis(100));
+
+        flow.sent(1);
+        let f = flow.clone();
+        let acker = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(50));
+            f.ack(1);
+        });
+        let t = Instant::now();
+        flow.wait_blocking();
+        let waited = t.elapsed();
+        acker.join().unwrap();
+        assert!(waited >= Duration::from_millis(40), "{waited:?}");
+        assert!(waited < FLOW_STALL, "{waited:?}");
+
+        // Fazla onay sayacı eksiye düşürmez; kapanınca bekleme biter.
+        flow.ack(usize::MAX);
+        flow.sent(FLOW_HIGH + 1);
+        flow.close();
+        let t = Instant::now();
+        flow.wait_blocking();
+        assert!(t.elapsed() < Duration::from_millis(100));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn flow_async_wait_has_stall_limit() {
+        let flow = Flow::default();
+        flow.sent(FLOW_HIGH + 1);
+        let t = tokio::time::Instant::now();
+        flow.wait().await; // onay gelmezse FLOW_STALL sonra devam eder
+        assert_eq!(t.elapsed(), FLOW_STALL);
+
+        let flow = Arc::new(Flow::default());
+        flow.sent(FLOW_HIGH + 1);
+        let f = flow.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+            f.ack(FLOW_HIGH);
+        });
+        let t = tokio::time::Instant::now();
+        flow.wait().await;
+        assert_eq!(t.elapsed(), Duration::from_millis(10));
     }
 
     #[test]

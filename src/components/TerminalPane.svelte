@@ -80,6 +80,8 @@
 
   let { tab, pane }: { tab: Tab; pane: Pane } = $props();
 
+  /** Akış denetimi onay adımı; arka uç sınırı (term.rs FLOW_HIGH, 4 MiB) bunun çok üstünde */
+  const ACK_STEP = 128 * 1024;
   const BASE_FONT = '"Geist Mono Variable", ui-monospace, monospace';
   function xtermFont(): string {
     const custom = settings.fontFamily.trim();
@@ -722,10 +724,20 @@
       // local_open / ssh_open_shell id'yi döndürmeden önce gelen ilk çıktı (ör. fish'in DA1 sorgusu)
       // tamponlanır: term.write() termId atanmadan çalışırsa xterm'in otomatik yanıtı (onData) boşa düşer.
       let earlyOut: Uint8Array[] | null = [];
+      // Akış denetimi: xterm'in işlediği baytlar parça parça arka uca bildirilir (term_ack)
+      let processed = 0;
+      const write = (b: Uint8Array) =>
+        t.write(b, () => {
+          processed += b.length;
+          if (processed >= ACK_STEP && openedId && !disposed) {
+            api.termAck(openedId, processed).catch(() => {});
+            processed = 0;
+          }
+        });
       const out = (b: Uint8Array) => {
         if (disposed) return;
         if (earlyOut) earlyOut.push(b);
-        else t.write(b);
+        else write(b);
       };
       // Bölmenin bağlantısı kuruluyor: kabuk bağlantı bitince (bileşen yeniden kurulunca) açılır
       if (pane.connecting) return;
@@ -752,7 +764,7 @@
         setPaneTerm(pane, id);
         const buffered = earlyOut;
         earlyOut = null;
-        for (const chunk of buffered) t.write(chunk);
+        for (const chunk of buffered) write(chunk);
         if (!src && tab.kind === "ssh") runStartupCommand(tab, id);
         sent = size;
         refit(); // açılış sırasında boyut değiştiyse
