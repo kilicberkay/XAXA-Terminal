@@ -68,6 +68,7 @@ const cases: Case[] = [
   ["localShells", [], "local_shells", {}],
   ["termWrite", ["t1", "ls\r"], "term_write", { termId: "t1", data: "ls\r" }],
   ["termWriteRaw", ["t1", [0x7f, 0xff]], "term_write_raw", { termId: "t1", data: [0x7f, 0xff] }],
+  ["termAck", ["t1", 131072], "term_ack", { termId: "t1", bytes: 131072 }],
   ["termResize", ["t1", 80, 24], "term_resize", { termId: "t1", cols: 80, rows: 24 }],
   ["termClose", ["t1"], "term_close", { termId: "t1" }],
   ["sshConnect", [req], "ssh_connect", { req }],
