@@ -83,8 +83,14 @@ export class Terminal {
   paste(text: string): void {
     this.type(text.replace(/\r?\n/g, "\r"));
   }
-  write(d: string | Uint8Array): void {
+  /** Yazma geri çağrıları gerçek xterm gibi sonradan (flushWrites ile) çalışır */
+  pendingWriteCallbacks: (() => void)[] = [];
+  write(d: string | Uint8Array, cb?: () => void): void {
     this.writes.push(d);
+    if (cb) this.pendingWriteCallbacks.push(cb);
+  }
+  flushWrites(): void {
+    for (const cb of this.pendingWriteCallbacks.splice(0)) cb();
   }
   focus(): void {
     this.focusCount++;

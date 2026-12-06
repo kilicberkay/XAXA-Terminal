@@ -492,6 +492,7 @@ fn local_open_sync<R: Runtime>(
         pid,
     });
     app.state::<Terminals>().insert(id.clone(), handle.clone());
+    let flow = app.state::<Terminals>().flow(&id);
 
     let log_id = id.clone();
     let reader_handle = handle.clone();
@@ -514,6 +515,9 @@ fn local_open_sync<R: Runtime>(
     std::thread::spawn(move || {
         term::forward_coalesced(chunk_rx, |chunk| {
             crate::session_log::tee(&log_id, &chunk);
+            // xterm geride kaldıysa bekler: kuyruk dolar, okuyucu durur, kabuk PTY'de yavaşlar.
+            flow.wait_blocking();
+            flow.sent(chunk.len());
             if on_data.send(InvokeResponseBody::Raw(chunk)).is_err() {
                 // Webview kanalı kapandı: kabuk sahipsiz çalışmasın; waiter `finished` çağırır.
                 reader_handle.close();
