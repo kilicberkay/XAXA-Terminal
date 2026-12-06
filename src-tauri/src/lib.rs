@@ -31,14 +31,10 @@ const START_MINIMIZED_MARKER: &str = "start-minimized";
 #[derive(Default)]
 struct CloseToTray(AtomicBool);
 
-/// Yalnızca olumlu sonuç saklanır: oturum açılışında (--autostart) uygulama panelden önce başlayabilir;
-/// "yok" kalıcı saklanırsa sonradan kaydolan tepsi hiç görülmez.
+/// Sonuç saklanmaz: oturum açılışında (--autostart) panel uygulamadan sonra gelebilir, panel sonradan
+/// kapanabilir de (XPL-02). Tepsi yokken pencere gizlenirse uygulamaya ulaşılamaz; çağrı en çok 250 ms.
 #[cfg(target_os = "linux")]
 fn tray_host_available() -> bool {
-    static FOUND: AtomicBool = AtomicBool::new(false);
-    if FOUND.load(Ordering::Relaxed) {
-        return true;
-    }
     use glib::variant::ToVariant;
     use gtk::{gio, glib};
 
@@ -46,26 +42,21 @@ fn tray_host_available() -> bool {
         return false;
     };
     let watcher = "org.kde.StatusNotifierWatcher";
-    let found = bus
-        .call_sync(
-            Some(watcher),
-            "/StatusNotifierWatcher",
-            "org.freedesktop.DBus.Properties",
-            "Get",
-            Some(&(watcher, "IsStatusNotifierHostRegistered").to_variant()),
-            None,
-            gio::DBusCallFlags::NO_AUTO_START,
-            250,
-            gio::Cancellable::NONE,
-        )
-        .ok()
-        .and_then(|reply| reply.get::<(glib::Variant,)>())
-        .and_then(|(property,)| property.get::<bool>())
-        .unwrap_or(false);
-    if found {
-        FOUND.store(true, Ordering::Relaxed);
-    }
-    found
+    bus.call_sync(
+        Some(watcher),
+        "/StatusNotifierWatcher",
+        "org.freedesktop.DBus.Properties",
+        "Get",
+        Some(&(watcher, "IsStatusNotifierHostRegistered").to_variant()),
+        None,
+        gio::DBusCallFlags::NO_AUTO_START,
+        250,
+        gio::Cancellable::NONE,
+    )
+    .ok()
+    .and_then(|reply| reply.get::<(glib::Variant,)>())
+    .and_then(|(property,)| property.get::<bool>())
+    .unwrap_or(false)
 }
 
 #[cfg(not(target_os = "linux"))]
@@ -323,15 +314,18 @@ pub fn run() {
             sftp::init(app.handle());
             external_edit::cleanup(app.handle());
             sftp::clean_drag_cache(app.handle());
-            let start_min = should_start_minimized(app.handle()) && tray_host_available();
-            if start_min {
-                let _ = set_close_to_tray(
+            // Tepsi kurulamazsa pencere gizli kalmaz: aksi halde uygulamaya ulaşılamaz (XPL-01).
+            let in_tray = should_start_minimized(app.handle())
+                && tray_host_available()
+                && set_close_to_tray(
                     app.handle().clone(),
                     true,
                     "Show XAXA".into(),
                     "Quit".into(),
-                );
-            } else {
+                )
+                .is_ok()
+                && app.tray_by_id(MAIN_TRAY).is_some();
+            if !in_tray {
                 show_main_window(app.handle());
             }
             Ok(())
