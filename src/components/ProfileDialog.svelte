@@ -1,7 +1,17 @@
 <script lang="ts">
   import { tick, untrack } from "svelte";
   import { open as openFile } from "@tauri-apps/plugin-dialog";
-  import { api, PROFILE_COLORS, type AuthMethod, type ForwardKind, type GeneratedKey, type Profile, type ProfileColor } from "../lib/api";
+  import {
+    api,
+    PROFILE_COLORS,
+    type AuthMethod,
+    type ForwardKind,
+    type GeneratedKey,
+    type Profile,
+    type ProfileColor,
+    type Protocol,
+    type ProxyKind,
+  } from "../lib/api";
   import { app, COLOR_CLASS, loadProfiles, openProfile } from "../lib/app.svelte";
   import { parsePort } from "./fm/util";
   import { has, isRtl, t } from "../lib/i18n.svelte";
@@ -39,14 +49,39 @@
     destHost: string;
     destPort: string;
   }
+  const DEFAULT_PORT: Record<Protocol, number> = {
+    ssh: 22,
+    ftp: 21,
+    ftps: 990,
+    ftpes: 21,
+    telnet: 23,
+  };
+  const STANDARD_PORTS = new Set([22, 21, 990, 23]);
+
+  const PROTOCOLS: { value: Protocol; key: string; fallback: string }[] = [
+    { value: "ssh", key: "profile.protocolSsh", fallback: "SSH" },
+    { value: "ftp", key: "profile.protocolFtp", fallback: "FTP" },
+    { value: "ftps", key: "profile.protocolFtps", fallback: "FTPS (Implicit TLS)" },
+    { value: "ftpes", key: "profile.protocolFtpes", fallback: "FTPES (Explicit TLS)" },
+    { value: "telnet", key: "profile.protocolTelnet", fallback: "Telnet" },
+  ];
+
+  const initProtocol: Protocol = src?.protocol ?? "ssh";
+
   const form = () => ({
     name: src?.name ?? "",
     group: src?.group ?? "",
+    protocol: initProtocol,
     host: src?.host ?? "",
-    port: (src?.port ?? 22) as number | null,
+    port: (src?.port ?? DEFAULT_PORT[initProtocol]) as number | null,
     username: src?.username ?? "",
     auth: src?.auth ?? ("password" as AuthMethod),
     keyPath: src?.keyPath ?? "",
+    certPath: src?.certPath ?? "",
+    proxyKind: (src?.proxy?.kind ?? "") as ProxyKind | "",
+    proxyHost: src?.proxy?.host ?? "",
+    proxyPort: (src?.proxy?.port ?? null) as number | null,
+    proxyUsername: src?.proxy?.username ?? "",
     /** "" = atlama yok */
     jump: src?.jumpProfileId ?? "",
     /** "" = renk yok */
@@ -78,7 +113,8 @@
           src?.tunnels?.length ||
           src?.forwardAgent ||
           src?.keepaliveSecs != null ||
-          src?.compression
+          src?.compression ||
+          src?.proxy
         ),
     ),
   );
@@ -90,10 +126,28 @@
 
   const initialSnapshot = untrack(() => JSON.stringify(form()));
 
+  const isSsh = $derived(f.protocol === "ssh");
+  const isFtp = $derived(f.protocol === "ftp" || f.protocol === "ftps" || f.protocol === "ftpes");
+  const canSaveSecret = $derived(isFtp || (isSsh && f.auth !== "agent"));
+
   const dirty = $derived.by(() => {
     const { id: _, ...rest } = f;
-    return JSON.stringify(rest) !== initialSnapshot || (saveSecret && secret.length > 0);
+    return JSON.stringify(rest) !== initialSnapshot || (canSaveSecret && saveSecret && secret.length > 0);
   });
+
+  function onProtocolChange(next: Protocol): void {
+    const prevPort = f.port;
+    f.protocol = next;
+    if (prevPort == null || STANDARD_PORTS.has(prevPort)) {
+      f.port = DEFAULT_PORT[next];
+    }
+  }
+
+  function onProxyKindChange(next: ProxyKind | ""): void {
+    f.proxyKind = next;
+    if (next === "http" && (f.proxyPort == null || f.proxyPort === 1080)) f.proxyPort = 8080;
+    else if (next === "socks5" && (f.proxyPort == null || f.proxyPort === 8080)) f.proxyPort = 1080;
+  }
 
   const tunnelInvalid = (r: TunnelRow): boolean =>
     !r.bindHost.trim() ||
@@ -158,8 +212,12 @@
     }
     return false;
   };
-  const jumpOptions = $derived(app.profiles.filter((p) => p.id !== f.id && (!createsJumpCycle(p.id) || p.id === f.jump)));
-  const secretLabel = $derived(t(f.auth === "key" ? "profile.passphrase" : "profile.password"));
+  const jumpOptions = $derived(
+    app.profiles.filter(
+      (p) => p.id !== f.id && ((!p.protocol || p.protocol === "ssh") || p.id === f.jump) && (!createsJumpCycle(p.id) || p.id === f.jump),
+    ),
+  );
+  const secretLabel = $derived(t(isSsh && f.auth === "key" ? "profile.passphrase" : "profile.password"));
 
   const groups = $derived([...new Set(app.profiles.map((p) => p.group?.trim()).filter((g) => !!g))].sort());
 
@@ -168,20 +226,35 @@
     name: !f.name.trim() ? t("profile.nameRequired") : f.name.trim().length > 100 ? t("profile.nameTooLong", { max: 100 }) : "",
     host: !f.host.trim() ? t("profile.hostRequired") : /\s/.test(f.host.trim()) ? t("profile.hostSpaces") : "",
     port: Number.isInteger(f.port) && f.port! >= 1 && f.port! <= 65535 ? "" : t("profile.portRange"),
-    username: f.username.trim() ? "" : t("profile.usernameRequired"),
-    keyPath: f.auth === "key" && !f.keyPath.trim() ? t("profile.keyFileRequired") : "",
+    username: isSsh && !f.username.trim() ? t("profile.usernameRequired") : "",
+    keyPath: isSsh && f.auth === "key" && !f.keyPath.trim() ? t("profile.keyFileRequired") : "",
     secret:
-      f.auth !== "agent" && saveSecret && !secret
+      canSaveSecret && saveSecret && !secret
         ? tr("profile.secretRequired", "Password is required when saving to vault")
         : "",
+    proxyHost:
+      isSsh && f.proxyKind
+        ? !f.proxyHost.trim()
+          ? t("profile.hostRequired")
+          : /\s/.test(f.proxyHost.trim())
+            ? t("profile.hostSpaces")
+            : ""
+        : "",
+    proxyPort:
+      isSsh && f.proxyKind
+        ? Number.isInteger(f.proxyPort) && f.proxyPort! >= 1 && f.proxyPort! <= 65535
+          ? ""
+          : t("profile.portRange")
+        : "",
     keepaliveSecs:
+      !isSsh ||
       f.keepaliveSecs == null ||
       f.keepaliveSecs === 0 ||
       (Number.isInteger(f.keepaliveSecs) && f.keepaliveSecs >= 5 && f.keepaliveSecs <= 3600)
         ? ""
         : tr("profile.keepaliveRange", "Enter 0 or a whole number between 5 and 3600."),
-    startupCommand: f.startupCommand.trim().length > 500 ? t("profile.startupTooLong", { max: 500 }) : "",
-    tunnels: f.tunnels.some(tunnelInvalid) ? t("profile.tunnelInvalid") : "",
+    startupCommand: isSsh && f.startupCommand.trim().length > 500 ? t("profile.startupTooLong", { max: 500 }) : "",
+    tunnels: isSsh && f.tunnels.some(tunnelInvalid) ? t("profile.tunnelInvalid") : "",
   });
   const err = (k: keyof typeof errors) => (tried ? errors[k] : "");
 
@@ -212,6 +285,19 @@
     }
   }
 
+  async function browseCert(): Promise<void> {
+    try {
+      const path = await openFile({
+        title: tr("profile.chooseCert", "Choose SSH certificate"),
+        multiple: false,
+        directory: false,
+      });
+      if (typeof path === "string") f.certPath = path;
+    } catch (e) {
+      toast(errorText(e), "error");
+    }
+  }
+
   let saveError = $state<string | null>(null);
   let discardBannerEl = $state<HTMLDivElement>();
 
@@ -226,7 +312,9 @@
     if (busy) return;
     tried = true;
     saveError = null;
-    if (errors.keepaliveSecs || errors.startupCommand || errors.tunnels) moreOpen = true; // hata kapalı bölümde kalmasın
+    if (errors.proxyHost || errors.proxyPort || errors.keepaliveSecs || errors.startupCommand || errors.tunnels) {
+      moreOpen = true; // hata kapalı bölümde kalmasın
+    }
     if (Object.values(errors).some(Boolean)) {
       requestAnimationFrame(() => {
         document.querySelector<HTMLElement>('#profile-form [aria-invalid="true"]')?.focus();
@@ -235,32 +323,46 @@
     }
     busy = true;
     try {
+      const proxy =
+        isSsh && f.proxyKind
+          ? {
+              kind: f.proxyKind,
+              host: f.proxyHost.trim(),
+              port: f.proxyPort!,
+              username: f.proxyUsername.trim() || null,
+            }
+          : null;
       const saved = await api.profileSave({
         id: f.id,
         name: f.name.trim(),
         group: f.group.trim() || null,
+        protocol: f.protocol,
         host: f.host.trim(),
         port: f.port!,
-        username: f.username.trim(),
-        auth: f.auth,
-        keyPath: f.auth === "key" ? f.keyPath.trim() : null,
-        jumpProfileId: f.jump || null,
+        username: f.protocol === "telnet" ? "" : f.username.trim(),
+        auth: isSsh ? f.auth : "password",
+        keyPath: isSsh && f.auth === "key" ? f.keyPath.trim() : null,
+        certPath: isSsh && f.auth === "key" ? f.certPath.trim() || null : null,
+        proxy,
+        jumpProfileId: isSsh ? f.jump || null : null,
         color: f.color || null,
         favorite: f.favorite,
-        startupCommand: f.startupCommand.trim() || null,
-        forwardAgent: f.forwardAgent,
-        keepaliveSecs: f.keepaliveSecs,
-        compression: f.compression,
-        tunnels: f.tunnels.map((r) => ({
-          kind: r.kind,
-          bindHost: r.bindHost.trim(),
-          bindPort: parsePort(r.bindPort)!,
-          destHost: r.kind === "dynamic" ? null : r.destHost.trim(),
-          destPort: r.kind === "dynamic" ? null : parsePort(r.destPort),
-        })),
+        startupCommand: isSsh ? f.startupCommand.trim() || null : null,
+        forwardAgent: isSsh ? f.forwardAgent : false,
+        keepaliveSecs: isSsh ? f.keepaliveSecs : null,
+        compression: isSsh ? f.compression : false,
+        tunnels: isSsh
+          ? f.tunnels.map((r) => ({
+              kind: r.kind,
+              bindHost: r.bindHost.trim(),
+              bindPort: parsePort(r.bindPort)!,
+              destHost: r.kind === "dynamic" ? null : r.destHost.trim(),
+              destPort: r.kind === "dynamic" ? null : parsePort(r.destPort),
+            }))
+          : [],
       });
       f.id = saved.id; // gizli bilgi kaydı başarısız olursa tekrar denemede kopya oluşmasın
-      if (saveSecret && secret && f.auth !== "agent") await api.secretSet(saved.id, secret);
+      if (saveSecret && secret && canSaveSecret) await api.secretSet(saved.id, secret);
       secret = "";
       confirmDiscard = false;
       toast(t("profile.saved"), "success");
@@ -355,6 +457,25 @@
         {#each groups as g (g)}<option value={g}></option>{/each}
       </datalist>
     </div>
+    <div class="col-span-6">
+      <label class="label" for="pf-protocol">{tr("profile.protocol", "Protocol")}</label>
+      <select
+        id="pf-protocol"
+        class="field"
+        value={f.protocol}
+        onchange={(e) => onProtocolChange(e.currentTarget.value as Protocol)}
+      >
+        {#each PROTOCOLS as p (p.value)}
+          <option value={p.value}>{tr(p.key, p.fallback)}</option>
+        {/each}
+      </select>
+      {#if f.protocol === "ftp" || f.protocol === "telnet"}
+        <p class="mt-1 flex items-center gap-1.5 text-xs text-warning" role="status">
+          <Icon name="alert" size={13} class="shrink-0" />
+          <span>{t("profile.unencryptedWarning")}</span>
+        </p>
+      {/if}
+    </div>
     <div class="col-span-4">
       <label class="label" for="pf-host">{t("profile.host")}</label>
       <input
@@ -384,106 +505,125 @@
       />
       {#if err("port")}<p id="pf-port-err" class="field-error">{err("port")}</p>{/if}
     </div>
-    <div class="col-span-6">
-      <label class="label" for="pf-user">{t("profile.username")}</label>
-      <input
-        id="pf-user"
-        class="field font-mono"
-        dir="ltr"
-        bind:value={f.username}
-        spellcheck="false"
-        autocomplete="off"
-        aria-invalid={!!err("username")}
-        aria-describedby={err("username") ? "pf-user-err" : undefined}
-      />
-      {#if err("username")}<p id="pf-user-err" class="field-error">{err("username")}</p>{/if}
-    </div>
-
-    <div class="col-span-6">
-      <label class="label" for="pf-jump">{t("profile.jump")}</label>
-      <select id="pf-jump" class="field" bind:value={f.jump} aria-describedby="pf-jump-help">
-        <option value="">{t("profile.jumpNone")}</option>
-        {#each jumpOptions as p (p.id)}
-          <option value={p.id}>{p.name} ({p.username}@{p.host})</option>
-        {/each}
-      </select>
-      <p id="pf-jump-help" class="help">
-        {t("profile.jumpHelp")}
-      </p>
-    </div>
-
-    <div class="col-span-6">
-      <span class="label" id="pf-auth">{t("profile.auth")}</span>
-      <div class="segmented" role="group" aria-labelledby="pf-auth">
-        {#each AUTHS as a (a.value)}
-          <button type="button" class="segment" aria-pressed={f.auth === a.value} onclick={() => (f.auth = a.value)}>
-            {t(a.key)}
-          </button>
-        {/each}
-      </div>
-      {#if f.auth === "agent"}<p class="help">{t("profile.agentHelp")}</p>{/if}
-    </div>
-
-    {#if f.auth === "key"}
+    {#if f.protocol !== "telnet"}
       <div class="col-span-6">
-        <label class="label" for="pf-key">{t("profile.keyFile")}</label>
-        <div class="flex gap-2">
-          <input
-            id="pf-key"
-            class="field font-mono text-xs"
-            dir="ltr"
-            bind:value={f.keyPath}
-            placeholder="~/.ssh/id_ed25519"
-            spellcheck="false"
-            aria-invalid={!!err("keyPath")}
-            aria-describedby={err("keyPath") ? "pf-key-err" : undefined}
-          />
-          <button type="button" class="btn shrink-0" onclick={browse}>{t("profile.browse")}</button>
-          <button type="button" class="btn shrink-0" aria-expanded={keygenOpen} onclick={() => (keygenOpen = !keygenOpen)}>
-            <Icon name="key" size={14} />{t("profile.generateKey")}
-          </button>
-        </div>
-        {#if keygenOpen}
-          <div class="mt-2 space-y-2 rounded-lg border border-line bg-wash p-3">
-            <p class="help mt-0">{t("profile.generateHelp")}</p>
-            <div>
-              <label class="label" for="pf-keyname">{t("profile.keyName")}</label>
-              <input id="pf-keyname" class="field font-mono text-xs" dir="ltr" bind:value={keyName} maxlength="64" spellcheck="false" />
-            </div>
-            <PasswordInput id="pf-keypass" label={t("profile.keyPassphraseOptional")} bind:value={keyPass} autocomplete="new-password" />
-            <div class="flex justify-end">
-              <button type="button" class="btn btn-primary btn-sm" disabled={keygenBusy || !keyName.trim()} onclick={generateKey}>
-                {t("profile.createKey")}
-              </button>
-            </div>
-          </div>
-        {/if}
-        {#if generated}
-          <div class="mt-2 space-y-1.5 rounded-lg border border-line p-3 text-xs" role="status">
-            <div class="flex items-center justify-between gap-2">
-              <span class="font-medium text-fg-strong">{t("profile.publicKey")}</span>
-              <button type="button" class="btn btn-sm" onclick={copyPublicKey}><Icon name="copy" size={12} />{t("profile.copyPublicKey")}</button>
-            </div>
-            <p class="font-mono break-all text-fg-2 select-text" dir="ltr">{generated.publicKey}</p>
-            <p class="font-mono text-muted" dir="ltr">{generated.fingerprint}</p>
-            <p class="help">{t("profile.publicKeyHelp")}</p>
-          </div>
-        {/if}
-        {#if err("keyPath")}<p id="pf-key-err" class="field-error">{err("keyPath")}</p>{/if}
-        {#if isPublicKey}
-          <p class="help flex items-center gap-1.5 text-warn-fg" role="status">
-            <Icon name="alert" size={12} class="text-warn-strong" />
-            {tr("profile.publicKeyWarning", "This looks like a public key (.pub). Select the private key file instead.")}
-          </p>
-        {/if}
+        <label class="label" for="pf-user">{t("profile.username")}</label>
+        <input
+          id="pf-user"
+          class="field font-mono"
+          dir="ltr"
+          bind:value={f.username}
+          placeholder={isFtp ? tr("profile.anonymousPlaceholder", "anonymous") : undefined}
+          spellcheck="false"
+          autocomplete="off"
+          aria-invalid={!!err("username")}
+          aria-describedby={err("username") ? "pf-user-err" : undefined}
+        />
+        {#if err("username")}<p id="pf-user-err" class="field-error">{err("username")}</p>{/if}
       </div>
     {/if}
 
-    {#if f.auth !== "agent"}
+    {#if isSsh}
+      <div class="col-span-6">
+        <label class="label" for="pf-jump">{t("profile.jump")}</label>
+        <select id="pf-jump" class="field" bind:value={f.jump} aria-describedby="pf-jump-help">
+          <option value="">{t("profile.jumpNone")}</option>
+          {#each jumpOptions as p (p.id)}
+            <option value={p.id}>{p.name} ({p.username}@{p.host})</option>
+          {/each}
+        </select>
+        <p id="pf-jump-help" class="help">
+          {t("profile.jumpHelp")}
+        </p>
+      </div>
+
+      <div class="col-span-6">
+        <span class="label" id="pf-auth">{t("profile.auth")}</span>
+        <div class="segmented" role="group" aria-labelledby="pf-auth">
+          {#each AUTHS as a (a.value)}
+            <button type="button" class="segment" aria-pressed={f.auth === a.value} onclick={() => (f.auth = a.value)}>
+              {t(a.key)}
+            </button>
+          {/each}
+        </div>
+        {#if f.auth === "agent"}<p class="help">{t("profile.agentHelp")}</p>{/if}
+      </div>
+
+      {#if f.auth === "key"}
+        <div class="col-span-6">
+          <label class="label" for="pf-key">{t("profile.keyFile")}</label>
+          <div class="flex gap-2">
+            <input
+              id="pf-key"
+              class="field font-mono text-xs"
+              dir="ltr"
+              bind:value={f.keyPath}
+              placeholder="~/.ssh/id_ed25519"
+              spellcheck="false"
+              aria-invalid={!!err("keyPath")}
+              aria-describedby={err("keyPath") ? "pf-key-err" : undefined}
+            />
+            <button type="button" class="btn shrink-0" onclick={browse}>{t("profile.browse")}</button>
+            <button type="button" class="btn shrink-0" aria-expanded={keygenOpen} onclick={() => (keygenOpen = !keygenOpen)}>
+              <Icon name="key" size={14} />{t("profile.generateKey")}
+            </button>
+          </div>
+          {#if keygenOpen}
+            <div class="mt-2 space-y-2 rounded-lg border border-line bg-wash p-3">
+              <p class="help mt-0">{t("profile.generateHelp")}</p>
+              <div>
+                <label class="label" for="pf-keyname">{t("profile.keyName")}</label>
+                <input id="pf-keyname" class="field font-mono text-xs" dir="ltr" bind:value={keyName} maxlength="64" spellcheck="false" />
+              </div>
+              <PasswordInput id="pf-keypass" label={t("profile.keyPassphraseOptional")} bind:value={keyPass} autocomplete="new-password" />
+              <div class="flex justify-end">
+                <button type="button" class="btn btn-primary btn-sm" disabled={keygenBusy || !keyName.trim()} onclick={generateKey}>
+                  {t("profile.createKey")}
+                </button>
+              </div>
+            </div>
+          {/if}
+          {#if generated}
+            <div class="mt-2 space-y-1.5 rounded-lg border border-line p-3 text-xs" role="status">
+              <div class="flex items-center justify-between gap-2">
+                <span class="font-medium text-fg-strong">{t("profile.publicKey")}</span>
+                <button type="button" class="btn btn-sm" onclick={copyPublicKey}><Icon name="copy" size={12} />{t("profile.copyPublicKey")}</button>
+              </div>
+              <p class="font-mono break-all text-fg-2 select-text" dir="ltr">{generated.publicKey}</p>
+              <p class="font-mono text-muted" dir="ltr">{generated.fingerprint}</p>
+              <p class="help">{t("profile.publicKeyHelp")}</p>
+            </div>
+          {/if}
+          {#if err("keyPath")}<p id="pf-key-err" class="field-error">{err("keyPath")}</p>{/if}
+          {#if isPublicKey}
+            <p class="help flex items-center gap-1.5 text-warn-fg" role="status">
+              <Icon name="alert" size={12} class="text-warn-strong" />
+              {tr("profile.publicKeyWarning", "This looks like a public key (.pub). Select the private key file instead.")}
+            </p>
+          {/if}
+        </div>
+        <div class="col-span-6">
+          <label class="label" for="pf-cert">{tr("profile.certPath", "SSH Certificate (optional)")}</label>
+          <div class="flex gap-2">
+            <input
+              id="pf-cert"
+              class="field font-mono text-xs"
+              dir="ltr"
+              bind:value={f.certPath}
+              placeholder={tr("profile.certPathPlaceholder", "~/.ssh/id_ed25519-cert.pub")}
+              spellcheck="false"
+            />
+            <button type="button" class="btn shrink-0" onclick={browseCert}>{t("profile.browse")}</button>
+          </div>
+        </div>
+      {/if}
+    {/if}
+
+    {#if canSaveSecret}
       <div class="col-span-6 space-y-3 rounded-lg border border-line p-3">
         <label class="check">
           <input type="checkbox" bind:checked={saveSecret} />
-          {t(f.auth === "key" ? "profile.savePassphrase" : "profile.savePassword")}
+          {t(isSsh && f.auth === "key" ? "profile.savePassphrase" : "profile.savePassword")}
         </label>
         {#if saveSecret}
           <PasswordInput
@@ -567,104 +707,166 @@
           <input type="checkbox" bind:checked={f.favorite} />
           {t("profile.favorite")}
         </label>
-        <div class="grid grid-cols-2 gap-3">
-          <label class="check">
-            <input type="checkbox" bind:checked={f.forwardAgent} />
-            {tr("profile.forwardAgent", "Forward SSH agent (-A)")}
-          </label>
-          <label class="check">
-            <input type="checkbox" bind:checked={f.compression} />
-            {tr("profile.compression", "Compression (-C)")}
-          </label>
-        </div>
-        <div>
-          <label class="label" for="pf-keepalive">{tr("profile.keepaliveSecs", "KeepAlive interval (seconds)")}</label>
-          <input
-            id="pf-keepalive"
-            class="field w-36 font-mono text-xs"
-            dir="ltr"
-            type="number"
-            min="0"
-            max="3600"
-            placeholder="30"
-            bind:value={f.keepaliveSecs}
-            aria-invalid={!!err("keepaliveSecs")}
-            aria-describedby={err("keepaliveSecs") ? "pf-keepalive-err pf-keepalive-help" : "pf-keepalive-help"}
-          />
-          {#if err("keepaliveSecs")}<p id="pf-keepalive-err" class="field-error" role="alert">{err("keepaliveSecs")}</p>{/if}
-          <p id="pf-keepalive-help" class="help">{tr("profile.keepaliveHelp", "Empty = 30s default, 0 = disabled, 5–3600s.")}</p>
-        </div>
-        <div>
-          <label class="label" for="pf-startup">{t("profile.startupCommand")}</label>
-          <input
-            id="pf-startup"
-            class="field font-mono text-xs"
-            dir="ltr"
-            bind:value={f.startupCommand}
-            placeholder="cd /srv/app && tmux attach"
-            spellcheck="false"
-            autocomplete="off"
-            aria-invalid={!!err("startupCommand")}
-            aria-describedby={err("startupCommand") ? "pf-startup-err pf-startup-help" : "pf-startup-help"}
-          />
-          {#if err("startupCommand")}<p id="pf-startup-err" class="field-error" role="alert">{err("startupCommand")}</p>{/if}
-          <p id="pf-startup-help" class="help">{t("profile.startupHelp")}</p>
-        </div>
-        <fieldset>
-          <legend class="label">{t("profile.tunnels")}</legend>
-          {#each f.tunnels as r, i (i)}
-            <div class="mb-2 flex flex-wrap items-center gap-1.5" dir="ltr">
-              <select class="field w-auto" bind:value={r.kind} aria-label={t("forwards.kind")}>
-                <option value="local">-L</option>
-                <option value="remote">-R</option>
-                <option value="dynamic">-D</option>
-              </select>
-              <input
-                class="field w-20 font-mono text-xs"
-                dir="ltr"
-                inputmode="numeric"
-                bind:value={r.bindPort}
-                placeholder="8080"
-                aria-label={t("profile.tunnelBindPort")}
-                aria-invalid={tried && parsePort(r.bindPort) === null}
-              />
-              {#if r.kind !== "dynamic"}
-                <span class="text-muted" aria-hidden="true">→</span>
-                <input
-                  class="field min-w-0 flex-1 font-mono text-xs"
-                  dir="ltr"
-                  bind:value={r.destHost}
-                  placeholder="localhost"
-                  spellcheck="false"
-                  aria-label={t("profile.tunnelDestHost")}
-                  aria-invalid={tried && !r.destHost.trim()}
-                />
+        {#if isSsh}
+          <div class="space-y-2">
+            <label class="label" for="pf-proxy-kind">{tr("profile.proxy", "Proxy")}</label>
+            <select
+              id="pf-proxy-kind"
+              class="field"
+              value={f.proxyKind}
+              onchange={(e) => onProxyKindChange(e.currentTarget.value as ProxyKind | "")}
+            >
+              <option value="">{tr("profile.proxyNone", "None")}</option>
+              <option value="http">{tr("profile.proxyHttp", "HTTP")}</option>
+              <option value="socks5">{tr("profile.proxySocks5", "SOCKS5")}</option>
+            </select>
+            {#if f.proxyKind}
+              <div class="grid grid-cols-6 gap-2">
+                <div class="col-span-4">
+                  <input
+                    id="pf-proxy-host"
+                    class="field font-mono text-xs"
+                    dir="ltr"
+                    bind:value={f.proxyHost}
+                    placeholder={tr("profile.proxyHost", "Proxy host")}
+                    aria-label={tr("profile.proxyHost", "Proxy host")}
+                    spellcheck="false"
+                    aria-invalid={!!err("proxyHost")}
+                    aria-describedby={err("proxyHost") ? "pf-proxy-host-err" : undefined}
+                  />
+                  {#if err("proxyHost")}<p id="pf-proxy-host-err" class="field-error" role="alert">{err("proxyHost")}</p>{/if}
+                </div>
+                <div class="col-span-2">
+                  <input
+                    id="pf-proxy-port"
+                    class="field font-mono text-xs"
+                    dir="ltr"
+                    type="number"
+                    min="1"
+                    max="65535"
+                    bind:value={f.proxyPort}
+                    placeholder={tr("profile.proxyPort", "Port")}
+                    aria-label={tr("profile.proxyPort", "Port")}
+                    aria-invalid={!!err("proxyPort")}
+                    aria-describedby={err("proxyPort") ? "pf-proxy-port-err" : undefined}
+                  />
+                  {#if err("proxyPort")}<p id="pf-proxy-port-err" class="field-error" role="alert">{err("proxyPort")}</p>{/if}
+                </div>
+                <div class="col-span-6">
+                  <input
+                    id="pf-proxy-user"
+                    class="field font-mono text-xs"
+                    dir="ltr"
+                    bind:value={f.proxyUsername}
+                    maxlength="64"
+                    placeholder={tr("profile.proxyUser", "Username (optional)")}
+                    aria-label={tr("profile.proxyUser", "Username (optional)")}
+                    spellcheck="false"
+                    autocomplete="off"
+                  />
+                </div>
+              </div>
+            {/if}
+          </div>
+          <div class="grid grid-cols-2 gap-3">
+            <label class="check">
+              <input type="checkbox" bind:checked={f.forwardAgent} />
+              {tr("profile.forwardAgent", "Forward SSH agent (-A)")}
+            </label>
+            <label class="check">
+              <input type="checkbox" bind:checked={f.compression} />
+              {tr("profile.compression", "Compression (-C)")}
+            </label>
+          </div>
+          <div>
+            <label class="label" for="pf-keepalive">{tr("profile.keepaliveSecs", "KeepAlive interval (seconds)")}</label>
+            <input
+              id="pf-keepalive"
+              class="field w-36 font-mono text-xs"
+              dir="ltr"
+              type="number"
+              min="0"
+              max="3600"
+              placeholder="30"
+              bind:value={f.keepaliveSecs}
+              aria-invalid={!!err("keepaliveSecs")}
+              aria-describedby={err("keepaliveSecs") ? "pf-keepalive-err pf-keepalive-help" : "pf-keepalive-help"}
+            />
+            {#if err("keepaliveSecs")}<p id="pf-keepalive-err" class="field-error" role="alert">{err("keepaliveSecs")}</p>{/if}
+            <p id="pf-keepalive-help" class="help">{tr("profile.keepaliveHelp", "Empty = 30s default, 0 = disabled, 5–3600s.")}</p>
+          </div>
+          <div>
+            <label class="label" for="pf-startup">{t("profile.startupCommand")}</label>
+            <input
+              id="pf-startup"
+              class="field font-mono text-xs"
+              dir="ltr"
+              bind:value={f.startupCommand}
+              placeholder="cd /srv/app && tmux attach"
+              spellcheck="false"
+              autocomplete="off"
+              aria-invalid={!!err("startupCommand")}
+              aria-describedby={err("startupCommand") ? "pf-startup-err pf-startup-help" : "pf-startup-help"}
+            />
+            {#if err("startupCommand")}<p id="pf-startup-err" class="field-error" role="alert">{err("startupCommand")}</p>{/if}
+            <p id="pf-startup-help" class="help">{t("profile.startupHelp")}</p>
+          </div>
+          <fieldset>
+            <legend class="label">{t("profile.tunnels")}</legend>
+            {#each f.tunnels as r, i (i)}
+              <div class="mb-2 flex flex-wrap items-center gap-1.5" dir="ltr">
+                <select class="field w-auto" bind:value={r.kind} aria-label={t("forwards.kind")}>
+                  <option value="local">-L</option>
+                  <option value="remote">-R</option>
+                  <option value="dynamic">-D</option>
+                </select>
                 <input
                   class="field w-20 font-mono text-xs"
                   dir="ltr"
                   inputmode="numeric"
-                  bind:value={r.destPort}
-                  placeholder="80"
-                  aria-label={t("profile.tunnelDestPort")}
-                  aria-invalid={tried && parsePort(r.destPort) === null}
+                  bind:value={r.bindPort}
+                  placeholder="8080"
+                  aria-label={t("profile.tunnelBindPort")}
+                  aria-invalid={tried && parsePort(r.bindPort) === null}
                 />
-              {/if}
-              <button type="button" class="btn-icon" aria-label={t("profile.removeTunnel")} title={t("profile.removeTunnel")} onclick={() => f.tunnels.splice(i, 1)}>
-                <Icon name="x" size={14} />
-              </button>
-            </div>
-          {/each}
-          {#if err("tunnels")}<p class="field-error" role="alert">{err("tunnels")}</p>{/if}
-          <button
-            type="button"
-            class="btn btn-sm"
-            disabled={f.tunnels.length >= 20}
-            onclick={() => f.tunnels.push({ kind: "local", bindHost: "127.0.0.1", bindPort: "", destHost: "localhost", destPort: "" })}
-          >
-            <Icon name="plus" size={12} />{t("profile.addTunnel")}
-          </button>
-          <p class="help">{t("profile.tunnelsHelp")}</p>
-        </fieldset>
+                {#if r.kind !== "dynamic"}
+                  <span class="text-muted" aria-hidden="true">→</span>
+                  <input
+                    class="field min-w-0 flex-1 font-mono text-xs"
+                    dir="ltr"
+                    bind:value={r.destHost}
+                    placeholder="localhost"
+                    spellcheck="false"
+                    aria-label={t("profile.tunnelDestHost")}
+                    aria-invalid={tried && !r.destHost.trim()}
+                  />
+                  <input
+                    class="field w-20 font-mono text-xs"
+                    dir="ltr"
+                    inputmode="numeric"
+                    bind:value={r.destPort}
+                    placeholder="80"
+                    aria-label={t("profile.tunnelDestPort")}
+                    aria-invalid={tried && parsePort(r.destPort) === null}
+                  />
+                {/if}
+                <button type="button" class="btn-icon" aria-label={t("profile.removeTunnel")} title={t("profile.removeTunnel")} onclick={() => f.tunnels.splice(i, 1)}>
+                  <Icon name="x" size={14} />
+                </button>
+              </div>
+            {/each}
+            {#if err("tunnels")}<p class="field-error" role="alert">{err("tunnels")}</p>{/if}
+            <button
+              type="button"
+              class="btn btn-sm"
+              disabled={f.tunnels.length >= 20}
+              onclick={() => f.tunnels.push({ kind: "local", bindHost: "127.0.0.1", bindPort: "", destHost: "localhost", destPort: "" })}
+            >
+              <Icon name="plus" size={12} />{t("profile.addTunnel")}
+            </button>
+            <p class="help">{t("profile.tunnelsHelp")}</p>
+          </fieldset>
+        {/if}
       </div>
     </details>
   </form>

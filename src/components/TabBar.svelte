@@ -8,6 +8,7 @@
     closeTab,
     closeTabsAfter,
     confirmCloseTabs,
+    connectFtpTab,
     connectTab,
     duplicateTab,
     moveTab,
@@ -26,7 +27,15 @@
 
   const tr = (key: string, fallback: string): string => (has(key) ? t(key) : fallback);
 
-  const ICON: Record<TabKind, IconName> = { local: "terminal", ssh: "server", sftp: "folder", forwards: "network", serial: "usb" };
+  const ICON: Record<TabKind, IconName> = {
+    local: "terminal",
+    ssh: "server",
+    sftp: "folder",
+    ftp: "folder",
+    telnet: "terminal",
+    forwards: "network",
+    serial: "usb",
+  };
   const DOT = { connecting: "bg-warning animate-pulse", connected: "bg-success", closed: "bg-muted" };
 
   const ordered = $derived(app.order.map((id) => app.tabs.find((t) => t.id === id)).filter((t) => t !== undefined));
@@ -144,6 +153,8 @@
     if (tab.kind !== "forwards") items.push({ label: t("tabMenu.duplicate"), icon: "copy", run: () => duplicateTab(tab) });
     if (tab.req && (tab.kind === "ssh" || (tab.kind === "sftp" && tabStatus(tab) === "closed")))
       items.push({ label: t("tabMenu.reconnect"), icon: "refresh", run: () => void connectTab(tab) });
+    else if (tab.kind === "ftp" && tab.ftpReq && tabStatus(tab) === "closed")
+      items.push({ label: t("tabMenu.reconnect"), icon: "refresh", run: () => void connectFtpTab(tab) });
     menu = { x, y, items, opener };
   }
 

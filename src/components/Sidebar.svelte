@@ -82,11 +82,23 @@
     if (conns.some((c) => c.profileId === id && c.status === "connected")) return "connected";
     if (
       conns.some((c) => c.profileId === id && c.status === "connecting") ||
-      app.tabs.some((tab) => tab.req?.profileId === id && tab.connecting)
+      app.tabs.some((tab) => (tab.req?.profileId === id || tab.ftpReq?.profileId === id) && tab.connecting)
     ) {
       return "connecting";
     }
     return null;
+  }
+
+  const DEFAULT_PORT: Record<string, number> = { ssh: 22, ftp: 21, ftpes: 21, ftps: 990, telnet: 23 };
+  const isSshProfile = (p: Profile): boolean => !p.protocol || p.protocol === "ssh";
+  const isFtpProfile = (p: Profile): boolean =>
+    p.protocol === "ftp" || p.protocol === "ftps" || p.protocol === "ftpes";
+
+  function profileSubtitle(p: Profile): string {
+    const proto = p.protocol ?? "ssh";
+    const defPort = DEFAULT_PORT[proto] ?? 22;
+    const hostPort = p.port !== defPort ? `${p.host}:${p.port}` : p.host;
+    return p.username ? `${p.username}@${hostPort}` : hostPort;
   }
 
   function jumpTitle(jumpId: string): string {
@@ -153,7 +165,7 @@
     const map = new Map<string, Profile[]>();
     const favs: Profile[] = [];
     for (const p of app.profiles) {
-      const hay = lower(`${p.name} ${p.username}@${p.host} ${p.group ?? ""}`);
+      const hay = lower(`${p.name} ${p.protocol ?? "ssh"} ${p.username}@${p.host} ${p.group ?? ""}`);
       if (q && !hay.includes(q)) continue;
       const g = p.group?.trim() || UNGROUPED;
       map.set(g, [...(map.get(g) ?? []), p]);
@@ -206,13 +218,20 @@
   }
 
   function openMenu(p: Profile, x: number, y: number, trigger: HTMLElement | null = null): void {
+    const connectItems: MenuItem[] = isSshProfile(p)
+      ? [
+          { icon: "terminal", label: t("sidebar.sshTerminal"), run: () => openProfile(p, "ssh") },
+          { icon: "folder", label: "SFTP", run: () => openProfile(p, "sftp") },
+        ]
+      : isFtpProfile(p)
+        ? [{ icon: "folder", label: (p.protocol ?? "ftp").toUpperCase(), run: () => openProfile(p, "ssh") }]
+        : [{ icon: "terminal", label: "Telnet", run: () => openProfile(p, "ssh") }];
     menu = {
       x,
       y,
       trigger,
       items: [
-        { icon: "terminal", label: t("sidebar.sshTerminal"), run: () => openProfile(p, "ssh") },
-        { icon: "folder", label: "SFTP", run: () => openProfile(p, "sftp") },
+        ...connectItems,
         { icon: "pencil", label: t("sidebar.edit"), run: () => { app.editor = { profile: p }; } },
         { icon: "copy", label: t("sidebar.duplicate"), run: () => duplicate(p) },
         {
@@ -335,6 +354,8 @@
           {#each list as p (p.id)}
             {@const status = profileStatus(p.id)}
             {@const selected = selectedId === p.id}
+            {@const isSsh = isSshProfile(p)}
+            {@const isFtp = isFtpProfile(p)}
             <li
               class="group relative flex items-center rounded-md {selected ? 'bg-accent-soft' : 'hover:bg-wash'}"
               data-selected={selected || undefined}
@@ -389,6 +410,13 @@
                 <span class="min-w-0 flex-1 text-start">
                   <span class="flex items-center gap-1.5">
                     <span class="block truncate leading-5 text-fg">{p.name}</span>
+                    {#if p.protocol && p.protocol !== "ssh"}
+                      <span
+                        class="inline-flex shrink-0 items-center rounded bg-wash px-1 text-[10px] leading-4 font-medium uppercase text-muted"
+                      >
+                        {p.protocol}
+                      </span>
+                    {/if}
                     {#if p.jumpProfileId}
                       <span
                         class="inline-flex shrink-0 items-center rounded bg-wash px-1 text-[10px] leading-4 font-medium text-muted"
@@ -398,7 +426,7 @@
                       </span>
                     {/if}
                   </span>
-                  <span class="block truncate font-mono text-[11px] leading-4 text-muted" dir="ltr">{p.username}@{p.host}{p.port !== 22 ? `:${p.port}` : ""}</span>
+                  <span class="block truncate font-mono text-[11px] leading-4 text-muted" dir="ltr">{profileSubtitle(p)}</span>
                 </span>
               </button>
               <!-- Arka plan satırın rengiyle aynı (yüzey + seçim/üzerine gelme tonu); sol kenar maskeyle solar -->
@@ -407,12 +435,20 @@
                   ? 'bg-[linear-gradient(var(--accent-soft),var(--accent-soft)),linear-gradient(var(--surface),var(--surface))]'
                   : 'bg-[linear-gradient(var(--wash),var(--wash)),linear-gradient(var(--surface),var(--surface))]'}"
               >
-                <button type="button" class="btn-icon size-6" aria-label={t("sidebar.sshTerminalFor", { name: p.name })} title={t("sidebar.sshTerminal")} onclick={() => openProfile(p, "ssh")}>
-                  <Icon name="terminal" size={14} />
+                <button
+                  type="button"
+                  class="btn-icon size-6"
+                  aria-label={isFtp ? `${(p.protocol ?? "ftp").toUpperCase()}: ${p.name}` : isSsh ? t("sidebar.sshTerminalFor", { name: p.name }) : `Telnet: ${p.name}`}
+                  title={isFtp ? (p.protocol ?? "ftp").toUpperCase() : isSsh ? t("sidebar.sshTerminal") : "Telnet"}
+                  onclick={() => openProfile(p, "ssh")}
+                >
+                  <Icon name={isFtp ? "folder" : "terminal"} size={14} />
                 </button>
-                <button type="button" class="btn-icon size-6" aria-label="SFTP: {p.name}" title="SFTP" onclick={() => openProfile(p, "sftp")}>
-                  <Icon name="folder" size={14} />
-                </button>
+                {#if isSsh}
+                  <button type="button" class="btn-icon size-6" aria-label="SFTP: {p.name}" title="SFTP" onclick={() => openProfile(p, "sftp")}>
+                    <Icon name="folder" size={14} />
+                  </button>
+                {/if}
                 <button
                   type="button"
                   class="btn-icon size-6"

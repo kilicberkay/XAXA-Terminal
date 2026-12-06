@@ -53,5 +53,8 @@
   "sshImport.pickPutty": "اختر ملف .reg…",
   "sshImport.mobaMasterPassword": "MobaXterm كلمة المرور الرئيسية (اختياري)",
   "sshImport.mobaMasterPlaceholder": "أدخلها لفك تشفير كلمات مرور MobaXterm.ini",
-  "sshImport.decrypt": "فك التشفير"
+  "sshImport.decrypt": "فك التشفير",
+  "sshImport.sourceWinscp": "WinSCP",
+  "sshImport.pickWinscp": "اختر WinSCP.ini…",
+  "sshImport.emptyWinscp": "اختر ملف WinSCP.ini لاستيراد جلسات SSH وSFTP وFTP."
 }

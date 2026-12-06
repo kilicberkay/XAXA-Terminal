@@ -1,0 +1,1242 @@
+//! FTP / FTPS (implicit) / FTPES (explicit) backend: bağlantı yönetimi, dosya işlemleri ve aktarımlar.
+use std::collections::HashMap;
+use std::path::Path;
+use std::str::FromStr;
+use std::sync::{Arc, Mutex as StdMutex};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
+use rustls::crypto::CryptoProvider;
+use rustls::{DigitallySignedStruct, Error as TlsError, RootCertStore, SignatureScheme};
+use rustls_pki_types::{CertificateDer, ServerName, UnixTime};
+use serde::{Deserialize, Serialize};
+use suppaftp::list::{File as FtpListFile, PosixPexQuery};
+use suppaftp::tokio::{
+    AsyncFtpStream, AsyncRustlsConnector, AsyncRustlsFtpStream, ImplAsyncFtpStream, TokioTlsStream,
+};
+use suppaftp::tokio_rustls::TlsConnector as TokioRustlsConnector;
+use suppaftp::types::{FileType, FtpError};
+use tauri::{AppHandle, Emitter, Manager, State};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::sync::Mutex as AsyncMutex;
+use uuid::Uuid;
+use zeroize::{Zeroize, Zeroizing};
+
+use crate::profiles::{self, Protocol};
+use crate::secrets;
+use crate::types::{CmdResult, EntryKind, FileEntry};
+
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
+const OP_TIMEOUT: Duration = Duration::from_secs(30);
+const QUIT_TIMEOUT: Duration = Duration::from_secs(5);
+const TEXT_LIMIT: u64 = 5 * 1024 * 1024;
+const TRANSFER_CHUNK: usize = 64 * 1024;
+const MAX_RECURSIVE_ENTRIES: usize = 100_000;
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FtpConnectRequest {
+    pub host: String,
+    pub port: u16,
+    pub protocol: Protocol,
+    pub username: String,
+    pub profile_id: Option<String>,
+    pub secret: Option<String>,
+    pub save_secret: bool,
+    #[serde(default)]
+    pub accept_invalid_certs: bool,
+}
+
+impl Drop for FtpConnectRequest {
+    fn drop(&mut self) {
+        self.secret.zeroize();
+    }
+}
+
+enum FtpSession {
+    Plain(AsyncFtpStream),
+    Tls(AsyncRustlsFtpStream),
+}
+
+#[derive(Default)]
+pub struct FtpState {
+    sessions: StdMutex<HashMap<String, Arc<AsyncMutex<FtpSession>>>>,
+}
+
+impl FtpState {
+    fn get_session(&self, conn_id: &str) -> CmdResult<Arc<AsyncMutex<FtpSession>>> {
+        self.sessions
+            .lock()
+            .unwrap()
+            .get(conn_id)
+            .cloned()
+            .ok_or_else(|| crate::err!("err.ftp.notFound"))
+    }
+
+    pub fn drop_all<R: tauri::Runtime>(app: &AppHandle<R>) {
+        let sessions: Vec<Arc<AsyncMutex<FtpSession>>> = app
+            .state::<FtpState>()
+            .sessions
+            .lock()
+            .unwrap()
+            .drain()
+            .map(|(_, s)| s)
+            .collect();
+        drop(sessions);
+    }
+}
+
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+struct TransferProgress<'a> {
+    transfer_id: &'a str,
+    done: u64,
+    total: u64,
+    current: &'a str,
+}
+
+fn emit_progress(app: &AppHandle, transfer_id: &str, done: u64, total: u64, current: &str) {
+    let _ = app.emit(
+        "transfer-progress",
+        TransferProgress {
+            transfer_id,
+            done,
+            total,
+            current,
+        },
+    );
+}
+
+// ---------- TLS yapılandırması ----------
+
+/// Kendinden imzalı veya geçersiz sertifikaları kabul eden doğrulayıcı (`accept_invalid_certs = true`).
+/// El sıkışma imzası yine de sunulan sertifikanın açık anahtarıyla doğrulanır.
+#[derive(Debug)]
+struct NoCertVerifier(Arc<CryptoProvider>);
+
+impl ServerCertVerifier for NoCertVerifier {
+    fn verify_server_cert(
+        &self,
+        _end_entity: &CertificateDer<'_>,
+        _intermediates: &[CertificateDer<'_>],
+        _server_name: &ServerName<'_>,
+        _ocsp_response: &[u8],
+        _now: UnixTime,
+    ) -> Result<ServerCertVerified, TlsError> {
+        Ok(ServerCertVerified::assertion())
+    }
+
+    fn verify_tls12_signature(
+        &self,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        dss: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, TlsError> {
+        rustls::crypto::verify_tls12_signature(
+            message,
+            cert,
+            dss,
+            &self.0.signature_verification_algorithms,
+        )
+    }
+
+    fn verify_tls13_signature(
+        &self,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        dss: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, TlsError> {
+        rustls::crypto::verify_tls13_signature(
+            message,
+            cert,
+            dss,
+            &self.0.signature_verification_algorithms,
+        )
+    }
+
+    fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
+        self.0.signature_verification_algorithms.supported_schemes()
+    }
+}
+
+fn build_tls_connector(accept_invalid_certs: bool) -> CmdResult<AsyncRustlsConnector> {
+    #[allow(deprecated)]
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let builder = rustls::ClientConfig::builder_with_provider(provider.clone())
+        .with_safe_default_protocol_versions()
+        .map_err(|e| crate::err!("err.ftp.tls", error = e))?;
+
+    let config = if accept_invalid_certs {
+        builder
+            .dangerous()
+            .with_custom_certificate_verifier(Arc::new(NoCertVerifier(provider)))
+            .with_no_client_auth()
+    } else {
+        let mut roots = RootCertStore::empty();
+        let native = rustls_native_certs::load_native_certs();
+        for cert in native.certs {
+            let _ = roots.add(cert);
+        }
+        builder.with_root_certificates(roots).with_no_client_auth()
+    };
+
+    let connector = TokioRustlsConnector::from(Arc::new(config));
+    Ok(AsyncRustlsConnector::from(connector))
+}
+
+// ---------- Hata ve doğrulama yardımcıları ----------
+
+fn ftp_err(e: FtpError) -> String {
+    crate::err!("err.ftp.error", error = e)
+}
+
+fn ftp_connect_err(e: FtpError) -> String {
+    crate::err!("err.ftp.connect", error = e)
+}
+
+fn ftp_tls_err(e: FtpError) -> String {
+    crate::err!("err.ftp.tls", error = e)
+}
+
+fn ftp_auth_err(e: FtpError) -> String {
+    crate::err!("err.ftp.auth", error = e)
+}
+
+fn io_err(e: std::io::Error) -> String {
+    crate::err!("err.fs.error", error = e)
+}
+
+fn validate_ftp_arg(s: &str, err: &str) -> CmdResult<()> {
+    if s.contains(['\r', '\n', '\0']) {
+        return Err(err.to_string());
+    }
+    Ok(())
+}
+
+fn validate_host(host: &str) -> CmdResult<String> {
+    let trimmed = host.trim();
+    if trimmed.is_empty()
+        || trimmed.len() > 253
+        || trimmed.chars().any(|c| c.is_whitespace() || c.is_control())
+    {
+        return Err(crate::err!("err.ssh.invalidHost"));
+    }
+    Ok(trimmed.to_string())
+}
+
+fn format_addr(host: &str, port: u16) -> String {
+    if host.contains(':') && !host.starts_with('[') {
+        format!("[{host}]:{port}")
+    } else {
+        format!("{host}:{port}")
+    }
+}
+
+fn join_remote(dir: &str, name: &str) -> String {
+    if dir.is_empty() {
+        return name.to_string();
+    }
+    if dir.ends_with('/') {
+        format!("{dir}{name}")
+    } else {
+        format!("{dir}/{name}")
+    }
+}
+
+/// Kök, geçerli/üst klasör veya `..` içeren / köke çözümlenen yolların silinmesini engeller.
+fn is_protected_remove_path(path: &str) -> bool {
+    if path.is_empty() || path.contains('\0') {
+        return true;
+    }
+    let mut depth: isize = 0;
+    for seg in path.split('/') {
+        match seg {
+            "" | "." => {}
+            ".." => return true,
+            _ => depth += 1,
+        }
+    }
+    depth <= 0
+}
+
+fn file_name_of(path: &str) -> &str {
+    path.rsplit(['/', '\\'])
+        .find(|s| !s.is_empty())
+        .unwrap_or(path)
+}
+
+/// Güvenlik: kayıtlı gizli bilgi yalnızca profilin kayıtlı host/port/kullanıcı üçlüsüyle eşleşirse döner.
+async fn stored_secret(
+    profile_id: &Option<String>,
+    host: &str,
+    port: u16,
+    username: &str,
+) -> Option<Zeroizing<String>> {
+    let id = profile_id.clone()?;
+    let host = host.to_lowercase();
+    let username = username.to_string();
+    tokio::task::spawn_blocking(move || {
+        let p = profiles::get(&id)?;
+        if p.host.to_lowercase() != host || p.port != port || p.username != username {
+            return Ok(None);
+        }
+        secrets::get(&id)
+    })
+    .await
+    .ok()
+    .and_then(Result::ok)
+    .flatten()
+}
+
+// ---------- LIST ayrıştırma ----------
+
+fn system_time_to_unix(t: SystemTime) -> Option<i64> {
+    match t.duration_since(UNIX_EPOCH) {
+        Ok(d) => i64::try_from(d.as_secs()).ok(),
+        Err(e) => i64::try_from(e.duration().as_secs()).ok().map(|s| -s),
+    }
+}
+
+fn posix_perms_from_file(file: &FtpListFile) -> u32 {
+    let triad = |q: PosixPexQuery| -> u32 {
+        (u32::from(file.can_read(q)) << 2)
+            | (u32::from(file.can_write(q)) << 1)
+            | u32::from(file.can_execute(q))
+    };
+    (triad(PosixPexQuery::Owner) << 6)
+        | (triad(PosixPexQuery::Group) << 3)
+        | triad(PosixPexQuery::Others)
+}
+
+fn parse_posix_mode_str(mode: &str) -> Option<(EntryKind, u32)> {
+    let bytes = mode.as_bytes();
+    if bytes.len() < 10 {
+        return None;
+    }
+    let kind = match bytes[0] {
+        b'd' => EntryKind::Dir,
+        b'-' => EntryKind::File,
+        b'l' => EntryKind::Symlink,
+        b'b' | b'c' | b'p' | b's' => EntryKind::Other,
+        _ => return None,
+    };
+    let mut perms: u32 = 0;
+    if bytes[1] == b'r' {
+        perms |= 0o400;
+    }
+    if bytes[2] == b'w' {
+        perms |= 0o200;
+    }
+    match bytes[3] {
+        b'x' => perms |= 0o100,
+        b's' => perms |= 0o4100,
+        b'S' => perms |= 0o4000,
+        _ => {}
+    }
+    if bytes[4] == b'r' {
+        perms |= 0o040;
+    }
+    if bytes[5] == b'w' {
+        perms |= 0o020;
+    }
+    match bytes[6] {
+        b'x' => perms |= 0o010,
+        b's' => perms |= 0o2010,
+        b'S' => perms |= 0o2000,
+        _ => {}
+    }
+    if bytes[7] == b'r' {
+        perms |= 0o004;
+    }
+    if bytes[8] == b'w' {
+        perms |= 0o002;
+    }
+    match bytes[9] {
+        b'x' => perms |= 0o001,
+        b't' => perms |= 0o1001,
+        b'T' => perms |= 0o1000,
+        _ => {}
+    }
+    Some((kind, perms))
+}
+
+fn is_posix_line(line: &str) -> bool {
+    line.split_whitespace()
+        .next()
+        .is_some_and(|tok| parse_posix_mode_str(tok).is_some())
+}
+
+/// Standart `suppaftp::list::File::from_str` başarısız olursa POSIX veya DOS LIST satırlarını ayrıştırır.
+fn parse_list_fallback(dir: &str, line: &str) -> Option<FileEntry> {
+    let trimmed = line.trim();
+    if trimmed.is_empty() || trimmed.starts_with("total ") {
+        return None;
+    }
+
+    // 1. POSIX biçimi: `<mode> <links> <owner> <group> <size> <tarih...> <name>`
+    if let Some(first_tok) = trimmed.split_whitespace().next()
+        && let Some((kind, perms)) = parse_posix_mode_str(first_tok)
+    {
+        // İlk 5 sütun: mode, links, owner, group, size
+        let mut rest = trimmed;
+        let mut tokens = Vec::with_capacity(8);
+        for _ in 0..5 {
+            rest = rest.trim_start();
+            let end = rest.find(char::is_whitespace)?;
+            tokens.push(&rest[..end]);
+            rest = &rest[end..];
+        }
+        // Tarih sütunu: ISO (`YYYY-MM-DD HH:MM`, 2 sütun) veya klasik (`Mon DD HH:MM|YYYY`, 3 sütun)
+        rest = rest.trim_start();
+        let date_end = rest.find(char::is_whitespace)?;
+        let date_tok = &rest[..date_end];
+        rest = &rest[date_end..];
+        let extra_date_cols = if date_tok.len() == 10
+            && date_tok.as_bytes()[4] == b'-'
+            && date_tok.as_bytes()[7] == b'-'
+        {
+            1
+        } else {
+            2
+        };
+        for _ in 0..extra_date_cols {
+            rest = rest.trim_start();
+            let end = rest.find(char::is_whitespace)?;
+            rest = &rest[end..];
+        }
+        let raw_name = rest.trim_start();
+        if raw_name.is_empty() {
+            return None;
+        }
+        let name = if kind == EntryKind::Symlink {
+            raw_name
+                .split_once(" -> ")
+                .map(|(n, _)| n)
+                .unwrap_or(raw_name)
+        } else {
+            raw_name
+        };
+        if name == "." || name == ".." {
+            return None;
+        }
+        let size = tokens
+            .get(4)
+            .and_then(|s| s.parse::<u64>().ok())
+            .unwrap_or(0);
+        return Some(FileEntry {
+            name: name.to_string(),
+            path: join_remote(dir, name),
+            kind,
+            size,
+            mtime: None,
+            perms: Some(perms),
+        });
+    }
+
+    // 2. DOS/Windows biçimi: `<date> <time> <<DIR>|size> <name>`
+    let mut rest = trimmed;
+    let mut cols = Vec::with_capacity(3);
+    for _ in 0..3 {
+        rest = rest.trim_start();
+        let end = rest.find(char::is_whitespace)?;
+        cols.push(&rest[..end]);
+        rest = &rest[end..];
+    }
+    let name = rest.trim_start();
+    if name.is_empty() || name == "." || name == ".." {
+        return None;
+    }
+    if cols[2].eq_ignore_ascii_case("<DIR>") {
+        return Some(FileEntry {
+            name: name.to_string(),
+            path: join_remote(dir, name),
+            kind: EntryKind::Dir,
+            size: 0,
+            mtime: None,
+            perms: None,
+        });
+    }
+    if let Ok(size) = cols[2].parse::<u64>() {
+        return Some(FileEntry {
+            name: name.to_string(),
+            path: join_remote(dir, name),
+            kind: EntryKind::File,
+            size,
+            mtime: None,
+            perms: None,
+        });
+    }
+
+    None
+}
+
+fn parse_list_line(dir: &str, line: &str) -> Option<FileEntry> {
+    let trimmed = line.trim();
+    if trimmed.is_empty() || trimmed.starts_with("total ") {
+        return None;
+    }
+
+    if let Ok(f) = FtpListFile::from_str(trimmed) {
+        let name = f.name().to_string();
+        if name.is_empty() || name == "." || name == ".." {
+            return None;
+        }
+        let kind = if f.is_directory() {
+            EntryKind::Dir
+        } else if f.is_symlink() {
+            EntryKind::Symlink
+        } else if f.is_file() {
+            EntryKind::File
+        } else {
+            EntryKind::Other
+        };
+        let perms = if is_posix_line(trimmed) {
+            Some(posix_perms_from_file(&f))
+        } else {
+            None
+        };
+        return Some(FileEntry {
+            path: join_remote(dir, &name),
+            name,
+            kind,
+            size: f.size() as u64,
+            mtime: system_time_to_unix(f.modified()),
+            perms,
+        });
+    }
+
+    parse_list_fallback(dir, trimmed)
+}
+
+fn parse_list_output(dir: &str, lines: &[String]) -> Vec<FileEntry> {
+    let mut entries: Vec<FileEntry> = lines
+        .iter()
+        .filter_map(|line| parse_list_line(dir, line))
+        .collect();
+    entries.sort_by_cached_key(|e| {
+        (
+            e.kind != EntryKind::Dir,
+            e.name.to_lowercase(),
+            e.name.clone(),
+        )
+    });
+    entries
+}
+
+// ---------- Generic akış işlemleri (Plain & TLS paylaşır) ----------
+
+async fn remove_path<T: TokioTlsStream + Send>(
+    stream: &mut ImplAsyncFtpStream<T>,
+    path: &str,
+    recursive: bool,
+) -> CmdResult<()> {
+    // Önce dosya olarak silmeyi dene; başarılıysa bitti.
+    let rm_err = match stream.rm(path).await {
+        Ok(()) => return Ok(()),
+        Err(e) => e,
+    };
+
+    if !recursive {
+        if stream.rmdir(path).await.is_ok() {
+            return Ok(());
+        }
+        if let Ok(lines) = stream.list(Some(path)).await
+            && !parse_list_output(path, &lines).is_empty()
+        {
+            return Err("err.fs.notEmpty".into());
+        }
+        return Err(ftp_err(rm_err));
+    }
+
+    // Klasörleri genişlik öncelikli topla; ters sırada silerek çocukları ebeveynlerden önce kaldır.
+    let initial_lines = match stream.list(Some(path)).await {
+        Ok(lines) => lines,
+        Err(_) => {
+            return stream.rmdir(path).await.map_err(|_| ftp_err(rm_err));
+        }
+    };
+
+    let mut dirs = vec![path.to_string()];
+    let mut i = 0usize;
+    let mut touched = 0usize;
+    let mut first_lines = Some(initial_lines);
+
+    while let Some(dir) = dirs.get(i).cloned() {
+        i += 1;
+        let lines = match first_lines.take() {
+            Some(l) => l,
+            None => stream.list(Some(&dir)).await.map_err(ftp_err)?,
+        };
+        for entry in parse_list_output(&dir, &lines) {
+            touched += 1;
+            if touched > MAX_RECURSIVE_ENTRIES {
+                return Err("err.sftp.tooBig".into());
+            }
+            if entry.kind == EntryKind::Dir {
+                dirs.push(entry.path);
+            } else {
+                stream.rm(&entry.path).await.map_err(ftp_err)?;
+            }
+        }
+    }
+
+    for d in dirs.iter().rev() {
+        stream.rmdir(d).await.map_err(ftp_err)?;
+    }
+    Ok(())
+}
+
+async fn read_text_from<T: TokioTlsStream + Send>(
+    stream: &mut ImplAsyncFtpStream<T>,
+    path: &str,
+) -> CmdResult<String> {
+    if let Ok(sz) = stream.size(path).await
+        && (sz as u64) > TEXT_LIMIT
+    {
+        return Err(crate::err!("err.sftp.tooBig"));
+    }
+
+    let mut transfer = stream.retr_as_stream(path).await.map_err(ftp_err)?;
+    let mut buf = Vec::new();
+    let mut chunk = vec![0u8; TRANSFER_CHUNK];
+    let mut too_big = false;
+
+    loop {
+        let n = match transfer.read(&mut chunk).await {
+            Ok(0) => break,
+            Ok(n) => n,
+            Err(e) => {
+                let _ = stream.abort(transfer).await;
+                return Err(io_err(e));
+            }
+        };
+        buf.extend_from_slice(&chunk[..n]);
+        if (buf.len() as u64) > TEXT_LIMIT {
+            too_big = true;
+            break;
+        }
+    }
+
+    if too_big {
+        let _ = stream.abort(transfer).await;
+        return Err(crate::err!("err.sftp.tooBig"));
+    }
+
+    transfer.finish().await.map_err(ftp_err)?;
+    if buf.contains(&0) {
+        return Err(crate::err!("err.sftp.notText"));
+    }
+    String::from_utf8(buf).map_err(|_| crate::err!("err.sftp.notText"))
+}
+
+async fn write_text_to<T: TokioTlsStream + Send>(
+    stream: &mut ImplAsyncFtpStream<T>,
+    path: &str,
+    content: &[u8],
+) -> CmdResult<()> {
+    let mut transfer = stream.put_with_stream(path).await.map_err(ftp_err)?;
+    if let Err(e) = transfer.write_all(content).await {
+        let _ = stream.abort(transfer).await;
+        return Err(io_err(e));
+    }
+    transfer.finish().await.map_err(ftp_err)
+}
+
+async fn download_from<T: TokioTlsStream + Send>(
+    stream: &mut ImplAsyncFtpStream<T>,
+    app: &AppHandle,
+    remote_path: &str,
+    local_path: &Path,
+    transfer_id: &str,
+) -> CmdResult<()> {
+    let total = stream
+        .size(remote_path)
+        .await
+        .ok()
+        .map(|s| s as u64)
+        .unwrap_or(0);
+    let current = file_name_of(remote_path);
+
+    let mut transfer = stream.retr_as_stream(remote_path).await.map_err(ftp_err)?;
+    let part_path = {
+        let mut os = local_path.as_os_str().to_os_string();
+        let safe_id: String = transfer_id
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+            .take(32)
+            .collect();
+        os.push(format!(".xaxa-part-{safe_id}"));
+        std::path::PathBuf::from(os)
+    };
+    let mut file = match tokio::fs::File::create(&part_path).await {
+        Ok(f) => f,
+        Err(e) => {
+            let _ = stream.abort(transfer).await;
+            return Err(io_err(e));
+        }
+    };
+
+    emit_progress(app, transfer_id, 0, total, current);
+    let mut buf = vec![0u8; TRANSFER_CHUNK];
+    let mut done: u64 = 0;
+    let mut last = Instant::now();
+
+    loop {
+        let n = match transfer.read(&mut buf).await {
+            Ok(0) => break,
+            Ok(n) => n,
+            Err(e) => {
+                let _ = stream.abort(transfer).await;
+                drop(file);
+                let _ = tokio::fs::remove_file(&part_path).await;
+                return Err(io_err(e));
+            }
+        };
+        if let Err(e) = file.write_all(&buf[..n]).await {
+            let _ = stream.abort(transfer).await;
+            drop(file);
+            let _ = tokio::fs::remove_file(&part_path).await;
+            return Err(io_err(e));
+        }
+        done += n as u64;
+        if last.elapsed() >= Duration::from_millis(100) {
+            last = Instant::now();
+            emit_progress(app, transfer_id, done, total.max(done), current);
+        }
+    }
+
+    if let Err(e) = file.flush().await {
+        let _ = stream.abort(transfer).await;
+        drop(file);
+        let _ = tokio::fs::remove_file(&part_path).await;
+        return Err(io_err(e));
+    }
+    drop(file);
+    if let Err(e) = transfer.finish().await {
+        let _ = tokio::fs::remove_file(&part_path).await;
+        return Err(ftp_err(e));
+    }
+    if let Err(e) = tokio::fs::rename(&part_path, local_path).await {
+        let _ = tokio::fs::remove_file(&part_path).await;
+        return Err(io_err(e));
+    }
+    emit_progress(app, transfer_id, done, total.max(done), current);
+    Ok(())
+}
+
+async fn upload_to<T: TokioTlsStream + Send>(
+    stream: &mut ImplAsyncFtpStream<T>,
+    app: &AppHandle,
+    local_path: &Path,
+    remote_path: &str,
+    transfer_id: &str,
+) -> CmdResult<()> {
+    let mut file = tokio::fs::File::open(local_path).await.map_err(io_err)?;
+    let total = file.metadata().await.map_err(io_err)?.len();
+    let current = file_name_of(remote_path);
+
+    let mut transfer = stream.put_with_stream(remote_path).await.map_err(ftp_err)?;
+
+    emit_progress(app, transfer_id, 0, total, current);
+    let mut buf = vec![0u8; TRANSFER_CHUNK];
+    let mut done: u64 = 0;
+    let mut last = Instant::now();
+
+    loop {
+        let n = match file.read(&mut buf).await {
+            Ok(0) => break,
+            Ok(n) => n,
+            Err(e) => {
+                let _ = stream.abort(transfer).await;
+                return Err(io_err(e));
+            }
+        };
+        if let Err(e) = transfer.write_all(&buf[..n]).await {
+            let _ = stream.abort(transfer).await;
+            return Err(io_err(e));
+        }
+        done += n as u64;
+        if last.elapsed() >= Duration::from_millis(100) {
+            last = Instant::now();
+            emit_progress(app, transfer_id, done, total.max(done), current);
+        }
+    }
+
+    transfer.finish().await.map_err(ftp_err)?;
+    emit_progress(app, transfer_id, done, total.max(done), current);
+    Ok(())
+}
+
+// ---------- Tauri komutları ----------
+
+#[tauri::command]
+pub async fn ftp_connect(state: State<'_, FtpState>, req: FtpConnectRequest) -> CmdResult<String> {
+    let host = validate_host(&req.host)?;
+    if req.port == 0 {
+        return Err(crate::err!("err.common.port"));
+    }
+    if !matches!(
+        req.protocol,
+        Protocol::Ftp | Protocol::Ftps | Protocol::Ftpes
+    ) {
+        return Err(crate::err!("err.ftp.invalidProtocol"));
+    }
+
+    validate_ftp_arg(&req.username, "err.ftp.auth")?;
+    let raw_user = req.username.trim();
+    let (username, password): (String, Zeroizing<String>) = if raw_user.is_empty() {
+        (
+            "anonymous".to_string(),
+            Zeroizing::new("xaxa@localhost".to_string()),
+        )
+    } else {
+        let pwd = if let Some(ref s) = req.secret {
+            Zeroizing::new(s.clone())
+        } else if req.profile_id.is_some() {
+            stored_secret(&req.profile_id, &host, req.port, raw_user)
+                .await
+                .unwrap_or_else(|| Zeroizing::new(String::new()))
+        } else {
+            Zeroizing::new(String::new())
+        };
+        (raw_user.to_string(), pwd)
+    };
+    validate_ftp_arg(&username, "err.ftp.auth")?;
+    validate_ftp_arg(&password, "err.ftp.auth")?;
+
+    let addr = format_addr(&host, req.port);
+    let tls_domain = host.trim_matches(['[', ']']);
+    let protocol = req.protocol;
+    let accept_invalid_certs = req.accept_invalid_certs;
+
+    let session = tokio::time::timeout(CONNECT_TIMEOUT, async {
+        match protocol {
+            Protocol::Ftp => {
+                let mut stream = AsyncFtpStream::connect(&addr)
+                    .await
+                    .map_err(ftp_connect_err)?;
+                stream
+                    .login(username.as_str(), password.as_str())
+                    .await
+                    .map_err(ftp_auth_err)?;
+                stream
+                    .transfer_type(FileType::Binary)
+                    .await
+                    .map_err(ftp_err)?;
+                Ok::<FtpSession, String>(FtpSession::Plain(stream))
+            }
+            Protocol::Ftpes => {
+                let ctx = build_tls_connector(accept_invalid_certs)?;
+                let stream = AsyncRustlsFtpStream::connect(&addr)
+                    .await
+                    .map_err(ftp_connect_err)?;
+                let mut stream = stream
+                    .into_secure(ctx, tls_domain)
+                    .await
+                    .map_err(ftp_tls_err)?;
+                stream
+                    .login(username.as_str(), password.as_str())
+                    .await
+                    .map_err(ftp_auth_err)?;
+                stream
+                    .transfer_type(FileType::Binary)
+                    .await
+                    .map_err(ftp_err)?;
+                Ok(FtpSession::Tls(stream))
+            }
+            Protocol::Ftps => {
+                let ctx = build_tls_connector(accept_invalid_certs)?;
+                let mut stream =
+                    AsyncRustlsFtpStream::connect_secure_implicit(&addr, ctx, tls_domain)
+                        .await
+                        .map_err(ftp_tls_err)?;
+                stream
+                    .login(username.as_str(), password.as_str())
+                    .await
+                    .map_err(ftp_auth_err)?;
+                stream
+                    .transfer_type(FileType::Binary)
+                    .await
+                    .map_err(ftp_err)?;
+                Ok(FtpSession::Tls(stream))
+            }
+            _ => Err(crate::err!("err.ftp.invalidProtocol")),
+        }
+    })
+    .await
+    .map_err(|_| crate::err!("err.ssh.timeout"))??;
+
+    if req.save_secret
+        && let (Some(id), Some(secret)) = (req.profile_id.clone(), req.secret.clone())
+        && !secret.is_empty()
+    {
+        let secret = Zeroizing::new(secret);
+        let _ = tokio::task::spawn_blocking(move || secrets::set(&id, &secret)).await;
+    }
+
+    let conn_id = Uuid::new_v4().to_string();
+    state
+        .sessions
+        .lock()
+        .unwrap()
+        .insert(conn_id.clone(), Arc::new(AsyncMutex::new(session)));
+    Ok(conn_id)
+}
+
+#[tauri::command]
+pub async fn ftp_disconnect(state: State<'_, FtpState>, conn_id: String) -> CmdResult<()> {
+    let session = state.sessions.lock().unwrap().remove(&conn_id);
+    if let Some(session) = session {
+        let _ = tokio::time::timeout(QUIT_TIMEOUT, async {
+            let mut guard = session.lock().await;
+            match &mut *guard {
+                FtpSession::Plain(s) => s.quit().await,
+                FtpSession::Tls(s) => s.quit().await,
+            }
+        })
+        .await;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn ftp_home(state: State<'_, FtpState>, conn_id: String) -> CmdResult<String> {
+    let session = state.get_session(&conn_id)?;
+    let mut guard = session.lock().await;
+    tokio::time::timeout(OP_TIMEOUT, async {
+        match &mut *guard {
+            FtpSession::Plain(s) => s.pwd().await.map_err(ftp_err),
+            FtpSession::Tls(s) => s.pwd().await.map_err(ftp_err),
+        }
+    })
+    .await
+    .map_err(|_| crate::err!("err.sftp.timeout"))?
+}
+
+#[tauri::command]
+pub async fn ftp_list(
+    state: State<'_, FtpState>,
+    conn_id: String,
+    path: String,
+) -> CmdResult<Vec<FileEntry>> {
+    validate_ftp_arg(&path, "err.fs.invalidPath")?;
+    let session = state.get_session(&conn_id)?;
+    let mut guard = session.lock().await;
+    let lines = tokio::time::timeout(OP_TIMEOUT, async {
+        match &mut *guard {
+            FtpSession::Plain(s) => s.list(Some(&path)).await.map_err(ftp_err),
+            FtpSession::Tls(s) => s.list(Some(&path)).await.map_err(ftp_err),
+        }
+    })
+    .await
+    .map_err(|_| crate::err!("err.sftp.timeout"))??;
+    Ok(parse_list_output(&path, &lines))
+}
+
+#[tauri::command]
+pub async fn ftp_mkdir(state: State<'_, FtpState>, conn_id: String, path: String) -> CmdResult<()> {
+    validate_ftp_arg(&path, "err.fs.invalidPath")?;
+    let session = state.get_session(&conn_id)?;
+    let mut guard = session.lock().await;
+    tokio::time::timeout(OP_TIMEOUT, async {
+        match &mut *guard {
+            FtpSession::Plain(s) => s.mkdir(&path).await.map_err(ftp_err),
+            FtpSession::Tls(s) => s.mkdir(&path).await.map_err(ftp_err),
+        }
+    })
+    .await
+    .map_err(|_| crate::err!("err.sftp.timeout"))?
+}
+
+#[tauri::command]
+pub async fn ftp_rename(
+    state: State<'_, FtpState>,
+    conn_id: String,
+    from: String,
+    to: String,
+) -> CmdResult<()> {
+    validate_ftp_arg(&from, "err.fs.invalidPath")?;
+    validate_ftp_arg(&to, "err.fs.invalidPath")?;
+    let session = state.get_session(&conn_id)?;
+    let mut guard = session.lock().await;
+    tokio::time::timeout(OP_TIMEOUT, async {
+        match &mut *guard {
+            FtpSession::Plain(s) => s.rename(&from, &to).await.map_err(ftp_err),
+            FtpSession::Tls(s) => s.rename(&from, &to).await.map_err(ftp_err),
+        }
+    })
+    .await
+    .map_err(|_| crate::err!("err.sftp.timeout"))?
+}
+
+#[tauri::command]
+pub async fn ftp_remove(
+    state: State<'_, FtpState>,
+    conn_id: String,
+    path: String,
+    recursive: bool,
+) -> CmdResult<()> {
+    validate_ftp_arg(&path, "err.fs.invalidPath")?;
+    if is_protected_remove_path(&path) {
+        return Err("err.fs.protected".into());
+    }
+    let session = state.get_session(&conn_id)?;
+    let mut guard = session.lock().await;
+    tokio::time::timeout(OP_TIMEOUT, async {
+        match &mut *guard {
+            FtpSession::Plain(s) => remove_path(s, &path, recursive).await,
+            FtpSession::Tls(s) => remove_path(s, &path, recursive).await,
+        }
+    })
+    .await
+    .map_err(|_| crate::err!("err.sftp.timeout"))?
+}
+
+#[tauri::command]
+pub async fn ftp_read_text(
+    state: State<'_, FtpState>,
+    conn_id: String,
+    path: String,
+) -> CmdResult<String> {
+    validate_ftp_arg(&path, "err.fs.invalidPath")?;
+    let session = state.get_session(&conn_id)?;
+    let mut guard = session.lock().await;
+    tokio::time::timeout(OP_TIMEOUT, async {
+        match &mut *guard {
+            FtpSession::Plain(s) => read_text_from(s, &path).await,
+            FtpSession::Tls(s) => read_text_from(s, &path).await,
+        }
+    })
+    .await
+    .map_err(|_| crate::err!("err.sftp.timeout"))?
+}
+
+#[tauri::command]
+pub async fn ftp_write_text(
+    state: State<'_, FtpState>,
+    conn_id: String,
+    path: String,
+    content: String,
+) -> CmdResult<()> {
+    validate_ftp_arg(&path, "err.fs.invalidPath")?;
+    let session = state.get_session(&conn_id)?;
+    let mut guard = session.lock().await;
+    tokio::time::timeout(OP_TIMEOUT, async {
+        match &mut *guard {
+            FtpSession::Plain(s) => write_text_to(s, &path, content.as_bytes()).await,
+            FtpSession::Tls(s) => write_text_to(s, &path, content.as_bytes()).await,
+        }
+    })
+    .await
+    .map_err(|_| crate::err!("err.sftp.timeout"))?
+}
+
+#[tauri::command]
+pub async fn ftp_download(
+    app: AppHandle,
+    state: State<'_, FtpState>,
+    conn_id: String,
+    remote_path: String,
+    local_path: String,
+    transfer_id: String,
+) -> CmdResult<()> {
+    validate_ftp_arg(&remote_path, "err.fs.invalidPath")?;
+    let local = Path::new(&local_path);
+    if !local.is_absolute() {
+        return Err("err.fs.localAbsolute".into());
+    }
+    let session = state.get_session(&conn_id)?;
+    let mut guard = session.lock().await;
+    match &mut *guard {
+        FtpSession::Plain(s) => download_from(s, &app, &remote_path, local, &transfer_id).await,
+        FtpSession::Tls(s) => download_from(s, &app, &remote_path, local, &transfer_id).await,
+    }
+}
+
+#[tauri::command]
+pub async fn ftp_upload(
+    app: AppHandle,
+    state: State<'_, FtpState>,
+    conn_id: String,
+    local_path: String,
+    remote_path: String,
+    transfer_id: String,
+) -> CmdResult<()> {
+    validate_ftp_arg(&remote_path, "err.fs.invalidPath")?;
+    let local = Path::new(&local_path);
+    if !local.is_absolute() {
+        return Err("err.fs.localAbsolute".into());
+    }
+    let meta = tokio::fs::metadata(local).await.map_err(io_err)?;
+    if !meta.is_file() {
+        return Err("err.fs.invalidPath".into());
+    }
+    let session = state.get_session(&conn_id)?;
+    let mut guard = session.lock().await;
+    match &mut *guard {
+        FtpSession::Plain(s) => upload_to(s, &app, local, &remote_path, &transfer_id).await,
+        FtpSession::Tls(s) => upload_to(s, &app, local, &remote_path, &transfer_id).await,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn join_remote_paths() {
+        assert_eq!(join_remote("/", "file.txt"), "/file.txt");
+        assert_eq!(join_remote("/var/www", "index.html"), "/var/www/index.html");
+        assert_eq!(
+            join_remote("/var/www/", "index.html"),
+            "/var/www/index.html"
+        );
+        assert_eq!(join_remote("", "rel.txt"), "rel.txt");
+    }
+
+    #[test]
+    fn protected_remove_paths() {
+        assert!(is_protected_remove_path(""));
+        assert!(is_protected_remove_path("/"));
+        assert!(is_protected_remove_path("///"));
+        assert!(is_protected_remove_path("."));
+        assert!(is_protected_remove_path(".."));
+        assert!(is_protected_remove_path("/var/.."));
+        assert!(is_protected_remove_path("/var/../etc"));
+        assert!(is_protected_remove_path("/a\0b"));
+        assert!(!is_protected_remove_path("/var/www"));
+        assert!(!is_protected_remove_path("file.txt"));
+    }
+
+    #[test]
+    fn validate_host_and_format_addr() {
+        assert_eq!(
+            validate_host("  ftp.example.com ").unwrap(),
+            "ftp.example.com"
+        );
+        assert_eq!(validate_host("127.0.0.1").unwrap(), "127.0.0.1");
+        assert_eq!(validate_host("::1").unwrap(), "::1");
+        assert!(validate_host("").is_err());
+        assert!(validate_host("   ").is_err());
+        assert!(validate_host("bad host").is_err());
+        assert!(validate_host("bad\nhost").is_err());
+        assert!(validate_host(&"a".repeat(254)).is_err());
+
+        assert_eq!(format_addr("ftp.example.com", 21), "ftp.example.com:21");
+        assert_eq!(format_addr("127.0.0.1", 990), "127.0.0.1:990");
+        assert_eq!(format_addr("::1", 21), "[::1]:21");
+        assert_eq!(format_addr("[::1]", 21), "[::1]:21");
+    }
+
+    #[test]
+    fn parse_posix_list_lines() {
+        let lines = vec![
+            "total 16".to_string(),
+            "drwxr-xr-x    2 user group     4096 Jan 15 10:30 .".to_string(),
+            "drwxr-xr-x    4 user group     4096 Jan 15 10:30 ..".to_string(),
+            "-rw-r--r--    1 user group     1234 Jan 15 10:30 readme.txt".to_string(),
+            "drwxr-x---    3 user group     4096 Feb 02  2024 Zebra".to_string(),
+            "drwxr-xr-x    2 user group     4096 Mar 03 12:00 alpha".to_string(),
+            "lrwxrwxrwx    1 user group       11 Apr 04 08:00 link -> readme.txt".to_string(),
+            "-rw-rw-r--    1 user group      512 May 05 09:00 my report.pdf".to_string(),
+        ];
+
+        let entries = parse_list_output("/pub", &lines);
+        assert_eq!(entries.len(), 5);
+
+        // Klasörler önce, ardından büyük/küçük harf duyarsız alfabetik sıra
+        assert_eq!(entries[0].name, "alpha");
+        assert_eq!(entries[0].kind, EntryKind::Dir);
+        assert_eq!(entries[0].path, "/pub/alpha");
+        assert_eq!(entries[0].perms, Some(0o755));
+
+        assert_eq!(entries[1].name, "Zebra");
+        assert_eq!(entries[1].kind, EntryKind::Dir);
+        assert_eq!(entries[1].perms, Some(0o750));
+
+        assert_eq!(entries[2].name, "link");
+        assert_eq!(entries[2].kind, EntryKind::Symlink);
+        assert_eq!(entries[2].path, "/pub/link");
+
+        assert_eq!(entries[3].name, "my report.pdf");
+        assert_eq!(entries[3].kind, EntryKind::File);
+        assert_eq!(entries[3].size, 512);
+        assert_eq!(entries[3].path, "/pub/my report.pdf");
+
+        assert_eq!(entries[4].name, "readme.txt");
+        assert_eq!(entries[4].kind, EntryKind::File);
+        assert_eq!(entries[4].size, 1234);
+        assert_eq!(entries[4].perms, Some(0o644));
+    }
+
+    #[test]
+    fn parse_dos_list_lines() {
+        let lines = vec![
+            "10-19-20  03:19PM       <DIR>          pub".to_string(),
+            "04-08-14  03:09PM                  403 readme.txt".to_string(),
+            "04-08-14  03:09PM                 2048 my file.bin".to_string(),
+        ];
+        let entries = parse_list_output("/", &lines);
+        assert_eq!(entries.len(), 3);
+
+        assert_eq!(entries[0].name, "pub");
+        assert_eq!(entries[0].kind, EntryKind::Dir);
+        assert_eq!(entries[0].path, "/pub");
+        assert_eq!(entries[0].perms, None);
+
+        assert_eq!(entries[1].name, "my file.bin");
+        assert_eq!(entries[1].kind, EntryKind::File);
+        assert_eq!(entries[1].size, 2048);
+
+        assert_eq!(entries[2].name, "readme.txt");
+        assert_eq!(entries[2].kind, EntryKind::File);
+        assert_eq!(entries[2].size, 403);
+    }
+
+    #[test]
+    fn parse_fallback_handles_nonstandard_posix() {
+        let line = "-rwsr-xr-t 1 1000 1000 9999 2024-01-01 00:00 special file.sh";
+        let entry = parse_list_fallback("/bin", line).expect("fallback should parse");
+        assert_eq!(entry.name, "special file.sh");
+        assert_eq!(entry.path, "/bin/special file.sh");
+        assert_eq!(entry.kind, EntryKind::File);
+        assert_eq!(entry.size, 9999);
+        assert_eq!(entry.perms, Some(0o5755));
+    }
+
+    #[test]
+    fn validate_ftp_arg_rejects_control_injection() {
+        assert!(validate_ftp_arg("/pub/hello world.txt", "err.fs.invalidPath").is_ok());
+        assert_eq!(
+            validate_ftp_arg("/pub/a\r\nDELE /x", "err.fs.invalidPath").unwrap_err(),
+            "err.fs.invalidPath"
+        );
+        assert_eq!(
+            validate_ftp_arg("user\nPASS x", "err.ftp.auth").unwrap_err(),
+            "err.ftp.auth"
+        );
+        assert_eq!(
+            validate_ftp_arg("bad\0path", "err.fs.invalidPath").unwrap_err(),
+            "err.fs.invalidPath"
+        );
+    }
+
+    #[test]
+    fn connect_request_deserialization_defaults() {
+        let req: FtpConnectRequest = serde_json::from_value(serde_json::json!({
+            "host": "ftp.example.com",
+            "port": 21,
+            "protocol": "ftpes",
+            "username": "alice",
+            "profileId": null,
+            "secret": "pw",
+            "saveSecret": false
+        }))
+        .unwrap();
+        assert_eq!(req.host, "ftp.example.com");
+        assert_eq!(req.port, 21);
+        assert_eq!(req.protocol, Protocol::Ftpes);
+        assert_eq!(req.username, "alice");
+        assert!(!req.accept_invalid_certs);
+    }
+}

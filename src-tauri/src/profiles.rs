@@ -10,6 +10,36 @@ use crate::forward::{ForwardKind, ForwardSpec};
 use crate::types::CmdResult;
 use crate::{secrets, vault};
 
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Protocol {
+    #[default]
+    Ssh,
+    Ftp,
+    /// Implicit FTPS (bağlantı anında TLS, varsayılan port 990)
+    Ftps,
+    /// Explicit FTPS (AUTH TLS, varsayılan port 21)
+    Ftpes,
+    Telnet,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum ProxyKind {
+    Http,
+    Socks5,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ProxyConfig {
+    pub kind: ProxyKind,
+    pub host: String,
+    pub port: u16,
+    #[serde(default)]
+    pub username: Option<String>,
+}
+
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum AuthMethod {
@@ -51,6 +81,15 @@ pub struct ProfileInput {
     /// SSH keepalive aralığı (saniye): None = 30s varsayılan, Some(0) = kapalı, Some(5..=3600)
     #[serde(default)]
     pub keepalive_secs: Option<u16>,
+    /// Bağlantı protokolü (varsayılan: ssh; eski kasalarla geriye dönük uyumlu)
+    #[serde(default)]
+    pub protocol: Protocol,
+    /// SSH sertifika yolu (`-cert.pub`, isteğe bağlı; boşsa `<keyPath>-cert.pub` varsa otomatik kullanılır)
+    #[serde(default)]
+    pub cert_path: Option<String>,
+    /// SSH bağlantısı için HTTP CONNECT / SOCKS5 proxy (isteğe bağlı)
+    #[serde(default)]
+    pub proxy: Option<ProxyConfig>,
     /// SSH sıkıştırma (-C)
     #[serde(default)]
     pub compression: bool,
@@ -94,6 +133,7 @@ pub(crate) fn validate(p: &mut ProfileInput) -> CmdResult<()> {
         .filter(|g| !g.is_empty())
         .map(String::from);
     p.key_path = p.key_path.take().filter(|k| !k.trim().is_empty());
+    p.cert_path = p.cert_path.take().filter(|c| !c.trim().is_empty());
     p.jump_profile_id = p.jump_profile_id.take().filter(|j| !j.is_empty());
     p.color = p
         .color
@@ -122,7 +162,11 @@ pub(crate) fn validate(p: &mut ProfileInput) -> CmdResult<()> {
     if p.port == 0 {
         return Err("err.common.port".into());
     }
-    if !(1..=64).contains(&len(&p.username)) || has_ctrl(&p.username) {
+    if p.protocol == Protocol::Ssh {
+        if !(1..=64).contains(&len(&p.username)) || has_ctrl(&p.username) {
+            return Err("err.profile.username".into());
+        }
+    } else if len(&p.username) > 64 || has_ctrl(&p.username) {
         return Err("err.profile.username".into());
     }
     if p.group
@@ -137,7 +181,35 @@ pub(crate) fn validate(p: &mut ProfileInput) -> CmdResult<()> {
     {
         return Err("err.profile.keyPath".into());
     }
-    if p.auth == AuthMethod::Key && p.key_path.is_none() {
+    if p.cert_path
+        .as_deref()
+        .is_some_and(|c| has_ctrl(c) || is_unc_path(c))
+    {
+        return Err("err.profile.keyPath".into());
+    }
+    if let Some(proxy) = &mut p.proxy {
+        proxy.host = proxy.host.trim().to_string();
+        proxy.username = proxy
+            .username
+            .as_deref()
+            .map(str::trim)
+            .filter(|u| !u.is_empty())
+            .map(String::from);
+        if !(1..=253).contains(&len(&proxy.host)) || !crate::ssh::valid_host(&proxy.host) {
+            return Err("err.profile.host".into());
+        }
+        if proxy.port == 0 {
+            return Err("err.common.port".into());
+        }
+        if proxy
+            .username
+            .as_deref()
+            .is_some_and(|u| len(u) > 64 || has_ctrl(u))
+        {
+            return Err("err.profile.username".into());
+        }
+    }
+    if p.protocol == Protocol::Ssh && p.auth == AuthMethod::Key && p.key_path.is_none() {
         return Err("err.profile.keyRequired".into());
     }
     if p.color
@@ -381,6 +453,9 @@ mod tests {
             tunnels: Vec::new(),
             forward_agent: false,
             keepalive_secs: None,
+            protocol: Protocol::Ssh,
+            cert_path: None,
+            proxy: None,
             compression: false,
         }
     }
@@ -525,6 +600,7 @@ mod tests {
         let keys: Vec<_> = v.as_object().unwrap().keys().cloned().collect();
         let mut want = [
             "auth",
+            "certPath",
             "color",
             "compression",
             "favorite",
@@ -538,6 +614,8 @@ mod tests {
             "keyPath",
             "name",
             "port",
+            "protocol",
+            "proxy",
             "startupCommand",
             "tunnels",
             "username",

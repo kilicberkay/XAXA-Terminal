@@ -10,13 +10,27 @@
     app.recent.map((id) => app.profiles.find((p) => p.id === id)).filter((p) => p !== undefined),
   );
 
+  const DEFAULT_PORT: Record<string, number> = { ssh: 22, ftp: 21, ftpes: 21, ftps: 990, telnet: 23 };
+
+  function profileIcon(protocol?: string): IconName {
+    if (protocol === "ftp" || protocol === "ftps" || protocol === "ftpes") return "folder";
+    if (protocol === "telnet") return "terminal";
+    return "server";
+  }
+
+  function profileTarget(p: { protocol?: string; username: string; host: string; port: number }): string {
+    const defPort = DEFAULT_PORT[p.protocol ?? "ssh"] ?? 22;
+    const hostPort = p.port !== defPort ? `${p.host}:${p.port}` : p.host;
+    return p.username ? `${p.username}@${hostPort}` : hostPort;
+  }
+
   const ACTIONS: { icon: IconName; key: string; run: () => void }[] = [
     { icon: "terminal", key: "home.local", run: () => openLocal(null) },
     { icon: "server", key: "home.newSsh", run: () => { app.editor = { profile: null }; } },
     { icon: "network", key: "home.forwards", run: openForwards },
   ];
   const KEYS: [string, string][] = [
-    ["Ctrl+K", "home.keyCommandPalette"],
+    ["Ctrl+K / Ctrl+Shift+P", "home.keyCommandPalette"],
     ["Ctrl+Shift+T", "home.keyNewLocal"],
     ["Ctrl+Shift+W", "home.keyCloseTab"],
     ["Ctrl+Tab", "home.keyNextTab"],
@@ -62,9 +76,9 @@
                   class="flex h-10 w-full items-center gap-3 px-3 text-start text-sm hover:bg-wash focus-visible:-outline-offset-2"
                   onclick={() => openProfile(p, "ssh")}
                 >
-                  <Icon name="server" size={14} class="shrink-0 text-muted" />
+                  <Icon name={profileIcon(p.protocol)} size={14} class="shrink-0 text-muted" />
                   <span class="min-w-0 flex-1 truncate text-fg">{p.name}</span>
-                  <span class="max-w-[50%] shrink-[2] truncate font-mono text-xs text-muted" dir="ltr">{p.username}@{p.host}{p.port !== 22 ? `:${p.port}` : ""}</span>
+                  <span class="max-w-[50%] shrink-[2] truncate font-mono text-xs text-muted" dir="ltr">{profileTarget(p)}</span>
                 </button>
               </li>
             {/each}

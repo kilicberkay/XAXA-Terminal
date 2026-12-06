@@ -9,15 +9,19 @@ use std::time::Duration;
 use russh::client::{self, AuthResult, DisconnectReason, KeyboardInteractiveAuthResponse, Msg};
 use russh::keys::agent::AgentIdentity;
 use russh::keys::agent::client::{AgentClient, AgentStream};
-use russh::keys::{HashAlg, PrivateKey, PrivateKeyWithHashAlg, PublicKey, PublicKeyOrCertificate};
+use russh::keys::{
+    Certificate, HashAlg, PrivateKey, PrivateKeyWithHashAlg, PublicKey, PublicKeyOrCertificate,
+};
 use russh::{ChannelMsg, ChannelReadHalf, ChannelWriteHalf, Disconnect, MethodKind, MethodSet};
 use serde::{Deserialize, Serialize};
 use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::{AppHandle, Emitter, Manager, State};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpStream;
 use tokio::sync::{mpsc, oneshot};
 use zeroize::{Zeroize, Zeroizing};
 
-use crate::profiles::{self, AuthMethod};
+use crate::profiles::{self, AuthMethod, ProxyConfig, ProxyKind};
 use crate::term::{self, TermHandle, Terminals};
 use crate::types::CmdResult;
 use crate::{external_edit, forward, secrets, sftp, stats, vault};
@@ -63,6 +67,10 @@ pub struct ConnectRequest {
     keepalive_secs: Option<u16>,
     #[serde(default)]
     compression: bool,
+    #[serde(default)]
+    cert_path: Option<String>,
+    #[serde(default)]
+    proxy: Option<ProxyConfig>,
 }
 
 impl Drop for ConnectRequest {
@@ -688,13 +696,20 @@ async fn open_agent_stream() -> Option<tokio::net::UnixStream> {
     }
 }
 
+#[cfg(windows)]
+fn windows_agent_pipe() -> String {
+    match std::env::var("SSH_AUTH_SOCK") {
+        Ok(p) if p.starts_with(r"\\.\pipe\") => p,
+        _ => r"\\.\pipe\openssh-ssh-agent".into(),
+    }
+}
+
 /// Agent başka istemciye hizmet verirken boru meşgul (ERROR_PIPE_BUSY) dönebilir: kısa aralıklarla yeniden denenir
 /// (toplam süre çağıranın zaman aşımıyla sınırlı).
 #[cfg(windows)]
 async fn open_agent_stream() -> Option<tokio::net::windows::named_pipe::NamedPipeClient> {
     const ERROR_PIPE_BUSY: i32 = 231;
-    let pipe =
-        std::env::var("SSH_AUTH_SOCK").unwrap_or_else(|_| r"\\.\pipe\openssh-ssh-agent".into());
+    let pipe = windows_agent_pipe();
     loop {
         match tokio::net::windows::named_pipe::ClientOptions::new().open(&pipe) {
             Ok(c) => return Some(c),
@@ -739,9 +754,14 @@ pub(crate) fn valid_host(host: &str) -> bool {
             .any(|c| c.is_whitespace() || c.is_control() || ",#*?![]@/\\".contains(c))
 }
 
+struct LoadedCert {
+    cert: Box<Certificate>,
+    auto_detected: bool,
+}
+
 enum Creds {
     Password(Zeroizing<String>),
-    Key(Arc<PrivateKey>),
+    Key(Arc<PrivateKey>, Option<LoadedCert>),
     Agent,
 }
 
@@ -822,10 +842,276 @@ struct Hop {
     username: String,
     auth: AuthMethod,
     key_path: Option<String>,
+    cert_path: Option<String>,
+    proxy: Option<ProxyConfig>,
     profile_id: Option<String>,
     secret: Option<Zeroizing<String>>,
     /// HOP_JUMP | HOP_TARGET
     label: &'static str,
+}
+
+fn base64_encode(input: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
+    for chunk in input.chunks(3) {
+        let b0 = u32::from(chunk[0]);
+        let b1 = if chunk.len() > 1 {
+            u32::from(chunk[1])
+        } else {
+            0
+        };
+        let b2 = if chunk.len() > 2 {
+            u32::from(chunk[2])
+        } else {
+            0
+        };
+        let n = (b0 << 16) | (b1 << 8) | b2;
+        out.push(TABLE[((n >> 18) & 0x3f) as usize] as char);
+        out.push(TABLE[((n >> 12) & 0x3f) as usize] as char);
+        if chunk.len() > 1 {
+            out.push(TABLE[((n >> 6) & 0x3f) as usize] as char);
+        } else {
+            out.push('=');
+        }
+        if chunk.len() > 2 {
+            out.push(TABLE[(n & 0x3f) as usize] as char);
+        } else {
+            out.push('=');
+        }
+    }
+    out
+}
+
+async fn connect_tcp(
+    host: &str,
+    port: u16,
+    proxy: Option<&ProxyConfig>,
+) -> Result<TcpStream, String> {
+    let fail = |e: std::io::Error| crate::err!("err.ssh.connect", error = e);
+    let Some(proxy) = proxy else {
+        let stream = TcpStream::connect((host, port)).await.map_err(fail)?;
+        let _ = stream.set_nodelay(true);
+        return Ok(stream);
+    };
+    if !valid_host(&proxy.host) || proxy.port == 0 {
+        return Err("err.ssh.invalidHost".into());
+    }
+    let mut stream = TcpStream::connect((proxy.host.as_str(), proxy.port))
+        .await
+        .map_err(fail)?;
+    let _ = stream.set_nodelay(true);
+
+    match proxy.kind {
+        ProxyKind::Http => {
+            let target = if host.contains(':') {
+                format!("[{host}]:{port}")
+            } else {
+                format!("{host}:{port}")
+            };
+            let mut req = format!("CONNECT {target} HTTP/1.1\r\nHost: {target}\r\n");
+            if let Some(user) = proxy.username.as_deref().filter(|u| !u.is_empty()) {
+                if user.chars().any(char::is_control) {
+                    return Err("err.ssh.connect".into());
+                }
+                let encoded = base64_encode(format!("{user}:").as_bytes());
+                req.push_str(&format!("Proxy-Authorization: Basic {encoded}\r\n"));
+            }
+            req.push_str("\r\n");
+            stream.write_all(req.as_bytes()).await.map_err(fail)?;
+            stream.flush().await.map_err(fail)?;
+
+            // HTTP başlıklarını \r\n\r\n dizisine kadar bayt bayt oku (SSH bayraklarını aşırı okumamak için).
+            const MAX_PROXY_HEADER_BYTES: usize = 8192;
+            let mut resp = Vec::with_capacity(256);
+            while !resp.ends_with(b"\r\n\r\n") {
+                if resp.len() >= MAX_PROXY_HEADER_BYTES {
+                    return Err(crate::err!(
+                        "err.ssh.connect",
+                        error = "HTTP proxy response headers too large"
+                    ));
+                }
+                let b = stream.read_u8().await.map_err(fail)?;
+                resp.push(b);
+            }
+            let header_text = String::from_utf8_lossy(&resp);
+            let status_line = header_text.lines().next().unwrap_or("");
+            let mut parts = status_line.split_whitespace();
+            let http_ver = parts.next().unwrap_or("");
+            let status_code = parts.next().unwrap_or("");
+            if !http_ver.starts_with("HTTP/") || status_code != "200" {
+                return Err(crate::err!(
+                    "err.ssh.connect",
+                    error = format!("HTTP proxy CONNECT failed: {status_line}")
+                ));
+            }
+            Ok(stream)
+        }
+        ProxyKind::Socks5 => {
+            let user = proxy.username.as_deref().filter(|u| !u.is_empty());
+            if let Some(u) = user {
+                if u.len() > 255 {
+                    return Err(crate::err!(
+                        "err.ssh.connect",
+                        error = "SOCKS5 username too long"
+                    ));
+                }
+                stream
+                    .write_all(&[0x05, 0x02, 0x00, 0x02])
+                    .await
+                    .map_err(fail)?;
+            } else {
+                stream.write_all(&[0x05, 0x01, 0x00]).await.map_err(fail)?;
+            }
+            stream.flush().await.map_err(fail)?;
+
+            let mut greeting_reply = [0u8; 2];
+            stream.read_exact(&mut greeting_reply).await.map_err(fail)?;
+            if greeting_reply[0] != 0x05 {
+                return Err(crate::err!(
+                    "err.ssh.connect",
+                    error = "invalid SOCKS5 version"
+                ));
+            }
+            match greeting_reply[1] {
+                0x00 => {}
+                0x02 => {
+                    let Some(u) = user else {
+                        return Err(crate::err!(
+                            "err.ssh.connect",
+                            error = "SOCKS5 proxy requires authentication"
+                        ));
+                    };
+                    let mut auth_req = Vec::with_capacity(3 + u.len());
+                    auth_req.push(0x01);
+                    auth_req.push(u.len() as u8);
+                    auth_req.extend_from_slice(u.as_bytes());
+                    auth_req.push(0x00); // boş parola
+                    stream.write_all(&auth_req).await.map_err(fail)?;
+                    stream.flush().await.map_err(fail)?;
+
+                    let mut auth_reply = [0u8; 2];
+                    stream.read_exact(&mut auth_reply).await.map_err(fail)?;
+                    if auth_reply[0] != 0x01 || auth_reply[1] != 0x00 {
+                        return Err(crate::err!(
+                            "err.ssh.connect",
+                            error = "SOCKS5 authentication failed"
+                        ));
+                    }
+                }
+                _ => {
+                    return Err(crate::err!(
+                        "err.ssh.connect",
+                        error = "SOCKS5 proxy has no acceptable authentication method"
+                    ));
+                }
+            }
+
+            let mut req = Vec::with_capacity(7 + host.len());
+            req.extend_from_slice(&[0x05, 0x01, 0x00]); // VER=5, CMD=CONNECT, RSV=0
+            match host.parse::<std::net::IpAddr>() {
+                Ok(std::net::IpAddr::V4(v4)) => {
+                    req.push(0x01);
+                    req.extend_from_slice(&v4.octets());
+                }
+                Ok(std::net::IpAddr::V6(v6)) => {
+                    req.push(0x04);
+                    req.extend_from_slice(&v6.octets());
+                }
+                Err(_) => {
+                    if host.len() > 255 {
+                        return Err("err.ssh.invalidHost".into());
+                    }
+                    req.push(0x03);
+                    req.push(host.len() as u8);
+                    req.extend_from_slice(host.as_bytes());
+                }
+            }
+            req.extend_from_slice(&port.to_be_bytes());
+            stream.write_all(&req).await.map_err(fail)?;
+            stream.flush().await.map_err(fail)?;
+
+            let mut reply_head = [0u8; 4];
+            stream.read_exact(&mut reply_head).await.map_err(fail)?;
+            if reply_head[0] != 0x05 {
+                return Err(crate::err!(
+                    "err.ssh.connect",
+                    error = "invalid SOCKS5 reply version"
+                ));
+            }
+            if reply_head[1] != 0x00 {
+                return Err(crate::err!(
+                    "err.ssh.connect",
+                    error = format!("SOCKS5 CONNECT failed with code 0x{:02x}", reply_head[1])
+                ));
+            }
+            let tail_len = match reply_head[3] {
+                0x01 => 4 + 2,
+                0x04 => 16 + 2,
+                0x03 => usize::from(stream.read_u8().await.map_err(fail)?) + 2,
+                _ => {
+                    return Err(crate::err!(
+                        "err.ssh.connect",
+                        error = "invalid SOCKS5 address type"
+                    ));
+                }
+            };
+            let mut discard = vec![0u8; tail_len];
+            stream.read_exact(&mut discard).await.map_err(fail)?;
+            Ok(stream)
+        }
+    }
+}
+
+async fn load_cert(
+    cert_path: Option<&str>,
+    key_path: &Path,
+    home: Option<&Path>,
+) -> Result<Option<LoadedCert>, Stop> {
+    const MAX_CERT_FILE_BYTES: u64 = 1 << 20;
+    if let Some(raw_cert) = cert_path.map(str::trim).filter(|p| !p.is_empty()) {
+        if crate::profiles::is_unc_path(raw_cert) {
+            return Err("err.profile.keyPath".into());
+        }
+        let path = expand_tilde(raw_cert, home);
+        let raw_bytes = tokio::task::spawn_blocking(move || {
+            crate::types::read_bytes_capped(&path, MAX_CERT_FILE_BYTES)
+        })
+        .await
+        .map_err(|e| crate::err!("err.ssh.keyFileRead", error = e))?
+        .map_err(|e| match e {
+            crate::types::ReadCappedErr::NotFile => "err.fs.invalidPath".to_string(),
+            crate::types::ReadCappedErr::TooBig => "err.sftp.tooBig".to_string(),
+            crate::types::ReadCappedErr::Io(io) => {
+                crate::err!("err.ssh.keyFileRead", error = io)
+            }
+        })?;
+        let text = String::from_utf8(raw_bytes)
+            .map_err(|e| crate::err!("err.ssh.keyFileRead", error = e))?;
+        let cert = Certificate::from_openssh(&text)
+            .map_err(|e| crate::err!("err.ssh.keyParse", error = e))?;
+        return Ok(Some(LoadedCert {
+            cert: Box::new(cert),
+            auto_detected: false,
+        }));
+    }
+
+    // Açık sertifika yolu yoksa `<keyPath>-cert.pub` dosyasını otomatik kontrol et;
+    // okunamazsa veya geçersizse sessizce düz anahtara düş.
+    let mut auto_os = key_path.as_os_str().to_os_string();
+    auto_os.push("-cert.pub");
+    let auto_path = PathBuf::from(auto_os);
+    let cert = tokio::task::spawn_blocking(move || {
+        let bytes = crate::types::read_bytes_capped(&auto_path, MAX_CERT_FILE_BYTES).ok()?;
+        let text = String::from_utf8(bytes).ok()?;
+        Certificate::from_openssh(&text).ok()
+    })
+    .await
+    .ok()
+    .flatten();
+    Ok(cert.map(|c| LoadedCert {
+        cert: Box::new(c),
+        auto_detected: true,
+    }))
 }
 
 impl Hop {
@@ -899,10 +1185,10 @@ impl Hop {
                 })
                 .await
                 .map_err(|e| crate::err!("err.ssh.keyParse", error = e))?;
-                match first_decode {
-                    Ok(k) => Ok((Creds::Key(Arc::new(k)), None)),
+                let (key, to_save) = match first_decode {
+                    Ok(k) => (Arc::new(k), None),
                     Err(e) if !looks_encrypted(&text, &e) => {
-                        Err(crate::err!("err.ssh.keyParse", error = e).into())
+                        return Err(crate::err!("err.ssh.keyParse", error = e).into());
                     }
                     Err(_) => {
                         let from_req = secret.is_some();
@@ -930,9 +1216,11 @@ impl Hop {
                                 hop: label,
                             }));
                         };
-                        Ok((Creds::Key(Arc::new(k)), from_req.then_some(pass)))
+                        (Arc::new(k), from_req.then_some(pass))
                     }
-                }
+                };
+                let cert = load_cert(self.cert_path.as_deref(), &path, home).await?;
+                Ok((Creds::Key(key, cert), to_save))
             }
             AuthMethod::Agent => Ok((Creds::Agent, None)),
         }
@@ -1015,9 +1303,13 @@ impl Hop {
         let connect = async {
             let fail = |e: russh::Error| crate::err!("err.ssh.connect", error = e);
             match via {
-                None => client::connect(config, (self.host.as_str(), self.port), handler)
-                    .await
-                    .map_err(fail),
+                None => {
+                    let stream =
+                        connect_tcp(self.host.as_str(), self.port, self.proxy.as_ref()).await?;
+                    client::connect_stream(config, stream, handler)
+                        .await
+                        .map_err(fail)
+                }
                 Some(jump) => {
                     let ch = jump
                         .channel_open_direct_tcpip(
@@ -1191,6 +1483,8 @@ async fn connect(
         username: std::mem::take(&mut req.username),
         auth: req.auth,
         key_path: req.key_path.take(),
+        cert_path: req.cert_path.take(),
+        proxy: req.proxy.take(),
         profile_id: req.profile_id.take(),
         secret: req.secret.take().map(Zeroizing::new),
         label: HOP_TARGET,
@@ -1223,6 +1517,8 @@ async fn connect(
             username: p.username,
             auth: p.auth,
             key_path: p.key_path,
+            cert_path: p.cert_path,
+            proxy: p.proxy,
             profile_id: Some(id),
             secret: None,
             label: HOP_JUMP,
@@ -1347,10 +1643,36 @@ async fn authenticate(
                 .map_err(err)?;
             (Some(pass), r, "err.ssh.badPassword")
         }
-        Creds::Key(key) => {
-            let hash = rsa_hash(h, key.public_key()).await;
-            let key = PrivateKeyWithHashAlg::new(key, hash);
-            let r = h.authenticate_publickey(user, key).await.map_err(err)?;
+        Creds::Key(key, cert) => {
+            let r = if let Some(LoadedCert {
+                cert,
+                auto_detected,
+            }) = cert
+            {
+                let cert_res = h
+                    .authenticate_openssh_cert(user, key.clone(), *cert)
+                    .await
+                    .map_err(err)?;
+                if auto_detected
+                    && matches!(
+                        cert_res,
+                        AuthResult::Failure {
+                            partial_success: false,
+                            ..
+                        }
+                    )
+                {
+                    let hash = rsa_hash(h, key.public_key()).await;
+                    let key = PrivateKeyWithHashAlg::new(key, hash);
+                    h.authenticate_publickey(user, key).await.map_err(err)?
+                } else {
+                    cert_res
+                }
+            } else {
+                let hash = rsa_hash(h, key.public_key()).await;
+                let key = PrivateKeyWithHashAlg::new(key, hash);
+                h.authenticate_publickey(user, key).await.map_err(err)?
+            };
             (None, r, "err.ssh.keyRejected")
         }
         Creds::Agent => {
@@ -1523,12 +1845,12 @@ async fn connect_agent() -> Result<DynAgent, russh::keys::Error> {
 
 #[cfg(windows)]
 async fn connect_agent() -> Result<DynAgent, russh::keys::Error> {
-    let pipe =
-        std::env::var("SSH_AUTH_SOCK").unwrap_or_else(|_| r"\\.\pipe\openssh-ssh-agent".into());
-    match AgentClient::connect_named_pipe(pipe).await {
-        Ok(a) => Ok(a.dynamic()),
-        Err(_) => Ok(AgentClient::connect_pageant().await?.dynamic()),
+    if let Ok(Some(stream)) =
+        tokio::time::timeout(Duration::from_secs(2), open_agent_stream()).await
+    {
+        return Ok(AgentClient::connect(stream).dynamic());
     }
+    Ok(AgentClient::connect_pageant().await?.dynamic())
 }
 
 #[tauri::command]
@@ -1929,12 +2251,178 @@ mod tests {
         assert!(r.auth == AuthMethod::Key && r.save_secret && r.profile_id.as_deref() == Some("p"));
         assert!(r.jump_profile_id.is_none() && r.jump_secret.is_none());
 
-        let mut with_jump = base;
+        let mut with_jump = base.clone();
         with_jump["jumpProfileId"] = "j".into();
         with_jump["jumpSecret"] = "s".into();
         let r: ConnectRequest = serde_json::from_value(with_jump).unwrap();
         assert_eq!(r.jump_profile_id.as_deref(), Some("j"));
         assert_eq!(r.jump_secret.as_deref(), Some("s"));
+        assert!(r.cert_path.is_none() && r.proxy.is_none());
+
+        let mut with_proxy_and_cert = base;
+        with_proxy_and_cert["certPath"] = "/k-cert.pub".into();
+        with_proxy_and_cert["proxy"] = serde_json::json!({
+            "kind": "socks5",
+            "host": "127.0.0.1",
+            "port": 1080,
+            "username": "alice",
+        });
+        let r: ConnectRequest = serde_json::from_value(with_proxy_and_cert).unwrap();
+        assert_eq!(r.cert_path.as_deref(), Some("/k-cert.pub"));
+        let p = r.proxy.as_ref().expect("proxy");
+        assert_eq!(p.kind, ProxyKind::Socks5);
+        assert_eq!(p.host, "127.0.0.1");
+        assert_eq!(p.port, 1080);
+        assert_eq!(p.username.as_deref(), Some("alice"));
+    }
+
+    #[tokio::test]
+    async fn connect_tcp_http_proxy() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        let server = tokio::spawn(async move {
+            let (mut sock, _) = listener.accept().await.unwrap();
+            let mut req = Vec::new();
+            while !req.ends_with(b"\r\n\r\n") {
+                req.push(sock.read_u8().await.unwrap());
+            }
+            let text = String::from_utf8(req).unwrap();
+            assert!(text.starts_with("CONNECT target.example:22 HTTP/1.1\r\n"));
+            assert!(text.contains("Host: target.example:22\r\n"));
+            assert!(text.contains("Proxy-Authorization: Basic YWxpY2U6\r\n"));
+
+            // Yanıt + hemen ardından gelen SSH banner tek seferde gönderilir; aşırı okuma olmamalı.
+            sock.write_all(b"HTTP/1.1 200 Connection Established\r\n\r\nSSH-2.0-test\r\n")
+                .await
+                .unwrap();
+            sock.flush().await.unwrap();
+        });
+
+        let proxy = ProxyConfig {
+            kind: ProxyKind::Http,
+            host: "127.0.0.1".into(),
+            port: addr.port(),
+            username: Some("alice".into()),
+        };
+        let mut stream = connect_tcp("target.example", 22, Some(&proxy))
+            .await
+            .unwrap();
+        let mut banner = [0u8; 14];
+        stream.read_exact(&mut banner).await.unwrap();
+        assert_eq!(&banner, b"SSH-2.0-test\r\n");
+        server.await.unwrap();
+
+        // 407 reddedilmeli
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (mut sock, _) = listener.accept().await.unwrap();
+            let mut req = Vec::new();
+            while !req.ends_with(b"\r\n\r\n") {
+                req.push(sock.read_u8().await.unwrap());
+            }
+            sock.write_all(b"HTTP/1.1 407 Proxy Auth Required\r\n\r\n")
+                .await
+                .unwrap();
+        });
+        let proxy = ProxyConfig {
+            kind: ProxyKind::Http,
+            host: "127.0.0.1".into(),
+            port: addr.port(),
+            username: None,
+        };
+        assert!(
+            connect_tcp("target.example", 22, Some(&proxy))
+                .await
+                .is_err()
+        );
+        server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn connect_tcp_socks5_proxy() {
+        // 1) Kullanıcı adlı (RFC 1929) + alan adı (ATYP=0x03)
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        let server = tokio::spawn(async move {
+            let (mut sock, _) = listener.accept().await.unwrap();
+            let mut greet = [0u8; 4];
+            sock.read_exact(&mut greet).await.unwrap();
+            assert_eq!(greet, [0x05, 0x02, 0x00, 0x02]);
+            // RFC 1929 seç
+            sock.write_all(&[0x05, 0x02]).await.unwrap();
+
+            let mut auth_head = [0u8; 2];
+            sock.read_exact(&mut auth_head).await.unwrap();
+            assert_eq!(auth_head, [0x01, 3]);
+            let mut rest = [0u8; 4]; // "bob" + plen=0
+            sock.read_exact(&mut rest).await.unwrap();
+            assert_eq!(&rest, b"bob\x00");
+            sock.write_all(&[0x01, 0x00]).await.unwrap();
+
+            // CONNECT isteği
+            let mut req_head = [0u8; 5];
+            sock.read_exact(&mut req_head).await.unwrap();
+            assert_eq!(req_head[0..4], [0x05, 0x01, 0x00, 0x03]);
+            let domain_len = usize::from(req_head[4]);
+            let mut domain_port = vec![0u8; domain_len + 2];
+            sock.read_exact(&mut domain_port).await.unwrap();
+            assert_eq!(&domain_port[..domain_len], b"ssh.example");
+            assert_eq!(&domain_port[domain_len..], &2222u16.to_be_bytes());
+
+            // Başarılı yanıt + hemen ardından gelen tünel verisi
+            sock.write_all(&[0x05, 0x00, 0x00, 0x01, 127, 0, 0, 1, 0, 0])
+                .await
+                .unwrap();
+            sock.write_all(b"OK").await.unwrap();
+            sock.flush().await.unwrap();
+        });
+
+        let proxy = ProxyConfig {
+            kind: ProxyKind::Socks5,
+            host: "127.0.0.1".into(),
+            port: addr.port(),
+            username: Some("bob".into()),
+        };
+        let mut stream = connect_tcp("ssh.example", 2222, Some(&proxy))
+            .await
+            .unwrap();
+        let mut buf = [0u8; 2];
+        stream.read_exact(&mut buf).await.unwrap();
+        assert_eq!(&buf, b"OK");
+        server.await.unwrap();
+
+        // 2) Kimlik doğrulamasız + hata yanıtı (0x05 Connection refused)
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (mut sock, _) = listener.accept().await.unwrap();
+            let mut greet = [0u8; 3];
+            sock.read_exact(&mut greet).await.unwrap();
+            assert_eq!(greet, [0x05, 0x01, 0x00]);
+            sock.write_all(&[0x05, 0x00]).await.unwrap();
+
+            // IPv4 CONNECT isteği (4 başlık + 4 IP + 2 port)
+            let mut req = [0u8; 10];
+            sock.read_exact(&mut req).await.unwrap();
+            assert_eq!(req[0..4], [0x05, 0x01, 0x00, 0x01]);
+            assert_eq!(&req[4..8], &[10, 0, 0, 1]);
+            assert_eq!(&req[8..10], &22u16.to_be_bytes());
+
+            sock.write_all(&[0x05, 0x05, 0x00, 0x01, 0, 0, 0, 0, 0, 0])
+                .await
+                .unwrap();
+        });
+        let proxy = ProxyConfig {
+            kind: ProxyKind::Socks5,
+            host: "127.0.0.1".into(),
+            port: addr.port(),
+            username: None,
+        };
+        assert!(connect_tcp("10.0.0.1", 22, Some(&proxy)).await.is_err());
+        server.await.unwrap();
     }
 
     #[test]

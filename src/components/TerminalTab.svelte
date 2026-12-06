@@ -116,7 +116,9 @@
       ? `${tab.req.username}@${tab.req.host}:${tab.req.port}`
       : tab.serial
         ? `${tab.serial.port} @ ${tab.serial.baud}`
-        : (tab.shell ?? t("terminal.defaultShell")),
+        : tab.telnet
+          ? `${tab.telnet.host}:${tab.telnet.port}`
+          : (tab.shell ?? t("terminal.defaultShell")),
   );
 
   let dragWidth = $state<number | null>(null);
@@ -349,7 +351,7 @@
         <Icon name="record" />
       </button>
     {/if}
-    {#if tab.kind !== "serial"}
+    {#if tab.kind !== "serial" && tab.kind !== "telnet"}
       <span class="toolbar-sep" aria-hidden="true"></span>
       <button
         type="button"

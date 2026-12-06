@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearMocks } from "@tauri-apps/api/mocks";
 import { Channel } from "@tauri-apps/api/core";
-import { api, onExternalEdit, onForwardClosed, onSshClosed, onTermExit, onTransferProgress, onVaultLocked, type ConnectRequest, type ForwardSpec, type ProfileInput, type Snippet } from "./api";
+import { api, onExternalEdit, onForwardClosed, onSshClosed, onTermExit, onTransferProgress, onVaultLocked, type ConnectRequest, type ForwardSpec, type FtpConnectRequest, type ProfileInput, type Snippet } from "./api";
 import { ipc } from "./test-utils";
 
 let io: ReturnType<typeof ipc>;
@@ -21,6 +21,16 @@ const req: ConnectRequest = {
   saveSecret: true,
   jumpProfileId: null,
   jumpSecret: null,
+};
+const ftpReq: FtpConnectRequest = {
+  host: "ftp.example.com",
+  port: 21,
+  protocol: "ftpes",
+  username: "u",
+  profileId: "p1",
+  secret: "s",
+  saveSecret: false,
+  acceptInvalidCerts: false,
 };
 const profile: ProfileInput = { id: "", name: "n", group: null, host: "h", port: 22, username: "u", auth: "key", keyPath: "/k", jumpProfileId: null };
 const snippets: Snippet[] = [{ id: "1", name: "a", command: "ls", execute: true }];
@@ -115,6 +125,18 @@ const cases: Case[] = [
   ["importMobaxterm", ["/tmp/moba.mxtsessions"], "import_mobaxterm", { path: "/tmp/moba.mxtsessions", masterPassword: null }],
   ["importMobaxterm", ["/tmp/MobaXterm.ini", "mp"], "import_mobaxterm", { path: "/tmp/MobaXterm.ini", masterPassword: "mp" }],
   ["importPutty", ["/tmp/putty.reg"], "import_putty", { path: "/tmp/putty.reg" }],
+  ["importWinscp", ["/tmp/WinSCP.ini"], "import_winscp", { path: "/tmp/WinSCP.ini" }],
+  ["ftpConnect", [ftpReq], "ftp_connect", { req: ftpReq }],
+  ["ftpDisconnect", ["f1"], "ftp_disconnect", { connId: "f1" }],
+  ["ftpHome", ["f1"], "ftp_home", { connId: "f1" }],
+  ["ftpList", ["f1", "/"], "ftp_list", { connId: "f1", path: "/" }],
+  ["ftpMkdir", ["f1", "/d"], "ftp_mkdir", { connId: "f1", path: "/d" }],
+  ["ftpRename", ["f1", "/a", "/b"], "ftp_rename", { connId: "f1", from: "/a", to: "/b" }],
+  ["ftpRemove", ["f1", "/d", true], "ftp_remove", { connId: "f1", path: "/d", recursive: true }],
+  ["ftpReadText", ["f1", "/f.txt"], "ftp_read_text", { connId: "f1", path: "/f.txt" }],
+  ["ftpWriteText", ["f1", "/f.txt", "x"], "ftp_write_text", { connId: "f1", path: "/f.txt", content: "x" }],
+  ["ftpDownload", ["f1", "/r", "/l", "tr"], "ftp_download", { connId: "f1", remotePath: "/r", localPath: "/l", transferId: "tr" }],
+  ["ftpUpload", ["f1", "/l", "/r", "tr"], "ftp_upload", { connId: "f1", localPath: "/l", remotePath: "/r", transferId: "tr" }],
   ["sshKeygen", ["id_xaxa"], "ssh_keygen", { name: "id_xaxa", passphrase: null }],
   ["sshCopyId", ["c1", "~/.ssh/id_xaxa.pub"], "ssh_copy_id", { connId: "c1", pubKeyPath: "~/.ssh/id_xaxa.pub" }],
   ["serialPorts", [], "serial_ports", {}],
@@ -133,7 +155,7 @@ const cases: Case[] = [
 
 describe("api sarmalayıcıları", () => {
   it("tablo tüm fonksiyonları kapsar", () => {
-    const tested = new Set([...cases.map((c) => c[0]), "localOpen", "sshOpenShell", "serialOpen"]);
+    const tested = new Set([...cases.map((c) => c[0]), "localOpen", "sshOpenShell", "serialOpen", "telnetOpen"]);
     expect(Object.keys(api).filter((k) => !tested.has(k as keyof typeof api))).toEqual([]);
   });
 
@@ -158,6 +180,7 @@ describe("terminal çıktı kanalı", () => {
     ["localOpen", (cb: (b: Uint8Array) => void) => api.localOpen("/bin/zsh", "/tmp", 80, 24, cb), "local_open", { shell: "/bin/zsh", cwd: "/tmp", cols: 80, rows: 24 }],
     ["sshOpenShell", (cb: (b: Uint8Array) => void) => api.sshOpenShell("c1", 120, 40, cb), "ssh_open_shell", { connId: "c1", cols: 120, rows: 40 }],
     ["serialOpen", (cb: (b: Uint8Array) => void) => api.serialOpen("/dev/ttyUSB0", 115200, cb), "serial_open", { port: "/dev/ttyUSB0", baud: 115200 }],
+    ["telnetOpen", (cb: (b: Uint8Array) => void) => api.telnetOpen("switch.local", 23, 80, 24, cb), "telnet_open", { host: "switch.local", port: 23, cols: 80, rows: 24 }],
   ] as const)("%s: argümanlar ve ArrayBuffer → Uint8Array teslimi (sıralı)", async (_, open, cmd, expected) => {
     io.handlers[cmd] = () => "t1";
     const got: number[][] = [];

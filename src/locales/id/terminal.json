@@ -80,5 +80,12 @@
   "terminal.publicKeyFilter": "Kunci publik",
   "terminal.publicKeyInstalled": "Kunci publik ditambahkan ke ~/.ssh/authorized_keys",
   "terminal.restorePane": "Pulihkan panel",
-  "terminal.zoomPane": "Maksimalkan panel"
+  "terminal.zoomPane": "Maksimalkan panel",
+  "terminal.dropToUpload": "Lepaskan untuk mengunggah ke {dir}",
+  "terminal.commandDone": "Perintah selesai",
+  "terminal.commandFailed": "Perintah gagal (kode keluar {code})",
+  "terminal.uploadingFile": "Mengunggah {name}…",
+  "terminal.uploadingFiles": "Mengunggah {count} berkas…",
+  "terminal.uploadedFile": "Diunggah ke {dir}",
+  "terminal.uploadedFiles": "{count} berkas diunggah ke {dir}"
 }

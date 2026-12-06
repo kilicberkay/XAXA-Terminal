@@ -81,5 +81,12 @@
   "terminal.publicKeyFilter": "Öffentlicher Schlüssel",
   "terminal.publicKeyInstalled": "Öffentlicher Schlüssel zu ~/.ssh/authorized_keys hinzugefügt",
   "terminal.restorePane": "Bereiche wiederherstellen",
-  "terminal.zoomPane": "Bereich maximieren"
+  "terminal.zoomPane": "Bereich maximieren",
+  "terminal.dropToUpload": "Zum Hochladen nach {dir} ablegen",
+  "terminal.commandDone": "Befehl abgeschlossen",
+  "terminal.commandFailed": "Befehl fehlgeschlagen (Exit-Code {code})",
+  "terminal.uploadingFile": "{name} wird hochgeladen…",
+  "terminal.uploadingFiles": "{count} Dateien werden hochgeladen…",
+  "terminal.uploadedFile": "Nach {dir} hochgeladen",
+  "terminal.uploadedFiles": "{count} Dateien nach {dir} hochgeladen"
 }

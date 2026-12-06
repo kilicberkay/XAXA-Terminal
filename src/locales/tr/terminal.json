@@ -80,5 +80,12 @@
   "terminal.installPublicKeyTitle": "Açık anahtarı bu sunucuya yükle (ssh-copy-id)",
   "terminal.choosePublicKey": "Açık anahtarı seçin (.pub)",
   "terminal.publicKeyFilter": "Açık anahtar",
-  "terminal.publicKeyInstalled": "Açık anahtar ~/.ssh/authorized_keys dosyasına eklendi"
+  "terminal.publicKeyInstalled": "Açık anahtar ~/.ssh/authorized_keys dosyasına eklendi",
+  "terminal.dropToUpload": "{dir} klasörüne yüklemek için bırakın",
+  "terminal.commandDone": "Komut tamamlandı",
+  "terminal.commandFailed": "Komut hata ile bitti (kod {code})",
+  "terminal.uploadingFile": "{name} yükleniyor…",
+  "terminal.uploadingFiles": "{count} dosya yükleniyor…",
+  "terminal.uploadedFile": "{dir} klasörüne yüklendi",
+  "terminal.uploadedFiles": "{count} dosya {dir} klasörüne yüklendi"
 }

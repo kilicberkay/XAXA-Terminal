@@ -24,5 +24,8 @@
   "connect.viaJump": "يتم الوصول إلى الخادم الهدف عبر هذا الخادم الوسيط.",
   "connect.saveToVault": "حفظ في الخزنة",
   "connect.connect": "اتصال",
-  "connect.copyFingerprint": "نسخ البصمة"
+  "connect.copyFingerprint": "نسخ البصمة",
+  "connect.tlsCertTitle": "شهادة TLS غير موثوقة",
+  "connect.tlsCertBody": "تعذّر التحقق من شهادة TLS لـ {host} (موقّعة ذاتيًا أو غير صالحة). هل تريد الاتصال على أي حال؟",
+  "connect.tlsCertAccept": "الوثوق والاتصال"
 }

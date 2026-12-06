@@ -418,8 +418,10 @@ fn validate_snippets(list: &[Snippet]) -> CmdResult<()> {
     Ok(())
 }
 
-/// Dışa aktarılmış içeriği birleştirir; var olan kimlikler (profil ve komut) atlanır. Eklenen profil sayısını döner.
-fn merge(d: &mut Payload, incoming: &Payload) -> usize {
+/// Dışa aktarılmış veya senkronize içeriği birleştirir; var olan kimlikler (profil ve komut) atlanır.
+/// `sanitize_untrusted` true ise (dışa aktarılmış dosyadan içe aktarma) güvenlik için otomatik çalışan alanlar temizlenir.
+/// Eklenen profil sayısını döner.
+fn merge(d: &mut Payload, incoming: &Payload, sanitize_untrusted: bool) -> usize {
     let mut seen: HashSet<String> = d.profiles.iter().map(|p| p.id.clone()).collect();
     let start = d.profiles.len();
     for p in &incoming.profiles {
@@ -427,10 +429,12 @@ fn merge(d: &mut Payload, incoming: &Payload) -> usize {
             continue;
         }
         let mut p = p.clone();
-        // İçe aktarılan profillerde otomatik çalışan komut, tüneller ve agent yönlendirme güvenlik için temizlenir.
-        p.startup_command = None;
-        p.tunnels.clear();
-        p.forward_agent = false;
+        if sanitize_untrusted {
+            // İçe aktarılan profillerde otomatik çalışan komut, tüneller ve agent yönlendirme güvenlik için temizlenir.
+            p.startup_command = None;
+            p.tunnels.clear();
+            p.forward_agent = false;
+        }
         if profiles::validate(&mut p).is_err() || !seen.insert(p.id.clone()) {
             continue;
         }
@@ -588,7 +592,9 @@ impl Vault {
     fn new(config_dir: PathBuf, data_dir: PathBuf, kdf: Kdf) -> Self {
         let vault_dir = fs::read_to_string(config_dir.join(VAULT_DIR_POINTER))
             .ok()
-            .map(|s| PathBuf::from(s.trim()))
+            .map(|s| s.trim().to_string())
+            .filter(|s| !profiles::is_unc_path(s))
+            .map(PathBuf::from)
             .filter(|p| p.is_absolute() && p.is_dir())
             .unwrap_or_else(|| config_dir.clone());
         Vault {
@@ -691,7 +697,7 @@ impl Vault {
                 EXTERNAL_CHANGED,
             )
             .map_err(|_| EXTERNAL_CHANGED)?;
-            merge(&mut next, &external);
+            merge(&mut next, &external, false);
         }
         let out = f(&mut next)?;
         self.write(&u.sealer, &next)?;
@@ -903,7 +909,7 @@ impl Vault {
                 crate::types::ReadCappedErr::Io(io) => crate::err!("err.fs.read", error = io),
             })?;
         let (_, incoming) = unseal(EXPORT_MAGIC, &bytes, password, WRONG_FILE_PASSWORD)?;
-        self.update(|d| Ok(merge(d, &incoming)))
+        self.update(|d| Ok(merge(d, &incoming, true)))
     }
 }
 
@@ -932,7 +938,11 @@ pub fn vault_location_set(dir: Option<String>) -> CmdResult<VaultLocation> {
     v.data()?;
     let target_dir = match dir {
         Some(d) if !d.trim().is_empty() => {
-            let p = PathBuf::from(d.trim());
+            let trimmed = d.trim();
+            if profiles::is_unc_path(trimmed) {
+                return Err("err.fs.invalidPath".into());
+            }
+            let p = PathBuf::from(trimmed);
             if !p.is_absolute() || !p.is_dir() {
                 return Err("err.fs.invalidPath".into());
             }
@@ -1212,12 +1222,12 @@ mod keychain {
 
 fn hex_encode(b: &[u8; 32]) -> Zeroizing<String> {
     const HEX: &[u8; 16] = b"0123456789abcdef";
-    let mut buf = Zeroizing::new([0u8; 64]);
-    for (i, &byte) in b.iter().enumerate() {
-        buf[i * 2] = HEX[(byte >> 4) as usize];
-        buf[i * 2 + 1] = HEX[(byte & 0x0f) as usize];
+    let mut out = Zeroizing::new(String::with_capacity(64));
+    for &byte in b {
+        out.push(HEX[(byte >> 4) as usize] as char);
+        out.push(HEX[(byte & 0x0f) as usize] as char);
     }
-    Zeroizing::new(String::from_utf8(buf.to_vec()).unwrap_or_default())
+    out
 }
 
 /// Bozuk değer None: çağıran "hatırlanan anahtar yok" gibi davranır
@@ -1320,6 +1330,9 @@ mod tests {
             tunnels: Vec::new(),
             forward_agent: false,
             keepalive_secs: None,
+            protocol: crate::profiles::Protocol::Ssh,
+            cert_path: None,
+            proxy: None,
             compression: false,
         }
     }
@@ -1520,7 +1533,7 @@ mod tests {
             .totp
             .insert(added.id.clone(), Secret("YENI".into()));
         incoming.totp.insert("sahipsiz".into(), Secret("X".into()));
-        assert_eq!(merge(&mut d, &incoming), 1);
+        assert_eq!(merge(&mut d, &incoming, true), 1);
         // Var olan profilin yerel sırrı dışarıdan gelenle ezilmez; profilsiz sır alınmaz
         assert_eq!(d.totp[&existing.id].0, "YEREL");
         assert_eq!(d.totp[&added.id].0, "YENI");
@@ -2307,7 +2320,7 @@ mod tests {
         incoming.known_hosts = (0..5000)
             .map(|i| line.replacen("h0", &format!("h{i}"), 1))
             .collect();
-        merge(&mut d, &incoming);
+        merge(&mut d, &incoming, true);
         assert!(d.known_hosts.len() <= MAX_KNOWN_HOSTS_BYTES);
         assert!(d.known_hosts.len() > MAX_KNOWN_HOSTS_BYTES - 2000);
         assert!(d.known_hosts.ends_with('\n'));
@@ -2335,7 +2348,7 @@ mod tests {
         inc.known_hosts = "  \nb k\r\na k\n".into();
         inc.snippets = vec![snippet("", "ls"), snippet("y1", "ls"), snippet("y2", "ls")];
 
-        assert_eq!(merge(&mut d, &inc), 3);
+        assert_eq!(merge(&mut d, &inc, true), 3);
         let names: Vec<_> = d.profiles.iter().map(|p| p.name.as_str()).collect();
         assert_eq!(names, ["İyi", "Kimliksiz", "Kendine"]);
         assert!(uuid::Uuid::parse_str(&d.profiles[1].id).is_ok());
@@ -2359,7 +2372,7 @@ mod tests {
             "safe.example.com ssh-ed25519 AAAA5\n",
         )
         .into();
-        merge(&mut d, &inc);
+        merge(&mut d, &inc, true);
         assert!(d.known_hosts.contains("prod.example.com ssh-ed25519 AAAA1"));
         assert!(d.known_hosts.contains("safe.example.com ssh-ed25519 AAAA5"));
         assert!(!d.known_hosts.contains("AAAA2"));

@@ -24,5 +24,8 @@
   "connect.viaJump": "Le serveur cible est atteint via cet hôte de rebond.",
   "connect.saveToVault": "Enregistrer dans le coffre",
   "connect.connect": "Se connecter",
-  "connect.copyFingerprint": "Copier l'empreinte"
+  "connect.copyFingerprint": "Copier l'empreinte",
+  "connect.tlsCertTitle": "Certificat TLS non fiable",
+  "connect.tlsCertBody": "Le certificat TLS de {host} n'a pas pu être vérifié (auto-signé ou invalide). Se connecter quand même ?",
+  "connect.tlsCertAccept": "Faire confiance et connecter"
 }

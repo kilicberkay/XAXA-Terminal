@@ -4,6 +4,8 @@ import { settings } from "./settings.svelte";
 
 const lastBellAt = new Map<string, number>();
 const BELL_COOLDOWN_MS = 5_000;
+const lastCmdAt = new Map<string, number>();
+const CMD_COOLDOWN_MS = 5_000;
 
 /** İzin bir kez istenir; ret önbelleklenmez: izin sonradan OS ayarından verilirse isPermissionGranted görür */
 let requested = false;
@@ -60,4 +62,16 @@ export function notifyTransfer(title: string, body: string): void {
 export function notifyDisconnect(title: string, body: string): void {
   if (!settings.notifyDisconnect) return;
   void sendIfBackground(title, body);
+}
+
+export function notifyCommandDone(tabId: string, title: string, exitCode: number | null, body: string): void {
+  const enabled = (settings as { notifyCommandDone?: boolean }).notifyCommandDone ?? settings.notifyBell;
+  if (!enabled) return;
+  const now = Date.now();
+  const prev = lastCmdAt.get(tabId) ?? 0;
+  if (now - prev < CMD_COOLDOWN_MS) return;
+  for (const [id, at] of lastCmdAt) if (now - at >= CMD_COOLDOWN_MS) lastCmdAt.delete(id);
+  lastCmdAt.set(tabId, now);
+  const msg = exitCode !== null && exitCode !== 0 && !body.includes(String(exitCode)) ? `${body} (${exitCode})` : body;
+  void sendIfBackground(title, msg);
 }

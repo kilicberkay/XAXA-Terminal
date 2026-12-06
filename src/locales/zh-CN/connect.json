@@ -24,5 +24,8 @@
   "connect.viaJump": "将通过此跳板机连接到目标服务器。",
   "connect.saveToVault": "保存到保管库",
   "connect.connect": "连接",
-  "connect.copyFingerprint": "复制指纹"
+  "connect.copyFingerprint": "复制指纹",
+  "connect.tlsCertTitle": "不受信任的 TLS 证书",
+  "connect.tlsCertBody": "无法验证 {host} 的 TLS 证书（自签名或无效）。仍要连接吗？",
+  "connect.tlsCertAccept": "信任并连接"
 }

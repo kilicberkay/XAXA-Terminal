@@ -110,7 +110,7 @@ describe("Home", () => {
   it("kısayol listesini gösterir", () => {
     render(Home);
     const keys = within(screen.getByRole("region", { name: "Kısayollar" }));
-    expect(keys.getByText("Ctrl+K")).toBeTruthy();
+    expect(keys.getByText("Ctrl+K / Ctrl+Shift+P")).toBeTruthy();
     expect(keys.getByText("Ctrl+Shift+T")).toBeTruthy();
     expect(keys.getByText("Yeni yerel terminal")).toBeTruthy();
     expect(keys.getByText("Ctrl+Shift+Tab")).toBeTruthy();

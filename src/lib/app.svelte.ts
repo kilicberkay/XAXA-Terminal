@@ -5,6 +5,7 @@ import {
   api,
   type ConnectRequest,
   type ConnectResult,
+  type FtpConnectRequest,
   type HostKeyInfo,
   type Hop,
   type InteractivePrompt,
@@ -17,12 +18,12 @@ import {
 } from "./api";
 import { cdLine, OSC7_HOOK, unsafeForTerminal } from "./shell";
 import { fillSnippet, LEGACY_SNIPPETS_KEY, mergeSnippets, parseSnippets, snippetVars } from "./snippets";
-import { t as tr } from "./i18n.svelte";
+import { has, t as tr } from "./i18n.svelte";
 import { errorText, toast } from "./toast.svelte";
 import { settings } from "./settings.svelte";
 import { dropConnTransfers, holdTransfers, pauseConnTransfers, rebindConnTransfers } from "./transfers.svelte";
 
-export type TabKind = "local" | "ssh" | "sftp" | "forwards" | "serial";
+export type TabKind = "local" | "ssh" | "sftp" | "ftp" | "telnet" | "forwards" | "serial";
 export type Status = "connecting" | "connected" | "closed";
 
 export interface Pane {
@@ -85,6 +86,10 @@ export interface Tab {
   bell?: boolean;
   /** Seri port sekmesi: aygıt yolu ve hız */
   serial?: { port: string; baud: number } | null;
+  /** Telnet sekmesi: hedef sunucu ve port */
+  telnet?: { host: string; port: number } | null;
+  /** FTP/FTPS/FTPES yeniden bağlanma isteği; secret her zaman null */
+  ftpReq?: FtpConnectRequest | null;
   /** Geçici olarak tek başına gösterilen bölme (Ctrl+Shift+Z) */
   zoomed?: string | null;
   /** Sütun ve satır oranları (grid fr); yoksa eşit */
@@ -410,7 +415,8 @@ const newPane = (joined = !app.multiExec): Pane => ({
   searchSeq: 0,
 });
 
-const hasTerminal = (kind: TabKind): boolean => kind === "local" || kind === "ssh" || kind === "serial";
+const hasTerminal = (kind: TabKind): boolean =>
+  kind === "local" || kind === "ssh" || kind === "serial" || kind === "telnet";
 
 function addTab(init: Pick<Tab, "kind" | "title"> & Partial<Tab>): Tab {
   const panes = hasTerminal(init.kind) ? [newPane()] : [];
@@ -471,6 +477,8 @@ const profileReq = (p: Profile): ConnectRequest => ({
   ...(p.forwardAgent ? { forwardAgent: true } : {}),
   ...(p.keepaliveSecs != null ? { keepaliveSecs: p.keepaliveSecs } : {}),
   ...(p.compression ? { compression: true } : {}),
+  ...(p.certPath ? { certPath: p.certPath } : {}),
+  ...(p.proxy ? { proxy: p.proxy } : {}),
 });
 
 /** Profilin açık bağlantısı (varsa); SFTP sekmeleri ve bölmeler yeniden kimlik doğrulamadan kullanır */
@@ -478,8 +486,25 @@ const liveConn = (profileId: string): string | null =>
   Object.entries(app.connections).find(([, c]) => c.profileId === profileId && c.status === "connected")?.[0] ?? null;
 
 /** Bağlantı denemesi bitince çözülür (oturum geri yüklemede sıralı bağlanmak için) */
-export function openProfile(p: Profile, kind: "ssh" | "sftp"): Promise<void> {
+export function openProfile(p: Profile, kind: "ssh" | "sftp" = "ssh"): Promise<void> {
   touchRecent(p.id);
+  const proto = p.protocol ?? "ssh";
+  if (proto === "ftp" || proto === "ftps" || proto === "ftpes") {
+    const ftpReq: FtpConnectRequest = {
+      host: p.host,
+      port: p.port,
+      protocol: proto,
+      username: p.username,
+      profileId: p.id,
+      secret: null,
+      saveSecret: false,
+    };
+    return connectFtpTab(addTab({ kind: "ftp", title: p.name, ftpReq }));
+  }
+  if (proto === "telnet") {
+    addTab({ kind: "telnet", title: p.name, telnet: { host: p.host, port: p.port } });
+    return Promise.resolve();
+  }
   const req = profileReq(p);
   const title = kind === "sftp" ? `SFTP: ${p.name}` : p.name;
   // SFTP aynı profilin açık bağlantısını kullanır (yeniden kimlik doğrulama gerekmez)
@@ -587,6 +612,15 @@ export function closeTab(id: string): void {
   if (app.activeId === id) app.activeId = app.order[Math.min(Math.max(0, o), app.order.length - 1)] ?? null;
   if (tab.reconnect) cancelReconnect(tab);
   dismissPrompts(tab.id);
+  if (tab.kind === "ftp") {
+    if (tab.connId) {
+      const connId = tab.connId;
+      delete app.connections[connId];
+      dropConnTransfers(connId);
+      api.ftpDisconnect(connId).catch(() => {});
+    }
+    return;
+  }
   for (const c of new Set([tab.connId, ...tab.panes.map(paneConn)])) if (c) releaseConn(c);
 }
 
@@ -618,6 +652,14 @@ export function setTabBell(tab: Tab, on: boolean): void {
 /** Aynı kabuğu ya da aynı sunucuyu yeni sekmede açar (kayıtlı profil varsa profilden) */
 export function duplicateTab(tab: Tab): void {
   if (tab.kind === "local") return void addTab({ kind: "local", title: tab.title, shell: tab.shell });
+  if (tab.kind === "telnet" && tab.telnet)
+    return void addTab({ kind: "telnet", title: tab.title, telnet: { ...tab.telnet } });
+  if (tab.kind === "ftp" && tab.ftpReq) {
+    const p = tab.ftpReq.profileId ? app.profiles.find((x) => x.id === tab.ftpReq?.profileId) : undefined;
+    if (p) void openProfile(p, "ssh");
+    else void connectFtpTab(addTab({ kind: "ftp", title: tab.title, ftpReq: { ...tab.ftpReq } }));
+    return;
+  }
   if ((tab.kind !== "ssh" && tab.kind !== "sftp") || !tab.req) return;
   const p = tab.req.profileId ? app.profiles.find((x) => x.id === tab.req?.profileId) : undefined;
   if (p) void openProfile(p, tab.kind);
@@ -640,7 +682,8 @@ export function moveTab(from: number, to: number): void {
 
 export function tabStatus(tab: Tab): Status | null {
   if (tab.kind === "forwards") return null;
-  if (tab.kind === "local" || tab.kind === "serial") return tab.panes.every((p) => p.exited) ? "closed" : "connected";
+  if (tab.kind === "local" || tab.kind === "serial" || tab.kind === "telnet")
+    return tab.panes.every((p) => p.exited) ? "closed" : "connected";
   if (tab.connecting) return "connecting";
   return tab.connId && app.connections[tab.connId]?.status === "connected" ? "connected" : "closed";
 }
@@ -1062,8 +1105,10 @@ export const COLOR_CLASS: Record<ProfileColor, string> = {
   purple: "bg-purple-500",
 };
 
-export const tabProfile = (tab: Tab): Profile | undefined =>
-  tab.req?.profileId ? app.profiles.find((p) => p.id === tab.req?.profileId) : undefined;
+export const tabProfile = (tab: Tab): Profile | undefined => {
+  const pid = tab.req?.profileId ?? tab.ftpReq?.profileId;
+  return pid ? app.profiles.find((p) => p.id === pid) : undefined;
+};
 
 /** Başlangıç komutunun çalıştığı bağlantılar: bölme açmak komutu (ör. tmux attach) tekrar çalıştırmasın */
 const startupDone = new Set<string>();
@@ -1099,7 +1144,7 @@ export async function toggleFavorite(p: Profile): Promise<void> {
 
 export const liveConnections = (): { connId: string; label: string }[] =>
   Object.entries(app.connections)
-    .filter(([, c]) => c.status === "connected")
+    .filter(([connId, c]) => c.status === "connected" && !app.tabs.some((t) => t.kind === "ftp" && t.connId === connId))
     .map(([connId, c]) => ({ connId, label: c.label }));
 
 /** Bağlantıyı kullanan sekme veya bölme kalmadıysa kapatır */
@@ -1129,6 +1174,94 @@ export async function connectTab(tab: Tab): Promise<void> {
     return;
   }
   attachConn(tab, connId, tab.req.profileId);
+}
+
+/** FTP / FTPS / FTPES bağlantısını kurar (ilk bağlantı veya yeniden bağlanma) */
+export async function connectFtpTab(tab: Tab): Promise<void> {
+  if (!tab.ftpReq || tab.connecting) return;
+  tab.connecting = true;
+  const base = tab.ftpReq;
+  let secret: string | null = base.secret ?? null;
+  let saveSecret = base.saveSecret;
+  let acceptInvalidCerts = base.acceptInvalidCerts ?? false;
+  let askedSecret = false;
+  let connId: string | null = null;
+  try {
+    for (;;) {
+      try {
+        connId = await api.ftpConnect({ ...base, secret, saveSecret, acceptInvalidCerts });
+        if (saveSecret) void loadProfiles();
+        break;
+      } catch (e) {
+        const raw = typeof e === "string" ? e : String(e);
+        if (raw.includes("err.ftp.tls") && !acceptInvalidCerts) {
+          const ok = await ask<boolean>(
+            {
+              type: "confirm",
+              title: has("connect.tlsCertTitle") ? tr("connect.tlsCertTitle") : "Untrusted TLS Certificate",
+              body: has("connect.tlsCertBody")
+                ? tr("connect.tlsCertBody", { host: base.host })
+                : `The TLS certificate for ${base.host} could not be verified (self-signed or invalid). Connect anyway?`,
+              action: has("connect.tlsCertAccept") ? tr("connect.tlsCertAccept") : "Trust & Connect",
+            },
+            tab.id,
+          );
+          if (!ok) {
+            connId = null;
+            break;
+          }
+          acceptInvalidCerts = true;
+          continue;
+        }
+        if (raw.includes("err.ftp.auth")) {
+          const profile = base.profileId ? app.profiles.find((p) => p.id === base.profileId) : undefined;
+          const showErr = askedSecret || !!profile?.hasSecret;
+          const a = await ask<SecretAnswer>(
+            {
+              type: "secret",
+              kind: "password",
+              hop: "target",
+              target: tab.title,
+              error: showErr ? errorText(e) : null,
+              canSave: !!base.profileId,
+            },
+            tab.id,
+          );
+          if (!a) {
+            connId = null;
+            break;
+          }
+          askedSecret = true;
+          secret = a.secret;
+          saveSecret = a.save;
+          continue;
+        }
+        toast(tr("session.labeledError", { label: tab.title, error: errorText(e) }), "error");
+        connId = null;
+        break;
+      }
+    }
+  } finally {
+    secret = null;
+    tab.connecting = false;
+  }
+  if (!app.tabs.some((t) => t.id === tab.id)) {
+    if (connId) api.ftpDisconnect(connId).catch(() => {});
+    return;
+  }
+  if (!connId) {
+    if (!tab.connId) closeTab(tab.id);
+    return;
+  }
+  const old = tab.connId;
+  tab.ftpReq = { ...base, secret: null, saveSecret: false, acceptInvalidCerts };
+  tab.connId = connId;
+  app.connections[connId] = { label: tab.title, profileId: base.profileId, status: "connected" };
+  if (old && old !== connId) {
+    delete app.connections[old];
+    dropConnTransfers(old);
+    api.ftpDisconnect(old).catch(() => {});
+  }
 }
 
 /** Yeni bağlantıyı sekmeye bağlar: kabuklar yeniden açılır, dosya paneli (connId anahtarlı) yenilenir */
@@ -1379,6 +1512,8 @@ interface SavedTab {
   shell: string | null;
   /** Seri port: aygıt yolu ve hız (gizli bilgi değil) */
   serial?: { port: string; baud: number } | null;
+  /** Telnet: sunucu ve port */
+  telnet?: { host: string; port: number } | null;
   profileId: string | null;
   panes: number;
   layout: Layout;
@@ -1416,13 +1551,14 @@ function snapshot(): SavedSession {
   for (const id of app.order) {
     const t = app.tabs.find((x) => x.id === id);
     if (!t) continue;
-    const profileId = t.req?.profileId ?? null;
-    if ((t.kind === "ssh" || t.kind === "sftp") && !profileId) continue; // hızlı bağlantı
+    const profileId = t.req?.profileId ?? t.ftpReq?.profileId ?? null;
+    if ((t.kind === "ssh" || t.kind === "sftp" || t.kind === "ftp") && !profileId) continue; // hızlı bağlantı
     if (id === app.activeId) out.active = out.tabs.length;
     out.tabs.push({
       kind: t.kind,
       shell: t.kind === "local" ? t.shell : null,
       ...(t.kind === "serial" && t.serial ? { serial: { ...t.serial } } : {}),
+      ...(t.kind === "telnet" && t.telnet ? { telnet: { ...t.telnet } } : {}),
       profileId,
       panes: t.panes.length,
       layout: { ...t.layout },
@@ -1537,6 +1673,15 @@ async function restoreSession(): Promise<void> {
         const p = app.profiles.find((x) => x.id === s.profileId);
         if (!p) continue; // profil silinmiş
         pending = openProfile(p, s.kind);
+      } else if (s.kind === "ftp") {
+        const p = app.profiles.find((x) => x.id === s.profileId);
+        if (!p) continue;
+        pending = openProfile(p, "ssh");
+      } else if (s.kind === "telnet") {
+        const host = typeof s.telnet?.host === "string" ? s.telnet.host.trim() : "";
+        const port = Number(s.telnet?.port);
+        if (!host || !Number.isInteger(port) || port < 1 || port > 65535) continue;
+        addTab({ kind: "telnet", title: host, telnet: { host, port } });
       } else continue;
       const tab = activeTab();
       if (!tab) continue;

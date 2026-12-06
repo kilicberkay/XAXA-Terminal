@@ -44,5 +44,8 @@
   "sshImport.pickPutty": "Elegir archivo .reg…",
   "sshImport.mobaMasterPassword": "Contraseña maestra de MobaXterm (opcional)",
   "sshImport.mobaMasterPlaceholder": "Introdúcela para descifrar las contraseñas de MobaXterm.ini",
-  "sshImport.decrypt": "Descifrar"
+  "sshImport.decrypt": "Descifrar",
+  "sshImport.sourceWinscp": "WinSCP",
+  "sshImport.pickWinscp": "Elegir WinSCP.ini…",
+  "sshImport.emptyWinscp": "Elige un archivo WinSCP.ini para importar sesiones SSH, SFTP y FTP."
 }

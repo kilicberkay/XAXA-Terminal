@@ -81,5 +81,12 @@
   "terminal.publicKeyFilter": "Clé publique",
   "terminal.publicKeyInstalled": "Clé publique ajoutée à ~/.ssh/authorized_keys",
   "terminal.restorePane": "Restaurer les volets",
-  "terminal.zoomPane": "Agrandir le volet"
+  "terminal.zoomPane": "Agrandir le volet",
+  "terminal.dropToUpload": "Déposer pour téléverser dans {dir}",
+  "terminal.commandDone": "Commande terminée",
+  "terminal.commandFailed": "Échec de la commande (code {code})",
+  "terminal.uploadingFile": "Envoi de {name}…",
+  "terminal.uploadingFiles": "Envoi de {count} fichiers…",
+  "terminal.uploadedFile": "Envoyé vers {dir}",
+  "terminal.uploadedFiles": "{count} fichiers envoyés vers {dir}"
 }

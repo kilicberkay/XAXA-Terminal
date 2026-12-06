@@ -24,5 +24,8 @@
   "connect.viaJump": "Hedef sunucuya bu atlama sunucusu üzerinden bağlanılıyor.",
   "connect.saveToVault": "Kasaya kaydet",
   "connect.connect": "Bağlan",
-  "connect.copyFingerprint": "Parmak izini kopyala"
+  "connect.copyFingerprint": "Parmak izini kopyala",
+  "connect.tlsCertTitle": "Güvenilmeyen TLS sertifikası",
+  "connect.tlsCertBody": "{host} için TLS sertifikası doğrulanamadı (kendinden imzalı veya geçersiz). Yine de bağlanılsın mı?",
+  "connect.tlsCertAccept": "Güven ve bağlan"
 }

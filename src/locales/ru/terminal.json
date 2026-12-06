@@ -83,5 +83,12 @@
   "terminal.publicKeyFilter": "Открытый ключ",
   "terminal.publicKeyInstalled": "Открытый ключ добавлен в ~/.ssh/authorized_keys",
   "terminal.restorePane": "Восстановить панели",
-  "terminal.zoomPane": "Развернуть панель"
+  "terminal.zoomPane": "Развернуть панель",
+  "terminal.dropToUpload": "Перетащите для загрузки в {dir}",
+  "terminal.commandDone": "Команда завершена",
+  "terminal.commandFailed": "Команда завершилась с ошибкой (код {code})",
+  "terminal.uploadingFile": "Загрузка {name}…",
+  "terminal.uploadingFiles": "Загрузка файлов ({count})…",
+  "terminal.uploadedFile": "Загружено в {dir}",
+  "terminal.uploadedFiles": "Загружено файлов ({count}) в {dir}"
 }

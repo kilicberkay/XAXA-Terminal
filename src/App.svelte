@@ -8,6 +8,7 @@
     closePane,
     closeTab,
     confirmCloseTabs,
+    connectFtpTab,
     connectTab,
     cycleTab,
     focusAdjacentPane,
@@ -129,10 +130,10 @@
     const mod = (e.ctrlKey || e.metaKey) && !(e.ctrlKey && e.metaKey);
     if (!mod || e.altKey) return;
 
-    // Modal (<dialog open>) açıkken kısayollar arkadaki sekmeleri değiştirmesin; yalnız paleti kapatma ve kilit çalışır
+    // Modal (<dialog open> veya alertdialog) açıkken kısayollar arkadaki sekmeleri değiştirmesin; yalnız paleti kapatma ve kilit çalışır
     const paletteKey = (e.code === "KeyK" && !e.shiftKey && !inTerminal) || (e.shiftKey && e.code === "KeyP");
     const lockKey = e.shiftKey && e.code === "KeyL";
-    if (document.querySelector("dialog[open]") && !(paletteOpen && paletteKey) && !lockKey) return blockBrowserKeys(e, inTerminal);
+    if (document.querySelector('dialog[open], [role="alertdialog"][aria-modal="true"]') && !(paletteOpen && paletteKey) && !lockKey) return blockBrowserKeys(e, inTerminal);
 
     if (e.key === "Tab") cycleTab(e.shiftKey ? -1 : 1);
     else if (e.shiftKey && e.code === "KeyT") openLocal(null);
@@ -203,7 +204,7 @@
       <!-- Sekmeler gizlenir ama kaldırılmaz: terminaller sekme değişiminde yaşar -->
       {#each app.tabs as tab (tab.id)}
         <div class="absolute inset-0 {tab.id === app.activeId ? '' : 'invisible'}" inert={tab.id !== app.activeId}>
-          {#if tab.kind === "local" || tab.kind === "ssh" || tab.kind === "serial"}
+          {#if tab.kind === "local" || tab.kind === "ssh" || tab.kind === "serial" || tab.kind === "telnet"}
             <TerminalTab {tab} />
           {:else if tab.kind === "sftp"}
             {#if tab.connId && tabStatus(tab) === "connected"}
@@ -218,6 +219,30 @@
                   <div class="flex flex-col items-center gap-3">
                     <span class="flex items-center gap-2"><Icon name="unplug" class="text-danger" />{t("app.disconnected")}</span>
                     <button type="button" class="btn btn-primary" onclick={() => connectTab(tab)}>
+                      <Icon name="refresh" size={14} />{t("app.reconnect")}
+                    </button>
+                  </div>
+                {/if}
+              </div>
+            {/if}
+          {:else if tab.kind === "ftp"}
+            {#if tab.connId && tabStatus(tab) === "connected"}
+              {#key tab.connId}
+                <FileManager
+                  connId={tab.connId}
+                  protocol="ftp"
+                  bookmarkScope={tab.ftpReq?.profileId ?? (tab.ftpReq ? JSON.stringify([tab.ftpReq.protocol, tab.ftpReq.host, tab.ftpReq.port, tab.ftpReq.username]) : "")}
+                  layout="dual"
+                />
+              {/key}
+            {:else}
+              <div class="grid h-full place-items-center text-sm text-muted">
+                {#if tab.connecting}
+                  <span class="flex items-center gap-2"><Icon name="refresh" class="animate-spin" />{t("app.connecting")}</span>
+                {:else}
+                  <div class="flex flex-col items-center gap-3">
+                    <span class="flex items-center gap-2"><Icon name="unplug" class="text-danger" />{t("app.disconnected")}</span>
+                    <button type="button" class="btn btn-primary" onclick={() => connectFtpTab(tab)}>
                       <Icon name="refresh" size={14} />{t("app.reconnect")}
                     </button>
                   </div>

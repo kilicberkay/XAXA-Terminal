@@ -1,4 +1,36 @@
+<script module lang="ts">
+  let bellAudioCtx: AudioContext | null = null;
+  let lastBellAt = 0;
+
+  function playBellSound() {
+    const now = Date.now();
+    if (now - lastBellAt < 120) return;
+    lastBellAt = now;
+    try {
+      if (!bellAudioCtx || bellAudioCtx.state === "closed") {
+        bellAudioCtx = new AudioContext();
+      }
+      if (bellAudioCtx.state === "suspended") {
+        void bellAudioCtx.resume();
+      }
+      const osc = bellAudioCtx.createOscillator();
+      const gain = bellAudioCtx.createGain();
+      osc.type = "sine";
+      osc.frequency.value = 660;
+      gain.gain.value = 0.06;
+      osc.connect(gain);
+      gain.connect(bellAudioCtx.destination);
+      osc.start();
+      osc.stop(bellAudioCtx.currentTime + 0.08);
+    } catch {
+      // ses bağlamı engellenirse yoksay
+    }
+  }
+</script>
+
 <script lang="ts">
+  import { isTauri } from "@tauri-apps/api/core";
+  import { getCurrentWebview } from "@tauri-apps/api/webview";
   import { onMount, tick, untrack } from "svelte";
   import { Terminal, type ITheme } from "@xterm/xterm";
   import { FitAddon } from "@xterm/addon-fit";
@@ -7,7 +39,7 @@
   import { WebLinksAddon } from "@xterm/addon-web-links";
   import { Unicode11Addon } from "@xterm/addon-unicode11";
   import { api, onSessionLogError } from "../lib/api";
-  import { notifyBell } from "../lib/notify";
+  import { notifyBell, notifyCommandDone } from "../lib/notify";
   import {
     app,
     cancelReconnect,
@@ -18,6 +50,7 @@
     markExited,
     openInPane,
     openSearch,
+    paneConnId,
     RECONNECT_TRIES,
     reconnectNow,
     restartPane,
@@ -40,6 +73,7 @@
   import { has, isRtl, t } from "../lib/i18n.svelte";
   import { errorText, toast } from "../lib/toast.svelte";
   import ContextMenu, { type MenuItem } from "./ContextMenu.svelte";
+  import { baseName, joinPath } from "./fm/util";
   import { launchItems } from "./launchItems";
   import Icon from "./Icon.svelte";
 
@@ -352,6 +386,63 @@
     pendingPaste ? pendingPaste.split(/\r?\n/).slice(0, 3).join("\n").slice(0, 200) : "",
   );
   let scrolledUp = $state(false);
+  let dragOver = $state(false);
+
+  function isOverPane(position?: { x: number; y: number; toLogical?: (dpr: number) => { x: number; y: number } }): boolean {
+    if (!root || !position) return false;
+    if (app.vault !== "unlocked") return false;
+    if (document.querySelector("dialog[open]")) return false;
+    if (app.activeId !== tab.id) return false;
+    if (!isSsh || lost) return false;
+    const connId = paneConnId(tab, pane);
+    if (!connId || app.connections[connId]?.status !== "connected") return false;
+    if (getComputedStyle(root).visibility === "hidden") return false;
+    const r = root.getBoundingClientRect();
+    if (r.width <= 0 || r.height <= 0) return false;
+    const dpr = window.devicePixelRatio || 1;
+    const pt = typeof position.toLogical === "function" ? position.toLogical(dpr) : { x: position.x / dpr, y: position.y / dpr };
+    return pt.x >= r.left && pt.x <= r.right && pt.y >= r.top && pt.y <= r.bottom;
+  }
+
+  async function uploadDropped(paths: string[]): Promise<void> {
+    const connId = paneConnId(tab, pane);
+    if (!connId || app.connections[connId]?.status !== "connected" || !paths.length) return;
+    let dir: string;
+    try {
+      dir = pane.cwd || (await api.sftpHome(connId));
+    } catch (e) {
+      toast(errorText(e), "error");
+      return;
+    }
+    const total = paths.length;
+    toast(
+      total === 1
+        ? tr("terminal.uploadingFile", `Uploading ${baseName(paths[0])}…`, { name: baseName(paths[0]), dir })
+        : tr("terminal.uploadingFiles", `Uploading ${total} files…`, { count: total, dir }),
+      "info",
+    );
+    let ok = 0;
+    for (const localPath of paths) {
+      const name = baseName(localPath);
+      if (!name) continue;
+      const remotePath = joinPath(dir, name);
+      const transferId = crypto.randomUUID();
+      try {
+        await api.sftpUpload(connId, localPath, remotePath, transferId);
+        ok++;
+      } catch (e) {
+        toast(`${name}: ${errorText(e)}`, "error");
+      }
+    }
+    if (ok > 0) {
+      toast(
+        ok === 1
+          ? tr("terminal.uploadedFile", `Uploaded to ${dir}`, { dir })
+          : tr("terminal.uploadedFiles", `Uploaded ${ok} files to ${dir}`, { count: ok, dir }),
+        "success",
+      );
+    }
+  }
 
   function confirmPaste(): void {
     const text = pendingPaste;
@@ -407,12 +498,12 @@
       { label: t("termMenu.clear"), icon: "trash", run: () => term?.clear() },
       { label: tr("termMenu.reset", "Reset terminal"), icon: "refresh", run: () => term?.reset?.() },
     );
-    if (tab.kind !== "serial")
+    if (tab.kind !== "serial" && tab.kind !== "telnet")
       items.push(
         { label: t("terminal.splitRow"), icon: "split-h", sep: true, run: () => splitPane(tab, "row") },
         { label: t("terminal.splitCol"), icon: "split-v", run: () => splitPane(tab, "col") },
       );
-    if (tab.kind !== "serial")
+    if (tab.kind !== "serial" && tab.kind !== "telnet")
       items.push({
         label: t("terminal.openInPane"),
         icon: "terminal",
@@ -559,6 +650,31 @@
         }
         return true;
       });
+      // OSC 133 (FinalTerm / kabuk entegrasyonu): uzun süren (≥ 10 sn) komut bitince arka planda bildir
+      let cmdStart: number | null = null;
+      t.parser.registerOscHandler(133, (data) => {
+        const parts = data.split(";");
+        const marker = parts[0];
+        if (marker === "C") {
+          cmdStart = Date.now();
+        } else if (marker === "D") {
+          if (cmdStart !== null && Date.now() - cmdStart >= 10_000) {
+            const rawCode = parts[1];
+            const parsed = rawCode !== undefined && /^\d+$/.test(rawCode) ? Number(rawCode) : null;
+            const exitCode = parsed !== null && Number.isFinite(parsed) ? parsed : null;
+            if (!document.hasFocus() || app.activeId !== tab.id) {
+              if (app.activeId !== tab.id) setTabBell(tab, true);
+              const body =
+                exitCode !== null && exitCode !== 0
+                  ? tr("terminal.commandFailed", `Command exited with code ${exitCode}`, { code: exitCode })
+                  : tr("terminal.commandDone", "Command finished");
+              notifyCommandDone(tab.id, tab.title, exitCode, body);
+            }
+          }
+          cmdStart = null;
+        }
+        return true;
+      });
       let copyTimer: ReturnType<typeof setTimeout> | undefined;
       t.onSelectionChange(() => {
         if (!settings.copyOnSelect) return;
@@ -580,21 +696,7 @@
           host.classList.add("ring-2", "ring-primary-500/70", "ring-inset");
           setTimeout(() => host?.classList.remove("ring-2", "ring-primary-500/70", "ring-inset"), 180);
         } else if (settings.bellStyle === "sound" && typeof AudioContext !== "undefined") {
-          try {
-            const ctx = new AudioContext();
-            const osc = ctx.createOscillator();
-            const gain = ctx.createGain();
-            osc.type = "sine";
-            osc.frequency.value = 660;
-            gain.gain.value = 0.06;
-            osc.connect(gain);
-            gain.connect(ctx.destination);
-            osc.start();
-            osc.stop(ctx.currentTime + 0.08);
-            osc.onended = () => void ctx.close();
-          } catch {
-            // ses bağlamı engellenirse yoksay
-          }
+          playBellSound();
         }
         notifyBell(tab.id, tab.title, bellBody);
       });
@@ -623,7 +725,9 @@
                 ? await api.sshOpenShell(tab.connId!, t.cols, t.rows, out)
                 : tab.kind === "serial" && tab.serial
                   ? await api.serialOpen(tab.serial.port, tab.serial.baud, out)
-                  : await api.localOpen(tab.shell, null, t.cols, t.rows, out);
+                  : tab.kind === "telnet" && tab.telnet
+                    ? await api.telnetOpen(tab.telnet.host, tab.telnet.port, t.cols, t.rows, out)
+                    : await api.localOpen(tab.shell, null, t.cols, t.rows, out);
         if (disposed) {
           api.termClose(id).catch(() => {});
           return;
@@ -658,6 +762,42 @@
       webgl?.dispose();
       webgl = undefined;
       term?.dispose();
+    };
+  });
+
+  // İşletim sisteminden SSH bölmesine sürükle-bırak ile dosya yükleme (yalnızca Tauri içinde)
+  onMount(() => {
+    if (!isTauri()) return;
+    let unlisten: (() => void) | undefined;
+    let destroyed = false;
+    try {
+      void getCurrentWebview()
+        .onDragDropEvent(({ payload: p }) => {
+          if (p.type === "enter" || p.type === "over") {
+            dragOver = isOverPane(p.position);
+            return;
+          }
+          if (p.type === "leave") {
+            dragOver = false;
+            return;
+          }
+          if (p.type === "drop") {
+            dragOver = false;
+            if (!p.paths.length) return;
+            if (isOverPane(p.position)) void uploadDropped(p.paths);
+          }
+        })
+        .then(
+          (fn) => (destroyed ? fn() : (unlisten = fn)),
+          () => {},
+        );
+    } catch {
+      // test veya desteklenmeyen ortamda sessizce geç
+    }
+    return () => {
+      destroyed = true;
+      dragOver = false;
+      unlisten?.();
     };
   });
 
@@ -942,6 +1082,15 @@
     >
       <Icon name="arrow-down" size={14} />
     </button>
+  {/if}
+
+  {#if dragOver}
+    <div class="pointer-events-none absolute inset-0 z-30 grid place-items-center bg-black/45 backdrop-blur-[1px] ring-2 ring-primary-500/70 ring-inset">
+      <div class="flex items-center gap-2 rounded-lg border border-primary-500/40 bg-raised/95 px-4 py-2.5 text-xs font-medium text-fg shadow-lg">
+        <Icon name="upload" size={16} class="text-primary-400" />
+        <span>{tr("terminal.dropToUpload", `Drop to upload to ${pane.cwd || "~"}`, { dir: pane.cwd || "~" })}</span>
+      </div>
+    </div>
   {/if}
 
   {#if multi}

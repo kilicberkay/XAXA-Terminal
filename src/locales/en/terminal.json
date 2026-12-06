@@ -81,5 +81,12 @@
   "terminal.installPublicKeyTitle": "Install public key on this server (ssh-copy-id)",
   "terminal.choosePublicKey": "Choose public key (.pub)",
   "terminal.publicKeyFilter": "Public key",
-  "terminal.publicKeyInstalled": "Public key added to ~/.ssh/authorized_keys"
+  "terminal.publicKeyInstalled": "Public key added to ~/.ssh/authorized_keys",
+  "terminal.dropToUpload": "Drop to upload to {dir}",
+  "terminal.commandDone": "Command finished",
+  "terminal.commandFailed": "Command failed (exit {code})",
+  "terminal.uploadingFile": "Uploading {name}…",
+  "terminal.uploadingFiles": "Uploading {count} files…",
+  "terminal.uploadedFile": "Uploaded to {dir}",
+  "terminal.uploadedFiles": "Uploaded {count} files to {dir}"
 }

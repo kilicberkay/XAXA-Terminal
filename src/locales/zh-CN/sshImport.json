@@ -38,5 +38,8 @@
   "sshImport.pickPutty": "选择 .reg 文件…",
   "sshImport.mobaMasterPassword": "MobaXterm 主密码（可选）",
   "sshImport.mobaMasterPlaceholder": "输入以解密 MobaXterm.ini 中的密码",
-  "sshImport.decrypt": "解密"
+  "sshImport.decrypt": "解密",
+  "sshImport.sourceWinscp": "WinSCP",
+  "sshImport.pickWinscp": "选择 WinSCP.ini…",
+  "sshImport.emptyWinscp": "选择 WinSCP.ini 文件以导入 SSH、SFTP 和 FTP 会话。"
 }
