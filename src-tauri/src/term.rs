@@ -1,7 +1,9 @@
 //! Yerel ve SSH terminallerinin ortak kayıt defteri. Uygulayıcılar `TermHandle`'ı gerçekler,
 //! `Terminals::insert` ile kaydeder ve süreç/kanal bittiğinde `finished` çağırır.
 use std::collections::HashMap;
+use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, Runtime, State};
@@ -51,6 +53,50 @@ impl Terminals {
             self.inner.lock().unwrap().drain().map(|(_, h)| h).collect();
         for h in handles {
             h.close();
+        }
+    }
+}
+
+/// Çıktı birleştirme: her IPC mesajı ana iş parçacığında bir `eval` (1 KiB üstünde ek bir fetch) demektir.
+pub const FLUSH_INTERVAL: Duration = Duration::from_millis(8);
+pub const FLUSH_MAX_BYTES: usize = 64 * 1024;
+
+/// Okuyucu iş parçacığının parçalarını birleştirip `send` ile iletir: boştayken gelen parça hemen gider
+/// (yankı gecikmesi eklenmez), akış sürerken en çok `FLUSH_INTERVAL`'de veya `FLUSH_MAX_BYTES`'ta bir mesaj.
+/// `send` false dönerse ya da kanal kapanıp kalan veri gönderilince döner.
+pub fn forward_coalesced(rx: Receiver<Vec<u8>>, mut send: impl FnMut(Vec<u8>) -> bool) {
+    let mut buf: Vec<u8> = Vec::new();
+    let mut last: Option<Instant> = None;
+    loop {
+        let next = match last {
+            Some(t) if !buf.is_empty() => {
+                rx.recv_timeout((t + FLUSH_INTERVAL).saturating_duration_since(Instant::now()))
+            }
+            _ => rx.recv().map_err(|_| RecvTimeoutError::Disconnected),
+        };
+        match next {
+            Ok(chunk) => {
+                if buf.is_empty() {
+                    buf = chunk;
+                } else {
+                    buf.extend_from_slice(&chunk);
+                }
+                let recent = last.is_some_and(|t| t.elapsed() < FLUSH_INTERVAL);
+                if recent && buf.len() < FLUSH_MAX_BYTES {
+                    continue;
+                }
+            }
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => {
+                if !buf.is_empty() {
+                    send(buf);
+                }
+                return;
+            }
+        }
+        last = Some(Instant::now());
+        if !send(std::mem::take(&mut buf)) {
+            return;
         }
     }
 }
@@ -218,6 +264,52 @@ mod tests {
         let fake = Arc::new(Fake::default());
         app.state::<Terminals>().insert(id.clone(), fake.clone());
         (id, fake)
+    }
+
+    #[test]
+    fn coalesces_bursts_without_delaying_idle_output() {
+        let (tx, rx) = std::sync::mpsc::sync_channel::<Vec<u8>>(1024);
+        let got = Arc::new(Mutex::new(Vec::<(Instant, Vec<u8>)>::new()));
+        let sink = got.clone();
+        let fwd = std::thread::spawn(move || {
+            forward_coalesced(rx, |b| {
+                sink.lock().unwrap().push((Instant::now(), b));
+                true
+            })
+        });
+        // Boştayken tek parça bekletilmeden gider.
+        let t0 = Instant::now();
+        tx.send(b"a".to_vec()).unwrap();
+        while got.lock().unwrap().is_empty() {
+            std::thread::yield_now();
+        }
+        assert!(got.lock().unwrap()[0].0 - t0 < FLUSH_INTERVAL);
+        // Ardışık küçük parçalar az sayıda mesajda, sırası ve içeriği korunarak birleşir.
+        let mut want = b"a".to_vec();
+        for i in 0..1000u32 {
+            let c = i.to_le_bytes().to_vec();
+            want.extend_from_slice(&c);
+            tx.send(c).unwrap();
+        }
+        // FLUSH_MAX_BYTES'a ulaşan tampon beklemeden gönderilir.
+        let big = vec![7u8; FLUSH_MAX_BYTES * 2];
+        want.extend_from_slice(&big);
+        tx.send(big).unwrap();
+        drop(tx);
+        fwd.join().unwrap();
+        let got = got.lock().unwrap();
+        let all: Vec<u8> = got.iter().flat_map(|(_, b)| b.clone()).collect();
+        assert_eq!(all, want);
+        assert!(got.len() < 20, "{} mesaj", got.len());
+        // Gönderim başarısızsa kalan parçalar okunmadan döner.
+        let (tx, rx) = std::sync::mpsc::sync_channel::<Vec<u8>>(4);
+        tx.send(b"x".to_vec()).unwrap();
+        let mut calls = 0;
+        forward_coalesced(rx, |_| {
+            calls += 1;
+            false
+        });
+        assert_eq!(calls, 1);
     }
 
     #[test]

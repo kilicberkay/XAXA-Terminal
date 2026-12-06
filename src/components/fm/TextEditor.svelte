@@ -2,13 +2,10 @@
   import { onDestroy, tick } from "svelte";
   import { api } from "../../lib/api";
   import { openExternal } from "../../lib/externalEdits.svelte";
-  import { has, t, type Params } from "../../lib/i18n.svelte";
+  import { t } from "../../lib/i18n.svelte";
   import { errorText, toast } from "../../lib/toast.svelte";
   import Icon from "../Icon.svelte";
   import { highlightLines, languageOf, type Lang } from "./highlight";
-
-  const label = (key: string, fallback: string, params?: Params) =>
-    has(key) ? t(key, params) : fallback;
 
   let {
     open = $bindable(false),
@@ -148,16 +145,9 @@
 
   function isRecoverableReadError(e: unknown): boolean {
     const raw = typeof e === "string" ? e : e instanceof Error ? e.message : String(e);
-    return (
-      raw === "err.sftp.notText" ||
-      raw === "err.sftp.tooBig" ||
-      raw.startsWith("err.sftp.notText|") ||
-      raw.startsWith("err.sftp.tooBig|") ||
-      raw === "err.ftp.notText" ||
-      raw === "err.ftp.tooBig" ||
-      raw.startsWith("err.ftp.notText|") ||
-      raw.startsWith("err.ftp.tooBig|")
-    );
+    // Yerel, SFTP ve FTP okumaları aynı err.sftp.* anahtarlarını döndürür (fs_local.rs, sftp.rs, ftp.rs)
+    const key = raw.split("|", 1)[0];
+    return key === "err.sftp.notText" || key === "err.sftp.tooBig";
   }
 
   function updateCursor() {
@@ -358,10 +348,10 @@
 
   {#if saveConflict}
     <div class="flex flex-wrap items-center gap-2 border-b border-warn-line bg-warn-soft px-4 py-2 text-sm text-warn-fg" role="alert">
-      <span class="flex-1">{label("fmEditor.conflict", "This file changed on the server since you opened it. Reload or overwrite?")}</span>
+      <span class="flex-1">{t("fmEditor.conflict")}</span>
       <button type="button" class="btn btn-ghost btn-sm" onclick={() => (saveConflict = false)}>{t("fm.cancel")}</button>
-      <button type="button" class="btn btn-sm" onclick={() => void load()}>{label("fmEditor.reload", "Reload")}</button>
-      <button type="button" class="btn btn-danger btn-sm" onclick={() => void save(true)}>{label("fmEditor.overwrite", "Overwrite")}</button>
+      <button type="button" class="btn btn-sm" onclick={() => void load()}>{t("fmEditor.reload")}</button>
+      <button type="button" class="btn btn-danger btn-sm" onclick={() => void save(true)}>{t("fmEditor.overwrite")}</button>
     </div>
   {/if}
 
@@ -381,8 +371,8 @@
         bind:this={findInput}
         bind:value={findQuery}
         class="field field-sm w-56 max-w-full"
-        aria-label={label("fmEditor.findLabel", "Find in file")}
-        placeholder={label("fmEditor.findPlaceholder", "Find…")}
+        aria-label={t("fmEditor.findLabel")}
+        placeholder={t("fmEditor.findPlaceholder")}
         onkeydown={(e) => {
           if (e.key === "Enter") {
             e.preventDefault();
@@ -400,8 +390,8 @@
       <button
         type="button"
         class="btn-icon size-6"
-        aria-label={label("fmEditor.findPrev", "Previous match")}
-        title={label("fmEditor.findPrev", "Previous match")}
+        aria-label={t("fmEditor.findPrev")}
+        title={t("fmEditor.findPrev")}
         disabled={!matches.length}
         onclick={() => jumpToMatch(matchIndex - 1)}
       >
@@ -410,8 +400,8 @@
       <button
         type="button"
         class="btn-icon size-6"
-        aria-label={label("fmEditor.findNext", "Next match")}
-        title={label("fmEditor.findNext", "Next match")}
+        aria-label={t("fmEditor.findNext")}
+        title={t("fmEditor.findNext")}
         disabled={!matches.length}
         onclick={() => jumpToMatch(matchIndex + 1)}
       >
@@ -420,8 +410,8 @@
       <button
         type="button"
         class="btn-icon size-6 ms-auto"
-        aria-label={label("fmEditor.findClose", "Close find")}
-        title={label("fmEditor.findClose", "Close find")}
+        aria-label={t("fmEditor.findClose")}
+        title={t("fmEditor.findClose")}
         onclick={closeFind}
       >
         <Icon name="x" size={13} />
@@ -510,7 +500,7 @@
     <div class="flex items-center gap-3">
       <span>{t("fmEditor.lines", { count: lines })} · {t("fmEditor.chars", { count: text.length })}</span>
       {#if !loadError}
-        <span>{label("fmEditor.cursorPos", `Ln ${cursorLine}, Col ${cursorCol}`, { line: cursorLine, col: cursorCol })}</span>
+        <span>{t("fmEditor.cursorPos", { line: cursorLine, col: cursorCol })}</span>
       {/if}
     </div>
     <div class="flex items-center gap-2">
@@ -521,7 +511,7 @@
           aria-pressed={wordWrap}
           onclick={() => (wordWrap = !wordWrap)}
         >
-          {label("fmEditor.wrap", "Wrap")}
+          {t("fmEditor.wrap")}
         </button>
       {/if}
       <span>{t(saving ? "fmEditor.saving" : dirty ? "fmEditor.modified" : "fmEditor.saved")}</span>

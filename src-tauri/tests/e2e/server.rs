@@ -41,6 +41,8 @@ pub struct Opts {
     /// Anahtar kabul edilince ek olarak parola istenir (istemcinin desteklemediği kısmi başarı).
     pub key_then_password: bool,
     pub reject_shell: bool,
+    /// Parola isteğine hiç yanıt verilmez (istemcinin kimlik doğrulama zaman aşımı).
+    pub stall_auth: bool,
     pub reject_first_sftp_request: bool,
     pub reject_first_forward_cancel: bool,
     pub forward_cancel_gate: Option<Arc<Semaphore>>,
@@ -209,6 +211,9 @@ impl server::Handler for Conn {
     type Error = russh::Error;
 
     async fn auth_password(&mut self, user: &str, password: &str) -> Result<Auth, Self::Error> {
+        if self.opts.stall_auth {
+            std::future::pending::<()>().await;
+        }
         let ok = !self.opts.otp && user == self.opts.user && password == self.opts.password;
         Ok(if ok { Auth::Accept } else { Auth::reject() })
     }

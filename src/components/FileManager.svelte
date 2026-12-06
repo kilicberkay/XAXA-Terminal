@@ -70,11 +70,9 @@
   import { open as openDialog } from "@tauri-apps/plugin-dialog";
   import { onDestroy, onMount, untrack } from "svelte";
   import { api } from "../lib/api";
-  import { fmtDate, has, locale, rich, t, type Params } from "../lib/i18n.svelte";
+  import { fmtDate, locale, rich, t } from "../lib/i18n.svelte";
   import { settings } from "../lib/settings.svelte";
 
-  const label = (key: string, fallback: string, params?: Params) =>
-    has(key) ? t(key, params) : fallback;
   import { errorText, toast } from "../lib/toast.svelte";
   import { enqueue, transfers, type Transfer, type TransferDirection } from "../lib/transfers.svelte";
   import ExternalEditList from "./fm/ExternalEditList.svelte";
@@ -535,7 +533,7 @@
             aria-pressed={compareBy === "size"}
             onclick={() => (compareBy = "size")}
           >
-            {label("fm.compareBySize", "Size")}
+            {t("fm.compareBySize")}
           </button>
           <button
             type="button"
@@ -543,7 +541,7 @@
             aria-pressed={compareBy === "time"}
             onclick={() => (compareBy = "time")}
           >
-            {label("fm.compareByTime", "Date")}
+            {t("fm.compareByTime")}
           </button>
         </div>
       {/if}
@@ -644,7 +642,7 @@
           >
             <Icon name="upload" size={24} class="text-primary-500" />
             <span class="rounded bg-surface/90 px-2.5 py-1 text-xs font-medium text-fg-strong shadow-sm">
-              {label("fm.dropToUpload", "Drop files to upload")}
+              {t("fm.dropToUpload")}
             </span>
           </div>
         {/if}
@@ -672,7 +670,7 @@
         >
           <Icon name="upload" size={24} class="text-primary-500" />
           <span class="rounded bg-surface/90 px-2.5 py-1 text-xs font-medium text-fg-strong shadow-sm">
-            {label("fm.dropToUpload", "Drop files to upload")}
+            {t("fm.dropToUpload")}
           </span>
         </div>
       {/if}

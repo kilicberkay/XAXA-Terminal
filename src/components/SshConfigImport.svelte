@@ -3,12 +3,10 @@
   import { onDestroy, untrack } from "svelte";
   import { api, type ImportedHost } from "../lib/api";
   import { app } from "../lib/app.svelte";
-  import { has, isRtl, t } from "../lib/i18n.svelte";
+  import { isRtl, t } from "../lib/i18n.svelte";
   import { errorText, toast } from "../lib/toast.svelte";
   import Icon from "./Icon.svelte";
   import Modal from "./Modal.svelte";
-
-  const tr = (key: string, fallback: string) => (has(key) ? t(key) : fallback);
 
   let { open = $bindable(false), onImported }: { open: boolean; onImported: () => void } = $props();
 
@@ -264,7 +262,7 @@
         class="rounded-md px-2.5 py-1 text-xs font-medium transition-colors {source === 'ssh' ? 'bg-surface text-fg shadow-xs' : 'text-muted hover:text-fg'}"
         onclick={() => switchSource("ssh")}
       >
-        {tr("sshImport.sourceSsh", "~/.ssh/config")}
+        {t("sshImport.sourceSsh")}
       </button>
       <button
         type="button"
@@ -274,7 +272,7 @@
         class="rounded-md px-2.5 py-1 text-xs font-medium transition-colors {source === 'filezilla' ? 'bg-surface text-fg shadow-xs' : 'text-muted hover:text-fg'}"
         onclick={() => switchSource("filezilla")}
       >
-        {tr("sshImport.sourceFilezilla", "FileZilla")}
+        {t("sshImport.sourceFilezilla")}
       </button>
       <button
         type="button"
@@ -284,7 +282,7 @@
         class="rounded-md px-2.5 py-1 text-xs font-medium transition-colors {source === 'mobaxterm' ? 'bg-surface text-fg shadow-xs' : 'text-muted hover:text-fg'}"
         onclick={() => switchSource("mobaxterm")}
       >
-        {tr("sshImport.sourceMobaxterm", "MobaXterm")}
+        {t("sshImport.sourceMobaxterm")}
       </button>
       <button
         type="button"
@@ -304,18 +302,18 @@
         class="rounded-md px-2.5 py-1 text-xs font-medium transition-colors {source === 'winscp' ? 'bg-surface text-fg shadow-xs' : 'text-muted hover:text-fg'}"
         onclick={() => switchSource("winscp")}
       >
-        {tr("sshImport.sourceWinscp", "WinSCP")}
+        {t("sshImport.sourceWinscp")}
       </button>
     </div>
     {#if source === "filezilla"}
       <button type="button" class="btn btn-sm" onclick={pickFile}>
         <Icon name="folder" size={13} />
-        {tr("sshImport.pickFilezilla", "Choose XML file…")}
+        {t("sshImport.pickFilezilla")}
       </button>
     {:else if source === "mobaxterm"}
       <button type="button" class="btn btn-sm" onclick={pickFile}>
         <Icon name="folder" size={13} />
-        {tr("sshImport.pickMobaxterm", "Choose .mxtsessions / .ini…")}
+        {t("sshImport.pickMobaxterm")}
       </button>
     {:else if source === "putty"}
       <button type="button" class="btn btn-sm" onclick={pickFile}>
@@ -325,7 +323,7 @@
     {:else if source === "winscp"}
       <button type="button" class="btn btn-sm" onclick={pickFile}>
         <Icon name="folder" size={13} />
-        {tr("sshImport.pickWinscp", "Choose WinSCP.ini…")}
+        {t("sshImport.pickWinscp")}
       </button>
     {/if}
   </div>
@@ -342,13 +340,13 @@
     <div class="empty">
       <p>
         {#if source === "filezilla"}
-          {tr("sshImport.emptyFilezilla", "No SFTP/FTP servers found in FileZilla. Choose an exported Site Manager XML file.")}
+          {t("sshImport.emptyFilezilla")}
         {:else if source === "mobaxterm"}
-          {tr("sshImport.emptyMobaxterm", "Choose a MobaXterm .mxtsessions or MobaXterm.ini file to import SSH/SFTP sessions.")}
+          {t("sshImport.emptyMobaxterm")}
         {:else if source === "putty"}
           {t("sshImport.emptyPutty")}
         {:else if source === "winscp"}
-          {tr("sshImport.emptyWinscp", "Choose a WinSCP.ini file to import saved sessions.")}
+          {t("sshImport.emptyWinscp")}
         {:else}
           {t("sshImport.empty")}
         {/if}
@@ -357,12 +355,12 @@
         <button type="button" class="btn btn-sm mt-2" onclick={pickFile}>
           <Icon name="folder" size={13} />
           {source === "filezilla"
-            ? tr("sshImport.pickFilezilla", "Choose XML file…")
+            ? t("sshImport.pickFilezilla")
             : source === "putty"
               ? t("sshImport.pickPutty")
               : source === "winscp"
-                ? tr("sshImport.pickWinscp", "Choose WinSCP.ini…")
-                : tr("sshImport.pickMobaxterm", "Choose .mxtsessions / .ini…")}
+                ? t("sshImport.pickWinscp")
+                : t("sshImport.pickMobaxterm")}
         </button>
       {/if}
     </div>
@@ -371,14 +369,14 @@
       <div class="mb-4 flex flex-wrap items-end gap-2 rounded-lg border border-line bg-wash/60 p-2.5">
         <div class="min-w-48 flex-1">
           <label class="label" for="{uid}-moba-master">
-            {tr("sshImport.mobaMasterPassword", "MobaXterm master password (optional)")}
+            {t("sshImport.mobaMasterPassword")}
           </label>
           <input
             id="{uid}-moba-master"
             class="field field-sm"
             type="password"
             autocomplete="off"
-            placeholder={tr("sshImport.mobaMasterPlaceholder", "Enter to decrypt MobaXterm.ini passwords")}
+            placeholder={t("sshImport.mobaMasterPlaceholder")}
             bind:value={mobaMasterPassword}
             onkeydown={(e) => {
               if (e.key === "Enter") {
@@ -390,7 +388,7 @@
         </div>
         <button type="button" class="btn btn-sm" disabled={loading || busy} onclick={() => void load()}>
           <Icon name="lock" size={13} />
-          {tr("sshImport.decrypt", "Decrypt")}
+          {t("sshImport.decrypt")}
         </button>
       </div>
     {/if}
@@ -405,7 +403,7 @@
         </div>
         {#if hasMissingUser}
           <div>
-            <label class="label" for="{uid}-defuser">{tr("sshImport.defaultUser", "Default username")}</label>
+            <label class="label" for="{uid}-defuser">{t("sshImport.defaultUser")}</label>
             <input
               id="{uid}-defuser"
               class="field font-mono"
@@ -419,21 +417,21 @@
           </div>
         {/if}
         <div>
-          <label class="label" for="{uid}-search">{tr("sshImport.searchLabel", "Filter hosts")}</label>
+          <label class="label" for="{uid}-search">{t("sshImport.searchLabel")}</label>
           <div class="relative">
             <Icon name="search" size={14} class="pointer-events-none absolute start-2.5 top-1/2 -translate-y-1/2 text-muted" />
             <input
               id="{uid}-search"
               class="field ps-8"
               type="search"
-              placeholder={tr("sshImport.searchPlaceholder", "Filter hosts…")}
+              placeholder={t("sshImport.searchPlaceholder")}
               bind:value={query}
             />
           </div>
         </div>
       </div>
       {#if !filteredRows.length}
-        <p class="empty">{tr("sshImport.noMatch", "No hosts match your filter.")}</p>
+        <p class="empty">{t("sshImport.noMatch")}</p>
       {:else}
         <div class="overflow-hidden rounded-lg border border-line">
           <div class="overflow-x-auto">
@@ -447,7 +445,7 @@
                       checked={allSelected}
                       indeterminate={someSelected}
                       disabled={busy || !filteredRows.length}
-                      aria-label={tr(allSelected ? "sshImport.deselectAll" : "sshImport.selectAll", allSelected ? "Deselect all" : "Select all")}
+                      aria-label={t(allSelected ? "sshImport.deselectAll" : "sshImport.selectAll")}
                       onchange={(e) => {
                         const next = e.currentTarget.checked;
                         for (const r of filteredRows) r.checked = next;
@@ -484,7 +482,7 @@
                             <input
                               class="field field-sm h-6 w-28 px-1.5"
                               placeholder={isFtpProtocol(r.h.protocol)
-                                ? tr("profile.anonymousPlaceholder", "anonymous")
+                                ? t("profile.anonymousPlaceholder")
                                 : isNonSsh(r.h)
                                   ? t("profile.optional")
                                   : t("sshImport.userPlaceholder")}

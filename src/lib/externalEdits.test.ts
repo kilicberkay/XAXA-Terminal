@@ -18,6 +18,7 @@ beforeEach(async () => {
   m = await import("./externalEdits.svelte");
   ({ toasts } = await import("./toast.svelte"));
   ({ settings } = await import("./settings.svelte"));
+  await (await import("./i18n.svelte")).ready;
 });
 afterEach(() => {
   clearMocks();
@@ -168,6 +169,7 @@ describe("dinleyici", () => {
     };
     const fresh = await import("./externalEdits.svelte");
     const t = await import("./toast.svelte");
+    await (await import("./i18n.svelte")).ready;
     await fresh.openExternal("c1", "/a");
     expect(io.of("external_edit_open")).toEqual([]);
     expect(t.toasts.at(-1)).toMatchObject({ message: "Harici editörde açılamadı: dinlenemedi" });

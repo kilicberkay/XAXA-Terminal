@@ -21,11 +21,9 @@
     type Tab,
     type TabKind,
   } from "../lib/app.svelte";
-  import { has, isRtl, t } from "../lib/i18n.svelte";
+  import { isRtl, t } from "../lib/i18n.svelte";
   import ContextMenu, { type MenuItem } from "./ContextMenu.svelte";
   import Icon, { type IconName } from "./Icon.svelte";
-
-  const tr = (key: string, fallback: string): string => (has(key) ? t(key) : fallback);
 
   const ICON: Record<TabKind, IconName> = {
     local: "terminal",
@@ -148,8 +146,8 @@
     if (app.order.indexOf(tab.id) < app.order.length - 1)
       items.push({ label: t("tabMenu.closeAfter"), icon: "x", run: () => void requestCloseAfter(tab) });
     if (app.order.length > 1)
-      items.push({ label: tr("tabMenu.closeAll", "Close all tabs"), icon: "x", run: () => void requestCloseAll() });
-    items.push({ label: tr("tabMenu.rename", "Rename tab"), icon: "pencil", sep: true, run: () => void startRename(tab) });
+      items.push({ label: t("tabMenu.closeAll"), icon: "x", run: () => void requestCloseAll() });
+    items.push({ label: t("tabMenu.rename"), icon: "pencil", sep: true, run: () => void startRename(tab) });
     if (tab.kind !== "forwards") items.push({ label: t("tabMenu.duplicate"), icon: "copy", run: () => duplicateTab(tab) });
     if (tab.req && (tab.kind === "ssh" || (tab.kind === "sftp" && tabStatus(tab) === "closed")))
       items.push({ label: t("tabMenu.reconnect"), icon: "refresh", run: () => void connectTab(tab) });
@@ -225,7 +223,7 @@
               bind:value={editTitle}
               type="text"
               class="field h-6 min-w-0 flex-1 px-1.5 text-xs"
-              aria-label={tr("tabMenu.rename", "Rename tab")}
+              aria-label={t("tabMenu.rename")}
               onblur={commitRename}
               onkeydown={(e) => {
                 if (e.key === "Enter") {

@@ -25,7 +25,7 @@ use tokio::sync::{Mutex as AsyncMutex, watch};
 use uuid::Uuid;
 use zeroize::{Zeroize, Zeroizing};
 
-use crate::profiles::{self, Protocol};
+use crate::profiles::Protocol;
 use crate::secrets;
 use crate::types::{CmdResult, EntryKind, FileEntry};
 
@@ -349,29 +349,6 @@ fn file_name_of(path: &str) -> &str {
     path.rsplit(['/', '\\'])
         .find(|s| !s.is_empty())
         .unwrap_or(path)
-}
-
-/// Güvenlik: kayıtlı gizli bilgi yalnızca profilin kayıtlı host/port/kullanıcı üçlüsüyle eşleşirse döner.
-async fn stored_secret(
-    profile_id: &Option<String>,
-    host: &str,
-    port: u16,
-    username: &str,
-) -> Option<Zeroizing<String>> {
-    let id = profile_id.clone()?;
-    let host = host.to_lowercase();
-    let username = username.to_string();
-    tokio::task::spawn_blocking(move || {
-        let p = profiles::get(&id)?;
-        if p.host.to_lowercase() != host || p.port != port || p.username != username {
-            return Ok(None);
-        }
-        secrets::get(&id)
-    })
-    .await
-    .ok()
-    .and_then(Result::ok)
-    .flatten()
 }
 
 // ---------- LIST ayrıştırma ----------
@@ -936,7 +913,7 @@ pub async fn ftp_connect(
         let pwd = if let Some(ref s) = req.secret {
             Zeroizing::new(s.clone())
         } else if req.profile_id.is_some() {
-            stored_secret(&req.profile_id, &host, req.port, raw_user)
+            crate::ssh::stored_secret(&req.profile_id, &host, req.port, raw_user)
                 .await
                 .unwrap_or_else(|| Zeroizing::new(String::new()))
         } else {

@@ -170,7 +170,7 @@ fn sha1(data: &[u8]) -> [u8; 20] {
 }
 
 /// Anahtardan türeyen ara tamponlar (k, ipad, opad, inner) kullanımdan sonra sıfırlanır.
-fn hmac_sha1(key: &[u8], msg: &[u8]) -> [u8; 20] {
+pub(crate) fn hmac_sha1(key: &[u8], msg: &[u8]) -> [u8; 20] {
     let mut k = Zeroizing::new([0u8; 64]);
     if key.len() > 64 {
         k[..20].copy_from_slice(&sha1(key));

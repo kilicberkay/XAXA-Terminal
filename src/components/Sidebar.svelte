@@ -14,7 +14,7 @@
     runSnippet,
     toggleFavorite,
   } from "../lib/app.svelte";
-  import { has, isRtl, locale, rich, t } from "../lib/i18n.svelte";
+  import { isRtl, locale, rich, t } from "../lib/i18n.svelte";
   import { errorText, toast } from "../lib/toast.svelte";
   import ContextMenu, { type MenuItem } from "./ContextMenu.svelte";
   import Icon from "./Icon.svelte";
@@ -97,9 +97,9 @@
   function jumpTitle(jumpId: string): string {
     const target = app.profiles.find((x) => x.id === jumpId)?.name;
     if (target) {
-      return has("sidebar.jumpVia") ? t("sidebar.jumpVia", { name: target }) : `ProxyJump via ${target}`;
+      return t("sidebar.jumpVia", { name: target });
     }
-    return has("sidebar.jumpBadge") ? t("sidebar.jumpBadge") : "ProxyJump";
+    return t("sidebar.jumpBadge");
   }
 
   let cancelResize: (() => void) | null = null;
@@ -395,8 +395,8 @@
                         : 'bg-warning animate-pulse'}"
                       data-status={status}
                       title={status === "connected"
-                        ? (has("sidebar.statusConnected") ? t("sidebar.statusConnected") : "Connected")
-                        : (has("sidebar.statusConnecting") ? t("sidebar.statusConnecting") : "Connecting")}
+                        ? t("sidebar.statusConnected")
+                        : t("sidebar.statusConnecting")}
                     ></span>
                   {/if}
                 </span>
@@ -415,7 +415,7 @@
                         class="inline-flex shrink-0 items-center rounded bg-wash px-1 text-[10px] leading-4 font-medium text-muted"
                         title={jumpTitle(p.jumpProfileId)}
                       >
-                        {has("sidebar.jumpBadge") ? t("sidebar.jumpBadge") : "Jump"}
+                        {t("sidebar.jumpBadge")}
                       </span>
                     {/if}
                   </span>
@@ -539,7 +539,7 @@
   <div
     role="separator"
     aria-orientation="vertical"
-    aria-label={has("sidebar.resize") ? t("sidebar.resize") : "Resize sidebar"}
+    aria-label={t("sidebar.resize")}
     aria-valuenow={width}
     aria-valuemin={MIN_WIDTH}
     aria-valuemax={MAX_WIDTH}

@@ -19,7 +19,7 @@ import {
 } from "./api";
 import { cdLine, OSC7_HOOK, unsafeForTerminal } from "./shell";
 import { fillSnippet, LEGACY_SNIPPETS_KEY, mergeSnippets, parseSnippets, snippetVars } from "./snippets";
-import { has, t as tr } from "./i18n.svelte";
+import { t as tr } from "./i18n.svelte";
 import { errorText, toast } from "./toast.svelte";
 import { settings } from "./settings.svelte";
 import { dropConnTransfers, holdTransfers, pauseConnTransfers, rebindConnTransfers } from "./transfers.svelte";
@@ -1221,11 +1221,9 @@ export async function connectFtpTab(tab: Tab): Promise<void> {
           const ok = await ask<boolean>(
             {
               type: "confirm",
-              title: has("connect.tlsCertTitle") ? tr("connect.tlsCertTitle") : "Untrusted TLS Certificate",
-              body: has("connect.tlsCertBody")
-                ? tr("connect.tlsCertBody", { host: base.host })
-                : `The TLS certificate for ${base.host} could not be verified (self-signed or invalid). Connect anyway?`,
-              action: has("connect.tlsCertAccept") ? tr("connect.tlsCertAccept") : "Trust & Connect",
+              title: tr("connect.tlsCertTitle"),
+              body: tr("connect.tlsCertBody", { host: base.host }),
+              action: tr("connect.tlsCertAccept"),
             },
             tab.id,
           );

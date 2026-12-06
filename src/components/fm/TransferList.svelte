@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { fmtDate, fmtNumber, has, isRtl, locale, t, type Params } from "../../lib/i18n.svelte";
+  import { fmtDate, fmtNumber, isRtl, locale, t } from "../../lib/i18n.svelte";
   import {
     cancelTransfer,
     clearFinished,
@@ -16,9 +16,6 @@
   import Icon from "../Icon.svelte";
   import Modal from "../Modal.svelte";
   import { formatSize } from "./util";
-
-  const label = (key: string, fallback: string, params?: Params) =>
-    has(key) ? t(key, params) : fallback;
 
   let { connId }: { connId: string } = $props();
 
@@ -109,7 +106,7 @@
           onclick={() => retryFailed(connId)}
         >
           <Icon name="refresh" size={12} />
-          {label("transferQueue.retryFailed", "Retry failed")}
+          {t("transferQueue.retryFailed")}
         </button>
       {/if}
       <button type="button" class="btn btn-ghost btn-xs" onclick={() => (logOpen = true)}>{t("fmTransfers.log")}</button>
@@ -121,7 +118,7 @@
       <div
         class="h-1 w-full overflow-hidden bg-line"
         role="progressbar"
-        aria-label={label("fmTransfers.overallProgress", "Overall transfer progress")}
+        aria-label={t("fmTransfers.overallProgress")}
         aria-valuemin={0}
         aria-valuemax={100}
         aria-valuenow={overallPct}
