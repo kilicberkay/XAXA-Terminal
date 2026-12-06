@@ -18,7 +18,6 @@ mod totp;
 mod types;
 mod vault;
 
-use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::{AppHandle, Manager, WindowEvent};
 use tauri::menu::{Menu, MenuItem};
@@ -32,7 +31,7 @@ struct CloseToTray(AtomicBool);
 
 #[cfg(target_os = "linux")]
 fn tray_host_available() -> bool {
-    static CACHED: OnceLock<bool> = OnceLock::new();
+    static CACHED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *CACHED.get_or_init(|| {
         use gtk::{gio, glib};
         use glib::variant::ToVariant;
