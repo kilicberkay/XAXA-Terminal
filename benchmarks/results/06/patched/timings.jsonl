@@ -1,0 +1,9 @@
+{"script":"build","exit":0,"wall_s":1.02}
+{"script":"check","exit":0,"wall_s":3.08}
+{"script":"test","exit":0,"wall_s":6.61}
+{"script":"build","exit":0,"wall_s":0.98}
+{"script":"check","exit":0,"wall_s":3.08}
+{"script":"test","exit":0,"wall_s":6.57}
+{"script":"build","exit":0,"wall_s":0.98}
+{"script":"check","exit":0,"wall_s":3.03}
+{"script":"test","exit":0,"wall_s":6.68}

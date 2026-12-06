@@ -1,0 +1,6 @@
+base BENCH {"messages":186225,"bytes":67777859,"wall_ms":362,"cpu_ticks":27}
+patch BENCH {"messages":1031,"bytes":67777859,"wall_ms":382,"cpu_ticks":54}
+base BENCH {"messages":200088,"bytes":67777859,"wall_ms":412,"cpu_ticks":30}
+patch BENCH {"messages":1031,"bytes":67777859,"wall_ms":422,"cpu_ticks":59}
+base BENCH {"messages":187079,"bytes":67777859,"wall_ms":392,"cpu_ticks":28}
+patch BENCH {"messages":1031,"bytes":67777859,"wall_ms":412,"cpu_ticks":59}

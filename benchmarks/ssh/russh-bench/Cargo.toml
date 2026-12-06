@@ -1,0 +1,56 @@
+# XAXA'nın russh istemci yolunun kopyası (ssh.rs: Hop::connect Config'i + shell_reader tamponlaması).
+# Sürümler src-tauri/Cargo.lock'tan kopyalanır; profil src-tauri/Cargo.toml [profile.release] ile aynıdır.
+[package]
+name = "russh-bench"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+russh = { version = "0.65.4", default-features = false, features = ["ring", "rsa", "flate2"] }
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "sync", "net", "io-util", "macros", "time"] }
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+panic = "abort"
+strip = true
+[profile.release.package.aes]
+opt-level = 3
+[profile.release.package.aes-gcm]
+opt-level = 3
+[profile.release.package.chacha20]
+opt-level = 3
+[profile.release.package.chacha20poly1305]
+opt-level = 3
+[profile.release.package.crypto-bigint]
+opt-level = 3
+[profile.release.package.ctr]
+opt-level = 3
+[profile.release.package.curve25519-dalek]
+opt-level = 3
+[profile.release.package.ed25519-dalek]
+opt-level = 3
+[profile.release.package.ghash]
+opt-level = 3
+[profile.release.package.hmac]
+opt-level = 3
+[profile.release.package.ml-kem]
+opt-level = 3
+[profile.release.package.p256]
+opt-level = 3
+[profile.release.package.poly1305]
+opt-level = 3
+[profile.release.package.polyval]
+opt-level = 3
+[profile.release.package.ring]
+opt-level = 3
+[profile.release.package.rsa]
+opt-level = 3
+[profile.release.package.sha1]
+opt-level = 3
+[profile.release.package.sha2]
+opt-level = 3

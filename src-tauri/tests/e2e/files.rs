@@ -1500,6 +1500,50 @@ async fn sftp_resume_checks_existing_targets_with_equal_metadata() {
     disconnect(&c).await;
 }
 
+/// Yükleme izin ve zamanı korur; sunucu birleşik SETSTAT'ı reddederse ayrı isteklerle yine korur.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored"]
+async fn sftp_upload_sets_attrs_even_when_combined_setstat_is_rejected() {
+    use std::os::unix::fs::PermissionsExt;
+    let mtime = std::time::UNIX_EPOCH + Duration::from_secs(1_600_000_000);
+    let local = local_temp().join("zaman.txt");
+    std::fs::write(&local, "içerik").unwrap();
+    std::fs::File::options()
+        .write(true)
+        .open(&local)
+        .unwrap()
+        .set_modified(mtime)
+        .unwrap();
+    for reject in [false, true] {
+        let backend = in_process(server::Opts {
+            reject_combined_setstat: reject,
+            ..Default::default()
+        })
+        .await;
+        let root = backend.server.as_ref().unwrap().root.clone();
+        std::fs::write(root.join("hedef.txt"), "eski").unwrap();
+        std::fs::set_permissions(
+            root.join("hedef.txt"),
+            std::fs::Permissions::from_mode(0o640),
+        )
+        .unwrap();
+        let c = connect_ok(&req(&backend)).await;
+        Sftp(c.clone())
+            .upload(&local, "/hedef.txt", &format!("e2e-setstat-{reject}"))
+            .await
+            .unwrap();
+        let meta = std::fs::metadata(root.join("hedef.txt")).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(root.join("hedef.txt")).unwrap(),
+            "içerik"
+        );
+        assert_eq!(meta.permissions().mode() & 0o777, 0o640, "ret={reject}");
+        assert_eq!(meta.modified().unwrap(), mtime, "ret={reject}");
+        disconnect(&c).await;
+    }
+}
+
 /// Sunucudan sunucuya kopya: klasör ağacı aynen taşınır; duraklatılan kopya kaldığı yerden sürer;
 /// geçersiz ve kendi içine kopyalama reddedilir.
 #[tokio::test(flavor = "multi_thread")]

@@ -1,0 +1,32 @@
+[
+ {
+  "label": "coalesce",
+  "app": "~/.cache/xaxa-perf-targets/target-05/release/xaxa-terminal",
+  "renderer": "webgl",
+  "background": false,
+  "cmd": "seq 1 2000000",
+  "rep": 0,
+  "render_ms": 986,
+  "channel_fetches": 0,
+  "xterm_discards": 0,
+  "rss_before_kb": {
+   "Xvfb": 58992,
+   "tauri-driver": 3820,
+   "WebKitWebDriver": 29268,
+   "xaxa-terminal": 203580,
+   "WebKitNetworkPr": 64232,
+   "WebKitWebProces": 343172,
+   "sh": 5224
+  },
+  "rss_peak_kb": {
+   "Xvfb": 58992,
+   "tauri-driver": 3832,
+   "WebKitWebDriver": 33484,
+   "xaxa-terminal": 204700,
+   "WebKitNetworkPr": 64232,
+   "WebKitWebProces": 601476,
+   "sh": 5292,
+   "seq": 2412
+  }
+ }
+]

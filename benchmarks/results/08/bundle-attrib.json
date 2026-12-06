@@ -1,0 +1,91 @@
+{
+ "file-manager-C7geE6L7.js": {
+  "bytes": 944811,
+  "bySource": {
+   "(eşlemesiz)": 725039,
+   "svelte": 52885,
+   "src/components/fm/FilePane.svelte": 28873,
+   "src/lib/app.svelte.ts": 28024,
+   "@tauri-apps/api": 20024,
+   "src/components/FileManager.svelte": 14779,
+   "src/lib/i18n.svelte.ts": 13200,
+   "src/components/fm/TextEditor.svelte": 9597,
+   "src/components/Icon.svelte": 8319,
+   "src/lib/api.ts": 6553,
+   "src/components/fm/TransferList.svelte": 5960,
+   "src/components/fm/ExternalEditList.svelte": 5496,
+   "src/lib/transfers.svelte.ts": 4233,
+   "src/lib/settings.svelte.ts": 3979,
+   "src/components/fm/util.ts": 2421,
+   "src/components/fm/highlight.ts": 2250,
+   "src/components/fm/ChmodDialog.svelte": 2197,
+   "src/lib/externalEdits.svelte.ts": 1375,
+   "src/lib/theme-reveal.ts": 1281,
+   "src/components/ContextMenu.svelte": 1189,
+   "src/components/Modal.svelte": 947,
+   "src/lib/toast.svelte.ts": 919,
+   "src/lib/notify.ts": 874,
+   "@tauri-apps/plugin-dialog": 806,
+   "src/lib/snippets.ts": 788,
+   "@tauri-apps/plugin-notification": 748,
+   "src/lib/shell.ts": 732,
+   "src/lib/locales.ts": 588,
+   "clsx": 363
+  }
+ },
+ "index-9QOYseL0.js": {
+  "bytes": 197385,
+  "bySource": {
+   "(eşlemesiz)": 63733,
+   "src/components/TerminalPane.svelte": 21591,
+   "src/components/ProfileDialog.svelte": 18685,
+   "src/components/Sidebar.svelte": 13184,
+   "src/components/SshConfigImport.svelte": 11578,
+   "src/components/TerminalTab.svelte": 10256,
+   "src/components/ServerStats.svelte": 8997,
+   "src/components/ForwardsView.svelte": 8163,
+   "src/components/TabBar.svelte": 7014,
+   "src/components/CommandPalette.svelte": 6555,
+   "src/components/ConnectDialogs.svelte": 5985,
+   "src/App.svelte": 4884,
+   "src/components/SnippetsPanel.svelte": 4728,
+   "src/components/LockScreen.svelte": 2892,
+   "src/components/UpdateNotice.svelte": 2551,
+   "src/components/Home.svelte": 2194,
+   "src/components/LayoutPicker.svelte": 1742,
+   "src/components/StatusBar.svelte": 1113,
+   "src/components/Toasts.svelte": 997,
+   "src/components/launchItems.ts": 450,
+   "src/main.ts": 46
+  }
+ },
+ "settings-iAC-JRZ8.js": {
+  "bytes": 57208,
+  "bySource": {
+   "(eşlemesiz)": 21445,
+   "src/components/SettingsDialog.svelte": 17964,
+   "src/components/security/SecuritySettings.svelte": 6748,
+   "src/components/security/KnownHostsDialog.svelte": 3564,
+   "src/lib/updates.svelte.ts": 1962,
+   "src/components/security/ResetVaultDialog.svelte": 1393,
+   "src/components/security/PasswordInput.svelte": 1226,
+   "src/components/security/NewPassword.svelte": 1100,
+   "@tauri-apps/plugin-updater": 1053,
+   "src/lib/password.ts": 476,
+   "@tauri-apps/plugin-autostart": 177,
+   "@tauri-apps/plugin-process": 54
+  }
+ },
+ "xterm-Bxbvdf2M.js": {
+  "bytes": 504870,
+  "bySource": {
+   "@xterm/xterm": 330751,
+   "@xterm/addon-webgl": 112255,
+   "@xterm/addon-search": 31933,
+   "@xterm/addon-unicode11": 24853,
+   "@xterm/addon-web-links": 2360,
+   "(eşlemesiz)": 1319,
+   "@xterm/addon-fit": 1192
+  }
+ }
+}

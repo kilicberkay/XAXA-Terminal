@@ -1237,6 +1237,48 @@ async fn replace(s: &SftpSession, tmp: &str, target: &str) -> CmdResult<()> {
     Ok(())
 }
 
+/// Parçanın izin, sahip ve zamanı tek SETSTAT ile (dosya başına bir tur yerine üç); sunucu birleşik isteği
+/// reddederse her öznitelik eskisi gibi ayrı ayrı denenir. Hiçbiri aktarımı düşürmez (Windows/FAT sunucular).
+async fn set_part_attrs(s: &SftpSession, part: &str, meta: &TargetMeta, mtime: Option<u32>) {
+    let all = FileAttributes {
+        permissions: meta.perms,
+        uid: meta.uid,
+        gid: meta.gid,
+        atime: mtime,
+        mtime,
+        ..Default::default()
+    };
+    if all.permissions.is_none() && all.uid.is_none() && all.gid.is_none() && mtime.is_none() {
+        return;
+    }
+    if s.set_metadata(part, all).await.is_ok() {
+        return;
+    }
+    if meta.perms.is_some() {
+        let attrs = FileAttributes {
+            permissions: meta.perms,
+            ..Default::default()
+        };
+        let _ = s.set_metadata(part, attrs).await;
+    }
+    if meta.uid.is_some() || meta.gid.is_some() {
+        let attrs = FileAttributes {
+            uid: meta.uid,
+            gid: meta.gid,
+            ..Default::default()
+        };
+        let _ = s.set_metadata(part, attrs).await;
+    }
+    if mtime.is_some() {
+        let attrs = FileAttributes {
+            atime: mtime,
+            mtime,
+            ..Default::default()
+        };
+        let _ = s.set_metadata(part, attrs).await;
+    }
+}
+
 // ---------- aktarımlar ----------
 
 #[derive(Serialize, Clone)]
@@ -1953,33 +1995,7 @@ pub async fn sftp_upload(
                             add_shared_progress(&app, &id_owned, &done, &last, total, n as u64, &current);
                         }
                         dst.shutdown().await.map_err(io_err)?;
-                        if meta.perms.is_some() {
-                            let _ = s.set_metadata(part.as_str(), attrs).await;
-                        }
-                        if meta.uid.is_some() || meta.gid.is_some() {
-                            let _ = s
-                                .set_metadata(
-                                    part.as_str(),
-                                    FileAttributes {
-                                        uid: meta.uid,
-                                        gid: meta.gid,
-                                        ..Default::default()
-                                    },
-                                )
-                                .await;
-                        }
-                        if let Some(m) = local_mtime {
-                            let _ = s
-                                .set_metadata(
-                                    part.as_str(),
-                                    FileAttributes {
-                                        atime: Some(m),
-                                        mtime: Some(m),
-                                        ..Default::default()
-                                    },
-                                )
-                                .await;
-                        }
+                        set_part_attrs(&s, &part, &meta, local_mtime).await;
                         replace(&s, &part, &target).await
                     }
                     .await;
@@ -2487,33 +2503,7 @@ async fn upload_file<S: AsyncRead + tokio::io::AsyncSeek + Unpin>(
         finish_part(&mut f, &mut part_valid).await?;
         copy?;
         prog.check()?;
-        if meta.perms.is_some() {
-            let _ = s.set_metadata(part.as_str(), attrs).await;
-        }
-        if meta.uid.is_some() || meta.gid.is_some() {
-            let _ = s
-                .set_metadata(
-                    part.as_str(),
-                    FileAttributes {
-                        uid: meta.uid,
-                        gid: meta.gid,
-                        ..Default::default()
-                    },
-                )
-                .await;
-        }
-        if let Some(m) = local_mtime {
-            let _ = s
-                .set_metadata(
-                    part.as_str(),
-                    FileAttributes {
-                        atime: Some(m),
-                        mtime: Some(m),
-                        ..Default::default()
-                    },
-                )
-                .await;
-        }
+        set_part_attrs(s, &part, &meta, local_mtime).await;
         replace(s, &part, target).await
     }
     .await;

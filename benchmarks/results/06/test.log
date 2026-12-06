@@ -1,0 +1,16 @@
+npm notice run xaxa-terminal@0.9.0 test
+npm notice run vitest run
+
+ RUN  v5.1.2 <repo>
+
+Not implemented: HTMLCanvasElement's getContext() method: without installing the @napi-rs/canvas npm package
+Not implemented: HTMLCanvasElement's getContext() method: without installing the @napi-rs/canvas npm package
+
+ Test Files  51 passed (51)
+      Tests  1289 passed (1289)
+   Start at  16:36:30
+   Duration  10.68s (tests 64%, environment 20%, import 7%, setup 5%, transform 4%)
+
+    Isolate  51 workers spawned · ~304ms startup each (spawn + environment, per file)
+             at least ~1.91s faster with isolate: false — reuses workers across files instead of one per file
+

@@ -12,6 +12,7 @@ Bug-fix and performance release: deep bug hunt fixes plus measured terminal, SSH
   - SSH keystroke echo is sent immediately instead of waiting for the 8 ms batch timer.
   - ProxyJump sessions use 256 KiB packets on the jump connection (+55% throughput in local tests).
   - Non-English languages load on demand; startup JavaScript drops from 1.7 MB to 1.06 MB.
+  - Fewer round trips per uploaded file (attributes set in one request, with fallback): ~12% faster small-file uploads on high-latency links.
   - Smaller per-file buffers and fewer resume-state writes for many small SFTP files.
 - **SSH & Networking**:
   - Shell/PTY/subsystem requests now wait for the server's reply; a refused shell is reported instead of opening a dead tab.

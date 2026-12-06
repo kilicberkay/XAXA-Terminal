@@ -1,0 +1,1440 @@
+{
+ "kex": "curve25519-sha256",
+ "reps": 5,
+ "summary": {
+  "connect/ssh/chacha": {
+   "total_ms": {
+    "median": 86.9985760000418,
+    "min": 85.74119599870755,
+    "max": 11582.600538000406,
+    "stdev": 5129.117260568811,
+    "n": 5
+   },
+   "first_byte_ms": {
+    "median": 86.9985760000418,
+    "min": 85.74119599870755,
+    "max": 11582.600538000406,
+    "stdev": 5129.117260568811,
+    "n": 5
+   }
+  },
+  "connect/russh/chacha": {
+   "total_ms": {
+    "median": 40.093,
+    "min": 37.449,
+    "max": 14341.44,
+    "stdev": 6387.950118370603,
+    "n": 5
+   },
+   "kex_ms": {
+    "median": 8.745,
+    "min": 8.232,
+    "max": 4681.532,
+    "stdev": 2085.0190740918415,
+    "n": 5
+   },
+   "auth_ms": {
+    "median": 24.313,
+    "min": 23.694,
+    "max": 5426.206,
+    "stdev": 2411.068839614228,
+    "n": 5
+   },
+   "chan_ms": {
+    "median": 25.117,
+    "min": 24.295,
+    "max": 5445.34,
+    "stdev": 2419.0193329450058,
+    "n": 5
+   },
+   "first_byte_ms": {
+    "median": 0.0,
+    "min": 0.0,
+    "max": 0.0,
+    "stdev": 0.0,
+    "n": 5
+   },
+   "cpu_s": {
+    "median": 0.0,
+    "min": 0.0,
+    "max": 0.0,
+    "stdev": 0.0,
+    "n": 5
+   }
+  },
+  "bulk-notty/ssh/chacha": {
+   "mb_s": {
+    "median": 570.0827207090381,
+    "min": 4.863800689245469,
+    "max": 633.8547561148619,
+    "stdev": 261.5053101194267,
+    "n": 5
+   },
+   "first_byte_ms": {
+    "median": 125.40245499985758,
+    "min": 84.339559001819,
+    "max": 23723.868438002683,
+    "stdev": 10559.901528553743,
+    "n": 5
+   }
+  },
+  "bulk-notty/russh/chacha": {
+   "mb_s": {
+    "median": 617.97,
+    "min": 5.34,
+    "max": 695.66,
+    "stdev": 287.26615354057986,
+    "n": 5
+   },
+   "kex_ms": {
+    "median": 8.629,
+    "min": 8.105,
+    "max": 156.762,
+    "stdev": 66.2987417429622,
+    "n": 5
+   },
+   "auth_ms": {
+    "median": 24.116,
+    "min": 23.575,
+    "max": 189.809,
+    "stdev": 74.15988436681923,
+    "n": 5
+   },
+   "chan_ms": {
+    "median": 24.951,
+    "min": 24.43,
+    "max": 199.316,
+    "stdev": 78.04575843503605,
+    "n": 5
+   },
+   "first_byte_ms": {
+    "median": 39.042,
+    "min": 37.926,
+    "max": 604.176,
+    "stdev": 251.83136611232527,
+    "n": 5
+   },
+   "cpu_s": {
+    "median": 0.25,
+    "min": 0.24,
+    "max": 0.25,
+    "stdev": 0.004472135954999583,
+    "n": 5
+   }
+  },
+  "bulk-pty/ssh/chacha": {
+   "mb_s": {
+    "median": 94.19658902256097,
+    "min": 1.6198491906816708,
+    "max": 99.86578713716227,
+    "stdev": 42.859868407799894,
+    "n": 5
+   },
+   "first_byte_ms": {
+    "median": 126.07171700074105,
+    "min": 87.34453699798905,
+    "max": 6737.936400000763,
+    "stdev": 2964.311296633076,
+    "n": 5
+   }
+  },
+  "bulk-pty/russh/chacha": {
+   "mb_s": {
+    "median": 80.18,
+    "min": 4.73,
+    "max": 123.63,
+    "stdev": 48.822195464767866,
+    "n": 5
+   },
+   "kex_ms": {
+    "median": 8.521,
+    "min": 7.957,
+    "max": 81.772,
+    "stdev": 32.858777210967546,
+    "n": 5
+   },
+   "auth_ms": {
+    "median": 24.104,
+    "min": 23.469,
+    "max": 105.244,
+    "stdev": 36.377705530997964,
+    "n": 5
+   },
+   "chan_ms": {
+    "median": 24.946,
+    "min": 24.237,
+    "max": 119.053,
+    "stdev": 42.12064720300484,
+    "n": 5
+   },
+   "first_byte_ms": {
+    "median": 39.867,
+    "min": 38.252,
+    "max": 205.467,
+    "stdev": 73.61223748331524,
+    "n": 5
+   },
+   "cpu_s": {
+    "median": 1.0,
+    "min": 0.85,
+    "max": 1.25,
+    "stdev": 0.1512283042290695,
+    "n": 5
+   }
+  },
+  "connect/ssh/aes256": {
+   "total_ms": {
+    "median": 154.98212899910868,
+    "min": 126.12518099922454,
+    "max": 512.8522589984641,
+    "stdev": 163.63410681146578,
+    "n": 5
+   },
+   "first_byte_ms": {
+    "median": 154.98212899910868,
+    "min": 126.12518099922454,
+    "max": 512.8522589984641,
+    "stdev": 163.63410681146578,
+    "n": 5
+   }
+  },
+  "connect/russh/aes256": {
+   "total_ms": {
+    "median": 47.83,
+    "min": 37.599,
+    "max": 1140.367,
+    "stdev": 487.2825558567636,
+    "n": 5
+   },
+   "kex_ms": {
+    "median": 8.925,
+    "min": 8.155,
+    "max": 16.85,
+    "stdev": 3.6055054708043373,
+    "n": 5
+   },
+   "auth_ms": {
+    "median": 24.856,
+    "min": 23.633,
+    "max": 200.641,
+    "stdev": 77.98238091581969,
+    "n": 5
+   },
+   "chan_ms": {
+    "median": 26.775,
+    "min": 24.285,
+    "max": 275.568,
+    "stdev": 110.81992956368452,
+    "n": 5
+   },
+   "first_byte_ms": {
+    "median": 0.0,
+    "min": 0.0,
+    "max": 0.0,
+    "stdev": 0.0,
+    "n": 5
+   },
+   "cpu_s": {
+    "median": 0.0,
+    "min": 0.0,
+    "max": 0.0,
+    "stdev": 0.0,
+    "n": 5
+   }
+  },
+  "bulk-notty/ssh/aes256": {
+   "mb_s": {
+    "median": 888.2465846681473,
+    "min": 78.23293197664859,
+    "max": 1387.1620036840459,
+    "stdev": 503.86099513154835,
+    "n": 5
+   },
+   "first_byte_ms": {
+    "median": 98.80222100036917,
+    "min": 84.74704900072538,
+    "max": 507.44999200105667,
+    "stdev": 179.18187824336113,
+    "n": 5
+   }
+  },
+  "bulk-notty/russh/aes256": {
+   "mb_s": {
+    "median": 862.33,
+    "min": 244.61,
+    "max": 2023.27,
+    "stdev": 720.6870799591179,
+    "n": 5
+   },
+   "kex_ms": {
+    "median": 9.801,
+    "min": 8.275,
+    "max": 175.974,
+    "stdev": 72.3358441141043,
+    "n": 5
+   },
+   "auth_ms": {
+    "median": 25.546,
+    "min": 23.791,
+    "max": 309.303,
+    "stdev": 123.46886204910128,
+    "n": 5
+   },
+   "chan_ms": {
+    "median": 26.489,
+    "min": 24.68,
+    "max": 332.319,
+    "stdev": 133.16095670766262,
+    "n": 5
+   },
+   "first_byte_ms": {
+    "median": 44.878,
+    "min": 39.654,
+    "max": 536.748,
+    "stdev": 215.19593261188746,
+    "n": 5
+   },
+   "cpu_s": {
+    "median": 0.12,
+    "min": 0.11,
+    "max": 0.12,
+    "stdev": 0.005477225575051659,
+    "n": 5
+   }
+  },
+  "bulk-pty/ssh/aes256": {
+   "mb_s": {
+    "median": 57.726227489179,
+    "min": 7.814308962886212,
+    "max": 108.06966593361368,
+    "stdev": 36.106174766456064,
+    "n": 5
+   },
+   "first_byte_ms": {
+    "median": 150.34503099741414,
+    "min": 113.33312900023884,
+    "max": 586.84867300326,
+    "stdev": 201.67219765197765,
+    "n": 5
+   }
+  },
+  "bulk-pty/russh/aes256": {
+   "mb_s": {
+    "median": 84.55,
+    "min": 46.38,
+    "max": 124.15,
+    "stdev": 31.90413186407052,
+    "n": 5
+   },
+   "kex_ms": {
+    "median": 9.062,
+    "min": 8.179,
+    "max": 21.777,
+    "stdev": 5.832716502625514,
+    "n": 5
+   },
+   "auth_ms": {
+    "median": 24.532,
+    "min": 23.653,
+    "max": 38.914,
+    "stdev": 6.528624548861729,
+    "n": 5
+   },
+   "chan_ms": {
+    "median": 25.377,
+    "min": 24.572,
+    "max": 39.932,
+    "stdev": 6.61709893382289,
+    "n": 5
+   },
+   "first_byte_ms": {
+    "median": 42.913,
+    "min": 38.427,
+    "max": 67.518,
+    "stdev": 12.143475602149493,
+    "n": 5
+   },
+   "cpu_s": {
+    "median": 1.01,
+    "min": 0.84,
+    "max": 1.3,
+    "stdev": 0.18119050747762702,
+    "n": 5
+   }
+  },
+  "connect-jump/ssh/chacha": {
+   "total_ms": {
+    "median": 159.32418299780693,
+    "min": 118.91476000164403,
+    "max": 225.38348799935193,
+    "stdev": 38.21487817792985,
+    "n": 5
+   },
+   "first_byte_ms": {
+    "median": 159.32418299780693,
+    "min": 118.91476000164403,
+    "max": 225.38348799935193,
+    "stdev": 38.21487817792985,
+    "n": 5
+   }
+  },
+  "connect-jump/russh/chacha": {
+   "total_ms": {
+    "median": 62.891,
+    "min": 60.901,
+    "max": 391.121,
+    "stdev": 146.78392787120802,
+    "n": 5
+   },
+   "kex_ms": {
+    "median": 7.752,
+    "min": 7.467,
+    "max": 187.621,
+    "stdev": 80.43779106738324,
+    "n": 5
+   },
+   "auth_ms": {
+    "median": 47.905,
+    "min": 47.144,
+    "max": 374.385,
+    "stdev": 146.01418335730264,
+    "n": 5
+   },
+   "chan_ms": {
+    "median": 48.673,
+    "min": 47.872,
+    "max": 375.898,
+    "stdev": 146.36217400441961,
+    "n": 5
+   },
+   "first_byte_ms": {
+    "median": 0.0,
+    "min": 0.0,
+    "max": 0.0,
+    "stdev": 0.0,
+    "n": 5
+   },
+   "cpu_s": {
+    "median": 0.0,
+    "min": 0.0,
+    "max": 0.0,
+    "stdev": 0.0,
+    "n": 5
+   }
+  },
+  "bulk-notty-jump/ssh/chacha": {
+   "mb_s": {
+    "median": 440.68172093779987,
+    "min": 337.91050274005767,
+    "max": 603.0219517831973,
+    "stdev": 121.730677991763,
+    "n": 5
+   },
+   "first_byte_ms": {
+    "median": 158.1857620003575,
+    "min": 115.30520499945851,
+    "max": 206.28944100099034,
+    "stdev": 32.65220605637387,
+    "n": 5
+   }
+  },
+  "bulk-notty-jump/russh/chacha": {
+   "mb_s": {
+    "median": 294.83,
+    "min": 221.92,
+    "max": 393.2,
+    "stdev": 64.17286054088598,
+    "n": 5
+   },
+   "kex_ms": {
+    "median": 8.509,
+    "min": 7.995,
+    "max": 20.533,
+    "stdev": 5.444452112012741,
+    "n": 5
+   },
+   "auth_ms": {
+    "median": 48.772,
+    "min": 47.93,
+    "max": 62.679,
+    "stdev": 6.307246031351561,
+    "n": 5
+   },
+   "chan_ms": {
+    "median": 49.55,
+    "min": 48.629,
+    "max": 63.582,
+    "stdev": 6.368949465963756,
+    "n": 5
+   },
+   "first_byte_ms": {
+    "median": 63.508,
+    "min": 62.802,
+    "max": 120.704,
+    "stdev": 24.917187425550257,
+    "n": 5
+   },
+   "cpu_s": {
+    "median": 0.42,
+    "min": 0.41,
+    "max": 0.43,
+    "stdev": 0.008366600265340763,
+    "n": 5
+   }
+  }
+ },
+ "raw": {
+  "connect/ssh/chacha": [
+   {
+    "total_ms": 11582.600538000406,
+    "first_byte_ms": 11582.600538000406,
+    "bytes": 0,
+    "mb_s": 0,
+    "exit": 0
+   },
+   {
+    "total_ms": 196.79090800127597,
+    "first_byte_ms": 196.79090800127597,
+    "bytes": 0,
+    "mb_s": 0,
+    "exit": 0
+   },
+   {
+    "total_ms": 86.9985760000418,
+    "first_byte_ms": 86.9985760000418,
+    "bytes": 0,
+    "mb_s": 0,
+    "exit": 0
+   },
+   {
+    "total_ms": 85.74119599870755,
+    "first_byte_ms": 85.74119599870755,
+    "bytes": 0,
+    "mb_s": 0,
+    "exit": 0
+   },
+   {
+    "total_ms": 86.64230500289705,
+    "first_byte_ms": 86.64230500289705,
+    "bytes": 0,
+    "mb_s": 0,
+    "exit": 0
+   }
+  ],
+  "connect/russh/chacha": [
+   {
+    "tcp_ms": 1.728,
+    "kex_ms": 4681.532,
+    "auth_ms": 5426.206,
+    "chan_ms": 5445.34,
+    "first_byte_ms": 0.0,
+    "total_ms": 14341.44,
+    "bytes": 0,
+    "sunk": 0,
+    "chunks": 0,
+    "msgs": 0,
+    "exit": 0,
+    "mb_s": 0.0,
+    "cpu_s": 0.0,
+    "proc_wall_ms": 14357.892731000902
+   },
+   {
+    "tcp_ms": 1.678,
+    "kex_ms": 52.522,
+    "auth_ms": 68.329,
+    "chan_ms": 71.568,
+    "first_byte_ms": 0.0,
+    "total_ms": 113.353,
+    "bytes": 0,
+    "sunk": 0,
+    "chunks": 0,
+    "msgs": 0,
+    "exit": 0,
+    "mb_s": 0.0,
+    "cpu_s": 0.0,
+    "proc_wall_ms": 117.2157889996015
+   },
+   {
+    "tcp_ms": 0.088,
+    "kex_ms": 8.432,
+    "auth_ms": 23.917,
+    "chan_ms": 24.774,
+    "first_byte_ms": 0.0,
+    "total_ms": 40.093,
+    "bytes": 0,
+    "sunk": 0,
+    "chunks": 0,
+    "msgs": 0,
+    "exit": 0,
+    "mb_s": 0.0,
+    "cpu_s": 0.0,
+    "proc_wall_ms": 41.50540900081978
+   },
+   {
+    "tcp_ms": 0.058,
+    "kex_ms": 8.232,
+    "auth_ms": 23.694,
+    "chan_ms": 24.295,
+    "first_byte_ms": 0.0,
+    "total_ms": 37.449,
+    "bytes": 0,
+    "sunk": 0,
+    "chunks": 0,
+    "msgs": 0,
+    "exit": 0,
+    "mb_s": 0.0,
+    "cpu_s": 0.0,
+    "proc_wall_ms": 38.86976500143646
+   },
+   {
+    "tcp_ms": 0.059,
+    "kex_ms": 8.745,
+    "auth_ms": 24.313,
+    "chan_ms": 25.117,
+    "first_byte_ms": 0.0,
+    "total_ms": 40.025,
+    "bytes": 0,
+    "sunk": 0,
+    "chunks": 0,
+    "msgs": 0,
+    "exit": 0,
+    "mb_s": 0.0,
+    "cpu_s": 0.0,
+    "proc_wall_ms": 41.53308999957517
+   }
+  ],
+  "bulk-notty/ssh/chacha": [
+   {
+    "total_ms": 65385.02849500219,
+    "first_byte_ms": 23723.868438002683,
+    "bytes": 202631579,
+    "mb_s": 4.863800689245469,
+    "exit": 0
+   },
+   {
+    "total_ms": 542.122204999032,
+    "first_byte_ms": 148.001387999102,
+    "bytes": 202631579,
+    "mb_s": 514.13569205109,
+    "exit": 0
+   },
+   {
+    "total_ms": 421.8388560002495,
+    "first_byte_ms": 87.40083600059734,
+    "bytes": 202631579,
+    "mb_s": 605.8867918193354,
+    "exit": 0
+   },
+   {
+    "total_ms": 480.8448700023291,
+    "first_byte_ms": 125.40245499985758,
+    "bytes": 202631579,
+    "mb_s": 570.0827207090381,
+    "exit": 0
+   },
+   {
+    "total_ms": 404.0209640006651,
+    "first_byte_ms": 84.339559001819,
+    "bytes": 202631579,
+    "mb_s": 633.8547561148619,
+    "exit": 0
+   }
+  ],
+  "bulk-notty/russh/chacha": [
+   {
+    "tcp_ms": 1.734,
+    "kex_ms": 156.762,
+    "auth_ms": 189.809,
+    "chan_ms": 199.316,
+    "first_byte_ms": 604.176,
+    "total_ms": 38560.25,
+    "bytes": 202631579,
+    "sunk": 202631579,
+    "chunks": 3165,
+    "msgs": 6184,
+    "exit": 0,
+    "mb_s": 5.34,
+    "cpu_s": 0.25,
+    "proc_wall_ms": 40376.968357002625
+   },
+   {
+    "tcp_ms": 0.361,
+    "kex_ms": 8.85,
+    "auth_ms": 24.286,
+    "chan_ms": 25.083,
+    "first_byte_ms": 49.336,
+    "total_ms": 504.611,
+    "bytes": 202631579,
+    "sunk": 202631579,
+    "chunks": 3092,
+    "msgs": 6184,
+    "exit": 0,
+    "mb_s": 445.07,
+    "cpu_s": 0.25,
+    "proc_wall_ms": 507.34542399732163
+   },
+   {
+    "tcp_ms": 0.065,
+    "kex_ms": 8.475,
+    "auth_ms": 23.957,
+    "chan_ms": 24.741,
+    "first_byte_ms": 39.042,
+    "total_ms": 366.939,
+    "bytes": 202631579,
+    "sunk": 202631579,
+    "chunks": 3092,
+    "msgs": 6184,
+    "exit": 0,
+    "mb_s": 617.97,
+    "cpu_s": 0.24,
+    "proc_wall_ms": 369.46124599853647
+   },
+   {
+    "tcp_ms": 0.074,
+    "kex_ms": 8.105,
+    "auth_ms": 23.575,
+    "chan_ms": 24.43,
+    "first_byte_ms": 37.926,
+    "total_ms": 337.767,
+    "bytes": 202631579,
+    "sunk": 202631579,
+    "chunks": 3092,
+    "msgs": 6184,
+    "exit": 0,
+    "mb_s": 675.8,
+    "cpu_s": 0.25,
+    "proc_wall_ms": 339.2185829980008
+   },
+   {
+    "tcp_ms": 0.066,
+    "kex_ms": 8.629,
+    "auth_ms": 24.116,
+    "chan_ms": 24.951,
+    "first_byte_ms": 38.35,
+    "total_ms": 329.63,
+    "bytes": 202631579,
+    "sunk": 202631579,
+    "chunks": 3092,
+    "msgs": 6184,
+    "exit": 0,
+    "mb_s": 695.66,
+    "cpu_s": 0.25,
+    "proc_wall_ms": 331.07096399908187
+   }
+  ],
+  "bulk-pty/ssh/chacha": [
+   {
+    "total_ms": 133455.38588899944,
+    "first_byte_ms": 6737.936400000763,
+    "bytes": 205263158,
+    "mb_s": 1.6198491906816708,
+    "exit": 0
+   },
+   {
+    "total_ms": 4598.412495000957,
+    "first_byte_ms": 135.58557699798257,
+    "bytes": 205263158,
+    "mb_s": 45.993976860713914,
+    "exit": 0
+   },
+   {
+    "total_ms": 2145.218934001605,
+    "first_byte_ms": 89.82875600122497,
+    "bytes": 205263158,
+    "mb_s": 99.86578713716227,
+    "exit": 0
+   },
+   {
+    "total_ms": 2236.320658998011,
+    "first_byte_ms": 87.34453699798905,
+    "bytes": 205263158,
+    "mb_s": 95.5167234752541,
+    "exit": 0
+   },
+   {
+    "total_ms": 2305.1650380002684,
+    "first_byte_ms": 126.07171700074105,
+    "bytes": 205263158,
+    "mb_s": 94.19658902256097,
+    "exit": 0
+   }
+  ],
+  "bulk-pty/russh/chacha": [
+   {
+    "tcp_ms": 0.139,
+    "kex_ms": 81.772,
+    "auth_ms": 105.244,
+    "chan_ms": 119.053,
+    "first_byte_ms": 205.467,
+    "total_ms": 43582.019,
+    "bytes": 205263158,
+    "sunk": 205263158,
+    "chunks": 3669,
+    "msgs": 95578,
+    "exit": 0,
+    "mb_s": 4.73,
+    "cpu_s": 1.0,
+    "proc_wall_ms": 43606.85107500103
+   },
+   {
+    "tcp_ms": 0.078,
+    "kex_ms": 8.521,
+    "auth_ms": 24.388,
+    "chan_ms": 25.867,
+    "first_byte_ms": 46.123,
+    "total_ms": 6289.848,
+    "bytes": 205263158,
+    "sunk": 205263158,
+    "chunks": 3033,
+    "msgs": 137931,
+    "exit": 0,
+    "mb_s": 32.88,
+    "cpu_s": 1.25,
+    "proc_wall_ms": 6292.478210998524
+   },
+   {
+    "tcp_ms": 0.07,
+    "kex_ms": 8.601,
+    "auth_ms": 24.104,
+    "chan_ms": 24.946,
+    "first_byte_ms": 39.867,
+    "total_ms": 1700.156,
+    "bytes": 205263158,
+    "sunk": 205263158,
+    "chunks": 3034,
+    "msgs": 111103,
+    "exit": 0,
+    "mb_s": 123.63,
+    "cpu_s": 0.85,
+    "proc_wall_ms": 1701.7803580019972
+   },
+   {
+    "tcp_ms": 0.064,
+    "kex_ms": 7.957,
+    "auth_ms": 23.469,
+    "chan_ms": 24.237,
+    "first_byte_ms": 39.774,
+    "total_ms": 2599.681,
+    "bytes": 205263158,
+    "sunk": 205263158,
+    "chunks": 3017,
+    "msgs": 125406,
+    "exit": 0,
+    "mb_s": 80.18,
+    "cpu_s": 1.02,
+    "proc_wall_ms": 2601.440056001593
+   },
+   {
+    "tcp_ms": 0.066,
+    "kex_ms": 8.121,
+    "auth_ms": 23.659,
+    "chan_ms": 24.465,
+    "first_byte_ms": 38.252,
+    "total_ms": 2080.883,
+    "bytes": 205263158,
+    "sunk": 205263158,
+    "chunks": 3027,
+    "msgs": 122807,
+    "exit": 0,
+    "mb_s": 100.49,
+    "cpu_s": 0.92,
+    "proc_wall_ms": 2084.025322001253
+   }
+  ],
+  "connect/ssh/aes256": [
+   {
+    "total_ms": 512.8522589984641,
+    "first_byte_ms": 512.8522589984641,
+    "bytes": 0,
+    "mb_s": 0,
+    "exit": 0
+   },
+   {
+    "total_ms": 203.72596900051576,
+    "first_byte_ms": 203.72596900051576,
+    "bytes": 0,
+    "mb_s": 0,
+    "exit": 0
+   },
+   {
+    "total_ms": 126.12518099922454,
+    "first_byte_ms": 126.12518099922454,
+    "bytes": 0,
+    "mb_s": 0,
+    "exit": 0
+   },
+   {
+    "total_ms": 154.98212899910868,
+    "first_byte_ms": 154.98212899910868,
+    "bytes": 0,
+    "mb_s": 0,
+    "exit": 0
+   },
+   {
+    "total_ms": 129.52632499946048,
+    "first_byte_ms": 129.52632499946048,
+    "bytes": 0,
+    "mb_s": 0,
+    "exit": 0
+   }
+  ],
+  "connect/russh/aes256": [
+   {
+    "tcp_ms": 0.222,
+    "kex_ms": 9.663,
+    "auth_ms": 200.641,
+    "chan_ms": 275.568,
+    "first_byte_ms": 0.0,
+    "total_ms": 1140.367,
+    "bytes": 0,
+    "sunk": 0,
+    "chunks": 0,
+    "msgs": 0,
+    "exit": 0,
+    "mb_s": 0.0,
+    "cpu_s": 0.0,
+    "proc_wall_ms": 1144.961494999734
+   },
+   {
+    "tcp_ms": 0.104,
+    "kex_ms": 16.85,
+    "auth_ms": 33.202,
+    "chan_ms": 35.038,
+    "first_byte_ms": 0.0,
+    "total_ms": 78.315,
+    "bytes": 0,
+    "sunk": 0,
+    "chunks": 0,
+    "msgs": 0,
+    "exit": 0,
+    "mb_s": 0.0,
+    "cpu_s": 0.0,
+    "proc_wall_ms": 80.28127999932622
+   },
+   {
+    "tcp_ms": 0.282,
+    "kex_ms": 8.155,
+    "auth_ms": 23.633,
+    "chan_ms": 24.285,
+    "first_byte_ms": 0.0,
+    "total_ms": 37.599,
+    "bytes": 0,
+    "sunk": 0,
+    "chunks": 0,
+    "msgs": 0,
+    "exit": 0,
+    "mb_s": 0.0,
+    "cpu_s": 0.0,
+    "proc_wall_ms": 38.965602001553634
+   },
+   {
+    "tcp_ms": 0.131,
+    "kex_ms": 8.925,
+    "auth_ms": 24.856,
+    "chan_ms": 25.679,
+    "first_byte_ms": 0.0,
+    "total_ms": 41.682,
+    "bytes": 0,
+    "sunk": 0,
+    "chunks": 0,
+    "msgs": 0,
+    "exit": 0,
+    "mb_s": 0.0,
+    "cpu_s": 0.0,
+    "proc_wall_ms": 43.45533499872545
+   },
+   {
+    "tcp_ms": 0.436,
+    "kex_ms": 8.768,
+    "auth_ms": 24.251,
+    "chan_ms": 26.775,
+    "first_byte_ms": 0.0,
+    "total_ms": 47.83,
+    "bytes": 0,
+    "sunk": 0,
+    "chunks": 0,
+    "msgs": 0,
+    "exit": 0,
+    "mb_s": 0.0,
+    "cpu_s": 0.0,
+    "proc_wall_ms": 50.21727900020778
+   }
+  ],
+  "bulk-notty/ssh/aes256": [
+   {
+    "total_ms": 3097.5558960017224,
+    "first_byte_ms": 507.44999200105667,
+    "bytes": 202631579,
+    "mb_s": 78.23293197664859,
+    "exit": 0
+   },
+   {
+    "total_ms": 548.9994769995974,
+    "first_byte_ms": 206.0557999975572,
+    "bytes": 202631579,
+    "mb_s": 590.8596442756241,
+    "exit": 0
+   },
+   {
+    "total_ms": 230.82341099870973,
+    "first_byte_ms": 84.74704900072538,
+    "bytes": 202631579,
+    "mb_s": 1387.1620036840459,
+    "exit": 0
+   },
+   {
+    "total_ms": 326.4273349996074,
+    "first_byte_ms": 98.30196700204397,
+    "bytes": 202631579,
+    "mb_s": 888.2465846681473,
+    "exit": 0
+   },
+   {
+    "total_ms": 280.60115200059954,
+    "first_byte_ms": 98.80222100036917,
+    "bytes": 202631579,
+    "mb_s": 1114.5916969101606,
+    "exit": 0
+   }
+  ],
+  "bulk-notty/russh/aes256": [
+   {
+    "tcp_ms": 1.482,
+    "kex_ms": 175.974,
+    "auth_ms": 309.303,
+    "chan_ms": 332.319,
+    "first_byte_ms": 536.748,
+    "total_ms": 1365.133,
+    "bytes": 202631579,
+    "sunk": 202631579,
+    "chunks": 3098,
+    "msgs": 6184,
+    "exit": 0,
+    "mb_s": 244.61,
+    "cpu_s": 0.12,
+    "proc_wall_ms": 1368.6437889991794
+   },
+   {
+    "tcp_ms": 0.101,
+    "kex_ms": 60.21,
+    "auth_ms": 77.711,
+    "chan_ms": 79.826,
+    "first_byte_ms": 120.413,
+    "total_ms": 861.142,
+    "bytes": 202631579,
+    "sunk": 202631579,
+    "chunks": 3094,
+    "msgs": 6184,
+    "exit": 0,
+    "mb_s": 273.56,
+    "cpu_s": 0.12,
+    "proc_wall_ms": 866.5004350004892
+   },
+   {
+    "tcp_ms": 0.063,
+    "kex_ms": 8.275,
+    "auth_ms": 23.791,
+    "chan_ms": 24.68,
+    "first_byte_ms": 39.654,
+    "total_ms": 139.804,
+    "bytes": 202631579,
+    "sunk": 202631579,
+    "chunks": 3092,
+    "msgs": 6184,
+    "exit": 0,
+    "mb_s": 2023.27,
+    "cpu_s": 0.11,
+    "proc_wall_ms": 141.27100499899825
+   },
+   {
+    "tcp_ms": 0.357,
+    "kex_ms": 9.536,
+    "auth_ms": 25.028,
+    "chan_ms": 25.874,
+    "first_byte_ms": 44.878,
+    "total_ms": 279.858,
+    "bytes": 202631579,
+    "sunk": 202631579,
+    "chunks": 3092,
+    "msgs": 6184,
+    "exit": 0,
+    "mb_s": 862.33,
+    "cpu_s": 0.11,
+    "proc_wall_ms": 282.6663810010359
+   },
+   {
+    "tcp_ms": 0.074,
+    "kex_ms": 9.801,
+    "auth_ms": 25.546,
+    "chan_ms": 26.489,
+    "first_byte_ms": 41.461,
+    "total_ms": 266.159,
+    "bytes": 202631579,
+    "sunk": 202631579,
+    "chunks": 3092,
+    "msgs": 6184,
+    "exit": 0,
+    "mb_s": 901.79,
+    "cpu_s": 0.12,
+    "proc_wall_ms": 268.83345900205313
+   }
+  ],
+  "bulk-pty/ssh/aes256": [
+   {
+    "total_ms": 26854.450706003263,
+    "first_byte_ms": 586.84867300326,
+    "bytes": 205263158,
+    "mb_s": 7.814308962886212,
+    "exit": 0
+   },
+   {
+    "total_ms": 4655.403310000111,
+    "first_byte_ms": 163.1980489983107,
+    "bytes": 205263158,
+    "mb_s": 45.69318320824561,
+    "exit": 0
+   },
+   {
+    "total_ms": 2024.7125259993481,
+    "first_byte_ms": 125.35292100074003,
+    "bytes": 205263158,
+    "mb_s": 108.06966593361368,
+    "exit": 0
+   },
+   {
+    "total_ms": 3706.149158999324,
+    "first_byte_ms": 150.34503099741414,
+    "bytes": 205263158,
+    "mb_s": 57.726227489179,
+    "exit": 0
+   },
+   {
+    "total_ms": 3286.4369620001526,
+    "first_byte_ms": 113.33312900023884,
+    "bytes": 205263158,
+    "mb_s": 64.68844664498113,
+    "exit": 0
+   }
+  ],
+  "bulk-pty/russh/aes256": [
+   {
+    "tcp_ms": 0.129,
+    "kex_ms": 21.777,
+    "auth_ms": 38.914,
+    "chan_ms": 39.932,
+    "first_byte_ms": 67.518,
+    "total_ms": 4492.964,
+    "bytes": 205263158,
+    "sunk": 205263158,
+    "chunks": 3020,
+    "msgs": 173615,
+    "exit": 0,
+    "mb_s": 46.38,
+    "cpu_s": 1.3,
+    "proc_wall_ms": 4496.337678003329
+   },
+   {
+    "tcp_ms": 0.078,
+    "kex_ms": 8.179,
+    "auth_ms": 23.653,
+    "chan_ms": 24.656,
+    "first_byte_ms": 39.042,
+    "total_ms": 1692.38,
+    "bytes": 205263158,
+    "sunk": 205263158,
+    "chunks": 3065,
+    "msgs": 142952,
+    "exit": 0,
+    "mb_s": 124.15,
+    "cpu_s": 0.88,
+    "proc_wall_ms": 1694.1877710014523
+   },
+   {
+    "tcp_ms": 0.075,
+    "kex_ms": 8.423,
+    "auth_ms": 23.887,
+    "chan_ms": 24.572,
+    "first_byte_ms": 38.427,
+    "total_ms": 1736.949,
+    "bytes": 205263158,
+    "sunk": 205263158,
+    "chunks": 3051,
+    "msgs": 134954,
+    "exit": 0,
+    "mb_s": 120.85,
+    "cpu_s": 0.84,
+    "proc_wall_ms": 1738.6544320033863
+   },
+   {
+    "tcp_ms": 0.272,
+    "kex_ms": 9.477,
+    "auth_ms": 25.569,
+    "chan_ms": 26.245,
+    "first_byte_ms": 51.354,
+    "total_ms": 2503.603,
+    "bytes": 205263158,
+    "sunk": 205263158,
+    "chunks": 3040,
+    "msgs": 157564,
+    "exit": 0,
+    "mb_s": 83.7,
+    "cpu_s": 1.05,
+    "proc_wall_ms": 2505.3406890001497
+   },
+   {
+    "tcp_ms": 0.085,
+    "kex_ms": 9.062,
+    "auth_ms": 24.532,
+    "chan_ms": 25.377,
+    "first_byte_ms": 42.913,
+    "total_ms": 2470.6,
+    "bytes": 205263158,
+    "sunk": 205263158,
+    "chunks": 3030,
+    "msgs": 151079,
+    "exit": 0,
+    "mb_s": 84.55,
+    "cpu_s": 1.01,
+    "proc_wall_ms": 2472.581866000837
+   }
+  ],
+  "connect-jump/ssh/chacha": [
+   {
+    "total_ms": 225.38348799935193,
+    "first_byte_ms": 225.38348799935193,
+    "bytes": 0,
+    "mb_s": 0,
+    "exit": 0
+   },
+   {
+    "total_ms": 158.8361909998639,
+    "first_byte_ms": 158.8361909998639,
+    "bytes": 0,
+    "mb_s": 0,
+    "exit": 0
+   },
+   {
+    "total_ms": 118.91476000164403,
+    "first_byte_ms": 118.91476000164403,
+    "bytes": 0,
+    "mb_s": 0,
+    "exit": 0
+   },
+   {
+    "total_ms": 159.32418299780693,
+    "first_byte_ms": 159.32418299780693,
+    "bytes": 0,
+    "mb_s": 0,
+    "exit": 0
+   },
+   {
+    "total_ms": 163.74501200334635,
+    "first_byte_ms": 163.74501200334635,
+    "bytes": 0,
+    "mb_s": 0,
+    "exit": 0
+   }
+  ],
+  "connect-jump/russh/chacha": [
+   {
+    "tcp_ms": 0.338,
+    "kex_ms": 187.621,
+    "auth_ms": 374.385,
+    "chan_ms": 375.898,
+    "first_byte_ms": 0.0,
+    "total_ms": 391.121,
+    "bytes": 0,
+    "sunk": 0,
+    "chunks": 0,
+    "msgs": 0,
+    "exit": 0,
+    "mb_s": 0.0,
+    "cpu_s": 0.0,
+    "proc_wall_ms": 392.807272997743
+   },
+   {
+    "tcp_ms": 0.105,
+    "kex_ms": 7.752,
+    "auth_ms": 47.905,
+    "chan_ms": 48.673,
+    "first_byte_ms": 0.0,
+    "total_ms": 62.891,
+    "bytes": 0,
+    "sunk": 0,
+    "chunks": 0,
+    "msgs": 0,
+    "exit": 0,
+    "mb_s": 0.0,
+    "cpu_s": 0.0,
+    "proc_wall_ms": 64.61491899972316
+   },
+   {
+    "tcp_ms": 0.076,
+    "kex_ms": 7.595,
+    "auth_ms": 47.482,
+    "chan_ms": 48.22,
+    "first_byte_ms": 0.0,
+    "total_ms": 61.556,
+    "bytes": 0,
+    "sunk": 0,
+    "chunks": 0,
+    "msgs": 0,
+    "exit": 0,
+    "mb_s": 0.0,
+    "cpu_s": 0.0,
+    "proc_wall_ms": 62.76757800151245
+   },
+   {
+    "tcp_ms": 0.058,
+    "kex_ms": 7.467,
+    "auth_ms": 47.144,
+    "chan_ms": 47.872,
+    "first_byte_ms": 0.0,
+    "total_ms": 60.901,
+    "bytes": 0,
+    "sunk": 0,
+    "chunks": 0,
+    "msgs": 0,
+    "exit": 0,
+    "mb_s": 0.0,
+    "cpu_s": 0.0,
+    "proc_wall_ms": 62.20940999992308
+   },
+   {
+    "tcp_ms": 0.351,
+    "kex_ms": 8.217,
+    "auth_ms": 49.034,
+    "chan_ms": 49.739,
+    "first_byte_ms": 0.0,
+    "total_ms": 66.398,
+    "bytes": 0,
+    "sunk": 0,
+    "chunks": 0,
+    "msgs": 0,
+    "exit": 0,
+    "mb_s": 0.0,
+    "cpu_s": 0.0,
+    "proc_wall_ms": 69.59206600004109
+   }
+  ],
+  "bulk-notty-jump/ssh/chacha": [
+   {
+    "total_ms": 805.9499349983525,
+    "first_byte_ms": 206.28944100099034,
+    "bytes": 202631579,
+    "mb_s": 337.91050274005767,
+    "exit": 0
+   },
+   {
+    "total_ms": 681.6959330026293,
+    "first_byte_ms": 158.1857620003575,
+    "bytes": 202631579,
+    "mb_s": 387.063308840891,
+    "exit": 0
+   },
+   {
+    "total_ms": 493.201195000438,
+    "first_byte_ms": 157.1743249987776,
+    "bytes": 202631579,
+    "mb_s": 603.0219517831973,
+    "exit": 0
+   },
+   {
+    "total_ms": 454.0075340009935,
+    "first_byte_ms": 115.30520499945851,
+    "bytes": 202631579,
+    "mb_s": 598.2585936073729,
+    "exit": 0
+   },
+   {
+    "total_ms": 631.0615189977398,
+    "first_byte_ms": 171.24762299863505,
+    "bytes": 202631579,
+    "mb_s": 440.68172093779987,
+    "exit": 0
+   }
+  ],
+  "bulk-notty-jump/russh/chacha": [
+   {
+    "tcp_ms": 0.355,
+    "kex_ms": 20.533,
+    "auth_ms": 62.679,
+    "chan_ms": 63.582,
+    "first_byte_ms": 120.704,
+    "total_ms": 831.536,
+    "bytes": 202631579,
+    "sunk": 202631579,
+    "chunks": 3092,
+    "msgs": 6184,
+    "exit": 0,
+    "mb_s": 285.06,
+    "cpu_s": 0.42,
+    "proc_wall_ms": 834.6256959994207
+   },
+   {
+    "tcp_ms": 0.07,
+    "kex_ms": 8.509,
+    "auth_ms": 48.241,
+    "chan_ms": 48.919,
+    "first_byte_ms": 63.48,
+    "total_ms": 750.754,
+    "bytes": 202631579,
+    "sunk": 202631579,
+    "chunks": 3092,
+    "msgs": 6184,
+    "exit": 0,
+    "mb_s": 294.83,
+    "cpu_s": 0.41,
+    "proc_wall_ms": 752.8156109983684
+   },
+   {
+    "tcp_ms": 0.079,
+    "kex_ms": 7.995,
+    "auth_ms": 47.93,
+    "chan_ms": 48.629,
+    "first_byte_ms": 62.802,
+    "total_ms": 578.142,
+    "bytes": 202631579,
+    "sunk": 202631579,
+    "chunks": 3092,
+    "msgs": 6184,
+    "exit": 0,
+    "mb_s": 393.2,
+    "cpu_s": 0.42,
+    "proc_wall_ms": 580.004141000245
+   },
+   {
+    "tcp_ms": 0.074,
+    "kex_ms": 8.515,
+    "auth_ms": 48.772,
+    "chan_ms": 49.55,
+    "first_byte_ms": 63.508,
+    "total_ms": 657.262,
+    "bytes": 202631579,
+    "sunk": 202631579,
+    "chunks": 3092,
+    "msgs": 6184,
+    "exit": 0,
+    "mb_s": 341.27,
+    "cpu_s": 0.41,
+    "proc_wall_ms": 658.9483759998984
+   },
+   {
+    "tcp_ms": 0.103,
+    "kex_ms": 8.455,
+    "auth_ms": 49.668,
+    "chan_ms": 54.622,
+    "first_byte_ms": 80.897,
+    "total_ms": 993.983,
+    "bytes": 202631579,
+    "sunk": 202631579,
+    "chunks": 3093,
+    "msgs": 6184,
+    "exit": 0,
+    "mb_s": 221.92,
+    "cpu_s": 0.43,
+    "proc_wall_ms": 996.421633000864
+   }
+  ]
+ }
+}

@@ -1,0 +1,87 @@
+--- a/src-tauri/src/ssh.rs	2026-12-06 16:13:15.498582737 +0300
++++ b/src-tauri/src/ssh.rs	2026-12-06 16:24:46.981952643 +0300
+@@ -2021,6 +2021,16 @@
+     }
+ }
+ 
++const FLUSH_INTERVAL: Duration = Duration::from_millis(8);
++const FLUSH_MAX_BYTES: usize = 64 * 1024;
++
++/// Tampon hemen boşaltılsın mı: dolduysa ya da son boşaltmadan beri FLUSH_INTERVAL geçtiyse (boşta gelen ilk
++/// parça, ör. tuş yankısı, 8 ms beklemez). Aksi halde zamanlayıcı ardından gelenleri birleştirir.
++fn flush_due(len: usize, timer_armed: bool, last_flush: Option<tokio::time::Instant>) -> bool {
++    len >= FLUSH_MAX_BYTES
++        || (!timer_armed && last_flush.is_none_or(|t| t.elapsed() >= FLUSH_INTERVAL))
++}
++
+ async fn shell_reader(
+     app: AppHandle,
+     id: String,
+@@ -2028,17 +2038,16 @@
+     on_data: Channel,
+     close_tx: tokio::sync::watch::Sender<bool>,
+ ) {
+-    const FLUSH_INTERVAL: Duration = Duration::from_millis(8);
+-    const FLUSH_MAX_BYTES: usize = 64 * 1024;
+-
+     let mut code = None;
+     let mut buf = Vec::with_capacity(FLUSH_MAX_BYTES);
+     let mut flush_timer: Option<std::pin::Pin<Box<tokio::time::Sleep>>> = None;
++    let mut last_flush = None;
+ 
+-    let flush = |buf: &mut Vec<u8>| -> bool {
++    let flush = |buf: &mut Vec<u8>, last_flush: &mut Option<tokio::time::Instant>| -> bool {
+         if buf.is_empty() {
+             return true;
+         }
++        *last_flush = Some(tokio::time::Instant::now());
+         crate::session_log::tee(&id, buf);
+         let chunk = std::mem::replace(buf, Vec::with_capacity(FLUSH_MAX_BYTES));
+         on_data.send(InvokeResponseBody::Raw(chunk)).is_ok()
+@@ -2050,9 +2059,9 @@
+             msg = r.wait() => match msg {
+                 Some(ChannelMsg::Data { data }) | Some(ChannelMsg::ExtendedData { data, .. }) => {
+                     buf.extend_from_slice(&data);
+-                    if buf.len() >= FLUSH_MAX_BYTES {
++                    if flush_due(buf.len(), flush_timer.is_some(), last_flush) {
+                         flush_timer = None;
+-                        if !flush(&mut buf) {
++                        if !flush(&mut buf, &mut last_flush) {
+                             let _ = close_tx.send(true);
+                             break;
+                         }
+@@ -2079,14 +2088,14 @@
+                 }
+             } => {
+                 flush_timer = None;
+-                if !flush(&mut buf) {
++                if !flush(&mut buf, &mut last_flush) {
+                     let _ = close_tx.send(true);
+                     break;
+                 }
+             }
+         }
+     }
+-    let _ = flush(&mut buf);
++    let _ = flush(&mut buf, &mut last_flush);
+     term::finished(&app, &id, code);
+ }
+ 
+@@ -2425,6 +2434,17 @@
+         server.await.unwrap();
+     }
+ 
++    #[tokio::test(start_paused = true)]
++    async fn flush_due_leading_edge() {
++        let now = tokio::time::Instant::now();
++        assert!(flush_due(1, false, None), "boşta ilk parça hemen gider");
++        assert!(!flush_due(1, false, Some(now)), "az önce boşaltıldı: birleştir");
++        assert!(!flush_due(1, true, None), "zamanlayıcı kuruluysa ona bırak");
++        assert!(flush_due(FLUSH_MAX_BYTES, true, Some(now)), "dolu tampon her zaman gider");
++        tokio::time::advance(FLUSH_INTERVAL).await;
++        assert!(flush_due(1, false, Some(now)), "aralık geçtiyse hemen gider");
++    }
++
+     #[test]
+     fn host_pattern_format() {
+         assert_eq!(host_pattern("example.com", 22), "example.com");

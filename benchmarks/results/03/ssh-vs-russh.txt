@@ -1,0 +1,16 @@
+connect/ssh/chacha               total_ms: med 87.0  min 85.7  max 11582.6  sd 5129.1
+connect/russh/chacha             total_ms: med 40.1  min 37.4  max 14341.4  sd 6388.0
+bulk-notty/ssh/chacha            mb_s: med 570.1  min 4.9  max 633.9  sd 261.5
+bulk-notty/russh/chacha          mb_s: med 618.0  min 5.3  max 695.7  sd 287.3
+bulk-pty/ssh/chacha              mb_s: med 94.2  min 1.6  max 99.9  sd 42.9
+bulk-pty/russh/chacha            mb_s: med 80.2  min 4.7  max 123.6  sd 48.8
+connect/ssh/aes256               total_ms: med 155.0  min 126.1  max 512.9  sd 163.6
+connect/russh/aes256             total_ms: med 47.8  min 37.6  max 1140.4  sd 487.3
+bulk-notty/ssh/aes256            mb_s: med 888.2  min 78.2  max 1387.2  sd 503.9
+bulk-notty/russh/aes256          mb_s: med 862.3  min 244.6  max 2023.3  sd 720.7
+bulk-pty/ssh/aes256              mb_s: med 57.7  min 7.8  max 108.1  sd 36.1
+bulk-pty/russh/aes256            mb_s: med 84.5  min 46.4  max 124.2  sd 31.9
+connect-jump/ssh/chacha          total_ms: med 159.3  min 118.9  max 225.4  sd 38.2
+connect-jump/russh/chacha        total_ms: med 62.9  min 60.9  max 391.1  sd 146.8
+bulk-notty-jump/ssh/chacha       mb_s: med 440.7  min 337.9  max 603.0  sd 121.7
+bulk-notty-jump/russh/chacha     mb_s: med 294.8  min 221.9  max 393.2  sd 64.2

@@ -1,0 +1,40 @@
+npm notice run xaxa-terminal@0.9.0 build
+npm notice run vite build
+vite v8.4.1 building client environment for production...
+transforming...
+✓ 551 modules transformed.
+rendering chunks...
+computing gzip size...
+dist/index.html                                                   0.74 kB │ gzip:   0.37 kB
+dist/assets/geist-mono-symbols2-wght-normal-CO5SzqOn.woff2        5.81 kB
+dist/assets/geist-mono-cyrillic-ext-wght-normal-X_5orZeX.woff2    6.17 kB
+dist/assets/geist-cyrillic-ext-wght-normal-DjL33-gN.woff2         7.42 kB
+dist/assets/geist-mono-vietnamese-wght-normal-DadHysG0.woff2      7.69 kB
+dist/assets/geist-vietnamese-wght-normal-6IgcOCM7.woff2           8.00 kB
+dist/assets/geist-mono-cyrillic-wght-normal-DiZS0aHC.woff2       12.94 kB
+dist/assets/geist-mono-latin-ext-wght-normal-Bwz-egvJ.woff2      14.69 kB
+dist/assets/geist-cyrillic-wght-normal-BEAKL7Jp.woff2            15.08 kB
+dist/assets/geist-latin-ext-wght-normal-DC-KSUi6.woff2           16.51 kB
+dist/assets/geist-mono-latin-wght-normal-XN7g48iV.woff2          23.12 kB
+dist/assets/geist-latin-wght-normal-BgDaEnEv.woff2               29.40 kB
+dist/assets/index-B0WtMN7a.css                                   87.44 kB │ gzip:  16.10 kB
+dist/assets/settings-C7ePLqic.js                                 57.16 kB │ gzip:  16.14 kB
+dist/assets/zh-CN-BhWHvr2b.js                                    58.97 kB │ gzip:  19.07 kB
+dist/assets/id-B15G-0ZT.js                                       61.77 kB │ gzip:  17.89 kB
+dist/assets/tr-DAEGFmyB.js                                       62.45 kB │ gzip:  18.74 kB
+dist/assets/pt-BR-nVpyUjlf.js                                    67.05 kB │ gzip:  19.32 kB
+dist/assets/es-eTYnLWaj.js                                       68.07 kB │ gzip:  19.36 kB
+dist/assets/de-CfYZmAG9.js                                       68.64 kB │ gzip:  19.82 kB
+dist/assets/fr-BIV6dQkj.js                                       71.00 kB │ gzip:  19.99 kB
+dist/assets/ar-B17ZtfXa.js                                       84.56 kB │ gzip:  21.20 kB
+dist/assets/ru-Bq6kjZmP.js                                       94.61 kB │ gzip:  22.63 kB
+dist/assets/index-j81J8GpC.js                                   197.40 kB │ gzip:  58.69 kB
+dist/assets/file-manager-DRyH2jv_.js                            301.89 kB │ gzip:  97.89 kB
+dist/assets/xterm-CVBXRVQk.js                                   504.82 kB │ gzip: 131.29 kB
+
+[plugin builtin:vite-reporter] 
+(!) Some chunks are larger than 500 kB after minification. Consider:
+- Using dynamic import() to code-split the application
+- Use build.rolldownOptions.output.codeSplitting to improve chunking: https://rolldown.rs/reference/OutputOptions.codeSplitting
+- Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.
+✓ built in 756ms
