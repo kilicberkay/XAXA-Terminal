@@ -2,6 +2,36 @@
 
 All notable changes to XAXA Terminal are documented in this file.
 
+## [0.9.0]
+
+New protocols, proxy/certificate support, WinSCP import, and security/reliability hardening.
+
+- **New Protocols & Connections**:
+  - **FTP / FTPS / FTPES** file manager client with atomic `.xaxa-part` downloads, per-operation timeouts, NUL-byte text checks, and unencrypted protocol warnings.
+  - **Telnet** terminal client with RFC 854/1143 option negotiation (`NAWS`, `TTYPE`, `SGA`, `ECHO`, `DONT`/`WONT` acknowledgements) and unencrypted protocol warnings.
+  - **OpenSSH User Certificates** (`CertificateFile`) support in SSH profiles.
+  - **HTTP CONNECT & SOCKS5 Proxy** support for SSH connections.
+  - **WinSCP** (`WinSCP.ini`) session importer.
+- **Security & Vault**:
+  - Own synced vault merges (`vault::update`) now preserve `startup_command`, `tunnels`, and `forward_agent`, while untrusted `vault_import` files continue to strip them.
+  - Rejected UNC paths in custom vault folder selection and pointer loading; removed unzeroized intermediate copy in `hex_encode`.
+  - Removed `ssh_stats` from the locked-vault IPC allowlist.
+  - Added Zip Slip / Tar Path Traversal checks before `ssh_remote_extract` and glob metacharacter escaping in `ssh_remote_find`.
+  - Localized session log symlink refusal (`err.log.symlink`).
+- **SSH, Forwarding & Platform**:
+  - Added timeouts to remote port forwarding (`tcpip_forward` / `cancel_tcpip_forward`).
+  - Improved Windows SSH agent named pipe handling (`ERROR_PIPE_BUSY` retry and fallback from non-pipe `SSH_AUTH_SOCK`).
+  - Added macOS `RunEvent::Reopen` handler so windows hidden to tray restore when clicking the Dock icon.
+- **Frontend & File Manager**:
+  - Command Palette now requires two-step confirmation before broadcasting an auto-executing snippet while Multi-Exec is active.
+  - Split-pane launcher filters to SSH profiles instead of attempting to open FTP/Telnet profiles over SSH.
+  - Multiline paste confirmation modal blocks background global shortcuts; shared `AudioContext` with cooldown prevents bell storms.
+  - Local file pane now supports right-click Rename/Delete and double-click open; FTP sessions hide unsupported folder uploads; RTL search highlight alignment fixed in `TextEditor`.
+  - Fixed `Home` recent list formatting/icons for FTP/Telnet and updated `Ctrl+K / Ctrl+Shift+P` shortcut hint.
+- **Docs, i18n & CI**:
+  - Updated all 10 locales (`err.log.symlink`, `profile.unencryptedWarning`; removed unused keys), `README.md`, `SECURITY.md`, and `CONTRIBUTING.md`.
+  - Added weekly scheduled security audit (`cron`) to CI and `cargo fmt --check` to release preflight.
+
 ## [0.8.0]
 
 Full-codebase audit release: verified and fixed findings across the backend, frontend, i18n, tests and CI.

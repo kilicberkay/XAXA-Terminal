@@ -81,5 +81,12 @@
   "terminal.publicKeyFilter": "Chave pública",
   "terminal.publicKeyInstalled": "Chave pública adicionada a ~/.ssh/authorized_keys",
   "terminal.restorePane": "Restaurar painéis",
-  "terminal.zoomPane": "Maximizar painel"
+  "terminal.zoomPane": "Maximizar painel",
+  "terminal.dropToUpload": "Solte para enviar para {dir}",
+  "terminal.commandDone": "Comando concluído",
+  "terminal.commandFailed": "O comando falhou (saída {code})",
+  "terminal.uploadingFile": "Enviando {name}…",
+  "terminal.uploadingFiles": "Enviando {count} arquivos…",
+  "terminal.uploadedFile": "Enviado para {dir}",
+  "terminal.uploadedFiles": "{count} arquivos enviados para {dir}"
 }

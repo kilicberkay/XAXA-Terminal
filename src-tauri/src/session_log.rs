@@ -82,14 +82,22 @@ fn write_dropped(out: &mut BufWriter<File>, dropped: &AtomicU64) -> std::io::Res
     }
 }
 
-fn create_file(path: &Path) -> std::io::Result<File> {
+enum CreateFileErr {
+    Symlink,
+    Io(std::io::Error),
+}
+
+impl From<std::io::Error> for CreateFileErr {
+    fn from(e: std::io::Error) -> Self {
+        Self::Io(e)
+    }
+}
+
+fn create_file(path: &Path) -> Result<File, CreateFileErr> {
     if let Ok(meta) = std::fs::symlink_metadata(path)
         && meta.file_type().is_symlink()
     {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::InvalidInput,
-            "refusing to write session log through symlink",
-        ));
+        return Err(CreateFileErr::Symlink);
     }
     let mut opts = OpenOptions::new();
     opts.write(true).create(true);
@@ -104,10 +112,7 @@ fn create_file(path: &Path) -> std::io::Result<File> {
         if at_path.file_type().is_symlink()
             || (opened.dev(), opened.ino()) != (at_path.dev(), at_path.ino())
         {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::InvalidInput,
-                "refusing to write session log through symlink",
-            ));
+            return Err(CreateFileErr::Symlink);
         }
         f.set_len(0)?;
         // Var olan dosyada mode uygulanmaz
@@ -116,7 +121,7 @@ fn create_file(path: &Path) -> std::io::Result<File> {
     }
     // shortcut: Windows'ta denetim ile açma arasındaki yarış ve ACL kısıtlaması yok; gerekirse windows API ile eklenir.
     #[cfg(not(unix))]
-    opts.truncate(true).open(path)
+    opts.truncate(true).open(path).map_err(CreateFileErr::Io)
 }
 
 /// Terminalin çıktısını `path` dosyasına yazmaya başlar. plain=true ise ANSI kaçış dizileri ayıklanır.
@@ -149,7 +154,10 @@ pub(crate) fn start(term_id: String, path: &str, plain: bool) -> CmdResult<()> {
     if !path.is_absolute() {
         return Err("err.log.absolute".into());
     }
-    let file = create_file(path).map_err(|e| crate::err!("err.log.open", error = e))?;
+    let file = create_file(path).map_err(|e| match e {
+        CreateFileErr::Symlink => "err.log.symlink".into(),
+        CreateFileErr::Io(e) => crate::err!("err.log.open", error = e),
+    })?;
     start_with_file(term_id, file, plain);
     Ok(())
 }

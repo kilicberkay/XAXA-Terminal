@@ -41,5 +41,8 @@
   "sshImport.emptyPutty": "Export PuTTY sessions with: reg export HKCU\\Software\\SimonTatham\\PuTTY\\Sessions putty.reg, then choose the file.",
   "sshImport.mobaMasterPassword": "MobaXterm master password (optional)",
   "sshImport.mobaMasterPlaceholder": "Enter to decrypt MobaXterm.ini passwords",
-  "sshImport.decrypt": "Decrypt"
+  "sshImport.decrypt": "Decrypt",
+  "sshImport.sourceWinscp": "WinSCP",
+  "sshImport.pickWinscp": "Choose WinSCP.ini…",
+  "sshImport.emptyWinscp": "Choose a WinSCP.ini file to import SSH, SFTP, and FTP sessions."
 }

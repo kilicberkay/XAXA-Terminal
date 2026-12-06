@@ -12,7 +12,10 @@
 
   let { open = $bindable(false), onImported }: { open: boolean; onImported: () => void } = $props();
 
-  type SourceKind = "ssh" | "filezilla" | "mobaxterm" | "putty";
+  type SourceKind = "ssh" | "filezilla" | "mobaxterm" | "putty" | "winscp";
+
+  const isNonSsh = (h: ImportedHost): boolean => !!h.protocol && h.protocol !== "ssh";
+  const isFtpProtocol = (p?: ImportedHost["protocol"]): boolean => p === "ftp" || p === "ftps" || p === "ftpes";
 
   interface Row {
     h: ImportedHost;
@@ -36,12 +39,14 @@
 
   const selectedCount = $derived(rows.filter((r) => r.checked).length);
   const groups = $derived([...new Set(app.profiles.map((p) => p.group?.trim()).filter((g) => !!g))].sort());
-  const hasMissingUser = $derived(rows.some((r) => !r.h.username));
+  const hasMissingUser = $derived(rows.some((r) => !isNonSsh(r.h) && !r.h.username));
   const filteredRows = $derived.by(() => {
     const q = query.trim().toLowerCase();
     return q
       ? rows.filter((r) =>
-          `${r.h.name} ${r.h.group ?? ""} ${r.h.host} ${r.username} ${r.h.keyPath ?? ""}`.toLowerCase().includes(q),
+          `${r.h.name} ${r.h.protocol ?? ""} ${r.h.group ?? ""} ${r.h.host} ${r.username} ${r.h.keyPath ?? ""}`
+            .toLowerCase()
+            .includes(q),
         )
       : rows;
   });
@@ -82,7 +87,7 @@
     const prev = defaultUser;
     defaultUser = next;
     for (const r of rows) {
-      if (!r.h.username && (!r.username || r.username === prev)) {
+      if (!isNonSsh(r.h) && !r.h.username && (!r.username || r.username === prev)) {
         r.username = next;
       }
     }
@@ -92,7 +97,11 @@
     const profiles = await api.profilesList();
     return hosts.map((h) => {
       const exists = profiles.some(
-        (p) => p.host.toLowerCase() === h.host.toLowerCase() && p.port === h.port && p.username === h.username,
+        (p) =>
+          (p.protocol ?? "ssh") === (h.protocol ?? "ssh") &&
+          p.host.toLowerCase() === h.host.toLowerCase() &&
+          p.port === h.port &&
+          p.username === (h.username ?? ""),
       );
       return { h, checked: !exists, exists, username: h.username ?? "", error: null };
     });
@@ -137,7 +146,9 @@
         hosts =
           expectedSource === "putty"
             ? await api.importPutty(target)
-            : await api.importMobaxterm(target, mobaMasterPassword || null);
+            : expectedSource === "winscp"
+              ? await api.importWinscp(target)
+              : await api.importMobaxterm(target, mobaMasterPassword || null);
       }
       if (destroyed || seq !== loadSeq || source !== expectedSource) return;
       const mapped = await mapHosts(hosts);
@@ -159,7 +170,9 @@
         ? [{ name: "FileZilla XML", extensions: ["xml"] }]
         : expectedSource === "putty"
           ? [{ name: "PuTTY (.reg)", extensions: ["reg"] }]
-          : [{ name: "MobaXterm", extensions: ["mxtsessions", "ini"] }];
+          : expectedSource === "winscp"
+            ? [{ name: "WinSCP (.ini)", extensions: ["ini"] }]
+            : [{ name: "MobaXterm", extensions: ["mxtsessions", "ini"] }];
     try {
       const picked = await openDialog({ multiple: false, directory: false, filters });
       if (destroyed || !open || source !== expectedSource || loadSeq !== seq) return;
@@ -174,7 +187,10 @@
   async function importSelected() {
     if (busy || !selectedCount) return;
     const sel = rows.filter((r) => r.checked);
-    for (const r of sel) r.error = r.username.trim() ? null : t("sshImport.usernameRequired");
+    for (const r of sel) {
+      const proto = r.h.protocol ?? "ssh";
+      r.error = proto === "ssh" && !r.username.trim() ? t("sshImport.usernameRequired") : null;
+    }
     if (sel.some((r) => r.error)) {
       // Süzgeçle gizlenmiş hatalı satır varsa süzgeç temizlenir: hata görünmeden içe aktarma sessizce durmasın
       if (sel.some((r) => r.error && !filteredRows.includes(r))) query = "";
@@ -184,18 +200,20 @@
     let ok = 0;
     for (const r of sel) {
       try {
+        const proto = r.h.protocol ?? "ssh";
         const saved = await api.profileSave({
           id: "",
           name: r.h.name,
           group: group.trim() || r.h.group || null,
+          protocol: proto,
           host: r.h.host,
           port: r.h.port,
           username: r.username.trim(),
-          auth: r.h.auth,
-          keyPath: r.h.keyPath,
+          auth: proto === "ssh" ? r.h.auth : "password",
+          keyPath: proto === "ssh" ? r.h.keyPath : null,
           jumpProfileId: null,
         });
-        if (r.h.password && r.h.auth === "password" && saved?.id) {
+        if (r.h.password && ((proto === "ssh" && r.h.auth === "password") || isFtpProtocol(proto)) && saved?.id) {
           await api.secretSet(saved.id, r.h.password);
           r.h.password = null;
         }
@@ -278,6 +296,16 @@
       >
         PuTTY
       </button>
+      <button
+        type="button"
+        role="tab"
+        aria-selected={source === "winscp"}
+        tabindex={source === "winscp" ? 0 : -1}
+        class="rounded-md px-2.5 py-1 text-xs font-medium transition-colors {source === 'winscp' ? 'bg-surface text-fg shadow-xs' : 'text-muted hover:text-fg'}"
+        onclick={() => switchSource("winscp")}
+      >
+        {tr("sshImport.sourceWinscp", "WinSCP")}
+      </button>
     </div>
     {#if source === "filezilla"}
       <button type="button" class="btn btn-sm" onclick={pickFile}>
@@ -294,6 +322,11 @@
         <Icon name="folder" size={13} />
         {t("sshImport.pickPutty")}
       </button>
+    {:else if source === "winscp"}
+      <button type="button" class="btn btn-sm" onclick={pickFile}>
+        <Icon name="folder" size={13} />
+        {tr("sshImport.pickWinscp", "Choose WinSCP.ini…")}
+      </button>
     {/if}
   </div>
 
@@ -309,11 +342,13 @@
     <div class="empty">
       <p>
         {#if source === "filezilla"}
-          {tr("sshImport.emptyFilezilla", "No SFTP servers found in FileZilla. Choose an exported Site Manager XML file.")}
+          {tr("sshImport.emptyFilezilla", "No SFTP/FTP servers found in FileZilla. Choose an exported Site Manager XML file.")}
         {:else if source === "mobaxterm"}
           {tr("sshImport.emptyMobaxterm", "Choose a MobaXterm .mxtsessions or MobaXterm.ini file to import SSH/SFTP sessions.")}
         {:else if source === "putty"}
           {t("sshImport.emptyPutty")}
+        {:else if source === "winscp"}
+          {tr("sshImport.emptyWinscp", "Choose a WinSCP.ini file to import saved sessions.")}
         {:else}
           {t("sshImport.empty")}
         {/if}
@@ -325,7 +360,9 @@
             ? tr("sshImport.pickFilezilla", "Choose XML file…")
             : source === "putty"
               ? t("sshImport.pickPutty")
-              : tr("sshImport.pickMobaxterm", "Choose .mxtsessions / .ini…")}
+              : source === "winscp"
+                ? tr("sshImport.pickWinscp", "Choose WinSCP.ini…")
+                : tr("sshImport.pickMobaxterm", "Choose .mxtsessions / .ini…")}
         </button>
       {/if}
     </div>
@@ -431,32 +468,48 @@
                     <td>
                       <span class="inline-flex flex-wrap items-center gap-1.5">
                         <span class="font-medium text-fg-2">{r.h.name}</span>
+                        {#if isNonSsh(r.h)}<span class="badge uppercase">{r.h.protocol}</span>{/if}
                         {#if r.h.group}<span class="badge">{r.h.group}</span>{/if}
                         {#if r.exists}<span class="badge">{t("sshImport.exists")}</span>{/if}
                       </span>
                     </td>
                     <td class="font-mono">
                       <span class="inline-flex items-center gap-0.5" dir="ltr">
-                        {#if r.h.username}
-                          {r.h.username}
+                        {#if r.h.protocol === "telnet" && !r.h.username}
+                          {r.h.host}:{r.h.port}
                         {:else}
-                          <input
-                            class="field field-sm h-6 w-28 px-1.5"
-                            placeholder={t("sshImport.userPlaceholder")}
-                            spellcheck="false"
-                            autocomplete="off"
-                            aria-label={t("sshImport.usernameFor", { name: r.h.name })}
-                            aria-invalid={!!r.error && !r.username.trim()}
-                            aria-describedby={r.error ? `${uid}-err${i}` : undefined}
-                            bind:value={r.username}
-                          />
-                        {/if}@{r.h.host}:{r.h.port}
+                          {#if r.h.username}
+                            {r.h.username}
+                          {:else}
+                            <input
+                              class="field field-sm h-6 w-28 px-1.5"
+                              placeholder={isFtpProtocol(r.h.protocol)
+                                ? tr("profile.anonymousPlaceholder", "anonymous")
+                                : isNonSsh(r.h)
+                                  ? t("profile.optional")
+                                  : t("sshImport.userPlaceholder")}
+                              spellcheck="false"
+                              autocomplete="off"
+                              aria-label={t("sshImport.usernameFor", { name: r.h.name })}
+                              aria-invalid={!!r.error && !r.username.trim()}
+                              aria-describedby={r.error ? `${uid}-err${i}` : undefined}
+                              bind:value={r.username}
+                            />
+                          {/if}@{r.h.host}:{r.h.port}
+                        {/if}
                       </span>
                       {#if r.error}<p id="{uid}-err{i}" class="field-error mt-1 font-sans">{r.error}</p>{/if}
                     </td>
                     <td class="font-mono text-muted">
                       <div class="max-w-48 truncate" dir={r.h.keyPath ? "ltr" : undefined} title={r.h.keyPath ?? ""}>
-                        {#if r.h.keyPath}
+                        {#if r.h.protocol === "telnet"}
+                          —
+                        {:else if isFtpProtocol(r.h.protocol)}
+                          <span class="inline-flex items-center gap-1 font-sans">
+                            {#if r.h.password}<Icon name="lock" size={11} />{/if}
+                            {t("profile.authPassword")}
+                          </span>
+                        {:else if r.h.keyPath}
                           {r.h.keyPath}
                         {:else if r.h.auth === "password"}
                           <span class="inline-flex items-center gap-1 font-sans">
@@ -464,7 +517,7 @@
                             {t("profile.authPassword")}
                           </span>
                         {:else}
-                          agent
+                          {t("profile.authAgent")}
                         {/if}
                       </div>
                     </td>

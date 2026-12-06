@@ -3,6 +3,14 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 
+export type Protocol = "ssh" | "ftp" | "ftps" | "ftpes" | "telnet";
+export type ProxyKind = "http" | "socks5";
+export interface ProxyConfig {
+  kind: ProxyKind;
+  host: string;
+  port: number;
+  username?: string | null;
+}
 export type AuthMethod = "password" | "key" | "agent";
 export type ProfileColor = "red" | "amber" | "green" | "blue" | "purple";
 export const PROFILE_COLORS: ProfileColor[] = ["red", "amber", "green", "blue", "purple"];
@@ -30,6 +38,12 @@ export interface Profile {
   forwardAgent?: boolean;
   /** SSH keepalive aralığı (saniye): null/undefined = 30s varsayılan, 0 = kapalı, 5–3600 */
   keepaliveSecs?: number | null;
+  /** Bağlantı protokolü (varsayılan: ssh) */
+  protocol?: Protocol;
+  /** SSH sertifika yolu (-cert.pub) */
+  certPath?: string | null;
+  /** SSH bağlantısı için HTTP CONNECT / SOCKS5 proxy */
+  proxy?: ProxyConfig | null;
   /** SSH sıkıştırma (-C) */
   compression?: boolean;
   /** Kasada parola/passphrase kayıtlı mı (değerin kendisi hiçbir zaman frontend'e gelmez) */
@@ -61,8 +75,23 @@ export interface ConnectRequest {
   forwardAgent?: boolean;
   /** SSH keepalive aralığı (saniye) */
   keepaliveSecs?: number | null;
+  /** SSH sertifika yolu (-cert.pub) */
+  certPath?: string | null;
+  /** SSH bağlantısı için HTTP CONNECT / SOCKS5 proxy */
+  proxy?: ProxyConfig | null;
   /** SSH sıkıştırma (-C) */
   compression?: boolean;
+}
+
+export interface FtpConnectRequest {
+  host: string;
+  port: number;
+  protocol: "ftp" | "ftps" | "ftpes";
+  username: string;
+  profileId: string | null;
+  secret: string | null;
+  saveSecret: boolean;
+  acceptInvalidCerts?: boolean;
 }
 
 export interface HostKeyInfo {
@@ -217,6 +246,7 @@ export interface ImportedHost {
   host: string;
   port: number;
   username: string | null;
+  protocol?: Protocol;
   auth: AuthMethod;
   keyPath: string | null;
   password?: string | null;
@@ -422,22 +452,42 @@ export const api = {
   forwardStop: (forwardId: string) => invoke<void>("forward_stop", { forwardId }),
   forwardList: () => invoke<ActiveForward[]>("forward_list"),
 
-  // ~/.ssh/config, FileZilla, MobaXterm ve PuTTY içe aktarma (yalnızca okur)
+  // ~/.ssh/config, FileZilla, MobaXterm, PuTTY ve WinSCP içe aktarma (yalnızca okur)
   sshConfigHosts: () => invoke<SshConfigHost[]>("ssh_config_hosts"),
   importFilezilla: (path?: string | null) => invoke<ImportedHost[]>("import_filezilla", { path: path ?? null }),
   importMobaxterm: (path: string, masterPassword?: string | null) =>
     invoke<ImportedHost[]>("import_mobaxterm", { path, masterPassword: masterPassword ?? null }),
   importPutty: (path: string) => invoke<ImportedHost[]>("import_putty", { path }),
+  importWinscp: (path: string) => invoke<ImportedHost[]>("import_winscp", { path }),
+
+  // FTP / FTPS / FTPES dosya yöneticisi
+  ftpConnect: (req: FtpConnectRequest) => invoke<string>("ftp_connect", { req }),
+  ftpDisconnect: (connId: string) => invoke<void>("ftp_disconnect", { connId }),
+  ftpHome: (connId: string) => invoke<string>("ftp_home", { connId }),
+  ftpList: (connId: string, path: string) => invoke<FileEntry[]>("ftp_list", { connId, path }),
+  ftpMkdir: (connId: string, path: string) => invoke<void>("ftp_mkdir", { connId, path }),
+  ftpRename: (connId: string, from: string, to: string) => invoke<void>("ftp_rename", { connId, from, to }),
+  ftpRemove: (connId: string, path: string, recursive: boolean) =>
+    invoke<void>("ftp_remove", { connId, path, recursive }),
+  ftpReadText: (connId: string, path: string) => invoke<string>("ftp_read_text", { connId, path }),
+  ftpWriteText: (connId: string, path: string, content: string) =>
+    invoke<void>("ftp_write_text", { connId, path, content }),
+  ftpDownload: (connId: string, remotePath: string, localPath: string, transferId: string) =>
+    invoke<void>("ftp_download", { connId, remotePath, localPath, transferId }),
+  ftpUpload: (connId: string, localPath: string, remotePath: string, transferId: string) =>
+    invoke<void>("ftp_upload", { connId, localPath, remotePath, transferId }),
 
   // SSH anahtar üretici ve ssh-copy-id
   sshKeygen: (name: string, passphrase?: string | null) =>
     invoke<GeneratedKey>("ssh_keygen", { name, passphrase: passphrase ?? null }),
   sshCopyId: (connId: string, pubKeyPath: string) => invoke<void>("ssh_copy_id", { connId, pubKeyPath }),
 
-  // Seri port oturumları
+  // Seri port ve Telnet oturumları
   serialPorts: () => invoke<string[]>("serial_ports"),
   serialOpen: (port: string, baud: number, onOutput: (data: Uint8Array) => void) =>
     invoke<string>("serial_open", { port, baud, onData: outputChannel(onOutput) }),
+  telnetOpen: (host: string, port: number, cols: number, rows: number, onOutput: TermOutput) =>
+    invoke<string>("telnet_open", { host, port, cols, rows, onData: outputChannel(onOutput) }),
 
   // Harici URL açıcı (yalnızca http/https)
   openExternalUrl: (url: string) => invoke<void>("open_external_url", { url }),

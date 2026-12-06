@@ -294,9 +294,14 @@ pub async fn forward_start(
         } else {
             None
         };
-        let returned_port = match handle.tcpip_forward(&spec.bind_host, requested_port).await {
-            Ok(p) => p,
-            Err(e) => {
+        let returned_port = match tokio::time::timeout(
+            Duration::from_secs(15),
+            handle.tcpip_forward(&spec.bind_host, requested_port),
+        )
+        .await
+        {
+            Ok(Ok(p)) => p,
+            Ok(Err(e)) => {
                 if requested_port > 0 {
                     fwd_state.remote_targets.lock().unwrap().remove(&(
                         conn_id.clone(),
@@ -308,6 +313,20 @@ pub async fn forward_start(
                     "err.forward.listen",
                     addr = format!("{}:{}", spec.bind_host, requested_port),
                     error = e
+                ));
+            }
+            Err(_) => {
+                if requested_port > 0 {
+                    fwd_state.remote_targets.lock().unwrap().remove(&(
+                        conn_id.clone(),
+                        spec.bind_host.clone(),
+                        requested_port,
+                    ));
+                }
+                return Err(crate::err!(
+                    "err.forward.listen",
+                    addr = format!("{}:{}", spec.bind_host, requested_port),
+                    error = "timeout"
                 ));
             }
         };
@@ -663,7 +682,11 @@ pub async fn forward_stop(fwd_state: State<'_, ForwardState>, forward_id: String
                 )) {
                     let _ = cancel.send(true);
                 }
-                let _ = handle.cancel_tcpip_forward(bind_host, bind_port).await;
+                let _ = tokio::time::timeout(
+                    Duration::from_secs(5),
+                    handle.cancel_tcpip_forward(bind_host, bind_port),
+                )
+                .await;
             }
         }
     }

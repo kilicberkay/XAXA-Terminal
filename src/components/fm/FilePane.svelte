@@ -29,6 +29,7 @@
   let {
     side,
     connId,
+    protocol = "sftp",
     compact = false,
     path = $bindable(""),
     ontransfer,
@@ -44,6 +45,7 @@
   }: {
     side: Side;
     connId: string;
+    protocol?: "sftp" | "ftp";
     /** dar yan panel: yalnızca ad + boyut */
     compact?: boolean;
     path?: string;
@@ -65,6 +67,8 @@
 
   const uid = $props.id();
   const remote = $derived(side === "remote");
+  const isFtp = $derived(remote && protocol === "ftp");
+  const isSftp = $derived(remote && protocol !== "ftp");
   const dateFmt = $derived(new Intl.DateTimeFormat(locale(), { dateStyle: "short", timeStyle: "short" }));
 
   prefs.showHidden = localStorage.getItem(HIDDEN_KEY) === "1";
@@ -226,13 +230,13 @@
     untrack(goHome);
   });
 
-  const list = (p: string) => (remote ? api.sftpList(connId, p) : api.fsList(p));
+  const list = (p: string) => (isFtp ? api.ftpList(connId, p) : remote ? api.sftpList(connId, p) : api.fsList(p));
 
   async function goHome() {
     const seq = reqSeq;
     loading = true;
     try {
-      const home = remote ? await api.sftpHome(connId) : await api.fsHome();
+      const home = isFtp ? await api.ftpHome(connId) : remote ? await api.sftpHome(connId) : await api.fsHome();
       // Bu arada başka bir gezinme (ör. terminali izleme) başladıysa onu ezme
       if (seq !== reqSeq) return;
       await navigate(home, { initial: true });
@@ -304,8 +308,11 @@
   async function openEntry(e: FileEntry) {
     if (e.kind === "dir") return void navigate(e.path);
     if (e.kind === "symlink" && (await navigate(e.path, { quiet: true }))) return;
-    if (remote && imageMime(e.name)) void openPreview(e);
-    else if (remote) openEditor(e);
+    if (isSftp && imageMime(e.name)) void openPreview(e);
+    else if (remote && !(isFtp && imageMime(e.name))) openEditor(e);
+    else if (!remote && e.kind === "file") {
+      api.externalEditLocal(e.path, settings.externalEditor || null).catch((err) => toast(errorText(err), "error"));
+    }
   }
 
   // --- Görsel önizleme (uzak) ---
@@ -324,6 +331,7 @@
   let previewSeq = 0;
 
   async function openPreview(e: FileEntry) {
+    if (!isSftp) return;
     const mime = imageMime(e.name);
     if (!mime) return;
     const seq = ++previewSeq;
@@ -571,7 +579,7 @@
     const one = sel.length === 1 ? sel[0] : null;
     const items: MenuItem[] = [];
     if (remote) {
-      if (one?.kind === "symlink")
+      if (isSftp && one?.kind === "symlink")
         items.push({
           label: label("fmMenu.showLinkTarget", "Show link target"),
           icon: "link",
@@ -582,24 +590,29 @@
               .catch((e) => toast(errorText(e), "error"));
           },
         });
-      if (one && one.kind !== "dir" && imageMime(one.name))
+      if (isSftp && one && one.kind !== "dir" && imageMime(one.name))
         items.push({ label: t("fmMenu.preview"), icon: "image", run: () => void openPreview(one) });
       if (one && one.kind !== "dir") {
         items.push({ label: t("fmMenu.edit"), icon: "edit", run: () => openEditor(one) });
-        items.push({ label: t("fmMenu.openExternal"), icon: "file", run: () => openExternal(connId, one.path) });
-        items.push({ label: t("fmEditor.reviewOpen"), icon: "eye", run: () => openExternal(connId, one.path, true) });
+        if (isSftp) {
+          items.push({ label: t("fmMenu.openExternal"), icon: "file", run: () => openExternal(connId, one.path) });
+          items.push({ label: t("fmEditor.reviewOpen"), icon: "eye", run: () => openExternal(connId, one.path, true) });
+        }
       }
       if (oncd && (one?.kind === "dir" || !sel.length))
         items.push({ label: t("fmMenu.cdHere"), icon: "terminal", run: () => oncd(one?.path ?? path) });
-      if (sel.length && ontransfer) items.push({ label: t("fmMenu.download"), icon: "download", run: () => ontransfer(sel) });
+      if (sel.length && ontransfer && (!isFtp || sel.some((e) => e.kind === "file"))) {
+        const transferable = isFtp ? sel.filter((e) => e.kind === "file") : sel;
+        items.push({ label: t("fmMenu.download"), icon: "download", run: () => ontransfer(transferable) });
+      }
       if (ondesktop && sel.length && sel.every((entry) => entry.kind === "file" || entry.kind === "dir")) {
         items.push({ label: t("dnd.desktopPrepare"), icon: "folder", run: () => ondesktop(sel) });
       }
       if (onupload) items.push({ label: t("fmMenu.uploadEllipsis"), icon: "upload", run: () => onupload(false) });
       if (one) items.push({ label: t("fmMenu.rename"), icon: "pencil", run: () => openPrompt("rename", one) });
       if (sel.length) items.push({ label: t("dnd.moveTo"), icon: "folder", run: () => openMove(sel) });
-      if (sel.length) items.push({ label: t("fmMenu.compress"), icon: "archive", sep: true, run: () => void compress(sel) });
-      if (one?.kind === "file" && ARCHIVE_RE.test(one.name))
+      if (isSftp && sel.length) items.push({ label: t("fmMenu.compress"), icon: "archive", sep: true, run: () => void compress(sel) });
+      if (isSftp && one?.kind === "file" && ARCHIVE_RE.test(one.name))
         items.push({
           label: t("fmMenu.extractHere"),
           icon: "archive",
@@ -609,15 +622,20 @@
           },
         });
       if (sel.length) {
-        items.push({ label: t("fmMenu.permissions"), icon: "lock", sep: true, run: () => openChmod(sel) });
-        items.push({ label: t("fmMenu.delete"), icon: "trash", danger: true, run: () => askDelete(sel) });
+        if (isSftp) items.push({ label: t("fmMenu.permissions"), icon: "lock", sep: true, run: () => openChmod(sel) });
+        items.push({ label: t("fmMenu.delete"), icon: "trash", sep: !isSftp, danger: true, run: () => askDelete(sel) });
       }
     } else {
       if (one?.kind === "file") items.push({ label: t("fmMenu.edit"), icon: "edit", run: () =>
         api.externalEditLocal(one.path, settings.externalEditor || null).catch((e) => toast(errorText(e), "error")) });
-      if (sel.length && ontransfer) items.push({ label: t("fmMenu.upload"), icon: "upload", run: () => ontransfer(sel) });
+      if (sel.length && ontransfer && (!isFtp || sel.some((e) => e.kind === "file"))) {
+        const transferable = isFtp ? sel.filter((e) => e.kind === "file") : sel;
+        items.push({ label: t("fmMenu.upload"), icon: "upload", run: () => ontransfer(transferable) });
+      }
+      if (one) items.push({ label: t("fmMenu.rename"), icon: "pencil", run: () => openPrompt("rename", one) });
+      if (sel.length) items.push({ label: t("fmMenu.delete"), icon: "trash", sep: true, danger: true, run: () => askDelete(sel) });
     }
-    if (sel.length && ontransfer) items.push({ label: t("fmMenu.queue"), icon: "plus", run: () => ontransfer(sel, true) });
+    if (sel.length && ontransfer && protocol !== "ftp") items.push({ label: t("fmMenu.queue"), icon: "plus", run: () => ontransfer(sel, true) });
     items.push({
       label: t("fmMenu.copyPath"),
       icon: "copy",
@@ -697,13 +715,16 @@
     try {
       const targetPath = joinPath(baseDir, name);
       if (prompt.mode === "mkdir") {
-        if (remote) await api.sftpMkdir(connId, targetPath);
+        if (isFtp) await api.ftpMkdir(connId, targetPath);
+        else if (remote) await api.sftpMkdir(connId, targetPath);
         else await api.fsMkdir(targetPath);
       } else if (prompt.mode === "mkfile") {
-        if (remote) await api.sftpWriteText(connId, targetPath, "");
+        if (isFtp) await api.ftpWriteText(connId, targetPath, "");
+        else if (remote) await api.sftpWriteText(connId, targetPath, "");
         else await api.fsWriteText(targetPath, "");
       } else if (prompt.entry && name !== prompt.entry.name) {
-        if (remote) await api.sftpRename(connId, prompt.entry.path, targetPath);
+        if (isFtp) await api.ftpRename(connId, prompt.entry.path, targetPath);
+        else if (remote) await api.sftpRename(connId, prompt.entry.path, targetPath);
         else await api.fsRename(prompt.entry.path, targetPath);
       }
       promptOpen = false;
@@ -744,7 +765,8 @@
     for (const en of targets) {
       try {
         // Sembolik bağ özyinelemeli silinmez: yalnızca bağ kaldırılır
-        if (remote) await api.sftpRemove(connId, en.path, en.kind === "dir");
+        if (isFtp) await api.ftpRemove(connId, en.path, en.kind === "dir");
+        else if (remote) await api.sftpRemove(connId, en.path, en.kind === "dir");
         else await api.fsRemove(en.path, en.kind === "dir");
       } catch (err) {
         toast(`${en.name}: ${errorText(err)}`, "error");
@@ -907,7 +929,7 @@
     if (!canMoveInto(items, dir)) return toast(t("dnd.moveIntoSelf"), "error");
     let names: Set<string>;
     try {
-      names = new Set((await api.sftpList(connId, dir)).map((e) => e.name));
+      names = new Set((await (isFtp ? api.ftpList(connId, dir) : api.sftpList(connId, dir))).map((e) => e.name));
     } catch (e) {
       if (!destroyed) toast(`${dir}: ${errorText(e)}`, "error");
       return;
@@ -920,7 +942,8 @@
         continue;
       }
       try {
-        await api.sftpRename(connId, it.path, joinPath(dir, it.name));
+        if (isFtp) await api.ftpRename(connId, it.path, joinPath(dir, it.name));
+        else await api.sftpRename(connId, it.path, joinPath(dir, it.name));
       } catch (e) {
         if (!destroyed) toast(`${it.name}: ${errorText(e)}`, "error");
       }
@@ -1054,18 +1077,20 @@
       <Icon name="refresh" class={loading ? "animate-spin" : ""} />
     </button>
     {#if remote}
-      <button
-        type="button"
-        class="btn-icon"
-        aria-label={t("fm.remoteFind")}
-        title={t("fm.remoteFindTitle")}
-        onclick={() => {
-          findResults = null;
-          findOpen = true;
-        }}
-      >
-        <Icon name="search" />
-      </button>
+      {#if isSftp}
+        <button
+          type="button"
+          class="btn-icon"
+          aria-label={t("fm.remoteFind")}
+          title={t("fm.remoteFindTitle")}
+          onclick={() => {
+            findResults = null;
+            findOpen = true;
+          }}
+        >
+          <Icon name="search" />
+        </button>
+      {/if}
       <span class="toolbar-sep mx-0.5" aria-hidden="true"></span>
       <button type="button" class="btn-icon" aria-label={label("fm.newFile", "New file")} title={label("fm.newFile", "New file")} onclick={() => openPrompt("mkfile")}>
         <Icon name="file" />
@@ -1077,9 +1102,11 @@
         <button type="button" class="btn-icon" aria-label={t("fm.uploadFile")} title={t("fm.uploadFile")} onclick={() => onupload(false)}>
           <Icon name="upload" />
         </button>
-        <button type="button" class="btn-icon" aria-label={t("fm.uploadFolder")} title={t("fm.uploadFolder")} onclick={() => onupload(true)}>
-          <Icon name="folder" />
-        </button>
+        {#if !isFtp}
+          <button type="button" class="btn-icon" aria-label={t("fm.uploadFolder")} title={t("fm.uploadFolder")} onclick={() => onupload(true)}>
+            <Icon name="folder" />
+          </button>
+        {/if}
       {/if}
       {#if ontransfer}
         <button
@@ -1335,7 +1362,7 @@
     {/snippet}
   </Modal>
 
-{#if remote}
+{#if isSftp}
   <ChmodDialog bind:open={chmodOpen} {connId} entries={chmodTargets} ondone={refresh} />
 
   <Modal open={!!preview} title={preview?.name ?? ""} width="max-w-4xl" onclose={() => (preview = null)}>
@@ -1391,12 +1418,15 @@
       </button>
     {/snippet}
   </Modal>
+{/if}
+{#if remote}
   <TextEditor
     bind:open={editOpen}
     {connId}
+    {protocol}
     path={editPath}
     onsaved={refresh}
-    onOpenExternal={() => openExternal(connId, editPath)}
+    onOpenExternal={isSftp ? () => openExternal(connId, editPath) : undefined}
     onDownload={ontransfer && editEntry ? () => ontransfer([editEntry!]) : undefined}
   />
 {/if}

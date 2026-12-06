@@ -38,5 +38,8 @@
   "sshImport.emptyPutty": "PuTTY oturumlarını şu komutla dışa aktarın: reg export HKCU\\Software\\SimonTatham\\PuTTY\\Sessions putty.reg; ardından dosyayı seçin.",
   "sshImport.mobaMasterPassword": "MobaXterm ana parolası (isteğe bağlı)",
   "sshImport.mobaMasterPlaceholder": "MobaXterm.ini şifrelerini çözmek için girin",
-  "sshImport.decrypt": "Çöz"
+  "sshImport.decrypt": "Çöz",
+  "sshImport.sourceWinscp": "WinSCP",
+  "sshImport.pickWinscp": "WinSCP.ini seç…",
+  "sshImport.emptyWinscp": "SSH, SFTP ve FTP oturumlarını içe aktarmak için bir WinSCP.ini dosyası seçin."
 }

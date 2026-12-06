@@ -80,5 +80,12 @@
   "terminal.publicKeyFilter": "公钥",
   "terminal.publicKeyInstalled": "公钥已添加到 ~/.ssh/authorized_keys",
   "terminal.restorePane": "还原窗格",
-  "terminal.zoomPane": "最大化窗格"
+  "terminal.zoomPane": "最大化窗格",
+  "terminal.dropToUpload": "拖放到此处以上传至 {dir}",
+  "terminal.commandDone": "命令已完成",
+  "terminal.commandFailed": "命令失败（退出码 {code}）",
+  "terminal.uploadingFile": "正在上传 {name}…",
+  "terminal.uploadingFiles": "正在上传 {count} 个文件…",
+  "terminal.uploadedFile": "已上传至 {dir}",
+  "terminal.uploadedFiles": "已将 {count} 个文件上传至 {dir}"
 }

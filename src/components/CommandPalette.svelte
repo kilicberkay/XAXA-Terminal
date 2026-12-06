@@ -25,10 +25,14 @@
 
   const tr = (key: string, _fallback?: string): string => t(key);
 
+  const DEFAULT_PORT: Record<string, number> = { ssh: 22, ftp: 21, ftpes: 21, ftps: 990, telnet: 23 };
+
   const TAB_ICON: Record<TabKind, IconName> = {
     local: "terminal",
     ssh: "server",
     sftp: "folder",
+    ftp: "folder",
+    telnet: "terminal",
     forwards: "network",
     serial: "usb",
   };
@@ -43,11 +47,13 @@
     detail?: string;
     icon: IconName;
     shortcut?: string;
+    confirmMultiExec?: boolean;
     run: (shift: boolean) => void;
   }
 
   let query = $state("");
   let selected = $state(0);
+  let confirmSnippetId = $state<string | null>(null);
   let dialogEl = $state<HTMLDialogElement>();
   let inputEl = $state<HTMLInputElement>();
   let listEl = $state<HTMLDivElement>();
@@ -99,29 +105,36 @@
 
     const profileCat = tr("palette.profiles", "SSH Sessions");
     for (const p of app.profiles) {
+      const proto = p.protocol ?? "ssh";
+      const isSsh = proto === "ssh";
+      const isFtp = proto === "ftp" || proto === "ftps" || proto === "ftpes";
+      const defPort = DEFAULT_PORT[proto] ?? 22;
+      const hostPort = p.port !== defPort ? `${p.host}:${p.port}` : p.host;
       items.push({
         id: `profile:${p.id}`,
         category: "profile",
         categoryLabel: profileCat,
         label: p.name,
-        detail: `${p.username}@${p.host}${p.port !== 22 ? `:${p.port}` : ""}`,
-        icon: "server",
-        shortcut: tr("palette.shiftSftp", "Shift+↵ SFTP"),
+        detail: p.username ? `${p.username}@${hostPort}` : hostPort,
+        icon: isFtp ? "folder" : proto === "telnet" ? "terminal" : "server",
+        shortcut: isSsh ? tr("palette.shiftSftp", "Shift+↵ SFTP") : undefined,
         run: (shift) => {
-          void openProfile(p, shift ? "sftp" : "ssh");
+          void openProfile(p, isSsh && shift ? "sftp" : "ssh");
         },
       });
     }
 
     const snippetCat = tr("palette.snippets", "Snippets");
     for (const s of app.snippets) {
+      const needsConfirm = app.multiExec && s.execute;
       items.push({
         id: `snippet:${s.id}`,
         category: "snippet",
         categoryLabel: snippetCat,
-        label: s.name,
+        label: confirmSnippetId === s.id ? t("snippets.confirmBroadcast") : s.name,
         detail: s.command,
         icon: "zap",
+        confirmMultiExec: needsConfirm,
         run: () => void runSnippet(s.command, s.execute, s.name),
       });
     }
@@ -284,6 +297,7 @@
   $effect(() => {
     void query;
     selected = 0;
+    confirmSnippetId = null;
   });
 
   $effect(() => {
@@ -303,12 +317,21 @@
   }
 
   function close(): void {
+    confirmSnippetId = null;
     open = false;
     restoreFocus();
   }
 
   function execute(item: PaletteItem | undefined, shift = false): void {
     if (!item) return;
+    if (item.confirmMultiExec && item.id.startsWith("snippet:")) {
+      const sid = item.id.slice("snippet:".length);
+      if (confirmSnippetId !== sid) {
+        confirmSnippetId = sid;
+        return;
+      }
+    }
+    confirmSnippetId = null;
     const prev = prevFocus;
     prevFocus = null;
     open = false;

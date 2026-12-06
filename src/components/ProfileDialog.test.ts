@@ -150,7 +150,7 @@ describe("ProfileDialog — yeni oturum", () => {
     expect(btn("Özel anahtar").getAttribute("aria-pressed")).toBe("true");
     expect(btn("Parola").getAttribute("aria-pressed")).toBe("false");
     expect(field("Özel anahtar dosyası")).toBeTruthy();
-    expect(btn("Gözat")).toBeTruthy();
+    expect(within(field("Özel anahtar dosyası").parentElement!).getByRole("button", { name: "Gözat" })).toBeTruthy();
     const cb = screen.getByRole("checkbox", { name: "Anahtar parolasını kasaya kaydet" });
     await fireEvent.click(cb);
     expect(field("Anahtar parolası").type).toBe("password");
@@ -179,14 +179,15 @@ describe("ProfileDialog — yeni oturum", () => {
   it("Gözat: seçilen dosya yolu alana yazılır; vazgeçilirse alan değişmez", async () => {
     render(ProfileDialog, { profile: null, onclose: vi.fn() });
     await fireEvent.click(btn("Özel anahtar"));
+    const browseKey = () => within(field("Özel anahtar dosyası").parentElement!).getByRole("button", { name: "Gözat" });
     vi.mocked(openFile).mockResolvedValueOnce("/home/u/.ssh/id_ed25519");
-    await fireEvent.click(btn("Gözat"));
+    await fireEvent.click(browseKey());
     await flush();
     expect(openFile).toHaveBeenCalledWith({ title: "Özel anahtar seç", multiple: false, directory: false });
     expect(field("Özel anahtar dosyası").value).toBe("/home/u/.ssh/id_ed25519");
 
     vi.mocked(openFile).mockResolvedValueOnce(null);
-    await fireEvent.click(btn("Gözat"));
+    await fireEvent.click(browseKey());
     await flush();
     expect(field("Özel anahtar dosyası").value).toBe("/home/u/.ssh/id_ed25519");
   });
@@ -195,7 +196,7 @@ describe("ProfileDialog — yeni oturum", () => {
     render(ProfileDialog, { profile: null, onclose: vi.fn() });
     await fireEvent.click(btn("Özel anahtar"));
     vi.mocked(openFile).mockRejectedValueOnce("izin yok");
-    await fireEvent.click(btn("Gözat"));
+    await fireEvent.click(within(field("Özel anahtar dosyası").parentElement!).getByRole("button", { name: "Gözat" }));
     await flush();
     expect(toasts.map((t) => [t.kind, t.message])).toEqual([["error", "izin yok"]]);
   });
@@ -213,11 +214,14 @@ describe("ProfileDialog — yeni oturum", () => {
           id: "",
           name: "Web",
           group: null,
+          protocol: "ssh",
           host: "web.example.com",
           port: 2222,
           username: "deploy",
           auth: "password",
           keyPath: null,
+          certPath: null,
+          proxy: null,
           jumpProfileId: null,
           color: null,
           favorite: false,
@@ -251,11 +255,14 @@ describe("ProfileDialog — yeni oturum", () => {
       id: "",
       name: "Web",
       group: "Prod",
+      protocol: "ssh",
       host: "web.example.com",
       port: 2222,
       username: "deploy",
       auth: "key",
       keyPath: "~/.ssh/id_rsa",
+      certPath: null,
+      proxy: null,
       jumpProfileId: "bastion",
       color: null,
       favorite: false,
@@ -377,6 +384,45 @@ describe("ProfileDialog — yeni oturum", () => {
     expect(api.called("profile_save")).toBe(false);
   });
 
+  it("protokol FTP / Telnet olarak değiştirilince varsayılan port güncellenir ve protocol kaydedilir", async () => {
+    render(ProfileDialog, { profile: null, onclose: vi.fn() });
+    const proto = screen.getByLabelText("Protokol") as HTMLSelectElement;
+    expect(field("Port").value).toBe("22");
+
+    await fireEvent.change(proto, { target: { value: "ftp" } });
+    expect(field("Port").value).toBe("21");
+    await type("Ad", "Dosya Sunucusu");
+    await type("Sunucu", "ftp.example.com");
+    await submit();
+    expect(api.argsOf("profile_save")[0].profile).toMatchObject({
+      name: "Dosya Sunucusu",
+      protocol: "ftp",
+      host: "ftp.example.com",
+      port: 21,
+      auth: "password",
+    });
+
+    clearMocks();
+    api = mockApi({
+      profile_save: () => prof({ id: "t1", name: "Switch", protocol: "telnet", port: 23 }),
+      profiles_list: () => [],
+    });
+    render(ProfileDialog, { profile: null, onclose: vi.fn() });
+    const proto2 = screen.getAllByLabelText("Protokol").at(-1) as HTMLSelectElement;
+    await fireEvent.change(proto2, { target: { value: "telnet" } });
+    expect((screen.getAllByLabelText("Port").at(-1) as HTMLInputElement).value).toBe("23");
+    await fireEvent.input(screen.getAllByLabelText("Ad").at(-1)!, { target: { value: "Switch" } });
+    await fireEvent.input(screen.getAllByLabelText("Sunucu").at(-1)!, { target: { value: "192.0.2.1" } });
+    await fireEvent.click(screen.getAllByRole("button", { name: "Kaydet" }).at(-1)!);
+    await flush();
+    expect(api.argsOf("profile_save")[0].profile).toMatchObject({
+      name: "Switch",
+      protocol: "telnet",
+      host: "192.0.2.1",
+      port: 23,
+    });
+  });
+
   it("erişilebilirlik: tüm denetimlerin adı var (parola ve anahtar görünümü)", async () => {
     app.profiles = [prof({ id: "a" })];
     render(ProfileDialog, { profile: null, onclose: vi.fn() });
@@ -451,11 +497,14 @@ describe("ProfileDialog — düzenleme", () => {
           id: "p1",
           name: "DB",
           group: "Prod",
+          protocol: "ssh",
           host: "db.example.com",
           port: 2022,
           username: "admin",
           auth: "key",
           keyPath: "/k/id",
+          certPath: null,
+          proxy: null,
           jumpProfileId: null,
           color: null,
           favorite: false,

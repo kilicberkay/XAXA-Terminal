@@ -1,10 +1,13 @@
 import { fireEvent, render, screen, within } from "@testing-library/svelte";
+import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Profile, SshConfigHost } from "../lib/api";
 import { app } from "../lib/app.svelte";
 import { toasts } from "../lib/toast.svelte";
 import SshConfigImport from "./SshConfigImport.svelte";
 import { clearMocks, expectAccessibleNames, flush, mockApi, type Handler } from "./test-utils";
+
+vi.mock("@tauri-apps/plugin-dialog", () => ({ open: vi.fn() }));
 
 const hosts: SshConfigHost[] = [
   { alias: "web", host: "web.example.com", port: 22, username: "deploy", keyPath: "~/.ssh/id_ed25519" },
@@ -47,6 +50,7 @@ describe("SshConfigImport", () => {
   beforeEach(() => {
     app.profiles = [];
     toasts.length = 0;
+    vi.mocked(openDialog).mockReset();
   });
   afterEach(() => {
     clearMocks();
@@ -117,6 +121,7 @@ describe("SshConfigImport", () => {
           id: "",
           name: "web",
           group: "Sunucular",
+          protocol: "ssh",
           host: "web.example.com",
           port: 22,
           username: "deploy",
@@ -130,6 +135,7 @@ describe("SshConfigImport", () => {
           id: "",
           name: "db",
           group: "Sunucular",
+          protocol: "ssh",
           host: "192.0.2.5",
           port: 2222,
           username: "admin",
@@ -187,7 +193,7 @@ describe("SshConfigImport", () => {
   it("kaynak sekmeleri ok tuşlarıyla değişir; yalnız seçili sekme sekme sırasındadır", async () => {
     await setup();
     const tabs = within(dialog()).getAllByRole("tab");
-    expect(tabs.map((x) => x.tabIndex)).toEqual([0, -1, -1, -1]);
+    expect(tabs.map((x) => x.tabIndex)).toEqual([0, -1, -1, -1, -1]);
     tabs[0].focus();
     await fireEvent.keyDown(tabs[0], { key: "ArrowRight" });
     await flush();
@@ -376,6 +382,7 @@ describe("SshConfigImport", () => {
           id: "",
           name: "Yeni site",
           group: null,
+          protocol: "ssh",
           host: "203.0.113.37",
           port: 22,
           username: "test-xaxa",
@@ -389,6 +396,7 @@ describe("SshConfigImport", () => {
           id: "",
           name: "Anahtarlı",
           group: "Prod",
+          protocol: "ssh",
           host: "key.example.com",
           port: 2222,
           username: "deploy",
@@ -399,6 +407,105 @@ describe("SshConfigImport", () => {
       },
     ]);
     expect(m.argsOf("secret_set")).toEqual([{ profileId: "fz-1", secret: "secret-pass" }]);
+    expect(onImported).toHaveBeenCalledTimes(1);
+    expect(dialog().open).toBe(false);
+  });
+
+  it("WinSCP sekmesi dosya seçilince import_winscp ile oturumları yükler ve içe aktarır", async () => {
+    const { m, onImported } = await setup({
+      import_winscp: () => [
+        {
+          name: "WinSCP Box",
+          group: "WinSCP",
+          host: "winscp.example.com",
+          port: 22,
+          username: "ops",
+          protocol: "ssh",
+          auth: "password",
+          keyPath: null,
+          password: "wpass",
+        },
+      ],
+      profile_save: (a) => ({ ...(a.profile as object), id: "ws-1", hasSecret: false }),
+      secret_set: () => undefined,
+    });
+
+    await fireEvent.click(within(dialog()).getByRole("tab", { name: "WinSCP" }));
+    await flush();
+    expect(m.called("import_winscp")).toBe(false);
+
+    vi.mocked(openDialog).mockResolvedValueOnce("/tmp/WinSCP.ini");
+    await fireEvent.click(within(dialog()).getAllByRole("button", { name: "WinSCP.ini seç…" })[0]);
+    await flush();
+
+    expect(m.argsOf("import_winscp")).toEqual([{ path: "/tmp/WinSCP.ini" }]);
+    expect(rowOf("WinSCP Box").textContent).toContain("ops@winscp.example.com:22");
+
+    await fireEvent.click(importBtn());
+    await flush();
+    expect(m.argsOf("profile_save")).toEqual([
+      {
+        profile: {
+          id: "",
+          name: "WinSCP Box",
+          group: "WinSCP",
+          protocol: "ssh",
+          host: "winscp.example.com",
+          port: 22,
+          username: "ops",
+          auth: "password",
+          keyPath: null,
+          jumpProfileId: null,
+        },
+      },
+    ]);
+    expect(m.argsOf("secret_set")).toEqual([{ profileId: "ws-1", secret: "wpass" }]);
+    expect(onImported).toHaveBeenCalledTimes(1);
+    expect(dialog().open).toBe(false);
+  });
+
+  it("FileZilla FTP satırı protocol='ftp' ile kaydedilir ve parolayı secret_set'e yazar", async () => {
+    const { m, onImported } = await setup({
+      import_filezilla: () => [
+        {
+          name: "FTP Arşiv",
+          group: "Depo",
+          host: "ftp.example.com",
+          port: 21,
+          username: "ftpuser",
+          protocol: "ftp",
+          auth: "password",
+          keyPath: null,
+          password: "ftp-secret",
+        },
+      ],
+      profile_save: (a) => ({ ...(a.profile as object), id: "ftp-1", hasSecret: false }),
+      secret_set: () => undefined,
+    });
+
+    await fireEvent.click(within(dialog()).getByRole("tab", { name: "FileZilla" }));
+    await flush();
+
+    await fireEvent.click(importBtn());
+    await flush();
+
+    expect(m.argsOf("profile_save")).toEqual([
+      {
+        profile: {
+          id: "",
+          name: "FTP Arşiv",
+          group: "Depo",
+          protocol: "ftp",
+          host: "ftp.example.com",
+          port: 21,
+          username: "ftpuser",
+          auth: "password",
+          keyPath: null,
+          jumpProfileId: null,
+        },
+      },
+    ]);
+    expect(m.argsOf("secret_set")).toEqual([{ profileId: "ftp-1", secret: "ftp-secret" }]);
     expect(onImported).toHaveBeenCalledTimes(1);
     expect(dialog().open).toBe(false);
   });

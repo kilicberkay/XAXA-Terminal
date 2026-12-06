@@ -13,6 +13,7 @@
   let {
     open = $bindable(false),
     connId,
+    protocol = "sftp",
     path,
     onsaved,
     onOpenExternal,
@@ -20,6 +21,7 @@
   }: {
     open?: boolean;
     connId: string;
+    protocol?: "sftp" | "ftp";
     path: string;
     onsaved?: () => void;
     onOpenExternal?: () => void;
@@ -150,7 +152,11 @@
       raw === "err.sftp.notText" ||
       raw === "err.sftp.tooBig" ||
       raw.startsWith("err.sftp.notText|") ||
-      raw.startsWith("err.sftp.tooBig|")
+      raw.startsWith("err.sftp.tooBig|") ||
+      raw === "err.ftp.notText" ||
+      raw === "err.ftp.tooBig" ||
+      raw.startsWith("err.ftp.notText|") ||
+      raw.startsWith("err.ftp.tooBig|")
     );
   }
 
@@ -175,7 +181,9 @@
     cursorCol = 1;
     text = original = "";
     try {
-      const content = await api.sftpReadText(connId, path);
+      const content = protocol === "ftp"
+        ? await api.ftpReadText(connId, path)
+        : await api.sftpReadText(connId, path);
       if (destroyed || seq !== loadSeq) return;
       text = original = content;
       await tick();
@@ -208,7 +216,11 @@
     saveConflict = false;
     const content = text;
     try {
-      await api.sftpWriteText(connId, path, content, force ? undefined : original);
+      if (protocol === "ftp") {
+        await api.ftpWriteText(connId, path, content);
+      } else {
+        await api.sftpWriteText(connId, path, content, force ? undefined : original);
+      }
       original = content;
       confirmClose = false;
       toast(t("fmEditor.saved"), "success");
@@ -423,9 +435,11 @@
         <Icon name="alert" size={24} class="text-warning" />
         <p class="text-sm font-medium text-fg-strong">{loadError}</p>
         <div class="flex flex-wrap items-center justify-center gap-2">
-          <button type="button" class="btn btn-primary btn-sm" onclick={handleOpenExternal}>
-            <Icon name="file" size={14} /> {t("fmMenu.openExternal")}
-          </button>
+          {#if protocol !== "ftp"}
+            <button type="button" class="btn btn-primary btn-sm" onclick={handleOpenExternal}>
+              <Icon name="file" size={14} /> {t("fmMenu.openExternal")}
+            </button>
+          {/if}
           {#if onDownload}
             <button type="button" class="btn btn-sm" onclick={handleDownload}>
               <Icon name="download" size={14} /> {t("fm.download")}
@@ -450,14 +464,13 @@
         {/if}
         <div class="relative min-w-0 flex-1">
           {#if markParts}
-            <!-- shortcut: sağdan-sola metinde kaydırma çubuğu solda olabilir; işaret birkaç piksel kayabilir -->
             <pre
               bind:this={markLayer}
               aria-hidden="true"
-              class="pointer-events-none absolute inset-y-0 left-0 m-0 overflow-hidden p-4 font-mono text-[13px] leading-5 text-transparent {wordWrap
+              class="pointer-events-none absolute inset-y-0 start-0 m-0 overflow-hidden p-4 font-mono text-[13px] leading-5 text-transparent {wordWrap
                 ? 'break-words whitespace-pre-wrap'
                 : 'whitespace-pre'}"
-              style:right="{scrollbarW}px"
+              style:inset-inline-end="{scrollbarW}px"
               dir={textDir}>{markParts.before}<mark bind:this={markEl} class="rounded-sm bg-warning/40 text-transparent">{markParts.match}</mark>{markParts.after}</pre>
           {/if}
           {#if hlOn}

@@ -1,5 +1,6 @@
-//! FileZilla (`sitemanager.xml`) ve MobaXterm (`.mxtsessions` / `MobaXterm.ini`) oturum içe aktarıcıları.
-use std::collections::HashMap;
+//! FileZilla (`sitemanager.xml` / `recentservers.xml`), MobaXterm (`.mxtsessions` / `MobaXterm.ini`),
+//! WinSCP (`WinSCP.ini`) ve PuTTY (`.reg`) oturum içe aktarıcıları.
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use aes::Aes256;
@@ -11,7 +12,7 @@ use tauri::AppHandle;
 use tauri::Manager;
 use zeroize::{Zeroize, Zeroizing};
 
-use crate::profiles::AuthMethod;
+use crate::profiles::{AuthMethod, Protocol};
 use crate::ssh;
 use crate::types::CmdResult;
 
@@ -30,6 +31,7 @@ pub struct ImportedHost {
     pub key_path: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub password: Option<String>,
+    pub protocol: Protocol,
 }
 
 // Çözülen parola, kayıt düşerken bellekte bırakılmaz.
@@ -91,20 +93,52 @@ fn read_ini_text_capped(path: &Path) -> CmdResult<String> {
     Ok(decode_ini_bytes(bytes))
 }
 
-fn default_filezilla_path(app: &AppHandle) -> Option<PathBuf> {
+fn default_filezilla_dir(app: &AppHandle) -> Option<PathBuf> {
     #[cfg(target_os = "windows")]
     {
         let _ = app;
-        std::env::var_os("APPDATA")
-            .map(|p| PathBuf::from(p).join("FileZilla").join("sitemanager.xml"))
+        std::env::var_os("APPDATA").map(|p| PathBuf::from(p).join("FileZilla"))
     }
     #[cfg(not(target_os = "windows"))]
     {
         app.path()
             .home_dir()
             .ok()
-            .map(|h| h.join(".config").join("filezilla").join("sitemanager.xml"))
+            .map(|h| h.join(".config").join("filezilla"))
     }
+}
+
+fn protocol_key(p: Protocol) -> u8 {
+    match p {
+        Protocol::Ssh => 0,
+        Protocol::Ftp => 1,
+        Protocol::Ftps => 2,
+        Protocol::Ftpes => 3,
+        Protocol::Telnet => 4,
+    }
+}
+
+fn merge_filezilla_hosts(
+    primary: Vec<ImportedHost>,
+    recent: Vec<ImportedHost>,
+) -> Vec<ImportedHost> {
+    let mut seen: HashSet<(u8, String, u16, Option<String>)> = HashSet::new();
+    let mut out = Vec::with_capacity(primary.len() + recent.len());
+    for h in primary.into_iter().chain(recent) {
+        if out.len() >= MAX_HOSTS {
+            break;
+        }
+        let key = (
+            protocol_key(h.protocol),
+            h.host.to_ascii_lowercase(),
+            h.port,
+            h.username.clone(),
+        );
+        if seen.insert(key) {
+            out.push(h);
+        }
+    }
+    out
 }
 
 #[tauri::command]
@@ -112,20 +146,60 @@ pub async fn import_filezilla(
     app: AppHandle,
     path: Option<String>,
 ) -> CmdResult<Vec<ImportedHost>> {
-    let target = match path {
-        Some(p) if !p.trim().is_empty() => {
-            let p = PathBuf::from(p.trim());
-            require_abs(&p)?;
-            p
-        }
-        _ => match default_filezilla_path(&app) {
-            Some(p) if p.is_file() => p,
-            _ => return Ok(Vec::new()),
-        },
+    if let Some(p) = path.filter(|s| !s.trim().is_empty()) {
+        let target = PathBuf::from(p.trim());
+        require_abs(&target)?;
+        return tokio::task::spawn_blocking(move || {
+            let text = read_text_capped(&target)?;
+            Ok(parse_filezilla_xml(&text))
+        })
+        .await
+        .map_err(|e| crate::err!("err.fs.read", error = e))?;
+    }
+
+    let Some(dir) = default_filezilla_dir(&app) else {
+        return Ok(Vec::new());
     };
+    let sitemanager = dir.join("sitemanager.xml");
+    let recent = dir.join("recentservers.xml");
+    if !sitemanager.is_file() && !recent.is_file() {
+        return Ok(Vec::new());
+    }
+
     tokio::task::spawn_blocking(move || {
-        let text = read_text_capped(&target)?;
-        Ok(parse_filezilla_xml(&text))
+        let has_sm = sitemanager.is_file();
+        let primary = if has_sm {
+            parse_filezilla_xml(&read_text_capped(&sitemanager)?)
+        } else {
+            Vec::new()
+        };
+        let extra = if recent.is_file() {
+            if has_sm {
+                read_text_capped(&recent)
+                    .map(|t| parse_filezilla_xml(&t))
+                    .unwrap_or_default()
+            } else {
+                parse_filezilla_xml(&read_text_capped(&recent)?)
+            }
+        } else {
+            Vec::new()
+        };
+        Ok(merge_filezilla_hosts(primary, extra))
+    })
+    .await
+    .map_err(|e| crate::err!("err.fs.read", error = e))?
+}
+
+#[tauri::command]
+pub async fn import_winscp(path: String) -> CmdResult<Vec<ImportedHost>> {
+    let p = PathBuf::from(path.trim());
+    if p.as_os_str().is_empty() {
+        return Err("err.fs.invalidPath".into());
+    }
+    require_abs(&p)?;
+    tokio::task::spawn_blocking(move || {
+        let text = read_ini_text_capped(&p)?;
+        Ok(parse_winscp_ini(&text))
     })
     .await
     .map_err(|e| crate::err!("err.fs.read", error = e))?
@@ -386,7 +460,8 @@ fn xml_filezilla_pass(block: &str) -> Option<String> {
     (!decoded.is_empty()).then_some(decoded)
 }
 
-/// FileZilla `sitemanager.xml` veya dışa aktarılmış Site Manager XML'inden SFTP sunucularını ayıklar.
+/// FileZilla `sitemanager.xml`, `recentservers.xml` veya dışa aktarılmış Site Manager XML'inden
+/// SFTP, FTP, FTPS ve FTPES sunucularını ayıklar.
 pub fn parse_filezilla_xml(text: &str) -> Vec<ImportedHost> {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let mut out = Vec::new();
@@ -452,10 +527,14 @@ pub fn parse_filezilla_xml(text: &str) -> Vec<ImportedHost> {
             let block = block.as_str();
             pos += end_rel + "</Server>".len();
 
-            // Protocol 1 = SFTP (SSH File Transfer Protocol)
-            if xml_tag_text(block, "Protocol").as_deref() != Some("1") {
-                continue;
-            }
+            // Protocol: 0 = FTP, 1 = SFTP, 3 = Implicit FTPS, 4 = Explicit FTPS (FTPES), 6 = Plain FTP (3.10+)
+            let (protocol, default_port) = match xml_tag_text(block, "Protocol").as_deref() {
+                Some("1") => (Protocol::Ssh, 22),
+                Some("0") | Some("6") => (Protocol::Ftp, 21),
+                Some("3") => (Protocol::Ftps, 990),
+                Some("4") => (Protocol::Ftpes, 21),
+                _ => continue,
+            };
             let Some(host) =
                 xml_tag_text(block, "Host").filter(|h| !h.is_empty() && ssh::valid_host(h))
             else {
@@ -464,24 +543,33 @@ pub fn parse_filezilla_xml(text: &str) -> Vec<ImportedHost> {
             let port = xml_tag_text(block, "Port")
                 .and_then(|p| p.parse::<u16>().ok())
                 .filter(|&p| p > 0)
-                .unwrap_or(22);
+                .unwrap_or(default_port);
             let name = xml_tag_text(block, "Name")
                 .filter(|n| !n.is_empty())
                 .unwrap_or_else(|| host.clone());
-            let username = xml_tag_text(block, "User").filter(|u| !u.is_empty());
-            // Logontype 5 = anahtar dosyası; başka bir tür seçiliyken kalan eski Keyfile parolayı ezmesin.
+            // Logontype: 0 = Anonim, 1 = Normal, 5 = Anahtar dosyası.
             let logon = xml_tag_text(block, "Logontype");
-            let key_path = xml_tag_text(block, "Keyfile")
-                .filter(|_| logon.as_deref().is_none_or(|l| l == "5"))
-                .filter(|k| !k.is_empty() && !crate::profiles::is_unc_path(k));
-            let auth = if key_path.is_some() {
-                AuthMethod::Key
+            let (username, auth, key_path, password) = if logon.as_deref() == Some("0") {
+                (None, AuthMethod::Password, None, None)
             } else {
-                AuthMethod::Password
+                let username = xml_tag_text(block, "User").filter(|u| !u.is_empty());
+                let key_path = if protocol == Protocol::Ssh {
+                    xml_tag_text(block, "Keyfile")
+                        .filter(|_| logon.as_deref().is_none_or(|l| l == "5"))
+                        .filter(|k| !k.is_empty() && !crate::profiles::is_unc_path(k))
+                } else {
+                    None
+                };
+                let auth = if key_path.is_some() {
+                    AuthMethod::Key
+                } else {
+                    AuthMethod::Password
+                };
+                let password = (auth == AuthMethod::Password)
+                    .then(|| xml_filezilla_pass(block))
+                    .flatten();
+                (username, auth, key_path, password)
             };
-            let password = (auth == AuthMethod::Password)
-                .then(|| xml_filezilla_pass(block))
-                .flatten();
             let group_str: Vec<&str> = folders
                 .iter()
                 .map(String::as_str)
@@ -498,6 +586,7 @@ pub fn parse_filezilla_xml(text: &str) -> Vec<ImportedHost> {
                 auth,
                 key_path,
                 password,
+                protocol,
             });
         }
     }
@@ -684,6 +773,7 @@ pub fn parse_mobaxterm(text: &str, master_password: Option<&str>) -> Vec<Importe
                 auth,
                 key_path,
                 password: None,
+                protocol: Protocol::Ssh,
             },
             proto,
         ));
@@ -800,12 +890,12 @@ struct PuttySession {
 
 impl PuttySession {
     fn into_host(self) -> Option<ImportedHost> {
-        if let Some(proto) = self.protocol.as_deref()
-            && !proto.is_empty()
-            && !proto.eq_ignore_ascii_case("ssh")
-        {
-            return None;
-        }
+        let (protocol, default_port) = match self.protocol.as_deref().map(str::trim) {
+            None | Some("") => (Protocol::Ssh, 22),
+            Some(p) if p.eq_ignore_ascii_case("ssh") => (Protocol::Ssh, 22),
+            Some(p) if p.eq_ignore_ascii_case("telnet") => (Protocol::Telnet, 23),
+            Some(_) => return None,
+        };
         let raw_host = self.host?.trim().to_string();
         if raw_host.is_empty() {
             return None;
@@ -827,25 +917,227 @@ impl PuttySession {
         } else {
             self.name
         };
-        let key_path = self
-            .key_path
-            .filter(|k| !k.is_empty() && !crate::profiles::is_unc_path(k));
-        let auth = if key_path.is_some() {
-            AuthMethod::Key
+        let (auth, key_path) = if protocol == Protocol::Telnet {
+            (AuthMethod::Password, None)
         } else {
-            AuthMethod::Password
+            let key_path = self
+                .key_path
+                .filter(|k| !k.is_empty() && !crate::profiles::is_unc_path(k));
+            let auth = if key_path.is_some() {
+                AuthMethod::Key
+            } else {
+                AuthMethod::Password
+            };
+            (auth, key_path)
         };
         Some(ImportedHost {
             name,
             group: None,
             host,
-            port: self.port.filter(|&p| p > 0).unwrap_or(22),
+            port: self.port.filter(|&p| p > 0).unwrap_or(default_port),
             username,
             auth,
             key_path,
             password: None,
+            protocol,
         })
     }
+}
+
+/// WinSCP'nin standart hex parola karartmasını (`PW_MAGIC = 0xA3`, `PW_FLAG = 0xFF`) çözer.
+fn decrypt_winscp_password(hex_pw: &str, username: &str, hostname: &str) -> Option<String> {
+    const PW_MAGIC: u8 = 0xA3;
+    const PW_FLAG: u8 = 0xFF;
+
+    let bytes = hex_pw.trim().as_bytes();
+    let (pairs, remainder) = bytes.as_chunks::<2>();
+    if pairs.is_empty() || !remainder.is_empty() {
+        return None;
+    }
+    let mut raw = Zeroizing::new(Vec::with_capacity(pairs.len()));
+    for &[h, l] in pairs {
+        let hi = hex_val(h)?;
+        let lo = hex_val(l)?;
+        raw.push((hi << 4) | lo);
+    }
+
+    let mut iter = raw.iter().map(|&b| !(b ^ PW_MAGIC));
+    let flag = iter.next()?;
+    let len = if flag == PW_FLAG {
+        let version = iter.next()?;
+        if version != 0x00 {
+            return None;
+        }
+        iter.next()? as usize
+    } else {
+        flag as usize
+    };
+    let skip = iter.next()? as usize;
+    if iter.len() < skip.saturating_add(len) {
+        return None;
+    }
+
+    let mut plain = Zeroizing::new(Vec::with_capacity(len));
+    plain.extend(iter.skip(skip).take(len));
+    if plain.len() != len {
+        return None;
+    }
+    let plain_str = Zeroizing::new(String::from_utf8(std::mem::take(&mut *plain)).ok()?);
+    let result = if flag == PW_FLAG {
+        let key = format!("{username}{hostname}");
+        plain_str.strip_prefix(&key)?.to_string()
+    } else {
+        plain_str.to_string()
+    };
+    (!result.is_empty()).then_some(result)
+}
+
+#[derive(Default)]
+struct WinScpSession {
+    name: String,
+    group: Option<String>,
+    host: Option<String>,
+    port: Option<u16>,
+    username: Option<String>,
+    key_path: Option<String>,
+    password_hex: Option<String>,
+    fs_protocol: Option<String>,
+    ftps: Option<String>,
+}
+
+impl WinScpSession {
+    fn into_host(self) -> Option<ImportedHost> {
+        let (protocol, default_port) = match self.fs_protocol.as_deref().map(str::trim) {
+            None | Some("") | Some("0") | Some("1") | Some("2") => (Protocol::Ssh, 22),
+            Some("5") => match self.ftps.as_deref().map(str::trim) {
+                Some("1") => (Protocol::Ftps, 990),
+                Some("2") | Some("3") => (Protocol::Ftpes, 21),
+                _ => (Protocol::Ftp, 21),
+            },
+            Some(_) => return None,
+        };
+        let host = self.host?.trim().to_string();
+        if host.is_empty() || !ssh::valid_host(&host) {
+            return None;
+        }
+        let name = if self.name.trim().is_empty() {
+            host.clone()
+        } else {
+            self.name
+        };
+        let username = self.username.filter(|u| !u.is_empty());
+        let key_path = if protocol == Protocol::Ssh {
+            self.key_path
+                .filter(|k| !k.is_empty() && !crate::profiles::is_unc_path(k))
+        } else {
+            None
+        };
+        let auth = if key_path.is_some() {
+            AuthMethod::Key
+        } else {
+            AuthMethod::Password
+        };
+        let password = (auth == AuthMethod::Password)
+            .then(|| {
+                self.password_hex.as_deref().and_then(|hex| {
+                    decrypt_winscp_password(hex, username.as_deref().unwrap_or(""), &host)
+                })
+            })
+            .flatten();
+
+        Some(ImportedHost {
+            name,
+            group: self.group,
+            host,
+            port: self.port.filter(|&p| p > 0).unwrap_or(default_port),
+            username,
+            auth,
+            key_path,
+            password,
+            protocol,
+        })
+    }
+}
+
+/// `WinSCP.ini` dosyasındaki `[Sessions\...]` bölümlerinden SSH/SFTP/SCP ve FTP/FTPS/FTPES oturumlarını ayıklar.
+pub fn parse_winscp_ini(text: &str) -> Vec<ImportedHost> {
+    const PREFIX: &str = r"sessions\";
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let mut out = Vec::new();
+    let mut current: Option<WinScpSession> = None;
+
+    let flush = |cur: &mut Option<WinScpSession>, out: &mut Vec<ImportedHost>| {
+        if out.len() < MAX_HOSTS
+            && let Some(sess) = cur.take()
+            && let Some(host) = sess.into_host()
+        {
+            out.push(host);
+        } else {
+            *cur = None;
+        }
+    };
+
+    for raw_line in text.lines() {
+        let line = raw_line.trim();
+        if line.is_empty() || line.starts_with(';') {
+            continue;
+        }
+        if line.starts_with('[') && line.ends_with(']') {
+            flush(&mut current, &mut out);
+            if out.len() >= MAX_HOSTS {
+                break;
+            }
+            let sec = &line[1..line.len() - 1];
+            if sec
+                .get(..PREFIX.len())
+                .is_some_and(|p| p.eq_ignore_ascii_case(PREFIX))
+            {
+                let raw_path = &sec[PREFIX.len()..];
+                if !raw_path.is_empty() && !raw_path.eq_ignore_ascii_case("Default%20Settings") {
+                    let parts: Vec<String> = raw_path
+                        .split('/')
+                        .map(percent_decode)
+                        .map(|s| s.trim().to_string())
+                        .filter(|s| !s.is_empty())
+                        .collect();
+                    if let Some((last, parents)) = parts.split_last() {
+                        let group = (!parents.is_empty()).then(|| parents.join("/"));
+                        current = Some(WinScpSession {
+                            name: last.clone(),
+                            group,
+                            ..Default::default()
+                        });
+                    }
+                }
+            }
+            continue;
+        }
+        let Some(sess) = current.as_mut() else {
+            continue;
+        };
+        let Some((lhs, rhs)) = line.split_once('=') else {
+            continue;
+        };
+        let key = lhs.trim();
+        let val = rhs.trim();
+        if key.eq_ignore_ascii_case("HostName") {
+            sess.host = Some(percent_decode(val));
+        } else if key.eq_ignore_ascii_case("PortNumber") {
+            sess.port = val.parse::<u16>().ok();
+        } else if key.eq_ignore_ascii_case("UserName") {
+            sess.username = Some(percent_decode(val));
+        } else if key.eq_ignore_ascii_case("PublicKeyFile") {
+            sess.key_path = Some(percent_decode(val));
+        } else if key.eq_ignore_ascii_case("Password") {
+            sess.password_hex = (!val.is_empty()).then(|| val.to_string());
+        } else if key.eq_ignore_ascii_case("FSProtocol") {
+            sess.fs_protocol = Some(val.to_string());
+        } else if key.eq_ignore_ascii_case("FTPS") {
+            sess.ftps = Some(val.to_string());
+        }
+    }
+    flush(&mut current, &mut out);
+    out
 }
 
 /// Windows Kayıt Defteri `.reg` dışa aktarımından PuTTY SSH oturumlarını ayıklar.
@@ -935,7 +1227,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn parses_filezilla_nested_folders_and_filters_sftp_only() {
+    fn parses_filezilla_nested_folders_and_protocols() {
         let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
 <FileZilla3 version="3.66.5">
   <Servers>
@@ -957,6 +1249,13 @@ mod tests {
         <User>ftpuser</User>
         <Name>Legacy FTP</Name>
       </Server>
+      <Server>
+        <Host>unknown.example.com</Host>
+        <Port>443</Port>
+        <Protocol>9</Protocol>
+        <User>u</User>
+        <Name>Unknown Proto</Name>
+      </Server>
     </Folder>
     <Server>
       <Host>bare.example.com</Host>
@@ -969,7 +1268,7 @@ mod tests {
 </FileZilla3>"#;
 
         let hosts = parse_filezilla_xml(xml);
-        assert_eq!(hosts.len(), 2);
+        assert_eq!(hosts.len(), 3);
         assert_eq!(
             hosts[0],
             ImportedHost {
@@ -981,10 +1280,25 @@ mod tests {
                 auth: AuthMethod::Key,
                 key_path: Some("/home/u/.ssh/id_ed25519".into()),
                 password: None,
+                protocol: Protocol::Ssh,
             }
         );
         assert_eq!(
             hosts[1],
+            ImportedHost {
+                name: "Legacy FTP".into(),
+                group: Some("Production".into()),
+                host: "ftp.example.com".into(),
+                port: 21,
+                username: Some("ftpuser".into()),
+                auth: AuthMethod::Password,
+                key_path: None,
+                password: None,
+                protocol: Protocol::Ftp,
+            }
+        );
+        assert_eq!(
+            hosts[2],
             ImportedHost {
                 name: "bare.example.com".into(),
                 group: None,
@@ -994,8 +1308,120 @@ mod tests {
                 auth: AuthMethod::Password,
                 key_path: None,
                 password: None,
+                protocol: Protocol::Ssh,
             }
         );
+    }
+
+    #[test]
+    fn parses_filezilla_ftp_ftps_ftpes_anonymous_and_recentservers() {
+        let sitemanager = r#"<?xml version="1.0" encoding="UTF-8"?>
+<FileZilla3 version="3.66.5">
+  <Servers>
+    <Server>
+      <Host>ftp.example.com</Host>
+      <Protocol>0</Protocol>
+      <Logontype>0</Logontype>
+      <User>ignored-anon</User>
+      <Pass encoding="base64">aWdub3JlZA==</Pass>
+      <Name>Anon FTP</Name>
+    </Server>
+    <Server>
+      <Host>ftps.example.com</Host>
+      <Protocol>3</Protocol>
+      <Logontype>1</Logontype>
+      <User>tlsuser</User>
+      <Pass encoding="base64">c2VjcmV0</Pass>
+      <Name>Implicit FTPS</Name>
+    </Server>
+    <Server>
+      <Host>ftpes.example.com</Host>
+      <Protocol>4</Protocol>
+      <Logontype>1</Logontype>
+      <User>expuser</User>
+      <Pass>plainpw</Pass>
+      <Name>Explicit FTPS</Name>
+    </Server>
+  </Servers>
+</FileZilla3>"#;
+
+        let recentservers = r#"<?xml version="1.0" encoding="UTF-8"?>
+<FileZilla3 version="3.66.5">
+  <RecentServers>
+    <Server>
+      <Host>FTPS.EXAMPLE.COM</Host>
+      <Port>990</Port>
+      <Protocol>3</Protocol>
+      <Logontype>1</Logontype>
+      <User>tlsuser</User>
+    </Server>
+    <Server>
+      <Host>quick.example.com</Host>
+      <Port>2121</Port>
+      <Protocol>0</Protocol>
+      <Logontype>1</Logontype>
+      <User>quick</User>
+      <Pass encoding="base64">cXVpY2twdw==</Pass>
+    </Server>
+  </RecentServers>
+</FileZilla3>"#;
+
+        let primary = parse_filezilla_xml(sitemanager);
+        assert_eq!(primary.len(), 3);
+        assert_eq!(
+            primary[0],
+            ImportedHost {
+                name: "Anon FTP".into(),
+                group: None,
+                host: "ftp.example.com".into(),
+                port: 21,
+                username: None,
+                auth: AuthMethod::Password,
+                key_path: None,
+                password: None,
+                protocol: Protocol::Ftp,
+            }
+        );
+        assert_eq!(
+            primary[1],
+            ImportedHost {
+                name: "Implicit FTPS".into(),
+                group: None,
+                host: "ftps.example.com".into(),
+                port: 990,
+                username: Some("tlsuser".into()),
+                auth: AuthMethod::Password,
+                key_path: None,
+                password: Some("secret".into()),
+                protocol: Protocol::Ftps,
+            }
+        );
+        assert_eq!(
+            primary[2],
+            ImportedHost {
+                name: "Explicit FTPS".into(),
+                group: None,
+                host: "ftpes.example.com".into(),
+                port: 21,
+                username: Some("expuser".into()),
+                auth: AuthMethod::Password,
+                key_path: None,
+                password: Some("plainpw".into()),
+                protocol: Protocol::Ftpes,
+            }
+        );
+
+        let recent = parse_filezilla_xml(recentservers);
+        assert_eq!(recent.len(), 2);
+        assert_eq!(recent[1].name, "quick.example.com");
+        assert_eq!(recent[1].protocol, Protocol::Ftp);
+        assert_eq!(recent[1].port, 2121);
+        assert_eq!(recent[1].password.as_deref(), Some("quickpw"));
+
+        let merged = merge_filezilla_hosts(primary, recent);
+        assert_eq!(merged.len(), 4);
+        assert_eq!(merged[1].name, "Implicit FTPS");
+        assert_eq!(merged[3].host, "quick.example.com");
     }
 
     #[test]
@@ -1086,6 +1512,7 @@ ignored=#109#0%ignored.example.com%22%root%\r\n";
                 auth: AuthMethod::Key,
                 key_path: Some("/home/u/.ssh/prod_key".into()),
                 password: None,
+                protocol: Protocol::Ssh,
             }
         );
         assert_eq!(
@@ -1099,6 +1526,7 @@ ignored=#109#0%ignored.example.com%22%root%\r\n";
                 auth: AuthMethod::Key,
                 key_path: Some("/home/u/.ssh/sftp_key".into()),
                 password: None,
+                protocol: Protocol::Ssh,
             }
         );
     }
@@ -1216,6 +1644,10 @@ root=hijack:{pw2}\r\n"
             Err("err.fs.absolute".into())
         );
         assert_eq!(
+            import_winscp("goreli.ini".into()).await,
+            Err("err.fs.absolute".into())
+        );
+        assert_eq!(
             import_putty("goreli.reg".into()).await,
             Err("err.fs.absolute".into())
         );
@@ -1239,7 +1671,11 @@ root=hijack:{pw2}\r\n"
 [HKEY_CURRENT_USER\\Software\\SimonTatham\\PuTTY\\Sessions\\Legacy%20Telnet]\r\n\
 \"Protocol\"=\"telnet\"\r\n\
 \"HostName\"=\"198.51.100.99\"\r\n\
-\"PortNumber\"=dword:00000017\r\n\
+\"PublicKeyFile\"=\"C:\\\\ignored.ppk\"\r\n\
+\r\n\
+[HKEY_CURRENT_USER\\Software\\SimonTatham\\PuTTY\\Sessions\\Serial%20Ignored]\r\n\
+\"Protocol\"=\"serial\"\r\n\
+\"HostName\"=\"COM3\"\r\n\
 \r\n\
 [HKEY_CURRENT_USER\\Software\\SimonTatham\\PuTTY\\Sessions\\InlineUser]\r\n\
 \"HostName\"=\"admin@db.example.com\"\r\n\
@@ -1248,7 +1684,7 @@ root=hijack:{pw2}\r\n"
 \"PublicKeyFile\"=\"\"\r\n";
 
         let hosts = parse_putty_reg(reg);
-        assert_eq!(hosts.len(), 2);
+        assert_eq!(hosts.len(), 3);
         assert_eq!(
             hosts[0],
             ImportedHost {
@@ -1260,10 +1696,25 @@ root=hijack:{pw2}\r\n"
                 auth: AuthMethod::Key,
                 key_path: Some(r"C:\Users\alice\.ssh\prod.ppk".into()),
                 password: None,
+                protocol: Protocol::Ssh,
             }
         );
         assert_eq!(
             hosts[1],
+            ImportedHost {
+                name: "Legacy Telnet".into(),
+                group: None,
+                host: "198.51.100.99".into(),
+                port: 23,
+                username: None,
+                auth: AuthMethod::Password,
+                key_path: None,
+                password: None,
+                protocol: Protocol::Telnet,
+            }
+        );
+        assert_eq!(
+            hosts[2],
             ImportedHost {
                 name: "InlineUser".into(),
                 group: None,
@@ -1273,6 +1724,7 @@ root=hijack:{pw2}\r\n"
                 auth: AuthMethod::Password,
                 key_path: None,
                 password: None,
+                protocol: Protocol::Ssh,
             }
         );
 
@@ -1282,6 +1734,184 @@ root=hijack:{pw2}\r\n"
             utf16.extend_from_slice(&u.to_le_bytes());
         }
         assert_eq!(parse_putty_reg(&decode_reg_bytes(&utf16)), hosts);
+    }
+
+    #[test]
+    fn parses_winscp_ini_protocols_folders_and_passwords() {
+        fn encrypt_winscp(username: &str, hostname: &str, password: &str) -> String {
+            const PW_MAGIC: u8 = 0xA3;
+            const PW_FLAG: u8 = 0xFF;
+            let enc = |b: u8| format!("{:02X}", (!b) ^ PW_MAGIC);
+            let payload = format!("{username}{hostname}{password}");
+            let mut out = String::new();
+            out.push_str(&enc(PW_FLAG));
+            out.push_str(&enc(0x00));
+            out.push_str(&enc(payload.len() as u8));
+            out.push_str(&enc(2)); // 2 random padding bytes
+            out.push_str(&enc(0x41));
+            out.push_str(&enc(0x42));
+            for &b in payload.as_bytes() {
+                out.push_str(&enc(b));
+            }
+            out
+        }
+
+        let sftp_pw = encrypt_winscp("deploy", "sftp.example.com", "s3cr3t!");
+        let ftps_pw = encrypt_winscp("ftpuser", "ftps.example.com", "tls-pass");
+
+        let ini = format!(
+            "[Configuration]\r\n\
+Version=6.3\r\n\
+[Sessions\\Default%20Settings]\r\n\
+HostName=ignored.example.com\r\n\
+[Sessions\\Prod%20EU/App%20Server]\r\n\
+HostName=sftp.example.com\r\n\
+PortNumber=2222\r\n\
+UserName=deploy\r\n\
+Password={sftp_pw}\r\n\
+[Sessions\\Prod%20EU/Key%20Box]\r\n\
+HostName=key.example.com\r\n\
+FSProtocol=0\r\n\
+UserName=root\r\n\
+PublicKeyFile=C:%5CUsers%5Calice%5C.ssh%5Cid.ppk\r\n\
+[Sessions\\Files/Plain%20FTP]\r\n\
+HostName=ftp.example.com\r\n\
+FSProtocol=5\r\n\
+UserName=anon\r\n\
+[Sessions\\Files/Implicit%20FTPS]\r\n\
+HostName=ftps.example.com\r\n\
+FSProtocol=5\r\n\
+FTPS=1\r\n\
+UserName=ftpuser\r\n\
+Password={ftps_pw}\r\n\
+[Sessions\\Files/Explicit%20FTPS]\r\n\
+HostName=ftpes.example.com\r\n\
+FSProtocol=5\r\n\
+FTPS=3\r\n\
+UserName=expuser\r\n\
+[Sessions\\Cloud/WebDAV]\r\n\
+HostName=dav.example.com\r\n\
+FSProtocol=6\r\n\
+[Sessions\\Cloud/S3]\r\n\
+HostName=s3.amazonaws.com\r\n\
+FSProtocol=7\r\n"
+        );
+
+        let hosts = parse_winscp_ini(&ini);
+        assert_eq!(hosts.len(), 5);
+        assert_eq!(
+            hosts[0],
+            ImportedHost {
+                name: "App Server".into(),
+                group: Some("Prod EU".into()),
+                host: "sftp.example.com".into(),
+                port: 2222,
+                username: Some("deploy".into()),
+                auth: AuthMethod::Password,
+                key_path: None,
+                password: Some("s3cr3t!".into()),
+                protocol: Protocol::Ssh,
+            }
+        );
+        assert_eq!(
+            hosts[1],
+            ImportedHost {
+                name: "Key Box".into(),
+                group: Some("Prod EU".into()),
+                host: "key.example.com".into(),
+                port: 22,
+                username: Some("root".into()),
+                auth: AuthMethod::Key,
+                key_path: Some(r"C:\Users\alice\.ssh\id.ppk".into()),
+                password: None,
+                protocol: Protocol::Ssh,
+            }
+        );
+        assert_eq!(
+            hosts[2],
+            ImportedHost {
+                name: "Plain FTP".into(),
+                group: Some("Files".into()),
+                host: "ftp.example.com".into(),
+                port: 21,
+                username: Some("anon".into()),
+                auth: AuthMethod::Password,
+                key_path: None,
+                password: None,
+                protocol: Protocol::Ftp,
+            }
+        );
+        assert_eq!(
+            hosts[3],
+            ImportedHost {
+                name: "Implicit FTPS".into(),
+                group: Some("Files".into()),
+                host: "ftps.example.com".into(),
+                port: 990,
+                username: Some("ftpuser".into()),
+                auth: AuthMethod::Password,
+                key_path: None,
+                password: Some("tls-pass".into()),
+                protocol: Protocol::Ftps,
+            }
+        );
+        assert_eq!(
+            hosts[4],
+            ImportedHost {
+                name: "Explicit FTPS".into(),
+                group: Some("Files".into()),
+                host: "ftpes.example.com".into(),
+                port: 21,
+                username: Some("expuser".into()),
+                auth: AuthMethod::Password,
+                key_path: None,
+                password: None,
+                protocol: Protocol::Ftpes,
+            }
+        );
+
+        // Yanlış kullanıcı/host anahtarı, bilinmeyen sürüm veya bozuk hex parola None döner.
+        assert_eq!(
+            decrypt_winscp_password(&sftp_pw, "wrong", "sftp.example.com"),
+            None
+        );
+        assert_eq!(decrypt_winscp_password("ZZZ", "u", "h"), None);
+
+        // Sürüm 0x01 olan WinSCP parolası reddedilir (yalnızca 0x00 desteklenir).
+        let enc_b = |b: u8| format!("{:02X}", (!b) ^ 0xA3);
+        let bad_ver = format!(
+            "{}{}{}{}{}",
+            enc_b(0xFF),
+            enc_b(0x01),
+            enc_b(1),
+            enc_b(0),
+            enc_b(b'a')
+        );
+        assert_eq!(decrypt_winscp_password(&bad_ver, "", ""), None);
+
+        // FTP oturumunda kalan PublicKeyFile yok sayılır; parola yine çözülür.
+        let ftp_pw = encrypt_winscp("ftpuser", "ftp2.example.com", "pw123");
+        let ftp_with_key = format!(
+            "[Sessions\\Leftover]\r\n\
+HostName=ftp2.example.com\r\n\
+FSProtocol=5\r\n\
+UserName=ftpuser\r\n\
+PublicKeyFile=C:%5Ckey.ppk\r\n\
+Password={ftp_pw}\r\n"
+        );
+        let ftp_hosts = parse_winscp_ini(&ftp_with_key);
+        assert_eq!(ftp_hosts.len(), 1);
+        assert_eq!(ftp_hosts[0].protocol, Protocol::Ftp);
+        assert_eq!(ftp_hosts[0].auth, AuthMethod::Password);
+        assert_eq!(ftp_hosts[0].key_path, None);
+        assert_eq!(ftp_hosts[0].password.as_deref(), Some("pw123"));
+
+        // FileZilla Protocol 6 (3.10+ düz FTP) -> Protocol::Ftp, port 21
+        let fz6 = "<Servers><Server><Host>fz6.example.com</Host><Protocol>6</Protocol></Server></Servers>";
+        let fz6_hosts = parse_filezilla_xml(fz6);
+        assert_eq!(fz6_hosts.len(), 1);
+        assert_eq!(fz6_hosts[0].protocol, Protocol::Ftp);
+        assert_eq!(fz6_hosts[0].port, 21);
     }
 
     #[test]

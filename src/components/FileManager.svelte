@@ -86,12 +86,14 @@
 
   let {
     connId,
+    protocol = "sftp",
     layout,
     followPath = null,
     bookmarkScope = "",
     onCd = null,
   }: {
     connId: string;
+    protocol?: "sftp" | "ftp";
     layout: "dual" | "single";
     bookmarkScope?: string;
     /** Terminalin geçerli dizini: değiştikçe uzak panel oraya gider (elle gezinme bir sonraki değişikliği engellemez) */
@@ -99,6 +101,8 @@
     /** Verilirse uzak bağlam menüsünde "Terminalde buraya git" çıkar */
     onCd?: ((path: string) => void) | null;
   } = $props();
+
+  const isFtp = $derived(protocol === "ftp");
 
   let localPane: ReturnType<typeof FilePane> | undefined = $state();
   let remotePane: ReturnType<typeof FilePane> | undefined = $state();
@@ -302,10 +306,14 @@
 
   async function prepareTransfer(direction: TransferDirection, sources: Source[], targetDir: string, held: boolean) {
     if (destroyed || !sources.length) return;
+    if (isFtp && direction === "remote") return;
     if (!targetDir) return toast(t("fm.noTargetDir"), "error");
     let existing: Map<string, FileEntry>;
     try {
-      const list = direction === "upload" ? await api.sftpList(connId, targetDir) : await api.fsList(targetDir);
+      const list =
+        direction === "upload"
+          ? await (isFtp ? api.ftpList(connId, targetDir) : api.sftpList(connId, targetDir))
+          : await api.fsList(targetDir);
       existing = new Map(list.map((e) => [e.name, e]));
     } catch (e) {
       return toast(`${targetDir}: ${errorText(e)}`, "error");
@@ -343,13 +351,31 @@
       if (d.action === "skip" || destroyed) continue;
       taken.add(d.name);
       reserved.add(d.name);
-      enqueue(
-        { connId, direction, from: s.path, to: joinPath(targetDir, d.name), name: d.name, resume: d.resume },
-        () => {
-          if (!destroyed) (direction === "upload" ? remotePane : localPane)?.refresh();
-        },
-        held,
-      );
+      const destPath = joinPath(targetDir, d.name);
+      if (isFtp) {
+        const transferId = crypto.randomUUID();
+        const op =
+          direction === "upload"
+            ? api.ftpUpload(connId, s.path, destPath, transferId)
+            : api.ftpDownload(connId, s.path, destPath, transferId);
+        void op
+          .then(
+            () => {
+              if (!destroyed) (direction === "upload" ? remotePane : localPane)?.refresh();
+            },
+            (e) => {
+              if (!destroyed) toast(`${d.name}: ${errorText(e)}`, "error");
+            },
+          );
+      } else {
+        enqueue(
+          { connId, direction, from: s.path, to: destPath, name: d.name, resume: d.resume },
+          () => {
+            if (!destroyed) (direction === "upload" ? remotePane : localPane)?.refresh();
+          },
+          held,
+        );
+      }
     }
   }
 
@@ -371,7 +397,7 @@
   }
 
   async function prepareDesktop(entries: FileEntry[], signal?: AbortSignal) {
-    if (!entries.length) return;
+    if (isFtp || !entries.length) return;
     if (signal && stagedId && stagedEntries === entries && (preparingDesktop || (desktopBatch?.id === stagedId && !failedDesktop))) {
       followDesktopGesture(stagedId, signal);
       return;
@@ -599,10 +625,11 @@
           bind:path={remotePath}
           side="remote"
           {connId}
+          {protocol}
           ontransfer={download}
           onupload={pickUpload}
-          ondesktop={prepareDesktop}
-          ondesktopdrag={prepareDesktop}
+          ondesktop={isFtp ? undefined : prepareDesktop}
+          ondesktopdrag={isFtp ? undefined : prepareDesktop}
           ondropfrom={onDropFrom}
           onentries={(entries) => (remoteEntries = entries)}
           onnavigate={(path) => mirror("remote", path)}
@@ -630,11 +657,12 @@
         bind:path={remotePath}
         side="remote"
         {connId}
+        {protocol}
         compact
         ontransfer={download}
         onupload={pickUpload}
-        ondesktop={prepareDesktop}
-        ondesktopdrag={prepareDesktop}
+        ondesktop={isFtp ? undefined : prepareDesktop}
+        ondesktopdrag={isFtp ? undefined : prepareDesktop}
         oncd={onCd}
       />
       {#if osDragOver}
@@ -670,7 +698,7 @@
       </button>
     </div>
   {/if}
-  <ExternalEditList {connId} />
+  {#if !isFtp}<ExternalEditList {connId} />{/if}
   <TransferList {connId} />
 </div>
 
@@ -764,7 +792,7 @@
     <button
       type="button"
       class="btn"
-      disabled={!ow || !canResume(ow.src, ow.dst)}
+      disabled={isFtp || !ow || !canResume(ow.src, ow.dst)}
       title={t("overwrite.resumeHelp")}
       onclick={() => answer("resume")}>{t("overwrite.resume")}</button
     >

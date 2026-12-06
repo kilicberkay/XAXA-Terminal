@@ -2,6 +2,7 @@
 mod external_edit;
 mod forward;
 mod fs_local;
+mod ftp;
 mod importers;
 mod keygen;
 mod local;
@@ -13,6 +14,7 @@ mod sftp;
 mod ssh;
 mod sshconfig;
 mod stats;
+mod telnet;
 mod term;
 mod totp;
 mod types;
@@ -223,8 +225,8 @@ const ALLOWED_WHILE_LOCKED: &[&str] = &[
     "term_resize",
     "term_close",
     "ssh_disconnect",
+    "ftp_disconnect",
     "ssh_auth_cancel",
-    "ssh_stats",
     "session_log_stop",
     "forward_stop",
     "forward_list",
@@ -283,6 +285,7 @@ pub fn run() {
         .manage(sftp::SftpState::default())
         .manage(forward::ForwardState::default())
         .manage(stats::StatsState::default())
+        .manage(ftp::FtpState::default())
         .manage(external_edit::EditState::default())
         .manage(CloseToTray::default())
         .on_menu_event(|app, event| match event.id().as_ref() {
@@ -345,6 +348,7 @@ pub fn run() {
             local::local_open,
             serial::serial_ports,
             serial::serial_open,
+            telnet::telnet_open,
             keygen::ssh_keygen,
             keygen::ssh_copy_id,
             vault::vault_status,
@@ -413,6 +417,17 @@ pub fn run() {
             sftp::transfer_discard,
             sftp::transfer_rebind_conn,
             sftp::transfer_set_limits,
+            ftp::ftp_connect,
+            ftp::ftp_disconnect,
+            ftp::ftp_home,
+            ftp::ftp_list,
+            ftp::ftp_mkdir,
+            ftp::ftp_rename,
+            ftp::ftp_remove,
+            ftp::ftp_read_text,
+            ftp::ftp_write_text,
+            ftp::ftp_download,
+            ftp::ftp_upload,
             forward::forward_start,
             forward::forward_stop,
             forward::forward_list,
@@ -420,6 +435,7 @@ pub fn run() {
             importers::import_filezilla,
             importers::import_mobaxterm,
             importers::import_putty,
+            importers::import_winscp,
             stats::ssh_stats,
             external_edit::external_edit_open,
             external_edit::external_edit_local,
@@ -429,15 +445,24 @@ pub fn run() {
         ]))
         .build(tauri::generate_context!())
         .expect("error while running tauri application")
-        .run(|app, event| {
-            if let tauri::RunEvent::Exit = event {
+        .run(|app, event| match event {
+            tauri::RunEvent::Exit => {
                 app.state::<term::Terminals>().close_all();
                 // Önce SSH bağlantıları düzgün kapatılır (okuyucular son çıktıyı kayda iletebilir), kayıtlar en son.
                 ssh::SshState::drop_all(app);
+                ftp::FtpState::drop_all(app);
                 session_log::stop_all();
                 external_edit::cleanup(app);
                 vault::lock_all();
             }
+            #[cfg(target_os = "macos")]
+            tauri::RunEvent::Reopen {
+                has_visible_windows: false,
+                ..
+            } => {
+                show_main_window(app);
+            }
+            _ => {}
         });
 }
 
@@ -484,6 +509,7 @@ mod tests {
             "vault_unlock_remembered",
             "term_close",
             "local_shells",
+            "ftp_disconnect",
         ] {
             assert!(allowed_while_locked(ok), "{ok}");
         }
@@ -496,9 +522,14 @@ mod tests {
             "ssh_connect",
             "ssh_keygen",
             "ssh_copy_id",
+            "ssh_stats",
+            "ftp_connect",
+            "ftp_list",
+            "telnet_open",
             "vault_location_set",
             "import_filezilla",
             "import_mobaxterm",
+            "import_winscp",
             "sftp_download",
             "forward_start",
             "external_edit_open",

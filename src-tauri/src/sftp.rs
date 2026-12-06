@@ -841,7 +841,14 @@ pub async fn ssh_remote_find(
     if query.is_empty() || query.contains(['\0', '\n', '\r']) {
         return Err("err.fs.invalidPath".into());
     }
-    let pattern = format!("*{query}*");
+    let escaped_query: String = query
+        .chars()
+        .flat_map(|c| match c {
+            '\\' | '*' | '?' | '[' | ']' => vec!['\\', c],
+            _ => vec![c],
+        })
+        .collect();
+    let pattern = format!("*{escaped_query}*");
     let cmd = format!(
         "find {} -maxdepth 5 -iname {} 2>/dev/null | head -n 100",
         shell_quote(dir),
@@ -925,11 +932,14 @@ pub async fn ssh_remote_extract(
         return Err("err.fs.invalidPath".into());
     }
     let lower = archive_path.to_ascii_lowercase();
-    let cmd = if lower.ends_with(".zip") {
-        format!(
-            "unzip -oq {} -d {}",
-            shell_quote(archive_path),
-            shell_quote(dest_dir)
+    let (list_cmd, cmd) = if lower.ends_with(".zip") {
+        (
+            format!("zipinfo -1 {}", shell_quote(archive_path)),
+            format!(
+                "unzip -oq {} -d {}",
+                shell_quote(archive_path),
+                shell_quote(dest_dir)
+            ),
         )
     } else if lower.ends_with(".tar")
         || lower.ends_with(".tar.gz")
@@ -939,14 +949,38 @@ pub async fn ssh_remote_extract(
         || lower.ends_with(".tar.xz")
         || lower.ends_with(".txz")
     {
-        format!(
-            "tar -xf {} -C {}",
-            shell_quote(archive_path),
-            shell_quote(dest_dir)
+        (
+            format!("tar -tf {}", shell_quote(archive_path)),
+            format!(
+                "tar -xf {} -C {}",
+                shell_quote(archive_path),
+                shell_quote(dest_dir)
+            ),
         )
     } else {
         return Err("err.sftp.unsupportedArchive".into());
     };
+    // Zip Slip / Tar Path Traversal koruması: mutlak veya `..` bileşenli girdiler reddedilir.
+    let (list_out, _, list_code) = run_ssh_exec(
+        &ssh,
+        &conn_id,
+        &list_cmd,
+        Duration::from_secs(30),
+        2 * 1024 * 1024,
+    )
+    .await?;
+    if list_code == Some(0) {
+        let listing = String::from_utf8_lossy(&list_out);
+        for entry in listing.lines() {
+            let trimmed = entry.trim();
+            if trimmed.starts_with('/')
+                || trimmed.starts_with('\\')
+                || trimmed.split(['/', '\\']).any(|seg| seg == "..")
+            {
+                return Err("err.fs.invalidPath".into());
+            }
+        }
+    }
     let (_, stderr, exit_code) =
         run_ssh_exec(&ssh, &conn_id, &cmd, Duration::from_secs(120), 16 * 1024).await?;
     check_exec_status(exit_code, &stderr)

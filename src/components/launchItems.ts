@@ -10,9 +10,11 @@ export function launchItems(run: (target: LaunchTarget) => void): MenuItem[] {
   const shells: MenuItem[] = app.shells.length
     ? app.shells.map((s) => ({ label: s.name, icon: "terminal", run: () => run({ kind: "local", shell: s }) }))
     : [{ label: t("session.localTitle"), icon: "terminal", run: () => run({ kind: "local", shell: null }) }];
-  const profiles = [...app.profiles].sort(
-    (a, b) => Number(!!b.favorite) - Number(!!a.favorite) || a.name.localeCompare(b.name),
-  );
+  const profiles = app.profiles
+    .filter((p) => (p.protocol ?? "ssh") === "ssh")
+    .sort(
+      (a, b) => Number(!!b.favorite) - Number(!!a.favorite) || a.name.localeCompare(b.name),
+    );
   return [
     ...shells,
     ...profiles.map(

@@ -24,5 +24,8 @@
   "connect.viaJump": "O servidor de destino é acessado por meio deste host de salto.",
   "connect.saveToVault": "Salvar no cofre",
   "connect.connect": "Conectar",
-  "connect.copyFingerprint": "Copiar impressão digital"
+  "connect.copyFingerprint": "Copiar impressão digital",
+  "connect.tlsCertTitle": "Certificado TLS não confiável",
+  "connect.tlsCertBody": "Não foi possível verificar o certificado TLS de {host} (autoassinado ou inválido). Conectar mesmo assim?",
+  "connect.tlsCertAccept": "Confiar e conectar"
 }

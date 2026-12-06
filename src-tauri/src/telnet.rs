@@ -1,0 +1,810 @@
+//! Saf Rust asenkron Telnet istemcisi (RFC 854, RFC 1073 NAWS, RFC 1091 TTYPE).
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use tauri::ipc::{Channel, InvokeResponseBody};
+use tauri::{AppHandle, Manager, Runtime};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpStream;
+use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
+use tokio::sync::{mpsc, watch};
+
+use crate::term::{self, TermHandle, Terminals};
+use crate::types::CmdResult;
+
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
+const WRITE_QUEUE_CAP: usize = 1024;
+const CTRL_QUEUE_CAP: usize = 256;
+const READ_BUF_SIZE: usize = 4096;
+const MAX_SUBNEG_LEN: usize = 4096;
+
+const IAC: u8 = 255;
+const DONT: u8 = 254;
+const DO: u8 = 253;
+const WONT: u8 = 252;
+const WILL: u8 = 251;
+const SB: u8 = 250;
+const SE: u8 = 240;
+
+const OPT_ECHO: u8 = 1;
+const OPT_SGA: u8 = 3;
+const OPT_TTYPE: u8 = 24;
+const OPT_NAWS: u8 = 31;
+
+const TTYPE_IS: u8 = 0;
+const TTYPE_SEND: u8 = 1;
+const TERM_TYPE: &[u8] = b"xterm-256color";
+
+/// Kullanıcı verisindeki her `0xFF` (IAC) baytını Telnet tel protokolüne göre `0xFF 0xFF` olarak kaçırır.
+fn escape_iac(data: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(data.len());
+    for &b in data {
+        out.push(b);
+        if b == IAC {
+            out.push(IAC);
+        }
+    }
+    out
+}
+
+/// RFC 1073 NAWS alt müzakere paketini oluşturur; boyut baytları içindeki `0xFF` değerlerini kaçırır.
+fn encode_naws(cols: u16, rows: u16) -> Vec<u8> {
+    let mut out = Vec::with_capacity(13);
+    out.push(IAC);
+    out.push(SB);
+    out.push(OPT_NAWS);
+    for b in cols.to_be_bytes().into_iter().chain(rows.to_be_bytes()) {
+        out.push(b);
+        if b == IAC {
+            out.push(IAC);
+        }
+    }
+    out.push(IAC);
+    out.push(SE);
+    out
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum ParseState {
+    Data,
+    Iac,
+    Do,
+    Dont,
+    Will,
+    Wont,
+    Subneg,
+    SubnegIac,
+}
+
+struct TelnetParser {
+    state: ParseState,
+    subneg: Vec<u8>,
+    size: Arc<Mutex<(u16, u16)>>,
+    naws_enabled: Arc<AtomicBool>,
+    echo_remote: bool,
+    sga_remote: bool,
+    sga_local: bool,
+    ttype_local: bool,
+}
+
+impl TelnetParser {
+    fn new(size: Arc<Mutex<(u16, u16)>>, naws_enabled: Arc<AtomicBool>) -> Self {
+        Self {
+            state: ParseState::Data,
+            subneg: Vec::new(),
+            size,
+            naws_enabled,
+            echo_remote: false,
+            sga_remote: false,
+            sga_local: false,
+            ttype_local: false,
+        }
+    }
+
+    fn feed(&mut self, input: &[u8], out_data: &mut Vec<u8>, out_reply: &mut Vec<u8>) {
+        for &b in input {
+            match self.state {
+                ParseState::Data => {
+                    if b == IAC {
+                        self.state = ParseState::Iac;
+                    } else {
+                        out_data.push(b);
+                    }
+                }
+                ParseState::Iac => match b {
+                    IAC => {
+                        out_data.push(IAC);
+                        self.state = ParseState::Data;
+                    }
+                    DO => self.state = ParseState::Do,
+                    DONT => self.state = ParseState::Dont,
+                    WILL => self.state = ParseState::Will,
+                    WONT => self.state = ParseState::Wont,
+                    SB => {
+                        self.subneg.clear();
+                        self.state = ParseState::Subneg;
+                    }
+                    _ => {
+                        // 2 baytlık IAC komutları (NOP, GA, AYT, BRK vb.) yok sayılır.
+                        self.state = ParseState::Data;
+                    }
+                },
+                ParseState::Do => {
+                    self.state = ParseState::Data;
+                    match b {
+                        OPT_NAWS => {
+                            if !self.naws_enabled.swap(true, Ordering::AcqRel) {
+                                let (cols, rows) = *self.size.lock().unwrap();
+                                out_reply.extend_from_slice(&[IAC, WILL, OPT_NAWS]);
+                                out_reply.extend_from_slice(&encode_naws(cols, rows));
+                            }
+                        }
+                        OPT_TTYPE => {
+                            if !self.ttype_local {
+                                self.ttype_local = true;
+                                out_reply.extend_from_slice(&[IAC, WILL, OPT_TTYPE]);
+                            }
+                        }
+                        OPT_SGA => {
+                            if !self.sga_local {
+                                self.sga_local = true;
+                                out_reply.extend_from_slice(&[IAC, WILL, OPT_SGA]);
+                            }
+                        }
+                        opt => {
+                            out_reply.extend_from_slice(&[IAC, WONT, opt]);
+                        }
+                    }
+                }
+                ParseState::Dont => {
+                    self.state = ParseState::Data;
+                    match b {
+                        OPT_NAWS => {
+                            if self.naws_enabled.swap(false, Ordering::AcqRel) {
+                                out_reply.extend_from_slice(&[IAC, WONT, OPT_NAWS]);
+                            }
+                        }
+                        OPT_TTYPE => {
+                            if self.ttype_local {
+                                self.ttype_local = false;
+                                out_reply.extend_from_slice(&[IAC, WONT, OPT_TTYPE]);
+                            }
+                        }
+                        OPT_SGA if self.sga_local => {
+                            self.sga_local = false;
+                            out_reply.extend_from_slice(&[IAC, WONT, OPT_SGA]);
+                        }
+                        _ => {}
+                    }
+                }
+                ParseState::Will => {
+                    self.state = ParseState::Data;
+                    match b {
+                        OPT_ECHO => {
+                            if !self.echo_remote {
+                                self.echo_remote = true;
+                                out_reply.extend_from_slice(&[IAC, DO, OPT_ECHO]);
+                            }
+                        }
+                        OPT_SGA => {
+                            if !self.sga_remote {
+                                self.sga_remote = true;
+                                out_reply.extend_from_slice(&[IAC, DO, OPT_SGA]);
+                            }
+                        }
+                        opt => {
+                            out_reply.extend_from_slice(&[IAC, DONT, opt]);
+                        }
+                    }
+                }
+                ParseState::Wont => {
+                    self.state = ParseState::Data;
+                    match b {
+                        OPT_ECHO => {
+                            if self.echo_remote {
+                                self.echo_remote = false;
+                                out_reply.extend_from_slice(&[IAC, DONT, OPT_ECHO]);
+                            }
+                        }
+                        OPT_SGA if self.sga_remote => {
+                            self.sga_remote = false;
+                            out_reply.extend_from_slice(&[IAC, DONT, OPT_SGA]);
+                        }
+                        _ => {}
+                    }
+                }
+                ParseState::Subneg => {
+                    if b == IAC {
+                        self.state = ParseState::SubnegIac;
+                    } else if self.subneg.len() < MAX_SUBNEG_LEN {
+                        self.subneg.push(b);
+                    }
+                }
+                ParseState::SubnegIac => match b {
+                    IAC => {
+                        if self.subneg.len() < MAX_SUBNEG_LEN {
+                            self.subneg.push(IAC);
+                        }
+                        self.state = ParseState::Subneg;
+                    }
+                    SE => {
+                        self.handle_subneg(out_reply);
+                        self.subneg.clear();
+                        self.state = ParseState::Data;
+                    }
+                    _ => {
+                        self.subneg.clear();
+                        self.state = ParseState::Data;
+                    }
+                },
+            }
+        }
+    }
+
+    fn handle_subneg(&self, out_reply: &mut Vec<u8>) {
+        if self.subneg.as_slice() == [OPT_TTYPE, TTYPE_SEND] {
+            out_reply.extend_from_slice(&[IAC, SB, OPT_TTYPE, TTYPE_IS]);
+            out_reply.extend_from_slice(TERM_TYPE);
+            out_reply.extend_from_slice(&[IAC, SE]);
+        }
+    }
+}
+
+struct TelnetTerm {
+    data_tx: mpsc::Sender<Vec<u8>>,
+    resize_tx: watch::Sender<Option<(u16, u16)>>,
+    close_tx: watch::Sender<bool>,
+    size: Arc<Mutex<(u16, u16)>>,
+    naws_enabled: Arc<AtomicBool>,
+}
+
+impl TermHandle for TelnetTerm {
+    fn write(&self, data: &[u8]) -> CmdResult<()> {
+        if *self.close_tx.borrow() {
+            return Err("err.term.closed".to_string());
+        }
+        if data.is_empty() {
+            return Ok(());
+        }
+        let escaped = escape_iac(data);
+        match self.data_tx.try_send(escaped) {
+            Ok(()) => Ok(()),
+            Err(mpsc::error::TrySendError::Full(_)) => Err("err.term.busy".to_string()),
+            Err(mpsc::error::TrySendError::Closed(_)) => Err("err.term.closed".to_string()),
+        }
+    }
+
+    fn resize(&self, cols: u16, rows: u16) -> CmdResult<()> {
+        if *self.close_tx.borrow() || self.data_tx.is_closed() {
+            return Err("err.term.closed".to_string());
+        }
+        {
+            let mut guard = self.size.lock().map_err(|_| "err.term.lock".to_string())?;
+            *guard = (cols, rows);
+        }
+        if self.naws_enabled.load(Ordering::Acquire) {
+            let _ = self.resize_tx.send(Some((cols, rows)));
+        }
+        Ok(())
+    }
+
+    fn close(&self) {
+        let _ = self.close_tx.send(true);
+    }
+}
+
+async fn write_or_close(
+    writer: &mut OwnedWriteHalf,
+    bytes: &[u8],
+    close_rx: &mut watch::Receiver<bool>,
+) -> bool {
+    tokio::select! {
+        biased;
+        _ = close_rx.wait_for(|c| *c) => false,
+        res = writer.write_all(bytes) => res.is_ok(),
+    }
+}
+
+async fn telnet_writer(
+    mut writer: OwnedWriteHalf,
+    mut data_rx: mpsc::Receiver<Vec<u8>>,
+    mut ctrl_rx: mpsc::Receiver<Vec<u8>>,
+    mut resize_rx: watch::Receiver<Option<(u16, u16)>>,
+    close_tx: watch::Sender<bool>,
+    mut close_rx: watch::Receiver<bool>,
+) {
+    loop {
+        if *close_rx.borrow() {
+            let _ = writer.shutdown().await;
+            break;
+        }
+        tokio::select! {
+            biased;
+            res = close_rx.changed() => {
+                if res.is_err() || *close_rx.borrow() {
+                    let _ = writer.shutdown().await;
+                    break;
+                }
+            }
+            Some(reply) = ctrl_rx.recv() => {
+                if !write_or_close(&mut writer, &reply, &mut close_rx).await {
+                    let _ = writer.shutdown().await;
+                    break;
+                }
+            }
+            res = resize_rx.changed() => {
+                let dims = if res.is_ok() { *resize_rx.borrow_and_update() } else { None };
+                if let Some((cols, rows)) = dims {
+                    let pkt = encode_naws(cols, rows);
+                    if !write_or_close(&mut writer, &pkt, &mut close_rx).await {
+                        let _ = writer.shutdown().await;
+                        break;
+                    }
+                }
+            }
+            maybe = data_rx.recv() => {
+                let Some(d) = maybe else {
+                    let _ = writer.shutdown().await;
+                    break;
+                };
+                if !write_or_close(&mut writer, &d, &mut close_rx).await {
+                    let _ = writer.shutdown().await;
+                    break;
+                }
+            }
+        }
+    }
+    let _ = close_tx.send(true);
+}
+
+async fn telnet_reader<F>(
+    mut reader: OwnedReadHalf,
+    mut parser: TelnetParser,
+    ctrl_tx: mpsc::Sender<Vec<u8>>,
+    close_tx: watch::Sender<bool>,
+    mut close_rx: watch::Receiver<bool>,
+    mut on_chunk: F,
+    on_finished: impl FnOnce(),
+) where
+    F: FnMut(Vec<u8>) -> bool,
+{
+    let mut buf = vec![0u8; READ_BUF_SIZE];
+    let mut clean = Vec::with_capacity(READ_BUF_SIZE);
+    let mut reply = Vec::new();
+
+    loop {
+        if *close_rx.borrow() {
+            break;
+        }
+        tokio::select! {
+            biased;
+            res = close_rx.changed() => {
+                if res.is_err() || *close_rx.borrow() {
+                    break;
+                }
+            }
+            res = reader.read(&mut buf) => match res {
+                Ok(0) | Err(_) => break,
+                Ok(n) => {
+                    clean.clear();
+                    reply.clear();
+                    parser.feed(&buf[..n], &mut clean, &mut reply);
+                    if !reply.is_empty() {
+                        let bytes = std::mem::take(&mut reply);
+                        let failed = tokio::select! {
+                            biased;
+                            _ = close_rx.wait_for(|c| *c) => true,
+                            r = ctrl_tx.send(bytes) => r.is_err(),
+                        };
+                        if failed {
+                            break;
+                        }
+                    }
+                    if !clean.is_empty() {
+                        let chunk = std::mem::replace(&mut clean, Vec::with_capacity(READ_BUF_SIZE));
+                        if !on_chunk(chunk) {
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let _ = close_tx.send(true);
+    on_finished();
+}
+
+struct SessionParts {
+    read_half: OwnedReadHalf,
+    write_half: OwnedWriteHalf,
+    data_rx: mpsc::Receiver<Vec<u8>>,
+    ctrl_tx: mpsc::Sender<Vec<u8>>,
+    ctrl_rx: mpsc::Receiver<Vec<u8>>,
+    resize_rx: watch::Receiver<Option<(u16, u16)>>,
+    close_tx: watch::Sender<bool>,
+    close_rx: watch::Receiver<bool>,
+    parser: TelnetParser,
+}
+
+impl SessionParts {
+    fn spawn<F>(self, on_chunk: F, on_finished: impl FnOnce() + Send + 'static)
+    where
+        F: FnMut(Vec<u8>) -> bool + Send + 'static,
+    {
+        tokio::spawn(telnet_writer(
+            self.write_half,
+            self.data_rx,
+            self.ctrl_rx,
+            self.resize_rx,
+            self.close_tx.clone(),
+            self.close_rx.clone(),
+        ));
+        tokio::spawn(telnet_reader(
+            self.read_half,
+            self.parser,
+            self.ctrl_tx,
+            self.close_tx,
+            self.close_rx,
+            on_chunk,
+            on_finished,
+        ));
+    }
+}
+
+fn prepare_session(stream: TcpStream, cols: u16, rows: u16) -> (Arc<TelnetTerm>, SessionParts) {
+    let (read_half, write_half) = stream.into_split();
+    let (data_tx, data_rx) = mpsc::channel(WRITE_QUEUE_CAP);
+    let (ctrl_tx, ctrl_rx) = mpsc::channel(CTRL_QUEUE_CAP);
+    let (resize_tx, resize_rx) = watch::channel(None);
+    let (close_tx, close_rx) = watch::channel(false);
+
+    let size = Arc::new(Mutex::new((cols, rows)));
+    let naws_enabled = Arc::new(AtomicBool::new(false));
+    let parser = TelnetParser::new(size.clone(), naws_enabled.clone());
+
+    let handle = Arc::new(TelnetTerm {
+        data_tx,
+        resize_tx,
+        close_tx: close_tx.clone(),
+        size,
+        naws_enabled,
+    });
+    let parts = SessionParts {
+        read_half,
+        write_half,
+        data_rx,
+        ctrl_tx,
+        ctrl_rx,
+        resize_rx,
+        close_tx,
+        close_rx,
+        parser,
+    };
+    (handle, parts)
+}
+
+fn validate_open_args(host: &str, port: u16) -> CmdResult<()> {
+    if !crate::ssh::valid_host(host) {
+        return Err("err.ssh.invalidHost".to_string());
+    }
+    if port == 0 {
+        return Err("err.common.port".to_string());
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn telnet_open<R: Runtime>(
+    app: AppHandle<R>,
+    host: String,
+    port: u16,
+    cols: u16,
+    rows: u16,
+    on_data: Channel,
+) -> CmdResult<String> {
+    validate_open_args(&host, port)?;
+
+    let stream = tokio::time::timeout(CONNECT_TIMEOUT, TcpStream::connect((host.as_str(), port)))
+        .await
+        .map_err(|_| "err.ssh.timeout".to_string())?
+        .map_err(|e| crate::err!("err.ssh.connect", error = e))?;
+    let _ = stream.set_nodelay(true);
+
+    let id = Terminals::new_id();
+    let (handle, parts) = prepare_session(stream, cols, rows);
+    app.state::<Terminals>().insert(id.clone(), handle);
+
+    let term_id = id.clone();
+    let finish_app = app.clone();
+    let finish_id = id.clone();
+    parts.spawn(
+        move |chunk| {
+            crate::session_log::tee(&term_id, &chunk);
+            on_data.send(InvokeResponseBody::Raw(chunk)).is_ok()
+        },
+        move || {
+            term::finished(&finish_app, &finish_id, None);
+        },
+    );
+
+    Ok(id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::net::TcpListener;
+
+    fn make_parser(cols: u16, rows: u16) -> (TelnetParser, Arc<AtomicBool>) {
+        let size = Arc::new(Mutex::new((cols, rows)));
+        let naws = Arc::new(AtomicBool::new(false));
+        (TelnetParser::new(size, naws.clone()), naws)
+    }
+
+    #[test]
+    fn validate_open_args_checks_host_and_port() {
+        assert_eq!(
+            validate_open_args("", 23).unwrap_err(),
+            "err.ssh.invalidHost"
+        );
+        assert_eq!(
+            validate_open_args("bad host", 23).unwrap_err(),
+            "err.ssh.invalidHost"
+        );
+        assert_eq!(
+            validate_open_args("127.0.0.1", 0).unwrap_err(),
+            "err.common.port"
+        );
+        assert!(validate_open_args("127.0.0.1", 23).is_ok());
+    }
+
+    #[test]
+    fn parse_plain_text_passes_through() {
+        let (mut parser, _) = make_parser(80, 24);
+        let mut out = Vec::new();
+        let mut reply = Vec::new();
+        parser.feed(b"Hello, Telnet!\r\n", &mut out, &mut reply);
+        assert_eq!(out, b"Hello, Telnet!\r\n");
+        assert!(reply.is_empty());
+    }
+
+    #[test]
+    fn parse_iac_iac_unescapes_to_single_ff() {
+        let (mut parser, _) = make_parser(80, 24);
+        let mut out = Vec::new();
+        let mut reply = Vec::new();
+        parser.feed(&[b'A', IAC, IAC, b'B'], &mut out, &mut reply);
+        assert_eq!(out, vec![b'A', 0xFF, b'B']);
+        assert!(reply.is_empty());
+    }
+
+    #[test]
+    fn parse_negotiations_and_subnegotiation() {
+        let (mut parser, naws) = make_parser(120, 40);
+        let mut out = Vec::new();
+        let mut reply = Vec::new();
+
+        // WILL ECHO -> DO ECHO
+        parser.feed(&[IAC, WILL, OPT_ECHO], &mut out, &mut reply);
+        assert_eq!(reply, vec![IAC, DO, OPT_ECHO]);
+        reply.clear();
+
+        // WILL SGA -> DO SGA, DO SGA -> WILL SGA
+        parser.feed(
+            &[IAC, WILL, OPT_SGA, IAC, DO, OPT_SGA],
+            &mut out,
+            &mut reply,
+        );
+        assert_eq!(reply, vec![IAC, DO, OPT_SGA, IAC, WILL, OPT_SGA]);
+        reply.clear();
+
+        // DO NAWS -> WILL NAWS + NAWS subnegotiation
+        assert!(!naws.load(Ordering::Acquire));
+        parser.feed(&[IAC, DO, OPT_NAWS], &mut out, &mut reply);
+        assert!(naws.load(Ordering::Acquire));
+        let mut expected = vec![IAC, WILL, OPT_NAWS];
+        expected.extend_from_slice(&encode_naws(120, 40));
+        assert_eq!(reply, expected);
+        reply.clear();
+
+        // DO TTYPE -> WILL TTYPE; SB TTYPE SEND IAC SE -> xterm-256color
+        parser.feed(
+            &[IAC, DO, OPT_TTYPE, IAC, SB, OPT_TTYPE, TTYPE_SEND, IAC, SE],
+            &mut out,
+            &mut reply,
+        );
+        let mut expected_ttype = vec![IAC, WILL, OPT_TTYPE, IAC, SB, OPT_TTYPE, TTYPE_IS];
+        expected_ttype.extend_from_slice(b"xterm-256color");
+        expected_ttype.extend_from_slice(&[IAC, SE]);
+        assert_eq!(reply, expected_ttype);
+        reply.clear();
+
+        // Unknown options: DO -> WONT, WILL -> DONT
+        parser.feed(&[IAC, DO, 99, IAC, WILL, 42], &mut out, &mut reply);
+        assert_eq!(reply, vec![IAC, WONT, 99, IAC, DONT, 42]);
+        reply.clear();
+
+        // Repeated DO/WILL for already-enabled options must not emit replies (RFC 1143).
+        parser.feed(
+            &[
+                IAC, WILL, OPT_ECHO, IAC, WILL, OPT_SGA, IAC, DO, OPT_SGA, IAC, DO, OPT_NAWS, IAC,
+                DO, OPT_TTYPE,
+            ],
+            &mut out,
+            &mut reply,
+        );
+        assert!(reply.is_empty());
+
+        // DONT/WONT acknowledges disable (RFC 854/1143) and clears state so subsequent DO/WILL negotiates again.
+        parser.feed(
+            &[
+                IAC, WONT, OPT_ECHO, IAC, DONT, OPT_NAWS, IAC, WILL, OPT_ECHO, IAC, DO, OPT_NAWS,
+            ],
+            &mut out,
+            &mut reply,
+        );
+        assert!(naws.load(Ordering::Acquire));
+        let mut expected_re = vec![
+            IAC, DONT, OPT_ECHO, IAC, WONT, OPT_NAWS, IAC, DO, OPT_ECHO, IAC, WILL, OPT_NAWS,
+        ];
+        expected_re.extend_from_slice(&encode_naws(120, 40));
+        assert_eq!(reply, expected_re);
+        assert!(out.is_empty());
+    }
+
+    #[test]
+    fn parse_split_across_chunks_byte_by_byte() {
+        let mut stream = Vec::new();
+        stream.extend_from_slice(b"hi");
+        stream.extend_from_slice(&[IAC, WILL, OPT_ECHO]);
+        stream.extend_from_slice(&[IAC, IAC]);
+        stream.extend_from_slice(&[IAC, DO, OPT_NAWS]);
+        stream.extend_from_slice(&[IAC, SB, OPT_TTYPE, TTYPE_SEND, IAC, SE]);
+        stream.extend_from_slice(b"!");
+
+        let (mut bulk_parser, _) = make_parser(80, 24);
+        let mut bulk_out = Vec::new();
+        let mut bulk_reply = Vec::new();
+        bulk_parser.feed(&stream, &mut bulk_out, &mut bulk_reply);
+
+        let (mut byte_parser, _) = make_parser(80, 24);
+        let mut byte_out = Vec::new();
+        let mut byte_reply = Vec::new();
+        for b in &stream {
+            byte_parser.feed(&[*b], &mut byte_out, &mut byte_reply);
+        }
+
+        assert_eq!(byte_out, vec![b'h', b'i', 0xFF, b'!']);
+        assert_eq!(byte_out, bulk_out);
+        assert_eq!(byte_reply, bulk_reply);
+    }
+
+    #[test]
+    fn encode_naws_escapes_ff() {
+        assert_eq!(
+            encode_naws(255, 24),
+            vec![IAC, SB, OPT_NAWS, 0x00, 0xFF, 0xFF, 0x00, 0x18, IAC, SE]
+        );
+        assert_eq!(
+            encode_naws(0xFFFF, 0xFF00),
+            vec![
+                IAC, SB, OPT_NAWS, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x00, IAC, SE
+            ]
+        );
+    }
+
+    #[test]
+    fn escape_iac_doubles_ff() {
+        assert_eq!(
+            escape_iac(&[0x41, 0xFF, 0x42, 0xFF]),
+            vec![0x41, 0xFF, 0xFF, 0x42, 0xFF, 0xFF]
+        );
+    }
+
+    #[tokio::test]
+    async fn tcp_roundtrip_with_local_listener() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let (server_ready_tx, server_ready_rx) = tokio::sync::oneshot::channel::<()>();
+
+        let server = tokio::spawn(async move {
+            let (mut sock, _) = listener.accept().await.unwrap();
+
+            // Send initial negotiations + banner text.
+            let mut init = Vec::new();
+            init.extend_from_slice(&[IAC, DO, OPT_NAWS]);
+            init.extend_from_slice(&[IAC, DO, OPT_TTYPE]);
+            init.extend_from_slice(&[IAC, SB, OPT_TTYPE, TTYPE_SEND, IAC, SE]);
+            init.extend_from_slice(&[IAC, WILL, OPT_ECHO]);
+            init.extend_from_slice(b"welcome\r\n");
+            sock.write_all(&init).await.unwrap();
+
+            // Expect client's replies to the negotiations.
+            let mut expected = Vec::new();
+            expected.extend_from_slice(&[IAC, WILL, OPT_NAWS]);
+            expected.extend_from_slice(&encode_naws(80, 24));
+            expected.extend_from_slice(&[IAC, WILL, OPT_TTYPE]);
+            expected.extend_from_slice(&[IAC, SB, OPT_TTYPE, TTYPE_IS]);
+            expected.extend_from_slice(TERM_TYPE);
+            expected.extend_from_slice(&[IAC, SE]);
+            expected.extend_from_slice(&[IAC, DO, OPT_ECHO]);
+
+            let mut got = vec![0u8; expected.len()];
+            sock.read_exact(&mut got).await.unwrap();
+            assert_eq!(got, expected);
+
+            // Expect client's escaped user write + subsequent resize NAWS packet.
+            let mut expected_next = vec![b'o', b'k', 0xFF, 0xFF, b'!'];
+            let naws_255 = encode_naws(255, 50);
+            let mut tail = vec![0u8; expected_next.len() + naws_255.len()];
+            sock.read_exact(&mut tail).await.unwrap();
+            // Resize and data may arrive in either order due to select! priority.
+            let mut order_a = expected_next.clone();
+            order_a.extend_from_slice(&naws_255);
+            let mut order_b = naws_255;
+            order_b.append(&mut expected_next);
+            assert!(
+                tail == order_a || tail == order_b,
+                "unexpected tail: {tail:?}"
+            );
+
+            let _ = server_ready_tx.send(());
+
+            // Keep socket open until client closes.
+            let mut eof = [0u8; 16];
+            let _ = sock.read(&mut eof).await;
+        });
+
+        let stream = TcpStream::connect(addr).await.unwrap();
+        let (out_tx, mut out_rx) = mpsc::unbounded_channel::<Vec<u8>>();
+        let (done_tx, done_rx) = tokio::sync::oneshot::channel::<()>();
+        let done_tx = Mutex::new(Some(done_tx));
+
+        let (term, parts) = prepare_session(stream, 80, 24);
+        parts.spawn(
+            move |chunk| out_tx.send(chunk).is_ok(),
+            move || {
+                if let Some(tx) = done_tx.lock().unwrap().take() {
+                    let _ = tx.send(());
+                }
+            },
+        );
+
+        let received = tokio::time::timeout(Duration::from_secs(3), out_rx.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(received, b"welcome\r\n");
+
+        // Wait until NAWS has been negotiated before triggering resize.
+        tokio::time::timeout(Duration::from_secs(3), async {
+            while !term.naws_enabled.load(Ordering::Acquire) {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+
+        term.write(&[b'o', b'k', 0xFF, b'!']).unwrap();
+        term.resize(255, 50).unwrap();
+
+        tokio::time::timeout(Duration::from_secs(3), server_ready_rx)
+            .await
+            .unwrap()
+            .unwrap();
+
+        // Close cleanly (idempotent) and verify server + reader exit.
+        term.close();
+        term.close();
+        tokio::time::timeout(Duration::from_secs(3), server)
+            .await
+            .unwrap()
+            .unwrap();
+        tokio::time::timeout(Duration::from_secs(3), done_rx)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(term.write(b"after").unwrap_err(), "err.term.closed");
+    }
+}

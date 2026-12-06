@@ -90,5 +90,12 @@
   "terminal.publicKeyFilter": "المفتاح العام",
   "terminal.publicKeyInstalled": "تمت إضافة المفتاح العام إلى ~/.ssh/authorized_keys",
   "terminal.restorePane": "استعادة الأجزاء",
-  "terminal.zoomPane": "تكبير الجزء"
+  "terminal.zoomPane": "تكبير الجزء",
+  "terminal.dropToUpload": "أفلت للرفع إلى {dir}",
+  "terminal.commandDone": "اكتمل الأمر",
+  "terminal.commandFailed": "فشل الأمر (رمز الخروج {code})",
+  "terminal.uploadingFile": "جارٍ رفع {name}…",
+  "terminal.uploadingFiles": "جارٍ رفع {count} ملفات…",
+  "terminal.uploadedFile": "تم الرفع إلى {dir}",
+  "terminal.uploadedFiles": "تم رفع {count} ملفات إلى {dir}"
 }
