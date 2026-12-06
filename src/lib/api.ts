@@ -210,7 +210,9 @@ export interface ImportedHost {
   host: string;
   port: number;
   username: string | null;
+  auth: AuthMethod;
   keyPath: string | null;
+  password?: string | null;
 }
 
 export interface GeneratedKey {
@@ -416,7 +418,8 @@ export const api = {
   // ~/.ssh/config, FileZilla, MobaXterm ve PuTTY içe aktarma (yalnızca okur)
   sshConfigHosts: () => invoke<SshConfigHost[]>("ssh_config_hosts"),
   importFilezilla: (path?: string | null) => invoke<ImportedHost[]>("import_filezilla", { path: path ?? null }),
-  importMobaxterm: (path: string) => invoke<ImportedHost[]>("import_mobaxterm", { path }),
+  importMobaxterm: (path: string, masterPassword?: string | null) =>
+    invoke<ImportedHost[]>("import_mobaxterm", { path, masterPassword: masterPassword ?? null }),
   importPutty: (path: string) => invoke<ImportedHost[]>("import_putty", { path }),
 
   // SSH anahtar üretici ve ssh-copy-id

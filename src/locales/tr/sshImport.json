@@ -35,5 +35,8 @@
   "sshImport.emptyFilezilla": "FileZilla'da SFTP sunucusu bulunamadı. Dışa aktarılmış Site Manager XML dosyası seçin.",
   "sshImport.emptyMobaxterm": "SSH/SFTP oturumlarını almak için bir MobaXterm .mxtsessions veya MobaXterm.ini dosyası seçin.",
   "sshImport.pickPutty": ".reg dosyası seçin…",
-  "sshImport.emptyPutty": "PuTTY oturumlarını şu komutla dışa aktarın: reg export HKCU\\Software\\SimonTatham\\PuTTY\\Sessions putty.reg; ardından dosyayı seçin."
+  "sshImport.emptyPutty": "PuTTY oturumlarını şu komutla dışa aktarın: reg export HKCU\\Software\\SimonTatham\\PuTTY\\Sessions putty.reg; ardından dosyayı seçin.",
+  "sshImport.mobaMasterPassword": "MobaXterm ana parolası (isteğe bağlı)",
+  "sshImport.mobaMasterPlaceholder": "MobaXterm.ini şifrelerini çözmek için girin",
+  "sshImport.decrypt": "Çöz"
 }

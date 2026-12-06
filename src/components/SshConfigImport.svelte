@@ -32,6 +32,7 @@
   let loadError = $state<string | null>(null);
   let busy = $state(false);
   let chosenFile = $state<string | null>(null);
+  let mobaMasterPassword = $state("");
 
   const selectedCount = $derived(rows.filter((r) => r.checked).length);
   const groups = $derived([...new Set(app.profiles.map((p) => p.group?.trim()).filter((g) => !!g))].sort());
@@ -53,7 +54,13 @@
         source = "ssh";
         group = "ssh config";
         chosenFile = null;
+        mobaMasterPassword = "";
         void load();
+      });
+    } else {
+      untrack(() => {
+        rows = [];
+        mobaMasterPassword = "";
       });
     }
   });
@@ -62,6 +69,7 @@
     if (source === next) return;
     source = next;
     chosenFile = null;
+    mobaMasterPassword = "";
     group = next === "ssh" ? "ssh config" : "";
     rows = [];
     loadError = null;
@@ -115,6 +123,7 @@
           host: h.host,
           port: h.port,
           username: h.username,
+          auth: h.keyPath ? "key" : "agent",
           keyPath: h.keyPath,
         }));
       } else if (expectedSource === "filezilla") {
@@ -125,7 +134,10 @@
           if (!destroyed && seq === loadSeq) loading = false;
           return;
         }
-        hosts = expectedSource === "putty" ? await api.importPutty(target) : await api.importMobaxterm(target);
+        hosts =
+          expectedSource === "putty"
+            ? await api.importPutty(target)
+            : await api.importMobaxterm(target, mobaMasterPassword || null);
       }
       if (destroyed || seq !== loadSeq || source !== expectedSource) return;
       const mapped = await mapHosts(hosts);
@@ -168,17 +180,21 @@
     let ok = 0;
     for (const r of sel) {
       try {
-        await api.profileSave({
+        const saved = await api.profileSave({
           id: "",
           name: r.h.name,
           group: group.trim() || r.h.group || null,
           host: r.h.host,
           port: r.h.port,
           username: r.username.trim(),
-          auth: r.h.keyPath ? "key" : "agent",
+          auth: r.h.auth,
           keyPath: r.h.keyPath,
           jumpProfileId: null,
         });
+        if (r.h.password && r.h.auth === "password" && saved?.id) {
+          await api.secretSet(saved.id, r.h.password);
+          r.h.password = null;
+        }
         ok++;
         // Tekrar denemede kopya oluşmasın
         r.checked = false;
@@ -292,6 +308,33 @@
       {/if}
     </div>
   {:else}
+    {#if source === "mobaxterm" && chosenFile}
+      <div class="mb-4 flex flex-wrap items-end gap-2 rounded-lg border border-line bg-wash/60 p-2.5">
+        <div class="min-w-48 flex-1">
+          <label class="label" for="{uid}-moba-master">
+            {tr("sshImport.mobaMasterPassword", "MobaXterm master password (optional)")}
+          </label>
+          <input
+            id="{uid}-moba-master"
+            class="field field-sm"
+            type="password"
+            autocomplete="off"
+            placeholder={tr("sshImport.mobaMasterPlaceholder", "Enter to decrypt MobaXterm.ini passwords")}
+            bind:value={mobaMasterPassword}
+            onkeydown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                void load();
+              }
+            }}
+          />
+        </div>
+        <button type="button" class="btn btn-sm" disabled={loading || busy} onclick={() => void load()}>
+          <Icon name="lock" size={13} />
+          {tr("sshImport.decrypt", "Decrypt")}
+        </button>
+      </div>
+    {/if}
     <form id="{uid}-form" {onsubmit} novalidate>
       <div class="mb-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
         <div>
@@ -390,8 +433,17 @@
                       {#if r.error}<p id="{uid}-err{i}" class="field-error mt-1 font-sans">{r.error}</p>{/if}
                     </td>
                     <td class="font-mono text-muted">
-                      <div class="max-w-48 truncate" dir="ltr" title={r.h.keyPath ?? ""}>
-                        {r.h.keyPath ?? "agent"}
+                      <div class="max-w-48 truncate" dir={r.h.keyPath ? "ltr" : undefined} title={r.h.keyPath ?? ""}>
+                        {#if r.h.keyPath}
+                          {r.h.keyPath}
+                        {:else if r.h.auth === "password"}
+                          <span class="inline-flex items-center gap-1 font-sans">
+                            {#if r.h.password}<Icon name="lock" size={11} />{/if}
+                            {t("profile.authPassword")}
+                          </span>
+                        {:else}
+                          agent
+                        {/if}
                       </div>
                     </td>
                   </tr>
