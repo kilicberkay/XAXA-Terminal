@@ -60,6 +60,25 @@ describe("ForwardsView", () => {
     expect(screen.queryByText("Yükleniyor…")).toBeNull();
   });
 
+  it("tünel kapandıktan sonra önceki liste yanıtını kullanmaz", async () => {
+    let resolveOld!: (list: ActiveForward[]) => void;
+    const old = new Promise<ActiveForward[]>((resolve) => { resolveOld = resolve; });
+    let first = true;
+    const { m } = await setup({
+      forward_list: () => {
+        if (!first) return [];
+        first = false;
+        return old;
+      },
+    });
+    await emit("forward-closed", { forwardId: "f1", error: null });
+    await flush();
+    expect(m.argsOf("forward_list")).toHaveLength(2);
+    resolveOld([fwd("f1")]);
+    await flush();
+    expect(screen.queryByRole("button", { name: "127.0.0.1:8080 tünelini durdur" })).toBeNull();
+  });
+
   it("desteklenen türler yerel (-L), uzak (-R) ve dinamik (-D); varsayılan yerel", async () => {
     await setup();
     const radios = screen.getAllByRole("radio") as HTMLInputElement[];

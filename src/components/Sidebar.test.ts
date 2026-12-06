@@ -77,6 +77,13 @@ const profileButton = (name: string) => within(nav()).getByRole("button", { name
 const visibleNames = () => [...nav().querySelectorAll("li span.block.truncate.leading-5")].map((e) => e.textContent);
 
 describe("Sidebar — profil listesi", () => {
+  it("özel portlu IPv6 adresini köşeli parantezle ayırır", () => {
+    app.profiles[0].host = "2001:db8::1";
+    app.profiles[0].port = 2222;
+    render(Sidebar);
+    expect(screen.getByText("root@[2001:db8::1]:2222")).toBeTruthy();
+  });
+
   it("profilleri gruplar: gruplar alfabetik, grupsuzlar en sonda, grup içinde ada göre sıralı ve sayılı", () => {
     render(Sidebar);
     const headers = within(nav())

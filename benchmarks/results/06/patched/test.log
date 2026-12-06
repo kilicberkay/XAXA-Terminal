@@ -1,0 +1,17 @@
+npm notice run xaxa-terminal@0.9.0 test
+npm notice run vitest run
+
+ RUN  v5.1.2 <scratch>/a06/wt
+
+Not implemented: HTMLCanvasElement's getContext() method: without installing the @napi-rs/canvas npm package
+Not implemented: HTMLCanvasElement's getContext() method: without installing the @napi-rs/canvas npm package
+
+ Test Files  51 passed (51)
+      Tests  1291 passed (1291)
+   Start at  16:36:45
+   Duration  6.34s (tests 52%, environment 31%, setup 10%, transform 5%, import 2%)
+
+Environment  jsdom was created 51 times · 12.58s total, 31% of tracked time
+             create it once per worker with pool: 'vmThreads' (keeps per-file isolation) or isolate: false (shares it across files)
+             learn more: https://vitest.dev/guide/improving-performance#test-environments
+

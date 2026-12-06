@@ -1,0 +1,45 @@
+diff --git a/src/components/fm/TextEditor.svelte b/src/components/fm/TextEditor.svelte
+index 187cf12..72c44ed 100644
+--- a/src/components/fm/TextEditor.svelte
++++ b/src/components/fm/TextEditor.svelte
+@@ -145,16 +145,9 @@
+ 
+   function isRecoverableReadError(e: unknown): boolean {
+     const raw = typeof e === "string" ? e : e instanceof Error ? e.message : String(e);
+-    return (
+-      raw === "err.sftp.notText" ||
+-      raw === "err.sftp.tooBig" ||
+-      raw.startsWith("err.sftp.notText|") ||
+-      raw.startsWith("err.sftp.tooBig|") ||
+-      raw === "err.ftp.notText" ||
+-      raw === "err.ftp.tooBig" ||
+-      raw.startsWith("err.ftp.notText|") ||
+-      raw.startsWith("err.ftp.tooBig|")
+-    );
++    // Yerel, SFTP ve FTP okumaları aynı err.sftp.* anahtarlarını döndürür (fs_local.rs, sftp.rs, ftp.rs)
++    const key = raw.split("|", 1)[0];
++    return key === "err.sftp.notText" || key === "err.sftp.tooBig";
+   }
+ 
+   function updateCursor() {
+diff --git a/src/components/fm/TextEditor.test.ts b/src/components/fm/TextEditor.test.ts
+index 575a328..9867c5d 100644
+--- a/src/components/fm/TextEditor.test.ts
++++ b/src/components/fm/TextEditor.test.ts
+@@ -338,4 +338,16 @@ describe("TextEditor", () => {
+     expect(onOpenExternal).toHaveBeenCalledOnce();
+     expect(dialog().open).toBe(false);
+   });
++
++  it.each(['err.sftp.tooBig|{"max":5}', "err.sftp.notTextX"])("parametreli anahtar kurtarılabilir, benzer ad değil: %s", async (err) => {
++    mockApi({
++      sftp_read_text: () => {
++        throw err;
++      },
++    });
++    render(TextEditor, { open: true, connId: "c1", path: PATH });
++    await flush();
++    // Kurtarılabilir hata pencereyi açık bırakır; diğerleri bildirimle kapatır
++    expect(dialog().open).toBe(err.startsWith("err.sftp.tooBig"));
++  });
+ });

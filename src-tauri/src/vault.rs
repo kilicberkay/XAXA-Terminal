@@ -32,8 +32,6 @@ const EXTERNAL_CHANGED: &str = "err.vault.externalChanged";
 
 /// Kasa açık mı: IPC koruması (lib.rs) her çağrıda Argon2 sırasında tutulan kasa kilidini beklemesin diye ayrı tutulur.
 static UNLOCKED: AtomicBool = AtomicBool::new(false);
-/// Bu süreçte kasa en az bir kez kilitlendiyse hatırlanan anahtarla açma kapanır (yalnız uygulama açılışında).
-static LOCKED_IN_SESSION: AtomicBool = AtomicBool::new(false);
 
 pub fn is_unlocked() -> bool {
     UNLOCKED.load(Ordering::SeqCst)
@@ -574,6 +572,8 @@ pub struct Vault {
     /// Yeni anahtarlar için parametreler (açarken dosya başlığındakiler kullanılır)
     kdf: Kdf,
     open: Option<Unlocked>,
+    /// Elle veya otomatik kilitten sonra bu oturumda ana parola gerekir.
+    locked_in_session: bool,
     fails: u32,
     /// Son okunan/yazılan `vault.xaxa` değişiklik zamanı (Syncthing/Nextcloud dış değişiklik birleştirmesi için).
     last_mtime: Option<std::time::SystemTime>,
@@ -603,6 +603,7 @@ impl Vault {
             data_dir,
             kdf,
             open: None,
+            locked_in_session: false,
             fails: 0,
             last_mtime: None,
         }
@@ -656,9 +657,13 @@ impl Vault {
     /// Önceki dosyayı `.bak` olarak korur, ardından yenisini atomik olarak yazar.
     fn write(&self, sealer: &Sealer, data: &Payload) -> CmdResult<()> {
         let bytes = sealer.seal(VAULT_MAGIC, data)?;
+        // Okuma sınırını (read_vault_file) aşan kasa yazılmaz: yazılsa sonraki açılış kilitli kalır.
+        if bytes.len() as u64 > MAX_IMPORT_BYTES {
+            return Err("err.fs.tooBig".into());
+        }
         ensure_private_dir(&self.config_dir)?;
         let path = self.path();
-        match fs::read(&path) {
+        match read_vault_file(&path) {
             // Yalnız bu anahtarla açılan önceki dosya yedeklenir: bozuk ana dosya sağlam `.bak`ı ezmesin.
             Ok(old)
                 if unseal_with(
@@ -672,7 +677,12 @@ impl Vault {
                 write_atomic(&self.backup_path(), &old)?
             }
             Ok(_) => {}
-            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            // Yok ya da sınırı aşan (bu anahtarla açılamayacak) dosya yedeklenmez.
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    io::ErrorKind::NotFound | io::ErrorKind::FileTooLarge
+                ) => {}
             Err(e) => return Err(crate::err!("err.vault.read", error = e)),
         }
         write_atomic(&path, &bytes)
@@ -688,8 +698,8 @@ impl Vault {
         {
             // Senkron araçları mtime'ı kaynaktaki gibi korur (geriye gidebilir): yalnız farklılığa bakılır.
             // Dış dosya bu anahtarla açılmıyorsa (parola başka cihazda değişti, dosya bozuk) üzerine yazılmaz.
-            let bytes =
-                fs::read(self.path()).map_err(|e| crate::err!("err.vault.read", error = e))?;
+            let bytes = read_vault_file(&self.path())
+                .map_err(|e| crate::err!("err.vault.read", error = e))?;
             let (_, external) = unseal_with(
                 VAULT_MAGIC,
                 &bytes,
@@ -747,7 +757,7 @@ impl Vault {
     /// Her zaman dosyadan doğrular (açıkken de); yanlış parolada `fails` artar.
     /// Ana dosya bozuksa (biçim/JSON hatası) `.bak` yedeğiyle açmayı otomatik dener.
     fn unlock(&mut self, password: &str) -> CmdResult<()> {
-        let bytes = match fs::read(self.path()) {
+        let bytes = match read_vault_file(&self.path()) {
             Ok(b) => b,
             Err(e) if e.kind() == io::ErrorKind::NotFound => {
                 return Err("err.vault.notFound".into());
@@ -761,7 +771,7 @@ impl Vault {
             WRONG_PASSWORD,
         ) {
             Err((e, true)) => {
-                if let Ok(bak) = fs::read(self.backup_path()) {
+                if let Ok(bak) = read_vault_file(&self.backup_path()) {
                     unseal(VAULT_MAGIC, &bak, password, WRONG_PASSWORD)
                 } else {
                     Err(e)
@@ -789,7 +799,7 @@ impl Vault {
     /// Hatırlanan anahtarla açar; anahtar bu kasaya ait değilse (parola değişmiş, kasa sıfırlanmış) REMEMBER_STALE.
     /// Ana dosya bozuksa `.bak` yedeğiyle açmayı dener; bozuk dosyada hatırlanan anahtar silinmez.
     fn unlock_with_key(&mut self, key: &[u8; 32]) -> CmdResult<()> {
-        let bytes = match fs::read(self.path()) {
+        let bytes = match read_vault_file(&self.path()) {
             Ok(b) => b,
             Err(e) if e.kind() == io::ErrorKind::NotFound => {
                 return Err("err.vault.notFound".into());
@@ -803,7 +813,7 @@ impl Vault {
             REMEMBER_STALE,
         ) {
             Err((e, true)) => {
-                if let Ok(bak) = fs::read(self.backup_path()) {
+                if let Ok(bak) = read_vault_file(&self.backup_path()) {
                     unseal_with(
                         VAULT_MAGIC,
                         &bak,
@@ -828,8 +838,20 @@ impl Vault {
         Ok(self.open.as_ref().ok_or(LOCKED)?.sealer.key.clone())
     }
 
+    fn require_startup_unlock(&self) -> CmdResult<()> {
+        if self.locked_in_session {
+            return Err("err.vault.passwordRequired".into());
+        }
+        Ok(())
+    }
+
+    fn unlock_remembered(&mut self, key: &[u8; 32]) -> CmdResult<()> {
+        self.require_startup_unlock()?;
+        self.unlock_with_key(key)
+    }
+
     fn lock(&mut self) {
-        LOCKED_IN_SESSION.store(true, Ordering::SeqCst);
+        self.locked_in_session = true;
         self.set_open(None);
     }
 
@@ -915,6 +937,16 @@ impl Vault {
 
 // ---------- süreç geneli durum (Tauri komutları ve diğer modüller) ----------
 
+/// Kasa ve yedeğini sınırlı okur: bozuk ya da kasıtlı büyütülmüş dosya belleği tüketmesin (SEC-02).
+fn read_vault_file(path: &Path) -> io::Result<Vec<u8>> {
+    use crate::types::ReadCappedErr;
+    crate::types::read_bytes_capped(path, MAX_IMPORT_BYTES).map_err(|e| match e {
+        ReadCappedErr::Io(e) => e,
+        ReadCappedErr::TooBig => io::Error::from(io::ErrorKind::FileTooLarge),
+        ReadCappedErr::NotFile => io::Error::from(io::ErrorKind::InvalidInput),
+    })
+}
+
 struct Global {
     vault: Mutex<Vault>,
     /// Açma denemelerini sıraya koyar: gecikme paralel denemelerle atlatılamasın.
@@ -925,9 +957,13 @@ struct Global {
 static GLOBAL: OnceLock<Global> = OnceLock::new();
 
 /// Kasanın bulunduğu klasörü döndürür (BYO senkronizasyon: Syncthing / Nextcloud / iCloud / Git).
+/// Eşzamanlı komut ana iş parçacığında çalışır; kasa kilidi açma/parola değiştirme (Argon2) sırasında
+/// tutulduğundan arayüz donmasın diye ayrı iş parçacığında beklenir.
 #[tauri::command]
-pub fn vault_location_get() -> CmdResult<VaultLocation> {
-    Ok(vault()?.location())
+pub async fn vault_location_get() -> CmdResult<VaultLocation> {
+    tokio::task::spawn_blocking(|| Ok(vault()?.location()))
+        .await
+        .map_err(|e| crate::err!("err.vault.read", error = e))?
 }
 
 /// Kasa klasörünü özel bir klasöre taşır veya `None` ile varsayılana döndürür.
@@ -965,7 +1001,8 @@ pub fn vault_location_set(dir: Option<String>) -> CmdResult<VaultLocation> {
     }
     let target_exists = target_vault.exists();
     if !target_exists && src_vault.exists() {
-        let bytes = fs::read(&src_vault).map_err(|e| crate::err!("err.vault.read", error = e))?;
+        let bytes =
+            read_vault_file(&src_vault).map_err(|e| crate::err!("err.vault.read", error = e))?;
         write_atomic(&target_vault, &bytes)?;
     }
     if target_dir == v.config_dir {
@@ -1170,13 +1207,11 @@ pub async fn vault_remember(enabled: bool) -> CmdResult<()> {
 /// Hatırlanan anahtarla açar. Anahtar yoksa err.vault.rememberMissing; geçersizse silinir ve err.vault.rememberStale.
 #[tauri::command]
 pub async fn vault_unlock_remembered() -> CmdResult<()> {
-    // Elle/otomatik kilitten sonra ana parola gerekir: açık oturumdaki anahtarlık tek tıkla kilidi aşmasın.
-    if LOCKED_IN_SESSION.load(Ordering::SeqCst) {
-        return Err("err.vault.passwordRequired".into());
-    }
     tokio::task::spawn_blocking(|| {
+        vault()?.require_startup_unlock()?;
         let key = keychain::load()?.ok_or("err.vault.rememberMissing")?;
-        let res = vault()?.unlock_with_key(&key);
+        // Anahtarlık beklenirken kasa kilitlenmiş olabilir. Son kontrol kasa kilidi altında yapılır.
+        let res = vault()?.unlock_remembered(&key);
         if res.as_ref().is_err_and(|e| e == REMEMBER_STALE) {
             keychain::delete()?;
         }
@@ -1372,6 +1407,24 @@ mod tests {
         let new_key = v.key().unwrap();
         v.lock();
         v.unlock_with_key(&new_key).unwrap();
+    }
+
+    #[test]
+    fn remembered_unlock_requires_password_after_session_lock() {
+        let t = temp();
+        let mut original = vault_in(&t);
+        original.create(PW).unwrap();
+        let key = original.key().unwrap();
+
+        let mut restarted = vault_in(&t);
+        restarted.unlock_remembered(&key).unwrap();
+        restarted.lock();
+        assert_eq!(
+            restarted.unlock_remembered(&key).unwrap_err(),
+            "err.vault.passwordRequired"
+        );
+        assert!(!restarted.status().unlocked);
+        restarted.unlock(PW).unwrap();
     }
 
     #[test]
@@ -2123,6 +2176,29 @@ mod tests {
         // Aynı parolaya geçiş de geçerli.
         v.change_password(NEW_PW, NEW_PW).unwrap();
         vault_in(&t).unlock(NEW_PW).unwrap();
+    }
+
+    #[test]
+    fn oversized_vault_file_is_rejected_without_reading() {
+        let t = temp();
+        let mut v = vault_in(&t);
+        v.create(PW).unwrap();
+        // Seyrek dosya: diskte yer kaplamaz, sınır okumadan önce boyuttan denetlenir.
+        fs::File::options()
+            .write(true)
+            .open(v.path())
+            .unwrap()
+            .set_len(MAX_IMPORT_BYTES + 1)
+            .unwrap();
+        let err = vault_in(&t).unlock(PW).unwrap_err();
+        assert!(err.starts_with("err.vault.read"), "{err}");
+        // Açık kasa, dışarıdan büyütülmüş dosyanın üzerine yazmaz.
+        assert!(
+            v.update(|_| Ok(()))
+                .unwrap_err()
+                .starts_with("err.vault.read")
+        );
+        assert_eq!(fs::metadata(v.path()).unwrap().len(), MAX_IMPORT_BYTES + 1);
     }
 
     #[test]

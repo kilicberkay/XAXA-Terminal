@@ -3,7 +3,7 @@
   import { open as openFile, save as saveFile } from "@tauri-apps/plugin-dialog";
   import { api, type VaultLocation } from "../../lib/api";
   import { loadProfiles, loadSnippets, lockVault, remember, setRemember } from "../../lib/app.svelte";
-  import { has, rich, t } from "../../lib/i18n.svelte";
+  import { rich, t } from "../../lib/i18n.svelte";
   import { newPasswordErrors } from "../../lib/password";
   import { AUTO_LOCK_OPTIONS, settings } from "../../lib/settings.svelte";
   import { errorText, toast } from "../../lib/toast.svelte";
@@ -224,7 +224,7 @@
 
   <div class="flex flex-wrap gap-2">
     <button type="button" class="btn" onclick={lockVault}>
-      <Icon name="lock" size={14} />{has("security.lockNow") ? t("security.lockNow") : "Lock vault now"}
+      <Icon name="lock" size={14} />{t("security.lockNow")}
     </button>
     <button type="button" class="btn" onclick={() => show("change")}><Icon name="key" size={14} />{t("security.changeTitle")}</button>
     <button type="button" class="btn" onclick={pickExport}><Icon name="download" size={14} />{t("security.exportButton")}</button>

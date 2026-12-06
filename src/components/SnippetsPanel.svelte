@@ -1,7 +1,7 @@
 <script lang="ts">
   import { app, saveSnippets } from "../lib/app.svelte";
   import { NAME_MAX, snippetError, type Snippet } from "../lib/snippets";
-  import { has, locale, t } from "../lib/i18n.svelte";
+  import { locale, t } from "../lib/i18n.svelte";
   import Icon from "./Icon.svelte";
   import Modal from "./Modal.svelte";
 
@@ -98,8 +98,8 @@
         <input
           type="search"
           class="field field-sm ps-7"
-          placeholder={has("snippets.searchPlaceholder") ? t("snippets.searchPlaceholder") : "Filter snippets…"}
-          aria-label={has("snippets.search") ? t("snippets.search") : "Filter snippets"}
+          placeholder={t("snippets.searchPlaceholder")}
+          aria-label={t("snippets.search")}
           bind:value={filter}
         />
       </div>
@@ -162,7 +162,7 @@
       </ul>
     {:else}
       <p class="px-3 py-2 text-xs text-muted">
-        {has("snippets.noMatch") ? t("snippets.noMatch") : "No matching snippets."}
+        {t("snippets.noMatch")}
       </p>
     {/if}
   {:else}

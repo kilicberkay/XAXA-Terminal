@@ -3,7 +3,7 @@
   import { open as openFile } from "@tauri-apps/plugin-dialog";
   import { version } from "../../package.json";
   import { app } from "../lib/app.svelte";
-  import { AVAILABLE, has, rich, t } from "../lib/i18n.svelte";
+  import { AVAILABLE, rich, t } from "../lib/i18n.svelte";
   import { detectLocale, LOCALES } from "../lib/locales";
   import {
     BELL_STYLES,
@@ -26,8 +26,6 @@
   import SecuritySettings from "./security/SecuritySettings.svelte";
 
   type CategoryId = "general" | "terminal" | "files" | "security" | "shortcuts" | "about";
-
-  const tr = (key: string, fallback: string) => (has(key) ? t(key) : fallback);
 
   // Etiketler çeviri anahtarı olarak saklanır; t() şablonda çağrılır (dil değişince güncellenir)
   const THEMES: Theme[] = ["light", "dark", "system"];
@@ -59,15 +57,6 @@
     }
   }
 
-  const SCHEME_LABELS: Record<TerminalScheme, string> = {
-    default: "Default",
-    dracula: "Dracula",
-    nord: "Nord",
-    catppuccin: "Catppuccin",
-    onedark: "One Dark",
-    gruvbox: "Gruvbox",
-  };
-
   interface CategoryDef {
     id: CategoryId;
     icon: IconName;
@@ -79,30 +68,30 @@
     {
       id: "general",
       icon: "settings",
-      label: () => tr("settings.catGeneral", "General"),
+      label: () => t("settings.catGeneral"),
       keywords: () =>
-        `${tr("settings.catGeneral", "General")} ${t("settings.appearance")} ${t("settings.theme")} ${t("settings.language")} ${t("settings.closeToTray")} ${t("settings.sessions")} ${t("settings.restoreTabs")} ${t("settings.autoReconnect")} ${tr("settings.autostart", "Launch on system startup")} ${tr("settings.startMinimized", "Start minimized to tray")} ${tr("settings.notifications", "Desktop notifications")} theme language tray sessions tabs reconnect autostart startup minimized notifications`,
+        `${t("settings.catGeneral")} ${t("settings.appearance")} ${t("settings.theme")} ${t("settings.language")} ${t("settings.closeToTray")} ${t("settings.sessions")} ${t("settings.restoreTabs")} ${t("settings.autoReconnect")} ${t("settings.autostart")} ${t("settings.startMinimized")} ${t("settings.notifications")} theme language tray sessions tabs reconnect autostart startup minimized notifications`,
     },
     {
       id: "terminal",
       icon: "terminal",
       label: () => t("settings.terminal"),
       keywords: () =>
-        `${t("settings.terminal")} ${t("settings.fontSize")} ${tr("settings.fontFamily", "Font family")} ${tr("settings.terminalScheme", "Color scheme")} ${t("settings.scrollback")} ${t("settings.cursorStyle")} ${t("settings.cursorBlink")} ${t("settings.copyOnSelect")} ${t("settingsTransfer.rightClickPaste")} ${tr("settings.confirmMultilinePaste", "Confirm multi-line paste")} ${t("settings.defaultShell")} ${tr("settings.osc52Clipboard", "OSC 52 clipboard (tmux / vim)")} ${tr("settings.lineHeight", "Line height")} ${tr("settings.bellStyle", "Terminal bell")} ${tr("settings.screenReaderMode", "Screen reader mode")} ${tr("settings.macOptionIsMeta", "Use Option as Meta key")} font color scheme scrollback cursor paste shell wsl powershell bash osc52 clipboard line height bell screen reader accessibility option meta macos`,
+        `${t("settings.terminal")} ${t("settings.fontSize")} ${t("settings.fontFamily")} ${t("settings.terminalScheme")} ${t("settings.scrollback")} ${t("settings.cursorStyle")} ${t("settings.cursorBlink")} ${t("settings.copyOnSelect")} ${t("settingsTransfer.rightClickPaste")} ${t("settings.confirmMultilinePaste")} ${t("settings.defaultShell")} ${t("settings.osc52Clipboard")} ${t("settings.lineHeight")} ${t("settings.bellStyle")} ${t("settings.screenReaderMode")} ${t("settings.macOptionIsMeta")} font color scheme scrollback cursor paste shell wsl powershell bash osc52 clipboard line height bell screen reader accessibility option meta macos`,
     },
     {
       id: "files",
       icon: "folder",
-      label: () => tr("settings.catFiles", "Files & Transfers"),
+      label: () => t("settings.catFiles"),
       keywords: () =>
-        `${tr("settings.catFiles", "Files & Transfers")} ${t("settings.files")} ${t("settings.externalEditor")} ${t("settingsTransfer.title")} ${t("settingsTransfer.parallel")} ${t("settingsTransfer.limitDown")} ${t("settingsTransfer.limitUp")} ${t("settingsTransfer.overwrite")} ${t("settingsTransfer.confirmTransfer")} editor transfer speed download upload overwrite`,
+        `${t("settings.catFiles")} ${t("settings.files")} ${t("settings.externalEditor")} ${t("settingsTransfer.title")} ${t("settingsTransfer.parallel")} ${t("settingsTransfer.limitDown")} ${t("settingsTransfer.limitUp")} ${t("settingsTransfer.overwrite")} ${t("settingsTransfer.confirmTransfer")} editor transfer speed download upload overwrite`,
     },
     {
       id: "security",
       icon: "shield",
-      label: () => tr("settings.catSecurity", "Security & Vault"),
+      label: () => t("settings.catSecurity"),
       keywords: () =>
-        `${tr("settings.catSecurity", "Security & Vault")} ${t("settings.security")} ${t("security.autoLock")} ${t("security.contentProtection")} ${t("security.khTitle")} ${t("security.changeTitle")} ${t("security.exportTitle")} ${t("security.importTitle")} ${t("security.resetTitle")} vault password lock known hosts`,
+        `${t("settings.catSecurity")} ${t("settings.security")} ${t("security.autoLock")} ${t("security.contentProtection")} ${t("security.khTitle")} ${t("security.changeTitle")} ${t("security.exportTitle")} ${t("security.importTitle")} ${t("security.resetTitle")} vault password lock known hosts`,
     },
     {
       id: "shortcuts",
@@ -114,9 +103,9 @@
     {
       id: "about",
       icon: "info",
-      label: () => tr("settings.catAbout", "About & Updates"),
+      label: () => t("settings.catAbout"),
       keywords: () =>
-        `${tr("settings.catAbout", "About & Updates")} ${t("settings.updates")} ${t("settings.checkUpdates")} ${t("settings.checkNow")} version update about`,
+        `${t("settings.catAbout")} ${t("settings.updates")} ${t("settings.checkUpdates")} ${t("settings.checkNow")} version update about`,
     },
   ];
 
@@ -201,8 +190,8 @@
         <input
           type="search"
           class="field field-sm ps-8 text-xs"
-          placeholder={tr("settings.searchPlaceholder", "Filter settings…")}
-          aria-label={tr("settings.search", "Search settings")}
+          placeholder={t("settings.searchPlaceholder")}
+          aria-label={t("settings.search")}
           bind:value={filter}
         />
       </div>
@@ -226,7 +215,7 @@
 
     <div class="min-w-0 flex-1 overflow-y-auto p-5">
       {#if !visibleCategories.length}
-        <p class="empty">{tr("settings.noMatch", "No settings match your filter.")}</p>
+        <p class="empty">{t("settings.noMatch")}</p>
       {:else if active === "general"}
         <div class="divide-y divide-line">
           <section class="space-y-3 pb-5" aria-labelledby="st-h-look">
@@ -271,8 +260,8 @@
             </div>
             <div class="flex items-start justify-between gap-4">
               <div>
-                <label class="text-sm text-fg" for="st-autostart">{tr("settings.autostart", "Launch on system startup")}</label>
-                <p id="st-autostart-help" class="help">{tr("settings.autostartHelp", "Start XAXA Terminal automatically when you log in.")}</p>
+                <label class="text-sm text-fg" for="st-autostart">{t("settings.autostart")}</label>
+                <p id="st-autostart-help" class="help">{t("settings.autostartHelp")}</p>
               </div>
               <input
                 id="st-autostart"
@@ -292,8 +281,8 @@
             </div>
             <div class="flex items-start justify-between gap-4">
               <div>
-                <label class="text-sm text-fg" for="st-start-minimized">{tr("settings.startMinimized", "Start minimized to tray")}</label>
-                <p id="st-start-minimized-help" class="help">{tr("settings.startMinimizedHelp", "Keep the window hidden in the system tray on automatic startup.")}</p>
+                <label class="text-sm text-fg" for="st-start-minimized">{t("settings.startMinimized")}</label>
+                <p id="st-start-minimized-help" class="help">{t("settings.startMinimizedHelp")}</p>
               </div>
               <input
                 id="st-start-minimized"
@@ -327,7 +316,7 @@
           </section>
 
           <section class="space-y-3 pt-5" aria-labelledby="st-h-notify">
-            <h3 id="st-h-notify" class="text-sm font-semibold text-fg-strong">{tr("settings.notifications", "Desktop notifications")}</h3>
+            <h3 id="st-h-notify" class="text-sm font-semibold text-fg-strong">{t("settings.notifications")}</h3>
             {#each NOTIFY_SWITCHES as key (key)}
               <div class="flex items-start justify-between gap-4">
                 <div>
@@ -385,7 +374,7 @@
 
           <div class="grid grid-cols-2 gap-3">
             <div>
-              <label class="label" for="st-font-family">{tr("settings.fontFamily", "Font family")}</label>
+              <label class="label" for="st-font-family">{t("settings.fontFamily")}</label>
               <input
                 id="st-font-family"
                 class="field font-mono text-xs"
@@ -393,17 +382,17 @@
                 spellcheck="false"
                 autocomplete="off"
                 dir="ltr"
-                placeholder={tr("settings.fontFamilyPlaceholder", "Geist Mono (default)")}
+                placeholder={t("settings.fontFamilyPlaceholder")}
                 value={settings.fontFamily}
                 oninput={(e) => commitFontFamily(e.currentTarget, false)}
                 onchange={(e) => commitFontFamily(e.currentTarget, true)}
               />
             </div>
             <div>
-              <label class="label" for="st-scheme">{tr("settings.terminalScheme", "Color scheme")}</label>
+              <label class="label" for="st-scheme">{t("settings.terminalScheme")}</label>
               <select id="st-scheme" class="field" bind:value={settings.terminalScheme}>
                 {#each TERMINAL_SCHEMES as scheme (scheme)}
-                  <option value={scheme}>{tr(`settings.scheme.${scheme}`, SCHEME_LABELS[scheme])}</option>
+                  <option value={scheme}>{t(`settings.scheme.${scheme}`)}</option>
                 {/each}
               </select>
             </div>
@@ -475,12 +464,10 @@
           <div class="flex items-start justify-between gap-4">
             <div>
               <label class="text-sm text-fg" for="st-confirmMultilinePaste">
-                {tr("settings.confirmMultilinePaste", "Confirm multi-line paste")}
+                {t("settings.confirmMultilinePaste")}
               </label>
               <p id="st-confirmMultilinePaste-help" class="help">
-                {tr(
-                  "settings.confirmMultilinePasteHelp",
-                  "Ask for confirmation before pasting text with multiple lines into the terminal.",
+                {t("settings.confirmMultilinePasteHelp",
                 )}
               </p>
             </div>
@@ -496,24 +483,22 @@
 
           <div>
             <label class="label" for="st-osc52">
-              {tr("settings.osc52Clipboard", "OSC 52 clipboard (tmux / vim)")}
+              {t("settings.osc52Clipboard")}
             </label>
             <select id="st-osc52" class="field w-64 max-w-full" bind:value={settings.osc52Clipboard}>
-              <option value="off">{tr("settings.osc52.off", "Off (Recommended)")}</option>
-              <option value="write">{tr("settings.osc52.write", "Write only (copy from remote)")}</option>
-              <option value="readwrite">{tr("settings.osc52.readwrite", "Read & write")}</option>
+              <option value="off">{t("settings.osc52.off")}</option>
+              <option value="write">{t("settings.osc52.write")}</option>
+              <option value="readwrite">{t("settings.osc52.readwrite")}</option>
             </select>
             <p class="help">
-              {tr(
-                "settings.osc52ClipboardHelp",
-                "Allow remote terminal apps like tmux or neovim to copy to your local clipboard.",
+              {t("settings.osc52ClipboardHelp",
               )}
             </p>
           </div>
 
           <div class="grid grid-cols-2 gap-3">
             <div>
-              <label class="label" for="st-line-height">{tr("settings.lineHeight", "Line height")}</label>
+              <label class="label" for="st-line-height">{t("settings.lineHeight")}</label>
               <input
                 id="st-line-height"
                 class="field"
@@ -530,7 +515,7 @@
               />
             </div>
             <div>
-              <label class="label" for="st-bell">{tr("settings.bellStyle", "Terminal bell")}</label>
+              <label class="label" for="st-bell">{t("settings.bellStyle")}</label>
               <select id="st-bell" class="field" bind:value={settings.bellStyle}>
                 {#each BELL_STYLES as b (b)}
                   <option value={b}>{t(`settings.bell.${b}`)}</option>
@@ -541,8 +526,8 @@
 
           <div class="flex items-start justify-between gap-4">
             <div>
-              <label class="text-sm text-fg" for="st-screenReader">{tr("settings.screenReaderMode", "Screen reader mode")}</label>
-              <p id="st-screenReader-help" class="help">{tr("settings.screenReaderModeHelp", "Enable xterm.js accessibility tree for screen readers.")}</p>
+              <label class="text-sm text-fg" for="st-screenReader">{t("settings.screenReaderMode")}</label>
+              <p id="st-screenReader-help" class="help">{t("settings.screenReaderModeHelp")}</p>
             </div>
             <input
               id="st-screenReader"
@@ -557,8 +542,8 @@
           {#if isMac}
             <div class="flex items-start justify-between gap-4">
               <div>
-                <label class="text-sm text-fg" for="st-macOptionIsMeta">{tr("settings.macOptionIsMeta", "Use Option as Meta key")}</label>
-                <p id="st-macOptionIsMeta-help" class="help">{tr("settings.macOptionIsMetaHelp", "Send Alt/Meta sequences with Option on macOS.")}</p>
+                <label class="text-sm text-fg" for="st-macOptionIsMeta">{t("settings.macOptionIsMeta")}</label>
+                <p id="st-macOptionIsMeta-help" class="help">{t("settings.macOptionIsMetaHelp")}</p>
               </div>
               <input
                 id="st-macOptionIsMeta"
@@ -595,8 +580,8 @@
                   <button
                     type="button"
                     class="btn-icon shrink-0"
-                    aria-label={tr("settings.clearEditor", "Clear external editor")}
-                    title={tr("settings.clearEditor", "Clear external editor")}
+                    aria-label={t("settings.clearEditor")}
+                    title={t("settings.clearEditor")}
                     onclick={() => (settings.externalEditor = "")}
                   >
                     <Icon name="x" size={14} />
@@ -699,45 +684,45 @@
               <dt dir="ltr"><span class="kbd">Ctrl+Shift+F</span></dt>
               <dd>{t("settings.shortcutSearch")}</dd>
               <dt dir="ltr"><span class="kbd">Ctrl+=</span> / <span class="kbd">Ctrl+-</span> / <span class="kbd">Ctrl+0</span></dt>
-              <dd>{tr("settings.shortcutZoom", "Zoom in / out / reset font size")}</dd>
+              <dd>{t("settings.shortcutZoom")}</dd>
             </dl>
           </div>
 
           <div class="space-y-2">
             <h4 class="text-xs font-semibold uppercase tracking-wide text-muted">
-              {tr("settings.shortcutsTabs", "Tabs & Panes")}
+              {t("settings.shortcutsTabs")}
             </h4>
             <dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-xs text-fg-2">
               <dt dir="ltr"><span class="kbd">Ctrl+Shift+T</span></dt>
-              <dd>{tr("settings.shortcutNewTab", "New local terminal tab")}</dd>
+              <dd>{t("settings.shortcutNewTab")}</dd>
               <dt dir="ltr"><span class="kbd">Ctrl+Shift+W</span></dt>
-              <dd>{tr("settings.shortcutCloseTab", "Close active tab or pane")}</dd>
+              <dd>{t("settings.shortcutCloseTab")}</dd>
               <dt dir="ltr"><span class="kbd">Ctrl+Shift+D</span></dt>
-              <dd>{tr("settings.shortcutSplitPane", "Split active pane")}</dd>
+              <dd>{t("settings.shortcutSplitPane")}</dd>
               <dt dir="ltr"><span class="kbd">Ctrl+Shift+Z</span></dt>
               <dd>{t("settings.shortcutZoomPane")}</dd>
               <dt dir="ltr"><span class="kbd">Ctrl+Click</span></dt>
               <dd>{t("settings.shortcutOpenLink")}</dd>
               <dt dir="ltr"><span class="kbd">Ctrl+Tab</span> / <span class="kbd">Ctrl+Shift+Tab</span></dt>
-              <dd>{tr("settings.shortcutCycleTabs", "Next / previous tab")}</dd>
+              <dd>{t("settings.shortcutCycleTabs")}</dd>
               <dt dir="ltr"><span class="kbd">Ctrl+1..9</span></dt>
-              <dd>{tr("settings.shortcutSwitchTab", "Switch to tab 1–9")}</dd>
+              <dd>{t("settings.shortcutSwitchTab")}</dd>
               <dt dir="ltr"><span class="kbd">Ctrl+Alt+Arrow</span></dt>
-              <dd>{tr("settings.shortcutFocusPane", "Move focus between panes")}</dd>
+              <dd>{t("settings.shortcutFocusPane")}</dd>
               <dt dir="ltr"><span class="kbd">Ctrl+B</span> / <span class="kbd">Ctrl+Shift+B</span></dt>
-              <dd>{tr("settings.shortcutTogglePanels", "Toggle sidebar / file panel")}</dd>
+              <dd>{t("settings.shortcutTogglePanels")}</dd>
             </dl>
           </div>
 
           <div class="space-y-2">
             <h4 class="text-xs font-semibold uppercase tracking-wide text-muted">
-              {tr("settings.shortcutsApp", "App & Vault")}
+              {t("settings.shortcutsApp")}
             </h4>
             <dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-xs text-fg-2">
               <dt dir="ltr"><span class="kbd">Ctrl+K</span></dt>
-              <dd>{tr("settings.shortcutCommandPalette", "Quick connect / command palette")}</dd>
+              <dd>{t("settings.shortcutCommandPalette")}</dd>
               <dt dir="ltr"><span class="kbd">Ctrl+,</span></dt>
-              <dd>{tr("settings.shortcutSettings", "Open settings")}</dd>
+              <dd>{t("settings.shortcutSettings")}</dd>
               <dt dir="ltr"><span class="kbd">Ctrl+Shift+L</span></dt>
               <dd>{t("settings.shortcutLock")}</dd>
             </dl>
@@ -745,13 +730,13 @@
 
           <div class="space-y-2">
             <h4 class="text-xs font-semibold uppercase tracking-wide text-muted">
-              {tr("settings.shortcutsEditor", "Editor")}
+              {t("settings.shortcutsEditor")}
             </h4>
             <dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-xs text-fg-2">
               <dt dir="ltr"><span class="kbd">Ctrl+S</span></dt>
-              <dd>{tr("settings.shortcutEditorSave", "Save file")}</dd>
+              <dd>{t("settings.shortcutEditorSave")}</dd>
               <dt dir="ltr"><span class="kbd">Ctrl+F</span></dt>
-              <dd>{tr("settings.shortcutEditorFind", "Find in file")}</dd>
+              <dd>{t("settings.shortcutEditorFind")}</dd>
             </dl>
           </div>
         </section>
@@ -775,8 +760,8 @@
           </div>
           <div class="flex items-start justify-between gap-4">
             <div>
-              <label class="text-sm text-fg" for="st-autoDownloadUpdates">{tr("settings.autoDownloadUpdates", "Download updates in background")}</label>
-              <p id="st-autoDownloadUpdates-help" class="help">{tr("settings.autoDownloadUpdatesHelp", "Silently download and verify signed updates so installation is instant.")}</p>
+              <label class="text-sm text-fg" for="st-autoDownloadUpdates">{t("settings.autoDownloadUpdates")}</label>
+              <p id="st-autoDownloadUpdates-help" class="help">{t("settings.autoDownloadUpdatesHelp")}</p>
             </div>
             <input
               id="st-autoDownloadUpdates"

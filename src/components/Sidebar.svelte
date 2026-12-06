@@ -9,11 +9,12 @@
     openLocal,
     openProfile,
     openSerial,
+    profileTarget,
     quickConnect,
     runSnippet,
     toggleFavorite,
   } from "../lib/app.svelte";
-  import { has, isRtl, locale, rich, t } from "../lib/i18n.svelte";
+  import { isRtl, locale, rich, t } from "../lib/i18n.svelte";
   import { errorText, toast } from "../lib/toast.svelte";
   import ContextMenu, { type MenuItem } from "./ContextMenu.svelte";
   import Icon from "./Icon.svelte";
@@ -89,24 +90,16 @@
     return null;
   }
 
-  const DEFAULT_PORT: Record<string, number> = { ssh: 22, ftp: 21, ftpes: 21, ftps: 990, telnet: 23 };
   const isSshProfile = (p: Profile): boolean => !p.protocol || p.protocol === "ssh";
   const isFtpProfile = (p: Profile): boolean =>
     p.protocol === "ftp" || p.protocol === "ftps" || p.protocol === "ftpes";
 
-  function profileSubtitle(p: Profile): string {
-    const proto = p.protocol ?? "ssh";
-    const defPort = DEFAULT_PORT[proto] ?? 22;
-    const hostPort = p.port !== defPort ? `${p.host}:${p.port}` : p.host;
-    return p.username ? `${p.username}@${hostPort}` : hostPort;
-  }
-
   function jumpTitle(jumpId: string): string {
     const target = app.profiles.find((x) => x.id === jumpId)?.name;
     if (target) {
-      return has("sidebar.jumpVia") ? t("sidebar.jumpVia", { name: target }) : `ProxyJump via ${target}`;
+      return t("sidebar.jumpVia", { name: target });
     }
-    return has("sidebar.jumpBadge") ? t("sidebar.jumpBadge") : "ProxyJump";
+    return t("sidebar.jumpBadge");
   }
 
   let cancelResize: (() => void) | null = null;
@@ -402,8 +395,8 @@
                         : 'bg-warning animate-pulse'}"
                       data-status={status}
                       title={status === "connected"
-                        ? (has("sidebar.statusConnected") ? t("sidebar.statusConnected") : "Connected")
-                        : (has("sidebar.statusConnecting") ? t("sidebar.statusConnecting") : "Connecting")}
+                        ? t("sidebar.statusConnected")
+                        : t("sidebar.statusConnecting")}
                     ></span>
                   {/if}
                 </span>
@@ -422,11 +415,11 @@
                         class="inline-flex shrink-0 items-center rounded bg-wash px-1 text-[10px] leading-4 font-medium text-muted"
                         title={jumpTitle(p.jumpProfileId)}
                       >
-                        {has("sidebar.jumpBadge") ? t("sidebar.jumpBadge") : "Jump"}
+                        {t("sidebar.jumpBadge")}
                       </span>
                     {/if}
                   </span>
-                  <span class="block truncate font-mono text-[11px] leading-4 text-muted" dir="ltr">{profileSubtitle(p)}</span>
+                  <span class="block truncate font-mono text-[11px] leading-4 text-muted" dir="ltr">{profileTarget(p)}</span>
                 </span>
               </button>
               <!-- Arka plan satırın rengiyle aynı (yüzey + seçim/üzerine gelme tonu); sol kenar maskeyle solar -->
@@ -546,7 +539,7 @@
   <div
     role="separator"
     aria-orientation="vertical"
-    aria-label={has("sidebar.resize") ? t("sidebar.resize") : "Resize sidebar"}
+    aria-label={t("sidebar.resize")}
     aria-valuenow={width}
     aria-valuemin={MIN_WIDTH}
     aria-valuemax={MAX_WIDTH}

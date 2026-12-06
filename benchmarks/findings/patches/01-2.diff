@@ -1,0 +1,24 @@
+diff --git a/src-tauri/src/sftp.rs b/src-tauri/src/sftp.rs
+index e425786..41f65e6 100644
+--- a/src-tauri/src/sftp.rs
++++ b/src-tauri/src/sftp.rs
+@@ -1537,7 +1537,8 @@ pub async fn sftp_download(
+                         let remote_mtime = remote_meta.as_ref().and_then(|m| m.mtime);
+                         let remote_perms = remote_meta.as_ref().and_then(|m| m.permissions);
+                         let mut dst = create_part(&part).await.map_err(io_err)?;
+-                        let mut buf = vec![0u8; CHUNK];
++                        // Küçük dosya başına 1 MiB sıfırlanmış tampon ayrılmasın (binlerce dosyada belirgin).
++                        let mut buf = vec![0u8; (size as usize).clamp(8 * 1024, CHUNK)];
+                         loop {
+                             if batch_abort.load(Ordering::Relaxed) {
+                                 return Err(CANCELLED.to_string());
+@@ -1872,7 +1873,8 @@ pub async fn sftp_upload(
+                             )
+                             .await
+                             .map_err(sftp_err)?;
+-                        let mut buf = vec![0u8; CHUNK];
++                        // Küçük dosya başına 1 MiB sıfırlanmış tampon ayrılmasın (binlerce dosyada belirgin).
++                        let mut buf = vec![0u8; (size as usize).clamp(8 * 1024, CHUNK)];
+                         loop {
+                             if batch_abort.load(Ordering::Relaxed) {
+                                 return Err(CANCELLED.to_string());

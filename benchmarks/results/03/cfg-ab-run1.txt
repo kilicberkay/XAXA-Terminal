@@ -1,0 +1,8 @@
+direct/xaxa(16M/32K/100)             MB/s med 693 min 665 max 732 cpu 0.25
+jump/xaxa(16M/32K/100)               MB/s med 419 min 306 max 471 cpu 0.41
+direct/russh-default-window(2M)      MB/s med 677 min 661 max 712 cpu 0.25
+jump/russh-default-window(2M)        MB/s med 538 min 531 max 548 cpu 0.43
+direct/chanbuf=1024                  MB/s med 679 min 666 max 724 cpu 0.25
+jump/chanbuf=1024                    MB/s med 369 min 321 max 449 cpu 0.40
+direct/maxpkt=256K                   MB/s med 679 min 663 max 708 cpu 0.25
+jump/maxpkt=256K                     MB/s med 655 min 639 max 702 cpu 0.39

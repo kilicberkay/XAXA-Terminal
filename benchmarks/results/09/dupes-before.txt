@@ -1,0 +1,66 @@
+==  54 pencere  src-tauri/src/sftp.rs
+    [('src-tauri/src/sftp.rs', 483), ('src-tauri/src/sftp.rs', 544)]
+    let name = e.file_name();
+==  17 pencere  src-tauri/src/importers.rs
+    [('src-tauri/src/importers.rs', 77), ('src-tauri/src/importers.rs', 87), ('src-tauri/src/importers.rs', 255)]
+    let bytes =
+==  16 pencere  src-tauri/src/ssh.rs | src-tauri/src/totp.rs
+    [('src-tauri/src/ssh.rs', 304), ('src-tauri/src/totp.rs', 127)]
+    for i in 0..16 {
+==  10 pencere  src-tauri/src/importers.rs | src-tauri/src/ssh.rs
+    [('src-tauri/src/importers.rs', 353), ('src-tauri/src/ssh.rs', 265)]
+    if b == b'=' {
+==   9 pencere  src/components/SettingsDialog.svelte
+    [('src/components/SettingsDialog.svelte', 312), ('src/components/SettingsDialog.svelte', 332), ('src/components/SettingsDialog.svelte', 444)]
+    <div class="flex items-start justify-between gap-4">
+==   7 pencere  src-tauri/src/ftp.rs
+    [('src-tauri/src/ftp.rs', 818), ('src-tauri/src/ftp.rs', 837), ('src-tauri/src/ftp.rs', 853)]
+    stream
+==   7 pencere  src-tauri/src/ssh.rs
+    [('src-tauri/src/ssh.rs', 581), ('src-tauri/src/ssh.rs', 637)]
+    reply
+==   6 pencere  src/components/FileManager.svelte
+    [('src/components/FileManager.svelte', 623), ('src/components/FileManager.svelte', 655)]
+    <FilePane
+==   5 pencere  src-tauri/src/forward.rs
+    [('src-tauri/src/forward.rs', 203), ('src-tauri/src/forward.rs', 214)]
+    let error = Some("err.ssh.closed".into());
+==   5 pencere  src-tauri/src/ftp.rs | src-tauri/src/ssh.rs
+    [('src-tauri/src/ftp.rs', 269), ('src-tauri/src/ssh.rs', 798)]
+    async fn stored_secret(
+==   3 pencere  src/App.svelte
+    [('src/App.svelte', 213), ('src/App.svelte', 237)]
+    {/key}
+==   3 pencere  src/components/TerminalTab.svelte
+    [('src/components/TerminalTab.svelte', 199), ('src/components/TerminalTab.svelte', 234)]
+    el.removeEventListener("pointermove", move);
+==   3 pencere  src-tauri/src/ftp.rs | src-tauri/src/sftp.rs
+    [('src-tauri/src/ftp.rs', 89), ('src-tauri/src/sftp.rs', 1225)]
+    #[derive(Serialize, Clone)]
+==   3 pencere  src-tauri/src/keygen.rs | src-tauri/src/sftp.rs
+    [('src-tauri/src/keygen.rs', 71), ('src-tauri/src/sftp.rs', 750)]
+    let mut out = String::with_capacity(s.len() + 2);
+==   3 pencere  src-tauri/src/vault.rs
+    [('src-tauri/src/vault.rs', 750), ('src-tauri/src/vault.rs', 792)]
+    let bytes = match fs::read(self.path()) {
+==   2 pencere  src/components/CommandPalette.svelte | src/components/TabBar.svelte
+    [('src/components/CommandPalette.svelte', 31), ('src/components/TabBar.svelte', 31)]
+    local: "terminal",
+==   2 pencere  src/components/ConnectDialogs.svelte
+    [('src/components/ConnectDialogs.svelte', 87), ('src/components/ConnectDialogs.svelte', 121)]
+    type="button"
+==   2 pencere  src-tauri/src/local.rs
+    [('src-tauri/src/local.rs', 397), ('src-tauri/src/local.rs', 410)]
+    app: AppHandle<R>,
+==   1 pencere  src/components/ForwardsView.svelte | src/components/security/KnownHostsDialog.svelte
+    [('src/components/ForwardsView.svelte', 375), ('src/components/security/KnownHostsDialog.svelte', 146)]
+    </button>
+==   1 pencere  src/components/ForwardsView.svelte | src/components/SshConfigImport.svelte | src/components/security/KnownHostsDialog.svelte
+    [('src/components/ForwardsView.svelte', 376), ('src/components/SshConfigImport.svelte', 523), ('src/components/security/KnownHostsDialog.svelte', 147)]
+    </td>
+==   1 pencere  src-tauri/src/keygen.rs | src-tauri/src/vault.rs
+    [('src-tauri/src/keygen.rs', 102), ('src-tauri/src/vault.rs', 321)]
+    let mut builder = fs::DirBuilder::new();
+==   1 pencere  src-tauri/src/local.rs | src-tauri/src/serial.rs
+    [('src-tauri/src/local.rs', 318), ('src-tauri/src/serial.rs', 43)]
+    fn write(&self, data: &[u8]) -> CmdResult<()> {

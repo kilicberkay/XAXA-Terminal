@@ -1,0 +1,8 @@
+alacritty,seq 1 2000000,1,0.534
+konsole,seq 1 2000000,1,0.684
+alacritty,seq 1 2000000,2,0.446
+konsole,seq 1 2000000,2,0.700
+alacritty,seq 1 2000000,3,0.447
+konsole,seq 1 2000000,3,0.694
+alacritty,yes | head -c 200M,1,NA
+konsole,yes | head -c 200M,1,NA

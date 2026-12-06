@@ -31,14 +31,10 @@ const START_MINIMIZED_MARKER: &str = "start-minimized";
 #[derive(Default)]
 struct CloseToTray(AtomicBool);
 
-/// Yalnızca olumlu sonuç saklanır: oturum açılışında (--autostart) uygulama panelden önce başlayabilir;
-/// "yok" kalıcı saklanırsa sonradan kaydolan tepsi hiç görülmez.
+/// Sonuç saklanmaz: oturum açılışında (--autostart) panel uygulamadan sonra gelebilir, panel sonradan
+/// kapanabilir de (XPL-02). Tepsi yokken pencere gizlenirse uygulamaya ulaşılamaz; çağrı en çok 250 ms.
 #[cfg(target_os = "linux")]
 fn tray_host_available() -> bool {
-    static FOUND: AtomicBool = AtomicBool::new(false);
-    if FOUND.load(Ordering::Relaxed) {
-        return true;
-    }
     use glib::variant::ToVariant;
     use gtk::{gio, glib};
 
@@ -46,26 +42,21 @@ fn tray_host_available() -> bool {
         return false;
     };
     let watcher = "org.kde.StatusNotifierWatcher";
-    let found = bus
-        .call_sync(
-            Some(watcher),
-            "/StatusNotifierWatcher",
-            "org.freedesktop.DBus.Properties",
-            "Get",
-            Some(&(watcher, "IsStatusNotifierHostRegistered").to_variant()),
-            None,
-            gio::DBusCallFlags::NO_AUTO_START,
-            250,
-            gio::Cancellable::NONE,
-        )
-        .ok()
-        .and_then(|reply| reply.get::<(glib::Variant,)>())
-        .and_then(|(property,)| property.get::<bool>())
-        .unwrap_or(false);
-    if found {
-        FOUND.store(true, Ordering::Relaxed);
-    }
-    found
+    bus.call_sync(
+        Some(watcher),
+        "/StatusNotifierWatcher",
+        "org.freedesktop.DBus.Properties",
+        "Get",
+        Some(&(watcher, "IsStatusNotifierHostRegistered").to_variant()),
+        None,
+        gio::DBusCallFlags::NO_AUTO_START,
+        250,
+        gio::Cancellable::NONE,
+    )
+    .ok()
+    .and_then(|reply| reply.get::<(glib::Variant,)>())
+    .and_then(|(property,)| property.get::<bool>())
+    .unwrap_or(false)
 }
 
 #[cfg(not(target_os = "linux"))]
@@ -224,6 +215,7 @@ const ALLOWED_WHILE_LOCKED: &[&str] = &[
     "local_shells",
     "term_resize",
     "term_close",
+    "term_ack",
     "ssh_disconnect",
     "ftp_disconnect",
     "ssh_auth_cancel",
@@ -323,15 +315,18 @@ pub fn run() {
             sftp::init(app.handle());
             external_edit::cleanup(app.handle());
             sftp::clean_drag_cache(app.handle());
-            let start_min = should_start_minimized(app.handle()) && tray_host_available();
-            if start_min {
-                let _ = set_close_to_tray(
+            // Tepsi kurulamazsa pencere gizli kalmaz: aksi halde uygulamaya ulaşılamaz (XPL-01).
+            let in_tray = should_start_minimized(app.handle())
+                && tray_host_available()
+                && set_close_to_tray(
                     app.handle().clone(),
                     true,
                     "Show XAXA".into(),
                     "Quit".into(),
-                );
-            } else {
+                )
+                .is_ok()
+                && app.tray_by_id(MAIN_TRAY).is_some();
+            if !in_tray {
                 show_main_window(app.handle());
             }
             Ok(())
@@ -342,6 +337,8 @@ pub fn run() {
             set_close_to_tray,
             set_start_minimized,
             term::term_write,
+            term::term_write_raw,
+            term::term_ack,
             term::term_resize,
             term::term_close,
             local::local_shells,
@@ -375,12 +372,12 @@ pub fn run() {
             profiles::totp_clear,
             profiles::totp_code,
             fs_local::fs_home,
-            fs_local::fs_list,
-            fs_local::fs_mkdir,
-            fs_local::fs_rename,
-            fs_local::fs_remove,
-            fs_local::fs_read_text,
-            fs_local::fs_write_text,
+            fs_local::cmd::fs_list,
+            fs_local::cmd::fs_mkdir,
+            fs_local::cmd::fs_rename,
+            fs_local::cmd::fs_remove,
+            fs_local::cmd::fs_read_text,
+            fs_local::cmd::fs_write_text,
             ssh::ssh_connect,
             ssh::ssh_default_keys,
             ssh::ssh_trust_host_key,
@@ -519,6 +516,7 @@ mod tests {
             "fs_remove",
             "local_open",
             "term_write",
+            "term_write_raw",
             "ssh_connect",
             "ssh_keygen",
             "ssh_copy_id",

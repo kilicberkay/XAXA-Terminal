@@ -31,6 +31,16 @@ export class Terminal {
   lastKey?: KeyboardEvent;
   private keyHandler?: (e: KeyboardEvent) => boolean;
   private dataHandlers: ((d: string) => void)[] = [];
+  private binaryHandlers: ((d: string) => void)[] = [];
+  private inputHandlers: (() => void)[] = [];
+  _core = {
+    coreService: {
+      onUserInput: (handler: () => void) => {
+        this.inputHandlers.push(handler);
+        return disposable;
+      },
+    },
+  };
   private selectionHandlers: (() => void)[] = [];
   private oscHandlers = new Map<number, (data: string) => boolean>();
   parser = {
@@ -55,6 +65,10 @@ export class Terminal {
     this.dataHandlers.push(h);
     return disposable;
   }
+  onBinary(h: (d: string) => void) {
+    this.binaryHandlers.push(h);
+    return disposable;
+  }
   onSelectionChange(h: () => void) {
     this.selectionHandlers.push(h);
     return disposable;
@@ -69,8 +83,14 @@ export class Terminal {
   paste(text: string): void {
     this.type(text.replace(/\r?\n/g, "\r"));
   }
-  write(d: string | Uint8Array): void {
+  /** Yazma geri çağrıları gerçek xterm gibi sonradan (flushWrites ile) çalışır */
+  pendingWriteCallbacks: (() => void)[] = [];
+  write(d: string | Uint8Array, cb?: () => void): void {
     this.writes.push(d);
+    if (cb) this.pendingWriteCallbacks.push(cb);
+  }
+  flushWrites(): void {
+    for (const cb of this.pendingWriteCallbacks.splice(0)) cb();
   }
   focus(): void {
     this.focusCount++;
@@ -81,7 +101,14 @@ export class Terminal {
 
   /** Kullanıcı terminale yazıyormuş gibi */
   type(d: string): void {
+    for (const handle of this.inputHandlers) handle();
+    this.reply(d);
+  }
+  reply(d: string): void {
     for (const h of this.dataHandlers) h(d);
+  }
+  reportBinary(d: string): void {
+    for (const h of this.binaryHandlers) h(d);
   }
   /** Ctrl+Shift+<code> tuşu; dönüş: xterm'in tuşu işleyip işlemeyeceği */
   pressCtrlShift(code: string): boolean {

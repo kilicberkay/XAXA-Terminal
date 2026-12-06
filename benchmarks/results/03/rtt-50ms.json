@@ -1,0 +1,131 @@
+{
+ "one_way_ms": 25.0,
+ "summary(medyan)": {
+  "ssh": {
+   "total_ms": 491.673634001927
+  },
+  "russh": {
+   "tcp_ms": 0.08,
+   "kex_ms": 155.871,
+   "auth_ms": 317.843,
+   "chan_ms": 368.619,
+   "first_byte_ms": 0.0,
+   "total_ms": 434.736,
+   "bytes": 0,
+   "sunk": 0,
+   "chunks": 0,
+   "msgs": 0,
+   "delay_med_ms": 0.0,
+   "delay_max_ms": 0.0,
+   "exit": 0,
+   "mb_s": 0.0,
+   "cpu_s": 0.0
+  }
+ },
+ "raw": {
+  "ssh": [
+   {
+    "total_ms": 491.673634001927
+   },
+   {
+    "total_ms": 494.12160599968047
+   },
+   {
+    "total_ms": 490.2795939997304
+   },
+   {
+    "total_ms": 492.0742770009383
+   },
+   {
+    "total_ms": 491.5742989978753
+   }
+  ],
+  "russh": [
+   {
+    "tcp_ms": 0.063,
+    "kex_ms": 155.871,
+    "auth_ms": 316.728,
+    "chan_ms": 368.131,
+    "first_byte_ms": 0.0,
+    "total_ms": 434.105,
+    "bytes": 0,
+    "sunk": 0,
+    "chunks": 0,
+    "msgs": 0,
+    "delay_med_ms": 0.0,
+    "delay_max_ms": 0.0,
+    "exit": 0,
+    "mb_s": 0.0,
+    "cpu_s": 0.0
+   },
+   {
+    "tcp_ms": 0.091,
+    "kex_ms": 156.144,
+    "auth_ms": 317.843,
+    "chan_ms": 368.861,
+    "first_byte_ms": 0.0,
+    "total_ms": 434.736,
+    "bytes": 0,
+    "sunk": 0,
+    "chunks": 0,
+    "msgs": 0,
+    "delay_med_ms": 0.0,
+    "delay_max_ms": 0.0,
+    "exit": 0,
+    "mb_s": 0.0,
+    "cpu_s": 0.0
+   },
+   {
+    "tcp_ms": 0.08,
+    "kex_ms": 155.804,
+    "auth_ms": 316.29,
+    "chan_ms": 367.746,
+    "first_byte_ms": 0.0,
+    "total_ms": 433.312,
+    "bytes": 0,
+    "sunk": 0,
+    "chunks": 0,
+    "msgs": 0,
+    "delay_med_ms": 0.0,
+    "delay_max_ms": 0.0,
+    "exit": 0,
+    "mb_s": 0.0,
+    "cpu_s": 0.0
+   },
+   {
+    "tcp_ms": 0.088,
+    "kex_ms": 156.165,
+    "auth_ms": 318.294,
+    "chan_ms": 369.088,
+    "first_byte_ms": 0.0,
+    "total_ms": 435.374,
+    "bytes": 0,
+    "sunk": 0,
+    "chunks": 0,
+    "msgs": 0,
+    "delay_med_ms": 0.0,
+    "delay_max_ms": 0.0,
+    "exit": 0,
+    "mb_s": 0.0,
+    "cpu_s": 0.0
+   },
+   {
+    "tcp_ms": 0.08,
+    "kex_ms": 155.804,
+    "auth_ms": 317.902,
+    "chan_ms": 368.619,
+    "first_byte_ms": 0.0,
+    "total_ms": 434.864,
+    "bytes": 0,
+    "sunk": 0,
+    "chunks": 0,
+    "msgs": 0,
+    "delay_med_ms": 0.0,
+    "delay_max_ms": 0.0,
+    "exit": 0,
+    "mb_s": 0.0,
+    "cpu_s": 0.0
+   }
+  ]
+ }
+}

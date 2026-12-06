@@ -70,7 +70,8 @@
   } from "../lib/app.svelte";
   import { settings, ui, type TerminalScheme } from "../lib/settings.svelte";
   import { parseOsc7 } from "../lib/shell";
-  import { has, isRtl, t } from "../lib/i18n.svelte";
+  // tr: terminal kurulumunda yerel `t` değişkeni xterm örneğidir; çeviri oradan tr ile çağrılır
+  import { isRtl, t, t as tr } from "../lib/i18n.svelte";
   import { errorText, toast } from "../lib/toast.svelte";
   import ContextMenu, { type MenuItem } from "./ContextMenu.svelte";
   import { baseName, joinPath } from "./fm/util";
@@ -79,9 +80,8 @@
 
   let { tab, pane }: { tab: Tab; pane: Pane } = $props();
 
-  const tr = (key: string, fallback: string, params?: Record<string, string | number>): string =>
-    has(key) ? t(key, params) : fallback;
-
+  /** Akış denetimi onay adımı; arka uç sınırı (term.rs FLOW_HIGH, 4 MiB) bunun çok üstünde */
+  const ACK_STEP = 128 * 1024;
   const BASE_FONT = '"Geist Mono Variable", ui-monospace, monospace';
   function xtermFont(): string {
     const custom = settings.fontFamily.trim();
@@ -417,8 +417,8 @@
     const total = paths.length;
     toast(
       total === 1
-        ? tr("terminal.uploadingFile", `Uploading ${baseName(paths[0])}…`, { name: baseName(paths[0]), dir })
-        : tr("terminal.uploadingFiles", `Uploading ${total} files…`, { count: total, dir }),
+        ? t("terminal.uploadingFile", { name: baseName(paths[0]), dir })
+        : t("terminal.uploadingFiles", { count: total, dir }),
       "info",
     );
     let ok = 0;
@@ -437,8 +437,8 @@
     if (ok > 0) {
       toast(
         ok === 1
-          ? tr("terminal.uploadedFile", `Uploaded to ${dir}`, { dir })
-          : tr("terminal.uploadedFiles", `Uploaded ${ok} files to ${dir}`, { count: ok, dir }),
+          ? t("terminal.uploadedFile", { dir })
+          : t("terminal.uploadedFiles", { count: ok, dir }),
         "success",
       );
     }
@@ -496,7 +496,7 @@
       { label: t("termMenu.selectAll"), icon: "check", run: () => term?.selectAll() },
       { label: t("termMenu.find"), icon: "search", sep: true, run: () => openSearch(pane) },
       { label: t("termMenu.clear"), icon: "trash", run: () => term?.clear() },
-      { label: tr("termMenu.reset", "Reset terminal"), icon: "refresh", run: () => term?.reset?.() },
+      { label: t("termMenu.reset"), icon: "refresh", run: () => term?.reset?.() },
     );
     if (tab.kind !== "serial" && tab.kind !== "telnet")
       items.push(
@@ -598,7 +598,24 @@
         e.preventDefault(); // tarayıcının kendi yapıştırması ikinci kez yazmasın
         return false;
       });
-      t.onData((d) => sendInput(pane, d));
+      // xterm'in genel onData olayı hem kullanıcı girdisini hem terminal yanıtını taşır.
+      // Kilitli sürüm, kullanıcı girdisini hemen öncesinde onUserInput ile işaretler.
+      const core = (t as unknown as {
+        _core?: { coreService?: { onUserInput?: (fn: () => void) => { dispose(): void } } };
+      })._core?.coreService;
+      let userInput = false;
+      core?.onUserInput?.(() => { userInput = true; });
+      t.onData((data) => {
+        const broadcast = userInput;
+        userInput = false;
+        if (!disposed) sendInput(pane, data, broadcast);
+      });
+      t.onBinary((data) => {
+        if (!disposed && pane.termId && !pane.connecting) {
+          const bytes = Array.from(data, (byte) => byte.charCodeAt(0));
+          void api.termWriteRaw(pane.termId, bytes).catch(() => {});
+        }
+      });
       // OSC 7 (file://host/yol): uzak kabuğun klasörü dosya panelince izlenir; yerel sekmelerde şimdilik yok
       if (isSsh)
         t.parser.registerOscHandler(7, (data) => {
@@ -666,8 +683,8 @@
               if (app.activeId !== tab.id) setTabBell(tab, true);
               const body =
                 exitCode !== null && exitCode !== 0
-                  ? tr("terminal.commandFailed", `Command exited with code ${exitCode}`, { code: exitCode })
-                  : tr("terminal.commandDone", "Command finished");
+                  ? tr("terminal.commandFailed", { code: exitCode })
+                  : tr("terminal.commandDone");
               notifyCommandDone(tab.id, tab.title, exitCode, body);
             }
           }
@@ -707,27 +724,38 @@
       // local_open / ssh_open_shell id'yi döndürmeden önce gelen ilk çıktı (ör. fish'in DA1 sorgusu)
       // tamponlanır: term.write() termId atanmadan çalışırsa xterm'in otomatik yanıtı (onData) boşa düşer.
       let earlyOut: Uint8Array[] | null = [];
+      // Akış denetimi: xterm'in işlediği baytlar parça parça arka uca bildirilir (term_ack)
+      let processed = 0;
+      const write = (b: Uint8Array) =>
+        t.write(b, () => {
+          processed += b.length;
+          if (processed >= ACK_STEP && openedId && !disposed) {
+            api.termAck(openedId, processed).catch(() => {});
+            processed = 0;
+          }
+        });
       const out = (b: Uint8Array) => {
         if (disposed) return;
         if (earlyOut) earlyOut.push(b);
-        else t.write(b);
+        else write(b);
       };
       // Bölmenin bağlantısı kuruluyor: kabuk bağlantı bitince (bileşen yeniden kurulunca) açılır
       if (pane.connecting) return;
       const src = pane.source;
+      const size = { cols: t.cols, rows: t.rows };
       try {
         const id =
           src?.kind === "local"
-            ? await api.localOpen(src.shell, null, t.cols, t.rows, out)
+            ? await api.localOpen(src.shell, null, size.cols, size.rows, out)
             : src?.kind === "ssh"
-              ? await api.sshOpenShell(src.connId, t.cols, t.rows, out)
+              ? await api.sshOpenShell(src.connId, size.cols, size.rows, out)
               : tab.kind === "ssh"
-                ? await api.sshOpenShell(tab.connId!, t.cols, t.rows, out)
+                ? await api.sshOpenShell(tab.connId!, size.cols, size.rows, out)
                 : tab.kind === "serial" && tab.serial
                   ? await api.serialOpen(tab.serial.port, tab.serial.baud, out)
                   : tab.kind === "telnet" && tab.telnet
-                    ? await api.telnetOpen(tab.telnet.host, tab.telnet.port, t.cols, t.rows, out)
-                    : await api.localOpen(tab.shell, null, t.cols, t.rows, out);
+                    ? await api.telnetOpen(tab.telnet.host, tab.telnet.port, size.cols, size.rows, out)
+                    : await api.localOpen(tab.shell, null, size.cols, size.rows, out);
         if (disposed) {
           api.termClose(id).catch(() => {});
           return;
@@ -736,9 +764,9 @@
         setPaneTerm(pane, id);
         const buffered = earlyOut;
         earlyOut = null;
-        for (const chunk of buffered) t.write(chunk);
+        for (const chunk of buffered) write(chunk);
         if (!src && tab.kind === "ssh") runStartupCommand(tab, id);
-        sent = { cols: t.cols, rows: t.rows };
+        sent = size;
         refit(); // açılış sırasında boyut değiştiyse
       } catch (e) {
         if (disposed) return;
@@ -1033,7 +1061,7 @@
       role="alertdialog"
       aria-modal="true"
       tabindex="-1"
-      aria-label={tr("terminal.multilinePasteTitle", `Paste ${pasteLines} lines?`, { count: pasteLines })}
+      aria-label={t("terminal.multilinePasteTitle", { count: pasteLines })}
       onkeydown={(e) => {
         if (e.key === "Escape") {
           e.preventDefault();
@@ -1055,7 +1083,7 @@
       <div class="flex items-center gap-2">
         <Icon name="alert" size={14} class="text-warning" />
         <span class="min-w-0 flex-1 font-medium">
-          {tr("terminal.multilinePasteTitle", `Paste ${pasteLines} lines?`, { count: pasteLines })}
+          {t("terminal.multilinePasteTitle", { count: pasteLines })}
         </span>
         <button type="button" class="btn btn-primary btn-sm" onclick={confirmPaste}>
           {t("termMenu.paste")}
@@ -1072,8 +1100,8 @@
     <button
       type="button"
       class="btn-icon absolute end-4 bottom-4 z-20 size-8 rounded-full border border-line bg-raised/90 text-fg shadow-md hover:bg-raised"
-      aria-label={tr("terminal.scrollToBottom", "Scroll to bottom")}
-      title={tr("terminal.scrollToBottom", "Scroll to bottom")}
+      aria-label={t("terminal.scrollToBottom")}
+      title={t("terminal.scrollToBottom")}
       onclick={() => {
         term?.scrollToBottom?.();
         scrolledUp = false;
@@ -1088,7 +1116,7 @@
     <div class="pointer-events-none absolute inset-0 z-30 grid place-items-center bg-black/45 backdrop-blur-[1px] ring-2 ring-primary-500/70 ring-inset">
       <div class="flex items-center gap-2 rounded-lg border border-primary-500/40 bg-raised/95 px-4 py-2.5 text-xs font-medium text-fg shadow-lg">
         <Icon name="upload" size={16} class="text-primary-400" />
-        <span>{tr("terminal.dropToUpload", `Drop to upload to ${pane.cwd || "~"}`, { dir: pane.cwd || "~" })}</span>
+        <span>{t("terminal.dropToUpload", { dir: pane.cwd || "~" })}</span>
       </div>
     </div>
   {/if}

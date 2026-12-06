@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import type { UnlistenFn } from "@tauri-apps/api/event";
-  import { api, onSshClosed, onTermExit, onVaultLocked } from "./lib/api";
+  import { api, onFtpClosed, onSshClosed, onTermExit, onVaultLocked } from "./lib/api";
   import {
     activeTab,
     app,
@@ -12,6 +12,7 @@
     connectTab,
     cycleTab,
     focusAdjacentPane,
+    handleFtpClosed,
     handleSshClosed,
     handleTermExit,
     initVault,
@@ -56,7 +57,12 @@
     void loadShells();
     let disposed = false;
     const unlisten: UnlistenFn[] = [];
-    for (const p of [onTermExit(handleTermExit), onSshClosed(handleSshClosed), onVaultLocked(vaultLocked)]) {
+    for (const p of [
+      onTermExit(handleTermExit),
+      onSshClosed(handleSshClosed),
+      onFtpClosed(handleFtpClosed),
+      onVaultLocked(vaultLocked),
+    ]) {
       p.then(
         (fn) => {
           if (disposed) fn();
@@ -114,6 +120,7 @@
 
     // Ctrl+Alt+Ok: bölünmüş paneller arasında odak geçişi
     if (e.ctrlKey && e.altKey && !e.metaKey && !e.shiftKey) {
+      if (document.querySelector('dialog[open], [role="alertdialog"][aria-modal="true"]')) return;
       const vertical = e.key === "ArrowUp" || e.key === "ArrowDown";
       // RTL'de ızgara sütunları sağdan sola dizilir
       const back = vertical ? "ArrowUp" : isRtl() ? "ArrowRight" : "ArrowLeft";

@@ -1,0 +1,6597 @@
+{
+ "files": {
+  "src/test-setup.ts": {
+   "kind": "test",
+   "lines": 4
+  },
+  "src/main.ts": {
+   "kind": "ts",
+   "lines": 5
+  },
+  "src/App.test.ts": {
+   "kind": "test",
+   "lines": 332
+  },
+  "src/App.svelte": {
+   "kind": "svelte",
+   "lines": 248
+  },
+  "src/lib/updates.test.ts": {
+   "kind": "test",
+   "lines": 284
+  },
+  "src/lib/updates.svelte.ts": {
+   "kind": "ts",
+   "lines": 134
+  },
+  "src/lib/transfers.test.ts": {
+   "kind": "test",
+   "lines": 457
+  },
+  "src/lib/transfers.svelte.ts": {
+   "kind": "ts",
+   "lines": 261
+  },
+  "src/lib/toast.test.ts": {
+   "kind": "test",
+   "lines": 88
+  },
+  "src/lib/toast.svelte.ts": {
+   "kind": "ts",
+   "lines": 62
+  },
+  "src/lib/theme-reveal.ts": {
+   "kind": "ts",
+   "lines": 56
+  },
+  "src/lib/theme-reveal.test.ts": {
+   "kind": "test",
+   "lines": 154
+  },
+  "src/lib/test-utils.ts": {
+   "kind": "test",
+   "lines": 91
+  },
+  "src/lib/snippets.ts": {
+   "kind": "ts",
+   "lines": 48
+  },
+  "src/lib/snippets.test.ts": {
+   "kind": "test",
+   "lines": 85
+  },
+  "src/lib/shell.ts": {
+   "kind": "ts",
+   "lines": 29
+  },
+  "src/lib/shell.test.ts": {
+   "kind": "test",
+   "lines": 71
+  },
+  "src/lib/settings.test.ts": {
+   "kind": "test",
+   "lines": 284
+  },
+  "src/lib/settings.svelte.ts": {
+   "kind": "ts",
+   "lines": 221
+  },
+  "src/lib/password.ts": {
+   "kind": "ts",
+   "lines": 26
+  },
+  "src/lib/password.test.ts": {
+   "kind": "test",
+   "lines": 58
+  },
+  "src/lib/notify.ts": {
+   "kind": "ts",
+   "lines": 67
+  },
+  "src/lib/notify.test.ts": {
+   "kind": "test",
+   "lines": 88
+  },
+  "src/lib/locales.ts": {
+   "kind": "ts",
+   "lines": 29
+  },
+  "src/lib/i18n.test.ts": {
+   "kind": "test",
+   "lines": 113
+  },
+  "src/lib/i18n.svelte.ts": {
+   "kind": "ts",
+   "lines": 121
+  },
+  "src/lib/externalEdits.test.ts": {
+   "kind": "test",
+   "lines": 161
+  },
+  "src/lib/externalEdits.svelte.ts": {
+   "kind": "ts",
+   "lines": 86
+  },
+  "src/lib/app.test.ts": {
+   "kind": "test",
+   "lines": 1362
+  },
+  "src/lib/app.svelte.ts": {
+   "kind": "ts",
+   "lines": 1653
+  },
+  "src/lib/app.session.test.ts": {
+   "kind": "test",
+   "lines": 558
+  },
+  "src/lib/app.connect.test.ts": {
+   "kind": "test",
+   "lines": 328
+  },
+  "src/lib/api.ts": {
+   "kind": "ts",
+   "lines": 445
+  },
+  "src/lib/api.test.ts": {
+   "kind": "test",
+   "lines": 213
+  },
+  "src/components/test-utils.ts": {
+   "kind": "test",
+   "lines": 105
+  },
+  "src/components/terminal-fakes.ts": {
+   "kind": "test",
+   "lines": 175
+  },
+  "src/components/launchItems.ts": {
+   "kind": "ts",
+   "lines": 23
+  },
+  "src/components/launchItems.test.ts": {
+   "kind": "test",
+   "lines": 39
+  },
+  "src/components/UpdateNotice.test.ts": {
+   "kind": "test",
+   "lines": 278
+  },
+  "src/components/UpdateNotice.svelte": {
+   "kind": "svelte",
+   "lines": 107
+  },
+  "src/components/Toasts.test.ts": {
+   "kind": "test",
+   "lines": 129
+  },
+  "src/components/Toasts.svelte": {
+   "kind": "svelte",
+   "lines": 64
+  },
+  "src/components/TerminalTab.test.ts": {
+   "kind": "test",
+   "lines": 528
+  },
+  "src/components/TerminalTab.svelte": {
+   "kind": "svelte",
+   "lines": 496
+  },
+  "src/components/TerminalPane.test.ts": {
+   "kind": "test",
+   "lines": 715
+  },
+  "src/components/TerminalPane.svelte": {
+   "kind": "svelte",
+   "lines": 1063
+  },
+  "src/components/TabBar.test.ts": {
+   "kind": "test",
+   "lines": 316
+  },
+  "src/components/TabBar.svelte": {
+   "kind": "svelte",
+   "lines": 332
+  },
+  "src/components/StatusBar.test.ts": {
+   "kind": "test",
+   "lines": 159
+  },
+  "src/components/StatusBar.svelte": {
+   "kind": "svelte",
+   "lines": 60
+  },
+  "src/components/SshConfigImport.test.ts": {
+   "kind": "test",
+   "lines": 462
+  },
+  "src/components/SshConfigImport.svelte": {
+   "kind": "svelte",
+   "lines": 518
+  },
+  "src/components/SnippetsPanel.test.ts": {
+   "kind": "test",
+   "lines": 268
+  },
+  "src/components/SnippetsPanel.svelte": {
+   "kind": "svelte",
+   "lines": 213
+  },
+  "src/components/Sidebar.test.ts": {
+   "kind": "test",
+   "lines": 501
+  },
+  "src/components/Sidebar.svelte": {
+   "kind": "svelte",
+   "lines": 587
+  },
+  "src/components/SettingsDialog.test.ts": {
+   "kind": "test",
+   "lines": 405
+  },
+  "src/components/SettingsDialog.svelte": {
+   "kind": "svelte",
+   "lines": 752
+  },
+  "src/components/ServerStats.test.ts": {
+   "kind": "test",
+   "lines": 292
+  },
+  "src/components/ServerStats.svelte": {
+   "kind": "svelte",
+   "lines": 377
+  },
+  "src/components/ProfileDialog.test.ts": {
+   "kind": "test",
+   "lines": 635
+  },
+  "src/components/ProfileDialog.svelte": {
+   "kind": "svelte",
+   "lines": 836
+  },
+  "src/components/Modal.test.ts": {
+   "kind": "test",
+   "lines": 81
+  },
+  "src/components/Modal.svelte": {
+   "kind": "svelte",
+   "lines": 62
+  },
+  "src/components/LockScreen.test.ts": {
+   "kind": "test",
+   "lines": 300
+  },
+  "src/components/LockScreen.svelte": {
+   "kind": "svelte",
+   "lines": 163
+  },
+  "src/components/LayoutPicker.test.ts": {
+   "kind": "test",
+   "lines": 49
+  },
+  "src/components/LayoutPicker.svelte": {
+   "kind": "svelte",
+   "lines": 93
+  },
+  "src/components/Icon.test.ts": {
+   "kind": "test",
+   "lines": 9
+  },
+  "src/components/Icon.svelte": {
+   "kind": "svelte",
+   "lines": 78
+  },
+  "src/components/Home.test.ts": {
+   "kind": "test",
+   "lines": 134
+  },
+  "src/components/Home.svelte": {
+   "kind": "svelte",
+   "lines": 107
+  },
+  "src/components/ForwardsView.test.ts": {
+   "kind": "test",
+   "lines": 365
+  },
+  "src/components/ForwardsView.svelte": {
+   "kind": "svelte",
+   "lines": 358
+  },
+  "src/components/FileManager.test.ts": {
+   "kind": "test",
+   "lines": 743
+  },
+  "src/components/FileManager.svelte": {
+   "kind": "svelte",
+   "lines": 746
+  },
+  "src/components/ContextMenu.test.ts": {
+   "kind": "test",
+   "lines": 85
+  },
+  "src/components/ContextMenu.svelte": {
+   "kind": "svelte",
+   "lines": 75
+  },
+  "src/components/ConnectDialogs.test.ts": {
+   "kind": "test",
+   "lines": 361
+  },
+  "src/components/ConnectDialogs.svelte": {
+   "kind": "svelte",
+   "lines": 237
+  },
+  "src/components/CommandPalette.test.ts": {
+   "kind": "test",
+   "lines": 176
+  },
+  "src/components/CommandPalette.svelte": {
+   "kind": "svelte",
+   "lines": 434
+  },
+  "src/components/security/SecuritySettings.test.ts": {
+   "kind": "test",
+   "lines": 313
+  },
+  "src/components/security/SecuritySettings.svelte": {
+   "kind": "svelte",
+   "lines": 294
+  },
+  "src/components/security/ResetVaultDialog.test.ts": {
+   "kind": "test",
+   "lines": 97
+  },
+  "src/components/security/ResetVaultDialog.svelte": {
+   "kind": "svelte",
+   "lines": 70
+  },
+  "src/components/security/PasswordInput.test.ts": {
+   "kind": "test",
+   "lines": 57
+  },
+  "src/components/security/PasswordInput.svelte": {
+   "kind": "svelte",
+   "lines": 74
+  },
+  "src/components/security/NewPassword.test.ts": {
+   "kind": "test",
+   "lines": 59
+  },
+  "src/components/security/NewPassword.svelte": {
+   "kind": "svelte",
+   "lines": 62
+  },
+  "src/components/security/KnownHostsDialog.test.ts": {
+   "kind": "test",
+   "lines": 198
+  },
+  "src/components/security/KnownHostsDialog.svelte": {
+   "kind": "svelte",
+   "lines": 167
+  },
+  "src/components/fm/util.ts": {
+   "kind": "ts",
+   "lines": 125
+  },
+  "src/components/fm/util.test.ts": {
+   "kind": "test",
+   "lines": 83
+  },
+  "src/components/fm/highlight.ts": {
+   "kind": "ts",
+   "lines": 98
+  },
+  "src/components/fm/highlight.test.ts": {
+   "kind": "test",
+   "lines": 42
+  },
+  "src/components/fm/TransferList.test.ts": {
+   "kind": "test",
+   "lines": 185
+  },
+  "src/components/fm/TransferList.svelte": {
+   "kind": "svelte",
+   "lines": 232
+  },
+  "src/components/fm/TextEditor.test.ts": {
+   "kind": "test",
+   "lines": 313
+  },
+  "src/components/fm/TextEditor.svelte": {
+   "kind": "svelte",
+   "lines": 480
+  },
+  "src/components/fm/FilePane.test.ts": {
+   "kind": "test",
+   "lines": 1040
+  },
+  "src/components/fm/FilePane.svelte": {
+   "kind": "svelte",
+   "lines": 1321
+  },
+  "src/components/fm/ExternalEditList.test.ts": {
+   "kind": "test",
+   "lines": 193
+  },
+  "src/components/fm/ExternalEditList.svelte": {
+   "kind": "svelte",
+   "lines": 237
+  },
+  "src/components/fm/ChmodDialog.test.ts": {
+   "kind": "test",
+   "lines": 127
+  },
+  "src/components/fm/ChmodDialog.svelte": {
+   "kind": "svelte",
+   "lines": 122
+  },
+  "src-tauri/src/vault.rs": {
+   "kind": "rust",
+   "lines": 1108
+  },
+  "src-tauri/src/types.rs": {
+   "kind": "rust",
+   "lines": 107
+  },
+  "src-tauri/src/totp.rs": {
+   "kind": "rust",
+   "lines": 200
+  },
+  "src-tauri/src/term.rs": {
+   "kind": "rust",
+   "lines": 142
+  },
+  "src-tauri/src/telnet.rs": {
+   "kind": "rust",
+   "lines": 496
+  },
+  "src-tauri/src/stats.rs": {
+   "kind": "rust",
+   "lines": 305
+  },
+  "src-tauri/src/sshconfig.rs": {
+   "kind": "rust",
+   "lines": 347
+  },
+  "src-tauri/src/ssh.rs": {
+   "kind": "rust",
+   "lines": 1909
+  },
+  "src-tauri/src/sftp.rs": {
+   "kind": "rust",
+   "lines": 2491
+  },
+  "src-tauri/src/session_log.rs": {
+   "kind": "rust",
+   "lines": 331
+  },
+  "src-tauri/src/serial.rs": {
+   "kind": "rust",
+   "lines": 129
+  },
+  "src-tauri/src/secrets.rs": {
+   "kind": "rust",
+   "lines": 27
+  },
+  "src-tauri/src/profiles.rs": {
+   "kind": "rust",
+   "lines": 378
+  },
+  "src-tauri/src/main.rs": {
+   "kind": "rust",
+   "lines": 4
+  },
+  "src-tauri/src/local.rs": {
+   "kind": "rust",
+   "lines": 471
+  },
+  "src-tauri/src/lib.rs": {
+   "kind": "rust",
+   "lines": 433
+  },
+  "src-tauri/src/keygen.rs": {
+   "kind": "rust",
+   "lines": 254
+  },
+  "src-tauri/src/importers.rs": {
+   "kind": "rust",
+   "lines": 1132
+  },
+  "src-tauri/src/ftp.rs": {
+   "kind": "rust",
+   "lines": 956
+  },
+  "src-tauri/src/fs_local.rs": {
+   "kind": "rust",
+   "lines": 188
+  },
+  "src-tauri/src/forward.rs": {
+   "kind": "rust",
+   "lines": 649
+  },
+  "src-tauri/src/external_edit.rs": {
+   "kind": "rust",
+   "lines": 833
+  }
+ },
+ "functions": [
+  {
+   "file": "src-tauri/src/sftp.rs",
+   "fn": "sftp_download",
+   "line": 1413,
+   "len": 323
+  },
+  {
+   "file": "src-tauri/src/sftp.rs",
+   "fn": "sftp_upload",
+   "line": 1740,
+   "len": 282
+  },
+  {
+   "file": "src-tauri/src/forward.rs",
+   "fn": "forward_start",
+   "line": 248,
+   "len": 235
+  },
+  {
+   "file": "src-tauri/src/importers.rs",
+   "fn": "parse_mobaxterm",
+   "line": 620,
+   "len": 210
+  },
+  {
+   "file": "src-tauri/src/lib.rs",
+   "fn": "run",
+   "line": 259,
+   "len": 209
+  },
+  {
+   "file": "src-tauri/src/ssh.rs",
+   "fn": "connect_tcp",
+   "line": 800,
+   "len": 179
+  },
+  {
+   "file": "src-tauri/src/ssh.rs",
+   "fn": "connect",
+   "line": 1383,
+   "len": 152
+  },
+  {
+   "file": "src-tauri/src/sftp.rs",
+   "fn": "upload_file",
+   "line": 2261,
+   "len": 147
+  },
+  {
+   "file": "src-tauri/src/external_edit.rs",
+   "fn": "external_edit_open",
+   "line": 188,
+   "len": 145
+  },
+  {
+   "file": "src-tauri/src/telnet.rs",
+   "fn": "feed",
+   "line": 105,
+   "len": 139
+  },
+  {
+   "file": "src-tauri/src/ssh.rs",
+   "fn": "connect",
+   "line": 1146,
+   "len": 138
+  },
+  {
+   "file": "src-tauri/src/vault.rs",
+   "fn": "merge",
+   "line": 424,
+   "len": 137
+  },
+  {
+   "file": "src-tauri/src/ssh.rs",
+   "fn": "authenticate",
+   "line": 1545,
+   "len": 135
+  },
+  {
+   "file": "src-tauri/src/local.rs",
+   "fn": "local_open_sync",
+   "line": 409,
+   "len": 130
+  },
+  {
+   "file": "src-tauri/src/importers.rs",
+   "fn": "parse_filezilla_xml",
+   "line": 465,
+   "len": 130
+  },
+  {
+   "file": "src-tauri/src/external_edit.rs",
+   "fn": "runs_when_opened_for",
+   "line": 684,
+   "len": 129
+  },
+  {
+   "file": "src-tauri/src/profiles.rs",
+   "fn": "validate",
+   "line": 124,
+   "len": 127
+  },
+  {
+   "file": "src-tauri/src/sftp.rs",
+   "fn": "sftp_remote_copy",
+   "line": 2071,
+   "len": 113
+  },
+  {
+   "file": "src-tauri/src/ftp.rs",
+   "fn": "ftp_connect",
+   "line": 750,
+   "len": 112
+  },
+  {
+   "file": "src-tauri/src/ftp.rs",
+   "fn": "parse_list_fallback",
+   "line": 347,
+   "len": 102
+  },
+  {
+   "file": "src-tauri/src/ssh.rs",
+   "fn": "creds",
+   "line": 1049,
+   "len": 94
+  },
+  {
+   "file": "src/lib/app.svelte.ts",
+   "fn": "restoreSession",
+   "line": 1638,
+   "len": 91
+  },
+  {
+   "file": "src-tauri/src/sftp.rs",
+   "fn": "write_via_temp",
+   "line": 1119,
+   "len": 88
+  },
+  {
+   "file": "src/lib/app.svelte.ts",
+   "fn": "connectFtpTab",
+   "line": 1180,
+   "len": 84
+  },
+  {
+   "file": "src/components/fm/FilePane.svelte",
+   "fn": "onKeydown",
+   "line": 471,
+   "len": 81
+  },
+  {
+   "file": "src-tauri/src/ftp.rs",
+   "fn": "download_from",
+   "line": 622,
+   "len": 81
+  },
+  {
+   "file": "src-tauri/src/importers.rs",
+   "fn": "parse_putty_reg",
+   "line": 1144,
+   "len": 80
+  },
+  {
+   "file": "src-tauri/src/importers.rs",
+   "fn": "parse_winscp_ini",
+   "line": 1063,
+   "len": 79
+  },
+  {
+   "file": "src/lib/app.svelte.ts",
+   "fn": "connectSsh",
+   "line": 1787,
+   "len": 78
+  },
+  {
+   "file": "src/components/fm/FilePane.svelte",
+   "fn": "showMenu",
+   "line": 574,
+   "len": 75
+  },
+  {
+   "file": "src/components/FileManager.svelte",
+   "fn": "prepareTransfer",
+   "line": 305,
+   "len": 74
+  },
+  {
+   "file": "src-tauri/src/ssh.rs",
+   "fn": "ssh_open_shell",
+   "line": 2009,
+   "len": 74
+  },
+  {
+   "file": "src/components/ProfileDialog.svelte",
+   "fn": "doSave",
+   "line": 309,
+   "len": 70
+  },
+  {
+   "file": "src-tauri/src/ssh.rs",
+   "fn": "shell_reader",
+   "line": 1939,
+   "len": 68
+  },
+  {
+   "file": "src/App.svelte",
+   "fn": "onKey",
+   "line": 103,
+   "len": 66
+  },
+  {
+   "file": "src-tauri/src/sftp.rs",
+   "fn": "ssh_remote_extract",
+   "line": 923,
+   "len": 65
+  },
+  {
+   "file": "src-tauri/src/session_log.rs",
+   "fn": "start_with_file",
+   "line": 165,
+   "len": 65
+  },
+  {
+   "file": "src-tauri/src/sshconfig.rs",
+   "fn": "parse",
+   "line": 98,
+   "len": 64
+  },
+  {
+   "file": "src-tauri/src/serial.rs",
+   "fn": "serial_open",
+   "line": 88,
+   "len": 64
+  },
+  {
+   "file": "src-tauri/src/ssh.rs",
+   "fn": "keyboard_interactive",
+   "line": 1690,
+   "len": 63
+  },
+  {
+   "file": "src-tauri/src/forward.rs",
+   "fn": "socks_handshake",
+   "line": 576,
+   "len": 63
+  },
+  {
+   "file": "src-tauri/src/keygen.rs",
+   "fn": "ssh_copy_id",
+   "line": 234,
+   "len": 62
+  },
+  {
+   "file": "src/lib/settings.svelte.ts",
+   "fn": "load",
+   "line": 132,
+   "len": 61
+  },
+  {
+   "file": "src-tauri/src/totp.rs",
+   "fn": "sha1",
+   "line": 110,
+   "len": 61
+  },
+  {
+   "file": "src-tauri/src/sftp.rs",
+   "fn": "apply_metadata_recursive",
+   "line": 508,
+   "len": 60
+  },
+  {
+   "file": "src-tauri/src/ftp.rs",
+   "fn": "remove_path",
+   "line": 505,
+   "len": 60
+  },
+  {
+   "file": "src-tauri/src/stats.rs",
+   "fn": "parse_stats",
+   "line": 154,
+   "len": 59
+  },
+  {
+   "file": "src-tauri/src/profiles.rs",
+   "fn": "check_jump",
+   "line": 271,
+   "len": 59
+  },
+  {
+   "file": "src-tauri/src/ssh.rs",
+   "fn": "server_channel_open_forwarded_tcpip",
+   "line": 485,
+   "len": 58
+  },
+  {
+   "file": "src-tauri/src/telnet.rs",
+   "fn": "telnet_reader",
+   "line": 361,
+   "len": 56
+  },
+  {
+   "file": "src-tauri/src/vault.rs",
+   "fn": "vault_location_set",
+   "line": 936,
+   "len": 55
+  },
+  {
+   "file": "src-tauri/src/fs_local.rs",
+   "fn": "fs_list",
+   "line": 35,
+   "len": 54
+  },
+  {
+   "file": "src-tauri/src/sftp.rs",
+   "fn": "session",
+   "line": 234,
+   "len": 53
+  },
+  {
+   "file": "src-tauri/src/importers.rs",
+   "fn": "into_host",
+   "line": 892,
+   "len": 53
+  },
+  {
+   "file": "src-tauri/src/sshconfig.rs",
+   "fn": "resolve",
+   "line": 228,
+   "len": 52
+  },
+  {
+   "file": "src-tauri/src/sftp.rs",
+   "fn": "start_desktop_drag",
+   "line": 2637,
+   "len": 52
+  },
+  {
+   "file": "src-tauri/src/local.rs",
+   "fn": "windows_shells",
+   "line": 136,
+   "len": 52
+  },
+  {
+   "file": "src-tauri/src/telnet.rs",
+   "fn": "telnet_writer",
+   "line": 309,
+   "len": 51
+  },
+  {
+   "file": "src-tauri/src/ssh.rs",
+   "fn": "load_cert",
+   "line": 980,
+   "len": 51
+  },
+  {
+   "file": "src-tauri/src/session_log.rs",
+   "fn": "byte",
+   "line": 330,
+   "len": 51
+  },
+  {
+   "file": "src-tauri/src/importers.rs",
+   "fn": "into_host",
+   "line": 1009,
+   "len": 51
+  },
+  {
+   "file": "src-tauri/src/ftp.rs",
+   "fn": "parse_posix_mode_str",
+   "line": 288,
+   "len": 51
+  },
+  {
+   "file": "src-tauri/src/forward.rs",
+   "fn": "drop_conn",
+   "line": 176,
+   "len": 51
+  },
+  {
+   "file": "src-tauri/src/external_edit.rs",
+   "fn": "watch",
+   "line": 563,
+   "len": 51
+  },
+  {
+   "file": "src-tauri/src/vault.rs",
+   "fn": "unseal_checked",
+   "line": 241,
+   "len": 50
+  },
+  {
+   "file": "src-tauri/src/sftp.rs",
+   "fn": "sftp_remove",
+   "line": 455,
+   "len": 50
+  },
+  {
+   "file": "src-tauri/src/keygen.rs",
+   "fn": "generate_ed25519_in",
+   "line": 153,
+   "len": 50
+  },
+  {
+   "file": "src-tauri/src/sftp.rs",
+   "fn": "run_ssh_exec",
+   "line": 763,
+   "len": 49
+  },
+  {
+   "file": "src/components/SshConfigImport.svelte",
+   "fn": "importSelected",
+   "line": 185,
+   "len": 48
+  },
+  {
+   "file": "src/components/SshConfigImport.svelte",
+   "fn": "load",
+   "line": 115,
+   "len": 47
+  },
+  {
+   "file": "src-tauri/src/importers.rs",
+   "fn": "import_filezilla",
+   "line": 145,
+   "len": 47
+  },
+  {
+   "file": "src-tauri/src/totp.rs",
+   "fn": "parse_secret",
+   "line": 42,
+   "len": 46
+  },
+  {
+   "file": "src-tauri/src/stats.rs",
+   "fn": "parse_disks",
+   "line": 295,
+   "len": 46
+  },
+  {
+   "file": "src-tauri/src/importers.rs",
+   "fn": "decrypt_winscp_password",
+   "line": 948,
+   "len": 46
+  },
+  {
+   "file": "src-tauri/src/importers.rs",
+   "fn": "unescape_xml",
+   "line": 279,
+   "len": 45
+  },
+  {
+   "file": "src-tauri/src/sftp.rs",
+   "fn": "plan_remote_copy",
+   "line": 2023,
+   "len": 44
+  },
+  {
+   "file": "src-tauri/src/ssh.rs",
+   "fn": "ask",
+   "line": 1312,
+   "len": 43
+  },
+  {
+   "file": "src-tauri/src/local.rs",
+   "fn": "wsl_distros",
+   "line": 254,
+   "len": 43
+  },
+  {
+   "file": "src/lib/transfers.svelte.ts",
+   "fn": "run",
+   "line": 133,
+   "len": 42
+  },
+  {
+   "file": "src-tauri/src/ssh.rs",
+   "fn": "shell_writer",
+   "line": 1896,
+   "len": 42
+  },
+  {
+   "file": "src-tauri/src/sftp.rs",
+   "fn": "copy_prefix",
+   "line": 2216,
+   "len": 42
+  },
+  {
+   "file": "src-tauri/src/lib.rs",
+   "fn": "set_close_to_tray",
+   "line": 111,
+   "len": 42
+  },
+  {
+   "file": "src-tauri/src/ftp.rs",
+   "fn": "read_text_from",
+   "line": 566,
+   "len": 42
+  },
+  {
+   "file": "src-tauri/src/ftp.rs",
+   "fn": "upload_to",
+   "line": 704,
+   "len": 42
+  },
+  {
+   "file": "src-tauri/src/forward.rs",
+   "fn": "run_listener",
+   "line": 485,
+   "len": 42
+  },
+  {
+   "file": "src-tauri/src/sshconfig.rs",
+   "fn": "include_files",
+   "line": 186,
+   "len": 40
+  },
+  {
+   "file": "src/components/TerminalPane.svelte",
+   "fn": "uploadDropped",
+   "line": 405,
+   "len": 39
+  },
+  {
+   "file": "src/components/fm/FilePane.svelte",
+   "fn": "submitPrompt",
+   "line": 696,
+   "len": 39
+  },
+  {
+   "file": "src-tauri/src/vault.rs",
+   "fn": "unlock",
+   "line": 749,
+   "len": 39
+  },
+  {
+   "file": "src-tauri/src/local.rs",
+   "fn": "close",
+   "line": 345,
+   "len": 39
+  },
+  {
+   "file": "src/lib/app.svelte.ts",
+   "fn": "autoReconnectPaneConn",
+   "line": 1319,
+   "len": 38
+  },
+  {
+   "file": "src-tauri/src/sshconfig.rs",
+   "fn": "split_line",
+   "line": 283,
+   "len": 38
+  },
+  {
+   "file": "src-tauri/src/sftp.rs",
+   "fn": "ssh_remote_find",
+   "line": 830,
+   "len": 38
+  },
+  {
+   "file": "src/lib/theme-reveal.ts",
+   "fn": "reveal",
+   "line": 30,
+   "len": 37
+  },
+  {
+   "file": "src-tauri/src/sftp.rs",
+   "fn": "sftp_list",
+   "line": 389,
+   "len": 37
+  },
+  {
+   "file": "src-tauri/src/sftp.rs",
+   "fn": "ssh_remote_archive",
+   "line": 870,
+   "len": 37
+  },
+  {
+   "file": "src-tauri/src/local.rs",
+   "fn": "find_pwsh",
+   "line": 191,
+   "len": 37
+  },
+  {
+   "file": "src-tauri/src/ftp.rs",
+   "fn": "parse_list_line",
+   "line": 450,
+   "len": 37
+  },
+  {
+   "file": "src/components/fm/TextEditor.svelte",
+   "fn": "load",
+   "line": 161,
+   "len": 36
+  },
+  {
+   "file": "src/components/fm/FilePane.svelte",
+   "fn": "navigate",
+   "line": 249,
+   "len": 36
+  },
+  {
+   "file": "src-tauri/src/ssh.rs",
+   "fn": "server_channel_open_agent_forward",
+   "line": 544,
+   "len": 36
+  },
+  {
+   "file": "src-tauri/src/importers.rs",
+   "fn": "decrypt_mobaxterm_master",
+   "line": 379,
+   "len": 36
+  },
+  {
+   "file": "src-tauri/src/external_edit.rs",
+   "fn": "external_edit_preview",
+   "line": 389,
+   "len": 36
+  },
+  {
+   "file": "src-tauri/src/vault.rs",
+   "fn": "create",
+   "line": 711,
+   "len": 35
+  },
+  {
+   "file": "src-tauri/src/vault.rs",
+   "fn": "unlock_with_key",
+   "line": 791,
+   "len": 35
+  },
+  {
+   "file": "src-tauri/src/telnet.rs",
+   "fn": "telnet_open",
+   "line": 498,
+   "len": 35
+  },
+  {
+   "file": "src-tauri/src/external_edit.rs",
+   "fn": "external_edit_save_review",
+   "line": 427,
+   "len": 35
+  },
+  {
+   "file": "src/lib/app.svelte.ts",
+   "fn": "autoReconnect",
+   "line": 1425,
+   "len": 34
+  },
+  {
+   "file": "src-tauri/src/ssh.rs",
+   "fn": "ssh_trust_host_key",
+   "line": 1793,
+   "len": 34
+  },
+  {
+   "file": "src-tauri/src/external_edit.rs",
+   "fn": "external_edit_local",
+   "line": 617,
+   "len": 34
+  },
+  {
+   "file": "src/lib/app.svelte.ts",
+   "fn": "openInPane",
+   "line": 1001,
+   "len": 33
+  },
+  {
+   "file": "src/components/security/SecuritySettings.svelte",
+   "fn": "submit",
+   "line": 127,
+   "len": 33
+  },
+  {
+   "file": "src-tauri/src/vault.rs",
+   "fn": "write_atomic",
+   "line": 338,
+   "len": 33
+  },
+  {
+   "file": "src-tauri/src/stats.rs",
+   "fn": "ssh_stats",
+   "line": 83,
+   "len": 33
+  },
+  {
+   "file": "src-tauri/src/lib.rs",
+   "fn": "tray_host_available",
+   "line": 37,
+   "len": 33
+  },
+  {
+   "file": "src/components/fm/util.ts",
+   "fn": "reviewLines",
+   "line": 4,
+   "len": 32
+  },
+  {
+   "file": "src-tauri/src/ssh.rs",
+   "fn": "add_known_host",
+   "line": 410,
+   "len": 32
+  },
+  {
+   "file": "src-tauri/src/sftp.rs",
+   "fn": "read_bytes_capped_session",
+   "line": 653,
+   "len": 32
+  },
+  {
+   "file": "src/lib/updates.svelte.ts",
+   "fn": "checkNow",
+   "line": 33,
+   "len": 31
+  },
+  {
+   "file": "src-tauri/src/telnet.rs",
+   "fn": "prepare_session",
+   "line": 455,
+   "len": 31
+  },
+  {
+   "file": "src-tauri/src/ssh.rs",
+   "fn": "base64_encode",
+   "line": 768,
+   "len": 31
+  },
+  {
+   "file": "src-tauri/src/forward.rs",
+   "fn": "forward_stop",
+   "line": 664,
+   "len": 31
+  },
+  {
+   "file": "src-tauri/src/external_edit.rs",
+   "fn": "resolve_editor",
+   "line": 815,
+   "len": 31
+  },
+  {
+   "file": "src/lib/externalEdits.svelte.ts",
+   "fn": "listen",
+   "line": 40,
+   "len": 30
+  },
+  {
+   "file": "src/lib/app.svelte.ts",
+   "fn": "parseQuickConnect",
+   "line": 517,
+   "len": 30
+  },
+  {
+   "file": "src-tauri/src/vault.rs",
+   "fn": "change_password",
+   "line": 836,
+   "len": 30
+  },
+  {
+   "file": "src-tauri/src/sftp.rs",
+   "fn": "clean_drag_cache",
+   "line": 2510,
+   "len": 30
+  },
+  {
+   "file": "src-tauri/src/session_log.rs",
+   "fn": "create_file",
+   "line": 96,
+   "len": 30
+  },
+  {
+   "file": "src/components/FileManager.svelte",
+   "fn": "prepareDesktop",
+   "line": 397,
+   "len": 29
+  },
+  {
+   "file": "src-tauri/src/sftp.rs",
+   "fn": "drag_paths",
+   "line": 2574,
+   "len": 29
+  },
+  {
+   "file": "src/lib/updates.svelte.ts",
+   "fn": "downloadAndInstall",
+   "line": 113,
+   "len": 28
+  },
+  {
+   "file": "src/lib/app.svelte.ts",
+   "fn": "snapshot",
+   "line": 1547,
+   "len": 28
+  },
+  {
+   "file": "src-tauri/src/keygen.rs",
+   "fn": "read_and_validate_pub_key",
+   "line": 204,
+   "len": 28
+  },
+  {
+   "file": "src-tauri/src/importers.rs",
+   "fn": "decode_base64_bytes",
+   "line": 345,
+   "len": 28
+  },
+  {
+   "file": "src-tauri/src/fs_local.rs",
+   "fn": "fs_write_text",
+   "line": 158,
+   "len": 28
+  },
+  {
+   "file": "src/lib/app.svelte.ts",
+   "fn": "openProfile",
+   "line": 489,
+   "len": 27
+  },
+  {
+   "file": "src/components/fm/TextEditor.svelte",
+   "fn": "save",
+   "line": 203,
+   "len": 27
+  },
+  {
+   "file": "src-tauri/src/vault.rs",
+   "fn": "update",
+   "line": 683,
+   "len": 27
+  },
+  {
+   "file": "src-tauri/src/sftp.rs",
+   "fn": "persist_parts",
+   "line": 66,
+   "len": 27
+  },
+  {
+   "file": "src-tauri/src/sftp.rs",
+   "fn": "pump",
+   "line": 1321,
+   "len": 27
+  },
+  {
+   "file": "src-tauri/src/forward.rs",
+   "fn": "lookup_remote_wait",
+   "line": 139,
+   "len": 27
+  },
+  {
+   "file": "src/components/TerminalPane.svelte",
+   "fn": "openMenu",
+   "line": 489,
+   "len": 26
+  },
+  {
+   "file": "src/components/Sidebar.svelte",
+   "fn": "startResize",
+   "line": 115,
+   "len": 26
+  },
+  {
+   "file": "src/components/Sidebar.svelte",
+   "fn": "openMenu",
+   "line": 220,
+   "len": 26
+  },
+  {
+   "file": "src-tauri/src/sshconfig.rs",
+   "fn": "read_config",
+   "line": 32,
+   "len": 26
+  },
+  {
+   "file": "src-tauri/src/ssh.rs",
+   "fn": "b64_decode",
+   "line": 259,
+   "len": 26
+  },
+  {
+   "file": "src-tauri/src/importers.rs",
+   "fn": "xml_filezilla_pass",
+   "line": 436,
+   "len": 26
+  },
+  {
+   "file": "src-tauri/src/forward.rs",
+   "fn": "lookup_remote",
+   "line": 111,
+   "len": 26
+  },
+  {
+   "file": "src/components/TerminalTab.svelte",
+   "fn": "startPaneResize",
+   "line": 184,
+   "len": 25
+  },
+  {
+   "file": "src/components/TerminalTab.svelte",
+   "fn": "startResize",
+   "line": 219,
+   "len": 25
+  },
+  {
+   "file": "src/components/ServerStats.svelte",
+   "fn": "tick",
+   "line": 46,
+   "len": 25
+  },
+  {
+   "file": "src/components/CommandPalette.svelte",
+   "fn": "execute",
+   "line": 323,
+   "len": 25
+  },
+  {
+   "file": "src/components/fm/FilePane.svelte",
+   "fn": "moveInto",
+   "line": 925,
+   "len": 25
+  },
+  {
+   "file": "src-tauri/src/ssh.rs",
+   "fn": "drop_all",
+   "line": 183,
+   "len": 25
+  },
+  {
+   "file": "src-tauri/src/sftp.rs",
+   "fn": "is_windows_unsafe_name",
+   "line": 312,
+   "len": 25
+  },
+  {
+   "file": "src-tauri/src/sftp.rs",
+   "fn": "add_shared_progress",
+   "line": 1295,
+   "len": 25
+  },
+  {
+   "file": "src/lib/app.svelte.ts",
+   "fn": "handleSshClosed",
+   "line": 1358,
+   "len": 24
+  },
+  {
+   "file": "src/components/TerminalPane.svelte",
+   "fn": "playBellSound",
+   "line": 5,
+   "len": 24
+  },
+  {
+   "file": "src/components/LockScreen.svelte",
+   "fn": "submit",
+   "line": 52,
+   "len": 24
+  },
+  {
+   "file": "src/components/fm/FilePane.svelte",
+   "fn": "onWindowPointerMove",
+   "line": 863,
+   "len": 24
+  },
+  {
+   "file": "src-tauri/src/vault.rs",
+   "fn": "reset",
+   "line": 867,
+   "len": 24
+  },
+  {
+   "file": "src-tauri/src/sftp.rs",
+   "fn": "sftp_write_text",
+   "line": 990,
+   "len": 24
+  },
+  {
+   "file": "src-tauri/src/local.rs",
+   "fn": "unix_shells",
+   "line": 73,
+   "len": 24
+  },
+  {
+   "file": "src-tauri/src/ftp.rs",
+   "fn": "build_tls_connector",
+   "line": 162,
+   "len": 24
+  },
+  {
+   "file": "src-tauri/src/ftp.rs",
+   "fn": "ftp_upload",
+   "line": 1034,
+   "len": 24
+  },
+  {
+   "file": "src-tauri/src/fs_local.rs",
+   "fn": "write_atomic",
+   "line": 188,
+   "len": 24
+  },
+  {
+   "file": "src-tauri/src/vault.rs",
+   "fn": "write",
+   "line": 657,
+   "len": 23
+  },
+  {
+   "file": "src-tauri/src/types.rs",
+   "fn": "read_bytes_capped",
+   "line": 38,
+   "len": 23
+  },
+  {
+   "file": "src-tauri/src/ssh.rs",
+   "fn": "disconnected",
+   "line": 581,
+   "len": 23
+  },
+  {
+   "file": "src-tauri/src/sftp.rs",
+   "fn": "encode_base64",
+   "line": 708,
+   "len": 23
+  },
+  {
+   "file": "src-tauri/src/sftp.rs",
+   "fn": "write_target",
+   "line": 1047,
+   "len": 23
+  },
+  {
+   "file": "src-tauri/src/local.rs",
+   "fn": "detect_shells",
+   "line": 99,
+   "len": 23
+  },
+  {
+   "file": "src-tauri/src/external_edit.rs",
+   "fn": "launch",
+   "line": 885,
+   "len": 23
+  },
+  {
+   "file": "src/lib/updates.svelte.ts",
+   "fn": "downloadInBackground",
+   "line": 81,
+   "len": 22
+  },
+  {
+   "file": "src/lib/app.svelte.ts",
+   "fn": "addTab",
+   "line": 421,
+   "len": 22
+  },
+  {
+   "file": "src/lib/app.svelte.ts",
+   "fn": "restartPane",
+   "line": 907,
+   "len": 22
+  },
+  {
+   "file": "src/components/CommandPalette.svelte",
+   "fn": "fuzzyScore",
+   "line": 60,
+   "len": 22
+  },
+  {
+   "file": "src/components/CommandPalette.svelte",
+   "fn": "onInputKeyDown",
+   "line": 349,
+   "len": 22
+  },
+  {
+   "file": "src/components/fm/highlight.ts",
+   "fn": "highlight",
+   "line": 67,
+   "len": 22
+  },
+  {
+   "file": "src-tauri/src/totp.rs",
+   "fn": "hmac_sha1",
+   "line": 173,
+   "len": 22
+  },
+  {
+   "file": "src-tauri/src/telnet.rs",
+   "fn": "spawn",
+   "line": 431,
+   "len": 22
+  },
+  {
+   "file": "src-tauri/src/sshconfig.rs",
+   "fn": "glob",
+   "line": 366,
+   "len": 22
+  },
+  {
+   "file": "src-tauri/src/sftp.rs",
+   "fn": "take",
+   "line": 139,
+   "len": 22
+  },
+  {
+   "file": "src-tauri/src/sftp.rs",
+   "fn": "is_self_copy",
+   "line": 2187,
+   "len": 22
+  },
+  {
+   "file": "src-tauri/src/session_log.rs",
+   "fn": "session_log_start",
+   "line": 129,
+   "len": 22
+  },
+  {
+   "file": "src-tauri/src/importers.rs",
+   "fn": "merge_filezilla_hosts",
+   "line": 121,
+   "len": 22
+  },
+  {
+   "file": "src-tauri/src/importers.rs",
+   "fn": "import_mobaxterm",
+   "line": 209,
+   "len": 22
+  },
+  {
+   "file": "src/components/SshConfigImport.svelte",
+   "fn": "pickFile",
+   "line": 163,
+   "len": 21
+  },
+  {
+   "file": "src/components/FileManager.svelte",
+   "fn": "differences",
+   "line": 8,
+   "len": 21
+  },
+  {
+   "file": "src/components/FileManager.svelte",
+   "fn": "requestOsUpload",
+   "line": 224,
+   "len": 21
+  },
+  {
+   "file": "src/components/fm/TextEditor.svelte",
+   "fn": "onTextareaKeydown",
+   "line": 283,
+   "len": 21
+  },
+  {
+   "file": "src/components/fm/FilePane.svelte",
+   "fn": "doDelete",
+   "line": 755,
+   "len": 21
+  },
+  {
+   "file": "src-tauri/src/vault.rs",
+   "fn": "seal",
+   "line": 207,
+   "len": 21
+  },
+  {
+   "file": "src-tauri/src/sshconfig.rs",
+   "fn": "parse_config",
+   "line": 75,
+   "len": 21
+  },
+  {
+   "file": "src-tauri/src/sshconfig.rs",
+   "fn": "include",
+   "line": 163,
+   "len": 21
+  },
+  {
+   "file": "src-tauri/src/sftp.rs",
+   "fn": "evict_if_dead",
+   "line": 202,
+   "len": 21
+  },
+  {
+   "file": "src-tauri/src/sftp.rs",
+   "fn": "transfer_rebind_conn",
+   "line": 2453,
+   "len": 21
+  },
+  {
+   "file": "src-tauri/src/keygen.rs",
+   "fn": "ssh_keygen",
+   "line": 131,
+   "len": 21
+  },
+  {
+   "file": "src-tauri/src/importers.rs",
+   "fn": "decode_ini_bytes",
+   "line": 54,
+   "len": 21
+  },
+  {
+   "file": "src-tauri/src/importers.rs",
+   "fn": "decode_reg_bytes",
+   "line": 232,
+   "len": 21
+  },
+  {
+   "file": "src-tauri/src/importers.rs",
+   "fn": "unescape_reg_str",
+   "line": 859,
+   "len": 21
+  },
+  {
+   "file": "src-tauri/src/ftp.rs",
+   "fn": "ftp_remove",
+   "line": 950,
+   "len": 21
+  },
+  {
+   "file": "src-tauri/src/fs_local.rs",
+   "fn": "fs_remove",
+   "line": 120,
+   "len": 21
+  },
+  {
+   "file": "src-tauri/src/forward.rs",
+   "fn": "open_direct",
+   "line": 528,
+   "len": 21
+  },
+  {
+   "file": "src-tauri/src/external_edit.rs",
+   "fn": "drop_conn",
+   "line": 129,
+   "len": 21
+  },
+  {
+   "file": "src-tauri/src/external_edit.rs",
+   "fn": "external_edit_stop",
+   "line": 335,
+   "len": 21
+  },
+  {
+   "file": "src-tauri/src/external_edit.rs",
+   "fn": "draft_text",
+   "line": 366,
+   "len": 21
+  },
+  {
+   "file": "src/lib/transfers.svelte.ts",
+   "fn": "cancelTransfer",
+   "line": 176,
+   "len": 20
+  },
+  {
+   "file": "src/lib/snippets.ts",
+   "fn": "parseSnippets",
+   "line": 19,
+   "len": 20
+  },
+  {
+   "file": "src/lib/app.svelte.ts",
+   "fn": "closeTab",
+   "line": 606,
+   "len": 20
+  },
+  {
+   "file": "src/lib/app.svelte.ts",
+   "fn": "attachConn",
+   "line": 1266,
+   "len": 20
+  },
+  {
+   "file": "src/components/TerminalTab.svelte",
+   "fn": "installPublicKey",
+   "line": 143,
+   "len": 20
+  },
+  {
+   "file": "src-tauri/src/totp.rs",
+   "fn": "decode_base32",
+   "line": 89,
+   "len": 20
+  },
+  {
+   "file": "src-tauri/src/stats.rs",
+   "fn": "unescape_mount",
+   "line": 272,
+   "len": 20
+  },
+  {
+   "file": "src-tauri/src/ssh.rs",
+   "fn": "matches_hashed_host",
+   "line": 238,
+   "len": 20
+  },
+  {
+   "file": "src-tauri/src/ssh.rs",
+   "fn": "stored_secret",
+   "line": 713,
+   "len": 20
+  },
+  {
+   "file": "src-tauri/src/sftp.rs",
+   "fn": "sftp_chown",
+   "line": 587,
+   "len": 20
+  },
+  {
+   "file": "src-tauri/src/local.rs",
+   "fn": "parse_wsl_list",
+   "line": 231,
+   "len": 20
+  },
+  {
+   "file": "src-tauri/src/ftp.rs",
+   "fn": "ftp_download",
+   "line": 1012,
+   "len": 20
+  },
+  {
+   "file": "src/lib/theme-reveal.ts",
+   "fn": "waveFrames",
+   "line": 8,
+   "len": 19
+  },
+  {
+   "file": "src/lib/externalEdits.svelte.ts",
+   "fn": "openExternal",
+   "line": 71,
+   "len": 19
+  },
+  {
+   "file": "src/lib/app.svelte.ts",
+   "fn": "quickConnect",
+   "line": 549,
+   "len": 19
+  },
+  {
+   "file": "src/lib/app.svelte.ts",
+   "fn": "splitPane",
+   "line": 717,
+   "len": 19
+  },
+  {
+   "file": "src/lib/app.svelte.ts",
+   "fn": "setSource",
+   "line": 963,
+   "len": 19
+  },
+  {
+   "file": "src/components/TerminalPane.svelte",
+   "fn": "find",
+   "line": 299,
+   "len": 19
+  },
+  {
+   "file": "src/components/fm/util.ts",
+   "fn": "formatSize",
+   "line": 109,
+   "len": 19
+  },
+  {
+   "file": "src/components/fm/highlight.ts",
+   "fn": "highlightLines",
+   "line": 91,
+   "len": 19
+  },
+  {
+   "file": "src-tauri/src/ssh.rs",
+   "fn": "ssh_default_keys",
+   "line": 1772,
+   "len": 19
+  },
+  {
+   "file": "src-tauri/src/sftp.rs",
+   "fn": "sftp_drag_prepare",
+   "line": 2554,
+   "len": 19
+  },
+  {
+   "file": "src-tauri/src/session_log.rs",
+   "fn": "tee",
+   "line": 57,
+   "len": 19
+  },
+  {
+   "file": "src-tauri/src/importers.rs",
+   "fn": "xml_tag_text",
+   "line": 325,
+   "len": 19
+  },
+  {
+   "file": "src-tauri/src/ftp.rs",
+   "fn": "ftp_rename",
+   "line": 929,
+   "len": 19
+  },
+  {
+   "file": "src-tauri/src/external_edit.rs",
+   "fn": "rebind_conn",
+   "line": 152,
+   "len": 19
+  },
+  {
+   "file": "src/lib/notify.ts",
+   "fn": "ensurePermission",
+   "line": 15,
+   "len": 18
+  },
+  {
+   "file": "src/lib/app.svelte.ts",
+   "fn": "closeHiddenPanes",
+   "line": 770,
+   "len": 18
+  },
+  {
+   "file": "src/lib/app.svelte.ts",
+   "fn": "connectProfile",
+   "line": 944,
+   "len": 18
+  },
+  {
+   "file": "src/lib/app.svelte.ts",
+   "fn": "runSnippet",
+   "line": 1079,
+   "len": 18
+  },
+  {
+   "file": "src/components/ForwardsView.svelte",
+   "fn": "start",
+   "line": 88,
+   "len": 18
+  },
+  {
+   "file": "src/components/fm/util.ts",
+   "fn": "parentPath",
+   "line": 62,
+   "len": 18
+  },
+  {
+   "file": "src-tauri/src/vault.rs",
+   "fn": "new",
+   "line": 592,
+   "len": 18
+  },
+  {
+   "file": "src-tauri/src/vault.rs",
+   "fn": "init",
+   "line": 1000,
+   "len": 18
+  },
+  {
+   "file": "src-tauri/src/totp.rs",
+   "fn": "percent_decode",
+   "line": 21,
+   "len": 18
+  },
+  {
+   "file": "src-tauri/src/stats.rs",
+   "fn": "parse_net",
+   "line": 238,
+   "len": 18
+  },
+  {
+   "file": "src-tauri/src/sftp.rs",
+   "fn": "init",
+   "line": 96,
+   "len": 18
+  },
+  {
+   "file": "src-tauri/src/sftp.rs",
+   "fn": "run_transfer",
+   "line": 1391,
+   "len": 18
+  },
+  {
+   "file": "src-tauri/src/keygen.rs",
+   "fn": "write_new_file",
+   "line": 111,
+   "len": 18
+  },
+  {
+   "file": "src-tauri/src/importers.rs",
+   "fn": "xml_attr",
+   "line": 416,
+   "len": 18
+  },
+  {
+   "file": "src-tauri/src/importers.rs",
+   "fn": "percent_decode",
+   "line": 831,
+   "len": 18
+  },
+  {
+   "file": "src-tauri/src/ftp.rs",
+   "fn": "ftp_list",
+   "line": 894,
+   "len": 18
+  },
+  {
+   "file": "src-tauri/src/ftp.rs",
+   "fn": "ftp_write_text",
+   "line": 992,
+   "len": 18
+  },
+  {
+   "file": "src/lib/app.svelte.ts",
+   "fn": "vaultLocked",
+   "line": 295,
+   "len": 17
+  },
+  {
+   "file": "src/lib/app.svelte.ts",
+   "fn": "loadSnippets",
+   "line": 330,
+   "len": 17
+  },
+  {
+   "file": "src/lib/app.svelte.ts",
+   "fn": "confirmCloseTabs",
+   "line": 588,
+   "len": 17
+  },
+  {
+   "file": "src/lib/app.svelte.ts",
+   "fn": "connectTab",
+   "line": 1161,
+   "len": 17
+  },
+  {
+   "file": "src/lib/app.svelte.ts",
+   "fn": "restoreSources",
+   "line": 1619,
+   "len": 17
+  },
+  {
+   "file": "src/components/ContextMenu.svelte",
+   "fn": "onkeydown",
+   "line": 38,
+   "len": 17
+  },
+  {
+   "file": "src/components/fm/FilePane.svelte",
+   "fn": "openPreview",
+   "line": 330,
+   "len": 17
+  },
+  {
+   "file": "src/components/fm/FilePane.svelte",
+   "fn": "extract",
+   "line": 404,
+   "len": 17
+  },
+  {
+   "file": "src/components/fm/FilePane.svelte",
+   "fn": "scrollTo",
+   "line": 442,
+   "len": 17
+  },
+  {
+   "file": "src/components/fm/ExternalEditList.svelte",
+   "fn": "saveReview",
+   "line": 87,
+   "len": 17
+  },
+  {
+   "file": "src/components/fm/ChmodDialog.svelte",
+   "fn": "apply",
+   "line": 49,
+   "len": 17
+  },
+  {
+   "file": "src-tauri/src/term.rs",
+   "fn": "wait_event",
+   "line": 160,
+   "len": 17
+  },
+  {
+   "file": "src-tauri/src/stats.rs",
+   "fn": "read_output",
+   "line": 118,
+   "len": 17
+  },
+  {
+   "file": "src-tauri/src/ssh.rs",
+   "fn": "revoked_keys",
+   "line": 315,
+   "len": 17
+  },
+  {
+   "file": "src-tauri/src/ssh.rs",
+   "fn": "user_known_hosts",
+   "line": 363,
+   "len": 17
+  },
+  {
+   "file": "src-tauri/src/ssh.rs",
+   "fn": "ssh_auth_respond",
+   "line": 1831,
+   "len": 17
+  },
+  {
+   "file": "src-tauri/src/ssh.rs",
+   "fn": "open_sftp_channel",
+   "line": 2085,
+   "len": 17
+  },
+  {
+   "file": "src-tauri/src/lib.rs",
+   "fn": "open_external_url",
+   "line": 192,
+   "len": 17
+  },
+  {
+   "file": "src-tauri/src/ftp.rs",
+   "fn": "ftp_read_text",
+   "line": 973,
+   "len": 17
+  },
+  {
+   "file": "src-tauri/src/forward.rs",
+   "fn": "drop",
+   "line": 90,
+   "len": 17
+  },
+  {
+   "file": "src-tauri/src/external_edit.rs",
+   "fn": "upload",
+   "line": 491,
+   "len": 17
+  },
+  {
+   "file": "src/lib/app.svelte.ts",
+   "fn": "saveTabAsProfile",
+   "line": 570,
+   "len": 16
+  },
+  {
+   "file": "src/lib/app.svelte.ts",
+   "fn": "startSessionLog",
+   "line": 1470,
+   "len": 16
+  },
+  {
+   "file": "src/components/launchItems.ts",
+   "fn": "launchItems",
+   "line": 9,
+   "len": 16
+  },
+  {
+   "file": "src/components/ForwardsView.svelte",
+   "fn": "saveToProfile",
+   "line": 71,
+   "len": 16
+  },
+  {
+   "file": "src/components/FileManager.svelte",
+   "fn": "decide",
+   "line": 49,
+   "len": 16
+  },
+  {
+   "file": "src/components/fm/ExternalEditList.svelte",
+   "fn": "loadReview",
+   "line": 70,
+   "len": 16
+  },
+  {
+   "file": "src-tauri/src/vault.rs",
+   "fn": "ensure_private_dir",
+   "line": 320,
+   "len": 16
+  },
+  {
+   "file": "src-tauri/src/vault.rs",
+   "fn": "vault_unlock_remembered",
+   "line": 1172,
+   "len": 16
+  },
+  {
+   "file": "src-tauri/src/types.rs",
+   "fn": "fields",
+   "line": 92,
+   "len": 16
+  },
+  {
+   "file": "src-tauri/src/ssh.rs",
+   "fn": "host_status",
+   "line": 391,
+   "len": 16
+  },
+  {
+   "file": "src-tauri/src/sftp.rs",
+   "fn": "is_protected_remove_path",
+   "line": 347,
+   "len": 16
+  },
+  {
+   "file": "src-tauri/src/sftp.rs",
+   "fn": "read_bytes_capped",
+   "line": 686,
+   "len": 16
+  },
+  {
+   "file": "src-tauri/src/sftp.rs",
+   "fn": "cleanup_part",
+   "line": 2434,
+   "len": 16
+  },
+  {
+   "file": "src-tauri/src/sftp.rs",
+   "fn": "sftp_drag_start",
+   "line": 2605,
+   "len": 16
+  },
+  {
+   "file": "src-tauri/src/external_edit.rs",
+   "fn": "hash_file",
+   "line": 511,
+   "len": 16
+  },
+  {
+   "file": "src/lib/transfers.svelte.ts",
+   "fn": "pauseTransfer",
+   "line": 198,
+   "len": 15
+  },
+  {
+   "file": "src/lib/app.svelte.ts",
+   "fn": "initVault",
+   "line": 255,
+   "len": 15
+  },
+  {
+   "file": "src/lib/app.svelte.ts",
+   "fn": "duplicateTab",
+   "line": 653,
+   "len": 15
+  },
+  {
+   "file": "src/components/TerminalPane.svelte",
+   "fn": "isOverPane",
+   "line": 389,
+   "len": 15
+  },
+  {
+   "file": "src/components/TabBar.svelte",
+   "fn": "openMenu",
+   "line": 143,
+   "len": 15
+  },
+  {
+   "file": "src/components/ProfileDialog.svelte",
+   "fn": "generateKey",
+   "line": 162,
+   "len": 15
+  },
+  {
+   "file": "src/components/fm/FilePane.svelte",
+   "fn": "goHome",
+   "line": 232,
+   "len": 15
+  },
+  {
+   "file": "src-tauri/src/totp.rs",
+   "fn": "generate_at",
+   "line": 196,
+   "len": 15
+  },
+  {
+   "file": "src-tauri/src/telnet.rs",
+   "fn": "encode_naws",
+   "line": 52,
+   "len": 15
+  },
+  {
+   "file": "src-tauri/src/sshconfig.rs",
+   "fn": "expand_tokens",
+   "line": 344,
+   "len": 15
+  },
+  {
+   "file": "src-tauri/src/sftp.rs",
+   "fn": "sftp_chmod",
+   "line": 570,
+   "len": 15
+  },
+  {
+   "file": "src-tauri/src/sftp.rs",
+   "fn": "sftp_symlink",
+   "line": 622,
+   "len": 15
+  },
+  {
+   "file": "src-tauri/src/sftp.rs",
+   "fn": "check_exec_status",
+   "line": 813,
+   "len": 15
+  },
+  {
+   "file": "src-tauri/src/session_log.rs",
+   "fn": "write_chunk",
+   "line": 41,
+   "len": 15
+  },
+  {
+   "file": "src-tauri/src/session_log.rs",
+   "fn": "stop_detached",
+   "line": 245,
+   "len": 15
+  },
+  {
+   "file": "src-tauri/src/session_log.rs",
+   "fn": "stop_all",
+   "line": 274,
+   "len": 15
+  },
+  {
+   "file": "src-tauri/src/external_edit.rs",
+   "fn": "download",
+   "line": 473,
+   "len": 15
+  },
+  {
+   "file": "src-tauri/src/external_edit.rs",
+   "fn": "check_stamp",
+   "line": 546,
+   "len": 15
+  },
+  {
+   "file": "src-tauri/src/external_edit.rs",
+   "fn": "default_text_editor",
+   "line": 653,
+   "len": 15
+  },
+  {
+   "file": "src/lib/app.svelte.ts",
+   "fn": "loadProfiles",
+   "line": 364,
+   "len": 14
+  },
+  {
+   "file": "src/lib/app.svelte.ts",
+   "fn": "setLayout",
+   "line": 742,
+   "len": 14
+  },
+  {
+   "file": "src/lib/app.svelte.ts",
+   "fn": "closePane",
+   "line": 789,
+   "len": 14
+  },
+  {
+   "file": "src/lib/app.svelte.ts",
+   "fn": "pause",
+   "line": 1391,
+   "len": 14
+  },
+  {
+   "file": "src/components/TerminalPane.svelte",
+   "fn": "paste",
+   "line": 471,
+   "len": 14
+  },
+  {
+   "file": "src/components/Sidebar.svelte",
+   "fn": "remove",
+   "line": 263,
+   "len": 14
+  },
+  {
+   "file": "src/components/security/SecuritySettings.svelte",
+   "fn": "toggleRemember",
+   "line": 75,
+   "len": 14
+  },
+  {
+   "file": "src/components/security/ResetVaultDialog.svelte",
+   "fn": "submit",
+   "line": 19,
+   "len": 14
+  },
+  {
+   "file": "src/components/security/KnownHostsDialog.svelte",
+   "fn": "remove",
+   "line": 56,
+   "len": 14
+  },
+  {
+   "file": "src/components/fm/TextEditor.svelte",
+   "fn": "jumpToMatch",
+   "line": 254,
+   "len": 14
+  },
+  {
+   "file": "src/components/fm/FilePane.svelte",
+   "fn": "compress",
+   "line": 379,
+   "len": 14
+  },
+  {
+   "file": "src-tauri/src/vault.rs",
+   "fn": "import",
+   "line": 900,
+   "len": 14
+  },
+  {
+   "file": "src-tauri/src/vault.rs",
+   "fn": "with_fail_delay",
+   "line": 1067,
+   "len": 14
+  },
+  {
+   "file": "src-tauri/src/telnet.rs",
+   "fn": "write",
+   "line": 263,
+   "len": 14
+  },
+  {
+   "file": "src-tauri/src/ssh.rs",
+   "fn": "insert_pending",
+   "line": 209,
+   "len": 14
+  },
+  {
+   "file": "src-tauri/src/ssh.rs",
+   "fn": "check_server_key",
+   "line": 470,
+   "len": 14
+  },
+  {
+   "file": "src-tauri/src/ssh.rs",
+   "fn": "close_conn",
+   "line": 647,
+   "len": 14
+  },
+  {
+   "file": "src-tauri/src/ssh.rs",
+   "fn": "ssh_connect",
+   "line": 1368,
+   "len": 14
+  },
+  {
+   "file": "src-tauri/src/sftp.rs",
+   "fn": "replace",
+   "line": 1208,
+   "len": 14
+  },
+  {
+   "file": "src-tauri/src/serial.rs",
+   "fn": "serial_ports",
+   "line": 20,
+   "len": 14
+  },
+  {
+   "file": "src-tauri/src/local.rs",
+   "fn": "resize",
+   "line": 330,
+   "len": 14
+  },
+  {
+   "file": "src-tauri/src/lib.rs",
+   "fn": "set_start_minimized",
+   "line": 84,
+   "len": 14
+  },
+  {
+   "file": "src-tauri/src/keygen.rs",
+   "fn": "expand_tilde",
+   "line": 84,
+   "len": 14
+  },
+  {
+   "file": "src-tauri/src/importers.rs",
+   "fn": "default_filezilla_dir",
+   "line": 96,
+   "len": 14
+  },
+  {
+   "file": "src-tauri/src/ftp.rs",
+   "fn": "is_protected_remove_path",
+   "line": 247,
+   "len": 14
+  },
+  {
+   "file": "src-tauri/src/ftp.rs",
+   "fn": "parse_list_output",
+   "line": 488,
+   "len": 14
+  },
+  {
+   "file": "src-tauri/src/ftp.rs",
+   "fn": "ftp_disconnect",
+   "line": 864,
+   "len": 14
+  },
+  {
+   "file": "src-tauri/src/fs_local.rs",
+   "fn": "list_drives",
+   "line": 18,
+   "len": 14
+  },
+  {
+   "file": "src-tauri/src/forward.rs",
+   "fn": "serve_socks",
+   "line": 648,
+   "len": 14
+  },
+  {
+   "file": "src-tauri/src/external_edit.rs",
+   "fn": "launch_command",
+   "line": 909,
+   "len": 14
+  },
+  {
+   "file": "src/lib/updates.svelte.ts",
+   "fn": "autoCheck",
+   "line": 66,
+   "len": 13
+  },
+  {
+   "file": "src/lib/transfers.svelte.ts",
+   "fn": "listenProgress",
+   "line": 76,
+   "len": 13
+  },
+  {
+   "file": "src/lib/transfers.svelte.ts",
+   "fn": "pauseConnTransfers",
+   "line": 262,
+   "len": 13
+  },
+  {
+   "file": "src/lib/transfers.svelte.ts",
+   "fn": "dropConnTransfers",
+   "line": 289,
+   "len": 13
+  },
+  {
+   "file": "src/lib/app.svelte.ts",
+   "fn": "vaultOpened",
+   "line": 272,
+   "len": 13
+  },
+  {
+   "file": "src/lib/app.svelte.ts",
+   "fn": "resetVault",
+   "line": 314,
+   "len": 13
+  },
+  {
+   "file": "src/lib/app.svelte.ts",
+   "fn": "saveSnippets",
+   "line": 348,
+   "len": 13
+  },
+  {
+   "file": "src/components/TerminalTab.svelte",
+   "fn": "openLogMenu",
+   "line": 50,
+   "len": 13
+  },
+  {
+   "file": "src/components/TerminalTab.svelte",
+   "fn": "openHiddenMenu",
+   "line": 65,
+   "len": 13
+  },
+  {
+   "file": "src/components/SshConfigImport.svelte",
+   "fn": "mapHosts",
+   "line": 94,
+   "len": 13
+  },
+  {
+   "file": "src/components/Sidebar.svelte",
+   "fn": "resizeKey",
+   "line": 142,
+   "len": 13
+  },
+  {
+   "file": "src/components/FileManager.svelte",
+   "fn": "requestTransfer",
+   "line": 210,
+   "len": 13
+  },
+  {
+   "file": "src/components/security/SecuritySettings.svelte",
+   "fn": "pickVaultDir",
+   "line": 50,
+   "len": 13
+  },
+  {
+   "file": "src/components/fm/TransferList.svelte",
+   "fn": "detail",
+   "line": 50,
+   "len": 13
+  },
+  {
+   "file": "src/components/fm/TextEditor.svelte",
+   "fn": "onkeydown",
+   "line": 269,
+   "len": 13
+  },
+  {
+   "file": "src/components/fm/FilePane.svelte",
+   "fn": "runFind",
+   "line": 354,
+   "len": 13
+  },
+  {
+   "file": "src-tauri/src/vault.rs",
+   "fn": "validate_snippet",
+   "line": 393,
+   "len": 13
+  },
+  {
+   "file": "src-tauri/src/vault.rs",
+   "fn": "validate_snippets",
+   "line": 407,
+   "len": 13
+  },
+  {
+   "file": "src-tauri/src/vault.rs",
+   "fn": "vault_change_password",
+   "line": 1132,
+   "len": 13
+  },
+  {
+   "file": "src-tauri/src/telnet.rs",
+   "fn": "resize",
+   "line": 278,
+   "len": 13
+  },
+  {
+   "file": "src-tauri/src/ssh.rs",
+   "fn": "classify",
+   "line": 340,
+   "len": 13
+  },
+  {
+   "file": "src-tauri/src/ssh.rs",
+   "fn": "open_agent_stream",
+   "line": 625,
+   "len": 13
+  },
+  {
+   "file": "src-tauri/src/ssh.rs",
+   "fn": "validated",
+   "line": 1033,
+   "len": 13
+  },
+  {
+   "file": "src-tauri/src/sftp.rs",
+   "fn": "sftp_read_text",
+   "line": 639,
+   "len": 13
+  },
+  {
+   "file": "src-tauri/src/sftp.rs",
+   "fn": "shell_quote",
+   "line": 749,
+   "len": 13
+  },
+  {
+   "file": "src-tauri/src/local.rs",
+   "fn": "shell_info",
+   "line": 25,
+   "len": 13
+  },
+  {
+   "file": "src-tauri/src/lib.rs",
+   "fn": "validate_external_url",
+   "line": 177,
+   "len": 13
+  },
+  {
+   "file": "src-tauri/src/keygen.rs",
+   "fn": "shell_quote",
+   "line": 70,
+   "len": 13
+  },
+  {
+   "file": "src-tauri/src/importers.rs",
+   "fn": "import_winscp",
+   "line": 194,
+   "len": 13
+  },
+  {
+   "file": "src-tauri/src/importers.rs",
+   "fn": "import_putty",
+   "line": 265,
+   "len": 13
+  },
+  {
+   "file": "src-tauri/src/importers.rs",
+   "fn": "strip_xml_comments",
+   "line": 596,
+   "len": 13
+  },
+  {
+   "file": "src-tauri/src/ftp.rs",
+   "fn": "verify_tls12_signature",
+   "line": 129,
+   "len": 13
+  },
+  {
+   "file": "src-tauri/src/ftp.rs",
+   "fn": "verify_tls13_signature",
+   "line": 143,
+   "len": 13
+  },
+  {
+   "file": "src-tauri/src/ftp.rs",
+   "fn": "ftp_mkdir",
+   "line": 914,
+   "len": 13
+  },
+  {
+   "file": "src-tauri/src/fs_local.rs",
+   "fn": "fs_read_text",
+   "line": 143,
+   "len": 13
+  },
+  {
+   "file": "src/lib/transfers.svelte.ts",
+   "fn": "pump",
+   "line": 120,
+   "len": 12
+  },
+  {
+   "file": "src/lib/settings.svelte.ts",
+   "fn": "applyTheme",
+   "line": 203,
+   "len": 12
+  },
+  {
+   "file": "src/lib/i18n.svelte.ts",
+   "fn": "rich",
+   "line": 80,
+   "len": 12
+  },
+  {
+   "file": "src/lib/i18n.svelte.ts",
+   "fn": "translateError",
+   "line": 121,
+   "len": 12
+  },
+  {
+   "file": "src/lib/app.svelte.ts",
+   "fn": "unlockRemembered",
+   "line": 242,
+   "len": 12
+  },
+  {
+   "file": "src/lib/app.svelte.ts",
+   "fn": "paneWait",
+   "line": 1306,
+   "len": 12
+  },
+  {
+   "file": "src/components/TerminalPane.svelte",
+   "fn": "refit",
+   "line": 363,
+   "len": 12
+  },
+  {
+   "file": "src/components/TabBar.svelte",
+   "fn": "onWindowPointerUp",
+   "line": 113,
+   "len": 12
+  },
+  {
+   "file": "src/components/SshConfigImport.svelte",
+   "fn": "switchSource",
+   "line": 71,
+   "len": 12
+  },
+  {
+   "file": "src/components/Sidebar.svelte",
+   "fn": "loadSerialPorts",
+   "line": 188,
+   "len": 12
+  },
+  {
+   "file": "src/components/SettingsDialog.svelte",
+   "fn": "toggleAutostart",
+   "line": 47,
+   "len": 12
+  },
+  {
+   "file": "src/components/ServerStats.svelte",
+   "fn": "uptime",
+   "line": 104,
+   "len": 12
+  },
+  {
+   "file": "src/components/ProfileDialog.svelte",
+   "fn": "createsJumpCycle",
+   "line": 201,
+   "len": 12
+  },
+  {
+   "file": "src/components/ProfileDialog.svelte",
+   "fn": "browseCert",
+   "line": 286,
+   "len": 12
+  },
+  {
+   "file": "src/components/FileManager.svelte",
+   "fn": "mirror",
+   "line": 130,
+   "len": 12
+  },
+  {
+   "file": "src/components/FileManager.svelte",
+   "fn": "withLocalMeta",
+   "line": 279,
+   "len": 12
+  },
+  {
+   "file": "src/components/security/SecuritySettings.svelte",
+   "fn": "pickExport",
+   "line": 105,
+   "len": 12
+  },
+  {
+   "file": "src/components/security/KnownHostsDialog.svelte",
+   "fn": "load",
+   "line": 29,
+   "len": 12
+  },
+  {
+   "file": "src/components/fm/util.ts",
+   "fn": "relativeParts",
+   "line": 48,
+   "len": 12
+  },
+  {
+   "file": "src/components/fm/TextEditor.svelte",
+   "fn": "openFind",
+   "line": 236,
+   "len": 12
+  },
+  {
+   "file": "src/components/fm/FilePane.svelte",
+   "fn": "onWindowPointerUp",
+   "line": 888,
+   "len": 12
+  },
+  {
+   "file": "src/components/fm/FilePane.svelte",
+   "fn": "paneAttachment",
+   "line": 911,
+   "len": 12
+  },
+  {
+   "file": "src-tauri/src/vault.rs",
+   "fn": "apply_known_hosts",
+   "line": 1053,
+   "len": 12
+  },
+  {
+   "file": "src-tauri/src/types.rs",
+   "fn": "union",
+   "line": 110,
+   "len": 12
+  },
+  {
+   "file": "src-tauri/src/term.rs",
+   "fn": "build",
+   "line": 121,
+   "len": 12
+  },
+  {
+   "file": "src-tauri/src/telnet.rs",
+   "fn": "new",
+   "line": 92,
+   "len": 12
+  },
+  {
+   "file": "src-tauri/src/stats.rs",
+   "fn": "parse_users",
+   "line": 258,
+   "len": 12
+  },
+  {
+   "file": "src-tauri/src/sftp.rs",
+   "fn": "sftp_rename",
+   "line": 441,
+   "len": 12
+  },
+  {
+   "file": "src-tauri/src/sftp.rs",
+   "fn": "tar_compress_flag",
+   "line": 909,
+   "len": 12
+  },
+  {
+   "file": "src-tauri/src/sftp.rs",
+   "fn": "local_file_perms",
+   "line": 1072,
+   "len": 12
+  },
+  {
+   "file": "src-tauri/src/sftp.rs",
+   "fn": "transfer_discard",
+   "line": 2477,
+   "len": 12
+  },
+  {
+   "file": "src-tauri/src/session_log.rs",
+   "fn": "start",
+   "line": 152,
+   "len": 12
+  },
+  {
+   "file": "src-tauri/src/session_log.rs",
+   "fn": "stop",
+   "line": 261,
+   "len": 12
+  },
+  {
+   "file": "src-tauri/src/local.rs",
+   "fn": "local_open",
+   "line": 396,
+   "len": 12
+  },
+  {
+   "file": "src-tauri/src/ftp.rs",
+   "fn": "write_text_to",
+   "line": 609,
+   "len": 12
+  },
+  {
+   "file": "src-tauri/src/ftp.rs",
+   "fn": "ftp_home",
+   "line": 880,
+   "len": 12
+  },
+  {
+   "file": "src-tauri/src/forward.rs",
+   "fn": "serve_local",
+   "line": 550,
+   "len": 12
+  },
+  {
+   "file": "src-tauri/src/external_edit.rs",
+   "fn": "is_executable",
+   "line": 847,
+   "len": 12
+  },
+  {
+   "file": "src/lib/transfers.svelte.ts",
+   "fn": "clearFinished",
+   "line": 249,
+   "len": 11
+  },
+  {
+   "file": "src/lib/toast.svelte.ts",
+   "fn": "toast",
+   "line": 29,
+   "len": 11
+  },
+  {
+   "file": "src/lib/notify.ts",
+   "fn": "notifyCommandDone",
+   "line": 67,
+   "len": 11
+  },
+  {
+   "file": "src/lib/i18n.svelte.ts",
+   "fn": "fmtNumber",
+   "line": 93,
+   "len": 11
+  },
+  {
+   "file": "src/lib/i18n.svelte.ts",
+   "fn": "fmtDate",
+   "line": 105,
+   "len": 11
+  },
+  {
+   "file": "src/lib/app.svelte.ts",
+   "fn": "loadShells",
+   "line": 382,
+   "len": 11
+  },
+  {
+   "file": "src/lib/app.svelte.ts",
+   "fn": "launchInNewPane",
+   "line": 1036,
+   "len": 11
+  },
+  {
+   "file": "src/lib/app.svelte.ts",
+   "fn": "handleTermExit",
+   "line": 1287,
+   "len": 11
+  },
+  {
+   "file": "src/components/TerminalPane.svelte",
+   "fn": "showSearch",
+   "line": 325,
+   "len": 11
+  },
+  {
+   "file": "src/components/Sidebar.svelte",
+   "fn": "loadCollapsed",
+   "line": 32,
+   "len": 11
+  },
+  {
+   "file": "src/components/Sidebar.svelte",
+   "fn": "profileStatus",
+   "line": 80,
+   "len": 11
+  },
+  {
+   "file": "src/components/ProfileDialog.svelte",
+   "fn": "clearSecret",
+   "line": 385,
+   "len": 11
+  },
+  {
+   "file": "src/components/FileManager.svelte",
+   "fn": "pickUpload",
+   "line": 464,
+   "len": 11
+  },
+  {
+   "file": "src/components/security/SecuritySettings.svelte",
+   "fn": "resetVaultDir",
+   "line": 64,
+   "len": 11
+  },
+  {
+   "file": "src/components/fm/ExternalEditList.svelte",
+   "fn": "syncScroll",
+   "line": 31,
+   "len": 11
+  },
+  {
+   "file": "src-tauri/src/vault.rs",
+   "fn": "attempt",
+   "line": 1083,
+   "len": 11
+  },
+  {
+   "file": "src-tauri/src/vault.rs",
+   "fn": "vault_lock",
+   "line": 1119,
+   "len": 11
+  },
+  {
+   "file": "src-tauri/src/vault.rs",
+   "fn": "vault_remember",
+   "line": 1158,
+   "len": 11
+  },
+  {
+   "file": "src-tauri/src/vault.rs",
+   "fn": "hex_decode",
+   "line": 1234,
+   "len": 11
+  },
+  {
+   "file": "src-tauri/src/vault.rs",
+   "fn": "snippets_set",
+   "line": 1274,
+   "len": 11
+  },
+  {
+   "file": "src-tauri/src/term.rs",
+   "fn": "term_resize",
+   "line": 79,
+   "len": 11
+  },
+  {
+   "file": "src-tauri/src/term.rs",
+   "fn": "wait_until",
+   "line": 147,
+   "len": 11
+  },
+  {
+   "file": "src-tauri/src/telnet.rs",
+   "fn": "write_or_close",
+   "line": 297,
+   "len": 11
+  },
+  {
+   "file": "src-tauri/src/stats.rs",
+   "fn": "apply_rates",
+   "line": 342,
+   "len": 11
+  },
+  {
+   "file": "src-tauri/src/sshconfig.rs",
+   "fn": "host_matches",
+   "line": 331,
+   "len": 11
+  },
+  {
+   "file": "src-tauri/src/ssh.rs",
+   "fn": "stored_keys",
+   "line": 302,
+   "len": 11
+  },
+  {
+   "file": "src-tauri/src/ssh.rs",
+   "fn": "expand_tilde",
+   "line": 741,
+   "len": 11
+  },
+  {
+   "file": "src-tauri/src/sftp.rs",
+   "fn": "session_err",
+   "line": 188,
+   "len": 11
+  },
+  {
+   "file": "src-tauri/src/sftp.rs",
+   "fn": "sftp_err",
+   "line": 288,
+   "len": 11
+  },
+  {
+   "file": "src-tauri/src/sftp.rs",
+   "fn": "sftp_mkdir",
+   "line": 428,
+   "len": 11
+  },
+  {
+   "file": "src-tauri/src/sftp.rs",
+   "fn": "sftp_readlink",
+   "line": 609,
+   "len": 11
+  },
+  {
+   "file": "src-tauri/src/sftp.rs",
+   "fn": "apply_local_perms",
+   "line": 1086,
+   "len": 11
+  },
+  {
+   "file": "src-tauri/src/sftp.rs",
+   "fn": "validate_drag_names",
+   "line": 2541,
+   "len": 11
+  },
+  {
+   "file": "src-tauri/src/session_log.rs",
+   "fn": "finish_handle",
+   "line": 231,
+   "len": 11
+  },
+  {
+   "file": "src-tauri/src/serial.rs",
+   "fn": "write",
+   "line": 43,
+   "len": 11
+  },
+  {
+   "file": "src-tauri/src/profiles.rs",
+   "fn": "totp_set",
+   "line": 368,
+   "len": 11
+  },
+  {
+   "file": "src-tauri/src/local.rs",
+   "fn": "write",
+   "line": 318,
+   "len": 11
+  },
+  {
+   "file": "src-tauri/src/lib.rs",
+   "fn": "guard_locked",
+   "line": 246,
+   "len": 11
+  },
+  {
+   "file": "src-tauri/src/ftp.rs",
+   "fn": "drop_all",
+   "line": 76,
+   "len": 11
+  },
+  {
+   "file": "src-tauri/src/ftp.rs",
+   "fn": "emit_progress",
+   "line": 98,
+   "len": 11
+  },
+  {
+   "file": "src-tauri/src/forward.rs",
+   "fn": "enter",
+   "line": 76,
+   "len": 11
+  },
+  {
+   "file": "src-tauri/src/forward.rs",
+   "fn": "parse_bind_host",
+   "line": 229,
+   "len": 11
+  },
+  {
+   "file": "src-tauri/src/external_edit.rs",
+   "fn": "emit",
+   "line": 58,
+   "len": 11
+  },
+  {
+   "file": "src/lib/transfers.svelte.ts",
+   "fn": "rebindConnTransfers",
+   "line": 277,
+   "len": 10
+  },
+  {
+   "file": "src/lib/toast.svelte.ts",
+   "fn": "resumeToast",
+   "line": 49,
+   "len": 10
+  },
+  {
+   "file": "src/lib/notify.ts",
+   "fn": "p",
+   "line": 17,
+   "len": 10
+  },
+  {
+   "file": "src/lib/notify.ts",
+   "fn": "sendIfBackground",
+   "line": 35,
+   "len": 10
+  },
+  {
+   "file": "src/lib/notify.ts",
+   "fn": "notifyBell",
+   "line": 46,
+   "len": 10
+  },
+  {
+   "file": "src/lib/locales.ts",
+   "fn": "detectLocale",
+   "line": 24,
+   "len": 10
+  },
+  {
+   "file": "src/lib/app.svelte.ts",
+   "fn": "showPane",
+   "line": 758,
+   "len": 10
+  },
+  {
+   "file": "src/lib/app.svelte.ts",
+   "fn": "resizePanes",
+   "line": 822,
+   "len": 10
+  },
+  {
+   "file": "src/lib/app.svelte.ts",
+   "fn": "setMultiExec",
+   "line": 1054,
+   "len": 10
+  },
+  {
+   "file": "src/lib/app.svelte.ts",
+   "fn": "connectQuiet",
+   "line": 1414,
+   "len": 10
+  },
+  {
+   "file": "src/components/TerminalTab.svelte",
+   "fn": "openLauncher",
+   "line": 104,
+   "len": 10
+  },
+  {
+   "file": "src/components/TerminalTab.svelte",
+   "fn": "stop",
+   "line": 229,
+   "len": 10
+  },
+  {
+   "file": "src/components/Sidebar.svelte",
+   "fn": "duplicate",
+   "line": 252,
+   "len": 10
+  },
+  {
+   "file": "src/components/SettingsDialog.svelte",
+   "fn": "checkUpdatesNow",
+   "line": 158,
+   "len": 10
+  },
+  {
+   "file": "src/components/ServerStats.svelte",
+   "fn": "handleWindowKey",
+   "line": 140,
+   "len": 10
+  },
+  {
+   "file": "src/components/LockScreen.svelte",
+   "fn": "openRemembered",
+   "line": 41,
+   "len": 10
+  },
+  {
+   "file": "src/components/ForwardsView.svelte",
+   "fn": "load",
+   "line": 42,
+   "len": 10
+  },
+  {
+   "file": "src/components/ConnectDialogs.svelte",
+   "fn": "submitVars",
+   "line": 43,
+   "len": 10
+  },
+  {
+   "file": "src/components/fm/FilePane.svelte",
+   "fn": "onRowClick",
+   "line": 460,
+   "len": 10
+  },
+  {
+   "file": "src/components/fm/FilePane.svelte",
+   "fn": "dropTarget",
+   "line": 821,
+   "len": 10
+  },
+  {
+   "file": "src/components/fm/ExternalEditList.svelte",
+   "fn": "bindPane",
+   "line": 43,
+   "len": 10
+  },
+  {
+   "file": "src-tauri/src/vault.rs",
+   "fn": "empty",
+   "line": 131,
+   "len": 10
+  },
+  {
+   "file": "src-tauri/src/vault.rs",
+   "fn": "remove_if_exists",
+   "line": 372,
+   "len": 10
+  },
+  {
+   "file": "src-tauri/src/types.rs",
+   "fn": "tr_err",
+   "line": 64,
+   "len": 10
+  },
+  {
+   "file": "src-tauri/src/term.rs",
+   "fn": "collect",
+   "line": 135,
+   "len": 10
+  },
+  {
+   "file": "src-tauri/src/telnet.rs",
+   "fn": "escape_iac",
+   "line": 40,
+   "len": 10
+  },
+  {
+   "file": "src-tauri/src/sftp.rs",
+   "fn": "real_type",
+   "line": 365,
+   "len": 10
+  },
+  {
+   "file": "src-tauri/src/sftp.rs",
+   "fn": "sftp_home",
+   "line": 377,
+   "len": 10
+  },
+  {
+   "file": "src-tauri/src/sftp.rs",
+   "fn": "sftp_read_bytes",
+   "line": 733,
+   "len": 10
+  },
+  {
+   "file": "src-tauri/src/sftp.rs",
+   "fn": "write_part",
+   "line": 1349,
+   "len": 10
+  },
+  {
+   "file": "src-tauri/src/sftp.rs",
+   "fn": "start_desktop_drag",
+   "line": 2625,
+   "len": 10
+  },
+  {
+   "file": "src-tauri/src/serial.rs",
+   "fn": "validate_open_args",
+   "line": 68,
+   "len": 10
+  },
+  {
+   "file": "src-tauri/src/lib.rs",
+   "fn": "should_start_minimized",
+   "line": 99,
+   "len": 10
+  },
+  {
+   "file": "src-tauri/src/ftp.rs",
+   "fn": "verify_server_cert",
+   "line": 118,
+   "len": 10
+  },
+  {
+   "file": "src-tauri/src/ftp.rs",
+   "fn": "validate_host",
+   "line": 216,
+   "len": 10
+  },
+  {
+   "file": "src-tauri/src/ftp.rs",
+   "fn": "join_remote",
+   "line": 235,
+   "len": 10
+  },
+  {
+   "file": "src-tauri/src/ftp.rs",
+   "fn": "posix_perms_from_file",
+   "line": 277,
+   "len": 10
+  },
+  {
+   "file": "src-tauri/src/external_edit.rs",
+   "fn": "remove_dir",
+   "line": 117,
+   "len": 10
+  },
+  {
+   "file": "src-tauri/src/external_edit.rs",
+   "fn": "check_batch_launch",
+   "line": 874,
+   "len": 10
+  },
+  {
+   "file": "src/lib/transfers.svelte.ts",
+   "fn": "moveTransfer",
+   "line": 237,
+   "len": 9
+  },
+  {
+   "file": "src/lib/shell.ts",
+   "fn": "parseOsc7",
+   "line": 4,
+   "len": 9
+  },
+  {
+   "file": "src/lib/i18n.svelte.ts",
+   "fn": "t",
+   "line": 60,
+   "len": 9
+  },
+  {
+   "file": "src/lib/app.svelte.ts",
+   "fn": "validLayout",
+   "line": 153,
+   "len": 9
+  },
+  {
+   "file": "src/lib/app.svelte.ts",
+   "fn": "setPaneTerm",
+   "line": 848,
+   "len": 9
+  },
+  {
+   "file": "src/lib/app.svelte.ts",
+   "fn": "resetPane",
+   "line": 896,
+   "len": 9
+  },
+  {
+   "file": "src/lib/app.svelte.ts",
+   "fn": "run",
+   "line": 950,
+   "len": 9
+  },
+  {
+   "file": "src/lib/app.svelte.ts",
+   "fn": "toggleFavorite",
+   "line": 1133,
+   "len": 9
+  },
+  {
+   "file": "src/lib/app.svelte.ts",
+   "fn": "ask",
+   "line": 1762,
+   "len": 9
+  },
+  {
+   "file": "src/components/TabBar.svelte",
+   "fn": "tabIndexAt",
+   "line": 81,
+   "len": 9
+  },
+  {
+   "file": "src/components/TabBar.svelte",
+   "fn": "onWindowPointerMove",
+   "line": 103,
+   "len": 9
+  },
+  {
+   "file": "src/components/SshConfigImport.svelte",
+   "fn": "applyDefaultUser",
+   "line": 84,
+   "len": 9
+  },
+  {
+   "file": "src/components/ProfileDialog.svelte",
+   "fn": "copyPublicKey",
+   "line": 178,
+   "len": 9
+  },
+  {
+   "file": "src/components/FileManager.svelte",
+   "fn": "saveBookmarks",
+   "line": 168,
+   "len": 9
+  },
+  {
+   "file": "src/components/ConnectDialogs.svelte",
+   "fn": "submitInteractive",
+   "line": 33,
+   "len": 9
+  },
+  {
+   "file": "src/components/fm/highlight.ts",
+   "fn": "languageOf",
+   "line": 57,
+   "len": 9
+  },
+  {
+   "file": "src/components/fm/TextEditor.svelte",
+   "fn": "syncScroll",
+   "line": 79,
+   "len": 9
+  },
+  {
+   "file": "src/components/fm/FilePane.svelte",
+   "fn": "openEntry",
+   "line": 305,
+   "len": 9
+  },
+  {
+   "file": "src/components/fm/FilePane.svelte",
+   "fn": "validateName",
+   "line": 679,
+   "len": 9
+  },
+  {
+   "file": "src/components/fm/FilePane.svelte",
+   "fn": "onWindowKeydown",
+   "line": 901,
+   "len": 9
+  },
+  {
+   "file": "src/components/fm/ExternalEditList.svelte",
+   "fn": "copyDraft",
+   "line": 105,
+   "len": 9
+  },
+  {
+   "file": "src-tauri/src/vault.rs",
+   "fn": "derive",
+   "line": 163,
+   "len": 9
+  },
+  {
+   "file": "src-tauri/src/vault.rs",
+   "fn": "check_password",
+   "line": 301,
+   "len": 9
+  },
+  {
+   "file": "src-tauri/src/vault.rs",
+   "fn": "hex_encode",
+   "line": 1223,
+   "len": 9
+  },
+  {
+   "file": "src-tauri/src/telnet.rs",
+   "fn": "validate_open_args",
+   "line": 487,
+   "len": 9
+  },
+  {
+   "file": "src-tauri/src/sshconfig.rs",
+   "fn": "ssh_config_hosts",
+   "line": 22,
+   "len": 9
+  },
+  {
+   "file": "src-tauri/src/ssh.rs",
+   "fn": "disconnect",
+   "line": 147,
+   "len": 9
+  },
+  {
+   "file": "src-tauri/src/ssh.rs",
+   "fn": "finish",
+   "line": 1356,
+   "len": 9
+  },
+  {
+   "file": "src-tauri/src/sftp.rs",
+   "fn": "write_reviewed_text",
+   "line": 1027,
+   "len": 9
+  },
+  {
+   "file": "src-tauri/src/sftp.rs",
+   "fn": "sibling",
+   "line": 1107,
+   "len": 9
+  },
+  {
+   "file": "src-tauri/src/sftp.rs",
+   "fn": "emit",
+   "line": 1245,
+   "len": 9
+  },
+  {
+   "file": "src-tauri/src/sftp.rs",
+   "fn": "transfer_set_limits",
+   "line": 2492,
+   "len": 9
+  },
+  {
+   "file": "src-tauri/src/profiles.rs",
+   "fn": "listed",
+   "line": 331,
+   "len": 9
+  },
+  {
+   "file": "src-tauri/src/profiles.rs",
+   "fn": "delete",
+   "line": 357,
+   "len": 9
+  },
+  {
+   "file": "src-tauri/src/profiles.rs",
+   "fn": "get",
+   "line": 425,
+   "len": 9
+  },
+  {
+   "file": "src-tauri/src/keygen.rs",
+   "fn": "valid_key_name",
+   "line": 59,
+   "len": 9
+  },
+  {
+   "file": "src-tauri/src/keygen.rs",
+   "fn": "ensure_ssh_dir",
+   "line": 101,
+   "len": 9
+  },
+  {
+   "file": "src-tauri/src/importers.rs",
+   "fn": "read_text_capped",
+   "line": 76,
+   "len": 9
+  },
+  {
+   "file": "src-tauri/src/importers.rs",
+   "fn": "read_ini_text_capped",
+   "line": 86,
+   "len": 9
+  },
+  {
+   "file": "src-tauri/src/importers.rs",
+   "fn": "protocol_key",
+   "line": 111,
+   "len": 9
+  },
+  {
+   "file": "src-tauri/src/importers.rs",
+   "fn": "read_reg_text_capped",
+   "line": 254,
+   "len": 9
+  },
+  {
+   "file": "src-tauri/src/forward.rs",
+   "fn": "forward_list",
+   "line": 697,
+   "len": 9
+  },
+  {
+   "file": "src/App.svelte",
+   "fn": "blockBrowserKeys",
+   "line": 175,
+   "len": 8
+  },
+  {
+   "file": "src/lib/transfers.svelte.ts",
+   "fn": "resumeTransfer",
+   "line": 215,
+   "len": 8
+  },
+  {
+   "file": "src/lib/i18n.svelte.ts",
+   "fn": "getPluralRules",
+   "line": 44,
+   "len": 8
+  },
+  {
+   "file": "src/lib/externalEdits.svelte.ts",
+   "fn": "stopExternal",
+   "line": 91,
+   "len": 8
+  },
+  {
+   "file": "src/lib/app.svelte.ts",
+   "fn": "writeStore",
+   "line": 122,
+   "len": 8
+  },
+  {
+   "file": "src/lib/app.svelte.ts",
+   "fn": "shrink",
+   "line": 168,
+   "len": 8
+  },
+  {
+   "file": "src/lib/app.svelte.ts",
+   "fn": "loadRecent",
+   "line": 177,
+   "len": 8
+  },
+  {
+   "file": "src/lib/app.svelte.ts",
+   "fn": "canSplit",
+   "line": 694,
+   "len": 8
+  },
+  {
+   "file": "src/lib/app.svelte.ts",
+   "fn": "focusAdjacentPane",
+   "line": 838,
+   "len": 8
+  },
+  {
+   "file": "src/lib/app.svelte.ts",
+   "fn": "releaseConn",
+   "line": 1151,
+   "len": 8
+  },
+  {
+   "file": "src/lib/app.svelte.ts",
+   "fn": "loadSession",
+   "line": 1602,
+   "len": 8
+  },
+  {
+   "file": "src/components/TerminalTab.svelte",
+   "fn": "paneResizeKey",
+   "line": 210,
+   "len": 8
+  },
+  {
+   "file": "src/components/TerminalPane.svelte",
+   "fn": "xtermTheme",
+   "line": 233,
+   "len": 8
+  },
+  {
+   "file": "src/components/TabBar.svelte",
+   "fn": "commitRename",
+   "line": 65,
+   "len": 8
+  },
+  {
+   "file": "src/components/SnippetsPanel.svelte",
+   "fn": "persist",
+   "line": 39,
+   "len": 8
+  },
+  {
+   "file": "src/components/SnippetsPanel.svelte",
+   "fn": "handleRun",
+   "line": 67,
+   "len": 8
+  },
+  {
+   "file": "src/components/SettingsDialog.svelte",
+   "fn": "browseEditor",
+   "line": 169,
+   "len": 8
+  },
+  {
+   "file": "src/components/ProfileDialog.svelte",
+   "fn": "browse",
+   "line": 277,
+   "len": 8
+  },
+  {
+   "file": "src/components/ForwardsView.svelte",
+   "fn": "stop",
+   "line": 107,
+   "len": 8
+  },
+  {
+   "file": "src/components/ForwardsView.svelte",
+   "fn": "copyAddr",
+   "line": 124,
+   "len": 8
+  },
+  {
+   "file": "src/components/FileManager.svelte",
+   "fn": "uniqueName",
+   "line": 39,
+   "len": 8
+  },
+  {
+   "file": "src/components/FileManager.svelte",
+   "fn": "openBookmark",
+   "line": 178,
+   "len": 8
+  },
+  {
+   "file": "src/components/FileManager.svelte",
+   "fn": "downloadIntoFolder",
+   "line": 455,
+   "len": 8
+  },
+  {
+   "file": "src/components/FileManager.svelte",
+   "fn": "isOverRemoteBox",
+   "line": 480,
+   "len": 8
+  },
+  {
+   "file": "src/components/ConnectDialogs.svelte",
+   "fn": "copyFingerprint",
+   "line": 9,
+   "len": 8
+  },
+  {
+   "file": "src/components/ConnectDialogs.svelte",
+   "fn": "submitSecret",
+   "line": 23,
+   "len": 8
+  },
+  {
+   "file": "src/components/security/SecuritySettings.svelte",
+   "fn": "pickImport",
+   "line": 118,
+   "len": 8
+  },
+  {
+   "file": "src/components/security/KnownHostsDialog.svelte",
+   "fn": "copy",
+   "line": 42,
+   "len": 8
+  },
+  {
+   "file": "src/components/fm/TransferList.svelte",
+   "fn": "formatEta",
+   "line": 41,
+   "len": 8
+  },
+  {
+   "file": "src/components/fm/FilePane.svelte",
+   "fn": "startEditPath",
+   "line": 194,
+   "len": 8
+  },
+  {
+   "file": "src/components/fm/FilePane.svelte",
+   "fn": "selectRange",
+   "line": 430,
+   "len": 8
+  },
+  {
+   "file": "src/components/fm/FilePane.svelte",
+   "fn": "copyPath",
+   "line": 655,
+   "len": 8
+  },
+  {
+   "file": "src/components/fm/ExternalEditList.svelte",
+   "fn": "closeReview",
+   "line": 61,
+   "len": 8
+  },
+  {
+   "file": "src/components/fm/ExternalEditList.svelte",
+   "fn": "statusText",
+   "line": 121,
+   "len": 8
+  },
+  {
+   "file": "src-tauri/src/vault.rs",
+   "fn": "new",
+   "line": 198,
+   "len": 8
+  },
+  {
+   "file": "src-tauri/src/vault.rs",
+   "fn": "unseal",
+   "line": 231,
+   "len": 8
+  },
+  {
+   "file": "src-tauri/src/vault.rs",
+   "fn": "unseal_with",
+   "line": 292,
+   "len": 8
+  },
+  {
+   "file": "src-tauri/src/vault.rs",
+   "fn": "status",
+   "line": 635,
+   "len": 8
+  },
+  {
+   "file": "src-tauri/src/vault.rs",
+   "fn": "vault_create",
+   "line": 1103,
+   "len": 8
+  },
+  {
+   "file": "src-tauri/src/vault.rs",
+   "fn": "vault_reset",
+   "line": 1147,
+   "len": 8
+  },
+  {
+   "file": "src-tauri/src/vault.rs",
+   "fn": "vault_export",
+   "line": 1247,
+   "len": 8
+  },
+  {
+   "file": "src-tauri/src/vault.rs",
+   "fn": "vault_import",
+   "line": 1257,
+   "len": 8
+  },
+  {
+   "file": "src-tauri/src/types.rs",
+   "fn": "assert_matches",
+   "line": 124,
+   "len": 8
+  },
+  {
+   "file": "src-tauri/src/term.rs",
+   "fn": "get",
+   "line": 36,
+   "len": 8
+  },
+  {
+   "file": "src-tauri/src/stats.rs",
+   "fn": "section",
+   "line": 136,
+   "len": 8
+  },
+  {
+   "file": "src-tauri/src/stats.rs",
+   "fn": "first_field",
+   "line": 145,
+   "len": 8
+  },
+  {
+   "file": "src-tauri/src/ssh.rs",
+   "fn": "handle",
+   "line": 172,
+   "len": 8
+  },
+  {
+   "file": "src-tauri/src/ssh.rs",
+   "fn": "host_pattern",
+   "line": 228,
+   "len": 8
+  },
+  {
+   "file": "src-tauri/src/ssh.rs",
+   "fn": "save_secret",
+   "line": 1287,
+   "len": 8
+  },
+  {
+   "file": "src-tauri/src/ssh.rs",
+   "fn": "connect_agent",
+   "line": 1762,
+   "len": 8
+  },
+  {
+   "file": "src-tauri/src/sftp.rs",
+   "fn": "evict_session",
+   "line": 178,
+   "len": 8
+  },
+  {
+   "file": "src-tauri/src/sftp.rs",
+   "fn": "add",
+   "line": 1263,
+   "len": 8
+  },
+  {
+   "file": "src-tauri/src/sftp.rs",
+   "fn": "require_absolute",
+   "line": 1381,
+   "len": 8
+  },
+  {
+   "file": "src-tauri/src/secrets.rs",
+   "fn": "insert",
+   "line": 21,
+   "len": 8
+  },
+  {
+   "file": "src-tauri/src/profiles.rs",
+   "fn": "load_legacy",
+   "line": 109,
+   "len": 8
+  },
+  {
+   "file": "src-tauri/src/profiles.rs",
+   "fn": "sort",
+   "line": 252,
+   "len": 8
+  },
+  {
+   "file": "src-tauri/src/profiles.rs",
+   "fn": "save",
+   "line": 348,
+   "len": 8
+  },
+  {
+   "file": "src-tauri/src/importers.rs",
+   "fn": "hex_val",
+   "line": 850,
+   "len": 8
+  },
+  {
+   "file": "src-tauri/src/ftp.rs",
+   "fn": "get_session",
+   "line": 67,
+   "len": 8
+  },
+  {
+   "file": "src-tauri/src/fs_local.rs",
+   "fn": "fs_rename",
+   "line": 110,
+   "len": 8
+  },
+  {
+   "file": "src-tauri/src/external_edit.rs",
+   "fn": "sanitize_temp_name",
+   "line": 670,
+   "len": 8
+  },
+  {
+   "file": "src-tauri/src/external_edit.rs",
+   "fn": "has_cmd_metachars",
+   "line": 865,
+   "len": 8
+  },
+  {
+   "file": "src/lib/updates.svelte.ts",
+   "fn": "restart",
+   "line": 142,
+   "len": 7
+  },
+  {
+   "file": "src/lib/toast.svelte.ts",
+   "fn": "pauseToast",
+   "line": 41,
+   "len": 7
+  },
+  {
+   "file": "src/lib/toast.svelte.ts",
+   "fn": "dismiss",
+   "line": 60,
+   "len": 7
+  },
+  {
+   "file": "src/lib/snippets.ts",
+   "fn": "snippetError",
+   "line": 10,
+   "len": 7
+  },
+  {
+   "file": "src/lib/password.ts",
+   "fn": "passwordScore",
+   "line": 16,
+   "len": 7
+  },
+  {
+   "file": "src/lib/password.ts",
+   "fn": "newPasswordErrors",
+   "line": 25,
+   "len": 7
+  },
+  {
+   "file": "src/lib/externalEdits.svelte.ts",
+   "fn": "markClosed",
+   "line": 27,
+   "len": 7
+  },
+  {
+   "file": "src/lib/app.svelte.ts",
+   "fn": "readStore",
+   "line": 115,
+   "len": 7
+  },
+  {
+   "file": "src/lib/app.svelte.ts",
+   "fn": "lockVault",
+   "line": 286,
+   "len": 7
+  },
+  {
+   "file": "src/lib/app.svelte.ts",
+   "fn": "cycleTab",
+   "line": 669,
+   "len": 7
+  },
+  {
+   "file": "src/lib/app.svelte.ts",
+   "fn": "tabStatus",
+   "line": 683,
+   "len": 7
+  },
+  {
+   "file": "src/lib/app.svelte.ts",
+   "fn": "startSavedTunnels",
+   "line": 1125,
+   "len": 7
+  },
+  {
+   "file": "src/components/TabBar.svelte",
+   "fn": "startRename",
+   "line": 51,
+   "len": 7
+  },
+  {
+   "file": "src/components/SnippetsPanel.svelte",
+   "fn": "submitForm",
+   "line": 54,
+   "len": 7
+  },
+  {
+   "file": "src/components/Sidebar.svelte",
+   "fn": "jumpTitle",
+   "line": 104,
+   "len": 7
+  },
+  {
+   "file": "src/components/Sidebar.svelte",
+   "fn": "cleanup",
+   "line": 125,
+   "len": 7
+  },
+  {
+   "file": "src/components/ProfileDialog.svelte",
+   "fn": "onProtocolChange",
+   "line": 136,
+   "len": 7
+  },
+  {
+   "file": "src/components/ProfileDialog.svelte",
+   "fn": "onKeydown",
+   "line": 269,
+   "len": 7
+  },
+  {
+   "file": "src/components/ForwardsView.svelte",
+   "fn": "stopAll",
+   "line": 116,
+   "len": 7
+  },
+  {
+   "file": "src/components/FileManager.svelte",
+   "fn": "submitConfirm",
+   "line": 251,
+   "len": 7
+  },
+  {
+   "file": "src/components/FileManager.svelte",
+   "fn": "followDesktopGesture",
+   "line": 389,
+   "len": 7
+  },
+  {
+   "file": "src/components/FileManager.svelte",
+   "fn": "beginDesktopDrag",
+   "line": 427,
+   "len": 7
+  },
+  {
+   "file": "src/components/fm/TextEditor.svelte",
+   "fn": "updateCursor",
+   "line": 153,
+   "len": 7
+  },
+  {
+   "file": "src/components/fm/FilePane.svelte",
+   "fn": "move",
+   "line": 475,
+   "len": 7
+  },
+  {
+   "file": "src/components/fm/FilePane.svelte",
+   "fn": "onRowContext",
+   "line": 560,
+   "len": 7
+  },
+  {
+   "file": "src/components/fm/FilePane.svelte",
+   "fn": "selectStem",
+   "line": 736,
+   "len": 7
+  },
+  {
+   "file": "src/components/fm/FilePane.svelte",
+   "fn": "endDrag",
+   "line": 837,
+   "len": 7
+  },
+  {
+   "file": "src/components/fm/FilePane.svelte",
+   "fn": "sortBy",
+   "line": 955,
+   "len": 7
+  },
+  {
+   "file": "src-tauri/src/vault.rs",
+   "fn": "absolute",
+   "line": 383,
+   "len": 7
+  },
+  {
+   "file": "src-tauri/src/vault.rs",
+   "fn": "?",
+   "line": 892,
+   "len": 7
+  },
+  {
+   "file": "src-tauri/src/vault.rs",
+   "fn": "load",
+   "line": 1207,
+   "len": 7
+  },
+  {
+   "file": "src-tauri/src/totp.rs",
+   "fn": "generate_now",
+   "line": 212,
+   "len": 7
+  },
+  {
+   "file": "src-tauri/src/term.rs",
+   "fn": "close_all",
+   "line": 49,
+   "len": 7
+  },
+  {
+   "file": "src-tauri/src/term.rs",
+   "fn": "term_close",
+   "line": 92,
+   "len": 7
+  },
+  {
+   "file": "src-tauri/src/telnet.rs",
+   "fn": "handle_subneg",
+   "line": 245,
+   "len": 7
+  },
+  {
+   "file": "src-tauri/src/sshconfig.rs",
+   "fn": "expand_tilde",
+   "line": 322,
+   "len": 7
+  },
+  {
+   "file": "src-tauri/src/ssh.rs",
+   "fn": "host_token_matches",
+   "line": 286,
+   "len": 7
+  },
+  {
+   "file": "src-tauri/src/ssh.rs",
+   "fn": "is_revoked",
+   "line": 382,
+   "len": 7
+  },
+  {
+   "file": "src-tauri/src/ssh.rs",
+   "fn": "valid_host",
+   "line": 664,
+   "len": 7
+  },
+  {
+   "file": "src-tauri/src/ssh.rs",
+   "fn": "blocking",
+   "line": 702,
+   "len": 7
+  },
+  {
+   "file": "src-tauri/src/ssh.rs",
+   "fn": "write",
+   "line": 1875,
+   "len": 7
+  },
+  {
+   "file": "src-tauri/src/ssh.rs",
+   "fn": "resize",
+   "line": 1883,
+   "len": 7
+  },
+  {
+   "file": "src-tauri/src/sftp.rs",
+   "fn": "create_part",
+   "line": 225,
+   "len": 7
+  },
+  {
+   "file": "src-tauri/src/sftp.rs",
+   "fn": "join",
+   "line": 304,
+   "len": 7
+  },
+  {
+   "file": "src-tauri/src/sftp.rs",
+   "fn": "write_stream",
+   "line": 1019,
+   "len": 7
+  },
+  {
+   "file": "src-tauri/src/sftp.rs",
+   "fn": "check",
+   "line": 1255,
+   "len": 7
+  },
+  {
+   "file": "src-tauri/src/sftp.rs",
+   "fn": "file_mtime_secs",
+   "line": 1273,
+   "len": 7
+  },
+  {
+   "file": "src-tauri/src/sftp.rs",
+   "fn": "check_state",
+   "line": 1287,
+   "len": 7
+  },
+  {
+   "file": "src-tauri/src/serial.rs",
+   "fn": "open_port",
+   "line": 79,
+   "len": 7
+  },
+  {
+   "file": "src-tauri/src/secrets.rs",
+   "fn": "get",
+   "line": 8,
+   "len": 7
+  },
+  {
+   "file": "src-tauri/src/local.rs",
+   "fn": "refresh_shells",
+   "line": 42,
+   "len": 7
+  },
+  {
+   "file": "src-tauri/src/local.rs",
+   "fn": "is_login_shell",
+   "line": 57,
+   "len": 7
+  },
+  {
+   "file": "src-tauri/src/lib.rs",
+   "fn": "show_main_window",
+   "line": 154,
+   "len": 7
+  },
+  {
+   "file": "src-tauri/src/lib.rs",
+   "fn": "updates_managed_externally",
+   "line": 169,
+   "len": 7
+  },
+  {
+   "file": "src-tauri/src/importers.rs",
+   "fn": "require_abs",
+   "line": 44,
+   "len": 7
+  },
+  {
+   "file": "src-tauri/src/ftp.rs",
+   "fn": "format_addr",
+   "line": 227,
+   "len": 7
+  },
+  {
+   "file": "src-tauri/src/fs_local.rs",
+   "fn": "require_abs",
+   "line": 90,
+   "len": 7
+  },
+  {
+   "file": "src-tauri/src/forward.rs",
+   "fn": "socks_handshake_timed",
+   "line": 640,
+   "len": 7
+  },
+  {
+   "file": "src-tauri/src/external_edit.rs",
+   "fn": "make_dir",
+   "line": 464,
+   "len": 7
+  },
+  {
+   "file": "src-tauri/src/external_edit.rs",
+   "fn": "hash_capped",
+   "line": 529,
+   "len": 7
+  },
+  {
+   "file": "src-tauri/src/external_edit.rs",
+   "fn": "stamp",
+   "line": 537,
+   "len": 7
+  },
+  {
+   "file": "src/lib/updates.svelte.ts",
+   "fn": "startAutoChecks",
+   "line": 106,
+   "len": 6
+  },
+  {
+   "file": "src/lib/toast.svelte.ts",
+   "fn": "scheduleDismiss",
+   "line": 22,
+   "len": 6
+  },
+  {
+   "file": "src/lib/app.svelte.ts",
+   "fn": "renameTab",
+   "line": 641,
+   "len": 6
+  },
+  {
+   "file": "src/lib/app.svelte.ts",
+   "fn": "cdFocusedPane",
+   "line": 883,
+   "len": 6
+  },
+  {
+   "file": "src/lib/app.svelte.ts",
+   "fn": "writeAll",
+   "line": 1067,
+   "len": 6
+  },
+  {
+   "file": "src/lib/app.svelte.ts",
+   "fn": "runStartupCommand",
+   "line": 1117,
+   "len": 6
+  },
+  {
+   "file": "src/lib/app.svelte.ts",
+   "fn": "done",
+   "line": 1394,
+   "len": 6
+  },
+  {
+   "file": "src/lib/app.svelte.ts",
+   "fn": "logFileName",
+   "line": 1462,
+   "len": 6
+  },
+  {
+   "file": "src/components/TerminalTab.svelte",
+   "fn": "toggleDual",
+   "line": 134,
+   "len": 6
+  },
+  {
+   "file": "src/components/TerminalTab.svelte",
+   "fn": "stop",
+   "line": 198,
+   "len": 6
+  },
+  {
+   "file": "src/components/TerminalPane.svelte",
+   "fn": "xtermFont",
+   "line": 84,
+   "len": 6
+  },
+  {
+   "file": "src/components/TerminalPane.svelte",
+   "fn": "closeSearch",
+   "line": 337,
+   "len": 6
+  },
+  {
+   "file": "src/components/TerminalPane.svelte",
+   "fn": "confirmPaste",
+   "line": 445,
+   "len": 6
+  },
+  {
+   "file": "src/components/TabBar.svelte",
+   "fn": "cancelRename",
+   "line": 74,
+   "len": 6
+  },
+  {
+   "file": "src/components/TabBar.svelte",
+   "fn": "requestCloseAfter",
+   "line": 133,
+   "len": 6
+  },
+  {
+   "file": "src/components/Sidebar.svelte",
+   "fn": "toggleGroup",
+   "line": 63,
+   "len": 6
+  },
+  {
+   "file": "src/components/Sidebar.svelte",
+   "fn": "profileSubtitle",
+   "line": 97,
+   "len": 6
+  },
+  {
+   "file": "src/components/Sidebar.svelte",
+   "fn": "connectSerial",
+   "line": 206,
+   "len": 6
+  },
+  {
+   "file": "src/components/Sidebar.svelte",
+   "fn": "submitQuick",
+   "line": 213,
+   "len": 6
+  },
+  {
+   "file": "src/components/ServerStats.svelte",
+   "fn": "rate",
+   "line": 88,
+   "len": 6
+  },
+  {
+   "file": "src/components/LayoutPicker.svelte",
+   "fn": "show",
+   "line": 17,
+   "len": 6
+  },
+  {
+   "file": "src/components/LayoutPicker.svelte",
+   "fn": "onkeydown",
+   "line": 51,
+   "len": 6
+  },
+  {
+   "file": "src/components/FileManager.svelte",
+   "fn": "askOverwrite",
+   "line": 264,
+   "len": 6
+  },
+  {
+   "file": "src/components/FileManager.svelte",
+   "fn": "answer",
+   "line": 271,
+   "len": 6
+  },
+  {
+   "file": "src/components/security/SecuritySettings.svelte",
+   "fn": "show",
+   "line": 98,
+   "len": 6
+  },
+  {
+   "file": "src/components/fm/util.ts",
+   "fn": "joinPath",
+   "line": 40,
+   "len": 6
+  },
+  {
+   "file": "src/components/fm/util.ts",
+   "fn": "rwx",
+   "line": 91,
+   "len": 6
+  },
+  {
+   "file": "src/components/fm/util.ts",
+   "fn": "parsePort",
+   "line": 129,
+   "len": 6
+  },
+  {
+   "file": "src/components/fm/TextEditor.svelte",
+   "fn": "isRecoverableReadError",
+   "line": 146,
+   "len": 6
+  },
+  {
+   "file": "src/components/fm/FilePane.svelte",
+   "fn": "onSectionKeydown",
+   "line": 203,
+   "len": 6
+  },
+  {
+   "file": "src/components/fm/FilePane.svelte",
+   "fn": "goUp",
+   "line": 298,
+   "len": 6
+  },
+  {
+   "file": "src/components/fm/FilePane.svelte",
+   "fn": "selectOnly",
+   "line": 423,
+   "len": 6
+  },
+  {
+   "file": "src-tauri/src/vault.rs",
+   "fn": "sane",
+   "line": 72,
+   "len": 6
+  },
+  {
+   "file": "src-tauri/src/vault.rs",
+   "fn": "sane_import",
+   "line": 80,
+   "len": 6
+  },
+  {
+   "file": "src-tauri/src/vault.rs",
+   "fn": "fail_delay",
+   "line": 311,
+   "len": 6
+  },
+  {
+   "file": "src-tauri/src/vault.rs",
+   "fn": "location",
+   "line": 622,
+   "len": 6
+  },
+  {
+   "file": "src-tauri/src/vault.rs",
+   "fn": "data",
+   "line": 649,
+   "len": 6
+  },
+  {
+   "file": "src-tauri/src/vault.rs",
+   "fn": "store",
+   "line": 1200,
+   "len": 6
+  },
+  {
+   "file": "src-tauri/src/vault.rs",
+   "fn": "delete",
+   "line": 1215,
+   "len": 6
+  },
+  {
+   "file": "src-tauri/src/term.rs",
+   "fn": "finished",
+   "line": 66,
+   "len": 6
+  },
+  {
+   "file": "src-tauri/src/ssh.rs",
+   "fn": "line_matches",
+   "line": 294,
+   "len": 6
+  },
+  {
+   "file": "src-tauri/src/ssh.rs",
+   "fn": "open_agent_stream",
+   "line": 607,
+   "len": 6
+  },
+  {
+   "file": "src-tauri/src/ssh.rs",
+   "fn": "windows_agent_pipe",
+   "line": 615,
+   "len": 6
+  },
+  {
+   "file": "src-tauri/src/ssh.rs",
+   "fn": "looks_encrypted",
+   "line": 734,
+   "len": 6
+  },
+  {
+   "file": "src-tauri/src/ssh.rs",
+   "fn": "on_jump",
+   "line": 1296,
+   "len": 6
+  },
+  {
+   "file": "src-tauri/src/ssh.rs",
+   "fn": "rsa_hash",
+   "line": 1536,
+   "len": 6
+  },
+  {
+   "file": "src-tauri/src/ssh.rs",
+   "fn": "looks_like_password",
+   "line": 1681,
+   "len": 6
+  },
+  {
+   "file": "src-tauri/src/ssh.rs",
+   "fn": "ssh_disconnect",
+   "line": 1857,
+   "len": 6
+  },
+  {
+   "file": "src-tauri/src/sftp.rs",
+   "fn": "chunk",
+   "line": 131,
+   "len": 6
+  },
+  {
+   "file": "src-tauri/src/sftp.rs",
+   "fn": "remove_cell_if_same",
+   "line": 170,
+   "len": 6
+  },
+  {
+   "file": "src-tauri/src/sftp.rs",
+   "fn": "safe_name",
+   "line": 339,
+   "len": 6
+  },
+  {
+   "file": "src-tauri/src/sftp.rs",
+   "fn": "same_mtime",
+   "line": 1099,
+   "len": 6
+  },
+  {
+   "file": "src-tauri/src/sftp.rs",
+   "fn": "finish_part",
+   "line": 1361,
+   "len": 6
+  },
+  {
+   "file": "src-tauri/src/sftp.rs",
+   "fn": "drag_root",
+   "line": 2502,
+   "len": 6
+  },
+  {
+   "file": "src-tauri/src/session_log.rs",
+   "fn": "write_dropped",
+   "line": 78,
+   "len": 6
+  },
+  {
+   "file": "src-tauri/src/serial.rs",
+   "fn": "close",
+   "line": 60,
+   "len": 6
+  },
+  {
+   "file": "src-tauri/src/secrets.rs",
+   "fn": "clear",
+   "line": 30,
+   "len": 6
+  },
+  {
+   "file": "src-tauri/src/profiles.rs",
+   "fn": "totp_clear",
+   "line": 381,
+   "len": 6
+  },
+  {
+   "file": "src-tauri/src/profiles.rs",
+   "fn": "totp_code",
+   "line": 389,
+   "len": 6
+  },
+  {
+   "file": "src-tauri/src/local.rs",
+   "fn": "kill_program",
+   "line": 388,
+   "len": 6
+  },
+  {
+   "file": "src-tauri/src/lib.rs",
+   "fn": "start_minimized_marker",
+   "line": 76,
+   "len": 6
+  },
+  {
+   "file": "src-tauri/src/ftp.rs",
+   "fn": "validate_ftp_arg",
+   "line": 209,
+   "len": 6
+  },
+  {
+   "file": "src-tauri/src/ftp.rs",
+   "fn": "system_time_to_unix",
+   "line": 270,
+   "len": 6
+  },
+  {
+   "file": "src-tauri/src/fs_local.rs",
+   "fn": "fs_home",
+   "line": 10,
+   "len": 6
+  },
+  {
+   "file": "src-tauri/src/external_edit.rs",
+   "fn": "edits_root",
+   "line": 180,
+   "len": 6
+  },
+  {
+   "file": "src-tauri/src/external_edit.rs",
+   "fn": "review_edit",
+   "line": 359,
+   "len": 6
+  },
+  {
+   "file": "src/App.svelte",
+   "fn": "nativeMenu",
+   "line": 188,
+   "len": 5
+  },
+  {
+   "file": "src/lib/transfers.svelte.ts",
+   "fn": "record",
+   "line": 41,
+   "len": 5
+  },
+  {
+   "file": "src/lib/settings.svelte.ts",
+   "fn": "setTheme",
+   "line": 235,
+   "len": 5
+  },
+  {
+   "file": "src/lib/app.svelte.ts",
+   "fn": "openForwards",
+   "line": 460,
+   "len": 5
+  },
+  {
+   "file": "src/lib/app.svelte.ts",
+   "fn": "moveTab",
+   "line": 677,
+   "len": 5
+  },
+  {
+   "file": "src/lib/app.svelte.ts",
+   "fn": "addPane",
+   "line": 703,
+   "len": 5
+  },
+  {
+   "file": "src/lib/app.svelte.ts",
+   "fn": "trackSizes",
+   "line": 815,
+   "len": 5
+  },
+  {
+   "file": "src/lib/app.svelte.ts",
+   "fn": "markExited",
+   "line": 890,
+   "len": 5
+  },
+  {
+   "file": "src/lib/app.svelte.ts",
+   "fn": "done",
+   "line": 1308,
+   "len": 5
+  },
+  {
+   "file": "src/lib/app.svelte.ts",
+   "fn": "stopSessionLog",
+   "line": 1487,
+   "len": 5
+  },
+  {
+   "file": "src/lib/app.svelte.ts",
+   "fn": "answer",
+   "line": 1773,
+   "len": 5
+  },
+  {
+   "file": "src/lib/app.svelte.ts",
+   "fn": "dismissPrompts",
+   "line": 1780,
+   "len": 5
+  },
+  {
+   "file": "src/lib/api.ts",
+   "fn": "outputChannel",
+   "line": 309,
+   "len": 5
+  },
+  {
+   "file": "src/components/TerminalTab.svelte",
+   "fn": "move",
+   "line": 193,
+   "len": 5
+  },
+  {
+   "file": "src/components/TerminalPane.svelte",
+   "fn": "holdMultiline",
+   "line": 458,
+   "len": 5
+  },
+  {
+   "file": "src/components/TerminalPane.svelte",
+   "fn": "onNativePaste",
+   "line": 465,
+   "len": 5
+  },
+  {
+   "file": "src/components/TerminalPane.svelte",
+   "fn": "out",
+   "line": 708,
+   "len": 5
+  },
+  {
+   "file": "src/components/TabBar.svelte",
+   "fn": "focusTabButton",
+   "line": 59,
+   "len": 5
+  },
+  {
+   "file": "src/components/TabBar.svelte",
+   "fn": "onTabPointerDown",
+   "line": 91,
+   "len": 5
+  },
+  {
+   "file": "src/components/TabBar.svelte",
+   "fn": "endDrag",
+   "line": 97,
+   "len": 5
+  },
+  {
+   "file": "src/components/SnippetsPanel.svelte",
+   "fn": "edit",
+   "line": 48,
+   "len": 5
+  },
+  {
+   "file": "src/components/Sidebar.svelte",
+   "fn": "loadWidth",
+   "line": 44,
+   "len": 5
+  },
+  {
+   "file": "src/components/ServerStats.svelte",
+   "fn": "handleWindowPointerDown",
+   "line": 151,
+   "len": 5
+  },
+  {
+   "file": "src/components/ProfileDialog.svelte",
+   "fn": "onProxyKindChange",
+   "line": 144,
+   "len": 5
+  },
+  {
+   "file": "src/components/ProfileDialog.svelte",
+   "fn": "handleBeforeClose",
+   "line": 259,
+   "len": 5
+  },
+  {
+   "file": "src/components/LayoutPicker.svelte",
+   "fn": "pick",
+   "line": 45,
+   "len": 5
+  },
+  {
+   "file": "src/components/Home.svelte",
+   "fn": "profileIcon",
+   "line": 15,
+   "len": 5
+  },
+  {
+   "file": "src/components/Home.svelte",
+   "fn": "profileTarget",
+   "line": 21,
+   "len": 5
+  },
+  {
+   "file": "src/components/FileManager.svelte",
+   "fn": "transfer",
+   "line": 299,
+   "len": 5
+  },
+  {
+   "file": "src/components/FileManager.svelte",
+   "fn": "startDesktopDrag",
+   "line": 442,
+   "len": 5
+  },
+  {
+   "file": "src/components/ConnectDialogs.svelte",
+   "fn": "reset",
+   "line": 56,
+   "len": 5
+  },
+  {
+   "file": "src/components/CommandPalette.svelte",
+   "fn": "restoreFocus",
+   "line": 311,
+   "len": 5
+  },
+  {
+   "file": "src/components/CommandPalette.svelte",
+   "fn": "close",
+   "line": 317,
+   "len": 5
+  },
+  {
+   "file": "src/components/security/SecuritySettings.svelte",
+   "fn": "clear",
+   "line": 92,
+   "len": 5
+  },
+  {
+   "file": "src/components/fm/util.ts",
+   "fn": "baseName",
+   "line": 81,
+   "len": 5
+  },
+  {
+   "file": "src/components/fm/TextEditor.svelte",
+   "fn": "countNewlines",
+   "line": 45,
+   "len": 5
+  },
+  {
+   "file": "src/components/fm/TextEditor.svelte",
+   "fn": "handleOpenExternal",
+   "line": 305,
+   "len": 5
+  },
+  {
+   "file": "src/components/fm/FilePane.svelte",
+   "fn": "goToResult",
+   "line": 368,
+   "len": 5
+  },
+  {
+   "file": "src/components/fm/FilePane.svelte",
+   "fn": "openMenuAtCursor",
+   "line": 554,
+   "len": 5
+  },
+  {
+   "file": "src/components/fm/FilePane.svelte",
+   "fn": "onBlankContext",
+   "line": 568,
+   "len": 5
+  },
+  {
+   "file": "src/components/fm/FilePane.svelte",
+   "fn": "openMove",
+   "line": 690,
+   "len": 5
+  },
+  {
+   "file": "src/components/fm/FilePane.svelte",
+   "fn": "openEditor",
+   "line": 788,
+   "len": 5
+  },
+  {
+   "file": "src/components/fm/FilePane.svelte",
+   "fn": "onRowPointerDown",
+   "line": 809,
+   "len": 5
+  },
+  {
+   "file": "src/components/fm/ExternalEditList.svelte",
+   "fn": "stop",
+   "line": 115,
+   "len": 5
+  },
+  {
+   "file": "src-tauri/src/vault.rs",
+   "fn": "disk_mtime",
+   "line": 617,
+   "len": 5
+  },
+  {
+   "file": "src-tauri/src/vault.rs",
+   "fn": "lock_all",
+   "line": 993,
+   "len": 5
+  },
+  {
+   "file": "src-tauri/src/vault.rs",
+   "fn": "vault_status",
+   "line": 1096,
+   "len": 5
+  },
+  {
+   "file": "src-tauri/src/vault.rs",
+   "fn": "snippets_get",
+   "line": 1267,
+   "len": 5
+  },
+  {
+   "file": "src-tauri/src/vault.rs",
+   "fn": "set_content_protection",
+   "line": 1287,
+   "len": 5
+  },
+  {
+   "file": "src-tauri/src/stats.rs",
+   "fn": "cpu_percent",
+   "line": 354,
+   "len": 5
+  },
+  {
+   "file": "src-tauri/src/sftp.rs",
+   "fn": "set",
+   "line": 124,
+   "len": 5
+  },
+  {
+   "file": "src-tauri/src/sftp.rs",
+   "fn": "apply_local_mtime",
+   "line": 1281,
+   "len": 5
+  },
+  {
+   "file": "src-tauri/src/sftp.rs",
+   "fn": "set_state",
+   "line": 2409,
+   "len": 5
+  },
+  {
+   "file": "src-tauri/src/session_log.rs",
+   "fn": "session_log_stop",
+   "line": 291,
+   "len": 5
+  },
+  {
+   "file": "src-tauri/src/session_log.rs",
+   "fn": "feed",
+   "line": 324,
+   "len": 5
+  },
+  {
+   "file": "src-tauri/src/profiles.rs",
+   "fn": "jump_user",
+   "line": 262,
+   "len": 5
+  },
+  {
+   "file": "src-tauri/src/profiles.rs",
+   "fn": "list",
+   "line": 341,
+   "len": 5
+  },
+  {
+   "file": "src-tauri/src/local.rs",
+   "fn": "local_shells",
+   "line": 299,
+   "len": 5
+  },
+  {
+   "file": "src-tauri/src/keygen.rs",
+   "fn": "try_next_u32",
+   "line": 39,
+   "len": 5
+  },
+  {
+   "file": "src-tauri/src/keygen.rs",
+   "fn": "try_next_u64",
+   "line": 45,
+   "len": 5
+  },
+  {
+   "file": "src-tauri/src/ftp.rs",
+   "fn": "file_name_of",
+   "line": 262,
+   "len": 5
+  },
+  {
+   "file": "src-tauri/src/ftp.rs",
+   "fn": "is_posix_line",
+   "line": 340,
+   "len": 5
+  },
+  {
+   "file": "src-tauri/src/forward.rs",
+   "fn": "port",
+   "line": 241,
+   "len": 5
+  },
+  {
+   "file": "src-tauri/src/external_edit.rs",
+   "fn": "finish",
+   "line": 111,
+   "len": 5
+  },
+  {
+   "file": "src-tauri/src/external_edit.rs",
+   "fn": "cleanup",
+   "line": 173,
+   "len": 5
+  },
+  {
+   "file": "src/lib/transfers.svelte.ts",
+   "fn": "holdTransfers",
+   "line": 115,
+   "len": 4
+  },
+  {
+   "file": "src/lib/snippets.ts",
+   "fn": "mergeSnippets",
+   "line": 41,
+   "len": 4
+  },
+  {
+   "file": "src/lib/notify.ts",
+   "fn": "notifyTransfer",
+   "line": 57,
+   "len": 4
+  },
+  {
+   "file": "src/lib/notify.ts",
+   "fn": "notifyDisconnect",
+   "line": 62,
+   "len": 4
+  },
+  {
+   "file": "src/lib/i18n.svelte.ts",
+   "fn": "locale",
+   "line": 29,
+   "len": 4
+  },
+  {
+   "file": "src/lib/externalEdits.svelte.ts",
+   "fn": "remove",
+   "line": 35,
+   "len": 4
+  },
+  {
+   "file": "src/lib/app.svelte.ts",
+   "fn": "setRememberFlag",
+   "line": 230,
+   "len": 4
+  },
+  {
+   "file": "src/lib/app.svelte.ts",
+   "fn": "setRemember",
+   "line": 236,
+   "len": 4
+  },
+  {
+   "file": "src/lib/app.svelte.ts",
+   "fn": "touchRecent",
+   "line": 394,
+   "len": 4
+  },
+  {
+   "file": "src/lib/app.svelte.ts",
+   "fn": "forgetRecent",
+   "line": 399,
+   "len": 4
+  },
+  {
+   "file": "src/lib/app.svelte.ts",
+   "fn": "openLocal",
+   "line": 450,
+   "len": 4
+  },
+  {
+   "file": "src/lib/app.svelte.ts",
+   "fn": "closeTabsAfter",
+   "line": 632,
+   "len": 4
+  },
+  {
+   "file": "src/lib/app.svelte.ts",
+   "fn": "toggleZoom",
+   "line": 805,
+   "len": 4
+  },
+  {
+   "file": "src/lib/app.svelte.ts",
+   "fn": "toggleFollow",
+   "line": 869,
+   "len": 4
+  },
+  {
+   "file": "src/lib/app.svelte.ts",
+   "fn": "enableCwdReport",
+   "line": 877,
+   "len": 4
+  },
+  {
+   "file": "src/lib/app.svelte.ts",
+   "fn": "paneConnId",
+   "line": 936,
+   "len": 4
+  },
+  {
+   "file": "src/lib/app.svelte.ts",
+   "fn": "localSource",
+   "line": 983,
+   "len": 4
+  },
+  {
+   "file": "src/lib/app.svelte.ts",
+   "fn": "tabProfile",
+   "line": 1108,
+   "len": 4
+  },
+  {
+   "file": "src/lib/app.svelte.ts",
+   "fn": "cancelReconnect",
+   "line": 1408,
+   "len": 4
+  },
+  {
+   "file": "src/lib/app.svelte.ts",
+   "fn": "sessionLogFailed",
+   "line": 1494,
+   "len": 4
+  },
+  {
+   "file": "src/lib/app.svelte.ts",
+   "fn": "flushSession",
+   "line": 1577,
+   "len": 4
+  },
+  {
+   "file": "src/lib/app.svelte.ts",
+   "fn": "serialPorts",
+   "line": 1613,
+   "len": 4
+  },
+  {
+   "file": "src/components/UpdateNotice.svelte",
+   "fn": "fmtDate",
+   "line": 17,
+   "len": 4
+  },
+  {
+   "file": "src/components/UpdateNotice.svelte",
+   "fn": "consent",
+   "line": 22,
+   "len": 4
+  },
+  {
+   "file": "src/components/TerminalPane.svelte",
+   "fn": "refind",
+   "line": 320,
+   "len": 4
+  },
+  {
+   "file": "src/components/TerminalPane.svelte",
+   "fn": "copy",
+   "line": 376,
+   "len": 4
+  },
+  {
+   "file": "src/components/TerminalPane.svelte",
+   "fn": "cancelPaste",
+   "line": 452,
+   "len": 4
+  },
+  {
+   "file": "src/components/TerminalPane.svelte",
+   "fn": "menuAtHost",
+   "line": 516,
+   "len": 4
+  },
+  {
+   "file": "src/components/TerminalPane.svelte",
+   "fn": "closeMenu",
+   "line": 521,
+   "len": 4
+  },
+  {
+   "file": "src/components/TerminalPane.svelte",
+   "fn": "updateScrolled",
+   "line": 685,
+   "len": 4
+  },
+  {
+   "file": "src/components/TabBar.svelte",
+   "fn": "requestCloseOthers",
+   "line": 129,
+   "len": 4
+  },
+  {
+   "file": "src/components/TabBar.svelte",
+   "fn": "menuAtElement",
+   "line": 159,
+   "len": 4
+  },
+  {
+   "file": "src/components/SshConfigImport.svelte",
+   "fn": "onsubmit",
+   "line": 234,
+   "len": 4
+  },
+  {
+   "file": "src/components/SnippetsPanel.svelte",
+   "fn": "save",
+   "line": 62,
+   "len": 4
+  },
+  {
+   "file": "src/components/SnippetsPanel.svelte",
+   "fn": "askDelete",
+   "line": 76,
+   "len": 4
+  },
+  {
+   "file": "src/components/SnippetsPanel.svelte",
+   "fn": "doDelete",
+   "line": 81,
+   "len": 4
+  },
+  {
+   "file": "src/components/Sidebar.svelte",
+   "fn": "toggleShells",
+   "line": 70,
+   "len": 4
+  },
+  {
+   "file": "src/components/Sidebar.svelte",
+   "fn": "toggleSnippets",
+   "line": 75,
+   "len": 4
+  },
+  {
+   "file": "src/components/Sidebar.svelte",
+   "fn": "onUp",
+   "line": 132,
+   "len": 4
+  },
+  {
+   "file": "src/components/Sidebar.svelte",
+   "fn": "showSerial",
+   "line": 201,
+   "len": 4
+  },
+  {
+   "file": "src/components/Sidebar.svelte",
+   "fn": "closeMenu",
+   "line": 247,
+   "len": 4
+  },
+  {
+   "file": "src/components/SettingsDialog.svelte",
+   "fn": "commitNum",
+   "line": 141,
+   "len": 4
+  },
+  {
+   "file": "src/components/SettingsDialog.svelte",
+   "fn": "commitEditor",
+   "line": 146,
+   "len": 4
+  },
+  {
+   "file": "src/components/SettingsDialog.svelte",
+   "fn": "commitFontFamily",
+   "line": 151,
+   "len": 4
+  },
+  {
+   "file": "src/components/ServerStats.svelte",
+   "fn": "pair",
+   "line": 95,
+   "len": 4
+  },
+  {
+   "file": "src/components/ProfileDialog.svelte",
+   "fn": "save",
+   "line": 380,
+   "len": 4
+  },
+  {
+   "file": "src/components/Modal.svelte",
+   "fn": "requestClose",
+   "line": 34,
+   "len": 4
+  },
+  {
+   "file": "src/components/LayoutPicker.svelte",
+   "fn": "hide",
+   "line": 23,
+   "len": 4
+  },
+  {
+   "file": "src/components/LayoutPicker.svelte",
+   "fn": "toggle",
+   "line": 30,
+   "len": 4
+  },
+  {
+   "file": "src/components/FileManager.svelte",
+   "fn": "toggleSync",
+   "line": 125,
+   "len": 4
+  },
+  {
+   "file": "src/components/FileManager.svelte",
+   "fn": "closeConfirm",
+   "line": 246,
+   "len": 4
+  },
+  {
+   "file": "src/components/FileManager.svelte",
+   "fn": "download",
+   "line": 450,
+   "len": 4
+  },
+  {
+   "file": "src/components/security/KnownHostsDialog.svelte",
+   "fn": "ask",
+   "line": 51,
+   "len": 4
+  },
+  {
+   "file": "src/components/fm/util.ts",
+   "fn": "toOctal",
+   "line": 99,
+   "len": 4
+  },
+  {
+   "file": "src/components/fm/util.ts",
+   "fn": "isLoopback",
+   "line": 136,
+   "len": 4
+  },
+  {
+   "file": "src/components/fm/TextEditor.svelte",
+   "fn": "isConflictError",
+   "line": 198,
+   "len": 4
+  },
+  {
+   "file": "src/components/fm/TextEditor.svelte",
+   "fn": "requestClose",
+   "line": 231,
+   "len": 4
+  },
+  {
+   "file": "src/components/fm/TextEditor.svelte",
+   "fn": "closeFind",
+   "line": 249,
+   "len": 4
+  },
+  {
+   "file": "src/components/fm/TextEditor.svelte",
+   "fn": "handleDownload",
+   "line": 311,
+   "len": 4
+  },
+  {
+   "file": "src/components/fm/FilePane.svelte",
+   "fn": "toggleShowHidden",
+   "line": 210,
+   "len": 4
+  },
+  {
+   "file": "src/components/fm/FilePane.svelte",
+   "fn": "closeMenu",
+   "line": 650,
+   "len": 4
+  },
+  {
+   "file": "src/components/fm/FilePane.svelte",
+   "fn": "openPrompt",
+   "line": 674,
+   "len": 4
+  },
+  {
+   "file": "src/components/fm/FilePane.svelte",
+   "fn": "askDelete",
+   "line": 750,
+   "len": 4
+  },
+  {
+   "file": "src/components/fm/FilePane.svelte",
+   "fn": "openChmod",
+   "line": 780,
+   "len": 4
+  },
+  {
+   "file": "src/components/fm/FilePane.svelte",
+   "fn": "leaveDesktopEdge",
+   "line": 832,
+   "len": 4
+  },
+  {
+   "file": "src/components/fm/FilePane.svelte",
+   "fn": "onDrop",
+   "line": 912,
+   "len": 4
+  },
+  {
+   "file": "src/components/fm/ChmodDialog.svelte",
+   "fn": "toggle",
+   "line": 39,
+   "len": 4
+  },
+  {
+   "file": "src/components/fm/ChmodDialog.svelte",
+   "fn": "onOctal",
+   "line": 44,
+   "len": 4
+  },
+  {
+   "file": "src-tauri/src/vault.rs",
+   "fn": "write",
+   "line": 181,
+   "len": 4
+  },
+  {
+   "file": "src-tauri/src/vault.rs",
+   "fn": "set_open",
+   "line": 644,
+   "len": 4
+  },
+  {
+   "file": "src-tauri/src/vault.rs",
+   "fn": "lock",
+   "line": 831,
+   "len": 4
+  },
+  {
+   "file": "src-tauri/src/vault.rs",
+   "fn": "lock_ignoring_poison",
+   "line": 1023,
+   "len": 4
+  },
+  {
+   "file": "src-tauri/src/vault.rs",
+   "fn": "vault_unlock",
+   "line": 1113,
+   "len": 4
+  },
+  {
+   "file": "src-tauri/src/vault.rs",
+   "fn": "entry",
+   "line": 1195,
+   "len": 4
+  },
+  {
+   "file": "src-tauri/src/ssh.rs",
+   "fn": "drop",
+   "line": 77,
+   "len": 4
+  },
+  {
+   "file": "src-tauri/src/ssh.rs",
+   "fn": "ssh_auth_cancel",
+   "line": 1851,
+   "len": 4
+  },
+  {
+   "file": "src-tauri/src/sftp.rs",
+   "fn": "read_text",
+   "line": 703,
+   "len": 4
+  },
+  {
+   "file": "src-tauri/src/sftp.rs",
+   "fn": "is_same_or_under",
+   "line": 2210,
+   "len": 4
+  },
+  {
+   "file": "src-tauri/src/sftp.rs",
+   "fn": "transfer_cancel",
+   "line": 2417,
+   "len": 4
+  },
+  {
+   "file": "src-tauri/src/sftp.rs",
+   "fn": "transfer_pause",
+   "line": 2424,
+   "len": 4
+  },
+  {
+   "file": "src-tauri/src/serial.rs",
+   "fn": "resize",
+   "line": 55,
+   "len": 4
+  },
+  {
+   "file": "src-tauri/src/profiles.rs",
+   "fn": "is_unc_path",
+   "line": 119,
+   "len": 4
+  },
+  {
+   "file": "src-tauri/src/profiles.rs",
+   "fn": "profile_save",
+   "line": 402,
+   "len": 4
+  },
+  {
+   "file": "src-tauri/src/profiles.rs",
+   "fn": "secret_set",
+   "line": 414,
+   "len": 4
+  },
+  {
+   "file": "src-tauri/src/local.rs",
+   "fn": "cached_shells",
+   "line": 50,
+   "len": 4
+  },
+  {
+   "file": "src-tauri/src/local.rs",
+   "fn": "detect_shells",
+   "line": 66,
+   "len": 4
+  },
+  {
+   "file": "src-tauri/src/fs_local.rs",
+   "fn": "fs_mkdir",
+   "line": 104,
+   "len": 4
+  },
+  {
+   "file": "src-tauri/src/external_edit.rs",
+   "fn": "is_batch_script",
+   "line": 860,
+   "len": 4
+  },
+  {
+   "file": "src/lib/transfers.svelte.ts",
+   "fn": "pauseAll",
+   "line": 224,
+   "len": 3
+  },
+  {
+   "file": "src/lib/transfers.svelte.ts",
+   "fn": "resumeAll",
+   "line": 228,
+   "len": 3
+  },
+  {
+   "file": "src/lib/transfers.svelte.ts",
+   "fn": "retryFailed",
+   "line": 232,
+   "len": 3
+  },
+  {
+   "file": "src/lib/toast.svelte.ts",
+   "fn": "errorText",
+   "line": 69,
+   "len": 3
+  },
+  {
+   "file": "src/lib/snippets.ts",
+   "fn": "snippetVars",
+   "line": 49,
+   "len": 3
+  },
+  {
+   "file": "src/lib/snippets.ts",
+   "fn": "fillSnippet",
+   "line": 54,
+   "len": 3
+  },
+  {
+   "file": "src/lib/settings.svelte.ts",
+   "fn": "toggleTheme",
+   "line": 241,
+   "len": 3
+  },
+  {
+   "file": "src/lib/i18n.svelte.ts",
+   "fn": "lookup",
+   "line": 36,
+   "len": 3
+  },
+  {
+   "file": "src/lib/app.svelte.ts",
+   "fn": "openSerial",
+   "line": 456,
+   "len": 3
+  },
+  {
+   "file": "src/lib/app.svelte.ts",
+   "fn": "closeOtherTabs",
+   "line": 627,
+   "len": 3
+  },
+  {
+   "file": "src/lib/app.svelte.ts",
+   "fn": "closeAllTabs",
+   "line": 637,
+   "len": 3
+  },
+  {
+   "file": "src/lib/app.svelte.ts",
+   "fn": "setTabBell",
+   "line": 648,
+   "len": 3
+  },
+  {
+   "file": "src/lib/app.svelte.ts",
+   "fn": "resetPaneSizes",
+   "line": 810,
+   "len": 3
+  },
+  {
+   "file": "src/lib/app.svelte.ts",
+   "fn": "focusPane",
+   "line": 834,
+   "len": 3
+  },
+  {
+   "file": "src/lib/app.svelte.ts",
+   "fn": "setJoined",
+   "line": 857,
+   "len": 3
+  },
+  {
+   "file": "src/lib/app.svelte.ts",
+   "fn": "toggleSidePanel",
+   "line": 860,
+   "len": 3
+  },
+  {
+   "file": "src/lib/app.svelte.ts",
+   "fn": "dismissSaveOffer",
+   "line": 863,
+   "len": 3
+  },
+  {
+   "file": "src/lib/app.svelte.ts",
+   "fn": "setPaneCwd",
+   "line": 866,
+   "len": 3
+  },
+  {
+   "file": "src/lib/app.svelte.ts",
+   "fn": "releaseUnclaimed",
+   "line": 993,
+   "len": 3
+  },
+  {
+   "file": "src/lib/app.svelte.ts",
+   "fn": "sendInput",
+   "line": 1074,
+   "len": 3
+  },
+  {
+   "file": "src/lib/app.svelte.ts",
+   "fn": "openSearch",
+   "line": 1499,
+   "len": 3
+  },
+  {
+   "file": "src/components/TerminalTab.svelte",
+   "fn": "move",
+   "line": 226,
+   "len": 3
+  },
+  {
+   "file": "src/components/TabBar.svelte",
+   "fn": "requestClose",
+   "line": 126,
+   "len": 3
+  },
+  {
+   "file": "src/components/TabBar.svelte",
+   "fn": "requestCloseAll",
+   "line": 139,
+   "len": 3
+  },
+  {
+   "file": "src/components/Sidebar.svelte",
+   "fn": "onMove",
+   "line": 122,
+   "len": 3
+  },
+  {
+   "file": "src/components/ServerStats.svelte",
+   "fn": "refreshNow",
+   "line": 136,
+   "len": 3
+  },
+  {
+   "file": "src/components/ProfileDialog.svelte",
+   "fn": "requestClose",
+   "line": 265,
+   "len": 3
+  },
+  {
+   "file": "src/components/LockScreen.svelte",
+   "fn": "focusFirst",
+   "line": 37,
+   "len": 3
+  },
+  {
+   "file": "src/components/LayoutPicker.svelte",
+   "fn": "close",
+   "line": 27,
+   "len": 3
+  },
+  {
+   "file": "src/components/FileManager.svelte",
+   "fn": "onDropFrom",
+   "line": 476,
+   "len": 3
+  },
+  {
+   "file": "src/components/ContextMenu.svelte",
+   "fn": "buttons",
+   "line": 34,
+   "len": 3
+  },
+  {
+   "file": "src/components/ContextMenu.svelte",
+   "fn": "onWindowPointer",
+   "line": 56,
+   "len": 3
+  },
+  {
+   "file": "src/components/fm/FilePane.svelte",
+   "fn": "refresh",
+   "line": 286,
+   "len": 3
+  },
+  {
+   "file": "src/components/fm/FilePane.svelte",
+   "fn": "navigateTo",
+   "line": 290,
+   "len": 3
+  },
+  {
+   "file": "src/components/fm/FilePane.svelte",
+   "fn": "getSelected",
+   "line": 294,
+   "len": 3
+  },
+  {
+   "file": "src/components/fm/FilePane.svelte",
+   "fn": "kindChar",
+   "line": 951,
+   "len": 3
+  },
+  {
+   "file": "src-tauri/src/vault.rs",
+   "fn": "is_unlocked",
+   "line": 38,
+   "len": 3
+  },
+  {
+   "file": "src-tauri/src/vault.rs",
+   "fn": "drop",
+   "line": 94,
+   "len": 3
+  },
+  {
+   "file": "src-tauri/src/vault.rs",
+   "fn": "drop",
+   "line": 109,
+   "len": 3
+  },
+  {
+   "file": "src-tauri/src/vault.rs",
+   "fn": "drop",
+   "line": 144,
+   "len": 3
+  },
+  {
+   "file": "src-tauri/src/vault.rs",
+   "fn": "random",
+   "line": 159,
+   "len": 3
+  },
+  {
+   "file": "src-tauri/src/vault.rs",
+   "fn": "cipher",
+   "line": 173,
+   "len": 3
+  },
+  {
+   "file": "src-tauri/src/vault.rs",
+   "fn": "flush",
+   "line": 185,
+   "len": 3
+  },
+  {
+   "file": "src-tauri/src/vault.rs",
+   "fn": "path",
+   "line": 611,
+   "len": 3
+  },
+  {
+   "file": "src-tauri/src/vault.rs",
+   "fn": "backup_path",
+   "line": 614,
+   "len": 3
+  },
+  {
+   "file": "src-tauri/src/vault.rs",
+   "fn": "legacy_profiles",
+   "line": 628,
+   "len": 3
+  },
+  {
+   "file": "src-tauri/src/vault.rs",
+   "fn": "legacy_known_hosts",
+   "line": 631,
+   "len": 3
+  },
+  {
+   "file": "src-tauri/src/vault.rs",
+   "fn": "key",
+   "line": 827,
+   "len": 3
+  },
+  {
+   "file": "src-tauri/src/vault.rs",
+   "fn": "vault_location_get",
+   "line": 929,
+   "len": 3
+  },
+  {
+   "file": "src-tauri/src/vault.rs",
+   "fn": "global",
+   "line": 1019,
+   "len": 3
+  },
+  {
+   "file": "src-tauri/src/vault.rs",
+   "fn": "vault",
+   "line": 1028,
+   "len": 3
+  },
+  {
+   "file": "src-tauri/src/vault.rs",
+   "fn": "read",
+   "line": 1033,
+   "len": 3
+  },
+  {
+   "file": "src-tauri/src/vault.rs",
+   "fn": "update",
+   "line": 1038,
+   "len": 3
+  },
+  {
+   "file": "src-tauri/src/vault.rs",
+   "fn": "known_hosts_get",
+   "line": 1043,
+   "len": 3
+  },
+  {
+   "file": "src-tauri/src/vault.rs",
+   "fn": "known_hosts_update",
+   "line": 1049,
+   "len": 3
+  },
+  {
+   "file": "src-tauri/src/term.rs",
+   "fn": "new_id",
+   "line": 24,
+   "len": 3
+  },
+  {
+   "file": "src-tauri/src/term.rs",
+   "fn": "insert",
+   "line": 28,
+   "len": 3
+  },
+  {
+   "file": "src-tauri/src/term.rs",
+   "fn": "contains",
+   "line": 32,
+   "len": 3
+  },
+  {
+   "file": "src-tauri/src/term.rs",
+   "fn": "remove",
+   "line": 45,
+   "len": 3
+  },
+  {
+   "file": "src-tauri/src/term.rs",
+   "fn": "term_write",
+   "line": 74,
+   "len": 3
+  },
+  {
+   "file": "src-tauri/src/term.rs",
+   "fn": "mock_app",
+   "line": 112,
+   "len": 3
+  },
+  {
+   "file": "src-tauri/src/term.rs",
+   "fn": "mock_app_at",
+   "line": 117,
+   "len": 3
+  },
+  {
+   "file": "src-tauri/src/telnet.rs",
+   "fn": "close",
+   "line": 292,
+   "len": 3
+  },
+  {
+   "file": "src-tauri/src/stats.rs",
+   "fn": "drop_conn",
+   "line": 78,
+   "len": 3
+  },
+  {
+   "file": "src-tauri/src/sshconfig.rs",
+   "fn": "wildcard",
+   "line": 361,
+   "len": 3
+  },
+  {
+   "file": "src-tauri/src/ssh.rs",
+   "fn": "fingerprint",
+   "line": 443,
+   "len": 3
+  },
+  {
+   "file": "src-tauri/src/ssh.rs",
+   "fn": "from",
+   "line": 690,
+   "len": 3
+  },
+  {
+   "file": "src-tauri/src/ssh.rs",
+   "fn": "from",
+   "line": 696,
+   "len": 3
+  },
+  {
+   "file": "src-tauri/src/ssh.rs",
+   "fn": "connect_agent",
+   "line": 1757,
+   "len": 3
+  },
+  {
+   "file": "src-tauri/src/ssh.rs",
+   "fn": "close",
+   "line": 1891,
+   "len": 3
+  },
+  {
+   "file": "src-tauri/src/sftp.rs",
+   "fn": "drop_conn",
+   "line": 166,
+   "len": 3
+  },
+  {
+   "file": "src-tauri/src/sftp.rs",
+   "fn": "io_err",
+   "line": 300,
+   "len": 3
+  },
+  {
+   "file": "src-tauri/src/sftp.rs",
+   "fn": "remote_abs",
+   "line": 745,
+   "len": 3
+  },
+  {
+   "file": "src-tauri/src/sftp.rs",
+   "fn": "write_file",
+   "line": 1015,
+   "len": 3
+  },
+  {
+   "file": "src-tauri/src/sftp.rs",
+   "fn": "total",
+   "line": 1376,
+   "len": 3
+  },
+  {
+   "file": "src-tauri/src/sftp.rs",
+   "fn": "active_transfers",
+   "line": 2692,
+   "len": 3
+  },
+  {
+   "file": "src-tauri/src/session_log.rs",
+   "fn": "from",
+   "line": 91,
+   "len": 3
+  },
+  {
+   "file": "src-tauri/src/secrets.rs",
+   "fn": "set",
+   "line": 16,
+   "len": 3
+  },
+  {
+   "file": "src-tauri/src/profiles.rs",
+   "fn": "profiles_list",
+   "line": 397,
+   "len": 3
+  },
+  {
+   "file": "src-tauri/src/profiles.rs",
+   "fn": "profile_delete",
+   "line": 409,
+   "len": 3
+  },
+  {
+   "file": "src-tauri/src/profiles.rs",
+   "fn": "secret_clear",
+   "line": 420,
+   "len": 3
+  },
+  {
+   "file": "src-tauri/src/main.rs",
+   "fn": "main",
+   "line": 4,
+   "len": 3
+  },
+  {
+   "file": "src-tauri/src/lib.rs",
+   "fn": "tray_host_available",
+   "line": 72,
+   "len": 3
+  },
+  {
+   "file": "src-tauri/src/lib.rs",
+   "fn": "updates_managed_externally_at",
+   "line": 162,
+   "len": 3
+  },
+  {
+   "file": "src-tauri/src/lib.rs",
+   "fn": "allowed_while_locked",
+   "line": 240,
+   "len": 3
+  },
+  {
+   "file": "src-tauri/src/keygen.rs",
+   "fn": "try_fill_bytes",
+   "line": 51,
+   "len": 3
+  },
+  {
+   "file": "src-tauri/src/importers.rs",
+   "fn": "drop",
+   "line": 39,
+   "len": 3
+  },
+  {
+   "file": "src-tauri/src/importers.rs",
+   "fn": "decode_base64_str",
+   "line": 374,
+   "len": 3
+  },
+  {
+   "file": "src-tauri/src/ftp.rs",
+   "fn": "drop",
+   "line": 51,
+   "len": 3
+  },
+  {
+   "file": "src-tauri/src/ftp.rs",
+   "fn": "supported_verify_schemes",
+   "line": 157,
+   "len": 3
+  },
+  {
+   "file": "src-tauri/src/ftp.rs",
+   "fn": "ftp_err",
+   "line": 189,
+   "len": 3
+  },
+  {
+   "file": "src-tauri/src/ftp.rs",
+   "fn": "ftp_connect_err",
+   "line": 193,
+   "len": 3
+  },
+  {
+   "file": "src-tauri/src/ftp.rs",
+   "fn": "ftp_tls_err",
+   "line": 197,
+   "len": 3
+  },
+  {
+   "file": "src-tauri/src/ftp.rs",
+   "fn": "ftp_auth_err",
+   "line": 201,
+   "len": 3
+  },
+  {
+   "file": "src-tauri/src/ftp.rs",
+   "fn": "io_err",
+   "line": 205,
+   "len": 3
+  },
+  {
+   "file": "src-tauri/src/fs_local.rs",
+   "fn": "is_root",
+   "line": 99,
+   "len": 3
+  },
+  {
+   "file": "src-tauri/src/forward.rs",
+   "fn": "socks_reply",
+   "line": 571,
+   "len": 3
+  },
+  {
+   "file": "src-tauri/src/external_edit.rs",
+   "fn": "conn",
+   "line": 54,
+   "len": 3
+  },
+  {
+   "file": "src-tauri/src/external_edit.rs",
+   "fn": "drop",
+   "line": 105,
+   "len": 3
+  },
+  {
+   "file": "src-tauri/src/external_edit.rs",
+   "fn": "runs_when_opened",
+   "line": 680,
+   "len": 3
+  },
+  {
+   "file": "src/lib/transfers.svelte.ts",
+   "fn": "enqueue",
+   "line": 90,
+   "len": 2
+  }
+ ],
+ "totals": {
+  "test": {
+   "files": 55,
+   "lines": 14748
+  },
+  "ts": {
+   "files": 18,
+   "lines": 3489
+  },
+  "svelte": {
+   "files": 33,
+   "lines": 11065
+  },
+  "rust_inline_tests": {
+   "files": 0,
+   "lines": 6121
+  },
+  "rust": {
+   "files": 22,
+   "lines": 12890
+  }
+ },
+ "top15": [
+  {
+   "file": "src-tauri/src/sftp.rs",
+   "fn": "sftp_download",
+   "line": 1413,
+   "len": 323
+  },
+  {
+   "file": "src-tauri/src/sftp.rs",
+   "fn": "sftp_upload",
+   "line": 1740,
+   "len": 282
+  },
+  {
+   "file": "src-tauri/src/forward.rs",
+   "fn": "forward_start",
+   "line": 248,
+   "len": 235
+  },
+  {
+   "file": "src-tauri/src/importers.rs",
+   "fn": "parse_mobaxterm",
+   "line": 620,
+   "len": 210
+  },
+  {
+   "file": "src-tauri/src/lib.rs",
+   "fn": "run",
+   "line": 259,
+   "len": 209
+  },
+  {
+   "file": "src-tauri/src/ssh.rs",
+   "fn": "connect_tcp",
+   "line": 800,
+   "len": 179
+  },
+  {
+   "file": "src-tauri/src/ssh.rs",
+   "fn": "connect",
+   "line": 1383,
+   "len": 152
+  },
+  {
+   "file": "src-tauri/src/sftp.rs",
+   "fn": "upload_file",
+   "line": 2261,
+   "len": 147
+  },
+  {
+   "file": "src-tauri/src/external_edit.rs",
+   "fn": "external_edit_open",
+   "line": 188,
+   "len": 145
+  },
+  {
+   "file": "src-tauri/src/telnet.rs",
+   "fn": "feed",
+   "line": 105,
+   "len": 139
+  },
+  {
+   "file": "src-tauri/src/ssh.rs",
+   "fn": "connect",
+   "line": 1146,
+   "len": 138
+  },
+  {
+   "file": "src-tauri/src/vault.rs",
+   "fn": "merge",
+   "line": 424,
+   "len": 137
+  },
+  {
+   "file": "src-tauri/src/ssh.rs",
+   "fn": "authenticate",
+   "line": 1545,
+   "len": 135
+  },
+  {
+   "file": "src-tauri/src/local.rs",
+   "fn": "local_open_sync",
+   "line": 409,
+   "len": 130
+  },
+  {
+   "file": "src-tauri/src/importers.rs",
+   "fn": "parse_filezilla_xml",
+   "line": 465,
+   "len": 130
+  }
+ ],
+ "locale_parity": {
+  "ar": {
+   "missing": [],
+   "extra": [],
+   "count": 1197
+  },
+  "de": {
+   "missing": [],
+   "extra": [],
+   "count": 1197
+  },
+  "en": {
+   "missing": [],
+   "extra": [],
+   "count": 1197
+  },
+  "es": {
+   "missing": [],
+   "extra": [],
+   "count": 1197
+  },
+  "fr": {
+   "missing": [],
+   "extra": [],
+   "count": 1197
+  },
+  "id": {
+   "missing": [],
+   "extra": [],
+   "count": 1197
+  },
+  "pt-BR": {
+   "missing": [],
+   "extra": [],
+   "count": 1197
+  },
+  "ru": {
+   "missing": [],
+   "extra": [],
+   "count": 1197
+  },
+  "tr": {
+   "missing": [],
+   "extra": [],
+   "count": 1197
+  },
+  "zh-CN": {
+   "missing": [],
+   "extra": [],
+   "count": 1197
+  }
+ },
+ "i18n": {
+  "keys": 1197,
+  "unused_literal": [
+   "profile.color_amber",
+   "profile.color_blue",
+   "profile.color_green",
+   "profile.color_purple",
+   "profile.color_red"
+  ],
+  "dynamic_prefix_only": [
+   "fmTransfers.status.cancelled",
+   "fmTransfers.status.done",
+   "fmTransfers.status.error",
+   "fmTransfers.status.queued",
+   "fmTransfers.status.running",
+   "settings.autoReconnectHelp",
+   "settings.bell.none",
+   "settings.bell.sound",
+   "settings.bell.visual",
+   "settings.confirmCloseTab",
+   "settings.confirmCloseTabHelp",
+   "settings.copyOnSelectHelp",
+   "settings.cursor.bar",
+   "settings.cursor.block",
+   "settings.cursor.underline",
+   "settings.cursorBlinkHelp",
+   "settings.notifyBell",
+   "settings.notifyBellHelp",
+   "settings.notifyDisconnect",
+   "settings.notifyDisconnectHelp",
+   "settings.notifyTransferHelp",
+   "settings.restoreTabsHelp",
+   "settings.scheme.catppuccin",
+   "settings.scheme.default",
+   "settings.scheme.dracula",
+   "settings.scheme.gruvbox",
+   "settings.scheme.nord",
+   "settings.scheme.onedark",
+   "settings.theme.dark",
+   "settings.theme.light",
+   "settings.theme.system",
+   "settingsTransfer.policy.ask",
+   "settingsTransfer.policy.newer",
+   "settingsTransfer.policy.overwrite",
+   "settingsTransfer.policy.rename",
+   "settingsTransfer.policy.resume",
+   "settingsTransfer.policy.skip",
+   "tabs.status.closed",
+   "tabs.status.connected",
+   "tabs.status.connecting"
+  ],
+  "prefixes": [
+   "fmTransfers.status.",
+   "settings.",
+   "settings.bell.",
+   "settings.cursor.",
+   "settings.scheme.",
+   "settings.theme.",
+   "settingsTransfer.policy.",
+   "tabs.status.",
+   "xaxa.fm.bookmarks."
+  ]
+ }
+}

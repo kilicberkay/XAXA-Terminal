@@ -1,6 +1,6 @@
 //! SSH bağlantıları: host anahtarı doğrulama (kasadaki known_hosts), kimlik doğrulama
 //! (parola / anahtar / agent / keyboard-interactive, 2FA), çok seviyeli ProxyJump ve kabuk kanalları.
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -248,7 +248,7 @@ pub(crate) fn matches_hashed_host(entry: &str, pattern: &str) -> bool {
     if expected.len() != 20 {
         return false;
     }
-    let digest = hmac_sha1(&salt, pattern.as_bytes());
+    let digest = crate::totp::hmac_sha1(&salt, pattern.as_bytes());
     digest
         .iter()
         .zip(expected.iter())
@@ -281,91 +281,6 @@ fn b64_decode(s: &str) -> Option<Vec<u8>> {
         }
     }
     Some(out)
-}
-
-fn sha1(data: &[u8]) -> [u8; 20] {
-    let mut h = [
-        0x6745_2301u32,
-        0xEFCD_AB89,
-        0x98BA_DCFE,
-        0x1032_5476,
-        0xC3D2_E1F0,
-    ];
-    let bit_len = (data.len() as u64).wrapping_mul(8);
-    let mut msg = Vec::with_capacity(data.len() + 72);
-    msg.extend_from_slice(data);
-    msg.push(0x80);
-    while msg.len() % 64 != 56 {
-        msg.push(0);
-    }
-    msg.extend_from_slice(&bit_len.to_be_bytes());
-    for chunk in msg.as_chunks::<64>().0 {
-        let mut w = [0u32; 80];
-        for i in 0..16 {
-            w[i] = u32::from_be_bytes([
-                chunk[i * 4],
-                chunk[i * 4 + 1],
-                chunk[i * 4 + 2],
-                chunk[i * 4 + 3],
-            ]);
-        }
-        for i in 16..80 {
-            w[i] = (w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16]).rotate_left(1);
-        }
-        let (mut a, mut b, mut c, mut d, mut e) = (h[0], h[1], h[2], h[3], h[4]);
-        for (i, &wi) in w.iter().enumerate() {
-            let (f, k) = match i {
-                0..=19 => ((b & c) | ((!b) & d), 0x5A82_7999u32),
-                20..=39 => (b ^ c ^ d, 0x6ED9_EBA1u32),
-                40..=59 => ((b & c) | (b & d) | (c & d), 0x8F1B_BCDCu32),
-                _ => (b ^ c ^ d, 0xCA62_C1D6u32),
-            };
-            let temp = a
-                .rotate_left(5)
-                .wrapping_add(f)
-                .wrapping_add(e)
-                .wrapping_add(k)
-                .wrapping_add(wi);
-            e = d;
-            d = c;
-            c = b.rotate_left(30);
-            b = a;
-            a = temp;
-        }
-        h[0] = h[0].wrapping_add(a);
-        h[1] = h[1].wrapping_add(b);
-        h[2] = h[2].wrapping_add(c);
-        h[3] = h[3].wrapping_add(d);
-        h[4] = h[4].wrapping_add(e);
-    }
-    let mut out = [0u8; 20];
-    for (i, word) in h.iter().enumerate() {
-        out[i * 4..i * 4 + 4].copy_from_slice(&word.to_be_bytes());
-    }
-    out
-}
-
-fn hmac_sha1(key: &[u8], data: &[u8]) -> [u8; 20] {
-    let mut k = [0u8; 64];
-    if key.len() > 64 {
-        k[..20].copy_from_slice(&sha1(key));
-    } else {
-        k[..key.len()].copy_from_slice(key);
-    }
-    let mut ipad = [0x36u8; 64];
-    let mut opad = [0x5cu8; 64];
-    for i in 0..64 {
-        ipad[i] ^= k[i];
-        opad[i] ^= k[i];
-    }
-    let mut inner = Vec::with_capacity(64 + data.len());
-    inner.extend_from_slice(&ipad);
-    inner.extend_from_slice(data);
-    let inner_hash = sha1(&inner);
-    let mut outer = [0u8; 84];
-    outer[..64].copy_from_slice(&opad);
-    outer[64..].copy_from_slice(&inner_hash);
-    sha1(&outer)
 }
 
 pub(crate) fn host_token_matches(token: &str, pattern: &str) -> bool {
@@ -604,18 +519,25 @@ impl client::Handler for Client {
                     .await;
                 return;
             };
-            let conn = tokio::time::timeout(
-                Duration::from_secs(15),
-                tokio::net::TcpStream::connect((dest_host.as_str(), dest_port)),
-            )
-            .await;
+            let conn = tokio::select! {
+                biased;
+                _ = async { let _ = cancel.wait_for(|closed| *closed).await; } => {
+                    reply.reject(russh::ChannelOpenFailure::AdministrativelyProhibited).await;
+                    return;
+                }
+                conn = tokio::time::timeout(
+                    Duration::from_secs(15),
+                    tokio::net::TcpStream::connect((dest_host.as_str(), dest_port)),
+                ) => conn,
+            };
             match conn {
                 Ok(Ok(mut sock)) => {
                     reply.accept().await;
                     let mut ch = channel.into_stream();
                     tokio::select! {
+                        biased;
+                        _ = cancel.wait_for(|closed| *closed) => {}
                         _ = tokio::io::copy_bidirectional(&mut sock, &mut ch) => {}
-                        _ = cancel.changed() => {}
                     }
                 }
                 _ => {
@@ -794,8 +716,8 @@ async fn blocking<T: Send + 'static>(
 
 /// Hata "kayıtlı gizli bilgi yok" sayılır.
 /// Güvenlik: kayıtlı gizli bilgi yalnızca profilin kayıtlı host/port/kullanıcı üçlüsüyle eşleşirse döner
-/// (ele geçirilmiş bir frontend başka bir sunucuya kayıtlı parolayı gönderemesin).
-async fn stored_secret(
+/// (ele geçirilmiş bir frontend başka bir sunucuya kayıtlı parolayı gönderemesin). FTP de bunu kullanır.
+pub(crate) async fn stored_secret(
     profile_id: &Option<String>,
     host: &str,
     port: u16,
@@ -1294,6 +1216,14 @@ impl Hop {
         }
         let config = Arc::new(client::Config {
             window_size: 16 * 1024 * 1024,
+            // Atlama oturumu iç oturumun paketlerini taşır; varsayılan 32 KiB sınırında bölünürler. Ölçümde
+            // 256 KiB ProxyJump aktarımını ~%55 hızlandırdı, 64 KiB fark etmedi (benchmarks/findings/03-ssh.md).
+            // russh 65535 üstü için yalnız günlük satırı yazar; uygulamada günlükleyici yok.
+            maximum_packet_size: if self.label == HOP_JUMP {
+                256 * 1024
+            } else {
+                32 * 1024
+            },
             keepalive_interval,
             keepalive_max: 3,
             nodelay: true,
@@ -1625,6 +1555,17 @@ async fn rsa_hash(h: &SshHandle, key: &PublicKey) -> Option<HashAlg> {
     h.best_supported_rsa_hash().await.ok().flatten().flatten()
 }
 
+/// Sunucunun kimlik doğrulama yanıtı en çok CONNECT_TIMEOUT beklenir: yanıt vermeyen sunucu bağlantı
+/// denemesini süresiz asılı tutmasın (SSH-04).
+async fn auth_reply<T>(
+    req: impl std::future::Future<Output = Result<T, russh::Error>>,
+) -> Result<T, Stop> {
+    match tokio::time::timeout(CONNECT_TIMEOUT, req).await {
+        Err(_) => Err("err.ssh.timeout".into()),
+        Ok(r) => r.map_err(|e| Stop::Fail(crate::err!("err.ssh.authError", error = e))),
+    }
+}
+
 /// Ok(None) = başarılı, Ok(Some(mesaj)) = sunucu reddetti. Parola reddedilirse ya da sunucu ek yöntem
 /// isterse (ör. `AuthenticationMethods publickey,keyboard-interactive`) keyboard-interactive bir kez denenir.
 async fn authenticate(
@@ -1634,13 +1575,9 @@ async fn authenticate(
     asker: &mut Asker,
     hop: &'static str,
 ) -> Result<Option<String>, Stop> {
-    let err = |e: russh::Error| Stop::Fail(crate::err!("err.ssh.authError", error = e));
     let (password, mut result, rejected) = match creds {
         Creds::Password(pass) => {
-            let r = h
-                .authenticate_password(user, pass.as_str())
-                .await
-                .map_err(err)?;
+            let r = auth_reply(h.authenticate_password(user, pass.as_str())).await?;
             (Some(pass), r, "err.ssh.badPassword")
         }
         Creds::Key(key, cert) => {
@@ -1649,10 +1586,8 @@ async fn authenticate(
                 auto_detected,
             }) = cert
             {
-                let cert_res = h
-                    .authenticate_openssh_cert(user, key.clone(), *cert)
-                    .await
-                    .map_err(err)?;
+                let cert_res =
+                    auth_reply(h.authenticate_openssh_cert(user, key.clone(), *cert)).await?;
                 if auto_detected
                     && matches!(
                         cert_res,
@@ -1664,14 +1599,14 @@ async fn authenticate(
                 {
                     let hash = rsa_hash(h, key.public_key()).await;
                     let key = PrivateKeyWithHashAlg::new(key, hash);
-                    h.authenticate_publickey(user, key).await.map_err(err)?
+                    auth_reply(h.authenticate_publickey(user, key)).await?
                 } else {
                     cert_res
                 }
             } else {
                 let hash = rsa_hash(h, key.public_key()).await;
                 let key = PrivateKeyWithHashAlg::new(key, hash);
-                h.authenticate_publickey(user, key).await.map_err(err)?
+                auth_reply(h.authenticate_publickey(user, key)).await?
             };
             (None, r, "err.ssh.keyRejected")
         }
@@ -1698,10 +1633,14 @@ async fn authenticate(
                     continue;
                 };
                 let hash = rsa_hash(h, &key).await;
-                match h
-                    .authenticate_publickey_with(user, key, hash, &mut agent)
-                    .await
-                {
+                // Agent imzası kullanıcı onayı/donanım anahtarı dokunuşu bekleyebilir: süre AUTH_TIMEOUT.
+                let signed = tokio::time::timeout(
+                    AUTH_TIMEOUT,
+                    h.authenticate_publickey_with(user, key, hash, &mut agent),
+                )
+                .await
+                .map_err(|_| Stop::from("err.ssh.timeout"))?;
+                match signed {
                     Ok(next) => {
                         r = next;
                         if !matches!(
@@ -1779,11 +1718,7 @@ async fn keyboard_interactive(
     asker: &mut Asker,
     hop: &'static str,
 ) -> Result<(AuthResult, bool), Stop> {
-    let err = |e: russh::Error| Stop::Fail(crate::err!("err.ssh.authError", error = e));
-    let mut resp = h
-        .authenticate_keyboard_interactive_start(user, None)
-        .await
-        .map_err(err)?;
+    let mut resp = auth_reply(h.authenticate_keyboard_interactive_start(user, None)).await?;
     let (mut first, mut asked) = (true, false);
     for _ in 0..MAX_KI_ROUNDS {
         let (name, instructions, prompts) = match resp {
@@ -1822,10 +1757,9 @@ async fn keyboard_interactive(
             }
         };
         first &= answers.is_empty();
-        resp = h
-            .authenticate_keyboard_interactive_respond(std::mem::take(&mut *answers))
-            .await
-            .map_err(err)?;
+        resp =
+            auth_reply(h.authenticate_keyboard_interactive_respond(std::mem::take(&mut *answers)))
+                .await?;
     }
     Ok((
         AuthResult::Failure {
@@ -2025,15 +1959,17 @@ async fn shell_reader(
     app: AppHandle,
     id: String,
     mut r: ChannelReadHalf,
+    mut early: VecDeque<ChannelMsg>,
     on_data: Channel,
     close_tx: tokio::sync::watch::Sender<bool>,
 ) {
-    const FLUSH_INTERVAL: Duration = Duration::from_millis(8);
-    const FLUSH_MAX_BYTES: usize = 64 * 1024;
+    use term::{FLUSH_INTERVAL, FLUSH_MAX_BYTES};
 
     let mut code = None;
     let mut buf = Vec::with_capacity(FLUSH_MAX_BYTES);
     let mut flush_timer: Option<std::pin::Pin<Box<tokio::time::Sleep>>> = None;
+    // Boştayken gelen ilk parça (tuş yankısı) beklemeden gider; yalnız akış sürerken birleştirilir.
+    let mut last_flush: Option<tokio::time::Instant> = None;
 
     let flush = |buf: &mut Vec<u8>| -> bool {
         if buf.is_empty() {
@@ -2045,19 +1981,29 @@ async fn shell_reader(
     };
 
     loop {
+        // Akış denetimi yok: russh kanal kuyruğuna gönderirken bağlantının tek döngüsünü bekletir; okuyucu
+        // beklerse aynı bağlantıdaki SFTP, tünel ve diğer kabuklar da durur (benchmarks/findings/12-review.md).
         tokio::select! {
             biased;
-            msg = r.wait() => match msg {
+            msg = async {
+                match early.pop_front() {
+                    Some(msg) => Some(msg),
+                    None => r.wait().await,
+                }
+            } => match msg {
                 Some(ChannelMsg::Data { data }) | Some(ChannelMsg::ExtendedData { data, .. }) => {
                     buf.extend_from_slice(&data);
-                    if buf.len() >= FLUSH_MAX_BYTES {
+                    let recent = last_flush.is_some_and(|t| t.elapsed() < FLUSH_INTERVAL);
+                    if buf.len() >= FLUSH_MAX_BYTES || (!recent && flush_timer.is_none()) {
                         flush_timer = None;
+                        last_flush = Some(tokio::time::Instant::now());
                         if !flush(&mut buf) {
                             let _ = close_tx.send(true);
                             break;
                         }
                     } else if flush_timer.is_none() {
-                        flush_timer = Some(Box::pin(tokio::time::sleep(FLUSH_INTERVAL)));
+                        let at = last_flush.map_or_else(tokio::time::Instant::now, |t| t + FLUSH_INTERVAL);
+                        flush_timer = Some(Box::pin(tokio::time::sleep_until(at)));
                     }
                 }
                 Some(ChannelMsg::ExitStatus { exit_status }) => {
@@ -2079,6 +2025,7 @@ async fn shell_reader(
                 }
             } => {
                 flush_timer = None;
+                last_flush = Some(tokio::time::Instant::now());
                 if !flush(&mut buf) {
                     let _ = close_tx.send(true);
                     break;
@@ -2088,6 +2035,32 @@ async fn shell_reader(
     }
     let _ = flush(&mut buf);
     term::finished(&app, &id, code);
+}
+
+/// Russh isteği sıraya alır. Sunucunun kararı ayrı bir kanal iletisiyle gelir.
+async fn wait_channel_reply(
+    channel: &mut russh::Channel<Msg>,
+    mut early: Option<&mut VecDeque<ChannelMsg>>,
+) -> Result<(), russh::Error> {
+    while let Some(msg) = channel.wait().await {
+        match msg {
+            ChannelMsg::Success => return Ok(()),
+            ChannelMsg::Failure => return Err(russh::Error::RequestDenied),
+            ChannelMsg::Close => break,
+            ChannelMsg::Data { .. }
+            | ChannelMsg::ExtendedData { .. }
+            | ChannelMsg::ExitStatus { .. }
+            | ChannelMsg::ExitSignal { .. } => {
+                let out = early.as_deref_mut().ok_or(russh::Error::WrongChannel)?;
+                if out.len() >= 128 {
+                    return Err(russh::Error::Pending);
+                }
+                out.push_back(msg);
+            }
+            _ => {}
+        }
+    }
+    Err(russh::Error::HUP)
 }
 
 #[tauri::command]
@@ -2108,12 +2081,14 @@ pub async fn ssh_open_shell(
         (c.target.clone(), c.forward_agent)
     };
     // Sunucu yanıt vermezse (keepalive kapalıyken sonsuza dek) komut asılı kalmasın.
+    let deadline = tokio::time::Instant::now() + CONNECT_TIMEOUT;
+    let mut channel = tokio::time::timeout_at(deadline, handle.channel_open_session())
+        .await
+        .map_err(|_| "err.ssh.timeout".to_string())?
+        .map_err(|e| crate::err!("err.ssh.channel", error = e))?;
+    let mut early = VecDeque::new();
     let setup = async {
-        let channel = handle
-            .channel_open_session()
-            .await
-            .map_err(|e| crate::err!("err.ssh.channel", error = e))?;
-        if let Err(e) = channel
+        channel
             .request_pty(
                 true,
                 "xterm-256color",
@@ -2124,22 +2099,29 @@ pub async fn ssh_open_shell(
                 &[(russh::Pty::IUTF8, 1)],
             )
             .await
-        {
-            let _ = channel.close().await;
-            return Err(crate::err!("err.ssh.pty", error = e));
-        }
+            .map_err(|e| crate::err!("err.ssh.pty", error = e))?;
+        wait_channel_reply(&mut channel, Some(&mut early))
+            .await
+            .map_err(|e| crate::err!("err.ssh.pty", error = e))?;
         if forward_agent {
-            let _ = channel.agent_forward(true).await;
+            // İsteğe bağlı agent yönlendirmesi kabuk açılışını bekletmez.
+            let _ = channel.agent_forward(false).await;
         }
-        if let Err(e) = channel.request_shell(true).await {
-            let _ = channel.close().await;
-            return Err(crate::err!("err.term.shell", error = e));
-        }
-        Ok(channel)
+        channel
+            .request_shell(true)
+            .await
+            .map_err(|e| crate::err!("err.term.shell", error = e))?;
+        wait_channel_reply(&mut channel, Some(&mut early))
+            .await
+            .map_err(|e| crate::err!("err.term.shell", error = e))
     };
-    let channel = tokio::time::timeout(CONNECT_TIMEOUT, setup)
+    let result = tokio::time::timeout_at(deadline, setup)
         .await
-        .map_err(|_| "err.ssh.timeout".to_string())??;
+        .unwrap_or_else(|_| Err("err.ssh.timeout".into()));
+    if let Err(e) = result {
+        drop(channel.into_stream()); // Russh, akış bırakılınca kanal kapatma isteğini gönderir.
+        return Err(e);
+    }
 
     let (read, write) = channel.split();
     let (data_tx, data_rx) = mpsc::channel(1024);
@@ -2160,6 +2142,7 @@ pub async fn ssh_open_shell(
         app,
         id.clone(),
         read,
+        early,
         on_data,
         close_for_reader,
     ));
@@ -2169,20 +2152,27 @@ pub async fn ssh_open_shell(
 /// sftp.rs bunu kullanır: bağlantı üzerinde yeni bir oturum kanalı açıp "sftp" alt sistemini ister.
 pub async fn open_sftp_channel(state: &SshState, conn_id: &str) -> CmdResult<russh::Channel<Msg>> {
     let handle = state.handle(conn_id)?;
-    let setup = async {
-        let ch = handle
-            .channel_open_session()
-            .await
-            .map_err(|e| crate::err!("err.sftp.channel", error = e))?;
-        if let Err(e) = ch.request_subsystem(true, "sftp").await {
-            let _ = ch.close().await;
-            return Err(crate::err!("err.sftp.subsystem", error = e));
-        }
-        Ok(ch)
-    };
-    tokio::time::timeout(CONNECT_TIMEOUT, setup)
+    let deadline = tokio::time::Instant::now() + CONNECT_TIMEOUT;
+    let mut ch = tokio::time::timeout_at(deadline, handle.channel_open_session())
         .await
         .map_err(|_| "err.ssh.timeout".to_string())?
+        .map_err(|e| crate::err!("err.sftp.channel", error = e))?;
+    let setup = async {
+        ch.request_subsystem(true, "sftp")
+            .await
+            .map_err(|e| crate::err!("err.sftp.subsystem", error = e))?;
+        wait_channel_reply(&mut ch, None)
+            .await
+            .map_err(|e| crate::err!("err.sftp.subsystem", error = e))
+    };
+    let result = tokio::time::timeout_at(deadline, setup)
+        .await
+        .unwrap_or_else(|_| Err("err.ssh.timeout".into()));
+    if let Err(e) = result {
+        drop(ch.into_stream());
+        return Err(e);
+    }
+    Ok(ch)
 }
 
 /// Gerçek SSH sunucusuna karşı uçtan uca testler (bkz. src-tauri/tests/e2e). macOS'ta Tauri olay döngüsü
@@ -2194,6 +2184,14 @@ mod e2e;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hashed_known_hosts_entry_matches_openssh_hmac_sha1() {
+        // python3: hmac.new(bytes(range(20)), b"[example.com]:2222", hashlib.sha1)
+        let entry = "|1|AAECAwQFBgcICQoLDA0ODxAREhM=|Wgcx+Fm+LmaWwC7rQ80eIf2uHe0=";
+        assert!(matches_hashed_host(entry, "[example.com]:2222"));
+        assert!(!matches_hashed_host(entry, "example.com"));
+    }
 
     const K1: &str =
         "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJdD7y3aLq454yWBdwLWbieU1ebz9/cu7/QEXn9OIeZJ";

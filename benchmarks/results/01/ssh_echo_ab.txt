@@ -1,0 +1,6 @@
+base BENCH {"echo_us_min":8241,"p10":9263,"median":9332,"p90":9374,"max":9465}
+patch BENCH {"echo_us_min":98,"p10":154,"median":256,"p90":275,"max":7401}
+base BENCH {"echo_us_min":8336,"p10":9241,"median":9332,"p90":9378,"max":9409}
+patch BENCH {"echo_us_min":97,"p10":200,"median":253,"p90":269,"max":6373}
+base BENCH {"echo_us_min":8367,"p10":9284,"median":9332,"p90":9383,"max":9436}
+patch BENCH {"echo_us_min":99,"p10":124,"median":250,"p90":270,"max":6252}

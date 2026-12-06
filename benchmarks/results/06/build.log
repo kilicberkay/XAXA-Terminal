@@ -1,0 +1,38 @@
+npm notice run xaxa-terminal@0.9.0 build
+npm notice run vite build
+vite v8.4.1 building client environment for production...
+transforming...
+✓ 541 modules transformed.
+rendering chunks...
+computing gzip size...
+dist/index.html                                                   0.74 kB │ gzip:   0.37 kB
+dist/assets/geist-mono-symbols2-wght-normal-CO5SzqOn.woff2        5.81 kB
+dist/assets/geist-mono-cyrillic-ext-wght-normal-X_5orZeX.woff2    6.17 kB
+dist/assets/geist-cyrillic-ext-wght-normal-DjL33-gN.woff2         7.42 kB
+dist/assets/geist-mono-vietnamese-wght-normal-DadHysG0.woff2      7.69 kB
+dist/assets/geist-vietnamese-wght-normal-6IgcOCM7.woff2           8.00 kB
+dist/assets/geist-mono-cyrillic-wght-normal-DiZS0aHC.woff2       12.94 kB
+dist/assets/geist-mono-latin-ext-wght-normal-Bwz-egvJ.woff2      14.69 kB
+dist/assets/geist-cyrillic-wght-normal-BEAKL7Jp.woff2            15.08 kB
+dist/assets/geist-latin-ext-wght-normal-DC-KSUi6.woff2           16.51 kB
+dist/assets/geist-mono-latin-wght-normal-XN7g48iV.woff2          23.12 kB
+dist/assets/geist-latin-wght-normal-BgDaEnEv.woff2               29.40 kB
+dist/assets/index-CtRoppvA.css                                   89.43 kB │ gzip:  16.36 kB
+dist/assets/settings-rpaW4TNM.js                                 57.16 kB │ gzip:  16.12 kB
+dist/assets/index-au5NTx7Y.js                                   197.34 kB │ gzip:  58.63 kB
+dist/assets/xterm-CVBXRVQk.js                                   504.82 kB │ gzip: 131.29 kB
+dist/assets/file-manager-BeROGjMI.js                            944.76 kB │ gzip: 273.19 kB
+
+[plugin builtin:vite-reporter] 
+(!) Some chunks are larger than 500 kB after minification. Consider:
+- Using dynamic import() to code-split the application
+- Use build.rolldownOptions.output.codeSplitting to improve chunking: https://rolldown.rs/reference/OutputOptions.codeSplitting
+- Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.
+✓ built in 3.27s
+[PLUGIN_TIMINGS] JavaScript callbacks ran for 3.2s of the 3.3s build (98%).
+
+  total  %build  calls   avg   max  callback
+   2.6s     80%      2  1.3s  2.6s  plugin @tailwindcss/vite:generate:build · transform
+
+Learn more at https://rolldown.rs/reference/InputOptions.checks#bundlertimings
+

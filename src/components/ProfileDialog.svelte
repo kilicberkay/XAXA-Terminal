@@ -14,13 +14,11 @@
   } from "../lib/api";
   import { app, COLOR_CLASS, loadProfiles, openProfile } from "../lib/app.svelte";
   import { parsePort } from "./fm/util";
-  import { has, isRtl, t } from "../lib/i18n.svelte";
+  import { isRtl, t } from "../lib/i18n.svelte";
   import { errorText, toast } from "../lib/toast.svelte";
   import Icon from "./Icon.svelte";
   import Modal from "./Modal.svelte";
   import PasswordInput from "./security/PasswordInput.svelte";
-
-  const tr = (key: string, fallback: string) => (has(key) ? t(key) : fallback);
 
   let {
     profile,
@@ -58,12 +56,12 @@
   };
   const STANDARD_PORTS = new Set([22, 21, 990, 23]);
 
-  const PROTOCOLS: { value: Protocol; key: string; fallback: string }[] = [
-    { value: "ssh", key: "profile.protocolSsh", fallback: "SSH" },
-    { value: "ftp", key: "profile.protocolFtp", fallback: "FTP" },
-    { value: "ftps", key: "profile.protocolFtps", fallback: "FTPS (Implicit TLS)" },
-    { value: "ftpes", key: "profile.protocolFtpes", fallback: "FTPES (Explicit TLS)" },
-    { value: "telnet", key: "profile.protocolTelnet", fallback: "Telnet" },
+  const PROTOCOLS: { value: Protocol; key: string }[] = [
+    { value: "ssh", key: "profile.protocolSsh" },
+    { value: "ftp", key: "profile.protocolFtp" },
+    { value: "ftps", key: "profile.protocolFtps" },
+    { value: "ftpes", key: "profile.protocolFtpes" },
+    { value: "telnet", key: "profile.protocolTelnet" },
   ];
 
   const initProtocol: Protocol = src?.protocol ?? "ssh";
@@ -230,7 +228,7 @@
     keyPath: isSsh && f.auth === "key" && !f.keyPath.trim() ? t("profile.keyFileRequired") : "",
     secret:
       canSaveSecret && saveSecret && !secret
-        ? tr("profile.secretRequired", "Password is required when saving to vault")
+        ? t("profile.secretRequired")
         : "",
     proxyHost:
       isSsh && f.proxyKind
@@ -252,7 +250,7 @@
       f.keepaliveSecs === 0 ||
       (Number.isInteger(f.keepaliveSecs) && f.keepaliveSecs >= 5 && f.keepaliveSecs <= 3600)
         ? ""
-        : tr("profile.keepaliveRange", "Enter 0 or a whole number between 5 and 3600."),
+        : t("profile.keepaliveRange"),
     startupCommand: isSsh && f.startupCommand.trim().length > 500 ? t("profile.startupTooLong", { max: 500 }) : "",
     tunnels: isSsh && f.tunnels.some(tunnelInvalid) ? t("profile.tunnelInvalid") : "",
   });
@@ -288,7 +286,7 @@
   async function browseCert(): Promise<void> {
     try {
       const path = await openFile({
-        title: tr("profile.chooseCert", "Choose SSH certificate"),
+        title: t("profile.chooseCert"),
         multiple: false,
         directory: false,
       });
@@ -423,14 +421,14 @@
     >
       <span class="flex items-center gap-2">
         <Icon name="alert" size={14} class="text-warn-strong" />
-        {tr("profile.unsavedChanges", "You have unsaved changes. Discard them?")}
+        {t("profile.unsavedChanges")}
       </span>
       <div class="flex shrink-0 gap-1.5">
         <button type="button" class="btn btn-sm" onclick={() => (confirmDiscard = false)}>
-          {tr("profile.keepEditing", "Keep editing")}
+          {t("profile.keepEditing")}
         </button>
         <button type="button" class="btn btn-danger btn-sm" onclick={() => (open = false)}>
-          {tr("profile.discard", "Discard")}
+          {t("profile.discard")}
         </button>
       </div>
     </div>
@@ -458,7 +456,7 @@
       </datalist>
     </div>
     <div class="col-span-6">
-      <label class="label" for="pf-protocol">{tr("profile.protocol", "Protocol")}</label>
+      <label class="label" for="pf-protocol">{t("profile.protocol")}</label>
       <select
         id="pf-protocol"
         class="field"
@@ -466,7 +464,7 @@
         onchange={(e) => onProtocolChange(e.currentTarget.value as Protocol)}
       >
         {#each PROTOCOLS as p (p.value)}
-          <option value={p.value}>{tr(p.key, p.fallback)}</option>
+          <option value={p.value}>{t(p.key)}</option>
         {/each}
       </select>
       {#if f.protocol === "ftp" || f.protocol === "telnet"}
@@ -513,7 +511,7 @@
           class="field font-mono"
           dir="ltr"
           bind:value={f.username}
-          placeholder={isFtp ? tr("profile.anonymousPlaceholder", "anonymous") : undefined}
+          placeholder={isFtp ? t("profile.anonymousPlaceholder") : undefined}
           spellcheck="false"
           autocomplete="off"
           aria-invalid={!!err("username")}
@@ -598,19 +596,19 @@
           {#if isPublicKey}
             <p class="help flex items-center gap-1.5 text-warn-fg" role="status">
               <Icon name="alert" size={12} class="text-warn-strong" />
-              {tr("profile.publicKeyWarning", "This looks like a public key (.pub). Select the private key file instead.")}
+              {t("profile.publicKeyWarning")}
             </p>
           {/if}
         </div>
         <div class="col-span-6">
-          <label class="label" for="pf-cert">{tr("profile.certPath", "SSH Certificate (optional)")}</label>
+          <label class="label" for="pf-cert">{t("profile.certPath")}</label>
           <div class="flex gap-2">
             <input
               id="pf-cert"
               class="field font-mono text-xs"
               dir="ltr"
               bind:value={f.certPath}
-              placeholder={tr("profile.certPathPlaceholder", "~/.ssh/id_ed25519-cert.pub")}
+              placeholder={t("profile.certPathPlaceholder")}
               spellcheck="false"
             />
             <button type="button" class="btn shrink-0" onclick={browseCert}>{t("profile.browse")}</button>
@@ -638,7 +636,7 @@
         {#if hasSecret && f.id}
           {#if confirmClearSecret}
             <div class="flex items-center justify-between gap-2">
-              <span class="text-xs text-danger">{tr("profile.clearSecretConfirm", "Delete saved password?")}</span>
+              <span class="text-xs text-danger">{t("profile.clearSecretConfirm")}</span>
               <div class="flex shrink-0 gap-1.5">
                 <button type="button" class="btn btn-sm" onclick={() => (confirmClearSecret = false)}>{t("common.cancel")}</button>
                 <button type="button" class="btn btn-danger btn-sm" onclick={clearSecret}>{t("common.delete")}</button>
@@ -709,16 +707,16 @@
         </label>
         {#if isSsh}
           <div class="space-y-2">
-            <label class="label" for="pf-proxy-kind">{tr("profile.proxy", "Proxy")}</label>
+            <label class="label" for="pf-proxy-kind">{t("profile.proxy")}</label>
             <select
               id="pf-proxy-kind"
               class="field"
               value={f.proxyKind}
               onchange={(e) => onProxyKindChange(e.currentTarget.value as ProxyKind | "")}
             >
-              <option value="">{tr("profile.proxyNone", "None")}</option>
-              <option value="http">{tr("profile.proxyHttp", "HTTP")}</option>
-              <option value="socks5">{tr("profile.proxySocks5", "SOCKS5")}</option>
+              <option value="">{t("profile.proxyNone")}</option>
+              <option value="http">{t("profile.proxyHttp")}</option>
+              <option value="socks5">{t("profile.proxySocks5")}</option>
             </select>
             {#if f.proxyKind}
               <div class="grid grid-cols-6 gap-2">
@@ -728,8 +726,8 @@
                     class="field font-mono text-xs"
                     dir="ltr"
                     bind:value={f.proxyHost}
-                    placeholder={tr("profile.proxyHost", "Proxy host")}
-                    aria-label={tr("profile.proxyHost", "Proxy host")}
+                    placeholder={t("profile.proxyHost")}
+                    aria-label={t("profile.proxyHost")}
                     spellcheck="false"
                     aria-invalid={!!err("proxyHost")}
                     aria-describedby={err("proxyHost") ? "pf-proxy-host-err" : undefined}
@@ -745,8 +743,8 @@
                     min="1"
                     max="65535"
                     bind:value={f.proxyPort}
-                    placeholder={tr("profile.proxyPort", "Port")}
-                    aria-label={tr("profile.proxyPort", "Port")}
+                    placeholder={t("profile.proxyPort")}
+                    aria-label={t("profile.proxyPort")}
                     aria-invalid={!!err("proxyPort")}
                     aria-describedby={err("proxyPort") ? "pf-proxy-port-err" : undefined}
                   />
@@ -759,8 +757,8 @@
                     dir="ltr"
                     bind:value={f.proxyUsername}
                     maxlength="64"
-                    placeholder={tr("profile.proxyUser", "Username (optional)")}
-                    aria-label={tr("profile.proxyUser", "Username (optional)")}
+                    placeholder={t("profile.proxyUser")}
+                    aria-label={t("profile.proxyUser")}
                     spellcheck="false"
                     autocomplete="off"
                   />
@@ -771,15 +769,15 @@
           <div class="grid grid-cols-2 gap-3">
             <label class="check">
               <input type="checkbox" bind:checked={f.forwardAgent} />
-              {tr("profile.forwardAgent", "Forward SSH agent (-A)")}
+              {t("profile.forwardAgent")}
             </label>
             <label class="check">
               <input type="checkbox" bind:checked={f.compression} />
-              {tr("profile.compression", "Compression (-C)")}
+              {t("profile.compression")}
             </label>
           </div>
           <div>
-            <label class="label" for="pf-keepalive">{tr("profile.keepaliveSecs", "KeepAlive interval (seconds)")}</label>
+            <label class="label" for="pf-keepalive">{t("profile.keepaliveSecs")}</label>
             <input
               id="pf-keepalive"
               class="field w-36 font-mono text-xs"
@@ -793,7 +791,7 @@
               aria-describedby={err("keepaliveSecs") ? "pf-keepalive-err pf-keepalive-help" : "pf-keepalive-help"}
             />
             {#if err("keepaliveSecs")}<p id="pf-keepalive-err" class="field-error" role="alert">{err("keepaliveSecs")}</p>{/if}
-            <p id="pf-keepalive-help" class="help">{tr("profile.keepaliveHelp", "Empty = 30s default, 0 = disabled, 5–3600s.")}</p>
+            <p id="pf-keepalive-help" class="help">{t("profile.keepaliveHelp")}</p>
           </div>
           <div>
             <label class="label" for="pf-startup">{t("profile.startupCommand")}</label>
@@ -874,7 +872,7 @@
   {#snippet footer()}
     <button type="button" class="btn" onclick={requestClose}>{t("common.dismiss")}</button>
     <button type="button" class="btn" disabled={busy} onclick={() => void doSave(true)}>
-      <Icon name="plug" size={14} />{tr("profile.saveAndConnect", "Save & Connect")}
+      <Icon name="plug" size={14} />{t("profile.saveAndConnect")}
     </button>
     <button type="submit" form="profile-form" class="btn btn-primary" disabled={busy}>{t("common.save")}</button>
   {/snippet}

@@ -1,0 +1,15 @@
+   Compiling tauri-plugin-autostart v2.7.0
+   Compiling xaxa-terminal v0.9.0 (<repo>/src-tauri)
+    Checking russh v0.65.4
+    Checking tauri-plugin-single-instance v2.5.5
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1m 06s
+<scratch>/chk10.sh: satır 4: bc: command not found
+clean_check_s 
+    Checking xaxa-terminal v0.9.0 (<repo>/src-tauri)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.72s
+<scratch>/chk10.sh: satır 5: bc: command not found
+incr_touch_lib_s 
+    Checking xaxa-terminal v0.9.0 (<repo>/src-tauri)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.66s
+<scratch>/chk10.sh: satır 6: bc: command not found
+incr_edit_ssh_s 

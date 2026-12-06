@@ -2,6 +2,42 @@
 
 All notable changes to XAXA Terminal are documented in this file.
 
+## [0.9.1]
+
+Bug-fix and performance release: deep bug hunt fixes plus measured terminal, SSH and startup improvements.
+
+- **Performance**:
+  - Local terminal output is coalesced into fewer IPC messages (~190,000 → ~1,000 messages for 68 MB of output).
+  - Ack-based flow control between xterm and the local PTY: fast output (e.g. `yes`) no longer drops data or grows the webview to gigabytes; `seq 1 2000000` renders ~4× faster.
+  - SSH keystroke echo is sent immediately instead of waiting for the 8 ms batch timer.
+  - ProxyJump sessions use 256 KiB packets on the jump connection (+55% throughput in local tests).
+  - Non-English languages load on demand; startup JavaScript drops from 1.7 MB to 1.06 MB.
+  - Fewer round trips per uploaded file (attributes set in one request, with fallback): ~12% faster small-file uploads on high-latency links.
+  - Smaller per-file buffers and fewer resume-state writes for many small SFTP files.
+- **SSH & Networking**:
+  - Shell/PTY/subsystem requests now wait for the server's reply; a refused shell is reported instead of opening a dead tab.
+  - Authentication steps have timeouts; a stalled server no longer hangs the connect dialog.
+  - Early disconnects, closed tabs during authentication and concurrent reconnects of shared sessions are handled correctly.
+  - Remote port forward stop keeps the tunnel record until the server confirms; cancel requests are time-limited.
+  - Server stats polling retries after transient errors.
+- **Terminal**:
+  - Keystrokes are delivered in order (terminal writes no longer race on worker threads).
+  - Automatic terminal replies and mouse input go only to the source terminal in Multi-Exec.
+  - Resizes during terminal startup are no longer lost; hidden panes are excluded from Multi-Exec targets.
+  - Serial port writer stops on close; session log files are locked against a second writer.
+- **Files**:
+  - SFTP resume verifies existing bytes before skipping or appending.
+  - FTP transfers have progress-based timeouts and can be cancelled by closing the session.
+  - Editor uploads detect truncated streams before replacing the target.
+  - Local file operations no longer block the async runtime.
+- **Security & Vault**:
+  - Vault lock policy check and unlock happen under one lock.
+  - All vault reads and writes are size-capped.
+- **UI**:
+  - Focus returns to the trigger after the layout picker and context menus close; pane shortcuts are ignored while a dialog is open.
+  - The save-as-profile dialog closes with its tab.
+  - The window is shown if tray setup fails at startup; the Linux tray host is re-checked on close.
+
 ## [0.9.0]
 
 New protocols, proxy/certificate support, WinSCP import, and security/reliability hardening.

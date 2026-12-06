@@ -84,6 +84,7 @@ fn write_dropped(out: &mut BufWriter<File>, dropped: &AtomicU64) -> std::io::Res
 
 enum CreateFileErr {
     Symlink,
+    InUse,
     Io(std::io::Error),
 }
 
@@ -100,28 +101,52 @@ fn create_file(path: &Path) -> Result<File, CreateFileErr> {
         return Err(CreateFileErr::Symlink);
     }
     let mut opts = OpenOptions::new();
-    opts.write(true).create(true);
+    opts.write(true).create(true).truncate(false);
     #[cfg(unix)]
     {
-        use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
+        use std::os::unix::fs::OpenOptionsExt;
         opts.mode(0o600);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_SHARE_READ: u32 = 1;
+        const FILE_SHARE_DELETE: u32 = 4;
+        opts.share_mode(FILE_SHARE_READ | FILE_SHARE_DELETE);
+    }
+    let file = opts.open(path).map_err(|e| {
+        // Windows başka bir yazıcıyla çakışan açılışı dosya kesilmeden reddeder.
+        if cfg!(windows) && e.raw_os_error() == Some(32) {
+            CreateFileErr::InUse
+        } else {
+            CreateFileErr::Io(e)
+        }
+    })?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
         // Kesmeden önce açılan dosyanın yoldaki (bağlantı olmayan) dosyayla aynı olduğu doğrulanır:
         // denetim ile açma arasında yol sembolik bağlantıyla değiştirilirse hedef kesilmez.
-        let f = opts.open(path)?;
-        let (opened, at_path) = (f.metadata()?, std::fs::symlink_metadata(path)?);
+        let (opened, at_path) = (file.metadata()?, std::fs::symlink_metadata(path)?);
         if at_path.file_type().is_symlink()
             || (opened.dev(), opened.ino()) != (at_path.dev(), at_path.ino())
         {
             return Err(CreateFileErr::Symlink);
         }
-        f.set_len(0)?;
-        // Var olan dosyada mode uygulanmaz
-        f.set_permissions(std::fs::Permissions::from_mode(0o600))?;
-        Ok(f)
     }
-    // shortcut: Windows'ta denetim ile açma arasındaki yarış ve ACL kısıtlaması yok; gerekirse windows API ile eklenir.
-    #[cfg(not(unix))]
-    opts.truncate(true).open(path).map_err(CreateFileErr::Io)
+    // Kilit dosya tanıtıcısıyla birlikte yazıcıda kalır, kuyruk boşalmadan serbest bırakılmaz.
+    #[cfg(not(windows))]
+    file.try_lock().map_err(|error| match error {
+        std::fs::TryLockError::WouldBlock => CreateFileErr::InUse,
+        std::fs::TryLockError::Error(error) => CreateFileErr::Io(error),
+    })?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+    }
+    file.set_len(0)?;
+    Ok(file)
 }
 
 /// Terminalin çıktısını `path` dosyasına yazmaya başlar. plain=true ise ANSI kaçış dizileri ayıklanır.
@@ -156,6 +181,7 @@ pub(crate) fn start(term_id: String, path: &str, plain: bool) -> CmdResult<()> {
     }
     let file = create_file(path).map_err(|e| match e {
         CreateFileErr::Symlink => "err.log.symlink".into(),
+        CreateFileErr::InUse => "err.log.inUse".into(),
         CreateFileErr::Io(e) => crate::err!("err.log.open", error = e),
     })?;
     start_with_file(term_id, file, plain);
@@ -592,7 +618,8 @@ mod tests {
         tee("t-ham", b"x");
         wait_read(&raw2, b"x");
         assert_eq!(read(&raw), data);
-        // Aynı dosyaya yeniden başlatma onu keser.
+        // Önceki yazar kapanınca aynı dosya yeniden kullanılabilir.
+        stop("t-ham").unwrap();
         start("t-ham".into(), &s(&raw2), false).unwrap();
         assert_eq!(read(&raw2), b"");
 
@@ -609,6 +636,41 @@ mod tests {
             (read(&raw2), read(&plain)),
             (b"".to_vec(), b"kirmizi\nz\n".to_vec())
         );
+    }
+
+    #[test]
+    fn active_log_prevents_second_writer_until_stopped() {
+        let _g = serial();
+        let dir = temp();
+        let path = dir.0.join("ortak.log");
+        let path_text = path.to_string_lossy();
+        start("ilk-kayit".into(), &path_text, false).unwrap();
+        tee("ilk-kayit", b"ilk\n");
+        wait_read(&path, b"ilk\n");
+
+        let same_terminal = start("ilk-kayit".into(), &path_text, false);
+        let other_terminal = start("ikinci-kayit".into(), &path_text, false);
+        #[cfg(unix)]
+        let alias = {
+            let alias = dir.0.join("ayni-dosya.log");
+            std::fs::hard_link(&path, &alias).unwrap();
+            start("ucuncu-kayit".into(), &alias.to_string_lossy(), false)
+        };
+        tee("ilk-kayit", b"son\n");
+        stop("ilk-kayit").unwrap();
+        stop("ikinci-kayit").unwrap();
+        stop("ucuncu-kayit").unwrap();
+
+        assert_eq!(same_terminal, Err("err.log.inUse".into()));
+        assert_eq!(other_terminal, Err("err.log.inUse".into()));
+        #[cfg(unix)]
+        assert_eq!(alias, Err("err.log.inUse".into()));
+        assert_eq!(read(&path), b"ilk\nson\n");
+
+        start("yeni-kayit".into(), &path_text, false).unwrap();
+        tee("yeni-kayit", b"yeni\n");
+        stop("yeni-kayit").unwrap();
+        assert_eq!(read(&path), b"yeni\n");
     }
 
     #[test]

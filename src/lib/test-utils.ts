@@ -82,6 +82,7 @@ export async function loadApp() {
   const mod = await import("./app.svelte");
   const { settings } = await import("./settings.svelte");
   const { toasts } = await import("./toast.svelte");
+  await (await import("./i18n.svelte")).ready; // Türkçe sözlük tembel yüklenir
   return { ...mod, io, media, flushSync, settings, toasts };
 }
 export type AppCtx = Awaited<ReturnType<typeof loadApp>>;
