@@ -1,0 +1,2 @@
+jump/xaxa(16M/32K/100)               MB/s med 417 min 369 max 464 cpu 0.41
+jump/patch03-2(outer maxpkt256K)     MB/s med 569 min 499 max 631 cpu 0.41

@@ -38,7 +38,7 @@ const unlisten = vi.hoisted(() => ({ count: 0 }));
 vi.mock("./lib/api", async (orig) => {
   const m = await orig<typeof import("./lib/api")>();
   const on = () => vi.fn(async () => () => void unlisten.count++);
-  return { ...m, onTermExit: on(), onSshClosed: on(), onVaultLocked: on() };
+  return { ...m, onTermExit: on(), onSshClosed: on(), onFtpClosed: on(), onVaultLocked: on() };
 });
 
 import * as apiMod from "./lib/api";
@@ -86,10 +86,11 @@ describe("App", () => {
     expect(appMod.loadShells).toHaveBeenCalledOnce();
     expect(apiMod.onTermExit).toHaveBeenCalledWith(appMod.handleTermExit);
     expect(apiMod.onSshClosed).toHaveBeenCalledWith(appMod.handleSshClosed);
+    expect(apiMod.onFtpClosed).toHaveBeenCalledWith(appMod.handleFtpClosed);
     expect(apiMod.onVaultLocked).toHaveBeenCalledWith(appMod.vaultLocked);
     unlisten.count = 0;
     unmount();
-    expect(unlisten.count).toBe(3);
+    expect(unlisten.count).toBe(4);
   });
 
   it("bileşen dinleyiciler kurulmadan kaldırılırsa geç çözülen dinleyiciler hemen temizlenir", async () => {
@@ -112,7 +113,7 @@ describe("App", () => {
     await flush();
     unlisten.count = 0;
     unmount();
-    expect(unlisten.count).toBe(2);
+    expect(unlisten.count).toBe(3);
     errSpy.mockRestore();
   });
 
@@ -332,6 +333,16 @@ describe("App", () => {
     expect(appMod.focusAdjacentPane).toHaveBeenLastCalledWith(app.tabs[0], -1, true);
     key({ key: "ArrowDown", code: "ArrowDown", ctrlKey: true, altKey: true });
     expect(appMod.focusAdjacentPane).toHaveBeenLastCalledWith(app.tabs[0], 1, true);
+
+    const dialog = document.createElement("dialog");
+    dialog.open = true;
+    document.body.append(dialog);
+    try {
+      key({ key: "ArrowRight", code: "ArrowRight", ctrlKey: true, altKey: true });
+      expect(appMod.focusAdjacentPane).toHaveBeenCalledTimes(4);
+    } finally {
+      dialog.remove();
+    }
 
     key({ key: "W", code: "KeyW", ctrlKey: true, shiftKey: true });
     expect(appMod.closePane).toHaveBeenCalledWith(app.tabs[0], "p2");

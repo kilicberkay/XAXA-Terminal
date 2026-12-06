@@ -9,7 +9,7 @@
 //! ekran ister (CI'da xvfb-run), Windows'ta ekran gerekmez. macOS'ta olay döngüsü yalnızca ana iş parçacığında
 //! kurulabildiği (tao) ve libtest testleri ayrı iş parçacığında çalıştırdığı için modül orada derlenmez.
 //! Testler `#[ignore]`: `cargo test --lib e2e -- --ignored --test-threads=1`.
-//! Kasa, HOME (kullanıcı known_hosts) ve SSH_AUTH_SOCK geçici klasöre (`<tmp>/xaxa-e2e`) yönlendirilir;
+//! Kasa, HOME (kullanıcı known_hosts) ve SSH_AUTH_SOCK sürece özgü geçici klasöre yönlendirilir;
 //! kullanıcının gerçek kasasına, ~/.ssh dosyalarına ve agent'ına dokunulmaz.
 mod conn;
 mod files;
@@ -30,7 +30,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
 use super::*;
-use crate::{external_edit, forward, profiles, secrets, sftp, stats, term};
+use crate::{external_edit, forward, ftp, profiles, secrets, sftp, stats, term};
 use server::{CODE_PROMPT, OTP, Opts, TestServer};
 
 const USER: &str = "xaxa";
@@ -42,7 +42,9 @@ const FLUSH_EVENT: &str = "e2e-flush";
 // ---------- uygulama ve kasa ----------
 
 fn work_dir() -> PathBuf {
-    std::env::temp_dir().join("xaxa-e2e")
+    static DIR: OnceLock<PathBuf> = OnceLock::new();
+    DIR.get_or_init(|| std::env::temp_dir().join(format!("xaxa-e2e-{}", uuid::Uuid::new_v4())))
+        .clone()
 }
 
 /// Testlerin HOME'u: kullanıcı known_hosts dosyası `<home>/.ssh/known_hosts`.
@@ -62,7 +64,6 @@ fn app() -> &'static AppHandle {
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             let dir = work_dir();
-            let _ = std::fs::remove_dir_all(&dir);
             std::fs::create_dir_all(home_dir().join(".ssh")).unwrap();
             // SAFETY: süreçte bir kez, uygulama kurulmadan önce; e2e testleri tek iş parçacığında koşar
             // (--test-threads=1), bu sırada ortamı okuyan başka iş parçacığı yoktur.
@@ -81,6 +82,7 @@ fn app() -> &'static AppHandle {
                 .manage(term::Terminals::default())
                 .manage(SshState::default())
                 .manage(sftp::SftpState::default())
+                .manage(ftp::FtpState::default())
                 .manage(forward::ForwardState::default())
                 .manage(stats::StatsState::default())
                 .manage(external_edit::EditState::default())
@@ -920,6 +922,32 @@ async fn publickey_then_keyboard_interactive() {
 
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored"]
+async fn shell_open_reports_server_rejection() {
+    let b = in_process(Opts {
+        reject_shell: true,
+        ..Opts::default()
+    })
+    .await;
+    let mut request = req(&b);
+    request["forwardAgent"] = json!(true);
+    let c = connect_ok(&request).await;
+    let result = ssh_open_shell(
+        app().clone(),
+        app().state(),
+        app().state(),
+        c.clone(),
+        80,
+        24,
+        Channel::new(|_| Ok(())),
+    )
+    .await;
+    disconnect(&c).await;
+
+    assert!(result.is_err_and(|e| e.starts_with("err.term.shell|")));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored"]
 async fn shell_open_write_read_exit() {
     let (exit_listener, exits) = collect("term-exit").await;
     for b in backends().await {
@@ -1327,7 +1355,7 @@ async fn totp_commands() {
 async fn vault_location_move_and_back() {
     let _ = app();
     let (locked_l, locked) = collect("vault-locked").await;
-    let default = vault::vault_location_get().unwrap();
+    let default = vault::vault_location_get().await.unwrap();
     assert!(!default.is_custom);
     for bad in ["göreli/klasor", "/xaxa-e2e-olmayan-klasor"] {
         assert_eq!(

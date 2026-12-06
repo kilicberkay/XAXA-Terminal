@@ -23,8 +23,6 @@
 
   let { open = $bindable(false) }: { open?: boolean } = $props();
 
-  const tr = (key: string, _fallback?: string): string => t(key);
-
   const DEFAULT_PORT: Record<string, number> = { ssh: 22, ftp: 21, ftpes: 21, ftps: 990, telnet: 23 };
 
   const TAB_ICON: Record<TabKind, IconName> = {
@@ -86,7 +84,7 @@
     if (!open) return [];
     const items: PaletteItem[] = [];
 
-    const tabCat = tr("palette.tabs", "Open Tabs");
+    const tabCat = t("palette.tabs");
     for (const id of app.order) {
       const tab = app.tabs.find((x) => x.id === id);
       if (!tab) continue;
@@ -95,7 +93,7 @@
         category: "tab",
         categoryLabel: tabCat,
         label: tab.title,
-        detail: tab.id === app.activeId ? tr("palette.activeTab", "Active") : undefined,
+        detail: tab.id === app.activeId ? t("palette.activeTab") : undefined,
         icon: TAB_ICON[tab.kind],
         run: () => {
           app.activeId = tab.id;
@@ -103,7 +101,7 @@
       });
     }
 
-    const profileCat = tr("palette.profiles", "SSH Sessions");
+    const profileCat = t("palette.profiles");
     for (const p of app.profiles) {
       const proto = p.protocol ?? "ssh";
       const isSsh = proto === "ssh";
@@ -117,14 +115,14 @@
         label: p.name,
         detail: p.username ? `${p.username}@${hostPort}` : hostPort,
         icon: isFtp ? "folder" : proto === "telnet" ? "terminal" : "server",
-        shortcut: isSsh ? tr("palette.shiftSftp", "Shift+↵ SFTP") : undefined,
+        shortcut: isSsh ? t("palette.shiftSftp") : undefined,
         run: (shift) => {
           void openProfile(p, isSsh && shift ? "sftp" : "ssh");
         },
       });
     }
 
-    const snippetCat = tr("palette.snippets", "Snippets");
+    const snippetCat = t("palette.snippets");
     for (const s of app.snippets) {
       const needsConfirm = app.multiExec && s.execute;
       items.push({
@@ -139,7 +137,7 @@
       });
     }
 
-    const actionCat = tr("palette.actions", "Actions");
+    const actionCat = t("palette.actions");
     items.push(
       {
         id: "action:new-local",
@@ -172,8 +170,8 @@
         id: "action:multi-exec",
         category: "action",
         categoryLabel: actionCat,
-        label: tr("palette.toggleMultiExec", "Toggle Multi-exec"),
-        detail: app.multiExec ? tr("palette.on", "On") : tr("palette.off", "Off"),
+        label: t("palette.toggleMultiExec"),
+        detail: app.multiExec ? t("palette.on") : t("palette.off"),
         icon: "broadcast",
         run: () => setMultiExec(!app.multiExec),
       },
@@ -374,7 +372,7 @@
 
 <dialog
   bind:this={dialogEl}
-  aria-label={tr("palette.title")}
+  aria-label={t("palette.title")}
   class="modal fixed inset-x-0 top-[12vh] mx-auto mb-auto w-[calc(100%-2rem)] max-w-xl overflow-hidden rounded-xl border border-line bg-raised p-0 text-fg shadow-2xl backdrop:bg-black/50 not-open:hidden"
   oncancel={(e) => {
     e.preventDefault();
@@ -400,8 +398,8 @@
           aria-controls="command-palette-list"
           aria-autocomplete="list"
           aria-activedescendant={filtered[selected] ? `palette-item-${selected}` : undefined}
-          aria-label={tr("palette.placeholder")}
-          placeholder={tr("palette.placeholder")}
+          aria-label={t("palette.placeholder")}
+          placeholder={t("palette.placeholder")}
           class="min-w-0 flex-1 bg-transparent text-sm text-fg placeholder:text-muted focus:outline-none"
           spellcheck="false"
           autocomplete="off"
@@ -414,12 +412,12 @@
         bind:this={listEl}
         id="command-palette-list"
         role="listbox"
-        aria-label={tr("palette.results")}
+        aria-label={t("palette.results")}
         class="min-h-0 flex-1 overflow-y-auto p-1.5"
       >
         {#if filtered.length === 0}
           <div class="px-3 py-6 text-center text-sm text-muted">
-            {tr("palette.noResults")}
+            {t("palette.noResults")}
           </div>
         {:else}
           {#each filtered as item, i (item.id)}

@@ -489,7 +489,7 @@ async fn download(src: impl AsyncRead + Unpin, local: &Path) -> CmdResult<()> {
 // shortcut: uzak dosya bu arada başkası tarafından değiştirildiyse kayıtta üzerine yazılır;
 // gerekirse indirme anındaki uzak mtime yüklemeden önce karşılaştırılır.
 async fn upload(app: &AppHandle, info: &EditInfo, local: &Path) -> CmdResult<()> {
-    let file = tokio::fs::File::open(local).await.map_err(io_err)?;
+    let mut file = tokio::fs::File::open(local).await.map_err(io_err)?;
     let meta = file.metadata().await.map_err(io_err)?;
     if meta.len() > SIZE_LIMIT {
         return Err(TOO_BIG.into());
@@ -500,8 +500,8 @@ async fn upload(app: &AppHandle, info: &EditInfo, local: &Path) -> CmdResult<()>
         info.conn(),
     );
     let s = sftp::session(&ssh, &st, &conn_id).await?;
-    // Bellekte toplanmadan akışla yazılır; yükleme sırasında büyüyen dosya bir sonraki turda reddedilir.
-    let r = sftp::write_stream(&s, &info.remote_path, &mut file.take(SIZE_LIMIT)).await;
+    // Akış, hedef değiştirilmeden önce boyut sınırına ulaşırsa fazladan veri olup olmadığı denetlenir.
+    let r = sftp::write_stream(&s, &info.remote_path, &mut file, SIZE_LIMIT).await;
     sftp::evict_if_dead(&st, &conn_id, &r).await;
     r
 }
@@ -1415,11 +1415,18 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn launch_passes_path_verbatim() {
-        use std::os::unix::fs::PermissionsExt;
+        use std::io::Write;
         let dir = tempfile::tempdir().unwrap();
         let editor = dir.path().join("editor");
-        std::fs::write(&editor, "#!/bin/sh\nprintf '%s|%s' \"$#\" \"$1\" > \"$0.out.tmp\" && mv \"$0.out.tmp\" \"$0.out\"\n").unwrap();
-        std::fs::set_permissions(&editor, std::fs::Permissions::from_mode(0o755)).unwrap();
+        // Yürütülebilir dosyayı ayrı süreç yazar; paralel PTY fork'larına yazma tanıtıcısı kalmaz.
+        let mut fixture = Command::new("/bin/sh")
+            .args(["-c", "cat > \"$1\" && chmod 755 \"$1\"", "xaxa-test"])
+            .arg(&editor)
+            .stdin(Stdio::piped())
+            .spawn()
+            .unwrap();
+        fixture.stdin.take().unwrap().write_all(b"#!/bin/sh\nprintf '%s|%s' \"$#\" \"$1\" > \"$0.out.tmp\" && mv \"$0.out.tmp\" \"$0.out\"\n").unwrap();
+        assert!(fixture.wait().unwrap().success());
         let file = dir.path().join("a b;$(touch pwned)`id`.txt");
         launch(Some(&editor), &file).unwrap();
         let out = dir.path().join("editor.out");

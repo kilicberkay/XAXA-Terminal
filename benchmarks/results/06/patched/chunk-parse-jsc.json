@@ -1,0 +1,32 @@
+{
+  "<scratch>/a06/wt/dist/assets/index-j81J8GpC.js": {
+    "bytes": 197352,
+    "parse_ms_median": 3.5223960876464844,
+    "min": 3.513336181640625,
+    "max": 3.6559104919433594
+  },
+  "<scratch>/a06/wt/dist/assets/file-manager-DRyH2jv_.js": {
+    "bytes": 301702,
+    "parse_ms_median": 4.632472991943359,
+    "min": 4.588127136230469,
+    "max": 4.695653915405273
+  },
+  "<scratch>/a06/wt/dist/assets/settings-C7ePLqic.js": {
+    "bytes": 57156,
+    "parse_ms_median": 0.9191036224365234,
+    "min": 0.9009838104248047,
+    "max": 0.9922981262207031
+  },
+  "<scratch>/a06/wt/dist/assets/xterm-CVBXRVQk.js": {
+    "bytes": 504221,
+    "parse_ms_median": 4.976511001586914,
+    "min": 4.937171936035156,
+    "max": 5.048036575317383
+  },
+  "<scratch>/a06/wt/dist/assets/tr-DAEGFmyB.js": {
+    "bytes": 59817,
+    "parse_ms_median": 0.2760887145996094,
+    "min": 0.26416778564453125,
+    "max": 0.34356117248535156
+  }
+}

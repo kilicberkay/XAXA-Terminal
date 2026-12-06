@@ -1,0 +1,1616 @@
+{
+ "settings": {},
+ "bigRepeat": 0,
+ "app": "<repo>/benchmarks/bin/baseline/xaxa-terminal",
+ "cycles": 0,
+ "idleSeconds": 5,
+ "bigLines": 5000000,
+ "env": {
+  "display": ":90",
+  "gdk": "x11 (Xvfb)"
+ },
+ "phases": {
+  "lockScreenMs": 574,
+  "fresh": {
+   "label": "fresh (kasa oluşturuldu, sekme yok)",
+   "t": 1796577846023,
+   "total": {
+    "n": 3,
+    "pssKb": 366183,
+    "ussKb": 269640,
+    "rssKb": 569052,
+    "threads": 109,
+    "fds": 121,
+    "ticks": 83
+   },
+   "byKind": {
+    "app": {
+     "n": 1,
+     "pssKb": 123979,
+     "ussKb": 88092,
+     "rssKb": 201660,
+     "threads": 45,
+     "fds": 56,
+     "ticks": 27
+    },
+    "network": {
+     "n": 1,
+     "pssKb": 35125,
+     "ussKb": 25564,
+     "rssKb": 64416,
+     "threads": 12,
+     "fds": 27,
+     "ticks": 1
+    },
+    "web": {
+     "n": 1,
+     "pssKb": 207079,
+     "ussKb": 155984,
+     "rssKb": 302976,
+     "threads": 52,
+     "fds": 38,
+     "ticks": 55
+    }
+   },
+   "procs": [
+    {
+     "pid": 477332,
+     "comm": "xaxa-terminal",
+     "kind": "app",
+     "state": "S",
+     "rssKb": 201660,
+     "hwmKb": 266684,
+     "pssKb": 123979,
+     "pssAnonKb": 51540,
+     "ussKb": 88092,
+     "threads": 45,
+     "fds": 56,
+     "ticks": 27
+    },
+    {
+     "pid": 477353,
+     "comm": "WebKitNetworkPr",
+     "kind": "network",
+     "state": "S",
+     "rssKb": 64416,
+     "hwmKb": 64416,
+     "pssKb": 35125,
+     "pssAnonKb": 22992,
+     "ussKb": 25564,
+     "threads": 12,
+     "fds": 27,
+     "ticks": 1
+    },
+    {
+     "pid": 477382,
+     "comm": "WebKitWebProces",
+     "kind": "web",
+     "state": "S",
+     "rssKb": 302976,
+     "hwmKb": 351344,
+     "pssKb": 207079,
+     "pssAnonKb": 120584,
+     "ussKb": 155984,
+     "threads": 52,
+     "fds": 38,
+     "ticks": 55
+    }
+   ]
+  },
+  "idleNoTab": {
+   "start": {
+    "n": 3,
+    "pssKb": 366183,
+    "ussKb": 269640,
+    "rssKb": 569052,
+    "threads": 109,
+    "fds": 121,
+    "ticks": 83
+   },
+   "end": {
+    "label": "idleNoTab:end",
+    "t": 1796577851071,
+    "total": {
+     "n": 3,
+     "pssKb": 354556,
+     "ussKb": 257980,
+     "rssKb": 557712,
+     "threads": 96,
+     "fds": 121,
+     "ticks": 84
+    },
+    "byKind": {
+     "app": {
+      "n": 1,
+      "pssKb": 120762,
+      "ussKb": 84812,
+      "rssKb": 198572,
+      "threads": 44,
+      "fds": 56,
+      "ticks": 27
+     },
+     "network": {
+      "n": 1,
+      "pssKb": 35126,
+      "ussKb": 25564,
+      "rssKb": 64544,
+      "threads": 11,
+      "fds": 27,
+      "ticks": 1
+     },
+     "web": {
+      "n": 1,
+      "pssKb": 198668,
+      "ussKb": 147604,
+      "rssKb": 294596,
+      "threads": 41,
+      "fds": 38,
+      "ticks": 56
+     }
+    },
+    "procs": [
+     {
+      "pid": 477332,
+      "comm": "xaxa-terminal",
+      "kind": "app",
+      "state": "S",
+      "rssKb": 198572,
+      "hwmKb": 266684,
+      "pssKb": 120762,
+      "pssAnonKb": 48260,
+      "ussKb": 84812,
+      "threads": 44,
+      "fds": 56,
+      "ticks": 27
+     },
+     {
+      "pid": 477353,
+      "comm": "WebKitNetworkPr",
+      "kind": "network",
+      "state": "S",
+      "rssKb": 64544,
+      "hwmKb": 64544,
+      "pssKb": 35126,
+      "pssAnonKb": 22992,
+      "ussKb": 25564,
+      "threads": 11,
+      "fds": 27,
+      "ticks": 1
+     },
+     {
+      "pid": 477382,
+      "comm": "WebKitWebProces",
+      "kind": "web",
+      "state": "S",
+      "rssKb": 294596,
+      "hwmKb": 351344,
+      "pssKb": 198668,
+      "pssAnonKb": 112204,
+      "ussKb": 147604,
+      "threads": 41,
+      "fds": 38,
+      "ticks": 56
+     }
+    ]
+   },
+   "cpu": {
+    "seconds": 5.042,
+    "totalPct": 0.19833399444664818,
+    "byKind": {
+     "app": 0,
+     "network": 0,
+     "web": 0.19833399444664818
+    },
+    "per": [
+     {
+      "pid": 477332,
+      "comm": "xaxa-terminal",
+      "kind": "app",
+      "cpuPct": 0
+     },
+     {
+      "pid": 477353,
+      "comm": "WebKitNetworkPr",
+      "kind": "network",
+      "cpuPct": 0
+     },
+     {
+      "pid": 477382,
+      "comm": "WebKitWebProces",
+      "kind": "web",
+      "cpuPct": 0.19833399444664818
+     }
+    ]
+   },
+   "pssSeries": [
+    {
+     "s": 5,
+     "pssKb": 354556
+    }
+   ]
+  },
+  "oneTab": {
+   "label": "bir yerel sekme açık",
+   "t": 1796577855678,
+   "total": {
+    "n": 4,
+    "pssKb": 396448,
+    "ussKb": 297412,
+    "rssKb": 605584,
+    "threads": 116,
+    "fds": 129,
+    "ticks": 114
+   },
+   "byKind": {
+    "app": {
+     "n": 1,
+     "pssKb": 123310,
+     "ussKb": 87360,
+     "rssKb": 201120,
+     "threads": 46,
+     "fds": 60,
+     "ticks": 31
+    },
+    "network": {
+     "n": 1,
+     "pssKb": 34606,
+     "ussKb": 25012,
+     "rssKb": 64056,
+     "threads": 11,
+     "fds": 27,
+     "ticks": 1
+    },
+    "web": {
+     "n": 1,
+     "pssKb": 237103,
+     "ussKb": 183896,
+     "rssKb": 335196,
+     "threads": 58,
+     "fds": 38,
+     "ticks": 82
+    },
+    "shell": {
+     "n": 1,
+     "pssKb": 1429,
+     "ussKb": 1144,
+     "rssKb": 5212,
+     "threads": 1,
+     "fds": 4,
+     "ticks": 0
+    }
+   },
+   "procs": [
+    {
+     "pid": 477332,
+     "comm": "xaxa-terminal",
+     "kind": "app",
+     "state": "S",
+     "rssKb": 201120,
+     "hwmKb": 266684,
+     "pssKb": 123310,
+     "pssAnonKb": 50808,
+     "ussKb": 87360,
+     "threads": 46,
+     "fds": 60,
+     "ticks": 31
+    },
+    {
+     "pid": 477353,
+     "comm": "WebKitNetworkPr",
+     "kind": "network",
+     "state": "S",
+     "rssKb": 64056,
+     "hwmKb": 64292,
+     "pssKb": 34606,
+     "pssAnonKb": 22504,
+     "ussKb": 25012,
+     "threads": 11,
+     "fds": 27,
+     "ticks": 1
+    },
+    {
+     "pid": 477382,
+     "comm": "WebKitWebProces",
+     "kind": "web",
+     "state": "S",
+     "rssKb": 335196,
+     "hwmKb": 351344,
+     "pssKb": 237103,
+     "pssAnonKb": 143068,
+     "ussKb": 183896,
+     "threads": 58,
+     "fds": 38,
+     "ticks": 82
+    },
+    {
+     "pid": 477525,
+     "comm": "sh",
+     "kind": "shell",
+     "state": "S",
+     "rssKb": 5212,
+     "hwmKb": 5212,
+     "pssKb": 1429,
+     "pssAnonKb": 660,
+     "ussKb": 1144,
+     "threads": 1,
+     "fds": 4,
+     "ticks": 0
+    }
+   ]
+  },
+  "idleOneTab": {
+   "start": {
+    "n": 4,
+    "pssKb": 396448,
+    "ussKb": 297412,
+    "rssKb": 605584,
+    "threads": 116,
+    "fds": 129,
+    "ticks": 114
+   },
+   "end": {
+    "label": "idleOneTab:end",
+    "t": 1796577860721,
+    "total": {
+     "n": 4,
+     "pssKb": 395268,
+     "ussKb": 296232,
+     "rssKb": 604404,
+     "threads": 116,
+     "fds": 129,
+     "ticks": 119
+    },
+    "byKind": {
+     "app": {
+      "n": 1,
+      "pssKb": 123142,
+      "ussKb": 87192,
+      "rssKb": 200952,
+      "threads": 46,
+      "fds": 60,
+      "ticks": 31
+     },
+     "network": {
+      "n": 1,
+      "pssKb": 34606,
+      "ussKb": 25012,
+      "rssKb": 64056,
+      "threads": 11,
+      "fds": 27,
+      "ticks": 1
+     },
+     "web": {
+      "n": 1,
+      "pssKb": 236091,
+      "ussKb": 182884,
+      "rssKb": 334184,
+      "threads": 58,
+      "fds": 38,
+      "ticks": 87
+     },
+     "shell": {
+      "n": 1,
+      "pssKb": 1429,
+      "ussKb": 1144,
+      "rssKb": 5212,
+      "threads": 1,
+      "fds": 4,
+      "ticks": 0
+     }
+    },
+    "procs": [
+     {
+      "pid": 477332,
+      "comm": "xaxa-terminal",
+      "kind": "app",
+      "state": "S",
+      "rssKb": 200952,
+      "hwmKb": 266684,
+      "pssKb": 123142,
+      "pssAnonKb": 50640,
+      "ussKb": 87192,
+      "threads": 46,
+      "fds": 60,
+      "ticks": 31
+     },
+     {
+      "pid": 477353,
+      "comm": "WebKitNetworkPr",
+      "kind": "network",
+      "state": "S",
+      "rssKb": 64056,
+      "hwmKb": 64292,
+      "pssKb": 34606,
+      "pssAnonKb": 22504,
+      "ussKb": 25012,
+      "threads": 11,
+      "fds": 27,
+      "ticks": 1
+     },
+     {
+      "pid": 477382,
+      "comm": "WebKitWebProces",
+      "kind": "web",
+      "state": "S",
+      "rssKb": 334184,
+      "hwmKb": 351344,
+      "pssKb": 236091,
+      "pssAnonKb": 142056,
+      "ussKb": 182884,
+      "threads": 58,
+      "fds": 38,
+      "ticks": 87
+     },
+     {
+      "pid": 477525,
+      "comm": "sh",
+      "kind": "shell",
+      "state": "S",
+      "rssKb": 5212,
+      "hwmKb": 5212,
+      "pssKb": 1429,
+      "pssAnonKb": 660,
+      "ussKb": 1144,
+      "threads": 1,
+      "fds": 4,
+      "ticks": 0
+     }
+    ]
+   },
+   "cpu": {
+    "seconds": 5.036,
+    "totalPct": 0.9928514694201748,
+    "byKind": {
+     "app": 0,
+     "network": 0,
+     "web": 0.9928514694201748,
+     "shell": 0
+    },
+    "per": [
+     {
+      "pid": 477332,
+      "comm": "xaxa-terminal",
+      "kind": "app",
+      "cpuPct": 0
+     },
+     {
+      "pid": 477353,
+      "comm": "WebKitNetworkPr",
+      "kind": "network",
+      "cpuPct": 0
+     },
+     {
+      "pid": 477382,
+      "comm": "WebKitWebProces",
+      "kind": "web",
+      "cpuPct": 0.9928514694201748
+     },
+     {
+      "pid": 477525,
+      "comm": "sh",
+      "kind": "shell",
+      "cpuPct": 0
+     }
+    ]
+   },
+   "pssSeries": [
+    {
+     "s": 5,
+     "pssKb": 395268
+    }
+   ]
+  },
+  "cyclesStart": {
+   "label": "cycle 0",
+   "t": 1796577864904,
+   "total": {
+    "n": 3,
+    "pssKb": 393740,
+    "ussKb": 294860,
+    "rssKb": 599028,
+    "threads": 112,
+    "fds": 122,
+    "ticks": 124
+   },
+   "byKind": {
+    "app": {
+     "n": 1,
+     "pssKb": 123275,
+     "ussKb": 87292,
+     "rssKb": 201052,
+     "threads": 43,
+     "fds": 57,
+     "ticks": 33
+    },
+    "network": {
+     "n": 1,
+     "pssKb": 34593,
+     "ussKb": 24968,
+     "rssKb": 64012,
+     "threads": 11,
+     "fds": 27,
+     "ticks": 2
+    },
+    "web": {
+     "n": 1,
+     "pssKb": 235872,
+     "ussKb": 182600,
+     "rssKb": 333964,
+     "threads": 58,
+     "fds": 38,
+     "ticks": 89
+    }
+   },
+   "procs": [
+    {
+     "pid": 477332,
+     "comm": "xaxa-terminal",
+     "kind": "app",
+     "state": "S",
+     "rssKb": 201052,
+     "hwmKb": 266684,
+     "pssKb": 123275,
+     "pssAnonKb": 50740,
+     "ussKb": 87292,
+     "threads": 43,
+     "fds": 57,
+     "ticks": 33
+    },
+    {
+     "pid": 477353,
+     "comm": "WebKitNetworkPr",
+     "kind": "network",
+     "state": "S",
+     "rssKb": 64012,
+     "hwmKb": 64292,
+     "pssKb": 34593,
+     "pssAnonKb": 22460,
+     "ussKb": 24968,
+     "threads": 11,
+     "fds": 27,
+     "ticks": 2
+    },
+    {
+     "pid": 477382,
+     "comm": "WebKitWebProces",
+     "kind": "web",
+     "state": "S",
+     "rssKb": 333964,
+     "hwmKb": 351344,
+     "pssKb": 235872,
+     "pssAnonKb": 141772,
+     "ussKb": 182600,
+     "threads": 58,
+     "fds": 38,
+     "ticks": 89
+    }
+   ]
+  },
+  "cyclesEnd": {
+   "label": "cycles end (settled)",
+   "t": 1796577868941,
+   "total": {
+    "n": 3,
+    "pssKb": 391580,
+    "ussKb": 292172,
+    "rssKb": 596340,
+    "threads": 112,
+    "fds": 122,
+    "ticks": 124
+   },
+   "byKind": {
+    "app": {
+     "n": 1,
+     "pssKb": 123476,
+     "ussKb": 87292,
+     "rssKb": 201052,
+     "threads": 43,
+     "fds": 57,
+     "ticks": 33
+    },
+    "network": {
+     "n": 1,
+     "pssKb": 34682,
+     "ussKb": 24968,
+     "rssKb": 64012,
+     "threads": 11,
+     "fds": 27,
+     "ticks": 2
+    },
+    "web": {
+     "n": 1,
+     "pssKb": 233422,
+     "ussKb": 179912,
+     "rssKb": 331276,
+     "threads": 58,
+     "fds": 38,
+     "ticks": 89
+    }
+   },
+   "procs": [
+    {
+     "pid": 477332,
+     "comm": "xaxa-terminal",
+     "kind": "app",
+     "state": "S",
+     "rssKb": 201052,
+     "hwmKb": 266684,
+     "pssKb": 123476,
+     "pssAnonKb": 50740,
+     "ussKb": 87292,
+     "threads": 43,
+     "fds": 57,
+     "ticks": 33
+    },
+    {
+     "pid": 477353,
+     "comm": "WebKitNetworkPr",
+     "kind": "network",
+     "state": "S",
+     "rssKb": 64012,
+     "hwmKb": 64292,
+     "pssKb": 34682,
+     "pssAnonKb": 22460,
+     "ussKb": 24968,
+     "threads": 11,
+     "fds": 27,
+     "ticks": 2
+    },
+    {
+     "pid": 477382,
+     "comm": "WebKitWebProces",
+     "kind": "web",
+     "state": "S",
+     "rssKb": 331276,
+     "hwmKb": 351344,
+     "pssKb": 233422,
+     "pssAnonKb": 139084,
+     "ussKb": 179912,
+     "threads": 58,
+     "fds": 38,
+     "ticks": 89
+    }
+   ]
+  },
+  "cyclesCpu": {
+   "seconds": 4.037,
+   "totalPct": 0,
+   "byKind": {
+    "app": 0,
+    "network": 0,
+    "web": 0
+   },
+   "per": [
+    {
+     "pid": 477332,
+     "comm": "xaxa-terminal",
+     "kind": "app",
+     "cpuPct": 0
+    },
+    {
+     "pid": 477353,
+     "comm": "WebKitNetworkPr",
+     "kind": "network",
+     "cpuPct": 0
+    },
+    {
+     "pid": 477382,
+     "comm": "WebKitWebProces",
+     "kind": "web",
+     "cpuPct": 0
+    }
+   ]
+  },
+  "big": {
+   "lines": 5000000,
+   "bytes": 38888896,
+   "shellDoneMs": 1661,
+   "drainedMs": 12106,
+   "cpu": {
+    "seconds": 12.314,
+    "totalPct": 220.8867955172974,
+    "byKind": {
+     "app": 99.72389150560338,
+     "network": 0,
+     "web": 121.16290401169401,
+     "shell": 0
+    },
+    "per": [
+     {
+      "pid": 477332,
+      "comm": "xaxa-terminal",
+      "kind": "app",
+      "cpuPct": 99.72389150560338
+     },
+     {
+      "pid": 477353,
+      "comm": "WebKitNetworkPr",
+      "kind": "network",
+      "cpuPct": 0
+     },
+     {
+      "pid": 477382,
+      "comm": "WebKitWebProces",
+      "kind": "web",
+      "cpuPct": 121.16290401169401
+     },
+     {
+      "pid": 477669,
+      "comm": "sh",
+      "kind": "shell",
+      "cpuPct": 0
+     }
+    ]
+   },
+   "peakPssKbByProc": {
+    "app:477332": 511427,
+    "network:477353": 34682,
+    "web:477382": 1403384,
+    "shell:477669": 1463,
+    "shell:477692": 200
+   },
+   "before": {
+    "label": "big:before",
+    "t": 1796577872398,
+    "total": {
+     "n": 4,
+     "pssKb": 401932,
+     "ussKb": 302140,
+     "rssKb": 610636,
+     "threads": 116,
+     "fds": 129,
+     "ticks": 147
+    },
+    "byKind": {
+     "app": {
+      "n": 1,
+      "pssKb": 123503,
+      "ussKb": 87320,
+      "rssKb": 201080,
+      "threads": 46,
+      "fds": 60,
+      "ticks": 36
+     },
+     "network": {
+      "n": 1,
+      "pssKb": 34682,
+      "ussKb": 24968,
+      "rssKb": 64012,
+      "threads": 11,
+      "fds": 27,
+      "ticks": 2
+     },
+     "web": {
+      "n": 1,
+      "pssKb": 242292,
+      "ussKb": 188688,
+      "rssKb": 340300,
+      "threads": 58,
+      "fds": 38,
+      "ticks": 109
+     },
+     "shell": {
+      "n": 1,
+      "pssKb": 1455,
+      "ussKb": 1164,
+      "rssKb": 5244,
+      "threads": 1,
+      "fds": 4,
+      "ticks": 0
+     }
+    },
+    "procs": [
+     {
+      "pid": 477332,
+      "comm": "xaxa-terminal",
+      "kind": "app",
+      "state": "S",
+      "rssKb": 201080,
+      "hwmKb": 266684,
+      "pssKb": 123503,
+      "pssAnonKb": 50768,
+      "ussKb": 87320,
+      "threads": 46,
+      "fds": 60,
+      "ticks": 36
+     },
+     {
+      "pid": 477353,
+      "comm": "WebKitNetworkPr",
+      "kind": "network",
+      "state": "S",
+      "rssKb": 64012,
+      "hwmKb": 64292,
+      "pssKb": 34682,
+      "pssAnonKb": 22460,
+      "ussKb": 24968,
+      "threads": 11,
+      "fds": 27,
+      "ticks": 2
+     },
+     {
+      "pid": 477382,
+      "comm": "WebKitWebProces",
+      "kind": "web",
+      "state": "S",
+      "rssKb": 340300,
+      "hwmKb": 351344,
+      "pssKb": 242292,
+      "pssAnonKb": 147732,
+      "ussKb": 188688,
+      "threads": 58,
+      "fds": 38,
+      "ticks": 109
+     },
+     {
+      "pid": 477669,
+      "comm": "sh",
+      "kind": "shell",
+      "state": "S",
+      "rssKb": 5244,
+      "hwmKb": 5244,
+      "pssKb": 1455,
+      "pssAnonKb": 660,
+      "ussKb": 1164,
+      "threads": 1,
+      "fds": 4,
+      "ticks": 0
+     }
+    ]
+   },
+   "after": {
+    "label": "big:after (sakin)",
+    "t": 1796577884712,
+    "total": {
+     "n": 4,
+     "pssKb": 1285992,
+     "ussKb": 1186200,
+     "rssKb": 1494696,
+     "threads": 115,
+     "fds": 129,
+     "ticks": 2867
+    },
+    "byKind": {
+     "app": {
+      "n": 1,
+      "pssKb": 469663,
+      "ussKb": 433480,
+      "rssKb": 547240,
+      "threads": 45,
+      "fds": 60,
+      "ticks": 1264
+     },
+     "network": {
+      "n": 1,
+      "pssKb": 34682,
+      "ussKb": 24968,
+      "rssKb": 64012,
+      "threads": 10,
+      "fds": 27,
+      "ticks": 2
+     },
+     "web": {
+      "n": 1,
+      "pssKb": 780184,
+      "ussKb": 726580,
+      "rssKb": 878192,
+      "threads": 59,
+      "fds": 38,
+      "ticks": 1601
+     },
+     "shell": {
+      "n": 1,
+      "pssKb": 1463,
+      "ussKb": 1172,
+      "rssKb": 5252,
+      "threads": 1,
+      "fds": 4,
+      "ticks": 0
+     }
+    },
+    "procs": [
+     {
+      "pid": 477332,
+      "comm": "xaxa-terminal",
+      "kind": "app",
+      "state": "S",
+      "rssKb": 547240,
+      "hwmKb": 588920,
+      "pssKb": 469663,
+      "pssAnonKb": 396928,
+      "ussKb": 433480,
+      "threads": 45,
+      "fds": 60,
+      "ticks": 1264
+     },
+     {
+      "pid": 477353,
+      "comm": "WebKitNetworkPr",
+      "kind": "network",
+      "state": "S",
+      "rssKb": 64012,
+      "hwmKb": 64292,
+      "pssKb": 34682,
+      "pssAnonKb": 22460,
+      "ussKb": 24968,
+      "threads": 10,
+      "fds": 27,
+      "ticks": 2
+     },
+     {
+      "pid": 477382,
+      "comm": "WebKitWebProces",
+      "kind": "web",
+      "state": "S",
+      "rssKb": 878192,
+      "hwmKb": 1510936,
+      "pssKb": 780184,
+      "pssAnonKb": 685476,
+      "ussKb": 726580,
+      "threads": 59,
+      "fds": 38,
+      "ticks": 1601
+     },
+     {
+      "pid": 477669,
+      "comm": "sh",
+      "kind": "shell",
+      "state": "S",
+      "rssKb": 5252,
+      "hwmKb": 5252,
+      "pssKb": 1463,
+      "pssAnonKb": 668,
+      "ussKb": 1172,
+      "threads": 1,
+      "fds": 4,
+      "ticks": 0
+     }
+    ]
+   },
+   "after10s": {
+    "label": "big:+10s",
+    "t": 1796577894771,
+    "total": {
+     "n": 4,
+     "pssKb": 1284564,
+     "ussKb": 1185396,
+     "rssKb": 1493892,
+     "threads": 112,
+     "fds": 128,
+     "ticks": 2878
+    },
+    "byKind": {
+     "app": {
+      "n": 1,
+      "pssKb": 468706,
+      "ussKb": 432756,
+      "rssKb": 546516,
+      "threads": 45,
+      "fds": 59,
+      "ticks": 1267
+     },
+     "network": {
+      "n": 1,
+      "pssKb": 34562,
+      "ussKb": 24968,
+      "rssKb": 64012,
+      "threads": 10,
+      "fds": 27,
+      "ticks": 2
+     },
+     "web": {
+      "n": 1,
+      "pssKb": 779833,
+      "ussKb": 726500,
+      "rssKb": 878112,
+      "threads": 56,
+      "fds": 38,
+      "ticks": 1609
+     },
+     "shell": {
+      "n": 1,
+      "pssKb": 1463,
+      "ussKb": 1172,
+      "rssKb": 5252,
+      "threads": 1,
+      "fds": 4,
+      "ticks": 0
+     }
+    },
+    "procs": [
+     {
+      "pid": 477332,
+      "comm": "xaxa-terminal",
+      "kind": "app",
+      "state": "S",
+      "rssKb": 546516,
+      "hwmKb": 588920,
+      "pssKb": 468706,
+      "pssAnonKb": 396204,
+      "ussKb": 432756,
+      "threads": 45,
+      "fds": 59,
+      "ticks": 1267
+     },
+     {
+      "pid": 477353,
+      "comm": "WebKitNetworkPr",
+      "kind": "network",
+      "state": "S",
+      "rssKb": 64012,
+      "hwmKb": 64292,
+      "pssKb": 34562,
+      "pssAnonKb": 22460,
+      "ussKb": 24968,
+      "threads": 10,
+      "fds": 27,
+      "ticks": 2
+     },
+     {
+      "pid": 477382,
+      "comm": "WebKitWebProces",
+      "kind": "web",
+      "state": "S",
+      "rssKb": 878112,
+      "hwmKb": 1510936,
+      "pssKb": 779833,
+      "pssAnonKb": 685396,
+      "ussKb": 726500,
+      "threads": 56,
+      "fds": 38,
+      "ticks": 1609
+     },
+     {
+      "pid": 477669,
+      "comm": "sh",
+      "kind": "shell",
+      "state": "S",
+      "rssKb": 5252,
+      "hwmKb": 5252,
+      "pssKb": 1463,
+      "pssAnonKb": 668,
+      "ussKb": 1172,
+      "threads": 1,
+      "fds": 4,
+      "ticks": 0
+     }
+    ]
+   },
+   "afterClose": {
+    "label": "big: sekme kapandı +10s",
+    "t": 1796577909096,
+    "total": {
+     "n": 3,
+     "pssKb": 1274121,
+     "ussKb": 1174332,
+     "rssKb": 1480572,
+     "threads": 97,
+     "fds": 121,
+     "ticks": 2882
+    },
+    "byKind": {
+     "app": {
+      "n": 1,
+      "pssKb": 468222,
+      "ussKb": 431816,
+      "rssKb": 546488,
+      "threads": 42,
+      "fds": 56,
+      "ticks": 1267
+     },
+     "network": {
+      "n": 1,
+      "pssKb": 34566,
+      "ussKb": 24972,
+      "rssKb": 64016,
+      "threads": 10,
+      "fds": 27,
+      "ticks": 2
+     },
+     "web": {
+      "n": 1,
+      "pssKb": 771333,
+      "ussKb": 717544,
+      "rssKb": 870068,
+      "threads": 45,
+      "fds": 38,
+      "ticks": 1613
+     }
+    },
+    "procs": [
+     {
+      "pid": 477332,
+      "comm": "xaxa-terminal",
+      "kind": "app",
+      "state": "S",
+      "rssKb": 546488,
+      "hwmKb": 588920,
+      "pssKb": 468222,
+      "pssAnonKb": 396176,
+      "ussKb": 431816,
+      "threads": 42,
+      "fds": 56,
+      "ticks": 1267
+     },
+     {
+      "pid": 477353,
+      "comm": "WebKitNetworkPr",
+      "kind": "network",
+      "state": "S",
+      "rssKb": 64016,
+      "hwmKb": 64292,
+      "pssKb": 34566,
+      "pssAnonKb": 22464,
+      "ussKb": 24972,
+      "threads": 10,
+      "fds": 27,
+      "ticks": 2
+     },
+     {
+      "pid": 477382,
+      "comm": "WebKitWebProces",
+      "kind": "web",
+      "state": "S",
+      "rssKb": 870068,
+      "hwmKb": 1510936,
+      "pssKb": 771333,
+      "pssAnonKb": 676304,
+      "ussKb": 717544,
+      "threads": 45,
+      "fds": 38,
+      "ticks": 1613
+     }
+    ]
+   }
+  }
+ },
+ "series": {
+  "cycles": [
+   {
+    "label": "cycle 0",
+    "n": 3,
+    "pssKb": 393740,
+    "ussKb": 294860,
+    "rssKb": 599028,
+    "threads": 112,
+    "fds": 122,
+    "ticks": 124,
+    "appPss": 123275,
+    "webPss": 235872,
+    "appUss": 87292,
+    "webUss": 182600,
+    "netPss": 34593,
+    "appThreads": 43,
+    "appFds": 57,
+    "webFds": 38,
+    "shells": 0
+   }
+  ],
+  "big": [
+   {
+    "ms": 274,
+    "pssKb": 662536,
+    "ussKb": 562732,
+    "webUss": 390812,
+    "appPss": 181775,
+    "webPss": 444416,
+    "ticks": 320
+   },
+   {
+    "ms": 553,
+    "pssKb": 828832,
+    "ussKb": 729028,
+    "webUss": 497708,
+    "appPss": 241175,
+    "webPss": 551312,
+    "ticks": 458
+   },
+   {
+    "ms": 830,
+    "pssKb": 970188,
+    "ussKb": 870384,
+    "webUss": 575692,
+    "appPss": 304547,
+    "webPss": 629296,
+    "ticks": 600
+   },
+   {
+    "ms": 1111,
+    "pssKb": 1077252,
+    "ussKb": 977448,
+    "webUss": 612388,
+    "appPss": 374915,
+    "webPss": 665992,
+    "ticks": 745
+   },
+   {
+    "ms": 1391,
+    "pssKb": 1174380,
+    "ussKb": 1074576,
+    "webUss": 644072,
+    "appPss": 440359,
+    "webPss": 697676,
+    "ticks": 884
+   },
+   {
+    "ms": 1661,
+    "pssKb": 1280580,
+    "ussKb": 1180788,
+    "webUss": 725620,
+    "appPss": 465211,
+    "webPss": 779224,
+    "ticks": 844
+   },
+   {
+    "ms": 1930,
+    "pssKb": 1324644,
+    "ussKb": 1224852,
+    "webUss": 764452,
+    "appPss": 470443,
+    "webPss": 818056,
+    "ticks": 940
+   },
+   {
+    "ms": 2199,
+    "pssKb": 1331192,
+    "ussKb": 1231400,
+    "webUss": 765516,
+    "appPss": 475927,
+    "webPss": 819120,
+    "ticks": 1037
+   },
+   {
+    "ms": 2463,
+    "pssKb": 1333424,
+    "ussKb": 1233632,
+    "webUss": 770128,
+    "appPss": 473547,
+    "webPss": 823732,
+    "ticks": 1128
+   },
+   {
+    "ms": 2729,
+    "pssKb": 1370160,
+    "ussKb": 1270368,
+    "webUss": 801504,
+    "appPss": 478907,
+    "webPss": 855108,
+    "ticks": 1221
+   },
+   {
+    "ms": 2998,
+    "pssKb": 1420524,
+    "ussKb": 1320732,
+    "webUss": 850044,
+    "appPss": 480731,
+    "webPss": 903648,
+    "ticks": 1315
+   },
+   {
+    "ms": 3266,
+    "pssKb": 1463508,
+    "ussKb": 1363716,
+    "webUss": 884344,
+    "appPss": 489415,
+    "webPss": 937948,
+    "ticks": 1410
+   },
+   {
+    "ms": 3533,
+    "pssKb": 1488277,
+    "ussKb": 1388492,
+    "webUss": 910064,
+    "appPss": 488468,
+    "webPss": 963668,
+    "ticks": 1502
+   },
+   {
+    "ms": 3801,
+    "pssKb": 1541136,
+    "ussKb": 1441344,
+    "webUss": 952792,
+    "appPss": 498595,
+    "webPss": 1006396,
+    "ticks": 1596
+   },
+   {
+    "ms": 4066,
+    "pssKb": 1571400,
+    "ussKb": 1471608,
+    "webUss": 985128,
+    "appPss": 496523,
+    "webPss": 1038732,
+    "ticks": 1689
+   },
+   {
+    "ms": 4332,
+    "pssKb": 1615744,
+    "ussKb": 1515952,
+    "webUss": 1025824,
+    "appPss": 500171,
+    "webPss": 1079428,
+    "ticks": 1783
+   },
+   {
+    "ms": 4596,
+    "pssKb": 1644836,
+    "ussKb": 1545044,
+    "webUss": 1053448,
+    "appPss": 501639,
+    "webPss": 1107052,
+    "ticks": 1875
+   },
+   {
+    "ms": 4864,
+    "pssKb": 1693952,
+    "ussKb": 1594160,
+    "webUss": 1098764,
+    "appPss": 505439,
+    "webPss": 1152368,
+    "ticks": 1968
+   },
+   {
+    "ms": 5131,
+    "pssKb": 1726160,
+    "ussKb": 1626368,
+    "webUss": 1128340,
+    "appPss": 508071,
+    "webPss": 1181944,
+    "ticks": 2052
+   },
+   {
+    "ms": 5405,
+    "pssKb": 1748700,
+    "ussKb": 1648908,
+    "webUss": 1150924,
+    "appPss": 508027,
+    "webPss": 1204528,
+    "ticks": 2128
+   },
+   {
+    "ms": 5678,
+    "pssKb": 1788868,
+    "ussKb": 1689076,
+    "webUss": 1187692,
+    "appPss": 511427,
+    "webPss": 1241296,
+    "ticks": 2207
+   },
+   {
+    "ms": 5951,
+    "pssKb": 1797320,
+    "ussKb": 1697528,
+    "webUss": 1204388,
+    "appPss": 503183,
+    "webPss": 1257992,
+    "ticks": 2285
+   },
+   {
+    "ms": 6225,
+    "pssKb": 1829056,
+    "ussKb": 1729264,
+    "webUss": 1233064,
+    "appPss": 506243,
+    "webPss": 1286668,
+    "ticks": 2361
+   },
+   {
+    "ms": 6490,
+    "pssKb": 1866324,
+    "ussKb": 1766532,
+    "webUss": 1274988,
+    "appPss": 501587,
+    "webPss": 1328592,
+    "ticks": 2432
+   },
+   {
+    "ms": 6758,
+    "pssKb": 1925872,
+    "ussKb": 1826080,
+    "webUss": 1334004,
+    "appPss": 502119,
+    "webPss": 1387608,
+    "ticks": 2503
+   },
+   {
+    "ms": 7025,
+    "pssKb": 1936848,
+    "ussKb": 1837056,
+    "webUss": 1349780,
+    "appPss": 497319,
+    "webPss": 1403384,
+    "ticks": 2535
+   },
+   {
+    "ms": 7294,
+    "pssKb": 1771332,
+    "ussKb": 1671540,
+    "webUss": 1211884,
+    "appPss": 469699,
+    "webPss": 1265488,
+    "ticks": 2578
+   },
+   {
+    "ms": 7561,
+    "pssKb": 1784080,
+    "ussKb": 1684288,
+    "webUss": 1224632,
+    "appPss": 469699,
+    "webPss": 1278236,
+    "ticks": 2600
+   },
+   {
+    "ms": 7833,
+    "pssKb": 1434632,
+    "ussKb": 1334840,
+    "webUss": 875216,
+    "appPss": 469667,
+    "webPss": 928820,
+    "ticks": 2632
+   },
+   {
+    "ms": 8101,
+    "pssKb": 1348864,
+    "ussKb": 1249072,
+    "webUss": 789448,
+    "appPss": 469667,
+    "webPss": 843052,
+    "ticks": 2658
+   },
+   {
+    "ms": 8369,
+    "pssKb": 1360192,
+    "ussKb": 1260400,
+    "webUss": 800776,
+    "appPss": 469667,
+    "webPss": 854380,
+    "ticks": 2681
+   },
+   {
+    "ms": 8637,
+    "pssKb": 1374728,
+    "ussKb": 1274936,
+    "webUss": 815312,
+    "appPss": 469667,
+    "webPss": 868916,
+    "ticks": 2703
+   },
+   {
+    "ms": 8904,
+    "pssKb": 1385420,
+    "ussKb": 1285628,
+    "webUss": 826004,
+    "appPss": 469667,
+    "webPss": 879608,
+    "ticks": 2726
+   },
+   {
+    "ms": 9172,
+    "pssKb": 1396372,
+    "ussKb": 1296580,
+    "webUss": 836956,
+    "appPss": 469667,
+    "webPss": 890560,
+    "ticks": 2748
+   },
+   {
+    "ms": 9441,
+    "pssKb": 1450768,
+    "ussKb": 1350976,
+    "webUss": 891352,
+    "appPss": 469667,
+    "webPss": 944956,
+    "ticks": 2771
+   },
+   {
+    "ms": 9709,
+    "pssKb": 1480464,
+    "ussKb": 1380672,
+    "webUss": 921048,
+    "appPss": 469667,
+    "webPss": 974652,
+    "ticks": 2792
+   },
+   {
+    "ms": 9977,
+    "pssKb": 1598564,
+    "ussKb": 1498772,
+    "webUss": 1039148,
+    "appPss": 469667,
+    "webPss": 1092752,
+    "ticks": 2815
+   },
+   {
+    "ms": 10247,
+    "pssKb": 1606328,
+    "ussKb": 1506536,
+    "webUss": 1046912,
+    "appPss": 469667,
+    "webPss": 1100516,
+    "ticks": 2839
+   },
+   {
+    "ms": 10514,
+    "pssKb": 1572056,
+    "ussKb": 1472264,
+    "webUss": 1012640,
+    "appPss": 469667,
+    "webPss": 1066244,
+    "ticks": 2857
+   },
+   {
+    "ms": 10780,
+    "pssKb": 1565428,
+    "ussKb": 1465636,
+    "webUss": 1006012,
+    "appPss": 469667,
+    "webPss": 1059616,
+    "ticks": 2858
+   },
+   {
+    "ms": 11047,
+    "pssKb": 1561568,
+    "ussKb": 1461776,
+    "webUss": 1002156,
+    "appPss": 469663,
+    "webPss": 1055760,
+    "ticks": 2863
+   },
+   {
+    "ms": 11312,
+    "pssKb": 1297148,
+    "ussKb": 1197356,
+    "webUss": 737736,
+    "appPss": 469663,
+    "webPss": 791340,
+    "ticks": 2866
+   },
+   {
+    "ms": 11576,
+    "pssKb": 1286148,
+    "ussKb": 1186356,
+    "webUss": 726736,
+    "appPss": 469663,
+    "webPss": 780340,
+    "ticks": 2866
+   },
+   {
+    "ms": 11841,
+    "pssKb": 1285992,
+    "ussKb": 1186200,
+    "webUss": 726580,
+    "appPss": 469663,
+    "webPss": 780184,
+    "ticks": 2867
+   },
+   {
+    "ms": 12106,
+    "pssKb": 1285992,
+    "ussKb": 1186200,
+    "webUss": 726580,
+    "appPss": 469663,
+    "webPss": 780184,
+    "ticks": 2867
+   }
+  ],
+  "bigRepeat": [
+   {
+    "label": "bigRepeat 0",
+    "n": 3,
+    "pssKb": 1274121,
+    "ussKb": 1174332,
+    "rssKb": 1480572,
+    "threads": 97,
+    "fds": 121,
+    "ticks": 2882,
+    "appPss": 468222,
+    "webPss": 771333,
+    "appUss": 431816,
+    "webUss": 717544,
+    "webAnon": 676304,
+    "appThreads": 42,
+    "appFds": 56
+   }
+  ]
+ }
+}

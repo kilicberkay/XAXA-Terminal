@@ -1,0 +1,87 @@
+--- a/src-tauri/src/ssh.rs
++++ b/src-tauri/src/ssh.rs
+@@ -1983,8 +1983,8 @@
+     };
+ 
+     loop {
+-        // xterm geride kaldıysa kanal okunmaz: russh penceresi dolar, sunucu göndermeyi keser.
+-        flow.wait().await;
++        // Bekleme yok: russh pencereyi alırken ayarlar ve bağlantı döngüsü bu kanala gönderirken bekler;
++        // okuyucu durursa aynı bağlantıdaki SFTP, tünel ve diğer kabuklar da durur. Sayaç yalnız bilgi amaçlı.
+         tokio::select! {
+             biased;
+             msg = async {
+--- a/src-tauri/src/term.rs
++++ b/src-tauri/src/term.rs
+@@ -33,7 +33,6 @@
+     unacked: Mutex<usize>,
+     closed: AtomicBool,
+     cv: Condvar,
+-    notify: tokio::sync::Notify,
+ }
+ 
+ pub const FLOW_HIGH: usize = 4 * 1024 * 1024;
+@@ -53,14 +52,12 @@
+         let mut u = self.unacked.lock().unwrap();
+         *u = u.saturating_sub(n);
+         self.cv.notify_all();
+-        self.notify.notify_waiters();
+     }
+ 
+     fn close(&self) {
+         let _u = self.unacked.lock().unwrap();
+         self.closed.store(true, Ordering::Release);
+         self.cv.notify_all();
+-        self.notify.notify_waiters();
+     }
+ 
+     /// İş parçacığı okuyucuları için (yerel PTY).
+@@ -75,21 +72,6 @@
+             u = self.cv.wait_timeout(u, left).unwrap().0;
+         }
+     }
+-
+-    /// Async okuyucular için (SSH).
+-    pub async fn wait(&self) {
+-        let deadline = tokio::time::Instant::now() + FLOW_STALL;
+-        loop {
+-            // notified() kontrolden önce oluşturulur: arada gelen onay kaçmaz.
+-            let notified = self.notify.notified();
+-            if !self.over(*self.unacked.lock().unwrap()) {
+-                return;
+-            }
+-            if tokio::time::timeout_at(deadline, notified).await.is_err() {
+-                return;
+-            }
+-        }
+-    }
+ }
+ 
+ impl Terminals {
+@@ -390,26 +372,6 @@
+         assert!(t.elapsed() < Duration::from_millis(100));
+     }
+ 
+-    #[tokio::test(start_paused = true)]
+-    async fn flow_async_wait_has_stall_limit() {
+-        let flow = Flow::default();
+-        flow.sent(FLOW_HIGH + 1);
+-        let t = tokio::time::Instant::now();
+-        flow.wait().await; // onay gelmezse FLOW_STALL sonra devam eder
+-        assert_eq!(t.elapsed(), FLOW_STALL);
+-
+-        let flow = Arc::new(Flow::default());
+-        flow.sent(FLOW_HIGH + 1);
+-        let f = flow.clone();
+-        tokio::spawn(async move {
+-            tokio::time::sleep(Duration::from_millis(10)).await;
+-            f.ack(FLOW_HIGH);
+-        });
+-        let t = tokio::time::Instant::now();
+-        flow.wait().await;
+-        assert_eq!(t.elapsed(), Duration::from_millis(10));
+-    }
+-
+     #[test]
+     fn coalesces_bursts_without_delaying_idle_output() {
+         let (tx, rx) = std::sync::mpsc::sync_channel::<Vec<u8>>(1024);

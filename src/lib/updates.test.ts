@@ -23,6 +23,7 @@ async function load(managed: boolean | Error = false): Promise<void> {
   m = await import("./updates.svelte");
   ({ settings } = await import("./settings.svelte"));
   ({ toasts } = await import("./toast.svelte"));
+  await (await import("./i18n.svelte")).ready;
   await settle();
 }
 

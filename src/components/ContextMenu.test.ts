@@ -42,6 +42,27 @@ describe("ContextMenu", () => {
     expect(runs.c).not.toHaveBeenCalled();
   });
 
+  it("kapanınca odak menüyü açan öğeye döner; menü dışındaki yeni odağa dokunmaz", async () => {
+    const opener = document.createElement("button");
+    const other = document.createElement("input");
+    document.body.append(opener, other);
+    opener.focus();
+    const first = setup();
+    await tick();
+    expect(document.activeElement).toBe(item("Düzenle"));
+    first.unmount();
+    expect(document.activeElement).toBe(opener);
+
+    // Eylem başka bir öğeye odaklandıysa (ör. açılan diyalog) odak geri alınmaz.
+    const second = setup();
+    await tick();
+    other.focus();
+    second.unmount();
+    expect(document.activeElement).toBe(other);
+    opener.remove();
+    other.remove();
+  });
+
   it("ok tuşları döngüsel gezinir, Home/End uçlara gider", async () => {
     setup();
     await tick();

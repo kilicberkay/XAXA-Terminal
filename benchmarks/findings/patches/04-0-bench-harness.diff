@@ -1,0 +1,150 @@
+diff --git a/src-tauri/tests/e2e/mod.rs b/src-tauri/tests/e2e/mod.rs
+index aff6548..ca78c1d 100644
+--- a/src-tauri/tests/e2e/mod.rs
++++ b/src-tauri/tests/e2e/mod.rs
+@@ -11,6 +11,7 @@
+ //! Testler `#[ignore]`: `cargo test --lib e2e -- --ignored --test-threads=1`.
+ //! Kasa, HOME (kullanıcı known_hosts) ve SSH_AUTH_SOCK geçici klasöre (`<tmp>/xaxa-e2e`) yönlendirilir;
+ //! kullanıcının gerçek kasasına, ~/.ssh dosyalarına ve agent'ına dokunulmaz.
++mod bench;
+ mod conn;
+ mod files;
+ mod ports;
+diff --git a/src-tauri/tests/e2e/bench.rs b/src-tauri/tests/e2e/bench.rs
+new file mode 100644
+index 0000000..36f8356
+--- /dev/null
++++ b/src-tauri/tests/e2e/bench.rs
+@@ -0,0 +1,132 @@
++//! Aktarım hızı ölçümü (test değil): gerçek `sftp_upload`/`sftp_download` komutları harici bir OpenSSH
++//! sunucusuna karşı. Sunucu ve istemci aynı makinede olduğundan bütünlük doğrudan dosya sisteminden
++//! SHA-256 ile doğrulanır. Ortam:
++//!   XAXA_BENCH_SSH=host:port, XAXA_BENCH_USER, XAXA_BENCH_KEY (şifresiz anahtar)
++//!   XAXA_BENCH_DATA (kaynak klasör), XAXA_BENCH_WORK (uzak/yerel hedeflerin kökü, mutlak)
++//!   XAXA_BENCH_CASES (virgüllü göreli adlar), XAXA_BENCH_REPS (varsayılan 3), XAXA_BENCH_OUT (jsonl)
++//!   XAXA_BENCH_LABEL (sonuç etiketi), XAXA_BENCH_DIRS (up,down; varsayılan ikisi)
++//! Çalıştırma: benchmarks/transfer/run-xaxa.sh
++use std::collections::BTreeMap;
++use std::io::Write as _;
++use std::path::{Path, PathBuf};
++use std::time::Instant;
++
++use sha2::{Digest, Sha256};
++
++use super::*;
++
++fn env(k: &str) -> String {
++    std::env::var(k).unwrap_or_else(|_| panic!("{k} gerekli"))
++}
++
++/// Göreli yol → SHA-256 (tek dosyada anahtar boş dize).
++fn tree_hash(root: &Path) -> BTreeMap<String, String> {
++    fn walk(base: &Path, p: &Path, out: &mut BTreeMap<String, String>) {
++        let meta = std::fs::symlink_metadata(p).unwrap();
++        if meta.is_dir() {
++            for e in std::fs::read_dir(p).unwrap() {
++                walk(base, &e.unwrap().path(), out);
++            }
++        } else {
++            let mut h = Sha256::new();
++            std::io::copy(&mut std::fs::File::open(p).unwrap(), &mut h).unwrap();
++            let rel = p.strip_prefix(base).unwrap().to_string_lossy().into_owned();
++            out.insert(rel, format!("{:x}", h.finalize()));
++        }
++    }
++    let mut out = BTreeMap::new();
++    walk(root, root, &mut out);
++    out
++}
++
++fn bytes_of(p: &Path) -> u64 {
++    let m = std::fs::symlink_metadata(p).unwrap();
++    if m.is_dir() {
++        std::fs::read_dir(p).unwrap().map(|e| bytes_of(&e.unwrap().path())).sum()
++    } else {
++        m.len()
++    }
++}
++
++/// Süreç CPU süresi (kullanıcı + çekirdek, saniye); Linux'ta saat tıkı 100 Hz.
++fn cpu_secs() -> f64 {
++    let s = std::fs::read_to_string("/proc/self/stat").unwrap();
++    let rest = &s[s.rfind(')').unwrap() + 2..];
++    let f: Vec<&str> = rest.split(' ').collect();
++    (f[11].parse::<f64>().unwrap() + f[12].parse::<f64>().unwrap()) / 100.0
++}
++
++fn remove(p: &Path) {
++    if p.is_dir() {
++        std::fs::remove_dir_all(p).unwrap();
++    } else if p.exists() {
++        std::fs::remove_file(p).unwrap();
++    }
++}
++
++#[tokio::test(flavor = "multi_thread")]
++#[ignore = "ölçüm: benchmarks/transfer/run-xaxa.sh"]
++async fn bench_transfer() {
++    let (host, port) = env("XAXA_BENCH_SSH")
++        .rsplit_once(':')
++        .map(|(h, p)| (h.to_string(), p.parse::<u16>().unwrap()))
++        .unwrap();
++    let b = Backend {
++        name: "bench",
++        host,
++        port,
++        user: env("XAXA_BENCH_USER"),
++        password: String::new(),
++        key: env("XAXA_BENCH_KEY"),
++        enc_key: String::new(),
++        passphrase: String::new(),
++        server: None,
++    };
++    let data = PathBuf::from(env("XAXA_BENCH_DATA"));
++    let work = PathBuf::from(env("XAXA_BENCH_WORK"));
++    let reps: usize = std::env::var("XAXA_BENCH_REPS").map_or(3, |r| r.parse().unwrap());
++    let label = std::env::var("XAXA_BENCH_LABEL").unwrap_or_else(|_| "xaxa".into());
++    let dirs = std::env::var("XAXA_BENCH_DIRS").unwrap_or_else(|_| "up,down".into());
++    let mut out = std::fs::OpenOptions::new()
++        .create(true)
++        .append(true)
++        .open(env("XAXA_BENCH_OUT"))
++        .unwrap();
++    let (c, _) = drive(&key_req(&b, &b.key, None), None).await.unwrap();
++    let s = Sftp(c.clone());
++    // SFTP oturumu (kanal + init) ilk aktarımın süresine girmesin.
++    s.home().await;
++    std::fs::create_dir_all(&work).unwrap();
++
++    for case in env("XAXA_BENCH_CASES").split(',') {
++        let src = data.join(case);
++        let want = tree_hash(&src);
++        let size = bytes_of(&src);
++        for rep in 0..reps {
++            for dir in dirs.split(',') {
++                let dst = work.join(format!("{dir}-{rep}-{}", case.replace('/', "_")));
++                remove(&dst);
++                let id = format!("bench-{dir}-{rep}-{case}");
++                let (cpu0, t0) = (cpu_secs(), Instant::now());
++                let r = match dir {
++                    "up" => s.upload(&src, &dst.to_string_lossy(), &id).await,
++                    _ => s.download(&src.to_string_lossy(), &dst, &id).await,
++                };
++                let secs = t0.elapsed().as_secs_f64();
++                let cpu = cpu_secs() - cpu0;
++                r.unwrap();
++                let ok = tree_hash(&dst) == want;
++                remove(&dst);
++                let line = serde_json::json!({
++                    "tool": label, "case": case, "dir": dir, "rep": rep, "bytes": size,
++                    "files": want.len(), "secs": secs, "cpu_secs": cpu,
++                    "mib_s": size as f64 / 1048576.0 / secs, "sha256_ok": ok,
++                });
++                writeln!(out, "{line}").unwrap();
++                eprintln!("{line}");
++                assert!(ok, "{case} {dir}: SHA-256 farklı");
++            }
++        }
++    }
++    disconnect(&c).await;
++}

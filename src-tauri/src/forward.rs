@@ -43,11 +43,13 @@ pub struct ActiveForward {
 
 enum EntryKind {
     LocalTask(JoinHandle<()>),
-    Remote {
-        handle: Arc<SshHandle>,
-        bind_host: String,
-        bind_port: u32,
-    },
+    Remote(Arc<RemoteForward>),
+}
+
+struct RemoteForward {
+    handle: Arc<SshHandle>,
+    key: RemoteKey,
+    stop: tokio::sync::Mutex<()>,
 }
 
 struct Entry {
@@ -120,7 +122,7 @@ impl ForwardState {
             connected_address.to_string(),
             connected_port,
         )) {
-            return Some((host.clone(), *port, cancel.subscribe()));
+            return (!*cancel.borrow()).then(|| (host.clone(), *port, cancel.subscribe()));
         }
         // Adres yazımı uyuşmazsa (ör. "" / "0.0.0.0") yalnızca port tek bir yönlendirmeye aitse eşleşir;
         // aynı porta farklı adreslerde iki -R varsa rastgele hedefe yönlendirilmez.
@@ -128,7 +130,7 @@ impl ForwardState {
             .iter()
             .filter(|((cid, _, port), _)| cid == conn_id && *port == connected_port);
         match (same_port.next(), same_port.next()) {
-            (Some((_, (host, port, cancel))), None) => {
+            (Some((_, (host, port, cancel))), None) if !*cancel.borrow() => {
                 Some((host.clone(), *port, cancel.subscribe()))
             }
             _ => None,
@@ -178,7 +180,7 @@ pub fn drop_conn(app: &AppHandle, state: &ForwardState, conn_id: &str) {
         let mut targets = state.remote_targets.lock().unwrap();
         targets.retain(|(cid, _, _), (_, _, cancel)| {
             if cid == conn_id {
-                let _ = cancel.send(true);
+                cancel.send_replace(true);
                 false
             } else {
                 true
@@ -210,7 +212,7 @@ pub fn drop_conn(app: &AppHandle, state: &ForwardState, conn_id: &str) {
                         );
                     });
                 }
-                EntryKind::Remote { .. } => {
+                EntryKind::Remote(_) => {
                     let error = Some("err.ssh.closed".into());
                     let _ = app.emit(
                         "forward-closed",
@@ -343,9 +345,7 @@ pub async fn forward_start(
                     requested_port,
                 ));
             }
-            let _ = handle
-                .cancel_tcpip_forward(&spec.bind_host, actual_port)
-                .await;
+            let _ = cancel_remote(&handle, &spec.bind_host, actual_port).await;
             return Err(crate::err!(
                 "err.forward.listen",
                 addr = format!("{}:{}", spec.bind_host, requested_port),
@@ -367,9 +367,7 @@ pub async fn forward_start(
                 }
             };
             if occupied {
-                let _ = handle
-                    .cancel_tcpip_forward(&spec.bind_host, actual_port)
-                    .await;
+                let _ = cancel_remote(&handle, &spec.bind_host, actual_port).await;
                 return Err(crate::err!(
                     "err.forward.inUse",
                     addr = format!("{}:{}", spec.bind_host, actual_port)
@@ -389,11 +387,11 @@ pub async fn forward_start(
                     conn_id: conn_id.clone(),
                     spec,
                 },
-                kind: EntryKind::Remote {
+                kind: EntryKind::Remote(Arc::new(RemoteForward {
                     handle: handle.clone(),
-                    bind_host: bind_host.clone(),
-                    bind_port: actual_port,
-                },
+                    key: (conn_id.clone(), bind_host.clone(), actual_port),
+                    stop: tokio::sync::Mutex::new(()),
+                })),
             },
         );
         if ssh_state.handle(&conn_id).is_err() || handle.is_closed() {
@@ -403,7 +401,7 @@ pub async fn forward_start(
                 bind_host.clone(),
                 actual_port,
             ));
-            let _ = handle.cancel_tcpip_forward(bind_host, actual_port).await;
+            let _ = cancel_remote(&handle, &bind_host, actual_port).await;
             return Err("err.ssh.notFound".into());
         }
         return Ok(id);
@@ -660,34 +658,56 @@ async fn serve_socks(mut sock: TcpStream, peer: SocketAddr, handle: &SshHandle) 
     }
 }
 
+async fn cancel_remote(handle: &SshHandle, host: &str, port: u32) -> CmdResult<()> {
+    let result = tokio::time::timeout(
+        Duration::from_secs(5),
+        handle.cancel_tcpip_forward(host, port),
+    )
+    .await;
+    let error = match result {
+        Ok(Ok(())) => return Ok(()),
+        Ok(Err(e)) => e.to_string(),
+        Err(_) => russh::Error::ConnectionTimeout.to_string(),
+    };
+    Err(crate::err!(
+        "err.forward.stop",
+        addr = format!("{host}:{port}"),
+        error = error
+    ))
+}
+
 #[tauri::command]
 pub async fn forward_stop(fwd_state: State<'_, ForwardState>, forward_id: String) -> CmdResult<()> {
-    let entry = fwd_state.inner.lock().unwrap().remove(&forward_id);
-    if let Some(e) = entry {
-        match e.kind {
-            EntryKind::LocalTask(task) => {
-                task.abort();
-                // abort eşzamansızdır; dinleyici görevle düşer. Beklenmezse aynı port hemen yeniden açılamaz.
-                let _ = task.await;
+    let kind = {
+        let mut entries = fwd_state.inner.lock().unwrap();
+        match entries.get(&forward_id).map(|entry| &entry.kind) {
+            Some(EntryKind::Remote(remote)) => EntryKind::Remote(remote.clone()),
+            Some(EntryKind::LocalTask(_)) => entries.remove(&forward_id).unwrap().kind,
+            None => return Ok(()),
+        }
+    };
+    match kind {
+        EntryKind::LocalTask(task) => {
+            task.abort();
+            // Dinleyici düştüğünde aynı port yeniden açılabilir.
+            let _ = task.await;
+        }
+        EntryKind::Remote(remote) => {
+            let _stop = remote.stop.lock().await;
+            if !fwd_state.inner.lock().unwrap().contains_key(&forward_id) {
+                return Ok(());
             }
-            EntryKind::Remote {
-                handle,
-                bind_host,
-                bind_port,
-            } => {
-                if let Some((_, _, cancel)) = fwd_state.remote_targets.lock().unwrap().remove(&(
-                    e.info.conn_id,
-                    bind_host.clone(),
-                    bind_port,
-                )) {
-                    let _ = cancel.send(true);
-                }
-                let _ = tokio::time::timeout(
-                    Duration::from_secs(5),
-                    handle.cancel_tcpip_forward(bind_host, bind_port),
-                )
-                .await;
+            {
+                let targets = fwd_state.remote_targets.lock().unwrap();
+                let Some((_, _, cancel)) = targets.get(&remote.key) else {
+                    return Ok(());
+                };
+                cancel.send_replace(true);
             }
+            let (_, host, port) = &remote.key;
+            cancel_remote(&remote.handle, host, *port).await?;
+            fwd_state.remote_targets.lock().unwrap().remove(&remote.key);
+            fwd_state.inner.lock().unwrap().remove(&forward_id);
         }
     }
     Ok(())

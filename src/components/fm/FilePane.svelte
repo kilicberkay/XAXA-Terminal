@@ -11,7 +11,7 @@
   import { SvelteSet } from "svelte/reactivity";
   import { api, type FileEntry } from "../../lib/api";
   import { openExternal } from "../../lib/externalEdits.svelte";
-  import { has, isRtl, locale, t, type Params } from "../../lib/i18n.svelte";
+  import { isRtl, locale, t } from "../../lib/i18n.svelte";
   import { settings } from "../../lib/settings.svelte";
   import { errorText, toast } from "../../lib/toast.svelte";
   import Icon from "../Icon.svelte";
@@ -20,9 +20,6 @@
   import ContextMenu, { type MenuItem } from "../ContextMenu.svelte";
   import TextEditor from "./TextEditor.svelte";
   import { formatSize, isWinPath, joinPath, parentPath, rwx } from "./util";
-
-  const label = (key: string, fallback: string, params?: Params) =>
-    has(key) ? t(key, params) : fallback;
 
   type Side = "local" | "remote";
 
@@ -581,7 +578,7 @@
     if (remote) {
       if (isSftp && one?.kind === "symlink")
         items.push({
-          label: label("fmMenu.showLinkTarget", "Show link target"),
+          label: t("fmMenu.showLinkTarget"),
           icon: "link",
           run: () => {
             void api
@@ -643,7 +640,7 @@
       run: () => copyPath(sel.length ? sel.map((e) => e.path).join("\n") : path),
     });
     if (path) {
-      items.push({ label: label("fmMenu.newFile", "New file"), icon: "file", run: () => openPrompt("mkfile") });
+      items.push({ label: t("fmMenu.newFile"), icon: "file", run: () => openPrompt("mkfile") });
       items.push({ label: t("fmMenu.newFolder"), icon: "folder-plus", run: () => openPrompt("mkdir") });
     }
     items.push({ label: t("fmMenu.refresh"), icon: "refresh", run: refresh });
@@ -1092,7 +1089,7 @@
         </button>
       {/if}
       <span class="toolbar-sep mx-0.5" aria-hidden="true"></span>
-      <button type="button" class="btn-icon" aria-label={label("fm.newFile", "New file")} title={label("fm.newFile", "New file")} onclick={() => openPrompt("mkfile")}>
+      <button type="button" class="btn-icon" aria-label={t("fm.newFile")} title={t("fm.newFile")} onclick={() => openPrompt("mkfile")}>
         <Icon name="file" />
       </button>
       <button type="button" class="btn-icon" aria-label={t("fm.newFolder")} title={t("fm.newFolder")} onclick={() => openPrompt("mkdir")}>
@@ -1142,8 +1139,8 @@
           <button
             type="button"
             class="absolute end-1 top-1/2 flex size-5 -translate-y-1/2 items-center justify-center rounded text-muted hover:text-fg"
-            aria-label={label("fm.clearFilter", "Clear filter")}
-            title={label("fm.clearFilter", "Clear filter")}
+            aria-label={t("fm.clearFilter")}
+            title={t("fm.clearFilter")}
             onclick={() => {
               filter = "";
               filterInputEl?.focus();
@@ -1306,7 +1303,7 @@
     title={prompt.mode === "mkdir"
       ? t("fm.newFolder")
       : prompt.mode === "mkfile"
-        ? label("fm.newFile", "New file")
+        ? t("fm.newFile")
         : prompt.mode === "move"
           ? t("dnd.moveTitle")
           : t("fm.rename")}

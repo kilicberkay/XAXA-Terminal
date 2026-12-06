@@ -1,0 +1,240 @@
+diff --git a/src/lib/externalEdits.test.ts b/src/lib/externalEdits.test.ts
+index f5f945e..03f04fa 100644
+--- a/src/lib/externalEdits.test.ts
++++ b/src/lib/externalEdits.test.ts
+@@ -1,6 +1,6 @@
+ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+ import { clearMocks } from "@tauri-apps/api/mocks";
+-import { ipc, settle, stubMatchMedia } from "./test-utils";
++import { ipc, settle, stubMatchMedia, freshModules } from "./test-utils";
+ import type { ExternalEditEvent } from "./api";
+ 
+ type Mod = typeof import("./externalEdits.svelte");
+@@ -11,7 +11,7 @@ let io: ReturnType<typeof ipc>;
+ 
+ beforeEach(async () => {
+   localStorage.clear();
+-  vi.resetModules();
++  await freshModules();
+   stubMatchMedia();
+   io = ipc();
+   io.handlers.external_edit_open = () => "e1";
+@@ -151,7 +151,7 @@ describe("durdurma", () => {
+ 
+ describe("dinleyici", () => {
+   it("dinleyici kurulamazsa açma bildirilir ve sonraki açmada yeniden denenir", async () => {
+-    vi.resetModules();
++    await freshModules();
+     io = ipc();
+     io.handlers.external_edit_open = () => "e1";
+     let fail = true;
+diff --git a/src/lib/i18n.svelte.ts b/src/lib/i18n.svelte.ts
+index 74f41eb..35261e6 100644
+--- a/src/lib/i18n.svelte.ts
++++ b/src/lib/i18n.svelte.ts
+@@ -6,29 +6,48 @@ type Plural = Partial<Record<Intl.LDMLPluralRule, string>> & { other: string };
+ type Dict = Record<string, string | Plural>;
+ export type Params = Record<string, string | number>;
+ 
+-// locales/<dil>/<bölüm>.json: bölüm dosyaları dil başına tek sözlükte birleşir
+-const files = import.meta.glob<Dict>("../locales/*/*.json", { eager: true, import: "default" });
+-const dicts: Partial<Record<Locale, Dict>> = {};
+-for (const [path, dict] of Object.entries(files)) {
+-  const lang = path.split("/").at(-2) as Locale;
+-  dicts[lang] = { ...dicts[lang], ...dict };
+-}
++// locales/<dil>/<bölüm>.json: bölüm dosyaları dil başına tek sözlükte birleşir. Yalnız yedek dil (en) ana
++// pakettedir; diğerleri ilk kullanımda ayrı parça olarak yüklenir (10 dilin tümü ~750 KB JS, açılışta ayrıştırılıyordu).
++const langOf = (path: string) => path.split("/").at(-2) as Locale;
++const enFiles = import.meta.glob<Dict>("../locales/en/*.json", { eager: true, import: "default" });
++const lazyFiles = import.meta.glob<Dict>(["../locales/*/*.json", "!../locales/en/*.json"], { import: "default" });
++// Yeniden atanarak güncellenir: yüklenen dil t() çağıranlarını yeniden çizdirir.
++let dicts: Partial<Record<Locale, Dict>> = $state.raw({ en: Object.assign({}, ...Object.values(enFiles)) });
+ 
+ /** Sözlüğü olan diller (ayarlardaki seçici yalnızca bunları gösterir) */
+-export const AVAILABLE = LOCALES.filter((l) => dicts[l.code]);
++export const AVAILABLE = LOCALES.filter((l) => l.code === "en" || Object.keys(lazyFiles).some((p) => langOf(p) === l.code));
++const availableCodes: readonly Locale[] = AVAILABLE.map((l) => l.code);
++
++const loading = new Map<Locale, Promise<void>>();
++
++/** Dilin sözlüğünü yükler (bir kez). Hata olursa İngilizce yedekte kalınır ve sonraki çağrı yeniden dener. */
++export function loadLocale(lang: Locale): Promise<void> {
++  if (dicts[lang]) return Promise.resolve();
++  let p = loading.get(lang);
++  if (!p) {
++    const paths = Object.keys(lazyFiles).filter((path) => langOf(path) === lang);
++    p = Promise.all(paths.map((path) => lazyFiles[path]())).then(
++      (parts) => {
++        dicts = { ...dicts, [lang]: Object.assign({}, ...parts) };
++      },
++      (e) => {
++        loading.delete(lang);
++        console.error(`Dil yüklenemedi: ${lang}`, e);
++      },
++    );
++    loading.set(lang, p);
++  }
++  return p;
++}
+ 
+-const systemLocale = (): Locale =>
+-  detectLocale(
+-    navigator.languages,
+-    AVAILABLE.map((l) => l.code),
+-  );
++const systemLocale = (): Locale => detectLocale(navigator.languages, availableCodes);
+ 
+ const state = $state({ system: systemLocale() });
+ 
+ /** Etkin dil: ayardaki seçim, "system" ise işletim sistemi dili */
+ export function locale(): Locale {
+   const l = settings.language;
+-  return l !== "system" && dicts[l] ? l : state.system;
++  return l !== "system" && availableCodes.includes(l) ? l : state.system;
+ }
+ 
+ export const isRtl = (): boolean => RTL.includes(locale());
+@@ -138,6 +157,7 @@ export function translateError(msg: string): string {
+ addEventListener("languagechange", () => (state.system = systemLocale()));
+ 
+ $effect.root(() => {
++  $effect(() => void loadLocale(locale()));
+   $effect(() => {
+     document.documentElement.lang = locale();
+     document.documentElement.dir = isRtl() ? "rtl" : "ltr";
+diff --git a/src/lib/i18n.test.ts b/src/lib/i18n.test.ts
+index 804af20..70ff102 100644
+--- a/src/lib/i18n.test.ts
++++ b/src/lib/i18n.test.ts
+@@ -1,6 +1,6 @@
+ import { afterEach, describe, expect, it, vi } from "vitest";
+ import { detectLocale } from "./locales";
+-import { stubMatchMedia } from "./test-utils";
++import { stubMatchMedia, freshModules } from "./test-utils";
+ 
+ const files = import.meta.glob<Record<string, unknown>>("../locales/*/*.json", { eager: true, import: "default" });
+ const dicts: Record<string, Record<string, unknown>> = {};
+@@ -15,7 +15,7 @@ for (const [p, d] of Object.entries(files)) {
+ 
+ async function load(language = "system") {
+   stubMatchMedia();
+-  vi.resetModules();
++  await freshModules();
+   const { settings } = await import("./settings.svelte");
+   settings.language = language as typeof settings.language;
+   return import("./i18n.svelte");
+@@ -42,6 +42,15 @@ describe("t", () => {
+     expect((await load("en")).t("settings.language")).toBe("Language");
+   });
+ 
++  it("diller tembel yüklenir: yüklenene kadar İngilizce yedek, sonra seçilen dil", async () => {
++    const m = await load("de");
++    expect(m.locale()).toBe("de");
++    expect(m.t("settings.language")).toBe("Language");
++    await m.loadLocale("de");
++    expect(m.t("settings.language")).toBe(dicts.de["settings.language"]);
++    expect(m.AVAILABLE.map((l) => l.code).sort()).toEqual(Object.keys(dicts).sort());
++  });
++
+   it("yer tutucu, bilinmeyen anahtar ve eksik parametre", async () => {
+     const { t } = await load("en");
+     expect(t("settings.languageSystem", { name: "Türkçe" })).toBe("System (Türkçe)");
+diff --git a/src/lib/test-utils.ts b/src/lib/test-utils.ts
+index d2d1a6c..0db10df 100644
+--- a/src/lib/test-utils.ts
++++ b/src/lib/test-utils.ts
+@@ -72,8 +72,14 @@ export function stubMatchMedia(initial: Record<string, boolean> = {}) {
+  * flushSync aynı svelte çalışma zamanından gelir: resetModules sonrası testteki svelte örneği farklıdır.
+  * localStorage yüklemeden önce hazırlanmalı.
+  */
+-export async function loadApp() {
++/** vi.resetModules + taze i18n örneğine Türkçe sözlük (diller tembel yüklenir; bileşen testleri Türkçe arar) */
++export async function freshModules(): Promise<void> {
+   vi.resetModules();
++  await (await import("./i18n.svelte")).loadLocale("tr");
++}
++
++export async function loadApp() {
++  await freshModules();
+   const media = stubMatchMedia();
+   const io = ipc();
+   io.handlers.profiles_list = () => [];
+diff --git a/src/lib/transfers.test.ts b/src/lib/transfers.test.ts
+index 2192f57..9f5e7c0 100644
+--- a/src/lib/transfers.test.ts
++++ b/src/lib/transfers.test.ts
+@@ -1,6 +1,6 @@
+ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+ import { clearMocks } from "@tauri-apps/api/mocks";
+-import { deferred, ipc, settle, type Args } from "./test-utils";
++import { deferred, ipc, settle, type Args, freshModules } from "./test-utils";
+ 
+ type Mod = typeof import("./transfers.svelte");
+ let m: Mod;
+@@ -11,7 +11,7 @@ let io: ReturnType<typeof ipc>;
+ let jobs: Map<string, ReturnType<typeof deferred<void>>>;
+ 
+ beforeEach(async () => {
+-  vi.resetModules();
++  await freshModules();
+   io = ipc();
+   jobs = new Map();
+   const job = (a: Args) => {
+@@ -224,7 +224,7 @@ describe("paralellik ve hız sınırı (ayarlar)", () => {
+ 
+   it("kayıtlı sınır açılışta uygulanır", async () => {
+     localStorage.setItem("xaxa.settings", JSON.stringify({ limitUpKBps: 10 }));
+-    vi.resetModules();
++    await freshModules();
+     io = ipc();
+     await import("./transfers.svelte");
+     await settle();
+diff --git a/src/lib/updates.test.ts b/src/lib/updates.test.ts
+index 6864ab3..411431e 100644
+--- a/src/lib/updates.test.ts
++++ b/src/lib/updates.test.ts
+@@ -1,7 +1,7 @@
+ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+ import { clearMocks } from "@tauri-apps/api/mocks";
+ import type { DownloadEvent, Update } from "@tauri-apps/plugin-updater";
+-import { deferred, ipc, settle, stubMatchMedia } from "./test-utils";
++import { deferred, ipc, settle, stubMatchMedia, freshModules } from "./test-utils";
+ 
+ const h = vi.hoisted(() => ({ check: vi.fn(), relaunch: vi.fn() }));
+ vi.mock("@tauri-apps/plugin-updater", () => ({ check: h.check }));
+@@ -17,7 +17,7 @@ const MANAGED_TEXT = "Bu kurulum paket yöneticisiyle güncellenir (ör. pacman
+ const DAY = 24 * 60 * 60 * 1000;
+ 
+ async function load(managed: boolean | Error = false): Promise<void> {
+-  vi.resetModules();
++  await freshModules();
+   io = ipc();
+   io.handlers.updates_managed_externally = () => (managed instanceof Error ? Promise.reject(managed.message) : managed);
+   m = await import("./updates.svelte");
+diff --git a/src/main.ts b/src/main.ts
+index 7285704..1134b10 100644
+--- a/src/main.ts
++++ b/src/main.ts
+@@ -2,5 +2,9 @@ import "./app.css";
+ import "./lib/settings.svelte"; // tema sınıfı ilk çizimden önce uygulanır
+ import { mount } from "svelte";
+ import App from "./App.svelte";
++import { loadLocale, locale } from "./lib/i18n.svelte";
++
++// İlk çizim seçili dille olsun (İngilizce yanıp sönmesin): yalnız o dilin parçası beklenir.
++await loadLocale(locale());
+ 
+ export default mount(App, { target: document.getElementById("app")! });
+diff --git a/src/test-setup.ts b/src/test-setup.ts
+index 66aaaf7..2534fdd 100644
+--- a/src/test-setup.ts
++++ b/src/test-setup.ts
+@@ -4,3 +4,7 @@ Object.defineProperty(navigator, "languages", { value: ["tr-TR"], configurable:
+ if (!window.matchMedia)
+   window.matchMedia = (query: string) =>
+     ({ media: query, matches: false, addEventListener() {}, removeEventListener() {} }) as unknown as MediaQueryList;
++// Diller tembel yüklenir: bileşen testleri Türkçe sözlüğü hazır bulsun. Dinamik içe aktarma: i18n,
++// yukarıdaki navigator.languages tanımından sonra yüklenmeli (statik import en üste taşınır).
++await (await import("./lib/i18n.svelte")).loadLocale("tr");
++export {};

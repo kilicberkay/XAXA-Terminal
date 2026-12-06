@@ -1,7 +1,7 @@
 //! Seri port (UART / COM / ttyUSB / ttyACM) terminalleri (`serial2`).
 use std::io::ErrorKind;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{SyncSender, TrySendError};
+use std::sync::mpsc::{Receiver, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -42,6 +42,9 @@ struct SerialTerm {
 impl TermHandle for SerialTerm {
     fn write(&self, data: &[u8]) -> CmdResult<()> {
         let tx = self.write_tx.lock().map_err(|_| "err.term.lock")?;
+        if self.closed.load(Ordering::SeqCst) {
+            return Err("err.term.closed".into());
+        }
         let Some(tx) = tx.as_ref() else {
             return Err("err.term.closed".into());
         };
@@ -84,6 +87,19 @@ fn open_port(port_name: &str, baud: u32) -> std::io::Result<(SerialPort, SerialP
     Ok((sp, reader))
 }
 
+fn write_queued(
+    rx: Receiver<Vec<u8>>,
+    closed: &AtomicBool,
+    mut write: impl FnMut(&[u8]) -> std::io::Result<()>,
+) {
+    while let Ok(data) = rx.recv() {
+        if closed.load(Ordering::SeqCst) || write(&data).is_err() {
+            closed.store(true, Ordering::SeqCst);
+            break;
+        }
+    }
+}
+
 #[tauri::command]
 pub async fn serial_open<R: Runtime>(
     app: AppHandle<R>,
@@ -101,21 +117,18 @@ pub async fn serial_open<R: Runtime>(
         .map_err(|e| crate::err!("err.serial.open", error = e))?;
 
     let (write_tx, write_rx) = std::sync::mpsc::sync_channel::<Vec<u8>>(1024);
+    let closed = Arc::new(AtomicBool::new(false));
+    let writer_closed = closed.clone();
     std::thread::spawn(move || {
-        while let Ok(data) = write_rx.recv() {
-            if writer.write_all(&data).is_err() {
-                break;
-            }
-        }
+        write_queued(write_rx, &writer_closed, |data| writer.write_all(data))
     });
 
     let id = Terminals::new_id();
-    let closed = Arc::new(AtomicBool::new(false));
     let handle = Arc::new(SerialTerm {
         write_tx: Mutex::new(Some(write_tx)),
         closed: closed.clone(),
     });
-    terms.insert(id.clone(), handle);
+    terms.insert(id.clone(), handle.clone());
 
     let term_id = id.clone();
     std::thread::spawn(move || {
@@ -143,6 +156,7 @@ pub async fn serial_open<R: Runtime>(
                 Err(_) => break,
             }
         }
+        handle.close();
         drop(reader);
         term::finished(&app, &term_id, None);
     });
@@ -199,5 +213,23 @@ mod tests {
         term.close();
         assert_eq!(term.write(b"c").unwrap_err(), "err.term.closed");
         drop(rx);
+    }
+
+    #[test]
+    fn close_discards_pending_serial_writes() {
+        let (tx, rx) = std::sync::mpsc::sync_channel(2);
+        let term = SerialTerm {
+            write_tx: Mutex::new(Some(tx)),
+            closed: Arc::new(AtomicBool::new(false)),
+        };
+        term.write(b"ilk").unwrap();
+        term.write(b"ikinci").unwrap();
+        let mut written = Vec::new();
+        write_queued(rx, &term.closed, |data| {
+            written.extend_from_slice(data);
+            term.close();
+            Ok(())
+        });
+        assert_eq!(written, b"ilk");
     }
 }

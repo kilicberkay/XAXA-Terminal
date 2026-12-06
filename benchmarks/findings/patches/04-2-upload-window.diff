@@ -1,0 +1,14 @@
+diff --git a/src-tauri/src/sftp.rs b/src-tauri/src/sftp.rs
+--- a/src-tauri/src/sftp.rs
++++ b/src-tauri/src/sftp.rs
+@@ -258,7 +258,9 @@ pub(crate) async fn session(
+                     max_packet_len: 262_144,
+                     max_write_packet_len: 262_144,
+                     max_concurrent_reads: 32,
+-                    max_concurrent_writes: 8,
++                    // Deneysel: 8 x 256 KiB sunucunun 2 MiB kanal penceresini tam dolduramıyor (20 ms RTT'de
++                    // yükleme %20 yavaş); 16 ile yerelde 10 MiB yüklemeye ~40 ms durma ekleniyor (04-transfer.md).
++                    max_concurrent_writes: 16,
+                     request_timeout_secs: 60,
+                 },
+             )

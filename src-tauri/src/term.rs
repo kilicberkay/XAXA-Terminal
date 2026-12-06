@@ -1,7 +1,10 @@
 //! Yerel ve SSH terminallerinin ortak kayıt defteri. Uygulayıcılar `TermHandle`'ı gerçekler,
 //! `Terminals::insert` ile kaydeder ve süreç/kanal bittiğinde `finished` çağırır.
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, RecvTimeoutError};
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::{Duration, Instant};
 
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, Runtime, State};
@@ -18,6 +21,58 @@ pub trait TermHandle: Send + Sync {
 #[derive(Default)]
 pub struct Terminals {
     inner: Mutex<HashMap<String, Arc<dyn TermHandle>>>,
+    flows: Mutex<HashMap<String, Arc<Flow>>>,
+}
+
+/// Akış denetimi: webview'a gönderilip xterm'in henüz işlemediği bayt sayısı. Yerel PTY okuyucusu `FLOW_HIGH`
+/// üstünde bekler; böylece hızlı çıktı (ör. `yes`) webview belleğini şişirmez, xterm'in 50 MB yazma
+/// sınırında parça düşmez ve geri basınç kabuğa ulaşır. Ön yüz işlenen baytları `term_ack` ile bildirir.
+/// SSH'te kullanılmaz: russh'ta okuyucunun beklemesi tüm bağlantıyı durdurur (ssh.rs shell_reader).
+#[derive(Default)]
+pub struct Flow {
+    /// Onaylanmamış bayt sayısı
+    unacked: Mutex<usize>,
+    closed: AtomicBool,
+    cv: Condvar,
+}
+
+pub const FLOW_HIGH: usize = 4 * 1024 * 1024;
+/// Onay hiç gelmezse (ör. kaybolan IPC) terminal donmasın: bu süreden sonra beklemeden gönderilir.
+const FLOW_STALL: Duration = Duration::from_secs(2);
+
+impl Flow {
+    fn over(&self, unacked: usize) -> bool {
+        !self.closed.load(Ordering::Acquire) && unacked > FLOW_HIGH
+    }
+
+    pub fn sent(&self, n: usize) {
+        *self.unacked.lock().unwrap() += n;
+    }
+
+    pub fn ack(&self, n: usize) {
+        let mut u = self.unacked.lock().unwrap();
+        *u = u.saturating_sub(n);
+        self.cv.notify_all();
+    }
+
+    fn close(&self) {
+        let _u = self.unacked.lock().unwrap();
+        self.closed.store(true, Ordering::Release);
+        self.cv.notify_all();
+    }
+
+    /// İş parçacığı okuyucuları için (yerel PTY).
+    pub fn wait_blocking(&self) {
+        let deadline = Instant::now() + FLOW_STALL;
+        let mut u = self.unacked.lock().unwrap();
+        while self.over(*u) {
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return;
+            }
+            u = self.cv.wait_timeout(u, left).unwrap().0;
+        }
+    }
 }
 
 impl Terminals {
@@ -27,6 +82,16 @@ impl Terminals {
 
     pub fn insert(&self, id: String, handle: Arc<dyn TermHandle>) {
         self.inner.lock().unwrap().insert(id, handle);
+    }
+
+    /// Okuyucunun bekleyeceği akış denetimi kaydı; terminal kapanınca bekleyen okuyucu serbest kalır.
+    pub fn flow(&self, id: &str) -> Arc<Flow> {
+        self.flows
+            .lock()
+            .unwrap()
+            .entry(id.to_string())
+            .or_default()
+            .clone()
     }
 
     pub fn contains(&self, id: &str) -> bool {
@@ -43,14 +108,71 @@ impl Terminals {
     }
 
     fn remove(&self, id: &str) -> Option<Arc<dyn TermHandle>> {
+        if let Some(f) = self.flows.lock().unwrap().remove(id) {
+            f.close();
+        }
         self.inner.lock().unwrap().remove(id)
     }
 
     pub fn close_all(&self) {
+        for (_, f) in self.flows.lock().unwrap().drain() {
+            f.close();
+        }
         let handles: Vec<Arc<dyn TermHandle>> =
             self.inner.lock().unwrap().drain().map(|(_, h)| h).collect();
         for h in handles {
             h.close();
+        }
+    }
+}
+
+/// Çıktı birleştirme: her IPC mesajı ana iş parçacığında bir `eval` (1 KiB üstünde ek bir fetch) demektir.
+pub const FLUSH_INTERVAL: Duration = Duration::from_millis(8);
+pub const FLUSH_MAX_BYTES: usize = 64 * 1024;
+
+/// Okuyucu iş parçacığının parçalarını birleştirip `send` ile iletir: boştayken gelen parça hemen gider
+/// (yankı gecikmesi eklenmez), akış sürerken en çok `FLUSH_INTERVAL`'de veya `FLUSH_MAX_BYTES`'ta bir mesaj.
+/// `send` false dönerse ya da kanal kapanıp kalan veri gönderilince döner.
+pub fn forward_coalesced(rx: Receiver<Vec<u8>>, mut send: impl FnMut(Vec<u8>) -> bool) {
+    let mut buf: Vec<u8> = Vec::new();
+    let mut last: Option<Instant> = None;
+    loop {
+        let next = match last {
+            Some(t) if !buf.is_empty() => {
+                rx.recv_timeout((t + FLUSH_INTERVAL).saturating_duration_since(Instant::now()))
+            }
+            _ => rx.recv().map_err(|_| RecvTimeoutError::Disconnected),
+        };
+        match next {
+            Ok(chunk) => {
+                if buf.is_empty() {
+                    buf = chunk;
+                } else {
+                    buf.extend_from_slice(&chunk);
+                }
+                // Gönderim yavaşken (ekran geride) biriken parçalar da alınır: mesajlar küçük kalmasın.
+                while buf.len() < FLUSH_MAX_BYTES {
+                    match rx.try_recv() {
+                        Ok(more) => buf.extend_from_slice(&more),
+                        Err(_) => break,
+                    }
+                }
+                let recent = last.is_some_and(|t| t.elapsed() < FLUSH_INTERVAL);
+                if recent && buf.len() < FLUSH_MAX_BYTES {
+                    continue;
+                }
+            }
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => {
+                if !buf.is_empty() {
+                    send(buf);
+                }
+                return;
+            }
+        }
+        last = Some(Instant::now());
+        if !send(std::mem::take(&mut buf)) {
+            return;
         }
     }
 }
@@ -70,9 +192,28 @@ pub fn finished<R: Runtime>(app: &AppHandle<R>, id: &str, code: Option<i32>) {
     let _ = app.emit("term-exit", TermExit { term_id: id, code });
 }
 
-#[tauri::command(async)]
+// Yazma komutları senkron: ana iş parçacığında geliş sırasıyla çalışır. `async` olunca her tuş ayrı işçide
+// koşar ve ardışık tuşlar yer değiştirebilir ("e2e" → "ee2"). Tüm `write` uygulamaları `try_send`, bloklamaz.
+#[tauri::command]
 pub fn term_write(terms: State<'_, Terminals>, term_id: String, data: String) -> CmdResult<()> {
     terms.get(&term_id)?.write(data.as_bytes())
+}
+
+#[tauri::command]
+pub fn term_write_raw(
+    terms: State<'_, Terminals>,
+    term_id: String,
+    data: Vec<u8>,
+) -> CmdResult<()> {
+    terms.get(&term_id)?.write(&data)
+}
+
+/// xterm'in işlediği bayt sayısı (akış denetimi). Bilinmeyen terminal sessizce yok sayılır.
+#[tauri::command]
+pub fn term_ack(terms: State<'_, Terminals>, term_id: String, bytes: usize) {
+    if let Some(f) = terms.flows.lock().unwrap().get(&term_id) {
+        f.ack(bytes);
+    }
 }
 
 #[tauri::command(async)]
@@ -212,6 +353,82 @@ mod tests {
     }
 
     #[test]
+    fn flow_blocks_over_budget_until_ack_or_close() {
+        let flow = Arc::new(Flow::default());
+        flow.sent(FLOW_HIGH);
+        let t = Instant::now();
+        flow.wait_blocking(); // sınırda beklemez
+        assert!(t.elapsed() < Duration::from_millis(100));
+
+        flow.sent(1);
+        let f = flow.clone();
+        let acker = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(50));
+            f.ack(1);
+        });
+        let t = Instant::now();
+        flow.wait_blocking();
+        let waited = t.elapsed();
+        acker.join().unwrap();
+        assert!(waited >= Duration::from_millis(40), "{waited:?}");
+        assert!(waited < FLOW_STALL, "{waited:?}");
+
+        // Fazla onay sayacı eksiye düşürmez; kapanınca bekleme biter.
+        flow.ack(usize::MAX);
+        flow.sent(FLOW_HIGH + 1);
+        flow.close();
+        let t = Instant::now();
+        flow.wait_blocking();
+        assert!(t.elapsed() < Duration::from_millis(100));
+    }
+
+    #[test]
+    fn coalesces_bursts_without_delaying_idle_output() {
+        let (tx, rx) = std::sync::mpsc::sync_channel::<Vec<u8>>(1024);
+        let got = Arc::new(Mutex::new(Vec::<(Instant, Vec<u8>)>::new()));
+        let sink = got.clone();
+        let fwd = std::thread::spawn(move || {
+            forward_coalesced(rx, |b| {
+                sink.lock().unwrap().push((Instant::now(), b));
+                true
+            })
+        });
+        // Boştayken tek parça bekletilmeden gider.
+        let t0 = Instant::now();
+        tx.send(b"a".to_vec()).unwrap();
+        while got.lock().unwrap().is_empty() {
+            std::thread::yield_now();
+        }
+        assert!(got.lock().unwrap()[0].0 - t0 < FLUSH_INTERVAL);
+        // Ardışık küçük parçalar az sayıda mesajda, sırası ve içeriği korunarak birleşir.
+        let mut want = b"a".to_vec();
+        for i in 0..1000u32 {
+            let c = i.to_le_bytes().to_vec();
+            want.extend_from_slice(&c);
+            tx.send(c).unwrap();
+        }
+        // FLUSH_MAX_BYTES'a ulaşan tampon beklemeden gönderilir.
+        let big = vec![7u8; FLUSH_MAX_BYTES * 2];
+        want.extend_from_slice(&big);
+        tx.send(big).unwrap();
+        drop(tx);
+        fwd.join().unwrap();
+        let got = got.lock().unwrap();
+        let all: Vec<u8> = got.iter().flat_map(|(_, b)| b.clone()).collect();
+        assert_eq!(all, want);
+        assert!(got.len() < 20, "{} mesaj", got.len());
+        // Gönderim başarısızsa kalan parçalar okunmadan döner.
+        let (tx, rx) = std::sync::mpsc::sync_channel::<Vec<u8>>(4);
+        tx.send(b"x".to_vec()).unwrap();
+        let mut calls = 0;
+        forward_coalesced(rx, |_| {
+            calls += 1;
+            false
+        });
+        assert_eq!(calls, 1);
+    }
+
+    #[test]
     fn ids_are_unique() {
         let a = Terminals::new_id();
         assert_ne!(a, Terminals::new_id());
@@ -227,6 +444,8 @@ mod tests {
         term_write(app.state(), id.clone(), "ls -la\r".into()).unwrap();
         term_write(app.state(), id.clone(), "ğ".into()).unwrap();
         assert_eq!(*fake.written.lock().unwrap(), "ls -la\rğ".as_bytes());
+        term_write_raw(app.state(), id.clone(), vec![0x7f, 0x9d, 0xff]).unwrap();
+        assert!(fake.written.lock().unwrap().ends_with(&[0x7f, 0x9d, 0xff]));
         assert!(other.written.lock().unwrap().is_empty());
 
         term_resize(app.state(), id.clone(), 120, 40).unwrap();
@@ -256,6 +475,7 @@ mod tests {
     fn unknown_session_errors() {
         let app = mock_app();
         assert!(term_write(app.state(), "yok".into(), "x".into()).is_err());
+        assert!(term_write_raw(app.state(), "yok".into(), vec![0xff]).is_err());
         assert!(term_resize(app.state(), "yok".into(), 80, 24).is_err());
         term_close(app.state(), "yok".into()).unwrap();
     }

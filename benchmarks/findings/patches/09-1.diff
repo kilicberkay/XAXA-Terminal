@@ -1,0 +1,1623 @@
+diff --git a/src/components/CommandPalette.svelte b/src/components/CommandPalette.svelte
+index 2ba7bac..35bb306 100644
+--- a/src/components/CommandPalette.svelte
++++ b/src/components/CommandPalette.svelte
+@@ -23,8 +23,6 @@
+ 
+   let { open = $bindable(false) }: { open?: boolean } = $props();
+ 
+-  const tr = (key: string, _fallback?: string): string => t(key);
+-
+   const DEFAULT_PORT: Record<string, number> = { ssh: 22, ftp: 21, ftpes: 21, ftps: 990, telnet: 23 };
+ 
+   const TAB_ICON: Record<TabKind, IconName> = {
+@@ -86,7 +84,7 @@
+     if (!open) return [];
+     const items: PaletteItem[] = [];
+ 
+-    const tabCat = tr("palette.tabs", "Open Tabs");
++    const tabCat = t("palette.tabs");
+     for (const id of app.order) {
+       const tab = app.tabs.find((x) => x.id === id);
+       if (!tab) continue;
+@@ -95,7 +93,7 @@
+         category: "tab",
+         categoryLabel: tabCat,
+         label: tab.title,
+-        detail: tab.id === app.activeId ? tr("palette.activeTab", "Active") : undefined,
++        detail: tab.id === app.activeId ? t("palette.activeTab") : undefined,
+         icon: TAB_ICON[tab.kind],
+         run: () => {
+           app.activeId = tab.id;
+@@ -103,7 +101,7 @@
+       });
+     }
+ 
+-    const profileCat = tr("palette.profiles", "SSH Sessions");
++    const profileCat = t("palette.profiles");
+     for (const p of app.profiles) {
+       const proto = p.protocol ?? "ssh";
+       const isSsh = proto === "ssh";
+@@ -117,14 +115,14 @@
+         label: p.name,
+         detail: p.username ? `${p.username}@${hostPort}` : hostPort,
+         icon: isFtp ? "folder" : proto === "telnet" ? "terminal" : "server",
+-        shortcut: isSsh ? tr("palette.shiftSftp", "Shift+↵ SFTP") : undefined,
++        shortcut: isSsh ? t("palette.shiftSftp") : undefined,
+         run: (shift) => {
+           void openProfile(p, isSsh && shift ? "sftp" : "ssh");
+         },
+       });
+     }
+ 
+-    const snippetCat = tr("palette.snippets", "Snippets");
++    const snippetCat = t("palette.snippets");
+     for (const s of app.snippets) {
+       const needsConfirm = app.multiExec && s.execute;
+       items.push({
+@@ -139,7 +137,7 @@
+       });
+     }
+ 
+-    const actionCat = tr("palette.actions", "Actions");
++    const actionCat = t("palette.actions");
+     items.push(
+       {
+         id: "action:new-local",
+@@ -172,8 +170,8 @@
+         id: "action:multi-exec",
+         category: "action",
+         categoryLabel: actionCat,
+-        label: tr("palette.toggleMultiExec", "Toggle Multi-exec"),
+-        detail: app.multiExec ? tr("palette.on", "On") : tr("palette.off", "Off"),
++        label: t("palette.toggleMultiExec"),
++        detail: app.multiExec ? t("palette.on") : t("palette.off"),
+         icon: "broadcast",
+         run: () => setMultiExec(!app.multiExec),
+       },
+@@ -374,7 +372,7 @@
+ 
+ <dialog
+   bind:this={dialogEl}
+-  aria-label={tr("palette.title")}
++  aria-label={t("palette.title")}
+   class="modal fixed inset-x-0 top-[12vh] mx-auto mb-auto w-[calc(100%-2rem)] max-w-xl overflow-hidden rounded-xl border border-line bg-raised p-0 text-fg shadow-2xl backdrop:bg-black/50 not-open:hidden"
+   oncancel={(e) => {
+     e.preventDefault();
+@@ -400,8 +398,8 @@
+           aria-controls="command-palette-list"
+           aria-autocomplete="list"
+           aria-activedescendant={filtered[selected] ? `palette-item-${selected}` : undefined}
+-          aria-label={tr("palette.placeholder")}
+-          placeholder={tr("palette.placeholder")}
++          aria-label={t("palette.placeholder")}
++          placeholder={t("palette.placeholder")}
+           class="min-w-0 flex-1 bg-transparent text-sm text-fg placeholder:text-muted focus:outline-none"
+           spellcheck="false"
+           autocomplete="off"
+@@ -414,12 +412,12 @@
+         bind:this={listEl}
+         id="command-palette-list"
+         role="listbox"
+-        aria-label={tr("palette.results")}
++        aria-label={t("palette.results")}
+         class="min-h-0 flex-1 overflow-y-auto p-1.5"
+       >
+         {#if filtered.length === 0}
+           <div class="px-3 py-6 text-center text-sm text-muted">
+-            {tr("palette.noResults")}
++            {t("palette.noResults")}
+           </div>
+         {:else}
+           {#each filtered as item, i (item.id)}
+diff --git a/src/components/ConnectDialogs.svelte b/src/components/ConnectDialogs.svelte
+index f7f52fc..c81e0bc 100644
+--- a/src/components/ConnectDialogs.svelte
++++ b/src/components/ConnectDialogs.svelte
+@@ -1,13 +1,11 @@
+ <script lang="ts">
+   import { answer, app, prompt } from "../lib/app.svelte";
+-  import { has, rich, t, type Segment } from "../lib/i18n.svelte";
++  import { rich, t, type Segment } from "../lib/i18n.svelte";
+   import { errorText, toast } from "../lib/toast.svelte";
+   import Icon from "./Icon.svelte";
+   import Modal from "./Modal.svelte";
+   import PasswordInput from "./security/PasswordInput.svelte";
+ 
+-  const tr = (key: string, fallback: string) => (has(key) ? t(key) : fallback);
+-
+   async function copyFingerprint(fp: string): Promise<void> {
+     try {
+       await navigator.clipboard.writeText(fp);
+@@ -86,8 +84,8 @@
+             <dd class="flex items-center justify-between gap-2 font-mono break-all text-fg-strong select-text" dir="ltr"><span>{p.info.fingerprint}</span><button
+                 type="button"
+                 class="btn-icon shrink-0"
+-                aria-label={tr("connect.copyFingerprint", "Copy fingerprint")}
+-                title={tr("connect.copyFingerprint", "Copy fingerprint")}
++                aria-label={t("connect.copyFingerprint")}
++                title={t("connect.copyFingerprint")}
+                 onclick={() => copyFingerprint(p.info.fingerprint)}
+               ><Icon name="copy" size={14} /></button></dd>
+           </dl>
+@@ -120,8 +118,8 @@
+             <dd class="flex items-center justify-between gap-2 font-mono break-all text-danger select-text" dir="ltr"><span>{p.info.fingerprint}</span><button
+                 type="button"
+                 class="btn-icon shrink-0"
+-                aria-label={tr("connect.copyFingerprint", "Copy fingerprint")}
+-                title={tr("connect.copyFingerprint", "Copy fingerprint")}
++                aria-label={t("connect.copyFingerprint")}
++                title={t("connect.copyFingerprint")}
+                 onclick={() => copyFingerprint(p.info.fingerprint)}
+               ><Icon name="copy" size={14} /></button></dd>
+           </dl>
+diff --git a/src/components/FileManager.svelte b/src/components/FileManager.svelte
+index 0a93b05..6dafc4f 100644
+--- a/src/components/FileManager.svelte
++++ b/src/components/FileManager.svelte
+@@ -70,11 +70,9 @@
+   import { open as openDialog } from "@tauri-apps/plugin-dialog";
+   import { onDestroy, onMount, untrack } from "svelte";
+   import { api } from "../lib/api";
+-  import { fmtDate, has, locale, rich, t, type Params } from "../lib/i18n.svelte";
++  import { fmtDate, locale, rich, t } from "../lib/i18n.svelte";
+   import { settings } from "../lib/settings.svelte";
+ 
+-  const label = (key: string, fallback: string, params?: Params) =>
+-    has(key) ? t(key, params) : fallback;
+   import { errorText, toast } from "../lib/toast.svelte";
+   import { enqueue, transfers, type Transfer, type TransferDirection } from "../lib/transfers.svelte";
+   import ExternalEditList from "./fm/ExternalEditList.svelte";
+@@ -535,7 +533,7 @@
+             aria-pressed={compareBy === "size"}
+             onclick={() => (compareBy = "size")}
+           >
+-            {label("fm.compareBySize", "Size")}
++            {t("fm.compareBySize")}
+           </button>
+           <button
+             type="button"
+@@ -543,7 +541,7 @@
+             aria-pressed={compareBy === "time"}
+             onclick={() => (compareBy = "time")}
+           >
+-            {label("fm.compareByTime", "Date")}
++            {t("fm.compareByTime")}
+           </button>
+         </div>
+       {/if}
+@@ -644,7 +642,7 @@
+           >
+             <Icon name="upload" size={24} class="text-primary-500" />
+             <span class="rounded bg-surface/90 px-2.5 py-1 text-xs font-medium text-fg-strong shadow-sm">
+-              {label("fm.dropToUpload", "Drop files to upload")}
++              {t("fm.dropToUpload")}
+             </span>
+           </div>
+         {/if}
+@@ -672,7 +670,7 @@
+         >
+           <Icon name="upload" size={24} class="text-primary-500" />
+           <span class="rounded bg-surface/90 px-2.5 py-1 text-xs font-medium text-fg-strong shadow-sm">
+-            {label("fm.dropToUpload", "Drop files to upload")}
++            {t("fm.dropToUpload")}
+           </span>
+         </div>
+       {/if}
+diff --git a/src/components/ForwardsView.svelte b/src/components/ForwardsView.svelte
+index 43d738c..c94ac4a 100644
+--- a/src/components/ForwardsView.svelte
++++ b/src/components/ForwardsView.svelte
+@@ -2,7 +2,7 @@
+   import { onMount } from "svelte";
+   import { api, onForwardClosed, type ActiveForward, type ForwardKind, type ForwardSpec } from "../lib/api";
+   import { app, loadProfiles } from "../lib/app.svelte";
+-  import { has, rich, t } from "../lib/i18n.svelte";
++  import { rich, t } from "../lib/i18n.svelte";
+   import { errorText, toast } from "../lib/toast.svelte";
+   import { isLoopback, parsePort } from "./fm/util";
+   import Icon from "./Icon.svelte";
+diff --git a/src/components/ProfileDialog.svelte b/src/components/ProfileDialog.svelte
+index 390902e..027795f 100644
+--- a/src/components/ProfileDialog.svelte
++++ b/src/components/ProfileDialog.svelte
+@@ -14,14 +14,12 @@
+   } from "../lib/api";
+   import { app, COLOR_CLASS, loadProfiles, openProfile } from "../lib/app.svelte";
+   import { parsePort } from "./fm/util";
+-  import { has, isRtl, t } from "../lib/i18n.svelte";
++  import { isRtl, t } from "../lib/i18n.svelte";
+   import { errorText, toast } from "../lib/toast.svelte";
+   import Icon from "./Icon.svelte";
+   import Modal from "./Modal.svelte";
+   import PasswordInput from "./security/PasswordInput.svelte";
+ 
+-  const tr = (key: string, fallback: string) => (has(key) ? t(key) : fallback);
+-
+   let {
+     profile,
+     draft,
+@@ -58,12 +56,12 @@
+   };
+   const STANDARD_PORTS = new Set([22, 21, 990, 23]);
+ 
+-  const PROTOCOLS: { value: Protocol; key: string; fallback: string }[] = [
+-    { value: "ssh", key: "profile.protocolSsh", fallback: "SSH" },
+-    { value: "ftp", key: "profile.protocolFtp", fallback: "FTP" },
+-    { value: "ftps", key: "profile.protocolFtps", fallback: "FTPS (Implicit TLS)" },
+-    { value: "ftpes", key: "profile.protocolFtpes", fallback: "FTPES (Explicit TLS)" },
+-    { value: "telnet", key: "profile.protocolTelnet", fallback: "Telnet" },
++  const PROTOCOLS: { value: Protocol; key: string }[] = [
++    { value: "ssh", key: "profile.protocolSsh" },
++    { value: "ftp", key: "profile.protocolFtp" },
++    { value: "ftps", key: "profile.protocolFtps" },
++    { value: "ftpes", key: "profile.protocolFtpes" },
++    { value: "telnet", key: "profile.protocolTelnet" },
+   ];
+ 
+   const initProtocol: Protocol = src?.protocol ?? "ssh";
+@@ -230,7 +228,7 @@
+     keyPath: isSsh && f.auth === "key" && !f.keyPath.trim() ? t("profile.keyFileRequired") : "",
+     secret:
+       canSaveSecret && saveSecret && !secret
+-        ? tr("profile.secretRequired", "Password is required when saving to vault")
++        ? t("profile.secretRequired")
+         : "",
+     proxyHost:
+       isSsh && f.proxyKind
+@@ -252,7 +250,7 @@
+       f.keepaliveSecs === 0 ||
+       (Number.isInteger(f.keepaliveSecs) && f.keepaliveSecs >= 5 && f.keepaliveSecs <= 3600)
+         ? ""
+-        : tr("profile.keepaliveRange", "Enter 0 or a whole number between 5 and 3600."),
++        : t("profile.keepaliveRange"),
+     startupCommand: isSsh && f.startupCommand.trim().length > 500 ? t("profile.startupTooLong", { max: 500 }) : "",
+     tunnels: isSsh && f.tunnels.some(tunnelInvalid) ? t("profile.tunnelInvalid") : "",
+   });
+@@ -288,7 +286,7 @@
+   async function browseCert(): Promise<void> {
+     try {
+       const path = await openFile({
+-        title: tr("profile.chooseCert", "Choose SSH certificate"),
++        title: t("profile.chooseCert"),
+         multiple: false,
+         directory: false,
+       });
+@@ -423,14 +421,14 @@
+     >
+       <span class="flex items-center gap-2">
+         <Icon name="alert" size={14} class="text-warn-strong" />
+-        {tr("profile.unsavedChanges", "You have unsaved changes. Discard them?")}
++        {t("profile.unsavedChanges")}
+       </span>
+       <div class="flex shrink-0 gap-1.5">
+         <button type="button" class="btn btn-sm" onclick={() => (confirmDiscard = false)}>
+-          {tr("profile.keepEditing", "Keep editing")}
++          {t("profile.keepEditing")}
+         </button>
+         <button type="button" class="btn btn-danger btn-sm" onclick={() => (open = false)}>
+-          {tr("profile.discard", "Discard")}
++          {t("profile.discard")}
+         </button>
+       </div>
+     </div>
+@@ -458,7 +456,7 @@
+       </datalist>
+     </div>
+     <div class="col-span-6">
+-      <label class="label" for="pf-protocol">{tr("profile.protocol", "Protocol")}</label>
++      <label class="label" for="pf-protocol">{t("profile.protocol")}</label>
+       <select
+         id="pf-protocol"
+         class="field"
+@@ -466,7 +464,7 @@
+         onchange={(e) => onProtocolChange(e.currentTarget.value as Protocol)}
+       >
+         {#each PROTOCOLS as p (p.value)}
+-          <option value={p.value}>{tr(p.key, p.fallback)}</option>
++          <option value={p.value}>{t(p.key)}</option>
+         {/each}
+       </select>
+       {#if f.protocol === "ftp" || f.protocol === "telnet"}
+@@ -513,7 +511,7 @@
+           class="field font-mono"
+           dir="ltr"
+           bind:value={f.username}
+-          placeholder={isFtp ? tr("profile.anonymousPlaceholder", "anonymous") : undefined}
++          placeholder={isFtp ? t("profile.anonymousPlaceholder") : undefined}
+           spellcheck="false"
+           autocomplete="off"
+           aria-invalid={!!err("username")}
+@@ -598,19 +596,19 @@
+           {#if isPublicKey}
+             <p class="help flex items-center gap-1.5 text-warn-fg" role="status">
+               <Icon name="alert" size={12} class="text-warn-strong" />
+-              {tr("profile.publicKeyWarning", "This looks like a public key (.pub). Select the private key file instead.")}
++              {t("profile.publicKeyWarning")}
+             </p>
+           {/if}
+         </div>
+         <div class="col-span-6">
+-          <label class="label" for="pf-cert">{tr("profile.certPath", "SSH Certificate (optional)")}</label>
++          <label class="label" for="pf-cert">{t("profile.certPath")}</label>
+           <div class="flex gap-2">
+             <input
+               id="pf-cert"
+               class="field font-mono text-xs"
+               dir="ltr"
+               bind:value={f.certPath}
+-              placeholder={tr("profile.certPathPlaceholder", "~/.ssh/id_ed25519-cert.pub")}
++              placeholder={t("profile.certPathPlaceholder")}
+               spellcheck="false"
+             />
+             <button type="button" class="btn shrink-0" onclick={browseCert}>{t("profile.browse")}</button>
+@@ -638,7 +636,7 @@
+         {#if hasSecret && f.id}
+           {#if confirmClearSecret}
+             <div class="flex items-center justify-between gap-2">
+-              <span class="text-xs text-danger">{tr("profile.clearSecretConfirm", "Delete saved password?")}</span>
++              <span class="text-xs text-danger">{t("profile.clearSecretConfirm")}</span>
+               <div class="flex shrink-0 gap-1.5">
+                 <button type="button" class="btn btn-sm" onclick={() => (confirmClearSecret = false)}>{t("common.cancel")}</button>
+                 <button type="button" class="btn btn-danger btn-sm" onclick={clearSecret}>{t("common.delete")}</button>
+@@ -709,16 +707,16 @@
+         </label>
+         {#if isSsh}
+           <div class="space-y-2">
+-            <label class="label" for="pf-proxy-kind">{tr("profile.proxy", "Proxy")}</label>
++            <label class="label" for="pf-proxy-kind">{t("profile.proxy")}</label>
+             <select
+               id="pf-proxy-kind"
+               class="field"
+               value={f.proxyKind}
+               onchange={(e) => onProxyKindChange(e.currentTarget.value as ProxyKind | "")}
+             >
+-              <option value="">{tr("profile.proxyNone", "None")}</option>
+-              <option value="http">{tr("profile.proxyHttp", "HTTP")}</option>
+-              <option value="socks5">{tr("profile.proxySocks5", "SOCKS5")}</option>
++              <option value="">{t("profile.proxyNone")}</option>
++              <option value="http">{t("profile.proxyHttp")}</option>
++              <option value="socks5">{t("profile.proxySocks5")}</option>
+             </select>
+             {#if f.proxyKind}
+               <div class="grid grid-cols-6 gap-2">
+@@ -728,8 +726,8 @@
+                     class="field font-mono text-xs"
+                     dir="ltr"
+                     bind:value={f.proxyHost}
+-                    placeholder={tr("profile.proxyHost", "Proxy host")}
+-                    aria-label={tr("profile.proxyHost", "Proxy host")}
++                    placeholder={t("profile.proxyHost")}
++                    aria-label={t("profile.proxyHost")}
+                     spellcheck="false"
+                     aria-invalid={!!err("proxyHost")}
+                     aria-describedby={err("proxyHost") ? "pf-proxy-host-err" : undefined}
+@@ -745,8 +743,8 @@
+                     min="1"
+                     max="65535"
+                     bind:value={f.proxyPort}
+-                    placeholder={tr("profile.proxyPort", "Port")}
+-                    aria-label={tr("profile.proxyPort", "Port")}
++                    placeholder={t("profile.proxyPort")}
++                    aria-label={t("profile.proxyPort")}
+                     aria-invalid={!!err("proxyPort")}
+                     aria-describedby={err("proxyPort") ? "pf-proxy-port-err" : undefined}
+                   />
+@@ -759,8 +757,8 @@
+                     dir="ltr"
+                     bind:value={f.proxyUsername}
+                     maxlength="64"
+-                    placeholder={tr("profile.proxyUser", "Username (optional)")}
+-                    aria-label={tr("profile.proxyUser", "Username (optional)")}
++                    placeholder={t("profile.proxyUser")}
++                    aria-label={t("profile.proxyUser")}
+                     spellcheck="false"
+                     autocomplete="off"
+                   />
+@@ -771,15 +769,15 @@
+           <div class="grid grid-cols-2 gap-3">
+             <label class="check">
+               <input type="checkbox" bind:checked={f.forwardAgent} />
+-              {tr("profile.forwardAgent", "Forward SSH agent (-A)")}
++              {t("profile.forwardAgent")}
+             </label>
+             <label class="check">
+               <input type="checkbox" bind:checked={f.compression} />
+-              {tr("profile.compression", "Compression (-C)")}
++              {t("profile.compression")}
+             </label>
+           </div>
+           <div>
+-            <label class="label" for="pf-keepalive">{tr("profile.keepaliveSecs", "KeepAlive interval (seconds)")}</label>
++            <label class="label" for="pf-keepalive">{t("profile.keepaliveSecs")}</label>
+             <input
+               id="pf-keepalive"
+               class="field w-36 font-mono text-xs"
+@@ -793,7 +791,7 @@
+               aria-describedby={err("keepaliveSecs") ? "pf-keepalive-err pf-keepalive-help" : "pf-keepalive-help"}
+             />
+             {#if err("keepaliveSecs")}<p id="pf-keepalive-err" class="field-error" role="alert">{err("keepaliveSecs")}</p>{/if}
+-            <p id="pf-keepalive-help" class="help">{tr("profile.keepaliveHelp", "Empty = 30s default, 0 = disabled, 5–3600s.")}</p>
++            <p id="pf-keepalive-help" class="help">{t("profile.keepaliveHelp")}</p>
+           </div>
+           <div>
+             <label class="label" for="pf-startup">{t("profile.startupCommand")}</label>
+@@ -874,7 +872,7 @@
+   {#snippet footer()}
+     <button type="button" class="btn" onclick={requestClose}>{t("common.dismiss")}</button>
+     <button type="button" class="btn" disabled={busy} onclick={() => void doSave(true)}>
+-      <Icon name="plug" size={14} />{tr("profile.saveAndConnect", "Save & Connect")}
++      <Icon name="plug" size={14} />{t("profile.saveAndConnect")}
+     </button>
+     <button type="submit" form="profile-form" class="btn btn-primary" disabled={busy}>{t("common.save")}</button>
+   {/snippet}
+diff --git a/src/components/ServerStats.svelte b/src/components/ServerStats.svelte
+index 032fe85..4b5038a 100644
+--- a/src/components/ServerStats.svelte
++++ b/src/components/ServerStats.svelte
+@@ -1,7 +1,7 @@
+ <script lang="ts">
+   import { untrack } from "svelte";
+   import { api, type ServerStats } from "../lib/api";
+-  import { fmtNumber, has, isRtl, locale, t } from "../lib/i18n.svelte";
++  import { fmtNumber, isRtl, locale, t } from "../lib/i18n.svelte";
+   import { usagePct } from "./fm/util";
+   import Icon from "./Icon.svelte";
+ 
+@@ -179,7 +179,7 @@
+         class="absolute inset-x-2 bottom-full z-40 mb-1.5 max-h-80 max-w-md overflow-y-auto rounded-xl border border-line bg-raised p-3 text-xs text-fg-2"
+         style="box-shadow: var(--shadow-pop)"
+         role="region"
+-        aria-label={has("stats.details") ? t("stats.details") : "Server details"}
++        aria-label={t("stats.details")}
+       >
+         <div class="mb-2.5 flex items-center justify-between gap-2 border-b border-hairline pb-2">
+           <div class="flex min-w-0 items-center gap-1.5">
+@@ -220,7 +220,7 @@
+                 {stats.cpu === null ? "—" : pct(stats.cpu, 1)}
+               </span>
+               <span class="text-[11px] text-muted">
+-                {has("stats.load1m") ? t("stats.load1m") : "Load 1m"}: {fmt[2].format(stats.load1)}
++                {t("stats.load1m")}: {fmt[2].format(stats.load1)}
+               </span>
+             </div>
+           </div>
+@@ -237,7 +237,7 @@
+           </div>
+ 
+           <div>
+-            <div class="text-[11px] text-muted">{has("stats.network") ? t("stats.network") : "Network"}</div>
++            <div class="text-[11px] text-muted">{t("stats.network")}</div>
+             <div class="mt-0.5 flex items-center gap-2.5 tabular-nums" dir="ltr">
+               <span class="inline-flex items-center gap-1">
+                 <Icon name="arrow-up" size={11} class="text-muted" />{rate(stats.netTx)}
+@@ -249,14 +249,14 @@
+           </div>
+ 
+           <div>
+-            <div class="text-[11px] text-muted">{has("stats.uptimeLabel") ? t("stats.uptimeLabel") : "Uptime"}</div>
++            <div class="text-[11px] text-muted">{t("stats.uptimeLabel")}</div>
+             <div class="mt-0.5 tabular-nums">{uptime(stats.uptime, true)}</div>
+           </div>
+         </div>
+ 
+         {#if stats.disks.length}
+           <div class="mt-3 border-t border-hairline pt-2">
+-            <div class="mb-1.5 text-[11px] text-muted">{has("stats.disks") ? t("stats.disks") : "Disks"}</div>
++            <div class="mb-1.5 text-[11px] text-muted">{t("stats.disks")}</div>
+             <div class="space-y-1.5">
+               {#each stats.disks as d (d.mount)}
+                 {@const used = usagePct(d.used, d.total)}
+diff --git a/src/components/SettingsDialog.svelte b/src/components/SettingsDialog.svelte
+index 9294e75..cc69a1d 100644
+--- a/src/components/SettingsDialog.svelte
++++ b/src/components/SettingsDialog.svelte
+@@ -3,7 +3,7 @@
+   import { open as openFile } from "@tauri-apps/plugin-dialog";
+   import { version } from "../../package.json";
+   import { app } from "../lib/app.svelte";
+-  import { AVAILABLE, has, rich, t } from "../lib/i18n.svelte";
++  import { AVAILABLE, rich, t } from "../lib/i18n.svelte";
+   import { detectLocale, LOCALES } from "../lib/locales";
+   import {
+     BELL_STYLES,
+@@ -27,8 +27,6 @@
+ 
+   type CategoryId = "general" | "terminal" | "files" | "security" | "shortcuts" | "about";
+ 
+-  const tr = (key: string, fallback: string) => (has(key) ? t(key) : fallback);
+-
+   // Etiketler çeviri anahtarı olarak saklanır; t() şablonda çağrılır (dil değişince güncellenir)
+   const THEMES: Theme[] = ["light", "dark", "system"];
+   const CURSORS: CursorStyle[] = ["block", "bar", "underline"];
+@@ -59,15 +57,6 @@
+     }
+   }
+ 
+-  const SCHEME_LABELS: Record<TerminalScheme, string> = {
+-    default: "Default",
+-    dracula: "Dracula",
+-    nord: "Nord",
+-    catppuccin: "Catppuccin",
+-    onedark: "One Dark",
+-    gruvbox: "Gruvbox",
+-  };
+-
+   interface CategoryDef {
+     id: CategoryId;
+     icon: IconName;
+@@ -79,30 +68,30 @@
+     {
+       id: "general",
+       icon: "settings",
+-      label: () => tr("settings.catGeneral", "General"),
++      label: () => t("settings.catGeneral"),
+       keywords: () =>
+-        `${tr("settings.catGeneral", "General")} ${t("settings.appearance")} ${t("settings.theme")} ${t("settings.language")} ${t("settings.closeToTray")} ${t("settings.sessions")} ${t("settings.restoreTabs")} ${t("settings.autoReconnect")} ${tr("settings.autostart", "Launch on system startup")} ${tr("settings.startMinimized", "Start minimized to tray")} ${tr("settings.notifications", "Desktop notifications")} theme language tray sessions tabs reconnect autostart startup minimized notifications`,
++        `${t("settings.catGeneral")} ${t("settings.appearance")} ${t("settings.theme")} ${t("settings.language")} ${t("settings.closeToTray")} ${t("settings.sessions")} ${t("settings.restoreTabs")} ${t("settings.autoReconnect")} ${t("settings.autostart")} ${t("settings.startMinimized")} ${t("settings.notifications")} theme language tray sessions tabs reconnect autostart startup minimized notifications`,
+     },
+     {
+       id: "terminal",
+       icon: "terminal",
+       label: () => t("settings.terminal"),
+       keywords: () =>
+-        `${t("settings.terminal")} ${t("settings.fontSize")} ${tr("settings.fontFamily", "Font family")} ${tr("settings.terminalScheme", "Color scheme")} ${t("settings.scrollback")} ${t("settings.cursorStyle")} ${t("settings.cursorBlink")} ${t("settings.copyOnSelect")} ${t("settingsTransfer.rightClickPaste")} ${tr("settings.confirmMultilinePaste", "Confirm multi-line paste")} ${t("settings.defaultShell")} ${tr("settings.osc52Clipboard", "OSC 52 clipboard (tmux / vim)")} ${tr("settings.lineHeight", "Line height")} ${tr("settings.bellStyle", "Terminal bell")} ${tr("settings.screenReaderMode", "Screen reader mode")} ${tr("settings.macOptionIsMeta", "Use Option as Meta key")} font color scheme scrollback cursor paste shell wsl powershell bash osc52 clipboard line height bell screen reader accessibility option meta macos`,
++        `${t("settings.terminal")} ${t("settings.fontSize")} ${t("settings.fontFamily")} ${t("settings.terminalScheme")} ${t("settings.scrollback")} ${t("settings.cursorStyle")} ${t("settings.cursorBlink")} ${t("settings.copyOnSelect")} ${t("settingsTransfer.rightClickPaste")} ${t("settings.confirmMultilinePaste")} ${t("settings.defaultShell")} ${t("settings.osc52Clipboard")} ${t("settings.lineHeight")} ${t("settings.bellStyle")} ${t("settings.screenReaderMode")} ${t("settings.macOptionIsMeta")} font color scheme scrollback cursor paste shell wsl powershell bash osc52 clipboard line height bell screen reader accessibility option meta macos`,
+     },
+     {
+       id: "files",
+       icon: "folder",
+-      label: () => tr("settings.catFiles", "Files & Transfers"),
++      label: () => t("settings.catFiles"),
+       keywords: () =>
+-        `${tr("settings.catFiles", "Files & Transfers")} ${t("settings.files")} ${t("settings.externalEditor")} ${t("settingsTransfer.title")} ${t("settingsTransfer.parallel")} ${t("settingsTransfer.limitDown")} ${t("settingsTransfer.limitUp")} ${t("settingsTransfer.overwrite")} ${t("settingsTransfer.confirmTransfer")} editor transfer speed download upload overwrite`,
++        `${t("settings.catFiles")} ${t("settings.files")} ${t("settings.externalEditor")} ${t("settingsTransfer.title")} ${t("settingsTransfer.parallel")} ${t("settingsTransfer.limitDown")} ${t("settingsTransfer.limitUp")} ${t("settingsTransfer.overwrite")} ${t("settingsTransfer.confirmTransfer")} editor transfer speed download upload overwrite`,
+     },
+     {
+       id: "security",
+       icon: "shield",
+-      label: () => tr("settings.catSecurity", "Security & Vault"),
++      label: () => t("settings.catSecurity"),
+       keywords: () =>
+-        `${tr("settings.catSecurity", "Security & Vault")} ${t("settings.security")} ${t("security.autoLock")} ${t("security.contentProtection")} ${t("security.khTitle")} ${t("security.changeTitle")} ${t("security.exportTitle")} ${t("security.importTitle")} ${t("security.resetTitle")} vault password lock known hosts`,
++        `${t("settings.catSecurity")} ${t("settings.security")} ${t("security.autoLock")} ${t("security.contentProtection")} ${t("security.khTitle")} ${t("security.changeTitle")} ${t("security.exportTitle")} ${t("security.importTitle")} ${t("security.resetTitle")} vault password lock known hosts`,
+     },
+     {
+       id: "shortcuts",
+@@ -114,9 +103,9 @@
+     {
+       id: "about",
+       icon: "info",
+-      label: () => tr("settings.catAbout", "About & Updates"),
++      label: () => t("settings.catAbout"),
+       keywords: () =>
+-        `${tr("settings.catAbout", "About & Updates")} ${t("settings.updates")} ${t("settings.checkUpdates")} ${t("settings.checkNow")} version update about`,
++        `${t("settings.catAbout")} ${t("settings.updates")} ${t("settings.checkUpdates")} ${t("settings.checkNow")} version update about`,
+     },
+   ];
+ 
+@@ -201,8 +190,8 @@
+         <input
+           type="search"
+           class="field field-sm ps-8 text-xs"
+-          placeholder={tr("settings.searchPlaceholder", "Filter settings…")}
+-          aria-label={tr("settings.search", "Search settings")}
++          placeholder={t("settings.searchPlaceholder")}
++          aria-label={t("settings.search")}
+           bind:value={filter}
+         />
+       </div>
+@@ -226,7 +215,7 @@
+ 
+     <div class="min-w-0 flex-1 overflow-y-auto p-5">
+       {#if !visibleCategories.length}
+-        <p class="empty">{tr("settings.noMatch", "No settings match your filter.")}</p>
++        <p class="empty">{t("settings.noMatch")}</p>
+       {:else if active === "general"}
+         <div class="divide-y divide-line">
+           <section class="space-y-3 pb-5" aria-labelledby="st-h-look">
+@@ -271,8 +260,8 @@
+             </div>
+             <div class="flex items-start justify-between gap-4">
+               <div>
+-                <label class="text-sm text-fg" for="st-autostart">{tr("settings.autostart", "Launch on system startup")}</label>
+-                <p id="st-autostart-help" class="help">{tr("settings.autostartHelp", "Start XAXA Terminal automatically when you log in.")}</p>
++                <label class="text-sm text-fg" for="st-autostart">{t("settings.autostart")}</label>
++                <p id="st-autostart-help" class="help">{t("settings.autostartHelp")}</p>
+               </div>
+               <input
+                 id="st-autostart"
+@@ -292,8 +281,8 @@
+             </div>
+             <div class="flex items-start justify-between gap-4">
+               <div>
+-                <label class="text-sm text-fg" for="st-start-minimized">{tr("settings.startMinimized", "Start minimized to tray")}</label>
+-                <p id="st-start-minimized-help" class="help">{tr("settings.startMinimizedHelp", "Keep the window hidden in the system tray on automatic startup.")}</p>
++                <label class="text-sm text-fg" for="st-start-minimized">{t("settings.startMinimized")}</label>
++                <p id="st-start-minimized-help" class="help">{t("settings.startMinimizedHelp")}</p>
+               </div>
+               <input
+                 id="st-start-minimized"
+@@ -327,7 +316,7 @@
+           </section>
+ 
+           <section class="space-y-3 pt-5" aria-labelledby="st-h-notify">
+-            <h3 id="st-h-notify" class="text-sm font-semibold text-fg-strong">{tr("settings.notifications", "Desktop notifications")}</h3>
++            <h3 id="st-h-notify" class="text-sm font-semibold text-fg-strong">{t("settings.notifications")}</h3>
+             {#each NOTIFY_SWITCHES as key (key)}
+               <div class="flex items-start justify-between gap-4">
+                 <div>
+@@ -385,7 +374,7 @@
+ 
+           <div class="grid grid-cols-2 gap-3">
+             <div>
+-              <label class="label" for="st-font-family">{tr("settings.fontFamily", "Font family")}</label>
++              <label class="label" for="st-font-family">{t("settings.fontFamily")}</label>
+               <input
+                 id="st-font-family"
+                 class="field font-mono text-xs"
+@@ -393,17 +382,17 @@
+                 spellcheck="false"
+                 autocomplete="off"
+                 dir="ltr"
+-                placeholder={tr("settings.fontFamilyPlaceholder", "Geist Mono (default)")}
++                placeholder={t("settings.fontFamilyPlaceholder")}
+                 value={settings.fontFamily}
+                 oninput={(e) => commitFontFamily(e.currentTarget, false)}
+                 onchange={(e) => commitFontFamily(e.currentTarget, true)}
+               />
+             </div>
+             <div>
+-              <label class="label" for="st-scheme">{tr("settings.terminalScheme", "Color scheme")}</label>
++              <label class="label" for="st-scheme">{t("settings.terminalScheme")}</label>
+               <select id="st-scheme" class="field" bind:value={settings.terminalScheme}>
+                 {#each TERMINAL_SCHEMES as scheme (scheme)}
+-                  <option value={scheme}>{tr(`settings.scheme.${scheme}`, SCHEME_LABELS[scheme])}</option>
++                  <option value={scheme}>{t(`settings.scheme.${scheme}`)}</option>
+                 {/each}
+               </select>
+             </div>
+@@ -475,12 +464,10 @@
+           <div class="flex items-start justify-between gap-4">
+             <div>
+               <label class="text-sm text-fg" for="st-confirmMultilinePaste">
+-                {tr("settings.confirmMultilinePaste", "Confirm multi-line paste")}
++                {t("settings.confirmMultilinePaste")}
+               </label>
+               <p id="st-confirmMultilinePaste-help" class="help">
+-                {tr(
+-                  "settings.confirmMultilinePasteHelp",
+-                  "Ask for confirmation before pasting text with multiple lines into the terminal.",
++                {t("settings.confirmMultilinePasteHelp",
+                 )}
+               </p>
+             </div>
+@@ -496,24 +483,22 @@
+ 
+           <div>
+             <label class="label" for="st-osc52">
+-              {tr("settings.osc52Clipboard", "OSC 52 clipboard (tmux / vim)")}
++              {t("settings.osc52Clipboard")}
+             </label>
+             <select id="st-osc52" class="field w-64 max-w-full" bind:value={settings.osc52Clipboard}>
+-              <option value="off">{tr("settings.osc52.off", "Off (Recommended)")}</option>
+-              <option value="write">{tr("settings.osc52.write", "Write only (copy from remote)")}</option>
+-              <option value="readwrite">{tr("settings.osc52.readwrite", "Read & write")}</option>
++              <option value="off">{t("settings.osc52.off")}</option>
++              <option value="write">{t("settings.osc52.write")}</option>
++              <option value="readwrite">{t("settings.osc52.readwrite")}</option>
+             </select>
+             <p class="help">
+-              {tr(
+-                "settings.osc52ClipboardHelp",
+-                "Allow remote terminal apps like tmux or neovim to copy to your local clipboard.",
++              {t("settings.osc52ClipboardHelp",
+               )}
+             </p>
+           </div>
+ 
+           <div class="grid grid-cols-2 gap-3">
+             <div>
+-              <label class="label" for="st-line-height">{tr("settings.lineHeight", "Line height")}</label>
++              <label class="label" for="st-line-height">{t("settings.lineHeight")}</label>
+               <input
+                 id="st-line-height"
+                 class="field"
+@@ -530,7 +515,7 @@
+               />
+             </div>
+             <div>
+-              <label class="label" for="st-bell">{tr("settings.bellStyle", "Terminal bell")}</label>
++              <label class="label" for="st-bell">{t("settings.bellStyle")}</label>
+               <select id="st-bell" class="field" bind:value={settings.bellStyle}>
+                 {#each BELL_STYLES as b (b)}
+                   <option value={b}>{t(`settings.bell.${b}`)}</option>
+@@ -541,8 +526,8 @@
+ 
+           <div class="flex items-start justify-between gap-4">
+             <div>
+-              <label class="text-sm text-fg" for="st-screenReader">{tr("settings.screenReaderMode", "Screen reader mode")}</label>
+-              <p id="st-screenReader-help" class="help">{tr("settings.screenReaderModeHelp", "Enable xterm.js accessibility tree for screen readers.")}</p>
++              <label class="text-sm text-fg" for="st-screenReader">{t("settings.screenReaderMode")}</label>
++              <p id="st-screenReader-help" class="help">{t("settings.screenReaderModeHelp")}</p>
+             </div>
+             <input
+               id="st-screenReader"
+@@ -557,8 +542,8 @@
+           {#if isMac}
+             <div class="flex items-start justify-between gap-4">
+               <div>
+-                <label class="text-sm text-fg" for="st-macOptionIsMeta">{tr("settings.macOptionIsMeta", "Use Option as Meta key")}</label>
+-                <p id="st-macOptionIsMeta-help" class="help">{tr("settings.macOptionIsMetaHelp", "Send Alt/Meta sequences with Option on macOS.")}</p>
++                <label class="text-sm text-fg" for="st-macOptionIsMeta">{t("settings.macOptionIsMeta")}</label>
++                <p id="st-macOptionIsMeta-help" class="help">{t("settings.macOptionIsMetaHelp")}</p>
+               </div>
+               <input
+                 id="st-macOptionIsMeta"
+@@ -595,8 +580,8 @@
+                   <button
+                     type="button"
+                     class="btn-icon shrink-0"
+-                    aria-label={tr("settings.clearEditor", "Clear external editor")}
+-                    title={tr("settings.clearEditor", "Clear external editor")}
++                    aria-label={t("settings.clearEditor")}
++                    title={t("settings.clearEditor")}
+                     onclick={() => (settings.externalEditor = "")}
+                   >
+                     <Icon name="x" size={14} />
+@@ -699,45 +684,45 @@
+               <dt dir="ltr"><span class="kbd">Ctrl+Shift+F</span></dt>
+               <dd>{t("settings.shortcutSearch")}</dd>
+               <dt dir="ltr"><span class="kbd">Ctrl+=</span> / <span class="kbd">Ctrl+-</span> / <span class="kbd">Ctrl+0</span></dt>
+-              <dd>{tr("settings.shortcutZoom", "Zoom in / out / reset font size")}</dd>
++              <dd>{t("settings.shortcutZoom")}</dd>
+             </dl>
+           </div>
+ 
+           <div class="space-y-2">
+             <h4 class="text-xs font-semibold uppercase tracking-wide text-muted">
+-              {tr("settings.shortcutsTabs", "Tabs & Panes")}
++              {t("settings.shortcutsTabs")}
+             </h4>
+             <dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-xs text-fg-2">
+               <dt dir="ltr"><span class="kbd">Ctrl+Shift+T</span></dt>
+-              <dd>{tr("settings.shortcutNewTab", "New local terminal tab")}</dd>
++              <dd>{t("settings.shortcutNewTab")}</dd>
+               <dt dir="ltr"><span class="kbd">Ctrl+Shift+W</span></dt>
+-              <dd>{tr("settings.shortcutCloseTab", "Close active tab or pane")}</dd>
++              <dd>{t("settings.shortcutCloseTab")}</dd>
+               <dt dir="ltr"><span class="kbd">Ctrl+Shift+D</span></dt>
+-              <dd>{tr("settings.shortcutSplitPane", "Split active pane")}</dd>
++              <dd>{t("settings.shortcutSplitPane")}</dd>
+               <dt dir="ltr"><span class="kbd">Ctrl+Shift+Z</span></dt>
+               <dd>{t("settings.shortcutZoomPane")}</dd>
+               <dt dir="ltr"><span class="kbd">Ctrl+Click</span></dt>
+               <dd>{t("settings.shortcutOpenLink")}</dd>
+               <dt dir="ltr"><span class="kbd">Ctrl+Tab</span> / <span class="kbd">Ctrl+Shift+Tab</span></dt>
+-              <dd>{tr("settings.shortcutCycleTabs", "Next / previous tab")}</dd>
++              <dd>{t("settings.shortcutCycleTabs")}</dd>
+               <dt dir="ltr"><span class="kbd">Ctrl+1..9</span></dt>
+-              <dd>{tr("settings.shortcutSwitchTab", "Switch to tab 1–9")}</dd>
++              <dd>{t("settings.shortcutSwitchTab")}</dd>
+               <dt dir="ltr"><span class="kbd">Ctrl+Alt+Arrow</span></dt>
+-              <dd>{tr("settings.shortcutFocusPane", "Move focus between panes")}</dd>
++              <dd>{t("settings.shortcutFocusPane")}</dd>
+               <dt dir="ltr"><span class="kbd">Ctrl+B</span> / <span class="kbd">Ctrl+Shift+B</span></dt>
+-              <dd>{tr("settings.shortcutTogglePanels", "Toggle sidebar / file panel")}</dd>
++              <dd>{t("settings.shortcutTogglePanels")}</dd>
+             </dl>
+           </div>
+ 
+           <div class="space-y-2">
+             <h4 class="text-xs font-semibold uppercase tracking-wide text-muted">
+-              {tr("settings.shortcutsApp", "App & Vault")}
++              {t("settings.shortcutsApp")}
+             </h4>
+             <dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-xs text-fg-2">
+               <dt dir="ltr"><span class="kbd">Ctrl+K</span></dt>
+-              <dd>{tr("settings.shortcutCommandPalette", "Quick connect / command palette")}</dd>
++              <dd>{t("settings.shortcutCommandPalette")}</dd>
+               <dt dir="ltr"><span class="kbd">Ctrl+,</span></dt>
+-              <dd>{tr("settings.shortcutSettings", "Open settings")}</dd>
++              <dd>{t("settings.shortcutSettings")}</dd>
+               <dt dir="ltr"><span class="kbd">Ctrl+Shift+L</span></dt>
+               <dd>{t("settings.shortcutLock")}</dd>
+             </dl>
+@@ -745,13 +730,13 @@
+ 
+           <div class="space-y-2">
+             <h4 class="text-xs font-semibold uppercase tracking-wide text-muted">
+-              {tr("settings.shortcutsEditor", "Editor")}
++              {t("settings.shortcutsEditor")}
+             </h4>
+             <dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-xs text-fg-2">
+               <dt dir="ltr"><span class="kbd">Ctrl+S</span></dt>
+-              <dd>{tr("settings.shortcutEditorSave", "Save file")}</dd>
++              <dd>{t("settings.shortcutEditorSave")}</dd>
+               <dt dir="ltr"><span class="kbd">Ctrl+F</span></dt>
+-              <dd>{tr("settings.shortcutEditorFind", "Find in file")}</dd>
++              <dd>{t("settings.shortcutEditorFind")}</dd>
+             </dl>
+           </div>
+         </section>
+@@ -775,8 +760,8 @@
+           </div>
+           <div class="flex items-start justify-between gap-4">
+             <div>
+-              <label class="text-sm text-fg" for="st-autoDownloadUpdates">{tr("settings.autoDownloadUpdates", "Download updates in background")}</label>
+-              <p id="st-autoDownloadUpdates-help" class="help">{tr("settings.autoDownloadUpdatesHelp", "Silently download and verify signed updates so installation is instant.")}</p>
++              <label class="text-sm text-fg" for="st-autoDownloadUpdates">{t("settings.autoDownloadUpdates")}</label>
++              <p id="st-autoDownloadUpdates-help" class="help">{t("settings.autoDownloadUpdatesHelp")}</p>
+             </div>
+             <input
+               id="st-autoDownloadUpdates"
+diff --git a/src/components/Sidebar.svelte b/src/components/Sidebar.svelte
+index 341d497..88e747e 100644
+--- a/src/components/Sidebar.svelte
++++ b/src/components/Sidebar.svelte
+@@ -13,7 +13,7 @@
+     runSnippet,
+     toggleFavorite,
+   } from "../lib/app.svelte";
+-  import { has, isRtl, locale, rich, t } from "../lib/i18n.svelte";
++  import { isRtl, locale, rich, t } from "../lib/i18n.svelte";
+   import { errorText, toast } from "../lib/toast.svelte";
+   import ContextMenu, { type MenuItem } from "./ContextMenu.svelte";
+   import Icon from "./Icon.svelte";
+@@ -104,9 +104,9 @@
+   function jumpTitle(jumpId: string): string {
+     const target = app.profiles.find((x) => x.id === jumpId)?.name;
+     if (target) {
+-      return has("sidebar.jumpVia") ? t("sidebar.jumpVia", { name: target }) : `ProxyJump via ${target}`;
++      return t("sidebar.jumpVia", { name: target });
+     }
+-    return has("sidebar.jumpBadge") ? t("sidebar.jumpBadge") : "ProxyJump";
++    return t("sidebar.jumpBadge");
+   }
+ 
+   let cancelResize: (() => void) | null = null;
+@@ -402,8 +402,8 @@
+                         : 'bg-warning animate-pulse'}"
+                       data-status={status}
+                       title={status === "connected"
+-                        ? (has("sidebar.statusConnected") ? t("sidebar.statusConnected") : "Connected")
+-                        : (has("sidebar.statusConnecting") ? t("sidebar.statusConnecting") : "Connecting")}
++                        ? t("sidebar.statusConnected")
++                        : t("sidebar.statusConnecting")}
+                     ></span>
+                   {/if}
+                 </span>
+@@ -422,7 +422,7 @@
+                         class="inline-flex shrink-0 items-center rounded bg-wash px-1 text-[10px] leading-4 font-medium text-muted"
+                         title={jumpTitle(p.jumpProfileId)}
+                       >
+-                        {has("sidebar.jumpBadge") ? t("sidebar.jumpBadge") : "Jump"}
++                        {t("sidebar.jumpBadge")}
+                       </span>
+                     {/if}
+                   </span>
+@@ -546,7 +546,7 @@
+   <div
+     role="separator"
+     aria-orientation="vertical"
+-    aria-label={has("sidebar.resize") ? t("sidebar.resize") : "Resize sidebar"}
++    aria-label={t("sidebar.resize")}
+     aria-valuenow={width}
+     aria-valuemin={MIN_WIDTH}
+     aria-valuemax={MAX_WIDTH}
+diff --git a/src/components/SnippetsPanel.svelte b/src/components/SnippetsPanel.svelte
+index eafa1e5..4757000 100644
+--- a/src/components/SnippetsPanel.svelte
++++ b/src/components/SnippetsPanel.svelte
+@@ -1,7 +1,7 @@
+ <script lang="ts">
+   import { app, saveSnippets } from "../lib/app.svelte";
+   import { NAME_MAX, snippetError, type Snippet } from "../lib/snippets";
+-  import { has, locale, t } from "../lib/i18n.svelte";
++  import { locale, t } from "../lib/i18n.svelte";
+   import Icon from "./Icon.svelte";
+   import Modal from "./Modal.svelte";
+ 
+@@ -98,8 +98,8 @@
+         <input
+           type="search"
+           class="field field-sm ps-7"
+-          placeholder={has("snippets.searchPlaceholder") ? t("snippets.searchPlaceholder") : "Filter snippets…"}
+-          aria-label={has("snippets.search") ? t("snippets.search") : "Filter snippets"}
++          placeholder={t("snippets.searchPlaceholder")}
++          aria-label={t("snippets.search")}
+           bind:value={filter}
+         />
+       </div>
+@@ -162,7 +162,7 @@
+       </ul>
+     {:else}
+       <p class="px-3 py-2 text-xs text-muted">
+-        {has("snippets.noMatch") ? t("snippets.noMatch") : "No matching snippets."}
++        {t("snippets.noMatch")}
+       </p>
+     {/if}
+   {:else}
+diff --git a/src/components/SshConfigImport.svelte b/src/components/SshConfigImport.svelte
+index f53b8d8..f0441cd 100644
+--- a/src/components/SshConfigImport.svelte
++++ b/src/components/SshConfigImport.svelte
+@@ -3,13 +3,11 @@
+   import { onDestroy, untrack } from "svelte";
+   import { api, type ImportedHost } from "../lib/api";
+   import { app } from "../lib/app.svelte";
+-  import { has, isRtl, t } from "../lib/i18n.svelte";
++  import { isRtl, t } from "../lib/i18n.svelte";
+   import { errorText, toast } from "../lib/toast.svelte";
+   import Icon from "./Icon.svelte";
+   import Modal from "./Modal.svelte";
+ 
+-  const tr = (key: string, fallback: string) => (has(key) ? t(key) : fallback);
+-
+   let { open = $bindable(false), onImported }: { open: boolean; onImported: () => void } = $props();
+ 
+   type SourceKind = "ssh" | "filezilla" | "mobaxterm" | "putty" | "winscp";
+@@ -264,7 +262,7 @@
+         class="rounded-md px-2.5 py-1 text-xs font-medium transition-colors {source === 'ssh' ? 'bg-surface text-fg shadow-xs' : 'text-muted hover:text-fg'}"
+         onclick={() => switchSource("ssh")}
+       >
+-        {tr("sshImport.sourceSsh", "~/.ssh/config")}
++        {t("sshImport.sourceSsh")}
+       </button>
+       <button
+         type="button"
+@@ -274,7 +272,7 @@
+         class="rounded-md px-2.5 py-1 text-xs font-medium transition-colors {source === 'filezilla' ? 'bg-surface text-fg shadow-xs' : 'text-muted hover:text-fg'}"
+         onclick={() => switchSource("filezilla")}
+       >
+-        {tr("sshImport.sourceFilezilla", "FileZilla")}
++        {t("sshImport.sourceFilezilla")}
+       </button>
+       <button
+         type="button"
+@@ -284,7 +282,7 @@
+         class="rounded-md px-2.5 py-1 text-xs font-medium transition-colors {source === 'mobaxterm' ? 'bg-surface text-fg shadow-xs' : 'text-muted hover:text-fg'}"
+         onclick={() => switchSource("mobaxterm")}
+       >
+-        {tr("sshImport.sourceMobaxterm", "MobaXterm")}
++        {t("sshImport.sourceMobaxterm")}
+       </button>
+       <button
+         type="button"
+@@ -304,18 +302,18 @@
+         class="rounded-md px-2.5 py-1 text-xs font-medium transition-colors {source === 'winscp' ? 'bg-surface text-fg shadow-xs' : 'text-muted hover:text-fg'}"
+         onclick={() => switchSource("winscp")}
+       >
+-        {tr("sshImport.sourceWinscp", "WinSCP")}
++        {t("sshImport.sourceWinscp")}
+       </button>
+     </div>
+     {#if source === "filezilla"}
+       <button type="button" class="btn btn-sm" onclick={pickFile}>
+         <Icon name="folder" size={13} />
+-        {tr("sshImport.pickFilezilla", "Choose XML file…")}
++        {t("sshImport.pickFilezilla")}
+       </button>
+     {:else if source === "mobaxterm"}
+       <button type="button" class="btn btn-sm" onclick={pickFile}>
+         <Icon name="folder" size={13} />
+-        {tr("sshImport.pickMobaxterm", "Choose .mxtsessions / .ini…")}
++        {t("sshImport.pickMobaxterm")}
+       </button>
+     {:else if source === "putty"}
+       <button type="button" class="btn btn-sm" onclick={pickFile}>
+@@ -325,7 +323,7 @@
+     {:else if source === "winscp"}
+       <button type="button" class="btn btn-sm" onclick={pickFile}>
+         <Icon name="folder" size={13} />
+-        {tr("sshImport.pickWinscp", "Choose WinSCP.ini…")}
++        {t("sshImport.pickWinscp")}
+       </button>
+     {/if}
+   </div>
+@@ -342,13 +340,13 @@
+     <div class="empty">
+       <p>
+         {#if source === "filezilla"}
+-          {tr("sshImport.emptyFilezilla", "No SFTP/FTP servers found in FileZilla. Choose an exported Site Manager XML file.")}
++          {t("sshImport.emptyFilezilla")}
+         {:else if source === "mobaxterm"}
+-          {tr("sshImport.emptyMobaxterm", "Choose a MobaXterm .mxtsessions or MobaXterm.ini file to import SSH/SFTP sessions.")}
++          {t("sshImport.emptyMobaxterm")}
+         {:else if source === "putty"}
+           {t("sshImport.emptyPutty")}
+         {:else if source === "winscp"}
+-          {tr("sshImport.emptyWinscp", "Choose a WinSCP.ini file to import saved sessions.")}
++          {t("sshImport.emptyWinscp")}
+         {:else}
+           {t("sshImport.empty")}
+         {/if}
+@@ -357,12 +355,12 @@
+         <button type="button" class="btn btn-sm mt-2" onclick={pickFile}>
+           <Icon name="folder" size={13} />
+           {source === "filezilla"
+-            ? tr("sshImport.pickFilezilla", "Choose XML file…")
++            ? t("sshImport.pickFilezilla")
+             : source === "putty"
+               ? t("sshImport.pickPutty")
+               : source === "winscp"
+-                ? tr("sshImport.pickWinscp", "Choose WinSCP.ini…")
+-                : tr("sshImport.pickMobaxterm", "Choose .mxtsessions / .ini…")}
++                ? t("sshImport.pickWinscp")
++                : t("sshImport.pickMobaxterm")}
+         </button>
+       {/if}
+     </div>
+@@ -371,14 +369,14 @@
+       <div class="mb-4 flex flex-wrap items-end gap-2 rounded-lg border border-line bg-wash/60 p-2.5">
+         <div class="min-w-48 flex-1">
+           <label class="label" for="{uid}-moba-master">
+-            {tr("sshImport.mobaMasterPassword", "MobaXterm master password (optional)")}
++            {t("sshImport.mobaMasterPassword")}
+           </label>
+           <input
+             id="{uid}-moba-master"
+             class="field field-sm"
+             type="password"
+             autocomplete="off"
+-            placeholder={tr("sshImport.mobaMasterPlaceholder", "Enter to decrypt MobaXterm.ini passwords")}
++            placeholder={t("sshImport.mobaMasterPlaceholder")}
+             bind:value={mobaMasterPassword}
+             onkeydown={(e) => {
+               if (e.key === "Enter") {
+@@ -390,7 +388,7 @@
+         </div>
+         <button type="button" class="btn btn-sm" disabled={loading || busy} onclick={() => void load()}>
+           <Icon name="lock" size={13} />
+-          {tr("sshImport.decrypt", "Decrypt")}
++          {t("sshImport.decrypt")}
+         </button>
+       </div>
+     {/if}
+@@ -405,7 +403,7 @@
+         </div>
+         {#if hasMissingUser}
+           <div>
+-            <label class="label" for="{uid}-defuser">{tr("sshImport.defaultUser", "Default username")}</label>
++            <label class="label" for="{uid}-defuser">{t("sshImport.defaultUser")}</label>
+             <input
+               id="{uid}-defuser"
+               class="field font-mono"
+@@ -419,21 +417,21 @@
+           </div>
+         {/if}
+         <div>
+-          <label class="label" for="{uid}-search">{tr("sshImport.searchLabel", "Filter hosts")}</label>
++          <label class="label" for="{uid}-search">{t("sshImport.searchLabel")}</label>
+           <div class="relative">
+             <Icon name="search" size={14} class="pointer-events-none absolute start-2.5 top-1/2 -translate-y-1/2 text-muted" />
+             <input
+               id="{uid}-search"
+               class="field ps-8"
+               type="search"
+-              placeholder={tr("sshImport.searchPlaceholder", "Filter hosts…")}
++              placeholder={t("sshImport.searchPlaceholder")}
+               bind:value={query}
+             />
+           </div>
+         </div>
+       </div>
+       {#if !filteredRows.length}
+-        <p class="empty">{tr("sshImport.noMatch", "No hosts match your filter.")}</p>
++        <p class="empty">{t("sshImport.noMatch")}</p>
+       {:else}
+         <div class="overflow-hidden rounded-lg border border-line">
+           <div class="overflow-x-auto">
+@@ -447,7 +445,7 @@
+                       checked={allSelected}
+                       indeterminate={someSelected}
+                       disabled={busy || !filteredRows.length}
+-                      aria-label={tr(allSelected ? "sshImport.deselectAll" : "sshImport.selectAll", allSelected ? "Deselect all" : "Select all")}
++                      aria-label={t(allSelected ? "sshImport.deselectAll" : "sshImport.selectAll")}
+                       onchange={(e) => {
+                         const next = e.currentTarget.checked;
+                         for (const r of filteredRows) r.checked = next;
+@@ -484,7 +482,7 @@
+                             <input
+                               class="field field-sm h-6 w-28 px-1.5"
+                               placeholder={isFtpProtocol(r.h.protocol)
+-                                ? tr("profile.anonymousPlaceholder", "anonymous")
++                                ? t("profile.anonymousPlaceholder")
+                                 : isNonSsh(r.h)
+                                   ? t("profile.optional")
+                                   : t("sshImport.userPlaceholder")}
+diff --git a/src/components/TabBar.svelte b/src/components/TabBar.svelte
+index 0835d10..dd62a78 100644
+--- a/src/components/TabBar.svelte
++++ b/src/components/TabBar.svelte
+@@ -21,12 +21,10 @@
+     type Tab,
+     type TabKind,
+   } from "../lib/app.svelte";
+-  import { has, isRtl, t } from "../lib/i18n.svelte";
++  import { isRtl, t } from "../lib/i18n.svelte";
+   import ContextMenu, { type MenuItem } from "./ContextMenu.svelte";
+   import Icon, { type IconName } from "./Icon.svelte";
+ 
+-  const tr = (key: string, fallback: string): string => (has(key) ? t(key) : fallback);
+-
+   const ICON: Record<TabKind, IconName> = {
+     local: "terminal",
+     ssh: "server",
+@@ -148,8 +146,8 @@
+     if (app.order.indexOf(tab.id) < app.order.length - 1)
+       items.push({ label: t("tabMenu.closeAfter"), icon: "x", run: () => void requestCloseAfter(tab) });
+     if (app.order.length > 1)
+-      items.push({ label: tr("tabMenu.closeAll", "Close all tabs"), icon: "x", run: () => void requestCloseAll() });
+-    items.push({ label: tr("tabMenu.rename", "Rename tab"), icon: "pencil", sep: true, run: () => void startRename(tab) });
++      items.push({ label: t("tabMenu.closeAll"), icon: "x", run: () => void requestCloseAll() });
++    items.push({ label: t("tabMenu.rename"), icon: "pencil", sep: true, run: () => void startRename(tab) });
+     if (tab.kind !== "forwards") items.push({ label: t("tabMenu.duplicate"), icon: "copy", run: () => duplicateTab(tab) });
+     if (tab.req && (tab.kind === "ssh" || (tab.kind === "sftp" && tabStatus(tab) === "closed")))
+       items.push({ label: t("tabMenu.reconnect"), icon: "refresh", run: () => void connectTab(tab) });
+@@ -225,7 +223,7 @@
+               bind:value={editTitle}
+               type="text"
+               class="field h-6 min-w-0 flex-1 px-1.5 text-xs"
+-              aria-label={tr("tabMenu.rename", "Rename tab")}
++              aria-label={t("tabMenu.rename")}
+               onblur={commitRename}
+               onkeydown={(e) => {
+                 if (e.key === "Enter") {
+diff --git a/src/components/TerminalPane.svelte b/src/components/TerminalPane.svelte
+index f57abb9..c298fb0 100644
+--- a/src/components/TerminalPane.svelte
++++ b/src/components/TerminalPane.svelte
+@@ -70,7 +70,8 @@
+   } from "../lib/app.svelte";
+   import { settings, ui, type TerminalScheme } from "../lib/settings.svelte";
+   import { parseOsc7 } from "../lib/shell";
+-  import { has, isRtl, t } from "../lib/i18n.svelte";
++  // tr: terminal kurulumunda yerel `t` değişkeni xterm örneğidir; çeviri oradan tr ile çağrılır
++  import { isRtl, t, t as tr } from "../lib/i18n.svelte";
+   import { errorText, toast } from "../lib/toast.svelte";
+   import ContextMenu, { type MenuItem } from "./ContextMenu.svelte";
+   import { baseName, joinPath } from "./fm/util";
+@@ -79,9 +80,6 @@
+ 
+   let { tab, pane }: { tab: Tab; pane: Pane } = $props();
+ 
+-  const tr = (key: string, fallback: string, params?: Record<string, string | number>): string =>
+-    has(key) ? t(key, params) : fallback;
+-
+   const BASE_FONT = '"Geist Mono Variable", ui-monospace, monospace';
+   function xtermFont(): string {
+     const custom = settings.fontFamily.trim();
+@@ -417,8 +415,8 @@
+     const total = paths.length;
+     toast(
+       total === 1
+-        ? tr("terminal.uploadingFile", `Uploading ${baseName(paths[0])}…`, { name: baseName(paths[0]), dir })
+-        : tr("terminal.uploadingFiles", `Uploading ${total} files…`, { count: total, dir }),
++        ? t("terminal.uploadingFile", { name: baseName(paths[0]), dir })
++        : t("terminal.uploadingFiles", { count: total, dir }),
+       "info",
+     );
+     let ok = 0;
+@@ -437,8 +435,8 @@
+     if (ok > 0) {
+       toast(
+         ok === 1
+-          ? tr("terminal.uploadedFile", `Uploaded to ${dir}`, { dir })
+-          : tr("terminal.uploadedFiles", `Uploaded ${ok} files to ${dir}`, { count: ok, dir }),
++          ? t("terminal.uploadedFile", { dir })
++          : t("terminal.uploadedFiles", { count: ok, dir }),
+         "success",
+       );
+     }
+@@ -496,7 +494,7 @@
+       { label: t("termMenu.selectAll"), icon: "check", run: () => term?.selectAll() },
+       { label: t("termMenu.find"), icon: "search", sep: true, run: () => openSearch(pane) },
+       { label: t("termMenu.clear"), icon: "trash", run: () => term?.clear() },
+-      { label: tr("termMenu.reset", "Reset terminal"), icon: "refresh", run: () => term?.reset?.() },
++      { label: t("termMenu.reset"), icon: "refresh", run: () => term?.reset?.() },
+     );
+     if (tab.kind !== "serial" && tab.kind !== "telnet")
+       items.push(
+@@ -666,8 +664,8 @@
+               if (app.activeId !== tab.id) setTabBell(tab, true);
+               const body =
+                 exitCode !== null && exitCode !== 0
+-                  ? tr("terminal.commandFailed", `Command exited with code ${exitCode}`, { code: exitCode })
+-                  : tr("terminal.commandDone", "Command finished");
++                  ? tr("terminal.commandFailed", { code: exitCode })
++                  : tr("terminal.commandDone");
+               notifyCommandDone(tab.id, tab.title, exitCode, body);
+             }
+           }
+@@ -1033,7 +1031,7 @@
+       role="alertdialog"
+       aria-modal="true"
+       tabindex="-1"
+-      aria-label={tr("terminal.multilinePasteTitle", `Paste ${pasteLines} lines?`, { count: pasteLines })}
++      aria-label={t("terminal.multilinePasteTitle", { count: pasteLines })}
+       onkeydown={(e) => {
+         if (e.key === "Escape") {
+           e.preventDefault();
+@@ -1055,7 +1053,7 @@
+       <div class="flex items-center gap-2">
+         <Icon name="alert" size={14} class="text-warning" />
+         <span class="min-w-0 flex-1 font-medium">
+-          {tr("terminal.multilinePasteTitle", `Paste ${pasteLines} lines?`, { count: pasteLines })}
++          {t("terminal.multilinePasteTitle", { count: pasteLines })}
+         </span>
+         <button type="button" class="btn btn-primary btn-sm" onclick={confirmPaste}>
+           {t("termMenu.paste")}
+@@ -1072,8 +1070,8 @@
+     <button
+       type="button"
+       class="btn-icon absolute end-4 bottom-4 z-20 size-8 rounded-full border border-line bg-raised/90 text-fg shadow-md hover:bg-raised"
+-      aria-label={tr("terminal.scrollToBottom", "Scroll to bottom")}
+-      title={tr("terminal.scrollToBottom", "Scroll to bottom")}
++      aria-label={t("terminal.scrollToBottom")}
++      title={t("terminal.scrollToBottom")}
+       onclick={() => {
+         term?.scrollToBottom?.();
+         scrolledUp = false;
+@@ -1088,7 +1086,7 @@
+     <div class="pointer-events-none absolute inset-0 z-30 grid place-items-center bg-black/45 backdrop-blur-[1px] ring-2 ring-primary-500/70 ring-inset">
+       <div class="flex items-center gap-2 rounded-lg border border-primary-500/40 bg-raised/95 px-4 py-2.5 text-xs font-medium text-fg shadow-lg">
+         <Icon name="upload" size={16} class="text-primary-400" />
+-        <span>{tr("terminal.dropToUpload", `Drop to upload to ${pane.cwd || "~"}`, { dir: pane.cwd || "~" })}</span>
++        <span>{t("terminal.dropToUpload", { dir: pane.cwd || "~" })}</span>
+       </div>
+     </div>
+   {/if}
+diff --git a/src/components/fm/ChmodDialog.svelte b/src/components/fm/ChmodDialog.svelte
+index 16fcf5a..1c34080 100644
+--- a/src/components/fm/ChmodDialog.svelte
++++ b/src/components/fm/ChmodDialog.svelte
+@@ -1,7 +1,7 @@
+ <script lang="ts">
+   import { onDestroy } from "svelte";
+   import { api, type FileEntry } from "../../lib/api";
+-  import { t, tFallback } from "../../lib/i18n.svelte";
++  import { t } from "../../lib/i18n.svelte";
+   import { errorText, toast } from "../../lib/toast.svelte";
+   import Modal from "../Modal.svelte";
+   import { parseOctal, toOctal } from "./util";
+@@ -120,7 +120,7 @@
+     {#if hasDir}
+       <label class="check">
+         <input type="checkbox" bind:checked={recursive} />
+-        {tFallback("fmChmod.recursive", "Apply recursively to subfolders and files")}
++        {t("fmChmod.recursive")}
+       </label>
+     {/if}
+   </form>
+diff --git a/src/components/fm/ExternalEditList.svelte b/src/components/fm/ExternalEditList.svelte
+index f10a912..28f60b9 100644
+--- a/src/components/fm/ExternalEditList.svelte
++++ b/src/components/fm/ExternalEditList.svelte
+@@ -2,15 +2,12 @@
+   import { externalEdits, stopExternal, type ExternalEdit } from "../../lib/externalEdits.svelte";
+   import { api, type ExternalEditPreview } from "../../lib/api";
+   import { app } from "../../lib/app.svelte";
+-  import { has, locale, t, type Params } from "../../lib/i18n.svelte";
++  import { locale, t } from "../../lib/i18n.svelte";
+   import { errorText, toast } from "../../lib/toast.svelte";
+   import Icon from "../Icon.svelte";
+   import Modal from "../Modal.svelte";
+   import { reviewLines } from "./util";
+ 
+-  const label = (key: string, fallback: string, params?: Params) =>
+-    has(key) ? t(key, params) : fallback;
+-
+   let { connId }: { connId?: string } = $props();
+ 
+   const list = $derived(externalEdits.filter((x) => connId ? x.connId === connId && !x.offline : x.offline));
+@@ -109,7 +106,7 @@
+     if (!preview) return;
+     try {
+       await navigator.clipboard.writeText(preview.draft);
+-      toast(label("fmEditor.reviewCopied", "Copied"), "success");
++      toast(t("fmEditor.reviewCopied"), "success");
+     } catch (e) {
+       toast(errorText(e), "error");
+     }
+@@ -166,7 +163,7 @@
+               type="button"
+               class="btn btn-ghost btn-xs"
+               aria-label={x.review ? `${t("fmEditor.reviewDiscard")} ${x.name}` : t("fmEditor.extStopLabel", { name: x.name })}
+-              title={x.review ? label("fmEditor.reviewDiscardTitle", "Discard local draft without saving to server") : t("fmEditor.extStopTitle")}
++              title={x.review ? t("fmEditor.reviewDiscardTitle") : t("fmEditor.extStopTitle")}
+               onclick={() => stop(x)}
+             >
+               {t(x.review ? "fmEditor.reviewDiscard" : "fmEditor.extStop")}
+@@ -232,7 +229,7 @@
+   {/if}
+   {#snippet footer()}
+     {#if noChanges}
+-      <span class="me-auto text-xs text-muted">{label("fmEditor.reviewNoChanges", "No changes detected yet")}</span>
++      <span class="me-auto text-xs text-muted">{t("fmEditor.reviewNoChanges")}</span>
+     {/if}
+     <button type="button" class="btn btn-ghost btn-sm" disabled={!preview} onclick={() => void copyDraft()}>{t("fmEditor.reviewCopy")}</button>
+     <button type="button" class="btn btn-sm" disabled={busy || !selected} onclick={() => selected && void loadReview(selected)}>{t("fmMenu.refresh")}</button>
+diff --git a/src/components/fm/FilePane.svelte b/src/components/fm/FilePane.svelte
+index 0e6413e..3ff51ff 100644
+--- a/src/components/fm/FilePane.svelte
++++ b/src/components/fm/FilePane.svelte
+@@ -11,7 +11,7 @@
+   import { SvelteSet } from "svelte/reactivity";
+   import { api, type FileEntry } from "../../lib/api";
+   import { openExternal } from "../../lib/externalEdits.svelte";
+-  import { has, isRtl, locale, t, type Params } from "../../lib/i18n.svelte";
++  import { isRtl, locale, t } from "../../lib/i18n.svelte";
+   import { settings } from "../../lib/settings.svelte";
+   import { errorText, toast } from "../../lib/toast.svelte";
+   import Icon from "../Icon.svelte";
+@@ -21,9 +21,6 @@
+   import TextEditor from "./TextEditor.svelte";
+   import { formatSize, isWinPath, joinPath, parentPath, rwx } from "./util";
+ 
+-  const label = (key: string, fallback: string, params?: Params) =>
+-    has(key) ? t(key, params) : fallback;
+-
+   type Side = "local" | "remote";
+ 
+   let {
+@@ -581,7 +578,7 @@
+     if (remote) {
+       if (isSftp && one?.kind === "symlink")
+         items.push({
+-          label: label("fmMenu.showLinkTarget", "Show link target"),
++          label: t("fmMenu.showLinkTarget"),
+           icon: "link",
+           run: () => {
+             void api
+@@ -643,7 +640,7 @@
+       run: () => copyPath(sel.length ? sel.map((e) => e.path).join("\n") : path),
+     });
+     if (path) {
+-      items.push({ label: label("fmMenu.newFile", "New file"), icon: "file", run: () => openPrompt("mkfile") });
++      items.push({ label: t("fmMenu.newFile"), icon: "file", run: () => openPrompt("mkfile") });
+       items.push({ label: t("fmMenu.newFolder"), icon: "folder-plus", run: () => openPrompt("mkdir") });
+     }
+     items.push({ label: t("fmMenu.refresh"), icon: "refresh", run: refresh });
+@@ -1092,7 +1089,7 @@
+         </button>
+       {/if}
+       <span class="toolbar-sep mx-0.5" aria-hidden="true"></span>
+-      <button type="button" class="btn-icon" aria-label={label("fm.newFile", "New file")} title={label("fm.newFile", "New file")} onclick={() => openPrompt("mkfile")}>
++      <button type="button" class="btn-icon" aria-label={t("fm.newFile")} title={t("fm.newFile")} onclick={() => openPrompt("mkfile")}>
+         <Icon name="file" />
+       </button>
+       <button type="button" class="btn-icon" aria-label={t("fm.newFolder")} title={t("fm.newFolder")} onclick={() => openPrompt("mkdir")}>
+@@ -1142,8 +1139,8 @@
+           <button
+             type="button"
+             class="absolute end-1 top-1/2 flex size-5 -translate-y-1/2 items-center justify-center rounded text-muted hover:text-fg"
+-            aria-label={label("fm.clearFilter", "Clear filter")}
+-            title={label("fm.clearFilter", "Clear filter")}
++            aria-label={t("fm.clearFilter")}
++            title={t("fm.clearFilter")}
+             onclick={() => {
+               filter = "";
+               filterInputEl?.focus();
+@@ -1306,7 +1303,7 @@
+     title={prompt.mode === "mkdir"
+       ? t("fm.newFolder")
+       : prompt.mode === "mkfile"
+-        ? label("fm.newFile", "New file")
++        ? t("fm.newFile")
+         : prompt.mode === "move"
+           ? t("dnd.moveTitle")
+           : t("fm.rename")}
+diff --git a/src/components/fm/TextEditor.svelte b/src/components/fm/TextEditor.svelte
+index c5e1d03..187cf12 100644
+--- a/src/components/fm/TextEditor.svelte
++++ b/src/components/fm/TextEditor.svelte
+@@ -2,14 +2,11 @@
+   import { onDestroy, tick } from "svelte";
+   import { api } from "../../lib/api";
+   import { openExternal } from "../../lib/externalEdits.svelte";
+-  import { has, t, type Params } from "../../lib/i18n.svelte";
++  import { t } from "../../lib/i18n.svelte";
+   import { errorText, toast } from "../../lib/toast.svelte";
+   import Icon from "../Icon.svelte";
+   import { highlightLines, languageOf, type Lang } from "./highlight";
+ 
+-  const label = (key: string, fallback: string, params?: Params) =>
+-    has(key) ? t(key, params) : fallback;
+-
+   let {
+     open = $bindable(false),
+     connId,
+@@ -358,10 +355,10 @@
+ 
+   {#if saveConflict}
+     <div class="flex flex-wrap items-center gap-2 border-b border-warn-line bg-warn-soft px-4 py-2 text-sm text-warn-fg" role="alert">
+-      <span class="flex-1">{label("fmEditor.conflict", "This file changed on the server since you opened it. Reload or overwrite?")}</span>
++      <span class="flex-1">{t("fmEditor.conflict")}</span>
+       <button type="button" class="btn btn-ghost btn-sm" onclick={() => (saveConflict = false)}>{t("fm.cancel")}</button>
+-      <button type="button" class="btn btn-sm" onclick={() => void load()}>{label("fmEditor.reload", "Reload")}</button>
+-      <button type="button" class="btn btn-danger btn-sm" onclick={() => void save(true)}>{label("fmEditor.overwrite", "Overwrite")}</button>
++      <button type="button" class="btn btn-sm" onclick={() => void load()}>{t("fmEditor.reload")}</button>
++      <button type="button" class="btn btn-danger btn-sm" onclick={() => void save(true)}>{t("fmEditor.overwrite")}</button>
+     </div>
+   {/if}
+ 
+@@ -381,8 +378,8 @@
+         bind:this={findInput}
+         bind:value={findQuery}
+         class="field field-sm w-56 max-w-full"
+-        aria-label={label("fmEditor.findLabel", "Find in file")}
+-        placeholder={label("fmEditor.findPlaceholder", "Find…")}
++        aria-label={t("fmEditor.findLabel")}
++        placeholder={t("fmEditor.findPlaceholder")}
+         onkeydown={(e) => {
+           if (e.key === "Enter") {
+             e.preventDefault();
+@@ -400,8 +397,8 @@
+       <button
+         type="button"
+         class="btn-icon size-6"
+-        aria-label={label("fmEditor.findPrev", "Previous match")}
+-        title={label("fmEditor.findPrev", "Previous match")}
++        aria-label={t("fmEditor.findPrev")}
++        title={t("fmEditor.findPrev")}
+         disabled={!matches.length}
+         onclick={() => jumpToMatch(matchIndex - 1)}
+       >
+@@ -410,8 +407,8 @@
+       <button
+         type="button"
+         class="btn-icon size-6"
+-        aria-label={label("fmEditor.findNext", "Next match")}
+-        title={label("fmEditor.findNext", "Next match")}
++        aria-label={t("fmEditor.findNext")}
++        title={t("fmEditor.findNext")}
+         disabled={!matches.length}
+         onclick={() => jumpToMatch(matchIndex + 1)}
+       >
+@@ -420,8 +417,8 @@
+       <button
+         type="button"
+         class="btn-icon size-6 ms-auto"
+-        aria-label={label("fmEditor.findClose", "Close find")}
+-        title={label("fmEditor.findClose", "Close find")}
++        aria-label={t("fmEditor.findClose")}
++        title={t("fmEditor.findClose")}
+         onclick={closeFind}
+       >
+         <Icon name="x" size={13} />
+@@ -510,7 +507,7 @@
+     <div class="flex items-center gap-3">
+       <span>{t("fmEditor.lines", { count: lines })} · {t("fmEditor.chars", { count: text.length })}</span>
+       {#if !loadError}
+-        <span>{label("fmEditor.cursorPos", `Ln ${cursorLine}, Col ${cursorCol}`, { line: cursorLine, col: cursorCol })}</span>
++        <span>{t("fmEditor.cursorPos", { line: cursorLine, col: cursorCol })}</span>
+       {/if}
+     </div>
+     <div class="flex items-center gap-2">
+@@ -521,7 +518,7 @@
+           aria-pressed={wordWrap}
+           onclick={() => (wordWrap = !wordWrap)}
+         >
+-          {label("fmEditor.wrap", "Wrap")}
++          {t("fmEditor.wrap")}
+         </button>
+       {/if}
+       <span>{t(saving ? "fmEditor.saving" : dirty ? "fmEditor.modified" : "fmEditor.saved")}</span>
+diff --git a/src/components/fm/TransferList.svelte b/src/components/fm/TransferList.svelte
+index 21430da..dad0a26 100644
+--- a/src/components/fm/TransferList.svelte
++++ b/src/components/fm/TransferList.svelte
+@@ -1,5 +1,5 @@
+ <script lang="ts">
+-  import { fmtDate, fmtNumber, has, isRtl, locale, t, type Params } from "../../lib/i18n.svelte";
++  import { fmtDate, fmtNumber, isRtl, locale, t } from "../../lib/i18n.svelte";
+   import {
+     cancelTransfer,
+     clearFinished,
+@@ -17,9 +17,6 @@
+   import Modal from "../Modal.svelte";
+   import { formatSize } from "./util";
+ 
+-  const label = (key: string, fallback: string, params?: Params) =>
+-    has(key) ? t(key, params) : fallback;
+-
+   let { connId }: { connId: string } = $props();
+ 
+   const list = $derived(transfers.filter((x) => x.connId === connId));
+@@ -109,7 +106,7 @@
+           onclick={() => retryFailed(connId)}
+         >
+           <Icon name="refresh" size={12} />
+-          {label("transferQueue.retryFailed", "Retry failed")}
++          {t("transferQueue.retryFailed")}
+         </button>
+       {/if}
+       <button type="button" class="btn btn-ghost btn-xs" onclick={() => (logOpen = true)}>{t("fmTransfers.log")}</button>
+@@ -121,7 +118,7 @@
+       <div
+         class="h-1 w-full overflow-hidden bg-line"
+         role="progressbar"
+-        aria-label={label("fmTransfers.overallProgress", "Overall transfer progress")}
++        aria-label={t("fmTransfers.overallProgress")}
+         aria-valuemin={0}
+         aria-valuemax={100}
+         aria-valuenow={overallPct}
+diff --git a/src/components/security/SecuritySettings.svelte b/src/components/security/SecuritySettings.svelte
+index af2a1bb..593eccd 100644
+--- a/src/components/security/SecuritySettings.svelte
++++ b/src/components/security/SecuritySettings.svelte
+@@ -3,7 +3,7 @@
+   import { open as openFile, save as saveFile } from "@tauri-apps/plugin-dialog";
+   import { api, type VaultLocation } from "../../lib/api";
+   import { loadProfiles, loadSnippets, lockVault, remember, setRemember } from "../../lib/app.svelte";
+-  import { has, rich, t } from "../../lib/i18n.svelte";
++  import { rich, t } from "../../lib/i18n.svelte";
+   import { newPasswordErrors } from "../../lib/password";
+   import { AUTO_LOCK_OPTIONS, settings } from "../../lib/settings.svelte";
+   import { errorText, toast } from "../../lib/toast.svelte";
+@@ -224,7 +224,7 @@
+ 
+   <div class="flex flex-wrap gap-2">
+     <button type="button" class="btn" onclick={lockVault}>
+-      <Icon name="lock" size={14} />{has("security.lockNow") ? t("security.lockNow") : "Lock vault now"}
++      <Icon name="lock" size={14} />{t("security.lockNow")}
+     </button>
+     <button type="button" class="btn" onclick={() => show("change")}><Icon name="key" size={14} />{t("security.changeTitle")}</button>
+     <button type="button" class="btn" onclick={pickExport}><Icon name="download" size={14} />{t("security.exportButton")}</button>
+diff --git a/src/lib/app.svelte.ts b/src/lib/app.svelte.ts
+index 851ea33..2de9c92 100644
+--- a/src/lib/app.svelte.ts
++++ b/src/lib/app.svelte.ts
+@@ -18,7 +18,7 @@ import {
+ } from "./api";
+ import { cdLine, OSC7_HOOK, unsafeForTerminal } from "./shell";
+ import { fillSnippet, LEGACY_SNIPPETS_KEY, mergeSnippets, parseSnippets, snippetVars } from "./snippets";
+-import { has, t as tr } from "./i18n.svelte";
++import { t as tr } from "./i18n.svelte";
+ import { errorText, toast } from "./toast.svelte";
+ import { settings } from "./settings.svelte";
+ import { dropConnTransfers, holdTransfers, pauseConnTransfers, rebindConnTransfers } from "./transfers.svelte";
+@@ -1198,11 +1198,9 @@ export async function connectFtpTab(tab: Tab): Promise<void> {
+           const ok = await ask<boolean>(
+             {
+               type: "confirm",
+-              title: has("connect.tlsCertTitle") ? tr("connect.tlsCertTitle") : "Untrusted TLS Certificate",
+-              body: has("connect.tlsCertBody")
+-                ? tr("connect.tlsCertBody", { host: base.host })
+-                : `The TLS certificate for ${base.host} could not be verified (self-signed or invalid). Connect anyway?`,
+-              action: has("connect.tlsCertAccept") ? tr("connect.tlsCertAccept") : "Trust & Connect",
++              title: tr("connect.tlsCertTitle"),
++              body: tr("connect.tlsCertBody", { host: base.host }),
++              action: tr("connect.tlsCertAccept"),
+             },
+             tab.id,
+           );
+diff --git a/src/lib/i18n.svelte.ts b/src/lib/i18n.svelte.ts
+index 74f41eb..ec2f4e9 100644
+--- a/src/lib/i18n.svelte.ts
++++ b/src/lib/i18n.svelte.ts
+@@ -53,10 +53,6 @@ function getPluralRules(loc: Locale): Intl.PluralRules {
+ /** Anahtar sözlükte var mı (etkin dil ya da İngilizce) */
+ export const has = (key: string): boolean => lookup(key) !== undefined;
+ 
+-/** Çeviri yoksa güvenli yedek metin döner. */
+-export const tFallback = (key: string, fallback: string, params?: Params): string =>
+-  has(key) ? t(key, params) : fallback;
+-
+ /**
+  * Çeviri: `{ad}` yer tutucuları params ile doldurulur. Değer çoğul nesnesiyse params.count ile biçim seçilir.
+  * Bilinmeyen anahtar olduğu gibi döner (eksik çeviri ekranda görünür, test yakalar).
+diff --git a/src/lib/i18n.test.ts b/src/lib/i18n.test.ts
+index 804af20..46fffc9 100644
+--- a/src/lib/i18n.test.ts
++++ b/src/lib/i18n.test.ts
+@@ -118,7 +118,7 @@ describe("sözlük bütünlüğü", () => {
+       query: "?raw",
+       import: "default",
+     });
+-    const re = /\b(?:t|tr|tFallback|label)\(\s*"([a-zA-Z0-9_]+\.[a-zA-Z0-9_.]+)"/g;
++    const re = /\b(?:t|tr)\(\s*"([a-zA-Z0-9_]+\.[a-zA-Z0-9_.]+)"/g;
+     const missing: string[] = [];
+     for (const [file, content] of Object.entries(srcFiles)) {
+       for (const m of content.matchAll(re)) {

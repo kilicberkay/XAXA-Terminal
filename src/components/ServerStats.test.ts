@@ -72,10 +72,10 @@ describe("ServerStats", () => {
 
     const mem = meter("Bellek kullanımı");
     expect(mem.getAttribute("aria-valuenow")).toBe("25");
-    expect(mem.getAttribute("aria-valuetext")).toBe("%25, 4,00 / 16,00 GB");
-    expect(tile("RAM").textContent).toContain("4,00 / 16,00 GB");
+    expect(mem.getAttribute("aria-valuetext")).toBe("%25, 4,00 / 16,00 GiB");
+    expect(tile("RAM").textContent).toContain("4,00 / 16,00 GiB");
 
-    expect(tile("Gönderilen").textContent).toContain("1,5 KB/s");
+    expect(tile("Gönderilen").textContent).toContain("1,5 KiB/s");
     expect(tile("Gönderilen").getAttribute("title")).toBe("Gönderilen: 1.536 bayt/sn");
     expect(tile("Alınan").textContent).toContain("512 B/s");
 
@@ -88,7 +88,7 @@ describe("ServerStats", () => {
 
     const root = meter("/ disk kullanımı");
     expect(root.getAttribute("aria-valuenow")).toBe("90");
-    expect(root.getAttribute("aria-valuetext")).toBe("%90, 90,00 / 100,00 GB");
+    expect(root.getAttribute("aria-valuetext")).toBe("%90, 90,00 / 100,00 GiB");
     const home = meter("/home disk kullanımı");
     expect(home.getAttribute("aria-valuenow")).toBe("25");
     // %90 ve üstü tehlike rengiyle
@@ -100,8 +100,8 @@ describe("ServerStats", () => {
     mockApi({ ssh_stats: () => sample({ netTx: 150 * 1024, netRx: 2.25 * 1024 ** 2, uptime: 2 * 3600 + 5 * 60 }) });
     render(ServerStats, { connId: "c1", active: true });
     await step();
-    expect(tile("Gönderilen").textContent).toContain("150 KB/s");
-    expect(tile("Alınan").textContent).toContain("2,3 MB/s");
+    expect(tile("Gönderilen").textContent).toContain("150 KiB/s");
+    expect(tile("Alınan").textContent).toContain("2,3 MiB/s");
     expect(tile("Açık").textContent).toContain("2 sa 5 dk");
   });
 
@@ -216,19 +216,37 @@ describe("ServerStats", () => {
     }
   });
 
-  it("ilk istekler art arda başarısızsa (desteklenmeyen sunucu) gizli kalır ve yoklamayı bırakır", async () => {
+  it("üç geçici zaman aşımından sonra aynı bağlantıda toparlanır", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    let attempts = 0;
+    const m = mockApi({
+      ssh_stats: () => {
+        if (++attempts <= 3) throw "err.stats.timeout";
+        return sample();
+      },
+    });
+    try {
+      render(ServerStats, { connId: "c1", active: true });
+      await step(35_000);
+      expect(m.argsOf("ssh_stats")).toHaveLength(4);
+      expect(group()).not.toBeNull();
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it("desteklenmeyen sunucuda ilk yanıttan sonra yoklama bırakılır", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const m = mockApi({
       ssh_stats: () => {
-        throw "/proc bulunamadı";
+        throw "err.stats.unsupported";
       },
     });
     render(ServerStats, { connId: "c1", active: true });
     await step();
     expect(group()).toBeNull();
     await step(30_000);
-    // Geçici kopmalara karşı 3 deneme sonra bırakır
-    expect(m.argsOf("ssh_stats")).toHaveLength(3);
+    expect(m.argsOf("ssh_stats")).toHaveLength(1);
     warn.mockRestore();
   });
 

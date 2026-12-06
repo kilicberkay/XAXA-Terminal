@@ -18,7 +18,9 @@ async function load(language = "system") {
   vi.resetModules();
   const { settings } = await import("./settings.svelte");
   settings.language = language as typeof settings.language;
-  return import("./i18n.svelte");
+  const m = await import("./i18n.svelte");
+  await m.ready;
+  return m;
 }
 
 afterEach(() => localStorage.clear());
@@ -49,6 +51,20 @@ describe("t", () => {
     expect(t("yok.boyle.anahtar")).toBe("yok.boyle.anahtar");
   });
 
+  it("her dil seçicide: sözlük klasörü olan her dilin index.ts yükleyicisi var", async () => {
+    expect((await load("en")).AVAILABLE.map((l) => l.code).sort()).toEqual(Object.keys(dicts).sort());
+  });
+
+  it("diğer diller seçilince yüklenir; o zamana dek İngilizce yedek", async () => {
+    const m = await load("en");
+    const { settings } = await import("./settings.svelte");
+    settings.language = "de";
+    expect(m.locale()).toBe("en");
+    await m.loadLocale("de");
+    expect(m.locale()).toBe("de");
+    expect(m.t("settings.language")).toBe("Sprache");
+  });
+
   it("html lang ve dir ayarla izlenir", async () => {
     await load("en");
     // resetModules sonrası yüklenen Svelte çalışma zamanı: üstte içe aktarılan flushSync başka örneğe ait
@@ -58,6 +74,8 @@ describe("t", () => {
     expect(document.documentElement.lang).toBe("en");
     expect(document.documentElement.dir).toBe("ltr");
     settings.language = "ar";
+    flushSync();
+    await (await import("./i18n.svelte")).loadLocale("ar");
     flushSync();
     expect(document.documentElement.lang).toBe("ar");
     expect(document.documentElement.dir).toBe("rtl");
@@ -118,7 +136,7 @@ describe("sözlük bütünlüğü", () => {
       query: "?raw",
       import: "default",
     });
-    const re = /\b(?:t|tr|tFallback|label)\(\s*"([a-zA-Z0-9_]+\.[a-zA-Z0-9_.]+)"/g;
+    const re = /\b(?:t|tr)\(\s*"([a-zA-Z0-9_]+\.[a-zA-Z0-9_.]+)"/g;
     const missing: string[] = [];
     for (const [file, content] of Object.entries(srcFiles)) {
       for (const m of content.matchAll(re)) {

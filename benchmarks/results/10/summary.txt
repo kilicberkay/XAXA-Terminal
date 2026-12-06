@@ -1,0 +1,6 @@
+cargo check --all-targets (temiz, kendi hedef dizini, flock): cargo raporu 1m06s (bc yok, dis olcum yok)
+artimli (touch lib.rs): 0.72s ; (touch ssh.rs): 0.66s
+npm run check (svelte-check): 11.5s (ilk, soguk), 3.4s, 3.2s
+npm test (vitest, 51 dosya/1289 test): 25.1s (ilk, soguk), 15.9s, 14.0s
+vite build: 1.2-1.4s
+cargo tree: 447 benzersiz crate (Linux, normal kenarlar), 27 dogrudan; cok surumlu ~35 crate (cargo tree -d)

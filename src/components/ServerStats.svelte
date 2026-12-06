@@ -1,13 +1,14 @@
 <script lang="ts">
   import { untrack } from "svelte";
   import { api, type ServerStats } from "../lib/api";
-  import { fmtNumber, has, isRtl, locale, t } from "../lib/i18n.svelte";
+  import { fmtNumber, isRtl, locale, t } from "../lib/i18n.svelte";
   import { usagePct } from "./fm/util";
   import Icon from "./Icon.svelte";
 
   let { connId, active }: { connId: string; active: boolean } = $props();
 
   const INTERVAL = 5000;
+  const MAX_RETRY_INTERVAL = 60_000;
   const HISTORY = 30;
   const SPARK_W = 48;
   const SPARK_H = 14;
@@ -16,7 +17,7 @@
   let stats = $state<ServerStats | null>(null);
   /** Son CPU örnekleri (çizgi grafik için) */
   let history = $state<number[]>([]);
-  /** İlk çağrı başarısız (ör. Linux olmayan sunucu): connId değişene kadar gizli ve sessiz */
+  /** Sunucu istatistik komutunu desteklemediğini bildirdiyse yeni bağlantıyı bekle. */
   let unsupported = $state(false);
   let visible = $state(document.visibilityState === "visible");
   let expanded = $state(false);
@@ -41,7 +42,7 @@
     const id = connId;
     let stopped = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    let initialFails = 0;
+    let retryIn = INTERVAL;
 
     async function tick() {
       // Önceki istek hâlâ sürüyorsa (ör. sekme hızla gizlenip açıldı) üst üste binmesin
@@ -52,19 +53,19 @@
       try {
         const s = await req;
         if (stopped) return;
-        initialFails = 0;
+        retryIn = INTERVAL;
         stats = s;
         if (s.cpu !== null) history = [...history, s.cpu].slice(-HISTORY);
       } catch (e) {
         if (stopped) return;
-        if (!stats) {
-          // Bağlantı yeni kurulmuşken tek bir geçici hata çubuğu kalıcı gizlemesin
-          if (++initialFails >= 3) {
-            unsupported = true;
-            return;
-          }
+        if (e === "err.stats.unsupported") {
+          unsupported = true;
+          return;
         }
         console.warn("Sunucu durumu alınamadı:", e);
+        timer = setTimeout(tick, retryIn);
+        retryIn = Math.min(retryIn * 2, MAX_RETRY_INTERVAL);
+        return;
       }
       timer = setTimeout(tick, INTERVAL);
     }
@@ -81,17 +82,17 @@
   );
   /** Dile göre yüzde: tr "%42", en "42%" */
   const pct = (v: number, d = 0) => fmtNumber(v / 100, { style: "percent", minimumFractionDigits: d, maximumFractionDigits: d });
-  const UNITS = ["B", "KB", "MB", "GB", "TB"];
+  const UNITS = ["B", "KiB", "MiB", "GiB", "TiB"];
   const unitOf = (n: number) => Math.min(UNITS.length - 1, Math.max(0, Math.floor(Math.log(n) / Math.log(1024))));
   const inUnit = (n: number, u: number, d: number) => fmt[u === 0 ? 0 : d].format(n / 1024 ** u);
-  /** "1,2 MB/s"; 100 ve üstü tam sayı */
+  /** "1,2 MiB/s"; 100 ve üstü tam sayı */
   const rate = (n: number | null) => {
     if (n === null) return "—";
     const u = unitOf(n);
     const v = n / 1024 ** u;
     return `${fmt[u === 0 || v >= 100 ? 0 : 1].format(v)} ${UNITS[u]}/s`;
   };
-  /** "5,47 / 15,31 GB": iki değer toplamın biriminde */
+  /** "5,47 / 15,31 GiB": iki değer toplamın biriminde */
   const pair = (used: number, total: number) => {
     const u = unitOf(total);
     return `${inUnit(used, u, 2)} / ${inUnit(total, u, 2)} ${UNITS[u]}`;
@@ -179,7 +180,7 @@
         class="absolute inset-x-2 bottom-full z-40 mb-1.5 max-h-80 max-w-md overflow-y-auto rounded-xl border border-line bg-raised p-3 text-xs text-fg-2"
         style="box-shadow: var(--shadow-pop)"
         role="region"
-        aria-label={has("stats.details") ? t("stats.details") : "Server details"}
+        aria-label={t("stats.details")}
       >
         <div class="mb-2.5 flex items-center justify-between gap-2 border-b border-hairline pb-2">
           <div class="flex min-w-0 items-center gap-1.5">
@@ -220,7 +221,7 @@
                 {stats.cpu === null ? "—" : pct(stats.cpu, 1)}
               </span>
               <span class="text-[11px] text-muted">
-                {has("stats.load1m") ? t("stats.load1m") : "Load 1m"}: {fmt[2].format(stats.load1)}
+                {t("stats.load1m")}: {fmt[2].format(stats.load1)}
               </span>
             </div>
           </div>
@@ -237,7 +238,7 @@
           </div>
 
           <div>
-            <div class="text-[11px] text-muted">{has("stats.network") ? t("stats.network") : "Network"}</div>
+            <div class="text-[11px] text-muted">{t("stats.network")}</div>
             <div class="mt-0.5 flex items-center gap-2.5 tabular-nums" dir="ltr">
               <span class="inline-flex items-center gap-1">
                 <Icon name="arrow-up" size={11} class="text-muted" />{rate(stats.netTx)}
@@ -249,14 +250,14 @@
           </div>
 
           <div>
-            <div class="text-[11px] text-muted">{has("stats.uptimeLabel") ? t("stats.uptimeLabel") : "Uptime"}</div>
+            <div class="text-[11px] text-muted">{t("stats.uptimeLabel")}</div>
             <div class="mt-0.5 tabular-nums">{uptime(stats.uptime, true)}</div>
           </div>
         </div>
 
         {#if stats.disks.length}
           <div class="mt-3 border-t border-hairline pt-2">
-            <div class="mb-1.5 text-[11px] text-muted">{has("stats.disks") ? t("stats.disks") : "Disks"}</div>
+            <div class="mb-1.5 text-[11px] text-muted">{t("stats.disks")}</div>
             <div class="space-y-1.5">
               {#each stats.disks as d (d.mount)}
                 {@const used = usagePct(d.used, d.total)}

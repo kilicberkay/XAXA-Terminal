@@ -40,6 +40,14 @@ pub struct Opts {
     pub key_then_otp: bool,
     /// Anahtar kabul edilince ek olarak parola istenir (istemcinin desteklemediği kısmi başarı).
     pub key_then_password: bool,
+    pub reject_shell: bool,
+    /// Parola isteğine hiç yanıt verilmez (istemcinin kimlik doğrulama zaman aşımı).
+    pub stall_auth: bool,
+    pub reject_first_sftp_request: bool,
+    /// Birden çok öznitelik grubu taşıyan SETSTAT reddedilir (birleşik isteği desteklemeyen sunucu).
+    pub reject_combined_setstat: bool,
+    pub reject_first_forward_cancel: bool,
+    pub forward_cancel_gate: Option<Arc<Semaphore>>,
     pub gate: Option<Arc<Gate>>,
 }
 
@@ -50,6 +58,7 @@ pub struct Gate {
     pub stalled: Notify,
     /// Kapatılınca (`close`) bekleme biter ve bir daha beklenmez.
     pub open: Semaphore,
+    pub first_write_offset: AtomicU64,
 }
 
 pub enum GateAt {
@@ -65,6 +74,7 @@ impl Gate {
             at,
             stalled: Notify::new(),
             open: Semaphore::new(0),
+            first_write_offset: AtomicU64::new(u64::MAX),
         })
     }
 
@@ -203,6 +213,9 @@ impl server::Handler for Conn {
     type Error = russh::Error;
 
     async fn auth_password(&mut self, user: &str, password: &str) -> Result<Auth, Self::Error> {
+        if self.opts.stall_auth {
+            std::future::pending::<()>().await;
+        }
         let ok = !self.opts.otp && user == self.opts.user && password == self.opts.password;
         Ok(if ok { Auth::Accept } else { Auth::reject() })
     }
@@ -302,6 +315,9 @@ impl server::Handler for Conn {
         channel: ChannelId,
         session: &mut Session,
     ) -> Result<(), Self::Error> {
+        if self.opts.reject_shell {
+            return session.channel_failure(channel);
+        }
         let Some(ch) = self.channels.remove(&channel) else {
             return session.channel_failure(channel);
         };
@@ -369,6 +385,9 @@ impl server::Handler for Conn {
         name: &str,
         session: &mut Session,
     ) -> Result<(), Self::Error> {
+        if name == "sftp" && std::mem::take(&mut self.opts.reject_first_sftp_request) {
+            return session.channel_failure(channel);
+        }
         match self.channels.remove(&channel) {
             Some(ch) if name == "sftp" => {
                 session.channel_success(channel)?;
@@ -376,6 +395,7 @@ impl server::Handler for Conn {
                     root: self.root.clone(),
                     canon_root: self.canon_root.clone(),
                     gate: self.opts.gate.clone(),
+                    reject_combined_setstat: self.opts.reject_combined_setstat,
                     files: HashMap::new(),
                     dirs: HashMap::new(),
                     next: 0,
@@ -434,6 +454,12 @@ impl server::Handler for Conn {
         port: u32,
         _session: &mut Session,
     ) -> Result<bool, Self::Error> {
+        if let Some(gate) = self.opts.forward_cancel_gate.take() {
+            let _ = gate.acquire().await;
+        }
+        if std::mem::take(&mut self.opts.reject_first_forward_cancel) {
+            return Ok(false);
+        }
         let task = self.forwards.remove(&(address.to_string(), port));
         if let Some(t) = &task {
             t.abort();
@@ -550,6 +576,7 @@ struct SftpFs {
     root: PathBuf,
     canon_root: PathBuf,
     gate: Option<Arc<Gate>>,
+    reject_combined_setstat: bool,
     files: HashMap<String, fs::File>,
     dirs: HashMap<String, Option<Vec<File>>>,
     next: u64,
@@ -734,6 +761,14 @@ impl russh_sftp::server::Handler for SftpFs {
         self.gate(Some(offset)).await;
         let file = self.files.get(&key(&handle)).ok_or(StatusCode::Failure)?;
         write_at(file, &data, offset).map_err(io)?;
+        if let Some(gate) = &self.gate {
+            let _ = gate.first_write_offset.compare_exchange(
+                u64::MAX,
+                offset,
+                Ordering::Relaxed,
+                Ordering::Relaxed,
+            );
+        }
         Ok(ok(id))
     }
 
@@ -769,8 +804,24 @@ impl russh_sftp::server::Handler for SftpFs {
         attrs: FileAttributes,
     ) -> Result<Status, Self::Error> {
         let path = self.path(&path)?;
+        let groups = [
+            attrs.permissions.is_some(),
+            attrs.uid.is_some() || attrs.gid.is_some(),
+            attrs.mtime.is_some(),
+        ];
+        if self.reject_combined_setstat && groups.iter().filter(|g| **g).count() > 1 {
+            return Err(StatusCode::Failure);
+        }
         if let Some(mode) = attrs.permissions {
             set_mode(&path, mode).map_err(io)?;
+        }
+        if let Some(m) = attrs.mtime {
+            let t = std::time::UNIX_EPOCH + std::time::Duration::from_secs(m.into());
+            fs::File::options()
+                .write(true)
+                .open(&path)
+                .and_then(|f| f.set_modified(t))
+                .map_err(io)?;
         }
         Ok(ok(id))
     }

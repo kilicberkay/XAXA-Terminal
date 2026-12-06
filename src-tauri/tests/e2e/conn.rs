@@ -204,6 +204,27 @@ async fn connect_errors() {
     assert!(start.elapsed() < CONNECT_TIMEOUT + Duration::from_secs(5));
     drop(silent);
 
+    // El sıkışmayı bitirip parola isteğine hiç yanıt vermeyen sunucu: zaman aşımı (SSH-04).
+    let stalled = in_process(Opts {
+        stall_auth: true,
+        ..Opts::default()
+    })
+    .await;
+    if let Ok(ConnectResult::HostKeyUnknown {
+        host, fingerprint, ..
+    }) = connect(&req(&stalled)).await
+    {
+        trust(&host, stalled.port, &fingerprint, false).unwrap();
+    }
+    let start = Instant::now();
+    let res = connect(&req(&stalled)).await;
+    assert!(
+        matches!(&res, Err(e) if e == "err.ssh.timeout"),
+        "{}",
+        show(&res)
+    );
+    assert!(start.elapsed() < CONNECT_TIMEOUT * 2 + Duration::from_secs(5));
+
     // Geçersiz girdiler ağa çıkmadan reddedilir.
     for (k, v, msg) in [
         ("host", json!("a b"), "err.ssh.invalidHost"),

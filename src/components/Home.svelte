@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { app, loadProfiles, openForwards, openLocal, openProfile } from "../lib/app.svelte";
+  import { app, loadProfiles, openForwards, openLocal, openProfile, profileTarget } from "../lib/app.svelte";
   import { t } from "../lib/i18n.svelte";
   import Icon, { type IconName } from "./Icon.svelte";
   import SshConfigImport from "./SshConfigImport.svelte";
@@ -10,18 +10,10 @@
     app.recent.map((id) => app.profiles.find((p) => p.id === id)).filter((p) => p !== undefined),
   );
 
-  const DEFAULT_PORT: Record<string, number> = { ssh: 22, ftp: 21, ftpes: 21, ftps: 990, telnet: 23 };
-
   function profileIcon(protocol?: string): IconName {
     if (protocol === "ftp" || protocol === "ftps" || protocol === "ftpes") return "folder";
     if (protocol === "telnet") return "terminal";
     return "server";
-  }
-
-  function profileTarget(p: { protocol?: string; username: string; host: string; port: number }): string {
-    const defPort = DEFAULT_PORT[p.protocol ?? "ssh"] ?? 22;
-    const hostPort = p.port !== defPort ? `${p.host}:${p.port}` : p.host;
-    return p.username ? `${p.username}@${hostPort}` : hostPort;
   }
 
   const ACTIONS: { icon: IconName; key: string; run: () => void }[] = [

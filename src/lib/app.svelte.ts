@@ -5,6 +5,7 @@ import {
   api,
   type ConnectRequest,
   type ConnectResult,
+  type FtpClosedEvent,
   type FtpConnectRequest,
   type HostKeyInfo,
   type Hop,
@@ -18,7 +19,7 @@ import {
 } from "./api";
 import { cdLine, OSC7_HOOK, unsafeForTerminal } from "./shell";
 import { fillSnippet, LEGACY_SNIPPETS_KEY, mergeSnippets, parseSnippets, snippetVars } from "./snippets";
-import { has, t as tr } from "./i18n.svelte";
+import { t as tr } from "./i18n.svelte";
 import { errorText, toast } from "./toast.svelte";
 import { settings } from "./settings.svelte";
 import { dropConnTransfers, holdTransfers, pauseConnTransfers, rebindConnTransfers } from "./transfers.svelte";
@@ -205,7 +206,13 @@ export const app = $state({
   sidebarOpen: true,
   settingsOpen: false,
   /** Profil düzenleyici: profile null ise yeni oturum (draft ile ön doldurulabilir) */
-  editor: null as { profile: Profile | null; draft?: Partial<Profile>; onSaved?: (p: Profile) => void } | null,
+  // tabId: diyaloğu açan sekme; sekme kapanınca diyalog da kapanır (SVE-02)
+  editor: null as {
+    profile: Profile | null;
+    draft?: Partial<Profile>;
+    onSaved?: (p: Profile) => void;
+    tabId?: string;
+  } | null,
   recent: loadRecent(),
 });
 
@@ -463,6 +470,16 @@ export function openForwards(): void {
   else addTab({ kind: "forwards", title: tr("session.forwardsTitle") });
 }
 
+const DEFAULT_PROFILE_PORT = { ssh: 22, ftp: 21, ftpes: 21, ftps: 990, telnet: 23 };
+
+export function profileTarget(profile: Pick<Profile, "protocol" | "username" | "host" | "port">): string {
+  const { host, port, protocol, username } = profile;
+  const defaultPort = DEFAULT_PROFILE_PORT[protocol ?? "ssh"] ?? 22;
+  const bracketed = host.includes(":") && !host.startsWith("[") ? `[${host}]` : host;
+  const address = port === defaultPort ? host : `${bracketed}:${port}`;
+  return username ? `${username}@${address}` : address;
+}
+
 const profileReq = (p: Profile): ConnectRequest => ({
   host: p.host,
   port: p.port,
@@ -572,6 +589,7 @@ export function saveTabAsProfile(tab: Tab): void {
   const { host, port, username, auth, keyPath } = tab.req;
   app.editor = {
     profile: null,
+    tabId: tab.id,
     draft: { name: tab.title, host, port, username, auth, keyPath },
     onSaved: (p) => {
       tab.offerSave = false;
@@ -612,6 +630,7 @@ export function closeTab(id: string): void {
   if (app.activeId === id) app.activeId = app.order[Math.min(Math.max(0, o), app.order.length - 1)] ?? null;
   if (tab.reconnect) cancelReconnect(tab);
   dismissPrompts(tab.id);
+  if (app.editor?.tabId === id) app.editor = null;
   if (tab.kind === "ftp") {
     if (tab.connId) {
       const connId = tab.connId;
@@ -757,7 +776,9 @@ export function setLayout(tab: Tab, layout: Layout, cell?: number): void {
 /** Gizli bölmeyi odaklı bölmenin hücresine getirir; odaklı bölme onun yerine gizlenir */
 export function showPane(tab: Tab, pane: Pane): void {
   const i = tab.panes.indexOf(pane);
+  if (i < 0) return;
   const cap = capacity(tab.layout);
+  if (tab.zoomed && tab.zoomed !== pane.id) tab.zoomed = null;
   if (i < cap) return focusPane(tab, pane);
   const f = tab.panes.findIndex((p) => p.id === tab.focusedPane);
   const j = f >= 0 && f < cap ? f : cap - 1;
@@ -836,6 +857,7 @@ export const focusPane = (tab: Tab, pane: Pane): void => {
 };
 /** vertical: ızgarada bir satır yukarı/aşağı (sütun sayısı kadar atlar); ana bölmeli düzende sıra sırayla gezilir */
 export function focusAdjacentPane(tab: Tab, delta: number, vertical = false): void {
+  if (tab.zoomed) return;
   const n = visibleCount(tab);
   if (n <= 1) return;
   const step = vertical && !tab.layout.main ? delta * tab.layout.cols : delta;
@@ -950,8 +972,7 @@ async function connectProfile(p: Profile): Promise<string | null> {
   const run = (async () => {
     try {
       const connId = await connectSsh(profileReq(p), p.name);
-      if (connId) app.connections[connId] = { label: p.name, profileId: p.id, status: "connected" };
-      return connId;
+      return connId && registerSsh(connId, p.name, p.id) ? connId : null;
     } finally {
       inflightProfiles.delete(p.id);
     }
@@ -1049,7 +1070,8 @@ export async function launchInNewPane(tab: Tab, target: LaunchTarget): Promise<v
 
 const allPanes = (): Pane[] => app.tabs.flatMap((t) => t.panes);
 /** Gizli bölmeler çoklu komuta katılmaz: görünmeyen terminale farkında olmadan komut gitmesin */
-const visiblePanes = (): Pane[] => app.tabs.flatMap((t) => t.panes.slice(0, capacity(t.layout)));
+const visiblePanes = (): Pane[] =>
+  app.tabs.flatMap((t) => t.panes.slice(0, capacity(t.layout)).filter((p) => !t.zoomed || p.id === t.zoomed));
 
 export function setMultiExec(on: boolean): void {
   app.multiExec = on;
@@ -1071,8 +1093,9 @@ function writeAll(targets: Pane[], data: string): void {
   }
 }
 
-export function sendInput(pane: Pane, data: string): void {
-  writeAll(app.multiExec && pane.joined ? visiblePanes().filter((p) => p.joined) : [pane], data);
+export function sendInput(pane: Pane, data: string, broadcast = true): void {
+  const members = broadcast && app.multiExec && pane.joined ? visiblePanes().filter((p) => p.joined) : [];
+  writeAll(members.includes(pane) ? members : [pane], data);
 }
 
 /** Kayıtlı komutu etkin terminale (çoklu komut açıksa katılan tüm bölmelere) gönderir */
@@ -1160,7 +1183,9 @@ function releaseConn(connId: string): void {
 /** Sekmenin bağlantısını kurar (ilk bağlantı veya yeniden bağlanma) */
 export async function connectTab(tab: Tab): Promise<void> {
   if (!tab.req || tab.connecting) return;
-  if (tab.reconnect) cancelReconnect(tab);
+  const peers = tab.connId ? app.tabs.filter((peer) => peer.connId === tab.connId) : [tab];
+  if (peers.some((peer) => peer.connecting)) return;
+  for (const peer of peers) if (peer.reconnect) cancelReconnect(peer);
   tab.connecting = true;
   const connId = await connectSsh(tab.req, tab.title, tab.id);
   tab.connecting = false;
@@ -1169,11 +1194,17 @@ export async function connectTab(tab: Tab): Promise<void> {
     if (connId) api.sshDisconnect(connId).catch(() => {});
     return;
   }
-  if (!connId) {
+  if (!connId || !attachConn(tab, connId, tab.req.profileId)) {
     if (!tab.connId) closeTab(tab.id); // hiç bağlanmamış sekme kalmasın
-    return;
   }
-  attachConn(tab, connId, tab.req.profileId);
+}
+
+export function handleFtpClosed({ connId, reason }: FtpClosedEvent): void {
+  if (!app.tabs.some((tab) => tab.kind === "ftp" && tab.connId === connId)) return;
+  const connection = app.connections[connId];
+  if (connection?.status !== "connected") return;
+  connection.status = "closed";
+  toast(tr("session.labeledError", { label: connection.label, error: errorText(reason) }), "error");
 }
 
 /** FTP / FTPS / FTPES bağlantısını kurar (ilk bağlantı veya yeniden bağlanma) */
@@ -1198,11 +1229,9 @@ export async function connectFtpTab(tab: Tab): Promise<void> {
           const ok = await ask<boolean>(
             {
               type: "confirm",
-              title: has("connect.tlsCertTitle") ? tr("connect.tlsCertTitle") : "Untrusted TLS Certificate",
-              body: has("connect.tlsCertBody")
-                ? tr("connect.tlsCertBody", { host: base.host })
-                : `The TLS certificate for ${base.host} could not be verified (self-signed or invalid). Connect anyway?`,
-              action: has("connect.tlsCertAccept") ? tr("connect.tlsCertAccept") : "Trust & Connect",
+              title: tr("connect.tlsCertTitle"),
+              body: tr("connect.tlsCertBody", { host: base.host }),
+              action: tr("connect.tlsCertAccept"),
             },
             tab.id,
           );
@@ -1264,9 +1293,18 @@ export async function connectFtpTab(tab: Tab): Promise<void> {
   }
 }
 
+// Olay, bağlantıyı döndüren IPC yanıtından önce gelebilir.
+const earlySshClosures = new Set<string>();
+
+function registerSsh(connId: string, label: string, profileId: string | null): boolean {
+  if (earlySshClosures.delete(connId)) return false;
+  app.connections[connId] = { label, profileId, status: "connected" };
+  return true;
+}
+
 /** Yeni bağlantıyı sekmeye bağlar: kabuklar yeniden açılır, dosya paneli (connId anahtarlı) yenilenir */
-function attachConn(tab: Tab, connId: string, profileId: string | null): void {
-  app.connections[connId] = { label: tab.title, profileId, status: "connected" };
+function attachConn(tab: Tab, connId: string, profileId: string | null): boolean {
+  if (!registerSsh(connId, tab.title, profileId)) return false;
   const old = tab.connId;
   tab.connId = connId;
   for (const p of tab.panes) if (!p.source) resetPane(p);
@@ -1284,6 +1322,7 @@ function attachConn(tab: Tab, connId: string, profileId: string | null): void {
     releaseConn(old);
   }
   startSavedTunnels(tab, connId);
+  return true;
 }
 
 export function handleTermExit(e: TermExitEvent): void {
@@ -1339,7 +1378,7 @@ async function autoReconnectPaneConn(oldConnId: string, profileId: string): Prom
         return;
       }
       if (typeof res === "object") {
-        app.connections[res.connId] = { label: profile.name, profileId: profile.id, status: "connected" };
+        if (!registerSsh(res.connId, profile.name, profile.id)) continue;
         for (const p of allPanes()) {
           if (p.source?.kind === "ssh" && p.source.connId === oldConnId) {
             p.source.connId = res.connId;
@@ -1359,7 +1398,15 @@ async function autoReconnectPaneConn(oldConnId: string, profileId: string): Prom
 
 export function handleSshClosed(e: SshClosedEvent): void {
   const c = app.connections[e.connId];
-  if (!c || c.status === "closed") return;
+  if (!c) {
+    earlySshClosures.add(e.connId);
+    if (earlySshClosures.size > 1024) {
+      const oldest = earlySshClosures.values().next().value;
+      if (oldest !== undefined) earlySshClosures.delete(oldest);
+    }
+    return;
+  }
+  if (c.status === "closed") return;
   c.status = "closed";
   // Geçici kopmada aktarım kuyruğu ve .part dosyaları korunur; sekme kapanınca (releaseConn) silinir.
   pauseConnTransfers(e.connId);
@@ -1375,7 +1422,8 @@ export function handleSshClosed(e: SshClosedEvent): void {
     app.tabs.find((t) => t.kind === "ssh" && t.connId === e.connId) ??
     app.tabs.find((t) => t.kind === "sftp" && t.connId === e.connId);
   if (owner) {
-    if (!owner.reconnect && !owner.connecting) void autoReconnect(owner);
+    const connecting = app.tabs.some((tab) => tab.connId === e.connId && tab.connecting);
+    if (!owner.reconnect && !connecting) void autoReconnect(owner);
   } else if (c.profileId) {
     const usedByPane = allPanes().some((p) => p.source?.kind === "ssh" && p.source.connId === e.connId);
     if (usedByPane) void autoReconnectPaneConn(e.connId, c.profileId);
@@ -1448,9 +1496,8 @@ async function autoReconnect(tab: Tab): Promise<void> {
       if (typeof res === "object") api.sshDisconnect(res.connId).catch(() => {});
       return;
     }
-    if (typeof res === "object") {
+    if (typeof res === "object" && attachConn(tab, res.connId, req.profileId)) {
       tab.reconnect = null;
-      attachConn(tab, res.connId, req.profileId);
       return;
     }
     if (res === "user") break;
@@ -1472,15 +1519,17 @@ function logFileName(title: string): string {
 export async function startSessionLog(tab: Tab, pane: Pane, plain: boolean): Promise<void> {
   const termId = pane.termId;
   if (!termId) return toast(tr("session.terminalNotOpen"));
+  const active = () => pane.termId === termId && tab.panes.includes(pane) && app.tabs.includes(tab);
   try {
     const path = await save({
       title: tr("session.saveLogTitle"),
       defaultPath: logFileName(tab.title),
       filters: [{ name: tr("session.logFileFilter"), extensions: ["log", "txt"] }],
     });
-    if (!path || pane.termId !== termId) return; // iptal veya diyalog açıkken terminal değişti
+    if (!path || !active()) return;
     await api.sessionLogStart(termId, path, plain);
-    pane.logging = true;
+    if (active()) pane.logging = true;
+    else void api.sessionLogStop(termId).catch((e) => toast(errorText(e), "error"));
   } catch (e) {
     toast(tr("session.logStartFailed", { error: errorText(e) }), "error");
   }
@@ -1762,8 +1811,9 @@ export const prompt = new PromptState();
 const promptQueue: ActivePrompt[] = [];
 
 function ask<T>(p: Prompt, owner?: string): Promise<T | null> {
-  // Kilitliyken soru açılmaz (iptal sayılır): kilit ekranının üst katmanında açılmasın
-  if (app.vault === "locked") return Promise.resolve(null);
+  if (app.vault === "locked" || (owner !== undefined && !app.tabs.some((tab) => tab.id === owner))) {
+    return Promise.resolve(null);
+  }
   return new Promise((resolve) => {
     const item: ActivePrompt = { ...p, resolve: resolve as (v: unknown) => void, owner };
     if (prompt.current) promptQueue.push(item);

@@ -1,7 +1,8 @@
 // Gerçek uygulama uçtan uca testleri için ortak yardımcılar: tauri-driver + selenium-webdriver.
 import { spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
-import { createConnection } from "node:net";
+import { once } from "node:events";
+import { createServer } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -15,7 +16,6 @@ const exe = win ? ".exe" : "";
 export const application =
   process.env.XAXA_E2E_APP ?? path.join(root, "src-tauri", "target", "debug", `xaxa-terminal${exe}`);
 const shotDir = process.env.XAXA_E2E_SHOTS ?? path.join(root, "e2e-ui", "screenshots");
-const PORT = 4444;
 
 /** Uygulamanın kasası ve ayarları gerçek kullanıcı klasörlerine değil bu geçici klasöre yazılır. */
 export const home = mkdtempSync(path.join(os.tmpdir(), "xaxa-e2e-"));
@@ -40,26 +40,63 @@ function isolatedEnv() {
 }
 
 let driverProc = null;
+let driverUrl = null;
 
-function waitPort(port, ms) {
-  const end = Date.now() + ms;
-  return new Promise((resolve, reject) => {
-    const tryOnce = () => {
-      const s = createConnection({ port, host: "127.0.0.1" }, () => (s.end(), resolve()));
-      s.on("error", () => (Date.now() > end ? reject(new Error(`port ${port} açılmadı`)) : setTimeout(tryOnce, 200)));
-    };
-    tryOnce();
-  });
+async function driverPorts() {
+  const listeners = [createServer(), createServer()];
+  try {
+    await Promise.all(listeners.map((listener) => {
+      const listening = once(listener, "listening");
+      listener.listen(0, "127.0.0.1");
+      return listening;
+    }));
+    return listeners.map((listener) => listener.address().port);
+  } finally {
+    await Promise.all(listeners.map((listener) => new Promise((resolve) => listener.close(() => resolve()))));
+  }
+}
+
+async function waitDriver(url, signal) {
+  const until = Date.now() + 15_000;
+  while (Date.now() < until) {
+    signal.throwIfAborted();
+    try {
+      const reply = await fetch(new URL("status", url), {
+        signal: AbortSignal.any([signal, AbortSignal.timeout(500)]),
+      });
+      const ready = reply.ok && (await reply.json()).value?.ready === true;
+      if (ready) {
+        signal.throwIfAborted();
+        return;
+      }
+    } catch {
+      signal.throwIfAborted();
+    }
+    await sleep(150);
+  }
+  throw new Error("WebDriver hazır duruma geçmedi");
 }
 
 /** tauri-driver'ı yalıtılmış ortamla bir kez başlatır; uygulama süreci bu ortamı devralır. */
 export async function startDriver() {
   const bin = process.env.TAURI_DRIVER ?? path.join(os.homedir(), ".cargo", "bin", `tauri-driver${exe}`);
-  const args = process.env.XAXA_E2E_NATIVE_DRIVER ? ["--native-driver", process.env.XAXA_E2E_NATIVE_DRIVER] : [];
+  const [port, nativePort] = await driverPorts();
+  const url = `http://127.0.0.1:${port}/`;
+  const args = ["--port", String(port), "--native-port", String(nativePort)];
+  if (process.env.XAXA_E2E_NATIVE_DRIVER) args.push("--native-driver", process.env.XAXA_E2E_NATIVE_DRIVER);
   // Kendi süreç grubunda: stopDriver WebKitWebDriver ve uygulamayı da kapatabilsin (yoksa stdout açık kalır, CI adımı asılı kalır)
-  driverProc = spawn(bin, args, { env: isolatedEnv(), stdio: ["ignore", "inherit", "inherit"], detached: !win });
-  driverProc.on("error", (e) => console.error("tauri-driver başlatılamadı:", e));
-  await waitPort(PORT, 15_000);
+  const child = spawn(bin, args, { env: isolatedEnv(), stdio: ["ignore", "inherit", "inherit"], detached: !win });
+  driverProc = child;
+  const exited = new AbortController();
+  child.once("error", (error) => exited.abort(error));
+  child.once("exit", (code, signal) => exited.abort(new Error(`tauri-driver kapandı (${signal ?? code})`)));
+  try {
+    await waitDriver(url, exited.signal);
+    driverUrl = url;
+  } catch (error) {
+    stopDriver();
+    throw error;
+  }
 }
 
 export function stopDriver() {
@@ -71,14 +108,16 @@ export function stopDriver() {
     }
   } else driverProc?.kill();
   driverProc = null;
+  driverUrl = null;
 }
 
 /** Uygulamayı (yeniden) başlatır: her WebDriver oturumu yeni bir uygulama sürecidir. */
 export async function launch() {
+  if (!driverUrl) throw new Error("WebDriver hazır değil");
   const caps = new Capabilities();
   caps.setBrowserName("wry");
   caps.set("tauri:options", { application });
-  const driver = await new Builder().withCapabilities(caps).usingServer(`http://127.0.0.1:${PORT}/`).build();
+  const driver = await new Builder().withCapabilities(caps).usingServer(driverUrl).build();
   await driver.manage().setTimeouts({ implicit: 0 });
   return driver;
 }

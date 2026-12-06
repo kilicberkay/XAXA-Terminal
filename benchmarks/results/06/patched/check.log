@@ -1,0 +1,4 @@
+npm notice run xaxa-terminal@0.9.0 check
+npm notice run svelte-check --tsconfig ./tsconfig.json
+1796564205165 START "<scratch>/a06/wt"
+1796564205166 COMPLETED 274 FILES 0 ERRORS 0 WARNINGS 0 FILES_WITH_PROBLEMS

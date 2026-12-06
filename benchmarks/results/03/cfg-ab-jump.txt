@@ -1,0 +1,7 @@
+jump/xaxa(16M/32K/100)               MB/s med 363 min 312 max 481 cpu 0.41
+jump/russh-default-window(2M)        MB/s med 534 min 518 max 560 cpu 0.44
+jump/chanbuf=1024                    MB/s med 366 min 330 max 389 cpu 0.41
+jump/maxpkt=64K                      MB/s med 474 min 390 max 514 cpu 0.40
+jump/maxpkt=256K                     MB/s med 648 min 624 max 686 cpu 0.39
+jump/window2M+maxpkt256K             MB/s med 532 min 491 max 553 cpu 0.43
+jump/patch03-2(outer maxpkt256K)     MB/s med 396 min 323 max 484 cpu 0.41

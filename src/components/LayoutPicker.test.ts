@@ -34,11 +34,14 @@ describe("LayoutPicker", () => {
     const tab = app.tabs[0];
 
     render(LayoutPicker, { tab });
-    await fireEvent.click(screen.getByRole("button", { name: "Bölme düzeni" }));
+    const opener = screen.getByRole("button", { name: "Bölme düzeni" });
+    await fireEvent.click(opener);
     const grid2x2 = screen.getByRole("button", { name: /2.*×.*2/i });
+    grid2x2.focus();
     await fireEvent.click(grid2x2);
     expect(tab.layout).toEqual({ cols: 2, rows: 2 });
     expect(screen.queryByRole("group", { name: "Bölme düzeni" })).toBeNull();
+    expect(document.activeElement).toBe(opener);
   });
 
   it("dokunmatik pointerenter menüyü açmaz", async () => {

@@ -1,0 +1,28 @@
+yedekli çağrı: 168, en sözlüğünden farklı yedek: 9
+src/components/ProfileDialog.svelte: profile.chooseCert
+    kod: 'Choose SSH certificate'
+    en : 'Choose certificate'
+src/components/ProfileDialog.svelte: profile.certPath
+    kod: 'SSH Certificate (optional)'
+    en : 'SSH certificate (optional)'
+src/components/ProfileDialog.svelte: profile.proxyHttp
+    kod: 'HTTP'
+    en : 'HTTP CONNECT'
+src/components/ProfileDialog.svelte: profile.proxyPort
+    kod: 'Port'
+    en : 'Proxy port'
+src/components/ProfileDialog.svelte: profile.proxyPort
+    kod: 'Port'
+    en : 'Proxy port'
+src/components/ProfileDialog.svelte: profile.proxyUser
+    kod: 'Username (optional)'
+    en : 'Proxy username (optional)'
+src/components/ProfileDialog.svelte: profile.proxyUser
+    kod: 'Username (optional)'
+    en : 'Proxy username (optional)'
+src/components/SshConfigImport.svelte: sshImport.emptyFilezilla
+    kod: 'No SFTP/FTP servers found in FileZilla. Choose an exported Site Manager XML file.'
+    en : 'No SFTP servers found in FileZilla. Choose an exported Site Manager XML file.'
+src/components/SshConfigImport.svelte: sshImport.emptyWinscp
+    kod: 'Choose a WinSCP.ini file to import saved sessions.'
+    en : 'Choose a WinSCP.ini file to import SSH, SFTP, and FTP sessions.'

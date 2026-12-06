@@ -1,0 +1,2 @@
+alacritty,yes | head -c 200M,1,20.939
+konsole,yes | head -c 200M,1,29.352

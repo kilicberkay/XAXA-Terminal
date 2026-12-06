@@ -2,14 +2,11 @@
   import { externalEdits, stopExternal, type ExternalEdit } from "../../lib/externalEdits.svelte";
   import { api, type ExternalEditPreview } from "../../lib/api";
   import { app } from "../../lib/app.svelte";
-  import { has, locale, t, type Params } from "../../lib/i18n.svelte";
+  import { locale, t } from "../../lib/i18n.svelte";
   import { errorText, toast } from "../../lib/toast.svelte";
   import Icon from "../Icon.svelte";
   import Modal from "../Modal.svelte";
   import { reviewLines } from "./util";
-
-  const label = (key: string, fallback: string, params?: Params) =>
-    has(key) ? t(key, params) : fallback;
 
   let { connId }: { connId?: string } = $props();
 
@@ -109,7 +106,7 @@
     if (!preview) return;
     try {
       await navigator.clipboard.writeText(preview.draft);
-      toast(label("fmEditor.reviewCopied", "Copied"), "success");
+      toast(t("fmEditor.reviewCopied"), "success");
     } catch (e) {
       toast(errorText(e), "error");
     }
@@ -166,7 +163,7 @@
               type="button"
               class="btn btn-ghost btn-xs"
               aria-label={x.review ? `${t("fmEditor.reviewDiscard")} ${x.name}` : t("fmEditor.extStopLabel", { name: x.name })}
-              title={x.review ? label("fmEditor.reviewDiscardTitle", "Discard local draft without saving to server") : t("fmEditor.extStopTitle")}
+              title={x.review ? t("fmEditor.reviewDiscardTitle") : t("fmEditor.extStopTitle")}
               onclick={() => stop(x)}
             >
               {t(x.review ? "fmEditor.reviewDiscard" : "fmEditor.extStop")}
@@ -232,7 +229,7 @@
   {/if}
   {#snippet footer()}
     {#if noChanges}
-      <span class="me-auto text-xs text-muted">{label("fmEditor.reviewNoChanges", "No changes detected yet")}</span>
+      <span class="me-auto text-xs text-muted">{t("fmEditor.reviewNoChanges")}</span>
     {/if}
     <button type="button" class="btn btn-ghost btn-sm" disabled={!preview} onclick={() => void copyDraft()}>{t("fmEditor.reviewCopy")}</button>
     <button type="button" class="btn btn-sm" disabled={busy || !selected} onclick={() => selected && void loadReview(selected)}>{t("fmMenu.refresh")}</button>

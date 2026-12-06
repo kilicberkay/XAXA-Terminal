@@ -1,0 +1,75 @@
+
+(xaxa-terminal:362582): atspi-WARNING **: 16:25:56.412: Couldn't connect to accessibility bus: Failed to connect to socket /run/user/1000/at-spi/bus_0: Bağlantı reddedildi
+MESA-EGL: warning: DRI3 error: Could not get DRI3 device
+MESA-EGL: warning: Ensure your X server supports DRI3 to get accelerated rendering
+
+** (process:362630): WARNING **: 16:25:56.540: Can't connect to a11y bus: Bağlanılamadı: Bağlantı reddedildi
+[13:25:56] app pid 362582
+
+(xaxa-terminal:362582): libayatana-appindicator-WARNING **: 16:25:56.721: libayatana-appindicator is deprecated. Please use libayatana-appindicator-glib in newly written code.
+[13:26:03] fresh {
+  n: 3,
+  pssKb: 385867,
+  rssKb: 562928,
+  threads: 113,
+  fds: 121,
+  ticks: 90
+}
+[13:27:04] idle no tab cpu% 0.03
+[13:28:09] idle one tab cpu% 0.80
+[13:28:20] cycle 10 {
+  n: 3,
+  pssKb: 445335,
+  rssKb: 626260,
+  threads: 116,
+  fds: 122,
+  ticks: 306
+}
+[13:28:28] cycle 20 {
+  n: 3,
+  pssKb: 437311,
+  rssKb: 619020,
+  threads: 113,
+  fds: 122,
+  ticks: 439
+}
+[13:28:36] cycle 30 {
+  n: 3,
+  pssKb: 441614,
+  rssKb: 625892,
+  threads: 113,
+  fds: 122,
+  ticks: 574
+}
+[13:28:44] cycle 40 {
+  n: 3,
+  pssKb: 455192,
+  rssKb: 636172,
+  threads: 117,
+  fds: 122,
+  ticks: 709
+}
+[13:28:53] cycle 50 {
+  n: 3,
+  pssKb: 457723,
+  rssKb: 639616,
+  threads: 116,
+  fds: 122,
+  ticks: 835
+}
+[13:29:00] cycle 60 {
+  n: 3,
+  pssKb: 458850,
+  rssKb: 640744,
+  threads: 115,
+  fds: 122,
+  ticks: 965
+}
+[13:29:37] big { shellDoneMs: 541, drained: 3435, peakTotal: 1031735 }
+[13:29:45] bigRepeat 1 895985 875664
+[13:29:54] bigRepeat 2 941834 925167
+[13:30:03] bigRepeat 3 965852 943679
+[13:30:12] bigRepeat 4 974256 960739
+[13:30:21] bigRepeat 5 1022754 957011
+[13:30:29] bigRepeat 6 991341 709516
+[13:30:29] yazıldı <repo>/benchmarks/results/07/run1-default.json

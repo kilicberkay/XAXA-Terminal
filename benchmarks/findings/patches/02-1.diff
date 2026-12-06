@@ -1,0 +1,99 @@
+diff --git a/src-tauri/src/local.rs b/src-tauri/src/local.rs
+index 7e02947..1425a69 100644
+--- a/src-tauri/src/local.rs
++++ b/src-tauri/src/local.rs
+@@ -496,22 +496,25 @@ fn local_open_sync<R: Runtime>(
+     let log_id = id.clone();
+     let reader_handle = handle.clone();
+     let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
++    // Sınırlı kuyruk: webview'e gönderim gerilerse okuyucu bloklanır, PTY dolar ve kabuk yavaşlar (geri basınç).
++    let (chunk_tx, chunk_rx) = std::sync::mpsc::sync_channel::<Vec<u8>>(64);
+     std::thread::spawn(move || {
+         let mut buf = vec![0u8; 64 * 1024];
+-        loop {
+-            match reader.read(&mut buf) {
+-                Ok(0) | Err(_) => break,
+-                Ok(n) => {
+-                    crate::session_log::tee(&log_id, &buf[..n]);
+-                    if on_data
+-                        .send(InvokeResponseBody::Raw(buf[..n].to_vec()))
+-                        .is_err()
+-                    {
+-                        // Webview kanalı kapandı: kabuk sahipsiz çalışmasın; waiter `finished` çağırır.
+-                        reader_handle.close();
+-                        break;
+-                    }
+-                }
++        while let Ok(n) = reader.read(&mut buf) {
++            if n == 0 || chunk_tx.send(buf[..n].to_vec()).is_err() {
++                break;
++            }
++        }
++    });
++    // PTY okumaları çoğunlukla <1 KiB döner; her biri ayrı IPC mesajı (webview eval) olmasın diye
++    // SSH okuyucusundaki gibi 8 ms / 64 KiB'lik paketlerde gönderilir.
++    std::thread::spawn(move || {
++        while let Some(chunk) = coalesce(&chunk_rx, FLUSH_MAX_BYTES, FLUSH_INTERVAL) {
++            crate::session_log::tee(&log_id, &chunk);
++            if on_data.send(InvokeResponseBody::Raw(chunk)).is_err() {
++                // Webview kanalı kapandı: kabuk sahipsiz çalışmasın; waiter `finished` çağırır.
++                reader_handle.close();
++                break;
+             }
+         }
+         let _ = done_tx.send(());
+@@ -537,10 +540,54 @@ fn local_open_sync<R: Runtime>(
+     Ok(id)
+ }
+ 
++const FLUSH_INTERVAL: std::time::Duration = std::time::Duration::from_millis(8);
++const FLUSH_MAX_BYTES: usize = 64 * 1024;
++
++/// İlk parçayı bekler, sonra `window` dolana ya da `max` bayta ulaşana kadar gelenleri ekler.
++/// Kanal kapanmış ve boşsa `None`.
++fn coalesce(
++    rx: &std::sync::mpsc::Receiver<Vec<u8>>,
++    max: usize,
++    window: std::time::Duration,
++) -> Option<Vec<u8>> {
++    let mut out = rx.recv().ok()?;
++    let deadline = std::time::Instant::now() + window;
++    while out.len() < max {
++        let left = deadline.saturating_duration_since(std::time::Instant::now());
++        match rx.recv_timeout(left) {
++            Ok(more) => out.extend_from_slice(&more),
++            Err(_) => break,
++        }
++    }
++    Some(out)
++}
++
+ #[cfg(test)]
+ mod tests {
+     use super::*;
+ 
++    #[test]
++    fn coalesce_batches_until_window_or_max() {
++        use std::time::Duration;
++        let (tx, rx) = std::sync::mpsc::sync_channel::<Vec<u8>>(16);
++        for _ in 0..5 {
++            tx.send(vec![1; 100]).unwrap();
++        }
++        // Pencere içinde gelenler tek pakette
++        assert_eq!(coalesce(&rx, 1000, Duration::from_millis(50)).unwrap().len(), 500);
++        // Üst sınıra ulaşınca beklemeden döner; kalan sonraki pakete kalır
++        for _ in 0..3 {
++            tx.send(vec![2; 400]).unwrap();
++        }
++        assert_eq!(coalesce(&rx, 500, Duration::from_secs(10)).unwrap().len(), 800);
++        assert_eq!(coalesce(&rx, 500, Duration::from_millis(1)).unwrap().len(), 400);
++        // Gönderen kapanınca kalan veri yine teslim edilir, sonra None
++        tx.send(vec![3; 7]).unwrap();
++        drop(tx);
++        assert_eq!(coalesce(&rx, 500, Duration::from_millis(50)).unwrap(), vec![3; 7]);
++        assert!(coalesce(&rx, 500, Duration::from_millis(50)).is_none());
++    }
++
+     #[test]
+     fn shell_info_json() {
+         let v = serde_json::to_value(shell_info(Path::new("/usr/bin/bash"))).unwrap();

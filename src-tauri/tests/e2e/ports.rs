@@ -359,3 +359,76 @@ async fn remote_forward_round_trip() {
     }
     app().unlisten(closed_l);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored"]
+async fn rejected_remote_stop_can_be_retried() {
+    let backend = in_process(Opts {
+        reject_first_forward_cancel: true,
+        ..Opts::default()
+    })
+    .await;
+    let conn = connect_ok(&req(&backend)).await;
+    let echo = echo_server().await;
+    let id = try_forward(&conn, remote_spec(0, echo)).await.unwrap();
+    let port = bound_port(&id);
+    let mut active = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+    echo_round_trip(&mut active, b"ilk veri").await;
+
+    let result = forward::forward_stop(app().state(), id.clone()).await;
+    assert!(result.is_err_and(|e| e.starts_with("err.forward.stop|")));
+    assert!(listed(&id));
+    let mut buf = [0; 1];
+    assert!(matches!(
+        tokio::time::timeout(WAIT, active.read(&mut buf)).await,
+        Ok(Ok(0) | Err(_))
+    ));
+    assert!(
+        app()
+            .state::<forward::ForwardState>()
+            .lookup_remote(&conn, "127.0.0.1", u32::from(port))
+            .is_none()
+    );
+
+    stop_forward(&id).await;
+    assert!(!listed(&id));
+    wait_until("sunucu dinleme portunu kapattı", || {
+        std::net::TcpStream::connect(("127.0.0.1", port)).is_err()
+    })
+    .await;
+    disconnect(&conn).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored"]
+async fn remote_stop_times_out_without_restoring_relay() {
+    let gate = Arc::new(tokio::sync::Semaphore::new(0));
+    let backend = in_process(Opts {
+        forward_cancel_gate: Some(gate.clone()),
+        reject_first_forward_cancel: true,
+        ..Opts::default()
+    })
+    .await;
+    let mut request = req(&backend);
+    request["keepaliveSecs"] = json!(0);
+    let conn = connect_ok(&request).await;
+    let id = try_forward(&conn, remote_spec(0, echo_server().await))
+        .await
+        .unwrap();
+    let port = bound_port(&id);
+    let result = tokio::time::timeout(WAIT, forward::forward_stop(app().state(), id.clone())).await;
+    assert!(result.is_ok_and(|result| result.is_err_and(|e| e.starts_with("err.forward.stop|"))));
+    assert!(listed(&id));
+    assert!(
+        app()
+            .state::<forward::ForwardState>()
+            .lookup_remote(&conn, "127.0.0.1", u32::from(port))
+            .is_none()
+    );
+
+    // İlk isteğin gecikmiş reddi ikinci isteğin onayını etkilememeli.
+    gate.add_permits(1);
+    tokio::join!(stop_forward(&id), stop_forward(&id));
+    assert!(!listed(&id));
+    disconnect(&conn).await;
+}

@@ -1,0 +1,19 @@
+--- a/src-tauri/src/local.rs
++++ b/src-tauri/src/local.rs
+@@ -505,6 +505,8 @@
+             match reader.read(&mut buf) {
+                 Ok(0) | Err(_) => break,
+                 Ok(n) => {
++                    // Kayıt okununca yazılır: akış denetimi beklerken süreç biterse finished kaydı kapatır, kuyruktaki kuyruk kaybolmasın.
++                    crate::session_log::tee(&log_id, &buf[..n]);
+                     if chunk_tx.send(buf[..n].to_vec()).is_err() {
+                         break;
+                     }
+@@ -514,7 +516,6 @@
+     });
+     std::thread::spawn(move || {
+         term::forward_coalesced(chunk_rx, |chunk| {
+-            crate::session_log::tee(&log_id, &chunk);
+             // xterm geride kaldıysa bekler: kuyruk dolar, okuyucu durur, kabuk PTY'de yavaşlar.
+             flow.wait_blocking();
+             flow.sent(chunk.len());

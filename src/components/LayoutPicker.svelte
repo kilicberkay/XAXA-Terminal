@@ -46,6 +46,7 @@
     const cell = (e.target as HTMLElement).closest<HTMLElement>("[data-cell]")?.dataset.cell;
     setLayout(tab, l, cell === undefined ? undefined : Number(cell));
     close();
+    opener?.focus();
   }
 
   function onkeydown(e: KeyboardEvent): void {

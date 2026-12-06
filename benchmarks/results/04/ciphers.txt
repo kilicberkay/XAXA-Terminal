@@ -1,0 +1,2 @@
+    311 debug1: kex: client->server cipher: chacha20-poly1305@openssh.com MAC: <implicit> compression: none
+    311 debug1: kex: server->client cipher: chacha20-poly1305@openssh.com MAC: <implicit> compression: none

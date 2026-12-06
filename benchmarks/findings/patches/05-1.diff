@@ -1,0 +1,110 @@
+diff --git a/src-tauri/src/local.rs b/src-tauri/src/local.rs
+index 7e02947..fe73b78 100644
+--- a/src-tauri/src/local.rs
++++ b/src-tauri/src/local.rs
+@@ -496,24 +496,31 @@ fn local_open_sync<R: Runtime>(
+     let log_id = id.clone();
+     let reader_handle = handle.clone();
+     let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
++    // Sınırlı kuyruk: gönderici geride kalırsa okuyucu durur, PTY kabuğu yavaşlatır (bellek büyümez).
++    let (chunk_tx, chunk_rx) = std::sync::mpsc::sync_channel::<Vec<u8>>(256);
+     std::thread::spawn(move || {
+         let mut buf = vec![0u8; 64 * 1024];
+         loop {
+             match reader.read(&mut buf) {
+                 Ok(0) | Err(_) => break,
+                 Ok(n) => {
+-                    crate::session_log::tee(&log_id, &buf[..n]);
+-                    if on_data
+-                        .send(InvokeResponseBody::Raw(buf[..n].to_vec()))
+-                        .is_err()
+-                    {
+-                        // Webview kanalı kapandı: kabuk sahipsiz çalışmasın; waiter `finished` çağırır.
+-                        reader_handle.close();
++                    if chunk_tx.send(buf[..n].to_vec()).is_err() {
+                         break;
+                     }
+                 }
+             }
+         }
++    });
++    std::thread::spawn(move || {
++        coalesce(chunk_rx, |chunk| {
++            crate::session_log::tee(&log_id, &chunk);
++            if on_data.send(InvokeResponseBody::Raw(chunk)).is_err() {
++                // Webview kanalı kapandı: kabuk sahipsiz çalışmasın; waiter `finished` çağırır.
++                reader_handle.close();
++                return false;
++            }
++            true
++        });
+         let _ = done_tx.send(());
+     });
+ 
+@@ -537,10 +544,66 @@ fn local_open_sync<R: Runtime>(
+     Ok(id)
+ }
+ 
++const FLUSH_INTERVAL: std::time::Duration = std::time::Duration::from_millis(8);
++const FLUSH_MAX_BYTES: usize = 64 * 1024;
++
++/// PTY okumaları (yoğun çıktıda çoğu <100 bayt) tek IPC mesajında birleştirilir. Boşta gelen ilk parça
++/// (tuş yankısı) beklemeden gider; akış sürerken parçalar 8 ms ya da 64 KiB dolana kadar toplanır.
++fn coalesce(rx: std::sync::mpsc::Receiver<Vec<u8>>, mut emit: impl FnMut(Vec<u8>) -> bool) {
++    use std::sync::mpsc::RecvTimeoutError;
++    use std::time::Instant;
++    let mut last: Option<Instant> = None;
++    while let Ok(mut buf) = rx.recv() {
++        let streaming = last.is_some_and(|t| t.elapsed() < FLUSH_INTERVAL);
++        let deadline = Instant::now() + if streaming { FLUSH_INTERVAL } else { Default::default() };
++        while buf.len() < FLUSH_MAX_BYTES {
++            match rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
++                Ok(more) => buf.extend_from_slice(&more),
++                Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => break,
++            }
++        }
++        if !emit(buf) {
++            return;
++        }
++        last = Some(Instant::now());
++    }
++}
++
+ #[cfg(test)]
+ mod tests {
+     use super::*;
+ 
++    #[test]
++    fn coalesce_batches_bursts_but_not_first_chunk() {
++        let (tx, rx) = std::sync::mpsc::sync_channel::<Vec<u8>>(1024);
++        let got = std::sync::Arc::new(std::sync::Mutex::new(Vec::<Vec<u8>>::new()));
++        let sink = got.clone();
++        let t = std::thread::spawn(move || coalesce(rx, |c| {
++            sink.lock().unwrap().push(c);
++            true
++        }));
++        // Boşta gelen ilk parça hemen gider (yankı gecikmesi eklenmez).
++        tx.send(b"a".to_vec()).unwrap();
++        let start = std::time::Instant::now();
++        while got.lock().unwrap().is_empty() {
++            assert!(start.elapsed() < std::time::Duration::from_secs(2));
++            std::thread::yield_now();
++        }
++        // Akış sürerken çok sayıda küçük parça birkaç mesajda, sırası korunarak birleşir.
++        let mut want = b"a".to_vec();
++        for i in 0..20_000u32 {
++            let c = format!("{i}\r\n").into_bytes();
++            want.extend_from_slice(&c);
++            tx.send(c).unwrap();
++        }
++        drop(tx);
++        t.join().unwrap();
++        let got = got.lock().unwrap();
++        assert_eq!(got.concat(), want);
++        assert!(got.len() < 100, "{} mesaj", got.len());
++        assert!(got.iter().all(|c| c.len() <= FLUSH_MAX_BYTES + 16));
++    }
++
+     #[test]
+     fn shell_info_json() {
+         let v = serde_json::to_value(shell_info(Path::new("/usr/bin/bash"))).unwrap();

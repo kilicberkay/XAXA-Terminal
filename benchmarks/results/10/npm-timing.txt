@@ -1,0 +1,9 @@
+npm run check rc=0 11543ms
+npm test rc=0 25092ms
+npx vite build --outDir <scratch>/dist10 --emptyOutDir rc=0 1243ms
+npm run check rc=0 3416ms
+npm test rc=0 15932ms
+npx vite build --outDir <scratch>/dist10 --emptyOutDir rc=0 1403ms
+npm run check rc=0 3212ms
+npm test rc=0 13972ms
+npx vite build --outDir <scratch>/dist10 --emptyOutDir rc=0 1303ms

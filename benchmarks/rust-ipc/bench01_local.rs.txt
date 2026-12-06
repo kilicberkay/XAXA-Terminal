@@ -1,0 +1,37 @@
+        #[test]
+        #[ignore = "ölçüm: XAXA_BENCH_FILE=<dosya> cargo test --lib bench_pty_messages -- --ignored --nocapture"]
+        fn bench_pty_messages() {
+            let file = std::env::var("XAXA_BENCH_FILE").unwrap();
+            let app = mock_app();
+            let exits = collect(&app, "term-exit");
+            let msgs = Arc::new(Mutex::new((0usize, 0usize)));
+            let sink = msgs.clone();
+            let on_data = Channel::new(move |body| {
+                if let InvokeResponseBody::Raw(b) = body {
+                    let mut m = sink.lock().unwrap();
+                    m.0 += 1;
+                    m.1 += b.len();
+                }
+                Ok(())
+            });
+            let id = local_open_sync(app.handle().clone(), Some(test_shell()), None, 120, 40, on_data).unwrap();
+            let cpu = || {
+                let s = std::fs::read_to_string("/proc/self/stat").unwrap();
+                let f: Vec<&str> = s.rsplit(')').next().unwrap().split_whitespace().collect();
+                f[11].parse::<u64>().unwrap() + f[12].parse::<u64>().unwrap()
+            };
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            let (m0, b0) = *msgs.lock().unwrap();
+            let c0 = cpu();
+            let t0 = std::time::Instant::now();
+            send(&app, &id, &format!("cat '{file}'; exit"));
+            wait_event(&app, &exits, "termId", &id);
+            let dt = t0.elapsed();
+            let c1 = cpu();
+            let (m1, b1) = *msgs.lock().unwrap();
+            println!(
+                "BENCH {{\"messages\":{},\"bytes\":{},\"wall_ms\":{},\"cpu_ticks\":{}}}",
+                m1 - m0, b1 - b0, dt.as_millis(), c1 - c0
+            );
+        }
+

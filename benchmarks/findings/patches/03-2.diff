@@ -1,0 +1,12 @@
+--- a/src-tauri/src/ssh.rs	2026-12-06 20:18:33.598090795 +0300
++++ b/src-tauri/src/ssh.rs	2026-12-06 20:18:33.606100924 +0300
+@@ -1294,6 +1294,9 @@
+         }
+         let config = Arc::new(client::Config {
+             window_size: 16 * 1024 * 1024,
++            // Atlama sunucusu iç oturumun ~32 KiB'lik paketlerini taşır; 32 KiB sınırında her biri ikiye
++            // bölünür. Daha büyük sınır ProxyJump aktarımını hızlandırır (benchmarks/findings/03-ssh.md).
++            maximum_packet_size: if self.label == HOP_JUMP { 256 * 1024 } else { 32 * 1024 },
+             keepalive_interval,
+             keepalive_max: 3,
+             nodelay: true,
