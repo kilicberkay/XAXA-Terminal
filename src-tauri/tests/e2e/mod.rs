@@ -69,6 +69,7 @@ fn app() -> &'static AppHandle {
             unsafe {
                 std::env::set_var("HOME", home_dir());
                 std::env::set_var("USERPROFILE", home_dir());
+                std::env::set_var("XAXA_TEST_HOME", home_dir());
                 std::env::set_var("SSH_AUTH_SOCK", agent_sock());
             }
             let mut ctx = tauri::test::mock_context(tauri::test::noop_assets());

@@ -131,6 +131,46 @@ describe("TerminalPane — giriş ve çıkış", () => {
     expect(term.text()).toContain("merhaba dünya");
   });
 
+  it("local_open çözülmeden önce gelen ilk çıktı termId atanınca yazılır (DA1 yanıtı kaybolmaz)", async () => {
+    let resolveOpen!: (id: string) => void;
+    let out!: Output;
+    const ipc = mockApi({
+      local_open: (a) => {
+        out = a.onData as Output;
+        return new Promise<string>((r) => {
+          resolveOpen = r;
+        });
+      },
+    });
+    openLocal(null);
+    const tab = app.tabs.at(-1)!;
+    const pane = tab.panes[0];
+    render(TerminalPane, { tab, pane });
+    await flush();
+
+    const term = terms[0];
+    // xterm'in DA1 sorgusuna (\x1b[0c) write sırasında anında onData ile yanıt vermesini taklit et
+    const origWrite = term.write.bind(term);
+    term.write = (data: string | Uint8Array) => {
+      origWrite(data);
+      const s = typeof data === "string" ? data : new TextDecoder().decode(data);
+      if (s.includes("\x1b[0c")) term.type("\x1b[?1;2c");
+    };
+
+    // Kabuk, local_open promise'i çözülmeden önce DA1 sorgusu gönderiyor
+    out.onmessage(new TextEncoder().encode("\x1b[0c").buffer as ArrayBuffer);
+    expect(pane.termId).toBeNull();
+    expect(term.writes).toHaveLength(0);
+    expect(ipc.called("term_write")).toBe(false);
+
+    // local_open çözülünce tamponlanan veri yazılır ve DA1 yanıtı doğru termId ile iletilir
+    resolveOpen("t-early");
+    await flush();
+    expect(pane.termId).toBe("t-early");
+    expect(term.text()).toContain("\x1b[0c");
+    expect(ipc.argsOf("term_write")).toEqual([{ termId: "t-early", data: "\x1b[?1;2c" }]);
+  });
+
   it("klavye girdisi term_write ile bu terminale gönderilir", async () => {
     const { ipc, term } = await mountLocal();
     term.type("ls -la\r");
