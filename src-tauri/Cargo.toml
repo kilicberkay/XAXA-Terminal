@@ -1,6 +1,6 @@
 [package]
 name = "xaxa-terminal"
-version = "0.6.0"
+version = "0.7.0"
 description = "Privacy-first, local-only SSH, SFTP, and local terminal client"
 authors = ["Berkay KILIÇ"]
 license = "MIT"
@@ -35,10 +35,13 @@ argon2 = { version = "0.6.0", default-features = false, features = ["alloc", "ze
 chacha20poly1305 = { version = "0.11.0", features = ["zeroize"] }
 tauri-plugin-updater = "2"
 tauri-plugin-process = "2"
+tauri-plugin-notification = "2"
 keyring = { version = "3.6", features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust"] }
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 tauri-plugin-single-instance = "2"
+tauri-plugin-autostart = "2"
+tauri-plugin-window-state = "2"
 
 # Uçtan uca testler (src-tauri/tests/e2e): tauri::test bağlamı, test sunucusu anahtarları için RNG (ikisi de zaten bağımlılık ağacında).
 [dev-dependencies]

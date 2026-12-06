@@ -8,6 +8,8 @@ export type TerminalScheme = "default" | "dracula" | "nord" | "catppuccin" | "on
 export const TERMINAL_SCHEMES: TerminalScheme[] = ["default", "dracula", "nord", "catppuccin", "onedark", "gruvbox"];
 export type Osc52Mode = "off" | "write" | "readwrite";
 export const OSC52_MODES: Osc52Mode[] = ["off", "write", "readwrite"];
+export type BellStyle = "none" | "visual" | "sound";
+export const BELL_STYLES: BellStyle[] = ["none", "visual", "sound"];
 /** Hedefte aynı adlı öğe varsa: sor, üzerine yaz, kaynak daha yeniyse yaz, kaldığı yerden sürdür, yeni adla yaz, atla */
 export type OverwritePolicy = "ask" | "overwrite" | "newer" | "resume" | "rename" | "skip";
 export const OVERWRITE_POLICIES: OverwritePolicy[] = ["ask", "overwrite", "newer", "resume", "rename", "skip"];
@@ -59,6 +61,24 @@ export interface Settings {
   osc52Clipboard: Osc52Mode;
   /** Yeni yerel terminalin kabuk kimliği (ShellInfo.id); boşsa arka ucun ilk kabuğu */
   defaultShell: string;
+  /** Otomatik başlatmada pencereyi gizli / sistem tepsisinde başlat */
+  startMinimized: boolean;
+  /** Güncelleme bulunduğunda arka planda sessizce indir */
+  autoDownloadUpdates: boolean;
+  /** Pencere arka plandayken terminal zili / aktarım bitişi / kopma için OS bildirimleri */
+  notifyBell: boolean;
+  notifyTransfer: boolean;
+  notifyDisconnect: boolean;
+  /** Canlı terminal/SSH sekmesini kapatmadan önce onay iste */
+  confirmCloseTab: boolean;
+  /** macOS'ta Option tuşunu Meta (Alt) olarak kullan */
+  macOptionIsMeta: boolean;
+  /** Terminal satır yüksekliği (1.0–2.0) */
+  lineHeight: number;
+  /** xterm.js ekran okuyucu modu */
+  screenReaderMode: boolean;
+  /** Terminal zil bildirimi: kapalı / görsel / sesli */
+  bellStyle: BellStyle;
 }
 
 export const AUTO_LOCK_OPTIONS = [0, 5, 15, 30, 60];
@@ -91,6 +111,16 @@ const DEFAULTS: Settings = {
   confirmMultilinePaste: true,
   osc52Clipboard: "off",
   defaultShell: "",
+  startMinimized: false,
+  autoDownloadUpdates: false,
+  notifyBell: false,
+  notifyTransfer: true,
+  notifyDisconnect: true,
+  confirmCloseTab: false,
+  macOptionIsMeta: false,
+  lineHeight: 1.2,
+  screenReaderMode: false,
+  bellStyle: "none",
 };
 
 export const MAX_EDITOR_LEN = 260;
@@ -145,6 +175,19 @@ function load(): Settings {
       : "off",
     // Yalnızca seçim anahtarı: arka uç kimliği algılanan listede arar, burada yol çalıştırılmaz
     defaultShell: typeof raw.defaultShell === "string" ? raw.defaultShell.slice(0, 1024) : "",
+    startMinimized: raw.startMinimized === true,
+    autoDownloadUpdates: raw.autoDownloadUpdates === true,
+    notifyBell: raw.notifyBell === true,
+    notifyTransfer: typeof raw.notifyTransfer === "boolean" ? raw.notifyTransfer : DEFAULTS.notifyTransfer,
+    notifyDisconnect: typeof raw.notifyDisconnect === "boolean" ? raw.notifyDisconnect : DEFAULTS.notifyDisconnect,
+    confirmCloseTab: raw.confirmCloseTab === true,
+    macOptionIsMeta: raw.macOptionIsMeta === true,
+    lineHeight:
+      typeof raw.lineHeight === "number" && Number.isFinite(raw.lineHeight)
+        ? Math.min(2, Math.max(1, Math.round(raw.lineHeight * 10) / 10))
+        : DEFAULTS.lineHeight,
+    screenReaderMode: raw.screenReaderMode === true,
+    bellStyle: BELL_STYLES.includes(raw.bellStyle as BellStyle) ? (raw.bellStyle as BellStyle) : "none",
   };
 }
 

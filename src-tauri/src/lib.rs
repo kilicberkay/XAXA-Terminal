@@ -14,42 +14,79 @@ mod ssh;
 mod sshconfig;
 mod stats;
 mod term;
+mod totp;
 mod types;
 mod vault;
 
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::{AppHandle, Manager, WindowEvent};
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 
 const MAIN_TRAY: &str = "xaxa-main";
+const START_MINIMIZED_MARKER: &str = "start-minimized";
 
 #[derive(Default)]
 struct CloseToTray(AtomicBool);
 
 #[cfg(target_os = "linux")]
 fn tray_host_available() -> bool {
-    use gtk::{gio, glib};
-    use glib::variant::ToVariant;
+    static CACHED: OnceLock<bool> = OnceLock::new();
+    *CACHED.get_or_init(|| {
+        use gtk::{gio, glib};
+        use glib::variant::ToVariant;
 
-    let Ok(bus) = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE) else {
-        return false;
-    };
-    let watcher = "org.kde.StatusNotifierWatcher";
-    bus.call_sync(
-        Some(watcher), "/StatusNotifierWatcher", "org.freedesktop.DBus.Properties", "Get",
-        Some(&(watcher, "IsStatusNotifierHostRegistered").to_variant()), None,
-        gio::DBusCallFlags::NO_AUTO_START, 250, gio::Cancellable::NONE,
-    )
-    .ok()
-    .and_then(|reply| reply.get::<(glib::Variant,)>())
-    .and_then(|(property,)| property.get::<bool>())
-    .unwrap_or(false)
+        let Ok(bus) = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE) else {
+            return false;
+        };
+        let watcher = "org.kde.StatusNotifierWatcher";
+        bus.call_sync(
+            Some(watcher), "/StatusNotifierWatcher", "org.freedesktop.DBus.Properties", "Get",
+            Some(&(watcher, "IsStatusNotifierHostRegistered").to_variant()), None,
+            gio::DBusCallFlags::NO_AUTO_START, 250, gio::Cancellable::NONE,
+        )
+        .ok()
+        .and_then(|reply| reply.get::<(glib::Variant,)>())
+        .and_then(|(property,)| property.get::<bool>())
+        .unwrap_or(false)
+    })
 }
 
 #[cfg(not(target_os = "linux"))]
 fn tray_host_available() -> bool {
     true
+}
+
+fn start_minimized_marker(app: &AppHandle) -> Option<std::path::PathBuf> {
+    app.path().app_config_dir().ok().map(|d| d.join(START_MINIMIZED_MARKER))
+}
+
+#[tauri::command]
+fn set_start_minimized(app: AppHandle, enabled: bool) -> types::CmdResult<()> {
+    let Some(path) = start_minimized_marker(&app) else {
+        return Ok(());
+    };
+    if enabled {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+        std::fs::write(&path, b"1").map_err(|e| e.to_string())?;
+    } else if path.exists() {
+        let _ = std::fs::remove_file(&path);
+    }
+    Ok(())
+}
+
+fn should_start_minimized(app: &AppHandle) -> bool {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.iter().any(|a| a == "--minimized" || a == "--tray") {
+        return true;
+    }
+    if args.iter().any(|a| a == "--autostart") {
+        return start_minimized_marker(app).is_some_and(|p| p.exists());
+    }
+    false
 }
 
 #[tauri::command]
@@ -75,7 +112,7 @@ fn set_close_to_tray(app: AppHandle, enabled: bool, show_label: String, quit_lab
         tray.set_menu(Some(menu)).map_err(|e| e.to_string())?;
         tray.set_visible(true).map_err(|e| e.to_string())?;
     } else {
-        let icon = app.default_window_icon().cloned().ok_or("XAXA simgesi bulunamadı")?;
+        let icon = app.default_window_icon().cloned().ok_or("err.tray.noIcon")?;
         TrayIconBuilder::with_id(MAIN_TRAY)
             .icon(icon)
             .tooltip("XAXA Terminal")
@@ -100,11 +137,12 @@ fn updates_managed_externally_at(marker: &std::path::Path) -> bool {
     cfg!(target_os = "linux") && marker.exists()
 }
 
-/// Paket yöneticisiyle kurulan dağıtımlarda (Arch PKGBUILD bu işaret dosyasını kurar) uygulama içi
-/// güncelleme kapalıdır: .deb tabanlı güncelleme orada kurulamaz, güncellemeyi pacman yapar.
+/// Paket yöneticisiyle kurulan dağıtımlarda (Arch PKGBUILD işaret dosyası veya AppImage dışı Linux paketi)
+/// uygulama içi güncelleme kapalıdır.
 #[tauri::command]
 fn updates_managed_externally() -> bool {
     updates_managed_externally_at(std::path::Path::new("/usr/share/xaxa-terminal/package-manager"))
+        || (cfg!(target_os = "linux") && !cfg!(debug_assertions) && std::env::var_os("APPIMAGE").is_none())
 }
 
 fn validate_external_url(url: &str) -> types::CmdResult<&str> {
@@ -140,13 +178,27 @@ fn open_external_url(url: String) -> types::CmdResult<()> {
 pub fn run() {
     let builder = tauri::Builder::default();
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
-    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-        show_main_window(app);
-    }));
+    let builder = builder
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            show_main_window(app);
+        }))
+        .plugin(tauri_plugin_autostart::init(
+            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+            Some(vec!["--autostart"]),
+        ))
+        .plugin(
+            tauri_plugin_window_state::Builder::new()
+                .with_state_flags(
+                    tauri_plugin_window_state::StateFlags::all()
+                        - tauri_plugin_window_state::StateFlags::VISIBLE,
+                )
+                .build(),
+        );
     builder
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
+        .plugin(tauri_plugin_notification::init())
         .manage(term::Terminals::default())
         .manage(ssh::SshState::default())
         .manage(sftp::SftpState::default())
@@ -181,14 +233,27 @@ pub fn run() {
         })
         .setup(|app| {
             vault::init(app.handle())?;
+            sftp::init(app.handle());
             external_edit::cleanup(app.handle());
             sftp::clean_drag_cache(app.handle());
+            let start_min = should_start_minimized(app.handle()) && tray_host_available();
+            if start_min {
+                let _ = set_close_to_tray(
+                    app.handle().clone(),
+                    true,
+                    "Show XAXA".into(),
+                    "Quit".into(),
+                );
+            } else {
+                show_main_window(app.handle());
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             updates_managed_externally,
             open_external_url,
             set_close_to_tray,
+            set_start_minimized,
             term::term_write,
             term::term_resize,
             term::term_close,
@@ -208,6 +273,8 @@ pub fn run() {
             vault::vault_reset,
             vault::vault_export,
             vault::vault_import,
+            vault::vault_location_get,
+            vault::vault_location_set,
             vault::snippets_get,
             vault::snippets_set,
             vault::set_content_protection,
@@ -216,9 +283,18 @@ pub fn run() {
             profiles::profile_delete,
             profiles::secret_set,
             profiles::secret_clear,
+            profiles::totp_set,
+            profiles::totp_clear,
+            profiles::totp_code,
             fs_local::fs_home,
             fs_local::fs_list,
+            fs_local::fs_mkdir,
+            fs_local::fs_rename,
+            fs_local::fs_remove,
+            fs_local::fs_read_text,
+            fs_local::fs_write_text,
             ssh::ssh_connect,
+            ssh::ssh_default_keys,
             ssh::ssh_trust_host_key,
             ssh::ssh_disconnect,
             ssh::ssh_auth_respond,

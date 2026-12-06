@@ -61,5 +61,10 @@
   "security.remember": "在此设备上记住",
   "security.rememberHelp": "将保险库密钥（而非您的密码）存储在系统钥匙串中（macOS 钥匙串、Windows 凭据管理器、Linux Secret Service）。应用启动时无需密码即可打开保险库，在锁定屏幕上一键即可打开。任何能访问您已登录帐户的人都可以打开它。",
   "security.rememberOn": "保险库密钥已存储在系统钥匙串中",
-  "security.rememberOff": "已从系统钥匙串中删除保险库密钥"
+  "security.rememberOff": "已从系统钥匙串中删除保险库密钥",
+  "security.vaultLocation": "保险库文件夹（同步）",
+  "security.vaultLocationHelp": "将 vault.xaxa 存储在同步文件夹（Syncthing、Nextcloud、iCloud、Git）中，外部更改将自动合并。",
+  "security.vaultLocationChoose": "选择文件夹",
+  "security.vaultLocationReset": "默认",
+  "security.vaultLocationUpdated": "保险库文件夹已更新。"
 }

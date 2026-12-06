@@ -277,6 +277,7 @@ describe("SettingsDialog", () => {
     expect(within(group).getAllByRole("switch").map((s) => s.getAttribute("aria-describedby"))).toEqual([
       "st-restoreTabs-help",
       "st-autoReconnect-help",
+      "st-confirmCloseTab-help",
     ]);
     expect(within(group).getByRole("switch", { name: "Sekmeleri geri yükle" })).toBeTruthy();
     expect(within(group).getByRole("switch", { name: "Kopunca yeniden bağlan" })).toBeTruthy();

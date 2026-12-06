@@ -163,5 +163,9 @@
   "err.vault.rememberStale": "A chave do cofre salva não corresponde mais (a senha foi alterada ou o cofre foi redefinido). Ela foi removida; digite sua senha mestra.",
   "err.vault.unknownFormat": "Formato de arquivo não reconhecido ou incompatível com esta versão",
   "err.vault.wrongFilePassword": "Senha do arquivo incorreta ou arquivo corrompido",
-  "err.vault.wrongPassword": "Senha mestra incorreta"
+  "err.vault.wrongPassword": "Senha mestra incorreta",
+  "err.tray.noIcon": "Ícone do aplicativo não encontrado.",
+  "err.vault.hostKeyNotFound": "Chave de host correspondente não encontrada.",
+  "err.totp.invalidSecret": "Segredo TOTP inválido (esperado Base32 ou URI otpauth://).",
+  "err.totp.notFound": "Nenhum segredo TOTP salvo para este perfil."
 }

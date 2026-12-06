@@ -22,5 +22,6 @@
   "update.installed": "Güncelleme kuruldu. Etkinleşmesi için yeniden başlatın.",
   "update.close": "Kapat",
   "update.restart": "Yeniden başlat",
-  "update.install": "İndir ve yükle"
+  "update.install": "İndir ve yükle",
+  "update.ready": "Güncelleme indirildi ve doğrulandı. Uygulamak için Kur’a basın."
 }

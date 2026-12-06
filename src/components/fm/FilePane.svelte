@@ -17,7 +17,7 @@
   import Icon from "../Icon.svelte";
   import Modal from "../Modal.svelte";
   import ChmodDialog from "./ChmodDialog.svelte";
-  import ContextMenu, { type MenuItem } from "./ContextMenu.svelte";
+  import ContextMenu, { type MenuItem } from "../ContextMenu.svelte";
   import TextEditor from "./TextEditor.svelte";
   import { formatSize, isWinPath, joinPath, parentPath, rwx } from "./util";
 
@@ -79,6 +79,7 @@
   let appliedFilter = $state("");
   let filterTimer: ReturnType<typeof setTimeout> | undefined;
   let filterInputEl: HTMLInputElement | undefined = $state();
+  let scrollEl: HTMLDivElement | undefined = $state();
   let scrollTop = $state(0);
   let viewportH = $state(600);
   const ROW_H = 24;
@@ -430,7 +431,18 @@
     scrollTo(i);
   }
 
+  let typeAhead = "";
+  let typeAheadTimer: ReturnType<typeof setTimeout> | undefined;
+
   function scrollTo(i: number) {
+    if (virtualized && scrollEl) {
+      const top = i * ROW_H;
+      const bottom = top + ROW_H;
+      if (top < scrollEl.scrollTop) scrollEl.scrollTop = top;
+      else if (bottom > scrollEl.scrollTop + scrollEl.clientHeight) scrollEl.scrollTop = bottom - scrollEl.clientHeight;
+      scrollTop = scrollEl.scrollTop;
+      return;
+    }
     requestAnimationFrame(() => document.getElementById(`${uid}-r${i}`)?.scrollIntoView({ block: "nearest" }));
   }
 
@@ -477,13 +489,13 @@
         e.preventDefault();
         return goUp();
       case "Delete":
-        if (remote && selection.length) {
+        if (selection.length) {
           e.preventDefault();
           askDelete(selection);
         }
         return;
       case "F2":
-        if (remote && view[cursor]) {
+        if (view[cursor]) {
           e.preventDefault();
           openPrompt("rename", view[cursor]);
         }
@@ -501,6 +513,10 @@
     } else if (mod && e.key.toLowerCase() === "a") {
       e.preventDefault();
       for (const en of view) selected.add(en.path);
+    } else if ((mod && e.key.toLowerCase() === "f") || (!mod && !e.altKey && e.key === "/")) {
+      e.preventDefault();
+      filterInputEl?.focus();
+      filterInputEl?.select();
     } else if (mod && (e.code === "Space" || e.key === " ")) {
       e.preventDefault();
       const item = view[cursor];
@@ -508,6 +524,19 @@
         if (selected.has(item.path)) selected.delete(item.path);
         else selected.add(item.path);
         anchor = cursor;
+      }
+    } else if (!mod && !e.altKey && e.key.length === 1 && e.key.trim() && n > 0) {
+      clearTimeout(typeAheadTimer);
+      typeAhead += e.key.toLowerCase();
+      typeAheadTimer = setTimeout(() => (typeAhead = ""), 700);
+      const start = Math.max(0, cursor);
+      const hit =
+        view.findIndex((en, idx) => idx >= start && en.name.toLowerCase().startsWith(typeAhead)) !== -1
+          ? view.findIndex((en, idx) => idx >= start && en.name.toLowerCase().startsWith(typeAhead))
+          : view.findIndex((en) => en.name.toLowerCase().startsWith(typeAhead));
+      if (hit >= 0) {
+        e.preventDefault();
+        selectOnly(hit);
       }
     }
   }
@@ -591,7 +620,7 @@
       sep: items.length > 0,
       run: () => copyPath(sel.length ? sel.map((e) => e.path).join("\n") : path),
     });
-    if (remote) {
+    if (path) {
       items.push({ label: label("fmMenu.newFile", "New file"), icon: "file", run: () => openPrompt("mkfile") });
       items.push({ label: t("fmMenu.newFolder"), icon: "folder-plus", run: () => openPrompt("mkdir") });
     }
@@ -660,10 +689,17 @@
     if (prompt.error) return;
     promptBusy = true;
     try {
-      if (prompt.mode === "mkdir") await api.sftpMkdir(connId, joinPath(baseDir, name));
-      else if (prompt.mode === "mkfile") await api.sftpWriteText(connId, joinPath(baseDir, name), "");
-      else if (prompt.entry && name !== prompt.entry.name)
-        await api.sftpRename(connId, prompt.entry.path, joinPath(baseDir, name));
+      const targetPath = joinPath(baseDir, name);
+      if (prompt.mode === "mkdir") {
+        if (remote) await api.sftpMkdir(connId, targetPath);
+        else await api.fsMkdir(targetPath);
+      } else if (prompt.mode === "mkfile") {
+        if (remote) await api.sftpWriteText(connId, targetPath, "");
+        else await api.fsWriteText(targetPath, "");
+      } else if (prompt.entry && name !== prompt.entry.name) {
+        if (remote) await api.sftpRename(connId, prompt.entry.path, targetPath);
+        else await api.fsRename(prompt.entry.path, targetPath);
+      }
       promptOpen = false;
       if (path === baseDir) await navigate(baseDir, { focus: name });
     } catch (err) {
@@ -702,7 +738,8 @@
     for (const en of targets) {
       try {
         // Sembolik bağ özyinelemeli silinmez: yalnızca bağ kaldırılır
-        await api.sftpRemove(connId, en.path, en.kind === "dir");
+        if (remote) await api.sftpRemove(connId, en.path, en.kind === "dir");
+        else await api.fsRemove(en.path, en.kind === "dir");
       } catch (err) {
         toast(`${en.name}: ${errorText(err)}`, "error");
       } finally {
@@ -1086,6 +1123,7 @@
 
   <!-- Liste -->
   <div
+    bind:this={scrollEl}
     class="min-h-0 flex-1 overflow-auto scroll-pt-7"
     role="presentation"
     onscroll={(e) => {

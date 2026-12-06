@@ -81,6 +81,78 @@ pub fn fs_list(path: String) -> CmdResult<Vec<FileEntry>> {
     Ok(entries)
 }
 
+fn require_abs(path: &str) -> CmdResult<&Path> {
+    let p = Path::new(path);
+    if !p.is_absolute() {
+        return Err("err.fs.absolute".into());
+    }
+    Ok(p)
+}
+
+fn is_root(p: &Path) -> bool {
+    p.parent().is_none()
+}
+
+#[tauri::command(async)]
+pub fn fs_mkdir(path: String) -> CmdResult<()> {
+    let p = require_abs(&path)?;
+    std::fs::create_dir(p).map_err(|e| crate::err!("err.fs.write", error = e))
+}
+
+#[tauri::command(async)]
+pub fn fs_rename(from: String, to: String) -> CmdResult<()> {
+    let src = require_abs(&from)?;
+    let dst = require_abs(&to)?;
+    if is_root(src) || is_root(dst) {
+        return Err("err.fs.invalidPath".into());
+    }
+    std::fs::rename(src, dst).map_err(|e| crate::err!("err.fs.write", error = e))
+}
+
+#[tauri::command(async)]
+pub fn fs_remove(path: String, recursive: bool) -> CmdResult<()> {
+    let p = require_abs(&path)?;
+    if is_root(p) {
+        return Err("err.fs.invalidPath".into());
+    }
+    let meta = std::fs::symlink_metadata(p).map_err(|e| crate::err!("err.fs.read", error = e))?;
+    if meta.is_dir() && !meta.file_type().is_symlink() {
+        if recursive {
+            std::fs::remove_dir_all(p).map_err(|e| crate::err!("err.fs.write", error = e))
+        } else {
+            std::fs::remove_dir(p).map_err(|e| crate::err!("err.fs.write", error = e))
+        }
+    } else {
+        std::fs::remove_file(p).map_err(|e| crate::err!("err.fs.write", error = e))
+    }
+}
+
+#[tauri::command(async)]
+pub fn fs_read_text(path: String) -> CmdResult<String> {
+    let p = require_abs(&path)?;
+    let bytes = crate::types::read_bytes_capped(p, crate::sftp::TEXT_LIMIT).map_err(|e| match e {
+        crate::types::ReadCappedErr::NotFile => "err.fs.invalidPath".to_string(),
+        crate::types::ReadCappedErr::TooBig => "err.sftp.tooBig".to_string(),
+        crate::types::ReadCappedErr::Io(io) => crate::err!("err.fs.read", error = io),
+    })?;
+    if bytes.contains(&0) {
+        return Err("err.sftp.notText".into());
+    }
+    String::from_utf8(bytes).map_err(|_| "err.sftp.notText".to_string())
+}
+
+#[tauri::command(async)]
+pub fn fs_write_text(path: String, content: String) -> CmdResult<()> {
+    let p = require_abs(&path)?;
+    if is_root(p) {
+        return Err("err.fs.invalidPath".into());
+    }
+    if content.len() as u64 > crate::sftp::TEXT_LIMIT {
+        return Err("err.sftp.tooBig".into());
+    }
+    std::fs::write(p, content.as_bytes()).map_err(|e| crate::err!("err.fs.write", error = e))
+}
+
 #[cfg(test)]
 mod tests {
     use std::time::Duration;
@@ -261,5 +333,29 @@ mod tests {
             let c = drives.iter().find(|d| d.name.eq_ignore_ascii_case(&sys)).expect("sistem sürücüsü");
             assert_eq!((c.kind, c.path.clone(), c.mtime, c.perms), (EntryKind::Dir, format!("{}\\", c.name), None, None));
         }
+    }
+
+    #[test]
+    fn local_crud_and_safety() {
+        let d = tempfile::tempdir().unwrap();
+        let sub = d.path().join("alt");
+        fs_mkdir(sub.display().to_string()).unwrap();
+        assert!(sub.is_dir());
+
+        let file = sub.join("not.txt");
+        fs_write_text(file.display().to_string(), "merhaba".into()).unwrap();
+        assert_eq!(fs_read_text(file.display().to_string()).unwrap(), "merhaba");
+
+        let renamed = sub.join("yeni.txt");
+        fs_rename(file.display().to_string(), renamed.display().to_string()).unwrap();
+        assert!(!file.exists() && renamed.is_file());
+
+        fs_remove(sub.display().to_string(), true).unwrap();
+        assert!(!sub.exists());
+
+        // Göreli yollar ve kök dizin silme reddedilir
+        assert_eq!(fs_mkdir("goreli".into()), Err("err.fs.absolute".into()));
+        #[cfg(unix)]
+        assert_eq!(fs_remove("/".into(), true), Err("err.fs.invalidPath".into()));
     }
 }

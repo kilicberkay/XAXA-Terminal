@@ -163,5 +163,9 @@
   "err.vault.rememberStale": "Der gespeicherte Tresorschlüssel passt nicht mehr (Passwort geändert oder Tresor zurückgesetzt). Er wurde entfernt; geben Sie Ihr Master-Passwort ein.",
   "err.vault.unknownFormat": "Dateiformat nicht erkannt oder mit dieser Version nicht kompatibel",
   "err.vault.wrongFilePassword": "Falsches Dateipasswort oder die Datei ist beschädigt",
-  "err.vault.wrongPassword": "Falsches Master-Passwort"
+  "err.vault.wrongPassword": "Falsches Master-Passwort",
+  "err.tray.noIcon": "Anwendungssymbol nicht gefunden.",
+  "err.vault.hostKeyNotFound": "Passender Host-Schlüssel nicht gefunden.",
+  "err.totp.invalidSecret": "Ungültiges TOTP-Geheimnis (Base32 oder otpauth://-URI erwartet).",
+  "err.totp.notFound": "Kein TOTP-Geheimnis für dieses Profil gespeichert."
 }

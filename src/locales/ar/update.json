@@ -27,5 +27,6 @@
   "update.installed": "تم تثبيت التحديث. أعد التشغيل لتطبيقه.",
   "update.close": "إغلاق",
   "update.restart": "إعادة التشغيل",
-  "update.install": "تنزيل وتثبيت"
+  "update.install": "تنزيل وتثبيت",
+  "update.ready": "تم تنزيل التحديث والتحقق منه. انقر على تثبيت."
 }

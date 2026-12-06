@@ -71,5 +71,10 @@
   "security.remember": "التذكر على هذا الجهاز",
   "security.rememberHelp": "يخزّن مفتاح الخزنة (وليس كلمة المرور) في سلسلة مفاتيح النظام (سلسلة مفاتيح macOS، مدير بيانات الاعتماد في Windows، Linux Secret Service). تُفتح الخزنة دون كلمة مرور عند بدء التطبيق، وبنقرة واحدة في شاشة القفل. يمكن لأي شخص لديه وصول إلى حسابك المسجَّل الدخول فتحها.",
   "security.rememberOn": "تم حفظ مفتاح الخزنة في سلسلة مفاتيح النظام",
-  "security.rememberOff": "تمت إزالة مفتاح الخزنة من سلسلة مفاتيح النظام"
+  "security.rememberOff": "تمت إزالة مفتاح الخزنة من سلسلة مفاتيح النظام",
+  "security.vaultLocation": "مجلد الخزنة (المزامنة)",
+  "security.vaultLocationHelp": "احفظ vault.xaxa في مجلد متزامن (Syncthing أو Nextcloud أو iCloud أو Git).",
+  "security.vaultLocationChoose": "اختر مجلدًا",
+  "security.vaultLocationReset": "الافتراضي",
+  "security.vaultLocationUpdated": "تم تحديث مجلد الخزنة."
 }

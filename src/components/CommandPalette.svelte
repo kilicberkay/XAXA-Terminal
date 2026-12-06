@@ -1,13 +1,19 @@
 <script lang="ts">
   import { tick } from "svelte";
   import {
+    activeTab,
     app,
+    closeTab,
+    duplicateTab,
     lockVault,
     openForwards,
     openLocal,
     openProfile,
     runSnippet,
     setMultiExec,
+    splitPane,
+    toggleSidePanel,
+    toggleZoom,
     type TabKind,
   } from "../lib/app.svelte";
   import { locale, t } from "../lib/i18n.svelte";
@@ -70,6 +76,7 @@
   }
 
   const allItems = $derived.by<PaletteItem[]>(() => {
+    if (!open) return [];
     const items: PaletteItem[] = [];
 
     const tabCat = tr("palette.tabs", "Open Tabs");
@@ -185,6 +192,62 @@
         run: () => lockVault(),
       },
     );
+
+    const cur = activeTab();
+    if (cur && (cur.kind === "local" || cur.kind === "ssh")) {
+      items.push(
+        {
+          id: "action:split-pane",
+          category: "action",
+          categoryLabel: actionCat,
+          label: t("settings.shortcutSplitPane"),
+          icon: "layout-grid",
+          shortcut: "Ctrl+Shift+D",
+          run: () => splitPane(cur),
+        },
+        {
+          id: "action:zoom-pane",
+          category: "action",
+          categoryLabel: actionCat,
+          label: t("settings.shortcutZoomPane"),
+          icon: "maximize",
+          shortcut: "Ctrl+Shift+Z",
+          run: () => toggleZoom(cur),
+        },
+      );
+    }
+    if (cur && cur.kind === "ssh") {
+      items.push({
+        id: "action:toggle-files",
+        category: "action",
+        categoryLabel: actionCat,
+        label: t("settings.shortcutTogglePanels"),
+        icon: "folder",
+        shortcut: "Ctrl+Shift+B",
+        run: () => toggleSidePanel(cur),
+      });
+    }
+    if (cur && cur.kind !== "forwards") {
+      items.push({
+        id: "action:dup-tab",
+        category: "action",
+        categoryLabel: actionCat,
+        label: t("tabMenu.duplicate"),
+        icon: "copy",
+        run: () => duplicateTab(cur),
+      });
+    }
+    if (cur) {
+      items.push({
+        id: "action:close-tab",
+        category: "action",
+        categoryLabel: actionCat,
+        label: t("tabMenu.close"),
+        icon: "x",
+        shortcut: "Ctrl+Shift+W",
+        run: () => closeTab(cur.id),
+      });
+    }
 
     return items;
   });
@@ -346,7 +409,9 @@
               class="flex cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm transition-colors {active
                 ? 'bg-primary-500/15 text-fg-strong'
                 : 'text-fg hover:bg-wash'}"
-              onmouseenter={() => (selected = i)}
+              onpointermove={(e) => {
+                if (e.movementX || e.movementY) selected = i;
+              }}
               onclick={(e) => execute(item, e.shiftKey)}
             >
               <Icon name={item.icon} size={15} class={active ? "text-link" : "text-muted"} />

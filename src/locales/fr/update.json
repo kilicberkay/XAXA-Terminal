@@ -24,5 +24,6 @@
   "update.installed": "Mise à jour installée. Redémarrez pour l’appliquer.",
   "update.close": "Fermer",
   "update.restart": "Redémarrer",
-  "update.install": "Télécharger et installer"
+  "update.install": "Télécharger et installer",
+  "update.ready": "Mise à jour téléchargée et vérifiée. Cliquez sur Installer."
 }

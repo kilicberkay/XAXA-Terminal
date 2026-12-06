@@ -23,5 +23,6 @@
   "update.installed": "Update installiert. Starten Sie neu, um es anzuwenden.",
   "update.close": "Schließen",
   "update.restart": "Neu starten",
-  "update.install": "Herunterladen und installieren"
+  "update.install": "Herunterladen und installieren",
+  "update.ready": "Update heruntergeladen und verifiziert. Zum Anwenden auf Installieren klicken."
 }

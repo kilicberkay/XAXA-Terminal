@@ -9,7 +9,7 @@ use russh::ChannelMsg;
 use russh_sftp::client::SftpSession;
 use russh_sftp::client::error::Error as SftpError;
 use russh_sftp::protocol::{FileAttributes, FileType, OpenFlags, StatusCode};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, Runtime, State, Window};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncSeekExt, AsyncWrite, AsyncWriteExt};
 use tokio::sync::OnceCell;
@@ -19,7 +19,7 @@ use crate::ssh::{self, SshState};
 use crate::types::{CmdResult, EntryKind, FileEntry};
 
 pub(crate) const TEXT_LIMIT: u64 = 5 * 1024 * 1024;
-const CHUNK: usize = 256 * 1024;
+const CHUNK: usize = 1024 * 1024;
 /// Klasör aktarımlarında bu boyutun altındaki dosyalar aynı SFTP oturumunda paralel aktarılır.
 const FOLDER_SMALL_MAX: u64 = 1024 * 1024;
 const FOLDER_WORKERS: usize = 6;
@@ -40,8 +40,11 @@ pub struct SftpState {
     up_limit: Limiter,
     /// Duraklatılan ya da hatayla biten aktarımın saklanan parçası (aktarım kimliğine göre); transfer_discard siler
     parts: Mutex<HashMap<String, Part>>,
+    /// Kalıcı sürdürme önbelleği (`<app_cache_dir>/sftp-parts.json`)
+    parts_file: Mutex<Option<PathBuf>>,
 }
 
+#[derive(Serialize, Deserialize, Clone)]
 enum Part {
     Local {
         target: PathBuf,
@@ -52,6 +55,54 @@ enum Part {
         target: String,
         path: String,
     },
+}
+
+impl SftpState {
+    fn persist_parts(&self) {
+        let Some(path) = self.parts_file.lock().unwrap().clone() else {
+            return;
+        };
+        let snapshot = self.parts.lock().unwrap().clone();
+        if snapshot.is_empty() {
+            let _ = std::fs::remove_file(&path);
+            return;
+        }
+        let Ok(json) = serde_json::to_vec(&snapshot) else {
+            return;
+        };
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let tmp = path.with_extension("json.tmp");
+        if std::fs::write(&tmp, &json).is_ok() {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600));
+            }
+            let _ = std::fs::rename(&tmp, &path);
+        }
+    }
+}
+
+/// Açılışta önceki oturumdan kalan yarım aktarım kayıtlarını yükler (diskte artık olmayan yerel parçaları temizler).
+pub fn init<R: Runtime>(app: &AppHandle<R>) {
+    let Ok(cache) = app.path().app_cache_dir() else {
+        return;
+    };
+    let path = cache.join("sftp-parts.json");
+    let st = app.state::<SftpState>();
+    *st.parts_file.lock().unwrap() = Some(path.clone());
+    if let Ok(bytes) = std::fs::read(&path)
+        && let Ok(mut map) = serde_json::from_slice::<HashMap<String, Part>>(&bytes)
+    {
+        map.retain(|_, p| match p {
+            Part::Local { path, .. } => path.is_file(),
+            Part::Remote { .. } => true,
+        });
+        *st.parts.lock().unwrap() = map;
+        st.persist_parts();
+    }
 }
 
 /// Paylaşılan hız sınırı: her parça, sıradaki boş zaman dilimini ayırır (birikmiş patlama yok).
@@ -1383,10 +1434,17 @@ pub async fn sftp_download(
                 let mut saved = parts.lock().unwrap();
                 if matches!(saved.get(id), Some(Part::Local { target, .. }) if target == lp) {
                     saved.remove(id)
+                } else if resume {
+                    let match_key = saved
+                        .iter()
+                        .find(|(_, p)| matches!(p, Part::Local { target, path } if target == lp && path.is_file()))
+                        .map(|(k, _)| k.clone());
+                    match_key.and_then(|k| saved.remove(&k))
                 } else {
                     None
                 }
             };
+            st.persist_parts();
             let (part, existed) = match saved {
                 Some(Part::Local { path, .. }) => (path, true),
                 _ => {
@@ -1486,6 +1544,7 @@ pub async fn sftp_download(
                                 path: part.clone(),
                             },
                         );
+                        st.persist_parts();
                         if let Some(prev) = prev {
                             cleanup_part(&ssh, st, prev, Some(PartRef::Local(&part))).await;
                         }
@@ -1729,10 +1788,17 @@ pub async fn sftp_upload(
                 let mut saved = parts.lock().unwrap();
                 if matches!(saved.get(id), Some(Part::Remote { target: prior, .. }) if prior == &target) {
                     saved.remove(id)
+                } else if resume {
+                    let match_key = saved
+                        .iter()
+                        .find(|(_, p)| matches!(p, Part::Remote { target: prior, .. } if prior == &target))
+                        .map(|(k, _)| k.clone());
+                    match_key.and_then(|k| saved.remove(&k))
                 } else {
                     None
                 }
             };
+            st.persist_parts();
             let mut kept = match saved {
                 Some(Part::Remote { path, .. }) => Some(path),
                 _ => None,
@@ -1759,6 +1825,7 @@ pub async fn sftp_upload(
                         path: path.clone(),
                     },
                 );
+                st.persist_parts();
                 if let Some(prev) = prev {
                     cleanup_part(&ssh, st, prev, Some(PartRef::Remote(conn, &path))).await;
                 }
@@ -2162,6 +2229,8 @@ pub fn transfer_rebind_conn(
             *conn_id = new_conn_id.clone();
         }
     }
+    drop(parts);
+    st.persist_parts();
     Ok(())
 }
 
@@ -2174,6 +2243,7 @@ pub async fn transfer_discard(
 ) -> CmdResult<()> {
     let part = st.parts.lock().unwrap().remove(&transfer_id);
     if let Some(part) = part {
+        st.persist_parts();
         cleanup_part(&ssh, &st, part, None).await;
     }
     Ok(())
@@ -2510,5 +2580,14 @@ mod tests {
         assert_eq!(encode_base64(b"fooba"), "Zm9vYmE=");
         assert_eq!(encode_base64(b"foobar"), "Zm9vYmFy");
         assert_eq!(encode_base64(&[0x00, 0xFF, 0x80]), "AP+A");
+    }
+
+    #[test]
+    fn shell_quote_neutralizes_injection_metachars() {
+        assert_eq!(shell_quote("plain"), "'plain'");
+        assert_eq!(shell_quote(""), "''");
+        assert_eq!(shell_quote("a'b"), "'a'\\''b'");
+        assert_eq!(shell_quote("$(id); `whoami` | cat"), "'$(id); `whoami` | cat'");
+        assert_eq!(shell_quote("line1\nrm -rf /"), "'line1\nrm -rf /'");
     }
 }

@@ -163,7 +163,7 @@ describe("SecuritySettings", () => {
       expect(modal("Ana parolayı değiştir").open).toBe(false);
       await openChange();
       expect(field("Mevcut ana parola").value).toBe("");
-      expect(ipc.calls).toEqual([]);
+      expect(ipc.calls.filter((c) => c.cmd !== "vault_location_get")).toEqual([]);
     });
   });
 
@@ -203,7 +203,7 @@ describe("SecuritySettings", () => {
       await fireEvent.click(screen.getByRole("button", { name: "Dışa aktar (şifreli)" }));
       await flush();
       expect(document.querySelector("dialog[open]")).toBeNull();
-      expect(ipc.calls).toEqual([]);
+      expect(ipc.calls.filter((c) => c.cmd !== "vault_location_get")).toEqual([]);
     });
 
     it("diyalog hatası bildirilir", async () => {

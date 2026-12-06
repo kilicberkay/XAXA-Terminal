@@ -65,5 +65,10 @@
   "security.remember": "Mémoriser sur cet appareil",
   "security.rememberHelp": "Enregistre la clé du coffre (pas votre mot de passe) dans le trousseau système (trousseau macOS, Gestionnaire d'identification Windows, Linux Secret Service). Le coffre s'ouvre sans mot de passe au démarrage de l'application et en un clic sur l'écran de verrouillage. Toute personne ayant accès à votre session ouverte peut l'ouvrir.",
   "security.rememberOn": "La clé du coffre est enregistrée dans le trousseau système",
-  "security.rememberOff": "La clé du coffre a été supprimée du trousseau système"
+  "security.rememberOff": "La clé du coffre a été supprimée du trousseau système",
+  "security.vaultLocation": "Dossier du coffre (Sync)",
+  "security.vaultLocationHelp": "Stockez vault.xaxa dans un dossier synchronisé (Syncthing, Nextcloud, iCloud, Git).",
+  "security.vaultLocationChoose": "Choisir un dossier",
+  "security.vaultLocationReset": "Par défaut",
+  "security.vaultLocationUpdated": "Dossier du coffre mis à jour."
 }

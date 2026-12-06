@@ -104,6 +104,9 @@ pub struct Payload {
     pub profiles: Vec<ProfileInput>,
     /// profil kimliği → parola/passphrase
     pub secrets: HashMap<String, Secret>,
+    /// profil kimliği → Base32 TOTP (2FA) sırrı
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub totp: HashMap<String, Secret>,
     /// OpenSSH known_hosts biçimi
     pub known_hosts: String,
     pub snippets: Vec<Snippet>,
@@ -115,6 +118,7 @@ impl Payload {
             version: PAYLOAD_VERSION,
             profiles: Vec::new(),
             secrets: HashMap::new(),
+            totp: HashMap::new(),
             known_hosts: String::new(),
             snippets: Vec::new(),
         }
@@ -385,6 +389,9 @@ fn merge(d: &mut Payload, incoming: &Payload) -> usize {
         if let Some(s) = incoming.secrets.get(&p.id) {
             d.secrets.insert(p.id.clone(), s.clone());
         }
+        if let Some(t) = incoming.totp.get(&p.id) {
+            d.totp.insert(p.id.clone(), t.clone());
+        }
         d.profiles.push(p);
     }
     // Çözülemeyen veya kurala uymayan atlama sunucusu bağlantısı kaldırılır.
@@ -493,23 +500,50 @@ struct Unlocked {
 
 pub struct Vault {
     config_dir: PathBuf,
+    /// Kasa dosyasının bulunduğu klasör (varsayılan `config_dir`; BYO senkronizasyon için özel klasör olabilir).
+    vault_dir: PathBuf,
     data_dir: PathBuf,
     /// Yeni anahtarlar için parametreler (açarken dosya başlığındakiler kullanılır)
     kdf: Kdf,
     open: Option<Unlocked>,
     fails: u32,
+    /// Son okunan/yazılan `vault.xaxa` değişiklik zamanı (Syncthing/Nextcloud dış değişiklik birleştirmesi için).
+    last_mtime: Option<std::time::SystemTime>,
+}
+
+const VAULT_DIR_POINTER: &str = "vault-dir.txt";
+
+#[derive(Serialize, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct VaultLocation {
+    pub dir: String,
+    pub is_custom: bool,
 }
 
 impl Vault {
     fn new(config_dir: PathBuf, data_dir: PathBuf, kdf: Kdf) -> Self {
-        Vault { config_dir, data_dir, kdf, open: None, fails: 0 }
+        let vault_dir = fs::read_to_string(config_dir.join(VAULT_DIR_POINTER))
+            .ok()
+            .map(|s| PathBuf::from(s.trim()))
+            .filter(|p| p.is_absolute() && p.is_dir())
+            .unwrap_or_else(|| config_dir.clone());
+        Vault { config_dir, vault_dir, data_dir, kdf, open: None, fails: 0, last_mtime: None }
     }
 
     fn path(&self) -> PathBuf {
-        self.config_dir.join("vault.xaxa")
+        self.vault_dir.join("vault.xaxa")
     }
     fn backup_path(&self) -> PathBuf {
-        self.config_dir.join("vault.xaxa.bak")
+        self.vault_dir.join("vault.xaxa.bak")
+    }
+    fn disk_mtime(&self) -> Option<std::time::SystemTime> {
+        fs::metadata(self.path()).ok().and_then(|m| m.modified().ok())
+    }
+    fn location(&self) -> VaultLocation {
+        VaultLocation {
+            dir: self.vault_dir.display().to_string(),
+            is_custom: self.vault_dir != self.config_dir,
+        }
     }
     fn legacy_profiles(&self) -> PathBuf {
         self.config_dir.join("profiles.json")
@@ -545,11 +579,25 @@ impl Vault {
     }
 
     /// Kopya üzerinde değiştirir; diske yazılamazsa bellekteki durum değişmez.
+    /// Dış senkronizasyon aracı (Syncthing/Nextcloud vb.) dosyayı güncellediyse yazmadan önce birleştirir.
     fn update<T>(&mut self, f: impl FnOnce(&mut Payload) -> CmdResult<T>) -> CmdResult<T> {
         let u = self.open.as_ref().ok_or(LOCKED)?;
         let mut next = u.data.clone();
+        if let Some(cur_mtime) = self.disk_mtime()
+            && self.last_mtime.is_some_and(|prev| cur_mtime > prev)
+            && let Ok(bytes) = fs::read(self.path())
+            && let Ok((_, external)) = unseal_with(
+                VAULT_MAGIC,
+                &bytes,
+                |_, _| Ok(u.sealer.key.clone()),
+                REMEMBER_STALE,
+            )
+        {
+            merge(&mut next, &external);
+        }
         let out = f(&mut next)?;
         self.write(&u.sealer, &next)?;
+        self.last_mtime = self.disk_mtime();
         if let Some(u) = self.open.as_mut() {
             u.data = next;
         }
@@ -610,6 +658,7 @@ impl Vault {
             Ok((sealer, data)) => {
                 self.open = Some(Unlocked { sealer, data });
                 self.fails = 0;
+                self.last_mtime = self.disk_mtime();
                 Ok(())
             }
             Err(e) => {
@@ -738,6 +787,51 @@ struct Global {
 }
 
 static GLOBAL: OnceLock<Global> = OnceLock::new();
+
+/// Kasanın bulunduğu klasörü döndürür (BYO senkronizasyon: Syncthing / Nextcloud / iCloud / Git).
+#[tauri::command]
+pub fn vault_location_get() -> CmdResult<VaultLocation> {
+    Ok(vault()?.location())
+}
+
+/// Kasa klasörünü özel bir klasöre taşır veya `None` ile varsayılana döndürür.
+/// Hedefte zaten bir `vault.xaxa` varsa kasa kilitlenir (kullanıcı senkronize kasayı parolasıyla açar).
+#[tauri::command(async)]
+pub fn vault_location_set(dir: Option<String>) -> CmdResult<VaultLocation> {
+    let mut v = vault()?;
+    let target_dir = match dir {
+        Some(d) if !d.trim().is_empty() => {
+            let p = PathBuf::from(d.trim());
+            if !p.is_absolute() || !p.is_dir() {
+                return Err("err.fs.invalidPath".into());
+            }
+            p
+        }
+        _ => v.config_dir.clone(),
+    };
+    if target_dir == v.vault_dir {
+        return Ok(v.location());
+    }
+    let target_vault = target_dir.join("vault.xaxa");
+    let src_vault = v.path();
+    let pointer = v.config_dir.join(VAULT_DIR_POINTER);
+    if target_dir == v.config_dir {
+        let _ = fs::remove_file(&pointer);
+    } else {
+        ensure_private_dir(&v.config_dir)?;
+        write_atomic(&pointer, target_dir.to_string_lossy().as_bytes())?;
+    }
+    if !target_vault.exists() && src_vault.exists() {
+        let bytes = fs::read(&src_vault).map_err(|e| crate::err!("err.vault.read", error = e))?;
+        write_atomic(&target_vault, &bytes)?;
+    } else if target_vault.exists() {
+        // Hedefte başka cihazdan gelen senkronize kasa var: kilitle ki kullanıcı o kasayı açsın.
+        v.lock();
+    }
+    v.vault_dir = target_dir;
+    v.last_mtime = v.disk_mtime();
+    Ok(v.location())
+}
 
 /// Uygulama kapanırken bellekteki kasa anahtarını ve verilerini temizler.
 pub fn lock_all() {
@@ -2077,7 +2171,7 @@ fn remove_known_host(text: &str, host: &str, fingerprint: &str) -> CmdResult<Str
     if removed {
         Ok(out)
     } else {
-        Err("Eşleşen sunucu anahtarı bulunamadı".into())
+        Err("err.vault.hostKeyNotFound".into())
     }
 }
 

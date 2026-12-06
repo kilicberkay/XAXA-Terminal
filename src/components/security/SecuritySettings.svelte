@@ -1,7 +1,7 @@
 <script lang="ts">
   import { tick } from "svelte";
   import { open as openFile, save as saveFile } from "@tauri-apps/plugin-dialog";
-  import { api } from "../../lib/api";
+  import { api, type VaultLocation } from "../../lib/api";
   import { loadProfiles, loadSnippets, lockVault, remember, setRemember } from "../../lib/app.svelte";
   import { has, rich, t } from "../../lib/i18n.svelte";
   import { newPasswordErrors } from "../../lib/password";
@@ -37,6 +37,41 @@
   let error = $state("");
 
   let rememberBusy = $state(false);
+  let vaultLoc = $state<VaultLocation | null>(null);
+  let locBusy = $state(false);
+
+  $effect(() => {
+    void api
+      .vaultLocationGet()
+      .then((loc) => (vaultLoc = loc))
+      .catch(() => {});
+  });
+
+  async function pickVaultDir(): Promise<void> {
+    const picked = await openFile({ directory: true, multiple: false, title: t("security.vaultLocationChoose") });
+    if (typeof picked !== "string") return;
+    locBusy = true;
+    try {
+      vaultLoc = await api.vaultLocationSet(picked);
+      toast(t("security.vaultLocationUpdated"), "success");
+    } catch (e) {
+      toast(errorText(e), "error");
+    } finally {
+      locBusy = false;
+    }
+  }
+
+  async function resetVaultDir(): Promise<void> {
+    locBusy = true;
+    try {
+      vaultLoc = await api.vaultLocationSet(null);
+      toast(t("security.vaultLocationUpdated"), "success");
+    } catch (e) {
+      toast(errorText(e), "error");
+    } finally {
+      locBusy = false;
+    }
+  }
   async function toggleRemember(e: Event): Promise<void> {
     const el = e.currentTarget as HTMLInputElement;
     const on = el.checked;
@@ -195,6 +230,28 @@
     <button type="button" class="btn" onclick={pickExport}><Icon name="download" size={14} />{t("security.exportButton")}</button>
     <button type="button" class="btn" onclick={pickImport}><Icon name="upload" size={14} />{t("security.importTitle")}</button>
   </div>
+
+  {#if vaultLoc}
+    <div class="space-y-2 rounded-lg border border-line p-3" role="group" aria-labelledby="{uid}-loc">
+      <div class="flex items-start justify-between gap-3">
+        <div class="min-w-0">
+          <p class="text-sm font-medium text-fg" id="{uid}-loc">{t("security.vaultLocation")}</p>
+          <p class="help mt-0.5">{t("security.vaultLocationHelp")}</p>
+          <p class="mt-1 truncate font-mono text-xs text-fg-2" dir="ltr" title={vaultLoc.dir}>{vaultLoc.dir}</p>
+        </div>
+        <div class="flex shrink-0 gap-1.5">
+          <button type="button" class="btn btn-sm" disabled={locBusy} onclick={pickVaultDir}>
+            <Icon name="folder" size={13} />{t("security.vaultLocationChoose")}
+          </button>
+          {#if vaultLoc.isCustom}
+            <button type="button" class="btn btn-ghost btn-sm" disabled={locBusy} onclick={resetVaultDir}>
+              {t("security.vaultLocationReset")}
+            </button>
+          {/if}
+        </div>
+      </div>
+    </div>
+  {/if}
 
   <div class="rounded-lg border border-red-300 p-3 dark:border-red-900" role="group" aria-labelledby="{uid}-danger">
     <h4 id="{uid}-danger" class="text-sm font-semibold text-danger">{t("security.dangerZone")}</h4>

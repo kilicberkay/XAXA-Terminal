@@ -12,5 +12,7 @@
   "tabs.multiExec": "Multi-eksekusi",
   "tabs.forwards": "Penerusan port",
   "tabs.broadcasting": "Eksekusi ganda aktif",
-  "tabs.activity": "Aktivitas baru"
+  "tabs.activity": "Aktivitas baru",
+  "tabs.confirmCloseTitle": "Tutup sesi aktif?",
+  "tabs.confirmCloseBody": "Sesi terminal atau SSH masih berjalan. Tetap tutup?"
 }

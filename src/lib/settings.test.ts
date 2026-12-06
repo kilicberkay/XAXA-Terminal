@@ -44,6 +44,16 @@ const DEFAULTS = {
   confirmMultilinePaste: true,
   osc52Clipboard: "off",
   defaultShell: "",
+  startMinimized: false,
+  autoDownloadUpdates: false,
+  notifyBell: false,
+  notifyTransfer: true,
+  notifyDisconnect: true,
+  confirmCloseTab: false,
+  macOptionIsMeta: false,
+  lineHeight: 1.2,
+  screenReaderMode: false,
+  bellStyle: "none",
 };
 
 beforeEach(() => {
@@ -95,6 +105,16 @@ describe("yükleme", () => {
       confirmMultilinePaste: false,
       osc52Clipboard: "write",
       defaultShell: "wsl:Ubuntu 24.04",
+      startMinimized: true,
+      autoDownloadUpdates: true,
+      notifyBell: true,
+      notifyTransfer: false,
+      notifyDisconnect: false,
+      confirmCloseTab: true,
+      macOptionIsMeta: true,
+      lineHeight: 1.5,
+      screenReaderMode: true,
+      bellStyle: "visual",
     };
     expect({ ...(await load(v)).settings }).toEqual(v);
   });

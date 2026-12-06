@@ -240,9 +240,14 @@ describe("SSH (gerçek OpenSSH sunucusu)", { skip: skipSsh }, () => {
     await dialog.findElement(By.css("input")).sendKeys(dir);
     await dialog.findElement(By.xpath('.//button[normalize-space()="Oluştur"]')).click();
     await visible(d, By.xpath(`//table[@aria-label="Uzak dosya listesi"]//span[normalize-space()="${dir}"]`));
-    // Temizlik: klasör kabuktan silinir; çıktı da silmenin gerçekten olduğunu doğrular
-    await h.typeInTerminal(d, `rmdir ${dir} && printf 'silindi-%s\\n' 42\n`);
-    assert.ok(await h.searchTerminal(d, "silindi-42", 30_000));
+    // Temizlik: klasör kabuktan silinir; diyalog kapanışı sonrası odak oturana kadar yeniden dene
+    await waitFor(
+      async () => {
+        await h.typeInTerminal(d, `rmdir ${dir} 2>/dev/null; printf 'silindi-%s\\n' 42\n`);
+        return h.searchTerminal(d, "silindi-42", 3000).catch(() => null);
+      },
+      { timeout: 30_000, interval: 0, message: 'terminalde "silindi-42"' },
+    );
   });
 
   step("SFTP çift panelinde fareyle yükleme ve indirme", async (context) => {

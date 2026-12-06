@@ -89,6 +89,8 @@
               : t("update.downloadingPercent", { percent: fmtNumber(updates.progress, { style: "percent" }) })}
           </p>
         </div>
+      {:else if updates.phase === "ready"}
+        <p class="text-xs text-success" role="status">{t("update.ready")}</p>
       {:else if updates.phase === "installed"}
         <p class="text-xs text-success" role="status">{t("update.installed")}</p>
       {/if}

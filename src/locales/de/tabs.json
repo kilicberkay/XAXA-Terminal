@@ -12,5 +12,7 @@
   "tabs.multiExec": "Multi-Exec",
   "tabs.forwards": "Portweiterleitung",
   "tabs.broadcasting": "Mehrfachausführung aktiv",
-  "tabs.activity": "Neue Aktivität"
+  "tabs.activity": "Neue Aktivität",
+  "tabs.confirmCloseTitle": "Aktive Sitzung schließen?",
+  "tabs.confirmCloseBody": "Eine aktive Terminal- oder SSH-Sitzung läuft noch. Trotzdem schließen?"
 }

@@ -1,7 +1,7 @@
 import { fireEvent, render, screen } from "@testing-library/svelte";
 import { tick } from "svelte";
 import { describe, expect, it, vi } from "vitest";
-import { expectAccessibleNames } from "../test-utils";
+import { expectAccessibleNames } from "./test-utils";
 import ContextMenu, { type MenuItem } from "./ContextMenu.svelte";
 
 function setup(extra: Partial<MenuItem>[] = []) {
