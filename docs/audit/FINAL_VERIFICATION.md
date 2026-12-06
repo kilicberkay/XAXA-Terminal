@@ -14,7 +14,7 @@
 | `cargo clippy --all-targets --locked -D warnings` | temiz |
 | `cargo test --lib -- --include-ignored --test-threads=1` (Xvfb; süreç içi SSH/SFTP/FTP e2e dahil) | 285 / 285 geçti |
 | `tauri build --no-bundle` (release) | geçti; ikili 14 071 744 bayt |
-| UI Selenium (`e2e-ui/`, yerel, Docker sshd olmadan) | bkz. aşağı |
+| UI Selenium (`e2e-ui/`, yerel, Docker sshd olmadan) | İlk açılış, kilit, yerel terminal ve sürücü testi geçti. Profil CRUD adımı "Diğer işlemler" tıklamasında WebDriver yanıt vermeden takıldı; sonraki adımlar iptal oldu. **Aynı takılma v0.9.0 (`d0270e3`) debug ikilisinde de birebir oluştu**, yani regresyon değil (CI-04). Bağlam menüsü değişikliği geri alınınca da takıldı. CI'daki `ui-e2e` koşusu esas alınacak. |
 
 ## Kapatılan Codex açıkları
 
@@ -57,4 +57,4 @@
 - **PTY-01 xterm'in özel bir alanına dayanıyor:** `_core.coreService.onUserInput`.
 - **`stored_secret` protokole bakmıyor.** Önceden var olan durum, ayrıntı [MAINTAINABILITY_REPORT](MAINTAINABILITY_REPORT.md) öneri 5.
 - **PERF-01:** PTY'yi açık tutan arka plan süreci okuyucu iş parçacığını yaşatır.
-- **Selenium profil CRUD adımı (CI-04)** daha önce aralıklı zaman aşımı verdi.
+- **Selenium profil CRUD adımı (CI-04):** Bu makinede v0.9.0 dahil her koşuda takılıyor; kök neden bulunmadı (WebKitWebDriver tıklama çağrısı dönmüyor).
