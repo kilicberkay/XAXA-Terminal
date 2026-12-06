@@ -9,6 +9,7 @@
     openLocal,
     openProfile,
     openSerial,
+    profileTarget,
     quickConnect,
     runSnippet,
     toggleFavorite,
@@ -89,17 +90,9 @@
     return null;
   }
 
-  const DEFAULT_PORT: Record<string, number> = { ssh: 22, ftp: 21, ftpes: 21, ftps: 990, telnet: 23 };
   const isSshProfile = (p: Profile): boolean => !p.protocol || p.protocol === "ssh";
   const isFtpProfile = (p: Profile): boolean =>
     p.protocol === "ftp" || p.protocol === "ftps" || p.protocol === "ftpes";
-
-  function profileSubtitle(p: Profile): string {
-    const proto = p.protocol ?? "ssh";
-    const defPort = DEFAULT_PORT[proto] ?? 22;
-    const hostPort = p.port !== defPort ? `${p.host}:${p.port}` : p.host;
-    return p.username ? `${p.username}@${hostPort}` : hostPort;
-  }
 
   function jumpTitle(jumpId: string): string {
     const target = app.profiles.find((x) => x.id === jumpId)?.name;
@@ -426,7 +419,7 @@
                       </span>
                     {/if}
                   </span>
-                  <span class="block truncate font-mono text-[11px] leading-4 text-muted" dir="ltr">{profileSubtitle(p)}</span>
+                  <span class="block truncate font-mono text-[11px] leading-4 text-muted" dir="ltr">{profileTarget(p)}</span>
                 </span>
               </button>
               <!-- Arka plan satırın rengiyle aynı (yüzey + seçim/üzerine gelme tonu); sol kenar maskeyle solar -->

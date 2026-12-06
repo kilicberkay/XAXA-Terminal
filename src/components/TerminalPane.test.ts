@@ -178,6 +178,44 @@ describe("TerminalPane — giriş ve çıkış", () => {
     expect(ipc.argsOf("term_write")).toEqual([{ termId: "t1", data: "ls -la\r" }]);
   });
 
+  it("ham fare raporunun baytlarını yalnızca kaynak terminale gönderir", async () => {
+    const { ipc, term } = await mountLocal();
+    const source = app.tabs.at(-1)!;
+    openLocal(null);
+    const peer = app.tabs.at(-1)!.panes[0];
+    peer.termId = "t2";
+    app.activeId = source.id;
+    setMultiExec(true);
+    peer.joined = true;
+
+    term.reportBinary(String.fromCharCode(0x7f, 0x9d, 0xff));
+    await flush();
+
+    expect(ipc.argsOf("term_write_raw")).toEqual([{ termId: "t1", data: [0x7f, 0x9d, 0xff] }]);
+    expect(ipc.called("term_write")).toBe(false);
+  });
+
+  it("kullanıcı girdisini gruba, otomatik yanıtı kaynak terminale gönderir", async () => {
+    const { ipc, term } = await mountLocal();
+    const sourceTab = app.tabs.at(-1)!;
+    openLocal(null);
+    const peer = app.tabs.at(-1)!.panes[0];
+    peer.termId = "t2";
+    app.activeId = sourceTab.id;
+    setMultiExec(true);
+    peer.joined = true;
+
+    term.reply("yanıt");
+    term.type("girdi");
+    await flush();
+
+    expect(ipc.argsOf("term_write")).toEqual([
+      { termId: "t1", data: "yanıt" },
+      { termId: "t1", data: "girdi" },
+      { termId: "t2", data: "girdi" },
+    ]);
+  });
+
   it("boyut değişince (60 ms sonra) term_resize gönderilir; aynı boyut tekrar gönderilmez", async () => {
     vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(800);
     vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(600);
@@ -195,6 +233,26 @@ describe("TerminalPane — giriş ve çıkış", () => {
     resizeCallbacks.forEach((cb) => cb());
     await advance(100);
     expect(ipc.argsOf("term_resize")).toHaveLength(1);
+  });
+
+  it("terminal açılırken değişen boyutu açılıştan sonra PTY'ye gönderir", async () => {
+    vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(800);
+    vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(600);
+    let resolveOpen!: (id: string) => void;
+    const opening = new Promise<string>((resolve) => { resolveOpen = resolve; });
+    const { ipc, term } = await mountLocal({ local_open: () => opening });
+    expect(ipc.argsOf("local_open")).toEqual([expect.objectContaining({ cols: 80, rows: 24 })]);
+
+    vi.useFakeTimers();
+    Object.assign(fitSize, { cols: 120, rows: 40 });
+    resizeCallbacks.forEach((cb) => cb());
+    await advance(60);
+    expect(term.cols).toBe(120);
+    expect(ipc.called("term_resize")).toBe(false);
+
+    resolveOpen("t1");
+    await advance(60);
+    expect(ipc.argsOf("term_resize")).toEqual([{ termId: "t1", cols: 120, rows: 40 }]);
   });
 
   it("SSH sekmesinde kabuk bağlantı üzerinde ssh_open_shell ile açılır", async () => {

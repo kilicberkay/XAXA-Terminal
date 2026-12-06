@@ -876,6 +876,24 @@ describe("çoklu komut ve girdi", () => {
     expect(p3.joined).toBe(false);
   });
 
+  it("yakınlaştırma sırasında gizlenen bölmeye çoklu komut göndermez", async () => {
+    a.openLocal(null);
+    const t = tab();
+    a.setLayout(t, { cols: 2, rows: 1 });
+    const [p1, p2] = t.panes;
+    a.setPaneTerm(p1, "t1");
+    a.setPaneTerm(p2, "t2");
+    a.setMultiExec(true);
+
+    t.zoomed = p1.id;
+    a.focusAdjacentPane(t, 1);
+    expect(t.focusedPane).toBe(p1.id);
+    a.sendInput(p1, "deneme");
+    await settle();
+    expect(writes()).toEqual([["t1", "deneme"]]);
+    expect(a.joinedCount()).toBe(1);
+  });
+
   it("runSnippet: {{değişken}} değerleri sorulur; iptalde hiçbir şey gönderilmez", async () => {
     threePanes();
     const run = a.runSnippet("systemctl restart {{svc}} && journalctl -u {{svc}}", true, "Yeniden başlat");
@@ -1013,6 +1031,25 @@ describe("oturum kaydı", () => {
     await a.startSessionLog(tab(), p, false);
     expect(p.logging).toBe(false);
     expect(lastToast()).toMatchObject({ kind: "error", message: "Kayıt başlatılamadı: izin yok" });
+  });
+
+  it("kayıt başlatılırken terminal değişirse eski kaydı durdurur", async () => {
+    a.openLocal(null);
+    const p = tab().panes[0];
+    a.setPaneTerm(p, "t1");
+    a.io.handlers["plugin:dialog|save"] = () => "/k.log";
+    const pending = deferred<void>();
+    a.io.handlers.session_log_start = () => pending.promise;
+    const starting = a.startSessionLog(tab(), p, false);
+    await settle();
+    expect(a.io.of("session_log_start")).toHaveLength(1);
+
+    a.setPaneTerm(p, "t2");
+    pending.resolve();
+    await starting;
+
+    expect(p.logging).toBe(false);
+    expect(a.io.of("session_log_stop")).toEqual([{ termId: "t1" }]);
   });
 
   it("stopSessionLog yalnızca kayıttayken durdurur; hata bildirilir", async () => {

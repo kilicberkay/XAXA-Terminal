@@ -202,6 +202,10 @@ export interface SshClosedEvent {
   connId: string;
   reason: string | null;
 }
+export interface FtpClosedEvent {
+  connId: string;
+  reason: string;
+}
 export interface TransferProgressEvent {
   transferId: string;
   done: number;
@@ -218,6 +222,8 @@ export const onTermExit = (cb: (e: TermExitEvent) => void): Promise<UnlistenFn> 
   listen<TermExitEvent>("term-exit", (e) => cb(e.payload));
 export const onSshClosed = (cb: (e: SshClosedEvent) => void): Promise<UnlistenFn> =>
   listen<SshClosedEvent>("ssh-closed", (e) => cb(e.payload));
+export const onFtpClosed = (cb: (e: FtpClosedEvent) => void): Promise<UnlistenFn> =>
+  listen<FtpClosedEvent>("ftp-closed", (e) => cb(e.payload));
 export const onTransferProgress = (cb: (e: TransferProgressEvent) => void): Promise<UnlistenFn> =>
   listen<TransferProgressEvent>("transfer-progress", (e) => cb(e.payload));
 export const onForwardClosed = (cb: (e: ForwardClosedEvent) => void): Promise<UnlistenFn> =>
@@ -364,6 +370,7 @@ export const api = {
   sshOpenShell: (connId: string, cols: number, rows: number, onOutput: TermOutput) =>
     invoke<string>("ssh_open_shell", { connId, cols, rows, onData: outputChannel(onOutput) }),
   termWrite: (termId: string, data: string) => invoke<void>("term_write", { termId, data }),
+  termWriteRaw: (termId: string, data: number[]) => invoke<void>("term_write_raw", { termId, data }),
   termResize: (termId: string, cols: number, rows: number) => invoke<void>("term_resize", { termId, cols, rows }),
   termClose: (termId: string) => invoke<void>("term_close", { termId }),
 
