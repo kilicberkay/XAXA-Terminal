@@ -530,15 +530,16 @@ async fn apply_metadata_recursive(
     let mut touched = 1usize;
     while let Some(dir) = dirs.get(i).cloned() {
         i += 1;
-        let entries = match s.read_dir(&dir).await {
-            Ok(r) => r,
-            // Şu an okunamayan klasöre izin veren mod uygulanınca okunabilir hale gelir.
-            Err(SftpError::Status(_)) => {
-                s.set_metadata(&dir, attrs.clone()).await.map_err(err)?;
-                s.read_dir(&dir).await.map_err(err)?
-            }
-            Err(e) => return Err(err(e)),
-        };
+        // Gezinme için sahibine geçici rwx (son geçişte tam mod konur): OpenSSH, x izni olmayan
+        // klasörde girdileri hata vermeden listeden düşürür.
+        if let Some(m) = attrs.permissions {
+            let open = FileAttributes {
+                permissions: Some(m | 0o700),
+                ..Default::default()
+            };
+            s.set_metadata(&dir, open).await.map_err(err)?;
+        }
+        let entries = s.read_dir(&dir).await.map_err(err)?;
         for e in entries {
             let name = e.file_name();
             if name.contains('\u{fffd}') {

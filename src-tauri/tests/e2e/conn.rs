@@ -568,6 +568,10 @@ async fn ssh_copy_id_appends_once() {
     let copy = |c: &str, p: &str| crate::keygen::ssh_copy_id(app().state(), c.into(), p.into());
 
     for b in backends().await {
+        // Harici OpenSSH kabında authorized_keys salt okunur bağlanır; yalnız süreç içi sunucu
+        if b.server.is_none() {
+            continue;
+        }
         let c = connect_ok(&req(&b)).await;
         let s = Sftp(c.clone());
         let ssh_dir = format!("{}/.ssh", s.home().await.trim_end_matches('/'));
