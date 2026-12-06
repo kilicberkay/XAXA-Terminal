@@ -192,12 +192,14 @@ pub fn finished<R: Runtime>(app: &AppHandle<R>, id: &str, code: Option<i32>) {
     let _ = app.emit("term-exit", TermExit { term_id: id, code });
 }
 
-#[tauri::command(async)]
+// Yazma komutları senkron: ana iş parçacığında geliş sırasıyla çalışır. `async` olunca her tuş ayrı işçide
+// koşar ve ardışık tuşlar yer değiştirebilir ("e2e" → "ee2"). Tüm `write` uygulamaları `try_send`, bloklamaz.
+#[tauri::command]
 pub fn term_write(terms: State<'_, Terminals>, term_id: String, data: String) -> CmdResult<()> {
     terms.get(&term_id)?.write(data.as_bytes())
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 pub fn term_write_raw(
     terms: State<'_, Terminals>,
     term_id: String,
