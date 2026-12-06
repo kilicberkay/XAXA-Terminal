@@ -163,5 +163,9 @@
   "err.vault.rememberStale": "La clave de bóveda guardada ya no coincide (se cambió la contraseña o se restableció la bóveda). Se eliminó; introduce tu contraseña maestra.",
   "err.vault.unknownFormat": "Formato de archivo no reconocido o incompatible con esta versión",
   "err.vault.wrongFilePassword": "Contraseña del archivo incorrecta o archivo dañado",
-  "err.vault.wrongPassword": "Contraseña maestra incorrecta"
+  "err.vault.wrongPassword": "Contraseña maestra incorrecta",
+  "err.tray.noIcon": "Icono de la aplicación no encontrado.",
+  "err.vault.hostKeyNotFound": "No se encontró la clave de host coincidente.",
+  "err.totp.invalidSecret": "Secreto TOTP no válido (se espera Base32 o URI otpauth://).",
+  "err.totp.notFound": "No hay secreto TOTP guardado para este perfil."
 }

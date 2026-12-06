@@ -163,5 +163,9 @@
   "err.vault.rememberStale": "The stored vault key no longer matches (the password was changed or the vault was reset). It was removed; enter your master password.",
   "err.vault.unknownFormat": "File format not recognized or incompatible with this version",
   "err.vault.wrongFilePassword": "Wrong file password or the file is corrupt",
-  "err.vault.wrongPassword": "Wrong master password"
+  "err.vault.wrongPassword": "Wrong master password",
+  "err.tray.noIcon": "Application icon not found.",
+  "err.vault.hostKeyNotFound": "Matching host key not found.",
+  "err.totp.invalidSecret": "Invalid TOTP secret (expected Base32 or otpauth:// URI).",
+  "err.totp.notFound": "No TOTP secret saved for this profile."
 }

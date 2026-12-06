@@ -41,6 +41,8 @@
       aria-live={item.kind === "error" ? "assertive" : "polite"}
       onpointerenter={() => pauseToast(item.id)}
       onpointerleave={() => resumeToast(item.id)}
+      onfocusin={() => pauseToast(item.id)}
+      onfocusout={() => resumeToast(item.id)}
     >
       <Icon
         name={item.kind === "error" ? "alert" : item.kind === "success" ? "check" : "info"}

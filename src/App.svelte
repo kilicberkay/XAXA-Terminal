@@ -84,6 +84,10 @@
     });
   });
 
+  $effect(() => {
+    api.setStartMinimized(settings.startMinimized).catch(() => {});
+  });
+
   // Otomatik kilit: pencerede (xterm dahil) son klavye/fare/dokunma etkinliği
   let lastActivity = Date.now();
   const touch = () => (lastActivity = Date.now());

@@ -22,5 +22,6 @@
   "update.installed": "Pembaruan terpasang. Mulai ulang untuk menerapkannya.",
   "update.close": "Tutup",
   "update.restart": "Mulai ulang",
-  "update.install": "Unduh dan pasang"
+  "update.install": "Unduh dan pasang",
+  "update.ready": "Pembaruan diunduh dan diverifikasi. Klik Pasang."
 }

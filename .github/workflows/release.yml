@@ -62,9 +62,16 @@ jobs:
           workspaces: src-tauri
 
       - run: npm ci
+      - run: npm audit --omit=dev --audit-level=moderate
       - run: npm run check
       - run: npm test
       - run: npm run build
+
+      - name: cargo deny
+        uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          manifest-path: src-tauri/Cargo.toml
+          arguments: --config src-tauri/deny.toml
 
       - name: Rust kalite kapısı
         working-directory: src-tauri

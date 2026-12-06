@@ -1311,6 +1311,26 @@ async fn connect_agent() -> Result<DynAgent, russh::keys::Error> {
 }
 
 #[tauri::command]
+pub async fn ssh_default_keys(app: AppHandle) -> CmdResult<Vec<String>> {
+    let Ok(home) = app.path().home_dir() else {
+        return Ok(Vec::new());
+    };
+    blocking(move || {
+        let ssh_dir = home.join(".ssh");
+        let candidates = ["id_ed25519", "id_ecdsa", "id_rsa", "id_ed25519_sk", "id_ecdsa_sk"];
+        let mut found = Vec::new();
+        for name in candidates {
+            let p = ssh_dir.join(name);
+            if p.is_file() {
+                found.push(p.display().to_string());
+            }
+        }
+        Ok(found)
+    })
+    .await
+}
+
+#[tauri::command]
 pub async fn ssh_trust_host_key(
     state: State<'_, SshState>,
     host: String,
@@ -1461,7 +1481,8 @@ async fn shell_reader(
             return true;
         }
         crate::session_log::tee(&id, buf);
-        on_data.send(InvokeResponseBody::Raw(std::mem::take(buf))).is_ok()
+        let chunk = std::mem::replace(buf, Vec::with_capacity(FLUSH_MAX_BYTES));
+        on_data.send(InvokeResponseBody::Raw(chunk)).is_ok()
     };
 
     loop {

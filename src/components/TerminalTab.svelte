@@ -30,7 +30,7 @@
   import { isRtl, t } from "../lib/i18n.svelte";
   import { settings } from "../lib/settings.svelte";
   import { errorText, toast } from "../lib/toast.svelte";
-  import ContextMenu, { type MenuItem } from "./fm/ContextMenu.svelte";
+  import ContextMenu, { type MenuItem } from "./ContextMenu.svelte";
   import FileManager from "./FileManager.svelte";
   import Icon from "./Icon.svelte";
   import LayoutPicker from "./LayoutPicker.svelte";

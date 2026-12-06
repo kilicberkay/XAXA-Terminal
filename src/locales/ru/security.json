@@ -67,5 +67,10 @@
   "security.remember": "Запомнить на этом устройстве",
   "security.rememberHelp": "Хранит ключ хранилища (не пароль) в системной связке ключей (Связка ключей macOS, Диспетчер учётных данных Windows, Linux Secret Service). Хранилище открывается без пароля при запуске приложения и одним нажатием на экране блокировки. Любой, у кого есть доступ к вашей открытой учётной записи, сможет его открыть.",
   "security.rememberOn": "Ключ хранилища сохранён в системной связке ключей",
-  "security.rememberOff": "Ключ хранилища удалён из системной связки ключей"
+  "security.rememberOff": "Ключ хранилища удалён из системной связки ключей",
+  "security.vaultLocation": "Папка хранилища (Синхронизация)",
+  "security.vaultLocationHelp": "Храните vault.xaxa в синхронизируемой папке (Syncthing, Nextcloud, iCloud, Git).",
+  "security.vaultLocationChoose": "Выбрать папку",
+  "security.vaultLocationReset": "По умолчанию",
+  "security.vaultLocationUpdated": "Папка хранилища обновлена."
 }

@@ -2,6 +2,7 @@
 import { untrack } from "svelte";
 import { api, onTransferProgress } from "./api";
 import { t as tr } from "./i18n.svelte";
+import { notifyTransfer } from "./notify";
 import { settings } from "./settings.svelte";
 import { errorText, toast } from "./toast.svelte";
 
@@ -125,6 +126,7 @@ async function run(t: Transfer): Promise<void> {
     else await api.sftpDownload(t.connId, t.from, t.to, t.id, t.resume);
     t.status = "done";
     if (t.total) t.done = t.total;
+    notifyTransfer(t.name, tr("settings.notifyTransfer"));
   } catch (e) {
     if (cancelRequested.has(t.id)) {
       if (pauseRequested.has(t.id) || e === PAUSED) discard(t.id);

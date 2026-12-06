@@ -1,10 +1,12 @@
 <script lang="ts">
+  import { disable as disableAutostart, enable as enableAutostart, isEnabled as isAutostartEnabled } from "@tauri-apps/plugin-autostart";
   import { open as openFile } from "@tauri-apps/plugin-dialog";
   import { version } from "../../package.json";
   import { app } from "../lib/app.svelte";
   import { AVAILABLE, has, rich, t } from "../lib/i18n.svelte";
   import { detectLocale, LOCALES } from "../lib/locales";
   import {
+    BELL_STYLES,
     clamp,
     cleanEditor,
     MAX_EDITOR_LEN,
@@ -31,7 +33,31 @@
   const THEMES: Theme[] = ["light", "dark", "system"];
   const CURSORS: CursorStyle[] = ["block", "bar", "underline"];
   const SWITCHES = ["cursorBlink", "copyOnSelect"] as const;
-  const SESSION_SWITCHES = ["restoreTabs", "autoReconnect"] as const;
+  const SESSION_SWITCHES = ["restoreTabs", "autoReconnect", "confirmCloseTab"] as const;
+  const NOTIFY_SWITCHES = ["notifyDisconnect", "notifyTransfer", "notifyBell"] as const;
+  const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent);
+  let autostart = $state(false);
+  let autostartBusy = $state(false);
+
+  $effect(() => {
+    if (!app.settingsOpen) return;
+    void isAutostartEnabled()
+      .then((v) => (autostart = v))
+      .catch(() => {});
+  });
+
+  async function toggleAutostart(next: boolean): Promise<void> {
+    autostartBusy = true;
+    try {
+      if (next) await enableAutostart();
+      else await disableAutostart();
+      autostart = next;
+    } catch (e) {
+      toast(errorText(e), "error");
+    } finally {
+      autostartBusy = false;
+    }
+  }
 
   const SCHEME_LABELS: Record<TerminalScheme, string> = {
     default: "Default",
@@ -243,11 +269,61 @@
                 bind:checked={settings.closeToTray}
               />
             </div>
+            <div class="flex items-start justify-between gap-4">
+              <div>
+                <label class="text-sm text-fg" for="st-autostart">{tr("settings.autostart", "Launch on system startup")}</label>
+                <p id="st-autostart-help" class="help">{tr("settings.autostartHelp", "Start XAXA Terminal automatically when you log in.")}</p>
+              </div>
+              <input
+                id="st-autostart"
+                type="checkbox"
+                class="switch mt-0.5"
+                role="switch"
+                aria-describedby="st-autostart-help"
+                disabled={autostartBusy}
+                checked={autostart}
+                onchange={(e) => void toggleAutostart(e.currentTarget.checked)}
+              />
+            </div>
+            <div class="flex items-start justify-between gap-4">
+              <div>
+                <label class="text-sm text-fg" for="st-start-minimized">{tr("settings.startMinimized", "Start minimized to tray")}</label>
+                <p id="st-start-minimized-help" class="help">{tr("settings.startMinimizedHelp", "Keep the window hidden in the system tray on automatic startup.")}</p>
+              </div>
+              <input
+                id="st-start-minimized"
+                type="checkbox"
+                class="switch mt-0.5"
+                role="switch"
+                aria-describedby="st-start-minimized-help"
+                bind:checked={settings.startMinimized}
+              />
+            </div>
           </section>
 
           <section class="space-y-3 pt-5" aria-labelledby="st-h-sessions">
             <h3 id="st-h-sessions" class="text-sm font-semibold text-fg-strong">{t("settings.sessions")}</h3>
             {#each SESSION_SWITCHES as key (key)}
+              <div class="flex items-start justify-between gap-4">
+                <div>
+                  <label class="text-sm text-fg" for="st-{key}">{t(`settings.${key}`)}</label>
+                  <p id="st-{key}-help" class="help">{t(`settings.${key}Help`)}</p>
+                </div>
+                <input
+                  id="st-{key}"
+                  type="checkbox"
+                  class="switch mt-0.5"
+                  role="switch"
+                  aria-describedby="st-{key}-help"
+                  bind:checked={settings[key]}
+                />
+              </div>
+            {/each}
+          </section>
+
+          <section class="space-y-3 pt-5" aria-labelledby="st-h-notify">
+            <h3 id="st-h-notify" class="text-sm font-semibold text-fg-strong">{tr("settings.notifications", "Desktop notifications")}</h3>
+            {#each NOTIFY_SWITCHES as key (key)}
               <div class="flex items-start justify-between gap-4">
                 <div>
                   <label class="text-sm text-fg" for="st-{key}">{t(`settings.${key}`)}</label>
@@ -429,6 +505,66 @@
               )}
             </p>
           </div>
+
+          <div class="grid grid-cols-2 gap-3">
+            <div>
+              <label class="label" for="st-line-height">{tr("settings.lineHeight", "Line height")}</label>
+              <input
+                id="st-line-height"
+                class="field"
+                type="number"
+                min="1"
+                max="2"
+                step="0.1"
+                value={settings.lineHeight}
+                onchange={(e) => {
+                  const n = Number(e.currentTarget.value);
+                  settings.lineHeight = Number.isFinite(n) ? Math.min(2, Math.max(1, Math.round(n * 10) / 10)) : 1.2;
+                  e.currentTarget.value = String(settings.lineHeight);
+                }}
+              />
+            </div>
+            <div>
+              <label class="label" for="st-bell">{tr("settings.bellStyle", "Terminal bell")}</label>
+              <select id="st-bell" class="field" bind:value={settings.bellStyle}>
+                {#each BELL_STYLES as b (b)}
+                  <option value={b}>{t(`settings.bell.${b}`)}</option>
+                {/each}
+              </select>
+            </div>
+          </div>
+
+          <div class="flex items-start justify-between gap-4">
+            <div>
+              <label class="text-sm text-fg" for="st-screenReader">{tr("settings.screenReaderMode", "Screen reader mode")}</label>
+              <p id="st-screenReader-help" class="help">{tr("settings.screenReaderModeHelp", "Enable xterm.js accessibility tree for screen readers.")}</p>
+            </div>
+            <input
+              id="st-screenReader"
+              type="checkbox"
+              class="switch mt-0.5"
+              role="switch"
+              aria-describedby="st-screenReader-help"
+              bind:checked={settings.screenReaderMode}
+            />
+          </div>
+
+          {#if isMac}
+            <div class="flex items-start justify-between gap-4">
+              <div>
+                <label class="text-sm text-fg" for="st-macOptionIsMeta">{tr("settings.macOptionIsMeta", "Use Option as Meta key")}</label>
+                <p id="st-macOptionIsMeta-help" class="help">{tr("settings.macOptionIsMetaHelp", "Send Alt/Meta sequences with Option on macOS.")}</p>
+              </div>
+              <input
+                id="st-macOptionIsMeta"
+                type="checkbox"
+                class="switch mt-0.5"
+                role="switch"
+                aria-describedby="st-macOptionIsMeta-help"
+                bind:checked={settings.macOptionIsMeta}
+              />
+            </div>
+          {/if}
         </section>
       {:else if active === "files"}
         <div class="divide-y divide-line">
@@ -630,6 +766,21 @@
               aria-describedby="st-checkUpdates-help"
               checked={settings.checkUpdates === true}
               onchange={(e) => (settings.checkUpdates = e.currentTarget.checked)}
+            />
+          </div>
+          <div class="flex items-start justify-between gap-4">
+            <div>
+              <label class="text-sm text-fg" for="st-autoDownloadUpdates">{tr("settings.autoDownloadUpdates", "Download updates in background")}</label>
+              <p id="st-autoDownloadUpdates-help" class="help">{tr("settings.autoDownloadUpdatesHelp", "Silently download and verify signed updates so installation is instant.")}</p>
+            </div>
+            <input
+              id="st-autoDownloadUpdates"
+              type="checkbox"
+              class="switch mt-0.5"
+              role="switch"
+              aria-describedby="st-autoDownloadUpdates-help"
+              disabled={settings.checkUpdates !== true}
+              bind:checked={settings.autoDownloadUpdates}
             />
           </div>
           <div class="flex items-center gap-3">

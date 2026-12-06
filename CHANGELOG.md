@@ -2,6 +2,24 @@
 
 All notable changes to XAXA Terminal are documented in this file.
 
+## [0.7.0]
+
+- **Desktop OS Integration**:
+  - Launch on system startup (`tauri-plugin-autostart`) and no-flash start minimized to system tray (`--autostart`, `--minimized`, `--tray`).
+  - Automatic window size, position, and maximized state persistence (`tauri-plugin-window-state`).
+  - Background silent signed update downloads (`autoDownloadUpdates`) and automatic external package-manager detection on non-AppImage Linux installs.
+  - Privacy-first native OS notifications (`tauri-plugin-notification`) for background SSH disconnects, completed SFTP transfers, and rate-limited terminal bells.
+- **Privacy-First Sync & Security**:
+  - Custom Vault Folder support (`vault_location_get` / `vault_location_set`) for zero-cloud BYO sync via Syncthing, Nextcloud, iCloud, or Git, with automatic external-change merging on save.
+  - Encrypted Vault TOTP (RFC 6238 SHA-1) 2FA secret storage & live code generation (`totp_set` / `totp_clear` / `totp_code`) with Base32 and `otpauth://` URI parsing.
+  - Persistent SFTP resume across app restarts (`sftp-parts.json`) and automatic `~/.ssh/id_*` default key discovery (`ssh_default_keys`).
+- **Performance & UX**:
+  - SFTP 1 MiB transfer buffer for true multi-packet pipelining, 64 KiB local PTY read buffer, zero-reallocation SSH output flush, cached Linux D-Bus tray availability check, and `ContextMenu` decoupled from `file-manager`.
+  - Full Local File Manager CRUD (`fs_mkdir`, `fs_rename`, `fs_remove`, `fs_read_text`, `fs_write_text`) with `/` filter shortcut, type-ahead jump, and fixed virtualized scroll-to-row.
+  - Terminal `@xterm/addon-unicode11` wide emoji/CJK/Nerd Font support, configurable `lineHeight`, `screenReaderMode`, macOS `macOptionIsMeta`, visual/audible `bellStyle`, optional live tab close confirmation (`confirmCloseTab`), double-click/`F2` tab rename, persisted pane split ratios & zoom, and expanded Command Palette actions.
+- **Quality & CI**:
+  - Added `npm audit` and `cargo-deny` to `release.yml` preflight, fixed `e2e-ui` focus flake (`silindi-42`), localized remaining Rust error strings, and added unit tests for `shell_quote`, `keygen` pubkey validation, `fs_local` CRUD, RFC 6238 TOTP, `LayoutPicker`, and `launchItems`.
+
 ## [0.6.0]
 
 - **Terminal & Pane Layouts**: Grid pane layouts (up to 3×3 and main+stack) with an interactive hover Layout Picker, smart pane hiding when switching to a smaller layout, and per-pane independent sources (open different local shells or SSH profiles in each pane).

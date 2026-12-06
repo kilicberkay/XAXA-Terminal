@@ -1,5 +1,6 @@
 import { tick } from "svelte";
-import { save } from "@tauri-apps/plugin-dialog";
+import { ask as askDialog, save } from "@tauri-apps/plugin-dialog";
+import { notifyDisconnect } from "./notify";
 import {
   api,
   type ConnectRequest,
@@ -521,6 +522,25 @@ export function saveTabAsProfile(tab: Tab): void {
       touchRecent(p.id);
     },
   };
+}
+
+/** Canlı sekme kapatma onayı ayarı açıksa ve en az bir canlı terminal/SSH varsa kullanıcıdan onay ister */
+export async function confirmCloseTabs(tabs: Tab[]): Promise<boolean> {
+  if (!settings.confirmCloseTab) return true;
+  const hasLive = tabs.some(
+    (t) =>
+      t.panes.some((p) => !!p.termId && !p.exited) ||
+      (t.kind === "ssh" && tabStatus(t) === "connected"),
+  );
+  if (!hasLive) return true;
+  try {
+    return await askDialog(tr("tabs.confirmCloseBody"), {
+      title: tr("tabs.confirmCloseTitle"),
+      kind: "warning",
+    });
+  } catch {
+    return true;
+  }
 }
 
 export function closeTab(id: string): void {
@@ -1133,12 +1153,11 @@ export function handleSshClosed(e: SshClosedEvent): void {
   c.status = "closed";
   // Geçici kopmada aktarım kuyruğu ve .part dosyaları korunur; sekme kapanınca (releaseConn) silinir.
   pauseConnTransfers(e.connId);
-  toast(
-    e.reason
-      ? tr("session.connectionLostReason", { label: c.label, reason: errorText(e.reason) })
-      : tr("session.connectionLost", { label: c.label }),
-    "error",
-  );
+  const lostMsg = e.reason
+    ? tr("session.connectionLostReason", { label: c.label, reason: errorText(e.reason) })
+    : tr("session.connectionLost", { label: c.label });
+  toast(lostMsg, "error");
+  notifyDisconnect(c.label, lostMsg);
   // reason null: kullanıcı kapattı; kendi kapattıklarımız (releaseConn) zaten connections'tan silinmiş olur
   if (e.reason === null || !settings.autoReconnect) return;
   let ownedByTab = false;
@@ -1288,6 +1307,10 @@ interface SavedTab {
   /** Eski kayıtlar: düzen yerine yalnızca yön */
   orientation?: unknown;
   sidePanel: boolean;
+  /** Bölme oranları (yalnızca kullanıcı boyutlandırdıysa saklanır) */
+  sizes?: { cols: number[]; rows: number[] };
+  /** Yakınlaştırılmış bölme indeksi */
+  zoomed?: number;
   /** Kendi kaynağı olan bölmeler (sırayla; null: sekmenin kaynağı). Yalnızca kabuk kimliği ve profil kimliği saklanır */
   sources?: (SavedSource | null)[];
 }
@@ -1324,6 +1347,12 @@ function snapshot(): SavedSession {
       panes: t.panes.length,
       layout: { ...t.layout },
       sidePanel: t.sidePanel,
+      ...(t.sizes && (t.sizes.cols.length || t.sizes.rows.length)
+        ? { sizes: { cols: [...t.sizes.cols], rows: [...t.sizes.rows] } }
+        : {}),
+      ...(t.zoomed && t.panes.some((p) => p.id === t.zoomed)
+        ? { zoomed: t.panes.findIndex((p) => p.id === t.zoomed) }
+        : {}),
       ...(t.panes.some((p) => p.source) ? { sources: t.panes.map(savedSource) } : {}),
     });
   }
@@ -1436,6 +1465,15 @@ async function restoreSession(): Promise<void> {
         const layout = valid ?? (s.orientation === "col" ? { cols: 1, rows: n } : { cols: n, rows: 1 });
         while (tab.panes.length < n) tab.panes.push(newPane());
         tab.layout = n < capacity(layout) ? shrink(layout, n) : layout;
+        if (s.sizes && Array.isArray(s.sizes.cols) && Array.isArray(s.sizes.rows)) {
+          tab.sizes = {
+            cols: s.sizes.cols.filter((v) => typeof v === "number" && Number.isFinite(v) && v > 0),
+            rows: s.sizes.rows.filter((v) => typeof v === "number" && Number.isFinite(v) && v > 0),
+          };
+        }
+        if (typeof s.zoomed === "number" && Number.isInteger(s.zoomed) && tab.panes[s.zoomed]) {
+          tab.zoomed = tab.panes[s.zoomed].id;
+        }
         restoreSources(tab, s.sources, sshLater);
       }
       if (typeof s.sidePanel === "boolean") tab.sidePanel = s.sidePanel;

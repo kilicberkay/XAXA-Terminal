@@ -163,5 +163,9 @@
   "err.vault.rememberStale": "لم يعد مفتاح الخزنة المحفوظ مطابقًا (تم تغيير كلمة المرور أو إعادة تعيين الخزنة). تمت إزالته؛ أدخل كلمة المرور الرئيسية.",
   "err.vault.unknownFormat": "تنسيق الملف غير معروف أو غير متوافق مع هذا الإصدار",
   "err.vault.wrongFilePassword": "كلمة مرور الملف خاطئة أو الملف تالف",
-  "err.vault.wrongPassword": "كلمة المرور الرئيسية خاطئة"
+  "err.vault.wrongPassword": "كلمة المرور الرئيسية خاطئة",
+  "err.tray.noIcon": "لم يتم العثور على أيقونة التطبيق.",
+  "err.vault.hostKeyNotFound": "لم يتم العثور على مفتاح المضيف المطابق.",
+  "err.totp.invalidSecret": "سر TOTP غير صالح (يُتوقع Base32 أو رابط otpauth://).",
+  "err.totp.notFound": "لا يوجد سر TOTP محفوظ لهذا الملف الشخصي."
 }

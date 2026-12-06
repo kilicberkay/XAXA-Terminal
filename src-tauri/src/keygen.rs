@@ -349,5 +349,18 @@ mod tests {
         assert!(loaded.is_encrypted());
         let decrypted = loaded.decrypt("s3cret-pass").unwrap();
         assert_eq!(decrypted.public_key().to_openssh().unwrap(), generated.public_key);
+
+        // read_and_validate_pub_key: geçerli .pub kabul edilir, özel anahtar ve bozuk önek reddedilir
+        let valid = read_and_validate_pub_key(Path::new(&generated.public_path)).unwrap();
+        assert_eq!(valid, generated.public_key);
+        assert!(read_and_validate_pub_key(Path::new(&generated.private_path)).is_err());
+
+        let bad = dir.path().join("bad.pub");
+        fs::write(&bad, "not-a-key AAAA\n").unwrap();
+        assert!(read_and_validate_pub_key(&bad).is_err());
+
+        let huge = dir.path().join("huge.pub");
+        fs::write(&huge, vec![b'a'; (MAX_PUBKEY_BYTES + 10) as usize]).unwrap();
+        assert!(read_and_validate_pub_key(&huge).is_err());
     }
 }

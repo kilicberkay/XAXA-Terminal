@@ -7,6 +7,7 @@
     closeOtherTabs,
     closeTab,
     closeTabsAfter,
+    confirmCloseTabs,
     connectTab,
     duplicateTab,
     moveTab,
@@ -20,7 +21,7 @@
     type TabKind,
   } from "../lib/app.svelte";
   import { has, isRtl, t } from "../lib/i18n.svelte";
-  import ContextMenu, { type MenuItem } from "./fm/ContextMenu.svelte";
+  import ContextMenu, { type MenuItem } from "./ContextMenu.svelte";
   import Icon, { type IconName } from "./Icon.svelte";
 
   const tr = (key: string, fallback: string): string => (has(key) ? t(key) : fallback);
@@ -115,13 +116,30 @@
     if (target >= 0 && target !== from) moveTab(from, target);
   }
 
+  async function requestClose(tab: Tab): Promise<void> {
+    if (await confirmCloseTabs([tab])) closeTab(tab.id);
+  }
+  async function requestCloseOthers(tab: Tab): Promise<void> {
+    const targets = app.tabs.filter((t) => t.id !== tab.id);
+    if (await confirmCloseTabs(targets)) closeOtherTabs(tab.id);
+  }
+  async function requestCloseAfter(tab: Tab): Promise<void> {
+    const idx = app.order.indexOf(tab.id);
+    const ids = new Set(app.order.slice(idx + 1));
+    const targets = app.tabs.filter((t) => ids.has(t.id));
+    if (await confirmCloseTabs(targets)) closeTabsAfter(tab.id);
+  }
+  async function requestCloseAll(): Promise<void> {
+    if (await confirmCloseTabs(app.tabs)) closeAllTabs();
+  }
+
   function openMenu(tab: Tab, x: number, y: number, opener: HTMLElement): void {
-    const items: MenuItem[] = [{ label: t("tabMenu.close"), icon: "x", run: () => closeTab(tab.id) }];
-    if (app.order.length > 1) items.push({ label: t("tabMenu.closeOthers"), icon: "x", run: () => closeOtherTabs(tab.id) });
+    const items: MenuItem[] = [{ label: t("tabMenu.close"), icon: "x", run: () => void requestClose(tab) }];
+    if (app.order.length > 1) items.push({ label: t("tabMenu.closeOthers"), icon: "x", run: () => void requestCloseOthers(tab) });
     if (app.order.indexOf(tab.id) < app.order.length - 1)
-      items.push({ label: t("tabMenu.closeAfter"), icon: "x", run: () => closeTabsAfter(tab.id) });
+      items.push({ label: t("tabMenu.closeAfter"), icon: "x", run: () => void requestCloseAfter(tab) });
     if (app.order.length > 1)
-      items.push({ label: tr("tabMenu.closeAll", "Close all tabs"), icon: "x", run: () => closeAllTabs() });
+      items.push({ label: tr("tabMenu.closeAll", "Close all tabs"), icon: "x", run: () => void requestCloseAll() });
     items.push({ label: tr("tabMenu.rename", "Rename tab"), icon: "pencil", sep: true, run: () => void startRename(tab) });
     if (tab.kind !== "forwards") items.push({ label: t("tabMenu.duplicate"), icon: "copy", run: () => duplicateTab(tab) });
     if (tab.req && (tab.kind === "ssh" || (tab.kind === "sftp" && tabStatus(tab) === "closed")))
@@ -218,12 +236,16 @@
             onclick={() => {
               if (!suppressClick) app.activeId = tab.id;
             }}
+            ondblclick={() => void startRename(tab)}
             oncontextmenu={(e) => {
               e.preventDefault();
               openMenu(tab, e.clientX, e.clientY, e.currentTarget);
             }}
             onkeydown={(e) => {
-              if (e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey)) {
+              if (e.key === "F2") {
+                e.preventDefault();
+                void startRename(tab);
+              } else if (e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey)) {
                 e.preventDefault();
                 menuAtElement(tab, e.currentTarget);
               } else if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
@@ -237,7 +259,7 @@
               }
             }}
             onmousedown={(e) => e.button === 1 && e.preventDefault()}
-            onauxclick={(e) => e.button === 1 && closeTab(tab.id)}
+            onauxclick={(e) => e.button === 1 && void requestClose(tab)}
           >
             <Icon name={ICON[tab.kind]} size={14} class={active ? "text-link" : "text-muted"} />
             <span class="truncate {active ? 'font-medium' : ''}">{tab.title}</span>
@@ -270,7 +292,7 @@
           class="btn-icon me-1 size-6 {active ? '' : 'opacity-0 group-focus-within:opacity-100 group-hover:opacity-100'}"
           aria-label={t("tabs.closeTab", { title: tab.title })}
           title={t("tabs.closeShortcut", { keys: "Ctrl+Shift+W" })}
-          onclick={() => closeTab(tab.id)}
+          onclick={() => void requestClose(tab)}
         >
           <Icon name="x" size={14} />
         </button>

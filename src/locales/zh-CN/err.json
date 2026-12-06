@@ -163,5 +163,9 @@
   "err.vault.rememberStale": "保存的保险库密钥已不匹配（密码已更改或保险库已重置）。已将其删除；请输入主密码。",
   "err.vault.unknownFormat": "文件格式无法识别，或与当前版本不兼容",
   "err.vault.wrongFilePassword": "文件密码错误，或文件已损坏",
-  "err.vault.wrongPassword": "主密码错误"
+  "err.vault.wrongPassword": "主密码错误",
+  "err.tray.noIcon": "未找到应用程序图标。",
+  "err.vault.hostKeyNotFound": "未找到匹配的主机密钥。",
+  "err.totp.invalidSecret": "无效的 TOTP 密钥（需要 Base32 或 otpauth:// URI）。",
+  "err.totp.notFound": "此配置文件未保存 TOTP 密钥。"
 }

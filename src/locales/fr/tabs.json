@@ -12,5 +12,7 @@
   "tabs.multiExec": "Multi-exécution",
   "tabs.forwards": "Redirection de ports",
   "tabs.broadcasting": "Exécution multiple active",
-  "tabs.activity": "Nouvelle activité"
+  "tabs.activity": "Nouvelle activité",
+  "tabs.confirmCloseTitle": "Fermer la session active ?",
+  "tabs.confirmCloseBody": "Une session terminal ou SSH est toujours active. Fermer quand même ?"
 }

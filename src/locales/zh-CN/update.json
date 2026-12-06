@@ -22,5 +22,6 @@
   "update.installed": "更新已安装。重新启动即可生效。",
   "update.close": "关闭",
   "update.restart": "重新启动",
-  "update.install": "下载并安装"
+  "update.install": "下载并安装",
+  "update.ready": "更新已下载并验证。点击安装以应用。"
 }

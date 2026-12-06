@@ -23,5 +23,6 @@
   "update.installed": "Update installed. Restart to apply it.",
   "update.close": "Close",
   "update.restart": "Restart",
-  "update.install": "Download and install"
+  "update.install": "Download and install",
+  "update.ready": "Update downloaded and verified. Click Install to apply."
 }

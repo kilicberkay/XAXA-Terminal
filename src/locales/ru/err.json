@@ -163,5 +163,9 @@
   "err.vault.rememberStale": "Сохранённый ключ хранилища больше не подходит (пароль изменён или хранилище сброшено). Он удалён; введите мастер-пароль.",
   "err.vault.unknownFormat": "Формат файла не распознан или несовместим с этой версией",
   "err.vault.wrongFilePassword": "Неверный пароль файла или файл повреждён",
-  "err.vault.wrongPassword": "Неверный мастер-пароль"
+  "err.vault.wrongPassword": "Неверный мастер-пароль",
+  "err.tray.noIcon": "Значок приложения не найден.",
+  "err.vault.hostKeyNotFound": "Совпадающий ключ хоста не найден.",
+  "err.totp.invalidSecret": "Неверный секрет TOTP (ожидается Base32 или URI otpauth://).",
+  "err.totp.notFound": "Для этого профиля не сохранён секрет TOTP."
 }

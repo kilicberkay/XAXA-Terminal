@@ -1,5 +1,5 @@
 <script lang="ts" module>
-  import type { IconName } from "../Icon.svelte";
+  import type { IconName } from "./Icon.svelte";
   export interface MenuItem {
     label: string;
     icon: IconName;
@@ -11,8 +11,8 @@
 </script>
 
 <script lang="ts">
-  import { isRtl } from "../../lib/i18n.svelte";
-  import Icon from "../Icon.svelte";
+  import { isRtl } from "../lib/i18n.svelte";
+  import Icon from "./Icon.svelte";
 
   let { x, y, items, onclose }: { x: number; y: number; items: MenuItem[]; onclose: () => void } = $props();
 

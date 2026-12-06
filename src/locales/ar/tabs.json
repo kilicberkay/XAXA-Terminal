@@ -12,5 +12,7 @@
   "tabs.multiExec": "تنفيذ متعدد",
   "tabs.forwards": "تمرير المنافذ",
   "tabs.broadcasting": "التنفيذ المتعدد نشط",
-  "tabs.activity": "نشاط جديد"
+  "tabs.activity": "نشاط جديد",
+  "tabs.confirmCloseTitle": "إغلاق الجلسة النشطة؟",
+  "tabs.confirmCloseBody": "لا تزال هناك جلسة طرفية أو SSH نشطة. هل تريد الإغلاق على أي حال؟"
 }

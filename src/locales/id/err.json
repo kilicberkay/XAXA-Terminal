@@ -163,5 +163,9 @@
   "err.vault.rememberStale": "Kunci brankas yang tersimpan tidak lagi cocok (kata sandi diubah atau brankas direset). Kunci telah dihapus; masukkan kata sandi utama Anda.",
   "err.vault.unknownFormat": "Format berkas tidak dikenali atau tidak kompatibel dengan versi ini",
   "err.vault.wrongFilePassword": "Kata sandi berkas salah atau berkas rusak",
-  "err.vault.wrongPassword": "Kata sandi utama salah"
+  "err.vault.wrongPassword": "Kata sandi utama salah",
+  "err.tray.noIcon": "Ikon aplikasi tidak ditemukan.",
+  "err.vault.hostKeyNotFound": "Kunci host yang cocok tidak ditemukan.",
+  "err.totp.invalidSecret": "Rahasia TOTP tidak valid (diharapkan Base32 atau URI otpauth://).",
+  "err.totp.notFound": "Tidak ada rahasia TOTP yang disimpan untuk profil ini."
 }

@@ -163,5 +163,9 @@
   "err.vault.rememberStale": "La clé de coffre enregistrée ne correspond plus (mot de passe modifié ou coffre réinitialisé). Elle a été supprimée ; saisissez votre mot de passe principal.",
   "err.vault.unknownFormat": "Format de fichier non reconnu ou incompatible avec cette version",
   "err.vault.wrongFilePassword": "Mot de passe du fichier incorrect ou fichier corrompu",
-  "err.vault.wrongPassword": "Mot de passe principal incorrect"
+  "err.vault.wrongPassword": "Mot de passe principal incorrect",
+  "err.tray.noIcon": "Icône de l’application introuvable.",
+  "err.vault.hostKeyNotFound": "Clé d’hôte correspondante introuvable.",
+  "err.totp.invalidSecret": "Secret TOTP invalide (Base32 ou URI otpauth:// attendu).",
+  "err.totp.notFound": "Aucun secret TOTP enregistré pour ce profil."
 }

@@ -34,10 +34,12 @@ export interface Profile {
   compression?: boolean;
   /** Kasada parola/passphrase kayıtlı mı (değerin kendisi hiçbir zaman frontend'e gelmez) */
   hasSecret: boolean;
+  /** Kasada TOTP (2FA) sırrı kayıtlı mı */
+  hasTotp?: boolean;
 }
 
 /** id boşsa yeni profil oluşturulur */
-export type ProfileInput = Omit<Profile, "hasSecret">;
+export type ProfileInput = Omit<Profile, "hasSecret" | "hasTotp">;
 
 export interface ConnectRequest {
   host: string;
@@ -104,6 +106,16 @@ export interface VaultStatus {
   unlocked: boolean;
   /** Eski sürümden kalan şifresiz profiles.json var: kasa oluşturulunca içeri alınıp silinir */
   legacyProfiles: boolean;
+}
+
+export interface VaultLocation {
+  dir: string;
+  isCustom: boolean;
+}
+
+export interface TotpCode {
+  code: string;
+  remainingSecs: number;
 }
 
 export interface Snippet {
@@ -280,6 +292,9 @@ export const api = {
   vaultExport: (path: string, password: string) => invoke<void>("vault_export", { path, password }),
   /** Şifreli dışa aktarma dosyasını birleştirir; eklenen profil sayısını döner */
   vaultImport: (path: string, password: string) => invoke<number>("vault_import", { path, password }),
+  /** Kasa klasörü (BYO senkronizasyon: Syncthing/Nextcloud/iCloud/Git) */
+  vaultLocationGet: () => invoke<VaultLocation>("vault_location_get"),
+  vaultLocationSet: (dir: string | null) => invoke<VaultLocation>("vault_location_set", { dir }),
 
   snippetsGet: () => invoke<Snippet[]>("snippets_get"),
   snippetsSet: (snippets: Snippet[]) => invoke<void>("snippets_set", { snippets }),
@@ -291,6 +306,7 @@ export const api = {
   setContentProtection: (enabled: boolean) => invoke<void>("set_content_protection", { enabled }),
   setCloseToTray: (enabled: boolean, showLabel: string, quitLabel: string) =>
     invoke<void>("set_close_to_tray", { enabled, showLabel, quitLabel }),
+  setStartMinimized: (enabled: boolean) => invoke<void>("set_start_minimized", { enabled }),
 
   // Profiller ve gizli bilgiler (kasada)
   profilesList: () => invoke<Profile[]>("profiles_list"),
@@ -298,6 +314,9 @@ export const api = {
   profileDelete: (id: string) => invoke<void>("profile_delete", { id }),
   secretSet: (profileId: string, secret: string) => invoke<void>("secret_set", { profileId, secret }),
   secretClear: (profileId: string) => invoke<void>("secret_clear", { profileId }),
+  totpSet: (profileId: string, secret: string) => invoke<void>("totp_set", { profileId, secret }),
+  totpClear: (profileId: string) => invoke<void>("totp_clear", { profileId }),
+  totpCode: (profileId: string) => invoke<TotpCode>("totp_code", { profileId }),
 
   // Terminaller (yerel ve SSH aynı kayıt defterini kullanır)
   localShells: () => invoke<ShellInfo[]>("local_shells"),
@@ -311,6 +330,7 @@ export const api = {
 
   // SSH bağlantısı ve host anahtarları
   sshConnect: (req: ConnectRequest) => invoke<ConnectResult>("ssh_connect", { req }),
+  sshDefaultKeys: () => invoke<string[]>("ssh_default_keys"),
   /** Son bağlantı denemesinde görülen anahtarı known_hosts'a yazar; replace=true değişmiş anahtarın yerine koyar */
   sshTrustHostKey: (host: string, port: number, fingerprint: string, replace: boolean) =>
     invoke<void>("ssh_trust_host_key", { host, port, fingerprint, replace }),
@@ -331,6 +351,11 @@ export const api = {
   // Yerel dosya sistemi (çift panelli dosya yöneticisi)
   fsHome: () => invoke<string>("fs_home"),
   fsList: (path: string) => invoke<FileEntry[]>("fs_list", { path }),
+  fsMkdir: (path: string) => invoke<void>("fs_mkdir", { path }),
+  fsRename: (from: string, to: string) => invoke<void>("fs_rename", { from, to }),
+  fsRemove: (path: string, recursive: boolean) => invoke<void>("fs_remove", { path, recursive }),
+  fsReadText: (path: string) => invoke<string>("fs_read_text", { path }),
+  fsWriteText: (path: string, content: string) => invoke<void>("fs_write_text", { path, content }),
 
   // SFTP (bağlantı başına tek SFTP oturumu, gerektiğinde açılır)
   sftpHome: (connId: string) => invoke<string>("sftp_home", { connId }),

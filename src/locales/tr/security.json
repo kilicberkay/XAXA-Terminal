@@ -61,5 +61,10 @@
   "security.remember": "Bu cihazda hatırla",
   "security.rememberHelp": "Kasa anahtarını (parolanızı değil) sistem anahtarlığında saklar (macOS Anahtar Zinciri, Windows Kimlik Bilgisi Yöneticisi, Linux Secret Service). Uygulama açılırken kasa parolasız açılır; kilit ekranında tek tıkla açılır. Oturumu açık hesabınıza erişen herkes kasayı açabilir.",
   "security.rememberOn": "Kasa anahtarı sistem anahtarlığına kaydedildi",
-  "security.rememberOff": "Kasa anahtarı sistem anahtarlığından silindi"
+  "security.rememberOff": "Kasa anahtarı sistem anahtarlığından silindi",
+  "security.vaultLocation": "Kasa klasörü (Senkronizasyon)",
+  "security.vaultLocationHelp": "vault.xaxa dosyasını senkronize bir klasörde (Syncthing, Nextcloud, iCloud, Git) saklayın. Dış değişiklikler otomatik birleştirilir.",
+  "security.vaultLocationChoose": "Klasör seç",
+  "security.vaultLocationReset": "Varsayılan",
+  "security.vaultLocationUpdated": "Kasa klasörü güncellendi."
 }

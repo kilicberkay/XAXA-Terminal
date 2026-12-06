@@ -7,8 +7,8 @@ import { errorText, toast } from "./toast.svelte";
 
 const DAY = 24 * 60 * 60 * 1000;
 
-/** idle → (indir) downloading → installed (Linux/macOS yeniden başlatma bekler; Windows kurucu uygulamayı kendisi kapatır) */
-export type UpdatePhase = "idle" | "downloading" | "installed";
+/** idle → downloading → ready (arka planda indirildi) → installed (yeniden başlatma bekler) */
+export type UpdatePhase = "idle" | "downloading" | "ready" | "installed";
 
 export const updates = $state({
   /** Sunucunun duyurduğu, imzası indirmede doğrulanacak yeni sürüm */
@@ -61,9 +61,36 @@ export async function autoCheck(): Promise<void> {
   if (await managedReady) return;
   if (settings.checkUpdates !== true || updates.checking || inflight) return;
   try {
-    await checkNow();
+    const found = await checkNow();
+    if (found && settings.autoDownloadUpdates && updates.phase === "idle") {
+      void downloadInBackground();
+    }
   } catch (e) {
     console.debug("güncelleme denetimi başarısız:", errorText(e));
+  }
+}
+
+/** Arka planda sessizce indirir ve minisign imzasını doğrular; kurulum kullanıcı onayında veya çıkışta yapılır. */
+export async function downloadInBackground(): Promise<void> {
+  const u = updates.available;
+  if (!u || updates.phase !== "idle" || typeof u.download !== "function") return;
+  updates.phase = "downloading";
+  updates.progress = null;
+  let total = 0;
+  let done = 0;
+  try {
+    await u.download((ev) => {
+      if (ev.event === "Started") total = ev.data.contentLength ?? 0;
+      else if (ev.event === "Progress") {
+        done += ev.data.chunkLength;
+        updates.progress = total ? Math.min(1, done / total) : null;
+      } else updates.progress = 1;
+    });
+    updates.phase = "ready";
+  } catch (e) {
+    updates.phase = "idle";
+    updates.progress = null;
+    console.debug("arka plan güncelleme indirmesi başarısız:", errorText(e));
   }
 }
 
@@ -78,23 +105,28 @@ export function startAutoChecks(): void {
 
 export async function downloadAndInstall(): Promise<void> {
   const u = updates.available;
-  if (!u || updates.phase !== "idle") return;
+  if (!u || (updates.phase !== "idle" && updates.phase !== "ready")) return;
+  const alreadyDownloaded = updates.phase === "ready";
   updates.phase = "downloading";
-  updates.progress = null;
+  updates.progress = alreadyDownloaded ? 1 : null;
   let total = 0;
   let done = 0;
   try {
     // İmza tauri.conf.json'daki ortak anahtarla Rust tarafında doğrulanır; uymazsa kurulum yapılmaz.
-    await u.downloadAndInstall((ev) => {
-      if (ev.event === "Started") total = ev.data.contentLength ?? 0;
-      else if (ev.event === "Progress") {
-        done += ev.data.chunkLength;
-        updates.progress = total ? Math.min(1, done / total) : null;
-      } else updates.progress = 1;
-    });
+    if (alreadyDownloaded && typeof u.install === "function") {
+      await u.install();
+    } else {
+      await u.downloadAndInstall((ev) => {
+        if (ev.event === "Started") total = ev.data.contentLength ?? 0;
+        else if (ev.event === "Progress") {
+          done += ev.data.chunkLength;
+          updates.progress = total ? Math.min(1, done / total) : null;
+        } else updates.progress = 1;
+      });
+    }
     updates.phase = "installed";
   } catch (e) {
-    updates.phase = "idle";
+    updates.phase = alreadyDownloaded ? "ready" : "idle";
     updates.progress = null;
     toast(t("update.installFailed", { error: errorText(e) }), "error");
   }

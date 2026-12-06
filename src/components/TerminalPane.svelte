@@ -6,7 +6,9 @@
   import { SearchAddon, type ISearchOptions } from "@xterm/addon-search";
   import { WebglAddon } from "@xterm/addon-webgl";
   import { WebLinksAddon } from "@xterm/addon-web-links";
+  import { Unicode11Addon } from "@xterm/addon-unicode11";
   import { api } from "../lib/api";
+  import { notifyBell } from "../lib/notify";
   import {
     app,
     cancelReconnect,
@@ -38,7 +40,7 @@
   import { parseOsc7 } from "../lib/shell";
   import { has, isRtl, t } from "../lib/i18n.svelte";
   import { errorText, toast } from "../lib/toast.svelte";
-  import ContextMenu, { type MenuItem } from "./fm/ContextMenu.svelte";
+  import ContextMenu, { type MenuItem } from "./ContextMenu.svelte";
   import { launchItems } from "./launchItems";
   import Icon from "./Icon.svelte";
 
@@ -419,6 +421,7 @@
   }
 
   onMount(() => {
+    const bellBody = t("tabs.activity");
     let disposed = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const ro = new ResizeObserver(() => {
@@ -433,16 +436,26 @@
       await document.fonts.ready;
       if (disposed) return;
 
-      const t = new Terminal({
+      const tTerm = new Terminal({
         fontFamily: font,
         fontSize: settings.fontSize,
+        lineHeight: settings.lineHeight,
         scrollback: settings.scrollback,
         cursorStyle: settings.cursorStyle,
         cursorBlink: settings.cursorBlink,
+        screenReaderMode: settings.screenReaderMode,
+        macOptionIsMeta: settings.macOptionIsMeta,
         theme: xtermTheme(),
         // Arama dekorasyonları (eşleşme vurgusu ve sayacı) önerilen API'yi kullanır
         allowProposedApi: true,
       });
+      try {
+        tTerm.loadAddon(new Unicode11Addon());
+        if (tTerm.unicode) tTerm.unicode.activeVersion = "11";
+      } catch {
+        // test stub veya desteklenmeyen ortamda sessizce geç
+      }
+      const t = tTerm;
       fit = new FitAddon();
       t.loadAddon(fit);
       search = new SearchAddon();
@@ -549,6 +562,27 @@
       t.onLineFeed?.(updateScrolled);
       t.onBell?.(() => {
         if (app.activeId !== tab.id) setTabBell(tab, true);
+        if (settings.bellStyle === "visual" && host) {
+          host.classList.add("ring-2", "ring-primary-500/70", "ring-inset");
+          setTimeout(() => host?.classList.remove("ring-2", "ring-primary-500/70", "ring-inset"), 180);
+        } else if (settings.bellStyle === "sound" && typeof AudioContext !== "undefined") {
+          try {
+            const ctx = new AudioContext();
+            const osc = ctx.createOscillator();
+            const gain = ctx.createGain();
+            osc.type = "sine";
+            osc.frequency.value = 660;
+            gain.gain.value = 0.06;
+            osc.connect(gain);
+            gain.connect(ctx.destination);
+            osc.start();
+            osc.stop(ctx.currentTime + 0.08);
+            osc.onended = () => void ctx.close();
+          } catch {
+            // ses bağlamı engellenirse yoksay
+          }
+        }
+        notifyBell(tab.id, tab.title, bellBody);
       });
       term = t;
       if (host.offsetWidth && host.offsetHeight) fit.fit();
@@ -647,18 +681,21 @@
 
   // Ayarlar ve tema açık terminallere canlı uygulanır
   $effect(() => {
-    const { fontFamily, fontSize, scrollback, cursorStyle, cursorBlink, terminalScheme } = settings;
+    const { fontFamily, fontSize, lineHeight, scrollback, cursorStyle, cursorBlink, screenReaderMode, macOptionIsMeta, terminalScheme } = settings;
     void fontFamily;
     void terminalScheme;
     void ui.dark;
     if (!term) return;
     term.options.fontFamily = xtermFont();
     term.options.fontSize = fontSize;
+    term.options.lineHeight = lineHeight;
     term.options.scrollback = scrollback;
     term.options.cursorStyle = cursorStyle;
     term.options.cursorBlink = cursorBlink;
+    term.options.screenReaderMode = screenReaderMode;
+    term.options.macOptionIsMeta = macOptionIsMeta;
     term.options.theme = xtermTheme();
-    refit();
+    if (app.activeId === tab.id) refit();
   });
 
   $effect(() => {

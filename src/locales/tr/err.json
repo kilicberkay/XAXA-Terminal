@@ -163,5 +163,9 @@
   "err.vault.rememberStale": "Kayıtlı kasa anahtarı artık geçerli değil (parola değişmiş veya kasa sıfırlanmış). Silindi; ana parolanızı girin.",
   "err.vault.unknownFormat": "Dosya biçimi tanınmıyor veya bu sürümle uyumsuz",
   "err.vault.wrongFilePassword": "Dosya parolası yanlış veya dosya bozuk",
-  "err.vault.wrongPassword": "Ana parola yanlış"
+  "err.vault.wrongPassword": "Ana parola yanlış",
+  "err.tray.noIcon": "XAXA simgesi bulunamadı.",
+  "err.vault.hostKeyNotFound": "Eşleşen sunucu anahtarı bulunamadı.",
+  "err.totp.invalidSecret": "Geçersiz TOTP sırrı (Base32 veya otpauth:// URI beklenir).",
+  "err.totp.notFound": "Bu profil için kayıtlı TOTP sırrı yok."
 }

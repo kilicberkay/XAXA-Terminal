@@ -12,5 +12,7 @@
   "tabs.multiExec": "Мультивыполнение",
   "tabs.forwards": "Проброс портов",
   "tabs.broadcasting": "Мульти-ввод активен",
-  "tabs.activity": "Новая активность"
+  "tabs.activity": "Новая активность",
+  "tabs.confirmCloseTitle": "Закрыть активную сессию?",
+  "tabs.confirmCloseBody": "Активная сессия терминала или SSH ещё работает. Всё равно закрыть?"
 }

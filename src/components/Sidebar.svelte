@@ -15,7 +15,7 @@
   } from "../lib/app.svelte";
   import { has, isRtl, locale, rich, t } from "../lib/i18n.svelte";
   import { errorText, toast } from "../lib/toast.svelte";
-  import ContextMenu, { type MenuItem } from "./fm/ContextMenu.svelte";
+  import ContextMenu, { type MenuItem } from "./ContextMenu.svelte";
   import Icon from "./Icon.svelte";
   import Modal from "./Modal.svelte";
   import SnippetsPanel from "./SnippetsPanel.svelte";

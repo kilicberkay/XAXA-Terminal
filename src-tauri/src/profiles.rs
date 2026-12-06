@@ -62,6 +62,8 @@ pub struct Profile {
     #[serde(flatten)]
     profile: ProfileInput,
     has_secret: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    has_totp: bool,
 }
 
 /// Eski sürümün şifresiz profil dosyası (yoksa boş liste).
@@ -223,7 +225,8 @@ pub(crate) fn check_jump(profiles: &[ProfileInput], p: &ProfileInput) -> CmdResu
 
 fn listed(d: &vault::Payload, profile: ProfileInput) -> Profile {
     let has_secret = d.secrets.contains_key(&profile.id);
-    Profile { profile, has_secret }
+    let has_totp = d.totp.contains_key(&profile.id);
+    Profile { profile, has_secret, has_totp }
 }
 
 fn list(d: &vault::Payload) -> Vec<Profile> {
@@ -248,7 +251,36 @@ fn delete(d: &mut vault::Payload, id: &str) -> CmdResult<()> {
     }
     d.profiles.retain(|p| p.id != id);
     d.secrets.remove(id);
+    d.totp.remove(id);
     Ok(())
+}
+
+#[tauri::command(async)]
+pub fn totp_set(profile_id: String, secret: String) -> CmdResult<()> {
+    let parsed = crate::totp::parse_secret(&secret)?;
+    vault::update(|d| {
+        if !d.profiles.iter().any(|p| p.id == profile_id) {
+            return Err("err.profile.notFound".into());
+        }
+        d.totp.insert(profile_id, vault::Secret(parsed));
+        Ok(())
+    })
+}
+
+#[tauri::command(async)]
+pub fn totp_clear(profile_id: String) -> CmdResult<()> {
+    vault::update(|d| {
+        d.totp.remove(&profile_id);
+        Ok(())
+    })
+}
+
+#[tauri::command(async)]
+pub fn totp_code(profile_id: String) -> CmdResult<crate::totp::TotpCode> {
+    vault::read(|d| {
+        let s = d.totp.get(&profile_id).ok_or("err.totp.notFound")?;
+        crate::totp::generate_now(s.0.as_str())
+    })
 }
 
 #[tauri::command(async)]
@@ -430,7 +462,7 @@ mod tests {
     fn json_shape_matches_api() {
         let mut p = input();
         validate(&mut p).unwrap();
-        let v = serde_json::to_value(Profile { profile: p, has_secret: true }).unwrap();
+        let v = serde_json::to_value(Profile { profile: p, has_secret: true, has_totp: false }).unwrap();
         assert_eq!(v["auth"], "password");
         assert_eq!(v["hasSecret"], true);
         assert!(v.get("keyPath").is_some());

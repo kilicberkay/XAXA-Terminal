@@ -61,5 +61,10 @@
   "security.remember": "Ingat di perangkat ini",
   "security.rememberHelp": "Menyimpan kunci brankas (bukan kata sandi Anda) di keychain sistem (macOS Keychain, Windows Credential Manager, Linux Secret Service). Brankas terbuka tanpa kata sandi saat aplikasi dimulai, dan dengan satu klik di layar kunci. Siapa pun yang dapat mengakses akun Anda yang sedang masuk dapat membukanya.",
   "security.rememberOn": "Kunci brankas disimpan di keychain sistem",
-  "security.rememberOff": "Kunci brankas dihapus dari keychain sistem"
+  "security.rememberOff": "Kunci brankas dihapus dari keychain sistem",
+  "security.vaultLocation": "Folder brankas (Sinkronisasi)",
+  "security.vaultLocationHelp": "Simpan vault.xaxa di folder tersinkron (Syncthing, Nextcloud, iCloud, Git).",
+  "security.vaultLocationChoose": "Pilih folder",
+  "security.vaultLocationReset": "Bawaan",
+  "security.vaultLocationUpdated": "Folder brankas diperbarui."
 }

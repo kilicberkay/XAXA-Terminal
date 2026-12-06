@@ -1,6 +1,6 @@
 import { app, type LaunchTarget } from "../lib/app.svelte";
 import { t } from "../lib/i18n.svelte";
-import type { MenuItem } from "./fm/ContextMenu.svelte";
+import type { MenuItem } from "./ContextMenu.svelte";
 
 /**
  * Bölme başlatıcısı: yerel kabuklar (WSL dağıtımları dahil), ayırıcı, SSH profilleri (favoriler önce, sonra ada göre).

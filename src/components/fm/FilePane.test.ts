@@ -787,14 +787,14 @@ describe("FilePane: bağlam menüsü", () => {
     render(FilePane, { side: "local", connId: "c1", ontransfer });
     await flush();
     await fireEvent.contextMenu(row("x"));
-    expect(menuItems()).toEqual(["Düzenle", "Yükle", "Kuyruğa ekle", "Yolu kopyala", "Yenile"]);
+    expect(menuItems()).toEqual(["Düzenle", "Yükle", "Kuyruğa ekle", "Yolu kopyala", "Yeni dosya", "Yeni klasör", "Yenile"]);
     await fireEvent.click(screen.getByRole("menuitem", { name: "Düzenle" }));
     expect(ipc.argsOf("external_edit_local")).toEqual([{ path: "/h/x", editor: null }]);
     await fireEvent.contextMenu(row("x"));
     await fireEvent.click(screen.getByRole("menuitem", { name: "Yükle" }));
     expect(ontransfer).toHaveBeenCalledWith([ent("/h", "x", "file")]);
     await fireEvent.contextMenu(grid().parentElement!);
-    expect(menuItems()).toEqual(["Yolu kopyala", "Yenile"]);
+    expect(menuItems()).toEqual(["Yolu kopyala", "Yeni dosya", "Yeni klasör", "Yenile"]);
   });
 
   it("İndir, Yükle…, Terminalde buraya git geri çağrıları doğru değerlerle çalışır", async () => {
