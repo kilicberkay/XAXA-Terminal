@@ -338,4 +338,16 @@ describe("TextEditor", () => {
     expect(onOpenExternal).toHaveBeenCalledOnce();
     expect(dialog().open).toBe(false);
   });
+
+  it.each(['err.sftp.tooBig|{"max":5}', "err.sftp.notTextX"])("parametreli anahtar kurtarılabilir, benzer ad değil: %s", async (err) => {
+    mockApi({
+      sftp_read_text: () => {
+        throw err;
+      },
+    });
+    render(TextEditor, { open: true, connId: "c1", path: PATH });
+    await flush();
+    // Kurtarılabilir hata pencereyi açık bırakır; diğerleri bildirimle kapatır
+    expect(dialog().open).toBe(err.startsWith("err.sftp.tooBig"));
+  });
 });

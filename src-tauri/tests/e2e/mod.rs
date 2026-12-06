@@ -1355,7 +1355,7 @@ async fn totp_commands() {
 async fn vault_location_move_and_back() {
     let _ = app();
     let (locked_l, locked) = collect("vault-locked").await;
-    let default = vault::vault_location_get().unwrap();
+    let default = vault::vault_location_get().await.unwrap();
     assert!(!default.is_custom);
     for bad in ["göreli/klasor", "/xaxa-e2e-olmayan-klasor"] {
         assert_eq!(

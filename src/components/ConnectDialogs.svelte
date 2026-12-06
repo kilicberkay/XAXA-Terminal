@@ -1,12 +1,10 @@
 <script lang="ts">
   import { answer, app, prompt } from "../lib/app.svelte";
-  import { has, rich, t, type Segment } from "../lib/i18n.svelte";
+  import { rich, t, type Segment } from "../lib/i18n.svelte";
   import { errorText, toast } from "../lib/toast.svelte";
   import Icon from "./Icon.svelte";
   import Modal from "./Modal.svelte";
   import PasswordInput from "./security/PasswordInput.svelte";
-
-  const tr = (key: string, fallback: string) => (has(key) ? t(key) : fallback);
 
   async function copyFingerprint(fp: string): Promise<void> {
     try {
@@ -86,8 +84,8 @@
             <dd class="flex items-center justify-between gap-2 font-mono break-all text-fg-strong select-text" dir="ltr"><span>{p.info.fingerprint}</span><button
                 type="button"
                 class="btn-icon shrink-0"
-                aria-label={tr("connect.copyFingerprint", "Copy fingerprint")}
-                title={tr("connect.copyFingerprint", "Copy fingerprint")}
+                aria-label={t("connect.copyFingerprint")}
+                title={t("connect.copyFingerprint")}
                 onclick={() => copyFingerprint(p.info.fingerprint)}
               ><Icon name="copy" size={14} /></button></dd>
           </dl>
@@ -120,8 +118,8 @@
             <dd class="flex items-center justify-between gap-2 font-mono break-all text-danger select-text" dir="ltr"><span>{p.info.fingerprint}</span><button
                 type="button"
                 class="btn-icon shrink-0"
-                aria-label={tr("connect.copyFingerprint", "Copy fingerprint")}
-                title={tr("connect.copyFingerprint", "Copy fingerprint")}
+                aria-label={t("connect.copyFingerprint")}
+                title={t("connect.copyFingerprint")}
                 onclick={() => copyFingerprint(p.info.fingerprint)}
               ><Icon name="copy" size={14} /></button></dd>
           </dl>

@@ -1570,7 +1570,8 @@ pub async fn sftp_download(
                         let remote_mtime = remote_meta.as_ref().and_then(|m| m.mtime);
                         let remote_perms = remote_meta.as_ref().and_then(|m| m.permissions);
                         let mut dst = create_part(&part).await.map_err(io_err)?;
-                        let mut buf = vec![0u8; CHUNK];
+                        // Küçük dosya başına 1 MiB sıfırlanmış tampon ayrılmasın (binlerce dosyada belirgin).
+                        let mut buf = vec![0u8; (size as usize).clamp(8 * 1024, CHUNK)];
                         loop {
                             if batch_abort.load(Ordering::Relaxed) {
                                 return Err(CANCELLED.to_string());
@@ -1640,7 +1641,10 @@ pub async fn sftp_download(
                     None
                 }
             };
-            st.persist_parts();
+            // Kayıt değişmediyse diske (tokio işçisinde eşzamanlı) her dosya için yeniden yazılmaz.
+            if saved.is_some() {
+                st.persist_parts();
+            }
             let (part, existed, saved_mtime) = match saved {
                 Some(Part::Local { path, src_mtime, .. }) => (path, true, src_mtime),
                 _ => {
@@ -1934,7 +1938,8 @@ pub async fn sftp_upload(
                             )
                             .await
                             .map_err(sftp_err)?;
-                        let mut buf = vec![0u8; CHUNK];
+                        // Küçük dosya başına 1 MiB sıfırlanmış tampon ayrılmasın (binlerce dosyada belirgin).
+                        let mut buf = vec![0u8; (size as usize).clamp(8 * 1024, CHUNK)];
                         loop {
                             if batch_abort.load(Ordering::Relaxed) {
                                 return Err(CANCELLED.to_string());
@@ -2034,7 +2039,10 @@ pub async fn sftp_upload(
                     None
                 }
             };
-            st.persist_parts();
+            // Kayıt değişmediyse diske (tokio işçisinde eşzamanlı) her dosya için yeniden yazılmaz.
+            if saved.is_some() {
+                st.persist_parts();
+            }
             let (mut kept, kept_mtime) = match saved {
                 Some(Part::Remote { path, src_mtime, .. }) => (Some(path), src_mtime),
                 _ => (None, None),

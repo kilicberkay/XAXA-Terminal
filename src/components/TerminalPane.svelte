@@ -70,7 +70,8 @@
   } from "../lib/app.svelte";
   import { settings, ui, type TerminalScheme } from "../lib/settings.svelte";
   import { parseOsc7 } from "../lib/shell";
-  import { has, isRtl, t } from "../lib/i18n.svelte";
+  // tr: terminal kurulumunda yerel `t` değişkeni xterm örneğidir; çeviri oradan tr ile çağrılır
+  import { isRtl, t, t as tr } from "../lib/i18n.svelte";
   import { errorText, toast } from "../lib/toast.svelte";
   import ContextMenu, { type MenuItem } from "./ContextMenu.svelte";
   import { baseName, joinPath } from "./fm/util";
@@ -78,9 +79,6 @@
   import Icon from "./Icon.svelte";
 
   let { tab, pane }: { tab: Tab; pane: Pane } = $props();
-
-  const tr = (key: string, fallback: string, params?: Record<string, string | number>): string =>
-    has(key) ? t(key, params) : fallback;
 
   const BASE_FONT = '"Geist Mono Variable", ui-monospace, monospace';
   function xtermFont(): string {
@@ -417,8 +415,8 @@
     const total = paths.length;
     toast(
       total === 1
-        ? tr("terminal.uploadingFile", `Uploading ${baseName(paths[0])}…`, { name: baseName(paths[0]), dir })
-        : tr("terminal.uploadingFiles", `Uploading ${total} files…`, { count: total, dir }),
+        ? t("terminal.uploadingFile", { name: baseName(paths[0]), dir })
+        : t("terminal.uploadingFiles", { count: total, dir }),
       "info",
     );
     let ok = 0;
@@ -437,8 +435,8 @@
     if (ok > 0) {
       toast(
         ok === 1
-          ? tr("terminal.uploadedFile", `Uploaded to ${dir}`, { dir })
-          : tr("terminal.uploadedFiles", `Uploaded ${ok} files to ${dir}`, { count: ok, dir }),
+          ? t("terminal.uploadedFile", { dir })
+          : t("terminal.uploadedFiles", { count: ok, dir }),
         "success",
       );
     }
@@ -496,7 +494,7 @@
       { label: t("termMenu.selectAll"), icon: "check", run: () => term?.selectAll() },
       { label: t("termMenu.find"), icon: "search", sep: true, run: () => openSearch(pane) },
       { label: t("termMenu.clear"), icon: "trash", run: () => term?.clear() },
-      { label: tr("termMenu.reset", "Reset terminal"), icon: "refresh", run: () => term?.reset?.() },
+      { label: t("termMenu.reset"), icon: "refresh", run: () => term?.reset?.() },
     );
     if (tab.kind !== "serial" && tab.kind !== "telnet")
       items.push(
@@ -683,8 +681,8 @@
               if (app.activeId !== tab.id) setTabBell(tab, true);
               const body =
                 exitCode !== null && exitCode !== 0
-                  ? tr("terminal.commandFailed", `Command exited with code ${exitCode}`, { code: exitCode })
-                  : tr("terminal.commandDone", "Command finished");
+                  ? tr("terminal.commandFailed", { code: exitCode })
+                  : tr("terminal.commandDone");
               notifyCommandDone(tab.id, tab.title, exitCode, body);
             }
           }
@@ -1051,7 +1049,7 @@
       role="alertdialog"
       aria-modal="true"
       tabindex="-1"
-      aria-label={tr("terminal.multilinePasteTitle", `Paste ${pasteLines} lines?`, { count: pasteLines })}
+      aria-label={t("terminal.multilinePasteTitle", { count: pasteLines })}
       onkeydown={(e) => {
         if (e.key === "Escape") {
           e.preventDefault();
@@ -1073,7 +1071,7 @@
       <div class="flex items-center gap-2">
         <Icon name="alert" size={14} class="text-warning" />
         <span class="min-w-0 flex-1 font-medium">
-          {tr("terminal.multilinePasteTitle", `Paste ${pasteLines} lines?`, { count: pasteLines })}
+          {t("terminal.multilinePasteTitle", { count: pasteLines })}
         </span>
         <button type="button" class="btn btn-primary btn-sm" onclick={confirmPaste}>
           {t("termMenu.paste")}
@@ -1090,8 +1088,8 @@
     <button
       type="button"
       class="btn-icon absolute end-4 bottom-4 z-20 size-8 rounded-full border border-line bg-raised/90 text-fg shadow-md hover:bg-raised"
-      aria-label={tr("terminal.scrollToBottom", "Scroll to bottom")}
-      title={tr("terminal.scrollToBottom", "Scroll to bottom")}
+      aria-label={t("terminal.scrollToBottom")}
+      title={t("terminal.scrollToBottom")}
       onclick={() => {
         term?.scrollToBottom?.();
         scrolledUp = false;
@@ -1106,7 +1104,7 @@
     <div class="pointer-events-none absolute inset-0 z-30 grid place-items-center bg-black/45 backdrop-blur-[1px] ring-2 ring-primary-500/70 ring-inset">
       <div class="flex items-center gap-2 rounded-lg border border-primary-500/40 bg-raised/95 px-4 py-2.5 text-xs font-medium text-fg shadow-lg">
         <Icon name="upload" size={16} class="text-primary-400" />
-        <span>{tr("terminal.dropToUpload", `Drop to upload to ${pane.cwd || "~"}`, { dir: pane.cwd || "~" })}</span>
+        <span>{t("terminal.dropToUpload", { dir: pane.cwd || "~" })}</span>
       </div>
     </div>
   {/if}

@@ -6,16 +6,39 @@ type Plural = Partial<Record<Intl.LDMLPluralRule, string>> & { other: string };
 type Dict = Record<string, string | Plural>;
 export type Params = Record<string, string | number>;
 
-// locales/<dil>/<bölüm>.json: bölüm dosyaları dil başına tek sözlükte birleşir
-const files = import.meta.glob<Dict>("../locales/*/*.json", { eager: true, import: "default" });
-const dicts: Partial<Record<Locale, Dict>> = {};
-for (const [path, dict] of Object.entries(files)) {
-  const lang = path.split("/").at(-2) as Locale;
-  dicts[lang] = { ...dicts[lang], ...dict };
+// locales/<dil>/<bölüm>.json: bölüm dosyaları dil başına tek sözlükte birleşir.
+// İngilizce (yedek) pakete gömülür; diğer diller seçilince yüklenir. Her dilin index.ts'i bölümlerini
+// birleştirir: dil başına tek parça ve tek istek (yeni dilde index.ts eksikse i18n.test.ts yakalar).
+const enFiles = import.meta.glob<Dict>("../locales/en/*.json", { eager: true, import: "default" });
+const lazyFiles = import.meta.glob<Dict>(["../locales/*/index.ts", "!../locales/en/index.ts"], { import: "default" });
+const langOf = (path: string) => path.split("/").at(-2) as Locale;
+let dicts = $state.raw<Partial<Record<Locale, Dict>>>({ en: Object.assign({}, ...Object.values(enFiles)) });
+const loading = new Map<Locale, Promise<void>>();
+
+/** Dil sözlüğünü yükler; yüklüyse ya da sözlüğü yoksa hemen biter. Hata olursa İngilizce kalır. */
+export function loadLocale(lang: Locale): Promise<void> {
+  if (dicts[lang]) return Promise.resolve();
+  let p = loading.get(lang);
+  if (!p) {
+    const load = Object.entries(lazyFiles).find(([path]) => langOf(path) === lang)?.[1];
+    p = Promise.resolve(load?.()).then(
+      (d) => {
+        if (d) dicts = { ...dicts, [lang]: d };
+      },
+      (e) => {
+        loading.delete(lang); // sonraki seçimde yeniden denensin
+        console.error("dil yüklenemedi:", lang, e);
+      },
+    );
+    loading.set(lang, p);
+  }
+  return p;
 }
 
 /** Sözlüğü olan diller (ayarlardaki seçici yalnızca bunları gösterir) */
-export const AVAILABLE = LOCALES.filter((l) => dicts[l.code]);
+export const AVAILABLE = LOCALES.filter(
+  (l) => l.code === "en" || Object.keys(lazyFiles).some((p) => langOf(p) === l.code),
+);
 
 const systemLocale = (): Locale =>
   detectLocale(
@@ -28,8 +51,15 @@ const state = $state({ system: systemLocale() });
 /** Etkin dil: ayardaki seçim, "system" ise işletim sistemi dili */
 export function locale(): Locale {
   const l = settings.language;
-  return l !== "system" && dicts[l] ? l : state.system;
+  if (l !== "system" && dicts[l]) return l;
+  return dicts[state.system] ? state.system : "en";
 }
+
+/** İstenen dil (henüz yüklenmemiş olabilir) */
+const wanted = (): Locale => (settings.language !== "system" ? settings.language : state.system);
+
+/** Açılış: ilk çizimden önce beklenir ki metinler İngilizceden sonra dile atlamasın (main.ts) */
+export const ready: Promise<void> = loadLocale(wanted());
 
 export const isRtl = (): boolean => RTL.includes(locale());
 
@@ -52,10 +82,6 @@ function getPluralRules(loc: Locale): Intl.PluralRules {
 
 /** Anahtar sözlükte var mı (etkin dil ya da İngilizce) */
 export const has = (key: string): boolean => lookup(key) !== undefined;
-
-/** Çeviri yoksa güvenli yedek metin döner. */
-export const tFallback = (key: string, fallback: string, params?: Params): string =>
-  has(key) ? t(key, params) : fallback;
 
 /**
  * Çeviri: `{ad}` yer tutucuları params ile doldurulur. Değer çoğul nesnesiyse params.count ile biçim seçilir.
@@ -138,6 +164,9 @@ export function translateError(msg: string): string {
 addEventListener("languagechange", () => (state.system = systemLocale()));
 
 $effect.root(() => {
+  $effect(() => {
+    void loadLocale(wanted());
+  });
   $effect(() => {
     document.documentElement.lang = locale();
     document.documentElement.dir = isRtl() ? "rtl" : "ltr";

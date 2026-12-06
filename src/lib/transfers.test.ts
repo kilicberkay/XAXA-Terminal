@@ -25,6 +25,7 @@ beforeEach(async () => {
   m = await import("./transfers.svelte");
   ({ settings } = await import("./settings.svelte"));
   ({ toasts } = await import("./toast.svelte"));
+  await (await import("./i18n.svelte")).ready;
 });
 afterEach(() => {
   clearMocks();

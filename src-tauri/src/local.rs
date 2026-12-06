@@ -496,24 +496,31 @@ fn local_open_sync<R: Runtime>(
     let log_id = id.clone();
     let reader_handle = handle.clone();
     let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
+    // PTY okumaları çoğu zaman satır boyundadır; her biri ayrı IPC mesajı olmasın diye ayrı iş parçacığında birleştirilir.
+    let (chunk_tx, chunk_rx) = std::sync::mpsc::sync_channel::<Vec<u8>>(256);
     std::thread::spawn(move || {
         let mut buf = vec![0u8; 64 * 1024];
         loop {
             match reader.read(&mut buf) {
                 Ok(0) | Err(_) => break,
                 Ok(n) => {
-                    crate::session_log::tee(&log_id, &buf[..n]);
-                    if on_data
-                        .send(InvokeResponseBody::Raw(buf[..n].to_vec()))
-                        .is_err()
-                    {
-                        // Webview kanalı kapandı: kabuk sahipsiz çalışmasın; waiter `finished` çağırır.
-                        reader_handle.close();
+                    if chunk_tx.send(buf[..n].to_vec()).is_err() {
                         break;
                     }
                 }
             }
         }
+    });
+    std::thread::spawn(move || {
+        term::forward_coalesced(chunk_rx, |chunk| {
+            crate::session_log::tee(&log_id, &chunk);
+            if on_data.send(InvokeResponseBody::Raw(chunk)).is_err() {
+                // Webview kanalı kapandı: kabuk sahipsiz çalışmasın; waiter `finished` çağırır.
+                reader_handle.close();
+                return false;
+            }
+            true
+        });
         let _ = done_tx.send(());
     });
 

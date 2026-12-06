@@ -2,7 +2,7 @@
   import { onMount } from "svelte";
   import { api, onForwardClosed, type ActiveForward, type ForwardKind, type ForwardSpec } from "../lib/api";
   import { app, loadProfiles } from "../lib/app.svelte";
-  import { has, rich, t } from "../lib/i18n.svelte";
+  import { rich, t } from "../lib/i18n.svelte";
   import { errorText, toast } from "../lib/toast.svelte";
   import { isLoopback, parsePort } from "./fm/util";
   import Icon from "./Icon.svelte";
