@@ -108,7 +108,17 @@ const destKey = (t: Transfer): string =>
 /** Aktarım bu bağlantıyı kaynak ya da hedef olarak kullanıyor mu */
 const usesConn = (t: Transfer, connId: string): boolean => t.connId === connId || t.dstConnId === connId;
 
+// Kasa kilitliyken backend aktarım komutlarını reddeder; kuyruk hataya düşmesin diye bekletilir
+let held = false;
+
+/** Kasa kilitlenince kuyruk bekler, açılınca kaldığı yerden sürer */
+export function holdTransfers(on: boolean): void {
+  held = on;
+  if (!on) pump();
+}
+
 function pump(): void {
+  if (held) return;
   let running = transfers.filter((t) => t.status === "running").length;
   for (const t of transfers) {
     if (running >= settings.transferParallel) break;

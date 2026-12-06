@@ -20,7 +20,7 @@ import { fillSnippet, LEGACY_SNIPPETS_KEY, mergeSnippets, parseSnippets, snippet
 import { t as tr } from "./i18n.svelte";
 import { errorText, toast } from "./toast.svelte";
 import { settings } from "./settings.svelte";
-import { dropConnTransfers, pauseConnTransfers, rebindConnTransfers } from "./transfers.svelte";
+import { dropConnTransfers, holdTransfers, pauseConnTransfers, rebindConnTransfers } from "./transfers.svelte";
 
 export type TabKind = "local" | "ssh" | "sftp" | "forwards" | "serial";
 export type Status = "connecting" | "connected" | "closed";
@@ -268,6 +268,7 @@ export async function vaultOpened(): Promise<void> {
   const gen = vaultGen;
   app.vault = "unlocked";
   app.legacyProfiles = false;
+  holdTransfers(false);
   // Kullanıcı kilitlemeden önceki yerine döner (ör. terminal)
   const el = focusBeforeLock;
   focusBeforeLock = null;
@@ -291,6 +292,7 @@ export function vaultLocked(): void {
   vaultGen++;
   focusBeforeLock = document.activeElement;
   app.vault = "locked";
+  holdTransfers(true);
   remember.lockedInSession = true;
   // Kasa içeriği kilitliyken arayüz belleğinde de kalmasın; açılınca yeniden yüklenir
   app.profiles = [];

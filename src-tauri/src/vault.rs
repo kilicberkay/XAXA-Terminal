@@ -678,8 +678,9 @@ impl Vault {
         let u = self.open.as_ref().ok_or(LOCKED)?;
         let mut next = u.data.clone();
         if let Some(cur_mtime) = self.disk_mtime()
-            && self.last_mtime.is_some_and(|prev| cur_mtime > prev)
+            && self.last_mtime.is_some_and(|prev| cur_mtime != prev)
         {
+            // Senkron araçları mtime'ı kaynaktaki gibi korur (geriye gidebilir): yalnız farklılığa bakılır.
             // Dış dosya bu anahtarla açılmıyorsa (parola başka cihazda değişti, dosya bozuk) üzerine yazılmaz.
             let bytes =
                 fs::read(self.path()).map_err(|e| crate::err!("err.vault.read", error = e))?;
@@ -1976,6 +1977,24 @@ mod tests {
             ids,
             ["a", "b"],
             "anahtarla açılışta da dış değişiklik birleştirilir"
+        );
+
+        // Senkron aracı mtime'ı kaynaktaki gibi korur: daha eski zamanlı dış değişiklik de birleştirilir
+        add_snippet(&mut a, "c");
+        let old = std::time::SystemTime::now() - Duration::from_secs(3600);
+        fs::File::options()
+            .write(true)
+            .open(a.path())
+            .unwrap()
+            .set_modified(old)
+            .unwrap();
+        add_snippet(&mut b, "d");
+        let mut ids = snippet_ids(&b);
+        ids.sort();
+        assert_eq!(
+            ids,
+            ["a", "b", "c", "d"],
+            "geri giden mtime da dış değişikliktir"
         );
 
         // Parola başka cihazda değişti: eski anahtarla dosyanın üzerine yazılmaz

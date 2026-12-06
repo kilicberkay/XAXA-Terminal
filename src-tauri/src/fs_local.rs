@@ -165,10 +165,17 @@ pub fn fs_write_text(path: String, content: String) -> CmdResult<()> {
     }
     // Var olan dosya bağlantı üzerinden açıldıysa hedefi yazılır; FIFO/aygıt gibi özel dosyalar reddedilir.
     let (target, perms) = match std::fs::metadata(p) {
-        Ok(m) if m.is_file() => (
-            std::fs::canonicalize(p).map_err(|e| crate::err!("err.fs.write", error = e))?,
-            Some(m.permissions()),
-        ),
+        Ok(m) if m.is_file() => {
+            // rename klasör iznine bakar; salt okunur dosya eskisi gibi reddedilsin
+            std::fs::OpenOptions::new()
+                .write(true)
+                .open(p)
+                .map_err(|e| crate::err!("err.fs.write", error = e))?;
+            (
+                std::fs::canonicalize(p).map_err(|e| crate::err!("err.fs.write", error = e))?,
+                Some(m.permissions()),
+            )
+        }
         Ok(_) => return Err("err.fs.invalidPath".into()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => (p.to_path_buf(), None),
         Err(e) => return Err(crate::err!("err.fs.write", error = e)),
@@ -311,6 +318,24 @@ mod tests {
         assert!(missing.starts_with("err.fs.readDir|"), "{missing}");
         std::fs::write(d.path().join("dosya"), "").unwrap();
         assert!(fs_list(d.path().join("dosya").display().to_string()).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn write_text_keeps_read_only_file() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let d = tempfile::tempdir().unwrap();
+        let f = d.path().join("salt-okunur.txt");
+        std::fs::write(&f, "eski").unwrap();
+        std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o444)).unwrap();
+        // root her dosyaya yazabilir; bu durumda denetlenecek bir şey yok
+        if std::fs::OpenOptions::new().write(true).open(&f).is_ok() {
+            return;
+        }
+        let e = fs_write_text(f.display().to_string(), "yeni".into()).unwrap_err();
+        assert!(e.starts_with("err.fs.write|"), "{e}");
+        assert_eq!(std::fs::read_to_string(&f).unwrap(), "eski");
     }
 
     #[cfg(unix)]
