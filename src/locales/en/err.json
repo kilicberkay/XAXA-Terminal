@@ -17,7 +17,6 @@
   "err.forward.bindHost": "The listen address must be an IP address or localhost",
   "err.forward.inUse": "{addr} is already in use",
   "err.forward.listen": "Couldn't listen on {addr}: {error}",
-  "err.forward.listener": "Listener error: {error}",
   "err.forward.permission": "No permission to listen on port {port}",
   "err.forward.target": "Invalid destination address",
   "err.fs.absolute": "An absolute path is required",
@@ -167,5 +166,14 @@
   "err.tray.noIcon": "Application icon not found.",
   "err.vault.hostKeyNotFound": "Matching host key not found.",
   "err.totp.invalidSecret": "Invalid TOTP secret (expected Base32 or otpauth:// URI).",
-  "err.totp.notFound": "No TOTP secret saved for this profile."
+  "err.totp.notFound": "No TOTP secret saved for this profile.",
+  "err.term.lock": "Terminal lock is corrupted",
+  "err.forward.invalidPort": "Invalid remote port",
+  "err.sshconfig.notFile": "Not a regular file",
+  "err.fs.write": "Couldn't write: {error}",
+  "err.vault.write": "Couldn't write the vault: {error}",
+  "err.vault.externalChanged": "The vault file was changed by another device or program and can't be opened with the current key. Lock the vault and unlock it with its current password.",
+  "err.vault.passwordRequired": "Enter your master password to unlock the vault after it was locked.",
+  "err.totp.unsupported": "Only TOTP with SHA-1, 6 digits and a 30-second period is supported.",
+  "err.totp.clock": "The system clock is set before 1970; TOTP codes can't be generated."
 }

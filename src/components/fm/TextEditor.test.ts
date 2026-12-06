@@ -288,6 +288,27 @@ describe("TextEditor", () => {
     expect(dialog().open).toBe(true);
   });
 
+  it("etkin eşleşme ayrı katmanda işaretlenir ve textarea eşleşmeye kaydırılır", async () => {
+    await setup({ sftp_read_text: () => "foo bar\nFOO baz\nfoo" });
+    const offsetTop = vi.spyOn(HTMLElement.prototype, "offsetTop", "get").mockReturnValue(500);
+    Object.defineProperty(area(), "clientHeight", { configurable: true, value: 200 });
+    area().dispatchEvent(new KeyboardEvent("keydown", { key: "f", code: "KeyF", ctrlKey: true, bubbles: true }));
+    await flush();
+    const input = screen.getByRole("textbox", { name: "Dosyada ara" }) as HTMLInputElement;
+    await fireEvent.input(input, { target: { value: "foo" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Sonraki eşleşme" }));
+    await flush();
+    const mark = document.querySelector("mark")!;
+    expect(mark.textContent).toBe("FOO");
+    expect(mark.parentElement?.textContent).toBe("foo bar\nFOO baz");
+    expect(area().scrollTop).toBe(400);
+    offsetTop.mockRestore();
+
+    await fireEvent.keyDown(input, { key: "Escape" });
+    await flush();
+    expect(document.querySelector("mark")).toBeNull();
+  });
+
   it("kaydedilmemiş • işareti truncate kapsayıcısının dışındadır", async () => {
     await setup();
     await edit("changed");

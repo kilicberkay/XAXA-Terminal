@@ -153,7 +153,7 @@ export interface ForwardSpec {
   kind: ForwardKind;
   bindHost: string;
   bindPort: number;
-  /** yalnızca local */
+  /** local ve remote yönlendirmede hedef; dynamic'te null */
   destHost: string | null;
   destPort: number | null;
 }
@@ -193,6 +193,13 @@ export const onTransferProgress = (cb: (e: TransferProgressEvent) => void): Prom
   listen<TransferProgressEvent>("transfer-progress", (e) => cb(e.payload));
 export const onForwardClosed = (cb: (e: ForwardClosedEvent) => void): Promise<UnlistenFn> =>
   listen<ForwardClosedEvent>("forward-closed", (e) => cb(e.payload));
+/** Arka uç oturum kaydını yazamayıp bıraktı */
+export interface SessionLogErrorEvent {
+  termId: string;
+  message: string;
+}
+export const onSessionLogError = (cb: (e: SessionLogErrorEvent) => void): Promise<UnlistenFn> =>
+  listen<SessionLogErrorEvent>("session-log-error", (e) => cb(e.payload));
 
 /** ~/.ssh/config içindeki joker karakter içermeyen bir Host girdisi */
 export interface SshConfigHost {

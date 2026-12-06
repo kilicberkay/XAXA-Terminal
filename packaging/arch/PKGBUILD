@@ -1,4 +1,4 @@
-# Maintainer: Berkay KILIÇ <https://github.com/kilicberkay>
+# Maintainer: Berkay KILIÇ (https://github.com/kilicberkay)
 # Bu dosya bir şablondur; @...@ alanlarını packaging/arch/render.sh doldurur.
 pkgname=xaxa-terminal-bin
 pkgver=@PKGVER@

@@ -148,6 +148,27 @@ describe("App", () => {
     term.remove();
   });
 
+  it("modal açıkken uygulama kısayolları arkada çalışmaz; tarayıcı kısayolları yine engellenir, kilit çalışır", async () => {
+    render(App);
+    await flush();
+    const dlg = document.createElement("dialog");
+    dlg.setAttribute("open", "");
+    document.body.append(dlg);
+    try {
+      expect(key({ key: "T", code: "KeyT", ctrlKey: true, shiftKey: true }).defaultPrevented).toBe(false);
+      key({ key: "Tab", ctrlKey: true });
+      key({ key: ",", code: "Comma", ctrlKey: true });
+      expect(appMod.openLocal).not.toHaveBeenCalled();
+      expect(appMod.cycleTab).not.toHaveBeenCalled();
+      expect(app.settingsOpen).toBe(false);
+      expect(key({ key: "s", code: "KeyS", ctrlKey: true }).defaultPrevented).toBe(true);
+      key({ key: "L", code: "KeyL", ctrlKey: true, shiftKey: true });
+      expect(appMod.lockVault).toHaveBeenCalledOnce();
+    } finally {
+      dlg.remove();
+    }
+  });
+
   it("sekme yokken Ctrl+Shift+W / D bir şey yapmaz", async () => {
     render(App);
     await flush();
@@ -318,6 +339,7 @@ describe("App", () => {
 
     app.tabs[0].panes = [p1];
     key({ key: "W", code: "KeyW", ctrlKey: true, shiftKey: true });
+    await flush(); // sekme kapatma onayı (confirmCloseTabs) beklenir
     expect(appMod.closeTab).toHaveBeenCalledWith("t1");
   });
 

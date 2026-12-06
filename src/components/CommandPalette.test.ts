@@ -1,9 +1,13 @@
 import { fireEvent, render } from "@testing-library/svelte";
+import { ask } from "@tauri-apps/plugin-dialog";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Profile } from "../lib/api";
 import { app, openLocal } from "../lib/app.svelte";
+import { settings } from "../lib/settings.svelte";
 import CommandPalette from "./CommandPalette.svelte";
 import { clearMocks, expectAccessibleNames, flush, isModal, mockApi } from "./test-utils";
+
+vi.mock("@tauri-apps/plugin-dialog", () => ({ ask: vi.fn(), save: vi.fn(), open: vi.fn() }));
 
 const profile = (id: string, name: string, host: string): Profile => ({
   id,
@@ -86,16 +90,54 @@ describe("CommandPalette", () => {
     expect(input.getAttribute("aria-activedescendant")).toBe("palette-item-0");
   });
 
-  it("Enter ile açık sekmeye geçer ve modal dışı aksiyonda odağı geri yükler", async () => {
+  it("Enter ile açık sekmeye geçer", async () => {
+    openLocal(null);
+    const firstId = app.activeId;
+    app.tabs[0].title = "Birinci sekme";
+    openLocal(null);
+    expect(app.activeId).not.toBe(firstId);
+
+    const { getByRole } = render(CommandPalette, { props: { open: true } });
+    await flush();
+    const input = getByRole("combobox");
+    await fireEvent.input(input, { target: { value: "Birinci sekme" } });
+    await flush();
+    await fireEvent.keyDown(input, { key: "Enter" });
+    await flush();
+    expect(app.activeId).toBe(firstId);
+  });
+
+  it("profil üzerinde Enter SSH bağlantısı kurar", async () => {
+    const api = mockApi({ ssh_connect: () => ({ status: "connected", connId: "c-1" }) });
+    const { getByRole } = render(CommandPalette, { props: { open: true } });
+    await flush();
+    const input = getByRole("combobox");
+    await fireEvent.input(input, { target: { value: "Prod Web" } });
+    await flush();
+    await fireEvent.keyDown(input, { key: "Enter" });
+    await flush();
+    expect(app.tabs.some((tab) => tab.kind === "ssh" && tab.title.includes("Prod Web"))).toBe(true);
+    expect(api.called("ssh_connect")).toBe(true);
+  });
+
+  it("parça üzerinde Enter komutu odaklı terminale çalıştırarak yazar", async () => {
+    const api = mockApi({ term_write: () => null });
+    openLocal(null);
+    app.tabs[0].panes[0].termId = "t1";
+    const { getByRole } = render(CommandPalette, { props: { open: true } });
+    await flush();
+    const input = getByRole("combobox");
+    await fireEvent.input(input, { target: { value: "Disk Kullanımı" } });
+    await flush();
+    await fireEvent.keyDown(input, { key: "Enter" });
+    await flush();
+    expect(api.argsOf("term_write")).toEqual([{ termId: "t1", data: "df -h\r" }]);
+  });
+
+  it("Çoklu komut aksiyonu Enter ile çalışır ve modal dışı aksiyonda odağı geri yükler", async () => {
     const btn = document.createElement("button");
     document.body.appendChild(btn);
     btn.focus();
-
-    openLocal(null);
-    const firstId = app.activeId;
-    openLocal(null);
-    const secondId = app.activeId;
-    expect(secondId).not.toBe(firstId);
 
     const { getByRole } = render(CommandPalette, { props: { open: true } });
     await flush();
@@ -125,6 +167,23 @@ describe("CommandPalette", () => {
     expect(dialog.open).toBe(false);
     expect(document.activeElement).toBe(btn);
     btn.remove();
+  });
+
+  it("Sekmeyi kapat canlı sekmede kapatma onayını sorar; reddedilirse sekme kalır", async () => {
+    settings.confirmCloseTab = true;
+    vi.mocked(ask).mockResolvedValue(false);
+    openLocal(null);
+    app.tabs[0].panes[0].termId = "t1";
+    const { getByRole } = render(CommandPalette, { props: { open: true } });
+    await flush();
+    const input = getByRole("combobox");
+    await fireEvent.input(input, { target: { value: "Kapat" } });
+    await flush();
+    await fireEvent.keyDown(input, { key: "Enter" });
+    await flush();
+    expect(ask).toHaveBeenCalledOnce();
+    expect(app.tabs).toHaveLength(1);
+    settings.confirmCloseTab = false;
   });
 
   it("profil üzerinde Shift+Enter SFTP sekmesi açar", async () => {

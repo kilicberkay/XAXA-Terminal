@@ -18,7 +18,7 @@
   "connect.verify": "Verifikasi",
   "connect.passphrase": "Frasa sandi kunci",
   "connect.password": "Kata sandi",
-  "connect.jumpTitle": "Jump host: {target}",
+  "connect.jumpTitle": "Host lompat: {target}",
   "connect.enterPassphrase": "Masukkan frasa sandi kunci privat untuk <code>{target}</code>.",
   "connect.enterPassword": "Masukkan kata sandi untuk <code>{target}</code>.",
   "connect.viaJump": "Server tujuan dijangkau melalui jump host ini.",

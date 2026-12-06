@@ -19,9 +19,9 @@ mod types;
 mod vault;
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use tauri::{AppHandle, Manager, WindowEvent};
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::{AppHandle, Manager, WindowEvent};
 
 const MAIN_TRAY: &str = "xaxa-main";
 const START_MINIMIZED_MARKER: &str = "start-minimized";
@@ -29,27 +29,41 @@ const START_MINIMIZED_MARKER: &str = "start-minimized";
 #[derive(Default)]
 struct CloseToTray(AtomicBool);
 
+/// Yalnızca olumlu sonuç saklanır: oturum açılışında (--autostart) uygulama panelden önce başlayabilir;
+/// "yok" kalıcı saklanırsa sonradan kaydolan tepsi hiç görülmez.
 #[cfg(target_os = "linux")]
 fn tray_host_available() -> bool {
-    static CACHED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *CACHED.get_or_init(|| {
-        use gtk::{gio, glib};
-        use glib::variant::ToVariant;
+    static FOUND: AtomicBool = AtomicBool::new(false);
+    if FOUND.load(Ordering::Relaxed) {
+        return true;
+    }
+    use glib::variant::ToVariant;
+    use gtk::{gio, glib};
 
-        let Ok(bus) = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE) else {
-            return false;
-        };
-        let watcher = "org.kde.StatusNotifierWatcher";
-        bus.call_sync(
-            Some(watcher), "/StatusNotifierWatcher", "org.freedesktop.DBus.Properties", "Get",
-            Some(&(watcher, "IsStatusNotifierHostRegistered").to_variant()), None,
-            gio::DBusCallFlags::NO_AUTO_START, 250, gio::Cancellable::NONE,
+    let Ok(bus) = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE) else {
+        return false;
+    };
+    let watcher = "org.kde.StatusNotifierWatcher";
+    let found = bus
+        .call_sync(
+            Some(watcher),
+            "/StatusNotifierWatcher",
+            "org.freedesktop.DBus.Properties",
+            "Get",
+            Some(&(watcher, "IsStatusNotifierHostRegistered").to_variant()),
+            None,
+            gio::DBusCallFlags::NO_AUTO_START,
+            250,
+            gio::Cancellable::NONE,
         )
         .ok()
         .and_then(|reply| reply.get::<(glib::Variant,)>())
         .and_then(|(property,)| property.get::<bool>())
-        .unwrap_or(false)
-    })
+        .unwrap_or(false);
+    if found {
+        FOUND.store(true, Ordering::Relaxed);
+    }
+    found
 }
 
 #[cfg(not(target_os = "linux"))]
@@ -58,7 +72,10 @@ fn tray_host_available() -> bool {
 }
 
 fn start_minimized_marker(app: &AppHandle) -> Option<std::path::PathBuf> {
-    app.path().app_config_dir().ok().map(|d| d.join(START_MINIMIZED_MARKER))
+    app.path()
+        .app_config_dir()
+        .ok()
+        .map(|d| d.join(START_MINIMIZED_MARKER))
 }
 
 #[tauri::command]
@@ -89,7 +106,12 @@ fn should_start_minimized(app: &AppHandle) -> bool {
 }
 
 #[tauri::command]
-fn set_close_to_tray(app: AppHandle, enabled: bool, show_label: String, quit_label: String) -> types::CmdResult<()> {
+fn set_close_to_tray(
+    app: AppHandle,
+    enabled: bool,
+    show_label: String,
+    quit_label: String,
+) -> types::CmdResult<()> {
     let state = app.state::<CloseToTray>();
     if !enabled {
         state.0.store(false, Ordering::Relaxed);
@@ -111,7 +133,10 @@ fn set_close_to_tray(app: AppHandle, enabled: bool, show_label: String, quit_lab
         tray.set_menu(Some(menu)).map_err(|e| e.to_string())?;
         tray.set_visible(true).map_err(|e| e.to_string())?;
     } else {
-        let icon = app.default_window_icon().cloned().ok_or("err.tray.noIcon")?;
+        let icon = app
+            .default_window_icon()
+            .cloned()
+            .ok_or("err.tray.noIcon")?;
         TrayIconBuilder::with_id(MAIN_TRAY)
             .icon(icon)
             .tooltip("XAXA Terminal")
@@ -140,14 +165,21 @@ fn updates_managed_externally_at(marker: &std::path::Path) -> bool {
 /// uygulama içi güncelleme kapalıdır.
 #[tauri::command]
 fn updates_managed_externally() -> bool {
-    updates_managed_externally_at(std::path::Path::new("/usr/share/xaxa-terminal/package-manager"))
-        || (cfg!(target_os = "linux") && !cfg!(debug_assertions) && std::env::var_os("APPIMAGE").is_none())
+    updates_managed_externally_at(std::path::Path::new(
+        "/usr/share/xaxa-terminal/package-manager",
+    )) || (cfg!(target_os = "linux")
+        && !cfg!(debug_assertions)
+        && std::env::var_os("APPIMAGE").is_none())
 }
 
 fn validate_external_url(url: &str) -> types::CmdResult<&str> {
     let url = url.trim();
+    // URL'de kaçışsız bulunamayan " < > \ ^ ` karakterleri reddedilir: Windows'ta rundll32 komut satırını
+    // kendisi ayrıştırır ve bunları yanlış yorumlayabilir.
     if !(url.starts_with("http://") || url.starts_with("https://"))
-        || url.chars().any(|c| c.is_control() || c.is_whitespace())
+        || url
+            .chars()
+            .any(|c| c.is_control() || c.is_whitespace() || "\"<>\\^`".contains(c))
     {
         return Err("err.url.invalid".into());
     }
@@ -171,6 +203,54 @@ fn open_external_url(url: String) -> types::CmdResult<()> {
         let _ = child.wait();
     });
     Ok(())
+}
+
+/// Kasa kilitliyken çağrılabilen komutlar: kilit ekranı, pencere/güncelleme ayarları ve yalnız
+/// süren oturumları kapatan, sınırlayan ya da salt okuyan işlemler (arka planda çalışan arayüz için).
+/// Eklentilerin (`plugin:...`) komutları bu işleyiciden geçmez.
+const ALLOWED_WHILE_LOCKED: &[&str] = &[
+    "vault_status",
+    "vault_create",
+    "vault_unlock",
+    "vault_unlock_remembered",
+    "vault_lock",
+    "vault_reset",
+    "set_content_protection",
+    "set_close_to_tray",
+    "set_start_minimized",
+    "updates_managed_externally",
+    "local_shells",
+    "term_resize",
+    "term_close",
+    "ssh_disconnect",
+    "ssh_auth_cancel",
+    "ssh_stats",
+    "session_log_stop",
+    "forward_stop",
+    "forward_list",
+    "transfer_cancel",
+    "transfer_pause",
+    "transfer_discard",
+    "transfer_set_limits",
+    "external_edit_stop",
+];
+
+fn allowed_while_locked(command: &str) -> bool {
+    ALLOWED_WHILE_LOCKED.contains(&command)
+}
+
+/// Kasa kilitliyken izin listesi dışındaki tüm uygulama komutlarını tek noktada reddeder
+/// (WebView ele geçirilse de kilitliyken dosya, kabuk, SSH/SFTP ve içe aktarma komutlarına ulaşılamaz).
+fn guard_locked(
+    handler: fn(tauri::ipc::Invoke<tauri::Wry>) -> bool,
+) -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Sync + 'static {
+    move |invoke| {
+        if !vault::is_unlocked() && !allowed_while_locked(invoke.message.command()) {
+            invoke.resolver.reject("err.vault.locked");
+            return true;
+        }
+        handler(invoke)
+    }
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -214,7 +294,12 @@ pub fn run() {
             _ => {}
         })
         .on_tray_icon_event(|app, event| {
-            if let TrayIconEvent::Click { id, button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = event
+            if let TrayIconEvent::Click {
+                id,
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } = event
                 && id.as_ref() == MAIN_TRAY
             {
                 show_main_window(app);
@@ -248,7 +333,7 @@ pub fn run() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![
+        .invoke_handler(guard_locked(tauri::generate_handler![
             updates_managed_externally,
             open_external_url,
             set_close_to_tray,
@@ -341,14 +426,15 @@ pub fn run() {
             external_edit::external_edit_stop,
             external_edit::external_edit_preview,
             external_edit::external_edit_save_review,
-        ])
+        ]))
         .build(tauri::generate_context!())
         .expect("error while running tauri application")
         .run(|app, event| {
             if let tauri::RunEvent::Exit = event {
                 app.state::<term::Terminals>().close_all();
-                session_log::stop_all();
+                // Önce SSH bağlantıları düzgün kapatılır (okuyucular son çıktıyı kayda iletebilir), kayıtlar en son.
                 ssh::SshState::drop_all(app);
+                session_log::stop_all();
                 external_edit::cleanup(app);
                 vault::lock_all();
             }
@@ -365,7 +451,10 @@ mod tests {
             validate_external_url("  https://example.com/a?b=1#c  ").unwrap(),
             "https://example.com/a?b=1#c"
         );
-        assert_eq!(validate_external_url("http://127.0.0.1:8080").unwrap(), "http://127.0.0.1:8080");
+        assert_eq!(
+            validate_external_url("http://127.0.0.1:8080").unwrap(),
+            "http://127.0.0.1:8080"
+        );
         for bad in [
             "",
             "file:///etc/passwd",
@@ -374,8 +463,49 @@ mod tests {
             "https://example.com/a b",
             "https://example.com/a\r\nb",
             "https://example.com/\0",
+            "https://example.com/\"&calc",
+            "https://example.com/<x>",
+            "https://example.com/a\\b",
+            "https://example.com/^",
         ] {
-            assert_eq!(validate_external_url(bad).unwrap_err(), "err.url.invalid", "{bad}");
+            assert_eq!(
+                validate_external_url(bad).unwrap_err(),
+                "err.url.invalid",
+                "{bad}"
+            );
+        }
+    }
+
+    #[test]
+    fn locked_vault_allowlist() {
+        for ok in [
+            "vault_status",
+            "vault_unlock",
+            "vault_unlock_remembered",
+            "term_close",
+            "local_shells",
+        ] {
+            assert!(allowed_while_locked(ok), "{ok}");
+        }
+        for bad in [
+            "fs_read_text",
+            "fs_write_text",
+            "fs_remove",
+            "local_open",
+            "term_write",
+            "ssh_connect",
+            "ssh_keygen",
+            "ssh_copy_id",
+            "vault_location_set",
+            "import_filezilla",
+            "import_mobaxterm",
+            "sftp_download",
+            "forward_start",
+            "external_edit_open",
+            "open_external_url",
+            "unknown",
+        ] {
+            assert!(!allowed_while_locked(bad), "{bad}");
         }
     }
 
@@ -386,7 +516,10 @@ mod tests {
         assert!(!updates_managed_externally_at(&marker));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(&marker, "pacman\n").unwrap();
-        assert_eq!(updates_managed_externally_at(&marker), cfg!(target_os = "linux"));
+        assert_eq!(
+            updates_managed_externally_at(&marker),
+            cfg!(target_os = "linux")
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -2,6 +2,34 @@
 
 All notable changes to XAXA Terminal are documented in this file.
 
+## [0.8.0]
+
+Full-codebase audit release: verified and fixed findings across the backend, frontend, i18n, tests and CI.
+
+- **Security & Vault**:
+  - Backend now rejects every non-essential IPC command while the vault is locked (central invoke guard), so file system, shell, SSH/SFTP and importer commands cannot run behind the lock screen.
+  - "Remember on this device" unlock only works at app start; after a lock the master password is required again. Dialogs, the profile editor and pending connection prompts close on lock.
+  - External sync merging now also works after keychain unlock and vault creation; a vault changed with a different password is never silently overwritten. A corrupt primary no longer replaces a good `.bak`.
+  - Changing the vault folder copies first and then switches; returning to the default folder carries current data instead of opening a stale copy (the stale copy is kept aside).
+  - TOTP URI validation (rejects HOTP / unsupported parameters), zeroized secrets in TOTP, key generation and importers, no panic on OS RNG failure, `~/.ssh` created with 0700, whitespace-only master passwords rejected.
+  - `@revoked` entries in `~/.ssh/known_hosts` are honored; replacing a host key no longer deletes other hosts on a shared line.
+- **SSH, Terminal & Serial**:
+  - Serial writes no longer deadlock or block the UI; session log stop no longer blocks the async runtime; `known_hosts` is read asynchronously.
+  - Agent forwarding is bounded with a timeout; wrong passwords are not retried via keyboard-interactive; timeouts on channel/exec/SFTP setup; graceful SSH disconnect on exit.
+  - Linux tray detection is retried instead of being cached as unavailable; Unix PTY close no longer signals a reused PID; `/bin/sh` fallback when no shell is found.
+- **SFTP, Local Files & Forwarding**:
+  - Local delete/rename can no longer target the root through `..`; atomic, permission-preserving local text writes; Windows junction removal fixed.
+  - Resumed transfers restart when the source changed; `.part` files are matched by connection and created with 0600; recursive chmod applies directory modes after traversal.
+  - Review-mode external edits survive reconnects; uploads stream instead of buffering in RAM.
+  - IPv6 `[::1]` forwards, dial timeout, SOCKS5 port 0 rejection, no arbitrary fallback routing, bounded listener task growth.
+  - `ssh_config` `Match all`, `IdentityFile` `%` tokens and `Include` inside `Host`; MobaXterm ANSI/UTF-16 files, password precedence and master-password decryption; sturdier FileZilla/PuTTY/KiTTY import.
+- **Frontend & UI**:
+  - Fixed a race where cancelling one pane's connection could close another pane's live session; SFTP tabs follow auto-reconnects; update checks no longer break a downloaded update.
+  - Fixed ProfileDialog keepalive crash, local file manager create/rename/delete dialogs, terminal focus stealing, multi-line paste confirmation bypass (Shift+Insert), Find-in-file scrolling/highlighting and word-wrap overlay drift.
+  - `Ctrl+Shift+W` and the Command Palette respect the close-tab confirmation; global shortcuts no longer fire behind open dialogs; keyboard navigation in the sidebar and import tabs.
+- **i18n**: Added missing error and import keys in all 10 languages, translated remaining English strings, moved hardcoded Rust messages to error keys, RTL isolation for sizes, removed unused keys. Vault reset text now accurately says the old vault is kept as an encrypted backup.
+- **Quality & CI**: New unit and e2e tests (remote forwarding, remote-to-remote copy, remote find/archive/extract, `ssh-copy-id`, TOTP, vault folder move, notifications); `cargo fmt` check in CI; GitHub Actions pinned to commit SHAs with least-privilege permissions; pre-release tags are published as pre-releases; README brought up to date.
+
 ## [0.7.0]
 
 - **Desktop OS Integration**:

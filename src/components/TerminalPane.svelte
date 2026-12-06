@@ -1,13 +1,12 @@
 <script lang="ts">
   import { onMount, tick, untrack } from "svelte";
-  import { listen } from "@tauri-apps/api/event";
   import { Terminal, type ITheme } from "@xterm/xterm";
   import { FitAddon } from "@xterm/addon-fit";
   import { SearchAddon, type ISearchOptions } from "@xterm/addon-search";
   import { WebglAddon } from "@xterm/addon-webgl";
   import { WebLinksAddon } from "@xterm/addon-web-links";
   import { Unicode11Addon } from "@xterm/addon-unicode11";
-  import { api } from "../lib/api";
+  import { api, onSessionLogError } from "../lib/api";
   import { notifyBell } from "../lib/notify";
   import {
     app,
@@ -331,7 +330,11 @@
 
   function refit(): void {
     if (!term || !fit || !host.offsetWidth || !host.offsetHeight) return;
-    fit.fit();
+    try {
+      fit.fit();
+    } catch {
+      return; // yeniden oluşturma sırasında ölçüm alınamazsa bir sonraki boyutlandırmayı bekle
+    }
     if (pane.termId && (term.cols !== sent.cols || term.rows !== sent.rows)) {
       sent = { cols: term.cols, rows: term.rows };
       api.termResize(pane.termId, term.cols, term.rows).catch(() => {});
@@ -362,6 +365,20 @@
     term?.focus();
   }
 
+  /** Çok satırlı metin onaya alınırsa true döner */
+  function holdMultiline(text: string): boolean {
+    if (!settings.confirmMultilinePaste || !/\r?\n/.test(text)) return false;
+    pendingPaste = text;
+    return true;
+  }
+
+  // Shift+Insert, orta tık ve menüden yapıştırma xterm'in textarea'sına yerel paste olayı olarak gelir
+  function onNativePaste(e: ClipboardEvent): void {
+    if (!holdMultiline(e.clipboardData?.getData("text/plain") ?? "")) return;
+    e.preventDefault();
+    e.stopPropagation();
+  }
+
   async function paste(): Promise<void> {
     try {
       const text = await navigator.clipboard.readText();
@@ -369,10 +386,7 @@
         term?.focus();
         return;
       }
-      if (settings.confirmMultilinePaste && /\r?\n/.test(text)) {
-        pendingPaste = text;
-        return;
-      }
+      if (holdMultiline(text)) return;
       term?.paste(text);
       term?.focus();
     } catch (e) {
@@ -621,8 +635,8 @@
       }
     })();
 
-    const unlistenLog = listen<{ termId: string; message: string }>("session-log-error", (e) => {
-      if (openedId && e.payload.termId === openedId) sessionLogFailed(pane, e.payload.message);
+    const unlistenLog = onSessionLogError((e) => {
+      if (openedId && e.termId === openedId) sessionLogFailed(pane, e.message);
     });
 
     return () => {
@@ -662,6 +676,7 @@
         gl.onContextLoss(() => {
           gl.dispose();
           if (webgl === gl) webgl = undefined;
+          t.refresh(0, t.rows - 1); // DOM çiziciye temiz geçiş
         });
         t.loadAddon(gl);
         webgl = gl;
@@ -680,13 +695,25 @@
   });
 
   // Ayarlar ve tema açık terminallere canlı uygulanır
+  let fontSeq = 0;
   $effect(() => {
     const { fontFamily, fontSize, lineHeight, scrollback, cursorStyle, cursorBlink, screenReaderMode, macOptionIsMeta, terminalScheme } = settings;
     void fontFamily;
     void terminalScheme;
     void ui.dark;
     if (!term) return;
-    term.options.fontFamily = xtermFont();
+    // Yazı tipi yüklenmeden ölçülürse sütun/satır yedek yazı tipiyle hesaplanır
+    const cur = term;
+    const font = xtermFont();
+    const seq = ++fontSeq;
+    void document.fonts
+      .load(`${fontSize}px ${font}`)
+      .catch(() => {})
+      .then(() => {
+        if (seq !== fontSeq || term !== cur || cur.options.fontFamily === font) return;
+        cur.options.fontFamily = font;
+        if (app.activeId === tab.id) refit();
+      });
     term.options.fontSize = fontSize;
     term.options.lineHeight = lineHeight;
     term.options.scrollback = scrollback;
@@ -708,7 +735,11 @@
   // Etkin sekmede odaklı bölme klavye odağını alır (bölme içi etkileşimli kontrollerden odağı çalmaz)
   $effect(() => {
     if (!term || app.activeId !== tab.id || !focused || pendingPaste !== null) return;
+    // Açık diyalog (ayarlar, profil, komut paleti) varken odak çalınmaz
+    if (document.querySelector("dialog[open]")) return;
     const active = document.activeElement;
+    // Bölme dışındaki metin alanları (ör. kenar çubuğu araması) odağını korur
+    if (active instanceof HTMLElement && !root?.contains(active) && active.closest("input, textarea, select, [contenteditable]")) return;
     if (active instanceof HTMLElement && root?.contains(active) && !host?.contains(active)) {
       if (active.closest("button, input, select, textarea, a, [tabindex]")) return;
       if (untrack(() => searchOpen) && active.closest('[role="search"]')) return;
@@ -785,6 +816,7 @@
     class="min-h-0 flex-1 overflow-hidden [&>.xterm]:px-2 [&>.xterm]:pt-1"
     dir="ltr"
     role="presentation"
+    onpastecapture={onNativePaste}
     oncontextmenu={(e) => {
       e.preventDefault();
       // PuTTY alışkanlığı: ayar açıksa sağ tık doğrudan yapıştırır (Shift+sağ tık yine menü açar)
@@ -796,7 +828,7 @@
   {#if searchOpen}
     <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
     <div
-      class="absolute end-3 z-30 flex items-center gap-0.5 rounded-lg border border-line bg-raised p-1 text-fg-2 shadow-lg {header ? 'top-9' : 'top-2'}"
+      class="absolute end-3 z-30 flex max-w-[calc(100%-1.5rem)] items-center gap-0.5 rounded-lg border border-line bg-raised p-1 text-fg-2 shadow-lg {header ? 'top-9' : 'top-2'}"
       role="search"
       onkeydown={(e) => {
         if (e.key === "Escape") {
@@ -814,7 +846,7 @@
       <input
         bind:this={searchInput}
         bind:value={query}
-        class="field h-7 w-48 text-xs"
+        class="field h-7 w-48 min-w-0 shrink text-xs"
         placeholder={t("terminal.searchPlaceholder")}
         aria-label={t("terminal.search")}
         aria-invalid={invalid}
@@ -844,6 +876,8 @@
   {/if}
 
   {#if pendingPaste !== null}
+    <!-- Perde: onay açıkken terminale tıklanıp yazılamasın; odak iletişim kutusunda kalır -->
+    <div class="absolute inset-0 z-30 bg-black/30" role="presentation" onmousedown={(e) => e.preventDefault()}></div>
     <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
     <div
       bind:this={pasteDialogEl}

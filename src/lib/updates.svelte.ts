@@ -33,6 +33,8 @@ let inflight: Promise<Update | null> | null = null;
 export async function checkNow(): Promise<Update | null> {
   if (inflight) return inflight;
   if (updates.checking) return null;
+  // İndirilen/indirilmekte olan güncelleme kapatılıp yerine indirilmemiş biri konmasın
+  if (updates.phase !== "idle") return updates.available;
   let run: Promise<Update | null> | null = null;
   run = (async () => {
     try {
@@ -41,6 +43,11 @@ export async function checkNow(): Promise<Update | null> {
       try {
         const next = await check({ timeout: 30_000 });
         const old = updates.available as Update | null;
+        // Denetim sürerken indirme başladıysa eldeki güncelleme korunur, yenisi bırakılır
+        if (updates.phase !== "idle") {
+          if (next && next !== old) void next.close?.().catch(() => {});
+          return old;
+        }
         if (old && old !== next) void old.close?.().catch(() => {});
         updates.available = next;
         return updates.available;

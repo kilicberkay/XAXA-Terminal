@@ -7,6 +7,7 @@
     app,
     closePane,
     closeTab,
+    confirmCloseTabs,
     connectTab,
     cycleTab,
     focusAdjacentPane,
@@ -43,6 +44,10 @@
 
   const locked = $derived(app.vault !== "unlocked");
   let paletteOpen = $state(false);
+  // Kilitlenince komut paleti kapanır (diğer diyaloglar vaultLocked içinde kapatılır)
+  $effect(() => {
+    if (locked) paletteOpen = false;
+  });
 
   // Profiller ve komutlar kasa açılınca yüklenir (initVault → vaultOpened)
   onMount(() => {
@@ -124,12 +129,17 @@
     const mod = (e.ctrlKey || e.metaKey) && !(e.ctrlKey && e.metaKey);
     if (!mod || e.altKey) return;
 
+    // Modal (<dialog open>) açıkken kısayollar arkadaki sekmeleri değiştirmesin; yalnız paleti kapatma ve kilit çalışır
+    const paletteKey = (e.code === "KeyK" && !e.shiftKey && !inTerminal) || (e.shiftKey && e.code === "KeyP");
+    const lockKey = e.shiftKey && e.code === "KeyL";
+    if (document.querySelector("dialog[open]") && !(paletteOpen && paletteKey) && !lockKey) return blockBrowserKeys(e, inTerminal);
+
     if (e.key === "Tab") cycleTab(e.shiftKey ? -1 : 1);
     else if (e.shiftKey && e.code === "KeyT") openLocal(null);
     else if (e.shiftKey && e.code === "KeyW") {
       if (tab) {
         if (tab.panes.length > 1) closePane(tab, tab.focusedPane);
-        else closeTab(tab.id);
+        else void confirmCloseTabs([tab]).then((ok) => ok && closeTab(tab.id));
       }
     } else if (e.shiftKey && e.code === "KeyD") tab && splitPane(tab);
     // Yalnızca terminalde: metin alanlarında Ctrl+Shift+Z yinele olarak kalır
@@ -140,11 +150,7 @@
       else app.sidebarOpen = !app.sidebarOpen;
     }
     else if (e.shiftKey && e.code === "KeyL") lockVault();
-    else if ((e.code === "KeyK" && !e.shiftKey && !inTerminal) || (e.shiftKey && e.code === "KeyP")) {
-      // Başka bir modal (<dialog open>) açıkken komut paleti açılmasın
-      if (!paletteOpen && document.querySelector("dialog[open]")) return;
-      paletteOpen = !paletteOpen;
-    }
+    else if (paletteKey) paletteOpen = !paletteOpen;
     else if (e.code === "Comma" && !e.shiftKey) app.settingsOpen = true;
     else if (!e.shiftKey && /^Digit[1-9]$/.test(e.code)) {
       const id = app.order[Number(e.code.slice(5)) - 1];
@@ -155,20 +161,23 @@
       settings.fontSize = clamp(settings.fontSize - 1, 10, 24, 13);
     } else if (!e.shiftKey && (e.code === "Digit0" || e.code === "Numpad0")) {
       settings.fontSize = 13;
-    } else {
-      // Tarayıcıya özgü kısayollar (Kaydet/Yazdır/Yenile) engellenir;
-      // Ctrl+Shift+R terminalde de engellenir ki WebView2 sayfayı yenileyip oturumları düşürmesin.
-      // stopPropagation çağrılmaz ki açık metin düzenleyici (Ctrl+S) olayı alabilsin.
-      if (
-        (e.shiftKey && e.code === "KeyR") ||
-        (!inTerminal && (e.code === "KeyS" || (!e.shiftKey && e.code === "KeyP") || e.code === "KeyR"))
-      ) {
-        e.preventDefault();
-      }
-      return;
-    }
+    } else return blockBrowserKeys(e, inTerminal);
     e.preventDefault();
     e.stopPropagation();
+  }
+
+  /**
+   * Tarayıcıya özgü kısayollar (Kaydet/Yazdır/Yenile) engellenir;
+   * Ctrl+Shift+R terminalde de engellenir ki WebView2 sayfayı yenileyip oturumları düşürmesin.
+   * stopPropagation çağrılmaz ki açık metin düzenleyici (Ctrl+S) olayı alabilsin.
+   */
+  function blockBrowserKeys(e: KeyboardEvent, inTerminal: boolean): void {
+    if (
+      (e.shiftKey && e.code === "KeyR") ||
+      (!inTerminal && (e.code === "KeyS" || (!e.shiftKey && e.code === "KeyP") || e.code === "KeyR"))
+    ) {
+      e.preventDefault();
+    }
   }
 
   /**

@@ -20,6 +20,7 @@
   let unsupported = $state(false);
   let visible = $state(document.visibilityState === "visible");
   let expanded = $state(false);
+  let toggleBtn: HTMLButtonElement | undefined = $state();
   let refreshSeq = $state(0);
   let rootEl: HTMLDivElement | undefined = $state();
   let inflight: Promise<unknown> | null = null;
@@ -140,7 +141,10 @@
     if (expanded && e.key === "Escape") {
       e.preventDefault();
       e.stopPropagation();
+      // Odak kapanan açılır pencerede kaldıysa açan düğmeye döner
+      const inside = rootEl?.contains(document.activeElement);
       expanded = false;
+      if (inside) toggleBtn?.focus();
     }
   }
 
@@ -198,7 +202,10 @@
               class="btn-icon size-6"
               aria-label={t("common.close")}
               title={t("common.close")}
-              onclick={() => (expanded = false)}
+              onclick={() => {
+                expanded = false;
+                toggleBtn?.focus();
+              }}
             >
               <Icon name="x" size={13} />
             </button>
@@ -391,6 +398,7 @@
 
       </div>
       <button
+        bind:this={toggleBtn}
         type="button"
         class="flex shrink-0 items-center border-s border-hairline px-2 text-muted hover:bg-wash hover:text-fg focus-visible:-outline-offset-2"
         aria-expanded={expanded}

@@ -4,10 +4,11 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use chacha20poly1305::aead::Generate;
+use chacha20poly1305::aead::common::getrandom;
 use russh::ChannelMsg;
 use russh::keys::ssh_key::{
-    Algorithm, HashAlg, LineEnding, PrivateKey,
+    HashAlg, LineEnding, PrivateKey, PublicKey,
+    private::Ed25519Keypair,
     rand_core::{TryCryptoRng, TryRng},
 };
 use serde::Serialize;
@@ -29,29 +30,26 @@ pub struct GeneratedKey {
     pub fingerprint: String,
 }
 
-/// İşletim sistemi CSPRNG'si (`chacha20poly1305::aead::Generate` üzerinden `getrandom`).
-/// `TryRng<Error = Infallible> + TryCryptoRng` olduğu için `rand_core::CryptoRng`'yi otomatik gerçekler.
+/// İşletim sistemi CSPRNG'si (`getrandom`). Hata panik yerine döndürülür (sürümde `panic = "abort"`).
 struct OsRng;
 
 impl TryRng for OsRng {
-    type Error = std::convert::Infallible;
+    type Error = getrandom::Error;
 
     fn try_next_u32(&mut self) -> Result<u32, Self::Error> {
-        let bytes: [u8; 4] = <[u8; 4]>::generate();
+        let mut bytes = [0u8; 4];
+        getrandom::fill(&mut bytes)?;
         Ok(u32::from_le_bytes(bytes))
     }
 
     fn try_next_u64(&mut self) -> Result<u64, Self::Error> {
-        let bytes: [u8; 8] = <[u8; 8]>::generate();
+        let mut bytes = [0u8; 8];
+        getrandom::fill(&mut bytes)?;
         Ok(u64::from_le_bytes(bytes))
     }
 
     fn try_fill_bytes(&mut self, dst: &mut [u8]) -> Result<(), Self::Error> {
-        for chunk in dst.chunks_mut(32) {
-            let bytes: [u8; 32] = <[u8; 32]>::generate();
-            chunk.copy_from_slice(&bytes[..chunk.len()]);
-        }
-        Ok(())
+        getrandom::fill(dst)
     }
 }
 
@@ -98,16 +96,16 @@ fn expand_tilde(path: &str) -> PathBuf {
     PathBuf::from(path)
 }
 
+/// Yoksa doğrudan 0700 ile oluşturur (umask ile geniş açılıp sonra daraltılma arası pencere olmaz).
+/// Var olan klasörün izinlerine dokunulmaz: kullanıcının bilinçli ayarı olabilir.
 fn ensure_ssh_dir(dir: &Path) -> CmdResult<()> {
-    if !dir.exists() {
-        fs::create_dir_all(dir).map_err(|e| crate::err!("err.fs.error", error = e))?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = fs::set_permissions(dir, fs::Permissions::from_mode(0o700));
-        }
-    }
-    Ok(())
+    let mut builder = fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    builder
+        .create(dir)
+        .map_err(|e| crate::err!("err.fs.error", error = e))
 }
 
 fn write_new_file(path: &Path, content: &[u8], unix_mode: u32) -> CmdResult<()> {
@@ -135,6 +133,8 @@ pub async fn ssh_keygen(
     name: String,
     passphrase: Option<String>,
 ) -> CmdResult<GeneratedKey> {
+    // Erken dönüşlerde de bellekte açık kalmasın
+    let passphrase = passphrase.map(Zeroizing::new);
     let name = name.trim().to_string();
     if !valid_key_name(&name) {
         return Err("err.keygen.invalidName".into());
@@ -144,7 +144,6 @@ pub async fn ssh_keygen(
         .home_dir()
         .map_err(|e| crate::err!("err.fs.home", error = e))?;
     let ssh_dir = home.join(".ssh");
-    let passphrase = passphrase.map(Zeroizing::new);
 
     tokio::task::spawn_blocking(move || generate_ed25519_in(&ssh_dir, &name, passphrase.as_deref()))
         .await
@@ -164,8 +163,10 @@ fn generate_ed25519_in(
     }
 
     let mut rng = OsRng;
-    let mut key = PrivateKey::random(&mut rng, Algorithm::Ed25519)
+    let mut seed = Zeroizing::new([0u8; 32]);
+    rng.try_fill_bytes(&mut *seed)
         .map_err(|e| crate::err!("err.keygen.failed", error = e))?;
+    let mut key = PrivateKey::from(Ed25519Keypair::from_seed(&seed));
 
     let public_key = key
         .public_key()
@@ -222,9 +223,8 @@ fn read_and_validate_pub_key(path: &Path) -> CmdResult<String> {
         .map(str::trim)
         .find(|l| !l.is_empty())
         .ok_or_else(|| "err.keygen.invalidPubKey".to_string())?;
-    let valid_prefix =
-        line.starts_with("ssh-") || line.starts_with("ecdsa-") || line.starts_with("sk-");
-    if !valid_prefix || line.contains(['\r', '\n', '\0']) {
+    // Yalnız ayrıştırılabilen OpenSSH açık anahtarı uzak authorized_keys'e eklenir
+    if line.contains(['\r', '\n', '\0']) || PublicKey::from_openssh(line).is_err() {
         return Err("err.keygen.invalidPubKey".into());
     }
     Ok(line.to_string())
@@ -237,7 +237,8 @@ pub async fn ssh_copy_id(
     pub_key_path: String,
 ) -> CmdResult<()> {
     let trimmed = pub_key_path.trim();
-    if trimmed.is_empty() {
+    // UNC yolu Windows'ta dışarıya SMB bağlantısı (NTLM özeti sızıntısı) açar
+    if trimmed.is_empty() || crate::profiles::is_unc_path(trimmed) {
         return Err("err.fs.invalidPath".into());
     }
     let resolved = expand_tilde(trimmed);
@@ -277,8 +278,7 @@ pub async fn ssh_copy_id(
     .await;
     let _ = ch.close().await;
 
-    let (exit_code, stderr) = status
-        .map_err(|_| "err.keygen.timeout".to_string())??;
+    let (exit_code, stderr) = status.map_err(|_| "err.keygen.timeout".to_string())??;
     match exit_code {
         Some(0) => Ok(()),
         Some(code) => {
@@ -324,7 +324,10 @@ mod tests {
     fn shell_quoting_escapes_single_quotes_and_metachars() {
         assert_eq!(shell_quote("simple"), "'simple'");
         assert_eq!(shell_quote("a'b"), "'a'\\''b'");
-        assert_eq!(shell_quote("$(rm -rf /) `id` \"x\""), "'$(rm -rf /) `id` \"x\"'");
+        assert_eq!(
+            shell_quote("$(rm -rf /) `id` \"x\""),
+            "'$(rm -rf /) `id` \"x\"'"
+        );
         assert_eq!(shell_quote("'''"), "''\\'''\\'''\\'''");
     }
 
@@ -348,7 +351,10 @@ mod tests {
         let loaded = PrivateKey::from_openssh(&pem).unwrap();
         assert!(loaded.is_encrypted());
         let decrypted = loaded.decrypt("s3cret-pass").unwrap();
-        assert_eq!(decrypted.public_key().to_openssh().unwrap(), generated.public_key);
+        assert_eq!(
+            decrypted.public_key().to_openssh().unwrap(),
+            generated.public_key
+        );
 
         // read_and_validate_pub_key: geçerli .pub kabul edilir, özel anahtar ve bozuk önek reddedilir
         let valid = read_and_validate_pub_key(Path::new(&generated.public_path)).unwrap();
@@ -357,6 +363,9 @@ mod tests {
 
         let bad = dir.path().join("bad.pub");
         fs::write(&bad, "not-a-key AAAA\n").unwrap();
+        assert!(read_and_validate_pub_key(&bad).is_err());
+        // Önek doğru ama anahtar gövdesi geçersiz
+        fs::write(&bad, "ssh-ed25519 AAAA; touch /tmp/x\n").unwrap();
         assert!(read_and_validate_pub_key(&bad).is_err());
 
         let huge = dir.path().join("huge.pub");

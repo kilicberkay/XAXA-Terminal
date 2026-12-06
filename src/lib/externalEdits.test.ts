@@ -28,6 +28,17 @@ afterEach(() => {
 const ev = (e: Partial<ExternalEditEvent>) =>
   io.emit("external-edit", { editId: "e1", connId: "c1", remotePath: "/etc/nginx/nginx.conf", status: "opened", message: null, ...e });
 
+describe("yeniden bağlanma", () => {
+  it("çevrimdışı inceleme yeni bağlantıya taşınınca tekrar etkin olur", async () => {
+    await m.openExternal("c1", "/etc/nginx/nginx.conf", true);
+    await ev({ status: "offline" });
+    expect(m.externalEdits[0]).toMatchObject({ connId: "c1", offline: true, review: true });
+    await ev({ connId: "c2", status: "draft" });
+    expect(m.externalEdits[0].connId).toBe("c2");
+    expect(m.externalEdits[0].offline).toBeUndefined();
+  });
+});
+
 describe("açma", () => {
   it("editör ayarı boşsa null (sistem varsayılanı) gönderilir ve kayıt eklenir", async () => {
     await m.openExternal("c1", "/etc/nginx/nginx.conf");

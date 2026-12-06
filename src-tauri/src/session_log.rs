@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::fs::{File, OpenOptions};
 use std::io::{BufWriter, Write};
 use std::path::Path;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, OnceLock, mpsc};
 use std::thread::JoinHandle;
 
@@ -17,11 +17,17 @@ use crate::types::CmdResult;
 struct LogHandle {
     tx: Mutex<Option<mpsc::SyncSender<Vec<u8>>>>,
     writer: Mutex<Option<JoinHandle<std::io::Result<()>>>>,
+    /// Kuyruk doluyken atılan bayt sayısı; yazıcı iş parçacığı dosyaya bir işaret satırı yazar.
+    dropped: Arc<AtomicU64>,
 }
+
+type Writer = JoinHandle<std::io::Result<()>>;
 
 /// Etkin kayıt sayısı: `tee` sıcak yolunda kilit almadan çıkmak için
 static ACTIVE: AtomicUsize = AtomicUsize::new(0);
 static LOGS: LazyLock<Mutex<HashMap<String, Arc<LogHandle>>>> = LazyLock::new(Default::default);
+/// `stop_detached` ile bırakılan, kuyruğunu boşaltmakta olan yazıcılar; çıkışta `stop_all` bekler.
+static DETACHED: Mutex<Vec<Writer>> = Mutex::new(Vec::new());
 /// Hata olayı için; ilk session_log_start'ta atanır (süreçte tek uygulama vardır).
 static APP: OnceLock<AppHandle> = OnceLock::new();
 
@@ -32,7 +38,11 @@ struct LogError<'a> {
     message: String,
 }
 
-fn write_chunk(out: &mut BufWriter<File>, strip: &mut Option<AnsiStrip>, data: &[u8]) -> std::io::Result<()> {
+fn write_chunk(
+    out: &mut BufWriter<File>,
+    strip: &mut Option<AnsiStrip>,
+    data: &[u8],
+) -> std::io::Result<()> {
     match strip {
         Some(s) => {
             let mut buf = Vec::with_capacity(data.len());
@@ -54,8 +64,21 @@ pub fn tee(term_id: &str, data: &[u8]) {
     };
     let Some(entry) = entry else { return };
     // Disk yazımı ayrı iş parçacığında yapılır; tokio görevini bloklamaz.
-    if let Some(tx) = entry.tx.lock().unwrap().as_ref() {
-        let _ = tx.try_send(data.to_vec());
+    if let Some(tx) = entry.tx.lock().unwrap().as_ref()
+        && let Err(mpsc::TrySendError::Full(chunk)) = tx.try_send(data.to_vec())
+    {
+        // Okuyucuyu (tokio görevi) disk için bekletmemek adına atılır; kayıp dosyada işaretlenir.
+        entry
+            .dropped
+            .fetch_add(chunk.len() as u64, Ordering::Relaxed);
+    }
+}
+
+/// Atılan veri varsa dosyaya tek satırlık işaret yazar.
+fn write_dropped(out: &mut BufWriter<File>, dropped: &AtomicU64) -> std::io::Result<()> {
+    match dropped.swap(0, Ordering::Relaxed) {
+        0 => Ok(()),
+        n => write!(out, "\n[xaxa: {n} bytes dropped]\n"),
     }
 }
 
@@ -69,18 +92,31 @@ fn create_file(path: &Path) -> std::io::Result<File> {
         ));
     }
     let mut opts = OpenOptions::new();
-    opts.write(true).create(true).truncate(true);
+    opts.write(true).create(true);
     #[cfg(unix)]
     {
-        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+        use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
         opts.mode(0o600);
+        // Kesmeden önce açılan dosyanın yoldaki (bağlantı olmayan) dosyayla aynı olduğu doğrulanır:
+        // denetim ile açma arasında yol sembolik bağlantıyla değiştirilirse hedef kesilmez.
         let f = opts.open(path)?;
+        let (opened, at_path) = (f.metadata()?, std::fs::symlink_metadata(path)?);
+        if at_path.file_type().is_symlink()
+            || (opened.dev(), opened.ino()) != (at_path.dev(), at_path.ino())
+        {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "refusing to write session log through symlink",
+            ));
+        }
+        f.set_len(0)?;
         // Var olan dosyada mode uygulanmaz
         f.set_permissions(std::fs::Permissions::from_mode(0o600))?;
         Ok(f)
     }
+    // shortcut: Windows'ta denetim ile açma arasındaki yarış ve ACL kısıtlaması yok; gerekirse windows API ile eklenir.
     #[cfg(not(unix))]
-    opts.open(path)
+    opts.truncate(true).open(path)
 }
 
 /// Terminalin çıktısını `path` dosyasına yazmaya başlar. plain=true ise ANSI kaçış dizileri ayıklanır.
@@ -96,9 +132,16 @@ pub async fn session_log_start(
         return Err("err.term.notFound".into());
     }
     APP.get_or_init(|| app);
-    tokio::task::spawn_blocking(move || start(term_id, &path, plain))
+    let id = term_id.clone();
+    tokio::task::spawn_blocking(move || start(id, &path, plain))
         .await
-        .map_err(|e| crate::err!("err.log.open", error = e))?
+        .map_err(|e| crate::err!("err.log.open", error = e))??;
+    // Dosya açılırken terminal bittiyse `finished` kaydı bulamamıştır: kayıt burada bırakılır.
+    if !terms.contains(&term_id) {
+        stop_detached(&term_id);
+        return Err("err.term.notFound".into());
+    }
+    Ok(())
 }
 
 pub(crate) fn start(term_id: String, path: &str, plain: bool) -> CmdResult<()> {
@@ -113,9 +156,11 @@ pub(crate) fn start(term_id: String, path: &str, plain: bool) -> CmdResult<()> {
 
 fn start_with_file(term_id: String, file: File, plain: bool) {
     let (tx, rx) = mpsc::sync_channel::<Vec<u8>>(512);
+    let dropped = Arc::new(AtomicU64::new(0));
     let handle = Arc::new(LogHandle {
         tx: Mutex::new(Some(tx)),
         writer: Mutex::new(None),
+        dropped: dropped.clone(),
     });
     let id_for_thread = term_id.clone();
     let entry_for_thread = Arc::downgrade(&handle);
@@ -134,11 +179,16 @@ fn start_with_file(term_id: String, file: File, plain: bool) {
                     Err(_) => break,
                 }
             }
-            let flush_res = write_res.and_then(|()| out.flush());
+            let flush_res = write_res
+                .and_then(|()| write_dropped(&mut out, &dropped))
+                .and_then(|()| out.flush());
             if let Err(e) = flush_res {
                 if let Some(entry) = entry_for_thread.upgrade() {
                     let mut logs = LOGS.lock().unwrap();
-                    if logs.get(&id_for_thread).is_some_and(|cur| Arc::ptr_eq(cur, &entry)) {
+                    if logs
+                        .get(&id_for_thread)
+                        .is_some_and(|cur| Arc::ptr_eq(cur, &entry))
+                    {
                         logs.remove(&id_for_thread);
                         ACTIVE.store(logs.len(), Ordering::Relaxed);
                     }
@@ -155,6 +205,7 @@ fn start_with_file(term_id: String, file: File, plain: bool) {
                 return Err(e);
             }
         }
+        write_dropped(&mut out, &dropped)?;
         out.flush()
     });
     *handle.writer.lock().unwrap() = Some(jh);
@@ -181,6 +232,24 @@ fn finish_handle(entry: &LogHandle) -> CmdResult<()> {
     Ok(())
 }
 
+/// Kaydı hemen bırakır (sonraki `tee` yazmaz) ama kuyruğun diske yazılmasını beklemez:
+/// tokio görevinden ve eşzamanlı komutlardan çağrılır. Yazıcı arka planda biter.
+pub fn stop_detached(term_id: &str) {
+    let entry = {
+        let mut logs = LOGS.lock().unwrap();
+        let entry = logs.remove(term_id);
+        ACTIVE.store(logs.len(), Ordering::Relaxed);
+        entry
+    };
+    let Some(entry) = entry else { return };
+    entry.tx.lock().unwrap().take();
+    if let Some(jh) = entry.writer.lock().unwrap().take() {
+        let mut detached = DETACHED.lock().unwrap();
+        detached.retain(|j| !j.is_finished());
+        detached.push(jh);
+    }
+}
+
 pub fn stop(term_id: &str) -> CmdResult<()> {
     let entry = {
         let mut logs = LOGS.lock().unwrap();
@@ -203,6 +272,10 @@ pub fn stop_all() {
     };
     for entry in entries {
         let _ = finish_handle(&entry);
+    }
+    let detached = std::mem::take(&mut *DETACHED.lock().unwrap());
+    for jh in detached {
+        let _ = jh.join();
     }
 }
 
@@ -283,6 +356,7 @@ impl AnsiStrip {
             State::Str => match b {
                 0x07 => self.state = State::Ground,
                 ESC => self.state = State::StrEsc,
+                0x18 | 0x1a => self.state = State::Ground, // CAN/SUB dizgeyi de iptal eder
                 _ => {}
             },
             State::StrEsc => {
@@ -332,6 +406,12 @@ mod tests {
         assert_eq!(strip("\x1b]0;başlık\x07$ ls"), "$ ls");
         assert_eq!(strip("\x1b]7;file://h/tmp\x1b\\$ "), "$ ");
         assert_eq!(strip("\x1bP+q544e\x1b\\ok"), "ok");
+    }
+
+    #[test]
+    fn string_cancelled_by_can_sub() {
+        assert_eq!(strip("\x1b]0;yarım\x18ok"), "ok");
+        assert_eq!(strip("\x1bPq\x1ason"), "son");
     }
 
     #[test]
@@ -521,6 +601,47 @@ mod tests {
             (read(&raw2), read(&plain)),
             (b"".to_vec(), b"kirmizi\nz\n".to_vec())
         );
+    }
+
+    #[test]
+    fn dropped_bytes_marked_once() {
+        let t = temp();
+        let p = t.0.join("d.log");
+        let mut out = BufWriter::new(File::create(&p).unwrap());
+        let dropped = AtomicU64::new(0);
+        write_dropped(&mut out, &dropped).unwrap();
+        dropped.fetch_add(42, Ordering::Relaxed);
+        write_dropped(&mut out, &dropped).unwrap();
+        write_dropped(&mut out, &dropped).unwrap();
+        drop(out);
+        assert_eq!(read(&p), b"\n[xaxa: 42 bytes dropped]\n");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlink_target_not_truncated() {
+        let t = temp();
+        let target = t.0.join("hedef");
+        let link = t.0.join("bag.log");
+        std::fs::write(&target, "korunmalı").unwrap();
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        assert!(create_file(&link).is_err());
+        assert_eq!(read(&target), "korunmalı".as_bytes());
+    }
+
+    #[test]
+    fn stop_detached_releases_without_waiting() {
+        let _g = serial();
+        let t = temp();
+        let p = t.0.join("ayrik.log");
+        start("t-ayrik".into(), &p.display().to_string(), false).unwrap();
+        tee("t-ayrik", b"son");
+        stop_detached("t-ayrik");
+        stop_detached("t-ayrik");
+        assert_eq!(active(), 0);
+        tee("t-ayrik", b"sonra");
+        // Kuyruktaki veri arka planda yine de diske yazılır.
+        wait_read(&p, b"son");
     }
 
     #[test]

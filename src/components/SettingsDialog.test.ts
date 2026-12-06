@@ -87,6 +87,20 @@ describe("SettingsDialog", () => {
   });
 
   it.each([
+    ["autostart", "Genel"],
+    ["bildirim", "Genel"],
+    ["osc52", "Terminal"],
+    ["satır yüksekliği", "Terminal"],
+    ["ekran okuyucu", "Terminal"],
+  ])("yeni ayarlar da aranır: %j → %s", async (q, cat) => {
+    render(SettingsDialog);
+    await fireEvent.input(screen.getByRole("searchbox", { name: "Ayarlarda ara" }), { target: { value: q } });
+    await tick();
+    const nav = screen.getByRole("navigation", { name: "Ayarlar" });
+    expect(within(nav).getAllByRole("button").map((b) => b.textContent?.trim())).toContain(cat);
+  });
+
+  it.each([
     ["Genel", "Sekmeleri geri yükle", "restoreTabs"],
     ["Genel", "Kopunca yeniden bağlan", "autoReconnect"],
     ["Terminal", "İmleç yanıp sönsün", "cursorBlink"],
@@ -269,6 +283,64 @@ describe("SettingsDialog", () => {
     await flush();
     expect(settings.externalEditor).toBe("/usr/bin/code");
     expect((screen.getByLabelText("Harici editör") as HTMLInputElement).value).toBe("/usr/bin/code");
+  });
+
+  it("Genel: tepsi, küçültülmüş başlatma ve bildirim anahtarları ayara yazılır", async () => {
+    render(SettingsDialog);
+    const keys = [
+      ["Kapatınca sistem tepsisine gönder", "closeToTray"],
+      ["Tepside küçültülmüş başlat", "startMinimized"],
+      ["SSH bağlantı kopması", "notifyDisconnect"],
+      ["SFTP aktarımı tamamlandı", "notifyTransfer"],
+      ["Terminal zili", "notifyBell"],
+    ] as const;
+    for (const [name, key] of keys) {
+      const before = settings[key];
+      expect(sw(name).checked).toBe(before);
+      await fireEvent.click(sw(name));
+      expect(settings[key]).toBe(!before);
+    }
+  });
+
+  it("sistem açılışında başlat: durum eklentiden okunur; açma hatası bildirilir ve anahtar geri döner", async () => {
+    let enabled = true;
+    const ipc = mockApi({
+      "plugin:autostart|is_enabled": () => enabled,
+      "plugin:autostart|disable": () => {
+        enabled = false;
+        return null;
+      },
+      "plugin:autostart|enable": () => {
+        throw "izin yok";
+      },
+    });
+    render(SettingsDialog);
+    await flush();
+    const s = sw("Sistem açılışında başlat");
+    expect(s.checked).toBe(true);
+
+    await fireEvent.click(s);
+    await flush();
+    expect(ipc.called("plugin:autostart|disable")).toBe(true);
+    expect(s.checked).toBe(false);
+
+    await fireEvent.click(s);
+    await flush();
+    expect(toasts.map((t) => t.message)).toEqual(["izin yok"]);
+    expect(s.checked).toBe(false);
+    expect(s.disabled).toBe(false);
+  });
+
+  it("Terminal: OSC 52, zil biçimi ve ekran okuyucu ayarları yazılır", async () => {
+    render(SettingsDialog);
+    await openCat("Terminal");
+    await fireEvent.change(screen.getByLabelText("OSC 52 pano (tmux / vim)"), { target: { value: "write" } });
+    expect(settings.osc52Clipboard).toBe("write");
+    await fireEvent.change(screen.getByRole("combobox", { name: "Terminal zili" }), { target: { value: "none" } });
+    expect(settings.bellStyle).toBe("none");
+    const sr = settings.screenReaderMode;
+    await fireEvent.click(sw("Ekran okuyucu modu"));
+    expect(settings.screenReaderMode).toBe(!sr);
   });
 
   it("Oturumlar grubu iki oturum anahtarını içerir", () => {

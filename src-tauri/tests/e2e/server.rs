@@ -1,6 +1,7 @@
 //! Süreç içi test SSH sunucusu (russh server + russh-sftp server): parola, açık anahtar,
 //! keyboard-interactive (parola + doğrulama kodu turları), publickey→kod kısmi başarı, sahte kabuk,
-//! gerçek dosya sistemi üzerinde SFTP, sabit `ssh_stats` çıktısı ve direct-tcpip (yerel/SOCKS yönlendirme, ProxyJump).
+//! gerçek dosya sistemi üzerinde SFTP, sabit `ssh_stats` çıktısı, direct-tcpip (yerel/SOCKS yönlendirme, ProxyJump)
+//! ve tcpip-forward (uzak/ters yönlendirme).
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::fs;
@@ -11,9 +12,12 @@ use std::sync::{Arc, Mutex};
 
 use russh::keys::{Algorithm, PrivateKey, PublicKey};
 use russh::server::{self, Auth, ChannelOpenHandle, Msg, Response, Session, VerifiedPublicKey};
-use russh::{Channel, ChannelId, ChannelMsg, ChannelOpenFailure, Disconnect, MethodKind, MethodSet};
+use russh::{
+    Channel, ChannelId, ChannelMsg, ChannelOpenFailure, Disconnect, MethodKind, MethodSet,
+};
 use russh_sftp::protocol::{
-    Attrs, Data, File, FileAttributes, Handle, Name, OpenFlags, SftpHandle, SftpString, Status, StatusCode, Version,
+    Attrs, Data, File, FileAttributes, Handle, Name, OpenFlags, SftpHandle, SftpString, Status,
+    StatusCode, Version,
 };
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{Notify, Semaphore};
@@ -82,7 +86,8 @@ impl TestServer {
     pub async fn start(opts: Opts) -> TestServer {
         let key = PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519).unwrap();
         let host_key = key.public_key().clone();
-        let root = std::env::temp_dir().join(format!("xaxa-e2e-sftp-{}", uuid::Uuid::new_v4().simple()));
+        let root =
+            std::env::temp_dir().join(format!("xaxa-e2e-sftp-{}", uuid::Uuid::new_v4().simple()));
         fs::create_dir_all(&root).unwrap();
         let canon_root = fs::canonicalize(&root).unwrap();
         let mut methods = MethodSet::empty();
@@ -120,6 +125,7 @@ impl TestServer {
                         stats_calls: stats_calls.clone(),
                         ki_step: 0,
                         key_ok: false,
+                        forwards: HashMap::new(),
                     };
                     if let Ok(s) = server::run_stream(config.clone(), tcp, handler).await {
                         sessions.lock().unwrap().push(s.handle());
@@ -142,7 +148,11 @@ impl TestServer {
         let handles: Vec<_> = self.sessions.lock().unwrap().drain(..).collect();
         for h in handles {
             let _ = h
-                .disconnect(Disconnect::ByApplication, "test sunucusu kapandı".into(), "en".into())
+                .disconnect(
+                    Disconnect::ByApplication,
+                    "test sunucusu kapandı".into(),
+                    "en".into(),
+                )
                 .await;
         }
     }
@@ -168,6 +178,17 @@ struct Conn {
     /// 0: başlamadı, 1: parola soruldu, 2: kod soruldu
     ki_step: u8,
     key_ok: bool,
+    /// Uzak (-R) yönlendirme dinleyicileri: (adres, port) -> kabul görevi
+    forwards: HashMap<(String, u32), JoinHandle<()>>,
+}
+
+impl Drop for Conn {
+    fn drop(&mut self) {
+        // Oturum bitince ters yönlendirme portları da kapanır (OpenSSH ile aynı)
+        for (_, t) in self.forwards.drain() {
+            t.abort();
+        }
+    }
 }
 
 fn partial(prompt: &'static str) -> Auth {
@@ -186,7 +207,11 @@ impl server::Handler for Conn {
         Ok(if ok { Auth::Accept } else { Auth::reject() })
     }
 
-    async fn auth_publickey(&mut self, user: &str, key: VerifiedPublicKey<'_>) -> Result<Auth, Self::Error> {
+    async fn auth_publickey(
+        &mut self,
+        user: &str,
+        key: VerifiedPublicKey<'_>,
+    ) -> Result<Auth, Self::Error> {
         let ok = user == self.opts.user
             && self
                 .opts
@@ -272,7 +297,11 @@ impl server::Handler for Conn {
         Ok(())
     }
 
-    async fn shell_request(&mut self, channel: ChannelId, session: &mut Session) -> Result<(), Self::Error> {
+    async fn shell_request(
+        &mut self,
+        channel: ChannelId,
+        session: &mut Session,
+    ) -> Result<(), Self::Error> {
         let Some(ch) = self.channels.remove(&channel) else {
             return session.channel_failure(channel);
         };
@@ -281,22 +310,53 @@ impl server::Handler for Conn {
         Ok(())
     }
 
-    /// Yalnızca `ssh_stats` komutu (bölüm işaretleri `@@`) tanınır; her çağrıda sayaçlar ilerler.
+    /// `ssh_stats` komutu (bölüm işaretleri `@@`) sabit çıktı alır; her çağrıda sayaçlar ilerler.
+    /// Unix'te diğer komutlar yerel `sh` ile koşar (HOME ve çalışma klasörü sunucu kökü): uzak find/arşiv/
+    /// ssh-copy-id gerçek kabukta denenir. Kabuk gerçek dosya sistemini görür; SFTP'deki `/x` yolu kabukta `<kök>/x`'tir.
     async fn exec_request(
         &mut self,
         channel: ChannelId,
         data: &[u8],
         session: &mut Session,
     ) -> Result<(), Self::Error> {
-        let ch = match self.channels.remove(&channel) {
-            Some(ch) if String::from_utf8_lossy(data).contains("@@host") => ch,
-            _ => return session.channel_failure(channel),
+        let cmd = String::from_utf8_lossy(data).into_owned();
+        let Some(ch) = self.channels.remove(&channel) else {
+            return session.channel_failure(channel);
         };
+        if cmd.contains("@@host") {
+            session.channel_success(channel)?;
+            let out = stats_output(self.stats_calls.fetch_add(1, Ordering::Relaxed));
+            tokio::spawn(async move {
+                let _ = ch.data_bytes(out.into_bytes()).await;
+                let _ = ch.exit_status(0).await;
+                let _ = ch.eof().await;
+                let _ = ch.close().await;
+            });
+            return Ok(());
+        }
+        if cfg!(not(unix)) {
+            return session.channel_failure(channel);
+        }
         session.channel_success(channel)?;
-        let out = stats_output(self.stats_calls.fetch_add(1, Ordering::Relaxed));
+        let root = self.root.clone();
         tokio::spawn(async move {
-            let _ = ch.data_bytes(out.into_bytes()).await;
-            let _ = ch.exit_status(0).await;
+            let out = tokio::task::spawn_blocking(move || {
+                std::process::Command::new("sh")
+                    .arg("-c")
+                    .arg(cmd)
+                    .env("HOME", &root)
+                    .current_dir(&root)
+                    .output()
+            })
+            .await;
+            let Ok(Ok(out)) = out else {
+                let _ = ch.close().await;
+                return;
+            };
+            let _ = ch.data_bytes(out.stdout).await;
+            let _ = ch.extended_data_bytes(1, out.stderr).await;
+            let code = out.status.code().unwrap_or(255);
+            let _ = ch.exit_status(code as u32).await;
             let _ = ch.eof().await;
             let _ = ch.close().await;
         });
@@ -325,6 +385,60 @@ impl server::Handler for Conn {
             }
             _ => session.channel_failure(channel),
         }
+    }
+
+    /// Sunucuda `address:port` dinlenir; gelen her bağlantı istemciye forwarded-tcpip kanalı olarak açılır.
+    async fn tcpip_forward(
+        &mut self,
+        address: &str,
+        port: &mut u32,
+        session: &mut Session,
+    ) -> Result<bool, Self::Error> {
+        let Ok(p) = u16::try_from(*port) else {
+            return Ok(false);
+        };
+        let Ok(listener) = TcpListener::bind((address, p)).await else {
+            return Ok(false);
+        };
+        *port = u32::from(listener.local_addr().unwrap().port());
+        let (handle, address, bound) = (session.handle(), address.to_string(), *port);
+        let task = tokio::spawn({
+            let address = address.clone();
+            async move {
+                while let Ok((mut tcp, peer)) = listener.accept().await {
+                    let (handle, address) = (handle.clone(), address.clone());
+                    tokio::spawn(async move {
+                        let ch = handle
+                            .channel_open_forwarded_tcpip(
+                                address,
+                                bound,
+                                peer.ip().to_string(),
+                                u32::from(peer.port()),
+                            )
+                            .await;
+                        if let Ok(ch) = ch {
+                            let mut stream = ch.into_stream();
+                            let _ = tokio::io::copy_bidirectional(&mut stream, &mut tcp).await;
+                        }
+                    });
+                }
+            }
+        });
+        self.forwards.insert((address, bound), task);
+        Ok(true)
+    }
+
+    async fn cancel_tcpip_forward(
+        &mut self,
+        address: &str,
+        port: u32,
+        _session: &mut Session,
+    ) -> Result<bool, Self::Error> {
+        let task = self.forwards.remove(&(address.to_string(), port));
+        if let Some(t) = &task {
+            t.abort();
+        }
+        Ok(task.is_some())
     }
 
     async fn channel_open_direct_tcpip(
@@ -404,11 +518,18 @@ async fn fake_shell(mut ch: Channel<Msg>, sizes: Sizes) {
                 format!("\r\n{rest}\r\n").into_bytes()
             } else if let Some(n) = text.strip_prefix("seq 1 ") {
                 let n: u32 = n.parse().unwrap_or(0);
-                (1..=n).flat_map(|i| format!("{i}\r\n").into_bytes()).collect()
+                (1..=n)
+                    .flat_map(|i| format!("{i}\r\n").into_bytes())
+                    .collect()
             } else if text == "bytes" {
                 onlcr(&(0..=255u8).collect::<Vec<_>>())
             } else if text == "stty size" {
-                let (cols, rows) = sizes.lock().unwrap().get(&ch.id()).copied().unwrap_or_default();
+                let (cols, rows) = sizes
+                    .lock()
+                    .unwrap()
+                    .get(&ch.id())
+                    .copied()
+                    .unwrap_or_default();
                 format!("\r\n{rows} {cols}\r\n").into_bytes()
             } else if let Some(code) = text.strip_prefix("exit") {
                 let _ = ch.exit_status(code.trim().parse().unwrap_or(0)).await;
@@ -535,7 +656,11 @@ impl russh_sftp::server::Handler for SftpFs {
         StatusCode::OpUnsupported
     }
 
-    async fn init(&mut self, _version: u32, _ext: HashMap<String, String>) -> Result<Version, Self::Error> {
+    async fn init(
+        &mut self,
+        _version: u32,
+        _ext: HashMap<String, String>,
+    ) -> Result<Version, Self::Error> {
         Ok(Version::new())
     }
 
@@ -544,7 +669,10 @@ impl russh_sftp::server::Handler for SftpFs {
         let rel = real
             .strip_prefix(&self.canon_root)
             .map_err(|_| StatusCode::PermissionDenied)?;
-        let parts: Vec<_> = rel.components().map(|c| c.as_os_str().to_string_lossy()).collect();
+        let parts: Vec<_> = rel
+            .components()
+            .map(|c| c.as_os_str().to_string_lossy())
+            .collect();
         Ok(Name {
             id,
             files: vec![File::dummy(format!("/{}", parts.join("/")))],
@@ -565,7 +693,10 @@ impl russh_sftp::server::Handler for SftpFs {
         }
         let h = self.handle();
         self.files.insert(h.clone(), file);
-        Ok(Handle { id, handle: h.into() })
+        Ok(Handle {
+            id,
+            handle: h.into(),
+        })
     }
 
     async fn close(&mut self, id: u32, handle: SftpHandle) -> Result<Status, Self::Error> {
@@ -575,7 +706,13 @@ impl russh_sftp::server::Handler for SftpFs {
         Ok(ok(id))
     }
 
-    async fn read(&mut self, id: u32, handle: SftpHandle, offset: u64, len: u32) -> Result<Data, Self::Error> {
+    async fn read(
+        &mut self,
+        id: u32,
+        handle: SftpHandle,
+        offset: u64,
+        len: u32,
+    ) -> Result<Data, Self::Error> {
         self.gate(Some(offset)).await;
         let file = self.files.get(&key(&handle)).ok_or(StatusCode::Failure)?;
         let mut buf = vec![0; len.min(256 * 1024) as usize];
@@ -587,7 +724,13 @@ impl russh_sftp::server::Handler for SftpFs {
         Ok(Data { id, data: buf })
     }
 
-    async fn write(&mut self, id: u32, handle: SftpHandle, offset: u64, data: Vec<u8>) -> Result<Status, Self::Error> {
+    async fn write(
+        &mut self,
+        id: u32,
+        handle: SftpHandle,
+        offset: u64,
+        data: Vec<u8>,
+    ) -> Result<Status, Self::Error> {
         self.gate(Some(offset)).await;
         let file = self.files.get(&key(&handle)).ok_or(StatusCode::Failure)?;
         write_at(file, &data, offset).map_err(io)?;
@@ -596,21 +739,35 @@ impl russh_sftp::server::Handler for SftpFs {
 
     async fn stat(&mut self, id: u32, path: SftpString) -> Result<Attrs, Self::Error> {
         let m = fs::metadata(self.path(&path)?).map_err(io)?;
-        Ok(Attrs { id, attrs: (&m).into() })
+        Ok(Attrs {
+            id,
+            attrs: (&m).into(),
+        })
     }
 
     async fn lstat(&mut self, id: u32, path: SftpString) -> Result<Attrs, Self::Error> {
         let m = fs::symlink_metadata(self.path(&path)?).map_err(io)?;
-        Ok(Attrs { id, attrs: (&m).into() })
+        Ok(Attrs {
+            id,
+            attrs: (&m).into(),
+        })
     }
 
     async fn fstat(&mut self, id: u32, handle: SftpHandle) -> Result<Attrs, Self::Error> {
         let file = self.files.get(&key(&handle)).ok_or(StatusCode::Failure)?;
         let m = file.metadata().map_err(io)?;
-        Ok(Attrs { id, attrs: (&m).into() })
+        Ok(Attrs {
+            id,
+            attrs: (&m).into(),
+        })
     }
 
-    async fn setstat(&mut self, id: u32, path: SftpString, attrs: FileAttributes) -> Result<Status, Self::Error> {
+    async fn setstat(
+        &mut self,
+        id: u32,
+        path: SftpString,
+        attrs: FileAttributes,
+    ) -> Result<Status, Self::Error> {
         let path = self.path(&path)?;
         if let Some(mode) = attrs.permissions {
             set_mode(&path, mode).map_err(io)?;
@@ -624,11 +781,17 @@ impl russh_sftp::server::Handler for SftpFs {
         for e in fs::read_dir(self.path(&path)?).map_err(io)? {
             let e = e.map_err(io)?;
             let m = e.path().symlink_metadata().map_err(io)?;
-            files.push(File::new(e.file_name().to_string_lossy().into_owned(), (&m).into()));
+            files.push(File::new(
+                e.file_name().to_string_lossy().into_owned(),
+                (&m).into(),
+            ));
         }
         let h = self.handle();
         self.dirs.insert(h.clone(), Some(files));
-        Ok(Handle { id, handle: h.into() })
+        Ok(Handle {
+            id,
+            handle: h.into(),
+        })
     }
 
     async fn readdir(&mut self, id: u32, handle: SftpHandle) -> Result<Name, Self::Error> {
@@ -638,7 +801,12 @@ impl russh_sftp::server::Handler for SftpFs {
         }
     }
 
-    async fn mkdir(&mut self, id: u32, path: SftpString, _attrs: FileAttributes) -> Result<Status, Self::Error> {
+    async fn mkdir(
+        &mut self,
+        id: u32,
+        path: SftpString,
+        _attrs: FileAttributes,
+    ) -> Result<Status, Self::Error> {
         fs::create_dir(self.path(&path)?).map_err(io)?;
         Ok(ok(id))
     }
@@ -653,7 +821,12 @@ impl russh_sftp::server::Handler for SftpFs {
         Ok(ok(id))
     }
 
-    async fn rename(&mut self, id: u32, from: SftpString, to: SftpString) -> Result<Status, Self::Error> {
+    async fn rename(
+        &mut self,
+        id: u32,
+        from: SftpString,
+        to: SftpString,
+    ) -> Result<Status, Self::Error> {
         let (from, to) = (self.path(&from)?, self.path(&to)?);
         if fs::symlink_metadata(&to).is_ok() {
             return Err(StatusCode::Failure);

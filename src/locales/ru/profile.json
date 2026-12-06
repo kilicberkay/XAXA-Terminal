@@ -77,5 +77,6 @@
   "profile.forwardAgent": "Переадресация SSH-агента (-A)",
   "profile.compression": "Сжатие (-C)",
   "profile.keepaliveSecs": "Интервал KeepAlive (секунды)",
-  "profile.keepaliveHelp": "Пусто = 30 с по умолчанию, 0 = выкл., 5–3600 с."
+  "profile.keepaliveHelp": "Пусто = 30 с по умолчанию, 0 = выкл., 5–3600 с.",
+  "profile.keepaliveRange": "Введите 0 или целое число от 5 до 3600."
 }

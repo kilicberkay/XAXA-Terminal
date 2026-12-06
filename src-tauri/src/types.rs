@@ -65,8 +65,10 @@ pub fn tr_err(key: &str, params: &[(&str, &dyn std::fmt::Display)]) -> String {
     if params.is_empty() {
         return key.into();
     }
-    let map: serde_json::Map<String, serde_json::Value> =
-        params.iter().map(|(k, v)| (k.to_string(), v.to_string().into())).collect();
+    let map: serde_json::Map<String, serde_json::Value> = params
+        .iter()
+        .map(|(k, v)| (k.to_string(), v.to_string().into()))
+        .collect();
     format!("{key}|{}", serde_json::Value::Object(map))
 }
 
@@ -97,7 +99,9 @@ pub(crate) mod api_ts {
             .filter_map(|l| {
                 let (key, _) = l.trim().split_once(':')?;
                 let key = key.trim_end_matches('?');
-                key.chars().all(|c| c.is_ascii_alphanumeric()).then(|| key.to_string())
+                key.chars()
+                    .all(|c| c.is_ascii_alphanumeric())
+                    .then(|| key.to_string())
             })
             .collect()
     }
@@ -105,8 +109,15 @@ pub(crate) mod api_ts {
     /// `export type <name> = "a" | "b";` birleşimindeki dize değerleri.
     pub fn union(name: &str) -> Vec<String> {
         let start = format!("export type {name} = ");
-        let line = API_TS.lines().find_map(|l| l.strip_prefix(&start)).unwrap_or_default();
-        line.split('"').skip(1).step_by(2).map(String::from).collect()
+        let line = API_TS
+            .lines()
+            .find_map(|l| l.strip_prefix(&start))
+            .unwrap_or_default();
+        line.split('"')
+            .skip(1)
+            .step_by(2)
+            .map(String::from)
+            .collect()
     }
 
     /// JSON nesnesinin anahtarları TS arayüzünün alanlarıyla birebir aynı mı?
@@ -133,15 +144,40 @@ mod tests {
         assert_eq!(e, r#"err.a.b|{"error":"x \"y\"","n":"5"}"#);
         let (key, json) = e.split_once('|').unwrap();
         assert_eq!(key, "err.a.b");
-        assert_eq!(serde_json::from_str::<serde_json::Value>(json).unwrap(), json!({"error": "x \"y\"", "n": "5"}));
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(json).unwrap(),
+            json!({"error": "x \"y\"", "n": "5"})
+        );
     }
 
     #[test]
     fn entry_kind_json() {
-        let all = [EntryKind::File, EntryKind::Dir, EntryKind::Symlink, EntryKind::Other];
-        let got: Vec<_> = all.iter().map(|k| serde_json::to_value(k).unwrap()).collect();
-        assert_eq!(got, [json!("file"), json!("dir"), json!("symlink"), json!("other")]);
-        assert_eq!(got, api_ts::union("EntryKind").iter().map(|s| json!(s)).collect::<Vec<_>>());
+        let all = [
+            EntryKind::File,
+            EntryKind::Dir,
+            EntryKind::Symlink,
+            EntryKind::Other,
+        ];
+        let got: Vec<_> = all
+            .iter()
+            .map(|k| serde_json::to_value(k).unwrap())
+            .collect();
+        assert_eq!(
+            got,
+            [
+                json!("file"),
+                json!("dir"),
+                json!("symlink"),
+                json!("other")
+            ]
+        );
+        assert_eq!(
+            got,
+            api_ts::union("EntryKind")
+                .iter()
+                .map(|s| json!(s))
+                .collect::<Vec<_>>()
+        );
     }
 
     #[test]
@@ -163,7 +199,11 @@ mod tests {
         api_ts::assert_matches("FileEntry", &v);
 
         // Bilinmeyen alanlar null olarak gönderilir (atlanmaz): TS tipi `number | null`.
-        let e = FileEntry { mtime: None, perms: None, ..e };
+        let e = FileEntry {
+            mtime: None,
+            perms: None,
+            ..e
+        };
         let v = serde_json::to_value(e).unwrap();
         assert_eq!((&v["mtime"], &v["perms"]), (&json!(null), &json!(null)));
     }
@@ -172,6 +212,9 @@ mod tests {
     fn api_ts_parser() {
         assert_eq!(api_ts::fields("ShellInfo"), ["id", "name", "path", "args"]);
         assert!(api_ts::fields("YokBoyleBirTip").is_empty());
-        assert_eq!(api_ts::union("EntryKind"), ["file", "dir", "symlink", "other"]);
+        assert_eq!(
+            api_ts::union("EntryKind"),
+            ["file", "dir", "symlink", "other"]
+        );
     }
 }

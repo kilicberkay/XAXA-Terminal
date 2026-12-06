@@ -1,10 +1,7 @@
 {
   "home.local": "Lokales Terminal",
-  "home.localDesc": "Neues Terminal mit der Standard-Shell",
   "home.newSsh": "Neue SSH-Sitzung",
-  "home.newSshDesc": "Serverprofil erstellen und speichern",
   "home.forwards": "Portweiterleitung",
-  "home.forwardsDesc": "Lokale und dynamische Tunnel (SOCKS)",
   "home.keyNewLocal": "Neues lokales Terminal",
   "home.keyCloseTab": "Tab schließen",
   "home.keyNextTab": "Nächster Tab",

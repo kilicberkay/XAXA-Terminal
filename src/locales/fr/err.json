@@ -17,7 +17,6 @@
   "err.forward.bindHost": "L’adresse d’écoute doit être une adresse IP ou localhost",
   "err.forward.inUse": "{addr} est déjà utilisé",
   "err.forward.listen": "Impossible d’écouter sur {addr} : {error}",
-  "err.forward.listener": "Erreur de l’écouteur : {error}",
   "err.forward.permission": "Aucune autorisation d’écouter sur le port {port}",
   "err.forward.target": "Adresse de destination non valide",
   "err.fs.absolute": "Un chemin absolu est requis",
@@ -167,5 +166,14 @@
   "err.tray.noIcon": "Icône de l’application introuvable.",
   "err.vault.hostKeyNotFound": "Clé d’hôte correspondante introuvable.",
   "err.totp.invalidSecret": "Secret TOTP invalide (Base32 ou URI otpauth:// attendu).",
-  "err.totp.notFound": "Aucun secret TOTP enregistré pour ce profil."
+  "err.totp.notFound": "Aucun secret TOTP enregistré pour ce profil.",
+  "err.term.lock": "Le verrou du terminal est corrompu",
+  "err.forward.invalidPort": "Port distant non valide",
+  "err.sshconfig.notFile": "Ce n'est pas un fichier ordinaire",
+  "err.fs.write": "Écriture impossible : {error}",
+  "err.vault.write": "Impossible d’écrire le coffre : {error}",
+  "err.vault.externalChanged": "Le fichier du coffre a été modifié par un autre appareil ou programme et ne s’ouvre pas avec la clé actuelle. Verrouillez le coffre puis déverrouillez-le avec son mot de passe actuel.",
+  "err.vault.passwordRequired": "Saisissez votre mot de passe principal pour déverrouiller le coffre après son verrouillage.",
+  "err.totp.unsupported": "Seul le TOTP SHA-1 à 6 chiffres et période de 30 secondes est pris en charge.",
+  "err.totp.clock": "L’horloge système est antérieure à 1970 ; impossible de générer des codes TOTP."
 }

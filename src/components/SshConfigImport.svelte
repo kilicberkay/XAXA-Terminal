@@ -3,7 +3,7 @@
   import { onDestroy, untrack } from "svelte";
   import { api, type ImportedHost } from "../lib/api";
   import { app } from "../lib/app.svelte";
-  import { has, t } from "../lib/i18n.svelte";
+  import { has, isRtl, t } from "../lib/i18n.svelte";
   import { errorText, toast } from "../lib/toast.svelte";
   import Icon from "./Icon.svelte";
   import Modal from "./Modal.svelte";
@@ -175,7 +175,11 @@
     if (busy || !selectedCount) return;
     const sel = rows.filter((r) => r.checked);
     for (const r of sel) r.error = r.username.trim() ? null : t("sshImport.usernameRequired");
-    if (sel.some((r) => r.error)) return;
+    if (sel.some((r) => r.error)) {
+      // Süzgeçle gizlenmiş hatalı satır varsa süzgeç temizlenir: hata görünmeden içe aktarma sessizce durmasın
+      if (sel.some((r) => r.error && !filteredRows.includes(r))) query = "";
+      return;
+    }
     busy = true;
     let ok = 0;
     for (const r of sel) {
@@ -219,11 +223,26 @@
 
 <Modal bind:open title={t("sshImport.title")} width="max-w-3xl">
   <div class="mb-4 flex flex-wrap items-center justify-between gap-2 border-b border-line pb-3">
-    <div class="inline-flex overflow-hidden rounded-lg border border-line bg-wash p-0.5" role="tablist">
+    <!-- Sekmeler arasında ok tuşlarıyla gezilir (dolaşan tabindex) -->
+    <div
+      class="inline-flex overflow-hidden rounded-lg border border-line bg-wash p-0.5"
+      role="tablist"
+      tabindex="-1"
+      onkeydown={(e) => {
+        if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+        const tabs = [...e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
+        const i = tabs.indexOf(document.activeElement as HTMLButtonElement);
+        const next = tabs[(i + ((e.key === "ArrowRight") !== isRtl() ? 1 : -1) + tabs.length) % tabs.length];
+        e.preventDefault();
+        next.focus();
+        next.click();
+      }}
+    >
       <button
         type="button"
         role="tab"
         aria-selected={source === "ssh"}
+        tabindex={source === "ssh" ? 0 : -1}
         class="rounded-md px-2.5 py-1 text-xs font-medium transition-colors {source === 'ssh' ? 'bg-surface text-fg shadow-xs' : 'text-muted hover:text-fg'}"
         onclick={() => switchSource("ssh")}
       >
@@ -233,6 +252,7 @@
         type="button"
         role="tab"
         aria-selected={source === "filezilla"}
+        tabindex={source === "filezilla" ? 0 : -1}
         class="rounded-md px-2.5 py-1 text-xs font-medium transition-colors {source === 'filezilla' ? 'bg-surface text-fg shadow-xs' : 'text-muted hover:text-fg'}"
         onclick={() => switchSource("filezilla")}
       >
@@ -242,6 +262,7 @@
         type="button"
         role="tab"
         aria-selected={source === "mobaxterm"}
+        tabindex={source === "mobaxterm" ? 0 : -1}
         class="rounded-md px-2.5 py-1 text-xs font-medium transition-colors {source === 'mobaxterm' ? 'bg-surface text-fg shadow-xs' : 'text-muted hover:text-fg'}"
         onclick={() => switchSource("mobaxterm")}
       >
@@ -251,6 +272,7 @@
         type="button"
         role="tab"
         aria-selected={source === "putty"}
+        tabindex={source === "putty" ? 0 : -1}
         class="rounded-md px-2.5 py-1 text-xs font-medium transition-colors {source === 'putty' ? 'bg-surface text-fg shadow-xs' : 'text-muted hover:text-fg'}"
         onclick={() => switchSource("putty")}
       >

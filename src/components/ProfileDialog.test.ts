@@ -115,6 +115,23 @@ describe("ProfileDialog — yeni oturum", () => {
     if (!invalid) expect(api.argsOf("profile_save")[0].profile).toMatchObject({ port: Number(value) });
   });
 
+  it.each([
+    ["", null],
+    ["0", 0],
+    ["5", 5],
+    ["3600", 3600],
+    ["3", undefined],
+    ["3601", undefined],
+  ])("keepalive %j → kaydedilen: %s (undefined = hata)", async (value, expected) => {
+    render(ProfileDialog, { profile: null, onclose: vi.fn() });
+    await fillValid();
+    await type(/KeepAlive/, value);
+    await submit();
+    expect(api.called("profile_save")).toBe(expected !== undefined);
+    if (expected !== undefined) expect(api.argsOf("profile_save")[0].profile).toMatchObject({ keepaliveSecs: expected });
+    else expect(field(/KeepAlive/).getAttribute("aria-invalid")).toBe("true");
+  });
+
   it("hata düzeltilince mesaj kalkar", async () => {
     render(ProfileDialog, { profile: null, onclose: vi.fn() });
     await submit();
@@ -576,6 +593,21 @@ describe("ProfileDialog — renk, favori, başlangıç komutu, tüneller, anahta
       startupCommand: "tmux attach",
       tunnels: [{ kind: "local", bindHost: "127.0.0.1", bindPort: 8080, destHost: "localhost", destPort: 5432 }],
     });
+  });
+
+  it("renk radyo grubu ok tuşlarıyla seçilir; yalnız seçili renk sekme sırasındadır", async () => {
+    render(ProfileDialog, { profile: null, onclose: vi.fn() });
+    const radios = screen.getAllByRole("radio");
+    expect(radios.map((r) => r.tabIndex)).toEqual(radios.map((_, i) => (i === 0 ? 0 : -1)));
+    radios[0].focus();
+    await fireEvent.keyDown(radios[0], { key: "ArrowRight" });
+    await flush();
+    expect(radios[1].getAttribute("aria-checked")).toBe("true");
+    expect(document.activeElement).toBe(radios[1]);
+    await fireEvent.keyDown(radios[1], { key: "ArrowLeft" });
+    await fireEvent.keyDown(radios[0], { key: "ArrowLeft" });
+    await flush();
+    expect(radios.at(-1)!.getAttribute("aria-checked")).toBe("true");
   });
 
   it("mevcut profilin ek alanları korunur (kaydetmek renk ve tünelleri silmez)", async () => {

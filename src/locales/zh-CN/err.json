@@ -17,7 +17,6 @@
   "err.forward.bindHost": "监听地址必须是 IP 地址或 localhost",
   "err.forward.inUse": "{addr} 已被占用",
   "err.forward.listen": "无法监听 {addr}：{error}",
-  "err.forward.listener": "监听器错误：{error}",
   "err.forward.permission": "没有监听端口 {port} 的权限",
   "err.forward.target": "目标地址无效",
   "err.fs.absolute": "需要绝对路径",
@@ -167,5 +166,14 @@
   "err.tray.noIcon": "未找到应用程序图标。",
   "err.vault.hostKeyNotFound": "未找到匹配的主机密钥。",
   "err.totp.invalidSecret": "无效的 TOTP 密钥（需要 Base32 或 otpauth:// URI）。",
-  "err.totp.notFound": "此配置文件未保存 TOTP 密钥。"
+  "err.totp.notFound": "此配置文件未保存 TOTP 密钥。",
+  "err.term.lock": "终端锁已损坏",
+  "err.forward.invalidPort": "远程端口无效",
+  "err.sshconfig.notFile": "不是常规文件",
+  "err.fs.write": "无法写入：{error}",
+  "err.vault.write": "无法写入保管库：{error}",
+  "err.vault.externalChanged": "保管库文件已被其他设备或程序修改，无法用当前密钥打开。请锁定保管库，然后用其当前密码解锁。",
+  "err.vault.passwordRequired": "保管库锁定后，请输入主密码解锁。",
+  "err.totp.unsupported": "仅支持 SHA-1、6 位数字、30 秒周期的 TOTP。",
+  "err.totp.clock": "系统时钟早于 1970 年，无法生成 TOTP 验证码。"
 }

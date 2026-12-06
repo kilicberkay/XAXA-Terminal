@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { fmtDate, has, isRtl, locale, t, type Params } from "../../lib/i18n.svelte";
+  import { fmtDate, fmtNumber, has, isRtl, locale, t, type Params } from "../../lib/i18n.svelte";
   import {
     cancelTransfer,
     clearFinished,
@@ -38,13 +38,16 @@
   let logOpen = $state(false);
   const log = $derived(transferLog.filter((x) => x.connId === connId));
 
+  // Birim kısaltmaları dile göre Intl'den gelir (en: 3m 15s, tr: 3d 15sn)
+  const unit = (n: number, u: "second" | "minute" | "hour") => fmtNumber(n, { style: "unit", unit: u, unitDisplay: "narrow" });
+
   function formatEta(secs: number): string {
-    if (secs < 60) return `${secs}s`;
+    if (secs < 60) return unit(secs, "second");
     const h = Math.floor(secs / 3600);
     const m = Math.floor((secs % 3600) / 60);
     const s = secs % 60;
-    if (h > 0) return m > 0 ? `${h}h ${m}m` : `${h}h`;
-    return s > 0 ? `${m}m ${s}s` : `${m}m`;
+    if (h > 0) return m > 0 ? `${unit(h, "hour")} ${unit(m, "minute")}` : unit(h, "hour");
+    return s > 0 ? `${unit(m, "minute")} ${unit(s, "second")}` : unit(m, "minute");
   }
 
   function detail(x: Transfer): string {
@@ -220,7 +223,7 @@
 <Modal bind:open={logOpen} title={t("fmTransfers.log")}>
   {#if log.length}
     <ul class="max-h-72 divide-y divide-line overflow-auto text-xs">
-      {#each log as entry}
+      {#each log as entry (entry)}
         <li class="py-2">
           <p class="flex flex-wrap items-center gap-x-2">
             <Icon name={entry.direction === "upload" ? "upload" : "download"} size={14} />
