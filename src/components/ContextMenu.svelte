@@ -18,6 +18,12 @@
 
   let menu: HTMLDivElement | undefined = $state();
   let pos = $state({ left: 0, top: 0 });
+  // Menü kapanınca odak açan öğeye döner: Tab sırası body'den yeniden başlamasın (UI-02)
+  const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  $effect(() => () => {
+    const a = document.activeElement;
+    if (opener?.isConnected && (!a || a === document.body || menu?.contains(a))) opener.focus();
+  });
 
   $effect(() => {
     if (!menu) return;

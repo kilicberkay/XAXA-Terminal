@@ -206,7 +206,13 @@ export const app = $state({
   sidebarOpen: true,
   settingsOpen: false,
   /** Profil düzenleyici: profile null ise yeni oturum (draft ile ön doldurulabilir) */
-  editor: null as { profile: Profile | null; draft?: Partial<Profile>; onSaved?: (p: Profile) => void } | null,
+  // tabId: diyaloğu açan sekme; sekme kapanınca diyalog da kapanır (SVE-02)
+  editor: null as {
+    profile: Profile | null;
+    draft?: Partial<Profile>;
+    onSaved?: (p: Profile) => void;
+    tabId?: string;
+  } | null,
   recent: loadRecent(),
 });
 
@@ -583,6 +589,7 @@ export function saveTabAsProfile(tab: Tab): void {
   const { host, port, username, auth, keyPath } = tab.req;
   app.editor = {
     profile: null,
+    tabId: tab.id,
     draft: { name: tab.title, host, port, username, auth, keyPath },
     onSaved: (p) => {
       tab.offerSave = false;
@@ -623,6 +630,7 @@ export function closeTab(id: string): void {
   if (app.activeId === id) app.activeId = app.order[Math.min(Math.max(0, o), app.order.length - 1)] ?? null;
   if (tab.reconnect) cancelReconnect(tab);
   dismissPrompts(tab.id);
+  if (app.editor?.tabId === id) app.editor = null;
   if (tab.kind === "ftp") {
     if (tab.connId) {
       const connId = tab.connId;

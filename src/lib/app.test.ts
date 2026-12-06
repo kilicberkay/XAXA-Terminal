@@ -1173,6 +1173,20 @@ describe("hızlı bağlantı", () => {
     expect(a.app.recent).toEqual(["p7"]);
   });
 
+  it("saveTabAsProfile: sekme kapanınca diyalog da kapanır; başka sekmenin kapanması etkilemez", async () => {
+    a.io.handlers.ssh_connect = () => ({ status: "connected", connId: "c1" });
+    a.quickConnect("root@h:2222");
+    await settle();
+    const t = tab();
+    a.openLocal(null);
+    const other = a.app.tabs.find((x) => x.id !== t.id)!;
+    a.saveTabAsProfile(t);
+    a.closeTab(other.id);
+    expect(a.app.editor).not.toBeNull();
+    a.closeTab(t.id);
+    expect(a.app.editor).toBeNull();
+  });
+
   it("saveTabAsProfile: isteği olmayan sekmede etkisiz", () => {
     a.openLocal(null);
     a.saveTabAsProfile(tab());
