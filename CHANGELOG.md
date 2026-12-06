@@ -21,6 +21,7 @@ Bug-fix and performance release: deep bug hunt fixes plus measured terminal, SSH
   - Remote port forward stop keeps the tunnel record until the server confirms; cancel requests are time-limited.
   - Server stats polling retries after transient errors.
 - **Terminal**:
+  - Keystrokes are delivered in order (terminal writes no longer race on worker threads).
   - Automatic terminal replies and mouse input go only to the source terminal in Multi-Exec.
   - Resizes during terminal startup are no longer lost; hidden panes are excluded from Multi-Exec targets.
   - Serial port writer stops on close; session log files are locked against a second writer.

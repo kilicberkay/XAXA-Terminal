@@ -28,6 +28,13 @@
 | XPL-01 / XPL-02 | Tepsi kurulamazsa pencere gösterilir; tepsi hizmeti kapanışta yeniden denetlenir | Yalnız kod incelemesi; gerçek masaüstünde doğrulanmadı |
 | PERF-02 | Çıktı birleştirme ve akış denetimi | [OPTIMIZATION_REPORT](OPTIMIZATION_REPORT.md) §1–2 |
 
+## CI'da bulunan
+
+- `ui-e2e` ilk koşuda uzak düzenleme adımında düştü. Ekran görüntüsünde terminale yazılan `xaxa-e2e-4427-incele.conf` adı `xaxa-ee2-4427-inecle.conf` olarak ulaşmıştı.
+- Kök neden: `term_write` ve `term_write_raw` `async` komutlardı, ardışık tuşlar farklı işçilerde yarışıyordu.
+- Düzeltme: Komutlar senkron yapıldı; ana iş parçacığında geliş sırasıyla çalışıyorlar. Tüm yazma uygulamaları bloklamayan `try_send` kullanıyor.
+- Aynı yarış v0.9.0'da da vardı (komutlar orada da `async`).
+
 ## Bağımsız inceleme (ajan 12) ve sonucu
 
 | Bulgu | Önem | Sonuç |
