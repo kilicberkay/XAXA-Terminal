@@ -438,7 +438,15 @@ struct KnownHosts {
 
 /// Dosya async okunur: tokio iş parçacığı disk için bloklanmaz.
 async fn user_known_hosts(app: &AppHandle) -> Arc<str> {
-    let Ok(home) = app.path().home_dir() else {
+    // Windows'ta dirs::home_dir() USERPROFILE/HOME yerine SHGetKnownFolderPath kullanır; e2e testi
+    // kullanıcının gerçek ~/.ssh/known_hosts dosyasına dokunmasın diye testlerde XAXA_TEST_HOME desteklenir.
+    #[cfg(test)]
+    let home = std::env::var_os("XAXA_TEST_HOME")
+        .map(PathBuf::from)
+        .or_else(|| app.path().home_dir().ok());
+    #[cfg(not(test))]
+    let home = app.path().home_dir().ok();
+    let Some(home) = home else {
         return "".into();
     };
     tokio::fs::read_to_string(home.join(".ssh").join("known_hosts"))

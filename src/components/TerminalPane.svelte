@@ -602,8 +602,13 @@
       if (host.offsetWidth && host.offsetHeight) fit.fit();
       ro.observe(host);
 
+      // local_open / ssh_open_shell id'yi döndürmeden önce gelen ilk çıktı (ör. fish'in DA1 sorgusu)
+      // tamponlanır: term.write() termId atanmadan çalışırsa xterm'in otomatik yanıtı (onData) boşa düşer.
+      let earlyOut: Uint8Array[] | null = [];
       const out = (b: Uint8Array) => {
-        if (!disposed) t.write(b);
+        if (disposed) return;
+        if (earlyOut) earlyOut.push(b);
+        else t.write(b);
       };
       // Bölmenin bağlantısı kuruluyor: kabuk bağlantı bitince (bileşen yeniden kurulunca) açılır
       if (pane.connecting) return;
@@ -625,6 +630,9 @@
         }
         openedId = id;
         setPaneTerm(pane, id);
+        const buffered = earlyOut;
+        earlyOut = null;
+        for (const chunk of buffered) t.write(chunk);
         if (!src && tab.kind === "ssh") runStartupCommand(tab, id);
         sent = { cols: t.cols, rows: t.rows };
         refit(); // açılış sırasında boyut değiştiyse

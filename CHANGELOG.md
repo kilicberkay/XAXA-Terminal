@@ -17,6 +17,7 @@ Full-codebase audit release: verified and fixed findings across the backend, fro
   - Serial writes no longer deadlock or block the UI; session log stop no longer blocks the async runtime; `known_hosts` is read asynchronously.
   - Agent forwarding is bounded with a timeout; wrong passwords are not retried via keyboard-interactive; timeouts on channel/exec/SFTP setup; graceful SSH disconnect on exit.
   - Linux tray detection is retried instead of being cached as unavailable; Unix PTY close no longer signals a reused PID; `/bin/sh` fallback when no shell is found.
+  - Buffered early terminal output until `termId` is assigned so terminal capability queries (e.g. `fish` DA1) when opening multiple panes at once are never dropped and no longer stall on a blank screen.
 - **SFTP, Local Files & Forwarding**:
   - Local delete/rename can no longer target the root through `..`; atomic, permission-preserving local text writes; Windows junction removal fixed.
   - Resumed transfers restart when the source changed; `.part` files are matched by connection and created with 0600; recursive chmod applies directory modes after traversal.
