@@ -371,7 +371,7 @@ export const api = {
     invoke<string>("ssh_open_shell", { connId, cols, rows, onData: outputChannel(onOutput) }),
   termWrite: (termId: string, data: string) => invoke<void>("term_write", { termId, data }),
   termWriteRaw: (termId: string, data: number[]) => invoke<void>("term_write_raw", { termId, data }),
-  /** Akış denetimi: xterm'in işlediği bayt sayısı (arka uç 4 MiB onaysız veride okumayı bekletir) */
+  /** Akış denetimi: xterm'in işlediği bayt sayısı (yerel terminal 4 MiB onaysız veride okumayı bekletir) */
   termAck: (termId: string, bytes: number) => invoke<void>("term_ack", { termId, bytes }),
   termResize: (termId: string, cols: number, rows: number) => invoke<void>("term_resize", { termId, cols, rows }),
   termClose: (termId: string) => invoke<void>("term_close", { termId }),

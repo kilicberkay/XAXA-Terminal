@@ -24,16 +24,16 @@ pub struct Terminals {
     flows: Mutex<HashMap<String, Arc<Flow>>>,
 }
 
-/// Akış denetimi: webview'a gönderilip xterm'in henüz işlemediği bayt sayısı. Okuyucular `FLOW_HIGH`
+/// Akış denetimi: webview'a gönderilip xterm'in henüz işlemediği bayt sayısı. Yerel PTY okuyucusu `FLOW_HIGH`
 /// üstünde bekler; böylece hızlı çıktı (ör. `yes`) webview belleğini şişirmez, xterm'in 50 MB yazma
-/// sınırında parça düşmez ve geri basınç kabuğa/sunucuya ulaşır. Ön yüz işlenen baytları `term_ack` ile bildirir.
+/// sınırında parça düşmez ve geri basınç kabuğa ulaşır. Ön yüz işlenen baytları `term_ack` ile bildirir.
+/// SSH'te kullanılmaz: russh'ta okuyucunun beklemesi tüm bağlantıyı durdurur (ssh.rs shell_reader).
 #[derive(Default)]
 pub struct Flow {
     /// Onaylanmamış bayt sayısı
     unacked: Mutex<usize>,
     closed: AtomicBool,
     cv: Condvar,
-    notify: tokio::sync::Notify,
 }
 
 pub const FLOW_HIGH: usize = 4 * 1024 * 1024;
@@ -53,14 +53,12 @@ impl Flow {
         let mut u = self.unacked.lock().unwrap();
         *u = u.saturating_sub(n);
         self.cv.notify_all();
-        self.notify.notify_waiters();
     }
 
     fn close(&self) {
         let _u = self.unacked.lock().unwrap();
         self.closed.store(true, Ordering::Release);
         self.cv.notify_all();
-        self.notify.notify_waiters();
     }
 
     /// İş parçacığı okuyucuları için (yerel PTY).
@@ -73,21 +71,6 @@ impl Flow {
                 return;
             }
             u = self.cv.wait_timeout(u, left).unwrap().0;
-        }
-    }
-
-    /// Async okuyucular için (SSH).
-    pub async fn wait(&self) {
-        let deadline = tokio::time::Instant::now() + FLOW_STALL;
-        loop {
-            // notified() kontrolden önce oluşturulur: arada gelen onay kaçmaz.
-            let notified = self.notify.notified();
-            if !self.over(*self.unacked.lock().unwrap()) {
-                return;
-            }
-            if tokio::time::timeout_at(deadline, notified).await.is_err() {
-                return;
-            }
         }
     }
 }
@@ -166,6 +149,13 @@ pub fn forward_coalesced(rx: Receiver<Vec<u8>>, mut send: impl FnMut(Vec<u8>) ->
                     buf = chunk;
                 } else {
                     buf.extend_from_slice(&chunk);
+                }
+                // Gönderim yavaşken (ekran geride) biriken parçalar da alınır: mesajlar küçük kalmasın.
+                while buf.len() < FLUSH_MAX_BYTES {
+                    match rx.try_recv() {
+                        Ok(more) => buf.extend_from_slice(&more),
+                        Err(_) => break,
+                    }
                 }
                 let recent = last.is_some_and(|t| t.elapsed() < FLUSH_INTERVAL);
                 if recent && buf.len() < FLUSH_MAX_BYTES {
@@ -388,26 +378,6 @@ mod tests {
         let t = Instant::now();
         flow.wait_blocking();
         assert!(t.elapsed() < Duration::from_millis(100));
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn flow_async_wait_has_stall_limit() {
-        let flow = Flow::default();
-        flow.sent(FLOW_HIGH + 1);
-        let t = tokio::time::Instant::now();
-        flow.wait().await; // onay gelmezse FLOW_STALL sonra devam eder
-        assert_eq!(t.elapsed(), FLOW_STALL);
-
-        let flow = Arc::new(Flow::default());
-        flow.sent(FLOW_HIGH + 1);
-        let f = flow.clone();
-        tokio::spawn(async move {
-            tokio::time::sleep(Duration::from_millis(10)).await;
-            f.ack(FLOW_HIGH);
-        });
-        let t = tokio::time::Instant::now();
-        flow.wait().await;
-        assert_eq!(t.elapsed(), Duration::from_millis(10));
     }
 
     #[test]
