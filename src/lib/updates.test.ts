@@ -56,6 +56,13 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+/** Sınıf örneği: $state düz nesneyi proxy'ler, kimlik karşılaştırması bozulur */
+const handle = (version: string, close: () => Promise<void>) =>
+  new (class {
+    version = version;
+    close = close;
+  })() as unknown as Update;
+
 describe("checkNow", () => {
   it("30 sn zaman aşımıyla denetler; bulunan sürüm saklanır ve sonraki denetimde yeni sürüm kontrol edilir", async () => {
     // gerçek Update bir sınıf örneği: $state onu vekile sarmaz
@@ -128,6 +135,32 @@ describe("checkNow", () => {
     d.resolve(next);
     expect(await p).toBe(next);
     expect(close).toHaveBeenCalledOnce();
+  });
+  it.each(["downloading", "ready", "installed"] as const)("phase %s iken indirilen güncelleme kapatılmaz ve değiştirilmez", async (phase) => {
+    const close = vi.fn().mockResolvedValue(undefined);
+    const cur = handle("2.0.0", close);
+    m.updates.available = cur;
+    m.updates.phase = phase;
+    expect(await m.checkNow()).toBe(cur);
+    expect(h.check).not.toHaveBeenCalled();
+    expect(close).not.toHaveBeenCalled();
+    expect(m.updates.phase).toBe(phase);
+  });
+
+  it("denetim sürerken indirme başlarsa eldeki güncelleme korunur, yeni sonuç kapatılır", async () => {
+    const cur = handle("2.0.0", vi.fn().mockResolvedValue(undefined));
+    const nextClose = vi.fn().mockResolvedValue(undefined);
+    const next = handle("3.0.0", nextClose);
+    const d = deferred<Update | null>();
+    h.check.mockReturnValue(d.promise);
+    m.updates.available = cur;
+    const p = m.checkNow();
+    await settle();
+    m.updates.phase = "downloading";
+    d.resolve(next);
+    expect(await p).toBe(cur);
+    expect(m.updates.available).toBe(cur);
+    expect(nextClose).toHaveBeenCalledOnce();
   });
 });
 

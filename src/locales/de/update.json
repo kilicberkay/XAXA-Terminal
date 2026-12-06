@@ -3,7 +3,7 @@
   "update.installFailed": "Das Update konnte nicht installiert werden: {error}",
   "update.restartFailed": "Neustart nicht möglich: {error}",
   "update.badgeTitle": "Neue Version bereit: Details",
-  "update.title": "Update: v{version}",
+  "update.title": "Aktualisierung: v{version}",
   "update.consentTitle": "Automatisch nach Updates suchen?",
   "update.consentText": "Es wird nur eine Versionsabfrage an GitHub gesendet; es werden keine identifizierenden Informationen übermittelt. Sie können dies in den Einstellungen ändern.",
   "update.no": "Nein",

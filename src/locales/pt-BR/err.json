@@ -17,7 +17,6 @@
   "err.forward.bindHost": "O endereço de escuta deve ser um endereço IP ou localhost",
   "err.forward.inUse": "{addr} já está em uso",
   "err.forward.listen": "Não foi possível escutar em {addr}: {error}",
-  "err.forward.listener": "Erro do listener: {error}",
   "err.forward.permission": "Sem permissão para escutar na porta {port}",
   "err.forward.target": "Endereço de destino inválido",
   "err.fs.absolute": "É necessário um caminho absoluto",
@@ -167,5 +166,14 @@
   "err.tray.noIcon": "Ícone do aplicativo não encontrado.",
   "err.vault.hostKeyNotFound": "Chave de host correspondente não encontrada.",
   "err.totp.invalidSecret": "Segredo TOTP inválido (esperado Base32 ou URI otpauth://).",
-  "err.totp.notFound": "Nenhum segredo TOTP salvo para este perfil."
+  "err.totp.notFound": "Nenhum segredo TOTP salvo para este perfil.",
+  "err.term.lock": "O bloqueio do terminal está corrompido",
+  "err.forward.invalidPort": "Porta remota inválida",
+  "err.sshconfig.notFile": "Não é um arquivo comum",
+  "err.fs.write": "Não foi possível gravar: {error}",
+  "err.vault.write": "Não foi possível gravar o cofre: {error}",
+  "err.vault.externalChanged": "O arquivo do cofre foi alterado por outro dispositivo ou programa e não pode ser aberto com a chave atual. Bloqueie o cofre e desbloqueie-o com a senha atual.",
+  "err.vault.passwordRequired": "Digite sua senha mestra para desbloquear o cofre depois que ele foi bloqueado.",
+  "err.totp.unsupported": "Apenas TOTP com SHA-1, 6 dígitos e período de 30 segundos é compatível.",
+  "err.totp.clock": "O relógio do sistema está antes de 1970; não é possível gerar códigos TOTP."
 }

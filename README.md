@@ -41,6 +41,8 @@
 - **Tabs & Grid Split Panes:** Drag-to-reorder tabs, grid & main+stack split layouts (up to 3×3) with per-pane independent shells or SSH profiles, WebGL-accelerated `xterm.js` rendering, in-terminal search, and session recording (plain text or raw ANSI).
 - **Multi-Exec:** Broadcast input simultaneously across multiple selected terminal panes.
 - **Local Shells:** Open local `zsh`, `bash`, `fish`, PowerShell 7, WSL distributions, Git Bash, or Command Prompt sessions alongside your SSH tabs, with a configurable default shell.
+- **Serial Terminal:** Open serial ports (COM / `/dev/tty*`) as terminal tabs.
+- **Command Palette:** `Ctrl+K` / `Ctrl+Shift+P` for quick access to sessions and actions.
 - **Snippets:** Save reusable commands in the encrypted vault and execute or paste them with a single click.
 - **Themes & Localization:** Adaptive Dark and Light themes, plus 10 built-in languages — English, Turkish, German, French, Spanish, Portuguese (BR), Russian, Indonesian, Simplified Chinese, and Arabic (full RTL).
 
@@ -48,15 +50,21 @@
 - **Authentication:** Password, private key (with passphrase), SSH agent, and 2FA / keyboard-interactive prompts.
 - **ProxyJump:** Connect through jump/bastion hosts with per-hop authentication and host key verification.
 - **Host Key Verification:** Strict `known_hosts` validation with SHA-256 fingerprints, key-change warnings, `@revoked` enforcement, and a built-in Known Hosts manager.
-- **Session Import:** Import existing hosts directly from `~/.ssh/config` (including `Include` directives), **FileZilla** (`sitemanager.xml`), and **MobaXterm** (`.mxtsessions` / `MobaXterm.ini`).
-- **Encrypted Master-Password Vault:** Profiles, secrets, known hosts, and snippets are encrypted with **Argon2id + XChaCha20-Poly1305** in a single local file, with configurable auto-lock and password-protected export/import backups.
+- **Session Import:** Import existing hosts directly from `~/.ssh/config` (including `Include` directives), **FileZilla** (`sitemanager.xml`), **MobaXterm** (`.mxtsessions` / `MobaXterm.ini`), and **PuTTY** (`.reg` export).
+- **SSH Key Generator & `ssh-copy-id`:** Generate keys in the app and install the public key on a server.
+- **Per-Profile Options:** Agent forwarding, compression, keep-alive, auto-reconnect, startup commands, auto-start tunnels, color tags, and favorites.
+- **Encrypted Master-Password Vault:** Profiles, secrets, known hosts, and snippets are encrypted with **Argon2id + XChaCha20-Poly1305** in a single local file, with configurable auto-lock and password-protected export/import backups. Optional TOTP (RFC 6238) codes can be stored in the vault, and the vault file can live in a folder of your choice (e.g. a synced directory you control).
 - **Screenshot Protection:** Hides window contents from screen capture and recording tools on Windows and macOS.
 
 ### SFTP & File Manager
 - **Side Panel & Dual-Pane Modes:** Browse remote directories next to your shell or switch to a full Local ↔ Remote dual-pane file manager with folder comparison, synchronized browsing, and bookmarks.
 - **Folder Follow (OSC 7):** Automatically syncs the SFTP panel with your terminal's working directory, and lets you `cd` the terminal from the file tree.
 - **External Editor Round-Trip:** Open remote files in your local editor; saved changes are detected automatically and uploaded back (with an optional diff review mode).
+- **Remote Tools:** Remote find, archive and extract, remote-to-remote copy, a built-in syntax-highlighted text editor, and local file manager operations (create, rename, delete).
 - **Transfer Queue:** Resumable uploads/downloads, concurrent transfer limits, bandwidth throttling, and drag-and-drop support.
+
+### Desktop Integration
+Autostart at login, start minimized to the tray, close to tray, window-state persistence, native notifications, and optional background update downloads (see **Settings**).
 
 ### Networking & Monitoring
 - **Port Forwarding:** Create and manage local (`-L`), remote (`-R`), and dynamic SOCKS5 (`-D`) SSH tunnels from a dedicated view.
@@ -110,7 +118,7 @@ XAXA Terminal is designed to keep all credentials and infrastructure metadata st
 
 Pre-built binaries are available on the [Releases](https://github.com/kilicberkay/xaxa-terminal/releases) page.
 
-> Release packages are not OS code-signed, so your OS may show a first-run warning. In-app updates are independently signed with the project's minisign updater key.
+> Release packages are not OS code-signed (no Authenticode signing or Apple notarization yet; this needs paid certificates), so your OS may show a first-run warning. In-app updates are independently signed with the project's minisign updater key.
 
 ### Windows
 Download and run `XAXA.Terminal_<version>_x64-setup.exe` (per-user install, no administrator rights required).  
@@ -134,7 +142,7 @@ chmod +x XAXA.Terminal_<version>_amd64.AppImage
 ```
 
 ### Arch Linux
-Each release includes a `PKGBUILD` and `.SRCINFO` for `xaxa-terminal-bin`. Download `PKGBUILD` into an empty directory and build:
+Each release includes a `PKGBUILD` and `SRCINFO` (the `.SRCINFO` file, uploaded without the leading dot) for `xaxa-terminal-bin`. Pre-releases do not get a `PKGBUILD`. Download `PKGBUILD` into an empty directory and build:
 ```sh
 makepkg -si
 ```
@@ -189,13 +197,22 @@ cd src-tauri && cargo clippy --all-targets && cargo test --lib
 | Shortcut | Action |
 | --- | --- |
 | `Ctrl+Shift+T` | Open a new local terminal |
-| `Ctrl+Shift+W` | Close active tab |
+| `Ctrl+Shift+W` | Close the focused pane (closes the tab when it is the last pane) |
 | `Ctrl+Tab` / `Ctrl+Shift+Tab` | Next / previous tab |
+| `Ctrl+1` – `Ctrl+9` | Switch to tab 1–9 |
 | `Ctrl+Shift+D` | Split active terminal pane |
+| `Ctrl+Shift+Z` | Zoom / restore the focused pane (in terminal) |
+| `Ctrl+Alt+Arrow` | Move focus between split panes |
 | `Ctrl+Shift+C` / `Ctrl+Shift+V` | Copy / paste in terminal |
-| `Ctrl+B` / `Ctrl+Shift+B` | Toggle sidebar (`Ctrl+Shift+B` while terminal is focused) |
+| `Ctrl+B` | Toggle sidebar (outside the terminal) |
+| `Ctrl+Shift+B` | Toggle the SFTP side panel on SSH tabs; sidebar on other tabs |
+| `Ctrl+K` (outside terminal) / `Ctrl+Shift+P` | Command palette |
+| `Ctrl+,` | Open settings |
+| `Ctrl+=` / `Ctrl+-` / `Ctrl+0` | Increase / decrease / reset terminal font size |
 | `Ctrl+Shift+F` | Search in terminal |
 | `Ctrl+Shift+L` | Lock vault immediately |
+
+On macOS, use `Cmd` instead of `Ctrl` (pane focus keeps `Ctrl+Alt+Arrow`).
 
 ---
 

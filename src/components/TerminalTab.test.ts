@@ -181,6 +181,9 @@ describe("TerminalTab — bölmeler", () => {
     expect(screen.queryByRole("separator", { name: "Bölmeleri boyutlandır" })).toBeNull();
 
     await fireEvent.click(btn("Gizli: 3"));
+    // Yalnız menüyü açan düğme genişletilmiş görünür
+    expect(btn("Gizli: 3").getAttribute("aria-expanded")).toBe("true");
+    expect(btn("Oturumu kaydet…").getAttribute("aria-expanded")).toBe("false");
     await fireEvent.click(screen.getByRole("menuitem", { name: "Yerel terminal #3" }));
     expect(tab.focusedPane).toBe(tab.panes[0].id);
     expect(screen.getByText("Yerel terminal #1")).toBeTruthy();
@@ -434,6 +437,27 @@ describe("TerminalTab — oturum sonu ve yeniden bağlanma", () => {
     expect(ipc.argsOf("ssh_open_shell").map((a) => a.connId)).toEqual(["c1", "c2"]);
     expect(tab.panes[0].termId).toBe("s-c2");
     expect(terms[0].disposed).toBe(true);
+  });
+});
+
+describe("TerminalTab — ilk bağlantı hatası", () => {
+  it("bağlantı kurulamazsa sonsuz 'Bağlanıyor' yerine Yeniden bağlan gösterilir", async () => {
+    let n = 0;
+    const ipc = mockApi({
+      ssh_connect: () => (++n === 1 ? Promise.reject("Bağlantı reddedildi") : new Promise(() => {})),
+      ssh_stats: () => Promise.reject("desteklenmiyor"),
+    });
+    quickConnect("root@sunucu");
+    const tab = app.tabs[0];
+    tab.sidePanel = false;
+    render(TerminalTab, { tab });
+    await flush();
+    expect(tab.connId).toBeFalsy();
+    expect(screen.queryByText("Bağlanıyor…")).toBeNull();
+    await fireEvent.click(btn("Yeniden bağlan"));
+    await flush();
+    expect(ipc.argsOf("ssh_connect")).toHaveLength(2);
+    expect(screen.getByText("Bağlanıyor…")).toBeTruthy();
   });
 });
 

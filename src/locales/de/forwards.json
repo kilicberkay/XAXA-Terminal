@@ -36,7 +36,7 @@
   "forwards.copy": "Kopieren",
   "forwards.copyAddress": "{addr} kopieren",
   "forwards.stopAll": "Alle stoppen",
-  "forwards.kindRemote": "Remote (-R)",
+  "forwards.kindRemote": "Entfernt (-R)",
   "forwards.remote": "Remote",
   "forwards.remoteBindHost": "Abhöradresse auf dem Server",
   "forwards.remoteBindPort": "Server-Port",

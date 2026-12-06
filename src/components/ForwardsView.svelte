@@ -19,6 +19,8 @@
   let submitted = $state(false);
   let forwards = $state<ActiveForward[]>([]);
   let loadError = $state<string | null>(null);
+  // İlk yanıt gelene kadar boş durum yerine yükleniyor gösterilir
+  let loaded = $state(false);
 
   // Seçili bağlantı kapandıysa ilkine geç
   $effect(() => {
@@ -43,6 +45,8 @@
       loadError = null;
     } catch (e) {
       loadError = errorText(e);
+    } finally {
+      loaded = true;
     }
   }
 
@@ -303,6 +307,8 @@
           <Icon name="alert" class="text-danger" />
           <p class="text-danger">{t("forwards.loadFailed", { error: loadError })}</p>
         </div>
+      {:else if !loaded}
+        <p class="empty" role="status"><Icon name="refresh" size={14} class="animate-spin" />{t("common.loading")}</p>
       {:else if !forwards.length}
         <p class="empty">{t("forwards.none")}</p>
       {:else}

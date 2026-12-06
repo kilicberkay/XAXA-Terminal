@@ -173,6 +173,28 @@ describe("SshConfigImport", () => {
     expect(m.argsOf("profile_save").map((a) => (a.profile as Profile).name)).toEqual(["web"]);
   });
 
+  it("süzgeçle gizlenen satırda kullanıcı adı eksikse süzgeç temizlenir ve hata görünür", async () => {
+    const { m } = await setup();
+    const search = screen.getByRole("searchbox", { name: "Sunucuları filtrele" }) as HTMLInputElement;
+    await fireEvent.input(search, { target: { value: "web" } });
+    await fireEvent.click(importBtn());
+    await flush();
+    expect(m.called("profile_save")).toBe(false);
+    expect(search.value).toBe("");
+    expect(within(rowOf("db")).getByText("Kullanıcı adı gerekli")).toBeTruthy();
+  });
+
+  it("kaynak sekmeleri ok tuşlarıyla değişir; yalnız seçili sekme sekme sırasındadır", async () => {
+    await setup();
+    const tabs = within(dialog()).getAllByRole("tab");
+    expect(tabs.map((x) => x.tabIndex)).toEqual([0, -1, -1, -1]);
+    tabs[0].focus();
+    await fireEvent.keyDown(tabs[0], { key: "ArrowRight" });
+    await flush();
+    expect(tabs[1].getAttribute("aria-selected")).toBe("true");
+    expect(document.activeElement).toBe(tabs[1]);
+  });
+
   it("kısmi hata: başarılılar tekrar gönderilmez, hata satırda ve bildirimde gösterilir", async () => {
     let failDb = true;
     const { m, onImported } = await setup({
@@ -305,6 +327,80 @@ describe("SshConfigImport", () => {
     await fireEvent.submit(form);
     await flush();
     expect(m.argsOf("profile_save").map((a) => (a.profile as Profile).username)).toEqual(["ubuntu"]);
+  });
+
+  it("FileZilla parolalı oturumu auth=password ile içe aktarır ve parolayı kasaya kaydeder", async () => {
+    const { m, onImported } = await setup({
+      import_filezilla: () => [
+        {
+          name: "Yeni site",
+          group: null,
+          host: "45.155.124.237",
+          port: 22,
+          username: "test-xaxa",
+          auth: "password",
+          keyPath: null,
+          password: "secret-pass",
+        },
+        {
+          name: "Anahtarlı",
+          group: "Prod",
+          host: "key.example.com",
+          port: 2222,
+          username: "deploy",
+          auth: "key",
+          keyPath: "/home/u/.ssh/id_ed25519",
+        },
+      ],
+      profile_save: (a) => ({
+        ...(a.profile as object),
+        id: (a.profile as Profile).name === "Yeni site" ? "fz-1" : "fz-2",
+        hasSecret: false,
+      }),
+      secret_set: () => undefined,
+    });
+
+    await fireEvent.click(within(dialog()).getByRole("tab", { name: "FileZilla" }));
+    await flush();
+
+    expect(rowOf("Yeni site").textContent).toContain("Parola");
+    expect(rowOf("Yeni site").textContent).not.toContain("secret-pass");
+    expect(rowOf("Anahtarlı").textContent).toContain("/home/u/.ssh/id_ed25519");
+
+    await fireEvent.click(importBtn());
+    await flush();
+
+    expect(m.argsOf("profile_save")).toEqual([
+      {
+        profile: {
+          id: "",
+          name: "Yeni site",
+          group: null,
+          host: "45.155.124.237",
+          port: 22,
+          username: "test-xaxa",
+          auth: "password",
+          keyPath: null,
+          jumpProfileId: null,
+        },
+      },
+      {
+        profile: {
+          id: "",
+          name: "Anahtarlı",
+          group: "Prod",
+          host: "key.example.com",
+          port: 2222,
+          username: "deploy",
+          auth: "key",
+          keyPath: "/home/u/.ssh/id_ed25519",
+          jumpProfileId: null,
+        },
+      },
+    ]);
+    expect(m.argsOf("secret_set")).toEqual([{ profileId: "fz-1", secret: "secret-pass" }]);
+    expect(onImported).toHaveBeenCalledTimes(1);
+    expect(dialog().open).toBe(false);
   });
 
   it("erişilebilirlik: liste, hata ve boş durumlarda denetimlerin adı var", async () => {

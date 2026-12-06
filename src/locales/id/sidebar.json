@@ -36,7 +36,7 @@
   "sidebar.resize": "Ubah ukuran bilah sisi",
   "sidebar.favorite": "Tambahkan ke favorit",
   "sidebar.favorites": "Favorit",
-  "sidebar.serialBaud": "Baud rate",
+  "sidebar.serialBaud": "Kecepatan baud",
   "sidebar.serialConnect": "Buka",
   "sidebar.serialDevice": "Perangkat",
   "sidebar.serialFound": {

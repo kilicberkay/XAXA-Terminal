@@ -58,6 +58,10 @@ describe("newPasswordErrors sınırları", () => {
     expect(newPasswordErrors("", "")).toEqual({ password: "password.tooShort", confirm: "" });
   });
 
+  it("yalnız boşluktan oluşan parola reddedilir", () => {
+    expect(newPasswordErrors(" ".repeat(MIN_PASSWORD), " ".repeat(MIN_PASSWORD)).password).toBe("password.tooShort");
+  });
+
   it("onay büyük/küçük harf ve boşluk duyarlı", () => {
     expect(newPasswordErrors("abcdefghij", "ABCDEFGHIJ").confirm).toBe("password.mismatch");
     expect(newPasswordErrors("abcdefghij", "abcdefghij ").confirm).toBe("password.mismatch");

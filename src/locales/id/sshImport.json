@@ -35,5 +35,8 @@
   "sshImport.emptyFilezilla": "Tidak ada server SFTP di FileZilla. Pilih berkas XML yang diekspor dari Site Manager.",
   "sshImport.emptyMobaxterm": "Pilih berkas .mxtsessions atau MobaXterm.ini untuk mengimpor sesi SSH/SFTP.",
   "sshImport.emptyPutty": "Ekspor sesi PuTTY dengan: reg export HKCU\\Software\\SimonTatham\\PuTTY\\Sessions putty.reg, lalu pilih berkasnya.",
-  "sshImport.pickPutty": "Pilih berkas .reg…"
+  "sshImport.pickPutty": "Pilih berkas .reg…",
+  "sshImport.mobaMasterPassword": "Kata sandi utama MobaXterm (opsional)",
+  "sshImport.mobaMasterPlaceholder": "Masukkan untuk mendekripsi kata sandi MobaXterm.ini",
+  "sshImport.decrypt": "Dekripsi"
 }

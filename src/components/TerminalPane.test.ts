@@ -131,6 +131,46 @@ describe("TerminalPane — giriş ve çıkış", () => {
     expect(term.text()).toContain("merhaba dünya");
   });
 
+  it("local_open çözülmeden önce gelen ilk çıktı termId atanınca yazılır (DA1 yanıtı kaybolmaz)", async () => {
+    let resolveOpen!: (id: string) => void;
+    let out!: Output;
+    const ipc = mockApi({
+      local_open: (a) => {
+        out = a.onData as Output;
+        return new Promise<string>((r) => {
+          resolveOpen = r;
+        });
+      },
+    });
+    openLocal(null);
+    const tab = app.tabs.at(-1)!;
+    const pane = tab.panes[0];
+    render(TerminalPane, { tab, pane });
+    await flush();
+
+    const term = terms[0];
+    // xterm'in DA1 sorgusuna (\x1b[0c) write sırasında anında onData ile yanıt vermesini taklit et
+    const origWrite = term.write.bind(term);
+    term.write = (data: string | Uint8Array) => {
+      origWrite(data);
+      const s = typeof data === "string" ? data : new TextDecoder().decode(data);
+      if (s.includes("\x1b[0c")) term.type("\x1b[?1;2c");
+    };
+
+    // Kabuk, local_open promise'i çözülmeden önce DA1 sorgusu gönderiyor
+    out.onmessage(new TextEncoder().encode("\x1b[0c").buffer as ArrayBuffer);
+    expect(pane.termId).toBeNull();
+    expect(term.writes).toHaveLength(0);
+    expect(ipc.called("term_write")).toBe(false);
+
+    // local_open çözülünce tamponlanan veri yazılır ve DA1 yanıtı doğru termId ile iletilir
+    resolveOpen("t-early");
+    await flush();
+    expect(pane.termId).toBe("t-early");
+    expect(term.text()).toContain("\x1b[0c");
+    expect(ipc.argsOf("term_write")).toEqual([{ termId: "t-early", data: "\x1b[?1;2c" }]);
+  });
+
   it("klavye girdisi term_write ile bu terminale gönderilir", async () => {
     const { ipc, term } = await mountLocal();
     term.type("ls -la\r");
@@ -613,6 +653,23 @@ describe("TerminalPane — pano", () => {
     expect(ipc.argsOf("term_write")).toEqual([{ termId: "t1", data: "echo 1\recho 2" }]);
   });
 
+  it("yerel paste olayı (Shift+Insert, orta tık) da çok satırlı onaydan geçer; tek satır xterm'e bırakılır", async () => {
+    settings.confirmMultilinePaste = true;
+    const { ipc, container } = await mountLocal();
+    const host = container.querySelector('[role="presentation"][dir="ltr"]')!;
+    const pasteEvent = (text: string) => {
+      const ev = new Event("paste", { bubbles: true, cancelable: true });
+      Object.defineProperty(ev, "clipboardData", { value: { getData: () => text } });
+      host.dispatchEvent(ev);
+      return ev;
+    };
+    expect(pasteEvent("ls").defaultPrevented).toBe(false);
+    expect(pasteEvent("rm a\nrm b").defaultPrevented).toBe(true);
+    await flush();
+    expect(screen.getByRole("alertdialog").textContent).toContain("rm a");
+    expect(ipc.called("term_write")).toBe(false);
+  });
+
   it("sağ tık menü açar; seçim varsa Kopyala çıkar, öğeler çalışır", async () => {
     clipboard.readText.mockResolvedValue("pwd");
     const { ipc, container, term } = await mountLocal();
@@ -678,17 +735,21 @@ describe("TerminalPane — pano", () => {
 
   it("seçince kopyala ayarı açıkken seçim panoya kopyalanır, kapalıyken kopyalanmaz", async () => {
     const { term } = await mountLocal();
+    vi.useFakeTimers();
     term.select("kapalı");
-    await new Promise((r) => setTimeout(r, 150));
+    await advance(150);
     expect(clipboard.writeText).not.toHaveBeenCalled();
 
     settings.copyOnSelect = true;
     term.select("açık");
-    await new Promise((r) => setTimeout(r, 150));
+    // Seçim 120 ms durulduktan sonra kopyalanır
+    await advance(119);
+    expect(clipboard.writeText).not.toHaveBeenCalled();
+    await advance(1);
     expect(clipboard.writeText).toHaveBeenCalledWith("açık");
     // Seçim kaldırıldığında boş metin kopyalanmaz
     term.select("");
-    await new Promise((r) => setTimeout(r, 150));
+    await advance(150);
     expect(clipboard.writeText).toHaveBeenCalledTimes(1);
   });
 });
@@ -737,6 +798,19 @@ describe("TerminalPane — odak koruması ve kaldırma temizliği", () => {
     await flush();
     expect(document.activeElement).toBe(box);
     expect(term.focusCount).toBe(before);
+  });
+
+  it("açık bir diyalog varken bölme odağı çalmaz", async () => {
+    const { tab, pane, term } = await mountLocal();
+    tab.focusedPane = "other";
+    await flush();
+    const dlg = document.body.appendChild(document.createElement("dialog"));
+    dlg.setAttribute("open", "");
+    const before = term.focusCount;
+    tab.focusedPane = pane.id;
+    await flush();
+    expect(term.focusCount).toBe(before);
+    dlg.remove();
   });
 
   it("kaldırılırken pane.termId sıfırlanmış olsa bile açtığı terminali kapatır", async () => {

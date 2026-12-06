@@ -115,15 +115,24 @@ impl ForwardState {
         connected_port: u32,
     ) -> Option<(String, u16, tokio::sync::watch::Receiver<bool>)> {
         let targets = self.remote_targets.lock().unwrap();
-        if let Some((host, port, cancel)) =
-            targets.get(&(conn_id.to_string(), connected_address.to_string(), connected_port))
-        {
+        if let Some((host, port, cancel)) = targets.get(&(
+            conn_id.to_string(),
+            connected_address.to_string(),
+            connected_port,
+        )) {
             return Some((host.clone(), *port, cancel.subscribe()));
         }
-        targets
+        // Adres yazımı uyuşmazsa (ör. "" / "0.0.0.0") yalnızca port tek bir yönlendirmeye aitse eşleşir;
+        // aynı porta farklı adreslerde iki -R varsa rastgele hedefe yönlendirilmez.
+        let mut same_port = targets
             .iter()
-            .find(|((cid, _, port), _)| cid == conn_id && *port == connected_port)
-            .map(|(_, (host, port, cancel))| (host.clone(), *port, cancel.subscribe()))
+            .filter(|((cid, _, port), _)| cid == conn_id && *port == connected_port);
+        match (same_port.next(), same_port.next()) {
+            (Some((_, (host, port, cancel))), None) => {
+                Some((host.clone(), *port, cancel.subscribe()))
+            }
+            _ => None,
+        }
     }
 
     /// Port 0 ile açılmakta olan bir `-R` isteği tamamlanana kadar bekleyip hedefi arar.
@@ -192,15 +201,40 @@ pub fn drop_conn(app: &AppHandle, state: &ForwardState, conn_id: &str) {
                     tauri::async_runtime::spawn(async move {
                         let _ = task.await;
                         let error = Some("err.ssh.closed".into());
-                        let _ = app.emit("forward-closed", ForwardClosed { forward_id: &id, error });
+                        let _ = app.emit(
+                            "forward-closed",
+                            ForwardClosed {
+                                forward_id: &id,
+                                error,
+                            },
+                        );
                     });
                 }
                 EntryKind::Remote { .. } => {
                     let error = Some("err.ssh.closed".into());
-                    let _ = app.emit("forward-closed", ForwardClosed { forward_id: &id, error });
+                    let _ = app.emit(
+                        "forward-closed",
+                        ForwardClosed {
+                            forward_id: &id,
+                            error,
+                        },
+                    );
                 }
             }
         }
+    }
+}
+
+/// Boş ve "localhost" 127.0.0.1 olur (güvenli varsayılan); IPv6 köşeli parantezle de yazılabilir (`[::1]`).
+fn parse_bind_host(h: &str) -> Option<IpAddr> {
+    match h.trim() {
+        "" | "localhost" => Some(IpAddr::V4(Ipv4Addr::LOCALHOST)),
+        h => h
+            .strip_prefix('[')
+            .and_then(|x| x.strip_suffix(']'))
+            .unwrap_or(h)
+            .parse()
+            .ok(),
     }
 }
 
@@ -223,12 +257,7 @@ pub async fn forward_start(
     } else {
         port(Some(spec.bind_port))?
     };
-    let bind_ip: IpAddr = match spec.bind_host.trim() {
-        "" | "localhost" => IpAddr::V4(Ipv4Addr::LOCALHOST),
-        h => h
-            .parse()
-            .map_err(|_| "err.forward.bindHost")?,
-    };
+    let bind_ip = parse_bind_host(&spec.bind_host).ok_or("err.forward.bindHost")?;
     if spec.kind == ForwardKind::Dynamic && !bind_ip.is_loopback() {
         return Err("err.forward.bindHost".into());
     }
@@ -269,11 +298,11 @@ pub async fn forward_start(
             Ok(p) => p,
             Err(e) => {
                 if requested_port > 0 {
-                    fwd_state
-                        .remote_targets
-                        .lock()
-                        .unwrap()
-                        .remove(&(conn_id.clone(), spec.bind_host.clone(), requested_port));
+                    fwd_state.remote_targets.lock().unwrap().remove(&(
+                        conn_id.clone(),
+                        spec.bind_host.clone(),
+                        requested_port,
+                    ));
                 }
                 return Err(crate::err!(
                     "err.forward.listen",
@@ -288,11 +317,20 @@ pub async fn forward_start(
             requested_port
         };
         if actual_port == 0 || actual_port > u32::from(u16::MAX) {
-            let _ = handle.cancel_tcpip_forward(&spec.bind_host, actual_port).await;
+            if requested_port > 0 {
+                fwd_state.remote_targets.lock().unwrap().remove(&(
+                    conn_id.clone(),
+                    spec.bind_host.clone(),
+                    requested_port,
+                ));
+            }
+            let _ = handle
+                .cancel_tcpip_forward(&spec.bind_host, actual_port)
+                .await;
             return Err(crate::err!(
                 "err.forward.listen",
                 addr = format!("{}:{}", spec.bind_host, requested_port),
-                error = "invalid remote port"
+                error = "err.forward.invalidPort"
             ));
         }
         if actual_port != requested_port {
@@ -310,7 +348,9 @@ pub async fn forward_start(
                 }
             };
             if occupied {
-                let _ = handle.cancel_tcpip_forward(&spec.bind_host, actual_port).await;
+                let _ = handle
+                    .cancel_tcpip_forward(&spec.bind_host, actual_port)
+                    .await;
                 return Err(crate::err!(
                     "err.forward.inUse",
                     addr = format!("{}:{}", spec.bind_host, actual_port)
@@ -339,11 +379,11 @@ pub async fn forward_start(
         );
         if ssh_state.handle(&conn_id).is_err() || handle.is_closed() {
             fwd_state.inner.lock().unwrap().remove(&id);
-            fwd_state
-                .remote_targets
-                .lock()
-                .unwrap()
-                .remove(&(conn_id, bind_host.clone(), actual_port));
+            fwd_state.remote_targets.lock().unwrap().remove(&(
+                conn_id,
+                bind_host.clone(),
+                actual_port,
+            ));
             let _ = handle.cancel_tcpip_forward(bind_host, actual_port).await;
             return Err("err.ssh.notFound".into());
         }
@@ -353,9 +393,18 @@ pub async fn forward_start(
     let listener = TcpListener::bind((bind_ip, bind_port))
         .await
         .map_err(|e| match e.kind() {
-            io::ErrorKind::AddrInUse => crate::err!("err.forward.inUse", addr = format!("{bind_ip}:{bind_port}")),
-            io::ErrorKind::PermissionDenied => crate::err!("err.forward.permission", port = bind_port),
-            _ => crate::err!("err.forward.listen", addr = format!("{bind_ip}:{bind_port}"), error = e),
+            io::ErrorKind::AddrInUse => crate::err!(
+                "err.forward.inUse",
+                addr = SocketAddr::from((bind_ip, bind_port))
+            ),
+            io::ErrorKind::PermissionDenied => {
+                crate::err!("err.forward.permission", port = bind_port)
+            }
+            _ => crate::err!(
+                "err.forward.listen",
+                addr = SocketAddr::from((bind_ip, bind_port)),
+                error = e
+            ),
         })?;
 
     let id = uuid::Uuid::new_v4().to_string();
@@ -367,7 +416,14 @@ pub async fn forward_start(
             tokio::spawn(async move {
                 let error = run_listener(listener, handle, dest).await;
                 // Kayıt hâlâ varsa (durdurulmadıysa) kapandığını bildir.
-                if app.state::<ForwardState>().inner.lock().unwrap().remove(&id).is_some() {
+                if app
+                    .state::<ForwardState>()
+                    .inner
+                    .lock()
+                    .unwrap()
+                    .remove(&id)
+                    .is_some()
+                {
                     let _ = app.emit(
                         "forward-closed",
                         ForwardClosed {
@@ -407,11 +463,17 @@ pub async fn forward_start(
 }
 
 /// Görev iptal edildiğinde JoinSet düşer ve tüm bağlantı görevleri de iptal olur.
-async fn run_listener(listener: TcpListener, handle: Arc<SshHandle>, dest: Option<(String, u16)>) -> String {
+async fn run_listener(
+    listener: TcpListener,
+    handle: Arc<SshHandle>,
+    dest: Option<(String, u16)>,
+) -> String {
     const MAX_FORWARD_CONNS: usize = 128;
     let sem = Arc::new(tokio::sync::Semaphore::new(MAX_FORWARD_CONNS));
     let mut conns = JoinSet::new();
     loop {
+        // Biten bağlantı görevleri her turda toplanır: yoğun trafikte JoinSet büyümesin.
+        while conns.try_join_next().is_some() {}
         let Ok(permit) = sem.clone().acquire_owned().await else {
             return String::new();
         };
@@ -450,11 +512,20 @@ async fn open_direct(
     port: u16,
     peer: SocketAddr,
 ) -> io::Result<russh::ChannelStream<russh::client::Msg>> {
-    handle
-        .channel_open_direct_tcpip(host, port.into(), peer.ip().to_string(), peer.port().into())
-        .await
-        .map(|ch| ch.into_stream())
-        .map_err(io::Error::other)
+    // Yanıt vermeyen hedef bağlantı iznini (MAX_FORWARD_CONNS) süresiz tutmasın.
+    tokio::time::timeout(
+        DIAL_TIMEOUT,
+        handle.channel_open_direct_tcpip(
+            host,
+            port.into(),
+            peer.ip().to_string(),
+            peer.port().into(),
+        ),
+    )
+    .await
+    .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "direct-tcpip timeout"))?
+    .map(|ch| ch.into_stream())
+    .map_err(io::Error::other)
 }
 
 async fn serve_local(
@@ -465,12 +536,15 @@ async fn serve_local(
     port: u16,
 ) -> io::Result<()> {
     let mut ch = open_direct(handle, host, port, peer).await?;
-    tokio::io::copy_bidirectional(&mut sock, &mut ch).await.map(|_| ())
+    tokio::io::copy_bidirectional(&mut sock, &mut ch)
+        .await
+        .map(|_| ())
 }
 
 // ---------- SOCKS5 (RFC 1928): yalnızca kimlik doğrulamasız CONNECT ----------
 
 const SOCKS_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(15);
+const DIAL_TIMEOUT: Duration = Duration::from_secs(15);
 const REP_GENERAL_FAILURE: u8 = 1;
 const REP_CMD_NOT_SUPPORTED: u8 = 7;
 const REP_ATYP_NOT_SUPPORTED: u8 = 8;
@@ -480,7 +554,9 @@ async fn socks_reply<S: AsyncWrite + Unpin>(s: &mut S, rep: u8) -> io::Result<()
 }
 
 /// Selamlaşma ve CONNECT isteğini okur. Ok(Err(kod)) = istemciye hata yanıtı gönderildi.
-async fn socks_handshake<S: AsyncRead + AsyncWrite + Unpin>(s: &mut S) -> io::Result<Result<(String, u16), u8>> {
+async fn socks_handshake<S: AsyncRead + AsyncWrite + Unpin>(
+    s: &mut S,
+) -> io::Result<Result<(String, u16), u8>> {
     let bad = || io::Error::new(io::ErrorKind::InvalidData, "SOCKS5 değil");
     let mut hdr = [0u8; 2];
     s.read_exact(&mut hdr).await?;
@@ -518,7 +594,10 @@ async fn socks_handshake<S: AsyncRead + AsyncWrite + Unpin>(s: &mut S) -> io::Re
             s.read_exact(&mut name).await?;
             // Geçersiz ad da port okunduktan sonra reddedilir: okunmamış veriyle kapanan soket Windows'ta RST
             // gönderir ve istemci hata yanıtını alamaz.
-            String::from_utf8(name).ok().filter(|n| ssh::valid_host(n)).unwrap_or_default()
+            String::from_utf8(name)
+                .ok()
+                .filter(|n| ssh::valid_host(n))
+                .unwrap_or_default()
         }
         _ => {
             socks_reply(s, REP_ATYP_NOT_SUPPORTED).await?;
@@ -527,7 +606,8 @@ async fn socks_handshake<S: AsyncRead + AsyncWrite + Unpin>(s: &mut S) -> io::Re
     };
     let mut port = [0u8; 2];
     s.read_exact(&mut port).await?;
-    if host.is_empty() {
+    let port = u16::from_be_bytes(port);
+    if host.is_empty() || port == 0 {
         socks_reply(s, REP_GENERAL_FAILURE).await?;
         return Ok(Err(REP_GENERAL_FAILURE));
     }
@@ -535,7 +615,7 @@ async fn socks_handshake<S: AsyncRead + AsyncWrite + Unpin>(s: &mut S) -> io::Re
         socks_reply(s, REP_CMD_NOT_SUPPORTED).await?;
         return Ok(Err(REP_CMD_NOT_SUPPORTED));
     }
-    Ok(Ok((host, u16::from_be_bytes(port))))
+    Ok(Ok((host, port)))
 }
 
 async fn socks_handshake_timed<S: AsyncRead + AsyncWrite + Unpin>(
@@ -553,7 +633,9 @@ async fn serve_socks(mut sock: TcpStream, peer: SocketAddr, handle: &SshHandle) 
     match open_direct(handle, host, port, peer).await {
         Ok(mut ch) => {
             socks_reply(&mut sock, 0).await?;
-            tokio::io::copy_bidirectional(&mut sock, &mut ch).await.map(|_| ())
+            tokio::io::copy_bidirectional(&mut sock, &mut ch)
+                .await
+                .map(|_| ())
         }
         Err(_) => socks_reply(&mut sock, REP_GENERAL_FAILURE).await,
     }
@@ -574,12 +656,11 @@ pub async fn forward_stop(fwd_state: State<'_, ForwardState>, forward_id: String
                 bind_host,
                 bind_port,
             } => {
-                if let Some((_, _, cancel)) = fwd_state
-                    .remote_targets
-                    .lock()
-                    .unwrap()
-                    .remove(&(e.info.conn_id, bind_host.clone(), bind_port))
-                {
+                if let Some((_, _, cancel)) = fwd_state.remote_targets.lock().unwrap().remove(&(
+                    e.info.conn_id,
+                    bind_host.clone(),
+                    bind_port,
+                )) {
                     let _ = cancel.send(true);
                 }
                 let _ = handle.cancel_tcpip_forward(bind_host, bind_port).await;
@@ -652,11 +733,68 @@ mod tests {
     #[tokio::test]
     async fn socks5_invalid_domain_consumes_request() {
         let (mut client, mut server) = tokio::io::duplex(1024);
-        client.write_all(&[5, 1, 0, 5, 1, 0, 3, 3, b'a', b' ', b'b', 0, 80]).await.unwrap();
-        assert_eq!(socks_handshake(&mut server).await.unwrap(), Err(REP_GENERAL_FAILURE));
+        client
+            .write_all(&[5, 1, 0, 5, 1, 0, 3, 3, b'a', b' ', b'b', 0, 80])
+            .await
+            .unwrap();
+        assert_eq!(
+            socks_handshake(&mut server).await.unwrap(),
+            Err(REP_GENERAL_FAILURE)
+        );
         let mut rest = [0u8; 1];
-        let left = tokio::time::timeout(std::time::Duration::from_millis(50), server.read(&mut rest)).await;
+        let left =
+            tokio::time::timeout(std::time::Duration::from_millis(50), server.read(&mut rest))
+                .await;
         assert!(left.is_err(), "istekte okunmamış bayt kaldı");
+    }
+
+    #[tokio::test]
+    async fn socks5_rejects_port_zero() {
+        let (r, out) = run(&[5, 1, 0, 5, 1, 0, 1, 127, 0, 0, 1, 0, 0]).await;
+        assert_eq!(r.unwrap(), Err(REP_GENERAL_FAILURE));
+        assert_eq!(out[2..4], [5, REP_GENERAL_FAILURE]);
+    }
+
+    #[test]
+    fn bind_host_parsing() {
+        assert_eq!(parse_bind_host(""), Some(IpAddr::V4(Ipv4Addr::LOCALHOST)));
+        assert_eq!(
+            parse_bind_host("[::1]"),
+            Some(IpAddr::V6(Ipv6Addr::LOCALHOST))
+        );
+        assert_eq!(
+            parse_bind_host("::1"),
+            Some(IpAddr::V6(Ipv6Addr::LOCALHOST))
+        );
+        assert_eq!(
+            parse_bind_host("0.0.0.0"),
+            Some(IpAddr::V4(Ipv4Addr::UNSPECIFIED))
+        );
+        assert_eq!(parse_bind_host("[::1"), None);
+        assert_eq!(parse_bind_host("example.com"), None);
+    }
+
+    #[test]
+    fn remote_lookup_port_fallback_only_when_unambiguous() {
+        let st = ForwardState::default();
+        let (tx, _) = tokio::sync::watch::channel(false);
+        let add = |addr: &str, dest: &str| {
+            st.remote_targets.lock().unwrap().insert(
+                ("c".into(), addr.into(), 80),
+                (dest.into(), 8080, tx.clone()),
+            );
+        };
+        add("127.0.0.1", "a");
+        assert_eq!(
+            st.lookup_remote("c", "localhost", 80).map(|x| x.0),
+            Some("a".into())
+        );
+        add("10.0.0.1", "b");
+        assert_eq!(
+            st.lookup_remote("c", "10.0.0.1", 80).map(|x| x.0),
+            Some("b".into())
+        );
+        assert!(st.lookup_remote("c", "localhost", 80).is_none());
     }
 
     #[tokio::test(start_paused = true)]

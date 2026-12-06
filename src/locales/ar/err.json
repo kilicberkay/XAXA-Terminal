@@ -17,7 +17,6 @@
   "err.forward.bindHost": "يجب أن يكون عنوان الاستماع عنوان IP أو localhost",
   "err.forward.inUse": "{addr} قيد الاستخدام بالفعل",
   "err.forward.listen": "تعذّر الاستماع على {addr}: {error}",
-  "err.forward.listener": "خطأ في المستمع: {error}",
   "err.forward.permission": "لا توجد صلاحية للاستماع على المنفذ {port}",
   "err.forward.target": "عنوان الوجهة غير صالح",
   "err.fs.absolute": "مطلوب مسار مطلق",
@@ -167,5 +166,14 @@
   "err.tray.noIcon": "لم يتم العثور على أيقونة التطبيق.",
   "err.vault.hostKeyNotFound": "لم يتم العثور على مفتاح المضيف المطابق.",
   "err.totp.invalidSecret": "سر TOTP غير صالح (يُتوقع Base32 أو رابط otpauth://).",
-  "err.totp.notFound": "لا يوجد سر TOTP محفوظ لهذا الملف الشخصي."
+  "err.totp.notFound": "لا يوجد سر TOTP محفوظ لهذا الملف الشخصي.",
+  "err.term.lock": "قفل الطرفية تالف",
+  "err.forward.invalidPort": "منفذ بعيد غير صالح",
+  "err.sshconfig.notFile": "ليس ملفًا عاديًا",
+  "err.fs.write": "تعذّرت الكتابة: {error}",
+  "err.vault.write": "تعذّرت كتابة الخزنة: {error}",
+  "err.vault.externalChanged": "عدّل جهاز أو برنامج آخر ملف الخزنة ولا يمكن فتحه بالمفتاح الحالي. اقفل الخزنة ثم افتحها بكلمة مرورها الحالية.",
+  "err.vault.passwordRequired": "أدخل كلمة المرور الرئيسية لفتح الخزنة بعد قفلها.",
+  "err.totp.unsupported": "لا يُدعم إلا TOTP بخوارزمية SHA-1 و6 أرقام وفترة 30 ثانية.",
+  "err.totp.clock": "ساعة النظام مضبوطة على ما قبل 1970؛ لا يمكن إنشاء رموز TOTP."
 }

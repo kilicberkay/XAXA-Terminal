@@ -67,6 +67,16 @@ describe("ContextMenu", () => {
     expect(runs.a).not.toHaveBeenCalled();
   });
 
+  it("Esc alttaki dinleyicilere yayılmaz", async () => {
+    setup();
+    await tick();
+    const outer = vi.fn();
+    document.body.addEventListener("keydown", outer);
+    await fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+    document.body.removeEventListener("keydown", outer);
+    expect(outer).not.toHaveBeenCalled();
+  });
+
   it("dışarıya tıklamak kapatır, menü içine tıklamak kapatmaz", async () => {
     const { onclose } = setup();
     await fireEvent.pointerDown(item("Düzenle"));

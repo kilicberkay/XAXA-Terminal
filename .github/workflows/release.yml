@@ -5,10 +5,7 @@ on:
     tags: ['v*']
   workflow_dispatch:
 
-permissions:
-  contents: write
-  id-token: write
-  attestations: write
+permissions: {}
 
 concurrency:
   group: release-${{ github.ref }}
@@ -18,6 +15,8 @@ jobs:
   preflight:
     name: preflight & release notes
     runs-on: ubuntu-22.04
+    permissions:
+      contents: read
     outputs:
       body: ${{ steps.notes.outputs.body }}
       auto: ${{ steps.notes.outputs.auto }}
@@ -28,7 +27,7 @@ jobs:
           echo "::error::Elle çalıştırırken 'Use workflow from' listesinden bir v* etiketi seçin."
           exit 1
 
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
 
@@ -48,27 +47,28 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends build-essential pkg-config libwebkit2gtk-4.1-dev libssl-dev libxdo-dev libayatana-appindicator3-dev librsvg2-dev
 
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: lts/*
           cache: npm
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           components: clippy
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: src-tauri
 
       - run: npm ci
       - run: npm audit --omit=dev --audit-level=moderate
+      - run: npm audit --audit-level=high
       - run: npm run check
       - run: npm test
       - run: npm run build
 
       - name: cargo deny
-        uses: EmbarkStudios/cargo-deny-action@v2
+        uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
         with:
           manifest-path: src-tauri/Cargo.toml
           arguments: --config src-tauri/deny.toml
@@ -109,6 +109,8 @@ jobs:
   build:
     name: build (${{ matrix.platform }} ${{ matrix.target }})
     needs: preflight
+    permissions:
+      contents: write
     strategy:
       fail-fast: false
       matrix:
@@ -127,7 +129,7 @@ jobs:
             args: --target x86_64-apple-darwin
     runs-on: ${{ matrix.platform }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Linux bağımlılıkları
         if: runner.os == 'Linux'
@@ -135,23 +137,23 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends build-essential pkg-config libwebkit2gtk-4.1-dev libssl-dev libxdo-dev libayatana-appindicator3-dev librsvg2-dev patchelf xdg-utils
 
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: lts/*
           cache: npm
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           targets: ${{ matrix.target }}
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: src-tauri -> target
           key: ${{ matrix.target }}
 
       - run: npm ci
 
-      - uses: tauri-apps/tauri-action@v1
+      - uses: tauri-apps/tauri-action@1deb371b0cd8bd54025b384f1cd735e725c4060f # v1.0.0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # Güncelleme paketlerini (.sig) imzalar; ortak anahtar tauri.conf.json > plugins.updater.pubkey
@@ -164,14 +166,14 @@ jobs:
             Gizlilik odaklı SSH, SFTP ve yerel terminal istemcisi. Paketler işletim sistemi tarafından imzalı değildir; uygulama içi güncellemeler XAXA anahtarıyla imzalıdır.
             Privacy-first SSH, SFTP and local terminal client. Packages are not OS code-signed; in-app updates are signed with the XAXA updater key.
 
-            Kurulum / Installation: https://github.com/${{ github.repository }}#kurulum
+            Kurulum / Installation: https://github.com/${{ github.repository }}#installation
 
             ${{ needs.preflight.outputs.body }}
           generateReleaseNotes: ${{ needs.preflight.outputs.auto == 'true' }}
           # latest.json taslak yayımlanınca releases/latest altında erişilebilir olur; o zamana kadar uygulamalar eski sürümü görür.
           releaseDraft: true
           uploadUpdaterJson: true
-          prerelease: false
+          prerelease: ${{ contains(github.ref_name, '-') }}
           args: ${{ matrix.args }}
 
       - name: Windows kurulumunu doğrula
@@ -197,12 +199,16 @@ jobs:
   arch:
     name: Arch PKGBUILD
     needs: build
+    # Ön sürümler (v1.0.0-rc.1) için PKGBUILD üretilmez; render.sh yalnızca kararlı sürüm kabul eder.
+    if: ${{ !contains(github.ref_name, '-') }}
     runs-on: ubuntu-22.04
+    permissions:
+      contents: write
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       TAG: ${{ github.ref_name }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: .deb indir
         run: gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern '*_amd64.deb' --dir "$RUNNER_TEMP/deb"
@@ -224,7 +230,13 @@ jobs:
   finalize:
     name: Checksums & Provenance
     needs: [build, arch]
+    # arch ön sürümlerde atlanır; yine de build başarılıysa çalışmalı.
+    if: ${{ !cancelled() && needs.build.result == 'success' && contains(fromJSON('["success","skipped"]'), needs.arch.result) }}
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       TAG: ${{ github.ref_name }}
@@ -240,6 +252,6 @@ jobs:
           gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber SHA256SUMS.txt
 
       - name: SLSA build provenance
-        uses: actions/attest-build-provenance@v2
+        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2.4.0
         with:
           subject-path: '${{ runner.temp }}/assets/*'

@@ -135,4 +135,89 @@ describe("ExternalEditList", () => {
     expect(right.scrollTop).toBe(120);
     expect(right.scrollLeft).toBe(24);
   });
+
+  describe("inceleme kaydetme", () => {
+    const openReview = async () => {
+      add({ editId: "r1", name: "cfg.ini", review: true, status: "draft" });
+      render(ExternalEditList, { connId: "c1" });
+      await fireEvent.click(screen.getByRole("button", { name: "Değişiklikleri incele" }));
+      await flush();
+    };
+    const saveBtn = () => screen.getByRole("button", { name: "Sunucuya kaydet" }) as HTMLButtonElement;
+    const changed = { baseline: "a=1", remote: "a=1", draft: "a=2", issue: null };
+
+    it("başarılı kaydetme taslağı gönderir ve modalı kapatır", async () => {
+      const ipc = mockApi({ external_edit_preview: () => changed, external_edit_save_review: () => null });
+      await openReview();
+      expect(saveBtn().disabled).toBe(false);
+      await fireEvent.click(saveBtn());
+      await flush();
+      expect(ipc.argsOf("external_edit_save_review")).toEqual([{ editId: "r1", draft: "a=2" }]);
+      expect(screen.queryByRole("button", { name: "Sunucuya kaydet" })).toBeNull();
+    });
+
+    it("kaydetme hatasında önizleme yenilenir, hata gösterilir, modal açık kalır", async () => {
+      const ipc = mockApi({
+        external_edit_preview: () => changed,
+        external_edit_save_review: () => {
+          throw "izin reddedildi";
+        },
+      });
+      await openReview();
+      await fireEvent.click(saveBtn());
+      await flush();
+      expect(ipc.argsOf("external_edit_preview")).toHaveLength(2);
+      expect(screen.getByRole("alert").textContent).toContain("izin reddedildi");
+      expect(saveBtn().disabled).toBe(false);
+    });
+
+    it("sunucudaki dosya değiştiyse çakışma uyarısı gösterilir ve kaydetme kapalıdır", async () => {
+      mockApi({ external_edit_preview: () => ({ ...changed, remote: "a=9" }) });
+      await openReview();
+      expect(screen.getByRole("alert").textContent).toContain("Sunucudaki dosya değişti. Yerel taslak korundu.");
+      expect(saveBtn().disabled).toBe(true);
+    });
+
+    it("önizleme yüklenemezse hata gösterilir, kaydetme kapalıdır", async () => {
+      mockApi({
+        external_edit_preview: () => {
+          throw "bağlantı yok";
+        },
+      });
+      await openReview();
+      expect(screen.getByRole("alert").textContent).toContain("bağlantı yok");
+      expect(saveBtn().disabled).toBe(true);
+    });
+
+    it("pano yazılamazsa hata bildirilir", async () => {
+      const writeText = vi.fn(async () => {
+        throw "pano kilitli";
+      });
+      Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+      mockApi({ external_edit_preview: () => changed });
+      await openReview();
+      await fireEvent.click(screen.getByRole("button", { name: "Taslağı kopyala" }));
+      await flush();
+      expect(toasts.map((t) => t.message)).toEqual(["pano kilitli"]);
+    });
+  });
+
+  it("taslağı sil onay ister; iptalde durdurulmaz, onayda durdurulur", async () => {
+    const ipc = mockApi();
+    add({ editId: "r1", name: "cfg.ini", review: true, status: "draft" });
+    render(ExternalEditList, { connId: "c1" });
+    await fireEvent.click(screen.getByRole("button", { name: "Taslağı sil cfg.ini" }));
+    await flush();
+    expect(screen.getByText("Yerel düzenleme kopyası silinsin mi?")).toBeTruthy();
+    await fireEvent.click(screen.getByRole("button", { name: "Vazgeç" }));
+    await flush();
+    expect(ipc.called("external_edit_stop")).toBe(false);
+
+    await fireEvent.click(screen.getByRole("button", { name: "Taslağı sil cfg.ini" }));
+    await flush();
+    // Onay modalındaki düğmenin adı yalnız "Taslağı sil"
+    await fireEvent.click(screen.getByRole("button", { name: "Taslağı sil" }));
+    await flush();
+    expect(ipc.argsOf("external_edit_stop")).toEqual([{ editId: "r1" }]);
+  });
 });

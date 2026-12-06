@@ -9,11 +9,20 @@ fn local_spec(port: u16, dest: SocketAddr) -> Value {
 
 async fn try_forward(conn_id: &str, spec: Value) -> CmdResult<String> {
     let spec = serde_json::from_value(spec).unwrap();
-    forward::forward_start(app().clone(), app().state(), app().state(), conn_id.into(), spec).await
+    forward::forward_start(
+        app().clone(),
+        app().state(),
+        app().state(),
+        conn_id.into(),
+        spec,
+    )
+    .await
 }
 
 async fn stop_forward(id: &str) {
-    forward::forward_stop(app().state(), id.into()).await.unwrap();
+    forward::forward_stop(app().state(), id.into())
+        .await
+        .unwrap();
 }
 
 fn listed(id: &str) -> bool {
@@ -32,7 +41,11 @@ async fn forward_bind_errors_and_port_reuse() {
         let busy = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let busy_port = busy.local_addr().unwrap().port();
         let res = try_forward(&c, local_spec(busy_port, echo)).await;
-        assert!(res.as_ref().is_err_and(|e| e.starts_with("err.forward.inUse|")), "{res:?}");
+        assert!(
+            res.as_ref()
+                .is_err_and(|e| e.starts_with("err.forward.inUse|")),
+            "{res:?}"
+        );
         drop(busy);
         for (k, v) in [
             ("bindHost", json!("bir.alan.adi")),
@@ -89,7 +102,11 @@ async fn local_forward_many_clients() {
                 let mut got = Vec::new();
                 let recv = tokio::time::timeout(WAIT, r.read_to_end(&mut got));
                 let (_, res) = tokio::join!(send, recv);
-                assert!(res.is_ok(), "istemci {i}: zaman aşımı, {} bayt alındı", got.len());
+                assert!(
+                    res.is_ok(),
+                    "istemci {i}: zaman aşımı, {} bayt alındı",
+                    got.len()
+                );
                 assert!(got == data, "istemci {i}: veri bozuk");
             });
         }
@@ -173,7 +190,12 @@ async fn socks5_edge_cases() {
         assert_eq!(rep, ok, "{}: alan adı", b.name);
         echo_round_trip(&mut s, b"alan-adi").await;
 
-        let (mut s, rep) = socks(port, &[5, 2, 2, 0], &connect_req(1, &[127, 0, 0, 1], echo.port())).await;
+        let (mut s, rep) = socks(
+            port,
+            &[5, 2, 2, 0],
+            &connect_req(1, &[127, 0, 0, 1], echo.port()),
+        )
+        .await;
         assert_eq!(rep, ok, "{}: IPv4", b.name);
         echo_round_trip(&mut s, b"ipv4").await;
 
@@ -212,7 +234,10 @@ async fn socks5_edge_cases() {
         );
         let mut bad = vec![3u8];
         bad.extend_from_slice(b"a b");
-        assert_eq!(socks(port, &[5, 1, 0], &connect_req(3, &bad, 80)).await.1, [5, 1]);
+        assert_eq!(
+            socks(port, &[5, 1, 0], &connect_req(3, &bad, 80)).await.1,
+            [5, 1]
+        );
 
         stop_forward(&id).await;
         disconnect(&c).await;
@@ -234,9 +259,12 @@ async fn forwards_closed_when_connection_drops() {
         let c = connect_ok(&r).await;
         let (p1, p2) = (free_port(), free_port());
         let local = try_forward(&c, local_spec(p1, echo)).await.unwrap();
-        let dynamic = try_forward(&c, json!({"kind": "dynamic", "bindHost": "127.0.0.1", "bindPort": p2}))
-            .await
-            .unwrap();
+        let dynamic = try_forward(
+            &c,
+            json!({"kind": "dynamic", "bindHost": "127.0.0.1", "bindPort": p2}),
+        )
+        .await
+        .unwrap();
         let mut s = TcpStream::connect(("127.0.0.1", p1)).await.unwrap();
         echo_round_trip(&mut s, b"kopmadan once").await;
 
@@ -255,4 +283,79 @@ async fn forwards_closed_when_connection_drops() {
     }
     app().unlisten(closed_l);
     app().unlisten(ssh_l);
+}
+
+fn remote_spec(port: u16, dest: SocketAddr) -> Value {
+    json!({"kind": "remote", "bindHost": "127.0.0.1", "bindPort": port,
+           "destHost": "127.0.0.1", "destPort": dest.port()})
+}
+
+/// Listede görünen yönlendirmenin sunucu tarafı portu (port 0 isteğinde sunucunun seçtiği).
+fn bound_port(id: &str) -> u16 {
+    let list = serde_json::to_value(forward::forward_list(app().state()).unwrap()).unwrap();
+    let f = list
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["id"] == id)
+        .cloned();
+    f.unwrap()["spec"]["bindPort"].as_u64().unwrap() as u16
+}
+
+/// Ters (-R) yönlendirme: sunucudaki porta gelen bağlantı istemci tarafındaki hedefe ulaşır; port 0 isteğinde
+/// sunucunun seçtiği port kaydedilir; aynı port ikinci kez açılamaz; durdurunca ve bağlantı kopunca kapanır.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored"]
+async fn remote_forward_round_trip() {
+    let (closed_l, closed) = collect("forward-closed").await;
+    let echo = echo_server().await;
+    for b in backends().await {
+        let c = connect_ok(&req(&b)).await;
+
+        // Sabit port
+        let fixed = free_port();
+        let id = try_forward(&c, remote_spec(fixed, echo)).await.unwrap();
+        assert_eq!(bound_port(&id), fixed, "{}", b.name);
+        let mut s = TcpStream::connect(("127.0.0.1", fixed)).await.unwrap();
+        echo_round_trip(&mut s, b"ters yonlendirme").await;
+        let res = try_forward(&c, remote_spec(fixed, echo)).await;
+        assert!(
+            res.as_ref()
+                .is_err_and(|e| e.starts_with("err.forward.inUse|")),
+            "{}: {res:?}",
+            b.name
+        );
+        drop(s);
+        stop_forward(&id).await;
+        assert!(!listed(&id));
+        wait_until("ters yönlendirme portu kapanır", || {
+            std::net::TcpStream::connect(("127.0.0.1", fixed)).is_err()
+        })
+        .await;
+
+        // Port 0: sunucu seçer; iki eşzamanlı istek birbirinin hedefini almaz
+        let echo2 = echo_server().await;
+        let (a, z) = tokio::join!(
+            try_forward(&c, remote_spec(0, echo)),
+            try_forward(&c, remote_spec(0, echo2))
+        );
+        let (a, z) = (a.unwrap(), z.unwrap());
+        let (pa, pz) = (bound_port(&a), bound_port(&z));
+        assert!(pa > 0 && pz > 0 && pa != pz, "{}: {pa} {pz}", b.name);
+        for p in [pa, pz] {
+            let mut s = TcpStream::connect(("127.0.0.1", p)).await.unwrap();
+            echo_round_trip(&mut s, &pattern(64 * 1024, u32::from(p))).await;
+        }
+
+        // Bağlantı kapanınca ters yönlendirmeler `forward-closed` ile düşer
+        disconnect(&c).await;
+        for id in [&a, &z] {
+            assert_eq!(
+                wait_event(&closed, "forwardId", id).await["error"],
+                "err.ssh.closed"
+            );
+            assert!(!listed(id));
+        }
+    }
+    app().unlisten(closed_l);
 }

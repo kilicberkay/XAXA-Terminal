@@ -328,6 +328,36 @@ describe("geri yükleme", () => {
     expect(a.app.activeId).toBe(tab().id);
   });
 
+  it("geri yükleme kilitle yarıda kalırsa açılışta kaldığı yerden sürer; açılmış sekmeler yinelenmez", async () => {
+    store([
+      { kind: "ssh", profileId: "p1", panes: 1 },
+      { kind: "local", shell: null, panes: 1 },
+    ]);
+    const d = deferred<ConnectResult>();
+    a.io.handlers.ssh_connect = () => d.promise;
+    await unlock([prof("p1")]);
+    a.vaultLocked();
+    d.resolve({ status: "connected", connId: "c1" });
+    await settle();
+    expect(a.app.tabs.map((t) => t.kind)).toEqual(["ssh"]);
+    await unlock([prof("p1")]);
+    expect(a.app.tabs.map((t) => t.kind)).toEqual(["ssh", "local"]);
+    expect(a.io.of("ssh_connect")).toHaveLength(1);
+  });
+
+  it("geri yükleme kabuk listesini bekler (varsayılan/WSL kabuk adı boş listeyle çözülmez)", async () => {
+    const debian = { id: "wsl:Debian", name: "Debian", path: "wsl.exe", args: ["-d", "Debian"] };
+    const d = deferred<(typeof debian)[]>();
+    a.io.handlers.local_shells = () => d.promise;
+    void a.loadShells();
+    store([{ kind: "local", shell: "wsl:Debian", panes: 1 }]);
+    await unlock();
+    expect(a.app.tabs).toHaveLength(0);
+    d.resolve([debian]);
+    await settle();
+    expect(tab()).toMatchObject({ title: "Debian", shell: "wsl:Debian" });
+  });
+
   it("yalnızca bu çalıştırmadaki ilk kilit açılışında", async () => {
     store([{ kind: "local", shell: null, panes: 1 }]);
     await unlock();

@@ -26,7 +26,7 @@
   "stats.minutes": {
     "other": "{count} mnt"
   },
-  "stats.uptimeTitle": "Uptime: {value}",
+  "stats.uptimeTitle": "Waktu aktif: {value}",
   "stats.up": "Aktif",
   "stats.sessionsTitle": "Sesi: {users}",
   "stats.sessions": "Sesi",

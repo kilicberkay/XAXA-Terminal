@@ -24,7 +24,8 @@ export function passwordScore(pw: string): number {
 /** Yeni parola formu hataları (çeviri anahtarı; tooShort `min` parametresi alır); boş string = geçerli */
 export function newPasswordErrors(pw: string, confirm: string): { password: string; confirm: string } {
   return {
-    password: [...pw].length < MIN_PASSWORD ? "password.tooShort" : "",
+    // Yalnız boşluktan oluşan parola backend'de de reddedilir
+    password: [...pw].length < MIN_PASSWORD || !pw.trim() ? "password.tooShort" : "",
     confirm: pw !== confirm ? "password.mismatch" : "",
   };
 }

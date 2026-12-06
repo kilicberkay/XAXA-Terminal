@@ -87,10 +87,20 @@ pub(crate) fn validate(p: &mut ProfileInput) -> CmdResult<()> {
     let len = |s: &str| s.chars().count();
 
     p.name = p.name.trim().to_string();
-    p.group = p.group.as_deref().map(str::trim).filter(|g| !g.is_empty()).map(String::from);
+    p.group = p
+        .group
+        .as_deref()
+        .map(str::trim)
+        .filter(|g| !g.is_empty())
+        .map(String::from);
     p.key_path = p.key_path.take().filter(|k| !k.trim().is_empty());
     p.jump_profile_id = p.jump_profile_id.take().filter(|j| !j.is_empty());
-    p.color = p.color.as_deref().map(str::trim).filter(|c| !c.is_empty()).map(String::from);
+    p.color = p
+        .color
+        .as_deref()
+        .map(str::trim)
+        .filter(|c| !c.is_empty())
+        .map(String::from);
     p.startup_command = p
         .startup_command
         .as_deref()
@@ -115,10 +125,16 @@ pub(crate) fn validate(p: &mut ProfileInput) -> CmdResult<()> {
     if !(1..=64).contains(&len(&p.username)) || has_ctrl(&p.username) {
         return Err("err.profile.username".into());
     }
-    if p.group.as_deref().is_some_and(|g| len(g) > 100 || has_ctrl(g)) {
+    if p.group
+        .as_deref()
+        .is_some_and(|g| len(g) > 100 || has_ctrl(g))
+    {
         return Err("err.profile.group".into());
     }
-    if p.key_path.as_deref().is_some_and(|k| has_ctrl(k) || is_unc_path(k)) {
+    if p.key_path
+        .as_deref()
+        .is_some_and(|k| has_ctrl(k) || is_unc_path(k))
+    {
         return Err("err.profile.keyPath".into());
     }
     if p.auth == AuthMethod::Key && p.key_path.is_none() {
@@ -139,7 +155,8 @@ pub(crate) fn validate(p: &mut ProfileInput) -> CmdResult<()> {
         let t = h.trim();
         t.is_empty()
             || t.eq_ignore_ascii_case("localhost")
-            || t.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback())
+            || t.parse::<std::net::IpAddr>()
+                .is_ok_and(|ip| ip.is_loopback())
     };
     let bad_tunnel = |t: &ForwardSpec| {
         t.bind_port > 65535
@@ -152,7 +169,9 @@ pub(crate) fn validate(p: &mut ProfileInput) -> CmdResult<()> {
     if p.tunnels.len() > 20 || p.tunnels.iter().any(bad_tunnel) {
         return Err("err.profile.tunnels".into());
     }
-    if p.keepalive_secs.is_some_and(|s| s != 0 && !(5..=3600).contains(&s)) {
+    if p.keepalive_secs
+        .is_some_and(|s| s != 0 && !(5..=3600).contains(&s))
+    {
         return Err("err.common.port".into());
     }
     Ok(())
@@ -169,7 +188,9 @@ fn sort(profiles: &mut [ProfileInput]) {
 
 /// `id`yi atlama sunucusu olarak kullanan başka bir profil.
 fn jump_user<'a>(profiles: &'a [ProfileInput], id: &str) -> Option<&'a ProfileInput> {
-    profiles.iter().find(|o| o.id != id && o.jump_profile_id.as_deref() == Some(id))
+    profiles
+        .iter()
+        .find(|o| o.id != id && o.jump_profile_id.as_deref() == Some(id))
 }
 
 pub(crate) const MAX_JUMP_HOPS: usize = 5;
@@ -189,7 +210,10 @@ pub(crate) fn check_jump(profiles: &[ProfileInput], p: &ProfileInput) -> CmdResu
         if !visited.insert(cur_id) {
             return Err("err.profile.jumpSelf".into());
         }
-        let jump = profiles.iter().find(|o| o.id == cur_id).ok_or("err.profile.jumpNotFound")?;
+        let jump = profiles
+            .iter()
+            .find(|o| o.id == cur_id)
+            .ok_or("err.profile.jumpNotFound")?;
         depth += 1;
         if depth > MAX_JUMP_HOPS {
             return Err(crate::err!("err.profile.jumpChained", name = jump.name));
@@ -207,16 +231,25 @@ pub(crate) fn check_jump(profiles: &[ProfileInput], p: &ProfileInput) -> CmdResu
         let mut d = 0usize;
         while let Some(id) = next {
             if !seen.insert(id) {
-                return Err(crate::err!("err.profile.jumpInUseNoJump", name = other.name));
+                return Err(crate::err!(
+                    "err.profile.jumpInUseNoJump",
+                    name = other.name
+                ));
             }
             d += 1;
             if d > MAX_JUMP_HOPS {
-                return Err(crate::err!("err.profile.jumpInUseNoJump", name = other.name));
+                return Err(crate::err!(
+                    "err.profile.jumpInUseNoJump",
+                    name = other.name
+                ));
             }
             next = if id == p.id {
                 p.jump_profile_id.as_deref()
             } else {
-                profiles.iter().find(|o| o.id == id).and_then(|o| o.jump_profile_id.as_deref())
+                profiles
+                    .iter()
+                    .find(|o| o.id == id)
+                    .and_then(|o| o.jump_profile_id.as_deref())
             };
         }
     }
@@ -226,7 +259,11 @@ pub(crate) fn check_jump(profiles: &[ProfileInput], p: &ProfileInput) -> CmdResu
 fn listed(d: &vault::Payload, profile: ProfileInput) -> Profile {
     let has_secret = d.secrets.contains_key(&profile.id);
     let has_totp = d.totp.contains_key(&profile.id);
-    Profile { profile, has_secret, has_totp }
+    Profile {
+        profile,
+        has_secret,
+        has_totp,
+    }
 }
 
 fn list(d: &vault::Payload) -> Vec<Profile> {
@@ -257,12 +294,13 @@ fn delete(d: &mut vault::Payload, id: &str) -> CmdResult<()> {
 
 #[tauri::command(async)]
 pub fn totp_set(profile_id: String, secret: String) -> CmdResult<()> {
+    let secret = Zeroizing::new(secret);
     let parsed = crate::totp::parse_secret(&secret)?;
     vault::update(|d| {
         if !d.profiles.iter().any(|p| p.id == profile_id) {
             return Err("err.profile.notFound".into());
         }
-        d.totp.insert(profile_id, vault::Secret(parsed));
+        d.totp.insert(profile_id, vault::Secret(parsed.to_string()));
         Ok(())
     })
 }
@@ -313,7 +351,13 @@ pub fn secret_clear(profile_id: String) -> CmdResult<()> {
 
 /// ssh.rs için: kasadaki profili kimliğiyle döndürür (atlama sunucusunu çözmek için).
 pub fn get(id: &str) -> CmdResult<ProfileInput> {
-    vault::read(|d| d.profiles.iter().find(|p| p.id == id).cloned().ok_or_else(|| "err.profile.notFound".into()))
+    vault::read(|d| {
+        d.profiles
+            .iter()
+            .find(|p| p.id == id)
+            .cloned()
+            .ok_or_else(|| "err.profile.notFound".into())
+    })
 }
 
 #[cfg(test)]
@@ -413,7 +457,10 @@ mod tests {
         assert_eq!(check_jump(&list, &own).unwrap_err(), "err.profile.jumpSelf");
 
         target.jump_profile_id = Some(uuid::Uuid::new_v4().to_string());
-        assert_eq!(check_jump(&list, &target).unwrap_err(), "err.profile.jumpNotFound");
+        assert_eq!(
+            check_jump(&list, &target).unwrap_err(),
+            "err.profile.jumpNotFound"
+        );
 
         // Çoklu atlama (Multi-Hop): 2-5 atlama zinciri geçerlidir, döngü ve >5 derinlik reddedilir.
         let other = valid("Diğer");
@@ -447,7 +494,11 @@ mod tests {
         target.jump_profile_id = Some(hops[MAX_JUMP_HOPS - 1].id.clone());
         check_jump(&hops, &target).unwrap();
         target.jump_profile_id = Some(hops[MAX_JUMP_HOPS].id.clone());
-        assert!(check_jump(&hops, &target).unwrap_err().starts_with("err.profile.jumpChained"));
+        assert!(
+            check_jump(&hops, &target)
+                .unwrap_err()
+                .starts_with("err.profile.jumpChained")
+        );
     }
 
     #[test]
@@ -462,7 +513,12 @@ mod tests {
     fn json_shape_matches_api() {
         let mut p = input();
         validate(&mut p).unwrap();
-        let v = serde_json::to_value(Profile { profile: p, has_secret: true, has_totp: false }).unwrap();
+        let v = serde_json::to_value(Profile {
+            profile: p,
+            has_secret: true,
+            has_totp: false,
+        })
+        .unwrap();
         assert_eq!(v["auth"], "password");
         assert_eq!(v["hasSecret"], true);
         assert!(v.get("keyPath").is_some());
@@ -613,9 +669,12 @@ mod tests {
         assert_eq!(names, ["a-yeni", "C", "A-sunucu"]);
         assert_eq!(list(&d).iter().filter(|p| p.has_secret).count(), 1);
 
-        // Silme parolayı da siler; olmayan kimliği silmek hata değildir.
+        // Silme parolayı ve TOTP sırrını da siler; olmayan kimliği silmek hata değildir.
+        d.totp
+            .insert(a.id.clone(), vault::Secret("JBSWY3DPEHPK3PXP".into()));
         delete(&mut d, &a.id).unwrap();
         assert!(d.secrets.is_empty());
+        assert!(d.totp.is_empty());
         assert_eq!(d.profiles.len(), 2);
         delete(&mut d, "yok").unwrap();
         assert_eq!(d.profiles.len(), 2);
@@ -655,7 +714,10 @@ mod tests {
 
         // Kullanımdaki atlama profili silinemez (parolası da kalır); önce bağlantı kaldırılmalı.
         d.secrets.insert(jump.id.clone(), vault::Secret("s".into()));
-        assert_eq!(delete(&mut d, &jump.id).unwrap_err(), r#"err.profile.jumpInUse|{"name":"Hedef"}"#);
+        assert_eq!(
+            delete(&mut d, &jump.id).unwrap_err(),
+            r#"err.profile.jumpInUse|{"name":"Hedef"}"#
+        );
         assert_eq!((d.profiles.len(), d.secrets.len()), (2, 1));
         target.jump_profile_id = None;
         save(&mut d, target.clone()).unwrap();
@@ -696,7 +758,10 @@ mod tests {
 
         let mut long_cmd = input();
         long_cmd.startup_command = Some("x".repeat(501));
-        assert_eq!(validate(&mut long_cmd).unwrap_err(), "err.profile.startupCommand");
+        assert_eq!(
+            validate(&mut long_cmd).unwrap_err(),
+            "err.profile.startupCommand"
+        );
 
         let mut max_cmd = input();
         max_cmd.startup_command = Some("x".repeat(500));
@@ -708,9 +773,15 @@ mod tests {
         let spec = |v: serde_json::Value| serde_json::from_value::<ForwardSpec>(v).unwrap();
         let mut p = input();
         p.tunnels = vec![
-            spec(serde_json::json!({"kind":"local","bindHost":"127.0.0.1","bindPort":8080,"destHost":"db","destPort":5432})),
-            spec(serde_json::json!({"kind":"dynamic","bindHost":"127.0.0.1","bindPort":1080,"destHost":null,"destPort":null})),
-            spec(serde_json::json!({"kind":"remote","bindHost":"127.0.0.1","bindPort":0,"destHost":"localhost","destPort":3000})),
+            spec(
+                serde_json::json!({"kind":"local","bindHost":"127.0.0.1","bindPort":8080,"destHost":"db","destPort":5432}),
+            ),
+            spec(
+                serde_json::json!({"kind":"dynamic","bindHost":"127.0.0.1","bindPort":1080,"destHost":null,"destPort":null}),
+            ),
+            spec(
+                serde_json::json!({"kind":"remote","bindHost":"127.0.0.1","bindPort":0,"destHost":"localhost","destPort":3000}),
+            ),
         ];
         validate(&mut p).unwrap();
 

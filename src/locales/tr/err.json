@@ -17,7 +17,6 @@
   "err.forward.bindHost": "Dinleme adresi bir IP adresi veya localhost olmalı",
   "err.forward.inUse": "{addr} adresi zaten kullanımda",
   "err.forward.listen": "{addr} dinlenemedi: {error}",
-  "err.forward.listener": "Dinleyici hatası: {error}",
   "err.forward.permission": "{port} portunu dinleme izni yok",
   "err.forward.target": "Hedef adres geçersiz",
   "err.fs.absolute": "Mutlak yol gerekli",
@@ -167,5 +166,14 @@
   "err.tray.noIcon": "XAXA simgesi bulunamadı.",
   "err.vault.hostKeyNotFound": "Eşleşen sunucu anahtarı bulunamadı.",
   "err.totp.invalidSecret": "Geçersiz TOTP sırrı (Base32 veya otpauth:// URI beklenir).",
-  "err.totp.notFound": "Bu profil için kayıtlı TOTP sırrı yok."
+  "err.totp.notFound": "Bu profil için kayıtlı TOTP sırrı yok.",
+  "err.term.lock": "Terminal kilidi bozuk",
+  "err.forward.invalidPort": "Geçersiz uzak bağlantı noktası",
+  "err.sshconfig.notFile": "Normal bir dosya değil",
+  "err.fs.write": "Yazılamadı: {error}",
+  "err.vault.write": "Kasa yazılamadı: {error}",
+  "err.vault.externalChanged": "Kasa dosyası başka bir cihaz ya da program tarafından değiştirilmiş ve geçerli anahtarla açılamıyor. Kasayı kilitleyip güncel parolasıyla açın.",
+  "err.vault.passwordRequired": "Kilitlenen kasayı açmak için ana parolanızı girin.",
+  "err.totp.unsupported": "Yalnızca SHA-1, 6 hane ve 30 saniyelik süreli TOTP desteklenir.",
+  "err.totp.clock": "Sistem saati 1970 öncesine ayarlı; TOTP kodu üretilemez."
 }

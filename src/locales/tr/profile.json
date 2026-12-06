@@ -77,5 +77,6 @@
   "profile.forwardAgent": "SSH agent yönlendir (-A)",
   "profile.compression": "Sıkıştırma (-C)",
   "profile.keepaliveSecs": "KeepAlive aralığı (saniye)",
-  "profile.keepaliveHelp": "Boş = 30 sn varsayılan, 0 = kapalı, 5–3600 sn."
+  "profile.keepaliveHelp": "Boş = 30 sn varsayılan, 0 = kapalı, 5–3600 sn.",
+  "profile.keepaliveRange": "0 ya da 5 ile 3600 arasında bir tam sayı girin."
 }

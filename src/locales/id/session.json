@@ -17,7 +17,7 @@
   "session.saveLogTitle": "Simpan sesi",
   "session.logFileFilter": "Berkas log",
   "session.logStartFailed": "Tidak dapat memulai perekaman: {error}",
-  "session.jumpHost": "jump host",
+  "session.jumpHost": "host lompat",
   "session.labeledError": "{label}: {error}",
   "session.tunnelFailed": "Terowongan tersimpan di port {port} tidak dapat dimulai: {error}"
 }
