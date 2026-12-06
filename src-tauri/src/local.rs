@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 use portable_pty::{ChildKiller, CommandBuilder, MasterPty, PtySize, native_pty_system};
 use serde::Serialize;
 use tauri::ipc::{Channel, InvokeResponseBody};
-use tauri::{AppHandle, Manager, Runtime, State};
+use tauri::{AppHandle, Manager, Runtime};
 
 use crate::term::{self, TermHandle, Terminals};
 use crate::types::CmdResult;
@@ -240,7 +240,8 @@ pub async fn local_shells() -> CmdResult<Vec<ShellInfo>> {
 struct LocalTerm {
     /// Çocuk süreç bitince bırakılır (Windows'ta ConPTY'yi kapatıp okuyucuya EOF verir).
     master: Mutex<Option<Box<dyn MasterPty + Send>>>,
-    writer: Mutex<Box<dyn Write + Send>>,
+    /// Dedicated writer thread'e sınırlı kanal: tokio worker'ını asla bloklamaz.
+    write_tx: Mutex<Option<std::sync::mpsc::SyncSender<Vec<u8>>>>,
     /// Süreç bitip toplandıktan sonra None (yeniden kullanılmış PID'e sinyal gitmesin).
     killer: Arc<Mutex<Option<Box<dyn ChildKiller + Send + Sync>>>>,
     /// Yalnızca unix: SIGHUP'u yok sayan kabuğa SIGKILL için (Windows'ta kill zaten TerminateProcess).
@@ -250,10 +251,15 @@ struct LocalTerm {
 
 impl TermHandle for LocalTerm {
     fn write(&self, data: &[u8]) -> CmdResult<()> {
-        let mut w = self.writer.lock().map_err(|_| "Terminal kilidi bozuk")?;
-        w.write_all(data)
-            .and_then(|_| w.flush())
-            .map_err(|e| crate::err!("err.term.write", error = e))
+        let tx = self.write_tx.lock().map_err(|_| "Terminal kilidi bozuk")?;
+        let Some(tx) = tx.as_ref() else {
+            return Err("err.term.closed".into());
+        };
+        match tx.try_send(data.to_vec()) {
+            Ok(()) => Ok(()),
+            Err(std::sync::mpsc::TrySendError::Full(_)) => Err("err.term.busy".into()),
+            Err(std::sync::mpsc::TrySendError::Disconnected(_)) => Err("err.term.closed".into()),
+        }
     }
 
     fn resize(&self, cols: u16, rows: u16) -> CmdResult<()> {
@@ -267,6 +273,9 @@ impl TermHandle for LocalTerm {
     }
 
     fn close(&self) {
+        if let Ok(mut tx) = self.write_tx.lock() {
+            tx.take();
+        }
         // Master PTY hemen bırakılır: çekirdek ön plan süreç grubuna SIGHUP gönderir (Windows'ta ConPTY kapanır).
         if let Ok(mut master) = self.master.lock() {
             master.take();
@@ -280,14 +289,14 @@ impl TermHandle for LocalTerm {
         // SIGHUP'u yok sayan kabuk (trap '' HUP) veya arka plan çocuk süreçleri yetim kalmasın.
         #[cfg(unix)]
         if let Some(pid) = self.pid {
-            let pgrp = format!("-{pid}");
-            let _ = std::process::Command::new("/bin/kill")
-                .args(["-HUP", "--", &pgrp])
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .status();
             let killer = self.killer.clone();
             std::thread::spawn(move || {
+                let pgrp = format!("-{pid}");
+                let _ = std::process::Command::new("/bin/kill")
+                    .args(["-HUP", "--", &pgrp])
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null())
+                    .status();
                 std::thread::sleep(std::time::Duration::from_secs(2));
                 // Kilit tutulurken waiter süreci toplayıp killer'ı bırakamaz; Some ise süreç hâlâ bizim.
                 if let Ok(k) = killer.lock()
@@ -305,10 +314,22 @@ impl TermHandle for LocalTerm {
     }
 }
 
-#[tauri::command(async)]
-pub fn local_open<R: Runtime>(
+#[tauri::command]
+pub async fn local_open<R: Runtime>(
     app: AppHandle<R>,
-    terms: State<'_, Terminals>,
+    shell: Option<String>,
+    cwd: Option<String>,
+    cols: u16,
+    rows: u16,
+    on_data: Channel,
+) -> CmdResult<String> {
+    tokio::task::spawn_blocking(move || local_open_sync(app, shell, cwd, cols, rows, on_data))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+fn local_open_sync<R: Runtime>(
+    app: AppHandle<R>,
     shell: Option<String>,
     cwd: Option<String>,
     cols: u16,
@@ -352,7 +373,7 @@ pub fn local_open<R: Runtime>(
     let killer = child.clone_killer();
     let pid = child.process_id();
     let setup = pair.master.try_clone_reader().and_then(|r| Ok((r, pair.master.take_writer()?)));
-    let (mut reader, writer) = match setup {
+    let (mut reader, mut writer) = match setup {
         Ok(rw) => rw,
         Err(e) => {
             let mut killer = killer;
@@ -362,14 +383,23 @@ pub fn local_open<R: Runtime>(
         }
     };
 
+    let (write_tx, write_rx) = std::sync::mpsc::sync_channel::<Vec<u8>>(1024);
+    std::thread::spawn(move || {
+        while let Ok(data) = write_rx.recv() {
+            if writer.write_all(&data).is_err() || writer.flush().is_err() {
+                break;
+            }
+        }
+    });
+
     let id = Terminals::new_id();
     let handle = Arc::new(LocalTerm {
         master: Mutex::new(Some(pair.master)),
-        writer: Mutex::new(writer),
+        write_tx: Mutex::new(Some(write_tx)),
         killer: Arc::new(Mutex::new(Some(killer))),
         pid,
     });
-    terms.insert(id.clone(), handle.clone());
+    app.state::<Terminals>().insert(id.clone(), handle.clone());
 
     let log_id = id.clone();
     let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
@@ -394,6 +424,9 @@ pub fn local_open<R: Runtime>(
         let code = child.wait().ok().map(|s| s.exit_code() as i32);
         if let Ok(mut k) = handle.killer.lock() {
             k.take();
+        }
+        if let Ok(mut tx) = handle.write_tx.lock() {
+            tx.take();
         }
         if let Ok(mut m) = handle.master.lock() {
             m.take();
@@ -609,7 +642,7 @@ mod tests {
                 Ok(())
             });
             let cwd = cwd.map(|c| c.display().to_string());
-            let id = local_open(app.handle().clone(), app.state(), Some(test_shell()), cwd, cols, rows, on_data)?;
+            let id = local_open_sync(app.handle().clone(), Some(test_shell()), cwd, cols, rows, on_data)?;
             Ok((id, out))
         }
 
@@ -715,9 +748,8 @@ mod tests {
             let dir = tempfile::tempdir().unwrap();
             let on_data = || Channel::new(|_| Ok(()));
             let open_with = |shell: Option<&str>, cwd: Option<&Path>| {
-                local_open(
+                local_open_sync(
                     app.handle().clone(),
-                    app.state(),
                     shell.map(String::from),
                     cwd.map(|c| c.display().to_string()),
                     80,

@@ -56,5 +56,8 @@
   "fmEditor.wrap": "Retour ligne",
   "fmEditor.reviewCopied": "Copié",
   "fmEditor.reviewDiscardTitle": "Ignorer le brouillon local sans enregistrer sur le serveur",
-  "fmEditor.reviewNoChanges": "Aucune modification détectée pour le moment"
+  "fmEditor.reviewNoChanges": "Aucune modification détectée pour le moment",
+  "fmEditor.conflict": "Ce fichier a été modifié sur le serveur depuis son ouverture. Recharger ou écraser ?",
+  "fmEditor.reload": "Recharger",
+  "fmEditor.overwrite": "Écraser"
 }

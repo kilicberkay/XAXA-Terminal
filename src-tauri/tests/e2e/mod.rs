@@ -234,7 +234,15 @@ async fn respond(pending_id: &str, answers: &[&str]) -> CmdResult<ConnectResult>
 }
 
 fn trust(host: &str, port: u16, fingerprint: &str, replace: bool) -> CmdResult<()> {
-    ssh_trust_host_key(app().state(), host.into(), port, fingerprint.into(), replace)
+    tokio::task::block_in_place(|| {
+        tokio::runtime::Handle::current().block_on(ssh_trust_host_key(
+            app().state(),
+            host.into(),
+            port,
+            fingerprint.into(),
+            replace,
+        ))
+    })
 }
 
 /// Bilinmeyen host anahtarlarına güvenir, 2FA sorularına `otp` ile yanıt verir. Ok: (bağlantı, sorulan aşamalar).
@@ -462,7 +470,7 @@ impl Sftp {
     }
 
     async fn write(&self, p: &str, text: &str) -> CmdResult<()> {
-        sftp::sftp_write_text(app().state(), app().state(), self.0.clone(), p.into(), text.into()).await
+        sftp::sftp_write_text(app().state(), app().state(), self.0.clone(), p.into(), text.into(), None).await
     }
 
     async fn rename(&self, from: &str, to: &str) -> CmdResult<()> {
@@ -883,7 +891,7 @@ async fn sftp_operations() {
             .unwrap();
         let note = format!("{base}/not.txt");
         for text in ["merhaba dünya\n", "ikinci sürüm\n"] {
-            sftp::sftp_write_text(ssh.clone(), st.clone(), c.clone(), note.clone(), text.into())
+            sftp::sftp_write_text(ssh.clone(), st.clone(), c.clone(), note.clone(), text.into(), None)
                 .await
                 .unwrap();
             let read = sftp::sftp_read_text(ssh.clone(), st.clone(), c.clone(), note.clone())

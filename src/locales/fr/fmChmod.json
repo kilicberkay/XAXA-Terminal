@@ -11,5 +11,6 @@
   "fmChmod.octal": "Octal",
   "fmChmod.help": "Les cases à cocher et la valeur octale se mettent à jour mutuellement.",
   "fmChmod.invalid": "Saisissez une valeur octale à 3 ou 4 chiffres (p. ex. 755).",
-  "fmChmod.apply": "Appliquer"
+  "fmChmod.apply": "Appliquer",
+  "fmChmod.recursive": "Appliquer récursivement aux sous-dossiers et fichiers"
 }

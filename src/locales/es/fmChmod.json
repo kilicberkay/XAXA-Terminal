@@ -11,5 +11,6 @@
   "fmChmod.octal": "Octal",
   "fmChmod.help": "Las casillas y el valor octal se actualizan entre sí.",
   "fmChmod.invalid": "Introduce un valor octal de 3 o 4 dígitos (p. ej., 755).",
-  "fmChmod.apply": "Aplicar"
+  "fmChmod.apply": "Aplicar",
+  "fmChmod.recursive": "Aplicar recursivamente a subcarpetas y archivos"
 }

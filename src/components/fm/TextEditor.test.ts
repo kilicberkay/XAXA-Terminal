@@ -79,7 +79,7 @@ describe("TextEditor", () => {
     await edit("yeni");
     await fireEvent.click(saveBtn());
     await flush();
-    expect(ipc.argsOf("sftp_write_text")).toEqual([{ connId: "c1", path: PATH, content: "yeni" }]);
+    expect(ipc.argsOf("sftp_write_text")).toEqual([{ connId: "c1", path: PATH, content: "yeni", expectedBaseline: "a=1\nb=2" }]);
     expect(dirtyMark()).toBeNull();
     expect(screen.getByText("Kaydedildi", { selector: "span" })).toBeTruthy();
     expect(onsaved).toHaveBeenCalledTimes(1);
@@ -93,7 +93,7 @@ describe("TextEditor", () => {
     area().dispatchEvent(ev);
     await flush();
     expect(ev.defaultPrevented).toBe(true);
-    expect(ipc.argsOf("sftp_write_text")).toEqual([{ connId: "c1", path: PATH, content: "x" }]);
+    expect(ipc.argsOf("sftp_write_text")).toEqual([{ connId: "c1", path: PATH, content: "x", expectedBaseline: "a=1\nb=2" }]);
   });
 
   it("kaydetme hatasında değişiklik korunur, hata bildirilir, onsaved çağrılmaz", async () => {
@@ -228,7 +228,7 @@ describe("TextEditor", () => {
     const saveEv = new KeyboardEvent("keydown", { key: "ş", code: "KeyS", ctrlKey: true, bubbles: true, cancelable: true });
     area().dispatchEvent(saveEv);
     await flush();
-    expect(ipc.argsOf("sftp_write_text")).toEqual([{ connId: "c1", path: PATH, content: "yeni" }]);
+    expect(ipc.argsOf("sftp_write_text")).toEqual([{ connId: "c1", path: PATH, content: "yeni", expectedBaseline: "a=1\nb=2" }]);
     expect(screen.queryByRole("alert")).toBeNull();
   });
 

@@ -88,5 +88,10 @@
   "settings.shortcutEditorSave": "Dosyayı kaydet",
   "settings.shortcutEditorFind": "Dosyada ara",
   "settings.shortcutZoomPane": "Odaklı bölmeyi büyüt / geri al",
-  "settings.shortcutOpenLink": "Terminaldeki bağlantıyı tarayıcıda aç"
+  "settings.shortcutOpenLink": "Terminaldeki bağlantıyı tarayıcıda aç",
+  "settings.osc52Clipboard": "OSC 52 pano (tmux / vim)",
+  "settings.osc52.off": "Kapalı (Önerilen)",
+  "settings.osc52.write": "Yalnızca yazma (uzaktan kopyala)",
+  "settings.osc52.readwrite": "Okuma ve yazma",
+  "settings.osc52ClipboardHelp": "tmux veya neovim gibi uzak terminal uygulamalarının yerel panonuza kopyalamasına izin verir."
 }

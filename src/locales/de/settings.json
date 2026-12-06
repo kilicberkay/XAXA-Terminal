@@ -88,5 +88,10 @@
   "settings.shortcutEditorSave": "Datei speichern",
   "settings.shortcutEditorFind": "In Datei suchen",
   "settings.shortcutOpenLink": "Link im Terminal im Browser öffnen",
-  "settings.shortcutZoomPane": "Fokussierten Bereich maximieren / wiederherstellen"
+  "settings.shortcutZoomPane": "Fokussierten Bereich maximieren / wiederherstellen",
+  "settings.osc52Clipboard": "OSC 52 Zwischenablage (tmux / vim)",
+  "settings.osc52.off": "Aus (Empfohlen)",
+  "settings.osc52.write": "Nur Schreiben (von Remote kopieren)",
+  "settings.osc52.readwrite": "Lesen & Schreiben",
+  "settings.osc52ClipboardHelp": "Erlaubt Remote-Terminal-Apps wie tmux oder Neovim das Kopieren in die lokale Zwischenablage."
 }

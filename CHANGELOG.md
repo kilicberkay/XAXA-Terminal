@@ -2,6 +2,26 @@
 
 All notable changes to XAXA Terminal are documented in this file.
 
+## [0.6.0]
+
+- **Terminal & Pane Layouts**: Grid pane layouts (up to 3×3 and main+stack) with an interactive hover Layout Picker, smart pane hiding when switching to a smaller layout, and per-pane independent sources (open different local shells or SSH profiles in each pane).
+- **Local Shells**: Automatic detection of WSL distributions, PowerShell 7 (`pwsh`), and Git Bash on Windows, plus a configurable Default Shell setting.
+- **Branding & Theme**: New XAXA pink logo pack across desktop icons and favicon, Linux `.desktop` WM icon support, dark terminal panes & lock screen in Light mode, and WCAG AA (4.5:1) minimum contrast in the default light theme.
+- **Reliability & Networking**:
+  - Dedicated non-blocking writer thread and `spawn_blocking` launch for local PTYs so slow/sleeping processes never stall the async runtime.
+  - SFTP uploads and remote-to-remote copies now preserve and rebind `.part` state across disconnects and pane reconnects (`transfer_rebind_conn`), preventing orphan `.part` files.
+  - Automatic reconnection for pane-owned SSH connections, concurrent `connectProfile` deduplication, early `term-exit` race handling, and `dstConnId` cleanup in transfer queues.
+  - Multi-hop `ProxyJump` password routing fix (outermost-first), OpenSSH-compatible `HostKeyAlgorithms` preference to prevent false algorithm-mismatch MITM warnings, accurate unsupported-auth error reporting, PTY `IUTF8` mode, `ExitSignal` handling, and `-R` remote forwarding concurrency cap.
+- **Security & Data Integrity**:
+  - Single-instance desktop lock (`tauri-plugin-single-instance`) prevents concurrent instances from overwriting vault changes or cleaning up active external edit sessions.
+  - Vault import now strips `forward_agent` and respects `~/.ssh/known_hosts` to prevent host key overrides; vault unlock no longer falls back to stale `.bak` on format/payload version mismatches; vault reset preserves backups safely on rename failure.
+  - External edit upload size-check without silent truncation, symlink refusal on session log creation, and pre-open regular-file check to avoid blocking on FIFOs/devices.
+- **UI, UX, Accessibility & i18n**:
+  - Built-in Text Editor remote conflict detection (`err.editor.conflict`) with Reload / Overwrite actions, plus `Shift+Tab` keyboard escape.
+  - Virtualized File Manager list rendering & debounced filtering for large directories, plus focus restoration after path Enter and tab rename.
+  - Tightened OSC 52 clipboard read to focused panes only, debounced `copyOnSelect`, improved `LayoutPicker` ARIA attributes, and live re-checking in `updates.checkNow()`.
+  - Added 14 missing translation keys across all 10 locales (`ar`, `de`, `en`, `es`, `fr`, `id`, `pt-BR`, `ru`, `tr`, `zh-CN`) and an automated i18n key-existence test.
+
 ## [0.5.0]
 
 - **SSH & Networking**: Multi-hop `ProxyJump` chaining (up to 5 hops with cycle detection), SSH Agent Forwarding (`-A`, strictly blocked on jump hops), configurable per-profile KeepAlive intervals, and SSH compression (`-C`).

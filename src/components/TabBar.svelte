@@ -48,16 +48,26 @@
     editInput?.select();
   }
 
+  function focusTabButton(id: string): void {
+    void tick().then(() => {
+      strip?.querySelector<HTMLElement>(`[data-tab="${CSS.escape(id)}"] button`)?.focus();
+    });
+  }
+
   function commitRename(): void {
     if (!editingId) return;
     const id = editingId;
     const next = editTitle;
     editingId = null;
     renameTab(id, next);
+    focusTabButton(id);
   }
 
   function cancelRename(): void {
+    if (!editingId) return;
+    const id = editingId;
     editingId = null;
+    focusTabButton(id);
   }
 
   function tabIndexAt(e: PointerEvent): number {

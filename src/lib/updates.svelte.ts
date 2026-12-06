@@ -31,14 +31,12 @@ let inflight: Promise<Update | null> | null = null;
 
 /** GitHub'daki latest.json'u sorgular; yeni sürüm yoksa null. Hata fırlatır. */
 export async function checkNow(): Promise<Update | null> {
-  if (updates.available) return updates.available;
   if (inflight) return inflight;
   if (updates.checking) return null;
   let run: Promise<Update | null> | null = null;
   run = (async () => {
     try {
       if (await managedReady) throw new Error(t("update.managed"));
-      if (updates.available) return updates.available;
       updates.checking = true;
       try {
         const next = await check({ timeout: 30_000 });

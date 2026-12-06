@@ -498,7 +498,7 @@
         const sel = data.slice(0, semi) || "c";
         const payload = data.slice(semi + 1).trim();
         if (payload === "?") {
-          if (mode !== "readwrite" || !document.hasFocus() || app.activeId !== tab.id || !openedId) return true;
+          if (mode !== "readwrite" || !document.hasFocus() || app.activeId !== tab.id || tab.focusedPane !== pane.id || !openedId) return true;
           const targetId = openedId;
           void navigator.clipboard
             ?.readText()
@@ -532,8 +532,14 @@
         }
         return true;
       });
+      let copyTimer: ReturnType<typeof setTimeout> | undefined;
       t.onSelectionChange(() => {
-        if (settings.copyOnSelect && t.hasSelection()) copy();
+        if (!settings.copyOnSelect) return;
+        clearTimeout(copyTimer);
+        if (!t.hasSelection()) return;
+        copyTimer = setTimeout(() => {
+          if (!disposed && settings.copyOnSelect && t.hasSelection()) copy();
+        }, 120);
       });
       const updateScrolled = () => {
         const buf = t.buffer?.active;

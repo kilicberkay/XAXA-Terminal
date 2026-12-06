@@ -11,5 +11,6 @@
   "fmChmod.octal": "Octal",
   "fmChmod.help": "The checkboxes and the octal value update each other.",
   "fmChmod.invalid": "Enter a 3- or 4-digit octal value (e.g. 755).",
-  "fmChmod.apply": "Apply"
+  "fmChmod.apply": "Apply",
+  "fmChmod.recursive": "Apply recursively to subfolders and files"
 }

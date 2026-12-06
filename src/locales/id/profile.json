@@ -73,5 +73,9 @@
   "profile.tunnelDestPort": "Port target",
   "profile.tunnelInvalid": "Setiap terowongan memerlukan port yang valid; -L dan -R juga memerlukan host dan port target",
   "profile.tunnels": "Terowongan tersimpan",
-  "profile.tunnelsHelp": "Dimulai otomatis saat terminal SSH terhubung. -L: port lokal ke target melalui server; -R: port server ke target di komputer ini; -D: proxy SOCKS5."
+  "profile.tunnelsHelp": "Dimulai otomatis saat terminal SSH terhubung. -L: port lokal ke target melalui server; -R: port server ke target di komputer ini; -D: proxy SOCKS5.",
+  "profile.forwardAgent": "Teruskan agen SSH (-A)",
+  "profile.compression": "Kompresi (-C)",
+  "profile.keepaliveSecs": "Interval KeepAlive (detik)",
+  "profile.keepaliveHelp": "Kosong = 30 dtk bawaan, 0 = nonaktif, 5–3600 dtk."
 }

@@ -33,9 +33,14 @@ pub enum ReadCappedErr {
     Io(std::io::Error),
 }
 
-/// Dosyayı açıp fd üzerinde normal dosya olduğunu ve `limit` baytı aşmadığını doğrulayarak okur.
+/// Dosyayı açmadan önce normal dosya olduğunu (FIFO/aygıt dosyalarında bloklanmamak için)
+/// ve açtıktan sonra fd üzerinde `fstat` ile TOCTOU olmadan `limit` baytı aşmadığını doğrular.
 pub fn read_bytes_capped(path: &std::path::Path, limit: u64) -> Result<Vec<u8>, ReadCappedErr> {
     use std::io::Read;
+    let pre = std::fs::metadata(path).map_err(ReadCappedErr::Io)?;
+    if !pre.is_file() {
+        return Err(ReadCappedErr::NotFile);
+    }
     let file = std::fs::File::open(path).map_err(ReadCappedErr::Io)?;
     let meta = file.metadata().map_err(ReadCappedErr::Io)?;
     if !meta.is_file() {

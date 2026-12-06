@@ -88,5 +88,10 @@
   "settings.shortcutEditorSave": "Salvar arquivo",
   "settings.shortcutEditorFind": "Localizar no arquivo",
   "settings.shortcutOpenLink": "Abrir no navegador o link do terminal",
-  "settings.shortcutZoomPane": "Maximizar / restaurar o painel em foco"
+  "settings.shortcutZoomPane": "Maximizar / restaurar o painel em foco",
+  "settings.osc52Clipboard": "Área de transferência OSC 52 (tmux / vim)",
+  "settings.osc52.off": "Desativado (Recomendado)",
+  "settings.osc52.write": "Somente escrita (copiar do remoto)",
+  "settings.osc52.readwrite": "Leitura e escrita",
+  "settings.osc52ClipboardHelp": "Permite que aplicativos remotos como tmux ou neovim copiem para a área de transferência local."
 }

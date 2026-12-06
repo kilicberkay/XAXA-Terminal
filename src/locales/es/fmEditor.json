@@ -56,5 +56,8 @@
   "fmEditor.wrap": "Ajuste",
   "fmEditor.reviewCopied": "Copiado",
   "fmEditor.reviewDiscardTitle": "Descartar el borrador local sin guardar en el servidor",
-  "fmEditor.reviewNoChanges": "Aún no se detectaron cambios"
+  "fmEditor.reviewNoChanges": "Aún no se detectaron cambios",
+  "fmEditor.conflict": "Este archivo cambió en el servidor desde que lo abriste. ¿Recargar o sobrescribir?",
+  "fmEditor.reload": "Recargar",
+  "fmEditor.overwrite": "Sobrescribir"
 }

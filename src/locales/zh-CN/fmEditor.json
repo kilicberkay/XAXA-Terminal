@@ -52,5 +52,8 @@
   "fmEditor.wrap": "自动换行",
   "fmEditor.reviewCopied": "已复制",
   "fmEditor.reviewDiscardTitle": "放弃本地草稿且不保存到服务器",
-  "fmEditor.reviewNoChanges": "尚未检测到更改"
+  "fmEditor.reviewNoChanges": "尚未检测到更改",
+  "fmEditor.conflict": "此文件自打开后已在服务器上更改。重新加载还是覆盖？",
+  "fmEditor.reload": "重新加载",
+  "fmEditor.overwrite": "覆盖"
 }

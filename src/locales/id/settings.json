@@ -88,5 +88,10 @@
   "settings.shortcutEditorSave": "Simpan berkas",
   "settings.shortcutEditorFind": "Cari di berkas",
   "settings.shortcutOpenLink": "Buka tautan di terminal pada browser",
-  "settings.shortcutZoomPane": "Maksimalkan / pulihkan panel yang difokuskan"
+  "settings.shortcutZoomPane": "Maksimalkan / pulihkan panel yang difokuskan",
+  "settings.osc52Clipboard": "Papan klip OSC 52 (tmux / vim)",
+  "settings.osc52.off": "Nonaktif (Disarankan)",
+  "settings.osc52.write": "Hanya tulis (salin dari jarak jauh)",
+  "settings.osc52.readwrite": "Baca & tulis",
+  "settings.osc52ClipboardHelp": "Izinkan aplikasi terminal jarak jauh seperti tmux atau neovim menyalin ke papan klip lokal."
 }

@@ -88,5 +88,10 @@
   "settings.shortcutEditorSave": "Save file",
   "settings.shortcutEditorFind": "Find in file",
   "settings.shortcutZoomPane": "Maximize / restore the focused pane",
-  "settings.shortcutOpenLink": "Open link in terminal in the browser"
+  "settings.shortcutOpenLink": "Open link in terminal in the browser",
+  "settings.osc52Clipboard": "OSC 52 clipboard (tmux / vim)",
+  "settings.osc52.off": "Off (Recommended)",
+  "settings.osc52.write": "Write only (copy from remote)",
+  "settings.osc52.readwrite": "Read & write",
+  "settings.osc52ClipboardHelp": "Allow remote terminal apps like tmux or neovim to copy to your local clipboard."
 }

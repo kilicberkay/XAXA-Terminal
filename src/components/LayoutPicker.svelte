@@ -6,6 +6,7 @@
   let { tab }: { tab: Tab } = $props();
 
   let open = $state(false);
+  const popoverId = `layout-picker-${Math.random().toString(36).slice(2, 8)}`;
   let wrap: HTMLDivElement | undefined = $state();
   let opener: HTMLButtonElement | undefined = $state();
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -73,12 +74,14 @@
     aria-label={t("terminal.layout")}
     title={t("terminal.layout")}
     aria-expanded={open}
+    aria-haspopup="true"
+    aria-controls={open ? popoverId : undefined}
     onclick={toggle}
   >
     <Icon name="layout-grid" />
   </button>
   {#if open}
-    <div role="group" aria-label={t("terminal.layout")} class="menu absolute end-0 top-full z-30 mt-1 grid w-max min-w-0 grid-cols-5 gap-1.5">
+    <div id={popoverId} role="group" aria-label={t("terminal.layout")} class="menu absolute end-0 top-full z-30 mt-1 grid w-max min-w-0 grid-cols-5 gap-1.5">
       {#each LAYOUTS as l (label(l))}
         <button
           type="button"

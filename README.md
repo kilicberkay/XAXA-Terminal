@@ -38,9 +38,9 @@
 ## Features
 
 ### Terminal & Workflow
-- **Tabs & Split Panes:** Drag-to-reorder tabs, horizontal/vertical split panes, WebGL-accelerated `xterm.js` rendering, in-terminal search, and session recording (plain text or raw ANSI).
+- **Tabs & Grid Split Panes:** Drag-to-reorder tabs, grid & main+stack split layouts (up to 3×3) with per-pane independent shells or SSH profiles, WebGL-accelerated `xterm.js` rendering, in-terminal search, and session recording (plain text or raw ANSI).
 - **Multi-Exec:** Broadcast input simultaneously across multiple selected terminal panes.
-- **Local Shells:** Open local `zsh`, `bash`, `fish`, PowerShell, or Command Prompt sessions alongside your SSH tabs.
+- **Local Shells:** Open local `zsh`, `bash`, `fish`, PowerShell 7, WSL distributions, Git Bash, or Command Prompt sessions alongside your SSH tabs, with a configurable default shell.
 - **Snippets:** Save reusable commands in the encrypted vault and execute or paste them with a single click.
 - **Themes & Localization:** Adaptive Dark and Light themes, plus 10 built-in languages — English, Turkish, German, French, Spanish, Portuguese (BR), Russian, Indonesian, Simplified Chinese, and Arabic (full RTL).
 
@@ -59,7 +59,7 @@
 - **Transfer Queue:** Resumable uploads/downloads, concurrent transfer limits, bandwidth throttling, and drag-and-drop support.
 
 ### Networking & Monitoring
-- **Port Forwarding:** Create and manage local (`-L`) and dynamic SOCKS5 (`-D`) SSH tunnels from a dedicated view.
+- **Port Forwarding:** Create and manage local (`-L`), remote (`-R`), and dynamic SOCKS5 (`-D`) SSH tunnels from a dedicated view.
 - **Live Server Stats:** Lightweight status bar showing CPU, memory, network throughput, uptime, active sessions, and disk usage for connected Linux servers.
 
 ---

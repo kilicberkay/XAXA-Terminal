@@ -743,8 +743,16 @@ export function focusAdjacentPane(tab: Tab, delta: number, vertical = false): vo
   const next = i < 0 ? 0 : (((i + step) % n) + n) % n;
   tab.focusedPane = tab.panes[next].id;
 }
+const earlyTermExits = new Map<string, number | null>();
+
 export const setPaneTerm = (pane: Pane, termId: string): void => {
   pane.termId = termId;
+  if (earlyTermExits.has(termId)) {
+    const code = earlyTermExits.get(termId) ?? null;
+    earlyTermExits.delete(termId);
+    stopSessionLog(pane);
+    markExited(pane, code);
+  }
 };
 export const setJoined = (pane: Pane, joined: boolean): void => {
   pane.joined = joined;
@@ -800,6 +808,12 @@ export function restartPane(tab: Tab, pane: Pane): void {
   const src = pane.source;
   if (src?.kind === "ssh") {
     if (app.connections[src.connId]?.status === "connected") return resetPane(pane);
+    // Bu bağlantıyı bir sekme zaten yeniden bağlamaya çalışıyorsa çift bağlantı açma; sekmenin beklemesini uyandır.
+    const ownerTab = app.tabs.find((t) => t.kind === "ssh" && t.connId === src.connId && (t.reconnect || t.connecting));
+    if (ownerTab) {
+      reconnectNow(ownerTab);
+      return;
+    }
     const profile = app.profiles.find((p) => p.id === src.profileId);
     if (profile) void openInPane(tab, pane, { kind: "ssh", profile });
     else toast(tr("session.profileMissing"));
@@ -820,21 +834,46 @@ export function paneConnId(tab: Tab, pane: Pane): string | null {
   return tab.kind === "ssh" ? tab.connId : null;
 }
 
-/** Profil için açık bağlantıyı kullanır, yoksa bağlanır (diyaloglar sırayla gelir); iptal veya hatada null */
+const inflightProfiles = new Map<string, Promise<string | null>>();
+
+/** Profil için açık bağlantıyı kullanır, yoksa bağlanır (eşzamanlı çağrılar tekilleştirilir); iptal veya hatada null */
 async function connectProfile(p: Profile): Promise<string | null> {
   touchRecent(p.id);
   const live = liveConn(p.id);
   if (live) return live;
-  const connId = await connectSsh(profileReq(p), p.name);
-  if (connId) app.connections[connId] = { label: p.name, profileId: p.id, status: "connected" };
-  return connId;
+  const pending = inflightProfiles.get(p.id);
+  if (pending) return pending;
+  const run = (async () => {
+    try {
+      const connId = await connectSsh(profileReq(p), p.name);
+      if (connId) app.connections[connId] = { label: p.name, profileId: p.id, status: "connected" };
+      return connId;
+    } finally {
+      inflightProfiles.delete(p.id);
+    }
+  })();
+  inflightProfiles.set(p.id, run);
+  return run;
 }
 
 function setSource(pane: Pane, source: PaneSource): void {
   const old = paneConn(pane);
   pane.source = source;
   resetPane(pane); // eski kabuk kapanır, yenisi açılır
-  if (old && old !== paneConn(pane)) releaseConn(old);
+  const next = paneConn(pane);
+  if (old && old !== next) {
+    if (next && source.kind === "ssh" && app.connections[old]?.profileId === source.profileId) {
+      // Aynı profile yeniden bağlanıldı: eski bağlantıyı paylaşan diğer bölmeleri ve aktarımları koru.
+      for (const t of app.tabs)
+        for (const p of t.panes)
+          if (p !== pane && p.source?.kind === "ssh" && p.source.connId === old) {
+            p.source.connId = next;
+            resetPane(p);
+          }
+      rebindConnTransfers(old, next);
+    }
+    releaseConn(old);
+  }
 }
 
 const localSource = (shell: ShellInfo | null): PaneSource => {
@@ -842,18 +881,27 @@ const localSource = (shell: ShellInfo | null): PaneSource => {
   return { kind: "local", shell: s?.id ?? null, title: s?.name ?? tr("session.localTitle") };
 };
 
+const paneConnectSeq = new WeakMap<Pane, number>();
+
 /**
  * Bölmede başka bir kaynak açar: mevcut süreç kapanır, seçilen kabuk/sunucu başlar.
  * Bağlantı iptal edilir veya kurulamazsa bölme olduğu gibi kalır; henüz hiç açılmamışsa sekmenin kaynağıyla açılır.
  */
 export async function openInPane(tab: Tab, pane: Pane, target: LaunchTarget): Promise<boolean> {
+  const seq = (paneConnectSeq.get(pane) ?? 0) + 1;
+  paneConnectSeq.set(pane, seq);
   if (target.kind === "local") {
+    pane.connecting = false;
     setSource(pane, localSource(target.shell));
     return true;
   }
   const p = target.profile;
   pane.connecting = true;
   const connId = await connectProfile(p);
+  if (paneConnectSeq.get(pane) !== seq) {
+    if (connId) releaseConn(connId);
+    return false;
+  }
   pane.connecting = false;
   const alive = app.tabs.some((t) => t.id === tab.id && t.panes.some((x) => x.id === pane.id));
   if (!connId || !alive) {
@@ -900,7 +948,7 @@ export const joinedCount = (): number => visiblePanes().filter((p) => p.joined &
 function writeAll(targets: Pane[], data: string): void {
   for (const p of targets) {
     // Yazma hatası genelde terminalin az önce kapandığı anlamına gelir; arayüzü term-exit olayı günceller
-    if (p.termId) api.termWrite(p.termId, data).catch(() => {});
+    if (p.termId && !p.connecting) api.termWrite(p.termId, data).catch(() => {});
   }
 }
 
@@ -1029,9 +1077,54 @@ function attachConn(tab: Tab, connId: string, profileId: string | null): void {
 
 export function handleTermExit(e: TermExitEvent): void {
   const p = allPanes().find((p) => p.termId === e.termId);
-  if (!p) return;
+  if (!p) {
+    // Hemen kapanan kabuklarda term-exit olayı invoke yanıtından önce gelebilir; setPaneTerm yakalasın.
+    earlyTermExits.set(e.termId, e.code);
+    setTimeout(() => earlyTermExits.delete(e.termId), 30_000);
+    return;
+  }
   stopSessionLog(p);
   markExited(p, e.code);
+}
+
+const paneReconnecting = new Set<string>();
+
+async function autoReconnectPaneConn(oldConnId: string, profileId: string): Promise<void> {
+  if (paneReconnecting.has(oldConnId)) return;
+  paneReconnecting.add(oldConnId);
+  try {
+    const stillUsed = () => allPanes().some((p) => p.source?.kind === "ssh" && p.source.connId === oldConnId);
+    for (const sec of BACKOFF_SEC) {
+      await new Promise<void>((r) => setTimeout(r, sec * 1000));
+      if (!stillUsed()) return;
+      while (stillUsed() && !navigator.onLine) {
+        await new Promise<void>((r) => addEventListener("online", () => r(), { once: true }));
+      }
+      if (!stillUsed()) return;
+      const profile = app.profiles.find((p) => p.id === profileId);
+      if (!profile) return;
+      const res = await connectQuiet(profileReq(profile));
+      if (!stillUsed()) {
+        if (typeof res === "object") api.sshDisconnect(res.connId).catch(() => {});
+        return;
+      }
+      if (typeof res === "object") {
+        app.connections[res.connId] = { label: profile.name, profileId: profile.id, status: "connected" };
+        for (const p of allPanes()) {
+          if (p.source?.kind === "ssh" && p.source.connId === oldConnId) {
+            p.source.connId = res.connId;
+            resetPane(p);
+          }
+        }
+        rebindConnTransfers(oldConnId, res.connId);
+        releaseConn(oldConnId);
+        return;
+      }
+      if (res === "user") break;
+    }
+  } finally {
+    paneReconnecting.delete(oldConnId);
+  }
 }
 
 export function handleSshClosed(e: SshClosedEvent): void {
@@ -1048,8 +1141,16 @@ export function handleSshClosed(e: SshClosedEvent): void {
   );
   // reason null: kullanıcı kapattı; kendi kapattıklarımız (releaseConn) zaten connections'tan silinmiş olur
   if (e.reason === null || !settings.autoReconnect) return;
+  let ownedByTab = false;
   for (const t of app.tabs)
-    if (t.kind === "ssh" && t.connId === e.connId && !t.reconnect && !t.connecting) void autoReconnect(t);
+    if (t.kind === "ssh" && t.connId === e.connId) {
+      ownedByTab = true;
+      if (!t.reconnect && !t.connecting) void autoReconnect(t);
+    }
+  if (!ownedByTab && c.profileId) {
+    const usedByPane = allPanes().some((p) => p.source?.kind === "ssh" && p.source.connId === e.connId);
+    if (usedByPane) void autoReconnectPaneConn(e.connId, c.profileId);
+  }
 }
 
 // ---- Otomatik yeniden bağlanma ----
@@ -1294,12 +1395,17 @@ function restoreSources(tab: Tab, raw: unknown, sshLater: [Pane, Profile][]): vo
 async function restoreSession(): Promise<void> {
   if (restoreStarted) return;
   restoreStarted = true;
+  let lockedMidRestore = false;
   try {
     const saved = settings.restoreTabs ? loadSession() : null;
     if (!saved) return;
     let activeId: string | null = null;
     const sshLater: [Pane, Profile][] = [];
     for (const [i, s] of saved.tabs.entries()) {
+      if (app.vault !== "unlocked") {
+        lockedMidRestore = true;
+        return;
+      }
       if (!s || typeof s !== "object") continue;
       let pending: Promise<void> = Promise.resolve();
       if (s.kind === "local") {
@@ -1342,7 +1448,11 @@ async function restoreSession(): Promise<void> {
     }
     if (activeId && app.tabs.some((t) => t.id === activeId)) app.activeId = activeId;
   } finally {
-    session.restored = true;
+    if (lockedMidRestore) {
+      restoreStarted = false;
+    } else {
+      session.restored = true;
+    }
   }
 }
 

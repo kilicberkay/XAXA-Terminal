@@ -73,5 +73,9 @@
   "profile.tunnelDestPort": "المنفذ الهدف",
   "profile.tunnelInvalid": "يحتاج كل نفق إلى منفذ صالح؛ كما يحتاج -L و-R إلى مضيف ومنفذ هدف",
   "profile.tunnels": "الأنفاق المحفوظة",
-  "profile.tunnelsHelp": "تبدأ تلقائيًا عند اتصال طرفية SSH. -L: منفذ محلي إلى هدف عبر الخادم؛ -R: منفذ على الخادم إلى هدف على هذا الكمبيوتر؛ -D: وكيل SOCKS5."
+  "profile.tunnelsHelp": "تبدأ تلقائيًا عند اتصال طرفية SSH. -L: منفذ محلي إلى هدف عبر الخادم؛ -R: منفذ على الخادم إلى هدف على هذا الكمبيوتر؛ -D: وكيل SOCKS5.",
+  "profile.forwardAgent": "تمرير وكيل SSH (-A)",
+  "profile.compression": "الضغط (-C)",
+  "profile.keepaliveSecs": "فترة KeepAlive (بالثواني)",
+  "profile.keepaliveHelp": "فارغ = 30 ثانية افتراضيًا، 0 = معطّل، 5–3600 ثانية."
 }

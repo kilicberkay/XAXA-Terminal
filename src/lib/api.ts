@@ -348,8 +348,11 @@ export const api = {
     invoke<void>("sftp_symlink", { connId, target, linkPath }),
   /** En fazla 5 MiB; daha büyükse hata */
   sftpReadText: (connId: string, path: string) => invoke<string>("sftp_read_text", { connId, path }),
-  sftpWriteText: (connId: string, path: string, content: string) =>
-    invoke<void>("sftp_write_text", { connId, path, content }),
+  sftpWriteText: (connId: string, path: string, content: string, expectedBaseline?: string) =>
+    invoke<void>(
+      "sftp_write_text",
+      expectedBaseline !== undefined ? { connId, path, content, expectedBaseline } : { connId, path, content },
+    ),
   /** Dosya veya klasör (özyinelemeli). İlerleme: transfer-progress olayı */
   /** resume: yarım parça (`.part`) kaynaktan küçükse kaldığı yerden sürer; hata/duraklatmada parça saklanır */
   sftpDownload: (connId: string, remotePath: string, localPath: string, transferId: string, resume = false) =>
@@ -373,6 +376,9 @@ export const api = {
   transferPause: (transferId: string) => invoke<void>("transfer_pause", { transferId }),
   /** Duraklatılmış/başarısız aktarımın saklanan yarım parçasını siler */
   transferDiscard: (transferId: string) => invoke<void>("transfer_discard", { transferId }),
+  /** Bağlantı yenilendiğinde uzak yarım parçaları yeni connId'ye taşır */
+  transferRebindConn: (oldConnId: string, newConnId: string) =>
+    invoke<void>("transfer_rebind_conn", { oldConnId, newConnId }),
   /** Yön başına ortak hız sınırı (bayt/sn, 0 = sınırsız), çalışan aktarımlara hemen uygulanır */
   transferSetLimits: (downloadBps: number, uploadBps: number) =>
     invoke<void>("transfer_set_limits", { downloadBps, uploadBps }),

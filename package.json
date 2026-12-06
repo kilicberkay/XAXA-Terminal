@@ -1,6 +1,6 @@
 {
   "name": "xaxa-terminal",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "Privacy-first, local-only SSH, SFTP, and local terminal client",
   "author": "Berkay KILIÇ",
   "homepage": "https://github.com/kilicberkay/xaxa-terminal",

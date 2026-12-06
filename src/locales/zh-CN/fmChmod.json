@@ -11,5 +11,6 @@
   "fmChmod.octal": "八进制",
   "fmChmod.help": "复选框与八进制值会相互同步更新。",
   "fmChmod.invalid": "请输入 3 位或 4 位八进制值（例如 755）。",
-  "fmChmod.apply": "应用"
+  "fmChmod.apply": "应用",
+  "fmChmod.recursive": "递归应用到子文件夹和文件"
 }

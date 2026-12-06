@@ -56,5 +56,8 @@
   "fmEditor.wrap": "Quebrar linha",
   "fmEditor.reviewCopied": "Copiado",
   "fmEditor.reviewDiscardTitle": "Descartar rascunho local sem salvar no servidor",
-  "fmEditor.reviewNoChanges": "Nenhuma alteração detectada ainda"
+  "fmEditor.reviewNoChanges": "Nenhuma alteração detectada ainda",
+  "fmEditor.conflict": "Este arquivo foi alterado no servidor desde que você o abriu. Recarregar ou sobrescrever?",
+  "fmEditor.reload": "Recarregar",
+  "fmEditor.overwrite": "Sobrescrever"
 }

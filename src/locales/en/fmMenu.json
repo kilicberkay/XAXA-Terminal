@@ -15,5 +15,6 @@
   "fmMenu.newFile": "New file",
   "fmMenu.preview": "Preview",
   "fmMenu.compress": "Compress (.tar.gz)",
-  "fmMenu.extractHere": "Extract here"
+  "fmMenu.extractHere": "Extract here",
+  "fmMenu.showLinkTarget": "Show link target"
 }

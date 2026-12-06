@@ -679,13 +679,16 @@ describe("TerminalPane — pano", () => {
   it("seçince kopyala ayarı açıkken seçim panoya kopyalanır, kapalıyken kopyalanmaz", async () => {
     const { term } = await mountLocal();
     term.select("kapalı");
+    await new Promise((r) => setTimeout(r, 150));
     expect(clipboard.writeText).not.toHaveBeenCalled();
 
     settings.copyOnSelect = true;
     term.select("açık");
+    await new Promise((r) => setTimeout(r, 150));
     expect(clipboard.writeText).toHaveBeenCalledWith("açık");
     // Seçim kaldırıldığında boş metin kopyalanmaz
     term.select("");
+    await new Promise((r) => setTimeout(r, 150));
     expect(clipboard.writeText).toHaveBeenCalledTimes(1);
   });
 });

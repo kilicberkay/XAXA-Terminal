@@ -260,13 +260,14 @@ export function rebindConnTransfers(oldConnId: string, newConnId: string): void 
   for (const entry of transferLog) {
     if (entry.connId === oldConnId) entry.connId = newConnId;
   }
+  void api.transferRebindConn?.(oldConnId, newConnId)?.catch(() => {});
 }
 
 /** Bağlantı kapandığında o bağlantıya ait aktarımları ve bitiş geri çağrılarını temizler */
 export function dropConnTransfers(connId: string): void {
   for (let i = transfers.length - 1; i >= 0; i--) {
     const t = transfers[i];
-    if (t.connId !== connId) continue;
+    if (t.connId !== connId && t.dstConnId !== connId) continue;
     onFinish.delete(t.id);
     if (t.status === "running") {
       cancelRequested.add(t.id);

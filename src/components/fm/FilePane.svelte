@@ -76,7 +76,27 @@
   let editingPath = $state(false);
   let pathInputEl: HTMLInputElement | undefined = $state();
   let filter = $state("");
+  let appliedFilter = $state("");
+  let filterTimer: ReturnType<typeof setTimeout> | undefined;
   let filterInputEl: HTMLInputElement | undefined = $state();
+  let scrollTop = $state(0);
+  let viewportH = $state(600);
+  const ROW_H = 24;
+  const VIRTUAL_THRESHOLD = 200;
+  const OVERSCAN = 20;
+
+  $effect(() => {
+    const q = filter;
+    clearTimeout(filterTimer);
+    if (!q || entries.length <= VIRTUAL_THRESHOLD) {
+      appliedFilter = q;
+      return;
+    }
+    filterTimer = setTimeout(() => {
+      appliedFilter = q;
+    }, 100);
+    return () => clearTimeout(filterTimer);
+  });
   const showHidden = $derived(prefs.showHidden);
   let sortKey = $state<"name" | "size" | "mtime" | "perms">("name");
   let sortAsc = $state(true);
@@ -89,7 +109,7 @@
 
   const collator = $derived(new Intl.Collator(locale(), { numeric: true, sensitivity: "base" }));
   const view = $derived.by(() => {
-    const q = filter.trim().toLowerCase();
+    const q = appliedFilter.trim().toLowerCase();
     const list = entries.filter(
       (e) => (showHidden || !e.name.startsWith(".")) && (!q || e.name.toLowerCase().includes(q)),
     );
@@ -105,6 +125,14 @@
       return c * dir || collator.compare(a.name, b.name) * dir;
     });
   });
+  const virtualized = $derived(view.length > VIRTUAL_THRESHOLD);
+  const winStart = $derived(virtualized ? Math.max(0, Math.floor(scrollTop / ROW_H) - OVERSCAN) : 0);
+  const winEnd = $derived(
+    virtualized ? Math.min(view.length, Math.ceil((scrollTop + viewportH) / ROW_H) + OVERSCAN) : view.length,
+  );
+  const rendered = $derived(virtualized ? view.slice(winStart, winEnd) : view);
+  const padTop = $derived(virtualized ? winStart * ROW_H : 0);
+  const padBottom = $derived(virtualized ? Math.max(0, (view.length - winEnd) * ROW_H) : 0);
   const selection = $derived(view.filter((e) => selected.has(e.path)));
   const selectedSize = $derived(selection.reduce((sum, e) => sum + (e.kind !== "dir" ? e.size : 0), 0));
   const hasSelectedFile = $derived(selection.some((e) => e.kind !== "dir"));
@@ -949,6 +977,7 @@
         if (e.key === "Enter") {
           editingPath = false;
           void navigate(pathInput.trim());
+          table?.focus();
         } else if (e.key === "Escape") {
           pathInput = path;
           editingPath = false;
@@ -1059,6 +1088,10 @@
   <div
     class="min-h-0 flex-1 overflow-auto scroll-pt-7"
     role="presentation"
+    onscroll={(e) => {
+      scrollTop = e.currentTarget.scrollTop;
+      if (e.currentTarget.clientHeight) viewportH = e.currentTarget.clientHeight;
+    }}
     oncontextmenu={onBlankContext}
     onclick={(e) => {
       if (e.target === e.currentTarget) selected.clear();
@@ -1096,7 +1129,11 @@
           {#if error}
             <tr><td colspan={compact ? 2 : 4} class="bg-danger-soft px-2 py-1 text-danger">{error}</td></tr>
           {/if}
-          {#each view as e, i (e.path)}
+          {#if padTop > 0}
+            <tr aria-hidden="true"><td colspan={compact ? 2 : 4} style:height="{padTop}px" class="p-0"></td></tr>
+          {/if}
+          {#each rendered as e, offset (e.path)}
+            {@const i = winStart + offset}
             {@const sel = selected.has(e.path)}
             <tr
               id="{uid}-r{i}"
@@ -1138,6 +1175,9 @@
               {/if}
             </tr>
           {/each}
+          {#if padBottom > 0}
+            <tr aria-hidden="true"><td colspan={compact ? 2 : 4} style:height="{padBottom}px" class="p-0"></td></tr>
+          {/if}
         </tbody>
       </table>
       {#if !view.length && !loading && (entries.length || !error)}

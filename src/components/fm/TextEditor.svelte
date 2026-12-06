@@ -34,6 +34,7 @@
   let loading = $state(false);
   let saving = $state(false);
   let confirmClose = $state(false);
+  let saveConflict = $state(false);
   let loadError = $state<string | null>(null);
   let wordWrap = $state(false);
   let cursorLine = $state(1);
@@ -137,6 +138,7 @@
     const seq = ++loadSeq;
     loading = true;
     confirmClose = false;
+    saveConflict = false;
     loadError = null;
     findOpen = false;
     findQuery = "";
@@ -167,19 +169,29 @@
     }
   }
 
-  async function save(): Promise<boolean> {
+  function isConflictError(e: unknown): boolean {
+    const raw = typeof e === "string" ? e : e instanceof Error ? e.message : String(e);
+    return raw === "err.editor.conflict" || raw.startsWith("err.editor.conflict|");
+  }
+
+  async function save(force = false): Promise<boolean> {
     if (!dirty || saving || loading || loadError) return false;
     saving = true;
+    saveConflict = false;
     const content = text;
     try {
-      await api.sftpWriteText(connId, path, content);
+      await api.sftpWriteText(connId, path, content, force ? undefined : original);
       original = content;
       confirmClose = false;
       toast(t("fmEditor.saved"), "success");
       onsaved?.();
       return true;
     } catch (e) {
-      toast(errorText(e), "error");
+      if (!force && isConflictError(e)) {
+        saveConflict = true;
+      } else {
+        toast(errorText(e), "error");
+      }
       return false;
     } finally {
       saving = false;
@@ -232,7 +244,7 @@
   }
 
   function onTextareaKeydown(e: KeyboardEvent) {
-    if (e.key === "Tab" && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    if (e.key === "Tab" && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
       e.preventDefault();
       const el = e.currentTarget as HTMLTextAreaElement;
       const start = el.selectionStart;
@@ -288,7 +300,7 @@
       {/if}{#if dirty}<span class="shrink-0 text-warning" aria-label={t("fmEditor.unsavedMark")}>•</span>{/if}
     </h2>
     {#if !loadError}
-      <button type="button" class="btn btn-primary btn-sm" onclick={save} disabled={!dirty || saving || loading} title={t("fmEditor.saveTitle")}>
+      <button type="button" class="btn btn-primary btn-sm" onclick={() => void save()} disabled={!dirty || saving || loading} title={t("fmEditor.saveTitle")}>
         <Icon name="save" size={14} /> {t("fmEditor.save")}
       </button>
     {/if}
@@ -296,6 +308,15 @@
       <Icon name="x" />
     </button>
   </div>
+
+  {#if saveConflict}
+    <div class="flex flex-wrap items-center gap-2 border-b border-warn-line bg-warn-soft px-4 py-2 text-sm text-warn-fg" role="alert">
+      <span class="flex-1">{label("fmEditor.conflict", "This file changed on the server since you opened it. Reload or overwrite?")}</span>
+      <button type="button" class="btn btn-ghost btn-sm" onclick={() => (saveConflict = false)}>{t("fm.cancel")}</button>
+      <button type="button" class="btn btn-sm" onclick={() => void load()}>{label("fmEditor.reload", "Reload")}</button>
+      <button type="button" class="btn btn-danger btn-sm" onclick={() => void save(true)}>{label("fmEditor.overwrite", "Overwrite")}</button>
+    </div>
+  {/if}
 
   {#if confirmClose}
     <div class="flex flex-wrap items-center gap-2 border-b border-warn-line bg-warn-soft px-4 py-2 text-sm text-warn-fg" role="alert">

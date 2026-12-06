@@ -88,5 +88,10 @@
   "settings.shortcutEditorSave": "Сохранить файл",
   "settings.shortcutEditorFind": "Поиск в файле",
   "settings.shortcutOpenLink": "Открывать ссылку из терминала в браузере",
-  "settings.shortcutZoomPane": "Развернуть / восстановить активную панель"
+  "settings.shortcutZoomPane": "Развернуть / восстановить активную панель",
+  "settings.osc52Clipboard": "Буфер обмена OSC 52 (tmux / vim)",
+  "settings.osc52.off": "Выкл. (Рекомендуется)",
+  "settings.osc52.write": "Только запись (копирование с сервера)",
+  "settings.osc52.readwrite": "Чтение и запись",
+  "settings.osc52ClipboardHelp": "Разрешает удалённым приложениям вроде tmux или neovim копировать в локальный буфер обмена."
 }

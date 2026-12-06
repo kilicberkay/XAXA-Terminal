@@ -73,5 +73,9 @@
   "profile.tunnelDestPort": "Porta de destino",
   "profile.tunnelInvalid": "Cada túnel precisa de uma porta válida; -L e -R também precisam de host e porta de destino",
   "profile.tunnels": "Túneis salvos",
-  "profile.tunnelsHelp": "Iniciados automaticamente quando o terminal SSH se conecta. -L: porta local para um destino via servidor; -R: porta do servidor para um destino neste computador; -D: proxy SOCKS5."
+  "profile.tunnelsHelp": "Iniciados automaticamente quando o terminal SSH se conecta. -L: porta local para um destino via servidor; -R: porta do servidor para um destino neste computador; -D: proxy SOCKS5.",
+  "profile.forwardAgent": "Encaminhar agente SSH (-A)",
+  "profile.compression": "Compressão (-C)",
+  "profile.keepaliveSecs": "Intervalo KeepAlive (segundos)",
+  "profile.keepaliveHelp": "Vazio = 30 s padrão, 0 = desativado, 5–3600 s."
 }

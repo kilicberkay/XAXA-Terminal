@@ -88,5 +88,10 @@
   "settings.shortcutEditorSave": "Guardar archivo",
   "settings.shortcutEditorFind": "Buscar en el archivo",
   "settings.shortcutOpenLink": "Abrir en el navegador el enlace del terminal",
-  "settings.shortcutZoomPane": "Maximizar / restaurar el panel con foco"
+  "settings.shortcutZoomPane": "Maximizar / restaurar el panel con foco",
+  "settings.osc52Clipboard": "Portapapeles OSC 52 (tmux / vim)",
+  "settings.osc52.off": "Desactivado (Recomendado)",
+  "settings.osc52.write": "Solo escritura (copiar desde remoto)",
+  "settings.osc52.readwrite": "Lectura y escritura",
+  "settings.osc52ClipboardHelp": "Permite que aplicaciones remotas como tmux o neovim copien al portapapeles local."
 }

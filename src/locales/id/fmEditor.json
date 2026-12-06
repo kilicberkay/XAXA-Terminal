@@ -52,5 +52,8 @@
   "fmEditor.wrap": "Bungkus",
   "fmEditor.reviewCopied": "Disalin",
   "fmEditor.reviewDiscardTitle": "Buang draf lokal tanpa menyimpan ke server",
-  "fmEditor.reviewNoChanges": "Belum ada perubahan terdeteksi"
+  "fmEditor.reviewNoChanges": "Belum ada perubahan terdeteksi",
+  "fmEditor.conflict": "Berkas ini berubah di server sejak dibuka. Muat ulang atau timpa?",
+  "fmEditor.reload": "Muat ulang",
+  "fmEditor.overwrite": "Timpa"
 }

@@ -95,12 +95,11 @@ impl Limiter {
     }
 }
 
-/// ssh.rs bağlantı kapandığında çağırır: bu bağlantıya ait SFTP oturumunu ve uzak yarım parçaları bırakır.
+/// ssh.rs bağlantı kapandığında çağırır: bu bağlantıya ait önbellekteki SFTP oturumunu bırakır.
+/// Yarım kalan uzak parçalar (`parts`) kopma sonrası yeniden bağlanınca sürdürülebilmesi veya
+/// `transfer_discard` ile silinebilmesi için korunur.
 pub fn drop_conn(state: &SftpState, conn_id: &str) {
     state.sessions.lock().unwrap().remove(conn_id);
-    state.parts.lock().unwrap().retain(|_, part| {
-        !matches!(part, Part::Remote { conn_id: cid, .. } if cid == conn_id)
-    });
 }
 
 fn remove_cell_if_same(st: &SftpState, conn_id: &str, cell: &Arc<OnceCell<Arc<SftpSession>>>) {
@@ -803,9 +802,16 @@ pub async fn sftp_write_text(
     conn_id: String,
     path: String,
     content: String,
+    expected_baseline: Option<String>,
 ) -> CmdResult<()> {
     let s = session(&ssh, &st, &conn_id).await?;
-    write_file(&s, path, content.as_bytes()).await.inspect_err(|e| {
+    let res = if let Some(ref baseline) = expected_baseline {
+        let (target, _) = write_target(&s, &path).await?;
+        write_reviewed_text(&s, &path, &target, baseline, &content).await
+    } else {
+        write_file(&s, path, content.as_bytes()).await
+    };
+    res.inspect_err(|e| {
         if !matches!(
             e.split_once('|').map(|(k, _)| k).unwrap_or(e.as_str()),
             "err.fs.targetIsDir" | "err.fs.denied" | "err.fs.notFound" | "err.editor.conflict"
@@ -817,10 +823,6 @@ pub async fn sftp_write_text(
 
 pub(crate) async fn write_file(s: &SftpSession, path: String, data: &[u8]) -> CmdResult<()> {
     write_via_temp(s, &path, &mut &data[..], None).await
-}
-
-pub(crate) async fn write_stream<R: AsyncRead + Unpin>(s: &SftpSession, path: &str, src: &mut R) -> CmdResult<()> {
-    write_via_temp(s, path, src, None).await
 }
 
 pub(crate) async fn write_reviewed_text(
@@ -890,7 +892,7 @@ fn apply_local_perms(file: &std::fs::File, perms: Option<u32>) {
 fn same_mtime(local_secs: Option<u32>, remote_secs: Option<u32>) -> bool {
     match (local_secs, remote_secs) {
         (Some(a), Some(b)) => a.abs_diff(b) <= 2,
-        _ => true,
+        _ => false,
     }
 }
 
@@ -1725,7 +1727,7 @@ pub async fn sftp_upload(
             }
             let saved = {
                 let mut saved = parts.lock().unwrap();
-                if matches!(saved.get(id), Some(Part::Remote { conn_id, target: prior, .. }) if conn_id == conn && prior == &target) {
+                if matches!(saved.get(id), Some(Part::Remote { target: prior, .. }) if prior == &target) {
                     saved.remove(id)
                 } else {
                     None
@@ -1866,7 +1868,7 @@ pub async fn sftp_remote_copy(
                 let mut map = parts.lock().unwrap();
                 let keep = matches!(
                     map.get(&transfer_id),
-                    Some(Part::Remote { conn_id, target: t, .. }) if conn_id == &dst_conn_id && t == &target
+                    Some(Part::Remote { target: t, .. }) if t == &target
                 );
                 if keep { map.remove(&transfer_id) } else { None }
             };
@@ -1970,8 +1972,8 @@ async fn upload_file<S: AsyncRead + tokio::io::AsyncSeek + Unpin>(
     current: &str,
     kept: &mut Option<String>,
 ) -> CmdResult<()> {
-    let existed = kept.is_some();
-    let part = kept
+    let mut existed = kept.is_some();
+    let mut part = kept
         .clone()
         .unwrap_or_else(|| sibling(target, ".xaxa-", &format!("{}.part", uuid::Uuid::new_v4())));
     let attrs = FileAttributes {
@@ -1982,24 +1984,42 @@ async fn upload_file<S: AsyncRead + tokio::io::AsyncSeek + Unpin>(
     let result = async {
         let mut offset = 0;
         let mut f = if existed {
-            let meta = s.symlink_metadata(part.as_str()).await.map_err(sftp_err)?;
-            if !meta.is_regular() {
-                return Err("err.fs.invalidPath".into());
+            match s.symlink_metadata(part.as_str()).await {
+                Ok(meta) => {
+                    if !meta.is_regular() {
+                        return Err("err.fs.invalidPath".into());
+                    }
+                    let flags = if resume && meta.len() <= size {
+                        offset = meta.len();
+                        OpenFlags::WRITE
+                    } else {
+                        OpenFlags::TRUNCATE | OpenFlags::WRITE
+                    };
+                    let mut f = s
+                        .open_with_flags(part.as_str(), flags)
+                        .await
+                        .map_err(sftp_err)?;
+                    f.seek(std::io::SeekFrom::Start(offset))
+                        .await
+                        .map_err(io_err)?;
+                    f
+                }
+                Err(_) => {
+                    // Önceki .part dosyası sunucuda artık yoksa temiz bir geçici parça ile baştan başla.
+                    existed = false;
+                    part = sibling(target, ".xaxa-", &format!("{}.part", uuid::Uuid::new_v4()));
+                    let f = s
+                        .open_with_flags_and_attributes(
+                            part.as_str(),
+                            OpenFlags::CREATE | OpenFlags::EXCLUDE | OpenFlags::WRITE,
+                            attrs.clone(),
+                        )
+                        .await
+                        .map_err(sftp_err)?;
+                    *kept = Some(part.clone());
+                    f
+                }
             }
-            let flags = if resume && meta.len() <= size {
-                offset = meta.len();
-                OpenFlags::WRITE
-            } else {
-                OpenFlags::TRUNCATE | OpenFlags::WRITE
-            };
-            let mut f = s
-                .open_with_flags(part.as_str(), flags)
-                .await
-                .map_err(sftp_err)?;
-            f.seek(std::io::SeekFrom::Start(offset))
-                .await
-                .map_err(io_err)?;
-            f
         } else {
             let f = s
                 .open_with_flags_and_attributes(
@@ -2125,6 +2145,24 @@ async fn cleanup_part(ssh: &SshState, st: &SftpState, part: Part, keep: Option<P
             }
         }
     }
+}
+
+/// Bağlantı yeniden kurulduğunda eski bağlantıya bağlı uzak yarım parçaları yeni bağlantıya taşır.
+#[tauri::command]
+pub fn transfer_rebind_conn(
+    st: State<'_, SftpState>,
+    old_conn_id: String,
+    new_conn_id: String,
+) -> CmdResult<()> {
+    let mut parts = st.parts.lock().unwrap();
+    for part in parts.values_mut() {
+        if let Part::Remote { conn_id, .. } = part
+            && *conn_id == old_conn_id
+        {
+            *conn_id = new_conn_id.clone();
+        }
+    }
+    Ok(())
 }
 
 /// Duraklatılmış ya da hatayla bitmiş aktarımın saklanan parçasını siler (kuyruktan kaldırılınca).
