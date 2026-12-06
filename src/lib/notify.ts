@@ -5,23 +5,28 @@ import { settings } from "./settings.svelte";
 const lastBellAt = new Map<string, number>();
 const BELL_COOLDOWN_MS = 5_000;
 
-let permissionChecked = false;
-let permissionAllowed = false;
+/** İzin bir kez istenir; ret önbelleklenmez: izin sonradan OS ayarından verilirse isPermissionGranted görür */
+let requested = false;
+/** Eşzamanlı bildirimler tek izin denetimini paylaşır (izin isteği üst üste açılmasın) */
+let checking: Promise<boolean> | null = null;
 
-async function ensurePermission(): Promise<boolean> {
-  if (permissionChecked) return permissionAllowed;
-  try {
-    let granted = await isPermissionGranted();
-    if (!granted) {
-      const res = await requestPermission();
-      granted = res === "granted";
+function ensurePermission(): Promise<boolean> {
+  if (checking) return checking;
+  const p = (async () => {
+    try {
+      if (await isPermissionGranted()) return true;
+      if (requested) return false;
+      requested = true;
+      return (await requestPermission()) === "granted";
+    } catch {
+      return false;
     }
-    permissionChecked = true;
-    permissionAllowed = granted;
-    return granted;
-  } catch {
-    return false;
-  }
+  })();
+  checking = p;
+  void p.finally(() => {
+    if (checking === p) checking = null;
+  });
+  return p;
 }
 
 /** Pencere odaksız veya gizliyken yalnızca metadata içeren yerel OS bildirimi gönderir (içerik/kimlik bilgisi asla gönderilmez). */
@@ -41,6 +46,8 @@ export function notifyBell(tabId: string, title: string, body: string): void {
   const now = Date.now();
   const prev = lastBellAt.get(tabId) ?? 0;
   if (now - prev < BELL_COOLDOWN_MS) return;
+  // Kapanan sekmelerin kayıtları birikmesin: süresi geçenler atılır
+  for (const [id, at] of lastBellAt) if (now - at >= BELL_COOLDOWN_MS) lastBellAt.delete(id);
   lastBellAt.set(tabId, now);
   void sendIfBackground(title, body);
 }

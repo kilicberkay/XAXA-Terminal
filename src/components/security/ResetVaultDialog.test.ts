@@ -29,7 +29,7 @@ describe("ResetVaultDialog", () => {
     const ipc = mockApi();
     render(ResetVaultDialog, { open: true });
     expect(screen.getByRole("dialog", { name: "Kasayı sıfırla" })).toBeTruthy();
-    expect(screen.getByText(/kalıcı olarak silinir/)).toBeTruthy();
+    expect(screen.getByText(/uygulamadan kaldırılır/)).toBeTruthy();
     expect(resetBtn().disabled).toBe(true);
     await type("SIFIRL");
     expect(resetBtn().disabled).toBe(true);

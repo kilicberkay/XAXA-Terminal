@@ -71,15 +71,29 @@
   const lineNumbers = $derived(wordWrap ? "" : Array.from({ length: lines }, (_, i) => i + 1).join("\n") + "\n ");
   let hlEl: HTMLPreElement | undefined = $state();
   let gutterEl: HTMLPreElement | undefined = $state();
+  let markLayer: HTMLPreElement | undefined = $state();
+  let markEl: HTMLElement | undefined = $state();
+  // Katmanlar kaydırma çubuğu kadar dar tutulur: sözcük kaydırmada satırlar aynı sütunda sarılsın
+  let scrollbarW = $state(0);
+  const textDir = $derived(hlOn || lineNumbers ? "ltr" : "auto");
 
   function syncScroll(): void {
     if (!textarea) return;
-    if (hlEl) {
-      hlEl.scrollTop = textarea.scrollTop;
-      hlEl.scrollLeft = textarea.scrollLeft;
+    for (const el of [hlEl, markLayer]) {
+      if (!el) continue;
+      el.scrollTop = textarea.scrollTop;
+      el.scrollLeft = textarea.scrollLeft;
     }
     if (gutterEl) gutterEl.scrollTop = textarea.scrollTop;
   }
+
+  $effect(() => {
+    void text;
+    void wordWrap;
+    void tick().then(() => {
+      if (textarea) scrollbarW = textarea.offsetWidth - textarea.clientWidth;
+    });
+  });
   const matches = $derived.by(() => {
     if (!findQuery) return [] as number[];
     const q = findQuery.toLowerCase();
@@ -96,6 +110,20 @@
   $effect(() => {
     void findQuery;
     matchIndex = 0;
+  });
+
+  // Odak arama kutusundayken textarea seçimi görünmez: etkin eşleşme ayrı katmanda işaretlenir.
+  // Metin yalnız eşleşmenin satır sonuna kadar çizilir (sarma ve konum için yeterli).
+  const markParts = $derived.by(() => {
+    const pos = findOpen ? (matches[matchIndex] ?? -1) : -1;
+    if (pos < 0) return null;
+    const end = pos + findQuery.length;
+    const eol = text.indexOf("\n", end);
+    return { before: text.slice(0, pos), match: text.slice(pos, end), after: text.slice(end, eol === -1 ? text.length : eol) };
+  });
+
+  $effect(() => {
+    if (markLayer) syncScroll();
   });
 
   let loadSeq = 0;
@@ -227,6 +255,13 @@
     const pos = matches[matchIndex];
     textarea.setSelectionRange(pos, pos + findQuery.length);
     updateCursor();
+    // Odaksız textarea seçime kaymaz: işaret konumuna göre ortala
+    void tick().then(() => {
+      if (!textarea || !markEl) return;
+      textarea.scrollTop = Math.max(0, markEl.offsetTop - textarea.clientHeight / 2);
+      textarea.scrollLeft = Math.max(0, markEl.offsetLeft - textarea.clientWidth / 2);
+      syncScroll();
+    });
   }
 
   function onkeydown(e: KeyboardEvent) {
@@ -414,11 +449,23 @@
             dir="ltr">{lineNumbers}</pre>
         {/if}
         <div class="relative min-w-0 flex-1">
+          {#if markParts}
+            <!-- shortcut: sağdan-sola metinde kaydırma çubuğu solda olabilir; işaret birkaç piksel kayabilir -->
+            <pre
+              bind:this={markLayer}
+              aria-hidden="true"
+              class="pointer-events-none absolute inset-y-0 left-0 m-0 overflow-hidden p-4 font-mono text-[13px] leading-5 text-transparent {wordWrap
+                ? 'break-words whitespace-pre-wrap'
+                : 'whitespace-pre'}"
+              style:right="{scrollbarW}px"
+              dir={textDir}>{markParts.before}<mark bind:this={markEl} class="rounded-sm bg-warning/40 text-transparent">{markParts.match}</mark>{markParts.after}</pre>
+          {/if}
           {#if hlOn}
             <pre
               bind:this={hlEl}
               aria-hidden="true"
-              class="pointer-events-none absolute inset-0 m-0 overflow-hidden p-4 font-mono text-[13px] leading-5 text-fg {wordWrap
+              style:right="{scrollbarW}px"
+              class="pointer-events-none absolute inset-y-0 left-0 m-0 overflow-hidden p-4 font-mono text-[13px] leading-5 text-fg {wordWrap
                 ? 'break-words whitespace-pre-wrap'
                 : 'whitespace-pre'}"
               dir="ltr"><!-- highlight() çıktısı HTML kaçışlıdır -->{@html highlighted}</pre>
@@ -429,7 +476,7 @@
             aria-label={t("fmEditor.content")}
             spellcheck="false"
             wrap={wordWrap ? "soft" : "off"}
-            dir={hlOn || lineNumbers ? "ltr" : "auto"}
+            dir={textDir}
             disabled={loading}
             onkeydown={onTextareaKeydown}
             oninput={updateCursor}

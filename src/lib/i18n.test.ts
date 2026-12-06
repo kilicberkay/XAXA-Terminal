@@ -84,6 +84,14 @@ describe("translateError", () => {
     expect(translateError("No such file (os error 2)")).toBe("No such file (os error 2)");
     expect(translateError("err.yok")).toBe("err.yok");
     expect(translateError('err.yok|{"a":1}')).toBe('err.yok|{"a":1}');
+    expect(translateError("err.common.port")).toBe("Port must be between 1 and 65535");
+    expect(translateError('err.forward.inUse|{"addr":"127.0.0.1:22"}')).toBe("127.0.0.1:22 is already in use");
+    // İç içe: parametre değeri de bir hata anahtarıysa o da çevrilir
+    expect(translateError('err.drag.start|{"error":"err.common.port"}')).toBe(
+      "Could not start dragging: Port must be between 1 and 65535",
+    );
+    // Bozuk JSON parametresi olduğu gibi döner
+    expect(translateError("err.drag.start|{bozuk}")).toBe("err.drag.start|{bozuk}");
   });
 });
 

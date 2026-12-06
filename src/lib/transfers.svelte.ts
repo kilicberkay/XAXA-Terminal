@@ -88,7 +88,7 @@ function listenProgress(): Promise<unknown> {
 }
 
 export function enqueue(
-  t: Pick<Transfer, "connId" | "direction" | "from" | "to" | "name"> & { resume?: boolean },
+  t: Pick<Transfer, "connId" | "dstConnId" | "direction" | "from" | "to" | "name"> & { resume?: boolean },
   onDone?: () => void,
   held = false,
 ): Transfer {
@@ -101,13 +101,30 @@ export function enqueue(
   return transfers[index];
 }
 
+/** Hedef dosyanın kimliği: indirmede yerel yol, diğerlerinde hedef bağlantı + uzak yol */
+const destKey = (t: Transfer): string =>
+  t.direction === "download" ? `local:${t.to}` : `${t.direction === "remote" ? t.dstConnId : t.connId}:${t.to}`;
+
+/** Aktarım bu bağlantıyı kaynak ya da hedef olarak kullanıyor mu */
+const usesConn = (t: Transfer, connId: string): boolean => t.connId === connId || t.dstConnId === connId;
+
+// Kasa kilitliyken backend aktarım komutlarını reddeder; kuyruk hataya düşmesin diye bekletilir
+let held = false;
+
+/** Kasa kilitlenince kuyruk bekler, açılınca kaldığı yerden sürer */
+export function holdTransfers(on: boolean): void {
+  held = on;
+  if (!on) pump();
+}
+
 function pump(): void {
+  if (held) return;
   let running = transfers.filter((t) => t.status === "running").length;
   for (const t of transfers) {
     if (running >= settings.transferParallel) break;
     if (t.status !== "queued") continue;
-    if (transfers.some((other) => other.status === "running" && other.direction === t.direction &&
-      other.to === t.to && (t.direction === "download" || other.connId === t.connId))) continue;
+    // Aynı hedef dosyaya iki aktarım aynı anda yazmasın
+    if (transfers.some((other) => other.status === "running" && destKey(other) === destKey(t))) continue;
     running++;
     void run(t);
   }
@@ -121,8 +138,11 @@ async function run(t: Transfer): Promise<void> {
   try {
     await listenProgress();
     if (t.direction === "upload") await api.sftpUpload(t.connId, t.from, t.to, t.id, t.resume);
-    else if (t.direction === "remote" && t.dstConnId)
+    else if (t.direction === "remote") {
+      // Hedef bağlantısız uzak kopya indirmeye düşmesin
+      if (!t.dstConnId) throw new Error("dstConnId eksik");
       await api.sftpRemoteCopy(t.connId, t.from, t.dstConnId, t.to, t.id, t.resume);
+    }
     else await api.sftpDownload(t.connId, t.from, t.to, t.id, t.resume);
     t.status = "done";
     if (t.total) t.done = t.total;
@@ -202,15 +222,15 @@ export function resumeTransfer(id: string): void {
 }
 
 export function pauseAll(connId: string): void {
-  for (const t of transfers) if (t.connId === connId) void pauseTransfer(t.id);
+  for (const t of transfers) if (usesConn(t, connId)) void pauseTransfer(t.id);
 }
 
 export function resumeAll(connId: string): void {
-  for (const t of transfers) if (t.connId === connId && t.status === "paused") resumeTransfer(t.id);
+  for (const t of transfers) if (usesConn(t, connId) && t.status === "paused") resumeTransfer(t.id);
 }
 
 export function retryFailed(connId: string): void {
-  for (const t of transfers) if (t.connId === connId && t.status === "error") resumeTransfer(t.id);
+  for (const t of transfers) if (usesConn(t, connId) && t.status === "error") resumeTransfer(t.id);
 }
 
 /** Bekleyen aktarımı aynı bağlantının bir önceki/sonraki bekleyeniyle yer değiştirir (sıra = başlama sırası) */
@@ -229,7 +249,7 @@ const discard = (id: string): void => void api.transferDiscard(id).catch(() => {
 export function clearFinished(connId: string): void {
   for (let i = transfers.length - 1; i >= 0; i--) {
     const t = transfers[i];
-    if (t.connId === connId && (t.status === "done" || t.status === "error" || t.status === "cancelled")) {
+    if (usesConn(t, connId) && (t.status === "done" || t.status === "error" || t.status === "cancelled")) {
       // Başarısız aktarımın parçası yeniden deneme için saklanıyordu; listeden çıkınca silinir
       if (t.status === "error") discard(t.id);
       onFinish.delete(t.id);
@@ -241,7 +261,7 @@ export function clearFinished(connId: string): void {
 /** Geçici kopmada çalışmayan aktarımları silmeden durdurur; yeniden bağlanınca sürdürülebilir. */
 export function pauseConnTransfers(connId: string): void {
   for (const t of transfers) {
-    if (t.connId !== connId && t.dstConnId !== connId) continue;
+    if (!usesConn(t, connId)) continue;
     if (t.status === "queued") {
       t.status = "paused";
       t.error = null;
@@ -269,14 +289,13 @@ export function rebindConnTransfers(oldConnId: string, newConnId: string): void 
 export function dropConnTransfers(connId: string): void {
   for (let i = transfers.length - 1; i >= 0; i--) {
     const t = transfers[i];
-    if (t.connId !== connId && t.dstConnId !== connId) continue;
+    if (!usesConn(t, connId)) continue;
     onFinish.delete(t.id);
     if (t.status === "running") {
+      // Çalışan da listeden çıkar: kapanan bağlantının listesini temizleyecek arayüz kalmaz; run() kendi kopyasıyla biter
       cancelRequested.add(t.id);
       void api.transferCancel(t.id).catch(() => {});
-    } else {
-      if (t.status === "paused" || t.status === "error") discard(t.id);
-      transfers.splice(i, 1);
-    }
+    } else if (t.status === "paused" || t.status === "error") discard(t.id);
+    transfers.splice(i, 1);
   }
 }

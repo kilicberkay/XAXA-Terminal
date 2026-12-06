@@ -233,7 +233,8 @@ applyTheme();
 
 /** origin: tıklanan düğme; yeni tema oradan dalgayla yayılır */
 export function setTheme(theme: Theme, origin?: Element | null): void {
-  revealOrigin = origin ?? null;
+  // Tema değişmezse effect çalışmaz: köken temizlenmeden DOM öğesi bellekte kalmasın
+  revealOrigin = theme === settings.theme ? null : (origin ?? null);
   settings.theme = theme;
 }
 

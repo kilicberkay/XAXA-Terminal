@@ -4,6 +4,7 @@
     activeTab,
     app,
     closeTab,
+    confirmCloseTabs,
     duplicateTab,
     lockVault,
     openForwards,
@@ -245,7 +246,7 @@
         label: t("tabMenu.close"),
         icon: "x",
         shortcut: "Ctrl+Shift+W",
-        run: () => closeTab(cur.id),
+        run: () => void confirmCloseTabs([cur]).then((ok) => ok && closeTab(cur.id)),
       });
     }
 

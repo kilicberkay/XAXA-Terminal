@@ -658,15 +658,34 @@ describe("FilePane: klasör oluştur / yeniden adlandır / sil", () => {
     expect(listCalls(ipc)).toEqual(["/home/u", "/home/u"]);
   });
 
-  it("yerel panelde Delete ve F2 hiçbir şey yapmaz", async () => {
-    const ipc = mockApi({ fs_home: () => "/h", fs_list: () => [ent("/h", "x", "file")] });
+  it("yerel panelde F2 yeniden adlandırır, Delete onaydan sonra fs_remove çağırır", async () => {
+    const ipc = mockApi({ fs_home: () => "/h", fs_list: () => [ent("/h", "x", "file")], fs_rename: () => {}, fs_remove: () => {} });
     render(FilePane, { side: "local", connId: "c1" });
     await flush();
     await fireEvent.click(row("x"));
-    await key("Delete");
     await key("F2");
-    expect(screen.queryByRole("dialog")).toBeNull();
-    expect(ipc.calls.map((c) => c.cmd)).toEqual(["fs_home", "fs_list"]);
+    await fireEvent.input(nameBox(), { target: { value: "y" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Yeniden adlandır" }));
+    await flush();
+    expect(ipc.argsOf("fs_rename")).toEqual([{ from: "/h/x", to: "/h/y" }]);
+    await fireEvent.click(row("x"));
+    await key("Delete");
+    await fireEvent.click(screen.getByRole("button", { name: "1 öğeyi sil" }));
+    await flush();
+    expect(ipc.argsOf("fs_remove")).toEqual([{ path: "/h/x", recursive: false }]);
+  });
+
+  it("yerel Windows panelinde ters eğik çizgili ad reddedilir", async () => {
+    const ipc = mockApi({ fs_home: () => "C:\\h", fs_list: () => [] });
+    render(FilePane, { side: "local", connId: "c1" });
+    await flush();
+    await fireEvent.contextMenu(grid());
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Yeni klasör" }));
+    await fireEvent.input(nameBox(), { target: { value: "a\\b" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Oluştur" }));
+    await flush();
+    expect(screen.getByRole("alert").textContent).toBe("Geçersiz ad.");
+    expect(ipc.called("fs_mkdir")).toBe(false);
   });
 });
 

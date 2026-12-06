@@ -171,6 +171,18 @@ describe("Sidebar — oturum açma", () => {
     expect(app.tabs.map((t) => [t.kind, t.title])).toEqual([["ssh", "nas"]]);
   });
 
+  it("ok tuşları görünür satırlar arasında odağı taşır", async () => {
+    render(Sidebar);
+    const rows = [...nav().querySelectorAll<HTMLButtonElement>("[data-row]")];
+    rows[0].focus();
+    await fireEvent.keyDown(rows[0], { key: "ArrowDown" });
+    expect(document.activeElement).toBe(rows[1]);
+    await fireEvent.keyDown(rows[1], { key: "ArrowUp" });
+    expect(document.activeElement).toBe(rows[0]);
+    await fireEvent.keyDown(rows[0], { key: "ArrowUp" });
+    expect(document.activeElement).toBe(rows[0]);
+  });
+
   it("satır düğmeleri SSH ve SFTP sekmesi açar", async () => {
     render(Sidebar);
     await fireEvent.click(screen.getByRole("button", { name: "SSH terminali: web-1" }));

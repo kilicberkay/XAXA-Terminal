@@ -81,14 +81,14 @@
       icon: "settings",
       label: () => tr("settings.catGeneral", "General"),
       keywords: () =>
-        `${tr("settings.catGeneral", "General")} ${t("settings.appearance")} ${t("settings.theme")} ${t("settings.language")} ${t("settings.closeToTray")} ${t("settings.sessions")} ${t("settings.restoreTabs")} ${t("settings.autoReconnect")} theme language tray sessions tabs reconnect`,
+        `${tr("settings.catGeneral", "General")} ${t("settings.appearance")} ${t("settings.theme")} ${t("settings.language")} ${t("settings.closeToTray")} ${t("settings.sessions")} ${t("settings.restoreTabs")} ${t("settings.autoReconnect")} ${tr("settings.autostart", "Launch on system startup")} ${tr("settings.startMinimized", "Start minimized to tray")} ${tr("settings.notifications", "Desktop notifications")} theme language tray sessions tabs reconnect autostart startup minimized notifications`,
     },
     {
       id: "terminal",
       icon: "terminal",
       label: () => t("settings.terminal"),
       keywords: () =>
-        `${t("settings.terminal")} ${t("settings.fontSize")} ${tr("settings.fontFamily", "Font family")} ${tr("settings.terminalScheme", "Color scheme")} ${t("settings.scrollback")} ${t("settings.cursorStyle")} ${t("settings.cursorBlink")} ${t("settings.copyOnSelect")} ${t("settingsTransfer.rightClickPaste")} ${tr("settings.confirmMultilinePaste", "Confirm multi-line paste")} ${t("settings.defaultShell")} font color scheme scrollback cursor paste shell wsl powershell bash`,
+        `${t("settings.terminal")} ${t("settings.fontSize")} ${tr("settings.fontFamily", "Font family")} ${tr("settings.terminalScheme", "Color scheme")} ${t("settings.scrollback")} ${t("settings.cursorStyle")} ${t("settings.cursorBlink")} ${t("settings.copyOnSelect")} ${t("settingsTransfer.rightClickPaste")} ${tr("settings.confirmMultilinePaste", "Confirm multi-line paste")} ${t("settings.defaultShell")} ${tr("settings.osc52Clipboard", "OSC 52 clipboard (tmux / vim)")} ${tr("settings.lineHeight", "Line height")} ${tr("settings.bellStyle", "Terminal bell")} ${tr("settings.screenReaderMode", "Screen reader mode")} ${tr("settings.macOptionIsMeta", "Use Option as Meta key")} font color scheme scrollback cursor paste shell wsl powershell bash osc52 clipboard line height bell screen reader accessibility option meta macos`,
     },
     {
       id: "files",
@@ -248,7 +248,7 @@
             </div>
             <div>
               <label class="label" for="st-language">{t("settings.language")}</label>
-              <select id="st-language" class="field w-64" bind:value={settings.language}>
+              <select id="st-language" class="field w-64 max-w-full" bind:value={settings.language}>
                 <option value="system">{t("settings.languageSystem", { name: systemName })}</option>
                 {#each AVAILABLE as l (l.code)}
                   <option value={l.code} lang={l.code}>{l.name}</option>
@@ -282,7 +282,12 @@
                 aria-describedby="st-autostart-help"
                 disabled={autostartBusy}
                 checked={autostart}
-                onchange={(e) => void toggleAutostart(e.currentTarget.checked)}
+                onchange={(e) => {
+                  const next = e.currentTarget.checked;
+                  // Anahtar gerçek durumu gösterir: yalnız eklenti başarılı olunca `autostart` ile değişir
+                  e.currentTarget.checked = autostart;
+                  void toggleAutostart(next);
+                }}
               />
             </div>
             <div class="flex items-start justify-between gap-4">
@@ -406,7 +411,7 @@
 
           <div>
             <label class="label" for="st-default-shell">{t("settings.defaultShell")}</label>
-            <select id="st-default-shell" class="field w-72" aria-describedby="st-default-shell-help" bind:value={settings.defaultShell}>
+            <select id="st-default-shell" class="field w-72 max-w-full" aria-describedby="st-default-shell-help" bind:value={settings.defaultShell}>
               <option value="">{t("settings.defaultShellSystem")}</option>
               {#each app.shells as s (s.id)}
                 <option value={s.id}>{s.name}</option>
@@ -493,7 +498,7 @@
             <label class="label" for="st-osc52">
               {tr("settings.osc52Clipboard", "OSC 52 clipboard (tmux / vim)")}
             </label>
-            <select id="st-osc52" class="field w-64" bind:value={settings.osc52Clipboard}>
+            <select id="st-osc52" class="field w-64 max-w-full" bind:value={settings.osc52Clipboard}>
               <option value="off">{tr("settings.osc52.off", "Off (Recommended)")}</option>
               <option value="write">{tr("settings.osc52.write", "Write only (copy from remote)")}</option>
               <option value="readwrite">{tr("settings.osc52.readwrite", "Read & write")}</option>
@@ -655,7 +660,7 @@
             <p id="st-limit-help" class="help -mt-2">{t("settingsTransfer.limitHelp")}</p>
             <div>
               <label class="label" for="st-overwrite">{t("settingsTransfer.overwrite")}</label>
-              <select id="st-overwrite" class="field w-72" bind:value={settings.overwritePolicy}>
+              <select id="st-overwrite" class="field w-72 max-w-full" bind:value={settings.overwritePolicy}>
                 {#each OVERWRITE_POLICIES as p (p)}
                   <option value={p}>{t(`settingsTransfer.policy.${p}`)}</option>
                 {/each}

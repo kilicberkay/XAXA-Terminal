@@ -706,7 +706,7 @@
           <Icon name={en.kind === "dir" ? "folder" : en.kind === "symlink" ? "link" : "file"} size={12} class="shrink-0 text-muted" />
           <span class="min-w-0 flex-1 truncate" dir="auto">{en.name}{en.kind === "dir" ? "/" : ""}</span>
           {#if en.kind === "file" && en.size != null}
-            <span class="shrink-0 text-muted tabular-nums">{formatSize(en.size, locale())}</span>
+            <span class="shrink-0 text-muted tabular-nums" dir="ltr">{formatSize(en.size, locale())}</span>
           {/if}
         </li>
       {/each}
@@ -732,12 +732,15 @@
 
 <Modal bind:open={owOpen} title={t("fm.overwriteTitle")} onclose={() => ow && answer("skip")}>
   {#if ow}
-    {@const info = (e: Source) =>
-      e.kind === "dir"
-        ? t("overwrite.folder")
-        : [e.size != null ? formatSize(e.size, locale()) : null, e.mtime ? fmtDate(e.mtime * 1000, { dateStyle: "medium", timeStyle: "short" }) : null]
-            .filter(Boolean)
-            .join(" · ") || t("overwrite.unknown")}
+    {#snippet info(e: Source)}
+      {#if e.kind === "dir"}
+        {t("overwrite.folder")}
+      {:else if e.size != null || e.mtime}
+        {#if e.size != null}<bdi dir="ltr">{formatSize(e.size, locale())}</bdi>{/if}{#if e.size != null && e.mtime}{" · "}{/if}{#if e.mtime}{fmtDate(e.mtime * 1000, { dateStyle: "medium", timeStyle: "short" })}{/if}
+      {:else}
+        {t("overwrite.unknown")}
+      {/if}
+    {/snippet}
     <p class="mb-3 text-fg-2">
       {#each rich("fm.overwriteText", { name: ow.src.name }) as s}{#if s.tag === "b"}<strong
             class="font-mono font-medium break-all text-fg-strong"
@@ -746,9 +749,9 @@
     </p>
     <dl class="mb-3 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 rounded-lg bg-wash px-3 py-2 text-xs">
       <dt class="text-muted">{t("overwrite.source")}</dt>
-      <dd class="tabular-nums" dir="auto">{info(ow.src)}</dd>
+      <dd class="tabular-nums" dir="auto">{@render info(ow.src)}</dd>
       <dt class="text-muted">{t("overwrite.target")}</dt>
-      <dd class="tabular-nums" dir="auto">{info(ow.dst)}</dd>
+      <dd class="tabular-nums" dir="auto">{@render info(ow.dst)}</dd>
     </dl>
     <label class="check">
       <input type="checkbox" bind:checked={ow.all} />

@@ -1,10 +1,10 @@
 <script lang="ts">
-  import { untrack } from "svelte";
+  import { tick, untrack } from "svelte";
   import { open as openFile } from "@tauri-apps/plugin-dialog";
   import { api, PROFILE_COLORS, type AuthMethod, type ForwardKind, type GeneratedKey, type Profile, type ProfileColor } from "../lib/api";
   import { app, COLOR_CLASS, loadProfiles, openProfile } from "../lib/app.svelte";
   import { parsePort } from "./fm/util";
-  import { has, t } from "../lib/i18n.svelte";
+  import { has, isRtl, t } from "../lib/i18n.svelte";
   import { errorText, toast } from "../lib/toast.svelte";
   import Icon from "./Icon.svelte";
   import Modal from "./Modal.svelte";
@@ -54,7 +54,8 @@
     favorite: src?.favorite ?? false,
     startupCommand: src?.startupCommand ?? "",
     forwardAgent: src?.forwardAgent ?? false,
-    keepaliveSecs: src?.keepaliveSecs == null ? "" : String(src.keepaliveSecs),
+    // type="number" bağlaması number | null üretir; metin tutulursa .trim() çöker
+    keepaliveSecs: (src?.keepaliveSecs ?? null) as number | null,
     compression: src?.compression ?? false,
     tunnels: (src?.tunnels ?? []).map(
       (x): TunnelRow => ({
@@ -158,7 +159,6 @@
     return false;
   };
   const jumpOptions = $derived(app.profiles.filter((p) => p.id !== f.id && (!createsJumpCycle(p.id) || p.id === f.jump)));
-  const isJumpHost = false;
   const secretLabel = $derived(t(f.auth === "key" ? "profile.passphrase" : "profile.password"));
 
   const groups = $derived([...new Set(app.profiles.map((p) => p.group?.trim()).filter((g) => !!g))].sort());
@@ -174,6 +174,12 @@
       f.auth !== "agent" && saveSecret && !secret
         ? tr("profile.secretRequired", "Password is required when saving to vault")
         : "",
+    keepaliveSecs:
+      f.keepaliveSecs == null ||
+      f.keepaliveSecs === 0 ||
+      (Number.isInteger(f.keepaliveSecs) && f.keepaliveSecs >= 5 && f.keepaliveSecs <= 3600)
+        ? ""
+        : tr("profile.keepaliveRange", "Enter 0 or a whole number between 5 and 3600."),
     startupCommand: f.startupCommand.trim().length > 500 ? t("profile.startupTooLong", { max: 500 }) : "",
     tunnels: f.tunnels.some(tunnelInvalid) ? t("profile.tunnelInvalid") : "",
   });
@@ -220,7 +226,7 @@
     if (busy) return;
     tried = true;
     saveError = null;
-    if (errors.startupCommand || errors.tunnels) moreOpen = true; // hata kapalı bölümde kalmasın
+    if (errors.keepaliveSecs || errors.startupCommand || errors.tunnels) moreOpen = true; // hata kapalı bölümde kalmasın
     if (Object.values(errors).some(Boolean)) {
       requestAnimationFrame(() => {
         document.querySelector<HTMLElement>('#profile-form [aria-invalid="true"]')?.focus();
@@ -238,12 +244,12 @@
         username: f.username.trim(),
         auth: f.auth,
         keyPath: f.auth === "key" ? f.keyPath.trim() : null,
-        jumpProfileId: isJumpHost ? null : f.jump || null,
+        jumpProfileId: f.jump || null,
         color: f.color || null,
         favorite: f.favorite,
         startupCommand: f.startupCommand.trim() || null,
         forwardAgent: f.forwardAgent,
-        keepaliveSecs: f.keepaliveSecs.trim() === "" ? null : Number(f.keepaliveSecs.trim()),
+        keepaliveSecs: f.keepaliveSecs,
         compression: f.compression,
         tunnels: f.tunnels.map((r) => ({
           kind: r.kind,
@@ -395,14 +401,14 @@
 
     <div class="col-span-6">
       <label class="label" for="pf-jump">{t("profile.jump")}</label>
-      <select id="pf-jump" class="field" bind:value={f.jump} disabled={isJumpHost} aria-describedby="pf-jump-help">
+      <select id="pf-jump" class="field" bind:value={f.jump} aria-describedby="pf-jump-help">
         <option value="">{t("profile.jumpNone")}</option>
         {#each jumpOptions as p (p.id)}
           <option value={p.id}>{p.name} ({p.username}@{p.host})</option>
         {/each}
       </select>
       <p id="pf-jump-help" class="help">
-        {t(isJumpHost ? "profile.jumpIsHost" : "profile.jumpHelp")}
+        {t("profile.jumpHelp")}
       </p>
     </div>
 
@@ -515,11 +521,28 @@
       <div class="space-y-4 border-t border-line p-3">
         <div>
           <span class="label" id="pf-color">{t("profile.color")}</span>
-          <div class="flex flex-wrap items-center gap-2" role="radiogroup" aria-labelledby="pf-color">
+          <!-- Radyo grubu: ok tuşlarıyla seçilir, yalnız seçili renk sekme sırasındadır -->
+          <div
+            class="flex flex-wrap items-center gap-2"
+            role="radiogroup"
+            aria-labelledby="pf-color"
+            tabindex="-1"
+            onkeydown={(e) => {
+              const fwd = e.key === "ArrowRight" || e.key === "ArrowDown";
+              if (!fwd && e.key !== "ArrowLeft" && e.key !== "ArrowUp") return;
+              e.preventDefault();
+              const group = e.currentTarget;
+              const opts: (ProfileColor | "")[] = ["", ...PROFILE_COLORS];
+              const step = (e.key === "ArrowRight" || e.key === "ArrowLeft") && isRtl() ? (fwd ? -1 : 1) : fwd ? 1 : -1;
+              f.color = opts[(opts.indexOf(f.color) + step + opts.length) % opts.length];
+              void tick().then(() => group.querySelector<HTMLElement>('[aria-checked="true"]')?.focus());
+            }}
+          >
             <button
               type="button"
               role="radio"
               aria-checked={f.color === ""}
+              tabindex={f.color === "" ? 0 : -1}
               class="btn btn-sm {f.color === '' ? 'btn-primary' : ''}"
               onclick={() => (f.color = "")}
             >
@@ -530,6 +553,7 @@
                 type="button"
                 role="radio"
                 aria-checked={f.color === c}
+                tabindex={f.color === c ? 0 : -1}
                 aria-label={t(`profile.color_${c}`)}
                 title={t(`profile.color_${c}`)}
                 class="size-6 rounded-full {COLOR_CLASS[c]} ring-offset-2 ring-offset-surface {f.color === c ? 'ring-2 ring-fg' : ''}"
@@ -564,8 +588,11 @@
             max="3600"
             placeholder="30"
             bind:value={f.keepaliveSecs}
+            aria-invalid={!!err("keepaliveSecs")}
+            aria-describedby={err("keepaliveSecs") ? "pf-keepalive-err pf-keepalive-help" : "pf-keepalive-help"}
           />
-          <p class="help">{tr("profile.keepaliveHelp", "Empty = 30s default, 0 = disabled, 5–3600s.")}</p>
+          {#if err("keepaliveSecs")}<p id="pf-keepalive-err" class="field-error" role="alert">{err("keepaliveSecs")}</p>{/if}
+          <p id="pf-keepalive-help" class="help">{tr("profile.keepaliveHelp", "Empty = 30s default, 0 = disabled, 5–3600s.")}</p>
         </div>
         <div>
           <label class="label" for="pf-startup">{t("profile.startupCommand")}</label>

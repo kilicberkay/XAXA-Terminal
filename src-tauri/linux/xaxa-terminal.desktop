@@ -3,4 +3,6 @@ Type=Application
 Name=XAXA Terminal
 Exec=xaxa-terminal
 Icon=xaxa-terminal
+StartupWMClass=xaxa-terminal
+Categories=Development;Network;TerminalEmulator;
 NoDisplay=true

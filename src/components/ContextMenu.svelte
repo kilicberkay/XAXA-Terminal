@@ -47,6 +47,8 @@
       list[e.key === "Home" ? 0 : list.length - 1]?.focus();
     } else if (e.key === "Escape" || e.key === "Tab") {
       e.preventDefault();
+      // Esc alttaki dinleyicileri (arama çubuğu, açılır pencere) de kapatmasın
+      if (e.key === "Escape") e.stopPropagation();
       onclose();
     }
   }

@@ -51,6 +51,19 @@ describe("kuyruk", () => {
     expect(byName("a.txt").startedAt).toBeGreaterThan(0);
   });
 
+  it("kasa kilitliyken sıradakiler başlamaz, açılınca kaldığı yerden sürer", async () => {
+    for (const n of ["1", "2", "3"]) m.enqueue(up(n));
+    await settle();
+    m.holdTransfers(true);
+    jobs.get(byName("1").id)!.resolve();
+    await settle();
+    expect(m.transfers.map((t) => t.status)).toEqual(["done", "running", "queued"]);
+    expect(io.of("sftp_upload")).toHaveLength(2);
+    m.holdTransfers(false);
+    await settle();
+    expect(byName("3").status).toBe("running");
+  });
+
   it("en fazla 2 aktarım aynı anda çalışır; biten yerini sıradakine bırakır", async () => {
     for (const n of ["1", "2", "3", "4"]) m.enqueue(up(n));
     await settle();
@@ -390,7 +403,7 @@ describe("dayanıklılık ve bağlantı kapanışı", () => {
     errSpy.mockRestore();
   });
 
-  it("dropConnTransfers yalnızca o bağlantının çalışmayan aktarımlarını ve onFinish geri çağrılarını temizler", async () => {
+  it("dropConnTransfers o bağlantının tüm aktarımlarını (çalışan dahil, iptal edilerek) ve onFinish geri çağrılarını temizler", async () => {
     settings.transferParallel = 1;
     const onDoneRun = vi.fn();
     const onDoneQueued = vi.fn();
@@ -398,10 +411,13 @@ describe("dayanıklılık ve bağlantı kapanışı", () => {
     m.enqueue(up("q", "c1"), onDoneQueued);
     m.enqueue(up("other", "c2"));
     await settle();
+    const runId = byName("run").id;
     m.dropConnTransfers("c1");
-    expect(m.transfers.map((t) => t.name)).toEqual(["run", "other"]);
-    jobs.get(byName("run").id)!.reject("kapandı");
+    expect(m.transfers.map((t) => t.name)).toEqual(["other"]);
+    expect(io.of("transfer_cancel")).toEqual([{ transferId: runId }]);
+    jobs.get(runId)!.reject("kapandı");
     await settle();
+    expect(m.transfers.map((t) => t.name)).toEqual(["other"]);
     expect(onDoneRun).not.toHaveBeenCalled();
     expect(onDoneQueued).not.toHaveBeenCalled();
   });
@@ -444,5 +460,41 @@ describe("dayanıklılık ve bağlantı kapanışı", () => {
     expect(byName("a").status).toBe("running");
     expect(byName("b").status).toBe("running");
     expect(byName("other").status).toBe("error");
+  });
+
+  describe("uzak → uzak kopya", () => {
+    const remote = (name: string, dst = "d1") => ({ connId: "c1", dstConnId: dst, direction: "remote" as const, from: `/a/${name}`, to: `/b/${name}`, name });
+
+    it("hedef bağlantıyla sftp_remote_copy çağrılır; aynı hedef dosyaya ikinci kopya beklemede kalır", async () => {
+      io.handlers.sftp_remote_copy = (a: Args) => {
+        const d = deferred<void>();
+        jobs.set(a.transferId as string, d);
+        return d.promise;
+      };
+      m.enqueue(remote("x"));
+      m.enqueue({ ...remote("x"), connId: "c9" });
+      // Hedef bağlantıya aynı yola yükleme de aynı dosyadır
+      m.enqueue({ ...up("x", "d1"), to: "/b/x", name: "y" });
+      await settle();
+      expect(io.of("sftp_remote_copy")).toHaveLength(1);
+      expect(io.of("sftp_remote_copy")[0]).toMatchObject({ srcConnId: "c1", dstConnId: "d1", srcPath: "/a/x", dstPath: "/b/x" });
+      expect(m.transfers.map((t) => t.status)).toEqual(["running", "queued", "queued"]);
+    });
+
+    it("hedef bağlantısı yoksa indirmeye düşmez, hata olur", async () => {
+      m.enqueue({ ...remote("x"), dstConnId: undefined });
+      await settle();
+      expect(io.of("sftp_download")).toEqual([]);
+      expect(byName("x").status).toBe("error");
+    });
+
+    it("toplu işlemler hedef bağlantıyla da eşleşir", async () => {
+      io.handlers.sftp_remote_copy = () => Promise.reject("hata");
+      m.enqueue(remote("x"));
+      await settle();
+      expect(byName("x").status).toBe("error");
+      m.clearFinished("d1");
+      expect(m.transfers).toEqual([]);
+    });
   });
 });

@@ -254,7 +254,7 @@
                 const next = ordered[(i + delta + ordered.length) % ordered.length];
                 if (next) {
                   app.activeId = next.id;
-                  strip?.querySelector<HTMLElement>(`[data-tab="${next.id}"] button`)?.focus();
+                  strip?.querySelector<HTMLElement>(`[data-tab="${CSS.escape(next.id)}"] button`)?.focus();
                 }
               }
             }}

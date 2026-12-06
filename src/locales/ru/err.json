@@ -17,7 +17,6 @@
   "err.forward.bindHost": "Адрес прослушивания должен быть IP-адресом или localhost",
   "err.forward.inUse": "{addr} уже используется",
   "err.forward.listen": "Не удалось начать прослушивание {addr}: {error}",
-  "err.forward.listener": "Ошибка прослушивателя: {error}",
   "err.forward.permission": "Нет прав на прослушивание порта {port}",
   "err.forward.target": "Недопустимый адрес назначения",
   "err.fs.absolute": "Требуется абсолютный путь",
@@ -167,5 +166,14 @@
   "err.tray.noIcon": "Значок приложения не найден.",
   "err.vault.hostKeyNotFound": "Совпадающий ключ хоста не найден.",
   "err.totp.invalidSecret": "Неверный секрет TOTP (ожидается Base32 или URI otpauth://).",
-  "err.totp.notFound": "Для этого профиля не сохранён секрет TOTP."
+  "err.totp.notFound": "Для этого профиля не сохранён секрет TOTP.",
+  "err.term.lock": "Блокировка терминала повреждена",
+  "err.forward.invalidPort": "Недопустимый удалённый порт",
+  "err.sshconfig.notFile": "Не является обычным файлом",
+  "err.fs.write": "Не удалось записать: {error}",
+  "err.vault.write": "Не удалось записать хранилище: {error}",
+  "err.vault.externalChanged": "Файл хранилища изменён другим устройством или программой и не открывается текущим ключом. Заблокируйте хранилище и разблокируйте его актуальным паролем.",
+  "err.vault.passwordRequired": "Введите мастер-пароль, чтобы разблокировать хранилище после блокировки.",
+  "err.totp.unsupported": "Поддерживается только TOTP с SHA-1, 6 цифрами и периодом 30 секунд.",
+  "err.totp.clock": "Системные часы установлены раньше 1970 года; коды TOTP создать нельзя."
 }

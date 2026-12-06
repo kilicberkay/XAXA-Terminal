@@ -57,8 +57,8 @@ describe("TransferList", () => {
     expect(region.querySelectorAll("li")).toHaveLength(5);
     expect(screen.queryByText("baska.bin")).toBeNull();
     expect(screen.getByText("2 etkin")).toBeTruthy();
-    // 4 MiB / 4 sn = 1 MiB/s; kalan 4 MiB → 4s (sayılar tr biçiminde: ondalık virgül)
-    expect(screen.getByText("4,0 MiB / 8,0 MiB · 1,0 MiB/s · 4s")).toBeTruthy();
+    // 4 MiB / 4 sn = 1 MiB/s; kalan 4 MiB → 4sn (sayılar ve birimler tr biçiminde)
+    expect(screen.getByText("4,0 MiB / 8,0 MiB · 1,0 MiB/s · 4sn")).toBeTruthy();
     expect(screen.getByText("Sırada")).toBeTruthy();
     expect(screen.getByText("Tamamlandı")).toBeTruthy();
     expect(screen.getByText("Hata")).toBeTruthy();
@@ -170,7 +170,7 @@ describe("TransferList", () => {
   });
 
   it("duraklat-sürdür sonrası hız ve ETA yalnızca resumedDone üstündeki baytlardan hesaplanır", () => {
-    // 10 MiB toplam; 6 MiB önceden aktarılmış (resumedDone), son 4 saniyede +2 MiB = 512 KiB/s; kalan 2 MiB -> 4s
+    // 10 MiB toplam; 6 MiB önceden aktarılmış (resumedDone), son 4 saniyede +2 MiB = 512 KiB/s; kalan 2 MiB -> 4sn
     add({
       id: "1",
       name: "resume.bin",
@@ -180,17 +180,17 @@ describe("TransferList", () => {
       total: 10 * 1024 * 1024,
     });
     render(TransferList, { connId: "c1" });
-    expect(screen.getByText("8,0 MiB / 10 MiB · 512 KiB/s · 4s")).toBeTruthy();
+    expect(screen.getByText("8,0 MiB / 10 MiB · 512 KiB/s · 4sn")).toBeTruthy();
   });
 
-  it("ETA insan okunur biçimde (3m 15s, 1h 2m) biçimlendirilir", () => {
+  it("ETA insan okunur ve dile göre biçimlendirilir (tr: 3d 15sn, 1 sa 2d)", () => {
     // 4 saniyede 400 B -> 100 B/s. Kalan 19500 B -> 195s = 3m 15s
     add({ id: "1", name: "min.bin", status: "running", done: 400, total: 19_900 });
     // 4 saniyede 400 B -> 100 B/s. Kalan 372000 B -> 3720s = 1h 2m
     add({ id: "2", name: "hr.bin", status: "running", done: 400, total: 372_400 });
     render(TransferList, { connId: "c1" });
-    expect(screen.getByText(/3m 15s/)).toBeTruthy();
-    expect(screen.getByText(/1h 2m/)).toBeTruthy();
+    expect(screen.getByText(/3d 15sn/)).toBeTruthy();
+    expect(screen.getByText(/1 sa 2d/)).toBeTruthy();
   });
 
   it("hatalı aktarım varsa 'Retry failed' düğmesi görünür ve tüm hatalıları yeniden dener", async () => {

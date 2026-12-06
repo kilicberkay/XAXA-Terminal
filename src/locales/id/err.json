@@ -17,7 +17,6 @@
   "err.forward.bindHost": "Alamat yang didengarkan harus berupa alamat IP atau localhost",
   "err.forward.inUse": "{addr} sudah digunakan",
   "err.forward.listen": "Tidak dapat mendengarkan di {addr}: {error}",
-  "err.forward.listener": "Kesalahan listener: {error}",
   "err.forward.permission": "Tidak ada izin untuk mendengarkan di port {port}",
   "err.forward.target": "Alamat tujuan tidak valid",
   "err.fs.absolute": "Path absolut diperlukan",
@@ -106,7 +105,7 @@
   "err.ssh.closed": "Koneksi SSH ditutup",
   "err.ssh.connect": "Tidak dapat terhubung: {error}",
   "err.ssh.invalidHost": "Alamat server tidak valid",
-  "err.ssh.jump": "Jump server: {error}",
+  "err.ssh.jump": "Server lompat: {error}",
   "err.ssh.jumpChained": "Profil jump server tidak dapat menggunakan jump server lain",
   "err.ssh.jumpConnect": "Jump server tidak dapat menjangkau target: {error}",
   "err.ssh.jumpLost": "Koneksi jump server terputus: {error}",
@@ -167,5 +166,14 @@
   "err.tray.noIcon": "Ikon aplikasi tidak ditemukan.",
   "err.vault.hostKeyNotFound": "Kunci host yang cocok tidak ditemukan.",
   "err.totp.invalidSecret": "Rahasia TOTP tidak valid (diharapkan Base32 atau URI otpauth://).",
-  "err.totp.notFound": "Tidak ada rahasia TOTP yang disimpan untuk profil ini."
+  "err.totp.notFound": "Tidak ada rahasia TOTP yang disimpan untuk profil ini.",
+  "err.term.lock": "Kunci terminal rusak",
+  "err.forward.invalidPort": "Port jarak jauh tidak valid",
+  "err.sshconfig.notFile": "Bukan berkas biasa",
+  "err.fs.write": "Gagal menulis: {error}",
+  "err.vault.write": "Tidak dapat menulis brankas: {error}",
+  "err.vault.externalChanged": "Berkas brankas diubah oleh perangkat atau program lain dan tidak dapat dibuka dengan kunci saat ini. Kunci brankas lalu buka dengan kata sandinya yang terbaru.",
+  "err.vault.passwordRequired": "Masukkan kata sandi utama untuk membuka brankas setelah dikunci.",
+  "err.totp.unsupported": "Hanya TOTP dengan SHA-1, 6 digit, dan periode 30 detik yang didukung.",
+  "err.totp.clock": "Jam sistem diatur sebelum 1970; kode TOTP tidak dapat dibuat."
 }

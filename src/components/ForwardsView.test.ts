@@ -49,6 +49,17 @@ describe("ForwardsView", () => {
     expect(screen.getByRole("button", { name: "127.0.0.1:8080 tünelini durdur" })).toBeTruthy();
   });
 
+  it("liste yanıtı gelene kadar boş durum yerine yükleniyor gösterilir", async () => {
+    let release!: (v: ActiveForward[]) => void;
+    mockApi({ forward_list: () => new Promise<ActiveForward[]>((r) => (release = r)) });
+    render(ForwardsView, { connections: conns });
+    await flush();
+    expect(screen.getByText("Yükleniyor…")).toBeTruthy();
+    release([]);
+    await flush();
+    expect(screen.queryByText("Yükleniyor…")).toBeNull();
+  });
+
   it("desteklenen türler yerel (-L), uzak (-R) ve dinamik (-D); varsayılan yerel", async () => {
     await setup();
     const radios = screen.getAllByRole("radio") as HTMLInputElement[];

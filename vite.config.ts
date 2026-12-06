@@ -36,18 +36,5 @@ export default defineConfig({
     environment: "jsdom",
     include: ["src/**/*.{test,spec}.ts"],
     setupFiles: ["src/test-setup.ts"],
-    coverage: {
-      provider: "v8",
-      reporter: ["text", "lcov", "html"],
-      reportsDirectory: "coverage",
-      include: ["src/**/*.{ts,svelte}"],
-      exclude: [
-        "src/**/*.{test,spec}.ts",
-        "src/test-setup.ts",
-        "src/components/test-utils.ts",
-        "src/lib/test-utils.ts",
-        "src/main.ts",
-      ],
-    },
   },
 });

@@ -17,7 +17,6 @@
   "err.forward.bindHost": "La dirección de escucha debe ser una dirección IP o localhost",
   "err.forward.inUse": "{addr} ya está en uso",
   "err.forward.listen": "No se pudo escuchar en {addr}: {error}",
-  "err.forward.listener": "Error del oyente: {error}",
   "err.forward.permission": "Sin permiso para escuchar en el puerto {port}",
   "err.forward.target": "Dirección de destino no válida",
   "err.fs.absolute": "Se requiere una ruta absoluta",
@@ -167,5 +166,14 @@
   "err.tray.noIcon": "Icono de la aplicación no encontrado.",
   "err.vault.hostKeyNotFound": "No se encontró la clave de host coincidente.",
   "err.totp.invalidSecret": "Secreto TOTP no válido (se espera Base32 o URI otpauth://).",
-  "err.totp.notFound": "No hay secreto TOTP guardado para este perfil."
+  "err.totp.notFound": "No hay secreto TOTP guardado para este perfil.",
+  "err.term.lock": "El bloqueo del terminal está dañado",
+  "err.forward.invalidPort": "Puerto remoto no válido",
+  "err.sshconfig.notFile": "No es un archivo normal",
+  "err.fs.write": "No se pudo escribir: {error}",
+  "err.vault.write": "No se pudo escribir la bóveda: {error}",
+  "err.vault.externalChanged": "Otro dispositivo o programa modificó el archivo de la bóveda y no se puede abrir con la clave actual. Bloquea la bóveda y desbloquéala con su contraseña actual.",
+  "err.vault.passwordRequired": "Introduce tu contraseña maestra para desbloquear la bóveda tras bloquearla.",
+  "err.totp.unsupported": "Solo se admite TOTP con SHA-1, 6 dígitos y un periodo de 30 segundos.",
+  "err.totp.clock": "El reloj del sistema está antes de 1970; no se pueden generar códigos TOTP."
 }
