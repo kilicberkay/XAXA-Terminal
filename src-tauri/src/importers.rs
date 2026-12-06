@@ -1,11 +1,17 @@
 //! FileZilla (`sitemanager.xml`) ve MobaXterm (`.mxtsessions` / `MobaXterm.ini`) oturum içe aktarıcıları.
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
+use aes::Aes256;
+use aes::cipher::{BlockEncrypt, KeyInit, generic_array::GenericArray};
 use serde::Serialize;
+use sha2::{Digest, Sha512};
 use tauri::AppHandle;
 #[cfg(not(target_os = "windows"))]
 use tauri::Manager;
+use zeroize::Zeroizing;
 
+use crate::profiles::AuthMethod;
 use crate::ssh;
 use crate::types::CmdResult;
 
@@ -20,7 +26,10 @@ pub struct ImportedHost {
     pub host: String,
     pub port: u16,
     pub username: Option<String>,
+    pub auth: AuthMethod,
     pub key_path: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub password: Option<String>,
 }
 
 fn read_text_capped(path: &Path) -> CmdResult<String> {
@@ -65,14 +74,15 @@ pub async fn import_filezilla(app: AppHandle, path: Option<String>) -> CmdResult
 }
 
 #[tauri::command]
-pub async fn import_mobaxterm(path: String) -> CmdResult<Vec<ImportedHost>> {
+pub async fn import_mobaxterm(path: String, master_password: Option<String>) -> CmdResult<Vec<ImportedHost>> {
     let p = PathBuf::from(path.trim());
     if p.as_os_str().is_empty() {
         return Err("err.fs.invalidPath".into());
     }
+    let master = master_password.filter(|s| !s.is_empty()).map(Zeroizing::new);
     tokio::task::spawn_blocking(move || {
         let text = read_text_capped(&p)?;
-        Ok(parse_mobaxterm(&text))
+        Ok(parse_mobaxterm(&text, master.as_deref().map(String::as_str)))
     })
     .await
     .map_err(|e| crate::err!("err.fs.read", error = e))?
@@ -177,12 +187,123 @@ fn xml_tag_text(block: &str, tag: &str) -> Option<String> {
     } else {
         let i = block.find(&open_attr)?;
         let after = &block[i..];
-        i + after.find('>')? + 1
+        let gt = after.find('>')?;
+        if after[..gt].trim_end().ends_with('/') {
+            return None;
+        }
+        i + gt + 1
     };
     let close = format!("</{tag}>");
     let end = block[start..].find(&close)?;
     let val = unescape_xml(block[start..start + end].trim());
     Some(val)
+}
+
+fn decode_base64_bytes(s: &str) -> Option<Vec<u8>> {
+    let mut out = Vec::with_capacity(s.len() * 3 / 4);
+    let mut buf = 0u32;
+    let mut bits = 0u32;
+    for b in s.bytes() {
+        if b.is_ascii_whitespace() {
+            continue;
+        }
+        if b == b'=' {
+            break;
+        }
+        let val = match b {
+            b'A'..=b'Z' => b - b'A',
+            b'a'..=b'z' => b - b'a' + 26,
+            b'0'..=b'9' => b - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            _ => return None,
+        };
+        buf = (buf << 6) | u32::from(val);
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push((buf >> bits) as u8);
+        }
+    }
+    Some(out)
+}
+
+fn decode_base64_str(s: &str) -> Option<String> {
+    String::from_utf8(decode_base64_bytes(s)?).ok()
+}
+
+/// MobaXterm ana parolasıyla şifrelenmiş (`SHA-512` → `AES-256-CFB8`, IV = `AES-ECB(key, 0^16)`) parolayı çözer.
+fn decrypt_mobaxterm_master(master_password: &str, ciphertext_b64: &str) -> Option<String> {
+    let ct = decode_base64_bytes(ciphertext_b64)?;
+    if ct.is_empty() {
+        return None;
+    }
+    let digest = Sha512::digest(master_password.as_bytes());
+    let cipher = Aes256::new_from_slice(&digest[..32]).ok()?;
+    let mut shift = GenericArray::from([0u8; 16]);
+    cipher.encrypt_block(&mut shift);
+
+    let mut plain = Zeroizing::new(Vec::with_capacity(ct.len()));
+    for &c in &ct {
+        let mut block = shift;
+        cipher.encrypt_block(&mut block);
+        plain.push(c ^ block[0]);
+        shift.copy_within(1..16, 0);
+        shift[15] = c;
+    }
+    let s = String::from_utf8(std::mem::take(&mut *plain)).ok()?;
+    // Yanlış ana parola rastgele bayt üretir; kontrol karakteri içeren çıktıyı reddet.
+    if s.is_empty() || s.bytes().any(|b| b < 0x20 || b == 0x7f) {
+        return None;
+    }
+    Some(s)
+}
+
+fn xml_attr<'a>(attrs: &'a str, name: &str) -> Option<&'a str> {
+    let mut rest = attrs;
+    while !rest.is_empty() {
+        rest = rest.trim_start();
+        let eq = rest.find('=')?;
+        let key = rest[..eq].trim();
+        rest = rest[eq + 1..].trim_start();
+        let quote = rest.bytes().next().filter(|&b| b == b'"' || b == b'\'')?;
+        rest = &rest[1..];
+        let end = rest.find(quote as char)?;
+        let val = &rest[..end];
+        if key.eq_ignore_ascii_case(name) {
+            return Some(val);
+        }
+        rest = &rest[end + 1..];
+    }
+    None
+}
+
+/// FileZilla `<Pass>` etiketini çözer: `encoding="base64"` veya düz metin; `crypt` (ana parolalı) atlanır.
+fn xml_filezilla_pass(block: &str) -> Option<String> {
+    let (attrs, start) = if let Some(i) = block.find("<Pass>") {
+        ("", i + "<Pass>".len())
+    } else {
+        let i = block.find("<Pass ")?;
+        let after = &block[i + "<Pass ".len()..];
+        let gt = after.find('>')?;
+        let raw_attrs = &after[..gt];
+        if raw_attrs.trim_end().ends_with('/') {
+            return None;
+        }
+        (raw_attrs, i + "<Pass ".len() + gt + 1)
+    };
+    let end = block[start..].find("</Pass>")?;
+    let raw = &block[start..start + end];
+    if raw.is_empty() {
+        return None;
+    }
+    let decoded = match xml_attr(attrs, "encoding") {
+        Some(enc) if enc.eq_ignore_ascii_case("base64") => decode_base64_str(raw)?,
+        Some(enc) if enc.eq_ignore_ascii_case("plain") => unescape_xml(raw),
+        None => unescape_xml(raw),
+        Some(_) => return None, // örn. "crypt" (FileZilla ana parolasıyla şifreli)
+    };
+    (!decoded.is_empty()).then_some(decoded)
 }
 
 /// FileZilla `sitemanager.xml` veya dışa aktarılmış Site Manager XML'inden SFTP sunucularını ayıklar.
@@ -264,6 +385,12 @@ pub fn parse_filezilla_xml(text: &str) -> Vec<ImportedHost> {
             let username = xml_tag_text(block, "User").filter(|u| !u.is_empty());
             let key_path = xml_tag_text(block, "Keyfile")
                 .filter(|k| !k.is_empty() && !crate::profiles::is_unc_path(k));
+            let auth = if key_path.is_some() {
+                AuthMethod::Key
+            } else {
+                AuthMethod::Password
+            };
+            let password = (auth == AuthMethod::Password).then(|| xml_filezilla_pass(block)).flatten();
             let group_str: Vec<&str> = folders.iter().map(String::as_str).filter(|s| !s.is_empty()).collect();
             let group = (!group_str.is_empty()).then(|| group_str.join("/"));
 
@@ -273,35 +400,51 @@ pub fn parse_filezilla_xml(text: &str) -> Vec<ImportedHost> {
                 host,
                 port,
                 username,
+                auth,
                 key_path,
+                password,
             });
         }
     }
     out
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum MobaSection {
+    Other,
+    Bookmarks,
+    Passwords,
+    Credentials,
+}
+
 /// MobaXterm `.mxtsessions` veya `MobaXterm.ini` dosyasından SSH (0) ve SFTP (7) oturumlarını ayıklar.
-pub fn parse_mobaxterm(text: &str) -> Vec<ImportedHost> {
+/// `master_password` verilirse `[Passwords]` ve `[Credentials]` bölümlerindeki şifreleri de çözer.
+pub fn parse_mobaxterm(text: &str, master_password: Option<&str>) -> Vec<ImportedHost> {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
-    let mut out = Vec::new();
-    let mut in_bookmarks = false;
+    let mut out: Vec<(ImportedHost, &'static str)> = Vec::new();
+    let mut section = MobaSection::Other;
     let mut group: Option<String> = None;
+    let mut passwords: HashMap<String, String> = HashMap::new();
+    let mut credentials: HashMap<String, (String, String)> = HashMap::new();
+    let master = master_password.filter(|s| !s.is_empty());
 
     for raw_line in text.lines() {
-        if out.len() >= MAX_HOSTS {
-            break;
-        }
         let line = raw_line.trim();
         if line.is_empty() || line.starts_with(';') {
             continue;
         }
         if line.starts_with('[') && line.ends_with(']') {
             let sec = &line[1..line.len() - 1];
-            in_bookmarks = sec == "Bookmarks" || sec.starts_with("Bookmarks_");
-            group = None;
-            continue;
-        }
-        if !in_bookmarks {
+            section = if sec == "Bookmarks" || sec.starts_with("Bookmarks_") {
+                group = None;
+                MobaSection::Bookmarks
+            } else if sec.eq_ignore_ascii_case("Passwords") {
+                MobaSection::Passwords
+            } else if sec.eq_ignore_ascii_case("Credentials") {
+                MobaSection::Credentials
+            } else {
+                MobaSection::Other
+            };
             continue;
         }
         let Some((lhs, rhs)) = line.split_once('=') else {
@@ -309,6 +452,35 @@ pub fn parse_mobaxterm(text: &str) -> Vec<ImportedHost> {
         };
         let key = lhs.trim();
         let val = rhs.trim();
+
+        match section {
+            MobaSection::Other => continue,
+            MobaSection::Passwords => {
+                if let Some(mp) = master
+                    && !key.is_empty()
+                    && !val.is_empty()
+                    && let Some(dec) = decrypt_mobaxterm_master(mp, val)
+                {
+                    passwords.insert(key.to_ascii_lowercase(), dec);
+                }
+                continue;
+            }
+            MobaSection::Credentials => {
+                if let Some(mp) = master
+                    && !key.is_empty()
+                    && let Some((cred_user, cred_ct)) = val.split_once(':')
+                    && let Some(dec) = decrypt_mobaxterm_master(mp, cred_ct.trim())
+                {
+                    credentials.insert(key.to_ascii_lowercase(), (cred_user.trim().to_string(), dec));
+                }
+                continue;
+            }
+            MobaSection::Bookmarks => {}
+        }
+
+        if out.len() >= MAX_HOSTS {
+            continue;
+        }
         if key.eq_ignore_ascii_case("SubRep") {
             let clean = val.replace('\\', "/");
             let trimmed = clean.trim_matches('/').trim();
@@ -330,10 +502,11 @@ pub fn parse_mobaxterm(text: &str) -> Vec<ImportedHost> {
             continue;
         }
         let session_type = fields[0].trim();
-        if session_type != "0" && session_type != "7" {
-            // 0 = SSH, 7 = SFTP; diğerleri (RDP, VNC, Telnet, vb.) atlanır
-            continue;
-        }
+        let proto = match session_type {
+            "0" => "ssh",
+            "7" => "sftp",
+            _ => continue, // diğerleri (RDP, VNC, Telnet, vb.) atlanır
+        };
         let host = fields[1].trim();
         if host.is_empty() || !ssh::valid_host(host) {
             continue;
@@ -379,16 +552,71 @@ pub fn parse_mobaxterm(text: &str) -> Vec<ImportedHost> {
             key.to_string()
         };
 
-        out.push(ImportedHost {
-            name,
-            group: group.clone(),
-            host: host.to_string(),
-            port,
-            username,
-            key_path,
-        });
+        let auth = if key_path.is_some() {
+            AuthMethod::Key
+        } else {
+            AuthMethod::Password
+        };
+
+        out.push((
+            ImportedHost {
+                name,
+                group: group.clone(),
+                host: host.to_string(),
+                port,
+                username,
+                auth,
+                key_path,
+                password: None,
+            },
+            proto,
+        ));
     }
-    out
+
+    if !passwords.is_empty() || !credentials.is_empty() {
+        for (h, proto) in &mut out {
+            if h.auth != AuthMethod::Password {
+                continue;
+            }
+            if let Some(u) = h.username.as_deref()
+                && let Some((cred_user, cred_pass)) = credentials.get(&u.to_ascii_lowercase())
+            {
+                if !cred_user.is_empty() {
+                    h.username = Some(cred_user.clone());
+                }
+                h.password = Some(cred_pass.clone());
+                continue;
+            }
+            let host_lc = h.host.to_ascii_lowercase();
+            let user_lc = h.username.as_deref().map(str::to_ascii_lowercase);
+            let candidates: Vec<String> = match user_lc.as_deref() {
+                Some(u) => vec![
+                    format!("{proto}{}:{u}@{host_lc}", h.port),
+                    format!("{u}@{host_lc}:{}", h.port),
+                    format!("{u}@{host_lc}"),
+                    h.name.to_ascii_lowercase(),
+                    host_lc,
+                ],
+                None => vec![h.name.to_ascii_lowercase(), host_lc],
+            };
+            for cand in candidates {
+                if let Some(pw) = passwords.get(&cand) {
+                    h.password = Some(pw.clone());
+                    break;
+                }
+            }
+            if h.password.is_none()
+                && let Some((cred_user, cred_pass)) = credentials.get(&h.name.to_ascii_lowercase())
+            {
+                if h.username.is_none() && !cred_user.is_empty() {
+                    h.username = Some(cred_user.clone());
+                }
+                h.password = Some(cred_pass.clone());
+            }
+        }
+    }
+
+    out.into_iter().map(|(h, _)| h).collect()
 }
 
 fn percent_decode(s: &str) -> String {
@@ -478,13 +706,23 @@ impl PuttySession {
         } else {
             self.name
         };
+        let key_path = self
+            .key_path
+            .filter(|k| !k.is_empty() && !crate::profiles::is_unc_path(k));
+        let auth = if key_path.is_some() {
+            AuthMethod::Key
+        } else {
+            AuthMethod::Password
+        };
         Some(ImportedHost {
             name,
             group: None,
             host,
             port: self.port.filter(|&p| p > 0).unwrap_or(22),
             username,
-            key_path: self.key_path.filter(|k| !k.is_empty() && !crate::profiles::is_unc_path(k)),
+            auth,
+            key_path,
+            password: None,
         })
     }
 }
@@ -613,7 +851,9 @@ mod tests {
                 host: "10.0.0.10".into(),
                 port: 2222,
                 username: Some("deploy".into()),
+                auth: AuthMethod::Key,
                 key_path: Some("/home/u/.ssh/id_ed25519".into()),
+                password: None,
             }
         );
         assert_eq!(
@@ -624,9 +864,69 @@ mod tests {
                 host: "bare.example.com".into(),
                 port: 22,
                 username: None,
+                auth: AuthMethod::Password,
                 key_path: None,
+                password: None,
             }
         );
+    }
+
+    #[test]
+    fn parses_filezilla_passwords_and_auth_methods() {
+        let xml = r#"<?xml version="1.0"?>
+<FileZilla3 version="3.72.1">
+  <Servers>
+    <Server>
+      <Host>45.155.124.237</Host>
+      <Port>22</Port>
+      <Protocol>1</Protocol>
+      <User>test-xaxa</User>
+      <Pass encoding="base64">c2VjcmV0MTIz</Pass>
+      <Logontype>1</Logontype>
+      <Name>Base64 Pass</Name>
+    </Server>
+    <Server>
+      <Host>plain.example.com</Host>
+      <Port>22</Port>
+      <Protocol>1</Protocol>
+      <User>u</User>
+      <Pass>a&amp;b </Pass>
+      <Logontype>1</Logontype>
+      <Name>Plain Pass</Name>
+    </Server>
+    <Server>
+      <Host>crypt.example.com</Host>
+      <Port>22</Port>
+      <Protocol>1</Protocol>
+      <User>u</User>
+      <Pass encoding="crypt" pubkey="abc">encrypted</Pass>
+      <Logontype>1</Logontype>
+      <Name>Crypt Pass</Name>
+    </Server>
+    <Server>
+      <Host>key.example.com</Host>
+      <Port>22</Port>
+      <Protocol>1</Protocol>
+      <User>u</User>
+      <Pass encoding="base64">aWdub3JlZA==</Pass>
+      <Keyfile>/home/u/.ssh/id_ed25519</Keyfile>
+      <Logontype>5</Logontype>
+      <Name>Key Site</Name>
+    </Server>
+  </Servers>
+</FileZilla3>"#;
+
+        let hosts = parse_filezilla_xml(xml);
+        assert_eq!(hosts.len(), 4);
+        assert_eq!(hosts[0].auth, AuthMethod::Password);
+        assert_eq!(hosts[0].password.as_deref(), Some("secret123"));
+        assert_eq!(hosts[1].auth, AuthMethod::Password);
+        assert_eq!(hosts[1].password.as_deref(), Some("a&b "));
+        assert_eq!(hosts[2].auth, AuthMethod::Password);
+        assert_eq!(hosts[2].password, None);
+        assert_eq!(hosts[3].auth, AuthMethod::Key);
+        assert_eq!(hosts[3].key_path.as_deref(), Some("/home/u/.ssh/id_ed25519"));
+        assert_eq!(hosts[3].password, None);
     }
 
     #[test]
@@ -643,7 +943,7 @@ sftp-box=#142#7%sftp.example.com%2222%backup%%0%0%/home/u/.ssh/sftp_key#MobaFont
 [Misc]\r\n\
 ignored=#109#0%ignored.example.com%22%root%\r\n";
 
-        let hosts = parse_mobaxterm(ini);
+        let hosts = parse_mobaxterm(ini, None);
         assert_eq!(hosts.len(), 2);
         assert_eq!(
             hosts[0],
@@ -653,7 +953,9 @@ ignored=#109#0%ignored.example.com%22%root%\r\n";
                 host: "10.20.0.5".into(),
                 port: 22,
                 username: Some("ubuntu".into()),
+                auth: AuthMethod::Key,
                 key_path: Some("/home/u/.ssh/prod_key".into()),
+                password: None,
             }
         );
         assert_eq!(
@@ -664,9 +966,68 @@ ignored=#109#0%ignored.example.com%22%root%\r\n";
                 host: "sftp.example.com".into(),
                 port: 2222,
                 username: Some("backup".into()),
+                auth: AuthMethod::Key,
                 key_path: Some("/home/u/.ssh/sftp_key".into()),
+                password: None,
             }
         );
+    }
+
+    #[test]
+    fn decrypts_mobaxterm_passwords_and_credentials_with_master_password() {
+        fn encrypt_moba(master: &str, plain: &str) -> String {
+            let digest = Sha512::digest(master.as_bytes());
+            let cipher = Aes256::new_from_slice(&digest[..32]).unwrap();
+            let mut shift = GenericArray::from([0u8; 16]);
+            cipher.encrypt_block(&mut shift);
+            let mut ct = Vec::with_capacity(plain.len());
+            for &p in plain.as_bytes() {
+                let mut block = shift;
+                cipher.encrypt_block(&mut block);
+                let c = p ^ block[0];
+                ct.push(c);
+                shift.copy_within(1..16, 0);
+                shift[15] = c;
+            }
+            const ALPH: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+            let mut b64 = String::new();
+            for chunk in ct.chunks(3) {
+                let b0 = u32::from(chunk[0]);
+                let b1 = u32::from(*chunk.get(1).unwrap_or(&0));
+                let b2 = u32::from(*chunk.get(2).unwrap_or(&0));
+                let n = (b0 << 16) | (b1 << 8) | b2;
+                b64.push(ALPH[((n >> 18) & 63) as usize] as char);
+                b64.push(ALPH[((n >> 12) & 63) as usize] as char);
+                b64.push(if chunk.len() > 1 { ALPH[((n >> 6) & 63) as usize] as char } else { '=' });
+                b64.push(if chunk.len() > 2 { ALPH[(n & 63) as usize] as char } else { '=' });
+            }
+            b64
+        }
+
+        let master = "MyMasterPass!";
+        let pw1 = encrypt_moba(master, "root-secret");
+        let pw2 = encrypt_moba(master, "cred-secret");
+        let ini = format!(
+            "[Bookmarks]\r\n\
+web=#109#0%10.0.0.1%22%root%%-1%-1#MobaFont\r\n\
+db=#109#0%10.0.0.2%2222%prod-cred%%-1%-1#MobaFont\r\n\
+[Passwords]\r\n\
+root@10.0.0.1={pw1}\r\n\
+[Credentials]\r\n\
+prod-cred=dbadmin:{pw2}\r\n"
+        );
+
+        let hosts = parse_mobaxterm(&ini, Some(master));
+        assert_eq!(hosts.len(), 2);
+        assert_eq!(hosts[0].auth, AuthMethod::Password);
+        assert_eq!(hosts[0].password.as_deref(), Some("root-secret"));
+        assert_eq!(hosts[1].username.as_deref(), Some("dbadmin"));
+        assert_eq!(hosts[1].password.as_deref(), Some("cred-secret"));
+
+        // Yanlış ana parola ile çöp veri döndürmez
+        let wrong = parse_mobaxterm(&ini, Some("WrongPass"));
+        assert_eq!(wrong[0].password, None);
+        assert_eq!(wrong[1].password, None);
     }
 
     #[test]
@@ -705,7 +1066,9 @@ ignored=#109#0%ignored.example.com%22%root%\r\n";
                 host: "10.0.1.50".into(),
                 port: 2222,
                 username: Some("deploy".into()),
+                auth: AuthMethod::Key,
                 key_path: Some(r"C:\Users\alice\.ssh\prod.ppk".into()),
+                password: None,
             }
         );
         assert_eq!(
@@ -716,7 +1079,9 @@ ignored=#109#0%ignored.example.com%22%root%\r\n";
                 host: "db.example.com".into(),
                 port: 22,
                 username: Some("admin".into()),
+                auth: AuthMethod::Password,
                 key_path: None,
+                password: None,
             }
         );
 
