@@ -1216,10 +1216,11 @@ impl Hop {
         }
         let config = Arc::new(client::Config {
             window_size: 16 * 1024 * 1024,
-            // Atlama oturumu iç oturumun ~32 KiB'lik paketlerini taşır; varsayılan 32 KiB sınırında her biri
-            // ikiye bölünür (ProxyJump aktarımı ~%36 yavaş, benchmarks/findings/03-ssh.md). russh 65535 üstünü önermez.
+            // Atlama oturumu iç oturumun paketlerini taşır; varsayılan 32 KiB sınırında bölünürler. Ölçümde
+            // 256 KiB ProxyJump aktarımını ~%55 hızlandırdı, 64 KiB fark etmedi (benchmarks/findings/03-ssh.md).
+            // russh 65535 üstü için yalnız günlük satırı yazar; uygulamada günlükleyici yok.
             maximum_packet_size: if self.label == HOP_JUMP {
-                65535
+                256 * 1024
             } else {
                 32 * 1024
             },
