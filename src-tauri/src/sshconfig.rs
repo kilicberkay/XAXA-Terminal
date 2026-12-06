@@ -617,7 +617,11 @@ Host *
         assert_eq!(key("~baska/.ssh/id"), Some("~baska/.ssh/id".into()));
         assert_eq!(key("/etc/ssh/id"), Some("/etc/ssh/id".into()));
         assert_eq!(key("~/.ssh/a%%b"), at(".ssh/a%b"));
-        assert_eq!(key("%d/.ssh/id"), at(".ssh/id"));
+        // %d metin olarak yerine konur; ayırıcı satırdaki gibi kalır (Windows'ta karışık ayırıcı geçerlidir)
+        assert_eq!(
+            key("%d/.ssh/id"),
+            Some(format!("{}/.ssh/id", home.display()))
+        );
         assert_eq!(key("~/.ssh/%h-%p-%n"), at(".ssh/x-22-x"));
         assert_eq!(key("~/.ssh/%Z"), None);
         assert_eq!(key("~/.ssh/a%"), None);
