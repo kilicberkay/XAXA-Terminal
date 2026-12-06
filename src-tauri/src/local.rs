@@ -499,22 +499,25 @@ fn local_open_sync<R: Runtime>(
     let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
     // PTY okumaları çoğu zaman satır boyundadır; her biri ayrı IPC mesajı olmasın diye ayrı iş parçacığında birleştirilir.
     let (chunk_tx, chunk_rx) = std::sync::mpsc::sync_channel::<Vec<u8>>(256);
+    let (eof_tx, eof_rx) = std::sync::mpsc::channel::<()>();
     std::thread::spawn(move || {
         let mut buf = vec![0u8; 64 * 1024];
         loop {
             match reader.read(&mut buf) {
                 Ok(0) | Err(_) => break,
                 Ok(n) => {
+                    // Kayıt okununca yazılır: akış denetimi beklerken süreç biterse finished kaydı kapatır, kuyruktaki kuyruk kaybolmasın.
+                    crate::session_log::tee(&log_id, &buf[..n]);
                     if chunk_tx.send(buf[..n].to_vec()).is_err() {
                         break;
                     }
                 }
             }
         }
+        let _ = eof_tx.send(());
     });
     std::thread::spawn(move || {
         term::forward_coalesced(chunk_rx, |chunk| {
-            crate::session_log::tee(&log_id, &chunk);
             // xterm geride kaldıysa bekler: kuyruk dolar, okuyucu durur, kabuk PTY'de yavaşlar.
             flow.wait_blocking();
             flow.sent(chunk.len());
@@ -541,7 +544,13 @@ fn local_open_sync<R: Runtime>(
             m.take();
         }
         // Kalan çıktının akması için kısa süre bekle; arka planda süreç PTY'yi açık tutsa bile sekme sonsuza kadar asılı kalmasın.
-        let _ = done_rx.recv_timeout(std::time::Duration::from_millis(300));
+        // PTY kapandıysa (EOF) kuyruktaki çıktı ekrana ulaşana dek beklenir: çıkış iletisi son çıktıdan önce görünmesin.
+        let wait = std::time::Duration::from_millis(300);
+        if eof_rx.recv_timeout(wait).is_ok() {
+            let _ = done_rx.recv();
+        } else {
+            let _ = done_rx.recv_timeout(wait);
+        }
         term::finished(&app, &term_id, code);
     });
 
@@ -880,6 +889,53 @@ mod tests {
             // Kayıt silinir: sızan oturum kalmaz.
             assert!(term_write(app.state(), id.clone(), "x".into()).is_err());
             assert!(term_resize(app.state(), id, 80, 24).is_err());
+        }
+
+        // Büyük çıktının sonu, terminal bitti sayılmadan (finished: kayıt silinir, term-exit) ekrana ulaşır.
+        #[test]
+        fn pty_exit_after_large_output_keeps_order() {
+            use tauri::Manager;
+            let app = mock_app();
+            let exits = collect(&app, "term-exit");
+            let out: Out = Arc::default();
+            let sink = out.clone();
+            let handle = app.handle().clone();
+            let id_slot: Arc<Mutex<String>> = Arc::default();
+            let ack_id = id_slot.clone();
+            let late: Arc<Mutex<usize>> = Arc::default();
+            let late_sink = late.clone();
+            let on_data = Channel::new(move |body| {
+                if let InvokeResponseBody::Raw(b) = body {
+                    // Yavaş ekran: kuyrukta kalan çıktının akışı 300 ms'lik kapanış bekleyişinden uzun sürsün.
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                    let id = ack_id.lock().unwrap().clone();
+                    let terms = handle.state::<crate::term::Terminals>();
+                    if !id.is_empty() && !terms.contains(&id) {
+                        *late_sink.lock().unwrap() += b.len();
+                    }
+                    sink.lock().unwrap().extend_from_slice(&b);
+                    crate::term::term_ack(terms, id, b.len());
+                }
+                Ok(())
+            });
+            let id = local_open_sync(
+                app.handle().clone(),
+                Some(test_shell()),
+                None,
+                80,
+                24,
+                on_data,
+            )
+            .unwrap();
+            *id_slot.lock().unwrap() = id.clone();
+            send(
+                &app,
+                &id,
+                "yes 0123456789abcdef | head -c 6000000; echo SON-''ISARET; exit 0",
+            );
+            wait_event(&app, &exits, "termId", &id);
+            assert!(text(&out).contains("SON-ISARET"));
+            assert_eq!(*late.lock().unwrap(), 0, "çıkıştan sonra gelen bayt");
         }
 
         #[test]
