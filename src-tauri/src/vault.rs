@@ -32,8 +32,6 @@ const EXTERNAL_CHANGED: &str = "err.vault.externalChanged";
 
 /// Kasa açık mı: IPC koruması (lib.rs) her çağrıda Argon2 sırasında tutulan kasa kilidini beklemesin diye ayrı tutulur.
 static UNLOCKED: AtomicBool = AtomicBool::new(false);
-/// Bu süreçte kasa en az bir kez kilitlendiyse hatırlanan anahtarla açma kapanır (yalnız uygulama açılışında).
-static LOCKED_IN_SESSION: AtomicBool = AtomicBool::new(false);
 
 pub fn is_unlocked() -> bool {
     UNLOCKED.load(Ordering::SeqCst)
@@ -574,6 +572,8 @@ pub struct Vault {
     /// Yeni anahtarlar için parametreler (açarken dosya başlığındakiler kullanılır)
     kdf: Kdf,
     open: Option<Unlocked>,
+    /// Elle veya otomatik kilitten sonra bu oturumda ana parola gerekir.
+    locked_in_session: bool,
     fails: u32,
     /// Son okunan/yazılan `vault.xaxa` değişiklik zamanı (Syncthing/Nextcloud dış değişiklik birleştirmesi için).
     last_mtime: Option<std::time::SystemTime>,
@@ -603,6 +603,7 @@ impl Vault {
             data_dir,
             kdf,
             open: None,
+            locked_in_session: false,
             fails: 0,
             last_mtime: None,
         }
@@ -828,8 +829,20 @@ impl Vault {
         Ok(self.open.as_ref().ok_or(LOCKED)?.sealer.key.clone())
     }
 
+    fn require_startup_unlock(&self) -> CmdResult<()> {
+        if self.locked_in_session {
+            return Err("err.vault.passwordRequired".into());
+        }
+        Ok(())
+    }
+
+    fn unlock_remembered(&mut self, key: &[u8; 32]) -> CmdResult<()> {
+        self.require_startup_unlock()?;
+        self.unlock_with_key(key)
+    }
+
     fn lock(&mut self) {
-        LOCKED_IN_SESSION.store(true, Ordering::SeqCst);
+        self.locked_in_session = true;
         self.set_open(None);
     }
 
@@ -1170,13 +1183,11 @@ pub async fn vault_remember(enabled: bool) -> CmdResult<()> {
 /// Hatırlanan anahtarla açar. Anahtar yoksa err.vault.rememberMissing; geçersizse silinir ve err.vault.rememberStale.
 #[tauri::command]
 pub async fn vault_unlock_remembered() -> CmdResult<()> {
-    // Elle/otomatik kilitten sonra ana parola gerekir: açık oturumdaki anahtarlık tek tıkla kilidi aşmasın.
-    if LOCKED_IN_SESSION.load(Ordering::SeqCst) {
-        return Err("err.vault.passwordRequired".into());
-    }
     tokio::task::spawn_blocking(|| {
+        vault()?.require_startup_unlock()?;
         let key = keychain::load()?.ok_or("err.vault.rememberMissing")?;
-        let res = vault()?.unlock_with_key(&key);
+        // Anahtarlık beklenirken kasa kilitlenmiş olabilir. Son kontrol kasa kilidi altında yapılır.
+        let res = vault()?.unlock_remembered(&key);
         if res.as_ref().is_err_and(|e| e == REMEMBER_STALE) {
             keychain::delete()?;
         }
@@ -1372,6 +1383,24 @@ mod tests {
         let new_key = v.key().unwrap();
         v.lock();
         v.unlock_with_key(&new_key).unwrap();
+    }
+
+    #[test]
+    fn remembered_unlock_requires_password_after_session_lock() {
+        let t = temp();
+        let mut original = vault_in(&t);
+        original.create(PW).unwrap();
+        let key = original.key().unwrap();
+
+        let mut restarted = vault_in(&t);
+        restarted.unlock_remembered(&key).unwrap();
+        restarted.lock();
+        assert_eq!(
+            restarted.unlock_remembered(&key).unwrap_err(),
+            "err.vault.passwordRequired"
+        );
+        assert!(!restarted.status().unlocked);
+        restarted.unlock(PW).unwrap();
     }
 
     #[test]

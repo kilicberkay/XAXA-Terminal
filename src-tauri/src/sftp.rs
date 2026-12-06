@@ -167,6 +167,11 @@ pub fn drop_conn(state: &SftpState, conn_id: &str) {
     state.sessions.lock().unwrap().remove(conn_id);
 }
 
+#[cfg(all(test, not(target_os = "macos")))]
+pub(crate) fn has_session_slot(state: &SftpState, conn_id: &str) -> bool {
+    state.sessions.lock().unwrap().contains_key(conn_id)
+}
+
 fn remove_cell_if_same(st: &SftpState, conn_id: &str, cell: &Arc<OnceCell<Arc<SftpSession>>>) {
     let mut map = st.sessions.lock().unwrap();
     if map.get(conn_id).is_some_and(|cur| Arc::ptr_eq(cur, cell)) {
@@ -268,21 +273,12 @@ pub(crate) async fn session(
         })
         .await
         .cloned();
-    match res {
-        Ok(s) => {
-            if let Err(e) = ssh.handle(conn_id) {
-                remove_cell_if_same(st, conn_id, &cell);
-                return Err(e);
-            }
-            Ok(s)
-        }
-        Err(e) => {
-            if cell.get().is_none() {
-                remove_cell_if_same(st, conn_id, &cell);
-            }
-            Err(e)
-        }
+    if let Err(e) = ssh.handle(conn_id) {
+        remove_cell_if_same(st, conn_id, &cell);
+        return Err(e);
     }
+    // Başlatma hatasında bekleyen çağrılar aynı hücre üzerinden yeniden dener.
+    res
 }
 
 pub(crate) fn sftp_err(e: SftpError) -> String {
@@ -1013,15 +1009,16 @@ pub async fn sftp_write_text(
 }
 
 pub(crate) async fn write_file(s: &SftpSession, path: String, data: &[u8]) -> CmdResult<()> {
-    write_via_temp(s, &path, &mut &data[..], None).await
+    write_via_temp(s, &path, &mut &data[..], None, None).await
 }
 
 pub(crate) async fn write_stream<R: AsyncRead + Unpin>(
     s: &SftpSession,
     path: &str,
     src: &mut R,
+    limit: u64,
 ) -> CmdResult<()> {
-    write_via_temp(s, path, src, None).await
+    write_via_temp(s, path, src, None, Some(limit)).await
 }
 
 pub(crate) async fn write_reviewed_text(
@@ -1031,7 +1028,14 @@ pub(crate) async fn write_reviewed_text(
     baseline: &str,
     draft: &str,
 ) -> CmdResult<()> {
-    write_via_temp(s, path, &mut draft.as_bytes(), Some((target, baseline))).await
+    write_via_temp(
+        s,
+        path,
+        &mut draft.as_bytes(),
+        Some((target, baseline)),
+        None,
+    )
+    .await
 }
 
 #[derive(Clone, Copy, Default)]
@@ -1121,6 +1125,7 @@ async fn write_via_temp<R: AsyncRead + Unpin>(
     path: &str,
     src: &mut R,
     expected: Option<(&str, &str)>,
+    limit: Option<u64>,
 ) -> CmdResult<()> {
     let (target, meta) = write_target(s, path).await?;
     if expected.is_some_and(|(original_target, _)| original_target != target) {
@@ -1149,9 +1154,11 @@ async fn write_via_temp<R: AsyncRead + Unpin>(
 
     let mut f = match tmp_open {
         Ok(f) => f,
-        // Mevcut dosyada klasöre yazma izni yoksa (dosyaya varsa) doğrudan yerinde (TRUNCATE) yazmaya düş.
+        // Tam içeriği bellekte bulunan metinlerde klasöre yazma izni yoksa yerinde yazmaya izin ver.
         Err(SftpError::Status(st))
-            if meta.existed && st.status_code == StatusCode::PermissionDenied =>
+            if limit.is_none()
+                && meta.existed
+                && st.status_code == StatusCode::PermissionDenied =>
         {
             if let Some((_, baseline)) = expected
                 && (s.canonicalize(path).await.map_err(sftp_err)? != target
@@ -1171,7 +1178,16 @@ async fn write_via_temp<R: AsyncRead + Unpin>(
     };
 
     let result = async {
-        tokio::io::copy(src, &mut f).await.map_err(io_err)?;
+        if let Some(limit) = limit {
+            let bytes = tokio::io::copy(&mut src.take(limit.saturating_add(1)), &mut f)
+                .await
+                .map_err(io_err)?;
+            if bytes > limit {
+                return Err("err.editor.tooBig".into());
+            }
+        } else {
+            tokio::io::copy(src, &mut f).await.map_err(io_err)?;
+        }
         f.shutdown().await.map_err(io_err)?;
         if meta.perms.is_some() {
             // umask izinleri kısmış olabilir; SETSTAT desteklemeyen sunucularda (Windows/FAT) yazım düşmesin.
@@ -1200,6 +1216,7 @@ async fn write_via_temp<R: AsyncRead + Unpin>(
     }
     .await;
     if result.is_err() {
+        let _ = f.shutdown().await;
         let _ = s.remove_file(tmp.as_str()).await;
     }
     result
@@ -1526,8 +1543,24 @@ pub async fn sftp_download(
                     {
                         let remote_mtime = s.metadata(rp.as_str()).await.ok().and_then(|rm| rm.mtime);
                         if same_mtime(file_mtime_secs(&m), remote_mtime) {
-                            add_shared_progress(&app, &id_owned, &done, &last, total, size, &rp);
-                            return Ok(());
+                            let transfers = app.state::<SftpState>();
+                            let check = Progress {
+                                app: &app,
+                                id: &id_owned,
+                                state: state.clone(),
+                                limit: &transfers.down_limit,
+                                total,
+                                done: 0,
+                                last: Instant::now(),
+                            };
+                            if completed_contents_match(
+                                tokio::fs::File::open(&lp).await.ok(),
+                                s.open(rp.as_str()).await.ok(),
+                                size, &check, true,
+                            ).await? {
+                                add_shared_progress(&app, &id_owned, &done, &last, total, size, &rp);
+                                return Ok(());
+                            }
                         }
                     }
                     let part = lp.with_file_name(format!(".xaxa-{}.part", Uuid::new_v4()));
@@ -1617,7 +1650,12 @@ pub async fn sftp_download(
                         && m.len() == *size
                     {
                         let remote_mtime = s.metadata(rp.as_str()).await.ok().and_then(|rm| rm.mtime);
-                        if same_mtime(file_mtime_secs(&m), remote_mtime) {
+                        if same_mtime(file_mtime_secs(&m), remote_mtime)
+                            && completed_contents_match(
+                                tokio::fs::File::open(lp).await.ok(), s.open(rp.as_str()).await.ok(),
+                                *size, &prog, true,
+                            ).await?
+                        {
                             prog.done += *size;
                             prog.emit(rp);
                             continue;
@@ -1645,16 +1683,24 @@ pub async fn sftp_download(
                     if !meta.is_file() {
                         return Err("err.fs.invalidPath".into());
                     }
-                    let mut options = tokio::fs::OpenOptions::new();
-                    options.write(true);
-                    // Uzak dosya duraklatmadan sonra değiştiyse parça baştan yazılır.
-                    if resume && meta.len() <= *size && same_mtime(saved_mtime, remote_mtime) {
+                    if resume
+                        && meta.len() <= *size
+                        && same_mtime(saved_mtime, remote_mtime)
+                        && let Ok(mut file) = tokio::fs::OpenOptions::new()
+                            .read(true).write(true).open(&part).await
+                        && saved_prefix_matches(&mut file, &mut src, meta.len(), &prog, true).await?
+                    {
                         offset = meta.len();
-                        options.append(true);
+                        file.seek(std::io::SeekFrom::Start(offset)).await.map_err(io_err)?;
+                        file
                     } else {
-                        options.truncate(true);
+                        tokio::fs::OpenOptions::new()
+                            .write(true)
+                            .truncate(true)
+                            .open(&part)
+                            .await
+                            .map_err(io_err)?
                     }
-                    options.open(&part).await.map_err(io_err)?
                 } else {
                     let file = create_part(&part).await.map_err(io_err)?;
                     owned = true;
@@ -1854,8 +1900,24 @@ pub async fn sftp_upload(
                         && m.len() == size
                         && same_mtime(local_mtime, m.mtime)
                     {
-                        add_shared_progress(&app, &id_owned, &done, &last, total, size, &current);
-                        return Ok(());
+                        let transfers = app.state::<SftpState>();
+                        let check = Progress {
+                            app: &app,
+                            id: &id_owned,
+                            state: state.clone(),
+                            limit: &transfers.up_limit,
+                            total,
+                            done: 0,
+                            last: Instant::now(),
+                        };
+                        if completed_contents_match(
+                            s.open(target.as_str()).await.ok(),
+                            tokio::fs::File::open(&lp).await.ok(),
+                            size, &check, false,
+                        ).await? {
+                            add_shared_progress(&app, &id_owned, &done, &last, total, size, &current);
+                            return Ok(());
+                        }
                     }
                     let part = sibling(&target, ".xaxa-", &format!("{}.part", Uuid::new_v4()));
                     let attrs = FileAttributes {
@@ -1983,6 +2045,10 @@ pub async fn sftp_upload(
                 && m.is_regular()
                 && m.len() == *size
                 && same_mtime(local_mtime, m.mtime)
+                && completed_contents_match(
+                    s.open(target.as_str()).await.ok(), tokio::fs::File::open(lp).await.ok(),
+                    *size, &prog, false,
+                ).await?
             {
                 prog.done += *size;
                 prog.emit(&current);
@@ -2144,6 +2210,10 @@ pub async fn sftp_remote_copy(
                 && m.is_regular()
                 && m.len() == *size
                 && same_mtime(src_mtime, m.mtime)
+                && completed_contents_match(
+                    dst_s.open(target.as_str()).await.ok(), src_s.open(sp).await.ok(),
+                    *size, &prog, false,
+                ).await?
             {
                 prog.done += *size;
                 prog.emit(sp);
@@ -2256,6 +2326,49 @@ where
     Ok(Some(copied))
 }
 
+async fn saved_prefix_matches(
+    mut existing: impl AsyncRead + Unpin,
+    source: &mut (impl AsyncRead + Unpin),
+    size: u64,
+    prog: &Progress<'_>,
+    downloading: bool,
+) -> CmdResult<bool> {
+    let mut sink = tokio::io::sink();
+    let mut valid = true;
+    let matched = copy_prefix(
+        &mut existing,
+        source,
+        &mut sink,
+        size,
+        prog,
+        downloading,
+        &mut valid,
+    )
+    .await?;
+    let exact = matched.is_some() && existing.read(&mut [0]).await.map_err(io_err)? == 0;
+    prog.check()?;
+    Ok(exact)
+}
+
+/// Boyut ve zaman damgası eşitliği yalnızca karşılaştırmaya aday dosyaları belirler.
+async fn completed_contents_match(
+    existing: Option<impl AsyncRead + Unpin>,
+    source: Option<impl AsyncRead + Unpin>,
+    size: u64,
+    prog: &Progress<'_>,
+    downloading: bool,
+) -> CmdResult<bool> {
+    let (Some(existing), Some(mut source)) = (existing, source) else {
+        return Ok(false);
+    };
+    if !saved_prefix_matches(existing, &mut source, size, prog, downloading).await? {
+        return Ok(false);
+    }
+    let equal = source.read(&mut [0]).await.map_err(io_err)? == 0;
+    prog.check()?;
+    Ok(equal)
+}
+
 /// Uzak dosya geçici parçaya yazılır; son değiştirmeye kadar mevcut hedef yerinde kalır.
 #[allow(clippy::too_many_arguments)]
 async fn upload_file<S: AsyncRead + tokio::io::AsyncSeek + Unpin>(
@@ -2288,22 +2401,24 @@ async fn upload_file<S: AsyncRead + tokio::io::AsyncSeek + Unpin>(
                     if !meta.is_regular() {
                         return Err("err.fs.invalidPath".into());
                     }
-                    // Kaynak duraklatmadan sonra değiştiyse parça baştan yazılır.
-                    let flags =
-                        if resume && meta.len() <= size && same_mtime(kept_mtime, local_mtime) {
-                            offset = meta.len();
-                            OpenFlags::WRITE
-                        } else {
-                            OpenFlags::TRUNCATE | OpenFlags::WRITE
-                        };
-                    let mut f = s
-                        .open_with_flags(part.as_str(), flags)
-                        .await
-                        .map_err(sftp_err)?;
-                    f.seek(std::io::SeekFrom::Start(offset))
-                        .await
-                        .map_err(io_err)?;
-                    f
+                    if resume
+                        && meta.len() <= size
+                        && same_mtime(kept_mtime, local_mtime)
+                        && let Ok(mut f) = s
+                            .open_with_flags(part.as_str(), OpenFlags::READ | OpenFlags::WRITE)
+                            .await
+                        && saved_prefix_matches(&mut f, src, meta.len(), prog, false).await?
+                    {
+                        offset = meta.len();
+                        f.seek(std::io::SeekFrom::Start(offset))
+                            .await
+                            .map_err(io_err)?;
+                        f
+                    } else {
+                        s.open_with_flags(part.as_str(), OpenFlags::TRUNCATE | OpenFlags::WRITE)
+                            .await
+                            .map_err(sftp_err)?
+                    }
                 }
                 Err(_) => {
                     // Önceki .part dosyası sunucuda artık yoksa temiz bir geçici parça ile baştan başla.

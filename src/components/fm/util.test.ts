@@ -66,6 +66,7 @@ describe("fm/util", () => {
 
   it("boyut, port, loopback", () => {
     expect(formatSize(512)).toBe("512 B");
+    expect(formatSize(1000, "de")).toBe("1.000 B");
     expect(formatSize(1536)).toBe("1.5 KiB");
     expect(formatSize(5 * 1024 * 1024)).toBe("5.0 MiB");
     expect(formatSize(1536, "tr")).toBe("1,5 KiB");

@@ -439,6 +439,44 @@ describe("otomatik yeniden bağlanma", () => {
     expect(a.prompt.current).toBeNull();
   });
 
+  it("ortak SSH ve SFTP sekmeleri aynı anda bir kez yeniden bağlanır", async () => {
+    const pending = deferred<ConnectResult>();
+    const sshTab = await connectedTab(() => pending.promise);
+    await a.openProfile(prof("p1"), "sftp");
+    const filesTab = tab();
+    expect(filesTab.connId).toBe(sshTab.connId);
+    a.handleSshClosed({ connId: "c1", reason: "EOF" });
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(sshTab.connecting).toBe(true);
+
+    const manual = a.connectTab(filesTab);
+    await settle();
+    expect(attempts()).toBe(1);
+    pending.resolve({ status: "connected", connId: "c2" });
+    await manual;
+    await settle();
+    expect(sshTab.connId).toBe("c2");
+    expect(filesTab.connId).toBe("c2");
+    expect(a.io.of("ssh_disconnect")).not.toContainEqual({ connId: "c2" });
+  });
+
+  it("yeniden bağlanırken erken kapanan oturumdan sonra sıradaki denemeye geçer", async () => {
+    const pending = deferred<ConnectResult>();
+    const t = await connectedTab(() => pending.promise);
+    a.handleSshClosed({ connId: "c1", reason: "EOF" });
+    await vi.advanceTimersByTimeAsync(2000);
+    a.handleSshClosed({ connId: "c2", reason: "EOF" });
+    pending.resolve({ status: "connected", connId: "c2" });
+    await settle();
+    expect(t.connId).toBe("c1");
+    expect(t.reconnect?.attempt).toBe(2);
+
+    a.io.handlers.ssh_connect = () => ({ status: "connected", connId: "c3" });
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(t.connId).toBe("c3");
+    expect(t.reconnect).toBeNull();
+  });
+
   it("deneme sürerken connecting; başarıda bölmeler yeniden açılır", async () => {
     const d = deferred<ConnectResult>();
     const t = await connectedTab(() => d.promise);

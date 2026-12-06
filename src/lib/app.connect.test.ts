@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearMocks } from "@tauri-apps/api/mocks";
 import type { ConnectRequest, ConnectResult, Profile } from "./api";
-import { disposeApp, loadApp, settle, type AppCtx } from "./test-utils";
+import { deferred, disposeApp, loadApp, settle, type AppCtx } from "./test-utils";
 
 let a: AppCtx;
 
@@ -67,12 +67,47 @@ afterEach(async () => {
 });
 
 describe("connected", () => {
+  it("kapanan FTP sekmesi yeniden bağlanır ve eski kapanış olayı yeni oturumu etkilemez", async () => {
+    a.io.handlers.ftp_connect = () => "ftp1";
+    a.io.handlers.ftp_disconnect = () => null;
+    await a.openProfile({ ...jump, protocol: "ftp", port: 21 });
+    const tab = a.app.tabs[0]!;
+    expect(a.tabStatus(tab)).toBe("connected");
+
+    const closed = { connId: "ftp1", reason: "err.sftp.timeout" };
+    a.handleFtpClosed(closed);
+    expect(a.tabStatus(tab)).toBe("closed");
+    expect(a.toasts).toHaveLength(1);
+
+    a.io.handlers.ftp_connect = () => "ftp2";
+    await a.connectFtpTab(tab);
+    a.handleFtpClosed(closed);
+    expect(tab.connId).toBe("ftp2");
+    expect(a.tabStatus(tab)).toBe("connected");
+    expect(a.toasts).toHaveLength(1);
+  });
+
   it("doğrudan bağlanır; ilk istekte gizli bilgi yok", async () => {
     script([connected]);
     expect(await a.connectSsh(base({ secret: "sızmasın", saveSecret: true, jumpSecret: "x" }), "Sunucu")).toBe("c1");
     expect(reqs()).toEqual([base()]);
     expect(a.prompt.current).toBeNull();
     expect(a.io.of("profiles_list")).toEqual([]);
+  });
+
+  it("bağlantı yanıtından önce kapanan oturumu canlı göstermez", async () => {
+    const opening = deferred<ConnectResult>();
+    a.io.handlers.ssh_connect = () => opening.promise;
+    a.quickConnect("u@h");
+    await settle();
+    expect(reqs()).toHaveLength(1);
+
+    a.handleSshClosed({ connId: "c1", reason: "EOF" });
+    opening.resolve(connected);
+    await settle();
+
+    expect(a.app.connections.c1).toBeUndefined();
+    expect(a.app.tabs.some((tab) => tab.connId === "c1")).toBe(false);
   });
 });
 
@@ -221,6 +256,21 @@ describe("needInteractive (2FA)", () => {
     await reply({ type: "interactive" }, null);
     expect(await p).toBeNull();
     await settle();
+    expect(a.io.of("ssh_auth_cancel")).toEqual([{ pendingId: "pd1" }]);
+  });
+
+  it("kapanan sekmeye geç gelen doğrulama isteğini iptal eder", async () => {
+    const opening = deferred<ConnectResult>();
+    a.io.handlers.ssh_connect = () => opening.promise;
+    a.quickConnect("u@h");
+    await settle();
+    const tab = a.app.tabs.at(-1)!;
+    a.closeTab(tab.id);
+
+    opening.resolve(ask("pd1"));
+    await settle();
+
+    expect(a.prompt.current).toBeNull();
     expect(a.io.of("ssh_auth_cancel")).toEqual([{ pendingId: "pd1" }]);
   });
 

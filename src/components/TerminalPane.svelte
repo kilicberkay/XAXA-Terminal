@@ -598,7 +598,24 @@
         e.preventDefault(); // tarayıcının kendi yapıştırması ikinci kez yazmasın
         return false;
       });
-      t.onData((d) => sendInput(pane, d));
+      // xterm'in genel onData olayı hem kullanıcı girdisini hem terminal yanıtını taşır.
+      // Kilitli sürüm, kullanıcı girdisini hemen öncesinde onUserInput ile işaretler.
+      const core = (t as unknown as {
+        _core?: { coreService?: { onUserInput?: (fn: () => void) => { dispose(): void } } };
+      })._core?.coreService;
+      let userInput = false;
+      core?.onUserInput?.(() => { userInput = true; });
+      t.onData((data) => {
+        const broadcast = userInput;
+        userInput = false;
+        if (!disposed) sendInput(pane, data, broadcast);
+      });
+      t.onBinary((data) => {
+        if (!disposed && pane.termId && !pane.connecting) {
+          const bytes = Array.from(data, (byte) => byte.charCodeAt(0));
+          void api.termWriteRaw(pane.termId, bytes).catch(() => {});
+        }
+      });
       // OSC 7 (file://host/yol): uzak kabuğun klasörü dosya panelince izlenir; yerel sekmelerde şimdilik yok
       if (isSsh)
         t.parser.registerOscHandler(7, (data) => {
@@ -715,19 +732,20 @@
       // Bölmenin bağlantısı kuruluyor: kabuk bağlantı bitince (bileşen yeniden kurulunca) açılır
       if (pane.connecting) return;
       const src = pane.source;
+      const size = { cols: t.cols, rows: t.rows };
       try {
         const id =
           src?.kind === "local"
-            ? await api.localOpen(src.shell, null, t.cols, t.rows, out)
+            ? await api.localOpen(src.shell, null, size.cols, size.rows, out)
             : src?.kind === "ssh"
-              ? await api.sshOpenShell(src.connId, t.cols, t.rows, out)
+              ? await api.sshOpenShell(src.connId, size.cols, size.rows, out)
               : tab.kind === "ssh"
-                ? await api.sshOpenShell(tab.connId!, t.cols, t.rows, out)
+                ? await api.sshOpenShell(tab.connId!, size.cols, size.rows, out)
                 : tab.kind === "serial" && tab.serial
                   ? await api.serialOpen(tab.serial.port, tab.serial.baud, out)
                   : tab.kind === "telnet" && tab.telnet
-                    ? await api.telnetOpen(tab.telnet.host, tab.telnet.port, t.cols, t.rows, out)
-                    : await api.localOpen(tab.shell, null, t.cols, t.rows, out);
+                    ? await api.telnetOpen(tab.telnet.host, tab.telnet.port, size.cols, size.rows, out)
+                    : await api.localOpen(tab.shell, null, size.cols, size.rows, out);
         if (disposed) {
           api.termClose(id).catch(() => {});
           return;
@@ -738,7 +756,7 @@
         earlyOut = null;
         for (const chunk of buffered) t.write(chunk);
         if (!src && tab.kind === "ssh") runStartupCommand(tab, id);
-        sent = { cols: t.cols, rows: t.rows };
+        sent = size;
         refit(); // açılış sırasında boyut değiştiyse
       } catch (e) {
         if (disposed) return;

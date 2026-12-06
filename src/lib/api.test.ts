@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearMocks } from "@tauri-apps/api/mocks";
 import { Channel } from "@tauri-apps/api/core";
-import { api, onExternalEdit, onForwardClosed, onSshClosed, onTermExit, onTransferProgress, onVaultLocked, type ConnectRequest, type ForwardSpec, type FtpConnectRequest, type ProfileInput, type Snippet } from "./api";
+import { api, onExternalEdit, onForwardClosed, onFtpClosed, onSshClosed, onTermExit, onTransferProgress, onVaultLocked, type ConnectRequest, type ForwardSpec, type FtpConnectRequest, type ProfileInput, type Snippet } from "./api";
 import { ipc } from "./test-utils";
 
 let io: ReturnType<typeof ipc>;
@@ -67,6 +67,7 @@ const cases: Case[] = [
   ["totpCode", ["p1"], "totp_code", { profileId: "p1" }],
   ["localShells", [], "local_shells", {}],
   ["termWrite", ["t1", "ls\r"], "term_write", { termId: "t1", data: "ls\r" }],
+  ["termWriteRaw", ["t1", [0x7f, 0xff]], "term_write_raw", { termId: "t1", data: [0x7f, 0xff] }],
   ["termResize", ["t1", 80, 24], "term_resize", { termId: "t1", cols: 80, rows: 24 }],
   ["termClose", ["t1"], "term_close", { termId: "t1" }],
   ["sshConnect", [req], "ssh_connect", { req }],
@@ -203,6 +204,7 @@ describe("olaylar", () => {
   it.each([
     ["term-exit", onTermExit, { termId: "t1", code: 0 }],
     ["ssh-closed", onSshClosed, { connId: "c1", reason: "EOF" }],
+    ["ftp-closed", onFtpClosed, { connId: "c1", reason: "err.sftp.timeout" }],
     ["transfer-progress", onTransferProgress, { transferId: "x", done: 1, total: 2, current: "/a" }],
     ["forward-closed", onForwardClosed, { forwardId: "f1", error: null }],
     ["external-edit", onExternalEdit, { editId: "e", connId: "c", remotePath: "/a", status: "opened", message: null }],

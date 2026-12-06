@@ -39,14 +39,18 @@
   const addr = (host: string, port: number | null) => `${host.includes(":") ? `[${host}]` : host}:${port}`;
   const labelOf = (id: string) => connections.find((c) => c.connId === id)?.label ?? t("forwards.closedConnection", { id: id.slice(0, 8) });
 
+  let request = 0;
   async function load() {
+    const current = ++request;
     try {
-      forwards = await api.forwardList();
+      const result = await api.forwardList();
+      if (current !== request) return;
+      forwards = result;
       loadError = null;
     } catch (e) {
-      loadError = errorText(e);
+      if (current === request) loadError = errorText(e);
     } finally {
-      loaded = true;
+      if (current === request) loaded = true;
     }
   }
 
@@ -151,6 +155,7 @@
     );
     return () => {
       destroyed = true;
+      request++;
       unlisten?.();
     };
   });

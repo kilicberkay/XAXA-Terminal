@@ -31,6 +31,16 @@ export class Terminal {
   lastKey?: KeyboardEvent;
   private keyHandler?: (e: KeyboardEvent) => boolean;
   private dataHandlers: ((d: string) => void)[] = [];
+  private binaryHandlers: ((d: string) => void)[] = [];
+  private inputHandlers: (() => void)[] = [];
+  _core = {
+    coreService: {
+      onUserInput: (handler: () => void) => {
+        this.inputHandlers.push(handler);
+        return disposable;
+      },
+    },
+  };
   private selectionHandlers: (() => void)[] = [];
   private oscHandlers = new Map<number, (data: string) => boolean>();
   parser = {
@@ -53,6 +63,10 @@ export class Terminal {
   }
   onData(h: (d: string) => void) {
     this.dataHandlers.push(h);
+    return disposable;
+  }
+  onBinary(h: (d: string) => void) {
+    this.binaryHandlers.push(h);
     return disposable;
   }
   onSelectionChange(h: () => void) {
@@ -81,7 +95,14 @@ export class Terminal {
 
   /** Kullanıcı terminale yazıyormuş gibi */
   type(d: string): void {
+    for (const handle of this.inputHandlers) handle();
+    this.reply(d);
+  }
+  reply(d: string): void {
     for (const h of this.dataHandlers) h(d);
+  }
+  reportBinary(d: string): void {
+    for (const h of this.binaryHandlers) h(d);
   }
   /** Ctrl+Shift+<code> tuşu; dönüş: xterm'in tuşu işleyip işlemeyeceği */
   pressCtrlShift(code: string): boolean {

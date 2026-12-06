@@ -19,9 +19,11 @@ const MAX_DISKS: usize = 8;
 /// Sabit komut (kullanıcı girdisi içermez). Kullanıcının giriş kabuğu fish/csh olabileceği için
 /// her şey `sh -c` içinde çalışır; bölümler `@@ad` satırlarıyla ayrılır. Kapsayıcılarda kök (`/`) overlay
 /// olabilir: overlay bağlamalarından yalnızca `/` alınır.
-/// shortcut: yalnızca Linux /proc; macOS/BSD sunucularda "err.stats.failed" döner, gerekirse işletim sistemine göre komut eklenir.
+/// ponytail: Linux /proc ile sınırlı. Sınır: diğer işletim sistemleri. Yükseltme: başka bir uzak sistem için istatistik desteği istendiğinde.
 /// shortcut: `df -l -x` GNU'ya özgü (ağ bağlamalarında takılmayı önler); BusyBox vb.'de yalnızca `/` gösterilir.
-const STATS_CMD: &str = "env LC_ALL=C sh -c 'echo @@host; cat /proc/sys/kernel/hostname; \
+const STATS_CMD: &str = "env LC_ALL=C sh -c 'if [ ! -r /proc/stat ]; then \
+case \"$(uname -s 2>/dev/null)\" in Linux|\"\") ;; *) echo @@unsupported; exit 0 ;; esac; fi; \
+echo @@host; cat /proc/sys/kernel/hostname; \
 echo @@load; cat /proc/loadavg; echo @@uptime; cat /proc/uptime; \
 echo @@mem; grep -E \"^(MemTotal|MemAvailable|MemFree|Buffers|Cached):\" /proc/meminfo; \
 echo @@cores; nproc 2>/dev/null || grep -c ^processor /proc/cpuinfo; echo @@stat; head -n 1 /proc/stat; \
@@ -102,7 +104,7 @@ pub async fn ssh_stats(
     let _ = tokio::time::timeout(TIMEOUT, ch.close()).await;
     let out = out.map_err(|_| timed_out())??;
 
-    let (mut stats, sample) = parse_stats(&String::from_utf8_lossy(&out)).ok_or(FAILED)?;
+    let (mut stats, sample) = decode_stats(&out)?;
     let mut prev = st.prev.lock().unwrap();
     if let Some(p) = prev.get(&conn_id) {
         apply_rates(&mut stats, p, &sample);
@@ -112,6 +114,14 @@ pub async fn ssh_stats(
         prev.insert(conn_id, sample);
     }
     Ok(stats)
+}
+
+fn decode_stats(out: &[u8]) -> CmdResult<(ServerStats, Sample)> {
+    let text = String::from_utf8_lossy(out);
+    if text.trim() == "@@unsupported" {
+        return Err("err.stats.unsupported".into());
+    }
+    parse_stats(&text).ok_or_else(|| FAILED.into())
 }
 
 /// Yalnızca stdout okunur; stderr atlanır.
@@ -521,6 +531,8 @@ tmpfs               1609180       32   1609148       1% /run/user/1000
 
     #[test]
     fn rejects_non_linux() {
+        assert!(decode_stats(b"@@unsupported\n").is_err_and(|err| err == "err.stats.unsupported"));
+        assert!(decode_stats(b"").is_err_and(|err| err == FAILED));
         assert!(parse_stats("").is_none());
         assert!(parse_stats("@@load\ncat: /proc/loadavg: No such file\n").is_none());
         assert!(parse_stats(&OUT.replace("@@stat\ncpu ", "@@stat\nxyz ")).is_none());

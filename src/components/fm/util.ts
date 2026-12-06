@@ -107,15 +107,14 @@ const sizeFmtCache = new Map<string, Intl.NumberFormat>();
 
 /** locale: ondalık ayırıcı için (tr: "1,5 KiB"); birimler IEC kısaltması olarak her dilde aynı kalır */
 export function formatSize(n: number, locale = "en"): string {
-  if (n < 1024) return `${n} B`;
-  const units = ["KiB", "MiB", "GiB", "TiB"];
+  const units = ["B", "KiB", "MiB", "GiB", "TiB"];
   let v = n;
-  let u = -1;
-  do {
+  let u = 0;
+  while (v >= 1024 && u < units.length - 1) {
     v /= 1024;
     u++;
-  } while (v >= 1024 && u < units.length - 1);
-  const digits = v < 10 ? 1 : 0;
+  }
+  const digits = u > 0 && v < 10 ? 1 : 0;
   const key = `${locale}:${digits}`;
   let fmt = sizeFmtCache.get(key);
   if (!fmt) {

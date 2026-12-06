@@ -132,12 +132,12 @@ describe("Home", () => {
   });
 
   it("son kullanılan kartında varsayılan olmayan portu gösterir", () => {
-    app.profiles = [{ ...prof("a", "alfa", "a.example"), port: 2222 }, prof("b", "beta", "b.example")];
+    app.profiles = [{ ...prof("a", "alfa", "2001:db8::1"), port: 2222 }, prof("b", "beta", "b.example")];
     app.recent = ["a", "b"];
     render(Home);
     const items = within(recentSection()).getAllByRole("button");
     expect(items.map((b) => b.textContent?.replace(/\s+/g, " ").trim())).toEqual([
-      "alfa root@a.example:2222",
+      "alfa root@[2001:db8::1]:2222",
       "beta root@b.example",
     ]);
   });

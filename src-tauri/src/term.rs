@@ -76,6 +76,15 @@ pub fn term_write(terms: State<'_, Terminals>, term_id: String, data: String) ->
 }
 
 #[tauri::command(async)]
+pub fn term_write_raw(
+    terms: State<'_, Terminals>,
+    term_id: String,
+    data: Vec<u8>,
+) -> CmdResult<()> {
+    terms.get(&term_id)?.write(&data)
+}
+
+#[tauri::command(async)]
 pub fn term_resize(
     terms: State<'_, Terminals>,
     term_id: String,
@@ -227,6 +236,8 @@ mod tests {
         term_write(app.state(), id.clone(), "ls -la\r".into()).unwrap();
         term_write(app.state(), id.clone(), "ğ".into()).unwrap();
         assert_eq!(*fake.written.lock().unwrap(), "ls -la\rğ".as_bytes());
+        term_write_raw(app.state(), id.clone(), vec![0x7f, 0x9d, 0xff]).unwrap();
+        assert!(fake.written.lock().unwrap().ends_with(&[0x7f, 0x9d, 0xff]));
         assert!(other.written.lock().unwrap().is_empty());
 
         term_resize(app.state(), id.clone(), 120, 40).unwrap();
@@ -256,6 +267,7 @@ mod tests {
     fn unknown_session_errors() {
         let app = mock_app();
         assert!(term_write(app.state(), "yok".into(), "x".into()).is_err());
+        assert!(term_write_raw(app.state(), "yok".into(), vec![0xff]).is_err());
         assert!(term_resize(app.state(), "yok".into(), 80, 24).is_err());
         term_close(app.state(), "yok".into()).unwrap();
     }

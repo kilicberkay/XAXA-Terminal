@@ -8,6 +8,7 @@
   let { connId, active }: { connId: string; active: boolean } = $props();
 
   const INTERVAL = 5000;
+  const MAX_RETRY_INTERVAL = 60_000;
   const HISTORY = 30;
   const SPARK_W = 48;
   const SPARK_H = 14;
@@ -16,7 +17,7 @@
   let stats = $state<ServerStats | null>(null);
   /** Son CPU örnekleri (çizgi grafik için) */
   let history = $state<number[]>([]);
-  /** İlk çağrı başarısız (ör. Linux olmayan sunucu): connId değişene kadar gizli ve sessiz */
+  /** Sunucu istatistik komutunu desteklemediğini bildirdiyse yeni bağlantıyı bekle. */
   let unsupported = $state(false);
   let visible = $state(document.visibilityState === "visible");
   let expanded = $state(false);
@@ -41,7 +42,7 @@
     const id = connId;
     let stopped = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    let initialFails = 0;
+    let retryIn = INTERVAL;
 
     async function tick() {
       // Önceki istek hâlâ sürüyorsa (ör. sekme hızla gizlenip açıldı) üst üste binmesin
@@ -52,19 +53,19 @@
       try {
         const s = await req;
         if (stopped) return;
-        initialFails = 0;
+        retryIn = INTERVAL;
         stats = s;
         if (s.cpu !== null) history = [...history, s.cpu].slice(-HISTORY);
       } catch (e) {
         if (stopped) return;
-        if (!stats) {
-          // Bağlantı yeni kurulmuşken tek bir geçici hata çubuğu kalıcı gizlemesin
-          if (++initialFails >= 3) {
-            unsupported = true;
-            return;
-          }
+        if (e === "err.stats.unsupported") {
+          unsupported = true;
+          return;
         }
         console.warn("Sunucu durumu alınamadı:", e);
+        timer = setTimeout(tick, retryIn);
+        retryIn = Math.min(retryIn * 2, MAX_RETRY_INTERVAL);
+        return;
       }
       timer = setTimeout(tick, INTERVAL);
     }
@@ -81,17 +82,17 @@
   );
   /** Dile göre yüzde: tr "%42", en "42%" */
   const pct = (v: number, d = 0) => fmtNumber(v / 100, { style: "percent", minimumFractionDigits: d, maximumFractionDigits: d });
-  const UNITS = ["B", "KB", "MB", "GB", "TB"];
+  const UNITS = ["B", "KiB", "MiB", "GiB", "TiB"];
   const unitOf = (n: number) => Math.min(UNITS.length - 1, Math.max(0, Math.floor(Math.log(n) / Math.log(1024))));
   const inUnit = (n: number, u: number, d: number) => fmt[u === 0 ? 0 : d].format(n / 1024 ** u);
-  /** "1,2 MB/s"; 100 ve üstü tam sayı */
+  /** "1,2 MiB/s"; 100 ve üstü tam sayı */
   const rate = (n: number | null) => {
     if (n === null) return "—";
     const u = unitOf(n);
     const v = n / 1024 ** u;
     return `${fmt[u === 0 || v >= 100 ? 0 : 1].format(v)} ${UNITS[u]}/s`;
   };
-  /** "5,47 / 15,31 GB": iki değer toplamın biriminde */
+  /** "5,47 / 15,31 GiB": iki değer toplamın biriminde */
   const pair = (used: number, total: number) => {
     const u = unitOf(total);
     return `${inUnit(used, u, 2)} / ${inUnit(total, u, 2)} ${UNITS[u]}`;

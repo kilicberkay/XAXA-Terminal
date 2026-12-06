@@ -40,6 +40,10 @@ pub struct Opts {
     pub key_then_otp: bool,
     /// Anahtar kabul edilince ek olarak parola istenir (istemcinin desteklemediği kısmi başarı).
     pub key_then_password: bool,
+    pub reject_shell: bool,
+    pub reject_first_sftp_request: bool,
+    pub reject_first_forward_cancel: bool,
+    pub forward_cancel_gate: Option<Arc<Semaphore>>,
     pub gate: Option<Arc<Gate>>,
 }
 
@@ -50,6 +54,7 @@ pub struct Gate {
     pub stalled: Notify,
     /// Kapatılınca (`close`) bekleme biter ve bir daha beklenmez.
     pub open: Semaphore,
+    pub first_write_offset: AtomicU64,
 }
 
 pub enum GateAt {
@@ -65,6 +70,7 @@ impl Gate {
             at,
             stalled: Notify::new(),
             open: Semaphore::new(0),
+            first_write_offset: AtomicU64::new(u64::MAX),
         })
     }
 
@@ -302,6 +308,9 @@ impl server::Handler for Conn {
         channel: ChannelId,
         session: &mut Session,
     ) -> Result<(), Self::Error> {
+        if self.opts.reject_shell {
+            return session.channel_failure(channel);
+        }
         let Some(ch) = self.channels.remove(&channel) else {
             return session.channel_failure(channel);
         };
@@ -369,6 +378,9 @@ impl server::Handler for Conn {
         name: &str,
         session: &mut Session,
     ) -> Result<(), Self::Error> {
+        if name == "sftp" && std::mem::take(&mut self.opts.reject_first_sftp_request) {
+            return session.channel_failure(channel);
+        }
         match self.channels.remove(&channel) {
             Some(ch) if name == "sftp" => {
                 session.channel_success(channel)?;
@@ -434,6 +446,12 @@ impl server::Handler for Conn {
         port: u32,
         _session: &mut Session,
     ) -> Result<bool, Self::Error> {
+        if let Some(gate) = self.opts.forward_cancel_gate.take() {
+            let _ = gate.acquire().await;
+        }
+        if std::mem::take(&mut self.opts.reject_first_forward_cancel) {
+            return Ok(false);
+        }
         let task = self.forwards.remove(&(address.to_string(), port));
         if let Some(t) = &task {
             t.abort();
@@ -734,6 +752,14 @@ impl russh_sftp::server::Handler for SftpFs {
         self.gate(Some(offset)).await;
         let file = self.files.get(&key(&handle)).ok_or(StatusCode::Failure)?;
         write_at(file, &data, offset).map_err(io)?;
+        if let Some(gate) = &self.gate {
+            let _ = gate.first_write_offset.compare_exchange(
+                u64::MAX,
+                offset,
+                Ordering::Relaxed,
+                Ordering::Relaxed,
+            );
+        }
         Ok(ok(id))
     }
 

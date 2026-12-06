@@ -1,6 +1,6 @@
 //! SSH bağlantıları: host anahtarı doğrulama (kasadaki known_hosts), kimlik doğrulama
 //! (parola / anahtar / agent / keyboard-interactive, 2FA), çok seviyeli ProxyJump ve kabuk kanalları.
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -604,18 +604,25 @@ impl client::Handler for Client {
                     .await;
                 return;
             };
-            let conn = tokio::time::timeout(
-                Duration::from_secs(15),
-                tokio::net::TcpStream::connect((dest_host.as_str(), dest_port)),
-            )
-            .await;
+            let conn = tokio::select! {
+                biased;
+                _ = async { let _ = cancel.wait_for(|closed| *closed).await; } => {
+                    reply.reject(russh::ChannelOpenFailure::AdministrativelyProhibited).await;
+                    return;
+                }
+                conn = tokio::time::timeout(
+                    Duration::from_secs(15),
+                    tokio::net::TcpStream::connect((dest_host.as_str(), dest_port)),
+                ) => conn,
+            };
             match conn {
                 Ok(Ok(mut sock)) => {
                     reply.accept().await;
                     let mut ch = channel.into_stream();
                     tokio::select! {
+                        biased;
+                        _ = cancel.wait_for(|closed| *closed) => {}
                         _ = tokio::io::copy_bidirectional(&mut sock, &mut ch) => {}
-                        _ = cancel.changed() => {}
                     }
                 }
                 _ => {
@@ -2025,6 +2032,7 @@ async fn shell_reader(
     app: AppHandle,
     id: String,
     mut r: ChannelReadHalf,
+    mut early: VecDeque<ChannelMsg>,
     on_data: Channel,
     close_tx: tokio::sync::watch::Sender<bool>,
 ) {
@@ -2047,7 +2055,12 @@ async fn shell_reader(
     loop {
         tokio::select! {
             biased;
-            msg = r.wait() => match msg {
+            msg = async {
+                match early.pop_front() {
+                    Some(msg) => Some(msg),
+                    None => r.wait().await,
+                }
+            } => match msg {
                 Some(ChannelMsg::Data { data }) | Some(ChannelMsg::ExtendedData { data, .. }) => {
                     buf.extend_from_slice(&data);
                     if buf.len() >= FLUSH_MAX_BYTES {
@@ -2090,6 +2103,32 @@ async fn shell_reader(
     term::finished(&app, &id, code);
 }
 
+/// Russh isteği sıraya alır. Sunucunun kararı ayrı bir kanal iletisiyle gelir.
+async fn wait_channel_reply(
+    channel: &mut russh::Channel<Msg>,
+    mut early: Option<&mut VecDeque<ChannelMsg>>,
+) -> Result<(), russh::Error> {
+    while let Some(msg) = channel.wait().await {
+        match msg {
+            ChannelMsg::Success => return Ok(()),
+            ChannelMsg::Failure => return Err(russh::Error::RequestDenied),
+            ChannelMsg::Close => break,
+            ChannelMsg::Data { .. }
+            | ChannelMsg::ExtendedData { .. }
+            | ChannelMsg::ExitStatus { .. }
+            | ChannelMsg::ExitSignal { .. } => {
+                let out = early.as_deref_mut().ok_or(russh::Error::WrongChannel)?;
+                if out.len() >= 128 {
+                    return Err(russh::Error::Pending);
+                }
+                out.push_back(msg);
+            }
+            _ => {}
+        }
+    }
+    Err(russh::Error::HUP)
+}
+
 #[tauri::command]
 pub async fn ssh_open_shell(
     app: AppHandle,
@@ -2108,12 +2147,14 @@ pub async fn ssh_open_shell(
         (c.target.clone(), c.forward_agent)
     };
     // Sunucu yanıt vermezse (keepalive kapalıyken sonsuza dek) komut asılı kalmasın.
+    let deadline = tokio::time::Instant::now() + CONNECT_TIMEOUT;
+    let mut channel = tokio::time::timeout_at(deadline, handle.channel_open_session())
+        .await
+        .map_err(|_| "err.ssh.timeout".to_string())?
+        .map_err(|e| crate::err!("err.ssh.channel", error = e))?;
+    let mut early = VecDeque::new();
     let setup = async {
-        let channel = handle
-            .channel_open_session()
-            .await
-            .map_err(|e| crate::err!("err.ssh.channel", error = e))?;
-        if let Err(e) = channel
+        channel
             .request_pty(
                 true,
                 "xterm-256color",
@@ -2124,22 +2165,29 @@ pub async fn ssh_open_shell(
                 &[(russh::Pty::IUTF8, 1)],
             )
             .await
-        {
-            let _ = channel.close().await;
-            return Err(crate::err!("err.ssh.pty", error = e));
-        }
+            .map_err(|e| crate::err!("err.ssh.pty", error = e))?;
+        wait_channel_reply(&mut channel, Some(&mut early))
+            .await
+            .map_err(|e| crate::err!("err.ssh.pty", error = e))?;
         if forward_agent {
-            let _ = channel.agent_forward(true).await;
+            // İsteğe bağlı agent yönlendirmesi kabuk açılışını bekletmez.
+            let _ = channel.agent_forward(false).await;
         }
-        if let Err(e) = channel.request_shell(true).await {
-            let _ = channel.close().await;
-            return Err(crate::err!("err.term.shell", error = e));
-        }
-        Ok(channel)
+        channel
+            .request_shell(true)
+            .await
+            .map_err(|e| crate::err!("err.term.shell", error = e))?;
+        wait_channel_reply(&mut channel, Some(&mut early))
+            .await
+            .map_err(|e| crate::err!("err.term.shell", error = e))
     };
-    let channel = tokio::time::timeout(CONNECT_TIMEOUT, setup)
+    let result = tokio::time::timeout_at(deadline, setup)
         .await
-        .map_err(|_| "err.ssh.timeout".to_string())??;
+        .unwrap_or_else(|_| Err("err.ssh.timeout".into()));
+    if let Err(e) = result {
+        drop(channel.into_stream()); // Russh, akış bırakılınca kanal kapatma isteğini gönderir.
+        return Err(e);
+    }
 
     let (read, write) = channel.split();
     let (data_tx, data_rx) = mpsc::channel(1024);
@@ -2160,6 +2208,7 @@ pub async fn ssh_open_shell(
         app,
         id.clone(),
         read,
+        early,
         on_data,
         close_for_reader,
     ));
@@ -2169,20 +2218,27 @@ pub async fn ssh_open_shell(
 /// sftp.rs bunu kullanır: bağlantı üzerinde yeni bir oturum kanalı açıp "sftp" alt sistemini ister.
 pub async fn open_sftp_channel(state: &SshState, conn_id: &str) -> CmdResult<russh::Channel<Msg>> {
     let handle = state.handle(conn_id)?;
-    let setup = async {
-        let ch = handle
-            .channel_open_session()
-            .await
-            .map_err(|e| crate::err!("err.sftp.channel", error = e))?;
-        if let Err(e) = ch.request_subsystem(true, "sftp").await {
-            let _ = ch.close().await;
-            return Err(crate::err!("err.sftp.subsystem", error = e));
-        }
-        Ok(ch)
-    };
-    tokio::time::timeout(CONNECT_TIMEOUT, setup)
+    let deadline = tokio::time::Instant::now() + CONNECT_TIMEOUT;
+    let mut ch = tokio::time::timeout_at(deadline, handle.channel_open_session())
         .await
         .map_err(|_| "err.ssh.timeout".to_string())?
+        .map_err(|e| crate::err!("err.sftp.channel", error = e))?;
+    let setup = async {
+        ch.request_subsystem(true, "sftp")
+            .await
+            .map_err(|e| crate::err!("err.sftp.subsystem", error = e))?;
+        wait_channel_reply(&mut ch, None)
+            .await
+            .map_err(|e| crate::err!("err.sftp.subsystem", error = e))
+    };
+    let result = tokio::time::timeout_at(deadline, setup)
+        .await
+        .unwrap_or_else(|_| Err("err.ssh.timeout".into()));
+    if let Err(e) = result {
+        drop(ch.into_stream());
+        return Err(e);
+    }
+    Ok(ch)
 }
 
 /// Gerçek SSH sunucusuna karşı uçtan uca testler (bkz. src-tauri/tests/e2e). macOS'ta Tauri olay döngüsü
