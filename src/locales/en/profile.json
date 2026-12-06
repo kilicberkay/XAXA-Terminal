@@ -73,5 +73,9 @@
   "profile.tunnelDestPort": "Target port",
   "profile.removeTunnel": "Remove tunnel",
   "profile.addTunnel": "Add tunnel",
-  "profile.tunnelsHelp": "Started automatically when the SSH terminal connects. -L: local port to a target via the server; -R: server port to a target on this computer; -D: SOCKS5 proxy."
+  "profile.tunnelsHelp": "Started automatically when the SSH terminal connects. -L: local port to a target via the server; -R: server port to a target on this computer; -D: SOCKS5 proxy.",
+  "profile.forwardAgent": "Forward SSH agent (-A)",
+  "profile.compression": "Compression (-C)",
+  "profile.keepaliveSecs": "KeepAlive interval (seconds)",
+  "profile.keepaliveHelp": "Empty = 30s default, 0 = disabled, 5–3600s."
 }

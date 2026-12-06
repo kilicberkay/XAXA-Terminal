@@ -88,5 +88,10 @@
   "settings.shortcutEditorSave": "保存文件",
   "settings.shortcutEditorFind": "在文件中查找",
   "settings.shortcutOpenLink": "在浏览器中打开终端里的链接",
-  "settings.shortcutZoomPane": "最大化 / 还原当前聚焦的窗格"
+  "settings.shortcutZoomPane": "最大化 / 还原当前聚焦的窗格",
+  "settings.osc52Clipboard": "OSC 52 剪贴板 (tmux / vim)",
+  "settings.osc52.off": "关闭（推荐）",
+  "settings.osc52.write": "仅写入（从远程复制）",
+  "settings.osc52.readwrite": "读取和写入",
+  "settings.osc52ClipboardHelp": "允许 tmux 或 neovim 等远程终端应用复制到本地剪贴板。"
 }

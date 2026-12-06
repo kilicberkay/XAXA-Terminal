@@ -73,5 +73,9 @@
   "profile.tunnelDestPort": "目标端口",
   "profile.tunnelInvalid": "每个隧道都需要有效的端口；-L 和 -R 还需要目标主机和端口",
   "profile.tunnels": "已保存的隧道",
-  "profile.tunnelsHelp": "SSH 终端连接时自动启动。-L：经服务器将本地端口转发到目标；-R：将服务器端口转发到本机上的目标；-D：SOCKS5 代理。"
+  "profile.tunnelsHelp": "SSH 终端连接时自动启动。-L：经服务器将本地端口转发到目标；-R：将服务器端口转发到本机上的目标；-D：SOCKS5 代理。",
+  "profile.forwardAgent": "转发 SSH 代理 (-A)",
+  "profile.compression": "压缩 (-C)",
+  "profile.keepaliveSecs": "KeepAlive 间隔（秒）",
+  "profile.keepaliveHelp": "留空 = 默认 30 秒，0 = 禁用，5–3600 秒。"
 }

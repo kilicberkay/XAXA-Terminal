@@ -210,40 +210,54 @@ fn unseal(magic: &[u8; 8], bytes: &[u8], password: &str, bad: &str) -> CmdResult
 }
 
 /// Anahtar parola yerine hazır verilebilir (OS anahtarlığında hatırlanan kasa anahtarı).
-fn unseal_with(
+fn unseal_checked(
     magic: &[u8; 8],
     bytes: &[u8],
     key_for: impl FnOnce(&[u8], Kdf) -> CmdResult<Zeroizing<[u8; 32]>>,
     bad: &str,
-) -> CmdResult<(Sealer, Payload)> {
-    if bytes.len() < 9 || &bytes[..8] != magic || bytes[8] != FORMAT_VERSION {
-        return Err(UNKNOWN_FORMAT.into());
+) -> Result<(Sealer, Payload), (String, bool)> {
+    if bytes.len() < 9 || &bytes[..8] != magic {
+        return Err((UNKNOWN_FORMAT.into(), true));
+    }
+    if bytes[8] != FORMAT_VERSION {
+        // Daha yeni/farklı sürüm dosyası bozuk değildir; eski .bak yedeğine sessizce dönülmez.
+        return Err((UNKNOWN_FORMAT.into(), false));
     }
     if bytes.len() < HEADER_LEN + TAG_LEN {
-        return Err(UNKNOWN_FORMAT.into());
+        return Err((UNKNOWN_FORMAT.into(), true));
     }
     let (header, ciphertext) = bytes.split_at(HEADER_LEN);
     let u32_at = |i: usize| u32::from_le_bytes([header[i], header[i + 1], header[i + 2], header[i + 3]]);
     let kdf = Kdf { m: u32_at(9), t: u32_at(13), p: u32_at(17) };
     let kdf_ok = if magic == EXPORT_MAGIC { kdf.sane_import() } else { kdf.sane() };
     if !kdf_ok {
-        return Err(UNKNOWN_FORMAT.into());
+        return Err((UNKNOWN_FORMAT.into(), true));
     }
     let mut salt = [0u8; SALT_LEN];
     salt.copy_from_slice(&header[21..21 + SALT_LEN]);
     let mut nonce = [0u8; NONCE_LEN];
     nonce.copy_from_slice(&header[21 + SALT_LEN..]);
 
-    let key = key_for(&salt, kdf).map_err(|_| bad.to_string())?;
+    let key = key_for(&salt, kdf).map_err(|_| (bad.to_string(), false))?;
     let mut buf = Zeroizing::new(ciphertext.to_vec());
-    cipher(&key)?
+    cipher(&key)
+        .map_err(|e| (e, false))?
         .decrypt_in_place(&XNonce::from(nonce), header, &mut *buf)
-        .map_err(|_| bad.to_string())?;
-    let payload: Payload = serde_json::from_slice(&buf).map_err(|_| "err.vault.payload".to_string())?;
+        .map_err(|_| (bad.to_string(), false))?;
+    let payload: Payload = serde_json::from_slice(&buf).map_err(|_| ("err.vault.payload".to_string(), true))?;
     if payload.version != PAYLOAD_VERSION {
-        return Err(UNKNOWN_FORMAT.into());
+        return Err((UNKNOWN_FORMAT.into(), false));
     }
     Ok((Sealer { key, kdf, salt }, payload))
+}
+
+fn unseal_with(
+    magic: &[u8; 8],
+    bytes: &[u8],
+    key_for: impl FnOnce(&[u8], Kdf) -> CmdResult<Zeroizing<[u8; 32]>>,
+    bad: &str,
+) -> CmdResult<(Sealer, Payload)> {
+    unseal_checked(magic, bytes, key_for, bad).map_err(|(e, _)| e)
 }
 
 fn check_password(password: &str) -> CmdResult<()> {
@@ -361,9 +375,10 @@ fn merge(d: &mut Payload, incoming: &Payload) -> usize {
             continue;
         }
         let mut p = p.clone();
-        // İçe aktarılan profillerde otomatik çalışan komut ve tüneller güvenlik için temizlenir.
+        // İçe aktarılan profillerde otomatik çalışan komut, tüneller ve agent yönlendirme güvenlik için temizlenir.
         p.startup_command = None;
         p.tunnels.clear();
+        p.forward_agent = false;
         if profiles::validate(&mut p).is_err() || !seen.insert(p.id.clone()) {
             continue;
         }
@@ -424,7 +439,22 @@ fn merge(d: &mut Payload, incoming: &Payload) -> usize {
                         || existing_plain.iter().any(|p| crate::ssh::matches_hashed_host(h, p))
                 } else {
                     let hl = h.to_ascii_lowercase();
+                    let user_known = if let Some(rest) = hl.strip_prefix('[')
+                        && let Some((host, port_str)) = rest.split_once("]:")
+                        && let Ok(port) = port_str.parse::<u16>()
+                    {
+                        russh::keys::known_hosts::known_host_keys(host, port)
+                            .map(|v| !v.is_empty())
+                            .unwrap_or(false)
+                    } else if !hl.contains('*') && !hl.contains('?') {
+                        russh::keys::known_hosts::known_host_keys(&hl, 22)
+                            .map(|v| !v.is_empty())
+                            .unwrap_or(false)
+                    } else {
+                        false
+                    };
                     existing_plain.contains(&hl)
+                        || user_known
                         || existing_hashed.iter().any(|eh| crate::ssh::matches_hashed_host(eh, &hl))
                         || ((h.contains('*') || h.contains('?')) && has_existing_hosts)
                 }
@@ -565,15 +595,16 @@ impl Vault {
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Err("err.vault.notFound".into()),
             Err(e) => return Err(crate::err!("err.vault.read", error = e)),
         };
-        let res = match unseal(VAULT_MAGIC, &bytes, password, WRONG_PASSWORD) {
-            Err(ref e) if e == UNKNOWN_FORMAT || e == "err.vault.payload" => {
+        let res = match unseal_checked(VAULT_MAGIC, &bytes, |salt, kdf| derive(password, salt, kdf), WRONG_PASSWORD) {
+            Err((e, true)) => {
                 if let Ok(bak) = fs::read(self.backup_path()) {
                     unseal(VAULT_MAGIC, &bak, password, WRONG_PASSWORD)
                 } else {
-                    Err(e.clone())
+                    Err(e)
                 }
             }
-            other => other,
+            Err((e, false)) => Err(e),
+            Ok(v) => Ok(v),
         };
         match res {
             Ok((sealer, data)) => {
@@ -598,15 +629,16 @@ impl Vault {
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Err("err.vault.notFound".into()),
             Err(e) => return Err(crate::err!("err.vault.read", error = e)),
         };
-        let res = match unseal_with(VAULT_MAGIC, &bytes, |_, _| Ok(Zeroizing::new(*key)), REMEMBER_STALE) {
-            Err(ref e) if e == UNKNOWN_FORMAT || e == "err.vault.payload" => {
+        let res = match unseal_checked(VAULT_MAGIC, &bytes, |_, _| Ok(Zeroizing::new(*key)), REMEMBER_STALE) {
+            Err((e, true)) => {
                 if let Ok(bak) = fs::read(self.backup_path()) {
                     unseal_with(VAULT_MAGIC, &bak, |_, _| Ok(Zeroizing::new(*key)), REMEMBER_STALE)
                 } else {
-                    Err(e.clone())
+                    Err(e)
                 }
             }
-            other => other,
+            Err((e, false)) => Err(e),
+            Ok(v) => Ok(v),
         };
         let (sealer, data) = res?;
         self.open = Some(Unlocked { sealer, data });
@@ -661,10 +693,11 @@ impl Vault {
         for p in [self.path(), self.backup_path()] {
             if p.exists() {
                 let mut archived = p.as_os_str().to_os_string();
-                archived.push(format!(".reset-{stamp}"));
-                let _ = fs::rename(&p, &archived);
-                if p.exists() {
-                    remove_if_exists(&p)?;
+                archived.push(format!(".reset-{stamp}-{}", uuid::Uuid::new_v4().simple()));
+                if let Err(e) = fs::rename(&p, &archived)
+                    && e.kind() != io::ErrorKind::NotFound
+                {
+                    return Err(crate::err!("err.vault.write", error = e));
                 }
             }
         }

@@ -11,5 +11,6 @@
   "fmChmod.octal": "Oktal",
   "fmChmod.help": "Kotak centang dan nilai oktal saling memperbarui.",
   "fmChmod.invalid": "Masukkan nilai oktal 3 atau 4 digit (mis. 755).",
-  "fmChmod.apply": "Terapkan"
+  "fmChmod.apply": "Terapkan",
+  "fmChmod.recursive": "Terapkan secara rekursif ke subfolder dan berkas"
 }

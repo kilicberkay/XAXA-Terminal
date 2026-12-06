@@ -15,5 +15,6 @@
   "fmMenu.newFile": "ملف جديد",
   "fmMenu.compress": "ضغط (.tar.gz)",
   "fmMenu.extractHere": "استخراج هنا",
-  "fmMenu.preview": "معاينة"
+  "fmMenu.preview": "معاينة",
+  "fmMenu.showLinkTarget": "إظهار هدف الرابط"
 }

@@ -54,5 +54,8 @@
   "fmEditor.wrap": "Wrap",
   "fmEditor.reviewCopied": "Copied",
   "fmEditor.reviewDiscardTitle": "Discard local draft without saving to server",
-  "fmEditor.reviewNoChanges": "No changes detected yet"
+  "fmEditor.reviewNoChanges": "No changes detected yet",
+  "fmEditor.conflict": "This file changed on the server since you opened it. Reload or overwrite?",
+  "fmEditor.reload": "Reload",
+  "fmEditor.overwrite": "Overwrite"
 }

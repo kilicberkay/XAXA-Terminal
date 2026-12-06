@@ -57,17 +57,24 @@ afterEach(() => {
 });
 
 describe("checkNow", () => {
-  it("30 sn zaman aşımıyla denetler; bulunan sürüm saklanır ve tekrar sorulmaz", async () => {
+  it("30 sn zaman aşımıyla denetler; bulunan sürüm saklanır ve sonraki denetimde yeni sürüm kontrol edilir", async () => {
     // gerçek Update bir sınıf örneği: $state onu vekile sarmaz
-    const u = new (class {
+    const close = vi.fn().mockResolvedValue(undefined);
+    const u1 = new (class {
       version = "2.0.0";
+      close = close;
     })() as unknown as Update;
-    h.check.mockResolvedValue(u);
-    expect(await m.checkNow()).toBe(u);
+    const u2 = new (class {
+      version = "2.1.0";
+    })() as unknown as Update;
+    h.check.mockResolvedValueOnce(u1).mockResolvedValueOnce(u2);
+    expect(await m.checkNow()).toBe(u1);
     expect(h.check).toHaveBeenCalledWith({ timeout: 30_000 });
-    expect(m.updates.available).toBe(u);
-    expect(await m.checkNow()).toBe(u);
-    expect(h.check).toHaveBeenCalledOnce();
+    expect(m.updates.available).toBe(u1);
+    expect(await m.checkNow()).toBe(u2);
+    expect(m.updates.available).toBe(u2);
+    expect(close).toHaveBeenCalledOnce();
+    expect(h.check).toHaveBeenCalledTimes(2);
   });
 
   it("yeni sürüm yoksa null; checking denetim süresince true", async () => {

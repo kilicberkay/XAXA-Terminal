@@ -52,5 +52,8 @@
   "fmEditor.wrap": "Satır kaydır",
   "fmEditor.reviewCopied": "Kopyalandı",
   "fmEditor.reviewDiscardTitle": "Sunucuya kaydetmeden yerel taslağı sil",
-  "fmEditor.reviewNoChanges": "Henüz değişiklik algılanmadı"
+  "fmEditor.reviewNoChanges": "Henüz değişiklik algılanmadı",
+  "fmEditor.conflict": "Dosya siz açtıktan sonra sunucuda değişti. Yeniden yükle veya üzerine yaz?",
+  "fmEditor.reload": "Yeniden yükle",
+  "fmEditor.overwrite": "Üzerine yaz"
 }

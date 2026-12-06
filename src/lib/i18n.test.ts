@@ -103,4 +103,21 @@ describe("sözlük bütünlüğü", () => {
       if (typeof en[k] === "object") expect(d[k], `${l}: ${k}`).toHaveProperty("other");
     }
   });
+
+  it("koddaki tüm sabit i18n anahtarları en sözlüğünde tanımlıdır", () => {
+    const srcFiles = import.meta.glob<string>(["../**/*.ts", "../**/*.svelte", "!../**/*.test.ts"], {
+      eager: true,
+      query: "?raw",
+      import: "default",
+    });
+    const re = /\b(?:t|tr|tFallback|label)\(\s*"([a-zA-Z0-9_]+\.[a-zA-Z0-9_.]+)"/g;
+    const missing: string[] = [];
+    for (const [file, content] of Object.entries(srcFiles)) {
+      for (const m of content.matchAll(re)) {
+        const key = m[1];
+        if (!(key in en)) missing.push(`${file}: ${key}`);
+      }
+    }
+    expect(missing).toEqual([]);
+  });
 });

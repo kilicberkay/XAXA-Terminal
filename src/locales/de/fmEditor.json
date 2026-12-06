@@ -54,5 +54,8 @@
   "fmEditor.wrap": "Umbruch",
   "fmEditor.reviewCopied": "Kopiert",
   "fmEditor.reviewDiscardTitle": "Lokalen Entwurf verwerfen, ohne auf dem Server zu speichern",
-  "fmEditor.reviewNoChanges": "Noch keine Änderungen erkannt"
+  "fmEditor.reviewNoChanges": "Noch keine Änderungen erkannt",
+  "fmEditor.conflict": "Diese Datei wurde auf dem Server geändert. Neu laden oder überschreiben?",
+  "fmEditor.reload": "Neu laden",
+  "fmEditor.overwrite": "Überschreiben"
 }

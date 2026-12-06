@@ -451,6 +451,8 @@ pub(crate) struct Client {
     known_hosts: Arc<str>,
     is_jump: bool,
     forward_agent: bool,
+    /// Uzak port yönlendirme (-R) için eşzamanlı bağlantı sınırı.
+    remote_fwd_sem: Arc<tokio::sync::Semaphore>,
     /// Anahtar reddedilirse ssh_connect'e iletilir: (anahtar, değişmişse önceki parmak izi).
     rejected: Arc<Mutex<Option<RejectedKey>>>,
 }
@@ -483,10 +485,15 @@ impl client::Handler for Client {
             reply.reject(russh::ChannelOpenFailure::AdministrativelyProhibited).await;
             return Ok(());
         }
+        let Ok(permit) = self.remote_fwd_sem.clone().try_acquire_owned() else {
+            reply.reject(russh::ChannelOpenFailure::ResourceShortage).await;
+            return Ok(());
+        };
         let app = self.app.clone();
         let conn_id = self.conn_id.clone();
         let connected_address = connected_address.to_string();
         tokio::spawn(async move {
+            let _permit = permit;
             let target = app
                 .state::<forward::ForwardState>()
                 .lookup_remote_wait(&conn_id, &connected_address, connected_port)
@@ -801,6 +808,7 @@ impl Hop {
             known_hosts: known_hosts.clone(),
             is_jump: self.label == HOP_JUMP,
             forward_agent: self.label != HOP_JUMP && forward_agent,
+            remote_fwd_sem: Arc::new(tokio::sync::Semaphore::new(128)),
             rejected: rejected.clone(),
         };
         let keepalive_interval = match keepalive_secs {
@@ -809,6 +817,31 @@ impl Hop {
             None => Some(KEEPALIVE),
         };
         let mut preferred = russh::Preferred::default();
+        // OpenSSH uyumlu HostKeyAlgorithms önceliği: known_hosts'ta kayıtlı algoritmaları öne al
+        // (ECDSA kayıtlıyken sunucunun Ed25519 sunup sahte MITM uyarısı vermesini önler).
+        let mut known_algos: Vec<russh::keys::Algorithm> = stored_keys(known_hosts, &self.host, self.port)
+            .into_iter()
+            .map(|k| k.algorithm())
+            .collect();
+        if known_algos.is_empty()
+            && let Ok(user_keys) = russh::keys::known_hosts::known_host_keys(&self.host, self.port)
+        {
+            known_algos = user_keys.into_iter().map(|(_, k)| k.algorithm()).collect();
+        }
+        if !known_algos.is_empty() {
+            let mut ordered: Vec<russh::keys::Algorithm> = Vec::new();
+            for a in known_algos {
+                if !ordered.contains(&a) {
+                    ordered.push(a);
+                }
+            }
+            for a in preferred.key.iter() {
+                if !ordered.contains(a) {
+                    ordered.push(a.clone());
+                }
+            }
+            preferred.key = std::borrow::Cow::Owned(ordered);
+        }
         if compression {
             preferred.compression = std::borrow::Cow::Borrowed(&[
                 russh::compression::ZLIB_LEGACY,
@@ -1009,7 +1042,7 @@ async fn connect(app: &AppHandle, mut req: ConnectRequest, asker: &mut Asker) ->
             auth: p.auth,
             key_path: p.key_path,
             profile_id: Some(id),
-            secret: jump_secret.take(),
+            secret: None,
             label: HOP_JUMP,
         };
         jumps.push(hop.validated().map_err(Stop::Fail).map_err(on_jump)?);
@@ -1017,9 +1050,17 @@ async fn connect(app: &AppHandle, mut req: ConnectRequest, asker: &mut Asker) ->
     jumps.reverse(); // en dış atlama sunucusu ilk sırada
 
     // Tüm aşamaların gizli bilgileri ağa çıkmadan hazırlanır (en dıştan içe, sonra hedef).
+    // jump_secret, gizli bilgiye gerçekten ihtiyaç duyan ilk atlama sunucusuna verilir.
     let mut jump_creds = Vec::with_capacity(jumps.len());
     for j in &mut jumps {
-        let (c, _) = j.creds(home.as_deref()).await.map_err(on_jump)?;
+        let c = match j.creds(home.as_deref()).await {
+            Ok((c, _)) => c,
+            Err(Stop::Result(ConnectResult::NeedSecret { .. })) if jump_secret.is_some() => {
+                j.secret = jump_secret.take();
+                j.creds(home.as_deref()).await.map_err(on_jump)?.0
+            }
+            Err(e) => return Err(on_jump(e)),
+        };
         jump_creds.push(c);
     }
     let (creds, to_save) = target.creds(home.as_deref()).await?;
@@ -1171,7 +1212,12 @@ async fn authenticate(
         }
         return Ok(Some(if asked {
             "err.ssh.kiRejected".into()
-        } else if partial_success {
+        } else if partial_success
+            || (password.is_some()
+                && !remaining_methods.is_empty()
+                && !remaining_methods.contains(&MethodKind::Password)
+                && !remaining_methods.contains(&MethodKind::KeyboardInteractive))
+        {
             let names: Vec<&str> = remaining_methods.iter().map(<&str>::from).collect();
             crate::err!("err.ssh.unsupportedAuth", methods = names.join(", "))
         } else {
@@ -1264,8 +1310,8 @@ async fn connect_agent() -> Result<DynAgent, russh::keys::Error> {
     }
 }
 
-#[tauri::command(async)]
-pub fn ssh_trust_host_key(
+#[tauri::command]
+pub async fn ssh_trust_host_key(
     state: State<'_, SshState>,
     host: String,
     port: u16,
@@ -1281,19 +1327,22 @@ pub fn ssh_trust_host_key(
         .get(&pending_key)
         .map(|(_, k)| k.clone())
         .ok_or("err.ssh.noPendingKey")?;
-    vault::known_hosts_update(|text| {
-        if revoked_keys(text, &host, port)
-            .iter()
-            .any(|k| k.key_data() == key.key_data())
-        {
-            return Err("err.ssh.keyMismatch".into());
-        }
-        match host_status(text, &host, port, &key) {
-            HostStatus::Trusted => Ok(None),
-            HostStatus::Changed(_) if !replace => Err("err.ssh.keyMismatch".into()),
-            _ => add_known_host(text, &host, port, &key, replace).map(Some),
-        }
-    })?;
+    blocking(move || {
+        vault::known_hosts_update(|text| {
+            if revoked_keys(text, &host, port)
+                .iter()
+                .any(|k| k.key_data() == key.key_data())
+            {
+                return Err("err.ssh.keyMismatch".into());
+            }
+            match host_status(text, &host, port, &key) {
+                HostStatus::Trusted => Ok(None),
+                HostStatus::Changed(_) if !replace => Err("err.ssh.keyMismatch".into()),
+                _ => add_known_host(text, &host, port, &key, replace).map(Some),
+            }
+        })
+    })
+    .await?;
     state.pending.lock().unwrap().remove(&pending_key);
     Ok(())
 }
@@ -1434,6 +1483,11 @@ async fn shell_reader(
                 Some(ChannelMsg::ExitStatus { exit_status }) => {
                     code = i32::try_from(exit_status).ok();
                 }
+                Some(ChannelMsg::ExitSignal { .. }) => {
+                    if code.is_none() {
+                        code = Some(128);
+                    }
+                }
                 Some(ChannelMsg::Close) | None => break,
                 Some(_) => {}
             },
@@ -1483,7 +1537,7 @@ pub async fn ssh_open_shell(
             rows.max(1).into(),
             0,
             0,
-            &[],
+            &[(russh::Pty::IUTF8, 1)],
         )
         .await
     {

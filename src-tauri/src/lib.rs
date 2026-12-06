@@ -138,7 +138,12 @@ fn open_external_url(url: String) -> types::CmdResult<()> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+        show_main_window(app);
+    }));
+    builder
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
@@ -246,6 +251,7 @@ pub fn run() {
             sftp::transfer_cancel,
             sftp::transfer_pause,
             sftp::transfer_discard,
+            sftp::transfer_rebind_conn,
             sftp::transfer_set_limits,
             forward::forward_start,
             forward::forward_stop,

@@ -62,5 +62,8 @@
   "fmEditor.wrap": "التفاف النص",
   "fmEditor.reviewCopied": "تم النسخ",
   "fmEditor.reviewDiscardTitle": "تجاهل المسودة المحلية دون الحفظ على الخادم",
-  "fmEditor.reviewNoChanges": "لم يتم اكتشاف أي تغييرات بعد"
+  "fmEditor.reviewNoChanges": "لم يتم اكتشاف أي تغييرات بعد",
+  "fmEditor.conflict": "تغيّر هذا الملف على الخادم منذ فتحه. هل تريد إعادة التحميل أم الاستبدال؟",
+  "fmEditor.reload": "إعادة تحميل",
+  "fmEditor.overwrite": "استبدال"
 }

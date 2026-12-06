@@ -15,5 +15,6 @@
   "fmMenu.newFile": "Yeni dosya",
   "fmMenu.preview": "Önizle",
   "fmMenu.compress": "Sıkıştır (.tar.gz)",
-  "fmMenu.extractHere": "Buraya çıkar"
+  "fmMenu.extractHere": "Buraya çıkar",
+  "fmMenu.showLinkTarget": "Bağlantı hedefini göster"
 }

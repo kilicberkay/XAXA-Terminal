@@ -92,6 +92,7 @@ const cases: Case[] = [
   ["transferCancel", ["tr"], "transfer_cancel", { transferId: "tr" }],
   ["transferPause", ["tr"], "transfer_pause", { transferId: "tr" }],
   ["transferDiscard", ["tr"], "transfer_discard", { transferId: "tr" }],
+  ["transferRebindConn", ["c1", "c2"], "transfer_rebind_conn", { oldConnId: "c1", newConnId: "c2" }],
   ["transferSetLimits", [1024, 0], "transfer_set_limits", { downloadBps: 1024, uploadBps: 0 }],
   ["forwardStart", ["c1", spec], "forward_start", { connId: "c1", spec }],
   ["forwardStop", ["f1"], "forward_stop", { forwardId: "f1" }],

@@ -73,5 +73,9 @@
   "profile.tunnelDestPort": "Port cible",
   "profile.tunnelInvalid": "Chaque tunnel nécessite un port valide ; -L et -R nécessitent aussi un hôte et un port cibles",
   "profile.tunnels": "Tunnels enregistrés",
-  "profile.tunnelsHelp": "Démarrés automatiquement lorsque le terminal SSH se connecte. -L : port local vers une cible via le serveur ; -R : port du serveur vers une cible sur cet ordinateur ; -D : proxy SOCKS5."
+  "profile.tunnelsHelp": "Démarrés automatiquement lorsque le terminal SSH se connecte. -L : port local vers une cible via le serveur ; -R : port du serveur vers une cible sur cet ordinateur ; -D : proxy SOCKS5.",
+  "profile.forwardAgent": "Transférer l’agent SSH (-A)",
+  "profile.compression": "Compression (-C)",
+  "profile.keepaliveSecs": "Intervalle KeepAlive (secondes)",
+  "profile.keepaliveHelp": "Vide = 30 s par défaut, 0 = désactivé, 5–3600 s."
 }

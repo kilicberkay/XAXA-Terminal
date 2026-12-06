@@ -88,5 +88,10 @@
   "settings.shortcutEditorSave": "حفظ الملف",
   "settings.shortcutEditorFind": "البحث في الملف",
   "settings.shortcutOpenLink": "فتح الرابط الموجود في الطرفية في المتصفح",
-  "settings.shortcutZoomPane": "تكبير / استعادة الجزء المحدد"
+  "settings.shortcutZoomPane": "تكبير / استعادة الجزء المحدد",
+  "settings.osc52Clipboard": "حافظة OSC 52 (tmux / vim)",
+  "settings.osc52.off": "معطّل (موصى به)",
+  "settings.osc52.write": "كتابة فقط (النسخ من الخادم)",
+  "settings.osc52.readwrite": "قراءة وكتابة",
+  "settings.osc52ClipboardHelp": "يسمح لتطبيقات الطرفية البعيدة مثل tmux أو neovim بالنسخ إلى الحافظة المحلية."
 }

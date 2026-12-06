@@ -88,5 +88,10 @@
   "settings.shortcutEditorSave": "Enregistrer le fichier",
   "settings.shortcutEditorFind": "Rechercher dans le fichier",
   "settings.shortcutOpenLink": "Ouvrir dans le navigateur le lien du terminal",
-  "settings.shortcutZoomPane": "Agrandir / restaurer le volet actif"
+  "settings.shortcutZoomPane": "Agrandir / restaurer le volet actif",
+  "settings.osc52Clipboard": "Presse-papiers OSC 52 (tmux / vim)",
+  "settings.osc52.off": "Désactivé (Recommandé)",
+  "settings.osc52.write": "Écriture seule (copier depuis le serveur)",
+  "settings.osc52.readwrite": "Lecture et écriture",
+  "settings.osc52ClipboardHelp": "Autorise les applications distantes comme tmux ou neovim à copier dans votre presse-papiers local."
 }

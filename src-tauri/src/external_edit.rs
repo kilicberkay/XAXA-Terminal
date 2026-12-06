@@ -411,9 +411,16 @@ async fn upload(app: &AppHandle, info: &EditInfo, local: &Path) -> CmdResult<()>
     if meta.len() > SIZE_LIMIT {
         return Err(TOO_BIG.into());
     }
-    let mut limited = file.take(SIZE_LIMIT);
+    let mut buf = Vec::with_capacity(usize::try_from(meta.len().min(SIZE_LIMIT)).unwrap_or(0));
+    file.take(SIZE_LIMIT + 1)
+        .read_to_end(&mut buf)
+        .await
+        .map_err(io_err)?;
+    if buf.len() as u64 > SIZE_LIMIT {
+        return Err(TOO_BIG.into());
+    }
     let s = sftp::session(&app.state::<SshState>(), &app.state::<SftpState>(), &info.conn_id).await?;
-    sftp::write_stream(&s, &info.remote_path, &mut limited).await
+    sftp::write_file(&s, info.remote_path.clone(), &buf).await
 }
 
 type Stamp = (SystemTime, u64, u64);
