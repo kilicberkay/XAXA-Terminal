@@ -646,6 +646,88 @@ describe("bölmeler", () => {
   });
 });
 
+describe("bölme kaynakları", () => {
+  const debian = { id: "wsl:Debian", name: "Debian", path: "wsl.exe", args: ["-d", "Debian"] };
+
+  it("yerel sekmede başka kabuk: bölmenin kendi kaynağı olur, bağlantı yok", () => {
+    a.openLocal(null);
+    const t = tab();
+    a.launchInNewPane(t, { kind: "local", shell: debian });
+    expect(t.panes).toHaveLength(2);
+    expect(t.panes[1].source).toEqual({ kind: "local", shell: "wsl:Debian", title: "Debian" });
+    expect(t.focusedPane).toBe(t.panes[1].id);
+    expect(a.paneConnId(t, t.panes[1])).toBeNull();
+  });
+
+  it("yerel sekmede SSH bölmesi: bağlanır, bölme kapanınca bağlantı bırakılır", async () => {
+    a.app.profiles = [prof("p1")];
+    a.openLocal(null);
+    const t = tab();
+    a.io.handlers.ssh_connect = () => ({ status: "connected", connId: "c9" });
+    const done = a.launchInNewPane(t, { kind: "ssh", profile: prof("p1") });
+    expect(t.panes[1].connecting).toBe(true);
+    await done;
+    const p = t.panes[1];
+    expect(p).toMatchObject({ connecting: false, source: { kind: "ssh", connId: "c9", profileId: "p1", title: "Sunucu p1" } });
+    expect(a.paneConnId(t, p)).toBe("c9");
+    expect(a.app.connections.c9).toMatchObject({ profileId: "p1", status: "connected" });
+    a.closePane(t, p.id);
+    await settle();
+    expect(a.io.of("ssh_disconnect")).toEqual([{ connId: "c9" }]);
+  });
+
+  it("aynı profil açıksa yeniden bağlanmaz; bağlantı son kullanıcıyla kapanır", async () => {
+    const t = await sshTab();
+    await a.launchInNewPane(t, { kind: "ssh", profile: prof("p1") });
+    expect(a.io.of("ssh_connect")).toHaveLength(1);
+    expect(t.panes[1].source).toMatchObject({ kind: "ssh", connId: "c1" });
+    a.closePane(t, t.panes[0].id);
+    await settle();
+    expect(a.io.of("ssh_disconnect")).toEqual([]);
+    a.closeTab(t.id);
+    await settle();
+    expect(a.io.of("ssh_disconnect")).toEqual([{ connId: "c1" }]);
+  });
+
+  it("bağlantı kurulamazsa yeni bölme kapanır, hata bildirilir", async () => {
+    a.openLocal(null);
+    const t = tab();
+    a.io.handlers.ssh_connect = () => {
+      throw "reddedildi";
+    };
+    await a.launchInNewPane(t, { kind: "ssh", profile: prof("p1") });
+    expect(t.panes).toHaveLength(1);
+    expect(lastToast()?.kind).toBe("error");
+  });
+
+  it("bölmede başka kaynak: kabuk yeniden açılır, eski bağlantı bırakılır", async () => {
+    a.openLocal(null);
+    const t = tab();
+    a.io.handlers.ssh_connect = () => ({ status: "connected", connId: "c9" });
+    await a.launchInNewPane(t, { kind: "ssh", profile: prof("p1") });
+    const p = t.panes[1];
+    const key = p.key;
+    await a.openInPane(t, p, { kind: "local", shell: debian });
+    await settle();
+    expect(p.key).toBe(key + 1);
+    expect(p.source).toMatchObject({ kind: "local", shell: "wsl:Debian" });
+    expect(a.io.of("ssh_disconnect")).toEqual([{ connId: "c9" }]);
+  });
+
+  it("restartPane: kopmuş SSH kaynağında profille yeniden bağlanır", async () => {
+    a.app.profiles = [prof("p1")];
+    a.openLocal(null);
+    const t = tab();
+    a.io.handlers.ssh_connect = () => ({ status: "connected", connId: "c9" });
+    await a.launchInNewPane(t, { kind: "ssh", profile: prof("p1") });
+    a.app.connections.c9.status = "closed";
+    a.io.handlers.ssh_connect = () => ({ status: "connected", connId: "c10" });
+    a.restartPane(t, t.panes[1]);
+    await settle();
+    expect(t.panes[1].source).toMatchObject({ kind: "ssh", connId: "c10" });
+  });
+});
+
 describe("bölme boyutu ve büyütme", () => {
   it("resizePanes komşu sütunları değiştirir, toplam korunur ve en az %10 kalır", () => {
     a.openLocal(null);

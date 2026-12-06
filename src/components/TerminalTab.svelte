@@ -10,7 +10,9 @@
     enableCwdReport,
     focusedPane,
     hiddenPanes,
+    launchInNewPane,
     openSearch,
+    paneConnId,
     resetPaneSizes,
     resizePanes,
     saveTabAsProfile,
@@ -32,6 +34,7 @@
   import FileManager from "./FileManager.svelte";
   import Icon from "./Icon.svelte";
   import LayoutPicker from "./LayoutPicker.svelte";
+  import { launchItems } from "./launchItems";
   import ServerStats from "./ServerStats.svelte";
   import TerminalPane from "./TerminalPane.svelte";
 
@@ -71,7 +74,38 @@
 
   const status = $derived(tabStatus(tab));
   const focused = $derived(focusedPane(tab));
-  const followPath = $derived(tab.follow ? (focused?.cwd ?? null) : null);
+
+  // Dosya paneli, istatistikler ve SSH düğmeleri odaktaki bölmenin bağlantısını izler. Odak yerel bölmeye geçince
+  // son SSH bağlantısında kalır (panel her odak değişiminde yeniden yüklenmesin).
+  const focusedConn = $derived(focused ? paneConnId(tab, focused) : null);
+  let lastConn = $state<string | null>(null);
+  $effect(() => {
+    if (focusedConn) lastConn = focusedConn;
+  });
+  const conns = $derived(tab.panes.map((p) => paneConnId(tab, p)).filter((c): c is string => !!c));
+  const fileConn = $derived(
+    focusedConn ?? (lastConn && conns.includes(lastConn) ? lastConn : null) ?? conns[0] ?? (tab.kind === "ssh" ? tab.connId : null),
+  );
+  const hasRemote = $derived(tab.kind === "ssh" || tab.panes.some((p) => p.source?.kind === "ssh"));
+  /** Sekmenin kendi bağlantısında sekme durumu (bağlanıyor dahil), bölmelerin bağlantısında bağlantı durumu */
+  const fileStatus = $derived(fileConn && fileConn !== tab.connId ? (app.connections[fileConn]?.status ?? "closed") : status);
+  const bookmarkScope = $derived(
+    fileConn && fileConn !== tab.connId
+      ? (app.connections[fileConn]?.profileId ?? "")
+      : (tab.req?.profileId ?? (tab.req ? JSON.stringify([tab.req.host, tab.req.port, tab.req.username]) : "")),
+  );
+  // Klasör takibi ve "cd" yalnızca odaktaki bölme panelin bağlantısındaysa (yerel kabuğa uzak yol yazılmasın)
+  const followPath = $derived(tab.follow && focusedConn === fileConn ? (focused?.cwd ?? null) : null);
+
+  function openLauncher(el: HTMLElement): void {
+    const r = el.getBoundingClientRect();
+    logMenu = {
+      x: isRtl() ? r.right : r.left,
+      y: r.bottom + 4,
+      opener: el,
+      items: launchItems((target) => void launchInNewPane(tab, target)),
+    };
+  }
   const target = $derived(
     tab.req
       ? `${tab.req.username}@${tab.req.host}:${tab.req.port}`
@@ -100,7 +134,7 @@
   // ---- ssh-copy-id ----
   let copyingKey = $state(false);
   async function installPublicKey(): Promise<void> {
-    const connId = tab.connId;
+    const connId = fileConn;
     if (!connId || copyingKey) return;
     try {
       const path = await openFile({
@@ -204,7 +238,7 @@
 
 <div class="flex h-full flex-col">
   <div class="toolbar">
-    {#if tab.kind === "ssh"}
+    {#if hasRemote}
       <button
         type="button"
         class="btn-icon"
@@ -240,12 +274,12 @@
         class="btn-icon"
         aria-label={t("terminal.installPublicKey")}
         title={t("terminal.installPublicKeyTitle")}
-        disabled={status !== "connected" || copyingKey}
+        disabled={fileStatus !== "connected" || copyingKey}
         onclick={installPublicKey}
       >
         <Icon name="key" />
       </button>
-      {#if tab.follow && status === "connected" && focused?.termId && !focused.cwd}
+      {#if tab.follow && fileStatus === "connected" && focusedConn === fileConn && focused?.termId && !focused.cwd}
         <button
           type="button"
           class="btn btn-ghost btn-xs text-link"
@@ -342,15 +376,23 @@
   </div>
 
   <div bind:this={body} class="flex min-h-0 flex-1">
-    {#if tab.kind === "ssh" && tab.sidePanel}
+    {#if hasRemote && tab.sidePanel}
       <aside class="flex min-w-[220px] shrink-0 flex-col overflow-hidden bg-surface" style="width: {sideWidth}px; max-width: 60%">
-        {#if tab.connId && status === "connected"}
-          {#key tab.connId}
-            <FileManager connId={tab.connId} bookmarkScope={tab.req?.profileId ?? (tab.req ? JSON.stringify([tab.req.host, tab.req.port, tab.req.username]) : "")} layout={dual ? "dual" : "single"} {followPath} onCd={(path) => cdFocusedPane(tab, path)} />
+        {#if fileConn && fileStatus === "connected"}
+          {#key fileConn}
+            <FileManager
+              connId={fileConn}
+              {bookmarkScope}
+              layout={dual ? "dual" : "single"}
+              {followPath}
+              onCd={(path) => {
+                if (focusedConn === fileConn) cdFocusedPane(tab, path);
+              }}
+            />
           {/key}
         {:else}
           <p class="empty">
-            {#if status === "connecting"}<Icon name="refresh" class="animate-spin" />{t("terminal.connecting")}{:else}<Icon name="unplug" />{t("terminal.noConnection")}{/if}
+            {#if fileStatus === "connecting"}<Icon name="refresh" class="animate-spin" />{t("terminal.connecting")}{:else}<Icon name="unplug" />{t("terminal.noConnection")}{/if}
           </p>
         {/if}
       </aside>
@@ -403,13 +445,21 @@
           </div>
         {/each}
         {#each { length: emptyCells }, i (i)}
-          <button
-            type="button"
-            class="dark flex items-center justify-center gap-2 bg-term-bg text-sm text-muted transition-colors hover:text-fg focus-visible:text-fg focus-visible:outline-none"
-            onclick={() => splitPane(tab)}
-          >
-            <Icon name="plus" size={14} />{t("terminal.newPane")}
-          </button>
+          <!-- Boş hücre: aynı kaynakla yeni terminal ya da başlatıcıdan başka kabuk/sunucu -->
+          <div class="dark flex flex-wrap items-center justify-center gap-2 bg-term-bg p-2 text-sm">
+            <button type="button" class="btn btn-ghost btn-sm text-muted hover:text-fg" onclick={() => splitPane(tab)}>
+              <Icon name="plus" size={14} />{t("terminal.newPane")}
+            </button>
+            <button
+              type="button"
+              class="btn btn-ghost btn-sm text-muted hover:text-fg"
+              aria-haspopup="menu"
+              title={t("terminal.openInPane")}
+              onclick={(e) => openLauncher(e.currentTarget)}
+            >
+              <Icon name="server" size={14} />{t("terminal.chooseSource")}
+            </button>
+          </div>
         {/each}
         {#each dividers as d (`${d.axis}${d.k}`)}
           {@const vertical = d.axis === "cols"}
@@ -437,21 +487,24 @@
   </div>
 
   {#if logMenu}
-    <ContextMenu
-      x={logMenu.x}
-      y={logMenu.y}
-      items={logMenu.items}
-      onclose={() => {
-        const opener = logMenu?.opener;
-        logMenu = null;
-        if (opener?.isConnected) opener.focus();
-      }}
-    />
+    <!-- Aynı yerde başka bir menü açılabilir (gizliler, başlatıcı): konum ve ilk odak yeniden hesaplansın -->
+    {#key logMenu}
+      <ContextMenu
+        x={logMenu.x}
+        y={logMenu.y}
+        items={logMenu.items}
+        onclose={() => {
+          const opener = logMenu?.opener;
+          logMenu = null;
+          if (opener?.isConnected) opener.focus();
+        }}
+      />
+    {/key}
   {/if}
 
-  {#if tab.kind === "ssh" && tab.connId}
-    {#key tab.connId}
-      <ServerStats connId={tab.connId} active={app.activeId === tab.id && status === "connected"} />
+  {#if fileConn}
+    {#key fileConn}
+      <ServerStats connId={fileConn} active={app.activeId === tab.id && fileStatus === "connected"} />
     {/key}
   {/if}
 </div>

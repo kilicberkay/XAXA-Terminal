@@ -39,7 +39,19 @@ export interface Pane {
   logging: boolean;
   /** Artınca bölmede arama çubuğu açılır/odaklanır */
   searchSeq: number;
+  /** Bölmenin kendi kaynağı; yoksa sekmenin kaynağı (sekme kabuğu, sekme bağlantısı, seri port) */
+  source?: PaneSource | null;
+  /** Bölme için SSH bağlantısı kuruluyor: kabuk bağlantı bitince açılır */
+  connecting?: boolean;
 }
+
+/** Aynı ızgarada farklı kaynaklar: herhangi bir sekmede yerel kabuk veya başka bir sunucu */
+export type PaneSource =
+  | { kind: "local"; shell: string | null; title: string }
+  | { kind: "ssh"; connId: string; profileId: string; title: string };
+
+/** Bölmede açılacak şey (kullanıcının seçimi); bağlanınca PaneSource olur */
+export type LaunchTarget = { kind: "local"; shell: ShellInfo | null } | { kind: "ssh"; profile: Profile };
 
 /** Otomatik yeniden bağlanma durumu */
 export interface Reconnect {
@@ -389,9 +401,12 @@ function addTab(init: Pick<Tab, "kind" | "title"> & Partial<Tab>): Tab {
 
 export const activeTab = (): Tab | undefined => app.tabs.find((t) => t.id === app.activeId);
 
-/** Kabuk verilmezse ayardaki varsayılan; o da yoksa (veya artık bulunmuyorsa) arka ucun ilk kabuğu */
+/** Kabuk verilmezse ayardaki varsayılan; o da yoksa (veya artık bulunmuyorsa) null: arka ucun ilk kabuğu */
+const resolveShell = (shell: ShellInfo | null): ShellInfo | null =>
+  shell ?? app.shells.find((x) => x.id === settings.defaultShell) ?? null;
+
 export function openLocal(shell: ShellInfo | null): void {
-  const s = shell ?? app.shells.find((x) => x.id === settings.defaultShell) ?? null;
+  const s = resolveShell(shell);
   addTab({ kind: "local", title: s?.name ?? tr("session.localTitle"), shell: s?.id ?? null });
 }
 
@@ -422,16 +437,18 @@ const profileReq = (p: Profile): ConnectRequest => ({
   ...(p.compression ? { compression: true } : {}),
 });
 
+/** Profilin açık bağlantısı (varsa); SFTP sekmeleri ve bölmeler yeniden kimlik doğrulamadan kullanır */
+const liveConn = (profileId: string): string | null =>
+  Object.entries(app.connections).find(([, c]) => c.profileId === profileId && c.status === "connected")?.[0] ?? null;
+
 /** Bağlantı denemesi bitince çözülür (oturum geri yüklemede sıralı bağlanmak için) */
 export function openProfile(p: Profile, kind: "ssh" | "sftp"): Promise<void> {
   touchRecent(p.id);
   const req = profileReq(p);
   const title = kind === "sftp" ? `SFTP: ${p.name}` : p.name;
   // SFTP aynı profilin açık bağlantısını kullanır (yeniden kimlik doğrulama gerekmez)
-  const live =
-    kind === "sftp" &&
-    Object.entries(app.connections).find(([, c]) => c.profileId === p.id && c.status === "connected");
-  if (live) addTab({ kind, title, req, connId: live[0] });
+  const live = kind === "sftp" ? liveConn(p.id) : null;
+  if (live) addTab({ kind, title, req, connId: live });
   else return connectTab(addTab({ kind, title, req }));
   return Promise.resolve();
 }
@@ -514,7 +531,7 @@ export function closeTab(id: string): void {
   if (o >= 0) app.order.splice(o, 1);
   if (app.activeId === id) app.activeId = app.order[Math.min(Math.max(0, o), app.order.length - 1)] ?? null;
   if (tab.reconnect) cancelReconnect(tab);
-  if (tab.connId) releaseConn(tab.connId);
+  for (const c of new Set([tab.connId, ...tab.panes.map(paneConn)])) if (c) releaseConn(c);
 }
 
 export function closeOtherTabs(id: string): void {
@@ -573,20 +590,20 @@ export function tabStatus(tab: Tab): Status | null {
 
 // ---- Bölmeler ----
 
-const canSplit = (tab: Tab): boolean => {
+/** Sekmenin kaynağını kullanan yeni bölme için SSH sekmesinin bağlı olması gerekir; kendi kaynağı olan bölme için gerekmez */
+const canSplit = (tab: Tab, ownSource = false): boolean => {
   if (tab.kind !== "local" && tab.kind !== "ssh") return false;
-  if (tab.kind === "ssh" && tabStatus(tab) !== "connected") {
+  if (!ownSource && tab.kind === "ssh" && tabStatus(tab) !== "connected") {
     toast(tr("session.splitNeedsConnection"));
     return false;
   }
   return true;
 };
 
-const addPane = (tab: Tab, at = tab.panes.length): Pane => {
+const addPane = (tab: Tab, at = tab.panes.length, init: Partial<Pane> = {}): Pane => {
   const current = focusedPane(tab);
-  const p = newPane(current ? current.joined : !app.multiExec);
-  tab.panes.splice(at, 0, p);
-  return p;
+  tab.panes.splice(at, 0, { ...newPane(current ? current.joined : !app.multiExec), ...init });
+  return tab.panes[at]; // reaktif proxy
 };
 
 /** Düzene sığmayan bölmeler gizlenir ama kapatılmaz (kabuklar çalışır); sıra korunur, büyük düzen onları geri getirir */
@@ -597,11 +614,11 @@ export const hiddenPanes = (tab: Tab): Pane[] => tab.panes.slice(capacity(tab.la
  * Yeni bölme açar: ızgarada boş hücre varsa oraya, yoksa istenen yönde büyür; o yönde yer yoksa daha büyük ızgaraya geçer.
  * Gizli bölmeler varken yeni bölme ilk yeni hücreye yerleşir (gizlilerin arkasına düşmez).
  */
-export function splitPane(tab: Tab, orientation?: "row" | "col"): void {
+export function splitPane(tab: Tab, orientation?: "row" | "col", init: Partial<Pane> = {}): Pane | undefined {
   if (tab.kind !== "local" && tab.kind !== "ssh") return;
   const n = tab.panes.length;
-  if (n >= MAX_PANES) return toast(tr("session.maxPanes", { max: MAX_PANES }));
-  if (!canSplit(tab)) return;
+  if (n >= MAX_PANES) return void toast(tr("session.maxPanes", { max: MAX_PANES }));
+  if (!canSplit(tab, !!init.source || !!init.connecting)) return;
   const l = tab.layout;
   const at = Math.min(n, capacity(l));
   if (n >= capacity(l)) {
@@ -611,8 +628,10 @@ export function splitPane(tab: Tab, orientation?: "row" | "col"): void {
     else tab.layout = gridFor(n + 1);
     tab.sizes = null;
   }
-  tab.focusedPane = addPane(tab, at).id;
+  const p = addPane(tab, at, init);
+  tab.focusedPane = p.id;
   tab.zoomed = null;
+  return p;
 }
 
 /**
@@ -660,14 +679,18 @@ export async function closeHiddenPanes(tab: Tab): Promise<void> {
   if (!ok || !app.tabs.includes(tab)) return;
   // Diyalog açıkken düzen değişmiş olabilir: güncel gizlileri kapat
   const keep = tab.panes.slice(0, capacity(tab.layout));
+  const dropped = tab.panes.slice(keep.length).map(paneConn);
   tab.panes = keep;
+  for (const c of new Set(dropped)) if (c) releaseConn(c);
   if (!keep.some((p) => p.id === tab.focusedPane)) tab.focusedPane = keep[0].id;
   if (tab.zoomed && !keep.some((p) => p.id === tab.zoomed)) tab.zoomed = null;
 }
 
 export function closePane(tab: Tab, paneId: string): void {
   if (tab.panes.length <= 1) return closeTab(tab.id);
+  const conn = paneConn(tab.panes.find((p) => p.id === paneId));
   tab.panes = tab.panes.filter((p) => p.id !== paneId);
+  if (conn) releaseConn(conn);
   if (tab.focusedPane === paneId) tab.focusedPane = tab.panes[0].id;
   if (tab.zoomed === paneId) tab.zoomed = null;
   // Gizli bölme varsa sıradaki görünür olur; düzen yalnız hücreler boşalınca küçülür
@@ -774,8 +797,85 @@ function resetPane(p: Pane): void {
 
 /** Sonlanan bölmeyi yeniden başlatır; SSH bağlantısı kopmuşsa önce yeniden bağlanır */
 export function restartPane(tab: Tab, pane: Pane): void {
-  if (tab.kind === "ssh" && tabStatus(tab) !== "connected") void connectTab(tab);
+  const src = pane.source;
+  if (src?.kind === "ssh") {
+    if (app.connections[src.connId]?.status === "connected") return resetPane(pane);
+    const profile = app.profiles.find((p) => p.id === src.profileId);
+    if (profile) void openInPane(tab, pane, { kind: "ssh", profile });
+    else toast(tr("session.profileMissing"));
+    return;
+  }
+  if (!src && tab.kind === "ssh" && tabStatus(tab) !== "connected") void connectTab(tab);
   else resetPane(pane);
+}
+
+// ---- Bölme kaynakları ----
+
+/** Bölmenin kendi SSH bağlantısı (sekmenin bağlantısını kullanıyorsa null) */
+const paneConn = (p: Pane | undefined): string | null => (p?.source?.kind === "ssh" ? p.source.connId : null);
+
+/** Bölmede çalışan bağlantı: kendi kaynağı, yoksa SSH sekmesinin bağlantısı; yerel/seri bölmede null */
+export function paneConnId(tab: Tab, pane: Pane): string | null {
+  if (pane.source) return paneConn(pane);
+  return tab.kind === "ssh" ? tab.connId : null;
+}
+
+/** Profil için açık bağlantıyı kullanır, yoksa bağlanır (diyaloglar sırayla gelir); iptal veya hatada null */
+async function connectProfile(p: Profile): Promise<string | null> {
+  touchRecent(p.id);
+  const live = liveConn(p.id);
+  if (live) return live;
+  const connId = await connectSsh(profileReq(p), p.name);
+  if (connId) app.connections[connId] = { label: p.name, profileId: p.id, status: "connected" };
+  return connId;
+}
+
+function setSource(pane: Pane, source: PaneSource): void {
+  const old = paneConn(pane);
+  pane.source = source;
+  resetPane(pane); // eski kabuk kapanır, yenisi açılır
+  if (old && old !== paneConn(pane)) releaseConn(old);
+}
+
+const localSource = (shell: ShellInfo | null): PaneSource => {
+  const s = resolveShell(shell);
+  return { kind: "local", shell: s?.id ?? null, title: s?.name ?? tr("session.localTitle") };
+};
+
+/**
+ * Bölmede başka bir kaynak açar: mevcut süreç kapanır, seçilen kabuk/sunucu başlar.
+ * Bağlantı iptal edilir veya kurulamazsa bölme olduğu gibi kalır; henüz hiç açılmamışsa sekmenin kaynağıyla açılır.
+ */
+export async function openInPane(tab: Tab, pane: Pane, target: LaunchTarget): Promise<boolean> {
+  if (target.kind === "local") {
+    setSource(pane, localSource(target.shell));
+    return true;
+  }
+  const p = target.profile;
+  pane.connecting = true;
+  const connId = await connectProfile(p);
+  pane.connecting = false;
+  const alive = app.tabs.some((t) => t.id === tab.id && t.panes.some((x) => x.id === pane.id));
+  if (!connId || !alive) {
+    if (connId) releaseConn(connId);
+    if (alive && !pane.termId && !pane.exited) resetPane(pane);
+    return false;
+  }
+  setSource(pane, { kind: "ssh", connId, profileId: p.id, title: p.name });
+  return true;
+}
+
+/** Yeni bölmede (boş hücre veya bölme) seçilen kaynağı açar; SSH bağlantısı kurulamazsa bölme kapanır */
+export async function launchInNewPane(tab: Tab, target: LaunchTarget): Promise<void> {
+  if (target.kind === "local") {
+    splitPane(tab, undefined, { source: localSource(target.shell) });
+    return;
+  }
+  const pane = splitPane(tab, undefined, { connecting: true });
+  if (!pane) return;
+  const ok = await openInPane(tab, pane, target);
+  if (!ok && app.tabs.some((t) => t.id === tab.id && t.panes.some((x) => x.id === pane.id)) && !pane.termId)
+    closePane(tab, pane.id);
 }
 
 // ---- Çoklu komut ----
@@ -878,9 +978,9 @@ export const liveConnections = (): { connId: string; label: string }[] =>
     .filter(([, c]) => c.status === "connected")
     .map(([connId, c]) => ({ connId, label: c.label }));
 
-/** Bağlantıyı kullanan sekme kalmadıysa kapatır */
+/** Bağlantıyı kullanan sekme veya bölme kalmadıysa kapatır */
 function releaseConn(connId: string): void {
-  if (app.tabs.some((t) => t.connId === connId)) return;
+  if (app.tabs.some((t) => t.connId === connId || t.panes.some((p) => paneConn(p) === connId))) return;
   const c = app.connections[connId];
   delete app.connections[connId];
   startupDone.delete(connId);
@@ -912,7 +1012,14 @@ function attachConn(tab: Tab, connId: string, profileId: string | null): void {
   app.connections[connId] = { label: tab.title, profileId, status: "connected" };
   const old = tab.connId;
   tab.connId = connId;
-  for (const p of tab.panes) resetPane(p);
+  for (const p of tab.panes) if (!p.source) resetPane(p);
+  // Bu bağlantıyı kendi kaynağı olarak kullanan bölmeler de yeni bağlantıya geçer
+  for (const t of app.tabs)
+    for (const p of t.panes)
+      if (old && p.source?.kind === "ssh" && p.source.connId === old) {
+        p.source.connId = connId;
+        resetPane(p);
+      }
   if (old) {
     rebindConnTransfers(old, connId);
     releaseConn(old);
@@ -1080,7 +1187,17 @@ interface SavedTab {
   /** Eski kayıtlar: düzen yerine yalnızca yön */
   orientation?: unknown;
   sidePanel: boolean;
+  /** Kendi kaynağı olan bölmeler (sırayla; null: sekmenin kaynağı). Yalnızca kabuk kimliği ve profil kimliği saklanır */
+  sources?: (SavedSource | null)[];
 }
+type SavedSource = { kind: "local"; shell: string | null } | { kind: "ssh"; profileId: string };
+
+const savedSource = (p: Pane): SavedSource | null =>
+  p.source?.kind === "local"
+    ? { kind: "local", shell: p.source.shell }
+    : p.source?.kind === "ssh"
+      ? { kind: "ssh", profileId: p.source.profileId }
+      : null;
 interface SavedSession {
   tabs: SavedTab[];
   active: number;
@@ -1106,6 +1223,7 @@ function snapshot(): SavedSession {
       panes: t.panes.length,
       layout: { ...t.layout },
       sidePanel: t.sidePanel,
+      ...(t.panes.some((p) => p.source) ? { sources: t.panes.map(savedSource) } : {}),
     });
   }
   return out;
@@ -1153,6 +1271,25 @@ function serialPorts(): Promise<string[]> {
   return portsCache;
 }
 
+/** Kayıttaki bölme kaynakları dışarıdan gelir: yalnızca bilinen biçimler; silinmiş profil sekmenin kaynağına düşer */
+function restoreSources(tab: Tab, raw: unknown, sshLater: [Pane, Profile][]): void {
+  if (!Array.isArray(raw)) return;
+  tab.panes.forEach((pane, k) => {
+    const src: unknown = raw[k];
+    if (!src || typeof src !== "object") return;
+    const { kind, shell, profileId } = src as Record<string, unknown>;
+    if (kind === "local" && (shell === null || typeof shell === "string")) {
+      const known = shell ? app.shells.find((x) => x.id === shell) : undefined;
+      pane.source = shell && !known ? { kind: "local", shell, title: shell.split(/[\\/]/).pop() || shell } : localSource(known ?? null);
+    } else if (kind === "ssh" && typeof profileId === "string") {
+      const profile = app.profiles.find((p) => p.id === profileId);
+      if (!profile) return;
+      pane.connecting = true; // sekmenin kabuğu açılmasın; bağlantı sonra kurulur
+      sshLater.push([pane, profile]);
+    }
+  });
+}
+
 /** Kasa bu çalıştırmada ilk kez açıldığında son sekmeleri sırayla açar (bağlantı diyalogları tek tek gelir) */
 async function restoreSession(): Promise<void> {
   if (restoreStarted) return;
@@ -1161,6 +1298,7 @@ async function restoreSession(): Promise<void> {
     const saved = settings.restoreTabs ? loadSession() : null;
     if (!saved) return;
     let activeId: string | null = null;
+    const sshLater: [Pane, Profile][] = [];
     for (const [i, s] of saved.tabs.entries()) {
       if (!s || typeof s !== "object") continue;
       let pending: Promise<void> = Promise.resolve();
@@ -1192,10 +1330,15 @@ async function restoreSession(): Promise<void> {
         const layout = valid ?? (s.orientation === "col" ? { cols: 1, rows: n } : { cols: n, rows: 1 });
         while (tab.panes.length < n) tab.panes.push(newPane());
         tab.layout = n < capacity(layout) ? shrink(layout, n) : layout;
+        restoreSources(tab, s.sources, sshLater);
       }
       if (typeof s.sidePanel === "boolean") tab.sidePanel = s.sidePanel;
       if (i === saved.active) activeId = tab.id;
       await pending;
+      // Başka sunuculara bağlanan bölmeler sekmenin bağlantısından sonra, sırayla (diyaloglar üst üste binmesin)
+      // Sekmenin bağlantısı iptal edildiyse sekme kapanmıştır: bölmeler için diyalog açılmasın
+      for (const [pane, profile] of sshLater.splice(0))
+        if (app.tabs.some((t) => t.id === tab.id)) await openInPane(tab, pane, { kind: "ssh", profile });
     }
     if (activeId && app.tabs.some((t) => t.id === activeId)) app.activeId = activeId;
   } finally {

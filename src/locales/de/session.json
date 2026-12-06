@@ -7,6 +7,7 @@
   "session.localTitle": "Lokales Terminal",
   "session.forwardsTitle": "Portweiterleitung",
   "session.maxPanes": "Sie können bis zu {max} Bereiche öffnen",
+  "session.profileMissing": "Die Sitzung dieses Bereichs wurde gelöscht",
   "session.splitNeedsConnection": "Zum Teilen muss die Verbindung geöffnet sein",
   "session.unsafeFolder": "Dieser Ordnername kann nicht an das Terminal gesendet werden",
   "session.openTerminalFirst": "Öffnen Sie zuerst ein Terminal",

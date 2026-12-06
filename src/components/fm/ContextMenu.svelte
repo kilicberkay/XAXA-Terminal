@@ -66,7 +66,7 @@
   style="left: {pos.left}px; top: {pos.top}px"
   {onkeydown}
 >
-  {#each items as item (item.label)}
+  {#each items as item, i (i)}
     {#if item.sep}<div class="menu-sep" role="separator"></div>{/if}
     <button
       type="button"

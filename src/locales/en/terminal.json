@@ -56,6 +56,8 @@
   "terminal.layoutGrid": "{cols} columns × {rows} rows",
   "terminal.layoutMain": "Large pane + {count}",
   "terminal.newPane": "New terminal",
+  "terminal.openInPane": "Open in this pane…",
+  "terminal.chooseSource": "Choose…",
   "terminal.layoutSingle": "Single pane",
   "terminal.layoutHides": "Terminals to hide: {count}",
   "terminal.hiddenPanes": "Hidden: {count}",

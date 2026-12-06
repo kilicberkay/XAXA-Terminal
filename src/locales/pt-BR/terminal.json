@@ -56,6 +56,8 @@
   "terminal.layoutGrid": "{cols} colunas × {rows} linhas",
   "terminal.layoutMain": "Painel grande + {count}",
   "terminal.newPane": "Novo terminal",
+  "terminal.openInPane": "Abrir neste painel…",
+  "terminal.chooseSource": "Escolher…",
   "terminal.layoutSingle": "Painel único",
   "terminal.layoutHides": "Terminais a ocultar: {count}",
   "terminal.hiddenPanes": "Ocultos: {count}",

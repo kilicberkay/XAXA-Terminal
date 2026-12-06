@@ -7,6 +7,7 @@
   "session.localTitle": "Terminal local",
   "session.forwardsTitle": "Encaminhamento de portas",
   "session.maxPanes": "Você pode abrir até {max} painéis",
+  "session.profileMissing": "A sessão deste painel foi excluída",
   "session.splitNeedsConnection": "A conexão precisa estar aberta para dividir",
   "session.unsafeFolder": "Este nome de pasta não pode ser enviado ao terminal",
   "session.openTerminalFirst": "Abra um terminal primeiro",

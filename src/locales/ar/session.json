@@ -7,6 +7,7 @@
   "session.localTitle": "طرفية محلية",
   "session.forwardsTitle": "تمرير المنافذ",
   "session.maxPanes": "يمكنك فتح {max} أجزاء كحد أقصى",
+  "session.profileMissing": "تم حذف جلسة هذا الجزء",
   "session.splitNeedsConnection": "يجب أن يكون الاتصال مفتوحًا للتقسيم",
   "session.unsafeFolder": "لا يمكن إرسال اسم هذا المجلد إلى الطرفية",
   "session.openTerminalFirst": "افتح طرفية أولًا",

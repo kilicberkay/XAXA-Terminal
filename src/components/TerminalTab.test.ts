@@ -209,6 +209,42 @@ describe("TerminalTab — bölmeler", () => {
     expect(screen.queryByRole("button", { name: "Yeni terminal" })).toBeNull();
   });
 
+  it("boş hücredeki başlatıcı başka kabuk ya da sunucu açar; dosya paneli odaktaki SSH bölmesini izler", async () => {
+    app.shells = [{ id: "wsl:Debian", name: "Debian", path: "wsl.exe", args: [] }];
+    app.profiles = [
+      { id: "p1", name: "web", group: null, host: "h", port: 22, username: "u", auth: "password", keyPath: null, jumpProfileId: null, hasSecret: true },
+    ];
+    const { ipc, tab } = await mountLocal({
+      ssh_connect: () => ({ status: "connected", connId: "c1" }),
+      ssh_open_shell: () => "s1",
+      ssh_stats: () => Promise.reject("desteklenmiyor"),
+      sftp_list: () => [],
+    });
+    expect(screen.queryByRole("button", { name: "Dosya panelini aç/kapat" })).toBeNull();
+    await fireEvent.click(btn("Bölme düzeni"));
+    await fireEvent.click(btn("2 sütun × 2 satır"));
+    await flush();
+    await fireEvent.click(within(paneRoot("Yerel terminal #4")).getByRole("button", { name: "Bölmeyi kapat" }));
+    await flush();
+    await fireEvent.click(btn("Seç…"));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Debian" }));
+    await flush();
+    expect(ipc.argsOf("local_open").at(-1)).toMatchObject({ shell: "wsl:Debian" });
+    expect(screen.getByText("Debian #4")).toBeTruthy();
+
+    // Bölmenin sağ tık menüsündeki "Bu bölmede aç…" ile aynı başlatıcı
+    await fireEvent.contextMenu(paneRoot("Yerel terminal #3").querySelector("[dir=ltr]")!);
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Bu bölmede aç…" }));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "web" }));
+    await flush();
+    expect(ipc.argsOf("ssh_open_shell")).toMatchObject([{ connId: "c1" }]);
+    expect(tab.panes[2].source).toMatchObject({ kind: "ssh", connId: "c1" });
+    expect(screen.getByText("web #3")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Dosya panelini aç/kapat" })).toBeTruthy();
+    app.shells = [];
+    app.profiles = [];
+  });
+
   it("bölmeyi kapatmak yalnızca o terminali kapatır", async () => {
     const { ipc, tab } = await mountLocal();
     await fireEvent.click(btn("Yan yana böl"));

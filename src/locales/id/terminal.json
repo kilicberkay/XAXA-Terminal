@@ -56,6 +56,8 @@
   "terminal.layoutGrid": "{cols} kolom × {rows} baris",
   "terminal.layoutMain": "Panel besar + {count}",
   "terminal.newPane": "Terminal baru",
+  "terminal.openInPane": "Buka di panel ini…",
+  "terminal.chooseSource": "Pilih…",
   "terminal.layoutSingle": "Satu panel",
   "terminal.layoutHides": "Terminal yang akan disembunyikan: {count}",
   "terminal.hiddenPanes": "Tersembunyi: {count}",

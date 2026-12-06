@@ -619,7 +619,7 @@ describe("TerminalPane — pano", () => {
     const host = container.querySelector('[role="presentation"]')!;
     expect(await fireEvent.contextMenu(host)).toBe(false);
     const labels = () => screen.queryAllByRole("menuitem").map((b) => b.textContent?.trim());
-    expect(labels()).toEqual(["Yapıştır", "Tümünü seç", "Bul…", "Temizle", "Terminali sıfırla", "Yan yana böl", "Alt alta böl"]);
+    expect(labels()).toEqual(["Yapıştır", "Tümünü seç", "Bul…", "Temizle", "Terminali sıfırla", "Yan yana böl", "Alt alta böl", "Bu bölmede aç…"]);
     await fireEvent.click(screen.getByRole("menuitem", { name: "Yapıştır" }));
     await flush();
     expect(ipc.argsOf("term_write")).toEqual([{ termId: "t1", data: "pwd" }]);
