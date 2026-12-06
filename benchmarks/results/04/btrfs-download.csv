@@ -1,0 +1,5 @@
+tool,case,dir,n,files,bytes,secs_median,secs_min,secs_max,secs_stdev,mib_s_median,cpu_median,net
+openssh-sftp,small100,down,5,100,3431424,0.031,0.031,0.033,0.001,104.7,0.01,net
+xaxa,small100,down,10,100,3431424,0.039,0.036,0.041,0.002,84.0,0.06,
+openssh-sftp,small1000,down,5,1000,31476736,0.308,0.292,0.333,0.017,97.4,0.16,net
+xaxa,small1000,down,10,1000,31476736,0.374,0.353,0.394,0.016,80.3,0.60,

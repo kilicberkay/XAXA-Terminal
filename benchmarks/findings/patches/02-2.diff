@@ -1,0 +1,28 @@
+diff --git a/src-tauri/src/sftp.rs b/src-tauri/src/sftp.rs
+index e425786..956c89a 100644
+--- a/src-tauri/src/sftp.rs
++++ b/src-tauri/src/sftp.rs
+@@ -1607,7 +1607,10 @@ pub async fn sftp_download(
+                     None
+                 }
+             };
+-            st.persist_parts();
++            // Kayıt değişmediyse diske (tokio işçisinde eşzamanlı) her dosya için yeniden yazılmaz.
++            if saved.is_some() {
++                st.persist_parts();
++            }
+             let (part, existed, saved_mtime) = match saved {
+                 Some(Part::Local { path, src_mtime, .. }) => (path, true, src_mtime),
+                 _ => {
+@@ -1972,7 +1975,10 @@ pub async fn sftp_upload(
+                     None
+                 }
+             };
+-            st.persist_parts();
++            // Kayıt değişmediyse diske (tokio işçisinde eşzamanlı) her dosya için yeniden yazılmaz.
++            if saved.is_some() {
++                st.persist_parts();
++            }
+             let (mut kept, kept_mtime) = match saved {
+                 Some(Part::Remote { path, src_mtime, .. }) => (Some(path), src_mtime),
+                 _ => (None, None),

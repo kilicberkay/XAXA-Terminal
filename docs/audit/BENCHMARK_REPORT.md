@@ -35,7 +35,8 @@ Ortam ve taban değerler: [PERFORMANCE_BASELINE.md](PERFORMANCE_BASELINE.md). Ha
 | Release ikilisi | 13 894 968 B | 14 071 744 B | +%1,3 | — | hata düzeltmeleri dahil |
 | Taze başlangıç toplam PSS | 377 MB | ölçülmedi | — | — | değişikliğin etkisi beklenmiyor |
 | 20 sekme aç/kapat sızıntısı | yok | yok (fd, iş parçacığı geri dönüyor) | — | — | `resources/ab-life.sh` |
-| SFTP / FTP aktarımı | [FileZilla karşılaştırması](FILEZILLA_COMPARISON.md) | | | | |
+| SFTP 1000 küçük dosya yükleme, 20 ms RTT | 28,01 sn | 24,54 sn | −%12,4 | OpenSSH sftp 62,86 sn | SHA-256, 3 tur; `transfer/compare.sh` |
+| SFTP 100 MiB indirme / yükleme, 20 ms RTT | 243 / 64 MiB/s | aynı | — | OpenSSH 79 / 81 MiB/s | aynı; ayrıntı [FileZilla karşılaştırması](FILEZILLA_COMPARISON.md) |
 
 ## Ölçülmeyenler
 

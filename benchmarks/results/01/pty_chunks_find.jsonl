@@ -1,0 +1,3 @@
+{"bytes": 5604431, "seconds": 0.376, "reads": 27318, "read_size_median": 131.0, "read_size_max": 7573, "reads_ge_1024_via_fetch": 346, "coalesced_8ms_64k_messages": 95, "reduction_x": 287.6}
+{"bytes": 5604431, "seconds": 0.077, "reads": 27032, "read_size_median": 141.0, "read_size_max": 19832, "reads_ge_1024_via_fetch": 358, "coalesced_8ms_64k_messages": 86, "reduction_x": 314.3}
+{"bytes": 5604431, "seconds": 0.078, "reads": 28392, "read_size_median": 133.0, "read_size_max": 10547, "reads_ge_1024_via_fetch": 310, "coalesced_8ms_64k_messages": 86, "reduction_x": 330.1}

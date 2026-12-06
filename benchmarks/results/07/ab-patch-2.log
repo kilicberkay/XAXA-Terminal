@@ -1,0 +1,22 @@
+
+(xaxa-02-1:505329): atspi-WARNING **: 20:51:31.777: Couldn't connect to accessibility bus: Failed to connect to socket /run/user/1000/at-spi/bus_0: Bağlantı reddedildi
+MESA-EGL: warning: DRI3 error: Could not get DRI3 device
+MESA-EGL: warning: Ensure your X server supports DRI3 to get accelerated rendering
+[17:51:31] app pid 505329
+
+** (process:505380): WARNING **: 20:51:31.864: Can't connect to a11y bus: Bağlanılamadı: Bağlantı reddedildi
+
+(xaxa-02-1:505329): libayatana-appindicator-WARNING **: 20:51:32.009: libayatana-appindicator is deprecated. Please use libayatana-appindicator-glib in newly written code.
+[17:51:39] fresh {
+  n: 3,
+  pssKb: 371349,
+  ussKb: 280724,
+  rssKb: 556832,
+  threads: 106,
+  fds: 121,
+  ticks: 89
+}
+[17:51:44] idle no tab cpu% 0.00
+[17:51:53] idle one tab cpu% 1.19
+[17:52:34] big { shellDoneMs: 1595, drained: 4471, peakTotal: 671281 }
+[17:52:34] yazıldı <repo>/benchmarks/results/07/ab-patch-2.json

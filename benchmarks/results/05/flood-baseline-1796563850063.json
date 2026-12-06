@@ -1,0 +1,31 @@
+[
+ {
+  "label": "baseline",
+  "app": "<repo>/benchmarks/bin/baseline/xaxa-terminal",
+  "renderer": "webgl",
+  "background": false,
+  "cmd": "seq 1 200000",
+  "rep": 0,
+  "render_ms": 442,
+  "channel_fetches": 0,
+  "xterm_discards": 0,
+  "rss_before_kb": {
+   "Xvfb": 59076,
+   "tauri-driver": 3836,
+   "WebKitWebDriver": 28564,
+   "xaxa-terminal": 202044,
+   "WebKitNetworkPr": 63936,
+   "WebKitWebProces": 335884,
+   "sh": 5264
+  },
+  "rss_peak_kb": {
+   "Xvfb": 59076,
+   "tauri-driver": 3844,
+   "WebKitWebDriver": 32836,
+   "xaxa-terminal": 213360,
+   "WebKitNetworkPr": 63936,
+   "WebKitWebProces": 562996,
+   "sh": 5332
+  }
+ }
+]

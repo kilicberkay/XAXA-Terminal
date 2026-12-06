@@ -90,6 +90,13 @@ Dal `release/0.9.1`, taban `d0270e3` (v0.9.0). Codex'in hata düzeltmeleri `b40e
   - Tampon: dosya başına 1,44 µs (10 000 dosyada ~15 ms).
   - Kayıt yazımı: kasa yazımı medyan 4,2 ms. Klasör aktarımında dosya başına senkron disk yazımı kalktı, kazanç doğrudan ölçülmedi.
 
+### 6b. SFTP yüklemede birleşik SETSTAT
+- **Modül:** `sftp.rs` (`set_part_attrs`)
+- **Sorun:** Küçük dosya yüklemesinde her dosya 8 tur gidip geliyordu; izin ve zaman iki ayrı istekle gönderiliyordu.
+- **Çözüm:** İzin, sahip ve zaman tek istekte gönderilir. Sunucu reddederse eski ayrı istekler denenir.
+- **Ölçülen (20 ms RTT, 3 tur):** 1000 dosya 28,01 → 24,54 sn (−%12,4); 100 dosya −%12,2; klasör ağacı −%9,6. Yerelde fark yok.
+- **Test:** `sftp_upload_sets_attrs_even_when_combined_setstat_is_rejected` (geri dönüş yolu olmadan kırmızı).
+
 ### 7. Ana iş parçacığını ve tokio işçilerini bloklayan çağrılar
 - **Modül:** `vault.rs`, `fs_local.rs`
 - **Değişiklikler:**
@@ -105,7 +112,9 @@ Dal `release/0.9.1`, taban `d0270e3` (v0.9.0). Codex'in hata düzeltmeleri `b40e
 | Release profili `opt-level=3` / `lto="thin"` | İkili +%34 / +%21 büyüdü; başlangıç ve terminal ölçümünde kazanç yok. |
 | `$state` yerine `$state.raw` (FilePane) | 50 000 girdide 119,0 ve 117,3 ms; fark gürültü içinde. |
 | `MALLOC_ARENA_MAX=2` | Tepe belleği düşürmüyor. |
-| SFTP pipelining değişikliği | russh-sftp zaten boru hattı kullanıyor; ayrıntı [FileZilla karşılaştırmasında](FILEZILLA_COMPARISON.md). |
+| SFTP okuma boru hattı değişikliği | Zaten 32 istek; gecikmeli indirmede OpenSSH'ın 3,1 katı. |
+| 16 eşzamanlı SFTP yazma | Gecikmeli büyük yüklemede +%20, ama yerelde 10 MiB yüklemeye ~40 ms ekliyor; nedeni bulunamadı. |
+| Küçük dosya indirmede `fsync` kaldırma | Çökmede yarım dosya kalmasını önlüyor; btrfs'te 1000 dosyada ~0,18 sn maliyet kabul edildi. |
 | SettingsDialog / TextEditor / xterm tembel yükleme | Tahmini kazanç 1–5 ms, akış değişikliği gerektiriyor. |
 | Pencere arka plan rengi (boş pencere ~170 ms) | Tema açık/koyu olabildiği için tek renk iki temadan birinde ters flaş yapar. |
 

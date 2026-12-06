@@ -1,0 +1,48 @@
+diff --color -ru a/.github/workflows/ci.yml b/.github/workflows/ci.yml
+--- a/.github/workflows/ci.yml
++++ b/.github/workflows/ci.yml
+@@ -19,7 +19,10 @@
+ jobs:
+   frontend:
+     name: frontend & packaging
++    # Haftalık zamanlanmış koşu yalnız bağımlılık denetimi içindir (audit işi).
++    if: github.event_name != 'schedule'
+     runs-on: ubuntu-latest
++    timeout-minutes: 15
+     steps:
+       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+ 
+@@ -42,16 +45,9 @@
+           bash packaging/arch/render.sh 0.0.1 "$dummy" LICENSE "$RUNNER_TEMP/arch-test"
+           test -s "$RUNNER_TEMP/arch-test/PKGBUILD" && test -s "$RUNNER_TEMP/arch-test/.SRCINFO"
+ 
+-      - name: Upload frontend dist
+-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+-        with:
+-          name: frontend-dist
+-          path: dist
+-          retention-days: 1
+-
+   check:
+     name: rust (${{ matrix.os }})
+-    needs: frontend
++    if: github.event_name != 'schedule'
+     strategy:
+       fail-fast: false
+       matrix:
+@@ -61,11 +57,10 @@
+     steps:
+       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+ 
+-      - name: Download frontend dist
+-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+-        with:
+-          name: frontend-dist
+-          path: dist
++      # tauri::generate_context! yalnız dist/ içinde en az bir dosya ister; gerçek arayüz clippy/test için gerekmez.
++      - name: Boş dist kalıbı
++        shell: bash
++        run: mkdir -p dist && echo '<!doctype html>' > dist/index.html
+ 
+       - name: Linux bağımlılıkları
+         if: runner.os == 'Linux'

@@ -44,6 +44,8 @@ pub struct Opts {
     /// Parola isteğine hiç yanıt verilmez (istemcinin kimlik doğrulama zaman aşımı).
     pub stall_auth: bool,
     pub reject_first_sftp_request: bool,
+    /// Birden çok öznitelik grubu taşıyan SETSTAT reddedilir (birleşik isteği desteklemeyen sunucu).
+    pub reject_combined_setstat: bool,
     pub reject_first_forward_cancel: bool,
     pub forward_cancel_gate: Option<Arc<Semaphore>>,
     pub gate: Option<Arc<Gate>>,
@@ -393,6 +395,7 @@ impl server::Handler for Conn {
                     root: self.root.clone(),
                     canon_root: self.canon_root.clone(),
                     gate: self.opts.gate.clone(),
+                    reject_combined_setstat: self.opts.reject_combined_setstat,
                     files: HashMap::new(),
                     dirs: HashMap::new(),
                     next: 0,
@@ -573,6 +576,7 @@ struct SftpFs {
     root: PathBuf,
     canon_root: PathBuf,
     gate: Option<Arc<Gate>>,
+    reject_combined_setstat: bool,
     files: HashMap<String, fs::File>,
     dirs: HashMap<String, Option<Vec<File>>>,
     next: u64,
@@ -800,8 +804,24 @@ impl russh_sftp::server::Handler for SftpFs {
         attrs: FileAttributes,
     ) -> Result<Status, Self::Error> {
         let path = self.path(&path)?;
+        let groups = [
+            attrs.permissions.is_some(),
+            attrs.uid.is_some() || attrs.gid.is_some(),
+            attrs.mtime.is_some(),
+        ];
+        if self.reject_combined_setstat && groups.iter().filter(|g| **g).count() > 1 {
+            return Err(StatusCode::Failure);
+        }
         if let Some(mode) = attrs.permissions {
             set_mode(&path, mode).map_err(io)?;
+        }
+        if let Some(m) = attrs.mtime {
+            let t = std::time::UNIX_EPOCH + std::time::Duration::from_secs(m.into());
+            fs::File::options()
+                .write(true)
+                .open(&path)
+                .and_then(|f| f.set_modified(t))
+                .map_err(io)?;
         }
         Ok(ok(id))
     }

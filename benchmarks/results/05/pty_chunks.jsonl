@@ -1,0 +1,2 @@
+{"cmd": "seq 1 2000000", "bytes": 16888896, "reads": 256124, "secs": 0.467, "mean_read": 66, "median_read": 38.0, "max_read": 4664, "reads_lt_1024": 253647, "MBps": 36.2}
+{"cmd": "yes | head -c 50M", "bytes": 78643243, "reads": 2379588, "secs": 5.815, "mean_read": 33, "median_read": 15.0, "max_read": 11610, "reads_lt_1024": 2364268, "MBps": 13.5}

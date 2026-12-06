@@ -1,0 +1,412 @@
+   Compiling libc v0.2.191
+   Compiling subtle v2.6.1
+   Compiling serde_core v1.0.229
+   Compiling zeroize v1.9.2
+   Compiling rand_core v0.10.1
+   Compiling cmov v0.5.4
+   Compiling pin-project-lite v0.2.19
+   Compiling futures-core v0.3.34
+   Compiling futures-io v0.3.34
+   Compiling slab v0.4.12
+   Compiling smallvec v1.16.6
+   Compiling ctutils v0.4.8
+   Compiling futures-sink v0.3.34
+   Compiling futures-task v0.3.34
+   Compiling stable_deref_trait v1.2.1
+   Compiling futures-channel v0.3.34
+   Compiling yoke v0.8.4
+   Compiling num-traits v0.2.19
+   Compiling cpubits v0.1.1
+   Compiling hybrid-array v0.4.15
+   Compiling crossbeam-utils v0.8.23
+   Compiling zerovec v0.11.9
+   Compiling parking v2.2.1
+   Compiling futures-util v0.3.34
+   Compiling zerotrie v0.2.5
+   Compiling tinystr v0.8.5
+   Compiling icu_locale_core v2.4.0
+   Compiling potential_utf v0.1.6
+   Compiling percent-encoding v2.3.2
+   Compiling base64ct v1.8.3
+   Compiling icu_collections v2.4.0
+   Compiling pem-rfc7468 v1.0.0
+   Compiling memoffset v0.9.1
+   Compiling block-buffer v0.12.1
+   Compiling block-padding v0.4.2
+   Compiling inout v0.2.6
+   Compiling field-offset v0.3.6
+   Compiling concurrent-queue v2.5.0
+   Compiling event-listener v5.4.2
+   Compiling form_urlencoded v1.2.3
+   Compiling icu_provider v2.4.0
+   Compiling event-listener-strategy v0.5.4
+   Compiling der v0.8.3
+   Compiling linux-raw-sys v0.12.1
+   Compiling fastrand v2.5.0
+   Compiling getrandom v0.4.3
+   Compiling glib-sys v0.22.11
+   Compiling crypto-common v0.2.2
+   Compiling socket2 v0.6.5
+   Compiling gobject-sys v0.22.9
+   Compiling bitflags v2.13.2
+   Compiling serde v1.0.229
+   Compiling gio-sys v0.22.11
+   Compiling pango-sys v0.22.11
+   Compiling digest v0.11.3
+   Compiling cairo-sys-rs v0.22.9
+   Compiling cipher v0.5.2
+   Compiling atk-sys v0.19.0
+   Compiling futures-executor v0.3.34
+   Compiling gdk-pixbuf-sys v0.22.9
+   Compiling glib v0.22.11
+   Compiling mio v1.2.5
+   Compiling gdk-sys v0.19.0
+   Compiling universal-hash v0.6.1
+   Compiling icu_normalizer v2.4.0
+   Compiling icu_properties v2.4.0
+   Compiling gtk-sys v0.19.0
+   Compiling tokio v1.54.1
+   Compiling hmac v0.13.0
+   Compiling uuid v1.29.3
+   Compiling polyval v0.7.3
+   Compiling idna_adapter v1.2.2
+   Compiling aead v0.6.1
+   Compiling deranged v0.5.9
+   Compiling idna v1.1.0
+   Compiling serde_json v1.0.154
+   Compiling crypto-bigint v0.7.11
+   Compiling url v2.5.9
+   Compiling time v0.3.55
+   Compiling ghash v0.6.0
+   Compiling pbkdf2 v0.13.0
+   Compiling ctr v0.10.1
+   Compiling aes v0.9.4
+   Compiling soup3-sys v0.9.0
+   Compiling gio v0.22.11
+   Compiling cairo-rs v0.22.11
+   Compiling atk v0.19.0
+   Compiling sha2 v0.11.3
+   Compiling dpi v0.1.2
+   Compiling javascriptcore-rs-sys v2.1.0
+   Compiling dirs-sys v0.5.0
+   Compiling aes-gcm v0.11.1
+   Compiling salsa20 v0.11.0
+   Compiling spki v0.8.1
+   Compiling rustix v1.1.6
+   Compiling parking_lot_core v0.9.12
+   Compiling x11 v2.21.0
+   Compiling libdbus-sys v0.2.7
+   Compiling async-channel v2.5.0
+   Compiling raw-window-handle v0.6.2
+   Compiling dbus v0.9.12
+   Compiling gdkx11-sys v0.19.0
+   Compiling generic-array v0.14.7
+   Compiling scrypt v0.12.0
+   Compiling webkit2gtk-sys v3.1.0
+   Compiling javascriptcore-rs v2.1.0
+   Compiling jsonptr v0.8.2
+   Compiling cfb v0.14.0
+   Compiling cbc v0.2.1
+   Compiling serde_spanned v1.1.3
+   Compiling erased-serde v0.4.11
+   Compiling toml_datetime v1.1.3+spec-1.1.0
+   Compiling crossbeam-channel v0.5.17
+   Compiling phf_shared v0.14.0
+   Compiling toml_parser v1.1.7+spec-1.1.0
+   Compiling infer v0.22.0
+   Compiling serde-untagged v0.1.9
+   Compiling json-patch v5.0.0
+   Compiling phf v0.14.0
+   Compiling toml v1.2.3+spec-1.1.0
+   Compiling pkcs5 v0.8.1
+   Compiling cookie v0.18.3
+   Compiling x11-dl v2.21.0
+   Compiling dirs v7.0.0
+   Compiling plist v1.10.5
+   Compiling urlpattern v0.6.0
+   Compiling semver v1.0.28
+   Compiling serde_with v3.25.0
+   Compiling libloading v0.9.1
+   Compiling dlopen2 v0.8.2
+   Compiling libappindicator-sys v0.10.0
+   Compiling pkcs8 v0.11.0
+   Compiling pango v0.22.9
+   Compiling gdk-pixbuf v0.22.11
+   Compiling soup3 v0.9.0
+   Compiling tauri-utils v2.11.0
+   Compiling parking_lot v0.12.5
+   Compiling gdk v0.19.0
+   Compiling gdkwayland-sys v0.19.0
+   Compiling keyboard-types v0.8.3
+   Compiling ff v0.14.0
+   Compiling png v0.18.1
+   Compiling getrandom v0.2.17
+   Compiling untrusted v0.9.0
+   Compiling atomic-waker v1.1.2
+   Compiling ring v0.17.14
+   Compiling serialize-to-javascript v0.1.2
+   Compiling getrandom v0.3.4
+   Compiling group v0.14.0
+   Compiling crypto-common v0.1.7
+   Compiling signature v3.0.0
+   Compiling futures-lite v2.7.0
+   Compiling rustls-pki-types v1.16.0
+   Compiling gtk v0.19.0
+   Compiling gdkx11 v0.19.0
+   Compiling mime v0.3.18
+   Compiling base16ct v1.0.0
+   Compiling sec1 v0.8.1
+   Compiling proc-macro2 v1.0.107
+   Compiling hkdf v0.13.0
+   Compiling num-integer v0.1.47
+   Compiling tracing-core v0.1.36
+   Compiling tracing v0.1.44
+   Compiling elliptic-curve v0.14.3
+   Compiling quote v1.0.47
+   Compiling rustls-webpki v0.103.17
+   Compiling primefield v0.14.0
+   Compiling chacha20 v0.10.2
+   Compiling zcheapstr v1.4.0
+   Compiling http-body v1.1.0
+   Compiling hex v0.4.3
+   Compiling wnaf v0.14.1
+   Compiling syn v3.0.10
+   Compiling polling v3.12.0
+   Compiling rustls v0.23.48
+   Compiling block-padding v0.3.3
+   Compiling block-buffer v0.10.4
+   Compiling rfc6979 v0.6.0
+   Compiling errno v0.3.15
+   Compiling async-task v4.8.0
+   Compiling tower-service v0.3.3
+   Compiling try-lock v0.2.5
+   Compiling want v0.3.2
+   Compiling signal-hook-registry v1.4.8
+   Compiling ecdsa v0.17.0
+   Compiling digest v0.10.7
+   Compiling inout v0.1.4
+   Compiling async-io v2.6.0
+   Compiling primeorder v0.14.0
+   Compiling httparse v1.10.1
+   Compiling enumflags2 v0.7.12
+   Compiling ordered-stream v0.2.0
+   Compiling hyper v1.13.0
+   Compiling async-signal v0.2.14
+   Compiling zvariant_utils v4.2.0
+   Compiling cipher v0.4.4
+   Compiling num-bigint v0.4.8
+   Compiling zvariant v5.15.1
+   Compiling tokio-rustls v0.26.6
+   Compiling piper v0.2.5
+   Compiling ssh-encoding v0.3.0
+   Compiling poly1305 v0.9.1
+   Compiling async-lock v3.5.0
+   Compiling sync_wrapper v1.0.2
+   Compiling keccak v0.2.2
+   Compiling cpufeatures v0.2.17
+   Compiling openssl-probe v0.2.2
+   Compiling ipnet v2.12.3
+   Compiling tower-layer v0.3.3
+   Compiling sponge-cursor v0.1.0
+   Compiling tower v0.5.3
+   Compiling hyper-util v0.1.21
+   Compiling rustls-native-certs v0.8.5
+   Compiling curve25519-dalek v5.1.0
+   Compiling async-process v2.5.0
+   Compiling blocking v1.7.0
+   Compiling zbus_names v4.3.5
+   Compiling num-rational v0.4.2
+   Compiling hmac v0.12.1
+   Compiling async-executor v1.14.1
+   Compiling rand v0.10.4
+   Compiling num-iter v0.1.46
+   Compiling ed25519 v3.0.0
+   Compiling zruntime v0.2.4
+   Compiling pkcs1 v0.8.0
+   Compiling webkit2gtk v3.1.0
+   Compiling tao v0.38.0
+   Compiling libappindicator v0.10.0
+   Compiling muda v0.22.1
+   Compiling tray-icon v0.27.0
+   Compiling tokio-util v0.7.20
+   Compiling tauri-runtime v2.13.0
+   Compiling wry v0.58.2
+   Compiling crypto-primes v0.7.2
+   Compiling blowfish v0.10.0
+   Compiling blake2 v0.11.0
+   Compiling tauri-runtime-wry v2.13.0
+   Compiling zbus_utils v6.2.0
+   Compiling async-broadcast v0.7.2
+   Compiling num-complex v0.4.6
+   Compiling jiff-core v1.1.0
+   Compiling tauri v2.13.0
+   Compiling num v0.4.3
+   Compiling jiff v1.1.0
+   Compiling zbus v5.19.0
+   Compiling thiserror v1.0.69
+   Compiling zbus v6.6.0
+   Compiling rsa v0.10.0
+   Compiling argon2 v0.6.0
+   Compiling bcrypt-pbkdf v0.11.0
+   Compiling ed25519-dalek v3.0.0
+   Compiling hkdf v0.12.4
+   Compiling nix v0.31.4
+   Compiling hyper-rustls v0.27.10
+   Compiling rustls-platform-verifier v0.7.1
+   Compiling tower-http v0.6.11
+   Compiling filetime v0.2.30
+   Compiling sha3 v0.12.0
+   Compiling shake v0.1.0
+   Compiling sha2 v0.10.9
+   Compiling aes v0.8.4
+   Compiling ssh-cipher v0.3.0
+   Compiling cbc v0.1.2
+   Compiling p384 v0.14.0
+   Compiling p256 v0.14.0
+   Compiling p521 v0.14.0
+   Compiling http-body-util v0.1.5
+   Compiling xattr v1.7.0
+   Compiling dirs v6.0.0
+   Compiling sha1 v0.11.0
+   Compiling kem v0.3.0
+   Compiling module-lattice v0.2.4
+   Compiling hashbrown v0.14.5
+   Compiling pin-project v1.2.0
+   Compiling lazy-regex v3.6.2
+   Compiling ml-kem v0.3.4
+   Compiling tar v0.4.46
+   Compiling auto-launch v0.6.1
+   Compiling dashmap v6.2.1
+   Compiling reqwest v0.13.5
+   Compiling dbus-secret-service v4.2.0
+   Compiling ssh-key v0.7.0-rc.12
+   Compiling notify-rust v4.19.0
+   Compiling tauri-plugin-fs v2.8.0
+   Compiling nix v0.28.0
+   Compiling russh-cryptovec v0.62.0
+   Compiling filedescriptor v0.8.3
+   Compiling rfd v0.18.0
+   Compiling xaxa-terminal v0.9.0 (<scratch>/a09-work/src-tauri)
+   Compiling num-bigint v0.5.1
+   Compiling tempfile v3.27.0
+   Compiling russh-util v0.52.0
+   Compiling futures v0.3.34
+   Compiling serde_bytes v0.11.19
+   Compiling serial2 v0.2.39
+   Compiling hex-literal v1.1.0
+   Compiling md5 v0.8.1
+   Compiling shell-words v1.1.1
+   Compiling downcast-rs v1.2.1
+   Compiling data-encoding v2.11.1
+   Compiling minisign-verify v0.3.0
+   Compiling portable-pty v0.9.0
+   Compiling russh-sftp v4.0.0
+   Compiling russh v0.65.4
+   Compiling tauri-plugin-updater v2.14.1
+   Compiling tauri-plugin-dialog v2.9.0
+   Compiling tauri-plugin-notification v2.8.1
+   Compiling keyring v3.6.3
+   Compiling tauri-plugin-autostart v2.7.0
+   Compiling suppaftp v13.1.0
+   Compiling tauri-plugin-single-instance v2.5.5
+   Compiling tauri-plugin-process v2.4.0
+   Compiling tauri-plugin-window-state v2.5.1
+   Compiling chacha20poly1305 v0.11.0
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1m 26s
+     Running unittests src/lib.rs (~/.cache/xaxa-a09-target/debug/build/xaxa-terminal/563177a469d31c3e/out/xaxa_terminal_lib-563177a469d31c3e)
+
+running 90 tests
+test ftp::tests::join_remote_paths ... ok
+test ftp::tests::protected_remove_paths ... ok
+test ftp::tests::validate_ftp_arg_rejects_control_injection ... ok
+test sftp::tests::base64_encodes_rfc4648_vectors ... ok
+test ftp::tests::connect_request_deserialization_defaults ... ok
+test sftp::tests::limiter_wait_is_interrupted_by_cancel ... ok
+test sftp::tests::names_and_paths ... ok
+test ftp::tests::parse_fallback_handles_nonstandard_posix ... ok
+test ftp::tests::validate_host_and_format_addr ... ok
+test ftp::tests::parse_dos_list_lines ... ok
+test sftp::tests::cleanup_part_removes_replaced_local_file ... ok
+test sftp::tests::remove_path_protection ... ok
+test sftp::tests::download_part_is_private ... ok
+test sftp::tests::shell_quote_neutralizes_injection_metachars ... ok
+test ssh::e2e::conn::agent_auth ... ignored, e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored
+test ssh::e2e::conn::auth_rejections ... ignored, e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored
+test ssh::e2e::conn::concurrent_connections_independent_shells ... ignored, e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored
+test ssh::e2e::conn::connect_errors ... ignored, e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored
+test ssh::e2e::conn::interactive_auth_expires ... ignored, e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored
+test ssh::e2e::conn::keepalive_detects_silent_server ... ignored, e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored
+test ssh::e2e::conn::large_and_binary_output ... ignored, e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored
+test ssh::e2e::conn::multiple_shells_and_resize ... ignored, e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored
+test ssh::e2e::conn::proxy_jump_key_auth_and_host_prompts ... ignored, e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored
+test ssh::e2e::conn::server_stats ... ignored, e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored
+test ssh::e2e::conn::ssh_copy_id_appends_once ... ignored, e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored
+test ssh::e2e::conn::user_known_hosts_read_only ... ignored, e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored
+test ssh::e2e::disconnect_cleanup ... ignored, e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored
+test ssh::e2e::files::external_edit_review_preserves_draft_on_conflict ... ignored, e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored
+test ssh::e2e::files::external_edit_uploads_changes ... ignored, e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored
+test ssh::e2e::files::remote_find_archive_extract ... ignored, e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored
+test ssh::e2e::files::sftp_chmod_and_modes ... ignored, e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored
+test sftp::tests::old_parts_json_loads_without_mtime ... ok
+test ssh::e2e::files::sftp_concurrent_transfers ... ignored, e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored
+test ssh::e2e::files::sftp_large_file_progress ... ignored, e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored
+test ssh::e2e::files::sftp_permission_denied ... ignored, e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored
+test ssh::e2e::files::sftp_remote_copy_between_servers ... ignored, e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored
+test ssh::e2e::files::sftp_rename_and_delete ... ignored, e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored
+test ssh::e2e::files::sftp_server_disconnect_mid_transfer ... ignored, e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored
+test ssh::e2e::files::sftp_symlinks ... ignored, e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored
+test ssh::e2e::files::sftp_text_limits ... ignored, e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored
+test sftp::tests::remote_abs_rejects_relative_and_option_like_paths ... ok
+test ssh::e2e::files::sftp_transfer_cancel_mid_way ... ignored, e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored
+test ssh::e2e::files::sftp_transfer_cancel_while_planning ... ignored, e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored
+test ssh::e2e::files::sftp_transfer_pause_and_resume ... ignored, e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored
+test ssh::e2e::files::sftp_transfer_speed_limit ... ignored, e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored
+test ssh::e2e::files::sftp_tree_round_trip_and_overwrite ... ignored, e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored
+test ssh::e2e::files::transfer_rebind_and_discard ... ignored, e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored
+test ssh::e2e::host_key_changed_detected ... ignored, e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored
+test ssh::e2e::host_key_unknown_then_trusted ... ignored, e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored
+test ssh::e2e::keyboard_interactive_2fa ... ignored, e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored
+test ssh::e2e::local_forward_round_trip ... ignored, e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored
+test ssh::e2e::password_auth ... ignored, e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored
+test ssh::e2e::ports::forward_bind_errors_and_port_reuse ... ignored, e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored
+test ssh::e2e::ports::forwards_closed_when_connection_drops ... ignored, e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored
+test ssh::e2e::ports::local_forward_many_clients ... ignored, e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored
+test ssh::e2e::ports::remote_forward_round_trip ... ignored, e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored
+test ssh::e2e::ports::socks5_edge_cases ... ignored, e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored
+test ssh::e2e::proxy_jump ... ignored, e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored
+test ssh::e2e::publickey_auth ... ignored, e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored
+test ssh::e2e::publickey_then_keyboard_interactive ... ignored, e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored
+test ssh::e2e::sftp_operations ... ignored, e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored
+test ssh::e2e::shell_open_write_read_exit ... ignored, e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored
+test ssh::e2e::socks5_connect_round_trip ... ignored, e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored
+test ssh::e2e::totp_commands ... ignored, e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored
+test ssh::e2e::vault_location_move_and_back ... ignored, e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored
+test ssh::tests::connect_request_json ... ok
+test ftp::tests::parse_posix_list_lines ... ok
+test ssh::tests::connect_result_json ... ok
+test sftp::tests::self_copy_detection ... ok
+test sftp::tests::tar_flag_matches_extension ... ok
+test sftp::tests::session_does_not_leak_empty_cell_when_disconnected ... ok
+test ssh::tests::add_and_replace ... ok
+test ssh::tests::host_validation ... ok
+test ssh::tests::pending_keys_bounded ... ok
+test ssh::tests::revoked_and_user_fallback ... ok
+test ssh::tests::connect_tcp_socks5_proxy ... ok
+test ssh::tests::connect_tcp_http_proxy ... ok
+test ssh::tests::host_pattern_format ... ok
+test ssh::tests::replace_keeps_other_hosts_on_shared_line ... ok
+test totp::tests::otpauth_parameters_checked ... ok
+test totp::tests::rfc6238_sha1_vectors ... ok
+test ssh::tests::hashed_known_hosts_entry_matches_openssh_hmac_sha1 ... ok
+test totp::tests::parses_raw_and_otpauth_uri ... ok
+test ssh::tests::parse_and_classify ... ok
+test vault::tests::merge_blocks_case_and_hashed_host_key_injection ... ok
+test ssh::tests::tilde_expansion ... ok
+test vault::tests::merge_skips_invalid_and_caps_snippets ... ok
+test sftp::tests::drag_paths_accept_files_and_directories_in_batch ... ok
+test vault::tests::merge_carries_totp_only_for_added_profiles ... ok
+test vault::tests::merge_caps_known_hosts_size ... ok
+
+test result: ok. 41 passed; 0 failed; 49 ignored; 0 measured; 176 filtered out; finished in 0.06s
+
+rc=0

@@ -1,0 +1,13 @@
+--- a/src-tauri/src/vault.rs
++++ b/src-tauri/src/vault.rs
+@@ -657,6 +657,10 @@
+     /// Önceki dosyayı `.bak` olarak korur, ardından yenisini atomik olarak yazar.
+     fn write(&self, sealer: &Sealer, data: &Payload) -> CmdResult<()> {
+         let bytes = sealer.seal(VAULT_MAGIC, data)?;
++        // Okuma sınırını (read_vault_file) aşan kasa yazılmaz: yazılsa sonraki açılış kilitli kalır.
++        if bytes.len() as u64 > MAX_IMPORT_BYTES {
++            return Err("err.fs.tooBig".into());
++        }
+         ensure_private_dir(&self.config_dir)?;
+         let path = self.path();
+         match read_vault_file(&path) {

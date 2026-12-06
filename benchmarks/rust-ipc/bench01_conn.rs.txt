@@ -1,0 +1,27 @@
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "ölçüm: cargo test --lib bench_echo_latency -- --ignored --nocapture"]
+async fn bench_echo_latency() {
+    let b = in_process(Opts::default()).await;
+    let c = connect_ok(&req(&b)).await;
+    let sh = Shell::open(&c, 80, 24).await;
+    sh.wait_for(b"xaxa-test$ ").await;
+    let mut lat = Vec::new();
+    for _ in 0..200 {
+        let n = sh.out.lock().unwrap().len();
+        let t = Instant::now();
+        sh.write("x");
+        while sh.out.lock().unwrap().len() == n {
+            tokio::task::yield_now().await;
+        }
+        lat.push(t.elapsed().as_micros() as u64);
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    lat.sort_unstable();
+    let p = |q: usize| lat[(lat.len() - 1) * q / 100];
+    println!(
+        "BENCH {{\"echo_us_min\":{},\"p10\":{},\"median\":{},\"p90\":{},\"max\":{}}}",
+        lat[0], p(10), p(50), p(90), lat[lat.len() - 1]
+    );
+    disconnect(&c).await;
+}

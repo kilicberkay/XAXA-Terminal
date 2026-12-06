@@ -1,0 +1,33 @@
+diff --git a/src-tauri/src/ssh.rs b/src-tauri/src/ssh.rs
+index c770c14..8013461 100644
+--- a/src-tauri/src/ssh.rs
++++ b/src-tauri/src/ssh.rs
+@@ -2034,6 +2034,7 @@ async fn shell_reader(
+     let mut code = None;
+     let mut buf = Vec::with_capacity(FLUSH_MAX_BYTES);
+     let mut flush_timer: Option<std::pin::Pin<Box<tokio::time::Sleep>>> = None;
++    let mut last_flush: Option<std::time::Instant> = None;
+ 
+     let flush = |buf: &mut Vec<u8>| -> bool {
+         if buf.is_empty() {
+@@ -2050,8 +2051,11 @@ async fn shell_reader(
+             msg = r.wait() => match msg {
+                 Some(ChannelMsg::Data { data }) | Some(ChannelMsg::ExtendedData { data, .. }) => {
+                     buf.extend_from_slice(&data);
+-                    if buf.len() >= FLUSH_MAX_BYTES {
++                    // Boşta gelen ilk parça (tuş yankısı) 8 ms beklemeden gider; akış sürerken toplanır.
++                    let idle = last_flush.is_none_or(|t| t.elapsed() >= FLUSH_INTERVAL);
++                    if buf.len() >= FLUSH_MAX_BYTES || (idle && flush_timer.is_none()) {
+                         flush_timer = None;
++                        last_flush = Some(std::time::Instant::now());
+                         if !flush(&mut buf) {
+                             let _ = close_tx.send(true);
+                             break;
+@@ -2079,6 +2083,7 @@ async fn shell_reader(
+                 }
+             } => {
+                 flush_timer = None;
++                last_flush = Some(std::time::Instant::now());
+                 if !flush(&mut buf) {
+                     let _ = close_tx.send(true);
+                     break;

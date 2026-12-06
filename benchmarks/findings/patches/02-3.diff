@@ -1,0 +1,37 @@
+diff --git a/src-tauri/src/ftp.rs b/src-tauri/src/ftp.rs
+index 06e7b94..035978b 100644
+--- a/src-tauri/src/ftp.rs
++++ b/src-tauri/src/ftp.rs
+@@ -95,6 +95,14 @@ struct TransferProgress<'a> {
+     current: &'a str,
+ }
+ 
++/// Veri bağlantısı OP_TIMEOUT boyunca ilerlemezse hata döner: takılan aktarım oturum kilidini
++/// (aynı bağlantıdaki listeleme ve diğer komutlar onu bekler) süresiz tutmasın.
++async fn stalled<T>(f: impl Future<Output = std::io::Result<T>>) -> std::io::Result<T> {
++    tokio::time::timeout(OP_TIMEOUT, f)
++        .await
++        .unwrap_or_else(|_| Err(std::io::ErrorKind::TimedOut.into()))
++}
++
+ fn emit_progress(app: &AppHandle, transfer_id: &str, done: u64, total: u64, current: &str) {
+     let _ = app.emit(
+         "transfer-progress",
+@@ -682,7 +690,7 @@ async fn download_from<T: TokioTlsStream + Send>(
+     let mut last = Instant::now();
+ 
+     loop {
+-        let n = match transfer.read(&mut buf).await {
++        let n = match stalled(transfer.read(&mut buf)).await {
+             Ok(0) => break,
+             Ok(n) => n,
+             Err(e) => {
+@@ -751,7 +759,7 @@ async fn upload_to<T: TokioTlsStream + Send>(
+                 return Err(io_err(e));
+             }
+         };
+-        if let Err(e) = transfer.write_all(&buf[..n]).await {
++        if let Err(e) = stalled(transfer.write_all(&buf[..n])).await {
+             let _ = stream.abort(transfer).await;
+             return Err(io_err(e));
+         }

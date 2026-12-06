@@ -1,0 +1,33 @@
+diff --git a/src-tauri/src/vault.rs b/src-tauri/src/vault.rs
+index c20a8a2..0f501e4 100644
+--- a/src-tauri/src/vault.rs
++++ b/src-tauri/src/vault.rs
+@@ -925,9 +925,13 @@ struct Global {
+ static GLOBAL: OnceLock<Global> = OnceLock::new();
+ 
+ /// Kasanın bulunduğu klasörü döndürür (BYO senkronizasyon: Syncthing / Nextcloud / iCloud / Git).
++/// Eşzamanlı komut ana iş parçacığında çalışır; kasa kilidi açma/parola değiştirme (Argon2) sırasında
++/// tutulduğundan arayüz donmasın diye ayrı iş parçacığında beklenir.
+ #[tauri::command]
+-pub fn vault_location_get() -> CmdResult<VaultLocation> {
+-    Ok(vault()?.location())
++pub async fn vault_location_get() -> CmdResult<VaultLocation> {
++    tokio::task::spawn_blocking(|| Ok(vault()?.location()))
++        .await
++        .map_err(|e| crate::err!("err.vault.read", error = e))?
+ }
+ 
+ /// Kasa klasörünü özel bir klasöre taşır veya `None` ile varsayılana döndürür.
+diff --git a/src-tauri/tests/e2e/mod.rs b/src-tauri/tests/e2e/mod.rs
+index aff6548..9a42079 100644
+--- a/src-tauri/tests/e2e/mod.rs
++++ b/src-tauri/tests/e2e/mod.rs
+@@ -1327,7 +1327,7 @@ async fn totp_commands() {
+ async fn vault_location_move_and_back() {
+     let _ = app();
+     let (locked_l, locked) = collect("vault-locked").await;
+-    let default = vault::vault_location_get().unwrap();
++    let default = vault::vault_location_get().await.unwrap();
+     assert!(!default.is_custom);
+     for bad in ["göreli/klasor", "/xaxa-e2e-olmayan-klasor"] {
+         assert_eq!(

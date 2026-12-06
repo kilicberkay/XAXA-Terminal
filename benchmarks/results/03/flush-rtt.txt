@@ -1,0 +1,6 @@
+interactive/LEADING=0 {'delay_med_ms': 9.1, 'delay_max_ms': 9.19, 'mb_s': 0.0, 'chunks': 40, 'cpu_s': 0.0, 'mb_s_min': 0.0, 'mb_s_max': 0.0}
+bulk-pty/LEADING=0 {'delay_med_ms': 0.48, 'delay_max_ms': 3.42, 'mb_s': 117.47, 'chunks': 3041, 'cpu_s': 0.89, 'mb_s_min': 99.22, 'mb_s_max': 121.4}
+interactive/LEADING=1 {'delay_med_ms': 0.01, 'delay_max_ms': 0.11, 'mb_s': 0.0, 'chunks': 40, 'cpu_s': 0.0, 'mb_s_min': 0.0, 'mb_s_max': 0.0}
+bulk-pty/LEADING=1 {'delay_med_ms': 0.48, 'delay_max_ms': 3.25, 'mb_s': 120.37, 'chunks': 3041, 'cpu_s': 0.87, 'mb_s_min': 119.1, 'mb_s_max': 122.82}
+RTT 50 ms ssh {'total_ms': 491.7}
+RTT 50 ms russh {'tcp_ms': 0.1, 'kex_ms': 155.9, 'auth_ms': 317.8, 'chan_ms': 368.6, 'first_byte_ms': 0.0, 'total_ms': 434.7, 'bytes': 0, 'sunk': 0, 'chunks': 0, 'msgs': 0, 'delay_med_ms': 0.0, 'delay_max_ms': 0.0, 'exit': 0, 'mb_s': 0.0, 'cpu_s': 0.0}
