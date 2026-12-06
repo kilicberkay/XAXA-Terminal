@@ -30,8 +30,6 @@ fn list_drives() -> Vec<FileEntry> {
         .collect()
 }
 
-// `async`: yavaş/ağ diskleri ana iş parçacığını kilitlemesin.
-#[tauri::command(async)]
 pub fn fs_list(path: String) -> CmdResult<Vec<FileEntry>> {
     #[cfg(windows)]
     if path.is_empty() || path == "/" {
@@ -100,13 +98,11 @@ fn is_root(p: &Path) -> bool {
     p.parent().is_none() || p.components().any(|c| c == std::path::Component::ParentDir)
 }
 
-#[tauri::command(async)]
 pub fn fs_mkdir(path: String) -> CmdResult<()> {
     let p = require_abs(&path)?;
     std::fs::create_dir(p).map_err(|e| crate::err!("err.fs.write", error = e))
 }
 
-#[tauri::command(async)]
 pub fn fs_rename(from: String, to: String) -> CmdResult<()> {
     let src = require_abs(&from)?;
     let dst = require_abs(&to)?;
@@ -116,7 +112,6 @@ pub fn fs_rename(from: String, to: String) -> CmdResult<()> {
     std::fs::rename(src, dst).map_err(|e| crate::err!("err.fs.write", error = e))
 }
 
-#[tauri::command(async)]
 pub fn fs_remove(path: String, recursive: bool) -> CmdResult<()> {
     let p = require_abs(&path)?;
     if is_root(p) {
@@ -139,7 +134,6 @@ pub fn fs_remove(path: String, recursive: bool) -> CmdResult<()> {
     }
 }
 
-#[tauri::command(async)]
 pub fn fs_read_text(path: String) -> CmdResult<String> {
     let p = require_abs(&path)?;
     let bytes =
@@ -154,7 +148,6 @@ pub fn fs_read_text(path: String) -> CmdResult<String> {
     String::from_utf8(bytes).map_err(|_| "err.sftp.notText".to_string())
 }
 
-#[tauri::command(async)]
 pub fn fs_write_text(path: String, content: String) -> CmdResult<()> {
     let p = require_abs(&path)?;
     if is_root(p) {
@@ -210,11 +203,70 @@ fn write_atomic(
     result
 }
 
+/// Tauri komutları: dosya sistemi çağrıları ayrı iş parçacığında çalışır. Yavaş ya da yanıt vermeyen
+/// (ağ/USB) disk tokio işçisini bloklayıp SSH/SFTP oturumlarını durdurmasın (RUST-05).
+pub mod cmd {
+    use crate::types::{CmdResult, FileEntry};
+
+    async fn blocking<T: Send + 'static>(
+        f: impl FnOnce() -> CmdResult<T> + Send + 'static,
+    ) -> CmdResult<T> {
+        tokio::task::spawn_blocking(f)
+            .await
+            .map_err(|e| e.to_string())?
+    }
+
+    #[tauri::command]
+    pub async fn fs_list(path: String) -> CmdResult<Vec<FileEntry>> {
+        blocking(move || super::fs_list(path)).await
+    }
+
+    #[tauri::command]
+    pub async fn fs_mkdir(path: String) -> CmdResult<()> {
+        blocking(move || super::fs_mkdir(path)).await
+    }
+
+    #[tauri::command]
+    pub async fn fs_rename(from: String, to: String) -> CmdResult<()> {
+        blocking(move || super::fs_rename(from, to)).await
+    }
+
+    #[tauri::command]
+    pub async fn fs_remove(path: String, recursive: bool) -> CmdResult<()> {
+        blocking(move || super::fs_remove(path, recursive)).await
+    }
+
+    #[tauri::command]
+    pub async fn fs_read_text(path: String) -> CmdResult<String> {
+        blocking(move || super::fs_read_text(path)).await
+    }
+
+    #[tauri::command]
+    pub async fn fs_write_text(path: String, content: String) -> CmdResult<()> {
+        blocking(move || super::fs_write_text(path, content)).await
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::time::Duration;
 
     use super::*;
+
+    // Tek iş parçacıklı çalışma zamanında da komutlar ayrı havuzda çalışıp sonucu döndürür.
+    #[tokio::test(flavor = "current_thread")]
+    async fn commands_run_on_blocking_pool() {
+        let d = tempfile::tempdir().unwrap();
+        let sub = d.path().join("alt");
+        cmd::fs_mkdir(sub.display().to_string()).await.unwrap();
+        let list = cmd::fs_list(d.path().display().to_string()).await.unwrap();
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].name, "alt");
+        assert_eq!(
+            cmd::fs_read_text("goreli".into()).await,
+            Err("err.fs.absolute".into())
+        );
+    }
 
     fn list(dir: &Path) -> Vec<FileEntry> {
         fs_list(dir.display().to_string()).unwrap()
