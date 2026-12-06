@@ -51,6 +51,19 @@ describe("kuyruk", () => {
     expect(byName("a.txt").startedAt).toBeGreaterThan(0);
   });
 
+  it("kasa kilitliyken sıradakiler başlamaz, açılınca kaldığı yerden sürer", async () => {
+    for (const n of ["1", "2", "3"]) m.enqueue(up(n));
+    await settle();
+    m.holdTransfers(true);
+    jobs.get(byName("1").id)!.resolve();
+    await settle();
+    expect(m.transfers.map((t) => t.status)).toEqual(["done", "running", "queued"]);
+    expect(io.of("sftp_upload")).toHaveLength(2);
+    m.holdTransfers(false);
+    await settle();
+    expect(byName("3").status).toBe("running");
+  });
+
   it("en fazla 2 aktarım aynı anda çalışır; biten yerini sıradakine bırakır", async () => {
     for (const n of ["1", "2", "3", "4"]) m.enqueue(up(n));
     await settle();
