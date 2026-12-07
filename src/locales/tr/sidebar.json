@@ -70,10 +70,13 @@
   "sidebar.move": "Taşı",
   "sidebar.renameGroup": "Grubu yeniden adlandır",
   "sidebar.removeGroup": "Grubu kaldır",
-  "sidebar.removeGroupConfirm": "<b>{name}</b> grubu kaldırılacak. İçindeki oturumlar silinmez, grupsuz kalır.",
+  "sidebar.removeGroupConfirm": "<b>{name}</b> grubu ve alt grupları kaldırılacak. İçindeki oturumlar silinmez, grupsuz kalır.",
   "sidebar.groupName": "Grup adı",
   "sidebar.groupNameRequired": "Grup adı gerekli",
   "sidebar.groupRenamed": "Grup \"{name}\" olarak yeniden adlandırıldı",
   "sidebar.groupRemoved": "\"{name}\" grubu kaldırıldı",
-  "sidebar.duplicateNoSecret": "Kayıtlı parola ve TOTP kopyalanmaz; gerekirse kopyaya girin."
+  "sidebar.duplicateNoSecret": "Kayıtlı parola ve TOTP kopyalanmaz; gerekirse kopyaya girin.",
+  "sidebar.sort": "Oturum sıralaması",
+  "sidebar.sortName": "Ada göre",
+  "sidebar.sortRecent": "Son kullanılan"
 }

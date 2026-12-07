@@ -88,10 +88,13 @@
   "sidebar.move": "Переместить",
   "sidebar.renameGroup": "Переименовать группу",
   "sidebar.removeGroup": "Удалить группу",
-  "sidebar.removeGroupConfirm": "Группа <b>{name}</b> будет удалена. Её сеансы не удаляются и остаются без группы.",
+  "sidebar.removeGroupConfirm": "Группа <b>{name}</b> и её подгруппы будут удалены. Сеансы не удаляются и остаются без группы.",
   "sidebar.groupName": "Название группы",
   "sidebar.groupNameRequired": "Укажите название группы",
   "sidebar.groupRenamed": "Группа переименована в «{name}»",
   "sidebar.groupRemoved": "Группа «{name}» удалена",
-  "sidebar.duplicateNoSecret": "Сохранённые пароли и TOTP не копируются; при необходимости введите их для копии."
+  "sidebar.duplicateNoSecret": "Сохранённые пароли и TOTP не копируются; при необходимости введите их для копии.",
+  "sidebar.sort": "Порядок сеансов",
+  "sidebar.sortName": "По имени",
+  "sidebar.sortRecent": "Недавние"
 }

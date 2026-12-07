@@ -76,10 +76,13 @@
   "sidebar.move": "Déplacer",
   "sidebar.renameGroup": "Renommer le groupe",
   "sidebar.removeGroup": "Supprimer le groupe",
-  "sidebar.removeGroupConfirm": "Le groupe <b>{name}</b> sera supprimé. Ses sessions ne sont pas supprimées ; elles deviennent sans groupe.",
+  "sidebar.removeGroupConfirm": "Le groupe <b>{name}</b> et ses sous-groupes seront supprimés. Leurs sessions ne sont pas supprimées ; elles deviennent sans groupe.",
   "sidebar.groupName": "Nom du groupe",
   "sidebar.groupNameRequired": "Le nom du groupe est requis",
   "sidebar.groupRenamed": "Groupe renommé en « {name} »",
   "sidebar.groupRemoved": "Groupe « {name} » supprimé",
-  "sidebar.duplicateNoSecret": "Les mots de passe et le TOTP enregistrés ne sont pas copiés ; saisissez-les pour la copie si besoin."
+  "sidebar.duplicateNoSecret": "Les mots de passe et le TOTP enregistrés ne sont pas copiés ; saisissez-les pour la copie si besoin.",
+  "sidebar.sort": "Ordre des sessions",
+  "sidebar.sortName": "Par nom",
+  "sidebar.sortRecent": "Utilisées récemment"
 }

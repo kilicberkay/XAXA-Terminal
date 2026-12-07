@@ -763,5 +763,74 @@ describe("Sidebar — çoklu seçim ve gruplama", () => {
       ["p4", "Dev"],
     ]);
   });
+
+  describe("iç içe gruplar", () => {
+    beforeEach(() => {
+      app.profiles = [
+        prof({ id: "a", name: "db", group: "Staging/DB" }),
+        prof({ id: "b", name: "cache", group: "Staging / Cache" }),
+        prof({ id: "c", name: "lb", group: "Staging" }),
+        prof({ id: "d", name: "ext", group: "Stagingx" }),
+      ];
+    });
+    const headerNames = () =>
+      [...nav().querySelectorAll("button[aria-expanded]")].map((b) => b.textContent?.replace(/\s+/g, " ").trim());
+
+    it("alt gruplar üst grubun altında girintili; üst başlık toplam sayıyı gösterir; kapanınca alt gruplar da gizlenir", async () => {
+      render(Sidebar);
+      expect(headerNames()).toEqual(["Staging 3", "Cache 1", "DB 1", "Stagingx 1"]);
+      expect(header(/^DB/).getAttribute("title")).toBe("Staging/DB");
+      expect(header(/^DB/).style.paddingInlineStart).toBe("1.125rem");
+      expect(header(/^DB/).dataset.dropGroup).toBe("Staging/DB");
+      await fireEvent.click(header(/^Staging 3/));
+      expect(headerNames()).toEqual(["Staging 3", "Stagingx 1"]);
+      expect(visibleNames()).toEqual(["ext"]);
+    });
+
+    it("yeniden adlandırma alt grupların önekini de değiştirir", async () => {
+      render(Sidebar);
+      await fireEvent.contextMenu(header(/^Staging 3/));
+      await fireEvent.click(screen.getByRole("menuitem", { name: "Grubu yeniden adlandır" }));
+      const dlg = screen.getByRole("dialog", { name: "Grubu yeniden adlandır" });
+      await fireEvent.input(within(dlg).getByLabelText("Grup adı"), { target: { value: "Test" } });
+      await fireEvent.click(within(dlg).getByRole("button", { name: "Kaydet" }));
+      await flush();
+      expect(saves().map((p) => [p.id, p.group])).toEqual([
+        ["a", "Test/DB"],
+        ["b", "Test/Cache"],
+        ["c", "Test"],
+      ]);
+    });
+
+    it("grubu kaldırmak alt grupları da grupsuz bırakır ve onay metni bunu söyler", async () => {
+      render(Sidebar);
+      await fireEvent.contextMenu(header(/^Staging 3/));
+      await fireEvent.click(screen.getByRole("menuitem", { name: "Grubu kaldır" }));
+      const dlg = screen.getByRole("dialog", { name: "Grubu kaldır" });
+      expect(dlg.textContent).toContain("alt grupları");
+      await fireEvent.click(within(dlg).getByRole("button", { name: "Grubu kaldır" }));
+      await flush();
+      expect(saves().map((p) => [p.id, p.group])).toEqual([
+        ["a", null],
+        ["b", null],
+        ["c", null],
+      ]);
+    });
+  });
+
+  it("sıralama: Son kullanılan seçilince son kullanılanlar önde; seçim saklanır", async () => {
+    app.recent = ["p1"];
+    const { unmount } = render(Sidebar);
+    const sort = screen.getByRole("combobox", { name: "Oturum sıralaması" }) as HTMLSelectElement;
+    expect(sort.value).toBe("name");
+    expect(visibleNames()).toEqual(["test-box", "db-1", "web-1", "nas"]);
+    await fireEvent.change(sort, { target: { value: "recent" } });
+    expect(localStorage.getItem("xaxa.sidebarSort")).toBe("recent");
+    // Gruplar ada göre kalır; grup içinde son kullanılan önde
+    expect(visibleNames()).toEqual(["test-box", "web-1", "db-1", "nas"]);
+    unmount();
+    render(Sidebar);
+    expect((screen.getByRole("combobox", { name: "Oturum sıralaması" }) as HTMLSelectElement).value).toBe("recent");
+  });
 });
 

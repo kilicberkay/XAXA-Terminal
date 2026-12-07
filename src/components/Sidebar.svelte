@@ -28,6 +28,7 @@
   const SHELLS_KEY = "xaxa.shellsOpen";
   const SNIPPETS_KEY = "xaxa.snippetsOpen";
   const WIDTH_KEY = "xaxa.sidebarWidth";
+  const SORT_KEY = "xaxa.sidebarSort";
   const MIN_WIDTH = 200;
   const MAX_WIDTH = 420;
   const DEFAULT_WIDTH = 256;
@@ -62,8 +63,14 @@
   let width = $state(loadWidth());
   let resizing = $state(false);
   let importOpen = $state(false);
+  let sortBy = $state<"name" | "recent">(localStorage.getItem(SORT_KEY) === "recent" ? "recent" : "name");
 
   const searching = $derived(search.trim().length > 0);
+
+  function setSort(next: "name" | "recent"): void {
+    sortBy = next;
+    localStorage.setItem(SORT_KEY, next);
+  }
 
   function toggleGroup(group: string): void {
     collapsed[group] = !collapsed[group];
@@ -160,6 +167,28 @@
   /** Favoriler en üstte ayrı grup olarak da listelenir (profil kendi grubunda da kalır) */
   const FAVORITES = "\u0000favorites";
 
+  /** "/" iç içe grup ayırıcıdır ("Staging/DB"); veri modeli düz metin kalır */
+  const groupPath = (p: Profile): string =>
+    (p.group ?? "")
+      .split("/")
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .join("/");
+  /** Grubun kendisi ve tüm alt grupları */
+  const underGroup = (path: string, g: string): boolean => path === g || path.startsWith(`${g}/`);
+  /** Üst grupların yolları ("a/b/c" → "a", "a/b") */
+  const ancestors = (path: string): string[] =>
+    path.split("/").slice(0, -1).map((_, i, parts) => parts.slice(0, i + 1).join("/"));
+  const cmpPath = (a: string, b: string): number => {
+    const x = a.split("/");
+    const y = b.split("/");
+    for (let i = 0; i < Math.min(x.length, y.length); i++) {
+      const c = x[i].localeCompare(y[i], locale());
+      if (c) return c;
+    }
+    return x.length - y.length;
+  };
+
   const groups = $derived.by(() => {
     const q = fold(search.trim());
     const map = new Map<string, Profile[]>();
@@ -167,20 +196,38 @@
     for (const p of app.profiles) {
       const hay = fold(`${p.name} ${p.protocol ?? "ssh"} ${p.username}@${p.host} ${p.group ?? ""}`);
       if (q && !hay.includes(q)) continue;
-      const g = p.group?.trim() || UNGROUPED;
+      const g = groupPath(p) || UNGROUPED;
       map.set(g, [...(map.get(g) ?? []), p]);
+      // Doğrudan profili olmayan üst gruplar da başlık olarak görünür
+      for (const a of ancestors(g)) if (!map.has(a)) map.set(a, []);
       if (p.favorite) favs.push(p);
     }
-    for (const list of [...map.values(), favs]) list.sort((a, b) => a.name.localeCompare(b.name, locale()));
-    // Grupsuz profiller en sonda
-    const sorted = [...map].sort(([a], [b]) => (a === UNGROUPED ? 1 : b === UNGROUPED ? -1 : a.localeCompare(b, locale())));
-    return favs.length && !q ? [[FAVORITES, favs] as [string, Profile[]], ...sorted] : sorted;
+    const byName = (a: Profile, b: Profile) => a.name.localeCompare(b.name, locale());
+    const rank = (p: Profile) => {
+      const i = app.recent.indexOf(p.id);
+      return i < 0 ? Infinity : i;
+    };
+    // Son kullanılan: son kullanılanlar önde, kalanlar ada göre (Infinity - Infinity = NaN → ada göre)
+    const order = sortBy === "recent" ? (a: Profile, b: Profile) => rank(a) - rank(b) || byName(a, b) : byName;
+    for (const list of [...map.values(), favs]) list.sort(order);
+    // Alt gruplar üst grubun hemen altında; grupsuz profiller en sonda
+    const paths = [...map.keys()].sort((a, b) => (a === UNGROUPED ? 1 : b === UNGROUPED ? -1 : cmpPath(a, b)));
+    const sections = paths.map((path) => ({
+      path,
+      depth: ancestors(path).length,
+      list: map.get(path)!,
+      total:
+        path === UNGROUPED
+          ? map.get(path)!.length
+          : paths.filter((o) => underGroup(o, path)).reduce((n, o) => n + map.get(o)!.length, 0),
+    }));
+    return favs.length && !q ? [{ path: FAVORITES, depth: 0, list: favs, total: favs.length }, ...sections] : sections;
   });
 
   // Toplu işlemler yalnız görünen (aramaya uyan) seçili satırlara uygulanır: gizli profil yanlışlıkla silinmesin
-  const visibleIds = $derived(new Set(groups.flatMap(([, list]) => list.map((p) => p.id))));
+  const visibleIds = $derived(new Set(groups.flatMap((s) => s.list.map((p) => p.id))));
   const selectedProfiles = $derived(app.profiles.filter((p) => selectedIds.includes(p.id) && visibleIds.has(p.id)));
-  const inGroup = (g: string) => app.profiles.filter((p) => (p.group?.trim() || UNGROUPED) === g);
+  const inGroup = (g: string) => app.profiles.filter((p) => underGroup(groupPath(p), g));
   const rowsOf = (el: HTMLElement) => [...(el.closest("nav")?.querySelectorAll<HTMLElement>("[data-row]") ?? [])];
 
   function selectRow(e: MouseEvent | KeyboardEvent, row: HTMLElement): void {
@@ -203,14 +250,14 @@
   }
 
   /** Profillerin grubunu değiştirir (kasadaki parolaya dokunmaz); sırayla kaydedip listeyi bir kez yeniler */
-  async function setGroup(list: Profile[], group: string, done?: string): Promise<void> {
-    const g = group.trim() || null;
-    const todo = list.filter((p) => (p.group?.trim() || null) !== g);
+  async function setGroup(list: Profile[], group: string | ((p: Profile) => string), done?: string): Promise<void> {
+    const target = (p: Profile) => (typeof group === "string" ? group : group(p)).trim() || null;
+    const todo = list.filter((p) => (p.group?.trim() || null) !== target(p));
     if (!todo.length) return;
     try {
       for (const p of todo) {
         const { hasSecret: _, hasTotp: __, ...rest } = p;
-        await api.profileSave({ ...rest, group: g });
+        await api.profileSave({ ...rest, group: target(p) });
       }
       toast(done ?? t("sidebar.moved", { count: todo.length }), "success");
     } catch (e) {
@@ -232,7 +279,8 @@
     if (!renaming?.to.trim()) return;
     const { from, to } = renaming;
     renaming = null;
-    void setGroup(inGroup(from), to, t("sidebar.groupRenamed", { name: to.trim() }));
+    // Alt gruplar da yeni öneke taşınır ("Staging/DB" → "Test/DB")
+    void setGroup(inGroup(from), (p) => to.trim() + groupPath(p).slice(from.length), t("sidebar.groupRenamed", { name: to.trim() }));
   }
 
   function removeGroup(): void {
@@ -450,6 +498,16 @@
 >
   <div class="flex h-10 shrink-0 items-center gap-0.5 border-b border-line pe-1.5 ps-3">
     <h2 class="eyebrow flex-1">{t("sidebar.sessions")}</h2>
+    <select
+      class="field field-sm h-6 w-auto py-0 text-xs"
+      aria-label={t("sidebar.sort")}
+      title={t("sidebar.sort")}
+      value={sortBy}
+      onchange={(e) => setSort(e.currentTarget.value === "recent" ? "recent" : "name")}
+    >
+      <option value="name">{t("sidebar.sortName")}</option>
+      <option value="recent">{t("sidebar.sortRecent")}</option>
+    </select>
     <button
       type="button"
       class="btn-icon"
@@ -516,16 +574,20 @@
   </div>
 
   <nav class="min-h-0 flex-1 overflow-y-auto p-1.5 text-sm {drag ? 'cursor-grabbing select-none' : ''}" aria-label={t("sidebar.sessionList")}>
-    {#each groups as [group, list] (group)}
+    {#each groups as { path: group, depth, list, total } (group)}
       {@const showHeader = groups.length > 1 || group !== UNGROUPED}
       {@const isExpanded = searching || !collapsed[group]}
       {@const editable = group !== FAVORITES && group !== UNGROUPED}
+      <!-- Kapalı üst grubun alt grupları gizlenir -->
+      {#if searching || !ancestors(group).some((a) => collapsed[a])}
       {#if showHeader}
         <button
           type="button"
           class="flex h-7 w-full items-center gap-1 rounded-md px-1.5 text-xs font-medium focus-visible:-outline-offset-2 {dropGroup === group
             ? 'bg-accent-soft text-fg ring-1 ring-primary-500 ring-inset'
             : 'text-subtle hover:bg-wash hover:text-fg'}"
+          style={depth ? `padding-inline-start: ${0.375 + depth * 0.75}rem` : undefined}
+          title={depth ? group : undefined}
           aria-expanded={isExpanded}
           data-drop-group={group === FAVORITES ? undefined : group}
           onclick={() => toggleGroup(group)}
@@ -544,11 +606,11 @@
         >
           <Icon name={isExpanded ? "chevron-down" : "chevron-right"} size={14} class="text-muted rtl:-scale-x-100" />
           {#if group === FAVORITES}<Icon name="star" size={12} class="text-warning" />{/if}
-          <span class="truncate">{group === FAVORITES ? t("sidebar.favorites") : group || t("sidebar.ungrouped")}</span>
-          <span class="ms-auto tabular-nums text-muted">{list.length}</span>
+          <span class="truncate">{group === FAVORITES ? t("sidebar.favorites") : group.split("/").at(-1) || t("sidebar.ungrouped")}</span>
+          <span class="ms-auto tabular-nums text-muted">{total}</span>
         </button>
       {/if}
-      {#if isExpanded || !showHeader}
+      {#if (isExpanded || !showHeader) && list.length}
         <ul class="mb-1">
           {#each list as p (p.id)}
             {@const status = profileStatus(p.id)}
@@ -568,6 +630,7 @@
               <button
                 type="button"
                 class="flex min-w-0 flex-1 items-center gap-2 rounded-md py-1.5 pe-2 focus-visible:-outline-offset-2 {showHeader ? 'ps-6' : 'ps-2'}"
+                style={depth ? `padding-inline-start: ${1.5 + depth * 0.75}rem` : undefined}
                 title={t("sidebar.rowHelp", { name: p.name })}
                 data-row
                 data-id={p.id}
@@ -683,6 +746,7 @@
             </li>
           {/each}
         </ul>
+      {/if}
       {/if}
     {:else}
       <p class="empty">
