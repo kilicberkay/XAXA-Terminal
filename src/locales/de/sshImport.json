@@ -55,5 +55,17 @@
   "sshImport.secretsFailed": {
     "one": "Passwort für {count} Sitzung konnte nicht gespeichert werden. Bitte im Sitzungseditor eingeben.",
     "other": "Passwörter für {count} Sitzungen konnten nicht gespeichert werden. Bitte im Sitzungseditor eingeben."
+  },
+  "sshImport.importStartupCommands": "Startbefehle importieren (sie werden nach jeder Verbindung automatisch ausgeführt)",
+  "sshImport.startupCommandRow": "Startbefehl:",
+  "sshImport.skippedSummary": {
+    "one": "{count} Sitzung übersprungen: {reasons}",
+    "other": "{count} Sitzungen übersprungen: {reasons}"
+  },
+  "sshImport.skipInvalidHost": "ungültiger Host",
+  "sshImport.skipUnsupported": "nicht unterstützter Typ",
+  "sshImport.passwordsLocked": {
+    "one": "{count} Passwort ist durch das FileZilla-Masterpasswort geschützt und wurde nicht importiert.",
+    "other": "{count} Passwörter sind durch das FileZilla-Masterpasswort geschützt und wurden nicht importiert."
   }
 }

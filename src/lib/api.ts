@@ -276,8 +276,18 @@ export interface ImportedHost {
   auth: AuthMethod;
   keyPath: string | null;
   password?: string | null;
-  /** ssh config only: raw ProxyJump value */
+  /** ssh config / MobaXterm gateway: raw ProxyJump value */
   proxyJump?: string | null;
+  /** MobaXterm "Execute command": saved only when the user opts in */
+  startupCommand?: string | null;
+  /** FileZilla: the password is protected by the FileZilla master password and was not imported */
+  passwordLocked?: boolean;
+}
+
+/** Importer result: one reason per skipped session ("RDP", "VNC"…, or "invalidHost" / "unsupported") */
+export interface ImportResult {
+  hosts: ImportedHost[];
+  skipped: string[];
 }
 
 export interface GeneratedKey {
@@ -497,12 +507,12 @@ export const api = {
 
   // ~/.ssh/config, FileZilla, MobaXterm, PuTTY and WinSCP import (read only)
   sshConfigHosts: () => invoke<SshConfigHost[]>("ssh_config_hosts"),
-  importFilezilla: (path?: string | null) => invoke<ImportedHost[]>("import_filezilla", { path: path ?? null }),
+  importFilezilla: (path?: string | null) => invoke<ImportResult>("import_filezilla", { path: path ?? null }),
   /** Without path, MobaXterm.ini or the registry is read automatically on Windows */
   importMobaxterm: (path: string | null, masterPassword?: string | null) =>
-    invoke<ImportedHost[]>("import_mobaxterm", { path, masterPassword: masterPassword ?? null }),
-  importPutty: (path: string) => invoke<ImportedHost[]>("import_putty", { path }),
-  importWinscp: (path: string) => invoke<ImportedHost[]>("import_winscp", { path }),
+    invoke<ImportResult>("import_mobaxterm", { path, masterPassword: masterPassword ?? null }),
+  importPutty: (path: string) => invoke<ImportResult>("import_putty", { path }),
+  importWinscp: (path: string) => invoke<ImportResult>("import_winscp", { path }),
 
   // FTP / FTPS / FTPES file manager
   ftpConnect: (req: FtpConnectRequest) => invoke<string>("ftp_connect", { req }),

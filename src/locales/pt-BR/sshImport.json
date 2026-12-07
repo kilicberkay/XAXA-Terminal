@@ -58,5 +58,17 @@
   "sshImport.secretsFailed": {
     "one": "Não foi possível salvar a senha de {count} sessão. Informe-a no editor de sessões.",
     "other": "Não foi possível salvar as senhas de {count} sessões. Informe-as no editor de sessões."
+  },
+  "sshImport.importStartupCommands": "Importar comandos de inicialização (executados automaticamente após cada conexão)",
+  "sshImport.startupCommandRow": "Comando de inicialização:",
+  "sshImport.skippedSummary": {
+    "one": "{count} sessão ignorada: {reasons}",
+    "other": "{count} sessões ignoradas: {reasons}"
+  },
+  "sshImport.skipInvalidHost": "host inválido",
+  "sshImport.skipUnsupported": "tipo não suportado",
+  "sshImport.passwordsLocked": {
+    "one": "{count} senha está protegida pela senha mestra do FileZilla e não foi importada.",
+    "other": "{count} senhas estão protegidas pela senha mestra do FileZilla e não foram importadas."
   }
 }

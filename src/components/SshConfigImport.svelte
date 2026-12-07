@@ -1,7 +1,7 @@
 <script lang="ts">
   import { open as openDialog } from "@tauri-apps/plugin-dialog";
   import { onDestroy, untrack } from "svelte";
-  import { api, type ImportedHost, type Profile } from "../lib/api";
+  import { api, type ImportResult, type ImportedHost, type Profile } from "../lib/api";
   import { app } from "../lib/app.svelte";
   import { isRtl, t } from "../lib/i18n.svelte";
   import { errorText, toast } from "../lib/toast.svelte";
@@ -39,9 +39,27 @@
   let mobaMasterPassword = $state("");
   // A file or the registry was actually read: an empty result gets a message distinct from the initial state
   let scanned = $state(false);
+  // Startup commands come from an external file: saved only after an explicit opt-in
+  let importCommands = $state(false);
+  /** One reason per session the importer skipped ("RDP", "invalidHost"…) */
+  let skipped = $state<string[]>([]);
 
   const selectedCount = $derived(rows.filter((r) => r.checked).length);
   const groups = $derived([...new Set(app.profiles.map((p) => p.group?.trim()).filter((g) => !!g))].sort());
+  const skipLabel = (reason: string): string =>
+    reason === "invalidHost"
+      ? t("sshImport.skipInvalidHost")
+      : reason === "unsupported"
+        ? t("sshImport.skipUnsupported")
+        : reason;
+  // "RDP ×2, VNC ×1" in order of first appearance
+  const skippedReasons = $derived.by(() => {
+    const counts = new Map<string, number>();
+    for (const r of skipped) counts.set(r, (counts.get(r) ?? 0) + 1);
+    return [...counts].map(([r, n]) => `${skipLabel(r)} ×${n}`).join(", ");
+  });
+  const lockedCount = $derived(rows.filter((r) => r.h.passwordLocked).length);
+  const hasCommands = $derived(rows.some((r) => !!r.h.startupCommand));
   const hasMissingUser = $derived(rows.some((r) => !isNonSsh(r.h) && !r.h.username));
   const filteredRows = $derived.by(() => {
     const q = query.trim().toLowerCase();
@@ -80,6 +98,7 @@
     mobaMasterPassword = "";
     group = next === "ssh" ? "ssh config" : "";
     rows = [];
+    skipped = [];
     loadError = null;
     query = "";
     defaultUser = "";
@@ -154,11 +173,13 @@
     query = "";
     defaultUser = "";
     scanned = false;
+    importCommands = false;
+    skipped = [];
     try {
-      let hosts: ImportedHost[];
+      let res: ImportResult;
       if (expectedSource === "ssh") {
         const list = await api.sshConfigHosts();
-        hosts = list.map((h) => ({
+        const hosts: ImportedHost[] = list.map((h) => ({
           name: h.alias,
           group: null,
           host: h.host,
@@ -168,26 +189,29 @@
           keyPath: h.keyPath,
           proxyJump: h.proxyJump,
         }));
+        res = { hosts, skipped: [] };
       } else if (expectedSource === "filezilla") {
-        hosts = await api.importFilezilla(filePath ?? chosenFile);
+        res = await api.importFilezilla(filePath ?? chosenFile);
       } else if (expectedSource === "mobaxterm") {
         const target = filePath ?? chosenFile;
         // Without a chosen file, MobaXterm.ini / the registry is read automatically only on Windows
         if (!target && !isWindows) return;
         const master = mobaMasterPassword;
-        hosts = await api.importMobaxterm(target, master || null);
+        res = await api.importMobaxterm(target, master || null);
+        const { hosts } = res;
         if (master && hosts.length && !hosts.some((h) => h.password) && !destroyed && seq === loadSeq) {
           toast(t("sshImport.mobaNoPasswords"), "info");
         }
       } else {
         const target = filePath ?? chosenFile;
         if (!target) return;
-        hosts = expectedSource === "putty" ? await api.importPutty(target) : await api.importWinscp(target);
+        res = expectedSource === "putty" ? await api.importPutty(target) : await api.importWinscp(target);
       }
       if (destroyed || seq !== loadSeq || source !== expectedSource) return;
-      const mapped = await mapHosts(hosts);
+      const mapped = await mapHosts(res.hosts);
       if (destroyed || seq !== loadSeq || source !== expectedSource) return;
       rows = mapped;
+      skipped = res.skipped;
       scanned = true;
     } catch (e) {
       if (destroyed || seq !== loadSeq || source !== expectedSource) return;
@@ -256,13 +280,14 @@
         saved = await api.profileSave({
           id: "",
           name: r.h.name,
-          group: group.trim() || r.h.group || null,
+          group: [group.trim(), r.h.group].filter(Boolean).join("/") || null,
           protocol: proto,
           host: r.h.host,
           port: r.h.port,
           username: r.username.trim(),
           auth: proto === "ssh" ? r.h.auth : "password",
           keyPath: proto === "ssh" ? r.h.keyPath : null,
+          startupCommand: importCommands && proto === "ssh" ? (r.h.startupCommand ?? null) : null,
           jumpProfileId: target?.row?.id ?? target?.profile?.id ?? null,
         });
       } catch (e) {
@@ -390,6 +415,16 @@
     {/if}
   </div>
 
+  {#if !loading && !loadError && (skipped.length || lockedCount)}
+    <div class="mb-3 space-y-1 text-xs text-muted">
+      {#if skipped.length}
+        <p>{t("sshImport.skippedSummary", { count: skipped.length, reasons: skippedReasons })}</p>
+      {/if}
+      {#if lockedCount}
+        <p>{t("sshImport.passwordsLocked", { count: lockedCount })}</p>
+      {/if}
+    </div>
+  {/if}
   {#if loading}
     <p class="empty"><Icon name="refresh" size={14} class="animate-spin" />{t("common.loading")}</p>
   {:else if loadError}
@@ -494,6 +529,12 @@
           </div>
         </div>
       </div>
+      {#if hasCommands}
+        <label class="check mb-3">
+          <input type="checkbox" bind:checked={importCommands} disabled={busy} />
+          {t("sshImport.importStartupCommands")}
+        </label>
+      {/if}
       {#if !filteredRows.length}
         <p class="empty">{t("sshImport.noMatch")}</p>
       {:else}
@@ -538,6 +579,12 @@
                       {#if note}
                         <p class="mt-1 flex items-center gap-1 text-[11px] text-warn-fg">
                           <Icon name="alert" size={11} class="shrink-0" />{note}
+                        </p>
+                      {/if}
+                      {#if r.h.startupCommand}
+                        <p class="mt-1 text-[11px] text-muted">
+                          {t("sshImport.startupCommandRow")}
+                          <code class="font-mono" dir="ltr">{r.h.startupCommand}</code>
                         </p>
                       {/if}
                     </td>

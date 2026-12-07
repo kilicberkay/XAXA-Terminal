@@ -51,5 +51,15 @@
   "sshImport.secretFailed": "Oturum kaydedildi ama parola kaydedilemedi: {error}",
   "sshImport.secretsFailed": {
     "other": "Parola kaydedilemedi: {count} oturum. Parolayı oturum düzenleyiciden girin."
+  },
+  "sshImport.importStartupCommands": "Başlangıç komutlarını içe aktar (her bağlantıdan sonra otomatik çalışır)",
+  "sshImport.startupCommandRow": "Başlangıç komutu:",
+  "sshImport.skippedSummary": {
+    "other": "{count} oturum atlandı: {reasons}"
+  },
+  "sshImport.skipInvalidHost": "geçersiz sunucu",
+  "sshImport.skipUnsupported": "desteklenmeyen tür",
+  "sshImport.passwordsLocked": {
+    "other": "{count} parola FileZilla ana parolasıyla korunuyor ve içe aktarılmadı."
   }
 }

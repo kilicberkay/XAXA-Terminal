@@ -52,6 +52,17 @@ fn cached_shells() -> Vec<ShellInfo> {
     cached.unwrap_or_else(refresh_shells)
 }
 
+/// A shell missing from the cache (e.g. WSL distros whose `wsl -l` timed out at login) gets one fresh detection
+/// before it is rejected, so a restored WSL tab does not fail for the whole run.
+fn find_shell(
+    id: &str,
+    cached: Vec<ShellInfo>,
+    refresh: impl FnOnce() -> Vec<ShellInfo>,
+) -> Option<ShellInfo> {
+    let find = |shells: Vec<ShellInfo>| shells.into_iter().find(|i| i.id == id);
+    find(cached).or_else(|| find(refresh()))
+}
+
 /// /etc/shells may also contain entries that are not shells (tmux, screen, git-shell...).
 #[cfg(unix)]
 fn is_login_shell(path: &Path) -> bool {
@@ -249,7 +260,8 @@ fn parse_wsl_list(out: &[u8]) -> Vec<String> {
         .collect()
 }
 
-/// Without WSL installed, wsl.exe prints help text and exits with an error code: empty list. If it hangs, it is abandoned after 3 s.
+/// Without WSL installed, wsl.exe prints help text and exits with an error code: empty list. If it hangs, it is abandoned
+/// after 10 s (runs off the main thread; at Windows login the WSL service can take several seconds to answer).
 #[cfg(windows)]
 fn wsl_distros(wsl: &Path) -> Vec<String> {
     use std::os::windows::process::CommandExt;
@@ -273,7 +285,7 @@ fn wsl_distros(wsl: &Path) -> Vec<String> {
         let _ = out.read_to_end(&mut buf);
         buf
     });
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     let status = loop {
         match child.try_wait() {
             Ok(Some(s)) => break s,
@@ -415,13 +427,14 @@ fn local_open_sync<R: Runtime>(
     on_data: Channel,
 ) -> CmdResult<String> {
     // The webview can only run one of the detected shells (by its id); arguments come from detection.
-    let shells = cached_shells();
     let shell = match shell {
-        Some(s) => shells
+        Some(s) => {
+            find_shell(&s, cached_shells(), refresh_shells).ok_or("err.local.shellNotAllowed")?
+        }
+        None => cached_shells()
             .into_iter()
-            .find(|i| i.id == s)
-            .ok_or("err.local.shellNotAllowed")?,
-        None => shells.into_iter().next().ok_or("err.local.noShell")?,
+            .next()
+            .ok_or("err.local.noShell")?,
     };
     let cwd = match cwd {
         Some(c) => PathBuf::from(c),
@@ -572,6 +585,34 @@ mod tests {
         // The extension does not show in the name; a path without a name is named after itself.
         assert_eq!(shell_info(Path::new("pwsh.exe")).name, "pwsh");
         assert_eq!(shell_info(Path::new("/")).name, "/");
+    }
+
+    #[test]
+    fn find_shell_refreshes_once_on_a_cache_miss() {
+        let wsl = ShellInfo {
+            id: "wsl:Ubuntu".into(),
+            name: "Ubuntu".into(),
+            path: r"C:\Windows\System32\wsl.exe".into(),
+            args: vec!["-d".into(), "Ubuntu".into()],
+        };
+        let cmd = shell_info(Path::new(r"C:\Windows\System32\cmd.exe"));
+        let mut refreshed = 0;
+        // Cache hit: no new detection.
+        let hit = find_shell(&cmd.id, vec![cmd.clone()], || {
+            refreshed += 1;
+            Vec::new()
+        });
+        assert_eq!(hit.map(|s| s.id), Some(cmd.id.clone()));
+        assert_eq!(refreshed, 0);
+        // The cache was filled while `wsl -l` timed out: the distro is found by a fresh detection.
+        let miss = find_shell("wsl:Ubuntu", vec![cmd.clone()], || {
+            refreshed += 1;
+            vec![cmd.clone(), wsl.clone()]
+        });
+        assert_eq!(miss.map(|s| s.args), Some(wsl.args.clone()));
+        assert_eq!(refreshed, 1);
+        // Still unknown after the refresh: rejected.
+        assert!(find_shell("wsl:Gone", vec![cmd.clone()], || vec![cmd.clone()]).is_none());
     }
 
     /// An environment with only SystemRoot and PATH set (no install folders and no WSL distros)
