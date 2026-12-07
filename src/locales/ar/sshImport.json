@@ -47,7 +47,7 @@
   "sshImport.sourceMobaxterm": "MobaXterm",
   "sshImport.pickFilezilla": "اختر ملف XML…",
   "sshImport.pickMobaxterm": "اختر ملف .mxtsessions / .ini…",
-  "sshImport.emptyFilezilla": "لم يتم العثور على خوادم SFTP في FileZilla. اختر ملف XML مصدّر من مدير المواقع.",
+  "sshImport.emptyFilezilla": "لم يتم العثور على خوادم SFTP أو FTP في FileZilla. اختر ملف XML مصدّر من مدير المواقع.",
   "sshImport.emptyMobaxterm": "اختر ملف .mxtsessions أو MobaXterm.ini لاستيراد جلسات SSH/SFTP.",
   "sshImport.emptyPutty": "صدّر جلسات PuTTY بالأمر: reg export HKCU\\Software\\SimonTatham\\PuTTY\\Sessions putty.reg، ثم اختر الملف.",
   "sshImport.pickPutty": "اختر ملف .reg…",
@@ -65,16 +65,31 @@
   "sshImport.jumpFirstHop": "ProxyJump متعدد القفزات غير مدعوم: تُستخدم القفزة الأولى فقط ({jump})",
   "sshImport.secretFailed": "حُفظت الجلسة لكن تعذّر حفظ كلمة المرور: {error}",
   "sshImport.secretsFailed": {
-    "other": "تعذّر حفظ كلمة المرور لـ {count} جلسة. أدخلها في محرر الجلسة."
+    "zero": "تعذّر حفظ كلمات المرور لـ {count} جلسة. أدخلها في محرر الجلسة.",
+    "one": "تعذّر حفظ كلمة المرور لجلسة واحدة ({count}). أدخلها في محرر الجلسة.",
+    "two": "تعذّر حفظ كلمتي المرور لجلستين ({count}). أدخلهما في محرر الجلسة.",
+    "few": "تعذّر حفظ كلمات المرور لـ {count} جلسات. أدخلها في محرر الجلسة.",
+    "many": "تعذّر حفظ كلمات المرور لـ {count} جلسة. أدخلها في محرر الجلسة.",
+    "other": "تعذّر حفظ كلمات المرور لـ {count} جلسة. أدخلها في محرر الجلسة."
   },
   "sshImport.importStartupCommands": "استيراد أوامر بدء التشغيل (تُنفَّذ تلقائيًا بعد كل اتصال)",
   "sshImport.startupCommandRow": "أمر بدء التشغيل:",
   "sshImport.skippedSummary": {
+    "zero": "تم تخطي {count} جلسة: {reasons}",
+    "one": "تم تخطي جلسة واحدة ({count}): {reasons}",
+    "two": "تم تخطي جلستين ({count}): {reasons}",
+    "few": "تم تخطي {count} جلسات: {reasons}",
+    "many": "تم تخطي {count} جلسة: {reasons}",
     "other": "تم تخطي {count} جلسة: {reasons}"
   },
   "sshImport.skipInvalidHost": "مضيف غير صالح",
   "sshImport.skipUnsupported": "نوع غير مدعوم",
   "sshImport.passwordsLocked": {
+    "zero": "{count} كلمة مرور محمية بكلمة المرور الرئيسية لـ FileZilla ولم تُستورد.",
+    "one": "كلمة مرور واحدة ({count}) محمية بكلمة المرور الرئيسية لـ FileZilla ولم تُستورد.",
+    "two": "كلمتا مرور ({count}) محميتان بكلمة المرور الرئيسية لـ FileZilla ولم تُستوردا.",
+    "few": "{count} كلمات مرور محمية بكلمة المرور الرئيسية لـ FileZilla ولم تُستورد.",
+    "many": "{count} كلمة مرور محمية بكلمة المرور الرئيسية لـ FileZilla ولم تُستورد.",
     "other": "{count} كلمة مرور محمية بكلمة المرور الرئيسية لـ FileZilla ولم تُستورد."
   }
 }

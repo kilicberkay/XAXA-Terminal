@@ -38,7 +38,7 @@
   "sshImport.sourceMobaxterm": "MobaXterm",
   "sshImport.pickFilezilla": "Escolher arquivo XML…",
   "sshImport.pickMobaxterm": "Escolher .mxtsessions / .ini…",
-  "sshImport.emptyFilezilla": "Nenhum servidor SFTP encontrado no FileZilla. Escolha um arquivo XML exportado do Gerenciador de Sites.",
+  "sshImport.emptyFilezilla": "Nenhum servidor SFTP ou FTP encontrado no FileZilla. Escolha um arquivo XML exportado do Gerenciador de Sites.",
   "sshImport.emptyMobaxterm": "Escolha um arquivo .mxtsessions ou MobaXterm.ini para importar sessões SSH/SFTP.",
   "sshImport.emptyPutty": "Exporte as sessões do PuTTY com: reg export HKCU\\Software\\SimonTatham\\PuTTY\\Sessions putty.reg, e depois escolha o arquivo.",
   "sshImport.pickPutty": "Escolher arquivo .reg…",
@@ -57,18 +57,21 @@
   "sshImport.secretFailed": "Sessão salva, mas a senha não pôde ser salva: {error}",
   "sshImport.secretsFailed": {
     "one": "Não foi possível salvar a senha de {count} sessão. Informe-a no editor de sessões.",
+    "many": "Não foi possível salvar as senhas de {count} sessões. Informe-as no editor de sessões.",
     "other": "Não foi possível salvar as senhas de {count} sessões. Informe-as no editor de sessões."
   },
   "sshImport.importStartupCommands": "Importar comandos de inicialização (executados automaticamente após cada conexão)",
   "sshImport.startupCommandRow": "Comando de inicialização:",
   "sshImport.skippedSummary": {
     "one": "{count} sessão ignorada: {reasons}",
+    "many": "{count} sessões ignoradas: {reasons}",
     "other": "{count} sessões ignoradas: {reasons}"
   },
   "sshImport.skipInvalidHost": "host inválido",
   "sshImport.skipUnsupported": "tipo não suportado",
   "sshImport.passwordsLocked": {
     "one": "{count} senha está protegida pela senha mestra do FileZilla e não foi importada.",
+    "many": "{count} senhas estão protegidas pela senha mestra do FileZilla e não foram importadas.",
     "other": "{count} senhas estão protegidas pela senha mestra do FileZilla e não foram importadas."
   }
 }

@@ -32,7 +32,7 @@
   "sshImport.sourceMobaxterm": "MobaXterm",
   "sshImport.pickFilezilla": "Pilih berkas XML…",
   "sshImport.pickMobaxterm": "Pilih .mxtsessions / .ini…",
-  "sshImport.emptyFilezilla": "Tidak ada server SFTP di FileZilla. Pilih berkas XML yang diekspor dari Site Manager.",
+  "sshImport.emptyFilezilla": "Tidak ada server SFTP atau FTP di FileZilla. Pilih berkas XML yang diekspor dari Site Manager.",
   "sshImport.emptyMobaxterm": "Pilih berkas .mxtsessions atau MobaXterm.ini untuk mengimpor sesi SSH/SFTP.",
   "sshImport.emptyPutty": "Ekspor sesi PuTTY dengan: reg export HKCU\\Software\\SimonTatham\\PuTTY\\Sessions putty.reg, lalu pilih berkasnya.",
   "sshImport.pickPutty": "Pilih berkas .reg…",

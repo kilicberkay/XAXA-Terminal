@@ -40,6 +40,7 @@
   "sidebar.serialDevice": "Dispositivo",
   "sidebar.serialFound": {
     "one": "{count} dispositivo serial encontrado",
+    "many": "{count} dispositivos seriais encontrados",
     "other": "{count} dispositivos seriais encontrados"
   },
   "sidebar.serialNone": "Nenhuma porta encontrada. Conecte o dispositivo ou digite o caminho dele; no Linux, seu usuário pode precisar estar no grupo dialout ou uucp.",
@@ -53,24 +54,29 @@
   "sidebar.deleteManyTitle": "Excluir sessões",
   "sidebar.deleteManyConfirm": {
     "one": "{count} sessão e a senha salva dela no cofre serão excluídas. Esta ação não pode ser desfeita.",
+    "many": "{count} sessões e as senhas salvas delas no cofre serão excluídas. Esta ação não pode ser desfeita.",
     "other": "{count} sessões e as senhas salvas delas no cofre serão excluídas. Esta ação não pode ser desfeita."
   },
   "sidebar.deletedMany": {
     "one": "{count} sessão excluída",
+    "many": "{count} sessões excluídas",
     "other": "{count} sessões excluídas"
   },
   "sidebar.moved": {
     "one": "{count} sessão movida",
+    "many": "{count} sessões movidas",
     "other": "{count} sessões movidas"
   },
   "sidebar.selectedCount": {
     "one": "{count} selecionada",
+    "many": "{count} selecionadas",
     "other": "{count} selecionadas"
   },
   "sidebar.clearSelection": "Limpar seleção",
   "sidebar.moveTitle": "Mover para grupo",
   "sidebar.moveHelp": {
     "one": "{count} sessão será movida. Escolha “Sem grupo” para tirá-la do grupo.",
+    "many": "{count} sessões serão movidas. Escolha “Sem grupo” para tirá-las do grupo.",
     "other": "{count} sessões serão movidas. Escolha “Sem grupo” para tirá-las do grupo."
   },
   "sidebar.move": "Mover",

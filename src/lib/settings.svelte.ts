@@ -72,23 +72,50 @@ const KEY_NAMES: Record<string, string> = {
   PageDown: "PageDown",
 };
 
+/** Physical fallback for punctuation keys when a non-Latin layout (Russian, Arabic, Greek…) produces a letter */
+const PHYSICAL_PUNCT: Record<string, string> = {
+  Comma: ",",
+  Period: ".",
+  Slash: "/",
+  Minus: "-",
+  Equal: "=",
+  BracketLeft: "[",
+  BracketRight: "]",
+  Backslash: "\\",
+  Semicolon: ";",
+  Quote: "'",
+  Backquote: "`",
+};
+
 /**
  * Turns a key with Ctrl (Cmd on macOS) into the "Ctrl+Shift+T" form.
  * Letters, digits and named keys use the physical key (independent of keyboard layout); punctuation uses the
- * character the layout produces (e.key), so Ctrl+"-" is "-" on Turkish Q too, where "-" sits on the US "=" key.
+ * character the layout produces (e.key), so Ctrl+"-" is "-" on Turkish Q too, where "-" sits on the US "=" key,
+ * and unshifted "," / "-" / "=" also work on AZERTY (KeyM / Digit6). When a non-Latin layout produces a letter on a
+ * physical punctuation key (e.g. Russian/Arabic Comma), it falls back to the physical punctuation key.
  * Combos with Alt are not taken: on Windows Ctrl+Alt is AltGr, used to type characters.
  */
 export function comboOf(e: KeyboardEvent): string | null {
   if (e.ctrlKey === e.metaKey || e.altKey) return null;
   const c = e.code || e.key; // code may be empty in synthetic events
   const punct = e.key.length === 1 && !/[\p{L}\p{N}\s]/u.test(e.key) ? e.key : undefined;
-  const key = /^Key[A-Z]$/.test(c)
-    ? c.slice(3)
-    : /^(Digit|Numpad)[0-9]$/.test(c)
-      ? c.slice(-1)
-      : /^(F([1-9]|1[0-2])|Arrow(Up|Down|Left|Right))$/.test(c)
-        ? c
-        : (KEY_NAMES[c] ?? (punct === "+" || punct === "*" ? "=" : punct));
+  let key: string | undefined;
+  if (!e.shiftKey && (punct === "," || punct === "-" || punct === "=")) {
+    key = punct;
+  } else if (/^Key[A-Z]$/.test(c)) {
+    key = c.slice(3);
+  } else if (/^(Digit|Numpad)[0-9]$/.test(c)) {
+    key = c.slice(-1);
+  } else if (/^(F([1-9]|1[0-2])|Arrow(Up|Down|Left|Right))$/.test(c)) {
+    key = c;
+  } else if (KEY_NAMES[c]) {
+    key = KEY_NAMES[c];
+  } else if (punct !== undefined) {
+    key = punct === "+" || (punct === "*" && c !== "NumpadMultiply") ? "=" : punct;
+  } else if (/^\p{L}$/u.test(e.key) && !/\p{Script=Latin}/u.test(e.key)) {
+    // Latin letters on punctuation keys (Turkish/German "ö") are real letters, not shortcuts
+    key = PHYSICAL_PUNCT[c];
+  }
   if (!key) return null;
   // Ctrl++ (Shift+= on US) and Ctrl+* (the key next to "-" on Turkish Q) zoom in too: Shift is ignored on "="
   return `Ctrl+${e.shiftKey && key !== "=" ? "Shift+" : ""}${key}`;
