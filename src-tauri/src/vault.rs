@@ -46,7 +46,7 @@ const NONCE_LEN: usize = 24;
 const TAG_LEN: usize = 16;
 const HEADER_LEN: usize = 8 + 1 + 12 + SALT_LEN + NONCE_LEN;
 const MIN_PASSWORD_CHARS: usize = 10;
-const MAX_IMPORT_BYTES: u64 = 64 << 20;
+pub(crate) const MAX_IMPORT_BYTES: u64 = 64 << 20;
 const MAX_KNOWN_HOSTS_BYTES: usize = 4 << 20;
 const MAX_SNIPPETS: usize = 500;
 
@@ -379,6 +379,10 @@ fn remove_if_exists(path: &Path) -> CmdResult<()> {
 }
 
 fn absolute(path: &str) -> CmdResult<&Path> {
+    // Opening a UNC path makes Windows authenticate to that server (NTLM hash leak).
+    if profiles::is_unc_path(path) {
+        return Err("err.fs.invalidPath".into());
+    }
     let p = Path::new(path);
     if !p.is_absolute() {
         return Err("err.fs.absoluteFile".into());
@@ -439,8 +443,11 @@ fn merge(d: &mut Payload, incoming: &Payload, sanitize_untrusted: bool) -> usize
         if let Some(s) = incoming.secrets.get(&p.id) {
             d.secrets.insert(p.id.clone(), s.clone());
         }
-        if let Some(t) = incoming.totp.get(&p.id) {
-            d.totp.insert(p.id.clone(), t.clone());
+        // Same check as totp_set: an invalid secret would only produce wrong codes.
+        if let Some(t) = incoming.totp.get(&p.id)
+            && let Ok(secret) = crate::totp::parse_secret(&t.0)
+        {
+            d.totp.insert(p.id.clone(), Secret(secret.to_string()));
         }
         d.profiles.push(p);
     }
@@ -456,6 +463,14 @@ fn merge(d: &mut Payload, incoming: &Payload, sanitize_untrusted: bool) -> usize
         .lines()
         .map(|l| l.trim().to_string())
         .collect();
+    // `[host]:22` names the same entry as `host` (OpenSSH only brackets other ports).
+    let normalize = |h: &str| {
+        let hl = h.to_ascii_lowercase();
+        match hl.strip_prefix('[').and_then(|r| r.strip_suffix("]:22")) {
+            Some(host) => host.to_string(),
+            None => hl,
+        }
+    };
     // Collect host names already in the current known_hosts (lowercase + hashed lines):
     // an import must not add a second/different key for an existing host and suppress the MITM warning.
     let mut existing_plain: HashSet<String> = HashSet::new();
@@ -477,11 +492,10 @@ fn merge(d: &mut Payload, incoming: &Payload, sanitize_untrusted: bool) -> usize
             if h.starts_with("|1|") {
                 existing_hashed.push(h.to_string());
             } else {
-                existing_plain.insert(h.to_ascii_lowercase());
+                existing_plain.insert(normalize(h));
             }
         }
     }
-    let has_existing_hosts = !existing_plain.is_empty() || !existing_hashed.is_empty();
     for line in incoming.known_hosts.lines().map(str::trim) {
         // Lines over the limit are not taken; otherwise later known_hosts_update calls would always fail.
         if d.known_hosts.len() + line.len() + 2 > MAX_KNOWN_HOSTS_BYTES {
@@ -490,15 +504,11 @@ fn merge(d: &mut Payload, incoming: &Payload, sanitize_untrusted: bool) -> usize
         if line.is_empty() || lines.contains(line) {
             continue;
         }
-        let mut f = line.split_whitespace();
-        let first = f.next().unwrap_or("");
-        if !first.starts_with('#') {
-            let host_field = if first.starts_with('@') {
-                f.next().unwrap_or("")
-            } else {
-                first
-            };
-            if host_field.is_empty() {
+        let host_field = line.split_whitespace().next().unwrap_or("");
+        if !host_field.starts_with('#') {
+            // Marker lines (@cert-authority, @revoked) and wildcard/negated patterns are rejected: the UI does not
+            // list them (so they could not be removed) and they would apply to hosts the user never verified.
+            if host_field.starts_with('@') || host_field.contains(['*', '?', '!']) {
                 continue;
             }
             let conflicts = host_field.split(',').filter(|s| !s.is_empty()).any(|h| {
@@ -509,7 +519,7 @@ fn merge(d: &mut Payload, incoming: &Payload, sanitize_untrusted: bool) -> usize
                             .iter()
                             .any(|p| crate::ssh::matches_hashed_host(h, p))
                 } else {
-                    let hl = h.to_ascii_lowercase();
+                    let hl = normalize(h);
                     let user_known = if let Some(rest) = hl.strip_prefix('[')
                         && let Some((host, port_str)) = rest.split_once("]:")
                         && let Ok(port) = port_str.parse::<u16>()
@@ -517,19 +527,16 @@ fn merge(d: &mut Payload, incoming: &Payload, sanitize_untrusted: bool) -> usize
                         russh::keys::known_hosts::known_host_keys(host, port)
                             .map(|v| !v.is_empty())
                             .unwrap_or(false)
-                    } else if !hl.contains('*') && !hl.contains('?') {
+                    } else {
                         russh::keys::known_hosts::known_host_keys(&hl, 22)
                             .map(|v| !v.is_empty())
                             .unwrap_or(false)
-                    } else {
-                        false
                     };
                     existing_plain.contains(&hl)
                         || user_known
                         || existing_hashed
                             .iter()
                             .any(|eh| crate::ssh::matches_hashed_host(eh, &hl))
-                        || ((h.contains('*') || h.contains('?')) && has_existing_hosts)
                 }
             });
             if conflicts {
@@ -692,6 +699,19 @@ impl Vault {
     /// If an external sync tool (Syncthing/Nextcloud etc.) updated the file, merges before writing.
     fn update<T>(&mut self, f: impl FnOnce(&mut Payload) -> CmdResult<T>) -> CmdResult<T> {
         let u = self.open.as_ref().ok_or(LOCKED)?;
+        let mut next = self.with_external_changes()?;
+        let out = f(&mut next)?;
+        self.write(&u.sealer, &next)?;
+        self.last_stamp = self.disk_stamp();
+        if let Some(u) = self.open.as_mut() {
+            u.data = next;
+        }
+        Ok(out)
+    }
+
+    /// A copy of the open data with changes an external sync tool wrote to the file merged in.
+    fn with_external_changes(&self) -> CmdResult<Payload> {
+        let u = self.open.as_ref().ok_or(LOCKED)?;
         let mut next = u.data.clone();
         if let Some(cur_stamp) = self.disk_stamp()
             && self.last_stamp.is_some_and(|prev| cur_stamp != prev)
@@ -709,13 +729,7 @@ impl Vault {
             .map_err(|_| EXTERNAL_CHANGED)?;
             merge(&mut next, &external, false);
         }
-        let out = f(&mut next)?;
-        self.write(&u.sealer, &next)?;
-        self.last_stamp = self.disk_stamp();
-        if let Some(u) = self.open.as_mut() {
-            u.data = next;
-        }
-        Ok(out)
+        Ok(next)
     }
 
     fn create(&mut self, password: &str) -> CmdResult<()> {
@@ -735,10 +749,31 @@ impl Vault {
                 data.profiles.push(p);
             }
         }
-        match fs::read_to_string(self.legacy_known_hosts()) {
-            Ok(s) => data.known_hosts = s,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-            Err(e) => return Err(crate::err!("err.vault.legacyKnownHosts", error = e)),
+        // Size-capped: a larger known_hosts would make every later host key save fail.
+        match crate::types::read_bytes_capped(
+            &self.legacy_known_hosts(),
+            MAX_KNOWN_HOSTS_BYTES as u64,
+        ) {
+            Ok(bytes) => {
+                data.known_hosts = String::from_utf8(bytes)
+                    .map_err(|e| crate::err!("err.vault.legacyKnownHosts", error = e))?;
+            }
+            Err(crate::types::ReadCappedErr::Io(e)) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(crate::types::ReadCappedErr::Io(e)) => {
+                return Err(crate::err!("err.vault.legacyKnownHosts", error = e));
+            }
+            Err(crate::types::ReadCappedErr::TooBig) => {
+                return Err(crate::err!(
+                    "err.vault.legacyKnownHosts",
+                    error = "err.fs.tooBig"
+                ));
+            }
+            Err(crate::types::ReadCappedErr::NotFile) => {
+                return Err(crate::err!(
+                    "err.vault.legacyKnownHosts",
+                    error = "err.fs.invalidPath"
+                ));
+            }
         }
         let sealer = Sealer::new(password, self.kdf)?;
         self.write(&sealer, &data)?;
@@ -869,13 +904,16 @@ impl Vault {
             return Err(WRONG_PASSWORD.into());
         }
         check_password(next)?;
-        let u = self.open.as_ref().ok_or(LOCKED)?;
+        // Like update(): changes synced from another device are merged in, not overwritten.
+        let data = self.with_external_changes()?;
         let sealer = Sealer::new(next, self.kdf)?;
-        let bytes = sealer.seal(VAULT_MAGIC, &u.data)?;
+        let bytes = sealer.seal(VAULT_MAGIC, &data)?;
         ensure_private_dir(&self.config_dir)?;
         write_atomic(&self.path(), &bytes)?;
+        self.last_stamp = self.disk_stamp();
         if let Some(u) = self.open.as_mut() {
             u.sealer = sealer;
+            u.data = data;
         }
         self.fails = 0;
         // Do not leave a backup that opens with the old password: it may have been changed because it leaked.
@@ -986,21 +1024,39 @@ pub fn vault_location_set(dir: Option<String>) -> CmdResult<VaultLocation> {
         }
         _ => v.config_dir.clone(),
     };
-    if target_dir == v.vault_dir {
+    // Compared canonically: another spelling of the same folder (symlink, letter case) is not a move.
+    // The canonical form is not stored: a Windows `\\?\` path would be rejected as UNC on the next start.
+    let same_dir = |a: &Path, b: &Path| {
+        a == b || matches!((fs::canonicalize(a), fs::canonicalize(b)), (Ok(x), Ok(y)) if x == y)
+    };
+    if same_dir(&target_dir, &v.vault_dir) {
         return Ok(v.location());
     }
+    let target_dir = if same_dir(&target_dir, &v.config_dir) {
+        v.config_dir.clone()
+    } else {
+        target_dir
+    };
+    let set_aside = |p: &Path| {
+        let mut stale = p.as_os_str().to_os_string();
+        stale.push(format!(".stale-{}", uuid::Uuid::new_v4().simple()));
+        fs::rename(p, &stale).map_err(|e| crate::err!("err.vault.write", error = e))
+    };
     let target_vault = target_dir.join("vault.xaxa");
     let src_vault = v.path();
     let pointer = v.config_dir.join(VAULT_DIR_POINTER);
     // Copy the vault first, then write the pointer: if the copy fails, the pointer must not point to a folder without a vault.
     // The copy in the default folder is a stale leftover of our move; it is set aside (not deleted) so it is not opened.
     if target_dir == v.config_dir && target_vault.exists() && src_vault.exists() {
-        let mut stale = target_vault.as_os_str().to_os_string();
-        stale.push(format!(".stale-{}", uuid::Uuid::new_v4().simple()));
-        fs::rename(&target_vault, &stale).map_err(|e| crate::err!("err.vault.write", error = e))?;
+        set_aside(&target_vault)?;
     }
     let target_exists = target_vault.exists();
     if !target_exists && src_vault.exists() {
+        // A `.bak` without its vault is stale (it may still open with an old password): unlock must not fall back to it.
+        let target_bak = target_dir.join("vault.xaxa.bak");
+        if target_bak.exists() {
+            set_aside(&target_bak)?;
+        }
         let bytes =
             read_vault_file(&src_vault).map_err(|e| crate::err!("err.vault.read", error = e))?;
         write_atomic(&target_vault, &bytes)?;
@@ -1101,9 +1157,9 @@ fn apply_known_hosts(
 }
 
 /// The wrong-password delay is applied with a Tokio timer after the lock is released (does not block a worker).
-async fn with_fail_delay(
-    op: impl FnOnce(&mut Vault) -> CmdResult<()> + Send + 'static,
-) -> CmdResult<()> {
+async fn with_fail_delay<T: Send + 'static>(
+    op: impl FnOnce(&mut Vault) -> CmdResult<T> + Send + 'static,
+) -> CmdResult<T> {
     let g = global()?;
     let _gate = g.gate.lock().await;
     let (result, delay) =
@@ -1117,10 +1173,10 @@ async fn with_fail_delay(
 }
 
 /// Runs the operation and returns the delay to apply on a wrong password.
-fn attempt(
+fn attempt<T>(
     v: &mut Vault,
-    op: impl FnOnce(&mut Vault) -> CmdResult<()>,
-) -> (CmdResult<()>, Duration) {
+    op: impl FnOnce(&mut Vault) -> CmdResult<T>,
+) -> (CmdResult<T>, Duration) {
     let result = op(v);
     let delay = match &result {
         Err(e) if e == WRONG_PASSWORD => fail_delay(v.fails),
@@ -1168,11 +1224,17 @@ pub async fn vault_lock() -> CmdResult<()> {
 #[tauri::command]
 pub async fn vault_change_password(current: String, next: String) -> CmdResult<()> {
     let (current, next) = (Zeroizing::new(current), Zeroizing::new(next));
-    with_fail_delay(move |v| v.change_password(&current, &next)).await?;
+    // The new key is taken under the same vault lock: a lock right after the change must not leave the old key
+    // remembered (or fail a change that already succeeded).
+    let key = with_fail_delay(move |v| {
+        v.change_password(&current, &next)?;
+        v.key()
+    })
+    .await?;
     // The old remembered key no longer unlocks: replace it with the new one if present
-    tokio::task::spawn_blocking(|| {
+    tokio::task::spawn_blocking(move || {
         if keychain::load().is_ok_and(|k| k.is_some()) {
-            keychain::store(&*vault()?.key()?)?;
+            keychain::store(&key)?;
         }
         Ok(())
     })
@@ -1580,20 +1642,30 @@ mod tests {
     fn merge_carries_totp_only_for_added_profiles() {
         let existing = profile("Existing");
         let added = profile("New");
+        let bad = profile("Bad secret");
         let mut d = Payload::empty();
         d.profiles.push(existing.clone());
         d.totp.insert(existing.id.clone(), Secret("LOCAL".into()));
         let mut incoming = Payload::empty();
-        incoming.profiles.extend([existing.clone(), added.clone()]);
+        incoming
+            .profiles
+            .extend([existing.clone(), added.clone(), bad.clone()]);
         incoming
             .totp
             .insert(existing.id.clone(), Secret("INCOMING".into()));
-        incoming.totp.insert(added.id.clone(), Secret("NEW".into()));
+        incoming
+            .totp
+            .insert(added.id.clone(), Secret("jbsw y3dp ehpk 3pxp".into()));
+        incoming
+            .totp
+            .insert(bad.id.clone(), Secret("NOT-BASE32!".into()));
         incoming.totp.insert("orphan".into(), Secret("X".into()));
-        assert_eq!(merge(&mut d, &incoming, true), 1);
+        assert_eq!(merge(&mut d, &incoming, true), 2);
         // An existing profile's local secret is not overwritten by the incoming one; an orphan secret is not taken
         assert_eq!(d.totp[&existing.id].0, "LOCAL");
-        assert_eq!(d.totp[&added.id].0, "NEW");
+        // Imported secrets are validated and normalized like totp_set; an invalid one is dropped.
+        assert_eq!(d.totp[&added.id].0, "JBSWY3DPEHPK3PXP");
+        assert!(!d.totp.contains_key(&bad.id));
         assert!(!d.totp.contains_key("orphan"));
     }
 
@@ -2183,6 +2255,24 @@ mod tests {
     }
 
     #[test]
+    fn change_password_keeps_external_changes() {
+        let t = temp();
+        let mut a = vault_in(&t);
+        a.create(PW).unwrap();
+        let mut b = vault_in(&t);
+        b.unlock_with_key(&a.key().unwrap()).unwrap();
+        std::thread::sleep(Duration::from_millis(20));
+        // Written by another device after b read the file.
+        add_snippet(&mut a, "synced");
+        b.change_password(PW, NEW_PW).unwrap();
+        assert_eq!(snippet_ids(&b), ["synced"]);
+        assert_eq!(b.last_stamp, b.disk_stamp());
+        let mut fresh = vault_in(&t);
+        fresh.unlock(NEW_PW).unwrap();
+        assert_eq!(snippet_ids(&fresh), ["synced"]);
+    }
+
+    #[test]
     fn oversized_vault_file_is_rejected_without_reading() {
         let t = temp();
         let mut v = vault_in(&t);
@@ -2353,6 +2443,10 @@ mod tests {
             v.import("relative.xaxa", PW).unwrap_err(),
             "err.fs.absoluteFile"
         );
+        for unc in [r"\\fileserver\share\v.xaxa", "//fileserver/share/v.xaxa"] {
+            assert_eq!(v.import(unc, PW).unwrap_err(), "err.fs.invalidPath");
+            assert_eq!(v.export(unc, PW).unwrap_err(), "err.fs.invalidPath");
+        }
         assert!(v.import(&f, PW).unwrap_err().starts_with("err.fs.read|"));
         assert!(v.export(&f, "short").is_err());
         assert!(!file.exists());
@@ -2461,6 +2555,38 @@ mod tests {
     }
 
     #[test]
+    fn merge_rejects_wildcards_markers_and_default_port_alias() {
+        // Even into an empty vault, wildcard/negated patterns and marker lines are not taken.
+        let mut d = Payload::empty();
+        let mut inc = Payload::empty();
+        inc.known_hosts = concat!(
+            "* ssh-ed25519 AAAA1\n",
+            "h?.example.com ssh-ed25519 AAAA2\n",
+            "!x.example.com,y.example.com ssh-ed25519 AAAA3\n",
+            "@cert-authority *.example.com ssh-ed25519 AAAA4\n",
+            "@revoked prod.example.com ssh-ed25519 AAAA5\n",
+            "# comment\n",
+            "prod.example.com ssh-ed25519 AAAA6\n",
+        )
+        .into();
+        merge(&mut d, &inc, true);
+        assert_eq!(
+            d.known_hosts,
+            "# comment\nprod.example.com ssh-ed25519 AAAA6\n"
+        );
+
+        // `[host]:22` is the same host as `host`, in either direction.
+        inc.known_hosts = "[PROD.example.com]:22 ssh-ed25519 AAAA7\n".into();
+        merge(&mut d, &inc, true);
+        assert!(!d.known_hosts.contains("AAAA7"));
+        let mut d = Payload::empty();
+        d.known_hosts = "[web.example.com]:22 ssh-ed25519 AAAA8\n".into();
+        inc.known_hosts = "web.example.com ssh-ed25519 AAAA9\n".into();
+        merge(&mut d, &inc, true);
+        assert!(!d.known_hosts.contains("AAAA9"));
+    }
+
+    #[test]
     fn known_hosts_size_limit() {
         let mut d = Payload::empty();
         d.known_hosts = "prev\n".into();
@@ -2527,6 +2653,19 @@ mod tests {
         let mut v2 = vault_in(&t2);
         fs::create_dir_all(&v2.data_dir).unwrap();
         fs::write(v2.legacy_known_hosts(), [0xff, 0xfe]).unwrap();
+        assert!(
+            v2.create(PW)
+                .unwrap_err()
+                .starts_with("err.vault.legacyKnownHosts|")
+        );
+        assert!(!v2.path().exists() && v2.legacy_known_hosts().exists());
+
+        // An oversized legacy known_hosts is not loaded (nor deleted).
+        fs::write(
+            v2.legacy_known_hosts(),
+            vec![b'#'; MAX_KNOWN_HOSTS_BYTES + 1],
+        )
+        .unwrap();
         assert!(
             v2.create(PW)
                 .unwrap_err()

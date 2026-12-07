@@ -49,11 +49,13 @@ async function setup(handlers: Record<string, Handler> = {}) {
 describe("SshConfigImport", () => {
   beforeEach(() => {
     app.profiles = [];
+    app.vault = "unlocked";
     toasts.length = 0;
     vi.mocked(openDialog).mockReset();
   });
   afterEach(() => {
     clearMocks();
+    vi.restoreAllMocks();
   });
 
   it("loads nothing while closed", async () => {
@@ -257,6 +259,14 @@ describe("SshConfigImport", () => {
     await flush();
     expect(importBtn().disabled).toBe(true);
     expect(box("web").disabled).toBe(true);
+    // Neither closing nor switching the source cuts the running import off
+    expect((within(dialog()).getByRole("button", { name: "Cancel" }) as HTMLButtonElement).disabled).toBe(true);
+    await fireEvent.click(within(dialog()).getByRole("button", { name: "Close" }));
+    expect(dialog().open).toBe(true);
+    const tabs = within(dialog()).getAllByRole("tab") as HTMLButtonElement[];
+    expect(tabs.every((tab) => tab.disabled)).toBe(true);
+    await fireEvent.click(tabs[1]);
+    expect(tabs[0].getAttribute("aria-selected")).toBe("true");
     resolve();
     await flush();
     expect(dialog().open).toBe(false);
@@ -695,6 +705,72 @@ describe("SshConfigImport", () => {
       await flush();
       expect(m.argsOf("profile_save").map((a) => (a.profile as Profile).jumpProfileId)).toEqual([null]);
     });
+
+    it("links a bracketed IPv6 jump host to the matching row", async () => {
+      const v6: SshConfigHost[] = [
+        { alias: "app6", host: "192.0.2.9", port: 22, username: "u", keyPath: null, proxyJump: "alice@[2001:db8::1]:2222" },
+        { alias: "bastion6", host: "2001:db8::1", port: 2222, username: "alice", keyPath: null, proxyJump: null },
+      ];
+      const { m } = await setup({ ssh_config_hosts: () => v6, profile_save: save });
+      expect(within(rowOf("app6")).queryByText(/ProxyJump/)).toBeNull();
+      await fireEvent.click(importBtn());
+      await flush();
+      const saved = m.argsOf("profile_save").map((a) => [(a.profile as Profile).name, (a.profile as Profile).jumpProfileId]);
+      expect(saved).toEqual([
+        ["bastion6", null],
+        ["app6", expect.stringMatching(/^id-bastion6-/)],
+      ]);
+    });
+  });
+
+  describe("group", () => {
+    const grouped = { name: "db", group: "Prod", host: "192.0.2.50", port: 22, username: "alice", protocol: "ssh", auth: "password", keyPath: null };
+    const openMoba = async () => {
+      vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
+      const r = await setup({ import_mobaxterm: () => ({ hosts: [grouped], skipped: [] }) });
+      await fireEvent.click(within(dialog()).getByRole("tab", { name: "MobaXterm" }));
+      await flush();
+      return r;
+    };
+    afterEach(() => vi.restoreAllMocks());
+
+    it("joins the chosen group and the session folder without a double slash", async () => {
+      const { m } = await openMoba();
+      await fireEvent.input(screen.getByLabelText("Group"), { target: { value: " Work/ " } });
+      await fireEvent.click(importBtn());
+      await flush();
+      expect(m.argsOf("profile_save").map((a) => (a.profile as Profile).group)).toEqual(["Work/Prod"]);
+    });
+
+    it("rejects a combined group over 100 characters before saving anything", async () => {
+      const { m } = await openMoba();
+      await fireEvent.input(screen.getByLabelText("Group"), { target: { value: "g".repeat(96) } });
+      await fireEvent.click(importBtn());
+      await flush();
+      expect(m.called("profile_save")).toBe(false);
+      expect(within(rowOf("db")).getByText("Group name must be at most 100 characters")).toBeTruthy();
+      expect(toastList()).toEqual([["error", "Group name must be at most 100 characters"]]);
+    });
+  });
+
+  it("closes and drops the session list and master password when the vault locks", async () => {
+    vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
+    const pwHost = { name: "web", group: null, host: "192.0.2.60", port: 22, username: "root", protocol: "ssh", auth: "password", keyPath: null, password: "decrypted" };
+    const { m, rerender } = await setup({ import_mobaxterm: () => ({ hosts: [pwHost], skipped: [] }) });
+    await fireEvent.click(within(dialog()).getByRole("tab", { name: "MobaXterm" }));
+    await flush();
+    await fireEvent.input(screen.getByLabelText("MobaXterm master password (optional)"), { target: { value: "master-secret" } });
+    app.vault = "locked";
+    await flush();
+    expect(dialog().open).toBe(false);
+    expect(screen.queryByRole("checkbox", { name: "Import web" })).toBeNull();
+    app.vault = "unlocked";
+    // Reopening starts from the ssh config tab with an empty master password
+    await rerender({ open: true });
+    await flush();
+    await fireEvent.click(within(dialog()).getByRole("tab", { name: "MobaXterm" }));
+    await flush();
+    expect(m.argsOf("import_mobaxterm").at(-1)).toEqual({ path: null, masterPassword: null });
   });
 
   it("accessibility: controls have names in the list, error and empty states", async () => {
