@@ -37,14 +37,14 @@ beforeEach(() => {
   app.order.splice(0);
   app.activeId = null;
   app.profiles = [profile("p1", "Prod Web", "192.0.2.1"), profile("p2", "Staging DB", "192.0.2.2")];
-  app.snippets = [{ id: "s1", name: "Disk Kullanımı", command: "df -h", execute: true }];
+  app.snippets = [{ id: "s1", name: "Disk usage", command: "df -h", execute: true }];
   app.multiExec = false;
   app.settingsOpen = false;
   app.editor = null;
 });
 
 describe("CommandPalette", () => {
-  it("açılınca modal combobox ve erişilebilir adları kurar", async () => {
+  it("sets up a modal combobox with accessible names when opened", async () => {
     const { container, getByRole } = render(CommandPalette, { props: { open: true } });
     await flush();
     const dialog = container.querySelector("dialog") as HTMLDialogElement;
@@ -54,7 +54,7 @@ describe("CommandPalette", () => {
     expect(input.getAttribute("aria-activedescendant")).toBe("palette-item-0");
   });
 
-  it("fuzzy arama, sıralama ve eşleşme yok durumunu yönetir", async () => {
+  it("handles fuzzy search, ranking and the no-match state", async () => {
     const { getByRole, queryByRole } = render(CommandPalette, { props: { open: true } });
     await flush();
     const input = getByRole("combobox") as HTMLInputElement;
@@ -64,13 +64,13 @@ describe("CommandPalette", () => {
     const first = getByRole("option", { selected: true });
     expect(first.textContent).toContain("Prod Web");
 
-    await fireEvent.input(input, { target: { value: "eslesmeyen-sorgu-xyz" } });
+    await fireEvent.input(input, { target: { value: "no-match-query-xyz" } });
     await flush();
     expect(queryByRole("option")).toBeNull();
     expect(input.getAttribute("aria-activedescendant")).toBeNull();
   });
 
-  it("klavye yön tuşları (ArrowDown/ArrowUp/Home/End) ile seçenekler arasında dolaşır", async () => {
+  it("moves between options with arrow keys (ArrowDown/ArrowUp/Home/End)", async () => {
     const { getByRole, getAllByRole } = render(CommandPalette, { props: { open: true } });
     await flush();
     const input = getByRole("combobox");
@@ -90,24 +90,24 @@ describe("CommandPalette", () => {
     expect(input.getAttribute("aria-activedescendant")).toBe("palette-item-0");
   });
 
-  it("Enter ile açık sekmeye geçer", async () => {
+  it("Enter switches to an open tab", async () => {
     openLocal(null);
     const firstId = app.activeId;
-    app.tabs[0].title = "Birinci sekme";
+    app.tabs[0].title = "First tab";
     openLocal(null);
     expect(app.activeId).not.toBe(firstId);
 
     const { getByRole } = render(CommandPalette, { props: { open: true } });
     await flush();
     const input = getByRole("combobox");
-    await fireEvent.input(input, { target: { value: "Birinci sekme" } });
+    await fireEvent.input(input, { target: { value: "First tab" } });
     await flush();
     await fireEvent.keyDown(input, { key: "Enter" });
     await flush();
     expect(app.activeId).toBe(firstId);
   });
 
-  it("profil üzerinde Enter SSH bağlantısı kurar", async () => {
+  it("Enter on a profile opens an SSH connection", async () => {
     const api = mockApi({ ssh_connect: () => ({ status: "connected", connId: "c-1" }) });
     const { getByRole } = render(CommandPalette, { props: { open: true } });
     await flush();
@@ -120,21 +120,21 @@ describe("CommandPalette", () => {
     expect(api.called("ssh_connect")).toBe(true);
   });
 
-  it("parça üzerinde Enter komutu odaklı terminale çalıştırarak yazar", async () => {
+  it("Enter on a snippet writes and runs the command in the focused terminal", async () => {
     const api = mockApi({ term_write: () => null });
     openLocal(null);
     app.tabs[0].panes[0].termId = "t1";
     const { getByRole } = render(CommandPalette, { props: { open: true } });
     await flush();
     const input = getByRole("combobox");
-    await fireEvent.input(input, { target: { value: "Disk Kullanımı" } });
+    await fireEvent.input(input, { target: { value: "Disk usage" } });
     await flush();
     await fireEvent.keyDown(input, { key: "Enter" });
     await flush();
     expect(api.argsOf("term_write")).toEqual([{ termId: "t1", data: "df -h\r" }]);
   });
 
-  it("Çoklu komut aksiyonu Enter ile çalışır ve modal dışı aksiyonda odağı geri yükler", async () => {
+  it("Multi-exec action runs on Enter and restores focus for a non-modal action", async () => {
     const btn = document.createElement("button");
     document.body.appendChild(btn);
     btn.focus();
@@ -143,7 +143,7 @@ describe("CommandPalette", () => {
     await flush();
     const input = getByRole("combobox");
 
-    await fireEvent.input(input, { target: { value: "Çoklu komut" } });
+    await fireEvent.input(input, { target: { value: "Multi-exec" } });
     await flush();
     await fireEvent.keyDown(input, { key: "Enter" });
     await flush();
@@ -152,7 +152,7 @@ describe("CommandPalette", () => {
     btn.remove();
   });
 
-  it("Escape ile kapanır ve önceki odağı geri yükler", async () => {
+  it("Escape closes and restores the previous focus", async () => {
     const btn = document.createElement("button");
     document.body.appendChild(btn);
     btn.focus();
@@ -169,7 +169,7 @@ describe("CommandPalette", () => {
     btn.remove();
   });
 
-  it("Sekmeyi kapat canlı sekmede kapatma onayını sorar; reddedilirse sekme kalır", async () => {
+  it("Close tab asks for confirmation on a live tab; the tab stays if declined", async () => {
     settings.confirmCloseTab = true;
     vi.mocked(ask).mockResolvedValue(false);
     openLocal(null);
@@ -177,7 +177,7 @@ describe("CommandPalette", () => {
     const { getByRole } = render(CommandPalette, { props: { open: true } });
     await flush();
     const input = getByRole("combobox");
-    await fireEvent.input(input, { target: { value: "Kapat" } });
+    await fireEvent.input(input, { target: { value: "Close" } });
     await flush();
     await fireEvent.keyDown(input, { key: "Enter" });
     await flush();
@@ -186,7 +186,7 @@ describe("CommandPalette", () => {
     settings.confirmCloseTab = false;
   });
 
-  it("terminal eylemleri: ara, temizle, sıfırla, yazı boyutu, yeniden adlandır, böl, bölmeyi kapat", async () => {
+  it("terminal actions: search, clear, reset, font size, rename, split, close pane", async () => {
     openLocal(null);
     const tab = app.tabs[0];
     const pane = tab.panes[0];
@@ -205,29 +205,29 @@ describe("CommandPalette", () => {
       unmount();
     };
     try {
-      await run("Terminalde ara");
+      await run("Search in terminal");
       expect(pane.searchSeq).toBe(1);
-      await run("Terminali temizle");
-      await run("Terminali sıfırla");
+      await run("Clear terminal");
+      await run("Reset terminal");
       expect(calls).toEqual(["clear", "reset"]);
-      await run("Yazı boyutunu büyüt");
+      await run("Increase font size");
       expect(settings.fontSize).toBe(14);
-      await run("Yazı boyutunu sıfırla");
+      await run("Reset font size");
       expect(settings.fontSize).toBe(13);
-      await run("Sekmeyi yeniden adlandır");
+      await run("Rename tab");
       expect(app.renameId).toBe(tab.id);
       app.renameId = null;
-      await run("Alt alta böl");
+      await run("Split top and bottom");
       expect(tab.panes).toHaveLength(2);
       expect(tab.layout).toEqual({ cols: 1, rows: 2 });
-      await run("Bölmeyi kapat");
+      await run("Close pane");
       expect(tab.panes).toHaveLength(1);
     } finally {
       paneActions.delete(pane.id);
     }
   });
 
-  it("profil üzerinde Shift+Enter SFTP sekmesi açar", async () => {
+  it("Shift+Enter on a profile opens an SFTP tab", async () => {
     const { getByRole } = render(CommandPalette, { props: { open: true } });
     await flush();
     const input = getByRole("combobox");
