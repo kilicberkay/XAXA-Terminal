@@ -46,9 +46,13 @@
   "sshImport.emptyPutty": "Экспортируйте сеансы PuTTY командой: reg export HKCU\\Software\\SimonTatham\\PuTTY\\Sessions putty.reg, затем выберите файл.",
   "sshImport.pickPutty": "Выбрать файл .reg…",
   "sshImport.mobaMasterPassword": "Мастер-пароль MobaXterm (необязательно)",
-  "sshImport.mobaMasterPlaceholder": "Введите, чтобы расшифровать пароли из MobaXterm.ini",
+  "sshImport.mobaMasterPlaceholder": "Введите, чтобы расшифровать сохранённые пароли",
   "sshImport.decrypt": "Расшифровать",
   "sshImport.sourceWinscp": "WinSCP",
   "sshImport.pickWinscp": "Выбрать WinSCP.ini…",
-  "sshImport.emptyWinscp": "Выберите файл WinSCP.ini для импорта сеансов SSH, SFTP и FTP."
+  "sshImport.emptyWinscp": "Выберите файл WinSCP.ini для импорта сеансов SSH, SFTP и FTP.",
+  "sshImport.emptyMobaxtermScanned": "В этом источнике не найдено сеансов SSH/SFTP. В MobaXterm создайте файл .mxtsessions через Sessions > Export и выберите его.",
+  "sshImport.mobaLegacyHint": "Пароли расшифровываются только с мастер-паролем MobaXterm. Без него сеансы импортируются без паролей.",
+  "sshImport.mobaNoPasswords": "Не удалось расшифровать ни одного пароля (неверный мастер-пароль или нет сохранённых паролей). Сеансы можно импортировать без паролей.",
+  "sshImport.usernameMissing": "Требуется имя пользователя, сеансов: {count}"
 }

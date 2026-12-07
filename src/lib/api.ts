@@ -464,7 +464,8 @@ export const api = {
   // ~/.ssh/config, FileZilla, MobaXterm, PuTTY ve WinSCP içe aktarma (yalnızca okur)
   sshConfigHosts: () => invoke<SshConfigHost[]>("ssh_config_hosts"),
   importFilezilla: (path?: string | null) => invoke<ImportedHost[]>("import_filezilla", { path: path ?? null }),
-  importMobaxterm: (path: string, masterPassword?: string | null) =>
+  /** path yoksa Windows'ta MobaXterm.ini ya da kayıt defteri otomatik okunur */
+  importMobaxterm: (path: string | null, masterPassword?: string | null) =>
     invoke<ImportedHost[]>("import_mobaxterm", { path, masterPassword: masterPassword ?? null }),
   importPutty: (path: string) => invoke<ImportedHost[]>("import_putty", { path }),
   importWinscp: (path: string) => invoke<ImportedHost[]>("import_winscp", { path }),

@@ -37,9 +37,13 @@
   "sshImport.emptyPutty": "Ekspor sesi PuTTY dengan: reg export HKCU\\Software\\SimonTatham\\PuTTY\\Sessions putty.reg, lalu pilih berkasnya.",
   "sshImport.pickPutty": "Pilih berkas .reg…",
   "sshImport.mobaMasterPassword": "Kata sandi utama MobaXterm (opsional)",
-  "sshImport.mobaMasterPlaceholder": "Masukkan untuk mendekripsi kata sandi MobaXterm.ini",
+  "sshImport.mobaMasterPlaceholder": "Masukkan untuk mendekripsi kata sandi tersimpan",
   "sshImport.decrypt": "Dekripsi",
   "sshImport.sourceWinscp": "WinSCP",
   "sshImport.pickWinscp": "Pilih WinSCP.ini…",
-  "sshImport.emptyWinscp": "Pilih berkas WinSCP.ini untuk mengimpor sesi SSH, SFTP, dan FTP."
+  "sshImport.emptyWinscp": "Pilih berkas WinSCP.ini untuk mengimpor sesi SSH, SFTP, dan FTP.",
+  "sshImport.emptyMobaxtermScanned": "Tidak ada sesi SSH/SFTP di sumber ini. Di MobaXterm, gunakan Sessions > Export untuk membuat file .mxtsessions lalu pilih file tersebut.",
+  "sshImport.mobaLegacyHint": "Kata sandi hanya dapat didekripsi dengan kata sandi master MobaXterm. Tanpa itu, sesi diimpor tanpa kata sandi.",
+  "sshImport.mobaNoPasswords": "Tidak ada kata sandi yang dapat didekripsi (kata sandi master salah atau tidak ada kata sandi tersimpan). Sesi tetap dapat diimpor tanpa kata sandi.",
+  "sshImport.usernameMissing": "Nama pengguna wajib diisi: {count} sesi"
 }
