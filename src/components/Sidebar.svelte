@@ -468,9 +468,9 @@
 
   /** The copy opens unsaved in the editor: the vault password/TOTP is not copied, so the user can enter it */
   function duplicate(p: Profile): void {
-    const { id: _, hasSecret, hasTotp, ...rest } = p;
+    const { id: _, hasSecret, hasTotp, hasProxySecret, ...rest } = p;
     app.editor = { profile: null, draft: { ...rest, name: t("sidebar.copyName", { name: p.name }).slice(0, 100) } };
-    if (hasSecret || hasTotp) toast(t("sidebar.duplicateNoSecret"), "info");
+    if (hasSecret || hasTotp || hasProxySecret) toast(t("sidebar.duplicateNoSecret"), "info");
   }
 
   async function remove(): Promise<void> {

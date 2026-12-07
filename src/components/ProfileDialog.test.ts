@@ -845,3 +845,70 @@ describe("ProfileDialog — color, favorite, startup command, tunnels, key gener
   });
 });
 
+describe("ProfileDialog — proxy password", () => {
+  const PW = "Proxy password (optional)";
+  const proxied = prof({
+    id: "p1",
+    proxy: { kind: "socks5", host: "proxy.example", port: 1080, username: "alice" },
+    hasProxySecret: true,
+  });
+  const pickProxy = (kind: string) => fireEvent.change(screen.getByLabelText("Proxy"), { target: { value: kind } });
+
+  it("shown only with a proxy username; saved via proxy_secret_set after the profile, never in the profile", async () => {
+    render(ProfileDialog, { profile: null, onclose: vi.fn() });
+    await fillValid();
+    expect(screen.queryByLabelText(PW)).toBeNull();
+    await pickProxy("http");
+    await type("Proxy host", "proxy.example");
+    expect(screen.queryByLabelText(PW)).toBeNull();
+    await type("Proxy username (optional)", " alice ");
+    await type(PW, "s3cret");
+    await submit();
+    const saved = api.argsOf("profile_save")[0].profile as Record<string, unknown>;
+    expect(saved.proxy).toEqual({ kind: "http", host: "proxy.example", port: 8080, username: "alice" });
+    expect(JSON.stringify(saved)).not.toContain("s3cret");
+    expect(api.argsOf("proxy_secret_set")).toEqual([{ profileId: "new-id", secret: "s3cret" }]);
+    const order = api.calls.map((c) => c.cmd);
+    expect(order.indexOf("proxy_secret_set")).toBeGreaterThan(order.indexOf("profile_save"));
+    expect(dialogOpen()).toBe(false);
+  });
+
+  it("a typed password is not sent once the proxy is removed", async () => {
+    render(ProfileDialog, { profile: proxied, onclose: vi.fn() });
+    await type(PW, "s3cret");
+    await pickProxy("");
+    expect(screen.queryByLabelText(PW)).toBeNull();
+    await submit();
+    expect(api.argsOf("profile_save")[0].profile).toMatchObject({ proxy: null });
+    expect(api.called("proxy_secret_set")).toBe(false);
+  });
+
+  it("editing: the saved badge shows; an empty field keeps it; Delete calls proxy_secret_clear", async () => {
+    savedProfile = proxied;
+    render(ProfileDialog, { profile: proxied, onclose: vi.fn() });
+    expect(field(PW).value).toBe("");
+    expect(screen.getByText("Proxy password saved in vault")).toBeTruthy();
+    await fireEvent.click(btn("Delete saved proxy password"));
+    await flush();
+    expect(api.argsOf("proxy_secret_clear")).toEqual([{ profileId: "p1" }]);
+    expect(screen.queryByText("Proxy password saved in vault")).toBeNull();
+    expect(toasts.map((t) => t.message)).toContain("Saved proxy password deleted");
+    await submit();
+    expect(api.called("profile_save")).toBe(true);
+    expect(api.called("proxy_secret_set")).toBe(false);
+  });
+
+  it("more than 255 bytes (RFC 1929) is rejected before saving", async () => {
+    render(ProfileDialog, { profile: proxied, onclose: vi.fn() });
+    await type(PW, "é".repeat(128)); // 256 bytes in UTF-8
+    await submit();
+    expect(api.called("profile_save")).toBe(false);
+    expect(field(PW).getAttribute("aria-invalid")).toBe("true");
+  });
+
+  it("accessibility: the proxy fields are named", () => {
+    render(ProfileDialog, { profile: proxied, onclose: vi.fn() });
+    expectAccessibleNames(document.body);
+  });
+});
+
