@@ -44,6 +44,7 @@
   "err.ftp.chmodUnsupported": "Sunucu izin değiştirmeyi desteklemiyor (SITE CHMOD)",
   "err.ftp.connect": "FTP bağlantısı başarısız: {error}",
   "err.ftp.connectionLost": "FTP bağlantısı koptu: {error}",
+  "err.ftp.dataUnreachable": "FTP veri bağlantısı kurulamadı: {error}",
   "err.ftp.error": "FTP hatası: {error}",
   "err.ftp.invalidProtocol": "Geçersiz FTP protokolü",
   "err.ftp.notFound": "FTP bağlantısı bulunamadı",

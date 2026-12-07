@@ -3,6 +3,7 @@ use std::collections::HashMap;
 use std::future::Future;
 use std::path::Path;
 use std::str::FromStr;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -18,7 +19,7 @@ use suppaftp::tokio::{
     TransferStream,
 };
 use suppaftp::tokio_rustls::TlsConnector as TokioRustlsConnector;
-use suppaftp::types::{FileType, FtpError};
+use suppaftp::types::{FileType, FtpError, Mode};
 use tauri::{AppHandle, Emitter, Manager, State};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::{Mutex as AsyncMutex, watch};
@@ -37,10 +38,40 @@ const FTP_CLOSED: &str = "err.ftp.notFound";
 const CANCELLED: &str = "err.sftp.cancelled";
 /// Ağ hatasıyla kopan bağlantı; ayrıntı `err!` parametresinde taşınır, oturum FTP_CLOSED gibi kapatılır.
 const FTP_LOST: &str = "err.ftp.connectionLost";
+/// Veri bağlantısı kurulamadı (zaman aşımı/ret/ulaşılamıyor); oturum FTP_LOST gibi kapatılır ama önce
+/// aktif moda geçilip bir kez yeniden denenir.
+const FTP_DATA_UNREACHABLE: &str = "err.ftp.dataUnreachable";
 
 /// Oturumu kapatmayı gerektiren hata mı (zaman aşımı, kapanmış ya da ağdan kopmuş bağlantı)
 fn ends_session(error: &str) -> bool {
-    error == FTP_TIMEOUT || error == FTP_CLOSED || error.split('|').next() == Some(FTP_LOST)
+    error == FTP_TIMEOUT
+        || error == FTP_CLOSED
+        || matches!(
+            error.split('|').next(),
+            Some(FTP_LOST | FTP_DATA_UNREACHABLE)
+        )
+}
+
+/// Pasif veri bağlantısı kurulamadıysa (çoğunlukla sunucu güvenlik duvarı pasif portları kapatır) ve kontrol
+/// bağlantısı NOOP'a yanıt veriyorsa oturumu aktif moda geçirir: FileZilla'nın "aktarım modu geri dönüşü".
+/// Pasif modu çalışan sunucular bu yola hiç girmez.
+async fn fall_back_to_active(session: &mut FtpSession, active: &AtomicBool, error: &str) -> bool {
+    if active.load(Ordering::Relaxed) || error.split('|').next() != Some(FTP_DATA_UNREACHABLE) {
+        return false;
+    }
+    let alive = tokio::time::timeout(QUIT_TIMEOUT, async {
+        match session {
+            FtpSession::Plain(s) => s.noop().await,
+            FtpSession::Tls(s) => s.noop().await,
+        }
+    })
+    .await;
+    if !matches!(alive, Ok(Ok(()))) {
+        return false;
+    }
+    session.set_active();
+    active.store(true, Ordering::Relaxed);
+    true
 }
 const TEXT_LIMIT: u64 = 5 * 1024 * 1024;
 const TRANSFER_CHUNK: usize = 64 * 1024;
@@ -71,6 +102,15 @@ enum FtpSession {
     Tls(AsyncRustlsFtpStream),
 }
 
+impl FtpSession {
+    fn set_active(&mut self) {
+        match self {
+            FtpSession::Plain(s) => s.set_mode(Mode::Active),
+            FtpSession::Tls(s) => s.set_mode(Mode::Active),
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct FtpState {
     sessions: StdMutex<HashMap<String, Arc<FtpConnection>>>,
@@ -87,6 +127,8 @@ struct FtpConnection {
     transfer: AsyncMutex<Option<FtpSession>>,
     /// Çalışan aktarımların iptal sinyalleri (aktarım kimliği → sinyal).
     jobs: StdMutex<HashMap<String, watch::Sender<bool>>>,
+    /// Pasif veri bağlantısı kurulamadığı için aktif moda geçildi (aktarım bağlantısı da aynı kipte açılır).
+    active: AtomicBool,
 }
 
 struct FtpParams {
@@ -134,11 +176,10 @@ async fn ftp_step<T>(
 }
 
 impl FtpState {
-    async fn run<T>(
-        &self,
-        conn_id: &str,
-        operation: impl AsyncFnOnce(&mut FtpSession, &watch::Sender<bool>) -> CmdResult<T>,
-    ) -> CmdResult<T> {
+    async fn run<T, Op>(&self, conn_id: &str, make: impl Fn() -> Op) -> CmdResult<T>
+    where
+        Op: AsyncFnOnce(&mut FtpSession, &watch::Sender<bool>) -> CmdResult<T>,
+    {
         let connection = self
             .sessions
             .lock()
@@ -152,7 +193,12 @@ impl FtpState {
             _ = wait_ftp_close(&mut cancelled) => return Err(FTP_CLOSED.into()),
             session = connection.session.lock() => session,
         };
-        let result = operation(&mut session, &connection.closed).await;
+        let mut result = make()(&mut session, &connection.closed).await;
+        if let Err(e) = &result
+            && fall_back_to_active(&mut session, &connection.active, e).await
+        {
+            result = make()(&mut session, &connection.closed).await;
+        }
         if *connection.closed.borrow() || result.as_ref().is_err_and(|e| ends_session(e)) {
             // Yarım kalan kontrol cevabını sonraki komuta bırakma.
             connection.shutdown();
@@ -170,13 +216,16 @@ impl FtpState {
         result
     }
 
-    async fn command<T>(
-        &self,
-        conn_id: &str,
-        operation: impl AsyncFnOnce(&mut FtpSession, &watch::Sender<bool>) -> CmdResult<T>,
-    ) -> CmdResult<T> {
-        self.run(conn_id, async |session, closed| {
-            ftp_step(closed, operation(session, closed)).await
+    /// `make` her denemede işlemi yeniden üretir (aktif moda geçilirse işlem bir kez tekrarlanır).
+    async fn command<T, Op>(&self, conn_id: &str, make: impl Fn() -> Op) -> CmdResult<T>
+    where
+        Op: AsyncFnOnce(&mut FtpSession, &watch::Sender<bool>) -> CmdResult<T>,
+    {
+        self.run(conn_id, || {
+            let operation = make();
+            async |session: &mut FtpSession, closed: &watch::Sender<bool>| {
+                ftp_step(closed, operation(session, closed)).await
+            }
         })
         .await
     }
@@ -197,12 +246,15 @@ impl FtpState {
 
     /// Aktarımı ayrı aktarım bağlantısında çalıştırır (gerekirse açar). İptal veya bağlantı hatasında
     /// aktarım bağlantısı kapatılır; sonraki aktarım yenisini açar. Ana oturum etkilenmez.
-    async fn transfer<T>(
+    async fn transfer<T, Op>(
         &self,
         conn_id: &str,
         transfer_id: &str,
-        operation: impl AsyncFnOnce(&mut FtpSession, &watch::Sender<bool>) -> CmdResult<T>,
-    ) -> CmdResult<T> {
+        make: impl Fn() -> Op,
+    ) -> CmdResult<T>
+    where
+        Op: AsyncFnOnce(&mut FtpSession, &watch::Sender<bool>) -> CmdResult<T>,
+    {
         let connection = self
             .sessions
             .lock()
@@ -237,12 +289,22 @@ impl FtpState {
         };
         let result = async {
             if slot.is_none() {
-                *slot = Some(ftp_step(&cancel, open_session(&connection.params)).await?);
+                let mut session = ftp_step(&cancel, open_session(&connection.params)).await?;
+                if connection.active.load(Ordering::Relaxed) {
+                    session.set_active();
+                }
+                *slot = Some(session);
             }
             let Some(session) = slot.as_mut() else {
                 return Err(FTP_CLOSED.into());
             };
-            operation(session, &cancel).await
+            let result = make()(session, &cancel).await;
+            match result {
+                Err(e) if fall_back_to_active(session, &connection.active, &e).await => {
+                    make()(session, &cancel).await
+                }
+                result => result,
+            }
         }
         .await;
         if *cancel.borrow() || result.as_ref().is_err_and(|e| ends_session(e)) {
@@ -365,6 +427,14 @@ fn build_tls_connector(accept_invalid_certs: bool) -> CmdResult<AsyncRustlsConne
 
 fn ftp_err(e: FtpError) -> String {
     if let FtpError::ConnectionError(error) = &e {
+        use std::io::ErrorKind::*;
+        // Kurulamayan bağlantı (kopan değil): pasif veri portu kapalıysa aktif moda geçmeyi tetikler.
+        if matches!(
+            error.kind(),
+            TimedOut | ConnectionRefused | HostUnreachable | NetworkUnreachable
+        ) {
+            return crate::err!("err.ftp.dataUnreachable", error = error);
+        }
         return crate::err!("err.ftp.connectionLost", error = error);
     }
     if matches!(
@@ -1414,6 +1484,7 @@ pub async fn ftp_connect(
             params,
             transfer: AsyncMutex::new(None),
             jobs: StdMutex::default(),
+            active: AtomicBool::new(false),
         }),
     );
     Ok(conn_id)
@@ -1452,9 +1523,11 @@ pub async fn ftp_disconnect(state: State<'_, FtpState>, conn_id: String) -> CmdR
 #[tauri::command]
 pub async fn ftp_home(state: State<'_, FtpState>, conn_id: String) -> CmdResult<String> {
     state
-        .command(&conn_id, async |session, _| match session {
-            FtpSession::Plain(s) => s.pwd().await.map_err(ftp_err),
-            FtpSession::Tls(s) => s.pwd().await.map_err(ftp_err),
+        .command(&conn_id, || {
+            async |session, _| match session {
+                FtpSession::Plain(s) => s.pwd().await.map_err(ftp_err),
+                FtpSession::Tls(s) => s.pwd().await.map_err(ftp_err),
+            }
         })
         .await
 }
@@ -1467,9 +1540,11 @@ pub async fn ftp_list(
 ) -> CmdResult<Vec<FileEntry>> {
     validate_ftp_arg(&path, "err.fs.invalidPath")?;
     let lines = state
-        .command(&conn_id, async |session, _| match session {
-            FtpSession::Plain(s) => s.list(Some(&path)).await.map_err(ftp_err),
-            FtpSession::Tls(s) => s.list(Some(&path)).await.map_err(ftp_err),
+        .command(&conn_id, || {
+            async |session, _| match session {
+                FtpSession::Plain(s) => s.list(Some(&path)).await.map_err(ftp_err),
+                FtpSession::Tls(s) => s.list(Some(&path)).await.map_err(ftp_err),
+            }
         })
         .await?;
     Ok(parse_list_output(&path, &lines))
@@ -1479,9 +1554,11 @@ pub async fn ftp_list(
 pub async fn ftp_mkdir(state: State<'_, FtpState>, conn_id: String, path: String) -> CmdResult<()> {
     validate_ftp_arg(&path, "err.fs.invalidPath")?;
     state
-        .command(&conn_id, async |session, _| match session {
-            FtpSession::Plain(s) => s.mkdir(&path).await.map_err(ftp_err),
-            FtpSession::Tls(s) => s.mkdir(&path).await.map_err(ftp_err),
+        .command(&conn_id, || {
+            async |session, _| match session {
+                FtpSession::Plain(s) => s.mkdir(&path).await.map_err(ftp_err),
+                FtpSession::Tls(s) => s.mkdir(&path).await.map_err(ftp_err),
+            }
         })
         .await
 }
@@ -1496,9 +1573,11 @@ pub async fn ftp_rename(
     validate_ftp_arg(&from, "err.fs.invalidPath")?;
     validate_ftp_arg(&to, "err.fs.invalidPath")?;
     state
-        .command(&conn_id, async |session, _| match session {
-            FtpSession::Plain(s) => s.rename(&from, &to).await.map_err(ftp_err),
-            FtpSession::Tls(s) => s.rename(&from, &to).await.map_err(ftp_err),
+        .command(&conn_id, || {
+            async |session, _| match session {
+                FtpSession::Plain(s) => s.rename(&from, &to).await.map_err(ftp_err),
+                FtpSession::Tls(s) => s.rename(&from, &to).await.map_err(ftp_err),
+            }
         })
         .await
 }
@@ -1515,9 +1594,11 @@ pub async fn ftp_remove(
         return Err("err.fs.protected".into());
     }
     state
-        .command(&conn_id, async |session, _| match session {
-            FtpSession::Plain(s) => remove_path(s, &path, recursive).await,
-            FtpSession::Tls(s) => remove_path(s, &path, recursive).await,
+        .command(&conn_id, || {
+            async |session, _| match session {
+                FtpSession::Plain(s) => remove_path(s, &path, recursive).await,
+                FtpSession::Tls(s) => remove_path(s, &path, recursive).await,
+            }
         })
         .await
 }
@@ -1530,9 +1611,11 @@ pub async fn ftp_read_text(
 ) -> CmdResult<String> {
     validate_ftp_arg(&path, "err.fs.invalidPath")?;
     state
-        .command(&conn_id, async |session, closed| match session {
-            FtpSession::Plain(s) => read_text_from(s, closed, &path).await,
-            FtpSession::Tls(s) => read_text_from(s, closed, &path).await,
+        .command(&conn_id, || {
+            async |session, closed| match session {
+                FtpSession::Plain(s) => read_text_from(s, closed, &path).await,
+                FtpSession::Tls(s) => read_text_from(s, closed, &path).await,
+            }
         })
         .await
 }
@@ -1546,9 +1629,11 @@ pub async fn ftp_write_text(
 ) -> CmdResult<()> {
     validate_ftp_arg(&path, "err.fs.invalidPath")?;
     state
-        .command(&conn_id, async |session, closed| match session {
-            FtpSession::Plain(s) => write_text_to(s, closed, &path, content.as_bytes()).await,
-            FtpSession::Tls(s) => write_text_to(s, closed, &path, content.as_bytes()).await,
+        .command(&conn_id, || {
+            async |session, closed| match session {
+                FtpSession::Plain(s) => write_text_to(s, closed, &path, content.as_bytes()).await,
+                FtpSession::Tls(s) => write_text_to(s, closed, &path, content.as_bytes()).await,
+            }
         })
         .await
 }
@@ -1571,14 +1656,16 @@ pub async fn ftp_download(
     }
     let policy = policy.unwrap_or_default();
     state
-        .transfer(&conn_id, &transfer_id, async |session, closed| {
-            let mut prog = Progress::new(&app, &transfer_id);
-            match session {
-                FtpSession::Plain(s) => {
-                    download(s, closed, &mut prog, &remote_path, local, policy).await
-                }
-                FtpSession::Tls(s) => {
-                    download(s, closed, &mut prog, &remote_path, local, policy).await
+        .transfer(&conn_id, &transfer_id, || {
+            async |session, closed| {
+                let mut prog = Progress::new(&app, &transfer_id);
+                match session {
+                    FtpSession::Plain(s) => {
+                        download(s, closed, &mut prog, &remote_path, local, policy).await
+                    }
+                    FtpSession::Tls(s) => {
+                        download(s, closed, &mut prog, &remote_path, local, policy).await
+                    }
                 }
             }
         })
@@ -1603,14 +1690,16 @@ pub async fn ftp_upload(
     }
     let policy = policy.unwrap_or_default();
     state
-        .transfer(&conn_id, &transfer_id, async |session, closed| {
-            let mut prog = Progress::new(&app, &transfer_id);
-            match session {
-                FtpSession::Plain(s) => {
-                    upload(s, closed, &mut prog, local, &remote_path, policy).await
-                }
-                FtpSession::Tls(s) => {
-                    upload(s, closed, &mut prog, local, &remote_path, policy).await
+        .transfer(&conn_id, &transfer_id, || {
+            async |session, closed| {
+                let mut prog = Progress::new(&app, &transfer_id);
+                match session {
+                    FtpSession::Plain(s) => {
+                        upload(s, closed, &mut prog, local, &remote_path, policy).await
+                    }
+                    FtpSession::Tls(s) => {
+                        upload(s, closed, &mut prog, local, &remote_path, policy).await
+                    }
                 }
             }
         })
@@ -1667,13 +1756,15 @@ pub async fn ftp_chmod(
 ) -> CmdResult<()> {
     let command = chmod_command(&path, mode)?;
     state
-        .command(&conn_id, async |session, _| {
-            match session {
-                FtpSession::Plain(s) => s.site(&command).await,
-                FtpSession::Tls(s) => s.site(&command).await,
+        .command(&conn_id, || {
+            async |session, _| {
+                match session {
+                    FtpSession::Plain(s) => s.site(&command).await,
+                    FtpSession::Tls(s) => s.site(&command).await,
+                }
+                .map(drop)
+                .map_err(chmod_err)
             }
-            .map(drop)
-            .map_err(chmod_err)
         })
         .await
 }
@@ -1684,9 +1775,14 @@ mod tests {
 
     #[test]
     fn connection_errors_keep_detail_and_end_session() {
+        let reset = std::io::Error::new(std::io::ErrorKind::ConnectionReset, "reset");
+        let e = ftp_err(FtpError::ConnectionError(reset));
+        assert!(e.starts_with("err.ftp.connectionLost|") && e.contains("reset"));
+        assert!(ends_session(&e));
+        // Kurulamayan (veri) bağlantısı ayrı anahtarla döner: aktif mod denemesini tetikler.
         let refused = std::io::Error::new(std::io::ErrorKind::ConnectionRefused, "refused");
         let e = ftp_err(FtpError::ConnectionError(refused));
-        assert!(e.starts_with("err.ftp.connectionLost|") && e.contains("refused"));
+        assert!(e.starts_with("err.ftp.dataUnreachable|") && e.contains("refused"));
         assert!(ends_session(&e));
         assert!(ends_session(FTP_CLOSED) && ends_session(FTP_TIMEOUT));
         assert_eq!(ftp_err(FtpError::BadResponse), FTP_CLOSED);

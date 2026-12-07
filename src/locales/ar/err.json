@@ -44,6 +44,7 @@
   "err.ftp.chmodUnsupported": "لا يدعم الخادم تغيير الأذونات (SITE CHMOD)",
   "err.ftp.connect": "فشل اتصال FTP: {error}",
   "err.ftp.connectionLost": "انقطع اتصال FTP: {error}",
+  "err.ftp.dataUnreachable": "تعذر إنشاء اتصال بيانات FTP: {error}",
   "err.ftp.error": "خطأ FTP: {error}",
   "err.ftp.invalidProtocol": "بروتوكول FTP غير صالح",
   "err.ftp.notFound": "لم يتم العثور على اتصال FTP",

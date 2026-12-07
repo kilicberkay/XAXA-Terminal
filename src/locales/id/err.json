@@ -44,6 +44,7 @@
   "err.ftp.chmodUnsupported": "Server tidak mendukung perubahan izin (SITE CHMOD)",
   "err.ftp.connect": "Koneksi FTP gagal: {error}",
   "err.ftp.connectionLost": "Koneksi FTP terputus: {error}",
+  "err.ftp.dataUnreachable": "Koneksi data FTP tidak dapat dibuat: {error}",
   "err.ftp.error": "Kesalahan FTP: {error}",
   "err.ftp.invalidProtocol": "Protokol FTP tidak valid",
   "err.ftp.notFound": "Koneksi FTP tidak ditemukan",
