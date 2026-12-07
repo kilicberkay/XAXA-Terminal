@@ -1,7 +1,7 @@
-// Gerçek uygulama uçtan uca testleri: derlenmiş ikili tauri-driver ile başlatılır, gerçek arayüz sürülür.
-// Adımlar sıralıdır ve aynı yalıtılmış kasayı paylaşır.
-// Çalıştırma: npm run tauri build -- --debug --no-bundle && node --test e2e-ui/
-// (tauri-driver ~/.cargo/bin'de, WebKitWebDriver PATH'te ya da XAXA_E2E_NATIVE_DRIVER ile)
+// Real app end-to-end tests: the built binary is launched via tauri-driver and the real UI is driven.
+// Steps run in order and share the same isolated vault.
+// Run: npm run tauri build -- --debug --no-bundle && node --test e2e-ui/
+// (tauri-driver in ~/.cargo/bin, WebKitWebDriver on PATH or via XAXA_E2E_NATIVE_DRIVER)
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -11,51 +11,51 @@ import * as h from "./helpers.mjs";
 
 const { By, Key, button, click, field, label, text, type, visible, waitFor } = h;
 
-const PASSWORD = "E2e-Dogru-Parola-2026!";
+const PASSWORD = "E2e-Test-Password-2026!";
 const tabs = By.css("header [data-tab]");
 let d = null;
 
-/** Hata olursa ekran görüntüsü alan test adımı */
+/** Test step that takes a screenshot on failure */
 const step = (name, fn, opts = {}) => test(name, opts, (context) => h.shotOnFail(() => d, name, () => fn(context)));
 
 async function restart() {
   await h.quit(d);
   d = null;
   d = await h.launch();
-  await visible(d, text("Kasa kilitli"), { timeout: 30_000 });
+  await visible(d, text("Vault locked"), { timeout: 30_000 });
   await h.unlock(d, PASSWORD);
 }
 
 async function closeAllTabs() {
   while ((await d.findElements(tabs)).length) {
     const n = (await d.findElements(tabs)).length;
-    await click(d, By.css('[aria-label^="Sekmeyi kapat"]'));
-    await waitFor(async () => (await d.findElements(tabs)).length < n, { message: "sekme kapandı" });
+    await click(d, By.css('[aria-label^="Close tab"]'));
+    await waitFor(async () => (await d.findElements(tabs)).length < n, { message: "tab closed" });
   }
 }
 
 /**
- * Kenar çubuğundaki oturumun "Diğer işlemler" menüsünden bir işlem seçer. Satıra tıklamak onu odaklar ve
- * işlem düğmelerini gösterir. Sağ tık (Actions contextClick) kullanılmaz: WebKitWebDriver'da ardından gelen
- * klavye girdisinde Shift ve Enter kayboluyor.
+ * Picks an action from a sidebar session's "More actions" menu. Clicking the row focuses it and
+ * shows the action buttons. No right click (Actions contextClick): in WebKitWebDriver it drops Shift and
+ * Enter from the keyboard input that follows.
  */
 async function profileMenu(name, item) {
-  await click(d, By.xpath(`//nav[@aria-label="Oturum listesi"]//button[.//span[normalize-space()="${name}"]]`));
-  await click(d, label(`Diğer işlemler: ${name}`));
+  await click(d, By.xpath(`//nav[@aria-label="Session list"]//button[.//span[normalize-space()="${name}"]]`));
+  await click(d, label(`More actions: ${name}`));
   await click(d, By.xpath(`//*[@role="menuitem"][normalize-space()="${item}"]`));
 }
 
-const profileRow = (name) => By.xpath(`//nav[@aria-label="Oturum listesi"]//span[normalize-space()="${name}"]`);
+const profileRow = (name) => By.xpath(`//nav[@aria-label="Session list"]//span[normalize-space()="${name}"]`);
 
 async function openSettings() {
-  await click(d, label("Ayarlar"));
-  await visible(d, By.css('dialog[aria-label="Ayarlar"]'));
+  await click(d, label("Settings"));
+  await visible(d, By.css('dialog[aria-label="Settings"]'));
 }
 
 async function closeDialog(title) {
-  await click(d, By.css(`dialog[aria-label="${title}"] [aria-label="Kapat"]`));
+  await click(d, By.css(`dialog[aria-label="${title}"] [aria-label="Close"]`));
   await waitFor(async () => !(await d.findElement(By.css(`dialog[aria-label="${title}"]`)).isDisplayed()), {
-    message: `${title} kapandı`,
+    message: `${title} closed`,
   });
 }
 
@@ -66,197 +66,198 @@ before(async () => {
 after(async () => {
   if (d) await h.quit(d);
   h.stopDriver();
-  // shortcut: WebKit ağ süreci çıkışta depolamayı birkaç saniye içinde yazar; süreç izlenmiyor, sabit bekleme
+  // shortcut: the WebKit network process flushes storage a few seconds after exit; not tracked, fixed wait
   await h.sleep(3000);
   rmSync(h.home, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 });
 });
 
-describe("XAXA Terminal (gerçek uygulama)", () => {
-  step("ilk açılış: kasa oluşturulur, ana pencere açılır", async () => {
+describe("XAXA Terminal (real app)", () => {
+  step("first launch: the vault is created, the main window opens", async () => {
     d = await h.launch();
-    // Testler Türkçe metin arar; sistem dili (CI'da C.UTF-8) yerine arayüz dili sabitlenir, yeniden başlatmalarda korunur
+    // Tests look for English text; the UI language is pinned instead of the system language (C.UTF-8 in CI) and survives restarts
     await d.executeScript(
-      "localStorage.setItem('xaxa.settings', JSON.stringify({ ...JSON.parse(localStorage.getItem('xaxa.settings') || '{}'), language: 'tr' })); location.reload();",
+      "localStorage.setItem('xaxa.settings', JSON.stringify({ ...JSON.parse(localStorage.getItem('xaxa.settings') || '{}'), language: 'en' })); location.reload();",
     );
-    await visible(d, text("Ana parola oluşturun"), { timeout: 30_000 });
-    await type(d, field("Ana parola"), PASSWORD);
-    await type(d, field("Parolayı tekrarla"), PASSWORD);
-    // Güncelleme denetimi kapalı: test ağa çıkmaz
+    await visible(d, text("Create a master password"), { timeout: 30_000 });
+    await type(d, field("Master password"), PASSWORD);
+    await type(d, field("Repeat password"), PASSWORD);
+    // Update check off: the test stays offline
     const updates = await visible(d, By.css('dialog[aria-labelledby="lock-title"] input[type="checkbox"]'));
     if (await updates.isSelected()) await updates.click();
     assert.equal(await updates.isSelected(), false);
-    await click(d, button("Kasayı oluştur"));
+    await click(d, button("Create vault"));
     await h.waitMain(d);
-    await visible(d, text("SSH, SFTP ve yerel terminal"));
+    await visible(d, text("SSH, SFTP and local terminal"));
   });
 
-  step("kilit: Ctrl+Shift+L, yanlış parola hata verir, doğru parola açar", async () => {
+  step("lock: Ctrl+Shift+L, a wrong password shows an error, the right one unlocks", async () => {
     await h.ctrlShift(d, "l");
-    await visible(d, text("Kasa kilitli"));
-    await type(d, By.id("lock-pw"), "yanlis-parola");
-    await click(d, button("Kilidi aç"));
+    await visible(d, text("Vault locked"));
+    await type(d, By.id("lock-pw"), "wrong-password");
+    await click(d, button("Unlock"));
     const err = await visible(d, By.id("lock-pw-err"));
-    assert.match(await err.getText(), /yanlış/i);
+    assert.match(await err.getText(), /wrong/i);
     await h.unlock(d, PASSWORD);
   });
 
-  step("yerel terminal: komut çıktısı ve Ctrl+Shift+F araması", async () => {
-    await click(d, label("Yeni yerel terminal"));
+  step("local terminal: command output and Ctrl+Shift+F search", async () => {
+    await click(d, label("New local terminal"));
     await h.typeInTerminal(d, "echo xaxa-$((6*7))\n");
-    // Yazılan komut "xaxa-42" içermez: eşleşme yalnızca kabuğun gerçek çıktısından gelebilir
+    // The typed command does not contain "xaxa-42": a match can only come from real shell output
     const found = await h.searchTerminal(d, "xaxa-42");
     assert.ok(found);
-    // DOM çizicisinde (WebGL yoksa) metin satırlarda da görünür
+    // With the DOM renderer (no WebGL) the text also shows up in the rows
     const rows = await h.terminalRowsText(d);
     if (rows) assert.match(rows, /xaxa-42/);
   });
 
-  step("oturum profili: oluştur, düzenle, sil", async () => {
-    await click(d, label("Yeni oturum"));
-    await visible(d, By.css('dialog[aria-label="Yeni SSH oturumu"]'));
-    await type(d, field("Ad"), "e2e-profil");
-    await type(d, field("Sunucu"), "ornek.invalid");
-    await type(d, field("Kullanıcı adı"), "deneme");
-    await click(d, button("Kaydet"));
-    await visible(d, profileRow("e2e-profil"));
+  step("session profile: create, edit, delete", async () => {
+    await click(d, label("New session"));
+    await visible(d, By.css('dialog[aria-label="New SSH session"]'));
+    await type(d, field("Name"), "web-1");
+    await type(d, field("Host"), "web.example");
+    await type(d, field("Username"), "alice");
+    await click(d, button("Save"));
+    await visible(d, profileRow("web-1"));
 
-    await profileMenu("e2e-profil", "Düzenle");
-    await visible(d, By.css('dialog[aria-label="Oturumu düzenle"]'));
-    await type(d, field("Ad"), "e2e-profil-2");
+    await profileMenu("web-1", "Edit");
+    await visible(d, By.css('dialog[aria-label="Edit session"]'));
+    await type(d, field("Name"), "web-2");
     await type(d, field("Port"), "2200");
-    await click(d, button("Kaydet"));
-    await visible(d, profileRow("e2e-profil-2"));
-    await visible(d, text("deneme@ornek.invalid:2200"));
+    await click(d, button("Save"));
+    await visible(d, profileRow("web-2"));
+    await visible(d, text("alice@web.example:2200"));
 
-    await profileMenu("e2e-profil-2", "Sil");
-    await click(d, By.xpath('//dialog[@aria-label="Oturumu sil"]//button[normalize-space()="Sil"]'));
-    await visible(d, text("Henüz kayıtlı oturum yok"));
+    await profileMenu("web-2", "Delete");
+    await click(d, By.xpath('//dialog[@aria-label="Delete session"]//button[normalize-space()="Delete"]'));
+    await visible(d, text("No saved sessions yet"));
   });
 
-  step("ayarlar: tema, sistem tepsisi ve Oturumlar anahtarları yeniden başlatmada korunur", async () => {
+  step("settings: theme, system tray and Sessions toggles survive a restart", async () => {
     const dark = await h.isDark(d);
-    await click(d, label(dark ? "Açık temaya geç" : "Koyu temaya geç"));
-    // Dalga geçişi (View Transition) bitene kadar üstteki katman tıklamaları yutar
+    await click(d, label(dark ? "Switch to light theme" : "Switch to dark theme"));
+    // Until the wave transition (View Transition) ends, the overlay swallows clicks
     await waitFor(
       () => d.executeScript("return !document.documentElement.classList.contains('theme-reveal')"),
-      { message: "tema geçişi bitti" },
+      { message: "theme transition finished" },
     );
     assert.equal(await h.isDark(d), !dark);
 
     await openSettings();
-    const tray = await visible(d, field("Kapatınca sistem tepsisine gönder"));
+    const tray = await visible(d, field("Close to system tray"));
     assert.equal(await tray.isSelected(), true);
     await tray.click();
-    const reconnect = await visible(d, field("Kopunca yeniden bağlan"));
+    const reconnect = await visible(d, field("Reconnect when dropped"));
     assert.equal(await reconnect.isSelected(), true);
     await reconnect.click();
     assert.equal(await reconnect.isSelected(), false);
-    assert.equal(await (await visible(d, field("Sekmeleri geri yükle"))).isSelected(), true);
-    await closeDialog("Ayarlar");
+    assert.equal(await (await visible(d, field("Restore tabs"))).isSelected(), true);
+    await closeDialog("Settings");
 
     await restart();
     assert.equal(await h.isDark(d), !dark);
     await openSettings();
-    assert.equal(await (await visible(d, field("Kapatınca sistem tepsisine gönder"))).isSelected(), false);
-    assert.equal(await (await visible(d, field("Kopunca yeniden bağlan"))).isSelected(), false);
-    assert.equal(await (await visible(d, field("Sekmeleri geri yükle"))).isSelected(), true);
-    await closeDialog("Ayarlar");
+    assert.equal(await (await visible(d, field("Close to system tray"))).isSelected(), false);
+    assert.equal(await (await visible(d, field("Reconnect when dropped"))).isSelected(), false);
+    assert.equal(await (await visible(d, field("Restore tabs"))).isSelected(), true);
+    await closeDialog("Settings");
   });
 
-  step("dil: İngilizce ve Arapça (sağdan sola) anında uygulanır, Türkçeye dönülür", async () => {
+  // Deliberately checks the Turkish UI strings: switching to the `tr` locale applies at once.
+  step("language: Turkish and Arabic (right to left) apply at once, then back to English", async () => {
     const pick = (code) => click(d, By.css(`#st-language option[value="${code}"]`));
     const html = (attr) => d.executeScript(`return document.documentElement.${attr}`);
     await openSettings();
-    await pick("en");
-    await waitFor(async () => (await html("lang")) === "en", { message: "html lang=en" });
-    await visible(d, By.css('dialog[aria-label="Settings"]'));
-    await visible(d, label("New local terminal"));
+    await pick("tr");
+    await waitFor(async () => (await html("lang")) === "tr", { message: "html lang=tr" });
+    await visible(d, By.css('dialog[aria-label="Ayarlar"]'));
+    await visible(d, label("Yeni yerel terminal"));
     await pick("ar");
     await waitFor(async () => (await html("dir")) === "rtl", { message: "html dir=rtl" });
-    await pick("tr");
-    await waitFor(async () => (await html("dir")) === "ltr" && (await html("lang")) === "tr", { message: "Türkçe, ltr" });
-    await closeDialog("Ayarlar");
+    await pick("en");
+    await waitFor(async () => (await html("dir")) === "ltr" && (await html("lang")) === "en", { message: "English, ltr" });
+    await closeDialog("Settings");
   });
 
-  step("sekmeleri geri yükle: 2 yerel sekme yeniden başlatmada geri gelir", async () => {
+  step("restore tabs: 2 local tabs come back after a restart", async () => {
     await closeAllTabs();
-    await click(d, label("Yeni yerel terminal"));
-    await click(d, label("Yeni yerel terminal"));
-    await waitFor(async () => (await d.findElements(tabs)).length === 2, { message: "2 sekme" });
+    await click(d, label("New local terminal"));
+    await click(d, label("New local terminal"));
+    await waitFor(async () => (await d.findElements(tabs)).length === 2, { message: "2 tabs" });
     await restart();
-    await waitFor(async () => (await d.findElements(tabs)).length === 2, { message: "2 sekme geri yüklendi" });
+    await waitFor(async () => (await d.findElements(tabs)).length === 2, { message: "2 tabs restored" });
     await visible(d, By.css(".xterm-screen"));
   });
 });
 
-// Gerçek OpenSSH sunucusu (CI): XAXA_E2E_SSH=host:port, XAXA_E2E_USER ve XAXA_E2E_PASSWORD (ya da XAXA_E2E_KEY)
+// Real OpenSSH server (CI): XAXA_E2E_SSH=host:port, XAXA_E2E_USER and XAXA_E2E_PASSWORD (or XAXA_E2E_KEY)
 const sshEnv = process.env.XAXA_E2E_SSH;
 const sshUser = process.env.XAXA_E2E_USER;
 const sshPassword = process.env.XAXA_E2E_PASSWORD;
 const sshKey = process.env.XAXA_E2E_KEY;
-const skipSsh = !(sshEnv && sshUser && (sshPassword || sshKey)) && "XAXA_E2E_SSH, XAXA_E2E_USER ve XAXA_E2E_PASSWORD (ya da XAXA_E2E_KEY) tanımlı değil";
+const skipSsh = !(sshEnv && sshUser && (sshPassword || sshKey)) && "XAXA_E2E_SSH, XAXA_E2E_USER and XAXA_E2E_PASSWORD (or XAXA_E2E_KEY) are not set";
 
-describe("SSH (gerçek OpenSSH sunucusu)", { skip: skipSsh }, () => {
+describe("SSH (real OpenSSH server)", { skip: skipSsh }, () => {
   const [sshHost, sshPort = "22"] = (sshEnv ?? "").split(/:(?=\d+$)/);
   const dir = `xaxa-e2e-${process.pid}`;
 
-  step("bağlan: sunucu anahtarına güven, kabukta komut çalışır", async () => {
-    await click(d, label("Yeni oturum"));
-    await type(d, field("Ad"), "e2e-ssh");
-    await type(d, field("Sunucu"), sshHost);
+  step("connect: trust the host key, a command runs in the shell", async () => {
+    await click(d, label("New session"));
+    await type(d, field("Name"), "e2e-ssh");
+    await type(d, field("Host"), sshHost);
     await type(d, field("Port"), sshPort);
-    await type(d, field("Kullanıcı adı"), sshUser);
+    await type(d, field("Username"), sshUser);
     if (!sshPassword) {
-      await click(d, button("Özel anahtar"));
-      await type(d, field("Özel anahtar dosyası"), sshKey);
+      await click(d, button("Private key"));
+      await type(d, field("Private key file"), sshKey);
     }
-    await click(d, button("Kaydet"));
-    await profileMenu("e2e-ssh", "SSH terminali");
+    await click(d, button("Save"));
+    await profileMenu("e2e-ssh", "SSH terminal");
 
-    // Parola ağ bağlantısından önce sorulur (ssh.rs Hop::creds), host anahtarı onayı sonra gelir
+    // The password is asked before connecting (ssh.rs Hop::creds), the host key prompt comes after
     if (sshPassword) {
-      await type(d, field("Parola"), sshPassword);
-      await click(d, button("Bağlan"));
+      await type(d, field("Password"), sshPassword);
+      await click(d, button("Connect"));
     }
-    await visible(d, By.css('dialog[aria-label="Bilinmeyen sunucu anahtarı"]'), { timeout: 30_000 });
-    await click(d, button("Güven ve bağlan"));
-    // printf: uzak kullanıcının kabuğu ne olursa olsun (sh, bash, fish) aynı çıktı; girdi "ssh-42" içermez.
-    // Kabuk açılmadan yazılan girdi kaybolur (uzak sunucuda bağlantı yerel docker'dan yavaş): çıktı gelene kadar yeniden yazılır
+    await visible(d, By.css('dialog[aria-label="Unknown host key"]'), { timeout: 30_000 });
+    await click(d, button("Trust and connect"));
+    // printf: same output whatever the remote user's shell (sh, bash, fish); the input does not contain "ssh-42".
+    // Input typed before the shell opens is lost (a remote server is slower than local docker): retype until output arrives
     await waitFor(
       async () => {
         await h.typeInTerminal(d, "printf 'ssh-%s\\n' 42\n");
         return h.searchTerminal(d, "ssh-42", 3000).catch(() => null);
       },
-      { timeout: 45_000, interval: 0, message: 'terminalde "ssh-42"' },
+      { timeout: 45_000, interval: 0, message: 'terminal shows "ssh-42"' },
     );
   });
 
-  step("SFTP paneli ev klasörünü listeler, klasör oluşturur", async () => {
-    const pane = await visible(d, By.css('section[aria-label="Uzak dosyalar"]'), { timeout: 30_000 });
-    const pathInput = await pane.findElement(By.css('[aria-label="Uzak yol"]'));
-    await waitFor(async () => /^\/.+/.test(await pathInput.getAttribute("value")), { message: "uzak ev klasörü" });
-    await pane.findElement(By.css('[aria-label="Yeni klasör"]')).click();
-    const dialog = await visible(d, By.css('dialog[aria-label="Yeni klasör"]'));
+  step("the SFTP pane lists the home dir and creates a folder", async () => {
+    const pane = await visible(d, By.css('section[aria-label="Remote files"]'), { timeout: 30_000 });
+    const pathInput = await pane.findElement(By.css('[aria-label="Remote path"]'));
+    await waitFor(async () => /^\/.+/.test(await pathInput.getAttribute("value")), { message: "remote home dir" });
+    await pane.findElement(By.css('[aria-label="New folder"]')).click();
+    const dialog = await visible(d, By.css('dialog[aria-label="New folder"]'));
     await dialog.findElement(By.css("input")).sendKeys(dir);
-    await dialog.findElement(By.xpath('.//button[normalize-space()="Oluştur"]')).click();
-    await visible(d, By.xpath(`//table[@aria-label="Uzak dosya listesi"]//span[normalize-space()="${dir}"]`));
-    // Temizlik: klasör kabuktan silinir; diyalog kapanışı sonrası odak oturana kadar yeniden dene
+    await dialog.findElement(By.xpath('.//button[normalize-space()="Create"]')).click();
+    await visible(d, By.xpath(`//table[@aria-label="Remote file list"]//span[normalize-space()="${dir}"]`));
+    // Cleanup: the folder is removed from the shell; retry until focus settles after the dialog closes
     await waitFor(
       async () => {
-        await h.typeInTerminal(d, `rmdir ${dir} 2>/dev/null; printf 'silindi-%s\\n' 42\n`);
-        return h.searchTerminal(d, "silindi-42", 3000).catch(() => null);
+        await h.typeInTerminal(d, `rmdir ${dir} 2>/dev/null; printf 'removed-%s\\n' 42\n`);
+        return h.searchTerminal(d, "removed-42", 3000).catch(() => null);
       },
-      { timeout: 30_000, interval: 0, message: 'terminalde "silindi-42"' },
+      { timeout: 30_000, interval: 0, message: 'terminal shows "removed-42"' },
     );
   });
 
-  step("SFTP çift panelinde fareyle yükleme ve indirme", async (context) => {
+  step("mouse upload and download in the SFTP dual pane", async (context) => {
     const local = mkdtempSync(join(tmpdir(), "xaxa-sftp-"));
-    const downloadDir = join(local, "indirilen");
-    const name = `${dir}-aktarim.txt`;
-    const payload = "Çift panel aktarımı\n";
-    const uploadDialog = 'dialog[aria-label="Yüklemeyi onayla"]';
-    const downloadDialog = 'dialog[aria-label="İndirmeyi onayla"]';
+    const downloadDir = join(local, "downloaded");
+    const name = `${dir}-transfer.txt`;
+    const payload = "Dual-pane transfer\n";
+    const uploadDialog = 'dialog[aria-label="Confirm upload"]';
+    const downloadDialog = 'dialog[aria-label="Confirm download"]';
     context.after(async () => {
       rmSync(local, { recursive: true, force: true });
       const openConfirm = `${uploadDialog}[open], ${downloadDialog}[open]`;
@@ -268,10 +269,10 @@ describe("SSH (gerçek OpenSSH sunucusu)", { skip: skipSsh }, () => {
     });
     mkdirSync(downloadDir);
     writeFileSync(join(local, name), payload);
-    const fileCell = (side) => By.css(`table[aria-label="${side} dosya listesi"] td[title="${name}"]`);
+    const fileCell = (side) => By.css(`table[aria-label="${side} file list"] td[title="${name}"]`);
     const drag = async (from, to) => {
       const source = await visible(d, fileCell(from));
-      const target = await visible(d, label(`${to} dosyalar`));
+      const target = await visible(d, label(`${to} files`));
       const center = (element) => d.executeScript(`
         const { left, top, width, height } = arguments[0].getBoundingClientRect();
         return { x: Math.round(left + width / 2), y: Math.round(top + height / 2) };
@@ -279,32 +280,32 @@ describe("SSH (gerçek OpenSSH sunucusu)", { skip: skipSsh }, () => {
       await d.actions().move(await center(source)).press().move(await center(target)).release().perform();
     };
     const localPath = async (path) => {
-      const pane = await visible(d, label("Yerel dosyalar"));
-      await pane.findElement(label("Yolu düzenle")).click();
-      const input = await type(d, label("Yerel yol"), path);
+      const pane = await visible(d, label("Local files"));
+      await pane.findElement(label("Edit path")).click();
+      const input = await type(d, label("Local path"), path);
       await input.sendKeys(Key.ENTER);
     };
 
-    await click(d, label("Yerel paneli göster"));
+    await click(d, label("Show local panel"));
     await localPath(local);
-    await drag("Yerel", "Uzak");
+    await drag("Local", "Remote");
     const upload = await visible(d, By.css(uploadDialog));
-    await upload.findElement(By.xpath('.//button[normalize-space()="1 öğeyi yükle"]')).click();
-    await visible(d, fileCell("Uzak"));
+    await upload.findElement(By.xpath('.//button[normalize-space()="Upload 1 item"]')).click();
+    await visible(d, fileCell("Remote"));
     await localPath(downloadDir);
-    await drag("Uzak", "Yerel");
+    await drag("Remote", "Local");
     const download = await visible(d, By.css(downloadDialog));
-    await download.findElement(By.xpath('.//button[normalize-space()="1 öğeyi indir"]')).click();
-    await visible(d, fileCell("Yerel"));
+    await download.findElement(By.xpath('.//button[normalize-space()="Download 1 item"]')).click();
+    await visible(d, fileCell("Local"));
     assert.equal(readFileSync(join(downloadDir, name), "utf8"), payload);
-    await click(d, label("Yerel paneli göster"));
+    await click(d, label("Show local panel"));
   });
 
-  step("uzak düzenleme: farkı incele, onayla ve çakışmada taslağı koru", async (context) => {
+  step("remote edit: review the diff, confirm, and keep the draft on conflict", async (context) => {
     const dirLocal = mkdtempSync(join(tmpdir(), "xaxa-editor-e2e-"));
     const editor = join(dirLocal, "editor");
-    const name = `${dir}-incele.conf`;
-    const title = "Uzak dosya değişiklikleri";
+    const name = `${dir}-review.conf`;
+    const title = "Remote file changes";
     const modal = By.css(`dialog[aria-label="${title}"]`);
     context.after(async () => {
       rmSync(dirLocal, { recursive: true, force: true });
@@ -313,52 +314,52 @@ describe("SSH (gerçek OpenSSH sunucusu)", { skip: skipSsh }, () => {
     });
     writeFileSync(editor, '#!/bin/sh\nprintf "%s" "$1" > "$0.path"\nprintf "port=81\\n" > "$1"\n', { mode: 0o700 });
     await openSettings();
-    await click(d, button("Dosyalar ve Aktarımlar"));
-    await type(d, field("Harici editör"), editor);
-    await closeDialog("Ayarlar");
+    await click(d, button("Files & Transfers"));
+    await type(d, field("External editor"), editor);
+    await closeDialog("Settings");
 
-    await h.typeInTerminal(d, `printf 'port=80\\n' > ${name} && printf 'taslak-%s\\n' hazir\n`);
-    await h.searchTerminal(d, "taslak-hazir");
-    const remote = await visible(d, label("Uzak dosyalar"));
-    await remote.findElement(label("Yenile")).click();
-    const cell = await visible(d, By.css(`table[aria-label="Uzak dosya listesi"] td[title="${name}"]`));
+    await h.typeInTerminal(d, `printf 'port=80\\n' > ${name} && printf 'draft-%s\\n' ready\n`);
+    await h.searchTerminal(d, "draft-ready");
+    const remote = await visible(d, label("Remote files"));
+    await remote.findElement(label("Refresh")).click();
+    const cell = await visible(d, By.css(`table[aria-label="Remote file list"] td[title="${name}"]`));
     await cell.click();
     await d.actions().keyDown(Key.SHIFT).sendKeys(Key.F10).keyUp(Key.SHIFT).perform();
-    await click(d, By.xpath('//*[@role="menuitem"][normalize-space()="İnceleyerek düzenle"]'));
-    await visible(d, text("Taslak bekliyor"));
-    await click(d, button("Değişiklikleri incele"));
+    await click(d, By.xpath('//*[@role="menuitem"][normalize-space()="Edit with review"]'));
+    await visible(d, text("Draft pending"));
+    await click(d, button("Review changes"));
     const review = await visible(d, modal);
-    assert.match(await review.findElement(label("Sunucudaki sürüm")).getText(), /port=80/);
-    assert.match(await review.findElement(label("Yerel taslak")).getText(), /port=81/);
-    await click(d, button("Sunucuya kaydet"));
+    assert.match(await review.findElement(label("Server version")).getText(), /port=80/);
+    assert.match(await review.findElement(label("Local draft")).getText(), /port=81/);
+    await click(d, button("Save to server"));
     await waitFor(async () => !(await review.isDisplayed()));
-    await h.typeInTerminal(d, `grep -qx 'port=81' ${name} && printf 'sunucuya-%s\\n' yazildi\n`);
-    await h.searchTerminal(d, "sunucuya-yazildi");
+    await h.typeInTerminal(d, `grep -qx 'port=81' ${name} && printf 'server-%s\\n' written\n`);
+    await h.searchTerminal(d, "server-written");
 
     writeFileSync(readFileSync(`${editor}.path`, "utf8"), "port=82\n");
-    await h.typeInTerminal(d, `printf 'port=83\\n' > ${name} && printf 'disaridan-%s\\n' degisti\n`);
-    await h.searchTerminal(d, "disaridan-degisti");
-    await click(d, button("Değişiklikleri incele"));
-    await visible(d, text("Sunucudaki dosya değişti. Yerel taslak korundu."));
-    assert.match(await review.findElement(label("Yerel taslak")).getText(), /port=82/);
-    assert.equal(await review.findElement(By.xpath('.//button[normalize-space()="Sunucuya kaydet"]')).isEnabled(), false);
+    await h.typeInTerminal(d, `printf 'port=83\\n' > ${name} && printf 'outside-%s\\n' changed\n`);
+    await h.searchTerminal(d, "outside-changed");
+    await click(d, button("Review changes"));
+    await visible(d, text("The server file changed. Your local draft is still available."));
+    assert.match(await review.findElement(label("Local draft")).getText(), /port=82/);
+    assert.equal(await review.findElement(By.xpath('.//button[normalize-space()="Save to server"]')).isEnabled(), false);
     await closeDialog(title);
-    await click(d, label(`Taslağı sil ${name}`));
-    await click(d, By.xpath('//dialog[@aria-label="Taslağı sil"]//button[normalize-space()="Taslağı sil"]'));
+    await click(d, label(`Discard draft ${name}`));
+    await click(d, By.xpath('//dialog[@aria-label="Discard draft"]//button[normalize-space()="Discard draft"]'));
   });
 
-  step("known_hosts: kayıt listelenir ve kaldırılır", async () => {
+  step("known_hosts: an entry is listed and removed", async () => {
     await openSettings();
-    await click(d, button("Güvenlik ve Kasa"));
-    await click(d, button("Yönet…"));
-    const dlg = await visible(d, By.css('dialog[aria-label="Güvenilen sunucu anahtarları"]'));
-    const remove = await waitFor(async () => (await dlg.findElements(By.css('[aria-label$="anahtarını kaldır"]')))[0], {
-      message: "known_hosts kaydı",
+    await click(d, button("Security & Vault"));
+    await click(d, button("Manage…"));
+    const dlg = await visible(d, By.css('dialog[aria-label="Trusted host keys"]'));
+    const remove = await waitFor(async () => (await dlg.findElements(By.css('[aria-label^="Remove key for "]')))[0], {
+      message: "known_hosts entry",
     });
     assert.match(await remove.getAttribute("aria-label"), new RegExp(sshHost.replace(/\./g, "\\.")));
     await remove.click();
-    await click(d, By.xpath('//dialog[@aria-label="Anahtarı kaldır"]//button[normalize-space()="Kaldır"]'));
-    await visible(d, text("Henüz güvenilen sunucu anahtarı yok"));
+    await click(d, By.xpath('//dialog[@aria-label="Remove key"]//button[normalize-space()="Remove"]'));
+    await visible(d, text("No trusted host keys yet"));
     await d.actions().sendKeys(Key.ESCAPE).perform();
   });
 });
