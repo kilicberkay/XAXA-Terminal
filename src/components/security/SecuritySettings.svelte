@@ -48,10 +48,11 @@
   });
 
   async function pickVaultDir(): Promise<void> {
-    const picked = await openFile({ directory: true, multiple: false, title: t("security.vaultLocationChoose") });
-    if (typeof picked !== "string") return;
+    if (locBusy) return;
     locBusy = true;
     try {
+      const picked = await openFile({ directory: true, multiple: false, title: t("security.vaultLocationChoose") });
+      if (typeof picked !== "string") return;
       vaultLoc = await api.vaultLocationSet(picked);
       toast(t("security.vaultLocationUpdated"), "success");
     } catch (e) {
