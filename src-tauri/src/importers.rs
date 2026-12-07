@@ -49,28 +49,85 @@ fn require_abs(p: &Path) -> CmdResult<()> {
     }
 }
 
-/// On Windows MobaXterm.ini is usually saved as ANSI (Windows-1252): if not UTF-8, it is decoded via the UTF-16 BOM or
-/// as Windows-1252 (so Turkish and other names do not become `\u{fffd}`).
+/// On Windows MobaXterm.ini is usually saved as ANSI: if not UTF-8, it is decoded via the UTF-16 BOM, on Windows with the
+/// system ANSI code page (e.g. 1254 on Turkish Windows), elsewhere as Windows-1252 (so names do not become `\u{fffd}`).
 fn decode_ini_bytes(bytes: Vec<u8>) -> String {
-    const CP1252: [char; 32] = [
-        '€', '\u{81}', '‚', 'ƒ', '„', '…', '†', '‡', 'ˆ', '‰', 'Š', '‹', 'Œ', '\u{8d}', 'Ž',
-        '\u{8f}', '\u{90}', '‘', '’', '“', '”', '•', '–', '—', '˜', '™', 'š', '›', 'œ', '\u{9d}',
-        'ž', 'Ÿ',
-    ];
     if bytes.starts_with(&[0xFF, 0xFE]) || bytes.starts_with(&[0xFE, 0xFF]) {
         return decode_reg_bytes(&bytes);
     }
     match String::from_utf8(bytes) {
         Ok(s) => s,
-        Err(e) => e
-            .as_bytes()
-            .iter()
-            .map(|&b| match b {
-                0x80..=0x9F => CP1252[usize::from(b - 0x80)],
-                _ => char::from(b),
-            })
-            .collect(),
+        #[cfg(windows)]
+        Err(e) => {
+            decode_code_page(e.as_bytes(), CP_ACP).unwrap_or_else(|| decode_cp1252(e.as_bytes()))
+        }
+        #[cfg(not(windows))]
+        Err(e) => decode_cp1252(e.as_bytes()),
     }
+}
+
+fn decode_cp1252(bytes: &[u8]) -> String {
+    const CP1252: [char; 32] = [
+        '€', '\u{81}', '‚', 'ƒ', '„', '…', '†', '‡', 'ˆ', '‰', 'Š', '‹', 'Œ', '\u{8d}', 'Ž',
+        '\u{8f}', '\u{90}', '‘', '’', '“', '”', '•', '–', '—', '˜', '™', 'š', '›', 'œ', '\u{9d}',
+        'ž', 'Ÿ',
+    ];
+    bytes
+        .iter()
+        .map(|&b| match b {
+            0x80..=0x9F => CP1252[usize::from(b - 0x80)],
+            _ => char::from(b),
+        })
+        .collect()
+}
+
+#[cfg(windows)]
+const CP_ACP: u32 = 0;
+
+/// Decodes `bytes` with a Windows code page (`CP_ACP` = the system ANSI code page); None if Windows rejects it.
+#[cfg(windows)]
+fn decode_code_page(bytes: &[u8], code_page: u32) -> Option<String> {
+    // kernel32 is always linked on Windows: no extra crate is needed for this one call.
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn MultiByteToWideChar(
+            code_page: u32,
+            flags: u32,
+            src: *const u8,
+            src_len: i32,
+            dst: *mut u16,
+            dst_len: i32,
+        ) -> i32;
+    }
+    if bytes.is_empty() {
+        return Some(String::new());
+    }
+    let src_len = i32::try_from(bytes.len()).ok()?;
+    // SAFETY: `src` points to `src_len` readable bytes; a null `dst` with length 0 only returns the required size.
+    let needed = unsafe {
+        MultiByteToWideChar(
+            code_page,
+            0,
+            bytes.as_ptr(),
+            src_len,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    let mut wide = vec![0u16; usize::try_from(needed).ok().filter(|&n| n > 0)?];
+    // SAFETY: `dst` points to `needed` writable u16 values, as reported by the sizing call above.
+    let written = unsafe {
+        MultiByteToWideChar(
+            code_page,
+            0,
+            bytes.as_ptr(),
+            src_len,
+            wide.as_mut_ptr(),
+            needed,
+        )
+    };
+    wide.truncate(usize::try_from(written).ok().filter(|&n| n > 0)?);
+    Some(String::from_utf16_lossy(&wide))
 }
 
 fn read_text_capped(path: &Path) -> CmdResult<String> {
@@ -1826,6 +1883,16 @@ root=hijack:{pw2}\r\n"
         assert_eq!(hosts.len(), 1);
         assert_eq!(hosts[0].name, "Server Ç €");
         assert_eq!(decode_ini_bytes("ğ".as_bytes().to_vec()), "ğ");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn decodes_turkish_ansi_code_page() {
+        // "Şube Ğİı" in Windows-1254 (Turkish ANSI), which Windows-1252 would turn into "Þube ÐÝý".
+        let bytes = b"\xdeube \xd0\xdd\xfd";
+        assert_eq!(decode_code_page(bytes, 1254).as_deref(), Some("Şube Ğİı"));
+        assert_eq!(decode_code_page(b"", CP_ACP).as_deref(), Some(""));
+        assert_eq!(decode_code_page(b"plain", CP_ACP).as_deref(), Some("plain"));
     }
 
     fn utf16le_with_bom(s: &str) -> Vec<u8> {
