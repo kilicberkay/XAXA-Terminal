@@ -117,5 +117,19 @@
   "settings.macOptionIsMeta": "Option tuşunu Meta olarak kullan",
   "settings.macOptionIsMetaHelp": "macOS’ta Option ile Alt/Meta dizileri gönderir.",
   "settings.autoDownloadUpdates": "Güncellemeleri arka planda indir",
-  "settings.autoDownloadUpdatesHelp": "İmzalı güncellemeleri arka planda sessizce indirip doğrular; kurulum anında yapılır."
+  "settings.autoDownloadUpdatesHelp": "İmzalı güncellemeleri arka planda sessizce indirip doğrular; kurulum anında yapılır.",
+  "settings.ctrlCopyPaste": "Ctrl+C / Ctrl+V ile kopyala ve yapıştır",
+  "settings.ctrlCopyPasteHelp": "Seçim varken Ctrl+C kopyalar, yoksa kabuğa kesme (^C) gönderir; Ctrl+V yapıştırır.",
+  "settings.wheel": "Tekerlek",
+  "settings.shortcutsEditable": "Uygulama kısayolları",
+  "settings.shortcutsEditableHelp": "Değiştirmek için kısayola tıklayıp yeni tuşlara basın (Ctrl ile; Esc: vazgeç).",
+  "settings.shortcutRecord": "Tuşlara basın…",
+  "settings.shortcutReset": "Varsayılana döndür",
+  "settings.shortcutConflict": "{keys} zaten kullanılıyor: {action}",
+  "settings.shortcutFixed": "sabit kısayol",
+  "settings.shortcutNextTab": "Sonraki sekme",
+  "settings.shortcutPrevTab": "Önceki sekme",
+  "settings.shortcutFontBigger": "Yazı boyutunu büyüt",
+  "settings.shortcutFontSmaller": "Yazı boyutunu küçült",
+  "settings.shortcutFontReset": "Yazı boyutunu sıfırla"
 }
