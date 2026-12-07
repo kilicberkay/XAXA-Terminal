@@ -1,12 +1,12 @@
-//! XAXA russh istemci yolunun ölçümü. ssh.rs'deki Hop::connect yapılandırmasını (window_size 16 MiB, nodelay,
-//! keepalive, varsayılan maximum_packet_size/channel_buffer_size) ve shell_reader tamponlamasını (64 KiB / 8 ms)
-//! birebir kopyalar; ssh.rs AppHandle istediği için doğrudan çağrılamaz.
-//! Host anahtarı known_hosts satırıyla katı biçimde doğrulanır; şifreleme zayıflatılmaz.
+//! Benchmark of the XAXA russh client path. It copies the Hop::connect configuration in ssh.rs (window_size 16 MiB, nodelay,
+//! keepalive, default maximum_packet_size/channel_buffer_size) and the shell_reader buffering (64 KiB / 8 ms)
+//! verbatim; ssh.rs cannot be called directly because it needs an AppHandle.
+//! The host key is strictly verified against the known_hosts line; encryption is not weakened.
 //!
-//! Kullanım:
+//! Usage:
 //!   russh-bench run <host> <port> <user> <key> <known_hosts> <cipher> <kex> <pty:0|1> <jump:0|1> <iters> <cmd>
 //!   russh-bench keyload <key> <passphrase> <iters>
-//! Ortam: WINDOW, MAXPKT, CHANBUF (Config üzerine yazar), JUMP_MAXPKT (yalnız dış atlama oturumu), SINK=raw|ipc (varsayılan ipc: shell_reader kopyası).
+//! Environment: WINDOW, MAXPKT, CHANBUF (override Config), JUMP_MAXPKT (outer jump session only), SINK=raw|ipc (default ipc: shell_reader copy).
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -41,7 +41,7 @@ fn config(cipher_name: &str, kex_name: &str, maxpkt: Option<u32>) -> Arc<client:
         "aes256-gcm@openssh.com" => cipher::AES_256_GCM,
         "aes256-ctr" => cipher::AES_256_CTR,
         "default" => cipher::NONE,
-        o => panic!("bilinmeyen şifre {o}"),
+        o => panic!("unknown cipher {o}"),
     };
     if c != cipher::NONE {
         preferred.cipher = std::borrow::Cow::Owned(vec![c]);
@@ -53,7 +53,7 @@ fn config(cipher_name: &str, kex_name: &str, maxpkt: Option<u32>) -> Arc<client:
         o => panic!("bilinmeyen kex {o}"),
     };
     if let Some(k) = k {
-        // strict-kex/ext-info uzantıları korunur (Terrapin koruması).
+        // strict-kex/ext-info extensions are kept (Terrapin protection).
         preferred.kex = std::borrow::Cow::Owned(vec![
             k,
             kex::EXTENSION_SUPPORT_AS_CLIENT,
@@ -62,7 +62,7 @@ fn config(cipher_name: &str, kex_name: &str, maxpkt: Option<u32>) -> Arc<client:
     }
     let d = client::Config::default();
     Arc::new(client::Config {
-        // ssh.rs Hop::connect ile aynı:
+        // same as ssh.rs Hop::connect:
         window_size: env_u32("WINDOW").unwrap_or(16 * 1024 * 1024),
         keepalive_interval: Some(Duration::from_secs(30)),
         keepalive_max: 3,
@@ -87,7 +87,7 @@ fn ms(d: Duration) -> f64 {
 }
 
 fn cpu_secs() -> f64 {
-    // /proc/self/stat: utime (14) + stime (15), saat tıkı = 100 Hz (Linux varsayılanı)
+    // /proc/self/stat: utime (14) + stime (15), clock tick = 100 Hz (Linux default)
     let s = std::fs::read_to_string("/proc/self/stat").unwrap();
     let rest = &s[s.rfind(')').unwrap() + 2..];
     let f: Vec<&str> = rest.split(' ').collect();
@@ -112,7 +112,7 @@ async fn run_once(
     let stream = TcpStream::connect((host, port)).await.expect("tcp");
     let _ = stream.set_nodelay(true);
     let t_tcp = t0.elapsed();
-    // JUMP_MAXPKT: yalnız dış (atlama) oturumunun maximum_packet_size'ı (yama 03-2 ile aynı).
+    // JUMP_MAXPKT: maximum_packet_size of the outer (jump) session only (same as patch 03-2).
     let outer_cfg = if jump { outer_cfg.clone() } else { cfg.clone() };
     let mut outer = client::connect_stream(outer_cfg, stream, H { expected: expected.clone() })
         .await
@@ -121,7 +121,7 @@ async fn run_once(
     auth(&mut outer, user, key).await;
     let mut jump_handle = None;
     let h = if jump {
-        // ProxyJump: ssh.rs ile aynı, hedefe direct-tcpip kanalı içinden ikinci oturum.
+        // ProxyJump: same as ssh.rs, a second session to the target through a direct-tcpip channel.
         let ch = outer
             .channel_open_direct_tcpip(host, port.into(), "127.0.0.1", 0)
             .await
@@ -149,12 +149,12 @@ async fn run_once(
     let (mut r, _w) = channel.split();
 
     let sink_raw = std::env::var("SINK").as_deref() == Ok("raw");
-    // shell_reader kopyası: 64 KiB ya da 8 ms'de bir boşalt; parça IPC kanalına (burada mpsc) gider.
+    // shell_reader copy: flush every 64 KiB or 8 ms; the chunk goes to the IPC channel (an mpsc here).
     const FLUSH_INTERVAL: Duration = Duration::from_millis(8);
     const FLUSH_MAX_BYTES: usize = 64 * 1024;
-    // LEADING=1: önerilen yama (boşta iken ilk parça hemen gider, sonrakiler 8 ms'de birleşir).
+    // LEADING=1: proposed patch (when idle the first chunk is sent immediately, later ones coalesce over 8 ms).
     let leading = std::env::var("LEADING").as_deref() == Ok("1");
-    // Parça, içindeki ilk baytın varış anıyla gider; tüketici gecikmeyi (varış -> IPC) ölçer.
+    // The chunk carries the arrival time of its first byte; the consumer measures the delay (arrival -> IPC).
     let (tx, mut rx) = mpsc::unbounded_channel::<(Vec<u8>, Instant)>();
     let consumer = tokio::spawn(async move {
         let (mut n, mut chunks, mut delays) = (0usize, 0usize, Vec::new());
@@ -250,7 +250,7 @@ fn main() {
         Some("run") => {
             let (host, port, user) = (a[2].clone(), a[3].parse::<u16>().unwrap(), a[4].clone());
             let key = Arc::new(russh::keys::load_secret_key(&a[5], None).expect("anahtar"));
-            // known_hosts: "[host]:port <alg> <b64> ..." satırının anahtarı
+            // known_hosts: "[host]:port <alg> <b64> ..." line's key
             let kh = std::fs::read_to_string(&a[6]).unwrap();
             let b64 = kh.split_whitespace().nth(2).expect("known_hosts");
             let expected = russh::keys::parse_public_key_base64(b64).expect("host key");
@@ -269,6 +269,6 @@ fn main() {
                 }
             });
         }
-        _ => eprintln!("kullanım: bkz. kaynak başı"),
+        _ => eprintln!("usage: see the top of the source"),
     }
 }

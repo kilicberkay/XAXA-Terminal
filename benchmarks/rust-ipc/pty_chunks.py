@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Yerel PTY okuyucusunun (local.rs) her read() için bir IPC mesajı ürettiği varsayımıyla
-mesaj sayısını ve boyut dağılımını ölçer; SSH okuyucusundaki 8 ms / 64 KiB birleştirmenin
-aynı akışta kaç mesaj üreteceğini de simüle eder. Kullanım: pty_chunks.py <MB> [komut...]"""
+"""Assuming the local PTY reader (local.rs) produces one IPC message per read(),
+it measures the message count and size distribution; it also simulates how many messages the
+8 ms / 64 KiB coalescing in the SSH reader would produce on the same stream. Usage: pty_chunks.py <MB> [command...]"""
 import json, os, pty, statistics, sys, time
 
 mb = int(sys.argv[1]) if len(sys.argv) > 1 else 50
@@ -23,7 +23,7 @@ while True:
 os.waitpid(pid, 0)
 dt = time.perf_counter() - t0
 
-# ssh.rs shell_reader: 64 KiB dolunca veya ilk bayttan 8 ms sonra gönder
+# ssh.rs shell_reader: send when 64 KiB is full or 8 ms after the first byte
 coalesced, buf, deadline = 0, 0, None
 for n, t in zip(sizes, stamps):
     if deadline is not None and t >= deadline:

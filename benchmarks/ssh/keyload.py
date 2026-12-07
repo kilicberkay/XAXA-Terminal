@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Şifreli OpenSSH anahtarının çözülme süresi (bcrypt-pbkdf): russh-bench A/B ikilileri + ssh-keygen referansı.
-Kullanım: keyload.py <anahtar> <parola> <çıktı.json> <ad=ikili> [<ad=ikili> ...]
+"""Decryption time of an encrypted OpenSSH key (bcrypt-pbkdf): russh-bench A/B binaries + ssh-keygen reference.
+Usage: keyload.py <key> <passphrase> <out.json> <name=binary> [<name=binary> ...]
 """
 import json, statistics, subprocess, sys, time
 key, pw, out = sys.argv[1:4]

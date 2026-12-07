@@ -1,9 +1,9 @@
 
-(xaxa-terminal:386826): atspi-WARNING **: 16:37:52.358: Couldn't connect to accessibility bus: Failed to connect to socket /run/user/1000/at-spi/bus_0: Bağlantı reddedildi
+(xaxa-terminal:386826): atspi-WARNING **: 16:37:52.358: Couldn't connect to accessibility bus: Failed to connect to socket /run/user/1000/at-spi/bus_0: Connection refused
 MESA-EGL: warning: DRI3 error: Could not get DRI3 device
 MESA-EGL: warning: Ensure your X server supports DRI3 to get accelerated rendering
 
-** (process:386874): WARNING **: 16:37:52.437: Can't connect to a11y bus: Bağlanılamadı: Bağlantı reddedildi
+** (process:386874): WARNING **: 16:37:52.437: Can't connect to a11y bus: Failed to connect: Connection refused
 [13:37:52] app pid 386826
 
 (xaxa-terminal:386826): libayatana-appindicator-WARNING **: 16:37:52.576: libayatana-appindicator is deprecated. Please use libayatana-appindicator-glib in newly written code.
@@ -40,4 +40,4 @@ MESA-EGL: warning: Ensure your X server supports DRI3 to get accelerated renderi
 [13:41:08] bigRepeat 1 821014 704351
 [13:41:16] bigRepeat 2 839463 785775
 [13:41:25] bigRepeat 3 950262 844366
-[13:41:25] yazıldı <repo>/benchmarks/results/07/run2-noblink.json
+[13:41:25] wrote <repo>/benchmarks/results/07/run2-noblink.json

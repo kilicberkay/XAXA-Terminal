@@ -1,4 +1,4 @@
-| koşu | kabuk ms | sakin ms | tepe app PSS | tepe web PSS | tepe toplam PSS | sonra app USS | sonra web USS | kapanınca toplam USS | app CPU-sn | web CPU-sn |
+| run | shell ms | settle ms | peak app PSS | peak web PSS | peak total PSS | after app USS | after web USS | total USS on close | app CPU-s | web CPU-s |
 |---|---|---|---|---|---|---|---|---|---|---|
 | ab-base-1 | 1629 | 12058 | 495 | 1357 | 1860 | 407 | 610 | 905 | 11.88 | 15.06 |
 | ab-flow-1 | 2117 | 3942 | 127 | 517 | 680 | 87 | 446 | 544 | 1.81 | 2.60 |

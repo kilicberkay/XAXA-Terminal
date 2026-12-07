@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""ab-big.sh çıktılarını tablolar: kabuk bitişi, ön yüz sakinleşmesi, tepe ve kalıcı bellek (MB), CPU-saniye.
-Kullanım: python3 -I ab_summary.py results/07/ab-*.json"""
+"""Tabulates ab-big.sh output: shell finish, frontend settle, peak and retained memory (MB), CPU-seconds.
+Usage: python3 -I ab_summary.py results/07/ab-*.json"""
 import json
 import sys
 
-print("| koşu | kabuk ms | sakin ms | tepe app PSS | tepe web PSS | tepe toplam PSS | sonra app USS | sonra web USS | kapanınca toplam USS | app CPU-sn | web CPU-sn |")
+print("| run | shell ms | settled ms | peak app PSS | peak web PSS | peak total PSS | after app USS | after web USS | total USS on close | app CPU-s | web CPU-s |")
 print("|---|---|---|---|---|---|---|---|---|---|---|")
 for path in sys.argv[1:]:
     r = json.load(open(path))

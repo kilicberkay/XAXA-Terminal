@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Dönüşümlü (ABAB...) ölçüm: her turda her araç her durumu bir kez aktarır; tüm koşu ortak kilit altında.
-# Kullanım: compare.sh <tur> <case,case> <out.jsonl> <x|o>:<etiket>[:<ikili>] ... [-- port]
-#   x:<etiket>:<xaxa test ikilisi>   o:<etiket>  (OpenSSH sftp, FileZilla DEĞİL)
-# Ortam: X (iş kökü; varsayılan scratchpad/xfer), PORT (varsayılan sshd/env içindeki; vekil için değiştirin)
+# Interleaved (ABAB...) measurement: in each round every tool transfers every case once; the whole run is under a shared lock.
+# Usage: compare.sh <rounds> <case,case> <out.jsonl> <x|o>:<label>[:<binary>] ... [-- port]
+#   x:<label>:<xaxa test binary>   o:<label>  (OpenSSH sftp, NOT FileZilla)
+# Environment: X (work root; default scratchpad/xfer), PORT (default from sshd/env; change it for the proxy)
 set -euo pipefail
 B=$(cd "$(dirname "$0")" && pwd)
 X=${X:-<scratch>/xfer}

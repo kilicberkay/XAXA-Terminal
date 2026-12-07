@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Kodda gömülü İngilizce yedek metinler (tr/label/tFallback(key, "yedek") ve has(k) ? t(k) : "yedek").
-Kullanım: i18n_fallbacks.py <kök> [--rewrite]  (--rewrite: yedek metni silip çağrıyı t(key[, params]) yapar)"""
+"""Embedded English fallback strings in code (tr/label/tFallback(key, "fallback") and has(k) ? t(k) : "fallback").
+Usage: i18n_fallbacks.py <root> [--rewrite]  (--rewrite: drops the fallback text and turns the call into t(key[, params]))"""
 import glob, json, os, re, sys
 root = sys.argv[1]; rewrite = "--rewrite" in sys.argv
 en = {}
@@ -8,7 +8,7 @@ for f in glob.glob(os.path.join(root, "src/locales/en/*.json")):
     en.update(json.load(open(f, encoding="utf-8")))
 
 def lit_end(s, i):
-    """s[i] bir JS dize sabitinin başı; bitişin (dahil değil) indeksini döndürür. Şablonda ${...} iç içe olabilir."""
+    """s[i] starts a JS string literal; returns the (exclusive) end index. A template may nest ${...}."""
     q = s[i]; j = i + 1
     while j < len(s):
         c = s[j]
@@ -40,11 +40,11 @@ for dp, _, fns in os.walk(os.path.join(root, "src")):
             ev = en.get(key)
             if isinstance(ev, str) and ev != fb and "${" not in fb:
                 drift += 1; report.append(f"{os.path.relpath(p, root)}: {key}\n    kod: {fb!r}\n    en : {ev!r}")
-            # yeniden yazım: "tr(" → "t(", yedek ve önündeki virgül silinir
+            # rewrite: "tr(" → "t(", the fallback and its preceding comma are removed
             out.append(s[pos:m.start()] + "t(" + s[k0:k1])
             rest = re.match(r"\s*,\s*", s[f1:])
-            pos = f1 if not rest else f1  # params varsa ", params" olduğu gibi kalır
+            pos = f1 if not rest else f1  # if params exist, ", params" stays as is
         if rewrite and n:
             out.append(s[pos:]); open(p, "w", encoding="utf-8").write("".join(out))
-print(f"yedekli çağrı: {total}, en sözlüğünden farklı yedek: {drift}")
+print(f"calls with fallback: {total}, fallbacks differing from the en dictionary: {drift}")
 print("\n".join(report))

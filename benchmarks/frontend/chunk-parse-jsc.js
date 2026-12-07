@@ -1,5 +1,5 @@
-// jsc ile her dist/assets/*.js parçasının modül sözdizimi denetim (ön ayrıştırma) süresi.
-// Kullanım: jsc benchmarks/frontend/chunk-parse-jsc.js -- dist/assets/a.js dist/assets/b.js ...
+// Module syntax check (pre-parse) time of each dist/assets/*.js chunk with jsc.
+// Usage: jsc benchmarks/frontend/chunk-parse-jsc.js -- dist/assets/a.js dist/assets/b.js ...
 const out = {};
 for (const f of arguments) {
   const src = read(f);
