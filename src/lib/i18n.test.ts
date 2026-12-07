@@ -9,7 +9,7 @@ for (const [p, d] of Object.entries(files)) {
   const [lang, file] = p.split("/").slice(-2);
   dicts[lang] = { ...dicts[lang], ...d };
   (sections[lang] ??= []).push(file);
-  // Aynı anahtar iki bölümde tanımlanırsa biri sessizce ezilir
+  // If the same key is defined in two sections, one silently overwrites the other
   for (const k of Object.keys(d)) expect(k.startsWith(file.slice(0, -5) + "."), `${p}: ${k}`).toBe(true);
 }
 
@@ -35,27 +35,27 @@ describe("detectLocale", () => {
     [[], "en"],
   ])("%j → %s", (langs, expected) => expect(detectLocale(langs)).toBe(expected));
 
-  it("yalnızca sözlüğü olan dillere düşer", () => expect(detectLocale(["de-DE"], ["en", "tr"])).toBe("en"));
+  it("falls back only to languages that have a dictionary", () => expect(detectLocale(["de-DE"], ["en", "tr"])).toBe("en"));
 });
 
 describe("t", () => {
-  it("sistem dili (test kurulumunda tr) ve ayardaki seçim", async () => {
-    expect((await load()).t("settings.language")).toBe("Dil");
-    expect((await load("en")).t("settings.language")).toBe("Language");
+  it("system language (en in the test setup) and an explicit choice (tr)", async () => {
+    expect((await load()).t("settings.language")).toBe("Language");
+    expect((await load("tr")).t("settings.language")).toBe("Dil");
   });
 
-  it("yer tutucu, bilinmeyen anahtar ve eksik parametre", async () => {
+  it("placeholder, unknown key and missing param", async () => {
     const { t } = await load("en");
-    expect(t("settings.languageSystem", { name: "Türkçe" })).toBe("System (Türkçe)");
+    expect(t("settings.languageSystem", { name: "Deutsch" })).toBe("System (Deutsch)");
     expect(t("settings.languageSystem")).toBe("System ({name})");
-    expect(t("yok.boyle.anahtar")).toBe("yok.boyle.anahtar");
+    expect(t("no.such.key")).toBe("no.such.key");
   });
 
-  it("her dil seçicide: sözlük klasörü olan her dilin index.ts yükleyicisi var", async () => {
+  it("every language in the picker: each language with a dictionary folder has an index.ts loader", async () => {
     expect((await load("en")).AVAILABLE.map((l) => l.code).sort()).toEqual(Object.keys(dicts).sort());
   });
 
-  it("diğer diller seçilince yüklenir; o zamana dek İngilizce yedek", async () => {
+  it("other languages load when selected; English fallback until then", async () => {
     const m = await load("en");
     const { settings } = await import("./settings.svelte");
     settings.language = "de";
@@ -65,9 +65,9 @@ describe("t", () => {
     expect(m.t("settings.language")).toBe("Sprache");
   });
 
-  it("html lang ve dir ayarla izlenir", async () => {
+  it("html lang and dir follow the setting", async () => {
     await load("en");
-    // resetModules sonrası yüklenen Svelte çalışma zamanı: üstte içe aktarılan flushSync başka örneğe ait
+    // Svelte runtime loaded after resetModules: the flushSync imported at the top belongs to another instance
     const { flushSync } = await import("svelte");
     const { settings } = await import("./settings.svelte");
     flushSync();
@@ -83,43 +83,43 @@ describe("t", () => {
 });
 
 describe("rich", () => {
-  it("<b>/<code> parçaları; HTML yorumlanmaz", async () => {
+  it("<b>/<code> parts; HTML is not interpreted", async () => {
     const { rich } = await load();
-    // Sözlüğe bağlı kalmamak için anahtar yerine bilinmeyen-anahtar yolu: metin olduğu gibi döner
-    expect(rich("a <b>kalın</b> ve <code>kod</code><i>x</i>")).toEqual([
+    // Uses the unknown-key path instead of a key to stay independent of the dictionary: text is returned as is
+    expect(rich("a <b>bold</b> and <code>code</code><i>x</i>")).toEqual([
       { text: "a ", tag: null },
-      { text: "kalın", tag: "b" },
-      { text: " ve ", tag: null },
-      { text: "kod", tag: "code" },
+      { text: "bold", tag: "b" },
+      { text: " and ", tag: null },
+      { text: "code", tag: "code" },
       { text: "<i>x</i>", tag: null },
     ]);
   });
 });
 
 describe("translateError", () => {
-  it("anahtar, parametre, iç içe hata ve düz metin", async () => {
+  it("key, params, nested error and plain text", async () => {
     const { translateError } = await load("en");
     expect(translateError("No such file (os error 2)")).toBe("No such file (os error 2)");
-    expect(translateError("err.yok")).toBe("err.yok");
-    expect(translateError('err.yok|{"a":1}')).toBe('err.yok|{"a":1}');
+    expect(translateError("err.missing")).toBe("err.missing");
+    expect(translateError('err.missing|{"a":1}')).toBe('err.missing|{"a":1}');
     expect(translateError("err.common.port")).toBe("Port must be between 1 and 65535");
     expect(translateError('err.forward.inUse|{"addr":"127.0.0.1:22"}')).toBe("127.0.0.1:22 is already in use");
-    // İç içe: parametre değeri de bir hata anahtarıysa o da çevrilir
+    // Nested: if a param value is an error key too, it is translated as well
     expect(translateError('err.drag.start|{"error":"err.common.port"}')).toBe(
       "Could not start dragging: Port must be between 1 and 65535",
     );
-    // Bozuk JSON parametresi olduğu gibi döner
-    expect(translateError("err.drag.start|{bozuk}")).toBe("err.drag.start|{bozuk}");
+    // A corrupt JSON param is returned as is
+    expect(translateError("err.drag.start|{broken}")).toBe("err.drag.start|{broken}");
   });
 });
 
-describe("sözlük bütünlüğü", () => {
+describe("dictionary integrity", () => {
   const en = dicts.en;
   const holes = (v: unknown) =>
     [...new Set(JSON.stringify(v).match(/\{\w+\}/g) ?? [])].sort();
   const tags = (v: unknown) => (JSON.stringify(v).match(/<\/?(b|code)>/g) ?? []).sort();
 
-  it.each(Object.keys(dicts).filter((l) => l !== "en"))("%s: anahtarlar, yer tutucular ve etiketler en ile aynı", (l) => {
+  it.each(Object.keys(dicts).filter((l) => l !== "en"))("%s: keys, placeholders and tags match en", (l) => {
     const d = dicts[l];
     expect(sections[l].sort()).toEqual(sections.en.sort());
     expect(Object.keys(d).sort()).toEqual(Object.keys(en).sort());
@@ -130,7 +130,7 @@ describe("sözlük bütünlüğü", () => {
     }
   });
 
-  it("koddaki tüm sabit i18n anahtarları en sözlüğünde tanımlıdır", () => {
+  it("all static i18n keys in the code are defined in the en dictionary", () => {
     const srcFiles = import.meta.glob<string>(["../**/*.ts", "../**/*.svelte", "!../**/*.test.ts"], {
       eager: true,
       query: "?raw",
