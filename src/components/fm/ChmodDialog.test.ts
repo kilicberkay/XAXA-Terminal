@@ -15,9 +15,9 @@ const entry = (name: string, perms: number | null): FileEntry => ({
   perms,
 });
 
-const octal = () => screen.getByLabelText("Sekizlik (octal)") as HTMLInputElement;
+const octal = () => screen.getByLabelText("Octal") as HTMLInputElement;
 const box = (name: string) => screen.getByRole("checkbox", { name }) as HTMLInputElement;
-const applyBtn = () => screen.getByRole("button", { name: "Uygula" }) as HTMLButtonElement;
+const applyBtn = () => screen.getByRole("button", { name: "Apply" }) as HTMLButtonElement;
 const checkedBoxes = () =>
   (screen.getAllByRole("checkbox") as HTMLInputElement[]).filter((c) => c.checked).map((c) => c.getAttribute("aria-label"));
 
@@ -34,64 +34,64 @@ afterEach(() => {
 });
 
 describe("ChmodDialog", () => {
-  it("ilk öğenin izinleriyle açılır: sekizlik değer ve kutular eşleşir", () => {
+  it("opens with the first item's permissions: the octal value and checkboxes match", () => {
     setup([entry("a.sh", 0o755)]);
-    expect(screen.getByRole("dialog", { name: "İzinler" })).toBeTruthy();
+    expect(screen.getByRole("dialog", { name: "Permissions" })).toBeTruthy();
     expect(screen.getByText("/srv/a.sh")).toBeTruthy();
     expect(octal().value).toBe("755");
     expect(checkedBoxes()).toEqual([
-      "Sahip: Okuma",
-      "Sahip: Yazma",
-      "Sahip: Çalıştırma",
-      "Grup: Okuma",
-      "Grup: Çalıştırma",
-      "Diğer: Okuma",
-      "Diğer: Çalıştırma",
+      "Owner: Read",
+      "Owner: Write",
+      "Owner: Execute",
+      "Group: Read",
+      "Group: Execute",
+      "Others: Read",
+      "Others: Execute",
     ]);
     expectAccessibleNames(document.body);
   });
 
-  it("izin bilinmiyorsa 644 varsayılır", () => {
+  it("assumes 644 when permissions are unknown", () => {
     setup([entry("a", null)]);
     expect(octal().value).toBe("644");
   });
 
-  it("kutu değişince sekizlik değer güncellenir", async () => {
+  it("changing a checkbox updates the octal value", async () => {
     setup([entry("a", 0o755)]);
-    await fireEvent.click(box("Diğer: Çalıştırma"));
+    await fireEvent.click(box("Others: Execute"));
     expect(octal().value).toBe("754");
-    await fireEvent.click(box("Grup: Yazma"));
+    await fireEvent.click(box("Group: Write"));
     expect(octal().value).toBe("774");
   });
 
-  it("sekizlik değer değişince kutular güncellenir", async () => {
+  it("changing the octal value updates the checkboxes", async () => {
     setup([entry("a", 0o755)]);
     await fireEvent.input(octal(), { target: { value: "640" } });
-    expect(checkedBoxes()).toEqual(["Sahip: Okuma", "Sahip: Yazma", "Grup: Okuma"]);
+    expect(checkedBoxes()).toEqual(["Owner: Read", "Owner: Write", "Group: Read"]);
   });
 
-  it("setuid/setgid/sticky bitleri 4 hane olarak korunur", async () => {
+  it("keeps setuid/setgid/sticky bits as 4 digits", async () => {
     setup([entry("a", 0o4755)]);
     expect(octal().value).toBe("4755");
-    await fireEvent.click(box("Diğer: Okuma"));
+    await fireEvent.click(box("Others: Read"));
     expect(octal().value).toBe("4751");
   });
 
-  it.each(["89", "75", "77777", "abc", ""])("geçersiz sekizlik (%j): hata gösterilir, Uygula devre dışı, kutular değişmez", async (v) => {
+  it.each(["89", "75", "77777", "abc", ""])("invalid octal (%j): shows an error, Apply disabled, checkboxes unchanged", async (v) => {
     const { ipc } = setup([entry("a", 0o755)]);
     await fireEvent.input(octal(), { target: { value: v } });
-    expect(screen.getByRole("alert").textContent).toContain("3 veya 4 haneli sekizlik değer girin");
+    expect(screen.getByRole("alert").textContent).toContain("Enter a 3- or 4-digit octal value");
     expect(octal().getAttribute("aria-invalid")).toBe("true");
     expect(applyBtn().disabled).toBe(true);
-    expect(box("Sahip: Çalıştırma").checked).toBe(true);
+    expect(box("Owner: Execute").checked).toBe(true);
     await fireEvent.submit(document.getElementById("chmod-form")!);
     await flush();
     expect(ipc.called("sftp_chmod")).toBe(false);
   });
 
-  it("Uygula her öğe için sftp_chmod'u sayısal modla çağırır, kapanır ve ondone çağrılır", async () => {
+  it("Apply calls sftp_chmod with the numeric mode for each item, closes and calls ondone", async () => {
     const { ipc, ondone } = setup([entry("a", 0o755), entry("b", 0o600)]);
-    expect(screen.getByText("2 öğe")).toBeTruthy();
+    expect(screen.getByText("2 items")).toBeTruthy();
     await fireEvent.input(octal(), { target: { value: "0640" } });
     await fireEvent.click(applyBtn());
     await flush();
@@ -103,29 +103,29 @@ describe("ChmodDialog", () => {
     expect((document.querySelector("dialog") as HTMLDialogElement).open).toBe(false);
   });
 
-  it("bir öğede hata olursa diğerleri yine uygulanır ve hata bildirilir", async () => {
+  it("if one item fails, the others are still applied and the error is reported", async () => {
     const { ipc, ondone } = setup([entry("a", 0o755), entry("b", 0o600)], {
       sftp_chmod: ({ path }: Record<string, unknown>) => {
-        if (path === "/srv/a") throw "izin yok";
+        if (path === "/srv/a") throw "permission denied";
       },
     });
     await fireEvent.click(applyBtn());
     await flush();
     expect(ipc.argsOf("sftp_chmod").map((a) => a.path)).toEqual(["/srv/a", "/srv/b"]);
-    expect(toasts.map((t) => t.message)).toEqual(["a: izin yok"]);
+    expect(toasts.map((t) => t.message)).toEqual(["a: permission denied"]);
     expect(ondone).toHaveBeenCalledTimes(1);
   });
 
-  it("Vazgeç çağrı yapmadan kapatır", async () => {
+  it("Cancel closes without a call", async () => {
     const { ipc, ondone } = setup([entry("a", 0o755)]);
-    await fireEvent.click(screen.getByRole("button", { name: "Vazgeç" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     await tick();
     expect((document.querySelector("dialog") as HTMLDialogElement).open).toBe(false);
     expect(ipc.called("sftp_chmod")).toBe(false);
     expect(ondone).not.toHaveBeenCalled();
   });
 
-  it("Uygula modalı hemen kapatır ve sftp_chmod arka planda tamamlanınca ondone çağrılır", async () => {
+  it("Apply closes the modal right away and calls ondone when sftp_chmod finishes in the background", async () => {
     let finish!: () => void;
     const { ondone } = setup([entry("a", 0o755)], {
       sftp_chmod: () => new Promise<void>((r) => { finish = r; }),
@@ -139,11 +139,11 @@ describe("ChmodDialog", () => {
     expect(ondone).toHaveBeenCalledTimes(1);
   });
 
-  it("FTP: ftp_chmod çağrılır, özyinelemeli seçenek yok; desteklenmiyorsa anlaşılır hata", async () => {
+  it("FTP: calls ftp_chmod, no recursive option; a clear error if unsupported", async () => {
     const ipc = mockApi({ ftp_chmod: () => Promise.reject("err.ftp.chmodUnsupported") });
     const dir: FileEntry = { ...entry("d", 0o755), kind: "dir" };
     render(ChmodDialog, { open: true, connId: "f1", ftp: true, entries: [dir], ondone: vi.fn() });
-    expect(screen.queryByText(/özyinelemeli/)).toBeNull();
+    expect(screen.queryByText(/recursively/)).toBeNull();
     await fireEvent.click(applyBtn());
     await flush();
     expect(ipc.argsOf("ftp_chmod")).toEqual([{ connId: "f1", path: "/srv/d", mode: 0o755 }]);

@@ -42,7 +42,7 @@
     }
   }
 
-  // Esc/kapat yazılanı sessizce atmasın (ProfileDialog ile aynı onay)
+  // Esc/close must not silently drop typed text (same confirmation as ProfileDialog)
   let initial = "";
   let confirmDiscard = $state(false);
   const dirty = $derived(JSON.stringify(form) !== initial);

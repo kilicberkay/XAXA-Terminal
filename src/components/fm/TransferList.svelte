@@ -22,7 +22,7 @@
 
   let { connId }: { connId: string } = $props();
 
-  /** Klasör taranırken bulunan dosya sayısı (aktarım kimliğine göre) */
+  /** Number of files found while scanning a folder (by transfer id) */
   const scanned = new SvelteMap<string, number>();
   onMount(() => {
     let unlisten: (() => void) | undefined;
@@ -53,7 +53,7 @@
   let logOpen = $state(false);
   const log = $derived(transferLog.filter((x) => x.connId === connId));
 
-  // Birim kısaltmaları dile göre Intl'den gelir (en: 3m 15s, tr: 3d 15sn)
+  // Unit abbreviations come from Intl per language (en: 3m 15s, tr: 3d 15sn)
   const unit = (n: number, u: "second" | "minute" | "hour") => fmtNumber(n, { style: "unit", unit: u, unitDisplay: "narrow" });
 
   function formatEta(secs: number): string {
@@ -74,7 +74,7 @@
     const transferred = Math.max(0, x.done - (x.resumedDone ?? 0));
     const rate = secs > 0 ? transferred / secs : 0;
     const eta = rate > 0 ? Math.ceil((x.total - x.done) / rate) : null;
-    // LRI…PDI: Latin birimli boyut ("1,0 MiB") sağdan sola cümlede ters dizilmesin
+    // LRI…PDI: keep a size with Latin units ("1,0 MiB") from being reversed in a right-to-left sentence
     const size = (n: number) =>
       isRtl() ? String.fromCodePoint(0x2066) + formatSize(n, locale()) + String.fromCodePoint(0x2069) : formatSize(n, locale());
     const progress = t("fmTransfers.progress", { done: size(x.done), total: size(x.total), rate: size(rate) });

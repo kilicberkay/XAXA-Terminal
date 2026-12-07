@@ -36,7 +36,7 @@
 
   type CategoryId = "general" | "terminal" | "files" | "security" | "shortcuts" | "about";
 
-  // Etiketler çeviri anahtarı olarak saklanır; t() şablonda çağrılır (dil değişince güncellenir)
+  // Labels are stored as translation keys; t() is called in the template (updates when the language changes)
   const THEMES: Theme[] = ["light", "dark", "system"];
   const CURSORS: CursorStyle[] = ["block", "bar", "underline"];
   const SWITCHES = ["cursorBlink", "copyOnSelect", "ctrlCopyPaste"] as const;
@@ -132,7 +132,7 @@
     }
   });
 
-  /** Ayar "Sistem" iken kullanılan dilin kendi adı */
+  /** Native name of the language in use when the setting is "System" */
   const systemName = $derived(
     LOCALES.find(
       (l) =>
@@ -146,7 +146,7 @@
 
   type NumKey = "fontSize" | "scrollback" | "transferParallel" | "limitDownKBps" | "limitUpKBps";
 
-  // Yazarken hemen kaydedilir (Esc kaybı olmaz); onchange ayrıca alanı sınıra çekip geri yazar
+  // Saved while typing (nothing lost on Esc); onchange also clamps the field and writes it back
   function commitNum(input: HTMLInputElement, key: NumKey, min: number, max: number, writeBack: boolean): void {
     settings[key] = clamp(input.valueAsNumber, min, max, settings[key]);
     if (writeBack) input.value = String(settings[key]);
@@ -162,21 +162,21 @@
     if (writeBack) input.value = settings.fontFamily;
   }
 
-  // ---- Kısayol atama ----
+  // ---- Shortcut binding ----
   let recording = $state<ShortcutId | null>(null);
   let conflict = $state("");
 
   function recordKey(e: KeyboardEvent, id: ShortcutId): void {
     if (recording !== id) return;
-    if (e.key === "Tab" && !e.ctrlKey && !e.metaKey) return; // Tab odağı taşır, kayıt biter (blur)
+    if (e.key === "Tab" && !e.ctrlKey && !e.metaKey) return; // Tab moves focus and ends recording (blur)
     e.preventDefault();
-    e.stopPropagation(); // Esc ayarlar penceresini kapatmasın
+    e.stopPropagation(); // Esc must not close the settings dialog
     if (e.key === "Escape") {
       recording = null;
       return;
     }
     const combo = comboOf(e);
-    if (!combo) return; // yalnızca değiştirici tuş veya Ctrl'süz: beklemeye devam
+    if (!combo) return; // only a modifier, or no Ctrl: keep waiting
     const other = SHORTCUT_IDS.find((x) => x !== id && shortcut(x) === combo);
     if (other || FIXED_SHORTCUTS.includes(combo)) {
       conflict = t("settings.shortcutConflict", {
@@ -311,7 +311,7 @@
                 checked={autostart}
                 onchange={(e) => {
                   const next = e.currentTarget.checked;
-                  // Anahtar gerçek durumu gösterir: yalnız eklenti başarılı olunca `autostart` ile değişir
+                  // The switch shows the real state: it changes with `autostart` only when the plugin succeeds
                   e.currentTarget.checked = autostart;
                   void toggleAutostart(next);
                 }}
@@ -443,7 +443,7 @@
               {#each app.shells as s (s.id)}
                 <option value={s.id}>{s.name}</option>
               {/each}
-              <!-- Kayıtlı kabuk artık bulunamıyorsa seçim sessizce değişmesin -->
+              <!-- If the saved shell is no longer found, the selection must not change silently -->
               {#if settings.defaultShell && !app.shells.some((s) => s.id === settings.defaultShell)}
                 <option value={settings.defaultShell}>{t("settings.defaultShellMissing", { id: settings.defaultShell })}</option>
               {/if}

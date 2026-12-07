@@ -1,14 +1,14 @@
-// TerminalTab/TerminalPane testleri için xterm ve eklentilerinin jsdom sahtesi (jsdom'da canvas yok).
-// Kullanım: vi.mock("@xterm/xterm", () => import("./terminal-fakes")) — beş paket de aynı modülle taklit edilir.
+// jsdom fakes of xterm and its addons for TerminalTab/TerminalPane tests (jsdom has no canvas).
+// Usage: vi.mock("@xterm/xterm", () => import("./terminal-fakes")) — all five packages are mocked with this module.
 import type { ISearchOptions } from "@xterm/addon-search";
 
 const disposable = { dispose() {} };
 
-/** Oluşturulan terminaller, oluşturulma sırasıyla */
+/** Created terminals, in creation order */
 export const terms: Terminal[] = [];
-/** FitAddon.fit() terminali bu boyuta getirir */
+/** FitAddon.fit() resizes the terminal to this size */
 export const fitSize = { cols: 80, rows: 24 };
-/** ResizeObserver geri çağrıları: testler boyut değişimini bununla tetikler */
+/** ResizeObserver callbacks: tests use these to trigger a resize */
 export const resizeCallbacks: (() => void)[] = [];
 
 export function resetFakes(): void {
@@ -25,10 +25,10 @@ export class Terminal {
   focusCount = 0;
   disposed = false;
   search?: SearchAddon;
-  /** Seçili metin (boş: seçim yok) */
+  /** Selected text (empty: no selection) */
   selection = "";
   modes = { bracketedPasteMode: false, mouseTrackingMode: "none" };
-  /** Son pressCtrlShift olayı */
+  /** Last pressCtrlShift event */
   lastKey?: KeyboardEvent;
   private keyHandler?: (e: KeyboardEvent) => boolean;
   private dataHandlers: ((d: string) => void)[] = [];
@@ -80,11 +80,11 @@ export class Terminal {
   getSelection(): string {
     return this.selection;
   }
-  // Gerçek xterm gibi satır sonlarını \r yapıp girdi olarak iletir (köşeli yapıştırma kipi taklit edilmez)
+  // Like real xterm, turns line breaks into \r and sends them as input (bracketed paste mode is not emulated)
   paste(text: string): void {
     this.type(text.replace(/\r?\n/g, "\r"));
   }
-  /** Yazma geri çağrıları gerçek xterm gibi sonradan (flushWrites ile) çalışır */
+  /** Write callbacks run later (via flushWrites), like in real xterm */
   pendingWriteCallbacks: (() => void)[] = [];
   write(d: string | Uint8Array, cb?: () => void): void {
     this.writes.push(d);
@@ -100,7 +100,7 @@ export class Terminal {
     this.disposed = true;
   }
 
-  /** Kullanıcı terminale yazıyormuş gibi */
+  /** As if the user typed into the terminal */
   type(d: string): void {
     for (const handle of this.inputHandlers) handle();
     this.reply(d);
@@ -111,12 +111,12 @@ export class Terminal {
   reportBinary(d: string): void {
     for (const h of this.binaryHandlers) h(d);
   }
-  /** Ctrl+Shift+<code> tuşu; dönüş: xterm'in tuşu işleyip işlemeyeceği */
+  /** Ctrl+Shift+<code> key; returns whether xterm would handle the key */
   pressCtrlShift(code: string): boolean {
     this.lastKey = new KeyboardEvent("keydown", { code, ctrlKey: true, shiftKey: true, cancelable: true });
     return this.keyHandler!(this.lastKey);
   }
-  /** Herhangi bir tuş olayını özel tuş işleyicisine verir */
+  /** Passes any key event to the custom key handler */
   key(e: KeyboardEvent): boolean {
     return this.keyHandler!(e);
   }
@@ -132,16 +132,16 @@ export class Terminal {
   reset(): void {
     this.resetCount++;
   }
-  /** Kullanıcı fareyle metin seçmiş gibi */
+  /** As if the user selected text with the mouse */
   select(text: string): void {
     this.selection = text;
     for (const h of this.selectionHandlers) h();
   }
-  /** Kabuktan OSC dizisi gelmiş gibi; işleyici yoksa undefined */
+  /** As if the shell sent an OSC sequence; undefined if there is no handler */
   osc(id: number, data: string): boolean | undefined {
     return this.oscHandlers.get(id)?.(data);
   }
-  /** Terminale yazılan her şey metin olarak */
+  /** Everything written to the terminal, as text */
   text(): string {
     const dec = new TextDecoder();
     return this.writes.map((w) => (typeof w === "string" ? w : dec.decode(w))).join("");
@@ -178,7 +178,7 @@ export class SearchAddon {
   findPrevious(query: string, opts: ISearchOptions): boolean {
     return this.find("prev", query, opts);
   }
-  // Gerçek eklenti regex seçeneğinde ifadeyi RegExp ile derler; geçersizse SyntaxError fırlatır
+  // With the regex option the real addon compiles the query with RegExp; invalid input throws SyntaxError
   private find(dir: FindCall["dir"], query: string, opts: ISearchOptions): boolean {
     if (opts.regex) new RegExp(query);
     this.calls.push({ dir, query, opts: { ...opts } });
@@ -191,7 +191,7 @@ export class SearchAddon {
     this.resultsHandler = h;
     return disposable;
   }
-  /** Eklentinin sonuç sayacını bildirmesi */
+  /** The addon reporting its result counter */
   emitResults(resultIndex: number, resultCount: number): void {
     this.resultsHandler?.({ resultIndex, resultCount });
   }
@@ -205,7 +205,7 @@ export class WebglAddon {
   dispose(): void {}
 }
 
-/** Bağlantı tıklaması testte doğrudan handler ile tetiklenir */
+/** Tests trigger link clicks by calling the handler directly */
 export class WebLinksAddon {
   static last: WebLinksAddon | null = null;
   constructor(public handler: (e: MouseEvent, uri: string) => void) {
@@ -215,7 +215,7 @@ export class WebLinksAddon {
   dispose(): void {}
 }
 
-// jsdom'da olmayan tarayıcı API'leri
+// Browser APIs missing from jsdom
 globalThis.ResizeObserver = class {
   constructor(cb: () => void) {
     resizeCallbacks.push(cb);

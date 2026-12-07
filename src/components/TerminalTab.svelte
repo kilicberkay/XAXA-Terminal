@@ -42,11 +42,11 @@
   let { tab }: { tab: Tab } = $props();
 
   let body: HTMLDivElement | undefined = $state();
-  /** "Oturumu kaydet" biçim menüsü */
-  // kind: aria-expanded yalnız menüyü açan düğmede true olsun
+  /** "Record session" format menu */
+  // kind: aria-expanded is true only on the button that opened the menu
   let logMenu = $state<{ kind: "log" | "hidden" | "launch"; x: number; y: number; items: MenuItem[]; opener: HTMLElement } | null>(null);
 
-  // Bölme menü açıldığı anda sabitlenir (menü kapanınca odak değişse de aynı bölme kaydedilir)
+  // The pane is fixed when the menu opens (the same pane is recorded even if focus changes on close)
   function openLogMenu(el: HTMLElement, pane: Pane): void {
     const r = el.getBoundingClientRect();
     logMenu = {
@@ -60,7 +60,7 @@
       ],
     };
   }
-  // Küçük düzende gizlenen bölmeler: tıklanan odaklı hücreye gelir
+  // Panes hidden by a smaller layout: the clicked one moves into the focused cell
   const hidden = $derived(hiddenPanes(tab));
   function openHiddenMenu(el: HTMLElement): void {
     const r = el.getBoundingClientRect();
@@ -79,8 +79,8 @@
   const status = $derived(tabStatus(tab));
   const focused = $derived(focusedPane(tab));
 
-  // Dosya paneli, istatistikler ve SSH düğmeleri odaktaki bölmenin bağlantısını izler. Odak yerel bölmeye geçince
-  // son SSH bağlantısında kalır (panel her odak değişiminde yeniden yüklenmesin).
+  // The file panel, stats and SSH buttons follow the focused pane's connection. When focus moves to a local pane
+  // they stay on the last SSH connection (so the panel does not reload on every focus change).
   const focusedConn = $derived(focused ? paneConnId(tab, focused) : null);
   let lastConn = $state<string | null>(null);
   $effect(() => {
@@ -91,14 +91,14 @@
     focusedConn ?? (lastConn && conns.includes(lastConn) ? lastConn : null) ?? conns[0] ?? (tab.kind === "ssh" ? tab.connId : null),
   );
   const hasRemote = $derived(tab.kind === "ssh" || tab.panes.some((p) => p.source?.kind === "ssh"));
-  /** Sekmenin kendi bağlantısında sekme durumu (bağlanıyor dahil), bölmelerin bağlantısında bağlantı durumu */
+  /** Tab state for the tab's own connection (including connecting), connection state for the panes' connections */
   const fileStatus = $derived(fileConn && fileConn !== tab.connId ? (app.connections[fileConn]?.status ?? "closed") : status);
   const bookmarkScope = $derived(
     fileConn && fileConn !== tab.connId
       ? (app.connections[fileConn]?.profileId ?? "")
       : (tab.req?.profileId ?? (tab.req ? JSON.stringify([tab.req.host, tab.req.port, tab.req.username]) : "")),
   );
-  // Klasör takibi ve "cd" yalnızca odaktaki bölme panelin bağlantısındaysa (yerel kabuğa uzak yol yazılmasın)
+  // Folder following and "cd" only when the focused pane is on the panel's connection (no remote path into a local shell)
   const followPath = $derived(tab.follow && focusedConn === fileConn ? (focused?.cwd ?? null) : null);
 
   function openLauncher(el: HTMLElement): void {
@@ -126,7 +126,7 @@
   const setWidth = (w: number) => (settings.sidePanelWidth = clampWidth(w));
   const sideWidth = $derived(dragWidth ?? settings.sidePanelWidth);
 
-  // Yan panelde yerel + uzak (FileZilla gibi) görünüm; tercih tüm sekmeler için kalıcı
+  // Local + remote view in the side panel (like FileZilla); the preference persists across all tabs
   const DUAL_KEY = "xaxa.sideDual";
   const DUAL_MIN_WIDTH = 620;
   let dual = $state(localStorage.getItem(DUAL_KEY) === "1");
@@ -161,22 +161,22 @@
     }
   }
 
-  // ---- Bölme ızgarası ve çizgileri ----
+  // ---- Pane grid and dividers ----
   type Axis = "cols" | "rows";
   let panesEl: HTMLDivElement | undefined = $state();
   const colSizes = $derived(trackSizes(tab, "cols"));
   const rowSizes = $derived(trackSizes(tab, "rows"));
   const template = (sizes: number[]): string => sizes.map((f) => `minmax(0, ${f}fr)`).join(" ");
-  /** Izgarada boş kalan hücreler (bölme kapanınca); tıklayınca yeni terminal açılır */
+  /** Empty grid cells (after a pane closes); clicking one opens a new terminal */
   const emptyCells = $derived(tab.zoomed ? 0 : Math.max(0, capacity(tab.layout) - tab.panes.length));
-  /** Çizginin kapsayıcı başlangıcından uzaklığı (%) */
+  /** Divider offset from the container start (%) */
   const offset = (sizes: number[], k: number): number => (sizes.slice(0, k + 1).reduce((a, b) => a + b, 0) / sizes.reduce((a, b) => a + b, 0)) * 100;
   const dividers = $derived(
     tab.zoomed
       ? []
       : [
           ...colSizes.slice(1).map((_, k) => ({ axis: "cols" as Axis, k, at: offset(colSizes, k), from: 0 })),
-          // Ana bölmeli düzende satır çizgileri yalnızca sağ sütunda
+          // In the main-pane layout, row dividers are only in the right column
           ...rowSizes.slice(1).map((_, k) => ({ axis: "rows" as Axis, k, at: offset(rowSizes, k), from: tab.layout.main ? offset(colSizes, 0) : 0 })),
         ],
   );
@@ -187,7 +187,7 @@
     el.setPointerCapture?.(e.pointerId);
     const row = axis === "cols";
     const total = row ? panesEl.clientWidth : panesEl.clientHeight;
-    // RTL'de sütunlar sağdan sola dizilir
+    // In RTL, columns run right to left
     const dir = row && isRtl() ? -1 : 1;
     let last = row ? e.clientX : e.clientY;
     const move = (ev: PointerEvent) => {
@@ -221,7 +221,7 @@
     const startX = e.clientX;
     const startW = settings.sidePanelWidth;
     el.setPointerCapture?.(e.pointerId);
-    // RTL'de panel sağda: sola sürüklemek genişletir
+    // In RTL the panel is on the right: dragging left widens it
     const dir = isRtl() ? -1 : 1;
     const move = (ev: PointerEvent) => {
       dragWidth = clampWidth(startW + dir * (ev.clientX - startX));
@@ -403,7 +403,7 @@
           </p>
         {/if}
       </aside>
-      <!-- Odaklanabilir separator ARIA'da etkileşimli bir bileşendir (ok tuşlarıyla boyutlanır) -->
+      <!-- A focusable separator is an interactive widget in ARIA (resized with arrow keys) -->
       <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
       <div
         class="relative w-px shrink-0 cursor-col-resize bg-line transition-colors after:absolute after:inset-y-0 after:-start-1 after:-end-1 after:content-[''] hover:bg-primary-500 focus-visible:bg-primary-500 focus-visible:outline-none"
@@ -440,7 +440,7 @@
           {#if tab.connecting}
             <span class="flex items-center gap-2" role="status"><Icon name="refresh" size={14} class="animate-spin" />{t("terminal.connecting")}</span>
           {:else}
-            <!-- İlk bağlantı başarısız: sonsuz "Bağlanıyor" yerine yeniden dene -->
+            <!-- First connection failed: offer retry instead of an endless "Connecting" -->
             <div class="flex flex-col items-center gap-3">
               <span class="flex items-center gap-2" role="status"><Icon name="unplug" class="text-danger" />{t("app.disconnected")}</span>
               <button type="button" class="btn btn-primary" onclick={() => connectTab(tab)}>
@@ -451,7 +451,7 @@
         </div>
       {:else}
         {#each tab.panes as pane, i (pane.id)}
-          <!-- Büyütülmüş bölme dışındakiler ve düzene sığmayanlar gizlenir ama kaldırılmaz: kabuklar yaşamaya devam eder -->
+          <!-- Panes other than the maximized one, and those that do not fit the layout, are hidden but not removed: shells keep running -->
           <div
             class="flex min-h-0 min-w-0 {(tab.zoomed && tab.zoomed !== pane.id) || i >= capacity(tab.layout) ? 'hidden' : ''}"
             style:grid-row={tab.layout.main && i === 0 && !tab.zoomed ? "1 / -1" : null}
@@ -460,7 +460,7 @@
           </div>
         {/each}
         {#each { length: emptyCells }, i (i)}
-          <!-- Boş hücre: aynı kaynakla yeni terminal ya da başlatıcıdan başka kabuk/sunucu -->
+          <!-- Empty cell: a new terminal from the same source, or another shell/server from the launcher -->
           <div class="dark flex flex-wrap items-center justify-center gap-2 bg-term-bg p-2 text-sm">
             <button type="button" class="btn btn-ghost btn-sm text-muted hover:text-fg" onclick={() => splitPane(tab)}>
               <Icon name="plus" size={14} />{t("terminal.newPane")}
@@ -502,7 +502,7 @@
   </div>
 
   {#if logMenu}
-    <!-- Aynı yerde başka bir menü açılabilir (gizliler, başlatıcı): konum ve ilk odak yeniden hesaplansın -->
+    <!-- Another menu can open in the same place (hidden panes, launcher): recompute position and initial focus -->
     {#key logMenu}
       <ContextMenu
         x={logMenu.x}
