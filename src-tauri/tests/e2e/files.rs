@@ -1272,6 +1272,163 @@ async fn sftp_permission_denied() {
     }
 }
 
+/// Number of skipped entries in an `err.sftp.skipped` result (panics on any other result).
+fn skipped_count(r: &CmdResult<()>) -> usize {
+    let err = r.as_ref().expect_err("expected skipped entries");
+    let (key, params) = err.split_once('|').unwrap_or((err, ""));
+    assert_eq!(key, "err.sftp.skipped", "{err}");
+    let params: Value = serde_json::from_str(params).unwrap();
+    params["count"].as_str().unwrap().parse().unwrap()
+}
+
+/// Folder with a small and a large (sequential path) file named `denied` and a subfolder named `denied`:
+/// the in-process server refuses every path that contains that component.
+fn denied_fixture(root: &Path) {
+    let big = pattern(FOLDER_BIG, 7);
+    std::fs::create_dir_all(root.join("sub/denied")).unwrap();
+    std::fs::create_dir_all(root.join("big")).unwrap();
+    std::fs::write(root.join("a.txt"), "A").unwrap();
+    std::fs::write(root.join("denied"), "no access").unwrap();
+    std::fs::write(root.join("sub/b.txt"), "BB").unwrap();
+    std::fs::write(root.join("sub/denied/c.txt"), "C").unwrap();
+    std::fs::write(root.join("big/denied"), &big).unwrap();
+    std::fs::write(root.join("big/ok.bin"), &big).unwrap();
+}
+
+/// Larger than the parallel small-file limit (1 MiB): such files take the sequential path.
+const FOLDER_BIG: usize = 1024 * 1024 + 4096;
+
+/// What is left of `denied_fixture` after the refused entries are skipped.
+fn denied_fixture_rest() -> BTreeMap<String, Option<Vec<u8>>> {
+    BTreeMap::from([
+        ("a.txt".to_string(), Some(b"A".to_vec())),
+        ("big".to_string(), None),
+        ("big/ok.bin".to_string(), Some(pattern(FOLDER_BIG, 7))),
+        ("sub".to_string(), None),
+        ("sub/b.txt".to_string(), Some(b"BB".to_vec())),
+    ])
+}
+
+/// A refused file or folder inside a folder transfer is skipped, the rest is transferred and the
+/// transfer ends with an error that counts the skipped entries (download, upload, remote copy).
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
+async fn sftp_folder_transfers_skip_denied_entries() {
+    let b = in_process(Opts::default()).await;
+    let root = b.server.as_ref().unwrap().root.clone();
+    denied_fixture(&root.join("tree"));
+    let c = connect_ok(&req(&b)).await;
+    let s = Sftp(c.clone());
+
+    let dl = local_temp().join("tree");
+    let r = s.download("/tree", &dl, "e2e-skip-down").await;
+    assert_eq!(skipped_count(&r), 3, "{r:?}");
+    assert!(local_tree(&dl) == denied_fixture_rest(), "download");
+
+    let up = local_temp().join("up");
+    denied_fixture(&up);
+    let r = s.upload(&up, "/uploaded", "e2e-skip-up").await;
+    assert_eq!(skipped_count(&r), 3, "{r:?}");
+    assert!(
+        local_tree(&root.join("uploaded")) == denied_fixture_rest(),
+        "upload"
+    );
+
+    let r = remote_copy(&c, "/tree", &c, "/copied", "e2e-skip-copy", false).await;
+    assert_eq!(skipped_count(&r), 3, "{r:?}");
+    assert!(
+        local_tree(&root.join("copied")) == denied_fixture_rest(),
+        "remote copy"
+    );
+
+    // The selected folder itself still fails as a whole.
+    assert_eq!(
+        s.download("/tree/sub/denied", &local_temp().join("x"), "e2e-skip-root")
+            .await,
+        Err("err.fs.denied".into())
+    );
+    assert_eq!(sftp::active_transfers(&app().state()), 0);
+    disconnect(&c).await;
+}
+
+/// chmod 000 does not stop root: permission fixtures are skipped when the tests run as root.
+#[cfg(unix)]
+fn ignores_permissions(dir: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    let p = dir.join("permission-probe");
+    std::fs::write(&p, "").unwrap();
+    std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let readable = std::fs::File::open(&p).is_ok();
+    std::fs::remove_file(&p).unwrap();
+    readable
+}
+
+/// Local side: a non-UTF-8 name, an unreadable file or folder (upload) and a read-only target folder (download)
+/// skip only those entries.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
+async fn sftp_folder_transfers_skip_local_entries() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::fs::PermissionsExt;
+    let mode =
+        |p: &Path, m: u32| std::fs::set_permissions(p, std::fs::Permissions::from_mode(m)).unwrap();
+    let up = local_temp().join("up");
+    std::fs::create_dir_all(up.join("locked")).unwrap();
+    if ignores_permissions(&up) {
+        eprintln!("skipped: running as root, permissions are not enforced");
+        return;
+    }
+    let b = in_process(Opts::default()).await;
+    let root = b.server.as_ref().unwrap().root.clone();
+    let c = connect_ok(&req(&b)).await;
+    let s = Sftp(c.clone());
+
+    std::fs::write(up.join("ok.txt"), "ok").unwrap();
+    std::fs::write(up.join("secret.txt"), "secret").unwrap();
+    std::fs::write(up.join("locked/inner.txt"), "inner").unwrap();
+    std::fs::write(up.join(OsStr::from_bytes(b"bad\xff.txt")), "bad").unwrap();
+    mode(&up.join("secret.txt"), 0o000);
+    mode(&up.join("locked"), 0o000);
+    let r = s.upload(&up, "/up", "e2e-skip-local-up").await;
+    mode(&up.join("secret.txt"), 0o644);
+    mode(&up.join("locked"), 0o755);
+    assert_eq!(skipped_count(&r), 3, "{r:?}");
+    assert!(
+        local_tree(&root.join("up"))
+            == BTreeMap::from([("ok.txt".to_string(), Some(b"ok".to_vec()))]),
+        "upload"
+    );
+
+    // Remote: a non-UTF-8 name (reported lossily by the server) and files below a read-only local folder.
+    std::fs::create_dir_all(root.join("dl/sub/deeper")).unwrap();
+    std::fs::write(root.join("dl/x.txt"), "x").unwrap();
+    std::fs::write(root.join("dl/sub/y.txt"), "y").unwrap();
+    std::fs::write(root.join("dl/sub/deeper/z.txt"), "z").unwrap();
+    std::fs::write(
+        root.join("dl").join(OsStr::from_bytes(b"bad\xff.bin")),
+        "bad",
+    )
+    .unwrap();
+    let dest = local_temp().join("dl");
+    std::fs::create_dir_all(dest.join("sub")).unwrap();
+    mode(&dest.join("sub"), 0o555);
+    let r = s.download("/dl", &dest, "e2e-skip-local-down").await;
+    mode(&dest.join("sub"), 0o755);
+    assert_eq!(skipped_count(&r), 3, "{r:?}");
+    assert!(
+        local_tree(&dest)
+            == BTreeMap::from([
+                ("sub".to_string(), None),
+                ("x.txt".to_string(), Some(b"x".to_vec())),
+            ]),
+        "download"
+    );
+    assert_eq!(sftp::active_transfers(&app().state()), 0);
+    disconnect(&c).await;
+}
+
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]

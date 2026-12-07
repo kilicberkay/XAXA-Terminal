@@ -96,6 +96,7 @@
   "err.sftp.channel": "SFTP kanalı açılamadı: {error}",
   "err.sftp.error": "SFTP hatası: {error}",
   "err.sftp.notText": "Dosya metin değil",
+  "err.sftp.skipped": "{count} öğe aktarılamadı: {names}",
   "err.sftp.start": "SFTP başlatılamadı: {error}",
   "err.sftp.subsystem": "SFTP alt sistemi başlatılamadı: {error}",
   "err.sftp.timeout": "Uzak komut zaman aşımına uğradı.",
