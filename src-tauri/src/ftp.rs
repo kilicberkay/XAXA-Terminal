@@ -62,27 +62,35 @@ fn server_closed(error: &str) -> bool {
     error == FTP_CLOSED || error.split('|').next() == Some(FTP_LOST)
 }
 
-/// NOOP with a short timeout; any reply (even an error) means the control connection is alive.
-async fn noop(session: &mut FtpSession) -> CmdResult<()> {
-    tokio::time::timeout(QUIT_TIMEOUT, async {
-        match &mut session.stream {
-            FtpStream::Plain(s) => s.noop().await,
-            FtpStream::Tls(s) => s.noop().await,
-        }
-        .map_err(ftp_err)
+/// NOOP with a short timeout; any reply (even an error) means the control connection is alive. Stops early on `closed`.
+async fn noop(session: &mut FtpSession, closed: &watch::Sender<bool>) -> CmdResult<()> {
+    ftp_step(closed, async {
+        tokio::time::timeout(QUIT_TIMEOUT, async {
+            match &mut session.stream {
+                FtpStream::Plain(s) => s.noop().await,
+                FtpStream::Tls(s) => s.noop().await,
+            }
+            .map_err(ftp_err)
+        })
+        .await
+        .unwrap_or_else(|_| Err(FTP_TIMEOUT.into()))
     })
     .await
-    .unwrap_or_else(|_| Err(FTP_TIMEOUT.into()))
 }
 
 /// If the passive data connection could not be established (usually a server firewall blocks passive ports) and the control
 /// connection answers NOOP, switches the session to active mode: FileZilla's "transfer mode fallback".
 /// Servers where passive mode works never take this path.
-async fn fall_back_to_active(session: &mut FtpSession, active: &AtomicBool, error: &str) -> bool {
+async fn fall_back_to_active(
+    session: &mut FtpSession,
+    closed: &watch::Sender<bool>,
+    active: &AtomicBool,
+    error: &str,
+) -> bool {
     if active.load(Ordering::Relaxed) || error.split('|').next() != Some(FTP_DATA_UNREACHABLE) {
         return false;
     }
-    if noop(session).await.is_err() {
+    if noop(session, closed).await.is_err() {
         return false;
     }
     session.set_active();
@@ -118,10 +126,11 @@ enum FtpStream {
     Tls(AsyncRustlsFtpStream),
 }
 
-/// A logged-in control connection and the listing command chosen for it.
+/// A logged-in control connection and the listing command, shared by all sessions of the connection so a
+/// fallback learned on one is kept by the others and after a reconnect.
 struct FtpSession {
     stream: FtpStream,
-    listing: Listing,
+    listing: Arc<StdMutex<Listing>>,
 }
 
 /// Folder listing command, chosen from FEAT after login.
@@ -160,6 +169,7 @@ struct FtpConnection {
     jobs: StdMutex<HashMap<String, watch::Sender<bool>>>,
     /// Switched to active mode because the passive data connection failed (the transfer connection opens in the same mode).
     active: AtomicBool,
+    listing: Arc<StdMutex<Listing>>,
 }
 
 struct FtpParams {
@@ -178,6 +188,7 @@ impl FtpConnection {
         if self.active.load(Ordering::Relaxed) {
             session.set_active();
         }
+        session.listing = self.listing.clone();
         Ok(session)
     }
 
@@ -212,7 +223,7 @@ async fn keep_alive(conn_id: String, connection: Arc<FtpConnection>) {
         let Ok(mut session) = connection.session.try_lock() else {
             continue;
         };
-        let Err(error) = noop(&mut session).await else {
+        let Err(error) = noop(&mut session, &connection.closed).await else {
             continue;
         };
         if !ends_session(&error) {
@@ -220,10 +231,11 @@ async fn keep_alive(conn_id: String, connection: Arc<FtpConnection>) {
         }
         match ftp_step(&connection.closed, connection.reopen()).await {
             Ok(fresh) => *session = fresh,
-            Err(_) => {
+            // Report why logging in again failed: the NOOP error is usually just "connection closed".
+            Err(reason) => {
                 drop(session);
                 let state = connection.app.state::<FtpState>();
-                state.end(&conn_id, &connection, &error);
+                state.end(&conn_id, &connection, &reason);
                 return;
             }
         }
@@ -266,7 +278,7 @@ impl FtpState {
         };
         let mut result = make()(&mut session, &connection.closed).await;
         if let Err(e) = &result
-            && fall_back_to_active(&mut session, &connection.active, e).await
+            && fall_back_to_active(&mut session, &connection.closed, &connection.active, e).await
         {
             result = make()(&mut session, &connection.closed).await;
         }
@@ -287,24 +299,6 @@ impl FtpState {
             self.end(conn_id, &connection, reason);
         }
         result
-    }
-
-    /// Best-effort DELE of an interrupted upload's file, on a fresh login: after an interruption the transfer
-    /// connection is in an unknown state (or gone). Skipped once the connection was closed.
-    async fn remove_partial(&self, conn_id: &str, path: &str) {
-        let Some(connection) = self.sessions.lock().unwrap().get(conn_id).cloned() else {
-            return;
-        };
-        let _ = ftp_step(&connection.closed, async {
-            let mut session = connection.reopen().await?;
-            let removed = match &mut session.stream {
-                FtpStream::Plain(s) => s.rm(path).await,
-                FtpStream::Tls(s) => s.rm(path).await,
-            };
-            quit(&mut session).await;
-            removed.map_err(ftp_err)
-        })
-        .await;
     }
 
     /// Closes the connection and tells the UI (once).
@@ -348,10 +342,12 @@ impl FtpState {
 
     /// Runs the transfer on the separate transfer connection (opening it if needed). On cancel or connection error
     /// the transfer connection is closed; the next transfer opens a new one. The main session is unaffected.
+    /// If the transfer fails while `partial` holds a remote path, that file is deleted before the next transfer starts.
     async fn transfer<T, Op>(
         &self,
         conn_id: &str,
         transfer_id: &str,
+        partial: Option<&StdMutex<Option<String>>>,
         make: impl Fn() -> Op,
     ) -> CmdResult<T>
     where
@@ -365,11 +361,16 @@ impl FtpState {
             .cloned()
             .ok_or(FTP_CLOSED)?;
         let cancel = watch::channel(false).0;
-        connection
-            .jobs
-            .lock()
-            .unwrap()
-            .insert(transfer_id.to_string(), cancel.clone());
+        {
+            use std::collections::hash_map::Entry;
+            let mut jobs = connection.jobs.lock().unwrap();
+            match jobs.entry(transfer_id.to_string()) {
+                Entry::Vacant(slot) => slot.insert(cancel.clone()),
+                Entry::Occupied(_) => {
+                    return Err(crate::err!("err.ftp.error", error = transfer_id));
+                }
+            };
+        }
         let _guard = JobGuard(&connection, transfer_id);
         // A transfer must not start on a connection that closed just before registration.
         if *connection.closed.borrow() {
@@ -392,7 +393,9 @@ impl FtpState {
         let result = async {
             // The server may have dropped the idle transfer connection: check it before reuse.
             if let Some(session) = slot.as_mut()
-                && noop(session).await.is_err_and(|e| ends_session(&e))
+                && noop(session, &cancel)
+                    .await
+                    .is_err_and(|e| ends_session(&e))
             {
                 *slot = None;
             }
@@ -404,7 +407,7 @@ impl FtpState {
             };
             let result = make()(session, &cancel).await;
             match result {
-                Err(e) if fall_back_to_active(session, &connection.active, &e).await => {
+                Err(e) if fall_back_to_active(session, &cancel, &connection.active, &e).await => {
                     make()(session, &cancel).await
                 }
                 result => result,
@@ -415,10 +418,40 @@ impl FtpState {
             // An interrupted data channel leaves the control connection in an unknown state: do not reuse it.
             *slot = None;
         }
+        // A dropped or timed-out connection is not retried here: it would only wait for an unreachable server.
+        if result
+            .as_ref()
+            .is_err_and(|e| *cancel.borrow() || !ends_session(e))
+            && let Some(path) = partial.and_then(|p| p.lock().unwrap().take())
+        {
+            remove_partial(&connection, &mut slot, &path).await;
+        }
         if *cancel.borrow() && result.is_err() {
             return Err(stopped());
         }
         result
+    }
+}
+
+/// Best-effort DELE of an interrupted upload's file, under the transfer lock so a queued upload of the same path
+/// cannot start first. Logs in again if the transfer connection was dropped; skipped once the connection is closed.
+async fn remove_partial(connection: &FtpConnection, slot: &mut Option<FtpSession>, path: &str) {
+    let removed = ftp_step(&connection.closed, async {
+        if slot.is_none() {
+            *slot = Some(connection.reopen().await?);
+        }
+        let Some(session) = slot.as_mut() else {
+            return Err(FTP_CLOSED.into());
+        };
+        match &mut session.stream {
+            FtpStream::Plain(s) => s.rm(path).await,
+            FtpStream::Tls(s) => s.rm(path).await,
+        }
+        .map_err(ftp_err)
+    })
+    .await;
+    if removed.is_err_and(|e| ends_session(&e)) {
+        *slot = None;
     }
 }
 
@@ -884,6 +917,7 @@ fn parse_mlsd_line(dir: &str, line: &str) -> Option<FileEntry> {
                     "file" => EntryKind::File,
                     "dir" => EntryKind::Dir,
                     "cdir" | "pdir" => return None,
+                    "link" => EntryKind::Symlink,
                     // ProFTPD: OS.unix=symlink, Pure-FTPd: OS.unix=slink:<target>
                     v if v.starts_with("os.unix=symlink") || v.starts_with("os.unix=slink") => {
                         EntryKind::Symlink
@@ -920,40 +954,82 @@ fn sort_entries(mut entries: Vec<FileEntry>) -> Vec<FileEntry> {
 
 // ---------- Generic stream operations (shared by Plain & TLS) ----------
 
-/// Lists a folder with the session's listing command. A server that rejects `LIST -a` gets plain LIST for the rest
-/// of the session.
+/// Lists a folder with the connection's listing command. A command the server turns out not to support is replaced
+/// for the rest of the connection: MLSD by `LIST -a`, `LIST -a` by plain LIST.
 async fn list_dir<T: TokioTlsStream + Send>(
     stream: &mut ImplAsyncFtpStream<T>,
-    listing: &mut Listing,
+    listing: &StdMutex<Listing>,
     path: &str,
 ) -> FtpResult<Vec<FileEntry>> {
-    match *listing {
-        Listing::Mlsd => {
-            let lines = stream.mlsd(Some(path)).await?;
-            Ok(sort_entries(
-                lines
-                    .iter()
-                    .filter_map(|line| parse_mlsd_line(path, line))
-                    .collect(),
-            ))
-        }
-        Listing::ListAll => match stream.list(Some(&format!("-a {path}"))).await {
-            Ok(lines) => Ok(parse_list_output(path, &lines)),
-            Err(FtpError::UnexpectedResponse(r)) if r.status.code() >= 500 => {
-                let lines = stream.list(Some(path)).await?;
-                *listing = Listing::List;
-                Ok(parse_list_output(path, &lines))
-            }
-            Err(e) => Err(e),
-        },
-        Listing::List => Ok(parse_list_output(path, &stream.list(Some(path)).await?)),
+    let initial = *listing.lock().unwrap();
+    let mut mode = initial;
+    let result = list_with(stream, &mut mode, path).await;
+    if mode != initial {
+        *listing.lock().unwrap() = mode;
     }
+    result
+}
+
+async fn list_with<T: TokioTlsStream + Send>(
+    stream: &mut ImplAsyncFtpStream<T>,
+    mode: &mut Listing,
+    path: &str,
+) -> FtpResult<Vec<FileEntry>> {
+    if *mode == Listing::Mlsd {
+        match stream.mlsd(Some(path)).await {
+            Ok(lines) => {
+                return Ok(sort_entries(
+                    lines
+                        .iter()
+                        .filter_map(|line| parse_mlsd_line(path, line))
+                        .collect(),
+                ));
+            }
+            // FEAT advertised MLST but MLSD itself is not implemented.
+            Err(FtpError::UnexpectedResponse(r)) if matches!(r.status.code(), 500 | 502 | 504) => {
+                *mode = Listing::ListAll;
+            }
+            Err(e) => return Err(e),
+        }
+    }
+    if *mode == Listing::ListAll {
+        // Strict RFC 959 servers take `-a /dir` for a path name: they reply with an error or an empty listing.
+        // 550 is retried too, as that is how such a server says "no file named `-a /dir`".
+        match stream.list(Some(&format!("-a {path}"))).await {
+            Ok(lines) => {
+                let entries = parse_list_output(path, &lines);
+                if !entries.is_empty() {
+                    return Ok(entries);
+                }
+                // Empty: only a plain LIST tells an empty folder from an ignored `-a`.
+                let entries = parse_list_output(path, &stream.list(Some(path)).await?);
+                if !entries.is_empty() {
+                    *mode = Listing::List;
+                }
+                return Ok(entries);
+            }
+            Err(FtpError::UnexpectedResponse(r))
+                if r.status.code() >= 500 || r.status.code() == 450 =>
+            {
+                let lines = stream.list(Some(path)).await?;
+                *mode = Listing::List;
+                return Ok(parse_list_output(path, &lines));
+            }
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(parse_list_output(path, &stream.list(Some(path)).await?))
+}
+
+/// A name from a server listing must be a single path component that fits in an FTP command line.
+fn listed_name_ok(name: &str) -> bool {
+    !matches!(name, "" | "." | "..") && !name.contains(['/', '\\', '\r', '\n', '\0'])
 }
 
 /// Each FTP command gets its own timeout: a large tree over a slow link can take far longer than one.
 async fn remove_path<T: TokioTlsStream + Send>(
     stream: &mut ImplAsyncFtpStream<T>,
-    listing: &mut Listing,
+    listing: &StdMutex<Listing>,
     closed: &watch::Sender<bool>,
     path: &str,
     recursive: bool,
@@ -1016,7 +1092,11 @@ async fn remove_path<T: TokioTlsStream + Send>(
         for entry in entries {
             touched += 1;
             if touched > MAX_RECURSIVE_ENTRIES {
-                return Err("err.sftp.tooBig".into());
+                return Err(too_many());
+            }
+            // Never delete outside the folder; a skipped entry makes its folder's RMD fail ("not empty").
+            if !listed_name_ok(&entry.name) {
+                continue;
             }
             if entry.kind == EntryKind::Dir {
                 dirs.push(entry.path);
@@ -1071,7 +1151,7 @@ async fn read_text_from<T: TokioTlsStream + Send>(
             Ok(n) => n,
             Err(e) => {
                 let error = io_err(e);
-                abort_transfer(stream, closed, transfer, &error).await;
+                abort_transfer(stream, closed, transfer, &error).await?;
                 return Err(error);
             }
         };
@@ -1084,7 +1164,7 @@ async fn read_text_from<T: TokioTlsStream + Send>(
 
     if too_big {
         let error = crate::err!("err.sftp.tooBig");
-        abort_transfer(stream, closed, transfer, &error).await;
+        abort_transfer(stream, closed, transfer, &error).await?;
         return Err(error);
     }
 
@@ -1104,27 +1184,30 @@ async fn write_text_to<T: TokioTlsStream + Send>(
     let mut transfer = stream.put_with_stream(path).await.map_err(ftp_err)?;
     if let Err(e) = transfer.write_all(content).await {
         let error = io_err(e);
-        abort_transfer(stream, closed, transfer, &error).await;
+        abort_transfer(stream, closed, transfer, &error).await?;
         return Err(error);
     }
     transfer.finish().await.map_err(ftp_err)
 }
 
+/// Aborts the transfer that failed with `error`. An Err means ABOR failed: the control connection is out of sync,
+/// and the returned error ends the session.
 async fn abort_transfer<T: TokioTlsStream + Send>(
     stream: &mut ImplAsyncFtpStream<T>,
     closed: &watch::Sender<bool>,
     transfer: TransferStream<T>,
     error: &str,
-) {
-    if !ends_session(error)
-        && ftp_step(closed, async {
-            stream.abort(transfer).await.map_err(ftp_err)
-        })
-        .await
-        .is_err()
-    {
-        closed.send_replace(true);
+) -> CmdResult<()> {
+    if ends_session(error) {
+        return Ok(());
     }
+    ftp_step(closed, async {
+        stream
+            .abort(transfer)
+            .await
+            .map_err(|e| crate::err!("err.ftp.connectionLost", error = e))
+    })
+    .await
 }
 
 /// Transfer progress; for folder transfers it is reported over the total bytes of all files.
@@ -1241,17 +1324,8 @@ async fn download_from<T: TokioTlsStream + Send>(
         stream.retr_as_stream(remote_path).await.map_err(ftp_err)
     })
     .await?;
-    let part_path = {
-        let mut os = local_path.as_os_str().to_os_string();
-        let safe_id: String = prog
-            .id
-            .chars()
-            .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
-            .take(32)
-            .collect();
-        os.push(format!(".xaxa-part-{safe_id}"));
-        std::path::PathBuf::from(os)
-    };
+    // A fixed-length name: appending to a long file name could exceed the file system's name limit.
+    let part_path = local_path.with_file_name(format!(".xaxa-{}.part", Uuid::new_v4()));
     prog.emit(current);
     let mut created = false;
     let copy = async {
@@ -1278,10 +1352,9 @@ async fn download_from<T: TokioTlsStream + Send>(
     }
     .await;
     let result = match copy {
-        Err(error) => {
-            abort_transfer(stream, closed, transfer, &error).await;
-            Err(error)
-        }
+        Err(error) => abort_transfer(stream, closed, transfer, &error)
+            .await
+            .and(Err(error)),
         Ok(()) => {
             async {
                 ftp_step(closed, async { transfer.finish().await.map_err(ftp_err) }).await?;
@@ -1347,7 +1420,7 @@ async fn upload_to<T: TokioTlsStream + Send>(
     }
     .await;
     if let Err(error) = copy {
-        abort_transfer(stream, closed, transfer, &error).await;
+        abort_transfer(stream, closed, transfer, &error).await?;
         return Err(error);
     }
 
@@ -1361,7 +1434,7 @@ async fn upload_to<T: TokioTlsStream + Send>(
 /// inside the folder are skipped; `policy` is applied to existing files.
 async fn download<T: TokioTlsStream + Send>(
     stream: &mut ImplAsyncFtpStream<T>,
-    listing: &mut Listing,
+    listing: &StdMutex<Listing>,
     closed: &watch::Sender<bool>,
     prog: &mut Progress<'_>,
     remote_root: &str,
@@ -1387,6 +1460,8 @@ async fn download<T: TokioTlsStream + Send>(
     // Entries the server refused (e.g. a legacy-codepage name it cannot match after lossy UTF-8 decoding): the
     // rest of the folder is still downloaded and they are reported at the end.
     let mut skipped = Vec::new();
+    // Folders that could not be listed are not created locally.
+    let mut unlisted = std::collections::HashSet::new();
     let mut touched = 0usize;
     let mut i = 0usize;
     while let Some(dir) = dirs.get(i) {
@@ -1400,6 +1475,7 @@ async fn download<T: TokioTlsStream + Send>(
         {
             Err(e) if parent > 0 && refused(&e) => {
                 skipped.push(rdir);
+                unlisted.insert(parent);
                 continue;
             }
             entries => entries?,
@@ -1438,7 +1514,10 @@ async fn download<T: TokioTlsStream + Send>(
     }
     prog.total = files.iter().map(|f| f.size).sum();
 
-    for dir in &dirs {
+    for (idx, dir) in dirs.iter().enumerate() {
+        if unlisted.contains(&idx) {
+            continue;
+        }
         match tokio::fs::symlink_metadata(&dir.local).await {
             Ok(m) if m.is_dir() => {}
             // Never write through an existing file or symlink (a link could escape the target folder).
@@ -1490,7 +1569,7 @@ fn refused(error: &str) -> bool {
 #[allow(clippy::too_many_arguments)]
 async fn upload<T: TokioTlsStream + Send>(
     stream: &mut ImplAsyncFtpStream<T>,
-    listing: &mut Listing,
+    listing: &StdMutex<Listing>,
     closed: &watch::Sender<bool>,
     prog: &mut Progress<'_>,
     partial: &StdMutex<Option<String>>,
@@ -1605,21 +1684,46 @@ async fn upload<T: TokioTlsStream + Send>(
 
 // ---------- Tauri commands ----------
 
-/// Reads FEAT after login and picks the listing command.
-async fn negotiate<T: TokioTlsStream + Send>(stream: &mut ImplAsyncFtpStream<T>) -> Listing {
-    // A server without FEAT (or with a malformed reply) gets the LIST fallbacks.
-    let features = stream.feat().await.unwrap_or_default();
+/// The reply to an optional command does not matter, but a dropped connection or a 421 (closing) does.
+fn optional<T: Default>(result: FtpResult<T>) -> FtpResult<T> {
+    match result {
+        Err(FtpError::UnexpectedResponse(r)) if r.status != Status::NotAvailable => {
+            Ok(T::default())
+        }
+        result => result,
+    }
+}
+
+/// Reads FEAT after login and picks the listing command and, on IPv6, the passive mode.
+async fn negotiate<T: TokioTlsStream + Send>(
+    stream: &mut ImplAsyncFtpStream<T>,
+) -> FtpResult<Arc<StdMutex<Listing>>> {
+    // PASV carries an IPv4 address only; RFC 2428 servers may refuse it on IPv6.
+    if stream
+        .get_ref()
+        .await
+        .peer_addr()
+        .is_ok_and(|addr| addr.ip().to_canonical().is_ipv6())
+    {
+        stream.set_mode(Mode::ExtendedPassive);
+    }
+    // A server without FEAT (or with a malformed, fully read reply) gets the LIST fallbacks.
+    let features = match optional(stream.feat().await) {
+        Err(FtpError::BadResponse) => Default::default(),
+        features => features?,
+    };
     let has = |name: &str| features.keys().any(|k| k.eq_ignore_ascii_case(name));
     if has("UTF8") {
         // Some servers (IIS) keep the ANSI code page until asked. The reply does not matter: others answer 202 "always on".
-        let _ = stream.opts("UTF8", Some("ON")).await;
+        optional(stream.opts("UTF8", Some("ON")).await)?;
     }
     // RFC 3659 advertises MLSD under the MLST feature; some servers list MLSD too.
-    if has("MLST") || has("MLSD") {
+    let listing = if has("MLST") || has("MLSD") {
         Listing::Mlsd
     } else {
         Listing::ListAll
-    }
+    };
+    Ok(Arc::new(StdMutex::new(listing)))
 }
 
 /// Logs in with the stored details (main connection and transfer connection take the same path).
@@ -1640,7 +1744,7 @@ async fn open_session(params: &FtpParams) -> CmdResult<FtpSession> {
                     .map_err(ftp_err)?;
                 // The control connection's IP instead of the IP in the PASV reply: NAT/multi-homed servers report a wrong address
                 stream.set_passive_nat_workaround(true);
-                let listing = negotiate(&mut stream).await;
+                let listing = negotiate(&mut stream).await.map_err(ftp_err)?;
                 Ok::<FtpSession, String>(FtpSession {
                     stream: FtpStream::Plain(stream),
                     listing,
@@ -1664,7 +1768,7 @@ async fn open_session(params: &FtpParams) -> CmdResult<FtpSession> {
                     .await
                     .map_err(ftp_err)?;
                 stream.set_passive_nat_workaround(true);
-                let listing = negotiate(&mut stream).await;
+                let listing = negotiate(&mut stream).await.map_err(ftp_err)?;
                 Ok(FtpSession {
                     stream: FtpStream::Tls(stream),
                     listing,
@@ -1683,12 +1787,23 @@ async fn open_session(params: &FtpParams) -> CmdResult<FtpSession> {
                     .login(params.username.as_str(), params.password.as_str())
                     .await
                     .map_err(ftp_auth_err)?;
+                // suppaftp sends these only for explicit TLS (into_secure), yet it opens TLS data connections here too
+                // (RFC 4217). A refusal is tolerated: some implicit-FTPS servers protect data without being asked.
+                for command in ["PBSZ 0", "PROT P"] {
+                    optional(
+                        stream
+                            .custom_command(command, &[Status::CommandOk])
+                            .await
+                            .map(drop),
+                    )
+                    .map_err(ftp_err)?;
+                }
                 stream
                     .transfer_type(FileType::Binary)
                     .await
                     .map_err(ftp_err)?;
                 stream.set_passive_nat_workaround(true);
-                let listing = negotiate(&mut stream).await;
+                let listing = negotiate(&mut stream).await.map_err(ftp_err)?;
                 Ok(FtpSession {
                     stream: FtpStream::Tls(stream),
                     listing,
@@ -1761,12 +1876,13 @@ pub async fn ftp_connect(
     let conn_id = Uuid::new_v4().to_string();
     let connection = Arc::new(FtpConnection {
         app,
-        session: AsyncMutex::new(session),
         closed: watch::channel(false).0,
         params,
         transfer: AsyncMutex::new(None),
         jobs: StdMutex::default(),
         active: AtomicBool::new(false),
+        listing: session.listing.clone(),
+        session: AsyncMutex::new(session),
     });
     state
         .sessions
@@ -1829,7 +1945,7 @@ pub async fn ftp_list(
     state
         .command(&conn_id, || {
             async |session, _| {
-                let listing = &mut session.listing;
+                let listing = &session.listing;
                 match &mut session.stream {
                     FtpStream::Plain(s) => list_dir(s, listing, &path).await.map_err(ftp_err),
                     FtpStream::Tls(s) => list_dir(s, listing, &path).await.map_err(ftp_err),
@@ -1885,7 +2001,7 @@ pub async fn ftp_remove(
     state
         .run(&conn_id, || {
             async |session, closed| {
-                let listing = &mut session.listing;
+                let listing = &session.listing;
                 match &mut session.stream {
                     FtpStream::Plain(s) => remove_path(s, listing, closed, &path, recursive).await,
                     FtpStream::Tls(s) => remove_path(s, listing, closed, &path, recursive).await,
@@ -1920,6 +2036,10 @@ pub async fn ftp_write_text(
     content: String,
 ) -> CmdResult<()> {
     validate_ftp_arg(&path, "err.fs.invalidPath")?;
+    // Same limit as reading: a larger file could not be opened in the editor again.
+    if content.len() as u64 > TEXT_LIMIT {
+        return Err(crate::err!("err.sftp.tooBig"));
+    }
     state
         .command(&conn_id, || {
             async |session, closed| match &mut session.stream {
@@ -1948,10 +2068,10 @@ pub async fn ftp_download(
     }
     let policy = policy.unwrap_or_default();
     state
-        .transfer(&conn_id, &transfer_id, || {
+        .transfer(&conn_id, &transfer_id, None, || {
             async |session, closed| {
                 let mut prog = Progress::new(&app, &transfer_id);
-                let listing = &mut session.listing;
+                let listing = &session.listing;
                 match &mut session.stream {
                     FtpStream::Plain(s) => {
                         download(s, listing, closed, &mut prog, &remote_path, local, policy).await
@@ -1982,12 +2102,14 @@ pub async fn ftp_upload(
         return Err("err.fs.localAbsolute".into());
     }
     let policy = policy.unwrap_or_default();
+    // Never leave a truncated file under the real name, where "skip"/"newer" would keep it. If it replaced an
+    // existing file (overwrite), the original is already gone and the partial copy is still worse than none.
     let partial = StdMutex::new(None);
-    let result = state
-        .transfer(&conn_id, &transfer_id, || {
+    state
+        .transfer(&conn_id, &transfer_id, Some(&partial), || {
             async |session, closed| {
                 let mut prog = Progress::new(&app, &transfer_id);
-                let listing = &mut session.listing;
+                let listing = &session.listing;
                 match &mut session.stream {
                     FtpStream::Plain(s) => {
                         upload(
@@ -2018,15 +2140,7 @@ pub async fn ftp_upload(
                 }
             }
         })
-        .await;
-    // Never leave a truncated file under the real name, where "skip"/"newer" would keep it. If it replaced an
-    // existing file (overwrite), the original is already gone and the partial copy is still worse than none.
-    if result.is_err()
-        && let Some(path) = partial.into_inner().unwrap()
-    {
-        state.remove_partial(&conn_id, &path).await;
-    }
-    result
+        .await
 }
 
 /// Stops a running FTP transfer; the command returns `err.sftp.cancelled`, the partial download is deleted.
@@ -2291,6 +2405,10 @@ mod tests {
             parse_mlsd_line("/", " bare").unwrap().kind,
             EntryKind::Other
         );
+        assert_eq!(
+            parse_mlsd_line("/", "type=link; l").unwrap().kind,
+            EntryKind::Symlink
+        );
         assert!(parse_mlsd_line("/", "type=cdir;modify=20240102030405; /pub").is_none());
         assert!(parse_mlsd_line("/", "type=pdir; ..").is_none());
         assert!(parse_mlsd_line("/", "no facts").is_none());
@@ -2322,6 +2440,149 @@ mod tests {
             validate_ftp_arg("bad\0path", "err.fs.invalidPath").unwrap_err(),
             "err.fs.invalidPath"
         );
+    }
+
+    #[test]
+    fn listed_names_stay_inside_the_folder() {
+        assert!(listed_name_ok("a b.txt") && listed_name_ok(".htaccess"));
+        for bad in ["", ".", "..", "../x", "a/b", "a\\b", "a\r\nDELE /x", "a\0"] {
+            assert!(!listed_name_ok(bad), "{bad:?}");
+        }
+    }
+
+    /// Scripted FTP server for one control connection. `reply` answers each command line; "150" sends `lines`
+    /// over the data connection opened by the preceding PASV, then "226". Returns the commands received.
+    async fn fake_server(
+        reply: impl Fn(&str) -> (&'static str, Vec<&'static str>) + Send + 'static,
+    ) -> (String, tokio::task::JoinHandle<Vec<String>>) {
+        use tokio::io::AsyncBufReadExt;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap().to_string();
+        let task = tokio::spawn(async move {
+            let (control, _) = listener.accept().await.unwrap();
+            let (read, mut write) = control.into_split();
+            let mut lines = tokio::io::BufReader::new(read).lines();
+            let (mut data, mut seen) = (None, Vec::new());
+            write.write_all(b"220 ready\r\n").await.unwrap();
+            while let Ok(Some(line)) = lines.next_line().await {
+                let answer = if line == "PASV" {
+                    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+                    let port = l.local_addr().unwrap().port();
+                    data = Some(l);
+                    format!(
+                        "227 Entering Passive Mode (127,0,0,1,{},{})",
+                        port >> 8,
+                        port & 0xff
+                    )
+                } else {
+                    seen.push(line.clone());
+                    let (code, body) = reply(&line);
+                    if code != "150" {
+                        code.to_string()
+                    } else {
+                        write.write_all(b"150 here\r\n").await.unwrap();
+                        let (mut d, _) = data.take().unwrap().accept().await.unwrap();
+                        for l in body {
+                            d.write_all(format!("{l}\r\n").as_bytes()).await.unwrap();
+                        }
+                        drop(d);
+                        "226 done".to_string()
+                    }
+                };
+                write
+                    .write_all(format!("{answer}\r\n").as_bytes())
+                    .await
+                    .unwrap();
+            }
+            seen
+        });
+        (addr, task)
+    }
+
+    const FILE_LINE: &str = "-rw-r--r--    1 alice users      12 Jan 15 10:30 a.txt";
+
+    async fn list_twice(
+        reply: impl Fn(&str) -> (&'static str, Vec<&'static str>) + Send + 'static,
+        mode: Listing,
+    ) -> (Vec<usize>, Listing, Vec<String>) {
+        let (addr, server) = fake_server(reply).await;
+        let mut stream = AsyncFtpStream::connect(&addr).await.unwrap();
+        let listing = StdMutex::new(mode);
+        let mut counts = Vec::new();
+        for _ in 0..2 {
+            counts.push(list_dir(&mut stream, &listing, "/d").await.unwrap().len());
+        }
+        drop(stream);
+        let mode = *listing.lock().unwrap();
+        (counts, mode, server.await.unwrap())
+    }
+
+    #[tokio::test]
+    async fn list_all_falls_back_when_the_server_ignores_or_rejects_it() {
+        // `-a /d` taken for a path name: empty listing, so plain LIST is checked and kept.
+        let (counts, mode, seen) = list_twice(
+            |cmd| match cmd {
+                "LIST /d" => ("150", vec![FILE_LINE]),
+                _ => ("150", vec![]),
+            },
+            Listing::ListAll,
+        )
+        .await;
+        assert_eq!((counts, mode), (vec![1, 1], Listing::List));
+        assert_eq!(seen, ["LIST -a /d", "LIST /d", "LIST /d"]);
+
+        // A transient-looking 450 for `-a /d` also falls back.
+        let (counts, mode, _) = list_twice(
+            |cmd| match cmd {
+                "LIST /d" => ("150", vec![FILE_LINE]),
+                _ => ("450 no such file", vec![]),
+            },
+            Listing::ListAll,
+        )
+        .await;
+        assert_eq!((counts, mode), (vec![1, 1], Listing::List));
+
+        // A really empty folder keeps `LIST -a`.
+        let (counts, mode, _) = list_twice(|_| ("150", vec![]), Listing::ListAll).await;
+        assert_eq!((counts, mode), (vec![0, 0], Listing::ListAll));
+    }
+
+    #[tokio::test]
+    async fn unimplemented_mlsd_falls_back_to_list() {
+        let (counts, mode, seen) = list_twice(
+            |cmd| match cmd {
+                "MLSD /d" => ("502 not implemented", vec![]),
+                _ => ("150", vec![FILE_LINE]),
+            },
+            Listing::Mlsd,
+        )
+        .await;
+        assert_eq!((counts, mode), (vec![1, 1], Listing::ListAll));
+        assert_eq!(seen, ["MLSD /d", "LIST -a /d", "LIST -a /d"]);
+    }
+
+    #[tokio::test]
+    async fn negotiate_ignores_refusals_but_not_a_closing_server() {
+        let (addr, _server) = fake_server(|cmd| match cmd {
+            "FEAT" => (
+                "211-Features:\r\n MLST type*;size*;\r\n UTF8\r\n211 End",
+                vec![],
+            ),
+            _ => ("501 no", vec![]),
+        })
+        .await;
+        let mut stream = AsyncFtpStream::connect(&addr).await.unwrap();
+        let listing = negotiate(&mut stream).await.unwrap();
+        assert_eq!(*listing.lock().unwrap(), Listing::Mlsd);
+
+        let (addr, _server) = fake_server(|_| ("500 unknown command", vec![])).await;
+        let mut stream = AsyncFtpStream::connect(&addr).await.unwrap();
+        let listing = negotiate(&mut stream).await.unwrap();
+        assert_eq!(*listing.lock().unwrap(), Listing::ListAll);
+
+        let (addr, _server) = fake_server(|_| ("421 too many connections", vec![])).await;
+        let mut stream = AsyncFtpStream::connect(&addr).await.unwrap();
+        assert!(negotiate(&mut stream).await.is_err());
     }
 
     #[test]
