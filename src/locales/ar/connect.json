@@ -18,14 +18,17 @@
   "connect.verify": "تحقق",
   "connect.passphrase": "عبارة مرور المفتاح",
   "connect.password": "كلمة المرور",
+  "connect.proxyPassword": "كلمة مرور الوكيل",
   "connect.jumpTitle": "خادم وسيط: {target}",
   "connect.enterPassphrase": "أدخل عبارة مرور المفتاح الخاص لـ <code>{target}</code>.",
   "connect.enterPassword": "أدخل كلمة المرور لـ <code>{target}</code>.",
+  "connect.enterProxyPassword": "أدخل كلمة مرور الوكيل لـ <code>{target}</code>.",
   "connect.viaJump": "يتم الوصول إلى الخادم الهدف عبر هذا الخادم الوسيط.",
   "connect.saveToVault": "حفظ في الخزنة",
   "connect.connect": "اتصال",
   "connect.copyFingerprint": "نسخ البصمة",
   "connect.tlsCertTitle": "شهادة TLS غير موثوقة",
   "connect.tlsCertBody": "تعذّر التحقق من شهادة TLS لـ {host} (موقّعة ذاتيًا أو غير صالحة). هل تريد الاتصال على أي حال؟",
-  "connect.tlsCertAccept": "الوثوق والاتصال"
+  "connect.tlsCertAccept": "الوثوق والاتصال",
+  "connect.fillTotp": "ملء رمز TOTP"
 }

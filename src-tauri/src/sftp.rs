@@ -24,7 +24,7 @@ const CHUNK: usize = 1024 * 1024;
 const FOLDER_SMALL_MAX: u64 = 1024 * 1024;
 const FOLDER_WORKERS: usize = 6;
 const CANCELLED: &str = "err.sftp.cancelled";
-const PAUSED: &str = "err.transfer.paused";
+pub(crate) const PAUSED: &str = "err.transfer.paused";
 
 /// Transfer state: running, cancelled (part is deleted), paused (part is kept).
 const RUN: u8 = 0;
@@ -38,20 +38,23 @@ pub struct SftpState {
     /// Speed limit shared by all transfers in one direction
     down_limit: Limiter,
     up_limit: Limiter,
-    /// Kept part of a paused or failed transfer (by transfer id); transfer_discard deletes it
-    parts: Arc<Mutex<HashMap<String, Part>>>,
+    /// Kept part of a paused or failed transfer (by transfer id, FTP ones too); transfer_discard deletes it
+    pub(crate) parts: Arc<Mutex<HashMap<String, Part>>>,
     /// Persistent resume cache (`<app_cache_dir>/sftp-parts.json`)
     parts_file: Arc<Mutex<Option<PathBuf>>>,
 }
 
 #[derive(Serialize, Deserialize, Clone)]
-enum Part {
+pub(crate) enum Part {
     Local {
         target: PathBuf,
         path: PathBuf,
         /// Source mtime seen while the part was written: if it changed, resume must not mix old and new bytes.
         #[serde(default)]
         src_mtime: Option<u32>,
+        /// Source size: set only by FTP (it cannot compare the part's bytes with the source), so it also marks FTP's parts
+        #[serde(default)]
+        src_size: Option<u64>,
     },
     Remote {
         conn_id: String,
@@ -59,12 +62,14 @@ enum Part {
         path: String,
         #[serde(default)]
         src_mtime: Option<u32>,
+        #[serde(default)]
+        src_size: Option<u64>,
     },
 }
 
 impl SftpState {
     /// Saves `parts` on the blocking pool: disk I/O must not stall the async worker running transfers.
-    fn persist_parts(&self) {
+    pub(crate) fn persist_parts(&self) {
         let (file, parts) = (self.parts_file.clone(), self.parts.clone());
         tauri::async_runtime::spawn_blocking(move || write_parts(&file, &parts));
     }
@@ -382,6 +387,67 @@ fn remote_name_ok(name: &str) -> bool {
 
 fn too_many() -> String {
     crate::err!("err.ftp.tooManyEntries", limit = MAX_RECURSIVE_ENTRIES)
+}
+
+/// An error of a single entry inside a folder transfer (no access, vanished): the entry is skipped and the
+/// rest is transferred. Connection, cancel/pause and disk errors (`err.sftp.error`, `err.fs.error`) still abort.
+fn skippable(e: &str) -> bool {
+    matches!(e, "err.fs.denied" | "err.fs.notFound")
+}
+
+/// `io_err` that keeps the per-entry kinds (see `skippable`) apart from disk errors such as a full disk.
+fn entry_io_err(e: std::io::Error) -> String {
+    match e.kind() {
+        std::io::ErrorKind::PermissionDenied => "err.fs.denied".into(),
+        std::io::ErrorKind::NotFound => "err.fs.notFound".into(),
+        _ => io_err(e),
+    }
+}
+
+/// Ends a folder transfer: entries that were skipped are reported (count and the first names), never dropped silently.
+fn skipped_result(skipped: &[String]) -> CmdResult<()> {
+    if skipped.is_empty() {
+        return Ok(());
+    }
+    let names: Vec<_> = skipped
+        .iter()
+        .take(3)
+        .map(|p| {
+            Path::new(p)
+                .file_name()
+                .map_or(p.into(), |n| n.to_string_lossy())
+        })
+        .collect();
+    Err(crate::err!(
+        "err.sftp.skipped",
+        count = skipped.len(),
+        names = names.join(", ")
+    ))
+}
+
+/// Creates the remote folders of a plan, parents first. A subfolder that cannot be created (no access) is skipped
+/// together with its contents; the root (`plan.dirs[0]`) and other errors abort.
+async fn create_remote_dirs<S>(s: &SftpSession, plan: &mut Plan<S, String>) -> CmdResult<()> {
+    let mut failed: Vec<String> = Vec::new();
+    for (i, d) in plan.dirs.iter().enumerate() {
+        if failed.iter().any(|f| d.starts_with(f)) {
+            continue;
+        }
+        if let Err(e) = s.create_dir(d.as_str()).await {
+            // An already existing folder is fine.
+            if !s.metadata(d.as_str()).await.is_ok_and(|m| m.is_dir()) {
+                let e = sftp_err(e);
+                if i == 0 || !skippable(&e) {
+                    return Err(e);
+                }
+                plan.skipped.push(d.clone());
+                failed.push(format!("{d}/"));
+            }
+        }
+    }
+    plan.files
+        .retain(|(_, dst, _)| !failed.iter().any(|f| dst.starts_with(f)));
+    Ok(())
 }
 
 #[tauri::command]
@@ -1505,11 +1571,12 @@ async fn finish_part<W: AsyncWrite + Unpin>(dst: &mut W, part_valid: &mut bool) 
     })
 }
 
-/// Transfer plan: folders to create and (source, target, size) files.
+/// Transfer plan: folders to create, (source, target, size) files and the paths of skipped entries.
 #[derive(Default)]
 struct Plan<S, D> {
     dirs: Vec<D>,
     files: Vec<(S, D, u64)>,
+    skipped: Vec<String>,
 }
 
 impl<S, D> Plan<S, D> {
@@ -1588,26 +1655,41 @@ pub async fn sftp_download(
             let mut touched = 0usize;
             while let Some((rdir, ldir)) = queue.pop() {
                 prog.check()?;
+                // A subfolder that cannot be listed is skipped (and not created locally); the selected folder aborts.
+                let entries = match s.read_dir(&rdir).await.map_err(|e| session_err(st, conn, &s, e)) {
+                    Err(e) if rdir != remote_path && skippable(&e) => {
+                        plan.skipped.push(rdir);
+                        continue;
+                    }
+                    entries => entries?,
+                };
                 plan.dirs.push(ldir.clone());
                 let mut seen_lower = std::collections::HashSet::<String>::new();
-                for e in s.read_dir(&rdir).await.map_err(|e| session_err(st, conn, &s, e))? {
+                for e in entries {
                     touched += 1;
                     if touched > MAX_RECURSIVE_ENTRIES {
                         return Err(too_many());
                     }
                     let name = e.file_name();
-                    // In folder downloads, a single non-UTF-8 or platform-invalid name must not fail the whole transfer.
-                    if name.contains('\u{fffd}') || !safe_name(&name) {
-                        continue;
-                    }
-                    // On case-insensitive file systems (Windows/macOS) a second clashing name must not overwrite the first.
-                    if cfg!(any(target_os = "windows", target_os = "macos"))
-                        && !seen_lower.insert(name.to_lowercase())
-                    {
-                        continue;
-                    }
                     let rp = join(&rdir, &name);
-                    match real_type(&s, &rp, e.file_type()).await.map_err(sftp_err)? {
+                    // A non-UTF-8 or platform-invalid name, or (on case-insensitive Windows/macOS file systems) a second
+                    // clashing name that would overwrite the first, skips only that entry.
+                    if name.contains('\u{fffd}')
+                        || !safe_name(&name)
+                        || (cfg!(any(target_os = "windows", target_os = "macos"))
+                            && !seen_lower.insert(name.to_lowercase()))
+                    {
+                        plan.skipped.push(rp);
+                        continue;
+                    }
+                    let ft = match real_type(&s, &rp, e.file_type()).await.map_err(sftp_err) {
+                        Err(e) if skippable(&e) => {
+                            plan.skipped.push(rp);
+                            continue;
+                        }
+                        ft => ft?,
+                    };
+                    match ft {
                         FileType::Dir => queue.push((rp, ldir.join(&name))),
                         FileType::File => {
                             let lp = ldir.join(&name);
@@ -1631,20 +1713,39 @@ pub async fn sftp_download(
             plan.files
                 .push((remote_path.clone(), local.clone(), meta.len()));
         }
-        prog.total = plan.total();
-
         // Folders come parent first. An existing symlink is never followed (it could lead outside the target folder),
         // so create_dir_all can only create the missing parents of the selected target.
+        // A subfolder that cannot be created (no access) is skipped together with its contents.
+        let mut failed: Vec<&PathBuf> = Vec::new();
         for d in &plan.dirs {
+            if failed.iter().any(|f| d.starts_with(f)) {
+                continue;
+            }
             match tokio::fs::symlink_metadata(d).await {
                 Ok(m) if m.is_dir() => {}
                 Ok(_) => return Err(crate::err!("err.ftp.targetNotDir", path = d.display())),
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                    tokio::fs::create_dir_all(d).await.map_err(io_err)?
+                    match tokio::fs::create_dir_all(d).await.map_err(entry_io_err) {
+                        Err(e) if *d != local && skippable(&e) => {
+                            plan.skipped.push(d.display().to_string());
+                            failed.push(d);
+                        }
+                        r => r?,
+                    }
                 }
-                Err(e) => return Err(io_err(e)),
+                // An unsearchable parent (no execute permission) is skipped like a folder that can't be created
+                Err(e) => match entry_io_err(e) {
+                    e if *d != local && skippable(&e) => {
+                        plan.skipped.push(d.display().to_string());
+                        failed.push(d);
+                    }
+                    e => return Err(e),
+                },
             }
         }
+        plan.files.retain(|(_, lp, _)| !failed.iter().any(|f| lp.starts_with(f)));
+        prog.total = plan.total();
+        let folder = meta.is_dir();
         let saved_target = parts.lock().unwrap().get(id).and_then(|p| match p {
             Part::Local { target, .. } => Some(target.clone()),
             _ => None,
@@ -1663,7 +1764,9 @@ pub async fn sftp_download(
             let sem = Arc::new(tokio::sync::Semaphore::new(FOLDER_WORKERS));
             let batch_abort = Arc::new(std::sync::atomic::AtomicBool::new(false));
             let mut set = tokio::task::JoinSet::new();
+            let mut names = HashMap::new();
             for (rp, lp, size) in small_files {
+                let name = rp.clone();
                 let s = s.clone();
                 let app = app.clone();
                 let id_owned = id.to_string();
@@ -1676,7 +1779,7 @@ pub async fn sftp_download(
                 let rp = rp.clone();
                 let lp = lp.clone();
                 let size = *size;
-                set.spawn(async move {
+                let task = set.spawn(async move {
                     let _permit = sem.acquire().await.map_err(|_| CANCELLED.to_string())?;
                     if batch_abort.load(Ordering::Relaxed) {
                         return Err(CANCELLED.to_string());
@@ -1715,7 +1818,7 @@ pub async fn sftp_download(
                         let remote_meta = src.metadata().await.ok();
                         let remote_mtime = remote_meta.as_ref().and_then(|m| m.mtime);
                         let remote_perms = remote_meta.as_ref().and_then(|m| m.permissions);
-                        let mut dst = create_part(&part).await.map_err(io_err)?;
+                        let mut dst = create_part(&part).await.map_err(entry_io_err)?;
                         // Do not allocate a zeroed 1 MiB buffer per small file (noticeable with thousands of files).
                         let mut buf = vec![0u8; (size as usize).clamp(8 * 1024, CHUNK)];
                         loop {
@@ -1736,7 +1839,7 @@ pub async fn sftp_download(
                         apply_local_perms(&std_dst, remote_perms);
                         apply_local_mtime(&std_dst, remote_mtime);
                         drop(std_dst);
-                        tokio::fs::rename(&part, &lp).await.map_err(io_err)
+                        tokio::fs::rename(&part, &lp).await.map_err(entry_io_err)
                     }
                     .await;
                     if r.is_err() {
@@ -1744,12 +1847,14 @@ pub async fn sftp_download(
                     }
                     r
                 });
+                names.insert(task.id(), name);
             }
             let mut first_err: Option<String> = None;
-            while let Some(res) = set.join_next().await {
+            while let Some(res) = set.join_next_with_id().await {
                 match res {
-                    Ok(Ok(())) => {}
-                    Ok(Err(e)) => {
+                    Ok((_, Ok(()))) => {}
+                    Ok((task, Err(e))) if skippable(&e) => plan.skipped.extend(names.remove(&task)),
+                    Ok((_, Err(e))) => {
                         if first_err.is_none() {
                             first_err = Some(e);
                             // Cooperative cancel instead of abort_all: the other tasks clean up their .part files and exit.
@@ -1780,7 +1885,8 @@ pub async fn sftp_download(
                 } else if resume {
                     let match_key = saved
                         .iter()
-                        .find(|(_, p)| matches!(p, Part::Local { target, path, .. } if target == lp && path.is_file()))
+                        // FTP parts (with a size) are left to FTP.
+                        .find(|(_, p)| matches!(p, Part::Local { target, path, src_size: None, .. } if target == lp && path.is_file()))
                         .map(|(k, _)| k.clone());
                     match_key.and_then(|k| saved.remove(&k))
                 } else {
@@ -1852,7 +1958,7 @@ pub async fn sftp_download(
                             .map_err(io_err)?
                     }
                 } else {
-                    let file = create_part(&part).await.map_err(io_err)?;
+                    let file = create_part(&part).await.map_err(entry_io_err)?;
                     owned = true;
                     file
                 };
@@ -1891,13 +1997,15 @@ pub async fn sftp_download(
                 apply_local_perms(&std_dst, remote_perms);
                 apply_local_mtime(&std_dst, remote_mtime);
                 drop(std_dst);
-                tokio::fs::rename(&part, lp).await.map_err(io_err)
+                tokio::fs::rename(&part, lp).await.map_err(entry_io_err)
             }
             .await;
             if let Err(e) = r {
+                // A file of a folder that cannot be read or written is skipped; its part is of no use.
+                let skip = folder && skippable(&e);
                 // Only a part whose writes were confirmed can be reused.
                 if owned {
-                    if e == CANCELLED || !part_valid {
+                    if e == CANCELLED || !part_valid || skip {
                         let _ = tokio::fs::remove_file(&part).await;
                     } else {
                         let prev = parts.lock().unwrap().insert(
@@ -1906,6 +2014,7 @@ pub async fn sftp_download(
                                 target: lp.clone(),
                                 path: part.clone(),
                                 src_mtime: part_mtime,
+                                src_size: None,
                             },
                         );
                         st.persist_parts();
@@ -1913,6 +2022,10 @@ pub async fn sftp_download(
                             cleanup_part(&ssh, st, prev, Some(PartRef::Local(&part))).await;
                         }
                     }
+                }
+                if skip {
+                    plan.skipped.push(rp.clone());
+                    continue;
                 }
                 return Err(e);
             }
@@ -1923,7 +2036,7 @@ pub async fn sftp_download(
             cleanup_part(&ssh, st, stale, None).await;
         }
         prog.emit(plan.files.last().map_or("", |f| f.0.as_str()));
-        Ok(())
+        skipped_result(&plan.skipped)
     })
     .await;
     evict_if_dead(st, conn, &r).await;
@@ -1970,33 +2083,58 @@ pub async fn sftp_upload(
             let mut touched = 0usize;
             while let Some((ldir, rdir)) = stack.pop() {
                 prog.check()?;
-                plan.dirs.push(rdir.clone());
-                // The target folder is read with one listing (no stat round trip per file); empty only if missing:
-                // any other error must not turn skip/newer into a silent overwrite.
-                let existing: HashMap<String, Option<u32>> = match policy {
-                    Some(_) => match s.read_dir(rdir.as_str()).await {
-                        Ok(rd) => rd.into_iter().map(|e| (e.file_name(), e.metadata().mtime)).collect(),
-                        Err(SftpError::Status(e)) if e.status_code == StatusCode::NoSuchFile => HashMap::new(),
-                        Err(e) => return Err(session_err(st, conn, &s, e)),
-                    },
-                    None => HashMap::new(),
+                let read: CmdResult<_> = async {
+                    // The target folder is read with one listing (no stat round trip per file); empty only if missing:
+                    // any other error must not turn skip/newer into a silent overwrite.
+                    let existing: HashMap<String, Option<u32>> = match policy {
+                        Some(_) => match s.read_dir(rdir.as_str()).await {
+                            Ok(rd) => rd.into_iter().map(|e| (e.file_name(), e.metadata().mtime)).collect(),
+                            Err(SftpError::Status(e)) if e.status_code == StatusCode::NoSuchFile => HashMap::new(),
+                            Err(e) => return Err(session_err(st, conn, &s, e)),
+                        },
+                        None => HashMap::new(),
+                    };
+                    let rd = tokio::fs::read_dir(&ldir).await.map_err(entry_io_err)?;
+                    Ok((existing, rd))
+                }
+                .await;
+                // A subfolder that cannot be read on either side is skipped; the selected folder aborts.
+                let (existing, mut rd) = match read {
+                    Err(e) if ldir != local && skippable(&e) => {
+                        plan.skipped.push(ldir.display().to_string());
+                        continue;
+                    }
+                    read => read?,
                 };
-                let mut rd = tokio::fs::read_dir(&ldir).await.map_err(io_err)?;
+                plan.dirs.push(rdir.clone());
                 while let Some(e) = rd.next_entry().await.map_err(io_err)? {
                     touched += 1;
                     if touched > MAX_RECURSIVE_ENTRIES {
                         return Err(too_many());
                     }
-                    let name = e
-                        .file_name()
-                        .into_string()
-                        .map_err(|_| "err.fs.notUtf8".to_string())?;
+                    // A non-UTF-8 name, or an entry that vanished meanwhile, skips only that entry.
+                    let Ok(name) = e.file_name().into_string() else {
+                        plan.skipped.push(e.path().display().to_string());
+                        continue;
+                    };
                     // file_type does not follow symlinks; links are skipped.
-                    let ft = e.file_type().await.map_err(io_err)?;
+                    let ft = match e.file_type().await.map_err(entry_io_err) {
+                        Err(err) if skippable(&err) => {
+                            plan.skipped.push(e.path().display().to_string());
+                            continue;
+                        }
+                        ft => ft?,
+                    };
                     if ft.is_dir() {
                         stack.push((e.path(), join(&rdir, &name)));
                     } else if ft.is_file() {
-                        let m = e.metadata().await.map_err(io_err)?;
+                        let m = match e.metadata().await.map_err(entry_io_err) {
+                            Err(err) if skippable(&err) => {
+                                plan.skipped.push(e.path().display().to_string());
+                                continue;
+                            }
+                            m => m?,
+                        };
                         if let Some(p) = policy
                             && !p.writes(file_mtime_secs(&m), existing.get(&name).copied())
                         {
@@ -2013,16 +2151,10 @@ pub async fn sftp_upload(
         } else {
             plan.files.push((local.clone(), remote_path.clone(), meta.len()));
         }
+        let folder = meta.is_dir();
+        create_remote_dirs(&s, &mut plan).await?;
         prog.total = plan.total();
 
-        for d in &plan.dirs {
-            if let Err(e) = s.create_dir(d.as_str()).await {
-                // An already existing folder is fine.
-                if !s.metadata(d.as_str()).await.is_ok_and(|m| m.is_dir()) {
-                    return Err(sftp_err(e));
-                }
-            }
-        }
         let saved_target = parts.lock().unwrap().get(id).and_then(|p| match p {
             Part::Remote { conn_id, target, .. } if conn_id == conn => Some(target.clone()),
             _ => None,
@@ -2041,7 +2173,9 @@ pub async fn sftp_upload(
             let sem = Arc::new(tokio::sync::Semaphore::new(FOLDER_WORKERS));
             let batch_abort = Arc::new(std::sync::atomic::AtomicBool::new(false));
             let mut set = tokio::task::JoinSet::new();
+            let mut names = HashMap::new();
             for (lp, rp, size) in small_files {
+                let name = lp.display().to_string();
                 let s = s.clone();
                 let app = app.clone();
                 let id_owned = id.to_string();
@@ -2054,7 +2188,7 @@ pub async fn sftp_upload(
                 let lp = lp.clone();
                 let rp = rp.clone();
                 let size = *size;
-                set.spawn(async move {
+                let task = set.spawn(async move {
                     let _permit = sem.acquire().await.map_err(|_| CANCELLED.to_string())?;
                     if batch_abort.load(Ordering::Relaxed) {
                         return Err(CANCELLED.to_string());
@@ -2098,7 +2232,7 @@ pub async fn sftp_upload(
                         ..Default::default()
                     };
                     let r = async {
-                        let mut src = tokio::fs::File::open(&lp).await.map_err(io_err)?;
+                        let mut src = tokio::fs::File::open(&lp).await.map_err(entry_io_err)?;
                         let mut dst = s
                             .open_with_flags_and_attributes(
                                 part.as_str(),
@@ -2131,12 +2265,14 @@ pub async fn sftp_upload(
                     }
                     r
                 });
+                names.insert(task.id(), name);
             }
             let mut first_err: Option<String> = None;
-            while let Some(res) = set.join_next().await {
+            while let Some(res) = set.join_next_with_id().await {
                 match res {
-                    Ok(Ok(())) => {}
-                    Ok(Err(e)) => {
+                    Ok((_, Ok(()))) => {}
+                    Ok((task, Err(e))) if skippable(&e) => plan.skipped.extend(names.remove(&task)),
+                    Ok((_, Err(e))) => {
                         if first_err.is_none() {
                             first_err = Some(e);
                             batch_abort.store(true, Ordering::Relaxed);
@@ -2160,7 +2296,20 @@ pub async fn sftp_upload(
         for (lp, rp, size) in seq_files {
             let current = lp.to_string_lossy();
             prog.check()?;
-            let (target, mut meta) = write_target(&s, rp).await?;
+            let opened: CmdResult<_> = async {
+                let (target, meta) = write_target(&s, rp).await?;
+                let src = tokio::fs::File::open(lp).await.map_err(entry_io_err)?;
+                Ok((target, meta, src))
+            }
+            .await;
+            // A file of a folder that cannot be read here or checked at the target is skipped.
+            let (target, mut meta, mut src) = match opened {
+                Err(e) if folder && skippable(&e) => {
+                    plan.skipped.push(lp.display().to_string());
+                    continue;
+                }
+                opened => opened?,
+            };
             let local_meta = tokio::fs::metadata(lp).await.ok();
             let local_mtime = local_meta.as_ref().and_then(file_mtime_secs);
             if meta.perms.is_none() {
@@ -2205,8 +2354,15 @@ pub async fn sftp_upload(
                 prog.emit(&current);
                 continue;
             }
-            let mut src = tokio::fs::File::open(lp).await.map_err(io_err)?;
             let r = upload_file(&s, &target, meta, &mut src, *size, local_mtime, kept_mtime, resume, &mut prog, &current, &mut kept).await;
+            // A file of a folder that cannot be written at the target is skipped; its part is of no use.
+            if folder && r.as_ref().is_err_and(|e| skippable(e)) {
+                if let Some(path) = kept {
+                    let _ = s.remove_file(path.as_str()).await;
+                }
+                plan.skipped.push(lp.display().to_string());
+                continue;
+            }
             if let Some(path) = kept {
                 let prev = parts.lock().unwrap().insert(
                     id.to_string(),
@@ -2215,6 +2371,7 @@ pub async fn sftp_upload(
                         target,
                         path: path.clone(),
                         src_mtime: local_mtime,
+                        src_size: None,
                     },
                 );
                 st.persist_parts();
@@ -2230,7 +2387,7 @@ pub async fn sftp_upload(
             cleanup_part(&ssh, st, stale, None).await;
         }
         prog.emit(plan.files.last().map_or("", |f| f.1.as_str()));
-        Ok(())
+        skipped_result(&plan.skipped)
     })
     .await;
     evict_if_dead(st, conn, &r).await;
@@ -2242,10 +2399,7 @@ async fn plan_remote_copy(
     src_root: &str,
     dst_root: &str,
 ) -> CmdResult<Plan<String, String>> {
-    let mut plan = Plan {
-        dirs: Vec::new(),
-        files: Vec::new(),
-    };
+    let mut plan = Plan::default();
     // A selected root that is a symlink is followed (same as download); links inside folders are skipped.
     let meta = src_s.metadata(src_root).await.map_err(sftp_err)?;
     if meta.file_type() == FileType::Other && meta.permissions.is_some() {
@@ -2257,28 +2411,40 @@ async fn plan_remote_copy(
             .push((src_root.to_string(), dst_root.to_string(), size));
         return Ok(plan);
     }
-    plan.dirs.push(dst_root.to_string());
     let mut queue = vec![(src_root.to_string(), dst_root.to_string())];
     let mut i = 0usize;
     let mut touched = 0usize;
     while let Some((sr, dr)) = queue.get(i).cloned() {
         i += 1;
-        for e in src_s.read_dir(&sr).await.map_err(sftp_err)? {
+        // A subfolder that cannot be listed is skipped (and not created); the selected folder aborts.
+        let entries = match src_s.read_dir(&sr).await.map_err(sftp_err) {
+            Err(e) if i > 1 && skippable(&e) => {
+                plan.skipped.push(sr);
+                continue;
+            }
+            entries => entries?,
+        };
+        plan.dirs.push(dr.clone());
+        for e in entries {
             touched += 1;
             if touched > MAX_RECURSIVE_ENTRIES {
                 return Err(too_many());
             }
             let name = e.file_name();
+            let sp = join(&sr, &name);
             if name.contains('\u{fffd}') || !safe_name(&name) {
+                plan.skipped.push(sp);
                 continue;
             }
-            let sp = join(&sr, &name);
             let dp = join(&dr, &name);
-            let ft = real_type(src_s, &sp, e.file_type())
-                .await
-                .map_err(sftp_err)?;
+            let ft = match real_type(src_s, &sp, e.file_type()).await.map_err(sftp_err) {
+                Err(e) if skippable(&e) => {
+                    plan.skipped.push(sp);
+                    continue;
+                }
+                ft => ft?,
+            };
             if ft == FileType::Dir {
-                plan.dirs.push(dp.clone());
                 queue.push((sp, dp));
             } else if ft == FileType::File {
                 let sz = e.metadata().len();
@@ -2320,15 +2486,9 @@ pub async fn sftp_remote_copy(
         if src_conn_id == dst_conn_id && is_self_copy(&src_s, &src_path, &dst_path).await {
             return Err("err.fs.invalidPath".into());
         }
-        let plan = plan_remote_copy(&src_s, &src_path, &dst_path).await?;
-        for dir in &plan.dirs {
-            if let Err(e) = dst_s.create_dir(dir).await {
-                // An already existing folder is fine.
-                if !dst_s.metadata(dir).await.is_ok_and(|m| m.is_dir()) {
-                    return Err(sftp_err(e));
-                }
-            }
-        }
+        let mut plan = plan_remote_copy(&src_s, &src_path, &dst_path).await?;
+        let folder = !plan.dirs.is_empty();
+        create_remote_dirs(&dst_s, &mut plan).await?;
         let mut prog = Progress {
             app: &app,
             id: &transfer_id,
@@ -2341,7 +2501,20 @@ pub async fn sftp_remote_copy(
         prog.emit(&src_path);
         for (sp, dp, size) in &plan.files {
             prog.check()?;
-            let (target, mut meta) = write_target(&dst_s, dp).await?;
+            let opened: CmdResult<_> = async {
+                let (target, meta) = write_target(&dst_s, dp).await?;
+                let src_file = src_s.open(sp).await.map_err(|e| session_err(st, &src_conn_id, &src_s, e))?;
+                Ok((target, meta, src_file))
+            }
+            .await;
+            // A file of a folder that cannot be read at the source or checked at the target is skipped.
+            let (target, mut meta, mut src_file) = match opened {
+                Err(e) if folder && skippable(&e) => {
+                    plan.skipped.push(sp.clone());
+                    continue;
+                }
+                opened => opened?,
+            };
             let src_meta = src_s.metadata(sp).await.ok();
             let src_mtime = src_meta.as_ref().and_then(|m| m.mtime);
             if meta.perms.is_none() {
@@ -2377,8 +2550,15 @@ pub async fn sftp_remote_copy(
                 prog.emit(sp);
                 continue;
             }
-            let mut src_file = src_s.open(sp).await.map_err(|e| session_err(st, &src_conn_id, &src_s, e))?;
             let r = upload_file(&dst_s, &target, meta, &mut src_file, *size, src_mtime, kept_mtime, resume, &mut prog, sp, &mut kept).await;
+            // A file of a folder that cannot be written at the target is skipped; its part is of no use.
+            if folder && r.as_ref().is_err_and(|e| skippable(e)) {
+                if let Some(path) = kept {
+                    let _ = dst_s.remove_file(path.as_str()).await;
+                }
+                plan.skipped.push(sp.clone());
+                continue;
+            }
             if let Some(path) = kept {
                 let prev = parts.lock().unwrap().insert(
                     transfer_id.clone(),
@@ -2387,6 +2567,7 @@ pub async fn sftp_remote_copy(
                         target,
                         path: path.clone(),
                         src_mtime,
+                        src_size: None,
                     },
                 );
                 st.persist_parts();
@@ -2402,7 +2583,7 @@ pub async fn sftp_remote_copy(
             cleanup_part(&ssh, st, stale, None).await;
         }
         prog.emit(plan.files.last().map_or("", |f| f.1.as_str()));
-        Ok(())
+        skipped_result(&plan.skipped)
     })
     .await;
     evict_if_dead(st, &src_conn_id, &r).await;
@@ -2724,11 +2905,18 @@ pub fn transfer_rebind_conn(
 pub async fn transfer_discard(
     ssh: State<'_, SshState>,
     st: State<'_, SftpState>,
+    ftp: State<'_, crate::ftp::FtpState>,
     transfer_id: String,
 ) -> CmdResult<()> {
     let part = st.parts.lock().unwrap().remove(&transfer_id);
     if let Some(part) = part {
         st.persist_parts();
+        // An FTP upload's part is deleted over its FTP connection.
+        if let Part::Remote { conn_id, path, .. } = &part
+            && ftp.remove_part(conn_id, path).await
+        {
+            return Ok(());
+        }
         cleanup_part(&ssh, &st, part, None).await;
     }
     Ok(())
@@ -3075,6 +3263,7 @@ mod tests {
                 target: dir.path().join("a.txt"),
                 path: old_part.clone(),
                 src_mtime: None,
+                src_size: None,
             },
             Some(PartRef::Local(&new_part)),
         )
@@ -3089,6 +3278,7 @@ mod tests {
                 target: dir.path().join("a.txt"),
                 path: new_part.clone(),
                 src_mtime: None,
+                src_size: None,
             },
             Some(PartRef::Local(&new_part)),
         )
@@ -3136,6 +3326,39 @@ mod tests {
     }
 
     #[test]
+    fn folder_transfer_skips_only_per_entry_errors() {
+        use std::io::{Error, ErrorKind};
+        assert!(skippable(&entry_io_err(Error::from(
+            ErrorKind::PermissionDenied
+        ))));
+        assert!(skippable(&entry_io_err(Error::from(ErrorKind::NotFound))));
+        // A full disk, a dropped connection, cancel and pause abort the whole transfer.
+        assert!(!skippable(&entry_io_err(Error::from(
+            ErrorKind::StorageFull
+        ))));
+        assert!(!skippable(&crate::err!(
+            "err.sftp.error",
+            error = "connection lost"
+        )));
+        assert!(!skippable(CANCELLED));
+        assert!(!skippable(PAUSED));
+
+        assert_eq!(skipped_result(&[]), Ok(()));
+        let err = skipped_result(&[
+            "/srv/a/denied".into(),
+            "/home/alice/up/b\u{fffd}.txt".into(),
+            "sub".into(),
+            "/srv/a/x/y".into(),
+        ])
+        .unwrap_err();
+        let (key, params) = err.split_once('|').unwrap();
+        assert_eq!(key, "err.sftp.skipped");
+        let params: serde_json::Value = serde_json::from_str(params).unwrap();
+        assert_eq!(params["count"], "4");
+        assert_eq!(params["names"], "denied, b\u{fffd}.txt, sub");
+    }
+
+    #[test]
     fn tar_flag_matches_extension() {
         assert_eq!(tar_compress_flag("a.tar"), "");
         assert_eq!(tar_compress_flag("a.TAR.XZ"), "J");
@@ -3161,6 +3384,7 @@ mod tests {
             &map["t"],
             Part::Remote {
                 src_mtime: None,
+                src_size: None,
                 ..
             }
         ));

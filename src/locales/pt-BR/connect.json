@@ -18,14 +18,17 @@
   "connect.verify": "Verificar",
   "connect.passphrase": "Senha da chave",
   "connect.password": "Senha",
+  "connect.proxyPassword": "Senha do proxy",
   "connect.jumpTitle": "Host de salto: {target}",
   "connect.enterPassphrase": "Digite a senha da chave privada de <code>{target}</code>.",
   "connect.enterPassword": "Digite a senha de <code>{target}</code>.",
+  "connect.enterProxyPassword": "Digite a senha do proxy para <code>{target}</code>.",
   "connect.viaJump": "O servidor de destino é acessado por meio deste host de salto.",
   "connect.saveToVault": "Salvar no cofre",
   "connect.connect": "Conectar",
   "connect.copyFingerprint": "Copiar impressão digital",
   "connect.tlsCertTitle": "Certificado TLS não confiável",
   "connect.tlsCertBody": "Não foi possível verificar o certificado TLS de {host} (autoassinado ou inválido). Conectar mesmo assim?",
-  "connect.tlsCertAccept": "Confiar e conectar"
+  "connect.tlsCertAccept": "Confiar e conectar",
+  "connect.fillTotp": "Preencher código TOTP"
 }

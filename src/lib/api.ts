@@ -12,6 +12,22 @@ export interface ProxyConfig {
   username?: string | null;
 }
 export type AuthMethod = "password" | "key" | "agent";
+export type SerialParity = "none" | "odd" | "even";
+export type SerialFlowControl = "none" | "software" | "hardware";
+/** Serial line settings (serial.rs SerialSettings); the defaults are 8N1 without flow control */
+export interface SerialSettings {
+  dataBits: number;
+  parity: SerialParity;
+  stopBits: number;
+  flowControl: SerialFlowControl;
+}
+/** A serial tab's device, speed and line settings */
+export type SerialTarget = { port: string; baud: number } & SerialSettings;
+export const SERIAL_DEFAULTS: SerialSettings = { dataBits: 8, parity: "none", stopBits: 1, flowControl: "none" };
+export const SERIAL_DATA_BITS = [5, 6, 7, 8];
+export const SERIAL_PARITIES: SerialParity[] = ["none", "odd", "even"];
+export const SERIAL_STOP_BITS = [1, 2];
+export const SERIAL_FLOW_CONTROLS: SerialFlowControl[] = ["none", "software", "hardware"];
 export type ProfileColor = "red" | "amber" | "green" | "blue" | "purple";
 export const PROFILE_COLORS: ProfileColor[] = ["red", "amber", "green", "blue", "purple"];
 
@@ -46,14 +62,18 @@ export interface Profile {
   proxy?: ProxyConfig | null;
   /** SSH compression (-C) */
   compression?: boolean;
+  /** FTP: start in active mode (otherwise passive, switching to active if the data connection fails) */
+  ftpActive?: boolean;
   /** Whether a password/passphrase is saved in the vault (the value itself never reaches the frontend) */
   hasSecret: boolean;
   /** Whether a TOTP (2FA) secret is saved in the vault */
   hasTotp?: boolean;
+  /** Whether a proxy password is saved in the vault (dropped when the proxy host, port or username changes) */
+  hasProxySecret?: boolean;
 }
 
 /** A new profile is created if id is empty */
-export type ProfileInput = Omit<Profile, "hasSecret" | "hasTotp">;
+export type ProfileInput = Omit<Profile, "hasSecret" | "hasTotp" | "hasProxySecret">;
 
 export interface ConnectRequest {
   host: string;
@@ -79,6 +99,10 @@ export interface ConnectRequest {
   certPath?: string | null;
   /** HTTP CONNECT / SOCKS5 proxy for the SSH connection */
   proxy?: ProxyConfig | null;
+  /** Typed proxy password for the hop that connects directly (outermost jump host, else the target); null = vault */
+  proxySecret?: string | null;
+  /** Save proxySecret to the target profile after a successful login (ignored with jump hosts) */
+  saveProxySecret?: boolean;
   /** SSH compression (-C) */
   compression?: boolean;
 }
@@ -95,6 +119,8 @@ export interface FtpConnectRequest {
   secret: string | null;
   saveSecret: boolean;
   acceptInvalidCerts?: boolean;
+  /** Start in active mode (profile setting) */
+  ftpActive?: boolean;
 }
 
 export interface HostKeyInfo {
@@ -110,7 +136,7 @@ export type ConnectResult =
   | ({ status: "hostKeyUnknown" } & HostKeyInfo)
   | ({ status: "hostKeyChanged"; previousFingerprint: string } & HostKeyInfo)
   /** jumpId: profile id of the jump host that asks (hop "jump") */
-  | { status: "needSecret"; kind: "password" | "passphrase"; hop: Hop; jumpId?: string }
+  | { status: "needSecret"; kind: "password" | "passphrase" | "proxyPassword"; hop: Hop; jumpId?: string }
   | { status: "authFailed"; message: string; hop: Hop; jumpId?: string }
   /** 2FA / keyboard-interactive: the server asks a question (e.g. "Verification code:"). Answer: sshAuthRespond(pendingId, …) */
   | { status: "needInteractive"; pendingId: string; hop: Hop; name: string; instructions: string; prompts: InteractivePrompt[] };
@@ -257,9 +283,14 @@ export interface SshConfigHost {
   port: number;
   username: string | null;
   keyPath: string | null;
-  /** Raw ProxyJump value (`[user@]host[:port]`, may be a comma-separated multi-jump) */
+  /** Raw ProxyJump value (`[user@]host[:port]`, may be a comma-separated multi-jump) or one mapped from `ProxyCommand ssh -W %h:%p` */
   proxyJump: string | null;
+  /** LocalForward / RemoteForward / DynamicForward lines as saved tunnels */
+  tunnels: ForwardSpec[];
+  /** Settings not imported, one reason per line */
+  skipped: SshConfigSkip[];
 }
+export type SshConfigSkip = "proxyCommand" | "forwardUnsupported" | "forwardInvalid";
 
 /** FileZilla / MobaXterm / PuTTY import entry */
 export interface ImportedHost {
@@ -278,6 +309,8 @@ export interface ImportedHost {
   startupCommand?: string | null;
   /** FileZilla: the password is protected by the FileZilla master password and was not imported */
   passwordLocked?: boolean;
+  /** FileZilla: the site uses active FTP mode */
+  ftpActive?: boolean;
 }
 
 /** Importer result: one reason per skipped session ("RDP", "VNC"…, or "invalidHost" / "unsupported") */
@@ -285,6 +318,8 @@ export interface ImportResult {
   hosts: ImportedHost[];
   skipped: string[];
 }
+
+export type SshKeyType = "ed25519" | "rsa-3072" | "rsa-4096" | "ecdsa-p256" | "ecdsa-p384" | "ecdsa-p521";
 
 export interface GeneratedKey {
   privatePath: string;
@@ -386,6 +421,8 @@ export const api = {
   /** true: closing the window / tray Quit emits quit-requested instead of quitting */
   setQuitConfirm: (enabled: boolean) => invoke<void>("set_quit_confirm", { enabled }),
   appQuit: () => invoke<void>("app_quit"),
+  /** Shows, restores and focuses the main window (e.g. hidden in the tray) */
+  appShow: () => invoke<void>("app_show"),
 
   // Profiles and secrets (in the vault)
   profilesList: () => invoke<Profile[]>("profiles_list"),
@@ -395,6 +432,8 @@ export const api = {
   secretClear: (profileId: string) => invoke<void>("secret_clear", { profileId }),
   totpSet: (profileId: string, secret: string) => invoke<void>("totp_set", { profileId, secret }),
   totpClear: (profileId: string) => invoke<void>("totp_clear", { profileId }),
+  proxySecretSet: (profileId: string, secret: string) => invoke<void>("proxy_secret_set", { profileId, secret }),
+  proxySecretClear: (profileId: string) => invoke<void>("proxy_secret_clear", { profileId }),
   totpCode: (profileId: string) => invoke<TotpCode>("totp_code", { profileId }),
 
   // Terminals (local and SSH use the same registry)
@@ -523,25 +562,31 @@ export const api = {
   ftpReadText: (connId: string, path: string) => invoke<string>("ftp_read_text", { connId, path }),
   ftpWriteText: (connId: string, path: string, content: string) =>
     invoke<void>("ftp_write_text", { connId, path, content }),
-  /** File or folder (recursive; policy applies to existing files inside the folder). Runs on a separate transfer connection */
-  ftpDownload: (connId: string, remotePath: string, localPath: string, transferId: string, policy: FtpConflict = "overwrite") =>
-    invoke<void>("ftp_download", { connId, remotePath, localPath, transferId, policy }),
-  ftpUpload: (connId: string, localPath: string, remotePath: string, transferId: string, policy: FtpConflict = "overwrite") =>
-    invoke<void>("ftp_upload", { connId, localPath, remotePath, transferId, policy }),
-  /** The transfer returns with "err.sftp.cancelled" */
+  /**
+   * File or folder (recursive; policy applies to existing files inside the folder). Runs on a separate transfer connection.
+   * resume: continues the kept part of the same source with REST/APPE (the whole file if the server refuses); a paused or
+   * cut-off transfer keeps its part, transferDiscard deletes it
+   */
+  ftpDownload: (connId: string, remotePath: string, localPath: string, transferId: string, policy: FtpConflict = "overwrite", resume = false) =>
+    invoke<void>("ftp_download", { connId, remotePath, localPath, transferId, policy, resume }),
+  ftpUpload: (connId: string, localPath: string, remotePath: string, transferId: string, policy: FtpConflict = "overwrite", resume = false) =>
+    invoke<void>("ftp_upload", { connId, localPath, remotePath, transferId, policy, resume }),
+  /** The transfer returns with "err.sftp.cancelled" and its partial file is deleted */
   ftpTransferCancel: (transferId: string) => invoke<void>("ftp_transfer_cancel", { transferId }),
+  /** The transfer returns with "err.transfer.paused" and keeps its part for resuming */
+  ftpTransferPause: (transferId: string) => invoke<void>("ftp_transfer_pause", { transferId }),
   /** SITE CHMOD; "err.ftp.chmodUnsupported" if the server doesn't support it */
   ftpChmod: (connId: string, path: string, mode: number) => invoke<void>("ftp_chmod", { connId, path, mode }),
 
   // SSH key generator and ssh-copy-id
-  sshKeygen: (name: string, passphrase?: string | null) =>
-    invoke<GeneratedKey>("ssh_keygen", { name, passphrase: passphrase ?? null }),
+  sshKeygen: (name: string, passphrase?: string | null, keyType: SshKeyType = "ed25519") =>
+    invoke<GeneratedKey>("ssh_keygen", { name, keyType, passphrase: passphrase ?? null }),
   sshCopyId: (connId: string, pubKeyPath: string) => invoke<void>("ssh_copy_id", { connId, pubKeyPath }),
 
   // Serial port and Telnet sessions
   serialPorts: () => invoke<string[]>("serial_ports"),
-  serialOpen: (port: string, baud: number, onOutput: (data: Uint8Array) => void) =>
-    invoke<string>("serial_open", { port, baud, onData: outputChannel(onOutput) }),
+  serialOpen: ({ port, baud, ...settings }: SerialTarget, onOutput: (data: Uint8Array) => void) =>
+    invoke<string>("serial_open", { port, baud, settings, onData: outputChannel(onOutput) }),
   telnetOpen: (host: string, port: number, cols: number, rows: number, onOutput: TermOutput) =>
     invoke<string>("telnet_open", { host, port, cols, rows, onData: outputChannel(onOutput) }),
 

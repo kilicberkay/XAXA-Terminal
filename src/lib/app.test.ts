@@ -742,6 +742,7 @@ describe("panes", () => {
     a.io.handlers.app_quit = () => null;
     await a.requestQuit();
     expect(a.io.of("app_quit")).toHaveLength(1);
+    expect(a.io.of("app_show")).toEqual([]); // nothing to ask: a window hidden in the tray stays hidden
 
     a.io.handlers.ssh_connect = () => ({ status: "connected", connId: "c1" });
     await a.openProfile(prof("p1"), "sftp");
@@ -848,6 +849,35 @@ describe("panes", () => {
     await first;
     expect(a.io.of("app_quit")).toHaveLength(1);
     externalEdits.length = 0;
+  });
+
+  it("quit shows the window before asking; a failure to show still asks and never quits unasked", async () => {
+    a.settings.confirmCloseTab = false;
+    a.io.handlers["plugin:dialog|message"] = () => "No";
+    a.io.handlers.app_quit = () => null;
+    a.unsavedEditors.push("c1");
+    await a.requestQuit();
+    const order = a.io.calls.map((c) => c.cmd).filter((c) => c === "app_show" || c === "plugin:dialog|message");
+    expect(order).toEqual(["app_show", "plugin:dialog|message"]);
+
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    a.io.handlers.app_show = () => {
+      throw new Error("no window");
+    };
+    await a.requestQuit();
+    expect(a.io.of("plugin:dialog|message")).toHaveLength(2);
+    expect(a.io.of("app_quit")).toEqual([]);
+    expect(error).toHaveBeenCalled();
+
+    // The dialog itself failing doesn't quit over unsaved work either
+    a.io.handlers.app_show = () => null;
+    a.io.handlers["plugin:dialog|message"] = () => {
+      throw new Error("dialog unavailable");
+    };
+    await a.requestQuit();
+    expect(a.io.of("app_quit")).toEqual([]);
+    error.mockRestore();
+    a.unsavedEditors.length = 0;
   });
 
   it("closing a pane or hidden panes counts the transfers of the pane's own connection", async () => {

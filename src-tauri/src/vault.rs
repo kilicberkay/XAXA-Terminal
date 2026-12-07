@@ -120,6 +120,9 @@ pub struct Payload {
     /// profile id → Base32 TOTP (2FA) secret
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub totp: HashMap<String, Secret>,
+    /// profile id → HTTP CONNECT / SOCKS5 proxy password
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub proxy_secrets: HashMap<String, Secret>,
     /// OpenSSH known_hosts format
     pub known_hosts: String,
     pub snippets: Vec<Snippet>,
@@ -132,6 +135,7 @@ impl Payload {
             profiles: Vec::new(),
             secrets: HashMap::new(),
             totp: HashMap::new(),
+            proxy_secrets: HashMap::new(),
             known_hosts: String::new(),
             snippets: Vec::new(),
         }
@@ -448,6 +452,11 @@ fn merge(d: &mut Payload, incoming: &Payload, sanitize_untrusted: bool) -> usize
             && let Ok(secret) = crate::totp::parse_secret(&t.0)
         {
             d.totp.insert(p.id.clone(), Secret(secret.to_string()));
+        }
+        if let Some(s) = incoming.proxy_secrets.get(&p.id)
+            && p.proxy.as_ref().is_some_and(|x| x.username.is_some())
+        {
+            d.proxy_secrets.insert(p.id.clone(), s.clone());
         }
         d.profiles.push(p);
     }
@@ -1431,6 +1440,7 @@ mod tests {
             cert_path: None,
             proxy: None,
             compression: false,
+            ftp_active: false,
         }
     }
 
@@ -1667,6 +1677,42 @@ mod tests {
         assert_eq!(d.totp[&added.id].0, "JBSWY3DPEHPK3PXP");
         assert!(!d.totp.contains_key(&bad.id));
         assert!(!d.totp.contains_key("orphan"));
+    }
+
+    #[test]
+    fn merge_carries_proxy_secret_only_with_a_proxy_user() {
+        let mut with_user = profile("Proxied");
+        with_user.proxy = Some(crate::profiles::ProxyConfig {
+            kind: crate::profiles::ProxyKind::Socks5,
+            host: "proxy.example".into(),
+            port: 1080,
+            username: Some("alice".into()),
+        });
+        let mut no_user = with_user.clone();
+        no_user.id = uuid::Uuid::new_v4().to_string();
+        no_user.proxy.as_mut().unwrap().username = None;
+        let mut incoming = Payload::empty();
+        incoming
+            .profiles
+            .extend([with_user.clone(), no_user.clone()]);
+        for id in [&with_user.id, &no_user.id] {
+            incoming
+                .proxy_secrets
+                .insert(id.clone(), Secret("s3cret".into()));
+        }
+        let mut d = Payload::empty();
+        assert_eq!(merge(&mut d, &incoming, true), 2);
+        assert_eq!(d.proxy_secrets[&with_user.id].0, "s3cret");
+        assert!(!d.proxy_secrets.contains_key(&no_user.id));
+        // Serialized only when present (older vault files stay readable both ways)
+        let v = serde_json::to_value(&d).unwrap();
+        assert_eq!(v["proxySecrets"][&with_user.id], "s3cret");
+        assert!(
+            serde_json::to_value(Payload::empty())
+                .unwrap()
+                .get("proxySecrets")
+                .is_none()
+        );
     }
 
     #[test]

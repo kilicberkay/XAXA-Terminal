@@ -61,5 +61,13 @@
   "sshImport.skipUnsupported": "jenis tidak didukung",
   "sshImport.passwordsLocked": {
     "other": "{count} kata sandi dilindungi kata sandi utama FileZilla dan tidak diimpor."
+  },
+  "sshImport.tunnelsRow": "Terowongan (dimulai saat terhubung):",
+  "sshImport.proxyCommandSkipped": "ProxyCommand tidak diimpor: hanya “ssh -W %h:%p” yang diubah menjadi jump host",
+  "sshImport.forwardsUnsupported": {
+    "other": "{count} forward tidak diimpor: soket Unix, SOCKS terbalik, SOCKS di alamat non-loopback, dan lebih dari 20 terowongan tidak didukung"
+  },
+  "sshImport.forwardsInvalid": {
+    "other": "{count} forward tidak valid tidak diimpor"
   }
 }

@@ -635,6 +635,7 @@ describe("FTP", () => {
     io.handlers.ftp_upload = job;
     io.handlers.ftp_download = job;
     io.handlers.ftp_transfer_cancel = () => undefined;
+    io.handlers.ftp_transfer_pause = () => undefined;
   });
 
   it("starts with ftp commands per the policy; one transfer runs per connection", async () => {
@@ -644,7 +645,7 @@ describe("FTP", () => {
     await settle();
     expect(m.transfers.map((t) => t.status)).toEqual(["running", "queued", "running"]);
     expect(io.of("ftp_upload")[0]).toEqual({
-      connId: "f1", localPath: "/local/dir", remotePath: "/remote/dir", transferId: byName("dir").id, policy: "newer",
+      connId: "f1", localPath: "/local/dir", remotePath: "/remote/dir", transferId: byName("dir").id, policy: "newer", resume: false,
     });
     expect(io.of("sftp_upload")).toEqual([]);
     await progress(byName("dir").id, 5, 10);
@@ -653,11 +654,11 @@ describe("FTP", () => {
     await settle();
     expect(byName("b").status).toBe("running");
     expect(io.of("ftp_download")).toEqual([
-      { connId: "f1", remotePath: "/remote/b", localPath: "/local/b", transferId: byName("b").id, policy: "overwrite" },
+      { connId: "f1", remotePath: "/remote/b", localPath: "/local/b", transferId: byName("b").id, policy: "overwrite", resume: false },
     ]);
   });
 
-  it("cancel and pause send ftp_transfer_cancel; a paused one restarts from scratch", async () => {
+  it("cancel sends ftp_transfer_cancel, pause sends ftp_transfer_pause; paused and failed ones resume from their part", async () => {
     m.enqueue(ftpUp("a"));
     m.enqueue(ftpUp("b"));
     await settle();
@@ -670,26 +671,48 @@ describe("FTP", () => {
     expect(a.status).toBe("cancelled");
     expect(b.status).toBe("running");
     await m.pauseTransfer(b.id);
-    expect(io.of("ftp_transfer_cancel").at(-1)).toEqual({ transferId: b.id });
+    expect(io.of("ftp_transfer_pause")).toEqual([{ transferId: b.id }]);
+    expect(io.of("ftp_transfer_cancel")).toHaveLength(1);
     expect(io.of("transfer_pause")).toEqual([]);
-    jobs.get(b.id)!.reject("err.sftp.cancelled");
+    jobs.get(b.id)!.reject("err.transfer.paused");
     await settle();
     expect(b.status).toBe("paused");
     m.resumeTransfer(b.id);
     await settle();
-    expect(io.of("ftp_upload").filter((x) => x.transferId === b.id)).toHaveLength(2);
+    expect(io.of("ftp_upload").filter((x) => x.transferId === b.id).map((x) => x.resume)).toEqual([false, true]);
+
+    // A cut-off transfer is retried from its part too
+    jobs.get(b.id)!.reject("err.ftp.connectionLost");
+    await settle();
+    expect(b.status).toBe("error");
+    m.resumeTransfer(b.id);
+    await settle();
+    expect(io.of("ftp_upload").filter((x) => x.transferId === b.id).at(-1)).toMatchObject({ resume: true });
+    expect(io.of("transfer_discard")).toEqual([]);
   });
 
-  it("a resumed FTP transfer restarts its byte count at 0 so speed/ETA count from there", async () => {
+  it("a resumed FTP transfer counts speed/ETA from the offset its first progress event reports", async () => {
     m.enqueue(ftpUp("a"));
     await settle();
     const t = byName("a");
+    const pauseAndResume = async () => {
+      await m.pauseTransfer(t.id);
+      jobs.get(t.id)!.reject("err.transfer.paused");
+      await settle();
+      m.resumeTransfer(t.id);
+      await settle();
+    };
     await progress(t.id, 500, 1000);
-    await m.pauseTransfer(t.id);
-    jobs.get(t.id)!.reject("err.sftp.cancelled");
-    await settle();
-    m.resumeTransfer(t.id);
-    await settle();
-    expect(t).toMatchObject({ status: "running", done: 0, resumedDone: 0 });
+    await pauseAndResume();
+    expect(t).toMatchObject({ status: "running", done: 500, resumedDone: 500 });
+    // The server could not resume: the backend starts over at 0
+    await progress(t.id, 0, 1000);
+    await progress(t.id, 300, 1000);
+    expect(t).toMatchObject({ done: 300, resumedDone: 0 });
+    // Resumed at 300 this time; later events do not move the start
+    await pauseAndResume();
+    await progress(t.id, 300, 1000);
+    await progress(t.id, 600, 1000);
+    expect(t).toMatchObject({ done: 600, resumedDone: 300 });
   });
 });

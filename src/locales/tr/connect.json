@@ -18,14 +18,17 @@
   "connect.verify": "Doğrula",
   "connect.passphrase": "Anahtar parolası",
   "connect.password": "Parola",
+  "connect.proxyPassword": "Proxy parolası",
   "connect.jumpTitle": "Atlama sunucusu: {target}",
   "connect.enterPassphrase": "<code>{target}</code> için özel anahtarın parolasını girin.",
   "connect.enterPassword": "<code>{target}</code> için parolayı girin.",
+  "connect.enterProxyPassword": "<code>{target}</code> için proxy parolasını girin.",
   "connect.viaJump": "Hedef sunucuya bu atlama sunucusu üzerinden bağlanılıyor.",
   "connect.saveToVault": "Kasaya kaydet",
   "connect.connect": "Bağlan",
   "connect.copyFingerprint": "Parmak izini kopyala",
   "connect.tlsCertTitle": "Güvenilmeyen TLS sertifikası",
   "connect.tlsCertBody": "{host} için TLS sertifikası doğrulanamadı (kendinden imzalı veya geçersiz). Yine de bağlanılsın mı?",
-  "connect.tlsCertAccept": "Güven ve bağlan"
+  "connect.tlsCertAccept": "Güven ve bağlan",
+  "connect.fillTotp": "TOTP kodunu doldur"
 }

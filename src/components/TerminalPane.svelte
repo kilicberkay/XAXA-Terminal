@@ -919,7 +919,7 @@
             : tab.kind === "ssh"
               ? await api.sshOpenShell(tab.connId!, size.cols, size.rows, out)
               : tab.kind === "serial" && tab.serial
-                ? await api.serialOpen(tab.serial.port, tab.serial.baud, out)
+                ? await api.serialOpen(tab.serial, out)
                 : tab.kind === "telnet" && tab.telnet
                   ? await api.telnetOpen(tab.telnet.host, tab.telnet.port, size.cols, size.rows, out)
                   : await api.localOpen(tab.shell, null, size.cols, size.rows, out);
@@ -1162,6 +1162,8 @@
     }}
     oncontextmenu={(e) => {
       e.preventDefault();
+      // Mouse-tracking programs (tmux, vim, mc...) get the right click themselves; Shift+right-click always opens the menu
+      if (!e.shiftKey && (term?.modes?.mouseTrackingMode ?? "none") !== "none") return;
       // PuTTY habit: with the setting on, right-click pastes directly (Shift+right-click still opens the menu)
       if (settings.rightClickPaste && !e.shiftKey) void paste();
       else openMenu(e.clientX, e.clientY);

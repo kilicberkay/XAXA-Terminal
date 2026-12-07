@@ -6,7 +6,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use russh::client::{self, AuthResult, DisconnectReason, KeyboardInteractiveAuthResponse, Msg};
+use russh::client::{
+    self, AuthResult, DisconnectReason, KeyboardInteractiveAuthResponse, Msg, Prompt,
+};
 use russh::keys::agent::AgentIdentity;
 use russh::keys::agent::client::{AgentClient, AgentStream};
 use russh::keys::{
@@ -72,6 +74,8 @@ const MAX_PENDING_KEYS: usize = 64;
 
 const HOP_JUMP: &str = "jump";
 const HOP_TARGET: &str = "target";
+/// HTTP 407 or a rejected SOCKS5 username/password
+const PROXY_AUTH: &str = "err.ssh.proxyAuth";
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -99,11 +103,18 @@ pub struct ConnectRequest {
     cert_path: Option<String>,
     #[serde(default)]
     proxy: Option<ProxyConfig>,
+    /// Proxy password for the hop that connects directly (the outermost jump host, else the target)
+    #[serde(default)]
+    proxy_secret: Option<String>,
+    /// Save `proxy_secret` to the target profile after a successful login (only without jump hosts)
+    #[serde(default)]
+    save_proxy_secret: bool,
 }
 
 impl Drop for ConnectRequest {
     fn drop(&mut self) {
         self.secret.zeroize();
+        self.proxy_secret.zeroize();
         self.jump_secrets.values_mut().for_each(Zeroize::zeroize);
     }
 }
@@ -815,6 +826,8 @@ struct Hop {
     proxy: Option<ProxyConfig>,
     profile_id: Option<String>,
     secret: Option<Zeroizing<String>>,
+    /// Typed proxy password (only the hop that connects directly uses its proxy)
+    proxy_secret: Option<Zeroizing<String>>,
     /// HOP_JUMP | HOP_TARGET
     label: &'static str,
 }
@@ -851,10 +864,12 @@ fn base64_encode(input: &[u8]) -> String {
     out
 }
 
+/// `password` is sent only with a proxy username (empty if None). Rejected proxy credentials: `PROXY_AUTH`.
 async fn connect_tcp(
     host: &str,
     port: u16,
     proxy: Option<&ProxyConfig>,
+    password: Option<&str>,
 ) -> Result<TcpStream, String> {
     let fail = |e: std::io::Error| crate::err!("err.ssh.connect", error = e);
     let Some(proxy) = proxy else {
@@ -877,13 +892,17 @@ async fn connect_tcp(
             } else {
                 format!("{host}:{port}")
             };
-            let mut req = format!("CONNECT {target} HTTP/1.1\r\nHost: {target}\r\n");
+            let mut req =
+                Zeroizing::new(format!("CONNECT {target} HTTP/1.1\r\nHost: {target}\r\n"));
             if let Some(user) = proxy.username.as_deref().filter(|u| !u.is_empty()) {
                 if user.chars().any(char::is_control) {
                     return Err("err.ssh.connect".into());
                 }
-                let encoded = base64_encode(format!("{user}:").as_bytes());
-                req.push_str(&format!("Proxy-Authorization: Basic {encoded}\r\n"));
+                let creds = Zeroizing::new(format!("{user}:{}", password.unwrap_or("")));
+                let encoded = Zeroizing::new(base64_encode(creds.as_bytes()));
+                req.push_str("Proxy-Authorization: Basic ");
+                req.push_str(&encoded);
+                req.push_str("\r\n");
             }
             req.push_str("\r\n");
             stream.write_all(req.as_bytes()).await.map_err(fail)?;
@@ -907,6 +926,9 @@ async fn connect_tcp(
             let mut parts = status_line.split_whitespace();
             let http_ver = parts.next().unwrap_or("");
             let status_code = parts.next().unwrap_or("");
+            if http_ver.starts_with("HTTP/") && status_code == "407" {
+                return Err(PROXY_AUTH.into());
+            }
             if !http_ver.starts_with("HTTP/") || status_code != "200" {
                 return Err(crate::err!(
                     "err.ssh.connect",
@@ -917,11 +939,13 @@ async fn connect_tcp(
         }
         ProxyKind::Socks5 => {
             let user = proxy.username.as_deref().filter(|u| !u.is_empty());
+            let pass = password.unwrap_or("");
             if let Some(u) = user {
-                if u.len() > 255 {
+                // RFC 1929: one length byte each
+                if u.len() > 255 || pass.len() > 255 {
                     return Err(crate::err!(
                         "err.ssh.connect",
-                        error = "SOCKS5 username too long"
+                        error = "SOCKS5 username or password too long"
                     ));
                 }
                 stream
@@ -950,21 +974,19 @@ async fn connect_tcp(
                             error = "SOCKS5 proxy requires authentication"
                         ));
                     };
-                    let mut auth_req = Vec::with_capacity(3 + u.len());
+                    let mut auth_req = Zeroizing::new(Vec::with_capacity(3 + u.len() + pass.len()));
                     auth_req.push(0x01);
                     auth_req.push(u.len() as u8);
                     auth_req.extend_from_slice(u.as_bytes());
-                    auth_req.push(0x00); // empty password
+                    auth_req.push(pass.len() as u8);
+                    auth_req.extend_from_slice(pass.as_bytes());
                     stream.write_all(&auth_req).await.map_err(fail)?;
                     stream.flush().await.map_err(fail)?;
 
                     let mut auth_reply = [0u8; 2];
                     stream.read_exact(&mut auth_reply).await.map_err(fail)?;
                     if auth_reply[0] != 0x01 || auth_reply[1] != 0x00 {
-                        return Err(crate::err!(
-                            "err.ssh.connect",
-                            error = "SOCKS5 authentication failed"
-                        ));
+                        return Err(PROXY_AUTH.into());
                     }
                 }
                 _ => {
@@ -1107,6 +1129,61 @@ impl Hop {
     async fn stored_secret(&self) -> Option<Zeroizing<String>> {
         let (id, host, user) = (&self.profile_id, &self.host, &self.username);
         stored_secret(id, Protocol::Ssh, host, self.port, user).await
+    }
+
+    /// The profile's TOTP secret for keyboard-interactive autofill; bound to host/port/user like the saved password.
+    async fn stored_totp(&self) -> Option<Zeroizing<String>> {
+        let id = self.profile_id.clone()?;
+        let (host, port, user) = (self.host.clone(), self.port, self.username.clone());
+        blocking(move || {
+            let p = profiles::get(&id)?;
+            if !secret_allowed(&p, Protocol::Ssh, &host, port, &user) {
+                return Ok(None);
+            }
+            vault::read(|d| Ok(d.totp.get(&id).map(|s| Zeroizing::new(s.0.clone()))))
+        })
+        .await
+        .ok()
+        .flatten()
+    }
+
+    /// The typed proxy password wins over the saved one (an error counts as "none saved").
+    async fn proxy_password(&self) -> Option<Zeroizing<String>> {
+        if let Some(s) = &self.proxy_secret {
+            return Some(s.clone());
+        }
+        let (id, proxy) = (self.profile_id.clone()?, self.proxy.clone()?);
+        blocking(move || profiles::proxy_secret(&id, &proxy))
+            .await
+            .ok()
+            .flatten()
+    }
+
+    /// Rejected proxy credentials ask for the proxy password like an SSH password: a prompt if none was sent,
+    /// otherwise "wrong password". Without a proxy username there is nothing to ask.
+    fn proxy_failure(&self, e: String, sent_password: bool) -> Stop {
+        let has_user = self
+            .proxy
+            .as_ref()
+            .and_then(|p| p.username.as_deref())
+            .is_some_and(|u| !u.is_empty());
+        if e != PROXY_AUTH || !has_user {
+            return e.into();
+        }
+        let (hop, jump_id) = (self.label, self.jump_id());
+        Stop::Result(if sent_password {
+            ConnectResult::AuthFailed {
+                message: e,
+                hop,
+                jump_id,
+            }
+        } else {
+            ConnectResult::NeedSecret {
+                kind: "proxyPassword",
+                hop,
+                jump_id,
+            }
+        })
     }
 
     /// The secret and key are prepared before the network connection. Second value: only
@@ -1280,12 +1357,22 @@ impl Hop {
             preferred,
             ..Default::default()
         });
+        // Only the hop that connects directly goes through its proxy.
+        let proxy_password = match (via, &self.proxy) {
+            (None, Some(_)) => self.proxy_password().await,
+            _ => None,
+        };
         let connect = async {
             let fail = |e: russh::Error| crate::err!("err.ssh.connect", error = e);
             match via {
                 None => {
-                    let stream =
-                        connect_tcp(self.host.as_str(), self.port, self.proxy.as_ref()).await?;
+                    let stream = connect_tcp(
+                        self.host.as_str(),
+                        self.port,
+                        self.proxy.as_ref(),
+                        proxy_password.as_deref().map(String::as_str),
+                    )
+                    .await?;
                     client::connect_stream(config, stream, handler)
                         .await
                         .map_err(fail)
@@ -1311,7 +1398,7 @@ impl Hop {
             Ok(Ok(h)) => h,
             Ok(Err(e)) => {
                 let Some((key, previous)) = rejected.lock().unwrap().take() else {
-                    return Err(e.into());
+                    return Err(self.proxy_failure(e, proxy_password.is_some()));
                 };
                 let (host, port) = (self.host.clone(), self.port);
                 let (algorithm, fingerprint) =
@@ -1336,7 +1423,9 @@ impl Hop {
             }
         };
 
-        let outcome = authenticate(&mut handle, &self.username, creds, asker, self.label).await;
+        let totp = self.stored_totp().await;
+        let outcome =
+            authenticate(&mut handle, &self.username, creds, totp, asker, self.label).await;
         if !matches!(outcome, Ok(None)) {
             let _ = handle.disconnect(Disconnect::ByApplication, "", "en").await;
             return Err(Stop::Result(ConnectResult::AuthFailed {
@@ -1468,6 +1557,7 @@ async fn connect(
         proxy: req.proxy.take(),
         profile_id: req.profile_id.take(),
         secret: req.secret.take().map(Zeroizing::new),
+        proxy_secret: None,
         label: HOP_TARGET,
     }
     .validated()?;
@@ -1506,12 +1596,16 @@ async fn connect(
             proxy: p.proxy,
             // A typed secret wins over the saved one (which may be the wrong one that was just rejected)
             secret: jump_secrets.remove(&id),
+            proxy_secret: None,
             profile_id: Some(id),
             label: HOP_JUMP,
         };
         jumps.push(hop.validated().map_err(Stop::Fail).map_err(on_jump)?);
     }
     jumps.reverse(); // outermost jump host first
+    let save_proxy_secret = req.save_proxy_secret && jumps.is_empty();
+    jumps.first_mut().unwrap_or(&mut target).proxy_secret =
+        req.proxy_secret.take().map(Zeroizing::new);
 
     // Secrets for all hops are prepared before touching the network (outermost to innermost, then the target).
     let mut jump_creds = Vec::with_capacity(jumps.len());
@@ -1572,6 +1666,18 @@ async fn connect(
         }
     };
 
+    if save_proxy_secret
+        && let (Some(id), Some(proxy), Some(s)) = (
+            target.profile_id.clone(),
+            target.proxy.clone(),
+            target.proxy_secret.take(),
+        )
+    {
+        let saved = blocking(move || profiles::proxy_secret_save_typed(id, &s, &proxy)).await;
+        if let Err(e) = saved {
+            eprintln!("Could not save the proxy password to the vault: {e}");
+        }
+    }
     if save_target_secret {
         save_secret(target.profile_id, to_save).await;
     }
@@ -1650,6 +1756,7 @@ async fn authenticate(
     h: &mut SshHandle,
     user: &str,
     creds: Creds,
+    totp: Option<Zeroizing<String>>,
     asker: &mut Asker,
     hop: &'static str,
 ) -> Result<Option<String>, Stop> {
@@ -1761,7 +1868,8 @@ async fn authenticate(
         {
             tried_ki = true;
             let pass = password.as_ref().map(|p| p.as_str());
-            (result, asked) = keyboard_interactive(h, user, pass, asker, hop).await?;
+            let totp = totp.as_ref().map(|t| t.as_str());
+            (result, asked) = keyboard_interactive(h, user, pass, totp, asker, hop).await?;
             continue;
         }
         return Ok(Some(if asked {
@@ -1787,12 +1895,52 @@ fn looks_like_password(prompt: &str) -> bool {
         .any(|w| p.contains(w))
 }
 
-/// If the first non-empty round has a single hidden password prompt, it is answered with the password; every other question (e.g. OTP)
-/// goes to the user. Second value: whether the user was asked.
+fn looks_like_otp(prompt: &str) -> bool {
+    let p = prompt.to_lowercase();
+    [
+        "verification code",
+        "one-time",
+        "one time",
+        "otp",
+        "token",
+        "authenticator",
+        "2fa",
+        "passcode",
+        "two-factor",
+        "two factor",
+    ]
+    .iter()
+    .any(|w| p.contains(w))
+}
+
+#[derive(Debug, PartialEq)]
+enum KiAnswer {
+    Empty,
+    Password,
+    Totp,
+    Ask,
+}
+
+/// How one keyboard-interactive round is answered. Only single-prompt rounds are filled automatically;
+/// `password` / `totp`: that value is still available for this round.
+fn ki_answer(prompts: &[Prompt], password: bool, totp: bool) -> KiAnswer {
+    match prompts {
+        [] => KiAnswer::Empty,
+        // Checked first: "One-time password:" is a code prompt, not the account password.
+        [p] if totp && looks_like_otp(&p.prompt) => KiAnswer::Totp,
+        [p] if password && !p.echo && looks_like_password(&p.prompt) => KiAnswer::Password,
+        _ => KiAnswer::Ask,
+    }
+}
+
+/// If the first non-empty round has a single hidden password prompt, it is answered with the password; a code prompt is filled
+/// once with the profile's TOTP code (a repeated prompt means it was rejected, so the user is asked); every other question goes
+/// to the user. Second value: whether anything other than the password was answered.
 async fn keyboard_interactive(
     h: &mut SshHandle,
     user: &str,
     pass: Option<&str>,
+    mut totp: Option<&str>,
     asker: &mut Asker,
     hop: &'static str,
 ) -> Result<(AuthResult, bool), Stop> {
@@ -1817,12 +1965,19 @@ async fn keyboard_interactive(
                 prompts,
             } => (name, instructions, prompts),
         };
-        let mut answers = match (pass, prompts.as_slice()) {
-            (_, []) => Zeroizing::new(Vec::new()),
-            (Some(pass), [p]) if first && !p.echo && looks_like_password(&p.prompt) => {
-                Zeroizing::new(vec![pass.to_string()])
+        let how = ki_answer(&prompts, first && pass.is_some(), totp.is_some());
+        // A TOTP round before the password prompt (code-first PAM stacks) keeps the password autofill.
+        first &= matches!(how, KiAnswer::Empty | KiAnswer::Totp);
+        // ki_answer only picks Password / Totp while that value is Some.
+        let mut answers = match how {
+            KiAnswer::Empty => Zeroizing::new(Vec::new()),
+            KiAnswer::Password => Zeroizing::new(vec![pass.unwrap_or_default().to_string()]),
+            KiAnswer::Totp => {
+                asked = true;
+                let secret = totp.take().unwrap_or_default();
+                Zeroizing::new(vec![crate::totp::generate_now(secret)?.code])
             }
-            _ => {
+            KiAnswer::Ask => {
                 asked = true;
                 let prompts = prompts
                     .into_iter()
@@ -1834,7 +1989,6 @@ async fn keyboard_interactive(
                 asker.ask(hop, name, instructions, prompts).await?
             }
         };
-        first &= answers.is_empty();
         resp =
             auth_reply(h.authenticate_keyboard_interactive_respond(std::mem::take(&mut *answers)))
                 .await?;
@@ -2284,6 +2438,49 @@ mod tests {
     use super::*;
 
     #[test]
+    fn ki_answer_fills_password_and_totp_code() {
+        let p = |text: &str, echo| Prompt {
+            prompt: text.into(),
+            echo,
+        };
+        for t in [
+            "Verification code: ",
+            "One-time password:",
+            "Enter OTP",
+            "RSA TOKEN:",
+            "Authenticator code: ",
+            "2FA code",
+            "Passcode or option (1-3): ",
+            "Two-factor code:",
+        ] {
+            assert!(looks_like_otp(t), "{t}");
+        }
+        for t in ["Password: ", "Enter passphrase for key:", "Username:"] {
+            assert!(!looks_like_otp(t), "{t}");
+        }
+        let code = [p("Verification code: ", false)];
+        assert_eq!(ki_answer(&code, true, true), KiAnswer::Totp);
+        assert_eq!(ki_answer(&[p("Token:", true)], false, true), KiAnswer::Totp);
+        // Once the code was sent (or without a secret) the prompt goes to the user.
+        assert_eq!(ki_answer(&code, true, false), KiAnswer::Ask);
+        // With a secret, a one-time password prompt gets the code, not the account password.
+        let otp_pw = [p("One-time password:", false)];
+        assert_eq!(ki_answer(&otp_pw, true, true), KiAnswer::Totp);
+        assert_eq!(ki_answer(&otp_pw, true, false), KiAnswer::Password);
+        let pw = [p("Password: ", false)];
+        assert_eq!(ki_answer(&pw, true, true), KiAnswer::Password);
+        assert_eq!(ki_answer(&pw, false, true), KiAnswer::Ask);
+        assert_eq!(
+            ki_answer(&[p("Password: ", true)], true, true),
+            KiAnswer::Ask
+        );
+        // Multi-prompt rounds are never filled automatically.
+        let both = [p("Password: ", false), p("Verification code: ", false)];
+        assert_eq!(ki_answer(&both, true, true), KiAnswer::Ask);
+        assert_eq!(ki_answer(&[], true, true), KiAnswer::Empty);
+    }
+
+    #[test]
     fn host_key_order_prefers_sha2_for_known_rsa() {
         use russh::keys::{Algorithm, EcdsaCurve};
         let defaults = russh::Preferred::default().key;
@@ -2477,7 +2674,7 @@ mod tests {
             port: addr.port(),
             username: Some("alice".into()),
         };
-        let mut stream = connect_tcp("target.example", 22, Some(&proxy))
+        let mut stream = connect_tcp("target.example", 22, Some(&proxy), None)
             .await
             .unwrap();
         let mut banner = [0u8; 14];
@@ -2505,7 +2702,7 @@ mod tests {
             username: None,
         };
         assert!(
-            connect_tcp("target.example", 22, Some(&proxy))
+            connect_tcp("target.example", 22, Some(&proxy), None)
                 .await
                 .is_err()
         );
@@ -2558,7 +2755,7 @@ mod tests {
             port: addr.port(),
             username: Some("bob".into()),
         };
-        let mut stream = connect_tcp("ssh.example", 2222, Some(&proxy))
+        let mut stream = connect_tcp("ssh.example", 2222, Some(&proxy), None)
             .await
             .unwrap();
         let mut buf = [0u8; 2];
@@ -2593,8 +2790,136 @@ mod tests {
             port: addr.port(),
             username: None,
         };
-        assert!(connect_tcp("192.0.2.1", 22, Some(&proxy)).await.is_err());
+        assert!(
+            connect_tcp("192.0.2.1", 22, Some(&proxy), None)
+                .await
+                .is_err()
+        );
         server.await.unwrap();
+    }
+
+    /// Reads one CONNECT request (headers only) and answers with `reply`.
+    async fn http_proxy_once(listener: &tokio::net::TcpListener, reply: &[u8]) -> String {
+        let (mut sock, _) = listener.accept().await.unwrap();
+        let mut req = Vec::new();
+        while !req.ends_with(b"\r\n\r\n") {
+            req.push(sock.read_u8().await.unwrap());
+        }
+        sock.write_all(reply).await.unwrap();
+        sock.flush().await.unwrap();
+        String::from_utf8(req).unwrap()
+    }
+
+    #[tokio::test]
+    async fn connect_tcp_http_proxy_password() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let proxy = ProxyConfig {
+            kind: ProxyKind::Http,
+            host: "127.0.0.1".into(),
+            port: listener.local_addr().unwrap().port(),
+            username: Some("alice".into()),
+        };
+        let server = tokio::spawn(async move {
+            let ok = http_proxy_once(&listener, b"HTTP/1.1 200 OK\r\n\r\n").await;
+            let denied =
+                http_proxy_once(&listener, b"HTTP/1.1 407 Proxy Auth Required\r\n\r\n").await;
+            (ok, denied)
+        });
+        connect_tcp("target.example", 22, Some(&proxy), Some("s3cret"))
+            .await
+            .unwrap();
+        let err = connect_tcp("target.example", 22, Some(&proxy), Some("wrong"))
+            .await
+            .unwrap_err();
+        assert_eq!(err, "err.ssh.proxyAuth");
+        let (ok, denied) = server.await.unwrap();
+        assert_eq!(
+            ok,
+            "CONNECT target.example:22 HTTP/1.1\r\nHost: target.example:22\r\n\
+             Proxy-Authorization: Basic YWxpY2U6czNjcmV0\r\n\r\n" // alice:s3cret
+        );
+        assert!(denied.contains("Proxy-Authorization: Basic YWxpY2U6d3Jvbmc=\r\n")); // alice:wrong
+    }
+
+    #[tokio::test]
+    async fn connect_tcp_socks5_proxy_password() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let proxy = ProxyConfig {
+            kind: ProxyKind::Socks5,
+            host: "127.0.0.1".into(),
+            port: listener.local_addr().unwrap().port(),
+            username: Some("alice".into()),
+        };
+        let server = tokio::spawn(async move {
+            let (mut sock, _) = listener.accept().await.unwrap();
+            let mut greet = [0u8; 4];
+            sock.read_exact(&mut greet).await.unwrap();
+            assert_eq!(greet, [0x05, 0x02, 0x00, 0x02]);
+            sock.write_all(&[0x05, 0x02]).await.unwrap();
+            // RFC 1929: VER, ULEN, UNAME, PLEN, PASSWD
+            let mut auth = [0u8; 14];
+            sock.read_exact(&mut auth).await.unwrap();
+            assert_eq!(&auth, b"\x01\x05alice\x06s3cret");
+            sock.write_all(&[0x01, 0x01]).await.unwrap(); // failure
+            sock.flush().await.unwrap();
+            listener
+        });
+        let err = connect_tcp("ssh.example", 22, Some(&proxy), Some("s3cret"))
+            .await
+            .unwrap_err();
+        assert_eq!(err, "err.ssh.proxyAuth");
+        let _listener = server.await.unwrap();
+
+        // RFC 1929 length limit: rejected before anything is sent
+        let long = "x".repeat(256);
+        let err = connect_tcp("ssh.example", 22, Some(&proxy), Some(&long))
+            .await
+            .unwrap_err();
+        assert!(err.starts_with("err.ssh.connect"), "{err}");
+    }
+
+    #[test]
+    fn proxy_auth_failure_asks_for_the_proxy_password() {
+        let hop = |username: Option<&str>| Hop {
+            host: "ssh.example".into(),
+            port: 22,
+            username: "alice".into(),
+            auth: AuthMethod::Password,
+            key_path: None,
+            cert_path: None,
+            proxy: Some(ProxyConfig {
+                kind: ProxyKind::Http,
+                host: "proxy.example".into(),
+                port: 8080,
+                username: username.map(String::from),
+            }),
+            profile_id: Some("jump-id".into()),
+            secret: None,
+            proxy_secret: None,
+            label: HOP_JUMP,
+        };
+        let json = |s: Stop| match s {
+            Stop::Result(r) => serde_json::to_value(r).unwrap(),
+            Stop::Fail(e) => serde_json::Value::String(e),
+        };
+        let with_user = hop(Some("bob"));
+        assert_eq!(
+            json(with_user.proxy_failure(PROXY_AUTH.into(), false)),
+            serde_json::json!({"status": "needSecret", "kind": "proxyPassword", "hop": "jump", "jumpId": "jump-id"})
+        );
+        assert_eq!(
+            json(with_user.proxy_failure(PROXY_AUTH.into(), true)),
+            serde_json::json!({"status": "authFailed", "message": "err.ssh.proxyAuth", "hop": "jump", "jumpId": "jump-id"})
+        );
+        // Other errors and a proxy without a username stay plain errors
+        assert_eq!(
+            json(with_user.proxy_failure("err.ssh.timeout".into(), false)),
+            "err.ssh.timeout"
+        );
+        assert_eq!(
+            json(hop(None).proxy_failure(PROXY_AUTH.into(), false)),
+            "err.ssh.proxyAuth"
+        );
     }
 
     #[test]

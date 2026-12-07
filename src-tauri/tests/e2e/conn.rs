@@ -661,3 +661,124 @@ async fn ssh_copy_id_appends_once() {
         disconnect(&c).await;
     }
 }
+
+/// SOCKS5 proxy that requires RFC 1929 username/password, then relays to the requested IPv4 address.
+async fn socks5_auth_proxy(user: &'static str, pass: &'static str) -> u16 {
+    let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = l.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        while let Ok((mut c, _)) = l.accept().await {
+            tokio::spawn(async move {
+                let mut head = [0u8; 2];
+                c.read_exact(&mut head).await?;
+                let mut methods = vec![0u8; usize::from(head[1])];
+                c.read_exact(&mut methods).await?;
+                c.write_all(&[0x05, 0x02]).await?;
+                // VER ULEN UNAME PLEN PASSWD
+                let mut auth = vec![0u8; 2];
+                c.read_exact(&mut auth).await?;
+                let mut u = vec![0u8; usize::from(auth[1])];
+                c.read_exact(&mut u).await?;
+                let mut p = vec![0u8; usize::from(c.read_u8().await?)];
+                c.read_exact(&mut p).await?;
+                let ok = u == user.as_bytes() && p == pass.as_bytes();
+                c.write_all(&[0x01, if ok { 0x00 } else { 0x01 }]).await?;
+                if !ok {
+                    return Ok(());
+                }
+                let mut req = [0u8; 10]; // VER CMD RSV ATYP=1 IPv4 PORT
+                c.read_exact(&mut req).await?;
+                let addr = SocketAddr::from((
+                    [req[4], req[5], req[6], req[7]],
+                    u16::from_be_bytes([req[8], req[9]]),
+                ));
+                let mut up = TcpStream::connect(addr).await?;
+                c.write_all(&[0x05, 0x00, 0x00, 0x01, 0, 0, 0, 0, 0, 0])
+                    .await?;
+                tokio::io::copy_bidirectional(&mut c, &mut up).await?;
+                std::io::Result::Ok(())
+            });
+        }
+    });
+    port
+}
+
+/// The proxy password is asked (needSecret), a wrong one is reported, a typed one is saved to the profile and
+/// reused; it is not sent to a proxy other than the profile's own and is dropped with the proxy.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
+async fn proxy_password_prompt_save_and_reuse() {
+    let b = in_process(Opts::default()).await;
+    let port = socks5_auth_proxy("alice", "s3cret").await;
+    let proxy = json!({"kind": "socks5", "host": "127.0.0.1", "port": port, "username": "alice"});
+    let id = save_profile(&b, None, None);
+    let mut p = profiles::get(&id).unwrap();
+    p.proxy = Some(serde_json::from_value(proxy.clone()).unwrap());
+    profiles::profile_save(p.clone()).unwrap();
+    let has_proxy_secret = || {
+        let list = serde_json::to_value(profiles::profiles_list().unwrap()).unwrap();
+        let me = list
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|x| x["id"] == id.as_str())
+            .cloned();
+        me.unwrap()["hasProxySecret"] == true
+    };
+
+    let mut r = req(&b);
+    r["profileId"] = id.clone().into();
+    r["proxy"] = proxy.clone();
+    let res = connect(&r).await;
+    assert!(
+        matches!(
+            &res,
+            Ok(ConnectResult::NeedSecret {
+                kind: "proxyPassword",
+                hop: HOP_TARGET,
+                ..
+            })
+        ),
+        "{}",
+        show(&res)
+    );
+    r["proxySecret"] = "wrong".into();
+    let res = connect(&r).await;
+    assert!(
+        matches!(&res, Ok(ConnectResult::AuthFailed { message, .. }) if message == "err.ssh.proxyAuth"),
+        "{}",
+        show(&res)
+    );
+
+    r["proxySecret"] = "s3cret".into();
+    r["saveProxySecret"] = true.into();
+    disconnect(&connect_ok(&r).await).await;
+    assert!(has_proxy_secret());
+
+    // The saved one is used without a prompt
+    r["proxySecret"] = Value::Null;
+    r["saveProxySecret"] = false.into();
+    disconnect(&connect_ok(&r).await).await;
+
+    // Not for a proxy the profile doesn't use (same server under another name)
+    let mut other = r.clone();
+    other["proxy"]["host"] = "localhost".into();
+    let res = connect(&other).await;
+    assert!(
+        matches!(
+            &res,
+            Ok(ConnectResult::NeedSecret {
+                kind: "proxyPassword",
+                ..
+            })
+        ),
+        "{}",
+        show(&res)
+    );
+
+    // Removing the proxy from the profile drops its password
+    p.proxy = None;
+    profiles::profile_save(p).unwrap();
+    assert!(!has_proxy_secret());
+    profiles::profile_delete(id).unwrap();
+}

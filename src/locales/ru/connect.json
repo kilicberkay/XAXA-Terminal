@@ -18,14 +18,17 @@
   "connect.verify": "Проверить",
   "connect.passphrase": "Парольная фраза ключа",
   "connect.password": "Пароль",
+  "connect.proxyPassword": "Пароль прокси",
   "connect.jumpTitle": "Промежуточный хост: {target}",
   "connect.enterPassphrase": "Введите парольную фразу закрытого ключа для <code>{target}</code>.",
   "connect.enterPassword": "Введите пароль для <code>{target}</code>.",
+  "connect.enterProxyPassword": "Введите пароль прокси для <code>{target}</code>.",
   "connect.viaJump": "Целевой сервер доступен через этот промежуточный хост.",
   "connect.saveToVault": "Сохранить в хранилище",
   "connect.connect": "Подключиться",
   "connect.copyFingerprint": "Копировать отпечаток",
   "connect.tlsCertTitle": "Недоверенный TLS-сертификат",
   "connect.tlsCertBody": "Не удалось проверить TLS-сертификат для {host} (самоподписанный или недействительный). Всё равно подключиться?",
-  "connect.tlsCertAccept": "Доверять и подключиться"
+  "connect.tlsCertAccept": "Доверять и подключиться",
+  "connect.fillTotp": "Подставить код TOTP"
 }

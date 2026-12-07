@@ -18,14 +18,17 @@
   "connect.verify": "Verifikasi",
   "connect.passphrase": "Frasa sandi kunci",
   "connect.password": "Kata sandi",
+  "connect.proxyPassword": "Kata sandi proxy",
   "connect.jumpTitle": "Host lompat: {target}",
   "connect.enterPassphrase": "Masukkan frasa sandi kunci privat untuk <code>{target}</code>.",
   "connect.enterPassword": "Masukkan kata sandi untuk <code>{target}</code>.",
+  "connect.enterProxyPassword": "Masukkan kata sandi proxy untuk <code>{target}</code>.",
   "connect.viaJump": "Server tujuan dijangkau melalui jump host ini.",
   "connect.saveToVault": "Simpan ke brankas",
   "connect.connect": "Sambungkan",
   "connect.copyFingerprint": "Salin sidik jari",
   "connect.tlsCertTitle": "Sertifikat TLS tidak tepercaya",
   "connect.tlsCertBody": "Sertifikat TLS untuk {host} tidak dapat diverifikasi (ditandatangani sendiri atau tidak valid). Tetap sambungkan?",
-  "connect.tlsCertAccept": "Percayai dan sambungkan"
+  "connect.tlsCertAccept": "Percayai dan sambungkan",
+  "connect.fillTotp": "Isi kode TOTP"
 }

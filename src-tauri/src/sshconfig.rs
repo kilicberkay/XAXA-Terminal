@@ -4,11 +4,18 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 use tauri::{AppHandle, Manager};
 
+use crate::forward::{ForwardKind, ForwardSpec};
 use crate::types::CmdResult;
 
 const MAX_INCLUDE_DEPTH: usize = 5;
 /// Each alias is resolved against every block: the cap keeps a huge config from costing quadratic time.
 const MAX_ALIASES: usize = 2000;
+/// Same limit as profile validation.
+const MAX_TUNNELS: usize = 20;
+
+const SKIP_PROXY_COMMAND: &str = "proxyCommand";
+const SKIP_FORWARD_UNSUPPORTED: &str = "forwardUnsupported";
+const SKIP_FORWARD_INVALID: &str = "forwardInvalid";
 
 #[derive(Serialize, Clone, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -18,8 +25,14 @@ pub struct SshConfigHost {
     pub port: u16,
     pub username: Option<String>,
     pub key_path: Option<String>,
-    /// Raw ProxyJump value (except `none`); linking it to a profile happens in the UI.
+    /// Raw ProxyJump value (except `none`) or one mapped from an `ssh -W %h:%p` ProxyCommand;
+    /// linking it to a profile happens in the UI.
     pub proxy_jump: Option<String>,
+    /// LocalForward / RemoteForward / DynamicForward lines as saved profile tunnels.
+    pub tunnels: Vec<ForwardSpec>,
+    /// Settings not imported, one reason per line: [`SKIP_PROXY_COMMAND`], [`SKIP_FORWARD_UNSUPPORTED`]
+    /// or [`SKIP_FORWARD_INVALID`]; the UI translates them.
+    pub skipped: Vec<&'static str>,
 }
 
 #[tauri::command]
@@ -63,7 +76,7 @@ fn read_config(home: &Path) -> CmdResult<Vec<SshConfigHost>> {
 /// Settings block: every pattern list in `conds` must match (AND for nested Include context).
 struct Block {
     conds: Vec<Vec<String>>,
-    opts: Vec<(String, String)>,
+    opts: Vec<(String, Vec<String>)>,
 }
 
 struct Parser<'a> {
@@ -156,8 +169,8 @@ impl Parser<'_> {
                     });
                 }
                 _ => {
-                    if let (Some(v), Some(b)) = (args.into_iter().next(), self.blocks.last_mut()) {
-                        b.opts.push((key, v));
+                    if let (false, Some(b)) = (args.is_empty(), self.blocks.last_mut()) {
+                        b.opts.push((key, args));
                     }
                 }
             }
@@ -234,14 +247,13 @@ impl Parser<'_> {
 
     /// Like OpenSSH: the first value found in matching blocks, in file order, wins.
     fn resolve(&self, alias: &str) -> Option<SshConfigHost> {
-        let get = |key: &str| {
+        let opts = || {
             self.blocks
                 .iter()
                 .filter(|b| b.conds.iter().all(|c| host_matches(c, alias)))
                 .flat_map(|b| &b.opts)
-                .find(|(k, _)| k == key)
-                .map(|(_, v)| v.clone())
         };
+        let get = |key: &str| opts().find(|(k, _)| k == key).map(|(_, v)| v[0].clone());
         // %% is split off first: "%%h" stays a literal "%h".
         let host = get("hostname").map_or_else(
             || alias.to_string(),
@@ -283,7 +295,35 @@ impl Parser<'_> {
             .map(|f| expand_tilde(&f, self.home).to_string_lossy().into_owned())
             // Reading a UNC key path makes Windows authenticate to that server (NTLM hash leak).
             .filter(|f| !crate::profiles::is_unc_path(f));
-        let proxy_jump = get("proxyjump").filter(|v| !v.eq_ignore_ascii_case("none"));
+        let mut skipped = Vec::new();
+        // Like OpenSSH: ProxyJump and ProxyCommand exclude each other and the first one set wins (`none` too).
+        let proxy_jump = match opts().find(|(k, _)| k == "proxyjump" || k == "proxycommand") {
+            Some((k, v)) if k == "proxyjump" => Some(v[0].clone()),
+            Some((_, v)) => proxy_command_jump(v).or_else(|| {
+                skipped.push(SKIP_PROXY_COMMAND);
+                None
+            }),
+            None => None,
+        }
+        .filter(|v| !v.eq_ignore_ascii_case("none"));
+        let mut tunnels: Vec<ForwardSpec> = Vec::new();
+        if !get("clearallforwardings").is_some_and(|v| v.eq_ignore_ascii_case("yes")) {
+            for (k, v) in opts() {
+                let kind = match k.as_str() {
+                    "localforward" => ForwardKind::Local,
+                    "remoteforward" => ForwardKind::Remote,
+                    "dynamicforward" => ForwardKind::Dynamic,
+                    _ => continue,
+                };
+                match parse_forward(kind, v) {
+                    // OpenSSH drops exact duplicates (e.g. the same line under `Host x` and `Host *`).
+                    Ok(t) if tunnels.contains(&t) => {}
+                    Ok(_) if tunnels.len() >= MAX_TUNNELS => skipped.push(SKIP_FORWARD_UNSUPPORTED),
+                    Ok(t) => tunnels.push(t),
+                    Err(reason) => skipped.push(reason),
+                }
+            }
+        }
         Some(SshConfigHost {
             alias: alias.to_string(),
             host,
@@ -291,8 +331,185 @@ impl Parser<'_> {
             username,
             key_path,
             proxy_jump,
+            tunnels,
+            skipped,
         })
     }
+}
+
+/// ProxyCommand as a ProxyJump value: `[user@]host[:port]` from `[exec] ssh [-q] [-x] [-T] [-p port]
+/// [-l user] -W %h:%p [user@]host` (options in any order, grouped or attached like getopt); `none` is
+/// returned as is. None for any other command.
+fn proxy_command_jump(args: &[String]) -> Option<String> {
+    if let [v] = args
+        && v.eq_ignore_ascii_case("none")
+    {
+        return Some(v.clone());
+    }
+    let args = args.strip_prefix(&["exec".to_string()]).unwrap_or(args);
+    let (prog, rest) = args.split_first()?;
+    let name = prog.rsplit(['/', '\\']).next()?;
+    if !name.eq_ignore_ascii_case("ssh") && !name.eq_ignore_ascii_case("ssh.exe") {
+        return None;
+    }
+    let (mut target, mut port, mut user, mut dest) = (None, None, None, None);
+    let mut it = rest.iter();
+    while let Some(a) = it.next() {
+        let Some(flags) = a.strip_prefix('-').filter(|f| !f.is_empty()) else {
+            // A second operand would be a remote command (`ssh bastion nc %h %p`).
+            if dest.replace(a.as_str()).is_some() {
+                return None;
+            }
+            continue;
+        };
+        for (i, c) in flags.char_indices() {
+            if matches!(c, 'q' | 'x' | 'T') {
+                continue;
+            }
+            let attached = &flags[i + c.len_utf8()..];
+            let value = if attached.is_empty() {
+                it.next()?.as_str()
+            } else {
+                attached
+            };
+            match c {
+                'W' => target = Some(value),
+                'p' => port = Some(value.parse::<u16>().ok().filter(|p| *p > 0)?),
+                'l' => user = Some(value),
+                _ => return None,
+            }
+            break;
+        }
+    }
+    if !matches!(target, Some("%h:%p" | "[%h]:%p")) {
+        return None;
+    }
+    let (dest_user, host) = match dest?.rsplit_once('@') {
+        Some((u, h)) => (Some(u), h),
+        None => (None, dest?),
+    };
+    // `-l` wins over `user@`, as in ssh(1).
+    let user = user.or(dest_user);
+    // Tokens and shell syntax (`%r`, `$VAR`, `;`...) are not resolved here: such a command is not mapped.
+    const SHELL: [char; 10] = ['%', '$', ';', '|', '&', '<', '>', '(', ')', '`'];
+    let bad_user = |u: &str| {
+        u.is_empty()
+            || u.contains(SHELL)
+            || u.contains([',', '@', ':'])
+            || u.contains(char::is_whitespace)
+    };
+    let ipv6 = host.parse::<std::net::Ipv6Addr>().is_ok();
+    if !crate::ssh::valid_host(host)
+        || host.contains(SHELL)
+        || (host.contains(':') && !ipv6)
+        || user.is_some_and(bad_user)
+    {
+        return None;
+    }
+    let host = if ipv6 {
+        format!("[{host}]")
+    } else {
+        host.to_string()
+    };
+    let user = user.map_or_else(String::new, |u| format!("{u}@"));
+    let port = port.map_or_else(String::new, |p| format!(":{p}"));
+    Some(format!("{user}{host}{port}"))
+}
+
+/// One `LocalForward` / `RemoteForward` / `DynamicForward` line, parsed like OpenSSH `parse_forward`:
+/// the two arguments are joined with `:`, `[...]` fields are literal (IPv6), `\` escapes a character, and
+/// a field with `/` is a unix socket path (unsupported; OpenSSH reads `host/port` as a path too).
+fn parse_forward(kind: ForwardKind, args: &[String]) -> Result<ForwardSpec, &'static str> {
+    let (spec, dynamic) = match (kind, args) {
+        // RemoteForward with only a port is a reverse SOCKS proxy.
+        (ForwardKind::Dynamic | ForwardKind::Remote, [a]) => (a.clone(), true),
+        (ForwardKind::Local | ForwardKind::Remote, [a, b]) => (format!("{a}:{b}"), false),
+        _ => return Err(SKIP_FORWARD_INVALID),
+    };
+    let fields = forward_fields(&spec).ok_or(SKIP_FORWARD_INVALID)?;
+    if fields.iter().any(|(_, path)| *path) {
+        return Err(SKIP_FORWARD_UNSUPPORTED);
+    }
+    let f: Vec<&str> = fields.iter().map(|(s, _)| s.as_str()).collect();
+    let (bind, bind_port, dest) = match (dynamic, f.as_slice()) {
+        (true, [p]) => (None, *p, None),
+        (true, [b, p]) => (Some(*b), *p, None),
+        (false, [p, h, dp]) => (None, *p, Some((*h, *dp))),
+        (false, [b, p, h, dp]) => (Some(*b), *p, Some((*h, *dp))),
+        _ => return Err(SKIP_FORWARD_INVALID),
+    };
+    if dynamic && kind == ForwardKind::Remote {
+        return Err(SKIP_FORWARD_UNSUPPORTED);
+    }
+    // Port 0 (a server-chosen -R port) is not accepted by the tunnel form either.
+    let port = |p: &str| {
+        p.parse::<u16>()
+            .ok()
+            .filter(|p| *p > 0)
+            .map(u32::from)
+            .ok_or(SKIP_FORWARD_INVALID)
+    };
+    // As in OpenSSH: no address = loopback (GatewayPorts is not read), `*` or empty = all interfaces.
+    let bind_ip = match bind {
+        None => std::net::IpAddr::from([127, 0, 0, 1]),
+        Some("" | "*") => std::net::IpAddr::from([0, 0, 0, 0]),
+        Some(h) => crate::forward::parse_bind_host(h).ok_or(SKIP_FORWARD_INVALID)?,
+    };
+    // SOCKS only on loopback: the same rule as the tunnel form and forward_start.
+    if kind == ForwardKind::Dynamic && !bind_ip.is_loopback() {
+        return Err(SKIP_FORWARD_UNSUPPORTED);
+    }
+    let (dest_host, dest_port) = match dest {
+        Some((h, p)) if crate::ssh::valid_host(h) => (Some(h.to_string()), Some(port(p)?)),
+        Some(_) => return Err(SKIP_FORWARD_INVALID),
+        None => (None, None),
+    };
+    Ok(ForwardSpec {
+        kind,
+        bind_host: bind_ip.to_string(),
+        bind_port: port(bind_port)?,
+        dest_host,
+        dest_port,
+    })
+}
+
+/// OpenSSH `parse_fwd_field` over a whole spec: at most 4 `(text, is_path)` fields.
+fn forward_fields(spec: &str) -> Option<Vec<(String, bool)>> {
+    let mut out = Vec::new();
+    let mut chars = spec.trim_start().chars().peekable();
+    while chars.peek().is_some() {
+        if out.len() == 4 {
+            return None;
+        }
+        let (mut field, mut path) = (String::new(), false);
+        if chars.next_if_eq(&'[').is_some() {
+            loop {
+                match chars.next()? {
+                    ']' => break,
+                    c => {
+                        path |= c == '/';
+                        field.push(c);
+                    }
+                }
+            }
+            if !matches!(chars.next(), None | Some(':')) {
+                return None;
+            }
+        } else {
+            while let Some(c) = chars.next() {
+                match c {
+                    '\\' => field.push(chars.next()?),
+                    ':' => break,
+                    c => {
+                        path |= c == '/';
+                        field.push(c);
+                    }
+                }
+            }
+        }
+        out.push((field, path));
+    }
+    Some(out)
 }
 
 /// `Key value` or `Key=value`; quoted values and comments.
@@ -808,11 +1025,257 @@ Host *
             username: None,
             key_path: Some("k".into()),
             proxy_jump: Some("b".into()),
+            tunnels: vec![ForwardSpec {
+                kind: ForwardKind::Dynamic,
+                bind_host: "127.0.0.1".into(),
+                bind_port: 1080,
+                dest_host: None,
+                dest_port: None,
+            }],
+            skipped: vec![SKIP_PROXY_COMMAND],
         };
+        let v = serde_json::to_value(h).unwrap();
         assert_eq!(
-            serde_json::to_value(h).unwrap(),
-            serde_json::json!({"alias": "a", "host": "h", "port": 22, "username": null, "keyPath": "k", "proxyJump": "b"})
+            v,
+            serde_json::json!({"alias": "a", "host": "h", "port": 22, "username": null, "keyPath": "k", "proxyJump": "b",
+                "tunnels": [{"kind": "dynamic", "bindHost": "127.0.0.1", "bindPort": 1080, "destHost": null, "destPort": null}],
+                "skipped": ["proxyCommand"]})
         );
+        crate::types::api_ts::assert_matches("SshConfigHost", &v);
+        crate::types::api_ts::assert_matches("ForwardSpec", &v["tunnels"][0]);
+        assert_eq!(
+            crate::types::api_ts::union("SshConfigSkip"),
+            [
+                SKIP_PROXY_COMMAND,
+                SKIP_FORWARD_UNSUPPORTED,
+                SKIP_FORWARD_INVALID
+            ]
+        );
+    }
+
+    const FORWARD_FIXTURE: &str = r#"
+Host fwd
+  LocalForward 8080 db.internal:5432
+  LocalForward 192.0.2.10:8081 localhost:80
+  LocalForward *:8082 localhost:80
+  LocalForward :8083 localhost:80
+  LocalForward [::1]:8084 [2001:db8::5]:443
+  LocalForward localhost:8085 web:80
+  LocalForward=8086 "web:80"
+  LocalForward 8087 we\:b:80
+  RemoteForward 9000 localhost:3000
+  RemoteForward *:9001 192.0.2.20:3001
+  RemoteForward [::]:9002 localhost:3002
+  DynamicForward 1080
+  DynamicForward [::1]:1081
+  DynamicForward localhost:1082
+  # Unix sockets, reverse SOCKS and a non-loopback SOCKS proxy are not supported
+  LocalForward /tmp/l.sock /run/r.sock
+  LocalForward 8090 /var/run/docker.sock
+  RemoteForward [/tmp/r.sock] localhost:80
+  LocalForward 8091 web/80
+  RemoteForward 9100
+  DynamicForward 0.0.0.0:1083
+  DynamicForward *:1084
+  # Invalid
+  LocalForward 8092
+  LocalForward 70000 web:80
+  LocalForward 8093 web:0
+  RemoteForward 0 web:80
+  LocalForward 8094 web:80 extra
+  LocalForward bind.example:8095 web:80
+  LocalForward 8096 "bad host:80"
+  LocalForward [::1:8097 web:80
+  LocalForward 1:2:3:8098 web:80
+  DynamicForward http
+Host fwd other
+  # The same line again in a later matching block is dropped like in OpenSSH
+  LocalForward 8080 db.internal:5432
+  RemoteForward 9200 localhost:22
+Host *
+  DynamicForward 1090
+"#;
+
+    fn tunnel(kind: ForwardKind, bind: &str, port: u32, dest: Option<(&str, u32)>) -> ForwardSpec {
+        ForwardSpec {
+            kind,
+            bind_host: bind.into(),
+            bind_port: port,
+            dest_host: dest.map(|d| d.0.into()),
+            dest_port: dest.map(|d| d.1),
+        }
+    }
+
+    #[test]
+    fn forwards_from_fixture() {
+        use ForwardKind::{Dynamic as D, Local as L, Remote as R};
+        let list = parse(FORWARD_FIXTURE);
+        assert_eq!(aliases(&list), ["fwd", "other"]);
+        let fwd = by_alias(&list, "fwd");
+        assert_eq!(
+            fwd.tunnels,
+            [
+                tunnel(L, "127.0.0.1", 8080, Some(("db.internal", 5432))),
+                tunnel(L, "192.0.2.10", 8081, Some(("localhost", 80))),
+                tunnel(L, "0.0.0.0", 8082, Some(("localhost", 80))),
+                tunnel(L, "0.0.0.0", 8083, Some(("localhost", 80))),
+                tunnel(L, "::1", 8084, Some(("2001:db8::5", 443))),
+                tunnel(L, "127.0.0.1", 8085, Some(("web", 80))),
+                tunnel(L, "127.0.0.1", 8086, Some(("web", 80))),
+                tunnel(L, "127.0.0.1", 8087, Some(("we:b", 80))),
+                tunnel(R, "127.0.0.1", 9000, Some(("localhost", 3000))),
+                tunnel(R, "0.0.0.0", 9001, Some(("192.0.2.20", 3001))),
+                tunnel(R, "::", 9002, Some(("localhost", 3002))),
+                tunnel(D, "127.0.0.1", 1080, None),
+                tunnel(D, "::1", 1081, None),
+                tunnel(D, "127.0.0.1", 1082, None),
+                tunnel(R, "127.0.0.1", 9200, Some(("localhost", 22))),
+                tunnel(D, "127.0.0.1", 1090, None),
+            ]
+        );
+        assert_eq!(
+            fwd.skipped,
+            [
+                [SKIP_FORWARD_UNSUPPORTED; 7].as_slice(),
+                &[SKIP_FORWARD_INVALID; 10]
+            ]
+            .concat()
+        );
+        // The imported tunnels pass the same validation as tunnels saved from the UI.
+        let mut profile: crate::profiles::ProfileInput = serde_json::from_value(serde_json::json!({
+            "id": "", "name": "fwd", "group": null, "host": "fwd", "port": 22, "username": "alice",
+            "auth": "agent", "keyPath": null, "tunnels": fwd.tunnels,
+        }))
+        .unwrap();
+        crate::profiles::validate(&mut profile).unwrap();
+        let other = by_alias(&list, "other");
+        assert_eq!(
+            other.tunnels,
+            [
+                tunnel(L, "127.0.0.1", 8080, Some(("db.internal", 5432))),
+                tunnel(R, "127.0.0.1", 9200, Some(("localhost", 22))),
+                tunnel(D, "127.0.0.1", 1090, None),
+            ]
+        );
+        assert!(other.skipped.is_empty());
+    }
+
+    #[test]
+    fn forward_limit_clear_all_include_and_match() {
+        let many: String = (0..MAX_TUNNELS + 2)
+            .map(|i| format!("  DynamicForward {}\n", 2000 + i))
+            .collect();
+        let list = parse(&format!(
+            "Host many\n{many}Host cleared\n  ClearAllForwardings yes\n  LocalForward 1 a:1\n"
+        ));
+        let many = by_alias(&list, "many");
+        assert_eq!(
+            (many.tunnels.len(), many.skipped.as_slice()),
+            (MAX_TUNNELS, [SKIP_FORWARD_UNSUPPORTED; 2].as_slice())
+        );
+        assert!(by_alias(&list, "cleared").tunnels.is_empty());
+
+        // Forwards in an included file apply like its other settings (conditionally inside a Host block);
+        // an unsupported Match block adds none (skipped like every other setting in it), `Match all` applies.
+        let t = temp_home();
+        let w = |name: &str, text: &str| std::fs::write(t.0.join(".ssh").join(name), text).unwrap();
+        w(
+            "top.conf",
+            "Host inc\n  RemoteForward 9000 localhost:3000\n",
+        );
+        w("a.conf", "LocalForward 8080 db:5432\n");
+        let text = "Include top.conf\nHost a\n  Include a.conf\nMatch host a\n  LocalForward 1 b:1\nMatch all\n  DynamicForward 1080\n";
+        let list = parse_config(text, &t.0, None);
+        assert_eq!(aliases(&list), ["inc", "a"]);
+        use ForwardKind::{Dynamic as D, Local as L, Remote as R};
+        assert_eq!(
+            by_alias(&list, "a").tunnels,
+            [
+                tunnel(L, "127.0.0.1", 8080, Some(("db", 5432))),
+                tunnel(D, "127.0.0.1", 1080, None),
+            ]
+        );
+        assert_eq!(
+            by_alias(&list, "inc").tunnels,
+            [
+                tunnel(R, "127.0.0.1", 9000, Some(("localhost", 3000))),
+                tunnel(D, "127.0.0.1", 1080, None),
+            ]
+        );
+    }
+
+    #[test]
+    fn proxy_command_to_jump() {
+        let jump =
+            |cmd: &str| proxy_command_jump(&split_line(&format!("ProxyCommand {cmd}")).unwrap().1);
+        let ok = |cmd: &str, want: &str| assert_eq!(jump(cmd), Some(want.into()), "{cmd}");
+        ok("ssh -W %h:%p bastion", "bastion");
+        ok(
+            "ssh -W [%h]:%p alice@bastion.example",
+            "alice@bastion.example",
+        );
+        ok(
+            "ssh -q -x -T -W %h:%p -p 2222 -l alice 192.0.2.1",
+            "alice@192.0.2.1:2222",
+        );
+        ok("/usr/bin/ssh -qxT -p2222 -W%h:%p bastion", "bastion:2222");
+        ok("exec ssh bastion -W %h:%p", "bastion");
+        ok("ssh -W \"%h:%p\" -l bob alice@bastion", "bob@bastion");
+        ok(
+            "C:\\Windows\\System32\\OpenSSH\\ssh.exe -W %h:%p bastion",
+            "bastion",
+        );
+        ok(
+            "ssh -W %h:%p -p 22 alice@2001:db8::1",
+            "alice@[2001:db8::1]:22",
+        );
+        ok("none", "none");
+        for bad in [
+            "nc -X connect -x proxy.example:3128 %h %p",
+            "socat - PROXY:proxy.example:%h:%p,proxyport=3128",
+            "connect-proxy -H proxy.example:3128 %h %p",
+            "sh -c \"aws ssm start-session --target %h\"",
+            "ssh bastion nc %h %p",
+            "ssh -W %h:%p",
+            "ssh -W %h:22 bastion",
+            "ssh -W %h:%p -J hop bastion",
+            "ssh -W %h:%p -i ~/.ssh/id bastion",
+            "ssh -W %h:%p -o Port=2222 bastion",
+            "ssh -W %h:%p -p 0 bastion",
+            "ssh -W %h:%p -p",
+            "ssh -W %h:%p %r@bastion",
+            "ssh -W %h:%p bastion; touch /tmp/x",
+            "ssh -W %h:%p $BASTION",
+            "ssh -W %h:%p bad,host",
+            "ssh -W %h:%p @bastion",
+            "sshpass -p x ssh -W %h:%p bastion",
+        ] {
+            assert_eq!(jump(bad), None, "{bad}");
+        }
+
+        let host = |text: &str| parse(text).remove(0);
+        let h = host("Host x\n  ProxyCommand ssh -W %h:%p -l alice bastion\n");
+        assert_eq!(
+            (h.proxy_jump.as_deref(), h.skipped.as_slice()),
+            (Some("alice@bastion"), [].as_slice())
+        );
+        // Unsupported: the host is imported without a jump host and the reason is reported.
+        let h = host("Host x\n  ProxyCommand nc -X 5 -x proxy.example:1080 %h %p\n  User alice\n");
+        assert_eq!(
+            (h.proxy_jump, h.username.as_deref(), h.skipped.as_slice()),
+            (None, Some("alice"), [SKIP_PROXY_COMMAND].as_slice())
+        );
+        // The first of ProxyJump / ProxyCommand wins, `none` included (OpenSSH semantics).
+        let h = host(
+            "Host x\n  ProxyJump a\n  ProxyCommand nc %h %p\nHost *\n  ProxyCommand ssh -W %h:%p b\n",
+        );
+        assert_eq!((h.proxy_jump.as_deref(), h.skipped.len()), (Some("a"), 0));
+        let h = host("Host x\n  ProxyCommand ssh -W %h:%p b\n  ProxyJump a\n");
+        assert_eq!(h.proxy_jump.as_deref(), Some("b"));
+        let h = host("Host x\n  ProxyCommand none\nHost *\n  ProxyJump a\n");
+        assert_eq!((h.proxy_jump, h.skipped.len()), (None, 0));
+        let h = host("Host x\n  ProxyJump none\nHost *\n  ProxyCommand nc %h %p\n");
+        assert_eq!((h.proxy_jump, h.skipped.len()), (None, 0));
     }
 
     #[test]

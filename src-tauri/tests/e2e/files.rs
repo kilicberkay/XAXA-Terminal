@@ -2,7 +2,7 @@
 //! text limits, rename/delete, concurrent transfers and external editor upload.
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Instant;
 
 use super::server::{DENIED, Gate, GateAt};
@@ -50,11 +50,9 @@ async fn ftp_successful_transfers_keep_control_connection() {
     ftp_download_fixture(FtpDownloadEnd::Success).await;
 }
 
-/// When the server firewall blocks passive data ports (PASV port refused) the session switches to active mode (PORT);
-/// the listing succeeds, the session stays open and later commands use active mode directly.
-#[tokio::test(flavor = "multi_thread")]
-#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
-async fn ftp_falls_back_to_active_when_passive_port_is_blocked() {
+/// FTP server whose firewall blocks passive data ports (PASV answers a port nobody listens on); LIST works over PORT.
+/// Connects with `ftp_active`, lists "/" twice and returns the commands the server received.
+async fn list_with_blocked_passive_ports(ftp_active: bool) -> Vec<String> {
     let control = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
     let server_port = control.local_addr().unwrap().port();
     let seen = Arc::new(Mutex::new(Vec::<String>::new()));
@@ -118,7 +116,7 @@ async fn ftp_falls_back_to_active_when_passive_port_is_blocked() {
     }
     let request = serde_json::from_value(json!({
         "host": "127.0.0.1", "port": server_port, "protocol": "ftp",
-        "username": "xaxa", "secret": "test-password", "saveSecret": false
+        "username": "xaxa", "secret": "test-password", "saveSecret": false, "ftpActive": ftp_active
     }))
     .unwrap();
     let conn = ftp::ftp_connect(app().clone(), app().state(), request)
@@ -133,14 +131,31 @@ async fn ftp_falls_back_to_active_when_passive_port_is_blocked() {
             ["a.txt"]
         );
     }
-    let cmds = seen.lock().unwrap().clone();
+    ftp::ftp_disconnect(app().state(), conn).await.unwrap();
+    seen.lock().unwrap().clone()
+}
+
+/// When the server firewall blocks passive data ports (PASV port refused) the session switches to active mode (PORT);
+/// the listing succeeds, the session stays open and later commands use active mode directly.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
+async fn ftp_falls_back_to_active_when_passive_port_is_blocked() {
+    let cmds = list_with_blocked_passive_ports(false).await;
     let count = |c: &str| cmds.iter().filter(|x| *x == c).count();
     assert_eq!(count("PASV"), 1, "{cmds:?}");
     // The liveness check before switching: PASV, NOOP, PORT (keep-alive NOOPs may follow later).
     let pasv = cmds.iter().position(|c| c == "PASV").unwrap();
     assert_eq!(cmds[pasv + 1..pasv + 3], ["NOOP", "PORT"], "{cmds:?}");
     assert_eq!(count("PORT"), 2, "{cmds:?}");
-    ftp::ftp_disconnect(app().state(), conn).await.unwrap();
+}
+
+/// A profile set to active mode never tries passive mode, so there is no wait for a blocked passive port.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
+async fn ftp_active_profile_starts_in_active_mode() {
+    let cmds = list_with_blocked_passive_ports(true).await;
+    let count = |c: &str| cmds.iter().filter(|x| *x == c).count();
+    assert_eq!((count("PASV"), count("PORT")), (0, 2), "{cmds:?}");
 }
 
 async fn ftp_download_fixture(end: FtpDownloadEnd) {
@@ -258,6 +273,7 @@ async fn ftp_download_fixture(end: FtpDownloadEnd) {
                 "/source.txt".into(),
                 dest,
                 id.into(),
+                false,
                 None,
             )
             .await
@@ -280,6 +296,7 @@ async fn ftp_download_fixture(end: FtpDownloadEnd) {
                 dest.to_string_lossy().into_owned(),
                 "/target.txt".into(),
                 "ftp-normal".into(),
+                false,
                 None,
             ),
         )
@@ -367,6 +384,8 @@ struct MemFtp {
     log: Arc<Mutex<Vec<String>>>,
     /// Bumping it makes every connection opened before answer its next command with 421 and close (an idle timeout).
     generation: Arc<AtomicUsize>,
+    /// Refuse REST and APPE (502), like a server without resume support.
+    no_resume: Arc<AtomicBool>,
 }
 
 impl MemFtp {
@@ -378,19 +397,24 @@ impl MemFtp {
 
 /// Like vsftpd, a plain LIST hides dotfiles (`LIST -a` shows them). With `mlsd` the server advertises MLST in FEAT and
 /// serves MLSD instead. A name containing U+FFFD stands for a legacy-codepage name the client decoded lossily: the
-/// server cannot find it (550).
+/// server cannot find it (550). The first RETR of a path containing "half" sends half of the file and the first STOR
+/// stores the first `HALF_UPLOAD` bytes, then both hang (an interrupted transfer); later ones run normally.
 async fn mem_ftp_server(fs: MemFs, mlsd: bool) -> MemFtp {
     let control = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
     let server = MemFtp {
         port: control.local_addr().unwrap().port(),
         log: Arc::default(),
         generation: Arc::default(),
+        no_resume: Arc::default(),
     };
     let (log, generation) = (server.log.clone(), server.generation.clone());
+    let no_resume = server.no_resume.clone();
+    let halted = Arc::new(Mutex::new(std::collections::HashSet::new()));
     tokio::spawn(async move {
         loop {
             let (stream, _) = control.accept().await.unwrap();
             let (fs, log, generation) = (fs.clone(), log.clone(), generation.clone());
+            let (no_resume, halted) = (no_resume.clone(), halted.clone());
             let born = generation.load(Ordering::SeqCst);
             tokio::spawn(async move {
                 let (rx, mut tx) = stream.into_split();
@@ -398,6 +422,7 @@ async fn mem_ftp_server(fs: MemFs, mlsd: bool) -> MemFtp {
                 let mut commands = BufReader::new(rx).lines();
                 let mut data_listener: Option<TcpListener> = None;
                 let mut cwd = "/".to_string();
+                let mut rest = 0usize;
                 let mut _stalled = None;
                 while let Ok(Some(line)) = commands.next_line().await {
                     log.lock().unwrap().push(line.clone());
@@ -450,6 +475,16 @@ async fn mem_ftp_server(fs: MemFs, mlsd: bool) -> MemFtp {
                             Some(Some(bytes)) => format!("213 {}\r\n", bytes.len()),
                             _ => "550 Not found\r\n".into(),
                         },
+                        "MDTM" if matches!(fs.lock().unwrap().get(&arg), Some(Some(_))) => {
+                            "213 20240101000000\r\n".into()
+                        }
+                        "REST" | "APPE" if no_resume.load(Ordering::SeqCst) => {
+                            "502 Not implemented\r\n".into()
+                        }
+                        "REST" => {
+                            rest = arg.parse().unwrap();
+                            "350 Restarting\r\n".into()
+                        }
                         "PASV" => {
                             let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
                             let [high, low] = listener.local_addr().unwrap().port().to_be_bytes();
@@ -475,17 +510,43 @@ async fn mem_ftp_server(fs: MemFs, mlsd: bool) -> MemFtp {
                             _stalled = Some(data);
                             continue;
                         }
-                        "LIST" | "MLSD" | "RETR" | "STOR" => {
+                        // The first transfer of a "half" file stops halfway and hangs.
+                        "RETR" | "STOR"
+                            if arg.contains("half")
+                                && halted.lock().unwrap().insert(arg.clone()) =>
+                        {
                             tx.write_all(b"150 Data\r\n").await.unwrap();
                             let (mut data, _) =
                                 data_listener.take().unwrap().accept().await.unwrap();
-                            if cmd == "STOR" {
+                            if cmd == "RETR" {
+                                let bytes = fs.lock().unwrap()[&arg].clone().unwrap();
+                                data.write_all(&bytes[..bytes.len() / 2]).await.unwrap();
+                            } else {
+                                let mut bytes = vec![0; HALF_UPLOAD];
+                                data.read_exact(&mut bytes).await.unwrap();
+                                fs.lock().unwrap().insert(arg, Some(bytes));
+                            }
+                            _stalled = Some(data);
+                            continue;
+                        }
+                        "LIST" | "MLSD" | "RETR" | "STOR" | "APPE" => {
+                            tx.write_all(b"150 Data\r\n").await.unwrap();
+                            let (mut data, _) =
+                                data_listener.take().unwrap().accept().await.unwrap();
+                            let offset = std::mem::take(&mut rest);
+                            if cmd == "STOR" || cmd == "APPE" {
                                 let mut bytes = Vec::new();
                                 data.read_to_end(&mut bytes).await.unwrap();
-                                fs.lock().unwrap().insert(arg, Some(bytes));
+                                let mut fs = fs.lock().unwrap();
+                                if cmd == "APPE"
+                                    && let Some(Some(old)) = fs.get(&arg)
+                                {
+                                    bytes = [old.as_slice(), &bytes].concat();
+                                }
+                                fs.insert(arg, Some(bytes));
                             } else {
                                 let out = if cmd == "RETR" {
-                                    fs.lock().unwrap()[&arg].clone().unwrap()
+                                    fs.lock().unwrap()[&arg].clone().unwrap()[offset..].to_vec()
                                 } else {
                                     let (all, dir) = match arg.strip_prefix("-a ") {
                                         Some(dir) => (true, dir),
@@ -593,6 +654,7 @@ async fn ftp_lists_dotfiles_with_mlsd_or_list_a() {
             "/site".into(),
             dest.to_string_lossy().into_owned(),
             id,
+            false,
             None,
         );
         tokio::time::timeout(WAIT, download).await.unwrap().unwrap();
@@ -653,6 +715,7 @@ async fn ftp_folder_download_skips_refused_entries() {
         "/site".into(),
         dest.to_string_lossy().into_owned(),
         "ftp-refused".into(),
+        false,
         None,
     );
     let error = tokio::time::timeout(WAIT, download)
@@ -695,6 +758,7 @@ async fn ftp_cancelled_upload_removes_partial_file() {
         src.to_string_lossy().into_owned(),
         "/stall.bin".into(),
         "ftp-upload-cancel".into(),
+        false,
         None,
     ));
     wait_until("STOR started", || {
@@ -708,6 +772,365 @@ async fn ftp_cancelled_upload_removes_partial_file() {
     assert_eq!(server.count("DELE /stall.bin"), 1);
     assert_eq!(ftp_names(&conn, "/").await, Vec::<String>::new());
     ftp::ftp_disconnect(app().state(), conn).await.unwrap();
+}
+
+/// Bytes the mem server stores from the first upload of a "half" file before it hangs.
+const HALF_UPLOAD: usize = 100_000;
+
+fn ftp_get(
+    conn: &str,
+    remote: &str,
+    local: &Path,
+    id: &str,
+    resume: bool,
+) -> impl Future<Output = CmdResult<()>> + use<> {
+    let local = local.to_string_lossy().into_owned();
+    let args = (conn.to_string(), remote.to_string(), id.to_string());
+    ftp::ftp_download(
+        app().clone(),
+        app().state(),
+        args.0,
+        args.1,
+        local,
+        args.2,
+        resume,
+        None,
+    )
+}
+
+fn ftp_put(
+    conn: &str,
+    local: &Path,
+    remote: &str,
+    id: &str,
+    resume: bool,
+) -> impl Future<Output = CmdResult<()>> + use<> {
+    let local = local.to_string_lossy().into_owned();
+    let args = (conn.to_string(), remote.to_string(), id.to_string());
+    ftp::ftp_upload(
+        app().clone(),
+        app().state(),
+        args.0,
+        local,
+        args.1,
+        args.2,
+        resume,
+        None,
+    )
+}
+
+/// Sizes of the `.xaxa-*.part` files in `dir`.
+fn part_sizes(dir: &Path) -> Vec<u64> {
+    std::fs::read_dir(dir)
+        .unwrap()
+        .flatten()
+        .filter(|e| {
+            let name = e.file_name().to_string_lossy().into_owned();
+            name.starts_with(".xaxa-") && name.ends_with(".part")
+        })
+        // DirEntry::metadata is a stale directory snapshot for an open file on Windows
+        .map(|e| std::fs::metadata(e.path()).map_or(0, |m| m.len()))
+        .collect()
+}
+
+fn remote_len(fs: &MemFs, path: &str) -> Option<usize> {
+    fs.lock()
+        .unwrap()
+        .get(path)
+        .cloned()
+        .flatten()
+        .map(|b| b.len())
+}
+
+/// Whether a part of the transfer is kept for resuming.
+fn kept(id: &str) -> bool {
+    app()
+        .state::<sftp::SftpState>()
+        .parts
+        .lock()
+        .unwrap()
+        .contains_key(id)
+}
+
+/// Starts a transfer of a "half" file, waits until the mem server hangs it and pauses it: the part must be kept.
+async fn pause_halfway(
+    task: impl Future<Output = CmdResult<()>> + Send + 'static,
+    id: &str,
+    halfway: impl FnMut() -> bool,
+) {
+    let task = tokio::spawn(task);
+    wait_until("transfer halfway", halfway).await;
+    ftp::ftp_transfer_pause(app().state(), id.into()).unwrap();
+    let result = tokio::time::timeout(WAIT, task).await.unwrap().unwrap();
+    assert_eq!(result, Err("err.transfer.paused".into()));
+    assert!(kept(id), "{id}: part not kept");
+}
+
+/// Drops progress events of the paused run so only the resumed run's are checked.
+async fn clear_events(events: &Mutex<Vec<Value>>) {
+    let _ = app().emit(FLUSH_EVENT, ());
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    events.lock().unwrap().clear();
+}
+
+/// A paused download continues its local part with REST and a paused upload continues the remote file with APPE;
+/// progress starts at the offset and no part or entry is left behind.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
+async fn ftp_paused_transfers_resume_from_the_offset() {
+    let data = pattern(256 * 1024, 3);
+    let len = data.len() as u64;
+    let fs = mem_tree(&[("/", None), ("/half.bin", Some(&data))]);
+    let server = mem_ftp_server(fs.clone(), false).await;
+    let conn = mem_connect(&server).await;
+    let (listener, events) = collect("transfer-progress").await;
+    let dir = tempfile::tempdir().unwrap();
+    let local = dir.path().join("half.bin");
+
+    let id = "ftp-resume-down";
+    let half = len / 2;
+    let path = dir.path().to_path_buf();
+    pause_halfway(ftp_get(&conn, "/half.bin", &local, id, false), id, || {
+        part_sizes(&path) == [half]
+    })
+    .await;
+    assert_eq!(part_sizes(dir.path()), [half]);
+    clear_events(&events).await;
+    let resumed = ftp_get(&conn, "/half.bin", &local, id, true);
+    tokio::time::timeout(WAIT, resumed).await.unwrap().unwrap();
+    assert!(std::fs::read(&local).unwrap() == data, "download differs");
+    assert_eq!(server.count(&format!("REST {half}")), 1);
+    assert_progress(&events, id, len).await;
+    assert_eq!(progress_of(&events, id)[0].0, half, "starts at the offset");
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    assert!(!kept(id));
+
+    let id = "ftp-resume-up";
+    let remote = fs.clone();
+    pause_halfway(
+        ftp_put(&conn, &local, "/up-half.bin", id, false),
+        id,
+        || remote_len(&remote, "/up-half.bin") == Some(HALF_UPLOAD),
+    )
+    .await;
+    assert_eq!(remote_len(&fs, "/up-half.bin"), Some(HALF_UPLOAD));
+    clear_events(&events).await;
+    let resumed = ftp_put(&conn, &local, "/up-half.bin", id, true);
+    tokio::time::timeout(WAIT, resumed).await.unwrap().unwrap();
+    assert!(
+        fs.lock().unwrap()["/up-half.bin"].as_ref() == Some(&data),
+        "upload differs"
+    );
+    assert_eq!(server.count("APPE /up-half.bin"), 1);
+    assert_eq!(server.count("STOR /up-half.bin"), 1);
+    assert_progress(&events, id, len).await;
+    assert_eq!(
+        progress_of(&events, id)[0].0,
+        HALF_UPLOAD as u64,
+        "starts at the offset"
+    );
+    assert!(!kept(id));
+    app().unlisten(listener);
+    ftp::ftp_disconnect(app().state(), conn).await.unwrap();
+}
+
+/// A server that refuses REST and APPE gets the whole file again instead of an error, and a source that changed while
+/// the transfer was paused is never resumed.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
+async fn ftp_resume_falls_back_to_a_full_transfer() {
+    let data = pattern(256 * 1024, 5);
+    let fs = mem_tree(&[
+        ("/", None),
+        ("/half.bin", Some(&data)),
+        ("/changed-half.bin", Some(&data)),
+    ]);
+    let server = mem_ftp_server(fs.clone(), false).await;
+    server.no_resume.store(true, Ordering::SeqCst);
+    let conn = mem_connect(&server).await;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().to_path_buf();
+    let local = dir.path().join("half.bin");
+    let half = data.len() as u64 / 2;
+
+    let id = "ftp-norest-down";
+    pause_halfway(ftp_get(&conn, "/half.bin", &local, id, false), id, || {
+        part_sizes(&path) == [half]
+    })
+    .await;
+    let resumed = ftp_get(&conn, "/half.bin", &local, id, true);
+    tokio::time::timeout(WAIT, resumed).await.unwrap().unwrap();
+    assert!(std::fs::read(&local).unwrap() == data, "download differs");
+    assert_eq!(server.count(&format!("REST {half}")), 1);
+    assert_eq!(server.count("RETR /half.bin"), 2);
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    assert!(!kept(id));
+
+    let id = "ftp-noappe-up";
+    let remote = fs.clone();
+    pause_halfway(
+        ftp_put(&conn, &local, "/up-half.bin", id, false),
+        id,
+        || remote_len(&remote, "/up-half.bin") == Some(HALF_UPLOAD),
+    )
+    .await;
+    let resumed = ftp_put(&conn, &local, "/up-half.bin", id, true);
+    tokio::time::timeout(WAIT, resumed).await.unwrap().unwrap();
+    assert!(
+        fs.lock().unwrap()["/up-half.bin"].as_ref() == Some(&data),
+        "upload differs"
+    );
+    assert_eq!(server.count("APPE /up-half.bin"), 1);
+    assert_eq!(server.count("STOR /up-half.bin"), 2);
+    assert!(!kept(id));
+
+    // The source changed while paused: the part belongs to the old file and is not continued.
+    server.no_resume.store(false, Ordering::SeqCst);
+    let id = "ftp-changed-down";
+    let changed = dir.path().join("changed-half.bin");
+    pause_halfway(
+        ftp_get(&conn, "/changed-half.bin", &changed, id, false),
+        id,
+        || part_sizes(&path) == [half],
+    )
+    .await;
+    let other = pattern(200 * 1024, 9);
+    fs.lock()
+        .unwrap()
+        .insert("/changed-half.bin".into(), Some(other.clone()));
+    let resumed = ftp_get(&conn, "/changed-half.bin", &changed, id, true);
+    tokio::time::timeout(WAIT, resumed).await.unwrap().unwrap();
+    assert!(
+        std::fs::read(&changed).unwrap() == other,
+        "download differs"
+    );
+    assert_eq!(server.count("REST "), 1);
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
+    assert!(!kept(id));
+    ftp::ftp_disconnect(app().state(), conn).await.unwrap();
+}
+
+/// Disconnecting (closing the tab, quitting) cancels running transfers and lets them clean up before the connection
+/// goes: a running download leaves no part, and a running or paused upload's truncated file under the real name is
+/// deleted.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
+async fn ftp_disconnect_cleans_up_transfers_and_kept_uploads() {
+    let data = pattern(256 * 1024, 7);
+    let fs = mem_tree(&[("/", None), ("/half.bin", Some(&data))]);
+    let server = mem_ftp_server(fs.clone(), false).await;
+    let src_dir = tempfile::tempdir().unwrap();
+    let src = src_dir.path().join("up.bin");
+    std::fs::write(&src, &data).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().to_path_buf();
+
+    let conn = mem_connect(&server).await;
+    let up = "ftp-close-paused-up";
+    let remote = fs.clone();
+    pause_halfway(ftp_put(&conn, &src, "/up-half.bin", up, false), up, || {
+        remote_len(&remote, "/up-half.bin") == Some(HALF_UPLOAD)
+    })
+    .await;
+    let down = "ftp-close-running-down";
+    let task = tokio::spawn(ftp_get(
+        &conn,
+        "/half.bin",
+        &dir.path().join("half.bin"),
+        down,
+        false,
+    ));
+    let half = data.len() as u64 / 2;
+    wait_until("download halfway", || part_sizes(&path) == [half]).await;
+    ftp::ftp_disconnect(app().state(), conn).await.unwrap();
+    let result = tokio::time::timeout(WAIT, task).await.unwrap().unwrap();
+    assert_eq!(result, Err("err.ftp.notFound".into()));
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+    assert!(!kept(down));
+    assert_eq!(server.count("DELE /up-half.bin"), 1);
+    assert_eq!(remote_len(&fs, "/up-half.bin"), None);
+    assert!(!kept(up));
+
+    let conn = mem_connect(&server).await;
+    let task = tokio::spawn(ftp_put(
+        &conn,
+        &src,
+        "/stall.bin",
+        "ftp-close-running-up",
+        false,
+    ));
+    wait_until("STOR started", || {
+        fs.lock().unwrap().contains_key("/stall.bin")
+    })
+    .await;
+    ftp::ftp_disconnect(app().state(), conn).await.unwrap();
+    let result = tokio::time::timeout(WAIT, task).await.unwrap().unwrap();
+    assert_eq!(result, Err("err.ftp.notFound".into()));
+    assert_eq!(server.count("DELE /stall.bin"), 1);
+    assert_eq!(remote_len(&fs, "/stall.bin"), None);
+    assert!(!kept("ftp-close-running-up"));
+}
+
+/// A part fake-kept for the same local target by the other protocol.
+fn foreign_part(id: &str, target: &Path, src_size: Option<u64>) -> PathBuf {
+    let path = target.with_file_name(format!(".xaxa-{id}.part"));
+    std::fs::write(&path, b"progress").unwrap();
+    let part = sftp::Part::Local {
+        target: target.to_path_buf(),
+        path: path.clone(),
+        src_mtime: Some(1),
+        src_size,
+    };
+    let st = app().state::<sftp::SftpState>();
+    st.parts.lock().unwrap().insert(id.into(), part);
+    path
+}
+
+/// FTP and SFTP never take each other's parts for the same local target, even with resume on: the other
+/// transfer's progress is kept.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
+async fn ftp_and_sftp_resume_leave_each_others_parts() {
+    let data = pattern(64 * 1024, 13);
+    let dir = local_temp();
+    let target = dir.join("same.bin");
+
+    let fs = mem_tree(&[("/", None), ("/same.bin", Some(&data))]);
+    let server = mem_ftp_server(fs, false).await;
+    let conn = mem_connect(&server).await;
+    let sftp_part = foreign_part("sftp-paused", &target, None);
+    let download = ftp_get(&conn, "/same.bin", &target, "ftp-resume-other", true);
+    tokio::time::timeout(WAIT, download).await.unwrap().unwrap();
+    assert!(
+        std::fs::read(&target).unwrap() == data,
+        "ftp download differs"
+    );
+    assert!(sftp_part.exists() && kept("sftp-paused"));
+    ftp::ftp_disconnect(app().state(), conn).await.unwrap();
+
+    let b = in_process(server::Opts::default()).await;
+    let root = b.server.as_ref().unwrap().root.clone();
+    std::fs::write(root.join("same.bin"), &data).unwrap();
+    let c = connect_ok(&req(&b)).await;
+    std::fs::remove_file(&target).unwrap();
+    let ftp_part = foreign_part("ftp-paused", &target, Some(data.len() as u64));
+    Sftp(c.clone())
+        .download_opt("/same.bin", &target, "sftp-resume-other", true)
+        .await
+        .unwrap();
+    assert!(
+        std::fs::read(&target).unwrap() == data,
+        "sftp download differs"
+    );
+    assert!(ftp_part.exists() && kept("ftp-paused"));
+    disconnect(&c).await;
+
+    for id in ["sftp-paused", "ftp-paused"] {
+        let discard =
+            sftp::transfer_discard(app().state(), app().state(), app().state(), id.into());
+        discard.await.unwrap();
+    }
+    assert!(!sftp_part.exists() && !ftp_part.exists());
 }
 
 /// The server drops idle connections with 421 (vsftpd idle_session_timeout): the next browse command and the next
@@ -730,6 +1153,7 @@ async fn ftp_reconnects_after_idle_timeout() {
                 .to_string_lossy()
                 .into(),
             format!("ftp-idle-{n}"),
+            false,
             None,
         )
     };
@@ -791,6 +1215,7 @@ async fn ftp_folder_transfers_conflicts_and_chmod() {
             src.to_string_lossy().into_owned(),
             "/target".into(),
             "ftp-folder".into(),
+            false,
             policy,
         )
     };
@@ -830,6 +1255,7 @@ async fn ftp_folder_transfers_conflicts_and_chmod() {
             "/target".into(),
             dl.to_string_lossy().into_owned(),
             "ftp-download".into(),
+            false,
             None,
         ),
     )
@@ -1270,6 +1696,175 @@ async fn sftp_permission_denied() {
         assert_eq!(sftp::active_transfers(&app().state()), 0);
         disconnect(&c).await;
     }
+}
+
+/// Number of skipped entries in an `err.sftp.skipped` result (panics on any other result).
+fn skipped_count(r: &CmdResult<()>) -> usize {
+    let err = r.as_ref().expect_err("expected skipped entries");
+    let (key, params) = err.split_once('|').unwrap_or((err, ""));
+    assert_eq!(key, "err.sftp.skipped", "{err}");
+    let params: Value = serde_json::from_str(params).unwrap();
+    params["count"].as_str().unwrap().parse().unwrap()
+}
+
+/// Folder with a small and a large (sequential path) file named `denied` and a subfolder named `denied`:
+/// the in-process server refuses every path that contains that component.
+fn denied_fixture(root: &Path) {
+    let big = pattern(FOLDER_BIG, 7);
+    std::fs::create_dir_all(root.join("sub/denied")).unwrap();
+    std::fs::create_dir_all(root.join("big")).unwrap();
+    std::fs::write(root.join("a.txt"), "A").unwrap();
+    std::fs::write(root.join("denied"), "no access").unwrap();
+    std::fs::write(root.join("sub/b.txt"), "BB").unwrap();
+    std::fs::write(root.join("sub/denied/c.txt"), "C").unwrap();
+    std::fs::write(root.join("big/denied"), &big).unwrap();
+    std::fs::write(root.join("big/ok.bin"), &big).unwrap();
+}
+
+/// Larger than the parallel small-file limit (1 MiB): such files take the sequential path.
+const FOLDER_BIG: usize = 1024 * 1024 + 4096;
+
+/// What is left of `denied_fixture` after the refused entries are skipped.
+fn denied_fixture_rest() -> BTreeMap<String, Option<Vec<u8>>> {
+    BTreeMap::from([
+        ("a.txt".to_string(), Some(b"A".to_vec())),
+        ("big".to_string(), None),
+        ("big/ok.bin".to_string(), Some(pattern(FOLDER_BIG, 7))),
+        ("sub".to_string(), None),
+        ("sub/b.txt".to_string(), Some(b"BB".to_vec())),
+    ])
+}
+
+/// A refused file or folder inside a folder transfer is skipped, the rest is transferred and the
+/// transfer ends with an error that counts the skipped entries (download, upload, remote copy).
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
+async fn sftp_folder_transfers_skip_denied_entries() {
+    let b = in_process(Opts::default()).await;
+    let root = b.server.as_ref().unwrap().root.clone();
+    denied_fixture(&root.join("tree"));
+    let c = connect_ok(&req(&b)).await;
+    let s = Sftp(c.clone());
+
+    let dl = local_temp().join("tree");
+    let r = s.download("/tree", &dl, "e2e-skip-down").await;
+    assert_eq!(skipped_count(&r), 3, "{r:?}");
+    assert!(local_tree(&dl) == denied_fixture_rest(), "download");
+
+    let up = local_temp().join("up");
+    denied_fixture(&up);
+    let r = s.upload(&up, "/uploaded", "e2e-skip-up").await;
+    assert_eq!(skipped_count(&r), 3, "{r:?}");
+    assert!(
+        local_tree(&root.join("uploaded")) == denied_fixture_rest(),
+        "upload"
+    );
+
+    let r = remote_copy(&c, "/tree", &c, "/copied", "e2e-skip-copy", false).await;
+    assert_eq!(skipped_count(&r), 3, "{r:?}");
+    assert!(
+        local_tree(&root.join("copied")) == denied_fixture_rest(),
+        "remote copy"
+    );
+
+    // The selected folder itself still fails as a whole.
+    assert_eq!(
+        s.download("/tree/sub/denied", &local_temp().join("x"), "e2e-skip-root")
+            .await,
+        Err("err.fs.denied".into())
+    );
+    assert_eq!(sftp::active_transfers(&app().state()), 0);
+    disconnect(&c).await;
+}
+
+/// chmod 000 does not stop root: permission fixtures are skipped when the tests run as root.
+#[cfg(unix)]
+fn ignores_permissions(dir: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    let p = dir.join("permission-probe");
+    std::fs::write(&p, "").unwrap();
+    std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let readable = std::fs::File::open(&p).is_ok();
+    std::fs::remove_file(&p).unwrap();
+    readable
+}
+
+/// Local side: a non-UTF-8 name, an unreadable file or folder (upload) and a read-only target folder (download)
+/// skip only those entries.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
+async fn sftp_folder_transfers_skip_local_entries() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::fs::PermissionsExt;
+    let mode =
+        |p: &Path, m: u32| std::fs::set_permissions(p, std::fs::Permissions::from_mode(m)).unwrap();
+    let up = local_temp().join("up");
+    std::fs::create_dir_all(up.join("locked")).unwrap();
+    if ignores_permissions(&up) {
+        eprintln!("skipped: running as root, permissions are not enforced");
+        return;
+    }
+    let b = in_process(Opts::default()).await;
+    let root = b.server.as_ref().unwrap().root.clone();
+    let c = connect_ok(&req(&b)).await;
+    let s = Sftp(c.clone());
+
+    std::fs::write(up.join("ok.txt"), "ok").unwrap();
+    std::fs::write(up.join("secret.txt"), "secret").unwrap();
+    std::fs::write(up.join("locked/inner.txt"), "inner").unwrap();
+    std::fs::write(up.join(OsStr::from_bytes(b"bad\xff.txt")), "bad").unwrap();
+    mode(&up.join("secret.txt"), 0o000);
+    mode(&up.join("locked"), 0o000);
+    let r = s.upload(&up, "/up", "e2e-skip-local-up").await;
+    mode(&up.join("secret.txt"), 0o644);
+    mode(&up.join("locked"), 0o755);
+    assert_eq!(skipped_count(&r), 3, "{r:?}");
+    assert!(
+        local_tree(&root.join("up"))
+            == BTreeMap::from([("ok.txt".to_string(), Some(b"ok".to_vec()))]),
+        "upload"
+    );
+
+    // Remote: a non-UTF-8 name (reported lossily by the server) and files below a read-only local folder.
+    std::fs::create_dir_all(root.join("dl/sub/deeper")).unwrap();
+    std::fs::write(root.join("dl/x.txt"), "x").unwrap();
+    std::fs::write(root.join("dl/sub/y.txt"), "y").unwrap();
+    std::fs::write(root.join("dl/sub/deeper/z.txt"), "z").unwrap();
+    std::fs::write(
+        root.join("dl").join(OsStr::from_bytes(b"bad\xff.bin")),
+        "bad",
+    )
+    .unwrap();
+    let dest = local_temp().join("dl");
+    std::fs::create_dir_all(dest.join("sub")).unwrap();
+    mode(&dest.join("sub"), 0o555);
+    let r = s.download("/dl", &dest, "e2e-skip-local-down").await;
+    mode(&dest.join("sub"), 0o755);
+    assert_eq!(skipped_count(&r), 3, "{r:?}");
+    assert!(
+        local_tree(&dest)
+            == BTreeMap::from([
+                ("sub".to_string(), None),
+                ("x.txt".to_string(), Some(b"x".to_vec())),
+            ]),
+        "download"
+    );
+    // An unsearchable local folder (0o000): its subfolder can't even be checked, and is skipped the same way.
+    let dest = local_temp().join("dl0");
+    std::fs::create_dir_all(dest.join("sub")).unwrap();
+    mode(&dest.join("sub"), 0o000);
+    let r = s.download("/dl", &dest, "e2e-skip-local-down-0").await;
+    mode(&dest.join("sub"), 0o755);
+    assert_eq!(skipped_count(&r), 3, "{r:?}");
+    assert_eq!(
+        std::fs::read(dest.join("x.txt")).unwrap(),
+        b"x",
+        "download 0o000"
+    );
+    assert_eq!(sftp::active_transfers(&app().state()), 0);
+    disconnect(&c).await;
 }
 
 #[cfg(unix)]
@@ -2079,14 +2674,24 @@ async fn transfer_rebind_and_discard() {
     let root = b.server.as_ref().unwrap().root.clone();
     let c = connect_ok(&req(&b)).await;
     let part = paused_upload(&c, &gate, &root, &src, &data, "e2e-discard").await;
-    sftp::transfer_discard(app().state(), app().state(), "e2e-discard".into())
-        .await
-        .unwrap();
+    sftp::transfer_discard(
+        app().state(),
+        app().state(),
+        app().state(),
+        "e2e-discard".into(),
+    )
+    .await
+    .unwrap();
     assert!(!part.exists(), "partial file was not deleted");
     assert!(Sftp(c.clone()).names("/").await.is_empty());
-    sftp::transfer_discard(app().state(), app().state(), "missing".into())
-        .await
-        .unwrap();
+    sftp::transfer_discard(
+        app().state(),
+        app().state(),
+        app().state(),
+        "missing".into(),
+    )
+    .await
+    .unwrap();
     disconnect(&c).await;
 }
 

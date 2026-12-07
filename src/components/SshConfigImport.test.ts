@@ -10,9 +10,9 @@ import { clearMocks, expectAccessibleNames, flush, mockApi, type Handler } from 
 vi.mock("@tauri-apps/plugin-dialog", () => ({ open: vi.fn() }));
 
 const hosts: SshConfigHost[] = [
-  { alias: "web", host: "web.example.com", port: 22, username: "deploy", keyPath: "~/.ssh/id_ed25519", proxyJump: null },
-  { alias: "db", host: "192.0.2.5", port: 2222, username: null, keyPath: null, proxyJump: null },
-  { alias: "old", host: "OLD.example.com", port: 22, username: "root", keyPath: null, proxyJump: null },
+  { alias: "web", host: "web.example.com", port: 22, username: "deploy", keyPath: "~/.ssh/id_ed25519", proxyJump: null, tunnels: [], skipped: [] },
+  { alias: "db", host: "192.0.2.5", port: 2222, username: null, keyPath: null, proxyJump: null, tunnels: [], skipped: [] },
+  { alias: "old", host: "OLD.example.com", port: 22, username: "root", keyPath: null, proxyJump: null, tunnels: [], skipped: [] },
 ];
 const existing: Profile = {
   id: "p1",
@@ -482,7 +482,7 @@ describe("SshConfigImport", () => {
     expect(dialog().open).toBe(false);
   });
 
-  it("a FileZilla FTP row is saved with protocol='ftp' and its password goes to secret_set", async () => {
+  it("a FileZilla FTP row is saved with protocol='ftp' and active mode; its password goes to secret_set", async () => {
     const { m, onImported } = await setup({
       import_filezilla: () => ({ skipped: [], hosts: [
         {
@@ -495,6 +495,7 @@ describe("SshConfigImport", () => {
           auth: "password",
           keyPath: null,
           password: "ftp-secret",
+          ftpActive: true,
         },
       ] }),
       profile_save: (a) => ({ ...(a.profile as object), id: "ftp-1", hasSecret: false }),
@@ -521,6 +522,7 @@ describe("SshConfigImport", () => {
           keyPath: null,
           jumpProfileId: null,
           startupCommand: null,
+          ftpActive: true,
         },
       },
     ]);
@@ -671,11 +673,11 @@ describe("SshConfigImport", () => {
 
   describe("ProxyJump", () => {
     const jumpHosts: SshConfigHost[] = [
-      { alias: "app", host: "192.0.2.9", port: 22, username: "u", keyPath: null, proxyJump: "bastion" },
-      { alias: "bastion", host: "b.example", port: 22, username: "u", keyPath: null, proxyJump: null },
-      { alias: "legacy", host: "192.0.2.8", port: 22, username: "u", keyPath: null, proxyJump: "admin@OLD.example.com:22" },
-      { alias: "chain", host: "192.0.2.7", port: 22, username: "u", keyPath: null, proxyJump: "bastion,app" },
-      { alias: "orphan", host: "192.0.2.6", port: 22, username: "u", keyPath: null, proxyJump: "unknown" },
+      { alias: "app", host: "192.0.2.9", port: 22, username: "u", keyPath: null, proxyJump: "bastion", tunnels: [], skipped: [] },
+      { alias: "bastion", host: "b.example", port: 22, username: "u", keyPath: null, proxyJump: null, tunnels: [], skipped: [] },
+      { alias: "legacy", host: "192.0.2.8", port: 22, username: "u", keyPath: null, proxyJump: "admin@OLD.example.com:22", tunnels: [], skipped: [] },
+      { alias: "chain", host: "192.0.2.7", port: 22, username: "u", keyPath: null, proxyJump: "bastion,app", tunnels: [], skipped: [] },
+      { alias: "orphan", host: "192.0.2.6", port: 22, username: "u", keyPath: null, proxyJump: "unknown", tunnels: [], skipped: [] },
     ];
     let n = 0;
     const save = (a: Record<string, unknown>) => ({ ...(a.profile as object), id: `id-${(a.profile as Profile).name}-${++n}`, hasSecret: false });
@@ -708,8 +710,8 @@ describe("SshConfigImport", () => {
 
     it("links a bracketed IPv6 jump host to the matching row", async () => {
       const v6: SshConfigHost[] = [
-        { alias: "app6", host: "192.0.2.9", port: 22, username: "u", keyPath: null, proxyJump: "alice@[2001:db8::1]:2222" },
-        { alias: "bastion6", host: "2001:db8::1", port: 2222, username: "alice", keyPath: null, proxyJump: null },
+        { alias: "app6", host: "192.0.2.9", port: 22, username: "u", keyPath: null, proxyJump: "alice@[2001:db8::1]:2222", tunnels: [], skipped: [] },
+        { alias: "bastion6", host: "2001:db8::1", port: 2222, username: "alice", keyPath: null, proxyJump: null, tunnels: [], skipped: [] },
       ];
       const { m } = await setup({ ssh_config_hosts: () => v6, profile_save: save });
       expect(within(rowOf("app6")).queryByText(/ProxyJump/)).toBeNull();
@@ -720,6 +722,50 @@ describe("SshConfigImport", () => {
         ["bastion6", null],
         ["app6", expect.stringMatching(/^id-bastion6-/)],
       ]);
+    });
+  });
+
+  describe("forwards and ProxyCommand", () => {
+    const local = { kind: "local", bindHost: "127.0.0.1", bindPort: 8080, destHost: "db.internal", destPort: 5432 } as const;
+    const exposed = { kind: "remote", bindHost: "0.0.0.0", bindPort: 9000, destHost: "localhost", destPort: 3000 } as const;
+    const socks = { kind: "dynamic", bindHost: "::1", bindPort: 1080, destHost: null, destPort: null } as const;
+    const fwdHosts: SshConfigHost[] = [
+      {
+        alias: "fwd",
+        host: "192.0.2.10",
+        port: 22,
+        username: "alice",
+        keyPath: null,
+        proxyJump: null,
+        tunnels: [local, exposed, socks],
+        skipped: ["forwardUnsupported", "forwardInvalid", "forwardUnsupported"],
+      },
+      { alias: "nc", host: "192.0.2.11", port: 22, username: "alice", keyPath: null, proxyJump: null, tunnels: [], skipped: ["proxyCommand"] },
+      { alias: "plain", host: "192.0.2.12", port: 22, username: "alice", keyPath: null, proxyJump: null, tunnels: [], skipped: [] },
+    ];
+
+    it("shows the tunnels, a public bind warning and what was not imported", async () => {
+      await setup({ ssh_config_hosts: () => fwdHosts });
+      const row = within(rowOf("fwd"));
+      expect(row.getByText("-L 127.0.0.1:8080 → db.internal:5432, -R 0.0.0.0:9000 → localhost:3000, -D [::1]:1080")).toBeTruthy();
+      expect(rowOf("fwd").textContent).toContain("0.0.0.0 is not a loopback address");
+      expect(row.getByText(/^2 forwards not imported: unix sockets/)).toBeTruthy();
+      expect(row.getByText("1 invalid forward not imported")).toBeTruthy();
+      expect(within(rowOf("nc")).getByText(/^ProxyCommand not imported/)).toBeTruthy();
+      expect(rowOf("plain").textContent).not.toMatch(/Tunnels|ProxyCommand|forward/);
+    });
+
+    it("saves the imported tunnels with the profile", async () => {
+      const { m } = await setup({ ssh_config_hosts: () => fwdHosts });
+      await fireEvent.click(importBtn());
+      await flush();
+      const saved = m.argsOf("profile_save").map((a) => a.profile as Profile);
+      expect(saved.map((p) => [p.name, p.tunnels])).toEqual([
+        ["fwd", [local, exposed, socks]],
+        ["nc", undefined],
+        ["plain", undefined],
+      ]);
+      expect(saved[1].jumpProfileId).toBeNull();
     });
   });
 

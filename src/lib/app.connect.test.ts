@@ -87,10 +87,31 @@ describe("connected", () => {
     expect(a.toasts).toHaveLength(1);
   });
 
+  it("an FTP profile in active mode asks for it on connect and reconnect", async () => {
+    a.io.handlers.ftp_connect = () => "ftp1";
+    await a.openProfile({ ...jump, protocol: "ftp", port: 21, ftpActive: true });
+    await a.openProfile({ ...jump, id: "p2", protocol: "ftpes", port: 21 });
+    const sent = a.io.of("ftp_connect").map((x) => x.req as Record<string, unknown>);
+    expect(sent[0]).toMatchObject({ protocol: "ftp", profileId: "j", ftpActive: true });
+    expect(sent[1]).not.toHaveProperty("ftpActive");
+
+    a.handleFtpClosed({ connId: "ftp1", reason: "err.sftp.timeout" });
+    await a.connectFtpTab(a.app.tabs[0]!);
+    expect(a.io.of("ftp_connect").at(-1)!.req).toMatchObject({ ftpActive: true });
+  });
+
+  it("a server without TLS gets the protocol hint, not the certificate prompt", async () => {
+    a.io.handlers.ftp_connect = () => Promise.reject("err.ftp.tlsUnsupported");
+    await a.openProfile({ ...jump, protocol: "ftpes", port: 21 });
+    expect(a.prompt.current).toBeNull();
+    expect(a.io.of("ftp_connect")).toHaveLength(1);
+    expect(a.toasts.at(-1)?.message).toContain("Change the session's protocol to FTP");
+  });
+
   it("an FTP disconnect pauses the queue and Reconnect moves it to the new connection", async () => {
     a.io.handlers.ftp_connect = () => "ftp1";
     a.io.handlers.ftp_disconnect = () => null;
-    a.io.handlers.ftp_transfer_cancel = () => null;
+    a.io.handlers.ftp_transfer_pause = () => null;
     const jobs = new Map<string, ReturnType<typeof deferred<void>>>();
     a.io.handlers.ftp_upload = (x) => {
       const d = deferred<void>();
@@ -108,7 +129,7 @@ describe("connected", () => {
 
     a.handleFtpClosed({ connId: "ftp1", reason: "err.sftp.timeout" });
     expect(queued.status).toBe("paused");
-    expect(a.io.of("ftp_transfer_cancel")).toEqual([{ transferId: running.id }]);
+    expect(a.io.of("ftp_transfer_pause")).toEqual([{ transferId: running.id }]);
     jobs.get(running.id)!.reject("err.ftp.notFound");
     await settle();
     expect(running.status).toBe("paused");
@@ -119,8 +140,35 @@ describe("connected", () => {
     await settle();
     // Paused by the disconnect, so they resume on the new connection (one FTP transfer at a time)
     expect(transfers.map((t) => [t.name, t.connId, t.status])).toEqual([["a", "ftp2", "running"], ["b", "ftp2", "queued"]]);
-    expect(a.io.of("ftp_upload").at(-1)).toMatchObject({ connId: "ftp2", transferId: running.id });
+    expect(a.io.of("ftp_upload").at(-1)).toMatchObject({ connId: "ftp2", transferId: running.id, resume: true });
     expect(a.io.of("transfer_discard")).toEqual([]);
+  });
+
+  it("closing an FTP tab deletes a paused upload's part before disconnecting", async () => {
+    a.io.handlers.ftp_connect = () => "ftp1";
+    a.io.handlers.ftp_disconnect = () => null;
+    a.io.handlers.ftp_transfer_pause = () => null;
+    const upload = deferred<void>();
+    a.io.handlers.ftp_upload = () => upload.promise;
+    const discarded = deferred<void>();
+    a.io.handlers.transfer_discard = () => discarded.promise;
+    await a.openProfile({ ...jump, protocol: "ftp", port: 21 });
+    const tab = a.app.tabs[0]!;
+    const { enqueue, pauseTransfer } = await import("./transfers.svelte");
+    const t = enqueue({ connId: "ftp1", direction: "upload", from: "/l/a", to: "/r/a", name: "a", ftp: true });
+    await settle();
+    await pauseTransfer(t.id);
+    upload.reject("err.transfer.paused");
+    await settle();
+    expect(t.status).toBe("paused");
+
+    a.closeTab(tab.id);
+    await settle();
+    expect(a.io.of("transfer_discard")).toEqual([{ transferId: t.id }]);
+    expect(a.io.of("ftp_disconnect")).toEqual([]);
+    discarded.resolve();
+    await settle();
+    expect(a.io.of("ftp_disconnect")).toEqual([{ connId: "ftp1" }]);
   });
 
   it("connects directly; no secret in the first request", async () => {
@@ -249,6 +297,38 @@ describe("needSecret / authFailed", () => {
     expect(await a.connectSsh(base({ auth: "agent" }), "web-1")).toBeNull();
     expect(a.prompt.current).toBeNull();
     expect(a.toasts.at(-1)).toMatchObject({ kind: "error", message: "web-1: No agent key" });
+  });
+
+  it("proxy password: asked with the proxy label, kept for the following attempts; a rejection asks again", async () => {
+    const proxy = { kind: "http" as const, host: "proxy.example", port: 8080, username: "alice" };
+    script([
+      { status: "needSecret", kind: "proxyPassword", hop: "target" },
+      { status: "authFailed", message: "err.ssh.proxyAuth", hop: "target" },
+      { status: "needSecret", kind: "password", hop: "target" },
+      connected,
+    ]);
+    const p = a.connectSsh(base({ proxy }), "web-1");
+    const ask = { type: "secret", kind: "proxyPassword", hop: "target", target: "alice@proxy.example:8080", canSave: true };
+    await reply({ ...ask, error: null }, { secret: "bad", save: false });
+    await reply({ ...ask, error: "The proxy rejected the username or password" }, { secret: "good", save: true });
+    await reply({ type: "secret", kind: "password", error: null }, { secret: "pw", save: false });
+    expect(await p).toBe("c1");
+    expect(reqs().map((r) => [r.proxySecret, r.saveProxySecret, r.secret])).toEqual([
+      [undefined, undefined, null],
+      ["bad", false, null],
+      ["good", true, null],
+      ["good", true, "pw"],
+    ]);
+    await settle();
+    expect(a.io.of("profiles_list")).toHaveLength(1);
+  });
+
+  it("a jump host's proxy password is labelled with its proxy and can't be saved here", async () => {
+    a.app.profiles = [{ ...jump, proxy: { kind: "socks5", host: "2001:db8::1", port: 1080, username: "bob" } }];
+    script([{ status: "needSecret", kind: "proxyPassword", hop: "jump", jumpId: "j" }]);
+    const p = a.connectSsh(base({ jumpProfileId: "j" }), "web-1");
+    await reply({ type: "secret", kind: "proxyPassword", hop: "jump", target: "bob@[2001:db8::1]:1080", canSave: false }, null);
+    expect(await p).toBeNull();
   });
 
   it("cancelling the password dialog gives null", async () => {

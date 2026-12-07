@@ -230,6 +230,7 @@ describe("ProfileDialog — new session", () => {
           forwardAgent: false,
           keepaliveSecs: null,
           compression: false,
+          ftpActive: false,
           tunnels: [],
         },
       },
@@ -271,6 +272,7 @@ describe("ProfileDialog — new session", () => {
       forwardAgent: false,
       keepaliveSecs: null,
       compression: false,
+      ftpActive: false,
       tunnels: [],
     });
   });
@@ -385,6 +387,36 @@ describe("ProfileDialog — new session", () => {
     expect(api.called("profile_save")).toBe(false);
   });
 
+  it("FTP active mode: checkbox only for FTP protocols, saved and shown again when editing", async () => {
+    render(ProfileDialog, { profile: null, onclose: vi.fn() });
+    const proto = screen.getByLabelText("Protocol") as HTMLSelectElement;
+    expect(screen.queryByLabelText("Active mode (PORT)")).toBeNull();
+    for (const value of ["ftp", "ftps", "ftpes"]) {
+      await fireEvent.change(proto, { target: { value } });
+      expect(screen.queryByLabelText("Active mode (PORT)")).not.toBeNull();
+    }
+    await fireEvent.change(proto, { target: { value: "telnet" } });
+    expect(screen.queryByLabelText("Active mode (PORT)")).toBeNull();
+
+    await fireEvent.change(proto, { target: { value: "ftp" } });
+    await fireEvent.click(field("Active mode (PORT)"));
+    await type("Name", "Files");
+    await type("Host", "ftp.example.com");
+    await submit();
+    expect(api.argsOf("profile_save")[0].profile).toMatchObject({ protocol: "ftp", ftpActive: true });
+
+    clearMocks();
+    mockApi({ profiles_list: () => [] });
+    render(ProfileDialog, {
+      profile: prof({ id: "f1", protocol: "ftp", port: 21, ftpActive: true }),
+      onclose: vi.fn(),
+    });
+    const box = screen.getAllByLabelText("Active mode (PORT)").at(-1) as HTMLInputElement;
+    expect(box.checked).toBe(true);
+    // The advanced section opens because a setting inside it is on
+    expect(box.closest("details")?.open).toBe(true);
+  });
+
   it("switching the protocol to FTP / Telnet updates the default port and saves the protocol", async () => {
     render(ProfileDialog, { profile: null, onclose: vi.fn() });
     const proto = screen.getByLabelText("Protocol") as HTMLSelectElement;
@@ -401,6 +433,7 @@ describe("ProfileDialog — new session", () => {
       host: "ftp.example.com",
       port: 21,
       auth: "password",
+      ftpActive: false,
     });
 
     clearMocks();
@@ -571,6 +604,7 @@ describe("ProfileDialog — editing", () => {
           forwardAgent: false,
           keepaliveSecs: null,
           compression: false,
+          ftpActive: false,
           tunnels: [],
         },
       },
@@ -805,9 +839,192 @@ describe("ProfileDialog — color, favorite, startup command, tunnels, key gener
     await type("File name", "id_test");
     await fireEvent.click(btn("Create key"));
     await flush();
-    expect(api.argsOf("ssh_keygen")).toEqual([{ name: "id_test", passphrase: null }]);
+    expect(api.argsOf("ssh_keygen")).toEqual([{ name: "id_test", keyType: "ed25519", passphrase: null }]);
     expect(field("Private key file").value).toBe("/home/alice/.ssh/id_test");
     expect(screen.getByText("ssh-ed25519 AAAA test")).toBeTruthy();
+  });
+
+  it("New key: the type selector sends the key type, switches the default file name and shows a busy state", async () => {
+    let finish!: (key: unknown) => void;
+    api = mockApi({ ssh_keygen: () => new Promise((resolve) => (finish = resolve)) });
+    render(ProfileDialog, { profile: null, onclose: vi.fn() });
+    await fireEvent.click(btn("Private key"));
+    await fireEvent.click(btn("New key"));
+    const keyType = field("Key type");
+    expect(keyType.value).toBe("ed25519");
+    expect(field("File name").value).toBe("id_xaxa_ed25519");
+
+    await fireEvent.change(keyType, { target: { value: "ecdsa-p256" } });
+    expect(field("File name").value).toBe("id_ecdsa");
+    await fireEvent.change(keyType, { target: { value: "rsa-4096" } });
+    expect(field("File name").value).toBe("id_rsa");
+    await type("File name", "id_work");
+    await fireEvent.change(keyType, { target: { value: "rsa-3072" } });
+    expect(field("File name").value).toBe("id_work");
+
+    await fireEvent.click(btn("Create key"));
+    await flush();
+    expect(api.argsOf("ssh_keygen")).toEqual([{ name: "id_work", keyType: "rsa-3072", passphrase: null }]);
+    const busy = btn("Creating key…");
+    expect(busy.getAttribute("aria-busy")).toBe("true");
+    expect((busy as HTMLButtonElement).disabled).toBe(true);
+    expect(keyType.disabled).toBe(true);
+
+    finish({ privatePath: "/home/alice/.ssh/id_work", publicPath: "/home/alice/.ssh/id_work.pub", publicKey: "ssh-rsa AAAA test", fingerprint: "SHA256:abc" });
+    await flush();
+    expect(field("Private key file").value).toBe("/home/alice/.ssh/id_work");
+    expect(screen.getByText("ssh-rsa AAAA test")).toBeTruthy();
+  });
+});
+
+describe("ProfileDialog — TOTP secret", () => {
+  const SECRET = "JBSWY3DPEHPK3PXP";
+  const configured = prof({ id: "p1", hasTotp: true });
+
+  it("an entered secret is set after the profile is saved; an empty field sets nothing", async () => {
+    render(ProfileDialog, { profile: null, onclose: vi.fn() });
+    await fillValid();
+    expect(screen.queryByText("TOTP secret saved in vault")).toBeNull();
+    expect(screen.getByText(/Base32 secret or otpauth:\/\/ URI/)).toBeTruthy();
+    await type("Two-factor (TOTP) secret", SECRET);
+    await submit();
+    expect(api.argsOf("totp_set")).toEqual([{ profileId: "new-id", secret: SECRET }]);
+    expect(api.called("totp_clear")).toBe(false);
+
+    clearMocks();
+    api = mockApi({ profile_save: () => savedProfile, profiles_list: () => [savedProfile] });
+    render(ProfileDialog, { profile: null, onclose: vi.fn() });
+    await type("Name", "Web");
+    await type("Host", "web.example.com");
+    await type("Username", "deploy");
+    await submit();
+    expect(api.called("profile_save")).toBe(true);
+    expect(api.called("totp_set")).toBe(false);
+  });
+
+  it("an invalid secret keeps the dialog open with the error", async () => {
+    api = mockApi({
+      profile_save: () => savedProfile,
+      totp_set: () => {
+        throw "err.totp.invalidSecret";
+      },
+    });
+    render(ProfileDialog, { profile: null, onclose: vi.fn() });
+    await fillValid();
+    await type("Two-factor (TOTP) secret", "not-a-secret");
+    await submit();
+    expect(dialogOpen()).toBe(true);
+    expect(screen.getByRole("alert").textContent).toContain("Invalid TOTP secret");
+  });
+
+  it("configured: the secret is not shown; the live code and seconds left are shown and can be copied", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    api = mockApi({ totp_code: () => ({ code: "287082", remainingSecs: 17 }) });
+    render(ProfileDialog, { profile: configured, onclose: vi.fn() });
+    await flush();
+    expect(screen.getByText("TOTP secret saved in vault")).toBeTruthy();
+    expect(field("Two-factor (TOTP) secret").value).toBe("");
+    expect(screen.getByText("A secret is saved. Enter a new one to replace it.")).toBeTruthy();
+    expect(api.argsOf("totp_code")[0]).toEqual({ profileId: "p1" });
+    expect(screen.getByText("287082")).toBeTruthy();
+    expect(screen.getByText(/17 s left/)).toBeTruthy();
+    await fireEvent.click(btn("Copy code"));
+    await flush();
+    expect(writeText).toHaveBeenCalledExactlyOnceWith("287082");
+    Reflect.deleteProperty(navigator, "clipboard");
+    expectAccessibleNames(document.body);
+  });
+
+  it("2-step remove calls totp_clear, removes the badge and the code", async () => {
+    api = mockApi({ totp_code: () => ({ code: "287082", remainingSecs: 17 }), profiles_list: () => [] });
+    render(ProfileDialog, { profile: configured, onclose: vi.fn() });
+    await flush();
+    await fireEvent.click(btn("Delete TOTP secret"));
+    expect(api.called("totp_clear")).toBe(false);
+    await fireEvent.click(btn("Delete"));
+    await flush();
+    expect(api.argsOf("totp_clear")).toEqual([{ profileId: "p1" }]);
+    expect(screen.queryByText("TOTP secret saved in vault")).toBeNull();
+    expect(screen.queryByText("287082")).toBeNull();
+    expect(toasts.map((t) => t.message)).toContain("TOTP secret deleted");
+  });
+
+  it("only SSH profiles have the field; saving as another protocol removes a saved secret", async () => {
+    savedProfile = prof({ id: "f1", protocol: "ftp", port: 21, hasTotp: true });
+    api = mockApi({ profile_save: () => savedProfile, profiles_list: () => [savedProfile] });
+    render(ProfileDialog, { profile: savedProfile, onclose: vi.fn() });
+    expect(screen.queryByLabelText("Two-factor (TOTP) secret")).toBeNull();
+    await submit();
+    expect(api.argsOf("totp_clear")).toEqual([{ profileId: "f1" }]);
+    expect(api.called("totp_code")).toBe(false);
+  });
+});
+
+describe("ProfileDialog — proxy password", () => {
+  const PW = "Proxy password (optional)";
+  const proxied = prof({
+    id: "p1",
+    proxy: { kind: "socks5", host: "proxy.example", port: 1080, username: "alice" },
+    hasProxySecret: true,
+  });
+  const pickProxy = (kind: string) => fireEvent.change(screen.getByLabelText("Proxy"), { target: { value: kind } });
+
+  it("shown only with a proxy username; saved via proxy_secret_set after the profile, never in the profile", async () => {
+    render(ProfileDialog, { profile: null, onclose: vi.fn() });
+    await fillValid();
+    expect(screen.queryByLabelText(PW)).toBeNull();
+    await pickProxy("http");
+    await type("Proxy host", "proxy.example");
+    expect(screen.queryByLabelText(PW)).toBeNull();
+    await type("Proxy username (optional)", " alice ");
+    await type(PW, "s3cret");
+    await submit();
+    const saved = api.argsOf("profile_save")[0].profile as Record<string, unknown>;
+    expect(saved.proxy).toEqual({ kind: "http", host: "proxy.example", port: 8080, username: "alice" });
+    expect(JSON.stringify(saved)).not.toContain("s3cret");
+    expect(api.argsOf("proxy_secret_set")).toEqual([{ profileId: "new-id", secret: "s3cret" }]);
+    const order = api.calls.map((c) => c.cmd);
+    expect(order.indexOf("proxy_secret_set")).toBeGreaterThan(order.indexOf("profile_save"));
+    expect(dialogOpen()).toBe(false);
+  });
+
+  it("a typed password is not sent once the proxy is removed", async () => {
+    render(ProfileDialog, { profile: proxied, onclose: vi.fn() });
+    await type(PW, "s3cret");
+    await pickProxy("");
+    expect(screen.queryByLabelText(PW)).toBeNull();
+    await submit();
+    expect(api.argsOf("profile_save")[0].profile).toMatchObject({ proxy: null });
+    expect(api.called("proxy_secret_set")).toBe(false);
+  });
+
+  it("editing: the saved badge shows; an empty field keeps it; Delete calls proxy_secret_clear", async () => {
+    savedProfile = proxied;
+    render(ProfileDialog, { profile: proxied, onclose: vi.fn() });
+    expect(field(PW).value).toBe("");
+    expect(screen.getByText("Proxy password saved in vault")).toBeTruthy();
+    await fireEvent.click(btn("Delete saved proxy password"));
+    await flush();
+    expect(api.argsOf("proxy_secret_clear")).toEqual([{ profileId: "p1" }]);
+    expect(screen.queryByText("Proxy password saved in vault")).toBeNull();
+    expect(toasts.map((t) => t.message)).toContain("Saved proxy password deleted");
+    await submit();
+    expect(api.called("profile_save")).toBe(true);
+    expect(api.called("proxy_secret_set")).toBe(false);
+  });
+
+  it("more than 255 bytes (RFC 1929) is rejected before saving", async () => {
+    render(ProfileDialog, { profile: proxied, onclose: vi.fn() });
+    await type(PW, "é".repeat(128)); // 256 bytes in UTF-8
+    await submit();
+    expect(api.called("profile_save")).toBe(false);
+    expect(field(PW).getAttribute("aria-invalid")).toBe("true");
+  });
+
+  it("accessibility: the proxy fields are named", () => {
+    render(ProfileDialog, { profile: proxied, onclose: vi.fn() });
+    expectAccessibleNames(document.body);
   });
 });
 

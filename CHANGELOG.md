@@ -2,6 +2,26 @@
 
 All notable changes to XAXA Terminal are documented in this file.
 
+## [0.9.4]
+
+Feature release: FTP transfer resume and active mode, proxy passwords, TOTP autofill, more key types, serial line settings and a richer `~/.ssh/config` import.
+
+- **FTP**:
+  - Paused, retried and interrupted FTP/FTPS/FTPES transfers continue where they stopped (`REST`/`APPE`), falling back to a full transfer when the server refuses; a part is only resumed onto the same unchanged source.
+  - Per-profile active mode, imported from FileZilla (`data_mode_override` and the older `PasvMode`).
+  - A server that refuses `AUTH TLS` gets a clear "server does not support TLS (FTPES)" message instead of a raw reply; there is no silent downgrade to plain FTP.
+- **SSH**:
+  - HTTP CONNECT and SOCKS5 proxies accept a password, saved in the vault and only sent to the profile's own proxy; a missing or rejected proxy password is asked for.
+  - A TOTP secret per profile fills one-time-code keyboard-interactive prompts automatically (once per attempt) and shows the current code in the profile and verification dialogs.
+  - The key generator creates RSA (3072/4096) and ECDSA (P-256/P-384/P-521) keys besides Ed25519.
+- **Import**: `~/.ssh/config` `LocalForward`, `RemoteForward` and `DynamicForward` become saved tunnels; `ProxyCommand ssh -W %h:%p …` becomes a ProxyJump; unsupported entries are listed per host.
+- **Serial**: data bits, parity, stop bits and flow control (default 8N1, no flow control), kept on reconnect and session restore.
+- **Transfers**: folder transfers skip entries that fail on their own (access denied, vanished, invalid names) and report how many were skipped.
+- **Terminal**: in programs that use the mouse (tmux, vim, mc…), right-click goes to the program; Shift+right-click opens the XAXA menu.
+- **Fixes**:
+  - Tray Quit no longer flashes the hidden window when there is nothing to confirm; a failing confirmation dialog no longer quits over pending work.
+  - Closing an FTP tab deletes a paused upload's partial file before disconnecting.
+
 ## [0.9.3]
 
 Reliability and security release: a full audit of connection, transfer, import and vault code, with fixes for data-loss, security and platform-specific bugs.

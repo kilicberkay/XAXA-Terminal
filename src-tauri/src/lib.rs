@@ -49,6 +49,12 @@ fn app_quit(app: AppHandle) {
     app.exit(0);
 }
 
+/// Shows the main window (it may be hidden in the tray) before the frontend asks to confirm quitting.
+#[tauri::command]
+fn app_show(app: AppHandle) {
+    show_main_window(&app);
+}
+
 /// Hands a quit request to the frontend (it asks about running transfers and live sessions); false: quit right away.
 fn ask_frontend_to_quit(app: &AppHandle) -> bool {
     app.state::<QuitConfirm>().0.load(Ordering::Relaxed) && app.emit("quit-requested", ()).is_ok()
@@ -193,14 +199,9 @@ fn app_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     Ok(menu)
 }
 
-/// Tray / app menu Quit (RunEvent::Exit closes sessions and cleans up).
+/// Tray / app menu Quit (RunEvent::Exit closes sessions and cleans up). The window is not shown here: the
+/// frontend shows it (app_show) only when it has something to ask, a window hidden in the tray stays hidden otherwise.
 fn quit_with_confirmation(app: &AppHandle) {
-    if !app.state::<QuitConfirm>().0.load(Ordering::Relaxed) {
-        app.exit(0);
-        return;
-    }
-    // Shown before asking: the confirmation dialog must be visible even if the window is hidden in the tray.
-    show_main_window(app);
     if !ask_frontend_to_quit(app) {
         app.exit(0);
     }
@@ -269,6 +270,7 @@ const ALLOWED_WHILE_LOCKED: &[&str] = &[
     "set_start_minimized",
     "set_quit_confirm",
     "app_quit",
+    "app_show",
     "updates_managed_externally",
     "local_shells",
     "term_resize",
@@ -283,6 +285,7 @@ const ALLOWED_WHILE_LOCKED: &[&str] = &[
     "forward_list",
     "transfer_cancel",
     "ftp_transfer_cancel",
+    "ftp_transfer_pause",
     "transfer_pause",
     "transfer_discard",
     "transfer_set_limits",
@@ -399,6 +402,7 @@ pub fn run() {
             set_start_minimized,
             set_quit_confirm,
             app_quit,
+            app_show,
             term::term_write,
             term::term_write_raw,
             term::term_ack,
@@ -433,6 +437,8 @@ pub fn run() {
             profiles::secret_clear,
             profiles::totp_set,
             profiles::totp_clear,
+            profiles::proxy_secret_set,
+            profiles::proxy_secret_clear,
             profiles::totp_code,
             fs_local::fs_home,
             fs_local::cmd::fs_list,
@@ -492,6 +498,7 @@ pub fn run() {
             ftp::ftp_download,
             ftp::ftp_upload,
             ftp::ftp_transfer_cancel,
+            ftp::ftp_transfer_pause,
             ftp::ftp_chmod,
             forward::forward_start,
             forward::forward_stop,
@@ -578,6 +585,7 @@ mod tests {
             "ftp_disconnect",
             "set_quit_confirm",
             "app_quit",
+            "app_show",
         ] {
             assert!(allowed_while_locked(ok), "{ok}");
         }

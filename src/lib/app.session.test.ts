@@ -291,7 +291,9 @@ describe("restore", () => {
     await unlock();
     a.openSerial("/dev/ttyUSB0", 115200);
     await persist();
-    expect(saved().tabs).toEqual([expect.objectContaining({ kind: "serial", serial: { port: "/dev/ttyUSB0", baud: 115200 } })]);
+    expect(saved().tabs).toEqual([
+      expect.objectContaining({ kind: "serial", serial: expect.objectContaining({ port: "/dev/ttyUSB0", baud: 115200 }) }),
+    ]);
 
     for (const [ports, expected] of [
       [["/dev/ttyUSB0"], 1],
@@ -306,6 +308,30 @@ describe("restore", () => {
       a.io.handlers.serial_ports = () => [...ports];
       await unlock();
       expect(a.app.tabs.map((t) => [t.kind, t.serial?.baud])).toEqual(expected ? [["serial", 9600]] : []);
+    }
+  });
+
+  it("serial line settings are stored and restored; older or invalid records get 8N1 without flow control", async () => {
+    await unlock();
+    const line = { dataBits: 7, parity: "even", stopBits: 2, flowControl: "hardware" } as const;
+    a.openSerial("/dev/ttyUSB0", 115200, line);
+    await persist();
+    expect(saved().tabs[0].serial).toEqual({ port: "/dev/ttyUSB0", baud: 115200, ...line });
+
+    const defaults = { dataBits: 8, parity: "none", stopBits: 1, flowControl: "none" };
+    for (const [record, expected] of [
+      [{ ...line }, line],
+      [{}, defaults],
+      [{ dataBits: 9, parity: "mark", stopBits: "2", flowControl: null }, defaults],
+      [{ dataBits: 5, flowControl: "software" }, { ...defaults, dataBits: 5, flowControl: "software" }],
+    ] as const) {
+      await disposeApp(a);
+      a = await loadApp();
+      const serial = { port: "/dev/ttyUSB0", baud: 9600, ...record };
+      localStorage.setItem(SESSION, JSON.stringify({ tabs: [{ kind: "serial", shell: null, profileId: null, panes: 1, sidePanel: true, serial }], active: 0 }));
+      a.io.handlers.serial_ports = () => ["/dev/ttyUSB0"];
+      await unlock();
+      expect(a.app.tabs.map((t) => t.serial)).toEqual([{ port: "/dev/ttyUSB0", baud: 9600, ...expected }]);
     }
   });
 

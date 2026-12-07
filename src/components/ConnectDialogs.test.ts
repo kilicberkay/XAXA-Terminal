@@ -239,6 +239,15 @@ describe("ConnectDialogs — password prompt", () => {
     expect(screen.getByText("The target server is reached through this jump host.")).toBeTruthy();
   });
 
+  it("proxy password: titled 'Proxy password' and names the proxy, also for a jump host", async () => {
+    render(ConnectDialogs);
+    await ask(secretPrompt({ kind: "proxyPassword", hop: "jump", target: "alice@proxy.example:8080" }));
+    expect(screen.getByRole("dialog", { name: "Proxy password" })).toBeTruthy();
+    expect(screen.getByText(/Enter the proxy password for/).textContent).toContain("alice@proxy.example:8080");
+    expect(screen.queryByText("The target server is reached through this jump host.")).toBeNull();
+    expect((screen.getByLabelText("Proxy password", { selector: "input" }) as HTMLInputElement).type).toBe("password");
+  });
+
   it("Cancel returns null and the typed password does not carry over to the next prompt", async () => {
     render(ConnectDialogs);
     const resolve = await ask(secretPrompt());
@@ -331,6 +340,8 @@ describe("ConnectDialogs — Verification (keyboard-interactive)", () => {
     expect([code.type, user.type, third.type]).toEqual(["password", "text", "password"]);
     expect(code.autocomplete).toBe("one-time-code");
     expect(user.autocomplete).toBe("off");
+    // No profile with a TOTP secret: no fill button
+    expect(screen.queryByRole("button", { name: "Fill TOTP code" })).toBeNull();
   });
 
   it("name and instructions are shown as plain text, not HTML", async () => {
@@ -396,6 +407,41 @@ describe("ConnectDialogs — Verification (keyboard-interactive)", () => {
       { pendingId: "pend-42", responses: ["pw"] },
       { pendingId: "pend-43", responses: ["999"] },
     ]);
+  });
+
+  it("Fill TOTP code: only for a profile with a TOTP secret; fills the code field with the current code", async () => {
+    app.profiles = [
+      {
+        id: "p1",
+        name: "srv",
+        group: null,
+        host: "srv.example.com",
+        port: 22,
+        username: "root",
+        auth: "password",
+        keyPath: null,
+        jumpProfileId: null,
+        hasSecret: false,
+        hasTotp: true,
+      },
+    ];
+    const queue: ConnectResult[] = [structuredClone(interactive) as ConnectResult, { status: "connected", connId: "c6" }];
+    const api = mockApi({
+      ssh_connect: () => queue.shift(),
+      ssh_auth_respond: () => queue.shift(),
+      totp_code: () => ({ code: "287082", remainingSecs: 9 }),
+    });
+    render(ConnectDialogs);
+    const result = connectSsh(base, "root@srv");
+    await flush();
+    await fireEvent.click(btn("Fill TOTP code"));
+    await flush();
+    expect(api.argsOf("totp_code")).toEqual([{ profileId: "p1" }]);
+    expect((screen.getByLabelText("Verification code:") as HTMLInputElement).value).toBe("287082");
+    expect((screen.getByLabelText("Username:") as HTMLInputElement).value).toBe("");
+    await fireEvent.submit(document.getElementById("interactive-form")!);
+    expect(await result).toBe("c6");
+    expect(api.argsOf("ssh_auth_respond")).toEqual([{ pendingId: "pend-42", responses: ["287082", "", ""] }]);
   });
 
   it("the title names the host for a jump host", async () => {

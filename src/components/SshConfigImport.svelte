@@ -1,10 +1,19 @@
 <script lang="ts">
   import { open as openDialog } from "@tauri-apps/plugin-dialog";
   import { onDestroy, untrack } from "svelte";
-  import { api, type ImportResult, type ImportedHost, type Profile } from "../lib/api";
+  import {
+    api,
+    type ForwardSpec,
+    type ImportResult,
+    type ImportedHost,
+    type Profile,
+    type SshConfigHost,
+    type SshConfigSkip,
+  } from "../lib/api";
   import { app } from "../lib/app.svelte";
-  import { isRtl, t } from "../lib/i18n.svelte";
+  import { isRtl, rich, t } from "../lib/i18n.svelte";
   import { errorText, toast } from "../lib/toast.svelte";
+  import { isLoopback } from "./fm/util";
   import Icon from "./Icon.svelte";
   import Modal from "./Modal.svelte";
 
@@ -24,6 +33,10 @@
     error: string | null;
     /** ID of the profile saved in this import (for linking ProxyJump) */
     id: string | null;
+    /** ssh config forwards, saved as the profile's tunnels */
+    tunnels: ForwardSpec[];
+    /** ssh config settings that were not imported */
+    dropped: SshConfigSkip[];
   }
 
   const uid = $props.id();
@@ -162,6 +175,19 @@
     return jump.includes(",") ? t("sshImport.jumpFirstHop", { jump: firstHop(jump) }) : null;
   }
 
+  const hostPort = (h: string, p: number | null): string => `${h.includes(":") ? `[${h}]` : h}:${p}`;
+  const FLAG = { local: "-L", remote: "-R", dynamic: "-D" } as const;
+  const tunnelText = (x: ForwardSpec): string =>
+    `${FLAG[x.kind]} ${hostPort(x.bindHost, x.bindPort)}${x.destHost ? ` → ${hostPort(x.destHost, x.destPort)}` : ""}`;
+  const DROPPED: Record<SshConfigSkip, string> = {
+    proxyCommand: "sshImport.proxyCommandSkipped",
+    forwardUnsupported: "sshImport.forwardsUnsupported",
+    forwardInvalid: "sshImport.forwardsInvalid",
+  };
+  /** One note per reason, in order of first appearance */
+  const droppedNotes = (r: Row): string[] =>
+    [...new Set(r.dropped)].map((d) => t(DROPPED[d], { count: r.dropped.filter((x) => x === d).length }));
+
   async function mapHosts(hosts: ImportedHost[]): Promise<Row[]> {
     const profiles = await api.profilesList();
     known = profiles;
@@ -173,7 +199,7 @@
           p.port === h.port &&
           p.username === (h.username ?? ""),
       );
-      return { h, checked: !exists, exists, username: h.username ?? "", error: null, id: null };
+      return { h, checked: !exists, exists, username: h.username ?? "", error: null, id: null, tunnels: [], dropped: [] };
     });
   }
 
@@ -197,8 +223,9 @@
     skipped = [];
     try {
       let res: ImportResult;
+      let list: SshConfigHost[] = [];
       if (expectedSource === "ssh") {
-        const list = await api.sshConfigHosts();
+        list = await api.sshConfigHosts();
         const hosts: ImportedHost[] = list.map((h) => ({
           name: h.alias,
           group: null,
@@ -230,6 +257,7 @@
       if (destroyed || seq !== loadSeq || source !== expectedSource) return;
       const mapped = await mapHosts(res.hosts);
       if (destroyed || seq !== loadSeq || source !== expectedSource) return;
+      list.forEach((h, i) => Object.assign(mapped[i], { tunnels: h.tunnels, dropped: h.skipped }));
       rows = mapped;
       skipped = res.skipped;
       scanned = true;
@@ -318,6 +346,8 @@
           keyPath: proto === "ssh" ? r.h.keyPath : null,
           startupCommand: importCommands && proto === "ssh" ? (r.h.startupCommand ?? null) : null,
           jumpProfileId: target?.row?.id ?? target?.profile?.id ?? null,
+          ...(r.h.ftpActive ? { ftpActive: true } : {}),
+          ...(r.tunnels.length ? { tunnels: r.tunnels } : {}),
         });
       } catch (e) {
         r.error = errorText(e);
@@ -616,6 +646,28 @@
                           <Icon name="alert" size={11} class="shrink-0" />{note}
                         </p>
                       {/if}
+                      {#if r.tunnels.length}
+                        {@const exposed = [...new Set(r.tunnels.map((x) => x.bindHost).filter((b) => !isLoopback(b)))]}
+                        <p class="mt-1 text-[11px] text-muted">
+                          {t("sshImport.tunnelsRow")}
+                          <code class="font-mono" dir="ltr">{r.tunnels.map(tunnelText).join(", ")}</code>
+                        </p>
+                        {#if exposed.length}
+                          <p class="mt-1 flex items-start gap-1 text-[11px] text-warn-fg">
+                            <Icon name="shield-alert" size={11} class="mt-0.5 shrink-0" />
+                            <span>
+                              {#each rich("forwards.exposedWarning", { host: exposed.join(", ") }) as seg, j (j)}{#if seg.tag}<strong dir="ltr"
+                                    >{seg.text}</strong
+                                  >{:else}{seg.text}{/if}{/each}
+                            </span>
+                          </p>
+                        {/if}
+                      {/if}
+                      {#each droppedNotes(r) as dn (dn)}
+                        <p class="mt-1 flex items-center gap-1 text-[11px] text-warn-fg">
+                          <Icon name="alert" size={11} class="shrink-0" />{dn}
+                        </p>
+                      {/each}
                       {#if r.h.startupCommand}
                         <p class="mt-1 text-[11px] text-muted">
                           {t("sshImport.startupCommandRow")}

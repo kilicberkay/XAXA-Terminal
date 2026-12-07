@@ -32,7 +32,7 @@ export interface Transfer {
   resumedDone: number;
   /** Resume from the partial file on the next run (pause, retry, "Resume" rule) */
   resume: boolean;
-  /** FTP transfer: no resume (a paused one restarts from scratch), one transfer per connection */
+  /** FTP transfer: one transfer per connection */
   ftp?: boolean;
   /** Rule applied to existing files inside a folder transfer onto an existing folder */
   policy?: FtpConflict;
@@ -68,6 +68,9 @@ function canAutoResume(t: Transfer): boolean {
 const failedAt = new Map<string, number>();
 /** A socket error may reach a transfer this long before the connection's close event */
 const CLOSE_GRACE_MS = 10_000;
+/** FTP runs whose first progress event is still due: it carries the offset the backend really starts from (0 if it
+ * could not resume), which speed/ETA count from */
+const startPending = new Set<string>();
 let listening: Promise<unknown> | null = null;
 
 let parallel = settings.transferParallel;
@@ -99,6 +102,7 @@ function listenProgress(): Promise<unknown> {
   listening ??= onTransferProgress((p) => {
     const t = transfers.find((x) => x.id === p.transferId);
     if (!t || t.status !== "running") return;
+    if (startPending.delete(t.id)) t.resumedDone = p.done;
     t.done = p.done;
     t.total = p.total;
     t.current = p.current;
@@ -158,17 +162,16 @@ function pump(): void {
 async function run(t: Transfer): Promise<void> {
   t.status = "running";
   t.startedAt = Date.now();
-  // FTP has no resume: a paused/retried FTP transfer starts from 0 again
-  if (t.ftp) t.done = 0;
   t.resumedDone = t.done;
+  if (t.ftp) startPending.add(t.id);
   t.error = null;
   failedAt.delete(t.id);
   try {
     await listenProgress();
     if (t.ftp) {
       const policy = t.policy ?? "overwrite";
-      if (t.direction === "upload") await api.ftpUpload(t.connId, t.from, t.to, t.id, policy);
-      else await api.ftpDownload(t.connId, t.from, t.to, t.id, policy);
+      if (t.direction === "upload") await api.ftpUpload(t.connId, t.from, t.to, t.id, policy, t.resume);
+      else await api.ftpDownload(t.connId, t.from, t.to, t.id, policy, t.resume);
     }
     else if (t.direction === "upload") await api.sftpUpload(t.connId, t.from, t.to, t.id, t.resume, t.policy);
     else if (t.direction === "remote") {
@@ -203,6 +206,7 @@ async function run(t: Transfer): Promise<void> {
       if (t.status !== "error") onFinish.delete(t.id);
     }
     cancelRequested.delete(t.id);
+    startPending.delete(t.id);
     pauseRequested.delete(t.id);
     // A pause that completed after its connection was already rebound (manual reconnect) resumes here
     if (canAutoResume(t)) resumeTransfer(t.id);
@@ -243,7 +247,7 @@ export async function pauseTransfer(id: string): Promise<void> {
   if (t?.status !== "running") return;
   pauseRequested.add(id);
   try {
-    await (t.ftp ? stop(t) : api.transferPause(id));
+    await (t.ftp ? api.ftpTransferPause(id) : api.transferPause(id));
   } catch (e) {
     pauseRequested.delete(id);
     toast(tr("transferQueue.pauseFailed", { error: errorText(e) }), "error");
@@ -286,7 +290,7 @@ export function moveTransfer(id: string, delta: -1 | 1): void {
 
 const discard = (id: string): void => void api.transferDiscard(id).catch(() => {});
 
-/** Stops a running transfer; FTP keeps no partial file, a paused FTP transfer restarts from scratch when resumed */
+/** Stops a running transfer and deletes its partial file */
 const stop = (t: Transfer): Promise<void> => (t.ftp ? api.ftpTransferCancel(t.id) : api.transferCancel(t.id));
 
 export function clearFinished(connId: string): void {
@@ -324,7 +328,7 @@ export function pauseConnTransfers(connId: string): void {
       autoPaused.add(t.id);
       // Leave the status to run()'s catch block: avoids a double-start race and sets resume = true.
       pauseRequested.add(t.id);
-      void (t.ftp ? stop(t) : api.transferPause(t.id)).catch(() => {});
+      void (t.ftp ? api.ftpTransferPause(t.id) : api.transferPause(t.id)).catch(() => {});
     }
   }
 }
@@ -355,9 +359,11 @@ export function rebindConnTransfers(oldConnId: string, newConnId: string): void 
     });
 }
 
-/** Clears transfers and completion callbacks of a connection when it closes */
-export function dropConnTransfers(connId: string): void {
+/** Clears transfers and completion callbacks of a connection when it closes; resolves once their partial files
+ * are cleaned up (an FTP upload part is deleted over the connection, so it must stay open until then) */
+export function dropConnTransfers(connId: string): Promise<void> {
   deadConns.delete(connId);
+  const cleanup: Promise<unknown>[] = [];
   for (let i = transfers.length - 1; i >= 0; i--) {
     const t = transfers[i];
     if (!usesConn(t, connId)) continue;
@@ -367,8 +373,9 @@ export function dropConnTransfers(connId: string): void {
     if (t.status === "running") {
       // Running ones leave the list too: no UI is left to clean up the closed connection's list; run() finishes with its own copy
       cancelRequested.add(t.id);
-      void stop(t).catch(() => {});
-    } else if (t.status === "paused" || t.status === "error") discard(t.id);
+      cleanup.push(stop(t).catch(() => {}));
+    } else if (t.status === "paused" || t.status === "error") cleanup.push(api.transferDiscard(t.id).catch(() => {}));
     transfers.splice(i, 1);
   }
+  return Promise.all(cleanup).then(() => {});
 }

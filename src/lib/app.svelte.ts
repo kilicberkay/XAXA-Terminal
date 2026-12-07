@@ -4,6 +4,11 @@ import { notifyDisconnect } from "./notify";
 import {
   api,
   onQuitRequested,
+  SERIAL_DATA_BITS,
+  SERIAL_DEFAULTS,
+  SERIAL_FLOW_CONTROLS,
+  SERIAL_PARITIES,
+  SERIAL_STOP_BITS,
   type ConnectRequest,
   type ConnectResult,
   type FtpClosedEvent,
@@ -13,6 +18,8 @@ import {
   type InteractivePrompt,
   type Profile,
   type ProfileColor,
+  type SerialSettings,
+  type SerialTarget,
   type ShellInfo,
   type Snippet,
   type SshClosedEvent,
@@ -87,8 +94,8 @@ export interface Tab {
   reconnect: Reconnect | null;
   /** Whether the terminal bell rang in a background tab */
   bell?: boolean;
-  /** Serial port tab: device path and baud rate */
-  serial?: { port: string; baud: number } | null;
+  /** Serial port tab: device path, baud rate and line settings */
+  serial?: SerialTarget | null;
   /** Telnet tab: target host and port */
   telnet?: { host: string; port: number } | null;
   /** FTP/FTPS/FTPES reconnect request; secret is always null */
@@ -516,8 +523,8 @@ export function openLocal(shell: ShellInfo | null): void {
 }
 
 /** Serial port terminal (a device can open in one tab only; a second open errors in the backend) */
-export function openSerial(port: string, baud: number): void {
-  addTab({ kind: "serial", title: `${port.split(/[\\/]/).pop() || port} @ ${baud}`, serial: { port, baud } });
+export function openSerial(port: string, baud: number, settings: SerialSettings = SERIAL_DEFAULTS): void {
+  addTab({ kind: "serial", title: `${port.split(/[\\/]/).pop() || port} @ ${baud}`, serial: { port, baud, ...settings } });
 }
 
 export function openForwards(): void {
@@ -570,6 +577,7 @@ export function openProfile(p: Profile, kind: "ssh" | "sftp" = "ssh"): Promise<v
       profileId: p.id,
       secret: null,
       saveSecret: false,
+      ...(p.ftpActive ? { ftpActive: true } : {}),
     };
     return connectFtpTab(addTab({ kind: "ftp", title: p.name, ftpReq }));
   }
@@ -742,15 +750,20 @@ export function confirmCloseTabs(tabs: Tab[]): Promise<boolean> {
   return confirmLive(hasLiveTabs(tabs), pendingWork(connsClosedWith(tabs)));
 }
 
-async function confirmLive(hasLive: boolean, work = 0): Promise<boolean> {
+/** beforeAsk runs only when the dialog is shown */
+async function confirmLive(hasLive: boolean, work = 0, beforeAsk?: () => Promise<void>): Promise<boolean> {
   if (!work && (!settings.confirmCloseTab || !hasLive)) return true;
+  // A failure here must not skip the question (quitting would lose the work): the dialog is still asked
+  await beforeAsk?.().catch((e: unknown) => console.error("Failed to show the window", e));
   try {
     return await askDialog(work ? tr("tabs.confirmCloseWorkBody", { count: work }) : tr("tabs.confirmCloseBody"), {
       title: tr("tabs.confirmCloseTitle"),
       kind: "warning",
     });
-  } catch {
-    return true;
+  } catch (e) {
+    console.error("Failed to ask before closing", e);
+    // With pending work a broken dialog cancels instead of losing it; with only live tabs it doesn't block closing
+    return !work;
   }
 }
 
@@ -765,7 +778,8 @@ export async function requestQuit(): Promise<void> {
   if (quitting) return;
   quitting = true;
   try {
-    if (!(await confirmLive(hasLiveTabs(app.tabs), pendingWork(null)))) return;
+    // The window may be hidden in the tray: shown only when there is something to ask
+    if (!(await confirmLive(hasLiveTabs(app.tabs), pendingWork(null), api.appShow))) return;
     flushSession(); // the debounced save may not have run yet
     await api.appQuit();
   } catch (e) {
@@ -791,8 +805,8 @@ export function closeTab(id: string): void {
     if (tab.connId) {
       const connId = tab.connId;
       delete app.connections[connId];
-      dropConn(connId);
-      api.ftpDisconnect(connId).catch(() => {});
+      // A paused upload's part sits under its real name on the server: delete it before the connection goes
+      void dropConn(connId).then(() => api.ftpDisconnect(connId).catch(() => {}));
     }
     return;
   }
@@ -1344,10 +1358,10 @@ export const liveConnections = (): { connId: string; label: string }[] =>
     .filter(([connId, c]) => c.status === "connected" && !app.tabs.some((t) => t.kind === "ftp" && t.connId === connId))
     .map(([connId, c]) => ({ connId, label: c.label }));
 
-/** A connection closed for good: its transfers and kept editor text go with it */
-function dropConn(connId: string): void {
-  dropConnTransfers(connId);
+/** A connection closed for good: its transfers and kept editor text go with it (resolves after part cleanup) */
+function dropConn(connId: string): Promise<void> {
   for (let i = strandedEditors.length - 1; i >= 0; i--) if (strandedEditors[i].connId === connId) strandedEditors.splice(i, 1);
+  return dropConnTransfers(connId);
 }
 
 /** A reconnect replaced the connection: transfers and kept editor text move to the new one */
@@ -1413,7 +1427,8 @@ export async function connectFtpTab(tab: Tab): Promise<void> {
         break;
       } catch (e) {
         const raw = typeof e === "string" ? e : String(e);
-        if (raw.includes("err.ftp.tls") && !acceptInvalidCerts) {
+        // Not "err.ftp.tlsUnsupported": a server without TLS is not a certificate problem
+        if (raw.includes("err.ftp.tls|") && !acceptInvalidCerts) {
           const ok = await ask<boolean>(
             {
               type: "confirm",
@@ -1793,8 +1808,8 @@ const SESSION_KEY = "xaxa.session";
 interface SavedTab {
   kind: TabKind;
   shell: string | null;
-  /** Serial port: device path and baud rate (not secret) */
-  serial?: { port: string; baud: number } | null;
+  /** Serial port: device path, baud rate and line settings (not secret; older records have no line settings) */
+  serial?: Partial<SerialTarget> | null;
   /** Telnet: host and port */
   telnet?: { host: string; port: number } | null;
   profileId: string | null;
@@ -1903,6 +1918,17 @@ function serialPorts(): Promise<string[]> {
   return portsCache;
 }
 
+/** Missing (older records) or unknown line settings fall back to the defaults (8N1, no flow control) */
+function savedSerialSettings(raw: Partial<SerialSettings> | null | undefined): SerialSettings {
+  const pick = <T>(v: unknown, ok: readonly T[], d: T): T => (ok.includes(v as T) ? (v as T) : d);
+  return {
+    dataBits: pick(raw?.dataBits, SERIAL_DATA_BITS, SERIAL_DEFAULTS.dataBits),
+    parity: pick(raw?.parity, SERIAL_PARITIES, SERIAL_DEFAULTS.parity),
+    stopBits: pick(raw?.stopBits, SERIAL_STOP_BITS, SERIAL_DEFAULTS.stopBits),
+    flowControl: pick(raw?.flowControl, SERIAL_FLOW_CONTROLS, SERIAL_DEFAULTS.flowControl),
+  };
+}
+
 /** Pane sources in the record come from outside: only known forms; a deleted profile falls back to the tab's source */
 function restoreSources(tab: Tab, raw: unknown, sshLater: [Pane, Profile][]): void {
   if (!Array.isArray(raw)) return;
@@ -1954,7 +1980,7 @@ async function restoreSession(): Promise<void> {
         const baud = Number(s.serial?.baud);
         // If the device isn't plugged in the tab doesn't open (no empty tab left with an error)
         if (!port || !Number.isInteger(baud) || baud <= 0 || !(await serialPorts()).includes(port)) continue;
-        openSerial(port, baud);
+        openSerial(port, baud, savedSerialSettings(s.serial));
       } else if (s.kind === "ssh" || s.kind === "sftp") {
         const p = app.profiles.find((x) => x.id === s.profileId);
         if (!p) continue; // profile deleted
@@ -2018,7 +2044,7 @@ async function restoreSession(): Promise<void> {
 
 // ---- Connect flow and dialogs ----
 
-export type SecretKind = "password" | "passphrase";
+export type SecretKind = "password" | "passphrase" | "proxyPassword";
 export interface SecretAnswer {
   secret: string;
   save: boolean;
@@ -2034,6 +2060,8 @@ export type Prompt =
       name: string;
       instructions: string;
       prompts: InteractivePrompt[];
+      /** Profile of the asking hop with a saved TOTP secret: the dialog offers its current code */
+      totpProfileId?: string;
     }
   | { type: "vars"; name: string; vars: string[] }
   /** Generic confirmation for an irreversible action (answer: true/false) */
@@ -2091,16 +2119,20 @@ export async function connectSsh(base: ConnectRequest, target: string, owner?: s
   let secret: string | null = null;
   let jumpSecrets: Record<string, string> = {};
   let saveSecret = false;
+  // Only the hop that connects directly uses its proxy, so one proxy password is enough
+  let proxySecret: string | null = null;
+  let saveProxySecret = false;
   // Result returned from the needInteractive answer: processed instead of a new sshConnect
   let next: ConnectResult | null = null;
   let interactive = false;
   try {
     for (;;) {
-      const res: ConnectResult = next ?? (await api.sshConnect({ ...base, secret, saveSecret, jumpSecrets }));
+      const proxyReq: Partial<ConnectRequest> = proxySecret === null ? {} : { proxySecret, saveProxySecret };
+      const res: ConnectResult = next ?? (await api.sshConnect({ ...base, secret, saveSecret, jumpSecrets, ...proxyReq }));
       next = null;
       switch (res.status) {
         case "connected":
-          if (saveSecret) void loadProfiles(); // so hasSecret updates
+          if (saveSecret || saveProxySecret) void loadProfiles(); // so hasSecret/hasProxySecret update
           return res.connId;
         case "hostKeyUnknown":
           if (!(await ask<boolean>({ type: "hostKeyUnknown", info: res }, owner))) return null;
@@ -2114,7 +2146,12 @@ export async function connectSsh(base: ConnectRequest, target: string, owner?: s
         case "needInteractive": {
           interactive = true;
           const { pendingId, hop, name, instructions, prompts } = res;
-          const answers = await ask<string[]>({ type: "interactive", hop, target: label(hop), name, instructions, prompts }, owner);
+          const hopProfileId = hop === "target" ? base.profileId : jumpId;
+          const totpProfileId = app.profiles.find((p) => p.id === hopProfileId && p.hasTotp)?.id;
+          const answers = await ask<string[]>(
+            { type: "interactive", hop, target: label(hop), name, instructions, prompts, totpProfileId },
+            owner,
+          );
           if (!answers) {
             void api.sshAuthCancel(pendingId).catch(() => {});
             return null;
@@ -2126,6 +2163,23 @@ export async function connectSsh(base: ConnectRequest, target: string, owner?: s
         case "authFailed": {
           const hop: Hop = res.hop;
           if (hop === "jump" && res.jumpId) jumpId = res.jumpId;
+          if (res.status === "needSecret" ? res.kind === "proxyPassword" : res.message === "err.ssh.proxyAuth") {
+            const proxy = hop === "target" ? base.proxy : jumpProfile()?.proxy;
+            const host = proxy && (proxy.host.includes(":") ? `[${proxy.host}]` : proxy.host);
+            const a: SecretAnswer | null = await ask<SecretAnswer>({
+              type: "secret",
+              kind: "proxyPassword",
+              hop,
+              target: proxy ? `${proxy.username}@${host}:${proxy.port}` : label(hop),
+              error: res.status === "authFailed" ? errorText(res.message) : null,
+              // The backend saves it to the target profile only (a jump host's proxy password: its own dialog)
+              canSave: hop === "target" && !!base.profileId,
+            }, owner);
+            if (!a) return null;
+            proxySecret = a.secret;
+            saveProxySecret = a.save;
+            break;
+          }
           // Unsaved quick connection: falls back to password when the agent rejects; the tab request switches to password too (reconnect/save)
           const agentFallback: boolean =
             res.status === "authFailed" && hop === "target" && base.auth === "agent" && !base.profileId && !interactive;
@@ -2163,5 +2217,6 @@ export async function connectSsh(base: ConnectRequest, target: string, owner?: s
   } finally {
     secret = null;
     jumpSecrets = {};
+    proxySecret = null;
   }
 }

@@ -11,6 +11,8 @@
     type ProfileColor,
     type Protocol,
     type ProxyKind,
+    type SshKeyType,
+    type TotpCode,
   } from "../lib/api";
   import { app, COLOR_CLASS, dropLockedEditor, keepEditorForm, loadProfiles, openProfile } from "../lib/app.svelte";
   import { parsePort } from "./fm/util";
@@ -91,6 +93,7 @@
     // type="number" binding yields number | null; keeping it as text would crash .trim()
     keepaliveSecs: (src?.keepaliveSecs ?? null) as number | null,
     compression: src?.compression ?? false,
+    ftpActive: src?.ftpActive ?? false,
     tunnels: (src?.tunnels ?? []).map(
       (x): TunnelRow => ({
         kind: x.kind,
@@ -122,6 +125,7 @@
           f.forwardAgent ||
           f.keepaliveSecs != null ||
           f.compression ||
+          f.ftpActive ||
           f.proxyKind
         ),
     ),
@@ -129,18 +133,58 @@
   let hasSecret = $state(init?.hasSecret ?? false);
   let saveSecret = $state(false);
   let secret = $state("");
+  // Like `secret`: never part of the form kept through a lock; empty = keep the saved one
+  let hasProxySecret = $state(init?.hasProxySecret ?? false);
+  let proxySecret = $state("");
   let confirmDiscard = $state(false);
   let confirmClearSecret = $state(false);
+  // TOTP: the saved secret is never shown; an entered value sets or replaces it on save
+  let hasTotp = $state(init?.hasTotp ?? false);
+  let totpSecret = $state("");
+  let confirmClearTotp = $state(false);
+  let totp = $state<TotpCode | null>(null);
 
   const initialSnapshot = untrack(() => JSON.stringify(form()));
 
   const isSsh = $derived(f.protocol === "ssh");
   const isFtp = $derived(f.protocol === "ftp" || f.protocol === "ftps" || f.protocol === "ftpes");
   const canSaveSecret = $derived(isFtp || (isSsh && f.auth !== "agent"));
+  // A proxy password needs a proxy username (HTTP Basic / RFC 1929)
+  const hasProxyUser = $derived(isSsh && !!f.proxyKind && !!f.proxyUsername.trim());
 
   const dirty = $derived.by(() => {
     const { id: _, ...rest } = f;
-    return JSON.stringify(rest) !== initialSnapshot || (canSaveSecret && saveSecret && secret.length > 0);
+    return (
+      JSON.stringify(rest) !== initialSnapshot ||
+      (canSaveSecret && saveSecret && secret.length > 0) ||
+      (isSsh && totpSecret.length > 0) ||
+      (hasProxyUser && proxySecret.length > 0)
+    );
+  });
+
+  // Live code of the saved secret, refreshed every second (seconds left counts down)
+  $effect(() => {
+    if (!isSsh || !hasTotp || !f.id) {
+      totp = null;
+      return;
+    }
+    const id = f.id;
+    let stopped = false;
+    const refresh = () =>
+      api.totpCode(id).then(
+        (c) => {
+          if (!stopped) totp = c;
+        },
+        () => {
+          if (!stopped) totp = null;
+        },
+      );
+    void refresh();
+    const timer = setInterval(refresh, 1000);
+    return () => {
+      stopped = true;
+      clearInterval(timer);
+    };
   });
 
   function onProtocolChange(next: Protocol): void {
@@ -164,7 +208,23 @@
 
   // ---- Key generator ----
   let keygenOpen = $state(false);
-  let keyName = $state("id_xaxa_ed25519");
+  const KEY_TYPES: { value: SshKeyType; label: string; file: string }[] = [
+    { value: "ed25519", label: "Ed25519", file: "id_xaxa_ed25519" },
+    { value: "rsa-3072", label: "RSA 3072", file: "id_rsa" },
+    { value: "rsa-4096", label: "RSA 4096", file: "id_rsa" },
+    { value: "ecdsa-p256", label: "ECDSA P-256", file: "id_ecdsa" },
+    { value: "ecdsa-p384", label: "ECDSA P-384", file: "id_ecdsa" },
+    { value: "ecdsa-p521", label: "ECDSA P-521", file: "id_ecdsa" },
+  ];
+  const keyFileOf = (type: SshKeyType): string => KEY_TYPES.find((k) => k.value === type)!.file;
+  let keyType = $state<SshKeyType>("ed25519");
+  let keyName = $state(keyFileOf("ed25519"));
+
+  function onKeyTypeChange(next: SshKeyType): void {
+    // Only a still-default file name follows the type; a name the user typed is kept
+    if (keyName.trim() === keyFileOf(keyType)) keyName = keyFileOf(next);
+    keyType = next;
+  }
   let keyPass = $state("");
   let keygenBusy = $state(false);
   let generated = $state<GeneratedKey | null>(null);
@@ -173,7 +233,7 @@
     if (keygenBusy) return;
     keygenBusy = true;
     try {
-      generated = await api.sshKeygen(keyName.trim(), keyPass || null);
+      generated = await api.sshKeygen(keyName.trim(), keyPass || null, keyType);
       f.keyPath = generated.privatePath;
       keyPass = "";
       keygenOpen = false;
@@ -246,6 +306,8 @@
             ? t("profile.hostSpaces")
             : ""
         : "",
+    proxySecret:
+      hasProxyUser && new TextEncoder().encode(proxySecret).length > 255 ? t("err.profile.proxyPassword") : "",
     proxyPort:
       isSsh && f.proxyKind
         ? Number.isInteger(f.proxyPort) && f.proxyPort! >= 1 && f.proxyPort! <= 65535
@@ -318,7 +380,7 @@
     if (busy) return;
     tried = true;
     saveError = null;
-    if (errors.proxyHost || errors.proxyPort || errors.keepaliveSecs || errors.startupCommand || errors.tunnels) {
+    if (errors.proxyHost || errors.proxyPort || errors.proxySecret || errors.keepaliveSecs || errors.startupCommand || errors.tunnels) {
       moreOpen = true; // do not leave the error inside a collapsed section
     }
     if (Object.values(errors).some(Boolean)) {
@@ -357,6 +419,7 @@
         forwardAgent: isSsh ? f.forwardAgent : false,
         keepaliveSecs: isSsh ? f.keepaliveSecs : null,
         compression: isSsh ? f.compression : false,
+        ftpActive: isFtp && f.ftpActive,
         tunnels: isSsh
           ? f.tunnels.map((r) => ({
               kind: r.kind,
@@ -371,7 +434,12 @@
       // A lock closed the dialog mid-save: the profile is saved, it must not reopen after unlock as an unsaved form
       if (destroyed) dropLockedEditor();
       if (saveSecret && secret && canSaveSecret) await api.secretSet(saved.id, secret);
+      if (proxySecret && hasProxyUser) await api.proxySecretSet(saved.id, proxySecret);
       secret = "";
+      proxySecret = "";
+      if (isSsh && totpSecret.trim()) await api.totpSet(saved.id, totpSecret);
+      else if (!isSsh && hasTotp) await api.totpClear(saved.id); // only SSH uses it
+      totpSecret = "";
       confirmDiscard = false;
       toast(t("profile.saved"), "success");
       await loadProfiles();
@@ -390,6 +458,39 @@
   function save(e: SubmitEvent): void {
     e.preventDefault();
     void doSave(false);
+  }
+
+  async function clearTotp(): Promise<void> {
+    try {
+      await api.totpClear(f.id);
+      hasTotp = false;
+      confirmClearTotp = false;
+      toast(t("profile.totpCleared"), "success");
+      await loadProfiles();
+    } catch (e) {
+      toast(errorText(e), "error");
+    }
+  }
+
+  async function clearProxySecret(): Promise<void> {
+    try {
+      await api.proxySecretClear(f.id);
+      hasProxySecret = false;
+      toast(t("profile.proxySecretCleared"), "success");
+      await loadProfiles();
+    } catch (e) {
+      toast(errorText(e), "error");
+    }
+  }
+
+  async function copyTotp(): Promise<void> {
+    if (!totp) return;
+    try {
+      await navigator.clipboard.writeText(totp.code);
+      toast(t("profile.totpCopied"), "success");
+    } catch (e) {
+      toast(errorText(e), "error");
+    }
   }
 
   async function clearSecret(): Promise<void> {
@@ -414,6 +515,8 @@
   onBeforeClose={handleBeforeClose}
   onclose={() => {
     secret = "";
+    totpSecret = "";
+    proxySecret = "";
     onclose();
   }}
 >
@@ -577,13 +680,37 @@
             <div class="mt-2 space-y-2 rounded-lg border border-line bg-wash p-3">
               <p class="help mt-0">{t("profile.generateHelp")}</p>
               <div>
+                <label class="label" for="pf-keytype">{t("profile.keyType")}</label>
+                <select
+                  id="pf-keytype"
+                  class="field"
+                  value={keyType}
+                  disabled={keygenBusy}
+                  onchange={(e) => onKeyTypeChange(e.currentTarget.value as SshKeyType)}
+                >
+                  {#each KEY_TYPES as k (k.value)}
+                    <option value={k.value}>{k.label}</option>
+                  {/each}
+                </select>
+              </div>
+              <div>
                 <label class="label" for="pf-keyname">{t("profile.keyName")}</label>
                 <input id="pf-keyname" class="field font-mono text-xs" dir="ltr" bind:value={keyName} maxlength="64" spellcheck="false" />
               </div>
               <PasswordInput id="pf-keypass" label={t("profile.keyPassphraseOptional")} bind:value={keyPass} autocomplete="new-password" />
               <div class="flex justify-end">
-                <button type="button" class="btn btn-primary btn-sm" disabled={keygenBusy || !keyName.trim()} onclick={generateKey}>
-                  {t("profile.createKey")}
+                <button
+                  type="button"
+                  class="btn btn-primary btn-sm"
+                  disabled={keygenBusy || !keyName.trim()}
+                  aria-busy={keygenBusy}
+                  onclick={generateKey}
+                >
+                  {#if keygenBusy}
+                    <Icon name="refresh" size={14} class="animate-spin" />{t("profile.creatingKey")}
+                  {:else}
+                    {t("profile.createKey")}
+                  {/if}
                 </button>
               </div>
             </div>
@@ -654,6 +781,49 @@
               <span class="badge"><Icon name="lock" size={11} />{t("profile.hasSecret")}</span>
               <button type="button" class="btn btn-ghost btn-sm text-danger" onclick={() => (confirmClearSecret = true)}>
                 {t("profile.clearSecret")}
+              </button>
+            </div>
+          {/if}
+        {/if}
+      </div>
+    {/if}
+
+    {#if isSsh}
+      <div class="col-span-6 space-y-3 rounded-lg border border-line p-3">
+        <PasswordInput
+          id="pf-totp"
+          label={t("profile.totpSecret")}
+          bind:value={totpSecret}
+          help={t(hasTotp ? "profile.totpReplaceHelp" : "profile.totpHelp")}
+          autocomplete="off"
+        />
+        {#if hasTotp && f.id}
+          {#if confirmClearTotp}
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-xs text-danger">{t("profile.clearTotpConfirm")}</span>
+              <div class="flex shrink-0 gap-1.5">
+                <button type="button" class="btn btn-sm" onclick={() => (confirmClearTotp = false)}>{t("common.cancel")}</button>
+                <button type="button" class="btn btn-danger btn-sm" onclick={clearTotp}>{t("common.delete")}</button>
+              </div>
+            </div>
+          {:else}
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <span class="badge"><Icon name="lock" size={11} />{t("profile.hasTotp")}</span>
+              {#if totp}
+                <span class="flex items-center gap-1.5 text-xs text-muted">
+                  <span class="font-mono text-sm text-fg-strong select-text" dir="ltr">{totp.code}</span>
+                  {t("profile.totpRemaining", { seconds: totp.remainingSecs })}
+                  <button
+                    type="button"
+                    class="btn-icon shrink-0"
+                    aria-label={t("profile.copyTotp")}
+                    title={t("profile.copyTotp")}
+                    onclick={copyTotp}><Icon name="copy" size={14} /></button
+                  >
+                </span>
+              {/if}
+              <button type="button" class="btn btn-ghost btn-sm text-danger" onclick={() => (confirmClearTotp = true)}>
+                {t("profile.clearTotp")}
               </button>
             </div>
           {/if}
@@ -770,6 +940,26 @@
                     autocomplete="off"
                   />
                 </div>
+                {#if hasProxyUser}
+                  <div class="col-span-6">
+                    <PasswordInput
+                      id="pf-proxy-secret"
+                      label={t("profile.proxyPassword")}
+                      bind:value={proxySecret}
+                      error={err("proxySecret")}
+                      help={t("profile.proxyPasswordHelp")}
+                      autocomplete="off"
+                    />
+                    {#if hasProxySecret && f.id}
+                      <div class="mt-2 flex items-center justify-between gap-2">
+                        <span class="badge"><Icon name="lock" size={11} />{t("profile.hasProxySecret")}</span>
+                        <button type="button" class="btn btn-ghost btn-sm text-danger" onclick={clearProxySecret}>
+                          {t("profile.clearProxySecret")}
+                        </button>
+                      </div>
+                    {/if}
+                  </div>
+                {/if}
               </div>
             {/if}
           </div>
@@ -871,6 +1061,14 @@
             </button>
             <p class="help">{t("profile.tunnelsHelp")}</p>
           </fieldset>
+        {:else if isFtp}
+          <div>
+            <label class="check">
+              <input type="checkbox" bind:checked={f.ftpActive} aria-describedby="pf-ftp-active-help" />
+              {t("profile.ftpActive")}
+            </label>
+            <p id="pf-ftp-active-help" class="help">{t("profile.ftpActiveHelp")}</p>
+          </div>
         {/if}
       </div>
     </details>
