@@ -2,7 +2,7 @@ import { fireEvent, render, screen, within } from "@testing-library/svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearMocks, expectAccessibleNames, flush, mockApi } from "./test-utils";
 
-// jsdom matchMedia sağlamıyor; settings.svelte modül yüklenirken çağırıyor
+// jsdom lacks matchMedia; settings.svelte calls it at module load
 vi.hoisted(() => {
   window.matchMedia ??= ((query: string) => ({
     matches: false,
@@ -39,7 +39,7 @@ beforeEach(() => {
   localStorage.clear();
   ipc = mockApi({ ssh_connect: () => new Promise(() => {}) });
   Object.assign(app, {
-    profiles: [prof("a", "alfa", "a.example"), prof("b", "beta", "b.example"), prof("c", "gama", "c.example")],
+    profiles: [prof("a", "alpha", "a.example"), prof("b", "beta", "b.example"), prof("c", "gamma", "c.example")],
     tabs: [],
     order: [],
     activeId: null,
@@ -51,98 +51,98 @@ beforeEach(() => {
 
 afterEach(() => clearMocks());
 
-const recentSection = () => screen.getByRole("region", { name: "Son kullanılanlar" });
+const recentSection = () => screen.getByRole("region", { name: "Recent" });
 
 describe("Home", () => {
-  it("Yerel terminal kartı varsayılan kabukla yerel sekme açar", async () => {
+  it("Local terminal card opens a local tab with the default shell", async () => {
     render(Home);
-    await fireEvent.click(screen.getByRole("button", { name: /^Yerel terminal/ }));
-    expect(app.tabs.map((t) => [t.kind, t.title, t.shell])).toEqual([["local", "Yerel terminal", null]]);
+    await fireEvent.click(screen.getByRole("button", { name: /^Local terminal/ }));
+    expect(app.tabs.map((t) => [t.kind, t.title, t.shell])).toEqual([["local", "Local terminal", null]]);
     expect(app.activeId).toBe(app.tabs[0].id);
   });
 
-  it("Yeni SSH oturumu kartı boş profil düzenleyicisini açar", async () => {
+  it("New SSH session card opens an empty profile editor", async () => {
     render(Home);
-    await fireEvent.click(screen.getByRole("button", { name: /^Yeni SSH oturumu/ }));
+    await fireEvent.click(screen.getByRole("button", { name: /^New SSH session/ }));
     expect(app.editor).toEqual({ profile: null });
   });
 
-  it("Port yönlendirme kartı tek bir yönlendirme sekmesi açar, tekrar tıklayınca ona geçer", async () => {
+  it("Port forwarding card opens a single forwarding tab and switches to it on a second click", async () => {
     render(Home);
-    const btn = screen.getByRole("button", { name: /^Port yönlendirme/ });
+    const btn = screen.getByRole("button", { name: /^Port forwarding/ });
     await fireEvent.click(btn);
     app.activeId = null;
     await fireEvent.click(btn);
-    expect(app.tabs.map((t) => [t.kind, t.title])).toEqual([["forwards", "Port yönlendirme"]]);
+    expect(app.tabs.map((t) => [t.kind, t.title])).toEqual([["forwards", "Port forwarding"]]);
     expect(app.activeId).toBe(app.tabs[0].id);
   });
 
-  it("son kullanılan yoksa boş durum gösterir", () => {
+  it("shows the empty state when there are no recent items", () => {
     render(Home);
-    expect(within(recentSection()).getByText("Henüz bağlanılan oturum yok.")).toBeTruthy();
+    expect(within(recentSection()).getByText("No sessions connected yet.")).toBeTruthy();
     expect(within(recentSection()).queryAllByRole("button")).toHaveLength(0);
   });
 
-  it("son kullanılanları kayıt sırasıyla listeler, silinmiş profilleri atlar", () => {
-    app.recent = ["c", "silinmis", "a"];
+  it("lists recent items in stored order, skipping deleted profiles", () => {
+    app.recent = ["c", "deleted", "a"];
     render(Home);
     const items = within(recentSection()).getAllByRole("button");
     expect(items.map((b) => b.textContent?.replace(/\s+/g, " ").trim())).toEqual([
-      "gama root@c.example",
-      "alfa root@a.example",
+      "gamma root@c.example",
+      "alpha root@a.example",
     ]);
   });
 
-  it("son kullanılana tıklamak SSH bağlantısı açar ve onu başa taşır", async () => {
+  it("clicking a recent item opens an SSH connection and moves it to the front", async () => {
     app.recent = ["c", "a"];
     render(Home);
-    await fireEvent.click(within(recentSection()).getByRole("button", { name: /alfa/ }));
+    await fireEvent.click(within(recentSection()).getByRole("button", { name: /alpha/ }));
     await flush();
-    expect(app.tabs.map((t) => [t.kind, t.title])).toEqual([["ssh", "alfa"]]);
+    expect(app.tabs.map((t) => [t.kind, t.title])).toEqual([["ssh", "alpha"]]);
     expect(ipc.argsOf("ssh_connect")[0].req).toMatchObject({ host: "a.example", profileId: "a" });
     expect(app.recent).toEqual(["a", "c"]);
     const names = within(recentSection())
       .getAllByRole("button")
       .map((b) => b.textContent?.trim().split(/\s/)[0]);
-    expect(names).toEqual(["alfa", "gama"]);
+    expect(names).toEqual(["alpha", "gamma"]);
   });
 
-  it("kısayol listesini gösterir", () => {
+  it("shows the shortcut list", () => {
     render(Home);
-    const keys = within(screen.getByRole("region", { name: "Kısayollar" }));
+    const keys = within(screen.getByRole("region", { name: "Shortcuts" }));
     expect(keys.getByText("Ctrl+K / Ctrl+Shift+P")).toBeTruthy();
     expect(keys.getByText("Ctrl+Shift+T")).toBeTruthy();
-    expect(keys.getByText("Yeni yerel terminal")).toBeTruthy();
+    expect(keys.getByText("New local terminal")).toBeTruthy();
     expect(keys.getByText("Ctrl+Shift+Tab")).toBeTruthy();
     expect(keys.getByText("Ctrl+Shift+B")).toBeTruthy();
     expect(keys.getByText("Ctrl+Shift+L")).toBeTruthy();
     expect(keys.getAllByRole("definition")).toHaveLength(8);
   });
 
-  it("hiç profil yokken yeni SSH ve ~/.ssh/config içe aktarma düğmelerini gösterir", async () => {
+  it("with no profiles, shows new SSH and ~/.ssh/config import buttons", async () => {
     mockApi({ ssh_config_hosts: () => [] });
     app.profiles = [];
     render(Home);
     const sec = recentSection();
-    await fireEvent.click(within(sec).getByRole("button", { name: "Yeni SSH oturumu" }));
+    await fireEvent.click(within(sec).getByRole("button", { name: "New SSH session" }));
     expect(app.editor).toEqual({ profile: null });
-    await fireEvent.click(within(sec).getByRole("button", { name: "~/.ssh/config'den içe aktar" }));
+    await fireEvent.click(within(sec).getByRole("button", { name: "Import from ~/.ssh/config" }));
     await flush();
-    expect(screen.getByRole("dialog", { name: "~/.ssh/config içe aktar" })).toBeTruthy();
+    expect(screen.getByRole("dialog", { name: "Import ~/.ssh/config" })).toBeTruthy();
   });
 
-  it("son kullanılan kartında varsayılan olmayan portu gösterir", () => {
-    app.profiles = [{ ...prof("a", "alfa", "2001:db8::1"), port: 2222 }, prof("b", "beta", "b.example")];
+  it("recent card shows a non-default port", () => {
+    app.profiles = [{ ...prof("a", "alpha", "2001:db8::1"), port: 2222 }, prof("b", "beta", "b.example")];
     app.recent = ["a", "b"];
     render(Home);
     const items = within(recentSection()).getAllByRole("button");
     expect(items.map((b) => b.textContent?.replace(/\s+/g, " ").trim())).toEqual([
-      "alfa root@[2001:db8::1]:2222",
+      "alpha root@[2001:db8::1]:2222",
       "beta root@b.example",
     ]);
   });
 
-  it("tüm denetimlerin erişilebilir adı var (boş ve dolu son kullanılanlar)", () => {
+  it("all controls have accessible names (empty and filled recent list)", () => {
     const { container, unmount } = render(Home);
     expectAccessibleNames(container);
     unmount();
