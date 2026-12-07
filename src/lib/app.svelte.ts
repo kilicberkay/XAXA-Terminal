@@ -742,8 +742,11 @@ export function confirmCloseTabs(tabs: Tab[]): Promise<boolean> {
   return confirmLive(hasLiveTabs(tabs), pendingWork(connsClosedWith(tabs)));
 }
 
-async function confirmLive(hasLive: boolean, work = 0): Promise<boolean> {
+/** beforeAsk runs only when the dialog is shown */
+async function confirmLive(hasLive: boolean, work = 0, beforeAsk?: () => Promise<void>): Promise<boolean> {
   if (!work && (!settings.confirmCloseTab || !hasLive)) return true;
+  // A failure here must not skip the question (quitting would lose the work): the dialog is still asked
+  await beforeAsk?.().catch((e: unknown) => console.error("Failed to show the window", e));
   try {
     return await askDialog(work ? tr("tabs.confirmCloseWorkBody", { count: work }) : tr("tabs.confirmCloseBody"), {
       title: tr("tabs.confirmCloseTitle"),
@@ -765,7 +768,8 @@ export async function requestQuit(): Promise<void> {
   if (quitting) return;
   quitting = true;
   try {
-    if (!(await confirmLive(hasLiveTabs(app.tabs), pendingWork(null)))) return;
+    // The window may be hidden in the tray: shown only when there is something to ask
+    if (!(await confirmLive(hasLiveTabs(app.tabs), pendingWork(null), api.appShow))) return;
     flushSession(); // the debounced save may not have run yet
     await api.appQuit();
   } catch (e) {
