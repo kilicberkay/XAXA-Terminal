@@ -6,7 +6,7 @@ import { settings } from "../lib/settings.svelte";
 import LockScreen from "./LockScreen.svelte";
 import { clearMocks, expectAccessibleNames, flush, isModal, mockApi } from "./test-utils";
 
-// settings.svelte.ts yüklenirken matchMedia ister; jsdom'da yok. vi.hoisted içe aktarmalardan önce çalışır.
+// settings.svelte.ts needs matchMedia at load; jsdom lacks it. vi.hoisted runs before imports.
 vi.hoisted(() => {
   window.matchMedia ??= (media: string) =>
     ({ matches: false, media, addEventListener() {}, removeEventListener() {} }) as unknown as MediaQueryList;
@@ -14,7 +14,7 @@ vi.hoisted(() => {
 
 const GOOD_PW = "Abcdefgh1jkl";
 const OPENED = { profiles_list: () => [], snippets_get: () => [] };
-const lock = () => screen.getByRole("dialog", { name: /Ana parola oluşturun|Kasa kilitli|Kasa açılıyor/ }) as HTMLDialogElement;
+const lock = () => screen.getByRole("dialog", { name: /Create a master password|Vault locked|Opening vault/ }) as HTMLDialogElement;
 const field = (label: string) => screen.getByLabelText(label) as HTMLInputElement;
 const button = (name: string) => screen.getByRole("button", { name }) as HTMLButtonElement;
 const stored = () => JSON.parse(localStorage.getItem("xaxa.settings") ?? "{}") as Record<string, unknown>;
@@ -32,7 +32,7 @@ beforeEach(() => {
 });
 
 describe("LockScreen", () => {
-  it("modal olarak açılır ve Esc ile kapatılamaz", async () => {
+  it("opens modally and cannot be closed with Esc", async () => {
     app.vault = "locked";
     mockApi();
     render(LockScreen);
@@ -41,7 +41,7 @@ describe("LockScreen", () => {
     expect(lock().open).toBe(true);
   });
 
-  it("açık temada da koyu görünür", () => {
+  it("stays dark in the light theme too", () => {
     app.vault = "locked";
     settings.theme = "light";
     mockApi();
@@ -49,84 +49,84 @@ describe("LockScreen", () => {
     expect(lock().classList.contains("dark")).toBe(true);
   });
 
-  describe("yükleniyor", () => {
-    it("durum mesajı gösterir", () => {
+  describe("loading", () => {
+    it("shows a status message", () => {
       mockApi();
       render(LockScreen);
-      expect(screen.getByRole("heading", { name: "Kasa açılıyor" })).toBeTruthy();
-      expect(screen.getByRole("status").textContent).toContain("Yükleniyor…");
+      expect(screen.getByRole("heading", { name: "Opening vault" })).toBeTruthy();
+      expect(screen.getByRole("status").textContent).toContain("Loading…");
     });
 
-    it("durum alınamadıysa hata ve Tekrar dene gösterir; Tekrar dene durumu yeniden ister", async () => {
-      app.vaultError = "IPC hatası";
+    it("if the status fails, shows an error and Try again; Try again requests the status again", async () => {
+      app.vaultError = "IPC error";
       const ipc = mockApi({ vault_status: () => ({ exists: true, unlocked: false, legacyProfiles: false }) });
       render(LockScreen);
-      expect(screen.getByRole("alert").textContent).toBe("Kasa durumu alınamadı: IPC hatası");
-      await fireEvent.click(button("Tekrar dene"));
+      expect(screen.getByRole("alert").textContent).toBe("Could not get vault status: IPC error");
+      await fireEvent.click(button("Try again"));
       await flush();
       expect(ipc.called("vault_status")).toBe(true);
-      expect(screen.getByRole("heading", { name: "Kasa kilitli" })).toBeTruthy();
+      expect(screen.getByRole("heading", { name: "Vault locked" })).toBeTruthy();
     });
   });
 
-  describe("kasa oluşturma", () => {
+  describe("vault setup", () => {
     beforeEach(() => {
       app.vault = "setup";
     });
 
-    it("başlık, uyarı, güç göstergesi; parola girilene kadar düğme etkisiz; ilk alana odaklanır", async () => {
+    it("title, warning, strength meter; button inactive until a password is entered; focuses the first field", async () => {
       mockApi();
       render(LockScreen);
       await flush();
-      expect(screen.getByRole("heading", { name: "Ana parola oluşturun" })).toBeTruthy();
-      expect(screen.getByText(/kurtarılamaz/)).toBeTruthy();
-      expect(screen.queryByText("Mevcut oturumlarınız kasaya taşınacak.")).toBeNull();
-      expect(document.activeElement).toBe(field("Ana parola"));
-      expect(button("Kasayı oluştur").disabled).toBe(true);
-      expect(screen.getByText(/En az 10 karakter\. Uzun bir cümle/)).toBeTruthy();
-      await type(field("Ana parola"), "abcdefghij");
-      expect(button("Kasayı oluştur").disabled).toBe(false);
-      expect(document.getElementById("lock-new-strength")?.textContent).toMatch(/Güç: Zayıf/);
-      await type(field("Ana parola"), "Çok-Güçlü-Parola-2026!");
-      expect(document.getElementById("lock-new-strength")?.textContent?.trim()).toBe("Güç: Güçlü");
+      expect(screen.getByRole("heading", { name: "Create a master password" })).toBeTruthy();
+      expect(screen.getByText(/cannot be recovered/)).toBeTruthy();
+      expect(screen.queryByText("Your existing sessions will be moved into the vault.")).toBeNull();
+      expect(document.activeElement).toBe(field("Master password"));
+      expect(button("Create vault").disabled).toBe(true);
+      expect(screen.getByText(/At least 10 characters\. Use a long phrase/)).toBeTruthy();
+      await type(field("Master password"), "abcdefghij");
+      expect(button("Create vault").disabled).toBe(false);
+      expect(document.getElementById("lock-new-strength")?.textContent).toMatch(/Strength: Weak/);
+      await type(field("Master password"), "Very-Strong-Passphrase-2026!");
+      expect(document.getElementById("lock-new-strength")?.textContent?.trim()).toBe("Strength: Strong");
     });
 
-    it("eski profiller varsa taşınacağını bildirir", () => {
+    it("announces migration when legacy profiles exist", () => {
       app.legacyProfiles = true;
       mockApi();
       render(LockScreen);
-      expect(screen.getByText("Mevcut oturumlarınız kasaya taşınacak.")).toBeTruthy();
+      expect(screen.getByText("Your existing sessions will be moved into the vault.")).toBeTruthy();
     });
 
-    it("kısa parola ve eşleşmeme hataları gösterilir, istek gönderilmez", async () => {
+    it("short password and mismatch errors are shown and no request is sent", async () => {
       const ipc = mockApi();
       render(LockScreen);
-      await type(field("Ana parola"), "kısa");
-      await type(field("Parolayı tekrarla"), "farklı");
-      await fireEvent.click(button("Kasayı oluştur"));
+      await type(field("Master password"), "short");
+      await type(field("Repeat password"), "different");
+      await fireEvent.click(button("Create vault"));
       await flush();
       expect(screen.getAllByRole("alert").map((a) => a.textContent)).toEqual([
-        "En az 10 karakter olmalı",
-        "Parolalar eşleşmiyor",
+        "Must be at least 10 characters",
+        "Passwords do not match",
       ]);
       expect(ipc.called("vault_create")).toBe(false);
-      expect(field("Ana parola").value).toBe("kısa");
+      expect(field("Master password").value).toBe("short");
 
-      await type(field("Ana parola"), GOOD_PW);
-      await fireEvent.click(button("Kasayı oluştur"));
+      await type(field("Master password"), GOOD_PW);
+      await fireEvent.click(button("Create vault"));
       await flush();
-      expect(screen.getAllByRole("alert").map((a) => a.textContent)).toEqual(["Parolalar eşleşmiyor"]);
+      expect(screen.getAllByRole("alert").map((a) => a.textContent)).toEqual(["Passwords do not match"]);
       expect(ipc.called("vault_create")).toBe(false);
     });
 
-    it("geçerli parolayla oluşturur; güncelleme onayı (varsayılan açık) ayarlara yazılır; kasa açılır", async () => {
+    it("creates with a valid password; update consent (on by default) is saved to settings; the vault unlocks", async () => {
       const ipc = mockApi(OPENED);
       render(LockScreen);
-      const consent = screen.getByRole("checkbox", { name: /Güncellemeleri otomatik denetle/ }) as HTMLInputElement;
+      const consent = screen.getByRole("checkbox", { name: /Check for updates automatically/ }) as HTMLInputElement;
       expect(consent.checked).toBe(true);
-      await type(field("Ana parola"), GOOD_PW);
-      await type(field("Parolayı tekrarla"), GOOD_PW);
-      await fireEvent.click(button("Kasayı oluştur"));
+      await type(field("Master password"), GOOD_PW);
+      await type(field("Repeat password"), GOOD_PW);
+      await fireEvent.click(button("Create vault"));
       await flush();
       expect(ipc.argsOf("vault_create")).toEqual([{ password: GOOD_PW }]);
       expect(settings.checkUpdates).toBe(true);
@@ -136,152 +136,152 @@ describe("LockScreen", () => {
       expect(ipc.called("snippets_get")).toBe(true);
     });
 
-    it("güncelleme onayı kaldırılırsa false saklanır", async () => {
+    it("unchecking update consent stores false", async () => {
       mockApi(OPENED);
       render(LockScreen);
-      await fireEvent.click(screen.getByRole("checkbox", { name: /Güncellemeleri otomatik denetle/ }));
-      await type(field("Ana parola"), GOOD_PW);
-      await type(field("Parolayı tekrarla"), GOOD_PW);
-      await fireEvent.click(button("Kasayı oluştur"));
+      await fireEvent.click(screen.getByRole("checkbox", { name: /Check for updates automatically/ }));
+      await type(field("Master password"), GOOD_PW);
+      await type(field("Repeat password"), GOOD_PW);
+      await fireEvent.click(button("Create vault"));
       await flush();
       expect(settings.checkUpdates).toBe(false);
       expect(stored().checkUpdates).toBe(false);
     });
 
-    it("istek sürerken düğme 'Oluşturuluyor…' ve alanlar etkisiz", async () => {
+    it("while the request runs the button shows 'Creating…' and fields are inactive", async () => {
       let done!: () => void;
       mockApi({ ...OPENED, vault_create: () => new Promise<void>((r) => (done = r)) });
       render(LockScreen);
-      await type(field("Ana parola"), GOOD_PW);
-      await type(field("Parolayı tekrarla"), GOOD_PW);
-      await fireEvent.click(button("Kasayı oluştur"));
+      await type(field("Master password"), GOOD_PW);
+      await type(field("Repeat password"), GOOD_PW);
+      await fireEvent.click(button("Create vault"));
       await flush();
-      expect(button("Oluşturuluyor…").disabled).toBe(true);
-      expect(field("Ana parola").disabled).toBe(true);
+      expect(button("Creating…").disabled).toBe(true);
+      expect(field("Master password").disabled).toBe(true);
       expect((screen.getByRole("checkbox") as HTMLInputElement).disabled).toBe(true);
       done();
       await flush();
       expect(app.vault).toBe("unlocked");
     });
 
-    it("oluşturma başarısızsa hata gösterilir, alanlar temizlenir, güncelleme ayarı yazılmaz", async () => {
-      mockApi({ vault_create: () => Promise.reject("Kasa dosyası yazılamadı") });
+    it("if creation fails, the error is shown, fields are cleared and the update setting is not saved", async () => {
+      mockApi({ vault_create: () => Promise.reject("Could not write the vault file") });
       render(LockScreen);
-      await type(field("Ana parola"), GOOD_PW);
-      await type(field("Parolayı tekrarla"), GOOD_PW);
-      await fireEvent.click(button("Kasayı oluştur"));
+      await type(field("Master password"), GOOD_PW);
+      await type(field("Repeat password"), GOOD_PW);
+      await fireEvent.click(button("Create vault"));
       await flush();
-      expect(screen.getAllByRole("alert").map((a) => a.textContent)).toEqual(["Kasa dosyası yazılamadı"]);
-      expect(field("Ana parola").value).toBe("");
-      expect(field("Parolayı tekrarla").value).toBe("");
-      expect(document.activeElement).toBe(field("Ana parola"));
+      expect(screen.getAllByRole("alert").map((a) => a.textContent)).toEqual(["Could not write the vault file"]);
+      expect(field("Master password").value).toBe("");
+      expect(field("Repeat password").value).toBe("");
+      expect(document.activeElement).toBe(field("Master password"));
       expect(app.vault).toBe("setup");
       expect(settings.checkUpdates).toBeNull();
     });
   });
 
-  describe("kilit açma", () => {
+  describe("unlock", () => {
     beforeEach(() => {
       app.vault = "locked";
     });
 
-    it("başlık, parola alanına odak; parola girilene kadar düğme etkisiz", async () => {
+    it("title, focus on the password field; button inactive until a password is entered", async () => {
       mockApi();
       render(LockScreen);
       await flush();
-      expect(screen.getByRole("heading", { name: "Kasa kilitli" })).toBeTruthy();
-      expect(document.activeElement).toBe(field("Ana parola"));
-      expect(field("Ana parola").autocomplete).toBe("current-password");
-      expect(button("Kilidi aç").disabled).toBe(true);
-      await type(field("Ana parola"), "x");
-      expect(button("Kilidi aç").disabled).toBe(false);
+      expect(screen.getByRole("heading", { name: "Vault locked" })).toBeTruthy();
+      expect(document.activeElement).toBe(field("Master password"));
+      expect(field("Master password").autocomplete).toBe("current-password");
+      expect(button("Unlock").disabled).toBe(true);
+      await type(field("Master password"), "x");
+      expect(button("Unlock").disabled).toBe(false);
     });
 
-    it("boş gönderim istek göndermez", async () => {
+    it("an empty submit sends no request", async () => {
       const ipc = mockApi();
       render(LockScreen);
-      await fireEvent.submit(field("Ana parola").form as HTMLFormElement);
+      await fireEvent.submit(field("Master password").form as HTMLFormElement);
       await flush();
       expect(ipc.called("vault_unlock")).toBe(false);
     });
 
-    it("yanlış parolada (arka uç gecikmesi sürerken 'Açılıyor…'), sonra hata alanda gösterilir ve alan temizlenip odaklanır", async () => {
+    it("wrong password ('Unlocking…' while the backend is busy), then the error shows on the field, which is cleared and focused", async () => {
       let fail!: (e: string) => void;
       const ipc = mockApi({ vault_unlock: () => new Promise<void>((_, rej) => (fail = rej)) });
       render(LockScreen);
-      await type(field("Ana parola"), "yanlis-parola");
-      await fireEvent.click(button("Kilidi aç"));
+      await type(field("Master password"), "wrong-password");
+      await fireEvent.click(button("Unlock"));
       await flush();
-      expect(ipc.argsOf("vault_unlock")).toEqual([{ password: "yanlis-parola" }]);
-      // parola istek gönderilir gönderilmez durumdan silinir
-      expect(field("Ana parola").value).toBe("");
-      expect(button("Açılıyor…").disabled).toBe(true);
-      expect(field("Ana parola").disabled).toBe(true);
-      // Çift gönderim yok
-      await fireEvent.submit(field("Ana parola").form as HTMLFormElement);
+      expect(ipc.argsOf("vault_unlock")).toEqual([{ password: "wrong-password" }]);
+      // the password is cleared from state as soon as the request is sent
+      expect(field("Master password").value).toBe("");
+      expect(button("Unlocking…").disabled).toBe(true);
+      expect(field("Master password").disabled).toBe(true);
+      // No double submit
+      await fireEvent.submit(field("Master password").form as HTMLFormElement);
       await flush();
       expect(ipc.argsOf("vault_unlock")).toHaveLength(1);
 
-      fail("Parola yanlış");
+      fail("Wrong password");
       await flush();
       const alert = screen.getByRole("alert");
-      expect(alert.textContent).toBe("Parola yanlış");
-      expect(field("Ana parola").getAttribute("aria-invalid")).toBe("true");
-      expect(field("Ana parola").getAttribute("aria-describedby")).toContain(alert.id);
-      expect(field("Ana parola").disabled).toBe(false);
-      expect(document.activeElement).toBe(field("Ana parola"));
-      expect(button("Kilidi aç")).toBeTruthy();
+      expect(alert.textContent).toBe("Wrong password");
+      expect(field("Master password").getAttribute("aria-invalid")).toBe("true");
+      expect(field("Master password").getAttribute("aria-describedby")).toContain(alert.id);
+      expect(field("Master password").disabled).toBe(false);
+      expect(document.activeElement).toBe(field("Master password"));
+      expect(button("Unlock")).toBeTruthy();
       expect(app.vault).toBe("locked");
     });
 
-    it("doğru parolada kasa açılır ve veriler yüklenir", async () => {
+    it("the right password unlocks the vault and loads data", async () => {
       const ipc = mockApi({ ...OPENED, profiles_list: () => [] });
       render(LockScreen);
-      await type(field("Ana parola"), "dogru-parola");
-      await fireEvent.click(button("Kilidi aç"));
+      await type(field("Master password"), "test-password");
+      await fireEvent.click(button("Unlock"));
       await flush();
-      expect(ipc.argsOf("vault_unlock")).toEqual([{ password: "dogru-parola" }]);
+      expect(ipc.argsOf("vault_unlock")).toEqual([{ password: "test-password" }]);
       expect(app.vault).toBe("unlocked");
       expect(ipc.called("profiles_list")).toBe(true);
       expect(ipc.called("snippets_get")).toBe(true);
     });
   });
 
-  describe("kasayı sıfırlama", () => {
+  describe("vault reset", () => {
     beforeEach(() => {
       app.vault = "locked";
     });
 
     async function openReset(): Promise<HTMLDialogElement> {
-      await fireEvent.click(button("Ana parolamı unuttum"));
+      await fireEvent.click(button("I forgot my master password"));
       await tick();
-      return screen.getByRole("dialog", { name: "Kasayı sıfırla" }) as HTMLDialogElement;
+      return screen.getByRole("dialog", { name: "Reset vault" }) as HTMLDialogElement;
     }
 
-    it("onay sözcüğüyle sıfırlar ve kurulum ekranına geçer", async () => {
+    it("resets with the confirmation word and switches to the setup screen", async () => {
       const ipc = mockApi();
       render(LockScreen);
       const d = await openReset();
-      const submit = within(d).getByRole("button", { name: "Kasayı sıfırla" }) as HTMLButtonElement;
+      const submit = within(d).getByRole("button", { name: "Reset vault" }) as HTMLButtonElement;
       expect(submit.disabled).toBe(true);
-      await type(within(d).getByLabelText(/Onaylamak için/) as HTMLInputElement, "SIFIRLA");
+      await type(within(d).getByLabelText(/to confirm/) as HTMLInputElement, "RESET");
       await fireEvent.click(submit);
       await flush();
       expect(ipc.argsOf("vault_reset")).toHaveLength(1);
       expect(d.open).toBe(false);
-      expect(screen.getByRole("heading", { name: "Ana parola oluşturun" })).toBeTruthy();
-      expect(document.activeElement).toBe(field("Ana parola"));
+      expect(screen.getByRole("heading", { name: "Create a master password" })).toBeTruthy();
+      expect(document.activeElement).toBe(field("Master password"));
     });
 
-    it("Vazgeç sıfırlamaz, kilit ekranı kalır; sıfırlama diyaloğu Esc ile kapanır ama kilit ekranı kapanmaz", async () => {
+    it("Cancel does not reset and the lock screen stays; Esc closes the reset dialog but not the lock screen", async () => {
       const ipc = mockApi();
       render(LockScreen);
       const d = await openReset();
-      await fireEvent.click(within(d).getByRole("button", { name: "Vazgeç" }));
+      await fireEvent.click(within(d).getByRole("button", { name: "Cancel" }));
       await tick();
       expect(d.open).toBe(false);
       expect(ipc.called("vault_reset")).toBe(false);
-      expect(screen.getByRole("heading", { name: "Kasa kilitli" })).toBeTruthy();
+      expect(screen.getByRole("heading", { name: "Vault locked" })).toBeTruthy();
 
       await openReset();
       await fireEvent.keyDown(document.body, { key: "Escape" });
@@ -292,7 +292,7 @@ describe("LockScreen", () => {
     });
   });
 
-  it("erişilebilir adlar (kurulum ve kilit)", async () => {
+  it("accessible names (setup and locked)", async () => {
     mockApi();
     app.vault = "setup";
     render(LockScreen);
@@ -304,30 +304,30 @@ describe("LockScreen", () => {
   });
 });
 
-describe("LockScreen — anahtarlıkla açma", () => {
-  it("işaret yokken düğme görünmez; varken anahtarlıkla açar", async () => {
+describe("LockScreen — keychain unlock", () => {
+  it("button is hidden without the flag; with it, unlocks via the keychain", async () => {
     app.vault = "locked";
     const ipc = mockApi({ vault_unlock_remembered: () => undefined, profiles_list: () => [], snippets_get: () => [] });
     remember.on = false;
     const { unmount } = render(LockScreen);
-    expect(screen.queryByRole("button", { name: "Sistem anahtarlığıyla aç" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Unlock with system keychain" })).toBeNull();
     unmount();
     remember.on = true;
     render(LockScreen);
-    await fireEvent.click(screen.getByRole("button", { name: "Sistem anahtarlığıyla aç" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Unlock with system keychain" }));
     await flush();
     expect(ipc.called("vault_unlock_remembered")).toBe(true);
     expect(app.vault).toBe("unlocked");
     remember.on = false;
   });
 
-  it("oturum içinde kilitlendiyse düğme görünmez (ana parola gerekir)", () => {
+  it("button is hidden if locked during the session (master password required)", () => {
     app.vault = "locked";
     mockApi();
     remember.on = true;
     remember.lockedInSession = true;
     render(LockScreen);
-    expect(screen.queryByRole("button", { name: "Sistem anahtarlığıyla aç" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Unlock with system keychain" })).toBeNull();
     remember.on = false;
     remember.lockedInSession = false;
   });
