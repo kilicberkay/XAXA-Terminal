@@ -5,7 +5,8 @@ use std::sync::mpsc::{Receiver, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use serial2::SerialPort;
+use serde::{Deserialize, Serialize};
+use serial2::{CharSize, SerialPort, Settings, StopBits};
 use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::{AppHandle, Runtime, State};
 
@@ -70,7 +71,72 @@ impl TermHandle for SerialTerm {
     }
 }
 
-fn validate_open_args(port: &str, baud: u32) -> CmdResult<&str> {
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Parity {
+    None,
+    Odd,
+    Even,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum FlowControl {
+    None,
+    /// XON/XOFF
+    Software,
+    /// RTS/CTS
+    Hardware,
+}
+
+/// `serial_open` line settings; missing fields keep 8N1 without flow control.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(default, rename_all = "camelCase")]
+pub struct SerialSettings {
+    pub data_bits: u8,
+    pub parity: Parity,
+    pub stop_bits: u8,
+    pub flow_control: FlowControl,
+}
+
+impl Default for SerialSettings {
+    fn default() -> Self {
+        Self {
+            data_bits: 8,
+            parity: Parity::None,
+            stop_bits: 1,
+            flow_control: FlowControl::None,
+        }
+    }
+}
+
+/// Validated port configuration in `serial2` terms.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct PortConfig {
+    baud: u32,
+    char_size: CharSize,
+    parity: serial2::Parity,
+    stop_bits: StopBits,
+    flow_control: serial2::FlowControl,
+}
+
+impl PortConfig {
+    fn apply(self, mut s: Settings) -> std::io::Result<Settings> {
+        s.set_raw();
+        s.set_baud_rate(self.baud)?;
+        s.set_char_size(self.char_size);
+        s.set_parity(self.parity);
+        s.set_stop_bits(self.stop_bits);
+        s.set_flow_control(self.flow_control);
+        Ok(s)
+    }
+}
+
+fn validate_open_args(
+    port: &str,
+    baud: u32,
+    settings: SerialSettings,
+) -> CmdResult<(&str, PortConfig)> {
     let port_name = port.trim();
     if port_name.is_empty() {
         return Err("err.serial.invalidPort".into());
@@ -78,11 +144,40 @@ fn validate_open_args(port: &str, baud: u32) -> CmdResult<&str> {
     if baud == 0 {
         return Err("err.serial.invalidBaud".into());
     }
-    Ok(port_name)
+    let char_size = match settings.data_bits {
+        5 => CharSize::Bits5,
+        6 => CharSize::Bits6,
+        7 => CharSize::Bits7,
+        8 => CharSize::Bits8,
+        _ => return Err("err.serial.invalidSettings".into()),
+    };
+    let stop_bits = match settings.stop_bits {
+        1 => StopBits::One,
+        2 => StopBits::Two,
+        _ => return Err("err.serial.invalidSettings".into()),
+    };
+    let parity = match settings.parity {
+        Parity::None => serial2::Parity::None,
+        Parity::Odd => serial2::Parity::Odd,
+        Parity::Even => serial2::Parity::Even,
+    };
+    let flow_control = match settings.flow_control {
+        FlowControl::None => serial2::FlowControl::None,
+        FlowControl::Software => serial2::FlowControl::XonXoff,
+        FlowControl::Hardware => serial2::FlowControl::RtsCts,
+    };
+    let config = PortConfig {
+        baud,
+        char_size,
+        parity,
+        stop_bits,
+        flow_control,
+    };
+    Ok((port_name, config))
 }
 
-fn open_port(port_name: &str, baud: u32) -> std::io::Result<(SerialPort, SerialPort)> {
-    let mut sp = SerialPort::open(port_name, baud)?;
+fn open_port(port_name: &str, config: PortConfig) -> std::io::Result<(SerialPort, SerialPort)> {
+    let mut sp = SerialPort::open(port_name, |s| config.apply(s))?;
     sp.set_read_timeout(READ_TIMEOUT)?;
     sp.set_write_timeout(WRITE_TIMEOUT)?;
     let reader = sp.try_clone()?;
@@ -91,10 +186,13 @@ fn open_port(port_name: &str, baud: u32) -> std::io::Result<(SerialPort, SerialP
 
 /// Windows opens COM ports exclusively, and a session closed a moment ago releases the port only once its reader
 /// notices (within READ_TIMEOUT): "access denied" is retried for a short while so close + reopen does not fail.
-fn open_port_retrying(port_name: &str, baud: u32) -> std::io::Result<(SerialPort, SerialPort)> {
+fn open_port_retrying(
+    port_name: &str,
+    config: PortConfig,
+) -> std::io::Result<(SerialPort, SerialPort)> {
     let deadline = Instant::now() + REOPEN_GRACE;
     loop {
-        match open_port(port_name, baud) {
+        match open_port(port_name, config) {
             Err(e)
                 if cfg!(windows)
                     && e.kind() == ErrorKind::PermissionDenied
@@ -138,13 +236,15 @@ pub async fn serial_open<R: Runtime>(
     terms: State<'_, Terminals>,
     port: String,
     baud: u32,
+    settings: SerialSettings,
     on_data: Channel<InvokeResponseBody>,
 ) -> CmdResult<String> {
-    let port_name = validate_open_args(&port, baud)?.to_string();
+    let (port_name, config) = validate_open_args(&port, baud, settings)?;
+    let port_name = port_name.to_string();
 
     // Opening can be slow with some drivers: don't block the tokio thread.
     let (writer, reader) =
-        tokio::task::spawn_blocking(move || open_port_retrying(&port_name, baud))
+        tokio::task::spawn_blocking(move || open_port_retrying(&port_name, config))
             .await
             .map_err(|e| crate::err!("err.serial.open", error = e))?
             .map_err(|e| crate::err!("err.serial.open", error = e))?;
@@ -199,23 +299,119 @@ pub async fn serial_open<R: Runtime>(
 mod tests {
     use super::*;
 
+    const DEFAULTS: SerialSettings = SerialSettings {
+        data_bits: 8,
+        parity: Parity::None,
+        stop_bits: 1,
+        flow_control: FlowControl::None,
+    };
+
     #[test]
     fn validate_open_args_checks_port_and_baud() {
+        let err = |port, baud| validate_open_args(port, baud, DEFAULTS).unwrap_err();
+        assert_eq!(err("", 115200), "err.serial.invalidPort");
+        assert_eq!(err("   ", 115200), "err.serial.invalidPort");
+        assert_eq!(err("/dev/ttyUSB0", 0), "err.serial.invalidBaud");
+        let (port, config) = validate_open_args(" /dev/ttyUSB0 ", 115200, DEFAULTS).unwrap();
+        assert_eq!(port, "/dev/ttyUSB0");
+        // The defaults are the old fixed behaviour: 8N1, no flow control.
         assert_eq!(
-            validate_open_args("", 115200).unwrap_err(),
-            "err.serial.invalidPort"
+            config,
+            PortConfig {
+                baud: 115200,
+                char_size: CharSize::Bits8,
+                parity: serial2::Parity::None,
+                stop_bits: StopBits::One,
+                flow_control: serial2::FlowControl::None,
+            }
         );
+    }
+
+    #[test]
+    fn line_settings_map_to_serial2_and_out_of_range_values_are_rejected() {
+        let config = |data_bits, parity, stop_bits, flow_control| {
+            let s = SerialSettings {
+                data_bits,
+                parity,
+                stop_bits,
+                flow_control,
+            };
+            validate_open_args("COM3", 9600, s).map(|(_, c)| c)
+        };
+        let c = config(7, Parity::Even, 2, FlowControl::Software).unwrap();
         assert_eq!(
-            validate_open_args("   ", 115200).unwrap_err(),
-            "err.serial.invalidPort"
+            (c.char_size, c.parity, c.stop_bits, c.flow_control),
+            (
+                CharSize::Bits7,
+                serial2::Parity::Even,
+                StopBits::Two,
+                serial2::FlowControl::XonXoff
+            )
         );
+        let c = config(5, Parity::Odd, 1, FlowControl::Hardware).unwrap();
         assert_eq!(
-            validate_open_args("/dev/ttyUSB0", 0).unwrap_err(),
-            "err.serial.invalidBaud"
+            (c.char_size, c.parity, c.flow_control),
+            (
+                CharSize::Bits5,
+                serial2::Parity::Odd,
+                serial2::FlowControl::RtsCts
+            )
         );
+        let c = config(6, Parity::None, 1, FlowControl::None).unwrap();
+        assert_eq!(c.char_size, CharSize::Bits6);
+        for (data_bits, stop_bits) in [(4, 1), (9, 1), (0, 1), (8, 0), (8, 3)] {
+            assert_eq!(
+                config(data_bits, Parity::None, stop_bits, FlowControl::None).unwrap_err(),
+                "err.serial.invalidSettings"
+            );
+        }
+    }
+
+    #[test]
+    fn serial_settings_deserialize_with_defaults_and_match_api_ts() {
+        use serde_json::json;
+        let parse = |v| serde_json::from_value::<SerialSettings>(v);
+        assert_eq!(parse(json!({})).unwrap(), DEFAULTS);
+        assert_eq!(SerialSettings::default(), DEFAULTS);
+        let s = parse(json!({ "dataBits": 7, "parity": "odd" })).unwrap();
         assert_eq!(
-            validate_open_args(" /dev/ttyUSB0 ", 115200).unwrap(),
-            "/dev/ttyUSB0"
+            s,
+            SerialSettings {
+                data_bits: 7,
+                parity: Parity::Odd,
+                ..DEFAULTS
+            }
+        );
+        let s = parse(json!({ "stopBits": 2, "flowControl": "hardware" })).unwrap();
+        assert_eq!(
+            s,
+            SerialSettings {
+                stop_bits: 2,
+                flow_control: FlowControl::Hardware,
+                ..DEFAULTS
+            }
+        );
+        assert!(parse(json!({ "parity": "mark" })).is_err());
+        assert!(parse(json!({ "flowControl": "xon/xoff" })).is_err());
+        assert!(parse(json!({ "dataBits": 256 })).is_err());
+
+        crate::types::api_ts::assert_matches("SerialSettings", &json!(DEFAULTS));
+        let names = |v: Vec<serde_json::Value>| -> Vec<String> {
+            v.iter().map(|x| x.as_str().unwrap().to_string()).collect()
+        };
+        let parities = [Parity::None, Parity::Odd, Parity::Even];
+        assert_eq!(
+            names(parities.iter().map(|p| json!(p)).collect()),
+            crate::types::api_ts::union("SerialParity")
+        );
+        let flows = [
+            FlowControl::None,
+            FlowControl::Software,
+            FlowControl::Hardware,
+        ];
+        assert_eq!(
+            names(flows.iter().map(|f| json!(f)).collect()),
+            crate::types::api_ts::union("SerialFlowControl")
         );
     }
 

@@ -4,6 +4,11 @@ import { notifyDisconnect } from "./notify";
 import {
   api,
   onQuitRequested,
+  SERIAL_DATA_BITS,
+  SERIAL_DEFAULTS,
+  SERIAL_FLOW_CONTROLS,
+  SERIAL_PARITIES,
+  SERIAL_STOP_BITS,
   type ConnectRequest,
   type ConnectResult,
   type FtpClosedEvent,
@@ -13,6 +18,8 @@ import {
   type InteractivePrompt,
   type Profile,
   type ProfileColor,
+  type SerialSettings,
+  type SerialTarget,
   type ShellInfo,
   type Snippet,
   type SshClosedEvent,
@@ -87,8 +94,8 @@ export interface Tab {
   reconnect: Reconnect | null;
   /** Whether the terminal bell rang in a background tab */
   bell?: boolean;
-  /** Serial port tab: device path and baud rate */
-  serial?: { port: string; baud: number } | null;
+  /** Serial port tab: device path, baud rate and line settings */
+  serial?: SerialTarget | null;
   /** Telnet tab: target host and port */
   telnet?: { host: string; port: number } | null;
   /** FTP/FTPS/FTPES reconnect request; secret is always null */
@@ -516,8 +523,8 @@ export function openLocal(shell: ShellInfo | null): void {
 }
 
 /** Serial port terminal (a device can open in one tab only; a second open errors in the backend) */
-export function openSerial(port: string, baud: number): void {
-  addTab({ kind: "serial", title: `${port.split(/[\\/]/).pop() || port} @ ${baud}`, serial: { port, baud } });
+export function openSerial(port: string, baud: number, settings: SerialSettings = SERIAL_DEFAULTS): void {
+  addTab({ kind: "serial", title: `${port.split(/[\\/]/).pop() || port} @ ${baud}`, serial: { port, baud, ...settings } });
 }
 
 export function openForwards(): void {
@@ -1801,8 +1808,8 @@ const SESSION_KEY = "xaxa.session";
 interface SavedTab {
   kind: TabKind;
   shell: string | null;
-  /** Serial port: device path and baud rate (not secret) */
-  serial?: { port: string; baud: number } | null;
+  /** Serial port: device path, baud rate and line settings (not secret; older records have no line settings) */
+  serial?: Partial<SerialTarget> | null;
   /** Telnet: host and port */
   telnet?: { host: string; port: number } | null;
   profileId: string | null;
@@ -1911,6 +1918,17 @@ function serialPorts(): Promise<string[]> {
   return portsCache;
 }
 
+/** Missing (older records) or unknown line settings fall back to the defaults (8N1, no flow control) */
+function savedSerialSettings(raw: Partial<SerialSettings> | null | undefined): SerialSettings {
+  const pick = <T>(v: unknown, ok: readonly T[], d: T): T => (ok.includes(v as T) ? (v as T) : d);
+  return {
+    dataBits: pick(raw?.dataBits, SERIAL_DATA_BITS, SERIAL_DEFAULTS.dataBits),
+    parity: pick(raw?.parity, SERIAL_PARITIES, SERIAL_DEFAULTS.parity),
+    stopBits: pick(raw?.stopBits, SERIAL_STOP_BITS, SERIAL_DEFAULTS.stopBits),
+    flowControl: pick(raw?.flowControl, SERIAL_FLOW_CONTROLS, SERIAL_DEFAULTS.flowControl),
+  };
+}
+
 /** Pane sources in the record come from outside: only known forms; a deleted profile falls back to the tab's source */
 function restoreSources(tab: Tab, raw: unknown, sshLater: [Pane, Profile][]): void {
   if (!Array.isArray(raw)) return;
@@ -1962,7 +1980,7 @@ async function restoreSession(): Promise<void> {
         const baud = Number(s.serial?.baud);
         // If the device isn't plugged in the tab doesn't open (no empty tab left with an error)
         if (!port || !Number.isInteger(baud) || baud <= 0 || !(await serialPorts()).includes(port)) continue;
-        openSerial(port, baud);
+        openSerial(port, baud, savedSerialSettings(s.serial));
       } else if (s.kind === "ssh" || s.kind === "sftp") {
         const p = app.profiles.find((x) => x.id === s.profileId);
         if (!p) continue; // profile deleted

@@ -91,6 +91,7 @@
   "err.profile.username": "Username must be 1–64 characters",
   "err.serial.invalidBaud": "Invalid baud rate.",
   "err.serial.invalidPort": "Invalid serial port.",
+  "err.serial.invalidSettings": "Invalid serial line settings.",
   "err.serial.list": "Serial ports could not be listed: {error}",
   "err.serial.open": "Serial port could not be opened: {error}",
   "err.sftp.cancelled": "Cancelled",

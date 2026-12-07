@@ -12,6 +12,22 @@ export interface ProxyConfig {
   username?: string | null;
 }
 export type AuthMethod = "password" | "key" | "agent";
+export type SerialParity = "none" | "odd" | "even";
+export type SerialFlowControl = "none" | "software" | "hardware";
+/** Serial line settings (serial.rs SerialSettings); the defaults are 8N1 without flow control */
+export interface SerialSettings {
+  dataBits: number;
+  parity: SerialParity;
+  stopBits: number;
+  flowControl: SerialFlowControl;
+}
+/** A serial tab's device, speed and line settings */
+export type SerialTarget = { port: string; baud: number } & SerialSettings;
+export const SERIAL_DEFAULTS: SerialSettings = { dataBits: 8, parity: "none", stopBits: 1, flowControl: "none" };
+export const SERIAL_DATA_BITS = [5, 6, 7, 8];
+export const SERIAL_PARITIES: SerialParity[] = ["none", "odd", "even"];
+export const SERIAL_STOP_BITS = [1, 2];
+export const SERIAL_FLOW_CONTROLS: SerialFlowControl[] = ["none", "software", "hardware"];
 export type ProfileColor = "red" | "amber" | "green" | "blue" | "purple";
 export const PROFILE_COLORS: ProfileColor[] = ["red", "amber", "green", "blue", "purple"];
 
@@ -548,8 +564,8 @@ export const api = {
 
   // Serial port and Telnet sessions
   serialPorts: () => invoke<string[]>("serial_ports"),
-  serialOpen: (port: string, baud: number, onOutput: (data: Uint8Array) => void) =>
-    invoke<string>("serial_open", { port, baud, onData: outputChannel(onOutput) }),
+  serialOpen: ({ port, baud, ...settings }: SerialTarget, onOutput: (data: Uint8Array) => void) =>
+    invoke<string>("serial_open", { port, baud, settings, onData: outputChannel(onOutput) }),
   telnetOpen: (host: string, port: number, cols: number, rows: number, onOutput: TermOutput) =>
     invoke<string>("telnet_open", { host, port, cols, rows, onData: outputChannel(onOutput) }),
 

@@ -608,7 +608,23 @@ describe("Sidebar — favorites, color and serial port", () => {
     expect((screen.getByLabelText("Device") as HTMLInputElement).value).toBe("/dev/ttyACM0");
     await fireEvent.change(screen.getByLabelText("Baud rate"), { target: { value: "9600" } });
     await fireEvent.click(screen.getByRole("button", { name: "Open" }));
-    expect(app.tabs.at(-1)).toMatchObject({ kind: "serial", serial: { port: "/dev/ttyACM0", baud: 9600 } });
+    expect(app.tabs.at(-1)?.serial).toEqual({ port: "/dev/ttyACM0", baud: 9600, dataBits: 8, parity: "none", stopBits: 1, flowControl: "none" });
+  });
+
+  it("the serial port dialog opens a tab with the chosen line settings", async () => {
+    ipc = mockApi({ serial_ports: () => ["/dev/ttyACM0"], profiles_list: () => saved });
+    render(Sidebar);
+    await fireEvent.click(screen.getByRole("button", { name: "Serial port…" }));
+    await flush();
+    const select = (label: string) => screen.getByLabelText(label) as HTMLSelectElement;
+    expect([select("Data bits"), select("Parity"), select("Stop bits"), select("Flow control")].map((s) => s.selectedOptions[0].text)).toEqual(["8", "None", "1", "None"]);
+    await fireEvent.change(select("Data bits"), { target: { value: "7" } });
+    await fireEvent.change(select("Parity"), { target: { value: "even" } });
+    await fireEvent.change(select("Stop bits"), { target: { value: "2" } });
+    await fireEvent.change(select("Flow control"), { target: { value: "software" } });
+    expect(select("Flow control").selectedOptions[0].text).toBe("Software (XON/XOFF)");
+    await fireEvent.click(screen.getByRole("button", { name: "Open" }));
+    expect(app.tabs.at(-1)?.serial).toEqual({ port: "/dev/ttyACM0", baud: 115200, dataBits: 7, parity: "even", stopBits: 2, flowControl: "software" });
   });
 });
 

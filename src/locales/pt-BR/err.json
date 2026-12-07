@@ -91,6 +91,7 @@
   "err.profile.username": "O nome de usuário deve ter de 1 a 64 caracteres",
   "err.serial.invalidBaud": "Taxa de baud inválida.",
   "err.serial.invalidPort": "Porta serial inválida.",
+  "err.serial.invalidSettings": "Configurações da linha serial inválidas.",
   "err.serial.list": "Não foi possível listar as portas seriais: {error}",
   "err.serial.open": "Não foi possível abrir a porta serial: {error}",
   "err.sftp.cancelled": "Cancelado",

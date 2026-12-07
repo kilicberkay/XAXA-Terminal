@@ -919,7 +919,7 @@
             : tab.kind === "ssh"
               ? await api.sshOpenShell(tab.connId!, size.cols, size.rows, out)
               : tab.kind === "serial" && tab.serial
-                ? await api.serialOpen(tab.serial.port, tab.serial.baud, out)
+                ? await api.serialOpen(tab.serial, out)
                 : tab.kind === "telnet" && tab.telnet
                   ? await api.telnetOpen(tab.telnet.host, tab.telnet.port, size.cols, size.rows, out)
                   : await api.localOpen(tab.shell, null, size.cols, size.rows, out);
