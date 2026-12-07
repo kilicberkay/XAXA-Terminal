@@ -16,6 +16,17 @@ vi.hoisted(() => {
 });
 
 vi.mock("@tauri-apps/plugin-dialog", () => ({ ask: vi.fn(), save: vi.fn(), open: vi.fn() }));
+type DropPayload = { type: string; paths: string[]; position: { x: number; y: number } };
+const osDrop = vi.hoisted(() => ({ tauri: false, cb: null as ((ev: { payload: DropPayload }) => void) | null }));
+vi.mock("@tauri-apps/api/core", async (orig) => ({ ...(await orig()), isTauri: () => osDrop.tauri }));
+vi.mock("@tauri-apps/api/webview", () => ({
+  getCurrentWebview: () => ({
+    onDragDropEvent: async (cb: (ev: { payload: DropPayload }) => void) => {
+      osDrop.cb = cb;
+      return () => {};
+    },
+  }),
+}));
 vi.mock("@xterm/xterm", () => import("./terminal-fakes"));
 vi.mock("@xterm/addon-fit", () => import("./terminal-fakes"));
 vi.mock("@xterm/addon-search", () => import("./terminal-fakes"));
@@ -1064,5 +1075,68 @@ describe("TerminalPane — focus protection and unmount cleanup", () => {
     unmount();
     await flush();
     expect(ipc.argsOf("term_close")).toEqual([{ termId: "t1" }]);
+  });
+});
+
+describe("TerminalPane — dropping files onto an SSH terminal", () => {
+  const file = (dir: string, name: string) => ({ name, path: `${dir}/${name}`, kind: "file", size: 10, mtime: 100, perms: null });
+
+  async function mountDrop() {
+    osDrop.tauri = true;
+    app.vault = "unlocked";
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockReturnValue({ left: 0, top: 0, right: 500, bottom: 500, width: 500, height: 500, x: 0, y: 0, toJSON() {} });
+    const ipc = mockApi({
+      ssh_connect: () => ({ status: "connected", connId: "c1" }),
+      ssh_open_shell: () => "s1",
+      sftp_home: () => "/srv",
+      sftp_list: () => [file("/srv", "a.txt")],
+      fs_list: () => [file("/home/alice", "a.txt"), file("/home/alice", "new.txt")],
+      sftp_upload: () => undefined,
+    });
+    quickConnect("alice@server.example");
+    await flush();
+    const tab = app.tabs.at(-1)!;
+    app.activeId = tab.id;
+    render(TerminalPane, { tab, pane: tab.panes[0] });
+    await flush();
+    const drop = async (paths: string[]) => {
+      osDrop.cb!({ payload: { type: "drop", paths, position: { x: 10, y: 10 } } });
+      await flush();
+    };
+    const uploads = () => ipc.argsOf("sftp_upload").map((a) => [a.localPath, a.remotePath]);
+    return { drop, uploads };
+  }
+
+  afterEach(() => {
+    osDrop.tauri = false;
+    osDrop.cb = null;
+    settings.overwritePolicy = "ask";
+  });
+
+  it("asks before replacing a same-name remote file; Skip keeps it, Overwrite replaces it", async () => {
+    const { drop, uploads } = await mountDrop();
+    await drop(["/home/alice/a.txt", "/home/alice/new.txt"]);
+    expect(screen.getByRole("dialog", { name: "File already exists" }).textContent).toContain("a.txt already exists in the target folder.");
+    expect(uploads()).toEqual([]);
+    await fireEvent.click(screen.getByRole("button", { name: "Skip" }));
+    await flush();
+    expect(uploads()).toEqual([["/home/alice/new.txt", "/srv/new.txt"]]);
+
+    await drop(["/home/alice/a.txt"]);
+    await fireEvent.click(screen.getByRole("button", { name: "Overwrite" }));
+    await flush();
+    expect(uploads().at(-1)).toEqual(["/home/alice/a.txt", "/srv/a.txt"]);
+  });
+
+  it("follows the overwrite rule without asking: rename writes under a new name, skip uploads nothing", async () => {
+    const { drop, uploads } = await mountDrop();
+    settings.overwritePolicy = "rename";
+    await drop(["/home/alice/a.txt"]);
+    expect(screen.queryByRole("dialog", { name: "File already exists" })).toBeNull();
+    expect(uploads()).toEqual([["/home/alice/a.txt", "/srv/a (1).txt"]]);
+
+    settings.overwritePolicy = "skip";
+    await drop(["/home/alice/a.txt"]);
+    expect(uploads()).toHaveLength(1);
   });
 });
