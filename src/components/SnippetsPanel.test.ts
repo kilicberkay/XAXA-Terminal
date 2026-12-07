@@ -250,12 +250,16 @@ describe("SnippetsPanel", () => {
     const many: Snippet[] = Array.from({ length: 6 }, (_, i) => ({
       id: `s${i}`,
       name: `Komut ${i}`,
-      command: i === 3 ? "docker ps" : `echo ${i}`,
+      command: i === 3 ? "docker ps" : i === 4 ? "uname -a # LINUX" : `echo ${i}`,
       execute: false,
     }));
     setup({}, many);
     const search = screen.getByRole("searchbox", { name: "Komutları filtrele" });
     await fireEvent.input(search, { target: { value: "docker" } });
+    expect(within(screen.getByRole("list", { name: "Kayıtlı komutlar" })).getAllByRole("listitem")).toHaveLength(1);
+
+    // Türkçe arayüzde "LINUX" "lınux" olmaz
+    await fireEvent.input(search, { target: { value: "linux" } });
     expect(within(screen.getByRole("list", { name: "Kayıtlı komutlar" })).getAllByRole("listitem")).toHaveLength(1);
 
     await fireEvent.input(search, { target: { value: "olmayan-komut" } });

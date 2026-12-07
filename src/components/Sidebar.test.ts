@@ -140,6 +140,12 @@ describe("Sidebar — arama", () => {
     await fireEvent.input(search, { target: { value: "istanbul" } });
     expect(visibleNames()).toEqual(["test-box"]);
 
+    // Türkçe arayüzde ASCII "I" "ı"ya dönüşmez; aksansız yazım da eşleşir
+    await fireEvent.input(search, { target: { value: "ISTANBUL" } });
+    expect(visibleNames()).toEqual(["test-box"]);
+    await fireEvent.input(search, { target: { value: "uretim" } });
+    expect(visibleNames()).toEqual(["db-1", "web-1"]);
+
     await fireEvent.input(search, { target: { value: "yok-böyle" } });
     expect(visibleNames()).toEqual([]);
     expect(screen.getByText("Eşleşen oturum yok.")).toBeTruthy();
