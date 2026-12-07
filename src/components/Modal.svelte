@@ -37,7 +37,7 @@
   }
 </script>
 
-<!-- Yerel <dialog>: odak hapsi, Esc ve erişilebilirlik tarayıcıdan gelir -->
+<!-- Native <dialog>: focus trap, Esc and accessibility come from the browser -->
 <dialog
   bind:this={dialog}
   aria-label={title}

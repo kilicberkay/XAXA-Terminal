@@ -10,10 +10,10 @@
   let wrap: HTMLDivElement | undefined = $state();
   let opener: HTMLButtonElement | undefined = $state();
   let timer: ReturnType<typeof setTimeout> | undefined;
-  /** Panel fareyle üstüne gelince açıldı: ardından gelen tıklama onu kapatmamalı */
+  /** The panel opened on hover: the following click must not close it */
   let viaHover = false;
 
-  // Fareyle üstüne gelince açılır; düğmeden panele geçerken kapanmasın diye kısa gecikmeyle kapanır
+  // Opens on hover; closes after a short delay so moving from the button to the panel does not close it
   function show(e: PointerEvent): void {
     clearTimeout(timer);
     if (e.pointerType !== "mouse" || open) return;
@@ -40,8 +40,8 @@
         ? t("terminal.layoutSingle")
         : t("terminal.layoutGrid", { cols: l.cols, rows: l.rows });
 
-  // Üstüne gelinen düzenin tüm hücreleri açık, imlecin altındaki hücre koyu yanar: tıklanan hücreye odaklı bölme taşınır;
-  // klavyeyle seçimde yer değişmez
+  // All cells of the hovered layout are light, the cell under the cursor is dark: the focused pane moves to the clicked cell;
+  // keyboard selection does not move it
   function pick(e: MouseEvent, l: Layout): void {
     const cell = (e.target as HTMLElement).closest<HTMLElement>("[data-cell]")?.dataset.cell;
     setLayout(tab, l, cell === undefined ? undefined : Number(cell));

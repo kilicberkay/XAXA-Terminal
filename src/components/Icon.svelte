@@ -1,5 +1,5 @@
 <script lang="ts" module>
-  // Lucide (ISC) yollarından seçilmiş küçük set; yeni ikon gerekirse buraya eklenir.
+  // Small set picked from Lucide (ISC) paths; add new icons here when needed.
   export const ICONS = {
     terminal: '<path d="m4 17 6-6-6-6"/><path d="M12 19h8"/>',
     server: '<rect width="20" height="8" x="2" y="2" rx="2"/><rect width="20" height="8" x="2" y="14" rx="2"/><path d="M6 6h.01"/><path d="M6 18h.01"/>',

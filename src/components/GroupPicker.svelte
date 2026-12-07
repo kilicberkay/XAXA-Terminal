@@ -27,7 +27,7 @@
   });
 
   function show(input: HTMLInputElement): void {
-    // Modal gövdesi kaydırılabilir (overflow): liste kırpılmasın diye fixed konumlanır, alta sığmazsa üste açılır
+    // The modal body scrolls (overflow): the list is fixed-positioned so it is not clipped, and opens upward if it does not fit below
     const r = input.getBoundingClientRect();
     const below = window.innerHeight - r.bottom;
     pos = `left: ${r.left}px; width: ${r.width}px; ${below < 200 && r.top > below ? `bottom: ${window.innerHeight - r.top + 4}px` : `top: ${r.bottom + 4}px`}`;
@@ -53,7 +53,7 @@
       e.preventDefault();
       choose(active);
     } else if (e.key === "Escape" && open) {
-      // Açık liste Esc'i yutar: üstteki <dialog> kapanmasın
+      // An open list swallows Esc so the parent <dialog> does not close
       e.preventDefault();
       e.stopPropagation();
       open = false;
@@ -100,7 +100,7 @@
   {onkeydown}
 />
 {#if open}
-  <!-- Fare basışı odağı girişte tutar: blur listeyi tıklamadan önce kapatmasın -->
+  <!-- Mouse down keeps focus in the input so blur does not close the list before the click -->
   <div
     id="{id}-list"
     role="listbox"
