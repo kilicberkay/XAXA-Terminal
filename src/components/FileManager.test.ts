@@ -955,15 +955,16 @@ describe("FileManager: FTP", () => {
     expect(transfers.map((t) => [t.name, t.ftp, t.status])).toEqual([["proj", true, "done"], ["a.txt", true, "done"]]);
   });
 
-  it("the Resume button is offered for a smaller target and sends resume=true", async () => {
+  it("the Resume button stays off: FTP does not continue a smaller target it did not write itself", async () => {
     settings.overwritePolicy = "ask";
     local["/home/me"] = [{ ...ent("/home/me/a.txt"), size: 10, mtime: 200 }];
     remote["/srv"].push({ ...ent("/srv/a.txt"), size: 4, mtime: 100 });
     const { ipc } = await ftpSetup({ ftp_upload: () => undefined });
     await dragTo("Local", ["a.txt"], "Remote");
-    await fireEvent.click(screen.getByRole("button", { name: "Resume" }));
+    expect((screen.getByRole("button", { name: "Resume" }) as HTMLButtonElement).disabled).toBe(true);
+    await fireEvent.click(screen.getByRole("button", { name: "Overwrite" }));
     await flush();
-    expect(ipc.argsOf("ftp_upload").map((a) => [a.remotePath, a.resume])).toEqual([["/srv/a.txt", true]]);
+    expect(ipc.argsOf("ftp_upload").map((a) => [a.remotePath, a.resume])).toEqual([["/srv/a.txt", false]]);
   });
 
   it("the Resume rule resumes files and the files of an existing folder", async () => {

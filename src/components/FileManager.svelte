@@ -801,10 +801,11 @@
   {#snippet footer()}
     <button type="button" class="btn" onclick={() => answer("skip")}>{t("fm.skip")}</button>
     <button type="button" class="btn" onclick={() => answer("rename")}>{t("overwrite.rename")}</button>
+    <!-- FTP cannot check that a smaller target is the source's beginning: it continues only parts it kept itself (pause/retry) -->
     <button
       type="button"
       class="btn"
-      disabled={!ow || !canResume(ow.src, ow.dst)}
+      disabled={isFtp || !ow || !canResume(ow.src, ow.dst)}
       title={t("overwrite.resumeHelp")}
       onclick={() => answer("resume")}>{t("overwrite.resume")}</button
     >
