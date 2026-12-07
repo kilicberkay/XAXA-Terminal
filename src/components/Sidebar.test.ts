@@ -352,7 +352,7 @@ describe("Sidebar — hızlı bağlan", () => {
     await fireEvent.submit(quick().form!);
   };
 
-  it("geçerli girdi parola ile SSH sekmesi açar ve alanı temizler", async () => {
+  it("geçerli girdi agent ile SSH sekmesi açar ve alanı temizler", async () => {
     render(Sidebar);
     await submit("deploy@example.com:2222");
     expect(app.tabs.map((t) => [t.kind, t.title])).toEqual([["ssh", "deploy@example.com"]]);
@@ -362,7 +362,7 @@ describe("Sidebar — hızlı bağlan", () => {
       host: "example.com",
       port: 2222,
       username: "deploy",
-      auth: "password",
+      auth: "agent",
       profileId: null,
     });
     expect(quick().value).toBe("");
@@ -377,17 +377,17 @@ describe("Sidebar — hızlı bağlan", () => {
 
   it("hatalı biçimde hata gösterir, alanı korur; yazmaya başlayınca hata kalkar", async () => {
     render(Sidebar);
-    for (const bad of ["sadecesunucu", "u@h:70000", "u@h:0"]) {
+    for (const bad of ["ssh -x sunucu", "u@h:70000", "u@h:0"]) {
       await submit(bad);
       expect(quick().getAttribute("aria-invalid")).toBe("true");
       expect(quick().getAttribute("aria-describedby")).toBe("quick-error");
-      expect(screen.getByText("Biçim: kullanici@sunucu[:port]")).toBeTruthy();
+      expect(screen.getByText("Biçim: [kullanici@]sunucu[:port] veya ssh [-p port] [-i anahtar] [-l kullanici] sunucu")).toBeTruthy();
       expect(quick().value).toBe(bad);
     }
     expect(app.tabs).toHaveLength(0);
     await fireEvent.input(quick(), { target: { value: "u@h" } });
     expect(quick().getAttribute("aria-invalid")).toBe("false");
-    expect(screen.queryByText("Biçim: kullanici@sunucu[:port]")).toBeNull();
+    expect(screen.queryByText("Biçim: [kullanici@]sunucu[:port] veya ssh [-p port] [-i anahtar] [-l kullanici] sunucu")).toBeNull();
   });
 
   it("boş girdi hiçbir şey yapmaz", async () => {

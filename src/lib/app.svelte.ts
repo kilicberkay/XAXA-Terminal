@@ -531,48 +531,82 @@ export function openProfile(p: Profile, kind: "ssh" | "sftp" = "ssh"): Promise<v
   return Promise.resolve();
 }
 
-function parseQuickConnect(raw: string): { username: string; host: string; port: number } | null {
+interface QuickTarget {
+  username: string | null;
+  host: string;
+  port: number;
+  /** Port açıkça yazıldı mı (kayıtlı profil eşlemesinde kullanılır) */
+  portGiven: boolean;
+  keyPath: string | null;
+}
+
+/** `[user@]host[:port]` ya da `ssh [-p port] [-i anahtar] [-l user] [user@]host` */
+function parseQuickConnect(raw: string): QuickTarget | null {
   let s = raw.trim();
   if (!s) return null;
   let flagPort: number | null = null;
-  if (/^ssh\s+/i.test(s)) {
-    const tokens = s.replace(/^ssh\s+/i, "").trim().split(/\s+/);
+  let keyPath: string | null = null;
+  let flagUser: string | null = null;
+  if (/^ssh(\s|$)/i.test(s)) {
+    const tokens = s.slice(3).trim().split(/\s+/).filter(Boolean);
     const rest: string[] = [];
     for (let i = 0; i < tokens.length; i++) {
-      const tok = tokens[i];
-      if (tok === "-p") {
-        const next = tokens[++i];
-        if (!next || !/^\d{1,5}$/.test(next)) return null;
-        flagPort = Number(next);
-      } else if (/^-p\d{1,5}$/.test(tok)) {
-        flagPort = Number(tok.slice(2));
-      } else {
-        rest.push(tok);
+      const flag = /^-([pil])(.*)$/.exec(tokens[i]);
+      if (!flag) {
+        if (tokens[i].startsWith("-")) return null; // desteklenmeyen seçenek
+        rest.push(tokens[i]);
+        continue;
       }
+      const value = flag[2] || tokens[++i];
+      if (!value) return null;
+      if (flag[1] === "p") {
+        if (!/^\d{1,5}$/.test(value)) return null;
+        flagPort = Number(value);
+      } else if (flag[1] === "i") keyPath = value;
+      else flagUser = value;
     }
     if (rest.length !== 1) return null;
     s = rest[0];
   }
-  const m = /^([^@\s]+)@(\[[^\]\s]+\]|[^:\s@]+)(?::(\d{1,5}))?$/.exec(s);
+  const m = /^(?:([^@\s]+)@)?(\[[^\]\s]+\]|[^:\s@[\]]+)(?::(\d{1,5}))?$/.exec(s);
   if (!m) return null;
   if (flagPort !== null && m[3]) return null;
+  if (flagUser !== null && m[1]) return null;
   const port = flagPort ?? (m[3] ? Number(m[3]) : 22);
   if (port < 1 || port > 65535) return null;
   const host = m[2].replace(/^\[|\]$/g, "");
-  return { username: m[1], host, port };
+  return { username: m[1] ?? flagUser, host, port, portGiven: flagPort !== null || !!m[3], keyPath };
 }
 
-/** `user@host[:port]` veya `ssh [-p port] user@host [-p port]` biçimini parola ile açar; biçim hatalıysa false */
+/**
+ * Hızlı bağlantı: girdi kayıtlı bir profil adıysa o profil açılır. Kullanıcı adı yoksa aynı sunucunun
+ * kayıtlı SSH profili açılır; o da yoksa kullanıcı adını girmek için taslak profil düzenleyicisi açılır.
+ * Kimlik doğrulama: `-i` verilmişse anahtar, yoksa önce SSH agent, reddedilirse parola. Biçim hatalıysa false.
+ */
 export function quickConnect(text: string): boolean {
+  const named = app.profiles.find((p) => p.name === text.trim());
+  if (named) {
+    void openProfile(named, "ssh");
+    return true;
+  }
   const parsed = parseQuickConnect(text);
   if (!parsed) return false;
-  const { username, host, port } = parsed;
+  const { username, host, port, portGiven, keyPath } = parsed;
+  if (!username) {
+    const h = host.toLowerCase();
+    const saved = app.profiles.find(
+      (p) => (!p.protocol || p.protocol === "ssh") && p.host.toLowerCase() === h && (!portGiven || p.port === port),
+    );
+    if (saved) void openProfile(saved, "ssh");
+    else app.editor = { profile: null, draft: { name: host, host, port, ...(keyPath ? { auth: "key", keyPath } : {}) } };
+    return true;
+  }
   const req: ConnectRequest = {
     host,
     port,
     username,
-    auth: "password",
-    keyPath: null,
+    auth: keyPath ? "key" : "agent",
+    keyPath,
     profileId: null,
     secret: null,
     saveSecret: false,
@@ -1882,7 +1916,11 @@ export async function connectSsh(base: ConnectRequest, target: string, owner?: s
         case "needSecret":
         case "authFailed": {
           const hop: Hop = res.hop;
-          if (res.status === "needSecret") kinds[hop] = res.kind;
+          // Kayıtsız hızlı bağlantı: agent reddedince parolaya düşülür; sekme isteği de parolaya geçer (yeniden bağlanma/kaydetme)
+          const agentFallback =
+            res.status === "authFailed" && hop === "target" && auths.target === "agent" && !base.profileId && !interactive;
+          if (agentFallback) base.auth = auths.target = "password";
+          else if (res.status === "needSecret") kinds[hop] = res.kind;
           // 2FA sonrası ret: anahtar/agent için yeniden sorulacak parola yok
           else if (auths[hop] === "agent" || (interactive && auths[hop] !== "password")) {
             toast(tr("session.labeledError", { label: labels[hop], error: errorText(res.message) }), "error");
@@ -1894,7 +1932,7 @@ export async function connectSsh(base: ConnectRequest, target: string, owner?: s
             kind: kinds[hop],
             hop,
             target: labels[hop],
-            error: res.status === "authFailed" ? errorText(res.message) : null,
+            error: res.status === "authFailed" && !agentFallback ? errorText(res.message) : null,
             // Sözleşmede atlama sunucusu parolasını kaydetme alanı yok: o profilin kendi diyaloğundan kaydedilir
             canSave: hop === "target" && !!base.profileId,
           }, owner);
