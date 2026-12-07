@@ -5,8 +5,9 @@
 </script>
 
 <script lang="ts">
-  import { onDestroy, onMount, tick } from "svelte";
+  import { onDestroy, onMount, tick, untrack } from "svelte";
   import { api } from "../../lib/api";
+  import { unsavedEditors } from "../../lib/app.svelte";
   import { openExternal } from "../../lib/externalEdits.svelte";
   import { t } from "../../lib/i18n.svelte";
   import { errorText, toast } from "../../lib/toast.svelte";
@@ -61,6 +62,17 @@
   }
 
   const dirty = $derived(text !== original);
+  // Close and quit confirmations count connections with unsaved editors
+  $effect(() => {
+    if (!dirty) return;
+    const id = connId;
+    untrack(() => unsavedEditors.push(id));
+    return () =>
+      untrack(() => {
+        const i = unsavedEditors.indexOf(id);
+        if (i >= 0) unsavedEditors.splice(i, 1);
+      });
+  });
   const lines = $derived(countNewlines(text) + 1);
 
   // Highlighting is capped and line-cached so large files are not redrawn on every keystroke

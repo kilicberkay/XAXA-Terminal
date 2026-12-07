@@ -1,6 +1,7 @@
 import { fireEvent, render, screen } from "@testing-library/svelte";
 import { tick } from "svelte";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { unsavedEditors } from "../../lib/app.svelte";
 import { toasts } from "../../lib/toast.svelte";
 import { clearMocks, expectAccessibleNames, flush, mockApi, type Handler } from "../test-utils";
 import TextEditor from "./TextEditor.svelte";
@@ -72,6 +73,16 @@ describe("TextEditor", () => {
     expect(saveBtn().disabled).toBe(false);
     await edit("a=1\nb=2");
     expect(dirtyMark()).toBeNull();
+  });
+
+  it("unsaved changes are counted for close/quit confirmation until saved", async () => {
+    await setup();
+    expect(unsavedEditors).toEqual([]);
+    await edit("new");
+    expect(unsavedEditors).toEqual(["c1"]);
+    await fireEvent.click(saveBtn());
+    await flush();
+    expect(unsavedEditors).toEqual([]);
   });
 
   it("the Save button calls sftp_write_text with the content, returns to clean and calls onsaved", async () => {
