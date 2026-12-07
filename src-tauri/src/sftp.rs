@@ -39,9 +39,9 @@ pub struct SftpState {
     down_limit: Limiter,
     up_limit: Limiter,
     /// Kept part of a paused or failed transfer (by transfer id); transfer_discard deletes it
-    parts: Mutex<HashMap<String, Part>>,
+    parts: Arc<Mutex<HashMap<String, Part>>>,
     /// Persistent resume cache (`<app_cache_dir>/sftp-parts.json`)
-    parts_file: Mutex<Option<PathBuf>>,
+    parts_file: Arc<Mutex<Option<PathBuf>>>,
 }
 
 #[derive(Serialize, Deserialize, Clone)]
@@ -63,32 +63,39 @@ enum Part {
 }
 
 impl SftpState {
+    /// Saves `parts` on the blocking pool: disk I/O must not stall the async worker running transfers.
     fn persist_parts(&self) {
-        // The lock is held for the whole write so concurrent transfers do not race on the same .tmp file.
-        let guard = self.parts_file.lock().unwrap();
-        let Some(path) = guard.as_ref() else {
-            return;
-        };
-        let snapshot = self.parts.lock().unwrap().clone();
-        if snapshot.is_empty() {
-            let _ = std::fs::remove_file(path);
-            return;
+        let (file, parts) = (self.parts_file.clone(), self.parts.clone());
+        tauri::async_runtime::spawn_blocking(move || write_parts(&file, &parts));
+    }
+}
+
+/// Each write snapshots the map under the file lock, so the write that runs last always saves the newest state.
+fn write_parts(file: &Mutex<Option<PathBuf>>, parts: &Mutex<HashMap<String, Part>>) {
+    // The lock is held for the whole write so concurrent transfers do not race on the same .tmp file.
+    let guard = file.lock().unwrap();
+    let Some(path) = guard.as_ref() else {
+        return;
+    };
+    let snapshot = parts.lock().unwrap().clone();
+    if snapshot.is_empty() {
+        let _ = std::fs::remove_file(path);
+        return;
+    }
+    let Ok(json) = serde_json::to_vec(&snapshot) else {
+        return;
+    };
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let tmp = path.with_extension("json.tmp");
+    if std::fs::write(&tmp, &json).is_ok() {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600));
         }
-        let Ok(json) = serde_json::to_vec(&snapshot) else {
-            return;
-        };
-        if let Some(parent) = path.parent() {
-            let _ = std::fs::create_dir_all(parent);
-        }
-        let tmp = path.with_extension("json.tmp");
-        if std::fs::write(&tmp, &json).is_ok() {
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600));
-            }
-            let _ = std::fs::rename(&tmp, path);
-        }
+        let _ = std::fs::rename(&tmp, path);
     }
 }
 
@@ -105,7 +112,8 @@ pub fn init<R: Runtime>(app: &AppHandle<R>) {
     {
         map.retain(|_, p| match p {
             Part::Local { path, .. } => path.is_file(),
-            Part::Remote { .. } => true,
+            // Connection ids are random per connection: a previous run's remote part can never be matched again.
+            Part::Remote { .. } => false,
         });
         *st.parts.lock().unwrap() = map;
         st.persist_parts();
@@ -305,7 +313,7 @@ fn join(dir: &str, name: &str) -> String {
     }
 }
 
-fn is_windows_unsafe_name(name: &str) -> bool {
+pub(crate) fn is_windows_unsafe_name(name: &str) -> bool {
     let stem = name
         .split('.')
         .next()
@@ -358,15 +366,22 @@ fn is_protected_remove_path(path: &str) -> bool {
 }
 
 /// Folders reported by readdir are verified with lstat: symlinks are never followed.
-async fn real_type(s: &SftpSession, path: &str, reported: FileType) -> CmdResult<FileType> {
+async fn real_type(s: &SftpSession, path: &str, reported: FileType) -> Result<FileType, SftpError> {
     if reported.is_dir() {
-        Ok(s.symlink_metadata(path)
-            .await
-            .map_err(sftp_err)?
-            .file_type())
+        Ok(s.symlink_metadata(path).await?.file_type())
     } else {
         Ok(reported)
     }
+}
+
+/// A server-provided name in a remote folder walk must be one path component: `join` must not leave the folder.
+/// Non-UTF-8 (lossily decoded) names are skipped too. Local Windows name rules do not apply to remote-only operations.
+fn remote_name_ok(name: &str) -> bool {
+    !name.contains(['/', '\0', '\u{fffd}']) && !matches!(name, "" | "." | "..")
+}
+
+fn too_many() -> String {
+    crate::err!("err.ftp.tooManyEntries", limit = MAX_RECURSIVE_ENTRIES)
 }
 
 #[tauri::command]
@@ -478,15 +493,15 @@ pub async fn sftp_remove(
         for e in s.read_dir(&dir).await.map_err(err)? {
             let name = e.file_name();
             // Non-UTF-8 (lossily decoded) names must not abort the delete.
-            if name.contains('\u{fffd}') {
+            if !remote_name_ok(&name) {
                 continue;
             }
             touched += 1;
             if touched > MAX_RECURSIVE_ENTRIES {
-                return Err("err.sftp.tooBig".into());
+                return Err(too_many());
             }
             let p = join(&dir, &name);
-            if real_type(&s, &p, e.file_type()).await? == FileType::Dir {
+            if real_type(&s, &p, e.file_type()).await.map_err(err)? == FileType::Dir {
                 dirs.push(p);
             } else {
                 s.remove_file(p).await.map_err(err)?;
@@ -538,15 +553,15 @@ async fn apply_metadata_recursive(
         let entries = s.read_dir(&dir).await.map_err(err)?;
         for e in entries {
             let name = e.file_name();
-            if name.contains('\u{fffd}') {
+            if !remote_name_ok(&name) {
                 continue;
             }
             touched += 1;
             if touched > MAX_RECURSIVE_ENTRIES {
-                return Err("err.sftp.tooBig".into());
+                return Err(too_many());
             }
             let p = join(&dir, &name);
-            let ft = real_type(s, &p, e.file_type()).await?;
+            let ft = real_type(s, &p, e.file_type()).await.map_err(err)?;
             match ft {
                 FileType::Symlink => {}
                 FileType::Dir => dirs.push(p),
@@ -928,9 +943,11 @@ pub async fn ssh_remote_extract(
         return Err("err.fs.invalidPath".into());
     }
     let lower = archive_path.to_ascii_lowercase();
-    let (list_cmd, cmd) = if lower.ends_with(".zip") {
+    let quoted = shell_quote(archive_path);
+    let (names_cmd, long_cmd, cmd) = if lower.ends_with(".zip") {
         (
-            format!("zipinfo -1 {}", shell_quote(archive_path)),
+            format!("zipinfo -1 {quoted}"),
+            format!("zipinfo {quoted}"),
             format!(
                 "unzip -oq {} -d {}",
                 shell_quote(archive_path),
@@ -946,7 +963,8 @@ pub async fn ssh_remote_extract(
         || lower.ends_with(".txz")
     {
         (
-            format!("tar -tf {}", shell_quote(archive_path)),
+            format!("tar -tf {quoted}"),
+            format!("tar -tvf {quoted}"),
             format!(
                 "tar -xf {} -C {}",
                 shell_quote(archive_path),
@@ -956,30 +974,47 @@ pub async fn ssh_remote_extract(
     } else {
         return Err("err.sftp.unsupportedArchive".into());
     };
-    // Zip Slip / Tar Path Traversal guard: absolute entries or entries with `..` components are rejected.
-    let (list_out, _, list_code) = run_ssh_exec(
-        &ssh,
-        &conn_id,
-        &list_cmd,
-        Duration::from_secs(30),
-        2 * 1024 * 1024,
-    )
-    .await?;
-    if list_code == Some(0) {
-        let listing = String::from_utf8_lossy(&list_out);
-        for entry in listing.lines() {
-            let trimmed = entry.trim();
-            if trimmed.starts_with('/')
-                || trimmed.starts_with('\\')
-                || trimmed.split(['/', '\\']).any(|seg| seg == "..")
-            {
-                return Err("err.fs.invalidPath".into());
-            }
-        }
-    }
+    // Zip Slip / tar path traversal guard; fails closed when the archive cannot be listed completely.
+    let names = list_archive(&ssh, &conn_id, &names_cmd).await?;
+    let long = list_archive(&ssh, &conn_id, &long_cmd).await?;
+    check_archive_listing(&names, &long)?;
     let (_, stderr, exit_code) =
         run_ssh_exec(&ssh, &conn_id, &cmd, Duration::from_secs(120), 16 * 1024).await?;
     check_exec_status(exit_code, &stderr)
+}
+
+const ARCHIVE_LIST_MAX: usize = 8 * 1024 * 1024;
+
+/// Runs an archive listing command; a failed (e.g. missing zipinfo) or cut-off listing is an error.
+async fn list_archive(ssh: &SshState, conn_id: &str, cmd: &str) -> CmdResult<String> {
+    let (out, stderr, code) =
+        run_ssh_exec(ssh, conn_id, cmd, Duration::from_secs(30), ARCHIVE_LIST_MAX).await?;
+    check_exec_status(code, &stderr)?;
+    if out.len() >= ARCHIVE_LIST_MAX {
+        return Err(crate::err!(
+            "err.sftp.error",
+            error = "archive listing too large"
+        ));
+    }
+    Ok(String::from_utf8_lossy(&out).into_owned())
+}
+
+/// `names`: one entry per line (`zipinfo -1` / `tar -tf`); `long`: the verbose listing (`zipinfo` / `tar -tvf`).
+/// Absolute entries, `..` components and link entries are rejected: a symlink or hard link could point outside
+/// the destination and a later entry would be written through it. A file name containing " -> " or " link to "
+/// is rejected too (fail closed: GNU/BSD/BusyBox tar print link targets that way).
+fn check_archive_listing(names: &str, long: &str) -> CmdResult<()> {
+    let unsafe_name = |entry: &str| {
+        let entry = entry.trim();
+        entry.starts_with(['/', '\\']) || entry.split(['/', '\\']).any(|seg| seg == "..")
+    };
+    let link = |line: &str| {
+        line.starts_with(['l', 'h']) || line.contains(" -> ") || line.contains(" link to ")
+    };
+    if names.lines().any(unsafe_name) || long.lines().any(link) {
+        return Err("err.fs.invalidPath".into());
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -991,6 +1026,9 @@ pub async fn sftp_write_text(
     content: String,
     expected_baseline: Option<String>,
 ) -> CmdResult<()> {
+    if content.len() as u64 > TEXT_LIMIT {
+        return Err("err.sftp.tooBig".into());
+    }
     let s = session(&ssh, &st, &conn_id).await?;
     let res = if let Some(ref baseline) = expected_baseline {
         let (target, _) = write_target(&s, &path).await?;
@@ -1546,11 +1584,16 @@ pub async fn sftp_download(
         let meta = s.metadata(&remote_path).await.map_err(|e| session_err(st, conn, &s, e))?;
         if meta.is_dir() {
             let mut queue = vec![(remote_path.clone(), local.clone())];
+            let mut touched = 0usize;
             while let Some((rdir, ldir)) = queue.pop() {
                 prog.check()?;
                 plan.dirs.push(ldir.clone());
                 let mut seen_lower = std::collections::HashSet::<String>::new();
                 for e in s.read_dir(&rdir).await.map_err(|e| session_err(st, conn, &s, e))? {
+                    touched += 1;
+                    if touched > MAX_RECURSIVE_ENTRIES {
+                        return Err(too_many());
+                    }
                     let name = e.file_name();
                     // In folder downloads, a single non-UTF-8 or platform-invalid name must not fail the whole transfer.
                     if name.contains('\u{fffd}') || !safe_name(&name) {
@@ -1563,7 +1606,7 @@ pub async fn sftp_download(
                         continue;
                     }
                     let rp = join(&rdir, &name);
-                    match real_type(&s, &rp, e.file_type()).await? {
+                    match real_type(&s, &rp, e.file_type()).await.map_err(sftp_err)? {
                         FileType::Dir => queue.push((rp, ldir.join(&name))),
                         FileType::File => {
                             let lp = ldir.join(&name);
@@ -1589,8 +1632,17 @@ pub async fn sftp_download(
         }
         prog.total = plan.total();
 
+        // Folders come parent first. An existing symlink is never followed (it could lead outside the target folder),
+        // so create_dir_all can only create the missing parents of the selected target.
         for d in &plan.dirs {
-            tokio::fs::create_dir_all(d).await.map_err(io_err)?;
+            match tokio::fs::symlink_metadata(d).await {
+                Ok(m) if m.is_dir() => {}
+                Ok(_) => return Err(crate::err!("err.ftp.targetNotDir", path = d.display())),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                    tokio::fs::create_dir_all(d).await.map_err(io_err)?
+                }
+                Err(e) => return Err(io_err(e)),
+            }
         }
         let saved_target = parts.lock().unwrap().get(id).and_then(|p| match p {
             Part::Local { target, .. } => Some(target.clone()),
@@ -1734,7 +1786,7 @@ pub async fn sftp_download(
                     None
                 }
             };
-            // If the entry is unchanged, it is not rewritten to disk (synchronously on a tokio worker) for every file.
+            // If the entry is unchanged, it is not rewritten to disk for every file.
             if saved.is_some() {
                 st.persist_parts();
             }
@@ -1914,19 +1966,26 @@ pub async fn sftp_upload(
         if meta.is_dir() {
             let mut stack = vec![(local.clone(), remote_path.clone())];
             let policy = policy.filter(|p| *p != FolderPolicy::Overwrite);
+            let mut touched = 0usize;
             while let Some((ldir, rdir)) = stack.pop() {
                 prog.check()?;
                 plan.dirs.push(rdir.clone());
-                // The target folder is read with one listing (no stat round trip per file); empty if missing.
+                // The target folder is read with one listing (no stat round trip per file); empty only if missing:
+                // any other error must not turn skip/newer into a silent overwrite.
                 let existing: HashMap<String, Option<u32>> = match policy {
-                    Some(_) => s.read_dir(rdir.as_str()).await.map_or_else(
-                        |_| HashMap::new(),
-                        |rd| rd.into_iter().map(|e| (e.file_name(), e.metadata().mtime)).collect(),
-                    ),
+                    Some(_) => match s.read_dir(rdir.as_str()).await {
+                        Ok(rd) => rd.into_iter().map(|e| (e.file_name(), e.metadata().mtime)).collect(),
+                        Err(SftpError::Status(e)) if e.status_code == StatusCode::NoSuchFile => HashMap::new(),
+                        Err(e) => return Err(session_err(st, conn, &s, e)),
+                    },
                     None => HashMap::new(),
                 };
                 let mut rd = tokio::fs::read_dir(&ldir).await.map_err(io_err)?;
                 while let Some(e) = rd.next_entry().await.map_err(io_err)? {
+                    touched += 1;
+                    if touched > MAX_RECURSIVE_ENTRIES {
+                        return Err(too_many());
+                    }
                     let name = e
                         .file_name()
                         .into_string()
@@ -2122,7 +2181,7 @@ pub async fn sftp_upload(
                     None
                 }
             };
-            // If the entry is unchanged, it is not rewritten to disk (synchronously on a tokio worker) for every file.
+            // If the entry is unchanged, it is not rewritten to disk for every file.
             if saved.is_some() {
                 st.persist_parts();
             }
@@ -2200,16 +2259,23 @@ async fn plan_remote_copy(
     plan.dirs.push(dst_root.to_string());
     let mut queue = vec![(src_root.to_string(), dst_root.to_string())];
     let mut i = 0usize;
+    let mut touched = 0usize;
     while let Some((sr, dr)) = queue.get(i).cloned() {
         i += 1;
         for e in src_s.read_dir(&sr).await.map_err(sftp_err)? {
+            touched += 1;
+            if touched > MAX_RECURSIVE_ENTRIES {
+                return Err(too_many());
+            }
             let name = e.file_name();
             if name.contains('\u{fffd}') || !safe_name(&name) {
                 continue;
             }
             let sp = join(&sr, &name);
             let dp = join(&dr, &name);
-            let ft = real_type(src_s, &sp, e.file_type()).await?;
+            let ft = real_type(src_s, &sp, e.file_type())
+                .await
+                .map_err(sftp_err)?;
             if ft == FileType::Dir {
                 plan.dirs.push(dp.clone());
                 queue.push((sp, dp));
@@ -2885,6 +2951,42 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn archive_listing_rejects_traversal_and_links() {
+        let tar_long = "drwxr-xr-x alice/alice 0 2024-01-01 00:00 source/\n\
+                        -rw-r--r-- alice/alice 3 2024-01-01 00:00 source/a b.txt\n";
+        assert_eq!(
+            check_archive_listing("source/\nsource/a b.txt\n", tar_long),
+            Ok(())
+        );
+        let zip_long = "Archive:  /srv/a.zip\n\
+                        -rw-r--r--  3.0 unx        3 tx stor 24-Jan-01 00:00 a.txt\n\
+                        1 file, 3 bytes uncompressed, 3 bytes compressed:  0.0%\n";
+        assert_eq!(check_archive_listing("a.txt\n", zip_long), Ok(()));
+        let bad = Err("err.fs.invalidPath".to_string());
+        for names in ["/etc/passwd", "a/../../x", "..\\x", "\\x", "ok\n../x"] {
+            assert_eq!(check_archive_listing(names, ""), bad, "{names:?}");
+        }
+        for long in [
+            "lrwxrwxrwx alice/alice 0 2024-01-01 00:00 link -> /etc",
+            "hrw-r--r-- alice/alice 0 2024-01-01 00:00 b link to ../../x",
+            "-rw-r--r-- 0 alice alice 0 Jan  1 00:00 b -> ../../x",
+            "lrwxrwxrwx  3.0 unx        4 bx stor 24-Jan-01 00:00 link",
+        ] {
+            assert_eq!(check_archive_listing("ok", long), bad, "{long:?}");
+        }
+    }
+
+    #[test]
+    fn remote_walk_names_stay_in_the_folder() {
+        for ok in ["a.txt", "CON", "a:b", "back\\slash", ".hidden"] {
+            assert!(remote_name_ok(ok), "{ok:?}");
+        }
+        for bad in ["", ".", "..", "a/b", "../x", "a\0b", "bad\u{fffd}"] {
+            assert!(!remote_name_ok(bad), "{bad:?}");
+        }
+    }
 
     #[tokio::test]
     async fn drag_paths_accept_files_and_directories_in_batch() {

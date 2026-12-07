@@ -1405,6 +1405,19 @@ async fn sftp_symlinks() {
         s.download(&links, &dest, "e2e-links-down").await.unwrap();
         let got: Vec<_> = local_tree(&dest).into_keys().collect();
         assert_eq!(got, ["normal.txt", "sub"], "{}", b.name);
+        // A local folder that is a symlink is not written through (it could lead outside the target).
+        let outside = local_temp();
+        let dest = local_temp().join("links");
+        std::fs::create_dir(&dest).unwrap();
+        symlink(&outside, dest.join("sub")).unwrap();
+        let res = s.download(&links, &dest, "e2e-links-down").await;
+        assert!(
+            res.as_ref()
+                .is_err_and(|e| e.starts_with("err.ftp.targetNotDir|")),
+            "{}: {res:?}",
+            b.name
+        );
+        assert_eq!(std::fs::read_dir(&outside).unwrap().count(), 0);
 
         if let Some(srv) = &b.server {
             // Saving through the link updates the target file; the link stays a link.
@@ -1451,9 +1464,14 @@ async fn sftp_text_limits() {
             "{}: could not read 5 MiB",
             b.name
         );
-        s.write(&p("over.txt"), &"a".repeat(LIMIT + 1))
-            .await
-            .unwrap();
+        // The editor cannot save more than it can open; a larger file can still arrive by upload.
+        assert_eq!(
+            s.write(&p("over.txt"), &"a".repeat(LIMIT + 1)).await,
+            Err("err.sftp.tooBig".into())
+        );
+        let over = local_temp().join("over.txt");
+        std::fs::write(&over, "a".repeat(LIMIT + 1)).unwrap();
+        s.upload(&over, &p("over.txt"), "e2e-over").await.unwrap();
         assert_eq!(s.read(&p("over.txt")).await, Err("err.sftp.tooBig".into()));
         s.upload(&bin, &p("binary.bin"), "e2e-binary")
             .await
@@ -2379,6 +2397,24 @@ async fn remote_find_archive_extract() {
                 .unwrap(),
             "three"
         );
+
+        // An archive with a link inside is not extracted: a later entry could be written through it.
+        // The server's file system is local (see exec_path); the in-process server has no SFTP symlink.
+        std::os::unix::fs::symlink("../..", x(&format!("{base}/source/escape"))).unwrap();
+        remote_archive(&c, &x(&base), &["source"], "linked.tar")
+            .await
+            .unwrap();
+        s.mkdir(&format!("{base}/linked")).await.unwrap();
+        assert_eq!(
+            remote_extract(
+                &c,
+                &x(&format!("{base}/linked.tar")),
+                &x(&format!("{base}/linked"))
+            )
+            .await,
+            Err("err.fs.invalidPath".into())
+        );
+        assert!(s.names(&format!("{base}/linked")).await.is_empty());
 
         // Missing item: tar's exit code and stderr are passed on
         let res = remote_archive(&c, &x(&base), &["missing"], "empty.tar").await;
