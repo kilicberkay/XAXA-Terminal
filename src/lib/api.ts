@@ -243,6 +243,8 @@ export interface SshConfigHost {
   port: number;
   username: string | null;
   keyPath: string | null;
+  /** Ham ProxyJump değeri (`[user@]host[:port]`, virgüllü çoklu atlama olabilir) */
+  proxyJump: string | null;
 }
 
 /** FileZilla / MobaXterm / PuTTY içe aktarım girdisi */
@@ -256,6 +258,8 @@ export interface ImportedHost {
   auth: AuthMethod;
   keyPath: string | null;
   password?: string | null;
+  /** Yalnız ssh config: ham ProxyJump değeri */
+  proxyJump?: string | null;
 }
 
 export interface GeneratedKey {

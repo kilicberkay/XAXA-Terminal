@@ -45,5 +45,9 @@
   "sshImport.emptyMobaxtermScanned": "Bu kaynakta SSH/SFTP oturumu bulunamadı. MobaXterm'de Sessions > Export ile bir .mxtsessions dosyası oluşturup seçebilirsiniz.",
   "sshImport.mobaLegacyHint": "Parolalar yalnızca MobaXterm ana parolasıyla çözülür. Ana parola kullanılmıyorsa oturumlar parolasız aktarılır.",
   "sshImport.mobaNoPasswords": "Hiç parola çözülemedi (ana parola yanlış olabilir ya da kayıtlı parola yok). Oturumlar parolasız içe aktarılabilir.",
-  "sshImport.usernameMissing": "Kullanıcı adı gerekli: {count} oturum"
+  "sshImport.usernameMissing": "Kullanıcı adı gerekli: {count} oturum",
+  "sshImport.jumpNotImported": "ProxyJump ({jump}) içe aktarılmadı: eşleşen oturum yok",
+  "sshImport.jumpFirstHop": "Çoklu ProxyJump desteklenmiyor: yalnızca ilk atlama ({jump}) kullanılır",
+  "sshImport.secretFailed": "Oturum kaydedildi ama parola kaydedilemedi: {error}",
+  "sshImport.secretsFailed": "Parola kaydedilemedi: {count} oturum. Parolayı oturum düzenleyiciden girin."
 }

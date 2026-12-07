@@ -48,5 +48,12 @@
   "sshImport.emptyMobaxtermScanned": "In dieser Quelle wurden keine SSH/SFTP-Sitzungen gefunden. Erstellen Sie in MobaXterm über Sessions > Export eine .mxtsessions-Datei und wählen Sie sie aus.",
   "sshImport.mobaLegacyHint": "Passwörter lassen sich nur mit dem MobaXterm-Masterpasswort entschlüsseln. Ohne Masterpasswort werden Sitzungen ohne Passwörter importiert.",
   "sshImport.mobaNoPasswords": "Es konnten keine Passwörter entschlüsselt werden (falsches Masterpasswort oder keine gespeicherten Passwörter). Sitzungen können ohne Passwörter importiert werden.",
-  "sshImport.usernameMissing": "Benutzername erforderlich: {count} Sitzungen"
+  "sshImport.usernameMissing": "Benutzername erforderlich: {count} Sitzungen",
+  "sshImport.jumpNotImported": "ProxyJump ({jump}) nicht importiert: keine passende Sitzung",
+  "sshImport.jumpFirstHop": "Mehrstufiges ProxyJump wird nicht unterstützt: nur der erste Hop ({jump}) wird verwendet",
+  "sshImport.secretFailed": "Sitzung gespeichert, aber das Passwort konnte nicht gespeichert werden: {error}",
+  "sshImport.secretsFailed": {
+    "one": "Passwort für {count} Sitzung konnte nicht gespeichert werden. Bitte im Sitzungseditor eingeben.",
+    "other": "Passwörter für {count} Sitzungen konnten nicht gespeichert werden. Bitte im Sitzungseditor eingeben."
+  }
 }

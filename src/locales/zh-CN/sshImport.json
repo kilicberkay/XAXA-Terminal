@@ -45,5 +45,9 @@
   "sshImport.emptyMobaxtermScanned": "此来源中未找到 SSH/SFTP 会话。请在 MobaXterm 中通过 Sessions > Export 导出 .mxtsessions 文件并选择它。",
   "sshImport.mobaLegacyHint": "只有使用 MobaXterm 主密码才能解密密码。未设置主密码时，会话将不带密码导入。",
   "sshImport.mobaNoPasswords": "未能解密任何密码（主密码错误或没有已保存的密码）。仍可不带密码导入会话。",
-  "sshImport.usernameMissing": "需要用户名：{count} 个会话"
+  "sshImport.usernameMissing": "需要用户名：{count} 个会话",
+  "sshImport.jumpNotImported": "未导入 ProxyJump（{jump}）：没有匹配的会话",
+  "sshImport.jumpFirstHop": "不支持多跳 ProxyJump：仅使用第一跳（{jump}）",
+  "sshImport.secretFailed": "会话已保存，但密码保存失败：{error}",
+  "sshImport.secretsFailed": "{count} 个会话的密码保存失败。请在会话编辑器中输入。"
 }
