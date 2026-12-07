@@ -407,6 +407,25 @@ describe("FileManager: dual panel", () => {
     expect(xfer(ipc, "sftp_upload")).toEqual([{ connId: "c1", localPath: "/home/me/Desktop/note.txt", remotePath: "/srv/note.txt" }]);
   });
 
+  it("an OS drop while a modal is open is ignored", async () => {
+    osDrop.tauri = true;
+    const { ipc } = await setup();
+    const box = pane("Remote").parentElement!;
+    vi.spyOn(box, "getBoundingClientRect").mockReturnValue({ left: 100, right: 400, top: 0, bottom: 300 } as DOMRect);
+    const modal = document.body.appendChild(document.createElement("dialog"));
+    modal.setAttribute("open", "");
+    try {
+      osDrop.cb?.({
+        payload: { type: "drop", paths: ["/home/me/Desktop/note.txt"], position: { toLogical: () => ({ x: 200, y: 100 }) } },
+      });
+      await flush();
+      expect(screen.queryByRole("dialog", { name: "Confirm upload" })).toBeNull();
+      expect(ipc.called("sftp_upload")).toBe(false);
+    } finally {
+      modal.remove();
+    }
+  });
+
   it("dropping from different OS folders shows 'Local system' as the source", async () => {
     osDrop.tauri = true;
     const { ipc } = await setup();
@@ -722,6 +741,20 @@ describe("FileManager: single panel", () => {
     await flush();
     expect(ipc.called("sftp_upload")).toBe(false);
     expect(toasts.map((t) => t.message)).toEqual(["permission denied"]);
+  });
+
+  it("switching between single and dual layout keeps the remote panel and its folder", async () => {
+    const m = new SvelteMap([["layout", "single" as "single" | "dual"]]);
+    const { ipc } = await setup({ get layout() { return m.get("layout")!; } });
+    await goTo("Remote", "/var/log");
+    m.set("layout", "dual");
+    await flush();
+    expect(pathOf("Remote")).toBe("/var/log");
+    expect(screen.getByRole("region", { name: "Local files" })).toBeTruthy();
+    m.set("layout", "single");
+    await flush();
+    expect(pathOf("Remote")).toBe("/var/log");
+    expect(ipc.argsOf("sftp_list").map((a) => a.path)).toEqual(["/srv", "/var/log"]);
   });
 
   it("with onCd, 'Go here in terminal' is called with the current remote folder", async () => {

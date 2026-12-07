@@ -509,6 +509,8 @@
 
   function isOverRemoteBox(position?: { toLogical: (dpr: number) => { x: number; y: number } }): boolean {
     if (!remoteBox || !position) return false;
+    // A drop behind an open modal (settings, overwrite question…) is not meant for the panel
+    if (document.querySelector("dialog[open]")) return false;
     if (getComputedStyle(remoteBox).visibility === "hidden") return false;
     const r = remoteBox.getBoundingClientRect();
     if (r.width <= 0 || r.height <= 0) return false;
@@ -608,10 +610,11 @@
       onclick={() => saveBookmarks(bookmarks.filter((_, index) => index !== bookmarkIndex))}
     >{t("fm.bookmarkRemove")}</button>
   </div>
-  {#if layout === "dual"}
-    <div class="flex min-h-0 flex-1 gap-px bg-line">
+  <!-- The remote pane keeps its place in both layouts, so switching layouts does not remount it (path, selection, editor) -->
+  <div class="flex min-h-0 flex-1 gap-px bg-line">
+    {#if layout === "dual"}
       <div class="min-w-0 flex-1">
-        <FilePane bind:this={localPane} bind:path={localPath} initialPath={startPaths?.local} side="local" {connId} ontransfer={upload} ondropfrom={onDropFrom}
+        <FilePane bind:this={localPane} bind:path={localPath} initialPath={localPath || startPaths?.local} side="local" {connId} ontransfer={upload} ondropfrom={onDropFrom}
           onentries={(entries) => (localEntries = entries)} onnavigate={(path) => mirror("local", path)}
           onselect={(count) => (localSelectedCount = count)} compared={localDiff} />
       </div>
@@ -649,41 +652,8 @@
           {/if}
         </button>
       </div>
-      <div class="relative min-w-0 flex-1" bind:this={remoteBox}>
-        <FilePane
-          bind:this={remotePane}
-          bind:path={remotePath}
-          initialPath={startPaths?.remote}
-          side="remote"
-          {connId}
-          {protocol}
-          ontransfer={download}
-          onupload={pickUpload}
-          ondesktop={isFtp ? undefined : prepareDesktop}
-          ondesktopdrag={isFtp ? undefined : prepareDesktop}
-          ondropfrom={onDropFrom}
-          onentries={(entries) => (remoteEntries = entries)}
-          onnavigate={(path) => mirror("remote", path)}
-          onselect={(count) => (remoteSelectedCount = count)}
-          compared={remoteDiff}
-          oncd={onCd}
-          {editScope}
-        />
-        {#if osDragOver}
-          <div
-            class="pointer-events-none absolute inset-0 z-20 flex flex-col items-center justify-center gap-2 rounded border-2 border-dashed border-primary-500 bg-primary-500/10 backdrop-blur-[1px]"
-            role="status"
-          >
-            <Icon name="upload" size={24} class="text-primary-500" />
-            <span class="rounded bg-surface/90 px-2.5 py-1 text-xs font-medium text-fg-strong shadow-sm">
-              {t("fm.dropToUpload")}
-            </span>
-          </div>
-        {/if}
-      </div>
-    </div>
-  {:else}
-    <div class="relative min-h-0 flex-1" bind:this={remoteBox}>
+    {/if}
+    <div class="relative min-w-0 flex-1" bind:this={remoteBox}>
       <FilePane
         bind:this={remotePane}
         bind:path={remotePath}
@@ -691,11 +661,16 @@
         side="remote"
         {connId}
         {protocol}
-        compact
+        compact={layout !== "dual"}
         ontransfer={download}
         onupload={pickUpload}
         ondesktop={isFtp ? undefined : prepareDesktop}
         ondesktopdrag={isFtp ? undefined : prepareDesktop}
+        ondropfrom={layout === "dual" ? onDropFrom : undefined}
+        onentries={layout === "dual" ? (entries) => (remoteEntries = entries) : undefined}
+        onnavigate={layout === "dual" ? (path) => mirror("remote", path) : undefined}
+        onselect={layout === "dual" ? (count) => (remoteSelectedCount = count) : undefined}
+        compared={layout === "dual" ? remoteDiff : undefined}
         oncd={onCd}
         {editScope}
       />
@@ -711,7 +686,7 @@
         </div>
       {/if}
     </div>
-  {/if}
+  </div>
   {#if desktopBatch || preparingDesktop}
     <div class="flex shrink-0 flex-wrap items-center gap-2 border-t border-line bg-surface px-2 py-1">
       {#if !preparingDesktop && readyDesktop && desktopBatch}

@@ -552,8 +552,10 @@
 
   /** Returns true if multi-line text was sent for confirmation */
   function holdMultiline(text: string): boolean {
-    // With bracketed paste on (bash 5.1+, fish, zsh, vim, Claude Code…) the program gets the text as one block, lines do not run as commands
-    if (!settings.confirmMultilinePaste || term?.modes.bracketedPasteMode || !/\r?\n/.test(text)) return false;
+    // With bracketed paste on (bash 5.1+, fish, zsh, vim, Claude Code…) the program gets the text as one block, lines do not run as commands.
+    // Broadcast input also reaches other panes whose programs may not have it on: always ask then.
+    const broadcast = app.multiExec && pane.joined;
+    if (!settings.confirmMultilinePaste || (term?.modes.bracketedPasteMode && !broadcast) || !/\r?\n/.test(text)) return false;
     pendingPaste = text;
     return true;
   }

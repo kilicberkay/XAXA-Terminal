@@ -800,6 +800,19 @@ describe("TerminalPane — clipboard", () => {
     expect(ipc.argsOf("term_write")).toEqual([{ termId: "t1", data: "echo 1\recho 2" }]);
   });
 
+  it("with broadcast input on, multi-line text is confirmed even if this pane has bracketed paste", async () => {
+    settings.confirmMultilinePaste = true;
+    clipboard.readText.mockResolvedValue("echo 1\necho 2");
+    const { ipc, term, pane } = await mountLocal();
+    setMultiExec(true);
+    pane.joined = true;
+    term.modes.bracketedPasteMode = true;
+    term.pressCtrlShift("KeyV");
+    await flush();
+    expect(screen.getByRole("alertdialog")).toBeTruthy();
+    expect(ipc.called("term_write")).toBe(false);
+  });
+
   it("a native paste event (Shift+Insert, middle click) also goes through multi-line confirmation; a single line is left to xterm", async () => {
     settings.confirmMultilinePaste = true;
     const { ipc, container } = await mountLocal();
