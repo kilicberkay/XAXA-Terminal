@@ -61,5 +61,13 @@
   "sshImport.skipUnsupported": "desteklenmeyen tür",
   "sshImport.passwordsLocked": {
     "other": "{count} parola FileZilla ana parolasıyla korunuyor ve içe aktarılmadı."
+  },
+  "sshImport.tunnelsRow": "Tüneller (bağlanınca başlatılır):",
+  "sshImport.proxyCommandSkipped": "ProxyCommand içe aktarılmadı: yalnızca “ssh -W %h:%p” atlama sunucusuna dönüştürülür",
+  "sshImport.forwardsUnsupported": {
+    "other": "{count} yönlendirme içe aktarılmadı: Unix soketleri, ters SOCKS, loopback olmayan adreste SOCKS ve 20'den fazla tünel desteklenmiyor"
+  },
+  "sshImport.forwardsInvalid": {
+    "other": "{count} geçersiz yönlendirme içe aktarılmadı"
   }
 }

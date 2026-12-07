@@ -61,5 +61,13 @@
   "sshImport.skipUnsupported": "不支持的类型",
   "sshImport.passwordsLocked": {
     "other": "{count} 个密码受 FileZilla 主密码保护，未导入。"
+  },
+  "sshImport.tunnelsRow": "隧道（连接时启动）：",
+  "sshImport.proxyCommandSkipped": "未导入 ProxyCommand：只有“ssh -W %h:%p”会转换为跳板机",
+  "sshImport.forwardsUnsupported": {
+    "other": "未导入 {count} 个转发：不支持 Unix 套接字、反向 SOCKS、非环回地址上的 SOCKS 以及超过 20 个隧道"
+  },
+  "sshImport.forwardsInvalid": {
+    "other": "未导入 {count} 个无效转发"
   }
 }

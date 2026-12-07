@@ -73,5 +73,17 @@
     "one": "{count} mot de passe est protégé par le mot de passe principal de FileZilla et n'a pas été importé.",
     "many": "{count} mots de passe sont protégés par le mot de passe principal de FileZilla et n'ont pas été importés.",
     "other": "{count} mots de passe sont protégés par le mot de passe principal de FileZilla et n'ont pas été importés."
+  },
+  "sshImport.tunnelsRow": "Tunnels (démarrés à la connexion) :",
+  "sshImport.proxyCommandSkipped": "ProxyCommand non importé : seul « ssh -W %h:%p » est converti en hôte de rebond",
+  "sshImport.forwardsUnsupported": {
+    "one": "{count} redirection non importée : les sockets Unix, le SOCKS inverse, le SOCKS sur une adresse autre que loopback et plus de 20 tunnels ne sont pas pris en charge",
+    "many": "{count} redirections non importées : les sockets Unix, le SOCKS inverse, le SOCKS sur une adresse autre que loopback et plus de 20 tunnels ne sont pas pris en charge",
+    "other": "{count} redirections non importées : les sockets Unix, le SOCKS inverse, le SOCKS sur une adresse autre que loopback et plus de 20 tunnels ne sont pas pris en charge"
+  },
+  "sshImport.forwardsInvalid": {
+    "one": "{count} redirection invalide non importée",
+    "many": "{count} redirections invalides non importées",
+    "other": "{count} redirections invalides non importées"
   }
 }

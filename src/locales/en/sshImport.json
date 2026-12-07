@@ -67,5 +67,15 @@
   "sshImport.passwordsLocked": {
     "one": "{count} password is protected by the FileZilla master password and was not imported.",
     "other": "{count} passwords are protected by the FileZilla master password and were not imported."
+  },
+  "sshImport.tunnelsRow": "Tunnels (started on connect):",
+  "sshImport.proxyCommandSkipped": "ProxyCommand not imported: only “ssh -W %h:%p” is converted to a jump host",
+  "sshImport.forwardsUnsupported": {
+    "one": "{count} forward not imported: unix sockets, reverse SOCKS, SOCKS on a non-loopback address and more than 20 tunnels aren't supported",
+    "other": "{count} forwards not imported: unix sockets, reverse SOCKS, SOCKS on a non-loopback address and more than 20 tunnels aren't supported"
+  },
+  "sshImport.forwardsInvalid": {
+    "one": "{count} invalid forward not imported",
+    "other": "{count} invalid forwards not imported"
   }
 }

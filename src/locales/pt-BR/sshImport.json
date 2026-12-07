@@ -73,5 +73,17 @@
     "one": "{count} senha está protegida pela senha mestra do FileZilla e não foi importada.",
     "many": "{count} senhas estão protegidas pela senha mestra do FileZilla e não foram importadas.",
     "other": "{count} senhas estão protegidas pela senha mestra do FileZilla e não foram importadas."
+  },
+  "sshImport.tunnelsRow": "Túneis (iniciados ao conectar):",
+  "sshImport.proxyCommandSkipped": "ProxyCommand não importado: apenas “ssh -W %h:%p” é convertido em host de salto",
+  "sshImport.forwardsUnsupported": {
+    "one": "{count} encaminhamento não importado: sockets Unix, SOCKS reverso, SOCKS em endereço que não é de loopback e mais de 20 túneis não são suportados",
+    "many": "{count} encaminhamentos não importados: sockets Unix, SOCKS reverso, SOCKS em endereço que não é de loopback e mais de 20 túneis não são suportados",
+    "other": "{count} encaminhamentos não importados: sockets Unix, SOCKS reverso, SOCKS em endereço que não é de loopback e mais de 20 túneis não são suportados"
+  },
+  "sshImport.forwardsInvalid": {
+    "one": "{count} encaminhamento inválido não importado",
+    "many": "{count} encaminhamentos inválidos não importados",
+    "other": "{count} encaminhamentos inválidos não importados"
   }
 }
