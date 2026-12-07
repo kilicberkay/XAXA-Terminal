@@ -3,7 +3,6 @@
   "sidebar.edit": "تحرير",
   "sidebar.duplicate": "تكرار",
   "sidebar.copyName": "{name} (نسخة)",
-  "sidebar.duplicated": "تم تكرار الجلسة",
   "sidebar.deleted": "تم حذف \"{name}\"",
   "sidebar.sessions": "الجلسات",
   "sidebar.importSshConfig": "استيراد من ~/.ssh/config",
@@ -105,5 +104,6 @@
   "sidebar.groupName": "اسم المجموعة",
   "sidebar.groupNameRequired": "اسم المجموعة مطلوب",
   "sidebar.groupRenamed": "أُعيدت تسمية المجموعة إلى \"{name}\"",
-  "sidebar.groupRemoved": "أُزيلت المجموعة \"{name}\""
+  "sidebar.groupRemoved": "أُزيلت المجموعة \"{name}\"",
+  "sidebar.duplicateNoSecret": "لا تُنسخ كلمات المرور وTOTP المحفوظة؛ أدخلها للنسخة عند الحاجة."
 }

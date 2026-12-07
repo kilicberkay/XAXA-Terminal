@@ -3,7 +3,6 @@
   "sidebar.edit": "Editar",
   "sidebar.duplicate": "Duplicar",
   "sidebar.copyName": "{name} (cópia)",
-  "sidebar.duplicated": "Sessão duplicada",
   "sidebar.deleted": "\"{name}\" excluída",
   "sidebar.sessions": "Sessões",
   "sidebar.importSshConfig": "Importar de ~/.ssh/config",
@@ -81,5 +80,6 @@
   "sidebar.groupName": "Nome do grupo",
   "sidebar.groupNameRequired": "O nome do grupo é obrigatório",
   "sidebar.groupRenamed": "Grupo renomeado para \"{name}\"",
-  "sidebar.groupRemoved": "Grupo \"{name}\" removido"
+  "sidebar.groupRemoved": "Grupo \"{name}\" removido",
+  "sidebar.duplicateNoSecret": "Senhas e TOTP salvos não são copiados; informe-os na cópia se necessário."
 }

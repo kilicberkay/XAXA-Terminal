@@ -3,7 +3,6 @@
   "sidebar.edit": "Düzenle",
   "sidebar.duplicate": "Kopyala",
   "sidebar.copyName": "{name} (kopya)",
-  "sidebar.duplicated": "Oturum kopyalandı",
   "sidebar.deleted": "\"{name}\" silindi",
   "sidebar.sessions": "Oturumlar",
   "sidebar.importSshConfig": "~/.ssh/config'den içe aktar",
@@ -75,5 +74,6 @@
   "sidebar.groupName": "Grup adı",
   "sidebar.groupNameRequired": "Grup adı gerekli",
   "sidebar.groupRenamed": "Grup \"{name}\" olarak yeniden adlandırıldı",
-  "sidebar.groupRemoved": "\"{name}\" grubu kaldırıldı"
+  "sidebar.groupRemoved": "\"{name}\" grubu kaldırıldı",
+  "sidebar.duplicateNoSecret": "Kayıtlı parola ve TOTP kopyalanmaz; gerekirse kopyaya girin."
 }

@@ -3,7 +3,6 @@
   "sidebar.edit": "Bearbeiten",
   "sidebar.duplicate": "Duplizieren",
   "sidebar.copyName": "{name} (Kopie)",
-  "sidebar.duplicated": "Sitzung dupliziert",
   "sidebar.deleted": "„{name}“ gelöscht",
   "sidebar.sessions": "Sitzungen",
   "sidebar.importSshConfig": "Aus ~/.ssh/config importieren",
@@ -81,5 +80,6 @@
   "sidebar.groupName": "Gruppenname",
   "sidebar.groupNameRequired": "Gruppenname ist erforderlich",
   "sidebar.groupRenamed": "Gruppe in „{name}“ umbenannt",
-  "sidebar.groupRemoved": "Gruppe „{name}“ aufgelöst"
+  "sidebar.groupRemoved": "Gruppe „{name}“ aufgelöst",
+  "sidebar.duplicateNoSecret": "Gespeicherte Passwörter und TOTP werden nicht kopiert; bei Bedarf für die Kopie eingeben."
 }

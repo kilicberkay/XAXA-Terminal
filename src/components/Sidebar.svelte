@@ -402,15 +402,11 @@
     menu = null;
   }
 
-  async function duplicate(p: Profile): Promise<void> {
-    try {
-      const { hasSecret: _, ...rest } = p;
-      await api.profileSave({ ...rest, id: "", name: t("sidebar.copyName", { name: p.name }).slice(0, 100) });
-      toast(t("sidebar.duplicated"), "success");
-      await loadProfiles();
-    } catch (e) {
-      toast(errorText(e), "error");
-    }
+  /** Kopya kaydedilmeden düzenleyicide açılır: kasadaki parola/TOTP kopyalanmaz, kullanıcı girebilsin */
+  function duplicate(p: Profile): void {
+    const { id: _, hasSecret, hasTotp, ...rest } = p;
+    app.editor = { profile: null, draft: { ...rest, name: t("sidebar.copyName", { name: p.name }).slice(0, 100) } };
+    if (hasSecret || hasTotp) toast(t("sidebar.duplicateNoSecret"), "info");
   }
 
   async function remove(): Promise<void> {
