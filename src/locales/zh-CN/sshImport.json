@@ -37,9 +37,13 @@
   "sshImport.emptyPutty": "使用以下命令导出 PuTTY 会话：reg export HKCU\\Software\\SimonTatham\\PuTTY\\Sessions putty.reg，然后选择该文件。",
   "sshImport.pickPutty": "选择 .reg 文件…",
   "sshImport.mobaMasterPassword": "MobaXterm 主密码（可选）",
-  "sshImport.mobaMasterPlaceholder": "输入以解密 MobaXterm.ini 中的密码",
+  "sshImport.mobaMasterPlaceholder": "输入以解密已保存的密码",
   "sshImport.decrypt": "解密",
   "sshImport.sourceWinscp": "WinSCP",
   "sshImport.pickWinscp": "选择 WinSCP.ini…",
-  "sshImport.emptyWinscp": "选择 WinSCP.ini 文件以导入 SSH、SFTP 和 FTP 会话。"
+  "sshImport.emptyWinscp": "选择 WinSCP.ini 文件以导入 SSH、SFTP 和 FTP 会话。",
+  "sshImport.emptyMobaxtermScanned": "此来源中未找到 SSH/SFTP 会话。请在 MobaXterm 中通过 Sessions > Export 导出 .mxtsessions 文件并选择它。",
+  "sshImport.mobaLegacyHint": "只有使用 MobaXterm 主密码才能解密密码。未设置主密码时，会话将不带密码导入。",
+  "sshImport.mobaNoPasswords": "未能解密任何密码（主密码错误或没有已保存的密码）。仍可不带密码导入会话。",
+  "sshImport.usernameMissing": "需要用户名：{count} 个会话"
 }

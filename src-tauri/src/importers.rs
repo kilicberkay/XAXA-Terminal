@@ -205,28 +205,247 @@ pub async fn import_winscp(path: String) -> CmdResult<Vec<ImportedHost>> {
     .map_err(|e| crate::err!("err.fs.read", error = e))?
 }
 
+/// `path` yoksa Windows'ta MobaXterm.ini, o da yoksa kayıt defteri okunur; diğer sistemlerde boş liste.
 #[tauri::command]
 pub async fn import_mobaxterm(
-    path: String,
+    path: Option<String>,
     master_password: Option<String>,
 ) -> CmdResult<Vec<ImportedHost>> {
-    let p = PathBuf::from(path.trim());
-    if p.as_os_str().is_empty() {
-        return Err("err.fs.invalidPath".into());
+    let path = path
+        .map(|p| PathBuf::from(p.trim()))
+        .filter(|p| !p.as_os_str().is_empty());
+    if let Some(p) = &path {
+        require_abs(p)?;
     }
-    require_abs(&p)?;
     let master = master_password
         .map(Zeroizing::new)
         .filter(|s| !s.is_empty());
     tokio::task::spawn_blocking(move || {
-        let text = read_ini_text_capped(&p)?;
+        let text = match path {
+            Some(p) => read_ini_text_capped(&p)?,
+            None => match mobaxterm_default_text(master.is_some())? {
+                Some(t) => t,
+                None => return Ok(Vec::new()),
+            },
+        };
         Ok(parse_mobaxterm(
-            &text,
+            &mobaxterm_ini_text(text),
             master.as_deref().map(String::as_str),
         ))
     })
     .await
     .map_err(|e| crate::err!("err.fs.read", error = e))?
+}
+
+/// Seçilen dosya MobaXterm anahtarının `.reg` dökümüyse INI biçimine çevrilir.
+fn mobaxterm_ini_text(text: String) -> String {
+    let head = text.trim_start_matches('\u{feff}');
+    if head.starts_with("Windows Registry Editor") || head.starts_with("REGEDIT4") {
+        reg_export_to_ini(head)
+    } else {
+        text
+    }
+}
+
+/// Windows'ta önce MobaXterm.ini, yoksa kayıt defterindeki `Bookmarks*` anahtarları okunur.
+/// Parola verileri (`P`/`C`) yalnız ana parola verildiyse okunur
+/// (INI'de `PasswordsInRegistry=1` ise parolalar da kayıt defterindedir).
+fn mobaxterm_default_text(with_passwords: bool) -> CmdResult<Option<String>> {
+    if !cfg!(windows) {
+        return Ok(None);
+    }
+    // shortcut: OneDrive'a yönlendirilmiş Belgeler klasörü aranmaz; kayıt defteri yine denenir.
+    let ini = [("APPDATA", ""), ("USERPROFILE", "Documents")]
+        .into_iter()
+        .filter_map(|(var, sub)| {
+            Some(
+                PathBuf::from(std::env::var_os(var)?)
+                    .join(sub)
+                    .join("MobaXterm")
+                    .join("MobaXterm.ini"),
+            )
+        })
+        .find(|p| p.is_file());
+    let mut text = match ini {
+        Some(p) => read_ini_text_capped(&p)?,
+        None => match mobaxterm_registry_bookmarks() {
+            Some(t) => t,
+            None => return Ok(None),
+        },
+    };
+    if with_passwords {
+        for (sub, section) in [("P", "Passwords"), ("C", "Credentials")] {
+            let key = format!(r"{MOBA_REG_ROOT}\{sub}");
+            if let Some(out) = reg_exe(&["query".as_ref(), key.as_ref()]) {
+                text.push('\n');
+                text.push_str(&reg_query_to_ini(section, &out));
+            }
+        }
+    }
+    Ok(Some(text))
+}
+
+// MobaXterm kurulu sürümü ayarları INI yerine şu anahtarda tutabilir (alt anahtarlar INI bölümlerinin karşılığı):
+// - `Bookmarks`, `Bookmarks_1`…: REG_SZ; ad = oturum adı, veri = `#<ikon>#<tip>%<host>%<port>%<kullanıcı>%…`,
+//   `SubRep` = klasör yolu, `ImgNum` = ikon (INI `[Bookmarks_N]` ile aynı).
+// - `P`: REG_SZ; ad `ssh22:kullanıcı@host` vb., veri base64 şifreli parola (INI `[Passwords]`).
+// - `C`: REG_SZ; ad = kimlik bilgisi adı, veri `kullanıcı:şifreli` (INI `[Credentials]`).
+// - `M`: ana parolanın DPAPI korumalı SHA-512 özeti; okunmaz (doğrulama çözülen metnin denetimiyle yapılır).
+// - Kök anahtardaki `SessionP`: ana parolasız (legacy) kipin anahtar malzemesi; okunmaz, legacy çözülmez.
+const MOBA_REG_ROOT: &str = r"HKCU\Software\Mobatek\MobaXterm";
+
+/// `reg query <kök> /f Bookmarks /k` çıktısından doğrudan alt `Bookmarks`/`Bookmarks_N` anahtarlarını seçer.
+fn moba_bookmark_keys(list: &str) -> Vec<String> {
+    list.lines()
+        .map(str::trim)
+        .filter(|l| {
+            let lower = l.to_ascii_lowercase();
+            lower
+                .strip_prefix(r"hkey_current_user\software\mobatek\mobaxterm\")
+                .is_some_and(|sub| {
+                    sub == "bookmarks"
+                        || sub
+                            .strip_prefix("bookmarks_")
+                            .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+                })
+        })
+        .map(str::to_string)
+        .collect()
+}
+
+/// `Bookmarks*` anahtarlarını tek tek `reg export` ile (UTF-16, Türkçe adlar bozulmaz) özel geçici klasöre
+/// döküp INI'ye çevirir. Bu dosyalarda parola verisi bulunmaz; klasör hata olsa da silinir.
+fn mobaxterm_registry_bookmarks() -> Option<String> {
+    struct TempDir(PathBuf);
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    let list = reg_exe(&[
+        "query".as_ref(),
+        MOBA_REG_ROOT.as_ref(),
+        "/f".as_ref(),
+        "Bookmarks".as_ref(),
+        "/k".as_ref(),
+    ])?;
+    let keys = moba_bookmark_keys(&String::from_utf8_lossy(&list));
+    if keys.is_empty() {
+        return None;
+    }
+    let dir = TempDir(std::env::temp_dir().join(format!("xaxa-moba-{}", uuid::Uuid::new_v4())));
+    std::fs::create_dir(&dir.0).ok()?;
+    let file = dir.0.join("bookmarks.reg");
+    let mut ini = String::new();
+    for key in &keys {
+        if reg_exe(&[
+            "export".as_ref(),
+            key.as_ref(),
+            file.as_os_str(),
+            "/y".as_ref(),
+        ])
+        .is_some()
+            && let Ok(text) = read_reg_text_capped(&file)
+        {
+            ini.push_str(&reg_export_to_ini(&text));
+        }
+    }
+    Some(ini)
+}
+
+/// System32'deki reg.exe'yi kabuksuz ve konsol penceresi açmadan çalıştırır; başarısızsa None.
+fn reg_exe(args: &[&std::ffi::OsStr]) -> Option<Zeroizing<Vec<u8>>> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        use std::process::{Command, Stdio};
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let exe = PathBuf::from(std::env::var_os("SystemRoot")?)
+            .join("System32")
+            .join("reg.exe");
+        let out = Command::new(exe)
+            .args(args)
+            .stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+            .ok()?;
+        let stdout = Zeroizing::new(out.stdout);
+        out.status.success().then_some(stdout)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = args;
+        None
+    }
+}
+
+/// `reg query <anahtar>` çıktısını (`    ad    REG_SZ    veri`) `[section]` INI bölümüne çevirir.
+fn reg_query_to_ini(section: &str, out: &[u8]) -> String {
+    let mut ini = format!("[{section}]\n");
+    for line in out.split(|&b| b == b'\n') {
+        // reg.exe konsol kod sayfasıyla yazar: ASCII dışı (ya da '?'e dönmüş) satır güvenle eşlenemez, atlanır.
+        let Ok(line) = std::str::from_utf8(line) else {
+            continue;
+        };
+        if !line.is_ascii() || line.contains('?') {
+            continue;
+        }
+        if let Some((name, data)) = line.trim().split_once("    REG_SZ    ")
+            && !name.contains('=')
+        {
+            ini.push_str(name.trim());
+            ini.push('=');
+            ini.push_str(data.trim());
+            ini.push('\n');
+        }
+    }
+    ini
+}
+
+/// `.reg` metnini MobaXterm INI'sine çevirir: anahtarın son parçası bölüm adı olur
+/// (`P` → `[Passwords]`, `C` → `[Credentials]`), REG_SZ değerleri `ad=veri` satırı olur.
+fn reg_export_to_ini(text: &str) -> String {
+    let mut ini = String::new();
+    for raw_line in text.lines() {
+        let line = raw_line.trim();
+        if line.starts_with('[') && line.ends_with(']') {
+            let last = line[1..line.len() - 1].rsplit('\\').next().unwrap_or("");
+            let section = if last.eq_ignore_ascii_case("P") {
+                "Passwords"
+            } else if last.eq_ignore_ascii_case("C") {
+                "Credentials"
+            } else {
+                last
+            };
+            ini.push('[');
+            ini.push_str(section);
+            ini.push_str("]\n");
+        } else if let Some((name, data)) = split_reg_value(line)
+            && !name.contains('=')
+        {
+            ini.push_str(&name);
+            ini.push('=');
+            ini.push_str(&data);
+            ini.push('\n');
+        }
+    }
+    ini
+}
+
+/// `"ad"="veri"` satırını ayırır; ad içinde kaçışlı `\"` olabilir. REG_SZ dışı değerler None.
+fn split_reg_value(line: &str) -> Option<(String, String)> {
+    let rest = line.strip_prefix('"')?;
+    let mut escaped = false;
+    let (end, _) = rest.char_indices().find(|&(_, c)| {
+        let hit = !escaped && c == '"';
+        escaped = !escaped && c == '\\';
+        hit
+    })?;
+    let name = unescape_reg_str(&line[..end + 2])?;
+    let data = unescape_reg_str(rest[end + 1..].strip_prefix('=')?)?;
+    Some((name, data))
 }
 
 fn decode_reg_bytes(bytes: &[u8]) -> String {
@@ -1226,6 +1445,43 @@ pub fn parse_putty_reg(text: &str) -> Vec<ImportedHost> {
 mod tests {
     use super::*;
 
+    fn encrypt_moba(master: &str, plain: &str) -> String {
+        let digest = Sha512::digest(master.as_bytes());
+        let cipher = Aes256::new_from_slice(&digest[..32]).unwrap();
+        let mut shift = GenericArray::from([0u8; 16]);
+        cipher.encrypt_block(&mut shift);
+        let mut ct = Vec::with_capacity(plain.len());
+        for &p in plain.as_bytes() {
+            let mut block = shift;
+            cipher.encrypt_block(&mut block);
+            let c = p ^ block[0];
+            ct.push(c);
+            shift.copy_within(1..16, 0);
+            shift[15] = c;
+        }
+        const ALPH: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        let mut b64 = String::new();
+        for chunk in ct.chunks(3) {
+            let b0 = u32::from(chunk[0]);
+            let b1 = u32::from(*chunk.get(1).unwrap_or(&0));
+            let b2 = u32::from(*chunk.get(2).unwrap_or(&0));
+            let n = (b0 << 16) | (b1 << 8) | b2;
+            b64.push(ALPH[((n >> 18) & 63) as usize] as char);
+            b64.push(ALPH[((n >> 12) & 63) as usize] as char);
+            b64.push(if chunk.len() > 1 {
+                ALPH[((n >> 6) & 63) as usize] as char
+            } else {
+                '='
+            });
+            b64.push(if chunk.len() > 2 {
+                ALPH[(n & 63) as usize] as char
+            } else {
+                '='
+            });
+        }
+        b64
+    }
+
     #[test]
     fn parses_filezilla_nested_folders_and_protocols() {
         let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
@@ -1533,44 +1789,6 @@ ignored=#109#0%ignored.example.com%22%root%\r\n";
 
     #[test]
     fn decrypts_mobaxterm_passwords_and_credentials_with_master_password() {
-        fn encrypt_moba(master: &str, plain: &str) -> String {
-            let digest = Sha512::digest(master.as_bytes());
-            let cipher = Aes256::new_from_slice(&digest[..32]).unwrap();
-            let mut shift = GenericArray::from([0u8; 16]);
-            cipher.encrypt_block(&mut shift);
-            let mut ct = Vec::with_capacity(plain.len());
-            for &p in plain.as_bytes() {
-                let mut block = shift;
-                cipher.encrypt_block(&mut block);
-                let c = p ^ block[0];
-                ct.push(c);
-                shift.copy_within(1..16, 0);
-                shift[15] = c;
-            }
-            const ALPH: &[u8; 64] =
-                b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-            let mut b64 = String::new();
-            for chunk in ct.chunks(3) {
-                let b0 = u32::from(chunk[0]);
-                let b1 = u32::from(*chunk.get(1).unwrap_or(&0));
-                let b2 = u32::from(*chunk.get(2).unwrap_or(&0));
-                let n = (b0 << 16) | (b1 << 8) | b2;
-                b64.push(ALPH[((n >> 18) & 63) as usize] as char);
-                b64.push(ALPH[((n >> 12) & 63) as usize] as char);
-                b64.push(if chunk.len() > 1 {
-                    ALPH[((n >> 6) & 63) as usize] as char
-                } else {
-                    '='
-                });
-                b64.push(if chunk.len() > 2 {
-                    ALPH[(n & 63) as usize] as char
-                } else {
-                    '='
-                });
-            }
-            b64
-        }
-
         let master = "MyMasterPass!";
         let pw1 = encrypt_moba(master, "root-secret");
         let pw2 = encrypt_moba(master, "cred-secret");
@@ -1610,6 +1828,149 @@ root=hijack:{pw2}\r\n"
         assert_eq!(decode_ini_bytes("ğ".as_bytes().to_vec()), "ğ");
     }
 
+    fn utf16le_with_bom(s: &str) -> Vec<u8> {
+        let mut out = vec![0xFF, 0xFE];
+        out.extend(s.encode_utf16().flat_map(u16::to_le_bytes));
+        out
+    }
+
+    #[test]
+    fn mobaxterm_registry_export_utf16_to_sessions() {
+        let master = "Synthetic-Master-1";
+        let pw = encrypt_moba(master, "web-1-pass");
+        let cred = encrypt_moba(master, "ops-pass");
+        let reg = format!(
+            "Windows Registry Editor Version 5.00\r\n\r\n\
+[HKEY_CURRENT_USER\\Software\\Mobatek\\MobaXterm]\r\n\
+\"SessionP\"=\"synthetic\"\r\n\r\n\
+[HKEY_CURRENT_USER\\Software\\Mobatek\\MobaXterm\\Bookmarks]\r\n\
+\"SubRep\"=\"\"\r\n\
+\"ImgNum\"=\"42\"\r\n\
+\"203.0.113.20 (web-1)\"=\"#109#0%203.0.113.20%22%root%%-1%-1%%%22%%0%0%0%%%-1%0%0%0%%1080%%0%0%1#MobaFont%10%0%0%-1%15%236,236,236%30,30,30%180,180,192%0%-1%0%%xterm%-1%0%_Std_Colors_0_%80%24%0%1%-1%<none>%%0%0%-1#0# #-1\"\r\n\
+\"Sunucu ğüşİ \\\"x\\\"\"=\"#109#0%203.0.113.20%22%ops%%-1%-1#MobaFont\"\r\n\
+\"Uzak masaüstü\"=\"#91#4%win.example.com%3389%admin%0%0#MobaFont\"\r\n\
+\"Flags\"=dword:00000001\r\n\r\n\
+[HKEY_CURRENT_USER\\Software\\Mobatek\\MobaXterm\\Bookmarks_1]\r\n\
+\"SubRep\"=\"Prod\\\\DB\"\r\n\
+\"ImgNum\"=\"41\"\r\n\
+\"203.0.113.20 (backup)\"=\"#109#0%203.0.113.20%2222%backup%%-1%-1#MobaFont\"\r\n\
+\"files\"=\"#140#7%203.0.113.20%22%deploy%%-1%-1#MobaFont\"\r\n\r\n\
+[HKEY_CURRENT_USER\\Software\\Mobatek\\MobaXterm\\P]\r\n\
+\"ssh22:root@203.0.113.20\"=\"{pw}\"\r\n\r\n\
+[HKEY_CURRENT_USER\\Software\\Mobatek\\MobaXterm\\C]\r\n\
+\"ops\"=\"ops:{cred}\"\r\n"
+        );
+        let text = mobaxterm_ini_text(decode_ini_bytes(utf16le_with_bom(&reg)));
+
+        let hosts = parse_mobaxterm(&text, None);
+        let summary: Vec<_> = hosts
+            .iter()
+            .map(|h| {
+                (
+                    h.name.as_str(),
+                    h.group.as_deref(),
+                    h.port,
+                    h.username.as_deref(),
+                    h.password.is_some(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            summary,
+            [
+                ("203.0.113.20 (web-1)", None, 22, Some("root"), false),
+                ("Sunucu ğüşİ \"x\"", None, 22, Some("ops"), false),
+                (
+                    "203.0.113.20 (backup)",
+                    Some("Prod/DB"),
+                    2222,
+                    Some("backup"),
+                    false
+                ),
+                ("files", Some("Prod/DB"), 22, Some("deploy"), false),
+            ]
+        );
+        assert!(hosts.iter().all(|h| h.host == "203.0.113.20"));
+
+        let hosts = parse_mobaxterm(&text, Some(master));
+        assert_eq!(hosts[0].password.as_deref(), Some("web-1-pass"));
+        assert_eq!(hosts[1].password.as_deref(), Some("ops-pass"));
+        assert_eq!(hosts[2].password, None);
+
+        // Yanlış ana parola: oturumlar yine gelir, parola gelmez
+        let wrong = parse_mobaxterm(&text, Some("wrong"));
+        assert_eq!(wrong.len(), 4);
+        assert!(wrong.iter().all(|h| h.password.is_none()));
+
+        // INI dosyası olduğu gibi kalır
+        assert_eq!(mobaxterm_ini_text("[Bookmarks]\n".into()), "[Bookmarks]\n");
+    }
+
+    #[test]
+    fn mobaxterm_registry_query_output_to_sessions() {
+        let list = "\r\nHKEY_CURRENT_USER\\Software\\Mobatek\\MobaXterm\\Bookmarks\r\n\
+HKEY_CURRENT_USER\\Software\\Mobatek\\MobaXterm\\Bookmarks_1\r\n\
+HKEY_CURRENT_USER\\Software\\Mobatek\\MobaXterm\\Bookmarks_12\r\n\
+HKEY_CURRENT_USER\\Software\\Mobatek\\MobaXterm\\Bookmarks_x\r\n\
+HKEY_CURRENT_USER\\Software\\Mobatek\\MobaXterm\\Other\\Bookmarks\r\n\
+HKEY_CURRENT_USER\\Software\\Mobatek\\MobaXterm\r\n\
+End of search: 6 match(es) found.\r\n";
+        assert_eq!(
+            moba_bookmark_keys(list),
+            [
+                "HKEY_CURRENT_USER\\Software\\Mobatek\\MobaXterm\\Bookmarks",
+                "HKEY_CURRENT_USER\\Software\\Mobatek\\MobaXterm\\Bookmarks_1",
+                "HKEY_CURRENT_USER\\Software\\Mobatek\\MobaXterm\\Bookmarks_12",
+            ]
+        );
+
+        let master = "Synthetic-Master-2";
+        let mut bookmarks = String::from("[Bookmarks]\n");
+        let mut p_out = b"\r\nHKEY_CURRENT_USER\\Software\\Mobatek\\MobaXterm\\P\r\n".to_vec();
+        for i in 0..5 {
+            bookmarks.push_str(&format!(
+                "u{i} on db=#109#0%db.example.com%22%u{i}%%-1%-1#MobaFont\n"
+            ));
+            let line = format!(
+                "    ssh22:u{i}@db.example.com    REG_SZ    {}\r\n",
+                encrypt_moba(master, &format!("pw-{i}"))
+            );
+            p_out.extend_from_slice(line.as_bytes());
+        }
+        // Konsol kod sayfasıyla bozulmuş satırlar atlanır (u3: OEM baytı, u4: '?')
+        let pos = p_out.windows(2).position(|w| w == b"u3").unwrap();
+        p_out[pos] = 0x81;
+        let pos = p_out.windows(2).position(|w| w == b"u4").unwrap();
+        p_out[pos] = b'?';
+        let c_out =
+            b"\r\nHKEY_CURRENT_USER\\Software\\Mobatek\\MobaXterm\\C\r\n    empty    REG_SZ\r\n";
+
+        let ini = format!(
+            "{bookmarks}\n{}\n{}",
+            reg_query_to_ini("Passwords", &p_out),
+            reg_query_to_ini("Credentials", c_out)
+        );
+        assert!(!ini.contains("empty"));
+        let hosts = parse_mobaxterm(&ini, Some(master));
+        let pws: Vec<_> = hosts.iter().map(|h| h.password.as_deref()).collect();
+        assert_eq!(pws, [Some("pw-0"), Some("pw-1"), Some("pw-2"), None, None]);
+        assert!(
+            parse_mobaxterm(&ini, Some("wrong"))
+                .iter()
+                .all(|h| h.password.is_none())
+        );
+    }
+
+    #[tokio::test]
+    async fn mobaxterm_auto_detect_is_skipped_off_windows() {
+        if !cfg!(windows) {
+            assert_eq!(
+                import_mobaxterm(None, Some("x".into())).await,
+                Ok(Vec::new())
+            );
+        }
+    }
+
     #[test]
     fn filezilla_comments_and_logontype() {
         let xml = "<Servers><Server><!-- <Host>yanlis.example.com</Host> --><Host>dogru.example.com</Host>\
@@ -1640,7 +2001,7 @@ root=hijack:{pw2}\r\n"
     #[tokio::test]
     async fn import_paths_must_be_absolute() {
         assert_eq!(
-            import_mobaxterm("goreli.ini".into(), None).await,
+            import_mobaxterm(Some("goreli.ini".into()), None).await,
             Err("err.fs.absolute".into())
         );
         assert_eq!(
