@@ -1010,6 +1010,129 @@ async fn ftp_resume_falls_back_to_a_full_transfer() {
     ftp::ftp_disconnect(app().state(), conn).await.unwrap();
 }
 
+/// Disconnecting (closing the tab, quitting) cancels running transfers and lets them clean up before the connection
+/// goes: a running download leaves no part, and a running or paused upload's truncated file under the real name is
+/// deleted.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
+async fn ftp_disconnect_cleans_up_transfers_and_kept_uploads() {
+    let data = pattern(256 * 1024, 7);
+    let fs = mem_tree(&[("/", None), ("/half.bin", Some(&data))]);
+    let server = mem_ftp_server(fs.clone(), false).await;
+    let src_dir = tempfile::tempdir().unwrap();
+    let src = src_dir.path().join("up.bin");
+    std::fs::write(&src, &data).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().to_path_buf();
+
+    let conn = mem_connect(&server).await;
+    let up = "ftp-close-paused-up";
+    let remote = fs.clone();
+    pause_halfway(ftp_put(&conn, &src, "/up-half.bin", up, false), up, || {
+        remote_len(&remote, "/up-half.bin") == Some(HALF_UPLOAD)
+    })
+    .await;
+    let down = "ftp-close-running-down";
+    let task = tokio::spawn(ftp_get(
+        &conn,
+        "/half.bin",
+        &dir.path().join("half.bin"),
+        down,
+        false,
+    ));
+    let half = data.len() as u64 / 2;
+    wait_until("download halfway", || part_sizes(&path) == [half]).await;
+    ftp::ftp_disconnect(app().state(), conn).await.unwrap();
+    let result = tokio::time::timeout(WAIT, task).await.unwrap().unwrap();
+    assert_eq!(result, Err("err.ftp.notFound".into()));
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+    assert!(!kept(down));
+    assert_eq!(server.count("DELE /up-half.bin"), 1);
+    assert_eq!(remote_len(&fs, "/up-half.bin"), None);
+    assert!(!kept(up));
+
+    let conn = mem_connect(&server).await;
+    let task = tokio::spawn(ftp_put(
+        &conn,
+        &src,
+        "/stall.bin",
+        "ftp-close-running-up",
+        false,
+    ));
+    wait_until("STOR started", || {
+        fs.lock().unwrap().contains_key("/stall.bin")
+    })
+    .await;
+    ftp::ftp_disconnect(app().state(), conn).await.unwrap();
+    let result = tokio::time::timeout(WAIT, task).await.unwrap().unwrap();
+    assert_eq!(result, Err("err.ftp.notFound".into()));
+    assert_eq!(server.count("DELE /stall.bin"), 1);
+    assert_eq!(remote_len(&fs, "/stall.bin"), None);
+    assert!(!kept("ftp-close-running-up"));
+}
+
+/// A part fake-kept for the same local target by the other protocol.
+fn foreign_part(id: &str, target: &Path, src_size: Option<u64>) -> PathBuf {
+    let path = target.with_file_name(format!(".xaxa-{id}.part"));
+    std::fs::write(&path, b"progress").unwrap();
+    let part = sftp::Part::Local {
+        target: target.to_path_buf(),
+        path: path.clone(),
+        src_mtime: Some(1),
+        src_size,
+    };
+    let st = app().state::<sftp::SftpState>();
+    st.parts.lock().unwrap().insert(id.into(), part);
+    path
+}
+
+/// FTP and SFTP never take each other's parts for the same local target, even with resume on: the other
+/// transfer's progress is kept.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
+async fn ftp_and_sftp_resume_leave_each_others_parts() {
+    let data = pattern(64 * 1024, 13);
+    let dir = local_temp();
+    let target = dir.join("same.bin");
+
+    let fs = mem_tree(&[("/", None), ("/same.bin", Some(&data))]);
+    let server = mem_ftp_server(fs, false).await;
+    let conn = mem_connect(&server).await;
+    let sftp_part = foreign_part("sftp-paused", &target, None);
+    let download = ftp_get(&conn, "/same.bin", &target, "ftp-resume-other", true);
+    tokio::time::timeout(WAIT, download).await.unwrap().unwrap();
+    assert!(
+        std::fs::read(&target).unwrap() == data,
+        "ftp download differs"
+    );
+    assert!(sftp_part.exists() && kept("sftp-paused"));
+    ftp::ftp_disconnect(app().state(), conn).await.unwrap();
+
+    let b = in_process(server::Opts::default()).await;
+    let root = b.server.as_ref().unwrap().root.clone();
+    std::fs::write(root.join("same.bin"), &data).unwrap();
+    let c = connect_ok(&req(&b)).await;
+    std::fs::remove_file(&target).unwrap();
+    let ftp_part = foreign_part("ftp-paused", &target, Some(data.len() as u64));
+    Sftp(c.clone())
+        .download_opt("/same.bin", &target, "sftp-resume-other", true)
+        .await
+        .unwrap();
+    assert!(
+        std::fs::read(&target).unwrap() == data,
+        "sftp download differs"
+    );
+    assert!(ftp_part.exists() && kept("ftp-paused"));
+    disconnect(&c).await;
+
+    for id in ["sftp-paused", "ftp-paused"] {
+        let discard =
+            sftp::transfer_discard(app().state(), app().state(), app().state(), id.into());
+        discard.await.unwrap();
+    }
+    assert!(!sftp_part.exists() && !ftp_part.exists());
+}
+
 /// The server drops idle connections with 421 (vsftpd idle_session_timeout): the next browse command and the next
 /// transfer log in again and succeed, and the tab stays connected.
 #[tokio::test(flavor = "multi_thread")]

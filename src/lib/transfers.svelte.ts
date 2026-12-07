@@ -68,6 +68,9 @@ function canAutoResume(t: Transfer): boolean {
 const failedAt = new Map<string, number>();
 /** A socket error may reach a transfer this long before the connection's close event */
 const CLOSE_GRACE_MS = 10_000;
+/** FTP runs whose first progress event is still due: it carries the offset the backend really starts from (0 if it
+ * could not resume), which speed/ETA count from */
+const startPending = new Set<string>();
 let listening: Promise<unknown> | null = null;
 
 let parallel = settings.transferParallel;
@@ -99,6 +102,7 @@ function listenProgress(): Promise<unknown> {
   listening ??= onTransferProgress((p) => {
     const t = transfers.find((x) => x.id === p.transferId);
     if (!t || t.status !== "running") return;
+    if (startPending.delete(t.id)) t.resumedDone = p.done;
     t.done = p.done;
     t.total = p.total;
     t.current = p.current;
@@ -159,6 +163,7 @@ async function run(t: Transfer): Promise<void> {
   t.status = "running";
   t.startedAt = Date.now();
   t.resumedDone = t.done;
+  if (t.ftp) startPending.add(t.id);
   t.error = null;
   failedAt.delete(t.id);
   try {
@@ -201,6 +206,7 @@ async function run(t: Transfer): Promise<void> {
       if (t.status !== "error") onFinish.delete(t.id);
     }
     cancelRequested.delete(t.id);
+    startPending.delete(t.id);
     pauseRequested.delete(t.id);
     // A pause that completed after its connection was already rebound (manual reconnect) resumes here
     if (canAutoResume(t)) resumeTransfer(t.id);

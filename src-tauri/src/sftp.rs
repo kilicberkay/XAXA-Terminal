@@ -52,7 +52,7 @@ pub(crate) enum Part {
         /// Source mtime seen while the part was written: if it changed, resume must not mix old and new bytes.
         #[serde(default)]
         src_mtime: Option<u32>,
-        /// Source size (FTP only: it cannot compare the part's bytes with the source)
+        /// Source size: set only by FTP (it cannot compare the part's bytes with the source), so it also marks FTP's parts
         #[serde(default)]
         src_size: Option<u64>,
     },
@@ -1885,7 +1885,8 @@ pub async fn sftp_download(
                 } else if resume {
                     let match_key = saved
                         .iter()
-                        .find(|(_, p)| matches!(p, Part::Local { target, path, .. } if target == lp && path.is_file()))
+                        // FTP parts (with a size) are left to FTP.
+                        .find(|(_, p)| matches!(p, Part::Local { target, path, src_size: None, .. } if target == lp && path.is_file()))
                         .map(|(k, _)| k.clone());
                     match_key.and_then(|k| saved.remove(&k))
                 } else {

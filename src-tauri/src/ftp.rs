@@ -35,6 +35,8 @@ use crate::types::{CmdResult, EntryKind, FileEntry};
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 const OP_TIMEOUT: Duration = Duration::from_secs(30);
 const QUIT_TIMEOUT: Duration = Duration::from_secs(5);
+/// Cleanup of transfers and kept partial uploads when a connection is closed on purpose.
+const CLOSE_TIMEOUT: Duration = Duration::from_secs(5);
 /// NOOP interval on the idle browsing session: well below the idle timeouts of IIS (120 s) and vsftpd (300 s).
 #[cfg(not(test))]
 const KEEPALIVE: Duration = Duration::from_secs(60);
@@ -174,6 +176,8 @@ struct FtpConnection {
     jobs: StdMutex<HashMap<String, watch::Sender<bool>>>,
     /// Running transfers stopped by pause (their part is kept for resuming), not by cancel.
     pausing: StdMutex<HashSet<String>>,
+    /// Closed on purpose (disconnect, quit): interrupted transfers clean up like a cancel instead of keeping parts.
+    closing: AtomicBool,
     /// Active mode, set by the profile or because the passive data connection failed (the transfer connection and
     /// reconnects open in the same mode).
     active: AtomicBool,
@@ -205,6 +209,56 @@ impl FtpConnection {
         self.closed.send_replace(true);
         for job in self.jobs.lock().unwrap().values() {
             job.send_replace(true);
+        }
+    }
+
+    /// Closes the connection for good (disconnect, quit). Within CLOSE_TIMEOUT, running transfers are cancelled and
+    /// clean up their partial files, and kept partial uploads (under their real names) are deleted; then the sessions
+    /// end. A connection that dropped on its own keeps its parts for resuming after a reconnect.
+    async fn close(&self, conn_id: &str) {
+        self.closing.store(true, Ordering::Relaxed);
+        for job in self.jobs.lock().unwrap().values() {
+            job.send_replace(true);
+        }
+        let cleanup = async {
+            // shortcut: polls until the cancelled transfers have settled; a notification would avoid it if it ever shows.
+            while !self.jobs.lock().unwrap().is_empty() {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            let st = self.app.state::<SftpState>();
+            let mut kept = Vec::new();
+            st.parts.lock().unwrap().retain(|_, part| match part {
+                Part::Remote {
+                    conn_id: owner,
+                    path,
+                    ..
+                } if owner == conn_id => {
+                    kept.push(path.clone());
+                    false
+                }
+                _ => true,
+            });
+            if kept.is_empty() {
+                return;
+            }
+            st.persist_parts();
+            let mut slot = self.transfer.lock().await;
+            for path in kept {
+                remove_partial(self, &mut slot, &path).await;
+            }
+        };
+        let _ = tokio::time::timeout(CLOSE_TIMEOUT, cleanup).await;
+        // Send QUIT only on an idle session. An active command or transfer is cancelled and drops the socket.
+        let idle = self.session.try_lock();
+        let idle_transfer = self.transfer.try_lock();
+        self.shutdown();
+        if let Ok(mut session) = idle {
+            quit(&mut session).await;
+        }
+        if let Ok(mut slot) = idle_transfer
+            && let Some(session) = slot.as_mut()
+        {
+            quit(session).await;
         }
     }
 }
@@ -335,18 +389,27 @@ impl FtpState {
         .await
     }
 
+    /// On quit: every connection is closed in parallel (bounded), deleting its transfers' partial uploads.
     pub fn drop_all<R: tauri::Runtime>(app: &AppHandle<R>) {
-        let sessions: Vec<_> = app
-            .state::<FtpState>()
+        let state = app.state::<FtpState>();
+        let sessions: Vec<_> = state
             .sessions
             .lock()
             .unwrap()
-            .drain()
-            .map(|(_, s)| s)
+            .iter()
+            .map(|(id, s)| (id.clone(), s.clone()))
             .collect();
-        for connection in sessions {
-            connection.shutdown();
+        if sessions.is_empty() {
+            return;
         }
+        tauri::async_runtime::block_on(async {
+            let mut all = tokio::task::JoinSet::new();
+            for (conn_id, connection) in sessions {
+                all.spawn(async move { connection.close(&conn_id).await });
+            }
+            all.join_all().await;
+        });
+        state.sessions.lock().unwrap().clear();
     }
 
     /// Runs the transfer on the separate transfer connection (opening it if needed). On cancel or connection error
@@ -383,12 +446,13 @@ impl FtpState {
         }
         let _guard = JobGuard(&connection, transfer_id);
         // A transfer must not start on a connection that closed just before registration.
-        if *connection.closed.borrow() {
+        let closing = || connection.closing.load(Ordering::Relaxed);
+        if *connection.closed.borrow() || closing() {
             return Err(FTP_CLOSED.into());
         }
         // "not found" if the connection closed, "paused" or "cancelled" if only the transfer was stopped.
         let stopped = || {
-            if *connection.closed.borrow() {
+            if *connection.closed.borrow() || closing() {
                 FTP_CLOSED.to_string()
             } else if connection.pausing.lock().unwrap().contains(transfer_id) {
                 PAUSED.to_string()
@@ -434,9 +498,15 @@ impl FtpState {
             Err(_) if *cancel.borrow() => Err(stopped()),
             result => result,
         };
+        // A connection closed on purpose (disconnect, quit) cleans up like a cancel; one that dropped keeps its parts.
+        let error = match &result {
+            Err(_) if closing() => Some(CANCELLED),
+            Err(e) => Some(e.as_str()),
+            Ok(_) => None,
+        };
         // A dropped or timed-out connection is not retried here: it would only wait for an unreachable server.
-        let discard = match &result {
-            Err(e) if !ends_session(e) => {
+        let discard = match error {
+            Some(e) if !ends_session(e) => {
                 let mut partial = partial.lock().unwrap();
                 partial.take_if(|part| matches!(part, Part::Remote { .. }) && !keep_part(e, part))
             }
@@ -445,6 +515,10 @@ impl FtpState {
         if let Some(Part::Remote { path, .. }) = discard {
             remove_partial(&connection, &mut slot, &path).await;
         }
+        drop(slot);
+        // Settled before the job ends, so closing the connection waits for it.
+        let part = partial.lock().unwrap().take();
+        settle_part(&connection.app, transfer_id, error, part).await;
         result
     }
 }
@@ -507,6 +581,19 @@ fn find_part(
     resume: bool,
     same: impl Fn(&Part) -> bool,
 ) -> Option<(String, Part)> {
+    // Only FTP records the source size: an SFTP transfer's part is never taken.
+    let same = |part: &Part| {
+        matches!(
+            part,
+            Part::Local {
+                src_size: Some(_),
+                ..
+            } | Part::Remote {
+                src_size: Some(_),
+                ..
+            }
+        ) && same(part)
+    };
     let parts = st.parts.lock().unwrap();
     match parts.get(id) {
         Some(part) if same(part) => Some((id.to_string(), part.clone())),
@@ -532,16 +619,16 @@ async fn discard_part(app: &AppHandle, part: Part) {
 /// After a transfer: the part of a paused or cut-off one is kept for resuming, otherwise a local part is deleted (an
 /// upload's remote file was already deleted under the transfer lock if the server was reachable). A finished
 /// transfer's leftover entry is discarded.
-async fn settle_part(app: &AppHandle, id: &str, result: &CmdResult<()>, part: Option<Part>) {
+async fn settle_part(app: &AppHandle, id: &str, error: Option<&str>, part: Option<Part>) {
     let st = app.state::<SftpState>();
-    let stale = match (result, part) {
-        (Ok(()), _) => st.parts.lock().unwrap().remove(id),
-        (Err(e), Some(part)) if keep_part(e, &part) => {
+    let stale = match (error, part) {
+        (None, _) => st.parts.lock().unwrap().remove(id),
+        (Some(e), Some(part)) if keep_part(e, &part) => {
             let prev = st.parts.lock().unwrap().insert(id.to_string(), part);
             st.persist_parts();
             prev
         }
-        (Err(_), Some(Part::Local { path, .. })) => {
+        (Some(_), Some(Part::Local { path, .. })) => {
             let _ = tokio::fs::remove_file(path).await;
             None
         }
@@ -1539,21 +1626,23 @@ async fn download_from<T: TokioTlsStream + Send>(
         stream.retr_as_stream(remote_path).await.map_err(ftp_err)
     })
     .await?;
-    // The entry is taken only now: an active-mode retry of a failed RETR still finds it.
-    if let Some((key, _)) = &saved {
-        st.parts.lock().unwrap().remove(key);
+    // The entry is taken only now (an active-mode retry of a failed RETR still finds it); another transfer's part
+    // only if it is continued.
+    let mut part_path = None;
+    if let Some((key, Part::Local { path, .. })) = saved
+        && (offset > 0 || key == prog.id)
+    {
+        st.parts.lock().unwrap().remove(&key);
         st.persist_parts();
-    }
-    let part_path = match saved {
-        Some((_, Part::Local { path, .. })) if offset > 0 => path,
-        saved => {
-            if let Some((_, Part::Local { path, .. })) = saved {
-                let _ = tokio::fs::remove_file(path).await;
-            }
-            // A fixed-length name: appending to a long file name could exceed the file system's name limit.
-            local_path.with_file_name(format!(".xaxa-{}.part", Uuid::new_v4()))
+        if offset > 0 {
+            part_path = Some(path);
+        } else {
+            let _ = tokio::fs::remove_file(path).await;
         }
-    };
+    }
+    // A fixed-length name: appending to a long file name could exceed the file system's name limit.
+    let part_path = part_path
+        .unwrap_or_else(|| local_path.with_file_name(format!(".xaxa-{}.part", Uuid::new_v4())));
     *resume.partial.lock().unwrap() = Some(Part::Local {
         target: local_path.to_path_buf(),
         path: part_path.clone(),
@@ -2237,6 +2326,7 @@ pub async fn ftp_connect(
         transfer: AsyncMutex::new(None),
         jobs: StdMutex::default(),
         pausing: StdMutex::default(),
+        closing: AtomicBool::new(false),
         active: AtomicBool::new(req.ftp_active),
         listing: session.listing.clone(),
         session: AsyncMutex::new(session),
@@ -2262,20 +2352,11 @@ async fn quit(session: &mut FtpSession) {
 
 #[tauri::command]
 pub async fn ftp_disconnect(state: State<'_, FtpState>, conn_id: String) -> CmdResult<()> {
-    let connection = state.sessions.lock().unwrap().remove(&conn_id);
+    let connection = state.sessions.lock().unwrap().get(&conn_id).cloned();
     if let Some(connection) = connection {
-        // Send QUIT only on an idle session. An active command or transfer is cancelled and drops the socket.
-        let idle = connection.session.try_lock();
-        let idle_transfer = connection.transfer.try_lock();
-        connection.shutdown();
-        if let Ok(mut session) = idle {
-            quit(&mut session).await;
-        }
-        if let Ok(mut slot) = idle_transfer
-            && let Some(session) = slot.as_mut()
-        {
-            quit(session).await;
-        }
+        // Stays registered while closing: discarding a kept part looks the connection up.
+        connection.close(&conn_id).await;
+        state.sessions.lock().unwrap().remove(&conn_id);
     }
     Ok(())
 }
@@ -2431,7 +2512,7 @@ pub async fn ftp_download(
         conn_id: &conn_id,
         partial: &partial,
     };
-    let result = state
+    state
         .transfer(&conn_id, &transfer_id, &partial, || {
             async |session, closed| {
                 let mut prog = Progress::new(&app, &transfer_id);
@@ -2447,9 +2528,7 @@ pub async fn ftp_download(
                 }
             }
         })
-        .await;
-    settle_part(&app, &transfer_id, &result, partial.into_inner().unwrap()).await;
-    result
+        .await
 }
 
 #[tauri::command]
@@ -2479,7 +2558,7 @@ pub async fn ftp_upload(
         conn_id: &conn_id,
         partial: &partial,
     };
-    let result = state
+    state
         .transfer(&conn_id, &transfer_id, &partial, || {
             async |session, closed| {
                 let mut prog = Progress::new(&app, &transfer_id);
@@ -2495,9 +2574,7 @@ pub async fn ftp_upload(
                 }
             }
         })
-        .await;
-    settle_part(&app, &transfer_id, &result, partial.into_inner().unwrap()).await;
-    result
+        .await
 }
 
 /// Pauses a running FTP transfer: the command returns `err.transfer.paused` and its part is kept for resuming.

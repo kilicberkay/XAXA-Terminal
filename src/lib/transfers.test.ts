@@ -691,16 +691,28 @@ describe("FTP", () => {
     expect(io.of("transfer_discard")).toEqual([]);
   });
 
-  it("a resumed FTP transfer keeps its byte count; speed/ETA count only the new bytes", async () => {
+  it("a resumed FTP transfer counts speed/ETA from the offset its first progress event reports", async () => {
     m.enqueue(ftpUp("a"));
     await settle();
     const t = byName("a");
+    const pauseAndResume = async () => {
+      await m.pauseTransfer(t.id);
+      jobs.get(t.id)!.reject("err.transfer.paused");
+      await settle();
+      m.resumeTransfer(t.id);
+      await settle();
+    };
     await progress(t.id, 500, 1000);
-    await m.pauseTransfer(t.id);
-    jobs.get(t.id)!.reject("err.transfer.paused");
-    await settle();
-    m.resumeTransfer(t.id);
-    await settle();
+    await pauseAndResume();
     expect(t).toMatchObject({ status: "running", done: 500, resumedDone: 500 });
+    // The server could not resume: the backend starts over at 0
+    await progress(t.id, 0, 1000);
+    await progress(t.id, 300, 1000);
+    expect(t).toMatchObject({ done: 300, resumedDone: 0 });
+    // Resumed at 300 this time; later events do not move the start
+    await pauseAndResume();
+    await progress(t.id, 300, 1000);
+    await progress(t.id, 600, 1000);
+    expect(t).toMatchObject({ done: 600, resumedDone: 300 });
   });
 });
