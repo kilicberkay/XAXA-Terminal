@@ -119,14 +119,14 @@ export interface Connection {
 const RECENT_KEY = "xaxa.recent";
 
 /** If localStorage is full/restricted, don't break the error flow (opening tabs, the save timer): the value just isn't stored */
-function readStore(key: string): string | null {
+export function readStore(key: string): string | null {
   try {
     return localStorage.getItem(key);
   } catch {
     return null;
   }
 }
-function writeStore(key: string, value: string | null): void {
+export function writeStore(key: string, value: string | null): void {
   try {
     if (value === null) localStorage.removeItem(key);
     else localStorage.setItem(key, value);
