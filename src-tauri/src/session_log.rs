@@ -136,10 +136,22 @@ fn create_file(path: &Path) -> Result<File, CreateFileErr> {
     }
     // Kilit dosya tanıtıcısıyla birlikte yazıcıda kalır, kuyruk boşalmadan serbest bırakılmaz.
     #[cfg(not(windows))]
-    file.try_lock().map_err(|error| match error {
-        std::fs::TryLockError::WouldBlock => CreateFileErr::InUse,
-        std::fs::TryLockError::Error(error) => CreateFileErr::Io(error),
-    })?;
+    {
+        // Aynı anda başlatılan bir süreç (PTY, sh) kapanmış eski tanıtıcının kopyasını exec'e dek tutar;
+        // kilit birkaç ms içinde düşer. Gerçek ikinci yazıcı ~200 ms sonra yine InUse alır.
+        let mut tries = 0;
+        loop {
+            match file.try_lock() {
+                Ok(()) => break,
+                Err(std::fs::TryLockError::WouldBlock) if tries < 10 => {
+                    tries += 1;
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                }
+                Err(std::fs::TryLockError::WouldBlock) => return Err(CreateFileErr::InUse),
+                Err(std::fs::TryLockError::Error(error)) => return Err(CreateFileErr::Io(error)),
+            }
+        }
+    }
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -407,7 +419,7 @@ impl AnsiStrip {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     fn strip_chunks(chunks: &[&[u8]]) -> String {
@@ -513,7 +525,8 @@ mod tests {
 
     static SERIAL: Mutex<()> = Mutex::new(());
 
-    fn serial() -> std::sync::MutexGuard<'static, ()> {
+    /// Süreç geneli kayıt durumuna dokunan diğer modül testleri de (ör. term.rs) bu kilidi alır.
+    pub(crate) fn serial() -> std::sync::MutexGuard<'static, ()> {
         SERIAL.lock().unwrap_or_else(|e| e.into_inner())
     }
 
