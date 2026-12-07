@@ -1,7 +1,7 @@
 <script lang="ts">
   import { version } from "../../package.json";
   import { app, joinedCount, liveConnections, lockVault, setMultiExec } from "../lib/app.svelte";
-  import { toggleTheme, ui } from "../lib/settings.svelte";
+  import { shortcut, toggleTheme, ui } from "../lib/settings.svelte";
   import { t } from "../lib/i18n.svelte";
   import Icon from "./Icon.svelte";
   import UpdateNotice from "./UpdateNotice.svelte";
@@ -36,7 +36,7 @@
       class="btn-icon size-6"
       aria-label={t("status.lockVault")}
       aria-keyshortcuts="Control+Shift+L"
-      title={t("status.lockVaultShortcut", { keys: "Ctrl+Shift+L" })}
+      title={t("status.lockVaultShortcut", { keys: shortcut("lock") })}
       onclick={lockVault}
     >
       <Icon name="lock" size={14} />

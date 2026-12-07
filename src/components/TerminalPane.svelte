@@ -70,7 +70,7 @@
     type Pane,
     type Tab,
   } from "../lib/app.svelte";
-  import { settings, ui, zoomFont, type OverwritePolicy, type TerminalScheme } from "../lib/settings.svelte";
+  import { settings, shortcut, ui, zoomFont, type OverwritePolicy, type TerminalScheme } from "../lib/settings.svelte";
   import { parseOsc7 } from "../lib/shell";
   // tr: in terminal setup the local `t` is the xterm instance, so translation is called as tr there
   import { isRtl, rich, t, t as tr } from "../lib/i18n.svelte";
@@ -1113,7 +1113,7 @@
           class="btn-icon size-5"
           aria-label={t(tab.zoomed ? "terminal.restorePane" : "terminal.zoomPane")}
           aria-pressed={tab.zoomed === pane.id}
-          title="{t(tab.zoomed ? 'terminal.restorePane' : 'terminal.zoomPane')} (Ctrl+Shift+Z)"
+          title="{t(tab.zoomed ? 'terminal.restorePane' : 'terminal.zoomPane')} ({shortcut('zoomPane')})"
           onclick={() => {
             focusPane(tab, pane);
             toggleZoom(tab);
