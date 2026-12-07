@@ -3,7 +3,7 @@ use std::io::ErrorKind;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serial2::SerialPort;
 use tauri::ipc::{Channel, InvokeResponseBody};
@@ -15,6 +15,8 @@ use crate::types::CmdResult;
 const READ_TIMEOUT: Duration = Duration::from_millis(200);
 /// Keeps the writer thread from waiting forever if flow control stalls.
 const WRITE_TIMEOUT: Duration = Duration::from_secs(3);
+/// Covers a just-closed session's reader timeout (see open_port_retrying) with margin.
+const REOPEN_GRACE: Duration = Duration::from_secs(1);
 
 #[tauri::command]
 pub async fn serial_ports() -> CmdResult<Vec<String>> {
@@ -87,15 +89,45 @@ fn open_port(port_name: &str, baud: u32) -> std::io::Result<(SerialPort, SerialP
     Ok((sp, reader))
 }
 
+/// Windows opens COM ports exclusively, and a session closed a moment ago releases the port only once its reader
+/// notices (within READ_TIMEOUT): "access denied" is retried for a short while so close + reopen does not fail.
+fn open_port_retrying(port_name: &str, baud: u32) -> std::io::Result<(SerialPort, SerialPort)> {
+    let deadline = Instant::now() + REOPEN_GRACE;
+    loop {
+        match open_port(port_name, baud) {
+            Err(e)
+                if cfg!(windows)
+                    && e.kind() == ErrorKind::PermissionDenied
+                    && Instant::now() < deadline =>
+            {
+                std::thread::sleep(READ_TIMEOUT / 2);
+            }
+            res => return res,
+        }
+    }
+}
+
+/// Writes queued data until the queue closes or a write fails. A timeout (no byte accepted for WRITE_TIMEOUT,
+/// e.g. a USB CDC device busy for a while) is retried instead of ending the session; `closed` is checked between tries.
 fn write_queued(
     rx: Receiver<Vec<u8>>,
     closed: &AtomicBool,
-    mut write: impl FnMut(&[u8]) -> std::io::Result<()>,
+    mut write: impl FnMut(&[u8]) -> std::io::Result<usize>,
 ) {
     while let Ok(data) = rx.recv() {
-        if closed.load(Ordering::SeqCst) || write(&data).is_err() {
-            closed.store(true, Ordering::SeqCst);
-            break;
+        let mut rest = data.as_slice();
+        while !rest.is_empty() {
+            if closed.load(Ordering::SeqCst) {
+                return;
+            }
+            match write(rest) {
+                Ok(n) if n > 0 => rest = &rest[n..],
+                Err(e) if matches!(e.kind(), ErrorKind::TimedOut | ErrorKind::Interrupted) => {}
+                _ => {
+                    closed.store(true, Ordering::SeqCst);
+                    return;
+                }
+            }
         }
     }
 }
@@ -111,17 +143,16 @@ pub async fn serial_open<R: Runtime>(
     let port_name = validate_open_args(&port, baud)?.to_string();
 
     // Opening can be slow with some drivers: don't block the tokio thread.
-    let (writer, reader) = tokio::task::spawn_blocking(move || open_port(&port_name, baud))
-        .await
-        .map_err(|e| crate::err!("err.serial.open", error = e))?
-        .map_err(|e| crate::err!("err.serial.open", error = e))?;
+    let (writer, reader) =
+        tokio::task::spawn_blocking(move || open_port_retrying(&port_name, baud))
+            .await
+            .map_err(|e| crate::err!("err.serial.open", error = e))?
+            .map_err(|e| crate::err!("err.serial.open", error = e))?;
 
     let (write_tx, write_rx) = std::sync::mpsc::sync_channel::<Vec<u8>>(1024);
     let closed = Arc::new(AtomicBool::new(false));
     let writer_closed = closed.clone();
-    std::thread::spawn(move || {
-        write_queued(write_rx, &writer_closed, |data| writer.write_all(data))
-    });
+    std::thread::spawn(move || write_queued(write_rx, &writer_closed, |data| writer.write(data)));
 
     let id = Terminals::new_id();
     let handle = Arc::new(SerialTerm {
@@ -228,8 +259,48 @@ mod tests {
         write_queued(rx, &term.closed, |data| {
             written.extend_from_slice(data);
             term.close();
-            Ok(())
+            Ok(data.len())
         });
         assert_eq!(written, b"first");
+    }
+
+    #[test]
+    fn write_timeout_is_retried_but_errors_end_the_session() {
+        let (tx, rx) = std::sync::mpsc::sync_channel(4);
+        tx.send(b"abcd".to_vec()).unwrap();
+        tx.send(b"ef".to_vec()).unwrap();
+        drop(tx);
+        let closed = AtomicBool::new(false);
+        let mut results = Vec::<std::io::Result<usize>>::from([
+            Err(ErrorKind::TimedOut.into()),
+            Ok(1),
+            Err(ErrorKind::TimedOut.into()),
+            Ok(3),
+            Ok(2),
+        ])
+        .into_iter();
+        let mut written = Vec::new();
+        write_queued(rx, &closed, |data| {
+            let res = results.next().unwrap();
+            if let Ok(n) = res {
+                written.extend_from_slice(&data[..n]);
+            }
+            res
+        });
+        assert_eq!(written, b"abcdef");
+        assert!(!closed.load(Ordering::SeqCst));
+
+        // Any other error (device unplugged) or a zero-byte write ends the session.
+        for res in [
+            Err(ErrorKind::BrokenPipe.into()),
+            Ok::<usize, std::io::Error>(0),
+        ] {
+            let (tx, rx) = std::sync::mpsc::sync_channel(1);
+            tx.send(b"x".to_vec()).unwrap();
+            let closed = AtomicBool::new(false);
+            let mut res = Some(res);
+            write_queued(rx, &closed, |_| res.take().unwrap());
+            assert!(closed.load(Ordering::SeqCst));
+        }
     }
 }
