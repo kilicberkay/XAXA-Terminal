@@ -50,18 +50,18 @@ tauri-plugin-single-instance = "2"
 tauri-plugin-autostart = "2"
 tauri-plugin-window-state = "2"
 
-# Uçtan uca testler (src-tauri/tests/e2e): tauri::test bağlamı, test sunucusu anahtarları için RNG (ikisi de zaten bağımlılık ağacında).
+# End-to-end tests (src-tauri/tests/e2e): tauri::test context, RNG for test server keys (both already in the dependency tree).
 [dev-dependencies]
 tauri = { version = "2", features = ["test"] }
 rand = { version = "0.10", default-features = false, features = ["thread_rng"] }
-# Birim testleri: geçici klasörler ve duraklatılmış tokio saati (ikisi de zaten bağımlılık ağacında).
+# Unit tests: temp directories and a paused tokio clock (both already in the dependency tree).
 tempfile = "3"
 tokio = { version = "1.54.1", features = ["test-util"] }
 
 
-# Geliştirme: kendi kodumuzda yalnızca satır bilgisi, bağımlılıklarda hiç debug bilgisi yok
-# (target/ klasörü onlarca GB yerine birkaç GB kalır); bağımlılıklar optimize edilir ki
-# Argon2 kasa açılışı debug derlemede de saniyeler sürmesin.
+# Development: only line info for our own code, no debug info at all for dependencies
+# (target/ stays at a few GB instead of tens of GB); dependencies are optimized so that
+# Argon2 vault unlocking does not take seconds in debug builds either.
 [profile.dev]
 debug = "line-tables-only"
 
@@ -69,7 +69,7 @@ debug = "line-tables-only"
 debug = false
 opt-level = 2
 
-# Sürüm: boyut için "s"; şifreleme/SSH kripto crate'leri hız için 3'te kalır (Argon2, şifre çözme, SSH trafiği).
+# Release: "s" for size; encryption/SSH crypto crates stay at 3 for speed (Argon2, decryption, SSH traffic).
 [profile.release]
 codegen-units = 1
 lto = true

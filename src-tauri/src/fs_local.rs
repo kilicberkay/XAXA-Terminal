@@ -1,4 +1,4 @@
-//! Yerel dosya sistemi listesi (dosya yöneticisinin yerel paneli).
+//! Local file system listing (local pane of the file manager).
 use std::path::Path;
 use std::time::UNIX_EPOCH;
 
@@ -44,7 +44,7 @@ pub fn fs_list(path: String) -> CmdResult<Vec<FileEntry>> {
     let mut entries: Vec<FileEntry> = read
         .filter_map(Result::ok)
         .filter_map(|e| {
-            // DirEntry::metadata bağlantıları izlemez; okunamayan girdiler atlanır.
+            // DirEntry::metadata does not follow links; unreadable entries are skipped.
             let meta = e.metadata().ok()?;
             let ft = meta.file_type();
             let kind = if ft.is_symlink() {
@@ -74,7 +74,7 @@ pub fn fs_list(path: String) -> CmdResult<Vec<FileEntry>> {
             })
         })
         .collect();
-    // Yalnızca büyük/küçük harfle ayrışan adlar da read_dir sırasından bağımsız, kararlı sıralansın.
+    // Names that differ only in case also sort stably, independent of read_dir order.
     entries.sort_by_cached_key(|e| {
         (
             e.kind != EntryKind::Dir,
@@ -93,7 +93,7 @@ fn require_abs(path: &str) -> CmdResult<&Path> {
     Ok(p)
 }
 
-/// Kök ya da `..` içeren yol: `/tmp/..` gibi yollar `parent()` denetimini geçip köke çözülebilir.
+/// A root path or one containing `..`: paths like `/tmp/..` can pass the `parent()` check and resolve to the root.
 fn is_root(p: &Path) -> bool {
     p.parent().is_none() || p.components().any(|c| c == std::path::Component::ParentDir)
 }
@@ -118,7 +118,7 @@ pub fn fs_remove(path: String, recursive: bool) -> CmdResult<()> {
         return Err("err.fs.invalidPath".into());
     }
     let meta = std::fs::symlink_metadata(p).map_err(|e| crate::err!("err.fs.read", error = e))?;
-    // Windows'ta klasör bağlantıları ve NTFS bağlantı noktaları remove_file ile değil remove_dir ile silinir.
+    // On Windows directory junctions and NTFS mount points are removed with remove_dir, not remove_file.
     #[cfg(windows)]
     if std::os::windows::fs::FileTypeExt::is_symlink_dir(&meta.file_type()) {
         return std::fs::remove_dir(p).map_err(|e| crate::err!("err.fs.write", error = e));
@@ -134,8 +134,8 @@ pub fn fs_remove(path: String, recursive: bool) -> CmdResult<()> {
     }
 }
 
-/// Geri Dönüşüm Kutusu'na / Çöp'e taşır (tek süreçte toplu). Başarısızsa kalıcı silmeye düşmez:
-/// taşınamayan öğe yerinde kalır, hata döner ve arayüz kalıcı silmeyi ayrıca sorar.
+/// Moves to the Recycle Bin / Trash (batched in one process). On failure it does not fall back to permanent deletion:
+/// items that cannot be moved stay in place, an error is returned and the UI asks separately about permanent deletion.
 pub fn fs_trash(paths: Vec<String>) -> CmdResult<()> {
     let mut list = Vec::with_capacity(paths.len());
     for path in &paths {
@@ -152,7 +152,7 @@ pub fn fs_trash(paths: Vec<String>) -> CmdResult<()> {
     let out = trash_command(&list)
         .output()
         .map_err(|e| crate::err!("err.fs.write", error = e))?;
-    // Çıkış kodu tek başına yetmez: öğe gerçekten yerinden kalktı mı bakılır.
+    // The exit code alone is not enough: check whether the item actually left its place.
     if out.status.success() && list.iter().all(|p| std::fs::symlink_metadata(p).is_err()) {
         return Ok(());
     }
@@ -167,8 +167,8 @@ pub fn fs_trash(paths: Vec<String>) -> CmdResult<()> {
     ))
 }
 
-/// Yollar betiğe gömülmez, ortam değişkeniyle geçer (PowerShell -Command sonrası argümanları betiğe katar).
-/// Geri dönüşüm kutusu olmayan sürücüde (ağ, çıkarılabilir) Shell sessizce kalıcı siler: bu sürücüler reddedilir.
+/// Paths are not embedded in the script but passed via an environment variable (PowerShell appends arguments after -Command to the script).
+/// On drives without a recycle bin (network, removable) Shell silently deletes permanently: such drives are rejected.
 #[cfg(windows)]
 fn trash_command(paths: &[&Path]) -> std::process::Command {
     use std::os::windows::process::CommandExt;
@@ -222,7 +222,7 @@ fn trash_command(paths: &[&Path]) -> std::process::Command {
     cmd
 }
 
-/// Dosya ya da klasörü kopyalar; hedefte var olan hiçbir şeyin üzerine yazmaz. İç sembolik bağlar atlanır.
+/// Copies a file or folder; never overwrites anything existing at the target. Inner symlinks are skipped.
 pub fn fs_copy(from: String, to: String) -> CmdResult<()> {
     let src = require_abs(&from)?;
     let dst = require_abs(&to)?;
@@ -276,10 +276,10 @@ pub fn fs_write_text(path: String, content: String) -> CmdResult<()> {
     if content.len() as u64 > crate::sftp::TEXT_LIMIT {
         return Err("err.sftp.tooBig".into());
     }
-    // Var olan dosya bağlantı üzerinden açıldıysa hedefi yazılır; FIFO/aygıt gibi özel dosyalar reddedilir.
+    // If the existing file was opened through a link its target is written; special files such as FIFOs/devices are rejected.
     let (target, perms) = match std::fs::metadata(p) {
         Ok(m) if m.is_file() => {
-            // rename klasör iznine bakar; salt okunur dosya eskisi gibi reddedilsin
+            // rename checks the folder permission; a read-only file must still be rejected as before
             std::fs::OpenOptions::new()
                 .write(true)
                 .open(p)
@@ -297,7 +297,7 @@ pub fn fs_write_text(path: String, content: String) -> CmdResult<()> {
         .map_err(|e| crate::err!("err.fs.write", error = e))
 }
 
-/// Aynı klasörde geçici dosyaya yazıp rename: çökme ya da dolu diskte özgün dosya yarım kalmaz.
+/// Writes to a temp file in the same folder and renames: a crash or full disk never leaves the original file half-written.
 fn write_atomic(
     path: &Path,
     bytes: &[u8],
@@ -323,8 +323,8 @@ fn write_atomic(
     result
 }
 
-/// Tauri komutları: dosya sistemi çağrıları ayrı iş parçacığında çalışır. Yavaş ya da yanıt vermeyen
-/// (ağ/USB) disk tokio işçisini bloklayıp SSH/SFTP oturumlarını durdurmasın (RUST-05).
+/// Tauri commands: file system calls run on a separate thread. A slow or unresponsive
+/// (network/USB) disk must not block the tokio worker and stall SSH/SFTP sessions (RUST-05).
 pub mod cmd {
     use crate::types::{CmdResult, FileEntry};
 
@@ -383,17 +383,17 @@ mod tests {
 
     use super::*;
 
-    // Tek iş parçacıklı çalışma zamanında da komutlar ayrı havuzda çalışıp sonucu döndürür.
+    // On a single-threaded runtime too, commands run in a separate pool and return the result.
     #[tokio::test(flavor = "current_thread")]
     async fn commands_run_on_blocking_pool() {
         let d = tempfile::tempdir().unwrap();
-        let sub = d.path().join("alt");
+        let sub = d.path().join("sub");
         cmd::fs_mkdir(sub.display().to_string()).await.unwrap();
         let list = cmd::fs_list(d.path().display().to_string()).await.unwrap();
         assert_eq!(list.len(), 1);
-        assert_eq!(list[0].name, "alt");
+        assert_eq!(list[0].name, "sub");
         assert_eq!(
-            cmd::fs_read_text("goreli".into()).await,
+            cmd::fs_read_text("relative".into()).await,
             Err("err.fs.absolute".into())
         );
     }
@@ -410,7 +410,7 @@ mod tests {
         entries
             .iter()
             .find(|e| e.name == name)
-            .unwrap_or_else(|| panic!("{name} yok"))
+            .unwrap_or_else(|| panic!("{name} missing"))
     }
 
     #[test]
@@ -432,13 +432,13 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let p = d.path();
         std::fs::create_dir(p.join("beta")).unwrap();
-        std::fs::create_dir(p.join("Alfa")).unwrap();
-        std::fs::create_dir(p.join(".gizli-klasör")).unwrap();
+        std::fs::create_dir(p.join("Alpha")).unwrap();
+        std::fs::create_dir(p.join(".hidden-dir")).unwrap();
         std::fs::write(p.join("c.txt"), "12345").unwrap();
         std::fs::write(p.join(".hidden"), "").unwrap();
         std::fs::write(p.join("Zeta"), vec![0u8; 70_000]).unwrap();
         std::fs::write(p.join("ünï cödé ğ.md"), "x").unwrap();
-        std::fs::write(p.join("boşluklu ad .txt"), "x").unwrap();
+        std::fs::write(p.join("blank spaces .txt"), "x").unwrap();
         std::fs::write(p.join("ılık"), "x").unwrap();
 
         let mtime = UNIX_EPOCH + Duration::from_secs(1_700_000_000);
@@ -450,15 +450,15 @@ mod tests {
             .unwrap();
 
         let e = list(p);
-        // Önce klasörler, sonra diğerleri; harf büyüklüğünden bağımsız (kod noktası) ad sırası, gizli girdiler dahil.
+        // Folders first, then the rest; case-insensitive (code point) name order, hidden entries included.
         assert_eq!(
             names(&e),
             [
-                ".gizli-klasör",
-                "Alfa",
+                ".hidden-dir",
+                "Alpha",
                 "beta",
                 ".hidden",
-                "boşluklu ad .txt",
+                "blank spaces .txt",
                 "c.txt",
                 "Zeta",
                 "ünï cödé ğ.md",
@@ -473,8 +473,8 @@ mod tests {
         );
         assert_eq!(c.path, p.join("c.txt").display().to_string());
         assert_eq!(entry(&e, "Zeta").size, 70_000);
-        assert_eq!(entry(&e, "Alfa").kind, EntryKind::Dir);
-        assert!(entry(&e, "Alfa").mtime.is_some_and(|t| t > 1_700_000_000));
+        assert_eq!(entry(&e, "Alpha").kind, EntryKind::Dir);
+        assert!(entry(&e, "Alpha").mtime.is_some_and(|t| t > 1_700_000_000));
         #[cfg(unix)]
         assert!(e.iter().all(|x| x.perms.is_some()));
         #[cfg(not(unix))]
@@ -485,10 +485,10 @@ mod tests {
     #[test]
     fn rejects_bad_paths() {
         let d = tempfile::tempdir().unwrap();
-        for rel in ["", ".", "göreli/yol", "~"] {
+        for rel in ["", ".", "relative/path", "~"] {
             #[cfg(windows)]
             if rel.is_empty() {
-                continue; // Windows'ta boş yol sürücü listesidir.
+                continue; // On Windows an empty path is the drive list.
             }
             assert_eq!(
                 fs_list(rel.into()).unwrap_err(),
@@ -496,10 +496,10 @@ mod tests {
                 "{rel:?}"
             );
         }
-        let missing = fs_list(d.path().join("yok").display().to_string()).unwrap_err();
+        let missing = fs_list(d.path().join("missing").display().to_string()).unwrap_err();
         assert!(missing.starts_with("err.fs.readDir|"), "{missing}");
-        std::fs::write(d.path().join("dosya"), "").unwrap();
-        assert!(fs_list(d.path().join("dosya").display().to_string()).is_err());
+        std::fs::write(d.path().join("file"), "").unwrap();
+        assert!(fs_list(d.path().join("file").display().to_string()).is_err());
     }
 
     #[cfg(unix)]
@@ -508,16 +508,16 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
 
         let d = tempfile::tempdir().unwrap();
-        let f = d.path().join("salt-okunur.txt");
-        std::fs::write(&f, "eski").unwrap();
+        let f = d.path().join("read-only.txt");
+        std::fs::write(&f, "old").unwrap();
         std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o444)).unwrap();
-        // root her dosyaya yazabilir; bu durumda denetlenecek bir şey yok
+        // root can write to any file; nothing to check in that case
         if std::fs::OpenOptions::new().write(true).open(&f).is_ok() {
             return;
         }
-        let e = fs_write_text(f.display().to_string(), "yeni".into()).unwrap_err();
+        let e = fs_write_text(f.display().to_string(), "new".into()).unwrap_err();
         assert!(e.starts_with("err.fs.write|"), "{e}");
-        assert_eq!(std::fs::read_to_string(&f).unwrap(), "eski");
+        assert_eq!(std::fs::read_to_string(&f).unwrap(), "old");
     }
 
     #[cfg(unix)]
@@ -527,36 +527,36 @@ mod tests {
 
         let d = tempfile::tempdir().unwrap();
         let p = d.path();
-        std::fs::create_dir(p.join("hedef-klasör")).unwrap();
-        std::fs::write(p.join("hedef.txt"), "içerik").unwrap();
-        symlink(p.join("hedef-klasör"), p.join("klasöre-bağ")).unwrap();
-        symlink("hedef.txt", p.join("dosyaya-bağ")).unwrap();
-        symlink(p.join("yok"), p.join("kırık-bağ")).unwrap();
-        let _sock = std::os::unix::net::UnixListener::bind(p.join("soket")).unwrap();
-        std::fs::write(p.join("satır\nsonu"), "").unwrap();
-        std::fs::write(p.join("izin"), "").unwrap();
-        std::fs::set_permissions(p.join("izin"), std::fs::Permissions::from_mode(0o4751)).unwrap();
-        std::fs::set_permissions(p.join("hedef.txt"), std::fs::Permissions::from_mode(0o640))
+        std::fs::create_dir(p.join("target-dir")).unwrap();
+        std::fs::write(p.join("target.txt"), "content").unwrap();
+        symlink(p.join("target-dir"), p.join("dir-link")).unwrap();
+        symlink("target.txt", p.join("file-link")).unwrap();
+        symlink(p.join("missing"), p.join("broken-link")).unwrap();
+        let _sock = std::os::unix::net::UnixListener::bind(p.join("socket")).unwrap();
+        std::fs::write(p.join("line\nbreak"), "").unwrap();
+        std::fs::write(p.join("perms"), "").unwrap();
+        std::fs::set_permissions(p.join("perms"), std::fs::Permissions::from_mode(0o4751)).unwrap();
+        std::fs::set_permissions(p.join("target.txt"), std::fs::Permissions::from_mode(0o640))
             .unwrap();
 
         let e = list(p);
         assert_eq!(
             names(&e),
             [
-                "hedef-klasör",
-                "dosyaya-bağ",
-                "hedef.txt",
-                "izin",
-                "klasöre-bağ",
-                "kırık-bağ",
-                "satır\nsonu",
-                "soket"
+                "target-dir",
+                "broken-link",
+                "dir-link",
+                "file-link",
+                "line\nbreak",
+                "perms",
+                "socket",
+                "target.txt"
             ]
         );
-        // Bağlantılar izlenmez: klasöre bağlantı da kırık bağlantı da Symlink, boyut bağlantının kendisi.
+        // Links are not followed: a link to a folder and a broken link are both Symlink, the size is the link's own.
         for (name, target) in [
-            ("klasöre-bağ", p.join("hedef-klasör")),
-            ("kırık-bağ", p.join("yok")),
+            ("dir-link", p.join("target-dir")),
+            ("broken-link", p.join("missing")),
         ] {
             let l = entry(&e, name);
             assert_eq!(
@@ -565,18 +565,18 @@ mod tests {
                 "{name}"
             );
         }
-        assert_eq!(entry(&e, "dosyaya-bağ").size, "hedef.txt".len() as u64);
-        assert_eq!(entry(&e, "soket").kind, EntryKind::Other);
-        assert_eq!(entry(&e, "hedef.txt").perms, Some(0o640));
-        // Dosya türü bitleri atılır, setuid/setgid/sticky korunur.
-        assert_eq!(entry(&e, "izin").perms, Some(0o4751));
+        assert_eq!(entry(&e, "file-link").size, "target.txt".len() as u64);
+        assert_eq!(entry(&e, "socket").kind, EntryKind::Other);
+        assert_eq!(entry(&e, "target.txt").perms, Some(0o640));
+        // File type bits are dropped, setuid/setgid/sticky are kept.
+        assert_eq!(entry(&e, "perms").perms, Some(0o4751));
         assert_eq!(
-            entry(&e, "satır\nsonu").path,
-            p.join("satır\nsonu").display().to_string()
+            entry(&e, "line\nbreak").path,
+            p.join("line\nbreak").display().to_string()
         );
     }
 
-    /// Yalnızca harf büyüklüğüyle ayrışan adlar (büyük/küçük harf duyarlı dosya sistemi) kararlı sıralanır.
+    /// Names that differ only in case (case-sensitive file system) sort stably.
     #[cfg(target_os = "linux")]
     #[test]
     fn case_only_names_have_stable_order() {
@@ -587,7 +587,7 @@ mod tests {
         assert_eq!(names(&list(d.path())), ["A", "a", "ab", "B", "b"]);
     }
 
-    /// UTF-8 olmayan adlar kayıplı gösterilir (APFS bu adlara izin vermediği için yalnızca Linux).
+    /// Non-UTF-8 names are shown lossily (Linux only, since APFS does not allow such names).
     #[cfg(target_os = "linux")]
     #[test]
     fn non_utf8_name_is_lossy() {
@@ -607,7 +607,7 @@ mod tests {
     #[test]
     fn pre_epoch_mtime_is_none() {
         let d = tempfile::tempdir().unwrap();
-        let f = d.path().join("eski");
+        let f = d.path().join("old");
         std::fs::write(&f, "").unwrap();
         let t = UNIX_EPOCH - Duration::from_secs(86_400);
         std::fs::File::options()
@@ -624,16 +624,16 @@ mod tests {
     fn permission_denied() {
         use std::os::unix::fs::PermissionsExt;
         let d = tempfile::tempdir().unwrap();
-        let locked = d.path().join("kilitli");
+        let locked = d.path().join("locked");
         std::fs::create_dir(&locked).unwrap();
-        std::fs::write(locked.join("gizli"), "").unwrap();
+        std::fs::write(locked.join("secret"), "").unwrap();
         std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
-        // root izinlere takılmaz; bu durumda reddetme sınanamaz.
+        // root is not stopped by permissions; rejection cannot be tested in that case.
         if std::fs::read_dir(&locked).is_err() {
             let err = fs_list(locked.display().to_string()).unwrap_err();
             assert!(err.starts_with("err.fs.readDir|"), "{err}");
-            // Üst klasör listelenebilir, kilitli klasör izinleriyle görünür.
-            assert_eq!(entry(&list(d.path()), "kilitli").perms, Some(0));
+            // The parent folder can be listed, the locked folder shows up with its permissions.
+            assert_eq!(entry(&list(d.path()), "locked").perms, Some(0));
         }
         std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o700)).unwrap();
     }
@@ -647,7 +647,7 @@ mod tests {
             let c = drives
                 .iter()
                 .find(|d| d.name.eq_ignore_ascii_case(&sys))
-                .expect("sistem sürücüsü");
+                .expect("system drive");
             assert_eq!(
                 (c.kind, c.path.clone(), c.mtime, c.perms),
                 (EntryKind::Dir, format!("{}\\", c.name), None, None)
@@ -658,23 +658,23 @@ mod tests {
     #[test]
     fn local_crud_and_safety() {
         let d = tempfile::tempdir().unwrap();
-        let sub = d.path().join("alt");
+        let sub = d.path().join("sub");
         fs_mkdir(sub.display().to_string()).unwrap();
         assert!(sub.is_dir());
 
         let file = sub.join("not.txt");
-        fs_write_text(file.display().to_string(), "merhaba".into()).unwrap();
-        assert_eq!(fs_read_text(file.display().to_string()).unwrap(), "merhaba");
+        fs_write_text(file.display().to_string(), "hello".into()).unwrap();
+        assert_eq!(fs_read_text(file.display().to_string()).unwrap(), "hello");
 
-        let renamed = sub.join("yeni.txt");
+        let renamed = sub.join("new.txt");
         fs_rename(file.display().to_string(), renamed.display().to_string()).unwrap();
         assert!(!file.exists() && renamed.is_file());
 
         fs_remove(sub.display().to_string(), true).unwrap();
         assert!(!sub.exists());
 
-        // Göreli yollar ve kök dizin silme reddedilir
-        assert_eq!(fs_mkdir("goreli".into()), Err("err.fs.absolute".into()));
+        // Relative paths and deleting the root directory are rejected
+        assert_eq!(fs_mkdir("relative".into()), Err("err.fs.absolute".into()));
         #[cfg(unix)]
         assert_eq!(
             fs_remove("/".into(), true),
@@ -685,20 +685,20 @@ mod tests {
     #[test]
     fn trash_validates_before_running_anything() {
         let d = tempfile::tempdir().unwrap();
-        let keep = d.path().join("kalsın");
+        let keep = d.path().join("keep");
         std::fs::write(&keep, "x").unwrap();
         let keep_s = keep.display().to_string();
         assert_eq!(fs_trash(vec![]), Ok(()));
-        // Listede tek geçersiz yol varsa hiçbir öğeye dokunulmaz.
+        // If the list has a single invalid path, no item is touched.
         for bad in [
-            "goreli".to_string(),
+            "relative".to_string(),
             d.path().join("x").join("..").display().to_string(),
         ] {
             assert!(fs_trash(vec![keep_s.clone(), bad]).is_err());
         }
         #[cfg(unix)]
         assert_eq!(fs_trash(vec!["/".into()]), Err("err.fs.invalidPath".into()));
-        let missing = fs_trash(vec![keep_s, d.path().join("yok").display().to_string()]);
+        let missing = fs_trash(vec![keep_s, d.path().join("missing").display().to_string()]);
         assert!(missing.unwrap_err().starts_with("err.fs.read|"));
         assert!(keep.is_file());
     }
@@ -706,39 +706,39 @@ mod tests {
     #[test]
     fn copy_tree_never_overwrites() {
         let d = tempfile::tempdir().unwrap();
-        let src = d.path().join("kaynak");
-        std::fs::create_dir_all(src.join("alt")).unwrap();
+        let src = d.path().join("source");
+        std::fs::create_dir_all(src.join("sub")).unwrap();
         std::fs::write(src.join("a.txt"), "a").unwrap();
-        std::fs::write(src.join("alt").join("b.txt"), "b").unwrap();
+        std::fs::write(src.join("sub").join("b.txt"), "b").unwrap();
         let s = |p: &Path| p.display().to_string();
 
-        let dst = d.path().join("kopya");
+        let dst = d.path().join("copy");
         fs_copy(s(&src), s(&dst)).unwrap();
         assert_eq!(std::fs::read_to_string(dst.join("a.txt")).unwrap(), "a");
         assert_eq!(
-            std::fs::read_to_string(dst.join("alt").join("b.txt")).unwrap(),
+            std::fs::read_to_string(dst.join("sub").join("b.txt")).unwrap(),
             "b"
         );
         assert!(src.join("a.txt").is_file());
 
-        // Var olan hedef korunur; klasör kendi içine kopyalanamaz.
-        std::fs::write(d.path().join("dolu.txt"), "eski").unwrap();
-        assert!(fs_copy(s(&src.join("a.txt")), s(&d.path().join("dolu.txt"))).is_err());
+        // An existing target is kept; a folder cannot be copied into itself.
+        std::fs::write(d.path().join("existing.txt"), "old").unwrap();
+        assert!(fs_copy(s(&src.join("a.txt")), s(&d.path().join("existing.txt"))).is_err());
         assert_eq!(
-            std::fs::read_to_string(d.path().join("dolu.txt")).unwrap(),
-            "eski"
+            std::fs::read_to_string(d.path().join("existing.txt")).unwrap(),
+            "old"
         );
         assert_eq!(
-            fs_copy(s(&src), s(&src.join("alt").join("ic"))),
+            fs_copy(s(&src), s(&src.join("sub").join("inner"))),
             Err("err.fs.invalidPath".into())
         );
-        assert!(!src.join("alt").join("ic").exists());
+        assert!(!src.join("sub").join("inner").exists());
     }
 
     #[test]
     fn parent_dir_segments_are_rejected() {
         let d = tempfile::tempdir().unwrap();
-        let keep = d.path().join("kalsın");
+        let keep = d.path().join("keep");
         std::fs::create_dir(&keep).unwrap();
         let sneaky = keep.join("..").display().to_string();
         assert_eq!(
@@ -761,24 +761,24 @@ mod tests {
     fn write_text_is_atomic_keeps_perms_and_follows_symlink() {
         use std::os::unix::fs::{PermissionsExt, symlink};
         let d = tempfile::tempdir().unwrap();
-        let real = d.path().join("gerçek.txt");
-        std::fs::write(&real, "eski").unwrap();
+        let real = d.path().join("real.txt");
+        std::fs::write(&real, "old").unwrap();
         std::fs::set_permissions(&real, std::fs::Permissions::from_mode(0o600)).unwrap();
-        let link = d.path().join("bağ.txt");
+        let link = d.path().join("link.txt");
         symlink(&real, &link).unwrap();
-        fs_write_text(link.display().to_string(), "yeni".into()).unwrap();
+        fs_write_text(link.display().to_string(), "new".into()).unwrap();
         assert!(
             std::fs::symlink_metadata(&link)
                 .unwrap()
                 .file_type()
                 .is_symlink()
         );
-        assert_eq!(std::fs::read_to_string(&real).unwrap(), "yeni");
+        assert_eq!(std::fs::read_to_string(&real).unwrap(), "new");
         assert_eq!(
             std::fs::metadata(&real).unwrap().permissions().mode() & 0o777,
             0o600
         );
-        // Geçici dosya kalmaz; klasöre yazmak reddedilir.
+        // No temp file is left; writing to a folder is rejected.
         assert_eq!(std::fs::read_dir(d.path()).unwrap().count(), 2);
         assert_eq!(
             fs_write_text(d.path().display().to_string(), "x".into()),
