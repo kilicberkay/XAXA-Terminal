@@ -68,6 +68,8 @@ impl Flow {
         while self.over(*u) {
             let left = deadline.saturating_duration_since(Instant::now());
             if left.is_zero() {
+                // Acks were lost: start counting afresh, otherwise every later chunk would wait the full stall again.
+                *u = 0;
                 return;
             }
             u = self.cv.wait_timeout(u, left).unwrap().0;
@@ -216,7 +218,9 @@ pub fn term_ack(terms: State<'_, Terminals>, term_id: String, bytes: usize) {
     }
 }
 
-#[tauri::command(async)]
+/// Sync for the same reason as the write commands: async resizes during a window drag could apply out of order
+/// and leave a stale size. Every `resize` impl only sends on a watch channel or does a PTY ioctl.
+#[tauri::command]
 pub fn term_resize(
     terms: State<'_, Terminals>,
     term_id: String,
@@ -377,6 +381,20 @@ mod tests {
         flow.ack(usize::MAX);
         flow.sent(FLOW_HIGH + 1);
         flow.close();
+        let t = Instant::now();
+        flow.wait_blocking();
+        assert!(t.elapsed() < Duration::from_millis(100));
+    }
+
+    #[test]
+    fn flow_stall_resets_lost_acks() {
+        let flow = Flow::default();
+        flow.sent(FLOW_HIGH + 1); // the ack for this never arrives
+        let t = Instant::now();
+        flow.wait_blocking();
+        assert!(t.elapsed() >= FLOW_STALL);
+        // The next chunk does not wait again for the lost ack.
+        flow.sent(1024);
         let t = Instant::now();
         flow.wait_blocking();
         assert!(t.elapsed() < Duration::from_millis(100));
