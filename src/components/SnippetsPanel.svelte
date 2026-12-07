@@ -1,7 +1,8 @@
 <script lang="ts">
   import { app, saveSnippets } from "../lib/app.svelte";
   import { NAME_MAX, snippetError, type Snippet } from "../lib/snippets";
-  import { locale, t } from "../lib/i18n.svelte";
+  import { fold } from "../lib/fold";
+  import { t } from "../lib/i18n.svelte";
   import Icon from "./Icon.svelte";
   import Modal from "./Modal.svelte";
 
@@ -11,13 +12,9 @@
   const snippets = $derived(app.snippets);
   let filter = $state("");
   const filtered = $derived.by(() => {
-    const q = filter.trim().toLocaleLowerCase(locale());
+    const q = fold(filter.trim());
     if (!q) return snippets;
-    return snippets.filter(
-      (s) =>
-        s.name.toLocaleLowerCase(locale()).includes(q) ||
-        s.command.toLocaleLowerCase(locale()).includes(q),
-    );
+    return snippets.filter((s) => fold(s.name).includes(q) || fold(s.command).includes(q));
   });
 
   let confirmId = $state<string | null>(null);

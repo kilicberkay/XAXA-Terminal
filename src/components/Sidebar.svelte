@@ -14,6 +14,7 @@
     runSnippet,
     toggleFavorite,
   } from "../lib/app.svelte";
+  import { fold } from "../lib/fold";
   import { isRtl, locale, rich, t } from "../lib/i18n.svelte";
   import { errorText, toast } from "../lib/toast.svelte";
   import ContextMenu, { type MenuItem } from "./ContextMenu.svelte";
@@ -158,14 +159,13 @@
   const UNGROUPED = "";
   /** Favoriler en üstte ayrı grup olarak da listelenir (profil kendi grubunda da kalır) */
   const FAVORITES = "\u0000favorites";
-  const lower = (s: string) => s.toLocaleLowerCase(locale());
 
   const groups = $derived.by(() => {
-    const q = lower(search.trim());
+    const q = fold(search.trim());
     const map = new Map<string, Profile[]>();
     const favs: Profile[] = [];
     for (const p of app.profiles) {
-      const hay = lower(`${p.name} ${p.protocol ?? "ssh"} ${p.username}@${p.host} ${p.group ?? ""}`);
+      const hay = fold(`${p.name} ${p.protocol ?? "ssh"} ${p.username}@${p.host} ${p.group ?? ""}`);
       if (q && !hay.includes(q)) continue;
       const g = p.group?.trim() || UNGROUPED;
       map.set(g, [...(map.get(g) ?? []), p]);

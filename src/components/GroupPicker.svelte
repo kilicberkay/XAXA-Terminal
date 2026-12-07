@@ -1,5 +1,6 @@
 <script lang="ts">
   import { app } from "../lib/app.svelte";
+  import { fold } from "../lib/fold";
   import { locale, t } from "../lib/i18n.svelte";
   import Icon from "./Icon.svelte";
 
@@ -10,7 +11,6 @@
   let active = $state(0);
   let pos = $state("");
 
-  const lower = (s: string) => s.toLocaleLowerCase(locale());
   const groups = $derived(
     [...new Set(app.profiles.map((p) => p.group?.trim() ?? "").filter((g) => !!g))].sort((a, b) =>
       a.localeCompare(b, locale()),
@@ -18,10 +18,10 @@
   );
   const options = $derived.by(() => {
     const typed = value.trim();
-    const q = filtering ? lower(typed) : "";
+    const q = filtering ? fold(typed) : "";
     const list: { value: string; label: string; create?: boolean }[] = [{ value: "", label: t("profile.noGroup") }];
-    for (const g of groups) if (lower(g).includes(q)) list.push({ value: g, label: g });
-    if (filtering && typed && !groups.some((g) => lower(g) === lower(typed)))
+    for (const g of groups) if (fold(g).includes(q)) list.push({ value: g, label: g });
+    if (filtering && typed && !groups.some((g) => g.toLocaleLowerCase(locale()) === typed.toLocaleLowerCase(locale())))
       list.push({ value: typed, label: t("profile.createGroup", { name: typed }), create: true });
     return list;
   });
