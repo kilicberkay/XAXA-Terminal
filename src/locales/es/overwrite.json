@@ -6,5 +6,6 @@
   "overwrite.rename": "Renombrar",
   "overwrite.resume": "Reanudar",
   "overwrite.resumeHelp": "Continúa una transferencia interrumpida si el destino es más pequeño",
-  "overwrite.newer": "Si es más reciente"
+  "overwrite.newer": "Si es más reciente",
+  "overwrite.folderMerge": "Las carpetas se combinan; su elección se aplica a cada archivo con el mismo nombre que contengan."
 }

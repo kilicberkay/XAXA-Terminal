@@ -126,5 +126,13 @@
   "fm.remoteFindTitle": "Cari nama berkas di folder ini dan subfoldernya",
   "fm.extractOverwriteWarning": "Mengekstrak ke folder saat ini akan menimpa file yang sudah ada dengan nama yang sama.",
   "fm.extractOverwrite": "Ekstrak di sini (timpa)",
-  "fm.extractToFolder": "Ekstrak ke {dir}"
+  "fm.extractToFolder": "Ekstrak ke {dir}",
+  "fm.trashTitle": "Pindahkan ke Recycle Bin",
+  "fm.trashWarning": "Pindahkan item berikut ke Recycle Bin?",
+  "fm.trashConfirm": "Pindahkan ke Recycle Bin",
+  "fm.trashFailed": "Tidak dapat memindahkan ke Recycle Bin.",
+  "fm.deletePermanent": "Hapus permanen",
+  "fm.scanning": {
+    "other": "Memindai… {count} file"
+  }
 }

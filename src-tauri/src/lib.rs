@@ -376,6 +376,8 @@ pub fn run() {
             fs_local::cmd::fs_mkdir,
             fs_local::cmd::fs_rename,
             fs_local::cmd::fs_remove,
+            fs_local::cmd::fs_trash,
+            fs_local::cmd::fs_copy,
             fs_local::cmd::fs_read_text,
             fs_local::cmd::fs_write_text,
             ssh::ssh_connect,

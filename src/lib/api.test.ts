@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearMocks } from "@tauri-apps/api/mocks";
 import { Channel } from "@tauri-apps/api/core";
-import { api, onExternalEdit, onForwardClosed, onFtpClosed, onSshClosed, onTermExit, onTransferProgress, onVaultLocked, type ConnectRequest, type ForwardSpec, type FtpConnectRequest, type ProfileInput, type Snippet } from "./api";
+import { api, onExternalEdit, onForwardClosed, onFtpClosed, onSshClosed, onTermExit, onTransferProgress,
+  onTransferScan, onVaultLocked, type ConnectRequest, type ForwardSpec, type FtpConnectRequest, type ProfileInput, type Snippet } from "./api";
 import { ipc } from "./test-utils";
 
 let io: ReturnType<typeof ipc>;
@@ -86,6 +87,8 @@ const cases: Case[] = [
   ["fsMkdir", ["/home/new"], "fs_mkdir", { path: "/home/new" }],
   ["fsRename", ["/home/old", "/home/new"], "fs_rename", { from: "/home/old", to: "/home/new" }],
   ["fsRemove", ["/home/old", true], "fs_remove", { path: "/home/old", recursive: true }],
+  ["fsTrash", [["/home/a", "/home/b"]], "fs_trash", { paths: ["/home/a", "/home/b"] }],
+  ["fsCopy", ["/home/a", "/home/b"], "fs_copy", { from: "/home/a", to: "/home/b" }],
   ["fsReadText", ["/home/f.txt"], "fs_read_text", { path: "/home/f.txt" }],
   ["fsWriteText", ["/home/f.txt", "hi"], "fs_write_text", { path: "/home/f.txt", content: "hi" }],
   ["externalEditLocal", ["/f", null], "external_edit_local", { path: "/f", editor: null }],
@@ -207,6 +210,7 @@ describe("olaylar", () => {
     ["ssh-closed", onSshClosed, { connId: "c1", reason: "EOF" }],
     ["ftp-closed", onFtpClosed, { connId: "c1", reason: "err.sftp.timeout" }],
     ["transfer-progress", onTransferProgress, { transferId: "x", done: 1, total: 2, current: "/a" }],
+    ["transfer-scan", onTransferScan, { transferId: "x", files: 3 }],
     ["forward-closed", onForwardClosed, { forwardId: "f1", error: null }],
     ["external-edit", onExternalEdit, { editId: "e", connId: "c", remotePath: "/a", status: "opened", message: null }],
   ] as const)("%s yalnızca payload'ı iletir; dinleme bırakılabilir", async (event, on, payload) => {
