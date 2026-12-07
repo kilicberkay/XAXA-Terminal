@@ -23,7 +23,7 @@ pub enum ForwardKind {
     Dynamic,
 }
 
-#[derive(Deserialize, Serialize, Clone, Debug)]
+#[derive(Deserialize, Serialize, Clone, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct ForwardSpec {
     pub(crate) kind: ForwardKind,
@@ -228,7 +228,7 @@ pub fn drop_conn(app: &AppHandle, state: &ForwardState, conn_id: &str) {
 }
 
 /// Empty and "localhost" become 127.0.0.1 (safe default); IPv6 may also be written in brackets (`[::1]`).
-fn parse_bind_host(h: &str) -> Option<IpAddr> {
+pub(crate) fn parse_bind_host(h: &str) -> Option<IpAddr> {
     match h.trim() {
         "" | "localhost" => Some(IpAddr::V4(Ipv4Addr::LOCALHOST)),
         h => h

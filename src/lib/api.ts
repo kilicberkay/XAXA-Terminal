@@ -277,9 +277,14 @@ export interface SshConfigHost {
   port: number;
   username: string | null;
   keyPath: string | null;
-  /** Raw ProxyJump value (`[user@]host[:port]`, may be a comma-separated multi-jump) */
+  /** Raw ProxyJump value (`[user@]host[:port]`, may be a comma-separated multi-jump) or one mapped from `ProxyCommand ssh -W %h:%p` */
   proxyJump: string | null;
+  /** LocalForward / RemoteForward / DynamicForward lines as saved tunnels */
+  tunnels: ForwardSpec[];
+  /** Settings not imported, one reason per line */
+  skipped: SshConfigSkip[];
 }
+export type SshConfigSkip = "proxyCommand" | "forwardUnsupported" | "forwardInvalid";
 
 /** FileZilla / MobaXterm / PuTTY import entry */
 export interface ImportedHost {

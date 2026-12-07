@@ -73,5 +73,17 @@
     "one": "{count} contraseña está protegida por la contraseña maestra de FileZilla y no se importó.",
     "many": "{count} contraseñas están protegidas por la contraseña maestra de FileZilla y no se importaron.",
     "other": "{count} contraseñas están protegidas por la contraseña maestra de FileZilla y no se importaron."
+  },
+  "sshImport.tunnelsRow": "Túneles (se inician al conectar):",
+  "sshImport.proxyCommandSkipped": "ProxyCommand no importado: solo «ssh -W %h:%p» se convierte en un host de salto",
+  "sshImport.forwardsUnsupported": {
+    "one": "{count} reenvío no importado: no se admiten sockets Unix, SOCKS inverso, SOCKS en una dirección que no es de loopback ni más de 20 túneles",
+    "many": "{count} reenvíos no importados: no se admiten sockets Unix, SOCKS inverso, SOCKS en una dirección que no es de loopback ni más de 20 túneles",
+    "other": "{count} reenvíos no importados: no se admiten sockets Unix, SOCKS inverso, SOCKS en una dirección que no es de loopback ni más de 20 túneles"
+  },
+  "sshImport.forwardsInvalid": {
+    "one": "{count} reenvío no válido no importado",
+    "many": "{count} reenvíos no válidos no importados",
+    "other": "{count} reenvíos no válidos no importados"
   }
 }
