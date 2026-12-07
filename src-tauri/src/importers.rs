@@ -19,7 +19,7 @@ use crate::types::CmdResult;
 const MAX_IMPORT_FILE_BYTES: u64 = 4 * 1024 * 1024;
 const MAX_HOSTS: usize = 2000;
 
-#[derive(Serialize, Debug, Clone, PartialEq, Eq)]
+#[derive(Serialize, Clone, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct ImportedHost {
     pub name: String,
@@ -52,6 +52,33 @@ pub struct ImportResult {
 const SKIP_INVALID_HOST: &str = "invalidHost";
 const SKIP_UNSUPPORTED: &str = "unsupported";
 
+/// Records a skipped session; the list is capped so a huge file cannot produce a huge IPC reply.
+fn skip(skipped: &mut Vec<&'static str>, reason: &'static str) {
+    if skipped.len() < MAX_HOSTS {
+        skipped.push(reason);
+    }
+}
+
+// Written by hand so the decrypted password never reaches logs or panic messages.
+impl std::fmt::Debug for ImportedHost {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ImportedHost")
+            .field("name", &self.name)
+            .field("group", &self.group)
+            .field("host", &self.host)
+            .field("port", &self.port)
+            .field("username", &self.username)
+            .field("auth", &self.auth)
+            .field("key_path", &self.key_path)
+            .field("password", &self.password.as_ref().map(|_| "<redacted>"))
+            .field("protocol", &self.protocol)
+            .field("proxy_jump", &self.proxy_jump)
+            .field("startup_command", &self.startup_command)
+            .field("password_locked", &self.password_locked)
+            .finish()
+    }
+}
+
 // The decrypted password is not left in memory when the record is dropped.
 impl Drop for ImportedHost {
     fn drop(&mut self) {
@@ -60,6 +87,10 @@ impl Drop for ImportedHost {
 }
 
 fn require_abs(p: &Path) -> CmdResult<()> {
+    // Opening a UNC path makes Windows authenticate to that server (NTLM hash leak).
+    if crate::profiles::is_unc_path(&p.to_string_lossy()) {
+        return Err("err.fs.invalidPath".into());
+    }
     if p.is_absolute() {
         Ok(())
     } else {
@@ -102,7 +133,8 @@ fn decode_cp1252(bytes: &[u8]) -> String {
 #[cfg(windows)]
 const CP_ACP: u32 = 0;
 
-/// Decodes `bytes` with a Windows code page (`CP_ACP` = the system ANSI code page); None if Windows rejects it.
+/// Decodes `bytes` with a Windows code page (`CP_ACP` = the system ANSI code page); None if Windows rejects it
+/// or the bytes are invalid in that code page (e.g. non-UTF-8 bytes when the ANSI code page is 65001).
 #[cfg(windows)]
 fn decode_code_page(bytes: &[u8], code_page: u32) -> Option<String> {
     // kernel32 is always linked on Windows: no extra crate is needed for this one call.
@@ -117,6 +149,8 @@ fn decode_code_page(bytes: &[u8], code_page: u32) -> Option<String> {
             dst_len: i32,
         ) -> i32;
     }
+    // Without this flag invalid input becomes U+FFFD instead of an error, so the cp1252 fallback never runs.
+    const MB_ERR_INVALID_CHARS: u32 = 0x8;
     if bytes.is_empty() {
         return Some(String::new());
     }
@@ -125,7 +159,7 @@ fn decode_code_page(bytes: &[u8], code_page: u32) -> Option<String> {
     let needed = unsafe {
         MultiByteToWideChar(
             code_page,
-            0,
+            MB_ERR_INVALID_CHARS,
             bytes.as_ptr(),
             src_len,
             std::ptr::null_mut(),
@@ -137,7 +171,7 @@ fn decode_code_page(bytes: &[u8], code_page: u32) -> Option<String> {
     let written = unsafe {
         MultiByteToWideChar(
             code_page,
-            0,
+            MB_ERR_INVALID_CHARS,
             bytes.as_ptr(),
             src_len,
             wide.as_mut_ptr(),
@@ -199,6 +233,7 @@ fn merge_filezilla_hosts(primary: ImportResult, recent: ImportResult) -> ImportR
     let mut out = Vec::with_capacity(primary.hosts.len() + recent.hosts.len());
     let mut skipped = primary.skipped;
     skipped.extend(recent.skipped);
+    skipped.truncate(MAX_HOSTS);
     for h in primary.hosts.into_iter().chain(recent.hosts) {
         if out.len() >= MAX_HOSTS {
             break;
@@ -726,8 +761,8 @@ fn xml_attr<'a>(attrs: &'a str, name: &str) -> Option<&'a str> {
     None
 }
 
-/// Decodes the FileZilla `<Pass>` tag: `encoding="base64"` or plain text; `crypt` (master password) is skipped.
-fn xml_filezilla_pass(block: &str) -> Option<String> {
+/// Attributes and raw content of the FileZilla `<Pass>` tag; None if it is missing, self-closing or empty.
+fn xml_filezilla_pass_raw(block: &str) -> Option<(&str, &str)> {
     let (attrs, start) = if let Some(i) = block.find("<Pass>") {
         ("", i + "<Pass>".len())
     } else {
@@ -742,9 +777,12 @@ fn xml_filezilla_pass(block: &str) -> Option<String> {
     };
     let end = block[start..].find("</Pass>")?;
     let raw = &block[start..start + end];
-    if raw.is_empty() {
-        return None;
-    }
+    (!raw.is_empty()).then_some((attrs, raw))
+}
+
+/// Decodes the FileZilla `<Pass>` tag: `encoding="base64"` or plain text; `crypt` (master password) is skipped.
+fn xml_filezilla_pass(block: &str) -> Option<String> {
+    let (attrs, raw) = xml_filezilla_pass_raw(block)?;
     let decoded = match xml_attr(attrs, "encoding") {
         Some(enc) if enc.eq_ignore_ascii_case("base64") => decode_base64_str(raw)?,
         Some(enc) if enc.eq_ignore_ascii_case("plain") => unescape_xml(raw),
@@ -754,15 +792,10 @@ fn xml_filezilla_pass(block: &str) -> Option<String> {
     (!decoded.is_empty()).then_some(decoded)
 }
 
-/// `encoding="crypt"`: the password is encrypted with the FileZilla master password and is not imported.
+/// A non-empty `encoding="crypt"` password: encrypted with the FileZilla master password and not imported.
 fn xml_filezilla_pass_locked(block: &str) -> bool {
-    block
-        .find("<Pass ")
-        .and_then(|i| {
-            let attrs = &block[i + "<Pass ".len()..];
-            attrs.find('>').map(|gt| &attrs[..gt])
-        })
-        .and_then(|attrs| xml_attr(attrs, "encoding"))
+    xml_filezilla_pass_raw(block)
+        .and_then(|(attrs, _)| xml_attr(attrs, "encoding"))
         .is_some_and(|enc| enc.eq_ignore_ascii_case("crypt"))
 }
 
@@ -842,21 +875,24 @@ pub fn parse_filezilla_xml(text: &str) -> ImportResult {
                 Some("3") => (Protocol::Ftps, 990),
                 Some("0") | Some("4") => (Protocol::Ftpes, 21),
                 other => {
-                    skipped.push(match other {
-                        Some("2") => "HTTP",
-                        Some("5") => "HTTPS",
-                        Some("7") => "S3",
-                        Some("8") => "Storj",
-                        Some("9") => "WebDAV",
-                        _ => SKIP_UNSUPPORTED,
-                    });
+                    skip(
+                        &mut skipped,
+                        match other {
+                            Some("2") => "HTTP",
+                            Some("5") => "HTTPS",
+                            Some("7") => "S3",
+                            Some("8") => "Storj",
+                            Some("9") => "WebDAV",
+                            _ => SKIP_UNSUPPORTED,
+                        },
+                    );
                     continue;
                 }
             };
             let Some(host) =
                 xml_tag_text(block, "Host").filter(|h| !h.is_empty() && ssh::valid_host(h))
             else {
-                skipped.push(SKIP_INVALID_HOST);
+                skip(&mut skipped, SKIP_INVALID_HOST);
                 continue;
             };
             let port = xml_tag_text(block, "Port")
@@ -866,7 +902,7 @@ pub fn parse_filezilla_xml(text: &str) -> ImportResult {
             let name = xml_tag_text(block, "Name")
                 .filter(|n| !n.is_empty())
                 .unwrap_or_else(|| host.clone());
-            // Logontype: 0 = Anonymous, 1 = Normal, 5 = Key file.
+            // Logontype: 0 = Anonymous, 1 = Normal, 2 = Ask for password, 3 = Interactive, 5 = Key file.
             let logon = xml_tag_text(block, "Logontype");
             let (username, auth, key_path, password, password_locked) =
                 if logon.as_deref() == Some("0") {
@@ -888,8 +924,10 @@ pub fn parse_filezilla_xml(text: &str) -> ImportResult {
                     let password = (auth == AuthMethod::Password)
                         .then(|| xml_filezilla_pass(block))
                         .flatten();
-                    let password_locked =
-                        auth == AuthMethod::Password && xml_filezilla_pass_locked(block);
+                    // "Ask for password" / "Interactive" sites store no password, so there is nothing locked.
+                    let password_locked = auth == AuthMethod::Password
+                        && !matches!(logon.as_deref(), Some("2" | "3"))
+                        && xml_filezilla_pass_locked(block);
                     (username, auth, key_path, password, password_locked)
                 };
             let group_str: Vec<&str> = folders
@@ -951,6 +989,8 @@ pub fn parse_mobaxterm(text: &str, master_password: Option<&str>) -> ImportResul
     let mut skipped = Vec::new();
     let mut section = MobaSection::Other;
     let mut group: Option<String> = None;
+    // First session of the current Bookmarks section: a `.reg` export may list SubRep after the sessions.
+    let mut section_start = 0;
     let mut passwords: HashMap<String, Zeroizing<String>> = HashMap::new();
     let mut credentials: HashMap<String, (String, Zeroizing<String>)> = HashMap::new();
     let master = master_password.filter(|s| !s.is_empty());
@@ -968,6 +1008,7 @@ pub fn parse_mobaxterm(text: &str, master_password: Option<&str>) -> ImportResul
                     .is_some_and(|p| p.eq_ignore_ascii_case("Bookmarks_"));
             section = if is_bookmarks {
                 group = None;
+                section_start = out.len();
                 MobaSection::Bookmarks
             } else if sec.eq_ignore_ascii_case("Passwords") {
                 MobaSection::Passwords
@@ -1019,6 +1060,9 @@ pub fn parse_mobaxterm(text: &str, master_password: Option<&str>) -> ImportResul
             let clean = val.replace('\\', "/");
             let trimmed = clean.trim_matches('/').trim();
             group = (!trimmed.is_empty()).then(|| trimmed.to_string());
+            for (h, _) in &mut out[section_start..] {
+                h.group.clone_from(&group);
+            }
             continue;
         }
         if key.eq_ignore_ascii_case("ImgNum") || !val.starts_with('#') {
@@ -1041,36 +1085,41 @@ pub fn parse_mobaxterm(text: &str, master_password: Option<&str>) -> ImportResul
             "6" => ("ftp", Protocol::Ftp, 21),
             "7" => ("sftp", Protocol::Ssh, 22),
             other => {
-                skipped.push(match other {
-                    "2" => "Rsh",
-                    "3" => "XDMCP",
-                    "4" => "RDP",
-                    "5" => "VNC",
-                    "8" => "Serial",
-                    "9" => "File",
-                    "10" => "Shell",
-                    "11" => "Browser",
-                    "12" => "Mosh",
-                    "13" => "S3",
-                    "14" => "WSL",
-                    _ => SKIP_UNSUPPORTED,
-                });
+                skip(
+                    &mut skipped,
+                    match other {
+                        "2" => "Rsh",
+                        "3" => "XDMCP",
+                        "4" => "RDP",
+                        "5" => "VNC",
+                        "8" => "Serial",
+                        "9" => "File",
+                        "10" => "Shell",
+                        "11" => "Browser",
+                        "12" => "Mosh",
+                        "13" => "S3",
+                        "14" => "WSL",
+                        _ => SKIP_UNSUPPORTED,
+                    },
+                );
                 continue;
             }
         };
         let host = fields.get(1).map_or("", |h| h.trim());
-        if fields.len() < 4 || host.is_empty() || !ssh::valid_host(host) {
-            skipped.push(SKIP_INVALID_HOST);
+        if host.is_empty() || !ssh::valid_host(host) {
+            skip(&mut skipped, SKIP_INVALID_HOST);
             continue;
         }
-        let port = fields[2]
-            .trim()
-            .parse::<u16>()
-            .ok()
+        // Short lines (e.g. Telnet `#98#1%host%port`) leave the missing fields at their defaults.
+        let port = fields
+            .get(2)
+            .and_then(|p| p.trim().parse::<u16>().ok())
             .filter(|&p| p > 0)
             .unwrap_or(default_port);
         // `<default>` means MobaXterm's global default login: the profile asks for a username instead.
-        let username = Some(fields[3].trim())
+        let username = fields
+            .get(3)
+            .map(|u| u.trim())
             .filter(|u| !u.is_empty() && *u != "<default>")
             .map(ToString::to_string);
         // SSH: key at 14, gateway at 8-10, command at 7; SFTP: key at 9 (7 is the ASCII-mode flag).
@@ -1081,8 +1130,15 @@ pub fn parse_mobaxterm(text: &str, master_password: Option<&str>) -> ImportResul
             _ => None,
         };
         let (proxy_jump, startup_command) = if ssh_session {
+            let proxy_jump = match moba_gateway(&fields) {
+                Ok(pj) => pj,
+                Err(reason) => {
+                    skip(&mut skipped, reason);
+                    continue;
+                }
+            };
             (
-                moba_gateway(&fields),
+                proxy_jump,
                 fields
                     .get(7)
                     .map(|c| moba_unescape(c).trim().to_string())
@@ -1124,7 +1180,8 @@ pub fn parse_mobaxterm(text: &str, master_password: Option<&str>) -> ImportResul
 
     if !passwords.is_empty() || !credentials.is_empty() {
         for (h, proto) in &mut out {
-            if h.auth != AuthMethod::Password {
+            // Telnet profiles never store a password: do not decrypt one only to send it to the UI.
+            if h.auth != AuthMethod::Password || h.protocol == Protocol::Telnet {
                 continue;
             }
             let host_lc = h.host.to_ascii_lowercase();
@@ -1177,7 +1234,11 @@ pub fn parse_mobaxterm(text: &str, master_password: Option<&str>) -> ImportResul
 /// MobaXterm key paths store the `C` drive letter as `_CurrentDrive_`; flags (`0`/`-1`) and `_Std_` are not paths.
 fn moba_key_path(raw: Option<&str>) -> Option<String> {
     // shortcut: always restored as C (the documented meaning); a portable MobaXterm run from another drive would need that letter.
-    let path = raw?.trim().replace("_CurrentDrive_", "C");
+    let path = moba_unescape(raw?.trim());
+    let path = match path.strip_prefix("_CurrentDrive_") {
+        Some(rest) => format!("C{rest}"),
+        None => path,
+    };
     (!path.is_empty()
         && !matches!(path.as_str(), "_Std_" | "0" | "1" | "-1")
         && !crate::profiles::is_unc_path(&path))
@@ -1193,31 +1254,36 @@ fn moba_unescape(s: &str) -> String {
 }
 
 /// SSH gateway lists (host 8, port 9, user 10; hops separated by `__PIPE__`) as a ProxyJump value `user@host:port,...`.
-fn moba_gateway(fields: &[&str]) -> Option<String> {
+/// IPv6 hosts are bracketed (`[2001:db8::1]:22`); an invalid gateway host rejects the session.
+fn moba_gateway(fields: &[&str]) -> Result<Option<String>, &'static str> {
     let list = |i: usize| -> Vec<&str> {
         fields
             .get(i)
             .map_or(Vec::new(), |s| s.split("__PIPE__").map(str::trim).collect())
     };
     let (hosts, ports, users) = (list(8), list(9), list(10));
-    let hops: Vec<String> = hosts
-        .iter()
-        .enumerate()
-        .filter(|(_, h)| !h.is_empty())
-        .map(|(i, h)| {
-            let user = users
-                .get(i)
-                .filter(|u| !u.is_empty() && **u != "<default>")
-                .map_or(String::new(), |u| format!("{u}@"));
-            let port = ports
-                .get(i)
-                .and_then(|p| p.parse::<u16>().ok())
-                .filter(|&p| p > 0)
-                .map_or(String::new(), |p| format!(":{p}"));
-            format!("{user}{h}{port}")
-        })
-        .collect();
-    (!hops.is_empty()).then(|| hops.join(","))
+    let mut hops = Vec::new();
+    for (i, h) in hosts.iter().enumerate().filter(|(_, h)| !h.is_empty()) {
+        if !ssh::valid_host(h) {
+            return Err(SKIP_INVALID_HOST);
+        }
+        let user = users
+            .get(i)
+            .filter(|u| !u.is_empty() && **u != "<default>")
+            .map_or(String::new(), |u| format!("{u}@"));
+        let port = ports
+            .get(i)
+            .and_then(|p| p.parse::<u16>().ok())
+            .filter(|&p| p > 0)
+            .map_or(String::new(), |p| format!(":{p}"));
+        let host = if h.contains(':') {
+            format!("[{h}]")
+        } else {
+            h.to_string()
+        };
+        hops.push(format!("{user}{host}{port}"));
+    }
+    Ok((!hops.is_empty()).then(|| hops.join(",")))
 }
 
 fn percent_decode(s: &str) -> String {
@@ -1380,6 +1446,8 @@ fn decrypt_winscp_password(hex_pw: &str, username: &str, hostname: &str) -> Opti
     if plain.len() != len {
         return None;
     }
+    // Validate the borrowed bytes first: a from_utf8 error must not drop the bytes without zeroing them.
+    std::str::from_utf8(&plain).ok()?;
     let plain_str = Zeroizing::new(String::from_utf8(std::mem::take(&mut *plain)).ok()?);
     let result = if flag == PW_FLAG {
         let key = format!("{username}{hostname}");
@@ -1475,7 +1543,7 @@ pub fn parse_winscp_ini(text: &str) -> ImportResult {
         {
             match sess.into_host() {
                 Ok(host) => out.hosts.push(host),
-                Err(reason) => out.skipped.push(reason),
+                Err(reason) => skip(&mut out.skipped, reason),
             }
         }
     };
@@ -1560,7 +1628,7 @@ pub fn parse_putty_reg(text: &str) -> ImportResult {
         {
             match sess.into_host() {
                 Ok(host) => out.hosts.push(host),
-                Err(reason) => out.skipped.push(reason),
+                Err(reason) => skip(&mut out.skipped, reason),
             }
         }
     };
@@ -2063,11 +2131,115 @@ ignored=#109#0%ignored.example.com%22%root%\r\n";
         let fields: Vec<&str> = "0%h%22%u%%-1%-1%%b1__PIPE__b2%22__PIPE__%alice__PIPE__"
             .split('%')
             .collect();
-        assert_eq!(moba_gateway(&fields).as_deref(), Some("alice@b1:22,b2"));
+        assert_eq!(moba_gateway(&fields), Ok(Some("alice@b1:22,b2".into())));
         assert_eq!(
             moba_gateway(&["0", "h", "22", "u", "", "", "", "", ""]),
-            None
+            Ok(None)
         );
+        // IPv6 gateways are bracketed so the port stays separable; an invalid gateway host skips the session.
+        let v6 = [
+            "0",
+            "h",
+            "22",
+            "u",
+            "",
+            "",
+            "",
+            "",
+            "2001:db8::1__PIPE__2001:db8::2",
+            "2222",
+            "alice",
+        ];
+        assert_eq!(
+            moba_gateway(&v6),
+            Ok(Some("alice@[2001:db8::1]:2222,[2001:db8::2]".into()))
+        );
+        let res = parse_mobaxterm(
+            "[Bookmarks]\nbad=#109#0%192.0.2.30%22%u%%-1%-1%%bad host%22%alice#MobaFont\n",
+            None,
+        );
+        assert!(res.hosts.is_empty());
+        assert_eq!(res.skipped, [SKIP_INVALID_HOST]);
+    }
+
+    #[test]
+    fn mobaxterm_short_lines_late_subrep_and_key_path_escapes() {
+        let master = "Synthetic-Master-3";
+        let pw = encrypt_moba(master, "telnet-secret");
+        // A .reg export can list SubRep after the sessions of its key; a 3-field Telnet line is still a session.
+        let ini = format!(
+            "[Bookmarks_1]\n\
+router=#98#1%192.0.2.41%2323#MobaFont\n\
+box=#140#7%192.0.2.42%22%alice%-1%0%%-1%0%_CurrentDrive_:\\keys\\a__PERCENT__b_CurrentDrive_.ppk#MobaFont\n\
+SubRep=Lab\\Net\n\
+[Bookmarks_2]\n\
+other=#109#0%192.0.2.43%22%bob#MobaFont\n\
+[Passwords]\n\
+192.0.2.41={pw}\n"
+        );
+        let hosts = parse_mobaxterm(&ini, Some(master)).hosts;
+        let summary: Vec<_> = hosts
+            .iter()
+            .map(|h| (h.name.as_str(), h.group.as_deref(), h.port, h.protocol))
+            .collect();
+        assert_eq!(
+            summary,
+            [
+                ("router", Some("Lab/Net"), 2323, Protocol::Telnet),
+                ("box", Some("Lab/Net"), 22, Protocol::Ssh),
+                ("other", None, 22, Protocol::Ssh),
+            ]
+        );
+        // Telnet profiles store no password, so none is decrypted for them.
+        assert_eq!(hosts[0].password, None);
+        // Only the leading `_CurrentDrive_` is the drive; escapes are decoded.
+        assert_eq!(
+            hosts[1].key_path.as_deref(),
+            Some(r"C:\keys\a%b_CurrentDrive_.ppk")
+        );
+    }
+
+    #[test]
+    fn imported_host_debug_redacts_password() {
+        let mut h = parse_mobaxterm("[Bookmarks]\nweb=#109#0%192.0.2.1%22%root#MobaFont\n", None)
+            .hosts
+            .remove(0);
+        h.password = Some("hunter2-secret".into());
+        let dbg = format!("{h:?}");
+        assert!(!dbg.contains("hunter2-secret"));
+        assert!(dbg.contains("<redacted>"));
+    }
+
+    #[test]
+    fn skipped_list_is_capped() {
+        let mut ini = String::from("[Bookmarks]\n");
+        for i in 0..MAX_HOSTS + 10 {
+            ini.push_str(&format!("rdp{i}=#91#4%192.0.2.9%3389%u#MobaFont\n"));
+        }
+        assert_eq!(parse_mobaxterm(&ini, None).skipped.len(), MAX_HOSTS);
+    }
+
+    #[test]
+    fn filezilla_locked_only_for_a_stored_crypt_password() {
+        let site = |pass: &str, logon: &str| {
+            parse_filezilla_xml(&format!(
+                "<Server><Host>192.0.2.7</Host><Protocol>1</Protocol><User>alice</User>\
+<Logontype>{logon}</Logontype>{pass}</Server>"
+            ))
+            .hosts[0]
+                .password_locked
+        };
+        assert!(site(r#"<Pass encoding="crypt" pubkey="k">abc</Pass>"#, "1"));
+        assert!(!site(r#"<Pass encoding="crypt"/>"#, "1"));
+        assert!(!site(r#"<Pass encoding="crypt"></Pass>"#, "1"));
+        assert!(!site(
+            r#"<Pass encoding="crypt" pubkey="k">abc</Pass>"#,
+            "2"
+        ));
+        assert!(!site(
+            r#"<Pass encoding="crypt" pubkey="k">abc</Pass>"#,
+            "3"
+        ));
     }
 
     #[test]
@@ -2156,9 +2328,12 @@ root=hijack:{pw2}\r\n"
     fn mobaxterm_ansi_ini_and_section_case() {
         let mut ini = b"[bookmarks]\r\n".to_vec();
         ini.extend_from_slice(b"Server \xc7 \x80=#109#0%h.example.com%22%u%%-1%-1#MobaFont\r\n");
-        let hosts = parse_mobaxterm(&decode_ini_bytes(ini), None).hosts;
+        // decode_cp1252 directly: on Windows decode_ini_bytes uses the machine's ANSI code page, which may not be 1252.
+        let hosts = parse_mobaxterm(&decode_cp1252(&ini), None).hosts;
         assert_eq!(hosts.len(), 1);
         assert_eq!(hosts[0].name, "Server Ç €");
+        #[cfg(not(windows))]
+        assert_eq!(decode_ini_bytes(ini.clone()), decode_cp1252(&ini));
         assert_eq!(decode_ini_bytes("ğ".as_bytes().to_vec()), "ğ");
     }
 
@@ -2170,6 +2345,8 @@ root=hijack:{pw2}\r\n"
         assert_eq!(decode_code_page(bytes, 1254).as_deref(), Some("Şube Ğİı"));
         assert_eq!(decode_code_page(b"", CP_ACP).as_deref(), Some(""));
         assert_eq!(decode_code_page(b"plain", CP_ACP).as_deref(), Some("plain"));
+        // Not valid UTF-8: with a UTF-8 ANSI code page this must fail (falling back to cp1252), not yield U+FFFD.
+        assert_eq!(decode_code_page(b"Server \xc7 \x80", 65001), None);
     }
 
     fn utf16le_with_bom(s: &str) -> Vec<u8> {
@@ -2357,6 +2534,10 @@ End of search: 6 match(es) found.\r\n";
         assert_eq!(
             import_putty("relative.reg".into()).await,
             Err("err.fs.absolute".into())
+        );
+        assert_eq!(
+            import_putty(r"\\fileserver\share\putty.reg".into()).await,
+            Err("err.fs.invalidPath".into())
         );
     }
 

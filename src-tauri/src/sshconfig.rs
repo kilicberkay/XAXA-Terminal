@@ -7,6 +7,8 @@ use tauri::{AppHandle, Manager};
 use crate::types::CmdResult;
 
 const MAX_INCLUDE_DEPTH: usize = 5;
+/// Each alias is resolved against every block: the cap keeps a huge config from costing quadratic time.
+const MAX_ALIASES: usize = 2000;
 
 #[derive(Serialize, Clone, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -83,21 +85,19 @@ fn parse_config(text: &str, home: &Path, self_path: Option<PathBuf>) -> Vec<SshC
         included: 0,
     };
     p.parse(text, &[], 0);
-    let mut seen: Vec<&str> = Vec::new();
+    // OpenSSH name comparison is case-insensitive (see wildcard); aliases contain no wildcards.
+    let mut seen = std::collections::HashSet::new();
     p.aliases
         .iter()
-        .filter(|a| {
-            // OpenSSH name comparison is case-insensitive (see wildcard).
-            let new = !seen.iter().any(|s| wildcard(s, a));
-            seen.push(a.as_str());
-            new
-        })
+        .filter(|a| seen.insert(a.to_lowercase()))
         .filter_map(|a| p.resolve(a))
         .collect()
 }
 
 impl Parser<'_> {
     fn parse(&mut self, text: &str, outer: &[Vec<String>], depth: usize) {
+        // A UTF-8 BOM would otherwise glue onto the first keyword and drop the first Host line.
+        let text = text.strip_prefix('\u{feff}').unwrap_or(text);
         self.blocks.push(Block {
             conds: outer.to_vec(),
             opts: Vec::new(),
@@ -112,10 +112,12 @@ impl Parser<'_> {
                 "host" => {
                     skip = false;
                     // In an Include inside Host, only names that also match the outer block are real entries.
+                    let room = MAX_ALIASES.saturating_sub(self.aliases.len());
                     self.aliases.extend(
                         args.iter()
                             .filter(|a| !a.contains(['*', '?', '!']))
                             .filter(|a| outer.iter().all(|c| host_matches(c, a)))
+                            .take(room)
                             .cloned(),
                     );
                     let mut conds = outer.to_vec();
@@ -192,6 +194,10 @@ impl Parser<'_> {
         } else {
             self.home.join(".ssh").join(path)
         };
+        // Reading a UNC path makes Windows authenticate to that server (NTLM hash leak).
+        if crate::profiles::is_unc_path(&path.to_string_lossy()) {
+            return Vec::new();
+        }
         let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
             return Vec::new();
         };
@@ -246,6 +252,9 @@ impl Parser<'_> {
                     .join("%")
             },
         );
+        if !crate::ssh::valid_host(&host) {
+            return None;
+        }
         let port = match get("port") {
             None => 22,
             Some(p) => p.parse::<u16>().ok().filter(|p| *p > 0)?,
@@ -258,8 +267,8 @@ impl Parser<'_> {
         };
         let key_path = get("identityfile")
             .filter(|f| !f.eq_ignore_ascii_case("none"))
-            .map(|f| expand_tilde(&f, self.home).to_string_lossy().into_owned())
-            // OpenSSH tokens; a path with an unknown token is not imported.
+            // OpenSSH tokens; a path with an unknown token is not imported. Expanded before `~`, so a `%` in
+            // the home path is not read as a token.
             .and_then(|f| {
                 expand_tokens(&f, |t| match t {
                     'd' => Some(self.home.to_string_lossy().into_owned()),
@@ -270,7 +279,10 @@ impl Parser<'_> {
                     'u' => local_user(),
                     _ => None,
                 })
-            });
+            })
+            .map(|f| expand_tilde(&f, self.home).to_string_lossy().into_owned())
+            // Reading a UNC key path makes Windows authenticate to that server (NTLM hash leak).
+            .filter(|f| !crate::profiles::is_unc_path(f));
         let proxy_jump = get("proxyjump").filter(|v| !v.eq_ignore_ascii_case("none"));
         Some(SshConfigHost {
             alias: alias.to_string(),
@@ -801,5 +813,36 @@ Host *
             serde_json::to_value(h).unwrap(),
             serde_json::json!({"alias": "a", "host": "h", "port": 22, "username": null, "keyPath": "k", "proxyJump": "b"})
         );
+    }
+
+    #[test]
+    fn bom_unc_invalid_host_and_token_order() {
+        // The BOM must not swallow the first Host line (its options would leak into the global block).
+        let list = parse("\u{feff}Host first\n  Port 2022\nHost second\n");
+        assert_eq!(aliases(&list), ["first", "second"]);
+        assert_eq!(by_alias(&list, "second").port, 22);
+
+        let list = parse(
+            "Host unc\n  IdentityFile \\\\fileserver\\share\\id\n\
+Host bad\n  HostName \"bad host\"\nHost ok\n",
+        );
+        assert_eq!(aliases(&list), ["unc", "ok"]);
+        assert_eq!(by_alias(&list, "unc").key_path, None);
+
+        // A `%` in the home path is not taken for a token.
+        let home = Path::new("/home/100%done");
+        let list = parse_config("Host t\n  IdentityFile ~/.ssh/%n_key\n", home, None);
+        assert_eq!(
+            by_alias(&list, "t").key_path,
+            Some(home.join(".ssh/t_key").to_string_lossy().into_owned())
+        );
+    }
+
+    #[test]
+    fn alias_count_is_capped() {
+        let text: String = (0..MAX_ALIASES + 50)
+            .map(|i| format!("Host h{i}\n"))
+            .collect();
+        assert_eq!(parse(&text).len(), MAX_ALIASES);
     }
 }
