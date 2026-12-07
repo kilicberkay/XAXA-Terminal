@@ -380,11 +380,9 @@ describe("App", () => {
       expect(key({ key: "{", code: "Digit7", ctrlKey: true, altKey: true }, inner).defaultPrevented).toBe(false);
       expect(key({ key: "2", code: "Digit2", ctrlKey: true, altKey: true }, inner).defaultPrevented).toBe(true);
       expect(app.activeId).toBe("t2");
-      // Alt+digit works on every layout: the physical key decides, whatever character e.key reports
-      expect(key({ key: "¡", code: "Digit1", altKey: true }, inner).defaultPrevented).toBe(true);
-      expect(app.activeId).toBe("t1");
-      expect(key({ key: "!", code: "Digit2", altKey: true, shiftKey: true }, inner).defaultPrevented).toBe(false);
-      expect(app.activeId).toBe("t1");
+      // Alt+digit stays with the program in the terminal (tmux, herdr, readline use it)
+      expect(key({ key: "1", code: "Digit1", altKey: true }, inner).defaultPrevented).toBe(false);
+      expect(app.activeId).toBe("t2");
     } finally {
       xterm.remove();
     }

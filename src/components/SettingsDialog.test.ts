@@ -369,7 +369,7 @@ describe("SettingsDialog", () => {
         ["Ctrl+Shift+C / Ctrl+Shift+V", "Copy / paste (or right-click)"],
         ["Ctrl+Shift+F", "Search in terminal"],
         ["Ctrl+Wheel", "Zoom in / out / reset font size"],
-        ["Ctrl+1..9 / Ctrl+Alt+1..9 / Alt+1..9", "Switch to tab 1–9"],
+        ["Ctrl+1..9 / Ctrl+Alt+1..9", "Switch to tab 1–9"],
         ["Ctrl+K", "Quick connect / command palette"],
         ["Ctrl+S", "Save file"],
       ]),

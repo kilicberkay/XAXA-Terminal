@@ -122,16 +122,6 @@
       return;
     }
 
-    // Alt+1..9: tab by physical key on every layout (on Turkish Q Windows turns Ctrl+Alt+digit into AltGr characters).
-    // Not on macOS, where Option+digit types characters.
-    if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && !isMac && /^Digit[1-9]$/.test(e.code) && !e.getModifierState?.("AltGraph")) {
-      if (document.querySelector('dialog[open], [role="alertdialog"][aria-modal="true"]')) return;
-      switchTab(e.code);
-      e.preventDefault();
-      e.stopPropagation();
-      return;
-    }
-
     // Ctrl+Alt+Arrow: focus between split panes; Ctrl+Alt+1..9: tab (in the terminal Ctrl+1..9 are control characters)
     if (e.ctrlKey && e.altKey && !e.metaKey && !e.shiftKey) {
       if (document.querySelector('dialog[open], [role="alertdialog"][aria-modal="true"]')) return;
