@@ -38,8 +38,9 @@
   import { WebglAddon } from "@xterm/addon-webgl";
   import { WebLinksAddon } from "@xterm/addon-web-links";
   import { Unicode11Addon } from "@xterm/addon-unicode11";
-  import { api, folderPolicies, onSessionLogError, type FileEntry, type FolderPolicy } from "../lib/api";
+  import { api, onSessionLogError, type FileEntry, type FolderPolicy } from "../lib/api";
   import { notifyBell, notifyCommandDone } from "../lib/notify";
+  import { enqueue, transfers } from "../lib/transfers.svelte";
   import {
     app,
     cancelReconnect,
@@ -76,7 +77,7 @@
   import { errorText, toast } from "../lib/toast.svelte";
   import ContextMenu, { type MenuItem } from "./ContextMenu.svelte";
   import { decide, type Decision, type Source } from "./FileManager.svelte";
-  import { baseName, joinPath, parentPath } from "./fm/util";
+  import { baseName, isSafeName, joinPath, parentPath } from "./fm/util";
   import { launchItems } from "./launchItems";
   import Icon from "./Icon.svelte";
   import Modal from "./Modal.svelte";
@@ -453,43 +454,59 @@
     cur?.resolve({ policy, all: cur.all });
   }
 
+  // Drops are handled one after another: a second drop must not replace the first one's open conflict question
+  let dropChain = Promise.resolve();
+  function queueDrop(paths: string[]): void {
+    dropChain = dropChain.then(() => uploadDropped(paths)).catch((e) => {
+      if (!disposed) toast(errorText(e), "error");
+    });
+  }
+
+  /** Decides each dropped item's target name, then hands the uploads to the transfer queue (progress, cancel, quit guard) */
   async function uploadDropped(paths: string[]): Promise<void> {
     const connId = paneConnId(tab, pane);
-    if (!connId || app.connections[connId]?.status !== "connected" || !paths.length) return;
+    if (disposed || !connId || app.connections[connId]?.status !== "connected" || !paths.length) return;
     let dir: string;
     let existing: Map<string, FileEntry>;
     try {
       dir = pane.cwd || (await api.sftpHome(connId));
       existing = new Map((await api.sftpList(connId, dir)).map((e) => [e.name, e]));
     } catch (e) {
-      toast(errorText(e), "error");
+      if (!disposed) toast(errorText(e), "error");
       return;
     }
-    const total = paths.length;
-    toast(
-      total === 1
-        ? t("terminal.uploadingFile", { name: baseName(paths[0]), dir })
-        : t("terminal.uploadingFiles", { count: total, dir }),
-      "info",
-    );
-    let ok = 0;
+    // Names chosen earlier in this drop or still waiting in the queue for this folder are taken too,
+    // so a dropped "a (1).txt" does not overwrite the "a (1).txt" another item was just renamed to
+    const reserved = new Set(transfers.filter((job) =>
+      job.direction === "upload" && job.connId === connId &&
+      (job.status === "queued" || job.status === "running" || job.status === "paused") &&
+      joinPath(dir, baseName(job.to)) === job.to,
+    ).map((job) => baseName(job.to)));
+    const taken = new Set([...existing.keys(), ...reserved]);
     // Same-name items follow the file manager's overwrite rule (ask by default) instead of being replaced
-    const taken = new Set(existing.keys());
     let all: Exclude<OverwritePolicy, "ask"> | null = settings.overwritePolicy === "ask" ? null : settings.overwritePolicy;
+    const jobs: { from: string; name: string; resume: boolean; policy?: FolderPolicy }[] = [];
     for (const localPath of paths) {
       const name = baseName(localPath);
       if (!name) continue;
-      const dst = existing.get(name);
+      if (!isSafeName(name)) {
+        toast(t("fm.invalidNameSkipped", { name }), "error");
+        continue;
+      }
+      const dst: FileEntry | undefined = reserved.has(name)
+        ? { name, path: joinPath(dir, name), kind: "other", size: 0, mtime: null, perms: null }
+        : existing.get(name);
       let d: Decision = { action: "write", name, resume: false };
       let inner: FolderPolicy | undefined;
       if (dst) {
         const src = await localSource(localPath, name);
         let policy = all;
-        if (policy === null) {
+        if (policy === null && !disposed) {
           const r = await askDropConflict(name);
           policy = r.policy;
           if (r.all) all = r.policy;
         }
+        if (disposed || policy === null) return;
         // Folder onto a folder: merged, the rule applies to the files inside (as in the file manager)
         if (src.kind === "dir" && dst.kind === "dir" && policy !== "rename") {
           inner = policy === "resume" ? "overwrite" : policy;
@@ -498,24 +515,26 @@
       }
       if (d.action === "skip") continue;
       taken.add(d.name);
-      const transferId = crypto.randomUUID();
-      if (inner) folderPolicies.set(transferId, inner);
-      try {
-        await api.sftpUpload(connId, localPath, joinPath(dir, d.name), transferId, d.resume);
-        ok++;
-      } catch (e) {
-        toast(`${name}: ${errorText(e)}`, "error");
-      } finally {
-        folderPolicies.delete(transferId);
-      }
+      reserved.add(d.name);
+      jobs.push({ from: localPath, name: d.name, resume: d.resume, policy: inner });
     }
-    if (ok > 0) {
-      toast(
-        ok === 1
-          ? t("terminal.uploadedFile", { dir })
-          : t("terminal.uploadedFiles", { count: ok, dir }),
-        "success",
-      );
+    if (disposed || !jobs.length) return;
+    toast(
+      jobs.length === 1
+        ? t("terminal.uploadingFile", { name: jobs[0].name, dir })
+        : t("terminal.uploadingFiles", { count: jobs.length, dir }),
+      "info",
+    );
+    let left = jobs.length;
+    let ok = 0;
+    for (const j of jobs) {
+      const to = joinPath(dir, j.name);
+      const job = enqueue({ connId, direction: "upload", from: j.from, to, name: j.name, resume: j.resume, policy: j.policy }, () => {
+        if (job.status === "done") ok++;
+        // A retried failure calls back again: left is then below 0 and nothing more is shown
+        if (--left === 0 && ok > 0)
+          toast(ok === 1 ? t("terminal.uploadedFile", { dir }) : t("terminal.uploadedFiles", { count: ok, dir }), "success");
+      });
     }
   }
 
@@ -951,7 +970,7 @@
           if (p.type === "drop") {
             dragOver = false;
             if (!p.paths.length) return;
-            if (isOverPane(p.position)) void uploadDropped(p.paths);
+            if (isOverPane(p.position)) queueDrop(p.paths);
           }
         })
         .then(

@@ -69,7 +69,7 @@
   import { getCurrentWebview } from "@tauri-apps/api/webview";
   import { open as openDialog } from "@tauri-apps/plugin-dialog";
   import { onDestroy, onMount, untrack } from "svelte";
-  import { api, folderPolicies, type FolderPolicy } from "../lib/api";
+  import { api, type FolderPolicy } from "../lib/api";
   import { app } from "../lib/app.svelte";
   import { fmtDate, locale, rich, t } from "../lib/i18n.svelte";
   import { settings } from "../lib/settings.svelte";
@@ -79,7 +79,7 @@
   import ExternalEditList from "./fm/ExternalEditList.svelte";
   import FilePane from "./fm/FilePane.svelte";
   import TransferList from "./fm/TransferList.svelte";
-  import { baseName, formatSize, isSafeName, isWinPath, joinPath, parentPath, relativeParts } from "./fm/util";
+  import { baseName, caseInsensitiveLocal, formatSize, isSafeName, isWinPath, joinPath, parentPath, relativeParts } from "./fm/util";
   import Icon from "./Icon.svelte";
   import Modal from "./Modal.svelte";
 
@@ -337,8 +337,8 @@
     if (destroyed || !sources.length) return;
     if (isFtp && direction === "remote") return;
     if (!targetDir) return toast(t("fm.noTargetDir"), "error");
-    // Windows file names are case-insensitive: "Config.yml" collides with "config.yml" in a local target folder
-    const fold = direction === "download" && isWinPath(targetDir) ? (name: string) => name.toLowerCase() : (name: string) => name;
+    // Windows/macOS file names are case-insensitive: "Config.yml" collides with "config.yml" in a local target folder
+    const fold = direction === "download" && caseInsensitiveLocal(targetDir) ? (name: string) => name.toLowerCase() : (name: string) => name;
     let existing: Map<string, FileEntry>;
     try {
       const list =
@@ -390,22 +390,20 @@
       reserved.add(fold(d.name));
       const destPath = joinPath(targetDir, d.name);
       // FTP does not support resume: on "Resume" the file is rewritten from the start
-      const job = enqueue(
+      enqueue(
         {
           connId,
           direction,
           from: s.path,
           to: destPath,
           name: d.name,
-          ...(isFtp ? { ftp: true, policy: inner ?? "overwrite", resume: false } : { resume: d.resume }),
+          ...(isFtp ? { ftp: true, policy: inner ?? "overwrite", resume: false } : { resume: d.resume, policy: inner }),
         },
         () => {
           if (!destroyed) (direction === "upload" ? remotePane : localPane)?.refresh();
         },
         held,
       );
-      // The SFTP queue sends the command on the next microtask, so the rule is stored before that
-      if (inner && !isFtp) folderPolicies.set(job.id, inner);
     }
   }
 

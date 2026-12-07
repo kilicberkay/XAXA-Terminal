@@ -1,6 +1,7 @@
 // SFTP/FTP transfer queue: at most settings.transferParallel transfers run at once (one per connection for FTP);
 // progress comes from the transfer-progress event.
 import { untrack } from "svelte";
+import { caseInsensitiveLocal } from "../components/fm/util";
 import { api, onTransferProgress, type FtpConflict } from "./api";
 import { t as tr } from "./i18n.svelte";
 import { notifyTransfer } from "./notify";
@@ -33,7 +34,7 @@ export interface Transfer {
   resume: boolean;
   /** FTP transfer: no resume (a paused one restarts from scratch), one transfer per connection */
   ftp?: boolean;
-  /** Rule applied to existing files in an FTP folder transfer */
+  /** Rule applied to existing files inside a folder transfer onto an existing folder */
   policy?: FtpConflict;
 }
 
@@ -53,6 +54,12 @@ const cancelRequested = new Set<string>();
 const pauseRequested = new Set<string>();
 /** Paused by a disconnect, not by the user: resumed when the connection comes back (rebindConnTransfers) */
 const autoPaused = new Set<string>();
+/** Connections that dropped and have not been rebound yet: their transfers must not resume */
+const deadConns = new Set<string>();
+/** When a transfer failed: one that failed just before its connection's close event is paused instead */
+const failedAt = new Map<string, number>();
+/** A socket error may reach a transfer this long before the connection's close event */
+const CLOSE_GRACE_MS = 10_000;
 let listening: Promise<unknown> | null = null;
 
 let parallel = settings.transferParallel;
@@ -108,9 +115,11 @@ export function enqueue(
   return transfers[index];
 }
 
-/** Target file identity: local path for downloads, otherwise target connection + remote path */
+/** Target file identity: local path for downloads (case-folded where the file system is), otherwise target connection + remote path */
 const destKey = (t: Transfer): string =>
-  t.direction === "download" ? `local:${t.to}` : `${t.direction === "remote" ? t.dstConnId : t.connId}:${t.to}`;
+  t.direction === "download"
+    ? `local:${caseInsensitiveLocal(t.to) ? t.to.toLowerCase() : t.to}`
+    : `${t.direction === "remote" ? t.dstConnId : t.connId}:${t.to}`;
 
 /** Whether the transfer uses this connection as source or target */
 const usesConn = (t: Transfer, connId: string): boolean => t.connId === connId || t.dstConnId === connId;
@@ -141,8 +150,11 @@ function pump(): void {
 async function run(t: Transfer): Promise<void> {
   t.status = "running";
   t.startedAt = Date.now();
+  // FTP has no resume: a paused/retried FTP transfer starts from 0 again
+  if (t.ftp) t.done = 0;
   t.resumedDone = t.done;
   t.error = null;
+  failedAt.delete(t.id);
   try {
     await listenProgress();
     if (t.ftp) {
@@ -150,13 +162,13 @@ async function run(t: Transfer): Promise<void> {
       if (t.direction === "upload") await api.ftpUpload(t.connId, t.from, t.to, t.id, policy);
       else await api.ftpDownload(t.connId, t.from, t.to, t.id, policy);
     }
-    else if (t.direction === "upload") await api.sftpUpload(t.connId, t.from, t.to, t.id, t.resume);
+    else if (t.direction === "upload") await api.sftpUpload(t.connId, t.from, t.to, t.id, t.resume, t.policy);
     else if (t.direction === "remote") {
       // A remote copy without a target connection must not fall back to a download
       if (!t.dstConnId) throw new Error("dstConnId missing");
       await api.sftpRemoteCopy(t.connId, t.from, t.dstConnId, t.to, t.id, t.resume);
     }
-    else await api.sftpDownload(t.connId, t.from, t.to, t.id, t.resume);
+    else await api.sftpDownload(t.connId, t.from, t.to, t.id, t.resume, t.policy);
     t.status = "done";
     if (t.total) t.done = t.total;
     notifyTransfer(t.name, tr("settings.notifyTransfer"));
@@ -170,12 +182,14 @@ async function run(t: Transfer): Promise<void> {
     } else {
       t.status = "error";
       t.error = errorText(e);
+      failedAt.set(t.id, Date.now());
       toast(tr("session.labeledError", { label: t.name, error: t.error }), "error");
     }
   } finally {
     // A partial file may be at the target after cancel/error too: refresh the listing anyway
     // A paused transfer still gets the completion callback when resumed
     if (t.status !== "paused") {
+      autoPaused.delete(t.id);
       record(t);
       onFinish.get(t.id)?.();
       if (t.status !== "error") onFinish.delete(t.id);
@@ -272,6 +286,8 @@ export function clearFinished(connId: string): void {
       // A failed transfer's partial file was kept for retry; it is deleted once removed from the list
       if (t.status === "error") discard(t.id);
       onFinish.delete(t.id);
+      autoPaused.delete(t.id);
+      failedAt.delete(t.id);
       transfers.splice(i, 1);
     }
   }
@@ -279,9 +295,18 @@ export function clearFinished(connId: string): void {
 
 /** On a temporary disconnect, stops non-running transfers without removing them; they can resume after reconnecting. */
 export function pauseConnTransfers(connId: string): void {
+  deadConns.add(connId);
+  const now = Date.now();
   for (const t of transfers) {
     if (!usesConn(t, connId)) continue;
-    if (t.status === "queued") {
+    if (t.status === "error" && now - (failedAt.get(t.id) ?? -Infinity) < CLOSE_GRACE_MS) {
+      // Failed by the same disconnect just before the close event arrived: resume it with the others
+      failedAt.delete(t.id);
+      t.status = "paused";
+      t.resume = true;
+      t.error = null;
+      autoPaused.add(t.id);
+    } else if (t.status === "queued") {
       t.status = "paused";
       t.error = null;
       autoPaused.add(t.id);
@@ -296,10 +321,13 @@ export function pauseConnTransfers(connId: string): void {
 
 /**
  * On reconnect, moves the old connection's waiting/paused transfers and history to the new connId and resumes the ones the
- * disconnect paused (ones the user paused stay paused).
+ * disconnect paused (ones the user paused stay paused). A server-to-server copy resumes only once both of its
+ * connections are back, and nothing resumes if the new connection drops while the backend rebind is in flight.
  * shortcut: a transfer whose pause is still pending here stays paused (Resume all); upgrade if that race shows up.
  */
 export function rebindConnTransfers(oldConnId: string, newConnId: string): void {
+  deadConns.delete(oldConnId);
+  deadConns.delete(newConnId);
   for (const t of transfers) {
     if (t.connId === oldConnId) t.connId = newConnId;
     if (t.dstConnId === oldConnId) t.dstConnId = newConnId;
@@ -312,17 +340,20 @@ export function rebindConnTransfers(oldConnId: string, newConnId: string): void 
     .catch(() => {})
     .then(() => {
       for (const t of transfers)
-        if (usesConn(t, newConnId) && t.status === "paused" && autoPaused.has(t.id)) resumeTransfer(t.id);
+        if (usesConn(t, newConnId) && t.status === "paused" && autoPaused.has(t.id) &&
+          !deadConns.has(t.connId) && !(t.dstConnId && deadConns.has(t.dstConnId))) resumeTransfer(t.id);
     });
 }
 
 /** Clears transfers and completion callbacks of a connection when it closes */
 export function dropConnTransfers(connId: string): void {
+  deadConns.delete(connId);
   for (let i = transfers.length - 1; i >= 0; i--) {
     const t = transfers[i];
     if (!usesConn(t, connId)) continue;
     onFinish.delete(t.id);
     autoPaused.delete(t.id);
+    failedAt.delete(t.id);
     if (t.status === "running") {
       // Running ones leave the list too: no UI is left to clean up the closed connection's list; run() finishes with its own copy
       cancelRequested.add(t.id);

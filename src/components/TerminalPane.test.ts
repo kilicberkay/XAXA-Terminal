@@ -1097,14 +1097,14 @@ describe("TerminalPane — dropping files onto an SSH terminal", () => {
     await flush();
     const tab = app.tabs.at(-1)!;
     app.activeId = tab.id;
-    render(TerminalPane, { tab, pane: tab.panes[0] });
+    const { unmount } = render(TerminalPane, { tab, pane: tab.panes[0] });
     await flush();
     const drop = async (paths: string[]) => {
       osDrop.cb!({ payload: { type: "drop", paths, position: { x: 10, y: 10 } } });
       await flush();
     };
     const uploads = () => ipc.argsOf("sftp_upload").map((a) => [a.localPath, a.remotePath]);
-    return { drop, uploads };
+    return { drop, uploads, unmount };
   }
 
   afterEach(() => {
@@ -1138,5 +1138,38 @@ describe("TerminalPane — dropping files onto an SSH terminal", () => {
     settings.overwritePolicy = "skip";
     await drop(["/home/alice/a.txt"]);
     expect(uploads()).toHaveLength(1);
+  });
+
+  it("a renamed item reserves its new name: a dropped item with that name is renamed too", async () => {
+    const { drop, uploads } = await mountDrop();
+    settings.overwritePolicy = "rename";
+    await drop(["/home/alice/a.txt", "/home/alice/a (1).txt"]);
+    expect(uploads()).toEqual([
+      ["/home/alice/a.txt", "/srv/a (1).txt"],
+      ["/home/alice/a (1).txt", "/srv/a (1) (1).txt"],
+    ]);
+  });
+
+  it("a second drop waits for the first one's question; nothing uploads and no toast shows when all are skipped", async () => {
+    const { uploads } = await mountDrop();
+    // Both arrive before the first one's question opens (the open dialog would reject a later drop)
+    const position = { x: 10, y: 10 };
+    osDrop.cb!({ payload: { type: "drop", paths: ["/home/alice/a.txt"], position } });
+    osDrop.cb!({ payload: { type: "drop", paths: ["/home/alice/new.txt"], position } });
+    await flush();
+    expect(screen.getByRole("dialog", { name: "File already exists" }).textContent).toContain("a.txt");
+    expect(uploads()).toEqual([]);
+    await fireEvent.click(screen.getByRole("button", { name: "Skip" }));
+    await flush(20);
+    expect(uploads()).toEqual([["/home/alice/new.txt", "/srv/new.txt"]]);
+    expect(toasts.map((x) => x.message)).toEqual(["Uploading new.txt…", "Uploaded to /srv"]);
+  });
+
+  it("closing the pane during the question uploads nothing from that drop", async () => {
+    const { drop, uploads, unmount } = await mountDrop();
+    await drop(["/home/alice/a.txt", "/home/alice/new.txt"]);
+    unmount();
+    await flush();
+    expect(uploads()).toEqual([]);
   });
 });
