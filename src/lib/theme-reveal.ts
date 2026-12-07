@@ -1,12 +1,12 @@
-// xaxa-panel'deki dalgalı tema geçişi (resources/js/core/theme.js): kenarı iki sinüsün toplamı olan bir çokgen,
-// yarıçap yavaş başlar, hızlanır ve yumuşak durur. View Transitions yoksa, hareket azaltılmışsa
-// veya düğme bilinmiyorsa tema anında değişir.
+// Wavy theme transition from xaxa-panel (resources/js/core/theme.js): a polygon whose edge is the sum of two sines,
+// the radius starts slow, speeds up and eases to a stop. Without View Transitions, with reduced motion
+// or with an unknown button, the theme changes instantly.
 const WAVE = { duration: 900, depth: 0.075, mainWaves: 6, sideWaves: 3, mainSpin: 7.5, sideSpin: -5, points: 144, frames: 48 };
 
 const easeInOutCubic = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2);
 
 function waveFrames(x: number, y: number, cover: number): Keyframe[] {
-  // Son karede dalga çukuru bile en uzak köşeyi geçer
+  // In the last frame even the wave trough passes the farthest corner
   const end = cover / (1 - WAVE.depth) + 2;
   const frames: Keyframe[] = [];
   for (let step = 0; step <= WAVE.frames; step++) {

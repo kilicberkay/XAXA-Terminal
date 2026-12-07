@@ -1,5 +1,5 @@
-// Rust backend ile IPC sözleşmesi. Komut adları ve alanlar src-tauri/src/*.rs ile birebir aynı olmalı.
-// Rust tarafı serde `rename_all = "camelCase"` kullanır; Tauri komut argümanları da camelCase gönderilir.
+// IPC contract with the Rust backend. Command names and fields must match src-tauri/src/*.rs exactly.
+// Rust uses serde `rename_all = "camelCase"`; Tauri command arguments are sent in camelCase too.
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 
@@ -24,35 +24,35 @@ export interface Profile {
   username: string;
   auth: AuthMethod;
   keyPath: string | null;
-  /** Bu sunucuya bu profil üzerinden atlanarak bağlanılır (ProxyJump). Atlama profilinin kendisi atlama kullanamaz. */
+  /** Connect to this server by jumping through this profile (ProxyJump). The jump profile itself can't use a jump. */
   jumpProfileId: string | null;
-  /** Ortam renk etiketi (red, amber, green, blue, purple) */
+  /** Environment color tag (red, amber, green, blue, purple) */
   color?: ProfileColor | null;
-  /** Kenar çubuğunda favorilere sabitli */
+  /** Pinned to favorites in the sidebar */
   favorite?: boolean;
-  /** Bağlanınca otomatik çalıştırılacak başlangıç komutu */
+  /** Startup command run automatically after connecting */
   startupCommand?: string | null;
-  /** Kayıtlı tüneller: bağlanınca otomatik başlatılır */
+  /** Saved tunnels: started automatically after connecting */
   tunnels?: ForwardSpec[];
-  /** SSH Agent Forwarding (-A): uzak sunucuda yerel SSH agent'ı kullan */
+  /** SSH Agent Forwarding (-A): use the local SSH agent on the remote server */
   forwardAgent?: boolean;
-  /** SSH keepalive aralığı (saniye): null/undefined = 30s varsayılan, 0 = kapalı, 5–3600 */
+  /** SSH keepalive interval (seconds): null/undefined = 30s default, 0 = off, 5–3600 */
   keepaliveSecs?: number | null;
-  /** Bağlantı protokolü (varsayılan: ssh) */
+  /** Connection protocol (default: ssh) */
   protocol?: Protocol;
-  /** SSH sertifika yolu (-cert.pub) */
+  /** SSH certificate path (-cert.pub) */
   certPath?: string | null;
-  /** SSH bağlantısı için HTTP CONNECT / SOCKS5 proxy */
+  /** HTTP CONNECT / SOCKS5 proxy for the SSH connection */
   proxy?: ProxyConfig | null;
-  /** SSH sıkıştırma (-C) */
+  /** SSH compression (-C) */
   compression?: boolean;
-  /** Kasada parola/passphrase kayıtlı mı (değerin kendisi hiçbir zaman frontend'e gelmez) */
+  /** Whether a password/passphrase is saved in the vault (the value itself never reaches the frontend) */
   hasSecret: boolean;
-  /** Kasada TOTP (2FA) sırrı kayıtlı mı */
+  /** Whether a TOTP (2FA) secret is saved in the vault */
   hasTotp?: boolean;
 }
 
-/** id boşsa yeni profil oluşturulur */
+/** A new profile is created if id is empty */
 export type ProfileInput = Omit<Profile, "hasSecret" | "hasTotp">;
 
 export interface ConnectRequest {
@@ -61,29 +61,29 @@ export interface ConnectRequest {
   username: string;
   auth: AuthMethod;
   keyPath: string | null;
-  /** Kayıtlı profil ise kasadaki parola araması/kaydı için */
+  /** For a saved profile: to look up/save the password in the vault */
   profileId: string | null;
-  /** Kullanıcının bu bağlantı için girdiği parola/passphrase; null ise kasaya bakılır */
+  /** Password/passphrase the user entered for this connection; if null the vault is checked */
   secret: string | null;
-  /** true ise başarılı girişten sonra secret kasaya kaydedilir (profileId gerekir) */
+  /** If true the secret is saved to the vault after a successful login (requires profileId) */
   saveSecret: boolean;
-  /** Atlama sunucusu profili (kasadan okunur); null = doğrudan bağlantı */
+  /** Jump host profile (read from the vault); null = direct connection */
   jumpProfileId: string | null;
-  /** Atlama sunucusu için kullanıcının girdiği parola/passphrase; null ise kasaya bakılır */
+  /** Password/passphrase the user entered for the jump host; if null the vault is checked */
   jumpSecret: string | null;
   /** SSH Agent Forwarding (-A) */
   forwardAgent?: boolean;
-  /** SSH keepalive aralığı (saniye) */
+  /** SSH keepalive interval (seconds) */
   keepaliveSecs?: number | null;
-  /** SSH sertifika yolu (-cert.pub) */
+  /** SSH certificate path (-cert.pub) */
   certPath?: string | null;
-  /** SSH bağlantısı için HTTP CONNECT / SOCKS5 proxy */
+  /** HTTP CONNECT / SOCKS5 proxy for the SSH connection */
   proxy?: ProxyConfig | null;
-  /** SSH sıkıştırma (-C) */
+  /** SSH compression (-C) */
   compression?: boolean;
 }
 
-/** FTP klasör aktarımında hedefte var olan dosyaya uygulanan kural */
+/** Rule applied to a file that already exists at the target in an FTP folder transfer */
 export type FtpConflict = "overwrite" | "newer" | "skip";
 
 export interface FtpConnectRequest {
@@ -101,7 +101,7 @@ export interface HostKeyInfo {
   host: string;
   port: number;
   algorithm: string;
-  /** SHA256:base64 biçimi (OpenSSH ile aynı) */
+  /** SHA256:base64 format (same as OpenSSH) */
   fingerprint: string;
 }
 
@@ -111,32 +111,32 @@ export type ConnectResult =
   | ({ status: "hostKeyChanged"; previousFingerprint: string } & HostKeyInfo)
   | { status: "needSecret"; kind: "password" | "passphrase"; hop: Hop }
   | { status: "authFailed"; message: string; hop: Hop }
-  /** 2FA / keyboard-interactive: sunucu soru soruyor (ör. "Verification code:"). Yanıt: sshAuthRespond(pendingId, …) */
+  /** 2FA / keyboard-interactive: the server asks a question (e.g. "Verification code:"). Answer: sshAuthRespond(pendingId, …) */
   | { status: "needInteractive"; pendingId: string; hop: Hop; name: string; instructions: string; prompts: InteractivePrompt[] };
 
 export interface InteractivePrompt {
   text: string;
-  /** false ise yanıt gizli girilir (parola/kod) */
+  /** If false the answer is entered hidden (password/code) */
   echo: boolean;
 }
 
-/** Kasadaki güvenilen sunucu anahtarı */
+/** Trusted server key in the vault */
 export interface KnownHost {
-  /** known_hosts biçimi: `host` veya `[host]:port` */
+  /** known_hosts format: `host` or `[host]:port` */
   host: string;
   algorithm: string;
   /** SHA256:… */
   fingerprint: string;
 }
 
-/** Hangi aşamada kullanıcıdan bilgi gerekiyor: atlama sunucusu mu hedef mi. Host anahtarı sonuçlarında host/port zaten aşamayı belirtir. */
+/** At which stage input is needed from the user: jump host or target. In host key results host/port already identify the stage. */
 export type Hop = "jump" | "target";
 
 export interface VaultStatus {
-  /** Kasa dosyası var mı (yoksa ilk kurulum ekranı) */
+  /** Whether the vault file exists (otherwise the first-run screen) */
   exists: boolean;
   unlocked: boolean;
-  /** Eski sürümden kalan şifresiz profiles.json var: kasa oluşturulunca içeri alınıp silinir */
+  /** An unencrypted profiles.json from an old version exists: imported and deleted once the vault is created */
   legacyProfiles: boolean;
 }
 
@@ -158,11 +158,11 @@ export interface Snippet {
 }
 
 export interface ShellInfo {
-  /** local_open bununla seçer; çoğu kabukta yolun kendisi */
+  /** local_open selects by this; the path itself for most shells */
   id: string;
   name: string;
   path: string;
-  /** Algılamadan gelen argümanlar (ör. WSL: -d <dağıtım>); webview değiştiremez */
+  /** Arguments from detection (e.g. WSL: -d <distro>); the webview can't change them */
   args: string[];
 }
 
@@ -173,9 +173,9 @@ export interface FileEntry {
   path: string;
   kind: EntryKind;
   size: number;
-  /** unix saniye */
+  /** unix seconds */
   mtime: number | null;
-  /** unix izin bitleri (ör. 0o755); bilinmiyorsa null */
+  /** unix permission bits (e.g. 0o755); null if unknown */
   perms: number | null;
 }
 
@@ -185,7 +185,7 @@ export interface ForwardSpec {
   kind: ForwardKind;
   bindHost: string;
   bindPort: number;
-  /** local ve remote yönlendirmede hedef; dynamic'te null */
+  /** target for local and remote forwarding; null for dynamic */
   destHost: string | null;
   destPort: number | null;
 }
@@ -196,7 +196,7 @@ export interface ActiveForward {
   spec: ForwardSpec;
 }
 
-// Olaylar (Rust `app.emit`)
+// Events (Rust `app.emit`)
 export interface TermExitEvent {
   termId: string;
   code: number | null;
@@ -213,7 +213,7 @@ export interface TransferProgressEvent {
   transferId: string;
   done: number;
   total: number;
-  /** o an aktarılan dosya (klasör aktarımında değişir) */
+  /** file being transferred right now (changes during a folder transfer) */
   current: string;
 }
 export interface ForwardClosedEvent {
@@ -229,7 +229,7 @@ export const onFtpClosed = (cb: (e: FtpClosedEvent) => void): Promise<UnlistenFn
   listen<FtpClosedEvent>("ftp-closed", (e) => cb(e.payload));
 export const onTransferProgress = (cb: (e: TransferProgressEvent) => void): Promise<UnlistenFn> =>
   listen<TransferProgressEvent>("transfer-progress", (e) => cb(e.payload));
-/** Klasör aktarımı taranırken bulunan dosya sayısı (toplam henüz bilinmez) */
+/** Number of files found while scanning a folder transfer (the total isn't known yet) */
 export interface TransferScanEvent {
   transferId: string;
   files: number;
@@ -237,16 +237,16 @@ export interface TransferScanEvent {
 export const onTransferScan = (cb: (e: TransferScanEvent) => void): Promise<UnlistenFn> =>
   listen<TransferScanEvent>("transfer-scan", (e) => cb(e.payload));
 
-/** Var olan klasöre klasör aktarımında içteki aynı adlı dosyalar için kural */
+/** Rule for same-named files inside when transferring a folder onto an existing folder */
 export type FolderPolicy = FtpConflict;
 /**
- * Aktarım kimliğine göre klasör kuralı. Kuyruk (transfers) çağrıyı kendi argümanlarıyla yapar;
- * kural buradan eklenir, böylece duraklat/sürdür/yeniden dene de aynı kuralı kullanır.
+ * Folder rule per transfer id. The queue (transfers) makes the call with its own arguments;
+ * the rule is added here, so pause/resume/retry use the same rule too.
  */
 export const folderPolicies = new Map<string, FolderPolicy>();
 export const onForwardClosed = (cb: (e: ForwardClosedEvent) => void): Promise<UnlistenFn> =>
   listen<ForwardClosedEvent>("forward-closed", (e) => cb(e.payload));
-/** Arka uç oturum kaydını yazamayıp bıraktı */
+/** The backend could not write the session recording and stopped */
 export interface SessionLogErrorEvent {
   termId: string;
   message: string;
@@ -254,18 +254,18 @@ export interface SessionLogErrorEvent {
 export const onSessionLogError = (cb: (e: SessionLogErrorEvent) => void): Promise<UnlistenFn> =>
   listen<SessionLogErrorEvent>("session-log-error", (e) => cb(e.payload));
 
-/** ~/.ssh/config içindeki joker karakter içermeyen bir Host girdisi */
+/** A Host entry in ~/.ssh/config without wildcard characters */
 export interface SshConfigHost {
   alias: string;
   host: string;
   port: number;
   username: string | null;
   keyPath: string | null;
-  /** Ham ProxyJump değeri (`[user@]host[:port]`, virgüllü çoklu atlama olabilir) */
+  /** Raw ProxyJump value (`[user@]host[:port]`, may be a comma-separated multi-jump) */
   proxyJump: string | null;
 }
 
-/** FileZilla / MobaXterm / PuTTY içe aktarım girdisi */
+/** FileZilla / MobaXterm / PuTTY import entry */
 export interface ImportedHost {
   name: string;
   group: string | null;
@@ -276,7 +276,7 @@ export interface ImportedHost {
   auth: AuthMethod;
   keyPath: string | null;
   password?: string | null;
-  /** Yalnız ssh config: ham ProxyJump değeri */
+  /** ssh config only: raw ProxyJump value */
   proxyJump?: string | null;
 }
 
@@ -287,24 +287,24 @@ export interface GeneratedKey {
   fingerprint: string;
 }
 
-/** Uzak Linux sunucu özeti; /proc yoksa ssh_stats hata döner */
+/** Remote Linux server summary; ssh_stats returns an error if there is no /proc */
 export interface ServerStats {
   hostname: string;
-  /** Önceki örneğe göre CPU kullanımı (%); ilk çağrıda null */
+  /** CPU usage (%) relative to the previous sample; null on the first call */
   cpu: number | null;
   cores: number;
   load1: number;
-  /** bayt */
+  /** bytes */
   memTotal: number;
   memUsed: number;
-  /** lo ve sanal arayüzler hariç ağ hızı, bayt/sn; ilk çağrıda veya sayaç sıfırlanınca null */
+  /** network speed excluding lo and virtual interfaces, bytes/s; null on the first call or when counters reset */
   netRx: number | null;
   netTx: number | null;
-  /** saniye */
+  /** seconds */
   uptime: number;
-  /** `who` oturumları, ada göre sıralı */
+  /** `who` sessions, sorted by name */
   users: { name: string; sessions: number }[];
-  /** gerçek dosya sistemleri ("/" önce, en çok 8), bayt */
+  /** real file systems ("/" first, at most 8), bytes */
   disks: { mount: string; total: number; used: number }[];
 }
 
@@ -325,13 +325,13 @@ export interface ExternalEditEvent {
   message: string | null;
 }
 
-/** Kasa kilitlendi (elle, süre dolunca veya başka bir pencereden) */
+/** The vault was locked (manually, on timeout or from another window) */
 export const onVaultLocked = (cb: () => void): Promise<UnlistenFn> => listen("vault-locked", () => cb());
 
 export const onExternalEdit = (cb: (e: ExternalEditEvent) => void): Promise<UnlistenFn> =>
   listen<ExternalEditEvent>("external-edit", (e) => cb(e.payload));
 
-/** Terminal çıktısı ham bayt olarak gelir (Channel<&[u8]> → ArrayBuffer) */
+/** Terminal output arrives as raw bytes (Channel<&[u8]> → ArrayBuffer) */
 export type TermOutput = (bytes: Uint8Array) => void;
 
 function outputChannel(onOutput: TermOutput): Channel<ArrayBuffer> {
@@ -341,41 +341,41 @@ function outputChannel(onOutput: TermOutput): Channel<ArrayBuffer> {
 }
 
 export const api = {
-  // Ana kasa: kilitliyken profil, parola, known_hosts ve komut gerektiren her komut "Kasa kilitli" hatası döner
+  // Master vault: while locked, every command that needs profiles, passwords, known_hosts or snippets returns a "vault locked" error
   vaultStatus: () => invoke<VaultStatus>("vault_status"),
-  /** İlk kurulum; en az 10 karakter. Eski profiles.json varsa içeri alır ve siler. Kasa açık döner. */
+  /** First-run setup; at least 10 characters. Imports and deletes an old profiles.json if present. Returns with the vault unlocked. */
   vaultCreate: (password: string) => invoke<void>("vault_create", { password }),
-  /** Yanlış parolada "Ana parola yanlış" (art arda denemelerde gecikme artar) */
+  /** "Wrong master password" on a wrong password (the delay grows with repeated attempts) */
   vaultUnlock: (password: string) => invoke<void>("vault_unlock", { password }),
-  /** OS anahtarlığında hatırlanan kasa anahtarıyla açar */
+  /** Unlocks with the vault key remembered in the OS keychain */
   vaultUnlockRemembered: () => invoke<void>("vault_unlock_remembered"),
-  /** Açık kasanın anahtarını OS anahtarlığına yazar (true) ya da siler (false) */
+  /** Writes (true) or deletes (false) the unlocked vault's key in the OS keychain */
   vaultRemember: (enabled: boolean) => invoke<void>("vault_remember", { enabled }),
   vaultLock: () => invoke<void>("vault_lock"),
   vaultChangePassword: (current: string, next: string) => invoke<void>("vault_change_password", { current, next }),
-  /** Kasayı ve içindeki her şeyi kalıcı olarak siler (geri alınamaz) */
+  /** Permanently deletes the vault and everything in it (irreversible) */
   vaultReset: () => invoke<void>("vault_reset"),
-  /** Profilleri, parolaları, komutları ve known_hosts'u ayrı bir parolayla şifreli dosyaya yazar */
+  /** Writes profiles, passwords, snippets and known_hosts to a file encrypted with a separate password */
   vaultExport: (path: string, password: string) => invoke<void>("vault_export", { path, password }),
-  /** Şifreli dışa aktarma dosyasını birleştirir; eklenen profil sayısını döner */
+  /** Merges an encrypted export file; returns the number of profiles added */
   vaultImport: (path: string, password: string) => invoke<number>("vault_import", { path, password }),
-  /** Kasa klasörü (BYO senkronizasyon: Syncthing/Nextcloud/iCloud/Git) */
+  /** Vault folder (BYO sync: Syncthing/Nextcloud/iCloud/Git) */
   vaultLocationGet: () => invoke<VaultLocation>("vault_location_get"),
   vaultLocationSet: (dir: string | null) => invoke<VaultLocation>("vault_location_set", { dir }),
 
   snippetsGet: () => invoke<Snippet[]>("snippets_get"),
   snippetsSet: (snippets: Snippet[]) => invoke<void>("snippets_set", { snippets }),
 
-  /** true: güncellemeleri işletim sisteminin paket yöneticisi yapar (Arch); uygulama içi güncelleme kapalı */
+  /** true: the OS package manager does updates (Arch); in-app updates are off */
   updatesManagedExternally: () => invoke<boolean>("updates_managed_externally"),
 
-  /** Pencere içeriğini ekran görüntüsü/kayıttan gizler (Windows, macOS; Linux'ta etkisiz) */
+  /** Hides the window content from screenshots/recording (Windows, macOS; no effect on Linux) */
   setContentProtection: (enabled: boolean) => invoke<void>("set_content_protection", { enabled }),
   setCloseToTray: (enabled: boolean, showLabel: string, quitLabel: string) =>
     invoke<void>("set_close_to_tray", { enabled, showLabel, quitLabel }),
   setStartMinimized: (enabled: boolean) => invoke<void>("set_start_minimized", { enabled }),
 
-  // Profiller ve gizli bilgiler (kasada)
+  // Profiles and secrets (in the vault)
   profilesList: () => invoke<Profile[]>("profiles_list"),
   profileSave: (profile: ProfileInput) => invoke<Profile>("profile_save", { profile }),
   profileDelete: (id: string) => invoke<void>("profile_delete", { id }),
@@ -385,7 +385,7 @@ export const api = {
   totpClear: (profileId: string) => invoke<void>("totp_clear", { profileId }),
   totpCode: (profileId: string) => invoke<TotpCode>("totp_code", { profileId }),
 
-  // Terminaller (yerel ve SSH aynı kayıt defterini kullanır)
+  // Terminals (local and SSH use the same registry)
   localShells: () => invoke<ShellInfo[]>("local_shells"),
   localOpen: (shell: string | null, cwd: string | null, cols: number, rows: number, onOutput: TermOutput) =>
     invoke<string>("local_open", { shell, cwd, cols, rows, onData: outputChannel(onOutput) }),
@@ -393,19 +393,19 @@ export const api = {
     invoke<string>("ssh_open_shell", { connId, cols, rows, onData: outputChannel(onOutput) }),
   termWrite: (termId: string, data: string) => invoke<void>("term_write", { termId, data }),
   termWriteRaw: (termId: string, data: number[]) => invoke<void>("term_write_raw", { termId, data }),
-  /** Akış denetimi: xterm'in işlediği bayt sayısı (yerel terminal 4 MiB onaysız veride okumayı bekletir) */
+  /** Flow control: bytes processed by xterm (the local terminal pauses reading at 4 MiB of unacknowledged data) */
   termAck: (termId: string, bytes: number) => invoke<void>("term_ack", { termId, bytes }),
   termResize: (termId: string, cols: number, rows: number) => invoke<void>("term_resize", { termId, cols, rows }),
   termClose: (termId: string) => invoke<void>("term_close", { termId }),
 
-  // SSH bağlantısı ve host anahtarları
+  // SSH connection and host keys
   sshConnect: (req: ConnectRequest) => invoke<ConnectResult>("ssh_connect", { req }),
   sshDefaultKeys: () => invoke<string[]>("ssh_default_keys"),
-  /** Son bağlantı denemesinde görülen anahtarı known_hosts'a yazar; replace=true değişmiş anahtarın yerine koyar */
+  /** Writes the key seen in the last connection attempt to known_hosts; replace=true replaces a changed key */
   sshTrustHostKey: (host: string, port: number, fingerprint: string, replace: boolean) =>
     invoke<void>("ssh_trust_host_key", { host, port, fingerprint, replace }),
   sshDisconnect: (connId: string) => invoke<void>("ssh_disconnect", { connId }),
-  /** needInteractive yanıtları; sonuç yeniden ConnectResult (bağlandı, yeni soru, authFailed …) */
+  /** needInteractive answers; the result is a ConnectResult again (connected, new question, authFailed …) */
   sshAuthRespond: (pendingId: string, responses: string[]) =>
     invoke<ConnectResult>("ssh_auth_respond", { pendingId, responses }),
   sshAuthCancel: (pendingId: string) => invoke<void>("ssh_auth_cancel", { pendingId }),
@@ -413,25 +413,25 @@ export const api = {
   knownHostsList: () => invoke<KnownHost[]>("known_hosts_list"),
   knownHostsRemove: (host: string, fingerprint: string) => invoke<void>("known_hosts_remove", { host, fingerprint }),
 
-  /** Terminal çıktısını dosyaya yazmaya başlar (path mutlak); plain=true ANSI renk/kontrol dizilerini ayıklar */
+  /** Starts writing terminal output to a file (absolute path); plain=true strips ANSI color/control sequences */
   sessionLogStart: (termId: string, path: string, plain: boolean) =>
     invoke<void>("session_log_start", { termId, path, plain }),
   sessionLogStop: (termId: string) => invoke<void>("session_log_stop", { termId }),
 
-  // Yerel dosya sistemi (çift panelli dosya yöneticisi)
+  // Local file system (dual-pane file manager)
   fsHome: () => invoke<string>("fs_home"),
   fsList: (path: string) => invoke<FileEntry[]>("fs_list", { path }),
   fsMkdir: (path: string) => invoke<void>("fs_mkdir", { path }),
   fsRename: (from: string, to: string) => invoke<void>("fs_rename", { from, to }),
   fsRemove: (path: string, recursive: boolean) => invoke<void>("fs_remove", { path, recursive }),
-  /** Geri Dönüşüm Kutusu / Çöp; başarısızsa kalıcı silmeye düşmez */
+  /** Recycle Bin / Trash; does not fall back to permanent deletion on failure */
   fsTrash: (paths: string[]) => invoke<void>("fs_trash", { paths }),
-  /** Hedefte var olanın üzerine yazmaz */
+  /** Does not overwrite what exists at the target */
   fsCopy: (from: string, to: string) => invoke<void>("fs_copy", { from, to }),
   fsReadText: (path: string) => invoke<string>("fs_read_text", { path }),
   fsWriteText: (path: string, content: string) => invoke<void>("fs_write_text", { path, content }),
 
-  // SFTP (bağlantı başına tek SFTP oturumu, gerektiğinde açılır)
+  // SFTP (one SFTP session per connection, opened on demand)
   sftpHome: (connId: string) => invoke<string>("sftp_home", { connId }),
   sftpList: (connId: string, path: string) => invoke<FileEntry[]>("sftp_list", { connId, path }),
   sftpMkdir: (connId: string, path: string) => invoke<void>("sftp_mkdir", { connId, path }),
@@ -445,20 +445,20 @@ export const api = {
   sftpReadlink: (connId: string, path: string) => invoke<string>("sftp_readlink", { connId, path }),
   sftpSymlink: (connId: string, target: string, linkPath: string) =>
     invoke<void>("sftp_symlink", { connId, target, linkPath }),
-  /** En fazla 5 MiB; daha büyükse hata */
+  /** At most 5 MiB; error if larger */
   sftpReadText: (connId: string, path: string) => invoke<string>("sftp_read_text", { connId, path }),
   sftpWriteText: (connId: string, path: string, content: string, expectedBaseline?: string) =>
     invoke<void>(
       "sftp_write_text",
       expectedBaseline !== undefined ? { connId, path, content, expectedBaseline } : { connId, path, content },
     ),
-  /** Dosya veya klasör (özyinelemeli). İlerleme: transfer-progress olayı */
-  /** resume: yarım parça (`.part`) kaynaktan küçükse kaldığı yerden sürer; hata/duraklatmada parça saklanır */
+  /** File or folder (recursive). Progress: transfer-progress event */
+  /** resume: continues if the partial file (`.part`) is smaller than the source; the partial file is kept on error/pause */
   sftpDownload: (connId: string, remotePath: string, localPath: string, transferId: string, resume = false) =>
     invoke<void>("sftp_download", { connId, remotePath, localPath, transferId, resume, policy: folderPolicies.get(transferId) }),
   sftpUpload: (connId: string, localPath: string, remotePath: string, transferId: string, resume = false) =>
     invoke<void>("sftp_upload", { connId, localPath, remotePath, transferId, resume, policy: folderPolicies.get(transferId) }),
-  /** Sunucudan sunucuya (Remote A -> Remote B) yerel diske yazmadan bellek üzerinden akışlı kopyalama */
+  /** Server-to-server (Remote A -> Remote B) streaming copy through memory without writing to the local disk */
   sftpRemoteCopy: (
     srcConnId: string,
     srcPath: string,
@@ -467,36 +467,36 @@ export const api = {
     transferId: string,
     resume = false,
   ) => invoke<void>("sftp_remote_copy", { srcConnId, srcPath, dstConnId, dstPath, transferId, resume }),
-  /** Durdurur ve parçayı siler; aktarım "err.sftp.cancelled" ile döner */
+  /** Stops and deletes the partial file; the transfer returns with "err.sftp.cancelled" */
   sftpDragPrepare: (id: string, names: string[]) => invoke<string>("sftp_drag_prepare", { id, names }),
   sftpDragStart: (id: string, names: string[]) => invoke<void>("sftp_drag_start", { id, names }),
   transferCancel: (transferId: string) => invoke<void>("transfer_cancel", { transferId }),
-  /** Durdurur, parçayı sürdürme için saklar; aktarım "err.transfer.paused" ile döner */
+  /** Stops, keeps the partial file for resuming; the transfer returns with "err.transfer.paused" */
   transferPause: (transferId: string) => invoke<void>("transfer_pause", { transferId }),
-  /** Duraklatılmış/başarısız aktarımın saklanan yarım parçasını siler */
+  /** Deletes the kept partial file of a paused/failed transfer */
   transferDiscard: (transferId: string) => invoke<void>("transfer_discard", { transferId }),
-  /** Bağlantı yenilendiğinde uzak yarım parçaları yeni connId'ye taşır */
+  /** Moves remote partial files to the new connId when the connection is renewed */
   transferRebindConn: (oldConnId: string, newConnId: string) =>
     invoke<void>("transfer_rebind_conn", { oldConnId, newConnId }),
-  /** Yön başına ortak hız sınırı (bayt/sn, 0 = sınırsız), çalışan aktarımlara hemen uygulanır */
+  /** Shared speed limit per direction (bytes/s, 0 = unlimited), applied to running transfers immediately */
   transferSetLimits: (downloadBps: number, uploadBps: number) =>
     invoke<void>("transfer_set_limits", { downloadBps, uploadBps }),
 
-  // Port yönlendirme
+  // Port forwarding
   forwardStart: (connId: string, spec: ForwardSpec) => invoke<string>("forward_start", { connId, spec }),
   forwardStop: (forwardId: string) => invoke<void>("forward_stop", { forwardId }),
   forwardList: () => invoke<ActiveForward[]>("forward_list"),
 
-  // ~/.ssh/config, FileZilla, MobaXterm, PuTTY ve WinSCP içe aktarma (yalnızca okur)
+  // ~/.ssh/config, FileZilla, MobaXterm, PuTTY and WinSCP import (read only)
   sshConfigHosts: () => invoke<SshConfigHost[]>("ssh_config_hosts"),
   importFilezilla: (path?: string | null) => invoke<ImportedHost[]>("import_filezilla", { path: path ?? null }),
-  /** path yoksa Windows'ta MobaXterm.ini ya da kayıt defteri otomatik okunur */
+  /** Without path, MobaXterm.ini or the registry is read automatically on Windows */
   importMobaxterm: (path: string | null, masterPassword?: string | null) =>
     invoke<ImportedHost[]>("import_mobaxterm", { path, masterPassword: masterPassword ?? null }),
   importPutty: (path: string) => invoke<ImportedHost[]>("import_putty", { path }),
   importWinscp: (path: string) => invoke<ImportedHost[]>("import_winscp", { path }),
 
-  // FTP / FTPS / FTPES dosya yöneticisi
+  // FTP / FTPS / FTPES file manager
   ftpConnect: (req: FtpConnectRequest) => invoke<string>("ftp_connect", { req }),
   ftpDisconnect: (connId: string) => invoke<void>("ftp_disconnect", { connId }),
   ftpHome: (connId: string) => invoke<string>("ftp_home", { connId }),
@@ -508,32 +508,32 @@ export const api = {
   ftpReadText: (connId: string, path: string) => invoke<string>("ftp_read_text", { connId, path }),
   ftpWriteText: (connId: string, path: string, content: string) =>
     invoke<void>("ftp_write_text", { connId, path, content }),
-  /** Dosya veya klasör (özyinelemeli; policy klasör içindeki var olan dosyalara uygulanır). Ayrı aktarım bağlantısında çalışır */
+  /** File or folder (recursive; policy applies to existing files inside the folder). Runs on a separate transfer connection */
   ftpDownload: (connId: string, remotePath: string, localPath: string, transferId: string, policy: FtpConflict = "overwrite") =>
     invoke<void>("ftp_download", { connId, remotePath, localPath, transferId, policy }),
   ftpUpload: (connId: string, localPath: string, remotePath: string, transferId: string, policy: FtpConflict = "overwrite") =>
     invoke<void>("ftp_upload", { connId, localPath, remotePath, transferId, policy }),
-  /** Aktarım "err.sftp.cancelled" ile döner */
+  /** The transfer returns with "err.sftp.cancelled" */
   ftpTransferCancel: (transferId: string) => invoke<void>("ftp_transfer_cancel", { transferId }),
-  /** SITE CHMOD; sunucu desteklemiyorsa "err.ftp.chmodUnsupported" */
+  /** SITE CHMOD; "err.ftp.chmodUnsupported" if the server doesn't support it */
   ftpChmod: (connId: string, path: string, mode: number) => invoke<void>("ftp_chmod", { connId, path, mode }),
 
-  // SSH anahtar üretici ve ssh-copy-id
+  // SSH key generator and ssh-copy-id
   sshKeygen: (name: string, passphrase?: string | null) =>
     invoke<GeneratedKey>("ssh_keygen", { name, passphrase: passphrase ?? null }),
   sshCopyId: (connId: string, pubKeyPath: string) => invoke<void>("ssh_copy_id", { connId, pubKeyPath }),
 
-  // Seri port ve Telnet oturumları
+  // Serial port and Telnet sessions
   serialPorts: () => invoke<string[]>("serial_ports"),
   serialOpen: (port: string, baud: number, onOutput: (data: Uint8Array) => void) =>
     invoke<string>("serial_open", { port, baud, onData: outputChannel(onOutput) }),
   telnetOpen: (host: string, port: number, cols: number, rows: number, onOutput: TermOutput) =>
     invoke<string>("telnet_open", { host, port, cols, rows, onData: outputChannel(onOutput) }),
 
-  // Harici URL açıcı (yalnızca http/https)
+  // External URL opener (http/https only)
   openExternalUrl: (url: string) => invoke<void>("open_external_url", { url }),
 
-  // SFTP görsel önizleme, uzak arama ve arşivleme
+  // SFTP image preview, remote search and archiving
   sftpReadBytes: (connId: string, path: string) => invoke<string>("sftp_read_bytes", { connId, path }),
   sshRemoteFind: (connId: string, dir: string, query: string) =>
     invoke<string[]>("ssh_remote_find", { connId, dir, query }),
@@ -542,15 +542,15 @@ export const api = {
   sshRemoteExtract: (connId: string, archivePath: string, destDir: string) =>
     invoke<void>("ssh_remote_extract", { connId, archivePath, destDir }),
 
-  // Sunucu durumu (exec kanalıyla /proc okunur)
+  // Server status (/proc read over an exec channel)
   sshStats: (connId: string) => invoke<ServerStats>("ssh_stats", { connId }),
 
-  /** Uzak dosyayı geçici klasöre indirip yerel editörde açar; her kaydedişte geri yükler. editor null = sistem varsayılanı */
+  /** Downloads a remote file to a temp folder and opens it in the local editor; uploads back on every save. editor null = system default */
   externalEditLocal: (path: string, editor: string | null) => invoke<void>("external_edit_local", { path, editor }),
   externalEditOpen: (connId: string, remotePath: string, editor: string | null, review?: true) =>
     invoke<string>("external_edit_open", { connId, remotePath, editor, ...(review && { review }) }),
   externalEditPreview: (editId: string) => invoke<ExternalEditPreview>("external_edit_preview", { editId }),
   externalEditSaveReview: (editId: string, draft: string) => invoke<void>("external_edit_save_review", { editId, draft }),
-  /** İzlemeyi bırakır ve geçici dosyayı siler */
+  /** Stops watching and deletes the temp file */
   externalEditStop: (editId: string) => invoke<void>("external_edit_stop", { editId }),
 };
