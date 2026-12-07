@@ -15,7 +15,7 @@ import {
 } from "./util";
 
 describe("fm/util", () => {
-  it("satır karşılaştırması eklemelerden sonra korunan satırları işaretlemez", () => {
+  it("line diff does not mark lines kept after insertions", () => {
     const diff = reviewLines("a\nb\nsil\nc\n", "a\nekle\nb\nc\n");
     expect(diff).not.toBeNull();
     expect(diff!.oldLines.filter((line) => line.changed).map((line) => line.text)).toEqual(["sil"]);
@@ -23,7 +23,7 @@ describe("fm/util", () => {
     expect(reviewLines("\n".repeat(500), "")).toBeNull();
   });
 
-  it("POSIX yollar", () => {
+  it("POSIX paths", () => {
     expect(joinPath("/", "a")).toBe("/a");
     expect(joinPath("/home/u", "a")).toBe("/home/u/a");
     expect(parentPath("/home/u")).toBe("/home");
@@ -34,7 +34,7 @@ describe("fm/util", () => {
     expect(baseName("/home/u/a\\b")).toBe("a\\b");
   });
 
-  it("Windows yollar", () => {
+  it("Windows paths", () => {
     expect(joinPath("C:\\", "Users")).toBe("C:\\Users");
     expect(joinPath("C:\\Users", "x")).toBe("C:\\Users\\x");
     expect(joinPath("", "C:\\")).toBe("C:\\");
@@ -46,14 +46,14 @@ describe("fm/util", () => {
     expect(baseName("D:/data/dir/")).toBe("dir");
   });
 
-  it("güvenli ad", () => {
+  it("safe name", () => {
     expect(isSafeName("a.txt")).toBe(true);
     for (const n of ["", ".", "..", "../x", "a/b", "a\\b"]) {
       expect(isSafeName(n), n).toBe(false);
     }
   });
 
-  it("izinler", () => {
+  it("permissions", () => {
     expect(rwx(0o755)).toBe("rwxr-xr-x");
     expect(rwx(0o100644)).toBe("rw-r--r--");
     expect(toOctal(0o100644)).toBe("644");
@@ -64,7 +64,7 @@ describe("fm/util", () => {
     expect(parseOctal("75")).toBeNull();
   });
 
-  it("boyut, port, loopback", () => {
+  it("size, port, loopback", () => {
     expect(formatSize(512)).toBe("512 B");
     expect(formatSize(1000, "de")).toBe("1.000 B");
     expect(formatSize(1536)).toBe("1.5 KiB");
@@ -79,11 +79,11 @@ describe("fm/util", () => {
     expect(isLoopback("localhost")).toBe(true);
     expect(isLoopback("[::1]")).toBe(true);
     expect(isLoopback("0.0.0.0")).toBe(false);
-    expect(isLoopback("192.168.1.5")).toBe(false);
+    expect(isLoopback("192.0.2.5")).toBe(false);
     expect(isLoopback("::")).toBe(false);
   });
 
-  it("kullanım yüzdesi", () => {
+  it("usage percent", () => {
     expect(usagePct(1, 2)).toBe(50);
     expect(usagePct(5, 0)).toBe(0);
     expect(usagePct(3, 2)).toBe(100);

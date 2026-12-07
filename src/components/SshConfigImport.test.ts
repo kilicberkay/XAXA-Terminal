@@ -11,12 +11,12 @@ vi.mock("@tauri-apps/plugin-dialog", () => ({ open: vi.fn() }));
 
 const hosts: SshConfigHost[] = [
   { alias: "web", host: "web.example.com", port: 22, username: "deploy", keyPath: "~/.ssh/id_ed25519", proxyJump: null },
-  { alias: "db", host: "10.0.0.5", port: 2222, username: null, keyPath: null, proxyJump: null },
+  { alias: "db", host: "192.0.2.5", port: 2222, username: null, keyPath: null, proxyJump: null },
   { alias: "old", host: "OLD.example.com", port: 22, username: "root", keyPath: null, proxyJump: null },
 ];
 const existing: Profile = {
   id: "p1",
-  name: "Eski",
+  name: "Old",
   group: null,
   host: "old.example.com",
   port: 22,
@@ -27,9 +27,9 @@ const existing: Profile = {
   hasSecret: false,
 };
 
-const dialog = () => document.querySelector('dialog[aria-label="~/.ssh/config içe aktar"]') as HTMLDialogElement;
-const box = (alias: string) => screen.getByRole("checkbox", { name: `${alias} içe aktar` }) as HTMLInputElement;
-const importBtn = () => within(dialog()).getByRole("button", { name: /(i|İ)çe aktar$/ }) as HTMLButtonElement;
+const dialog = () => document.querySelector('dialog[aria-label="Import ~/.ssh/config"]') as HTMLDialogElement;
+const box = (alias: string) => screen.getByRole("checkbox", { name: `Import ${alias}` }) as HTMLInputElement;
+const importBtn = () => within(dialog()).getByRole("button", { name: /^Import\b/ }) as HTMLButtonElement;
 const rowOf = (alias: string) => box(alias).closest("tr") as HTMLElement;
 const toastList = () => toasts.map((t) => [t.kind, t.message]);
 
@@ -56,26 +56,26 @@ describe("SshConfigImport", () => {
     clearMocks();
   });
 
-  it("kapalıyken hiçbir şey yüklenmez", async () => {
+  it("loads nothing while closed", async () => {
     const m = mockApi({ ssh_config_hosts: () => hosts, profiles_list: () => [] });
     render(SshConfigImport, { open: false, onImported: vi.fn() });
     await flush();
     expect(m.calls).toEqual([]);
   });
 
-  it("yüklenirken bekleme metni gösterilir", async () => {
+  it("shows a loading text while loading", async () => {
     let resolve!: (h: SshConfigHost[]) => void;
     mockApi({ ssh_config_hosts: () => new Promise((r) => (resolve = r)), profiles_list: () => [] });
     render(SshConfigImport, { open: true, onImported: vi.fn() });
     await flush();
-    expect(within(dialog()).getByText("Yükleniyor…")).toBeTruthy();
+    expect(within(dialog()).getByText("Loading…")).toBeTruthy();
     expect(importBtn().disabled).toBe(true);
     resolve(hosts);
     await flush();
-    expect(within(dialog()).queryByText("Yükleniyor…")).toBeNull();
+    expect(within(dialog()).queryByText("Loading…")).toBeNull();
   });
 
-  it("Host girdileri listelenir; mevcut profiller işaretlenir ve seçilmez", async () => {
+  it("lists Host entries; existing profiles are marked and not selected", async () => {
     const { m } = await setup();
     expect(m.called("ssh_config_hosts")).toBe(true);
     expect(m.called("profiles_list")).toBe(true);
@@ -84,34 +84,34 @@ describe("SshConfigImport", () => {
     expect(rowOf("web").textContent).toContain("~/.ssh/id_ed25519");
     expect(box("web").checked).toBe(true);
 
-    expect(rowOf("db").textContent).toContain("@10.0.0.5:2222");
+    expect(rowOf("db").textContent).toContain("@192.0.2.5:2222");
     expect(rowOf("db").textContent).toContain("agent");
-    expect(screen.getByRole("textbox", { name: "db kullanıcı adı" })).toBeTruthy();
+    expect(screen.getByRole("textbox", { name: "db username" })).toBeTruthy();
     expect(box("db").checked).toBe(true);
 
-    // Ana makine adı büyük/küçük harf duyarsız karşılaştırılır
-    expect(within(rowOf("old")).getByText("Zaten var")).toBeTruthy();
+    // Host names are compared case-insensitively
+    expect(within(rowOf("old")).getByText("Already exists")).toBeTruthy();
     expect(box("old").checked).toBe(false);
-    expect(within(rowOf("web")).queryByText("Zaten var")).toBeNull();
+    expect(within(rowOf("web")).queryByText("Already exists")).toBeNull();
 
-    expect(importBtn().textContent?.trim()).toBe("2 oturumu içe aktar");
+    expect(importBtn().textContent?.trim()).toBe("Import 2 sessions");
   });
 
-  it("seçim sayısı düğmeye yansır; hiçbiri seçili değilse düğme devre dışıdır", async () => {
+  it("the button reflects the selection count; disabled when nothing is selected", async () => {
     await setup();
     await fireEvent.click(box("old"));
-    expect(importBtn().textContent?.trim()).toBe("3 oturumu içe aktar");
+    expect(importBtn().textContent?.trim()).toBe("Import 3 sessions");
     await fireEvent.click(box("old"));
     await fireEvent.click(box("web"));
     await fireEvent.click(box("db"));
-    expect(importBtn().textContent?.trim()).toBe("İçe aktar");
+    expect(importBtn().textContent?.trim()).toBe("Import");
     expect(importBtn().disabled).toBe(true);
   });
 
-  it("seçilenler doğru profil verisiyle içe aktarılır; başarıda kapanır", async () => {
+  it("imports the selection with the right profile data; closes on success", async () => {
     const { m, onImported } = await setup();
-    await fireEvent.input(screen.getByLabelText("Grup"), { target: { value: "  Sunucular " } });
-    await fireEvent.input(screen.getByRole("textbox", { name: "db kullanıcı adı" }), { target: { value: " admin " } });
+    await fireEvent.input(screen.getByLabelText("Group"), { target: { value: "  Servers " } });
+    await fireEvent.input(screen.getByRole("textbox", { name: "db username" }), { target: { value: " admin " } });
     await fireEvent.click(importBtn());
     await flush();
 
@@ -120,7 +120,7 @@ describe("SshConfigImport", () => {
         profile: {
           id: "",
           name: "web",
-          group: "Sunucular",
+          group: "Servers",
           protocol: "ssh",
           host: "web.example.com",
           port: 22,
@@ -134,9 +134,9 @@ describe("SshConfigImport", () => {
         profile: {
           id: "",
           name: "db",
-          group: "Sunucular",
+          group: "Servers",
           protocol: "ssh",
-          host: "10.0.0.5",
+          host: "192.0.2.5",
           port: 2222,
           username: "admin",
           auth: "agent",
@@ -145,53 +145,53 @@ describe("SshConfigImport", () => {
         },
       },
     ]);
-    expect(toastList()).toEqual([["success", "2 oturum içe aktarıldı"]]);
+    expect(toastList()).toEqual([["success", "2 sessions imported"]]);
     expect(onImported).toHaveBeenCalledTimes(1);
     expect(dialog().open).toBe(false);
   });
 
-  it("varsayılan grup 'ssh config'; boş grup null gönderilir", async () => {
+  it("the default group is 'ssh config'; an empty group is sent as null", async () => {
     const { m } = await setup();
-    expect((screen.getByLabelText("Grup") as HTMLInputElement).value).toBe("ssh config");
+    expect((screen.getByLabelText("Group") as HTMLInputElement).value).toBe("ssh config");
     await fireEvent.click(box("db"));
-    await fireEvent.input(screen.getByLabelText("Grup"), { target: { value: "   " } });
+    await fireEvent.input(screen.getByLabelText("Group"), { target: { value: "   " } });
     await fireEvent.click(importBtn());
     await flush();
     expect(m.argsOf("profile_save").map((a) => (a.profile as Profile).group)).toEqual([null]);
   });
 
-  it("kullanıcı adı eksik seçili girdi varsa hiçbir şey kaydedilmez ve hata gösterilir", async () => {
+  it("saves nothing and shows an error when a selected entry has no username", async () => {
     const { m, onImported } = await setup();
     await fireEvent.click(importBtn());
     await flush();
     expect(m.called("profile_save")).toBe(false);
-    const user = screen.getByRole("textbox", { name: "db kullanıcı adı" });
-    expect(within(rowOf("db")).getByText("Kullanıcı adı gerekli")).toBeTruthy();
+    const user = screen.getByRole("textbox", { name: "db username" });
+    expect(within(rowOf("db")).getByText("Username is required")).toBeTruthy();
     expect(user.getAttribute("aria-invalid")).toBe("true");
-    expect(document.getElementById(user.getAttribute("aria-describedby")!)?.textContent).toBe("Kullanıcı adı gerekli");
-    expect(toastList()).toEqual([["error", "Kullanıcı adı gerekli: 1 oturum"]]);
+    expect(document.getElementById(user.getAttribute("aria-describedby")!)?.textContent).toBe("Username is required");
+    expect(toastList()).toEqual([["error", "Username required: 1 sessions"]]);
     expect(onImported).not.toHaveBeenCalled();
     expect(dialog().open).toBe(true);
 
-    // Seçimden çıkarılınca diğerleri aktarılabilir
+    // Once deselected, the others can be imported
     await fireEvent.click(box("db"));
     await fireEvent.click(importBtn());
     await flush();
     expect(m.argsOf("profile_save").map((a) => (a.profile as Profile).name)).toEqual(["web"]);
   });
 
-  it("süzgeçle gizlenen satırda kullanıcı adı eksikse süzgeç temizlenir ve hata görünür", async () => {
+  it("clears the filter and shows the error when a filtered-out row has no username", async () => {
     const { m } = await setup();
-    const search = screen.getByRole("searchbox", { name: "Sunucuları filtrele" }) as HTMLInputElement;
+    const search = screen.getByRole("searchbox", { name: "Filter hosts" }) as HTMLInputElement;
     await fireEvent.input(search, { target: { value: "web" } });
     await fireEvent.click(importBtn());
     await flush();
     expect(m.called("profile_save")).toBe(false);
     expect(search.value).toBe("");
-    expect(within(rowOf("db")).getByText("Kullanıcı adı gerekli")).toBeTruthy();
+    expect(within(rowOf("db")).getByText("Username is required")).toBeTruthy();
   });
 
-  it("kaynak sekmeleri ok tuşlarıyla değişir; yalnız seçili sekme sekme sırasındadır", async () => {
+  it("source tabs switch with arrow keys; only the selected tab is in the tab order", async () => {
     await setup();
     const tabs = within(dialog()).getAllByRole("tab");
     expect(tabs.map((x) => x.tabIndex)).toEqual([0, -1, -1, -1, -1]);
@@ -202,52 +202,52 @@ describe("SshConfigImport", () => {
     expect(document.activeElement).toBe(tabs[1]);
   });
 
-  it("kısmi hata: başarılılar tekrar gönderilmez, hata satırda ve bildirimde gösterilir", async () => {
+  it("partial failure: successful ones are not resent; the error shows in the row and a toast", async () => {
     let failDb = true;
     const { m, onImported } = await setup({
       profile_save: (a) => {
         const p = a.profile as Profile;
-        if (p.name === "db" && failDb) throw "Kasa kilitli";
+        if (p.name === "db" && failDb) throw "Vault is locked";
         return { ...p, id: "new", hasSecret: false };
       },
     });
-    await fireEvent.input(screen.getByRole("textbox", { name: "db kullanıcı adı" }), { target: { value: "admin" } });
+    await fireEvent.input(screen.getByRole("textbox", { name: "db username" }), { target: { value: "admin" } });
     await fireEvent.click(importBtn());
     await flush();
 
     expect(m.argsOf("profile_save")).toHaveLength(2);
-    expect(toastList()).toEqual([["error", "1 oturum içe aktarıldı, 1 başarısız"]]);
+    expect(toastList()).toEqual([["error", "1 session imported, 1 failed"]]);
     expect(onImported).toHaveBeenCalledTimes(1);
     expect(dialog().open).toBe(true);
-    expect(within(rowOf("db")).getByText("Kasa kilitli")).toBeTruthy();
+    expect(within(rowOf("db")).getByText("Vault is locked")).toBeTruthy();
     expect(box("web").checked).toBe(false);
-    expect(within(rowOf("web")).getByText("Zaten var")).toBeTruthy();
+    expect(within(rowOf("web")).getByText("Already exists")).toBeTruthy();
     expect(box("db").checked).toBe(true);
 
     failDb = false;
     await fireEvent.click(importBtn());
     await flush();
     expect(m.argsOf("profile_save").map((a) => (a.profile as Profile).name)).toEqual(["web", "db", "db"]);
-    expect(toastList().at(-1)).toEqual(["success", "1 oturum içe aktarıldı"]);
+    expect(toastList().at(-1)).toEqual(["success", "1 session imported"]);
     expect(onImported).toHaveBeenCalledTimes(2);
     expect(dialog().open).toBe(false);
   });
 
-  it("hepsi başarısızsa onImported çağrılmaz", async () => {
+  it("does not call onImported when all fail", async () => {
     const { onImported } = await setup({
       profile_save: () => {
-        throw "hata";
+        throw "error";
       },
     });
     await fireEvent.click(box("db"));
     await fireEvent.click(importBtn());
     await flush();
-    expect(toastList()).toEqual([["error", "0 oturum içe aktarıldı, 1 başarısız"]]);
+    expect(toastList()).toEqual([["error", "0 sessions imported, 1 failed"]]);
     expect(onImported).not.toHaveBeenCalled();
     expect(dialog().open).toBe(true);
   });
 
-  it("içe aktarma sürerken seçim kutuları ve düğme devre dışıdır", async () => {
+  it("checkboxes and the button are disabled while importing", async () => {
     let resolve!: () => void;
     await setup({ profile_save: () => new Promise<void>((r) => (resolve = r)) });
     await fireEvent.click(box("db"));
@@ -260,33 +260,33 @@ describe("SshConfigImport", () => {
     expect(dialog().open).toBe(false);
   });
 
-  it("Host girdisi yoksa boş durum gösterilir", async () => {
+  it("shows an empty state without Host entries", async () => {
     await setup({ ssh_config_hosts: () => [] });
-    expect(within(dialog()).getByText(/içe aktarılabilecek bir Host girdisi bulunamadı/)).toBeTruthy();
+    expect(within(dialog()).getByText(/No importable Host entries found/)).toBeTruthy();
     expect(importBtn().disabled).toBe(true);
   });
 
-  it("yükleme hatası gösterilir; Tekrar dene yeniden yükler", async () => {
+  it("shows a load error; Try again reloads", async () => {
     let fail = true;
     const { m } = await setup({
       ssh_config_hosts: () => {
-        if (fail) throw "~/.ssh/config okunamadı";
+        if (fail) throw "could not read ~/.ssh/config";
         return hosts;
       },
     });
     const alert = within(dialog()).getByRole("alert");
-    expect(alert.textContent).toContain("~/.ssh/config okunamadı");
+    expect(alert.textContent).toContain("could not read ~/.ssh/config");
     fail = false;
-    await fireEvent.click(within(alert).getByRole("button", { name: "Tekrar dene" }));
+    await fireEvent.click(within(alert).getByRole("button", { name: "Try again" }));
     await flush();
     expect(within(dialog()).queryByRole("alert")).toBeNull();
     expect(m.argsOf("ssh_config_hosts")).toHaveLength(2);
     expect(box("web")).toBeTruthy();
   });
 
-  it("Vazgeç kapatır; yeniden açılınca liste tazelenir", async () => {
+  it("Cancel closes; reopening refreshes the list", async () => {
     const { m, rerender, onImported } = await setup();
-    await fireEvent.click(within(dialog()).getByRole("button", { name: "Vazgeç" }));
+    await fireEvent.click(within(dialog()).getByRole("button", { name: "Cancel" }));
     expect(dialog().open).toBe(false);
     expect(m.called("profile_save")).toBe(false);
     expect(onImported).not.toHaveBeenCalled();
@@ -296,31 +296,31 @@ describe("SshConfigImport", () => {
     expect(dialog().open).toBe(true);
   });
 
-  it("tümünü seç / kaldır, arama filtresi, grup önerileri, varsayılan kullanıcı adı ve form gönderimi çalışır", async () => {
+  it("select/deselect all, search filter, group suggestions, default username and form submit work", async () => {
     app.profiles = [{ ...existing, group: "Prod" }, { ...existing, id: "p2", group: "Dev" }];
     const { m } = await setup();
 
-    // Grup datalist önerileri
+    // Group datalist suggestions
     const datalist = dialog().querySelector("datalist");
     expect([...datalist!.querySelectorAll("option")].map((o) => o.value)).toEqual(["Dev", "Prod"]);
 
-    // Varsayılan kullanıcı adı eksik satıra uygulanır
-    await fireEvent.input(screen.getByLabelText("Varsayılan kullanıcı adı"), { target: { value: "ubuntu" } });
-    expect((screen.getByRole("textbox", { name: "db kullanıcı adı" }) as HTMLInputElement).value).toBe("ubuntu");
+    // The default username applies to rows without one
+    await fireEvent.input(screen.getByLabelText("Default username"), { target: { value: "ubuntu" } });
+    expect((screen.getByRole("textbox", { name: "db username" }) as HTMLInputElement).value).toBe("ubuntu");
 
-    // Arama filtresi
-    await fireEvent.input(screen.getByRole("searchbox", { name: "Sunucuları filtrele" }), { target: { value: "db" } });
-    expect(screen.queryByRole("checkbox", { name: "web içe aktar" })).toBeNull();
+    // Search filter
+    await fireEvent.input(screen.getByRole("searchbox", { name: "Filter hosts" }), { target: { value: "db" } });
+    expect(screen.queryByRole("checkbox", { name: "Import web" })).toBeNull();
     expect(box("db")).toBeTruthy();
-    await fireEvent.input(screen.getByRole("searchbox", { name: "Sunucuları filtrele" }), { target: { value: "" } });
+    await fireEvent.input(screen.getByRole("searchbox", { name: "Filter hosts" }), { target: { value: "" } });
 
-    // Tümünü seç / kaldır
-    const selectAll = screen.getByRole("checkbox", { name: "Tümünü seç" }) as HTMLInputElement;
+    // Select / deselect all
+    const selectAll = screen.getByRole("checkbox", { name: "Select all" }) as HTMLInputElement;
     await fireEvent.click(selectAll);
     expect(box("old").checked).toBe(true);
-    expect(importBtn().textContent?.trim()).toBe("3 oturumu içe aktar");
+    expect(importBtn().textContent?.trim()).toBe("Import 3 sessions");
 
-    const deselectAll = screen.getByRole("checkbox", { name: "Seçimi kaldır" }) as HTMLInputElement;
+    const deselectAll = screen.getByRole("checkbox", { name: "Deselect all" }) as HTMLInputElement;
     await fireEvent.click(deselectAll);
     expect(box("web").checked).toBe(false);
     expect(box("db").checked).toBe(false);
@@ -336,21 +336,21 @@ describe("SshConfigImport", () => {
     expect(m.argsOf("profile_save").map((a) => (a.profile as Profile).username)).toEqual(["ubuntu"]);
   });
 
-  it("FileZilla parolalı oturumu auth=password ile içe aktarır ve parolayı kasaya kaydeder", async () => {
+  it("imports a FileZilla session with a password as auth=password and saves the password in the vault", async () => {
     const { m, onImported } = await setup({
       import_filezilla: () => [
         {
-          name: "Yeni site",
+          name: "New site",
           group: null,
-          host: "45.155.124.237",
+          host: "203.0.113.10",
           port: 22,
-          username: "test-xaxa",
+          username: "alice",
           auth: "password",
           keyPath: null,
-          password: "secret-pass",
+          password: "test-password",
         },
         {
-          name: "Anahtarlı",
+          name: "With key",
           group: "Prod",
           host: "key.example.com",
           port: 2222,
@@ -361,7 +361,7 @@ describe("SshConfigImport", () => {
       ],
       profile_save: (a) => ({
         ...(a.profile as object),
-        id: (a.profile as Profile).name === "Yeni site" ? "fz-1" : "fz-2",
+        id: (a.profile as Profile).name === "New site" ? "fz-1" : "fz-2",
         hasSecret: false,
       }),
       secret_set: () => undefined,
@@ -370,9 +370,9 @@ describe("SshConfigImport", () => {
     await fireEvent.click(within(dialog()).getByRole("tab", { name: "FileZilla" }));
     await flush();
 
-    expect(rowOf("Yeni site").textContent).toContain("Parola");
-    expect(rowOf("Yeni site").textContent).not.toContain("secret-pass");
-    expect(rowOf("Anahtarlı").textContent).toContain("/home/u/.ssh/id_ed25519");
+    expect(rowOf("New site").textContent).toContain("Password");
+    expect(rowOf("New site").textContent).not.toContain("test-password");
+    expect(rowOf("With key").textContent).toContain("/home/u/.ssh/id_ed25519");
 
     await fireEvent.click(importBtn());
     await flush();
@@ -381,12 +381,12 @@ describe("SshConfigImport", () => {
       {
         profile: {
           id: "",
-          name: "Yeni site",
+          name: "New site",
           group: null,
           protocol: "ssh",
-          host: "45.155.124.237",
+          host: "203.0.113.10",
           port: 22,
-          username: "test-xaxa",
+          username: "alice",
           auth: "password",
           keyPath: null,
           jumpProfileId: null,
@@ -395,7 +395,7 @@ describe("SshConfigImport", () => {
       {
         profile: {
           id: "",
-          name: "Anahtarlı",
+          name: "With key",
           group: "Prod",
           protocol: "ssh",
           host: "key.example.com",
@@ -407,12 +407,12 @@ describe("SshConfigImport", () => {
         },
       },
     ]);
-    expect(m.argsOf("secret_set")).toEqual([{ profileId: "fz-1", secret: "secret-pass" }]);
+    expect(m.argsOf("secret_set")).toEqual([{ profileId: "fz-1", secret: "test-password" }]);
     expect(onImported).toHaveBeenCalledTimes(1);
     expect(dialog().open).toBe(false);
   });
 
-  it("WinSCP sekmesi dosya seçilince import_winscp ile oturumları yükler ve içe aktarır", async () => {
+  it("the WinSCP tab loads sessions via import_winscp once a file is chosen and imports them", async () => {
     const { m, onImported } = await setup({
       import_winscp: () => [
         {
@@ -436,7 +436,7 @@ describe("SshConfigImport", () => {
     expect(m.called("import_winscp")).toBe(false);
 
     vi.mocked(openDialog).mockResolvedValueOnce("/tmp/WinSCP.ini");
-    await fireEvent.click(within(dialog()).getAllByRole("button", { name: "WinSCP.ini seç…" })[0]);
+    await fireEvent.click(within(dialog()).getAllByRole("button", { name: "Choose WinSCP.ini…" })[0]);
     await flush();
 
     expect(m.argsOf("import_winscp")).toEqual([{ path: "/tmp/WinSCP.ini" }]);
@@ -465,12 +465,12 @@ describe("SshConfigImport", () => {
     expect(dialog().open).toBe(false);
   });
 
-  it("FileZilla FTP satırı protocol='ftp' ile kaydedilir ve parolayı secret_set'e yazar", async () => {
+  it("a FileZilla FTP row is saved with protocol='ftp' and its password goes to secret_set", async () => {
     const { m, onImported } = await setup({
       import_filezilla: () => [
         {
-          name: "FTP Arşiv",
-          group: "Depo",
+          name: "FTP archive",
+          group: "Storage",
           host: "ftp.example.com",
           port: 21,
           username: "ftpuser",
@@ -494,8 +494,8 @@ describe("SshConfigImport", () => {
       {
         profile: {
           id: "",
-          name: "FTP Arşiv",
-          group: "Depo",
+          name: "FTP archive",
+          group: "Storage",
           protocol: "ftp",
           host: "ftp.example.com",
           port: 21,
@@ -513,9 +513,9 @@ describe("SshConfigImport", () => {
 
   describe("MobaXterm", () => {
     const mobaHost = {
-      name: "172.16.33.120 (clubs)",
+      name: "203.0.113.20 (web-1)",
       group: null,
-      host: "172.16.33.120",
+      host: "203.0.113.20",
       port: 22,
       username: "root",
       protocol: "ssh",
@@ -525,53 +525,53 @@ describe("SshConfigImport", () => {
     const mobaTab = () => within(dialog()).getByRole("tab", { name: "MobaXterm" });
     afterEach(() => vi.restoreAllMocks());
 
-    it("Windows'ta sekme açılınca dosya seçmeden yüklenir; ana parola ile yeniden çözülür", async () => {
+    it("on Windows the tab loads without choosing a file; decrypts again with the master password", async () => {
       vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
       const { m } = await setup({ import_mobaxterm: () => [mobaHost] });
       await fireEvent.click(mobaTab());
       await flush();
       expect(m.argsOf("import_mobaxterm")).toEqual([{ path: null, masterPassword: null }]);
-      expect(rowOf("172.16.33.120 (clubs)").textContent).toContain("root@172.16.33.120:22");
+      expect(rowOf("203.0.113.20 (web-1)").textContent).toContain("root@203.0.113.20:22");
 
-      const master = screen.getByLabelText("MobaXterm ana parolası (isteğe bağlı)");
-      expect(document.getElementById(master.getAttribute("aria-describedby")!)?.textContent).toMatch(/ana parolasıyla/);
-      await fireEvent.input(master, { target: { value: "yanlis" } });
-      await fireEvent.click(within(dialog()).getByRole("button", { name: "Çöz" }));
+      const master = screen.getByLabelText("MobaXterm master password (optional)");
+      expect(document.getElementById(master.getAttribute("aria-describedby")!)?.textContent).toMatch(/MobaXterm master password/);
+      await fireEvent.input(master, { target: { value: "wrong-password" } });
+      await fireEvent.click(within(dialog()).getByRole("button", { name: "Decrypt" }));
       await flush();
-      expect(m.argsOf("import_mobaxterm").at(-1)).toEqual({ path: null, masterPassword: "yanlis" });
-      // Çözülemeyen parola içe aktarmayı engellemez; yalnız bilgi verilir
-      expect(toastList()).toEqual([["info", expect.stringMatching(/Hiç parola çözülemedi/)]]);
+      expect(m.argsOf("import_mobaxterm").at(-1)).toEqual({ path: null, masterPassword: "wrong-password" });
+      // Undecryptable passwords do not block the import; only an info toast is shown
+      expect(toastList()).toEqual([["info", expect.stringMatching(/No passwords could be decrypted/)]]);
       expect(importBtn().disabled).toBe(false);
     });
 
-    it("Windows dışında otomatik okuma yapılmaz", async () => {
+    it("does not read automatically outside Windows", async () => {
       vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
       const { m } = await setup({ import_mobaxterm: () => [mobaHost] });
       await fireEvent.click(mobaTab());
       await flush();
       expect(m.called("import_mobaxterm")).toBe(false);
-      expect(within(dialog()).getByText(/dosyası seçin/)).toBeTruthy();
+      expect(within(dialog()).getByText(/Choose a MobaXterm/)).toBeTruthy();
     });
 
-    it("seçilen dosyada oturum yoksa ilk durumdan farklı ileti gösterilir", async () => {
+    it("shows a different message than the initial state when the chosen file has no sessions", async () => {
       vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
       const { m } = await setup({ import_mobaxterm: () => [] });
       await fireEvent.click(mobaTab());
       await flush();
-      vi.mocked(openDialog).mockResolvedValueOnce("/tmp/bos.mxtsessions");
-      await fireEvent.click(within(dialog()).getAllByRole("button", { name: ".mxtsessions / .ini seç…" })[0]);
+      vi.mocked(openDialog).mockResolvedValueOnce("/tmp/empty.mxtsessions");
+      await fireEvent.click(within(dialog()).getAllByRole("button", { name: "Choose .mxtsessions / .ini…" })[0]);
       await flush();
-      expect(m.argsOf("import_mobaxterm")).toEqual([{ path: "/tmp/bos.mxtsessions", masterPassword: null }]);
-      expect(within(dialog()).getByText(/Bu kaynakta SSH\/SFTP oturumu bulunamadı.*Sessions > Export/)).toBeTruthy();
+      expect(m.argsOf("import_mobaxterm")).toEqual([{ path: "/tmp/empty.mxtsessions", masterPassword: null }]);
+      expect(within(dialog()).getByText(/No SSH\/SFTP sessions found in this source.*Sessions > Export/)).toBeTruthy();
     });
   });
 
-  it("parola kaydı başarısızsa profil tekrar denemede kopyalanmaz; hata ayrıca bildirilir", async () => {
+  it("if saving the password fails, a retry does not duplicate the profile; the error is reported separately", async () => {
     const { m, onImported } = await setup({
       import_filezilla: () => [
         { name: "Site", group: null, host: "s.example", port: 22, username: "u", auth: "password", keyPath: null, password: "pw" },
       ],
-      secret_set: () => Promise.reject("Kasa kilitli"),
+      secret_set: () => Promise.reject("Vault is locked"),
     });
     await fireEvent.click(within(dialog()).getByRole("tab", { name: "FileZilla" }));
     await flush();
@@ -579,11 +579,11 @@ describe("SshConfigImport", () => {
     await flush();
     expect(m.argsOf("profile_save")).toHaveLength(1);
     expect(box("Site").checked).toBe(false);
-    expect(within(rowOf("Site")).getByText("Zaten var")).toBeTruthy();
-    expect(within(rowOf("Site")).getByText("Oturum kaydedildi ama parola kaydedilemedi: Kasa kilitli")).toBeTruthy();
+    expect(within(rowOf("Site")).getByText("Already exists")).toBeTruthy();
+    expect(within(rowOf("Site")).getByText("Session saved, but its password couldn't be saved: Vault is locked")).toBeTruthy();
     expect(toastList()).toEqual([
-      ["success", "1 oturum içe aktarıldı"],
-      ["error", "Parola kaydedilemedi: 1 oturum. Parolayı oturum düzenleyiciden girin."],
+      ["success", "1 session imported"],
+      ["error", "Password couldn't be saved for 1 session. Enter it in the session editor."],
     ]);
     expect(onImported).toHaveBeenCalledTimes(1);
     expect(dialog().open).toBe(true);
@@ -592,43 +592,43 @@ describe("SshConfigImport", () => {
 
   describe("ProxyJump", () => {
     const jumpHosts: SshConfigHost[] = [
-      { alias: "app", host: "10.0.0.9", port: 22, username: "u", keyPath: null, proxyJump: "bastion" },
+      { alias: "app", host: "192.0.2.9", port: 22, username: "u", keyPath: null, proxyJump: "bastion" },
       { alias: "bastion", host: "b.example", port: 22, username: "u", keyPath: null, proxyJump: null },
-      { alias: "eski", host: "10.0.0.8", port: 22, username: "u", keyPath: null, proxyJump: "admin@OLD.example.com:22" },
-      { alias: "zincir", host: "10.0.0.7", port: 22, username: "u", keyPath: null, proxyJump: "bastion,app" },
-      { alias: "yok", host: "10.0.0.6", port: 22, username: "u", keyPath: null, proxyJump: "bilinmeyen" },
+      { alias: "legacy", host: "192.0.2.8", port: 22, username: "u", keyPath: null, proxyJump: "admin@OLD.example.com:22" },
+      { alias: "chain", host: "192.0.2.7", port: 22, username: "u", keyPath: null, proxyJump: "bastion,app" },
+      { alias: "orphan", host: "192.0.2.6", port: 22, username: "u", keyPath: null, proxyJump: "unknown" },
     ];
     let n = 0;
     const save = (a: Record<string, unknown>) => ({ ...(a.profile as object), id: `id-${(a.profile as Profile).name}-${++n}`, hasSecret: false });
 
-    it("atlama sunucusu önce kaydedilir; aynı içe aktarımdaki takma ada ya da kayıtlı profile bağlanır", async () => {
+    it("saves the jump host first; links to an alias in the same import or to a saved profile", async () => {
       const { m } = await setup({ ssh_config_hosts: () => jumpHosts, profile_save: save });
-      expect(within(rowOf("yok")).getByText("ProxyJump (bilinmeyen) içe aktarılmadı: eşleşen oturum yok")).toBeTruthy();
-      expect(within(rowOf("zincir")).getByText(/yalnızca ilk atlama \(bastion\)/)).toBeTruthy();
+      expect(within(rowOf("orphan")).getByText("ProxyJump (unknown) not imported: no matching session")).toBeTruthy();
+      expect(within(rowOf("chain")).getByText(/only the first hop \(bastion\)/)).toBeTruthy();
       expect(within(rowOf("app")).queryByText(/ProxyJump/)).toBeNull();
       await fireEvent.click(importBtn());
       await flush();
       const saved = m.argsOf("profile_save").map((a) => [(a.profile as Profile).name, (a.profile as Profile).jumpProfileId]);
       expect(saved).toEqual([
         ["bastion", null],
-        ["eski", "p1"],
-        ["yok", null],
+        ["legacy", "p1"],
+        ["orphan", null],
         ["app", expect.stringMatching(/^id-bastion-/)],
-        ["zincir", expect.stringMatching(/^id-bastion-/)],
+        ["chain", expect.stringMatching(/^id-bastion-/)],
       ]);
     });
 
-    it("atlama satırı seçilmezse uyarı gösterilir ve bağlanmaz", async () => {
+    it("warns and does not link when the jump row is not selected", async () => {
       const { m } = await setup({ ssh_config_hosts: () => jumpHosts.slice(0, 2), profile_save: save });
       await fireEvent.click(box("bastion"));
-      expect(within(rowOf("app")).getByText(/ProxyJump \(bastion\) içe aktarılmadı/)).toBeTruthy();
+      expect(within(rowOf("app")).getByText(/ProxyJump \(bastion\) not imported/)).toBeTruthy();
       await fireEvent.click(importBtn());
       await flush();
       expect(m.argsOf("profile_save").map((a) => (a.profile as Profile).jumpProfileId)).toEqual([null]);
     });
   });
 
-  it("erişilebilirlik: liste, hata ve boş durumlarda denetimlerin adı var", async () => {
+  it("accessibility: controls have names in the list, error and empty states", async () => {
     await setup();
     expectAccessibleNames(document.body);
     await fireEvent.click(importBtn());

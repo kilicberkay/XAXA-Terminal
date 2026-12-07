@@ -8,7 +8,7 @@ const prof = (id: string, name: string, favorite = false): Profile => ({
   id,
   name,
   group: null,
-  host: "10.0.0.1",
+  host: "192.0.2.1",
   port: 22,
   username: "root",
   auth: "password",
@@ -19,7 +19,7 @@ const prof = (id: string, name: string, favorite = false): Profile => ({
 });
 
 describe("launchItems", () => {
-  it("kabuk listesi boşken varsayılan yerel kabuk öğesi üretir", () => {
+  it("produces a default local shell item when the shell list is empty", () => {
     app.shells = [];
     app.profiles = [];
     const pick = vi.fn();
@@ -29,7 +29,7 @@ describe("launchItems", () => {
     expect(pick).toHaveBeenCalledWith({ kind: "local", shell: null });
   });
 
-  it("kabukları ve profilleri (favoriler önce, alfabetik) listeler ve ayırıcı ekler", () => {
+  it("lists shells and profiles (favorites first, alphabetical) with a separator", () => {
     app.shells = [shell("/bin/bash", "bash"), shell("/bin/zsh", "zsh")];
     app.profiles = [prof("p2", "Beta"), prof("p1", "Alpha"), prof("p3", "Zeta", true)];
     const pick = vi.fn();

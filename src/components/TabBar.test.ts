@@ -3,7 +3,7 @@ import { tick } from "svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearMocks, expectAccessibleNames, flush, mockApi } from "./test-utils";
 
-// jsdom matchMedia sağlamıyor; settings.svelte modül yüklenirken çağırıyor
+// jsdom has no matchMedia; settings.svelte calls it when the module loads
 vi.hoisted(() => {
   window.matchMedia ??= ((query: string) => ({
     matches: false,
@@ -59,7 +59,7 @@ const scrollIntoView = vi.fn();
 
 beforeEach(() => {
   localStorage.clear();
-  // jsdom scrollIntoView uygulamıyor
+  // jsdom does not implement scrollIntoView
   Element.prototype.scrollIntoView = scrollIntoView;
   scrollIntoView.mockClear();
   ipc = mockApi();
@@ -78,8 +78,8 @@ const tabGroup = (title: string) => screen.getByRole("group", { name: title });
 const tabButton = (title: string) => within(tabGroup(title)).getByRole("button", { name: new RegExp(`^${title}`) });
 const tabTitles = () => screen.getAllByRole("group").map((g) => g.getAttribute("aria-label"));
 
-describe("TabBar — sekmeler", () => {
-  it("sekmeleri app.order sırasıyla çizer; etkin sekme aria-current=page", () => {
+describe("TabBar — tabs", () => {
+  it("renders tabs in app.order order; the active tab has aria-current=page", () => {
     app.order = ["t3", "t1", "t2"];
     app.activeId = "t2";
     render(TabBar);
@@ -88,7 +88,7 @@ describe("TabBar — sekmeler", () => {
     expect(tabButton("bash").hasAttribute("aria-current")).toBe(false);
   });
 
-  it("sekmeye tıklamak onu etkinleştirir ve görünür alana kaydırır", async () => {
+  it("clicking a tab activates it and scrolls it into view", async () => {
     render(TabBar);
     scrollIntoView.mockClear();
     await fireEvent.click(tabButton("SFTP: web-1"));
@@ -98,24 +98,24 @@ describe("TabBar — sekmeler", () => {
     expect(scrollIntoView.mock.contexts[0]).toBe(tabGroup("SFTP: web-1"));
   });
 
-  it("bağlantı durumu ekran okuyucu metniyle bildirilir", () => {
+  it("announces the connection state with screen reader text", () => {
     app.tabs.push(
       tab({ id: "t4", kind: "ssh", title: "db", connecting: true }),
-      tab({ id: "t5", kind: "ssh", title: "eski", connId: "gone" }),
-      tab({ id: "t6", kind: "forwards", title: "Port yönlendirme" }),
+      tab({ id: "t5", kind: "ssh", title: "old", connId: "gone" }),
+      tab({ id: "t6", kind: "forwards", title: "Port forwarding" }),
       tab({ id: "t7", kind: "local", title: "zsh", panes: [pane({ exited: true })] }),
     );
     app.order.push("t4", "t5", "t6", "t7");
     render(TabBar);
-    expect(tabButton("bash").textContent).toContain("(bağlı)");
-    expect(tabButton("web-1").textContent).toContain("(bağlı)");
-    expect(tabButton("db").textContent).toContain("(bağlanıyor)");
-    expect(tabButton("eski").textContent).toContain("(kapalı)");
-    expect(tabButton("zsh").textContent).toContain("(kapalı)");
-    expect(tabButton("Port yönlendirme").textContent).not.toMatch(/\((bağlı|bağlanıyor|kapalı)\)/);
+    expect(tabButton("bash").textContent).toContain("(connected)");
+    expect(tabButton("web-1").textContent).toContain("(connected)");
+    expect(tabButton("db").textContent).toContain("(connecting)");
+    expect(tabButton("old").textContent).toContain("(closed)");
+    expect(tabButton("zsh").textContent).toContain("(closed)");
+    expect(tabButton("Port forwarding").textContent).not.toMatch(/\((connected|connecting|closed)\)/);
   });
 
-  it("dikey fare tekerleği sekme şeridini yatay kaydırır; yatay kaydırmaya karışmaz", async () => {
+  it("vertical mouse wheel scrolls the tab strip horizontally; horizontal scrolling is left alone", async () => {
     render(TabBar);
     const strip = tabGroup("bash").parentElement!;
     await fireEvent.wheel(strip, { deltaY: 40 });
@@ -124,68 +124,68 @@ describe("TabBar — sekmeler", () => {
     expect(strip.scrollLeft).toBe(40);
   });
 
-  it("durum değişince sekme metni güncellenir", async () => {
+  it("updates the tab text when the state changes", async () => {
     render(TabBar);
     app.connections.c1.status = "closed";
     await tick();
-    expect(tabButton("web-1").textContent).toContain("(kapalı)");
+    expect(tabButton("web-1").textContent).toContain("(closed)");
   });
 });
 
-describe("TabBar — kapatma", () => {
-  it("kapat düğmesi sekmeyi kapatır; etkin sekme kapanınca sağdaki etkinleşir", async () => {
+describe("TabBar — closing", () => {
+  it("the close button closes the tab; closing the active tab activates the one to its right", async () => {
     render(TabBar);
-    await fireEvent.click(screen.getByRole("button", { name: "Sekmeyi kapat: bash" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Close tab: bash" }));
     expect(tabTitles()).toEqual(["web-1", "SFTP: web-1"]);
     expect(app.activeId).toBe("t2");
   });
 
-  it("son sekme kapanınca soldaki etkinleşir; hepsi kapanınca etkin sekme kalmaz", async () => {
+  it("closing the last tab activates the one to its left; no active tab remains when all are closed", async () => {
     app.activeId = "t3";
     render(TabBar);
-    await fireEvent.click(screen.getByRole("button", { name: "Sekmeyi kapat: SFTP: web-1" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Close tab: SFTP: web-1" }));
     expect(app.activeId).toBe("t2");
-    await fireEvent.click(screen.getByRole("button", { name: "Sekmeyi kapat: web-1" }));
-    await fireEvent.click(screen.getByRole("button", { name: "Sekmeyi kapat: bash" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Close tab: web-1" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Close tab: bash" }));
     expect(screen.queryAllByRole("group")).toHaveLength(0);
     expect(app.activeId).toBeNull();
   });
 
-  it("etkin olmayan sekmeyi kapatmak etkin sekmeyi değiştirmez; terminal odağı geri istenir", async () => {
+  it("closing an inactive tab keeps the active tab; terminal focus is requested back", async () => {
     app.activeId = "t3";
     render(TabBar);
     const seq = app.focusSeq;
-    await fireEvent.click(screen.getByRole("button", { name: "Sekmeyi kapat: bash" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Close tab: bash" }));
     await flush();
     expect(app.activeId).toBe("t3");
     expect(app.focusSeq).toBe(seq + 1);
   });
 
-  it("bağlantıyı kullanan son sekme kapanınca SSH bağlantısı kesilir", async () => {
+  it("disconnects SSH when the last tab using the connection closes", async () => {
     render(TabBar);
-    await fireEvent.click(screen.getByRole("button", { name: "Sekmeyi kapat: web-1" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Close tab: web-1" }));
     await flush();
-    expect(ipc.called("ssh_disconnect")).toBe(false); // SFTP sekmesi hâlâ kullanıyor
-    await fireEvent.click(screen.getByRole("button", { name: "Sekmeyi kapat: SFTP: web-1" }));
+    expect(ipc.called("ssh_disconnect")).toBe(false); // the SFTP tab still uses it
+    await fireEvent.click(screen.getByRole("button", { name: "Close tab: SFTP: web-1" }));
     await flush();
     expect(ipc.argsOf("ssh_disconnect")).toEqual([{ connId: "c1" }]);
     expect(app.connections).toEqual({});
   });
 
-  it("orta tık sekmeyi kapatır; diğer düğmeler kapatmaz", async () => {
+  it("middle click closes the tab; other buttons do not", async () => {
     render(TabBar);
     await fireEvent(tabButton("web-1"), new MouseEvent("auxclick", { bubbles: true, button: 2 }));
     expect(tabTitles()).toHaveLength(3);
     const down = new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 1 });
     tabButton("web-1").dispatchEvent(down);
-    expect(down.defaultPrevented).toBe(true); // otomatik kaydırma başlamasın
+    expect(down.defaultPrevented).toBe(true); // do not start autoscroll
     await fireEvent(tabButton("web-1"), new MouseEvent("auxclick", { bubbles: true, button: 1 }));
     expect(tabTitles()).toEqual(["bash", "SFTP: web-1"]);
   });
 });
 
-describe("TabBar — sürükleyerek sıralama", () => {
-  it("bir sekmeyi diğerinin üzerine pointer ile sürüklemek sırayı değiştirir", async () => {
+describe("TabBar — drag to reorder", () => {
+  it("dragging a tab onto another with the pointer reorders them", async () => {
     render(TabBar);
     expect(tabGroup("bash").getAttribute("draggable")).toBeNull();
     await fireEvent.pointerDown(tabGroup("bash"), { button: 0, clientX: 10, clientY: 10, pointerId: 1 });
@@ -195,7 +195,7 @@ describe("TabBar — sürükleyerek sıralama", () => {
     expect(tabTitles()).toEqual(["web-1", "SFTP: web-1", "bash"]);
   });
 
-  it("aynı yere bırakmak veya sürüklemesiz bırakma sırayı değiştirmez", async () => {
+  it("dropping in the same place or releasing without dragging keeps the order", async () => {
     render(TabBar);
     await fireEvent.pointerDown(tabGroup("web-1"), { button: 0, clientX: 10, clientY: 10, pointerId: 1 });
     await fireEvent.pointerMove(tabGroup("web-1"), { clientX: 20, clientY: 10, pointerId: 1, buttons: 1 });
@@ -204,7 +204,7 @@ describe("TabBar — sürükleyerek sıralama", () => {
     expect(app.order).toEqual(["t1", "t2", "t3"]);
   });
 
-  it("pointercancel ile iptal edilen sürükleme sonraki bırakmayı etkilemez", async () => {
+  it("a drag cancelled with pointercancel does not affect the next drop", async () => {
     render(TabBar);
     await fireEvent.pointerDown(tabGroup("bash"), { button: 0, clientX: 10, clientY: 10, pointerId: 1 });
     await fireEvent.pointerMove(tabGroup("SFTP: web-1"), { clientX: 200, clientY: 10, pointerId: 1, buttons: 1 });
@@ -213,7 +213,7 @@ describe("TabBar — sürükleyerek sıralama", () => {
     expect(app.order).toEqual(["t1", "t2", "t3"]);
   });
 
-  it("sürükleme eşiğinin altındaki hareket sırayı değiştirmez", async () => {
+  it("movement below the drag threshold keeps the order", async () => {
     render(TabBar);
     await fireEvent.pointerDown(tabGroup("bash"), { button: 0, clientX: 10, clientY: 10, pointerId: 1 });
     await fireEvent.pointerMove(tabGroup("SFTP: web-1"), { clientX: 12, clientY: 10, pointerId: 1, buttons: 1 });
@@ -222,31 +222,31 @@ describe("TabBar — sürükleyerek sıralama", () => {
   });
 });
 
-describe("TabBar — araç düğmeleri", () => {
-  it("kenar çubuğu düğmesi durumu aç/kapatır ve aria-pressed ile bildirir", async () => {
+describe("TabBar — toolbar buttons", () => {
+  it("the sidebar button toggles its state and reports it with aria-pressed", async () => {
     render(TabBar);
-    const btn = screen.getByRole("button", { name: "Kenar çubuğunu aç/kapat" });
+    const btn = screen.getByRole("button", { name: "Toggle sidebar" });
     expect(btn.getAttribute("aria-pressed")).toBe("true");
     await fireEvent.click(btn);
     expect(app.sidebarOpen).toBe(false);
     expect(btn.getAttribute("aria-pressed")).toBe("false");
   });
 
-  it("+ düğmesi yeni yerel terminal sekmesi açar ve etkinleştirir", async () => {
+  it("the + button opens and activates a new local terminal tab", async () => {
     render(TabBar);
-    await fireEvent.click(screen.getByRole("button", { name: "Yeni yerel terminal" }));
-    expect(tabTitles()).toEqual(["bash", "web-1", "SFTP: web-1", "Yerel terminal"]);
-    expect(tabButton("Yerel terminal").getAttribute("aria-current")).toBe("page");
+    await fireEvent.click(screen.getByRole("button", { name: "New local terminal" }));
+    expect(tabTitles()).toEqual(["bash", "web-1", "SFTP: web-1", "Local terminal"]);
+    expect(tabButton("Local terminal").getAttribute("aria-current")).toBe("page");
   });
 
-  it("Çoklu komut açılınca yalnızca etkin sekmenin bölmeleri katılır ve rozet görünür; tekrar tıklayınca kapanır", async () => {
+  it("turning on multi-exec joins only the active tab's panes and shows a badge; clicking again turns it off", async () => {
     render(TabBar);
-    const btn = screen.getByRole("button", { name: "Çoklu komut" });
+    const btn = screen.getByRole("button", { name: "Multi-exec" });
     expect(btn.getAttribute("aria-pressed")).toBe("false");
     await fireEvent.click(btn);
     expect(app.multiExec).toBe(true);
     expect(btn.getAttribute("aria-pressed")).toBe("true");
-    // Etkin sekme t1 (bash) katılır; arka plandaki t2 (web-1) katılmaz
+    // The active tab t1 (bash) joins; the background t2 (web-1) does not
     expect(app.tabs[0].panes.every((p) => p.joined)).toBe(true);
     expect(app.tabs[1].panes.every((p) => !p.joined)).toBe(true);
     expect(tabGroup("bash").querySelector("[data-broadcast-badge]")).not.toBeNull();
@@ -256,7 +256,7 @@ describe("TabBar — araç düğmeleri", () => {
     expect(tabGroup("bash").querySelector("[data-broadcast-badge]")).toBeNull();
   });
 
-  it("arka plan sekmesinde bell etkinliği nokta gösterir, etkinleşince gizlenir", async () => {
+  it("bell activity in a background tab shows a dot that hides when the tab is activated", async () => {
     app.tabs[1].bell = true;
     render(TabBar);
     expect(tabGroup("web-1").querySelector("[data-bell-dot]")).not.toBeNull();
@@ -265,63 +265,63 @@ describe("TabBar — araç düğmeleri", () => {
     expect(tabGroup("web-1").querySelector("[data-bell-dot]")).toBeNull();
   });
 
-  it("boş alana çift tıklamak yeni yerel terminal açar", async () => {
+  it("double-clicking empty space opens a new local terminal", async () => {
     const { container } = render(TabBar);
     const spacer = container.querySelector("[data-tab-spacer]")!;
     await fireEvent.dblClick(spacer);
-    expect(tabTitles()).toEqual(["bash", "web-1", "SFTP: web-1", "Yerel terminal"]);
+    expect(tabTitles()).toEqual(["bash", "web-1", "SFTP: web-1", "Local terminal"]);
   });
 
-  it("Port yönlendirme düğmesi yönlendirme sekmesini açar; varsa ona geçer", async () => {
+  it("the port forwarding button opens the forwarding tab, or switches to it if open", async () => {
     render(TabBar);
-    const btn = screen.getByRole("button", { name: "Port yönlendirme" });
+    const btn = screen.getByRole("button", { name: "Port forwarding" });
     await fireEvent.click(btn);
     await fireEvent.click(tabButton("bash"));
     await fireEvent.click(btn);
-    expect(tabTitles().filter((t) => t === "Port yönlendirme")).toHaveLength(1);
+    expect(tabTitles().filter((t) => t === "Port forwarding")).toHaveLength(1);
     expect(app.activeId).toBe(app.tabs.find((t) => t.kind === "forwards")?.id);
   });
 });
 
-describe("TabBar — sekme menüsü", () => {
+describe("TabBar — tab menu", () => {
   const labels = () => screen.queryAllByRole("menuitem").map((b) => b.textContent?.trim());
 
-  it("sağ tık menüsü: kapatma öğeleri sıraya göre çıkar ve çalışır", async () => {
+  it("context menu: close items depend on position and work", async () => {
     render(TabBar);
     await fireEvent.contextMenu(tabButton("web-1"));
-    expect(labels()).toEqual(["Kapat", "Diğer sekmeleri kapat", "Sağdaki sekmeleri kapat", "Tüm sekmeleri kapat", "Sekmeyi yeniden adlandır", "Çoğalt"]);
-    await fireEvent.click(screen.getByRole("menuitem", { name: "Sağdaki sekmeleri kapat" }));
+    expect(labels()).toEqual(["Close", "Close other tabs", "Close tabs to the right", "Close all tabs", "Rename tab", "Duplicate"]);
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Close tabs to the right" }));
     await tick();
     expect(tabTitles()).toEqual(["bash", "web-1"]);
     await fireEvent.contextMenu(tabButton("web-1"));
-    expect(labels()).toEqual(["Kapat", "Diğer sekmeleri kapat", "Tüm sekmeleri kapat", "Sekmeyi yeniden adlandır", "Çoğalt"]);
-    await fireEvent.click(screen.getByRole("menuitem", { name: "Diğer sekmeleri kapat" }));
+    expect(labels()).toEqual(["Close", "Close other tabs", "Close all tabs", "Rename tab", "Duplicate"]);
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Close other tabs" }));
     await tick();
     expect(tabTitles()).toEqual(["web-1"]);
   });
 
-  it("sekmeyi yeniden adlandırma ve tüm sekmeleri kapatma çalışır; bağlı SSH sekmesinde Yeniden bağlan çıkar", async () => {
+  it("renaming a tab and closing all tabs work; a connected SSH tab offers Reconnect", async () => {
     app.tabs[1].req = { host: "h", port: 22, username: "u" } as unknown as Tab["req"];
     render(TabBar);
 
-    // Bağlı SSH sekmesinde de Yeniden bağlan görünür
+    // Reconnect also shows on a connected SSH tab
     await fireEvent.contextMenu(tabButton("web-1"));
-    expect(labels()).toContain("Yeniden bağlan");
-    await fireEvent.click(screen.getByRole("menuitem", { name: "Sekmeyi yeniden adlandır" }));
+    expect(labels()).toContain("Reconnect");
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Rename tab" }));
     await tick();
-    const input = screen.getByRole("textbox", { name: "Sekmeyi yeniden adlandır" }) as HTMLInputElement;
+    const input = screen.getByRole("textbox", { name: "Rename tab" }) as HTMLInputElement;
     await fireEvent.input(input, { target: { value: "prod-api" } });
     await fireEvent.keyDown(input, { key: "Enter" });
     await tick();
     expect(tabTitles()).toContain("prod-api");
 
     await fireEvent.contextMenu(tabButton("prod-api"));
-    await fireEvent.click(screen.getByRole("menuitem", { name: "Tüm sekmeleri kapat" }));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Close all tabs" }));
     await tick();
     expect(screen.queryAllByRole("group")).toHaveLength(0);
   });
 
-  it("Shift+F10 menüyü açar; Esc kapatınca odak sekmeye döner", async () => {
+  it("Shift+F10 opens the menu; closing with Esc returns focus to the tab", async () => {
     render(TabBar);
     const b = tabButton("bash");
     b.focus();
@@ -332,25 +332,25 @@ describe("TabBar — sekme menüsü", () => {
     expect(document.activeElement).toBe(b);
   });
 
-  it("yerel sekmeyi çoğaltır; kopuk SSH sekmesinde Yeniden bağlan çıkar", async () => {
+  it("duplicates a local tab; a disconnected SSH tab offers Reconnect", async () => {
     ipc = mockApi({ local_open: () => "x", ssh_connect: () => ({ status: "connected", connId: "c9" }) });
     app.tabs[1].req = { host: "h", port: 22, username: "u" } as unknown as Tab["req"];
     app.connections = {};
     render(TabBar);
     await fireEvent.contextMenu(tabButton("bash"));
-    await fireEvent.click(screen.getByRole("menuitem", { name: "Çoğalt" }));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Duplicate" }));
     await tick();
     expect(tabTitles()).toEqual(["bash", "web-1", "SFTP: web-1", "bash"]);
     await fireEvent.contextMenu(tabButton("web-1"));
-    expect(labels()).toContain("Yeniden bağlan");
-    await fireEvent.click(screen.getByRole("menuitem", { name: "Yeniden bağlan" }));
+    expect(labels()).toContain("Reconnect");
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Reconnect" }));
     await flush();
     expect(ipc.called("ssh_connect")).toBe(true);
   });
 });
 
-describe("TabBar — taşma ve yeniden adlandırma isteği", () => {
-  it("sekmeler sığmazsa Tüm sekmeler listesi çıkar; seçilen sekme etkinleşir", async () => {
+describe("TabBar — overflow and rename request", () => {
+  it("shows the All tabs list when tabs overflow; the chosen tab is activated", async () => {
     const observers: (() => void)[] = [];
     vi.stubGlobal(
       "ResizeObserver",
@@ -365,13 +365,13 @@ describe("TabBar — taşma ve yeniden adlandırma isteği", () => {
     try {
       render(TabBar);
       await flush();
-      expect(screen.queryByRole("button", { name: "Tüm sekmeler" })).toBeNull();
+      expect(screen.queryByRole("button", { name: "All tabs" })).toBeNull();
       const strip = tabGroup("bash").parentElement!;
       Object.defineProperty(strip, "scrollWidth", { configurable: true, value: 900 });
       Object.defineProperty(strip, "clientWidth", { configurable: true, value: 300 });
       observers.forEach((cb) => cb());
       await flush();
-      await fireEvent.click(screen.getByRole("button", { name: "Tüm sekmeler" }));
+      await fireEvent.click(screen.getByRole("button", { name: "All tabs" }));
       const items = screen.getAllByRole("menuitem").map((m) => m.textContent?.trim());
       expect(items).toEqual(["bash ✓", "web-1", "SFTP: web-1"]);
       await fireEvent.click(screen.getByRole("menuitem", { name: "SFTP: web-1" }));
@@ -381,18 +381,18 @@ describe("TabBar — taşma ve yeniden adlandırma isteği", () => {
     }
   });
 
-  it("app.renameId (komut paleti) sekmenin ad alanını açar", async () => {
+  it("app.renameId (command palette) opens the tab's name field", async () => {
     render(TabBar);
     app.renameId = "t2";
     await flush();
-    const input = screen.getByRole("textbox", { name: "Sekmeyi yeniden adlandır" }) as HTMLInputElement;
+    const input = screen.getByRole("textbox", { name: "Rename tab" }) as HTMLInputElement;
     expect(input.value).toBe("web-1");
     expect(app.renameId).toBeNull();
   });
 });
 
-describe("TabBar — erişilebilirlik", () => {
-  it("tüm denetimlerin erişilebilir adı var (sekmeli ve sekmesiz)", () => {
+describe("TabBar — accessibility", () => {
+  it("all controls have accessible names (with and without tabs)", () => {
     const { container, unmount } = render(TabBar);
     expectAccessibleNames(container);
     unmount();
