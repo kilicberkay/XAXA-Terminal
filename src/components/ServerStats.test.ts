@@ -351,4 +351,19 @@ describe("ServerStats", () => {
     expect(screen.queryByRole("region", { name: "Server details" })).toBeNull();
     expect(document.activeElement?.getAttribute("aria-expanded")).toBe("false");
   });
+
+  it("an open popover in a background tab leaves Escape to the active tab", async () => {
+    mockApi({ ssh_stats: () => sample() });
+    // A reactive getter changes only `active`, as the tab switch in the parent does
+    const m = new SvelteMap([["active", true]]);
+    render(ServerStats, { connId: "c1", get active() { return m.get("active")!; } });
+    await step();
+    await fireEvent.click(group()!);
+    m.set("active", false);
+    await step();
+    expect(screen.getByRole("region", { name: "Server details" })).toBeTruthy();
+    const esc = new KeyboardEvent("keydown", { key: "Escape", cancelable: true, bubbles: true });
+    window.dispatchEvent(esc);
+    expect(esc.defaultPrevented).toBe(false);
+  });
 });

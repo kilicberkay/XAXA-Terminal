@@ -647,6 +647,10 @@ describe("FilePane: create folder / rename / delete", () => {
     await frame();
     expect([document.activeElement, box.selectionStart, box.selectionEnd]).toEqual([box, 0, 1]);
     await fireEvent.input(box, { target: { value: "c.txt" } });
+    // Enter that confirms an IME composition (CJK input) does not commit the rename
+    await fireEvent.keyDown(box, { key: "Enter", isComposing: true });
+    await flush();
+    expect(ipc.called("sftp_rename")).toBe(false);
     await fireEvent.keyDown(box, { key: "Enter" });
     await flush();
     expect(ipc.argsOf("sftp_rename")).toEqual([{ connId: "c1", from: "/home/u/a.txt", to: "/home/u/c.txt" }]);

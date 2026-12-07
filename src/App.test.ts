@@ -199,6 +199,31 @@ describe("App", () => {
     xterm.remove();
   });
 
+  it("on macOS Cmd+B and Cmd+K work inside the terminal (Cmd never reaches the shell); IME composition keys are ignored", async () => {
+    const platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+    render(App);
+    await flush();
+    const xterm = document.createElement("div");
+    xterm.className = "xterm";
+    const inner = document.createElement("textarea");
+    xterm.append(inner);
+    document.body.append(xterm);
+    try {
+      expect(key({ key: "b", code: "KeyB", metaKey: true }, inner).defaultPrevented).toBe(true);
+      expect(app.sidebarOpen).toBe(false);
+      expect(key({ key: "b", code: "KeyB", ctrlKey: true }, inner).defaultPrevented).toBe(false);
+      expect(app.sidebarOpen).toBe(false);
+      expect(key({ key: "b", code: "KeyB", metaKey: true, isComposing: true }).defaultPrevented).toBe(false);
+      expect(app.sidebarOpen).toBe(false);
+      key({ key: "k", code: "KeyK", metaKey: true }, inner);
+      await flush();
+      expect(document.querySelector('[role="combobox"]')).not.toBeNull();
+    } finally {
+      xterm.remove();
+      platform.mockRestore();
+    }
+  });
+
   it("terminal shortcuts (Ctrl+C, Alt/Meta combos) are not captured", async () => {
     render(App);
     await flush();

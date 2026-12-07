@@ -1216,6 +1216,7 @@
         pathInput = path;
       }}
       onkeydown={(e) => {
+        if (e.isComposing) return;
         if (e.key === "Enter") {
           editingPath = false;
           void navigate(pathInput.trim());
@@ -1414,6 +1415,8 @@
                       onclick={(ev) => ev.stopPropagation()}
                       ondblclick={(ev) => ev.stopPropagation()}
                       onkeydown={(ev) => {
+                        // Enter/Escape during an IME composition (CJK input) belong to the composition
+                        if (ev.isComposing) return;
                         if (ev.key === "Enter") {
                           ev.preventDefault();
                           void commitRename(true);
