@@ -190,7 +190,7 @@ describe("terminal çıktı kanalı", () => {
     ["localOpen", (cb: (b: Uint8Array) => void) => api.localOpen("/bin/zsh", "/tmp", 80, 24, cb), "local_open", { shell: "/bin/zsh", cwd: "/tmp", cols: 80, rows: 24 }],
     ["sshOpenShell", (cb: (b: Uint8Array) => void) => api.sshOpenShell("c1", 120, 40, cb), "ssh_open_shell", { connId: "c1", cols: 120, rows: 40 }],
     ["serialOpen", (cb: (b: Uint8Array) => void) => api.serialOpen("/dev/ttyUSB0", 115200, cb), "serial_open", { port: "/dev/ttyUSB0", baud: 115200 }],
-    ["telnetOpen", (cb: (b: Uint8Array) => void) => api.telnetOpen("switch.local", 23, 80, 24, cb), "telnet_open", { host: "switch.local", port: 23, cols: 80, rows: 24 }],
+    ["telnetOpen", (cb: (b: Uint8Array) => void) => api.telnetOpen("switch.example", 23, 80, 24, cb), "telnet_open", { host: "switch.example", port: 23, cols: 80, rows: 24 }],
   ] as const)("%s: argümanlar ve ArrayBuffer → Uint8Array teslimi (sıralı)", async (_, open, cmd, expected) => {
     io.handlers[cmd] = () => "t1";
     const got: number[][] = [];
