@@ -21,7 +21,7 @@ const req: ConnectRequest = {
   secret: "s",
   saveSecret: true,
   jumpProfileId: null,
-  jumpSecret: null,
+  jumpSecrets: {},
 };
 const ftpReq: FtpConnectRequest = {
   host: "ftp.example.com",

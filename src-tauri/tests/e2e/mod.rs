@@ -776,7 +776,8 @@ async fn password_auth() {
                 &res,
                 Ok(ConnectResult::NeedSecret {
                     kind: "password",
-                    hop: HOP_TARGET
+                    hop: HOP_TARGET,
+                    ..
                 })
             ),
             "{}: {}",
@@ -798,7 +799,8 @@ async fn publickey_auth() {
                 &res,
                 Ok(ConnectResult::NeedSecret {
                     kind: "passphrase",
-                    hop: HOP_TARGET
+                    hop: HOP_TARGET,
+                    ..
                 })
             ),
             "{}: {}",
@@ -869,7 +871,7 @@ async fn keyboard_interactive_2fa() {
     let id = ask(connect(&r).await);
     let res = respond(&id, &["000000"]).await;
     assert!(
-        matches!(&res, Ok(ConnectResult::AuthFailed { message, hop: HOP_TARGET }) if message == "err.ssh.kiRejected"),
+        matches!(&res, Ok(ConnectResult::AuthFailed { message, hop: HOP_TARGET, .. }) if message == "err.ssh.kiRejected"),
         "{}",
         show(&res)
     );
@@ -1187,7 +1189,7 @@ async fn proxy_jump() {
         let jump_profile = save_profile(&jump, None, None);
         let mut r = req(&target);
         r["jumpProfileId"] = jump_profile.as_str().into();
-        r["jumpSecret"] = jump.password.as_str().into();
+        r["jumpSecrets"] = serde_json::json!({ jump_profile.as_str(): jump.password.as_str() });
         let (c, asked) = drive(&r, Some(OTP)).await.unwrap();
         if jump.server.is_some() {
             assert!(
@@ -1211,7 +1213,7 @@ async fn proxy_jump() {
         }
 
         // A wrong jump host password fails at the jump hop.
-        r["jumpSecret"] = "wrong".into();
+        r["jumpSecrets"] = serde_json::json!({ jump_profile.as_str(): "wrong" });
         let res = connect(&r).await;
         assert!(
             matches!(

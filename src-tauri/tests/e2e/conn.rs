@@ -277,7 +277,7 @@ async fn auth_rejections() {
     let k = PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519).unwrap();
     std::fs::write(&other, k.to_openssh(LineEnding::LF).unwrap().as_bytes()).unwrap();
     let other = other.to_string_lossy().into_owned();
-    let failed = |res: &CmdResult<ConnectResult>, text: &str| matches!(res, Ok(ConnectResult::AuthFailed { message, hop: HOP_TARGET }) if message.contains(text));
+    let failed = |res: &CmdResult<ConnectResult>, text: &str| matches!(res, Ok(ConnectResult::AuthFailed { message, hop: HOP_TARGET, .. }) if message.contains(text));
 
     for b in backends().await {
         disconnect(&connect_ok(&req(&b)).await).await;

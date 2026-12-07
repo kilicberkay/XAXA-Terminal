@@ -1373,7 +1373,6 @@ describe("quick connect", () => {
       secret: null,
       saveSecret: false,
       jumpProfileId: null,
-      jumpSecret: null,
     });
     await settle();
     expect(tab()).toMatchObject({ connecting: false, connId: "c1" });
@@ -1513,7 +1512,7 @@ describe("connection lifecycle", () => {
       secret: null,
       saveSecret: false,
       jumpProfileId: "j",
-      jumpSecret: null,
+      jumpSecrets: {},
     });
     expect(t).toMatchObject({ title: "server-p1", connId: "c1", connecting: false });
     expect(a.app.connections.c1).toEqual({ label: "server-p1", profileId: "p1", status: "connected" });

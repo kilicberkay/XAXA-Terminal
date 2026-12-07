@@ -16,7 +16,7 @@ const base = (extra: Partial<ConnectRequest> = {}): ConnectRequest => ({
   secret: null,
   saveSecret: false,
   jumpProfileId: null,
-  jumpSecret: null,
+  jumpSecrets: {},
   ...extra,
 });
 const jump: Profile = {
@@ -125,7 +125,7 @@ describe("connected", () => {
 
   it("connects directly; no secret in the first request", async () => {
     script([connected]);
-    expect(await a.connectSsh(base({ secret: "must-not-leak", saveSecret: true, jumpSecret: "x" }), "web-1")).toBe("c1");
+    expect(await a.connectSsh(base({ secret: "must-not-leak", saveSecret: true, jumpSecrets: { j: "x" } }), "web-1")).toBe("c1");
     expect(reqs()).toEqual([base()]);
     expect(a.prompt.current).toBeNull();
     expect(a.io.of("profiles_list")).toEqual([]);
@@ -368,13 +368,28 @@ describe("jump host", () => {
     await reply({ type: "secret", kind: "passphrase", hop: "jump", target: "ju@jh", canSave: false }, { secret: "jp", save: true });
     await reply({ type: "secret", kind: "password", hop: "target", target: "web-1", canSave: true }, { secret: "tp", save: false });
     expect(await p).toBe("c1");
-    expect(reqs().map((r) => [r.jumpSecret, r.secret, r.saveSecret])).toEqual([
+    expect(reqs().map((r) => [r.jumpSecrets?.j ?? null, r.secret, r.saveSecret])).toEqual([
       [null, null, false],
       ["jp", null, false],
       ["jp", "tp", false],
     ]);
     await settle();
     expect(a.io.of("profiles_list")).toEqual([]);
+  });
+
+  it("multi-hop: each jump host that asks gets its own password, labelled with its own profile", async () => {
+    const inner: Profile = { ...jump, id: "j2", host: "jh2", auth: "password" };
+    a.app.profiles = [jump, inner];
+    script([
+      { status: "needSecret", kind: "passphrase", hop: "jump", jumpId: "j" },
+      { status: "needSecret", kind: "password", hop: "jump", jumpId: "j2" },
+      connected,
+    ]);
+    const p = a.connectSsh(base({ jumpProfileId: "j2" }), "web-1");
+    await reply({ type: "secret", kind: "passphrase", hop: "jump", target: "ju@jh" }, { secret: "outer", save: false });
+    await reply({ type: "secret", kind: "password", hop: "jump", target: "ju@jh2" }, { secret: "inner", save: false });
+    expect(await p).toBe("c1");
+    expect(reqs().map((r) => r.jumpSecrets)).toEqual([{}, { j: "outer" }, { j: "outer", j2: "inner" }]);
   });
 
   it("the jump host rejection type comes from the jump profile's auth method", async () => {

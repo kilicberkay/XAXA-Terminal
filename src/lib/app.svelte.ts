@@ -546,7 +546,6 @@ const profileReq = (p: Profile): ConnectRequest => ({
   secret: null,
   saveSecret: false,
   jumpProfileId: p.jumpProfileId,
-  jumpSecret: null,
   ...(p.forwardAgent ? { forwardAgent: true } : {}),
   ...(p.keepaliveSecs != null ? { keepaliveSecs: p.keepaliveSecs } : {}),
   ...(p.compression ? { compression: true } : {}),
@@ -667,7 +666,6 @@ export function quickConnect(text: string): boolean {
     secret: null,
     saveSecret: false,
     jumpProfileId: null,
-    jumpSecret: null,
   };
   void connectTab(addTab({ kind: "ssh", title: `${username}@${host}`, req, offerSave: true }));
   return true;
@@ -1699,7 +1697,7 @@ export function cancelReconnect(tab: Tab): void {
 /** Connect without dialogs: "user" if the vault data isn't enough (prompt, host key, auth error), "retry" on network/server errors */
 async function connectQuiet(req: ConnectRequest): Promise<{ connId: string } | "user" | "retry"> {
   try {
-    const res = await api.sshConnect({ ...req, secret: null, saveSecret: false, jumpSecret: null });
+    const res = await api.sshConnect({ ...req, secret: null, saveSecret: false, jumpSecrets: {} });
     if (res.status === "connected") return { connId: res.connId };
     if (res.status === "needInteractive") api.sshAuthCancel(res.pendingId).catch(() => {});
     return "user";
@@ -2077,23 +2075,28 @@ function dismissPrompts(owner: string): void {
 
 /** Runs host key, password and authentication steps (jump host included) via dialogs; cancel/error → null */
 export async function connectSsh(base: ConnectRequest, target: string, owner?: string): Promise<string | null> {
-  const jump = base.jumpProfileId ? app.profiles.find((p) => p.id === base.jumpProfileId) : undefined;
-  const labels: Record<Hop, string> = { jump: jump ? `${jump.username}@${jump.host}` : tr("session.jumpHost"), target };
-  const auths: Record<Hop, ConnectRequest["auth"] | undefined> = { jump: jump?.auth, target: base.auth };
-  const kinds: Record<Hop, SecretKind> = {
-    jump: jump?.auth === "key" ? "passphrase" : "password",
-    target: base.auth === "key" ? "passphrase" : "password",
+  // A multi-hop chain has several jump hosts: the backend names the one that asks (jumpId); default is the first one
+  let jumpId = base.jumpProfileId ?? "";
+  const jumpProfile = () => app.profiles.find((p) => p.id === jumpId);
+  const label = (hop: Hop): string => {
+    const j = jumpProfile();
+    return hop === "target" ? target : j ? `${j.username}@${j.host}` : tr("session.jumpHost");
   };
-  // Separate per stage: the jump host's password must be sent again while the target's password is asked
+  const auth = (hop: Hop): ConnectRequest["auth"] | undefined => (hop === "target" ? base.auth : jumpProfile()?.auth);
+  const keyOf = (hop: Hop): string => (hop === "target" ? "" : jumpId);
+  // Secret kind per hop (target: "", jump hosts: their profile id); the default follows the auth method
+  const kinds: Record<string, SecretKind> = {};
+  const kind = (hop: Hop): SecretKind => kinds[keyOf(hop)] ?? (auth(hop) === "key" ? "passphrase" : "password");
+  // Separate per stage: the jump hosts' passwords must be sent again while the target's password is asked
   let secret: string | null = null;
-  let jumpSecret: string | null = null;
+  let jumpSecrets: Record<string, string> = {};
   let saveSecret = false;
   // Result returned from the needInteractive answer: processed instead of a new sshConnect
   let next: ConnectResult | null = null;
   let interactive = false;
   try {
     for (;;) {
-      const res: ConnectResult = next ?? (await api.sshConnect({ ...base, secret, saveSecret, jumpSecret }));
+      const res: ConnectResult = next ?? (await api.sshConnect({ ...base, secret, saveSecret, jumpSecrets }));
       next = null;
       switch (res.status) {
         case "connected":
@@ -2111,7 +2114,7 @@ export async function connectSsh(base: ConnectRequest, target: string, owner?: s
         case "needInteractive": {
           interactive = true;
           const { pendingId, hop, name, instructions, prompts } = res;
-          const answers = await ask<string[]>({ type: "interactive", hop, target: labels[hop], name, instructions, prompts }, owner);
+          const answers = await ask<string[]>({ type: "interactive", hop, target: label(hop), name, instructions, prompts }, owner);
           if (!answers) {
             void api.sshAuthCancel(pendingId).catch(() => {});
             return null;
@@ -2122,28 +2125,31 @@ export async function connectSsh(base: ConnectRequest, target: string, owner?: s
         case "needSecret":
         case "authFailed": {
           const hop: Hop = res.hop;
+          if (hop === "jump" && res.jumpId) jumpId = res.jumpId;
           // Unsaved quick connection: falls back to password when the agent rejects; the tab request switches to password too (reconnect/save)
           const agentFallback: boolean =
-            res.status === "authFailed" && hop === "target" && auths.target === "agent" && !base.profileId && !interactive;
-          if (agentFallback) base.auth = auths.target = "password";
-          else if (res.status === "needSecret") kinds[hop] = res.kind;
+            res.status === "authFailed" && hop === "target" && base.auth === "agent" && !base.profileId && !interactive;
+          if (agentFallback) {
+            base.auth = "password";
+            delete kinds[""];
+          } else if (res.status === "needSecret") kinds[keyOf(hop)] = res.kind;
           // Rejected after 2FA: no password to ask again for key/agent
-          else if (auths[hop] === "agent" || (interactive && auths[hop] !== "password")) {
-            toast(tr("session.labeledError", { label: labels[hop], error: errorText(res.message) }), "error");
+          else if (auth(hop) === "agent" || (interactive && auth(hop) !== "password")) {
+            toast(tr("session.labeledError", { label: label(hop), error: errorText(res.message) }), "error");
             return null;
           }
           interactive = false;
           const a: SecretAnswer | null = await ask<SecretAnswer>({
             type: "secret",
-            kind: kinds[hop],
+            kind: kind(hop),
             hop,
-            target: labels[hop],
+            target: label(hop),
             error: res.status === "authFailed" && !agentFallback ? errorText(res.message) : null,
             // The contract has no field to save the jump host password: it is saved from that profile's own dialog
             canSave: hop === "target" && !!base.profileId,
           }, owner);
           if (!a) return null;
-          if (hop === "jump") jumpSecret = a.secret;
+          if (hop === "jump") jumpSecrets = { ...jumpSecrets, [jumpId]: a.secret };
           else {
             secret = a.secret;
             saveSecret = a.save;
@@ -2155,6 +2161,7 @@ export async function connectSsh(base: ConnectRequest, target: string, owner?: s
     toast(tr("session.labeledError", { label: target, error: errorText(e) }), "error");
     return null;
   } finally {
-    secret = jumpSecret = null;
+    secret = null;
+    jumpSecrets = {};
   }
 }

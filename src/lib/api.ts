@@ -69,8 +69,8 @@ export interface ConnectRequest {
   saveSecret: boolean;
   /** Jump host profile (read from the vault); null = direct connection */
   jumpProfileId: string | null;
-  /** Password/passphrase the user entered for the jump host; if null the vault is checked */
-  jumpSecret: string | null;
+  /** Passwords/passphrases the user entered for jump hosts, by jump profile id; missing ones are read from the vault */
+  jumpSecrets?: Record<string, string>;
   /** SSH Agent Forwarding (-A) */
   forwardAgent?: boolean;
   /** SSH keepalive interval (seconds) */
@@ -109,8 +109,9 @@ export type ConnectResult =
   | { status: "connected"; connId: string }
   | ({ status: "hostKeyUnknown" } & HostKeyInfo)
   | ({ status: "hostKeyChanged"; previousFingerprint: string } & HostKeyInfo)
-  | { status: "needSecret"; kind: "password" | "passphrase"; hop: Hop }
-  | { status: "authFailed"; message: string; hop: Hop }
+  /** jumpId: profile id of the jump host that asks (hop "jump") */
+  | { status: "needSecret"; kind: "password" | "passphrase"; hop: Hop; jumpId?: string }
+  | { status: "authFailed"; message: string; hop: Hop; jumpId?: string }
   /** 2FA / keyboard-interactive: the server asks a question (e.g. "Verification code:"). Answer: sshAuthRespond(pendingId, …) */
   | { status: "needInteractive"; pendingId: string; hop: Hop; name: string; instructions: string; prompts: InteractivePrompt[] };
 

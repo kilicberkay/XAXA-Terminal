@@ -23,7 +23,7 @@ const base: ConnectRequest = {
   secret: null,
   saveSecret: false,
   jumpProfileId: null,
-  jumpSecret: null,
+  jumpSecrets: {},
 };
 const hostKey = { host: "srv.example.com", port: 2222, algorithm: "ssh-ed25519", fingerprint: "SHA256:NEWfp+abc/123" };
 
@@ -286,7 +286,7 @@ describe("ConnectDialogs — password prompt", () => {
     await fireEvent.click(screen.getByRole("checkbox", { name: "Save to vault" }));
     await fireEvent.click(btn("Connect"));
     expect(await result).toBe("c3");
-    expect(api.argsOf("ssh_connect")[1].req).toMatchObject({ secret: "pw", saveSecret: true, jumpSecret: null });
+    expect(api.argsOf("ssh_connect")[1].req).toMatchObject({ secret: "pw", saveSecret: true, jumpSecrets: {} });
   });
 
   it("accessibility: password prompt (with error and save checkbox)", async () => {

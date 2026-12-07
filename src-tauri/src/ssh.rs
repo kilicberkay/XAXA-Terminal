@@ -86,8 +86,9 @@ pub struct ConnectRequest {
     save_secret: bool,
     #[serde(default)]
     jump_profile_id: Option<String>,
+    /// Secrets of jump hosts by profile id (each hop of a multi-hop chain may need its own)
     #[serde(default)]
-    jump_secret: Option<String>,
+    jump_secrets: std::collections::HashMap<String, String>,
     #[serde(default)]
     forward_agent: bool,
     #[serde(default)]
@@ -103,7 +104,7 @@ pub struct ConnectRequest {
 impl Drop for ConnectRequest {
     fn drop(&mut self) {
         self.secret.zeroize();
-        self.jump_secret.zeroize();
+        self.jump_secrets.values_mut().for_each(Zeroize::zeroize);
     }
 }
 
@@ -111,9 +112,7 @@ impl Drop for ConnectRequest {
 #[serde(tag = "status", rename_all = "camelCase")]
 pub enum ConnectResult {
     #[serde(rename_all = "camelCase")]
-    Connected {
-        conn_id: String,
-    },
+    Connected { conn_id: String },
     #[serde(rename_all = "camelCase")]
     HostKeyUnknown {
         host: String,
@@ -129,13 +128,20 @@ pub enum ConnectResult {
         fingerprint: String,
         previous_fingerprint: String,
     },
+    #[serde(rename_all = "camelCase")]
     NeedSecret {
         kind: &'static str,
         hop: &'static str,
+        /// Profile id of the jump host that asks (hop == "jump")
+        #[serde(skip_serializing_if = "Option::is_none")]
+        jump_id: Option<String>,
     },
+    #[serde(rename_all = "camelCase")]
     AuthFailed {
         message: String,
         hop: &'static str,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        jump_id: Option<String>,
     },
     /// The server asks questions via keyboard-interactive (e.g. OTP); answer with `ssh_auth_respond`.
     #[serde(rename_all = "camelCase")]
@@ -1092,6 +1098,12 @@ impl Hop {
         Ok(self)
     }
 
+    fn jump_id(&self) -> Option<String> {
+        (self.label == HOP_JUMP)
+            .then(|| self.profile_id.clone())
+            .flatten()
+    }
+
     async fn stored_secret(&self) -> Option<Zeroizing<String>> {
         let (id, host, user) = (&self.profile_id, &self.host, &self.username);
         stored_secret(id, Protocol::Ssh, host, self.port, user).await
@@ -1105,7 +1117,14 @@ impl Hop {
     ) -> Result<(Creds, Option<Zeroizing<String>>), Stop> {
         let secret = self.secret.take();
         let label = self.label;
-        let need = move |kind| Stop::Result(ConnectResult::NeedSecret { kind, hop: label });
+        let jump_id = self.jump_id();
+        let need = |kind| {
+            Stop::Result(ConnectResult::NeedSecret {
+                kind,
+                hop: label,
+                jump_id: jump_id.clone(),
+            })
+        };
         match self.auth {
             AuthMethod::Password => match secret {
                 Some(s) => Ok((Creds::Password(s.clone()), Some(s))),
@@ -1174,6 +1193,7 @@ impl Hop {
                             return Err(Stop::Result(ConnectResult::AuthFailed {
                                 message: "err.ssh.badPassphrase".into(),
                                 hop: label,
+                                jump_id: jump_id.clone(),
                             }));
                         };
                         (Arc::new(k), from_req.then_some(pass))
@@ -1322,6 +1342,7 @@ impl Hop {
             return Err(Stop::Result(ConnectResult::AuthFailed {
                 message: outcome?.unwrap_or_default(),
                 hop: self.label,
+                jump_id: self.jump_id(),
             }));
         }
         Ok(handle)
@@ -1456,7 +1477,11 @@ async fn connect(
     // Resolve the multi-hop ProxyJump chain: read from innermost to outermost, then reverse to outermost first.
     let mut jumps: Vec<Hop> = Vec::new();
     let mut next_jump_id = req.jump_profile_id.take();
-    let mut jump_secret = req.jump_secret.take().map(Zeroizing::new);
+    let mut jump_secrets: std::collections::HashMap<String, Zeroizing<String>> =
+        std::mem::take(&mut req.jump_secrets)
+            .into_iter()
+            .map(|(id, s)| (id, Zeroizing::new(s)))
+            .collect();
     let mut visited_jumps = std::collections::HashSet::new();
     if let Some(ref tid) = target.profile_id {
         visited_jumps.insert(tid.clone());
@@ -1488,13 +1513,20 @@ async fn connect(
     jumps.reverse(); // outermost jump host first
 
     // Secrets for all hops are prepared before touching the network (outermost to innermost, then the target).
-    // jump_secret goes to the first jump host that actually needs a secret.
+    // A jump host that needs a secret gets the one sent for its profile id.
     let mut jump_creds = Vec::with_capacity(jumps.len());
     for j in &mut jumps {
         let c = match j.creds(home.as_deref()).await {
             Ok((c, _)) => c,
-            Err(Stop::Result(ConnectResult::NeedSecret { .. })) if jump_secret.is_some() => {
-                j.secret = jump_secret.take();
+            Err(Stop::Result(ConnectResult::NeedSecret { kind, hop, jump_id })) => {
+                let Some(s) = jump_id.as_ref().and_then(|id| jump_secrets.remove(id)) else {
+                    return Err(Stop::Result(ConnectResult::NeedSecret {
+                        kind,
+                        hop,
+                        jump_id,
+                    }));
+                };
+                j.secret = Some(s);
                 j.creds(home.as_deref()).await.map_err(on_jump)?.0
             }
             Err(e) => return Err(on_jump(e)),
@@ -2377,15 +2409,17 @@ mod tests {
         let v = serde_json::to_value(ConnectResult::NeedSecret {
             kind: "password",
             hop: HOP_JUMP,
+            jump_id: Some("j".into()),
         })
         .unwrap();
         assert_eq!(
             v,
-            serde_json::json!({"status": "needSecret", "kind": "password", "hop": "jump"})
+            serde_json::json!({"status": "needSecret", "kind": "password", "hop": "jump", "jumpId": "j"})
         );
         let v = serde_json::to_value(ConnectResult::AuthFailed {
             message: "m".into(),
             hop: HOP_TARGET,
+            jump_id: None,
         })
         .unwrap();
         assert_eq!(
@@ -2402,14 +2436,14 @@ mod tests {
         });
         let r: ConnectRequest = serde_json::from_value(base.clone()).unwrap();
         assert!(r.auth == AuthMethod::Key && r.save_secret && r.profile_id.as_deref() == Some("p"));
-        assert!(r.jump_profile_id.is_none() && r.jump_secret.is_none());
+        assert!(r.jump_profile_id.is_none() && r.jump_secrets.is_empty());
 
         let mut with_jump = base.clone();
         with_jump["jumpProfileId"] = "j".into();
-        with_jump["jumpSecret"] = "s".into();
+        with_jump["jumpSecrets"] = serde_json::json!({"j": "s"});
         let r: ConnectRequest = serde_json::from_value(with_jump).unwrap();
         assert_eq!(r.jump_profile_id.as_deref(), Some("j"));
-        assert_eq!(r.jump_secret.as_deref(), Some("s"));
+        assert_eq!(r.jump_secrets.get("j").map(String::as_str), Some("s"));
         assert!(r.cert_path.is_none() && r.proxy.is_none());
 
         let mut with_proxy_and_cert = base;
