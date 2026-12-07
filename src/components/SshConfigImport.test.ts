@@ -10,9 +10,9 @@ import { clearMocks, expectAccessibleNames, flush, mockApi, type Handler } from 
 vi.mock("@tauri-apps/plugin-dialog", () => ({ open: vi.fn() }));
 
 const hosts: SshConfigHost[] = [
-  { alias: "web", host: "web.example.com", port: 22, username: "deploy", keyPath: "~/.ssh/id_ed25519" },
-  { alias: "db", host: "10.0.0.5", port: 2222, username: null, keyPath: null },
-  { alias: "old", host: "OLD.example.com", port: 22, username: "root", keyPath: null },
+  { alias: "web", host: "web.example.com", port: 22, username: "deploy", keyPath: "~/.ssh/id_ed25519", proxyJump: null },
+  { alias: "db", host: "10.0.0.5", port: 2222, username: null, keyPath: null, proxyJump: null },
+  { alias: "old", host: "OLD.example.com", port: 22, username: "root", keyPath: null, proxyJump: null },
 ];
 const existing: Profile = {
   id: "p1",
@@ -169,6 +169,7 @@ describe("SshConfigImport", () => {
     expect(within(rowOf("db")).getByText("Kullanıcı adı gerekli")).toBeTruthy();
     expect(user.getAttribute("aria-invalid")).toBe("true");
     expect(document.getElementById(user.getAttribute("aria-describedby")!)?.textContent).toBe("Kullanıcı adı gerekli");
+    expect(toastList()).toEqual([["error", "Kullanıcı adı gerekli: 1 oturum"]]);
     expect(onImported).not.toHaveBeenCalled();
     expect(dialog().open).toBe(true);
 
@@ -508,6 +509,123 @@ describe("SshConfigImport", () => {
     expect(m.argsOf("secret_set")).toEqual([{ profileId: "ftp-1", secret: "ftp-secret" }]);
     expect(onImported).toHaveBeenCalledTimes(1);
     expect(dialog().open).toBe(false);
+  });
+
+  describe("MobaXterm", () => {
+    const mobaHost = {
+      name: "172.16.33.120 (clubs)",
+      group: null,
+      host: "172.16.33.120",
+      port: 22,
+      username: "root",
+      protocol: "ssh",
+      auth: "password",
+      keyPath: null,
+    };
+    const mobaTab = () => within(dialog()).getByRole("tab", { name: "MobaXterm" });
+    afterEach(() => vi.restoreAllMocks());
+
+    it("Windows'ta sekme açılınca dosya seçmeden yüklenir; ana parola ile yeniden çözülür", async () => {
+      vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
+      const { m } = await setup({ import_mobaxterm: () => [mobaHost] });
+      await fireEvent.click(mobaTab());
+      await flush();
+      expect(m.argsOf("import_mobaxterm")).toEqual([{ path: null, masterPassword: null }]);
+      expect(rowOf("172.16.33.120 (clubs)").textContent).toContain("root@172.16.33.120:22");
+
+      const master = screen.getByLabelText("MobaXterm ana parolası (isteğe bağlı)");
+      expect(document.getElementById(master.getAttribute("aria-describedby")!)?.textContent).toMatch(/ana parolasıyla/);
+      await fireEvent.input(master, { target: { value: "yanlis" } });
+      await fireEvent.click(within(dialog()).getByRole("button", { name: "Çöz" }));
+      await flush();
+      expect(m.argsOf("import_mobaxterm").at(-1)).toEqual({ path: null, masterPassword: "yanlis" });
+      // Çözülemeyen parola içe aktarmayı engellemez; yalnız bilgi verilir
+      expect(toastList()).toEqual([["info", expect.stringMatching(/Hiç parola çözülemedi/)]]);
+      expect(importBtn().disabled).toBe(false);
+    });
+
+    it("Windows dışında otomatik okuma yapılmaz", async () => {
+      vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
+      const { m } = await setup({ import_mobaxterm: () => [mobaHost] });
+      await fireEvent.click(mobaTab());
+      await flush();
+      expect(m.called("import_mobaxterm")).toBe(false);
+      expect(within(dialog()).getByText(/dosyası seçin/)).toBeTruthy();
+    });
+
+    it("seçilen dosyada oturum yoksa ilk durumdan farklı ileti gösterilir", async () => {
+      vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
+      const { m } = await setup({ import_mobaxterm: () => [] });
+      await fireEvent.click(mobaTab());
+      await flush();
+      vi.mocked(openDialog).mockResolvedValueOnce("/tmp/bos.mxtsessions");
+      await fireEvent.click(within(dialog()).getAllByRole("button", { name: ".mxtsessions / .ini seç…" })[0]);
+      await flush();
+      expect(m.argsOf("import_mobaxterm")).toEqual([{ path: "/tmp/bos.mxtsessions", masterPassword: null }]);
+      expect(within(dialog()).getByText(/Bu kaynakta SSH\/SFTP oturumu bulunamadı.*Sessions > Export/)).toBeTruthy();
+    });
+  });
+
+  it("parola kaydı başarısızsa profil tekrar denemede kopyalanmaz; hata ayrıca bildirilir", async () => {
+    const { m, onImported } = await setup({
+      import_filezilla: () => [
+        { name: "Site", group: null, host: "s.example", port: 22, username: "u", auth: "password", keyPath: null, password: "pw" },
+      ],
+      secret_set: () => Promise.reject("Kasa kilitli"),
+    });
+    await fireEvent.click(within(dialog()).getByRole("tab", { name: "FileZilla" }));
+    await flush();
+    await fireEvent.click(importBtn());
+    await flush();
+    expect(m.argsOf("profile_save")).toHaveLength(1);
+    expect(box("Site").checked).toBe(false);
+    expect(within(rowOf("Site")).getByText("Zaten var")).toBeTruthy();
+    expect(within(rowOf("Site")).getByText("Oturum kaydedildi ama parola kaydedilemedi: Kasa kilitli")).toBeTruthy();
+    expect(toastList()).toEqual([
+      ["success", "1 oturum içe aktarıldı"],
+      ["error", "Parola kaydedilemedi: 1 oturum. Parolayı oturum düzenleyiciden girin."],
+    ]);
+    expect(onImported).toHaveBeenCalledTimes(1);
+    expect(dialog().open).toBe(true);
+    expect(importBtn().disabled).toBe(true);
+  });
+
+  describe("ProxyJump", () => {
+    const jumpHosts: SshConfigHost[] = [
+      { alias: "app", host: "10.0.0.9", port: 22, username: "u", keyPath: null, proxyJump: "bastion" },
+      { alias: "bastion", host: "b.example", port: 22, username: "u", keyPath: null, proxyJump: null },
+      { alias: "eski", host: "10.0.0.8", port: 22, username: "u", keyPath: null, proxyJump: "admin@OLD.example.com:22" },
+      { alias: "zincir", host: "10.0.0.7", port: 22, username: "u", keyPath: null, proxyJump: "bastion,app" },
+      { alias: "yok", host: "10.0.0.6", port: 22, username: "u", keyPath: null, proxyJump: "bilinmeyen" },
+    ];
+    let n = 0;
+    const save = (a: Record<string, unknown>) => ({ ...(a.profile as object), id: `id-${(a.profile as Profile).name}-${++n}`, hasSecret: false });
+
+    it("atlama sunucusu önce kaydedilir; aynı içe aktarımdaki takma ada ya da kayıtlı profile bağlanır", async () => {
+      const { m } = await setup({ ssh_config_hosts: () => jumpHosts, profile_save: save });
+      expect(within(rowOf("yok")).getByText("ProxyJump (bilinmeyen) içe aktarılmadı: eşleşen oturum yok")).toBeTruthy();
+      expect(within(rowOf("zincir")).getByText(/yalnızca ilk atlama \(bastion\)/)).toBeTruthy();
+      expect(within(rowOf("app")).queryByText(/ProxyJump/)).toBeNull();
+      await fireEvent.click(importBtn());
+      await flush();
+      const saved = m.argsOf("profile_save").map((a) => [(a.profile as Profile).name, (a.profile as Profile).jumpProfileId]);
+      expect(saved).toEqual([
+        ["bastion", null],
+        ["eski", "p1"],
+        ["yok", null],
+        ["app", expect.stringMatching(/^id-bastion-/)],
+        ["zincir", expect.stringMatching(/^id-bastion-/)],
+      ]);
+    });
+
+    it("atlama satırı seçilmezse uyarı gösterilir ve bağlanmaz", async () => {
+      const { m } = await setup({ ssh_config_hosts: () => jumpHosts.slice(0, 2), profile_save: save });
+      await fireEvent.click(box("bastion"));
+      expect(within(rowOf("app")).getByText(/ProxyJump \(bastion\) içe aktarılmadı/)).toBeTruthy();
+      await fireEvent.click(importBtn());
+      await flush();
+      expect(m.argsOf("profile_save").map((a) => (a.profile as Profile).jumpProfileId)).toEqual([null]);
+    });
   });
 
   it("erişilebilirlik: liste, hata ve boş durumlarda denetimlerin adı var", async () => {

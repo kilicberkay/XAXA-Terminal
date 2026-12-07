@@ -43,9 +43,20 @@
   "sshImport.emptyPutty": "Exporte as sessões do PuTTY com: reg export HKCU\\Software\\SimonTatham\\PuTTY\\Sessions putty.reg, e depois escolha o arquivo.",
   "sshImport.pickPutty": "Escolher arquivo .reg…",
   "sshImport.mobaMasterPassword": "Senha mestra do MobaXterm (opcional)",
-  "sshImport.mobaMasterPlaceholder": "Digite para descriptografar as senhas do MobaXterm.ini",
+  "sshImport.mobaMasterPlaceholder": "Digite para descriptografar as senhas salvas",
   "sshImport.decrypt": "Descriptografar",
   "sshImport.sourceWinscp": "WinSCP",
   "sshImport.pickWinscp": "Escolher WinSCP.ini…",
-  "sshImport.emptyWinscp": "Escolha um arquivo WinSCP.ini para importar sessões SSH, SFTP e FTP."
+  "sshImport.emptyWinscp": "Escolha um arquivo WinSCP.ini para importar sessões SSH, SFTP e FTP.",
+  "sshImport.emptyMobaxtermScanned": "Nenhuma sessão SSH/SFTP encontrada nesta origem. No MobaXterm, use Sessions > Export para criar um arquivo .mxtsessions e selecione-o.",
+  "sshImport.mobaLegacyHint": "As senhas só podem ser descriptografadas com a senha mestra do MobaXterm. Sem ela, as sessões são importadas sem senhas.",
+  "sshImport.mobaNoPasswords": "Nenhuma senha pôde ser descriptografada (senha mestra incorreta ou nenhuma senha salva). As sessões podem ser importadas sem senhas.",
+  "sshImport.usernameMissing": "Nome de usuário obrigatório: {count} sessões",
+  "sshImport.jumpNotImported": "ProxyJump ({jump}) não importado: nenhuma sessão correspondente",
+  "sshImport.jumpFirstHop": "ProxyJump com vários saltos não é suportado: apenas o primeiro ({jump}) é usado",
+  "sshImport.secretFailed": "Sessão salva, mas a senha não pôde ser salva: {error}",
+  "sshImport.secretsFailed": {
+    "one": "Não foi possível salvar a senha de {count} sessão. Informe-a no editor de sessões.",
+    "other": "Não foi possível salvar as senhas de {count} sessões. Informe-as no editor de sessões."
+  }
 }

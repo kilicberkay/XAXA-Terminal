@@ -14,5 +14,6 @@
   "tabs.broadcasting": "Çoklu komut etkin",
   "tabs.activity": "Yeni etkinlik",
   "tabs.confirmCloseTitle": "Canlı oturum kapatılsın mı?",
-  "tabs.confirmCloseBody": "Çalışan bir terminal veya SSH oturumu var. Yine de kapatılsın mı?"
+  "tabs.confirmCloseBody": "Çalışan bir terminal veya SSH oturumu var. Yine de kapatılsın mı?",
+  "tabs.allTabs": "Tüm sekmeler"
 }

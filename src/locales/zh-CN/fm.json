@@ -126,5 +126,13 @@
   "fm.remoteFindTitle": "在此文件夹及其子文件夹中搜索文件名",
   "fm.extractOverwriteWarning": "解压到当前文件夹会覆盖同名的现有文件。",
   "fm.extractOverwrite": "解压到此处（覆盖）",
-  "fm.extractToFolder": "解压到 {dir}"
+  "fm.extractToFolder": "解压到 {dir}",
+  "fm.trashTitle": "移到回收站",
+  "fm.trashWarning": "将以下项目移到回收站？",
+  "fm.trashConfirm": "移到回收站",
+  "fm.trashFailed": "无法移到回收站。",
+  "fm.deletePermanent": "永久删除",
+  "fm.scanning": {
+    "other": "正在扫描… {count} 个文件"
+  }
 }

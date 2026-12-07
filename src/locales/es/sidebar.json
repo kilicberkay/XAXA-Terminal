@@ -3,7 +3,6 @@
   "sidebar.edit": "Editar",
   "sidebar.duplicate": "Duplicar",
   "sidebar.copyName": "{name} (copia)",
-  "sidebar.duplicated": "Sesión duplicada",
   "sidebar.deleted": "\"{name}\" eliminada",
   "sidebar.sessions": "Sesiones",
   "sidebar.importSshConfig": "Importar desde ~/.ssh/config",
@@ -11,9 +10,9 @@
   "sidebar.search": "Buscar",
   "sidebar.searchSessions": "Buscar sesiones",
   "sidebar.quickPlaceholder": "usuario@host:22",
-  "sidebar.quickLabel": "Conexión rápida (usuario@host[:puerto])",
-  "sidebar.quickHelp": "Conexión rápida: pulsa Intro para conectar con contraseña",
-  "sidebar.quickFormat": "Formato: usuario@host[:puerto]",
+  "sidebar.quickLabel": "Conexión rápida ([usuario@]host[:puerto] o nombre de perfil)",
+  "sidebar.quickHelp": "Conexión rápida: prueba primero el agente SSH y luego pide contraseña. También admite ssh -p, -i y -l",
+  "sidebar.quickFormat": "Formato: [usuario@]host[:puerto] o ssh [-p puerto] [-i clave] [-l usuario] host",
   "sidebar.sessionList": "Lista de sesiones",
   "sidebar.ungrouped": "Sin grupo",
   "sidebar.rowHelp": "{name} — doble clic o Intro: terminal SSH",
@@ -47,5 +46,43 @@
   "sidebar.serialPort": "Puerto serie…",
   "sidebar.serialRefresh": "Actualizar lista de puertos",
   "sidebar.serialTitle": "Abrir puerto serie",
-  "sidebar.unfavorite": "Quitar de favoritos"
+  "sidebar.unfavorite": "Quitar de favoritos",
+  "sidebar.moveToGroup": "Mover a grupo…",
+  "sidebar.removeFromGroup": "Quitar del grupo",
+  "sidebar.deleteCount": "Eliminar ({count})",
+  "sidebar.deleteManyTitle": "Eliminar sesiones",
+  "sidebar.deleteManyConfirm": {
+    "one": "Se eliminarán {count} sesión y su contraseña guardada en la bóveda. Esta acción no se puede deshacer.",
+    "other": "Se eliminarán {count} sesiones y sus contraseñas guardadas en la bóveda. Esta acción no se puede deshacer."
+  },
+  "sidebar.deletedMany": {
+    "one": "{count} sesión eliminada",
+    "other": "{count} sesiones eliminadas"
+  },
+  "sidebar.moved": {
+    "one": "{count} sesión movida",
+    "other": "{count} sesiones movidas"
+  },
+  "sidebar.selectedCount": {
+    "one": "{count} seleccionada",
+    "other": "{count} seleccionadas"
+  },
+  "sidebar.clearSelection": "Borrar selección",
+  "sidebar.moveTitle": "Mover a grupo",
+  "sidebar.moveHelp": {
+    "one": "Se moverá {count} sesión. Elige «Sin grupo» para quitarla del grupo.",
+    "other": "Se moverán {count} sesiones. Elige «Sin grupo» para quitarlas del grupo."
+  },
+  "sidebar.move": "Mover",
+  "sidebar.renameGroup": "Renombrar grupo",
+  "sidebar.removeGroup": "Quitar grupo",
+  "sidebar.removeGroupConfirm": "Se quitarán el grupo <b>{name}</b> y sus subgrupos. Sus sesiones no se eliminan; quedan sin grupo.",
+  "sidebar.groupName": "Nombre del grupo",
+  "sidebar.groupNameRequired": "El nombre del grupo es obligatorio",
+  "sidebar.groupRenamed": "Grupo renombrado a \"{name}\"",
+  "sidebar.groupRemoved": "Grupo \"{name}\" quitado",
+  "sidebar.duplicateNoSecret": "Las contraseñas y el TOTP guardados no se copian; introdúcelos en la copia si hace falta.",
+  "sidebar.sort": "Orden de sesiones",
+  "sidebar.sortName": "Por nombre",
+  "sidebar.sortRecent": "Usadas recientemente"
 }

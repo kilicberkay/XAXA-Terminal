@@ -433,6 +433,64 @@ describe("ProfileDialog — yeni oturum", () => {
   });
 });
 
+describe("ProfileDialog — grup seçici", () => {
+  const box = () => screen.getByRole("combobox", { name: "Grup" }) as HTMLInputElement;
+  const optionNames = () => within(screen.getByRole("listbox")).getAllByRole("option").map((o) => o.textContent?.trim());
+
+  beforeEach(() => {
+    app.profiles = [prof({ id: "a", group: "Prod" }), prof({ id: "b", group: "Dev" }), prof({ id: "c", group: "Prod" })];
+  });
+
+  it("ok tuşlarıyla açılır, Enter seçer ve formu göndermez; Esc yalnızca listeyi kapatır", async () => {
+    render(ProfileDialog, { profile: null, onclose: vi.fn() });
+    expect(box().getAttribute("aria-expanded")).toBe("false");
+    await fireEvent.keyDown(box(), { key: "ArrowDown" });
+    expect(box().getAttribute("aria-expanded")).toBe("true");
+    expect(optionNames()).toEqual(["Grupsuz", "Dev", "Prod"]);
+    expect(box().getAttribute("aria-controls")).toBe(screen.getByRole("listbox").id);
+    await fireEvent.keyDown(box(), { key: "ArrowDown" });
+    expect(box().getAttribute("aria-activedescendant")).toBe(screen.getByRole("option", { name: "Dev" }).id);
+    expect(screen.getByRole("option", { name: "Dev" }).getAttribute("aria-selected")).toBe("true");
+    await fireEvent.keyDown(box(), { key: "Enter" });
+    expect(box().value).toBe("Dev");
+    expect(box().getAttribute("aria-expanded")).toBe("false");
+    expect(api.called("profile_save")).toBe(false);
+
+    await fireEvent.keyDown(box(), { key: "ArrowUp" });
+    // Esc açık listeyi kapatır; varsayılanı engellenir, böylece pencere kapanmaz
+    expect(await fireEvent.keyDown(box(), { key: "Escape" })).toBe(false);
+    expect(screen.queryByRole("listbox")).toBeNull();
+    expect(dialogOpen()).toBe(true);
+  });
+
+  it("yazınca büyük/küçük harf duyarsız süzer; yeni ad için oluşturma seçeneği sunar ve kaydeder", async () => {
+    render(ProfileDialog, { profile: null, onclose: vi.fn() });
+    await fireEvent.input(box(), { target: { value: "pro" } });
+    expect(optionNames()).toEqual(["Grupsuz", "Prod", '"pro" grubunu oluştur']);
+    // İlk eşleşme etkin: Enter onu seçer
+    expect(screen.getByRole("option", { name: "Prod" }).getAttribute("aria-selected")).toBe("true");
+    await fireEvent.input(box(), { target: { value: "prod" } });
+    expect(optionNames()).toEqual(["Grupsuz", "Prod"]);
+    await fireEvent.input(box(), { target: { value: "Staging" } });
+    expect(optionNames()).toEqual(["Grupsuz", '"Staging" grubunu oluştur']);
+    await fireEvent.keyDown(box(), { key: "Enter" });
+    expect(box().value).toBe("Staging");
+    // Fareyle seçim: Grupsuz alanı boşaltır
+    await fireEvent.click(box());
+    await fireEvent.click(screen.getByRole("option", { name: "Grupsuz" }));
+    expect(box().value).toBe("");
+    await fireEvent.click(box());
+    await fireEvent.click(screen.getByRole("option", { name: "Prod" }));
+    expect(box().value).toBe("Prod");
+    await fireEvent.blur(box());
+    expect(screen.queryByRole("listbox")).toBeNull();
+
+    await fillValid();
+    await submit();
+    expect((api.argsOf("profile_save")[0] as { profile: Profile }).profile.group).toBe("Prod");
+  });
+});
+
 describe("ProfileDialog — atlama sunucusu listesi", () => {
   const options = () =>
     [...(screen.getByLabelText("Atlama sunucusu (ProxyJump)") as HTMLSelectElement).options].map((o) => o.value);

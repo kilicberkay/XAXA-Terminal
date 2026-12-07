@@ -11,5 +11,6 @@
   "palette.actions": "Действия",
   "palette.toggleMultiExec": "Переключить мульти-ввод",
   "palette.on": "Вкл",
-  "palette.off": "Выкл"
+  "palette.off": "Выкл",
+  "palette.clearTerminal": "Очистить терминал"
 }

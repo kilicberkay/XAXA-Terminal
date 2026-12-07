@@ -3,7 +3,6 @@
   "sidebar.edit": "Edit",
   "sidebar.duplicate": "Duplicate",
   "sidebar.copyName": "{name} (copy)",
-  "sidebar.duplicated": "Session duplicated",
   "sidebar.deleted": "\"{name}\" deleted",
   "sidebar.sessions": "Sessions",
   "sidebar.importSshConfig": "Import from ~/.ssh/config",
@@ -11,9 +10,9 @@
   "sidebar.search": "Search",
   "sidebar.searchSessions": "Search sessions",
   "sidebar.quickPlaceholder": "user@host:22",
-  "sidebar.quickLabel": "Quick connect (user@host[:port])",
-  "sidebar.quickHelp": "Quick connect: press Enter to connect with a password",
-  "sidebar.quickFormat": "Format: user@host[:port]",
+  "sidebar.quickLabel": "Quick connect ([user@]host[:port] or profile name)",
+  "sidebar.quickHelp": "Quick connect: tries the SSH agent first, then asks for a password. ssh -p, -i and -l options also work",
+  "sidebar.quickFormat": "Format: [user@]host[:port] or ssh [-p port] [-i keyfile] [-l user] host",
   "sidebar.sessionList": "Session list",
   "sidebar.ungrouped": "Ungrouped",
   "sidebar.rowHelp": "{name} — double-click or Enter: SSH terminal",
@@ -47,5 +46,43 @@
   },
   "sidebar.serialNone": "No ports found. Plug in the device or type its path; on Linux your user may need the dialout or uucp group.",
   "sidebar.serialBaud": "Baud rate",
-  "sidebar.serialConnect": "Open"
+  "sidebar.serialConnect": "Open",
+  "sidebar.moveToGroup": "Move to group…",
+  "sidebar.removeFromGroup": "Remove from group",
+  "sidebar.deleteCount": "Delete ({count})",
+  "sidebar.deleteManyTitle": "Delete sessions",
+  "sidebar.deleteManyConfirm": {
+    "one": "{count} session and its saved password in the vault will be deleted. This cannot be undone.",
+    "other": "{count} sessions and their saved passwords in the vault will be deleted. This cannot be undone."
+  },
+  "sidebar.deletedMany": {
+    "one": "{count} session deleted",
+    "other": "{count} sessions deleted"
+  },
+  "sidebar.moved": {
+    "one": "{count} session moved",
+    "other": "{count} sessions moved"
+  },
+  "sidebar.selectedCount": {
+    "one": "{count} selected",
+    "other": "{count} selected"
+  },
+  "sidebar.clearSelection": "Clear selection",
+  "sidebar.moveTitle": "Move to group",
+  "sidebar.moveHelp": {
+    "one": "{count} session will be moved. Choose “No group” to ungroup it.",
+    "other": "{count} sessions will be moved. Choose “No group” to ungroup them."
+  },
+  "sidebar.move": "Move",
+  "sidebar.renameGroup": "Rename group",
+  "sidebar.removeGroup": "Remove group",
+  "sidebar.removeGroupConfirm": "The group <b>{name}</b> and its subgroups will be removed. Their sessions are not deleted; they become ungrouped.",
+  "sidebar.groupName": "Group name",
+  "sidebar.groupNameRequired": "Group name is required",
+  "sidebar.groupRenamed": "Group renamed to \"{name}\"",
+  "sidebar.groupRemoved": "Group \"{name}\" removed",
+  "sidebar.duplicateNoSecret": "Saved passwords and TOTP aren't copied; enter them for the copy if needed.",
+  "sidebar.sort": "Session order",
+  "sidebar.sortName": "By name",
+  "sidebar.sortRecent": "Recently used"
 }

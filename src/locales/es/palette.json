@@ -11,5 +11,6 @@
   "palette.actions": "Acciones",
   "palette.toggleMultiExec": "Alternar ejecución múltiple",
   "palette.on": "Activado",
-  "palette.off": "Desactivado"
+  "palette.off": "Desactivado",
+  "palette.clearTerminal": "Limpiar terminal"
 }

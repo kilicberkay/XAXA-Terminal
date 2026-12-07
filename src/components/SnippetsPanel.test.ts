@@ -160,10 +160,30 @@ describe("SnippetsPanel", () => {
     const { m } = setup();
     await fireEvent.click(screen.getByRole("button", { name: "Düzenle: Disk" }));
     await type("Ad", "Başka");
-    await fireEvent.click(within(dialog("Komutu düzenle")).getByRole("button", { name: "Vazgeç" }));
+    await fireEvent.click(within(dialog("Komutu düzenle")).getAllByRole("button", { name: "Vazgeç" }).at(-1)!);
+    // Yazılan metin varken önce onay istenir
+    expect(openDialogs()).toEqual(["Komutu düzenle"]);
+    const banner = within(dialog("Komutu düzenle")).getByText(/Kaydedilmemiş değişiklikler var/).closest("[role=alert]")!;
+    await fireEvent.click(within(banner as HTMLElement).getByRole("button", { name: "Vazgeç" }));
     expect(openDialogs()).toEqual([]);
     expect(m.called("snippets_set")).toBe(false);
     expect(app.snippets).toEqual([s1, s2]);
+  });
+
+  it("Esc yazılan metni sessizce atmaz; değişiklik yoksa doğrudan kapanır", async () => {
+    setup();
+    await fireEvent.click(screen.getByRole("button", { name: "Yeni komut" }));
+    await fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(openDialogs()).toEqual([]);
+
+    await fireEvent.click(screen.getByRole("button", { name: "Yeni komut" }));
+    await fireEvent.input(screen.getByLabelText("Komut"), { target: { value: "tail -f log" } });
+    await fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(openDialogs()).toEqual(["Yeni komut"]);
+    expect(screen.getByText(/Kaydedilmemiş değişiklikler var/)).toBeTruthy();
+    await fireEvent.click(screen.getByRole("button", { name: "Düzenlemeye devam et" }));
+    expect(screen.queryByText(/Kaydedilmemiş değişiklikler var/)).toBeNull();
+    expect((screen.getByLabelText("Komut") as HTMLTextAreaElement).value).toBe("tail -f log");
   });
 
   it("kaydetme hatası bildirilir; form açık kalır ve liste değişmez", async () => {
@@ -250,12 +270,16 @@ describe("SnippetsPanel", () => {
     const many: Snippet[] = Array.from({ length: 6 }, (_, i) => ({
       id: `s${i}`,
       name: `Komut ${i}`,
-      command: i === 3 ? "docker ps" : `echo ${i}`,
+      command: i === 3 ? "docker ps" : i === 4 ? "uname -a # LINUX" : `echo ${i}`,
       execute: false,
     }));
     setup({}, many);
     const search = screen.getByRole("searchbox", { name: "Komutları filtrele" });
     await fireEvent.input(search, { target: { value: "docker" } });
+    expect(within(screen.getByRole("list", { name: "Kayıtlı komutlar" })).getAllByRole("listitem")).toHaveLength(1);
+
+    // Türkçe arayüzde "LINUX" "lınux" olmaz
+    await fireEvent.input(search, { target: { value: "linux" } });
     expect(within(screen.getByRole("list", { name: "Kayıtlı komutlar" })).getAllByRole("listitem")).toHaveLength(1);
 
     await fireEvent.input(search, { target: { value: "olmayan-komut" } });

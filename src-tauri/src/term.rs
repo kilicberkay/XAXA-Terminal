@@ -508,6 +508,7 @@ mod tests {
 
     #[test]
     fn close_and_finished_stop_session_log() {
+        let _g = crate::session_log::tests::serial();
         let dir = tempfile::tempdir().unwrap();
         let app = mock_app();
         let (id1, _) = register(&app);

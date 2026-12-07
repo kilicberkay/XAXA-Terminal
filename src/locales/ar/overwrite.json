@@ -6,5 +6,6 @@
   "overwrite.rename": "إعادة تسمية",
   "overwrite.resume": "استئناف",
   "overwrite.resumeHelp": "يستأنف نقلًا متوقفًا إذا كان الهدف أصغر",
-  "overwrite.newer": "إذا كان أحدث"
+  "overwrite.newer": "إذا كان أحدث",
+  "overwrite.folderMerge": "تُدمج المجلدات؛ ويُطبَّق اختيارك على كل ملف يحمل الاسم نفسه بداخلها."
 }

@@ -29,7 +29,7 @@ export type Status = "connecting" | "connected" | "closed";
 
 export interface Pane {
   id: string;
-  /** Artınca bileşen yeniden kurulur ve yeni kabuk açılır */
+  /** Artınca bölme aynı terminalde (geçmiş korunarak) yeni kabuk açar */
   key: number;
   termId: string | null;
   exited: boolean;
@@ -95,6 +95,10 @@ export interface Tab {
   zoomed?: string | null;
   /** Sütun ve satır oranları (grid fr); yoksa eşit */
   sizes?: { cols: number[]; rows: number[] } | null;
+  /** Dosya yöneticisinin son klasörleri: yeniden bağlanınca paneller buraya döner */
+  fmPaths?: { local?: string; remote?: string };
+  /** Kullanıcı yeniden adlandırdı: başlık oturumla birlikte saklanır */
+  renamed?: boolean;
 }
 
 /** Bölme ızgarası. main: ilk bölme soldaki sütunun tamamını kaplar, diğerleri sağda alt alta (cols = 2) */
@@ -214,7 +218,14 @@ export const app = $state({
     tabId?: string;
   } | null,
   recent: loadRecent(),
+  /** Artınca etkin sekmenin odaklı terminali klavye odağını geri alır (ör. sekme kapatılınca) */
+  focusSeq: 0,
+  /** Sekme çubuğunda yeniden adlandırma alanı açılacak sekme (komut paleti) */
+  renameId: null as string | null,
 });
+
+/** Bölmelerin terminal işlemleri (komut paleti için); TerminalPane kaydeder */
+export const paneActions = new Map<string, { clear(): void; reset(): void }>();
 
 let seq = 0;
 const uid = () => String(++seq);
@@ -531,48 +542,82 @@ export function openProfile(p: Profile, kind: "ssh" | "sftp" = "ssh"): Promise<v
   return Promise.resolve();
 }
 
-function parseQuickConnect(raw: string): { username: string; host: string; port: number } | null {
+interface QuickTarget {
+  username: string | null;
+  host: string;
+  port: number;
+  /** Port açıkça yazıldı mı (kayıtlı profil eşlemesinde kullanılır) */
+  portGiven: boolean;
+  keyPath: string | null;
+}
+
+/** `[user@]host[:port]` ya da `ssh [-p port] [-i anahtar] [-l user] [user@]host` */
+function parseQuickConnect(raw: string): QuickTarget | null {
   let s = raw.trim();
   if (!s) return null;
   let flagPort: number | null = null;
-  if (/^ssh\s+/i.test(s)) {
-    const tokens = s.replace(/^ssh\s+/i, "").trim().split(/\s+/);
+  let keyPath: string | null = null;
+  let flagUser: string | null = null;
+  if (/^ssh(\s|$)/i.test(s)) {
+    const tokens = s.slice(3).trim().split(/\s+/).filter(Boolean);
     const rest: string[] = [];
     for (let i = 0; i < tokens.length; i++) {
-      const tok = tokens[i];
-      if (tok === "-p") {
-        const next = tokens[++i];
-        if (!next || !/^\d{1,5}$/.test(next)) return null;
-        flagPort = Number(next);
-      } else if (/^-p\d{1,5}$/.test(tok)) {
-        flagPort = Number(tok.slice(2));
-      } else {
-        rest.push(tok);
+      const flag = /^-([pil])(.*)$/.exec(tokens[i]);
+      if (!flag) {
+        if (tokens[i].startsWith("-")) return null; // desteklenmeyen seçenek
+        rest.push(tokens[i]);
+        continue;
       }
+      const value = flag[2] || tokens[++i];
+      if (!value) return null;
+      if (flag[1] === "p") {
+        if (!/^\d{1,5}$/.test(value)) return null;
+        flagPort = Number(value);
+      } else if (flag[1] === "i") keyPath = value;
+      else flagUser = value;
     }
     if (rest.length !== 1) return null;
     s = rest[0];
   }
-  const m = /^([^@\s]+)@(\[[^\]\s]+\]|[^:\s@]+)(?::(\d{1,5}))?$/.exec(s);
+  const m = /^(?:([^@\s]+)@)?(\[[^\]\s]+\]|[^:\s@[\]]+)(?::(\d{1,5}))?$/.exec(s);
   if (!m) return null;
   if (flagPort !== null && m[3]) return null;
+  if (flagUser !== null && m[1]) return null;
   const port = flagPort ?? (m[3] ? Number(m[3]) : 22);
   if (port < 1 || port > 65535) return null;
   const host = m[2].replace(/^\[|\]$/g, "");
-  return { username: m[1], host, port };
+  return { username: m[1] ?? flagUser, host, port, portGiven: flagPort !== null || !!m[3], keyPath };
 }
 
-/** `user@host[:port]` veya `ssh [-p port] user@host [-p port]` biçimini parola ile açar; biçim hatalıysa false */
+/**
+ * Hızlı bağlantı: girdi kayıtlı bir profil adıysa o profil açılır. Kullanıcı adı yoksa aynı sunucunun
+ * kayıtlı SSH profili açılır; o da yoksa kullanıcı adını girmek için taslak profil düzenleyicisi açılır.
+ * Kimlik doğrulama: `-i` verilmişse anahtar, yoksa önce SSH agent, reddedilirse parola. Biçim hatalıysa false.
+ */
 export function quickConnect(text: string): boolean {
+  const named = app.profiles.find((p) => p.name === text.trim());
+  if (named) {
+    void openProfile(named, "ssh");
+    return true;
+  }
   const parsed = parseQuickConnect(text);
   if (!parsed) return false;
-  const { username, host, port } = parsed;
+  const { username, host, port, portGiven, keyPath } = parsed;
+  if (!username) {
+    const h = host.toLowerCase();
+    const saved = app.profiles.find(
+      (p) => (!p.protocol || p.protocol === "ssh") && p.host.toLowerCase() === h && (!portGiven || p.port === port),
+    );
+    if (saved) void openProfile(saved, "ssh");
+    else app.editor = { profile: null, draft: { name: host, host, port, ...(keyPath ? { auth: "key", keyPath } : {}) } };
+    return true;
+  }
   const req: ConnectRequest = {
     host,
     port,
     username,
-    auth: "password",
-    keyPath: null,
+    auth: keyPath ? "key" : "agent",
+    keyPath,
     profileId: null,
     secret: null,
     saveSecret: false,
@@ -602,15 +647,17 @@ export function saveTabAsProfile(tab: Tab): void {
   };
 }
 
+const livePane = (p: Pane): boolean => !!p.termId && !p.exited;
+
 /** Canlı sekme kapatma onayı ayarı açıksa ve en az bir canlı terminal/SSH varsa kullanıcıdan onay ister */
-export async function confirmCloseTabs(tabs: Tab[]): Promise<boolean> {
-  if (!settings.confirmCloseTab) return true;
-  const hasLive = tabs.some(
-    (t) =>
-      t.panes.some((p) => !!p.termId && !p.exited) ||
-      (t.kind === "ssh" && tabStatus(t) === "connected"),
+export function confirmCloseTabs(tabs: Tab[]): Promise<boolean> {
+  return confirmLive(
+    tabs.some((t) => t.panes.some(livePane) || (t.kind === "ssh" && tabStatus(t) === "connected")),
   );
-  if (!hasLive) return true;
+}
+
+async function confirmLive(hasLive: boolean): Promise<boolean> {
+  if (!settings.confirmCloseTab || !hasLive) return true;
   try {
     return await askDialog(tr("tabs.confirmCloseBody"), {
       title: tr("tabs.confirmCloseTitle"),
@@ -624,6 +671,7 @@ export async function confirmCloseTabs(tabs: Tab[]): Promise<boolean> {
 export function closeTab(id: string): void {
   const i = app.tabs.findIndex((t) => t.id === id);
   if (i < 0) return;
+  app.focusSeq++;
   const [tab] = app.tabs.splice(i, 1);
   const o = app.order.indexOf(id);
   if (o >= 0) app.order.splice(o, 1);
@@ -661,7 +709,7 @@ export function renameTab(id: string, title: string): void {
   const clean = title.trim();
   if (!clean) return;
   const t = app.tabs.find((x) => x.id === id);
-  if (t) t.title = clean;
+  if (t) Object.assign(t, { title: clean, renamed: true });
 }
 
 export function setTabBell(tab: Tab, on: boolean): void {
@@ -807,8 +855,18 @@ export async function closeHiddenPanes(tab: Tab): Promise<void> {
   if (tab.zoomed && !keep.some((p) => p.id === tab.zoomed)) tab.zoomed = null;
 }
 
+/** Ayar açıksa canlı bölmeyi (son bölmede sekmeyi) kapatmadan önce onay ister */
+export async function requestClosePane(tab: Tab, paneId: string): Promise<void> {
+  const pane = tab.panes.find((p) => p.id === paneId);
+  if (!pane) return;
+  const ok = tab.panes.length <= 1 ? await confirmCloseTabs([tab]) : await confirmLive(livePane(pane));
+  // Onay beklerken sekme veya bölme kapanmış olabilir
+  if (ok && app.tabs.includes(tab) && tab.panes.includes(pane)) closePane(tab, paneId);
+}
+
 export function closePane(tab: Tab, paneId: string): void {
   if (tab.panes.length <= 1) return closeTab(tab.id);
+  app.focusSeq++;
   const conn = paneConn(tab.panes.find((p) => p.id === paneId));
   tab.panes = tab.panes.filter((p) => p.id !== paneId);
   if (conn) releaseConn(conn);
@@ -916,7 +974,7 @@ export function markExited(p: Pane, code: number | null): void {
 }
 
 function resetPane(p: Pane): void {
-  // Kayıt bileşen kaldırılırken durdurulur
+  // Kayıt eski kabuk kapatılırken durdurulur (TerminalPane)
   p.logging = false;
   p.termId = null;
   p.cwd = null;
@@ -1575,6 +1633,8 @@ interface SavedTab {
   zoomed?: number;
   /** Kendi kaynağı olan bölmeler (sırayla; null: sekmenin kaynağı). Yalnızca kabuk kimliği ve profil kimliği saklanır */
   sources?: (SavedSource | null)[];
+  /** Kullanıcının verdiği sekme adı (yalnızca yeniden adlandırıldıysa) */
+  title?: string;
 }
 type SavedSource = { kind: "local"; shell: string | null } | { kind: "ssh"; profileId: string };
 
@@ -1619,6 +1679,7 @@ function snapshot(): SavedSession {
         ? { zoomed: t.panes.findIndex((p) => p.id === t.zoomed) }
         : {}),
       ...(t.panes.some((p) => p.source) ? { sources: t.panes.map(savedSource) } : {}),
+      ...(t.renamed ? { title: t.title } : {}),
     });
   }
   return out;
@@ -1754,6 +1815,7 @@ async function restoreSession(): Promise<void> {
         restoreSources(tab, s.sources, sshLater);
       }
       if (typeof s.sidePanel === "boolean") tab.sidePanel = s.sidePanel;
+      if (typeof s.title === "string") renameTab(tab.id, s.title.slice(0, 200));
       if (i === saved.active) activeId = tab.id;
       await pending;
       // Başka sunuculara bağlanan bölmeler sekmenin bağlantısından sonra, sırayla (diyaloglar üst üste binmesin)
@@ -1882,7 +1944,11 @@ export async function connectSsh(base: ConnectRequest, target: string, owner?: s
         case "needSecret":
         case "authFailed": {
           const hop: Hop = res.hop;
-          if (res.status === "needSecret") kinds[hop] = res.kind;
+          // Kayıtsız hızlı bağlantı: agent reddedince parolaya düşülür; sekme isteği de parolaya geçer (yeniden bağlanma/kaydetme)
+          const agentFallback: boolean =
+            res.status === "authFailed" && hop === "target" && auths.target === "agent" && !base.profileId && !interactive;
+          if (agentFallback) base.auth = auths.target = "password";
+          else if (res.status === "needSecret") kinds[hop] = res.kind;
           // 2FA sonrası ret: anahtar/agent için yeniden sorulacak parola yok
           else if (auths[hop] === "agent" || (interactive && auths[hop] !== "password")) {
             toast(tr("session.labeledError", { label: labels[hop], error: errorText(res.message) }), "error");
@@ -1894,7 +1960,7 @@ export async function connectSsh(base: ConnectRequest, target: string, owner?: s
             kind: kinds[hop],
             hop,
             target: labels[hop],
-            error: res.status === "authFailed" ? errorText(res.message) : null,
+            error: res.status === "authFailed" && !agentFallback ? errorText(res.message) : null,
             // Sözleşmede atlama sunucusu parolasını kaydetme alanı yok: o profilin kendi diyaloğundan kaydedilir
             canSave: hop === "target" && !!base.profileId,
           }, owner);

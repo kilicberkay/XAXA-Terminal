@@ -14,6 +14,7 @@
   import { isRtl, locale, t } from "../../lib/i18n.svelte";
   import { settings } from "../../lib/settings.svelte";
   import { errorText, toast } from "../../lib/toast.svelte";
+  import { enqueue } from "../../lib/transfers.svelte";
   import Icon from "../Icon.svelte";
   import Modal from "../Modal.svelte";
   import ChmodDialog from "./ChmodDialog.svelte";
@@ -29,6 +30,7 @@
     protocol = "sftp",
     compact = false,
     path = $bindable(""),
+    initialPath,
     ontransfer,
     onentries,
     onnavigate,
@@ -46,6 +48,8 @@
     /** dar yan panel: yalnızca ad + boyut */
     compact?: boolean;
     path?: string;
+    /** Açılışta (yeniden bağlanınca) bu klasöre dön; açılamazsa ana dizin */
+    initialPath?: string;
     /** Seçimi diğer tarafa gönder (uzak: İndir, yerel: Yükle) */
     ontransfer?: (entries: FileEntry[], held?: boolean) => void;
     onentries?: (entries: FileEntry[]) => void;
@@ -100,8 +104,12 @@
     return () => clearTimeout(filterTimer);
   });
   const showHidden = $derived(prefs.showHidden);
-  let sortKey = $state<"name" | "size" | "mtime" | "perms">("name");
-  let sortAsc = $state(true);
+  type SortKey = "name" | "size" | "mtime" | "perms";
+  const sortStore = untrack(() => `xaxa.fm.sort.${side}`);
+  const savedSort = localStorage.getItem(sortStore)?.split(":") ?? [];
+  const savedKey = (["name", "size", "mtime", "perms"] as const).find((k) => k === savedSort[0]);
+  let sortKey = $state<SortKey>(savedKey ?? "name");
+  let sortAsc = $state(!savedKey || savedSort[1] !== "desc");
   const selected = new SvelteSet<string>();
   let cursor = $state(-1);
   let anchor = -1;
@@ -221,11 +229,18 @@
     }
   });
 
-  // connId değişince (yeniden bağlanma) baştan yükle
+  // connId değişince (yeniden bağlanma) baştan yükle; açılış yolu yalnızca ilk yüklemede denenir
+  let startPath = untrack(() => initialPath);
   $effect(() => {
     void connId;
-    untrack(goHome);
+    const p = startPath;
+    startPath = undefined;
+    untrack(() => (p ? restore(p) : goHome()));
   });
+
+  async function restore(p: string) {
+    if (!(await navigate(p, { initial: true, quiet: true }))) await goHome();
+  }
 
   const list = (p: string) => (isFtp ? api.ftpList(connId, p) : remote ? api.sftpList(connId, p) : api.fsList(p));
 
@@ -260,6 +275,7 @@
       error = null;
       if (changed) {
         filter = "";
+        renaming = null;
         selected.clear();
         cursor = anchor = -1;
         if (!opts.mirrored) onnavigate?.(p);
@@ -293,6 +309,11 @@
 
   export function getSelected(): FileEntry[] {
     return selection;
+  }
+
+  export function focusFilter() {
+    filterInputEl?.focus();
+    filterInputEl?.select();
   }
 
   function goUp() {
@@ -459,6 +480,14 @@
 
   function onRowClick(e: MouseEvent, i: number) {
     if (suppressClick) return;
+    clearTimeout(renameTimer);
+    // Tek seçili öğenin adına yavaş ikinci tıklama (çift tıklama değilse) yeniden adlandırır
+    const en = view[i];
+    if (!e.shiftKey && !e.ctrlKey && !e.metaKey && e.detail === 1 && cursor === i && selection.length === 1 && selected.has(en.path)
+      && e.target instanceof Element && e.target.closest("[data-name]")) {
+      renameTimer = setTimeout(() => startRename(en), 500);
+      return;
+    }
     if (e.shiftKey) selectRange(i);
     else if (e.ctrlKey || e.metaKey) {
       const p = view[i].path;
@@ -502,13 +531,13 @@
       case "Delete":
         if (selection.length) {
           e.preventDefault();
-          askDelete(selection);
+          askDelete(selection, e.shiftKey);
         }
         return;
       case "F2":
         if (view[cursor]) {
           e.preventDefault();
-          openPrompt("rename", view[cursor]);
+          startRename(view[cursor]);
         }
         return;
       case "F5":
@@ -524,10 +553,16 @@
     } else if (mod && e.key.toLowerCase() === "a") {
       e.preventDefault();
       for (const en of view) selected.add(en.path);
+    } else if (mod && !e.shiftKey && !e.altKey && (e.key.toLowerCase() === "x" || (e.key.toLowerCase() === "c" && !isFtp))) {
+      if (!selection.length) return;
+      e.preventDefault();
+      clip = { op: e.key.toLowerCase() === "x" ? "cut" : "copy", items: [...selection], dir: path };
+    } else if (mod && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "v") {
+      e.preventDefault();
+      void paste();
     } else if ((mod && e.key.toLowerCase() === "f") || (!mod && !e.altKey && e.key === "/")) {
       e.preventDefault();
-      filterInputEl?.focus();
-      filterInputEl?.select();
+      focusFilter();
     } else if (mod && (e.code === "Space" || e.key === " ")) {
       e.preventDefault();
       const item = view[cursor];
@@ -598,10 +633,7 @@
       }
       if (oncd && (one?.kind === "dir" || !sel.length))
         items.push({ label: t("fmMenu.cdHere"), icon: "terminal", run: () => oncd(one?.path ?? path) });
-      if (sel.length && ontransfer && (!isFtp || sel.some((e) => e.kind === "file"))) {
-        const transferable = isFtp ? sel.filter((e) => e.kind === "file") : sel;
-        items.push({ label: t("fmMenu.download"), icon: "download", run: () => ontransfer(transferable) });
-      }
+      if (sel.length && ontransfer) items.push({ label: t("fmMenu.download"), icon: "download", run: () => ontransfer(sel) });
       if (ondesktop && sel.length && sel.every((entry) => entry.kind === "file" || entry.kind === "dir")) {
         items.push({ label: t("dnd.desktopPrepare"), icon: "folder", run: () => ondesktop(sel) });
       }
@@ -619,20 +651,19 @@
           },
         });
       if (sel.length) {
-        if (isSftp) items.push({ label: t("fmMenu.permissions"), icon: "lock", sep: true, run: () => openChmod(sel) });
-        items.push({ label: t("fmMenu.delete"), icon: "trash", sep: !isSftp, danger: true, run: () => askDelete(sel) });
+        // FTP'de izin yalnız Unix biçimli listede (izinler okunabiliyorsa) sunulur; SITE CHMOD yoksa sunucu hatası anlaşılır gösterilir
+        const chmod = isSftp || sel.every((e) => e.perms !== null);
+        if (chmod) items.push({ label: t("fmMenu.permissions"), icon: "lock", sep: true, run: () => openChmod(sel) });
+        items.push({ label: t("fmMenu.delete"), icon: "trash", sep: !chmod, danger: true, run: () => askDelete(sel) });
       }
     } else {
       if (one?.kind === "file") items.push({ label: t("fmMenu.edit"), icon: "edit", run: () =>
         api.externalEditLocal(one.path, settings.externalEditor || null).catch((e) => toast(errorText(e), "error")) });
-      if (sel.length && ontransfer && (!isFtp || sel.some((e) => e.kind === "file"))) {
-        const transferable = isFtp ? sel.filter((e) => e.kind === "file") : sel;
-        items.push({ label: t("fmMenu.upload"), icon: "upload", run: () => ontransfer(transferable) });
-      }
+      if (sel.length && ontransfer) items.push({ label: t("fmMenu.upload"), icon: "upload", run: () => ontransfer(sel) });
       if (one) items.push({ label: t("fmMenu.rename"), icon: "pencil", run: () => openPrompt("rename", one) });
       if (sel.length) items.push({ label: t("fmMenu.delete"), icon: "trash", sep: true, danger: true, run: () => askDelete(sel) });
     }
-    if (sel.length && ontransfer && protocol !== "ftp") items.push({ label: t("fmMenu.queue"), icon: "plus", run: () => ontransfer(sel, true) });
+    if (sel.length && ontransfer) items.push({ label: t("fmMenu.queue"), icon: "plus", run: () => ontransfer(sel, true) });
     items.push({
       label: t("fmMenu.copyPath"),
       icon: "copy",
@@ -662,7 +693,7 @@
   }
 
   // --- Uzak işlemler: klasör/dosya oluştur / yeniden adlandır ---
-  let prompt = $state<{ mode: "mkdir" | "mkfile" | "rename" | "move"; entry?: FileEntry; baseDir: string; value: string; error: string | null }>({
+  let prompt = $state<{ mode: "mkdir" | "mkfile" | "move"; baseDir: string; value: string; error: string | null }>({
     mode: "mkdir",
     baseDir: "",
     value: "",
@@ -672,18 +703,119 @@
   let promptBusy = $state(false);
 
   function openPrompt(mode: "mkdir" | "mkfile" | "rename", entry?: FileEntry) {
-    prompt = { mode, entry, baseDir: path, value: entry?.name ?? "", error: null };
+    if (mode === "rename") {
+      if (entry) startRename(entry);
+      return;
+    }
+    prompt = { mode, baseDir: path, value: "", error: null };
     promptOpen = true;
   }
 
-  function validateName(name: string): string | null {
+  function validateName(name: string, baseDir: string, current?: string): string | null {
     if (!name) return t("fm.nameEmpty");
     if (name.includes("/")) return t("fm.nameSlash");
     if (name === "." || name === "..") return t("fm.nameInvalid");
     // Windows'ta "\" yol ayıracıdır: ad alt klasöre kaçmasın
-    if (!remote && isWinPath(prompt.baseDir || path) && name.includes("\\")) return t("fm.nameInvalid");
-    if (name !== prompt.entry?.name && entries.some((e) => e.name === name)) return t("fm.nameExists");
+    if (!remote && isWinPath(baseDir) && name.includes("\\")) return t("fm.nameInvalid");
+    if (name !== current && entries.some((e) => e.name === name)) return t("fm.nameExists");
     return null;
+  }
+
+  // --- Satır içi yeniden adlandırma (F2 / seçili ada yavaş ikinci tıklama) ---
+  let renaming = $state<{ entry: FileEntry; value: string } | null>(null);
+  let renameTimer: ReturnType<typeof setTimeout> | undefined;
+
+  function startRename(entry: FileEntry) {
+    clearTimeout(renameTimer);
+    const i = view.findIndex((en) => en.path === entry.path);
+    if (i < 0) return;
+    selectOnly(i);
+    renaming = { entry, value: entry.name };
+  }
+
+  function renameInput(el: HTMLInputElement) {
+    // Bağlam menüsü kapanırken tabloya odak verir: odak bir kare sonra alınır
+    requestAnimationFrame(() => {
+      el.focus();
+      const dot = renaming?.entry.kind === "dir" ? -1 : el.value.lastIndexOf(".");
+      el.setSelectionRange(0, dot > 0 ? dot : el.value.length);
+    });
+  }
+
+  function endRename() {
+    renaming = null;
+    table?.focus();
+  }
+
+  /** keep: geçersiz adda kutu açık kalır (Enter); odak kaybında vazgeçilir */
+  async function commitRename(keep: boolean) {
+    const r = renaming;
+    if (!r) return;
+    const name = r.value.trim();
+    const baseDir = path;
+    const error = name === r.entry.name ? null : validateName(name, baseDir, r.entry.name);
+    if (error) {
+      toast(error, "error");
+      if (!keep) renaming = null;
+      return;
+    }
+    if (keep) endRename();
+    else renaming = null;
+    if (name === r.entry.name) return;
+    try {
+      const to = joinPath(baseDir, name);
+      if (isFtp) await api.ftpRename(connId, r.entry.path, to);
+      else if (remote) await api.sftpRename(connId, r.entry.path, to);
+      else await api.fsRename(r.entry.path, to);
+      if (!destroyed && path === baseDir) await navigate(baseDir, { focus: name });
+    } catch (err) {
+      if (!destroyed) toast(`${r.entry.name}: ${errorText(err)}`, "error");
+    }
+  }
+
+  // --- Kes / kopyala / yapıştır (aynı panel) ---
+  let clip = $state<{ op: "cut" | "copy"; items: FileEntry[]; dir: string } | null>(null);
+  const cutPaths = $derived(new Set(clip?.op === "cut" ? clip.items.map((en) => en.path) : []));
+
+  /** Hedef klasörde boş ad: "ad (1).uzantı" (kopya kendi klasörüne yapıştırılınca da) */
+  function freeName(name: string, isDir: boolean, taken: Set<string>): string {
+    const dot = isDir ? -1 : name.lastIndexOf(".");
+    const [stem, ext] = dot > 0 ? [name.slice(0, dot), name.slice(dot)] : [name, ""];
+    let n = name;
+    for (let i = 1; taken.has(n); i++) n = `${stem} (${i})${ext}`;
+    return n;
+  }
+
+  async function paste() {
+    const c = clip;
+    const dir = path;
+    if (!c || !dir) return;
+    if (c.op === "cut") {
+      if (dir === c.dir) return;
+      clip = null;
+      return moveInto(c.items, dir);
+    }
+    if (!canMoveInto(c.items, dir)) return toast(t("dnd.moveIntoSelf"), "error");
+    const taken = new Set(entries.map((en) => en.name));
+    for (const it of c.items) {
+      if (destroyed) return;
+      const name = freeName(it.name, it.kind === "dir", taken);
+      taken.add(name);
+      const to = joinPath(dir, name);
+      if (remote) {
+        // Sunucu içi kopya aktarım kuyruğundan geçer (ilerleme ve iptal orada)
+        enqueue({ connId, dstConnId: connId, direction: "remote", from: it.path, to, name }, () => {
+          if (!destroyed && path === dir) refresh();
+        });
+        continue;
+      }
+      try {
+        await api.fsCopy(it.path, to);
+      } catch (err) {
+        if (!destroyed) toast(`${it.name}: ${errorText(err)}`, "error");
+      }
+    }
+    if (!remote && !destroyed && path === dir) refresh();
   }
 
   let moveItems: FileEntry[] = [];
@@ -706,7 +838,7 @@
       return;
     }
     const name = prompt.value.trim();
-    prompt.error = validateName(name);
+    prompt.error = validateName(name, baseDir);
     if (prompt.error) return;
     promptBusy = true;
     try {
@@ -715,14 +847,10 @@
         if (isFtp) await api.ftpMkdir(connId, targetPath);
         else if (remote) await api.sftpMkdir(connId, targetPath);
         else await api.fsMkdir(targetPath);
-      } else if (prompt.mode === "mkfile") {
+      } else {
         if (isFtp) await api.ftpWriteText(connId, targetPath, "");
         else if (remote) await api.sftpWriteText(connId, targetPath, "");
         else await api.fsWriteText(targetPath, "");
-      } else if (prompt.entry && name !== prompt.entry.name) {
-        if (isFtp) await api.ftpRename(connId, prompt.entry.path, targetPath);
-        else if (remote) await api.sftpRename(connId, prompt.entry.path, targetPath);
-        else await api.fsRename(prompt.entry.path, targetPath);
       }
       promptOpen = false;
       if (path === baseDir) await navigate(baseDir, { focus: name });
@@ -733,22 +861,23 @@
     }
   }
 
-  function selectStem(el: HTMLInputElement) {
-    requestAnimationFrame(() => {
-      el.focus();
-      const dot = prompt.mode === "move" ? -1 : el.value.lastIndexOf(".");
-      el.setSelectionRange(0, dot > 0 ? dot : el.value.length);
-    });
+  function selectAll(el: HTMLInputElement) {
+    requestAnimationFrame(() => el.select());
   }
 
   // --- Silme ---
   let deleteTargets = $state<FileEntry[]>([]);
   let deleteOpen = $state(false);
+  /** Yerelde varsayılan Geri Dönüşüm Kutusu'dur; Shift+Delete ve taşınamayanlar kalıcı silinir (uzak hep kalıcı) */
+  let deletePermanent = $state(true);
+  let trashFailed = $state(false);
   let deletingCount = $state(0);
   const deleteHasDir = $derived(deleteTargets.some((e) => e.kind === "dir"));
 
-  function askDelete(sel: FileEntry[]) {
+  function askDelete(sel: FileEntry[], permanent = false) {
     deleteTargets = [...sel];
+    deletePermanent = remote || permanent;
+    trashFailed = false;
     deleteOpen = true;
   }
 
@@ -759,6 +888,25 @@
     deleteTargets = [];
     if (!targets.length) return;
     deletingCount += targets.length;
+    if (!deletePermanent) {
+      try {
+        await api.fsTrash(targets.map((en) => en.path));
+      } catch (err) {
+        toast(errorText(err), "error");
+        // Taşınamayan öğe yerinde kalır; kalıcı silme yalnızca ayrıca onaylanırsa yapılır
+        const left = await api.fsList(targetDir).then((l) => new Set(l.map((en) => en.path)), () => null);
+        const failed = targets.filter((en) => !left || left.has(en.path));
+        if (failed.length && !destroyed) {
+          deleteTargets = failed;
+          deletePermanent = trashFailed = true;
+          deleteOpen = true;
+        }
+      } finally {
+        deletingCount = Math.max(0, deletingCount - targets.length);
+      }
+      if (!destroyed && path === targetDir) refresh();
+      return;
+    }
     for (const en of targets) {
       try {
         // Sembolik bağ özyinelemeli silinmez: yalnızca bağ kaldırılır
@@ -803,8 +951,10 @@
   let suppressClick = false;
 
   /** Klasör, taşınan öğelerden biri ya da onun alt klasörü değilse */
-  const canMoveInto = (items: FileEntry[], dir: string) =>
-    !items.some((it) => dir === it.path || dir.startsWith(it.path.replace(/\/+$/, "") + "/"));
+  const canMoveInto = (items: FileEntry[], dir: string) => {
+    const sep = !remote && isWinPath(dir) ? "\\" : "/";
+    return !items.some((it) => dir === it.path || dir.startsWith(it.path.replace(/[\\/]+$/, "") + sep));
+  };
 
   function onRowPointerDown(e: PointerEvent, i: number) {
     if (e.button === 0 && !e.shiftKey && !e.ctrlKey && !e.metaKey && e.currentTarget instanceof HTMLElement) {
@@ -822,7 +972,7 @@
     const pane = el?.closest<HTMLElement>("[data-fm-pane]");
     if (!pane) return null;
     if (pane.dataset.fmPane === uid) {
-      const dir = remote ? (el?.closest<HTMLElement>("tr[data-dir]")?.dataset.dir ?? null) : null;
+      const dir = el?.closest<HTMLElement>("tr[data-dir]")?.dataset.dir ?? null;
       return dir && canMoveInto(items, dir) ? { pane, dir } : null;
     }
     const ok = pane.dataset.fmSide !== side && pane.dataset.fmConn === connId && pane.dataset.fmAccept === "1";
@@ -857,6 +1007,7 @@
   onDestroy(() => {
     destroyed = true;
     clearTimeout(typeAheadTimer);
+    clearTimeout(renameTimer);
     if (press) endDrag();
   });
 
@@ -921,12 +1072,12 @@
     };
   }
 
-  /** Uzak öğeleri klasöre taşır; hedefte aynı adlı öğe varsa o öğe atlanır (üzerine yazılmaz) */
+  /** Öğeleri klasöre taşır; hedefte aynı adlı öğe varsa o öğe atlanır (üzerine yazılmaz) */
   async function moveInto(items: FileEntry[], dir: string) {
     if (!canMoveInto(items, dir)) return toast(t("dnd.moveIntoSelf"), "error");
     let names: Set<string>;
     try {
-      names = new Set((await (isFtp ? api.ftpList(connId, dir) : api.sftpList(connId, dir))).map((e) => e.name));
+      names = new Set((await list(dir)).map((e) => e.name));
     } catch (e) {
       if (!destroyed) toast(`${dir}: ${errorText(e)}`, "error");
       return;
@@ -940,7 +1091,8 @@
       }
       try {
         if (isFtp) await api.ftpRename(connId, it.path, joinPath(dir, it.name));
-        else await api.sftpRename(connId, it.path, joinPath(dir, it.name));
+        else if (remote) await api.sftpRename(connId, it.path, joinPath(dir, it.name));
+        else await api.fsRename(it.path, joinPath(dir, it.name));
       } catch (e) {
         if (!destroyed) toast(`${it.name}: ${errorText(e)}`, "error");
       }
@@ -958,6 +1110,7 @@
       sortKey = k;
       sortAsc = true;
     }
+    localStorage.setItem(sortStore, `${sortKey}:${sortAsc ? "asc" : "desc"}`);
   }
 
   const ariaSort = (k: typeof sortKey) => (sortKey === k ? (sortAsc ? "ascending" : "descending") : "none");
@@ -1099,11 +1252,9 @@
         <button type="button" class="btn-icon" aria-label={t("fm.uploadFile")} title={t("fm.uploadFile")} onclick={() => onupload(false)}>
           <Icon name="upload" />
         </button>
-        {#if !isFtp}
-          <button type="button" class="btn-icon" aria-label={t("fm.uploadFolder")} title={t("fm.uploadFolder")} onclick={() => onupload(true)}>
-            <Icon name="folder" />
-          </button>
-        {/if}
+        <button type="button" class="btn-icon" aria-label={t("fm.uploadFolder")} title={t("fm.uploadFolder")} onclick={() => onupload(true)}>
+          <Icon name="folder" />
+        </button>
       {/if}
       {#if ontransfer}
         <button
@@ -1219,12 +1370,15 @@
               id="{uid}-r{i}"
               aria-selected={sel}
               data-dir={e.kind === "dir" ? e.path : undefined}
-              class="h-6 cursor-default {sel ? 'bg-accent-soft text-fg-strong' : 'text-fg-2 hover:bg-wash'} {i === cursor
+              class="h-6 cursor-default {cutPaths.has(e.path) ? 'opacity-60' : ''} {sel ? 'bg-accent-soft text-fg-strong' : 'text-fg-2 hover:bg-wash'} {i === cursor
                 ? 'outline-1 -outline-offset-1 outline-primary-500/60'
                 : ''} {dnd.over === uid && dnd.overDir === e.path ? 'bg-accent-soft outline-2 -outline-offset-2 outline-primary-500' : ''}"
               onpointerdown={(ev) => onRowPointerDown(ev, i)}
               onclick={(ev) => onRowClick(ev, i)}
-              ondblclick={() => openEntry(e)}
+              ondblclick={() => {
+                clearTimeout(renameTimer);
+                void openEntry(e);
+              }}
               oncontextmenu={(ev) => onRowContext(ev, i)}
             >
               <td class="truncate px-2" title={e.name}>
@@ -1234,7 +1388,32 @@
                     size={14}
                     class={e.kind === "dir" ? "text-primary-500" : "text-muted"}
                   />
-                  <span class="truncate" dir="auto">{e.name}</span>
+                  {#if renaming && renaming.entry.path === e.path}
+                    <input
+                      class="field field-sm h-5 min-w-0 flex-1 px-1 py-0"
+                      aria-label={t("fm.rename")}
+                      spellcheck="false"
+                      dir="auto"
+                      bind:value={renaming.value}
+                      {@attach renameInput}
+                      onpointerdown={(ev) => ev.stopPropagation()}
+                      onclick={(ev) => ev.stopPropagation()}
+                      ondblclick={(ev) => ev.stopPropagation()}
+                      onkeydown={(ev) => {
+                        if (ev.key === "Enter") {
+                          ev.preventDefault();
+                          void commitRename(true);
+                        } else if (ev.key === "Escape") {
+                          ev.preventDefault();
+                          ev.stopPropagation();
+                          endRename();
+                        }
+                      }}
+                      onblur={() => void commitRename(false)}
+                    />
+                  {:else}
+                    <span class="truncate" dir="auto" data-name>{e.name}</span>
+                  {/if}
                   {#if compared?.get(e.name) === "only"}
                     <span class="shrink-0 text-[11px] font-medium text-emerald-700 dark:text-emerald-400">{t("fm.onlyHere")}</span>
                   {:else if compared?.get(e.name) === "newer"}
@@ -1300,13 +1479,7 @@
 <!-- Oluştur / yeniden adlandır / sil yerel bölmede de kullanılır -->
 <Modal
     bind:open={promptOpen}
-    title={prompt.mode === "mkdir"
-      ? t("fm.newFolder")
-      : prompt.mode === "mkfile"
-        ? t("fm.newFile")
-        : prompt.mode === "move"
-          ? t("dnd.moveTitle")
-          : t("fm.rename")}
+    title={prompt.mode === "mkdir" ? t("fm.newFolder") : prompt.mode === "mkfile" ? t("fm.newFile") : t("dnd.moveTitle")}
   >
     <form id="{uid}-prompt" onsubmit={submitPrompt}>
       <label class="label" for="{uid}-name">{t(prompt.mode === "move" ? "dnd.moveTarget" : "fm.colName")}</label>
@@ -1318,26 +1491,31 @@
         bind:value={prompt.value}
         aria-invalid={!!prompt.error}
         aria-describedby="{uid}-name-err"
-        {@attach selectStem}
+        {@attach selectAll}
       />
       <p id="{uid}-name-err" class="field-error min-h-4" role="alert">{prompt.error ?? ""}</p>
     </form>
     {#snippet footer()}
       <button type="button" class="btn" onclick={() => (promptOpen = false)} disabled={promptBusy}>{t("fm.cancel")}</button>
       <button type="submit" form="{uid}-prompt" class="btn btn-primary" disabled={promptBusy}>
-        {t(prompt.mode === "mkdir" || prompt.mode === "mkfile" ? "fm.create" : prompt.mode === "move" ? "dnd.move" : "fm.rename")}
+        {t(prompt.mode === "move" ? "dnd.move" : "fm.create")}
       </button>
     {/snippet}
   </Modal>
 
-  <Modal bind:open={deleteOpen} title={t("fm.deleteTitle")}>
+  <Modal bind:open={deleteOpen} title={t(deletePermanent ? "fm.deleteTitle" : "fm.trashTitle")}>
     <p class="mb-3 text-fg-2">
-      {#if deleteHasDir}
-        <strong class="text-danger">{t("fm.deleteDirsWarning")}</strong>
+      {#if !deletePermanent}
+        {t("fm.trashWarning")}
       {:else}
-        {t("fm.deleteWarning")}
+        {#if trashFailed}<strong class="text-danger">{t("fm.trashFailed")}</strong>{/if}
+        {#if deleteHasDir}
+          <strong class="text-danger">{t("fm.deleteDirsWarning")}</strong>
+        {:else}
+          {t("fm.deleteWarning")}
+        {/if}
+        {t("fm.cannotUndo")}
       {/if}
-      {t("fm.cannotUndo")}
     </p>
     <ul class="max-h-48 space-y-0.5 overflow-auto rounded-lg border border-line bg-wash p-2 font-mono text-xs text-fg-2">
       {#each deleteTargets.slice(0, 50) as en (en.path)}
@@ -1354,13 +1532,21 @@
       <button type="button" class="btn" onclick={() => (deleteOpen = false)}>{t("fm.cancel")}</button>
       <button type="button" class="btn btn-danger" onclick={doDelete}>
         <Icon name="trash" size={14} />
-        {t("fm.deleteCount", { count: deleteTargets.length })}
+        {#if !deletePermanent}
+          {t("fm.trashConfirm")}
+        {:else if remote}
+          {t("fm.deleteCount", { count: deleteTargets.length })}
+        {:else}
+          {t("fm.deletePermanent")}
+        {/if}
       </button>
     {/snippet}
   </Modal>
 
+{#if remote}
+  <ChmodDialog bind:open={chmodOpen} {connId} ftp={isFtp} entries={chmodTargets} ondone={refresh} />
+{/if}
 {#if isSftp}
-  <ChmodDialog bind:open={chmodOpen} {connId} entries={chmodTargets} ondone={refresh} />
 
   <Modal open={!!preview} title={preview?.name ?? ""} width="max-w-4xl" onclose={() => (preview = null)}>
     {#if preview?.url}
