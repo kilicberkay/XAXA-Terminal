@@ -417,9 +417,19 @@
     if (!deleting) return;
     const list = deleting;
     deleting = null;
+    // Parola/TOTP'yi backend profille birlikte siler; ayrıca silinmez (atlama sunucusu reddinde parola kaybolmasın).
+    // Toplu silmede atlama sunucusu, onu kullanan profillerden sonra silinir.
+    const order: Profile[] = [];
+    let rest = list;
+    while (rest.length) {
+      const free = rest.filter((p) => !rest.some((o) => o.jumpProfileId === p.id));
+      // Döngü backend'de engellenir; yine de olursa kalanlar sırayla denenir
+      const next = free.length ? free : rest;
+      order.push(...next);
+      rest = rest.filter((p) => !next.includes(p));
+    }
     try {
-      for (const p of list) {
-        if (p.hasSecret) await api.secretClear(p.id);
+      for (const p of order) {
         await api.profileDelete(p.id);
         forgetRecent(p.id);
       }

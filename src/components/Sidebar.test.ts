@@ -305,18 +305,15 @@ describe("Sidebar — silme", () => {
     expect(ipc.called("profile_delete")).toBe(false);
   });
 
-  it("onaylanınca kayıtlı parolayı ve profili siler, son kullanılanlardan çıkarır, listeyi yeniler", async () => {
+  it("onaylanınca profili siler (parolayı backend siler), son kullanılanlardan çıkarır, listeyi yeniler", async () => {
     app.recent = ["p2", "p1"];
     render(Sidebar);
     const dlg = await askDelete("db-1");
     saved = saved.filter((p) => p.id !== "p2");
     await fireEvent.click(within(dlg).getByRole("button", { name: "Sil" }));
     await flush();
-    expect(ipc.argsOf("secret_clear")).toEqual([{ profileId: "p2" }]);
+    expect(ipc.called("secret_clear")).toBe(false);
     expect(ipc.argsOf("profile_delete")).toEqual([{ id: "p2" }]);
-    expect(ipc.calls.findIndex((c) => c.cmd === "secret_clear")).toBeLessThan(
-      ipc.calls.findIndex((c) => c.cmd === "profile_delete"),
-    );
     expect(app.recent).toEqual(["p1"]);
     expect(JSON.parse(localStorage.getItem("xaxa.recent")!)).toEqual(["p1"]);
     expect((dlg as HTMLDialogElement).open).toBe(false);
@@ -342,6 +339,16 @@ describe("Sidebar — silme", () => {
     await flush();
     expect(app.recent).toEqual(["p4"]);
     expect(toasts.map((t) => [t.kind, t.message])).toEqual([["error", "silinemedi"]]);
+  });
+
+  it("atlama sunucusu olduğu için reddedilen silme parolayı silmez", async () => {
+    ipc = mockApi({ profile_delete: () => Promise.reject("err.profile.jumpInUse") });
+    render(Sidebar);
+    const dlg = await askDelete("db-1");
+    await fireEvent.click(within(dlg).getByRole("button", { name: "Sil" }));
+    await flush();
+    expect(ipc.called("secret_clear")).toBe(false);
+    expect(toasts.map((t) => t.kind)).toEqual(["error"]);
   });
 });
 
@@ -676,8 +683,24 @@ describe("Sidebar — çoklu seçim ve gruplama", () => {
     await fireEvent.click(within(dlg).getByRole("button", { name: "Sil" }));
     await flush();
     expect(ipc.argsOf("profile_delete")).toEqual([{ id: "p2" }, { id: "p4" }]);
-    expect(ipc.argsOf("secret_clear")).toEqual([{ profileId: "p2" }]);
+    expect(ipc.called("secret_clear")).toBe(false);
     expect(toasts.map((t) => [t.kind, t.message])).toEqual([["success", "2 oturum silindi"]]);
+  });
+
+  it("toplu silmede atlama sunucusu onu kullananlardan sonra silinir", async () => {
+    // Zincir nas → db-1 → web-1: web-1 en son, db-1 nas'tan sonra silinmeli
+    app.profiles = app.profiles.map((p) =>
+      p.id === "p4" ? { ...p, jumpProfileId: "p2" } : p.id === "p2" ? { ...p, jumpProfileId: "p1" } : p,
+    );
+    render(Sidebar);
+    await fireEvent.click(profileButton("web-1"));
+    await fireEvent.click(profileButton("db-1"), { ctrlKey: true });
+    await fireEvent.click(profileButton("nas"), { ctrlKey: true });
+    await fireEvent.contextMenu(screen.getByText("web-1"));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Sil (3)" }));
+    await fireEvent.click(within(screen.getByRole("dialog", { name: "Oturumları sil" })).getByRole("button", { name: "Sil" }));
+    await flush();
+    expect(ipc.argsOf("profile_delete")).toEqual([{ id: "p4" }, { id: "p2" }, { id: "p1" }]);
   });
 
   it("grup başlığı menüsü: yeniden adlandırma boş adı reddeder, gruptaki tüm profilleri kaydeder", async () => {
