@@ -302,7 +302,8 @@ async fn ftp_download_fixture(end: FtpDownloadEnd) {
                 let name = e.file_name().to_string_lossy().into_owned();
                 name.starts_with(".xaxa-")
                     && name.ends_with(".part")
-                    && e.metadata().is_ok_and(|m| m.len() == 3)
+                    // DirEntry::metadata is a stale directory snapshot for an open file on Windows
+                    && std::fs::metadata(e.path()).is_ok_and(|m| m.len() == 3)
             })
         })
         .await;
