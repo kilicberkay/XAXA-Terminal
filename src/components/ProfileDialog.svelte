@@ -11,6 +11,7 @@
     type ProfileColor,
     type Protocol,
     type ProxyKind,
+    type SshKeyType,
   } from "../lib/api";
   import { app, COLOR_CLASS, dropLockedEditor, keepEditorForm, loadProfiles, openProfile } from "../lib/app.svelte";
   import { parsePort } from "./fm/util";
@@ -166,7 +167,23 @@
 
   // ---- Key generator ----
   let keygenOpen = $state(false);
-  let keyName = $state("id_xaxa_ed25519");
+  const KEY_TYPES: { value: SshKeyType; label: string; file: string }[] = [
+    { value: "ed25519", label: "Ed25519", file: "id_xaxa_ed25519" },
+    { value: "rsa-3072", label: "RSA 3072", file: "id_rsa" },
+    { value: "rsa-4096", label: "RSA 4096", file: "id_rsa" },
+    { value: "ecdsa-p256", label: "ECDSA P-256", file: "id_ecdsa" },
+    { value: "ecdsa-p384", label: "ECDSA P-384", file: "id_ecdsa" },
+    { value: "ecdsa-p521", label: "ECDSA P-521", file: "id_ecdsa" },
+  ];
+  const keyFileOf = (type: SshKeyType): string => KEY_TYPES.find((k) => k.value === type)!.file;
+  let keyType = $state<SshKeyType>("ed25519");
+  let keyName = $state(keyFileOf("ed25519"));
+
+  function onKeyTypeChange(next: SshKeyType): void {
+    // Only a still-default file name follows the type; a name the user typed is kept
+    if (keyName.trim() === keyFileOf(keyType)) keyName = keyFileOf(next);
+    keyType = next;
+  }
   let keyPass = $state("");
   let keygenBusy = $state(false);
   let generated = $state<GeneratedKey | null>(null);
@@ -175,7 +192,7 @@
     if (keygenBusy) return;
     keygenBusy = true;
     try {
-      generated = await api.sshKeygen(keyName.trim(), keyPass || null);
+      generated = await api.sshKeygen(keyName.trim(), keyPass || null, keyType);
       f.keyPath = generated.privatePath;
       keyPass = "";
       keygenOpen = false;
@@ -580,13 +597,37 @@
             <div class="mt-2 space-y-2 rounded-lg border border-line bg-wash p-3">
               <p class="help mt-0">{t("profile.generateHelp")}</p>
               <div>
+                <label class="label" for="pf-keytype">{t("profile.keyType")}</label>
+                <select
+                  id="pf-keytype"
+                  class="field"
+                  value={keyType}
+                  disabled={keygenBusy}
+                  onchange={(e) => onKeyTypeChange(e.currentTarget.value as SshKeyType)}
+                >
+                  {#each KEY_TYPES as k (k.value)}
+                    <option value={k.value}>{k.label}</option>
+                  {/each}
+                </select>
+              </div>
+              <div>
                 <label class="label" for="pf-keyname">{t("profile.keyName")}</label>
                 <input id="pf-keyname" class="field font-mono text-xs" dir="ltr" bind:value={keyName} maxlength="64" spellcheck="false" />
               </div>
               <PasswordInput id="pf-keypass" label={t("profile.keyPassphraseOptional")} bind:value={keyPass} autocomplete="new-password" />
               <div class="flex justify-end">
-                <button type="button" class="btn btn-primary btn-sm" disabled={keygenBusy || !keyName.trim()} onclick={generateKey}>
-                  {t("profile.createKey")}
+                <button
+                  type="button"
+                  class="btn btn-primary btn-sm"
+                  disabled={keygenBusy || !keyName.trim()}
+                  aria-busy={keygenBusy}
+                  onclick={generateKey}
+                >
+                  {#if keygenBusy}
+                    <Icon name="refresh" size={14} class="animate-spin" />{t("profile.creatingKey")}
+                  {:else}
+                    {t("profile.createKey")}
+                  {/if}
                 </button>
               </div>
             </div>
