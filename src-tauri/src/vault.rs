@@ -575,8 +575,9 @@ pub struct Vault {
     /// Elle veya otomatik kilitten sonra bu oturumda ana parola gerekir.
     locked_in_session: bool,
     fails: u32,
-    /// Son okunan/yazılan `vault.xaxa` değişiklik zamanı (Syncthing/Nextcloud dış değişiklik birleştirmesi için).
-    last_mtime: Option<std::time::SystemTime>,
+    /// Son okunan/yazılan `vault.xaxa` (mtime, boyut) damgası (Syncthing/Nextcloud dış değişiklik birleştirmesi için);
+    /// boyut, mtime çözünürlüğü içinde kalan dış değişikliği yakalar.
+    last_stamp: Option<(std::time::SystemTime, u64)>,
 }
 
 const VAULT_DIR_POINTER: &str = "vault-dir.txt";
@@ -605,7 +606,7 @@ impl Vault {
             open: None,
             locked_in_session: false,
             fails: 0,
-            last_mtime: None,
+            last_stamp: None,
         }
     }
 
@@ -615,10 +616,9 @@ impl Vault {
     fn backup_path(&self) -> PathBuf {
         self.vault_dir.join("vault.xaxa.bak")
     }
-    fn disk_mtime(&self) -> Option<std::time::SystemTime> {
-        fs::metadata(self.path())
-            .ok()
-            .and_then(|m| m.modified().ok())
+    fn disk_stamp(&self) -> Option<(std::time::SystemTime, u64)> {
+        let m = fs::metadata(self.path()).ok()?;
+        Some((m.modified().ok()?, m.len()))
     }
     fn location(&self) -> VaultLocation {
         VaultLocation {
@@ -693,8 +693,8 @@ impl Vault {
     fn update<T>(&mut self, f: impl FnOnce(&mut Payload) -> CmdResult<T>) -> CmdResult<T> {
         let u = self.open.as_ref().ok_or(LOCKED)?;
         let mut next = u.data.clone();
-        if let Some(cur_mtime) = self.disk_mtime()
-            && self.last_mtime.is_some_and(|prev| cur_mtime != prev)
+        if let Some(cur_stamp) = self.disk_stamp()
+            && self.last_stamp.is_some_and(|prev| cur_stamp != prev)
         {
             // Senkron araçları mtime'ı kaynaktaki gibi korur (geriye gidebilir): yalnız farklılığa bakılır.
             // Dış dosya bu anahtarla açılmıyorsa (parola başka cihazda değişti, dosya bozuk) üzerine yazılmaz.
@@ -711,7 +711,7 @@ impl Vault {
         }
         let out = f(&mut next)?;
         self.write(&u.sealer, &next)?;
-        self.last_mtime = self.disk_mtime();
+        self.last_stamp = self.disk_stamp();
         if let Some(u) = self.open.as_mut() {
             u.data = next;
         }
@@ -744,7 +744,7 @@ impl Vault {
         self.write(&sealer, &data)?;
         self.set_open(Some(Unlocked { sealer, data }));
         self.fails = 0;
-        self.last_mtime = self.disk_mtime();
+        self.last_stamp = self.disk_stamp();
         // Kasa yazıldı; eski şifresiz dosyalar artık gereksiz.
         for p in [self.legacy_profiles(), self.legacy_known_hosts()] {
             if let Err(e) = remove_if_exists(&p) {
@@ -784,7 +784,7 @@ impl Vault {
             Ok((sealer, data)) => {
                 self.set_open(Some(Unlocked { sealer, data }));
                 self.fails = 0;
-                self.last_mtime = self.disk_mtime();
+                self.last_stamp = self.disk_stamp();
                 Ok(())
             }
             Err(e) => {
@@ -830,7 +830,7 @@ impl Vault {
         let (sealer, data) = res?;
         self.set_open(Some(Unlocked { sealer, data }));
         self.fails = 0;
-        self.last_mtime = self.disk_mtime();
+        self.last_stamp = self.disk_stamp();
         Ok(())
     }
 
@@ -1012,7 +1012,7 @@ pub fn vault_location_set(dir: Option<String>) -> CmdResult<VaultLocation> {
         write_atomic(&pointer, target_dir.to_string_lossy().as_bytes())?;
     }
     v.vault_dir = target_dir;
-    v.last_mtime = v.disk_mtime();
+    v.last_stamp = v.disk_stamp();
     let location = v.location();
     if target_exists {
         // Hedefte başka cihazdan gelen senkronize kasa var: kilitle ki kullanıcı o kasayı açsın.
