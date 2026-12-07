@@ -946,8 +946,9 @@ pub async fn ssh_remote_extract(
     let quoted = shell_quote(archive_path);
     let (names_cmd, long_cmd, cmd) = if lower.ends_with(".zip") {
         (
-            format!("zipinfo -1 {quoted}"),
-            format!("zipinfo {quoted}"),
+            // `unzip -Z` is zipinfo mode: works where unzip is installed but the zipinfo link is not
+            format!("unzip -Z1 {quoted}"),
+            format!("unzip -Z {quoted}"),
             format!(
                 "unzip -oq {} -d {}",
                 shell_quote(archive_path),
@@ -985,7 +986,7 @@ pub async fn ssh_remote_extract(
 
 const ARCHIVE_LIST_MAX: usize = 8 * 1024 * 1024;
 
-/// Runs an archive listing command; a failed (e.g. missing zipinfo) or cut-off listing is an error.
+/// Runs an archive listing command; a failed (e.g. missing unzip) or cut-off listing is an error.
 async fn list_archive(ssh: &SshState, conn_id: &str, cmd: &str) -> CmdResult<String> {
     let (out, stderr, code) =
         run_ssh_exec(ssh, conn_id, cmd, Duration::from_secs(30), ARCHIVE_LIST_MAX).await?;

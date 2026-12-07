@@ -235,7 +235,7 @@ fn read_and_validate_pub_key(path: &Path) -> CmdResult<String> {
 fn copy_id_command(pub_line: &str) -> String {
     let quoted = shell_quote(pub_line);
     format!(
-        "umask 077 && mkdir -p ~/.ssh && chmod 700 ~/.ssh && touch ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys && (grep -qxF {quoted} ~/.ssh/authorized_keys || (tail -c 1 ~/.ssh/authorized_keys | grep -q . && echo >> ~/.ssh/authorized_keys; printf '%s\\n' {quoted} >> ~/.ssh/authorized_keys))"
+        "umask 077 && mkdir -p ~/.ssh && chmod 700 ~/.ssh && touch ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys && (grep -qxF {quoted} ~/.ssh/authorized_keys || (tail -c 1 ~/.ssh/authorized_keys | tr -d '\\n' | wc -c | grep -q 1 && echo >> ~/.ssh/authorized_keys; printf '%s\\n' {quoted} >> ~/.ssh/authorized_keys))"
     )
 }
 
@@ -396,6 +396,7 @@ mod tests {
                     .arg("-c")
                     .arg(copy_id_command(key))
                     .env("HOME", home.path())
+                    .env("LC_ALL", "C.UTF-8")
                     .status()
                     .unwrap()
                     .success();
@@ -412,6 +413,11 @@ mod tests {
         assert_eq!(
             run(Some("ssh-rsa AAAA old")),
             format!("ssh-rsa AAAA old\n{key}\n")
+        );
+        // A last line ending in a non-ASCII byte (a UTF-8 continuation byte) is terminated too
+        assert_eq!(
+            run(Some("ssh-rsa AAAA jos\u{e9}")),
+            format!("ssh-rsa AAAA jos\u{e9}\n{key}\n")
         );
         assert_eq!(run(Some(&format!("{key}\n"))), format!("{key}\n"));
     }

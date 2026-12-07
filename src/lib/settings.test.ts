@@ -348,7 +348,8 @@ describe("shortcuts", () => {
     const { comboOf } = await load();
     // AZERTY: "," is on KeyM, "-" on Digit6; shifted they are still the physical key
     expect(comboOf(ev({ code: "KeyM", key: ",", ctrlKey: true }))).toBe("Ctrl+,");
-    expect(comboOf(ev({ code: "Digit6", key: "-", ctrlKey: true }))).toBe("Ctrl+-");
+    // The digit row stays digits: AZERTY Ctrl+6 switches to tab 6
+    expect(comboOf(ev({ code: "Digit6", key: "-", ctrlKey: true }))).toBe("Ctrl+6");
     expect(comboOf(ev({ code: "Digit6", key: "6", ctrlKey: true, shiftKey: true }))).toBe("Ctrl+Shift+6");
     expect(comboOf(ev({ code: "KeyM", key: "?", ctrlKey: true, shiftKey: true }))).toBe("Ctrl+Shift+M");
     // Russian / Arabic produce a letter on the physical Comma key: fall back to ","

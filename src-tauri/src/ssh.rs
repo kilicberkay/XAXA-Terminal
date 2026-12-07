@@ -1504,8 +1504,9 @@ async fn connect(
             key_path: p.key_path,
             cert_path: p.cert_path,
             proxy: p.proxy,
+            // A typed secret wins over the saved one (which may be the wrong one that was just rejected)
+            secret: jump_secrets.remove(&id),
             profile_id: Some(id),
-            secret: None,
             label: HOP_JUMP,
         };
         jumps.push(hop.validated().map_err(Stop::Fail).map_err(on_jump)?);
@@ -1513,25 +1514,9 @@ async fn connect(
     jumps.reverse(); // outermost jump host first
 
     // Secrets for all hops are prepared before touching the network (outermost to innermost, then the target).
-    // A jump host that needs a secret gets the one sent for its profile id.
     let mut jump_creds = Vec::with_capacity(jumps.len());
     for j in &mut jumps {
-        let c = match j.creds(home.as_deref()).await {
-            Ok((c, _)) => c,
-            Err(Stop::Result(ConnectResult::NeedSecret { kind, hop, jump_id })) => {
-                let Some(s) = jump_id.as_ref().and_then(|id| jump_secrets.remove(id)) else {
-                    return Err(Stop::Result(ConnectResult::NeedSecret {
-                        kind,
-                        hop,
-                        jump_id,
-                    }));
-                };
-                j.secret = Some(s);
-                j.creds(home.as_deref()).await.map_err(on_jump)?.0
-            }
-            Err(e) => return Err(on_jump(e)),
-        };
-        jump_creds.push(c);
+        jump_creds.push(j.creds(home.as_deref()).await.map_err(on_jump)?.0);
     }
     let (creds, to_save) = target.creds(home.as_deref()).await?;
 

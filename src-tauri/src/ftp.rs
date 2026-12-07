@@ -1001,8 +1001,13 @@ async fn list_with<T: TokioTlsStream + Send>(
                 if !entries.is_empty() {
                     return Ok(entries);
                 }
-                // Empty: only a plain LIST tells an empty folder from an ignored `-a`.
-                let entries = parse_list_output(path, &stream.list(Some(path)).await?);
+                // Empty: only a plain LIST tells an empty folder from an ignored `-a`. Some servers answer an empty
+                // folder's plain LIST with 450/550 "no files": that is still the empty folder.
+                let entries = match stream.list(Some(path)).await {
+                    Ok(lines) => parse_list_output(path, &lines),
+                    Err(FtpError::UnexpectedResponse(_)) => return Ok(entries),
+                    Err(e) => return Err(e),
+                };
                 if !entries.is_empty() {
                     *mode = Listing::List;
                 }

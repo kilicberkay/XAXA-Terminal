@@ -35,7 +35,7 @@
       type="button"
       class="btn-icon size-6"
       aria-label={t("status.lockVault")}
-      aria-keyshortcuts="Control+Shift+L"
+      aria-keyshortcuts={["Control", "Meta"].map((m) => shortcut("lock").replace(/^Ctrl\+/, `${m}+`)).join(" ")}
       title={t("status.lockVaultShortcut", { keys: shortcut("lock") })}
       onclick={lockVault}
     >

@@ -91,7 +91,8 @@ const PHYSICAL_PUNCT: Record<string, string> = {
  * Turns a key with Ctrl (Cmd on macOS) into the "Ctrl+Shift+T" form.
  * Letters, digits and named keys use the physical key (independent of keyboard layout); punctuation uses the
  * character the layout produces (e.key), so Ctrl+"-" is "-" on Turkish Q too, where "-" sits on the US "=" key,
- * and unshifted "," / "-" / "=" also work on AZERTY (KeyM / Digit6). When a non-Latin layout produces a letter on a
+ * and unshifted "," / "=" also work on AZERTY (KeyM). Digit keys stay digits (AZERTY Ctrl+6 is tab 6, not Ctrl+-).
+ * When a non-Latin layout produces a letter on a
  * physical punctuation key (e.g. Russian/Arabic Comma), it falls back to the physical punctuation key.
  * Combos with Alt are not taken: on Windows Ctrl+Alt is AltGr, used to type characters.
  */
@@ -100,7 +101,7 @@ export function comboOf(e: KeyboardEvent): string | null {
   const c = e.code || e.key; // code may be empty in synthetic events
   const punct = e.key.length === 1 && !/[\p{L}\p{N}\s]/u.test(e.key) ? e.key : undefined;
   let key: string | undefined;
-  if (!e.shiftKey && (punct === "," || punct === "-" || punct === "=")) {
+  if (!e.shiftKey && (punct === "," || punct === "-" || punct === "=") && !/^Digit/.test(c)) {
     key = punct;
   } else if (/^Key[A-Z]$/.test(c)) {
     key = c.slice(3);
