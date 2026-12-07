@@ -2,6 +2,46 @@
 
 All notable changes to XAXA Terminal are documented in this file.
 
+## [0.9.2]
+
+User-feedback release: Windows terminal mouse support, FTP transfer rework, session grouping and many terminal and file manager fixes.
+
+- **Terminal**:
+  - Mouse input now reaches WSL/TUI apps (herdr, vim, tmux, htop) on Windows 10: the installer ships Microsoft's ConPTY (`conpty.dll` + `OpenConsole.exe`).
+  - Restart/reconnect keeps the scrollback instead of clearing the terminal; an ended pane restarts with Enter or R.
+  - Windows-style Ctrl+C (copy when text is selected) / Ctrl+V option, on by default on Windows; middle-click paste.
+  - Multi-line paste confirmation is skipped when the program uses bracketed paste (bash 5.1+, fish, zsh, vim, Claude Code).
+  - Ctrl+mouse wheel changes the font size (up to 36).
+  - Closing a live pane asks for confirmation; keyboard focus returns to the terminal after closing tabs.
+  - Inside terminals Ctrl+1..9 go to the program; Ctrl+Alt+1..9 switch tabs.
+  - Renamed tab titles survive session restore; an "All tabs" list appears when tabs overflow.
+  - App shortcuts are customizable in Settings; the command palette has terminal actions (find, clear, reset, font size, rename tab, split, close pane).
+- **Sessions**:
+  - Multi-select (Ctrl/Shift), drag sessions onto group headers, bulk move/ungroup/delete, group rename/remove.
+  - Nested groups with `/` (e.g. MobaXterm `Staging/DB`), and a name / recently-used sort option.
+  - New in-app group picker replaces the browser drop-down.
+  - Search matches regardless of Turkish dotted/dotless I (`linux` finds `LINUX`).
+  - Quick connect accepts `host`, `host:port`, `ssh -p/-i/-l …` and saved profile names, and tries the SSH agent before asking for a password.
+  - Duplicate opens the copy in the editor (saved passwords are not copied).
+  - Deleting a jump host that is still in use no longer removes its saved password.
+  - Snippet editor asks before Esc discards changes.
+- **Import**:
+  - MobaXterm sessions load automatically on Windows from `MobaXterm.ini` or the registry; passwords are decrypted only when the MobaXterm master password is entered.
+  - ssh config `ProxyJump` links to imported or saved jump hosts (with a warning when it can't).
+  - Clear messages when a source has no sessions or rows need a username; a failed password save no longer duplicates the profile on retry.
+- **FTP**:
+  - Passive data connections use the server's control address (fixes listings timing out behind NAT); network errors show their real cause.
+  - Transfers run in the transfer queue on a separate connection: progress, cancel and retry, and browsing stays responsive.
+  - Folder upload/download, overwrite/skip/newer-only per file, and `SITE CHMOD` permissions.
+- **Files**:
+  - Ctrl+F opens the filter from anywhere in the file manager.
+  - Local delete moves items to the Recycle Bin/Trash (Shift+Delete deletes permanently).
+  - Cut/copy/paste (Ctrl+X/C/V), inline rename (F2), drag-to-folder move in the local pane.
+  - Panes return to their last folders after reconnect; sort order is remembered.
+  - SFTP folder transfers apply the overwrite choice to every file; folder scanning shows progress.
+- **Reliability**:
+  - Restarting a session log right after stopping it no longer fails with "in use" when another process starts at the same time.
+
 ## [0.9.1]
 
 Bug-fix and performance release: deep bug hunt fixes plus measured terminal, SSH and startup improvements.
