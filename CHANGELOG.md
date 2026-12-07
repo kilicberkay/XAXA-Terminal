@@ -2,6 +2,23 @@
 
 All notable changes to XAXA Terminal are documented in this file.
 
+## [0.9.5]
+
+Brand release: XAXA Terminal moves to the XAXA brand system v1.0 (new mark, colors, terminal palette and icons). No change to connections, transfers or the vault.
+
+- **Identity**:
+  - New mark with an open vertical channel between the chevrons, drawn in three size tiers; app, window, tray and installer icons use it, with a hand-aligned 16 px version.
+  - The home screen shows the XAXA Terminal lockup; the lock screen plays the brand opening motion once (skipped with reduced motion).
+- **Colors**:
+  - Ink and Paper neutrals replace the previous grays; Signal Pink is the single accent; success, warning, danger and focus colors follow the brand tokens.
+  - Primary buttons, checkboxes and badges use Ink text on pink (white on pink is only 3.3:1).
+- **Terminal**: XAXA Dark palette on an Ink background, pink block cursor, selection in deep pink.
+- **Interface**:
+  - Icons are drawn in the brand style (1.5 px stroke, square ends, sharp corners); terminal, server, check and key icons come from the brand set.
+  - Section labels are lowercase mono instead of spaced capitals; motion uses the brand easing.
+  - Turkish text consistently addresses the user as "sen".
+- **Docs**: README header, social preview and product descriptions follow the brand ("No account. No cloud. No telemetry.").
+
 ## [0.9.4]
 
 Feature release: FTP transfer resume and active mode, proxy passwords, TOTP autofill, more key types, serial line settings and a richer `~/.ssh/config` import.

@@ -1,14 +1,15 @@
 <div align="center">
-  <img src="src-tauri/icons/icon.svg" alt="XAXA Terminal" width="88" height="88" />
+  <picture><source media="(prefers-color-scheme: dark)" srcset="docs/brand/readme-header-dark.svg"><img alt="XAXA — Own the connection." src="docs/brand/readme-header-light.svg"></picture>
   <h1>XAXA Terminal</h1>
   <p>
-    <strong>A privacy-first, local-only SSH, SFTP, and local terminal client.</strong><br />
+    <strong>No account. No cloud. No telemetry.</strong><br />
+    A local-only SSH, SFTP, and local terminal client.<br />
     A lightweight, open-source, cross-platform alternative to MobaXterm — built with Tauri 2 (Rust) and Svelte 5.
   </p>
 
   <p>
     <a href="https://github.com/kilicberkay/xaxa-terminal/releases">
-      <img src="https://img.shields.io/github/v/release/kilicberkay/xaxa-terminal?style=flat-square&color=e11d48" alt="Latest Release" />
+      <img src="https://img.shields.io/github/v/release/kilicberkay/xaxa-terminal?style=flat-square&color=C02863" alt="Latest Release" />
     </a>
     <a href="https://github.com/kilicberkay/xaxa-terminal/actions/workflows/ci.yml">
       <img src="https://img.shields.io/github/actions/workflow/status/kilicberkay/xaxa-terminal/ci.yml?style=flat-square&label=CI" alt="CI Status" />

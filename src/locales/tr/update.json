@@ -5,7 +5,7 @@
   "update.badgeTitle": "Yeni sürüm hazır: ayrıntılar",
   "update.title": "Güncelleme: v{version}",
   "update.consentTitle": "Güncellemeler otomatik denetlensin mi?",
-  "update.consentText": "Yalnızca GitHub'a sürüm sorgusu gönderilir; kimlik bilgisi gönderilmez. Ayarlardan değiştirebilirsiniz.",
+  "update.consentText": "Yalnızca GitHub'a sürüm sorgusu gönderilir; kimlik bilgisi gönderilmez. Ayarlardan değiştirebilirsin.",
   "update.no": "Hayır",
   "update.yes": "Evet",
   "update.newVersion": "Yeni sürüm",
@@ -19,9 +19,9 @@
   "update.progress": "İndirme ilerlemesi",
   "update.downloading": "İndiriliyor…",
   "update.downloadingPercent": "İndiriliyor: {percent}",
-  "update.installed": "Güncelleme kuruldu. Etkinleşmesi için yeniden başlatın.",
+  "update.installed": "Güncelleme kuruldu. Etkinleşmesi için yeniden başlat.",
   "update.close": "Kapat",
   "update.restart": "Yeniden başlat",
   "update.install": "İndir ve yükle",
-  "update.ready": "Güncelleme indirildi ve doğrulandı. Uygulamak için Kur’a basın."
+  "update.ready": "Güncelleme indirildi ve doğrulandı. Uygulamak için Kur’a bas."
 }

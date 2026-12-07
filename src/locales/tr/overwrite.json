@@ -7,5 +7,5 @@
   "overwrite.resume": "Sürdür",
   "overwrite.resumeHelp": "Hedef daha küçükse yarım kalan aktarımı sürdürür",
   "overwrite.newer": "Daha yeniyse",
-  "overwrite.folderMerge": "Klasörler birleştirilir; seçiminiz klasördeki aynı adlı her dosyaya uygulanır."
+  "overwrite.folderMerge": "Klasörler birleştirilir; seçimin klasördeki aynı adlı her dosyaya uygulanır."
 }

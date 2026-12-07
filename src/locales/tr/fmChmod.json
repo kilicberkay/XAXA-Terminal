@@ -10,7 +10,7 @@
   "fmChmod.cell": "{who}: {what}",
   "fmChmod.octal": "Sekizlik (octal)",
   "fmChmod.help": "Kutular ve sekizlik değer birbirini günceller.",
-  "fmChmod.invalid": "3 veya 4 haneli sekizlik değer girin (ör. 755).",
+  "fmChmod.invalid": "3 veya 4 haneli sekizlik değer gir (ör. 755).",
   "fmChmod.apply": "Uygula",
   "fmChmod.recursive": "Alt klasörlere ve dosyalara özyinelemeli uygula"
 }

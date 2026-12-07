@@ -7,7 +7,7 @@
   "snippets.editFor": "Düzenle: {name}",
   "snippets.edit": "Düzenle",
   "snippets.deleteFor": "Sil: {name}",
-  "snippets.empty": "Sık kullandığınız komutları kaydedin; tıklayınca etkin terminale gönderilir.",
+  "snippets.empty": "Sık kullandığın komutları kaydet; tıklayınca etkin terminale gönderilir.",
   "snippets.editTitle": "Komutu düzenle",
   "snippets.name": "Ad",
   "snippets.command": "Komut",
@@ -20,7 +20,7 @@
   "snippets.noMatch": "Eşleşen komut yok.",
   "snippets.confirmBroadcast": "Tüm bölmelere gönderilsin mi?",
   "snippets.broadcastRun": "Çalıştır",
-  "snippets.varsTitle": "Değerleri girin",
+  "snippets.varsTitle": "Değerleri gir",
   "snippets.varsHelp": "Bu komutta değişkenler var. Değerler yazıldığı gibi terminale gönderilir.",
   "snippets.varsRun": "Gönder"
 }

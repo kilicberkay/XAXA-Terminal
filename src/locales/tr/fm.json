@@ -1,9 +1,9 @@
 {
   "fm.noTargetDir": "Hedef klasör seçilmedi.",
   "fm.invalidNameSkipped": "Geçersiz ad atlandı: {name}",
-  "fm.pickDownloadDir": "İndirme klasörünü seçin",
-  "fm.pickUploadDir": "Yüklenecek klasörü seçin",
-  "fm.pickUploadFiles": "Yüklenecek dosyaları seçin",
+  "fm.pickDownloadDir": "İndirme klasörünü seç",
+  "fm.pickUploadDir": "Yüklenecek klasörü seç",
+  "fm.pickUploadFiles": "Yüklenecek dosyaları seç",
   "fm.uploadSelectionTitle": "Yerel seçimi uzak klasöre yükle",
   "fm.upload": "Yükle",
   "fm.downloadSelectionTitle": "Uzak seçimi yerel klasöre indir",
@@ -102,7 +102,7 @@
   "fm.downloadCount": {
     "other": "{count} öğeyi indir"
   },
-  "fm.dropToUpload": "Yüklemek için dosyaları bırakın",
+  "fm.dropToUpload": "Yüklemek için dosyaları bırak",
   "fm.breadcrumbs": "Klasör yolu",
   "fm.editPath": "Yolu düzenle",
   "fm.newFile": "Yeni dosya",

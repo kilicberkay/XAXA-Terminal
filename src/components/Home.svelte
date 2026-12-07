@@ -2,6 +2,7 @@
   import { app, loadProfiles, openForwards, openLocal, openProfile, profileTarget } from "../lib/app.svelte";
   import { t } from "../lib/i18n.svelte";
   import { shortcut } from "../lib/settings.svelte";
+  import BrandLockup from "./BrandLockup.svelte";
   import Icon, { type IconName } from "./Icon.svelte";
   import SshConfigImport from "./SshConfigImport.svelte";
 
@@ -37,8 +38,8 @@
 
 <div class="@container h-full overflow-y-auto bg-page">
   <div class="mx-auto max-w-3xl px-6 py-10 @md:px-8 @md:py-12">
-    <h1 class="text-xl font-semibold tracking-tight text-fg-strong">
-      XAXA <span class="text-primary-700 dark:text-primary-400">Terminal</span>
+    <h1 class="text-fg-strong">
+      <BrandLockup class="h-9 w-auto" />
     </h1>
     <p class="mt-1 text-sm text-subtle">{t("home.tagline")}</p>
 

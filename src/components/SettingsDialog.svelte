@@ -715,7 +715,7 @@
           <h3 id="st-h-keys" class="text-sm font-semibold text-fg-strong">{t("settings.shortcuts")}</h3>
 
           <div class="space-y-2">
-            <h4 class="text-xs font-semibold uppercase tracking-wide text-muted">{t("settings.terminal")}</h4>
+            <h4 class="eyebrow">{t("settings.terminal")}</h4>
             <dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-xs text-fg-2">
               <dt dir="ltr">
                 <span class="kbd">Ctrl+Shift+C</span> / <span class="kbd">Ctrl+Shift+V</span>{#if settings.ctrlCopyPaste}
@@ -732,7 +732,7 @@
           </div>
 
           <div class="space-y-2">
-            <h4 class="text-xs font-semibold uppercase tracking-wide text-muted">
+            <h4 class="eyebrow">
               {t("settings.shortcutsTabs")}
             </h4>
             <dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-xs text-fg-2">
@@ -746,7 +746,7 @@
           </div>
 
           <div class="space-y-2">
-            <h4 class="text-xs font-semibold uppercase tracking-wide text-muted">
+            <h4 class="eyebrow">
               {t("settings.shortcutsEditable")}
             </h4>
             <p class="help">{t("settings.shortcutsEditableHelp")}</p>
@@ -791,7 +791,7 @@
           </div>
 
           <div class="space-y-2">
-            <h4 class="text-xs font-semibold uppercase tracking-wide text-muted">
+            <h4 class="eyebrow">
               {t("settings.shortcutsEditor")}
             </h4>
             <dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-xs text-fg-2">

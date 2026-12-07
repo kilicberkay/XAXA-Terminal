@@ -1,5 +1,1 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1254 1254" width="1254" height="1254" role="img" aria-labelledby="title">
-  <title id="title">XAXA Terminal</title>
-  <path fill="#FB2392" d="M 194 215 H 411 Q 431 215 447 234 L 627 431 L 807 234 Q 823 215 843 215 H 1060 Q 1080 215 1085 234 Q 1090 247 1078 262 L 766 627 L 1078 992 Q 1090 1007 1085 1020 Q 1080 1039 1060 1039 H 843 Q 823 1039 807 1020 L 627 823 L 447 1020 Q 431 1039 411 1039 H 194 Q 174 1039 169 1020 Q 164 1007 176 992 L 488 627 L 176 262 Q 164 247 169 234 Q 174 215 194 215 Z"/>
-  <path fill="#FFFFFF" d="M 446 477 H 544 L 674 627 L 544 777 H 446 L 576 627 Z"/>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024" role="img"><title>XAXA terminal</title><rect x="0" y="0" width="1024" height="1024" rx="229.07" fill="#0E0E12"/><path fill="#FFFFFF" d="M204.8 204.8 L361.35 204.8 L487.42 461.89 L487.42 562.11 L361.35 819.2 L204.8 819.2 L355.45 512 Z"/><path fill="#F74A87" d="M819.2 204.8 L662.65 204.8 L536.58 461.89 L536.58 562.11 L662.65 819.2 L819.2 819.2 L668.55 512 Z"/></svg>

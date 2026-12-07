@@ -20,7 +20,7 @@
   "sidebar.moreFor": "Diğer işlemler: {name}",
   "sidebar.more": "Diğer işlemler",
   "sidebar.noMatch": "Eşleşen oturum yok.",
-  "sidebar.empty": "Henüz kayıtlı oturum yok. + ile yeni oturum ekleyin.",
+  "sidebar.empty": "Henüz kayıtlı oturum yok. + ile yeni oturum ekle.",
   "sidebar.snippets": "Komutlar",
   "sidebar.localTerminal": "Yerel terminal",
   "sidebar.openDefaultShell": "Varsayılan kabukla yerel terminal aç",
@@ -43,7 +43,7 @@
   "sidebar.serialFound": {
     "other": "{count} seri aygıt bulundu"
   },
-  "sidebar.serialNone": "Port bulunamadı. Aygıtı takın veya yolunu yazın; Linux'ta kullanıcınızın dialout veya uucp grubunda olması gerekebilir.",
+  "sidebar.serialNone": "Port bulunamadı. Aygıtı tak veya yolunu yaz; Linux'ta kullanıcının dialout veya uucp grubunda olması gerekebilir.",
   "sidebar.serialBaud": "Baud hızı",
   "sidebar.serialDataBits": "Veri bitleri",
   "sidebar.serialParity": "Eşlik",
@@ -75,7 +75,7 @@
   "sidebar.clearSelection": "Seçimi temizle",
   "sidebar.moveTitle": "Gruba taşı",
   "sidebar.moveHelp": {
-    "other": "{count} oturum taşınacak. Gruptan çıkarmak için “Grupsuz”u seçin."
+    "other": "{count} oturum taşınacak. Gruptan çıkarmak için “Grupsuz”u seç."
   },
   "sidebar.move": "Taşı",
   "sidebar.renameGroup": "Grubu yeniden adlandır",
@@ -85,7 +85,7 @@
   "sidebar.groupNameRequired": "Grup adı gerekli",
   "sidebar.groupRenamed": "Grup \"{name}\" olarak yeniden adlandırıldı",
   "sidebar.groupRemoved": "\"{name}\" grubu kaldırıldı",
-  "sidebar.duplicateNoSecret": "Kayıtlı parola ve TOTP kopyalanmaz; gerekirse kopyaya girin.",
+  "sidebar.duplicateNoSecret": "Kayıtlı parola ve TOTP kopyalanmaz; gerekirse kopyaya gir.",
   "sidebar.sort": "Oturum sıralaması",
   "sidebar.sortName": "Ada göre",
   "sidebar.sortRecent": "Son kullanılan"

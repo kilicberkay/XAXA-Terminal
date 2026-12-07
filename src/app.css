@@ -4,7 +4,7 @@
 @import "@fontsource-variable/geist-mono";
 @import "@xterm/xterm/css/xterm.css";
 
-/* Theme taken from xaxa-panel (resources/css/app.css + theme.css): same token names, same primary scale. */
+/* XAXA brand tokens v1.0 (xaxa-brand/tokens/xaxa.css): Ink/Paper neutrals, Signal Pink scale, functional colors. */
 @custom-variant dark (&:where(.dark, .dark *));
 
 @theme {
@@ -23,7 +23,24 @@
   --color-primary-900: #811f42;
   --color-primary-950: #531028;
 
-  --ease-smooth: cubic-bezier(0.2, 0.7, 0.2, 1);
+  /* Brand neutral scale replaces Tailwind zinc: every zinc-* utility now renders the XAXA neutrals */
+  --color-zinc-50: #f4f4f6;
+  --color-zinc-100: #e9e9ec;
+  --color-zinc-200: #dcdce0;
+  --color-zinc-300: #c2c2c8;
+  --color-zinc-400: #a3a3ab;
+  --color-zinc-500: #8a8a93;
+  --color-zinc-600: #6b6b74;
+  --color-zinc-700: #4a4a52;
+  --color-zinc-800: #2a2a31;
+  --color-zinc-900: #17171d;
+  --color-zinc-950: #0e0e12;
+
+  /* Ink text on pink: white on Signal Pink is only 3.3:1 */
+  --color-on-accent: #0e0e12;
+
+  /* Brand standard easing: fast start, long settle */
+  --ease-smooth: cubic-bezier(0.2, 0, 0, 1);
 }
 
 /* Tokens: one utility for both themes (text-muted, bg-surface, border-line, …) */
@@ -62,15 +79,16 @@
     --primary-strong: var(--color-primary-700);
 
     --fg: var(--color-zinc-900);
-    --fg-strong: var(--color-zinc-900);
+    --fg-strong: var(--color-zinc-950);
     --fg-2: var(--color-zinc-800);
     --fg-3: var(--color-zinc-700);
-    --subtle: var(--color-zinc-600);
-    --muted: oklch(48% 0.016 285.938);
+    /* Graphite for secondary text on light: Steel is only 3.4:1 */
+    --subtle: var(--color-zinc-700);
+    --muted: var(--color-zinc-600);
     --link: var(--color-primary-700);
-    --danger: var(--color-red-600);
-    --warning: var(--color-amber-700);
-    --success: var(--color-emerald-700);
+    --danger: #c2321e;
+    --warning: #9a5a00;
+    --success: #1e8049;
     --surface: var(--color-white);
     /* Menus, toasts, popups: one step lighter than surface in the dark theme */
     --raised: var(--color-white);
@@ -78,42 +96,42 @@
     --line-2: var(--color-zinc-100);
     --hairline: color-mix(in oklab, var(--color-zinc-200) 80%, transparent);
     --wash: var(--color-zinc-100);
-    --danger-soft: var(--color-red-50);
+    --danger-soft: #fde3de;
     --accent-soft: var(--color-primary-50);
     --line-strong: var(--color-zinc-300);
-    --page: var(--color-zinc-100);
-    --warn-fg: var(--color-amber-800);
-    --warn-strong: var(--color-amber-900);
-    --warn-line: var(--color-amber-200);
-    --warn-soft: var(--color-amber-50);
+    --page: var(--color-zinc-50);
+    --warn-fg: #9a5a00;
+    --warn-strong: #7a4700;
+    --warn-line: color-mix(in oklab, #f2b33d 45%, transparent);
+    --warn-soft: #fdf0d5;
 
     --row-stripe: color-mix(in oklab, var(--color-zinc-100) 55%, transparent);
     --field-bg: #ffffff;
-    --field-fg: #18181b;
+    --field-fg: #0e0e12;
     --field-border: var(--color-zinc-300);
     --field-border-hover: var(--color-zinc-400);
-    --field-shadow: 0 1px 2px rgb(24 24 27 / 0.05);
-    /* zinc-500: 4.8:1 on white */
-    --placeholder: var(--color-zinc-500);
+    --field-shadow: 0 1px 2px rgb(14 14 18 / 0.05);
+    /* neutral-600: 5.3:1 on white (Steel is only 3.4:1) */
+    --placeholder: var(--color-zinc-600);
     --control-border: var(--color-zinc-300);
     --control-border-hover: var(--color-zinc-400);
     --control-off: var(--color-zinc-300);
     --control-off-hover: var(--color-zinc-400);
-    --control-on: var(--color-primary-700);
-    --control-on-hover: var(--color-primary-800);
+    --control-on: var(--color-primary-500);
+    --control-on-hover: var(--color-primary-600);
     --btn-bg: var(--color-white);
     --btn-bg-hover: var(--color-zinc-50);
     --btn-border: var(--color-zinc-200);
     --btn-border-hover: var(--color-zinc-300);
-    --btn-primary-hover: var(--color-primary-800);
-    --focus-ring: rgb(var(--primary-rgb) / 0.6);
-    --shadow-pop: 0 10px 30px -10px rgb(24 24 27 / 0.18), 0 2px 6px -2px rgb(24 24 27 / 0.08);
-    --scrollbar: rgb(113 113 122 / 0.35);
-    --scrollbar-hover: rgb(113 113 122 / 0.6);
-    --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2371717a' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+    --btn-primary-hover: var(--color-primary-400);
+    --focus-ring: var(--color-primary-700);
+    --shadow-pop: 0 10px 30px -10px rgb(14 14 18 / 0.18), 0 2px 6px -2px rgb(14 14 18 / 0.08);
+    --scrollbar: rgb(138 138 147 / 0.35);
+    --scrollbar-hover: rgb(138 138 147 / 0.6);
+    --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238a8a93' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
     --icon-check: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2.5 6.25 4.85 8.5 9.5 3.5'/%3E%3C/svg%3E");
     --icon-dash: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round'%3E%3Cpath d='M3 6h6'/%3E%3C/svg%3E");
-    --icon-x: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2371717a' stroke-width='2.5' stroke-linecap='round'%3E%3Cpath d='M18 6 6 18M6 6l12 12'/%3E%3C/svg%3E");
+    --icon-x: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238a8a93' stroke-width='2.5' stroke-linecap='round'%3E%3Cpath d='M18 6 6 18M6 6l12 12'/%3E%3C/svg%3E");
   }
 
   .dark {
@@ -121,62 +139,63 @@
     --primary-rgb: 255 111 161;
     --primary-strong: var(--color-primary-300);
 
-    --fg: var(--color-zinc-100);
+    --fg: var(--color-zinc-50);
     --fg-strong: var(--color-white);
     --fg-2: var(--color-zinc-200);
     --fg-3: var(--color-zinc-300);
     --subtle: var(--color-zinc-300);
     --muted: var(--color-zinc-400);
     --link: var(--color-primary-400);
-    --danger: var(--color-red-400);
-    --warning: var(--color-amber-400);
-    --success: var(--color-emerald-400);
+    --danger: #ff7a66;
+    --warning: #f2b33d;
+    --success: #3dc27a;
     --surface: var(--color-zinc-900);
-    --raised: #1f1f23;
+    --raised: #1e1e25;
     --line: var(--color-zinc-800);
     --line-2: var(--color-zinc-700);
     --hairline: color-mix(in oklab, var(--color-white) 7%, transparent);
     --wash: color-mix(in oklab, var(--color-white) 6%, transparent);
-    --danger-soft: color-mix(in oklab, var(--color-red-500) 12%, transparent);
+    --danger-soft: #33140f;
     --accent-soft: color-mix(in oklab, var(--color-primary-500) 14%, transparent);
     --line-strong: var(--color-zinc-700);
-    --page: #08080a;
-    --warn-fg: var(--color-amber-300);
-    --warn-strong: var(--color-amber-200);
-    --warn-line: color-mix(in oklab, var(--color-amber-500) 20%, transparent);
-    --warn-soft: color-mix(in oklab, var(--color-amber-500) 10%, transparent);
+    --page: var(--color-zinc-950);
+    --warn-fg: #f2b33d;
+    --warn-strong: #f7c96a;
+    --warn-line: color-mix(in oklab, #f2b33d 22%, transparent);
+    --warn-soft: #2e2108;
 
     --row-stripe: rgb(255 255 255 / 0.025);
     /* Field background slightly lighter than surface: a distinct box on a dark panel, not a pit */
-    --field-bg: #1e1e21;
-    --field-fg: #f4f4f5;
+    --field-bg: #1e1e25;
+    --field-fg: #f4f4f6;
     --field-border: rgb(255 255 255 / 0.1);
     --field-border-hover: rgb(255 255 255 / 0.2);
     --field-shadow: none;
-    --placeholder: #8b8b94;
-    --term-bg: #09090b;
+    --placeholder: var(--color-zinc-500);
+    /* Terminal is Ink: the XAXA Dark terminal theme background */
+    --term-bg: #0e0e12;
     --control-border: var(--color-zinc-600);
     --control-border-hover: var(--color-zinc-500);
     --control-off: var(--color-zinc-700);
     --control-off-hover: var(--color-zinc-600);
-    --control-on: var(--color-primary-600);
-    --control-on-hover: var(--color-primary-500);
+    --control-on: var(--color-primary-500);
+    --control-on-hover: var(--color-primary-400);
     --btn-bg: rgb(255 255 255 / 0.04);
     --btn-bg-hover: rgb(255 255 255 / 0.08);
     --btn-border: rgb(255 255 255 / 0.1);
     --btn-border-hover: rgb(255 255 255 / 0.16);
-    /* Lightest shade that stays AA (≥4.5:1) with white text */
-    --btn-primary-hover: color-mix(in oklab, var(--color-primary-700), var(--color-primary-600) 45%);
+    --btn-primary-hover: var(--color-primary-400);
+    --focus-ring: var(--color-primary-400);
     --shadow-pop: 0 12px 32px -8px rgb(0 0 0 / 0.65), 0 2px 8px -2px rgb(0 0 0 / 0.5);
     --scrollbar: rgb(255 255 255 / 0.14);
     --scrollbar-hover: rgb(255 255 255 / 0.26);
-    --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23a1a1aa' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
-    --icon-x: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23a1a1aa' stroke-width='2.5' stroke-linecap='round'%3E%3Cpath d='M18 6 6 18M6 6l12 12'/%3E%3C/svg%3E");
+    --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23a3a3ab' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+    --icon-x: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23a3a3ab' stroke-width='2.5' stroke-linecap='round'%3E%3Cpath d='M18 6 6 18M6 6l12 12'/%3E%3C/svg%3E");
   }
 
   /* In the light theme the terminal pane stays dark but one shade lighter: the two themes are distinguishable */
   :root:not(.dark) .dark {
-    --term-bg: #1f1f23;
+    --term-bg: var(--color-zinc-900);
   }
 
   html,
@@ -243,7 +262,7 @@
     border-radius: 0.25rem;
     background-color: var(--field-bg);
     box-shadow: var(--field-shadow);
-    color: #fff;
+    color: var(--color-on-accent);
     cursor: pointer;
     vertical-align: middle;
     transition:
@@ -473,16 +492,15 @@
   .btn[aria-disabled="true"] {
     @apply pointer-events-none opacity-50;
   }
+  /* Brand primary button: Pink 500 with Ink text (5.8:1) */
   .btn-primary,
   .btn-primary:hover {
     border-color: transparent;
-    color: #fff;
+    color: var(--color-on-accent);
   }
   .btn-primary {
-    background-color: var(--color-primary-700);
-    box-shadow:
-      var(--field-shadow),
-      inset 0 1px 0 rgb(255 255 255 / 0.12);
+    background-color: var(--color-primary-500);
+    box-shadow: var(--field-shadow);
   }
   .btn-primary:hover {
     background-color: var(--btn-primary-hover);
@@ -493,10 +511,10 @@
     color: #fff;
   }
   .btn-danger {
-    background-color: var(--color-red-600);
+    background-color: #c2321e;
   }
   .btn-danger:hover {
-    background-color: var(--color-red-700);
+    background-color: #9e2716;
   }
   .btn-ghost {
     border-color: transparent;
@@ -622,9 +640,9 @@
     box-shadow: inset 0 -1px 0 var(--line);
   }
 
-  /* Section heading (UPPERCASE, small type) */
+  /* Section heading: brand terminal language, lowercase mono label, no letter spacing */
   .eyebrow {
-    @apply text-[11px] font-semibold tracking-wider text-muted uppercase;
+    @apply font-mono text-[11px] font-medium text-muted lowercase;
   }
   /* Shared block for empty / loading / error states */
   .empty {
