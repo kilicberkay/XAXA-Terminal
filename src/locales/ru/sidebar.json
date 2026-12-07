@@ -3,7 +3,6 @@
   "sidebar.edit": "Изменить",
   "sidebar.duplicate": "Дублировать",
   "sidebar.copyName": "{name} (копия)",
-  "sidebar.duplicated": "Сеанс продублирован",
   "sidebar.deleted": "«{name}» удалён",
   "sidebar.sessions": "Сеансы",
   "sidebar.importSshConfig": "Импорт из ~/.ssh/config",
@@ -93,5 +92,6 @@
   "sidebar.groupName": "Название группы",
   "sidebar.groupNameRequired": "Укажите название группы",
   "sidebar.groupRenamed": "Группа переименована в «{name}»",
-  "sidebar.groupRemoved": "Группа «{name}» удалена"
+  "sidebar.groupRemoved": "Группа «{name}» удалена",
+  "sidebar.duplicateNoSecret": "Сохранённые пароли и TOTP не копируются; при необходимости введите их для копии."
 }

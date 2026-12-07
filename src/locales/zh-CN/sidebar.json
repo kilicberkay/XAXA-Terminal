@@ -3,7 +3,6 @@
   "sidebar.edit": "编辑",
   "sidebar.duplicate": "复制",
   "sidebar.copyName": "{name}（副本）",
-  "sidebar.duplicated": "会话已复制",
   "sidebar.deleted": "已删除“{name}”",
   "sidebar.sessions": "会话",
   "sidebar.importSshConfig": "从 ~/.ssh/config 导入",
@@ -75,5 +74,6 @@
   "sidebar.groupName": "分组名称",
   "sidebar.groupNameRequired": "分组名称不能为空",
   "sidebar.groupRenamed": "分组已重命名为“{name}”",
-  "sidebar.groupRemoved": "已移除分组“{name}”"
+  "sidebar.groupRemoved": "已移除分组“{name}”",
+  "sidebar.duplicateNoSecret": "已保存的密码和 TOTP 不会被复制；如有需要请为副本重新输入。"
 }

@@ -273,25 +273,25 @@ describe("Sidebar — bağlam menüsü", () => {
     expect(app.editor?.profile?.id).toBe("p2");
   });
 
-  it("Kopyala yeni kimlikle '(kopya)' adlı profil kaydeder, hasSecret göndermez ve listeyi yeniler", async () => {
+  it("Kopyala '(kopya)' adlı kaydedilmemiş taslağı düzenleyicide açar; parolanın kopyalanmadığını bildirir", async () => {
     render(Sidebar);
     await fireEvent.contextMenu(screen.getByText("db-1"));
     await fireEvent.click(screen.getByRole("menuitem", { name: "Kopyala" }));
     await flush();
-    const [{ profile }] = ipc.argsOf("profile_save") as [{ profile: Record<string, unknown> }];
-    const { hasSecret: _, ...rest } = PROFILES[1];
-    expect(profile).toEqual({ ...rest, id: "", name: "db-1 (kopya)" });
-    expect(ipc.called("profiles_list")).toBe(true);
-    expect(toasts.map((t) => [t.kind, t.message])).toEqual([["success", "Oturum kopyalandı"]]);
+    expect(ipc.called("profile_save")).toBe(false);
+    const { id: _, hasSecret: __, ...rest } = PROFILES[1];
+    expect(app.editor).toEqual({ profile: null, draft: { ...rest, name: "db-1 (kopya)" } });
+    expect(toasts.map((t) => [t.kind, t.message])).toEqual([
+      ["info", "Kayıtlı parola ve TOTP kopyalanmaz; gerekirse kopyaya girin."],
+    ]);
   });
 
-  it("Kopyala hata verirse hata bildirimi gösterir", async () => {
-    mockApi({ profile_save: () => Promise.reject("Kasa kilitli") });
+  it("parolasız profil kopyalanırken not gösterilmez", async () => {
     render(Sidebar);
-    await fireEvent.contextMenu(screen.getByText("db-1"));
+    await fireEvent.contextMenu(screen.getByText("nas"));
     await fireEvent.click(screen.getByRole("menuitem", { name: "Kopyala" }));
-    await flush();
-    expect(toasts.map((t) => [t.kind, t.message])).toEqual([["error", "Kasa kilitli"]]);
+    expect(app.editor?.draft?.name).toBe("nas (kopya)");
+    expect(toasts).toEqual([]);
   });
 });
 

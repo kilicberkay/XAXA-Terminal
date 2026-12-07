@@ -3,7 +3,6 @@
   "sidebar.edit": "Edit",
   "sidebar.duplicate": "Duplikat",
   "sidebar.copyName": "{name} (salinan)",
-  "sidebar.duplicated": "Sesi diduplikasi",
   "sidebar.deleted": "\"{name}\" dihapus",
   "sidebar.sessions": "Sesi",
   "sidebar.importSshConfig": "Impor dari ~/.ssh/config",
@@ -75,5 +74,6 @@
   "sidebar.groupName": "Nama grup",
   "sidebar.groupNameRequired": "Nama grup wajib diisi",
   "sidebar.groupRenamed": "Grup diganti namanya menjadi \"{name}\"",
-  "sidebar.groupRemoved": "Grup \"{name}\" dihapus"
+  "sidebar.groupRemoved": "Grup \"{name}\" dihapus",
+  "sidebar.duplicateNoSecret": "Kata sandi dan TOTP tersimpan tidak disalin; masukkan untuk salinan bila perlu."
 }
