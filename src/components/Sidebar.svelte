@@ -177,7 +177,9 @@
     return favs.length && !q ? [[FAVORITES, favs] as [string, Profile[]], ...sorted] : sorted;
   });
 
-  const selectedProfiles = $derived(app.profiles.filter((p) => selectedIds.includes(p.id)));
+  // Toplu işlemler yalnız görünen (aramaya uyan) seçili satırlara uygulanır: gizli profil yanlışlıkla silinmesin
+  const visibleIds = $derived(new Set(groups.flatMap(([, list]) => list.map((p) => p.id))));
+  const selectedProfiles = $derived(app.profiles.filter((p) => selectedIds.includes(p.id) && visibleIds.has(p.id)));
   const inGroup = (g: string) => app.profiles.filter((p) => (p.group?.trim() || UNGROUPED) === g);
   const rowsOf = (el: HTMLElement) => [...(el.closest("nav")?.querySelectorAll<HTMLElement>("[data-row]") ?? [])];
 
