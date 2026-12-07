@@ -884,6 +884,21 @@ describe("TerminalPane — clipboard", () => {
     expect(screen.getByRole("menu")).toBeTruthy();
   });
 
+  it("in a mouse-tracking program right-click goes to the program; Shift+right-click opens the menu", async () => {
+    settings.rightClickPaste = true;
+    clipboard.readText.mockResolvedValue("ls");
+    const { ipc, term, container } = await mountLocal();
+    const host = container.querySelector('[role="presentation"]')!;
+    term.modes.mouseTrackingMode = "vt200";
+    expect(await fireEvent.contextMenu(host)).toBe(false);
+    await flush();
+    expect(ipc.called("term_write")).toBe(false);
+    expect(screen.queryByRole("menu")).toBeNull();
+
+    await fireEvent.contextMenu(host, { shiftKey: true });
+    expect(screen.getByRole("menu")).toBeTruthy();
+  });
+
   it("reports a clipboard read error", async () => {
     clipboard.readText.mockRejectedValue("access denied");
     const { ipc, term } = await mountLocal();
