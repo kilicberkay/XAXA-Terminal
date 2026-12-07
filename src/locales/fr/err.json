@@ -44,6 +44,7 @@
   "err.ftp.chmodUnsupported": "Le serveur ne prend pas en charge la modification des permissions (SITE CHMOD)",
   "err.ftp.connect": "Échec de la connexion FTP : {error}",
   "err.ftp.connectionLost": "Connexion FTP perdue : {error}",
+  "err.ftp.dataUnreachable": "Impossible d'établir la connexion de données FTP : {error}",
   "err.ftp.error": "Erreur FTP : {error}",
   "err.ftp.invalidProtocol": "Protocole FTP non valide",
   "err.ftp.notFound": "Connexion FTP introuvable",

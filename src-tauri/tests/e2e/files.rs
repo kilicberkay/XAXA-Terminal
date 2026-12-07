@@ -49,6 +49,97 @@ async fn ftp_successful_transfers_keep_control_connection() {
     ftp_download_fixture(FtpDownloadEnd::Success).await;
 }
 
+/// Sunucu güvenlik duvarı pasif veri portlarını kapatınca (PASV portu reddedilir) oturum aktif moda (PORT)
+/// geçer; liste başarılı olur, oturum kapanmaz ve sonraki komutlar doğrudan aktif modla çalışır.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored"]
+async fn ftp_falls_back_to_active_when_passive_port_is_blocked() {
+    let control = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+    let server_port = control.local_addr().unwrap().port();
+    let seen = Arc::new(Mutex::new(Vec::<String>::new()));
+    {
+        let seen = seen.clone();
+        tokio::spawn(async move {
+            let (stream, _) = control.accept().await.unwrap();
+            let (rx, mut tx) = stream.into_split();
+            tx.write_all(b"220 XAXA yerel FTP testi\r\n").await.unwrap();
+            let mut commands = BufReader::new(rx).lines();
+            let mut active_addr = None;
+            while let Some(line) = commands.next_line().await.unwrap() {
+                let cmd = line.split(' ').next().unwrap().to_string();
+                seen.lock().unwrap().push(cmd.clone());
+                let response = match cmd.as_str() {
+                    "USER" => "331 Parola gerekli\r\n".into(),
+                    "PASS" => "230 Baglandi\r\n".into(),
+                    "TYPE" | "NOOP" => "200 Tamam\r\n".into(),
+                    "PASV" => {
+                        // Dinlenmeyen port: istemcinin bağlantısı reddedilir (kapalı güvenlik duvarı gibi).
+                        let closed = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+                        let [high, low] = closed.local_addr().unwrap().port().to_be_bytes();
+                        drop(closed);
+                        format!("227 Passive (127,0,0,1,{high},{low})\r\n")
+                    }
+                    "PORT" => {
+                        let n: Vec<u16> = line[5..]
+                            .split(',')
+                            .map(|p| p.trim().parse().unwrap())
+                            .collect();
+                        active_addr = Some(format!(
+                            "{}.{}.{}.{}:{}",
+                            n[0],
+                            n[1],
+                            n[2],
+                            n[3],
+                            n[4] * 256 + n[5]
+                        ));
+                        "200 PORT tamam\r\n".into()
+                    }
+                    "LIST" => {
+                        tx.write_all(b"150 Veri\r\n").await.unwrap();
+                        let mut data = tokio::net::TcpStream::connect(active_addr.take().unwrap())
+                            .await
+                            .unwrap();
+                        data.write_all(b"-rw-r--r-- 1 u g 3 Jan 01 00:00 a.txt\r\n")
+                            .await
+                            .unwrap();
+                        data.shutdown().await.unwrap();
+                        "226 Bitti\r\n".into()
+                    }
+                    "QUIT" => {
+                        tx.write_all(b"221 Kapatildi\r\n").await.unwrap();
+                        return;
+                    }
+                    _ => "500 Desteklenmiyor\r\n".into(),
+                };
+                tx.write_all(response.as_bytes()).await.unwrap();
+            }
+        });
+    }
+    let request = serde_json::from_value(json!({
+        "host": "127.0.0.1", "port": server_port, "protocol": "ftp",
+        "username": "xaxa", "secret": "yerel-fikstur", "saveSecret": false
+    }))
+    .unwrap();
+    let conn = ftp::ftp_connect(app().clone(), app().state(), request)
+        .await
+        .unwrap();
+    for _ in 0..2 {
+        let entries = ftp::ftp_list(app().state(), conn.clone(), "/".into())
+            .await
+            .unwrap();
+        assert_eq!(
+            entries.iter().map(|e| e.name.as_str()).collect::<Vec<_>>(),
+            ["a.txt"]
+        );
+    }
+    let cmds = seen.lock().unwrap().clone();
+    let count = |c: &str| cmds.iter().filter(|x| *x == c).count();
+    assert_eq!(count("PASV"), 1, "{cmds:?}");
+    assert_eq!(count("NOOP"), 1, "{cmds:?}");
+    assert_eq!(count("PORT"), 2, "{cmds:?}");
+    ftp::ftp_disconnect(app().state(), conn).await.unwrap();
+}
+
 async fn ftp_download_fixture(end: FtpDownloadEnd) {
     let control = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
     let server_port = control.local_addr().unwrap().port();

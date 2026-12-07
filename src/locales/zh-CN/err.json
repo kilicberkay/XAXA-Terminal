@@ -44,6 +44,7 @@
   "err.ftp.chmodUnsupported": "服务器不支持修改权限（SITE CHMOD）",
   "err.ftp.connect": "FTP 连接失败：{error}",
   "err.ftp.connectionLost": "FTP 连接已断开：{error}",
+  "err.ftp.dataUnreachable": "无法建立 FTP 数据连接：{error}",
   "err.ftp.error": "FTP 错误：{error}",
   "err.ftp.invalidProtocol": "无效的 FTP 协议",
   "err.ftp.notFound": "未找到 FTP 连接",
