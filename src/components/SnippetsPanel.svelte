@@ -78,7 +78,8 @@
   }
 
   function handleRun(s: Snippet) {
-    if (app.multiExec && s.execute && confirmId !== s.id) {
+    // Line breaks are sent as Enter: every line but the last runs even without execute
+    if (app.multiExec && (s.execute || s.command.includes("\n")) && confirmId !== s.id) {
       confirmId = s.id;
       return;
     }
@@ -90,6 +91,17 @@
     deleting = s;
     deleteOpen = true;
   }
+
+  // A lock clears the vault's snippets from memory: the form and delete dialog drop their copies too
+  $effect(() => {
+    if (app.vault !== "locked" && app.vault !== "setup") return;
+    const empty = { id: "", name: "", command: "", execute: false };
+    initial = JSON.stringify(empty);
+    form = empty;
+    formOpen = false;
+    deleteOpen = false;
+    deleting = null;
+  });
 
   async function doDelete() {
     const s = deleting;

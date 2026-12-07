@@ -22,9 +22,10 @@
 
   const setup = $derived(app.vault === "setup");
 
-  // On mode change (loading → setup/lock, reset → setup) focus the first field
+  // On mode change (loading → setup/lock, reset → setup) focus the first field; a password typed for the old mode is dropped
   $effect(() => {
     void app.vault;
+    password = confirm = "";
     error = "";
     tried = false;
     // setTimeout: run after the closing reset dialog restores focus

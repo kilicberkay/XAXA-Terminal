@@ -59,9 +59,13 @@
     confirmed = false;
   }
 
-  // While the vault is locked the pending request is hidden (shown again on unlock); a typed password is cleared
-  $effect(() => {
-    if (app.vault !== "unlocked") reset();
+  // Every prompt starts empty: {#key} swaps the Modal without a close event when the queue advances (e.g. the tab closed),
+  // so a typed password, save flag or MITM confirmation must not carry over to the next server.
+  // While the vault is locked the pending request is hidden (shown again on unlock); a typed password is cleared.
+  $effect.pre(() => {
+    void prompt.current;
+    void app.vault;
+    reset();
   });
 </script>
 

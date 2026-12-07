@@ -43,6 +43,8 @@ function listen(): Promise<unknown> {
       markClosed(e.editId);
       return remove(e.editId);
     }
+    // A late watcher event of a closed or stopped edit must not bring it back
+    if (recentlyClosed.has(e.editId)) return;
     let x = externalEdits.find((v) => v.editId === e.editId);
     if (!x) {
       externalEdits.push({ ...e, status: e.status, name: nameOf(e.remotePath), savedAt: null });
@@ -91,6 +93,7 @@ export async function openExternal(connId: string, remotePath: string, review?: 
 export async function stopExternal(editId: string): Promise<void> {
   try {
     await api.externalEditStop(editId);
+    markClosed(editId);
     remove(editId);
   } catch (e) {
     toast(t("externalEdit.stopFailed", { error: errorText(e) }), "error");

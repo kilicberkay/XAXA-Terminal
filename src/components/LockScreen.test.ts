@@ -258,9 +258,10 @@ describe("LockScreen", () => {
       return screen.getByRole("dialog", { name: "Reset vault" }) as HTMLDialogElement;
     }
 
-    it("resets with the confirmation word and switches to the setup screen", async () => {
+    it("resets with the confirmation word and switches to the setup screen with empty fields", async () => {
       const ipc = mockApi();
       render(LockScreen);
+      await type(field("Master password"), "forgotten-guess");
       const d = await openReset();
       const submit = within(d).getByRole("button", { name: "Reset vault" }) as HTMLButtonElement;
       expect(submit.disabled).toBe(true);
@@ -271,6 +272,7 @@ describe("LockScreen", () => {
       expect(d.open).toBe(false);
       expect(screen.getByRole("heading", { name: "Create a master password" })).toBeTruthy();
       expect(document.activeElement).toBe(field("Master password"));
+      expect(field("Master password").value).toBe("");
     });
 
     it("Cancel does not reset and the lock screen stays; Esc closes the reset dialog but not the lock screen", async () => {

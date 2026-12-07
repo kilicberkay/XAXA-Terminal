@@ -197,6 +197,26 @@ describe("vault", () => {
     expect(a.app.tabs).toHaveLength(1); // open sessions keep running
   });
 
+  it("resetVault cancels open prompts, holds the transfer queue and drops kept editor text", async () => {
+    await a.vaultOpened();
+    a.openLocal(null);
+    const t = tab();
+    a.setLayout(t, { cols: 2, rows: 2 });
+    a.setLayout(t, { cols: 2, rows: 1 });
+    const asked = a.closeHiddenPanes(t);
+    expect(a.prompt.current).not.toBeNull();
+    a.strandedEditors.push({ scope: "sftp|p1", connId: "c1", path: "/srv/a", text: "new", original: "old" });
+    await a.resetVault();
+    await asked;
+    expect(a.prompt.current).toBeNull();
+    expect(t.panes).toHaveLength(4);
+    expect(a.strandedEditors).toEqual([]);
+    const { enqueue } = await import("./transfers.svelte");
+    enqueue({ connId: "c1", direction: "upload", from: "/l/a", to: "/r/a", name: "a" });
+    await settle();
+    expect(a.io.of("sftp_upload")).toEqual([]); // the backend would reject it without a vault
+  });
+
   it("a resetVault error is thrown, the state doesn't change", async () => {
     await a.vaultOpened();
     a.app.profiles = [prof("p1")];
@@ -766,8 +786,110 @@ describe("panes", () => {
     // A closed connection is not probed
     a.handleSshClosed({ connId: "c1", reason: null });
     await settle();
-    dispatchEvent(new Event("focus"));
+    dispatchEvent(new Event("online"));
     expect(a.io.of("ssh_probe")).toHaveLength(2);
+  });
+
+  it("probing waits for the network, skips keepalive-off connections and runs on focus at most every 30 s", async () => {
+    a.io.handlers.ssh_probe = () => undefined;
+    await sshTab(prof("p1", { keepaliveSecs: 0 }), "c1");
+    await sshTab(prof("p2"), "c2");
+    const onLine = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    dispatchEvent(new Event("focus"));
+    expect(a.io.of("ssh_probe")).toEqual([]);
+    onLine.mockReturnValue(true);
+    dispatchEvent(new Event("online"));
+    await settle();
+    expect(a.io.of("ssh_probe")).toEqual([{ connId: "c2" }]);
+    dispatchEvent(new Event("focus"));
+    expect(a.io.of("ssh_probe")).toHaveLength(1);
+    vi.advanceTimersByTime(30_000);
+    dispatchEvent(new Event("focus"));
+    expect(a.io.of("ssh_probe")).toEqual([{ connId: "c2" }, { connId: "c2" }]);
+  });
+
+  it("kept editor text of a dropped connection counts when closing and quitting, follows the reconnect, goes with the tab", async () => {
+    a.settings.confirmCloseTab = false;
+    a.settings.autoReconnect = false;
+    let answer = "No";
+    a.io.handlers["plugin:dialog|message"] = () => answer;
+    a.io.handlers.app_quit = () => null;
+    const t = await sshTab();
+    a.handleSshClosed({ connId: "c1", reason: null });
+    a.strandedEditors.push({ scope: "sftp|p1", connId: "c1", path: "/srv/app.conf", text: "new", original: "old" });
+    expect(await a.confirmCloseTabs([t])).toBe(false);
+    await a.requestQuit();
+    expect(a.io.of("app_quit")).toEqual([]);
+
+    a.io.handlers.ssh_connect = () => ({ status: "connected", connId: "c2" });
+    await a.connectTab(t);
+    expect(a.strandedEditors.map((s) => s.connId)).toEqual(["c2"]);
+
+    answer = "Yes";
+    expect(await a.confirmCloseTabs([t])).toBe(true);
+    a.closeTab(t.id);
+    expect(a.strandedEditors).toEqual([]);
+    expect(a.io.of("plugin:dialog|message")).toHaveLength(3);
+  });
+
+  it("quit: a second request while asking is ignored; offline external edit drafts of closed tabs count", async () => {
+    a.settings.confirmCloseTab = false;
+    const reply = deferred<string>();
+    a.io.handlers["plugin:dialog|message"] = () => reply.promise;
+    a.io.handlers.app_quit = () => null;
+    const { externalEdits } = await import("./externalEdits.svelte");
+    externalEdits.push({ editId: "e1", connId: "gone", remotePath: "/r/a", name: "a", status: "offline", message: null,
+      savedAt: null, review: true, offline: true });
+    const first = a.requestQuit();
+    await settle();
+    await a.requestQuit();
+    expect(a.io.of("plugin:dialog|message")).toHaveLength(1);
+    reply.resolve("Yes");
+    await first;
+    expect(a.io.of("app_quit")).toHaveLength(1);
+    externalEdits.length = 0;
+  });
+
+  it("closing a pane or hidden panes counts the transfers of the pane's own connection", async () => {
+    a.settings.confirmCloseTab = false;
+    a.io.handlers["plugin:dialog|message"] = () => "No";
+    a.io.handlers.sftp_upload = () => new Promise(() => {});
+    a.openLocal(null);
+    const t = tab();
+    a.io.handlers.ssh_connect = () => ({ status: "connected", connId: "c9" });
+    await a.launchInNewPane(t, { kind: "ssh", profile: prof("p1") });
+    const p = t.panes[1];
+    const { enqueue } = await import("./transfers.svelte");
+    enqueue({ connId: "c9", direction: "upload", from: "/l/a", to: "/r/a", name: "a" });
+    await settle();
+
+    await a.requestClosePane(t, p.id);
+    expect(t.panes).toContain(p);
+    expect(a.io.of("plugin:dialog|message")[0].message).toContain("1 unfinished transfer");
+
+    a.focusPane(t, t.panes[0]);
+    a.setLayout(t, { cols: 1, rows: 1 });
+    expect(a.hiddenPanes(t)).toEqual([p]);
+    await a.closeHiddenPanes(t);
+    expect(a.prompt.current).toBeNull(); // the transfer warning replaces the hidden-terminals prompt
+    expect(a.io.of("plugin:dialog|message")).toHaveLength(2);
+    expect(t.panes).toContain(p);
+  });
+
+  it("manual reconnect of a live connection pauses its running transfers instead of failing them", async () => {
+    const t = await sshTab();
+    const upload = deferred<void>();
+    a.io.handlers.sftp_upload = () => upload.promise;
+    const { enqueue, transfers } = await import("./transfers.svelte");
+    enqueue({ connId: "c1", direction: "upload", from: "/l/a", to: "/r/a", name: "a" });
+    await settle();
+    expect(transfers[0].status).toBe("running");
+    a.io.handlers.ssh_connect = () => ({ status: "connected", connId: "c2" });
+    await a.connectTab(t);
+    upload.reject("connection closed"); // the old connection went away under it
+    await settle();
+    expect(transfers[0]).toMatchObject({ connId: "c2", error: null });
+    expect(transfers[0].status).not.toBe("error");
   });
 
   it("restartPane: a local pane is restarted", () => {

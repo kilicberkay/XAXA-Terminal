@@ -119,14 +119,14 @@ export interface Connection {
 const RECENT_KEY = "xaxa.recent";
 
 /** If localStorage is full/restricted, don't break the error flow (opening tabs, the save timer): the value just isn't stored */
-function readStore(key: string): string | null {
+export function readStore(key: string): string | null {
   try {
     return localStorage.getItem(key);
   } catch {
     return null;
   }
 }
-function writeStore(key: string, value: string | null): void {
+export function writeStore(key: string, value: string | null): void {
   try {
     if (value === null) localStorage.removeItem(key);
     else localStorage.setItem(key, value);
@@ -279,7 +279,12 @@ let quitListening: Promise<unknown> | null = null;
 export async function initVault(): Promise<void> {
   // Until the listener is up the backend quits without asking: a frontend that failed to load never blocks closing.
   quitListening ??= onQuitRequested(() => void requestQuit())
-    .then(() => api.setQuitConfirm(true))
+    .then((unlisten) =>
+      api.setQuitConfirm(true).catch((e: unknown) => {
+        unlisten(); // the next initVault listens again: no second listener
+        throw e;
+      }),
+    )
     .catch((e) => {
       quitListening = null;
       console.error("Failed to set up quit confirmation", e);
@@ -332,6 +337,11 @@ export function keepEditorForm(form: object): void {
   if (lockedEditor) lockedEditor.form = form;
 }
 
+/** A save that was in flight when a lock closed the editor succeeded: nothing is left to reopen after unlock */
+export function dropLockedEditor(): void {
+  lockedEditor = null;
+}
+
 /** After the vault-locked event or a manual lock */
 export function vaultLocked(): void {
   if (app.vault !== "unlocked") return;
@@ -346,11 +356,18 @@ export function vaultLocked(): void {
   lockedEditor = app.editor;
   app.editor = null;
   app.settingsOpen = false;
-  // Cancel open/queued connection prompts: they must not open on top of the lock screen and show info
+  cancelPrompts();
+}
+
+/** Cancels open/queued connection prompts: they must not open on top of the lock or setup screen and show info */
+function cancelPrompts(): void {
   const pending = [...(prompt.current ? [prompt.current] : []), ...promptQueue.splice(0)];
   prompt.current = null;
   for (const p of pending) p.resolve(null);
 }
+
+/** No vault is open (locked, or deleted and not set up again): the backend rejects connections and transfers */
+const vaultClosed = (): boolean => app.vault === "locked" || app.vault === "setup";
 
 /** Deletes the vault and its contents; errors are thrown to the caller. Open sessions keep running. */
 export async function resetVault(): Promise<void> {
@@ -364,7 +381,10 @@ export async function resetVault(): Promise<void> {
   app.settingsOpen = false;
   app.editor = null;
   lockedEditor = null;
+  strandedEditors.length = 0;
   app.legacyProfiles = false;
+  holdTransfers(true);
+  cancelPrompts();
   app.vault = "setup";
 }
 
@@ -677,35 +697,51 @@ const livePane = (p: Pane): boolean => !!p.termId && !p.exited;
 /** Connection ids of text editors with unsaved changes (one entry per open editor; the editor adds and removes it) */
 export const unsavedEditors = $state<string[]>([]);
 
+/** Unsaved text of an editor whose connection dropped; reopened by the next visible editor of the same server (scope) */
+export interface StrandedEditor {
+  scope: string;
+  /** Dropped connection; follows reconnects, the text is discarded when the connection is closed for good */
+  connId: string;
+  path: string;
+  text: string;
+  original: string;
+}
+export const strandedEditors: StrandedEditor[] = [];
+
 const tabConns = (t: Tab): (string | null)[] => [t.connId, ...t.panes.map(paneConn)];
 
-/** Transfers, external edits and unsaved editors lost when these connections close */
-function pendingWork(conns: Set<string>): number {
+/** Connections that close with these tabs and panes (nothing else uses them; see releaseConn) */
+function connsClosedWith(tabs: Tab[], panes: Pane[] = []): Set<string> {
+  const kept = app.tabs
+    .filter((t) => !tabs.includes(t))
+    .flatMap((t) => [t.connId, ...t.panes.filter((p) => !panes.includes(p)).map(paneConn)]);
+  const gone = [...tabs.flatMap(tabConns), ...panes.map(paneConn)];
+  return new Set(gone.filter((c): c is string => !!c && !kept.includes(c)));
+}
+
+/** Transfers, external edits and unsaved/kept editor text lost when these connections close (null: all, on quit) */
+function pendingWork(conns: Set<string> | null): number {
+  const lost = (c: string | null | undefined): boolean => !conns || (!!c && conns.has(c));
   const active = transfers.filter(
-    (t) =>
-      (t.status === "running" || t.status === "queued" || t.status === "paused") &&
-      (conns.has(t.connId) || (!!t.dstConnId && conns.has(t.dstConnId))),
+    (t) => (t.status === "running" || t.status === "queued" || t.status === "paused") && (lost(t.connId) || lost(t.dstConnId)),
   );
   return (
     active.length +
-    externalEdits.filter((e) => conns.has(e.connId)).length +
-    unsavedEditors.filter((c) => conns.has(c)).length
+    externalEdits.filter((e) => lost(e.connId)).length +
+    unsavedEditors.filter(lost).length +
+    strandedEditors.filter((s) => lost(s.connId)).length
   );
 }
+
+const hasLiveTabs = (tabs: Tab[]): boolean =>
+  tabs.some((t) => t.panes.some(livePane) || (t.kind === "ssh" && tabStatus(t) === "connected"));
 
 /**
  * Asks before closing tabs that would cancel transfers or drop unsaved edits (always), or end a live terminal/SSH session
  * (only with the live tab close confirmation setting on). Connections still used by another tab are not counted.
  */
 export function confirmCloseTabs(tabs: Tab[]): Promise<boolean> {
-  const rest = app.tabs.filter((t) => !tabs.includes(t));
-  const conns = new Set(
-    tabs.flatMap(tabConns).filter((c): c is string => !!c && !rest.some((t) => tabConns(t).includes(c))),
-  );
-  return confirmLive(
-    tabs.some((t) => t.panes.some(livePane) || (t.kind === "ssh" && tabStatus(t) === "connected")),
-    pendingWork(conns),
-  );
+  return confirmLive(hasLiveTabs(tabs), pendingWork(connsClosedWith(tabs)));
 }
 
 async function confirmLive(hasLive: boolean, work = 0): Promise<boolean> {
@@ -720,9 +756,25 @@ async function confirmLive(hasLive: boolean, work = 0): Promise<boolean> {
   }
 }
 
-/** Window close / tray Quit: asks like closing every tab, then quits */
+let quitting = false;
+
+/**
+ * Window close / tray Quit: asks like closing every tab, then quits. Everything is counted, also work of connections no tab
+ * uses anymore (offline external edit drafts, kept editor text).
+ */
 export async function requestQuit(): Promise<void> {
-  if (await confirmCloseTabs(app.tabs)) await api.appQuit().catch((e) => toast(errorText(e), "error"));
+  // Close button and tray Quit can fire again while the dialog is open
+  if (quitting) return;
+  quitting = true;
+  try {
+    if (!(await confirmLive(hasLiveTabs(app.tabs), pendingWork(null)))) return;
+    flushSession(); // the debounced save may not have run yet
+    await api.appQuit();
+  } catch (e) {
+    toast(errorText(e), "error");
+  } finally {
+    quitting = false;
+  }
 }
 
 export function closeTab(id: string): void {
@@ -741,7 +793,7 @@ export function closeTab(id: string): void {
     if (tab.connId) {
       const connId = tab.connId;
       delete app.connections[connId];
-      dropConnTransfers(connId);
+      dropConn(connId);
       api.ftpDisconnect(connId).catch(() => {});
     }
     return;
@@ -895,14 +947,19 @@ export function showPane(tab: Tab, pane: Pane): void {
 
 /** Closes hidden panes after confirmation (processes in them end) */
 export async function closeHiddenPanes(tab: Tab): Promise<void> {
-  const count = hiddenPanes(tab).length;
+  const hidden = hiddenPanes(tab);
+  const count = hidden.length;
   if (!count) return;
-  const ok = await ask<boolean>({
-    type: "confirm",
-    title: tr("terminal.closeHiddenTitle"),
-    body: tr("terminal.closeHiddenBody", { count }),
-    action: tr("terminal.closeHiddenAction"),
-  });
+  // Pane connections closing with them may carry transfers or unsaved edits: that warning wins
+  const work = pendingWork(connsClosedWith([], hidden));
+  const ok = work
+    ? await confirmLive(true, work)
+    : await ask<boolean>({
+        type: "confirm",
+        title: tr("terminal.closeHiddenTitle"),
+        body: tr("terminal.closeHiddenBody", { count }),
+        action: tr("terminal.closeHiddenAction"),
+      });
   if (!ok || !app.tabs.includes(tab)) return;
   // The layout may have changed while the dialog was open: close the current hidden ones
   const keep = tab.panes.slice(0, capacity(tab.layout));
@@ -917,7 +974,10 @@ export async function closeHiddenPanes(tab: Tab): Promise<void> {
 export async function requestClosePane(tab: Tab, paneId: string): Promise<void> {
   const pane = tab.panes.find((p) => p.id === paneId);
   if (!pane) return;
-  const ok = tab.panes.length <= 1 ? await confirmCloseTabs([tab]) : await confirmLive(livePane(pane));
+  const ok =
+    tab.panes.length <= 1
+      ? await confirmCloseTabs([tab])
+      : await confirmLive(livePane(pane), pendingWork(connsClosedWith([], [pane])));
   // The tab or pane may have closed while waiting for confirmation
   if (ok && app.tabs.includes(tab) && tab.panes.includes(pane)) closePane(tab, paneId);
 }
@@ -1111,7 +1171,7 @@ function setSource(pane: Pane, source: PaneSource): void {
             p.source.connId = next;
             resetPane(p);
           }
-      rebindConnTransfers(old, next);
+      rebindConn(old, next);
     }
     releaseConn(old);
   }
@@ -1286,13 +1346,25 @@ export const liveConnections = (): { connId: string; label: string }[] =>
     .filter(([connId, c]) => c.status === "connected" && !app.tabs.some((t) => t.kind === "ftp" && t.connId === connId))
     .map(([connId, c]) => ({ connId, label: c.label }));
 
+/** A connection closed for good: its transfers and kept editor text go with it */
+function dropConn(connId: string): void {
+  dropConnTransfers(connId);
+  for (let i = strandedEditors.length - 1; i >= 0; i--) if (strandedEditors[i].connId === connId) strandedEditors.splice(i, 1);
+}
+
+/** A reconnect replaced the connection: transfers and kept editor text move to the new one */
+function rebindConn(oldConnId: string, newConnId: string): void {
+  rebindConnTransfers(oldConnId, newConnId);
+  for (const s of strandedEditors) if (s.connId === oldConnId) s.connId = newConnId;
+}
+
 /** Closes the connection if no tab or pane uses it anymore */
 function releaseConn(connId: string): void {
   if (app.tabs.some((t) => t.connId === connId || t.panes.some((p) => paneConn(p) === connId))) return;
   const c = app.connections[connId];
   delete app.connections[connId];
   startupDone.delete(connId);
-  dropConnTransfers(connId);
+  dropConn(connId);
   if (c?.status !== "closed") api.sshDisconnect(connId).catch((e) => toast(errorText(e), "error"));
 }
 
@@ -1406,7 +1478,7 @@ export async function connectFtpTab(tab: Tab): Promise<void> {
   app.connections[connId] = { label: tab.title, profileId: base.profileId, status: "connected" };
   if (old && old !== connId) {
     delete app.connections[old];
-    rebindConnTransfers(old, connId);
+    rebindConn(old, connId);
     api.ftpDisconnect(old).catch(() => {});
   }
 }
@@ -1436,7 +1508,9 @@ function attachConn(tab: Tab, connId: string, profileId: string | null): boolean
       }
   }
   if (old) {
-    rebindConnTransfers(old, connId);
+    // Manual reconnect of a live connection: running transfers pause instead of failing when the old one closes
+    if (app.connections[old]?.status === "connected") pauseConnTransfers(old);
+    rebindConn(old, connId);
     releaseConn(old);
   }
   startSavedTunnels(tab, connId);
@@ -1488,7 +1562,7 @@ async function autoReconnectPaneConn(oldConnId: string, profileId: string): Prom
       await paneWait(oldConnId, sec * 1000);
       if (!stillUsed()) return;
       // No attempt is used up while offline or while the vault is locked
-      while (stillUsed() && (!navigator.onLine || app.vault === "locked")) await paneWait(oldConnId, 5000, true);
+      while (stillUsed() && (!navigator.onLine || vaultClosed())) await paneWait(oldConnId, 5000, true);
       if (!stillUsed()) return;
       const res = await connectQuiet(req);
       if (!stillUsed()) {
@@ -1503,7 +1577,7 @@ async function autoReconnectPaneConn(oldConnId: string, profileId: string): Prom
             resetPane(p);
           }
         }
-        rebindConnTransfers(oldConnId, res.connId);
+        rebindConn(oldConnId, res.connId);
         releaseConn(oldConnId);
         return;
       }
@@ -1550,6 +1624,7 @@ export function handleSshClosed(e: SshClosedEvent): void {
 
 /** SSH connections with a probe in flight (one ping at a time per connection) */
 const probing = new Set<string>();
+let lastProbe = 0;
 
 /**
  * After sleep or a network change a dead connection looks alive until keepalive gives up (minutes): ping every live SSH
@@ -1557,8 +1632,15 @@ const probing = new Set<string>();
  * skipped: queued transfer data could delay the reply past the probe timeout and close a healthy connection.
  */
 export function probeConnections(): void {
+  // Offline a ping can only time out and close a session the network may still bring back; "online" probes again
+  if (!navigator.onLine) return;
+  lastProbe = Date.now();
   for (const { connId } of liveConnections()) {
-    if (probing.has(connId) || transfers.some((t) => t.status === "running" && (t.connId === connId || t.dstConnId === connId)))
+    if (
+      probing.has(connId) ||
+      keepaliveOff(connId) ||
+      transfers.some((t) => t.status === "running" && (t.connId === connId || t.dstConnId === connId))
+    )
       continue;
     probing.add(connId);
     // A failed probe (connection already gone, vault locked) changes nothing: ssh-closed reports real losses.
@@ -1568,10 +1650,20 @@ export function probeConnections(): void {
       .finally(() => probing.delete(connId));
   }
 }
+/** Focus fires on every window switch: probe at most every 30 s for it (a network change probes at once) */
+const probeOnFocus = (): void => {
+  if (Date.now() - lastProbe >= 30_000) probeConnections();
+};
+/** keepaliveSecs: 0 is for devices that don't answer keepalive requests: a probe would close them */
+function keepaliveOff(connId: string): boolean {
+  const profileId = app.connections[connId]?.profileId;
+  const req = app.profiles.find((p) => p.id === profileId) ?? app.tabs.find((t) => t.connId === connId)?.req;
+  return req?.keepaliveSecs === 0;
+}
 addEventListener("online", probeConnections);
-addEventListener("focus", probeConnections);
+addEventListener("focus", probeOnFocus);
 document.addEventListener("visibilitychange", () => {
-  if (document.visibilityState === "visible") probeConnections();
+  if (document.visibilityState === "visible") probeOnFocus();
 });
 
 // ---- Automatic reconnect ----
@@ -1627,7 +1719,7 @@ async function autoReconnect(tab: Tab): Promise<void> {
     Object.assign(r, { attempt: i + 1, at: Date.now() + sec * 1000 });
     await pause(tab, sec * 1000);
     // Connections are rejected while the vault is locked: wait for unlock without using up an attempt
-    while (alive() && (!navigator.onLine || app.vault === "locked")) {
+    while (alive() && (!navigator.onLine || vaultClosed())) {
       Object.assign(r, { at: null, offline: !navigator.onLine });
       await pause(tab, navigator.onLine ? 2000 : null);
     }
@@ -1959,7 +2051,7 @@ export const prompt = new PromptState();
 const promptQueue: ActivePrompt[] = [];
 
 function ask<T>(p: Prompt, owner?: string): Promise<T | null> {
-  if (app.vault === "locked" || (owner !== undefined && !app.tabs.some((tab) => tab.id === owner))) {
+  if (vaultClosed() || (owner !== undefined && !app.tabs.some((tab) => tab.id === owner))) {
     return Promise.resolve(null);
   }
   return new Promise((resolve) => {

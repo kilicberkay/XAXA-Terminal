@@ -1,7 +1,7 @@
 import { fireEvent, render, screen } from "@testing-library/svelte";
 import { tick } from "svelte";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { unsavedEditors } from "../../lib/app.svelte";
+import { app, strandedEditors, unsavedEditors } from "../../lib/app.svelte";
 import { toasts } from "../../lib/toast.svelte";
 import { clearMocks, expectAccessibleNames, flush, mockApi, type Handler } from "../test-utils";
 import TextEditor from "./TextEditor.svelte";
@@ -83,6 +83,82 @@ describe("TextEditor", () => {
     await fireEvent.click(saveBtn());
     await flush();
     expect(unsavedEditors).toEqual([]);
+  });
+
+  it("'Close without saving' stops counting the editor as unsaved", async () => {
+    const { ipc } = await setup();
+    await edit("new");
+    await fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Close without saving" }));
+    await tick();
+    expect(dialog().open).toBe(false);
+    expect(unsavedEditors).toEqual([]);
+    expect(ipc.called("sftp_write_text")).toBe(false);
+  });
+
+  describe("unsaved text when the editor unmounts", () => {
+    afterEach(() => {
+      strandedEditors.splice(0);
+      delete app.connections.c1;
+    });
+
+    async function unmountDirty() {
+      mockApi({ sftp_read_text: () => "a=1" });
+      const r = render(TextEditor, { open: true, connId: "c1", path: PATH, scope: "sftp|srv" });
+      await flush();
+      await edit("changed");
+      r.unmount();
+    }
+
+    it("a closed tab (connection removed) gives it up without a toast", async () => {
+      await unmountDirty();
+      expect(strandedEditors).toEqual([]);
+      expect(toasts).toHaveLength(0);
+    });
+
+    it("a dropped connection keeps it; only a visible editor of the same server reopens it", async () => {
+      app.connections.c1 = { label: "srv", profileId: null, status: "closed" };
+      await unmountDirty();
+      expect(strandedEditors).toEqual([{ scope: "sftp|srv", connId: "c1", path: PATH, text: "changed", original: "a=1" }]);
+      expect(toasts.at(-1)?.message).toContain("Connection lost while editing");
+
+      // An editor in a hidden (inert) tab must not take it into an invisible modal
+      const hiddenTab = document.body.appendChild(document.createElement("div"));
+      hiddenTab.setAttribute("inert", "");
+      const onrestore = vi.fn();
+      const hidden = render(TextEditor, { target: hiddenTab, props: { connId: "c2", path: "", scope: "sftp|srv", onrestore } });
+      await flush();
+      expect(onrestore).not.toHaveBeenCalled();
+      hidden.unmount();
+      hiddenTab.remove();
+
+      const ipc = mockApi({ sftp_read_text: () => "remote" });
+      const { rerender } = render(TextEditor, { connId: "c2", path: "", scope: "sftp|srv", onrestore });
+      await flush();
+      expect(onrestore).toHaveBeenCalledExactlyOnceWith(PATH);
+      expect(strandedEditors).toEqual([]);
+      await rerender({ open: true, path: PATH });
+      await flush();
+      expect(area().value).toBe("changed");
+      expect(dirtyMark()).toBeTruthy();
+      expect(ipc.called("sftp_read_text")).toBe(false);
+    });
+  });
+
+  it("a save that finishes after another file was opened does not touch the new file", async () => {
+    let resolveWrite!: () => void;
+    const { rerender } = await setup({ sftp_write_text: () => new Promise<void>((r) => (resolveWrite = r)) });
+    await edit("x");
+    await fireEvent.click(saveBtn());
+    await rerender({ open: false });
+    await flush();
+    await rerender({ open: true, path: "/etc/other.conf" });
+    await flush();
+    resolveWrite();
+    await flush();
+    expect(area().value).toBe("a=1\nb=2");
+    expect(dirtyMark()).toBeNull();
+    expect(toasts).toHaveLength(0);
   });
 
   it("the Save button calls sftp_write_text with the content, returns to clean and calls onsaved", async () => {

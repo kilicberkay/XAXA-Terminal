@@ -11,8 +11,10 @@
     openSerial,
     profileTarget,
     quickConnect,
+    readStore,
     runSnippet,
     toggleFavorite,
+    writeStore,
   } from "../lib/app.svelte";
   import { fold } from "../lib/fold";
   import { isRtl, locale, rich, t } from "../lib/i18n.svelte";
@@ -35,7 +37,7 @@
 
   function loadCollapsed(): Record<string, boolean> {
     try {
-      const v = JSON.parse(localStorage.getItem(COLLAPSED_KEY) ?? "{}");
+      const v = JSON.parse(readStore(COLLAPSED_KEY) ?? "{}");
       if (!v || typeof v !== "object" || Array.isArray(v)) return {};
       const out: Record<string, boolean> = {};
       for (const [k, val] of Object.entries(v)) if (typeof val === "boolean") out[k] = val;
@@ -46,7 +48,7 @@
   }
 
   function loadWidth(): number {
-    const raw = localStorage.getItem(WIDTH_KEY);
+    const raw = readStore(WIDTH_KEY);
     const n = raw !== null ? Number(raw) : NaN;
     return Number.isFinite(n) ? Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, Math.round(n))) : DEFAULT_WIDTH;
   }
@@ -55,38 +57,36 @@
   let quick = $state("");
   let quickError = $state(false);
   let collapsed = $state<Record<string, boolean>>(loadCollapsed());
-  let shellsOpen = $state(localStorage.getItem(SHELLS_KEY) !== "0");
-  let snippetsOpen = $state(localStorage.getItem(SNIPPETS_KEY) !== "0");
+  let shellsOpen = $state(readStore(SHELLS_KEY) !== "0");
+  let snippetsOpen = $state(readStore(SNIPPETS_KEY) !== "0");
   /** Multi-selection; the range anchor is the last clicked row button */
   let selectedIds = $state<string[]>([]);
   let anchor: HTMLElement | null = null;
   let width = $state(loadWidth());
   let resizing = $state(false);
   let importOpen = $state(false);
-  let sortBy = $state<"name" | "recent">(localStorage.getItem(SORT_KEY) === "recent" ? "recent" : "name");
+  let sortBy = $state<"name" | "recent">(readStore(SORT_KEY) === "recent" ? "recent" : "name");
 
   const searching = $derived(search.trim().length > 0);
 
   function setSort(next: "name" | "recent"): void {
     sortBy = next;
-    localStorage.setItem(SORT_KEY, next);
+    writeStore(SORT_KEY, next);
   }
 
   function toggleGroup(group: string): void {
     collapsed[group] = !collapsed[group];
-    try {
-      localStorage.setItem(COLLAPSED_KEY, JSON.stringify(collapsed));
-    } catch {}
+    writeStore(COLLAPSED_KEY, JSON.stringify(collapsed));
   }
 
   function toggleShells(): void {
     shellsOpen = !shellsOpen;
-    localStorage.setItem(SHELLS_KEY, shellsOpen ? "1" : "0");
+    writeStore(SHELLS_KEY, shellsOpen ? "1" : "0");
   }
 
   function toggleSnippets(): void {
     snippetsOpen = !snippetsOpen;
-    localStorage.setItem(SNIPPETS_KEY, snippetsOpen ? "1" : "0");
+    writeStore(SNIPPETS_KEY, snippetsOpen ? "1" : "0");
   }
 
   function profileStatus(id: string): "connected" | "connecting" | null {
@@ -131,16 +131,19 @@
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
       window.removeEventListener("pointercancel", onUp);
+      window.removeEventListener("blur", onUp);
       cancelResize = null;
     };
     const onUp = () => {
       cleanup();
-      localStorage.setItem(WIDTH_KEY, String(width));
+      writeStore(WIDTH_KEY, String(width));
     };
     cancelResize = cleanup;
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp);
     window.addEventListener("pointercancel", onUp);
+    // Alt+Tab mid-drag: the pointerup goes to another window
+    window.addEventListener("blur", onUp);
   }
 
   function resizeKey(e: KeyboardEvent): void {
@@ -149,11 +152,11 @@
     if (e.key === "ArrowRight") {
       e.preventDefault();
       width = Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, width + step * dir));
-      localStorage.setItem(WIDTH_KEY, String(width));
+      writeStore(WIDTH_KEY, String(width));
     } else if (e.key === "ArrowLeft") {
       e.preventDefault();
       width = Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, width - step * dir));
-      localStorage.setItem(WIDTH_KEY, String(width));
+      writeStore(WIDTH_KEY, String(width));
     }
   }
   let menu = $state<{ x: number; y: number; items: MenuItem[]; trigger: HTMLElement | null } | null>(null);
@@ -162,6 +165,18 @@
   let moveTarget = $state("");
   let renaming = $state<{ from: string; to: string } | null>(null);
   let removingGroup = $state<string | null>(null);
+
+  // A lock empties app.profiles: menus, dialogs and selections holding profile data close with it
+  $effect(() => {
+    if (app.vault !== "locked" && app.vault !== "setup") return;
+    menu = null;
+    deleting = null;
+    moving = null;
+    renaming = null;
+    removingGroup = null;
+    selectedIds = [];
+    importOpen = false;
+  });
 
   const UNGROUPED = "";
   /** Favorites are also listed as a separate group at the top (the profile stays in its own group too) */
@@ -836,7 +851,7 @@
     onpointerdown={startResize}
     ondblclick={() => {
       width = DEFAULT_WIDTH;
-      localStorage.setItem(WIDTH_KEY, String(width));
+      writeStore(WIDTH_KEY, String(width));
     }}
     onkeydown={resizeKey}
   ></div>
