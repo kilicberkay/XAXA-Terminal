@@ -70,7 +70,7 @@
   "settings.scheme.onedark": "One Dark",
   "settings.scheme.gruvbox": "Gruvbox",
   "settings.confirmMultilinePaste": "تأكيد اللصق متعدد الأسطر",
-  "settings.confirmMultilinePasteHelp": "اطلب التأكيد قبل لصق نص يحتوي على عدة أسطر في الطرفية.",
+  "settings.confirmMultilinePasteHelp": "طلب التأكيد قبل لصق نص متعدد الأسطر في الطرفية. يُتخطى إذا كان البرنامج يستقبل اللصق بأمان (bracketed paste).",
   "settings.clearEditor": "مسح المحرر الخارجي",
   "settings.shortcutZoom": "تكبير / تصغير / إعادة تعيين حجم الخط",
   "settings.shortcutsTabs": "التبويبات والأجزاء",

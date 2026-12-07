@@ -70,7 +70,7 @@
   "settings.scheme.onedark": "One Dark",
   "settings.scheme.gruvbox": "Gruvbox",
   "settings.confirmMultilinePaste": "Confirmar pegado multilínea",
-  "settings.confirmMultilinePasteHelp": "Pedir confirmación antes de pegar texto con varias líneas en la terminal.",
+  "settings.confirmMultilinePasteHelp": "Pedir confirmación antes de pegar texto de varias líneas en el terminal. Se omite si el programa acepta pegados de forma segura (bracketed paste).",
   "settings.clearEditor": "Limpiar editor externo",
   "settings.shortcutZoom": "Aumentar / reducir / restablecer tamaño de fuente",
   "settings.shortcutsTabs": "Pestañas y paneles",

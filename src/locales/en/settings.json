@@ -70,7 +70,7 @@
   "settings.scheme.onedark": "One Dark",
   "settings.scheme.gruvbox": "Gruvbox",
   "settings.confirmMultilinePaste": "Confirm multi-line paste",
-  "settings.confirmMultilinePasteHelp": "Ask for confirmation before pasting text with multiple lines into the terminal.",
+  "settings.confirmMultilinePasteHelp": "Ask for confirmation before pasting text with multiple lines into the terminal. Skipped when the program accepts pastes safely (bracketed paste).",
   "settings.clearEditor": "Clear external editor",
   "settings.shortcutZoom": "Zoom in / out / reset font size",
   "settings.shortcutsTabs": "Tabs & Panes",

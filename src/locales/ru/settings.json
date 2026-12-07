@@ -70,7 +70,7 @@
   "settings.scheme.onedark": "One Dark",
   "settings.scheme.gruvbox": "Gruvbox",
   "settings.confirmMultilinePaste": "Подтверждать многострочную вставку",
-  "settings.confirmMultilinePasteHelp": "Запрашивать подтверждение перед вставкой многострочного текста в терминал.",
+  "settings.confirmMultilinePasteHelp": "Запрашивать подтверждение перед вставкой многострочного текста в терминал. Не запрашивается, если программа безопасно принимает вставку (bracketed paste).",
   "settings.clearEditor": "Очистить внешний редактор",
   "settings.shortcutZoom": "Увеличить / уменьшить / сбросить размер шрифта",
   "settings.shortcutsTabs": "Вкладки и панели",

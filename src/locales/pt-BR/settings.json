@@ -70,7 +70,7 @@
   "settings.scheme.onedark": "One Dark",
   "settings.scheme.gruvbox": "Gruvbox",
   "settings.confirmMultilinePaste": "Confirmar colagem de várias linhas",
-  "settings.confirmMultilinePasteHelp": "Pedir confirmação antes de colar texto com várias linhas no terminal.",
+  "settings.confirmMultilinePasteHelp": "Pedir confirmação antes de colar texto com várias linhas no terminal. Ignorado quando o programa aceita colagens com segurança (bracketed paste).",
   "settings.clearEditor": "Limpar editor externo",
   "settings.shortcutZoom": "Aumentar / diminuir / redefinir tamanho da fonte",
   "settings.shortcutsTabs": "Abas e Painéis",

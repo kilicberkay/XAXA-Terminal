@@ -70,7 +70,7 @@
   "settings.scheme.onedark": "One Dark",
   "settings.scheme.gruvbox": "Gruvbox",
   "settings.confirmMultilinePaste": "确认多行粘贴",
-  "settings.confirmMultilinePasteHelp": "在向终端粘贴多行文本前请求确认。",
+  "settings.confirmMultilinePasteHelp": "在终端中粘贴多行文本前请求确认。程序可安全接收粘贴（bracketed paste）时不再询问。",
   "settings.clearEditor": "清除外部编辑器",
   "settings.shortcutZoom": "放大 / 缩小 / 重置字体大小",
   "settings.shortcutsTabs": "标签页与窗格",

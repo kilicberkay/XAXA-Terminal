@@ -70,7 +70,7 @@
   "settings.scheme.onedark": "One Dark",
   "settings.scheme.gruvbox": "Gruvbox",
   "settings.confirmMultilinePaste": "Confirmer le collage multiligne",
-  "settings.confirmMultilinePasteHelp": "Demander confirmation avant de coller un texte de plusieurs lignes dans le terminal.",
+  "settings.confirmMultilinePasteHelp": "Demander une confirmation avant de coller du texte multiligne dans le terminal. Ignoré si le programme accepte les collages en toute sécurité (bracketed paste).",
   "settings.clearEditor": "Effacer l'éditeur externe",
   "settings.shortcutZoom": "Agrandir / réduire / réinitialiser la taille de police",
   "settings.shortcutsTabs": "Onglets et volets",

@@ -70,7 +70,7 @@
   "settings.scheme.onedark": "One Dark",
   "settings.scheme.gruvbox": "Gruvbox",
   "settings.confirmMultilinePaste": "Çok satırlı yapıştırmayı onayla",
-  "settings.confirmMultilinePasteHelp": "Terminale birden çok satır içeren metin yapıştırmadan önce onay iste.",
+  "settings.confirmMultilinePasteHelp": "Terminale birden çok satır içeren metin yapıştırmadan önce onay iste. Program yapıştırmayı güvenli alıyorsa (bracketed paste) sorulmaz.",
   "settings.clearEditor": "Harici düzenleyiciyi temizle",
   "settings.shortcutZoom": "Yazı boyutunu büyüt / küçült / sıfırla",
   "settings.shortcutsTabs": "Sekmeler ve Bölmeler",
