@@ -87,5 +87,9 @@
   "terminal.uploadingFile": "正在上传 {name}…",
   "terminal.uploadingFiles": "正在上传 {count} 个文件…",
   "terminal.uploadedFile": "已上传至 {dir}",
-  "terminal.uploadedFiles": "已将 {count} 个文件上传至 {dir}"
+  "terminal.uploadedFiles": "已将 {count} 个文件上传至 {dir}",
+  "terminal.restarted": "已重新启动",
+  "terminal.reconnected": "已重新连接",
+  "terminal.restartHint": "按 Enter 或 R 重新启动",
+  "terminal.reconnectHint": "按 Enter 或 R 重新连接"
 }

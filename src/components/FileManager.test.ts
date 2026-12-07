@@ -148,6 +148,22 @@ describe("FileManager: çift panel", () => {
     expect(onpath).toHaveBeenLastCalledWith("remote", "/srv");
   });
 
+  it("Ctrl+F odak listede değilken de süzgeci açar: odak yoksa uzak, yerel paneldeyse yerel süzgeç; dışarıdaki alana dokunmaz", async () => {
+    await setup();
+    const filterOf = (side: "Yerel" | "Uzak") => within(pane(side)).getByRole("textbox", { name: "Dosya adına göre süz" });
+    (document.activeElement as HTMLElement | null)?.blur();
+    await fireEvent.keyDown(window, { key: "f", code: "KeyF", ctrlKey: true });
+    expect(document.activeElement).toBe(filterOf("Uzak"));
+    within(pane("Yerel")).getByRole("textbox", { name: "Yerel yol" }).focus();
+    await fireEvent.keyDown(document.activeElement!, { key: "F", code: "KeyF", ctrlKey: true, shiftKey: true });
+    expect(document.activeElement).toBe(filterOf("Yerel"));
+    const outside = document.body.appendChild(document.createElement("textarea"));
+    outside.focus();
+    await fireEvent.keyDown(outside, { key: "f", code: "KeyF", ctrlKey: true });
+    expect(document.activeElement).toBe(outside);
+    outside.remove();
+  });
+
   it("yerel ve uzak paneli ana dizinleriyle gösterir", async () => {
     await setup();
     expect(pathOf("Yerel")).toBe("/home/me");
@@ -869,5 +885,36 @@ describe("FileManager: gizli sekme bırakma koruması ve yer imi sıfırlama", (
     await fireEvent.change(screen.getByRole("combobox", { name: "Yer imleri" }), { target: { value: "0" } });
     await flush();
     expect(pathOf("Uzak")).toBe("/var/log");
+  });
+});
+
+describe("FileManager: FTP", () => {
+  const ftpSetup = (handlers: Record<string, Handler> = {}) =>
+    setup({ protocol: "ftp" }, { ftp_home: () => "/srv", ftp_list: lister(remote), ...handlers });
+
+  it("klasör ve dosya kuyruk üzerinden ftp_upload ile gider; var olan klasöre kural iç dosyalara da geçer", async () => {
+    settings.overwritePolicy = "newer";
+    remote["/srv"].push(ent("/srv/proj", "dir"));
+    const { ipc } = await ftpSetup({ ftp_upload: () => undefined });
+    await dragTo("Yerel", ["a.txt", "proj"], "Uzak");
+    expect(ipc.argsOf("ftp_upload").map(({ transferId, ...rest }) => (expect(typeof transferId).toBe("string"), rest))).toEqual([
+      { connId: "c1", localPath: "/home/me/proj", remotePath: "/srv/proj", policy: "newer" },
+      { connId: "c1", localPath: "/home/me/a.txt", remotePath: "/srv/a.txt", policy: "overwrite" },
+    ]);
+    expect(ipc.called("sftp_upload")).toBe(false);
+    expect(transfers.map((t) => [t.name, t.ftp, t.status])).toEqual([["proj", true, "done"], ["a.txt", true, "done"]]);
+  });
+
+  it("izinler menüsü Unix listesinde açılır ve ftp_chmod çağırır", async () => {
+    remote["/srv"] = [{ ...ent("/srv/b.txt"), perms: 0o644 }, ent("/srv/d.txt")];
+    const { ipc } = await ftpSetup({ ftp_chmod: () => undefined });
+    await fireEvent.contextMenu(rowIn("Uzak", "d.txt"));
+    expect(screen.queryByRole("menuitem", { name: "İzinler…" })).toBeNull();
+    await fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+    await fireEvent.contextMenu(rowIn("Uzak", "b.txt"));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "İzinler…" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Uygula" }));
+    await flush();
+    expect(ipc.argsOf("ftp_chmod")).toEqual([{ connId: "c1", path: "/srv/b.txt", mode: 0o644 }]);
   });
 });

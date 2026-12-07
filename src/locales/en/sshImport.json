@@ -40,9 +40,13 @@
   "sshImport.pickPutty": "Choose .reg file…",
   "sshImport.emptyPutty": "Export PuTTY sessions with: reg export HKCU\\Software\\SimonTatham\\PuTTY\\Sessions putty.reg, then choose the file.",
   "sshImport.mobaMasterPassword": "MobaXterm master password (optional)",
-  "sshImport.mobaMasterPlaceholder": "Enter to decrypt MobaXterm.ini passwords",
+  "sshImport.mobaMasterPlaceholder": "Enter to decrypt saved passwords",
   "sshImport.decrypt": "Decrypt",
   "sshImport.sourceWinscp": "WinSCP",
   "sshImport.pickWinscp": "Choose WinSCP.ini…",
-  "sshImport.emptyWinscp": "Choose a WinSCP.ini file to import SSH, SFTP, and FTP sessions."
+  "sshImport.emptyWinscp": "Choose a WinSCP.ini file to import SSH, SFTP, and FTP sessions.",
+  "sshImport.emptyMobaxtermScanned": "No SSH/SFTP sessions found in this source. In MobaXterm, use Sessions > Export to create a .mxtsessions file and choose it.",
+  "sshImport.mobaLegacyHint": "Passwords can only be decrypted with the MobaXterm master password. Without one, sessions are imported without passwords.",
+  "sshImport.mobaNoPasswords": "No passwords could be decrypted (wrong master password or no saved passwords). Sessions can still be imported without passwords.",
+  "sshImport.usernameMissing": "Username required: {count} sessions"
 }

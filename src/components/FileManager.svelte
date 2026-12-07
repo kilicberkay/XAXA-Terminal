@@ -124,6 +124,19 @@
   let localSelectedCount = $state(0);
   let remoteSelectedCount = $state(0);
   let remoteBox: HTMLElement | undefined = $state();
+  let root: HTMLElement | undefined = $state();
+
+  // Ctrl+F (Ctrl+Shift+F de): odak listede olmasa da etkin sekmedeki süzgeci açar; terminal veya başka alan odaktaysa dokunmaz
+  function onFindKey(e: KeyboardEvent): void {
+    if (e.defaultPrevented || !(e.ctrlKey || e.metaKey) || e.altKey || e.code !== "KeyF") return;
+    if (!root || root.closest("[inert]")) return;
+    const active = document.activeElement;
+    const inside = !!active && root.contains(active);
+    if (!inside && active && active !== document.body) return;
+    e.preventDefault();
+    const pane = inside && localPane && !remoteBox?.contains(active) ? localPane : remotePane;
+    pane?.focusFilter();
+  }
   let osDragOver = $state(false);
 
   let localEntries = $state<FileEntry[]>([]);
@@ -352,6 +365,7 @@
         ? { name: s.name, path: joinPath(targetDir, s.name), kind: "other", size: 0, mtime: null, perms: null }
         : existing.get(s.name);
       let d: Decision = { action: "write", name: s.name, resume: false };
+      // Var olan klasöre klasör: birleştirilir, kural içteki her dosyaya uygulanır ("Yeni adla" hariç)
       let inner: FolderPolicy | undefined;
       if (dst) {
         let policy = all;
@@ -360,42 +374,32 @@
           policy = r.policy;
           if (r.all) all = r.policy;
         }
-        // Var olan klasöre klasör: birleştirilir, kural içteki her dosyaya uygulanır ("Yeni adla" hariç)
-        if (!isFtp && s.kind === "dir" && dst.kind === "dir" && policy !== "rename") {
+        if (s.kind === "dir" && dst.kind === "dir" && policy !== "rename") {
           inner = policy === "resume" ? "overwrite" : policy;
-          d = { action: "write", name: s.name, resume: policy === "resume" };
+          d = { action: "write", name: s.name, resume: !isFtp && policy === "resume" };
         } else d = decide(policy, s, dst, taken);
       }
       if (d.action === "skip" || destroyed) continue;
       taken.add(d.name);
       reserved.add(d.name);
       const destPath = joinPath(targetDir, d.name);
-      if (isFtp) {
-        const transferId = crypto.randomUUID();
-        const op =
-          direction === "upload"
-            ? api.ftpUpload(connId, s.path, destPath, transferId)
-            : api.ftpDownload(connId, s.path, destPath, transferId);
-        void op
-          .then(
-            () => {
-              if (!destroyed) (direction === "upload" ? remotePane : localPane)?.refresh();
-            },
-            (e) => {
-              if (!destroyed) toast(`${d.name}: ${errorText(e)}`, "error");
-            },
-          );
-      } else {
-        const job = enqueue(
-          { connId, direction, from: s.path, to: destPath, name: d.name, resume: d.resume },
-          () => {
-            if (!destroyed) (direction === "upload" ? remotePane : localPane)?.refresh();
-          },
-          held,
-        );
-        // Kuyruk komutu bir sonraki mikro görevde gönderir: kural ondan önce kaydedilmiş olur
-        if (inner) folderPolicies.set(job.id, inner);
-      }
+      // FTP sürdürmeyi desteklemez: "Sürdür" kararında dosya baştan yazılır
+      const job = enqueue(
+        {
+          connId,
+          direction,
+          from: s.path,
+          to: destPath,
+          name: d.name,
+          ...(isFtp ? { ftp: true, policy: inner ?? "overwrite", resume: false } : { resume: d.resume }),
+        },
+        () => {
+          if (!destroyed) (direction === "upload" ? remotePane : localPane)?.refresh();
+        },
+        held,
+      );
+      // SFTP kuyruğu komutu bir sonraki mikro görevde gönderir: kural ondan önce kaydedilmiş olur
+      if (inner && !isFtp) folderPolicies.set(job.id, inner);
     }
   }
 
@@ -541,7 +545,9 @@
   });
 </script>
 
-<div class="flex h-full min-h-0 flex-col bg-page">
+<svelte:window onkeydown={onFindKey} />
+
+<div class="flex h-full min-h-0 flex-col bg-page" bind:this={root}>
   <div class="flex shrink-0 flex-wrap items-center gap-1 border-b border-line bg-surface p-1">
     {#if layout === "dual"}
       <button type="button" class="btn btn-xs" aria-pressed={comparing} onclick={() => (comparing = !comparing)}>
@@ -803,7 +809,7 @@
       <dt class="text-muted">{t("overwrite.target")}</dt>
       <dd class="tabular-nums" dir="auto">{@render info(ow.dst)}</dd>
     </dl>
-    {#if ow.src.kind === "dir" && ow.dst.kind === "dir" && !isFtp}
+    {#if ow.src.kind === "dir" && ow.dst.kind === "dir"}
       <p class="help mb-2">{t("overwrite.folderMerge")}</p>
     {/if}
     <label class="check">

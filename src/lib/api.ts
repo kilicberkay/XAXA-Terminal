@@ -83,6 +83,9 @@ export interface ConnectRequest {
   compression?: boolean;
 }
 
+/** FTP klasör aktarımında hedefte var olan dosyaya uygulanan kural */
+export type FtpConflict = "overwrite" | "newer" | "skip";
+
 export interface FtpConnectRequest {
   host: string;
   port: number;
@@ -235,7 +238,7 @@ export const onTransferScan = (cb: (e: TransferScanEvent) => void): Promise<Unli
   listen<TransferScanEvent>("transfer-scan", (e) => cb(e.payload));
 
 /** Var olan klasöre klasör aktarımında içteki aynı adlı dosyalar için kural */
-export type FolderPolicy = "overwrite" | "skip" | "newer";
+export type FolderPolicy = FtpConflict;
 /**
  * Aktarım kimliğine göre klasör kuralı. Kuyruk (transfers) çağrıyı kendi argümanlarıyla yapar;
  * kural buradan eklenir, böylece duraklat/sürdür/yeniden dene de aynı kuralı kullanır.
@@ -483,7 +486,8 @@ export const api = {
   // ~/.ssh/config, FileZilla, MobaXterm, PuTTY ve WinSCP içe aktarma (yalnızca okur)
   sshConfigHosts: () => invoke<SshConfigHost[]>("ssh_config_hosts"),
   importFilezilla: (path?: string | null) => invoke<ImportedHost[]>("import_filezilla", { path: path ?? null }),
-  importMobaxterm: (path: string, masterPassword?: string | null) =>
+  /** path yoksa Windows'ta MobaXterm.ini ya da kayıt defteri otomatik okunur */
+  importMobaxterm: (path: string | null, masterPassword?: string | null) =>
     invoke<ImportedHost[]>("import_mobaxterm", { path, masterPassword: masterPassword ?? null }),
   importPutty: (path: string) => invoke<ImportedHost[]>("import_putty", { path }),
   importWinscp: (path: string) => invoke<ImportedHost[]>("import_winscp", { path }),
@@ -500,10 +504,15 @@ export const api = {
   ftpReadText: (connId: string, path: string) => invoke<string>("ftp_read_text", { connId, path }),
   ftpWriteText: (connId: string, path: string, content: string) =>
     invoke<void>("ftp_write_text", { connId, path, content }),
-  ftpDownload: (connId: string, remotePath: string, localPath: string, transferId: string) =>
-    invoke<void>("ftp_download", { connId, remotePath, localPath, transferId }),
-  ftpUpload: (connId: string, localPath: string, remotePath: string, transferId: string) =>
-    invoke<void>("ftp_upload", { connId, localPath, remotePath, transferId }),
+  /** Dosya veya klasör (özyinelemeli; policy klasör içindeki var olan dosyalara uygulanır). Ayrı aktarım bağlantısında çalışır */
+  ftpDownload: (connId: string, remotePath: string, localPath: string, transferId: string, policy: FtpConflict = "overwrite") =>
+    invoke<void>("ftp_download", { connId, remotePath, localPath, transferId, policy }),
+  ftpUpload: (connId: string, localPath: string, remotePath: string, transferId: string, policy: FtpConflict = "overwrite") =>
+    invoke<void>("ftp_upload", { connId, localPath, remotePath, transferId, policy }),
+  /** Aktarım "err.sftp.cancelled" ile döner */
+  ftpTransferCancel: (transferId: string) => invoke<void>("ftp_transfer_cancel", { transferId }),
+  /** SITE CHMOD; sunucu desteklemiyorsa "err.ftp.chmodUnsupported" */
+  ftpChmod: (connId: string, path: string, mode: number) => invoke<void>("ftp_chmod", { connId, path, mode }),
 
   // SSH anahtar üretici ve ssh-copy-id
   sshKeygen: (name: string, passphrase?: string | null) =>

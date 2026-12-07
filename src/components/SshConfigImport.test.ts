@@ -169,6 +169,7 @@ describe("SshConfigImport", () => {
     expect(within(rowOf("db")).getByText("Kullanıcı adı gerekli")).toBeTruthy();
     expect(user.getAttribute("aria-invalid")).toBe("true");
     expect(document.getElementById(user.getAttribute("aria-describedby")!)?.textContent).toBe("Kullanıcı adı gerekli");
+    expect(toastList()).toEqual([["error", "Kullanıcı adı gerekli: 1 oturum"]]);
     expect(onImported).not.toHaveBeenCalled();
     expect(dialog().open).toBe(true);
 
@@ -508,6 +509,61 @@ describe("SshConfigImport", () => {
     expect(m.argsOf("secret_set")).toEqual([{ profileId: "ftp-1", secret: "ftp-secret" }]);
     expect(onImported).toHaveBeenCalledTimes(1);
     expect(dialog().open).toBe(false);
+  });
+
+  describe("MobaXterm", () => {
+    const mobaHost = {
+      name: "203.0.113.20 (web-1)",
+      group: null,
+      host: "203.0.113.20",
+      port: 22,
+      username: "root",
+      protocol: "ssh",
+      auth: "password",
+      keyPath: null,
+    };
+    const mobaTab = () => within(dialog()).getByRole("tab", { name: "MobaXterm" });
+    afterEach(() => vi.restoreAllMocks());
+
+    it("Windows'ta sekme açılınca dosya seçmeden yüklenir; ana parola ile yeniden çözülür", async () => {
+      vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
+      const { m } = await setup({ import_mobaxterm: () => [mobaHost] });
+      await fireEvent.click(mobaTab());
+      await flush();
+      expect(m.argsOf("import_mobaxterm")).toEqual([{ path: null, masterPassword: null }]);
+      expect(rowOf("203.0.113.20 (web-1)").textContent).toContain("root@203.0.113.20:22");
+
+      const master = screen.getByLabelText("MobaXterm ana parolası (isteğe bağlı)");
+      expect(document.getElementById(master.getAttribute("aria-describedby")!)?.textContent).toMatch(/ana parolasıyla/);
+      await fireEvent.input(master, { target: { value: "yanlis" } });
+      await fireEvent.click(within(dialog()).getByRole("button", { name: "Çöz" }));
+      await flush();
+      expect(m.argsOf("import_mobaxterm").at(-1)).toEqual({ path: null, masterPassword: "yanlis" });
+      // Çözülemeyen parola içe aktarmayı engellemez; yalnız bilgi verilir
+      expect(toastList()).toEqual([["info", expect.stringMatching(/Hiç parola çözülemedi/)]]);
+      expect(importBtn().disabled).toBe(false);
+    });
+
+    it("Windows dışında otomatik okuma yapılmaz", async () => {
+      vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
+      const { m } = await setup({ import_mobaxterm: () => [mobaHost] });
+      await fireEvent.click(mobaTab());
+      await flush();
+      expect(m.called("import_mobaxterm")).toBe(false);
+      expect(within(dialog()).getByText(/dosyası seçin/)).toBeTruthy();
+    });
+
+    it("seçilen dosyada oturum yoksa ilk durumdan farklı ileti gösterilir", async () => {
+      vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
+      const { m } = await setup({ import_mobaxterm: () => [] });
+      await fireEvent.click(mobaTab());
+      await flush();
+      vi.mocked(openDialog).mockResolvedValueOnce("/tmp/bos.mxtsessions");
+      await fireEvent.click(within(dialog()).getAllByRole("button", { name: ".mxtsessions / .ini seç…" })[0]);
+      await flush();
+      expect(m.argsOf("import_mobaxterm")).toEqual([{ path: "/tmp/bos.mxtsessions", masterPassword: null }]);
+      expect(within(dialog()).getByText(/Bu kaynakta SSH\/SFTP oturumu bulunamadı.*Sessions > Export/)).toBeTruthy();
+    });
   });
 
   it("erişilebilirlik: liste, hata ve boş durumlarda denetimlerin adı var", async () => {

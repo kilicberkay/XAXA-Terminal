@@ -46,5 +46,34 @@
   "sidebar.serialPort": "串口…",
   "sidebar.serialRefresh": "刷新端口列表",
   "sidebar.serialTitle": "打开串口",
-  "sidebar.unfavorite": "从收藏中移除"
+  "sidebar.unfavorite": "从收藏中移除",
+  "sidebar.moveToGroup": "移动到分组…",
+  "sidebar.removeFromGroup": "移出分组",
+  "sidebar.deleteCount": "删除 ({count})",
+  "sidebar.deleteManyTitle": "删除会话",
+  "sidebar.deleteManyConfirm": {
+    "other": "将删除 {count} 个会话及其保存在保管库中的密码。此操作无法撤销。"
+  },
+  "sidebar.deletedMany": {
+    "other": "已删除 {count} 个会话"
+  },
+  "sidebar.moved": {
+    "other": "已移动 {count} 个会话"
+  },
+  "sidebar.selectedCount": {
+    "other": "已选择 {count} 个"
+  },
+  "sidebar.clearSelection": "清除选择",
+  "sidebar.moveTitle": "移动到分组",
+  "sidebar.moveHelp": {
+    "other": "将移动 {count} 个会话。选择“无分组”可将其移出分组。"
+  },
+  "sidebar.move": "移动",
+  "sidebar.renameGroup": "重命名分组",
+  "sidebar.removeGroup": "移除分组",
+  "sidebar.removeGroupConfirm": "将移除分组 <b>{name}</b>。其中的会话不会被删除，而是变为无分组。",
+  "sidebar.groupName": "分组名称",
+  "sidebar.groupNameRequired": "分组名称不能为空",
+  "sidebar.groupRenamed": "分组已重命名为“{name}”",
+  "sidebar.groupRemoved": "已移除分组“{name}”"
 }

@@ -14,5 +14,6 @@
   "tabs.broadcasting": "التنفيذ المتعدد نشط",
   "tabs.activity": "نشاط جديد",
   "tabs.confirmCloseTitle": "إغلاق الجلسة النشطة؟",
-  "tabs.confirmCloseBody": "لا تزال هناك جلسة طرفية أو SSH نشطة. هل تريد الإغلاق على أي حال؟"
+  "tabs.confirmCloseBody": "لا تزال هناك جلسة طرفية أو SSH نشطة. هل تريد الإغلاق على أي حال؟",
+  "tabs.allTabs": "كل علامات التبويب"
 }

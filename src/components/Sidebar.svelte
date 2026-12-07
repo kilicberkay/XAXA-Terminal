@@ -17,6 +17,7 @@
   import { isRtl, locale, rich, t } from "../lib/i18n.svelte";
   import { errorText, toast } from "../lib/toast.svelte";
   import ContextMenu, { type MenuItem } from "./ContextMenu.svelte";
+  import GroupPicker from "./GroupPicker.svelte";
   import Icon from "./Icon.svelte";
   import Modal from "./Modal.svelte";
   import SnippetsPanel from "./SnippetsPanel.svelte";
@@ -54,7 +55,9 @@
   let collapsed = $state<Record<string, boolean>>(loadCollapsed());
   let shellsOpen = $state(localStorage.getItem(SHELLS_KEY) !== "0");
   let snippetsOpen = $state(localStorage.getItem(SNIPPETS_KEY) !== "0");
-  let selectedId = $state<string | null>(null);
+  /** Çoklu seçim; aralık seçiminin çapası son tıklanan satır düğmesi */
+  let selectedIds = $state<string[]>([]);
+  let anchor: HTMLElement | null = null;
   let width = $state(loadWidth());
   let resizing = $state(false);
   let importOpen = $state(false);
@@ -146,7 +149,11 @@
     }
   }
   let menu = $state<{ x: number; y: number; items: MenuItem[]; trigger: HTMLElement | null } | null>(null);
-  let deleting = $state<Profile | null>(null);
+  let deleting = $state<Profile[] | null>(null);
+  let moving = $state<Profile[] | null>(null);
+  let moveTarget = $state("");
+  let renaming = $state<{ from: string; to: string } | null>(null);
+  let removingGroup = $state<string | null>(null);
 
   const UNGROUPED = "";
   /** Favoriler en üstte ayrı grup olarak da listelenir (profil kendi grubunda da kalır) */
@@ -169,6 +176,127 @@
     const sorted = [...map].sort(([a], [b]) => (a === UNGROUPED ? 1 : b === UNGROUPED ? -1 : a.localeCompare(b, locale())));
     return favs.length && !q ? [[FAVORITES, favs] as [string, Profile[]], ...sorted] : sorted;
   });
+
+  // Toplu işlemler yalnız görünen (aramaya uyan) seçili satırlara uygulanır: gizli profil yanlışlıkla silinmesin
+  const visibleIds = $derived(new Set(groups.flatMap(([, list]) => list.map((p) => p.id))));
+  const selectedProfiles = $derived(app.profiles.filter((p) => selectedIds.includes(p.id) && visibleIds.has(p.id)));
+  const inGroup = (g: string) => app.profiles.filter((p) => (p.group?.trim() || UNGROUPED) === g);
+  const rowsOf = (el: HTMLElement) => [...(el.closest("nav")?.querySelectorAll<HTMLElement>("[data-row]") ?? [])];
+
+  function selectRow(e: MouseEvent | KeyboardEvent, row: HTMLElement): void {
+    const id = row.dataset.id ?? "";
+    if (e.shiftKey) {
+      // Aralık görünür sırayla; Favoriler'deki kopya satırlar bir kez sayılır
+      const rows = rowsOf(row);
+      const b = rows.indexOf(row);
+      const a = anchor && rows.includes(anchor) ? rows.indexOf(anchor) : b;
+      selectedIds = [...new Set(rows.slice(Math.min(a, b), Math.max(a, b) + 1).map((r) => r.dataset.id ?? ""))];
+      if (a === b) anchor = row;
+      return;
+    }
+    if (e.ctrlKey || e.metaKey) {
+      selectedIds = selectedIds.includes(id) ? selectedIds.filter((x) => x !== id) : [...selectedIds, id];
+    } else {
+      selectedIds = [id];
+    }
+    anchor = row;
+  }
+
+  /** Profillerin grubunu değiştirir (kasadaki parolaya dokunmaz); sırayla kaydedip listeyi bir kez yeniler */
+  async function setGroup(list: Profile[], group: string, done?: string): Promise<void> {
+    const g = group.trim() || null;
+    const todo = list.filter((p) => (p.group?.trim() || null) !== g);
+    if (!todo.length) return;
+    try {
+      for (const p of todo) {
+        const { hasSecret: _, hasTotp: __, ...rest } = p;
+        await api.profileSave({ ...rest, group: g });
+      }
+      toast(done ?? t("sidebar.moved", { count: todo.length }), "success");
+    } catch (e) {
+      toast(errorText(e), "error");
+    }
+    await loadProfiles();
+  }
+
+  function submitMove(e: SubmitEvent): void {
+    e.preventDefault();
+    if (!moving) return;
+    const list = moving;
+    moving = null;
+    void setGroup(list, moveTarget);
+  }
+
+  function submitRename(e: SubmitEvent): void {
+    e.preventDefault();
+    if (!renaming?.to.trim()) return;
+    const { from, to } = renaming;
+    renaming = null;
+    void setGroup(inGroup(from), to, t("sidebar.groupRenamed", { name: to.trim() }));
+  }
+
+  function removeGroup(): void {
+    if (removingGroup === null) return;
+    const g = removingGroup;
+    removingGroup = null;
+    void setGroup(inGroup(g), "", t("sidebar.groupRemoved", { name: g }));
+  }
+
+  // ---- Sürükle-bırak: satırı (veya seçimi) grup başlığına bırakmak grubunu değiştirir ----
+  // HTML5 DnD kullanılmaz: Tauri'nin dosya bırakma desteği Windows'ta (WebView2) onu kapatır (bkz. FilePane)
+  const DRAG_THRESHOLD = 4;
+  let press: { x: number; y: number; pointer: number; id: string } | null = null;
+  let drag = $state<{ x: number; y: number; list: Profile[] } | null>(null);
+  let dropGroup = $state<string | null>(null);
+  let suppressClick = false;
+
+  // jsdom'da elementFromPoint yok: olay hedefine düşülür
+  function groupAt(e: PointerEvent): string | null {
+    const el = document.elementFromPoint
+      ? document.elementFromPoint(e.clientX, e.clientY)
+      : e.target instanceof Element ? e.target : null;
+    return el?.closest<HTMLElement>("[data-drop-group]")?.dataset.dropGroup ?? null;
+  }
+
+  function endDrag(): void {
+    press = null;
+    drag = null;
+    dropGroup = null;
+  }
+
+  function onWindowPointerMove(e: PointerEvent): void {
+    if (!press || e.pointerId !== press.pointer) return;
+    if (e.pointerType === "mouse" && !(e.buttons & 1)) return endDrag();
+    if (!drag) {
+      if (Math.hypot(e.clientX - press.x, e.clientY - press.y) < DRAG_THRESHOLD) return;
+      const id = press.id;
+      const list = selectedIds.includes(id) ? selectedProfiles : app.profiles.filter((p) => p.id === id);
+      if (!list.length) return endDrag();
+      drag = { x: e.clientX, y: e.clientY, list };
+    }
+    drag.x = e.clientX;
+    drag.y = e.clientY;
+    dropGroup = groupAt(e);
+  }
+
+  function onWindowPointerUp(e: PointerEvent): void {
+    if (!press || e.pointerId !== press.pointer) return;
+    const d = drag;
+    const target = d ? groupAt(e) : null;
+    endDrag();
+    if (!d) return;
+    // Bırakmanın ardından gelen tıklama seçimi değiştirmesin
+    suppressClick = true;
+    setTimeout(() => (suppressClick = false));
+    if (target !== null) void setGroup(d.list, target);
+  }
+
+  function onWindowKeydown(e: KeyboardEvent): void {
+    if (e.key !== "Escape" || !drag) return;
+    e.preventDefault();
+    e.stopPropagation();
+    endDrag();
+  }
 
   // ---- Seri port ----
   const BAUDS = [1200, 2400, 4800, 9600, 19200, 38400, 57600, 115200, 230400, 460800, 921600];
@@ -211,6 +339,25 @@
   }
 
   function openMenu(p: Profile, x: number, y: number, trigger: HTMLElement | null = null): void {
+    const list = selectedProfiles.length > 1 && selectedIds.includes(p.id) ? selectedProfiles : [p];
+    const groupItems: MenuItem[] = [
+      { icon: "arrow-right", label: t("sidebar.moveToGroup"), run: () => { moveTarget = ""; moving = list; } },
+      ...(list.some((q) => q.group?.trim())
+        ? [{ icon: "x", label: t("sidebar.removeFromGroup"), run: () => void setGroup(list, "") } satisfies MenuItem]
+        : []),
+    ];
+    if (list.length > 1) {
+      menu = {
+        x,
+        y,
+        trigger,
+        items: [
+          ...groupItems,
+          { icon: "trash", label: t("sidebar.deleteCount", { count: list.length }), danger: true, sep: true, run: () => (deleting = list) },
+        ],
+      };
+      return;
+    }
     const connectItems: MenuItem[] = isSshProfile(p)
       ? [
           { icon: "terminal", label: t("sidebar.sshTerminal"), run: () => openProfile(p, "ssh") },
@@ -232,7 +379,20 @@
           label: t(p.favorite ? "sidebar.unfavorite" : "sidebar.favorite"),
           run: () => void toggleFavorite(p),
         },
-        { icon: "trash", label: t("common.delete"), danger: true, sep: true, run: () => (deleting = p) },
+        ...groupItems,
+        { icon: "trash", label: t("common.delete"), danger: true, sep: true, run: () => (deleting = [p]) },
+      ],
+    };
+  }
+
+  function openGroupMenu(group: string, x: number, y: number, trigger: HTMLElement | null = null): void {
+    menu = {
+      x,
+      y,
+      trigger,
+      items: [
+        { icon: "pencil", label: t("sidebar.renameGroup"), run: () => (renaming = { from: group, to: group }) },
+        { icon: "trash", label: t("sidebar.removeGroup"), danger: true, sep: true, run: () => (removingGroup = group) },
       ],
     };
   }
@@ -255,16 +415,23 @@
 
   async function remove(): Promise<void> {
     if (!deleting) return;
-    const p = deleting;
+    const list = deleting;
     deleting = null;
     try {
-      if (p.hasSecret) await api.secretClear(p.id);
-      await api.profileDelete(p.id);
-      forgetRecent(p.id);
-      toast(t("sidebar.deleted", { name: p.name }), "success");
+      for (const p of list) {
+        if (p.hasSecret) await api.secretClear(p.id);
+        await api.profileDelete(p.id);
+        forgetRecent(p.id);
+      }
+      toast(
+        list.length > 1 ? t("sidebar.deletedMany", { count: list.length }) : t("sidebar.deleted", { name: list[0].name }),
+        "success",
+      );
       await loadProfiles();
     } catch (e) {
       toast(errorText(e), "error");
+      // Toplu silme yarıda kaldıysa silinenler listeden düşsün
+      if (list.length > 1) await loadProfiles();
     }
   }
 
@@ -325,16 +492,49 @@
     </form>
   </div>
 
-  <nav class="min-h-0 flex-1 overflow-y-auto p-1.5 text-sm" aria-label={t("sidebar.sessionList")}>
+  <div aria-live="polite">
+    {#if selectedProfiles.length > 1}
+      <div class="flex h-8 items-center gap-1 border-b border-line pe-1.5 ps-3 text-xs text-subtle">
+        <span class="flex-1 truncate">{t("sidebar.selectedCount", { count: selectedProfiles.length })}</span>
+        <button
+          type="button"
+          class="btn-icon size-6"
+          aria-label={t("sidebar.clearSelection")}
+          title={t("sidebar.clearSelection")}
+          onclick={() => (selectedIds = [])}
+        >
+          <Icon name="x" size={14} />
+        </button>
+      </div>
+    {/if}
+  </div>
+
+  <nav class="min-h-0 flex-1 overflow-y-auto p-1.5 text-sm {drag ? 'cursor-grabbing select-none' : ''}" aria-label={t("sidebar.sessionList")}>
     {#each groups as [group, list] (group)}
       {@const showHeader = groups.length > 1 || group !== UNGROUPED}
       {@const isExpanded = searching || !collapsed[group]}
+      {@const editable = group !== FAVORITES && group !== UNGROUPED}
       {#if showHeader}
         <button
           type="button"
-          class="flex h-7 w-full items-center gap-1 rounded-md px-1.5 text-xs font-medium text-subtle hover:bg-wash hover:text-fg focus-visible:-outline-offset-2"
+          class="flex h-7 w-full items-center gap-1 rounded-md px-1.5 text-xs font-medium focus-visible:-outline-offset-2 {dropGroup === group
+            ? 'bg-accent-soft text-fg ring-1 ring-primary-500 ring-inset'
+            : 'text-subtle hover:bg-wash hover:text-fg'}"
           aria-expanded={isExpanded}
+          data-drop-group={group === FAVORITES ? undefined : group}
           onclick={() => toggleGroup(group)}
+          oncontextmenu={(e) => {
+            if (!editable) return;
+            e.preventDefault();
+            openGroupMenu(group, e.clientX, e.clientY);
+          }}
+          onkeydown={(e) => {
+            if (editable && (e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey))) {
+              e.preventDefault();
+              const r = e.currentTarget.getBoundingClientRect();
+              openGroupMenu(group, isRtl() ? r.right - 24 : r.left + 24, r.bottom, e.currentTarget);
+            }
+          }}
         >
           <Icon name={isExpanded ? "chevron-down" : "chevron-right"} size={14} class="text-muted rtl:-scale-x-100" />
           {#if group === FAVORITES}<Icon name="star" size={12} class="text-warning" />{/if}
@@ -346,7 +546,7 @@
         <ul class="mb-1">
           {#each list as p (p.id)}
             {@const status = profileStatus(p.id)}
-            {@const selected = selectedId === p.id}
+            {@const selected = selectedIds.includes(p.id)}
             {@const isSsh = isSshProfile(p)}
             {@const isFtp = isFtpProfile(p)}
             <li
@@ -355,7 +555,7 @@
               data-color={p.color || undefined}
               oncontextmenu={(e) => {
                 e.preventDefault();
-                selectedId = p.id;
+                if (!selected) selectedIds = [p.id];
                 openMenu(p, e.clientX, e.clientY);
               }}
             >
@@ -364,17 +564,35 @@
                 class="flex min-w-0 flex-1 items-center gap-2 rounded-md py-1.5 pe-2 focus-visible:-outline-offset-2 {showHeader ? 'ps-6' : 'ps-2'}"
                 title={t("sidebar.rowHelp", { name: p.name })}
                 data-row
-                onclick={() => (selectedId = p.id)}
+                data-id={p.id}
+                onclick={(e) => {
+                  if (!suppressClick) selectRow(e, e.currentTarget);
+                }}
                 ondblclick={() => openProfile(p, "ssh")}
+                onpointerdown={(e) => {
+                  if (e.button === 0 && !e.shiftKey && !e.ctrlKey && !e.metaKey) {
+                    press = { x: e.clientX, y: e.clientY, pointer: e.pointerId, id: p.id };
+                  }
+                }}
                 onkeydown={(e) => {
                   if (e.key === "Enter") {
                     e.preventDefault();
                     openProfile(p, "ssh");
                   } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-                    // Satırlar arasında ok tuşlarıyla gezinme (her satırın düğmeleri Tab ile kalır)
+                    // Satırlar arasında ok tuşlarıyla gezinme (her satırın düğmeleri Tab ile kalır); Shift seçimi genişletir
                     e.preventDefault();
-                    const rows = [...(e.currentTarget.closest("nav")?.querySelectorAll<HTMLButtonElement>("[data-row]") ?? [])];
-                    rows[rows.indexOf(e.currentTarget) + (e.key === "ArrowDown" ? 1 : -1)]?.focus();
+                    const rows = rowsOf(e.currentTarget);
+                    const next = rows[rows.indexOf(e.currentTarget) + (e.key === "ArrowDown" ? 1 : -1)];
+                    if (!next) return;
+                    if (e.shiftKey && (!anchor || !rows.includes(anchor))) anchor = e.currentTarget;
+                    if (e.shiftKey) selectRow(e, next);
+                    next.focus();
+                  } else if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.code === "KeyA") {
+                    e.preventDefault();
+                    selectedIds = [...new Set(rowsOf(e.currentTarget).map((r) => r.dataset.id ?? ""))];
+                  } else if (e.key === "Escape" && selectedIds.length > 1) {
+                    e.preventDefault();
+                    selectedIds = [];
                   } else if (e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey)) {
                     e.preventDefault();
                     const r = e.currentTarget.getBoundingClientRect();
@@ -558,6 +776,25 @@
   <ContextMenu x={menu.x} y={menu.y} items={menu.items} onclose={closeMenu} />
 {/if}
 
+<svelte:window
+  onpointermove={onWindowPointerMove}
+  onpointerup={onWindowPointerUp}
+  onpointercancel={endDrag}
+  onkeydown={onWindowKeydown}
+/>
+
+{#if drag}
+  <div
+    class="pointer-events-none fixed z-50 rounded-md bg-primary-600 px-2 py-0.5 text-[11px] font-medium text-white shadow-lg {isRtl()
+      ? '-translate-x-full'
+      : ''}"
+    style="left: {drag.x + (isRtl() ? -12 : 12)}px; top: {drag.y + 12}px"
+    aria-hidden="true"
+  >
+    {t("dnd.items", { count: drag.list.length })}
+  </div>
+{/if}
+
 <SshConfigImport bind:open={importOpen} onImported={loadProfiles} />
 
 <Modal bind:open={serialOpen} title={t("sidebar.serialTitle")}>
@@ -606,9 +843,15 @@
   {/snippet}
 </Modal>
 
-<Modal open={!!deleting} title={t("sidebar.deleteTitle")} onclose={() => (deleting = null)}>
+<Modal
+  open={!!deleting}
+  title={t((deleting?.length ?? 0) > 1 ? "sidebar.deleteManyTitle" : "sidebar.deleteTitle")}
+  onclose={() => (deleting = null)}
+>
   <p class="text-fg-2">
-    {#each rich("sidebar.deleteConfirm", { name: deleting?.name ?? "" }) as s, i (i)}{#if s.tag}<strong class="text-fg-strong">{s.text}</strong>{:else}{s.text}{/if}{/each}
+    {#each (deleting?.length ?? 0) > 1
+      ? rich("sidebar.deleteManyConfirm", { count: deleting?.length ?? 0 })
+      : rich("sidebar.deleteConfirm", { name: deleting?.[0]?.name ?? "" }) as s, i (i)}{#if s.tag}<strong class="text-fg-strong">{s.text}</strong>{:else}{s.text}{/if}{/each}
   </p>
   {#snippet footer()}
     <button type="button" class="btn" onclick={() => (deleting = null)}>{t("common.dismiss")}</button>
@@ -616,5 +859,54 @@
       <Icon name="trash" size={14} />
       {t("common.delete")}
     </button>
+  {/snippet}
+</Modal>
+
+<Modal open={!!moving} title={t("sidebar.moveTitle")} onclose={() => (moving = null)}>
+  <form id="move-form" onsubmit={submitMove}>
+    <label class="label" for="move-group">{t("profile.group")}</label>
+    <GroupPicker id="move-group" bind:value={moveTarget} placeholder={t("profile.noGroup")} />
+    <p class="help">{t("sidebar.moveHelp", { count: moving?.length ?? 0 })}</p>
+  </form>
+  {#snippet footer()}
+    <button type="button" class="btn" onclick={() => (moving = null)}>{t("common.cancel")}</button>
+    <button type="submit" form="move-form" class="btn btn-primary">{t("sidebar.move")}</button>
+  {/snippet}
+</Modal>
+
+<Modal open={!!renaming} title={t("sidebar.renameGroup")} onclose={() => (renaming = null)}>
+  {#if renaming}
+    <form id="rename-group-form" onsubmit={submitRename}>
+      <label class="label" for="rename-group">{t("sidebar.groupName")}</label>
+      <!-- svelte-ignore a11y_autofocus -->
+      <input
+        id="rename-group"
+        class="field"
+        bind:value={renaming.to}
+        maxlength="100"
+        autofocus
+        spellcheck="false"
+        autocomplete="off"
+        aria-invalid={!renaming.to.trim()}
+        aria-describedby={renaming.to.trim() ? undefined : "rename-group-err"}
+      />
+      {#if !renaming.to.trim()}<p id="rename-group-err" class="field-error">{t("sidebar.groupNameRequired")}</p>{/if}
+    </form>
+  {/if}
+  {#snippet footer()}
+    <button type="button" class="btn" onclick={() => (renaming = null)}>{t("common.cancel")}</button>
+    <button type="submit" form="rename-group-form" class="btn btn-primary" disabled={!renaming?.to.trim()}>
+      {t("common.save")}
+    </button>
+  {/snippet}
+</Modal>
+
+<Modal open={removingGroup !== null} title={t("sidebar.removeGroup")} onclose={() => (removingGroup = null)}>
+  <p class="text-fg-2">
+    {#each rich("sidebar.removeGroupConfirm", { name: removingGroup ?? "" }) as s, i (i)}{#if s.tag}<strong class="text-fg-strong">{s.text}</strong>{:else}{s.text}{/if}{/each}
+  </p>
+  {#snippet footer()}
+    <button type="button" class="btn" onclick={() => (removingGroup = null)}>{t("common.dismiss")}</button>
+    <button type="button" class="btn btn-danger" onclick={removeGroup}>{t("sidebar.removeGroup")}</button>
   {/snippet}
 </Modal>
