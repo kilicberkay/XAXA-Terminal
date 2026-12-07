@@ -53,5 +53,13 @@
     "other": "{count} 个会话的密码保存失败。请在会话编辑器中输入。"
   },
   "sshImport.importStartupCommands": "导入启动命令（每次连接后自动运行）",
-  "sshImport.startupCommandRow": "启动命令："
+  "sshImport.startupCommandRow": "启动命令：",
+  "sshImport.skippedSummary": {
+    "other": "已跳过 {count} 个会话：{reasons}"
+  },
+  "sshImport.skipInvalidHost": "无效主机",
+  "sshImport.skipUnsupported": "不支持的类型",
+  "sshImport.passwordsLocked": {
+    "other": "{count} 个密码受 FileZilla 主密码保护，未导入。"
+  }
 }

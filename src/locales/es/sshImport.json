@@ -60,5 +60,15 @@
     "other": "No se pudieron guardar las contraseñas de {count} sesiones. Introdúcelas en el editor de sesiones."
   },
   "sshImport.importStartupCommands": "Importar comandos de inicio (se ejecutan automáticamente tras cada conexión)",
-  "sshImport.startupCommandRow": "Comando de inicio:"
+  "sshImport.startupCommandRow": "Comando de inicio:",
+  "sshImport.skippedSummary": {
+    "one": "{count} sesión omitida: {reasons}",
+    "other": "{count} sesiones omitidas: {reasons}"
+  },
+  "sshImport.skipInvalidHost": "host no válido",
+  "sshImport.skipUnsupported": "tipo no compatible",
+  "sshImport.passwordsLocked": {
+    "one": "{count} contraseña está protegida por la contraseña maestra de FileZilla y no se importó.",
+    "other": "{count} contraseñas están protegidas por la contraseña maestra de FileZilla y no se importaron."
+  }
 }

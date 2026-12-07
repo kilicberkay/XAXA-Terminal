@@ -68,5 +68,13 @@
     "other": "تعذّر حفظ كلمة المرور لـ {count} جلسة. أدخلها في محرر الجلسة."
   },
   "sshImport.importStartupCommands": "استيراد أوامر بدء التشغيل (تُنفَّذ تلقائيًا بعد كل اتصال)",
-  "sshImport.startupCommandRow": "أمر بدء التشغيل:"
+  "sshImport.startupCommandRow": "أمر بدء التشغيل:",
+  "sshImport.skippedSummary": {
+    "other": "تم تخطي {count} جلسة: {reasons}"
+  },
+  "sshImport.skipInvalidHost": "مضيف غير صالح",
+  "sshImport.skipUnsupported": "نوع غير مدعوم",
+  "sshImport.passwordsLocked": {
+    "other": "{count} كلمة مرور محمية بكلمة المرور الرئيسية لـ FileZilla ولم تُستورد."
+  }
 }

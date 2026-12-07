@@ -57,5 +57,15 @@
     "other": "Passwords couldn't be saved for {count} sessions. Enter them in the session editor."
   },
   "sshImport.importStartupCommands": "Import startup commands (they run automatically after each connection)",
-  "sshImport.startupCommandRow": "Startup command:"
+  "sshImport.startupCommandRow": "Startup command:",
+  "sshImport.skippedSummary": {
+    "one": "{count} session skipped: {reasons}",
+    "other": "{count} sessions skipped: {reasons}"
+  },
+  "sshImport.skipInvalidHost": "invalid host",
+  "sshImport.skipUnsupported": "unsupported type",
+  "sshImport.passwordsLocked": {
+    "one": "{count} password is protected by the FileZilla master password and was not imported.",
+    "other": "{count} passwords are protected by the FileZilla master password and were not imported."
+  }
 }

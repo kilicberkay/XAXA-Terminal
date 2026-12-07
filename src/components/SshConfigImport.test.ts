@@ -340,7 +340,7 @@ describe("SshConfigImport", () => {
 
   it("imports a FileZilla session with a password as auth=password and saves the password in the vault", async () => {
     const { m, onImported } = await setup({
-      import_filezilla: () => [
+      import_filezilla: () => ({ skipped: [], hosts: [
         {
           name: "New site",
           group: null,
@@ -360,7 +360,7 @@ describe("SshConfigImport", () => {
           auth: "key",
           keyPath: "/home/u/.ssh/id_ed25519",
         },
-      ],
+      ] }),
       profile_save: (a) => ({
         ...(a.profile as object),
         id: (a.profile as Profile).name === "New site" ? "fz-1" : "fz-2",
@@ -418,7 +418,7 @@ describe("SshConfigImport", () => {
 
   it("the WinSCP tab loads sessions via import_winscp once a file is chosen and imports them", async () => {
     const { m, onImported } = await setup({
-      import_winscp: () => [
+      import_winscp: () => ({ skipped: [], hosts: [
         {
           name: "WinSCP Box",
           group: "WinSCP",
@@ -430,7 +430,7 @@ describe("SshConfigImport", () => {
           keyPath: null,
           password: "wpass",
         },
-      ],
+      ] }),
       profile_save: (a) => ({ ...(a.profile as object), id: "ws-1", hasSecret: false }),
       secret_set: () => undefined,
     });
@@ -472,7 +472,7 @@ describe("SshConfigImport", () => {
 
   it("a FileZilla FTP row is saved with protocol='ftp' and its password goes to secret_set", async () => {
     const { m, onImported } = await setup({
-      import_filezilla: () => [
+      import_filezilla: () => ({ skipped: [], hosts: [
         {
           name: "FTP archive",
           group: "Storage",
@@ -484,7 +484,7 @@ describe("SshConfigImport", () => {
           keyPath: null,
           password: "ftp-secret",
         },
-      ],
+      ] }),
       profile_save: (a) => ({ ...(a.profile as object), id: "ftp-1", hasSecret: false }),
       secret_set: () => undefined,
     });
@@ -533,7 +533,7 @@ describe("SshConfigImport", () => {
 
     it("on Windows the tab loads without choosing a file; decrypts again with the master password", async () => {
       vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
-      const { m } = await setup({ import_mobaxterm: () => [mobaHost] });
+      const { m } = await setup({ import_mobaxterm: () => ({ hosts: [mobaHost], skipped: [] }) });
       await fireEvent.click(mobaTab());
       await flush();
       expect(m.argsOf("import_mobaxterm")).toEqual([{ path: null, masterPassword: null }]);
@@ -552,7 +552,7 @@ describe("SshConfigImport", () => {
 
     it("does not read automatically outside Windows", async () => {
       vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
-      const { m } = await setup({ import_mobaxterm: () => [mobaHost] });
+      const { m } = await setup({ import_mobaxterm: () => ({ hosts: [mobaHost], skipped: [] }) });
       await fireEvent.click(mobaTab());
       await flush();
       expect(m.called("import_mobaxterm")).toBe(false);
@@ -564,7 +564,7 @@ describe("SshConfigImport", () => {
 
     it("shows the gateway and startup command; the command is not saved without opting in", async () => {
       vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
-      const { m } = await setup({ import_mobaxterm: () => [gw] });
+      const { m } = await setup({ import_mobaxterm: () => ({ hosts: [gw], skipped: [] }) });
       await fireEvent.click(mobaTab());
       await flush();
       expect(within(rowOf("app")).getByText("ProxyJump (alice@bastion.example:2222) not imported: no matching session")).toBeTruthy();
@@ -577,7 +577,7 @@ describe("SshConfigImport", () => {
 
     it("saves the startup command after opting in", async () => {
       vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
-      const { m } = await setup({ import_mobaxterm: () => [gw] });
+      const { m } = await setup({ import_mobaxterm: () => ({ hosts: [gw], skipped: [] }) });
       await fireEvent.click(mobaTab());
       await flush();
       await fireEvent.click(startupOptIn());
@@ -586,9 +586,19 @@ describe("SshConfigImport", () => {
       expect((m.argsOf("profile_save")[0].profile as Profile).startupCommand).toBe("sudo -i");
     });
 
+    it("summarizes skipped sessions by reason, also when nothing could be imported", async () => {
+      vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
+      await setup({
+        import_mobaxterm: () => ({ hosts: [mobaHost], skipped: ["RDP", "VNC", "RDP", "invalidHost"] }),
+      });
+      await fireEvent.click(mobaTab());
+      await flush();
+      expect(within(dialog()).getByText("4 sessions skipped: RDP ×2, VNC ×1, invalid host ×1")).toBeTruthy();
+    });
+
     it("shows a different message than the initial state when the chosen file has no sessions", async () => {
       vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
-      const { m } = await setup({ import_mobaxterm: () => [] });
+      const { m } = await setup({ import_mobaxterm: () => ({ hosts: [], skipped: [] }) });
       await fireEvent.click(mobaTab());
       await flush();
       vi.mocked(openDialog).mockResolvedValueOnce("/tmp/empty.mxtsessions");
@@ -599,11 +609,35 @@ describe("SshConfigImport", () => {
     });
   });
 
+  it("reports FileZilla passwords protected by the master password and a single skipped site", async () => {
+    const site = { group: null, port: 22, username: "alice", auth: "password", keyPath: null } as const;
+    await setup({
+      import_filezilla: () => ({
+        skipped: ["S3"],
+        hosts: [
+          { ...site, name: "A", host: "a.example", passwordLocked: true },
+          { ...site, name: "B", host: "b.example", passwordLocked: true },
+          { ...site, name: "C", host: "c.example" },
+        ],
+      }),
+    });
+    await fireEvent.click(within(dialog()).getByRole("tab", { name: "FileZilla" }));
+    await flush();
+    expect(within(dialog()).getByText("1 session skipped: S3 ×1")).toBeTruthy();
+    expect(
+      within(dialog()).getByText("2 passwords are protected by the FileZilla master password and were not imported."),
+    ).toBeTruthy();
+    // Switching to a tab that has not loaded anything clears the summary
+    await fireEvent.click(within(dialog()).getByRole("tab", { name: "PuTTY" }));
+    await flush();
+    expect(within(dialog()).queryByText(/skipped/)).toBeNull();
+  });
+
   it("if saving the password fails, a retry does not duplicate the profile; the error is reported separately", async () => {
     const { m, onImported } = await setup({
-      import_filezilla: () => [
+      import_filezilla: () => ({ skipped: [], hosts: [
         { name: "Site", group: null, host: "s.example", port: 22, username: "u", auth: "password", keyPath: null, password: "pw" },
-      ],
+      ] }),
       secret_set: () => Promise.reject("Vault is locked"),
     });
     await fireEvent.click(within(dialog()).getByRole("tab", { name: "FileZilla" }));

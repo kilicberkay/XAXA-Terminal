@@ -53,5 +53,13 @@
     "other": "Kata sandi gagal disimpan untuk {count} sesi. Masukkan di editor sesi."
   },
   "sshImport.importStartupCommands": "Impor perintah awal (dijalankan otomatis setelah setiap koneksi)",
-  "sshImport.startupCommandRow": "Perintah awal:"
+  "sshImport.startupCommandRow": "Perintah awal:",
+  "sshImport.skippedSummary": {
+    "other": "{count} sesi dilewati: {reasons}"
+  },
+  "sshImport.skipInvalidHost": "host tidak valid",
+  "sshImport.skipUnsupported": "jenis tidak didukung",
+  "sshImport.passwordsLocked": {
+    "other": "{count} kata sandi dilindungi kata sandi utama FileZilla dan tidak diimpor."
+  }
 }

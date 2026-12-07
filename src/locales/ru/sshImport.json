@@ -62,5 +62,13 @@
     "other": "Не удалось сохранить пароль (сеансов: {count}). Введите его в редакторе сеанса."
   },
   "sshImport.importStartupCommands": "Импортировать команды запуска (выполняются автоматически после каждого подключения)",
-  "sshImport.startupCommandRow": "Команда запуска:"
+  "sshImport.startupCommandRow": "Команда запуска:",
+  "sshImport.skippedSummary": {
+    "other": "Пропущено сеансов: {count} ({reasons})"
+  },
+  "sshImport.skipInvalidHost": "недопустимый хост",
+  "sshImport.skipUnsupported": "неподдерживаемый тип",
+  "sshImport.passwordsLocked": {
+    "other": "Пароли защищены мастер-паролем FileZilla и не импортированы (паролей: {count})."
+  }
 }
