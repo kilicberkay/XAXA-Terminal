@@ -1,66 +1,66 @@
-# Ajan 10: Bağımlılıklar, araç zinciri, derleme verimliliği
+# Agent 10: Dependencies, toolchain, build efficiency
 
-Taban: v0.9.0 (d0270e3). Üretim koduna dokunulmadı. Ham ölçümler: `benchmarks/results/10/` (`summary.txt`, `check-timing.txt`, `npm-timing.txt`, `tree-linux.txt`).
+Baseline: v0.9.0 (d0270e3). Production code was not touched. Raw measurements: `benchmarks/results/10/` (`summary.txt`, `check-timing.txt`, `npm-timing.txt`, `tree-linux.txt`).
 
-## Ölçümler (flock altında, tek koşu; gürültü yüksek)
-| Ölçüm | Sonuç |
+## Measurements (under flock, single run; noisy)
+| Measurement | Result |
 |---|---|
-| `cargo check --all-targets` temiz (Linux, boş hedef dizini) | 1 dk 06 sn (cargo'nun kendi raporu); çıktı kuyruğunda uyarı yok |
-| `cargo check` artımlı (lib.rs / ssh.rs touch) | 0,72 sn / 0,66 sn |
-| `npm run check` | 11,5 sn soğuk, sonra 3,4 / 3,2 sn |
-| `npm test` (51 dosya, 1289 test) | 25,1 sn soğuk, sonra 15,9 / 14,0 sn (vitest: 51 worker × ~322 ms başlangıç) |
-| `vite build` | 1,2-1,4 sn |
-| Bağımlılık ağacı (Linux) | 447 benzersiz crate, 27 doğrudan; ~35 crate birden çok sürümde |
-Not: `/usr/bin/time` ve `bc` yok; süreler cargo/`date +%s%N` çıktısından. Temiz derleme tek örnek, p99/medyan yok. Release derleme süresi ölçülmedi (baseline derlemesi başkasında).
+| `cargo check --all-targets` clean (Linux, empty target dir) | 1 min 06 s (cargo's own report); no warnings at the tail of the output |
+| `cargo check` incremental (touch lib.rs / ssh.rs) | 0.72 s / 0.66 s |
+| `npm run check` | 11.5 s cold, then 3.4 / 3.2 s |
+| `npm test` (51 files, 1289 tests) | 25.1 s cold, then 15.9 / 14.0 s (vitest: 51 workers × ~322 ms startup) |
+| `vite build` | 1.2-1.4 s |
+| Dependency tree (Linux) | 447 unique crates, 27 direct; ~35 crates in more than one version |
+Note: `/usr/bin/time` and `bc` are missing; times come from cargo/`date +%s%N` output. The clean build is a single sample, no p99/median. Release build time was not measured (the baseline build belongs to someone else).
 
-## Bulgular (önem sırasıyla)
+## Findings (by importance)
 
-### 1. CI: zamanlanmış (haftalık) koşu tüm matrisi gereksiz çalıştırıyor — orta
-`.github/workflows/ci.yml:8-9` cron her pazartesi tüm işleri (frontend, Windows/macOS/Linux rust, Docker e2e) çalıştırır; yalnızca `audit` işi (advisory/cargo-deny) zamana bağlı sonuç verir, kod değişmedi. Öneri: `frontend` ve `check` işlerine `if: github.event_name != 'schedule'`. Kazanç: haftada ~3 OS'lik Rust derlemesi + e2e dakikaları (ölçülmedi, GitHub runner süresi). Risk: yok. Yama: `patches/10-1.diff`.
+### 1. CI: the scheduled (weekly) run needlessly runs the whole matrix — medium
+The cron at `.github/workflows/ci.yml:8-9` runs all jobs every Monday (frontend, Windows/macOS/Linux rust, Docker e2e); only the `audit` job (advisory/cargo-deny) gives a time-dependent result, the code did not change. Suggestion: add `if: github.event_name != 'schedule'` to the `frontend` and `check` jobs. Gain: ~3 OS Rust builds + e2e minutes per week (not measured, GitHub runner time). Risk: none. Patch: `patches/10-1.diff`.
 
-### 2. CI: Rust işleri gereksiz yere `frontend` işini bekliyor — orta
-`ci.yml:44-47,72-76`: `check` işi `needs: frontend` ve yalnız `dist/` için artifact indiriyor. `tauri::generate_context!` yalnızca `dist/` içinde bir dosya ister; clippy ve `cargo test --lib` gerçek arayüze bağlı değil. Yerelde doğrulandı: boş `dist/index.html` ile `cargo check --all-targets` temiz geçti (18,9 sn artımlı; gerçek `src/lib/api.ts` yanında olmalı, bir birim testi `include_str!("../../src/lib/api.ts")` kullanıyor, CI'da tam checkout var). Kazanç: kritik yol `npm ci + check + test + build (+shellcheck)` süresi kadar kısalır (Windows/macOS koşuları da hemen başlar); upload/download-artifact adımları kalkar. Risk: ileride bir testin gömülü arayüze bakması; o zaman geri alınır. Aynı yamada `frontend` işine `timeout-minutes: 15` eklendi (şu an zaman aşımı yok). Yama: `patches/10-1.diff` (`git apply --check` geçti; CI'da çalıştırılmadı).
+### 2. CI: Rust jobs needlessly wait for the `frontend` job — medium
+`ci.yml:44-47,72-76`: the `check` job has `needs: frontend` and downloads an artifact only for `dist/`. `tauri::generate_context!` only needs a file in `dist/`; clippy and `cargo test --lib` do not depend on the real frontend. Verified locally: `cargo check --all-targets` passed clean with an empty `dist/index.html` (18.9 s incremental; the real `src/lib/api.ts` must be alongside, a unit test uses `include_str!("../../src/lib/api.ts")`, and CI has a full checkout). Gain: the critical path shortens by the `npm ci + check + test + build (+shellcheck)` time (the Windows/macOS runs also start immediately); the upload/download-artifact steps go away. Risk: a test looking at the embedded frontend in the future; then it is reverted. The same patch adds `timeout-minutes: 15` to the `frontend` job (there is currently no timeout). Patch: `patches/10-1.diff` (`git apply --check` passed; not run in CI).
 
-### 3. Arayüz paketi: 10 dilin tamamı eager yükleniyor (~698 KB JSON) — orta (ölçüm eksik)
-`src/lib/i18n.svelte.ts:10` `import.meta.glob("../locales/*/*.json", { eager: true })`. Sonuç: `dist/assets/file-manager-*.js` 944 KB; bunun ~698 KB'ı yerel JSON'lar (ar 85, de 69, en 61, es 68, fr 71, id 62, pt-BR 67, ru 95, tr 62, zh-CN 59 KB; `json.dumps` küçültmesiyle). Chunk `index.html`'de `modulepreload`, yani açılışta indirilip ayrıştırılıyor; kullanıcı bir dil kullanır. Öneri: `eager:false` + etkin dil (ve `en` yedek) için dinamik import. Beklenen: ~600 KB daha az JS ayrıştırma/bellek; WebKit'te açılış süresi kazancı ölçülmedi (Node'da V8 ilk derleme ~20 ms, tembel; temsilî değil). Risk: i18n eşzamanlı API'si async olur (`t()` ilk boyamadan önce yüklenmeli); testler etkilenir. Bu dosya başka bir ajanın alanına girebilir, çakışmayı koordinatör kontrol etsin. Yama yazılmadı (kod değişikliği geniş).
+### 3. Frontend bundle: all 10 languages are loaded eagerly (~698 KB JSON) — medium (measurement missing)
+`src/lib/i18n.svelte.ts:10` `import.meta.glob("../locales/*/*.json", { eager: true })`. Result: `dist/assets/file-manager-*.js` is 944 KB; ~698 KB of it is locale JSON (ar 85, de 69, en 61, es 68, fr 71, id 62, pt-BR 67, ru 95, tr 62, zh-CN 59 KB; minified with `json.dumps`). The chunk is a `modulepreload` in `index.html`, so it is downloaded and parsed at startup; a user uses one language. Suggestion: `eager:false` + dynamic import for the active language (and `en` as the fallback). Expected: ~600 KB less JS parsing/memory; the startup time gain in WebKit was not measured (in Node, V8 initial compile is ~20 ms, lazy; not representative). Risk: the synchronous i18n API becomes async (`t()` must be loaded before the first paint); tests are affected. This file may fall into another agent's area; the coordinator should check for conflicts. No patch written (the code change is broad).
 
-### 4. Rust bağımlılıkları: kaldırılabilir doğrudan bağımlılık yok — bilgi
-Her doğrudan bağımlılık `src/` içinde grep ile doğrulandı: aes (`importers.rs`), sha2 (`importers.rs`, `ssh.rs`), serial2 (`serial.rs`), rustls/rustls-pki-types/rustls-native-certs (`ftp.rs`), argon2/chacha20poly1305/keyring (`vault.rs`, `keygen.rs`), portable-pty (`local.rs`), gtk (`lib.rs`, `sftp.rs`), 7 tauri eklentisi (`lib.rs`), uuid, zeroize, serde_json hepsi kullanımda. Feature'lar:
-- suppaftp `deprecated`: GEREKLİ. `connect_secure_implicit` buna bağlı (`ftp.rs:850`; kaynak `tokio_ftp.rs:224`). Kaldırma derlemeyi bozar; denenmedi.
-- russh `flate2`: GEREKLİ. `ssh.rs:1288-1292` sıkıştırma seçeneği `russh::compression::ZLIB*` kullanıyor; flate2'siz zlib anlaşması çalışmaz.
-- tokio feature'ları (`fs`, `net`, `io-util`, `time`, `macros`, `sync`, `rt-multi-thread`): her biri `tokio::fs` (ftp.rs), `tokio::net` (forward/telnet), `tokio::io` (forward/external_edit), `select!/test` vb. ile kullanılıyor.
-- rustls `tls12`: `ftp.rs:135` `verify_tls12_signature` gerektirir. keyring özellikleri: Linux'ta `sync-secret-service`+`crypto-rust`, diğerleri yalnız ilgili OS'ta derlenir.
-Dolayısıyla "cargo check ile kaldırma kanıtı" gösterilecek bir kaldırma önerisi yok (sahte kazanç uydurulmadı).
+### 4. Rust dependencies: no removable direct dependency — info
+Every direct dependency was verified in `src/` with grep: aes (`importers.rs`), sha2 (`importers.rs`, `ssh.rs`), serial2 (`serial.rs`), rustls/rustls-pki-types/rustls-native-certs (`ftp.rs`), argon2/chacha20poly1305/keyring (`vault.rs`, `keygen.rs`), portable-pty (`local.rs`), gtk (`lib.rs`, `sftp.rs`), 7 tauri plugins (`lib.rs`), uuid, zeroize, serde_json are all in use. Features:
+- suppaftp `deprecated`: REQUIRED. `connect_secure_implicit` depends on it (`ftp.rs:850`; source `tokio_ftp.rs:224`). Removing it breaks the build; not tried.
+- russh `flate2`: REQUIRED. The compression option at `ssh.rs:1288-1292` uses `russh::compression::ZLIB*`; zlib negotiation does not work without flate2.
+- tokio features (`fs`, `net`, `io-util`, `time`, `macros`, `sync`, `rt-multi-thread`): each is used by `tokio::fs` (ftp.rs), `tokio::net` (forward/telnet), `tokio::io` (forward/external_edit), `select!/test` etc.
+- rustls `tls12`: `ftp.rs:135` needs `verify_tls12_signature`. keyring features: on Linux `sync-secret-service`+`crypto-rust`, the others compile only on their own OS.
+So there is no removal suggestion to show "proof of removal with cargo check" (no fake gain was invented).
 
-### 5. Çoklu sürüm / geçişli ağırlık — bilgi, düşük öncelik
-`cargo tree -d`: aes 0.8/0.9, sha2 0.10/0.11, hmac, digest, cipher, block-buffer, crypto-common, cbc, hkdf, getrandom (0.2/0.3/0.4), zbus 5/6, syn 2/3, thiserror 1/2, dirs 6/7, nix 0.28/0.31, indexmap 1/2, hashbrown ×3, rand 0.8/0.10, bitflags... Kaynakları:
-- aes 0.8 + sha2 0.10 doğrudan bağımlılıklar (`importers.rs`) ve ayrıca keyring→dbus-secret-service tarafından zaten çekiliyor (Linux'ta); russh ise aes 0.9/sha2 0.11 kullanıyor. Doğrudan bağımlılığı 0.9/0.11'e almak Linux'ta eski sürümü ağaçtan çıkarmaz (keyring tutar); Windows/macOS'ta çıkarır. Not: sürüm yükseltme önerilmez, yalnız kayıt.
-- zbus iki sürüm: `tauri-plugin-notification`→notify-rust→zbus 6, aynı eklenti + `single-instance`→zbus 5. Biz kontrol edemiyoruz (eklenti sürümleri).
-- `dbus` + `libdbus-sys` (keyring `sync-secret-service` ve tao) Linux'ta sistem libdbus'u gerektirir. `async-secret-service` (zbus) başka bir tasarım; kripto/gizli depo yolunu değiştirmeyi önermiyorum.
-- `reqwest`/`hyper`/ikinci TLS yığını yalnız `tauri-plugin-updater`'dan geliyor (ring paylaşılıyor, openssl yok, aws-lc yok: iyi).
+### 5. Multiple versions / transitive weight — info, low priority
+`cargo tree -d`: aes 0.8/0.9, sha2 0.10/0.11, hmac, digest, cipher, block-buffer, crypto-common, cbc, hkdf, getrandom (0.2/0.3/0.4), zbus 5/6, syn 2/3, thiserror 1/2, dirs 6/7, nix 0.28/0.31, indexmap 1/2, hashbrown ×3, rand 0.8/0.10, bitflags... Sources:
+- aes 0.8 + sha2 0.10 are direct dependencies (`importers.rs`) and are also already pulled in by keyring→dbus-secret-service (on Linux); russh uses aes 0.9/sha2 0.11. Moving the direct dependency to 0.9/0.11 does not remove the old version from the tree on Linux (keyring keeps it); it does on Windows/macOS. Note: a version upgrade is not recommended, this is only a record.
+- two zbus versions: `tauri-plugin-notification`→notify-rust→zbus 6, the same plugin + `single-instance`→zbus 5. We cannot control this (plugin versions).
+- `dbus` + `libdbus-sys` (keyring `sync-secret-service` and tao) require the system libdbus on Linux. `async-secret-service` (zbus) is a different design; I do not suggest changing the crypto/secret store path.
+- `reqwest`/`hyper`/a second TLS stack come only from `tauri-plugin-updater` (ring is shared, no openssl, no aws-lc: good).
 
-### 6. Cargo profili / araç zinciri — bilgi
-`[profile.release]`: `lto = true` (fat) + `codegen-units = 1` + `opt-level = "s"` + 20 kripto crate'i `opt-level = 3`. Derleme süresi pahalı, ama boyut/hız tercihi bilinçli; `lto = "thin"` ile süre/boyut denemesi ölçülmedi (release derlemesi yasak). `.cargo/config.toml` yok; `lld` (`/usr/bin/lld`) ve `clang` makinede var, `mold` yok. Yerel geliştirme için `-C link-arg=-fuse-ld=lld` artımlı bağlamayı hızlandırabilir, ama `cargo check` bağlama yapmadığı için burada ölçülebilir kazanç yok; ölçülmedi. Önerilmez/kozmetik.
+### 6. Cargo profile / toolchain — info
+`[profile.release]`: `lto = true` (fat) + `codegen-units = 1` + `opt-level = "s"` + 20 crypto crates at `opt-level = 3`. The build time is expensive, but the size/speed trade-off is deliberate; a time/size experiment with `lto = "thin"` was not measured (release builds are forbidden). There is no `.cargo/config.toml`; `lld` (`/usr/bin/lld`) and `clang` are on the machine, `mold` is not. For local development `-C link-arg=-fuse-ld=lld` may speed up incremental linking, but since `cargo check` does not link there is no measurable gain here; not measured. Not recommended/cosmetic.
 
-### 7. CI: diğer gözlemler — düşük öncelik
-- `release.yml` `preflight` işi `ci.yml` ile aynı kapıları (audit, check, test, build, deny, fmt, clippy, test --lib) aynı sürümde yeniden çalıştırıyor ve 4 platform derlemesini bekletiyor (`build.needs: preflight`). Etiket zaten main'deki CI'dan geçmiş kod olduğundan yinelenir; ancak etiketten önce CI yeşil olmayabilir, bu yüzden bilinçli güvenlik ağı olabilir. Taslak (`releaseDraft: true`) kullanıldığı için preflight ile derlemeyi paralel yürütmek mümkün ama `releaseBody` notlara bağlı; karar koordinatörün.
-- `ci.yml` Linux işi Docker Buildx + build-push (GHA önbellekli) kuruyor; `ui-e2e.yml` aynı imajı düz `docker build` ile (önbelleksiz) kuruyor. Küçük yineleme.
-- `ui-e2e.yml` ayrı bir rust-cache anahtarıyla (`ui-e2e`) debug uygulamayı tam derler; `ci.yml` Linux işiyle derleme yinelenir (farklı profil/komut: `tauri build --debug`). Önbellek var.
-- `node-version: lts/*` sabit değil (yeniden üretilebilirlik); `audit` ve `frontend` işlerinde zaman aşımı yok (patch'te `frontend` için eklendi).
-- `cargo-deny` hem `ci.yml:audit` hem `release.yml:preflight`'ta; `deny.toml` `multiple-versions = "warn"` (başarısız etmez).
+### 7. CI: other observations — low priority
+- The `preflight` job in `release.yml` reruns the same gates as `ci.yml` (audit, check, test, build, deny, fmt, clippy, test --lib) on the same version and holds up the 4 platform builds (`build.needs: preflight`). Since the tag is code that already passed CI on main it is a duplicate; but CI may not be green before the tag, so it may be a deliberate safety net. Because a draft (`releaseDraft: true`) is used it would be possible to run preflight and the build in parallel, but `releaseBody` depends on the notes; the decision is the coordinator's.
+- The `ci.yml` Linux job sets up Docker Buildx + build-push (with a GHA cache); `ui-e2e.yml` builds the same image with a plain `docker build` (no cache). A minor duplication.
+- `ui-e2e.yml` fully builds the debug app with a separate rust-cache key (`ui-e2e`); the build is duplicated with the `ci.yml` Linux job (different profile/command: `tauri build --debug`). There is a cache.
+- `node-version: lts/*` is not pinned (reproducibility); the `audit` and `frontend` jobs have no timeout (added for `frontend` in the patch).
+- `cargo-deny` is in both `ci.yml:audit` and `release.yml:preflight`; `deny.toml` has `multiple-versions = "warn"` (does not fail).
 
-### 8. npm: kullanılmayan paket yok; font ağırlıkları — düşük öncelik
-- `selenium-webdriver` yalnız `e2e-ui/helpers.mjs` içinde kullanılıyor (devDependency, dist'e girmez). Diğer tüm dependency/devDependency import/kullanım var (`@xterm/*` 5 eklenti + çekirdek, plugin-*, jsdom, @testing-library/svelte, tailwind+vite eklentisi, @tauri-apps/cli `tauri` betiği).
-- Fontlar: değişken (wght) Geist ve Geist Mono, italik yok; `dist/assets` altında 11 woff2 ≈ 155 KB (Geist latin 29,4; Mono latin 23,1; latin-ext 16,5; cyrillic 15,1; ...). `vietnamese` (8,0+7,7 KB) ve `cyrillic-ext` (7,4+6,2 KB) alt kümeleri yerellerde (ar/de/en/es/fr/id/pt-BR/ru/tr/zh-CN) gerekmez ama terminal içeriği için yedek yazı tipine düşer; ~29 KB kazanç, kozmetik. Kaldırmadan önce `app.css:3-4` içe aktarmalarının alt küme CSS dosyalarına çevrilmesi gerekir. Önerilmez.
-- JS: `file-manager` 945 KB (bkz. bulgu 3), `xterm` 505 KB, `index` 197 KB, `settings` 57 KB; CSS 88 KB.
+### 8. npm: no unused packages; font weights — low priority
+- `selenium-webdriver` is used only in `e2e-ui/helpers.mjs` (devDependency, does not enter dist). Every other dependency/devDependency is imported/used (`@xterm/*` 5 addons + core, plugin-*, jsdom, @testing-library/svelte, tailwind+vite plugin, the @tauri-apps/cli `tauri` script).
+- Fonts: variable (wght) Geist and Geist Mono, no italics; 11 woff2 under `dist/assets` ≈ 155 KB (Geist latin 29.4; Mono latin 23.1; latin-ext 16.5; cyrillic 15.1; ...). The `vietnamese` (8.0+7.7 KB) and `cyrillic-ext` (7.4+6.2 KB) subsets are not needed for the locales (ar/de/en/es/fr/id/pt-BR/ru/tr/zh-CN) but terminal content falls back to the fallback font; ~29 KB gain, cosmetic. Before removing them, the imports at `app.css:3-4` would need to be converted to the subset CSS files. Not recommended.
+- JS: `file-manager` 945 KB (see finding 3), `xterm` 505 KB, `index` 197 KB, `settings` 57 KB; CSS 88 KB.
 
-### 9. Bilinen uyarılar (Cargo.lock el taraması) — doğrulanmadı
-cargo-audit yok; veritabanına erişmedim. Yalnız dikkat notları, hiçbiri doğrulanmadı:
-- `rsa 0.10.0` (russh `rsa` özelliği): geçmişte `rsa` için Marvin zamanlama saldırısı (RUSTSEC-2023-0071, <=0.9.x) vardı; 0.10'da durumu doğrulanmadı.
-- `ssh-key 0.7.0-rc.12`, `aes-gcm 0.11`, `ed25519-dalek 3.0.0`, `curve25519-dalek 5.1.0`: ön sürüm (rc) kripto zinciri; russh 0.65.4'e kilitli, bilgi.
-- `rand 0.8.8` + `rand_core 0.6.4`: eski dallar (keyring/dbus tarafı); advisory durumu doğrulanmadı.
-- `glib 0.22.11`/gtk 0.19: güncel gtk-rs; eski gtk3 advisory'leri bu sürümde geçerli görünmüyor ama doğrulanmadı. `cargo-deny` zaten CI'da (`yanked = "deny"`).
-- Sürüm yükseltme önerilmedi.
+### 9. Known advisories (manual scan of Cargo.lock) — not verified
+There is no cargo-audit; I did not access the database. Only notes to watch, none verified:
+- `rsa 0.10.0` (russh `rsa` feature): `rsa` had a Marvin timing attack in the past (RUSTSEC-2023-0071, <=0.9.x); the status in 0.10 was not verified.
+- `ssh-key 0.7.0-rc.12`, `aes-gcm 0.11`, `ed25519-dalek 3.0.0`, `curve25519-dalek 5.1.0`: a pre-release (rc) crypto chain; pinned to russh 0.65.4, for information.
+- `rand 0.8.8` + `rand_core 0.6.4`: old branches (keyring/dbus side); advisory status not verified.
+- `glib 0.22.11`/gtk 0.19: current gtk-rs; the old gtk3 advisories do not seem to apply to this version but this was not verified. `cargo-deny` is already in CI (`yanked = "deny"`).
+- No version upgrade was recommended.
 
-## Yama dosyaları
-- `benchmarks/findings/patches/10-1.diff`: `ci.yml` (zamanlanmış koşuda yalnız audit, Rust işleri frontend'e bağlı değil + boş dist kalıbı, frontend zaman aşımı).
+## Patch files
+- `benchmarks/findings/patches/10-1.diff`: `ci.yml` (only audit on the scheduled run, Rust jobs not tied to frontend + empty dist placeholder, frontend timeout).
