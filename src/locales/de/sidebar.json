@@ -76,10 +76,13 @@
   "sidebar.move": "Verschieben",
   "sidebar.renameGroup": "Gruppe umbenennen",
   "sidebar.removeGroup": "Gruppe auflösen",
-  "sidebar.removeGroupConfirm": "Die Gruppe <b>{name}</b> wird aufgelöst. Ihre Sitzungen werden nicht gelöscht, sondern sind danach ohne Gruppe.",
+  "sidebar.removeGroupConfirm": "Die Gruppe <b>{name}</b> und ihre Untergruppen werden aufgelöst. Ihre Sitzungen werden nicht gelöscht, sondern sind danach ohne Gruppe.",
   "sidebar.groupName": "Gruppenname",
   "sidebar.groupNameRequired": "Gruppenname ist erforderlich",
   "sidebar.groupRenamed": "Gruppe in „{name}“ umbenannt",
   "sidebar.groupRemoved": "Gruppe „{name}“ aufgelöst",
-  "sidebar.duplicateNoSecret": "Gespeicherte Passwörter und TOTP werden nicht kopiert; bei Bedarf für die Kopie eingeben."
+  "sidebar.duplicateNoSecret": "Gespeicherte Passwörter und TOTP werden nicht kopiert; bei Bedarf für die Kopie eingeben.",
+  "sidebar.sort": "Sitzungsreihenfolge",
+  "sidebar.sortName": "Nach Name",
+  "sidebar.sortRecent": "Zuletzt verwendet"
 }

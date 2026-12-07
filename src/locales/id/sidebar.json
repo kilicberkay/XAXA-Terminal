@@ -70,10 +70,13 @@
   "sidebar.move": "Pindahkan",
   "sidebar.renameGroup": "Ganti nama grup",
   "sidebar.removeGroup": "Hapus grup",
-  "sidebar.removeGroupConfirm": "Grup <b>{name}</b> akan dihapus. Sesi di dalamnya tidak dihapus; sesi tersebut menjadi tanpa grup.",
+  "sidebar.removeGroupConfirm": "Grup <b>{name}</b> beserta subgrupnya akan dihapus. Sesi di dalamnya tidak dihapus; sesi tersebut menjadi tanpa grup.",
   "sidebar.groupName": "Nama grup",
   "sidebar.groupNameRequired": "Nama grup wajib diisi",
   "sidebar.groupRenamed": "Grup diganti namanya menjadi \"{name}\"",
   "sidebar.groupRemoved": "Grup \"{name}\" dihapus",
-  "sidebar.duplicateNoSecret": "Kata sandi dan TOTP tersimpan tidak disalin; masukkan untuk salinan bila perlu."
+  "sidebar.duplicateNoSecret": "Kata sandi dan TOTP tersimpan tidak disalin; masukkan untuk salinan bila perlu.",
+  "sidebar.sort": "Urutan sesi",
+  "sidebar.sortName": "Menurut nama",
+  "sidebar.sortRecent": "Terakhir dipakai"
 }
