@@ -39,9 +39,12 @@
   let mobaMasterPassword = $state("");
   // A file or the registry was actually read: an empty result gets a message distinct from the initial state
   let scanned = $state(false);
+  // Startup commands come from an external file: saved only after an explicit opt-in
+  let importCommands = $state(false);
 
   const selectedCount = $derived(rows.filter((r) => r.checked).length);
   const groups = $derived([...new Set(app.profiles.map((p) => p.group?.trim()).filter((g) => !!g))].sort());
+  const hasCommands = $derived(rows.some((r) => !!r.h.startupCommand));
   const hasMissingUser = $derived(rows.some((r) => !isNonSsh(r.h) && !r.h.username));
   const filteredRows = $derived.by(() => {
     const q = query.trim().toLowerCase();
@@ -154,6 +157,7 @@
     query = "";
     defaultUser = "";
     scanned = false;
+    importCommands = false;
     try {
       let hosts: ImportedHost[];
       if (expectedSource === "ssh") {
@@ -263,6 +267,7 @@
           username: r.username.trim(),
           auth: proto === "ssh" ? r.h.auth : "password",
           keyPath: proto === "ssh" ? r.h.keyPath : null,
+          startupCommand: importCommands && proto === "ssh" ? (r.h.startupCommand ?? null) : null,
           jumpProfileId: target?.row?.id ?? target?.profile?.id ?? null,
         });
       } catch (e) {
@@ -494,6 +499,12 @@
           </div>
         </div>
       </div>
+      {#if hasCommands}
+        <label class="check mb-3">
+          <input type="checkbox" bind:checked={importCommands} disabled={busy} />
+          {t("sshImport.importStartupCommands")}
+        </label>
+      {/if}
       {#if !filteredRows.length}
         <p class="empty">{t("sshImport.noMatch")}</p>
       {:else}
@@ -538,6 +549,12 @@
                       {#if note}
                         <p class="mt-1 flex items-center gap-1 text-[11px] text-warn-fg">
                           <Icon name="alert" size={11} class="shrink-0" />{note}
+                        </p>
+                      {/if}
+                      {#if r.h.startupCommand}
+                        <p class="mt-1 text-[11px] text-muted">
+                          {t("sshImport.startupCommandRow")}
+                          <code class="font-mono" dir="ltr">{r.h.startupCommand}</code>
                         </p>
                       {/if}
                     </td>

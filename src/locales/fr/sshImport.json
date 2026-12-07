@@ -58,5 +58,7 @@
   "sshImport.secretsFailed": {
     "one": "Le mot de passe de {count} session n'a pas pu être enregistré. Saisissez-le dans l'éditeur de session.",
     "other": "Les mots de passe de {count} sessions n'ont pas pu être enregistrés. Saisissez-les dans l'éditeur de session."
-  }
+  },
+  "sshImport.importStartupCommands": "Importer les commandes de démarrage (elles s'exécutent automatiquement après chaque connexion)",
+  "sshImport.startupCommandRow": "Commande de démarrage :"
 }

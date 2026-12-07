@@ -58,5 +58,7 @@
   "sshImport.secretsFailed": {
     "one": "Não foi possível salvar a senha de {count} sessão. Informe-a no editor de sessões.",
     "other": "Não foi possível salvar as senhas de {count} sessões. Informe-as no editor de sessões."
-  }
+  },
+  "sshImport.importStartupCommands": "Importar comandos de inicialização (executados automaticamente após cada conexão)",
+  "sshImport.startupCommandRow": "Comando de inicialização:"
 }

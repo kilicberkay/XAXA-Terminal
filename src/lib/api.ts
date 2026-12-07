@@ -276,8 +276,10 @@ export interface ImportedHost {
   auth: AuthMethod;
   keyPath: string | null;
   password?: string | null;
-  /** ssh config only: raw ProxyJump value */
+  /** ssh config / MobaXterm gateway: raw ProxyJump value */
   proxyJump?: string | null;
+  /** MobaXterm "Execute command": saved only when the user opts in */
+  startupCommand?: string | null;
 }
 
 export interface GeneratedKey {

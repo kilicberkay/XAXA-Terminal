@@ -51,5 +51,7 @@
   "sshImport.secretFailed": "Oturum kaydedildi ama parola kaydedilemedi: {error}",
   "sshImport.secretsFailed": {
     "other": "Parola kaydedilemedi: {count} oturum. Parolayı oturum düzenleyiciden girin."
-  }
+  },
+  "sshImport.importStartupCommands": "Başlangıç komutlarını içe aktar (her bağlantıdan sonra otomatik çalışır)",
+  "sshImport.startupCommandRow": "Başlangıç komutu:"
 }

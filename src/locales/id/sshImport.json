@@ -51,5 +51,7 @@
   "sshImport.secretFailed": "Sesi disimpan, tetapi kata sandinya gagal disimpan: {error}",
   "sshImport.secretsFailed": {
     "other": "Kata sandi gagal disimpan untuk {count} sesi. Masukkan di editor sesi."
-  }
+  },
+  "sshImport.importStartupCommands": "Impor perintah awal (dijalankan otomatis setelah setiap koneksi)",
+  "sshImport.startupCommandRow": "Perintah awal:"
 }

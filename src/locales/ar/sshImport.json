@@ -66,5 +66,7 @@
   "sshImport.secretFailed": "حُفظت الجلسة لكن تعذّر حفظ كلمة المرور: {error}",
   "sshImport.secretsFailed": {
     "other": "تعذّر حفظ كلمة المرور لـ {count} جلسة. أدخلها في محرر الجلسة."
-  }
+  },
+  "sshImport.importStartupCommands": "استيراد أوامر بدء التشغيل (تُنفَّذ تلقائيًا بعد كل اتصال)",
+  "sshImport.startupCommandRow": "أمر بدء التشغيل:"
 }

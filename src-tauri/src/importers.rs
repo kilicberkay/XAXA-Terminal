@@ -32,6 +32,10 @@ pub struct ImportedHost {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub password: Option<String>,
     pub protocol: Protocol,
+    /// Jump host chain as in ssh config ProxyJump (`[user@]host[:port]`, comma-separated hops).
+    pub proxy_jump: Option<String>,
+    /// Command run after login; only imported when the user opts in (it comes from an external file).
+    pub startup_command: Option<String>,
 }
 
 // The decrypted password is not left in memory when the record is dropped.
@@ -863,6 +867,8 @@ pub fn parse_filezilla_xml(text: &str) -> Vec<ImportedHost> {
                 key_path,
                 password,
                 protocol,
+                proxy_jump: None,
+                startup_command: None,
             });
         }
     }
@@ -998,34 +1004,23 @@ pub fn parse_mobaxterm(text: &str, master_password: Option<&str>) -> Vec<Importe
             .ok()
             .filter(|&p| p > 0)
             .unwrap_or(22);
-        let username = {
-            let u = fields[3].trim();
-            (!u.is_empty()).then(|| u.to_string())
-        };
-        let key_path = if session_type == "0" {
-            fields
-                .get(14)
-                .map(|s| s.trim())
-                .filter(|s| {
-                    !s.is_empty()
-                        && *s != "_Std_"
-                        && *s != "0"
-                        && *s != "1"
-                        && !crate::profiles::is_unc_path(s)
-                })
-                .map(ToString::to_string)
+        // `<default>` means MobaXterm's global default login: the profile asks for a username instead.
+        let username = Some(fields[3].trim())
+            .filter(|u| !u.is_empty() && *u != "<default>")
+            .map(ToString::to_string);
+        // SSH: key at 14, gateway at 8-10, command at 7; SFTP: key at 9 (7 is the ASCII-mode flag).
+        let ssh_session = session_type == "0";
+        let key_path = moba_key_path(fields.get(if ssh_session { 14 } else { 9 }).copied());
+        let (proxy_jump, startup_command) = if ssh_session {
+            (
+                moba_gateway(&fields),
+                fields
+                    .get(7)
+                    .map(|c| moba_unescape(c).trim().to_string())
+                    .filter(|c| !c.is_empty()),
+            )
         } else {
-            fields
-                .get(7)
-                .map(|s| s.trim())
-                .filter(|s| {
-                    !s.is_empty()
-                        && *s != "_Std_"
-                        && *s != "0"
-                        && *s != "1"
-                        && !crate::profiles::is_unc_path(s)
-                })
-                .map(ToString::to_string)
+            (None, None)
         };
         let name = if key.is_empty() {
             host.to_string()
@@ -1050,6 +1045,8 @@ pub fn parse_mobaxterm(text: &str, master_password: Option<&str>) -> Vec<Importe
                 key_path,
                 password: None,
                 protocol: Protocol::Ssh,
+                proxy_jump,
+                startup_command,
             },
             proto,
         ));
@@ -1102,6 +1099,52 @@ pub fn parse_mobaxterm(text: &str, master_password: Option<&str>) -> Vec<Importe
     }
 
     out.into_iter().map(|(h, _)| h).collect()
+}
+
+/// MobaXterm key paths store the `C` drive letter as `_CurrentDrive_`; flags (`0`/`-1`) and `_Std_` are not paths.
+fn moba_key_path(raw: Option<&str>) -> Option<String> {
+    // shortcut: always restored as C (the documented meaning); a portable MobaXterm run from another drive would need that letter.
+    let path = raw?.trim().replace("_CurrentDrive_", "C");
+    (!path.is_empty()
+        && !matches!(path.as_str(), "_Std_" | "0" | "1" | "-1")
+        && !crate::profiles::is_unc_path(&path))
+    .then_some(path)
+}
+
+/// MobaXterm text fields escape `;`, `"`, `|` and `%` with these tokens.
+fn moba_unescape(s: &str) -> String {
+    s.replace("__PTVIRG__", ";")
+        .replace("__DBLQUO__", "\"")
+        .replace("__PIPE__", "|")
+        .replace("__PERCENT__", "%")
+}
+
+/// SSH gateway lists (host 8, port 9, user 10; hops separated by `__PIPE__`) as a ProxyJump value `user@host:port,...`.
+fn moba_gateway(fields: &[&str]) -> Option<String> {
+    let list = |i: usize| -> Vec<&str> {
+        fields
+            .get(i)
+            .map_or(Vec::new(), |s| s.split("__PIPE__").map(str::trim).collect())
+    };
+    let (hosts, ports, users) = (list(8), list(9), list(10));
+    let hops: Vec<String> = hosts
+        .iter()
+        .enumerate()
+        .filter(|(_, h)| !h.is_empty())
+        .map(|(i, h)| {
+            let user = users
+                .get(i)
+                .filter(|u| !u.is_empty() && **u != "<default>")
+                .map_or(String::new(), |u| format!("{u}@"));
+            let port = ports
+                .get(i)
+                .and_then(|p| p.parse::<u16>().ok())
+                .filter(|&p| p > 0)
+                .map_or(String::new(), |p| format!(":{p}"));
+            format!("{user}{h}{port}")
+        })
+        .collect();
+    (!hops.is_empty()).then(|| hops.join(","))
 }
 
 fn percent_decode(s: &str) -> String {
@@ -1216,6 +1259,8 @@ impl PuttySession {
             key_path,
             password: None,
             protocol,
+            proxy_jump: None,
+            startup_command: None,
         })
     }
 }
@@ -1331,6 +1376,8 @@ impl WinScpSession {
             key_path,
             password,
             protocol,
+            proxy_jump: None,
+            startup_command: None,
         })
     }
 }
@@ -1594,6 +1641,8 @@ mod tests {
                 key_path: Some("/home/u/.ssh/id_ed25519".into()),
                 password: None,
                 protocol: Protocol::Ssh,
+                proxy_jump: None,
+                startup_command: None,
             }
         );
         assert_eq!(
@@ -1608,6 +1657,8 @@ mod tests {
                 key_path: None,
                 password: None,
                 protocol: Protocol::Ftp,
+                proxy_jump: None,
+                startup_command: None,
             }
         );
         assert_eq!(
@@ -1622,6 +1673,8 @@ mod tests {
                 key_path: None,
                 password: None,
                 protocol: Protocol::Ssh,
+                proxy_jump: None,
+                startup_command: None,
             }
         );
     }
@@ -1693,6 +1746,8 @@ mod tests {
                 key_path: None,
                 password: None,
                 protocol: Protocol::Ftp,
+                proxy_jump: None,
+                startup_command: None,
             }
         );
         assert_eq!(
@@ -1707,6 +1762,8 @@ mod tests {
                 key_path: None,
                 password: Some("secret".into()),
                 protocol: Protocol::Ftps,
+                proxy_jump: None,
+                startup_command: None,
             }
         );
         assert_eq!(
@@ -1721,6 +1778,8 @@ mod tests {
                 key_path: None,
                 password: Some("plainpw".into()),
                 protocol: Protocol::Ftpes,
+                proxy_jump: None,
+                startup_command: None,
             }
         );
 
@@ -1808,12 +1867,13 @@ win-rdp=#91#4%198.51.100.9%3389%Administrator%0%0#MobaFont\r\n\
 [Bookmarks_1]\r\n\
 SubRep=Staging\\DB\r\n\
 ImgNum=41\r\n\
-sftp-box=#142#7%sftp.example.com%2222%backup%%0%0%/home/u/.ssh/sftp_key#MobaFont\r\n\
+sftp-box=#140#7%sftp.example.com%2222%backup%-1%0%%-1%0%_CurrentDrive_:\\keys\\sftp.ppk%0%%1080%%%%-1#MobaFont\r\n\
+jump-app=#109#0%192.0.2.30%22%<default>%%-1%-1%sudo -i__PTVIRG__ echo __DBLQUO__a__PIPE__b__DBLQUO__%bastion.example%2222%alice%0%-1%0%_CurrentDrive_:\\Users\\alice\\id.ppk%%-1%0%0%0%%1080%%0%0%1#MobaFont\r\n\
 [Misc]\r\n\
 ignored=#109#0%ignored.example.com%22%root%\r\n";
 
         let hosts = parse_mobaxterm(ini, None);
-        assert_eq!(hosts.len(), 2);
+        assert_eq!(hosts.len(), 3);
         assert_eq!(
             hosts[0],
             ImportedHost {
@@ -1826,6 +1886,8 @@ ignored=#109#0%ignored.example.com%22%root%\r\n";
                 key_path: Some("/home/u/.ssh/prod_key".into()),
                 password: None,
                 protocol: Protocol::Ssh,
+                proxy_jump: None,
+                startup_command: None,
             }
         );
         assert_eq!(
@@ -1837,10 +1899,37 @@ ignored=#109#0%ignored.example.com%22%root%\r\n";
                 port: 2222,
                 username: Some("backup".into()),
                 auth: AuthMethod::Key,
-                key_path: Some("/home/u/.ssh/sftp_key".into()),
+                key_path: Some(r"C:\keys\sftp.ppk".into()),
                 password: None,
                 protocol: Protocol::Ssh,
+                proxy_jump: None,
+                startup_command: None,
             }
+        );
+        assert_eq!(
+            hosts[2],
+            ImportedHost {
+                name: "jump-app".into(),
+                group: Some("Staging/DB".into()),
+                host: "192.0.2.30".into(),
+                port: 22,
+                username: None,
+                auth: AuthMethod::Key,
+                key_path: Some(r"C:\Users\alice\id.ppk".into()),
+                password: None,
+                protocol: Protocol::Ssh,
+                proxy_jump: Some("alice@bastion.example:2222".into()),
+                startup_command: Some(r#"sudo -i; echo "a|b""#.into()),
+            }
+        );
+        // Multi-hop gateways keep their order; a missing user or port is left out.
+        let fields: Vec<&str> = "0%h%22%u%%-1%-1%%b1__PIPE__b2%22__PIPE__%alice__PIPE__"
+            .split('%')
+            .collect();
+        assert_eq!(moba_gateway(&fields).as_deref(), Some("alice@b1:22,b2"));
+        assert_eq!(
+            moba_gateway(&["0", "h", "22", "u", "", "", "", "", ""]),
+            None
         );
     }
 
@@ -2125,6 +2214,8 @@ End of search: 6 match(es) found.\r\n";
                 key_path: Some(r"C:\Users\alice\.ssh\prod.ppk".into()),
                 password: None,
                 protocol: Protocol::Ssh,
+                proxy_jump: None,
+                startup_command: None,
             }
         );
         assert_eq!(
@@ -2139,6 +2230,8 @@ End of search: 6 match(es) found.\r\n";
                 key_path: None,
                 password: None,
                 protocol: Protocol::Telnet,
+                proxy_jump: None,
+                startup_command: None,
             }
         );
         assert_eq!(
@@ -2153,6 +2246,8 @@ End of search: 6 match(es) found.\r\n";
                 key_path: None,
                 password: None,
                 protocol: Protocol::Ssh,
+                proxy_jump: None,
+                startup_command: None,
             }
         );
 
@@ -2239,6 +2334,8 @@ FSProtocol=7\r\n"
                 key_path: None,
                 password: Some("s3cr3t!".into()),
                 protocol: Protocol::Ssh,
+                proxy_jump: None,
+                startup_command: None,
             }
         );
         assert_eq!(
@@ -2253,6 +2350,8 @@ FSProtocol=7\r\n"
                 key_path: Some(r"C:\Users\alice\.ssh\id.ppk".into()),
                 password: None,
                 protocol: Protocol::Ssh,
+                proxy_jump: None,
+                startup_command: None,
             }
         );
         assert_eq!(
@@ -2267,6 +2366,8 @@ FSProtocol=7\r\n"
                 key_path: None,
                 password: None,
                 protocol: Protocol::Ftp,
+                proxy_jump: None,
+                startup_command: None,
             }
         );
         assert_eq!(
@@ -2281,6 +2382,8 @@ FSProtocol=7\r\n"
                 key_path: None,
                 password: Some("tls-pass".into()),
                 protocol: Protocol::Ftps,
+                proxy_jump: None,
+                startup_command: None,
             }
         );
         assert_eq!(
@@ -2295,6 +2398,8 @@ FSProtocol=7\r\n"
                 key_path: None,
                 password: None,
                 protocol: Protocol::Ftpes,
+                proxy_jump: None,
+                startup_command: None,
             }
         );
 

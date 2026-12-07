@@ -128,6 +128,7 @@ describe("SshConfigImport", () => {
           auth: "key",
           keyPath: "~/.ssh/id_ed25519",
           jumpProfileId: null,
+          startupCommand: null,
         },
       },
       {
@@ -142,6 +143,7 @@ describe("SshConfigImport", () => {
           auth: "agent",
           keyPath: null,
           jumpProfileId: null,
+          startupCommand: null,
         },
       },
     ]);
@@ -390,6 +392,7 @@ describe("SshConfigImport", () => {
           auth: "password",
           keyPath: null,
           jumpProfileId: null,
+          startupCommand: null,
         },
       },
       {
@@ -404,6 +407,7 @@ describe("SshConfigImport", () => {
           auth: "key",
           keyPath: "/home/u/.ssh/id_ed25519",
           jumpProfileId: null,
+          startupCommand: null,
         },
       },
     ]);
@@ -457,6 +461,7 @@ describe("SshConfigImport", () => {
           auth: "password",
           keyPath: null,
           jumpProfileId: null,
+          startupCommand: null,
         },
       },
     ]);
@@ -503,6 +508,7 @@ describe("SshConfigImport", () => {
           auth: "password",
           keyPath: null,
           jumpProfileId: null,
+          startupCommand: null,
         },
       },
     ]);
@@ -551,6 +557,33 @@ describe("SshConfigImport", () => {
       await flush();
       expect(m.called("import_mobaxterm")).toBe(false);
       expect(within(dialog()).getByText(/Choose a MobaXterm/)).toBeTruthy();
+    });
+
+    const gw = { ...mobaHost, name: "app", proxyJump: "alice@bastion.example:2222", startupCommand: "sudo -i" };
+    const startupOptIn = () => screen.getByRole("checkbox", { name: /Import startup commands/ }) as HTMLInputElement;
+
+    it("shows the gateway and startup command; the command is not saved without opting in", async () => {
+      vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
+      const { m } = await setup({ import_mobaxterm: () => [gw] });
+      await fireEvent.click(mobaTab());
+      await flush();
+      expect(within(rowOf("app")).getByText("ProxyJump (alice@bastion.example:2222) not imported: no matching session")).toBeTruthy();
+      expect(within(rowOf("app")).getByText("sudo -i")).toBeTruthy();
+      expect(startupOptIn().checked).toBe(false);
+      await fireEvent.click(importBtn());
+      await flush();
+      expect((m.argsOf("profile_save")[0].profile as Profile).startupCommand).toBeNull();
+    });
+
+    it("saves the startup command after opting in", async () => {
+      vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
+      const { m } = await setup({ import_mobaxterm: () => [gw] });
+      await fireEvent.click(mobaTab());
+      await flush();
+      await fireEvent.click(startupOptIn());
+      await fireEvent.click(importBtn());
+      await flush();
+      expect((m.argsOf("profile_save")[0].profile as Profile).startupCommand).toBe("sudo -i");
     });
 
     it("shows a different message than the initial state when the chosen file has no sessions", async () => {

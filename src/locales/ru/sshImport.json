@@ -60,5 +60,7 @@
   "sshImport.secretFailed": "Сеанс сохранён, но пароль сохранить не удалось: {error}",
   "sshImport.secretsFailed": {
     "other": "Не удалось сохранить пароль (сеансов: {count}). Введите его в редакторе сеанса."
-  }
+  },
+  "sshImport.importStartupCommands": "Импортировать команды запуска (выполняются автоматически после каждого подключения)",
+  "sshImport.startupCommandRow": "Команда запуска:"
 }

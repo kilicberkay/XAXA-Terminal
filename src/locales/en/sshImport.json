@@ -55,5 +55,7 @@
   "sshImport.secretsFailed": {
     "one": "Password couldn't be saved for {count} session. Enter it in the session editor.",
     "other": "Passwords couldn't be saved for {count} sessions. Enter them in the session editor."
-  }
+  },
+  "sshImport.importStartupCommands": "Import startup commands (they run automatically after each connection)",
+  "sshImport.startupCommandRow": "Startup command:"
 }

@@ -55,5 +55,7 @@
   "sshImport.secretsFailed": {
     "one": "Passwort für {count} Sitzung konnte nicht gespeichert werden. Bitte im Sitzungseditor eingeben.",
     "other": "Passwörter für {count} Sitzungen konnten nicht gespeichert werden. Bitte im Sitzungseditor eingeben."
-  }
+  },
+  "sshImport.importStartupCommands": "Startbefehle importieren (sie werden nach jeder Verbindung automatisch ausgeführt)",
+  "sshImport.startupCommandRow": "Startbefehl:"
 }
