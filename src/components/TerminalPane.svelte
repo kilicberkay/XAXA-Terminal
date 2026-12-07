@@ -261,6 +261,7 @@
   let gen = 0;
   // On Linux (WebKitGTK) middle click already pastes the primary selection via a native paste event
   const isLinux = typeof navigator !== "undefined" && /Linux/i.test(navigator.userAgent) && !/Android/i.test(navigator.userAgent);
+  const isWindows = typeof navigator !== "undefined" && /Windows/i.test(navigator.userAgent);
 
   const multi = $derived(app.multiExec && pane.joined);
   const focused = $derived(tab.focusedPane === pane.id);
@@ -830,6 +831,10 @@
       else write(b);
     };
     const src = pane.source;
+    // Local shells on Windows run in ConPTY, which adds empty rows when the window grows instead of pulling scrollback back.
+    // The bundled conpty.dll reflows, so a build >= 21376 keeps xterm's reflow on. SSH/serial/telnet are not ConPTY.
+    const local = src ? src.kind === "local" : tab.kind === "local";
+    t.options.windowsPty = isWindows && local ? { backend: "conpty", buildNumber: 22621 } : {};
     const size = { cols: t.cols, rows: t.rows };
     try {
       id =

@@ -136,6 +136,22 @@ describe("TerminalPane — input and output", () => {
     expect(term.text()).toContain("héllo wörld");
   });
 
+  it("on Windows a local shell tells xterm it runs in ConPTY; an SSH shell does not", async () => {
+    vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 (Windows NT 10.0; Win64; x64)");
+    const { term } = await mountLocal();
+    expect(term.options.windowsPty).toEqual({ backend: "conpty", buildNumber: 22621 });
+    cleanup();
+    resetFakes();
+    const { term: ssh } = await mountSsh(() => undefined);
+    expect(ssh.options.windowsPty).toEqual({});
+  });
+
+  it("outside Windows a local shell gets no ConPTY hint", async () => {
+    vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 (X11; Linux x86_64)");
+    const { term } = await mountLocal();
+    expect(term.options.windowsPty).toEqual({});
+  });
+
   it("flow control: bytes are reported with term_ack in 128 KiB steps as xterm processes them", async () => {
     const { ipc, term, outputs } = await mountLocal({ term_ack: () => undefined });
     const chunk = new Uint8Array(64 * 1024).buffer as ArrayBuffer;
