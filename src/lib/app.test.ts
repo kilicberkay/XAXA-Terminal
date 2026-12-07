@@ -1,4 +1,4 @@
-// app.svelte.ts: kasa, profiller, sekmeler, bölmeler, çoklu komut, oturum kaydı ve bağlantı yaşam döngüsü
+// app.svelte.ts: vault, profiles, tabs, panes, broadcast input, session recording and connection lifecycle
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearMocks } from "@tauri-apps/api/mocks";
 import type { ConnectResult, Profile } from "./api";
@@ -10,7 +10,7 @@ let a: AppCtx;
 
 const prof = (id: string, extra: Partial<Profile> = {}): Profile => ({
   id,
-  name: `Sunucu ${id}`,
+  name: `server-${id}`,
   group: null,
   host: `${id}.example`,
   port: 22,
@@ -37,14 +37,14 @@ afterEach(async () => {
 
 const tab = (i = -1) => a.app.tabs.at(i)!;
 const lastToast = () => a.toasts.at(-1);
-/** connected dönen bir SSH sekmesi açar */
+/** Opens an SSH tab that returns connected */
 async function sshTab(p = prof("p1"), connId = "c1") {
   a.io.handlers.ssh_connect = () => ({ status: "connected", connId });
   await a.openProfile(p, "ssh");
   return tab();
 }
 
-describe("kasa", () => {
+describe("vault", () => {
   it.each([
     [{ exists: false, unlocked: false, legacyProfiles: true }, "setup", true],
     [{ exists: true, unlocked: false, legacyProfiles: false }, "locked", false],
@@ -56,7 +56,7 @@ describe("kasa", () => {
     expect(a.io.of("profiles_list")).toEqual([]);
   });
 
-  it("initVault: açık kasada profiller ve komutlar yüklenir", async () => {
+  it("initVault: profiles and snippets load in an unlocked vault", async () => {
     a.io.handlers.vault_status = () => ({ exists: true, unlocked: true, legacyProfiles: false });
     a.io.handlers.profiles_list = () => [prof("p1")];
     a.io.handlers.snippets_get = () => [{ id: "s", name: "n", command: "ls", execute: false }];
@@ -66,7 +66,7 @@ describe("kasa", () => {
     expect(a.app.snippets).toHaveLength(1);
   });
 
-  it("hatırla: açılışta anahtarlıkla açılır; anahtar geçersizse işaret kalkar ve kilit ekranı kalır", async () => {
+  it("remember: unlocks with the keychain on startup; if the key is invalid the flag clears and the lock screen stays", async () => {
     a.io.handlers.vault_remember = () => undefined;
     await a.setRemember(true);
     expect(a.io.of("vault_remember")).toEqual([{ enabled: true }]);
@@ -77,14 +77,14 @@ describe("kasa", () => {
     await a.initVault();
     expect(a.app.vault).toBe("unlocked");
 
-    // Oturum içinde kilitlenince anahtarlıkla otomatik açılmaz: ana parola gerekir
+    // After a lock within the session the keychain doesn't unlock automatically: the master password is required
     a.vaultLocked();
     expect(a.remember.lockedInSession).toBe(true);
     await a.initVault();
     expect(a.app.vault).toBe("locked");
     expect(a.io.of("vault_unlock_remembered")).toHaveLength(1);
 
-    a.remember.lockedInSession = false; // yeni uygulama açılışı gibi
+    a.remember.lockedInSession = false; // like a fresh app start
     a.io.handlers.vault_unlock_remembered = () => Promise.reject("err.vault.rememberStale");
     await a.initVault();
     expect(a.app.vault).toBe("locked");
@@ -92,7 +92,7 @@ describe("kasa", () => {
     expect(localStorage.getItem("xaxa.vaultRemembered")).toBeNull();
     expect(a.io.of("vault_unlock_remembered")).toHaveLength(2);
 
-    // İşaret yokken denenmez; anahtarlık geçici hata verirse işaret kalır
+    // Not tried without the flag; if the keychain has a temporary error the flag stays
     await a.initVault();
     expect(a.io.of("vault_unlock_remembered")).toHaveLength(2);
     await a.setRemember(true);
@@ -101,7 +101,7 @@ describe("kasa", () => {
     expect(a.remember.on).toBe(true);
   });
 
-  it("resetVault hatırlama işaretini kaldırır", async () => {
+  it("resetVault clears the remember flag", async () => {
     a.io.handlers.vault_remember = () => undefined;
     a.io.handlers.vault_reset = () => undefined;
     await a.setRemember(true);
@@ -109,17 +109,17 @@ describe("kasa", () => {
     expect(a.remember.on).toBe(false);
   });
 
-  it("initVault: durum alınamazsa hata metni gösterilir, yeniden denemede temizlenir", async () => {
-    a.io.handlers.vault_status = () => Promise.reject("IPC yok");
+  it("initVault: if the status can't be read the error text shows, cleared on retry", async () => {
+    a.io.handlers.vault_status = () => Promise.reject("no IPC");
     await a.initVault();
-    expect(a.app.vaultError).toBe("IPC yok");
+    expect(a.app.vaultError).toBe("no IPC");
     expect(a.app.vault).toBe("loading");
     a.io.handlers.vault_status = () => ({ exists: false, unlocked: false, legacyProfiles: false });
     await a.initVault();
     expect(a.app.vaultError).toBeNull();
   });
 
-  it("lockVault: kilitler, profil ve komutları bellekten siler; açık sekmeler sürer", async () => {
+  it("lockVault: locks, removes profiles and snippets from memory; open tabs keep running", async () => {
     await a.vaultOpened();
     a.app.profiles = [prof("p1")];
     a.app.snippets = [{ id: "s", name: "n", command: "ls", execute: false }];
@@ -133,19 +133,19 @@ describe("kasa", () => {
     expect(a.app.tabs).toHaveLength(1);
   });
 
-  it("lockVault: hata bildirilir, kasa açık kalır; kilitliyken komut gönderilmez", async () => {
+  it("lockVault: an error is reported, the vault stays unlocked; no command is sent while locked", async () => {
     await a.vaultOpened();
-    a.io.handlers.vault_lock = () => Promise.reject("meşgul");
+    a.io.handlers.vault_lock = () => Promise.reject("busy");
     a.lockVault();
     await settle();
     expect(a.app.vault).toBe("unlocked");
-    expect(lastToast()).toMatchObject({ kind: "error", message: "Kasa kilitlenemedi: meşgul" });
+    expect(lastToast()).toMatchObject({ kind: "error", message: "Couldn't lock the vault: busy" });
     a.app.vault = "locked";
     a.lockVault();
     expect(a.io.of("vault_lock")).toHaveLength(1);
   });
 
-  it("vaultLocked: profil düzenleyici, ayarlar ve bağlantı soruları kapanır; kilitliyken soru açılmaz", async () => {
+  it("vaultLocked: profile editor, settings and connection prompts close; no prompt opens while locked", async () => {
     await a.vaultOpened();
     a.app.editor = { profile: prof("p1") };
     a.app.settingsOpen = true;
@@ -158,14 +158,14 @@ describe("kasa", () => {
     expect(a.app.settingsOpen).toBe(false);
     expect(a.prompt.current).toBeNull();
     expect(await pending).toBeNull();
-    // Kilitliyken gelen yeni soru hiç gösterilmez
+    // A new prompt arriving while locked is never shown
     const again = a.connectSsh({ host: "h", port: 22, username: "u", auth: "password" } as never, "u@h");
     await settle();
     expect(a.prompt.current).toBeNull();
     expect(await again).toBeNull();
   });
 
-  it("vaultLocked olayı yalnızca açık kasada işlenir", () => {
+  it("the vaultLocked event is handled only with an unlocked vault", () => {
     a.app.vault = "setup";
     a.app.profiles = [prof("p1")];
     a.vaultLocked();
@@ -173,7 +173,7 @@ describe("kasa", () => {
     expect(a.app.profiles).toHaveLength(1);
   });
 
-  it("kilit açılınca kilitlemeden önceki odak geri gelir", async () => {
+  it("after unlocking, the focus from before the lock comes back", async () => {
     const input = document.createElement("input");
     document.body.append(input);
     await a.vaultOpened();
@@ -186,7 +186,7 @@ describe("kasa", () => {
     input.remove();
   });
 
-  it("resetVault: her şeyi temizler ve kurulum ekranına döner", async () => {
+  it("resetVault: clears everything and returns to the setup screen", async () => {
     await a.vaultOpened();
     await sshTab();
     Object.assign(a.app, { settingsOpen: true, editor: { profile: null }, legacyProfiles: true, profiles: [prof("p1")] });
@@ -194,41 +194,41 @@ describe("kasa", () => {
     expect(a.io.of("vault_reset")).toHaveLength(1);
     expect(a.app).toMatchObject({ vault: "setup", profiles: [], snippets: [], recent: [], settingsOpen: false, editor: null, legacyProfiles: false });
     expect(localStorage.getItem("xaxa.recent")).toBeNull();
-    expect(a.app.tabs).toHaveLength(1); // açık oturumlar sürer
+    expect(a.app.tabs).toHaveLength(1); // open sessions keep running
   });
 
-  it("resetVault hatası fırlatılır, durum değişmez", async () => {
+  it("a resetVault error is thrown, the state doesn't change", async () => {
     await a.vaultOpened();
     a.app.profiles = [prof("p1")];
-    a.io.handlers.vault_reset = () => Promise.reject("izin yok");
-    await expect(a.resetVault()).rejects.toBe("izin yok");
+    a.io.handlers.vault_reset = () => Promise.reject("permission denied");
+    await expect(a.resetVault()).rejects.toBe("permission denied");
     expect(a.app.vault).toBe("unlocked");
     expect(a.app.profiles).toHaveLength(1);
   });
 });
 
-describe("profiller, kabuklar, komutlar", () => {
-  it("loadProfiles / loadShells hatası listeyi boşaltır ve bildirir", async () => {
+describe("profiles, shells, snippets", () => {
+  it("a loadProfiles / loadShells error empties the list and is reported", async () => {
     a.app.profiles = [prof("p1")];
-    a.io.handlers.profiles_list = () => Promise.reject("kilitli");
+    a.io.handlers.profiles_list = () => Promise.reject("locked");
     await a.loadProfiles();
     expect(a.app.profiles).toEqual([]);
-    expect(lastToast()?.message).toBe("Oturumlar yüklenemedi: kilitli");
+    expect(lastToast()?.message).toBe("Couldn't load sessions: locked");
 
     a.io.handlers.local_shells = () => [{ id: "/bin/bash", name: "bash", path: "/bin/bash", args: [] }];
     await a.loadShells();
     expect(a.app.shells).toEqual([{ id: "/bin/bash", name: "bash", path: "/bin/bash", args: [] }]);
-    a.io.handlers.local_shells = () => Promise.reject("yok");
+    a.io.handlers.local_shells = () => Promise.reject("missing");
     await a.loadShells();
     expect(a.app.shells).toEqual([]);
-    expect(lastToast()?.message).toBe("Yerel kabuklar alınamadı: yok");
+    expect(lastToast()?.message).toBe("Couldn't get local shells: missing");
   });
 
   const s1 = { id: "1", name: "a", command: "ls", execute: false };
   const s2 = { id: "2", name: "b", command: "df", execute: true };
 
-  it("eski localStorage komutları kasaya bir kez taşınır ve silinir", async () => {
-    localStorage.setItem(LEGACY_SNIPPETS_KEY, JSON.stringify([{ ...s1, name: "eski" }, s2]));
+  it("old localStorage snippets are moved into the vault once and deleted", async () => {
+    localStorage.setItem(LEGACY_SNIPPETS_KEY, JSON.stringify([{ ...s1, name: "old" }, s2]));
     a.io.handlers.snippets_get = () => [s1];
     await a.loadSnippets();
     expect(a.io.of("snippets_set")).toEqual([{ snippets: [s1, s2] }]);
@@ -238,27 +238,27 @@ describe("profiller, kabuklar, komutlar", () => {
     expect(a.io.of("snippets_set")).toHaveLength(1);
   });
 
-  it("taşıma kaydedilemezse eski kayıt korunur", async () => {
+  it("if the migration can't be saved, the old record is kept", async () => {
     localStorage.setItem(LEGACY_SNIPPETS_KEY, JSON.stringify([s2]));
     a.io.handlers.snippets_get = () => [s1];
     a.io.handlers.snippets_set = () => Promise.reject("disk");
     await a.loadSnippets();
     expect(a.app.snippets).toEqual([s1]);
     expect(localStorage.getItem(LEGACY_SNIPPETS_KEY)).not.toBeNull();
-    expect(lastToast()?.message).toBe("Komutlar kaydedilemedi: disk");
+    expect(lastToast()?.message).toBe("Couldn't save snippets: disk");
   });
 
-  it("komutlar okunamazsa liste boşalır, taşıma denenmez", async () => {
+  it("if snippets can't be read the list empties, no migration is attempted", async () => {
     localStorage.setItem(LEGACY_SNIPPETS_KEY, JSON.stringify([s2]));
     a.app.snippets = [s1];
-    a.io.handlers.snippets_get = () => Promise.reject("kilitli");
+    a.io.handlers.snippets_get = () => Promise.reject("locked");
     await a.loadSnippets();
     expect(a.app.snippets).toEqual([]);
     expect(a.io.of("snippets_set")).toEqual([]);
-    expect(lastToast()?.message).toBe("Komutlar yüklenemedi: kilitli");
+    expect(lastToast()?.message).toBe("Couldn't load snippets: locked");
   });
 
-  it("saveSnippets başarıda listeyi günceller, hatada korur", async () => {
+  it("saveSnippets updates the list on success, keeps it on error", async () => {
     expect(await a.saveSnippets([s1])).toBe(true);
     expect(a.app.snippets).toEqual([s1]);
     a.io.handlers.snippets_set = () => Promise.reject("x");
@@ -267,19 +267,19 @@ describe("profiller, kabuklar, komutlar", () => {
   });
 });
 
-describe("son kullanılanlar", () => {
+describe("recently used", () => {
   it.each([
     ['["a", 1, "b", null]', ["a", "b"]],
-    ["{bozuk", []],
+    ["{corrupt", []],
     ['{"a":1}', []],
     ["null", []],
-  ])("kayıt %s → %j", async (raw, expected) => {
+  ])("record %s → %j", async (raw, expected) => {
     localStorage.setItem("xaxa.recent", raw);
     a = await loadApp();
     expect(a.app.recent).toEqual(expected);
   });
 
-  it("açılan profil başa alınır, tekrar etmez, en fazla 8; forgetRecent siler", async () => {
+  it("an opened profile moves to the front, no duplicates, at most 8; forgetRecent removes", async () => {
     a.io.handlers.ssh_connect = () => ({ status: "connected", connId: "c" });
     for (let i = 1; i <= 9; i++) await a.openProfile(prof(`p${i}`), "ssh");
     await a.openProfile(prof("p5"), "ssh");
@@ -291,10 +291,10 @@ describe("son kullanılanlar", () => {
   });
 });
 
-describe("sekmeler", () => {
-  it("openLocal: varsayılan ve seçilen kabuk; tek bölme, etkin sekme olur", () => {
+describe("tabs", () => {
+  it("openLocal: default and selected shell; one pane, becomes the active tab", () => {
     a.openLocal(null);
-    expect(tab()).toMatchObject({ kind: "local", title: "Yerel terminal", shell: null, layout: { cols: 1, rows: 1 }, sidePanel: true, follow: true });
+    expect(tab()).toMatchObject({ kind: "local", title: "Local terminal", shell: null, layout: { cols: 1, rows: 1 }, sidePanel: true, follow: true });
     expect(tab().panes).toHaveLength(1);
     expect(tab().focusedPane).toBe(tab().panes[0].id);
     a.openLocal({ id: "/bin/zsh", name: "zsh", path: "/bin/zsh", args: [] });
@@ -304,30 +304,30 @@ describe("sekmeler", () => {
     expect(a.activeTab()).toBe(tab());
   });
 
-  it("openLocal(null) ayardaki varsayılan kabuğu kullanır; kabuk artık yoksa arka uca bırakır", () => {
+  it("openLocal(null) uses the default shell from settings; leaves it to the backend if the shell no longer exists", () => {
     const ubuntu = { id: "wsl:Ubuntu 24.04", name: "Ubuntu 24.04", path: "C:\\Windows\\System32\\wsl.exe", args: ["-d", "Ubuntu 24.04"] };
     a.app.shells = [{ id: "/bin/bash", name: "bash", path: "/bin/bash", args: [] }, ubuntu];
     a.settings.defaultShell = "wsl:Ubuntu 24.04";
     a.openLocal(null);
     expect(tab()).toMatchObject({ title: "Ubuntu 24.04", shell: "wsl:Ubuntu 24.04" });
-    a.settings.defaultShell = "wsl:Silinmis";
+    a.settings.defaultShell = "wsl:Deleted";
     a.openLocal(null);
-    expect(tab()).toMatchObject({ title: "Yerel terminal", shell: null });
+    expect(tab()).toMatchObject({ title: "Local terminal", shell: null });
     a.settings.defaultShell = "";
     a.app.shells = [];
   });
 
-  it("openForwards tektir: ikinci çağrı mevcut sekmeyi etkinleştirir", () => {
+  it("openForwards is a singleton: a second call activates the existing tab", () => {
     a.openForwards();
     const id = tab().id;
-    expect(tab()).toMatchObject({ kind: "forwards", title: "Port yönlendirme", panes: [], focusedPane: "" });
+    expect(tab()).toMatchObject({ kind: "forwards", title: "Port forwarding", panes: [], focusedPane: "" });
     a.openLocal(null);
     a.openForwards();
     expect(a.app.tabs).toHaveLength(2);
     expect(a.app.activeId).toBe(id);
   });
 
-  it("closeTab: etkin sekme kapanınca aynı konumdaki (yoksa sondaki) sekme etkinleşir", () => {
+  it("closeTab: when the active tab closes, the tab at the same position (else the last) becomes active", () => {
     for (let i = 0; i < 3; i++) a.openLocal(null);
     const [x, y, z] = a.app.order;
     a.app.activeId = y;
@@ -335,14 +335,14 @@ describe("sekmeler", () => {
     expect(a.app.activeId).toBe(z);
     a.closeTab(z);
     expect(a.app.activeId).toBe(x);
-    a.closeTab("yok");
+    a.closeTab("missing");
     expect(a.app.order).toEqual([x]);
     a.closeTab(x);
     expect(a.app.activeId).toBeNull();
     expect(a.app.tabs).toEqual([]);
   });
 
-  it("closeTab: etkin olmayan sekme kapanınca etkin sekme değişmez", () => {
+  it("closeTab: closing an inactive tab doesn't change the active tab", () => {
     a.openLocal(null);
     a.openLocal(null);
     const [x, y] = a.app.order;
@@ -350,7 +350,7 @@ describe("sekmeler", () => {
     expect(a.app.activeId).toBe(y);
   });
 
-  it("cycleTab görünen sırada iki yönde döner; sekme yoksa etkisiz", () => {
+  it("cycleTab cycles both ways in visible order; no effect without tabs", () => {
     a.cycleTab(1);
     expect(a.app.activeId).toBeNull();
     for (let i = 0; i < 3; i++) a.openLocal(null);
@@ -364,14 +364,14 @@ describe("sekmeler", () => {
     expect(a.app.activeId).toBe(x);
   });
 
-  it("etkin sekme yokken geri yön son sekmeye gider", () => {
+  it("without an active tab, backward goes to the last tab", () => {
     for (let i = 0; i < 3; i++) a.openLocal(null);
     a.app.activeId = null;
     a.cycleTab(-1);
     expect(a.app.activeId).toBe(a.app.order[2]);
   });
 
-  it("moveTab yalnızca görünen sırayı değiştirir", () => {
+  it("moveTab changes only the visible order", () => {
     for (let i = 0; i < 3; i++) a.openLocal(null);
     const ids = [...a.app.order];
     a.moveTab(0, 2);
@@ -399,7 +399,7 @@ describe("sekmeler", () => {
     expect(a.tabStatus(ssh)).toBe("closed");
   });
 
-  it("takip tercihi yeni sekmelere taşınır", () => {
+  it("the follow preference carries over to new tabs", () => {
     a.openLocal(null);
     a.toggleFollow(tab());
     expect(tab().follow).toBe(false);
@@ -410,7 +410,7 @@ describe("sekmeler", () => {
     expect(localStorage.getItem("xaxa.follow")).toBe("1");
   });
 
-  it("küçük durum yardımcıları", async () => {
+  it("small state helpers", async () => {
     a.openLocal(null);
     const t = tab();
     const p = t.panes[0];
@@ -425,10 +425,10 @@ describe("sekmeler", () => {
     expect(t).toMatchObject({ sidePanel: false, offerSave: false });
 
     // renameTab, focusAdjacentPane, bell, closeAllTabs
-    a.renameTab(t.id, "  Üretim  ");
-    expect(t.title).toBe("Üretim");
+    a.renameTab(t.id, "  Production  ");
+    expect(t.title).toBe("Production");
     a.renameTab(t.id, "   ");
-    expect(t.title).toBe("Üretim");
+    expect(t.title).toBe("Production");
 
     a.splitPane(t);
     const [p1, p2] = t.panes;
@@ -452,8 +452,8 @@ describe("sekmeler", () => {
   });
 });
 
-describe("bölmeler", () => {
-  it("splitPane: yön, odak; sıra 4'te dolunca ızgaraya geçer; en fazla 9 bölme", () => {
+describe("panes", () => {
+  it("splitPane: direction, focus; switches to a grid when a row of 4 is full; at most 9 panes", () => {
     a.openLocal(null);
     const t = tab();
     a.splitPane(t, "col");
@@ -470,11 +470,11 @@ describe("bölmeler", () => {
     expect(t.layout).toEqual({ cols: 3, rows: 3 });
     a.splitPane(t);
     expect(t.panes).toHaveLength(9);
-    expect(lastToast()?.message).toBe("En fazla 9 bölme açılabilir");
+    expect(lastToast()?.message).toBe("You can open up to 9 panes");
     expect(new Set(t.panes.map((p) => p.id)).size).toBe(9);
   });
 
-  it("splitPane: yan yana düzende alt alta bölmek ana bölmeli ızgaraya geçer", () => {
+  it("splitPane: splitting vertically in a side-by-side layout switches to the main-pane grid", () => {
     a.openLocal(null);
     const t = tab();
     a.splitPane(t, "row");
@@ -485,7 +485,7 @@ describe("bölmeler", () => {
     expect(t.layout).toEqual({ cols: 2, rows: 2 });
   });
 
-  it("setLayout: eksik bölmeleri açar, odaklı bölmeyi seçilen hücreye taşır; küçük düzen gizler, büyük geri getirir", () => {
+  it("setLayout: opens missing panes, moves the focused pane to the chosen cell; a smaller layout hides, a larger brings back", () => {
     a.openLocal(null);
     const t = tab();
     const first = t.panes[0].id;
@@ -497,21 +497,21 @@ describe("bölmeler", () => {
     expect(t.sizes).toBeNull();
     a.setLayout(t, { cols: 3, rows: 3 });
     expect(t.panes).toHaveLength(9);
-    expect(t.panes[2].id).toBe(first); // hücre verilmezse yer değişmez
+    expect(t.panes[2].id).toBe(first); // without a cell the position doesn't change
     const order = t.panes.map((p) => p.id);
     t.focusedPane = order[7];
     a.setLayout(t, { cols: 1, rows: 1 });
     expect(t.layout).toEqual({ cols: 1, rows: 1 });
-    expect(t.panes).toHaveLength(9); // hiçbiri kapanmadı
-    expect(t.panes[0].id).toBe(order[7]); // odaklı bölme görünür kaldı
+    expect(t.panes).toHaveLength(9); // none closed
+    expect(t.panes[0].id).toBe(order[7]); // the focused pane stayed visible
     expect(a.hiddenPanes(t)).toHaveLength(8);
     expect(a.visibleCount(t)).toBe(1);
     a.setLayout(t, { cols: 3, rows: 3 });
-    expect(t.panes).toHaveLength(9); // gizliler geri geldi, yeni kabuk açılmadı
+    expect(t.panes).toHaveLength(9); // hidden ones came back, no new shell opened
     expect(a.hiddenPanes(t)).toEqual([]);
   });
 
-  it("showPane: gizli bölme odaklı hücreye gelir, odaklı olan gizlenir", () => {
+  it("showPane: a hidden pane comes to the focused cell, the focused one is hidden", () => {
     a.openLocal(null);
     const t = tab();
     a.setLayout(t, { cols: 2, rows: 2 });
@@ -521,19 +521,19 @@ describe("bölmeler", () => {
     a.showPane(t, p4);
     expect(t.panes.map((p) => p.id)).toEqual([p1.id, p4.id, p3.id, p2.id]);
     expect(t.focusedPane).toBe(p4.id);
-    a.showPane(t, p1); // zaten görünür: yalnızca odaklanır
+    a.showPane(t, p1); // already visible: only focuses
     expect(t.focusedPane).toBe(p1.id);
     expect(t.panes[0]).toBe(p1);
   });
 
-  it("closeHiddenPanes: onay ister; iptalde dokunmaz, onayda yalnızca gizlileri kapatır", async () => {
+  it("closeHiddenPanes: asks for confirmation; untouched on cancel, closes only hidden ones on confirm", async () => {
     a.openLocal(null);
     const t = tab();
     a.setLayout(t, { cols: 2, rows: 2 });
     a.setLayout(t, { cols: 2, rows: 1 });
     const visible = t.panes.slice(0, 2).map((p) => p.id);
     let run = a.closeHiddenPanes(t);
-    expect(a.prompt.current).toMatchObject({ type: "confirm", body: "Gizli terminal sayısı: 2. İçlerinde çalışan komutlar sonlanır." });
+    expect(a.prompt.current).toMatchObject({ type: "confirm", body: "Hidden terminals: 2. Commands running in them will stop." });
     a.answer(a.prompt.current!, false);
     await run;
     expect(t.panes).toHaveLength(4);
@@ -542,11 +542,11 @@ describe("bölmeler", () => {
     await run;
     expect(t.panes.map((p) => p.id)).toEqual(visible);
     expect(t.layout).toEqual({ cols: 2, rows: 1 });
-    await a.closeHiddenPanes(t); // gizli yoksa sormaz
+    await a.closeHiddenPanes(t); // doesn't ask without hidden panes
     expect(a.prompt.current).toBeNull();
   });
 
-  it("gizli bölme varken: kapatılan görünür bölmenin yerine sıradaki gelir; yeni bölme gizlilerin önüne yerleşir", () => {
+  it("with hidden panes: the next one replaces a closed visible pane; a new pane goes before the hidden ones", () => {
     a.openLocal(null);
     const t = tab();
     a.setLayout(t, { cols: 2, rows: 2 });
@@ -559,10 +559,10 @@ describe("bölmeler", () => {
     a.splitPane(t, "row");
     expect(t.layout).toEqual({ cols: 2, rows: 1 });
     expect(t.panes).toHaveLength(4);
-    expect(t.panes[1].id).toBe(t.focusedPane); // yeni bölme görünür hücrede
+    expect(t.panes[1].id).toBe(t.focusedPane); // the new pane is in a visible cell
   });
 
-  it("focusAdjacentPane gizli bölmelere geçmez", () => {
+  it("focusAdjacentPane doesn't move to hidden panes", () => {
     a.openLocal(null);
     const t = tab();
     a.setLayout(t, { cols: 2, rows: 2 });
@@ -573,7 +573,7 @@ describe("bölmeler", () => {
     expect(t.focusedPane).toBe(p1.id);
   });
 
-  it("setLayout: kopuk SSH'de yeni bölme açılmaz", async () => {
+  it("setLayout: no new pane opens on a disconnected SSH", async () => {
     const ssh = await sshTab();
     a.app.connections.c1.status = "closed";
     a.setLayout(ssh, { cols: 2, rows: 2 });
@@ -581,14 +581,14 @@ describe("bölmeler", () => {
     expect(ssh.layout).toEqual({ cols: 1, rows: 1 });
   });
 
-  it("closePane: boş kalan satır ve sütunlar atılır; ızgarada tek boş hücre kalabilir", () => {
+  it("closePane: empty rows and columns are dropped; one empty cell may remain in a grid", () => {
     a.openLocal(null);
     const t = tab();
     a.setLayout(t, { cols: 3, rows: 3 });
     for (let i = 0; i < 3; i++) a.closePane(t, t.panes[8 - i].id);
     expect(t.layout).toEqual({ cols: 3, rows: 2 });
     a.closePane(t, t.panes[0].id);
-    expect(t.layout).toEqual({ cols: 3, rows: 2 }); // 5 bölme, bir boş hücre
+    expect(t.layout).toEqual({ cols: 3, rows: 2 }); // 5 panes, one empty cell
     a.closePane(t, t.panes[0].id);
     a.closePane(t, t.panes[0].id);
     expect(t.layout).toEqual({ cols: 3, rows: 1 });
@@ -604,7 +604,7 @@ describe("bölmeler", () => {
     expect(t.layout).toEqual({ cols: 2, rows: 1 });
   });
 
-  it("focusAdjacentPane: ızgarada dikey geçiş bir satır atlar", () => {
+  it("focusAdjacentPane: vertical moves in a grid skip a row", () => {
     a.openLocal(null);
     const t = tab();
     a.setLayout(t, { cols: 2, rows: 2 });
@@ -618,7 +618,7 @@ describe("bölmeler", () => {
     expect(t.focusedPane).toBe(ids[1]);
   });
 
-  it("splitPane: SFTP/forwards etkisiz; kopuk SSH bölünemez", async () => {
+  it("splitPane: no effect for SFTP/forwards; a disconnected SSH can't be split", async () => {
     a.openForwards();
     a.splitPane(tab());
     expect(tab().panes).toEqual([]);
@@ -626,13 +626,13 @@ describe("bölmeler", () => {
     a.app.connections.c1.status = "closed";
     a.splitPane(ssh);
     expect(ssh.panes).toHaveLength(1);
-    expect(lastToast()?.message).toBe("Bölmek için bağlantı açık olmalı");
+    expect(lastToast()?.message).toBe("The connection must be open to split");
     a.app.connections.c1.status = "connected";
     a.splitPane(ssh);
     expect(ssh.panes).toHaveLength(2);
   });
 
-  it("closePane: odaktaki kapanırsa ilk bölme odaklanır; son bölme sekmeyi kapatır", () => {
+  it("closePane: if the focused one closes the first pane gets focus; the last pane closes the tab", () => {
     a.openLocal(null);
     const t = tab();
     a.splitPane(t);
@@ -646,7 +646,7 @@ describe("bölmeler", () => {
     expect(a.app.tabs).toEqual([]);
   });
 
-  it("requestClosePane: ayar açıksa yalnızca canlı bölmede sorar; son bölmede sekme onayıyla kapanır; kapatmalar odak ister", async () => {
+  it("requestClosePane: if the setting is on, asks only for a live pane; on the last pane closes with the tab confirmation; closes request focus", async () => {
     a.openLocal(null);
     const t = tab();
     a.splitPane(t);
@@ -659,19 +659,19 @@ describe("bölmeler", () => {
     a.io.handlers["plugin:dialog|message"] = () => (answer ? "Yes" : "No");
     const seq = a.app.focusSeq;
 
-    // Ayar kapalı: sorulmaz
+    // Setting off: no question
     a.settings.confirmCloseTab = false;
     await a.requestClosePane(t, p3.id);
     expect(t.panes).toHaveLength(2);
     expect(a.app.focusSeq).toBe(seq + 1);
 
     a.settings.confirmCloseTab = true;
-    await a.requestClosePane(t, p2.id); // sonlanmış: sormadan kapanır
+    await a.requestClosePane(t, p2.id); // ended: closes without asking
     expect(a.io.of("plugin:dialog|message")).toHaveLength(0);
     expect(t.panes.map((p) => p.id)).toEqual([p1.id]);
 
     a.splitPane(t);
-    await a.requestClosePane(t, p1.id); // canlı: sorar, reddedilince kalır
+    await a.requestClosePane(t, p1.id); // live: asks, stays when declined
     expect(a.io.of("plugin:dialog|message")).toHaveLength(1);
     expect(t.panes).toHaveLength(2);
     answer = true;
@@ -679,13 +679,13 @@ describe("bölmeler", () => {
     expect(t.panes).toHaveLength(1);
 
     a.setPaneTerm(t.panes[0], "t9");
-    await a.requestClosePane(t, t.panes[0].id); // son bölme: sekme onayı
+    await a.requestClosePane(t, t.panes[0].id); // last pane: tab confirmation
     expect(a.io.of("plugin:dialog|message")).toHaveLength(3);
     expect(a.app.tabs).toEqual([]);
     a.settings.confirmCloseTab = false;
   });
 
-  it("restartPane: yerel bölme yeniden kurulur", () => {
+  it("restartPane: a local pane is restarted", () => {
     a.openLocal(null);
     const p = tab().panes[0];
     Object.assign(p, { termId: "t1", logging: true, cwd: "/x" });
@@ -695,7 +695,7 @@ describe("bölmeler", () => {
     expect(p).toMatchObject({ key: 1, termId: null, exited: false, exitCode: null, cwd: null, logging: false });
   });
 
-  it("restartPane: bağlı SSH bölmesi yeniden kurulur, kopuksa önce yeniden bağlanır", async () => {
+  it("restartPane: a connected SSH pane is restarted, reconnects first if disconnected", async () => {
     const t = await sshTab();
     const p = t.panes[0];
     const key = p.key;
@@ -712,10 +712,10 @@ describe("bölmeler", () => {
   });
 });
 
-describe("bölme kaynakları", () => {
+describe("pane sources", () => {
   const debian = { id: "wsl:Debian", name: "Debian", path: "wsl.exe", args: ["-d", "Debian"] };
 
-  it("yerel sekmede başka kabuk: bölmenin kendi kaynağı olur, bağlantı yok", () => {
+  it("another shell in a local tab: becomes the pane's own source, no connection", () => {
     a.openLocal(null);
     const t = tab();
     a.launchInNewPane(t, { kind: "local", shell: debian });
@@ -725,7 +725,7 @@ describe("bölme kaynakları", () => {
     expect(a.paneConnId(t, t.panes[1])).toBeNull();
   });
 
-  it("yerel sekmede SSH bölmesi: bağlanır, bölme kapanınca bağlantı bırakılır", async () => {
+  it("SSH pane in a local tab: connects, the connection is released when the pane closes", async () => {
     a.app.profiles = [prof("p1")];
     a.openLocal(null);
     const t = tab();
@@ -734,7 +734,7 @@ describe("bölme kaynakları", () => {
     expect(t.panes[1].connecting).toBe(true);
     await done;
     const p = t.panes[1];
-    expect(p).toMatchObject({ connecting: false, source: { kind: "ssh", connId: "c9", profileId: "p1", title: "Sunucu p1" } });
+    expect(p).toMatchObject({ connecting: false, source: { kind: "ssh", connId: "c9", profileId: "p1", title: "server-p1" } });
     expect(a.paneConnId(t, p)).toBe("c9");
     expect(a.app.connections.c9).toMatchObject({ profileId: "p1", status: "connected" });
     a.closePane(t, p.id);
@@ -742,7 +742,7 @@ describe("bölme kaynakları", () => {
     expect(a.io.of("ssh_disconnect")).toEqual([{ connId: "c9" }]);
   });
 
-  it("aynı profil açıksa yeniden bağlanmaz; bağlantı son kullanıcıyla kapanır", async () => {
+  it("doesn't reconnect if the same profile is open; the connection closes with its last user", async () => {
     const t = await sshTab();
     await a.launchInNewPane(t, { kind: "ssh", profile: prof("p1") });
     expect(a.io.of("ssh_connect")).toHaveLength(1);
@@ -755,18 +755,18 @@ describe("bölme kaynakları", () => {
     expect(a.io.of("ssh_disconnect")).toEqual([{ connId: "c1" }]);
   });
 
-  it("bağlantı kurulamazsa yeni bölme kapanır, hata bildirilir", async () => {
+  it("if the connection fails the new pane closes and an error is reported", async () => {
     a.openLocal(null);
     const t = tab();
     a.io.handlers.ssh_connect = () => {
-      throw "reddedildi";
+      throw "refused";
     };
     await a.launchInNewPane(t, { kind: "ssh", profile: prof("p1") });
     expect(t.panes).toHaveLength(1);
     expect(lastToast()?.kind).toBe("error");
   });
 
-  it("bölmede başka kaynak: kabuk yeniden açılır, eski bağlantı bırakılır", async () => {
+  it("another source in a pane: the shell reopens, the old connection is released", async () => {
     a.openLocal(null);
     const t = tab();
     a.io.handlers.ssh_connect = () => ({ status: "connected", connId: "c9" });
@@ -780,7 +780,7 @@ describe("bölme kaynakları", () => {
     expect(a.io.of("ssh_disconnect")).toEqual([{ connId: "c9" }]);
   });
 
-  it("restartPane: kopmuş SSH kaynağında profille yeniden bağlanır", async () => {
+  it("restartPane: reconnects with the profile on a dropped SSH source", async () => {
     a.app.profiles = [prof("p1")];
     a.openLocal(null);
     const t = tab();
@@ -794,8 +794,8 @@ describe("bölme kaynakları", () => {
   });
 });
 
-describe("bölme boyutu ve büyütme", () => {
-  it("resizePanes komşu sütunları değiştirir, toplam korunur ve en az %10 kalır", () => {
+describe("pane size and zoom", () => {
+  it("resizePanes changes neighboring columns, the total is kept and each stays at least 10%", () => {
     a.openLocal(null);
     a.splitPane(tab());
     a.splitPane(tab());
@@ -807,13 +807,13 @@ describe("bölme boyutu ve büyütme", () => {
     expect(tab().sizes!.rows).toEqual([1]);
     a.resizePanes(tab(), "cols", 0, 5);
     expect(tab().sizes!.cols[1]).toBeCloseTo(0.1);
-    a.resizePanes(tab(), "cols", 2, 0.1); // son sütunun sağında çizgi yok
+    a.resizePanes(tab(), "cols", 2, 0.1); // no divider right of the last column
     expect(tab().sizes!.cols[1]).toBeCloseTo(0.1);
-    a.resizePanes(tab(), "rows", 0, 0.1); // tek satırda çizgi yok
+    a.resizePanes(tab(), "rows", 0, 0.1); // no divider in a single row
     expect(tab().sizes!.rows).toEqual([1]);
   });
 
-  it("resizePanes ızgarada satırları sütunlardan bağımsız değiştirir", () => {
+  it("resizePanes changes rows independently of columns in a grid", () => {
     a.openLocal(null);
     a.setLayout(tab(), { cols: 2, rows: 2 });
     a.resizePanes(tab(), "rows", 0, -0.2);
@@ -823,9 +823,9 @@ describe("bölme boyutu ve büyütme", () => {
     expect(a.trackSizes(tab(), "rows")).toEqual([0.5, 0.5]);
   });
 
-  it("toggleZoom odaklı bölmeyi büyütür; bölme kapanınca ve yeni bölmede büyütme kalkar", () => {
+  it("toggleZoom maximizes the focused pane; zoom ends when a pane closes and on a new pane", () => {
     a.openLocal(null);
-    a.toggleZoom(tab()); // tek bölmede etkisiz
+    a.toggleZoom(tab()); // no effect with a single pane
     expect(tab().zoomed ?? null).toBeNull();
     a.splitPane(tab());
     a.toggleZoom(tab());
@@ -839,7 +839,7 @@ describe("bölme boyutu ve büyütme", () => {
   });
 });
 
-describe("çoklu komut ve girdi", () => {
+describe("broadcast input", () => {
   function threePanes() {
     a.openLocal(null);
     a.splitPane(tab());
@@ -852,16 +852,16 @@ describe("çoklu komut ve girdi", () => {
   }
   const writes = () => a.io.of("term_write").map((x) => [x.termId, x.data]);
 
-  it("kapalıyken yalnızca o bölmeye yazar", async () => {
+  it("while off writes only to that pane", async () => {
     const [p1] = threePanes();
     a.sendInput(p1, "ls\r");
     await settle();
     expect(writes()).toEqual([["t1", "ls\r"]]);
   });
 
-  it("açılınca yalnızca etkin sekmenin bölmeleri katılır; arka plan sekmeleri güvende kalır", async () => {
+  it("when on, only the active tab's panes join; background tabs stay safe", async () => {
     const [p1, p2, p3] = threePanes();
-    // Tab 2 (p3) etkin, Tab 1 (p1, p2) arka planda
+    // Tab 2 (p3) active, Tab 1 (p1, p2) in the background
     a.setJoined(p3, false);
     a.setMultiExec(true);
     expect(p3.joined).toBe(true);
@@ -869,7 +869,7 @@ describe("çoklu komut ve girdi", () => {
     expect(p2.joined).toBe(false);
     expect(a.joinedCount()).toBe(1);
 
-    // Kullanıcı arka plandaki p1'i elle katarsa ona da gider
+    // If the user joins background p1 manually, input goes there too
     a.setJoined(p1, true);
     expect(a.joinedCount()).toBe(2);
     a.sendInput(p1, "x");
@@ -878,22 +878,22 @@ describe("çoklu komut ve girdi", () => {
     expect(writes()).toEqual([["t1", "x"], ["t3", "x"], ["t2", "y"]]);
   });
 
-  it("terminali olmayan bölme atlanır ve sayılmaz; yazma hatası sessiz geçilir", async () => {
+  it("a pane without a terminal is skipped and not counted; a write error is ignored silently", async () => {
     const [p1, p2] = threePanes();
-    // İlk sekmeyi etkinleştir (p1, p2 burada)
+    // Activate the first tab (p1, p2 are here)
     a.app.activeId = a.app.tabs[0].id;
     a.markExited(p2, 0);
     a.setMultiExec(true);
     expect(a.joinedCount()).toBe(1);
     const before = a.toasts.length;
-    a.io.handlers.term_write = () => Promise.reject("kapandı");
+    a.io.handlers.term_write = () => Promise.reject("closed");
     a.sendInput(p1, "x");
     await settle();
     expect(writes()).toEqual([["t1", "x"]]);
     expect(a.toasts.length).toBe(before);
   });
 
-  it("çoklu komut gizli bölmelere gitmez", async () => {
+  it("broadcast input doesn't reach hidden panes", async () => {
     a.openLocal(null);
     const t = tab();
     a.setLayout(t, { cols: 2, rows: 1 });
@@ -908,14 +908,14 @@ describe("çoklu komut ve girdi", () => {
     expect(writes()).toEqual([["t1", "rm -rf build\r"]]);
   });
 
-  it("setMultiExec(false) katılımı değiştirmez", () => {
+  it("setMultiExec(false) doesn't change membership", () => {
     const [, , p3] = threePanes();
     a.setJoined(p3, false);
     a.setMultiExec(false);
     expect(p3.joined).toBe(false);
   });
 
-  it("yakınlaştırma sırasında gizlenen bölmeye çoklu komut göndermez", async () => {
+  it("doesn't broadcast to a pane hidden while zoomed", async () => {
     a.openLocal(null);
     const t = tab();
     a.setLayout(t, { cols: 2, rows: 1 });
@@ -927,17 +927,17 @@ describe("çoklu komut ve girdi", () => {
     t.zoomed = p1.id;
     a.focusAdjacentPane(t, 1);
     expect(t.focusedPane).toBe(p1.id);
-    a.sendInput(p1, "deneme");
+    a.sendInput(p1, "test");
     await settle();
-    expect(writes()).toEqual([["t1", "deneme"]]);
+    expect(writes()).toEqual([["t1", "test"]]);
     expect(a.joinedCount()).toBe(1);
   });
 
-  it("runSnippet: {{değişken}} değerleri sorulur; iptalde hiçbir şey gönderilmez", async () => {
+  it("runSnippet: {{variable}} values are asked; nothing is sent on cancel", async () => {
     threePanes();
-    const run = a.runSnippet("systemctl restart {{svc}} && journalctl -u {{svc}}", true, "Yeniden başlat");
+    const run = a.runSnippet("systemctl restart {{svc}} && journalctl -u {{svc}}", true, "Restart");
     const p = a.prompt.current!;
-    expect(p).toMatchObject({ type: "vars", name: "Yeniden başlat", vars: ["svc"] });
+    expect(p).toMatchObject({ type: "vars", name: "Restart", vars: ["svc"] });
     a.answer(p, { svc: "nginx" });
     await run;
     const cancelled = a.runSnippet("echo {{x}}", true);
@@ -947,15 +947,15 @@ describe("çoklu komut ve girdi", () => {
     expect(writes()).toEqual([["t3", "systemctl restart nginx && journalctl -u nginx\r"]]);
   });
 
-  it("runSnippet: terminal yoksa uyarır", () => {
+  it("runSnippet: warns without a terminal", () => {
     a.runSnippet("ls", true);
-    expect(lastToast()?.message).toBe("Önce bir terminal açın");
+    expect(lastToast()?.message).toBe("Open a terminal first");
     a.openLocal(null);
     a.runSnippet("ls", true);
     expect(a.io.of("term_write")).toEqual([]);
   });
 
-  it("runSnippet: satır sonları CR olur, execute Enter ekler; odaktaki bölmeye gider", async () => {
+  it("runSnippet: line breaks become CR, execute adds Enter; goes to the focused pane", async () => {
     const [, , p3] = threePanes();
     a.runSnippet("a\nb\r\nc", true);
     a.runSnippet("d", false);
@@ -964,7 +964,7 @@ describe("çoklu komut ve girdi", () => {
     expect(a.focusedPane(tab())).toBe(p3);
   });
 
-  it("runSnippet: çoklu komutta etkin sekmenin katılan tüm bölmelerine gider", async () => {
+  it("runSnippet: with broadcast input goes to all joined panes of the active tab", async () => {
     threePanes();
     a.app.activeId = a.app.tabs[0].id;
     a.setMultiExec(true);
@@ -973,7 +973,7 @@ describe("çoklu komut ve girdi", () => {
     expect(writes()).toEqual([["t1", "uptime\r"], ["t2", "uptime\r"]]);
   });
 
-  it("runSnippet: odaktaki bölme gruptan çıkarıldıysa komut yalnızca ona gider (sendInput ile aynı kural)", async () => {
+  it("runSnippet: if the focused pane was removed from the group the command goes only to it (same rule as sendInput)", async () => {
     const [, , p3] = threePanes();
     a.setMultiExec(true);
     a.setJoined(p3, false);
@@ -983,21 +983,21 @@ describe("çoklu komut ve girdi", () => {
   });
 });
 
-describe("klasör eşitleme (OSC 7)", () => {
-  it("enableCwdReport kancayı odaktaki terminale yazar; hata bildirilir", async () => {
+describe("folder sync (OSC 7)", () => {
+  it("enableCwdReport writes the hook to the focused terminal; an error is reported", async () => {
     a.openLocal(null);
     a.enableCwdReport(tab());
     a.setPaneTerm(tab().panes[0], "t1");
     a.enableCwdReport(tab());
     await settle();
     expect(a.io.of("term_write")).toEqual([{ termId: "t1", data: OSC7_HOOK }]);
-    a.io.handlers.term_write = () => Promise.reject("kapalı");
+    a.io.handlers.term_write = () => Promise.reject("closed");
     a.enableCwdReport(tab());
     await settle();
-    expect(lastToast()).toMatchObject({ kind: "error", message: "kapalı" });
+    expect(lastToast()).toMatchObject({ kind: "error", message: "closed" });
   });
 
-  it("cdFocusedPane: aynı klasörse yazmaz, güvensiz adı reddeder, yoksa güvenli cd gönderir", async () => {
+  it("cdFocusedPane: doesn't write for the same folder, rejects an unsafe name, otherwise sends a safe cd", async () => {
     a.openLocal(null);
     const p = tab().panes[0];
     a.cdFocusedPane(tab(), "/srv");
@@ -1005,29 +1005,29 @@ describe("klasör eşitleme (OSC 7)", () => {
     a.setPaneCwd(p, "/srv");
     a.cdFocusedPane(tab(), "/srv");
     a.cdFocusedPane(tab(), "/a\nrm -rf ~");
-    expect(lastToast()).toMatchObject({ kind: "error", message: "Bu klasör adı terminale gönderilemez" });
+    expect(lastToast()).toMatchObject({ kind: "error", message: "This folder name can't be sent to the terminal" });
     a.cdFocusedPane(tab(), "/it's here");
     await settle();
     expect(a.io.of("term_write")).toEqual([{ termId: "t1", data: " cd -- '/it'\\''s here'\r" }]);
-    a.io.handlers.term_write = () => Promise.reject("kapalı");
+    a.io.handlers.term_write = () => Promise.reject("closed");
     a.cdFocusedPane(tab(), "/b");
     await settle();
-    expect(lastToast()?.message).toBe("kapalı");
+    expect(lastToast()?.message).toBe("closed");
   });
 });
 
-describe("oturum kaydı", () => {
+describe("session recording", () => {
   beforeEach(() => {
     vi.setSystemTime(new Date(2026, 0, 2, 3, 4, 5));
   });
 
-  it("terminal yoksa uyarır", async () => {
+  it("warns without a terminal", async () => {
     a.openLocal(null);
     await a.startSessionLog(tab(), tab().panes[0], false);
-    expect(lastToast()?.message).toBe("Terminal açık değil");
+    expect(lastToast()?.message).toBe("Terminal isn't open");
   });
 
-  it("dosya seçilince kayıt başlar; dosya adı güvenli ve zaman damgalı", async () => {
+  it("recording starts once a file is chosen; the file name is safe and timestamped", async () => {
     a.openLocal({ id: "/bin/sh", name: 'root@h: "x"/y', path: "/bin/sh", args: [] });
     const p = tab().panes[0];
     a.setPaneTerm(p, "t1");
@@ -1036,9 +1036,9 @@ describe("oturum kaydı", () => {
     expect(a.io.of("plugin:dialog|save")).toEqual([
       {
         options: {
-          title: "Oturumu kaydet",
+          title: "Save session",
           defaultPath: "root@h_x_y-20260102-030405.log",
-          filters: [{ name: "Günlük dosyası", extensions: ["log", "txt"] }],
+          filters: [{ name: "Log file", extensions: ["log", "txt"] }],
         },
       },
     ]);
@@ -1046,7 +1046,7 @@ describe("oturum kaydı", () => {
     expect(p.logging).toBe(true);
   });
 
-  it("diyalog iptal edilirse veya bu sırada terminal değişirse başlamaz", async () => {
+  it("doesn't start if the dialog is cancelled or the terminal changes meanwhile", async () => {
     a.openLocal(null);
     const p = tab().panes[0];
     a.setPaneTerm(p, "t1");
@@ -1061,18 +1061,18 @@ describe("oturum kaydı", () => {
     expect(p.logging).toBe(false);
   });
 
-  it("başlatma hatası bildirilir", async () => {
+  it("a start error is reported", async () => {
     a.openLocal(null);
     const p = tab().panes[0];
     a.setPaneTerm(p, "t1");
     a.io.handlers["plugin:dialog|save"] = () => "/k.log";
-    a.io.handlers.session_log_start = () => Promise.reject("izin yok");
+    a.io.handlers.session_log_start = () => Promise.reject("permission denied");
     await a.startSessionLog(tab(), p, false);
     expect(p.logging).toBe(false);
-    expect(lastToast()).toMatchObject({ kind: "error", message: "Kayıt başlatılamadı: izin yok" });
+    expect(lastToast()).toMatchObject({ kind: "error", message: "Couldn't start recording: permission denied" });
   });
 
-  it("kayıt başlatılırken terminal değişirse eski kaydı durdurur", async () => {
+  it("if the terminal changes while recording starts, the old recording is stopped", async () => {
     a.openLocal(null);
     const p = tab().panes[0];
     a.setPaneTerm(p, "t1");
@@ -1091,32 +1091,32 @@ describe("oturum kaydı", () => {
     expect(a.io.of("session_log_stop")).toEqual([{ termId: "t1" }]);
   });
 
-  it("stopSessionLog yalnızca kayıttayken durdurur; hata bildirilir", async () => {
+  it("stopSessionLog stops only while recording; an error is reported", async () => {
     a.openLocal(null);
     const p = tab().panes[0];
     a.setPaneTerm(p, "t1");
     a.stopSessionLog(p);
     p.logging = true;
-    a.io.handlers.session_log_stop = () => Promise.reject("yok");
+    a.io.handlers.session_log_stop = () => Promise.reject("missing");
     a.stopSessionLog(p);
     await settle();
     expect(a.io.of("session_log_stop")).toEqual([{ termId: "t1" }]);
     expect(p.logging).toBe(false);
-    expect(lastToast()?.message).toBe("yok");
+    expect(lastToast()?.message).toBe("missing");
   });
 
-  it("sessionLogFailed kaydı bırakır ve bildirir", () => {
+  it("sessionLogFailed drops the recording and reports it", () => {
     a.openLocal(null);
     const p = tab().panes[0];
     p.logging = true;
-    a.sessionLogFailed(p, "Disk dolu");
+    a.sessionLogFailed(p, "Disk full");
     expect(p.logging).toBe(false);
-    expect(lastToast()).toMatchObject({ kind: "error", message: "Disk dolu" });
+    expect(lastToast()).toMatchObject({ kind: "error", message: "Disk full" });
   });
 });
 
 describe("term-exit", () => {
-  it("bölme sonlanır; kayıt önce (termId silinmeden) durdurulur", async () => {
+  it("the pane ends; recording is stopped first (before termId is cleared)", async () => {
     a.openLocal(null);
     const p = tab().panes[0];
     a.setPaneTerm(p, "t1");
@@ -1127,7 +1127,7 @@ describe("term-exit", () => {
     expect(p).toMatchObject({ termId: null, exited: true, exitCode: 2, logging: false });
   });
 
-  it("bilinmeyen terminal yok sayılır", () => {
+  it("an unknown terminal is ignored", () => {
     a.openLocal(null);
     a.setPaneTerm(tab().panes[0], "t1");
     a.handleTermExit({ termId: "t9", code: null });
@@ -1135,12 +1135,12 @@ describe("term-exit", () => {
   });
 });
 
-describe("hızlı bağlantı", () => {
+describe("quick connect", () => {
   it.each([
     ["root@example.com", "root", "example.com", 22],
     ["  admin@192.0.2.1:2222 ", "admin", "192.0.2.1", 2222],
     ["u@[::1]:2200", "u", "::1", 2200],
-    ["u@[fe80::1]", "u", "fe80::1", 22],
+    ["u@[2001:db8::1]", "u", "2001:db8::1", 22],
     ["u@h:65535", "u", "h", 65535],
     ["u@h:1", "u", "h", 1],
     ["ssh user@host -p 2222", "user", "host", 2222],
@@ -1168,7 +1168,7 @@ describe("hızlı bağlantı", () => {
     });
     await settle();
     expect(tab()).toMatchObject({ connecting: false, connId: "c1" });
-    expect(a.app.recent).toEqual([]); // kayıtlı profil değil
+    expect(a.app.recent).toEqual([]); // not a saved profile
   });
 
   it.each([
@@ -1192,20 +1192,20 @@ describe("hızlı bağlantı", () => {
     "ssh u@h -i",
     "ssh a@h b@h",
   ])(
-    "geçersiz: %j",
+    "invalid: %j",
     (text) => {
       expect(a.quickConnect(text)).toBe(false);
       expect(a.app.tabs).toEqual([]);
     },
   );
 
-  it("-i ile anahtar dosyası kullanılır", () => {
+  it("-i uses a key file", () => {
     a.io.handlers.ssh_connect = () => new Promise(() => {});
     expect(a.quickConnect("ssh -i ~/.ssh/id_ed25519 -p 2200 root@h")).toBe(true);
     expect(tab().req).toMatchObject({ host: "h", port: 2200, username: "root", auth: "key", keyPath: "~/.ssh/id_ed25519" });
   });
 
-  it("agent reddedince parola sorulur; sekme isteği parolaya geçer", async () => {
+  it("when the agent rejects, a password is asked; the tab request switches to password", async () => {
     const results: ConnectResult[] = [
       { status: "authFailed", message: "err.ssh.agentConnect", hop: "target" },
       { status: "connected", connId: "c1" },
@@ -1223,14 +1223,14 @@ describe("hızlı bağlantı", () => {
     expect(tab()).toMatchObject({ connId: "c1", req: { auth: "password", secret: null } });
   });
 
-  it("kayıtlı profilin agent reddi parolaya düşmez", async () => {
+  it("an agent rejection of a saved profile doesn't fall back to password", async () => {
     a.io.handlers.ssh_connect = () => ({ status: "authFailed", message: "err.ssh.keyRejected", hop: "target" });
     await a.openProfile(prof("p1", { auth: "agent" }), "ssh");
     expect(a.prompt.current).toBeNull();
     expect(a.io.of("ssh_connect")).toHaveLength(1);
   });
 
-  it("girdi kayıtlı profil adıysa profil açılır", async () => {
+  it("if the input is a saved profile name, the profile opens", async () => {
     a.io.handlers.ssh_connect = () => ({ status: "connected", connId: "c1" });
     a.app.profiles = [prof("p1", { name: "web 1", host: "w" })];
     expect(a.quickConnect(" web 1 ")).toBe(true);
@@ -1238,7 +1238,7 @@ describe("hızlı bağlantı", () => {
     expect(tab()).toMatchObject({ title: "web 1", req: { profileId: "p1" } });
   });
 
-  it("kullanıcı adı yoksa aynı sunucunun profili açılır, yoksa taslak düzenleyici", async () => {
+  it("without a user name the same server's profile opens, otherwise the draft editor", async () => {
     a.io.handlers.ssh_connect = () => ({ status: "connected", connId: "c1" });
     a.app.profiles = [prof("p1", { host: "Web.example", port: 22 })];
     expect(a.quickConnect("web.example")).toBe(true);
@@ -1252,7 +1252,7 @@ describe("hızlı bağlantı", () => {
     expect(a.app.editor).toEqual({ profile: null, draft: { name: "web.example", host: "web.example", port: 2222 } });
   });
 
-  it("saveTabAsProfile: taslak doldurulur; kaydedilince sekme ve bağlantı profile bağlanır", async () => {
+  it("saveTabAsProfile: the draft is filled; once saved the tab and connection are linked to the profile", async () => {
     a.io.handlers.ssh_connect = () => ({ status: "connected", connId: "c1" });
     a.quickConnect("root@h:2222");
     await settle();
@@ -1262,15 +1262,15 @@ describe("hızlı bağlantı", () => {
       profile: null,
       draft: { name: "root@h", host: "h", port: 2222, username: "root", auth: "agent", keyPath: null },
     });
-    const p = prof("p7", { name: "Yeni", host: "h", port: 2222 });
+    const p = prof("p7", { name: "New", host: "h", port: 2222 });
     a.app.editor!.onSaved!(p);
-    expect(t).toMatchObject({ offerSave: false, title: "Yeni" });
+    expect(t).toMatchObject({ offerSave: false, title: "New" });
     expect(t.req).toMatchObject({ profileId: "p7", host: "h", port: 2222, secret: null });
-    expect(a.app.connections.c1).toMatchObject({ profileId: "p7", label: "Yeni" });
+    expect(a.app.connections.c1).toMatchObject({ profileId: "p7", label: "New" });
     expect(a.app.recent).toEqual(["p7"]);
   });
 
-  it("saveTabAsProfile: sekme kapanınca diyalog da kapanır; başka sekmenin kapanması etkilemez", async () => {
+  it("saveTabAsProfile: the dialog closes when the tab closes; another tab closing has no effect", async () => {
     a.io.handlers.ssh_connect = () => ({ status: "connected", connId: "c1" });
     a.quickConnect("root@h:2222");
     await settle();
@@ -1284,15 +1284,15 @@ describe("hızlı bağlantı", () => {
     expect(a.app.editor).toBeNull();
   });
 
-  it("saveTabAsProfile: isteği olmayan sekmede etkisiz", () => {
+  it("saveTabAsProfile: no effect on a tab without a request", () => {
     a.openLocal(null);
     a.saveTabAsProfile(tab());
     expect(a.app.editor).toBeNull();
   });
 });
 
-describe("bağlantı yaşam döngüsü", () => {
-  it("openProfile: profil isteği gizli bilgisiz oluşturulur, bağlantı kurulunca kaydedilir", async () => {
+describe("connection lifecycle", () => {
+  it("openProfile: the profile request is built without secrets, recorded once connected", async () => {
     const t = await sshTab(prof("p1", { auth: "key", keyPath: "/k", jumpProfileId: "j" }));
     expect(a.io.of("ssh_connect")[0].req).toEqual({
       host: "p1.example",
@@ -1306,16 +1306,16 @@ describe("bağlantı yaşam döngüsü", () => {
       jumpProfileId: "j",
       jumpSecret: null,
     });
-    expect(t).toMatchObject({ title: "Sunucu p1", connId: "c1", connecting: false });
-    expect(a.app.connections.c1).toEqual({ label: "Sunucu p1", profileId: "p1", status: "connected" });
-    expect(a.liveConnections()).toEqual([{ connId: "c1", label: "Sunucu p1" }]);
+    expect(t).toMatchObject({ title: "server-p1", connId: "c1", connecting: false });
+    expect(a.app.connections.c1).toEqual({ label: "server-p1", profileId: "p1", status: "connected" });
+    expect(a.liveConnections()).toEqual([{ connId: "c1", label: "server-p1" }]);
   });
 
-  it("SFTP aynı profilin açık bağlantısını kullanır; bağlantı son sekmeyle kapanır", async () => {
+  it("SFTP uses the same profile's open connection; the connection closes with the last tab", async () => {
     const ssh = await sshTab();
     await a.openProfile(prof("p1"), "sftp");
     const sftp = tab();
-    expect(sftp).toMatchObject({ kind: "sftp", title: "SFTP: Sunucu p1", connId: "c1", connecting: false, panes: [] });
+    expect(sftp).toMatchObject({ kind: "sftp", title: "SFTP: server-p1", connId: "c1", connecting: false, panes: [] });
     expect(a.io.of("ssh_connect")).toHaveLength(1);
     a.closeTab(ssh.id);
     expect(a.io.of("ssh_disconnect")).toEqual([]);
@@ -1326,7 +1326,7 @@ describe("bağlantı yaşam döngüsü", () => {
     expect(a.app.connections).toEqual({});
   });
 
-  it("SFTP: açık bağlantı yoksa (veya kopuksa) yeni bağlantı kurulur", async () => {
+  it("SFTP: a new connection is made if there is no open (or a dropped) connection", async () => {
     await sshTab();
     a.app.connections.c1.status = "closed";
     a.io.handlers.ssh_connect = () => ({ status: "connected", connId: "c2" });
@@ -1334,37 +1334,37 @@ describe("bağlantı yaşam döngüsü", () => {
     expect(tab().connId).toBe("c2");
   });
 
-  it("kopmuş bağlantının sekmesi kapanınca ssh_disconnect gönderilmez; hata bildirilir", async () => {
+  it("closing the tab of a dropped connection doesn't send ssh_disconnect; an error is reported", async () => {
     const t = await sshTab();
     a.app.connections.c1.status = "closed";
     a.closeTab(t.id);
     await settle();
     expect(a.io.of("ssh_disconnect")).toEqual([]);
     const t2 = await sshTab(prof("p2"), "c2");
-    a.io.handlers.ssh_disconnect = () => Promise.reject("zaten yok");
+    a.io.handlers.ssh_disconnect = () => Promise.reject("already gone");
     a.closeTab(t2.id);
     await settle();
-    expect(lastToast()).toMatchObject({ kind: "error", message: "zaten yok" });
+    expect(lastToast()).toMatchObject({ kind: "error", message: "already gone" });
   });
 
-  it("ilk bağlantı başarısızsa sekme kapanır", async () => {
-    a.io.handlers.ssh_connect = () => Promise.reject("Bağlantı reddedildi");
+  it("the tab closes if the first connection fails", async () => {
+    a.io.handlers.ssh_connect = () => Promise.reject("Connection refused");
     await a.openProfile(prof("p1"), "ssh");
     expect(a.app.tabs).toEqual([]);
-    expect(lastToast()).toMatchObject({ kind: "error", message: "Sunucu p1: Bağlantı reddedildi" });
+    expect(lastToast()).toMatchObject({ kind: "error", message: "server-p1: Connection refused" });
   });
 
-  it("yeniden bağlanma başarısızsa sekme ve eski bağlantı kalır", async () => {
+  it("if reconnecting fails the tab and old connection stay", async () => {
     const t = await sshTab();
     a.handleSshClosed({ connId: "c1", reason: null });
-    a.io.handlers.ssh_connect = () => Promise.reject("zaman aşımı");
+    a.io.handlers.ssh_connect = () => Promise.reject("timeout");
     await a.connectTab(t);
     expect(a.app.tabs).toHaveLength(1);
     expect(t.connId).toBe("c1");
     expect(a.tabStatus(t)).toBe("closed");
   });
 
-  it("bağlanırken sekme kapatılırsa gelen bağlantı kapatılır", async () => {
+  it("if the tab closes while connecting, the incoming connection is closed", async () => {
     const d = deferred<unknown>();
     a.io.handlers.ssh_connect = () => d.promise;
     const done = a.openProfile(prof("p1"), "ssh");
@@ -1378,7 +1378,7 @@ describe("bağlantı yaşam döngüsü", () => {
     expect(a.app.connections).toEqual({});
   });
 
-  it("yeniden bağlanınca bölmeler yeniden kurulur, eski açık bağlantı bırakılır", async () => {
+  it("on reconnect panes are restarted, the old open connection is released", async () => {
     const t = await sshTab();
     a.splitPane(t);
     t.panes.forEach((p, i) => a.setPaneTerm(p, `t${i}`));
@@ -1391,24 +1391,24 @@ describe("bağlantı yaşam döngüsü", () => {
     expect(Object.keys(a.app.connections)).toEqual(["c2"]);
   });
 
-  it("isteği olmayan sekmede connectTab etkisiz", async () => {
+  it("connectTab has no effect on a tab without a request", async () => {
     a.openLocal(null);
     await a.connectTab(tab());
     expect(a.io.of("ssh_connect")).toEqual([]);
   });
 
-  it("liveConnections yalnızca açık bağlantıları verir", async () => {
+  it("liveConnections returns only open connections", async () => {
     await sshTab(prof("p1"), "c1");
     await sshTab(prof("p2"), "c2");
     a.handleSshClosed({ connId: "c1", reason: null });
-    expect(a.liveConnections()).toEqual([{ connId: "c2", label: "Sunucu p2" }]);
+    expect(a.liveConnections()).toEqual([{ connId: "c2", label: "server-p2" }]);
   });
 });
 
-describe("kayıtlı tüneller", () => {
-  it("SSH sekmesi bağlanınca profilin tünelleri başlatılır; SFTP sekmesinde başlatılmaz; hata bildirilir", async () => {
+describe("saved tunnels", () => {
+  it("the profile's tunnels start when an SSH tab connects; not in an SFTP tab; an error is reported", async () => {
     const tunnels = [
-      { kind: "local" as const, bindHost: "127.0.0.1", bindPort: 8080, destHost: "db", destPort: 5432 },
+      { kind: "local" as const, bindHost: "127.0.0.1", bindPort: 8080, destHost: "db.example", destPort: 5432 },
       { kind: "remote" as const, bindHost: "127.0.0.1", bindPort: 9000, destHost: "localhost", destPort: 3000 },
     ];
     const p = prof("p1", { tunnels });
@@ -1431,13 +1431,13 @@ describe("kayıtlı tüneller", () => {
   });
 });
 
-describe("başlangıç komutu", () => {
-  it("bağlantı başına bir kez çalışır; bölme açmak tekrarlamaz; yeni bağlantıda yine çalışır", async () => {
+describe("startup command", () => {
+  it("runs once per connection; opening a pane doesn't repeat it; runs again on a new connection", async () => {
     const p = prof("p1", { startupCommand: "tmux attach" });
     a.app.profiles = [p];
     const t = await sshTab(p, "c1");
     a.runStartupCommand(t, "s1");
-    a.runStartupCommand(t, "s2"); // bölme
+    a.runStartupCommand(t, "s2"); // pane
     a.io.handlers.ssh_connect = () => ({ status: "connected", connId: "c2" });
     await a.connectTab(t);
     a.runStartupCommand(t, "s3");
@@ -1450,28 +1450,28 @@ describe("başlangıç komutu", () => {
 });
 
 describe("ssh-closed", () => {
-  it("bağlantı kapalı işaretlenir, nedenli bildirim; tekrar gelen olay yok sayılır", async () => {
+  it("the connection is marked closed, toast with the reason; a repeated event is ignored", async () => {
     a.settings.autoReconnect = false;
     await sshTab();
     a.handleSshClosed({ connId: "c1", reason: "EOF" });
     expect(a.app.connections.c1.status).toBe("closed");
-    expect(lastToast()).toMatchObject({ kind: "error", message: "Sunucu p1: bağlantı koptu (EOF)" });
+    expect(lastToast()).toMatchObject({ kind: "error", message: "server-p1: connection lost (EOF)" });
     const n = a.toasts.length;
     a.handleSshClosed({ connId: "c1", reason: "EOF" });
-    a.handleSshClosed({ connId: "yok", reason: "EOF" });
+    a.handleSshClosed({ connId: "missing", reason: "EOF" });
     expect(a.toasts.length).toBe(n);
   });
 
-  it("nedensiz (kullanıcı kapattı) bildirimde parantez yok", async () => {
+  it("no parentheses in the toast without a reason (user closed)", async () => {
     await sshTab();
     a.handleSshClosed({ connId: "c1", reason: null });
-    expect(lastToast()?.message).toBe("Sunucu p1: bağlantı koptu");
+    expect(lastToast()?.message).toBe("server-p1: connection lost");
     expect(tab().reconnect).toBeNull();
   });
 });
 
-describe("eşzamanlılık ve savunmacı korumalar", () => {
-  it("connectTab sürerken ikinci çağrı yok sayılır; aktif autoReconnect iptal edilir", async () => {
+describe("concurrency and defensive guards", () => {
+  it("a second call while connectTab runs is ignored; an active autoReconnect is cancelled", async () => {
     const t = await sshTab();
     a.handleSshClosed({ connId: "c1", reason: "EOF" });
     expect(t.reconnect).not.toBeNull();
@@ -1482,13 +1482,13 @@ describe("eşzamanlılık ve savunmacı korumalar", () => {
     expect(t.connecting).toBe(true);
     const second = a.connectTab(t);
     await second;
-    expect(a.io.of("ssh_connect")).toHaveLength(2); // ilk bağlantı + 1 yeniden bağlanma
+    expect(a.io.of("ssh_connect")).toHaveLength(2); // first connection + 1 reconnect
     d.resolve({ status: "connected", connId: "c2" });
     await first;
     expect(t.connId).toBe("c2");
   });
 
-  it("kasa yüklenirken kilitlenirse geç gelen profil/komut verisi belleğe yazılmaz", async () => {
+  it("if the vault locks while loading, late profile/snippet data is not written to memory", async () => {
     const dp = deferred<Profile[]>();
     const ds = deferred<Snippet[]>();
     a.io.handlers.profiles_list = () => dp.promise;
@@ -1503,7 +1503,7 @@ describe("eşzamanlılık ve savunmacı korumalar", () => {
     expect(a.app.snippets).toEqual([]);
   });
 
-  it("closeTab id order içinde yoksa son sekmeyi yanlışlıkla silmez", () => {
+  it("closeTab doesn't accidentally remove the last tab if the id is not in order", () => {
     a.openLocal(null);
     a.openLocal(null);
     const [t1, t2] = a.app.tabs;
@@ -1514,8 +1514,8 @@ describe("eşzamanlılık ve savunmacı korumalar", () => {
   });
 });
 
-describe("denetim düzeltmeleri", () => {
-  it("aynı profile eşzamanlı bağlanan iki bölmeden biri kapanırsa paylaşılan bağlantı kapatılmaz", async () => {
+describe("audit fixes", () => {
+  it("if one of two panes connecting concurrently to the same profile closes, the shared connection isn't closed", async () => {
     a.openLocal(null);
     const t = tab();
     const d = deferred<ConnectResult>();
@@ -1534,7 +1534,7 @@ describe("denetim düzeltmeleri", () => {
     expect(pB.source).toMatchObject({ kind: "ssh", connId: "c1" });
   });
 
-  it("SSH sekmesi yeniden bağlanınca aynı bağlantıyı paylaşan SFTP sekmesi de yeni bağlantıya geçer", async () => {
+  it("when an SSH tab reconnects, an SFTP tab sharing the same connection moves to the new connection too", async () => {
     const t = await sshTab();
     await a.openProfile(prof("p1"), "sftp");
     const s = tab();
@@ -1548,7 +1548,7 @@ describe("denetim düzeltmeleri", () => {
     expect(a.app.connections.c1).toBeUndefined();
   });
 
-  it("tek başına SFTP sekmesi kopunca kendisi yeniden bağlanır", async () => {
+  it("a standalone SFTP tab reconnects by itself when it drops", async () => {
     a.io.handlers.ssh_connect = () => ({ status: "connected", connId: "c1" });
     await a.openProfile(prof("p1"), "sftp");
     const s = tab();
@@ -1560,9 +1560,9 @@ describe("denetim düzeltmeleri", () => {
     expect(s.connId).toBe("c2");
   });
 
-  it("sekme yeniden bağlanırken kasa kilitliyse deneme hakkı harcanmaz", async () => {
+  it("no attempt is used up if the vault is locked while a tab reconnects", async () => {
     const t = await sshTab();
-    a.io.handlers.ssh_connect = () => Promise.reject("ağ hatası");
+    a.io.handlers.ssh_connect = () => Promise.reject("network error");
     a.app.vault = "locked";
     a.handleSshClosed({ connId: "c1", reason: "EOF" });
     await vi.advanceTimersByTimeAsync(120_000);
@@ -1575,7 +1575,7 @@ describe("denetim düzeltmeleri", () => {
     expect(t.connId).toBe("c2");
   });
 
-  describe("bölme bağlantısının yeniden kurulması", () => {
+  describe("re-establishing a pane connection", () => {
     async function paneOnConn() {
       a.app.profiles = [prof("p1")];
       a.openLocal(null);
@@ -1586,7 +1586,7 @@ describe("denetim düzeltmeleri", () => {
       return { t, p: t.panes[1] };
     }
 
-    it("kasa kilitliyken beklenir (profiller boşalsa da vazgeçilmez); açılınca bağlanır", async () => {
+    it("waits while the vault is locked (doesn't give up even if profiles empty); connects on unlock", async () => {
       const { p } = await paneOnConn();
       a.handleSshClosed({ connId: "c9", reason: "EOF" });
       a.app.vault = "locked";
@@ -1599,7 +1599,7 @@ describe("denetim düzeltmeleri", () => {
       expect(p.source).toMatchObject({ kind: "ssh", connId: "c10" });
     });
 
-    it("restartPane bekleyen denemeyi hemen başlatır, ikinci bağlantı açmaz", async () => {
+    it("restartPane starts the pending attempt at once, doesn't open a second connection", async () => {
       const { t, p } = await paneOnConn();
       a.handleSshClosed({ connId: "c9", reason: "EOF" });
       a.restartPane(t, p);
@@ -1609,7 +1609,7 @@ describe("denetim düzeltmeleri", () => {
     });
   });
 
-  it("bağlanırken sekme kapatılırsa açık parola diyaloğu iptal edilir", async () => {
+  it("if the tab closes while connecting, the open password dialog is cancelled", async () => {
     a.app.vault = "unlocked";
     a.io.handlers.ssh_connect = () => ({ status: "needSecret", kind: "password", hop: "target" });
     const done = a.openProfile(prof("p1"), "ssh");
@@ -1621,16 +1621,16 @@ describe("denetim düzeltmeleri", () => {
     expect(a.io.of("ssh_connect")).toHaveLength(1);
   });
 
-  it("localStorage yazılamazsa sekme açma ve izleme ayarı bozulmaz", async () => {
+  it("if localStorage can't be written, opening tabs and the follow setting don't break", async () => {
     vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
-      throw new DOMException("dolu", "QuotaExceededError");
+      throw new DOMException("full", "QuotaExceededError");
     });
     const t = await sshTab();
     expect(() => a.toggleFollow(t)).not.toThrow();
     expect(a.app.recent).toEqual(["p1"]);
   });
 
-  it("moveTab sınır dışı dizinleri yok sayar", () => {
+  it("moveTab ignores out-of-range indexes", () => {
     a.openLocal(null);
     a.openLocal(null);
     const order = [...a.app.order];

@@ -44,12 +44,12 @@
 
   const locked = $derived(app.vault !== "unlocked");
   let paletteOpen = $state(false);
-  // Kilitlenince komut paleti kapanır (diğer diyaloglar vaultLocked içinde kapatılır)
+  // The command palette closes on lock (other dialogs are closed in vaultLocked)
   $effect(() => {
     if (locked) paletteOpen = false;
   });
 
-  // Profiller ve komutlar kasa açılınca yüklenir (initVault → vaultOpened)
+  // Profiles and snippets load when the vault unlocks (initVault → vaultOpened)
   onMount(() => {
     void initVault();
     void loadShells();
@@ -66,10 +66,10 @@
           if (disposed) fn();
           else unlisten.push(fn);
         },
-        (e) => console.error("Olay dinleyicisi kurulamadı", e),
+        (e) => console.error("Failed to set up event listener", e),
       );
     }
-    // Ctrl+tekerlek sayfayı yakınlaştırmasın (terminalde yazı boyutunu TerminalPane değiştirir)
+  // Ctrl+wheel must not zoom the page (TerminalPane changes the font size in the terminal)
     const noZoom = (e: WheelEvent) => e.ctrlKey && e.preventDefault();
     addEventListener("wheel", noZoom, { passive: false });
     const idleTimer = setInterval(() => {
@@ -102,34 +102,34 @@
     api.setStartMinimized(settings.startMinimized).catch(() => {});
   });
 
-  // Otomatik kilit: pencerede (xterm dahil) son klavye/fare/dokunma etkinliği
+  // Auto-lock: last keyboard/mouse/touch activity in the window (xterm included)
   let lastActivity = Date.now();
   const touch = () => (lastActivity = Date.now());
 
-  // Yakalama aşamasında: xterm görmeden önce yalnızca uygulama kısayollarını alır.
-  // Düz Ctrl+harf terminale bırakılır (Ctrl+B / Ctrl+K yalnızca terminal dışında).
+  // In the capture phase: takes only app shortcuts before xterm sees them.
+  // Plain Ctrl+letter is left to the terminal (Ctrl+B / Ctrl+K only outside the terminal).
   function onKey(e: KeyboardEvent): void {
     touch();
     if (locked) return;
     const inTerminal = e.target instanceof Element && !!e.target.closest(".xterm");
     const tab = activeTab();
 
-    // Terminal dışında F5 (sayfa yenileme) engellenir
+    // F5 (page reload) is blocked outside the terminal
     if (!inTerminal && (e.code === "F5" || e.key === "F5")) {
       e.preventDefault();
       return;
     }
 
-    // Ctrl+Alt+Ok: bölünmüş paneller arasında odak geçişi; Ctrl+Alt+1..9: sekme (terminalde Ctrl+1..9 kontrol karakteridir)
+    // Ctrl+Alt+Arrow: focus between split panes; Ctrl+Alt+1..9: tab (in the terminal Ctrl+1..9 are control characters)
     if (e.ctrlKey && e.altKey && !e.metaKey && !e.shiftKey) {
       if (document.querySelector('dialog[open], [role="alertdialog"][aria-modal="true"]')) return;
       const vertical = e.key === "ArrowUp" || e.key === "ArrowDown";
-      // RTL'de ızgara sütunları sağdan sola dizilir
+      // In RTL the grid columns run right to left
       const back = vertical ? "ArrowUp" : isRtl() ? "ArrowRight" : "ArrowLeft";
       if (vertical || e.key === "ArrowLeft" || e.key === "ArrowRight") {
         if (tab) focusAdjacentPane(tab, e.key === back ? -1 : 1, vertical);
       } else if (/^Digit[1-9]$/.test(e.code) && e.key === e.code.slice(5) && !e.getModifierState?.("AltGraph")) {
-        // e.key rakam değilse AltGr ile karakter yazılıyor (ör. Türkçe Q'da AltGr+7 = "{"): terminale bırakılır
+        // If e.key is not a digit, a character is typed with AltGr (e.g. AltGr+7 = "{" on Turkish Q): left to the terminal
         switchTab(e.code);
       } else {
         return;
@@ -142,19 +142,19 @@
     const combo = comboOf(e);
     if (!combo) return;
     const dialogOpen = !!document.querySelector('dialog[open], [role="alertdialog"][aria-modal="true"]');
-    // Kısayol kaydedilirken (ayarlar) tuşlar işleme dönüşmez
+    // Keys don't trigger actions while a shortcut is being recorded (settings)
     if (e.target instanceof Element && e.target.closest("[data-shortcut-recorder]")) return;
-    // Düz Ctrl+harf terminalde kabuğa aittir (Ctrl+B, Ctrl+K ...); yalnızca terminal dışında kısayoldur
+    // Plain Ctrl+letter belongs to the shell in the terminal (Ctrl+B, Ctrl+K ...); a shortcut only outside the terminal
     const plainLetter = /^Ctrl\+[A-Z]$/.test(combo);
     const id = inTerminal && plainLetter ? undefined : SHORTCUT_IDS.find((x) => shortcut(x) === combo);
     const paletteKey = id === "palette" || (combo === "Ctrl+K" && !inTerminal);
 
-    // Modal (<dialog open> veya alertdialog) açıkken kısayollar arkadaki sekmeleri değiştirmesin; yalnız paleti kapatma ve kilit çalışır
+    // While a modal (<dialog open> or alertdialog) is open, shortcuts must not change tabs behind it; only closing the palette and lock work
     if (dialogOpen && !(paletteOpen && paletteKey) && id !== "lock") return blockBrowserKeys(e, inTerminal);
 
     if (paletteKey) paletteOpen = !paletteOpen;
     else if (id) {
-      // Yalnızca terminalde: metin alanlarında Ctrl+Shift+Z yinele olarak kalır
+      // Only in the terminal: Ctrl+Shift+Z stays redo in text fields
       if (id === "zoomPane" && !inTerminal) return blockBrowserKeys(e, inTerminal);
       runShortcut(id);
     } else if (/^Ctrl\+[1-9]$/.test(combo) && !inTerminal) switchTab(combo);
@@ -187,9 +187,9 @@
   }
 
   /**
-   * Tarayıcıya özgü kısayollar (Kaydet/Yazdır/Yenile) engellenir;
-   * Ctrl+Shift+R terminalde de engellenir ki WebView2 sayfayı yenileyip oturumları düşürmesin.
-   * stopPropagation çağrılmaz ki açık metin düzenleyici (Ctrl+S) olayı alabilsin.
+   * Browser-specific shortcuts (Save/Print/Reload) are blocked;
+   * Ctrl+Shift+R is blocked in the terminal too, so WebView2 doesn't reload the page and drop sessions.
+   * stopPropagation is not called, so an open text editor (Ctrl+S) can get the event.
    */
   function blockBrowserKeys(e: KeyboardEvent, inTerminal: boolean): void {
     if (
@@ -201,8 +201,8 @@
   }
 
   /**
-   * WebView'in kendi menüsü (Geri, Yeniden yükle, İncele) uygulamada anlamsız: yalnızca metin alanlarında
-   * (kes/kopyala/yapıştır) açılır. Kendi menüsü olan yerler (terminal, dosya listesi, oturumlar) zaten engeller.
+   * The WebView's own menu (Back, Reload, Inspect) is meaningless in the app: it opens only in text fields
+   * (cut/copy/paste). Places with their own menu (terminal, file list, sessions) already block it.
    */
   function nativeMenu(e: MouseEvent): void {
     const el = e.target as HTMLElement | null;
@@ -213,14 +213,14 @@
 
 <svelte:window oncontextmenu={nativeMenu} onkeydowncapture={onKey} onmousedowncapture={touch} onwheelcapture={touch} ontouchstartcapture={touch} />
 
-<!-- Kilitliyken uygulama kaldırılmaz (terminaller ve oturumlar sürer), yalnızca gizlenir ve etkisizleşir -->
+<!-- While locked the app is not unmounted (terminals and sessions keep running), only hidden and made inert -->
 <div class="flex h-screen flex-col bg-page text-fg {locked ? 'invisible' : ''}" inert={locked}>
   <TabBar />
   <div class="flex min-h-0 flex-1">
     {#if app.sidebarOpen}<Sidebar />{/if}
     <main class="relative min-w-0 flex-1">
       {#if app.tabs.length === 0}<Home />{/if}
-      <!-- Sekmeler gizlenir ama kaldırılmaz: terminaller sekme değişiminde yaşar -->
+      <!-- Tabs are hidden but not removed: terminals survive tab switches -->
       {#each app.tabs as tab (tab.id)}
         <div class="absolute inset-0 {tab.id === app.activeId ? '' : 'invisible'}" inert={tab.id !== app.activeId}>
           {#if tab.kind === "local" || tab.kind === "ssh" || tab.kind === "serial" || tab.kind === "telnet"}

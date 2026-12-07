@@ -1,4 +1,4 @@
-// Birim testleri için ortak yardımcılar (uygulama paketine girmez; yalnızca *.test.ts içe aktarır).
+// Shared helpers for unit tests (not in the app bundle; imported only by *.test.ts).
 import { vi } from "vitest";
 import { mockIPC } from "@tauri-apps/api/mocks";
 import { emit } from "@tauri-apps/api/event";
@@ -9,7 +9,7 @@ export interface Call {
   args: Args;
 }
 
-/** Tauri IPC'yi taklit eder: her invoke kaydedilir, yanıt handlers[cmd] ile verilir (yoksa undefined) */
+/** Mocks Tauri IPC: every invoke is recorded, the response comes from handlers[cmd] (undefined if missing) */
 export function ipc() {
   const calls: Call[] = [];
   const handlers: Record<string, (args: Args) => unknown> = {};
@@ -23,13 +23,13 @@ export function ipc() {
   return {
     calls,
     handlers,
-    /** Belirli komutun çağrılarındaki argümanlar */
+    /** Arguments of the calls to a given command */
     of: (cmd: string): Args[] => calls.filter((c) => c.cmd === cmd).map((c) => c.args),
     emit: (event: string, payload?: unknown) => emit(event, payload),
   };
 }
 
-/** Bekleyen mikro görevleri (IPC zinciri, await'ler) boşaltır; sahte zamanlayıcılarla da çalışır */
+/** Flushes pending microtasks (IPC chain, awaits); works with fake timers too */
 export async function settle(rounds = 100): Promise<void> {
   for (let i = 0; i < rounds; i++) await Promise.resolve();
 }
@@ -44,7 +44,7 @@ export function deferred<T>() {
   return { promise, resolve, reject };
 }
 
-/** jsdom'da olmayan matchMedia; set() ile sorgu sonucu değiştirilip change olayı tetiklenir */
+/** matchMedia, which jsdom lacks; set() changes a query result and fires the change event */
 export function stubMatchMedia(initial: Record<string, boolean> = {}) {
   const state = { ...initial };
   const listeners = new Map<string, Set<() => void>>();
@@ -68,9 +68,9 @@ export function stubMatchMedia(initial: Record<string, boolean> = {}) {
 }
 
 /**
- * app.svelte.ts ve bağımlılıklarını taze modül durumuyla yükler (sekmeler, seq, geri yükleme bayrağı sıfır).
- * flushSync aynı svelte çalışma zamanından gelir: resetModules sonrası testteki svelte örneği farklıdır.
- * localStorage yüklemeden önce hazırlanmalı.
+ * Loads app.svelte.ts and its dependencies with fresh module state (tabs, seq, restore flag reset).
+ * flushSync comes from the same svelte runtime: after resetModules the test's svelte instance differs.
+ * Prepare localStorage before loading.
  */
 export async function loadApp() {
   vi.resetModules();
@@ -82,16 +82,16 @@ export async function loadApp() {
   const mod = await import("./app.svelte");
   const { settings } = await import("./settings.svelte");
   const { toasts } = await import("./toast.svelte");
-  await (await import("./i18n.svelte")).ready; // Türkçe sözlük tembel yüklenir
+  await (await import("./i18n.svelte")).ready; // the locale dictionary loads lazily
   return { ...mod, io, media, flushSync, settings, toasts };
 }
 export type AppCtx = Awaited<ReturnType<typeof loadApp>>;
 
-/** Önceki testten kalan modül örneklerini susturur: sekmeleri kapatır, bekleyen oturum kaydını boşaltır */
+/** Silences module instances left from the previous test: closes tabs, flushes the pending session save */
 export async function disposeApp(ctx: AppCtx | undefined): Promise<void> {
   if (ctx) {
     for (const t of [...ctx.app.tabs]) ctx.closeTab(t.id);
-    ctx.flushSync(); // kapanışın oturum kaydı effect'i şimdi çalışsın, aşağıda boşaltılsın
+    ctx.flushSync(); // let the session save effect for the close run now, flushed below
   }
   await settle();
   dispatchEvent(new Event("beforeunload"));

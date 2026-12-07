@@ -16,7 +16,7 @@ interface TimerEntry {
 let next = 1;
 export const toasts = $state<Toast[]>([]);
 const timers = new Map<number, TimerEntry>();
-/** Hata patlamasında ekran dolmasın: en eski bildirim düşer */
+/** Keep an error burst from filling the screen: the oldest toast is dropped */
 const MAX_TOASTS = 5;
 
 function scheduleDismiss(id: number, ms: number): void {
@@ -65,7 +65,7 @@ export function dismiss(id: number): void {
   if (i >= 0) toasts.splice(i, 1);
 }
 
-/** invoke hatalarını (Rust'tan gelen "err.*" anahtarı ya da düz metin) etkin dilde okunur mesaja çevirir */
+/** Turns invoke errors (an "err.*" key from Rust or plain text) into a readable message in the active language */
 export function errorText(e: unknown): string {
   return translateError(typeof e === "string" ? e : e instanceof Error ? e.message : String(e));
 }

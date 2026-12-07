@@ -1,12 +1,12 @@
-// Kayıtlı komutlar (snippet): kasada saklanır (api.snippetsGet/Set). Saf yardımcılar (DOM yok; node --test: snippets.test.mjs).
+// Saved commands (snippets): stored in the vault (api.snippetsGet/Set). Pure helpers (no DOM; node --test: snippets.test.mjs).
 import type { Snippet } from "./api";
 export type { Snippet };
 
-/** Eski sürümün localStorage anahtarı: kasa açılınca içeri alınıp silinir */
+/** localStorage key of the old version: imported into the vault and deleted once it unlocks */
 export const LEGACY_SNIPPETS_KEY = "xaxa.snippets";
 export const NAME_MAX = 60;
 
-/** Form hatasının çeviri anahtarı (`t(key, { max: NAME_MAX })` ile gösterilir); geçerliyse null. Modül saf kalsın diye çeviri çağıranda. */
+/** Translation key of the form error (shown via `t(key, { max: NAME_MAX })`); null if valid. Translation happens in the caller to keep the module pure. */
 export function snippetError(name: string, command: string): string | null {
   const n = name.trim();
   if (!n) return "snippetsLib.nameRequired";
@@ -15,7 +15,7 @@ export function snippetError(name: string, command: string): string | null {
   return null;
 }
 
-/** Kayıtlı JSON'u doğrular; bozuk kayıt veya geçersiz öğeler atlanır */
+/** Validates the saved JSON; a corrupt record or invalid items are skipped */
 export function parseSnippets(raw: string | null): Snippet[] {
   let data: unknown;
   try {
@@ -37,7 +37,7 @@ export function parseSnippets(raw: string | null): Snippet[] {
   return out;
 }
 
-/** Eski kayıtları kasadakilere ekler; aynı id'li olanlar atlanır */
+/** Appends legacy records to the vault's; ones with the same id are skipped */
 export function mergeSnippets(current: Snippet[], legacy: Snippet[]): Snippet[] {
   const ids = new Set(current.map((s) => s.id));
   return [...current, ...legacy.filter((s) => !ids.has(s.id))];
@@ -45,12 +45,12 @@ export function mergeSnippets(current: Snippet[], legacy: Snippet[]): Snippet[] 
 
 const VAR_RE = /\{\{\s*([A-Za-z_][\w.-]{0,39})\s*\}\}/g;
 
-/** Komuttaki `{{ad}}` değişkenleri, ilk görülme sırasıyla ve tekrarsız */
+/** `{{name}}` variables in the command, in first-seen order and without duplicates */
 export function snippetVars(command: string): string[] {
   return [...new Set([...command.matchAll(VAR_RE)].map((m) => m[1]))];
 }
 
-/** Değişkenleri verilen değerlerle doldurur; değeri olmayan değişken boş kalır */
+/** Fills variables with the given values; a variable without a value becomes empty */
 export function fillSnippet(command: string, values: Record<string, string>): string {
   return command.replace(VAR_RE, (_, name: string) => values[name] ?? "");
 }

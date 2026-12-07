@@ -1,4 +1,4 @@
-// Sekme geri yükleme (xaxa.session) ve otomatik yeniden bağlanma
+// Tab restore (xaxa.session) and automatic reconnect
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearMocks } from "@tauri-apps/api/mocks";
 import type { ConnectResult, Profile } from "./api";
@@ -9,7 +9,7 @@ let a: AppCtx;
 
 const prof = (id: string): Profile => ({
   id,
-  name: `Sunucu ${id}`,
+  name: `server-${id}`,
   group: null,
   host: `${id}.example`,
   port: 22,
@@ -35,27 +35,27 @@ afterEach(async () => {
 
 const tab = (i = -1) => a.app.tabs.at(i)!;
 const saved = () => JSON.parse(localStorage.getItem(SESSION) ?? "null");
-/** Effect'leri çalıştırır ve debounce süresini geçirir */
+/** Runs effects and lets the debounce time pass */
 async function persist(ms = 500) {
   a.flushSync();
   await vi.advanceTimersByTimeAsync(ms);
 }
-/** Kasa açılışı: profiller yüklenir, geri yükleme biter */
+/** Vault unlock: profiles load, restore finishes */
 async function unlock(profiles: Profile[] = []) {
   a.io.handlers.profiles_list = () => profiles;
   await a.vaultOpened();
   await settle();
 }
 
-describe("oturum kaydı (xaxa.session)", () => {
-  it("geri yükleme bitmeden yazılmaz (boş liste önceki oturumu ezmesin)", async () => {
+describe("session record (xaxa.session)", () => {
+  it("not written until restore finishes (an empty list must not overwrite the previous session)", async () => {
     localStorage.setItem(SESSION, JSON.stringify({ tabs: [], active: -1, isaret: 1 }));
     a.openLocal(null);
     await persist(2000);
     expect(saved().isaret).toBe(1);
   });
 
-  it("500 ms debounce ile yazılır; her değişiklik süreyi yeniden başlatır", async () => {
+  it("written with a 500 ms debounce; each change restarts the timer", async () => {
     await unlock();
     await persist();
     expect(saved()).toEqual({ tabs: [], active: -1 });
@@ -68,7 +68,7 @@ describe("oturum kaydı (xaxa.session)", () => {
     expect(saved().tabs).toHaveLength(2);
   });
 
-  it("beforeunload bekleyen kaydı hemen yazar", async () => {
+  it("beforeunload writes the pending record at once", async () => {
     await unlock();
     await persist();
     a.openLocal(null);
@@ -77,18 +77,18 @@ describe("oturum kaydı (xaxa.session)", () => {
     expect(saved().tabs).toHaveLength(1);
   });
 
-  it("yalnızca profil kimliği ve kabuk yolu saklanır; hızlı bağlantı atlanır; sıra ve etkin sekme korunur", async () => {
+  it("only the profile id and shell path are stored; quick connections are skipped; order and active tab are kept", async () => {
     await unlock([prof("p1")]);
     a.io.handlers.ssh_connect = () => ({ status: "connected", connId: "c1" });
     a.openLocal({ id: "/bin/zsh", name: "zsh", path: "/bin/zsh", args: [] });
     a.splitPane(tab(), "col");
     a.toggleSidePanel(tab());
-    a.quickConnect("root@gizli.example");
+    a.quickConnect("root@secret.example");
     await settle();
     await a.openProfile(prof("p1"), "ssh");
     await a.openProfile(prof("p1"), "sftp");
     a.openForwards();
-    a.moveTab(4, 0); // forwards, zsh, hızlı, ssh, sftp
+    a.moveTab(4, 0); // forwards, zsh, quick, ssh, sftp
     a.app.activeId = a.app.order[3]; // ssh
     await persist();
     expect(saved()).toEqual({
@@ -105,7 +105,7 @@ describe("oturum kaydı (xaxa.session)", () => {
     expect(raw).not.toContain("root");
   });
 
-  it("etkin sekme hızlı bağlantıysa active -1", async () => {
+  it("active -1 if the active tab is a quick connection", async () => {
     await unlock();
     a.io.handlers.ssh_connect = () => ({ status: "connected", connId: "c1" });
     a.openLocal(null);
@@ -116,7 +116,7 @@ describe("oturum kaydı (xaxa.session)", () => {
     expect(saved().tabs).toHaveLength(1);
   });
 
-  it("ayar kapatılınca kayıt silinir ve yazılmaz; açılınca yeniden yazılır", async () => {
+  it("turning the setting off deletes the record and stops writing; turning it on writes again", async () => {
     await unlock();
     a.openLocal(null);
     await persist();
@@ -133,7 +133,7 @@ describe("oturum kaydı (xaxa.session)", () => {
     expect(saved().tabs).toHaveLength(2);
   });
 
-  it("ayar kapatılınca bekleyen kayıt da iptal edilir", async () => {
+  it("turning the setting off cancels the pending record too", async () => {
     await unlock();
     a.openLocal(null);
     a.flushSync();
@@ -144,12 +144,12 @@ describe("oturum kaydı (xaxa.session)", () => {
   });
 });
 
-describe("geri yükleme", () => {
+describe("restore", () => {
   function store(tabs: unknown[], active = -1) {
     localStorage.setItem(SESSION, JSON.stringify({ tabs, active }));
   }
 
-  it("sekmeler sırayla açılır; silinmiş profil, hızlı bağlantı, geçersiz kayıtlar atlanır", async () => {
+  it("tabs open in order; deleted profiles, quick connections and invalid records are skipped", async () => {
     store(
       [
         { kind: "local", shell: "/bin/zsh", panes: 1 },
@@ -157,13 +157,13 @@ describe("geri yükleme", () => {
         { kind: "local", shell: "C:\\Windows\\System32\\cmd.exe" },
         { kind: "local", shell: "" },
         { kind: "ssh", profileId: "p1", panes: 3, orientation: "col", sidePanel: false },
-        { kind: "ssh", profileId: "silinmis", panes: 1 },
+        { kind: "ssh", profileId: "deleted", panes: 1 },
         { kind: "ssh", profileId: null, panes: 1 },
         { kind: "sftp", profileId: "p1", sidePanel: false },
         { kind: "forwards" },
-        { kind: "bilinmeyen" },
+        { kind: "unknown" },
         null,
-        "metin",
+        "text",
       ],
       4,
     );
@@ -174,16 +174,16 @@ describe("geri yükleme", () => {
       ["local", "Zsh", "/bin/zsh"],
       ["local", "fish", "/opt/fish/bin/fish"],
       ["local", "cmd.exe", "C:\\Windows\\System32\\cmd.exe"],
-      ["local", "Yerel terminal", null],
-      ["ssh", "Sunucu p1", null],
-      ["sftp", "SFTP: Sunucu p1", null],
-      ["forwards", "Port yönlendirme", null],
+      ["local", "Local terminal", null],
+      ["ssh", "server-p1", null],
+      ["sftp", "SFTP: server-p1", null],
+      ["forwards", "Port forwarding", null],
     ]);
     const ssh = tab(4);
     expect(ssh).toMatchObject({ layout: { cols: 1, rows: 3 }, sidePanel: false, connId: "c1" });
     expect(ssh.panes).toHaveLength(3);
     expect(tab(5)).toMatchObject({ sidePanel: false, connId: "c1" });
-    expect(a.io.of("ssh_connect")).toHaveLength(1); // SFTP açık bağlantıyı kullandı
+    expect(a.io.of("ssh_connect")).toHaveLength(1); // SFTP used the open connection
     expect(a.app.activeId).toBe(ssh.id);
   });
 
@@ -194,8 +194,8 @@ describe("geri yükleme", () => {
     [2.7, 2],
     ["abc", 1],
     [null, 1],
-  ])("bölme sayısı %j → %d; yön yalnızca row/col", async (panes, n) => {
-    store([{ kind: "local", shell: null, panes, orientation: "diagonal", sidePanel: "evet" }]);
+  ])("pane count %j → %d; orientation only row/col", async (panes, n) => {
+    store([{ kind: "local", shell: null, panes, orientation: "diagonal", sidePanel: "yes" }]);
     await unlock();
     expect(tab().panes).toHaveLength(n);
     expect(new Set(tab().panes.map((p) => p.id)).size).toBe(n);
@@ -206,23 +206,23 @@ describe("geri yükleme", () => {
     [{ cols: 2, rows: 2, main: true }, 3, { cols: 2, rows: 2, main: true }, 3],
     [{ cols: 3, rows: 3 }, 9, { cols: 3, rows: 3 }, 9],
     [{ cols: 3, rows: 3 }, 4, { cols: 3, rows: 2 }, 4],
-    [{ cols: 2, rows: 2 }, 7, { cols: 2, rows: 2 }, 7], // fazlası gizli
+    [{ cols: 2, rows: 2 }, 7, { cols: 2, rows: 2 }, 7], // the rest hidden
     [{ cols: 1, rows: 1 }, 20, { cols: 1, rows: 1 }, 9],
     [{ cols: 5, rows: 1 }, 2, { cols: 2, rows: 1 }, 2],
     [{ cols: 3, rows: 2, main: true }, 2, { cols: 2, rows: 1 }, 2],
     [{ cols: "2", rows: 2 }, 2, { cols: 2, rows: 1 }, 2],
-  ])("düzen %j, %d bölme → %j, %d bölme", async (layout, panes, want, n) => {
+  ])("layout %j, %d panes → %j, %d panes", async (layout, panes, want, n) => {
     store([{ kind: "local", shell: null, panes, layout, sidePanel: true }]);
     await unlock();
     expect(tab().layout).toEqual(want);
     expect(tab().panes).toHaveLength(n);
   });
 
-  it("WSL dağıtımı kimliğiyle geri yüklenir; eski kayıttaki yol argümansız kabukla eşleşir", async () => {
+  it("a WSL distro is restored by its id; a path in an old record matches a shell without args", async () => {
     const wsl = "C:\\Windows\\System32\\wsl.exe";
     store([
       { kind: "local", shell: "wsl:Debian", panes: 1 },
-      { kind: "local", shell: wsl, panes: 1 }, // eski kayıt: yalnızca yol
+      { kind: "local", shell: wsl, panes: 1 }, // old record: path only
     ]);
     a.app.shells = [
       { id: "wsl:Debian", name: "Debian", path: wsl, args: ["-d", "Debian", "--cd", "~"] },
@@ -235,7 +235,7 @@ describe("geri yükleme", () => {
     ]);
   });
 
-  it("bölme kaynakları saklanır ve geri yüklenir; SSH bölmesi sekmeden sonra bağlanır, silinmiş profil sekmenin kaynağına düşer", async () => {
+  it("pane sources are stored and restored; an SSH pane connects after the tab, a deleted profile falls back to the tab's source", async () => {
     const debian = { id: "wsl:Debian", name: "Debian", path: "wsl.exe", args: [] };
     a.app.shells = [debian];
     await unlock([prof("p1")]);
@@ -250,7 +250,7 @@ describe("geri yükleme", () => {
 
     await disposeApp(a);
     a = await loadApp();
-    store([{ ...raw, sources: [null, { kind: "local", shell: "wsl:Debian" }, { kind: "ssh", profileId: "p1" }, { kind: "ssh", profileId: "yok" }], panes: 4, layout: { cols: 2, rows: 2 } }]);
+    store([{ ...raw, sources: [null, { kind: "local", shell: "wsl:Debian" }, { kind: "ssh", profileId: "p1" }, { kind: "ssh", profileId: "missing" }], panes: 4, layout: { cols: 2, rows: 2 } }]);
     a.app.shells = [debian];
     a.io.handlers.ssh_connect = () => ({ status: "connected", connId: "c2" });
     await unlock([prof("p1")]);
@@ -259,21 +259,21 @@ describe("geri yükleme", () => {
     expect(t.panes[2]).toMatchObject({ connecting: false, source: { connId: "c2", profileId: "p1" } });
   });
 
-  it("yeniden adlandırılan sekmenin adı saklanır ve geri yüklenir; adlandırılmamışsa saklanmaz", async () => {
+  it("a renamed tab's name is stored and restored; not stored if not renamed", async () => {
     await unlock([prof("p1")]);
     a.openLocal(null);
     a.openLocal(null);
-    a.renameTab(tab(0).id, "  derleme  ");
+    a.renameTab(tab(0).id, "  build  ");
     await persist();
     const raw = saved().tabs;
-    expect(raw[0].title).toBe("derleme");
+    expect(raw[0].title).toBe("build");
     expect(raw[1]).not.toHaveProperty("title");
 
     await disposeApp(a);
     a = await loadApp();
     store([...raw, { kind: "local", shell: null, panes: 1, title: 42 }, { kind: "local", shell: null, panes: 1, title: "   " }]);
     await unlock();
-    expect(a.app.tabs.map((t) => [t.title === "derleme", !!t.renamed])).toEqual([
+    expect(a.app.tabs.map((t) => [t.title === "build", !!t.renamed])).toEqual([
       [true, true],
       [false, false],
       [false, false],
@@ -281,13 +281,13 @@ describe("geri yükleme", () => {
     ]);
   });
 
-  it("bozuk kaynak kaydı yok sayılır", async () => {
+  it("a corrupt source record is ignored", async () => {
     store([{ kind: "local", shell: null, panes: 2, layout: { cols: 2, rows: 1 }, sources: [{ kind: "ssh" }, "x"] }]);
     await unlock();
     expect(tab().panes.map((p) => p.source ?? null)).toEqual([null, null]);
   });
 
-  it("seri port sekmesi aygıt ve hızla saklanır; aygıt takılı değilse geri yüklenmez", async () => {
+  it("a serial port tab is stored with device and baud rate; not restored if the device isn't plugged in", async () => {
     await unlock();
     a.openSerial("/dev/ttyUSB0", 115200);
     await persist();
@@ -309,7 +309,7 @@ describe("geri yükleme", () => {
     }
   });
 
-  it("bağlantılar sırayla kurulur: önceki bitmeden sonraki diyalog/bağlantı başlamaz", async () => {
+  it("connections are made in order: the next dialog/connection doesn't start before the previous finishes", async () => {
     store([
       { kind: "ssh", profileId: "p1", panes: 1 },
       { kind: "ssh", profileId: "p2", panes: 1 },
@@ -332,7 +332,7 @@ describe("geri yükleme", () => {
     expect(a.app.tabs.map((t) => t.connId)).toEqual(["c1", "c2"]);
   });
 
-  it("iptal edilen bağlantının sekmesi kapanır, sonrakiyle devam edilir; etkin sekme kapandıysa değişmez", async () => {
+  it("a cancelled connection's tab closes, continues with the next; the active tab doesn't change if it closed", async () => {
     store(
       [
         { kind: "ssh", profileId: "p1", panes: 1 },
@@ -350,7 +350,7 @@ describe("geri yükleme", () => {
     expect(a.app.activeId).toBe(tab().id);
   });
 
-  it("geri yükleme kilitle yarıda kalırsa açılışta kaldığı yerden sürer; açılmış sekmeler yinelenmez", async () => {
+  it("a restore interrupted by a lock continues on unlock where it left off; opened tabs are not duplicated", async () => {
     store([
       { kind: "ssh", profileId: "p1", panes: 1 },
       { kind: "local", shell: null, panes: 1 },
@@ -367,7 +367,7 @@ describe("geri yükleme", () => {
     expect(a.io.of("ssh_connect")).toHaveLength(1);
   });
 
-  it("geri yükleme kabuk listesini bekler (varsayılan/WSL kabuk adı boş listeyle çözülmez)", async () => {
+  it("restore waits for the shell list (default/WSL shell names don't resolve against an empty list)", async () => {
     const debian = { id: "wsl:Debian", name: "Debian", path: "wsl.exe", args: ["-d", "Debian"] };
     const d = deferred<(typeof debian)[]>();
     a.io.handlers.local_shells = () => d.promise;
@@ -380,7 +380,7 @@ describe("geri yükleme", () => {
     expect(tab()).toMatchObject({ title: "Debian", shell: "wsl:Debian" });
   });
 
-  it("yalnızca bu çalıştırmadaki ilk kilit açılışında", async () => {
+  it("only on the first unlock in this run", async () => {
     store([{ kind: "local", shell: null, panes: 1 }]);
     await unlock();
     expect(a.app.tabs).toHaveLength(1);
@@ -390,7 +390,7 @@ describe("geri yükleme", () => {
     expect(a.app.tabs).toHaveLength(1);
   });
 
-  it("ayar kapalıysa geri yüklenmez ve kayıt silinir", async () => {
+  it("not restored if the setting is off, and the record is deleted", async () => {
     localStorage.setItem("xaxa.settings", JSON.stringify({ restoreTabs: false }));
     store([{ kind: "local", shell: null, panes: 1 }]);
     a = await loadApp();
@@ -400,7 +400,7 @@ describe("geri yükleme", () => {
     expect(localStorage.getItem(SESSION)).toBeNull();
   });
 
-  it.each([["{bozuk"], ['{"tabs": 5}'], ["null"], ['"metin"']])("bozuk kayıt %s: hiçbir şey açılmaz, kayıt yeniden başlar", async (raw) => {
+  it.each([["{corrupt"], ['{"tabs": 5}'], ["null"], ['"text"']])("corrupt record %s: nothing opens, the record starts over", async (raw) => {
     localStorage.setItem(SESSION, raw);
     await unlock();
     expect(a.app.tabs).toEqual([]);
@@ -409,18 +409,18 @@ describe("geri yükleme", () => {
     expect(saved().tabs).toHaveLength(1);
   });
 
-  it("geçersiz active dizini yok sayılır", async () => {
+  it("an invalid active index is ignored", async () => {
     store([{ kind: "local", shell: null }, { kind: "forwards" }], 7);
     await unlock();
-    expect(a.app.activeId).toBe(tab().id); // son açılan
+    expect(a.app.activeId).toBe(tab().id); // the last opened
   });
 });
 
-describe("otomatik yeniden bağlanma", () => {
+describe("automatic reconnect", () => {
   const BACKOFF = [2, 5, 10, 20, 30, 30];
 
-  /** Bağlı SSH sekmesi; sonraki ssh_connect çağrıları `next` ile yanıtlanır */
-  async function connectedTab(next: () => unknown = () => Promise.reject("ağ hatası")) {
+  /** Connected SSH tab; later ssh_connect calls are answered with `next` */
+  async function connectedTab(next: () => unknown = () => Promise.reject("network error")) {
     a.io.handlers.ssh_connect = () => ({ status: "connected", connId: "c1" });
     await a.openProfile(prof("p1"), "ssh");
     const t = tab();
@@ -430,7 +430,7 @@ describe("otomatik yeniden bağlanma", () => {
   }
   const attempts = () => a.io.of("ssh_connect").length - 1;
 
-  it("2/5/10/20/30/30 sn aralıklarla 6 kez dener, sonra bırakır", async () => {
+  it("tries 6 times at 2/5/10/20/30/30 s intervals, then gives up", async () => {
     vi.setSystemTime(0);
     const t = await connectedTab();
     a.handleSshClosed({ connId: "c1", reason: "Connection reset" });
@@ -447,13 +447,13 @@ describe("otomatik yeniden bağlanma", () => {
     }
     expect(t.reconnect).toBeNull();
     expect(t.connecting).toBe(false);
-    expect(a.app.tabs).toHaveLength(1); // "Bağlantı koptu / Yeniden bağlan" görünür
+    expect(a.app.tabs).toHaveLength(1); // "Connection lost / Reconnect" shows
     expect(a.tabStatus(t)).toBe("closed");
     await vi.advanceTimersByTimeAsync(120_000);
     expect(attempts()).toBe(6);
   });
 
-  it("denemeler diyalogsuz: gizli bilgi gönderilmez", async () => {
+  it("attempts are dialog-free: no secrets are sent", async () => {
     await connectedTab();
     a.handleSshClosed({ connId: "c1", reason: "EOF" });
     await vi.advanceTimersByTimeAsync(2000);
@@ -461,7 +461,7 @@ describe("otomatik yeniden bağlanma", () => {
     expect(a.prompt.current).toBeNull();
   });
 
-  it("ortak SSH ve SFTP sekmeleri aynı anda bir kez yeniden bağlanır", async () => {
+  it("shared SSH and SFTP tabs reconnect once at the same time", async () => {
     const pending = deferred<ConnectResult>();
     const sshTab = await connectedTab(() => pending.promise);
     await a.openProfile(prof("p1"), "sftp");
@@ -482,7 +482,7 @@ describe("otomatik yeniden bağlanma", () => {
     expect(a.io.of("ssh_disconnect")).not.toContainEqual({ connId: "c2" });
   });
 
-  it("yeniden bağlanırken erken kapanan oturumdan sonra sıradaki denemeye geçer", async () => {
+  it("after a session that closes early while reconnecting, moves on to the next attempt", async () => {
     const pending = deferred<ConnectResult>();
     const t = await connectedTab(() => pending.promise);
     a.handleSshClosed({ connId: "c1", reason: "EOF" });
@@ -499,7 +499,7 @@ describe("otomatik yeniden bağlanma", () => {
     expect(t.reconnect).toBeNull();
   });
 
-  it("deneme sürerken connecting; başarıda bölmeler yeniden açılır", async () => {
+  it("connecting while an attempt runs; panes reopen on success", async () => {
     const d = deferred<ConnectResult>();
     const t = await connectedTab(() => d.promise);
     const keys = t.panes.map((p) => p.key);
@@ -512,13 +512,13 @@ describe("otomatik yeniden bağlanma", () => {
     await settle();
     expect(t).toMatchObject({ connId: "c2", connecting: false, reconnect: null });
     expect(t.panes.map((p) => [p.key, p.termId])).toEqual(keys.map((k) => [k + 1, null]));
-    expect(a.app.connections).toEqual({ c2: { label: "Sunucu p1", profileId: "p1", status: "connected" } });
-    expect(a.io.of("ssh_disconnect")).toEqual([]); // eski bağlantı zaten kapalıydı
+    expect(a.app.connections).toEqual({ c2: { label: "server-p1", profileId: "p1", status: "connected" } });
+    expect(a.io.of("ssh_disconnect")).toEqual([]); // the old connection was already closed
   });
 
-  it("ikinci denemede başarı", async () => {
+  it("success on the second attempt", async () => {
     let n = 0;
-    const t = await connectedTab(() => (++n === 1 ? Promise.reject("ağ") : { status: "connected", connId: "c2" }));
+    const t = await connectedTab(() => (++n === 1 ? Promise.reject("network") : { status: "connected", connId: "c2" }));
     a.handleSshClosed({ connId: "c1", reason: "EOF" });
     await vi.advanceTimersByTimeAsync(2000);
     await settle();
@@ -533,7 +533,7 @@ describe("otomatik yeniden bağlanma", () => {
     ["authFailed", { status: "authFailed", message: "x", hop: "target" }],
     ["hostKeyChanged", { status: "hostKeyChanged", host: "h", port: 22, algorithm: "a", fingerprint: "f", previousFingerprint: "e" }],
     ["hostKeyUnknown", { status: "hostKeyUnknown", host: "h", port: 22, algorithm: "a", fingerprint: "f" }],
-  ])("kullanıcı girdisi gerekince (%s) durur, diyalog açılmaz", async (_, res) => {
+  ])("stops when user input is needed (%s), no dialog opens", async (_, res) => {
     const t = await connectedTab(() => res);
     a.handleSshClosed({ connId: "c1", reason: "EOF" });
     await vi.advanceTimersByTimeAsync(2000);
@@ -544,7 +544,7 @@ describe("otomatik yeniden bağlanma", () => {
     expect(attempts()).toBe(1);
   });
 
-  it("2FA isteyen sunucuda bekleyen oturum iptal edilir ve durur", async () => {
+  it("on a server asking for 2FA the pending session is cancelled and it stops", async () => {
     const t = await connectedTab(() => ({ status: "needInteractive", pendingId: "pd", hop: "target", name: "", instructions: "", prompts: [] }));
     a.handleSshClosed({ connId: "c1", reason: "EOF" });
     await vi.advanceTimersByTimeAsync(2000);
@@ -553,7 +553,7 @@ describe("otomatik yeniden bağlanma", () => {
     expect(t.reconnect).toBeNull();
   });
 
-  it("Şimdi dene beklemeyi bitirir; sonraki bekleme sıradaki süreden devam eder", async () => {
+  it("Try now ends the wait; the next wait continues from the next interval", async () => {
     vi.setSystemTime(0);
     const t = await connectedTab();
     a.handleSshClosed({ connId: "c1", reason: "EOF" });
@@ -567,17 +567,17 @@ describe("otomatik yeniden bağlanma", () => {
     expect(attempts()).toBe(2);
   });
 
-  it("İptal: deneme yapılmaz, durum temizlenir", async () => {
+  it("Cancel: no attempt is made, the state is cleared", async () => {
     const t = await connectedTab();
     a.handleSshClosed({ connId: "c1", reason: "EOF" });
     a.cancelReconnect(t);
     expect(t.reconnect).toBeNull();
     await vi.advanceTimersByTimeAsync(200_000);
     expect(attempts()).toBe(0);
-    a.reconnectNow(t); // bekleme yok: etkisiz
+    a.reconnectNow(t); // no wait: no effect
   });
 
-  it("sekme beklerken kapatılırsa deneme yapılmaz", async () => {
+  it("no attempt is made if the tab closes while waiting", async () => {
     const t = await connectedTab();
     a.handleSshClosed({ connId: "c1", reason: "EOF" });
     a.closeTab(t.id);
@@ -585,7 +585,7 @@ describe("otomatik yeniden bağlanma", () => {
     expect(attempts()).toBe(0);
   });
 
-  it("deneme sürerken sekme kapatılırsa veya iptal edilirse gelen bağlantı kapatılır", async () => {
+  it("if the tab closes or is cancelled while an attempt runs, the incoming connection is closed", async () => {
     for (const stop of ["close", "cancel"] as const) {
       const d = deferred<ConnectResult>();
       const t = await connectedTab(() => d.promise);
@@ -593,15 +593,15 @@ describe("otomatik yeniden bağlanma", () => {
       await vi.advanceTimersByTimeAsync(2000);
       if (stop === "close") a.closeTab(t.id);
       else a.cancelReconnect(t);
-      d.resolve({ status: "connected", connId: `yeni-${stop}` });
+      d.resolve({ status: "connected", connId: `new-${stop}` });
       await settle();
-      expect(a.io.of("ssh_disconnect")).toContainEqual({ connId: `yeni-${stop}` });
-      expect(a.app.connections[`yeni-${stop}`]).toBeUndefined();
+      expect(a.io.of("ssh_disconnect")).toContainEqual({ connId: `new-${stop}` });
+      expect(a.app.connections[`new-${stop}`]).toBeUndefined();
       a.closeTab(t.id);
     }
   });
 
-  it("çevrimdışıyken ağ beklenir, online olayıyla hemen denenir", async () => {
+  it("waits for the network while offline, tries at once on the online event", async () => {
     const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
     const t = await connectedTab();
     a.handleSshClosed({ connId: "c1", reason: "Network unreachable" });
@@ -609,7 +609,7 @@ describe("otomatik yeniden bağlanma", () => {
     expect(t.reconnect).toEqual({ attempt: 1, at: null, offline: true });
     await vi.advanceTimersByTimeAsync(600_000);
     expect(attempts()).toBe(0);
-    // Şimdi dene: hâlâ çevrimdışı → beklemeye döner
+    // Try now: still offline → back to waiting
     a.reconnectNow(t);
     await settle();
     expect(attempts()).toBe(0);
@@ -621,7 +621,7 @@ describe("otomatik yeniden bağlanma", () => {
     expect(t.reconnect).toMatchObject({ attempt: 2, offline: false });
   });
 
-  it("çevrimdışı beklerken iptal edilirse durur", async () => {
+  it("stops if cancelled while waiting offline", async () => {
     vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
     const t = await connectedTab();
     a.handleSshClosed({ connId: "c1", reason: "EOF" });
@@ -633,7 +633,7 @@ describe("otomatik yeniden bağlanma", () => {
     expect(t.reconnect).toBeNull();
   });
 
-  it("kullanıcı kapattıysa (reason null) veya ayar kapalıysa başlamaz", async () => {
+  it("doesn't start if the user closed it (reason null) or the setting is off", async () => {
     const t = await connectedTab();
     a.handleSshClosed({ connId: "c1", reason: null });
     expect(t.reconnect).toBeNull();
@@ -643,10 +643,10 @@ describe("otomatik yeniden bağlanma", () => {
     a.handleSshClosed({ connId: "c1", reason: "EOF" });
     expect(t2.reconnect).toBeNull();
     await vi.advanceTimersByTimeAsync(10_000);
-    expect(a.io.of("ssh_connect")).toHaveLength(2); // yalnızca iki ilk bağlantı
+    expect(a.io.of("ssh_connect")).toHaveLength(2); // only the two first connections
   });
 
-  it("yalnızca SSH sekmeleri; aynı bağlantıyı kullanan SFTP sekmesi kendisi denemez", async () => {
+  it("SSH tabs only; an SFTP tab using the same connection doesn't try itself", async () => {
     const t = await connectedTab();
     await a.openProfile(prof("p1"), "sftp");
     const sftp = tab();
@@ -657,7 +657,7 @@ describe("otomatik yeniden bağlanma", () => {
     expect(attempts()).toBe(1);
   });
 
-  it("zaten bağlanmakta olan sekme için başlamaz", async () => {
+  it("doesn't start for a tab that is already connecting", async () => {
     const t = await connectedTab();
     t.connecting = true;
     a.handleSshClosed({ connId: "c1", reason: "EOF" });

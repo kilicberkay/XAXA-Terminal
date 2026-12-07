@@ -2,46 +2,46 @@ import { describe, expect, it } from "vitest";
 import { fillSnippet, mergeSnippets, NAME_MAX, parseSnippets, snippetError, snippetVars } from "./snippets";
 
 describe("snippetError", () => {
-  it("temel doğrulama kuralları", () => {
-    expect(snippetError("ad", "ls")).toBeNull();
+  it("basic validation rules", () => {
+    expect(snippetError("name", "ls")).toBeNull();
     expect(snippetError("  ", "ls")).toBeTruthy();
     expect(snippetError("a".repeat(61), "ls")).toBeTruthy();
     expect(snippetError("a".repeat(60), "ls")).toBeNull();
-    expect(snippetError("ad", " \n ")).toBeTruthy();
+    expect(snippetError("name", " \n ")).toBeTruthy();
   });
 
-  it("ad sınırı kırpılmış uzunluğa uygulanır", () => {
+  it("name limit applies to the trimmed length", () => {
     expect(snippetError(`  ${"a".repeat(NAME_MAX)}  `, "ls")).toBeNull();
     expect(snippetError("a".repeat(NAME_MAX + 1), "ls")).toBe("snippetsLib.nameTooLong");
   });
 
-  it("hata önceliği: ad, sonra komut", () => {
+  it("error priority: name, then command", () => {
     expect(snippetError("", "")).toBe("snippetsLib.nameRequired");
-    expect(snippetError("ad", "\t")).toBe("snippetsLib.commandRequired");
+    expect(snippetError("name", "\t")).toBe("snippetsLib.commandRequired");
   });
 });
 
 describe("parseSnippets", () => {
-  it("null, bozuk JSON, nesne ve karışık dizide geçerli kayıtları ayıklar", () => {
+  it("keeps valid records from null, corrupt JSON, an object and a mixed array", () => {
     expect(parseSnippets(null)).toEqual([]);
-    expect(parseSnippets("{bozuk")).toEqual([]);
+    expect(parseSnippets("{corrupt")).toEqual([]);
     expect(parseSnippets('{"a":1}')).toEqual([]);
     const raw = JSON.stringify([
       { id: "1", name: " Disk ", command: "df -h", execute: true },
-      { id: "1", name: "kopya", command: "x", execute: false },
+      { id: "1", name: "copy", command: "x", execute: false },
       { id: "2", name: "", command: "x" },
-      { id: "3", name: "çok satır", command: "a\nb", execute: "evet" },
-      { name: "id yok", command: "x" },
+      { id: "3", name: "multi line", command: "a\nb", execute: "yes" },
+      { name: "no id", command: "x" },
       null,
-      "metin",
+      "text",
     ]);
     expect(parseSnippets(raw)).toEqual([
       { id: "1", name: "Disk", command: "df -h", execute: true },
-      { id: "3", name: "çok satır", command: "a\nb", execute: false },
+      { id: "3", name: "multi line", command: "a\nb", execute: false },
     ]);
   });
 
-  it("boş id, sayı id, eksik komut atlanır; komut kırpılmaz", () => {
+  it("empty id, numeric id, missing command are skipped; command is not trimmed", () => {
     const raw = JSON.stringify([
       { id: "", name: "a", command: "x" },
       { id: 5, name: "a", command: "x" },
@@ -51,29 +51,29 @@ describe("parseSnippets", () => {
     expect(parseSnippets(raw)).toEqual([{ id: "2", name: "b", command: "  echo  \n", execute: false }]);
   });
 
-  it("geçersiz ilk kopya id'yi tüketmez: sonraki geçerli kayıt alınır", () => {
+  it("an invalid first duplicate does not consume the id: the next valid record is taken", () => {
     const raw = JSON.stringify([
       { id: "1", name: "", command: "x" },
-      { id: "1", name: "geçerli", command: "y" },
+      { id: "1", name: "valid", command: "y" },
     ]);
-    expect(parseSnippets(raw)).toEqual([{ id: "1", name: "geçerli", command: "y", execute: false }]);
+    expect(parseSnippets(raw)).toEqual([{ id: "1", name: "valid", command: "y", execute: false }]);
   });
 
-  it("JSON null ve metin boş liste verir", () => {
+  it("JSON null and a string give an empty list", () => {
     expect(parseSnippets("null")).toEqual([]);
     expect(parseSnippets('"x"')).toEqual([]);
   });
 });
 
 describe("mergeSnippets", () => {
-  it("aynı kimlikte mevcut kaydı korur, yenileri ekler", () => {
+  it("keeps the existing record on the same id, appends new ones", () => {
     const a = { id: "1", name: "a", command: "x", execute: false };
     const b = { id: "2", name: "b", command: "y", execute: true };
-    expect(mergeSnippets([a], [{ ...a, name: "eski" }, b])).toEqual([a, b]);
+    expect(mergeSnippets([a], [{ ...a, name: "old" }, b])).toEqual([a, b]);
     expect(mergeSnippets([], [])).toEqual([]);
   });
 
-  it("girdileri değiştirmez, sırayı korur", () => {
+  it("does not mutate inputs, keeps order", () => {
     const a = [{ id: "1", name: "a", command: "x", execute: false }];
     const b = [{ id: "2", name: "b", command: "y", execute: false }];
     const out = mergeSnippets(a, b);
@@ -84,11 +84,11 @@ describe("mergeSnippets", () => {
 });
 
 describe("snippetVars / fillSnippet", () => {
-  it("değişkenleri sırayla ve tekrarsız bulur, boşlukları yok sayar", () => {
+  it("finds variables in order without duplicates, ignores whitespace", () => {
     expect(snippetVars("systemctl restart {{service}} && journalctl -u {{ service }} -n {{lines}}")).toEqual(["service", "lines"]);
     expect(snippetVars("echo {{}} {{1x}} {x}")).toEqual([]);
   });
-  it("değerleri yerleştirir, eksik değer boş kalır", () => {
+  it("fills in values, a missing value becomes empty", () => {
     expect(fillSnippet("tail -n {{n}} {{file}}", { n: "50" })).toBe("tail -n 50 ");
     expect(fillSnippet("echo {{ a }}{{a}}", { a: "$1" })).toBe("echo $1$1");
   });

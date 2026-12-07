@@ -35,14 +35,14 @@ const ftpReq: FtpConnectRequest = {
 };
 const profile: ProfileInput = { id: "", name: "n", group: null, host: "h", port: 22, username: "u", auth: "key", keyPath: "/k", jumpProfileId: null };
 const snippets: Snippet[] = [{ id: "1", name: "a", command: "ls", execute: true }];
-const spec: ForwardSpec = { kind: "local", bindHost: "127.0.0.1", bindPort: 8080, destHost: "db", destPort: 5432 };
+const spec: ForwardSpec = { kind: "local", bindHost: "127.0.0.1", bindPort: 8080, destHost: "db.example", destPort: 5432 };
 
 type Case = [keyof typeof api, unknown[], string, Record<string, unknown>];
-// [fonksiyon, argümanlar, Rust komutu, beklenen camelCase argümanlar]
+// [function, arguments, Rust command, expected camelCase arguments]
 const cases: Case[] = [
   ["vaultStatus", [], "vault_status", {}],
-  ["vaultCreate", ["parola"], "vault_create", { password: "parola" }],
-  ["vaultUnlock", ["parola"], "vault_unlock", { password: "parola" }],
+  ["vaultCreate", ["test-password"], "vault_create", { password: "test-password" }],
+  ["vaultUnlock", ["test-password"], "vault_unlock", { password: "test-password" }],
   ["vaultLock", [], "vault_lock", {}],
   ["vaultChangePassword", ["a", "b"], "vault_change_password", { current: "a", next: "b" }],
   ["vaultReset", [], "vault_reset", {}],
@@ -56,7 +56,7 @@ const cases: Case[] = [
   ["snippetsSet", [snippets], "snippets_set", { snippets }],
   ["updatesManagedExternally", [], "updates_managed_externally", {}],
   ["setContentProtection", [true], "set_content_protection", { enabled: true }],
-  ["setCloseToTray", [false, "XAXA’yı aç", "Çık"], "set_close_to_tray", { enabled: false, showLabel: "XAXA’yı aç", quitLabel: "Çık" }],
+  ["setCloseToTray", [false, "Open XAXA", "Quit"], "set_close_to_tray", { enabled: false, showLabel: "Open XAXA", quitLabel: "Quit" }],
   ["setStartMinimized", [true], "set_start_minimized", { enabled: true }],
   ["profilesList", [], "profiles_list", {}],
   ["profileSave", [profile], "profile_save", { profile }],
@@ -159,30 +159,30 @@ const cases: Case[] = [
   ["externalEditOpen", ["c1", "/f", null], "external_edit_open", { connId: "c1", remotePath: "/f", editor: null }],
   ["externalEditOpen", ["c1", "/f", null, true], "external_edit_open", { connId: "c1", remotePath: "/f", editor: null, review: true }],
   ["externalEditPreview", ["e1"], "external_edit_preview", { editId: "e1" }],
-  ["externalEditSaveReview", ["e1", "taslak"], "external_edit_save_review", { editId: "e1", draft: "taslak" }],
+  ["externalEditSaveReview", ["e1", "draft"], "external_edit_save_review", { editId: "e1", draft: "draft" }],
   ["externalEditStop", ["e1"], "external_edit_stop", { editId: "e1" }],
 ];
 
-describe("api sarmalayıcıları", () => {
-  it("tablo tüm fonksiyonları kapsar", () => {
+describe("api wrappers", () => {
+  it("the table covers all functions", () => {
     const tested = new Set([...cases.map((c) => c[0]), "localOpen", "sshOpenShell", "serialOpen", "telnetOpen"]);
     expect(Object.keys(api).filter((k) => !tested.has(k as keyof typeof api))).toEqual([]);
   });
 
   it.each(cases)("%s → %s", async (fn, args, cmd, expected) => {
-    io.handlers[cmd] = () => "yanıt";
+    io.handlers[cmd] = () => "response";
     const res = await (api[fn] as (...a: unknown[]) => Promise<unknown>)(...args);
     expect(io.calls).toEqual([{ cmd, args: expected }]);
-    expect(res).toBe("yanıt");
+    expect(res).toBe("response");
   });
 
-  it("Rust hata metni reddedilen söz olarak aynen gelir", async () => {
-    io.handlers.vault_unlock = () => Promise.reject("Ana parola yanlış");
-    await expect(api.vaultUnlock("x")).rejects.toBe("Ana parola yanlış");
+  it("the Rust error text arrives unchanged as the rejected promise", async () => {
+    io.handlers.vault_unlock = () => Promise.reject("Wrong master password");
+    await expect(api.vaultUnlock("x")).rejects.toBe("Wrong master password");
   });
 });
 
-describe("terminal çıktı kanalı", () => {
+describe("terminal output channel", () => {
   type Internals = { runCallback: (id: number, data: unknown) => void };
   const internals = () => (window as unknown as { __TAURI_INTERNALS__: Internals }).__TAURI_INTERNALS__;
 
@@ -190,8 +190,8 @@ describe("terminal çıktı kanalı", () => {
     ["localOpen", (cb: (b: Uint8Array) => void) => api.localOpen("/bin/zsh", "/tmp", 80, 24, cb), "local_open", { shell: "/bin/zsh", cwd: "/tmp", cols: 80, rows: 24 }],
     ["sshOpenShell", (cb: (b: Uint8Array) => void) => api.sshOpenShell("c1", 120, 40, cb), "ssh_open_shell", { connId: "c1", cols: 120, rows: 40 }],
     ["serialOpen", (cb: (b: Uint8Array) => void) => api.serialOpen("/dev/ttyUSB0", 115200, cb), "serial_open", { port: "/dev/ttyUSB0", baud: 115200 }],
-    ["telnetOpen", (cb: (b: Uint8Array) => void) => api.telnetOpen("switch.local", 23, 80, 24, cb), "telnet_open", { host: "switch.local", port: 23, cols: 80, rows: 24 }],
-  ] as const)("%s: argümanlar ve ArrayBuffer → Uint8Array teslimi (sıralı)", async (_, open, cmd, expected) => {
+    ["telnetOpen", (cb: (b: Uint8Array) => void) => api.telnetOpen("switch.example", 23, 80, 24, cb), "telnet_open", { host: "switch.example", port: 23, cols: 80, rows: 24 }],
+  ] as const)("%s: arguments and ArrayBuffer → Uint8Array delivery (in order)", async (_, open, cmd, expected) => {
     io.handlers[cmd] = () => "t1";
     const got: number[][] = [];
     expect(await open((b) => got.push([...b]))).toBe("t1");
@@ -201,7 +201,7 @@ describe("terminal çıktı kanalı", () => {
     expect(rest).toEqual(expected);
     expect(onData).toBeInstanceOf(Channel);
     const id = (onData as Channel<ArrayBuffer>).id;
-    // Rust kanalı sıra numarasıyla gönderir; geç gelen önceki mesaj beklenir
+    // Rust's channel sends with a sequence number; an earlier message arriving late is waited for
     internals().runCallback(id, { index: 1, message: new Uint8Array([3]).buffer });
     expect(got).toEqual([]);
     internals().runCallback(id, { index: 0, message: new Uint8Array([1, 2]).buffer });
@@ -209,7 +209,7 @@ describe("terminal çıktı kanalı", () => {
   });
 });
 
-describe("olaylar", () => {
+describe("events", () => {
   it.each([
     ["term-exit", onTermExit, { termId: "t1", code: 0 }],
     ["ssh-closed", onSshClosed, { connId: "c1", reason: "EOF" }],
@@ -218,7 +218,7 @@ describe("olaylar", () => {
     ["transfer-scan", onTransferScan, { transferId: "x", files: 3 }],
     ["forward-closed", onForwardClosed, { forwardId: "f1", error: null }],
     ["external-edit", onExternalEdit, { editId: "e", connId: "c", remotePath: "/a", status: "opened", message: null }],
-  ] as const)("%s yalnızca payload'ı iletir; dinleme bırakılabilir", async (event, on, payload) => {
+  ] as const)("%s forwards only the payload; listening can be stopped", async (event, on, payload) => {
     const cb = vi.fn();
     const unlisten = await (on as (cb: (p: unknown) => void) => Promise<() => void>)(cb);
     await io.emit(event, payload);
@@ -228,10 +228,10 @@ describe("olaylar", () => {
     expect(cb).toHaveBeenCalledOnce();
   });
 
-  it("vault-locked argümansız çağrılır", async () => {
+  it("vault-locked is called without arguments", async () => {
     const cb = vi.fn();
     await onVaultLocked(cb);
-    await io.emit("vault-locked", { gereksiz: 1 });
+    await io.emit("vault-locked", { unused: 1 });
     expect(cb).toHaveBeenCalledWith();
   });
 });

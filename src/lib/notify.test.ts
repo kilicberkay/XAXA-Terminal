@@ -1,4 +1,4 @@
-// notify.ts: izin isteği tekilleştirme ve reddin kalıcı önbelleklenmemesi
+// notify.ts: permission request deduplication and a denial not being cached for good
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { settle, stubMatchMedia } from "./test-utils";
 
@@ -26,14 +26,14 @@ beforeEach(async () => {
   vi.spyOn(document, "hasFocus").mockReturnValue(false);
 });
 
-describe("bildirim izni", () => {
-  it("eşzamanlı bildirimler izni bir kez ister; ret sonradan verilen izni engellemez", async () => {
+describe("notification permission", () => {
+  it("concurrent notifications request permission once; a denial does not block permission granted later", async () => {
     m.notifyTransfer("a", "b");
     m.notifyTransfer("c", "d");
     await settle();
     expect(n.request).toHaveBeenCalledOnce();
     expect(n.send).not.toHaveBeenCalled();
-    // Kullanıcı OS ayarından izin verdi
+    // The user granted permission in OS settings
     n.granted.mockResolvedValue(true);
     m.notifyTransfer("e", "f");
     await settle();
@@ -42,8 +42,8 @@ describe("bildirim izni", () => {
   });
 });
 
-describe("bildirim filtreleri", () => {
-  it("kasa kilitliyken bildirim gönderilmez, izin de sorulmaz", async () => {
+describe("notification filters", () => {
+  it("no notification while the vault is locked, and no permission prompt either", async () => {
     const { app } = await import("./app.svelte");
     app.vault = "locked";
     m.notifyTransfer("a", "b");
@@ -52,7 +52,7 @@ describe("bildirim filtreleri", () => {
     expect(n.send).not.toHaveBeenCalled();
   });
 
-  it("pencere odaklı ve görünürken bildirim gönderilmez", async () => {
+  it("no notification while the window is focused and visible", async () => {
     n.granted.mockResolvedValue(true);
     vi.mocked(document.hasFocus).mockReturnValue(true);
     m.notifyTransfer("a", "b");
@@ -60,7 +60,7 @@ describe("bildirim filtreleri", () => {
     expect(n.send).not.toHaveBeenCalled();
   });
 
-  it("ayar kapalıyken gönderilmez", async () => {
+  it("not sent while the setting is off", async () => {
     n.granted.mockResolvedValue(true);
     const { settings } = await import("./settings.svelte");
     settings.notifyTransfer = false;
@@ -73,7 +73,7 @@ describe("bildirim filtreleri", () => {
     expect(n.send).not.toHaveBeenCalled();
   });
 
-  it("zil sekme başına 5 sn'de bir bildirilir; sekmeler birbirini engellemez", async () => {
+  it("bell notifies once per 5 s per tab; tabs don't block each other", async () => {
     n.granted.mockResolvedValue(true);
     const { settings } = await import("./settings.svelte");
     settings.notifyBell = true;
@@ -90,7 +90,7 @@ describe("bildirim filtreleri", () => {
     now.mockRestore();
   });
 
-  it("izin denetimi hata verirse sessizce gönderilmez", async () => {
+  it("silently not sent if the permission check fails", async () => {
     n.granted.mockRejectedValue(new Error("x"));
     m.notifyTransfer("a", "b");
     await settle();

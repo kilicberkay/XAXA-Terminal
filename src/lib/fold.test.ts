@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { fold } from "./fold";
 
 describe("fold", () => {
+  // Turkish dotted/dotless I and other diacritics must fold to plain ASCII
   it.each([
     ["LINUX", "linux"],
     ["İstanbul", "istanbul"],

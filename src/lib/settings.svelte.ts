@@ -10,7 +10,7 @@ export type Osc52Mode = "off" | "write" | "readwrite";
 export const OSC52_MODES: Osc52Mode[] = ["off", "write", "readwrite"];
 export type BellStyle = "none" | "visual" | "sound";
 export const BELL_STYLES: BellStyle[] = ["none", "visual", "sound"];
-/** Hedefte aynı adlı öğe varsa: sor, üzerine yaz, kaynak daha yeniyse yaz, kaldığı yerden sürdür, yeni adla yaz, atla */
+/** If an item with the same name exists at the target: ask, overwrite, overwrite if the source is newer, resume, write with a new name, skip */
 export type OverwritePolicy = "ask" | "overwrite" | "newer" | "resume" | "rename" | "skip";
 export const OVERWRITE_POLICIES: OverwritePolicy[] = ["ask", "overwrite", "newer", "resume", "rename", "skip"];
 export const MAX_LIMIT_KBPS = 1_000_000;
@@ -20,7 +20,7 @@ const FONT_DEFAULT = 13;
 
 const isWindows = typeof navigator !== "undefined" && /Windows/i.test(navigator.userAgent);
 
-/** Uygulama geneli kısayolların varsayılanları (App.svelte); terminal içi kısayollar sabittir */
+/** Defaults of app-wide shortcuts (App.svelte); in-terminal shortcuts are fixed */
 export const SHORTCUTS = {
   newTab: "Ctrl+Shift+T",
   closeTab: "Ctrl+Shift+W",
@@ -38,7 +38,7 @@ export const SHORTCUTS = {
   fontReset: "Ctrl+0",
 } as const;
 export type ShortcutId = keyof typeof SHORTCUTS;
-/** Kısayol adlarının çeviri anahtarları */
+/** Translation keys of the shortcut names */
 export const SHORTCUT_LABELS: Record<ShortcutId, string> = {
   newTab: "settings.shortcutNewTab",
   closeTab: "settings.shortcutCloseTab",
@@ -56,7 +56,7 @@ export const SHORTCUT_LABELS: Record<ShortcutId, string> = {
   fontReset: "settings.shortcutFontReset",
 };
 export const SHORTCUT_IDS = Object.keys(SHORTCUTS) as ShortcutId[];
-/** Değiştirilemeyen kısayollar (terminal içi, Ctrl+K, sekme numaraları): atanmaları çakışma sayılır */
+/** Fixed shortcuts (in-terminal, Ctrl+K, tab numbers): assigning them counts as a conflict */
 export const FIXED_SHORTCUTS = ["Ctrl+K", "Ctrl+Shift+C", "Ctrl+Shift+V", "Ctrl+Shift+F", ..."123456789".split("").map((d) => `Ctrl+${d}`)];
 
 const KEY_NAMES: Record<string, string> = {
@@ -85,12 +85,12 @@ const KEY_NAMES: Record<string, string> = {
 };
 
 /**
- * Ctrl (macOS'ta Cmd) içeren tuşu "Ctrl+Shift+T" biçimine çevirir (fiziksel tuş, klavye düzeninden bağımsız).
- * Alt'lı birleşimler alınmaz: Windows'ta Ctrl+Alt, AltGr ile karakter yazmaktır.
+ * Turns a key with Ctrl (Cmd on macOS) into the "Ctrl+Shift+T" form (physical key, independent of keyboard layout).
+ * Combos with Alt are not taken: on Windows Ctrl+Alt is AltGr, used to type characters.
  */
 export function comboOf(e: KeyboardEvent): string | null {
   if (e.ctrlKey === e.metaKey || e.altKey) return null;
-  const c = e.code || e.key; // sentetik olaylarda code boş olabilir
+  const c = e.code || e.key; // code may be empty in synthetic events
   const key = /^Key[A-Z]$/.test(c)
     ? c.slice(3)
     : /^(Digit|Numpad)[0-9]$/.test(c)
@@ -99,7 +99,7 @@ export function comboOf(e: KeyboardEvent): string | null {
         ? c
         : KEY_NAMES[c];
   if (!key) return null;
-  // Ctrl++ (Shift+=) de büyütür: "=" tuşunda Shift yok sayılır
+  // Ctrl++ (Shift+=) zooms in too: Shift is ignored on the "=" key
   return `Ctrl+${e.shiftKey && key !== "=" ? "Shift+" : ""}${key}`;
 }
 
@@ -108,7 +108,7 @@ const validCombo = (v: unknown): v is string =>
 
 export const shortcut = (id: ShortcutId): string => settings.shortcuts[id] ?? SHORTCUTS[id];
 
-/** Yazı tipi boyutunu delta kadar değiştirir; 0 varsayılana döndürür */
+/** Changes the font size by delta; 0 resets to the default */
 export function zoomFont(delta: number): void {
   settings.fontSize = delta ? clamp(settings.fontSize + delta, FONT_MIN, FONT_MAX, FONT_DEFAULT) : FONT_DEFAULT;
 }
@@ -120,66 +120,66 @@ export interface Settings {
   cursorStyle: CursorStyle;
   cursorBlink: boolean;
   copyOnSelect: boolean;
-  /** Windows gibi: seçim varken Ctrl+C kopyalar (yoksa ^C gider), Ctrl+V yapıştırır */
+  /** Like Windows: Ctrl+C copies with a selection (otherwise sends ^C), Ctrl+V pastes */
   ctrlCopyPaste: boolean;
-  /** Varsayılandan farklı atanmış uygulama kısayolları */
+  /** App shortcuts assigned differently from the defaults */
   shortcuts: Partial<Record<ShortcutId, string>>;
-  /** SSH sekmesindeki dosya paneli genişliği (px) */
+  /** File panel width in the SSH tab (px) */
   sidePanelWidth: number;
-  /** Uzak dosyaları açan yerel editör komutu/yolu; boşsa sistem varsayılanı */
+  /** Local editor command/path that opens remote files; system default if empty */
   externalEditor: string;
-  /** Hareketsizlikten sonra kasayı kilitle (dakika); 0 = hiçbir zaman */
+  /** Lock the vault after inactivity (minutes); 0 = never */
   autoLockMinutes: number;
-  /** Pencereyi ekran görüntüsü/kayıttan gizle (Windows, macOS) */
+  /** Hide the window from screenshots/recording (Windows, macOS) */
   contentProtection: boolean;
-  /** Pencere kapatıldığında uygulamayı sistem tepsisinde çalışır bırakır */
+  /** Keeps the app running in the system tray when the window is closed */
   closeToTray: boolean;
-  /** Kasa açılınca son açık sekmeleri (yerel kabuklar, SSH profilleri, bölmeler) geri yükle */
+  /** Restore the last open tabs (local shells, SSH profiles, panes) when the vault unlocks */
   restoreTabs: boolean;
-  /** Beklenmedik kopmada SSH bağlantısını kendiliğinden yeniden kur (yalnızca sorusuz bağlanabilenler) */
+  /** Reconnect SSH automatically after an unexpected disconnect (only those that connect without prompts) */
   autoReconnect: boolean;
-  /** Açılışta GitHub'dan imzalı güncelleme denetle; null = kullanıcı henüz seçmedi (kurulumda sorulur) */
+  /** Check GitHub for signed updates on startup; null = user hasn't chosen yet (asked during setup) */
   checkUpdates: boolean | null;
-  /** Arayüz dili; "system" = işletim sistemi dili */
+  /** UI language; "system" = OS language */
   language: Language;
-  /** Aynı anda çalışan aktarım sayısı (1–10) */
+  /** Number of concurrent transfers (1–10) */
   transferParallel: number;
-  /** İndirme / yükleme hız sınırı (KiB/s); 0 = sınırsız */
+  /** Download / upload speed limit (KiB/s); 0 = unlimited */
   limitDownKBps: number;
   limitUpKBps: number;
-  /** Hedefte aynı adlı öğe varsa varsayılan davranış */
+  /** Default behavior if an item with the same name exists at the target */
   overwritePolicy: OverwritePolicy;
-  /** Aktarım düğmeleri ve sürükle-bırak işlemlerinden önce onay penceresi göster */
+  /** Show a confirmation dialog before transfer buttons and drag-and-drop actions */
   confirmTransfer: boolean;
-  /** Terminalde sağ tık: true = PuTTY gibi yapıştır, false = menü */
+  /** Right click in the terminal: true = paste like PuTTY, false = menu */
   rightClickPaste: boolean;
-  /** Özel terminal yazı tipi ailesi (boşsa varsayılan Geist Mono) */
+  /** Custom terminal font family (default Geist Mono if empty) */
   fontFamily: string;
-  /** Terminal renk şeması */
+  /** Terminal color scheme */
   terminalScheme: TerminalScheme;
-  /** Çok satırlı metin yapıştırırken onay iste */
+  /** Ask for confirmation when pasting multi-line text */
   confirmMultilinePaste: boolean;
-  /** OSC 52 pano erişimi (uzak tmux/vim kopyalama): kapalı / yalnızca yaz / oku+yaz */
+  /** OSC 52 clipboard access (remote tmux/vim copy): off / write only / read+write */
   osc52Clipboard: Osc52Mode;
-  /** Yeni yerel terminalin kabuk kimliği (ShellInfo.id); boşsa arka ucun ilk kabuğu */
+  /** Shell id of a new local terminal (ShellInfo.id); the backend's first shell if empty */
   defaultShell: string;
-  /** Otomatik başlatmada pencereyi gizli / sistem tepsisinde başlat */
+  /** Start the window hidden / in the system tray on autostart */
   startMinimized: boolean;
-  /** Güncelleme bulunduğunda arka planda sessizce indir */
+  /** Silently download in the background when an update is found */
   autoDownloadUpdates: boolean;
-  /** Pencere arka plandayken terminal zili / aktarım bitişi / kopma için OS bildirimleri */
+  /** OS notifications for terminal bell / transfer finished / disconnect while the window is in the background */
   notifyBell: boolean;
   notifyTransfer: boolean;
   notifyDisconnect: boolean;
-  /** Canlı terminal/SSH sekmesini kapatmadan önce onay iste */
+  /** Ask for confirmation before closing a live terminal/SSH tab */
   confirmCloseTab: boolean;
-  /** macOS'ta Option tuşunu Meta (Alt) olarak kullan */
+  /** Use the Option key as Meta (Alt) on macOS */
   macOptionIsMeta: boolean;
-  /** Terminal satır yüksekliği (1.0–2.0) */
+  /** Terminal line height (1.0–2.0) */
   lineHeight: number;
-  /** xterm.js ekran okuyucu modu */
+  /** xterm.js screen reader mode */
   screenReaderMode: boolean;
-  /** Terminal zil bildirimi: kapalı / görsel / sesli */
+  /** Terminal bell notification: off / visual / audible */
   bellStyle: BellStyle;
 }
 
@@ -237,10 +237,10 @@ function load(): Settings {
   let raw: Partial<Settings> = {};
   try {
     const v: unknown = JSON.parse(localStorage.getItem(KEY) ?? "{}");
-    // "null" kaydı raw.theme okumasında uygulamayı açılışta çökertirdi
+    // a "null" record used to crash the app on startup when reading raw.theme
     if (v && typeof v === "object") raw = v;
   } catch {
-    // bozuk kayıt: varsayılanlarla devam
+    // corrupt record: continue with defaults
   }
   return {
     theme: raw.theme === "light" || raw.theme === "dark" ? raw.theme : "system",
@@ -284,7 +284,7 @@ function load(): Settings {
     osc52Clipboard: OSC52_MODES.includes(raw.osc52Clipboard as Osc52Mode)
       ? (raw.osc52Clipboard as Osc52Mode)
       : "off",
-    // Yalnızca seçim anahtarı: arka uç kimliği algılanan listede arar, burada yol çalıştırılmaz
+    // Selection key only: the backend looks the id up in the detected list, no path is executed here
     defaultShell: typeof raw.defaultShell === "string" ? raw.defaultShell.slice(0, 1024) : "",
     startMinimized: raw.startMinimized === true,
     autoDownloadUpdates: raw.autoDownloadUpdates === true,
@@ -303,12 +303,12 @@ function load(): Settings {
 }
 
 export const settings = $state<Settings>(load());
-/** Etkin tema (Sistem seçiliyse işletim sistemi tercihine göre) */
+/** Active theme (the OS preference if System is selected) */
 export const ui = $state({ dark: false });
 
 const media = matchMedia("(prefers-color-scheme: dark)");
 
-/** Bir sonraki tema değişikliğinde dalganın çıkacağı düğme */
+/** Button the wave starts from on the next theme change */
 let revealOrigin: Element | null = null;
 
 function applyTheme(): void {
@@ -319,7 +319,7 @@ function applyTheme(): void {
   reveal(async () => {
     ui.dark = dark;
     document.documentElement.classList.toggle("dark", dark);
-    // Yeni görünüm yakalanmadan önce ikonlar vb. güncellensin
+    // Update icons etc. before the new view is captured
     await tick();
   }, origin);
 }
@@ -331,7 +331,7 @@ $effect.root(() => {
     try {
       localStorage.setItem(KEY, JSON.stringify(settings));
     } catch {
-      // depolama dolu veya kısıtlı
+      // storage full or restricted
     }
   });
   $effect(() => {
@@ -342,9 +342,9 @@ $effect.root(() => {
 
 applyTheme();
 
-/** origin: tıklanan düğme; yeni tema oradan dalgayla yayılır */
+/** origin: the clicked button; the new theme spreads from there as a wave */
 export function setTheme(theme: Theme, origin?: Element | null): void {
-  // Tema değişmezse effect çalışmaz: köken temizlenmeden DOM öğesi bellekte kalmasın
+  // The effect won't run if the theme doesn't change: clear the origin so the DOM element isn't kept in memory
   revealOrigin = theme === settings.theme ? null : (origin ?? null);
   settings.theme = theme;
 }
