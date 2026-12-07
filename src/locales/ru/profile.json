@@ -95,5 +95,7 @@
   "profile.proxyPort": "Порт прокси",
   "profile.proxyUser": "Имя пользователя прокси (необязательно)",
   "profile.anonymousPlaceholder": "anonymous",
-  "profile.unencryptedWarning": "Незашифрованный протокол — учётные данные и трафик передаются открытым текстом."
+  "profile.unencryptedWarning": "Незашифрованный протокол — учётные данные и трафик передаются открытым текстом.",
+  "profile.noGroup": "Без группы",
+  "profile.createGroup": "Создать группу «{name}»"
 }
