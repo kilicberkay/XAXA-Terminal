@@ -2,6 +2,7 @@ import { fireEvent, render, screen, within } from "@testing-library/svelte";
 import { tick } from "svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { FileEntry } from "../../lib/api";
+import { app } from "../../lib/app.svelte";
 import { toasts } from "../../lib/toast.svelte";
 import { transfers } from "../../lib/transfers.svelte";
 import { clearMocks, expectAccessibleNames, flush, mockApi, type Handler } from "../test-utils";
@@ -370,7 +371,9 @@ describe("FilePane: navigation", () => {
     await fireEvent.dblClick(row("a.txt"));
     await flush();
     await fireEvent.input(screen.getByLabelText("File contents"), { target: { value: "typed" } });
+    app.connections.c1 = { label: "srv", profileId: "p1", status: "closed" };
     unmount();
+    delete app.connections.c1;
     expect(toastMessages()).toEqual([
       "Connection lost while editing /home/u/a.txt. Your unsaved changes are kept and the editor reopens after reconnecting.",
     ]);
