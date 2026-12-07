@@ -41,28 +41,28 @@
 - **Tabs & Grid Split Panes:** Drag-to-reorder tabs, grid & main+stack split layouts (up to 3×3) with per-pane independent shells or SSH profiles, WebGL-accelerated `xterm.js` rendering, in-terminal search, and session recording (plain text or raw ANSI).
 - **Multi-Exec:** Broadcast input simultaneously across multiple selected terminal panes.
 - **Local Shells:** Open local `zsh`, `bash`, `fish`, PowerShell 7, WSL distributions, Git Bash, or Command Prompt sessions alongside your SSH tabs, with a configurable default shell.
-- **Serial & Telnet Terminals:** Open serial ports (COM / `/dev/tty*`) and Telnet sessions as terminal tabs.
+- **Serial & Telnet Terminals:** Open serial ports (COM / `/dev/tty*`, with data bits, parity, stop bits and flow control) and Telnet sessions as terminal tabs.
 - **Command Palette:** `Ctrl+K` / `Ctrl+Shift+P` for quick access to sessions and actions.
 - **Snippets:** Save reusable commands in the encrypted vault and execute or paste them with a single click.
 - **Themes & Localization:** Adaptive Dark and Light themes, plus 10 built-in languages — English, Turkish, German, French, Spanish, Portuguese (BR), Russian, Indonesian, Simplified Chinese, and Arabic (full RTL).
 
 ### SSH & Security
-- **Authentication:** Password, private key (with passphrase), OpenSSH user certificates, SSH agent, and 2FA / keyboard-interactive prompts.
-- **ProxyJump & Proxies:** Connect through jump/bastion hosts with per-hop authentication and host key verification, or tunnel through HTTP CONNECT and SOCKS5 proxies.
+- **Authentication:** Password, private key (with passphrase), OpenSSH user certificates, SSH agent, and 2FA / keyboard-interactive prompts, with optional TOTP code autofill per profile.
+- **ProxyJump & Proxies:** Connect through jump/bastion hosts with per-hop authentication and host key verification, or tunnel through HTTP CONNECT and SOCKS5 proxies (with optional username and password).
 - **Host Key Verification:** Strict `known_hosts` validation with SHA-256 fingerprints, key-change warnings, `@revoked` enforcement, and a built-in Known Hosts manager.
-- **Session Import:** Import existing hosts directly from `~/.ssh/config` (including `Include` directives), **FileZilla** (`sitemanager.xml`), **MobaXterm** (`.mxtsessions` / `MobaXterm.ini`), **PuTTY** (`.reg` export), and **WinSCP** (`WinSCP.ini`).
-- **SSH Key Generator & `ssh-copy-id`:** Generate keys in the app and install the public key on a server.
+- **Session Import:** Import existing hosts directly from `~/.ssh/config` (including `Include` directives, port forwards and `ssh -W` ProxyCommand), **FileZilla** (`sitemanager.xml`), **MobaXterm** (`.mxtsessions` / `MobaXterm.ini`), **PuTTY** (`.reg` export), and **WinSCP** (`WinSCP.ini`).
+- **SSH Key Generator & `ssh-copy-id`:** Generate Ed25519, RSA or ECDSA keys in the app and install the public key on a server.
 - **Per-Profile Options:** Agent forwarding, compression, keep-alive, auto-reconnect, startup commands, auto-start tunnels, color tags, and favorites.
 - **Encrypted Master-Password Vault:** Profiles, secrets, known hosts, and snippets are encrypted with **Argon2id + XChaCha20-Poly1305** in a single local file, with configurable auto-lock and password-protected export/import backups. Optional TOTP (RFC 6238) codes can be stored in the vault, and the vault file can live in a folder of your choice (e.g. a synced directory you control).
 - **Screenshot Protection:** Hides window contents from screen capture and recording tools on Windows and macOS.
 
 ### SFTP, FTP & File Manager
-- **Protocols:** SFTP over SSH, plus standalone **FTP / FTPS / FTPES** connections.
+- **Protocols:** SFTP over SSH, plus standalone **FTP / FTPS / FTPES** connections (passive with automatic active fallback, or active mode per profile).
 - **Side Panel & Dual-Pane Modes:** Browse remote directories next to your shell or switch to a full Local ↔ Remote dual-pane file manager with folder comparison, synchronized browsing, and bookmarks.
 - **Folder Follow (OSC 7):** Automatically syncs the SFTP panel with your terminal's working directory, and lets you `cd` the terminal from the file tree.
 - **External Editor Round-Trip:** Open remote files in your local editor; saved changes are detected automatically and uploaded back (with an optional diff review mode).
 - **Remote Tools:** Remote find, archive and extract, remote-to-remote copy, a built-in syntax-highlighted text editor, and local file manager operations (create, rename, delete).
-- **Transfer Queue:** Resumable uploads/downloads, concurrent transfer limits, bandwidth throttling, and drag-and-drop support.
+- **Transfer Queue:** Resumable uploads/downloads (SFTP and FTP), concurrent transfer limits, bandwidth throttling, and drag-and-drop support.
 
 ### Desktop Integration
 Autostart at login, start minimized to the tray, close to tray, window-state persistence, native notifications, and optional background update downloads (see **Settings**).
