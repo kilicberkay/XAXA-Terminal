@@ -289,6 +289,24 @@ impl FtpState {
         result
     }
 
+    /// Best-effort DELE of an interrupted upload's file, on a fresh login: after an interruption the transfer
+    /// connection is in an unknown state (or gone). Skipped once the connection was closed.
+    async fn remove_partial(&self, conn_id: &str, path: &str) {
+        let Some(connection) = self.sessions.lock().unwrap().get(conn_id).cloned() else {
+            return;
+        };
+        let _ = ftp_step(&connection.closed, async {
+            let mut session = connection.reopen().await?;
+            let removed = match &mut session.stream {
+                FtpStream::Plain(s) => s.rm(path).await,
+                FtpStream::Tls(s) => s.rm(path).await,
+            };
+            quit(&mut session).await;
+            removed.map_err(ftp_err)
+        })
+        .await;
+    }
+
     /// Closes the connection and tells the UI (once).
     fn end(&self, conn_id: &str, connection: &FtpConnection, reason: &str) {
         connection.shutdown();
@@ -1285,10 +1303,13 @@ async fn download_from<T: TokioTlsStream + Send>(
     Ok(())
 }
 
+/// While STOR runs, `partial` holds the remote path: the file already exists (created or truncated) and is
+/// incomplete until the server confirms the transfer.
 async fn upload_to<T: TokioTlsStream + Send>(
     stream: &mut ImplAsyncFtpStream<T>,
     closed: &watch::Sender<bool>,
     prog: &mut Progress<'_>,
+    partial: &StdMutex<Option<String>>,
     local_path: &Path,
     remote_path: &str,
 ) -> CmdResult<()> {
@@ -1299,6 +1320,7 @@ async fn upload_to<T: TokioTlsStream + Send>(
         stream.put_with_stream(remote_path).await.map_err(ftp_err)
     })
     .await?;
+    *partial.lock().unwrap() = Some(remote_path.to_string());
 
     prog.emit(current);
     let mut buf = vec![0u8; TRANSFER_CHUNK];
@@ -1330,6 +1352,7 @@ async fn upload_to<T: TokioTlsStream + Send>(
     }
 
     ftp_step(closed, async { transfer.finish().await.map_err(ftp_err) }).await?;
+    *partial.lock().unwrap() = None;
     prog.emit(current);
     Ok(())
 }
@@ -1464,11 +1487,13 @@ fn refused(error: &str) -> bool {
 
 /// Uploads a file or folder (recursively). Symlinks inside the folder and names unsafe to put in an
 /// FTP command are skipped; `policy` is applied to existing remote files.
+#[allow(clippy::too_many_arguments)]
 async fn upload<T: TokioTlsStream + Send>(
     stream: &mut ImplAsyncFtpStream<T>,
     listing: &mut Listing,
     closed: &watch::Sender<bool>,
     prog: &mut Progress<'_>,
+    partial: &StdMutex<Option<String>>,
     local_root: &Path,
     remote_root: &str,
     policy: Conflict,
@@ -1476,7 +1501,7 @@ async fn upload<T: TokioTlsStream + Send>(
     let meta = tokio::fs::metadata(local_root).await.map_err(io_err)?;
     if meta.is_file() {
         prog.total = meta.len();
-        return upload_to(stream, closed, prog, local_root, remote_root).await;
+        return upload_to(stream, closed, prog, partial, local_root, remote_root).await;
     }
     if !meta.is_dir() {
         return Err("err.fs.invalidPath".into());
@@ -1565,14 +1590,11 @@ async fn upload<T: TokioTlsStream + Send>(
     for f in &files {
         let write = match listed[f.parent].as_ref().and_then(|m| m.get(&f.name)) {
             Some(e) if e.kind == EntryKind::Dir => false,
-            // An interrupted upload leaves a truncated file under the real name (FTP writes in place): a file of a
-            // different size is never treated as already there.
-            Some(e) if e.kind == EntryKind::File && e.size != f.size => true,
             Some(e) => should_write(policy, f.mtime, e.mtime),
             None => true,
         };
         if write {
-            upload_to(stream, closed, prog, &f.local, &f.remote).await?;
+            upload_to(stream, closed, prog, partial, &f.local, &f.remote).await?;
         } else {
             prog.add(f.size, &f.name);
         }
@@ -1960,22 +1982,51 @@ pub async fn ftp_upload(
         return Err("err.fs.localAbsolute".into());
     }
     let policy = policy.unwrap_or_default();
-    state
+    let partial = StdMutex::new(None);
+    let result = state
         .transfer(&conn_id, &transfer_id, || {
             async |session, closed| {
                 let mut prog = Progress::new(&app, &transfer_id);
                 let listing = &mut session.listing;
                 match &mut session.stream {
                     FtpStream::Plain(s) => {
-                        upload(s, listing, closed, &mut prog, local, &remote_path, policy).await
+                        upload(
+                            s,
+                            listing,
+                            closed,
+                            &mut prog,
+                            &partial,
+                            local,
+                            &remote_path,
+                            policy,
+                        )
+                        .await
                     }
                     FtpStream::Tls(s) => {
-                        upload(s, listing, closed, &mut prog, local, &remote_path, policy).await
+                        upload(
+                            s,
+                            listing,
+                            closed,
+                            &mut prog,
+                            &partial,
+                            local,
+                            &remote_path,
+                            policy,
+                        )
+                        .await
                     }
                 }
             }
         })
-        .await
+        .await;
+    // Never leave a truncated file under the real name, where "skip"/"newer" would keep it. If it replaced an
+    // existing file (overwrite), the original is already gone and the partial copy is still worse than none.
+    if result.is_err()
+        && let Some(path) = partial.into_inner().unwrap()
+    {
+        state.remove_partial(&conn_id, &path).await;
+    }
+    result
 }
 
 /// Stops a running FTP transfer; the command returns `err.sftp.cancelled`, the partial download is deleted.

@@ -393,6 +393,7 @@ async fn mem_ftp_server(fs: MemFs, mlsd: bool) -> MemFtp {
                 let mut commands = BufReader::new(rx).lines();
                 let mut data_listener: Option<TcpListener> = None;
                 let mut cwd = "/".to_string();
+                let mut _stalled = None;
                 while let Ok(Some(line)) = commands.next_line().await {
                     log.lock().unwrap().push(line.clone());
                     if generation.load(Ordering::SeqCst) != born {
@@ -459,6 +460,16 @@ async fn mem_ftp_server(fs: MemFs, mlsd: bool) -> MemFtp {
                         "MLSD" if !mlsd => "500 Unknown command.\r\n".into(),
                         // A server that takes no LIST options (paths under /strict)
                         "LIST" if arg.starts_with("-a /strict") => "501 Invalid option.\r\n".into(),
+                        // An upload that hangs after the first bytes: the file exists (truncated) and no reply comes.
+                        "STOR" if arg.contains("stall") => {
+                            tx.write_all(b"150 Data\r\n").await.unwrap();
+                            let (mut data, _) =
+                                data_listener.take().unwrap().accept().await.unwrap();
+                            data.read_exact(&mut [0]).await.unwrap();
+                            fs.lock().unwrap().insert(arg, Some(b"p".to_vec()));
+                            _stalled = Some(data);
+                            continue;
+                        }
                         "LIST" | "MLSD" | "RETR" | "STOR" => {
                             tx.write_all(b"150 Data\r\n").await.unwrap();
                             let (mut data, _) =
@@ -661,6 +672,39 @@ async fn ftp_folder_download_skips_refused_entries() {
     ftp::ftp_disconnect(app().state(), conn).await.unwrap();
 }
 
+/// A cancelled upload does not leave a truncated file under the real name (where "skip" would keep it): it is
+/// deleted over a fresh login, and the session stays usable.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
+async fn ftp_cancelled_upload_removes_partial_file() {
+    let fs = mem_tree(&[("/", None)]);
+    let server = mem_ftp_server(fs.clone(), false).await;
+    let conn = mem_connect(&server).await;
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("big.bin");
+    std::fs::write(&src, vec![7u8; 8 * 1024 * 1024]).unwrap();
+    let task = tokio::spawn(ftp::ftp_upload(
+        app().clone(),
+        app().state(),
+        conn.clone(),
+        src.to_string_lossy().into_owned(),
+        "/stall.bin".into(),
+        "ftp-upload-cancel".into(),
+        None,
+    ));
+    wait_until("STOR started", || {
+        fs.lock().unwrap().contains_key("/stall.bin")
+    })
+    .await;
+    ftp::ftp_transfer_cancel(app().state(), "ftp-upload-cancel".into()).unwrap();
+    let result = tokio::time::timeout(WAIT, task).await.unwrap().unwrap();
+    assert_eq!(result, Err("err.sftp.cancelled".into()));
+    assert!(!fs.lock().unwrap().contains_key("/stall.bin"));
+    assert_eq!(server.count("DELE /stall.bin"), 1);
+    assert_eq!(ftp_names(&conn, "/").await, Vec::<String>::new());
+    ftp::ftp_disconnect(app().state(), conn).await.unwrap();
+}
+
 /// The server drops idle connections with 421 (vsftpd idle_session_timeout): the next browse command and the next
 /// transfer log in again and succeed, and the tab stays connected.
 #[tokio::test(flavor = "multi_thread")]
@@ -755,18 +799,13 @@ async fn ftp_folder_transfers_conflicts_and_chmod() {
     assert_eq!(remote("/target/sub/b.txt"), Some(Some(b"BB".to_vec())));
     assert_eq!(remote("/target/link"), None);
 
-    // Re-upload into an existing folder: the policy applies per file. A truncated file left by an interrupted
-    // upload (size differs from the source) is always rewritten.
+    // Re-upload into an existing folder: the policy applies per file.
     fs.lock()
         .unwrap()
-        .insert("/target/a.txt".into(), Some(b"S".to_vec()));
-    fs.lock()
-        .unwrap()
-        .insert("/target/sub/b.txt".into(), Some(b"B".to_vec()));
+        .insert("/target/a.txt".into(), Some(b"SERVER".to_vec()));
     let skip = Some(ftp::Conflict::Skip);
     tokio::time::timeout(WAIT, up(skip)).await.unwrap().unwrap();
-    assert_eq!(remote("/target/a.txt"), Some(Some(b"S".to_vec())));
-    assert_eq!(remote("/target/sub/b.txt"), Some(Some(b"BB".to_vec())));
+    assert_eq!(remote("/target/a.txt"), Some(Some(b"SERVER".to_vec())));
     // The date in the server listing (2024) is older than the local file: "newer" overwrites.
     let newer = Some(ftp::Conflict::Newer);
     tokio::time::timeout(WAIT, up(newer))
