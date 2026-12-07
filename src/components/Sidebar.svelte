@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onDestroy } from "svelte";
   import { api, type Profile } from "../lib/api";
+  import { shortcut } from "../lib/settings.svelte";
   import {
     app,
     COLOR_CLASS,
@@ -811,7 +812,7 @@
         type="button"
         class="btn-icon size-6"
         aria-label={t("sidebar.openDefaultShell")}
-        title={t("sidebar.localTerminalShortcut", { keys: "Ctrl+Shift+T" })}
+        title={t("sidebar.localTerminalShortcut", { keys: shortcut("newTab") })}
         onclick={() => openLocal(null)}
       >
         <Icon name="plus" size={14} />
