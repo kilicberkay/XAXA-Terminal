@@ -298,8 +298,12 @@ async fn ftp_download_fixture(end: FtpDownloadEnd) {
     if end != FtpDownloadEnd::ServerClosed {
         tokio::time::timeout(WAIT, active).await.unwrap().unwrap();
         wait_until("FTP writing to the temp file", || {
-            std::fs::metadata(dir.path().join(format!("target.txt.xaxa-part-{id}")))
-                .is_ok_and(|m| m.len() == 3)
+            std::fs::read_dir(dir.path()).unwrap().flatten().any(|e| {
+                let name = e.file_name().to_string_lossy().into_owned();
+                name.starts_with(".xaxa-")
+                    && name.ends_with(".part")
+                    && e.metadata().is_ok_and(|m| m.len() == 3)
+            })
         })
         .await;
         // Transfer is on its own connection: browsing responds while a transfer is stuck.
@@ -659,7 +663,7 @@ async fn ftp_folder_download_skips_refused_entries() {
     assert_eq!(
         local_tree(&dest),
         BTreeMap::from([
-            ("b\u{FFFD}d".to_string(), None),
+            // The refused subfolder is not created locally either
             ("ok.txt".to_string(), Some(b"ok".to_vec())),
             ("sub".to_string(), None),
             ("sub/in.txt".to_string(), Some(b"in".to_vec())),
