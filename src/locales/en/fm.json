@@ -134,5 +134,14 @@
   "fm.extractConfirm": "{name} will be extracted into a new folder named {dir}.",
   "fm.extractOverwriteWarning": "Extracting into the current folder overwrites existing files with the same names.",
   "fm.extractOverwrite": "Extract here (overwrite)",
-  "fm.extractToFolder": "Extract to {dir}"
+  "fm.extractToFolder": "Extract to {dir}",
+  "fm.trashTitle": "Move to Recycle Bin",
+  "fm.trashWarning": "Move the following items to the Recycle Bin?",
+  "fm.trashConfirm": "Move to Recycle Bin",
+  "fm.trashFailed": "Could not move to the Recycle Bin.",
+  "fm.deletePermanent": "Delete permanently",
+  "fm.scanning": {
+    "one": "Scanning… {count} file",
+    "other": "Scanning… {count} files"
+  }
 }

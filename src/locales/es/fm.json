@@ -144,5 +144,15 @@
   "fm.remoteFindTitle": "Buscar nombres de archivo en esta carpeta y sus subcarpetas",
   "fm.extractOverwriteWarning": "Extraer en la carpeta actual sobrescribe los archivos existentes con el mismo nombre.",
   "fm.extractOverwrite": "Extraer aquí (sobrescribir)",
-  "fm.extractToFolder": "Extraer en {dir}"
+  "fm.extractToFolder": "Extraer en {dir}",
+  "fm.trashTitle": "Mover a la papelera de reciclaje",
+  "fm.trashWarning": "¿Mover los siguientes elementos a la papelera de reciclaje?",
+  "fm.trashConfirm": "Mover a la papelera de reciclaje",
+  "fm.trashFailed": "No se pudo mover a la papelera de reciclaje.",
+  "fm.deletePermanent": "Eliminar permanentemente",
+  "fm.scanning": {
+    "one": "Analizando… {count} archivo",
+    "many": "Analizando… {count} de archivos",
+    "other": "Analizando… {count} archivos"
+  }
 }
