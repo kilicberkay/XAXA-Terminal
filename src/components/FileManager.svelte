@@ -27,15 +27,15 @@
     return result;
   }
 
-  /** Aktarım kaynağı; boyut/tarih/tür biliniyorsa çakışma kuralları kullanır */
+  /** Transfer source; conflict rules use size/date/type when known */
   export type Source = { path: string; name: string } & Partial<Pick<FileEntry, "kind" | "size" | "mtime">>;
   export type Decision = { action: "skip" } | { action: "write"; name: string; resume: boolean };
 
-  /** "Sürdür" yalnızca hedef, kaynaktan küçük bir dosyaysa anlamlı */
+  /** "Resume" only makes sense when the target is a file smaller than the source */
   export const canResume = (src: Source, dst: FileEntry): boolean =>
     dst.kind === "file" && src.kind !== "dir" && src.size != null && dst.size < src.size;
 
-  /** "ad (1).uzantı", "ad (2).uzantı"…; klasörde ve uzantısız adda sona eklenir, gizli dosyanın ilk noktası uzantı sayılmaz */
+  /** "name (1).ext", "name (2).ext"…; appended at the end for folders and names without an extension; a dotfile's leading dot is not an extension */
   export function uniqueName(name: string, taken: Set<string>, isDir: boolean): string {
     const dot = isDir ? -1 : name.lastIndexOf(".");
     const [stem, ext] = dot > 0 ? [name.slice(0, dot), name.slice(dot)] : [name, ""];
@@ -45,7 +45,7 @@
     }
   }
 
-  /** Hedefte aynı adlı öğe (dst) varken kurala göre karar ("ask" burada gelmez: önce kullanıcıya sorulur) */
+  /** Decision by rule when the target has an item with the same name (dst) ("ask" never arrives here: the user is asked first) */
   export function decide(policy: Exclude<OverwritePolicy, "ask">, src: Source, dst: FileEntry, taken: Set<string>): Decision {
     switch (policy) {
       case "overwrite":
@@ -96,11 +96,11 @@
     protocol?: "sftp" | "ftp";
     layout: "dual" | "single";
     bookmarkScope?: string;
-    /** Terminalin geçerli dizini: değiştikçe uzak panel oraya gider (elle gezinme bir sonraki değişikliği engellemez) */
+    /** Terminal's current directory: the remote panel follows it (manual navigation does not block the next change) */
     followPath?: string | null;
-    /** Verilirse uzak bağlam menüsünde "Terminalde buraya git" çıkar */
+    /** If given, the remote context menu shows "Go here in terminal" */
     onCd?: ((path: string) => void) | null;
-    /** Yeniden bağlanınca panellerin döneceği klasörler */
+    /** Folders the panels return to after reconnecting */
     initialPaths?: { local?: string; remote?: string } | null;
     onpath?: (side: "local" | "remote", path: string) => void;
   } = $props();
@@ -126,7 +126,7 @@
   let remoteBox: HTMLElement | undefined = $state();
   let root: HTMLElement | undefined = $state();
 
-  // Ctrl+F (Ctrl+Shift+F de): odak listede olmasa da etkin sekmedeki süzgeci açar; terminal veya başka alan odaktaysa dokunmaz
+  // Ctrl+F (also Ctrl+Shift+F): opens the active tab's filter even if the list is not focused; ignored when the terminal or another field has focus
   function onFindKey(e: KeyboardEvent): void {
     if (e.defaultPrevented || !(e.ctrlKey || e.metaKey) || e.altKey || e.code !== "KeyF") return;
     if (!root || root.closest("[inert]")) return;
@@ -224,7 +224,7 @@
     }
   });
 
-  // --- Orta düğme ve sürükle-bırak aktarım onayı ---
+  // --- Middle-click and drag-and-drop transfer confirmation ---
   type ConfirmTransfer = {
     direction: TransferDirection;
     entries: Source[];
@@ -284,7 +284,7 @@
     void transfer(cur.direction, cur.entries, cur.targetDir);
   }
 
-  // --- Üzerine yazma sorusu ---
+  // --- Overwrite prompt ---
   type Ask = { src: Source; dst: FileEntry; all: boolean; resolve: (r: { policy: Exclude<OverwritePolicy, "ask">; all: boolean }) => void };
   let ow = $state<Ask | null>(null);
   let owOpen = $state(false);
@@ -303,7 +303,7 @@
     cur?.resolve({ policy, all: cur.all });
   }
 
-  /** İşletim sisteminden ya da dosya seçiciden gelen yerel kaynakların boyut/tarih bilgisi (üst klasör listesinden) */
+  /** Size/date of local sources from the OS or the file picker (from the parent folder listing) */
   async function withLocalMeta(sources: Source[]): Promise<Source[]> {
     const dirs = new Map<string, Promise<FileEntry[]>>();
     return Promise.all(
@@ -345,7 +345,7 @@
       return toast(`${targetDir}: ${errorText(e)}`, "error");
     }
     if (direction === "upload") sources = await withLocalMeta(sources);
-    // Yeniden adlandırılanlar da dolu sayılır: aynı aktarımdaki iki "a (1).txt" çakışmasın
+    // Renamed items count as taken too, so two "a (1).txt" in one transfer do not collide
     const taken = new Set(existing.keys());
     const reserved = new Set(transfers.filter((job) =>
       job.direction === direction && (direction === "download" || job.connId === connId) &&
@@ -356,7 +356,7 @@
     let all: Exclude<OverwritePolicy, "ask"> | null = settings.overwritePolicy === "ask" ? null : settings.overwritePolicy;
     for (const s of sources) {
       if (destroyed) return;
-      // Sunucudan gelen ad yerel yola eklenir: "../" gibi adlar reddedilir
+      // The server-provided name is appended to the local path: names like "../" are rejected
       if (!isSafeName(s.name)) {
         toast(t("fm.invalidNameSkipped", { name: s.name }), "error");
         continue;
@@ -365,7 +365,7 @@
         ? { name: s.name, path: joinPath(targetDir, s.name), kind: "other", size: 0, mtime: null, perms: null }
         : existing.get(s.name);
       let d: Decision = { action: "write", name: s.name, resume: false };
-      // Var olan klasöre klasör: birleştirilir, kural içteki her dosyaya uygulanır ("Yeni adla" hariç)
+      // Folder onto an existing folder: merged, the rule applies to every file inside (except "Rename")
       let inner: FolderPolicy | undefined;
       if (dst) {
         let policy = all;
@@ -383,7 +383,7 @@
       taken.add(d.name);
       reserved.add(d.name);
       const destPath = joinPath(targetDir, d.name);
-      // FTP sürdürmeyi desteklemez: "Sürdür" kararında dosya baştan yazılır
+      // FTP does not support resume: on "Resume" the file is rewritten from the start
       const job = enqueue(
         {
           connId,
@@ -398,7 +398,7 @@
         },
         held,
       );
-      // SFTP kuyruğu komutu bir sonraki mikro görevde gönderir: kural ondan önce kaydedilmiş olur
+      // The SFTP queue sends the command on the next microtask, so the rule is stored before that
       if (inner && !isFtp) folderPolicies.set(job.id, inner);
     }
   }
@@ -512,7 +512,7 @@
     return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
   }
 
-  // İşletim sisteminden uzak panele dosya bırakma (yalnızca Tauri içinde)
+  // Dropping files from the OS onto the remote panel (Tauri only)
   onMount(() => {
     if (!isTauri()) return;
     let unlisten: (() => void) | undefined;
@@ -535,7 +535,7 @@
       })
       .then(
         (fn) => (destroyed ? fn() : (unlisten = fn)),
-        (e) => console.error("Sürükle-bırak dinlenemedi:", e),
+        (e) => console.error("Failed to listen for drag-and-drop:", e),
       );
     return () => {
       destroyed = true;

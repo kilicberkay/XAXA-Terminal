@@ -19,10 +19,10 @@
   let submitted = $state(false);
   let forwards = $state<ActiveForward[]>([]);
   let loadError = $state<string | null>(null);
-  // İlk yanıt gelene kadar boş durum yerine yükleniyor gösterilir
+  // Show loading instead of the empty state until the first response
   let loaded = $state(false);
 
-  // Seçili bağlantı kapandıysa ilkine geç
+  // If the selected connection closed, switch to the first one
   $effect(() => {
     if (!connections.some((c) => c.connId === connId)) connId = connections[0]?.connId ?? "";
   });
@@ -66,7 +66,7 @@
     destPort: kind === "dynamic" ? null : parsePort(destPort),
   });
 
-  /** Seçili bağlantının kayıtlı profili (hızlı bağlantıda yok) */
+  /** Saved profile of the selected connection (none for quick connect) */
   const profile = $derived.by(() => {
     const id = app.connections[connId]?.profileId;
     return id ? app.profiles.find((p) => p.id === id) : undefined;
@@ -134,7 +134,7 @@
     }
   }
 
-  // Yeni bağlantı kurulup kayıtlı tüneller otomatik başladığında listeyi güncel tut
+  // Keep the list current when a new connection auto-starts its saved tunnels
   let prevConnKey: string | null = null;
   $effect(() => {
     const key = connections.map((c) => c.connId).join(",");

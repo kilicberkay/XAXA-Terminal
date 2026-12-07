@@ -22,16 +22,16 @@
 
   const setup = $derived(app.vault === "setup");
 
-  // Kipte (yükleniyor → kurulum/kilit, sıfırlama → kurulum) ilk alana odaklan
+  // On mode change (loading → setup/lock, reset → setup) focus the first field
   $effect(() => {
     void app.vault;
     error = "";
     tried = false;
-    // setTimeout: kapanan sıfırlama diyaloğunun odak iadesinden sonra çalışsın
+    // setTimeout: run after the closing reset dialog restores focus
     setTimeout(focusFirst);
   });
 
-  // Modal <dialog>: üst katmanda açık diyalogların da üstünde durur, gerisini etkisizleştirir ve odağı hapseder
+  // Modal <dialog>: sits in the top layer above open dialogs, makes the rest inert and traps focus
   onMount(() => dialog.showModal());
 
   function focusFirst(): void {
@@ -59,7 +59,7 @@
       if (errs.password || errs.confirm) return;
     } else if (!password) return;
     const pw = password;
-    password = confirm = ""; // parola istek gönderilir gönderilmez durumdan silinir
+    password = confirm = ""; // the password is cleared from state as soon as the request is sent
     busy = true;
     try {
       await (setup ? api.vaultCreate(pw) : api.vaultUnlock(pw));
@@ -75,7 +75,7 @@
   }
 </script>
 
-<!-- Kilit ekranı uygulama temasından bağımsız hep koyu -->
+<!-- The lock screen is always dark, regardless of the app theme -->
 <dialog
   bind:this={dialog}
   class="dark m-0 size-full max-h-none max-w-none border-0 bg-page p-0 text-fg backdrop:bg-page"
