@@ -1,4 +1,4 @@
-//! Harici editör: geçici yerel kopyayı izler, otomatik yükler veya inceleme için bekletir.
+//! External editor: watches a temporary local copy, uploads it automatically or holds it for review.
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
@@ -45,7 +45,7 @@ struct ExternalEditEvent<'a> {
 
 struct EditInfo {
     edit_id: String,
-    /// Yeniden bağlanınca inceleme düzenlemesi yeni bağlantıya taşınır (`rebind_conn`).
+    /// On reconnect a review edit moves to the new connection (`rebind_conn`).
     conn_id: Mutex<String>,
     remote_path: String,
 }
@@ -92,7 +92,7 @@ pub struct ReviewPreview {
 #[derive(Default)]
 pub struct EditState {
     edits: Mutex<HashMap<String, Edit>>,
-    /// Aynı anda aynı uzak dosyanın iki kez açılmasını engeller; farklı dosyalar/bağlantılar birbirini beklemez.
+    /// Prevents the same remote file from being opened twice at once; different files/connections do not wait on each other.
     opening: Mutex<HashSet<(String, String)>>,
 }
 
@@ -107,7 +107,7 @@ impl Drop for OpeningGuard<'_> {
     }
 }
 
-/// İzleme görevi bayrağı en geç bir turda görür; süren bir yükleme (rename adımları) yarıda kesilmez.
+/// The watch task sees the flag within one round at most; an upload in progress (rename steps) is not interrupted.
 fn finish<R: Runtime>(app: &AppHandle<R>, edit: Edit, message: Option<String>) {
     edit.stop.store(true, Ordering::Relaxed);
     remove_dir(&edit.dir);
@@ -119,13 +119,13 @@ fn remove_dir(dir: &Path) {
         && e.kind() != std::io::ErrorKind::NotFound
     {
         eprintln!(
-            "Geçici düzenleme klasörü silinemedi ({}): {e}",
+            "Failed to remove temporary edit folder ({}): {e}",
             dir.display()
         );
     }
 }
 
-/// ssh.rs bağlantı kapandığında çağırır: bu bağlantının tüm düzenlemelerini durdurur.
+/// Called by ssh.rs when a connection closes: stops all edits of that connection.
 pub fn drop_conn<R: Runtime>(app: &AppHandle<R>, state: &EditState, conn_id: &str) {
     let mut map = state.edits.lock().unwrap();
     let reviews: Vec<_> = map
@@ -148,7 +148,7 @@ pub fn drop_conn<R: Runtime>(app: &AppHandle<R>, state: &EditState, conn_id: &st
     }
 }
 
-/// Yeniden bağlanınca bekleyen inceleme düzenlemeleri yeni bağlantıya taşınır (çevrimdışı kalmasınlar).
+/// On reconnect pending review edits move to the new connection (so they do not stay offline).
 pub fn rebind_conn<R: Runtime>(
     app: &AppHandle<R>,
     state: &EditState,
@@ -169,14 +169,14 @@ pub fn rebind_conn<R: Runtime>(
     }
 }
 
-/// Uygulama açılışında önceki oturumlardan kalan geçici kopyaları siler (gizli veri içerebilir).
+/// Deletes temporary copies left over from previous sessions at app startup (they may contain secrets).
 pub fn cleanup<R: Runtime>(app: &AppHandle<R>) {
     if let Ok(dir) = edits_root(app) {
         remove_dir(&dir);
     }
 }
 
-/// Geçici kopyaların kökü: <önbellek>/edit/<düzenleme kimliği>/<dosya adı>.
+/// Root of the temporary copies: <cache>/edit/<edit id>/<file name>.
 fn edits_root<R: Runtime>(app: &AppHandle<R>) -> CmdResult<PathBuf> {
     app.path()
         .app_cache_dir()
@@ -200,9 +200,9 @@ pub async fn external_edit_open(
         None | Some("") => None,
         Some(e) => Some(resolve_editor(e, std::env::var_os("PATH").as_deref())?),
     };
-    // Linux'ta xdg-open .html/.svg'yi tarayıcıda açabilir: önce bilinen metin editörleri denenir.
+    // On Linux xdg-open may open .html/.svg in a browser: known text editors are tried first.
     let editor = editor.or_else(|| default_text_editor(std::env::var_os("PATH").as_deref()));
-    // Aynı dosyanın farklı yazımları (`/a//b`, sembolik bağ) iki ayrı düzenleme açmasın.
+    // Different spellings of the same file (`/a//b`, symlink) must not open two separate edits.
     let s = sftp::session(&ssh, &st, &conn_id).await?;
     let remote_path = s
         .canonicalize(&remote_path)
@@ -235,7 +235,7 @@ pub async fn external_edit_open(
             .iter()
             .find(|(_, edit)| edit.info.conn() == conn_id && edit.info.remote_path == remote_path)
         {
-            // Aynı kipte (normal veya inceleme) zaten açıksa yeni kopya açmak yerine mevcut kopyayı öne getir.
+            // If already open in the same mode (normal or review), bring the existing copy to front instead of opening a new one.
             if review == edit.review.is_some() {
                 launch(editor.as_deref(), &edit.dir.join(&local_name))?;
                 return Ok(id.clone());
@@ -317,7 +317,7 @@ pub async fn external_edit_open(
     tokio::spawn(watch(local, first, stop, emit, reupload, review));
     info.emit(&app, Status::Opened, None);
 
-    // Bağlantı bu arada kapandıysa drop_conn bu kaydı görmemiştir.
+    // If the connection closed meanwhile, drop_conn has not seen this entry.
     if ssh.handle(&conn_id).is_err() {
         if review {
             info.emit(&app, Status::Offline, None);
@@ -460,7 +460,7 @@ pub async fn external_edit_save_review(
     Ok(())
 }
 
-/// Klasör ve üst klasörleri yalnızca kullanıcıya açık oluşturulur (unix: 0700).
+/// Creates the folder and its parents accessible to the user only (unix: 0700).
 async fn make_dir(dir: &Path) -> CmdResult<()> {
     let mut b = tokio::fs::DirBuilder::new();
     b.recursive(true);
@@ -469,7 +469,7 @@ async fn make_dir(dir: &Path) -> CmdResult<()> {
     b.create(dir).await.map_err(io_err)
 }
 
-/// Yerel kopya yeni oluşturulur (var olanın üzerine yazılmaz; unix: 0600), en çok SIZE_LIMIT bayt.
+/// The local copy is newly created (an existing file is not overwritten; unix: 0600), at most SIZE_LIMIT bytes.
 async fn download(src: impl AsyncRead + Unpin, local: &Path) -> CmdResult<()> {
     let mut opts = tokio::fs::OpenOptions::new();
     opts.write(true).create_new(true);
@@ -486,8 +486,8 @@ async fn download(src: impl AsyncRead + Unpin, local: &Path) -> CmdResult<()> {
     dst.sync_all().await.map_err(io_err)
 }
 
-// shortcut: uzak dosya bu arada başkası tarafından değiştirildiyse kayıtta üzerine yazılır;
-// gerekirse indirme anındaki uzak mtime yüklemeden önce karşılaştırılır.
+// shortcut: if someone else changed the remote file meanwhile, saving overwrites it;
+// if needed, compare the remote mtime at download time before uploading.
 async fn upload(app: &AppHandle, info: &EditInfo, local: &Path) -> CmdResult<()> {
     let mut file = tokio::fs::File::open(local).await.map_err(io_err)?;
     let meta = file.metadata().await.map_err(io_err)?;
@@ -500,7 +500,7 @@ async fn upload(app: &AppHandle, info: &EditInfo, local: &Path) -> CmdResult<()>
         info.conn(),
     );
     let s = sftp::session(&ssh, &st, &conn_id).await?;
-    // Akış, hedef değiştirilmeden önce boyut sınırına ulaşırsa fazladan veri olup olmadığı denetlenir.
+    // If the stream reaches the size limit before the target changes, check whether there is extra data.
     let r = sftp::write_stream(&s, &info.remote_path, &mut file, SIZE_LIMIT).await;
     sftp::evict_if_dead(&st, &conn_id, &r).await;
     r
@@ -525,7 +525,7 @@ async fn hash_file(p: &Path) -> Option<u64> {
     Some(hash)
 }
 
-/// Sınırı aşan dosya hiç yüklenmeyeceği için tamamı okunup özetlenmez.
+/// A file over the limit will never be uploaded, so it is not read in full and hashed.
 async fn hash_capped(p: &Path, len: u64) -> Option<u64> {
     if len > SIZE_LIMIT {
         Some(0)
@@ -542,7 +542,7 @@ async fn stamp(p: &Path) -> Option<Stamp> {
     Some((modified, len, hash))
 }
 
-/// Boşta dosya okuması yapmamak için: (mtime, len) değişmemiş ve mtime > 2 sn eskiyse hash hesaplanmaz.
+/// To avoid idle file reads: no hash is computed if (mtime, len) is unchanged and mtime is older than 2 s.
 async fn check_stamp(p: &Path, last: Option<Stamp>) -> Option<Stamp> {
     let m = tokio::fs::metadata(p).await.ok()?;
     let modified = m.modified().ok()?;
@@ -550,7 +550,7 @@ async fn check_stamp(p: &Path, last: Option<Stamp>) -> Option<Stamp> {
     if let Some((prev_mod, prev_len, prev_hash)) = last
         && prev_mod == modified
         && prev_len == len
-        // Gelecekteki mtime (saat kayması) da eski sayılır; yoksa her turda dosya yeniden okunurdu.
+        // A future mtime (clock skew) also counts as old; otherwise the file would be reread every round.
         && modified.elapsed().ok().is_none_or(|d| d > Duration::from_secs(2))
     {
         return Some((prev_mod, prev_len, prev_hash));
@@ -559,7 +559,7 @@ async fn check_stamp(p: &Path, last: Option<Stamp>) -> Option<Stamp> {
     Some((modified, len, hash))
 }
 
-/// (mtime, boyut) her saniye yoklanır; değişiklik SETTLE süresince sabit kalınca dosya geri yüklenir.
+/// (mtime, size) is polled every second; once a change stays stable for SETTLE, the file is uploaded back.
 async fn watch<F: Future<Output = CmdResult<()>>>(
     local: PathBuf,
     mut last: Option<Stamp>,
@@ -579,7 +579,7 @@ async fn watch<F: Future<Output = CmdResult<()>>>(
         if Some(cur) == last {
             continue;
         }
-        // Editör yazmayı bitirene kadar beklenir.
+        // Wait until the editor finishes writing.
         loop {
             tokio::time::sleep(SETTLE).await;
             match stamp(&local).await {
@@ -591,7 +591,7 @@ async fn watch<F: Future<Output = CmdResult<()>>>(
         if stop.load(Ordering::Relaxed) {
             return;
         }
-        // Hata olsa da aynı sürüm tekrar denenmez; kullanıcı yeniden kaydedince yüklenir.
+        // Even on error the same version is not retried; it uploads when the user saves again.
         last = Some(cur);
         if review {
             emit(Status::Draft, None);
@@ -612,7 +612,7 @@ async fn watch<F: Future<Output = CmdResult<()>>>(
     }
 }
 
-/// Yerel dosyayı seçili editöre gönderir.
+/// Sends the local file to the selected editor.
 #[tauri::command(async)]
 pub fn external_edit_local(path: String, editor: Option<String>) -> CmdResult<()> {
     let path = Path::new(&path);
@@ -649,7 +649,7 @@ pub fn external_edit_local(path: String, editor: Option<String>) -> CmdResult<()
     }
 }
 
-/// Linux/BSD: PATH'teki bilinen grafik metin editörlerinden ilki (macOS/Windows kendi yolunu kullanır).
+/// Linux/BSD: the first known graphical text editor in PATH (macOS/Windows use their own path).
 fn default_text_editor(path_var: Option<&OsStr>) -> Option<PathBuf> {
     if cfg!(any(target_os = "macos", windows)) {
         return None;
@@ -666,7 +666,7 @@ fn default_text_editor(path_var: Option<&OsStr>) -> Option<PathBuf> {
     .find_map(|name| resolve_editor(name, path_var).ok())
 }
 
-/// Geçici yerel dosya adındaki Windows `cmd.exe` meta karakterlerini (`&`, `|`, `%`, `^`, `!`, `(`, `)`) temizler.
+/// Strips Windows `cmd.exe` metacharacters (`&`, `|`, `%`, `^`, `!`, `(`, `)`) from the temporary local file name.
 fn sanitize_temp_name(name: &str) -> String {
     name.chars()
         .map(|c| match c {
@@ -676,13 +676,13 @@ fn sanitize_temp_name(name: &str) -> String {
         .collect()
 }
 
-/// Varsayılan uygulamayla "açmak" bu türleri çalıştırır (ör. Windows'ta .bat); bunlar için editör seçilmeli.
+/// "Opening" these types with the default app runs them (e.g. .bat on Windows); an editor must be chosen for them.
 fn runs_when_opened(name: &str) -> bool {
     runs_when_opened_for(name, std::env::consts::OS)
 }
 
 fn runs_when_opened_for(name: &str, os: &str) -> bool {
-    // Windows sondaki nokta ve boşlukları atar ("a.bat." → "a.bat").
+    // Windows strips trailing dots and spaces ("a.bat." → "a.bat").
     let name = name.trim_end_matches(['.', ' ']);
     let ext = Path::new(name)
         .extension()
@@ -797,7 +797,7 @@ fn runs_when_opened_for(name: &str, os: &str) -> bool {
             "rpm",
             "flatpakref",
             "run",
-            // xdg-open bunları tarayıcıda açabilir ya da yorumlayıcıyla çalıştırabilir.
+            // xdg-open may open these in a browser or run them with an interpreter.
             "html",
             "htm",
             "xhtml",
@@ -811,7 +811,7 @@ fn runs_when_opened_for(name: &str, os: &str) -> bool {
     risky.contains(&ext.as_str())
 }
 
-/// Mutlak yol ya da PATH'te aranan yalın program adı; asla kabuk üzerinden çalıştırılmaz.
+/// An absolute path or a bare program name looked up in PATH; never run through a shell.
 fn resolve_editor(editor: &str, path_var: Option<&OsStr>) -> CmdResult<PathBuf> {
     let p = Path::new(editor);
     if p.is_absolute() {
@@ -827,7 +827,7 @@ fn resolve_editor(editor: &str, path_var: Option<&OsStr>) -> CmdResult<PathBuf> 
     {
         return Err("err.editor.invalidName".into());
     }
-    // std::process::Command Windows'ta yalnızca .exe bulur; .cmd/.bat de aranır.
+    // On Windows std::process::Command finds only .exe; .cmd/.bat are searched too.
     let names: Vec<String> = if cfg!(windows) && p.extension().is_none() {
         [".exe", ".cmd", ".bat"]
             .iter()
@@ -837,7 +837,7 @@ fn resolve_editor(editor: &str, path_var: Option<&OsStr>) -> CmdResult<PathBuf> 
         vec![editor.to_string()]
     };
     std::env::split_paths(path_var.unwrap_or_default())
-        // Göreli PATH girdileri (".", "") çalışma klasöründen program çalıştırmaya yol açar.
+        // Relative PATH entries (".", "") lead to running programs from the working directory.
         .filter(|d| d.is_absolute())
         .flat_map(|d| names.iter().map(move |n| d.join(n)))
         .find(|c| is_executable(c))
@@ -884,7 +884,7 @@ fn check_batch_launch(editor: Option<&Path>, file: &Path, is_windows: bool) -> C
 
 fn launch(editor: Option<&Path>, file: &Path) -> CmdResult<()> {
     check_batch_launch(editor, file, cfg!(windows))?;
-    // Windows'ta `cmd /c start` veya `explorer.exe` kullanılmaz: doğrudan metin editörü açılır.
+    // On Windows `cmd /c start` or `explorer.exe` is not used: the text editor is opened directly.
     let mut cmd = match editor {
         Some(e) => Command::new(e),
         None if cfg!(target_os = "macos") => {
@@ -900,7 +900,7 @@ fn launch(editor: Option<&Path>, file: &Path) -> CmdResult<()> {
         .and_then(Path::extension)
         .is_some_and(|x| x.eq_ignore_ascii_case("cmd") || x.eq_ignore_ascii_case("bat"))
     {
-        // .cmd/.bat sarmalayıcıları (ör. code.cmd) için konsol penceresi açılmasın: CREATE_NO_WINDOW.
+        // No console window for .cmd/.bat wrappers (e.g. code.cmd): CREATE_NO_WINDOW.
         std::os::windows::process::CommandExt::creation_flags(&mut cmd, 0x0800_0000);
     }
     launch_command(&mut cmd, file)
@@ -914,7 +914,7 @@ fn launch_command(cmd: &mut Command, file: &Path) -> CmdResult<()> {
         .stderr(Stdio::null())
         .spawn()
         .map_err(|e| crate::err!("err.editor.launch", error = e))?;
-    // Editör beklenmez; yalnızca çıkınca zombi süreç kalmasın diye toplanır.
+    // The editor is not awaited; it is only reaped on exit so no zombie process remains.
     std::thread::spawn(move || {
         let _ = child.wait();
     });
@@ -925,8 +925,8 @@ fn launch_command(cmd: &mut Command, file: &Path) -> CmdResult<()> {
 mod tests {
     use super::*;
 
-    /// Yerel dosya editörde açılır: göreli yol, klasör, geçersiz/çalıştırılamaz editör reddedilir;
-    /// PATH içindeki editör dosyayla çalıştırılır (`touch` değişiklik zamanını günceller).
+    /// A local file opens in the editor: relative path, folder, invalid/non-executable editor are rejected;
+    /// an editor in PATH runs with the file (`touch` updates the modification time).
     #[cfg(unix)]
     #[test]
     fn external_edit_local_validates_and_launches() {
@@ -947,30 +947,30 @@ mod tests {
             run("not.txt".into(), None),
             Err("err.fs.invalidPath".into())
         );
-        assert!(run(s(&dir.path().join("yok.txt")), Some("touch")).is_err());
+        assert!(run(s(&dir.path().join("missing.txt")), Some("touch")).is_err());
         assert_eq!(
             run(s(dir.path()), Some("touch")),
             Err("err.editor.folder".into())
         );
         assert_eq!(
-            run(s(&file), Some("kötü editör")),
+            run(s(&file), Some("bad editor")),
             Err("err.editor.invalidName".into())
         );
-        // Çalıştırılamaz mutlak yol (dosyanın kendisi) editör sayılmaz
+        // A non-executable absolute path (the file itself) does not count as an editor
         assert_eq!(
             run(s(&file), Some(&s(&file))),
             Err("err.editor.notFound".into())
         );
 
-        // `..` içeren mutlak yol kabul edilir; editör adı kırpılıp PATH içinde aranır
-        let dotted = dir.path().join("alt").join("..").join("not.txt");
-        std::fs::create_dir(dir.path().join("alt")).unwrap();
+        // An absolute path containing `..` is accepted; the editor name is trimmed and looked up in PATH
+        let dotted = dir.path().join("sub").join("..").join("not.txt");
+        std::fs::create_dir(dir.path().join("sub")).unwrap();
         run(s(&dotted), Some(" touch ")).unwrap();
         let start = std::time::Instant::now();
         while std::fs::metadata(&file).unwrap().modified().unwrap() == old {
             assert!(
                 start.elapsed() < Duration::from_secs(10),
-                "editör çalışmadı"
+                "editor did not run"
             );
             std::thread::sleep(Duration::from_millis(20));
         }
@@ -1007,21 +1007,21 @@ mod tests {
         assert_eq!(names, crate::types::api_ts::union("ExternalEditStatus"));
     }
 
-    // ---------- geçici kopya ----------
+    // ---------- temporary copy ----------
 
     #[tokio::test]
     async fn private_dir_and_download() {
         let root = tempfile::tempdir().unwrap();
-        let dir = root.path().join("edit").join("kimlik");
+        let dir = root.path().join("edit").join("edit-id");
         make_dir(&dir).await.unwrap();
-        // Var olan klasör hata değildir (recursive).
+        // An existing folder is not an error (recursive).
         make_dir(&dir).await.unwrap();
         let local = dir.join("a b ğ.conf");
-        download(&b"satir1\r\nsatir2\n\xff"[..], &local)
+        download(&b"line1\r\nline2\n\xff"[..], &local)
             .await
             .unwrap();
-        // İçerik bayt bayt korunur (CRLF ve UTF-8 olmayan baytlar dahil).
-        assert_eq!(std::fs::read(&local).unwrap(), b"satir1\r\nsatir2\n\xff");
+        // Content is preserved byte for byte (including CRLF and non-UTF-8 bytes).
+        assert_eq!(std::fs::read(&local).unwrap(), b"line1\r\nline2\n\xff");
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -1030,24 +1030,24 @@ mod tests {
             assert_eq!(mode(&root.path().join("edit")), 0o700);
             assert_eq!(mode(&local), 0o600);
         }
-        // Var olan dosyanın üzerine yazılmaz (ör. bağlantıyla başka bir yere yönlendirme).
-        assert!(download(&b"yeni"[..], &local).await.is_err());
-        assert_eq!(std::fs::read(&local).unwrap(), b"satir1\r\nsatir2\n\xff");
+        // An existing file is not overwritten (e.g. a redirect elsewhere via a link).
+        assert!(download(&b"new"[..], &local).await.is_err());
+        assert_eq!(std::fs::read(&local).unwrap(), b"line1\r\nline2\n\xff");
         #[cfg(unix)]
         {
-            let target = root.path().join("hedef");
-            std::os::unix::fs::symlink(&target, dir.join("bag")).unwrap();
-            assert!(download(&b"x"[..], &dir.join("bag")).await.is_err());
+            let target = root.path().join("target");
+            std::os::unix::fs::symlink(&target, dir.join("link")).unwrap();
+            assert!(download(&b"x"[..], &dir.join("link")).await.is_err());
             assert!(!target.exists());
         }
-        download(&b""[..], &dir.join("bos")).await.unwrap();
-        assert_eq!(std::fs::metadata(dir.join("bos")).unwrap().len(), 0);
+        download(&b""[..], &dir.join("empty")).await.unwrap();
+        assert_eq!(std::fs::metadata(dir.join("empty")).unwrap().len(), 0);
     }
 
     #[tokio::test]
     async fn download_size_limit() {
         let dir = tempfile::tempdir().unwrap();
-        let local = dir.path().join("buyuk");
+        let local = dir.path().join("big");
         let src = tokio::io::repeat(b'a').take(SIZE_LIMIT + 1);
         assert_eq!(download(src, &local).await, Err(TOO_BIG.into()));
     }
@@ -1058,15 +1058,15 @@ mod tests {
         let app = crate::term::testing::mock_app_at(root.path());
         let edits = edits_root(app.handle()).unwrap();
         assert_eq!(edits, root.path().join("caches").join("edit"));
-        std::fs::create_dir_all(edits.join("eski").join("alt")).unwrap();
-        std::fs::write(edits.join("eski").join("gizli.env"), "parola").unwrap();
+        std::fs::create_dir_all(edits.join("old").join("sub")).unwrap();
+        std::fs::write(edits.join("old").join("secret.env"), "test-password").unwrap();
         cleanup(app.handle());
         assert!(!edits.exists() && root.path().join("caches").exists());
-        // Klasör yoksa da sorun değil.
+        // A missing folder is fine too.
         cleanup(app.handle());
     }
 
-    // ---------- durdurma ve bağlantı kapanışı ----------
+    // ---------- stopping and connection close ----------
 
     fn add_edit(
         app: &tauri::App<tauri::test::MockRuntime>,
@@ -1075,7 +1075,7 @@ mod tests {
         let id = uuid::Uuid::new_v4().to_string();
         let dir = edits_root(app.handle()).unwrap().join(&id);
         std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("dosya.txt"), "x").unwrap();
+        std::fs::write(dir.join("file.txt"), "x").unwrap();
         let stop = Arc::new(AtomicBool::new(false));
         let info = Arc::new(EditInfo {
             edit_id: id.clone(),
@@ -1118,22 +1118,22 @@ mod tests {
             (&"closed".into(), &serde_json::Value::Null, &"A".into())
         );
         assert_eq!(ev["remotePath"], format!("/srv/{a1}"));
-        // Tekrar ya da bilinmeyen kimlikle durdurmak zararsız; olay yayılmaz.
+        // Stopping again or with an unknown id is harmless; no event is emitted.
         external_edit_stop(app.handle().clone(), app.state(), a1.clone())
             .await
             .unwrap();
-        external_edit_stop(app.handle().clone(), app.state(), "yok".into())
+        external_edit_stop(app.handle().clone(), app.state(), "missing".into())
             .await
             .unwrap();
 
-        // Bağlantı kapanınca yalnızca o bağlantının düzenlemeleri kapanır.
+        // When a connection closes, only that connection's edits close.
         drop_conn(app.handle(), &app.state::<EditState>(), "A");
         assert!(a2_stop.load(Ordering::Relaxed) && !a2_dir.exists());
         assert_eq!(
             wait_event(&app, &events, "editId", &a2)["message"],
             "err.ssh.closed"
         );
-        assert!(!b1_stop.load(Ordering::Relaxed) && b1_dir.join("dosya.txt").exists());
+        assert!(!b1_stop.load(Ordering::Relaxed) && b1_dir.join("file.txt").exists());
         assert_eq!(
             app.state::<EditState>()
                 .edits
@@ -1144,7 +1144,7 @@ mod tests {
             [&b1]
         );
 
-        // Klasör zaten silinmişse de kapanış tamamlanır.
+        // Closing completes even if the folder is already gone.
         std::fs::remove_dir_all(&b1_dir).unwrap();
         external_edit_stop(app.handle().clone(), app.state(), b1.clone())
             .await
@@ -1152,7 +1152,7 @@ mod tests {
         assert!(b1_stop.load(Ordering::Relaxed));
         wait_event(&app, &events, "editId", &b1);
         assert!(app.state::<EditState>().edits.lock().unwrap().is_empty());
-        wait_until(&app, "tam olarak üç kapanış olayı", || {
+        wait_until(&app, "exactly three close events", || {
             events.lock().unwrap().len() == 3
         });
     }
@@ -1167,7 +1167,7 @@ mod tests {
         let (normal, _, _) = add_edit(&app, "A");
         let (rev, dir, _) = add_edit(&app, "A");
         let review = Review {
-            local: dir.join("dosya.txt"),
+            local: dir.join("file.txt"),
             target: "/srv/x".into(),
             baseline: String::new(),
         };
@@ -1206,16 +1206,16 @@ mod tests {
             .set_modified(future)
             .unwrap();
         let first = stamp(&f).await.unwrap();
-        // Sahte önceki özet korunuyorsa dosya yeniden okunmamıştır.
+        // If the fake previous hash is kept, the file was not reread.
         let fake = (first.0, first.1, 42);
         assert_eq!(check_stamp(&f, Some(fake)).await, Some(fake));
     }
 
-    // ---------- değişiklik izleyici (duraklatılmış saat: POLL/SETTLE sanal zamanda) ----------
+    // ---------- change watcher (paused clock: POLL/SETTLE in virtual time) ----------
 
     type Log = Arc<Mutex<Vec<(Status, Option<String>)>>>;
 
-    /// İzleyiciyi başlatır; yükleme dosyanın o anki içeriğini kaydeder, "hata" ile başlıyorsa başarısız olur.
+    /// Starts the watcher; the upload records the file's current content and fails if it starts with "fail".
     async fn start_watch(
         local: &Path,
         stop: &Arc<AtomicBool>,
@@ -1234,8 +1234,8 @@ mod tests {
                 async move {
                     let text = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
                     u.lock().unwrap().push(text.clone());
-                    if text.starts_with("hata") {
-                        Err("bağlantı yok".to_string())
+                    if text.starts_with("fail") {
+                        Err("no connection".to_string())
                     } else {
                         Ok(())
                     }
@@ -1260,11 +1260,11 @@ mod tests {
         let (log, uploads, task) = start_watch(&f, &stop).await;
         use Status::*;
 
-        // Yoklama 1000, 2000, ... ms'de; her değişiklikten sonra SETTLE (500 ms) sabit kalması beklenir.
+        // Polling at 1000, 2000, ... ms; after each change it must stay stable for SETTLE (500 ms).
         at(1200, t0).await;
         assert!(
             uploads.lock().unwrap().is_empty(),
-            "değişmeyen dosya yüklenmez"
+            "an unchanged file is not uploaded"
         );
         std::fs::write(&f, "v22").unwrap();
         at(2300, t0).await;
@@ -1274,10 +1274,10 @@ mod tests {
         at(3400, t0).await;
         assert!(
             uploads.lock().unwrap().is_empty(),
-            "yazma sürerken yüklenmez"
+            "not uploaded while writing is in progress"
         );
         at(3700, t0).await;
-        // Art arda kayıtlar tek yüklemede birleşir, son içerik gönderilir.
+        // Back-to-back saves merge into one upload, the last content is sent.
         assert_eq!(*uploads.lock().unwrap(), ["v4444"]);
         assert_eq!(*log.lock().unwrap(), [(Uploading, None), (Uploaded, None)]);
 
@@ -1285,9 +1285,9 @@ mod tests {
         assert_eq!(
             uploads.lock().unwrap().len(),
             1,
-            "aynı sürüm tekrar yüklenmez"
+            "the same version is not uploaded again"
         );
-        std::fs::write(&f, "hata!!").unwrap();
+        std::fs::write(&f, "fail!!").unwrap();
         at(8200, t0).await;
         assert_eq!(
             log.lock().unwrap()[2..],
@@ -1295,22 +1295,22 @@ mod tests {
                 (Uploading, None),
                 (
                     Error,
-                    Some(r#"err.editor.upload|{"error":"bağlantı yok"}"#.into())
+                    Some(r#"err.editor.upload|{"error":"no connection"}"#.into())
                 )
             ]
         );
-        // Başarısız sürüm yeniden denenmez; kullanıcı yeniden kaydedince yüklenir.
+        // A failed version is not retried; it uploads when the user saves again.
         at(11_200, t0).await;
         assert_eq!(uploads.lock().unwrap().len(), 2);
-        std::fs::write(&f, "duzeltildi").unwrap();
+        std::fs::write(&f, "fixed").unwrap();
         at(13_200, t0).await;
-        assert_eq!(uploads.lock().unwrap().last().unwrap(), "duzeltildi");
+        assert_eq!(uploads.lock().unwrap().last().unwrap(), "fixed");
         assert_eq!(log.lock().unwrap().len(), 6);
 
         stop.store(true, Ordering::Relaxed);
         tokio::time::timeout(POLL * 2, task)
             .await
-            .expect("izleyici durmadı")
+            .expect("watcher did not stop")
             .unwrap();
     }
 
@@ -1323,29 +1323,29 @@ mod tests {
         let t0 = tokio::time::Instant::now();
         let (log, uploads, task) = start_watch(&f, &stop).await;
 
-        // Editör dosyayı silip yeniden yazıyor (atomik kayıt): yokken yükleme olmaz.
+        // The editor deletes and rewrites the file (atomic save): no upload while it is missing.
         std::fs::remove_file(&f).unwrap();
         at(3200, t0).await;
         assert!(uploads.lock().unwrap().is_empty() && log.lock().unwrap().is_empty());
-        std::fs::write(&f, "yeni").unwrap();
+        std::fs::write(&f, "new").unwrap();
         at(4700, t0).await;
-        assert_eq!(*uploads.lock().unwrap(), ["yeni"]);
+        assert_eq!(*uploads.lock().unwrap(), ["new"]);
 
-        // SETTLE sırasında dosya kaybolursa yoklamaya dönülür (yükleme 4500'de; yoklama 5500, 6500, ...).
+        // If the file disappears during SETTLE, polling resumes (upload at 4500; polls at 5500, 6500, ...).
         at(5600, t0).await;
-        std::fs::write(&f, "yeni2").unwrap();
-        at(6700, t0).await; // 6500'de değişiklik görüldü, 7000'de SETTLE biter.
+        std::fs::write(&f, "new2").unwrap();
+        at(6700, t0).await; // change seen at 6500, SETTLE ends at 7000.
         std::fs::remove_file(&f).unwrap();
         at(8200, t0).await;
         assert_eq!(uploads.lock().unwrap().len(), 1);
 
-        // Değişiklik görüldükten sonra, yüklemeden önce durdurulursa yükleme yapılmaz.
-        std::fs::write(&f, "son-surum").unwrap();
-        at(9200, t0).await; // 9000'de görüldü
+        // If stopped after a change is seen but before uploading, no upload happens.
+        std::fs::write(&f, "last-version").unwrap();
+        at(9200, t0).await; // seen at 9000
         stop.store(true, Ordering::Relaxed);
         tokio::time::timeout(POLL * 2, task)
             .await
-            .expect("izleyici durmadı")
+            .expect("watcher did not stop")
             .unwrap();
         assert_eq!(uploads.lock().unwrap().len(), 1);
     }
@@ -1378,7 +1378,7 @@ mod tests {
             .await
             .unwrap()
             .unwrap();
-        // Kapatılmış düzenleme için "uploaded" yayılmaz.
+        // No "uploaded" is emitted for a closed edit.
         assert_eq!(log.lock().unwrap().len(), 1);
     }
 
@@ -1389,17 +1389,17 @@ mod tests {
         let mut watchers = Vec::new();
         for i in 0..4 {
             let f = dir.path().join(format!("{i}.txt"));
-            std::fs::write(&f, "ilk").unwrap();
+            std::fs::write(&f, "first").unwrap();
             watchers.push((f.clone(), start_watch(&f, &stop).await));
         }
-        // Yalnızca çift numaralı dosyalar değişir.
+        // Only even-numbered files change.
         for (i, (f, _)) in watchers.iter().enumerate().filter(|(i, _)| i % 2 == 0) {
-            std::fs::write(f, format!("dosya-{i}")).unwrap();
+            std::fs::write(f, format!("file-{i}")).unwrap();
         }
         tokio::time::sleep(Duration::from_millis(2600)).await;
         for (i, (_, (_, uploads, _))) in watchers.iter().enumerate() {
             let want: Vec<String> = if i % 2 == 0 {
-                vec![format!("dosya-{i}")]
+                vec![format!("file-{i}")]
             } else {
                 vec![]
             };
@@ -1411,14 +1411,14 @@ mod tests {
         }
     }
 
-    /// Editör kabuk olmadan, dosya yolu tek argüman olarak başlatılır (meta karakterler yorumlanmaz).
+    /// The editor starts without a shell, with the file path as a single argument (metacharacters are not interpreted).
     #[cfg(unix)]
     #[test]
     fn launch_passes_path_verbatim() {
         use std::io::Write;
         let dir = tempfile::tempdir().unwrap();
         let editor = dir.path().join("editor");
-        // Yürütülebilir dosyayı ayrı süreç yazar; paralel PTY fork'larına yazma tanıtıcısı kalmaz.
+        // A separate process writes the executable; no write handle leaks into parallel PTY forks.
         let mut fixture = Command::new("/bin/sh")
             .args(["-c", "cat > \"$1\" && chmod 755 \"$1\"", "xaxa-test"])
             .arg(&editor)
@@ -1432,7 +1432,7 @@ mod tests {
         let out = dir.path().join("editor.out");
         let deadline = std::time::Instant::now() + Duration::from_secs(10);
         while !out.exists() {
-            assert!(std::time::Instant::now() < deadline, "editör çalışmadı");
+            assert!(std::time::Instant::now() < deadline, "editor did not run");
             std::thread::sleep(Duration::from_millis(20));
         }
         assert_eq!(
@@ -1441,7 +1441,7 @@ mod tests {
         );
         assert!(!dir.path().join("pwned").exists());
         assert!(
-            launch(Some(&dir.path().join("yok")), &file)
+            launch(Some(&dir.path().join("missing")), &file)
                 .unwrap_err()
                 .starts_with("err.editor.launch|")
         );
@@ -1461,7 +1461,7 @@ mod tests {
         ] {
             assert!(resolve_editor(bad, None).is_err(), "{bad:?}");
         }
-        assert!(resolve_editor("xaxa-olmayan-editor", None).is_err());
+        assert!(resolve_editor("xaxa-missing-editor", None).is_err());
     }
 
     #[test]
@@ -1485,7 +1485,7 @@ mod tests {
         let path = std::env::join_paths([Path::new("relative"), &dir]).unwrap();
         assert_eq!(resolve_editor("myedit", Some(&path)).unwrap(), exe);
         assert_eq!(resolve_editor(exe.to_str().unwrap(), None).unwrap(), exe);
-        assert!(resolve_editor(dir.join("yok").to_str().unwrap(), None).is_err());
+        assert!(resolve_editor(dir.join("missing").to_str().unwrap(), None).is_err());
         std::fs::remove_dir_all(dir).unwrap();
     }
 

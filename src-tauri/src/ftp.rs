@@ -1,4 +1,4 @@
-//! FTP / FTPS (implicit) / FTPES (explicit) backend: bağlantı yönetimi, dosya işlemleri ve aktarımlar.
+//! FTP / FTPS (implicit) / FTPES (explicit) backend: connection management, file operations and transfers.
 use std::collections::HashMap;
 use std::future::Future;
 use std::path::Path;
@@ -36,13 +36,13 @@ const QUIT_TIMEOUT: Duration = Duration::from_secs(5);
 const FTP_TIMEOUT: &str = "err.sftp.timeout";
 const FTP_CLOSED: &str = "err.ftp.notFound";
 const CANCELLED: &str = "err.sftp.cancelled";
-/// Ağ hatasıyla kopan bağlantı; ayrıntı `err!` parametresinde taşınır, oturum FTP_CLOSED gibi kapatılır.
+/// A connection dropped by a network error; the detail travels in the `err!` parameter, the session is closed like FTP_CLOSED.
 const FTP_LOST: &str = "err.ftp.connectionLost";
-/// Veri bağlantısı kurulamadı (zaman aşımı/ret/ulaşılamıyor); oturum FTP_LOST gibi kapatılır ama önce
-/// aktif moda geçilip bir kez yeniden denenir.
+/// The data connection could not be established (timeout/refused/unreachable); the session is closed like FTP_LOST, but first
+/// it switches to active mode and retries once.
 const FTP_DATA_UNREACHABLE: &str = "err.ftp.dataUnreachable";
 
-/// Oturumu kapatmayı gerektiren hata mı (zaman aşımı, kapanmış ya da ağdan kopmuş bağlantı)
+/// Whether the error requires closing the session (timeout, closed or network-dropped connection)
 fn ends_session(error: &str) -> bool {
     error == FTP_TIMEOUT
         || error == FTP_CLOSED
@@ -52,9 +52,9 @@ fn ends_session(error: &str) -> bool {
         )
 }
 
-/// Pasif veri bağlantısı kurulamadıysa (çoğunlukla sunucu güvenlik duvarı pasif portları kapatır) ve kontrol
-/// bağlantısı NOOP'a yanıt veriyorsa oturumu aktif moda geçirir: FileZilla'nın "aktarım modu geri dönüşü".
-/// Pasif modu çalışan sunucular bu yola hiç girmez.
+/// If the passive data connection could not be established (usually a server firewall blocks passive ports) and the control
+/// connection answers NOOP, switches the session to active mode: FileZilla's "transfer mode fallback".
+/// Servers where passive mode works never take this path.
 async fn fall_back_to_active(session: &mut FtpSession, active: &AtomicBool, error: &str) -> bool {
     if active.load(Ordering::Relaxed) || error.split('|').next() != Some(FTP_DATA_UNREACHABLE) {
         return false;
@@ -120,14 +120,14 @@ struct FtpConnection {
     app: AppHandle,
     session: AsyncMutex<FtpSession>,
     closed: watch::Sender<bool>,
-    /// Aktarım bağlantısını açmak için bağlantı bilgileri (parola yalnız bellekte, düşerken sıfırlanır).
+    /// Connection details for opening the transfer connection (password only in memory, zeroed on drop).
     params: FtpParams,
-    /// Aktarımlara ayrılmış ikinci bağlantı: ilk aktarımda açılır, aktarımlar bunda sırayla çalışır;
-    /// gezinme ana bağlantıda sürer.
+    /// Second connection dedicated to transfers: opened on the first transfer, transfers run on it in order;
+    /// browsing continues on the main connection.
     transfer: AsyncMutex<Option<FtpSession>>,
-    /// Çalışan aktarımların iptal sinyalleri (aktarım kimliği → sinyal).
+    /// Cancel signals of running transfers (transfer id → signal).
     jobs: StdMutex<HashMap<String, watch::Sender<bool>>>,
-    /// Pasif veri bağlantısı kurulamadığı için aktif moda geçildi (aktarım bağlantısı da aynı kipte açılır).
+    /// Switched to active mode because the passive data connection failed (the transfer connection opens in the same mode).
     active: AtomicBool,
 }
 
@@ -141,7 +141,7 @@ struct FtpParams {
 }
 
 impl FtpConnection {
-    /// Ana oturumu ve çalışan aktarımları durdurur.
+    /// Stops the main session and running transfers.
     fn shutdown(&self) {
         self.closed.send_replace(true);
         for job in self.jobs.lock().unwrap().values() {
@@ -150,7 +150,7 @@ impl FtpConnection {
     }
 }
 
-/// Aktarım bitince (başarı, hata ya da iptal) iptal sinyalini kayıttan siler.
+/// Removes the cancel signal from the registry when the transfer ends (success, error or cancel).
 struct JobGuard<'a>(&'a FtpConnection, &'a str);
 
 impl Drop for JobGuard<'_> {
@@ -200,7 +200,7 @@ impl FtpState {
             result = make()(&mut session, &connection.closed).await;
         }
         if *connection.closed.borrow() || result.as_ref().is_err_and(|e| ends_session(e)) {
-            // Yarım kalan kontrol cevabını sonraki komuta bırakma.
+            // Do not leave a half-read control reply for the next command.
             connection.shutdown();
             let removed = self.sessions.lock().unwrap().remove(conn_id).is_some();
             if removed {
@@ -216,7 +216,7 @@ impl FtpState {
         result
     }
 
-    /// `make` her denemede işlemi yeniden üretir (aktif moda geçilirse işlem bir kez tekrarlanır).
+    /// `make` rebuilds the operation on every attempt (if it switches to active mode, the operation is repeated once).
     async fn command<T, Op>(&self, conn_id: &str, make: impl Fn() -> Op) -> CmdResult<T>
     where
         Op: AsyncFnOnce(&mut FtpSession, &watch::Sender<bool>) -> CmdResult<T>,
@@ -244,8 +244,8 @@ impl FtpState {
         }
     }
 
-    /// Aktarımı ayrı aktarım bağlantısında çalıştırır (gerekirse açar). İptal veya bağlantı hatasında
-    /// aktarım bağlantısı kapatılır; sonraki aktarım yenisini açar. Ana oturum etkilenmez.
+    /// Runs the transfer on the separate transfer connection (opening it if needed). On cancel or connection error
+    /// the transfer connection is closed; the next transfer opens a new one. The main session is unaffected.
     async fn transfer<T, Op>(
         &self,
         conn_id: &str,
@@ -269,11 +269,11 @@ impl FtpState {
             .unwrap()
             .insert(transfer_id.to_string(), cancel.clone());
         let _guard = JobGuard(&connection, transfer_id);
-        // Kayıttan hemen önce kapanan bağlantının aktarımı başlamasın.
+        // A transfer must not start on a connection that closed just before registration.
         if *connection.closed.borrow() {
             return Err(FTP_CLOSED.into());
         }
-        // Bağlantı kapandıysa "bulunamadı", yalnız aktarım durdurulduysa "iptal edildi".
+        // "not found" if the connection closed, "cancelled" if only the transfer was stopped.
         let stopped = || {
             if *connection.closed.borrow() {
                 FTP_CLOSED.to_string()
@@ -308,7 +308,7 @@ impl FtpState {
         }
         .await;
         if *cancel.borrow() || result.as_ref().is_err_and(|e| ends_session(e)) {
-            // Yarıda kesilen veri kanalı kontrol bağlantısını belirsiz bırakır: yeniden kullanma.
+            // An interrupted data channel leaves the control connection in an unknown state: do not reuse it.
             *slot = None;
         }
         if *cancel.borrow() && result.is_err() {
@@ -346,10 +346,10 @@ fn emit_progress(app: &AppHandle, transfer_id: &str, done: u64, total: u64, curr
     );
 }
 
-// ---------- TLS yapılandırması ----------
+// ---------- TLS configuration ----------
 
-/// Kendinden imzalı veya geçersiz sertifikaları kabul eden doğrulayıcı (`accept_invalid_certs = true`).
-/// El sıkışma imzası yine de sunulan sertifikanın açık anahtarıyla doğrulanır.
+/// Verifier that accepts self-signed or invalid certificates (`accept_invalid_certs = true`).
+/// The handshake signature is still verified with the public key of the presented certificate.
 #[derive(Debug)]
 struct NoCertVerifier(Arc<CryptoProvider>);
 
@@ -423,12 +423,12 @@ fn build_tls_connector(accept_invalid_certs: bool) -> CmdResult<AsyncRustlsConne
     Ok(AsyncRustlsConnector::from(connector))
 }
 
-// ---------- Hata ve doğrulama yardımcıları ----------
+// ---------- Error and validation helpers ----------
 
 fn ftp_err(e: FtpError) -> String {
     if let FtpError::ConnectionError(error) = &e {
         use std::io::ErrorKind::*;
-        // Kurulamayan bağlantı (kopan değil): pasif veri portu kapalıysa aktif moda geçmeyi tetikler.
+        // A connection that could not be established (not dropped): triggers switching to active mode if the passive data port is closed.
         if matches!(
             error.kind(),
             TimedOut | ConnectionRefused | HostUnreachable | NetworkUnreachable
@@ -500,7 +500,7 @@ fn join_remote(dir: &str, name: &str) -> String {
     }
 }
 
-/// Kök, geçerli/üst klasör veya `..` içeren / köke çözümlenen yolların silinmesini engeller.
+/// Prevents deleting the root, the current/parent folder or paths that contain `..` / resolve to the root.
 fn is_protected_remove_path(path: &str) -> bool {
     if path.is_empty() || path.contains('\0') {
         return true;
@@ -522,7 +522,7 @@ fn file_name_of(path: &str) -> &str {
         .unwrap_or(path)
 }
 
-// ---------- LIST ayrıştırma ----------
+// ---------- LIST parsing ----------
 
 fn system_time_to_unix(t: SystemTime) -> Option<i64> {
     match t.duration_since(UNIX_EPOCH) {
@@ -600,18 +600,18 @@ fn is_posix_line(line: &str) -> bool {
         .is_some_and(|tok| parse_posix_mode_str(tok).is_some())
 }
 
-/// Standart `suppaftp::list::File::from_str` başarısız olursa POSIX veya DOS LIST satırlarını ayrıştırır.
+/// Parses POSIX or DOS LIST lines when the standard `suppaftp::list::File::from_str` fails.
 fn parse_list_fallback(dir: &str, line: &str) -> Option<FileEntry> {
     let trimmed = line.trim();
     if trimmed.is_empty() || trimmed.starts_with("total ") {
         return None;
     }
 
-    // 1. POSIX biçimi: `<mode> <links> <owner> <group> <size> <tarih...> <name>`
+    // 1. POSIX format: `<mode> <links> <owner> <group> <size> <date...> <name>`
     if let Some(first_tok) = trimmed.split_whitespace().next()
         && let Some((kind, perms)) = parse_posix_mode_str(first_tok)
     {
-        // İlk 5 sütun: mode, links, owner, group, size
+        // First 5 columns: mode, links, owner, group, size
         let mut rest = trimmed;
         let mut tokens = Vec::with_capacity(8);
         for _ in 0..5 {
@@ -620,7 +620,7 @@ fn parse_list_fallback(dir: &str, line: &str) -> Option<FileEntry> {
             tokens.push(&rest[..end]);
             rest = &rest[end..];
         }
-        // Tarih sütunu: ISO (`YYYY-MM-DD HH:MM`, 2 sütun) veya klasik (`Mon DD HH:MM|YYYY`, 3 sütun)
+        // Date column: ISO (`YYYY-MM-DD HH:MM`, 2 columns) or classic (`Mon DD HH:MM|YYYY`, 3 columns)
         rest = rest.trim_start();
         let date_end = rest.find(char::is_whitespace)?;
         let date_tok = &rest[..date_end];
@@ -667,7 +667,7 @@ fn parse_list_fallback(dir: &str, line: &str) -> Option<FileEntry> {
         });
     }
 
-    // 2. DOS/Windows biçimi: `<date> <time> <<DIR>|size> <name>`
+    // 2. DOS/Windows format: `<date> <time> <<DIR>|size> <name>`
     let mut rest = trimmed;
     let mut cols = Vec::with_capacity(3);
     for _ in 0..3 {
@@ -757,14 +757,14 @@ fn parse_list_output(dir: &str, lines: &[String]) -> Vec<FileEntry> {
     entries
 }
 
-// ---------- Generic akış işlemleri (Plain & TLS paylaşır) ----------
+// ---------- Generic stream operations (shared by Plain & TLS) ----------
 
 async fn remove_path<T: TokioTlsStream + Send>(
     stream: &mut ImplAsyncFtpStream<T>,
     path: &str,
     recursive: bool,
 ) -> CmdResult<()> {
-    // Önce dosya olarak silmeyi dene; başarılıysa bitti.
+    // Try deleting as a file first; done if it succeeds.
     let rm_err = match stream.rm(path).await {
         Ok(()) => return Ok(()),
         Err(e) => e,
@@ -782,7 +782,7 @@ async fn remove_path<T: TokioTlsStream + Send>(
         return Err(ftp_err(rm_err));
     }
 
-    // Klasörleri genişlik öncelikli topla; ters sırada silerek çocukları ebeveynlerden önce kaldır.
+    // Collect folders breadth-first; deleting in reverse order removes children before parents.
     let initial_lines = match stream.list(Some(path)).await {
         Ok(lines) => lines,
         Err(_) => {
@@ -912,7 +912,7 @@ async fn abort_transfer<T: TokioTlsStream + Send>(
     }
 }
 
-/// Aktarım ilerlemesi; klasör aktarımında tüm dosyaların toplam baytı üzerinden yayınlanır.
+/// Transfer progress; for folder transfers it is reported over the total bytes of all files.
 struct Progress<'a> {
     app: &'a AppHandle,
     id: &'a str,
@@ -951,7 +951,7 @@ impl<'a> Progress<'a> {
     }
 }
 
-/// Klasör aktarımında hedefte aynı adlı dosya varken uygulanacak kural.
+/// Rule applied in a folder transfer when a file with the same name exists at the target.
 #[derive(Deserialize, Clone, Copy, Default, Debug, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum Conflict {
@@ -961,7 +961,7 @@ pub enum Conflict {
     Skip,
 }
 
-/// Var olan hedefin üzerine yazılsın mı; "newer" iki zaman da biliniyorsa ve kaynak yeniyse yazar.
+/// Whether to overwrite an existing target; "newer" overwrites if both times are known and the source is newer.
 fn should_write(policy: Conflict, src_mtime: Option<i64>, dst_mtime: Option<i64>) -> bool {
     match policy {
         Conflict::Overwrite => true,
@@ -970,7 +970,7 @@ fn should_write(policy: Conflict, src_mtime: Option<i64>, dst_mtime: Option<i64>
     }
 }
 
-/// Klasör aktarım planındaki öğe; `parent` klasör listesindeki üst klasörün sırası.
+/// Item in a folder transfer plan; `parent` is the index of the parent folder in the folder list.
 struct Item<L> {
     local: L,
     remote: String,
@@ -992,7 +992,7 @@ fn local_mtime(meta: &std::fs::Metadata) -> Option<i64> {
     meta.modified().ok().and_then(system_time_to_unix)
 }
 
-/// Uzak yol klasör mü: CWD ile denenir, ardından çalışma klasörü geri alınır.
+/// Whether the remote path is a folder: tried with CWD, then the working folder is restored.
 async fn remote_is_dir<T: TokioTlsStream + Send>(
     stream: &mut ImplAsyncFtpStream<T>,
     closed: &watch::Sender<bool>,
@@ -1137,8 +1137,8 @@ async fn upload_to<T: TokioTlsStream + Send>(
     Ok(())
 }
 
-/// Dosya ya da klasörü (özyinelemeli) indirir. Klasör içindeki sembolik bağlar, özel dosyalar ve
-/// yerel yol için güvensiz adlar atlanır; var olan dosyalara `policy` uygulanır.
+/// Downloads a file or folder (recursively). Symlinks, special files and names unsafe for a local path
+/// inside the folder are skipped; `policy` is applied to existing files.
 async fn download<T: TokioTlsStream + Send>(
     stream: &mut ImplAsyncFtpStream<T>,
     closed: &watch::Sender<bool>,
@@ -1179,11 +1179,11 @@ async fn download<T: TokioTlsStream + Send>(
             if touched > MAX_RECURSIVE_ENTRIES {
                 return Err(too_many());
             }
-            // Sunucudan gelen ad yerel yola eklenir: tek ve güvenli bir yol bileşeni olmalı.
+            // The name from the server is appended to a local path: it must be a single, safe path component.
             if !crate::sftp::safe_name(&e.name) || validate_ftp_arg(&e.name, "").is_err() {
                 continue;
             }
-            // Büyük/küçük harfe duyarsız dosya sistemlerinde ikinci ad ilkinin üzerine yazmasın.
+            // On case-insensitive file systems a second name must not overwrite the first.
             if cfg!(any(target_os = "windows", target_os = "macos"))
                 && !seen_lower.insert(e.name.to_lowercase())
             {
@@ -1200,7 +1200,7 @@ async fn download<T: TokioTlsStream + Send>(
             match e.kind {
                 EntryKind::Dir => dirs.push(item),
                 EntryKind::File => files.push(item),
-                // Bağın hedef türü LIST ile güvenle bilinemez; özel dosyalar okunurken takılabilir.
+                // A link's target type cannot be known safely via LIST; special files may hang when read.
                 _ => {}
             }
         }
@@ -1210,7 +1210,7 @@ async fn download<T: TokioTlsStream + Send>(
     for dir in &dirs {
         match tokio::fs::symlink_metadata(&dir.local).await {
             Ok(m) if m.is_dir() => {}
-            // Var olan dosya ya da sembolik bağ üzerinden yazılmaz (bağ hedef klasör dışına çıkarabilir).
+            // Never write through an existing file or symlink (a link could escape the target folder).
             Ok(_) => return Err(not_dir(&dir.local.display())),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 tokio::fs::create_dir(&dir.local).await.map_err(io_err)?
@@ -1234,8 +1234,8 @@ async fn download<T: TokioTlsStream + Send>(
     Ok(())
 }
 
-/// Dosya ya da klasörü (özyinelemeli) yükler. Klasör içindeki sembolik bağlar ve FTP komutuna
-/// girmesi güvensiz adlar atlanır; var olan uzak dosyalara `policy` uygulanır.
+/// Uploads a file or folder (recursively). Symlinks inside the folder and names unsafe to put in an
+/// FTP command are skipped; `policy` is applied to existing remote files.
 async fn upload<T: TokioTlsStream + Send>(
     stream: &mut ImplAsyncFtpStream<T>,
     closed: &watch::Sender<bool>,
@@ -1274,14 +1274,14 @@ async fn upload<T: TokioTlsStream + Send>(
             if touched > MAX_RECURSIVE_ENTRIES {
                 return Err(too_many());
             }
-            // Ad FTP komut satırına girer: UTF-8 olmalı, CR/LF/NUL içermemeli.
+            // The name goes into the FTP command line: it must be UTF-8 and contain no CR/LF/NUL.
             let Ok(name) = entry.file_name().into_string() else {
                 continue;
             };
             if validate_ftp_arg(&name, "").is_err() {
                 continue;
             }
-            // DirEntry türü bağı izlemez: klasör içindeki sembolik bağlar atlanır.
+            // DirEntry type does not follow links: symlinks inside the folder are skipped.
             let kind = entry.file_type().await.map_err(io_err)?;
             let mut item = Item {
                 local: entry.path(),
@@ -1303,7 +1303,7 @@ async fn upload<T: TokioTlsStream + Send>(
     }
     prog.total = files.iter().map(|f| f.size).sum();
 
-    // Hedefte zaten var olan klasörlerin içeriği (çakışma kuralı için); yeni açılanlar boştur (None).
+    // Contents of folders that already exist at the target (for the conflict rule); newly created ones are empty (None).
     let mut listed: Vec<Option<HashMap<String, FileEntry>>> = Vec::with_capacity(dirs.len());
     for (idx, dir) in dirs.iter().enumerate() {
         let exists = if idx == 0 {
@@ -1348,9 +1348,9 @@ async fn upload<T: TokioTlsStream + Send>(
     Ok(())
 }
 
-// ---------- Tauri komutları ----------
+// ---------- Tauri commands ----------
 
-/// Kayıtlı bilgilerle oturum açar (ana bağlantı ve aktarım bağlantısı aynı yoldan).
+/// Logs in with the stored details (main connection and transfer connection take the same path).
 async fn open_session(params: &FtpParams) -> CmdResult<FtpSession> {
     tokio::time::timeout(CONNECT_TIMEOUT, async {
         match params.protocol {
@@ -1366,7 +1366,7 @@ async fn open_session(params: &FtpParams) -> CmdResult<FtpSession> {
                     .transfer_type(FileType::Binary)
                     .await
                     .map_err(ftp_err)?;
-                // PASV yanıtındaki IP yerine kontrol bağlantısının IP'si: NAT/çok arayüzlü sunucular yanlış adres bildirir
+                // The control connection's IP instead of the IP in the PASV reply: NAT/multi-homed servers report a wrong address
                 stream.set_passive_nat_workaround(true);
                 Ok::<FtpSession, String>(FtpSession::Plain(stream))
             }
@@ -1504,7 +1504,7 @@ async fn quit(session: &mut FtpSession) {
 pub async fn ftp_disconnect(state: State<'_, FtpState>, conn_id: String) -> CmdResult<()> {
     let connection = state.sessions.lock().unwrap().remove(&conn_id);
     if let Some(connection) = connection {
-        // Yalnız boş oturumda QUIT gönder. Aktif komut veya aktarım iptali alır ve soketi bırakır.
+        // Send QUIT only on an idle session. An active command or transfer is cancelled and drops the socket.
         let idle = connection.session.try_lock();
         let idle_transfer = connection.transfer.try_lock();
         connection.shutdown();
@@ -1706,7 +1706,7 @@ pub async fn ftp_upload(
         .await
 }
 
-/// Çalışan FTP aktarımını durdurur; komut `err.sftp.cancelled` ile döner, yarım indirme parçası silinir.
+/// Stops a running FTP transfer; the command returns `err.sftp.cancelled`, the partial download is deleted.
 #[tauri::command]
 pub fn ftp_transfer_cancel(state: State<'_, FtpState>, transfer_id: String) -> CmdResult<()> {
     for connection in state.sessions.lock().unwrap().values() {
@@ -1717,7 +1717,7 @@ pub fn ftp_transfer_cancel(state: State<'_, FtpState>, transfer_id: String) -> C
     Ok(())
 }
 
-/// SITE CHMOD desteklenmiyorsa (500/501/502/504/202) anlaşılır hata döner.
+/// Returns a clear error if SITE CHMOD is not supported (500/501/502/504/202).
 fn chmod_err(e: FtpError) -> String {
     match &e {
         FtpError::UnexpectedResponse(r)
@@ -1779,7 +1779,7 @@ mod tests {
         let e = ftp_err(FtpError::ConnectionError(reset));
         assert!(e.starts_with("err.ftp.connectionLost|") && e.contains("reset"));
         assert!(ends_session(&e));
-        // Kurulamayan (veri) bağlantısı ayrı anahtarla döner: aktif mod denemesini tetikler.
+        // A connection that could not be established (data) returns a separate key: it triggers the active mode attempt.
         let refused = std::io::Error::new(std::io::ErrorKind::ConnectionRefused, "refused");
         let e = ftp_err(FtpError::ConnectionError(refused));
         assert!(e.starts_with("err.ftp.dataUnreachable|") && e.contains("refused"));
@@ -1886,7 +1886,7 @@ mod tests {
         let entries = parse_list_output("/pub", &lines);
         assert_eq!(entries.len(), 5);
 
-        // Klasörler önce, ardından büyük/küçük harf duyarsız alfabetik sıra
+        // Folders first, then case-insensitive alphabetical order
         assert_eq!(entries[0].name, "alpha");
         assert_eq!(entries[0].kind, EntryKind::Dir);
         assert_eq!(entries[0].path, "/pub/alpha");

@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Ana pencere: yalnızca uygulamanın kendi komutları, yerel dosya seçme diyalogları ve imzalı güncelleme denetimi/yeniden başlatma",
+  "description": "Main window: only the app's own commands, local file picker dialogs and signed update check/restart",
   "windows": ["main"],
   "permissions": [
     "core:default",

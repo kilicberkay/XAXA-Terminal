@@ -1,7 +1,7 @@
-conpty.dll ve OpenConsole.exe: Microsoft.Windows.Console.ConPTY 1.25.261109001
+conpty.dll and OpenConsole.exe: Microsoft.Windows.Console.ConPTY 1.25.261109001
 (https://www.nuget.org/packages/Microsoft.Windows.Console.ConPTY, https://github.com/microsoft/terminal)
-Windows 10'un yerleşik ConPTY'si WSL uygulamalarına fare girdisini iletmediği için exe yanına konur;
-portable-pty exe dizinindeki conpty.dll'i otomatik yükler.
+Shipped next to the exe because the built-in ConPTY of Windows 10 does not forward mouse input to WSL apps;
+portable-pty loads conpty.dll from the exe directory automatically.
 
 MIT License
 

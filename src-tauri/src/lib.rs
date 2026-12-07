@@ -1,4 +1,4 @@
-// Modül sahipliği: term.rs ve types.rs ortak sözleşmedir; komut kaydı yalnızca bu dosyada yapılır.
+// Module ownership: term.rs and types.rs are the shared contract; commands are registered only in this file.
 mod external_edit;
 mod forward;
 mod fs_local;
@@ -31,8 +31,8 @@ const START_MINIMIZED_MARKER: &str = "start-minimized";
 #[derive(Default)]
 struct CloseToTray(AtomicBool);
 
-/// Sonuç saklanmaz: oturum açılışında (--autostart) panel uygulamadan sonra gelebilir, panel sonradan
-/// kapanabilir de (XPL-02). Tepsi yokken pencere gizlenirse uygulamaya ulaşılamaz; çağrı en çok 250 ms.
+/// Result is not cached: at login (--autostart) the panel may start after the app, and it may also
+/// close later (XPL-02). Hiding the window with no tray makes the app unreachable; the call takes at most 250 ms.
 #[cfg(target_os = "linux")]
 fn tray_host_available() -> bool {
     use glib::variant::ToVariant;
@@ -154,8 +154,8 @@ fn updates_managed_externally_at(marker: &std::path::Path) -> bool {
     cfg!(target_os = "linux") && marker.exists()
 }
 
-/// Paket yöneticisiyle kurulan dağıtımlarda (Arch PKGBUILD işaret dosyası veya AppImage dışı Linux paketi)
-/// uygulama içi güncelleme kapalıdır.
+/// In distributions installed by a package manager (Arch PKGBUILD marker file or a non-AppImage Linux package)
+/// in-app updates are disabled.
 #[tauri::command]
 fn updates_managed_externally() -> bool {
     updates_managed_externally_at(std::path::Path::new(
@@ -167,8 +167,8 @@ fn updates_managed_externally() -> bool {
 
 fn validate_external_url(url: &str) -> types::CmdResult<&str> {
     let url = url.trim();
-    // URL'de kaçışsız bulunamayan " < > \ ^ ` karakterleri reddedilir: Windows'ta rundll32 komut satırını
-    // kendisi ayrıştırır ve bunları yanlış yorumlayabilir.
+    // Characters that cannot appear unescaped in a URL (" < > \ ^ `) are rejected: on Windows rundll32 parses
+    // the command line itself and may misinterpret them.
     if !(url.starts_with("http://") || url.starts_with("https://"))
         || url
             .chars()
@@ -191,16 +191,16 @@ fn open_external_url(url: String) -> types::CmdResult<()> {
         .args(["url.dll,FileProtocolHandler", url])
         .spawn();
     let mut child = res.map_err(|e| e.to_string())?;
-    // Alt süreç bitince topla: Linux/macOS'ta zombi süreç birikmesin.
+    // Reap the child when it exits: avoid zombie processes piling up on Linux/macOS.
     std::thread::spawn(move || {
         let _ = child.wait();
     });
     Ok(())
 }
 
-/// Kasa kilitliyken çağrılabilen komutlar: kilit ekranı, pencere/güncelleme ayarları ve yalnız
-/// süren oturumları kapatan, sınırlayan ya da salt okuyan işlemler (arka planda çalışan arayüz için).
-/// Eklentilerin (`plugin:...`) komutları bu işleyiciden geçmez.
+/// Commands callable while the vault is locked: lock screen, window/update settings and operations
+/// that only close, limit or read existing sessions (for a UI running in the background).
+/// Plugin (`plugin:...`) commands do not pass through this handler.
 const ALLOWED_WHILE_LOCKED: &[&str] = &[
     "vault_status",
     "vault_create",
@@ -234,8 +234,8 @@ fn allowed_while_locked(command: &str) -> bool {
     ALLOWED_WHILE_LOCKED.contains(&command)
 }
 
-/// Kasa kilitliyken izin listesi dışındaki tüm uygulama komutlarını tek noktada reddeder
-/// (WebView ele geçirilse de kilitliyken dosya, kabuk, SSH/SFTP ve içe aktarma komutlarına ulaşılamaz).
+/// While the vault is locked, rejects every app command outside the allow list in one place
+/// (even a compromised WebView cannot reach file, shell, SSH/SFTP or import commands while locked).
 fn guard_locked(
     handler: fn(tauri::ipc::Invoke<tauri::Wry>) -> bool,
 ) -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Sync + 'static {
@@ -316,7 +316,7 @@ pub fn run() {
             sftp::init(app.handle());
             external_edit::cleanup(app.handle());
             sftp::clean_drag_cache(app.handle());
-            // Tepsi kurulamazsa pencere gizli kalmaz: aksi halde uygulamaya ulaşılamaz (XPL-01).
+            // If the tray cannot be set up the window does not stay hidden: otherwise the app is unreachable (XPL-01).
             let in_tray = should_start_minimized(app.handle())
                 && tray_host_available()
                 && set_close_to_tray(
@@ -450,7 +450,7 @@ pub fn run() {
         .run(|app, event| match event {
             tauri::RunEvent::Exit => {
                 app.state::<term::Terminals>().close_all();
-                // Önce SSH bağlantıları düzgün kapatılır (okuyucular son çıktıyı kayda iletebilir), kayıtlar en son.
+                // SSH connections are closed cleanly first (readers can pass final output to the log), logs last.
                 ssh::SshState::drop_all(app);
                 ftp::FtpState::drop_all(app);
                 session_log::stop_all();
