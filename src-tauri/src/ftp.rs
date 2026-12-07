@@ -932,35 +932,50 @@ async fn list_dir<T: TokioTlsStream + Send>(
     }
 }
 
+/// Each FTP command gets its own timeout: a large tree over a slow link can take far longer than one.
 async fn remove_path<T: TokioTlsStream + Send>(
     stream: &mut ImplAsyncFtpStream<T>,
     listing: &mut Listing,
+    closed: &watch::Sender<bool>,
     path: &str,
     recursive: bool,
 ) -> CmdResult<()> {
     // Try deleting as a file first; done if it succeeds.
-    let rm_err = match stream.rm(path).await {
+    let rm_err = match ftp_step(closed, async { stream.rm(path).await.map_err(ftp_err) }).await {
         Ok(()) => return Ok(()),
+        Err(e) if ends_session(&e) => return Err(e),
         Err(e) => e,
     };
 
     if !recursive {
-        if stream.rmdir(path).await.is_ok() {
-            return Ok(());
+        match ftp_step(closed, async { stream.rmdir(path).await.map_err(ftp_err) }).await {
+            Ok(()) => return Ok(()),
+            Err(e) if ends_session(&e) => return Err(e),
+            Err(_) => {}
         }
-        if let Ok(entries) = list_dir(stream, listing, path).await
-            && !entries.is_empty()
+        return match ftp_step(closed, async {
+            list_dir(stream, listing, path).await.map_err(ftp_err)
+        })
+        .await
         {
-            return Err("err.fs.notEmpty".into());
-        }
-        return Err(ftp_err(rm_err));
+            Ok(entries) if !entries.is_empty() => Err("err.fs.notEmpty".into()),
+            Err(e) if ends_session(&e) => Err(e),
+            _ => Err(rm_err),
+        };
     }
 
     // Collect folders breadth-first; deleting in reverse order removes children before parents.
-    let initial_entries = match list_dir(stream, listing, path).await {
+    let initial_entries = match ftp_step(closed, async {
+        list_dir(stream, listing, path).await.map_err(ftp_err)
+    })
+    .await
+    {
         Ok(entries) => entries,
+        Err(e) if ends_session(&e) => return Err(e),
         Err(_) => {
-            return stream.rmdir(path).await.map_err(|_| ftp_err(rm_err));
+            return ftp_step(closed, async { stream.rmdir(path).await.map_err(ftp_err) })
+                .await
+                .map_err(|e| if ends_session(&e) { e } else { rm_err });
         }
     };
 
@@ -973,7 +988,12 @@ async fn remove_path<T: TokioTlsStream + Send>(
         i += 1;
         let entries = match first_entries.take() {
             Some(entries) => entries,
-            None => list_dir(stream, listing, &dir).await.map_err(ftp_err)?,
+            None => {
+                ftp_step(closed, async {
+                    list_dir(stream, listing, &dir).await.map_err(ftp_err)
+                })
+                .await?
+            }
         };
         for entry in entries {
             touched += 1;
@@ -983,13 +1003,16 @@ async fn remove_path<T: TokioTlsStream + Send>(
             if entry.kind == EntryKind::Dir {
                 dirs.push(entry.path);
             } else {
-                stream.rm(&entry.path).await.map_err(ftp_err)?;
+                ftp_step(closed, async {
+                    stream.rm(&entry.path).await.map_err(ftp_err)
+                })
+                .await?;
             }
         }
     }
 
     for d in dirs.iter().rev() {
-        stream.rmdir(d).await.map_err(ftp_err)?;
+        ftp_step(closed, async { stream.rmdir(d).await.map_err(ftp_err) }).await?;
     }
     Ok(())
 }
@@ -1801,12 +1824,12 @@ pub async fn ftp_remove(
         return Err("err.fs.protected".into());
     }
     state
-        .command(&conn_id, || {
-            async |session, _| {
+        .run(&conn_id, || {
+            async |session, closed| {
                 let listing = &mut session.listing;
                 match &mut session.stream {
-                    FtpStream::Plain(s) => remove_path(s, listing, &path, recursive).await,
-                    FtpStream::Tls(s) => remove_path(s, listing, &path, recursive).await,
+                    FtpStream::Plain(s) => remove_path(s, listing, closed, &path, recursive).await,
+                    FtpStream::Tls(s) => remove_path(s, listing, closed, &path, recursive).await,
                 }
             }
         })

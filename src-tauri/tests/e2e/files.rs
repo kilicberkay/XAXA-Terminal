@@ -590,6 +590,10 @@ async fn ftp_lists_dotfiles_with_mlsd_or_list_a() {
             ])
         );
 
+        assert_eq!(
+            ftp::ftp_remove(app().state(), conn.clone(), "/site/.git".into(), false).await,
+            Err("err.fs.notEmpty".into())
+        );
         // Recursive delete sees the dotfiles, so the folder is empty when it is removed.
         ftp::ftp_remove(app().state(), conn.clone(), "/site".into(), true)
             .await
