@@ -498,16 +498,16 @@
 >
   <div class="flex h-10 shrink-0 items-center gap-0.5 border-b border-line pe-1.5 ps-3">
     <h2 class="eyebrow flex-1">{t("sidebar.sessions")}</h2>
-    <select
-      class="field field-sm h-6 w-auto py-0 text-xs"
-      aria-label={t("sidebar.sort")}
-      title={t("sidebar.sort")}
-      value={sortBy}
-      onchange={(e) => setSort(e.currentTarget.value === "recent" ? "recent" : "name")}
+    <!-- Dar kenar çubuğunda yer kaplamasın diye iki kip arasında geçiş yapan tek düğme -->
+    <button
+      type="button"
+      class="btn-icon"
+      aria-label="{t('sidebar.sort')}: {t(sortBy === 'recent' ? 'sidebar.sortRecent' : 'sidebar.sortName')}"
+      title="{t('sidebar.sort')}: {t(sortBy === 'recent' ? 'sidebar.sortRecent' : 'sidebar.sortName')}"
+      onclick={() => setSort(sortBy === "recent" ? "name" : "recent")}
     >
-      <option value="name">{t("sidebar.sortName")}</option>
-      <option value="recent">{t("sidebar.sortRecent")}</option>
-    </select>
+      <Icon name={sortBy === "recent" ? "clock" : "sort-az"} />
+    </button>
     <button
       type="button"
       class="btn-icon"
