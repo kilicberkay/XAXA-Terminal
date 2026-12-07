@@ -49,5 +49,7 @@
   "sshImport.jumpNotImported": "未导入 ProxyJump（{jump}）：没有匹配的会话",
   "sshImport.jumpFirstHop": "不支持多跳 ProxyJump：仅使用第一跳（{jump}）",
   "sshImport.secretFailed": "会话已保存，但密码保存失败：{error}",
-  "sshImport.secretsFailed": "{count} 个会话的密码保存失败。请在会话编辑器中输入。"
+  "sshImport.secretsFailed": {
+    "other": "{count} 个会话的密码保存失败。请在会话编辑器中输入。"
+  }
 }

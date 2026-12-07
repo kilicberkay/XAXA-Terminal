@@ -64,5 +64,7 @@
   "sshImport.jumpNotImported": "لم يُستورد ProxyJump ({jump}): لا توجد جلسة مطابقة",
   "sshImport.jumpFirstHop": "ProxyJump متعدد القفزات غير مدعوم: تُستخدم القفزة الأولى فقط ({jump})",
   "sshImport.secretFailed": "حُفظت الجلسة لكن تعذّر حفظ كلمة المرور: {error}",
-  "sshImport.secretsFailed": "تعذّر حفظ كلمة المرور لـ {count} جلسة. أدخلها في محرر الجلسة."
+  "sshImport.secretsFailed": {
+    "other": "تعذّر حفظ كلمة المرور لـ {count} جلسة. أدخلها في محرر الجلسة."
+  }
 }
