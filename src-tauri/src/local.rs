@@ -39,17 +39,19 @@ fn shell_info(path: &Path) -> ShellInfo {
 /// Detection is not repeated on every terminal open (on Windows it runs wsl.exe); the list is refreshed by local_shells.
 static SHELLS: Mutex<Option<Vec<ShellInfo>>> = Mutex::new(None);
 
-fn refresh_shells() -> Vec<ShellInfo> {
-    let shells = detect_shells();
-    if let Ok(mut cache) = SHELLS.lock() {
-        *cache = Some(shells.clone());
+/// The shell list (detected now if `fresh` or not cached yet) and whether this call detected it.
+/// The lock is held during detection: concurrent callers (local_shells, local_open) run one detection at a time,
+/// so a slow earlier run cannot overwrite a newer result.
+fn shells(fresh: bool) -> (Vec<ShellInfo>, bool) {
+    let mut cache = SHELLS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if !fresh && let Some(cached) = cache.as_ref() {
+        return (cached.clone(), false);
     }
-    shells
-}
-
-fn cached_shells() -> Vec<ShellInfo> {
-    let cached = SHELLS.lock().ok().and_then(|c| c.clone());
-    cached.unwrap_or_else(refresh_shells)
+    let detected = detect_shells();
+    *cache = Some(detected.clone());
+    (detected, true)
 }
 
 /// A shell missing from the cache (e.g. WSL distros whose `wsl -l` timed out at login) gets one fresh detection
@@ -309,7 +311,7 @@ fn wsl_distros(wsl: &Path) -> Vec<String> {
 
 #[tauri::command]
 pub async fn local_shells() -> CmdResult<Vec<ShellInfo>> {
-    tokio::task::spawn_blocking(refresh_shells)
+    tokio::task::spawn_blocking(|| shells(true).0)
         .await
         .map_err(|e| e.to_string())
 }
@@ -429,9 +431,17 @@ fn local_open_sync<R: Runtime>(
     // The webview can only run one of the detected shells (by its id); arguments come from detection.
     let shell = match shell {
         Some(s) => {
-            find_shell(&s, cached_shells(), refresh_shells).ok_or("err.local.shellNotAllowed")?
+            let (list, detected) = shells(false);
+            // A list detected just now is not detected again (that would double a slow wsl.exe wait).
+            find_shell(
+                &s,
+                list,
+                || if detected { Vec::new() } else { shells(true).0 },
+            )
+            .ok_or("err.local.shellNotAllowed")?
         }
-        None => cached_shells()
+        None => shells(false)
+            .0
             .into_iter()
             .next()
             .ok_or("err.local.noShell")?,
@@ -613,6 +623,19 @@ mod tests {
         assert_eq!(refreshed, 1);
         // Still unknown after the refresh: rejected.
         assert!(find_shell("wsl:Gone", vec![cmd.clone()], || vec![cmd.clone()]).is_none());
+    }
+
+    #[test]
+    fn shell_cache_reports_fresh_detection() {
+        let (detected, fresh) = shells(true);
+        assert!(fresh);
+        // Once cached, a plain lookup does not detect again (local_open then skips the miss refresh).
+        let (cached, fresh) = shells(false);
+        assert!(!fresh);
+        assert_eq!(
+            cached.iter().map(|s| &s.id).collect::<Vec<_>>(),
+            detected.iter().map(|s| &s.id).collect::<Vec<_>>()
+        );
     }
 
     /// An environment with only SystemRoot and PATH set (no install folders and no WSL distros)
