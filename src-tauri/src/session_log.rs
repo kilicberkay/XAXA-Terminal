@@ -7,6 +7,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, OnceLock, mpsc};
 use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
 
 use serde::Serialize;
 use tauri::{AppHandle, Emitter};
@@ -309,19 +310,29 @@ pub fn stop(term_id: &str) -> CmdResult<()> {
     Ok(())
 }
 
+/// How long app exit waits for log queues to reach disk: a hung disk (e.g. a dead network share) must not keep the app alive.
+const EXIT_FLUSH_LIMIT: Duration = Duration::from_secs(3);
+
 pub fn stop_all() {
+    stop_all_within(EXIT_FLUSH_LIMIT);
+}
+
+fn stop_all_within(limit: Duration) {
     let entries: Vec<Arc<LogHandle>> = {
         let mut logs = LOGS.lock().unwrap();
         let list = logs.drain().map(|(_, e)| e).collect();
         ACTIVE.store(0, Ordering::Relaxed);
         list
     };
+    let mut writers = std::mem::take(&mut *DETACHED.lock().unwrap());
     for entry in entries {
-        let _ = finish_handle(&entry);
+        entry.tx.lock().unwrap().take();
+        writers.extend(entry.writer.lock().unwrap().take());
     }
-    let detached = std::mem::take(&mut *DETACHED.lock().unwrap());
-    for jh in detached {
-        let _ = jh.join();
+    // Writers still running after the limit are abandoned; the process exit ends them.
+    let deadline = Instant::now() + limit;
+    while writers.iter().any(|w| !w.is_finished()) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
     }
 }
 
@@ -725,6 +736,27 @@ pub(crate) mod tests {
         tee("t-detached", b"after");
         // Queued data still reaches disk in the background.
         wait_read(&p, b"last");
+    }
+
+    #[test]
+    fn stop_all_flushes_but_does_not_hang_on_a_stuck_writer() {
+        let _g = serial();
+        let t = temp();
+        let p = t.0.join("exit.log");
+        start("t-exit".into(), &p.display().to_string(), false).unwrap();
+        tee("t-exit", b"tail");
+        // A writer stuck on a hung disk; it outlives the test and ends with the process.
+        DETACHED.lock().unwrap().push(std::thread::spawn(|| {
+            std::thread::sleep(Duration::from_secs(60));
+            Ok(())
+        }));
+        let started = Instant::now();
+        stop_all_within(Duration::from_secs(1));
+        assert!(started.elapsed() < Duration::from_secs(3));
+        assert_eq!(active(), 0);
+        assert!(DETACHED.lock().unwrap().is_empty());
+        // The healthy log still got its tail written within the limit.
+        assert_eq!(read(&p), b"tail");
     }
 
     #[test]
