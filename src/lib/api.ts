@@ -411,6 +411,8 @@ export const api = {
   sshTrustHostKey: (host: string, port: number, fingerprint: string, replace: boolean) =>
     invoke<void>("ssh_trust_host_key", { host, port, fingerprint, replace }),
   sshDisconnect: (connId: string) => invoke<void>("ssh_disconnect", { connId }),
+  /** Pings the server; a dead connection is closed as lost (ssh-closed) */
+  sshProbe: (connId: string) => invoke<void>("ssh_probe", { connId }),
   /** needInteractive answers; the result is a ConnectResult again (connected, new question, authFailed …) */
   sshAuthRespond: (pendingId: string, responses: string[]) =>
     invoke<ConnectResult>("ssh_auth_respond", { pendingId, responses }),

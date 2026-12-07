@@ -35,6 +35,11 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
 const KEEPALIVE: Duration = Duration::from_secs(30);
 #[cfg(test)]
 const KEEPALIVE: Duration = Duration::from_secs(1);
+/// A ping unanswered this long after sleep/network change means the connection is dead (keepalive alone takes minutes).
+#[cfg(not(test))]
+const PROBE_TIMEOUT: Duration = Duration::from_secs(10);
+#[cfg(test)]
+const PROBE_TIMEOUT: Duration = Duration::from_secs(2);
 /// russh's default key exchange order plus ECDH-NIST, which OpenSSH also offers by default and network gear (Cisco,
 /// HP/Aruba) often needs; placed after curve25519 as in OpenSSH. SHA-1 key exchanges stay disabled.
 const KEX_ORDER: &[russh::kex::Name] = &[
@@ -1899,6 +1904,20 @@ pub fn ssh_auth_cancel(state: State<'_, SshState>, pending_id: String) -> CmdRes
 pub async fn ssh_disconnect(app: AppHandle, conn_id: String) -> CmdResult<()> {
     if let Some(conn) = close_conn(&app, &conn_id, None) {
         conn.disconnect().await;
+    }
+    Ok(())
+}
+
+/// Pings the server; if no reply arrives within PROBE_TIMEOUT the connection is closed as lost (ssh-closed, auto reconnect).
+#[tauri::command]
+pub async fn ssh_probe(app: AppHandle, conn_id: String) -> CmdResult<()> {
+    let handle = app.state::<SshState>().handle(&conn_id)?;
+    if let Ok(Ok(())) = tokio::time::timeout(PROBE_TIMEOUT, handle.send_ping()).await {
+        return Ok(());
+    }
+    if let Some(conn) = close_conn(&app, &conn_id, Some("err.ssh.lost".into())) {
+        // Disconnecting over a dead network may hang: not awaited.
+        tokio::spawn(conn.disconnect());
     }
     Ok(())
 }

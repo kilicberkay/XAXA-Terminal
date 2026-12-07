@@ -51,6 +51,8 @@ function record({ connId, direction, name, from, to, status, error }: Transfer) 
 const onFinish = new Map<string, () => void>();
 const cancelRequested = new Set<string>();
 const pauseRequested = new Set<string>();
+/** Paused by a disconnect, not by the user: resumed when the connection comes back (rebindConnTransfers) */
+const autoPaused = new Set<string>();
 let listening: Promise<unknown> | null = null;
 
 let parallel = settings.transferParallel;
@@ -185,6 +187,7 @@ async function run(t: Transfer): Promise<void> {
 }
 
 export async function cancelTransfer(id: string): Promise<void> {
+  autoPaused.delete(id);
   const t = transfers.find((x) => x.id === id);
   if (!t) return;
   if (t.status === "queued" || t.status === "paused") {
@@ -207,6 +210,7 @@ export async function cancelTransfer(id: string): Promise<void> {
 
 /** Stops a running transfer keeping its partial file; a waiting one leaves the queue but stays in the list */
 export async function pauseTransfer(id: string): Promise<void> {
+  autoPaused.delete(id);
   const t = transfers.find((x) => x.id === id);
   if (t?.status === "queued") {
     t.status = "paused";
@@ -224,6 +228,7 @@ export async function pauseTransfer(id: string): Promise<void> {
 
 /** Queues a paused or failed transfer to resume from its partial file */
 export function resumeTransfer(id: string): void {
+  autoPaused.delete(id);
   const t = transfers.find((x) => x.id === id);
   if (t?.status !== "paused" && t?.status !== "error") return;
   if (t.status === "error") t.resume = true;
@@ -279,7 +284,9 @@ export function pauseConnTransfers(connId: string): void {
     if (t.status === "queued") {
       t.status = "paused";
       t.error = null;
+      autoPaused.add(t.id);
     } else if (t.status === "running") {
+      autoPaused.add(t.id);
       // Leave the status to run()'s catch block: avoids a double-start race and sets resume = true.
       pauseRequested.add(t.id);
       void (t.ftp ? stop(t) : api.transferPause(t.id)).catch(() => {});
@@ -287,7 +294,11 @@ export function pauseConnTransfers(connId: string): void {
   }
 }
 
-/** On reconnect, moves the old connection's waiting/paused transfers and history to the new connId. */
+/**
+ * On reconnect, moves the old connection's waiting/paused transfers and history to the new connId and resumes the ones the
+ * disconnect paused (ones the user paused stay paused).
+ * shortcut: a transfer whose pause is still pending here stays paused (Resume all); upgrade if that race shows up.
+ */
 export function rebindConnTransfers(oldConnId: string, newConnId: string): void {
   for (const t of transfers) {
     if (t.connId === oldConnId) t.connId = newConnId;
@@ -296,7 +307,13 @@ export function rebindConnTransfers(oldConnId: string, newConnId: string): void 
   for (const entry of transferLog) {
     if (entry.connId === oldConnId) entry.connId = newConnId;
   }
-  void api.transferRebindConn?.(oldConnId, newConnId)?.catch(() => {});
+  // Remote .part state is keyed by connection: resume only once the backend has moved it (else the upload restarts at 0).
+  void Promise.resolve(api.transferRebindConn?.(oldConnId, newConnId))
+    .catch(() => {})
+    .then(() => {
+      for (const t of transfers)
+        if (usesConn(t, newConnId) && t.status === "paused" && autoPaused.has(t.id)) resumeTransfer(t.id);
+    });
 }
 
 /** Clears transfers and completion callbacks of a connection when it closes */
@@ -305,6 +322,7 @@ export function dropConnTransfers(connId: string): void {
     const t = transfers[i];
     if (!usesConn(t, connId)) continue;
     onFinish.delete(t.id);
+    autoPaused.delete(t.id);
     if (t.status === "running") {
       // Running ones leave the list too: no UI is left to clean up the closed connection's list; run() finishes with its own copy
       cancelRequested.add(t.id);

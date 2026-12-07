@@ -1524,6 +1524,32 @@ export function handleSshClosed(e: SshClosedEvent): void {
   }
 }
 
+/** SSH connections with a probe in flight (one ping at a time per connection) */
+const probing = new Set<string>();
+
+/**
+ * After sleep or a network change a dead connection looks alive until keepalive gives up (minutes): ping every live SSH
+ * connection, the backend closes the dead ones (ssh-closed → auto reconnect). Connections with a running transfer are
+ * skipped: queued transfer data could delay the reply past the probe timeout and close a healthy connection.
+ */
+export function probeConnections(): void {
+  for (const { connId } of liveConnections()) {
+    if (probing.has(connId) || transfers.some((t) => t.status === "running" && (t.connId === connId || t.dstConnId === connId)))
+      continue;
+    probing.add(connId);
+    // A failed probe (connection already gone, vault locked) changes nothing: ssh-closed reports real losses.
+    api
+      .sshProbe(connId)
+      .catch(() => {})
+      .finally(() => probing.delete(connId));
+  }
+}
+addEventListener("online", probeConnections);
+addEventListener("focus", probeConnections);
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible") probeConnections();
+});
+
 // ---- Automatic reconnect ----
 
 const BACKOFF_SEC = [2, 5, 10, 20, 30, 30];

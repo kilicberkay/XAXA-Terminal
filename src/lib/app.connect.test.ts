@@ -116,7 +116,10 @@ describe("connected", () => {
     a.io.handlers.ftp_connect = () => "ftp2";
     await a.connectFtpTab(tab);
     expect(tab.connId).toBe("ftp2");
-    expect(transfers.map((t) => [t.name, t.connId])).toEqual([["a", "ftp2"], ["b", "ftp2"]]);
+    await settle();
+    // Paused by the disconnect, so they resume on the new connection (one FTP transfer at a time)
+    expect(transfers.map((t) => [t.name, t.connId, t.status])).toEqual([["a", "ftp2", "running"], ["b", "ftp2", "queued"]]);
+    expect(a.io.of("ftp_upload").at(-1)).toMatchObject({ connId: "ftp2", transferId: running.id });
     expect(a.io.of("transfer_discard")).toEqual([]);
   });
 

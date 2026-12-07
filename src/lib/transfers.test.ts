@@ -463,6 +463,40 @@ describe("resilience and connection close", () => {
     expect(byName("other").status).toBe("error");
   });
 
+  it("after a reconnect, transfers paused by the disconnect resume on the new connection; ones the user paused stay paused", async () => {
+    settings.transferParallel = 1;
+    io.handlers.transfer_pause = () => undefined;
+    let rebound = false;
+    io.handlers.transfer_rebind_conn = () => {
+      rebound = true;
+    };
+    m.enqueue(up("run", "c1"));
+    m.enqueue(up("queued", "c1"));
+    m.enqueue(up("mine", "c1"));
+    await settle();
+    await m.pauseTransfer(byName("mine").id);
+    m.pauseConnTransfers("c1");
+    jobs.get(byName("run").id)!.reject("err.transfer.paused");
+    await settle();
+    expect(m.transfers.map((t) => t.status)).toEqual(["paused", "paused", "paused"]);
+
+    io.handlers.sftp_upload = (a: Args) => {
+      // .part state must already be on the new connection when a resumed upload starts
+      expect(rebound).toBe(true);
+      const d = deferred<void>();
+      jobs.set(a.transferId as string, d);
+      return d.promise;
+    };
+    m.rebindConnTransfers("c1", "c2");
+    await settle();
+    expect(m.transfers.map((t) => [t.name, t.connId, t.status])).toEqual([
+      ["run", "c2", "running"],
+      ["queued", "c2", "queued"],
+      ["mine", "c2", "paused"],
+    ]);
+    expect(io.of("sftp_upload").at(-1)).toMatchObject({ connId: "c2", transferId: byName("run").id, resume: true });
+  });
+
   describe("remote → remote copy", () => {
     const remote = (name: string, dst = "d1") => ({ connId: "c1", dstConnId: dst, direction: "remote" as const, from: `/a/${name}`, to: `/b/${name}`, name });
 

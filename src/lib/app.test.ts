@@ -741,6 +741,32 @@ describe("panes", () => {
     expect(a.io.of("app_quit")).toHaveLength(1);
   });
 
+  it("focus, visibility and online probe live SSH connections once at a time, skipping ones with a running transfer", async () => {
+    const probe = deferred<void>();
+    a.io.handlers.ssh_probe = () => probe.promise;
+    await sshTab(prof("p1"), "c1");
+    await sshTab(prof("p2"), "c2");
+    a.io.handlers.sftp_upload = () => new Promise(() => {});
+    const { enqueue } = await import("./transfers.svelte");
+    enqueue({ connId: "c2", direction: "upload", from: "/l/a", to: "/r/a", name: "a" });
+    await settle();
+
+    dispatchEvent(new Event("focus"));
+    dispatchEvent(new Event("online"));
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(a.io.of("ssh_probe")).toEqual([{ connId: "c1" }]);
+    probe.resolve();
+    await settle();
+    dispatchEvent(new Event("online"));
+    expect(a.io.of("ssh_probe")).toHaveLength(2);
+
+    // A closed connection is not probed
+    a.handleSshClosed({ connId: "c1", reason: null });
+    await settle();
+    dispatchEvent(new Event("focus"));
+    expect(a.io.of("ssh_probe")).toHaveLength(2);
+  });
+
   it("restartPane: a local pane is restarted", () => {
     a.openLocal(null);
     const p = tab().panes[0];
