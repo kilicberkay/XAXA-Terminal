@@ -13,10 +13,10 @@ const HOSTS: KnownHost[] = [
 ];
 
 const writeText = vi.fn<(s: string) => Promise<void>>();
-// Kapalı dialog erişilebilirlik ağacında yok; kapalılık denetimi için doğrudan seçilir
+// A closed dialog is not in the accessibility tree; select it directly to check it is closed
 const mainDialog = () =>
-  document.querySelector(`dialog[aria-label="Güvenilen sunucu anahtarları"]`) as HTMLDialogElement;
-const rows = () => within(mainDialog()).queryAllByRole("row").slice(1); // başlık satırı hariç
+  document.querySelector(`dialog[aria-label="Trusted host keys"]`) as HTMLDialogElement;
+const rows = () => within(mainDialog()).queryAllByRole("row").slice(1); // excluding the header row
 const hostsInTable = () => rows().map((r) => within(r).getAllByRole("cell")[0].textContent);
 const lastToast = () => toasts.at(-1);
 
@@ -32,18 +32,18 @@ afterEach(() => {
 });
 
 async function search(q: string): Promise<void> {
-  await fireEvent.input(screen.getByRole("searchbox", { name: "Sunucu anahtarlarında ara" }), { target: { value: q } });
+  await fireEvent.input(screen.getByRole("searchbox", { name: "Search host keys" }), { target: { value: q } });
 }
 
 describe("KnownHostsDialog", () => {
-  it("kapalıyken liste istenmez", async () => {
+  it("does not request the list while closed", async () => {
     const ipc = mockApi({ known_hosts_list: () => HOSTS });
     render(KnownHostsDialog, { open: false });
     await flush();
     expect(ipc.called("known_hosts_list")).toBe(false);
   });
 
-  it("açılınca listeler: sunucu, algoritma, parmak izi", async () => {
+  it("lists host, algorithm and fingerprint when opened", async () => {
     const ipc = mockApi({ known_hosts_list: () => HOSTS });
     render(KnownHostsDialog, { open: true });
     await flush();
@@ -53,46 +53,46 @@ describe("KnownHostsDialog", () => {
     expect(cells.slice(0, 3)).toEqual(["[db.example.com]:2222", "ecdsa-sha2-nistp256", "SHA256:bbbb2222"]);
   });
 
-  it("yüklenirken durum mesajı gösterilir", async () => {
+  it("shows a status message while loading", async () => {
     let resolve!: (h: KnownHost[]) => void;
     mockApi({ known_hosts_list: () => new Promise<KnownHost[]>((r) => (resolve = r)) });
     render(KnownHostsDialog, { open: true });
     await flush();
-    expect(within(mainDialog()).getByRole("status").textContent).toContain("Yükleniyor…");
+    expect(within(mainDialog()).getByRole("status").textContent).toContain("Loading…");
     resolve(HOSTS);
     await flush();
     expect(within(mainDialog()).queryByRole("status")).toBeNull();
     expect(rows()).toHaveLength(3);
   });
 
-  it("kayıt yoksa boş durum metni", async () => {
+  it("empty state text when there are no entries", async () => {
     mockApi({ known_hosts_list: () => [] });
     render(KnownHostsDialog, { open: true });
     await flush();
-    expect(screen.getByText(/Henüz güvenilen sunucu anahtarı yok/)).toBeTruthy();
+    expect(screen.getByText(/No trusted host keys yet/)).toBeTruthy();
     expect(within(mainDialog()).queryByRole("table")).toBeNull();
   });
 
-  it("liste alınamazsa hata bildirimi ve Tekrar dene düğmesi gösterilir", async () => {
+  it("shows an error toast and a Try again button when the list fails to load", async () => {
     let fail = true;
     const ipc = mockApi({
-      known_hosts_list: () => (fail ? Promise.reject("Kasa kilitli") : HOSTS),
+      known_hosts_list: () => (fail ? Promise.reject("Vault is locked") : HOSTS),
     });
     render(KnownHostsDialog, { open: true });
     await flush();
-    expect(lastToast()).toMatchObject({ kind: "error", message: "Sunucu anahtarları alınamadı: Kasa kilitli" });
+    expect(lastToast()).toMatchObject({ kind: "error", message: "Could not load host keys: Vault is locked" });
     expect(within(mainDialog()).queryByRole("table")).toBeNull();
     const alert = within(mainDialog()).getByRole("alert");
-    expect(alert.textContent).toContain("Sunucu anahtarları alınamadı: Kasa kilitli");
-    expect(screen.queryByText(/Henüz güvenilen sunucu anahtarı yok/)).toBeNull();
+    expect(alert.textContent).toContain("Could not load host keys: Vault is locked");
+    expect(screen.queryByText(/No trusted host keys yet/)).toBeNull();
     fail = false;
-    await fireEvent.click(within(alert).getByRole("button", { name: "Tekrar dene" }));
+    await fireEvent.click(within(alert).getByRole("button", { name: "Try again" }));
     await flush();
     expect(ipc.argsOf("known_hosts_list")).toHaveLength(2);
     expect(rows()).toHaveLength(3);
   });
 
-  it("sunucu sayısı rozeti toplam ve filtrelenen sayıyı gösterir", async () => {
+  it("host count badge shows the total and filtered counts", async () => {
     mockApi({ known_hosts_list: () => HOSTS });
     render(KnownHostsDialog, { open: true });
     await flush();
@@ -103,7 +103,7 @@ describe("KnownHostsDialog", () => {
     expect(screen.getByTestId("kh-count").textContent?.trim()).toBe("3");
   });
 
-  it("arama sunucu, algoritma ve parmak izinde büyük/küçük harf duyarsız süzer", async () => {
+  it("search filters host, algorithm and fingerprint case-insensitively", async () => {
     mockApi({ known_hosts_list: () => HOSTS });
     render(KnownHostsDialog, { open: true });
     await flush();
@@ -113,19 +113,19 @@ describe("KnownHostsDialog", () => {
     expect(hostsInTable()).toEqual(["192.0.2.5"]);
     await search("cccc");
     expect(hostsInTable()).toEqual(["192.0.2.5"]);
-    await search("yok-böyle-bir-şey");
-    expect(screen.getByText("Aramayla eşleşen kayıt yok.")).toBeTruthy();
+    await search("no-such-thing");
+    expect(screen.getByText("No entries match your search.")).toBeTruthy();
     await search("");
     expect(rows()).toHaveLength(3);
   });
 
-  it("kapatınca arama temizlenir", async () => {
+  it("closing clears the search", async () => {
     mockApi({ known_hosts_list: () => HOSTS });
     const { rerender } = render(KnownHostsDialog, { open: true });
     await flush();
     await search("web");
-    // Başlıktaki × ve alttaki "Kapat" aynı adı taşır; alttakine basılır
-    await fireEvent.click(within(mainDialog()).getAllByRole("button", { name: "Kapat" })[1]);
+    // The header × and the footer "Close" share a name; click the footer one
+    await fireEvent.click(within(mainDialog()).getAllByRole("button", { name: "Close" })[1]);
     await tick();
     expect(mainDialog().open).toBe(false);
     await rerender({ open: true });
@@ -134,46 +134,46 @@ describe("KnownHostsDialog", () => {
     expect(rows()).toHaveLength(3);
   });
 
-  it("parmak izi panoya kopyalanır ve bildirilir", async () => {
+  it("fingerprint is copied to the clipboard and announced", async () => {
     mockApi({ known_hosts_list: () => HOSTS });
     render(KnownHostsDialog, { open: true });
     await flush();
-    await fireEvent.click(screen.getByRole("button", { name: "web.example.com parmak izini kopyala" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Copy fingerprint of web.example.com" }));
     await flush();
     expect(writeText).toHaveBeenCalledExactlyOnceWith("SHA256:aaaa1111");
-    expect(lastToast()).toMatchObject({ kind: "success", message: "Parmak izi kopyalandı" });
+    expect(lastToast()).toMatchObject({ kind: "success", message: "Fingerprint copied" });
   });
 
-  it("kopyalama başarısızsa hata bildirilir", async () => {
-    writeText.mockRejectedValue(new Error("izin yok"));
+  it("reports an error when copying fails", async () => {
+    writeText.mockRejectedValue(new Error("permission denied"));
     mockApi({ known_hosts_list: () => HOSTS });
     render(KnownHostsDialog, { open: true });
     await flush();
-    await fireEvent.click(screen.getByRole("button", { name: "192.0.2.5 parmak izini kopyala" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Copy fingerprint of 192.0.2.5" }));
     await flush();
-    expect(lastToast()).toMatchObject({ kind: "error", message: "Kopyalanamadı: izin yok" });
+    expect(lastToast()).toMatchObject({ kind: "error", message: "Could not copy: permission denied" });
   });
 
-  it("kaldırma onay ister; Vazgeç hiçbir şey silmez", async () => {
+  it("removal asks for confirmation; Cancel deletes nothing", async () => {
     const ipc = mockApi({ known_hosts_list: () => HOSTS });
     render(KnownHostsDialog, { open: true });
     await flush();
-    await fireEvent.click(screen.getByRole("button", { name: "[db.example.com]:2222 anahtarını kaldır" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Remove key for [db.example.com]:2222" }));
     await tick();
-    const confirm = screen.getByRole("dialog", { name: "Anahtarı kaldır" }) as HTMLDialogElement;
+    const confirm = screen.getByRole("dialog", { name: "Remove key" }) as HTMLDialogElement;
     expect(confirm.open).toBe(true);
     expect(confirm.textContent).toContain("[db.example.com]:2222");
     expect(confirm.textContent).toContain("ecdsa-sha2-nistp256");
     expect(confirm.textContent).toContain("SHA256:bbbb2222");
     expect(ipc.called("known_hosts_remove")).toBe(false);
-    await fireEvent.click(within(confirm).getByRole("button", { name: "Vazgeç" }));
+    await fireEvent.click(within(confirm).getByRole("button", { name: "Cancel" }));
     await tick();
     expect(confirm.open).toBe(false);
     expect(ipc.called("known_hosts_remove")).toBe(false);
     expect(mainDialog().open).toBe(true);
   });
 
-  it("onaylayınca doğru sunucu/parmak iziyle kaldırır, bildirir ve listeyi yeniler", async () => {
+  it("on confirm removes with the right host/fingerprint, announces it and reloads the list", async () => {
     let list = HOSTS;
     const ipc = mockApi({
       known_hosts_list: () => list,
@@ -183,34 +183,34 @@ describe("KnownHostsDialog", () => {
     });
     render(KnownHostsDialog, { open: true });
     await flush();
-    await fireEvent.click(screen.getByRole("button", { name: "web.example.com anahtarını kaldır" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Remove key for web.example.com" }));
     await tick();
-    const confirm = screen.getByRole("dialog", { name: "Anahtarı kaldır" }) as HTMLDialogElement;
-    await fireEvent.click(within(confirm).getByRole("button", { name: "Kaldır" }));
+    const confirm = screen.getByRole("dialog", { name: "Remove key" }) as HTMLDialogElement;
+    await fireEvent.click(within(confirm).getByRole("button", { name: "Remove" }));
     await flush();
     expect(ipc.argsOf("known_hosts_remove")).toEqual([{ host: "web.example.com", fingerprint: "SHA256:aaaa1111" }]);
-    expect(lastToast()).toMatchObject({ kind: "success", message: "web.example.com anahtarı kaldırıldı" });
+    expect(lastToast()).toMatchObject({ kind: "success", message: "Key for web.example.com removed" });
     expect(confirm.open).toBe(false);
     expect(ipc.argsOf("known_hosts_list")).toHaveLength(2);
     expect(hostsInTable()).toEqual(["[db.example.com]:2222", "192.0.2.5"]);
   });
 
-  it("kaldırma başarısızsa onay açık kalır ve hata bildirilir", async () => {
-    mockApi({ known_hosts_list: () => HOSTS, known_hosts_remove: () => Promise.reject("known_hosts yazılamadı") });
+  it("if removal fails the confirmation stays open and the error is reported", async () => {
+    mockApi({ known_hosts_list: () => HOSTS, known_hosts_remove: () => Promise.reject("could not write known_hosts") });
     render(KnownHostsDialog, { open: true });
     await flush();
-    await fireEvent.click(screen.getByRole("button", { name: "192.0.2.5 anahtarını kaldır" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Remove key for 192.0.2.5" }));
     await tick();
-    const confirm = screen.getByRole("dialog", { name: "Anahtarı kaldır" }) as HTMLDialogElement;
-    await fireEvent.click(within(confirm).getByRole("button", { name: "Kaldır" }));
+    const confirm = screen.getByRole("dialog", { name: "Remove key" }) as HTMLDialogElement;
+    await fireEvent.click(within(confirm).getByRole("button", { name: "Remove" }));
     await flush();
-    expect(lastToast()).toMatchObject({ kind: "error", message: "known_hosts yazılamadı" });
+    expect(lastToast()).toMatchObject({ kind: "error", message: "could not write known_hosts" });
     expect(confirm.open).toBe(true);
-    expect((within(confirm).getByRole("button", { name: "Kaldır" }) as HTMLButtonElement).disabled).toBe(false);
+    expect((within(confirm).getByRole("button", { name: "Remove" }) as HTMLButtonElement).disabled).toBe(false);
     expect(rows()).toHaveLength(3);
   });
 
-  it("erişilebilir adlar", async () => {
+  it("accessible names", async () => {
     mockApi({ known_hosts_list: () => HOSTS });
     render(KnownHostsDialog, { open: true });
     await flush();

@@ -8,14 +8,14 @@ import { clearMocks, expectAccessibleNames, flush, mockApi } from "../test-utils
 import SecuritySettings from "./SecuritySettings.svelte";
 
 const dlg = vi.hoisted(() => {
-  // settings.svelte.ts yüklenirken matchMedia ister; jsdom'da yok. vi.hoisted içe aktarmalardan önce çalışır.
+  // settings.svelte.ts needs matchMedia at load; jsdom lacks it. vi.hoisted runs before imports.
   window.matchMedia ??= (media: string) =>
     ({ matches: false, media, addEventListener() {}, removeEventListener() {} }) as unknown as MediaQueryList;
   return { open: vi.fn(), save: vi.fn() };
 });
 vi.mock("@tauri-apps/plugin-dialog", () => dlg);
 
-const FILTERS = [{ name: "XAXA dışa aktarma", extensions: ["xaxa-export"] }];
+const FILTERS = [{ name: "XAXA export", extensions: ["xaxa-export"] }];
 const GOOD_PW = "Abcdefgh1jkl";
 const lastToast = () => toasts.at(-1);
 const stored = () => JSON.parse(localStorage.getItem("xaxa.settings") ?? "{}") as Record<string, unknown>;
@@ -40,12 +40,12 @@ beforeEach(() => {
 });
 
 describe("SecuritySettings", () => {
-  describe("otomatik kilit", () => {
-    it("seçenekleri listeler; seçim ayara yazılır ve saklanır", async () => {
+  describe("auto-lock", () => {
+    it("lists the options; the choice is written to settings and persisted", async () => {
       render(SecuritySettings);
-      const select = screen.getByRole("combobox", { name: "Hareketsizlikte otomatik kilitle" }) as HTMLSelectElement;
+      const select = screen.getByRole("combobox", { name: "Lock automatically when idle" }) as HTMLSelectElement;
       const options = within(select).getAllByRole("option").map((o) => o.textContent);
-      expect(options).toEqual(["Hiçbir zaman", "5 dakika", "15 dakika", "30 dakika", "60 dakika"]);
+      expect(options).toEqual(["Never", "5 minutes", "15 minutes", "30 minutes", "60 minutes"]);
       expect(select.value).toBe(String(settings.autoLockMinutes));
       await fireEvent.change(select, { target: { value: "30" } });
       await tick();
@@ -58,11 +58,11 @@ describe("SecuritySettings", () => {
     });
   });
 
-  describe("ekran görüntüsü koruması", () => {
-    it("anahtar ayarı açıp kapatır ve saklar", async () => {
+  describe("screen capture protection", () => {
+    it("the switch toggles and persists the setting", async () => {
       settings.contentProtection = false;
       render(SecuritySettings);
-      const sw = screen.getByRole("switch", { name: "Ekran görüntüsü koruması" }) as HTMLInputElement;
+      const sw = screen.getByRole("switch", { name: "Screen capture protection" }) as HTMLInputElement;
       expect(sw.checked).toBe(false);
       await fireEvent.click(sw);
       await tick();
@@ -75,259 +75,259 @@ describe("SecuritySettings", () => {
     });
   });
 
-  describe("ana parolayı değiştir", () => {
+  describe("change master password", () => {
     async function openChange(): Promise<void> {
-      await fireEvent.click(screen.getByRole("button", { name: "Ana parolayı değiştir" }));
+      await fireEvent.click(screen.getByRole("button", { name: "Change master password" }));
       await tick();
     }
 
-    it("boş gönderimde hatalar gösterilir, istek gönderilmez", async () => {
+    it("an empty submit shows errors and sends no request", async () => {
       const ipc = mockApi();
       render(SecuritySettings);
       await openChange();
-      expect(openDialog("Ana parolayı değiştir")).toBeTruthy();
-      expect(screen.queryByText(/^Dosya:/)).toBeNull();
-      await submit("Ana parolayı değiştir", "Değiştir");
+      expect(openDialog("Change master password")).toBeTruthy();
+      expect(screen.queryByText(/^File:/)).toBeNull();
+      await submit("Change master password", "Change");
       const alerts = screen.getAllByRole("alert").map((a) => a.textContent);
-      expect(alerts).toEqual(["Parola gerekli", "En az 10 karakter olmalı"]);
+      expect(alerts).toEqual(["Password required", "Must be at least 10 characters"]);
       expect(ipc.called("vault_change_password")).toBe(false);
     });
 
-    it("yeni parolalar eşleşmezse istek gönderilmez", async () => {
+    it("no request when the new passwords do not match", async () => {
       const ipc = mockApi();
       render(SecuritySettings);
       await openChange();
-      await type(field("Mevcut ana parola"), "eski-parola");
-      await type(field("Yeni ana parola"), GOOD_PW);
-      await type(field("Parolayı tekrarla"), GOOD_PW + "x");
-      await submit("Ana parolayı değiştir", "Değiştir");
-      expect(screen.getAllByRole("alert").map((a) => a.textContent)).toEqual(["Parolalar eşleşmiyor"]);
+      await type(field("Current master password"), "old-test-password");
+      await type(field("New master password"), GOOD_PW);
+      await type(field("Repeat password"), GOOD_PW + "x");
+      await submit("Change master password", "Change");
+      expect(screen.getAllByRole("alert").map((a) => a.textContent)).toEqual(["Passwords do not match"]);
       expect(ipc.called("vault_change_password")).toBe(false);
     });
 
-    it("geçerli gönderimde değiştirir, bildirir ve kapanır", async () => {
+    it("a valid submit changes the password, announces it and closes", async () => {
       const ipc = mockApi();
       render(SecuritySettings);
       await openChange();
-      await type(field("Mevcut ana parola"), "eski-parola");
-      await type(field("Yeni ana parola"), GOOD_PW);
-      await type(field("Parolayı tekrarla"), GOOD_PW);
-      await submit("Ana parolayı değiştir", "Değiştir");
-      expect(ipc.argsOf("vault_change_password")).toEqual([{ current: "eski-parola", next: GOOD_PW }]);
-      expect(lastToast()).toMatchObject({ kind: "success", message: "Ana parola değiştirildi" });
-      expect(modal("Ana parolayı değiştir").open).toBe(false);
+      await type(field("Current master password"), "old-test-password");
+      await type(field("New master password"), GOOD_PW);
+      await type(field("Repeat password"), GOOD_PW);
+      await submit("Change master password", "Change");
+      expect(ipc.argsOf("vault_change_password")).toEqual([{ current: "old-test-password", next: GOOD_PW }]);
+      expect(lastToast()).toMatchObject({ kind: "success", message: "Master password changed" });
+      expect(modal("Change master password").open).toBe(false);
     });
 
-    it("yanlış mevcut parolada açık kalır, hatayı gösterir, alanları temizler ve ilk alana odaklanır", async () => {
-      mockApi({ vault_change_password: () => Promise.reject("Parola yanlış") });
+    it("with a wrong current password stays open, shows the error, clears the fields and focuses the first one", async () => {
+      mockApi({ vault_change_password: () => Promise.reject("Wrong password") });
       render(SecuritySettings);
       await openChange();
-      await type(field("Mevcut ana parola"), "yanlis-parola");
-      await type(field("Yeni ana parola"), GOOD_PW);
-      await type(field("Parolayı tekrarla"), GOOD_PW);
-      await submit("Ana parolayı değiştir", "Değiştir");
-      expect(openDialog("Ana parolayı değiştir").open).toBe(true);
-      expect(screen.getByRole("alert").textContent).toBe("Parola yanlış");
-      expect(field("Mevcut ana parola").value).toBe("");
-      expect(field("Yeni ana parola").value).toBe("");
-      expect(field("Parolayı tekrarla").value).toBe("");
-      expect(document.activeElement).toBe(field("Mevcut ana parola"));
-      expect((screen.getByRole("button", { name: "Değiştir" }) as HTMLButtonElement).disabled).toBe(false);
+      await type(field("Current master password"), "wrong-password");
+      await type(field("New master password"), GOOD_PW);
+      await type(field("Repeat password"), GOOD_PW);
+      await submit("Change master password", "Change");
+      expect(openDialog("Change master password").open).toBe(true);
+      expect(screen.getByRole("alert").textContent).toBe("Wrong password");
+      expect(field("Current master password").value).toBe("");
+      expect(field("New master password").value).toBe("");
+      expect(field("Repeat password").value).toBe("");
+      expect(document.activeElement).toBe(field("Current master password"));
+      expect((screen.getByRole("button", { name: "Change" }) as HTMLButtonElement).disabled).toBe(false);
       expect(lastToast()).toBeUndefined();
     });
 
-    it("istek sürerken gönder düğmesi ve alanlar etkisiz", async () => {
+    it("submit button and fields are inactive while the request runs", async () => {
       let done!: () => void;
       const ipc = mockApi({ vault_change_password: () => new Promise<void>((r) => (done = r)) });
       render(SecuritySettings);
       await openChange();
-      await type(field("Mevcut ana parola"), "eski-parola");
-      await type(field("Yeni ana parola"), GOOD_PW);
-      await type(field("Parolayı tekrarla"), GOOD_PW);
-      await submit("Ana parolayı değiştir", "Değiştir");
-      expect((screen.getByRole("button", { name: "Değiştir" }) as HTMLButtonElement).disabled).toBe(true);
-      expect(field("Mevcut ana parola").disabled).toBe(true);
+      await type(field("Current master password"), "old-test-password");
+      await type(field("New master password"), GOOD_PW);
+      await type(field("Repeat password"), GOOD_PW);
+      await submit("Change master password", "Change");
+      expect((screen.getByRole("button", { name: "Change" }) as HTMLButtonElement).disabled).toBe(true);
+      expect(field("Current master password").disabled).toBe(true);
       done();
       await flush();
       expect(ipc.argsOf("vault_change_password")).toHaveLength(1);
-      expect(modal("Ana parolayı değiştir").open).toBe(false);
+      expect(modal("Change master password").open).toBe(false);
     });
 
-    it("Vazgeç kapatır; yeniden açılınca alanlar boş", async () => {
+    it("Cancel closes; the fields are empty when reopened", async () => {
       const ipc = mockApi();
       render(SecuritySettings);
       await openChange();
-      await type(field("Mevcut ana parola"), "eski-parola");
-      await fireEvent.click(within(openDialog("Ana parolayı değiştir")).getByRole("button", { name: "Vazgeç" }));
+      await type(field("Current master password"), "old-test-password");
+      await fireEvent.click(within(openDialog("Change master password")).getByRole("button", { name: "Cancel" }));
       await tick();
-      expect(modal("Ana parolayı değiştir").open).toBe(false);
+      expect(modal("Change master password").open).toBe(false);
       await openChange();
-      expect(field("Mevcut ana parola").value).toBe("");
+      expect(field("Current master password").value).toBe("");
       expect(ipc.calls.filter((c) => c.cmd !== "vault_location_get")).toEqual([]);
     });
   });
 
-  describe("dışa aktar", () => {
-    it("kaydetme diyaloğu doğru argümanlarla açılır; dosya parolasıyla dışa aktarır", async () => {
-      dlg.save.mockResolvedValue("/home/u/yedek.xaxa-export");
+  describe("export", () => {
+    it("the save dialog opens with the right arguments; exports with the file password", async () => {
+      dlg.save.mockResolvedValue("/home/alice/backup.xaxa-export");
       const ipc = mockApi();
       render(SecuritySettings);
-      await fireEvent.click(screen.getByRole("button", { name: "Dışa aktar (şifreli)" }));
+      await fireEvent.click(screen.getByRole("button", { name: "Export (encrypted)" }));
       await flush();
       expect(dlg.save).toHaveBeenCalledExactlyOnceWith({
-        title: "Şifreli dışa aktar",
-        defaultPath: "xaxa-yedek.xaxa-export",
+        title: "Encrypted export",
+        defaultPath: "xaxa-backup.xaxa-export",
         filters: FILTERS,
       });
-      const d = openDialog("Şifreli dışa aktar");
-      expect(d.textContent).toContain("Dosya: /home/u/yedek.xaxa-export");
-      expect(d.textContent).toContain("tüm oturumları ve kayıtlı parolaları içerir");
-      expect(screen.queryByLabelText("Mevcut ana parola")).toBeNull();
+      const d = openDialog("Encrypted export");
+      expect(d.textContent).toContain("File: /home/alice/backup.xaxa-export");
+      expect(d.textContent).toContain("contains all sessions and saved passwords");
+      expect(screen.queryByLabelText("Current master password")).toBeNull();
 
-      await submit("Şifreli dışa aktar", "Dışa aktar");
-      expect(screen.getAllByRole("alert").map((a) => a.textContent)).toEqual(["En az 10 karakter olmalı"]);
+      await submit("Encrypted export", "Export");
+      expect(screen.getAllByRole("alert").map((a) => a.textContent)).toEqual(["Must be at least 10 characters"]);
       expect(ipc.called("vault_export")).toBe(false);
 
-      await type(field("Dosya parolası"), GOOD_PW);
-      await type(field("Parolayı tekrarla"), GOOD_PW);
-      await submit("Şifreli dışa aktar", "Dışa aktar");
-      expect(ipc.argsOf("vault_export")).toEqual([{ path: "/home/u/yedek.xaxa-export", password: GOOD_PW }]);
-      expect(lastToast()).toMatchObject({ kind: "success", message: "Şifreli dışa aktarma kaydedildi" });
-      expect(modal("Şifreli dışa aktar").open).toBe(false);
+      await type(field("File password"), GOOD_PW);
+      await type(field("Repeat password"), GOOD_PW);
+      await submit("Encrypted export", "Export");
+      expect(ipc.argsOf("vault_export")).toEqual([{ path: "/home/alice/backup.xaxa-export", password: GOOD_PW }]);
+      expect(lastToast()).toMatchObject({ kind: "success", message: "Encrypted export saved" });
+      expect(modal("Encrypted export").open).toBe(false);
     });
 
-    it("kaydetme iptal edilirse form açılmaz", async () => {
+    it("the form does not open when saving is cancelled", async () => {
       dlg.save.mockResolvedValue(null);
       const ipc = mockApi();
       render(SecuritySettings);
-      await fireEvent.click(screen.getByRole("button", { name: "Dışa aktar (şifreli)" }));
+      await fireEvent.click(screen.getByRole("button", { name: "Export (encrypted)" }));
       await flush();
       expect(document.querySelector("dialog[open]")).toBeNull();
       expect(ipc.calls.filter((c) => c.cmd !== "vault_location_get")).toEqual([]);
     });
 
-    it("diyalog hatası bildirilir", async () => {
-      dlg.save.mockRejectedValue("diyalog açılamadı");
+    it("a dialog error is reported", async () => {
+      dlg.save.mockRejectedValue("could not open dialog");
       mockApi();
       render(SecuritySettings);
-      await fireEvent.click(screen.getByRole("button", { name: "Dışa aktar (şifreli)" }));
+      await fireEvent.click(screen.getByRole("button", { name: "Export (encrypted)" }));
       await flush();
-      expect(lastToast()).toMatchObject({ kind: "error", message: "diyalog açılamadı" });
+      expect(lastToast()).toMatchObject({ kind: "error", message: "could not open dialog" });
       expect(document.querySelector("dialog[open]")).toBeNull();
     });
 
-    it("dışa aktarma başarısızsa hata formda gösterilir", async () => {
-      dlg.save.mockResolvedValue("/salt-okunur/y.xaxa-export");
-      mockApi({ vault_export: () => Promise.reject("Dosya yazılamadı") });
+    it("an export failure is shown in the form", async () => {
+      dlg.save.mockResolvedValue("/read-only/y.xaxa-export");
+      mockApi({ vault_export: () => Promise.reject("Could not write the file") });
       render(SecuritySettings);
-      await fireEvent.click(screen.getByRole("button", { name: "Dışa aktar (şifreli)" }));
+      await fireEvent.click(screen.getByRole("button", { name: "Export (encrypted)" }));
       await flush();
-      await type(field("Dosya parolası"), GOOD_PW);
-      await type(field("Parolayı tekrarla"), GOOD_PW);
-      await submit("Şifreli dışa aktar", "Dışa aktar");
-      expect(screen.getByRole("alert").textContent).toBe("Dosya yazılamadı");
-      expect(openDialog("Şifreli dışa aktar").open).toBe(true);
+      await type(field("File password"), GOOD_PW);
+      await type(field("Repeat password"), GOOD_PW);
+      await submit("Encrypted export", "Export");
+      expect(screen.getByRole("alert").textContent).toBe("Could not write the file");
+      expect(openDialog("Encrypted export").open).toBe(true);
     });
   });
 
-  describe("içe aktar", () => {
-    it("açma diyaloğu doğru argümanlarla açılır; dosya parolasıyla içe aktarır, sayıyı bildirir ve verileri yeniler", async () => {
-      dlg.open.mockResolvedValue("/home/u/yedek.xaxa-export");
+  describe("import", () => {
+    it("the open dialog opens with the right arguments; imports with the file password, announces the count and reloads data", async () => {
+      dlg.open.mockResolvedValue("/home/alice/backup.xaxa-export");
       const ipc = mockApi({ vault_import: () => 3, profiles_list: () => [], snippets_get: () => [] });
       render(SecuritySettings);
-      await fireEvent.click(screen.getByRole("button", { name: "İçe aktar" }));
+      await fireEvent.click(screen.getByRole("button", { name: "Import" }));
       await flush();
       expect(dlg.open).toHaveBeenCalledExactlyOnceWith({
-        title: "İçe aktar",
+        title: "Import",
         multiple: false,
         directory: false,
         filters: FILTERS,
       });
-      expect(openDialog("İçe aktar").textContent).toContain("Dosya: /home/u/yedek.xaxa-export");
-      expect(screen.queryByLabelText("Parolayı tekrarla")).toBeNull();
+      expect(openDialog("Import").textContent).toContain("File: /home/alice/backup.xaxa-export");
+      expect(screen.queryByLabelText("Repeat password")).toBeNull();
 
-      await submit("İçe aktar", "İçe aktar");
-      expect(screen.getByRole("alert").textContent).toBe("Parola gerekli");
+      await submit("Import", "Import");
+      expect(screen.getByRole("alert").textContent).toBe("Password required");
       expect(ipc.called("vault_import")).toBe(false);
 
-      await type(field("Dosya parolası"), "kisa");
-      await submit("İçe aktar", "İçe aktar");
-      expect(ipc.argsOf("vault_import")).toEqual([{ path: "/home/u/yedek.xaxa-export", password: "kisa" }]);
-      expect(lastToast()).toMatchObject({ kind: "success", message: "3 profil eklendi" });
+      await type(field("File password"), "short");
+      await submit("Import", "Import");
+      expect(ipc.argsOf("vault_import")).toEqual([{ path: "/home/alice/backup.xaxa-export", password: "short" }]);
+      expect(lastToast()).toMatchObject({ kind: "success", message: "3 profiles added" });
       expect(ipc.called("profiles_list")).toBe(true);
       expect(ipc.called("snippets_get")).toBe(true);
-      expect(modal("İçe aktar").open).toBe(false);
+      expect(modal("Import").open).toBe(false);
     });
 
-    it("seçim iptal edilirse form açılmaz", async () => {
+    it("the form does not open when the selection is cancelled", async () => {
       dlg.open.mockResolvedValue(null);
       mockApi();
       render(SecuritySettings);
-      await fireEvent.click(screen.getByRole("button", { name: "İçe aktar" }));
+      await fireEvent.click(screen.getByRole("button", { name: "Import" }));
       await flush();
       expect(document.querySelector("dialog[open]")).toBeNull();
     });
 
-    it("yanlış dosya parolasında hata gösterilir, veriler yenilenmez", async () => {
+    it("a wrong file password shows an error and does not reload data", async () => {
       dlg.open.mockResolvedValue("/y.xaxa-export");
-      const ipc = mockApi({ vault_import: () => Promise.reject("Parola yanlış veya dosya bozuk") });
+      const ipc = mockApi({ vault_import: () => Promise.reject("Wrong password or corrupt file") });
       render(SecuritySettings);
-      await fireEvent.click(screen.getByRole("button", { name: "İçe aktar" }));
+      await fireEvent.click(screen.getByRole("button", { name: "Import" }));
       await flush();
-      await type(field("Dosya parolası"), "yanlis");
-      await submit("İçe aktar", "İçe aktar");
-      expect(screen.getByRole("alert").textContent).toBe("Parola yanlış veya dosya bozuk");
-      expect(openDialog("İçe aktar").open).toBe(true);
+      await type(field("File password"), "wrong");
+      await submit("Import", "Import");
+      expect(screen.getByRole("alert").textContent).toBe("Wrong password or corrupt file");
+      expect(openDialog("Import").open).toBe(true);
       expect(ipc.called("profiles_list")).toBe(false);
     });
   });
 
-  it("Yönet… güvenilen sunucu anahtarları diyaloğunu açar", async () => {
+  it("Manage… opens the trusted host keys dialog", async () => {
     const ipc = mockApi({ known_hosts_list: () => [] });
     render(SecuritySettings);
-    await fireEvent.click(screen.getByRole("button", { name: "Yönet… Güvenilen sunucu anahtarları" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Manage… Trusted host keys" }));
     await flush();
-    expect(openDialog("Güvenilen sunucu anahtarları").open).toBe(true);
+    expect(openDialog("Trusted host keys").open).toBe(true);
     expect(ipc.called("known_hosts_list")).toBe(true);
   });
 
-  it("Kasayı şimdi kilitle düğmesi lockVault çağırır", async () => {
+  it("Lock vault now button calls lockVault", async () => {
     app.vault = "unlocked";
     const ipc = mockApi({ vault_lock: () => undefined });
     render(SecuritySettings);
-    await fireEvent.click(screen.getByRole("button", { name: "Kasayı şimdi kilitle" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Lock vault now" }));
     await flush();
     expect(ipc.called("vault_lock")).toBe(true);
     expect(app.vault).toBe("locked");
   });
 
-  it("Tehlikeli bölgedeki Kasayı sıfırla onay diyaloğunu açar, kendisi sıfırlamaz", async () => {
+  it("Reset vault in the danger zone opens the confirmation dialog and does not reset by itself", async () => {
     const ipc = mockApi();
     render(SecuritySettings);
-    const zone = screen.getByRole("group", { name: "Tehlikeli bölge" });
-    await fireEvent.click(within(zone).getByRole("button", { name: "Kasayı sıfırla" }));
+    const zone = screen.getByRole("group", { name: "Danger zone" });
+    await fireEvent.click(within(zone).getByRole("button", { name: "Reset vault" }));
     await tick();
-    expect(openDialog("Kasayı sıfırla").open).toBe(true);
+    expect(openDialog("Reset vault").open).toBe(true);
     expect(ipc.called("vault_reset")).toBe(false);
   });
 
-  it("erişilebilir adlar (ana görünüm ve parola değiştirme formu)", async () => {
+  it("accessible names (main view and change password form)", async () => {
     mockApi();
     render(SecuritySettings);
     expectAccessibleNames(document.body);
-    await fireEvent.click(screen.getByRole("button", { name: "Ana parolayı değiştir" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Change master password" }));
     await tick();
     expectAccessibleNames(document.body);
   });
 });
 
-describe("SecuritySettings — bu cihazda hatırla", () => {
-  it("anahtar açılınca vault_remember çağrılır; hata olursa anahtar geri döner", async () => {
+describe("SecuritySettings — remember on this device", () => {
+  it("turning the switch on calls vault_remember; on error the switch reverts", async () => {
     remember.on = false;
     let fail = false;
-    const ipc = mockApi({ vault_remember: () => (fail ? Promise.reject("err.vault.keychain|{\"error\":\"yok\"}") : undefined) });
+    const ipc = mockApi({ vault_remember: () => (fail ? Promise.reject("err.vault.keychain|{\"error\":\"not found\"}") : undefined) });
     render(SecuritySettings);
-    const sw = screen.getByRole("switch", { name: "Bu cihazda hatırla" }) as HTMLInputElement;
+    const sw = screen.getByRole("switch", { name: "Remember on this device" }) as HTMLInputElement;
     await fireEvent.click(sw);
     await flush();
     expect(ipc.argsOf("vault_remember")).toEqual([{ enabled: true }]);
@@ -338,7 +338,7 @@ describe("SecuritySettings — bu cihazda hatırla", () => {
     await flush();
     expect(sw.checked).toBe(true);
     expect(remember.on).toBe(true);
-    expect(toasts.at(-1)?.message).toContain("Sistem anahtarlığı hatası");
+    expect(toasts.at(-1)?.message).toContain("System keychain error");
     remember.on = false;
     localStorage.clear();
   });
