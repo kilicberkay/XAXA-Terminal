@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from "@testing-library/svelte";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/svelte";
 import { SvelteMap } from "svelte/reactivity";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { FileEntry } from "../lib/api";
@@ -130,6 +130,7 @@ afterEach(() => {
   osDrop.cb = null;
   settings.overwritePolicy = "ask";
   settings.confirmTransfer = true;
+  cleanup();
   clearMocks();
   transfers.splice(0);
   transferLog.splice(0);
@@ -137,6 +138,16 @@ afterEach(() => {
 });
 
 describe("FileManager: çift panel", () => {
+  it("yeniden bağlanınca verilen son klasörlere döner ve gezinmeyi bildirir", async () => {
+    const onpath = vi.fn();
+    const { ipc } = await setup({ initialPaths: { local: "/dl", remote: "/var/log" }, onpath });
+    expect([pathOf("Yerel"), pathOf("Uzak")]).toEqual(["/dl", "/var/log"]);
+    expect(ipc.called("sftp_home") || ipc.called("fs_home")).toBe(false);
+    expect(onpath.mock.calls).toEqual(expect.arrayContaining([["local", "/dl"], ["remote", "/var/log"]]));
+    await goTo("Uzak", "/srv");
+    expect(onpath).toHaveBeenLastCalledWith("remote", "/srv");
+  });
+
   it("yerel ve uzak paneli ana dizinleriyle gösterir", async () => {
     await setup();
     expect(pathOf("Yerel")).toBe("/home/me");
@@ -490,6 +501,32 @@ describe("FileManager: üzerine yazma sorusu", () => {
     await fireEvent.click(screen.getByRole("button", { name: "Üzerine yaz" }));
     await flush();
     expect(xfer(ipc, "sftp_upload").map((a) => a.remotePath)).toEqual(["/srv/c.txt"]);
+  });
+
+  it("var olan klasöre klasör: seçim içteki her dosyaya uygulanmak üzere arka uca gider", async () => {
+    remote["/srv"].push(ent("/srv/proj", "dir"));
+    const { ipc } = await setup();
+    await dragTo("Yerel", ["proj"], "Uzak");
+    expect(ow().textContent).toContain("Klasörler birleştirilir");
+    await fireEvent.click(screen.getByRole("button", { name: "Atla" }));
+    await flush();
+    expect(xfer(ipc, "sftp_upload")).toEqual([{ connId: "c1", localPath: "/home/me/proj", remotePath: "/srv/proj", policy: "skip" }]);
+
+    await dragTo("Yerel", ["proj"], "Uzak");
+    await fireEvent.click(screen.getByRole("button", { name: "Daha yeniyse" }));
+    await flush();
+    expect(xfer(ipc, "sftp_upload")[1]).toEqual({ connId: "c1", localPath: "/home/me/proj", remotePath: "/srv/proj", policy: "newer" });
+  });
+
+  it("klasörde 'Yeni adla' klasörü yeni adla aktarır, dosya kuralı göndermez; dosya çakışmasında ipucu yok", async () => {
+    remote["/srv"].push(ent("/srv/proj", "dir"));
+    const { ipc } = await setup();
+    await dragTo("Yerel", ["proj"], "Uzak");
+    await fireEvent.click(screen.getByRole("button", { name: "Yeni adla" }));
+    await flush();
+    expect(ipc.argsOf("sftp_upload")).toMatchObject([{ remotePath: "/srv/proj (1)", policy: undefined }]);
+    await dragTo("Yerel", ["a.txt"], "Uzak");
+    expect(ow().textContent).not.toContain("Klasörler birleştirilir");
   });
 
   it("Esc ile kapatmak atlamak sayılır", async () => {

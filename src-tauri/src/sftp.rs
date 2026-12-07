@@ -1290,6 +1290,37 @@ struct TransferProgress<'a> {
     current: &'a str,
 }
 
+/// Klasör taranırken bulunan dosya sayısı (toplam boyut henüz bilinmez).
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+struct ScanProgress<'a> {
+    transfer_id: &'a str,
+    files: usize,
+}
+
+/// Klasör aktarımında hedefte aynı adlı dosya varken uygulanacak kural ("sor" yanıtı da buraya iner).
+#[derive(Deserialize, Clone, Copy, Debug, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum FolderPolicy {
+    Overwrite,
+    Skip,
+    Newer,
+}
+
+impl FolderPolicy {
+    /// `dst`: hedef yoksa None, varsa değiştirilme zamanı. true: dosya aktarılır.
+    fn writes(self, src_mtime: Option<u32>, dst: Option<Option<u32>>) -> bool {
+        let Some(dst_mtime) = dst else {
+            return true;
+        };
+        match self {
+            Self::Overwrite => true,
+            Self::Skip => false,
+            Self::Newer => matches!((src_mtime, dst_mtime), (Some(s), Some(d)) if s > d),
+        }
+    }
+}
+
 struct Progress<'a> {
     app: &'a AppHandle,
     id: &'a str,
@@ -1309,6 +1340,17 @@ impl Progress<'_> {
             current,
         };
         let _ = self.app.emit("transfer-progress", p);
+    }
+
+    fn scanned(&mut self, files: usize) {
+        if self.last.elapsed() >= Duration::from_millis(100) {
+            self.last = Instant::now();
+            let p = ScanProgress {
+                transfer_id: self.id,
+                files,
+            };
+            let _ = self.app.emit("transfer-scan", p);
+        }
     }
 
     fn check(&self) -> CmdResult<()> {
@@ -1478,6 +1520,7 @@ pub async fn sftp_download(
     local_path: String,
     transfer_id: String,
     resume: bool,
+    policy: Option<FolderPolicy>,
 ) -> CmdResult<()> {
     let local = require_absolute(&local_path)?;
 
@@ -1523,11 +1566,19 @@ pub async fn sftp_download(
                     match real_type(&s, &rp, e.file_type()).await? {
                         FileType::Dir => queue.push((rp, ldir.join(&name))),
                         FileType::File => {
-                            plan.files.push((rp, ldir.join(&name), e.metadata().len()))
+                            let lp = ldir.join(&name);
+                            if let Some(p) = policy.filter(|p| *p != FolderPolicy::Overwrite) {
+                                let dst = tokio::fs::metadata(&lp).await.ok();
+                                if !p.writes(e.metadata().mtime, dst.map(|m| file_mtime_secs(&m))) {
+                                    continue;
+                                }
+                            }
+                            plan.files.push((rp, lp, e.metadata().len()))
                         }
                         _ => {}
                     }
                 }
+                prog.scanned(plan.files.len());
             }
         } else if meta.file_type() == FileType::Other && meta.permissions.is_some() {
             // FIFO/soket/aygıt okunurken sonsuza dek bekleyebilir.
@@ -1838,6 +1889,7 @@ pub async fn sftp_upload(
     remote_path: String,
     transfer_id: String,
     resume: bool,
+    policy: Option<FolderPolicy>,
 ) -> CmdResult<()> {
     let local = require_absolute(&local_path)?;
 
@@ -1861,9 +1913,18 @@ pub async fn sftp_upload(
         let meta = tokio::fs::metadata(&local).await.map_err(io_err)?;
         if meta.is_dir() {
             let mut stack = vec![(local.clone(), remote_path.clone())];
+            let policy = policy.filter(|p| *p != FolderPolicy::Overwrite);
             while let Some((ldir, rdir)) = stack.pop() {
                 prog.check()?;
                 plan.dirs.push(rdir.clone());
+                // Hedef klasör tek listeyle okunur (dosya başına stat gidiş-dönüşü yok); yoksa boş.
+                let existing: HashMap<String, Option<u32>> = match policy {
+                    Some(_) => s.read_dir(rdir.as_str()).await.map_or_else(
+                        |_| HashMap::new(),
+                        |rd| rd.into_iter().map(|e| (e.file_name(), e.metadata().mtime)).collect(),
+                    ),
+                    None => HashMap::new(),
+                };
                 let mut rd = tokio::fs::read_dir(&ldir).await.map_err(io_err)?;
                 while let Some(e) = rd.next_entry().await.map_err(io_err)? {
                     let name = e
@@ -1875,10 +1936,16 @@ pub async fn sftp_upload(
                     if ft.is_dir() {
                         stack.push((e.path(), join(&rdir, &name)));
                     } else if ft.is_file() {
-                        let len = e.metadata().await.map_err(io_err)?.len();
-                        plan.files.push((e.path(), join(&rdir, &name), len));
+                        let m = e.metadata().await.map_err(io_err)?;
+                        if let Some(p) = policy
+                            && !p.writes(file_mtime_secs(&m), existing.get(&name).copied())
+                        {
+                            continue;
+                        }
+                        plan.files.push((e.path(), join(&rdir, &name), m.len()));
                     }
                 }
+                prog.scanned(plan.files.len());
             }
         } else if !meta.is_file() {
             // FIFO/soket/aygıt okunurken sonsuza dek bekleyebilir.
@@ -2941,6 +3008,28 @@ mod tests {
         let start = tokio::time::Instant::now();
         assert_eq!(lim.take(1024, &state).await, Err(CANCELLED.to_string()));
         assert!(start.elapsed() < Duration::from_secs(2));
+    }
+
+    #[test]
+    fn folder_policy_per_file_decision() {
+        use FolderPolicy::*;
+        // Hedef yoksa her kural yazar.
+        for p in [Overwrite, Skip, Newer] {
+            assert!(p.writes(Some(5), None), "{p:?}");
+            assert!(p.writes(None, None), "{p:?}");
+        }
+        assert!(Overwrite.writes(Some(1), Some(Some(9))));
+        assert!(!Skip.writes(Some(9), Some(Some(1))));
+        // Yalnızca kaynak kesin daha yeniyse; tarih bilinmiyorsa dokunulmaz.
+        assert!(Newer.writes(Some(10), Some(Some(9))));
+        assert!(!Newer.writes(Some(9), Some(Some(9))));
+        assert!(!Newer.writes(Some(8), Some(Some(9))));
+        assert!(!Newer.writes(None, Some(Some(9))));
+        assert!(!Newer.writes(Some(10), Some(None)));
+        let parsed: Vec<FolderPolicy> =
+            serde_json::from_str(r#"["overwrite","skip","newer"]"#).unwrap();
+        assert_eq!(parsed, [Overwrite, Skip, Newer]);
+        assert!(serde_json::from_str::<FolderPolicy>(r#""ask""#).is_err());
     }
 
     #[test]

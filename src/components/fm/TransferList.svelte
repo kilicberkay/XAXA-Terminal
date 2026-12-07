@@ -1,4 +1,7 @@
 <script lang="ts">
+  import { onMount } from "svelte";
+  import { SvelteMap } from "svelte/reactivity";
+  import { onTransferScan } from "../../lib/api";
   import { fmtDate, fmtNumber, isRtl, locale, t } from "../../lib/i18n.svelte";
   import {
     cancelTransfer,
@@ -18,6 +21,21 @@
   import { formatSize } from "./util";
 
   let { connId }: { connId: string } = $props();
+
+  /** Klasör taranırken bulunan dosya sayısı (aktarım kimliğine göre) */
+  const scanned = new SvelteMap<string, number>();
+  onMount(() => {
+    let unlisten: (() => void) | undefined;
+    let destroyed = false;
+    onTransferScan((e) => scanned.set(e.transferId, e.files)).then(
+      (fn) => (destroyed ? fn() : (unlisten = fn)),
+      (e) => console.error("transfer-scan dinlenemedi:", e),
+    );
+    return () => {
+      destroyed = true;
+      unlisten?.();
+    };
+  });
 
   const list = $derived(transfers.filter((x) => x.connId === connId));
   const active = $derived(list.filter((x) => x.status === "queued" || x.status === "running").length);
@@ -49,6 +67,8 @@
 
   function detail(x: Transfer): string {
     if (x.status === "paused") return t("transferQueue.status.paused");
+    const files = scanned.get(x.id);
+    if (x.status === "running" && !x.total && files !== undefined) return t("fm.scanning", { count: files });
     if (x.status !== "running" || !x.total) return t(`fmTransfers.status.${x.status}`);
     const secs = (Date.now() - x.startedAt) / 1000;
     const transferred = Math.max(0, x.done - (x.resumedDone ?? 0));

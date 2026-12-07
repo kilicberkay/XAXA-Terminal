@@ -134,6 +134,126 @@ pub fn fs_remove(path: String, recursive: bool) -> CmdResult<()> {
     }
 }
 
+/// Geri Dönüşüm Kutusu'na / Çöp'e taşır (tek süreçte toplu). Başarısızsa kalıcı silmeye düşmez:
+/// taşınamayan öğe yerinde kalır, hata döner ve arayüz kalıcı silmeyi ayrıca sorar.
+pub fn fs_trash(paths: Vec<String>) -> CmdResult<()> {
+    let mut list = Vec::with_capacity(paths.len());
+    for path in &paths {
+        let p = require_abs(path)?;
+        if is_root(p) {
+            return Err("err.fs.invalidPath".into());
+        }
+        std::fs::symlink_metadata(p).map_err(|e| crate::err!("err.fs.read", error = e))?;
+        list.push(p);
+    }
+    if list.is_empty() {
+        return Ok(());
+    }
+    let out = trash_command(&list)
+        .output()
+        .map_err(|e| crate::err!("err.fs.write", error = e))?;
+    // Çıkış kodu tek başına yetmez: öğe gerçekten yerinden kalktı mı bakılır.
+    if out.status.success() && list.iter().all(|p| std::fs::symlink_metadata(p).is_err()) {
+        return Ok(());
+    }
+    let msg = String::from_utf8_lossy(&out.stderr).trim().to_string();
+    Err(crate::err!(
+        "err.fs.write",
+        error = if msg.is_empty() {
+            out.status.to_string()
+        } else {
+            msg
+        }
+    ))
+}
+
+/// Yollar betiğe gömülmez, ortam değişkeniyle geçer (PowerShell -Command sonrası argümanları betiğe katar).
+/// Geri dönüşüm kutusu olmayan sürücüde (ağ, çıkarılabilir) Shell sessizce kalıcı siler: bu sürücüler reddedilir.
+#[cfg(windows)]
+fn trash_command(paths: &[&Path]) -> std::process::Command {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    const SCRIPT: &str = "$ErrorActionPreference='Stop'; Add-Type -AssemblyName Microsoft.VisualBasic; \
+        $u=[Microsoft.VisualBasic.FileIO.UIOption]::OnlyErrorDialogs; \
+        $r=[Microsoft.VisualBasic.FileIO.RecycleOption]::SendToRecycleBin; $bad=0; \
+        foreach ($p in ($env:XAXA_TRASH_PATHS -split [char]10)) { try { \
+        $root=[System.IO.Path]::GetPathRoot($p); \
+        if ($root.StartsWith('\\\\') -or ([System.IO.DriveInfo]::new($root)).DriveType -ne 'Fixed') { throw 'No Recycle Bin on this drive' } \
+        if (Test-Path -LiteralPath $p -PathType Container) { [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory($p,$u,$r) } \
+        else { [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile($p,$u,$r) } } \
+        catch { [Console]::Error.WriteLine($p + ': ' + $_.Exception.Message); $bad=1 } }; exit $bad";
+    let mut joined = std::ffi::OsString::new();
+    for (i, p) in paths.iter().enumerate() {
+        if i > 0 {
+            joined.push("\n");
+        }
+        joined.push(p.as_os_str());
+    }
+    let mut cmd = std::process::Command::new("powershell.exe");
+    cmd.args(["-NoProfile", "-NonInteractive", "-Command", SCRIPT])
+        .env("XAXA_TRASH_PATHS", joined)
+        .creation_flags(CREATE_NO_WINDOW);
+    cmd
+}
+
+#[cfg(target_os = "macos")]
+fn trash_command(paths: &[&Path]) -> std::process::Command {
+    let mut cmd = std::process::Command::new("osascript");
+    cmd.args([
+        "-e",
+        "on run argv",
+        "-e",
+        "repeat with p in argv",
+        "-e",
+        "tell application \"Finder\" to delete (POSIX file (contents of p))",
+        "-e",
+        "end repeat",
+        "-e",
+        "end run",
+    ])
+    .args(paths);
+    cmd
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+fn trash_command(paths: &[&Path]) -> std::process::Command {
+    let mut cmd = std::process::Command::new("gio");
+    cmd.args(["trash", "--"]).args(paths);
+    cmd
+}
+
+/// Dosya ya da klasörü kopyalar; hedefte var olan hiçbir şeyin üzerine yazmaz. İç sembolik bağlar atlanır.
+pub fn fs_copy(from: String, to: String) -> CmdResult<()> {
+    let src = require_abs(&from)?;
+    let dst = require_abs(&to)?;
+    if is_root(src) || is_root(dst) || dst.starts_with(src) {
+        return Err("err.fs.invalidPath".into());
+    }
+    let meta = std::fs::metadata(src).map_err(|e| crate::err!("err.fs.read", error = e))?;
+    copy_tree(src, dst, &meta).map_err(|e| crate::err!("err.fs.write", error = e))
+}
+
+fn copy_tree(src: &Path, dst: &Path, meta: &std::fs::Metadata) -> std::io::Result<()> {
+    if meta.is_dir() {
+        std::fs::create_dir(dst)?;
+        for e in std::fs::read_dir(src)? {
+            let e = e?;
+            let m = e.metadata()?;
+            if !m.file_type().is_symlink() {
+                copy_tree(&e.path(), &dst.join(e.file_name()), &m)?;
+            }
+        }
+    } else if meta.is_file() {
+        let mut out = std::fs::File::create_new(dst)?;
+        std::io::copy(&mut std::fs::File::open(src)?, &mut out)?;
+        out.set_permissions(meta.permissions())?;
+        if let Ok(t) = meta.modified() {
+            let _ = out.set_modified(t);
+        }
+    }
+    Ok(())
+}
+
 pub fn fs_read_text(path: String) -> CmdResult<String> {
     let p = require_abs(&path)?;
     let bytes =
@@ -234,6 +354,16 @@ pub mod cmd {
     #[tauri::command]
     pub async fn fs_remove(path: String, recursive: bool) -> CmdResult<()> {
         blocking(move || super::fs_remove(path, recursive)).await
+    }
+
+    #[tauri::command]
+    pub async fn fs_trash(paths: Vec<String>) -> CmdResult<()> {
+        blocking(move || super::fs_trash(paths)).await
+    }
+
+    #[tauri::command]
+    pub async fn fs_copy(from: String, to: String) -> CmdResult<()> {
+        blocking(move || super::fs_copy(from, to)).await
     }
 
     #[tauri::command]
@@ -550,6 +680,59 @@ mod tests {
             fs_remove("/".into(), true),
             Err("err.fs.invalidPath".into())
         );
+    }
+
+    #[test]
+    fn trash_validates_before_running_anything() {
+        let d = tempfile::tempdir().unwrap();
+        let keep = d.path().join("kalsın");
+        std::fs::write(&keep, "x").unwrap();
+        let keep_s = keep.display().to_string();
+        assert_eq!(fs_trash(vec![]), Ok(()));
+        // Listede tek geçersiz yol varsa hiçbir öğeye dokunulmaz.
+        for bad in [
+            "goreli".to_string(),
+            d.path().join("x").join("..").display().to_string(),
+        ] {
+            assert!(fs_trash(vec![keep_s.clone(), bad]).is_err());
+        }
+        #[cfg(unix)]
+        assert_eq!(fs_trash(vec!["/".into()]), Err("err.fs.invalidPath".into()));
+        let missing = fs_trash(vec![keep_s, d.path().join("yok").display().to_string()]);
+        assert!(missing.unwrap_err().starts_with("err.fs.read|"));
+        assert!(keep.is_file());
+    }
+
+    #[test]
+    fn copy_tree_never_overwrites() {
+        let d = tempfile::tempdir().unwrap();
+        let src = d.path().join("kaynak");
+        std::fs::create_dir_all(src.join("alt")).unwrap();
+        std::fs::write(src.join("a.txt"), "a").unwrap();
+        std::fs::write(src.join("alt").join("b.txt"), "b").unwrap();
+        let s = |p: &Path| p.display().to_string();
+
+        let dst = d.path().join("kopya");
+        fs_copy(s(&src), s(&dst)).unwrap();
+        assert_eq!(std::fs::read_to_string(dst.join("a.txt")).unwrap(), "a");
+        assert_eq!(
+            std::fs::read_to_string(dst.join("alt").join("b.txt")).unwrap(),
+            "b"
+        );
+        assert!(src.join("a.txt").is_file());
+
+        // Var olan hedef korunur; klasör kendi içine kopyalanamaz.
+        std::fs::write(d.path().join("dolu.txt"), "eski").unwrap();
+        assert!(fs_copy(s(&src.join("a.txt")), s(&d.path().join("dolu.txt"))).is_err());
+        assert_eq!(
+            std::fs::read_to_string(d.path().join("dolu.txt")).unwrap(),
+            "eski"
+        );
+        assert_eq!(
+            fs_copy(s(&src), s(&src.join("alt").join("ic"))),
+            Err("err.fs.invalidPath".into())
+        );
+        assert!(!src.join("alt").join("ic").exists());
     }
 
     #[test]

@@ -6,5 +6,6 @@
   "overwrite.rename": "Переименовать",
   "overwrite.resume": "Докачать",
   "overwrite.resumeHelp": "Продолжает прерванную передачу, если файл назначения меньше",
-  "overwrite.newer": "Если новее"
+  "overwrite.newer": "Если новее",
+  "overwrite.folderMerge": "Папки объединяются; ваш выбор применяется к каждому файлу с тем же именем внутри."
 }

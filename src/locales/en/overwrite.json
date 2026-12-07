@@ -6,5 +6,6 @@
   "overwrite.rename": "Rename",
   "overwrite.resume": "Resume",
   "overwrite.resumeHelp": "Continues an interrupted transfer when the target is smaller",
-  "overwrite.newer": "If newer"
+  "overwrite.newer": "If newer",
+  "overwrite.folderMerge": "Folders are merged; your choice applies to every file with the same name inside."
 }
