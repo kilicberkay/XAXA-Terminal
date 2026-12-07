@@ -15,7 +15,7 @@ index 06e7b94..67323f4 100644
          .unwrap_or(path)
  }
  
--/// Güvenlik: kayıtlı gizli bilgi yalnızca profilin kayıtlı host/port/kullanıcı üçlüsüyle eşleşirse döner.
+-/// Security: a saved secret is returned only if it matches the profile's saved host/port/user triple.
 -async fn stored_secret(
 -    profile_id: &Option<String>,
 -    host: &str,
@@ -38,7 +38,7 @@ index 06e7b94..67323f4 100644
 -    .flatten()
 -}
 -
- // ---------- LIST ayrıştırma ----------
+ // ---------- LIST parsing ----------
  
  fn system_time_to_unix(t: SystemTime) -> Option<i64> {
 @@ -793,7 +770,7 @@ pub async fn ftp_connect(state: State<'_, FtpState>, req: FtpConnectRequest) ->

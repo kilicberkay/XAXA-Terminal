@@ -1,5 +1,5 @@
-// sftp.rs küçük dosya görevlerinde dosya başına `vec![0u8; CHUNK]` (1 MiB) maliyeti.
-// Derle: rustc -O alloc_chunk.rs -o /tmp/.../alloc_chunk ; Çalıştır: alloc_chunk
+// Per-file cost of `vec![0u8; CHUNK]` (1 MiB) in the sftp.rs small-file tasks.
+// Build: rustc -O alloc_chunk.rs -o /tmp/.../alloc_chunk ; Run: alloc_chunk
 use std::hint::black_box;
 use std::time::Instant;
 
@@ -10,7 +10,7 @@ fn run(len: usize, iters: usize, threads: usize) -> f64 {
             std::thread::spawn(move || {
                 for i in 0..iters / threads {
                     let mut buf = vec![0u8; len];
-                    // küçük dosya: yalnız ilk ~4 KiB yazılır
+                    // small file: only the first ~4 KiB are written
                     for b in buf.iter_mut().take(4096) {
                         *b = i as u8;
                     }

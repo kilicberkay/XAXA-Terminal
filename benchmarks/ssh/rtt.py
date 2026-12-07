@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Gecikmeli bağlantıda (delay_proxy.py) bağlan + `true` süresi: OpenSSH vs russh-bench.
-Kullanım: rtt.py <sshd-dizini> <sshd-port> <vekil-port> <tek-yön-ms> <russh-bench> <çıktı.json> [tekrar]
+"""Connect + `true` time over a delayed connection (delay_proxy.py): OpenSSH vs russh-bench.
+Usage: rtt.py <sshd-dir> <sshd-port> <proxy-port> <one-way-ms> <russh-bench> <out.json> [reps]
 """
 import json, os, statistics, subprocess, sys, time
 d, sport, pport, owd, rb, out = sys.argv[1:7]

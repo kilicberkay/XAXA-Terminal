@@ -1,135 +1,135 @@
-# Ajan 12 — Bağımsız gözden geçirme ve regresyon doğrulama
+# Agent 12 — Independent review and regression verification
 
-Kapsam: `git diff d0270e3..HEAD` (release/0.9.1, HEAD 9e63e08). Çalışma ağacı: `xaxa-terminal-rel`. Üretim kodu düzenlenmedi.
-Yama önerileri: `benchmarks/findings/patches/12-1.diff`, `12-2.diff`, `12-3.diff` (`git apply --check` rel ağacında geçti).
+Scope: `git diff d0270e3..HEAD` (release/0.9.1, HEAD 9e63e08). Working tree: `xaxa-terminal-rel`. Production code was not edited.
+Patch suggestions: `benchmarks/findings/patches/12-1.diff`, `12-2.diff`, `12-3.diff` (`git apply --check` passed in the rel tree).
 
-## Kapılar
+## Gates
 
-Hepsi `flock` kilidi altında, rel ağacında (HEAD 9e63e08), `CARGO_TARGET_DIR=~/.cache/xaxa-perf-targets/rel12`:
+All under the `flock` lock, in the rel tree (HEAD 9e63e08), `CARGO_TARGET_DIR=~/.cache/xaxa-perf-targets/rel12`:
 
-| Kapı | Sonuç |
+| Gate | Result |
 | --- | --- |
-| `npm run check` | geçti (0) |
-| `npx vitest run` | geçti: 51 dosya, 1312 test |
-| `npm run build` | geçti; dil parçaları ayrı (`tr-*.js` vb.), `index-*.js` içinde üst düzey await korunuyor |
-| `cargo fmt --all -- --check` | geçti |
-| `cargo clippy --all-targets --locked -- -D warnings` | geçti |
-| `xvfb-run -a cargo test --all-targets --locked -- --include-ignored --test-threads=1` | geçti: 284 test (e2e dahil), 0 hata |
+| `npm run check` | passed (0) |
+| `npx vitest run` | passed: 51 files, 1312 tests |
+| `npm run build` | passed; language chunks are separate (`tr-*.js` etc.), the top-level await is preserved in `index-*.js` |
+| `cargo fmt --all -- --check` | passed |
+| `cargo clippy --all-targets --locked -- -D warnings` | passed |
+| `xvfb-run -a cargo test --all-targets --locked -- --include-ignored --test-threads=1` | passed: 284 tests (including e2e), 0 failures |
 
-Yama derleme denetimi: HEAD'in kopyasına (`git archive`) 12-1/2/3 uygulandı → `cargo fmt --check` geçti, `cargo clippy --all-targets
---locked -D warnings` uyarısız, `cargo test --lib term:: local:: vault::` 70/70 geçti. Tam e2e yamalı haliyle koşulmadı.
+Patch build check: 12-1/2/3 were applied to a copy of HEAD (`git archive`) → `cargo fmt --check` passed, `cargo clippy --all-targets
+--locked -D warnings` without warnings, `cargo test --lib term:: local:: vault::` 70/70 passed. The full e2e was not run with the patched version.
 
-## Bulgular (önem sırasıyla)
+## Findings (by importance)
 
-### 1. YÜKSEK — SSH okuyucusundaki akış beklemesi tüm SSH bağlantısını durdurur (bağlantı düzeyinde sıra tıkanması)
+### 1. HIGH — The flow wait in the SSH reader stalls the whole SSH connection (head-of-line blocking at the connection level)
 
-- Yer: `src-tauri/src/ssh.rs:1987` (`flow.wait().await`, `shell_reader` döngüsünün başında); `term.rs:80` (`Flow::wait`).
-- Koddaki varsayım ("russh penceresi dolar, sunucu göndermeyi keser") russh 0.65.4'te doğru değil:
-  - `russh-0.65.4/src/client/encrypted.rs:608-629`: CHANNEL_DATA gelince pencere **paket alınırken** ayarlanır
-    (`adjust_window_size` + `client.adjust_window`). Uygulamanın okuyup okumaması pencereyi etkilemez.
-  - Aynı yerde `chan.send(ChannelMsg::Data{..}).await`: kanal başına sınırlı mpsc (`channel_buffer_size`, varsayılan 100,
-    `client/mod.rs:2802`; projede değiştirilmiyor). Kuyruk dolunca bu `await` bağlantının **tek** paket işleme döngüsünü
-    bekletir (`process_packet` `run_inner` içinde sırayla beklenir, `client/mod.rs:2057`, `2108`).
-- Başarısızlık senaryosu: Aynı SSH bağlantısında bir bölmede `cat büyük.log` / `yes` çalışırken (xterm sunucudan yavaş işler)
-  aynı bağlantıdaki SFTP aktarımı, port yönlendirmeleri, ikinci kabuk bölmesi ve sunucu istatistikleri (`stats.rs` kanal
-  açma zaman aşımı) yoğun bölmenin xterm hızına iner. Onay hiç gelmezse (ön yüz takılı) bağlantı ileti başına 2 sn
-  (`FLOW_STALL`) hızında ilerler: tüneller ve SFTP fiilen durur; SFTP/stat zaman aşımlarına düşme olasılığı **şüpheli, ölçülmedi**.
-  v0.9.0'da okuyucu hiç beklemediği için bu tıkanma yoktu: regresyon.
-- Kanıt: kod okuması (yukarıdaki satırlar). Etki büyüklüğü ölçülmedi.
-- Öneri (`12-1.diff`): SSH okuyucusundaki beklemeyi kaldır; kullanılmaz hale gelen `Flow::wait`, `notify` alanı ve async testi sil.
-  Yerel PTY'deki `wait_blocking` kalır (geri basınç yalnız o sürece gider). SSH için gerçek geri basınç ancak kanal başına
-  pencere denetimiyle (russh `Handler::adjust_window` / pencereyi tüketime göre ayarlama) yapılabilir; ayrı iş.
-  Yamadan sonra `cargo clippy` gerekli (bkz. Kapılar: yama derleme denetimi).
+- Where: `src-tauri/src/ssh.rs:1987` (`flow.wait().await`, at the start of the `shell_reader` loop); `term.rs:80` (`Flow::wait`).
+- The assumption in the code ("the russh window fills and the server stops sending") is not true in russh 0.65.4:
+  - `russh-0.65.4/src/client/encrypted.rs:608-629`: when CHANNEL_DATA arrives, the window is adjusted **while the packet is received**
+    (`adjust_window_size` + `client.adjust_window`). Whether the application reads does not affect the window.
+  - In the same place `chan.send(ChannelMsg::Data{..}).await`: a per-channel bounded mpsc (`channel_buffer_size`, default 100,
+    `client/mod.rs:2802`; not changed in the project). When the queue fills, this `await` stalls the connection's **single** packet-processing loop
+    (`process_packet` is awaited sequentially inside `run_inner`, `client/mod.rs:2057`, `2108`).
+- Failure scenario: While `cat big.log` / `yes` runs in one pane on the same SSH connection (xterm processes slower than the server),
+  an SFTP transfer on the same connection, port forwards, a second shell pane and server statistics (`stats.rs` channel
+  open timeout) drop to the xterm speed of the busy pane. If acknowledgments never arrive (the frontend is stuck) the connection advances at
+  2 s per message (`FLOW_STALL`): tunnels and SFTP effectively stop; the chance of hitting SFTP/stat timeouts is **suspected, not measured**.
+  In v0.9.0 the reader never waited, so this stall did not exist: a regression.
+- Evidence: code reading (the lines above). The magnitude of the impact was not measured.
+- Suggestion (`12-1.diff`): remove the wait in the SSH reader; delete the now-unused `Flow::wait`, the `notify` field and the async test.
+  `wait_blocking` for the local PTY stays (backpressure goes only to that process). Real backpressure for SSH can only be done with per-channel
+  window control (russh `Handler::adjust_window` / adjusting the window according to consumption); separate work.
+  `cargo clippy` is needed after the patch (see Gates: patch build check).
 
-### 2. ORTA — Yerel PTY: süreç bitince oturum kaydının sonu kaybolur, `term-exit` kalan çıktıdan önce gelir
+### 2. MEDIUM — Local PTY: when the process ends, the tail of the session log is lost, and `term-exit` arrives before the remaining output
 
-- Yer: `src-tauri/src/local.rs:517` (`session_log::tee` birleştirici iş parçacığında, `flow.wait_blocking()` ile aynı yerde),
-  `local.rs:544-545` (bekleyici 300 ms sonra `term::finished`), `term.rs:198-202` (`finished` → `session_log::stop_detached`),
-  ön yüz `src/lib/app.svelte.ts:1336` (`term-exit`'te `stopSessionLog`).
-- Kök neden: Okuyucu ile gönderici arasına 256 parçalık (en çok ~16 MiB) kuyruk girdi ve gönderici xterm 4 MiB geride
-  kalınca bekliyor. `tee` artık okumada değil gönderimde yapılıyor. Süreç çıkınca bekleyici en çok 300 ms bekleyip
-  `finished` çağırıyor; `stop_detached` kaydı kapatıyor, sonraki `tee` çağrıları sessizce düşüyor (`session_log.rs:57-65`).
-- Senaryo: Kayıt açıkken `cat 50MB.log; exit` (veya `bash -c 'cat büyük'` profili). `cat` PTY'ye yazmayı bitirir, kabuk çıkar;
-  kuyrukta henüz kaydedilmemiş megabaytlarca çıktı varken kayıt kapanır → kayıt dosyası eksik biter (veri kaybı, uyarısız).
-  Ayrıca bölme "çıktı" durumuna geçer ve kalan çıktı bunun ardından ekrana akmaya devam eder (görsel; kayıp yok).
-  v0.9.0'da `tee` okuma anında yapılıyordu.
-- Kanıt: kod okuması; çalıştırılarak üretilmedi.
-- Öneri (`12-2.diff`): `tee`'yi okuyucu iş parçacığına (okuma anına) geri taşı. Ekran sırası için ek olarak bekleyicinin
-  `done_rx`'i daha uzun beklemesi düşünülebilir; ancak arka planda PTY'yi açık tutan süreçlerde sekme asılı kalmasın diye
-  300 ms sınırı bilinçli, o yüzden önerilmedi.
+- Where: `src-tauri/src/local.rs:517` (`session_log::tee` on the batcher thread, in the same place as `flow.wait_blocking()`),
+  `local.rs:544-545` (the waiter calls `term::finished` after 300 ms), `term.rs:198-202` (`finished` → `session_log::stop_detached`),
+  frontend `src/lib/app.svelte.ts:1336` (`stopSessionLog` on `term-exit`).
+- Root cause: A 256-chunk queue (up to ~16 MiB) was put between the reader and the sender, and the sender waits when xterm falls 4 MiB behind.
+  `tee` is now done at send time rather than at read time. When the process exits the waiter waits at most 300 ms and then calls
+  `finished`; `stop_detached` closes the log, and subsequent `tee` calls are silently dropped (`session_log.rs:57-65`).
+- Scenario: With logging on, `cat 50MB.log; exit` (or a `bash -c 'cat big'` profile). `cat` finishes writing to the PTY and the shell exits;
+  while megabytes of not-yet-logged output are still in the queue the log closes → the log file ends incomplete (data loss, no warning).
+  The pane also moves to the "exited" state and the remaining output keeps flowing to the screen afterwards (visual; no loss).
+  In v0.9.0 `tee` was done at read time.
+- Evidence: code reading; not reproduced by running.
+- Suggestion (`12-2.diff`): move `tee` back to the reader thread (read time). For screen ordering the waiter could additionally wait
+  longer on `done_rx`; but the 300 ms limit is deliberate so that a tab does not hang for processes that keep the PTY open in the background,
+  so it is not recommended.
 
-### 3. DÜŞÜK — Kasa yazımı okuma sınırını denetlemiyor: 64 MiB'ı aşan kasa yazılır ama sonra açılamaz
+### 3. LOW — Vault writing does not check the read limit: a vault over 64 MiB is written but cannot be opened afterwards
 
-- Yer: `src-tauri/src/vault.rs:658` (`write`), sınır `vault.rs:49` (`MAX_IMPORT_BYTES = 64 MiB`), okuma `read_vault_file`.
-- Senaryo: Kasa yükü (profiller, anahtarlar, known_hosts ≤4 MiB, parçacıklar ≤500) 64 MiB'ı aşarsa yazım başarılı olur;
-  sonraki `unlock`'ta ana dosya `FileTooLarge` → `err.vault.read`. `.bak`'a düşme yalnız biçim hatasında (`Err((e, true))`)
-  denendiği için kullanıcı kilitli kalır. Gerçekte bu boyuta ulaşmak zor: olasılık düşük, etkisi yüksek.
-- Öneri (`12-3.diff`): `seal` sonrası `bytes.len() > MAX_IMPORT_BYTES` ise `err.fs.tooBig` ile reddet (yazmadan önce).
-  Alternatif: `unlock`'ta `FileTooLarge` için de `.bak` denemesi.
+- Where: `src-tauri/src/vault.rs:658` (`write`), the limit `vault.rs:49` (`MAX_IMPORT_BYTES = 64 MiB`), reading `read_vault_file`.
+- Scenario: If the vault payload (profiles, keys, known_hosts ≤4 MiB, snippets ≤500) exceeds 64 MiB the write succeeds;
+  at the next `unlock` the main file gives `FileTooLarge` → `err.vault.read`. Since falling back to `.bak` is tried only on a format error
+  (`Err((e, true))`), the user stays locked out. In practice reaching this size is hard: low probability, high impact.
+- Suggestion (`12-3.diff`): after `seal`, reject with `err.fs.tooBig` if `bytes.len() > MAX_IMPORT_BYTES` (before writing).
+  Alternative: also try `.bak` for `FileTooLarge` in `unlock`.
 
-### 4. DÜŞÜK / bilgi — Akış denetimi tasarım notları (hata bulunmadı)
+### 4. LOW / info — Flow control design notes (no bug found)
 
-- `Flow::wait_blocking`: koşul aynı kilit altında denetleniyor, `close` da kilidi alıp `closed`'u yazıyor → uyanma kaybı yok.
-- `Flow::wait`: `notified()` denetimden önce oluşturuluyor; tokio `notify_waiters` oluşturulmuş (henüz poll edilmemiş)
-  `Notified`'ı da uyandırır → onay kaybı yok.
-- Kilit sırası: `flows` ve `inner` iç içe alınmıyor; `term_ack` `flows`→`unacked`; ters sıra yok → kilitlenme yok.
-- Terminal kapanışı: `remove`/`close_all` akışı kapatıyor, bekleyen okuyucu hemen bırakılıyor. Yerel: `flow()` `insert`'ten
-  sonra ve bekleyici iş parçacığından önce çağrılıyor → kapanmış terminal için sahipsiz `Flow` kaydı oluşmuyor. SSH: aynı.
-- Onay kayması: ön yüz yalnız `ACK_STEP` (128 KiB) katlarında onaylıyor; kalan <128 KiB sınırın (4 MiB) çok altında.
-  Bileşen yeniden bağlanmıyor (dispose = `term_close`), bu yüzden kalıcı kayma kaynağı bulunmadı. Bir kayma olsaydı
-  terminal donmaz, ileti başına 2 sn yavaşlardı (sayaç hiç sıfırlanmıyor) — bilinçli bir sınır olarak not edilmeli.
-- Bayt birimi uyumlu: arka uç `chunk.len()`, ön yüz `Uint8Array.length`.
-- Seri/telnet `flow()` çağırmıyor; onları için `term_ack` yok sayılıyor. Doğru.
+- `Flow::wait_blocking`: the condition is checked under the same lock, and `close` also takes the lock and writes `closed` → no lost wakeup.
+- `Flow::wait`: `notified()` is created before the check; tokio `notify_waiters` also wakes a `Notified` that has been created (not yet
+  polled) → no lost acknowledgment.
+- Lock order: `flows` and `inner` are not nested; `term_ack` takes `flows`→`unacked`; there is no reverse order → no deadlock.
+- Terminal close: `remove`/`close_all` close the flow, a waiting reader is released immediately. Local: `flow()` is called after `insert`
+  and before the waiter thread → no orphaned `Flow` record is created for a closed terminal. SSH: the same.
+- Acknowledgment drift: the frontend acknowledges only in multiples of `ACK_STEP` (128 KiB); the remainder <128 KiB is far below the limit (4 MiB).
+  The component does not reconnect (dispose = `term_close`), so no source of permanent drift was found. If there were drift
+  the terminal would not freeze but slow to 2 s per message (the counter never resets) — this should be noted as a deliberate limit.
+- Byte units are consistent: backend `chunk.len()`, frontend `Uint8Array.length`.
+- Serial/telnet do not call `flow()`; `term_ack` is ignored for them. Correct.
 
-### 5. Güvenlik incelemesi — sorun bulunmadı
+### 5. Security review — no issue found
 
-- `term_ack` kilitli kasa izin listesinde (`lib.rs:218`): yalnız sayaç azaltır, veri döndürmez/yazmaz. Kilitliyken açık
-  terminallerin çıktısı sürdüğü için gerekli (yoksa 2 sn'lik yavaşlama). Güvenli.
-- `stored_secret` taşınması: FTP'nin eski kopyası ile SSH sürümü aynı denetimi yapıyor (host küçük harf, port, kullanıcı);
-  hata eşlemesi eşdeğer (`spawn_blocking().ok().and_then(Result::ok).flatten()` ≡ `blocking().ok().flatten()`).
-  Not (v0.9.0'dan beri, regresyon değil): denetim protokolü kapsamıyor; aynı host/port/kullanıcılı SSH profilinin parolası
-  FTP bağlantısında düz metin gönderilebilir. Düşük öncelik.
-- `hmac_sha1` değişimi: totp sürümü standart HMAC-SHA1 (64 baytlık blok, uzun anahtarda hash), yalnız ara tamponları sıfırlıyor.
-  known_hosts eşlemesi için yeni test OpenSSH/python vektörüyle doğruluyor (`ssh.rs` testi `hashed_known_hosts_entry_matches_openssh_hmac_sha1`). Sorun yok.
-- Kasa okuma sınırı: geçerli kasada veri kaybı riski yok (sınır 64 MiB, içe aktarmayla aynı). Yazma tarafı asimetrisi bulgu 3.
-  `write` içinde `FileTooLarge` → yedeklemeden üzerine yazma: dosya zaten bu anahtarla açılamayacağı için kabul edilebilir;
-  `update` yolu dış değişiklik denetiminde (`vault.rs:697`) büyük dosyayı ezmeyi reddediyor (test var).
+- `term_ack` is in the locked-vault allowlist (`lib.rs:218`): it only decrements a counter, it returns/writes no data. It is needed because the output of open
+  terminals continues while locked (otherwise a 2 s slowdown). Safe.
+- The `stored_secret` move: the old FTP copy and the SSH version perform the same check (host lowercase, port, user);
+  the error mapping is equivalent (`spawn_blocking().ok().and_then(Result::ok).flatten()` ≡ `blocking().ok().flatten()`).
+  Note (since v0.9.0, not a regression): the check does not cover the protocol; the password of an SSH profile with the same host/port/user
+  can be sent in plain text on an FTP connection. Low priority.
+- The `hmac_sha1` change: the totp version is standard HMAC-SHA1 (64-byte block, hashing for a long key), it only zeroes the intermediate buffers.
+  The new test for known_hosts matching verifies with an OpenSSH/python vector (`ssh.rs` test `hashed_known_hosts_entry_matches_openssh_hmac_sha1`). No problem.
+- Vault read limit: no data loss risk for a valid vault (the limit is 64 MiB, the same as import). The write-side asymmetry is finding 3.
+  `FileTooLarge` → overwrite without backup in `write`: acceptable since the file could not be opened with this key anyway;
+  the `update` path refuses to overwrite a large file in the external change check (`vault.rs:697`) (there is a test).
 
-### 6. Davranış değişiklikleri — sorun bulunmadı (notlarla)
+### 6. Behavior changes — no issue found (with notes)
 
-- i18n tembel yükleme: `ready` hiç reddedilmez (hata yakalanır → İngilizce açılır, sonraki dil seçiminde yeniden dener).
-  Dinamik içe aktarma hiç sonuçlanmazsa pencere boş kalır; yerel varlık için olasılık çok düşük (şüpheli değil, not).
-  Üst düzey await: üretilen `dist/assets/index-*.js` içinde korunuyor (`await r;`), `npm run build` geçti. Hedefler:
-  WebView2 (Chromium ≥89), WKWebView (Safari ≥15), WebKitGTK ≥2.34 destekler. Kod zaten Safari 15.4 gerektiren `Array.prototype.at`
-  kullanıyordu; ek kısıt getirmiyor. macOS 10.15'te Safari <15 olan sistemler zaten desteklenmiyordu.
-  Değişen 33 bileşen/modülde `t()` ile kullanılan tüm anahtarlar `en` sözlüğünde var (tFallback kaldırma güvenli).
-- Tepsi: açılışta tepsi kurulamazsa ya da ana bilgisayar yoksa pencere gösteriliyor (XPL-01 doğru). Kapatmada her seferinde
-  en çok 250 ms'lik eşzamanlı DBus çağrısı (ana iş parçacığı) — kabul edilebilir. v0.9.0'dan kalan not: kapatma-tepsiye
-  ayarı açılışta tepsi ana bilgisayarı yokken `set_close_to_tray` Ok döner ama `CloseToTray` true olmaz; panel sonradan
-  gelirse kapatma uygulamadan çıkar (veri kaybı yok, regresyon değil).
-- ContextMenu odak geri yükleme: yalnız odak body'de ya da menü içindeyse açan öğeye dönüyor; açılan diyaloğun odağını çalmıyor.
-- `app.editor.tabId`: sekme kapanınca diyalog kapanıyor; diğer açılış yolları `tabId` vermediği için etkilenmiyor.
-- fs_local `cmd` modülü: `spawn_blocking` + `JoinError` → hata metni; doğrulama ve hata eşlemesi korunmuş.
-- SFTP tampon/persist değişiklikleri: `persist_parts` yalnız kayıt silindiğinde değişiyor → koşullu çağrı doğru.
-  Tampon boyu dosya büyürse yalnız daha küçük okumalar yapar, doğruluk etkilenmez.
-- ProxyJump 256 KiB paket: russh alıcı sınırı 256 KiB + başlık payı (`cipher/mod.rs:370-380`), sorun yok.
-- CI yml: YAML ayrıştırılıyor (python yaml). `check` artık `frontend`'e bağlı değil; `tauri::generate_context!` için kök
-  `dist/index.html` kalıbı yazılıyor (`frontendDist: ../dist`, adım kökte çalışıyor → doğru yol). `frontend-dist` yapıtına
-  başka iş akışı bağlı değil (release.yml kendi derliyor). Zamanlanmış koşuda yalnız `audit` çalışıyor. Not: `cargo clippy`
-  CI'da `--locked` olmadan (önceden de böyleydi).
+- i18n lazy loading: `ready` is never rejected (the error is caught → opens in English, retries on the next language selection).
+  If the dynamic import never settles the window stays blank; the chance is very low for a local asset (not suspected, a note).
+  Top-level await: preserved in the generated `dist/assets/index-*.js` (`await r;`), `npm run build` passed. Targets:
+  WebView2 (Chromium ≥89), WKWebView (Safari ≥15), WebKitGTK ≥2.34 support it. The code already used `Array.prototype.at`, which needs Safari 15.4;
+  it adds no extra constraint. Systems with Safari <15 on macOS 10.15 were already unsupported.
+  In the 33 changed components/modules, all keys used with `t()` exist in the `en` dictionary (removing tFallback is safe).
+- Tray: if the tray cannot be created at startup or there is no host, the window is shown (XPL-01 correct). On each close
+  a synchronous DBus call of at most 250 ms (main thread) — acceptable. A note left from v0.9.0: when the close-to-tray
+  setting is on but there is no tray host at startup, `set_close_to_tray` returns Ok but `CloseToTray` does not become true;
+  if the panel arrives later, closing exits the app (no data loss, not a regression).
+- ContextMenu focus restore: it returns to the opening element only if focus is on body or inside the menu; it does not steal the focus of a dialog that opened.
+- `app.editor.tabId`: the dialog closes when the tab closes; other open paths are unaffected because they do not pass `tabId`.
+- fs_local `cmd` module: `spawn_blocking` + `JoinError` → error text; validation and error mapping are preserved.
+- SFTP buffer/persist changes: `persist_parts` changes only when a record is deleted → the conditional call is right.
+  If the buffer size grows with the file it only makes smaller reads; correctness is unaffected.
+- ProxyJump 256 KiB packet: the russh receiver limit is 256 KiB + header allowance (`cipher/mod.rs:370-380`), no problem.
+- CI yml: the YAML parses (python yaml). `check` no longer depends on `frontend`; a root `dist/index.html` placeholder is written for
+  `tauri::generate_context!` (`frontendDist: ../dist`, the step runs at the root → right path). No other workflow depends on the
+  `frontend-dist` artifact (release.yml builds its own). On the scheduled run only `audit` runs. Note: `cargo clippy`
+  in CI is without `--locked` (it was like this before too).
 
-### 7. Codex commit'i (b40ecc7) — örneklem
+### 7. Codex commit (b40ecc7) — sample
 
-İncelenen düzeltmeler: SSH-03 (`wait_channel_reply`, erken çıktı kuyruğu, hata yolunda `into_stream` düşürme), SEC-01
-(`locked_in_session` kasa mutex'i altında; `Vault::new` yalnız `init`'te çağrılıyor → bayrak sıfırlanamıyor), PTY-01
-(`_core.coreService.onUserInput`: kilitli @xterm/xterm 6.0.0 paketinde `coreService` alanı ve `onUserInput` olayı var,
-`triggerDataEvent` içinde `onData`'dan hemen önce tetikleniyor → doğru; özel API, xterm yükseltmesinde kırılabilir, kod
-bulamazsa kaynağa yazıyor), PTY-03 (seri yazıcı kapanış bayrağı), RUST-02 (oturum kaydı `try_lock`, kesme kilitten
-sonra), FILE-02 (FTP `ftp_step` kapanış/zaman aşımı; `.xaxa-part-<id>` + `create_new` aktarım kimliğiyle eşsiz → eski parça
-çakışması yok), NET-03 (ServerStats geri çekilme), FILE-03 (persist). Şüpheli bir düzeltme bulunmadı.
+Fixes reviewed: SSH-03 (`wait_channel_reply`, early output queue, dropping `into_stream` on the error path), SEC-01
+(`locked_in_session` under the vault mutex; `Vault::new` is called only in `init` → the flag cannot be reset), PTY-01
+(`_core.coreService.onUserInput`: the pinned @xterm/xterm 6.0.0 package has the `coreService` field and the `onUserInput` event,
+fired right before `onData` inside `triggerDataEvent` → correct; a private API, may break on an xterm upgrade, if the code
+cannot find it it writes to the source), PTY-03 (serial writer close flag), RUST-02 (session log `try_lock`, the interrupt after the lock),
+FILE-02 (FTP `ftp_step` close/timeout; `.xaxa-part-<id>` + `create_new` is unique by transfer id → no old part
+collision), NET-03 (ServerStats backoff), FILE-03 (persist). No suspicious fix was found.
 
-## Atlananlar
+## Skipped
 
-- Bulgu 1 ve 2 çalıştırılarak yeniden üretilmedi (kod ve russh kaynağıyla doğrulandı); etkileri ölçülmedi.
-- Codex commit'inin forward.rs, sftp.rs (FILE-03 ayrıntısı) ve ön yüz bağlantı durum makinesi (SSH-01/05) satır satır incelenmedi.
-- Gerçek masaüstünde tepsi ve WebView hedefleri denenmedi.
+- Findings 1 and 2 were not reproduced by running (verified against the code and the russh source); their impact was not measured.
+- The Codex commit's forward.rs, sftp.rs (FILE-03 detail) and the frontend connection state machine (SSH-01/05) were not reviewed line by line.
+- The tray and WebView targets were not tried on a real desktop.

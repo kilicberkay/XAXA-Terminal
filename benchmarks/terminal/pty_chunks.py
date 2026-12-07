@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""PTY master'dan 64 KiB tamponla okununca read() başına kaç bayt geldiğini ölçer
-(local.rs okuyucusu ile aynı desen: okuma başına bir IPC mesajı).
-Kullanım: pty_chunks.py 'seq 1 2000000'"""
+"""Measures how many bytes each read() returns when reading the PTY master with a 64 KiB buffer
+(same pattern as the local.rs reader: one IPC message per read).
+Usage: pty_chunks.py 'seq 1 2000000'"""
 import os, pty, sys, time, json, statistics
 
 cmd = sys.argv[1] if len(sys.argv) > 1 else "seq 1 2000000"

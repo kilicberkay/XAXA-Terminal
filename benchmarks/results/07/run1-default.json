@@ -12,7 +12,7 @@
  "phases": {
   "lockScreenMs": 667,
   "fresh": {
-   "label": "fresh (kasa oluşturuldu, sekme yok)",
+   "label": "fresh (vault created, no tabs)",
    "t": 1796563563766,
    "total": {
     "n": 3,
@@ -259,7 +259,7 @@
    ]
   },
   "oneTab": {
-   "label": "bir yerel sekme açık",
+   "label": "one local tab open",
    "t": 1796563628833,
    "total": {
     "n": 4,
@@ -1090,7 +1090,7 @@
     ]
    },
    "afterClose": {
-    "label": "big: sekme kapandı +10s",
+    "label": "big: tab closed +10s",
     "t": 1796563777480,
     "total": {
      "n": 3,
@@ -2258,7 +2258,7 @@
     "appFds": 56
    },
    {
-    "label": "bigRepeat 1 açık",
+    "label": "bigRepeat 1 open",
     "n": 4,
     "pssKb": 895985,
     "rssKb": 1081492,
@@ -2272,7 +2272,7 @@
     "appFds": 60
    },
    {
-    "label": "bigRepeat 1 kapalı",
+    "label": "bigRepeat 1 closed",
     "n": 3,
     "pssKb": 875664,
     "rssKb": 1057476,
@@ -2286,7 +2286,7 @@
     "appFds": 57
    },
    {
-    "label": "bigRepeat 2 açık",
+    "label": "bigRepeat 2 open",
     "n": 4,
     "pssKb": 941834,
     "rssKb": 1127312,
@@ -2300,7 +2300,7 @@
     "appFds": 60
    },
    {
-    "label": "bigRepeat 2 kapalı",
+    "label": "bigRepeat 2 closed",
     "n": 3,
     "pssKb": 925167,
     "rssKb": 1107160,
@@ -2314,7 +2314,7 @@
     "appFds": 57
    },
    {
-    "label": "bigRepeat 3 açık",
+    "label": "bigRepeat 3 open",
     "n": 4,
     "pssKb": 965852,
     "rssKb": 1151556,
@@ -2328,7 +2328,7 @@
     "appFds": 60
    },
    {
-    "label": "bigRepeat 3 kapalı",
+    "label": "bigRepeat 3 closed",
     "n": 3,
     "pssKb": 943679,
     "rssKb": 1125672,
@@ -2342,7 +2342,7 @@
     "appFds": 57
    },
    {
-    "label": "bigRepeat 4 açık",
+    "label": "bigRepeat 4 open",
     "n": 4,
     "pssKb": 974256,
     "rssKb": 1159920,
@@ -2356,7 +2356,7 @@
     "appFds": 60
    },
    {
-    "label": "bigRepeat 4 kapalı",
+    "label": "bigRepeat 4 closed",
     "n": 3,
     "pssKb": 960739,
     "rssKb": 1142732,
@@ -2370,7 +2370,7 @@
     "appFds": 57
    },
    {
-    "label": "bigRepeat 5 açık",
+    "label": "bigRepeat 5 open",
     "n": 4,
     "pssKb": 1022754,
     "rssKb": 1208412,
@@ -2384,7 +2384,7 @@
     "appFds": 60
    },
    {
-    "label": "bigRepeat 5 kapalı",
+    "label": "bigRepeat 5 closed",
     "n": 3,
     "pssKb": 957011,
     "rssKb": 1139004,
@@ -2398,7 +2398,7 @@
     "appFds": 57
    },
    {
-    "label": "bigRepeat 6 açık",
+    "label": "bigRepeat 6 open",
     "n": 4,
     "pssKb": 991341,
     "rssKb": 1176848,
@@ -2412,7 +2412,7 @@
     "appFds": 60
    },
    {
-    "label": "bigRepeat 6 kapalı",
+    "label": "bigRepeat 6 closed",
     "n": 3,
     "pssKb": 709516,
     "rssKb": 891328,

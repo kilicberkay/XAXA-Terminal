@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Kullanım: benchmarks/frontend/baseline.sh <çıktı-dizini>  (worktree kökünden)
-# npm run build / check / test sürelerini ve çıktısını kaydeder. Kilit dışarıdan alınmalı (flock).
+# Usage: benchmarks/frontend/baseline.sh <out-dir>  (from the worktree root)
+# Records the timings and output of npm run build / check / test. The lock must be taken externally (flock).
 set -u
-export LC_ALL=C  # printf ondalık ayırıcısı
+export LC_ALL=C  # printf decimal separator
 out=${1:-benchmarks/results/06}
 mkdir -p "$out"
 for s in build check test; do

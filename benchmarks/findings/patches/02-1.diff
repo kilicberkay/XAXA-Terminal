@@ -6,7 +6,7 @@ index 7e02947..1425a69 100644
      let log_id = id.clone();
      let reader_handle = handle.clone();
      let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
-+    // Sınırlı kuyruk: webview'e gönderim gerilerse okuyucu bloklanır, PTY dolar ve kabuk yavaşlar (geri basınç).
++    // Bounded queue: if sending to the webview lags, the reader blocks, the PTY fills and the shell slows down (backpressure).
 +    let (chunk_tx, chunk_rx) = std::sync::mpsc::sync_channel::<Vec<u8>>(64);
      std::thread::spawn(move || {
          let mut buf = vec![0u8; 64 * 1024];
@@ -19,7 +19,7 @@ index 7e02947..1425a69 100644
 -                        .send(InvokeResponseBody::Raw(buf[..n].to_vec()))
 -                        .is_err()
 -                    {
--                        // Webview kanalı kapandı: kabuk sahipsiz çalışmasın; waiter `finished` çağırır.
+-                        // Webview channel closed: do not leave the shell running orphaned; the waiter calls `finished`.
 -                        reader_handle.close();
 -                        break;
 -                    }
@@ -30,13 +30,13 @@ index 7e02947..1425a69 100644
 +            }
 +        }
 +    });
-+    // PTY okumaları çoğunlukla <1 KiB döner; her biri ayrı IPC mesajı (webview eval) olmasın diye
-+    // SSH okuyucusundaki gibi 8 ms / 64 KiB'lik paketlerde gönderilir.
++    // PTY reads mostly return <1 KiB; so that each one is not a separate IPC message (webview eval),
++    // they are sent in 8 ms / 64 KiB batches, as in the SSH reader.
 +    std::thread::spawn(move || {
 +        while let Some(chunk) = coalesce(&chunk_rx, FLUSH_MAX_BYTES, FLUSH_INTERVAL) {
 +            crate::session_log::tee(&log_id, &chunk);
 +            if on_data.send(InvokeResponseBody::Raw(chunk)).is_err() {
-+                // Webview kanalı kapandı: kabuk sahipsiz çalışmasın; waiter `finished` çağırır.
++                // Webview channel closed: do not leave the shell running orphaned; the waiter calls `finished`.
 +                reader_handle.close();
 +                break;
              }
@@ -49,8 +49,8 @@ index 7e02947..1425a69 100644
 +const FLUSH_INTERVAL: std::time::Duration = std::time::Duration::from_millis(8);
 +const FLUSH_MAX_BYTES: usize = 64 * 1024;
 +
-+/// İlk parçayı bekler, sonra `window` dolana ya da `max` bayta ulaşana kadar gelenleri ekler.
-+/// Kanal kapanmış ve boşsa `None`.
++/// Waits for the first chunk, then appends what arrives until `window` elapses or `max` bytes is reached.
++/// `None` if the channel is closed and empty.
 +fn coalesce(
 +    rx: &std::sync::mpsc::Receiver<Vec<u8>>,
 +    max: usize,
@@ -79,15 +79,15 @@ index 7e02947..1425a69 100644
 +        for _ in 0..5 {
 +            tx.send(vec![1; 100]).unwrap();
 +        }
-+        // Pencere içinde gelenler tek pakette
++        // Chunks that arrive within the window go in a single batch
 +        assert_eq!(coalesce(&rx, 1000, Duration::from_millis(50)).unwrap().len(), 500);
-+        // Üst sınıra ulaşınca beklemeden döner; kalan sonraki pakete kalır
++        // Returns without waiting once the cap is reached; the rest goes to the next batch
 +        for _ in 0..3 {
 +            tx.send(vec![2; 400]).unwrap();
 +        }
 +        assert_eq!(coalesce(&rx, 500, Duration::from_secs(10)).unwrap().len(), 800);
 +        assert_eq!(coalesce(&rx, 500, Duration::from_millis(1)).unwrap().len(), 400);
-+        // Gönderen kapanınca kalan veri yine teslim edilir, sonra None
++        // When the sender closes, the remaining data is still delivered, then None
 +        tx.send(vec![3; 7]).unwrap();
 +        drop(tx);
 +        assert_eq!(coalesce(&rx, 500, Duration::from_millis(50)).unwrap(), vec![3; 7]);

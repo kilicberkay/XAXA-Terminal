@@ -7,7 +7,7 @@ index e425786..956c89a 100644
                  }
              };
 -            st.persist_parts();
-+            // Kayıt değişmediyse diske (tokio işçisinde eşzamanlı) her dosya için yeniden yazılmaz.
++            // If the record has not changed, it is not rewritten to disk (synchronous on a tokio worker) for every file.
 +            if saved.is_some() {
 +                st.persist_parts();
 +            }
@@ -19,7 +19,7 @@ index e425786..956c89a 100644
                  }
              };
 -            st.persist_parts();
-+            // Kayıt değişmediyse diske (tokio işçisinde eşzamanlı) her dosya için yeniden yazılmaz.
++            // If the record has not changed, it is not rewritten to disk (synchronous on a tokio worker) for every file.
 +            if saved.is_some() {
 +                st.persist_parts();
 +            }

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Yerel dil sözlüklerinin JavaScriptCore'da (Tauri/Linux motoru) ayrıştırma+çalıştırma maliyeti.
-A: 10 dil (bugünkü eager glob), B: yalnız en + tr (tembel yükleme sonrası açılış). Her koşu ayrı jsc süreci;
-dosya içinde preciseTime ile ölçülür (süreç açılışı hariç değil, kaynak yükleme dahil: jsc dosyayı okur+ayrıştırır).
-Kullanım: python3 benchmarks/frontend/locale-jsc.py <çıktı.json>  (worktree kökünden, flock altında)"""
+"""Parse+run cost of the locale dictionaries in JavaScriptCore (the Tauri/Linux engine).
+A: 10 languages (today's eager glob), B: only en + tr (startup after lazy loading). Each run is a separate jsc process;
+timed inside the file with preciseTime (process start is not excluded; source loading is included: jsc reads+parses the file).
+Usage: python3 benchmarks/frontend/locale-jsc.py <out.json>  (from the worktree root, under flock)"""
 import json, os, statistics, subprocess, sys, tempfile, time
 
 JSC = "/usr/lib/webkit2gtk-4.1/jsc"
@@ -13,7 +13,7 @@ def module_src(langs):
         for f in sorted(os.listdir(f"{root}/{l}")):
             d = json.load(open(f"{root}/{l}/{f}", encoding="utf8"))
             parts.append(f'["{l}",{json.dumps(d, ensure_ascii=False, separators=(",", ":"))}]')
-    # i18n.svelte.ts içindeki birleştirme döngüsünün aynısı
+    # Same as the merge loop in i18n.svelte.ts
     return ("var t0=preciseTime();var files=[" + ",".join(parts) + "];var dicts={};"
             "for(var [l,d] of files){dicts[l]={...dicts[l],...d};}"
             "print(JSON.stringify({ms:(preciseTime()-t0)*1000,langs:Object.keys(dicts).length}));")

@@ -6,8 +6,8 @@ index 06e7b94..035978b 100644
      current: &'a str,
  }
  
-+/// Veri bağlantısı OP_TIMEOUT boyunca ilerlemezse hata döner: takılan aktarım oturum kilidini
-+/// (aynı bağlantıdaki listeleme ve diğer komutlar onu bekler) süresiz tutmasın.
++/// Returns an error if the data connection makes no progress for OP_TIMEOUT: so that a stuck transfer does not hold the session lock
++/// (listing and other commands on the same connection wait for it) indefinitely.
 +async fn stalled<T>(f: impl Future<Output = std::io::Result<T>>) -> std::io::Result<T> {
 +    tokio::time::timeout(OP_TIMEOUT, f)
 +        .await

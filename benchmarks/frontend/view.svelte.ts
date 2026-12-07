@@ -1,8 +1,8 @@
-// FilePane `entries` + `view` türetiminin kopyası: $state (derin vekil) ve $state.raw karşılaştırması.
+// A copy of the FilePane `entries` + `view` derivation: $state (deep proxy) vs $state.raw comparison.
 export interface E { name: string; path: string; kind: "dir" | "file"; size: number; mtime: number | null; perms: number | null }
 
 export function makeModel(raw: boolean) {
-  // FilePane gibi: dizi değişkene bütün olarak atanır
+  // As in FilePane: the array is assigned to the variable as a whole
   let deep = $state<E[]>([]);
   let flat = $state.raw<E[]>([]);
   const entries = () => (raw ? flat : deep);

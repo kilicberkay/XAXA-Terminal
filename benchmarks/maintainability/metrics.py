@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Sürdürülebilirlik metrikleri (yalnız stdlib). Kullanım: python3 -I metrics.py <depo-kökü> <çıktı.json>"""
+"""Maintainability metrics (stdlib only). Usage: python3 -I metrics.py <repo-root> <out.json>"""
 import json, os, re, sys
 from collections import defaultdict
 
@@ -17,7 +17,7 @@ def is_test(p):
     return ".test." in p or p.endswith(("test-utils.ts", "test-setup.ts", "terminal-fakes.ts"))
 
 def rust_prod_lines(text):
-    # #[cfg(test)] mod tests { ... } bloklarını çıkar
+    # #[cfg(test)] mod tests { ... } blocks
     lines = text.split("\n")
     keep, i = [], 0
     while i < len(lines):
@@ -51,7 +51,7 @@ for p in files((".rs", ".ts", ".svelte")):
     n = nonblank(ls)
     metrics["files"][rel] = {"kind": kind, "lines": n}
     totals[kind][0] += 1; totals[kind][1] += n
-    # Fonksiyon uzunluğu: imza satırından eşleşen kapanış parantezine kadar (yaklaşık)
+    # Function length: from the signature line to the matching closing brace (approximate)
     if kind == "test":
         continue
     sig = re.compile(r"^\s*(pub(\([^)]*\))?\s+)?(async\s+)?fn\s+(\w+)") if kind == "rust" else \
@@ -92,7 +92,7 @@ for lang in sorted(os.listdir(loc)):
 en = keys["en"]
 metrics["locale_parity"] = {l: {"missing": sorted(en - k), "extra": sorted(k - en), "count": len(k)} for l, k in keys.items()}
 
-# Anahtar kullanımı: tam literal eşleşme; yoksa dinamik önek eşleşmesi
+# Key usage: exact literal match; otherwise dynamic prefix match
 corpus = ""
 for p in list(files((".rs", ".ts", ".svelte"))) + [os.path.join(root, "index.html")]:
     rel = os.path.relpath(p, root)
@@ -106,7 +106,7 @@ unused, dynamic = [], []
 for k in sorted(en):
     if re.search(r'["\'`]' + re.escape(k) + r'["\'`]', corpus):
         continue
-    # çoğul/son ek: "x.y" + suffix
+    # plural/suffix: "x.y" + suffix
     if any(k.startswith(p) for p in prefixes):
         dynamic.append(k); continue
     unused.append(k)

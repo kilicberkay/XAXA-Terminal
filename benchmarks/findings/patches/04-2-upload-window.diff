@@ -6,8 +6,8 @@ diff --git a/src-tauri/src/sftp.rs b/src-tauri/src/sftp.rs
                      max_write_packet_len: 262_144,
                      max_concurrent_reads: 32,
 -                    max_concurrent_writes: 8,
-+                    // Deneysel: 8 x 256 KiB sunucunun 2 MiB kanal penceresini tam dolduramıyor (20 ms RTT'de
-+                    // yükleme %20 yavaş); 16 ile yerelde 10 MiB yüklemeye ~40 ms durma ekleniyor (04-transfer.md).
++                    // Experimental: 8 x 256 KiB cannot fill the server's 2 MiB channel window (at 20 ms RTT
++                    // upload is 20% slower); with 16, a stall of ~40 ms is added to a 10 MiB local upload (04-transfer.md).
 +                    max_concurrent_writes: 16,
                      request_timeout_secs: 60,
                  },

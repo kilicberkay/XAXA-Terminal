@@ -6,8 +6,8 @@ index e425786..655beae 100644
      Ok(())
  }
  
-+/// Parçanın izin, sahip ve zamanı tek SETSTAT ile (dosya başına bir tur yerine üç); sunucu birleşik isteği
-+/// reddederse her öznitelik eskisi gibi ayrı ayrı denenir. Hiçbiri aktarımı düşürmez (Windows/FAT sunucular).
++/// The part's permissions, owner and time in a single SETSTAT (instead of three round trips per file); if the server rejects the combined
++/// request, each attribute is tried separately as before. None of them fails the transfer (Windows/FAT servers).
 +async fn set_part_attrs(s: &SftpSession, part: &str, meta: &TargetMeta, mtime: Option<u32>) {
 +    let all = FileAttributes {
 +        permissions: meta.perms,
@@ -48,7 +48,7 @@ index e425786..655beae 100644
 +    }
 +}
 +
- // ---------- aktarımlar ----------
+ // ---------- transfers ----------
  
  #[derive(Serialize, Clone)]
 @@ -1886,33 +1928,7 @@ pub async fn sftp_upload(
