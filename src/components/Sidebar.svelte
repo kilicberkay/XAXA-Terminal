@@ -881,7 +881,7 @@
 
 {#if drag}
   <div
-    class="pointer-events-none fixed z-50 rounded-md bg-primary-600 px-2 py-0.5 text-[11px] font-medium text-white shadow-lg {isRtl()
+    class="pointer-events-none fixed z-50 rounded-md bg-primary-500 px-2 py-0.5 text-[11px] font-medium text-on-accent shadow-lg {isRtl()
       ? '-translate-x-full'
       : ''}"
     style="left: {drag.x + (isRtl() ? -12 : 12)}px; top: {drag.y + 12}px"

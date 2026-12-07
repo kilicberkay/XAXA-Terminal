@@ -90,15 +90,14 @@
     <div class="card w-full max-w-sm overflow-hidden shadow-xl">
       <div class="p-6">
         <div class="mb-5 flex flex-col items-center gap-2.5 text-center">
-          <span
-            class="grid size-10 place-items-center rounded-xl border border-line bg-wash text-primary-700 dark:text-primary-400"
-          >
-            <Icon name={setup ? "shield" : "lock"} size={18} />
-          </span>
+          <!-- Brand opening motion: chevrons slide in, the cursor blinks twice in the channel, then the static mark -->
+          <svg class="brand-mark size-12" viewBox="0 0 1024 1024" role="img" aria-label="XAXA Terminal">
+            <rect width="1024" height="1024" rx="229.07" fill="#0E0E12" />
+            <path class="l" fill="#FFFFFF" d="M204.8 204.8 L361.35 204.8 L487.42 461.89 L487.42 562.11 L361.35 819.2 L204.8 819.2 L355.45 512 Z" />
+            <path class="r" fill="#F74A87" d="M819.2 204.8 L662.65 204.8 L536.58 461.89 L536.58 562.11 L662.65 819.2 L819.2 819.2 L668.55 512 Z" />
+            <rect class="c" x="499" y="430" width="26" height="164" fill="#F74A87" />
+          </svg>
           <div>
-            <p lang="en" class="text-[11px] font-medium tracking-[0.16em] text-muted uppercase">
-              XAXA Terminal
-            </p>
             <h1 id="lock-title" class="mt-0.5 text-lg font-semibold tracking-tight text-fg-strong">
               {t(setup ? "lock.titleSetup" : app.vault === "locked" ? "lock.titleLocked" : "lock.titleOpening")}
             </h1>
@@ -175,3 +174,48 @@
   </div>
   <ResetVaultDialog bind:open={resetOpen} />
 </dialog>
+
+<style>
+  /* Logo motion from the brand book: 320 ms standard easing, 530 ms blink, never loops */
+  .brand-mark {
+    overflow: hidden;
+  }
+  .brand-mark .l {
+    animation: brand-in-l 320ms cubic-bezier(0.2, 0, 0, 1) both;
+  }
+  .brand-mark .r {
+    animation: brand-in-r 320ms cubic-bezier(0.2, 0, 0, 1) both;
+  }
+  .brand-mark .c {
+    opacity: 0;
+    animation: brand-blink 1060ms steps(1, end) 420ms 2 both;
+  }
+  @keyframes brand-in-l {
+    from {
+      transform: translateX(-560px);
+      opacity: 0;
+    }
+  }
+  @keyframes brand-in-r {
+    from {
+      transform: translateX(560px);
+      opacity: 0;
+    }
+  }
+  @keyframes brand-blink {
+    0% {
+      opacity: 1;
+    }
+    50%,
+    100% {
+      opacity: 0;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .brand-mark .l,
+    .brand-mark .r,
+    .brand-mark .c {
+      animation: none;
+    }
+  }
+</style>

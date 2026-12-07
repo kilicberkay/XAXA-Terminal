@@ -6,15 +6,15 @@
   "dnd.moveTitle": "Taşı",
   "dnd.moveTarget": "Hedef klasör",
   "dnd.move": "Taşı",
-  "dnd.moveInvalid": "Mutlak bir klasör yolu girin (/ ile başlayan).",
+  "dnd.moveInvalid": "Mutlak bir klasör yolu gir (/ ile başlayan).",
   "dnd.moveIntoSelf": "Klasör kendi içine taşınamaz.",
   "dnd.moveExists": "{name} hedef klasörde zaten var; atlandı.",
   "dnd.showLocal": "Yerel paneli göster",
-  "dnd.showLocalTitle": "Yerel ve uzak dosyalar yan yana (aktarmak için sürükleyin)",
+  "dnd.showLocalTitle": "Yerel ve uzak dosyalar yan yana (aktarmak için sürükle)",
   "dnd.desktopPrepare": "Masaüstüne sürüklemek için hazırla",
   "dnd.desktopPreparing": "Dosyalar sürükleme için indiriliyor…",
   "dnd.desktopDrag": "Dosyaları masaüstüne sürükle",
-  "dnd.desktopFailed": "Hazırlama tamamlanamadı. Aktarım kuyruğunu kontrol edin.",
+  "dnd.desktopFailed": "Hazırlama tamamlanamadı. Aktarım kuyruğunu kontrol et.",
   "dnd.desktopHide": "Sürükleme çubuğunu gizle",
-  "dnd.desktopHold": "Öğeler hazırlanıyor. Fare tuşunu pencere kenarında basılı tutun."
+  "dnd.desktopHold": "Öğeler hazırlanıyor. Fare tuşunu pencere kenarında basılı tut."
 }

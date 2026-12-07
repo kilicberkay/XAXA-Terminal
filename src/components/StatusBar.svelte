@@ -16,7 +16,7 @@
   </span>
 
   {#if app.multiExec}
-    <div class="flex items-center gap-2 rounded bg-primary-700 py-0.5 pe-0.5 ps-2 font-medium text-white" role="status">
+    <div class="flex items-center gap-2 rounded bg-primary-500 py-0.5 pe-0.5 ps-2 font-medium text-on-accent" role="status">
       <Icon name="broadcast" size={13} />
       {t("status.multiExecOn", { count: joinedCount() })}
       <button

@@ -114,13 +114,13 @@ describe("TerminalPane — input and output", () => {
     await waitFor(() => expect(ui.dark).toBe(false));
     const { term } = await mountLocal();
     const theme = () => term.options.theme as { foreground: string };
-    expect(theme().foreground).toBe("#e4e4e7");
+    expect(theme().foreground).toBe("#F4F4F6");
     expect(document.querySelector(".bg-term-bg")?.classList.contains("dark")).toBe(true);
     // The background is re-read with the theme (a shade lighter in light, in CSS)
     const bg = vi.spyOn(CSSStyleDeclaration.prototype, "getPropertyValue");
     settings.theme = "dark";
     await waitFor(() => expect(bg).toHaveBeenCalledWith("--term-bg"));
-    expect(theme().foreground).toBe("#e4e4e7");
+    expect(theme().foreground).toBe("#F4F4F6");
     bg.mockRestore();
   });
 

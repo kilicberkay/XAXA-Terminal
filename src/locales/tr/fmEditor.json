@@ -25,7 +25,7 @@
   "fmEditor.extOpened": "Açıldı",
   "fmEditor.extListLabel": "Harici editörde açık dosyalar",
   "fmEditor.extTitle": "Harici editör",
-  "fmEditor.extHelp": "Editörde kaydettiğiniz değişiklikler sunucuya otomatik yüklenir.",
+  "fmEditor.extHelp": "Editörde kaydettiğin değişiklikler sunucuya otomatik yüklenir.",
   "fmEditor.extStopLabel": "{name} izlemesini durdur",
   "fmEditor.extStopTitle": "İzlemeyi durdur ve geçici dosyayı sil",
   "fmEditor.extStop": "Durdur",
@@ -53,8 +53,8 @@
   "fmEditor.reviewCopied": "Kopyalandı",
   "fmEditor.reviewDiscardTitle": "Sunucuya kaydetmeden yerel taslağı sil",
   "fmEditor.reviewNoChanges": "Henüz değişiklik algılanmadı",
-  "fmEditor.conflict": "Dosya siz açtıktan sonra sunucuda değişti. Yeniden yükle veya üzerine yaz?",
+  "fmEditor.conflict": "Dosyayı sen açtıktan sonra sunucuda değişti. Yeniden yükle veya üzerine yaz?",
   "fmEditor.reload": "Yeniden yükle",
   "fmEditor.overwrite": "Üzerine yaz",
-  "fmEditor.keptUnsaved": "{path} düzenlenirken bağlantı koptu. Kaydedilmemiş değişiklikleriniz saklandı; yeniden bağlanınca düzenleyici tekrar açılır."
+  "fmEditor.keptUnsaved": "{path} düzenlenirken bağlantı koptu. Kaydedilmemiş değişikliklerin saklandı; yeniden bağlanınca düzenleyici tekrar açılır."
 }

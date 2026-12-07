@@ -631,7 +631,7 @@
           {#if localSelectedCount > 0}
             <span
               aria-hidden="true"
-              class="absolute -end-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-primary-500 px-1 text-[10px] font-medium text-white tabular-nums"
+              class="absolute -end-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-primary-500 px-1 text-[10px] font-medium text-on-accent tabular-nums"
             >{localSelectedCount}</span>
           {/if}
         </button>
@@ -647,7 +647,7 @@
           {#if remoteSelectedCount > 0}
             <span
               aria-hidden="true"
-              class="absolute -end-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-primary-500 px-1 text-[10px] font-medium text-white tabular-nums"
+              class="absolute -end-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-primary-500 px-1 text-[10px] font-medium text-on-accent tabular-nums"
             >{remoteSelectedCount}</span>
           {/if}
         </button>

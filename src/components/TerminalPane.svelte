@@ -93,27 +93,28 @@
     const fam = /\s/.test(custom) && !/["',]/.test(custom) ? `"${custom}"` : custom;
     return `${fam}, ${BASE_FONT}`;
   }
-  // The terminal surface follows the app theme: 16 readable colors per theme
+  // XAXA Dark (xaxa-brand/tokens/terminal-theme.json); the background comes from --term-bg
   const DARK: ITheme = {
-    foreground: "#e4e4e7",
-    black: "#27272a",
-    red: "#f87171",
-    green: "#4ade80",
-    yellow: "#facc15",
-    blue: "#60a5fa",
-    magenta: "#f472b6",
-    cyan: "#22d3ee",
-    white: "#d4d4d8",
-    brightBlack: "#71717a",
-    brightRed: "#fca5a5",
-    brightGreen: "#86efac",
-    brightYellow: "#fde047",
-    brightBlue: "#93c5fd",
-    brightMagenta: "#f9a8d4",
-    brightCyan: "#67e8f9",
-    brightWhite: "#fafafa",
-    cursor: "#ff6fa1",
-    selectionBackground: "rgba(247, 74, 135, 0.35)",
+    foreground: "#F4F4F6",
+    black: "#17171D",
+    red: "#FF7A66",
+    green: "#3DC27A",
+    yellow: "#F2B33D",
+    blue: "#7AA7FF",
+    magenta: "#F74A87",
+    cyan: "#5CC8D6",
+    white: "#DCDCE0",
+    brightBlack: "#6B6B74",
+    brightRed: "#FF9A8A",
+    brightGreen: "#6FD89A",
+    brightYellow: "#F7C96A",
+    brightBlue: "#A3C2FF",
+    brightMagenta: "#FF9BBD",
+    brightCyan: "#8ADCE6",
+    brightWhite: "#FFFFFF",
+    cursor: "#F74A87",
+    selectionBackground: "#531028",
+    selectionForeground: "#FFFFFF",
     scrollbarSliderBackground: "rgba(255, 255, 255, 0.12)",
     scrollbarSliderHoverBackground: "rgba(255, 255, 255, 0.22)",
     scrollbarSliderActiveBackground: "rgba(255, 255, 255, 0.3)",
@@ -241,7 +242,7 @@
       return { ...SCHEMES[settings.terminalScheme] };
     }
     // The pane is always dark (.dark): the background is read from the pane's own scope
-    const bg = (root && getComputedStyle(root).getPropertyValue("--term-bg").trim()) || "#09090b";
+    const bg = (root && getComputedStyle(root).getPropertyValue("--term-bg").trim()) || "#0E0E12";
     return { ...DARK, background: bg, cursorAccent: bg };
   }
 
