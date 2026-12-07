@@ -1,10 +1,10 @@
 @import "tailwindcss";
-/* Geist ve Geist Mono (OFL-1.1) uygulamayla paketlenir: font CDN yok */
+/* Geist and Geist Mono (OFL-1.1) are bundled with the app: no font CDN */
 @import "@fontsource-variable/geist";
 @import "@fontsource-variable/geist-mono";
 @import "@xterm/xterm/css/xterm.css";
 
-/* Tema xaxa-panel'den (resources/css/app.css + theme.css) alındı: aynı token adları, aynı primary skalası. */
+/* Theme taken from xaxa-panel (resources/css/app.css + theme.css): same token names, same primary scale. */
 @custom-variant dark (&:where(.dark, .dark *));
 
 @theme {
@@ -26,7 +26,7 @@
   --ease-smooth: cubic-bezier(0.2, 0.7, 0.2, 1);
 }
 
-/* Token'lar: iki tema için tek utility (text-muted, bg-surface, border-line, …) */
+/* Tokens: one utility for both themes (text-muted, bg-surface, border-line, …) */
 @theme inline {
   --color-fg: var(--fg);
   --color-fg-strong: var(--fg-strong);
@@ -72,7 +72,7 @@
     --warning: var(--color-amber-700);
     --success: var(--color-emerald-700);
     --surface: var(--color-white);
-    /* Menü, toast, açılır yüzeyler: koyu temada surface'tan bir kademe açık */
+    /* Menus, toasts, popups: one step lighter than surface in the dark theme */
     --raised: var(--color-white);
     --line: var(--color-zinc-200);
     --line-2: var(--color-zinc-100);
@@ -93,7 +93,7 @@
     --field-border: var(--color-zinc-300);
     --field-border-hover: var(--color-zinc-400);
     --field-shadow: 0 1px 2px rgb(24 24 27 / 0.05);
-    /* zinc-500: beyaz üzerinde 4.8:1 */
+    /* zinc-500: 4.8:1 on white */
     --placeholder: var(--color-zinc-500);
     --control-border: var(--color-zinc-300);
     --control-border-hover: var(--color-zinc-400);
@@ -147,7 +147,7 @@
     --warn-soft: color-mix(in oklab, var(--color-amber-500) 10%, transparent);
 
     --row-stripe: rgb(255 255 255 / 0.025);
-    /* Alan zemini surface'tan hafif açık: koyu panelde çukur değil, belirgin bir kutu */
+    /* Field background slightly lighter than surface: a distinct box on a dark panel, not a pit */
     --field-bg: #1e1e21;
     --field-fg: #f4f4f5;
     --field-border: rgb(255 255 255 / 0.1);
@@ -165,7 +165,7 @@
     --btn-bg-hover: rgb(255 255 255 / 0.08);
     --btn-border: rgb(255 255 255 / 0.1);
     --btn-border-hover: rgb(255 255 255 / 0.16);
-    /* Beyaz metinle AA (≥4.5:1) kalan en açık ton */
+    /* Lightest shade that stays AA (≥4.5:1) with white text */
     --btn-primary-hover: color-mix(in oklab, var(--color-primary-700), var(--color-primary-600) 45%);
     --shadow-pop: 0 12px 32px -8px rgb(0 0 0 / 0.65), 0 2px 8px -2px rgb(0 0 0 / 0.5);
     --scrollbar: rgb(255 255 255 / 0.14);
@@ -174,7 +174,7 @@
     --icon-x: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23a1a1aa' stroke-width='2.5' stroke-linecap='round'%3E%3Cpath d='M18 6 6 18M6 6l12 12'/%3E%3C/svg%3E");
   }
 
-  /* Açık temada terminal bölmesi koyu kalır ama bir ton açık: iki tema ayırt edilir */
+  /* In the light theme the terminal pane stays dark but one shade lighter: the two themes are distinguishable */
   :root:not(.dark) .dark {
     --term-bg: #1f1f23;
   }
@@ -200,7 +200,7 @@
     scrollbar-width: thin;
     scrollbar-color: var(--scrollbar) transparent;
   }
-  /* scrollbar-color desteklemeyen WebKit (Linux WebKitGTK) için */
+  /* For WebKit without scrollbar-color (Linux WebKitGTK) */
   ::-webkit-scrollbar {
     width: 10px;
     height: 10px;
@@ -228,7 +228,7 @@
     accent-color: var(--primary-strong);
   }
 
-  /* Form kontrolleri: yerel GTK/Windows görünümü yerine iki temada aynı çizim */
+  /* Form controls: the same drawing in both themes instead of the native GTK/Windows look */
   input[type="checkbox"],
   input[type="radio"] {
     appearance: none;
@@ -253,7 +253,7 @@
   input[type="radio"] {
     border-radius: 999px;
   }
-  /* İşaret: SVG maske, her ölçekte keskin; renk currentColor */
+  /* Check mark: SVG mask, sharp at any scale; color is currentColor */
   input[type="checkbox"]::before,
   input[type="radio"]::before {
     content: "";
@@ -311,7 +311,7 @@
     opacity: 0.5;
   }
 
-  /* Anahtar (switch): <input type="checkbox" class="switch" role="switch"> — 30×18, başparmak 14 */
+  /* Switch: <input type="checkbox" class="switch" role="switch"> — 30×18, thumb 14 */
   input[type="checkbox"].switch {
     width: 1.875rem;
     height: 1.125rem;
@@ -350,7 +350,7 @@
     transform: translateX(-0.75rem);
   }
 
-  /* Select: yerel ok yerine tema uyumlu chevron */
+  /* Select: theme-matching chevron instead of the native arrow */
   select {
     appearance: none;
     -webkit-appearance: none;
@@ -368,7 +368,7 @@
     cursor: not-allowed;
   }
 
-  /* Arama alanındaki yerel temizle düğmesi: tema uyumlu x */
+  /* Native clear button in search fields: theme-matching x */
   input[type="search"]::-webkit-search-cancel-button {
     -webkit-appearance: none;
     width: 0.75rem;
@@ -448,10 +448,10 @@
   }
 }
 
-/* Ortak bileşen sınıfları: tüm ekranlar bunları kullanır, renkleri elle tekrar yazmaz.
-   Boyutlar: varsayılan 32px (h-8), -sm 28px, -xs 24px. Utility sınıfları bunları ezer. */
+/* Shared component classes: all screens use these and don't repeat colors by hand.
+   Sizes: default 32px (h-8), -sm 28px, -xs 24px. Utility classes override them. */
 @layer components {
-  /* Düğmeler */
+  /* Buttons */
   .btn {
     @apply inline-flex h-8 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg border px-3 text-sm font-medium whitespace-nowrap select-none active:scale-[0.98];
     border-color: var(--btn-border);
@@ -520,7 +520,7 @@
     @apply bg-accent-soft text-link;
   }
 
-  /* Alanlar */
+  /* Fields */
   .field,
   .textarea {
     @apply w-full rounded-lg border px-2.5 text-sm outline-none;
@@ -572,7 +572,7 @@
     @apply mt-1.5 text-xs leading-4 text-danger;
   }
 
-  /* Satır içi onay: <label class="check"><input type="checkbox"> Metin</label> */
+  /* Inline checkbox: <label class="check"><input type="checkbox"> Text</label> */
   .check {
     @apply inline-flex cursor-pointer items-center gap-2 text-sm text-fg-2 select-none;
   }
@@ -587,7 +587,7 @@
   }
 
   /* Segmented control: <div class="segmented" role="radiogroup"><button class="segment" aria-checked|aria-pressed>
-     ya da <label class="segment"><input type="radio" class="sr-only"> Metin</label> */
+     or <label class="segment"><input type="radio" class="sr-only"> Text</label> */
   .segmented {
     @apply inline-flex h-8 items-center gap-0.5 rounded-lg border border-line bg-wash p-0.5;
   }
@@ -622,15 +622,15 @@
     box-shadow: inset 0 -1px 0 var(--line);
   }
 
-  /* Bölüm başlığı (BÜYÜK, küçük punto) */
+  /* Section heading (UPPERCASE, small type) */
   .eyebrow {
     @apply text-[11px] font-semibold tracking-wider text-muted uppercase;
   }
-  /* Boş / yükleniyor / hata durumları için ortak blok */
+  /* Shared block for empty / loading / error states */
   .empty {
     @apply flex flex-col items-center justify-center gap-2 px-4 py-8 text-center text-xs text-muted;
   }
-  /* Görünüm üst araç çubuğu (36px) ve dikey ayırıcı */
+  /* View top toolbar (36px) and vertical divider */
   .toolbar {
     @apply flex h-9 shrink-0 items-center gap-1 border-b border-line bg-surface px-1.5;
   }
@@ -638,7 +638,7 @@
     @apply mx-1 h-4 w-px shrink-0 bg-line;
   }
 
-  /* Tablo: <table class="table"> (yoğun: table-dense); satır seçimi aria-selected="true" */
+  /* Table: <table class="table"> (dense: table-dense); row selection aria-selected="true" */
   .table {
     @apply w-full border-collapse text-sm;
   }
@@ -666,7 +666,7 @@
     @apply px-2 py-1;
   }
 
-  /* Bağlam menüsü / açılır yüzey: <div class="menu" role="menu"><button class="menu-item" role="menuitem"> */
+  /* Context menu / popup surface: <div class="menu" role="menu"><button class="menu-item" role="menuitem"> */
   .menu {
     @apply min-w-44 rounded-lg border border-line p-1 text-sm;
     background-color: var(--raised);
@@ -710,7 +710,7 @@
     animation: toast-in 180ms var(--ease-smooth);
   }
 
-  /* Modal (<dialog class="modal">): kısa, sakin giriş */
+  /* Modal (<dialog class="modal">): short, calm entrance */
   .modal {
     box-shadow: var(--shadow-pop);
   }
@@ -758,8 +758,8 @@
   }
 }
 
-/* Dalgalı tema geçişi (lib/theme-reveal.ts, xaxa-panel'den): eski görünüm altta sabit kalır,
-   yeni görünüm düğmeden dalgalı kenarla açılır; elemanların kendi renk geçişleri bu sırada durdurulur. */
+/* Wavy theme transition (lib/theme-reveal.ts, from xaxa-panel): the old view stays fixed below,
+   the new view opens from the button with a wavy edge; elements' own color transitions are paused meanwhile. */
 html.theme-reveal::view-transition-old(root),
 html.theme-reveal::view-transition-new(root) {
   animation: none;
@@ -772,7 +772,7 @@ html.theme-reveal *::after {
   transition: none !important;
 }
 
-/* xterm.css görünüm alanını #000 boyar; dolgu ve kaydırma şeridi terminal zeminiyle aynı olsun (açık temada siyah kalıyordu) */
+/* xterm.css paints the viewport #000; make the padding and scrollbar match the terminal background (it stayed black in the light theme) */
 .xterm .xterm-viewport {
   background-color: var(--term-bg);
 }

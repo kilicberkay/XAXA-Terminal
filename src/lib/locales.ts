@@ -1,4 +1,4 @@
-/** Desteklenen diller. Ad her zaman kendi dilinde gösterilir. */
+/** Supported languages. The name is always shown in its own language. */
 export const LOCALES = [
   { code: "en", name: "English" },
   { code: "tr", name: "Türkçe" },
@@ -15,12 +15,12 @@ export const LOCALES = [
 export type Locale = (typeof LOCALES)[number]["code"];
 export type Language = Locale | "system";
 
-/** Sağdan sola yazılan diller */
+/** Right-to-left languages */
 export const RTL: readonly Locale[] = ["ar"];
 
 export const isLocale = (v: unknown): v is Locale => LOCALES.some((l) => l.code === v);
 
-/** Tarayıcı dil listesinden ilk kullanılabilir dil: tam eşleşme (pt-BR), sonra ana dil (pt → pt-BR); yoksa İngilizce. */
+/** First available language from the browser's language list: exact match (pt-BR), then base language (pt → pt-BR); otherwise English. */
 export function detectLocale(langs: readonly string[], available: readonly Locale[] = LOCALES.map((l) => l.code)): Locale {
   for (const lang of langs) {
     const exact = available.find((c) => c.toLowerCase() === lang.toLowerCase());
