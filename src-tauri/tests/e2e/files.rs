@@ -14,6 +14,7 @@ use tokio::io::{AsyncBufReadExt, BufReader};
 enum FtpDownloadEnd {
     Success,
     Disconnect,
+    Cancel,
     Timeout,
     ServerClosed,
 }
@@ -26,13 +27,19 @@ async fn ftp_disconnect_stops_incomplete_download() {
 
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored"]
-async fn ftp_inactive_download_closes_connection_and_emits_event() {
+async fn ftp_cancel_stops_download_and_keeps_session() {
+    ftp_download_fixture(FtpDownloadEnd::Cancel).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored"]
+async fn ftp_inactive_download_times_out_and_keeps_session() {
     ftp_download_fixture(FtpDownloadEnd::Timeout).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored"]
-async fn ftp_server_close_during_download_emits_event() {
+async fn ftp_server_close_during_download_keeps_session() {
     ftp_download_fixture(FtpDownloadEnd::ServerClosed).await;
 }
 
@@ -46,63 +53,85 @@ async fn ftp_download_fixture(end: FtpDownloadEnd) {
     let control = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
     let server_port = control.local_addr().unwrap().port();
     let (started, active) = tokio::sync::oneshot::channel();
-    let server = tokio::spawn(async move {
-        let (stream, _) = control.accept().await.unwrap();
-        let (rx, mut tx) = stream.into_split();
-        tx.write_all(b"220 XAXA yerel FTP testi\r\n").await.unwrap();
-        let mut commands = BufReader::new(rx).lines();
-        let mut data_listener = None;
-        let mut started = Some(started);
-        while let Some(line) = commands.next_line().await.unwrap() {
-            let response = match line.split(' ').next().unwrap() {
-                "USER" => "331 Parola gerekli\r\n".into(),
-                "PASS" => "230 Baglandi\r\n".into(),
-                "TYPE" => "200 Tur ayarlandi\r\n".into(),
-                "SIZE" => "213 8\r\n".into(),
-                "PASV" => {
-                    let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
-                    let [high, low] = listener.local_addr().unwrap().port().to_be_bytes();
-                    data_listener = Some(listener);
-                    format!("227 Passive (127,0,0,1,{high},{low})\r\n")
-                }
-                "RETR" => {
-                    tx.write_all(b"150 Aktarim basladi\r\n").await.unwrap();
-                    let (mut data, _) = data_listener.take().unwrap().accept().await.unwrap();
-                    if end == FtpDownloadEnd::Success {
-                        data.write_all(b"tam veri").await.unwrap();
-                        data.shutdown().await.unwrap();
-                        "226 Aktarim bitti\r\n".into()
-                    } else if end == FtpDownloadEnd::ServerClosed {
-                        data.write_all(b"ilk").await.unwrap();
-                        data.shutdown().await.unwrap();
-                        tx.write_all(b"421 Hizmet kapandi\r\n").await.unwrap();
-                        return;
-                    } else {
-                        data.write_all(b"ilk").await.unwrap();
-                        started.take().unwrap().send(()).unwrap();
-                        assert_eq!(data.read(&mut [0]).await.unwrap(), 0);
-                        assert!(commands.next_line().await.unwrap().is_none());
-                        return;
+    let started = Arc::new(Mutex::new(Some(started)));
+    // Gezinme ve aktarım ayrı kontrol bağlantılarında: her bağlantı kendi görevinde karşılanır.
+    let handlers = Arc::new(Mutex::new(Vec::new()));
+    let accept = {
+        let handlers = handlers.clone();
+        tokio::spawn(async move {
+            loop {
+                let (stream, _) = control.accept().await.unwrap();
+                let started = started.clone();
+                handlers.lock().unwrap().push(tokio::spawn(async move {
+                    let (rx, mut tx) = stream.into_split();
+                    tx.write_all(b"220 XAXA yerel FTP testi\r\n").await.unwrap();
+                    let mut commands = BufReader::new(rx).lines();
+                    let mut data_listener = None;
+                    while let Some(line) = commands.next_line().await.unwrap() {
+                        let response = match line.split(' ').next().unwrap() {
+                            "USER" => "331 Parola gerekli\r\n".into(),
+                            "PASS" => "230 Baglandi\r\n".into(),
+                            "TYPE" => "200 Tur ayarlandi\r\n".into(),
+                            "SIZE" => "213 8\r\n".into(),
+                            "PASV" => {
+                                let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+                                let [high, low] =
+                                    listener.local_addr().unwrap().port().to_be_bytes();
+                                data_listener = Some(listener);
+                                format!("227 Passive (127,0,0,1,{high},{low})\r\n")
+                            }
+                            "RETR" => {
+                                tx.write_all(b"150 Aktarim basladi\r\n").await.unwrap();
+                                let (mut data, _) =
+                                    data_listener.take().unwrap().accept().await.unwrap();
+                                if end == FtpDownloadEnd::Success {
+                                    data.write_all(b"tam veri").await.unwrap();
+                                    data.shutdown().await.unwrap();
+                                    "226 Aktarim bitti\r\n".into()
+                                } else if end == FtpDownloadEnd::ServerClosed {
+                                    data.write_all(b"ilk").await.unwrap();
+                                    data.shutdown().await.unwrap();
+                                    tx.write_all(b"421 Hizmet kapandi\r\n").await.unwrap();
+                                    return;
+                                } else {
+                                    data.write_all(b"ilk").await.unwrap();
+                                    let started = started.lock().unwrap().take().unwrap();
+                                    started.send(()).unwrap();
+                                    assert_eq!(data.read(&mut [0]).await.unwrap(), 0);
+                                    assert!(commands.next_line().await.unwrap().is_none());
+                                    return;
+                                }
+                            }
+                            "STOR" => {
+                                tx.write_all(b"150 Aktarim basladi\r\n").await.unwrap();
+                                let (mut data, _) =
+                                    data_listener.take().unwrap().accept().await.unwrap();
+                                let mut bytes = Vec::new();
+                                data.read_to_end(&mut bytes).await.unwrap();
+                                assert_eq!(bytes, b"tam veri");
+                                "226 Aktarim bitti\r\n".into()
+                            }
+                            "PWD" => "257 \"/\" Guncel dizin\r\n".into(),
+                            "QUIT" => {
+                                tx.write_all(b"221 Kapatildi\r\n").await.unwrap();
+                                return;
+                            }
+                            _ => "500 Desteklenmiyor\r\n".into(),
+                        };
+                        tx.write_all(response.as_bytes()).await.unwrap();
                     }
-                }
-                "STOR" => {
-                    tx.write_all(b"150 Aktarim basladi\r\n").await.unwrap();
-                    let (mut data, _) = data_listener.take().unwrap().accept().await.unwrap();
-                    let mut bytes = Vec::new();
-                    data.read_to_end(&mut bytes).await.unwrap();
-                    assert_eq!(bytes, b"tam veri");
-                    "226 Aktarim bitti\r\n".into()
-                }
-                "PWD" => "257 \"/\" Guncel dizin\r\n".into(),
-                "QUIT" => {
-                    tx.write_all(b"221 Kapatildi\r\n").await.unwrap();
-                    return;
-                }
-                _ => "500 Desteklenmiyor\r\n".into(),
-            };
-            tx.write_all(response.as_bytes()).await.unwrap();
+                }));
+            }
+        })
+    };
+    // Kabul döngüsünü durdurur ve bağlantı görevlerindeki doğrulamaların sonucunu bekler.
+    let server = async move {
+        accept.abort();
+        let tasks: Vec<_> = handlers.lock().unwrap().drain(..).collect();
+        for task in tasks {
+            tokio::time::timeout(WAIT, task).await.unwrap().unwrap();
         }
-    });
+    };
     let request = serde_json::from_value(json!({
         "host": "127.0.0.1", "port": server_port, "protocol": "ftp",
         "username": "xaxa", "secret": "yerel-fikstur", "saveSecret": false
@@ -115,6 +144,12 @@ async fn ftp_download_fixture(end: FtpDownloadEnd) {
     let listener = app().once("ftp-closed", move |event| {
         let _ = send_close.send(event.payload().to_owned());
     });
+    // İptal kimlikle tüm bağlantılarda aranır: paralel testler aynı kimliği paylaşmasın.
+    let id = if end == FtpDownloadEnd::Cancel {
+        "ftp-iptal"
+    } else {
+        "ftp-kopma"
+    };
     let dir = tempfile::tempdir().unwrap();
     let dest = dir.path().join("hedef.txt");
     std::fs::write(&dest, b"korunacak").unwrap();
@@ -128,7 +163,8 @@ async fn ftp_download_fixture(end: FtpDownloadEnd) {
                 conn,
                 "/kaynak.txt".into(),
                 dest,
-                "ftp-kopma".into(),
+                id.into(),
+                None,
             )
             .await
         })
@@ -150,6 +186,7 @@ async fn ftp_download_fixture(end: FtpDownloadEnd) {
                 dest.to_string_lossy().into_owned(),
                 "/hedef.txt".into(),
                 "ftp-normal".into(),
+                None,
             ),
         )
         .await
@@ -161,16 +198,26 @@ async fn ftp_download_fixture(end: FtpDownloadEnd) {
         );
         ftp::ftp_disconnect(app().state(), conn).await.unwrap();
         app().unlisten(listener);
-        tokio::time::timeout(WAIT, server).await.unwrap().unwrap();
+        server.await;
         return;
     }
     if end != FtpDownloadEnd::ServerClosed {
         tokio::time::timeout(WAIT, active).await.unwrap().unwrap();
         wait_until("FTP geçici dosyaya yazıyor", || {
-            std::fs::metadata(dir.path().join("hedef.txt.xaxa-part-ftp-kopma"))
+            std::fs::metadata(dir.path().join(format!("hedef.txt.xaxa-part-{id}")))
                 .is_ok_and(|m| m.len() == 3)
         })
         .await;
+        // Aktarım ayrı bağlantıda: takılı aktarım sürerken gezinme yanıt verir.
+        assert_eq!(
+            tokio::time::timeout(
+                Duration::from_secs(5),
+                ftp::ftp_home(app().state(), conn.clone())
+            )
+            .await
+            .expect("gezinme aktarımı beklememeli"),
+            Ok("/".into())
+        );
     }
     let expected = match end {
         FtpDownloadEnd::Disconnect => {
@@ -178,6 +225,10 @@ async fn ftp_download_fixture(end: FtpDownloadEnd) {
                 .await
                 .unwrap();
             (Duration::from_secs(1), "err.ftp.notFound")
+        }
+        FtpDownloadEnd::Cancel => {
+            ftp::ftp_transfer_cancel(app().state(), id.into()).unwrap();
+            (Duration::from_secs(1), "err.sftp.cancelled")
         }
         FtpDownloadEnd::Timeout => (Duration::from_secs(35), "err.sftp.timeout"),
         _ => (WAIT, "err.ftp.notFound"),
@@ -187,24 +238,210 @@ async fn ftp_download_fixture(end: FtpDownloadEnd) {
         .expect("bekleyen FTP aktarımı bitmeli")
         .unwrap();
     assert_eq!(result, Err(expected.1.into()));
-    if end != FtpDownloadEnd::Disconnect {
-        let payload = tokio::time::timeout(WAIT, recv_close)
+    // Aktarım bağlantısının kopması ana oturumu kapatmaz: ftp-closed yayınlanmaz, gezinme sürer.
+    assert!(
+        tokio::time::timeout(Duration::from_millis(300), recv_close)
             .await
-            .unwrap()
-            .unwrap();
-        assert_eq!(
-            serde_json::from_str::<serde_json::Value>(&payload).unwrap(),
-            json!({ "connId": conn, "reason": expected.1 })
-        );
-    }
+            .is_err(),
+        "aktarım hatası ana oturumu kapatmamalı"
+    );
     app().unlisten(listener);
     assert_eq!(std::fs::read(&dest).unwrap(), b"korunacak");
     assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    let home = ftp::ftp_home(app().state(), conn.clone()).await;
+    if end == FtpDownloadEnd::Disconnect {
+        assert_eq!(home, Err("err.ftp.notFound".into()));
+    } else {
+        assert_eq!(home, Ok("/".into()));
+        ftp::ftp_disconnect(app().state(), conn).await.unwrap();
+    }
+    server.await;
+}
+
+/// Bellekteki ağaç üzerinde çalışan küçük FTP sunucusu: yol → dosya içeriği ya da klasör için None.
+type MemFs = Arc<Mutex<BTreeMap<String, Option<Vec<u8>>>>>;
+
+async fn mem_ftp_server(fs: MemFs) -> u16 {
+    let control = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+    let port = control.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        loop {
+            let (stream, _) = control.accept().await.unwrap();
+            let fs = fs.clone();
+            tokio::spawn(async move {
+                let (rx, mut tx) = stream.into_split();
+                tx.write_all(b"220 XAXA bellek FTP\r\n").await.unwrap();
+                let mut commands = BufReader::new(rx).lines();
+                let mut data_listener: Option<TcpListener> = None;
+                let mut cwd = "/".to_string();
+                while let Ok(Some(line)) = commands.next_line().await {
+                    let (cmd, arg) = line.split_once(' ').unwrap_or((&line, ""));
+                    let arg = arg.to_string();
+                    let is_dir = |p: &str| matches!(fs.lock().unwrap().get(p), Some(None));
+                    let response = match cmd {
+                        "USER" => "331 Parola\r\n".into(),
+                        "PASS" => "230 Tamam\r\n".into(),
+                        "TYPE" => "200 Tamam\r\n".into(),
+                        "PWD" => format!("257 \"{cwd}\"\r\n"),
+                        "CWD" if is_dir(&arg) => {
+                            cwd = arg;
+                            "250 Tamam\r\n".into()
+                        }
+                        "MKD" if !fs.lock().unwrap().contains_key(&arg) => {
+                            fs.lock().unwrap().insert(arg.clone(), None);
+                            format!("257 \"{arg}\"\r\n")
+                        }
+                        "SIZE" => match fs.lock().unwrap().get(&arg) {
+                            Some(Some(bytes)) => format!("213 {}\r\n", bytes.len()),
+                            _ => "550 Yok\r\n".into(),
+                        },
+                        "PASV" => {
+                            let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+                            let [high, low] = listener.local_addr().unwrap().port().to_be_bytes();
+                            data_listener = Some(listener);
+                            format!("227 Passive (127,0,0,1,{high},{low})\r\n")
+                        }
+                        "LIST" | "RETR" | "STOR" => {
+                            tx.write_all(b"150 Veri\r\n").await.unwrap();
+                            let (mut data, _) =
+                                data_listener.take().unwrap().accept().await.unwrap();
+                            if cmd == "STOR" {
+                                let mut bytes = Vec::new();
+                                data.read_to_end(&mut bytes).await.unwrap();
+                                fs.lock().unwrap().insert(arg, Some(bytes));
+                            } else {
+                                let out = if cmd == "RETR" {
+                                    fs.lock().unwrap()[&arg].clone().unwrap()
+                                } else {
+                                    let prefix = format!("{}/", arg.trim_end_matches('/'));
+                                    let mut out = String::new();
+                                    for (path, item) in fs.lock().unwrap().iter() {
+                                        let Some(name) = path.strip_prefix(&prefix) else {
+                                            continue;
+                                        };
+                                        if name.is_empty() || name.contains('/') {
+                                            continue;
+                                        }
+                                        let (mode, size) = match item {
+                                            None => ("drwxr-xr-x", 0),
+                                            Some(b) => ("-rw-r--r--", b.len()),
+                                        };
+                                        out +=
+                                            &format!("{mode} 1 u g {size} Jan 01  2024 {name}\r\n");
+                                    }
+                                    out.into_bytes()
+                                };
+                                data.write_all(&out).await.unwrap();
+                            }
+                            data.shutdown().await.unwrap();
+                            "226 Bitti\r\n".into()
+                        }
+                        "QUIT" => {
+                            let _ = tx.write_all(b"221 Gule gule\r\n").await;
+                            return;
+                        }
+                        // SITE CHMOD dahil desteklenmeyen komutlar
+                        _ => "500 Desteklenmiyor\r\n".into(),
+                    };
+                    if tx.write_all(response.as_bytes()).await.is_err() {
+                        return;
+                    }
+                }
+            });
+        }
+    });
+    port
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored"]
+async fn ftp_folder_transfers_conflicts_and_chmod() {
+    let fs: MemFs = Arc::new(Mutex::new(BTreeMap::from([("/".to_string(), None)])));
+    let port = mem_ftp_server(fs.clone()).await;
+    let request = serde_json::from_value(json!({
+        "host": "127.0.0.1", "port": port, "protocol": "ftp",
+        "username": "xaxa", "secret": "yerel-fikstur", "saveSecret": false
+    }))
+    .unwrap();
+    let conn = ftp::ftp_connect(app().clone(), app().state(), request)
+        .await
+        .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("kaynak");
+    std::fs::create_dir_all(src.join("alt")).unwrap();
+    std::fs::write(src.join("a.txt"), b"A").unwrap();
+    std::fs::write(src.join("alt/b.txt"), b"BB").unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(src.join("a.txt"), src.join("bag")).unwrap();
+    let up = |policy: Option<ftp::Conflict>| {
+        ftp::ftp_upload(
+            app().clone(),
+            app().state(),
+            conn.clone(),
+            src.to_string_lossy().into_owned(),
+            "/hedef".into(),
+            "ftp-klasor".into(),
+            policy,
+        )
+    };
+    let remote = |p: &str| fs.lock().unwrap().get(p).cloned();
+
+    // Klasör yükleme: alt klasör açılır, klasör içindeki sembolik bağ atlanır.
+    tokio::time::timeout(WAIT, up(None)).await.unwrap().unwrap();
+    assert_eq!(remote("/hedef"), Some(None));
+    assert_eq!(remote("/hedef/alt"), Some(None));
+    assert_eq!(remote("/hedef/a.txt"), Some(Some(b"A".to_vec())));
+    assert_eq!(remote("/hedef/alt/b.txt"), Some(Some(b"BB".to_vec())));
+    assert_eq!(remote("/hedef/bag"), None);
+
+    // Var olan klasöre yeniden yükleme: kural dosya başına uygulanır.
+    fs.lock()
+        .unwrap()
+        .insert("/hedef/a.txt".into(), Some(b"SUNUCU".to_vec()));
+    let skip = Some(ftp::Conflict::Skip);
+    tokio::time::timeout(WAIT, up(skip)).await.unwrap().unwrap();
+    assert_eq!(remote("/hedef/a.txt"), Some(Some(b"SUNUCU".to_vec())));
+    // Sunucu listesindeki tarih (2024) yerel dosyadan eski: "newer" üzerine yazar.
+    let newer = Some(ftp::Conflict::Newer);
+    tokio::time::timeout(WAIT, up(newer))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(remote("/hedef/a.txt"), Some(Some(b"A".to_vec())));
+
+    // Klasör indirme: ağaç aynen yerelde oluşur.
+    let dl = dir.path().join("indirilen");
+    tokio::time::timeout(
+        WAIT,
+        ftp::ftp_download(
+            app().clone(),
+            app().state(),
+            conn.clone(),
+            "/hedef".into(),
+            dl.to_string_lossy().into_owned(),
+            "ftp-indir".into(),
+            None,
+        ),
+    )
+    .await
+    .unwrap()
+    .unwrap();
     assert_eq!(
-        ftp::ftp_home(app().state(), conn).await,
-        Err("err.ftp.notFound".into())
+        local_tree(&dl),
+        BTreeMap::from([
+            ("a.txt".to_string(), Some(b"A".to_vec())),
+            ("alt".to_string(), None),
+            ("alt/b.txt".to_string(), Some(b"BB".to_vec())),
+        ])
     );
-    tokio::time::timeout(WAIT, server).await.unwrap().unwrap();
+
+    // SITE CHMOD desteklenmiyorsa anlaşılır hata; oturum açık kalır.
+    assert_eq!(
+        ftp::ftp_chmod(app().state(), conn.clone(), "/hedef/a.txt".into(), 0o644).await,
+        Err("err.ftp.chmodUnsupported".into())
+    );
+    assert!(ftp::ftp_home(app().state(), conn.clone()).await.is_ok());
+    ftp::ftp_disconnect(app().state(), conn).await.unwrap();
 }
 
 /// Yerel ağaç: göreli yol (`/` ayraçlı) → dosya içeriği ya da klasör için None.
