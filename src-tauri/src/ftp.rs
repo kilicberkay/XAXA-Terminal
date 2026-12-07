@@ -1844,7 +1844,7 @@ pub async fn ftp_connect(
         let pwd = if let Some(ref s) = req.secret {
             Zeroizing::new(s.clone())
         } else if req.profile_id.is_some() {
-            crate::ssh::stored_secret(&req.profile_id, &host, req.port, raw_user)
+            crate::ssh::stored_secret(&req.profile_id, req.protocol, &host, req.port, raw_user)
                 .await
                 .unwrap_or_else(|| Zeroizing::new(String::new()))
         } else {

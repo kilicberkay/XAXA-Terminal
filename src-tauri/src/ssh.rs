@@ -741,24 +741,12 @@ async fn blocking<T: Send + 'static>(
         .map_err(|e| e.to_string())?
 }
 
-/// FTP's entry point: never returns an SSH profile's secret (it would go out in plain text over FTP).
-/// shortcut: ftp.rs does not pass its protocol yet, so an FTPS profile's secret is not kept out of plain FTP; switch the
-/// caller to `stored_secret_if(.., |p| p == req.protocol, ..)` then.
-pub(crate) async fn stored_secret(
-    profile_id: &Option<String>,
-    host: &str,
-    port: u16,
-    username: &str,
-) -> Option<Zeroizing<String>> {
-    stored_secret_if(profile_id, |p| p != Protocol::Ssh, host, port, username).await
-}
-
 /// An error counts as "no saved secret".
 /// Security: a saved secret is returned only if it matches the profile's saved host/port/user triple and protocol
 /// (a compromised frontend must not send a saved password to another server or over another protocol).
-pub(crate) async fn stored_secret_if(
+pub(crate) async fn stored_secret(
     profile_id: &Option<String>,
-    protocol_ok: fn(Protocol) -> bool,
+    protocol: Protocol,
     host: &str,
     port: u16,
     username: &str,
@@ -768,7 +756,7 @@ pub(crate) async fn stored_secret_if(
     let username = username.to_string();
     blocking(move || {
         let p = profiles::get(&id)?;
-        if !secret_allowed(&p, protocol_ok, &host, port, &username) {
+        if !secret_allowed(&p, protocol, &host, port, &username) {
             return Ok(None);
         }
         secrets::get(&id)
@@ -780,12 +768,12 @@ pub(crate) async fn stored_secret_if(
 
 fn secret_allowed(
     p: &profiles::ProfileInput,
-    protocol_ok: fn(Protocol) -> bool,
+    protocol: Protocol,
     host: &str,
     port: u16,
     username: &str,
 ) -> bool {
-    protocol_ok(p.protocol)
+    p.protocol == protocol
         && p.host.to_lowercase() == host.to_lowercase()
         && p.port == port
         && p.username == username
@@ -1106,7 +1094,7 @@ impl Hop {
 
     async fn stored_secret(&self) -> Option<Zeroizing<String>> {
         let (id, host, user) = (&self.profile_id, &self.host, &self.username);
-        stored_secret_if(id, |p| p == Protocol::Ssh, host, self.port, user).await
+        stored_secret(id, Protocol::Ssh, host, self.port, user).await
     }
 
     /// The secret and key are prepared before the network connection. Second value: only
@@ -2309,10 +2297,9 @@ mod tests {
             "host": "Example.com", "port": 22, "username": "alice", "auth": "password", "keyPath": null
         }))
         .unwrap();
-        let ssh: fn(Protocol) -> bool = |p| p == Protocol::Ssh;
-        let not_ssh: fn(Protocol) -> bool = |p| p != Protocol::Ssh;
+        let (ssh, ftp_p, ftps) = (Protocol::Ssh, Protocol::Ftp, Protocol::Ftps);
         assert!(secret_allowed(&p, ssh, "example.com", 22, "alice"));
-        assert!(!secret_allowed(&p, not_ssh, "example.com", 22, "alice"));
+        assert!(!secret_allowed(&p, ftp_p, "example.com", 22, "alice"));
         assert!(!secret_allowed(&p, ssh, "192.0.2.10", 22, "alice"));
         assert!(!secret_allowed(&p, ssh, "example.com", 2222, "alice"));
         assert!(!secret_allowed(&p, ssh, "example.com", 22, "bob"));
@@ -2320,8 +2307,20 @@ mod tests {
             protocol: Protocol::Ftp,
             ..p
         };
-        assert!(secret_allowed(&ftp, not_ssh, "example.com", 22, "alice"));
+        assert!(secret_allowed(&ftp, ftp_p, "example.com", 22, "alice"));
         assert!(!secret_allowed(&ftp, ssh, "example.com", 22, "alice"));
+        // An FTPS profile's secret never goes out over plain FTP
+        let ftps_profile = profiles::ProfileInput {
+            protocol: ftps,
+            ..ftp
+        };
+        assert!(!secret_allowed(
+            &ftps_profile,
+            ftp_p,
+            "example.com",
+            22,
+            "alice"
+        ));
     }
 
     #[test]
