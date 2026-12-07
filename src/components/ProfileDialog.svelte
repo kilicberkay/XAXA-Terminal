@@ -16,6 +16,7 @@
   import { parsePort } from "./fm/util";
   import { isRtl, t } from "../lib/i18n.svelte";
   import { errorText, toast } from "../lib/toast.svelte";
+  import GroupPicker from "./GroupPicker.svelte";
   import Icon from "./Icon.svelte";
   import Modal from "./Modal.svelte";
   import PasswordInput from "./security/PasswordInput.svelte";
@@ -216,8 +217,6 @@
     ),
   );
   const secretLabel = $derived(t(isSsh && f.auth === "key" ? "profile.passphrase" : "profile.password"));
-
-  const groups = $derived([...new Set(app.profiles.map((p) => p.group?.trim()).filter((g) => !!g))].sort());
 
   // Backend kurallarının aynısı; son kontrol yine sunucu tarafında
   const errors = $derived({
@@ -450,10 +449,7 @@
     </div>
     <div class="col-span-3">
       <label class="label" for="pf-group">{t("profile.group")}</label>
-      <input id="pf-group" class="field" bind:value={f.group} list="pf-groups" placeholder={t("profile.optional")} />
-      <datalist id="pf-groups">
-        {#each groups as g (g)}<option value={g}></option>{/each}
-      </datalist>
+      <GroupPicker id="pf-group" bind:value={f.group} placeholder={t("profile.optional")} />
     </div>
     <div class="col-span-6">
       <label class="label" for="pf-protocol">{t("profile.protocol")}</label>

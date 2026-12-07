@@ -47,5 +47,39 @@
   "sidebar.serialPort": "Porta serial…",
   "sidebar.serialRefresh": "Atualizar lista de portas",
   "sidebar.serialTitle": "Abrir porta serial",
-  "sidebar.unfavorite": "Remover dos favoritos"
+  "sidebar.unfavorite": "Remover dos favoritos",
+  "sidebar.moveToGroup": "Mover para grupo…",
+  "sidebar.removeFromGroup": "Remover do grupo",
+  "sidebar.deleteCount": "Excluir ({count})",
+  "sidebar.deleteManyTitle": "Excluir sessões",
+  "sidebar.deleteManyConfirm": {
+    "one": "{count} sessão e a senha salva dela no cofre serão excluídas. Esta ação não pode ser desfeita.",
+    "other": "{count} sessões e as senhas salvas delas no cofre serão excluídas. Esta ação não pode ser desfeita."
+  },
+  "sidebar.deletedMany": {
+    "one": "{count} sessão excluída",
+    "other": "{count} sessões excluídas"
+  },
+  "sidebar.moved": {
+    "one": "{count} sessão movida",
+    "other": "{count} sessões movidas"
+  },
+  "sidebar.selectedCount": {
+    "one": "{count} selecionada",
+    "other": "{count} selecionadas"
+  },
+  "sidebar.clearSelection": "Limpar seleção",
+  "sidebar.moveTitle": "Mover para grupo",
+  "sidebar.moveHelp": {
+    "one": "{count} sessão será movida. Escolha “Sem grupo” para tirá-la do grupo.",
+    "other": "{count} sessões serão movidas. Escolha “Sem grupo” para tirá-las do grupo."
+  },
+  "sidebar.move": "Mover",
+  "sidebar.renameGroup": "Renomear grupo",
+  "sidebar.removeGroup": "Remover grupo",
+  "sidebar.removeGroupConfirm": "O grupo <b>{name}</b> será removido. As sessões dele não são excluídas; ficam sem grupo.",
+  "sidebar.groupName": "Nome do grupo",
+  "sidebar.groupNameRequired": "O nome do grupo é obrigatório",
+  "sidebar.groupRenamed": "Grupo renomeado para \"{name}\"",
+  "sidebar.groupRemoved": "Grupo \"{name}\" removido"
 }
