@@ -295,6 +295,11 @@
     return selection;
   }
 
+  export function focusFilter() {
+    filterInputEl?.focus();
+    filterInputEl?.select();
+  }
+
   function goUp() {
     if (up === null) return;
     const win = isWinPath(path);
@@ -526,8 +531,7 @@
       for (const en of view) selected.add(en.path);
     } else if ((mod && e.key.toLowerCase() === "f") || (!mod && !e.altKey && e.key === "/")) {
       e.preventDefault();
-      filterInputEl?.focus();
-      filterInputEl?.select();
+      focusFilter();
     } else if (mod && (e.code === "Space" || e.key === " ")) {
       e.preventDefault();
       const item = view[cursor];

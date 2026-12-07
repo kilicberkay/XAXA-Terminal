@@ -109,6 +109,19 @@
   let localSelectedCount = $state(0);
   let remoteSelectedCount = $state(0);
   let remoteBox: HTMLElement | undefined = $state();
+  let root: HTMLElement | undefined = $state();
+
+  // Ctrl+F (Ctrl+Shift+F de): odak listede olmasa da etkin sekmedeki süzgeci açar; terminal veya başka alan odaktaysa dokunmaz
+  function onFindKey(e: KeyboardEvent): void {
+    if (e.defaultPrevented || !(e.ctrlKey || e.metaKey) || e.altKey || e.code !== "KeyF") return;
+    if (!root || root.closest("[inert]")) return;
+    const active = document.activeElement;
+    const inside = !!active && root.contains(active);
+    if (!inside && active && active !== document.body) return;
+    e.preventDefault();
+    const pane = inside && localPane && !remoteBox?.contains(active) ? localPane : remotePane;
+    pane?.focusFilter();
+  }
   let osDragOver = $state(false);
 
   let localEntries = $state<FileEntry[]>([]);
@@ -519,7 +532,9 @@
   });
 </script>
 
-<div class="flex h-full min-h-0 flex-col bg-page">
+<svelte:window onkeydown={onFindKey} />
+
+<div class="flex h-full min-h-0 flex-col bg-page" bind:this={root}>
   <div class="flex shrink-0 flex-wrap items-center gap-1 border-b border-line bg-surface p-1">
     {#if layout === "dual"}
       <button type="button" class="btn btn-xs" aria-pressed={comparing} onclick={() => (comparing = !comparing)}>

@@ -137,6 +137,22 @@ afterEach(() => {
 });
 
 describe("FileManager: çift panel", () => {
+  it("Ctrl+F odak listede değilken de süzgeci açar: odak yoksa uzak, yerel paneldeyse yerel süzgeç; dışarıdaki alana dokunmaz", async () => {
+    await setup();
+    const filterOf = (side: "Yerel" | "Uzak") => within(pane(side)).getByRole("textbox", { name: "Dosya adına göre süz" });
+    (document.activeElement as HTMLElement | null)?.blur();
+    await fireEvent.keyDown(window, { key: "f", code: "KeyF", ctrlKey: true });
+    expect(document.activeElement).toBe(filterOf("Uzak"));
+    within(pane("Yerel")).getByRole("textbox", { name: "Yerel yol" }).focus();
+    await fireEvent.keyDown(document.activeElement!, { key: "F", code: "KeyF", ctrlKey: true, shiftKey: true });
+    expect(document.activeElement).toBe(filterOf("Yerel"));
+    const outside = document.body.appendChild(document.createElement("textarea"));
+    outside.focus();
+    await fireEvent.keyDown(outside, { key: "f", code: "KeyF", ctrlKey: true });
+    expect(document.activeElement).toBe(outside);
+    outside.remove();
+  });
+
   it("yerel ve uzak paneli ana dizinleriyle gösterir", async () => {
     await setup();
     expect(pathOf("Yerel")).toBe("/home/me");
