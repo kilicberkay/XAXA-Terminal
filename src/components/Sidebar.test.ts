@@ -821,16 +821,14 @@ describe("Sidebar — çoklu seçim ve gruplama", () => {
   it("sıralama: Son kullanılan seçilince son kullanılanlar önde; seçim saklanır", async () => {
     app.recent = ["p1"];
     const { unmount } = render(Sidebar);
-    const sort = screen.getByRole("combobox", { name: "Oturum sıralaması" }) as HTMLSelectElement;
-    expect(sort.value).toBe("name");
     expect(visibleNames()).toEqual(["test-box", "db-1", "web-1", "nas"]);
-    await fireEvent.change(sort, { target: { value: "recent" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Oturum sıralaması: Ada göre" }));
     expect(localStorage.getItem("xaxa.sidebarSort")).toBe("recent");
     // Gruplar ada göre kalır; grup içinde son kullanılan önde
     expect(visibleNames()).toEqual(["test-box", "web-1", "db-1", "nas"]);
     unmount();
     render(Sidebar);
-    expect((screen.getByRole("combobox", { name: "Oturum sıralaması" }) as HTMLSelectElement).value).toBe("recent");
+    expect(screen.getByRole("button", { name: "Oturum sıralaması: Son kullanılan" })).toBeTruthy();
   });
 });
 
