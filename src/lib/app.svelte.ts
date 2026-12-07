@@ -218,6 +218,8 @@ export const app = $state({
     draft?: Partial<Profile>;
     onSaved?: (p: Profile) => void;
     tabId?: string;
+    /** Unsaved form kept through a vault lock (ProfileDialog's own state, no secrets); restored on reopen */
+    form?: object;
   } | null,
   recent: loadRecent(),
   /** When incremented, the active tab's focused terminal takes back keyboard focus (e.g. after a tab closes) */
@@ -303,6 +305,8 @@ export async function vaultOpened(): Promise<void> {
   app.vault = "unlocked";
   app.legacyProfiles = false;
   holdTransfers(false);
+  if (lockedEditor) app.editor = lockedEditor;
+  lockedEditor = null;
   // Return to where the user was before locking (e.g. terminal)
   const el = focusBeforeLock;
   focusBeforeLock = null;
@@ -320,6 +324,14 @@ export function lockVault(): void {
   );
 }
 
+/** Profile editor closed by a lock: reopened after unlock with its unsaved form (keepEditorForm) */
+let lockedEditor: typeof app.editor = null;
+
+/** ProfileDialog hands over its form when a lock closes it (the dialog would show vault data over the lock screen) */
+export function keepEditorForm(form: object): void {
+  if (lockedEditor) lockedEditor.form = form;
+}
+
 /** After the vault-locked event or a manual lock */
 export function vaultLocked(): void {
   if (app.vault !== "unlocked") return;
@@ -331,6 +343,7 @@ export function vaultLocked(): void {
   // Don't keep vault contents in UI memory while locked either; reloaded on unlock
   app.profiles = [];
   app.snippets = [];
+  lockedEditor = app.editor;
   app.editor = null;
   app.settingsOpen = false;
   // Cancel open/queued connection prompts: they must not open on top of the lock screen and show info
@@ -350,6 +363,7 @@ export async function resetVault(): Promise<void> {
   writeStore(RECENT_KEY, null);
   app.settingsOpen = false;
   app.editor = null;
+  lockedEditor = null;
   app.legacyProfiles = false;
   app.vault = "setup";
 }
@@ -722,6 +736,7 @@ export function closeTab(id: string): void {
   if (tab.reconnect) cancelReconnect(tab);
   dismissPrompts(tab.id);
   if (app.editor?.tabId === id) app.editor = null;
+  if (lockedEditor?.tabId === id) lockedEditor = null;
   if (tab.kind === "ftp") {
     if (tab.connId) {
       const connId = tab.connId;
