@@ -14,6 +14,104 @@ export const BELL_STYLES: BellStyle[] = ["none", "visual", "sound"];
 export type OverwritePolicy = "ask" | "overwrite" | "newer" | "resume" | "rename" | "skip";
 export const OVERWRITE_POLICIES: OverwritePolicy[] = ["ask", "overwrite", "newer", "resume", "rename", "skip"];
 export const MAX_LIMIT_KBPS = 1_000_000;
+export const FONT_MIN = 10;
+export const FONT_MAX = 36;
+const FONT_DEFAULT = 13;
+
+const isWindows = typeof navigator !== "undefined" && /Windows/i.test(navigator.userAgent);
+
+/** Uygulama geneli kısayolların varsayılanları (App.svelte); terminal içi kısayollar sabittir */
+export const SHORTCUTS = {
+  newTab: "Ctrl+Shift+T",
+  closeTab: "Ctrl+Shift+W",
+  splitPane: "Ctrl+Shift+D",
+  zoomPane: "Ctrl+Shift+Z",
+  nextTab: "Ctrl+Tab",
+  prevTab: "Ctrl+Shift+Tab",
+  toggleSidebar: "Ctrl+B",
+  togglePanels: "Ctrl+Shift+B",
+  palette: "Ctrl+Shift+P",
+  settings: "Ctrl+,",
+  lock: "Ctrl+Shift+L",
+  fontBigger: "Ctrl+=",
+  fontSmaller: "Ctrl+-",
+  fontReset: "Ctrl+0",
+} as const;
+export type ShortcutId = keyof typeof SHORTCUTS;
+/** Kısayol adlarının çeviri anahtarları */
+export const SHORTCUT_LABELS: Record<ShortcutId, string> = {
+  newTab: "settings.shortcutNewTab",
+  closeTab: "settings.shortcutCloseTab",
+  splitPane: "settings.shortcutSplitPane",
+  zoomPane: "settings.shortcutZoomPane",
+  nextTab: "settings.shortcutNextTab",
+  prevTab: "settings.shortcutPrevTab",
+  toggleSidebar: "tabs.toggleSidebar",
+  togglePanels: "settings.shortcutTogglePanels",
+  palette: "settings.shortcutCommandPalette",
+  settings: "settings.shortcutSettings",
+  lock: "settings.shortcutLock",
+  fontBigger: "settings.shortcutFontBigger",
+  fontSmaller: "settings.shortcutFontSmaller",
+  fontReset: "settings.shortcutFontReset",
+};
+export const SHORTCUT_IDS = Object.keys(SHORTCUTS) as ShortcutId[];
+/** Değiştirilemeyen kısayollar (terminal içi, Ctrl+K, sekme numaraları): atanmaları çakışma sayılır */
+export const FIXED_SHORTCUTS = ["Ctrl+K", "Ctrl+Shift+C", "Ctrl+Shift+V", "Ctrl+Shift+F", ..."123456789".split("").map((d) => `Ctrl+${d}`)];
+
+const KEY_NAMES: Record<string, string> = {
+  Equal: "=",
+  NumpadAdd: "=",
+  Minus: "-",
+  NumpadSubtract: "-",
+  Comma: ",",
+  Period: ".",
+  Slash: "/",
+  Semicolon: ";",
+  Quote: "'",
+  BracketLeft: "[",
+  BracketRight: "]",
+  Backquote: "`",
+  Tab: "Tab",
+  Space: "Space",
+  Enter: "Enter",
+  Backspace: "Backspace",
+  Delete: "Delete",
+  Insert: "Insert",
+  Home: "Home",
+  End: "End",
+  PageUp: "PageUp",
+  PageDown: "PageDown",
+};
+
+/**
+ * Ctrl (macOS'ta Cmd) içeren tuşu "Ctrl+Shift+T" biçimine çevirir (fiziksel tuş, klavye düzeninden bağımsız).
+ * Alt'lı birleşimler alınmaz: Windows'ta Ctrl+Alt, AltGr ile karakter yazmaktır.
+ */
+export function comboOf(e: KeyboardEvent): string | null {
+  if (e.ctrlKey === e.metaKey || e.altKey) return null;
+  const c = e.code || e.key; // sentetik olaylarda code boş olabilir
+  const key = /^Key[A-Z]$/.test(c)
+    ? c.slice(3)
+    : /^(Digit|Numpad)[0-9]$/.test(c)
+      ? c.slice(-1)
+      : /^(F([1-9]|1[0-2])|Arrow(Up|Down|Left|Right))$/.test(c)
+        ? c
+        : KEY_NAMES[c];
+  if (!key) return null;
+  // Ctrl++ (Shift+=) de büyütür: "=" tuşunda Shift yok sayılır
+  return `Ctrl+${e.shiftKey && key !== "=" ? "Shift+" : ""}${key}`;
+}
+
+const validCombo = (v: unknown): v is string =>
+  typeof v === "string" && v.length <= 24 && /^Ctrl\+(Shift\+)?[^+]+$/.test(v);
+
+export const shortcut = (id: ShortcutId): string => settings.shortcuts[id] ?? SHORTCUTS[id];
+
+/** Yazı tipi boyutunu delta kadar değiştirir; 0 varsayılana döndürür */
+export function zoomFont(delta: number): void {
+  settings.fontSize = delta ? clamp(settings.fontSize + delta, FONT_MIN, FONT_MAX, FONT_DEFAULT) : FONT_DEFAULT;
+}
 
 export interface Settings {
   theme: Theme;
@@ -22,6 +120,10 @@ export interface Settings {
   cursorStyle: CursorStyle;
   cursorBlink: boolean;
   copyOnSelect: boolean;
+  /** Windows gibi: seçim varken Ctrl+C kopyalar (yoksa ^C gider), Ctrl+V yapıştırır */
+  ctrlCopyPaste: boolean;
+  /** Varsayılandan farklı atanmış uygulama kısayolları */
+  shortcuts: Partial<Record<ShortcutId, string>>;
   /** SSH sekmesindeki dosya paneli genişliği (px) */
   sidePanelWidth: number;
   /** Uzak dosyaları açan yerel editör komutu/yolu; boşsa sistem varsayılanı */
@@ -86,11 +188,13 @@ export const AUTO_LOCK_OPTIONS = [0, 5, 15, 30, 60];
 const KEY = "xaxa.settings";
 const DEFAULTS: Settings = {
   theme: "system",
-  fontSize: 13,
+  fontSize: FONT_DEFAULT,
   scrollback: 10000,
   cursorStyle: "block",
   cursorBlink: true,
   copyOnSelect: false,
+  ctrlCopyPaste: isWindows,
+  shortcuts: {},
   sidePanelWidth: 300,
   externalEditor: "",
   autoLockMinutes: 15,
@@ -140,11 +244,18 @@ function load(): Settings {
   }
   return {
     theme: raw.theme === "light" || raw.theme === "dark" ? raw.theme : "system",
-    fontSize: clamp(raw.fontSize, 10, 24, DEFAULTS.fontSize),
+    fontSize: clamp(raw.fontSize, FONT_MIN, FONT_MAX, DEFAULTS.fontSize),
     scrollback: clamp(raw.scrollback, 1000, 100000, DEFAULTS.scrollback),
     cursorStyle: raw.cursorStyle === "bar" || raw.cursorStyle === "underline" ? raw.cursorStyle : "block",
     cursorBlink: typeof raw.cursorBlink === "boolean" ? raw.cursorBlink : DEFAULTS.cursorBlink,
     copyOnSelect: raw.copyOnSelect === true,
+    ctrlCopyPaste: typeof raw.ctrlCopyPaste === "boolean" ? raw.ctrlCopyPaste : DEFAULTS.ctrlCopyPaste,
+    shortcuts: Object.fromEntries(
+      SHORTCUT_IDS.flatMap((id) => {
+        const v: unknown = raw.shortcuts && typeof raw.shortcuts === "object" ? raw.shortcuts[id] : undefined;
+        return validCombo(v) ? [[id, v]] : [];
+      }),
+    ),
     sidePanelWidth: clamp(raw.sidePanelWidth, 220, 4000, DEFAULTS.sidePanelWidth),
     externalEditor: cleanEditor(raw.externalEditor),
     autoLockMinutes: AUTO_LOCK_OPTIONS.includes(raw.autoLockMinutes as number)

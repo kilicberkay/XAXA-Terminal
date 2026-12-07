@@ -117,5 +117,19 @@
   "settings.macOptionIsMeta": "Usar Option como tecla Meta",
   "settings.macOptionIsMetaHelp": "Envía secuencias Alt/Meta con Option en macOS.",
   "settings.autoDownloadUpdates": "Descargar actualizaciones en segundo plano",
-  "settings.autoDownloadUpdatesHelp": "Descarga y verifica actualizaciones firmadas en segundo plano."
+  "settings.autoDownloadUpdatesHelp": "Descarga y verifica actualizaciones firmadas en segundo plano.",
+  "settings.ctrlCopyPaste": "Copiar y pegar con Ctrl+C / Ctrl+V",
+  "settings.ctrlCopyPasteHelp": "Con una selección Ctrl+C copia; si no, envía una interrupción (^C) al shell. Ctrl+V pega.",
+  "settings.wheel": "Rueda",
+  "settings.shortcutsEditable": "Atajos de la aplicación",
+  "settings.shortcutsEditableHelp": "Haz clic en un atajo y pulsa las nuevas teclas (con Ctrl; Esc cancela).",
+  "settings.shortcutRecord": "Pulsa las teclas…",
+  "settings.shortcutReset": "Restablecer valor predeterminado",
+  "settings.shortcutConflict": "{keys} ya está en uso: {action}",
+  "settings.shortcutFixed": "atajo fijo",
+  "settings.shortcutNextTab": "Pestaña siguiente",
+  "settings.shortcutPrevTab": "Pestaña anterior",
+  "settings.shortcutFontBigger": "Aumentar tamaño de fuente",
+  "settings.shortcutFontSmaller": "Reducir tamaño de fuente",
+  "settings.shortcutFontReset": "Restablecer tamaño de fuente"
 }

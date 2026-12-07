@@ -117,5 +117,19 @@
   "settings.macOptionIsMeta": "Использовать Option как Meta",
   "settings.macOptionIsMetaHelp": "Отправлять последовательности Alt/Meta с Option на macOS.",
   "settings.autoDownloadUpdates": "Загружать обновления в фоне",
-  "settings.autoDownloadUpdatesHelp": "Тихо загружать и проверять подписанные обновления для быстрой установки."
+  "settings.autoDownloadUpdatesHelp": "Тихо загружать и проверять подписанные обновления для быстрой установки.",
+  "settings.ctrlCopyPaste": "Копировать и вставлять через Ctrl+C / Ctrl+V",
+  "settings.ctrlCopyPasteHelp": "При выделении Ctrl+C копирует, иначе отправляет прерывание (^C) в оболочку; Ctrl+V вставляет.",
+  "settings.wheel": "Колесо",
+  "settings.shortcutsEditable": "Сочетания клавиш приложения",
+  "settings.shortcutsEditableHelp": "Нажмите на сочетание и введите новые клавиши (с Ctrl; Esc — отмена).",
+  "settings.shortcutRecord": "Нажмите клавиши…",
+  "settings.shortcutReset": "Сбросить по умолчанию",
+  "settings.shortcutConflict": "{keys} уже используется: {action}",
+  "settings.shortcutFixed": "встроенное сочетание",
+  "settings.shortcutNextTab": "Следующая вкладка",
+  "settings.shortcutPrevTab": "Предыдущая вкладка",
+  "settings.shortcutFontBigger": "Увеличить шрифт",
+  "settings.shortcutFontSmaller": "Уменьшить шрифт",
+  "settings.shortcutFontReset": "Сбросить размер шрифта"
 }

@@ -117,5 +117,19 @@
   "settings.macOptionIsMeta": "Option als Meta-Taste verwenden",
   "settings.macOptionIsMetaHelp": "Sendet Alt/Meta-Sequenzen mit Option unter macOS.",
   "settings.autoDownloadUpdates": "Updates im Hintergrund herunterladen",
-  "settings.autoDownloadUpdatesHelp": "Lädt signierte Updates still herunter und verifiziert sie."
+  "settings.autoDownloadUpdatesHelp": "Lädt signierte Updates still herunter und verifiziert sie.",
+  "settings.ctrlCopyPaste": "Kopieren und Einfügen mit Strg+C / Strg+V",
+  "settings.ctrlCopyPasteHelp": "Mit Auswahl kopiert Strg+C, sonst sendet es einen Abbruch (^C) an die Shell; Strg+V fügt ein.",
+  "settings.wheel": "Mausrad",
+  "settings.shortcutsEditable": "App-Tastenkürzel",
+  "settings.shortcutsEditableHelp": "Klicken Sie auf ein Kürzel und drücken Sie die neuen Tasten (mit Strg; Esc bricht ab).",
+  "settings.shortcutRecord": "Tasten drücken…",
+  "settings.shortcutReset": "Auf Standard zurücksetzen",
+  "settings.shortcutConflict": "{keys} wird bereits verwendet: {action}",
+  "settings.shortcutFixed": "festes Kürzel",
+  "settings.shortcutNextTab": "Nächster Tab",
+  "settings.shortcutPrevTab": "Vorheriger Tab",
+  "settings.shortcutFontBigger": "Schrift vergrößern",
+  "settings.shortcutFontSmaller": "Schrift verkleinern",
+  "settings.shortcutFontReset": "Schriftgröße zurücksetzen"
 }
