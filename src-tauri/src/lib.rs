@@ -181,7 +181,7 @@ fn show_main_window(app: &AppHandle) {
 
 /// macOS: the default menu's Quit (Cmd+Q) sends `terminate:`, which tao turns straight into RunEvent::Exit
 /// (no applicationShouldTerminate, so there is no ExitRequested to prevent). A plain item runs the quit
-/// confirmation instead. Other `terminate:` senders (Dock -> Quit, logout) are caught by `mac_terminate`.
+/// confirmation instead. Dock -> Quit still sends `terminate:` and is not covered.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn app_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     let menu = Menu::default(app)?;
@@ -204,66 +204,6 @@ fn app_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
 fn quit_with_confirmation(app: &AppHandle) {
     if !ask_frontend_to_quit(app) {
         app.exit(0);
-    }
-}
-
-/// macOS: Dock -> Quit, logout and other `terminate:` senders bypass the app menu, and tao's app delegate has no
-/// `applicationShouldTerminate:`, so AppKit would quit without asking. The method is added to the delegate's class:
-/// while the frontend confirms quitting it cancels the terminate and runs the quit confirmation instead. No loop:
-/// `app.exit` stops tao's event loop and exits the process without sending `terminate:`.
-#[cfg(target_os = "macos")]
-mod mac_terminate {
-    use objc2::runtime::{AnyClass, AnyObject, Imp, Sel};
-    use objc2::{class, msg_send, sel};
-    use std::sync::OnceLock;
-    use std::sync::atomic::Ordering;
-    use tauri::{AppHandle, Manager};
-
-    static APP: OnceLock<AppHandle> = OnceLock::new();
-    // NSApplicationTerminateReply (NSUInteger)
-    const TERMINATE_CANCEL: usize = 0;
-    const TERMINATE_NOW: usize = 1;
-
-    type ShouldTerminate = extern "C-unwind" fn(&AnyObject, Sel, *mut AnyObject) -> usize;
-
-    extern "C-unwind" fn should_terminate(
-        _this: &AnyObject,
-        _cmd: Sel,
-        _sender: *mut AnyObject,
-    ) -> usize {
-        match APP.get() {
-            Some(app) if app.state::<super::QuitConfirm>().0.load(Ordering::Relaxed) => {
-                super::quit_with_confirmation(app);
-                TERMINATE_CANCEL
-            }
-            // The frontend is not listening: quit as before (RunEvent::Exit still cleans up).
-            _ => TERMINATE_NOW,
-        }
-    }
-
-    /// Main thread only (called from setup).
-    pub fn install(app: &AppHandle) {
-        let _ = APP.set(app.clone());
-        // SAFETY: main thread; NSApplication.delegate is tao's delegate (or nil). class_addMethod only adds the
-        // method when the class has none, it never replaces tao's own. `should_terminate` matches "Q@:@":
-        // returns NSUInteger, takes self, _cmd and the sender.
-        unsafe {
-            let ns_app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
-            let delegate: *mut AnyObject = msg_send![ns_app, delegate];
-            let Some(delegate) = delegate.as_ref() else {
-                eprintln!("macOS: no app delegate, Dock Quit is not confirmed");
-                return;
-            };
-            let added = objc2::ffi::class_addMethod(
-                delegate.class() as *const AnyClass as *mut AnyClass,
-                sel!(applicationShouldTerminate:),
-                std::mem::transmute::<ShouldTerminate, Imp>(should_terminate),
-                c"Q@:@".as_ptr(),
-            );
-            if !added.as_bool() {
-                eprintln!("macOS: applicationShouldTerminate: already exists, not replaced");
-            }
-        }
     }
 }
 
@@ -438,8 +378,6 @@ pub fn run() {
             sftp::init(app.handle());
             external_edit::cleanup(app.handle());
             sftp::clean_drag_cache(app.handle());
-            #[cfg(target_os = "macos")]
-            mac_terminate::install(app.handle());
             // If the tray cannot be set up the window does not stay hidden: otherwise the app is unreachable (XPL-01).
             let in_tray = should_start_minimized(app.handle())
                 && tray_host_available()

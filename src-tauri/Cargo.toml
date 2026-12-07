@@ -146,9 +146,5 @@ opt-level = 3
 [target.'cfg(target_os = "linux")'.dependencies]
 gtk = "0.19"
 
-# Already locked through tao/wry; used to confirm Dock -> Quit (applicationShouldTerminate:).
-[target.'cfg(target_os = "macos")'.dependencies]
-objc2 = "0.6.5"
-
 [target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
 drag = { git = "https://github.com/crabnebula-dev/drag-rs.git", rev = "c86aad16b0829e61fd26eab57b8dec03b8f6870c", version = "2.1.1" }
