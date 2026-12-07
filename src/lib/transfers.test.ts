@@ -499,3 +499,60 @@ describe("dayanıklılık ve bağlantı kapanışı", () => {
     });
   });
 });
+
+describe("FTP", () => {
+  const ftpUp = (name: string, connId = "f1") => ({ ...up(name, connId), ftp: true });
+  beforeEach(() => {
+    const job = (a: Args) => {
+      const d = deferred<void>();
+      jobs.set(a.transferId as string, d);
+      return d.promise;
+    };
+    io.handlers.ftp_upload = job;
+    io.handlers.ftp_download = job;
+    io.handlers.ftp_transfer_cancel = () => undefined;
+  });
+
+  it("ftp komutlarıyla kurala göre başlar; aynı bağlantıda tek aktarım çalışır", async () => {
+    m.enqueue({ ...ftpUp("dir"), policy: "newer" });
+    m.enqueue({ connId: "f1", direction: "download", from: "/uzak/b", to: "/yerel/b", name: "b", ftp: true });
+    m.enqueue(ftpUp("c", "f2"));
+    await settle();
+    expect(m.transfers.map((t) => t.status)).toEqual(["running", "queued", "running"]);
+    expect(io.of("ftp_upload")[0]).toEqual({
+      connId: "f1", localPath: "/yerel/dir", remotePath: "/uzak/dir", transferId: byName("dir").id, policy: "newer",
+    });
+    expect(io.of("sftp_upload")).toEqual([]);
+    await progress(byName("dir").id, 5, 10);
+    expect(byName("dir")).toMatchObject({ done: 5, total: 10 });
+    jobs.get(byName("dir").id)!.resolve();
+    await settle();
+    expect(byName("b").status).toBe("running");
+    expect(io.of("ftp_download")).toEqual([
+      { connId: "f1", remotePath: "/uzak/b", localPath: "/yerel/b", transferId: byName("b").id, policy: "overwrite" },
+    ]);
+  });
+
+  it("iptal ve duraklatma ftp_transfer_cancel gönderir; duraklatılan baştan yeniden başlar", async () => {
+    m.enqueue(ftpUp("a"));
+    m.enqueue(ftpUp("b"));
+    await settle();
+    const [a, b] = [byName("a"), byName("b")];
+    await m.cancelTransfer(a.id);
+    expect(io.of("ftp_transfer_cancel")).toEqual([{ transferId: a.id }]);
+    expect(io.of("transfer_cancel")).toEqual([]);
+    jobs.get(a.id)!.reject("err.sftp.cancelled");
+    await settle();
+    expect(a.status).toBe("cancelled");
+    expect(b.status).toBe("running");
+    await m.pauseTransfer(b.id);
+    expect(io.of("ftp_transfer_cancel").at(-1)).toEqual({ transferId: b.id });
+    expect(io.of("transfer_pause")).toEqual([]);
+    jobs.get(b.id)!.reject("err.sftp.cancelled");
+    await settle();
+    expect(b.status).toBe("paused");
+    m.resumeTransfer(b.id);
+    await settle();
+    expect(io.of("ftp_upload").filter((x) => x.transferId === b.id)).toHaveLength(2);
+  });
+});

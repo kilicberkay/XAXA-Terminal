@@ -602,10 +602,7 @@
       }
       if (oncd && (one?.kind === "dir" || !sel.length))
         items.push({ label: t("fmMenu.cdHere"), icon: "terminal", run: () => oncd(one?.path ?? path) });
-      if (sel.length && ontransfer && (!isFtp || sel.some((e) => e.kind === "file"))) {
-        const transferable = isFtp ? sel.filter((e) => e.kind === "file") : sel;
-        items.push({ label: t("fmMenu.download"), icon: "download", run: () => ontransfer(transferable) });
-      }
+      if (sel.length && ontransfer) items.push({ label: t("fmMenu.download"), icon: "download", run: () => ontransfer(sel) });
       if (ondesktop && sel.length && sel.every((entry) => entry.kind === "file" || entry.kind === "dir")) {
         items.push({ label: t("dnd.desktopPrepare"), icon: "folder", run: () => ondesktop(sel) });
       }
@@ -623,20 +620,19 @@
           },
         });
       if (sel.length) {
-        if (isSftp) items.push({ label: t("fmMenu.permissions"), icon: "lock", sep: true, run: () => openChmod(sel) });
-        items.push({ label: t("fmMenu.delete"), icon: "trash", sep: !isSftp, danger: true, run: () => askDelete(sel) });
+        // FTP'de izin yalnız Unix biçimli listede (izinler okunabiliyorsa) sunulur; SITE CHMOD yoksa sunucu hatası anlaşılır gösterilir
+        const chmod = isSftp || sel.every((e) => e.perms !== null);
+        if (chmod) items.push({ label: t("fmMenu.permissions"), icon: "lock", sep: true, run: () => openChmod(sel) });
+        items.push({ label: t("fmMenu.delete"), icon: "trash", sep: !chmod, danger: true, run: () => askDelete(sel) });
       }
     } else {
       if (one?.kind === "file") items.push({ label: t("fmMenu.edit"), icon: "edit", run: () =>
         api.externalEditLocal(one.path, settings.externalEditor || null).catch((e) => toast(errorText(e), "error")) });
-      if (sel.length && ontransfer && (!isFtp || sel.some((e) => e.kind === "file"))) {
-        const transferable = isFtp ? sel.filter((e) => e.kind === "file") : sel;
-        items.push({ label: t("fmMenu.upload"), icon: "upload", run: () => ontransfer(transferable) });
-      }
+      if (sel.length && ontransfer) items.push({ label: t("fmMenu.upload"), icon: "upload", run: () => ontransfer(sel) });
       if (one) items.push({ label: t("fmMenu.rename"), icon: "pencil", run: () => openPrompt("rename", one) });
       if (sel.length) items.push({ label: t("fmMenu.delete"), icon: "trash", sep: true, danger: true, run: () => askDelete(sel) });
     }
-    if (sel.length && ontransfer && protocol !== "ftp") items.push({ label: t("fmMenu.queue"), icon: "plus", run: () => ontransfer(sel, true) });
+    if (sel.length && ontransfer) items.push({ label: t("fmMenu.queue"), icon: "plus", run: () => ontransfer(sel, true) });
     items.push({
       label: t("fmMenu.copyPath"),
       icon: "copy",
@@ -1103,11 +1099,9 @@
         <button type="button" class="btn-icon" aria-label={t("fm.uploadFile")} title={t("fm.uploadFile")} onclick={() => onupload(false)}>
           <Icon name="upload" />
         </button>
-        {#if !isFtp}
-          <button type="button" class="btn-icon" aria-label={t("fm.uploadFolder")} title={t("fm.uploadFolder")} onclick={() => onupload(true)}>
-            <Icon name="folder" />
-          </button>
-        {/if}
+        <button type="button" class="btn-icon" aria-label={t("fm.uploadFolder")} title={t("fm.uploadFolder")} onclick={() => onupload(true)}>
+          <Icon name="folder" />
+        </button>
       {/if}
       {#if ontransfer}
         <button
@@ -1363,8 +1357,10 @@
     {/snippet}
   </Modal>
 
+{#if remote}
+  <ChmodDialog bind:open={chmodOpen} {connId} ftp={isFtp} entries={chmodTargets} ondone={refresh} />
+{/if}
 {#if isSftp}
-  <ChmodDialog bind:open={chmodOpen} {connId} entries={chmodTargets} ondone={refresh} />
 
   <Modal open={!!preview} title={preview?.name ?? ""} width="max-w-4xl" onclose={() => (preview = null)}>
     {#if preview?.url}
