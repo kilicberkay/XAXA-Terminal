@@ -42,6 +42,7 @@
   "err.fs.writePath": "Die Datei konnte nicht geschrieben werden ({path}): {error}",
   "err.ftp.auth": "FTP-Anmeldung fehlgeschlagen: {error}",
   "err.ftp.connect": "FTP-Verbindung fehlgeschlagen: {error}",
+  "err.ftp.connectionLost": "FTP-Verbindung unterbrochen: {error}",
   "err.ftp.error": "FTP-Fehler: {error}",
   "err.ftp.invalidProtocol": "Ungültiges FTP-Protokoll",
   "err.ftp.notFound": "FTP-Verbindung nicht gefunden",

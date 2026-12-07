@@ -42,6 +42,7 @@
   "err.fs.writePath": "تعذّرت كتابة الملف ({path}): {error}",
   "err.ftp.auth": "فشل تسجيل الدخول إلى FTP: {error}",
   "err.ftp.connect": "فشل اتصال FTP: {error}",
+  "err.ftp.connectionLost": "انقطع اتصال FTP: {error}",
   "err.ftp.error": "خطأ FTP: {error}",
   "err.ftp.invalidProtocol": "بروتوكول FTP غير صالح",
   "err.ftp.notFound": "لم يتم العثور على اتصال FTP",

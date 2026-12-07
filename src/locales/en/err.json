@@ -42,6 +42,7 @@
   "err.fs.writePath": "Couldn't write the file ({path}): {error}",
   "err.ftp.auth": "FTP login failed: {error}",
   "err.ftp.connect": "FTP connection failed: {error}",
+  "err.ftp.connectionLost": "FTP connection lost: {error}",
   "err.ftp.error": "FTP error: {error}",
   "err.ftp.invalidProtocol": "Invalid FTP protocol",
   "err.ftp.notFound": "FTP connection not found",

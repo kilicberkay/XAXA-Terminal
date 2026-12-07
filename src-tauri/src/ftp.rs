@@ -34,6 +34,13 @@ const OP_TIMEOUT: Duration = Duration::from_secs(30);
 const QUIT_TIMEOUT: Duration = Duration::from_secs(5);
 const FTP_TIMEOUT: &str = "err.sftp.timeout";
 const FTP_CLOSED: &str = "err.ftp.notFound";
+/// Ağ hatasıyla kopan bağlantı; ayrıntı `err!` parametresinde taşınır, oturum FTP_CLOSED gibi kapatılır.
+const FTP_LOST: &str = "err.ftp.connectionLost";
+
+/// Oturumu kapatmayı gerektiren hata mı (zaman aşımı, kapanmış ya da ağdan kopmuş bağlantı)
+fn ends_session(error: &str) -> bool {
+    error == FTP_TIMEOUT || error == FTP_CLOSED || error.split('|').next() == Some(FTP_LOST)
+}
 const TEXT_LIMIT: u64 = 5 * 1024 * 1024;
 const TRANSFER_CHUNK: usize = 64 * 1024;
 const MAX_RECURSIVE_ENTRIES: usize = 100_000;
@@ -110,19 +117,14 @@ impl FtpState {
             session = connection.session.lock() => session,
         };
         let result = operation(&mut session, &connection.closed).await;
-        if *connection.closed.borrow()
-            || result
-                .as_ref()
-                .is_err_and(|e| e == FTP_TIMEOUT || e == FTP_CLOSED)
-        {
+        if *connection.closed.borrow() || result.as_ref().is_err_and(|e| ends_session(e)) {
             // Yarım kalan kontrol cevabını sonraki komuta bırakma.
             connection.closed.send_replace(true);
             let removed = self.sessions.lock().unwrap().remove(conn_id).is_some();
             if removed {
-                let reason = if result.as_ref().is_err_and(|e| e == FTP_TIMEOUT) {
-                    FTP_TIMEOUT
-                } else {
-                    FTP_CLOSED
+                let reason = match &result {
+                    Err(e) if ends_session(e) => e.as_str(),
+                    _ => FTP_CLOSED,
                 };
                 let _ = connection
                     .app
@@ -162,7 +164,7 @@ impl FtpState {
 #[serde(rename_all = "camelCase")]
 struct FtpClosed<'a> {
     conn_id: &'a str,
-    reason: &'static str,
+    reason: &'a str,
 }
 
 #[derive(Serialize, Clone)]
@@ -266,9 +268,12 @@ fn build_tls_connector(accept_invalid_certs: bool) -> CmdResult<AsyncRustlsConne
 // ---------- Hata ve doğrulama yardımcıları ----------
 
 fn ftp_err(e: FtpError) -> String {
+    if let FtpError::ConnectionError(error) = &e {
+        return crate::err!("err.ftp.connectionLost", error = error);
+    }
     if matches!(
         &e,
-        FtpError::ConnectionError(_) | FtpError::BadResponse | FtpError::DataConnectionAlreadyOpen
+        FtpError::BadResponse | FtpError::DataConnectionAlreadyOpen
     ) || matches!(&e, FtpError::UnexpectedResponse(r) if r.status == Status::NotAvailable)
     {
         return FTP_CLOSED.into();
@@ -730,8 +735,7 @@ async fn abort_transfer<T: TokioTlsStream + Send>(
     transfer: TransferStream<T>,
     error: &str,
 ) {
-    if error != FTP_TIMEOUT
-        && error != FTP_CLOSED
+    if !ends_session(error)
         && ftp_step(closed, async {
             stream.abort(transfer).await.map_err(ftp_err)
         })
@@ -943,6 +947,8 @@ pub async fn ftp_connect(
                     .transfer_type(FileType::Binary)
                     .await
                     .map_err(ftp_err)?;
+                // PASV yanıtındaki IP yerine kontrol bağlantısının IP'si: NAT/çok arayüzlü sunucular yanlış adres bildirir
+                stream.set_passive_nat_workaround(true);
                 Ok::<FtpSession, String>(FtpSession::Plain(stream))
             }
             Protocol::Ftpes => {
@@ -962,6 +968,7 @@ pub async fn ftp_connect(
                     .transfer_type(FileType::Binary)
                     .await
                     .map_err(ftp_err)?;
+                stream.set_passive_nat_workaround(true);
                 Ok(FtpSession::Tls(stream))
             }
             Protocol::Ftps => {
@@ -978,6 +985,7 @@ pub async fn ftp_connect(
                     .transfer_type(FileType::Binary)
                     .await
                     .map_err(ftp_err)?;
+                stream.set_passive_nat_workaround(true);
                 Ok(FtpSession::Tls(stream))
             }
             _ => Err(crate::err!("err.ftp.invalidProtocol")),
@@ -1189,6 +1197,17 @@ pub async fn ftp_upload(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn connection_errors_keep_detail_and_end_session() {
+        let refused = std::io::Error::new(std::io::ErrorKind::ConnectionRefused, "refused");
+        let e = ftp_err(FtpError::ConnectionError(refused));
+        assert!(e.starts_with("err.ftp.connectionLost|") && e.contains("refused"));
+        assert!(ends_session(&e));
+        assert!(ends_session(FTP_CLOSED) && ends_session(FTP_TIMEOUT));
+        assert_eq!(ftp_err(FtpError::BadResponse), FTP_CLOSED);
+        assert!(!ends_session("err.ftp.error|{}"));
+    }
 
     #[test]
     fn join_remote_paths() {

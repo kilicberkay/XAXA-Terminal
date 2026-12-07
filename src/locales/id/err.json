@@ -42,6 +42,7 @@
   "err.fs.writePath": "Tidak dapat menulis berkas ({path}): {error}",
   "err.ftp.auth": "Login FTP gagal: {error}",
   "err.ftp.connect": "Koneksi FTP gagal: {error}",
+  "err.ftp.connectionLost": "Koneksi FTP terputus: {error}",
   "err.ftp.error": "Kesalahan FTP: {error}",
   "err.ftp.invalidProtocol": "Protokol FTP tidak valid",
   "err.ftp.notFound": "Koneksi FTP tidak ditemukan",
