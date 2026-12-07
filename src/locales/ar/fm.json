@@ -171,5 +171,18 @@
   "fm.remoteFindTitle": "البحث عن أسماء الملفات في هذا المجلد ومجلداته الفرعية",
   "fm.extractOverwriteWarning": "الاستخراج إلى المجلد الحالي يستبدل الملفات الموجودة التي تحمل الأسماء نفسها.",
   "fm.extractOverwrite": "استخراج هنا (استبدال)",
-  "fm.extractToFolder": "استخراج إلى {dir}"
+  "fm.extractToFolder": "استخراج إلى {dir}",
+  "fm.trashTitle": "نقل إلى سلة المحذوفات",
+  "fm.trashWarning": "هل تريد نقل العناصر التالية إلى سلة المحذوفات؟",
+  "fm.trashConfirm": "نقل إلى سلة المحذوفات",
+  "fm.trashFailed": "تعذّر النقل إلى سلة المحذوفات.",
+  "fm.deletePermanent": "حذف نهائي",
+  "fm.scanning": {
+    "zero": "جارٍ الفحص… {count} ملف",
+    "one": "جارٍ الفحص… ملف واحد",
+    "two": "جارٍ الفحص… ملفان",
+    "few": "جارٍ الفحص… {count} ملفات",
+    "many": "جارٍ الفحص… {count} ملفًا",
+    "other": "جارٍ الفحص… {count} ملف"
+  }
 }

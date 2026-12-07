@@ -126,5 +126,13 @@
   "fm.extractConfirm": "{name}, {dir} adlı yeni bir klasöre çıkarılacak.",
   "fm.extractOverwriteWarning": "Geçerli klasöre çıkarmak, aynı adlı mevcut dosyaların üzerine yazar.",
   "fm.extractOverwrite": "Buraya çıkar (üzerine yaz)",
-  "fm.extractToFolder": "{dir} klasörüne çıkar"
+  "fm.extractToFolder": "{dir} klasörüne çıkar",
+  "fm.trashTitle": "Geri Dönüşüm Kutusu'na taşı",
+  "fm.trashWarning": "Aşağıdaki öğeler Geri Dönüşüm Kutusu'na taşınsın mı?",
+  "fm.trashConfirm": "Geri Dönüşüm Kutusu'na taşı",
+  "fm.trashFailed": "Geri Dönüşüm Kutusu'na taşınamadı.",
+  "fm.deletePermanent": "Kalıcı olarak sil",
+  "fm.scanning": {
+    "other": "Taranıyor… {count} dosya"
+  }
 }

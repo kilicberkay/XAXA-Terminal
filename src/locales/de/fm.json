@@ -134,5 +134,14 @@
   "fm.remoteFindTitle": "Dateinamen in diesem Ordner und seinen Unterordnern suchen",
   "fm.extractOverwriteWarning": "Beim Entpacken in den aktuellen Ordner werden vorhandene Dateien mit gleichem Namen überschrieben.",
   "fm.extractOverwrite": "Hier entpacken (überschreiben)",
-  "fm.extractToFolder": "Nach {dir} entpacken"
+  "fm.extractToFolder": "Nach {dir} entpacken",
+  "fm.trashTitle": "In den Papierkorb verschieben",
+  "fm.trashWarning": "Folgende Elemente in den Papierkorb verschieben?",
+  "fm.trashConfirm": "In den Papierkorb verschieben",
+  "fm.trashFailed": "Verschieben in den Papierkorb fehlgeschlagen.",
+  "fm.deletePermanent": "Endgültig löschen",
+  "fm.scanning": {
+    "one": "Durchsuche… {count} Datei",
+    "other": "Durchsuche… {count} Dateien"
+  }
 }

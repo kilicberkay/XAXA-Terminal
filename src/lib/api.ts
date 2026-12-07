@@ -229,6 +229,21 @@ export const onFtpClosed = (cb: (e: FtpClosedEvent) => void): Promise<UnlistenFn
   listen<FtpClosedEvent>("ftp-closed", (e) => cb(e.payload));
 export const onTransferProgress = (cb: (e: TransferProgressEvent) => void): Promise<UnlistenFn> =>
   listen<TransferProgressEvent>("transfer-progress", (e) => cb(e.payload));
+/** Klasör aktarımı taranırken bulunan dosya sayısı (toplam henüz bilinmez) */
+export interface TransferScanEvent {
+  transferId: string;
+  files: number;
+}
+export const onTransferScan = (cb: (e: TransferScanEvent) => void): Promise<UnlistenFn> =>
+  listen<TransferScanEvent>("transfer-scan", (e) => cb(e.payload));
+
+/** Var olan klasöre klasör aktarımında içteki aynı adlı dosyalar için kural */
+export type FolderPolicy = FtpConflict;
+/**
+ * Aktarım kimliğine göre klasör kuralı. Kuyruk (transfers) çağrıyı kendi argümanlarıyla yapar;
+ * kural buradan eklenir, böylece duraklat/sürdür/yeniden dene de aynı kuralı kullanır.
+ */
+export const folderPolicies = new Map<string, FolderPolicy>();
 export const onForwardClosed = (cb: (e: ForwardClosedEvent) => void): Promise<UnlistenFn> =>
   listen<ForwardClosedEvent>("forward-closed", (e) => cb(e.payload));
 /** Arka uç oturum kaydını yazamayıp bıraktı */
@@ -409,6 +424,10 @@ export const api = {
   fsMkdir: (path: string) => invoke<void>("fs_mkdir", { path }),
   fsRename: (from: string, to: string) => invoke<void>("fs_rename", { from, to }),
   fsRemove: (path: string, recursive: boolean) => invoke<void>("fs_remove", { path, recursive }),
+  /** Geri Dönüşüm Kutusu / Çöp; başarısızsa kalıcı silmeye düşmez */
+  fsTrash: (paths: string[]) => invoke<void>("fs_trash", { paths }),
+  /** Hedefte var olanın üzerine yazmaz */
+  fsCopy: (from: string, to: string) => invoke<void>("fs_copy", { from, to }),
   fsReadText: (path: string) => invoke<string>("fs_read_text", { path }),
   fsWriteText: (path: string, content: string) => invoke<void>("fs_write_text", { path, content }),
 
@@ -436,9 +455,9 @@ export const api = {
   /** Dosya veya klasör (özyinelemeli). İlerleme: transfer-progress olayı */
   /** resume: yarım parça (`.part`) kaynaktan küçükse kaldığı yerden sürer; hata/duraklatmada parça saklanır */
   sftpDownload: (connId: string, remotePath: string, localPath: string, transferId: string, resume = false) =>
-    invoke<void>("sftp_download", { connId, remotePath, localPath, transferId, resume }),
+    invoke<void>("sftp_download", { connId, remotePath, localPath, transferId, resume, policy: folderPolicies.get(transferId) }),
   sftpUpload: (connId: string, localPath: string, remotePath: string, transferId: string, resume = false) =>
-    invoke<void>("sftp_upload", { connId, localPath, remotePath, transferId, resume }),
+    invoke<void>("sftp_upload", { connId, localPath, remotePath, transferId, resume, policy: folderPolicies.get(transferId) }),
   /** Sunucudan sunucuya (Remote A -> Remote B) yerel diske yazmadan bellek üzerinden akışlı kopyalama */
   sftpRemoteCopy: (
     srcConnId: string,

@@ -1,4 +1,5 @@
-import { fireEvent, render, screen } from "@testing-library/svelte";
+import { cleanup, fireEvent, render, screen } from "@testing-library/svelte";
+import { emit } from "@tauri-apps/api/event";
 import { tick } from "svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { transfers, type Transfer } from "../../lib/transfers.svelte";
@@ -34,10 +35,22 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers();
   transfers.splice(0);
+  cleanup();
   clearMocks();
 });
 
 describe("TransferList", () => {
+  it("klasör taranırken bulunan dosya sayısını gösterir", async () => {
+    mockApi();
+    add({ id: "k", name: "klasör", status: "running" });
+    render(TransferList, { connId: "c1" });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(screen.getByText("Aktarılıyor")).toBeTruthy();
+    await emit("transfer-scan", { transferId: "k", files: 42 });
+    await tick();
+    expect(screen.getByText("Taranıyor… 42 dosya")).toBeTruthy();
+  });
+
   it("aktarım yokken hiçbir şey çizilmez", () => {
     add({ id: "x", name: "baska.bin", status: "running", connId: "c2" });
     const { container } = render(TransferList, { connId: "c1" });

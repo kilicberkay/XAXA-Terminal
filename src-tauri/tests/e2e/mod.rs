@@ -564,6 +564,7 @@ impl Sftp {
             remote.into(),
             id.into(),
             resume,
+            None,
         )
         .await
     }
@@ -589,6 +590,7 @@ impl Sftp {
             local,
             id.into(),
             resume,
+            None,
         )
         .await
     }
@@ -1052,6 +1054,7 @@ async fn sftp_operations() {
             remote.clone(),
             "e2e-up".into(),
             false,
+            None,
         )
         .await
         .unwrap();
@@ -1064,6 +1067,7 @@ async fn sftp_operations() {
             local_back.to_string_lossy().into(),
             "e2e-down".into(),
             false,
+            None,
         )
         .await
         .unwrap();

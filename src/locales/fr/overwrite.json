@@ -6,5 +6,6 @@
   "overwrite.rename": "Renommer",
   "overwrite.resume": "Reprendre",
   "overwrite.resumeHelp": "Reprend un transfert interrompu si la cible est plus petite",
-  "overwrite.newer": "Si plus récent"
+  "overwrite.newer": "Si plus récent",
+  "overwrite.folderMerge": "Les dossiers sont fusionnés ; votre choix s’applique à chaque fichier du même nom qu’ils contiennent."
 }

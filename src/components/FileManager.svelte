@@ -1,5 +1,5 @@
 <script lang="ts" module>
-  import type { FileEntry, FtpConflict } from "../lib/api";
+  import type { FileEntry } from "../lib/api";
   import type { OverwritePolicy } from "../lib/settings.svelte";
 
   export type CompareMark = "only" | "different" | "newer" | "older";
@@ -69,7 +69,7 @@
   import { getCurrentWebview } from "@tauri-apps/api/webview";
   import { open as openDialog } from "@tauri-apps/plugin-dialog";
   import { onDestroy, onMount, untrack } from "svelte";
-  import { api } from "../lib/api";
+  import { api, folderPolicies, type FolderPolicy } from "../lib/api";
   import { fmtDate, locale, rich, t } from "../lib/i18n.svelte";
   import { settings } from "../lib/settings.svelte";
 
@@ -89,6 +89,8 @@
     followPath = null,
     bookmarkScope = "",
     onCd = null,
+    initialPaths = null,
+    onpath,
   }: {
     connId: string;
     protocol?: "sftp" | "ftp";
@@ -98,7 +100,20 @@
     followPath?: string | null;
     /** Verilirse uzak bağlam menüsünde "Terminalde buraya git" çıkar */
     onCd?: ((path: string) => void) | null;
+    /** Yeniden bağlanınca panellerin döneceği klasörler */
+    initialPaths?: { local?: string; remote?: string } | null;
+    onpath?: (side: "local" | "remote", path: string) => void;
   } = $props();
+
+  const startPaths = untrack(() => initialPaths);
+  $effect(() => {
+    const p = localPath;
+    if (p) untrack(() => onpath?.("local", p));
+  });
+  $effect(() => {
+    const p = remotePath;
+    if (p) untrack(() => onpath?.("remote", p));
+  });
 
   const isFtp = $derived(protocol === "ftp");
 
@@ -350,8 +365,8 @@
         ? { name: s.name, path: joinPath(targetDir, s.name), kind: "other", size: 0, mtime: null, perms: null }
         : existing.get(s.name);
       let d: Decision = { action: "write", name: s.name, resume: false };
-      // FTP klasör aktarımında var olan hedef klasörün içindeki dosyalara da aynı kural uygulanır
-      let inner: FtpConflict = "overwrite";
+      // Var olan klasöre klasör: birleştirilir, kural içteki her dosyaya uygulanır ("Yeni adla" hariç)
+      let inner: FolderPolicy | undefined;
       if (dst) {
         let policy = all;
         if (policy === null) {
@@ -359,10 +374,9 @@
           policy = r.policy;
           if (r.all) all = r.policy;
         }
-        if (isFtp && policy === "newer" && s.kind === "dir" && dst.kind === "dir") {
-          // Klasör tarihi değil, içindeki her dosyanın tarihi karşılaştırılır
-          d = { action: "write", name: s.name, resume: false };
-          inner = "newer";
+        if (s.kind === "dir" && dst.kind === "dir" && policy !== "rename") {
+          inner = policy === "resume" ? "overwrite" : policy;
+          d = { action: "write", name: s.name, resume: !isFtp && policy === "resume" };
         } else d = decide(policy, s, dst, taken);
       }
       if (d.action === "skip" || destroyed) continue;
@@ -370,16 +384,22 @@
       reserved.add(d.name);
       const destPath = joinPath(targetDir, d.name);
       // FTP sürdürmeyi desteklemez: "Sürdür" kararında dosya baştan yazılır
-      const job = isFtp
-        ? { ftp: true, policy: inner, resume: false }
-        : { resume: d.resume };
-      enqueue(
-        { connId, direction, from: s.path, to: destPath, name: d.name, ...job },
+      const job = enqueue(
+        {
+          connId,
+          direction,
+          from: s.path,
+          to: destPath,
+          name: d.name,
+          ...(isFtp ? { ftp: true, policy: inner ?? "overwrite", resume: false } : { resume: d.resume }),
+        },
         () => {
           if (!destroyed) (direction === "upload" ? remotePane : localPane)?.refresh();
         },
         held,
       );
+      // SFTP kuyruğu komutu bir sonraki mikro görevde gönderir: kural ondan önce kaydedilmiş olur
+      if (inner && !isFtp) folderPolicies.set(job.id, inner);
     }
   }
 
@@ -587,7 +607,7 @@
   {#if layout === "dual"}
     <div class="flex min-h-0 flex-1 gap-px bg-line">
       <div class="min-w-0 flex-1">
-        <FilePane bind:this={localPane} bind:path={localPath} side="local" {connId} ontransfer={upload} ondropfrom={onDropFrom}
+        <FilePane bind:this={localPane} bind:path={localPath} initialPath={startPaths?.local} side="local" {connId} ontransfer={upload} ondropfrom={onDropFrom}
           onentries={(entries) => (localEntries = entries)} onnavigate={(path) => mirror("local", path)}
           onselect={(count) => (localSelectedCount = count)} compared={localDiff} />
       </div>
@@ -629,6 +649,7 @@
         <FilePane
           bind:this={remotePane}
           bind:path={remotePath}
+          initialPath={startPaths?.remote}
           side="remote"
           {connId}
           {protocol}
@@ -661,6 +682,7 @@
       <FilePane
         bind:this={remotePane}
         bind:path={remotePath}
+        initialPath={startPaths?.remote}
         side="remote"
         {connId}
         {protocol}
@@ -787,6 +809,9 @@
       <dt class="text-muted">{t("overwrite.target")}</dt>
       <dd class="tabular-nums" dir="auto">{@render info(ow.dst)}</dd>
     </dl>
+    {#if ow.src.kind === "dir" && ow.dst.kind === "dir"}
+      <p class="help mb-2">{t("overwrite.folderMerge")}</p>
+    {/if}
     <label class="check">
       <input type="checkbox" bind:checked={ow.all} />
       {t("fm.overwriteApplyAll")}

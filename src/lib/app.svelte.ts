@@ -95,6 +95,8 @@ export interface Tab {
   zoomed?: string | null;
   /** Sütun ve satır oranları (grid fr); yoksa eşit */
   sizes?: { cols: number[]; rows: number[] } | null;
+  /** Dosya yöneticisinin son klasörleri: yeniden bağlanınca paneller buraya döner */
+  fmPaths?: { local?: string; remote?: string };
   /** Kullanıcı yeniden adlandırdı: başlık oturumla birlikte saklanır */
   renamed?: boolean;
 }
