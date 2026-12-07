@@ -189,5 +189,6 @@
   "err.vault.unknownFormat": "Formato de arquivo não reconhecido ou incompatível com esta versão",
   "err.vault.write": "Não foi possível gravar o cofre: {error}",
   "err.vault.wrongFilePassword": "Senha do arquivo incorreta ou arquivo corrompido",
-  "err.vault.wrongPassword": "Senha mestra incorreta"
+  "err.vault.wrongPassword": "Senha mestra incorreta",
+  "err.ftp.skipped": "Não foi possível baixar {count} item(ns): {names}"
 }

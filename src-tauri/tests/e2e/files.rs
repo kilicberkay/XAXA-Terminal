@@ -450,10 +450,10 @@ async fn mem_ftp_server(fs: MemFs, mlsd: bool) -> MemFtp {
                             data_listener = Some(listener);
                             format!("227 Passive (127,0,0,1,{high},{low})\r\n")
                         }
-                        "RETR"
-                            if arg.contains('\u{FFFD}')
-                                || !matches!(fs.lock().unwrap().get(&arg), Some(Some(_))) =>
-                        {
+                        "RETR" | "LIST" | "MLSD" if arg.contains('\u{FFFD}') => {
+                            "550 Failed to open file.\r\n".into()
+                        }
+                        "RETR" if !matches!(fs.lock().unwrap().get(&arg), Some(Some(_))) => {
                             "550 Failed to open file.\r\n".into()
                         }
                         "MLSD" if !mlsd => "500 Unknown command.\r\n".into(),
@@ -609,6 +609,56 @@ async fn ftp_lists_dotfiles_with_mlsd_or_list_a() {
         }
         ftp::ftp_disconnect(app().state(), conn).await.unwrap();
     }
+}
+
+/// UTF-8 names are switched on when FEAT lists UTF8. A file or subfolder the server refuses (a name it cannot
+/// match) is skipped and reported; the rest of the folder is downloaded and the session stays usable.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
+async fn ftp_folder_download_skips_refused_entries() {
+    let fs = mem_tree(&[
+        ("/", None),
+        ("/site", None),
+        ("/site/ok.txt", Some(b"ok")),
+        ("/site/caf\u{FFFD}.txt", Some(b"x")),
+        ("/site/b\u{FFFD}d", None),
+        ("/site/sub", None),
+        ("/site/sub/in.txt", Some(b"in")),
+    ]);
+    let server = mem_ftp_server(fs, false).await;
+    let conn = mem_connect(&server).await;
+    assert_eq!(server.count("OPTS UTF8 ON"), 1);
+    let dir = tempfile::tempdir().unwrap();
+    let dest = dir.path().join("site");
+    let download = ftp::ftp_download(
+        app().clone(),
+        app().state(),
+        conn.clone(),
+        "/site".into(),
+        dest.to_string_lossy().into_owned(),
+        "ftp-refused".into(),
+        None,
+    );
+    let error = tokio::time::timeout(WAIT, download)
+        .await
+        .unwrap()
+        .unwrap_err();
+    assert!(error.starts_with("err.ftp.skipped|"), "{error}");
+    assert!(error.contains("\"count\":\"2\""), "{error}");
+    assert_eq!(
+        local_tree(&dest),
+        BTreeMap::from([
+            ("b\u{FFFD}d".to_string(), None),
+            ("ok.txt".to_string(), Some(b"ok".to_vec())),
+            ("sub".to_string(), None),
+            ("sub/in.txt".to_string(), Some(b"in".to_vec())),
+        ])
+    );
+    assert_eq!(
+        ftp::ftp_home(app().state(), conn.clone()).await,
+        Ok("/".into())
+    );
+    ftp::ftp_disconnect(app().state(), conn).await.unwrap();
 }
 
 /// The server drops idle connections with 421 (vsftpd idle_session_timeout): the next browse command and the next

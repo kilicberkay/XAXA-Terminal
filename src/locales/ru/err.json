@@ -189,5 +189,6 @@
   "err.vault.unknownFormat": "Формат файла не распознан или несовместим с этой версией",
   "err.vault.write": "Не удалось записать хранилище: {error}",
   "err.vault.wrongFilePassword": "Неверный пароль файла или файл повреждён",
-  "err.vault.wrongPassword": "Неверный мастер-пароль"
+  "err.vault.wrongPassword": "Неверный мастер-пароль",
+  "err.ftp.skipped": "Не удалось скачать элементы ({count}): {names}"
 }

@@ -1361,16 +1361,26 @@ async fn download<T: TokioTlsStream + Send>(
         mtime: None,
     }];
     let mut files = Vec::new();
+    // Entries the server refused (e.g. a legacy-codepage name it cannot match after lossy UTF-8 decoding): the
+    // rest of the folder is still downloaded and they are reported at the end.
+    let mut skipped = Vec::new();
     let mut touched = 0usize;
     let mut i = 0usize;
     while let Some(dir) = dirs.get(i) {
         let (rdir, ldir) = (dir.remote.clone(), dir.local.clone());
         let parent = i;
         i += 1;
-        let entries = ftp_step(closed, async {
+        let entries = match ftp_step(closed, async {
             list_dir(stream, listing, &rdir).await.map_err(ftp_err)
         })
-        .await?;
+        .await
+        {
+            Err(e) if parent > 0 && refused(&e) => {
+                skipped.push(rdir);
+                continue;
+            }
+            entries => entries?,
+        };
         let mut seen_lower = std::collections::HashSet::new();
         for e in entries {
             touched += 1;
@@ -1423,13 +1433,33 @@ async fn download<T: TokioTlsStream + Send>(
             Err(_) => true,
         };
         if write {
-            download_from(stream, closed, prog, &f.remote, &f.local).await?;
+            match download_from(stream, closed, prog, &f.remote, &f.local).await {
+                Err(e) if refused(&e) => skipped.push(f.remote.clone()),
+                result => result?,
+            }
         } else {
             prog.add(f.size, &f.name);
         }
     }
     prog.emit("");
-    Ok(())
+    if skipped.is_empty() {
+        return Ok(());
+    }
+    Err(crate::err!(
+        "err.ftp.skipped",
+        count = skipped.len(),
+        names = skipped
+            .iter()
+            .take(3)
+            .map(|p| file_name_of(p))
+            .collect::<Vec<_>>()
+            .join(", ")
+    ))
+}
+
+/// The server rejected a single command (a reply, not a connection problem): the transfer can go on with other files.
+fn refused(error: &str) -> bool {
+    error.split('|').next() == Some("err.ftp.error")
 }
 
 /// Uploads a file or folder (recursively). Symlinks inside the folder and names unsafe to put in an
@@ -1555,6 +1585,10 @@ async fn negotiate<T: TokioTlsStream + Send>(stream: &mut ImplAsyncFtpStream<T>)
     // A server without FEAT (or with a malformed reply) gets the LIST fallbacks.
     let features = stream.feat().await.unwrap_or_default();
     let has = |name: &str| features.keys().any(|k| k.eq_ignore_ascii_case(name));
+    if has("UTF8") {
+        // Some servers (IIS) keep the ANSI code page until asked. The reply does not matter: others answer 202 "always on".
+        let _ = stream.opts("UTF8", Some("ON")).await;
+    }
     // RFC 3659 advertises MLSD under the MLST feature; some servers list MLSD too.
     if has("MLST") || has("MLSD") {
         Listing::Mlsd

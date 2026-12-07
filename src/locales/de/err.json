@@ -189,5 +189,6 @@
   "err.vault.unknownFormat": "Dateiformat nicht erkannt oder mit dieser Version nicht kompatibel",
   "err.vault.write": "Der Tresor konnte nicht geschrieben werden: {error}",
   "err.vault.wrongFilePassword": "Falsches Dateipasswort oder die Datei ist beschädigt",
-  "err.vault.wrongPassword": "Falsches Master-Passwort"
+  "err.vault.wrongPassword": "Falsches Master-Passwort",
+  "err.ftp.skipped": "{count} Element(e) konnten nicht heruntergeladen werden: {names}"
 }
