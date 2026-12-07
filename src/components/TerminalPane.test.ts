@@ -730,6 +730,17 @@ describe("TerminalPane — pano", () => {
     expect(ipc.argsOf("term_write")).toEqual([{ termId: "t1", data: "echo 1\recho 2" }]);
   });
 
+  it("program bracketed paste açtıysa çok satırlı metin onaysız yapıştırılır", async () => {
+    settings.confirmMultilinePaste = true;
+    clipboard.readText.mockResolvedValue("echo 1\necho 2");
+    const { ipc, term } = await mountLocal();
+    term.modes.bracketedPasteMode = true;
+    term.pressCtrlShift("KeyV");
+    await flush();
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(ipc.argsOf("term_write")).toEqual([{ termId: "t1", data: "echo 1\recho 2" }]);
+  });
+
   it("yerel paste olayı (Shift+Insert, orta tık) da çok satırlı onaydan geçer; tek satır xterm'e bırakılır", async () => {
     settings.confirmMultilinePaste = true;
     const { ipc, container } = await mountLocal();

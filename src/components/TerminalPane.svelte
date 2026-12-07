@@ -458,7 +458,8 @@
 
   /** Çok satırlı metin onaya alınırsa true döner */
   function holdMultiline(text: string): boolean {
-    if (!settings.confirmMultilinePaste || !/\r?\n/.test(text)) return false;
+    // Bracketed paste açıksa (bash 5.1+, fish, zsh, vim, Claude Code…) program metni tek parça alır, satırlar komut olarak çalışmaz
+    if (!settings.confirmMultilinePaste || term?.modes.bracketedPasteMode || !/\r?\n/.test(text)) return false;
     pendingPaste = text;
     return true;
   }

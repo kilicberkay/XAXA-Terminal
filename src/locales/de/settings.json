@@ -70,7 +70,7 @@
   "settings.scheme.onedark": "One Dark",
   "settings.scheme.gruvbox": "Gruvbox",
   "settings.confirmMultilinePaste": "Mehrzeiliges Einfügen bestätigen",
-  "settings.confirmMultilinePasteHelp": "Vor dem Einfügen von mehrzeiligem Text im Terminal um Bestätigung bitten.",
+  "settings.confirmMultilinePasteHelp": "Vor dem Einfügen mehrzeiliger Texte ins Terminal nachfragen. Entfällt, wenn das Programm Einfügungen sicher annimmt (Bracketed Paste).",
   "settings.clearEditor": "Externen Editor leeren",
   "settings.shortcutZoom": "Schriftgröße vergrößern / verkleinern / zurücksetzen",
   "settings.shortcutsTabs": "Tabs & Bereiche",

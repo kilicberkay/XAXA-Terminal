@@ -27,6 +27,7 @@ export class Terminal {
   search?: SearchAddon;
   /** Seçili metin (boş: seçim yok) */
   selection = "";
+  modes = { bracketedPasteMode: false };
   /** Son pressCtrlShift olayı */
   lastKey?: KeyboardEvent;
   private keyHandler?: (e: KeyboardEvent) => boolean;

@@ -70,7 +70,7 @@
   "settings.scheme.onedark": "One Dark",
   "settings.scheme.gruvbox": "Gruvbox",
   "settings.confirmMultilinePaste": "Konfirmasi tempel multibaris",
-  "settings.confirmMultilinePasteHelp": "Minta konfirmasi sebelum menempelkan teks beberapa baris ke terminal.",
+  "settings.confirmMultilinePasteHelp": "Minta konfirmasi sebelum menempelkan teks multibaris ke terminal. Dilewati jika program menerima tempelan dengan aman (bracketed paste).",
   "settings.clearEditor": "Hapus editor eksternal",
   "settings.shortcutZoom": "Perbesar / perkecil / atur ulang ukuran huruf",
   "settings.shortcutsTabs": "Tab & Panel",
