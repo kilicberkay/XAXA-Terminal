@@ -1,4 +1,4 @@
-//! ~/.ssh/config içe aktarma (yalnızca okur): joker içermeyen Host girdileri ve temel ayarları.
+//! ~/.ssh/config import (read-only): Host entries without wildcards and their basic settings.
 use std::path::{Path, PathBuf};
 
 use serde::Serialize;
@@ -16,7 +16,7 @@ pub struct SshConfigHost {
     pub port: u16,
     pub username: Option<String>,
     pub key_path: Option<String>,
-    /// Ham ProxyJump değeri (`none` hariç); profile bağlama arayüzde yapılır.
+    /// Raw ProxyJump value (except `none`); linking it to a profile happens in the UI.
     pub proxy_jump: Option<String>,
 }
 
@@ -50,7 +50,7 @@ fn read_config(home: &Path) -> CmdResult<Vec<SshConfigHost>> {
             return Err(crate::err!("err.sshconfig.read", error = e));
         }
     };
-    // OpenSSH baytlarla çalışır: UTF-8 olmayan bir yorum dosyanın tamamını geçersiz kılmasın.
+    // OpenSSH works on bytes: a non-UTF-8 comment must not invalidate the whole file.
     Ok(parse_config(
         &String::from_utf8_lossy(&bytes),
         home,
@@ -58,7 +58,7 @@ fn read_config(home: &Path) -> CmdResult<Vec<SshConfigHost>> {
     ))
 }
 
-/// Ayar bloğu: `conds` içindeki her desen listesi eşleşmeli (iç içe Include bağlamı için VE).
+/// Settings block: every pattern list in `conds` must match (AND for nested Include context).
 struct Block {
     conds: Vec<Vec<String>>,
     opts: Vec<(String, String)>,
@@ -68,9 +68,9 @@ struct Parser<'a> {
     home: &'a Path,
     blocks: Vec<Block>,
     aliases: Vec<String>,
-    /// Okunmakta olan dosyalar (döngü önleme).
+    /// Files currently being read (cycle prevention).
     stack: Vec<PathBuf>,
-    /// Toplam dahil edilen dosya sayısı (üstel dallanmaya karşı).
+    /// Total number of included files (guards against exponential fan-out).
     included: usize,
 }
 
@@ -87,7 +87,7 @@ fn parse_config(text: &str, home: &Path, self_path: Option<PathBuf>) -> Vec<SshC
     p.aliases
         .iter()
         .filter(|a| {
-            // OpenSSH ad karşılaştırması büyük/küçük harf duyarsızdır (bkz. wildcard).
+            // OpenSSH name comparison is case-insensitive (see wildcard).
             let new = !seen.iter().any(|s| wildcard(s, a));
             seen.push(a.as_str());
             new
@@ -102,7 +102,7 @@ impl Parser<'_> {
             conds: outer.to_vec(),
             opts: Vec::new(),
         });
-        // `Match all` dışındaki Match blokları desteklenmez: sonraki Host satırına kadar atlanır.
+        // Match blocks other than `Match all` are unsupported: skipped until the next Host line.
         let mut skip = false;
         for line in text.lines() {
             let Some((key, args)) = split_line(line) else {
@@ -111,7 +111,7 @@ impl Parser<'_> {
             match key.as_str() {
                 "host" => {
                     skip = false;
-                    // Host içindeki Include'da yalnızca dış bloğa da uyan adlar gerçek girdidir.
+                    // In an Include inside Host, only names that also match the outer block are real entries.
                     self.aliases.extend(
                         args.iter()
                             .filter(|a| !a.contains(['*', '?', '!']))
@@ -147,7 +147,7 @@ impl Parser<'_> {
                             self.include(&file, &ctx, depth);
                         }
                     }
-                    // Include sonrası dıştaki Host bağlamı geri gelir.
+                    // After Include, the outer Host context is restored.
                     self.blocks.push(Block {
                         conds: ctx,
                         opts: Vec::new(),
@@ -174,7 +174,7 @@ impl Parser<'_> {
         if self.stack.contains(&real) {
             return;
         }
-        // Özel dosyalar (/dev/zero, FIFO) ve aşırı büyük dosyalar atlanır.
+        // Special files (/dev/zero, FIFO) and oversized files are skipped.
         let Ok(bytes) = crate::types::read_bytes_capped(&real, MAX_CONFIG_BYTES) else {
             return;
         };
@@ -184,7 +184,7 @@ impl Parser<'_> {
         self.stack.pop();
     }
 
-    /// Göreli yollar ~/.ssh/ altındadır; joker yalnızca dosya adı bölümünde desteklenir.
+    /// Relative paths are under ~/.ssh/; wildcards are only supported in the file name part.
     fn include_files(&self, pattern: &str) -> Vec<PathBuf> {
         let path = expand_tilde(pattern, self.home);
         let path = if path.is_absolute() {
@@ -212,7 +212,7 @@ impl Parser<'_> {
             .filter(|e| {
                 let n = e.file_name();
                 let n = n.to_string_lossy();
-                // Dosya adları Linux'ta büyük/küçük harf duyarlıdır.
+                // File names are case-sensitive on Linux.
                 let matched = if cfg!(any(windows, target_os = "macos")) {
                     wildcard(name, &n)
                 } else {
@@ -226,7 +226,7 @@ impl Parser<'_> {
         files
     }
 
-    /// OpenSSH gibi: eşleşen bloklarda dosya sırasıyla ilk bulunan değer geçerlidir.
+    /// Like OpenSSH: the first value found in matching blocks, in file order, wins.
     fn resolve(&self, alias: &str) -> Option<SshConfigHost> {
         let get = |key: &str| {
             self.blocks
@@ -236,7 +236,7 @@ impl Parser<'_> {
                 .find(|(k, _)| k == key)
                 .map(|(_, v)| v.clone())
         };
-        // %% önce ayrılır: "%%h" düz "%h" olarak kalır.
+        // %% is split off first: "%%h" stays a literal "%h".
         let host = get("hostname").map_or_else(
             || alias.to_string(),
             |h| {
@@ -259,7 +259,7 @@ impl Parser<'_> {
         let key_path = get("identityfile")
             .filter(|f| !f.eq_ignore_ascii_case("none"))
             .map(|f| expand_tilde(&f, self.home).to_string_lossy().into_owned())
-            // OpenSSH belirteçleri; bilinmeyen belirteç içeren yol içe aktarılmaz.
+            // OpenSSH tokens; a path with an unknown token is not imported.
             .and_then(|f| {
                 expand_tokens(&f, |t| match t {
                     'd' => Some(self.home.to_string_lossy().into_owned()),
@@ -283,7 +283,7 @@ impl Parser<'_> {
     }
 }
 
-/// `Anahtar değer` veya `Anahtar=değer`; tırnaklı değerler ve yorumlar.
+/// `Key value` or `Key=value`; quoted values and comments.
 fn split_line(line: &str) -> Option<(String, Vec<String>)> {
     let line = line.trim();
     if line.is_empty() || line.starts_with('#') {
@@ -331,7 +331,7 @@ fn expand_tilde(p: &str, home: &Path) -> PathBuf {
     }
 }
 
-/// Host desen listesi: en az bir olumlu desen eşleşmeli, hiçbir `!` deseni eşleşmemeli.
+/// Host pattern list: at least one positive pattern must match and no `!` pattern may match.
 fn host_matches(patterns: &[String], alias: &str) -> bool {
     let mut ok = false;
     for p in patterns {
@@ -344,7 +344,7 @@ fn host_matches(patterns: &[String], alias: &str) -> bool {
     ok
 }
 
-/// `%x` belirteçlerini açar (`%%` → `%`); bilinmeyen belirteç ya da sonda tek `%` varsa None.
+/// Expands `%x` tokens (`%%` → `%`); None on an unknown token or a trailing lone `%`.
 fn expand_tokens(s: &str, value: impl Fn(char) -> Option<String>) -> Option<String> {
     let mut out = String::with_capacity(s.len());
     let mut it = s.chars();
@@ -361,12 +361,12 @@ fn expand_tokens(s: &str, value: impl Fn(char) -> Option<String>) -> Option<Stri
     Some(out)
 }
 
-/// `*` ve `?` jokerleri, büyük/küçük harf duyarsız.
+/// `*` and `?` wildcards, case-insensitive.
 fn wildcard(pattern: &str, text: &str) -> bool {
     glob(&pattern.to_lowercase(), &text.to_lowercase())
 }
 
-/// `*` ve `?` jokerleri, büyük/küçük harf duyarlı.
+/// `*` and `?` wildcards, case-sensitive.
 fn glob(pattern: &str, text: &str) -> bool {
     let p: Vec<char> = pattern.chars().collect();
     let s: Vec<char> = text.chars().collect();
@@ -395,31 +395,31 @@ mod tests {
     use super::*;
 
     const FIXTURE: &str = r#"
-# genel
-User varsayilan
+# global
+User deploy
 
-Host web web2 *.ic !kotu
+Host web web2 *.internal !bad
     HostName %h.example.com
     Port=2222
     IdentityFile ~/.ssh/id_web
 
-Host "db"   # yorum
+Host "db"   # comment
   hostname 192.0.2.5
   USER = postgres
   IdentityFile "~/.ssh/my key"
 
 Match host db
-  User eslesme
+  User matched
 
-Host bozuk
+Host broken
   Port 99999
 
-Host yuzde
+Host percent
   IdentityFile ~/.ssh/%r_key
 
 Host web
   Port 3333
-  User web-kullanici
+  User web-user
 
 Host *
   Port 2200
@@ -435,12 +435,12 @@ Host *
         let home = Path::new("/home/u");
         let list = parse_config(FIXTURE, home, None);
         let aliases: Vec<_> = list.iter().map(|h| h.alias.as_str()).collect();
-        assert_eq!(aliases, ["web", "web2", "db", "yuzde"]);
+        assert_eq!(aliases, ["web", "web2", "db", "percent"]);
 
         let web = by_alias(&list, "web");
         assert_eq!(web.host, "web.example.com");
         assert_eq!(web.port, 2222);
-        assert_eq!(web.username.as_deref(), Some("varsayilan"));
+        assert_eq!(web.username.as_deref(), Some("deploy"));
         assert_eq!(
             web.key_path,
             Some(home.join(".ssh/id_web").to_string_lossy().into_owned())
@@ -449,21 +449,18 @@ Host *
         let db = by_alias(&list, "db");
         assert_eq!(db.host, "192.0.2.5");
         assert_eq!(db.port, 2200);
-        assert_eq!(db.username.as_deref(), Some("varsayilan"));
+        assert_eq!(db.username.as_deref(), Some("deploy"));
         assert_eq!(
             db.key_path,
             Some(home.join(".ssh/my key").to_string_lossy().into_owned())
         );
 
-        // %r: yapılandırmadaki kullanıcı adı.
-        let y = by_alias(&list, "yuzde");
-        let yk = home
-            .join(".ssh/varsayilan_key")
-            .to_string_lossy()
-            .into_owned();
+        // %r: the user name from the config.
+        let y = by_alias(&list, "percent");
+        let yk = home.join(".ssh/deploy_key").to_string_lossy().into_owned();
         assert_eq!(
             (y.host.as_str(), y.port, y.key_path),
-            ("yuzde", 2200, Some(yk))
+            ("percent", 2200, Some(yk))
         );
     }
 
@@ -478,9 +475,9 @@ Host *
         assert!(wildcard("*.ex?.com", "a.EXA.com"));
         assert!(!wildcard("*.ex?.com", "a.ex.com"));
         assert!(wildcard("*", ""));
-        let pats = ["*.ic".to_string(), "!kotu.ic".to_string()];
-        assert!(host_matches(&pats, "a.ic"));
-        assert!(!host_matches(&pats, "kotu.ic"));
+        let pats = ["*.internal".to_string(), "!bad.internal".to_string()];
+        assert!(host_matches(&pats, "a.internal"));
+        assert!(!host_matches(&pats, "bad.internal"));
         assert!(!host_matches(&["!x".to_string()], "y"));
     }
 
@@ -494,8 +491,8 @@ Host *
             "Host a\n  Port 2001\nInclude ~/.ssh/config\n",
         )
         .unwrap();
-        std::fs::write(ssh.join("conf.d/b.conf"), "Host b\n  User bu\n").unwrap();
-        std::fs::write(ssh.join("conf.d/.gizli.conf"), "Host gizli\n").unwrap();
+        std::fs::write(ssh.join("conf.d/b.conf"), "Host b\n  User bob\n").unwrap();
+        std::fs::write(ssh.join("conf.d/.hidden.conf"), "Host hidden\n").unwrap();
         let main = "Include conf.d/*.conf\nHost c\n  HostName c.example\n";
         std::fs::write(ssh.join("config"), main).unwrap();
 
@@ -503,7 +500,7 @@ Host *
         let aliases: Vec<_> = list.iter().map(|h| h.alias.as_str()).collect();
         assert_eq!(aliases, ["a", "b", "c"]);
         assert_eq!(by_alias(&list, "a").port, 2001);
-        assert_eq!(by_alias(&list, "b").username.as_deref(), Some("bu"));
+        assert_eq!(by_alias(&list, "b").username.as_deref(), Some("bob"));
         assert_eq!(by_alias(&list, "c").host, "c.example");
         std::fs::remove_dir_all(home).unwrap();
     }
@@ -532,14 +529,14 @@ Host *
     #[test]
     fn wildcard_hosts_skipped_but_applied() {
         let list = parse(
-            "Host *.ic web? !kotu gercek\n  User u1\nHost * !gercek\n  Port 2000\nHost ?ab\n  User u2\nHost\n  Port 1\n",
+            "Host *.internal web? !bad real\n  User u1\nHost * !real\n  Port 2000\nHost ?ab\n  User u2\nHost\n  Port 1\n",
         );
-        assert_eq!(aliases(&list), ["gercek"]);
+        assert_eq!(aliases(&list), ["real"]);
         let g = &list[0];
         assert_eq!(
             (g.username.as_deref(), g.port),
             (Some("u1"), 22),
-            "!gercek bloğu uygulanmamalı"
+            "the !real block must not apply"
         );
         let p = |s: &[&str]| s.iter().map(|x| x.to_string()).collect::<Vec<_>>();
         assert!(host_matches(&p(&["*", "!a*"]), "b") && !host_matches(&p(&["*", "!a*"]), "abc"));
@@ -552,16 +549,16 @@ Host *
     #[test]
     fn keywords_and_names_case_insensitive() {
         let list =
-            parse("hOsT Web\n  HOSTNAME h.example\n  pOrT 2022\nHost WEB web2\n  USER kullanici\n");
+            parse("hOsT Web\n  HOSTNAME h.example\n  pOrT 2022\nHost WEB web2\n  USER alice\n");
         assert_eq!(
             aliases(&list),
             ["Web", "web2"],
-            "aynı ad farklı harf büyüklüğüyle tekrar listelenmez"
+            "the same name in a different case is not listed again"
         );
         let w = &list[0];
         assert_eq!(
             (w.host.as_str(), w.port, w.username.as_deref()),
-            ("h.example", 2022, Some("kullanici"))
+            ("h.example", 2022, Some("alice"))
         );
     }
 
@@ -574,26 +571,26 @@ Host *
             "Port =22",
             "Port= 22",
             "\tPort\t22  ",
-            "Port 22 # yorum",
+            "Port 22 # comment",
         ] {
             assert_eq!(line(s), ("port".into(), vec!["22".into()]), "{s:?}");
         }
         assert_eq!(line("Host").1, Vec::<String>::new());
         assert_eq!(line("IdentityFile \"\"").1, [""]);
         assert_eq!(line("X ab\"c d\"e f").1, ["abc de", "f"]);
-        assert_eq!(line("X id#1 #yorum").1, ["id#1"]);
+        assert_eq!(line("X id#1 #comment").1, ["id#1"]);
         assert_eq!(line("X \"a # b\"").1, ["a # b"]);
-        assert_eq!(line("X \"kapanmamis tirnak").1, ["kapanmamis tirnak"]);
+        assert_eq!(line("X \"unclosed quote").1, ["unclosed quote"]);
         assert_eq!(split_line("#Host x"), None);
         assert_eq!(split_line("   "), None);
 
-        let crlf = "# yorum\r\nHost a b\r\n  HostName=a.example\r\n  User \"ad soyad\"\r\n  Port 2222 # p\r\n";
+        let crlf = "# comment\r\nHost a b\r\n  HostName=a.example\r\n  User \"Alice Smith\"\r\n  Port 2222 # p\r\n";
         let list = parse(crlf);
         assert_eq!(aliases(&list), ["a", "b"]);
         let a = &list[0];
         assert_eq!(
             (a.host.as_str(), a.port, a.username.as_deref()),
-            ("a.example", 2222, Some("ad soyad"))
+            ("a.example", 2222, Some("Alice Smith"))
         );
         assert_eq!(parse(&crlf.replace("\r\n", "\n")), list);
     }
@@ -601,10 +598,10 @@ Host *
     #[test]
     fn hostname_tokens() {
         let list = parse(
-            "Host a b c\nHost a\n  HostName %h.ic\nHost b\n  HostName %%h-%h%%\nHost c\n  HostName %h%h\n",
+            "Host a b c\nHost a\n  HostName %h.internal\nHost b\n  HostName %%h-%h%%\nHost c\n  HostName %h%h\n",
         );
         let hosts: Vec<_> = list.iter().map(|h| h.host.as_str()).collect();
-        assert_eq!(hosts, ["a.ic", "%h-b%", "cc"]);
+        assert_eq!(hosts, ["a.internal", "%h-b%", "cc"]);
     }
 
     #[test]
@@ -618,10 +615,10 @@ Host *
         let at = |p: &str| Some(home.join(p).to_string_lossy().into_owned());
         assert_eq!(key("~"), Some(home.to_string_lossy().into_owned()));
         assert_eq!(key("~/.ssh/id_ed25519"), at(".ssh/id_ed25519"));
-        assert_eq!(key("~baska/.ssh/id"), Some("~baska/.ssh/id".into()));
+        assert_eq!(key("~bob/.ssh/id"), Some("~bob/.ssh/id".into()));
         assert_eq!(key("/etc/ssh/id"), Some("/etc/ssh/id".into()));
         assert_eq!(key("~/.ssh/a%%b"), at(".ssh/a%b"));
-        // %d metin olarak yerine konur; ayırıcı satırdaki gibi kalır (Windows'ta karışık ayırıcı geçerlidir)
+        // %d is substituted as text; separators stay as written (mixed separators are valid on Windows)
         assert_eq!(
             key("%d/.ssh/id"),
             Some(format!("{}/.ssh/id", home.display()))
@@ -630,8 +627,11 @@ Host *
         assert_eq!(key("~/.ssh/%Z"), None);
         assert_eq!(key("~/.ssh/a%"), None);
         assert_eq!(key("NONE"), None);
-        assert_eq!(key("\"~/.ssh/bosluklu ad\""), at(".ssh/bosluklu ad"));
-        // İlk değer geçerli; sonraki IdentityFile satırları yok sayılır.
+        assert_eq!(
+            key("\"~/.ssh/name with spaces\""),
+            at(".ssh/name with spaces")
+        );
+        // The first value wins; later IdentityFile lines are ignored.
         let list = parse("Host x\n  IdentityFile ~/a\n  IdentityFile ~/b\n");
         assert_eq!(list[0].key_path, at("a"));
     }
@@ -652,19 +652,19 @@ Host *
         assert_eq!(port("1"), Some(1));
         assert_eq!(port("65535"), Some(65535));
         assert_eq!(port("\"2222\""), Some(2222));
-        // Geçersiz port: girdi içe aktarılmaz.
+        // Invalid port: the entry is not imported.
         for bad in ["0", "65536", "-1", "abc", "22x", "+"] {
             assert_eq!(port(bad), None, "{bad}");
         }
-        // Değersiz anahtar yok sayılır, varsayılan 22.
+        // A key without a value is ignored; default 22.
         assert_eq!(parse("Host x\n  Port\n")[0].port, 22);
-        // İlk bulunan değer geçerlidir (genel blok önce gelirse o kazanır).
+        // The first value found wins (a global block that comes first wins).
         assert_eq!(parse("Port 1000\nHost x\n  Port 2000\n")[0].port, 1000);
     }
 
     #[test]
     fn proxy_jump_and_match() {
-        // ProxyJump ham değeriyle döner (`none` = yok); diğer alanları etkilemez.
+        // ProxyJump is returned raw (`none` = unset); it does not affect other fields.
         for pj in ["bastion", "user@bastion:2222", "a@b:22,c@d", "none", "NONE"] {
             let list = parse(&format!(
                 "Host x\n  ProxyJump {pj}\n  User u\nHost bastion\n"
@@ -678,9 +678,9 @@ Host *
             assert_eq!(list[0].proxy_jump.as_deref(), want, "{pj}");
             assert_eq!(list[1].proxy_jump, None);
         }
-        // `Match all` her girdiye uygulanır; diğer Match blokları sonraki Host satırına kadar atlanır.
+        // `Match all` applies to every entry; other Match blocks are skipped until the next Host line.
         let list = parse(
-            "Match all\n  User m\n  Include /olmayan\nHost x\nMatch host x\n  Port 1\nHost y\n  Port 2\n",
+            "Match all\n  User m\n  Include /missing\nHost x\nMatch host x\n  Port 1\nHost y\n  Port 2\n",
         );
         assert_eq!(aliases(&list), ["x", "y"]);
         assert_eq!(
@@ -699,37 +699,40 @@ Host *
         let t = temp_home();
         let (home, ssh) = (&t.0, t.0.join(".ssh"));
         let w = |name: &str, text: &str| std::fs::write(ssh.join(name), text).unwrap();
-        w("mutlak", "Host mutlak\n");
+        w("absolute", "Host absolute\n");
         w("tilde", "Host tilde\n");
-        w("soru1", "Host soru1\n");
-        w("soru22", "Host soru22\n");
-        w("baglam", "User icerden\nHost ic\n");
-        std::fs::create_dir(ssh.join("klasor")).unwrap();
-        std::fs::write(ssh.join("bozuk"), b"Host bozuk\n# \xff\xfe\n").unwrap();
-        // Derinlik zinciri: d1 → d2 → … → d7; ana dosya 0. düzeydir, en fazla 5 iç içe düzey okunur.
+        w("q1", "Host q1\n");
+        w("q22", "Host q22\n");
+        w("context", "User insider\nHost inner\n");
+        std::fs::create_dir(ssh.join("folder")).unwrap();
+        std::fs::write(ssh.join("broken"), b"Host broken\n# \xff\xfe\n").unwrap();
+        // Depth chain: d1 → d2 → … → d7; the main file is level 0, at most 5 nested levels are read.
         for i in 1..=7 {
             w(
                 &format!("d{i}"),
-                // Include Host'tan önce: dosyanın genel bağlamında (Host içindeki Include koşullu olurdu).
+                // Include before Host: in the file's global context (an Include inside Host would be conditional).
                 &format!("Include d{}\nHost d{i}\n", i + 1),
             );
         }
         let main = format!(
-            "Include {} ~/.ssh/tilde soru? olmayan klasor bozuk d1 */jok?r\nHost dis\n  Include baglam\n  Port 2100\n",
-            ssh.join("mutlak").display()
+            "Include {} ~/.ssh/tilde q? missing folder broken d1 */nop?e\nHost outer\n  Include context\n  Port 2100\n",
+            ssh.join("absolute").display()
         );
         let list = parse_config(&main, home, None);
         assert_eq!(
             aliases(&list),
             [
-                "mutlak", "tilde", "soru1", "bozuk", "d5", "d4", "d3", "d2", "d1", "dis"
+                "absolute", "tilde", "q1", "broken", "d5", "d4", "d3", "d2", "d1", "outer"
             ]
         );
-        // Host bloğu içindeki Include: dosyanın ayarları yalnızca o blokta geçerli; sonra dıştaki blok sürer.
-        let dis = by_alias(&list, "dis");
-        assert_eq!((dis.username.as_deref(), dis.port), (Some("icerden"), 2100));
-        // Dış Host'a uymayan `ic` bağımsız bir girdi sayılmaz.
-        assert!(list.iter().all(|h| h.alias != "ic"));
+        // Include inside a Host block: the file's settings apply only to that block; then the outer block continues.
+        let outer = by_alias(&list, "outer");
+        assert_eq!(
+            (outer.username.as_deref(), outer.port),
+            (Some("insider"), 2100)
+        );
+        // `inner`, which does not match the outer Host, is not a standalone entry.
+        assert!(list.iter().all(|h| h.alias != "inner"));
     }
 
     #[test]
@@ -739,13 +742,13 @@ Host *
         let path = t.0.join(".ssh/config");
         std::fs::write(
             &path,
-            b"# Latin-1 yorum: \xe7\xfe\nHost a\n  User \xff\nHost b\n",
+            b"# Latin-1 comment: \xe7\xfe\nHost a\n  User \xff\nHost b\n",
         )
         .unwrap();
         let list = read_config(&t.0).unwrap();
         assert_eq!(aliases(&list), ["a", "b"]);
         assert_eq!(list[0].username.as_deref(), Some("\u{fffd}"));
-        // Kendini içeren yapılandırma döngüye girmez.
+        // A config that includes itself does not loop.
         std::fs::write(&path, "Host a\nInclude config ~/.ssh/config\n").unwrap();
         assert_eq!(aliases(&read_config(&t.0).unwrap()), ["a"]);
         std::fs::remove_file(&path).unwrap();
@@ -759,25 +762,23 @@ Host *
 
     #[test]
     fn large_config() {
-        let mut text = String::from("Host *\n  User varsayilan\n");
-        // shortcut: çözümleme takma ad × blok sayısıyla ikinci derece büyür; 4000 takma ad debug derlemede ~10 sn.
-        // Gerçekçi üst sınır (1000 takma ad) burada ölçülür; daha büyük dosyalar gerekirse bloklar ön-eşlenmeli.
+        let mut text = String::from("Host *\n  User deploy\n");
+        // shortcut: resolution grows quadratically with aliases × blocks; 4000 aliases take ~10 s in a debug build.
+        // A realistic upper bound (1000 aliases) is measured here; pre-match blocks if larger files are needed.
         for i in 0..500 {
             text.push_str(&format!(
-                "Host h{i} takma{i}\n  HostName 10.0.{}.{}\n  Port {}\n",
-                i / 256,
-                i % 256,
+                "Host h{i} alias{i}\n  HostName h{i}.example.com\n  Port {}\n",
                 1000 + i
             ));
         }
-        text.push_str(&"# uzun yorum ".repeat(100_000));
+        text.push_str(&"# long comment ".repeat(100_000));
         let started = std::time::Instant::now();
         let list = parse(&text);
         assert_eq!(list.len(), 1000);
-        let last = by_alias(&list, "takma499");
+        let last = by_alias(&list, "alias499");
         assert_eq!(
             (last.host.as_str(), last.port, last.username.as_deref()),
-            ("198.51.100.243", 1499, Some("varsayilan"))
+            ("h499.example.com", 1499, Some("deploy"))
         );
         assert!(
             started.elapsed() < std::time::Duration::from_secs(5),

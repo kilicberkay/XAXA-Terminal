@@ -1,4 +1,4 @@
-//! Sunucu durumu: bağlantı üzerinde exec kanalıyla sabit bir komut çalıştırıp /proc çıktısını ayrıştırır.
+//! Server status: runs a fixed command over an exec channel on the connection and parses the /proc output.
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Mutex;
 use std::time::Duration;
@@ -11,16 +11,16 @@ use crate::ssh::SshState;
 use crate::types::CmdResult;
 
 const TIMEOUT: Duration = Duration::from_secs(5);
-/// Çok bağlama noktalı (k8s/docker) sunucularda /proc/mounts ve df uzun olabilir.
+/// /proc/mounts and df can be long on servers with many mount points (k8s/docker).
 const OUTPUT_LIMIT: usize = 256 * 1024;
 const FAILED: &str = "err.stats.failed";
 const MAX_DISKS: usize = 8;
 
-/// Sabit komut (kullanıcı girdisi içermez). Kullanıcının giriş kabuğu fish/csh olabileceği için
-/// her şey `sh -c` içinde çalışır; bölümler `@@ad` satırlarıyla ayrılır. Kapsayıcılarda kök (`/`) overlay
-/// olabilir: overlay bağlamalarından yalnızca `/` alınır.
-/// ponytail: Linux /proc ile sınırlı. Sınır: diğer işletim sistemleri. Yükseltme: başka bir uzak sistem için istatistik desteği istendiğinde.
-/// shortcut: `df -l -x` GNU'ya özgü (ağ bağlamalarında takılmayı önler); BusyBox vb.'de yalnızca `/` gösterilir.
+/// Fixed command (no user input). Since the user's login shell may be fish/csh,
+/// everything runs inside `sh -c`; sections are separated by `@@name` lines. In containers the root (`/`) may be
+/// overlay: of the overlay mounts only `/` is taken.
+/// ponytail: limited to Linux /proc. Limit: other operating systems. Upgrade: when stats are requested for another remote OS.
+/// shortcut: `df -l -x` is GNU-specific (avoids hanging on network mounts); BusyBox etc. show only `/`.
 const STATS_CMD: &str = "env LC_ALL=C sh -c 'if [ ! -r /proc/stat ]; then \
 case \"$(uname -s 2>/dev/null)\" in Linux|\"\") ;; *) echo @@unsupported; exit 0 ;; esac; fi; \
 echo @@host; cat /proc/sys/kernel/hostname; \
@@ -40,7 +40,7 @@ pub struct ServerStats {
     pub load1: f64,
     pub mem_total: u64,
     pub mem_used: u64,
-    /// bayt/sn; ilk çağrıda veya sayaç sıfırlanınca None
+    /// bytes/s; None on the first call or after a counter reset
     pub net_rx: Option<f64>,
     pub net_tx: Option<f64>,
     pub uptime: u64,
@@ -61,7 +61,7 @@ pub struct Disk {
     pub used: u64,
 }
 
-/// Oran hesabı için sayaçlar; zaman olarak uzak /proc/uptime kullanılır (ağ gecikmesinden bağımsız).
+/// Counters for rate calculation; the remote /proc/uptime is the clock (independent of network latency).
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Sample {
     cpu_total: u64,
@@ -76,7 +76,7 @@ pub struct StatsState {
     prev: Mutex<HashMap<String, Sample>>,
 }
 
-/// ssh.rs bağlantı kapandığında çağırır.
+/// Called by ssh.rs when the connection closes.
 pub fn drop_conn(state: &StatsState, conn_id: &str) {
     state.prev.lock().unwrap().remove(conn_id);
 }
@@ -88,7 +88,7 @@ pub async fn ssh_stats(
     conn_id: String,
 ) -> CmdResult<ServerStats> {
     let handle = ssh.handle(&conn_id)?;
-    // Her adım zaman aşımına bağlı: takılı bağlantıda yoklamalar birikmesin.
+    // Every step has a timeout so polls do not pile up on a stuck connection.
     let timed_out = || "err.stats.timeout".to_string();
     let mut ch = tokio::time::timeout(TIMEOUT, handle.channel_open_session())
         .await
@@ -109,7 +109,7 @@ pub async fn ssh_stats(
     if let Some(p) = prev.get(&conn_id) {
         apply_rates(&mut stats, p, &sample);
     }
-    // Bağlantı bu arada kapandıysa örnek saklanmaz.
+    // If the connection closed meanwhile, the sample is not stored.
     if ssh.handle(&conn_id).is_ok() {
         prev.insert(conn_id, sample);
     }
@@ -124,7 +124,7 @@ fn decode_stats(out: &[u8]) -> CmdResult<(ServerStats, Sample)> {
     parse_stats(&text).ok_or_else(|| FAILED.into())
 }
 
-/// Yalnızca stdout okunur; stderr atlanır.
+/// Only stdout is read; stderr is skipped.
 async fn read_output(ch: &mut Channel<Msg>) -> CmdResult<Vec<u8>> {
     let mut out = Vec::new();
     while let Some(msg) = ch.wait().await {
@@ -171,7 +171,7 @@ fn parse_stats(out: &str) -> Option<(ServerStats, Sample)> {
             .ok()
     };
     let mem_total = mem_kb("MemTotal:")?.checked_mul(1024)?;
-    // MemAvailable 3.14 öncesi çekirdeklerde yok: boş + tampon + önbellek ile yaklaşık hesaplanır.
+    // MemAvailable is missing on kernels before 3.14: approximated as free + buffers + cache.
     let mem_avail = match mem_kb("MemAvailable:") {
         Some(kb) => kb,
         None => mem_kb("MemFree:")?
@@ -188,11 +188,11 @@ fn parse_stats(out: &str) -> Option<(ServerStats, Sample)> {
     if v.len() < 4 {
         return None;
     }
-    // user..steal toplanır (guest zaten user içinde); boşta = idle + iowait.
+    // user..steal are summed (guest is already in user); idle = idle + iowait.
     let cpu_total = v.iter().take(8).try_fold(0u64, |a, b| a.checked_add(*b))?;
     let cpu_idle = v[3].checked_add(v.get(4).copied().unwrap_or(0))?;
 
-    // f64 ayrıştırması "nan"/"inf" kabul eder; JSON'da null olur (api.ts: number).
+    // f64 parsing accepts "nan"/"inf"; they become null in JSON (api.ts: number).
     let finite = |x: &f64| x.is_finite();
     let uptime: f64 = first_field(out, "uptime").filter(finite)?;
     let (rx, tx) = parse_net(out);
@@ -221,7 +221,7 @@ fn parse_stats(out: &str) -> Option<(ServerStats, Sample)> {
     ))
 }
 
-/// Sanal/tünel arayüzleri fiziksel trafiği ikinci kez saymasın diye atlanır.
+/// Virtual/tunnel interfaces are skipped so physical traffic is not counted twice.
 const VIRTUAL_IFACES: &[&str] = &[
     "veth",
     "docker",
@@ -244,7 +244,7 @@ const VIRTUAL_IFACES: &[&str] = &[
     "podman",
 ];
 
-/// /proc/net/dev: "  eth0: rx_bytes … (8 alan) tx_bytes …"; lo hariç toplam.
+/// /proc/net/dev: "  eth0: rx_bytes … (8 fields) tx_bytes …"; total excluding lo.
 fn parse_net(out: &str) -> (u64, u64) {
     section(out, "net")
         .filter_map(|l| l.split_once(':'))
@@ -264,7 +264,7 @@ fn parse_net(out: &str) -> (u64, u64) {
         })
 }
 
-/// `who`: ilk sütun kullanıcı adı; ada göre sıralı oturum sayıları.
+/// `who`: first column is the user name; session counts sorted by name.
 fn parse_users(out: &str) -> Vec<UserSessions> {
     let mut m = BTreeMap::<&str, u32>::new();
     for name in section(out, "who").filter_map(|l| l.split_whitespace().next()) {
@@ -278,13 +278,13 @@ fn parse_users(out: &str) -> Vec<UserSessions> {
         .collect()
 }
 
-/// /proc/mounts'ta boşluk vb. `\040` gibi sekizli kaçışla yazılır.
+/// In /proc/mounts, spaces etc. are written as octal escapes like `\040`.
 fn unescape_mount(s: &str) -> String {
     let b = s.as_bytes();
     let mut out = Vec::with_capacity(b.len());
     let mut i = 0;
     while i < b.len() {
-        // İlk hane en çok 3 (\377): daha büyüğü bayta sığmaz (u8 taşması), çekirdek de üretmez.
+        // First digit at most 3 (\377): larger values do not fit a byte (u8 overflow) and the kernel never emits them.
         if b[i] == b'\\'
             && i + 3 < b.len()
             && (b'0'..=b'3').contains(&b[i + 1])
@@ -300,10 +300,10 @@ fn unescape_mount(s: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-/// Gerçek dosya sistemleri: /proc/mounts'tan blok aygıtlı (/dev/…) veya zfs olanlar (squashfs/snap hariç),
-/// boyutlar `df -kP`'den. Bağlama noktası ve kaynak aygıta göre tekilleştirilir (bind/btrfs alt birimleri).
+/// Real file systems: those in /proc/mounts backed by a block device (/dev/…) or zfs (excluding squashfs/snap),
+/// sizes from `df -kP`. Deduplicated by mount point and source device (bind/btrfs subvolumes).
 fn parse_disks(out: &str) -> Vec<Disk> {
-    // Aynı noktaya sonradan yapılan bağlama öncekini örter: son kayıt geçerli.
+    // A later mount on the same point hides the earlier one: the last entry wins.
     let mut src = HashMap::new();
     for l in section(out, "mounts") {
         let f: Vec<&str> = l.split_whitespace().collect();
@@ -314,8 +314,8 @@ fn parse_disks(out: &str) -> Vec<Disk> {
 
     let mut disks: Vec<Disk> = Vec::new();
     for l in section(out, "df") {
-        // df -P: "Kaynak 1024-blocks Used Available Capacity Bağlama"; kaynak boşluk içerebilir,
-        // bu yüzden bağlama noktası "% /" sonrasından, sayılar ondan önceki son dört sütundan alınır.
+        // df -P: "Filesystem 1024-blocks Used Available Capacity Mounted on"; the source may contain spaces,
+        // so the mount point is taken after "% /" and the numbers from the last four columns before it.
         let Some(i) = l.find("% /") else { continue };
         let mount = l[i + 2..].to_string();
         let f: Vec<u64> = l[..i]
@@ -355,7 +355,7 @@ fn apply_rates(stats: &mut ServerStats, prev: &Sample, cur: &Sample) {
         (cur.cpu_total, cur.cpu_idle),
     );
     let dt = cur.at - prev.at;
-    // Sayaç taşması/sıfırlanması veya yeniden başlatma (uptime geriler) durumunda oran yok.
+    // No rate on counter overflow/reset or reboot (uptime goes backwards).
     let rate = |a: u64, b: u64| b.checked_sub(a).filter(|_| dt > 0.0).map(|d| d as f64 / dt);
     stats.net_rx = rate(prev.rx, cur.rx);
     stats.net_tx = rate(prev.tx, cur.tx);
@@ -490,7 +490,7 @@ tmpfs               1609180       32   1609148       1% /run/user/1000
             (Some(75.0), Some(2000.0), Some(1000.0))
         );
 
-        // Sayaç sıfırlandı (arayüz kalktı) veya sunucu yeniden başladı: oran yok.
+        // Counter reset (interface went down) or server rebooted: no rate.
         let (mut s, _) = parse_stats(OUT).unwrap();
         apply_rates(&mut s, &prev, &Sample { rx: 10, ..cur });
         assert_eq!((s.net_rx, s.net_tx), (None, Some(1000.0)));
@@ -500,7 +500,7 @@ tmpfs               1609180       32   1609148       1% /run/user/1000
 
     #[test]
     fn optional_sections() {
-        // who yoksa ve df/mounts boşsa liste boş döner; hostname okunamazsa boş.
+        // Without who and with empty df/mounts the lists are empty; hostname is empty if unreadable.
         let out = OUT
             .split("@@who")
             .next()
@@ -511,7 +511,7 @@ tmpfs               1609180       32   1609148       1% /run/user/1000
         assert_eq!(unescape_mount(r"/a\040b\\"), r"/a b\\");
     }
 
-    /// Sabit komutun tırnaklaması ve çıktı biçimi yerel Linux'ta doğrulanır.
+    /// The fixed command's quoting and output format are verified on local Linux.
     #[cfg(target_os = "linux")]
     #[test]
     fn real_command_output() {
@@ -536,12 +536,12 @@ tmpfs               1609180       32   1609148       1% /run/user/1000
         assert!(parse_stats("").is_none());
         assert!(parse_stats("@@load\ncat: /proc/loadavg: No such file\n").is_none());
         assert!(parse_stats(&OUT.replace("@@stat\ncpu ", "@@stat\nxyz ")).is_none());
-        // Windows satır sonları da kabul edilir.
+        // Windows line endings are accepted too.
         assert!(parse_stats(&OUT.replace('\n', "\r\n")).is_some_and(|(s, _)| s.disks.len() == 4));
     }
 
-    /// Alpine/BusyBox: `df -l -x` desteklenmez, yalnızca `df -kP /` yedeği; BusyBox `who` biçimi;
-    /// `nproc` yerine `grep -c` ve eski çekirdeklerin 4 alanlı cpu satırı.
+    /// Alpine/BusyBox: `df -l -x` is unsupported, only the `df -kP /` fallback; BusyBox `who` format;
+    /// `grep -c` instead of `nproc` and the 4-field cpu line of old kernels.
     const BUSYBOX: &str = "@@host
 alpine-01
 @@load
@@ -613,37 +613,37 @@ Filesystem           1024-blocks    Used Available Capacity Mounted on
 
     #[test]
     fn missing_or_invalid_fields() {
-        // Zorunlu alanlardan biri yoksa ya da sayı değilse (MemAvailable de MemFree de yoksa) sonuç yok.
+        // No result if a required field is missing or not a number (neither MemAvailable nor MemFree).
         for (what, from, to) in [
             ("MemAvailable", "MemAvailable:   12000000 kB\n", ""),
             ("MemTotal", "MemTotal:       16314748 kB\n", ""),
             ("cores", "@@cores\n8\n", "@@cores\n"),
             ("load", "0.52 0.58", "x 0.58"),
             ("uptime", "350735.47 1234567.89", "-"),
-            ("cpu alanı", "cpu  100 0 50 800 50", "cpu  100 0 50 abc 50"),
+            ("cpu field", "cpu  100 0 50 800 50", "cpu  100 0 50 abc 50"),
             (
-                "cpu kısa",
+                "cpu short",
                 "cpu  100 0 50 800 50 0 0 0 0 0",
                 "cpu  100 0 50",
             ),
             (
-                "cpu taşması",
+                "cpu overflow",
                 "cpu  100 0 50 800",
                 "cpu  18446744073709551615 1 50 800",
             ),
             (
-                "bellek taşması",
+                "memory overflow",
                 "MemTotal:       16314748 kB",
                 "MemTotal: 18446744073709551615 kB",
             ),
-            ("sonsuz yük", "0.52 0.58", "inf 0.58"),
+            ("infinite load", "0.52 0.58", "inf 0.58"),
             ("NaN uptime", "350735.47 1234567.89", "NaN 1"),
         ] {
             assert!(OUT.contains(from), "{what}");
             assert!(parse_stats(&OUT.replacen(from, to, 1)).is_none(), "{what}");
         }
 
-        // İsteğe bağlı bölümler: ağ yoksa sayaçlar 0, bozuk ağ/df/who satırları atlanır.
+        // Optional sections: counters are 0 without network; broken net/df/who lines are skipped.
         let out = OUT
             .replace("  eth0: 1000 10", "  eth0: 1000 x")
             .replace("  ens4:2000 20", "  ens4:2000 2x")
@@ -658,7 +658,7 @@ Filesystem           1024-blocks    Used Available Capacity Mounted on
             ["/", "/boot/efi", "/mnt/my data"]
         );
 
-        // Aşırı büyük değerler taşmaz: df doyurulur, toplam ağ sayacı sarar.
+        // Huge values do not overflow: df saturates, the total network counter wraps.
         let big = u64::MAX / 2 + 1;
         let out = OUT
             .replace(
@@ -670,9 +670,9 @@ Filesystem           1024-blocks    Used Available Capacity Mounted on
         let (s, sample) = parse_stats(&out).unwrap();
         assert_eq!((s.disks[0].total, s.disks[0].used), (u64::MAX, u64::MAX));
         assert_eq!(sample.rx, 0);
-        // Bölüm başlığından önceki ve tanınmayan bölümler yok sayılır.
+        // Text before the first section header and unknown sections are ignored.
         assert_eq!(
-            parse_stats(&format!("motd satırı\n@@bilinmeyen\nx\n{OUT}"))
+            parse_stats(&format!("motd line\n@@unknown\nx\n{OUT}"))
                 .unwrap()
                 .0,
             parse_stats(OUT).unwrap().0
@@ -681,7 +681,7 @@ Filesystem           1024-blocks    Used Available Capacity Mounted on
 
     #[test]
     fn mem_without_mem_available() {
-        // < 3.14 çekirdek: kullanılabilir = MemFree + Buffers + Cached (SwapCached karışmaz).
+        // Kernel < 3.14: available = MemFree + Buffers + Cached (SwapCached excluded).
         let out = OUT.replace(
             "MemAvailable:   12000000 kB\n",
             "MemFree:   1000000 kB\nBuffers:   200000 kB\nCached:   3000000 kB\nSwapCached: 999 kB\n",
@@ -695,7 +695,7 @@ Filesystem           1024-blocks    Used Available Capacity Mounted on
         let d =
             parse_disks("@@mounts\noverlay / overlay rw 0 0\n@@df\noverlay 1000 400 600 40% /\n");
         assert_eq!(d, [disk("/", 1000, 400)]);
-        // vnet/cilium gibi sanal arayüzler toplam trafiğe girmez.
+        // Virtual interfaces like vnet/cilium are left out of the total traffic.
         let (rx, _) = parse_net(
             "@@net\n  eth0: 10 0 0 0 0 0 0 0 5 0\n vnet3: 99 0 0 0 0 0 0 0 9 0\ncilium_host: 7 0 0 0 0 0 0 0 7 0\n",
         );
@@ -705,17 +705,17 @@ Filesystem           1024-blocks    Used Available Capacity Mounted on
     #[test]
     fn zero_deltas_and_wraparound() {
         let (_, prev) = parse_stats(OUT).unwrap();
-        // Aynı örnek: zaman ve CPU farkı sıfır, bölme yapılmaz (NaN/inf yok).
+        // Same sample: zero time and CPU delta, no division (no NaN/inf).
         let (mut s, _) = parse_stats(OUT).unwrap();
         apply_rates(&mut s, &prev, &prev);
         assert_eq!((s.cpu, s.net_rx, s.net_tx), (None, None, None));
 
-        // Boşta geçen süre toplamdan fazla görünse de %0'ın altına inmez; tamamen meşgul %100.
+        // Even if idle time exceeds the total it never goes below 0%; fully busy is 100%.
         assert_eq!(cpu_percent((1000, 850), (1100, 1000)), Some(0.0));
         assert_eq!(cpu_percent((1000, 850), (1100, 850)), Some(100.0));
-        // Boşta sayacı geriledi (sanal makine, sayaç sıfırlandı): oran yok.
+        // Idle counter went backwards (VM, counter reset): no rate.
         assert_eq!(cpu_percent((1000, 850), (1100, 800)), None);
-        // Sayaç sarması (u64 sınırında) geriye gidiş sayılır: oran yok, taşma panic'i yok.
+        // Counter wrap (at the u64 limit) counts as going backwards: no rate, no overflow panic.
         assert_eq!(cpu_percent((u64::MAX, 0), (5, 0)), None);
         let wrapped = Sample {
             rx: 5,
@@ -733,7 +733,7 @@ Filesystem           1024-blocks    Used Available Capacity Mounted on
             &wrapped,
         );
         assert_eq!((s.net_rx, s.net_tx), (None, None));
-        // Ağ trafiği yoksa hız 0 (None değil).
+        // Without network traffic the speed is 0 (not None).
         apply_rates(
             &mut s,
             &prev,
@@ -747,9 +747,9 @@ Filesystem           1024-blocks    Used Available Capacity Mounted on
 
     #[test]
     fn disk_selection() {
-        // zfs veri kümeleri /dev/ olmadan da gerçek dosya sistemidir; aynı aygıtın ikinci bağlaması atlanır.
+        // zfs datasets are real file systems even without /dev/; a second mount of the same device is skipped.
         let mut out = String::from(
-            "@@mounts\ntank/home /home zfs rw 0 0\n/dev/sda1 / ext4 rw 0 0\n/dev/sdz1 /bos ext4 rw 0 0\n",
+            "@@mounts\ntank/home /home zfs rw 0 0\n/dev/sda1 / ext4 rw 0 0\n/dev/sdz1 /empty ext4 rw 0 0\n",
         );
         let mut df =
             String::from("@@df\nFilesystem 1024-blocks Used Available Capacity Mounted on\n");
@@ -758,10 +758,10 @@ Filesystem           1024-blocks    Used Available Capacity Mounted on
             df += &format!("/dev/sd{i}1 1000 {i} {} 1% /data/disk {i}\n", 1000 - i);
         }
         df += "tank/home 5000 100 4900 2% /home\n/dev/sda1 2000 1000 1000 50% /\n";
-        // Boyutu 0 olan ve /proc/mounts'ta olmayan (ağ, tmpfs) girdiler atlanır.
-        df += "/dev/sdz1 0 0 0 0% /bos\n//nas/paylaşım alanı 100 50 50 50% /mnt/nas\n";
+        // Entries with size 0 and those missing from /proc/mounts (network, tmpfs) are skipped.
+        df += "/dev/sdz1 0 0 0 0% /empty\n//nas/shared files 100 50 50 50% /mnt/nas\n";
         let all = parse_disks(&(out.clone() + &df));
-        // "/" önce, sonra ada göre ("/data/disk 0", "/data/disk 1", "/data/disk 10", ...); en çok MAX_DISKS.
+        // "/" first, then by name ("/data/disk 0", "/data/disk 1", "/data/disk 10", ...); at most MAX_DISKS.
         let mounts: Vec<&str> = all.iter().map(|x| x.mount.as_str()).collect();
         assert_eq!(
             mounts,
@@ -777,12 +777,12 @@ Filesystem           1024-blocks    Used Available Capacity Mounted on
             ]
         );
         assert_eq!((all[0].total, all[2].used), (2000 * 1024, 1024));
-        // Kesilmeden önce zfs de seçilir.
+        // zfs is picked too before truncation.
         let few = parse_disks(
-            &(out + "@@df\ntank/home 5000 100 4900 2% /home\n/dev/sdz1 0 0 0 0% /bos\n"),
+            &(out + "@@df\ntank/home 5000 100 4900 2% /home\n/dev/sdz1 0 0 0 0% /empty\n"),
         );
         assert_eq!(few, [disk("/home", 5000, 100)]);
-        // Kaynak adında boşluk: sayılar sondan dört sütundan alınır.
+        // Space in the source name: numbers come from the last four columns.
         let d = parse_disks(
             "@@mounts\n/dev/disk\\040a / ext4 rw 0 0\n@@df\n/dev/disk a 10 4 6 40% /\n",
         );
@@ -793,14 +793,14 @@ Filesystem           1024-blocks    Used Available Capacity Mounted on
     fn mount_unescape() {
         assert_eq!(unescape_mount(r"/mnt/a\040b\011c\134d"), "/mnt/a b\tc\\d");
         assert_eq!(unescape_mount(r"/mnt/\303\274"), "/mnt/ü");
-        // Geçersiz/eksik kaçışlar olduğu gibi kalır; bayta sığmayan sekizli sayı panic'e yol açmaz.
+        // Invalid/incomplete escapes stay as is; an octal value that does not fit a byte does not panic.
         for s in [r"\777", r"\400", r"\04", r"\0", r"\", r"\08a", r"a\"] {
             assert_eq!(unescape_mount(s), s);
         }
         assert_eq!(unescape_mount(r"\377"), "\u{fffd}");
     }
 
-    /// Bozuk/kesik çıktı panic'e yol açmamalı: OUT'un her öneki, satır çıkarmaları ve rastgele baytlar.
+    /// Broken/truncated output must not panic: every prefix of OUT, removed lines and random bytes.
     #[test]
     fn garbage_never_panics() {
         for (i, _) in OUT.char_indices() {
@@ -832,7 +832,7 @@ Filesystem           1024-blocks    Used Available Capacity Mounted on
             let _ = parse_stats(junk);
             let _ = parse_disks(junk);
         }
-        // Deterministik sahte rastgele bayt dizileri (xorshift).
+        // Deterministic pseudo-random byte sequences (xorshift).
         let mut x: u64 = 0x9e37_79b9_7f4a_7c15;
         let alphabet = b"@@ \n\\0123456789%/:-abcdefcpuMemTotalAvailable:\r\t";
         for _ in 0..500 {
@@ -877,7 +877,7 @@ Filesystem           1024-blocks    Used Available Capacity Mounted on
             })
         );
         crate::types::api_ts::assert_matches("ServerStats", &v);
-        // İlk çağrıda oranlar null.
+        // Rates are null on the first call.
         let v = serde_json::to_value(parse_stats(OUT).unwrap().0).unwrap();
         assert_eq!(
             (&v["cpu"], &v["netRx"], &v["netTx"]),

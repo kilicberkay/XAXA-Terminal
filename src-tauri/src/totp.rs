@@ -1,4 +1,4 @@
-//! RFC 6238 TOTP (SHA-1, 6 haneli, 30 sn) — sıfır harici bağımlılık.
+//! RFC 6238 TOTP (SHA-1, 6 digits, 30 s) — zero external dependencies.
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
@@ -13,11 +13,11 @@ pub struct TotpCode {
     pub remaining_secs: u8,
 }
 
-/// En kısa kabul edilen sır: 16 Base32 karakter = 80 bit (yaygın sağlayıcıların alt sınırı).
-/// shortcut: RFC 4226 128 bit önerir; birçok gerçek hizmet 80 bit verdiği için daha sıkı sınır onları reddederdi.
+/// Shortest accepted secret: 16 Base32 chars = 80 bits (the floor of common providers).
+/// shortcut: RFC 4226 recommends 128 bits; many real services issue 80 bits, so a stricter limit would reject them.
 const MIN_SECRET_CHARS: usize = 16;
 
-/// `%XX` kaçışlarını çözer; geçersiz kaçışta None.
+/// Decodes `%XX` escapes; None on an invalid escape.
 fn percent_decode(s: &str) -> Option<Zeroizing<String>> {
     let b = s.as_bytes();
     let mut out = Zeroizing::new(Vec::with_capacity(b.len()));
@@ -37,8 +37,8 @@ fn percent_decode(s: &str) -> Option<Zeroizing<String>> {
         .map(Zeroizing::new)
 }
 
-/// Ham Base32 veya `otpauth://totp/...?secret=...` girdisinden normalize edilmiş Base32 sırrı çıkarır.
-/// Yalnız SHA-1 / 6 hane / 30 sn desteklenir; başka parametreli URI sessizce yanlış kod üretmesin diye reddedilir.
+/// Extracts a normalized Base32 secret from raw Base32 or an `otpauth://totp/...?secret=...` input.
+/// Only SHA-1 / 6 digits / 30 s is supported; URIs with other parameters are rejected so they don't silently yield wrong codes.
 pub fn parse_secret(input: &str) -> CmdResult<Zeroizing<String>> {
     let trimmed = input.trim();
     let raw = if let Some(rest) = trimmed
@@ -169,7 +169,7 @@ fn sha1(data: &[u8]) -> [u8; 20] {
     out
 }
 
-/// Anahtardan türeyen ara tamponlar (k, ipad, opad, inner) kullanımdan sonra sıfırlanır.
+/// Key-derived intermediate buffers (k, ipad, opad, inner) are zeroed after use.
 pub(crate) fn hmac_sha1(key: &[u8], msg: &[u8]) -> [u8; 20] {
     let mut k = Zeroizing::new([0u8; 64]);
     if key.len() > 64 {
@@ -244,7 +244,10 @@ mod tests {
         );
         assert!(parse_secret("not-valid-1890!").is_err());
         assert!(parse_secret("ABCD").is_err());
-        assert!(parse_secret("JBSWY3DP").is_err(), "40 bit sır çok kısa");
+        assert!(
+            parse_secret("JBSWY3DP").is_err(),
+            "40-bit secret is too short"
+        );
     }
 
     #[test]

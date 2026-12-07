@@ -1,5 +1,5 @@
-//! Bağlantı profilleri: ana kasada saklanır (bkz. vault.rs). Eski sürümün `profiles.json` dosyası
-//! yalnızca kasa oluşturulurken içeri alınmak için okunur.
+//! Connection profiles: stored in the main vault (see vault.rs). The old version's `profiles.json` file
+//! is read only to import it when the vault is created.
 use std::fs;
 use std::path::Path;
 
@@ -16,9 +16,9 @@ pub enum Protocol {
     #[default]
     Ssh,
     Ftp,
-    /// Implicit FTPS (bağlantı anında TLS, varsayılan port 990)
+    /// Implicit FTPS (TLS on connect, default port 990)
     Ftps,
-    /// Explicit FTPS (AUTH TLS, varsayılan port 21)
+    /// Explicit FTPS (AUTH TLS, default port 21)
     Ftpes,
     Telnet,
 }
@@ -48,7 +48,7 @@ pub enum AuthMethod {
     Agent,
 }
 
-/// Diskte saklanan biçim ve `profile_save` girdisi (hasSecret yok).
+/// On-disk format and `profile_save` input (no hasSecret).
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct ProfileInput {
@@ -60,37 +60,37 @@ pub struct ProfileInput {
     pub username: String,
     pub auth: AuthMethod,
     pub key_path: Option<String>,
-    /// ProxyJump: bu profile atlama sunucusu olarak başka bir profil üzerinden bağlanılır
+    /// ProxyJump: this profile is reached through another profile used as the jump host
     #[serde(default)]
     pub jump_profile_id: Option<String>,
-    /// Profil renk etiketi ("red", "amber", "green", "blue", "purple")
+    /// Profile color tag ("red", "amber", "green", "blue", "purple")
     #[serde(default)]
     pub color: Option<String>,
-    /// Favori profil
+    /// Favorite profile
     #[serde(default)]
     pub favorite: bool,
-    /// Bağlantı sonrası otomatik çalıştırılacak başlangıç komutu (en fazla 500 karakter)
+    /// Startup command run automatically after connecting (at most 500 characters)
     #[serde(default)]
     pub startup_command: Option<String>,
-    /// Kayıtlı tüneller: bağlanınca otomatik başlatılır (ssh_config LocalForward/RemoteForward gibi)
+    /// Saved tunnels: started automatically on connect (like ssh_config LocalForward/RemoteForward)
     #[serde(default)]
     pub tunnels: Vec<ForwardSpec>,
-    /// SSH Agent Forwarding (-A): uzak sunucuda yerel SSH agent'ı kullanmaya izin verir (varsayılan kapalı)
+    /// SSH Agent Forwarding (-A): lets the remote server use the local SSH agent (off by default)
     #[serde(default)]
     pub forward_agent: bool,
-    /// SSH keepalive aralığı (saniye): None = 30s varsayılan, Some(0) = kapalı, Some(5..=3600)
+    /// SSH keepalive interval (seconds): None = 30s default, Some(0) = off, Some(5..=3600)
     #[serde(default)]
     pub keepalive_secs: Option<u16>,
-    /// Bağlantı protokolü (varsayılan: ssh; eski kasalarla geriye dönük uyumlu)
+    /// Connection protocol (default: ssh; backward compatible with old vaults)
     #[serde(default)]
     pub protocol: Protocol,
-    /// SSH sertifika yolu (`-cert.pub`, isteğe bağlı; boşsa `<keyPath>-cert.pub` varsa otomatik kullanılır)
+    /// SSH certificate path (`-cert.pub`, optional; if empty, `<keyPath>-cert.pub` is used when present)
     #[serde(default)]
     pub cert_path: Option<String>,
-    /// SSH bağlantısı için HTTP CONNECT / SOCKS5 proxy (isteğe bağlı)
+    /// HTTP CONNECT / SOCKS5 proxy for the SSH connection (optional)
     #[serde(default)]
     pub proxy: Option<ProxyConfig>,
-    /// SSH sıkıştırma (-C)
+    /// SSH compression (-C)
     #[serde(default)]
     pub compression: bool,
 }
@@ -105,7 +105,7 @@ pub struct Profile {
     has_totp: bool,
 }
 
-/// Eski sürümün şifresiz profil dosyası (yoksa boş liste).
+/// The old version's unencrypted profile file (empty list if missing).
 pub(crate) fn load_legacy(path: &Path) -> CmdResult<Vec<ProfileInput>> {
     match fs::read(path) {
         Ok(bytes) => serde_json::from_slice(&bytes)
@@ -115,7 +115,7 @@ pub(crate) fn load_legacy(path: &Path) -> CmdResult<Vec<ProfileInput>> {
     }
 }
 
-/// Windows UNC (`\\server\share`), cihaz (`\\.\`, `\\?\`) ve ileri eğik çizgili ağ yollarını (`//server/...`) reddeder.
+/// Rejects Windows UNC (`\\server\share`), device (`\\.\`, `\\?\`) and forward-slash network paths (`//server/...`).
 pub(crate) fn is_unc_path(path: &str) -> bool {
     let t = path.trim();
     t.starts_with(r"\\") || t.starts_with("//")
@@ -221,7 +221,7 @@ pub(crate) fn validate(p: &mut ProfileInput) -> CmdResult<()> {
     if p.startup_command.as_deref().is_some_and(|s| len(s) > 500) {
         return Err("err.profile.startupCommand".into());
     }
-    // Biçim burada, adres/port geçerliliği tünel başlatılırken (forward_start) denetlenir
+    // Format is checked here; address/port validity when the tunnel starts (forward_start)
     let bad_host = |h: &str| h.trim().is_empty() || len(h) > 255 || has_ctrl(h);
     let is_loopback_host = |h: &str| {
         let t = h.trim();
@@ -258,7 +258,7 @@ fn sort(profiles: &mut [ProfileInput]) {
     });
 }
 
-/// `id`yi atlama sunucusu olarak kullanan başka bir profil.
+/// Another profile that uses `id` as its jump host.
 fn jump_user<'a>(profiles: &'a [ProfileInput], id: &str) -> Option<&'a ProfileInput> {
     profiles
         .iter()
@@ -267,7 +267,7 @@ fn jump_user<'a>(profiles: &'a [ProfileInput], id: &str) -> Option<&'a ProfileIn
 
 pub(crate) const MAX_JUMP_HOPS: usize = 5;
 
-/// ProxyJump kuralları: atlama profili var olmalı, döngü oluşturmamalı ve en fazla `MAX_JUMP_HOPS` atlama olabilir.
+/// ProxyJump rules: the jump profile must exist, must not form a cycle, and allows at most `MAX_JUMP_HOPS` hops.
 pub(crate) fn check_jump(profiles: &[ProfileInput], p: &ProfileInput) -> CmdResult<()> {
     let Some(mut cur_id) = p.jump_profile_id.as_deref() else {
         return Ok(());
@@ -295,7 +295,7 @@ pub(crate) fn check_jump(profiles: &[ProfileInput], p: &ProfileInput) -> CmdResu
             None => break,
         }
     }
-    // Bu profili atlama olarak kullanan zincirler de dahil toplam derinlik sınırı ve döngü kontrolü
+    // Total depth limit and cycle check, including chains that use this profile as a jump
     for other in profiles.iter().filter(|o| o.id != p.id) {
         let mut seen = std::collections::HashSet::new();
         seen.insert(other.id.as_str());
@@ -344,7 +344,7 @@ fn list(d: &vault::Payload) -> Vec<Profile> {
     profiles.into_iter().map(|p| listed(d, p)).collect()
 }
 
-/// `profile` doğrulanmış olmalı (bkz. validate).
+/// `profile` must already be validated (see validate).
 fn save(d: &mut vault::Payload, profile: ProfileInput) -> CmdResult<Profile> {
     check_jump(&d.profiles, &profile)?;
     match d.profiles.iter_mut().find(|p| p.id == profile.id) {
@@ -404,7 +404,7 @@ pub fn profile_save(mut profile: ProfileInput) -> CmdResult<Profile> {
     vault::update(|d| save(d, profile))
 }
 
-/// Profili ve kayıtlı parolasını siler.
+/// Deletes the profile and its saved password.
 #[tauri::command(async)]
 pub fn profile_delete(id: String) -> CmdResult<()> {
     vault::update(|d| delete(d, &id))
@@ -421,7 +421,7 @@ pub fn secret_clear(profile_id: String) -> CmdResult<()> {
     secrets::clear(&profile_id)
 }
 
-/// ssh.rs için: kasadaki profili kimliğiyle döndürür (atlama sunucusunu çözmek için).
+/// For ssh.rs: returns the vault profile by id (to resolve the jump host).
 pub fn get(id: &str) -> CmdResult<ProfileInput> {
     vault::read(|d| {
         d.profiles
@@ -439,7 +439,7 @@ mod tests {
     fn input() -> ProfileInput {
         ProfileInput {
             id: String::new(),
-            name: " Sunucu ".into(),
+            name: " Server ".into(),
             group: Some("  ".into()),
             host: "example.com".into(),
             port: 22,
@@ -465,7 +465,7 @@ mod tests {
         let mut p = input();
         validate(&mut p).unwrap();
         assert!(uuid::Uuid::parse_str(&p.id).is_ok());
-        assert_eq!(p.name, "Sunucu");
+        assert_eq!(p.name, "Server");
         assert_eq!(p.group, None);
     }
 
@@ -497,7 +497,10 @@ mod tests {
         for (i, mutate) in cases.into_iter().enumerate() {
             let mut p = input();
             mutate(&mut p);
-            assert!(validate(&mut p).is_err(), "durum {i} reddedilmeliydi");
+            assert!(
+                validate(&mut p).is_err(),
+                "case {i} should have been rejected"
+            );
         }
     }
 
@@ -521,7 +524,7 @@ mod tests {
 
     #[test]
     fn jump_rules() {
-        let (jump, mut target) = (valid("Atlama"), valid("Hedef"));
+        let (jump, mut target) = (valid("Jump"), valid("Target"));
         let mut list = vec![jump.clone()];
 
         target.jump_profile_id = Some(jump.id.clone());
@@ -537,35 +540,35 @@ mod tests {
             "err.profile.jumpNotFound"
         );
 
-        // Çoklu atlama (Multi-Hop): 2-5 atlama zinciri geçerlidir, döngü ve >5 derinlik reddedilir.
-        let other = valid("Diğer");
+        // Multi-hop: chains of 2-5 hops are valid; cycles and depth >5 are rejected.
+        let other = valid("Other");
         let mut nested_jump = jump.clone();
         nested_jump.jump_profile_id = Some(other.id.clone());
         list = vec![nested_jump.clone(), other.clone()];
         target.jump_profile_id = Some(jump.id.clone());
         check_jump(&list, &target).unwrap();
 
-        // Döngü reddedilir: other -> target -> jump -> other
+        // A cycle is rejected: other -> target -> jump -> other
         let mut cycle_other = other.clone();
         cycle_other.jump_profile_id = Some(target.id.clone());
         list = vec![nested_jump, target.clone(), other.clone()];
         assert!(check_jump(&list, &cycle_other).is_err());
 
-        // Silme engeli (profile_delete aynı kontrolü kullanır).
-        assert_eq!(jump_user(&list, &jump.id).unwrap().name, "Hedef");
+        // Delete guard (profile_delete uses the same check).
+        assert_eq!(jump_user(&list, &jump.id).unwrap().name, "Target");
         assert!(jump_user(&list, &target.id).is_none());
     }
 
     #[test]
     fn jump_hop_limit() {
-        // hops[0] doğrudan bağlanır, her biri bir öncekinden atlar.
+        // hops[0] connects directly; each one jumps from the previous one.
         let mut hops: Vec<ProfileInput> = Vec::new();
         for i in 0..=MAX_JUMP_HOPS {
-            let mut p = valid(&format!("Atlama {i}"));
+            let mut p = valid(&format!("Jump {i}"));
             p.jump_profile_id = hops.last().map(|h| h.id.clone());
             hops.push(p);
         }
-        let mut target = valid("Hedef");
+        let mut target = valid("Target");
         target.jump_profile_id = Some(hops[MAX_JUMP_HOPS - 1].id.clone());
         check_jump(&hops, &target).unwrap();
         target.jump_profile_id = Some(hops[MAX_JUMP_HOPS].id.clone());
@@ -624,11 +627,11 @@ mod tests {
         assert_eq!(keys, want);
     }
 
-    /// src/lib/api.ts: ProfileInput = Omit<Profile, "hasSecret">; arayüz tam Profile da gönderebilir.
+    /// src/lib/api.ts: ProfileInput = Omit<Profile, "hasSecret">; the UI may also send a full Profile.
     #[test]
     fn deserializes_frontend_json() {
         let base = serde_json::json!({
-            "id": "", "name": "Web", "group": "İş", "host": "web.example", "port": 2222, "username": "root",
+            "id": "", "name": "Web", "group": "Work", "host": "web.example", "port": 2222, "username": "root",
             "auth": "key", "keyPath": "/home/u/.ssh/id", "jumpProfileId": null
         });
         let p: ProfileInput = serde_json::from_value(base.clone()).unwrap();
@@ -677,7 +680,7 @@ mod tests {
     #[test]
     fn validate_edges() {
         let mut p = input();
-        p.group = Some(" Grup ".into());
+        p.group = Some(" Group ".into());
         p.key_path = Some("  ".into());
         p.name = "a".repeat(100);
         p.host = "h".repeat(253);
@@ -686,10 +689,10 @@ mod tests {
         validate(&mut p).unwrap();
         assert_eq!(
             (p.group.as_deref(), p.key_path.as_deref()),
-            (Some("Grup"), None)
+            (Some("Group"), None)
         );
 
-        // Var olan geçerli kimlik korunur.
+        // An existing valid id is kept.
         let id = uuid::Uuid::new_v4().to_string();
         let mut q = input();
         q.id = id.clone();
@@ -719,15 +722,18 @@ mod tests {
         for (i, mutate) in cases.into_iter().enumerate() {
             let mut p = input();
             mutate(&mut p);
-            assert!(validate(&mut p).is_err(), "durum {i} reddedilmeliydi");
+            assert!(
+                validate(&mut p).is_err(),
+                "case {i} should have been rejected"
+            );
         }
     }
 
     #[test]
     fn save_list_delete() {
         let mut d = vault::Payload::empty();
-        let a = valid("b-sunucu");
-        let mut b = valid("A-sunucu");
+        let a = valid("b-server");
+        let mut b = valid("A-server");
         b.group = Some("Z".into());
         let c = valid("C");
         for p in [a.clone(), b.clone(), c.clone()] {
@@ -735,37 +741,37 @@ mod tests {
         }
         d.secrets.insert(a.id.clone(), vault::Secret("s".into()));
 
-        // Güncelleme yerinde yapılır, kimlik ve parola korunur.
+        // Updates happen in place; id and password are kept.
         let mut renamed = a.clone();
-        renamed.name = "a-yeni".into();
+        renamed.name = "a-new".into();
         let saved = save(&mut d, renamed).unwrap();
         assert!(saved.has_secret);
         assert_eq!(d.profiles.len(), 3);
 
-        // Grupsuzlar önce, sonra grup ve ad (büyük/küçük harf duyarsız).
+        // Ungrouped first, then by group and name (case-insensitive).
         let names: Vec<_> = list(&d).iter().map(|p| p.profile.name.clone()).collect();
-        assert_eq!(names, ["a-yeni", "C", "A-sunucu"]);
+        assert_eq!(names, ["a-new", "C", "A-server"]);
         assert_eq!(list(&d).iter().filter(|p| p.has_secret).count(), 1);
 
-        // Silme parolayı ve TOTP sırrını da siler; olmayan kimliği silmek hata değildir.
+        // Delete also removes the password and TOTP secret; deleting a missing id is not an error.
         d.totp
             .insert(a.id.clone(), vault::Secret("JBSWY3DPEHPK3PXP".into()));
         delete(&mut d, &a.id).unwrap();
         assert!(d.secrets.is_empty());
         assert!(d.totp.is_empty());
         assert_eq!(d.profiles.len(), 2);
-        delete(&mut d, "yok").unwrap();
+        delete(&mut d, "missing").unwrap();
         assert_eq!(d.profiles.len(), 2);
     }
 
     #[test]
     fn save_and_delete_enforce_jump_rules() {
         let mut d = vault::Payload::empty();
-        let jump = valid("Atlama");
-        let mut target = valid("Hedef");
+        let jump = valid("Jump");
+        let mut target = valid("Target");
         save(&mut d, jump.clone()).unwrap();
 
-        // Var olmayan atlama profili ve kendine atlama kaydedilmez.
+        // A missing jump profile and a self-jump are not saved.
         let mut missing = target.clone();
         missing.jump_profile_id = Some(uuid::Uuid::new_v4().to_string());
         assert!(save(&mut d, missing).is_err());
@@ -777,7 +783,7 @@ mod tests {
         target.jump_profile_id = Some(jump.id.clone());
         save(&mut d, target.clone()).unwrap();
 
-        // Döngü: atlama profili hedefi atlama olarak kullanamaz.
+        // Cycle: the jump profile cannot use the target as its jump.
         let mut cycle = jump.clone();
         cycle.jump_profile_id = Some(target.id.clone());
         assert!(save(&mut d, cycle).is_err());
@@ -790,18 +796,18 @@ mod tests {
             None
         );
 
-        // Kullanımdaki atlama profili silinemez (parolası da kalır); önce bağlantı kaldırılmalı.
+        // A jump profile in use cannot be deleted (its password stays too); unlink it first.
         d.secrets.insert(jump.id.clone(), vault::Secret("s".into()));
         assert_eq!(
             delete(&mut d, &jump.id).unwrap_err(),
-            r#"err.profile.jumpInUse|{"name":"Hedef"}"#
+            r#"err.profile.jumpInUse|{"name":"Target"}"#
         );
         assert_eq!((d.profiles.len(), d.secrets.len()), (2, 1));
         target.jump_profile_id = None;
         save(&mut d, target.clone()).unwrap();
         delete(&mut d, &jump.id).unwrap();
         assert_eq!((d.profiles.len(), d.secrets.len()), (1, 0));
-        // Atlama kullanan profilin silinmesi serbesttir.
+        // A profile that uses a jump can be deleted freely.
         let j2 = valid("J2");
         save(&mut d, j2.clone()).unwrap();
         target.jump_profile_id = Some(j2.id.clone());
