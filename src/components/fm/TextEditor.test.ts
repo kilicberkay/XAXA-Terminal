@@ -7,9 +7,9 @@ import TextEditor from "./TextEditor.svelte";
 
 const PATH = "/etc/app.conf";
 const dialog = () => document.querySelector("dialog") as HTMLDialogElement;
-const area = () => screen.getByLabelText("Dosya içeriği") as HTMLTextAreaElement;
-const saveBtn = () => screen.getByRole("button", { name: /^Kaydet$/ }) as HTMLButtonElement;
-const dirtyMark = () => screen.queryByLabelText("kaydedilmemiş");
+const area = () => screen.getByLabelText("File contents") as HTMLTextAreaElement;
+const saveBtn = () => screen.getByRole("button", { name: /^Save$/ }) as HTMLButtonElement;
+const dirtyMark = () => screen.queryByLabelText("unsaved");
 
 async function setup(handlers: Record<string, Handler> = {}) {
   const ipc = mockApi({ sftp_read_text: () => "a=1\nb=2", ...handlers });
@@ -29,64 +29,64 @@ afterEach(() => {
 });
 
 describe("TextEditor", () => {
-  it("açılınca sftp_read_text ile içeriği yükler; temizken Kaydet devre dışı", async () => {
+  it("loads content with sftp_read_text on open; Save is disabled while clean", async () => {
     const { ipc } = await setup();
     expect(dialog().open).toBe(true);
-    expect(screen.getByRole("dialog", { name: `Düzenle: ${PATH}` })).toBe(dialog());
+    expect(screen.getByRole("dialog", { name: `Edit: ${PATH}` })).toBe(dialog());
     expect(ipc.argsOf("sftp_read_text")).toEqual([{ connId: "c1", path: PATH }]);
     expect(area().value).toBe("a=1\nb=2");
-    expect(screen.getByText("2 satır · 7 karakter")).toBeTruthy();
+    expect(screen.getByText("2 lines · 7 characters")).toBeTruthy();
     expect(saveBtn().disabled).toBe(true);
     expect(dirtyMark()).toBeNull();
     expectAccessibleNames(document.body);
   });
 
-  it("yüklenirken içerik devre dışı ve 'Yükleniyor…' görünür", async () => {
+  it("content is disabled and 'Loading…' shows while loading", async () => {
     let resolve!: (v: string) => void;
     mockApi({ sftp_read_text: () => new Promise<string>((r) => (resolve = r)) });
     render(TextEditor, { open: true, connId: "c1", path: PATH });
     await flush();
-    expect(screen.getByText("Yükleniyor…")).toBeTruthy();
+    expect(screen.getByText("Loading…")).toBeTruthy();
     expect(area().disabled).toBe(true);
     resolve("x");
     await flush();
-    expect(screen.queryByText("Yükleniyor…")).toBeNull();
+    expect(screen.queryByText("Loading…")).toBeNull();
     expect(area().disabled).toBe(false);
   });
 
-  it("yükleme hatasında hata bildirilir ve düzenleyici kapanır", async () => {
+  it("a load error is reported and the editor closes", async () => {
     await setup({
       sftp_read_text: () => {
-        throw "ikili dosya";
+        throw "binary file";
       },
     });
-    expect(toasts.map((t) => t.message)).toEqual(["ikili dosya"]);
+    expect(toasts.map((t) => t.message)).toEqual(["binary file"]);
     expect(dialog().open).toBe(false);
   });
 
-  it("düzenleme kaydedilmemiş işaretini gösterir; eski haline dönünce kalkar", async () => {
+  it("editing shows the unsaved mark; it goes away when reverted", async () => {
     await setup();
     await edit("a=3\nb=2");
     expect(dirtyMark()).toBeTruthy();
-    expect(screen.getByText("Değiştirildi")).toBeTruthy();
+    expect(screen.getByText("Modified")).toBeTruthy();
     expect(saveBtn().disabled).toBe(false);
     await edit("a=1\nb=2");
     expect(dirtyMark()).toBeNull();
   });
 
-  it("Kaydet düğmesi sftp_write_text'i içerikle çağırır, temiz duruma döner ve onsaved çağrılır", async () => {
+  it("the Save button calls sftp_write_text with the content, returns to clean and calls onsaved", async () => {
     const { ipc, onsaved } = await setup();
     await edit("yeni");
     await fireEvent.click(saveBtn());
     await flush();
     expect(ipc.argsOf("sftp_write_text")).toEqual([{ connId: "c1", path: PATH, content: "yeni", expectedBaseline: "a=1\nb=2" }]);
     expect(dirtyMark()).toBeNull();
-    expect(screen.getByText("Kaydedildi", { selector: "span" })).toBeTruthy();
+    expect(screen.getByText("Saved", { selector: "span" })).toBeTruthy();
     expect(onsaved).toHaveBeenCalledTimes(1);
     expect(dialog().open).toBe(true);
   });
 
-  it.each([{ ctrlKey: true }, { metaKey: true }])("Ctrl/Cmd+S kaydeder (%o)", async (mod) => {
+  it.each([{ ctrlKey: true }, { metaKey: true }])("Ctrl/Cmd+S saves (%o)", async (mod) => {
     const { ipc } = await setup();
     await edit("x");
     const ev = new KeyboardEvent("keydown", { key: "s", bubbles: true, cancelable: true, ...mod });
@@ -96,7 +96,7 @@ describe("TextEditor", () => {
     expect(ipc.argsOf("sftp_write_text")).toEqual([{ connId: "c1", path: PATH, content: "x", expectedBaseline: "a=1\nb=2" }]);
   });
 
-  it("kaydetme hatasında değişiklik korunur, hata bildirilir, onsaved çağrılmaz", async () => {
+  it("on a save error the change is kept, the error reported, onsaved not called", async () => {
     const { onsaved } = await setup({
       sftp_write_text: () => {
         throw "disk dolu";
@@ -110,63 +110,63 @@ describe("TextEditor", () => {
     expect(onsaved).not.toHaveBeenCalled();
   });
 
-  it("temizken Kapat doğrudan kapatır", async () => {
+  it("Close closes directly while clean", async () => {
     await setup();
-    await fireEvent.click(screen.getByRole("button", { name: "Kapat" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Close" }));
     await tick();
     expect(dialog().open).toBe(false);
   });
 
-  it("kirliyken Kapat onay ister; Vazgeç açık tutar ve değişikliği korur", async () => {
+  it("Close asks for confirmation while dirty; Cancel keeps it open and the change intact", async () => {
     const { ipc } = await setup();
     await edit("x");
-    await fireEvent.click(screen.getByRole("button", { name: "Kapat" }));
-    expect(screen.getByRole("alert").textContent).toContain("Kaydedilmemiş değişiklikler var.");
+    await fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    expect(screen.getByRole("alert").textContent).toContain("You have unsaved changes.");
     expect(dialog().open).toBe(true);
-    await fireEvent.click(screen.getByRole("button", { name: "Vazgeç" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(screen.queryByRole("alert")).toBeNull();
     expect(dialog().open).toBe(true);
     expect(area().value).toBe("x");
     expect(ipc.called("sftp_write_text")).toBe(false);
   });
 
-  it("kirliyken Esc de onay ister; 'Kaydetmeden kapat' kaydetmeden kapatır", async () => {
+  it("Esc also asks while dirty; 'Close without saving' closes without saving", async () => {
     const { ipc } = await setup();
     await edit("x");
     await fireEvent.keyDown(area(), { key: "Escape" });
     await tick();
     expect(dialog().open).toBe(true);
     expect(screen.getByRole("alert")).toBeTruthy();
-    await fireEvent.click(screen.getByRole("button", { name: "Kaydetmeden kapat" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Close without saving" }));
     await tick();
     expect(dialog().open).toBe(false);
     expect(ipc.called("sftp_write_text")).toBe(false);
   });
 
-  it("'Kaydet ve kapat' kaydeder ve kapatır; kaydetme başarısızsa açık kalır", async () => {
+  it("'Save and close' saves and closes; stays open if saving fails", async () => {
     let fail = true;
     const { ipc } = await setup({
       sftp_write_text: () => {
-        if (fail) throw "hata";
+        if (fail) throw "error";
       },
     });
     await edit("x");
-    await fireEvent.click(screen.getByRole("button", { name: "Kapat" }));
-    await fireEvent.click(screen.getByRole("button", { name: "Kaydet ve kapat" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Save and close" }));
     await flush();
     expect(dialog().open).toBe(true);
     fail = false;
-    await fireEvent.click(screen.getByRole("button", { name: "Kaydet ve kapat" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Save and close" }));
     await flush();
     expect(dialog().open).toBe(false);
     expect(ipc.argsOf("sftp_write_text")).toHaveLength(2);
   });
 
-  it("yeniden açılınca içerik baştan yüklenir ve onay çubuğu sıfırlanır", async () => {
+  it("reopening reloads the content and resets the confirm bar", async () => {
     const { ipc, rerender } = await setup();
     await edit("x");
-    await fireEvent.click(screen.getByRole("button", { name: "Kapat" }));
-    await fireEvent.click(screen.getByRole("button", { name: "Kaydetmeden kapat" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Close without saving" }));
     await rerender({ open: true });
     await flush();
     expect(ipc.argsOf("sftp_read_text")).toHaveLength(2);
@@ -174,7 +174,7 @@ describe("TextEditor", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
-  it("eski dosyanın geç dönen yanıtı veya hatası yeni açılan dosyayı ezmez ya da kapatmaz", async () => {
+  it("a late reply or error for the old file does not overwrite or close the newly opened file", async () => {
     let resolveFirst!: (v: string) => void;
     let rejectSecond!: (e: unknown) => void;
     let call = 0;
@@ -182,7 +182,7 @@ describe("TextEditor", () => {
       sftp_read_text: () => {
         call++;
         if (call === 1) return new Promise<string>((r) => (resolveFirst = r));
-        if (call === 2) return Promise.resolve("ikinci içerik");
+        if (call === 2) return Promise.resolve("second content");
         return new Promise<string>((_, rej) => (rejectSecond = rej));
       },
     });
@@ -192,38 +192,38 @@ describe("TextEditor", () => {
     await flush();
     await rerender({ open: true, path: "/b.txt" });
     await flush();
-    expect(area().value).toBe("ikinci içerik");
+    expect(area().value).toBe("second content");
 
-    // İlk dosyanın geç yanıtı ikinciyi ezmemeli
-    resolveFirst("eski içerik");
+    // The first file's late reply must not overwrite the second
+    resolveFirst("old content");
     await flush();
-    expect(area().value).toBe("ikinci içerik");
+    expect(area().value).toBe("second content");
     expect(dialog().open).toBe(true);
 
-    // Üçüncü dosya açılıp kapatıldıktan sonra geç gelen hata yeni açılanı kapatmamalı
+    // After a third file is opened and closed, a late error must not close the newly opened one
     await rerender({ open: false });
     await flush();
     await rerender({ open: true, path: "/c.txt" });
     await flush();
     await rerender({ open: false });
     await flush();
-    rejectSecond("geç hata");
+    rejectSecond("late error");
     await flush();
     expect(toasts).toHaveLength(0);
   });
 
-  it("Ctrl+S temizken kaydetmez, code='KeyS' ile çalışır ve onay çubuğunu sıfırlar", async () => {
+  it("Ctrl+S does not save while clean, works by code='KeyS' and resets the confirm bar", async () => {
     const { ipc } = await setup();
-    // Temizken Ctrl+S çağrı yapmamalı
+    // Ctrl+S must not make a call while clean
     const cleanEv = new KeyboardEvent("keydown", { key: "s", code: "KeyS", ctrlKey: true, bubbles: true, cancelable: true });
     area().dispatchEvent(cleanEv);
     await flush();
     expect(cleanEv.defaultPrevented).toBe(true);
     expect(ipc.called("sftp_write_text")).toBe(false);
 
-    // Kirli + onay çubuğu açıkken farklı klavye düzenindeki key + code='KeyS' kaydeder ve onay çubuğunu kapatır
+    // Dirty with the confirm bar open: a key from another layout (Turkish F "ş") with code='KeyS' saves and closes the bar
     await edit("yeni");
-    await fireEvent.click(screen.getByRole("button", { name: "Kapat" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Close" }));
     expect(screen.getByRole("alert")).toBeTruthy();
     const saveEv = new KeyboardEvent("keydown", { key: "ş", code: "KeyS", ctrlKey: true, bubbles: true, cancelable: true });
     area().dispatchEvent(saveEv);
@@ -232,7 +232,7 @@ describe("TextEditor", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
-  it("Tab tuşu odak kaçırmadan 2 boşluk ekler", async () => {
+  it("Tab inserts 2 spaces without losing focus", async () => {
     await setup();
     const el = area();
     el.setSelectionRange(0, 0);
@@ -245,15 +245,15 @@ describe("TextEditor", () => {
     expect(el.selectionEnd).toBe(2);
   });
 
-  it("imleç konumu (Ln, Col) ve sözcük kaydırma (Wrap) düğmesi çalışır", async () => {
+  it("cursor position (Ln, Col) and the word wrap (Wrap) button work", async () => {
     await setup();
-    expect(screen.getByText("Satır 1, Sütun 1")).toBeTruthy();
+    expect(screen.getByText("Ln 1, Col 1")).toBeTruthy();
     const el = area();
     el.setSelectionRange(6, 6);
     await fireEvent.keyUp(el);
-    expect(screen.getByText("Satır 2, Sütun 3")).toBeTruthy();
+    expect(screen.getByText("Ln 2, Col 3")).toBeTruthy();
 
-    const wrapBtn = screen.getByRole("button", { name: "Satır kaydır" });
+    const wrapBtn = screen.getByRole("button", { name: "Wrap" });
     expect(wrapBtn.getAttribute("aria-pressed")).toBe("false");
     expect(el.getAttribute("wrap")).toBe("off");
     await fireEvent.click(wrapBtn);
@@ -261,42 +261,42 @@ describe("TextEditor", () => {
     expect(el.getAttribute("wrap")).toBe("soft");
   });
 
-  it("Ctrl+F arama çubuğunu açar, eşleşmeleri sayar, ileri/geri gider ve Esc ile kapanır", async () => {
+  it("Ctrl+F opens the find bar, counts matches, goes forward/back and closes with Esc", async () => {
     await setup({ sftp_read_text: () => "foo bar\nFOO baz\nfoo" });
     const ev = new KeyboardEvent("keydown", { key: "f", code: "KeyF", ctrlKey: true, bubbles: true, cancelable: true });
     area().dispatchEvent(ev);
     await flush();
     expect(ev.defaultPrevented).toBe(true);
 
-    const input = screen.getByRole("textbox", { name: "Dosyada ara" }) as HTMLInputElement;
+    const input = screen.getByRole("textbox", { name: "Find in file" }) as HTMLInputElement;
     await fireEvent.input(input, { target: { value: "foo" } });
     expect(screen.getByText("1 / 3")).toBeTruthy();
 
-    await fireEvent.click(screen.getByRole("button", { name: "Sonraki eşleşme" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Next match" }));
     expect(screen.getByText("2 / 3")).toBeTruthy();
     expect(area().selectionStart).toBe(8);
     expect(area().selectionEnd).toBe(11);
 
-    await fireEvent.click(screen.getByRole("button", { name: "Önceki eşleşme" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Previous match" }));
     expect(screen.getByText("1 / 3")).toBeTruthy();
     expect(area().selectionStart).toBe(0);
     expect(area().selectionEnd).toBe(3);
 
     await fireEvent.keyDown(input, { key: "Escape" });
     await flush();
-    expect(screen.queryByRole("textbox", { name: "Dosyada ara" })).toBeNull();
+    expect(screen.queryByRole("textbox", { name: "Find in file" })).toBeNull();
     expect(dialog().open).toBe(true);
   });
 
-  it("etkin eşleşme ayrı katmanda işaretlenir ve textarea eşleşmeye kaydırılır", async () => {
+  it("the active match is marked in a separate layer and the textarea scrolls to it", async () => {
     await setup({ sftp_read_text: () => "foo bar\nFOO baz\nfoo" });
     const offsetTop = vi.spyOn(HTMLElement.prototype, "offsetTop", "get").mockReturnValue(500);
     Object.defineProperty(area(), "clientHeight", { configurable: true, value: 200 });
     area().dispatchEvent(new KeyboardEvent("keydown", { key: "f", code: "KeyF", ctrlKey: true, bubbles: true }));
     await flush();
-    const input = screen.getByRole("textbox", { name: "Dosyada ara" }) as HTMLInputElement;
+    const input = screen.getByRole("textbox", { name: "Find in file" }) as HTMLInputElement;
     await fireEvent.input(input, { target: { value: "foo" } });
-    await fireEvent.click(screen.getByRole("button", { name: "Sonraki eşleşme" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Next match" }));
     await flush();
     const mark = document.querySelector("mark")!;
     expect(mark.textContent).toBe("FOO");
@@ -309,7 +309,7 @@ describe("TextEditor", () => {
     expect(document.querySelector("mark")).toBeNull();
   });
 
-  it("kaydedilmemiş • işareti truncate kapsayıcısının dışındadır", async () => {
+  it("the unsaved • mark is outside the truncate container", async () => {
     await setup();
     await edit("changed");
     const mark = dirtyMark()!;
@@ -317,7 +317,7 @@ describe("TextEditor", () => {
     expect(mark.parentElement?.querySelector(".truncate")?.contains(mark)).toBe(false);
   });
 
-  it("ikili veya büyük dosya hatasında pencere açık kalır ve kurtarma düğmeleri gösterilir", async () => {
+  it("on a binary or too-large file error the window stays open with recovery buttons", async () => {
     const onOpenExternal = vi.fn();
     const onDownload = vi.fn();
     mockApi({
@@ -329,17 +329,17 @@ describe("TextEditor", () => {
     await flush();
     expect(dialog().open).toBe(true);
     expect(screen.getByRole("alert")).toBeTruthy();
-    expect(screen.queryByLabelText("Dosya içeriği")).toBeNull();
-    expect(screen.getByRole("button", { name: "Harici editörde aç" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "İndir" })).toBeTruthy();
+    expect(screen.queryByLabelText("File contents")).toBeNull();
+    expect(screen.getByRole("button", { name: "Open in external editor" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Download" })).toBeTruthy();
 
-    await fireEvent.click(screen.getByRole("button", { name: "Harici editörde aç" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Open in external editor" }));
     await flush();
     expect(onOpenExternal).toHaveBeenCalledOnce();
     expect(dialog().open).toBe(false);
   });
 
-  it.each(['err.sftp.tooBig|{"max":5}', "err.sftp.notTextX"])("parametreli anahtar kurtarılabilir, benzer ad değil: %s", async (err) => {
+  it.each(['err.sftp.tooBig|{"max":5}', "err.sftp.notTextX"])("a parameterized key is recoverable, a similar name is not: %s", async (err) => {
     mockApi({
       sftp_read_text: () => {
         throw err;
@@ -347,7 +347,7 @@ describe("TextEditor", () => {
     });
     render(TextEditor, { open: true, connId: "c1", path: PATH });
     await flush();
-    // Kurtarılabilir hata pencereyi açık bırakır; diğerleri bildirimle kapatır
+    // A recoverable error keeps the window open; others close it with a toast
     expect(dialog().open).toBe(err.startsWith("err.sftp.tooBig"));
   });
 });

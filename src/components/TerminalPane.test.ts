@@ -9,7 +9,7 @@ import TerminalPane from "./TerminalPane.svelte";
 import { fitSize, resetFakes, resizeCallbacks, terms, WebLinksAddon } from "./terminal-fakes";
 import { clearMocks, expectAccessibleNames, flush, mockApi, type Handler } from "./test-utils";
 
-// settings.svelte.ts yüklenirken matchMedia ister; jsdom'da yok. vi.hoisted içe aktarmalardan önce çalışır.
+// settings.svelte.ts needs matchMedia when it loads; jsdom has none. vi.hoisted runs before the imports.
 vi.hoisted(() => {
   window.matchMedia ??= (media: string) =>
     ({ matches: false, media, addEventListener() {}, removeEventListener() {} }) as unknown as MediaQueryList;
@@ -26,7 +26,7 @@ type Output = { onmessage: (b: ArrayBuffer) => void };
 
 const norm = (s: string | null | undefined) => (s ?? "").replace(/\s+/g, " ").trim();
 const statusText = () => norm(screen.getByRole("status").textContent);
-/** Sahte zamanlayıcılarla bekleyen zamanlayıcıları ve promise zincirlerini ilerletir */
+/** Advances pending fake timers and promise chains */
 async function advance(ms = 0): Promise<void> {
   await vi.advanceTimersByTimeAsync(ms);
   for (let i = 0; i < 5; i++) await vi.advanceTimersByTimeAsync(0);
@@ -50,14 +50,14 @@ async function mountLocal(extra: Record<string, Handler> = {}) {
   return { ipc, tab, pane, term: terms[0], outputs, ...r };
 }
 
-/** Bağlı SSH sekmesi; ilk ssh_connect c1 döner, sonrakiler `later` ile belirlenir */
+/** Connected SSH tab; the first ssh_connect returns c1, later ones are decided by `later` */
 async function mountSsh(later: Handler) {
   let n = 0;
   const ipc = mockApi({
     ssh_connect: (a) => (++n === 1 ? { status: "connected", connId: "c1" } : later(a)),
     ssh_open_shell: () => "s1",
   });
-  quickConnect("root@sunucu");
+  quickConnect("root@server.example");
   await flush();
   const tab = app.tabs.at(-1)!;
   render(TerminalPane, { tab, pane: tab.panes[0] });
@@ -68,7 +68,7 @@ async function mountSsh(later: Handler) {
 const openSearchBar = async (term: (typeof terms)[number]) => {
   expect(term.pressCtrlShift("KeyF")).toBe(false);
   await flush();
-  return screen.getByRole("textbox", { name: "Terminalde ara" }) as HTMLInputElement;
+  return screen.getByRole("textbox", { name: "Search in terminal" }) as HTMLInputElement;
 };
 
 beforeEach(() => {
@@ -92,20 +92,20 @@ beforeEach(() => {
 afterEach(async () => {
   vi.useRealTimers();
   cleanup();
-  await flush(); // kaldırma sırasındaki IPC çağrıları (unlisten, term_close) taklit kaldırılmadan bitsin
+  await flush(); // let IPC calls during unmount (unlisten, term_close) finish before the mock is removed
   vi.restoreAllMocks();
   clearMocks();
 });
 
-describe("TerminalPane — giriş ve çıkış", () => {
-  it("terminal açık temada da koyu kalır", async () => {
+describe("TerminalPane — input and output", () => {
+  it("the terminal stays dark in the light theme too", async () => {
     settings.theme = "light";
     await waitFor(() => expect(ui.dark).toBe(false));
     const { term } = await mountLocal();
     const theme = () => term.options.theme as { foreground: string };
     expect(theme().foreground).toBe("#e4e4e7");
     expect(document.querySelector(".bg-term-bg")?.classList.contains("dark")).toBe(true);
-    // Zemin temayla birlikte yeniden okunur (açıkta bir ton açık, CSS'te)
+    // The background is re-read with the theme (a shade lighter in light, in CSS)
     const bg = vi.spyOn(CSSStyleDeclaration.prototype, "getPropertyValue");
     settings.theme = "dark";
     await waitFor(() => expect(bg).toHaveBeenCalledWith("--term-bg"));
@@ -113,7 +113,7 @@ describe("TerminalPane — giriş ve çıkış", () => {
     bg.mockRestore();
   });
 
-  it("fontFamily ve terminalScheme ayarları terminale canlı uygulanır", async () => {
+  it("fontFamily and terminalScheme settings apply live to the terminal", async () => {
     const { term } = await mountLocal();
     settings.fontFamily = "JetBrains Mono";
     settings.terminalScheme = "dracula";
@@ -126,26 +126,26 @@ describe("TerminalPane — giriş ve çıkış", () => {
     expect((term.options.theme as { background: string }).background).toBe("#2e3440");
   });
 
-  it("yerel kabuk terminal boyutlarıyla açılır; kanal çıktısı terminale yazılır", async () => {
+  it("the local shell opens with the terminal size; UTF-8 channel output is written to the terminal", async () => {
     const { ipc, pane, term, outputs } = await mountLocal();
     expect(ipc.argsOf("local_open")).toEqual([{ shell: null, cwd: null, cols: 80, rows: 24, onData: outputs[0] }]);
     expect(pane.termId).toBe("t1");
 
-    outputs[0].onmessage(new TextEncoder().encode("merhaba dünya").buffer as ArrayBuffer);
+    outputs[0].onmessage(new TextEncoder().encode("héllo wörld").buffer as ArrayBuffer);
     expect(term.writes.at(-1)).toBeInstanceOf(Uint8Array);
-    expect(term.text()).toContain("merhaba dünya");
+    expect(term.text()).toContain("héllo wörld");
   });
 
-  it("akış denetimi: xterm işledikçe baytlar 128 KiB adımlarla term_ack ile bildirilir", async () => {
+  it("flow control: bytes are reported with term_ack in 128 KiB steps as xterm processes them", async () => {
     const { ipc, term, outputs } = await mountLocal({ term_ack: () => undefined });
     const chunk = new Uint8Array(64 * 1024).buffer as ArrayBuffer;
     outputs[0].onmessage(chunk);
     outputs[0].onmessage(chunk);
     outputs[0].onmessage(chunk);
-    // xterm henüz işlemedi: onay yok
+    // xterm has not processed yet: no ack
     expect(ipc.argsOf("term_ack")).toEqual([]);
     term.flushWrites();
-    // 192 KiB işlendi: 128 KiB'ı geçince bir kez, birikenle birlikte bildirilir
+    // 192 KiB processed: reported once after passing 128 KiB, together with what accumulated
     expect(ipc.argsOf("term_ack")).toEqual([{ termId: "t1", bytes: 128 * 1024 }]);
     outputs[0].onmessage(chunk);
     term.flushWrites();
@@ -155,7 +155,7 @@ describe("TerminalPane — giriş ve çıkış", () => {
     ]);
   });
 
-  it("local_open çözülmeden önce gelen ilk çıktı termId atanınca yazılır (DA1 yanıtı kaybolmaz)", async () => {
+  it("output arriving before local_open resolves is written once termId is set (the DA1 reply is not lost)", async () => {
     let resolveOpen!: (id: string) => void;
     let out!: Output;
     const ipc = mockApi({
@@ -173,7 +173,7 @@ describe("TerminalPane — giriş ve çıkış", () => {
     await flush();
 
     const term = terms[0];
-    // xterm'in DA1 sorgusuna (\x1b[0c) write sırasında anında onData ile yanıt vermesini taklit et
+    // Emulate xterm answering the DA1 query (\x1b[0c) immediately via onData during write
     const origWrite = term.write.bind(term);
     term.write = (data: string | Uint8Array) => {
       origWrite(data);
@@ -181,13 +181,13 @@ describe("TerminalPane — giriş ve çıkış", () => {
       if (s.includes("\x1b[0c")) term.type("\x1b[?1;2c");
     };
 
-    // Kabuk, local_open promise'i çözülmeden önce DA1 sorgusu gönderiyor
+    // The shell sends a DA1 query before the local_open promise resolves
     out.onmessage(new TextEncoder().encode("\x1b[0c").buffer as ArrayBuffer);
     expect(pane.termId).toBeNull();
     expect(term.writes).toHaveLength(0);
     expect(ipc.called("term_write")).toBe(false);
 
-    // local_open çözülünce tamponlanan veri yazılır ve DA1 yanıtı doğru termId ile iletilir
+    // Once local_open resolves, buffered data is written and the DA1 reply goes out with the right termId
     resolveOpen("t-early");
     await flush();
     expect(pane.termId).toBe("t-early");
@@ -195,14 +195,14 @@ describe("TerminalPane — giriş ve çıkış", () => {
     expect(ipc.argsOf("term_write")).toEqual([{ termId: "t-early", data: "\x1b[?1;2c" }]);
   });
 
-  it("klavye girdisi term_write ile bu terminale gönderilir", async () => {
+  it("keyboard input is sent to this terminal with term_write", async () => {
     const { ipc, term } = await mountLocal();
     term.type("ls -la\r");
     await flush();
     expect(ipc.argsOf("term_write")).toEqual([{ termId: "t1", data: "ls -la\r" }]);
   });
 
-  it("ham fare raporunun baytlarını yalnızca kaynak terminale gönderir", async () => {
+  it("sends raw mouse report bytes only to the source terminal", async () => {
     const { ipc, term } = await mountLocal();
     const source = app.tabs.at(-1)!;
     openLocal(null);
@@ -219,7 +219,7 @@ describe("TerminalPane — giriş ve çıkış", () => {
     expect(ipc.called("term_write")).toBe(false);
   });
 
-  it("kullanıcı girdisini gruba, otomatik yanıtı kaynak terminale gönderir", async () => {
+  it("sends user input to the group and automatic replies to the source terminal", async () => {
     const { ipc, term } = await mountLocal();
     const sourceTab = app.tabs.at(-1)!;
     openLocal(null);
@@ -229,18 +229,18 @@ describe("TerminalPane — giriş ve çıkış", () => {
     setMultiExec(true);
     peer.joined = true;
 
-    term.reply("yanıt");
-    term.type("girdi");
+    term.reply("reply");
+    term.type("input");
     await flush();
 
     expect(ipc.argsOf("term_write")).toEqual([
-      { termId: "t1", data: "yanıt" },
-      { termId: "t1", data: "girdi" },
-      { termId: "t2", data: "girdi" },
+      { termId: "t1", data: "reply" },
+      { termId: "t1", data: "input" },
+      { termId: "t2", data: "input" },
     ]);
   });
 
-  it("boyut değişince (60 ms sonra) term_resize gönderilir; aynı boyut tekrar gönderilmez", async () => {
+  it("sends term_resize after a resize (after 60 ms); the same size is not sent again", async () => {
     vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(800);
     vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(600);
     const { ipc } = await mountLocal();
@@ -259,7 +259,7 @@ describe("TerminalPane — giriş ve çıkış", () => {
     expect(ipc.argsOf("term_resize")).toHaveLength(1);
   });
 
-  it("terminal açılırken değişen boyutu açılıştan sonra PTY'ye gönderir", async () => {
+  it("sends a size change that happened while opening to the PTY after it opens", async () => {
     vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(800);
     vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(600);
     let resolveOpen!: (id: string) => void;
@@ -279,13 +279,13 @@ describe("TerminalPane — giriş ve çıkış", () => {
     expect(ipc.argsOf("term_resize")).toEqual([{ termId: "t1", cols: 120, rows: 40 }]);
   });
 
-  it("SSH sekmesinde kabuk bağlantı üzerinde ssh_open_shell ile açılır", async () => {
+  it("in an SSH tab the shell opens on the connection with ssh_open_shell", async () => {
     const { ipc, tab } = await mountSsh(() => undefined);
     expect(ipc.argsOf("ssh_open_shell")).toEqual([{ connId: "c1", cols: 80, rows: 24, onData: expect.anything() }]);
     expect(tab.panes[0].termId).toBe("s1");
   });
 
-  it("profilin başlangıç komutu açılan SSH kabuğuna yazılır", async () => {
+  it("the profile's startup command is written to the opened SSH shell", async () => {
     const ipc = mockApi({ ssh_connect: () => ({ status: "connected", connId: "c1" }), ssh_open_shell: () => "s1" });
     app.profiles = [
       {
@@ -312,7 +312,7 @@ describe("TerminalPane — giriş ve çıkış", () => {
     app.profiles = [];
   });
 
-  it("seri port sekmesi serial_open ile aygıtı ve hızı açar", async () => {
+  it("a serial port tab opens the device and speed with serial_open", async () => {
     const ipc = mockApi({ serial_open: () => "ser1" });
     openSerial("/dev/ttyUSB0", 9600);
     const tab = app.tabs.at(-1)!;
@@ -323,7 +323,7 @@ describe("TerminalPane — giriş ve çıkış", () => {
     expect(tab.panes[0].termId).toBe("ser1");
   });
 
-  it("bağlantı yalnızca Ctrl/Cmd+tıkla tarayıcıda açılır", async () => {
+  it("a link opens in the browser only with Ctrl/Cmd+click", async () => {
     const { ipc } = await mountLocal({ open_external_url: () => undefined });
     const links = WebLinksAddon.last!;
     links.handler(new MouseEvent("click"), "https://example.com");
@@ -332,14 +332,14 @@ describe("TerminalPane — giriş ve çıkış", () => {
     expect(ipc.argsOf("open_external_url")).toEqual([{ url: "https://example.com" }]);
   });
 
-  it("kabuk açılamazsa hata terminale yazılır ve bölme sonlanmış görünür", async () => {
-    const { pane, term } = await mountLocal({ local_open: () => Promise.reject("kabuk bulunamadı") });
-    expect(term.text()).toContain("kabuk bulunamadı");
+  it("if the shell cannot open, the error is written to the terminal and the pane shows as ended", async () => {
+    const { pane, term } = await mountLocal({ local_open: () => Promise.reject("shell not found") });
+    expect(term.text()).toContain("shell not found");
     expect(pane.exited).toBe(true);
-    expect(statusText()).toContain("Oturum sonlandı");
+    expect(statusText()).toContain("Session ended");
   });
 
-  it("kaldırılınca terminal kapatılır ve xterm atılır", async () => {
+  it("unmount closes the terminal and disposes xterm", async () => {
     const { ipc, term, unmount } = await mountLocal();
     unmount();
     await flush();
@@ -348,8 +348,8 @@ describe("TerminalPane — giriş ve çıkış", () => {
   });
 });
 
-describe("TerminalPane — arama", () => {
-  it("Ctrl+Shift+F arama çubuğunu açar; başka kısayollar xterm'e bırakılır", async () => {
+describe("TerminalPane — search", () => {
+  it("Ctrl+Shift+F opens the search bar; other shortcuts are left to xterm", async () => {
     const { term } = await mountLocal();
     expect(screen.queryByRole("search")).toBeNull();
     expect(term.pressCtrlShift("KeyX")).toBe(true);
@@ -357,28 +357,28 @@ describe("TerminalPane — arama", () => {
     expect(screen.getByRole("search")).toBeTruthy();
   });
 
-  it("yazarken artımlı arar; Enter sonraki, Shift+Enter önceki eşleşmeyi bulur", async () => {
+  it("searches incrementally while typing; Enter finds the next match, Shift+Enter the previous", async () => {
     const { term } = await mountLocal();
     const input = await openSearchBar(term);
     const search = term.search!;
 
-    await fireEvent.input(input, { target: { value: "hata" } });
+    await fireEvent.input(input, { target: { value: "error" } });
     const base = { caseSensitive: false, wholeWord: false, regex: false, decorations: expect.any(Object) };
-    expect(search.calls.at(-1)).toEqual({ dir: "next", query: "hata", opts: { ...base, incremental: true } });
+    expect(search.calls.at(-1)).toEqual({ dir: "next", query: "error", opts: { ...base, incremental: true } });
 
     await fireEvent.keyDown(input, { key: "Enter" });
-    expect(search.calls.at(-1)).toEqual({ dir: "next", query: "hata", opts: { ...base, incremental: false } });
+    expect(search.calls.at(-1)).toEqual({ dir: "next", query: "error", opts: { ...base, incremental: false } });
 
     await fireEvent.keyDown(input, { key: "Enter", shiftKey: true });
-    expect(search.calls.at(-1)).toEqual({ dir: "prev", query: "hata", opts: { ...base, incremental: false } });
+    expect(search.calls.at(-1)).toEqual({ dir: "prev", query: "error", opts: { ...base, incremental: false } });
 
-    await fireEvent.click(screen.getByRole("button", { name: "Önceki eşleşme" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Previous match" }));
     expect(search.calls.at(-1)?.dir).toBe("prev");
-    await fireEvent.click(screen.getByRole("button", { name: "Sonraki eşleşme" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Next match" }));
     expect(search.calls.at(-1)?.dir).toBe("next");
   });
 
-  it("sonuç sayacı eklentinin bildirdiği eşleşmeyi gösterir; boş sorgu vurguları temizler", async () => {
+  it("the result counter shows the match the addon reports; an empty query clears highlights", async () => {
     const { term } = await mountLocal();
     const input = await openSearchBar(term);
     const search = term.search!;
@@ -398,16 +398,16 @@ describe("TerminalPane — arama", () => {
     expect(screen.queryByText("0/0")).toBeNull();
   });
 
-  it("seçenek düğmeleri basılı durumunu değiştirir ve seçenekler eklentiye iletilir", async () => {
+  it("option buttons toggle their pressed state and the options reach the addon", async () => {
     const { term } = await mountLocal();
     const input = await openSearchBar(term);
     const search = term.search!;
-    await fireEvent.input(input, { target: { value: "kelime" } });
+    await fireEvent.input(input, { target: { value: "word" } });
 
     const toggles = [
-      ["Büyük/küçük harf duyarlı", "caseSensitive"],
-      ["Tam kelime", "wholeWord"],
-      ["Düzenli ifade", "regex"],
+      ["Match case", "caseSensitive"],
+      ["Whole word", "wholeWord"],
+      ["Regular expression", "regex"],
     ] as const;
     for (const [name, opt] of toggles) {
       const btn = screen.getByRole("button", { name });
@@ -415,7 +415,7 @@ describe("TerminalPane — arama", () => {
       const clears = search.clears;
       await fireEvent.click(btn);
       expect(btn.getAttribute("aria-pressed")).toBe("true");
-      // Eklenti seçenek değişimini algılamadığı için önbellek temizlenip yeniden aranır
+      // The addon does not detect option changes, so the cache is cleared and the search rerun
       expect(search.clears).toBe(clears + 1);
       expect(search.calls.at(-1)?.opts[opt]).toBe(true);
     }
@@ -425,17 +425,17 @@ describe("TerminalPane — arama", () => {
     expect(search.calls.at(-1)?.opts).toMatchObject({ caseSensitive: true, wholeWord: true, regex: true, incremental: false });
   });
 
-  it("geçersiz düzenli ifade hata durumu gösterir ve vurguları temizler; düzeltilince hata kalkar", async () => {
+  it("an invalid regex shows an error state and clears highlights; fixing it clears the error", async () => {
     const { term } = await mountLocal();
     const input = await openSearchBar(term);
     const search = term.search!;
-    await fireEvent.click(screen.getByRole("button", { name: "Düzenli ifade" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Regular expression" }));
 
     const calls = search.calls.length;
     const clears = search.clears;
     await fireEvent.input(input, { target: { value: "(abc" } });
     expect(input.getAttribute("aria-invalid")).toBe("true");
-    expect(screen.getByText("hata")).toBeTruthy();
+    expect(screen.getByText("error")).toBeTruthy();
     expect(search.calls).toHaveLength(calls);
     expect(search.clears).toBe(clears + 1);
 
@@ -444,11 +444,11 @@ describe("TerminalPane — arama", () => {
 
     await fireEvent.input(input, { target: { value: "(abc)" } });
     expect(input.getAttribute("aria-invalid")).toBe("false");
-    expect(screen.queryByText("hata")).toBeNull();
+    expect(screen.queryByText("error")).toBeNull();
     expect(search.calls.at(-1)).toMatchObject({ query: "(abc)", opts: { regex: true } });
   });
 
-  it("Esc aramayı kapatır, vurguları temizler ve odağı terminale verir", async () => {
+  it("Esc closes search, clears highlights and focuses the terminal", async () => {
     const { term } = await mountLocal();
     const input = await openSearchBar(term);
     await fireEvent.input(input, { target: { value: "a" } });
@@ -461,16 +461,16 @@ describe("TerminalPane — arama", () => {
     expect(term.focusCount).toBe(focus + 1);
   });
 
-  it("Kapat düğmesi de aramayı kapatır; yeniden açılınca önceki sorgu korunur", async () => {
+  it("the close button closes search too; reopening keeps the previous query", async () => {
     const { term } = await mountLocal();
     const input = await openSearchBar(term);
     await fireEvent.input(input, { target: { value: "ssh" } });
-    await fireEvent.click(screen.getByRole("button", { name: "Aramayı kapat" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Close search" }));
     expect(screen.queryByRole("search")).toBeNull();
     expect((await openSearchBar(term)).value).toBe("ssh");
   });
 
-  it("arama açılırken seçili metin sorguya doldurulur; F3 / Shift+F3 sonraki/önceki eşleşmeye gider", async () => {
+  it("opening search fills the query with the selection; F3 / Shift+F3 go to the next/previous match", async () => {
     const { term } = await mountLocal();
     term.selection = "nginx";
     const input = await openSearchBar(term);
@@ -484,32 +484,32 @@ describe("TerminalPane — arama", () => {
   });
 });
 
-describe("TerminalPane — oturum sonu", () => {
-  it("term-exit sonrası çıkış kodu yazılır, durum gösterilir; Yeniden başlat bölmeyi sıfırlar", async () => {
+describe("TerminalPane — session end", () => {
+  it("after term-exit the exit code is written and the state shown; Restart resets the pane", async () => {
     const { pane, term } = await mountLocal();
     expect(screen.queryByRole("status")).toBeNull();
 
     handleTermExit({ termId: "t1", code: 130 });
     await flush();
-    expect(term.text()).toContain("[oturum sonlandı: kod 130]");
-    expect(statusText()).toContain("Oturum sonlandı");
+    expect(term.text()).toContain("[session ended: code 130]");
+    expect(statusText()).toContain("Session ended");
     expect(pane.termId).toBeNull();
 
-    await fireEvent.click(screen.getByRole("button", { name: "Yeniden başlat" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Restart" }));
     expect(pane.exited).toBe(false);
     expect(pane.key).toBe(1);
     expect(screen.queryByRole("status")).toBeNull();
   });
 
-  it("sonlanan bölmede R yeniden başlatır ve ipucu gösterilir; çalışırken R kabuğa gider", async () => {
+  it("R restarts an ended pane and a hint is shown; while running R goes to the shell", async () => {
     const { ipc, pane, term, outputs } = await mountLocal();
     const r = () => new KeyboardEvent("keydown", { key: "r", code: "KeyR", cancelable: true });
     expect(term.key(r())).toBe(true);
 
     handleTermExit({ termId: "t1", code: 0 });
     await flush();
-    expect(statusText()).toContain("Yeniden başlatmak için Enter veya R");
-    // Ctrl+R gibi değiştiricili tuşlar yeniden başlatmaz
+    expect(statusText()).toContain("Press Enter or R to restart");
+    // Keys with modifiers such as Ctrl+R do not restart
     expect(term.key(new KeyboardEvent("keydown", { key: "r", code: "KeyR", ctrlKey: true }))).toBe(true);
     const ev = r();
     expect(term.key(ev)).toBe(false);
@@ -517,18 +517,18 @@ describe("TerminalPane — oturum sonu", () => {
     await flush();
     expect(ipc.argsOf("local_open")).toHaveLength(2);
     expect(pane.termId).toBe("t2");
-    // Aynı xterm kullanılır; ayraç yazılır
+    // The same xterm is used; a separator is written
     expect(terms).toHaveLength(1);
-    expect(term.text()).toContain("── yeniden başlatıldı ──");
+    expect(term.text()).toContain("── restarted ──");
     expect(ipc.argsOf("term_close")).toEqual([{ termId: "t1" }]);
-    // Eski kabuğun geç gelen çıktısı yeni oturuma karışmaz
-    outputs[0].onmessage(new TextEncoder().encode("ESKI").buffer as ArrayBuffer);
-    outputs[1].onmessage(new TextEncoder().encode("YENI").buffer as ArrayBuffer);
-    expect(term.text()).not.toContain("ESKI");
-    expect(term.text()).toContain("YENI");
+    // Late output from the old shell does not leak into the new session
+    outputs[0].onmessage(new TextEncoder().encode("OLD").buffer as ArrayBuffer);
+    outputs[1].onmessage(new TextEncoder().encode("NEW").buffer as ArrayBuffer);
+    expect(term.text()).not.toContain("OLD");
+    expect(term.text()).toContain("NEW");
   });
 
-  it("kayıt sürerken terminal kapanırsa kayıt durdurulur", async () => {
+  it("recording stops if the terminal closes while recording", async () => {
     const { ipc, pane } = await mountLocal();
     pane.logging = true;
     handleTermExit({ termId: "t1", code: 0 });
@@ -538,95 +538,95 @@ describe("TerminalPane — oturum sonu", () => {
   });
 });
 
-describe("TerminalPane — yeniden bağlanma", () => {
-  it("bağlantı koptuğunda geri sayımla bekler, sonra yeniden bağlanır", async () => {
+describe("TerminalPane — reconnect", () => {
+  it("waits with a countdown when the connection drops, then reconnects", async () => {
     const { ipc, tab } = await mountSsh(() => ({ status: "connected", connId: "c2" }));
     vi.useFakeTimers();
-    handleSshClosed({ connId: "c1", reason: "zaman aşımı" });
+    handleSshClosed({ connId: "c1", reason: "timeout" });
     await advance();
-    expect(statusText()).toBe("Yeniden bağlanıyor… (deneme 1/6, 2 sn)");
-    expect(screen.getByRole("button", { name: "Şimdi dene" }).hasAttribute("disabled")).toBe(false);
+    expect(statusText()).toBe("Reconnecting… (attempt 1/6, 2 s)");
+    expect(screen.getByRole("button", { name: "Retry now" }).hasAttribute("disabled")).toBe(false);
 
     await advance(1000);
-    expect(statusText()).toBe("Yeniden bağlanıyor… (deneme 1/6, 1 sn)");
+    expect(statusText()).toBe("Reconnecting… (attempt 1/6, 1 s)");
     expect(ipc.argsOf("ssh_connect")).toHaveLength(1);
 
     await advance(1000);
     expect(ipc.argsOf("ssh_connect")).toHaveLength(2);
-    // Sessiz deneme: gizli bilgi gönderilmez
-    expect(ipc.argsOf("ssh_connect")[1]).toMatchObject({ req: { host: "sunucu", username: "root", secret: null } });
+    // Silent attempt: no secret is sent
+    expect(ipc.argsOf("ssh_connect")[1]).toMatchObject({ req: { host: "server.example", username: "root", secret: null } });
     expect(tab.reconnect).toBeNull();
     expect(tab.connId).toBe("c2");
     expect(screen.queryByRole("status")).toBeNull();
   });
 
-  it("Şimdi dene beklemeyi atlar; deneme sürerken düğme devre dışıdır", async () => {
+  it("Retry now skips the wait; the button is disabled during the attempt", async () => {
     let resolve!: (v: unknown) => void;
     const { ipc } = await mountSsh(() => new Promise((r) => (resolve = r)));
     vi.useFakeTimers();
     handleSshClosed({ connId: "c1", reason: "eof" });
     await advance();
 
-    await fireEvent.click(screen.getByRole("button", { name: "Şimdi dene" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Retry now" }));
     await advance();
     expect(ipc.argsOf("ssh_connect")).toHaveLength(2);
-    expect(statusText()).toBe("Yeniden bağlanıyor… (deneme 1/6)");
-    expect(screen.getByRole("button", { name: "Şimdi dene" }).hasAttribute("disabled")).toBe(true);
+    expect(statusText()).toBe("Reconnecting… (attempt 1/6)");
+    expect(screen.getByRole("button", { name: "Retry now" }).hasAttribute("disabled")).toBe(true);
 
     resolve({ status: "connected", connId: "c2" });
     await advance();
     expect(screen.queryByRole("status")).toBeNull();
   });
 
-  it("denemeler tükenince 'Bağlantı koptu' gösterilir; Yeniden bağlan elle bağlanır", async () => {
+  it("shows 'Connection lost' when attempts run out; Reconnect connects manually", async () => {
     let fail = true;
     let resolve!: (v: unknown) => void;
     const { ipc, tab } = await mountSsh(() =>
-      fail ? Promise.reject("ağ hatası") : new Promise((r) => (resolve = r)),
+      fail ? Promise.reject("network error") : new Promise((r) => (resolve = r)),
     );
     vi.useFakeTimers();
     handleSshClosed({ connId: "c1", reason: "eof" });
     await advance(2000);
-    expect(statusText()).toBe("Yeniden bağlanıyor… (deneme 2/6, 5 sn)");
+    expect(statusText()).toBe("Reconnecting… (attempt 2/6, 5 s)");
 
     await advance(5000 + 10000 + 20000 + 30000 + 30000);
     expect(ipc.argsOf("ssh_connect")).toHaveLength(1 + 6);
     expect(tab.reconnect).toBeNull();
-    expect(statusText()).toContain("Bağlantı koptu");
+    expect(statusText()).toContain("Connection lost");
 
     fail = false;
-    await fireEvent.click(screen.getByRole("button", { name: "Yeniden bağlan" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Reconnect" }));
     await advance();
-    expect(screen.getByText("Yeniden bağlanıyor…")).toBeTruthy();
+    expect(screen.getByText("Reconnecting…")).toBeTruthy();
     expect(screen.queryByRole("status")).toBeNull();
 
     resolve({ status: "connected", connId: "c9" });
     await advance();
     expect(tab.connId).toBe("c9");
-    expect(screen.queryByText("Yeniden bağlanıyor…")).toBeNull();
+    expect(screen.queryByText("Reconnecting…")).toBeNull();
     expect(screen.queryByRole("status")).toBeNull();
   });
 
-  it("İptal yeniden bağlanmayı durdurur", async () => {
+  it("Cancel stops reconnecting", async () => {
     const { ipc, tab } = await mountSsh(() => ({ status: "connected", connId: "c2" }));
     vi.useFakeTimers();
     handleSshClosed({ connId: "c1", reason: "eof" });
     await advance();
-    await fireEvent.click(screen.getByRole("button", { name: "İptal" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     await advance(60_000);
     expect(ipc.argsOf("ssh_connect")).toHaveLength(1);
     expect(tab.reconnect).toBeNull();
-    expect(statusText()).toContain("Bağlantı koptu");
+    expect(statusText()).toContain("Connection lost");
   });
 
-  it("ağ yokken 'Ağ bekleniyor' gösterilir; ağ gelince denenir", async () => {
+  it("shows 'Waiting for network' while offline; retries when the network returns", async () => {
     const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
     const { ipc } = await mountSsh(() => ({ status: "connected", connId: "c2" }));
     vi.useFakeTimers();
     handleSshClosed({ connId: "c1", reason: "eof" });
     await advance(2000);
-    expect(statusText()).toBe("Ağ bekleniyor… (deneme 1/6)");
-    expect(screen.getByRole("button", { name: "Şimdi dene" }).hasAttribute("disabled")).toBe(true);
+    expect(statusText()).toBe("Waiting for network… (attempt 1/6)");
+    expect(screen.getByRole("button", { name: "Retry now" }).hasAttribute("disabled")).toBe(true);
     expect(ipc.argsOf("ssh_connect")).toHaveLength(1);
 
     online.mockReturnValue(true);
@@ -636,68 +636,68 @@ describe("TerminalPane — yeniden bağlanma", () => {
     expect(screen.queryByRole("status")).toBeNull();
   });
 
-  it("kullanıcı kapattıysa (reason null) yeniden bağlanmaz", async () => {
+  it("does not reconnect if the user closed it (reason null)", async () => {
     const { ipc, tab } = await mountSsh(() => ({ status: "connected", connId: "c2" }));
     vi.useFakeTimers();
     handleSshClosed({ connId: "c1", reason: null });
     await advance(10_000);
     expect(tab.reconnect).toBeNull();
     expect(ipc.argsOf("ssh_connect")).toHaveLength(1);
-    expect(statusText()).toContain("Bağlantı koptu");
+    expect(statusText()).toContain("Connection lost");
   });
 });
 
-describe("TerminalPane — başlık, kayıt ve çoklu komut", () => {
-  it("tek bölmede başlık yok; çoklu komutta 'Çoklu' kutusu katılımı değiştirir", async () => {
+describe("TerminalPane — header, recording and multi-exec", () => {
+  it("no header with a single pane; in multi-exec the 'Multi' checkbox toggles joining", async () => {
     const { pane } = await mountLocal();
-    expect(screen.queryByRole("button", { name: "Bölmeyi kapat" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Close pane" })).toBeNull();
 
     setMultiExec(true);
     await flush();
-    const box = screen.getByRole("checkbox", { name: "Çoklu" }) as HTMLInputElement;
+    const box = screen.getByRole("checkbox", { name: "Multi" }) as HTMLInputElement;
     expect(box.checked).toBe(true);
     await fireEvent.click(box);
     expect(pane.joined).toBe(false);
   });
 
-  it("kayıt rozeti görünür; başlıktaki durdur düğmesi session_log_stop çağırır", async () => {
+  it("the recording badge shows; the stop button in the header calls session_log_stop", async () => {
     const { ipc, pane } = await mountLocal();
     pane.logging = true;
     await flush();
-    expect(screen.getByText("Kayıt")).toBeTruthy();
-    await fireEvent.click(screen.getByRole("button", { name: "Oturum kaydını durdur" }));
+    expect(screen.getByText("Rec")).toBeTruthy();
+    await fireEvent.click(screen.getByRole("button", { name: "Stop session recording" }));
     await flush();
     expect(ipc.argsOf("session_log_stop")).toEqual([{ termId: "t1" }]);
-    expect(screen.queryByText("Kayıt")).toBeNull();
+    expect(screen.queryByText("Rec")).toBeNull();
   });
 
-  it("session-log-error olayı yalnızca bu terminalin kaydını bitirir ve hata bildirir", async () => {
+  it("a session-log-error event stops only this terminal's recording and reports the error", async () => {
     const { pane } = await mountLocal();
     pane.logging = true;
-    await emit("session-log-error", { termId: "başka", message: "x" });
+    await emit("session-log-error", { termId: "other", message: "x" });
     await flush();
     expect(pane.logging).toBe(true);
 
-    await emit("session-log-error", { termId: "t1", message: "Disk dolu" });
+    await emit("session-log-error", { termId: "t1", message: "Disk full" });
     await flush();
     expect(pane.logging).toBe(false);
-    expect(screen.queryByText("Kayıt")).toBeNull();
-    expect(toasts.map((t) => [t.kind, t.message])).toContainEqual(["error", "Disk dolu"]);
+    expect(screen.queryByText("Rec")).toBeNull();
+    expect(toasts.map((t) => [t.kind, t.message])).toContainEqual(["error", "Disk full"]);
   });
 
-  it("erişilebilirlik: başlık, arama çubuğu ve sonlanma durumu adlandırılmış", async () => {
+  it("accessibility: header, search bar and ended state are named", async () => {
     const { pane, term, container } = await mountLocal();
     setMultiExec(true);
     pane.logging = true;
     await openSearchBar(term);
     handleTermExit({ termId: "t1", code: 1 });
     await flush();
-    expect(screen.getByRole("button", { name: "Yeniden başlat" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Restart" })).toBeTruthy();
     expectAccessibleNames(container);
   });
 });
 
-describe("TerminalPane — pano", () => {
+describe("TerminalPane — clipboard", () => {
   let clipboard: { writeText: ReturnType<typeof vi.fn>; readText: ReturnType<typeof vi.fn> };
   beforeEach(() => {
     clipboard = { writeText: vi.fn(() => Promise.resolve()), readText: vi.fn(() => Promise.resolve("")) };
@@ -705,40 +705,40 @@ describe("TerminalPane — pano", () => {
   });
   const errorToasts = () => toasts.filter((t) => t.kind === "error").map((t) => t.message);
 
-  it("Ctrl+Shift+C seçimi panoya kopyalar; seçim yoksa panoya dokunmaz", async () => {
+  it("Ctrl+Shift+C copies the selection; without a selection the clipboard is untouched", async () => {
     const { term } = await mountLocal();
     expect(term.pressCtrlShift("KeyC")).toBe(false);
     expect(term.lastKey!.defaultPrevented).toBe(true);
     expect(clipboard.writeText).not.toHaveBeenCalled();
 
-    term.selection = "seçili metin";
+    term.selection = "selected text";
     term.pressCtrlShift("KeyC");
-    expect(clipboard.writeText).toHaveBeenCalledWith("seçili metin");
+    expect(clipboard.writeText).toHaveBeenCalledWith("selected text");
   });
 
-  it("kopyalama hatası bildirilir", async () => {
-    clipboard.writeText.mockRejectedValue(new Error("izin yok"));
+  it("reports a copy error", async () => {
+    clipboard.writeText.mockRejectedValue(new Error("permission denied"));
     const { term } = await mountLocal();
     term.selection = "x";
     term.pressCtrlShift("KeyC");
     await flush();
-    expect(errorToasts()).toEqual(["Panoya kopyalanamadı: izin yok"]);
+    expect(errorToasts()).toEqual(["Couldn't copy to clipboard: permission denied"]);
   });
 
-  it("Ctrl+Shift+V panodaki metni term_write ile yapıştırır ve terminali odaklar (onay kapalıyken)", async () => {
+  it("Ctrl+Shift+V pastes the clipboard with term_write and focuses the terminal (confirmation off)", async () => {
     settings.confirmMultilinePaste = false;
     clipboard.readText.mockResolvedValue("echo 1\necho 2");
     const { ipc, term } = await mountLocal();
     const focus = term.focusCount;
     expect(term.pressCtrlShift("KeyV")).toBe(false);
-    // Tarayıcının kendi yapıştırması ikinci kez yazmasın
+    // The browser's own paste must not type it a second time
     expect(term.lastKey!.defaultPrevented).toBe(true);
     await flush();
     expect(ipc.argsOf("term_write")).toEqual([{ termId: "t1", data: "echo 1\recho 2" }]);
     expect(term.focusCount).toBe(focus + 1);
   });
 
-  it("çok satırlı yapıştırma onayı açıkken onay çubuğu gösterir; Yapıştır veya İptal çalışır", async () => {
+  it("with multi-line paste confirmation on, shows a confirmation bar; Paste or Cancel work", async () => {
     settings.confirmMultilinePaste = true;
     clipboard.readText.mockResolvedValue("echo 1\necho 2");
     const { ipc, term } = await mountLocal();
@@ -749,20 +749,20 @@ describe("TerminalPane — pano", () => {
     expect(dialog.textContent).toContain("2");
     expect(dialog.textContent).toContain("echo 1");
 
-    await fireEvent.click(screen.getByRole("button", { name: "İptal" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     await flush();
     expect(screen.queryByRole("alertdialog")).toBeNull();
     expect(ipc.called("term_write")).toBe(false);
 
     term.pressCtrlShift("KeyV");
     await flush();
-    await fireEvent.click(screen.getByRole("button", { name: "Yapıştır" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Paste" }));
     await flush();
     expect(screen.queryByRole("alertdialog")).toBeNull();
     expect(ipc.argsOf("term_write")).toEqual([{ termId: "t1", data: "echo 1\recho 2" }]);
   });
 
-  it("program bracketed paste açtıysa çok satırlı metin onaysız yapıştırılır", async () => {
+  it("if the program enabled bracketed paste, multi-line text is pasted without confirmation", async () => {
     settings.confirmMultilinePaste = true;
     clipboard.readText.mockResolvedValue("echo 1\necho 2");
     const { ipc, term } = await mountLocal();
@@ -773,7 +773,7 @@ describe("TerminalPane — pano", () => {
     expect(ipc.argsOf("term_write")).toEqual([{ termId: "t1", data: "echo 1\recho 2" }]);
   });
 
-  it("yerel paste olayı (Shift+Insert, orta tık) da çok satırlı onaydan geçer; tek satır xterm'e bırakılır", async () => {
+  it("a native paste event (Shift+Insert, middle click) also goes through multi-line confirmation; a single line is left to xterm", async () => {
     settings.confirmMultilinePaste = true;
     const { ipc, container } = await mountLocal();
     const host = container.querySelector('[role="presentation"][dir="ltr"]')!;
@@ -790,31 +790,31 @@ describe("TerminalPane — pano", () => {
     expect(ipc.called("term_write")).toBe(false);
   });
 
-  it("sağ tık menü açar; seçim varsa Kopyala çıkar, öğeler çalışır", async () => {
+  it("right-click opens the menu; Copy appears with a selection; items work", async () => {
     clipboard.readText.mockResolvedValue("pwd");
     const { ipc, container, term } = await mountLocal();
     const host = container.querySelector('[role="presentation"]')!;
     expect(await fireEvent.contextMenu(host)).toBe(false);
     const labels = () => screen.queryAllByRole("menuitem").map((b) => b.textContent?.trim());
-    expect(labels()).toEqual(["Yapıştır", "Tümünü seç", "Bul…", "Temizle", "Terminali sıfırla", "Yan yana böl", "Alt alta böl", "Bu bölmede aç…"]);
-    await fireEvent.click(screen.getByRole("menuitem", { name: "Yapıştır" }));
+    expect(labels()).toEqual(["Paste", "Select all", "Find…", "Clear", "Reset terminal", "Split side by side", "Split top and bottom", "Open in this pane…"]);
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Paste" }));
     await flush();
     expect(ipc.argsOf("term_write")).toEqual([{ termId: "t1", data: "pwd" }]);
     expect(screen.queryByRole("menu")).toBeNull();
 
-    term.selection = "seçili";
+    term.selection = "selected";
     await fireEvent.contextMenu(host);
-    expect(labels()[0]).toBe("Kopyala");
-    await fireEvent.click(screen.getByRole("menuitem", { name: "Kopyala" }));
-    expect(clipboard.writeText).toHaveBeenCalledWith("seçili");
+    expect(labels()[0]).toBe("Copy");
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Copy" }));
+    expect(clipboard.writeText).toHaveBeenCalledWith("selected");
 
     await fireEvent.contextMenu(host);
-    await fireEvent.click(screen.getByRole("menuitem", { name: "Yan yana böl" }));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Split side by side" }));
     await flush();
     expect(app.tabs[0].panes).toHaveLength(2);
   });
 
-  it("Shift+F10 menüyü klavyeyle açar, Esc kapatır", async () => {
+  it("Shift+F10 opens the menu from the keyboard, Esc closes it", async () => {
     const { term } = await mountLocal();
     const ev = new KeyboardEvent("keydown", { key: "F10", shiftKey: true, cancelable: true });
     expect(term.key(ev)).toBe(false);
@@ -824,7 +824,7 @@ describe("TerminalPane — pano", () => {
     expect(screen.queryByRole("menu")).toBeNull();
   });
 
-  it("sağ tıkla yapıştır ayarı açıkken sağ tık panodan yapıştırır; boş pano bir şey yazmaz", async () => {
+  it("with right-click paste on, right-click pastes from the clipboard; an empty clipboard writes nothing", async () => {
     settings.rightClickPaste = true;
     clipboard.readText.mockResolvedValue("ls");
     const { ipc, container } = await mountLocal();
@@ -839,35 +839,35 @@ describe("TerminalPane — pano", () => {
     expect(ipc.argsOf("term_write")).toHaveLength(1);
     expect(screen.queryByRole("menu")).toBeNull();
 
-    // Shift+Sağ tık rightClickPaste açıkken bile menüyü açar
+    // Shift+right-click opens the menu even with rightClickPaste on
     await fireEvent.contextMenu(host, { shiftKey: true });
     expect(screen.getByRole("menu")).toBeTruthy();
   });
 
-  it("panodan okuma hatası bildirilir", async () => {
-    clipboard.readText.mockRejectedValue("erişim reddedildi");
+  it("reports a clipboard read error", async () => {
+    clipboard.readText.mockRejectedValue("access denied");
     const { ipc, term } = await mountLocal();
     term.pressCtrlShift("KeyV");
     await flush();
     expect(ipc.called("term_write")).toBe(false);
-    expect(errorToasts()).toEqual(["Panodan okunamadı: erişim reddedildi"]);
+    expect(errorToasts()).toEqual(["Couldn't read from clipboard: access denied"]);
   });
 
-  it("seçince kopyala ayarı açıkken seçim panoya kopyalanır, kapalıyken kopyalanmaz", async () => {
+  it("with copy on select on, the selection is copied; with it off it is not", async () => {
     const { term } = await mountLocal();
     vi.useFakeTimers();
-    term.select("kapalı");
+    term.select("closed");
     await advance(150);
     expect(clipboard.writeText).not.toHaveBeenCalled();
 
     settings.copyOnSelect = true;
-    term.select("açık");
-    // Seçim 120 ms durulduktan sonra kopyalanır
+    term.select("enabled");
+    // Copied once the selection has settled for 120 ms
     await advance(119);
     expect(clipboard.writeText).not.toHaveBeenCalled();
     await advance(1);
-    expect(clipboard.writeText).toHaveBeenCalledWith("açık");
-    // Seçim kaldırıldığında boş metin kopyalanmaz
+    expect(clipboard.writeText).toHaveBeenCalledWith("enabled");
+    // Clearing the selection does not copy empty text
     term.select("");
     await advance(150);
     expect(clipboard.writeText).toHaveBeenCalledTimes(1);
@@ -875,16 +875,16 @@ describe("TerminalPane — pano", () => {
 
   const ctrl = (code: string) => new KeyboardEvent("keydown", { code, key: code.slice(3).toLowerCase(), ctrlKey: true, cancelable: true });
 
-  it("Windows tarzı: seçim varken Ctrl+C kopyalar ve seçimi kaldırır, yoksa ^C kabuğa gider; Ctrl+V yapıştırır", async () => {
+  it("Windows style: Ctrl+C copies and clears a selection, otherwise ^C goes to the shell; Ctrl+V pastes", async () => {
     settings.ctrlCopyPaste = true;
     clipboard.readText.mockResolvedValue("ls");
     const { ipc, term } = await mountLocal();
-    expect(term.key(ctrl("KeyC"))).toBe(true); // seçim yok: xterm ^C gönderir
-    term.selection = "seçili";
+    expect(term.key(ctrl("KeyC"))).toBe(true); // no selection: xterm sends ^C
+    term.selection = "selected";
     const ev = ctrl("KeyC");
     expect(term.key(ev)).toBe(false);
     expect(ev.defaultPrevented).toBe(true);
-    expect(clipboard.writeText).toHaveBeenCalledWith("seçili");
+    expect(clipboard.writeText).toHaveBeenCalledWith("selected");
     expect(term.hasSelection()).toBe(false);
 
     expect(term.key(ctrl("KeyV"))).toBe(false);
@@ -892,16 +892,16 @@ describe("TerminalPane — pano", () => {
     expect(ipc.argsOf("term_write")).toEqual([{ termId: "t1", data: "ls" }]);
   });
 
-  it("Windows tarzı kopyalama kapalıyken Ctrl+C / Ctrl+V xterm'e bırakılır", async () => {
+  it("with Windows-style copy off, Ctrl+C / Ctrl+V are left to xterm", async () => {
     const { term } = await mountLocal();
-    term.selection = "seçili";
+    term.selection = "selected";
     expect(term.key(ctrl("KeyC"))).toBe(true);
     expect(term.key(ctrl("KeyV"))).toBe(true);
     expect(clipboard.writeText).not.toHaveBeenCalled();
     expect(clipboard.readText).not.toHaveBeenCalled();
   });
 
-  it("Linux'ta orta tık yerel paste olayına bırakılır (çift yapıştırma yok)", async () => {
+  it("on Linux middle click is left to the native paste event (no double paste)", async () => {
     clipboard.readText.mockResolvedValue("pwd");
     vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 (X11; Linux x86_64)");
     const { container } = await mountLocal();
@@ -911,7 +911,7 @@ describe("TerminalPane — pano", () => {
     expect(clipboard.readText).not.toHaveBeenCalled();
   });
 
-  it("orta tık panodan yapıştırır (Windows); fare izleyen programda yapıştırmaz", async () => {
+  it("middle click pastes from the clipboard (Windows); not in a mouse-tracking program", async () => {
     clipboard.readText.mockResolvedValue("pwd");
     vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 (Windows NT 10.0; Win64; x64)");
     const { ipc, term, container } = await mountLocal();
@@ -927,8 +927,8 @@ describe("TerminalPane — pano", () => {
   });
 });
 
-describe("TerminalPane — yazı boyutu ve bölme işlemleri", () => {
-  it("Ctrl+tekerlek yazı boyutunu değiştirir ve sayfa yakınlaşmasını engeller; düz tekerlek dokunulmaz", async () => {
+describe("TerminalPane — font size and pane actions", () => {
+  it("Ctrl+wheel changes the font size and blocks page zoom; a plain wheel is untouched", async () => {
     const { container, term } = await mountLocal();
     const host = container.querySelector('[role="presentation"]')!;
     const wheel = (deltaY: number, ctrlKey: boolean) => {
@@ -947,7 +947,7 @@ describe("TerminalPane — yazı boyutu ve bölme işlemleri", () => {
     expect(term.options.fontSize).toBe(12);
   });
 
-  it("komut paleti için temizle/sıfırla işlemleri kaydedilir, kaldırılınca silinir", async () => {
+  it("clear/reset actions are registered for the command palette and removed on unmount", async () => {
     const { pane, term, unmount } = await mountLocal();
     paneActions.get(pane.id)!.clear();
     paneActions.get(pane.id)!.reset();
@@ -956,38 +956,38 @@ describe("TerminalPane — yazı boyutu ve bölme işlemleri", () => {
     expect(paneActions.has(pane.id)).toBe(false);
   });
 
-  it("bölme kapatma: ayar açıksa canlı bölme için onay istenir, reddedilirse kapanmaz", async () => {
+  it("closing a pane: with the setting on, a live pane asks for confirmation and stays open if declined", async () => {
     settings.confirmCloseTab = true;
     const ask = vi.mocked(askDialog).mockResolvedValue(false);
     const { tab } = await mountLocal();
     splitPane(tab);
     await flush();
-    await fireEvent.click(screen.getAllByRole("button", { name: "Bölmeyi kapat" })[0]);
+    await fireEvent.click(screen.getAllByRole("button", { name: "Close pane" })[0]);
     await flush();
     expect(ask).toHaveBeenCalledOnce();
     expect(tab.panes).toHaveLength(2);
 
     ask.mockResolvedValue(true);
-    await fireEvent.click(screen.getAllByRole("button", { name: "Bölmeyi kapat" })[0]);
+    await fireEvent.click(screen.getAllByRole("button", { name: "Close pane" })[0]);
     await flush();
     expect(tab.panes).toHaveLength(1);
   });
 });
 
-describe("TerminalPane — OSC 7 klasör bildirimi", () => {
-  it("SSH kabuğunun bildirdiği klasör bölmeye yazılır (yüzde kodu çözülür)", async () => {
+describe("TerminalPane — OSC 7 folder reporting", () => {
+  it("the folder reported by the SSH shell is stored on the pane (percent-decoded)", async () => {
     const { tab, term } = await mountSsh(() => undefined);
     const pane = tab.panes[0];
-    expect(term.osc(7, "file://web-01/home/root/Belgeler%20Yeni")).toBe(true);
-    expect(pane.cwd).toBe("/home/root/Belgeler Yeni");
-    // Kabuk kendi HOSTNAME'ini bildirir (bağlantı adresiyle eşleşmesi beklenemez): ana makine kısmı yok sayılır
-    term.osc(7, "file://baska-makine/var/log");
+    expect(term.osc(7, "file://web-01/home/root/My%20Documents")).toBe(true);
+    expect(pane.cwd).toBe("/home/root/My Documents");
+    // The shell reports its own HOSTNAME (it cannot be expected to match the connection address): the host part is ignored
+    term.osc(7, "file://other-host/var/log");
     expect(pane.cwd).toBe("/var/log");
     term.osc(7, "file:///tmp");
     expect(pane.cwd).toBe("/tmp");
   });
 
-  it("biçimi bozuk OSC 7 yok sayılır ama dizi tüketilir", async () => {
+  it("a malformed OSC 7 is ignored but the sequence is consumed", async () => {
     const { tab, term } = await mountSsh(() => undefined);
     const pane = tab.panes[0];
     term.osc(7, "file://web-01/srv");
@@ -997,19 +997,19 @@ describe("TerminalPane — OSC 7 klasör bildirimi", () => {
     }
   });
 
-  it("yerel sekmede OSC 7 yok sayılır (klasör izlenmez)", async () => {
+  it("OSC 7 is ignored in a local tab (no folder following)", async () => {
     const { pane, term } = await mountLocal();
     expect(term.osc(7, "file://localhost/tmp")).toBe(true);
     expect(pane.cwd).toBeNull();
   });
 });
 
-describe("TerminalPane — odak koruması ve kaldırma temizliği", () => {
-  it("bölme içi etkileşimli denetim odaktayken term.focus() odağı çalmaz", async () => {
+describe("TerminalPane — focus protection and unmount cleanup", () => {
+  it("term.focus() does not steal focus from an interactive control inside the pane", async () => {
     const { tab, term } = await mountLocal();
     setMultiExec(true);
     await flush();
-    const box = screen.getByRole("checkbox", { name: "Çoklu" }) as HTMLInputElement;
+    const box = screen.getByRole("checkbox", { name: "Multi" }) as HTMLInputElement;
     tab.focusedPane = "other";
     await flush();
     const before = term.focusCount;
@@ -1020,7 +1020,7 @@ describe("TerminalPane — odak koruması ve kaldırma temizliği", () => {
     expect(term.focusCount).toBe(before);
   });
 
-  it("açık bir diyalog varken bölme odağı çalmaz", async () => {
+  it("the pane does not steal focus while a dialog is open", async () => {
     const { tab, pane, term } = await mountLocal();
     tab.focusedPane = "other";
     await flush();
@@ -1033,7 +1033,7 @@ describe("TerminalPane — odak koruması ve kaldırma temizliği", () => {
     dlg.remove();
   });
 
-  it("başka sekme/bölme kapatılınca (focusSeq) etkin bölme odağı geri alır", async () => {
+  it("the active pane takes focus back when another tab/pane closes (focusSeq)", async () => {
     const { term } = await mountLocal();
     const before = term.focusCount;
     app.focusSeq++;
@@ -1041,7 +1041,7 @@ describe("TerminalPane — odak koruması ve kaldırma temizliği", () => {
     expect(term.focusCount).toBe(before + 1);
   });
 
-  it("kaldırılırken pane.termId sıfırlanmış olsa bile açtığı terminali kapatır", async () => {
+  it("closes the terminal it opened on unmount even if pane.termId was reset", async () => {
     const { ipc, pane, unmount } = await mountLocal();
     expect(pane.termId).toBe("t1");
     pane.termId = null;

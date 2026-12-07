@@ -18,7 +18,7 @@ describe("languageOf", () => {
 });
 
 describe("highlight", () => {
-  it("HTML kaçışlıdır ve metni değiştirmez", () => {
+  it("escapes HTML and does not change the text", () => {
     const src = 'echo "<script>&" # <b>\nX=$HOME';
     const html = highlight(src, "shell");
     expect(html).not.toContain("<script>");
@@ -26,7 +26,7 @@ describe("highlight", () => {
     expect(strip(html)).toBe(src);
   });
 
-  it("json anahtar, dizgi, sayı ve sabitleri ayırır", () => {
+  it("json separates keys, strings, numbers and constants", () => {
     const html = highlight('{"a": "b", "n": 1.5, "ok": true}', "json");
     expect(html).toContain('<span class="text-sky-700 dark:text-sky-300">"a"</span>');
     expect(html).toContain('<span class="text-emerald-700 dark:text-emerald-400">"b"</span>');
@@ -34,7 +34,7 @@ describe("highlight", () => {
     expect(html).toMatch(/<span class="text-fuchsia[^"]*">true<\/span>/);
   });
 
-  it("yorumlar ve bölümler (yaml/ini) her dilde metni korur", () => {
+  it("comments and sections (yaml/ini) keep the text in every language", () => {
     for (const [src, lang] of [
       ["key: value # note\n- item: 3", "yaml"],
       ["[server]\nlisten = 80 ; x\n# c", "ini"],

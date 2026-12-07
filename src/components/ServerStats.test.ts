@@ -30,9 +30,9 @@ const sample = (over: Partial<Stats> = {}): Stats => ({
   ...over,
 });
 
-const group = () => screen.queryByRole("group", { name: "Sunucu durumu" });
+const group = () => screen.queryByRole("group", { name: "Server status" });
 const meter = (name: string) => screen.getByRole("meter", { name });
-/** Etiketin (ör. "RAM") yanındaki değer */
+/** The value next to a label (e.g. "RAM") */
 const tile = (label: string) => screen.getByText(label, { exact: true }).parentElement as HTMLElement;
 const step = (ms = 0) => vi.advanceTimersByTimeAsync(ms);
 
@@ -45,7 +45,7 @@ describe("ServerStats", () => {
     clearMocks();
   });
 
-  it("veri gelene kadar hiçbir şey çizilmez", async () => {
+  it("renders nothing until data arrives", async () => {
     let resolve!: (s: Stats) => void;
     mockApi({ ssh_stats: () => new Promise<Stats>((r) => (resolve = r)) });
     render(ServerStats, { connId: "c1", active: true });
@@ -56,93 +56,93 @@ describe("ServerStats", () => {
     expect(group()).not.toBeNull();
   });
 
-  it("kutucuklar biçimlendirilmiş değerlerle çizilir", async () => {
+  it("renders tiles with formatted values", async () => {
     const m = mockApi({ ssh_stats: () => sample() });
     render(ServerStats, { connId: "c1", active: true });
     await step();
     expect(m.argsOf("ssh_stats")).toEqual([{ connId: "c1" }]);
 
     expect(screen.getByText("web-01")).toBeTruthy();
-    expect(screen.getByText("web-01").parentElement?.getAttribute("title")).toBe("web-01 · 4 çekirdek");
+    expect(screen.getByText("web-01").parentElement?.getAttribute("title")).toBe("web-01 · 4 cores");
 
-    const cpu = meter("İşlemci kullanımı");
-    expect(cpu.textContent).toBe("%42");
+    const cpu = meter("CPU usage");
+    expect(cpu.textContent).toBe("42%");
     expect(cpu.getAttribute("aria-valuenow")).toBe("42");
-    expect(tile("CPU").getAttribute("title")).toBe("İşlemci: %42,4 · 4 çekirdek · yük (1 dk): 0,53");
+    expect(tile("CPU").getAttribute("title")).toBe("CPU: 42.4% · 4 cores · load (1 min): 0.53");
 
-    const mem = meter("Bellek kullanımı");
+    const mem = meter("Memory usage");
     expect(mem.getAttribute("aria-valuenow")).toBe("25");
-    expect(mem.getAttribute("aria-valuetext")).toBe("%25, 4,00 / 16,00 GiB");
-    expect(tile("RAM").textContent).toContain("4,00 / 16,00 GiB");
+    expect(mem.getAttribute("aria-valuetext")).toBe("25%, 4.00 / 16.00 GiB");
+    expect(tile("RAM").textContent).toContain("4.00 / 16.00 GiB");
 
-    expect(tile("Gönderilen").textContent).toContain("1,5 KiB/s");
-    expect(tile("Gönderilen").getAttribute("title")).toBe("Gönderilen: 1.536 bayt/sn");
-    expect(tile("Alınan").textContent).toContain("512 B/s");
+    expect(tile("Sent").textContent).toContain("1.5 KiB/s");
+    expect(tile("Sent").getAttribute("title")).toBe("Sent: 1,536 bytes/s");
+    expect(tile("Received").textContent).toContain("512 B/s");
 
-    expect(tile("Açık").textContent).toContain("3 gün");
-    expect(tile("Açık").getAttribute("title")).toBe("Çalışma süresi: 3 gün 2 sa 5 dk");
+    expect(tile("Up").textContent).toContain("3 days");
+    expect(tile("Up").getAttribute("title")).toBe("Uptime: 3 days 2 h 5 min");
 
-    const users = tile("Oturum");
-    expect(users.textContent?.replace(/\s+/g, " ").trim()).toBe("Oturum alice·bob ×2·carol +1");
-    expect(users.getAttribute("title")).toBe("Oturumlar: alice (1), bob (2), carol (1), dave (1)");
+    const users = tile("Sessions");
+    expect(users.textContent?.replace(/\s+/g, " ").trim()).toBe("Sessions alice·bob ×2·carol +1");
+    expect(users.getAttribute("title")).toBe("Sessions: alice (1), bob (2), carol (1), dave (1)");
 
-    const root = meter("/ disk kullanımı");
+    const root = meter("/ disk usage");
     expect(root.getAttribute("aria-valuenow")).toBe("90");
-    expect(root.getAttribute("aria-valuetext")).toBe("%90, 90,00 / 100,00 GiB");
-    const home = meter("/home disk kullanımı");
+    expect(root.getAttribute("aria-valuetext")).toBe("90%, 90.00 / 100.00 GiB");
+    const home = meter("/home disk usage");
     expect(home.getAttribute("aria-valuenow")).toBe("25");
-    // %90 ve üstü tehlike rengiyle
-    expect(screen.getByText("%90").className).toContain("text-danger");
-    expect(screen.getByText("%25").className).not.toMatch(/text-(danger|warning)/);
+    // 90% and above uses the danger color
+    expect(screen.getByText("90%").className).toContain("text-danger");
+    expect(screen.getByText("25%").className).not.toMatch(/text-(danger|warning)/);
   });
 
-  it("büyük ağ hızları tam sayı, kısa çalışma süreleri saat/dakika olarak gösterilir", async () => {
+  it("shows large network rates as integers and short uptimes as hours/minutes", async () => {
     mockApi({ ssh_stats: () => sample({ netTx: 150 * 1024, netRx: 2.25 * 1024 ** 2, uptime: 2 * 3600 + 5 * 60 }) });
     render(ServerStats, { connId: "c1", active: true });
     await step();
-    expect(tile("Gönderilen").textContent).toContain("150 KiB/s");
-    expect(tile("Alınan").textContent).toContain("2,3 MiB/s");
-    expect(tile("Açık").textContent).toContain("2 sa 5 dk");
+    expect(tile("Sent").textContent).toContain("150 KiB/s");
+    expect(tile("Received").textContent).toContain("2.3 MiB/s");
+    expect(tile("Up").textContent).toContain("2 h 5 min");
   });
 
-  it("ilk örnekte ölçülemeyen değerler (CPU, ağ) tire ile gösterilir; boş alanlar gizlenir", async () => {
+  it("shows a dash for values not measurable on the first sample (CPU, network); hides empty fields", async () => {
     mockApi({
       ssh_stats: () => sample({ hostname: "", cpu: null, netRx: null, netTx: null, uptime: 300, users: [], disks: [] }),
     });
     render(ServerStats, { connId: "c1", active: true });
     await step();
     expect(group()).not.toBeNull();
-    expect(screen.queryByRole("meter", { name: "İşlemci kullanımı" })).toBeNull();
+    expect(screen.queryByRole("meter", { name: "CPU usage" })).toBeNull();
     expect(tile("CPU").textContent).toContain("—");
-    expect(tile("CPU").getAttribute("title")).toContain("İşlemci: ölçülüyor");
-    expect(tile("Gönderilen").textContent).toContain("—");
-    expect(tile("Alınan").getAttribute("title")).toBe("Alınan: ölçülüyor");
-    expect(tile("Açık").textContent).toContain("5 dk");
-    expect(screen.queryByText("Oturum")).toBeNull();
-    expect(screen.queryByRole("meter", { name: /disk kullanımı/ })).toBeNull();
+    expect(tile("CPU").getAttribute("title")).toContain("CPU: measuring");
+    expect(tile("Sent").textContent).toContain("—");
+    expect(tile("Received").getAttribute("title")).toBe("Received: measuring");
+    expect(tile("Up").textContent).toContain("5 min");
+    expect(screen.queryByText("Sessions")).toBeNull();
+    expect(screen.queryByRole("meter", { name: /disk usage/ })).toBeNull();
     expect(screen.getAllByRole("meter")).toHaveLength(1);
   });
 
-  it("5 sn'de bir yoklar ve her yanıtta günceller", async () => {
+  it("polls every 5 s and updates on each response", async () => {
     let n = 0;
     const m = mockApi({ ssh_stats: () => sample({ cpu: [10, 20, 30][n++] ?? 30 }) });
     render(ServerStats, { connId: "c1", active: true });
     await step();
     expect(m.argsOf("ssh_stats")).toHaveLength(1);
-    expect(meter("İşlemci kullanımı").textContent).toBe("%10");
+    expect(meter("CPU usage").textContent).toBe("10%");
 
     await step(4999);
     expect(m.argsOf("ssh_stats")).toHaveLength(1);
     await step(1);
     expect(m.argsOf("ssh_stats")).toHaveLength(2);
-    expect(meter("İşlemci kullanımı").textContent).toBe("%20");
+    expect(meter("CPU usage").textContent).toBe("20%");
 
     await step(5000);
     expect(m.argsOf("ssh_stats")).toHaveLength(3);
-    expect(meter("İşlemci kullanımı").textContent).toBe("%30");
+    expect(meter("CPU usage").textContent).toBe("30%");
   });
 
-  it("bileşen kaldırılınca yoklama durur", async () => {
+  it("stops polling when unmounted", async () => {
     const m = mockApi({ ssh_stats: () => sample() });
     const { unmount } = render(ServerStats, { connId: "c1", active: true });
     await step();
@@ -153,7 +153,7 @@ describe("ServerStats", () => {
     expect(m.argsOf("ssh_stats")).toHaveLength(2);
   });
 
-  it("istek sürerken kaldırılırsa yanıt geldikten sonra da yeni istek atılmaz", async () => {
+  it("sends no new request after the response if unmounted while a request is in flight", async () => {
     let resolve!: (s: Stats) => void;
     const m = mockApi({ ssh_stats: () => new Promise<Stats>((r) => (resolve = r)) });
     const { unmount } = render(ServerStats, { connId: "c1", active: true });
@@ -164,9 +164,9 @@ describe("ServerStats", () => {
     expect(m.argsOf("ssh_stats")).toHaveLength(1);
   });
 
-  it("etkin değilken yoklamaz; etkinleşince başlar, pasifleşince durur", async () => {
+  it("does not poll while inactive; starts when activated, stops when deactivated", async () => {
     const m = mockApi({ ssh_stats: () => sample() });
-    // Üst bileşendeki gibi yalnızca `active` değişsin (rerender tüm prop nesnesini yeniler)
+    // Change only `active`, as the parent does (rerender replaces the whole props object)
     const p = new SvelteMap([["active", false]]);
     render(ServerStats, {
       connId: "c1",
@@ -185,7 +185,7 @@ describe("ServerStats", () => {
     p.set("active", false);
     await step(20_000);
     expect(m.argsOf("ssh_stats")).toHaveLength(1);
-    // Son veri görünür kalır
+    // The last data stays visible
     expect(group()).not.toBeNull();
 
     p.set("active", true);
@@ -193,7 +193,7 @@ describe("ServerStats", () => {
     expect(m.argsOf("ssh_stats")).toHaveLength(2);
   });
 
-  it("pencere gizlenince yoklama durur, görünür olunca sürer", async () => {
+  it("stops polling while the window is hidden and resumes when visible", async () => {
     const m = mockApi({ ssh_stats: () => sample() });
     let state: DocumentVisibilityState = "visible";
     const spy = vi.spyOn(document, "visibilityState", "get").mockImplementation(() => state);
@@ -216,7 +216,7 @@ describe("ServerStats", () => {
     }
   });
 
-  it("üç geçici zaman aşımından sonra aynı bağlantıda toparlanır", async () => {
+  it("recovers on the same connection after three transient timeouts", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     let attempts = 0;
     const m = mockApi({
@@ -235,7 +235,7 @@ describe("ServerStats", () => {
     }
   });
 
-  it("desteklenmeyen sunucuda ilk yanıttan sonra yoklama bırakılır", async () => {
+  it("stops polling after the first response on an unsupported server", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const m = mockApi({
       ssh_stats: () => {
@@ -250,12 +250,12 @@ describe("ServerStats", () => {
     warn.mockRestore();
   });
 
-  it("sonraki bir istek başarısızsa son veri kalır ve yoklama sürer", async () => {
+  it("keeps the last data and keeps polling if a later request fails", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     let n = 0;
     const m = mockApi({
       ssh_stats: () => {
-        if (n++ === 1) throw "zaman aşımı";
+        if (n++ === 1) throw "timeout";
         return sample();
       },
     });
@@ -273,7 +273,7 @@ describe("ServerStats", () => {
     }
   });
 
-  it("bağlantı değişince eski veri silinir ve yeni bağlantı yoklanır", async () => {
+  it("clears old data and polls the new connection when the connection changes", async () => {
     let resolve2!: (s: Stats) => void;
     const m = mockApi({
       ssh_stats: (a) => (a.connId === "c1" ? sample() : new Promise<Stats>((r) => (resolve2 = r))),
@@ -295,7 +295,7 @@ describe("ServerStats", () => {
     expect(m.argsOf("ssh_stats").filter((a) => a.connId === "c1")).toHaveLength(1);
   });
 
-  it("desteklenmeyen sunucudan sonra bağlantı değişirse yeniden dener", async () => {
+  it("retries when the connection changes after an unsupported server", async () => {
     const m = mockApi({
       ssh_stats: (a) => {
         if (a.connId === "c1") throw "desteklenmiyor";
@@ -311,7 +311,7 @@ describe("ServerStats", () => {
     expect(group()).not.toBeNull();
   });
 
-  it("erişilebilirlik: etkileşimli denetimlerin adı var", async () => {
+  it("accessibility: interactive controls have names", async () => {
     mockApi({ ssh_stats: () => sample() });
     const { container } = render(ServerStats, { connId: "c1", active: true });
     await step();
@@ -319,36 +319,36 @@ describe("ServerStats", () => {
     for (const m of screen.getAllByRole("meter")) expect(m.getAttribute("aria-label")).toBeTruthy();
   });
 
-  it("CPU ve RAM yüksek kullanım eşiklerinde renklenir (warning/danger)", async () => {
+  it("colors CPU and RAM at high usage thresholds (warning/danger)", async () => {
     mockApi({ ssh_stats: () => sample({ cpu: 92.5, memUsed: 13.5 * GB, memTotal: 16 * GB }) });
     render(ServerStats, { connId: "c1", active: true });
     await step();
-    expect(meter("İşlemci kullanımı").className).toContain("text-danger");
+    expect(meter("CPU usage").className).toContain("text-danger");
     expect(tile("RAM").querySelector("span[dir='ltr']")?.className).toContain("text-warning");
   });
 
-  it("tıklayınca ayrıntı açılır penceresini gösterir, tüm oturum/diskleri listeler ve elle yeniler", async () => {
+  it("click shows the details popover listing all sessions/disks, with manual refresh", async () => {
     const m = mockApi({ ssh_stats: () => sample() });
     const { container } = render(ServerStats, { connId: "c1", active: true });
     await step();
-    expect(screen.queryByRole("region", { name: "Sunucu ayrıntıları" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Server details" })).toBeNull();
 
     await fireEvent.click(group()!);
-    const pop = screen.getByRole("region", { name: "Sunucu ayrıntıları" });
+    const pop = screen.getByRole("region", { name: "Server details" });
     expect(within(pop).getByText("web-01")).toBeTruthy();
-    expect(within(pop).getByText(/0,53/)).toBeTruthy();
+    expect(within(pop).getByText(/0\.53/)).toBeTruthy();
     expect(within(pop).getByText("dave")).toBeTruthy();
     expect(within(pop).getByText("/home")).toBeTruthy();
     expectAccessibleNames(container);
 
-    await fireEvent.click(within(pop).getByRole("button", { name: "Yenile" }));
+    await fireEvent.click(within(pop).getByRole("button", { name: "Refresh" }));
     await step();
     expect(m.argsOf("ssh_stats")).toHaveLength(2);
 
-    // Odak açılır penceredeyken Esc odağı açma düğmesine geri verir
-    within(pop).getByRole("button", { name: "Yenile" }).focus();
+    // With focus in the popover, Esc returns focus to the toggle button
+    within(pop).getByRole("button", { name: "Refresh" }).focus();
     await fireEvent.keyDown(window, { key: "Escape" });
-    expect(screen.queryByRole("region", { name: "Sunucu ayrıntıları" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Server details" })).toBeNull();
     expect(document.activeElement?.getAttribute("aria-expanded")).toBe("false");
   });
 });

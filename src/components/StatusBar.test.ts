@@ -3,7 +3,7 @@ import { tick } from "svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearMocks, expectAccessibleNames, flush, mockApi } from "./test-utils";
 
-// jsdom matchMedia sağlamıyor; settings.svelte modül yüklenirken çağırıyor
+// jsdom has no matchMedia; settings.svelte calls it when the module loads
 vi.hoisted(() => {
   window.matchMedia ??= ((query: string) => ({
     matches: false,
@@ -56,7 +56,7 @@ let ipc: ReturnType<typeof mockApi>;
 
 beforeEach(() => {
   ipc = mockApi();
-  // Güncelleme onay kartı bu bileşenin konusu değil
+  // The update confirmation card is not this component's concern
   settings.checkUpdates = false;
   Object.assign(app, {
     vault: "unlocked",
@@ -72,27 +72,27 @@ beforeEach(() => {
 afterEach(() => clearMocks());
 
 describe("StatusBar", () => {
-  it("yalnızca bağlı SSH bağlantılarını sayar ve canlı günceller", async () => {
+  it("counts only connected SSH sessions and updates live", async () => {
     render(StatusBar);
-    expect(screen.getByTitle("Açık SSH bağlantıları").textContent?.trim()).toBe("0 bağlantı");
+    expect(screen.getByTitle("Open SSH connections").textContent?.trim()).toBe("0 connections");
     app.connections = {
       a: { label: "a", profileId: null, status: "connected" },
       b: { label: "b", profileId: null, status: "connected" },
       c: { label: "c", profileId: null, status: "closed" },
     };
     await tick();
-    expect(screen.getByTitle("Açık SSH bağlantıları").textContent?.trim()).toBe("2 bağlantı");
+    expect(screen.getByTitle("Open SSH connections").textContent?.trim()).toBe("2 connections");
     app.connections.a.status = "closed";
     await tick();
-    expect(screen.getByTitle("Açık SSH bağlantıları").textContent?.trim()).toBe("1 bağlantı");
+    expect(screen.getByTitle("Open SSH connections").textContent?.trim()).toBe("1 connection");
   });
 
-  it("çoklu komut kapalıyken bildirim göstermez", () => {
+  it("shows no notice while multi-exec is off", () => {
     render(StatusBar);
     expect(screen.queryByRole("status")).toBeNull();
   });
 
-  it("çoklu komut açıkken katılan açık terminal sayısını gösterir; Kapat kapatır", async () => {
+  it("shows the number of open terminals in multi-exec while it is on; Close turns it off", async () => {
     app.tabs = [
       tab("t1", [pane({ termId: "x", joined: true }), pane({ termId: "y", joined: false })]),
       tab("t2", [pane({ termId: "z", joined: true }), pane({ termId: null, joined: true })]),
@@ -100,16 +100,16 @@ describe("StatusBar", () => {
     app.multiExec = true;
     render(StatusBar);
     const status = screen.getByRole("status");
-    expect(status.textContent).toMatch(/Çoklu komut açık: 2 terminal/);
+    expect(status.textContent).toMatch(/Multi-exec on: 2 terminals/);
     app.tabs[0].panes[1].joined = true;
     await tick();
-    expect(status.textContent).toMatch(/Çoklu komut açık: 3 terminal/);
-    await fireEvent.click(screen.getByRole("button", { name: "Kapat" }));
+    expect(status.textContent).toMatch(/Multi-exec on: 3 terminals/);
+    await fireEvent.click(screen.getByRole("button", { name: "Close" }));
     expect(app.multiExec).toBe(false);
     expect(screen.queryByRole("status")).toBeNull();
   });
 
-  it("Kasayı kilitle kasayı kilitler ve bellekteki profilleri temizler", async () => {
+  it("Lock vault locks the vault and clears profiles from memory", async () => {
     app.profiles = [
       {
         id: "p",
@@ -125,7 +125,7 @@ describe("StatusBar", () => {
       },
     ];
     render(StatusBar);
-    const btn = screen.getByRole("button", { name: "Kasayı kilitle" });
+    const btn = screen.getByRole("button", { name: "Lock vault" });
     expect(btn.getAttribute("aria-keyshortcuts")).toBe("Control+Shift+L");
     await fireEvent.click(btn);
     await flush();
@@ -134,40 +134,40 @@ describe("StatusBar", () => {
     expect(app.profiles).toEqual([]);
   });
 
-  it("kasa açık değilse kilitleme isteği gönderilmez", async () => {
+  it("sends no lock request when the vault is not unlocked", async () => {
     app.vault = "locked";
     render(StatusBar);
-    await fireEvent.click(screen.getByRole("button", { name: "Kasayı kilitle" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Lock vault" }));
     await flush();
     expect(ipc.called("vault_lock")).toBe(false);
   });
 
-  it("tema düğmesi koyu/açık tema arasında geçer ve etiketi güncellenir", async () => {
+  it("the theme button toggles dark/light theme and updates its label", async () => {
     settings.theme = "light";
     await waitFor(() => expect(ui.dark).toBe(false));
     render(StatusBar);
-    await fireEvent.click(screen.getByRole("button", { name: "Koyu temaya geç" }));
-    await waitFor(() => expect(screen.getByRole("button", { name: "Açık temaya geç" })).toBeTruthy());
+    await fireEvent.click(screen.getByRole("button", { name: "Switch to dark theme" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Switch to light theme" })).toBeTruthy());
     expect(settings.theme).toBe("dark");
     expect(document.documentElement.classList.contains("dark")).toBe(true);
-    await fireEvent.click(screen.getByRole("button", { name: "Açık temaya geç" }));
-    await waitFor(() => expect(screen.getByRole("button", { name: "Koyu temaya geç" })).toBeTruthy());
+    await fireEvent.click(screen.getByRole("button", { name: "Switch to light theme" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Switch to dark theme" })).toBeTruthy());
     expect(settings.theme).toBe("light");
     expect(document.documentElement.classList.contains("dark")).toBe(false);
   });
 
-  it("Ayarlar düğmesi ayarlar penceresini açar", async () => {
+  it("the Settings button opens the settings dialog", async () => {
     render(StatusBar);
-    await fireEvent.click(screen.getByRole("button", { name: "Ayarlar" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Settings" }));
     expect(app.settingsOpen).toBe(true);
   });
 
-  it("uygulama sürümünü gösterir", () => {
+  it("shows the app version", () => {
     render(StatusBar);
     expect(screen.getByText(`v${version}`)).toBeTruthy();
   });
 
-  it("tüm denetimlerin erişilebilir adı var (çoklu komut kapalı ve açık)", () => {
+  it("all controls have accessible names (multi-exec off and on)", () => {
     const { container, unmount } = render(StatusBar);
     expectAccessibleNames(container);
     unmount();

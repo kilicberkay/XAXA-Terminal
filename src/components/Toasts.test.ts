@@ -19,33 +19,33 @@ describe("Toasts", () => {
     vi.useRealTimers();
   });
 
-  it("bildirim yokken boş popover kapsayıcısı çizilir", () => {
+  it("renders an empty popover container when there are no toasts", () => {
     render(Toasts);
     expect(region()).toBeTruthy();
     expect(items()).toHaveLength(0);
   });
 
-  it("depodaki bildirimleri sırayla ve türüne göre ikonla gösterir", async () => {
+  it("shows stored toasts in order with an icon per kind", async () => {
     render(Toasts);
-    toast("Bilgi mesajı");
-    toast("Kaydedildi", "success");
-    toast("Bağlantı koptu", "error");
+    toast("Info message");
+    toast("Saved", "success");
+    toast("Connection lost", "error");
     await tick();
     const list = items();
-    expect(list.map((t) => t.querySelector("p")?.textContent)).toEqual(["Bilgi mesajı", "Kaydedildi", "Bağlantı koptu"]);
+    expect(list.map((t) => t.querySelector("p")?.textContent)).toEqual(["Info message", "Saved", "Connection lost"]);
     expect(iconClass(list[0])).toContain("text-link");
     expect(iconClass(list[1])).toContain("text-success");
     expect(iconClass(list[2])).toContain("text-danger");
-    // İkon ekran okuyucudan gizli; tür metin olarak da okunmalı
+    // The icon is hidden from screen readers; the kind must also be read as text
     expect(list.map((t) => t.textContent?.replace(/\s+/g, " ").trim())).toEqual([
-      "Bilgi: Bilgi mesajı",
-      "Başarılı: Kaydedildi",
-      "Hata: Bağlantı koptu",
+      "Info: Info message",
+      "Success: Saved",
+      "Error: Connection lost",
     ]);
     expectAccessibleNames(document.body);
   });
 
-  it("mesaj HTML olarak yorumlanmaz", async () => {
+  it("does not interpret the message as HTML", async () => {
     render(Toasts);
     toast(`<img src=x onerror="alert(1)">`, "error");
     await tick();
@@ -53,30 +53,30 @@ describe("Toasts", () => {
     expect(screen.getByText(`<img src=x onerror="alert(1)">`)).toBeTruthy();
   });
 
-  it("Kapat düğmesi yalnızca o bildirimi kaldırır", async () => {
+  it("the close button removes only that toast", async () => {
     render(Toasts);
-    toast("Birinci");
-    toast("İkinci");
+    toast("First");
+    toast("Second");
     await tick();
-    const buttons = screen.getAllByRole("button", { name: "Bildirimi kapat" });
+    const buttons = screen.getAllByRole("button", { name: "Dismiss notification" });
     expect(buttons).toHaveLength(2);
     await fireEvent.click(buttons[0]);
-    expect(texts()).toEqual(["İkinci"]);
-    expect(toasts.map((t) => t.message)).toEqual(["İkinci"]);
+    expect(texts()).toEqual(["Second"]);
+    expect(toasts.map((t) => t.message)).toEqual(["Second"]);
   });
 
-  it("bilgi/başarı 3,5 sn, hata 7 sn sonra kendiliğinden kapanır", async () => {
+  it("info/success close after 3.5 s, errors after 7 s", async () => {
     render(Toasts);
-    toast("Bilgi");
-    toast("Tamam", "success");
-    toast("Hata", "error");
+    toast("Info");
+    toast("Done", "success");
+    toast("Error", "error");
     await tick();
     expect(items()).toHaveLength(3);
 
     await vi.advanceTimersByTimeAsync(3499);
     expect(items()).toHaveLength(3);
     await vi.advanceTimersByTimeAsync(1);
-    expect(texts()).toEqual(["Hata"]);
+    expect(texts()).toEqual(["Error"]);
 
     await vi.advanceTimersByTimeAsync(3499);
     expect(items()).toHaveLength(1);
@@ -84,43 +84,43 @@ describe("Toasts", () => {
     expect(items()).toHaveLength(0);
   });
 
-  it("elle kapatılan bildirimin zamanlayıcısı sonradan başka bildirimi kapatmaz", async () => {
+  it("the timer of a manually closed toast does not close another toast later", async () => {
     render(Toasts);
-    toast("Eski");
+    toast("Old");
     await tick();
-    await fireEvent.click(screen.getByRole("button", { name: "Bildirimi kapat" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Dismiss notification" }));
     await vi.advanceTimersByTimeAsync(1000);
-    toast("Yeni");
+    toast("New");
     await tick();
-    // Eski'nin zamanlayıcısı 3,5 sn'de tetiklenir; Yeni 4,5 sn'ye kadar kalmalı
+    // Old's timer fires at 3.5 s; New must stay until 4.5 s
     await vi.advanceTimersByTimeAsync(2600);
-    expect(texts()).toEqual(["Yeni"]);
+    expect(texts()).toEqual(["New"]);
     await vi.advanceTimersByTimeAsync(900);
     expect(items()).toHaveLength(0);
   });
 
-  it("popover='manual' ile üst katmana çıkar ve bildirimler bitince kapanır", async () => {
+  it("goes to the top layer with popover='manual' and hides when no toasts remain", async () => {
     render(Toasts);
     const el = region();
     expect(el.getAttribute("popover")).toBe("manual");
     const showSpy = vi.spyOn(el, "showPopover");
     const hideSpy = vi.spyOn(el, "hidePopover");
 
-    toast("Üst katman");
+    toast("Top layer");
     await tick();
     expect(showSpy).toHaveBeenCalledTimes(1);
     expect(el.hasAttribute("data-popover-open")).toBe(true);
 
-    await fireEvent.click(screen.getByRole("button", { name: "Bildirimi kapat" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Dismiss notification" }));
     await tick();
     expect(hideSpy).toHaveBeenCalled();
     expect(el.hasAttribute("data-popover-open")).toBe(false);
   });
 
-  it("bildirim metni seçilebilir ve hata bildirimleri role='alert' taşır", async () => {
+  it("toast text is selectable and error toasts have role='alert'", async () => {
     render(Toasts);
-    toast("Bilgi", "info");
-    toast("Kritik hata", "error");
+    toast("Info", "info");
+    toast("Critical error", "error");
     await tick();
     const list = items();
     expect(list[0].getAttribute("role")).toBe("status");
@@ -128,9 +128,9 @@ describe("Toasts", () => {
     expect(list[1].querySelector("p")?.className).toContain("select-text");
   });
 
-  it("üzerine gelinince zamanlayıcı duraklar, ayrılınca kalan süreyle devam eder", async () => {
+  it("pauses the timer on hover and resumes with the remaining time on leave", async () => {
     render(Toasts);
-    toast("Duraklat", "info", 2000);
+    toast("Pause", "info", 2000);
     await tick();
     const el = items()[0];
     await vi.advanceTimersByTimeAsync(1000);
