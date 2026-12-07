@@ -243,7 +243,7 @@ try {
   const closeAll = async () => {
     while ((await d.findElements(tabs)).length) {
       const n = (await d.findElements(tabs)).length;
-      await h.click(d, By.css('[aria-label^="Sekmeyi kapat"]'));
+      await h.click(d, By.css('[aria-label^="Close tab"]'));
       await h.waitFor(async () => (await d.findElements(tabs)).length < n, { message: "tab closed" });
     }
   };
@@ -358,7 +358,7 @@ try {
   result.series.bigRepeat = rep.map((s) => ({ label: s.label, ...s.total, appPss: s.byKind.app?.pssKb, webPss: s.byKind.web?.pssKb, appUss: s.byKind.app?.ussKb, webUss: s.byKind.web?.ussKb, webAnon: s.procs.find((p) => p.kind === "web")?.pssAnonKb, appThreads: s.byKind.app?.threads, appFds: s.byKind.app?.fds }));
 } catch (e) {
   result.error = String(e?.stack ?? e);
-  log("HATA", e);
+  log("ERROR", e);
   if (d) {
     try {
       writeFileSync(OUT.replace(/\.json$/, "-fail.png"), await d.takeScreenshot(), "base64");

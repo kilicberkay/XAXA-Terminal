@@ -9,7 +9,7 @@ while [ "$i" -le "$rep" ]; do
   for v in base patch; do
     if [ "$v" = base ]; then app=$base; else app=$patch; fi
     node "$here/measure.mjs" --app "$app" --out "$out/life-$v-$i.json" --cycles "$n" --idle 60 --big 1000 --bigRepeat 0 --port 4621 \
-      > "$out/life-$v-$i.log" 2>&1 || echo "hata: $v $i"
+      > "$out/life-$v-$i.log" 2>&1 || echo "error: $v $i"
   done
   i=$((i + 1))
 done

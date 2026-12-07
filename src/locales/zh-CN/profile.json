@@ -20,7 +20,7 @@
   "profile.group": "分组",
   "profile.optional": "可选",
   "profile.host": "主机",
-  "profile.hostPlaceholder": "example.com 或 10.0.0.5",
+  "profile.hostPlaceholder": "example.com 或 192.0.2.10",
   "profile.port": "端口",
   "profile.username": "用户名",
   "profile.jump": "跳板机 (ProxyJump)",

@@ -10,7 +10,7 @@ for path in sys.argv[1:]:
     r = json.load(open(path))
     name = path.rsplit("/", 1)[-1].removesuffix(".json")
     if r.get("error"):
-        print(f"| {name} | hata: {r['error'][:80]} |")
+        print(f"| {name} | error: {r['error'][:80]} |")
         continue
     ph, cyc = r["phases"], r["series"]["cycles"]
     end = ph["cyclesEnd"]

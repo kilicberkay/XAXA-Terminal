@@ -102,7 +102,7 @@ try {
       console.log(JSON.stringify(res));
       results.push(res);
       if (bg) {
-        const closers = await d.findElements(h.By.css('[aria-label^="Sekmeyi kapat"]'));
+        const closers = await d.findElements(h.By.css('[aria-label^="Close tab"]'));
         await closers.at(-1).click();
         await h.sleep(1000);
       }

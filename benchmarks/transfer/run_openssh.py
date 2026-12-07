@@ -115,7 +115,7 @@ def run(a, base, master):
                     r1 = resource.getrusage(resource.RUSAGE_CHILDREN)
                     m1 = proc_cpu(master)
                     if p.returncode:
-                        sys.exit(f"sftp hata: {p.stderr.decode()}")
+                        sys.exit(f"sftp error: {p.stderr.decode()}")
                     ok = tree_hash(dst) == want
                     remove(dst)
                     line = {"tool": a.label, "case": case, "dir": d, "rep": rep, "bytes": size,

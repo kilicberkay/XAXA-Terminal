@@ -20,7 +20,7 @@
   "profile.group": "المجموعة",
   "profile.optional": "اختياري",
   "profile.host": "المضيف",
-  "profile.hostPlaceholder": "example.com أو 10.0.0.5",
+  "profile.hostPlaceholder": "example.com أو 192.0.2.10",
   "profile.port": "المنفذ",
   "profile.username": "اسم المستخدم",
   "profile.jump": "خادم وسيط (ProxyJump)",

@@ -76,10 +76,10 @@ describe("TextEditor", () => {
 
   it("the Save button calls sftp_write_text with the content, returns to clean and calls onsaved", async () => {
     const { ipc, onsaved } = await setup();
-    await edit("yeni");
+    await edit("new");
     await fireEvent.click(saveBtn());
     await flush();
-    expect(ipc.argsOf("sftp_write_text")).toEqual([{ connId: "c1", path: PATH, content: "yeni", expectedBaseline: "a=1\nb=2" }]);
+    expect(ipc.argsOf("sftp_write_text")).toEqual([{ connId: "c1", path: PATH, content: "new", expectedBaseline: "a=1\nb=2" }]);
     expect(dirtyMark()).toBeNull();
     expect(screen.getByText("Saved", { selector: "span" })).toBeTruthy();
     expect(onsaved).toHaveBeenCalledTimes(1);
@@ -222,13 +222,13 @@ describe("TextEditor", () => {
     expect(ipc.called("sftp_write_text")).toBe(false);
 
     // Dirty with the confirm bar open: a key from another layout (Turkish F "ş") with code='KeyS' saves and closes the bar
-    await edit("yeni");
+    await edit("new");
     await fireEvent.click(screen.getByRole("button", { name: "Close" }));
     expect(screen.getByRole("alert")).toBeTruthy();
     const saveEv = new KeyboardEvent("keydown", { key: "ş", code: "KeyS", ctrlKey: true, bubbles: true, cancelable: true });
     area().dispatchEvent(saveEv);
     await flush();
-    expect(ipc.argsOf("sftp_write_text")).toEqual([{ connId: "c1", path: PATH, content: "yeni", expectedBaseline: "a=1\nb=2" }]);
+    expect(ipc.argsOf("sftp_write_text")).toEqual([{ connId: "c1", path: PATH, content: "new", expectedBaseline: "a=1\nb=2" }]);
     expect(screen.queryByRole("alert")).toBeNull();
   });
 

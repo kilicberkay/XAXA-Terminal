@@ -9,7 +9,7 @@ print("|---|---|---|---|---|---|---|---|---|---|---|")
 for path in sys.argv[1:]:
     r = json.load(open(path))
     if r.get("error"):
-        print(f"| {path} | hata |")
+        print(f"| {path} | error |")
         continue
     b = r["phases"]["big"]
     peak = b["peakPssKbByProc"]

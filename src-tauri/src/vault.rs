@@ -1680,7 +1680,7 @@ mod tests {
         fs::create_dir_all(&v.data_dir).unwrap();
         let id = uuid::Uuid::new_v4();
         let legacy = format!(
-            r#"[{{"id":"{id}","name":"Eski","group":null,"host":"h","port":22,"username":"u","auth":"password","keyPath":null}}]"#
+            r#"[{{"id":"{id}","name":"Legacy","group":null,"host":"h","port":22,"username":"u","auth":"password","keyPath":null}}]"#
         );
         fs::write(v.legacy_profiles(), legacy).unwrap();
         fs::write(v.legacy_known_hosts(), "old k\n").unwrap();

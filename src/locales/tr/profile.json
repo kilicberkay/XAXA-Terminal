@@ -20,7 +20,7 @@
   "profile.group": "Grup",
   "profile.optional": "İsteğe bağlı",
   "profile.host": "Sunucu",
-  "profile.hostPlaceholder": "ornek.com veya 10.0.0.5",
+  "profile.hostPlaceholder": "ornek.com veya 192.0.2.10",
   "profile.port": "Port",
   "profile.username": "Kullanıcı adı",
   "profile.jump": "Atlama sunucusu (ProxyJump)",
