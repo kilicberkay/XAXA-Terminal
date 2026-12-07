@@ -807,6 +807,8 @@
       // Önceki program (vim, less, tmux) alternatif ekran / fare / kip bırakmış olabilir: geçmişi silmeden sıfırla
       const note = tr(isSsh ? "terminal.reconnected" : "terminal.restarted");
       t.write(`\x1b[?1049l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[!p\r\n\x1b[2m── ${note} ──\x1b[0m\r\n`);
+      // Yerel kabuk (Windows'ta ConPTY) ekranı boş varsayıp en üstten çizer: görünen ekranı geçmişe kaydır
+      if (!isSsh) t.write(`\x1b[J${"\n".repeat(Math.max(t.rows - 1, 0))}\x1b[H`);
     }
     // local_open / ssh_open_shell id'yi döndürmeden önce gelen ilk çıktı (ör. fish'in DA1 sorgusu)
     // tamponlanır: term.write() termId atanmadan çalışırsa xterm'in otomatik yanıtı (onData) boşa düşer.
