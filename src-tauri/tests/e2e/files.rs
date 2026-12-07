@@ -755,13 +755,18 @@ async fn ftp_folder_transfers_conflicts_and_chmod() {
     assert_eq!(remote("/target/sub/b.txt"), Some(Some(b"BB".to_vec())));
     assert_eq!(remote("/target/link"), None);
 
-    // Re-upload into an existing folder: the policy applies per file.
+    // Re-upload into an existing folder: the policy applies per file. A truncated file left by an interrupted
+    // upload (size differs from the source) is always rewritten.
     fs.lock()
         .unwrap()
-        .insert("/target/a.txt".into(), Some(b"SERVER".to_vec()));
+        .insert("/target/a.txt".into(), Some(b"S".to_vec()));
+    fs.lock()
+        .unwrap()
+        .insert("/target/sub/b.txt".into(), Some(b"B".to_vec()));
     let skip = Some(ftp::Conflict::Skip);
     tokio::time::timeout(WAIT, up(skip)).await.unwrap().unwrap();
-    assert_eq!(remote("/target/a.txt"), Some(Some(b"SERVER".to_vec())));
+    assert_eq!(remote("/target/a.txt"), Some(Some(b"S".to_vec())));
+    assert_eq!(remote("/target/sub/b.txt"), Some(Some(b"BB".to_vec())));
     // The date in the server listing (2024) is older than the local file: "newer" overwrites.
     let newer = Some(ftp::Conflict::Newer);
     tokio::time::timeout(WAIT, up(newer))

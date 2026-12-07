@@ -1565,6 +1565,9 @@ async fn upload<T: TokioTlsStream + Send>(
     for f in &files {
         let write = match listed[f.parent].as_ref().and_then(|m| m.get(&f.name)) {
             Some(e) if e.kind == EntryKind::Dir => false,
+            // An interrupted upload leaves a truncated file under the real name (FTP writes in place): a file of a
+            // different size is never treated as already there.
+            Some(e) if e.kind == EntryKind::File && e.size != f.size => true,
             Some(e) => should_write(policy, f.mtime, e.mtime),
             None => true,
         };
