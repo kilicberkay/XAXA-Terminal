@@ -910,6 +910,57 @@ async fn keyboard_interactive_2fa() {
     disconnect(&conn_id).await;
 }
 
+/// The profile's TOTP secret answers the code round automatically (target and jump host each use their own profile);
+/// a rejected code is not sent again: the repeated prompt goes to the user.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
+async fn keyboard_interactive_totp_autofill() {
+    const SECRET: &str = "JBSWY3DPEHPK3PXP";
+    const OTHER: &str = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ";
+    let b = in_process(Opts {
+        otp: true,
+        totp_secret: Some(SECRET),
+        code_retry: true,
+        ..Default::default()
+    })
+    .await;
+    let profile = save_profile(&b, None, None);
+    let mut r = req(&b);
+    r["profileId"] = profile.as_str().into();
+
+    profiles::totp_set(profile.clone(), SECRET.into()).unwrap();
+    let (c, asked) = drive(&r, None).await.unwrap();
+    assert!(asked.is_empty(), "{asked:?}");
+    disconnect(&c).await;
+
+    // Without a saved TOTP secret the code is asked.
+    profiles::totp_clear(profile.clone()).unwrap();
+    match connect(&r).await {
+        Ok(ConnectResult::NeedInteractive { pending_id, .. }) => {
+            ssh_auth_cancel(app().state(), pending_id).unwrap();
+        }
+        other => panic!("expected a 2FA prompt: {}", show(&other)),
+    }
+
+    // Wrong secret: autofilled once, then the server's repeated prompt is asked and the user's code is accepted.
+    profiles::totp_set(profile.clone(), OTHER.into()).unwrap();
+    let code = crate::totp::generate_now(SECRET).unwrap().code;
+    let (c, asked) = drive(&r, Some(&code)).await.unwrap();
+    assert_eq!(asked, [HOP_TARGET]);
+    disconnect(&c).await;
+
+    // Jump host with its own TOTP profile.
+    let target = in_process(Opts::default()).await;
+    let mut r = req(&target);
+    r["jumpProfileId"] = profile.as_str().into();
+    r["jumpSecrets"] = serde_json::json!({ profile.as_str(): b.password.as_str() });
+    profiles::totp_set(profile.clone(), SECRET.into()).unwrap();
+    let (c, asked) = drive(&r, None).await.unwrap();
+    assert!(asked.is_empty(), "{asked:?}");
+    disconnect(&c).await;
+    profiles::profile_delete(profile).unwrap();
+}
+
 /// `AuthenticationMethods publickey,keyboard-interactive`: key gives partial success, then the code.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]

@@ -27,5 +27,6 @@
   "connect.copyFingerprint": "Копировать отпечаток",
   "connect.tlsCertTitle": "Недоверенный TLS-сертификат",
   "connect.tlsCertBody": "Не удалось проверить TLS-сертификат для {host} (самоподписанный или недействительный). Всё равно подключиться?",
-  "connect.tlsCertAccept": "Доверять и подключиться"
+  "connect.tlsCertAccept": "Доверять и подключиться",
+  "connect.fillTotp": "Подставить код TOTP"
 }

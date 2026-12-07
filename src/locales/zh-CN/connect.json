@@ -27,5 +27,6 @@
   "connect.copyFingerprint": "复制指纹",
   "connect.tlsCertTitle": "不受信任的 TLS 证书",
   "connect.tlsCertBody": "无法验证 {host} 的 TLS 证书（自签名或无效）。仍要连接吗？",
-  "connect.tlsCertAccept": "信任并连接"
+  "connect.tlsCertAccept": "信任并连接",
+  "connect.fillTotp": "填入 TOTP 验证码"
 }

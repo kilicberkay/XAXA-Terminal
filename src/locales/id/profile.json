@@ -99,5 +99,15 @@
   "profile.anonymousPlaceholder": "anonymous",
   "profile.unencryptedWarning": "Protokol tidak terenkripsi — kredensial dan data dikirim dalam teks biasa.",
   "profile.noGroup": "Tanpa grup",
-  "profile.createGroup": "Buat grup \"{name}\""
+  "profile.createGroup": "Buat grup \"{name}\"",
+  "profile.totpSecret": "Rahasia dua faktor (TOTP)",
+  "profile.totpHelp": "Rahasia Base32 atau URI otpauth://. Disimpan terenkripsi di brankas; kode saat ini diisi ketika server meminta kode verifikasi.",
+  "profile.totpReplaceHelp": "Rahasia sudah tersimpan. Masukkan yang baru untuk menggantinya.",
+  "profile.hasTotp": "Rahasia TOTP tersimpan di brankas",
+  "profile.clearTotp": "Hapus rahasia TOTP",
+  "profile.clearTotpConfirm": "Hapus rahasia TOTP?",
+  "profile.totpCleared": "Rahasia TOTP dihapus",
+  "profile.totpRemaining": "{seconds} dtk lagi",
+  "profile.copyTotp": "Salin kode",
+  "profile.totpCopied": "Kode disalin"
 }

@@ -99,5 +99,15 @@
   "profile.anonymousPlaceholder": "anonymous",
   "profile.unencryptedWarning": "بروتوكول غير مشفر — تُرسل بيانات الاعتماد والبيانات كنص عادي.",
   "profile.noGroup": "بلا مجموعة",
-  "profile.createGroup": "إنشاء المجموعة \"{name}\""
+  "profile.createGroup": "إنشاء المجموعة \"{name}\"",
+  "profile.totpSecret": "سر المصادقة الثنائية (TOTP)",
+  "profile.totpHelp": "سر Base32 أو رابط otpauth://. يُخزَّن مشفرًا في الخزنة؛ ويُملأ الرمز الحالي عندما يطلب الخادم رمز تحقق.",
+  "profile.totpReplaceHelp": "يوجد سر محفوظ. أدخل سرًا جديدًا لاستبداله.",
+  "profile.hasTotp": "سر TOTP محفوظ في الخزنة",
+  "profile.clearTotp": "حذف سر TOTP",
+  "profile.clearTotpConfirm": "هل تريد حذف سر TOTP؟",
+  "profile.totpCleared": "تم حذف سر TOTP",
+  "profile.totpRemaining": "متبقٍ {seconds} ث",
+  "profile.copyTotp": "نسخ الرمز",
+  "profile.totpCopied": "تم نسخ الرمز"
 }

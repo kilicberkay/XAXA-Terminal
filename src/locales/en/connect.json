@@ -27,5 +27,6 @@
   "connect.copyFingerprint": "Copy fingerprint",
   "connect.tlsCertTitle": "Untrusted TLS certificate",
   "connect.tlsCertBody": "The TLS certificate for {host} could not be verified (self-signed or invalid). Connect anyway?",
-  "connect.tlsCertAccept": "Trust and connect"
+  "connect.tlsCertAccept": "Trust and connect",
+  "connect.fillTotp": "Fill TOTP code"
 }

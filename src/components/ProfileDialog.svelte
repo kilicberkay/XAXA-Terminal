@@ -11,6 +11,7 @@
     type ProfileColor,
     type Protocol,
     type ProxyKind,
+    type TotpCode,
   } from "../lib/api";
   import { app, COLOR_CLASS, dropLockedEditor, keepEditorForm, loadProfiles, openProfile } from "../lib/app.svelte";
   import { parsePort } from "./fm/util";
@@ -133,6 +134,11 @@
   let secret = $state("");
   let confirmDiscard = $state(false);
   let confirmClearSecret = $state(false);
+  // TOTP: the saved secret is never shown; an entered value sets or replaces it on save
+  let hasTotp = $state(init?.hasTotp ?? false);
+  let totpSecret = $state("");
+  let confirmClearTotp = $state(false);
+  let totp = $state<TotpCode | null>(null);
 
   const initialSnapshot = untrack(() => JSON.stringify(form()));
 
@@ -142,7 +148,36 @@
 
   const dirty = $derived.by(() => {
     const { id: _, ...rest } = f;
-    return JSON.stringify(rest) !== initialSnapshot || (canSaveSecret && saveSecret && secret.length > 0);
+    return (
+      JSON.stringify(rest) !== initialSnapshot ||
+      (canSaveSecret && saveSecret && secret.length > 0) ||
+      (isSsh && totpSecret.length > 0)
+    );
+  });
+
+  // Live code of the saved secret, refreshed every second (seconds left counts down)
+  $effect(() => {
+    if (!isSsh || !hasTotp || !f.id) {
+      totp = null;
+      return;
+    }
+    const id = f.id;
+    let stopped = false;
+    const refresh = () =>
+      api.totpCode(id).then(
+        (c) => {
+          if (!stopped) totp = c;
+        },
+        () => {
+          if (!stopped) totp = null;
+        },
+      );
+    void refresh();
+    const timer = setInterval(refresh, 1000);
+    return () => {
+      stopped = true;
+      clearInterval(timer);
+    };
   });
 
   function onProtocolChange(next: Protocol): void {
@@ -375,6 +410,9 @@
       if (destroyed) dropLockedEditor();
       if (saveSecret && secret && canSaveSecret) await api.secretSet(saved.id, secret);
       secret = "";
+      if (isSsh && totpSecret.trim()) await api.totpSet(saved.id, totpSecret);
+      else if (!isSsh && hasTotp) await api.totpClear(saved.id); // only SSH uses it
+      totpSecret = "";
       confirmDiscard = false;
       toast(t("profile.saved"), "success");
       await loadProfiles();
@@ -393,6 +431,28 @@
   function save(e: SubmitEvent): void {
     e.preventDefault();
     void doSave(false);
+  }
+
+  async function clearTotp(): Promise<void> {
+    try {
+      await api.totpClear(f.id);
+      hasTotp = false;
+      confirmClearTotp = false;
+      toast(t("profile.totpCleared"), "success");
+      await loadProfiles();
+    } catch (e) {
+      toast(errorText(e), "error");
+    }
+  }
+
+  async function copyTotp(): Promise<void> {
+    if (!totp) return;
+    try {
+      await navigator.clipboard.writeText(totp.code);
+      toast(t("profile.totpCopied"), "success");
+    } catch (e) {
+      toast(errorText(e), "error");
+    }
   }
 
   async function clearSecret(): Promise<void> {
@@ -417,6 +477,7 @@
   onBeforeClose={handleBeforeClose}
   onclose={() => {
     secret = "";
+    totpSecret = "";
     onclose();
   }}
 >
@@ -657,6 +718,49 @@
               <span class="badge"><Icon name="lock" size={11} />{t("profile.hasSecret")}</span>
               <button type="button" class="btn btn-ghost btn-sm text-danger" onclick={() => (confirmClearSecret = true)}>
                 {t("profile.clearSecret")}
+              </button>
+            </div>
+          {/if}
+        {/if}
+      </div>
+    {/if}
+
+    {#if isSsh}
+      <div class="col-span-6 space-y-3 rounded-lg border border-line p-3">
+        <PasswordInput
+          id="pf-totp"
+          label={t("profile.totpSecret")}
+          bind:value={totpSecret}
+          help={t(hasTotp ? "profile.totpReplaceHelp" : "profile.totpHelp")}
+          autocomplete="off"
+        />
+        {#if hasTotp && f.id}
+          {#if confirmClearTotp}
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-xs text-danger">{t("profile.clearTotpConfirm")}</span>
+              <div class="flex shrink-0 gap-1.5">
+                <button type="button" class="btn btn-sm" onclick={() => (confirmClearTotp = false)}>{t("common.cancel")}</button>
+                <button type="button" class="btn btn-danger btn-sm" onclick={clearTotp}>{t("common.delete")}</button>
+              </div>
+            </div>
+          {:else}
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <span class="badge"><Icon name="lock" size={11} />{t("profile.hasTotp")}</span>
+              {#if totp}
+                <span class="flex items-center gap-1.5 text-xs text-muted">
+                  <span class="font-mono text-sm text-fg-strong select-text" dir="ltr">{totp.code}</span>
+                  {t("profile.totpRemaining", { seconds: totp.remainingSecs })}
+                  <button
+                    type="button"
+                    class="btn-icon shrink-0"
+                    aria-label={t("profile.copyTotp")}
+                    title={t("profile.copyTotp")}
+                    onclick={copyTotp}><Icon name="copy" size={14} /></button
+                  >
+                </span>
+              {/if}
+              <button type="button" class="btn btn-ghost btn-sm text-danger" onclick={() => (confirmClearTotp = true)}>
+                {t("profile.clearTotp")}
               </button>
             </div>
           {/if}

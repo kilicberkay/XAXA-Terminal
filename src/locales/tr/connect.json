@@ -27,5 +27,6 @@
   "connect.copyFingerprint": "Parmak izini kopyala",
   "connect.tlsCertTitle": "Güvenilmeyen TLS sertifikası",
   "connect.tlsCertBody": "{host} için TLS sertifikası doğrulanamadı (kendinden imzalı veya geçersiz). Yine de bağlanılsın mı?",
-  "connect.tlsCertAccept": "Güven ve bağlan"
+  "connect.tlsCertAccept": "Güven ve bağlan",
+  "connect.fillTotp": "TOTP kodunu doldur"
 }

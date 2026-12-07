@@ -2042,6 +2042,8 @@ export type Prompt =
       name: string;
       instructions: string;
       prompts: InteractivePrompt[];
+      /** Profile of the asking hop with a saved TOTP secret: the dialog offers its current code */
+      totpProfileId?: string;
     }
   | { type: "vars"; name: string; vars: string[] }
   /** Generic confirmation for an irreversible action (answer: true/false) */
@@ -2122,7 +2124,12 @@ export async function connectSsh(base: ConnectRequest, target: string, owner?: s
         case "needInteractive": {
           interactive = true;
           const { pendingId, hop, name, instructions, prompts } = res;
-          const answers = await ask<string[]>({ type: "interactive", hop, target: label(hop), name, instructions, prompts }, owner);
+          const hopProfileId = hop === "target" ? base.profileId : jumpId;
+          const totpProfileId = app.profiles.find((p) => p.id === hopProfileId && p.hasTotp)?.id;
+          const answers = await ask<string[]>(
+            { type: "interactive", hop, target: label(hop), name, instructions, prompts, totpProfileId },
+            owner,
+          );
           if (!answers) {
             void api.sshAuthCancel(pendingId).catch(() => {});
             return null;

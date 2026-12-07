@@ -99,5 +99,15 @@
   "profile.anonymousPlaceholder": "anonymous",
   "profile.unencryptedWarning": "Unverschlüsseltes Protokoll — Zugangsdaten und Daten werden im Klartext gesendet.",
   "profile.noGroup": "Keine Gruppe",
-  "profile.createGroup": "Gruppe „{name}“ erstellen"
+  "profile.createGroup": "Gruppe „{name}“ erstellen",
+  "profile.totpSecret": "Zwei-Faktor-Geheimnis (TOTP)",
+  "profile.totpHelp": "Base32-Geheimnis oder otpauth://-URI. Verschlüsselt im Tresor gespeichert; der aktuelle Code wird eingetragen, wenn der Server einen Bestätigungscode verlangt.",
+  "profile.totpReplaceHelp": "Ein Geheimnis ist gespeichert. Geben Sie ein neues ein, um es zu ersetzen.",
+  "profile.hasTotp": "TOTP-Geheimnis im Tresor gespeichert",
+  "profile.clearTotp": "TOTP-Geheimnis löschen",
+  "profile.clearTotpConfirm": "TOTP-Geheimnis löschen?",
+  "profile.totpCleared": "TOTP-Geheimnis gelöscht",
+  "profile.totpRemaining": "noch {seconds} s",
+  "profile.copyTotp": "Code kopieren",
+  "profile.totpCopied": "Code kopiert"
 }

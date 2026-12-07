@@ -99,5 +99,15 @@
   "profile.anonymousPlaceholder": "anonymous",
   "profile.unencryptedWarning": "Unencrypted protocol — credentials and data are sent in plain text.",
   "profile.noGroup": "No group",
-  "profile.createGroup": "Create group \"{name}\""
+  "profile.createGroup": "Create group \"{name}\"",
+  "profile.totpSecret": "Two-factor (TOTP) secret",
+  "profile.totpHelp": "Base32 secret or otpauth:// URI. Stored encrypted in the vault; the current code is filled in when the server asks for a verification code.",
+  "profile.totpReplaceHelp": "A secret is saved. Enter a new one to replace it.",
+  "profile.hasTotp": "TOTP secret saved in vault",
+  "profile.clearTotp": "Delete TOTP secret",
+  "profile.clearTotpConfirm": "Delete TOTP secret?",
+  "profile.totpCleared": "TOTP secret deleted",
+  "profile.totpRemaining": "{seconds} s left",
+  "profile.copyTotp": "Copy code",
+  "profile.totpCopied": "Code copied"
 }

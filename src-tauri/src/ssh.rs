@@ -6,7 +6,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use russh::client::{self, AuthResult, DisconnectReason, KeyboardInteractiveAuthResponse, Msg};
+use russh::client::{
+    self, AuthResult, DisconnectReason, KeyboardInteractiveAuthResponse, Msg, Prompt,
+};
 use russh::keys::agent::AgentIdentity;
 use russh::keys::agent::client::{AgentClient, AgentStream};
 use russh::keys::{
@@ -1109,6 +1111,22 @@ impl Hop {
         stored_secret(id, Protocol::Ssh, host, self.port, user).await
     }
 
+    /// The profile's TOTP secret for keyboard-interactive autofill; bound to host/port/user like the saved password.
+    async fn stored_totp(&self) -> Option<Zeroizing<String>> {
+        let id = self.profile_id.clone()?;
+        let (host, port, user) = (self.host.clone(), self.port, self.username.clone());
+        blocking(move || {
+            let p = profiles::get(&id)?;
+            if !secret_allowed(&p, Protocol::Ssh, &host, port, &user) {
+                return Ok(None);
+            }
+            vault::read(|d| Ok(d.totp.get(&id).map(|s| Zeroizing::new(s.0.clone()))))
+        })
+        .await
+        .ok()
+        .flatten()
+    }
+
     /// The secret and key are prepared before the network connection. Second value: only
     /// a secret that came with the request and was actually used (saved after a successful login).
     async fn creds(
@@ -1336,7 +1354,9 @@ impl Hop {
             }
         };
 
-        let outcome = authenticate(&mut handle, &self.username, creds, asker, self.label).await;
+        let totp = self.stored_totp().await;
+        let outcome =
+            authenticate(&mut handle, &self.username, creds, totp, asker, self.label).await;
         if !matches!(outcome, Ok(None)) {
             let _ = handle.disconnect(Disconnect::ByApplication, "", "en").await;
             return Err(Stop::Result(ConnectResult::AuthFailed {
@@ -1650,6 +1670,7 @@ async fn authenticate(
     h: &mut SshHandle,
     user: &str,
     creds: Creds,
+    totp: Option<Zeroizing<String>>,
     asker: &mut Asker,
     hop: &'static str,
 ) -> Result<Option<String>, Stop> {
@@ -1761,7 +1782,8 @@ async fn authenticate(
         {
             tried_ki = true;
             let pass = password.as_ref().map(|p| p.as_str());
-            (result, asked) = keyboard_interactive(h, user, pass, asker, hop).await?;
+            let totp = totp.as_ref().map(|t| t.as_str());
+            (result, asked) = keyboard_interactive(h, user, pass, totp, asker, hop).await?;
             continue;
         }
         return Ok(Some(if asked {
@@ -1787,12 +1809,52 @@ fn looks_like_password(prompt: &str) -> bool {
         .any(|w| p.contains(w))
 }
 
-/// If the first non-empty round has a single hidden password prompt, it is answered with the password; every other question (e.g. OTP)
-/// goes to the user. Second value: whether the user was asked.
+fn looks_like_otp(prompt: &str) -> bool {
+    let p = prompt.to_lowercase();
+    [
+        "verification code",
+        "one-time",
+        "one time",
+        "otp",
+        "token",
+        "authenticator",
+        "2fa",
+        "passcode",
+        "two-factor",
+        "two factor",
+    ]
+    .iter()
+    .any(|w| p.contains(w))
+}
+
+#[derive(Debug, PartialEq)]
+enum KiAnswer {
+    Empty,
+    Password,
+    Totp,
+    Ask,
+}
+
+/// How one keyboard-interactive round is answered. Only single-prompt rounds are filled automatically;
+/// `password` / `totp`: that value is still available for this round.
+fn ki_answer(prompts: &[Prompt], password: bool, totp: bool) -> KiAnswer {
+    match prompts {
+        [] => KiAnswer::Empty,
+        // Checked first: "One-time password:" is a code prompt, not the account password.
+        [p] if totp && looks_like_otp(&p.prompt) => KiAnswer::Totp,
+        [p] if password && !p.echo && looks_like_password(&p.prompt) => KiAnswer::Password,
+        _ => KiAnswer::Ask,
+    }
+}
+
+/// If the first non-empty round has a single hidden password prompt, it is answered with the password; a code prompt is filled
+/// once with the profile's TOTP code (a repeated prompt means it was rejected, so the user is asked); every other question goes
+/// to the user. Second value: whether anything other than the password was answered.
 async fn keyboard_interactive(
     h: &mut SshHandle,
     user: &str,
     pass: Option<&str>,
+    mut totp: Option<&str>,
     asker: &mut Asker,
     hop: &'static str,
 ) -> Result<(AuthResult, bool), Stop> {
@@ -1817,12 +1879,19 @@ async fn keyboard_interactive(
                 prompts,
             } => (name, instructions, prompts),
         };
-        let mut answers = match (pass, prompts.as_slice()) {
-            (_, []) => Zeroizing::new(Vec::new()),
-            (Some(pass), [p]) if first && !p.echo && looks_like_password(&p.prompt) => {
-                Zeroizing::new(vec![pass.to_string()])
+        let how = ki_answer(&prompts, first && pass.is_some(), totp.is_some());
+        // A TOTP round before the password prompt (code-first PAM stacks) keeps the password autofill.
+        first &= matches!(how, KiAnswer::Empty | KiAnswer::Totp);
+        // ki_answer only picks Password / Totp while that value is Some.
+        let mut answers = match how {
+            KiAnswer::Empty => Zeroizing::new(Vec::new()),
+            KiAnswer::Password => Zeroizing::new(vec![pass.unwrap_or_default().to_string()]),
+            KiAnswer::Totp => {
+                asked = true;
+                let secret = totp.take().unwrap_or_default();
+                Zeroizing::new(vec![crate::totp::generate_now(secret)?.code])
             }
-            _ => {
+            KiAnswer::Ask => {
                 asked = true;
                 let prompts = prompts
                     .into_iter()
@@ -1834,7 +1903,6 @@ async fn keyboard_interactive(
                 asker.ask(hop, name, instructions, prompts).await?
             }
         };
-        first &= answers.is_empty();
         resp =
             auth_reply(h.authenticate_keyboard_interactive_respond(std::mem::take(&mut *answers)))
                 .await?;
@@ -2282,6 +2350,49 @@ mod e2e;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ki_answer_fills_password_and_totp_code() {
+        let p = |text: &str, echo| Prompt {
+            prompt: text.into(),
+            echo,
+        };
+        for t in [
+            "Verification code: ",
+            "One-time password:",
+            "Enter OTP",
+            "RSA TOKEN:",
+            "Authenticator code: ",
+            "2FA code",
+            "Passcode or option (1-3): ",
+            "Two-factor code:",
+        ] {
+            assert!(looks_like_otp(t), "{t}");
+        }
+        for t in ["Password: ", "Enter passphrase for key:", "Username:"] {
+            assert!(!looks_like_otp(t), "{t}");
+        }
+        let code = [p("Verification code: ", false)];
+        assert_eq!(ki_answer(&code, true, true), KiAnswer::Totp);
+        assert_eq!(ki_answer(&[p("Token:", true)], false, true), KiAnswer::Totp);
+        // Once the code was sent (or without a secret) the prompt goes to the user.
+        assert_eq!(ki_answer(&code, true, false), KiAnswer::Ask);
+        // With a secret, a one-time password prompt gets the code, not the account password.
+        let otp_pw = [p("One-time password:", false)];
+        assert_eq!(ki_answer(&otp_pw, true, true), KiAnswer::Totp);
+        assert_eq!(ki_answer(&otp_pw, true, false), KiAnswer::Password);
+        let pw = [p("Password: ", false)];
+        assert_eq!(ki_answer(&pw, true, true), KiAnswer::Password);
+        assert_eq!(ki_answer(&pw, false, true), KiAnswer::Ask);
+        assert_eq!(
+            ki_answer(&[p("Password: ", true)], true, true),
+            KiAnswer::Ask
+        );
+        // Multi-prompt rounds are never filled automatically.
+        let both = [p("Password: ", false), p("Verification code: ", false)];
+        assert_eq!(ki_answer(&both, true, true), KiAnswer::Ask);
+        assert_eq!(ki_answer(&[], true, true), KiAnswer::Empty);
+    }
 
     #[test]
     fn host_key_order_prefers_sha2_for_known_rsa() {

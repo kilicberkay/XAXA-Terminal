@@ -99,5 +99,15 @@
   "profile.anonymousPlaceholder": "anonymous",
   "profile.unencryptedWarning": "Şifresiz protokol — kimlik bilgileri ve veriler düz metin olarak gönderilir.",
   "profile.noGroup": "Grupsuz",
-  "profile.createGroup": "\"{name}\" grubunu oluştur"
+  "profile.createGroup": "\"{name}\" grubunu oluştur",
+  "profile.totpSecret": "İki adımlı doğrulama (TOTP) sırrı",
+  "profile.totpHelp": "Base32 sır veya otpauth:// URI. Kasada şifreli saklanır; sunucu doğrulama kodu istediğinde güncel kod otomatik girilir.",
+  "profile.totpReplaceHelp": "Kayıtlı bir sır var. Değiştirmek için yenisini girin.",
+  "profile.hasTotp": "TOTP sırrı kasada kayıtlı",
+  "profile.clearTotp": "TOTP sırrını sil",
+  "profile.clearTotpConfirm": "TOTP sırrı silinsin mi?",
+  "profile.totpCleared": "TOTP sırrı silindi",
+  "profile.totpRemaining": "{seconds} sn kaldı",
+  "profile.copyTotp": "Kodu kopyala",
+  "profile.totpCopied": "Kod kopyalandı"
 }
