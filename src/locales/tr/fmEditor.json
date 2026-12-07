@@ -55,5 +55,6 @@
   "fmEditor.reviewNoChanges": "Henüz değişiklik algılanmadı",
   "fmEditor.conflict": "Dosya siz açtıktan sonra sunucuda değişti. Yeniden yükle veya üzerine yaz?",
   "fmEditor.reload": "Yeniden yükle",
-  "fmEditor.overwrite": "Üzerine yaz"
+  "fmEditor.overwrite": "Üzerine yaz",
+  "fmEditor.keptUnsaved": "{path} düzenlenirken bağlantı koptu. Kaydedilmemiş değişiklikleriniz saklandı; yeniden bağlanınca düzenleyici tekrar açılır."
 }

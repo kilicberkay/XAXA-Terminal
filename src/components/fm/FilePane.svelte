@@ -41,6 +41,7 @@
     ondesktopdrag,
     ondropfrom,
     oncd,
+    editScope = "",
   }: {
     side: Side;
     connId: string;
@@ -64,6 +65,8 @@
     ondropfrom?: (from: Side) => void;
     /** Remote: cd to this folder in the terminal */
     oncd?: ((path: string) => void) | null;
+    /** Remote: the server's identity across reconnects; unsaved editor text survives a dropped connection under it */
+    editScope?: string;
   } = $props();
 
   const uid = $props.id();
@@ -1615,5 +1618,11 @@
     onsaved={refresh}
     onOpenExternal={isSftp ? () => openExternal(connId, editPath) : undefined}
     onDownload={ontransfer && editEntry ? () => ontransfer([editEntry!]) : undefined}
+    scope={editScope}
+    onrestore={(p) => {
+      editPath = p;
+      editEntry = null;
+      editOpen = true;
+    }}
   />
 {/if}

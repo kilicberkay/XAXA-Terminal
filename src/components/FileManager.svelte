@@ -70,6 +70,7 @@
   import { open as openDialog } from "@tauri-apps/plugin-dialog";
   import { onDestroy, onMount, untrack } from "svelte";
   import { api, folderPolicies, type FolderPolicy } from "../lib/api";
+  import { app } from "../lib/app.svelte";
   import { fmtDate, locale, rich, t } from "../lib/i18n.svelte";
   import { settings } from "../lib/settings.svelte";
 
@@ -172,6 +173,8 @@
     if (layout === "single") syncRoots = null;
   });
 
+  // Stable across reconnects (connId changes): the profile or host, else the connection's label
+  const editScope = $derived(`${protocol}|${bookmarkScope || app.connections[connId]?.label || connId}`);
   const bookmarkKey = $derived(`xaxa.fm.bookmarks.${bookmarkScope || connId}`);
   let bookmarks = $derived.by((): Paths[] => {
     try {
@@ -666,6 +669,7 @@
           onselect={(count) => (remoteSelectedCount = count)}
           compared={remoteDiff}
           oncd={onCd}
+          {editScope}
         />
         {#if osDragOver}
           <div
@@ -695,6 +699,7 @@
         ondesktop={isFtp ? undefined : prepareDesktop}
         ondesktopdrag={isFtp ? undefined : prepareDesktop}
         oncd={onCd}
+        {editScope}
       />
       {#if osDragOver}
         <div

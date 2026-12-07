@@ -365,6 +365,45 @@ describe("FilePane: navigation", () => {
     expect(screen.getByRole("dialog", { name: "Edit: /home/u/a.txt" })).toBeTruthy();
   });
 
+  it("unsaved editor text survives the panel unmounting (connection lost) and reopens on the next connection to the same server", async () => {
+    const { ipc, unmount } = await remote({ editScope: "sftp|p1" }, { sftp_read_text: () => "old" });
+    await fireEvent.dblClick(row("a.txt"));
+    await flush();
+    await fireEvent.input(screen.getByLabelText("File contents"), { target: { value: "typed" } });
+    unmount();
+    expect(toastMessages()).toEqual([
+      "Connection lost while editing /home/u/a.txt. Your unsaved changes are kept and the editor reopens after reconnecting.",
+    ]);
+
+    // Another server's panel does not take it
+    const other = render(FilePane, { side: "remote", connId: "c9", editScope: "sftp|p2" });
+    await flush();
+    expect(screen.queryByRole("dialog", { name: "Edit: /home/u/a.txt" })).toBeNull();
+    other.unmount();
+
+    const again = mockApi({ sftp_home: () => "/home/u", sftp_list: lister(tree), sftp_write_text: () => null });
+    render(FilePane, { side: "remote", connId: "c2", editScope: "sftp|p1" });
+    await flush();
+    expect(screen.getByRole("dialog", { name: "Edit: /home/u/a.txt" })).toBeTruthy();
+    expect((screen.getByLabelText("File contents") as HTMLTextAreaElement).value).toBe("typed");
+    expect(again.called("sftp_read_text")).toBe(false);
+    await fireEvent.click(screen.getByRole("button", { name: /^Save$/ }));
+    await flush();
+    // The old baseline goes along, so a file changed on the server meanwhile is reported as a conflict
+    expect(again.argsOf("sftp_write_text")).toEqual([{ connId: "c2", path: "/home/u/a.txt", content: "typed", expectedBaseline: "old" }]);
+    expect(ipc.called("sftp_write_text")).toBe(false);
+  });
+
+  it("closing a clean editor's panel keeps nothing", async () => {
+    const { unmount } = await remote({ editScope: "sftp|p1" });
+    await fireEvent.dblClick(row("a.txt"));
+    await flush();
+    unmount();
+    expect(toastMessages()).toEqual([]);
+    await remote({ editScope: "sftp|p1" });
+    expect(screen.queryByRole("dialog", { name: "Edit: /home/u/a.txt" })).toBeNull();
+  });
+
   it("local Windows paths: up goes to the drive root, then to the drive list", async () => {
     const local: Record<string, FileEntry[]> = {
       "C:\\Users": [{ name: "me", path: "C:\\Users\\me", kind: "dir", size: 0, mtime: null, perms: null }],

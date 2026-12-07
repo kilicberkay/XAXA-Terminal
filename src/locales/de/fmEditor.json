@@ -57,5 +57,6 @@
   "fmEditor.reviewNoChanges": "Noch keine Änderungen erkannt",
   "fmEditor.conflict": "Diese Datei wurde auf dem Server geändert. Neu laden oder überschreiben?",
   "fmEditor.reload": "Neu laden",
-  "fmEditor.overwrite": "Überschreiben"
+  "fmEditor.overwrite": "Überschreiben",
+  "fmEditor.keptUnsaved": "Verbindung beim Bearbeiten von {path} verloren. Ihre ungespeicherten Änderungen bleiben erhalten; der Editor öffnet sich nach dem erneuten Verbinden wieder."
 }
