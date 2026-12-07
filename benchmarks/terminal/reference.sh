@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Referans: aynı komutu alacritty / konsole içinde (Xvfb, yalıtılmış HOME) çalıştırır, kabuğun `time` real süresini yazar.
-# Bu terminaller PTY'den okuma hızında geri basınç uygular: kabuktaki süre ≈ terminalin tüketim süresi.
-# Kullanım: reference.sh <tekrar> '<komut>'   Çıktı: CSV satırları (terminal,komut,tekrar,real_s)
+# Reference: runs the same command inside alacritty / konsole (Xvfb, isolated HOME) and prints the shell `time` real duration.
+# These terminals apply backpressure at the PTY read rate: the shell-side time ≈ the terminal consumption time.
+# Usage: reference.sh <reps> '<command>'   Output: CSV rows (terminal,command,rep,real_s)
 set -u
 reps=${1:-3}; cmd=${2:-seq 1 2000000}
 DISP=${BENCH_REF_DISPLAY:-:98}

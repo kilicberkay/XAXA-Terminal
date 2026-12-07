@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Gecikme vekili (root/tc gerektirmez): her yönde her baytı sabit süre geciktirir, sırayı korur.
+"""Delay proxy (no root/tc needed): delays every byte by a fixed time in each direction and preserves order.
 
-Kullanım: delay_proxy.py <dinlenecek port> <hedef host:port> <tek yön gecikme ms>
-RTT ~= 2 x gecikme. Bant genişliği sınırlanmaz; TCP pencere davranışı gerçek WAN'ın yerini tutmaz,
-yalnız istek-yanıt tur sayısının (pipelining, dosya başına tur) etkisini görünür kılar.
+Usage: delay_proxy.py <listen port> <target host:port> <one-way delay ms>
+RTT ~= 2 x delay. Bandwidth is not limited; TCP window behavior does not replace a real WAN,
+it only exposes the effect of the number of request-response round trips (pipelining, round trips per file).
 """
 import asyncio, sys, time
 
@@ -41,7 +41,7 @@ async def main():
         await asyncio.gather(pipe(cr, sw, delay), pipe(sr, cw, delay))
 
     srv = await asyncio.start_server(handle, "127.0.0.1", lport)
-    print(f"vekil 127.0.0.1:{lport} -> {target}, tek yön {ms} ms", flush=True)
+    print(f"proxy 127.0.0.1:{lport} -> {target}, one-way {ms} ms", flush=True)
     await srv.serve_forever()
 
 

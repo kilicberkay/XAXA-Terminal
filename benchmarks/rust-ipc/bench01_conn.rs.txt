@@ -1,6 +1,6 @@
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "ölçüm: cargo test --lib bench_echo_latency -- --ignored --nocapture"]
+#[ignore = "benchmark: cargo test --lib bench_echo_latency -- --ignored --nocapture"]
 async fn bench_echo_latency() {
     let b = in_process(Opts::default()).await;
     let c = connect_ok(&req(&b)).await;

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""OpenSSH istemcisi ve russh-bench (XAXA yolu kopyası) için bağlanma ve aktarım ölçümü.
-Kullanım: bench.py <sshd-dizini> <port> <payload> <russh-bench ikilisi> <çıktı.json> [tekrar] [senaryo-filtresi]
-Senaryolar dönüşümlü (ABAB) koşar; her koşu ayrı süreçtir. Süre ölçen çağrıyı flock ile sarın.
+"""Connect and transfer benchmark for the OpenSSH client and russh-bench (a copy of the XAXA path).
+Usage: bench.py <sshd-dir> <port> <payload> <russh-bench binary> <out.json> [reps] [scenario-filter]
+Scenarios run interleaved (ABAB); each run is a separate process. Wrap the timing call in flock.
 """
 import json, os, statistics, subprocess, sys, time
 
@@ -17,7 +17,7 @@ def ssh_run(cipher, tty, cmd, jump=False):
     a = ["ssh", "-F", f"{d}/ssh_config", "-o", "BatchMode=yes", "-c", cipher,
          "-o", f"KexAlgorithms={KEX}", "-o", "HostKeyAlgorithms=ssh-ed25519", "-tt" if tty else "-T"]
     if jump:
-        a += ["-J", "bench"]  # ProxyJump: hedefe aynı sunucu üzerinden
+        a += ["-J", "bench"]  # ProxyJump: to the target through the same server
     a += ["bench", cmd]
     t0 = time.perf_counter()
     p = subprocess.Popen(a, stdout=subprocess.PIPE, stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL)

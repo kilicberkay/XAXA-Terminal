@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Kullanıcı modunda gecikme ekleyen TCP vekili (tc/root yerine). Her yönde sabit tek yön gecikmesi.
-Kullanım: delay_proxy.py <dinleme-portu> <hedef-port> <tek-yön-ms>
+"""User-mode TCP proxy that adds delay (instead of tc/root). A fixed one-way delay in each direction.
+Usage: delay_proxy.py <listen-port> <target-port> <one-way-ms>
 """
 import asyncio, sys
 lport, tport, delay = int(sys.argv[1]), int(sys.argv[2]), float(sys.argv[3]) / 1000
@@ -27,12 +27,12 @@ async def pipe(r, w):
 
 async def handle(cr, cw):
     sr, sw = await asyncio.open_connection("127.0.0.1", tport)
-    await asyncio.sleep(delay * 2)  # TCP el sıkışmasının bir RTT'si
+    await asyncio.sleep(delay * 2)  # one RTT of the TCP handshake
     await asyncio.gather(pipe(cr, sw), pipe(sr, cw), return_exceptions=True)
 
 async def main():
     srv = await asyncio.start_server(handle, "127.0.0.1", lport)
-    print("hazır", flush=True)
+    print("ready", flush=True)
     async with srv:
         await srv.serve_forever()
 asyncio.run(main())

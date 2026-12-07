@@ -1,6 +1,6 @@
 #!/bin/sh
-# A/B (ABAB): büyük çıktıda (seq 1 N) bellek tepe/kalıcı değeri, baz ve yamalı ikili dönüşümlü. Kilit altında çağrılır.
-# Kullanım: ab-big.sh <baz_ikili> <yamalı_ikili> <çıktı_klasörü> [N] [tekrar]
+# A/B (ABAB): peak/retained memory on large output (seq 1 N), base and patched binaries interleaved. Called under a lock.
+# Usage: ab-big.sh <base_binary> <patched_binary> <out_dir> [N] [reps]
 set -eu
 base=$1 patch=$2 out=$3 n=${4:-5000000} rep=${5:-2}
 here=$(dirname "$0")

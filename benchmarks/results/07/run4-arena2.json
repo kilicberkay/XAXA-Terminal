@@ -12,7 +12,7 @@
  "phases": {
   "lockScreenMs": 572,
   "fresh": {
-   "label": "fresh (kasa oluşturuldu, sekme yok)",
+   "label": "fresh (vault created, no tabs)",
    "t": 1796579194300,
    "total": {
     "n": 3,
@@ -230,7 +230,7 @@
    ]
   },
   "oneTab": {
-   "label": "bir yerel sekme açık",
+   "label": "one local tab open",
    "t": 1796579203858,
    "total": {
     "n": 4,
@@ -1077,7 +1077,7 @@
     ]
    },
    "afterClose": {
-    "label": "big: sekme kapandı +10s",
+    "label": "big: tab closed +10s",
     "t": 1796579248739,
     "total": {
      "n": 3,
@@ -1324,7 +1324,7 @@
     "appFds": 56
    },
    {
-    "label": "bigRepeat 1 açık",
+    "label": "bigRepeat 1 open",
     "n": 4,
     "pssKb": 835370,
     "ussKb": 741376,
@@ -1341,7 +1341,7 @@
     "appFds": 60
    },
    {
-    "label": "bigRepeat 1 kapalı",
+    "label": "bigRepeat 1 closed",
     "n": 3,
     "pssKb": 816052,
     "ussKb": 722616,
@@ -1358,7 +1358,7 @@
     "appFds": 57
    },
    {
-    "label": "bigRepeat 2 açık",
+    "label": "bigRepeat 2 open",
     "n": 4,
     "pssKb": 855183,
     "ussKb": 761320,
@@ -1375,7 +1375,7 @@
     "appFds": 60
    },
    {
-    "label": "bigRepeat 2 kapalı",
+    "label": "bigRepeat 2 closed",
     "n": 3,
     "pssKb": 821367,
     "ussKb": 728796,
@@ -1392,7 +1392,7 @@
     "appFds": 57
    },
    {
-    "label": "bigRepeat 3 açık",
+    "label": "bigRepeat 3 open",
     "n": 4,
     "pssKb": 857027,
     "ussKb": 764364,
@@ -1409,7 +1409,7 @@
     "appFds": 60
    },
    {
-    "label": "bigRepeat 3 kapalı",
+    "label": "bigRepeat 3 closed",
     "n": 3,
     "pssKb": 826057,
     "ussKb": 733464,

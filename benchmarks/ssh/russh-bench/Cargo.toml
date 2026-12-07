@@ -1,5 +1,5 @@
-# XAXA'nın russh istemci yolunun kopyası (ssh.rs: Hop::connect Config'i + shell_reader tamponlaması).
-# Sürümler src-tauri/Cargo.lock'tan kopyalanır; profil src-tauri/Cargo.toml [profile.release] ile aynıdır.
+# A copy of XAXA's russh client path (ssh.rs: the Hop::connect Config + shell_reader buffering).
+# Versions are copied from src-tauri/Cargo.lock; the profile is the same as src-tauri/Cargo.toml [profile.release].
 [package]
 name = "russh-bench"
 version = "0.0.0"
