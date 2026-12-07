@@ -101,5 +101,15 @@
   "profile.anonymousPlaceholder": "anonymous",
   "profile.unencryptedWarning": "Protocolo sin cifrar: las credenciales y los datos se envían en texto plano.",
   "profile.noGroup": "Sin grupo",
-  "profile.createGroup": "Crear grupo \"{name}\""
+  "profile.createGroup": "Crear grupo \"{name}\"",
+  "profile.totpSecret": "Secreto de doble factor (TOTP)",
+  "profile.totpHelp": "Secreto Base32 o URI otpauth://. Se guarda cifrado en la bóveda; el código actual se rellena cuando el servidor pide un código de verificación.",
+  "profile.totpReplaceHelp": "Hay un secreto guardado. Introduce uno nuevo para reemplazarlo.",
+  "profile.hasTotp": "Secreto TOTP guardado en la bóveda",
+  "profile.clearTotp": "Eliminar secreto TOTP",
+  "profile.clearTotpConfirm": "¿Eliminar el secreto TOTP?",
+  "profile.totpCleared": "Secreto TOTP eliminado",
+  "profile.totpRemaining": "quedan {seconds} s",
+  "profile.copyTotp": "Copiar código",
+  "profile.totpCopied": "Código copiado"
 }

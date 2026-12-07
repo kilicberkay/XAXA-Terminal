@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { api } from "../lib/api";
   import { answer, app, prompt } from "../lib/app.svelte";
   import { rich, t, type Segment } from "../lib/i18n.svelte";
   import { errorText, toast } from "../lib/toast.svelte";
@@ -52,6 +53,21 @@
   }
 
   const codeLike = (text: string): boolean => /code|kod|otp|token|verification|doğrulama|pin/i.test(text);
+
+  /** Fills the first code-like field (else the first field) with the profile's current TOTP code */
+  async function fillTotp(profileId: string, prompts: { text: string }[]): Promise<void> {
+    try {
+      const { code } = await api.totpCode(profileId);
+      const i = Math.max(0, prompts.findIndex((q) => codeLike(q.text)));
+      const input = document.getElementById(`interactive-${i}`) as HTMLInputElement | null;
+      if (!input) return;
+      input.value = code;
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      input.focus();
+    } catch (e) {
+      toast(errorText(e), "error");
+    }
+  }
 
   function reset(): void {
     secret = "";
@@ -211,6 +227,10 @@
               />
             {/if}
           {/each}
+          {#if p.totpProfileId && p.prompts.length}
+            {@const id = p.totpProfileId}
+            <button type="button" class="btn btn-sm" onclick={() => fillTotp(id, p.prompts)}>{t("connect.fillTotp")}</button>
+          {/if}
         </form>
         {#snippet footer()}
           <button type="button" class="btn" onclick={() => answer(p, null)}>{t("common.cancel")}</button>

@@ -27,5 +27,6 @@
   "connect.copyFingerprint": "Fingerabdruck kopieren",
   "connect.tlsCertTitle": "Nicht vertrauenswürdiges TLS-Zertifikat",
   "connect.tlsCertBody": "Das TLS-Zertifikat für {host} konnte nicht überprüft werden (selbstsigniert oder ungültig). Trotzdem verbinden?",
-  "connect.tlsCertAccept": "Vertrauen und verbinden"
+  "connect.tlsCertAccept": "Vertrauen und verbinden",
+  "connect.fillTotp": "TOTP-Code einfügen"
 }

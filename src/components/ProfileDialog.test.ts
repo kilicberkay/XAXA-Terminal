@@ -877,3 +877,87 @@ describe("ProfileDialog — color, favorite, startup command, tunnels, key gener
   });
 });
 
+describe("ProfileDialog — TOTP secret", () => {
+  const SECRET = "JBSWY3DPEHPK3PXP";
+  const configured = prof({ id: "p1", hasTotp: true });
+
+  it("an entered secret is set after the profile is saved; an empty field sets nothing", async () => {
+    render(ProfileDialog, { profile: null, onclose: vi.fn() });
+    await fillValid();
+    expect(screen.queryByText("TOTP secret saved in vault")).toBeNull();
+    expect(screen.getByText(/Base32 secret or otpauth:\/\/ URI/)).toBeTruthy();
+    await type("Two-factor (TOTP) secret", SECRET);
+    await submit();
+    expect(api.argsOf("totp_set")).toEqual([{ profileId: "new-id", secret: SECRET }]);
+    expect(api.called("totp_clear")).toBe(false);
+
+    clearMocks();
+    api = mockApi({ profile_save: () => savedProfile, profiles_list: () => [savedProfile] });
+    render(ProfileDialog, { profile: null, onclose: vi.fn() });
+    await type("Name", "Web");
+    await type("Host", "web.example.com");
+    await type("Username", "deploy");
+    await submit();
+    expect(api.called("profile_save")).toBe(true);
+    expect(api.called("totp_set")).toBe(false);
+  });
+
+  it("an invalid secret keeps the dialog open with the error", async () => {
+    api = mockApi({
+      profile_save: () => savedProfile,
+      totp_set: () => {
+        throw "err.totp.invalidSecret";
+      },
+    });
+    render(ProfileDialog, { profile: null, onclose: vi.fn() });
+    await fillValid();
+    await type("Two-factor (TOTP) secret", "not-a-secret");
+    await submit();
+    expect(dialogOpen()).toBe(true);
+    expect(screen.getByRole("alert").textContent).toContain("Invalid TOTP secret");
+  });
+
+  it("configured: the secret is not shown; the live code and seconds left are shown and can be copied", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    api = mockApi({ totp_code: () => ({ code: "287082", remainingSecs: 17 }) });
+    render(ProfileDialog, { profile: configured, onclose: vi.fn() });
+    await flush();
+    expect(screen.getByText("TOTP secret saved in vault")).toBeTruthy();
+    expect(field("Two-factor (TOTP) secret").value).toBe("");
+    expect(screen.getByText("A secret is saved. Enter a new one to replace it.")).toBeTruthy();
+    expect(api.argsOf("totp_code")[0]).toEqual({ profileId: "p1" });
+    expect(screen.getByText("287082")).toBeTruthy();
+    expect(screen.getByText(/17 s left/)).toBeTruthy();
+    await fireEvent.click(btn("Copy code"));
+    await flush();
+    expect(writeText).toHaveBeenCalledExactlyOnceWith("287082");
+    Reflect.deleteProperty(navigator, "clipboard");
+    expectAccessibleNames(document.body);
+  });
+
+  it("2-step remove calls totp_clear, removes the badge and the code", async () => {
+    api = mockApi({ totp_code: () => ({ code: "287082", remainingSecs: 17 }), profiles_list: () => [] });
+    render(ProfileDialog, { profile: configured, onclose: vi.fn() });
+    await flush();
+    await fireEvent.click(btn("Delete TOTP secret"));
+    expect(api.called("totp_clear")).toBe(false);
+    await fireEvent.click(btn("Delete"));
+    await flush();
+    expect(api.argsOf("totp_clear")).toEqual([{ profileId: "p1" }]);
+    expect(screen.queryByText("TOTP secret saved in vault")).toBeNull();
+    expect(screen.queryByText("287082")).toBeNull();
+    expect(toasts.map((t) => t.message)).toContain("TOTP secret deleted");
+  });
+
+  it("only SSH profiles have the field; saving as another protocol removes a saved secret", async () => {
+    savedProfile = prof({ id: "f1", protocol: "ftp", port: 21, hasTotp: true });
+    api = mockApi({ profile_save: () => savedProfile, profiles_list: () => [savedProfile] });
+    render(ProfileDialog, { profile: savedProfile, onclose: vi.fn() });
+    expect(screen.queryByLabelText("Two-factor (TOTP) secret")).toBeNull();
+    await submit();
+    expect(api.argsOf("totp_clear")).toEqual([{ profileId: "f1" }]);
+    expect(api.called("totp_code")).toBe(false);
+  });
+});
+

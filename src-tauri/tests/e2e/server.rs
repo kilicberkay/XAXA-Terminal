@@ -38,6 +38,10 @@ pub struct Opts {
     pub otp: bool,
     /// After the key is accepted, a code is also requested via keyboard-interactive (partial success).
     pub key_then_otp: bool,
+    /// The code round expects the current TOTP code of this Base32 secret instead of `OTP`.
+    pub totp_secret: Option<&'static str>,
+    /// A wrong code is asked again (PAM retry) instead of ending keyboard-interactive.
+    pub code_retry: bool,
     /// After the key is accepted, a password is also requested (partial success the client does not support).
     pub key_then_password: bool,
     pub reject_shell: bool,
@@ -209,6 +213,22 @@ fn partial(prompt: &'static str) -> Auth {
     }
 }
 
+impl Conn {
+    fn code_ok(&self, answer: &[u8]) -> bool {
+        let Some(secret) = self.opts.totp_secret else {
+            return answer == OTP.as_bytes();
+        };
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        // Like real servers, the previous 30 s window is accepted too (the client may generate just before a boundary).
+        [now, now - 30]
+            .iter()
+            .any(|&t| crate::totp::generate_at(secret, t).unwrap().code.as_bytes() == answer)
+    }
+}
+
 impl server::Handler for Conn {
     type Error = russh::Error;
 
@@ -264,7 +284,8 @@ impl server::Handler for Conn {
             (0, None) if self.key_ok && self.opts.key_then_otp => (2, partial(CODE_PROMPT)),
             (0, None) if self.opts.otp => (1, partial(PASSWORD_PROMPT)),
             (1, Some(a)) if a == self.opts.password.as_bytes() => (2, partial(CODE_PROMPT)),
-            (2, Some(a)) if a == OTP.as_bytes() => (0, Auth::Accept),
+            (2, Some(a)) if self.code_ok(&a) => (0, Auth::Accept),
+            (2, Some(_)) if self.opts.code_retry => (2, partial(CODE_PROMPT)),
             _ => (0, Auth::reject()),
         };
         self.ki_step = step;
