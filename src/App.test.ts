@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render } from "@testing-library/svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearMocks, flush, mockApi } from "./components/test-utils";
 
-// jsdom matchMedia sağlamıyor; settings.svelte modül yüklenirken çağırıyor
+// jsdom does not provide matchMedia; settings.svelte calls it while the module loads
 vi.hoisted(() => {
   window.matchMedia ??= ((query: string) => ({
     matches: false,
@@ -16,7 +16,7 @@ vi.hoisted(() => {
   })) as typeof window.matchMedia;
 });
 
-// Kısayolların çağırdığı eylemler izlenir; durum (app) gerçek kalır.
+// Actions called by shortcuts are spied on; state (app) stays real.
 vi.mock("./lib/app.svelte", async (orig) => {
   const m = await orig<typeof import("./lib/app.svelte")>();
   return {
@@ -34,7 +34,7 @@ vi.mock("./lib/app.svelte", async (orig) => {
   };
 });
 
-// Olay dinleyicilerinin kurulup kaldırıldığı izlenir.
+// Tracks event listeners being set up and removed.
 const unlisten = vi.hoisted(() => ({ count: 0 }));
 vi.mock("./lib/api", async (orig) => {
   const m = await orig<typeof import("./lib/api")>();
@@ -80,7 +80,7 @@ afterEach(() => {
 });
 
 describe("App", () => {
-  it("açılışta kasa durumu ve kabuklar yüklenir, olay dinleyicileri kurulur ve kapanışta kaldırılır", async () => {
+  it("on startup loads vault status and shells, sets up event listeners and removes them on unmount", async () => {
     const { unmount } = render(App);
     await flush();
     expect(appMod.initVault).toHaveBeenCalledOnce();
@@ -94,7 +94,7 @@ describe("App", () => {
     expect(unlisten.count).toBe(4);
   });
 
-  it("bileşen dinleyiciler kurulmadan kaldırılırsa geç çözülen dinleyiciler hemen temizlenir", async () => {
+  it("if the component unmounts before listeners are set up, late-resolving listeners are cleaned up at once", async () => {
     let resolveTerm!: (fn: () => void) => void;
     const lateUnlisten = vi.fn();
     vi.mocked(apiMod.onTermExit).mockImplementationOnce(
@@ -107,9 +107,9 @@ describe("App", () => {
     expect(lateUnlisten).toHaveBeenCalledOnce();
   });
 
-  it("bir olay dinleyicisi başarısız olsa da diğerleri kurulup kapanışta temizlenir", async () => {
+  it("even if one event listener fails, the others are set up and cleaned up on unmount", async () => {
     const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
-    vi.mocked(apiMod.onSshClosed).mockRejectedValueOnce(new Error("dinlenemedi"));
+    vi.mocked(apiMod.onSshClosed).mockRejectedValueOnce(new Error("listen failed"));
     const { unmount } = render(App);
     await flush();
     unlisten.count = 0;
@@ -118,7 +118,7 @@ describe("App", () => {
     errSpy.mockRestore();
   });
 
-  it("uygulama kısayolları doğru eylemi çağırır ve olayı tüketir", async () => {
+  it("app shortcuts call the right action and consume the event", async () => {
     render(App);
     await flush();
     expect(key({ key: "Tab", ctrlKey: true }).defaultPrevented).toBe(true);
@@ -131,7 +131,7 @@ describe("App", () => {
     expect(appMod.lockVault).toHaveBeenCalledOnce();
   });
 
-  it("WebView sağ tık menüsü yalnızca metin alanlarında açılır", async () => {
+  it("the WebView context menu opens only in text fields", async () => {
     render(App);
     await flush();
     const menu = (el: Element) => {
@@ -150,7 +150,7 @@ describe("App", () => {
     term.remove();
   });
 
-  it("modal açıkken uygulama kısayolları arkada çalışmaz; tarayıcı kısayolları yine engellenir, kilit çalışır", async () => {
+  it("while a modal is open app shortcuts don't run behind it; browser shortcuts are still blocked, lock works", async () => {
     render(App);
     await flush();
     const dlg = document.createElement("dialog");
@@ -171,7 +171,7 @@ describe("App", () => {
     }
   });
 
-  it("sekme yokken Ctrl+Shift+W / D bir şey yapmaz", async () => {
+  it("Ctrl+Shift+W / D do nothing without tabs", async () => {
     render(App);
     await flush();
     key({ key: "W", code: "KeyW", ctrlKey: true, shiftKey: true });
@@ -180,7 +180,7 @@ describe("App", () => {
     expect(appMod.splitPane).not.toHaveBeenCalled();
   });
 
-  it("Ctrl+B terminal dışında kenar çubuğunu değiştirir; terminal içinde yalnızca Ctrl+Shift+B", async () => {
+  it("Ctrl+B toggles the sidebar outside the terminal; inside the terminal only Ctrl+Shift+B", async () => {
     render(App);
     await flush();
     key({ key: "b", code: "KeyB", ctrlKey: true });
@@ -199,7 +199,7 @@ describe("App", () => {
     xterm.remove();
   });
 
-  it("terminale ait kısayollar (Ctrl+C, Alt/Meta kombinasyonları) yakalanmaz", async () => {
+  it("terminal shortcuts (Ctrl+C, Alt/Meta combos) are not captured", async () => {
     render(App);
     await flush();
     expect(key({ key: "c", code: "KeyC", ctrlKey: true }).defaultPrevented).toBe(false);
@@ -209,7 +209,7 @@ describe("App", () => {
     expect(appMod.cycleTab).not.toHaveBeenCalled();
   });
 
-  it("kilitliyken kısayollar çalışmaz, uygulama gizli ve etkisizdir, kilit ekranı görünür", async () => {
+  it("while locked shortcuts don't work, the app is hidden and inert, the lock screen is visible", async () => {
     app.vault = "locked";
     const { container } = render(App);
     await flush();
@@ -221,7 +221,7 @@ describe("App", () => {
     expect(document.querySelector("input[type=password]")).not.toBeNull();
   });
 
-  it("boşta kalınca otomatik kilitlenir; etkinlik süreyi sıfırlar; 0 dakika kapalıdır", async () => {
+  it("locks automatically when idle; activity resets the timer; 0 minutes is off", async () => {
     vi.useFakeTimers();
     settings.autoLockMinutes = 1;
     render(App);
@@ -238,7 +238,7 @@ describe("App", () => {
     expect(appMod.lockVault).not.toHaveBeenCalled();
   });
 
-  it("ekran görüntüsü koruması ayarı arka uca iletilir; açılamazsa hata bildirilir", async () => {
+  it("the screenshot protection setting is passed to the backend; an error is reported if it can't be enabled", async () => {
     settings.contentProtection = true;
     render(App);
     await flush();
@@ -247,18 +247,18 @@ describe("App", () => {
     clearMocks();
     mockApi({
       set_content_protection: () => {
-        throw "desteklenmiyor";
+        throw "unsupported";
       },
     });
     settings.contentProtection = false;
     await flush();
-    expect(toasts.some((t) => t.message.includes("koruması"))).toBe(false);
+    expect(toasts.some((t) => t.message.includes("protection"))).toBe(false);
     settings.contentProtection = true;
     await flush();
-    expect(toasts.some((t) => t.kind === "error" && t.message.includes("desteklenmiyor"))).toBe(true);
+    expect(toasts.some((t) => t.kind === "error" && t.message.includes("unsupported"))).toBe(true);
   });
 
-  it("terminal dışında Ctrl+S, Ctrl+P, Ctrl+R ve F5 tarayıcı kısayolları engellenir; terminal içinde engellenmez", async () => {
+  it("outside the terminal Ctrl+S, Ctrl+P, Ctrl+R and F5 browser shortcuts are blocked; inside the terminal they are not", async () => {
     render(App);
     await flush();
     expect(key({ key: "s", code: "KeyS", ctrlKey: true }).defaultPrevented).toBe(true);
@@ -277,7 +277,7 @@ describe("App", () => {
     xterm.remove();
   });
 
-  it("macOS Cmd desteği, Ctrl+, ayarlar, Ctrl+1..9 sekme geçişi ve yazı tipi boyutu kısayolları çalışır", async () => {
+  it("macOS Cmd support, Ctrl+, settings, Ctrl+1..9 tab switching and font size shortcuts work", async () => {
     app.tabs = [
       { id: "t1", kind: "local", title: "one", shell: null, req: null, connId: null, connecting: false, panes: [], layout: { cols: 1, rows: 1 }, focusedPane: "", sidePanel: true, follow: true, offerSave: false, reconnect: null },
       { id: "t2", kind: "local", title: "two", shell: null, req: null, connId: null, connecting: false, panes: [], layout: { cols: 1, rows: 1 }, focusedPane: "", sidePanel: true, follow: true, offerSave: false, reconnect: null },
@@ -291,17 +291,17 @@ describe("App", () => {
     key({ key: "T", code: "KeyT", metaKey: true, shiftKey: true });
     expect(appMod.openLocal).toHaveBeenCalledWith(null);
 
-    // Ctrl+, -> ayarlar
+    // Ctrl+, -> settings
     key({ key: ",", code: "Comma", ctrlKey: true });
     expect(app.settingsOpen).toBe(true);
 
-    // Ctrl+2 -> 2. sekme
+    // Ctrl+2 -> 2nd tab
     key({ key: "2", code: "Digit2", ctrlKey: true });
     expect(app.activeId).toBe("t2");
     key({ key: "9", code: "Digit9", ctrlKey: true });
     expect(app.activeId).toBe("t2");
 
-    // Yazı tipi boyutu (+1, -1, sıfırla, 10..36 aralığı; Ctrl++ de büyütür)
+    // Font size (+1, -1, reset, 10..36 range; Ctrl++ zooms in too)
     settings.fontSize = 35;
     key({ key: "=", code: "Equal", ctrlKey: true });
     expect(settings.fontSize).toBe(36);
@@ -313,7 +313,7 @@ describe("App", () => {
     expect(settings.fontSize).toBe(13);
   });
 
-  it("Ctrl+Shift+W birden fazla bölme varsa önce odaklı bölmeyi kapatır; Ctrl+Alt+Ok bölmeler arası geçer", async () => {
+  it("Ctrl+Shift+W closes the focused pane first if there are several; Ctrl+Alt+Arrow moves between panes", async () => {
     const p1 = { id: "p1", key: 0, termId: null, exited: false, exitCode: null, joined: true, cwd: null, logging: false, searchSeq: 0 };
     const p2 = { id: "p2", key: 0, termId: null, exited: false, exitCode: null, joined: true, cwd: null, logging: false, searchSeq: 0 };
     const tab = {
@@ -345,12 +345,12 @@ describe("App", () => {
       dialog.remove();
     }
 
-    // Onay (ayar açıksa) ve son bölmede sekmeyi kapatma requestClosePane'de
+    // Confirmation (if enabled) and closing the tab on the last pane are in requestClosePane
     key({ key: "W", code: "KeyW", ctrlKey: true, shiftKey: true });
     expect(appMod.requestClosePane).toHaveBeenCalledWith(app.tabs[0], "p2");
   });
 
-  it("terminalde Ctrl+1..9 kabuğa kalır, Ctrl+Alt+1..9 sekme değiştirir; AltGr karakteri terminale gider", async () => {
+  it("in the terminal Ctrl+1..9 stay with the shell, Ctrl+Alt+1..9 switch tabs; an AltGr character goes to the terminal", async () => {
     app.tabs = [
       { id: "t1", kind: "local", title: "one", shell: null, req: null, connId: null, connecting: false, panes: [], layout: { cols: 1, rows: 1 }, focusedPane: "", sidePanel: true, follow: true, offerSave: false, reconnect: null },
       { id: "t2", kind: "local", title: "two", shell: null, req: null, connId: null, connecting: false, panes: [], layout: { cols: 1, rows: 1 }, focusedPane: "", sidePanel: true, follow: true, offerSave: false, reconnect: null },
@@ -367,7 +367,7 @@ describe("App", () => {
     try {
       expect(key({ key: "2", code: "Digit2", ctrlKey: true }, inner).defaultPrevented).toBe(false);
       expect(app.activeId).toBe("t1");
-      // Türkçe Q'da AltGr+7 = "{" (Ctrl+Alt olarak gelir)
+      // On Turkish Q, AltGr+7 = "{" (arrives as Ctrl+Alt)
       expect(key({ key: "{", code: "Digit7", ctrlKey: true, altKey: true }, inner).defaultPrevented).toBe(false);
       expect(key({ key: "2", code: "Digit2", ctrlKey: true, altKey: true }, inner).defaultPrevented).toBe(true);
       expect(app.activeId).toBe("t2");
@@ -376,7 +376,7 @@ describe("App", () => {
     }
   });
 
-  it("özel kısayol varsayılanın yerine geçer; kısayol kaydedilirken uygulama kısayolu çalışmaz", async () => {
+  it("a custom shortcut replaces the default; app shortcuts don't run while a shortcut is being recorded", async () => {
     settings.shortcuts = { newTab: "Ctrl+Shift+N" };
     try {
       render(App);
@@ -397,7 +397,7 @@ describe("App", () => {
     }
   });
 
-  it("Ctrl+K ve Ctrl+Shift+P komut paletini açıp kapatır; arama ve klavye ile komut çalıştırır", async () => {
+  it("Ctrl+K and Ctrl+Shift+P open and close the command palette; search and keyboard run a command", async () => {
     render(App);
     await flush();
     expect(document.querySelector('[role="combobox"]')).toBeNull();
@@ -408,14 +408,14 @@ describe("App", () => {
     expect(input).not.toBeNull();
     expect(document.querySelector('[role="listbox"]')).not.toBeNull();
 
-    await fireEvent.input(input, { target: { value: "Yeni yerel" } });
+    await fireEvent.input(input, { target: { value: "New local" } });
     await flush();
     await fireEvent.keyDown(input, { key: "Enter" });
     await flush();
     expect(appMod.openLocal).toHaveBeenCalledWith(null);
     expect(document.querySelector('[role="combobox"]')).toBeNull();
 
-    // Terminal içinde Ctrl+Shift+P yine paleti açar
+    // Ctrl+Shift+P opens the palette inside the terminal too
     const xterm = document.createElement("div");
     xterm.className = "xterm";
     const inner = document.createElement("textarea");

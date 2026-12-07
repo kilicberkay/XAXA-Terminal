@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { cdLine, OSC7_HOOK, parseOsc7, unsafeForTerminal } from "./shell";
 
 describe("parseOsc7", () => {
-  it("temel yollar, yüzde kodlaması ve geçersiz girdiler", () => {
+  it("basic paths, percent-encoding and invalid input", () => {
     expect(parseOsc7("file://web1/var/www/htdocs")).toBe("/var/www/htdocs");
     expect(parseOsc7("file:///tmp")).toBe("/tmp");
     expect(parseOsc7("file://h/d/a%20b%25c/ü'q")).toBe("/d/a b%c/ü'q");
@@ -13,31 +13,31 @@ describe("parseOsc7", () => {
     expect(parseOsc7("")).toBeNull();
   });
 
-  it("ana makine adı yok sayılır (uzak kabuğun HOSTNAME'i bağlantı adından farklı olabilir)", () => {
-    expect(parseOsc7("file://baska-makine.local/srv/app")).toBe("/srv/app");
+  it("host name is ignored (the remote shell's HOSTNAME may differ from the connection name)", () => {
+    expect(parseOsc7("file://other-host.example/srv/app")).toBe("/srv/app");
     expect(parseOsc7("file://[::1]/x")).toBe("/x");
   });
 
-  it("yüzde kodlaması: UTF-8 çok baytlı, büyük/küçük harf, kancanın kodladığı karakterler", () => {
+  it("percent-encoding: UTF-8 multibyte, upper/lower case, characters the hook encodes", () => {
     expect(parseOsc7("file://h/%C3%BC%c3%a7")).toBe("/üç");
     expect(parseOsc7("file://h/a%20b%25%09c")).toBe("/a b%\tc");
     expect(parseOsc7("file://h/%2F")).toBe("//");
   });
 
-  it("geçersiz kodlama ham döner", () => {
+  it("invalid encoding returns raw", () => {
     expect(parseOsc7("file://h/%E0%A4%A")).toBe("/%E0%A4%A");
     expect(parseOsc7("file://h/%ZZ")).toBe("/%ZZ");
   });
 
-  it("Windows yolu: sürücü harfi kök altında gelir", () => {
-    expect(parseOsc7("file:///C:/Users/Ali%20Veli")).toBe("/C:/Users/Ali Veli");
+  it("Windows path: drive letter comes under the root", () => {
+    expect(parseOsc7("file:///C:/Users/Alice%20Smith")).toBe("/C:/Users/Alice Smith");
   });
 
-  it("satır sonu içeren yol tek parça yakalanır", () => {
+  it("a path containing a newline is captured whole", () => {
     expect(parseOsc7("file://h/a\nb")).toBe("/a\nb");
   });
 
-  it("file şeması büyük/küçük harf duyarlı, önek şart", () => {
+  it("file scheme is case-sensitive, prefix required", () => {
     expect(parseOsc7("FILE://h/x")).toBeNull();
     expect(parseOsc7(" file://h/x")).toBeNull();
     expect(parseOsc7("file:/x")).toBeNull();
@@ -45,18 +45,18 @@ describe("parseOsc7", () => {
 });
 
 describe("cdLine / unsafeForTerminal", () => {
-  it("temel yollar ve tek tırnak kaçışı", () => {
+  it("basic paths and single-quote escaping", () => {
     expect(cdLine("/var/www")).toBe(" cd -- '/var/www'\r");
     expect(cdLine("/a b/it's")).toBe(" cd -- '/a b/it'\\''s'\r");
   });
 
-  it("kabuk açılımı tek tırnakta etkisiz kalır", () => {
+  it("shell expansion has no effect inside single quotes", () => {
     expect(cdLine("/$(rm -rf ~)/`x`/$HOME")).toBe(" cd -- '/$(rm -rf ~)/`x`/$HOME'\r");
     expect(cdLine("-rf")).toBe(" cd -- '-rf'\r");
     expect(cdLine("''")).toBe(" cd -- ''\\'''\\'''\r");
   });
 
-  it("kontrol karakterleri, ters eğik çizgi (fish) ve ünlem (csh/tcsh) güvensiz; normal POSIX yolları güvenli", () => {
+  it("control characters, backslash (fish) and exclamation mark (csh/tcsh) are unsafe; normal POSIX paths are safe", () => {
     expect(unsafeForTerminal("/a b/ü")).toBe(false);
     expect(unsafeForTerminal("/a\nb")).toBe(true);
     expect(unsafeForTerminal("/a\x15b")).toBe(true);
@@ -71,7 +71,7 @@ describe("cdLine / unsafeForTerminal", () => {
     expect(unsafeForTerminal("/a\x80")).toBe(false);
   });
 
-  it("OSC7_HOOK tek satır, boşlukla başlar, CR ile biter, çıkış kodunu korur ve iki kez kurulmaz", () => {
+  it("OSC7_HOOK is one line, starts with a space, ends with CR, preserves the exit code and does not install twice", () => {
     expect(OSC7_HOOK.startsWith(" ")).toBe(true);
     expect(OSC7_HOOK.endsWith("\r")).toBe(true);
     expect(/[\n\r]/.test(OSC7_HOOK.slice(0, -1))).toBe(false);

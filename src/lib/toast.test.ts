@@ -8,24 +8,24 @@ beforeEach(() => {
 afterEach(() => vi.useRealTimers());
 
 describe("toast", () => {
-  it("bildirimi listeye ekler", () => {
-    toast("merhaba", "error");
-    expect(toasts.at(-1)).toMatchObject({ message: "merhaba", kind: "error" });
+  it("adds the toast to the list", () => {
+    toast("hello", "error");
+    expect(toasts.at(-1)).toMatchObject({ message: "hello", kind: "error" });
   });
 
-  it("en fazla 5 bildirim tutulur; en eski düşer", () => {
+  it("keeps at most 5 toasts; the oldest drops", () => {
     for (let i = 1; i <= 7; i++) toast(`m${i}`);
     expect(toasts.map((t) => t.message)).toEqual(["m3", "m4", "m5", "m6", "m7"]);
   });
 
-  it("varsayılan tür info, kimlikler artan ve benzersiz", () => {
+  it("default kind is info, ids are increasing and unique", () => {
     toast("a");
     toast("b");
     expect(toasts.map((t) => t.kind)).toEqual(["info", "info"]);
     expect(toasts[1].id).toBeGreaterThan(toasts[0].id);
   });
 
-  it("info/success 3,5 sn, error 7 sn sonra kendiliğinden kapanır", () => {
+  it("info/success close by themselves after 3.5 s, error after 7 s", () => {
     toast("i", "info");
     toast("s", "success");
     toast("e", "error");
@@ -39,15 +39,15 @@ describe("toast", () => {
     expect(toasts).toHaveLength(0);
   });
 
-  it("özel süre kullanılır", () => {
-    toast("kısa", "success", 2000);
+  it("uses a custom duration", () => {
+    toast("short", "success", 2000);
     vi.advanceTimersByTime(1999);
     expect(toasts).toHaveLength(1);
     vi.advanceTimersByTime(1);
     expect(toasts).toHaveLength(0);
   });
 
-  it("dismiss yalnızca o bildirimi kapatır; bilinmeyen veya kapanmış kimlik etkisiz", () => {
+  it("dismiss closes only that toast; an unknown or closed id has no effect", () => {
     toast("a");
     toast("b");
     const [a, b] = toasts.map((t) => t.id);
@@ -56,15 +56,15 @@ describe("toast", () => {
     dismiss(a);
     dismiss(-1);
     expect(toasts.map((t) => t.id)).toEqual([b]);
-    // elle kapatılanın zamanlayıcısı sonradan başka bildirimi silmez
+    // the timer of a manually closed toast does not remove another one later
     vi.advanceTimersByTime(3499);
     expect(toasts.map((t) => t.id)).toEqual([b]);
   });
 
-  it("aynı etkin mesajı ve türü tekilleştirir ve zamanlayıcıyı sıfırlar", () => {
-    toast("Tekrar", "info", 2000);
+  it("deduplicates the same active message and kind and resets the timer", () => {
+    toast("Again", "info", 2000);
     vi.advanceTimersByTime(1500);
-    toast("Tekrar", "info", 2000);
+    toast("Again", "info", 2000);
     expect(toasts).toHaveLength(1);
     vi.advanceTimersByTime(1500);
     expect(toasts).toHaveLength(1);
@@ -72,8 +72,8 @@ describe("toast", () => {
     expect(toasts).toHaveLength(0);
   });
 
-  it("pauseToast ve resumeToast kalan süreyi koruyarak zamanlayıcıyı duraklatır", () => {
-    toast("Bekle", "info", 2000);
+  it("pauseToast and resumeToast pause the timer keeping the remaining time", () => {
+    toast("Wait", "info", 2000);
     const id = toasts[0].id;
     vi.advanceTimersByTime(1200);
     pauseToast(id);
@@ -88,9 +88,9 @@ describe("toast", () => {
 });
 
 describe("errorText", () => {
-  it("string, Error ve diğer değerleri metne çevirir", () => {
-    expect(errorText("Rust hatası")).toBe("Rust hatası");
-    expect(errorText(new Error("bozuk"))).toBe("bozuk");
+  it("turns strings, Errors and other values into text", () => {
+    expect(errorText("Rust error")).toBe("Rust error");
+    expect(errorText(new Error("broken"))).toBe("broken");
     expect(errorText(42)).toBe("42");
     expect(errorText(null)).toBe("null");
     expect(errorText(undefined)).toBe("undefined");
