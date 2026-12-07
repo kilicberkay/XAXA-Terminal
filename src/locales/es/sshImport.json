@@ -43,9 +43,13 @@
   "sshImport.emptyPutty": "Exporta las sesiones de PuTTY con: reg export HKCU\\Software\\SimonTatham\\PuTTY\\Sessions putty.reg, y luego elige el archivo.",
   "sshImport.pickPutty": "Elegir archivo .reg…",
   "sshImport.mobaMasterPassword": "Contraseña maestra de MobaXterm (opcional)",
-  "sshImport.mobaMasterPlaceholder": "Introdúcela para descifrar las contraseñas de MobaXterm.ini",
+  "sshImport.mobaMasterPlaceholder": "Introdúzcala para descifrar las contraseñas guardadas",
   "sshImport.decrypt": "Descifrar",
   "sshImport.sourceWinscp": "WinSCP",
   "sshImport.pickWinscp": "Elegir WinSCP.ini…",
-  "sshImport.emptyWinscp": "Elige un archivo WinSCP.ini para importar sesiones SSH, SFTP y FTP."
+  "sshImport.emptyWinscp": "Elige un archivo WinSCP.ini para importar sesiones SSH, SFTP y FTP.",
+  "sshImport.emptyMobaxtermScanned": "No se encontraron sesiones SSH/SFTP en esta fuente. En MobaXterm, use Sessions > Export para crear un archivo .mxtsessions y selecciónelo.",
+  "sshImport.mobaLegacyHint": "Las contraseñas solo se pueden descifrar con la contraseña maestra de MobaXterm. Sin ella, las sesiones se importan sin contraseñas.",
+  "sshImport.mobaNoPasswords": "No se pudo descifrar ninguna contraseña (contraseña maestra incorrecta o no hay contraseñas guardadas). Las sesiones pueden importarse sin contraseñas.",
+  "sshImport.usernameMissing": "Se requiere nombre de usuario: {count} sesiones"
 }
