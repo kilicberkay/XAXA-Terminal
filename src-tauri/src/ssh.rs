@@ -21,7 +21,7 @@ use tokio::net::TcpStream;
 use tokio::sync::{mpsc, oneshot};
 use zeroize::{Zeroize, Zeroizing};
 
-use crate::profiles::{self, AuthMethod, ProxyConfig, ProxyKind};
+use crate::profiles::{self, AuthMethod, Protocol, ProxyConfig, ProxyKind};
 use crate::term::{self, TermHandle, Terminals};
 use crate::types::CmdResult;
 use crate::{external_edit, forward, secrets, sftp, stats, vault};
@@ -40,6 +40,8 @@ const KEEPALIVE: Duration = Duration::from_secs(1);
 const PROBE_TIMEOUT: Duration = Duration::from_secs(10);
 #[cfg(test)]
 const PROBE_TIMEOUT: Duration = Duration::from_secs(2);
+/// Disconnect only queues a message, but the queue may be full when the network hangs.
+const DISCONNECT_TIMEOUT: Duration = Duration::from_secs(1);
 /// russh's default key exchange order plus ECDH-NIST, which OpenSSH also offers by default and network gear (Cisco,
 /// HP/Aruba) often needs; placed after curve25519 as in OpenSSH. SHA-1 key exchanges stay disabled.
 const KEX_ORDER: &[russh::kex::Name] = &[
@@ -222,12 +224,12 @@ impl SshState {
             return;
         }
         tauri::async_runtime::block_on(async {
-            let all = async {
-                for c in conns {
-                    c.disconnect().await;
-                }
-            };
-            let _ = tokio::time::timeout(Duration::from_secs(1), all).await;
+            // In parallel: one hung connection must not use up the others' time.
+            let mut all = tokio::task::JoinSet::new();
+            for c in conns {
+                all.spawn(c.disconnect());
+            }
+            let _ = tokio::time::timeout(DISCONNECT_TIMEOUT, all.join_all()).await;
         });
     }
 
@@ -739,21 +741,34 @@ async fn blocking<T: Send + 'static>(
         .map_err(|e| e.to_string())?
 }
 
-/// An error counts as "no saved secret".
-/// Security: a saved secret is returned only if it matches the profile's saved host/port/user triple
-/// (a compromised frontend must not send a saved password to another server). FTP uses this too.
+/// FTP's entry point: never returns an SSH profile's secret (it would go out in plain text over FTP).
+/// shortcut: ftp.rs does not pass its protocol yet, so an FTPS profile's secret is not kept out of plain FTP; switch the
+/// caller to `stored_secret_if(.., |p| p == req.protocol, ..)` then.
 pub(crate) async fn stored_secret(
     profile_id: &Option<String>,
     host: &str,
     port: u16,
     username: &str,
 ) -> Option<Zeroizing<String>> {
+    stored_secret_if(profile_id, |p| p != Protocol::Ssh, host, port, username).await
+}
+
+/// An error counts as "no saved secret".
+/// Security: a saved secret is returned only if it matches the profile's saved host/port/user triple and protocol
+/// (a compromised frontend must not send a saved password to another server or over another protocol).
+pub(crate) async fn stored_secret_if(
+    profile_id: &Option<String>,
+    protocol_ok: fn(Protocol) -> bool,
+    host: &str,
+    port: u16,
+    username: &str,
+) -> Option<Zeroizing<String>> {
     let id = profile_id.clone()?;
-    let host = host.to_lowercase();
+    let host = host.to_string();
     let username = username.to_string();
     blocking(move || {
         let p = profiles::get(&id)?;
-        if p.host.to_lowercase() != host || p.port != port || p.username != username {
+        if !secret_allowed(&p, protocol_ok, &host, port, &username) {
             return Ok(None);
         }
         secrets::get(&id)
@@ -761,6 +776,19 @@ pub(crate) async fn stored_secret(
     .await
     .ok()
     .flatten()
+}
+
+fn secret_allowed(
+    p: &profiles::ProfileInput,
+    protocol_ok: fn(Protocol) -> bool,
+    host: &str,
+    port: u16,
+    username: &str,
+) -> bool {
+    protocol_ok(p.protocol)
+        && p.host.to_lowercase() == host.to_lowercase()
+        && p.port == port
+        && p.username == username
 }
 
 fn looks_encrypted(text: &str, err: &russh::keys::Error) -> bool {
@@ -1076,6 +1104,11 @@ impl Hop {
         Ok(self)
     }
 
+    async fn stored_secret(&self) -> Option<Zeroizing<String>> {
+        let (id, host, user) = (&self.profile_id, &self.host, &self.username);
+        stored_secret_if(id, |p| p == Protocol::Ssh, host, self.port, user).await
+    }
+
     /// The secret and key are prepared before the network connection. Second value: only
     /// a secret that came with the request and was actually used (saved after a successful login).
     async fn creds(
@@ -1088,14 +1121,10 @@ impl Hop {
         match self.auth {
             AuthMethod::Password => match secret {
                 Some(s) => Ok((Creds::Password(s.clone()), Some(s))),
-                None => {
-                    match stored_secret(&self.profile_id, &self.host, self.port, &self.username)
-                        .await
-                    {
-                        Some(s) => Ok((Creds::Password(s), None)),
-                        None => Err(need("password")),
-                    }
-                }
+                None => match self.stored_secret().await {
+                    Some(s) => Ok((Creds::Password(s), None)),
+                    None => Err(need("password")),
+                },
             },
             AuthMethod::Key => {
                 let raw_path = self
@@ -1141,14 +1170,10 @@ impl Hop {
                         let from_req = secret.is_some();
                         let pass = match secret {
                             Some(s) => s,
-                            None => stored_secret(
-                                &self.profile_id,
-                                &self.host,
-                                self.port,
-                                &self.username,
-                            )
-                            .await
-                            .ok_or_else(|| need("passphrase"))?,
+                            None => self
+                                .stored_secret()
+                                .await
+                                .ok_or_else(|| need("passphrase"))?,
                         };
                         let text_for_pass = text.clone();
                         let pass_for_decode = pass.clone();
@@ -1222,18 +1247,7 @@ impl Hop {
                 .collect();
         }
         if !known_algos.is_empty() {
-            let mut ordered: Vec<russh::keys::Algorithm> = Vec::new();
-            for a in known_algos {
-                if !ordered.contains(&a) {
-                    ordered.push(a);
-                }
-            }
-            for a in preferred.key.iter() {
-                if !ordered.contains(a) {
-                    ordered.push(a.clone());
-                }
-            }
-            preferred.key = std::borrow::Cow::Owned(ordered);
+            preferred.key = std::borrow::Cow::Owned(host_key_order(known_algos, &preferred.key));
         }
         if compression {
             preferred.compression = std::borrow::Cow::Borrowed(&[
@@ -1576,6 +1590,37 @@ async fn connect(
     Ok(conn_id)
 }
 
+/// Known algorithms first, then the defaults. A stored RSA key parses as `ssh-rsa` (SHA-1); like OpenSSH, its
+/// SHA-2 signature variants go first (servers since OpenSSH 8.8 do not offer `ssh-rsa` at all).
+fn host_key_order(
+    known: Vec<russh::keys::Algorithm>,
+    defaults: &[russh::keys::Algorithm],
+) -> Vec<russh::keys::Algorithm> {
+    use russh::keys::Algorithm;
+    let mut ordered: Vec<Algorithm> = Vec::new();
+    let expanded = known.into_iter().flat_map(|a| {
+        if matches!(a, Algorithm::Rsa { .. }) {
+            vec![
+                Algorithm::Rsa {
+                    hash: Some(HashAlg::Sha512),
+                },
+                Algorithm::Rsa {
+                    hash: Some(HashAlg::Sha256),
+                },
+                Algorithm::Rsa { hash: None },
+            ]
+        } else {
+            vec![a]
+        }
+    });
+    for a in expanded.chain(defaults.iter().cloned()) {
+        if !ordered.contains(&a) {
+            ordered.push(a);
+        }
+    }
+    ordered
+}
+
 async fn rsa_hash(h: &SshHandle, key: &PublicKey) -> Option<HashAlg> {
     if !key.algorithm().is_rsa() {
         return None;
@@ -1903,7 +1948,7 @@ pub fn ssh_auth_cancel(state: State<'_, SshState>, pending_id: String) -> CmdRes
 #[tauri::command]
 pub async fn ssh_disconnect(app: AppHandle, conn_id: String) -> CmdResult<()> {
     if let Some(conn) = close_conn(&app, &conn_id, None) {
-        conn.disconnect().await;
+        let _ = tokio::time::timeout(DISCONNECT_TIMEOUT, conn.disconnect()).await;
     }
     Ok(())
 }
@@ -1912,7 +1957,9 @@ pub async fn ssh_disconnect(app: AppHandle, conn_id: String) -> CmdResult<()> {
 #[tauri::command]
 pub async fn ssh_probe(app: AppHandle, conn_id: String) -> CmdResult<()> {
     let handle = app.state::<SshState>().handle(&conn_id)?;
-    if let Ok(Ok(())) = tokio::time::timeout(PROBE_TIMEOUT, handle.send_ping()).await {
+    let ping = tokio::time::timeout(PROBE_TIMEOUT, handle.send_ping()).await;
+    // russh's send_ping also returns Ok when the session loop ended without answering (dropped reply channel).
+    if matches!(ping, Ok(Ok(()))) && !handle.is_closed() {
         return Ok(());
     }
     if let Some(conn) = close_conn(&app, &conn_id, Some("err.ssh.lost".into())) {
@@ -1971,7 +2018,11 @@ async fn shell_writer(
                 }
             }
             res = resize_rx.changed() => {
-                let dims = if res.is_ok() { *resize_rx.borrow_and_update() } else { None };
+                // Sender gone: the terminal entry was dropped (term::finished); an Err here would be ready on every poll.
+                if res.is_err() {
+                    break;
+                }
+                let dims = *resize_rx.borrow_and_update();
                 if let Some((c, r)) = dims {
                     let _ = w.window_change(c.into(), r.into(), 0, 0).await;
                 }
@@ -2226,6 +2277,52 @@ mod e2e;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn host_key_order_prefers_sha2_for_known_rsa() {
+        use russh::keys::{Algorithm, EcdsaCurve};
+        let defaults = russh::Preferred::default().key;
+        let rsa = |hash| Algorithm::Rsa { hash };
+        let ordered = host_key_order(vec![rsa(None), rsa(None)], &defaults);
+        assert_eq!(
+            ordered[..4],
+            [
+                rsa(Some(HashAlg::Sha512)),
+                rsa(Some(HashAlg::Sha256)),
+                rsa(None),
+                Algorithm::Ed25519
+            ]
+        );
+        assert_eq!(ordered.len(), defaults.len());
+        let ecdsa = Algorithm::Ecdsa {
+            curve: EcdsaCurve::NistP256,
+        };
+        let ordered = host_key_order(vec![ecdsa.clone()], &defaults);
+        assert_eq!(ordered[..2], [ecdsa, Algorithm::Ed25519]);
+        assert_eq!(ordered.len(), defaults.len());
+    }
+
+    #[test]
+    fn saved_secret_needs_matching_protocol_and_endpoint() {
+        let p: profiles::ProfileInput = serde_json::from_value(serde_json::json!({
+            "id": "6f1c5b0e-4a7d-4d1e-9a51-0c2b8f2c9a10", "name": "A", "group": null,
+            "host": "Example.com", "port": 22, "username": "alice", "auth": "password", "keyPath": null
+        }))
+        .unwrap();
+        let ssh: fn(Protocol) -> bool = |p| p == Protocol::Ssh;
+        let not_ssh: fn(Protocol) -> bool = |p| p != Protocol::Ssh;
+        assert!(secret_allowed(&p, ssh, "example.com", 22, "alice"));
+        assert!(!secret_allowed(&p, not_ssh, "example.com", 22, "alice"));
+        assert!(!secret_allowed(&p, ssh, "192.0.2.10", 22, "alice"));
+        assert!(!secret_allowed(&p, ssh, "example.com", 2222, "alice"));
+        assert!(!secret_allowed(&p, ssh, "example.com", 22, "bob"));
+        let ftp = profiles::ProfileInput {
+            protocol: Protocol::Ftp,
+            ..p
+        };
+        assert!(secret_allowed(&ftp, not_ssh, "example.com", 22, "alice"));
+        assert!(!secret_allowed(&ftp, ssh, "example.com", 22, "alice"));
+    }
 
     #[test]
     fn kex_order_adds_ecdh_nist_after_curve25519_without_sha1() {
