@@ -200,7 +200,8 @@ cd src-tauri && cargo clippy --all-targets && cargo test --lib
 | `Ctrl+Shift+T` | Open a new local terminal |
 | `Ctrl+Shift+W` | Close the focused pane (closes the tab when it is the last pane) |
 | `Ctrl+Tab` / `Ctrl+Shift+Tab` | Next / previous tab |
-| `Ctrl+1` – `Ctrl+9` | Switch to tab 1–9 |
+| `Ctrl+1` – `Ctrl+9` | Switch to tab 1–9 (outside the terminal) |
+| `Ctrl+Alt+1` – `Ctrl+Alt+9` | Switch to tab 1–9 (also inside the terminal) |
 | `Ctrl+Shift+D` | Split active terminal pane |
 | `Ctrl+Shift+Z` | Zoom / restore the focused pane (in terminal) |
 | `Ctrl+Alt+Arrow` | Move focus between split panes |
@@ -213,10 +214,12 @@ cd src-tauri && cargo clippy --all-targets && cargo test --lib
 | `Ctrl+Shift+F` | Search in terminal |
 | `Ctrl+Click` | Open link in terminal |
 | `Ctrl+S` / `Ctrl+F` | Save / find in built-in file editor |
-| `/` / `F2` / `F5` | Filter / rename / refresh in file manager |
+| `Ctrl+F` or `/` / `F2` / `F5` | Filter / rename / refresh in file manager |
 | `Ctrl+Shift+L` | Lock vault immediately |
 
-On macOS, use `Cmd` instead of `Ctrl` (pane focus keeps `Ctrl+Alt+Arrow`).
+App shortcuts can be reassigned in Settings → Shortcuts.
+
+On macOS, use `Cmd` instead of `Ctrl` (pane focus and `Ctrl+Alt+1` – `Ctrl+Alt+9` keep `Ctrl+Alt`); `Cmd+B`, `Cmd+K` and `Cmd+1` – `Cmd+9` work inside the terminal too.
 
 ---
 

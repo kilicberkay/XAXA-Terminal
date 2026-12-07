@@ -71,6 +71,7 @@
   "terminal.filePanelWidth": "Ancho del panel de archivos",
   "terminal.multilinePasteTitle": {
     "one": "¿Pegar {count} línea?",
+    "many": "¿Pegar {count} líneas?",
     "other": "¿Pegar {count} líneas?"
   },
   "terminal.scrollToBottom": "Desplazar al final",

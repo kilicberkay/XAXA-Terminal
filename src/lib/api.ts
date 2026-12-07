@@ -239,11 +239,6 @@ export const onTransferScan = (cb: (e: TransferScanEvent) => void): Promise<Unli
 
 /** Rule for same-named files inside when transferring a folder onto an existing folder */
 export type FolderPolicy = FtpConflict;
-/**
- * Folder rule per transfer id. The queue (transfers) makes the call with its own arguments;
- * the rule is added here, so pause/resume/retry use the same rule too.
- */
-export const folderPolicies = new Map<string, FolderPolicy>();
 export const onForwardClosed = (cb: (e: ForwardClosedEvent) => void): Promise<UnlistenFn> =>
   listen<ForwardClosedEvent>("forward-closed", (e) => cb(e.payload));
 /** The backend could not write the session recording and stopped */
@@ -472,10 +467,11 @@ export const api = {
     ),
   /** File or folder (recursive). Progress: transfer-progress event */
   /** resume: continues if the partial file (`.part`) is smaller than the source; the partial file is kept on error/pause */
-  sftpDownload: (connId: string, remotePath: string, localPath: string, transferId: string, resume = false) =>
-    invoke<void>("sftp_download", { connId, remotePath, localPath, transferId, resume, policy: folderPolicies.get(transferId) }),
-  sftpUpload: (connId: string, localPath: string, remotePath: string, transferId: string, resume = false) =>
-    invoke<void>("sftp_upload", { connId, localPath, remotePath, transferId, resume, policy: folderPolicies.get(transferId) }),
+  /** policy: rule for same-named files inside when the folder lands on an existing folder */
+  sftpDownload: (connId: string, remotePath: string, localPath: string, transferId: string, resume = false, policy?: FolderPolicy) =>
+    invoke<void>("sftp_download", { connId, remotePath, localPath, transferId, resume, policy }),
+  sftpUpload: (connId: string, localPath: string, remotePath: string, transferId: string, resume = false, policy?: FolderPolicy) =>
+    invoke<void>("sftp_upload", { connId, localPath, remotePath, transferId, resume, policy }),
   /** Server-to-server (Remote A -> Remote B) streaming copy through memory without writing to the local disk */
   sftpRemoteCopy: (
     srcConnId: string,

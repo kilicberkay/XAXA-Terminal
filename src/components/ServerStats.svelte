@@ -139,7 +139,8 @@
   }
 
   function handleWindowKey(e: KeyboardEvent): void {
-    if (expanded && e.key === "Escape") {
+    // A popover left open in a background tab must not swallow the active tab's Escape
+    if (expanded && active && e.key === "Escape") {
       e.preventDefault();
       e.stopPropagation();
       // If focus was left in the closed popover, it returns to the toggle button

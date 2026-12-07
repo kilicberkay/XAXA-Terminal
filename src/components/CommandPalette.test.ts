@@ -169,6 +169,22 @@ describe("CommandPalette", () => {
     btn.remove();
   });
 
+  it("closing from outside (the palette shortcut) restores focus too; keys during IME composition are ignored", async () => {
+    const btn = document.createElement("button");
+    document.body.appendChild(btn);
+    btn.focus();
+    const { getByRole, rerender } = render(CommandPalette, { props: { open: true } });
+    await flush();
+    await fireEvent.keyDown(getByRole("combobox"), { key: "Enter", isComposing: true });
+    await flush();
+    expect(getByRole("combobox")).toBeTruthy();
+
+    await rerender({ open: false });
+    await flush();
+    expect(document.activeElement).toBe(btn);
+    btn.remove();
+  });
+
   it("Close tab asks for confirmation on a live tab; the tab stays if declined", async () => {
     settings.confirmCloseTab = true;
     vi.mocked(ask).mockResolvedValue(false);

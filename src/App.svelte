@@ -112,7 +112,8 @@
   // Plain Ctrl+letter is left to the terminal (Ctrl+B / Ctrl+K only outside the terminal).
   function onKey(e: KeyboardEvent): void {
     touch();
-    if (locked) return;
+    // Keys that confirm or edit an IME composition (CJK input) are not shortcuts
+    if (locked || e.isComposing) return;
     const inTerminal = e.target instanceof Element && !!e.target.closest(".xterm");
     const tab = activeTab();
 
@@ -146,10 +147,12 @@
     const dialogOpen = !!document.querySelector('dialog[open], [role="alertdialog"][aria-modal="true"]');
     // Keys don't trigger actions while a shortcut is being recorded (settings)
     if (e.target instanceof Element && e.target.closest("[data-shortcut-recorder]")) return;
-    // Plain Ctrl+letter belongs to the shell in the terminal (Ctrl+B, Ctrl+K ...); a shortcut only outside the terminal
+    // Plain Ctrl+letter/digit belongs to the shell in the terminal (Ctrl+B, Ctrl+K ...); a shortcut only outside the terminal.
+    // macOS Cmd never reaches the shell, so Cmd+B / Cmd+K / Cmd+1..9 work in the terminal too.
+    const shellKey = inTerminal && !(isMac && e.metaKey);
     const plainLetter = /^Ctrl\+[A-Z]$/.test(combo);
-    const id = inTerminal && plainLetter ? undefined : SHORTCUT_IDS.find((x) => shortcut(x) === combo);
-    const paletteKey = id === "palette" || (combo === "Ctrl+K" && !inTerminal);
+    const id = shellKey && plainLetter ? undefined : SHORTCUT_IDS.find((x) => shortcut(x) === combo);
+    const paletteKey = id === "palette" || (combo === "Ctrl+K" && !shellKey);
 
     // While a modal (<dialog open> or alertdialog) is open, shortcuts must not change tabs behind it; only closing the palette and lock work
     if (dialogOpen && !(paletteOpen && paletteKey) && id !== "lock") return blockBrowserKeys(e, inTerminal);
@@ -159,7 +162,7 @@
       // Only in the terminal: Ctrl+Shift+Z stays redo in text fields
       if (id === "zoomPane" && !inTerminal) return blockBrowserKeys(e, inTerminal);
       runShortcut(id);
-    } else if (/^Ctrl\+[1-9]$/.test(combo) && !inTerminal) switchTab(combo);
+    } else if (/^Ctrl\+[1-9]$/.test(combo) && !shellKey) switchTab(combo);
     else return blockBrowserKeys(e, inTerminal);
     e.preventDefault();
     e.stopPropagation();

@@ -647,6 +647,10 @@ describe("FilePane: create folder / rename / delete", () => {
     await frame();
     expect([document.activeElement, box.selectionStart, box.selectionEnd]).toEqual([box, 0, 1]);
     await fireEvent.input(box, { target: { value: "c.txt" } });
+    // Enter that confirms an IME composition (CJK input) does not commit the rename
+    await fireEvent.keyDown(box, { key: "Enter", isComposing: true });
+    await flush();
+    expect(ipc.called("sftp_rename")).toBe(false);
     await fireEvent.keyDown(box, { key: "Enter" });
     await flush();
     expect(ipc.argsOf("sftp_rename")).toEqual([{ connId: "c1", from: "/home/u/a.txt", to: "/home/u/c.txt" }]);
@@ -1291,6 +1295,24 @@ describe("FilePane: cut / copy / paste", () => {
     await key("v", { ctrlKey: true });
     await flush();
     expect(ipc.argsOf("fs_rename")).toEqual([{ from: "/h/x.txt", to: "/h/d/x.txt" }]);
+  });
+
+  it("local Windows: a pasted copy gets a new name when only the case differs", async () => {
+    const win = (dir: string, name: string, kind: Kind): FileEntry => ({ name, path: `${dir}\\${name}`, kind, size: 0, mtime: null, perms: null });
+    const local: Record<string, FileEntry[]> = {
+      "C:\\h": [win("C:\\h", "d", "dir"), win("C:\\h", "README", "file")],
+      "C:\\h\\d": [win("C:\\h\\d", "Readme", "file")],
+    };
+    const ipc = mockApi({ fs_home: () => "C:\\h", fs_list: lister(local), fs_copy: () => {} });
+    render(FilePane, { side: "local", connId: "c1" });
+    await flush();
+    await fireEvent.click(row("README"));
+    await key("c", { ctrlKey: true });
+    await fireEvent.dblClick(row("d"));
+    await flush();
+    await key("v", { ctrlKey: true });
+    await flush();
+    expect(ipc.argsOf("fs_copy")).toEqual([{ from: "C:\\h\\README", to: "C:\\h\\d\\README (1)" }]);
   });
 
   it("dragging onto a folder moves in the local pane too", async () => {

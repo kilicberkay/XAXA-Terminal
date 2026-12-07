@@ -20,7 +20,7 @@
   import ChmodDialog from "./ChmodDialog.svelte";
   import ContextMenu, { type MenuItem } from "../ContextMenu.svelte";
   import TextEditor from "./TextEditor.svelte";
-  import { formatSize, isWinPath, joinPath, parentPath, rwx } from "./util";
+  import { caseInsensitiveLocal, formatSize, isWinPath, joinPath, parentPath, rwx } from "./util";
 
   type Side = "local" | "remote";
 
@@ -720,8 +720,8 @@
     if (name === "." || name === "..") return t("fm.nameInvalid");
     // On Windows "\" is a path separator: the name must not escape into a subfolder
     if (!remote && isWinPath(baseDir) && name.includes("\\")) return t("fm.nameInvalid");
-    // Windows names are case-insensitive; the entry being renamed itself may change case
-    const fold = (n: string) => (!remote && isWinPath(baseDir) ? n.toLowerCase() : n);
+    // Windows/macOS names are case-insensitive; the entry being renamed itself may change case
+    const fold = (n: string) => (!remote && caseInsensitiveLocal(baseDir) ? n.toLowerCase() : n);
     if (entries.some((e) => e.name !== current && fold(e.name) === fold(name))) return t("fm.nameExists");
     return null;
   }
@@ -783,11 +783,11 @@
   const cutPaths = $derived(new Set(clip?.op === "cut" ? clip.items.map((en) => en.path) : []));
 
   /** A free name in the target folder: "name (1).ext" (also when pasting a copy into its own folder) */
-  function freeName(name: string, isDir: boolean, taken: Set<string>): string {
+  function freeName(name: string, isDir: boolean, taken: Set<string>, fold: (n: string) => string): string {
     const dot = isDir ? -1 : name.lastIndexOf(".");
     const [stem, ext] = dot > 0 ? [name.slice(0, dot), name.slice(dot)] : [name, ""];
     let n = name;
-    for (let i = 1; taken.has(n); i++) n = `${stem} (${i})${ext}`;
+    for (let i = 1; taken.has(fold(n)); i++) n = `${stem} (${i})${ext}`;
     return n;
   }
 
@@ -801,11 +801,13 @@
       return moveInto(c.items, dir);
     }
     if (!canMoveInto(c.items, dir)) return toast(t("dnd.moveIntoSelf"), "error");
-    const taken = new Set(entries.map((en) => en.name));
+    // Windows/macOS names are case-insensitive: a copied "README" must not replace "Readme"
+    const fold = (n: string) => (!remote && caseInsensitiveLocal(dir) ? n.toLowerCase() : n);
+    const taken = new Set(entries.map((en) => fold(en.name)));
     for (const it of c.items) {
       if (destroyed) return;
-      const name = freeName(it.name, it.kind === "dir", taken);
-      taken.add(name);
+      const name = freeName(it.name, it.kind === "dir", taken, fold);
+      taken.add(fold(name));
       const to = joinPath(dir, name);
       if (remote) {
         // A server-side copy goes through the transfer queue (progress and cancel live there)
@@ -958,7 +960,12 @@
   /** If the folder is not one of the moved items or a subfolder of one */
   const canMoveInto = (items: FileEntry[], dir: string) => {
     const sep = !remote && isWinPath(dir) ? "\\" : "/";
-    return !items.some((it) => dir === it.path || dir.startsWith(it.path.replace(/[\\/]+$/, "") + sep));
+    const fold = (p: string) => (!remote && caseInsensitiveLocal(dir) ? p.toLowerCase() : p);
+    const d = fold(dir);
+    return !items.some((it) => {
+      const p = fold(it.path);
+      return d === p || d.startsWith(p.replace(/[\\/]+$/, "") + sep);
+    });
   };
 
   function onRowPointerDown(e: PointerEvent, i: number) {
@@ -1080,8 +1087,8 @@
   /** Moves items into a folder; an item whose name already exists in the target is skipped (not overwritten) */
   async function moveInto(items: FileEntry[], dir: string) {
     if (!canMoveInto(items, dir)) return toast(t("dnd.moveIntoSelf"), "error");
-    // Windows names are case-insensitive: "README" would replace "Readme"
-    const fold = (n: string) => (!remote && isWinPath(dir) ? n.toLowerCase() : n);
+    // Windows/macOS names are case-insensitive: "README" would replace "Readme"
+    const fold = (n: string) => (!remote && caseInsensitiveLocal(dir) ? n.toLowerCase() : n);
     let names: Set<string>;
     try {
       names = new Set((await list(dir)).map((e) => fold(e.name)));
@@ -1209,6 +1216,7 @@
         pathInput = path;
       }}
       onkeydown={(e) => {
+        if (e.isComposing) return;
         if (e.key === "Enter") {
           editingPath = false;
           void navigate(pathInput.trim());
@@ -1407,6 +1415,8 @@
                       onclick={(ev) => ev.stopPropagation()}
                       ondblclick={(ev) => ev.stopPropagation()}
                       onkeydown={(ev) => {
+                        // Enter/Escape during an IME composition (CJK input) belong to the composition
+                        if (ev.isComposing) return;
                         if (ev.key === "Enter") {
                           ev.preventDefault();
                           void commitRename(true);

@@ -35,7 +35,7 @@
   "sshImport.sourceMobaxterm": "MobaXterm",
   "sshImport.pickFilezilla": "XML-Datei wählen…",
   "sshImport.pickMobaxterm": ".mxtsessions / .ini wählen…",
-  "sshImport.emptyFilezilla": "Keine SFTP-Server in FileZilla gefunden. Wählen Sie eine exportierte Servermanager-XML-Datei.",
+  "sshImport.emptyFilezilla": "Keine SFTP- oder FTP-Server in FileZilla gefunden. Wählen Sie eine exportierte Servermanager-XML-Datei.",
   "sshImport.emptyMobaxterm": "Wählen Sie eine MobaXterm-.mxtsessions- oder MobaXterm.ini-Datei zum Importieren von SSH/SFTP-Sitzungen.",
   "sshImport.emptyPutty": "Exportiere PuTTY-Sitzungen mit: reg export HKCU\\Software\\SimonTatham\\PuTTY\\Sessions putty.reg, und wähle dann die Datei aus.",
   "sshImport.pickPutty": ".reg-Datei auswählen…",
