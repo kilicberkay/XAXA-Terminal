@@ -9,13 +9,22 @@
     BELL_STYLES,
     clamp,
     cleanEditor,
+    comboOf,
+    FIXED_SHORTCUTS,
+    FONT_MAX,
+    FONT_MIN,
     MAX_EDITOR_LEN,
     MAX_LIMIT_KBPS,
     OVERWRITE_POLICIES,
     setTheme,
     settings,
+    shortcut,
+    SHORTCUT_IDS,
+    SHORTCUT_LABELS,
+    SHORTCUTS,
     TERMINAL_SCHEMES,
     type CursorStyle,
+    type ShortcutId,
     type TerminalScheme,
     type Theme,
   } from "../lib/settings.svelte";
@@ -30,7 +39,7 @@
   // Etiketler çeviri anahtarı olarak saklanır; t() şablonda çağrılır (dil değişince güncellenir)
   const THEMES: Theme[] = ["light", "dark", "system"];
   const CURSORS: CursorStyle[] = ["block", "bar", "underline"];
-  const SWITCHES = ["cursorBlink", "copyOnSelect"] as const;
+  const SWITCHES = ["cursorBlink", "copyOnSelect", "ctrlCopyPaste"] as const;
   const SESSION_SWITCHES = ["restoreTabs", "autoReconnect", "confirmCloseTab"] as const;
   const NOTIFY_SWITCHES = ["notifyDisconnect", "notifyTransfer", "notifyBell"] as const;
   const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent);
@@ -77,7 +86,7 @@
       icon: "terminal",
       label: () => t("settings.terminal"),
       keywords: () =>
-        `${t("settings.terminal")} ${t("settings.fontSize")} ${t("settings.fontFamily")} ${t("settings.terminalScheme")} ${t("settings.scrollback")} ${t("settings.cursorStyle")} ${t("settings.cursorBlink")} ${t("settings.copyOnSelect")} ${t("settingsTransfer.rightClickPaste")} ${t("settings.confirmMultilinePaste")} ${t("settings.defaultShell")} ${t("settings.osc52Clipboard")} ${t("settings.lineHeight")} ${t("settings.bellStyle")} ${t("settings.screenReaderMode")} ${t("settings.macOptionIsMeta")} font color scheme scrollback cursor paste shell wsl powershell bash osc52 clipboard line height bell screen reader accessibility option meta macos`,
+        `${t("settings.terminal")} ${t("settings.fontSize")} ${t("settings.fontFamily")} ${t("settings.terminalScheme")} ${t("settings.scrollback")} ${t("settings.cursorStyle")} ${t("settings.cursorBlink")} ${t("settings.copyOnSelect")} ${t("settings.ctrlCopyPaste")} ${t("settingsTransfer.rightClickPaste")} ${t("settings.confirmMultilinePaste")} ${t("settings.defaultShell")} ${t("settings.osc52Clipboard")} ${t("settings.lineHeight")} ${t("settings.bellStyle")} ${t("settings.screenReaderMode")} ${t("settings.macOptionIsMeta")} font color scheme scrollback cursor paste shell wsl powershell bash osc52 clipboard line height bell screen reader accessibility option meta macos`,
     },
     {
       id: "files",
@@ -98,7 +107,7 @@
       icon: "zap",
       label: () => t("settings.shortcuts"),
       keywords: () =>
-        `${t("settings.shortcuts")} ${t("settings.shortcutCopyPaste")} ${t("settings.shortcutSearch")} ${t("settings.shortcutLock")} keyboard keybindings hotkeys ctrl`,
+        `${t("settings.shortcuts")} ${t("settings.shortcutCopyPaste")} ${t("settings.shortcutSearch")} ${t("settings.shortcutLock")} ${t("settings.shortcutsEditable")} keyboard keybindings hotkeys ctrl`,
     },
     {
       id: "about",
@@ -151,6 +160,35 @@
   function commitFontFamily(input: HTMLInputElement, writeBack: boolean): void {
     settings.fontFamily = input.value.trim().slice(0, 120);
     if (writeBack) input.value = settings.fontFamily;
+  }
+
+  // ---- Kısayol atama ----
+  let recording = $state<ShortcutId | null>(null);
+  let conflict = $state("");
+
+  function recordKey(e: KeyboardEvent, id: ShortcutId): void {
+    if (recording !== id) return;
+    if (e.key === "Tab" && !e.ctrlKey && !e.metaKey) return; // Tab odağı taşır, kayıt biter (blur)
+    e.preventDefault();
+    e.stopPropagation(); // Esc ayarlar penceresini kapatmasın
+    if (e.key === "Escape") {
+      recording = null;
+      return;
+    }
+    const combo = comboOf(e);
+    if (!combo) return; // yalnızca değiştirici tuş veya Ctrl'süz: beklemeye devam
+    const other = SHORTCUT_IDS.find((x) => x !== id && shortcut(x) === combo);
+    if (other || FIXED_SHORTCUTS.includes(combo)) {
+      conflict = t("settings.shortcutConflict", {
+        keys: combo,
+        action: other ? t(SHORTCUT_LABELS[other]) : t("settings.shortcutFixed"),
+      });
+      return;
+    }
+    conflict = "";
+    if (combo === SHORTCUTS[id]) delete settings.shortcuts[id];
+    else settings.shortcuts[id] = combo;
+    recording = null;
   }
 
   let updateResult = $state("");
@@ -345,14 +383,14 @@
                 id="st-font"
                 class="field"
                 type="number"
-                min="10"
-                max="24"
+                min={FONT_MIN}
+                max={FONT_MAX}
                 aria-describedby="st-font-help"
                 value={settings.fontSize}
-                oninput={(e) => commitNum(e.currentTarget, "fontSize", 10, 24, false)}
-                onchange={(e) => commitNum(e.currentTarget, "fontSize", 10, 24, true)}
+                oninput={(e) => commitNum(e.currentTarget, "fontSize", FONT_MIN, FONT_MAX, false)}
+                onchange={(e) => commitNum(e.currentTarget, "fontSize", FONT_MIN, FONT_MAX, true)}
               />
-              <p id="st-font-help" class="help">{t("settings.fontSizeHelp", { min: 10, max: 24 })}</p>
+              <p id="st-font-help" class="help">{t("settings.fontSizeHelp", { min: FONT_MIN, max: FONT_MAX })}</p>
             </div>
             <div>
               <label class="label" for="st-scroll">{t("settings.scrollback")}</label>
@@ -679,12 +717,17 @@
           <div class="space-y-2">
             <h4 class="text-xs font-semibold uppercase tracking-wide text-muted">{t("settings.terminal")}</h4>
             <dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-xs text-fg-2">
-              <dt dir="ltr"><span class="kbd">Ctrl+Shift+C</span> / <span class="kbd">Ctrl+Shift+V</span></dt>
+              <dt dir="ltr">
+                <span class="kbd">Ctrl+Shift+C</span> / <span class="kbd">Ctrl+Shift+V</span>{#if settings.ctrlCopyPaste}
+                  / <span class="kbd">Ctrl+C</span> / <span class="kbd">Ctrl+V</span>{/if}
+              </dt>
               <dd>{t("settings.shortcutCopyPaste")}</dd>
               <dt dir="ltr"><span class="kbd">Ctrl+Shift+F</span></dt>
               <dd>{t("settings.shortcutSearch")}</dd>
-              <dt dir="ltr"><span class="kbd">Ctrl+=</span> / <span class="kbd">Ctrl+-</span> / <span class="kbd">Ctrl+0</span></dt>
+              <dt dir="ltr"><span class="kbd">Ctrl+{t("settings.wheel")}</span></dt>
               <dd>{t("settings.shortcutZoom")}</dd>
+              <dt dir="ltr"><span class="kbd">Ctrl+Click</span></dt>
+              <dd>{t("settings.shortcutOpenLink")}</dd>
             </dl>
           </div>
 
@@ -693,39 +736,58 @@
               {t("settings.shortcutsTabs")}
             </h4>
             <dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-xs text-fg-2">
-              <dt dir="ltr"><span class="kbd">Ctrl+Shift+T</span></dt>
-              <dd>{t("settings.shortcutNewTab")}</dd>
-              <dt dir="ltr"><span class="kbd">Ctrl+Shift+W</span></dt>
-              <dd>{t("settings.shortcutCloseTab")}</dd>
-              <dt dir="ltr"><span class="kbd">Ctrl+Shift+D</span></dt>
-              <dd>{t("settings.shortcutSplitPane")}</dd>
-              <dt dir="ltr"><span class="kbd">Ctrl+Shift+Z</span></dt>
-              <dd>{t("settings.shortcutZoomPane")}</dd>
-              <dt dir="ltr"><span class="kbd">Ctrl+Click</span></dt>
-              <dd>{t("settings.shortcutOpenLink")}</dd>
-              <dt dir="ltr"><span class="kbd">Ctrl+Tab</span> / <span class="kbd">Ctrl+Shift+Tab</span></dt>
-              <dd>{t("settings.shortcutCycleTabs")}</dd>
-              <dt dir="ltr"><span class="kbd">Ctrl+1..9</span></dt>
+              <dt dir="ltr"><span class="kbd">Ctrl+1..9</span> / <span class="kbd">Ctrl+Alt+1..9</span></dt>
               <dd>{t("settings.shortcutSwitchTab")}</dd>
               <dt dir="ltr"><span class="kbd">Ctrl+Alt+Arrow</span></dt>
               <dd>{t("settings.shortcutFocusPane")}</dd>
-              <dt dir="ltr"><span class="kbd">Ctrl+B</span> / <span class="kbd">Ctrl+Shift+B</span></dt>
-              <dd>{t("settings.shortcutTogglePanels")}</dd>
+              <dt dir="ltr"><span class="kbd">Ctrl+K</span></dt>
+              <dd>{t("settings.shortcutCommandPalette")}</dd>
             </dl>
           </div>
 
           <div class="space-y-2">
             <h4 class="text-xs font-semibold uppercase tracking-wide text-muted">
-              {t("settings.shortcutsApp")}
+              {t("settings.shortcutsEditable")}
             </h4>
-            <dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-xs text-fg-2">
-              <dt dir="ltr"><span class="kbd">Ctrl+K</span></dt>
-              <dd>{t("settings.shortcutCommandPalette")}</dd>
-              <dt dir="ltr"><span class="kbd">Ctrl+,</span></dt>
-              <dd>{t("settings.shortcutSettings")}</dd>
-              <dt dir="ltr"><span class="kbd">Ctrl+Shift+L</span></dt>
-              <dd>{t("settings.shortcutLock")}</dd>
-            </dl>
+            <p class="help">{t("settings.shortcutsEditableHelp")}</p>
+            <ul class="space-y-1 text-xs text-fg-2">
+              {#each SHORTCUT_IDS as id (id)}
+                <li class="flex items-center justify-between gap-3">
+                  <span id="sc-{id}">{t(SHORTCUT_LABELS[id])}</span>
+                  <span class="flex items-center gap-1">
+                    {#if settings.shortcuts[id]}
+                      <button
+                        type="button"
+                        class="btn-icon size-6"
+                        aria-label="{t('settings.shortcutReset')}: {t(SHORTCUT_LABELS[id])}"
+                        title="{t('settings.shortcutReset')} ({SHORTCUTS[id]})"
+                        onclick={() => delete settings.shortcuts[id]}
+                      >
+                        <Icon name="refresh" size={12} />
+                      </button>
+                    {/if}
+                    <button
+                      type="button"
+                      id="scb-{id}"
+                      class="kbd min-w-24 cursor-pointer text-center {recording === id ? 'ring-2 ring-primary-500' : ''}"
+                      dir="ltr"
+                      data-shortcut-recorder
+                      aria-labelledby="sc-{id} scb-{id}"
+                      aria-pressed={recording === id}
+                      onclick={() => {
+                        conflict = "";
+                        recording = recording === id ? null : id;
+                      }}
+                      onkeydown={(e) => recordKey(e, id)}
+                      onblur={() => recording === id && (recording = null)}
+                    >
+                      {recording === id ? t("settings.shortcutRecord") : shortcut(id)}
+                    </button>
+                  </span>
+                </li>
+              {/each}
+            </ul>
+            {#if conflict}<p class="text-xs text-danger" role="alert">{conflict}</p>{/if}
           </div>
 
           <div class="space-y-2">

@@ -87,5 +87,9 @@
   "terminal.uploadingFile": "Mengunggah {name}…",
   "terminal.uploadingFiles": "Mengunggah {count} berkas…",
   "terminal.uploadedFile": "Diunggah ke {dir}",
-  "terminal.uploadedFiles": "{count} berkas diunggah ke {dir}"
+  "terminal.uploadedFiles": "{count} berkas diunggah ke {dir}",
+  "terminal.restarted": "dimulai ulang",
+  "terminal.reconnected": "tersambung ulang",
+  "terminal.restartHint": "Tekan Enter atau R untuk memulai ulang",
+  "terminal.reconnectHint": "Tekan Enter atau R untuk menyambung ulang"
 }

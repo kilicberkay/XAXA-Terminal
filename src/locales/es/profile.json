@@ -95,5 +95,7 @@
   "profile.proxyPort": "Puerto proxy",
   "profile.proxyUser": "Usuario del proxy (opcional)",
   "profile.anonymousPlaceholder": "anonymous",
-  "profile.unencryptedWarning": "Protocolo sin cifrar: las credenciales y los datos se envían en texto plano."
+  "profile.unencryptedWarning": "Protocolo sin cifrar: las credenciales y los datos se envían en texto plano.",
+  "profile.noGroup": "Sin grupo",
+  "profile.createGroup": "Crear grupo \"{name}\""
 }

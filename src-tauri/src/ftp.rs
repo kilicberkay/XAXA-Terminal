@@ -34,6 +34,14 @@ const OP_TIMEOUT: Duration = Duration::from_secs(30);
 const QUIT_TIMEOUT: Duration = Duration::from_secs(5);
 const FTP_TIMEOUT: &str = "err.sftp.timeout";
 const FTP_CLOSED: &str = "err.ftp.notFound";
+const CANCELLED: &str = "err.sftp.cancelled";
+/// Ağ hatasıyla kopan bağlantı; ayrıntı `err!` parametresinde taşınır, oturum FTP_CLOSED gibi kapatılır.
+const FTP_LOST: &str = "err.ftp.connectionLost";
+
+/// Oturumu kapatmayı gerektiren hata mı (zaman aşımı, kapanmış ya da ağdan kopmuş bağlantı)
+fn ends_session(error: &str) -> bool {
+    error == FTP_TIMEOUT || error == FTP_CLOSED || error.split('|').next() == Some(FTP_LOST)
+}
 const TEXT_LIMIT: u64 = 5 * 1024 * 1024;
 const TRANSFER_CHUNK: usize = 64 * 1024;
 const MAX_RECURSIVE_ENTRIES: usize = 100_000;
@@ -72,6 +80,41 @@ struct FtpConnection {
     app: AppHandle,
     session: AsyncMutex<FtpSession>,
     closed: watch::Sender<bool>,
+    /// Aktarım bağlantısını açmak için bağlantı bilgileri (parola yalnız bellekte, düşerken sıfırlanır).
+    params: FtpParams,
+    /// Aktarımlara ayrılmış ikinci bağlantı: ilk aktarımda açılır, aktarımlar bunda sırayla çalışır;
+    /// gezinme ana bağlantıda sürer.
+    transfer: AsyncMutex<Option<FtpSession>>,
+    /// Çalışan aktarımların iptal sinyalleri (aktarım kimliği → sinyal).
+    jobs: StdMutex<HashMap<String, watch::Sender<bool>>>,
+}
+
+struct FtpParams {
+    addr: String,
+    tls_domain: String,
+    protocol: Protocol,
+    accept_invalid_certs: bool,
+    username: String,
+    password: Zeroizing<String>,
+}
+
+impl FtpConnection {
+    /// Ana oturumu ve çalışan aktarımları durdurur.
+    fn shutdown(&self) {
+        self.closed.send_replace(true);
+        for job in self.jobs.lock().unwrap().values() {
+            job.send_replace(true);
+        }
+    }
+}
+
+/// Aktarım bitince (başarı, hata ya da iptal) iptal sinyalini kayıttan siler.
+struct JobGuard<'a>(&'a FtpConnection, &'a str);
+
+impl Drop for JobGuard<'_> {
+    fn drop(&mut self) {
+        self.0.jobs.lock().unwrap().remove(self.1);
+    }
 }
 
 async fn wait_ftp_close(closed: &mut watch::Receiver<bool>) {
@@ -110,19 +153,14 @@ impl FtpState {
             session = connection.session.lock() => session,
         };
         let result = operation(&mut session, &connection.closed).await;
-        if *connection.closed.borrow()
-            || result
-                .as_ref()
-                .is_err_and(|e| e == FTP_TIMEOUT || e == FTP_CLOSED)
-        {
+        if *connection.closed.borrow() || result.as_ref().is_err_and(|e| ends_session(e)) {
             // Yarım kalan kontrol cevabını sonraki komuta bırakma.
-            connection.closed.send_replace(true);
+            connection.shutdown();
             let removed = self.sessions.lock().unwrap().remove(conn_id).is_some();
             if removed {
-                let reason = if result.as_ref().is_err_and(|e| e == FTP_TIMEOUT) {
-                    FTP_TIMEOUT
-                } else {
-                    FTP_CLOSED
+                let reason = match &result {
+                    Err(e) if ends_session(e) => e.as_str(),
+                    _ => FTP_CLOSED,
                 };
                 let _ = connection
                     .app
@@ -153,8 +191,68 @@ impl FtpState {
             .map(|(_, s)| s)
             .collect();
         for connection in sessions {
-            connection.closed.send_replace(true);
+            connection.shutdown();
         }
+    }
+
+    /// Aktarımı ayrı aktarım bağlantısında çalıştırır (gerekirse açar). İptal veya bağlantı hatasında
+    /// aktarım bağlantısı kapatılır; sonraki aktarım yenisini açar. Ana oturum etkilenmez.
+    async fn transfer<T>(
+        &self,
+        conn_id: &str,
+        transfer_id: &str,
+        operation: impl AsyncFnOnce(&mut FtpSession, &watch::Sender<bool>) -> CmdResult<T>,
+    ) -> CmdResult<T> {
+        let connection = self
+            .sessions
+            .lock()
+            .unwrap()
+            .get(conn_id)
+            .cloned()
+            .ok_or(FTP_CLOSED)?;
+        let cancel = watch::channel(false).0;
+        connection
+            .jobs
+            .lock()
+            .unwrap()
+            .insert(transfer_id.to_string(), cancel.clone());
+        let _guard = JobGuard(&connection, transfer_id);
+        // Kayıttan hemen önce kapanan bağlantının aktarımı başlamasın.
+        if *connection.closed.borrow() {
+            return Err(FTP_CLOSED.into());
+        }
+        // Bağlantı kapandıysa "bulunamadı", yalnız aktarım durdurulduysa "iptal edildi".
+        let stopped = || {
+            if *connection.closed.borrow() {
+                FTP_CLOSED.to_string()
+            } else {
+                CANCELLED.to_string()
+            }
+        };
+        let mut cancelled = cancel.subscribe();
+        let mut slot = tokio::select! {
+            biased;
+            _ = wait_ftp_close(&mut cancelled) => return Err(stopped()),
+            slot = connection.transfer.lock() => slot,
+        };
+        let result = async {
+            if slot.is_none() {
+                *slot = Some(ftp_step(&cancel, open_session(&connection.params)).await?);
+            }
+            let Some(session) = slot.as_mut() else {
+                return Err(FTP_CLOSED.into());
+            };
+            operation(session, &cancel).await
+        }
+        .await;
+        if *cancel.borrow() || result.as_ref().is_err_and(|e| ends_session(e)) {
+            // Yarıda kesilen veri kanalı kontrol bağlantısını belirsiz bırakır: yeniden kullanma.
+            *slot = None;
+        }
+        if *cancel.borrow() && result.is_err() {
+            return Err(stopped());
+        }
+        result
     }
 }
 
@@ -162,7 +260,7 @@ impl FtpState {
 #[serde(rename_all = "camelCase")]
 struct FtpClosed<'a> {
     conn_id: &'a str,
-    reason: &'static str,
+    reason: &'a str,
 }
 
 #[derive(Serialize, Clone)]
@@ -266,9 +364,12 @@ fn build_tls_connector(accept_invalid_certs: bool) -> CmdResult<AsyncRustlsConne
 // ---------- Hata ve doğrulama yardımcıları ----------
 
 fn ftp_err(e: FtpError) -> String {
+    if let FtpError::ConnectionError(error) = &e {
+        return crate::err!("err.ftp.connectionLost", error = error);
+    }
     if matches!(
         &e,
-        FtpError::ConnectionError(_) | FtpError::BadResponse | FtpError::DataConnectionAlreadyOpen
+        FtpError::BadResponse | FtpError::DataConnectionAlreadyOpen
     ) || matches!(&e, FtpError::UnexpectedResponse(r) if r.status == Status::NotAvailable)
     {
         return FTP_CLOSED.into();
@@ -730,8 +831,7 @@ async fn abort_transfer<T: TokioTlsStream + Send>(
     transfer: TransferStream<T>,
     error: &str,
 ) {
-    if error != FTP_TIMEOUT
-        && error != FTP_CLOSED
+    if !ends_session(error)
         && ftp_step(closed, async {
             stream.abort(transfer).await.map_err(ftp_err)
         })
@@ -742,17 +842,114 @@ async fn abort_transfer<T: TokioTlsStream + Send>(
     }
 }
 
+/// Aktarım ilerlemesi; klasör aktarımında tüm dosyaların toplam baytı üzerinden yayınlanır.
+struct Progress<'a> {
+    app: &'a AppHandle,
+    id: &'a str,
+    done: u64,
+    total: u64,
+    last: Instant,
+}
+
+impl<'a> Progress<'a> {
+    fn new(app: &'a AppHandle, id: &'a str) -> Self {
+        Self {
+            app,
+            id,
+            done: 0,
+            total: 0,
+            last: Instant::now(),
+        }
+    }
+
+    fn emit(&mut self, current: &str) {
+        self.last = Instant::now();
+        emit_progress(
+            self.app,
+            self.id,
+            self.done,
+            self.total.max(self.done),
+            current,
+        );
+    }
+
+    fn add(&mut self, n: u64, current: &str) {
+        self.done += n;
+        if self.last.elapsed() >= Duration::from_millis(100) {
+            self.emit(current);
+        }
+    }
+}
+
+/// Klasör aktarımında hedefte aynı adlı dosya varken uygulanacak kural.
+#[derive(Deserialize, Clone, Copy, Default, Debug, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Conflict {
+    #[default]
+    Overwrite,
+    Newer,
+    Skip,
+}
+
+/// Var olan hedefin üzerine yazılsın mı; "newer" iki zaman da biliniyorsa ve kaynak yeniyse yazar.
+fn should_write(policy: Conflict, src_mtime: Option<i64>, dst_mtime: Option<i64>) -> bool {
+    match policy {
+        Conflict::Overwrite => true,
+        Conflict::Skip => false,
+        Conflict::Newer => matches!((src_mtime, dst_mtime), (Some(s), Some(d)) if s > d),
+    }
+}
+
+/// Klasör aktarım planındaki öğe; `parent` klasör listesindeki üst klasörün sırası.
+struct Item<L> {
+    local: L,
+    remote: String,
+    parent: usize,
+    name: String,
+    size: u64,
+    mtime: Option<i64>,
+}
+
+fn too_many() -> String {
+    crate::err!("err.ftp.tooManyEntries", limit = MAX_RECURSIVE_ENTRIES)
+}
+
+fn not_dir(path: &dyn std::fmt::Display) -> String {
+    crate::err!("err.ftp.targetNotDir", path = path)
+}
+
+fn local_mtime(meta: &std::fs::Metadata) -> Option<i64> {
+    meta.modified().ok().and_then(system_time_to_unix)
+}
+
+/// Uzak yol klasör mü: CWD ile denenir, ardından çalışma klasörü geri alınır.
+async fn remote_is_dir<T: TokioTlsStream + Send>(
+    stream: &mut ImplAsyncFtpStream<T>,
+    closed: &watch::Sender<bool>,
+    path: &str,
+) -> CmdResult<bool> {
+    let home = ftp_step(closed, async { stream.pwd().await.map_err(ftp_err) }).await?;
+    let is_dir = ftp_step(closed, async {
+        match stream.cwd(path).await {
+            Ok(()) => Ok(true),
+            Err(FtpError::UnexpectedResponse(r)) if r.status != Status::NotAvailable => Ok(false),
+            Err(e) => Err(ftp_err(e)),
+        }
+    })
+    .await?;
+    if is_dir {
+        ftp_step(closed, async { stream.cwd(&home).await.map_err(ftp_err) }).await?;
+    }
+    Ok(is_dir)
+}
+
 async fn download_from<T: TokioTlsStream + Send>(
     stream: &mut ImplAsyncFtpStream<T>,
     closed: &watch::Sender<bool>,
-    app: &AppHandle,
+    prog: &mut Progress<'_>,
     remote_path: &str,
     local_path: &Path,
-    transfer_id: &str,
 ) -> CmdResult<()> {
-    let total = ftp_step(closed, remote_size(stream, remote_path))
-        .await?
-        .unwrap_or(0);
     let current = file_name_of(remote_path);
 
     let mut transfer = ftp_step(closed, async {
@@ -761,7 +958,8 @@ async fn download_from<T: TokioTlsStream + Send>(
     .await?;
     let part_path = {
         let mut os = local_path.as_os_str().to_os_string();
-        let safe_id: String = transfer_id
+        let safe_id: String = prog
+            .id
             .chars()
             .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
             .take(32)
@@ -769,8 +967,7 @@ async fn download_from<T: TokioTlsStream + Send>(
         os.push(format!(".xaxa-part-{safe_id}"));
         std::path::PathBuf::from(os)
     };
-    emit_progress(app, transfer_id, 0, total, current);
-    let mut done: u64 = 0;
+    prog.emit(current);
     let mut created = false;
     let copy = async {
         let mut file = tokio::fs::File::create_new(&part_path)
@@ -778,7 +975,6 @@ async fn download_from<T: TokioTlsStream + Send>(
             .map_err(io_err)?;
         created = true;
         let mut buf = vec![0u8; TRANSFER_CHUNK];
-        let mut last = Instant::now();
         loop {
             let n = ftp_step(closed, async {
                 transfer.read(&mut buf).await.map_err(io_err)
@@ -791,11 +987,7 @@ async fn download_from<T: TokioTlsStream + Send>(
                 file.write_all(&buf[..n]).await.map_err(io_err)
             })
             .await?;
-            done += n as u64;
-            if last.elapsed() >= Duration::from_millis(100) {
-                last = Instant::now();
-                emit_progress(app, transfer_id, done, total.max(done), current);
-            }
+            prog.add(n as u64, current);
         }
         ftp_step(closed, async { file.flush().await.map_err(io_err) }).await
     }
@@ -822,20 +1014,18 @@ async fn download_from<T: TokioTlsStream + Send>(
         let _ = tokio::fs::remove_file(&part_path).await;
     }
     result?;
-    emit_progress(app, transfer_id, done, total.max(done), current);
+    prog.emit(current);
     Ok(())
 }
 
 async fn upload_to<T: TokioTlsStream + Send>(
     stream: &mut ImplAsyncFtpStream<T>,
     closed: &watch::Sender<bool>,
-    app: &AppHandle,
+    prog: &mut Progress<'_>,
     local_path: &Path,
     remote_path: &str,
-    transfer_id: &str,
 ) -> CmdResult<()> {
     let mut file = tokio::fs::File::open(local_path).await.map_err(io_err)?;
-    let total = file.metadata().await.map_err(io_err)?.len();
     let current = file_name_of(remote_path);
 
     let mut transfer = ftp_step(closed, async {
@@ -843,10 +1033,8 @@ async fn upload_to<T: TokioTlsStream + Send>(
     })
     .await?;
 
-    emit_progress(app, transfer_id, 0, total, current);
+    prog.emit(current);
     let mut buf = vec![0u8; TRANSFER_CHUNK];
-    let mut done: u64 = 0;
-    let mut last = Instant::now();
 
     let copy = async {
         loop {
@@ -864,11 +1052,7 @@ async fn upload_to<T: TokioTlsStream + Send>(
                     return Err(io_err(std::io::ErrorKind::WriteZero.into()));
                 }
                 remaining = &remaining[n..];
-                done += n as u64;
-                if last.elapsed() >= Duration::from_millis(100) {
-                    last = Instant::now();
-                    emit_progress(app, transfer_id, done, total.max(done), current);
-                }
+                prog.add(n as u64, current);
             }
         }
     }
@@ -879,11 +1063,289 @@ async fn upload_to<T: TokioTlsStream + Send>(
     }
 
     ftp_step(closed, async { transfer.finish().await.map_err(ftp_err) }).await?;
-    emit_progress(app, transfer_id, done, total.max(done), current);
+    prog.emit(current);
+    Ok(())
+}
+
+/// Dosya ya da klasörü (özyinelemeli) indirir. Klasör içindeki sembolik bağlar, özel dosyalar ve
+/// yerel yol için güvensiz adlar atlanır; var olan dosyalara `policy` uygulanır.
+async fn download<T: TokioTlsStream + Send>(
+    stream: &mut ImplAsyncFtpStream<T>,
+    closed: &watch::Sender<bool>,
+    prog: &mut Progress<'_>,
+    remote_root: &str,
+    local_root: &Path,
+    policy: Conflict,
+) -> CmdResult<()> {
+    if !remote_is_dir(stream, closed, remote_root).await? {
+        prog.total = ftp_step(closed, remote_size(stream, remote_root))
+            .await?
+            .unwrap_or(0);
+        return download_from(stream, closed, prog, remote_root, local_root).await;
+    }
+
+    let mut dirs = vec![Item {
+        local: local_root.to_path_buf(),
+        remote: remote_root.to_string(),
+        parent: 0,
+        name: String::new(),
+        size: 0,
+        mtime: None,
+    }];
+    let mut files = Vec::new();
+    let mut touched = 0usize;
+    let mut i = 0usize;
+    while let Some(dir) = dirs.get(i) {
+        let (rdir, ldir) = (dir.remote.clone(), dir.local.clone());
+        let parent = i;
+        i += 1;
+        let lines = ftp_step(closed, async {
+            stream.list(Some(&rdir)).await.map_err(ftp_err)
+        })
+        .await?;
+        let mut seen_lower = std::collections::HashSet::new();
+        for e in parse_list_output(&rdir, &lines) {
+            touched += 1;
+            if touched > MAX_RECURSIVE_ENTRIES {
+                return Err(too_many());
+            }
+            // Sunucudan gelen ad yerel yola eklenir: tek ve güvenli bir yol bileşeni olmalı.
+            if !crate::sftp::safe_name(&e.name) || validate_ftp_arg(&e.name, "").is_err() {
+                continue;
+            }
+            // Büyük/küçük harfe duyarsız dosya sistemlerinde ikinci ad ilkinin üzerine yazmasın.
+            if cfg!(any(target_os = "windows", target_os = "macos"))
+                && !seen_lower.insert(e.name.to_lowercase())
+            {
+                continue;
+            }
+            let item = Item {
+                local: ldir.join(&e.name),
+                remote: e.path,
+                parent,
+                name: e.name,
+                size: e.size,
+                mtime: e.mtime,
+            };
+            match e.kind {
+                EntryKind::Dir => dirs.push(item),
+                EntryKind::File => files.push(item),
+                // Bağın hedef türü LIST ile güvenle bilinemez; özel dosyalar okunurken takılabilir.
+                _ => {}
+            }
+        }
+    }
+    prog.total = files.iter().map(|f| f.size).sum();
+
+    for dir in &dirs {
+        match tokio::fs::symlink_metadata(&dir.local).await {
+            Ok(m) if m.is_dir() => {}
+            // Var olan dosya ya da sembolik bağ üzerinden yazılmaz (bağ hedef klasör dışına çıkarabilir).
+            Ok(_) => return Err(not_dir(&dir.local.display())),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                tokio::fs::create_dir(&dir.local).await.map_err(io_err)?
+            }
+            Err(e) => return Err(io_err(e)),
+        }
+    }
+    for f in &files {
+        let write = match tokio::fs::symlink_metadata(&f.local).await {
+            Ok(m) if m.is_dir() => false,
+            Ok(m) => should_write(policy, f.mtime, local_mtime(&m)),
+            Err(_) => true,
+        };
+        if write {
+            download_from(stream, closed, prog, &f.remote, &f.local).await?;
+        } else {
+            prog.add(f.size, &f.name);
+        }
+    }
+    prog.emit("");
+    Ok(())
+}
+
+/// Dosya ya da klasörü (özyinelemeli) yükler. Klasör içindeki sembolik bağlar ve FTP komutuna
+/// girmesi güvensiz adlar atlanır; var olan uzak dosyalara `policy` uygulanır.
+async fn upload<T: TokioTlsStream + Send>(
+    stream: &mut ImplAsyncFtpStream<T>,
+    closed: &watch::Sender<bool>,
+    prog: &mut Progress<'_>,
+    local_root: &Path,
+    remote_root: &str,
+    policy: Conflict,
+) -> CmdResult<()> {
+    let meta = tokio::fs::metadata(local_root).await.map_err(io_err)?;
+    if meta.is_file() {
+        prog.total = meta.len();
+        return upload_to(stream, closed, prog, local_root, remote_root).await;
+    }
+    if !meta.is_dir() {
+        return Err("err.fs.invalidPath".into());
+    }
+
+    let mut dirs = vec![Item {
+        local: local_root.to_path_buf(),
+        remote: remote_root.to_string(),
+        parent: 0,
+        name: String::new(),
+        size: 0,
+        mtime: None,
+    }];
+    let mut files = Vec::new();
+    let mut touched = 0usize;
+    let mut i = 0usize;
+    while let Some(dir) = dirs.get(i) {
+        let (ldir, rdir) = (dir.local.clone(), dir.remote.clone());
+        let parent = i;
+        i += 1;
+        let mut entries = tokio::fs::read_dir(&ldir).await.map_err(io_err)?;
+        while let Some(entry) = entries.next_entry().await.map_err(io_err)? {
+            touched += 1;
+            if touched > MAX_RECURSIVE_ENTRIES {
+                return Err(too_many());
+            }
+            // Ad FTP komut satırına girer: UTF-8 olmalı, CR/LF/NUL içermemeli.
+            let Ok(name) = entry.file_name().into_string() else {
+                continue;
+            };
+            if validate_ftp_arg(&name, "").is_err() {
+                continue;
+            }
+            // DirEntry türü bağı izlemez: klasör içindeki sembolik bağlar atlanır.
+            let kind = entry.file_type().await.map_err(io_err)?;
+            let mut item = Item {
+                local: entry.path(),
+                remote: join_remote(&rdir, &name),
+                parent,
+                name,
+                size: 0,
+                mtime: None,
+            };
+            if kind.is_dir() {
+                dirs.push(item);
+            } else if kind.is_file() {
+                let m = entry.metadata().await.map_err(io_err)?;
+                item.size = m.len();
+                item.mtime = local_mtime(&m);
+                files.push(item);
+            }
+        }
+    }
+    prog.total = files.iter().map(|f| f.size).sum();
+
+    // Hedefte zaten var olan klasörlerin içeriği (çakışma kuralı için); yeni açılanlar boştur (None).
+    let mut listed: Vec<Option<HashMap<String, FileEntry>>> = Vec::with_capacity(dirs.len());
+    for (idx, dir) in dirs.iter().enumerate() {
+        let exists = if idx == 0 {
+            remote_is_dir(stream, closed, &dir.remote).await?
+        } else {
+            match listed[dir.parent].as_ref().and_then(|m| m.get(&dir.name)) {
+                Some(e) if e.kind == EntryKind::Dir => true,
+                Some(_) => return Err(not_dir(&dir.remote)),
+                None => false,
+            }
+        };
+        if exists {
+            let lines = ftp_step(closed, async {
+                stream.list(Some(&dir.remote)).await.map_err(ftp_err)
+            })
+            .await?;
+            let entries = parse_list_output(&dir.remote, &lines);
+            listed.push(Some(
+                entries.into_iter().map(|e| (e.name.clone(), e)).collect(),
+            ));
+        } else {
+            ftp_step(closed, async {
+                stream.mkdir(&dir.remote).await.map_err(ftp_err)
+            })
+            .await?;
+            listed.push(None);
+        }
+    }
+    for f in &files {
+        let write = match listed[f.parent].as_ref().and_then(|m| m.get(&f.name)) {
+            Some(e) if e.kind == EntryKind::Dir => false,
+            Some(e) => should_write(policy, f.mtime, e.mtime),
+            None => true,
+        };
+        if write {
+            upload_to(stream, closed, prog, &f.local, &f.remote).await?;
+        } else {
+            prog.add(f.size, &f.name);
+        }
+    }
+    prog.emit("");
     Ok(())
 }
 
 // ---------- Tauri komutları ----------
+
+/// Kayıtlı bilgilerle oturum açar (ana bağlantı ve aktarım bağlantısı aynı yoldan).
+async fn open_session(params: &FtpParams) -> CmdResult<FtpSession> {
+    tokio::time::timeout(CONNECT_TIMEOUT, async {
+        match params.protocol {
+            Protocol::Ftp => {
+                let mut stream = AsyncFtpStream::connect(&params.addr)
+                    .await
+                    .map_err(ftp_connect_err)?;
+                stream
+                    .login(params.username.as_str(), params.password.as_str())
+                    .await
+                    .map_err(ftp_auth_err)?;
+                stream
+                    .transfer_type(FileType::Binary)
+                    .await
+                    .map_err(ftp_err)?;
+                // PASV yanıtındaki IP yerine kontrol bağlantısının IP'si: NAT/çok arayüzlü sunucular yanlış adres bildirir
+                stream.set_passive_nat_workaround(true);
+                Ok::<FtpSession, String>(FtpSession::Plain(stream))
+            }
+            Protocol::Ftpes => {
+                let ctx = build_tls_connector(params.accept_invalid_certs)?;
+                let stream = AsyncRustlsFtpStream::connect(&params.addr)
+                    .await
+                    .map_err(ftp_connect_err)?;
+                let mut stream = stream
+                    .into_secure(ctx, &params.tls_domain)
+                    .await
+                    .map_err(ftp_tls_err)?;
+                stream
+                    .login(params.username.as_str(), params.password.as_str())
+                    .await
+                    .map_err(ftp_auth_err)?;
+                stream
+                    .transfer_type(FileType::Binary)
+                    .await
+                    .map_err(ftp_err)?;
+                stream.set_passive_nat_workaround(true);
+                Ok(FtpSession::Tls(stream))
+            }
+            Protocol::Ftps => {
+                let ctx = build_tls_connector(params.accept_invalid_certs)?;
+                let mut stream = AsyncRustlsFtpStream::connect_secure_implicit(
+                    &params.addr,
+                    ctx,
+                    &params.tls_domain,
+                )
+                .await
+                .map_err(ftp_tls_err)?;
+                stream
+                    .login(params.username.as_str(), params.password.as_str())
+                    .await
+                    .map_err(ftp_auth_err)?;
+                stream
+                    .transfer_type(FileType::Binary)
+                    .await
+                    .map_err(ftp_err)?;
+                stream.set_passive_nat_workaround(true);
+                Ok(FtpSession::Tls(stream))
+            }
+            _ => Err(crate::err!("err.ftp.invalidProtocol")),
+        }
+    })
+    .await
+    .map_err(|_| crate::err!("err.ssh.timeout"))?
+}
 
 #[tauri::command]
 pub async fn ftp_connect(
@@ -924,67 +1386,15 @@ pub async fn ftp_connect(
     validate_ftp_arg(&username, "err.ftp.auth")?;
     validate_ftp_arg(&password, "err.ftp.auth")?;
 
-    let addr = format_addr(&host, req.port);
-    let tls_domain = host.trim_matches(['[', ']']);
-    let protocol = req.protocol;
-    let accept_invalid_certs = req.accept_invalid_certs;
-
-    let session = tokio::time::timeout(CONNECT_TIMEOUT, async {
-        match protocol {
-            Protocol::Ftp => {
-                let mut stream = AsyncFtpStream::connect(&addr)
-                    .await
-                    .map_err(ftp_connect_err)?;
-                stream
-                    .login(username.as_str(), password.as_str())
-                    .await
-                    .map_err(ftp_auth_err)?;
-                stream
-                    .transfer_type(FileType::Binary)
-                    .await
-                    .map_err(ftp_err)?;
-                Ok::<FtpSession, String>(FtpSession::Plain(stream))
-            }
-            Protocol::Ftpes => {
-                let ctx = build_tls_connector(accept_invalid_certs)?;
-                let stream = AsyncRustlsFtpStream::connect(&addr)
-                    .await
-                    .map_err(ftp_connect_err)?;
-                let mut stream = stream
-                    .into_secure(ctx, tls_domain)
-                    .await
-                    .map_err(ftp_tls_err)?;
-                stream
-                    .login(username.as_str(), password.as_str())
-                    .await
-                    .map_err(ftp_auth_err)?;
-                stream
-                    .transfer_type(FileType::Binary)
-                    .await
-                    .map_err(ftp_err)?;
-                Ok(FtpSession::Tls(stream))
-            }
-            Protocol::Ftps => {
-                let ctx = build_tls_connector(accept_invalid_certs)?;
-                let mut stream =
-                    AsyncRustlsFtpStream::connect_secure_implicit(&addr, ctx, tls_domain)
-                        .await
-                        .map_err(ftp_tls_err)?;
-                stream
-                    .login(username.as_str(), password.as_str())
-                    .await
-                    .map_err(ftp_auth_err)?;
-                stream
-                    .transfer_type(FileType::Binary)
-                    .await
-                    .map_err(ftp_err)?;
-                Ok(FtpSession::Tls(stream))
-            }
-            _ => Err(crate::err!("err.ftp.invalidProtocol")),
-        }
-    })
-    .await
-    .map_err(|_| crate::err!("err.ssh.timeout"))??;
+    let params = FtpParams {
+        addr: format_addr(&host, req.port),
+        tls_domain: host.trim_matches(['[', ']']).to_string(),
+        protocol: req.protocol,
+        accept_invalid_certs: req.accept_invalid_certs,
+        username,
+        password,
+    };
+    let session = open_session(&params).await?;
 
     if req.save_secret
         && let (Some(id), Some(secret)) = (req.profile_id.clone(), req.secret.clone())
@@ -1001,9 +1411,22 @@ pub async fn ftp_connect(
             app,
             session: AsyncMutex::new(session),
             closed: watch::channel(false).0,
+            params,
+            transfer: AsyncMutex::new(None),
+            jobs: StdMutex::default(),
         }),
     );
     Ok(conn_id)
+}
+
+async fn quit(session: &mut FtpSession) {
+    let _ = tokio::time::timeout(QUIT_TIMEOUT, async {
+        match session {
+            FtpSession::Plain(s) => s.quit().await,
+            FtpSession::Tls(s) => s.quit().await,
+        }
+    })
+    .await;
 }
 
 #[tauri::command]
@@ -1012,15 +1435,15 @@ pub async fn ftp_disconnect(state: State<'_, FtpState>, conn_id: String) -> CmdR
     if let Some(connection) = connection {
         // Yalnız boş oturumda QUIT gönder. Aktif komut veya aktarım iptali alır ve soketi bırakır.
         let idle = connection.session.try_lock();
-        connection.closed.send_replace(true);
+        let idle_transfer = connection.transfer.try_lock();
+        connection.shutdown();
         if let Ok(mut session) = idle {
-            let _ = tokio::time::timeout(QUIT_TIMEOUT, async {
-                match &mut *session {
-                    FtpSession::Plain(s) => s.quit().await,
-                    FtpSession::Tls(s) => s.quit().await,
-                }
-            })
-            .await;
+            quit(&mut session).await;
+        }
+        if let Ok(mut slot) = idle_transfer
+            && let Some(session) = slot.as_mut()
+        {
+            quit(session).await;
         }
     }
     Ok(())
@@ -1131,6 +1554,7 @@ pub async fn ftp_write_text(
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn ftp_download(
     app: AppHandle,
     state: State<'_, FtpState>,
@@ -1138,25 +1562,31 @@ pub async fn ftp_download(
     remote_path: String,
     local_path: String,
     transfer_id: String,
+    policy: Option<Conflict>,
 ) -> CmdResult<()> {
     validate_ftp_arg(&remote_path, "err.fs.invalidPath")?;
     let local = Path::new(&local_path);
     if !local.is_absolute() {
         return Err("err.fs.localAbsolute".into());
     }
+    let policy = policy.unwrap_or_default();
     state
-        .run(&conn_id, async |session, closed| match session {
-            FtpSession::Plain(s) => {
-                download_from(s, closed, &app, &remote_path, local, &transfer_id).await
-            }
-            FtpSession::Tls(s) => {
-                download_from(s, closed, &app, &remote_path, local, &transfer_id).await
+        .transfer(&conn_id, &transfer_id, async |session, closed| {
+            let mut prog = Progress::new(&app, &transfer_id);
+            match session {
+                FtpSession::Plain(s) => {
+                    download(s, closed, &mut prog, &remote_path, local, policy).await
+                }
+                FtpSession::Tls(s) => {
+                    download(s, closed, &mut prog, &remote_path, local, policy).await
+                }
             }
         })
         .await
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn ftp_upload(
     app: AppHandle,
     state: State<'_, FtpState>,
@@ -1164,24 +1594,86 @@ pub async fn ftp_upload(
     local_path: String,
     remote_path: String,
     transfer_id: String,
+    policy: Option<Conflict>,
 ) -> CmdResult<()> {
     validate_ftp_arg(&remote_path, "err.fs.invalidPath")?;
     let local = Path::new(&local_path);
     if !local.is_absolute() {
         return Err("err.fs.localAbsolute".into());
     }
-    let meta = tokio::fs::metadata(local).await.map_err(io_err)?;
-    if !meta.is_file() {
-        return Err("err.fs.invalidPath".into());
-    }
+    let policy = policy.unwrap_or_default();
     state
-        .run(&conn_id, async |session, closed| match session {
-            FtpSession::Plain(s) => {
-                upload_to(s, closed, &app, local, &remote_path, &transfer_id).await
+        .transfer(&conn_id, &transfer_id, async |session, closed| {
+            let mut prog = Progress::new(&app, &transfer_id);
+            match session {
+                FtpSession::Plain(s) => {
+                    upload(s, closed, &mut prog, local, &remote_path, policy).await
+                }
+                FtpSession::Tls(s) => {
+                    upload(s, closed, &mut prog, local, &remote_path, policy).await
+                }
             }
-            FtpSession::Tls(s) => {
-                upload_to(s, closed, &app, local, &remote_path, &transfer_id).await
+        })
+        .await
+}
+
+/// Çalışan FTP aktarımını durdurur; komut `err.sftp.cancelled` ile döner, yarım indirme parçası silinir.
+#[tauri::command]
+pub fn ftp_transfer_cancel(state: State<'_, FtpState>, transfer_id: String) -> CmdResult<()> {
+    for connection in state.sessions.lock().unwrap().values() {
+        if let Some(job) = connection.jobs.lock().unwrap().get(&transfer_id) {
+            job.send_replace(true);
+        }
+    }
+    Ok(())
+}
+
+/// SITE CHMOD desteklenmiyorsa (500/501/502/504/202) anlaşılır hata döner.
+fn chmod_err(e: FtpError) -> String {
+    match &e {
+        FtpError::UnexpectedResponse(r)
+            if matches!(
+                r.status,
+                Status::BadCommand
+                    | Status::BadArguments
+                    | Status::NotImplemented
+                    | Status::NotImplementedParameter
+                    | Status::CommandNotImplemented
+            ) =>
+        {
+            crate::err!("err.ftp.chmodUnsupported")
+        }
+        _ => ftp_err(e),
+    }
+}
+
+fn chmod_command(path: &str, mode: u32) -> CmdResult<String> {
+    validate_ftp_arg(path, "err.fs.invalidPath")?;
+    if mode > 0o7777 {
+        return Err(crate::err!(
+            "err.ftp.error",
+            error = format!("mode {mode:o}")
+        ));
+    }
+    Ok(format!("CHMOD {mode:03o} {path}"))
+}
+
+#[tauri::command]
+pub async fn ftp_chmod(
+    state: State<'_, FtpState>,
+    conn_id: String,
+    path: String,
+    mode: u32,
+) -> CmdResult<()> {
+    let command = chmod_command(&path, mode)?;
+    state
+        .command(&conn_id, async |session, _| {
+            match session {
+                FtpSession::Plain(s) => s.site(&command).await,
+                FtpSession::Tls(s) => s.site(&command).await,
             }
+            .map(drop)
+            .map_err(chmod_err)
         })
         .await
 }
@@ -1189,6 +1681,53 @@ pub async fn ftp_upload(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn connection_errors_keep_detail_and_end_session() {
+        let refused = std::io::Error::new(std::io::ErrorKind::ConnectionRefused, "refused");
+        let e = ftp_err(FtpError::ConnectionError(refused));
+        assert!(e.starts_with("err.ftp.connectionLost|") && e.contains("refused"));
+        assert!(ends_session(&e));
+        assert!(ends_session(FTP_CLOSED) && ends_session(FTP_TIMEOUT));
+        assert_eq!(ftp_err(FtpError::BadResponse), FTP_CLOSED);
+        assert!(!ends_session("err.ftp.error|{}"));
+    }
+
+    #[test]
+    fn conflict_policy_per_file() {
+        assert!(should_write(Conflict::Overwrite, None, Some(5)));
+        assert!(!should_write(Conflict::Skip, Some(9), Some(5)));
+        assert!(should_write(Conflict::Newer, Some(9), Some(5)));
+        assert!(!should_write(Conflict::Newer, Some(5), Some(5)));
+        assert!(!should_write(Conflict::Newer, None, Some(5)));
+        assert!(!should_write(Conflict::Newer, Some(9), None));
+        let p: Conflict = serde_json::from_value(serde_json::json!("newer")).unwrap();
+        assert_eq!(p, Conflict::Newer);
+    }
+
+    #[test]
+    fn chmod_command_and_unsupported_errors() {
+        assert_eq!(chmod_command("/a b", 0o755).unwrap(), "CHMOD 755 /a b");
+        assert_eq!(chmod_command("/x", 0o4755).unwrap(), "CHMOD 4755 /x");
+        assert_eq!(chmod_command("/x", 0o7).unwrap(), "CHMOD 007 /x");
+        assert_eq!(
+            chmod_command("/a\r\nDELE /b", 0o644).unwrap_err(),
+            "err.fs.invalidPath"
+        );
+        assert!(chmod_command("/x", 0o10000).is_err());
+        for code in [500, 501, 502, 504, 202] {
+            let e = FtpError::UnexpectedResponse(suppaftp::types::Response::new(
+                Status::from(code),
+                Vec::new(),
+            ));
+            assert_eq!(chmod_err(e), "err.ftp.chmodUnsupported", "{code}");
+        }
+        let denied = FtpError::UnexpectedResponse(suppaftp::types::Response::new(
+            Status::from(550),
+            Vec::new(),
+        ));
+        assert!(chmod_err(denied).starts_with("err.ftp.error"));
+    }
 
     #[test]
     fn join_remote_paths() {

@@ -47,5 +47,39 @@
   },
   "sidebar.serialNone": "No ports found. Plug in the device or type its path; on Linux your user may need the dialout or uucp group.",
   "sidebar.serialBaud": "Baud rate",
-  "sidebar.serialConnect": "Open"
+  "sidebar.serialConnect": "Open",
+  "sidebar.moveToGroup": "Move to group…",
+  "sidebar.removeFromGroup": "Remove from group",
+  "sidebar.deleteCount": "Delete ({count})",
+  "sidebar.deleteManyTitle": "Delete sessions",
+  "sidebar.deleteManyConfirm": {
+    "one": "{count} session and its saved password in the vault will be deleted. This cannot be undone.",
+    "other": "{count} sessions and their saved passwords in the vault will be deleted. This cannot be undone."
+  },
+  "sidebar.deletedMany": {
+    "one": "{count} session deleted",
+    "other": "{count} sessions deleted"
+  },
+  "sidebar.moved": {
+    "one": "{count} session moved",
+    "other": "{count} sessions moved"
+  },
+  "sidebar.selectedCount": {
+    "one": "{count} selected",
+    "other": "{count} selected"
+  },
+  "sidebar.clearSelection": "Clear selection",
+  "sidebar.moveTitle": "Move to group",
+  "sidebar.moveHelp": {
+    "one": "{count} session will be moved. Choose “No group” to ungroup it.",
+    "other": "{count} sessions will be moved. Choose “No group” to ungroup them."
+  },
+  "sidebar.move": "Move",
+  "sidebar.renameGroup": "Rename group",
+  "sidebar.removeGroup": "Remove group",
+  "sidebar.removeGroupConfirm": "The group <b>{name}</b> will be removed. Its sessions are not deleted; they become ungrouped.",
+  "sidebar.groupName": "Group name",
+  "sidebar.groupNameRequired": "Group name is required",
+  "sidebar.groupRenamed": "Group renamed to \"{name}\"",
+  "sidebar.groupRemoved": "Group \"{name}\" removed"
 }
