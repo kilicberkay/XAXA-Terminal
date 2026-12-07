@@ -88,5 +88,9 @@
   "terminal.uploadingFile": "{name} wird hochgeladen…",
   "terminal.uploadingFiles": "{count} Dateien werden hochgeladen…",
   "terminal.uploadedFile": "Nach {dir} hochgeladen",
-  "terminal.uploadedFiles": "{count} Dateien nach {dir} hochgeladen"
+  "terminal.uploadedFiles": "{count} Dateien nach {dir} hochgeladen",
+  "terminal.restarted": "neu gestartet",
+  "terminal.reconnected": "neu verbunden",
+  "terminal.restartHint": "Enter oder R zum Neustarten",
+  "terminal.reconnectHint": "Enter oder R zum erneuten Verbinden"
 }

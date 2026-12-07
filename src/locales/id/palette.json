@@ -11,5 +11,6 @@
   "palette.actions": "Tindakan",
   "palette.toggleMultiExec": "Alihkan eksekusi ganda",
   "palette.on": "Aktif",
-  "palette.off": "Nonaktif"
+  "palette.off": "Nonaktif",
+  "palette.clearTerminal": "Bersihkan terminal"
 }

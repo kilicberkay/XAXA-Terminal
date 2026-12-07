@@ -29,7 +29,7 @@ export type Status = "connecting" | "connected" | "closed";
 
 export interface Pane {
   id: string;
-  /** Artınca bileşen yeniden kurulur ve yeni kabuk açılır */
+  /** Artınca bölme aynı terminalde (geçmiş korunarak) yeni kabuk açar */
   key: number;
   termId: string | null;
   exited: boolean;
@@ -95,6 +95,8 @@ export interface Tab {
   zoomed?: string | null;
   /** Sütun ve satır oranları (grid fr); yoksa eşit */
   sizes?: { cols: number[]; rows: number[] } | null;
+  /** Kullanıcı yeniden adlandırdı: başlık oturumla birlikte saklanır */
+  renamed?: boolean;
 }
 
 /** Bölme ızgarası. main: ilk bölme soldaki sütunun tamamını kaplar, diğerleri sağda alt alta (cols = 2) */
@@ -214,7 +216,14 @@ export const app = $state({
     tabId?: string;
   } | null,
   recent: loadRecent(),
+  /** Artınca etkin sekmenin odaklı terminali klavye odağını geri alır (ör. sekme kapatılınca) */
+  focusSeq: 0,
+  /** Sekme çubuğunda yeniden adlandırma alanı açılacak sekme (komut paleti) */
+  renameId: null as string | null,
 });
+
+/** Bölmelerin terminal işlemleri (komut paleti için); TerminalPane kaydeder */
+export const paneActions = new Map<string, { clear(): void; reset(): void }>();
 
 let seq = 0;
 const uid = () => String(++seq);
@@ -602,15 +611,17 @@ export function saveTabAsProfile(tab: Tab): void {
   };
 }
 
+const livePane = (p: Pane): boolean => !!p.termId && !p.exited;
+
 /** Canlı sekme kapatma onayı ayarı açıksa ve en az bir canlı terminal/SSH varsa kullanıcıdan onay ister */
-export async function confirmCloseTabs(tabs: Tab[]): Promise<boolean> {
-  if (!settings.confirmCloseTab) return true;
-  const hasLive = tabs.some(
-    (t) =>
-      t.panes.some((p) => !!p.termId && !p.exited) ||
-      (t.kind === "ssh" && tabStatus(t) === "connected"),
+export function confirmCloseTabs(tabs: Tab[]): Promise<boolean> {
+  return confirmLive(
+    tabs.some((t) => t.panes.some(livePane) || (t.kind === "ssh" && tabStatus(t) === "connected")),
   );
-  if (!hasLive) return true;
+}
+
+async function confirmLive(hasLive: boolean): Promise<boolean> {
+  if (!settings.confirmCloseTab || !hasLive) return true;
   try {
     return await askDialog(tr("tabs.confirmCloseBody"), {
       title: tr("tabs.confirmCloseTitle"),
@@ -624,6 +635,7 @@ export async function confirmCloseTabs(tabs: Tab[]): Promise<boolean> {
 export function closeTab(id: string): void {
   const i = app.tabs.findIndex((t) => t.id === id);
   if (i < 0) return;
+  app.focusSeq++;
   const [tab] = app.tabs.splice(i, 1);
   const o = app.order.indexOf(id);
   if (o >= 0) app.order.splice(o, 1);
@@ -661,7 +673,7 @@ export function renameTab(id: string, title: string): void {
   const clean = title.trim();
   if (!clean) return;
   const t = app.tabs.find((x) => x.id === id);
-  if (t) t.title = clean;
+  if (t) Object.assign(t, { title: clean, renamed: true });
 }
 
 export function setTabBell(tab: Tab, on: boolean): void {
@@ -807,8 +819,18 @@ export async function closeHiddenPanes(tab: Tab): Promise<void> {
   if (tab.zoomed && !keep.some((p) => p.id === tab.zoomed)) tab.zoomed = null;
 }
 
+/** Ayar açıksa canlı bölmeyi (son bölmede sekmeyi) kapatmadan önce onay ister */
+export async function requestClosePane(tab: Tab, paneId: string): Promise<void> {
+  const pane = tab.panes.find((p) => p.id === paneId);
+  if (!pane) return;
+  const ok = tab.panes.length <= 1 ? await confirmCloseTabs([tab]) : await confirmLive(livePane(pane));
+  // Onay beklerken sekme veya bölme kapanmış olabilir
+  if (ok && app.tabs.includes(tab) && tab.panes.includes(pane)) closePane(tab, paneId);
+}
+
 export function closePane(tab: Tab, paneId: string): void {
   if (tab.panes.length <= 1) return closeTab(tab.id);
+  app.focusSeq++;
   const conn = paneConn(tab.panes.find((p) => p.id === paneId));
   tab.panes = tab.panes.filter((p) => p.id !== paneId);
   if (conn) releaseConn(conn);
@@ -916,7 +938,7 @@ export function markExited(p: Pane, code: number | null): void {
 }
 
 function resetPane(p: Pane): void {
-  // Kayıt bileşen kaldırılırken durdurulur
+  // Kayıt eski kabuk kapatılırken durdurulur (TerminalPane)
   p.logging = false;
   p.termId = null;
   p.cwd = null;
@@ -1575,6 +1597,8 @@ interface SavedTab {
   zoomed?: number;
   /** Kendi kaynağı olan bölmeler (sırayla; null: sekmenin kaynağı). Yalnızca kabuk kimliği ve profil kimliği saklanır */
   sources?: (SavedSource | null)[];
+  /** Kullanıcının verdiği sekme adı (yalnızca yeniden adlandırıldıysa) */
+  title?: string;
 }
 type SavedSource = { kind: "local"; shell: string | null } | { kind: "ssh"; profileId: string };
 
@@ -1619,6 +1643,7 @@ function snapshot(): SavedSession {
         ? { zoomed: t.panes.findIndex((p) => p.id === t.zoomed) }
         : {}),
       ...(t.panes.some((p) => p.source) ? { sources: t.panes.map(savedSource) } : {}),
+      ...(t.renamed ? { title: t.title } : {}),
     });
   }
   return out;
@@ -1754,6 +1779,7 @@ async function restoreSession(): Promise<void> {
         restoreSources(tab, s.sources, sshLater);
       }
       if (typeof s.sidePanel === "boolean") tab.sidePanel = s.sidePanel;
+      if (typeof s.title === "string") renameTab(tab.id, s.title.slice(0, 200));
       if (i === saved.active) activeId = tab.id;
       await pending;
       // Başka sunuculara bağlanan bölmeler sekmenin bağlantısından sonra, sırayla (diyaloglar üst üste binmesin)

@@ -192,7 +192,7 @@ describe("SettingsDialog", () => {
 
   it.each([
     ["Yazı boyutu", "fontSize", "16", 16],
-    ["Yazı boyutu", "fontSize", "99", 24],
+    ["Yazı boyutu", "fontSize", "99", 36],
     ["Yazı boyutu", "fontSize", "3", 10],
     ["Yazı boyutu", "fontSize", "", 13],
     ["Geri kaydırma", "scrollback", "5000", 5000],
@@ -368,13 +368,52 @@ describe("SettingsDialog", () => {
       expect.arrayContaining([
         ["Ctrl+Shift+C / Ctrl+Shift+V", "Kopyala / yapıştır (veya sağ tık)"],
         ["Ctrl+Shift+F", "Terminalde ara"],
-        ["Ctrl+= / Ctrl+- / Ctrl+0", "Yazı boyutunu büyüt / küçült / sıfırla"],
-        ["Ctrl+Shift+T", "Yeni yerel terminal sekmesi"],
-        ["Ctrl+Shift+L", "Kasayı kilitle"],
+        ["Ctrl+Tekerlek", "Yazı boyutunu büyüt / küçült / sıfırla"],
+        ["Ctrl+1..9 / Ctrl+Alt+1..9", "1–9 arası sekmeye geç"],
         ["Ctrl+K", "Hızlı bağlan / komut paleti"],
         ["Ctrl+S", "Dosyayı kaydet"],
       ]),
     );
+    // Uygulama kısayolları düzenlenebilir listede: ad + geçerli tuşlar
+    expect(screen.getByRole("button", { name: "Yeni yerel terminal sekmesi Ctrl+Shift+T" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Kasayı kilitle Ctrl+Shift+L" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Yazı boyutunu büyüt Ctrl+=" })).toBeTruthy();
+  });
+
+  it("kısayol kaydedilir; çakışma uyarılır, Esc vazgeçer, varsayılana dönülür", async () => {
+    settings.shortcuts = {};
+    render(SettingsDialog);
+    await openCat("Kısayollar");
+    const rec = screen.getByRole("button", { name: "Yeni yerel terminal sekmesi Ctrl+Shift+T" });
+    await fireEvent.click(rec);
+    expect(rec.textContent?.trim()).toBe("Tuşlara basın…");
+    // Yalnızca değiştirici veya Ctrl'süz tuş: beklemeye devam
+    await fireEvent.keyDown(rec, { key: "Control", code: "ControlLeft", ctrlKey: true });
+    await fireEvent.keyDown(rec, { key: "n", code: "KeyN" });
+    expect(settings.shortcuts).toEqual({});
+    // Başka işleme atanmış tuş reddedilir
+    await fireEvent.keyDown(rec, { key: "L", code: "KeyL", ctrlKey: true, shiftKey: true });
+    expect(screen.getByRole("alert").textContent).toContain("Ctrl+Shift+L zaten kullanılıyor: Kasayı kilitle");
+    // Sabit kısayol da reddedilir
+    await fireEvent.keyDown(rec, { key: "k", code: "KeyK", ctrlKey: true });
+    expect(screen.getByRole("alert").textContent).toContain("sabit kısayol");
+    expect(settings.shortcuts).toEqual({});
+    await fireEvent.keyDown(rec, { key: "N", code: "KeyN", ctrlKey: true, shiftKey: true });
+    expect(settings.shortcuts).toEqual({ newTab: "Ctrl+Shift+N" });
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(rec.textContent?.trim()).toBe("Ctrl+Shift+N");
+
+    // Esc kaydı bırakır, atama değişmez
+    await fireEvent.click(rec);
+    const esc = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+    rec.dispatchEvent(esc);
+    await tick();
+    expect(esc.defaultPrevented).toBe(true);
+    expect(rec.textContent?.trim()).toBe("Ctrl+Shift+N");
+
+    await fireEvent.click(screen.getByRole("button", { name: "Varsayılana döndür: Yeni yerel terminal sekmesi" }));
+    expect(settings.shortcuts).toEqual({});
+    expect(rec.textContent?.trim()).toBe("Ctrl+Shift+T");
   });
 
   it("erişilebilirlik: tüm kategorilerdeki denetimlerin adı var", async () => {
