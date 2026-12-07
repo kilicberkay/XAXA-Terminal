@@ -21,12 +21,13 @@ mod types;
 mod vault;
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use tauri::menu::{Menu, MenuItem};
+use tauri::menu::{Menu, MenuItem, MenuItemKind};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager, WindowEvent};
 
 const MAIN_TRAY: &str = "xaxa-main";
 const START_MINIMIZED_MARKER: &str = "start-minimized";
+const APP_QUIT_MENU_ID: &str = "app-quit";
 
 #[derive(Default)]
 struct CloseToTray(AtomicBool);
@@ -172,6 +173,39 @@ fn show_main_window(app: &AppHandle) {
     }
 }
 
+/// macOS: the default menu's Quit (Cmd+Q) sends `terminate:`, which tao turns straight into RunEvent::Exit
+/// (no applicationShouldTerminate, so there is no ExitRequested to prevent). A plain item runs the quit
+/// confirmation instead. Dock -> Quit still sends `terminate:` and is not covered.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn app_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
+    let menu = Menu::default(app)?;
+    // On macOS the first submenu is the app menu and Quit is its last item.
+    if let Some(MenuItemKind::Submenu(app_menu)) = menu.items()?.first() {
+        app_menu.remove_at(app_menu.items()?.len().saturating_sub(1))?;
+        app_menu.append(&MenuItem::with_id(
+            app,
+            APP_QUIT_MENU_ID,
+            format!("Quit {}", app.package_info().name),
+            true,
+            Some("CmdOrCtrl+Q"),
+        )?)?;
+    }
+    Ok(menu)
+}
+
+/// Tray / app menu Quit (RunEvent::Exit closes sessions and cleans up).
+fn quit_with_confirmation(app: &AppHandle) {
+    if !app.state::<QuitConfirm>().0.load(Ordering::Relaxed) {
+        app.exit(0);
+        return;
+    }
+    // Shown before asking: the confirmation dialog must be visible even if the window is hidden in the tray.
+    show_main_window(app);
+    if !ask_frontend_to_quit(app) {
+        app.exit(0);
+    }
+}
+
 fn updates_managed_externally_at(marker: &std::path::Path) -> bool {
     cfg!(target_os = "linux") && marker.exists()
 }
@@ -293,6 +327,8 @@ pub fn run() {
                 )
                 .build(),
         );
+    #[cfg(target_os = "macos")]
+    let builder = builder.menu(app_menu);
     builder
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
@@ -309,15 +345,7 @@ pub fn run() {
         .manage(QuitConfirm::default())
         .on_menu_event(|app, event| match event.id().as_ref() {
             "tray-show" => show_main_window(app),
-            "tray-quit" => {
-                if ask_frontend_to_quit(app) {
-                    // The confirmation dialog must be visible even if the window is hidden in the tray.
-                    show_main_window(app);
-                } else {
-                    external_edit::cleanup(app);
-                    app.exit(0);
-                }
-            }
+            "tray-quit" | APP_QUIT_MENU_ID => quit_with_confirmation(app),
             _ => {}
         })
         .on_tray_icon_event(|app, event| {
@@ -546,6 +574,7 @@ mod tests {
             "vault_unlock_remembered",
             "term_close",
             "local_shells",
+            "ssh_probe",
             "ftp_disconnect",
             "set_quit_confirm",
             "app_quit",
