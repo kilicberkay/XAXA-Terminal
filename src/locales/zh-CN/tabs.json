@@ -15,5 +15,8 @@
   "tabs.activity": "新活动",
   "tabs.confirmCloseTitle": "关闭活动会话？",
   "tabs.confirmCloseBody": "仍有正在运行的终端或 SSH 会话。仍要关闭吗？",
-  "tabs.allTabs": "所有标签页"
+  "tabs.allTabs": "所有标签页",
+  "tabs.confirmCloseWorkBody": {
+    "other": "{count} 个未完成的传输或未保存的编辑将会丢失。仍要关闭吗？"
+  }
 }

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { tick, untrack } from "svelte";
+  import { onDestroy, tick, untrack } from "svelte";
   import { open as openFile } from "@tauri-apps/plugin-dialog";
   import {
     api,
@@ -12,7 +12,7 @@
     type Protocol,
     type ProxyKind,
   } from "../lib/api";
-  import { app, COLOR_CLASS, loadProfiles, openProfile } from "../lib/app.svelte";
+  import { app, COLOR_CLASS, keepEditorForm, loadProfiles, openProfile } from "../lib/app.svelte";
   import { parsePort } from "./fm/util";
   import { isRtl, t } from "../lib/i18n.svelte";
   import { errorText, toast } from "../lib/toast.svelte";
@@ -101,7 +101,13 @@
       }),
     ),
   });
-  let f = $state({ id: init?.id ?? "", ...untrack(form) });
+  // A form kept through a vault lock is this dialog's own earlier state (keepEditorForm below)
+  const kept = untrack(() => app.editor?.form) as ({ id: string } & ReturnType<typeof form>) | undefined;
+  let f = $state(kept ?? { id: init?.id ?? "", ...untrack(form) });
+  // Closed by a lock: hand the unsaved form over so it reopens after unlock (the secret field is not kept)
+  onDestroy(() => {
+    if (app.vault === "locked") keepEditorForm($state.snapshot(f));
+  });
   let moreOpen = $state(
     untrack(
       () =>

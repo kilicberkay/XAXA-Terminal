@@ -328,6 +328,9 @@ export interface ExternalEditEvent {
 /** The vault was locked (manually, on timeout or from another window) */
 export const onVaultLocked = (cb: () => void): Promise<UnlistenFn> => listen("vault-locked", () => cb());
 
+/** Closing the main window or tray Quit while the frontend asked to confirm quitting (setQuitConfirm) */
+export const onQuitRequested = (cb: () => void): Promise<UnlistenFn> => listen("quit-requested", () => cb());
+
 export const onExternalEdit = (cb: (e: ExternalEditEvent) => void): Promise<UnlistenFn> =>
   listen<ExternalEditEvent>("external-edit", (e) => cb(e.payload));
 
@@ -374,6 +377,9 @@ export const api = {
   setCloseToTray: (enabled: boolean, showLabel: string, quitLabel: string) =>
     invoke<void>("set_close_to_tray", { enabled, showLabel, quitLabel }),
   setStartMinimized: (enabled: boolean) => invoke<void>("set_start_minimized", { enabled }),
+  /** true: closing the window / tray Quit emits quit-requested instead of quitting */
+  setQuitConfirm: (enabled: boolean) => invoke<void>("set_quit_confirm", { enabled }),
+  appQuit: () => invoke<void>("app_quit"),
 
   // Profiles and secrets (in the vault)
   profilesList: () => invoke<Profile[]>("profiles_list"),
@@ -405,6 +411,8 @@ export const api = {
   sshTrustHostKey: (host: string, port: number, fingerprint: string, replace: boolean) =>
     invoke<void>("ssh_trust_host_key", { host, port, fingerprint, replace }),
   sshDisconnect: (connId: string) => invoke<void>("ssh_disconnect", { connId }),
+  /** Pings the server; a dead connection is closed as lost (ssh-closed) */
+  sshProbe: (connId: string) => invoke<void>("ssh_probe", { connId }),
   /** needInteractive answers; the result is a ConnectResult again (connected, new question, authFailed …) */
   sshAuthRespond: (pendingId: string, responses: string[]) =>
     invoke<ConnectResult>("ssh_auth_respond", { pendingId, responses }),

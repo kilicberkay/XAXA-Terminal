@@ -15,5 +15,8 @@
   "tabs.activity": "Yeni etkinlik",
   "tabs.confirmCloseTitle": "Canlı oturum kapatılsın mı?",
   "tabs.confirmCloseBody": "Çalışan bir terminal veya SSH oturumu var. Yine de kapatılsın mı?",
-  "tabs.allTabs": "Tüm sekmeler"
+  "tabs.allTabs": "Tüm sekmeler",
+  "tabs.confirmCloseWorkBody": {
+    "other": "{count} tamamlanmamış aktarım veya kaydedilmemiş düzenleme kaybolacak. Yine de kapatılsın mı?"
+  }
 }

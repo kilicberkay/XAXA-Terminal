@@ -23,13 +23,35 @@ mod vault;
 use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Manager, WindowEvent};
+use tauri::{AppHandle, Emitter, Manager, WindowEvent};
 
 const MAIN_TRAY: &str = "xaxa-main";
 const START_MINIMIZED_MARKER: &str = "start-minimized";
 
 #[derive(Default)]
 struct CloseToTray(AtomicBool);
+
+/// Set by the frontend once it listens for `quit-requested`: closing the window / tray Quit then ask it first.
+#[derive(Default)]
+struct QuitConfirm(AtomicBool);
+
+#[tauri::command]
+fn set_quit_confirm(app: AppHandle, enabled: bool) {
+    app.state::<QuitConfirm>()
+        .0
+        .store(enabled, Ordering::Relaxed);
+}
+
+/// Quits after the frontend confirmed (RunEvent::Exit closes sessions and cleans up).
+#[tauri::command]
+fn app_quit(app: AppHandle) {
+    app.exit(0);
+}
+
+/// Hands a quit request to the frontend (it asks about running transfers and live sessions); false: quit right away.
+fn ask_frontend_to_quit(app: &AppHandle) -> bool {
+    app.state::<QuitConfirm>().0.load(Ordering::Relaxed) && app.emit("quit-requested", ()).is_ok()
+}
 
 /// Result is not cached: at login (--autostart) the panel may start after the app, and it may also
 /// close later (XPL-02). Hiding the window with no tray makes the app unreachable; the call takes at most 250 ms.
@@ -211,12 +233,15 @@ const ALLOWED_WHILE_LOCKED: &[&str] = &[
     "set_content_protection",
     "set_close_to_tray",
     "set_start_minimized",
+    "set_quit_confirm",
+    "app_quit",
     "updates_managed_externally",
     "local_shells",
     "term_resize",
     "term_close",
     "term_ack",
     "ssh_disconnect",
+    "ssh_probe",
     "ftp_disconnect",
     "ssh_auth_cancel",
     "session_log_stop",
@@ -281,11 +306,17 @@ pub fn run() {
         .manage(ftp::FtpState::default())
         .manage(external_edit::EditState::default())
         .manage(CloseToTray::default())
+        .manage(QuitConfirm::default())
         .on_menu_event(|app, event| match event.id().as_ref() {
             "tray-show" => show_main_window(app),
             "tray-quit" => {
-                external_edit::cleanup(app);
-                app.exit(0);
+                if ask_frontend_to_quit(app) {
+                    // The confirmation dialog must be visible even if the window is hidden in the tray.
+                    show_main_window(app);
+                } else {
+                    external_edit::cleanup(app);
+                    app.exit(0);
+                }
             }
             _ => {}
         })
@@ -304,9 +335,10 @@ pub fn run() {
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event
                 && window.label() == "main"
-                && window.state::<CloseToTray>().0.load(Ordering::Relaxed)
-                && tray_host_available()
-                && window.hide().is_ok()
+                && ((window.state::<CloseToTray>().0.load(Ordering::Relaxed)
+                    && tray_host_available()
+                    && window.hide().is_ok())
+                    || ask_frontend_to_quit(window.app_handle()))
             {
                 api.prevent_close();
             }
@@ -337,6 +369,8 @@ pub fn run() {
             open_external_url,
             set_close_to_tray,
             set_start_minimized,
+            set_quit_confirm,
+            app_quit,
             term::term_write,
             term::term_write_raw,
             term::term_ack,
@@ -385,6 +419,7 @@ pub fn run() {
             ssh::ssh_default_keys,
             ssh::ssh_trust_host_key,
             ssh::ssh_disconnect,
+            ssh::ssh_probe,
             ssh::ssh_auth_respond,
             ssh::ssh_auth_cancel,
             session_log::session_log_start,
@@ -512,6 +547,8 @@ mod tests {
             "term_close",
             "local_shells",
             "ftp_disconnect",
+            "set_quit_confirm",
+            "app_quit",
         ] {
             assert!(allowed_while_locked(ok), "{ok}");
         }

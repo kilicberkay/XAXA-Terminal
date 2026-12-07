@@ -35,6 +35,31 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
 const KEEPALIVE: Duration = Duration::from_secs(30);
 #[cfg(test)]
 const KEEPALIVE: Duration = Duration::from_secs(1);
+/// A ping unanswered this long after sleep/network change means the connection is dead (keepalive alone takes minutes).
+#[cfg(not(test))]
+const PROBE_TIMEOUT: Duration = Duration::from_secs(10);
+#[cfg(test)]
+const PROBE_TIMEOUT: Duration = Duration::from_secs(2);
+/// russh's default key exchange order plus ECDH-NIST, which OpenSSH also offers by default and network gear (Cisco,
+/// HP/Aruba) often needs; placed after curve25519 as in OpenSSH. SHA-1 key exchanges stay disabled.
+const KEX_ORDER: &[russh::kex::Name] = &[
+    russh::kex::MLKEM768X25519_SHA256,
+    russh::kex::CURVE25519,
+    russh::kex::CURVE25519_PRE_RFC_8731,
+    russh::kex::ECDH_SHA2_NISTP256,
+    russh::kex::ECDH_SHA2_NISTP384,
+    russh::kex::ECDH_SHA2_NISTP521,
+    russh::kex::DH_GEX_SHA256,
+    russh::kex::DH_G18_SHA512,
+    russh::kex::DH_G17_SHA512,
+    russh::kex::DH_G16_SHA512,
+    russh::kex::DH_G15_SHA512,
+    russh::kex::DH_G14_SHA256,
+    russh::kex::EXTENSION_SUPPORT_AS_CLIENT,
+    russh::kex::EXTENSION_SUPPORT_AS_SERVER,
+    russh::kex::EXTENSION_OPENSSH_STRICT_KEX_AS_CLIENT,
+    russh::kex::EXTENSION_OPENSSH_STRICT_KEX_AS_SERVER,
+];
 /// How long interactive login (2FA) waits for the user's answer; when it expires, the half-open session is closed.
 #[cfg(not(test))]
 const AUTH_TIMEOUT: Duration = Duration::from_secs(180);
@@ -1179,7 +1204,10 @@ impl Hop {
             Some(s) => Some(Duration::from_secs(u64::from(s))),
             None => Some(KEEPALIVE),
         };
-        let mut preferred = russh::Preferred::default();
+        let mut preferred = russh::Preferred {
+            kex: std::borrow::Cow::Borrowed(KEX_ORDER),
+            ..Default::default()
+        };
         // OpenSSH-compatible HostKeyAlgorithms priority: put algorithms stored in known_hosts first
         // (prevents a false MITM warning when ECDSA is stored but the server offers Ed25519).
         let mut known_algos: Vec<russh::keys::Algorithm> =
@@ -1880,6 +1908,20 @@ pub async fn ssh_disconnect(app: AppHandle, conn_id: String) -> CmdResult<()> {
     Ok(())
 }
 
+/// Pings the server; if no reply arrives within PROBE_TIMEOUT the connection is closed as lost (ssh-closed, auto reconnect).
+#[tauri::command]
+pub async fn ssh_probe(app: AppHandle, conn_id: String) -> CmdResult<()> {
+    let handle = app.state::<SshState>().handle(&conn_id)?;
+    if let Ok(Ok(())) = tokio::time::timeout(PROBE_TIMEOUT, handle.send_ping()).await {
+        return Ok(());
+    }
+    if let Some(conn) = close_conn(&app, &conn_id, Some("err.ssh.lost".into())) {
+        // Disconnecting over a dead network may hang: not awaited.
+        tokio::spawn(conn.disconnect());
+    }
+    Ok(())
+}
+
 // ---------- shell ----------
 
 /// Writes/resizes go to the task that holds the channel's write half.
@@ -2184,6 +2226,23 @@ mod e2e;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn kex_order_adds_ecdh_nist_after_curve25519_without_sha1() {
+        let default = russh::Preferred::default();
+        // Everything russh offers by default stays, in the same relative order.
+        let kept: Vec<_> = KEX_ORDER
+            .iter()
+            .filter(|k| default.kex.contains(k))
+            .collect();
+        assert_eq!(kept, default.kex.iter().collect::<Vec<_>>());
+        let pos = |name| KEX_ORDER.iter().position(|k| *k == name).unwrap();
+        assert!(pos(russh::kex::CURVE25519) < pos(russh::kex::ECDH_SHA2_NISTP256));
+        assert!(pos(russh::kex::MLKEM768X25519_SHA256) < pos(russh::kex::ECDH_SHA2_NISTP256));
+        assert!(pos(russh::kex::ECDH_SHA2_NISTP521) < pos(russh::kex::DH_GEX_SHA256));
+        assert_eq!(KEX_ORDER.len(), default.kex.len() + 3);
+        assert!(!KEX_ORDER.iter().any(|k| k.as_ref().contains("sha1")));
+    }
 
     #[test]
     fn hashed_known_hosts_entry_matches_openssh_hmac_sha1() {

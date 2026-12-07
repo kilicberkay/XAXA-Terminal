@@ -3,6 +3,7 @@ import { ask as askDialog, save } from "@tauri-apps/plugin-dialog";
 import { notifyDisconnect } from "./notify";
 import {
   api,
+  onQuitRequested,
   type ConnectRequest,
   type ConnectResult,
   type FtpClosedEvent,
@@ -22,7 +23,8 @@ import { fillSnippet, LEGACY_SNIPPETS_KEY, mergeSnippets, parseSnippets, snippet
 import { t as tr } from "./i18n.svelte";
 import { errorText, toast } from "./toast.svelte";
 import { settings } from "./settings.svelte";
-import { dropConnTransfers, holdTransfers, pauseConnTransfers, rebindConnTransfers } from "./transfers.svelte";
+import { dropConnTransfers, holdTransfers, pauseConnTransfers, rebindConnTransfers, transfers } from "./transfers.svelte";
+import { externalEdits } from "./externalEdits.svelte";
 
 export type TabKind = "local" | "ssh" | "sftp" | "ftp" | "telnet" | "forwards" | "serial";
 export type Status = "connecting" | "connected" | "closed";
@@ -216,6 +218,8 @@ export const app = $state({
     draft?: Partial<Profile>;
     onSaved?: (p: Profile) => void;
     tabId?: string;
+    /** Unsaved form kept through a vault lock (ProfileDialog's own state, no secrets); restored on reopen */
+    form?: object;
   } | null,
   recent: loadRecent(),
   /** When incremented, the active tab's focused terminal takes back keyboard focus (e.g. after a tab closes) */
@@ -270,7 +274,16 @@ export async function unlockRemembered(): Promise<boolean> {
   return true;
 }
 
+let quitListening: Promise<unknown> | null = null;
+
 export async function initVault(): Promise<void> {
+  // Until the listener is up the backend quits without asking: a frontend that failed to load never blocks closing.
+  quitListening ??= onQuitRequested(() => void requestQuit())
+    .then(() => api.setQuitConfirm(true))
+    .catch((e) => {
+      quitListening = null;
+      console.error("Failed to set up quit confirmation", e);
+    });
   app.vaultError = null;
   try {
     const s = await api.vaultStatus();
@@ -292,6 +305,8 @@ export async function vaultOpened(): Promise<void> {
   app.vault = "unlocked";
   app.legacyProfiles = false;
   holdTransfers(false);
+  if (lockedEditor) app.editor = lockedEditor;
+  lockedEditor = null;
   // Return to where the user was before locking (e.g. terminal)
   const el = focusBeforeLock;
   focusBeforeLock = null;
@@ -309,6 +324,14 @@ export function lockVault(): void {
   );
 }
 
+/** Profile editor closed by a lock: reopened after unlock with its unsaved form (keepEditorForm) */
+let lockedEditor: typeof app.editor = null;
+
+/** ProfileDialog hands over its form when a lock closes it (the dialog would show vault data over the lock screen) */
+export function keepEditorForm(form: object): void {
+  if (lockedEditor) lockedEditor.form = form;
+}
+
 /** After the vault-locked event or a manual lock */
 export function vaultLocked(): void {
   if (app.vault !== "unlocked") return;
@@ -320,6 +343,7 @@ export function vaultLocked(): void {
   // Don't keep vault contents in UI memory while locked either; reloaded on unlock
   app.profiles = [];
   app.snippets = [];
+  lockedEditor = app.editor;
   app.editor = null;
   app.settingsOpen = false;
   // Cancel open/queued connection prompts: they must not open on top of the lock screen and show info
@@ -339,6 +363,7 @@ export async function resetVault(): Promise<void> {
   writeStore(RECENT_KEY, null);
   app.settingsOpen = false;
   app.editor = null;
+  lockedEditor = null;
   app.legacyProfiles = false;
   app.vault = "setup";
 }
@@ -649,23 +674,55 @@ export function saveTabAsProfile(tab: Tab): void {
 
 const livePane = (p: Pane): boolean => !!p.termId && !p.exited;
 
-/** If the live tab close confirmation setting is on and there is at least one live terminal/SSH, asks the user */
-export function confirmCloseTabs(tabs: Tab[]): Promise<boolean> {
-  return confirmLive(
-    tabs.some((t) => t.panes.some(livePane) || (t.kind === "ssh" && tabStatus(t) === "connected")),
+/** Connection ids of text editors with unsaved changes (one entry per open editor; the editor adds and removes it) */
+export const unsavedEditors = $state<string[]>([]);
+
+const tabConns = (t: Tab): (string | null)[] => [t.connId, ...t.panes.map(paneConn)];
+
+/** Transfers, external edits and unsaved editors lost when these connections close */
+function pendingWork(conns: Set<string>): number {
+  const active = transfers.filter(
+    (t) =>
+      (t.status === "running" || t.status === "queued" || t.status === "paused") &&
+      (conns.has(t.connId) || (!!t.dstConnId && conns.has(t.dstConnId))),
+  );
+  return (
+    active.length +
+    externalEdits.filter((e) => conns.has(e.connId)).length +
+    unsavedEditors.filter((c) => conns.has(c)).length
   );
 }
 
-async function confirmLive(hasLive: boolean): Promise<boolean> {
-  if (!settings.confirmCloseTab || !hasLive) return true;
+/**
+ * Asks before closing tabs that would cancel transfers or drop unsaved edits (always), or end a live terminal/SSH session
+ * (only with the live tab close confirmation setting on). Connections still used by another tab are not counted.
+ */
+export function confirmCloseTabs(tabs: Tab[]): Promise<boolean> {
+  const rest = app.tabs.filter((t) => !tabs.includes(t));
+  const conns = new Set(
+    tabs.flatMap(tabConns).filter((c): c is string => !!c && !rest.some((t) => tabConns(t).includes(c))),
+  );
+  return confirmLive(
+    tabs.some((t) => t.panes.some(livePane) || (t.kind === "ssh" && tabStatus(t) === "connected")),
+    pendingWork(conns),
+  );
+}
+
+async function confirmLive(hasLive: boolean, work = 0): Promise<boolean> {
+  if (!work && (!settings.confirmCloseTab || !hasLive)) return true;
   try {
-    return await askDialog(tr("tabs.confirmCloseBody"), {
+    return await askDialog(work ? tr("tabs.confirmCloseWorkBody", { count: work }) : tr("tabs.confirmCloseBody"), {
       title: tr("tabs.confirmCloseTitle"),
       kind: "warning",
     });
   } catch {
     return true;
   }
+}
+
+/** Window close / tray Quit: asks like closing every tab, then quits */
+export async function requestQuit(): Promise<void> {
+  if (await confirmCloseTabs(app.tabs)) await api.appQuit().catch((e) => toast(errorText(e), "error"));
 }
 
 export function closeTab(id: string): void {
@@ -679,6 +736,7 @@ export function closeTab(id: string): void {
   if (tab.reconnect) cancelReconnect(tab);
   dismissPrompts(tab.id);
   if (app.editor?.tabId === id) app.editor = null;
+  if (lockedEditor?.tabId === id) lockedEditor = null;
   if (tab.kind === "ftp") {
     if (tab.connId) {
       const connId = tab.connId;
@@ -1262,6 +1320,8 @@ export function handleFtpClosed({ connId, reason }: FtpClosedEvent): void {
   const connection = app.connections[connId];
   if (connection?.status !== "connected") return;
   connection.status = "closed";
+  // Like SSH: the queue is kept (paused) and moves to the new connection on reconnect instead of failing item by item.
+  pauseConnTransfers(connId);
   toast(tr("session.labeledError", { label: connection.label, error: errorText(reason) }), "error");
 }
 
@@ -1346,7 +1406,7 @@ export async function connectFtpTab(tab: Tab): Promise<void> {
   app.connections[connId] = { label: tab.title, profileId: base.profileId, status: "connected" };
   if (old && old !== connId) {
     delete app.connections[old];
-    dropConnTransfers(old);
+    rebindConnTransfers(old, connId);
     api.ftpDisconnect(old).catch(() => {});
   }
 }
@@ -1487,6 +1547,32 @@ export function handleSshClosed(e: SshClosedEvent): void {
     if (usedByPane) void autoReconnectPaneConn(e.connId, c.profileId);
   }
 }
+
+/** SSH connections with a probe in flight (one ping at a time per connection) */
+const probing = new Set<string>();
+
+/**
+ * After sleep or a network change a dead connection looks alive until keepalive gives up (minutes): ping every live SSH
+ * connection, the backend closes the dead ones (ssh-closed → auto reconnect). Connections with a running transfer are
+ * skipped: queued transfer data could delay the reply past the probe timeout and close a healthy connection.
+ */
+export function probeConnections(): void {
+  for (const { connId } of liveConnections()) {
+    if (probing.has(connId) || transfers.some((t) => t.status === "running" && (t.connId === connId || t.dstConnId === connId)))
+      continue;
+    probing.add(connId);
+    // A failed probe (connection already gone, vault locked) changes nothing: ssh-closed reports real losses.
+    api
+      .sshProbe(connId)
+      .catch(() => {})
+      .finally(() => probing.delete(connId));
+  }
+}
+addEventListener("online", probeConnections);
+addEventListener("focus", probeConnections);
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible") probeConnections();
+});
 
 // ---- Automatic reconnect ----
 
