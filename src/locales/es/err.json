@@ -96,6 +96,7 @@
   "err.sftp.channel": "No se pudo abrir el canal SFTP: {error}",
   "err.sftp.error": "Error de SFTP: {error}",
   "err.sftp.notText": "El archivo no es de texto",
+  "err.sftp.skipped": "No se pudieron transferir {count} elemento(s): {names}",
   "err.sftp.start": "No se pudo iniciar SFTP: {error}",
   "err.sftp.subsystem": "No se pudo iniciar el subsistema SFTP: {error}",
   "err.sftp.timeout": "Se agotó el tiempo del comando remoto.",

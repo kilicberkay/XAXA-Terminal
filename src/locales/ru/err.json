@@ -96,6 +96,7 @@
   "err.sftp.channel": "Не удалось открыть канал SFTP: {error}",
   "err.sftp.error": "Ошибка SFTP: {error}",
   "err.sftp.notText": "Файл не является текстовым",
+  "err.sftp.skipped": "Не удалось передать элементы ({count}): {names}",
   "err.sftp.start": "Не удалось запустить SFTP: {error}",
   "err.sftp.subsystem": "Не удалось запустить подсистему SFTP: {error}",
   "err.sftp.timeout": "Время ожидания удалённой команды истекло.",

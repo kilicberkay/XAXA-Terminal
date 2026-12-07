@@ -96,6 +96,7 @@
   "err.sftp.channel": "Impossible d’ouvrir le canal SFTP : {error}",
   "err.sftp.error": "Erreur SFTP : {error}",
   "err.sftp.notText": "Le fichier n’est pas un fichier texte",
+  "err.sftp.skipped": "{count} élément(s) n'ont pas pu être transférés : {names}",
   "err.sftp.start": "Impossible de démarrer SFTP : {error}",
   "err.sftp.subsystem": "Impossible de démarrer le sous-système SFTP : {error}",
   "err.sftp.timeout": "La commande distante a expiré.",

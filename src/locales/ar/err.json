@@ -96,6 +96,7 @@
   "err.sftp.channel": "تعذّر فتح قناة SFTP: {error}",
   "err.sftp.error": "خطأ SFTP: {error}",
   "err.sftp.notText": "الملف ليس نصيًا",
+  "err.sftp.skipped": "تعذّر نقل {count} من العناصر: {names}",
   "err.sftp.start": "تعذّر بدء SFTP: {error}",
   "err.sftp.subsystem": "تعذّر بدء النظام الفرعي لـ SFTP: {error}",
   "err.sftp.timeout": "انتهت مهلة الأمر البعيد.",

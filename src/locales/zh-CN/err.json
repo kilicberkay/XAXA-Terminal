@@ -96,6 +96,7 @@
   "err.sftp.channel": "无法打开 SFTP 通道：{error}",
   "err.sftp.error": "SFTP 错误：{error}",
   "err.sftp.notText": "文件不是文本文件",
+  "err.sftp.skipped": "{count} 个项目无法传输：{names}",
   "err.sftp.start": "无法启动 SFTP：{error}",
   "err.sftp.subsystem": "无法启动 SFTP 子系统：{error}",
   "err.sftp.timeout": "远程命令超时。",

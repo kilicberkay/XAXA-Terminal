@@ -96,6 +96,7 @@
   "err.sftp.channel": "Tidak dapat membuka kanal SFTP: {error}",
   "err.sftp.error": "Kesalahan SFTP: {error}",
   "err.sftp.notText": "Berkas bukan teks",
+  "err.sftp.skipped": "{count} item tidak dapat ditransfer: {names}",
   "err.sftp.start": "Tidak dapat memulai SFTP: {error}",
   "err.sftp.subsystem": "Tidak dapat memulai subsistem SFTP: {error}",
   "err.sftp.timeout": "Perintah jarak jauh melewati batas waktu.",

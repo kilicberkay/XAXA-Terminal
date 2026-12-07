@@ -96,6 +96,7 @@
   "err.sftp.channel": "Couldn't open the SFTP channel: {error}",
   "err.sftp.error": "SFTP error: {error}",
   "err.sftp.notText": "File is not text",
+  "err.sftp.skipped": "{count} item(s) could not be transferred: {names}",
   "err.sftp.start": "Couldn't start SFTP: {error}",
   "err.sftp.subsystem": "Couldn't start the SFTP subsystem: {error}",
   "err.sftp.timeout": "The remote command timed out.",
