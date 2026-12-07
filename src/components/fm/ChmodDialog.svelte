@@ -9,9 +9,10 @@
   let {
     open = $bindable(false),
     connId,
+    ftp = false,
     entries,
     ondone,
-  }: { open?: boolean; connId: string; entries: FileEntry[]; ondone: () => void } = $props();
+  }: { open?: boolean; connId: string; ftp?: boolean; entries: FileEntry[]; ondone: () => void } = $props();
 
   const WHO = ["fmChmod.owner", "fmChmod.group", "fmChmod.other"];
   const WHAT = ["fmChmod.read", "fmChmod.write", "fmChmod.execute"];
@@ -19,7 +20,8 @@
   let mode = $state(0o644);
   let octal = $state("644");
   let recursive = $state(false);
-  const hasDir = $derived(entries.some((e) => e.kind === "dir"));
+  // FTP'de (SITE CHMOD) özyinelemeli uygulama yok
+  const hasDir = $derived(!ftp && entries.some((e) => e.kind === "dir"));
   const valid = $derived(parseOctal(octal) !== null);
   let destroyed = false;
   onDestroy(() => {
@@ -50,13 +52,15 @@
     e.preventDefault();
     if (!valid) return;
     const targetConn = connId;
+    const targetFtp = ftp;
     const targetMode = mode;
     const targetRecursive = recursive && hasDir;
     const targets = [...entries];
     open = false;
     for (const en of targets) {
       try {
-        await api.sftpChmod(targetConn, en.path, targetMode, targetRecursive && en.kind === "dir" ? true : undefined);
+        if (targetFtp) await api.ftpChmod(targetConn, en.path, targetMode);
+        else await api.sftpChmod(targetConn, en.path, targetMode, targetRecursive && en.kind === "dir" ? true : undefined);
       } catch (err) {
         toast(`${en.name}: ${errorText(err)}`, "error");
       }
