@@ -29,8 +29,8 @@ afterEach(() => {
 const ev = (e: Partial<ExternalEditEvent>) =>
   io.emit("external-edit", { editId: "e1", connId: "c1", remotePath: "/etc/nginx/nginx.conf", status: "opened", message: null, ...e });
 
-describe("yeniden bağlanma", () => {
-  it("çevrimdışı inceleme yeni bağlantıya taşınınca tekrar etkin olur", async () => {
+describe("reconnect", () => {
+  it("an offline review becomes active again when moved to the new connection", async () => {
     await m.openExternal("c1", "/etc/nginx/nginx.conf", true);
     await ev({ status: "offline" });
     expect(m.externalEdits[0]).toMatchObject({ connId: "c1", offline: true, review: true });
@@ -40,8 +40,8 @@ describe("yeniden bağlanma", () => {
   });
 });
 
-describe("açma", () => {
-  it("editör ayarı boşsa null (sistem varsayılanı) gönderilir ve kayıt eklenir", async () => {
+describe("open", () => {
+  it("sends null (system default) if the editor setting is empty and adds the record", async () => {
     await m.openExternal("c1", "/etc/nginx/nginx.conf");
     expect(io.of("external_edit_open")).toEqual([{ connId: "c1", remotePath: "/etc/nginx/nginx.conf", editor: null }]);
     expect(m.externalEdits).toEqual([
@@ -49,21 +49,21 @@ describe("açma", () => {
     ]);
   });
 
-  it("ayarlı editör komutu gönderilir", async () => {
+  it("sends the configured editor command", async () => {
     settings.externalEditor = "code --wait";
     await m.openExternal("c1", "/a");
     expect(io.of("external_edit_open")[0].editor).toBe("code --wait");
   });
 
-  it("ad: son yol parçası; kök veya / ile biten yolda yolun kendisi", async () => {
+  it("name: last path segment; for the root or a path ending in / the path itself", async () => {
     let n = 0;
     io.handlers.external_edit_open = () => `e${++n}`;
-    await m.openExternal("c1", "dosya");
+    await m.openExternal("c1", "file");
     await m.openExternal("c1", "/");
-    expect(m.externalEdits.map((x) => x.name)).toEqual(["dosya", "/"]);
+    expect(m.externalEdits.map((x) => x.name)).toEqual(["file", "/"]);
   });
 
-  it("olay invoke dönmeden gelirse kayıt çiftlenmez", async () => {
+  it("no duplicate record if the event arrives before invoke returns", async () => {
     io.handlers.external_edit_open = async () => {
       await ev({ status: "opened" });
       return "e1";
@@ -72,7 +72,7 @@ describe("açma", () => {
     expect(m.externalEdits).toHaveLength(1);
   });
 
-  it("closed olayı invoke dönmeden gelirse hayalet kayıt eklenmez", async () => {
+  it("no ghost record if the closed event arrives before invoke returns", async () => {
     io.handlers.external_edit_open = async () => {
       await ev({ status: "opened" });
       await ev({ status: "closed" });
@@ -82,20 +82,20 @@ describe("açma", () => {
     expect(m.externalEdits).toEqual([]);
   });
 
-  it("açma hatası bildirilir, liste değişmez", async () => {
-    io.handlers.external_edit_open = () => Promise.reject("editör bulunamadı");
+  it("an open error is reported, the list is unchanged", async () => {
+    io.handlers.external_edit_open = () => Promise.reject("editor not found");
     await m.openExternal("c1", "/a");
     expect(m.externalEdits).toEqual([]);
-    expect(toasts.at(-1)).toMatchObject({ kind: "error", message: "Harici editörde açılamadı: editör bulunamadı" });
+    expect(toasts.at(-1)).toMatchObject({ kind: "error", message: "Couldn't open in external editor: editor not found" });
   });
 });
 
-describe("olaylar", () => {
+describe("events", () => {
   beforeEach(async () => {
     await m.openExternal("c1", "/etc/nginx/nginx.conf");
   });
 
-  it("uploading → uploaded: durum, kayıt zamanı ve başarı bildirimi (2 sn)", async () => {
+  it("uploading → uploaded: status, save time and success toast (2 s)", async () => {
     vi.useFakeTimers();
     vi.setSystemTime(1_000_000);
     await ev({ status: "uploading" });
@@ -103,67 +103,67 @@ describe("olaylar", () => {
     await ev({ status: "uploaded" });
     expect(m.externalEdits[0]).toMatchObject({ status: "uploaded", savedAt: 1_000_000 });
     const t = toasts.at(-1)!;
-    expect(t).toMatchObject({ kind: "success", message: "nginx.conf sunucuya yüklendi" });
+    expect(t).toMatchObject({ kind: "success", message: "nginx.conf uploaded to the server" });
     vi.advanceTimersByTime(2000);
     expect(toasts).not.toContainEqual(t);
   });
 
-  it("error: mesajlı ve mesajsız bildirim; son başarılı kayıt zamanı korunur", async () => {
+  it("error: toast with and without a message; the last successful save time is kept", async () => {
     await ev({ status: "uploaded" });
     const saved = m.externalEdits[0].savedAt;
-    await ev({ status: "error", message: "izin yok" });
-    expect(m.externalEdits[0]).toMatchObject({ status: "error", message: "izin yok", savedAt: saved });
-    expect(toasts.at(-1)).toMatchObject({ kind: "error", message: "nginx.conf: izin yok" });
+    await ev({ status: "error", message: "permission denied" });
+    expect(m.externalEdits[0]).toMatchObject({ status: "error", message: "permission denied", savedAt: saved });
+    expect(toasts.at(-1)).toMatchObject({ kind: "error", message: "nginx.conf: permission denied" });
     await ev({ status: "error", message: null });
-    expect(toasts.at(-1)).toMatchObject({ kind: "error", message: "nginx.conf: harici düzenleme hatası" });
+    expect(toasts.at(-1)).toMatchObject({ kind: "error", message: "nginx.conf: external editing error" });
     await ev({ status: "uploading" });
     expect(m.externalEdits[0].message).toBeNull();
   });
 
-  it("closed kaydı listeden çıkarır; bilinmeyen kimlikte etkisiz", async () => {
-    await ev({ editId: "yok", status: "closed" });
+  it("closed removes the record from the list; no effect for an unknown id", async () => {
+    await ev({ editId: "missing", status: "closed" });
     expect(m.externalEdits).toHaveLength(1);
     await ev({ status: "closed" });
     expect(m.externalEdits).toEqual([]);
   });
 
-  it("listede olmayan düzenlemenin olayı kayıt ekler", async () => {
+  it("an event for an edit not in the list adds a record", async () => {
     await ev({ editId: "e2", remotePath: "/x/y.sh", status: "uploading" });
     expect(m.externalEdits[1]).toMatchObject({ editId: "e2", name: "y.sh", status: "uploading", savedAt: null });
   });
 });
 
-describe("durdurma", () => {
-  it("external_edit_stop sonrası listeden çıkar", async () => {
+describe("stop", () => {
+  it("removed from the list after external_edit_stop", async () => {
     await m.openExternal("c1", "/a");
     await m.stopExternal("e1");
     expect(io.of("external_edit_stop")).toEqual([{ editId: "e1" }]);
     expect(m.externalEdits).toEqual([]);
   });
 
-  it("hata bildirilir, kayıt kalır", async () => {
+  it("an error is reported, the record stays", async () => {
     await m.openExternal("c1", "/a");
-    io.handlers.external_edit_stop = () => Promise.reject("zaten kapalı");
+    io.handlers.external_edit_stop = () => Promise.reject("already closed");
     await m.stopExternal("e1");
     expect(m.externalEdits).toHaveLength(1);
-    expect(toasts.at(-1)).toMatchObject({ kind: "error", message: "Durdurulamadı: zaten kapalı" });
+    expect(toasts.at(-1)).toMatchObject({ kind: "error", message: "Couldn't stop: already closed" });
   });
 });
 
-describe("dinleyici", () => {
-  it("dinleyici kurulamazsa açma bildirilir ve sonraki açmada yeniden denenir", async () => {
+describe("listener", () => {
+  it("if the listener can't be set up, the open is reported and retried on the next open", async () => {
     vi.resetModules();
     io = ipc();
     io.handlers.external_edit_open = () => "e1";
     let fail = true;
-    // dinleme kaydı olay eklentisinden geçer: ilk denemeyi düşür
+    // listen registration goes through the event plugin: fail the first attempt
     const internals = (window as unknown as { __TAURI_INTERNALS__: { invoke: (...a: unknown[]) => Promise<unknown> } })
       .__TAURI_INTERNALS__;
     const real = internals.invoke;
     internals.invoke = (cmd, ...rest) => {
       if (cmd === "plugin:event|listen" && fail) {
         fail = false;
-        return Promise.reject("dinlenemedi");
+        return Promise.reject("listen failed");
       }
       return real(cmd, ...rest);
     };
@@ -172,7 +172,7 @@ describe("dinleyici", () => {
     await (await import("./i18n.svelte")).ready;
     await fresh.openExternal("c1", "/a");
     expect(io.of("external_edit_open")).toEqual([]);
-    expect(t.toasts.at(-1)).toMatchObject({ message: "Harici editörde açılamadı: dinlenemedi" });
+    expect(t.toasts.at(-1)).toMatchObject({ message: "Couldn't open in external editor: listen failed" });
     await fresh.openExternal("c1", "/a");
     expect(fresh.externalEdits).toHaveLength(1);
     await settle();

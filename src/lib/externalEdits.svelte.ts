@@ -1,4 +1,4 @@
-// Harici editörde açık uzak dosyalar: durum external-edit olayından gelir; "closed" gelince listeden çıkar.
+// Remote files open in an external editor: status comes from the external-edit event; removed from the list on "closed".
 import { api, onExternalEdit, type ExternalEditStatus } from "./api";
 import { settings } from "./settings.svelte";
 import { t } from "./i18n.svelte";
@@ -11,7 +11,7 @@ export interface ExternalEdit {
   name: string;
   status: Exclude<ExternalEditStatus, "closed">;
   message: string | null;
-  /** son başarılı yükleme (ms) */
+  /** last successful upload (ms) */
   savedAt: number | null;
   review?: true;
   offline?: true;
@@ -49,7 +49,7 @@ function listen(): Promise<unknown> {
       x = externalEdits[externalEdits.length - 1];
     }
     x.status = e.status;
-    // Yeniden bağlanınca arka uç düzenlemeyi yeni bağlantıya taşır ve "draft" gönderir.
+    // On reconnect the backend moves the edit to the new connection and sends "draft".
     x.connId = e.connId;
     if (e.status === "draft" || e.status === "offline") x.review = true;
     if (e.status === "offline") x.offline = true;
@@ -70,9 +70,9 @@ function listen(): Promise<unknown> {
 
 export async function openExternal(connId: string, remotePath: string, review?: true): Promise<void> {
   try {
-    // Olaylar invoke dönmeden gelebilir: önce dinleyici kurulur
+    // Events may arrive before invoke returns: set up the listener first
     await listen();
-    // boş = sistem varsayılanı
+    // empty = system default
     const editor = settings.externalEditor || null;
     const editId = await api.externalEditOpen(connId, remotePath, editor, review);
     if (recentlyClosed.delete(editId)) return;

@@ -5,10 +5,10 @@ const KEY = "xaxa.settings";
 type Mod = typeof import("./settings.svelte");
 
 let media: ReturnType<typeof stubMatchMedia>;
-/** resetModules sonrası modülle aynı svelte çalışma zamanı */
+/** The same svelte runtime as the module after resetModules */
 let flushSync: () => void;
 
-/** Modülü verilen localStorage kaydıyla baştan yükler */
+/** Reloads the module from scratch with the given localStorage record */
 async function load(stored?: unknown, raw = false): Promise<Mod> {
   localStorage.clear();
   if (stored !== undefined) localStorage.setItem(KEY, raw ? (stored as string) : JSON.stringify(stored));
@@ -24,7 +24,7 @@ const DEFAULTS = {
   cursorStyle: "block",
   cursorBlink: true,
   copyOnSelect: false,
-  ctrlCopyPaste: false, // jsdom Windows değil
+  ctrlCopyPaste: false, // jsdom is not Windows
   shortcuts: {},
   sidePanelWidth: 300,
   externalEditor: "",
@@ -64,22 +64,22 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
-describe("yükleme", () => {
-  it("kayıt yoksa varsayılanlar", async () => {
+describe("loading", () => {
+  it("defaults if there is no record", async () => {
     expect({ ...(await load()).settings }).toEqual(DEFAULTS);
   });
 
   it.each([
-    ["bozuk JSON", "{bozuk"],
+    ["corrupt JSON", "{corrupt"],
     ["null", "null"],
-    ["sayı", "5"],
-    ["metin", '"dark"'],
-    ["dizi", "[1,2]"],
-  ])("%s kaydında varsayılanlarla açılır", async (_, raw) => {
+    ["number", "5"],
+    ["string", '"dark"'],
+    ["array", "[1,2]"],
+  ])("opens with defaults for a %s record", async (_, raw) => {
     expect({ ...(await load(raw, true)).settings }).toEqual(DEFAULTS);
   });
 
-  it("geçerli değerler korunur", async () => {
+  it("valid values are kept", async () => {
     const v = {
       theme: "dark",
       fontSize: 18,
@@ -123,15 +123,15 @@ describe("yükleme", () => {
     expect({ ...(await load(v)).settings }).toEqual(v);
   });
 
-  it("bilinmeyen anahtarlar atılır ve diske geri yazılmaz", async () => {
-    const m = await load({ fontSize: 14, gizli: "x", __proto__x: 1 });
-    expect(m.settings).not.toHaveProperty("gizli");
+  it("unknown keys are dropped and not written back to disk", async () => {
+    const m = await load({ fontSize: 14, secret: "x", __proto__x: 1 });
+    expect(m.settings).not.toHaveProperty("secret");
     flushSync();
     expect(JSON.parse(localStorage.getItem(KEY)!)).toEqual({ ...DEFAULTS, fontSize: 14 });
   });
 
   it.each([
-    ["theme", "mavi", "system"],
+    ["theme", "blue", "system"],
     ["theme", 1, "system"],
     ["theme", "light", "light"],
     ["fontSize", 9, 10],
@@ -139,12 +139,12 @@ describe("yükleme", () => {
     ["fontSize", 12.6, 13],
     ["fontSize", "14", 13],
     ["fontSize", null, 13],
-    ["fontSize", 1e400, 13], // JSON'da Infinity → sayı değil
+    ["fontSize", 1e400, 13], // Infinity in JSON → not a number
     ["scrollback", 999, 1000],
     ["scrollback", 100001, 100000],
     ["scrollback", -5, 1000],
     ["cursorStyle", "bar", "bar"],
-    ["cursorStyle", "kutu", "block"],
+    ["cursorStyle", "box", "block"],
     ["cursorBlink", "true", true],
     ["cursorBlink", 0, true],
     ["copyOnSelect", "true", false],
@@ -183,7 +183,7 @@ describe("yükleme", () => {
     ["confirmTransfer", "false", true],
     ["rightClickPaste", "true", false],
     ["ctrlCopyPaste", "yes", false],
-    ["shortcuts", { newTab: "Ctrl+Alt+T", closeTab: 5, bilinmeyen: "Ctrl+X", lock: "Ctrl+Shift+F12" }, { lock: "Ctrl+Shift+F12" }],
+    ["shortcuts", { newTab: "Ctrl+Alt+T", closeTab: 5, unknown: "Ctrl+X", lock: "Ctrl+Shift+F12" }, { lock: "Ctrl+Shift+F12" }],
     ["shortcuts", "Ctrl+T", {}],
   ])("%s = %j → %j", async (key, value, expected) => {
     const m = await load(`{"${key}": ${value === 1e400 ? "1e400" : JSON.stringify(value)}}`, true);
@@ -191,8 +191,8 @@ describe("yükleme", () => {
   });
 });
 
-describe("yardımcılar", () => {
-  it("clamp: aralık, yuvarlama ve geçersiz değerler", async () => {
+describe("helpers", () => {
+  it("clamp: range, rounding and invalid values", async () => {
     const { clamp } = await load();
     expect(clamp(5, 1, 10, 3)).toBe(5);
     expect(clamp(0, 1, 10, 3)).toBe(1);
@@ -204,7 +204,7 @@ describe("yardımcılar", () => {
     expect(clamp(undefined, 1, 10, 3)).toBe(3);
   });
 
-  it("cleanEditor: kırpar, sınırlar, metin dışını boşaltır", async () => {
+  it("cleanEditor: trims, limits, empties non-strings", async () => {
     const { cleanEditor, MAX_EDITOR_LEN } = await load();
     expect(cleanEditor(" /usr/bin/vim ")).toBe("/usr/bin/vim");
     expect(cleanEditor("a".repeat(MAX_EDITOR_LEN + 1))).toHaveLength(MAX_EDITOR_LEN);
@@ -212,13 +212,13 @@ describe("yardımcılar", () => {
     expect(cleanEditor({})).toBe("");
   });
 
-  it("AUTO_LOCK_OPTIONS 0 (hiçbir zaman) dahil", async () => {
+  it("AUTO_LOCK_OPTIONS includes 0 (never)", async () => {
     expect((await load()).AUTO_LOCK_OPTIONS).toEqual([0, 5, 15, 30, 60]);
   });
 });
 
-describe("kalıcılık", () => {
-  it("değişiklik localStorage'a yazılır", async () => {
+describe("persistence", () => {
+  it("a change is written to localStorage", async () => {
     const m = await load();
     m.settings.fontSize = 20;
     m.settings.checkUpdates = false;
@@ -226,7 +226,7 @@ describe("kalıcılık", () => {
     expect(JSON.parse(localStorage.getItem(KEY)!)).toMatchObject({ fontSize: 20, checkUpdates: false });
   });
 
-  it("yazılan kayıt yeniden yüklenince aynı ayarları verir", async () => {
+  it("the written record gives the same settings when reloaded", async () => {
     const m = await load({ theme: "light", scrollback: 2000 });
     flushSync();
     const saved = localStorage.getItem(KEY)!;
@@ -234,7 +234,7 @@ describe("kalıcılık", () => {
     expect({ ...again.settings }).toEqual({ ...m.settings });
   });
 
-  it("tema değişimi localStorage.setItem'ı yalnızca bir kez çağırır ve yazma hatası temayı bozmaz", async () => {
+  it("a theme change calls localStorage.setItem only once and a write error does not break the theme", async () => {
     const m = await load({ theme: "light" });
     flushSync();
     const spy = vi.spyOn(Storage.prototype, "setItem");
@@ -252,10 +252,10 @@ describe("kalıcılık", () => {
   });
 });
 
-describe("tema", () => {
+describe("theme", () => {
   const isDark = () => document.documentElement.classList.contains("dark");
 
-  it("sistem teması işletim sistemi tercihini izler", async () => {
+  it("system theme follows the OS preference", async () => {
     media.set(DARK, true);
     const m = await load();
     expect(m.ui.dark).toBe(true);
@@ -265,7 +265,7 @@ describe("tema", () => {
     expect(isDark()).toBe(false);
   });
 
-  it("açık/koyu seçimi sistem tercihini geçersiz kılar", async () => {
+  it("a light/dark choice overrides the system preference", async () => {
     media.set(DARK, true);
     const m = await load({ theme: "light" });
     expect(m.ui.dark).toBe(false);
@@ -273,7 +273,7 @@ describe("tema", () => {
     expect(isDark()).toBe(false);
   });
 
-  it("setTheme kaydeder ve uygular; dalga kökeni verilse de View Transitions yoksa anında değişir", async () => {
+  it("setTheme saves and applies; changes instantly without View Transitions even with a wave origin", async () => {
     const m = await load();
     const btn = document.createElement("button");
     m.setTheme("dark", btn);
@@ -285,7 +285,7 @@ describe("tema", () => {
     expect(JSON.parse(localStorage.getItem(KEY)!).theme).toBe("dark");
   });
 
-  it("toggleTheme etkin temanın tersini seçer", async () => {
+  it("toggleTheme picks the opposite of the active theme", async () => {
     media.set(DARK, true);
     const m = await load();
     m.toggleTheme();
@@ -298,12 +298,12 @@ describe("tema", () => {
     expect(isDark()).toBe(true);
   });
 
-  it("görünüm değişmiyorsa geçiş başlatılmaz", async () => {
+  it("no transition starts if the appearance doesn't change", async () => {
     const m = await load({ theme: "light" });
     const start = vi.fn();
     Object.assign(document, { startViewTransition: start });
     try {
-      m.setTheme("system", document.body); // sistem de açık: değişiklik yok
+      m.setTheme("system", document.body); // system is light too: no change
       flushSync();
       expect(start).not.toHaveBeenCalled();
     } finally {
@@ -312,10 +312,10 @@ describe("tema", () => {
   });
 });
 
-describe("kısayollar", () => {
+describe("shortcuts", () => {
   const ev = (init: KeyboardEventInit) => new KeyboardEvent("keydown", init);
 
-  it("comboOf fiziksel tuşu Ctrl[+Shift]+Tuş biçimine çevirir; Alt'lı ve Ctrl'süz tuşlar alınmaz", async () => {
+  it("comboOf turns the physical key into Ctrl[+Shift]+Key; keys with Alt or without Ctrl are not taken", async () => {
     const { comboOf } = await load();
     expect(comboOf(ev({ code: "KeyT", key: "T", ctrlKey: true, shiftKey: true }))).toBe("Ctrl+Shift+T");
     expect(comboOf(ev({ code: "KeyT", key: "t", metaKey: true }))).toBe("Ctrl+T");
@@ -328,7 +328,7 @@ describe("kısayollar", () => {
     expect(comboOf(ev({ code: "ControlLeft", key: "Control", ctrlKey: true }))).toBeNull();
   });
 
-  it("shortcut özel atamayı, yoksa varsayılanı döndürür; zoomFont sınırlar içinde kalır", async () => {
+  it("shortcut returns the custom assignment, else the default; zoomFont stays within limits", async () => {
     const m = await load({ shortcuts: { lock: "Ctrl+Shift+F12" }, fontSize: 36 });
     expect(m.shortcut("lock")).toBe("Ctrl+Shift+F12");
     expect(m.shortcut("newTab")).toBe("Ctrl+Shift+T");
