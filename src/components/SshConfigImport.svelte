@@ -280,7 +280,7 @@
         saved = await api.profileSave({
           id: "",
           name: r.h.name,
-          group: group.trim() || r.h.group || null,
+          group: [group.trim(), r.h.group].filter(Boolean).join("/") || null,
           protocol: proto,
           host: r.h.host,
           port: r.h.port,

@@ -446,6 +446,8 @@ describe("SshConfigImport", () => {
     expect(m.argsOf("import_winscp")).toEqual([{ path: "/tmp/WinSCP.ini" }]);
     expect(rowOf("WinSCP Box").textContent).toContain("ops@winscp.example.com:22");
 
+    // A typed group becomes the parent of the source folder instead of replacing it
+    await fireEvent.input(screen.getByLabelText("Group"), { target: { value: " Imported " } });
     await fireEvent.click(importBtn());
     await flush();
     expect(m.argsOf("profile_save")).toEqual([
@@ -453,7 +455,7 @@ describe("SshConfigImport", () => {
         profile: {
           id: "",
           name: "WinSCP Box",
-          group: "WinSCP",
+          group: "Imported/WinSCP",
           protocol: "ssh",
           host: "winscp.example.com",
           port: 22,
