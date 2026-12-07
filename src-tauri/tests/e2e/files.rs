@@ -2403,8 +2403,20 @@ async fn remote_find_archive_extract() {
         );
 
         // An archive with a link inside is not extracted: a later entry could be written through it.
-        // The server's file system is local (see exec_path); the in-process server has no SFTP symlink.
-        std::os::unix::fs::symlink("../..", x(&format!("{base}/source/escape"))).unwrap();
+        // The in-process server's file system is local (see exec_path) and it has no SFTP symlink; OpenSSH does.
+        if b.server.is_some() {
+            std::os::unix::fs::symlink("../..", x(&format!("{base}/source/escape"))).unwrap();
+        } else {
+            sftp::sftp_symlink(
+                app().state(),
+                app().state(),
+                c.clone(),
+                "../..".into(),
+                format!("{base}/source/escape"),
+            )
+            .await
+            .unwrap();
+        }
         remote_archive(&c, &x(&base), &["source"], "linked.tar")
             .await
             .unwrap();
