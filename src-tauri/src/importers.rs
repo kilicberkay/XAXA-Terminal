@@ -1,5 +1,5 @@
 //! FileZilla (`sitemanager.xml` / `recentservers.xml`), MobaXterm (`.mxtsessions` / `MobaXterm.ini`),
-//! WinSCP (`WinSCP.ini`) ve PuTTY (`.reg`) oturum içe aktarıcıları.
+//! WinSCP (`WinSCP.ini`) and PuTTY (`.reg`) session importers.
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
@@ -34,7 +34,7 @@ pub struct ImportedHost {
     pub protocol: Protocol,
 }
 
-// Çözülen parola, kayıt düşerken bellekte bırakılmaz.
+// The decrypted password is not left in memory when the record is dropped.
 impl Drop for ImportedHost {
     fn drop(&mut self) {
         self.password.zeroize();
@@ -49,8 +49,8 @@ fn require_abs(p: &Path) -> CmdResult<()> {
     }
 }
 
-/// MobaXterm.ini Windows'ta çoğunlukla ANSI (Windows-1252) kaydedilir: UTF-8 değilse UTF-16 BOM'u ya da
-/// Windows-1252 olarak çözülür (Türkçe vb. adlar `\u{fffd}` olmasın).
+/// On Windows MobaXterm.ini is usually saved as ANSI (Windows-1252): if not UTF-8, it is decoded via the UTF-16 BOM or
+/// as Windows-1252 (so Turkish and other names do not become `\u{fffd}`).
 fn decode_ini_bytes(bytes: Vec<u8>) -> String {
     const CP1252: [char; 32] = [
         '€', '\u{81}', '‚', 'ƒ', '„', '…', '†', '‡', 'ˆ', '‰', 'Š', '‹', 'Œ', '\u{8d}', 'Ž',
@@ -205,7 +205,7 @@ pub async fn import_winscp(path: String) -> CmdResult<Vec<ImportedHost>> {
     .map_err(|e| crate::err!("err.fs.read", error = e))?
 }
 
-/// `path` yoksa Windows'ta MobaXterm.ini, o da yoksa kayıt defteri okunur; diğer sistemlerde boş liste.
+/// Without `path`, Windows reads MobaXterm.ini, falling back to the registry; other systems return an empty list.
 #[tauri::command]
 pub async fn import_mobaxterm(
     path: Option<String>,
@@ -237,7 +237,7 @@ pub async fn import_mobaxterm(
     .map_err(|e| crate::err!("err.fs.read", error = e))?
 }
 
-/// Seçilen dosya MobaXterm anahtarının `.reg` dökümüyse INI biçimine çevrilir.
+/// If the selected file is a `.reg` dump of the MobaXterm key, it is converted to INI format.
 fn mobaxterm_ini_text(text: String) -> String {
     let head = text.trim_start_matches('\u{feff}');
     if head.starts_with("Windows Registry Editor") || head.starts_with("REGEDIT4") {
@@ -247,14 +247,14 @@ fn mobaxterm_ini_text(text: String) -> String {
     }
 }
 
-/// Windows'ta önce MobaXterm.ini, yoksa kayıt defterindeki `Bookmarks*` anahtarları okunur.
-/// Parola verileri (`P`/`C`) yalnız ana parola verildiyse okunur
-/// (INI'de `PasswordsInRegistry=1` ise parolalar da kayıt defterindedir).
+/// On Windows MobaXterm.ini is read first, otherwise the `Bookmarks*` keys in the registry.
+/// Password data (`P`/`C`) is read only when a master password is given
+/// (with `PasswordsInRegistry=1` in the INI the passwords are in the registry as well).
 fn mobaxterm_default_text(with_passwords: bool) -> CmdResult<Option<String>> {
     if !cfg!(windows) {
         return Ok(None);
     }
-    // shortcut: OneDrive'a yönlendirilmiş Belgeler klasörü aranmaz; kayıt defteri yine denenir.
+    // shortcut: a Documents folder redirected to OneDrive is not searched; the registry is still tried.
     let ini = [("APPDATA", ""), ("USERPROFILE", "Documents")]
         .into_iter()
         .filter_map(|(var, sub)| {
@@ -285,16 +285,16 @@ fn mobaxterm_default_text(with_passwords: bool) -> CmdResult<Option<String>> {
     Ok(Some(text))
 }
 
-// MobaXterm kurulu sürümü ayarları INI yerine şu anahtarda tutabilir (alt anahtarlar INI bölümlerinin karşılığı):
-// - `Bookmarks`, `Bookmarks_1`…: REG_SZ; ad = oturum adı, veri = `#<ikon>#<tip>%<host>%<port>%<kullanıcı>%…`,
-//   `SubRep` = klasör yolu, `ImgNum` = ikon (INI `[Bookmarks_N]` ile aynı).
-// - `P`: REG_SZ; ad `ssh22:kullanıcı@host` vb., veri base64 şifreli parola (INI `[Passwords]`).
-// - `C`: REG_SZ; ad = kimlik bilgisi adı, veri `kullanıcı:şifreli` (INI `[Credentials]`).
-// - `M`: ana parolanın DPAPI korumalı SHA-512 özeti; okunmaz (doğrulama çözülen metnin denetimiyle yapılır).
-// - Kök anahtardaki `SessionP`: ana parolasız (legacy) kipin anahtar malzemesi; okunmaz, legacy çözülmez.
+// An installed MobaXterm may keep its settings in this key instead of the INI (subkeys map to INI sections):
+// - `Bookmarks`, `Bookmarks_1`…: REG_SZ; name = session name, data = `#<icon>#<type>%<host>%<port>%<user>%…`,
+//   `SubRep` = folder path, `ImgNum` = icon (same as INI `[Bookmarks_N]`).
+// - `P`: REG_SZ; name such as `ssh22:user@host`, data = base64 encrypted password (INI `[Passwords]`).
+// - `C`: REG_SZ; name = credential name, data `user:encrypted` (INI `[Credentials]`).
+// - `M`: DPAPI-protected SHA-512 digest of the master password; not read (verification checks the decrypted text).
+// - `SessionP` in the root key: key material for the legacy mode without a master password; not read, legacy is not decrypted.
 const MOBA_REG_ROOT: &str = r"HKCU\Software\Mobatek\MobaXterm";
 
-/// `reg query <kök> /f Bookmarks /k` çıktısından doğrudan alt `Bookmarks`/`Bookmarks_N` anahtarlarını seçer.
+/// Picks the direct `Bookmarks`/`Bookmarks_N` subkeys from the output of `reg query <root> /f Bookmarks /k`.
 fn moba_bookmark_keys(list: &str) -> Vec<String> {
     list.lines()
         .map(str::trim)
@@ -313,8 +313,8 @@ fn moba_bookmark_keys(list: &str) -> Vec<String> {
         .collect()
 }
 
-/// `Bookmarks*` anahtarlarını tek tek `reg export` ile (UTF-16, Türkçe adlar bozulmaz) özel geçici klasöre
-/// döküp INI'ye çevirir. Bu dosyalarda parola verisi bulunmaz; klasör hata olsa da silinir.
+/// Dumps the `Bookmarks*` keys one by one with `reg export` (UTF-16, Turkish names stay intact) into a private temp folder
+/// and converts them to INI. These files hold no password data; the folder is removed even on error.
 fn mobaxterm_registry_bookmarks() -> Option<String> {
     struct TempDir(PathBuf);
     impl Drop for TempDir {
@@ -354,7 +354,7 @@ fn mobaxterm_registry_bookmarks() -> Option<String> {
     Some(ini)
 }
 
-/// System32'deki reg.exe'yi kabuksuz ve konsol penceresi açmadan çalıştırır; başarısızsa None.
+/// Runs reg.exe from System32 without a shell or console window; None on failure.
 fn reg_exe(args: &[&std::ffi::OsStr]) -> Option<Zeroizing<Vec<u8>>> {
     #[cfg(windows)]
     {
@@ -381,11 +381,11 @@ fn reg_exe(args: &[&std::ffi::OsStr]) -> Option<Zeroizing<Vec<u8>>> {
     }
 }
 
-/// `reg query <anahtar>` çıktısını (`    ad    REG_SZ    veri`) `[section]` INI bölümüne çevirir.
+/// Converts `reg query <key>` output (`    name    REG_SZ    data`) to a `[section]` INI section.
 fn reg_query_to_ini(section: &str, out: &[u8]) -> String {
     let mut ini = format!("[{section}]\n");
     for line in out.split(|&b| b == b'\n') {
-        // reg.exe konsol kod sayfasıyla yazar: ASCII dışı (ya da '?'e dönmüş) satır güvenle eşlenemez, atlanır.
+        // reg.exe writes in the console code page: a non-ASCII (or '?'-mangled) line cannot be matched safely and is skipped.
         let Ok(line) = std::str::from_utf8(line) else {
             continue;
         };
@@ -404,8 +404,8 @@ fn reg_query_to_ini(section: &str, out: &[u8]) -> String {
     ini
 }
 
-/// `.reg` metnini MobaXterm INI'sine çevirir: anahtarın son parçası bölüm adı olur
-/// (`P` → `[Passwords]`, `C` → `[Credentials]`), REG_SZ değerleri `ad=veri` satırı olur.
+/// Converts `.reg` text to MobaXterm INI: the last part of the key becomes the section name
+/// (`P` → `[Passwords]`, `C` → `[Credentials]`), REG_SZ values become `name=data` lines.
 fn reg_export_to_ini(text: &str) -> String {
     let mut ini = String::new();
     for raw_line in text.lines() {
@@ -434,7 +434,7 @@ fn reg_export_to_ini(text: &str) -> String {
     ini
 }
 
-/// `"ad"="veri"` satırını ayırır; ad içinde kaçışlı `\"` olabilir. REG_SZ dışı değerler None.
+/// Splits a `"name"="data"` line; the name may contain escaped `\"`. Non-REG_SZ values give None.
 fn split_reg_value(line: &str) -> Option<(String, String)> {
     let rest = line.strip_prefix('"')?;
     let mut escaped = false;
@@ -594,7 +594,7 @@ fn decode_base64_str(s: &str) -> Option<String> {
     String::from_utf8(decode_base64_bytes(s)?).ok()
 }
 
-/// MobaXterm ana parolasıyla şifrelenmiş (`SHA-512` → `AES-256-CFB8`, IV = `AES-ECB(key, 0^16)`) parolayı çözer.
+/// Decrypts a password encrypted with the MobaXterm master password (`SHA-512` → `AES-256-CFB8`, IV = `AES-ECB(key, 0^16)`).
 fn decrypt_mobaxterm_master(
     master_password: &str,
     ciphertext_b64: &str,
@@ -618,15 +618,15 @@ fn decrypt_mobaxterm_master(
         shift.copy_within(1..16, 0);
         shift[15] = c;
     }
-    // Yanlış ana parola rastgele bayt üretir; kontrol karakteri içeren çıktıyı reddet.
-    // Önce ödünç doğrulanır: from_utf8 hatası baytları sıfırlanmadan düşürmesin.
+    // A wrong master password yields random bytes; reject output that contains control characters.
+    // Validate the borrowed bytes first: a from_utf8 error must not drop the bytes without zeroing them.
     if plain.is_empty()
         || plain.iter().any(|&b| b < 0x20 || b == 0x7f)
         || std::str::from_utf8(&plain).is_err()
     {
         return None;
     }
-    // Arabellek kopyalanmadan String'e taşınır ve yine Zeroizing içinde kalır.
+    // The buffer moves into the String without copying and stays inside Zeroizing.
     String::from_utf8(std::mem::take(&mut *plain))
         .ok()
         .map(Zeroizing::new)
@@ -651,7 +651,7 @@ fn xml_attr<'a>(attrs: &'a str, name: &str) -> Option<&'a str> {
     None
 }
 
-/// FileZilla `<Pass>` etiketini çözer: `encoding="base64"` veya düz metin; `crypt` (ana parolalı) atlanır.
+/// Decodes the FileZilla `<Pass>` tag: `encoding="base64"` or plain text; `crypt` (master password) is skipped.
 fn xml_filezilla_pass(block: &str) -> Option<String> {
     let (attrs, start) = if let Some(i) = block.find("<Pass>") {
         ("", i + "<Pass>".len())
@@ -674,13 +674,13 @@ fn xml_filezilla_pass(block: &str) -> Option<String> {
         Some(enc) if enc.eq_ignore_ascii_case("base64") => decode_base64_str(raw)?,
         Some(enc) if enc.eq_ignore_ascii_case("plain") => unescape_xml(raw),
         None => unescape_xml(raw),
-        Some(_) => return None, // örn. "crypt" (FileZilla ana parolasıyla şifreli)
+        Some(_) => return None, // e.g. "crypt" (encrypted with the FileZilla master password)
     };
     (!decoded.is_empty()).then_some(decoded)
 }
 
-/// FileZilla `sitemanager.xml`, `recentservers.xml` veya dışa aktarılmış Site Manager XML'inden
-/// SFTP, FTP, FTPS ve FTPES sunucularını ayıklar.
+/// Extracts SFTP, FTP, FTPS and FTPES servers from FileZilla `sitemanager.xml`, `recentservers.xml`
+/// or an exported Site Manager XML.
 pub fn parse_filezilla_xml(text: &str) -> Vec<ImportedHost> {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let mut out = Vec::new();
@@ -701,7 +701,7 @@ pub fn parse_filezilla_xml(text: &str) -> Vec<ImportedHost> {
         pos = gt + 1;
 
         if raw_tag.starts_with("!--") {
-            // Kapanmamış yorum: sonrası yorumun parçasıdır.
+            // Unclosed comment: everything after it belongs to the comment.
             let Some(end) = text[lt..].find("-->") else {
                 break;
             };
@@ -729,7 +729,7 @@ pub fn parse_filezilla_xml(text: &str) -> Vec<ImportedHost> {
         }
 
         if name == "Folder" && !self_closing {
-            // FileZilla'da <Folder expanded="1">Grup Adı\n<Server>...</Folder>
+            // In FileZilla: <Folder expanded="1">Group Name\n<Server>...</Folder>
             let next_lt = text[pos..].find('<').map_or(text.len(), |i| pos + i);
             let folder_name = unescape_xml(text[pos..next_lt].trim());
             folders.push(folder_name);
@@ -741,7 +741,7 @@ pub fn parse_filezilla_xml(text: &str) -> Vec<ImportedHost> {
             let Some(end_rel) = text[pos..].find("</Server>") else {
                 break;
             };
-            // Blok içindeki yorumlar (`<!-- <Host>…</Host> -->`) etiket aramasını yanıltmasın.
+            // Comments inside the block (`<!-- <Host>…</Host> -->`) must not mislead the tag search.
             let block = strip_xml_comments(&text[pos..pos + end_rel]);
             let block = block.as_str();
             pos += end_rel + "</Server>".len();
@@ -766,7 +766,7 @@ pub fn parse_filezilla_xml(text: &str) -> Vec<ImportedHost> {
             let name = xml_tag_text(block, "Name")
                 .filter(|n| !n.is_empty())
                 .unwrap_or_else(|| host.clone());
-            // Logontype: 0 = Anonim, 1 = Normal, 5 = Anahtar dosyası.
+            // Logontype: 0 = Anonymous, 1 = Normal, 5 = Key file.
             let logon = xml_tag_text(block, "Logontype");
             let (username, auth, key_path, password) = if logon.as_deref() == Some("0") {
                 (None, AuthMethod::Password, None, None)
@@ -834,8 +834,8 @@ enum MobaSection {
     Credentials,
 }
 
-/// MobaXterm `.mxtsessions` veya `MobaXterm.ini` dosyasından SSH (0) ve SFTP (7) oturumlarını ayıklar.
-/// `master_password` verilirse `[Passwords]` ve `[Credentials]` bölümlerindeki şifreleri de çözer.
+/// Extracts SSH (0) and SFTP (7) sessions from a MobaXterm `.mxtsessions` or `MobaXterm.ini` file.
+/// When `master_password` is given, passwords in the `[Passwords]` and `[Credentials]` sections are decrypted too.
 pub fn parse_mobaxterm(text: &str, master_password: Option<&str>) -> Vec<ImportedHost> {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let mut out: Vec<(ImportedHost, &'static str)> = Vec::new();
@@ -914,7 +914,7 @@ pub fn parse_mobaxterm(text: &str, master_password: Option<&str>) -> Vec<Importe
         if key.eq_ignore_ascii_case("ImgNum") || !val.starts_with('#') {
             continue;
         }
-        // Biçim: #<ikon>#<tip>%<host>%<port>%<kullanıcı>%...
+        // Format: #<icon>#<type>%<host>%<port>%<user>%...
         let mut hash_parts = val.split('#');
         let _empty = hash_parts.next();
         let _icon = hash_parts.next();
@@ -929,7 +929,7 @@ pub fn parse_mobaxterm(text: &str, master_password: Option<&str>) -> Vec<Importe
         let proto = match session_type {
             "0" => "ssh",
             "7" => "sftp",
-            _ => continue, // diğerleri (RDP, VNC, Telnet, vb.) atlanır
+            _ => continue, // others (RDP, VNC, Telnet, etc.) are skipped
         };
         let host = fields[1].trim();
         if host.is_empty() || !ssh::valid_host(host) {
@@ -1015,8 +1015,8 @@ pub fn parse_mobaxterm(text: &str, master_password: Option<&str>) -> Vec<Importe
                 ],
                 None => vec![h.name.to_ascii_lowercase(), host_lc],
             };
-            // Bu sunucuya özgü [Passwords] kaydı, kullanıcı adıyla eşleşen genel [Credentials]'dan önce gelir:
-            // "root" adlı bir kimlik bilgisi her root oturumunun parolasını ezmesin.
+            // A [Passwords] entry for this server takes precedence over a general [Credentials] entry matching the username:
+            // a credential named "root" must not override the password of every root session.
             for cand in candidates {
                 if let Some(pw) = passwords.get(&cand) {
                     h.password = Some(String::clone(pw));
@@ -1163,7 +1163,7 @@ impl PuttySession {
     }
 }
 
-/// WinSCP'nin standart hex parola karartmasını (`PW_MAGIC = 0xA3`, `PW_FLAG = 0xFF`) çözer.
+/// Decodes WinSCP's standard hex password obfuscation (`PW_MAGIC = 0xA3`, `PW_FLAG = 0xFF`).
 fn decrypt_winscp_password(hex_pw: &str, username: &str, hostname: &str) -> Option<String> {
     const PW_MAGIC: u8 = 0xA3;
     const PW_FLAG: u8 = 0xFF;
@@ -1278,7 +1278,7 @@ impl WinScpSession {
     }
 }
 
-/// `WinSCP.ini` dosyasındaki `[Sessions\...]` bölümlerinden SSH/SFTP/SCP ve FTP/FTPS/FTPES oturumlarını ayıklar.
+/// Extracts SSH/SFTP/SCP and FTP/FTPS/FTPES sessions from the `[Sessions\...]` sections of `WinSCP.ini`.
 pub fn parse_winscp_ini(text: &str) -> Vec<ImportedHost> {
     const PREFIX: &str = r"sessions\";
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
@@ -1359,9 +1359,9 @@ pub fn parse_winscp_ini(text: &str) -> Vec<ImportedHost> {
     out
 }
 
-/// Windows Kayıt Defteri `.reg` dışa aktarımından PuTTY SSH oturumlarını ayıklar.
+/// Extracts PuTTY SSH sessions from a Windows Registry `.reg` export.
 pub fn parse_putty_reg(text: &str) -> Vec<ImportedHost> {
-    // HKEY_CURRENT_USER ya da HKEY_USERS\<SID> altındaki PuTTY ve KiTTY oturumları.
+    // PuTTY and KiTTY sessions under HKEY_CURRENT_USER or HKEY_USERS\<SID>.
     const MARKERS: [&str; 2] = [
         r"\software\simontatham\putty\sessions\",
         r"\software\9bis.com\kitty\sessions\",
@@ -1490,7 +1490,7 @@ mod tests {
     <Folder expanded="1">Production
       <Folder expanded="0">EU &amp; West
         <Server>
-          <Host>10.0.0.10</Host>
+          <Host>192.0.2.10</Host>
           <Port>2222</Port>
           <Protocol>1</Protocol>
           <User>deploy</User>
@@ -1530,7 +1530,7 @@ mod tests {
             ImportedHost {
                 name: r#"prod "api""#.into(),
                 group: Some("Production/EU & West".into()),
-                host: "10.0.0.10".into(),
+                host: "192.0.2.10".into(),
                 port: 2222,
                 username: Some("deploy".into()),
                 auth: AuthMethod::Key,
@@ -1686,10 +1686,10 @@ mod tests {
 <FileZilla3 version="3.72.1">
   <Servers>
     <Server>
-      <Host>45.155.124.237</Host>
+      <Host>203.0.113.37</Host>
       <Port>22</Port>
       <Protocol>1</Protocol>
-      <User>test-xaxa</User>
+      <User>alice</User>
       <Pass encoding="base64">c2VjcmV0MTIz</Pass>
       <Logontype>1</Logontype>
       <Name>Base64 Pass</Name>
@@ -1746,8 +1746,8 @@ mod tests {
         let ini = "\u{feff}[Bookmarks]\r\n\
 SubRep=\r\n\
 ImgNum=42\r\n\
-prod-web=#109#0%10.20.0.5%22%ubuntu%%-1%-1%%%%%0%0%1%/home/u/.ssh/prod_key%%-1%0%0%0%%1080%%0%0%1#MobaFont\r\n\
-win-rdp=#91#4%10.20.0.9%3389%Administrator%0%0#MobaFont\r\n\
+prod-web=#109#0%198.51.100.5%22%ubuntu%%-1%-1%%%%%0%0%1%/home/u/.ssh/prod_key%%-1%0%0%0%%1080%%0%0%1#MobaFont\r\n\
+win-rdp=#91#4%198.51.100.9%3389%Administrator%0%0#MobaFont\r\n\
 [Bookmarks_1]\r\n\
 SubRep=Staging\\DB\r\n\
 ImgNum=41\r\n\
@@ -1762,7 +1762,7 @@ ignored=#109#0%ignored.example.com%22%root%\r\n";
             ImportedHost {
                 name: "prod-web".into(),
                 group: None,
-                host: "10.20.0.5".into(),
+                host: "198.51.100.5".into(),
                 port: 22,
                 username: Some("ubuntu".into()),
                 auth: AuthMethod::Key,
@@ -1794,10 +1794,10 @@ ignored=#109#0%ignored.example.com%22%root%\r\n";
         let pw2 = encrypt_moba(master, "cred-secret");
         let ini = format!(
             "[Bookmarks]\r\n\
-web=#109#0%10.0.0.1%22%root%%-1%-1#MobaFont\r\n\
-db=#109#0%10.0.0.2%2222%prod-cred%%-1%-1#MobaFont\r\n\
+web=#109#0%192.0.2.1%22%root%%-1%-1#MobaFont\r\n\
+db=#109#0%192.0.2.2%2222%prod-cred%%-1%-1#MobaFont\r\n\
 [Passwords]\r\n\
-root@10.0.0.1={pw1}\r\n\
+root@192.0.2.1={pw1}\r\n\
 [Credentials]\r\n\
 prod-cred=dbadmin:{pw2}\r\n\
 root=hijack:{pw2}\r\n"
@@ -1806,13 +1806,13 @@ root=hijack:{pw2}\r\n"
         let hosts = parse_mobaxterm(&ini, Some(master));
         assert_eq!(hosts.len(), 2);
         assert_eq!(hosts[0].auth, AuthMethod::Password);
-        // Sunucuya özgü [Passwords] kaydı, "root" adlı genel kimlik bilgisine üstün gelir.
+        // A server-specific [Passwords] entry wins over the general credential named "root".
         assert_eq!(hosts[0].password.as_deref(), Some("root-secret"));
         assert_eq!(hosts[0].username.as_deref(), Some("root"));
         assert_eq!(hosts[1].username.as_deref(), Some("dbadmin"));
         assert_eq!(hosts[1].password.as_deref(), Some("cred-secret"));
 
-        // Yanlış ana parola ile çöp veri döndürmez
+        // A wrong master password returns no garbage data
         let wrong = parse_mobaxterm(&ini, Some("WrongPass"));
         assert_eq!(wrong[0].password, None);
         assert_eq!(wrong[1].password, None);
@@ -1821,10 +1821,10 @@ root=hijack:{pw2}\r\n"
     #[test]
     fn mobaxterm_ansi_ini_and_section_case() {
         let mut ini = b"[bookmarks]\r\n".to_vec();
-        ini.extend_from_slice(b"Sunucu \xc7 \x80=#109#0%h.example.com%22%u%%-1%-1#MobaFont\r\n");
+        ini.extend_from_slice(b"Server \xc7 \x80=#109#0%h.example.com%22%u%%-1%-1#MobaFont\r\n");
         let hosts = parse_mobaxterm(&decode_ini_bytes(ini), None);
         assert_eq!(hosts.len(), 1);
-        assert_eq!(hosts[0].name, "Sunucu Ç €");
+        assert_eq!(hosts[0].name, "Server Ç €");
         assert_eq!(decode_ini_bytes("ğ".as_bytes().to_vec()), "ğ");
     }
 
@@ -1837,7 +1837,7 @@ root=hijack:{pw2}\r\n"
     #[test]
     fn mobaxterm_registry_export_utf16_to_sessions() {
         let master = "Synthetic-Master-1";
-        let pw = encrypt_moba(master, "clubs-pass");
+        let pw = encrypt_moba(master, "web-pass");
         let cred = encrypt_moba(master, "ops-pass");
         let reg = format!(
             "Windows Registry Editor Version 5.00\r\n\r\n\
@@ -1846,17 +1846,17 @@ root=hijack:{pw2}\r\n"
 [HKEY_CURRENT_USER\\Software\\Mobatek\\MobaXterm\\Bookmarks]\r\n\
 \"SubRep\"=\"\"\r\n\
 \"ImgNum\"=\"42\"\r\n\
-\"172.16.33.120 (clubs)\"=\"#109#0%172.16.33.120%22%root%%-1%-1%%%22%%0%0%0%%%-1%0%0%0%%1080%%0%0%1#MobaFont%10%0%0%-1%15%236,236,236%30,30,30%180,180,192%0%-1%0%%xterm%-1%0%_Std_Colors_0_%80%24%0%1%-1%<none>%%0%0%-1#0# #-1\"\r\n\
-\"Sunucu ğüşİ \\\"x\\\"\"=\"#109#0%172.16.33.120%22%ops%%-1%-1#MobaFont\"\r\n\
-\"Uzak masaüstü\"=\"#91#4%win.example.com%3389%admin%0%0#MobaFont\"\r\n\
+\"203.0.113.20 (web-1)\"=\"#109#0%203.0.113.20%22%root%%-1%-1%%%22%%0%0%0%%%-1%0%0%0%%1080%%0%0%1#MobaFont%10%0%0%-1%15%236,236,236%30,30,30%180,180,192%0%-1%0%%xterm%-1%0%_Std_Colors_0_%80%24%0%1%-1%<none>%%0%0%-1#0# #-1\"\r\n\
+\"Server ğüşİ \\\"x\\\"\"=\"#109#0%203.0.113.20%22%ops%%-1%-1#MobaFont\"\r\n\
+\"Remote desktop\"=\"#91#4%win.example.com%3389%admin%0%0#MobaFont\"\r\n\
 \"Flags\"=dword:00000001\r\n\r\n\
 [HKEY_CURRENT_USER\\Software\\Mobatek\\MobaXterm\\Bookmarks_1]\r\n\
 \"SubRep\"=\"Prod\\\\DB\"\r\n\
 \"ImgNum\"=\"41\"\r\n\
-\"172.16.33.120 (backup)\"=\"#109#0%172.16.33.120%2222%backup%%-1%-1#MobaFont\"\r\n\
-\"files\"=\"#140#7%172.16.33.120%22%deploy%%-1%-1#MobaFont\"\r\n\r\n\
+\"203.0.113.20 (backup)\"=\"#109#0%203.0.113.20%2222%backup%%-1%-1#MobaFont\"\r\n\
+\"files\"=\"#140#7%203.0.113.20%22%deploy%%-1%-1#MobaFont\"\r\n\r\n\
 [HKEY_CURRENT_USER\\Software\\Mobatek\\MobaXterm\\P]\r\n\
-\"ssh22:root@172.16.33.120\"=\"{pw}\"\r\n\r\n\
+\"ssh22:root@203.0.113.20\"=\"{pw}\"\r\n\r\n\
 [HKEY_CURRENT_USER\\Software\\Mobatek\\MobaXterm\\C]\r\n\
 \"ops\"=\"ops:{cred}\"\r\n"
         );
@@ -1878,10 +1878,10 @@ root=hijack:{pw2}\r\n"
         assert_eq!(
             summary,
             [
-                ("172.16.33.120 (clubs)", None, 22, Some("root"), false),
-                ("Sunucu ğüşİ \"x\"", None, 22, Some("ops"), false),
+                ("203.0.113.20 (web-1)", None, 22, Some("root"), false),
+                ("Server ğüşİ \"x\"", None, 22, Some("ops"), false),
                 (
-                    "172.16.33.120 (backup)",
+                    "203.0.113.20 (backup)",
                     Some("Prod/DB"),
                     2222,
                     Some("backup"),
@@ -1890,19 +1890,19 @@ root=hijack:{pw2}\r\n"
                 ("files", Some("Prod/DB"), 22, Some("deploy"), false),
             ]
         );
-        assert!(hosts.iter().all(|h| h.host == "172.16.33.120"));
+        assert!(hosts.iter().all(|h| h.host == "203.0.113.20"));
 
         let hosts = parse_mobaxterm(&text, Some(master));
-        assert_eq!(hosts[0].password.as_deref(), Some("clubs-pass"));
+        assert_eq!(hosts[0].password.as_deref(), Some("web-pass"));
         assert_eq!(hosts[1].password.as_deref(), Some("ops-pass"));
         assert_eq!(hosts[2].password, None);
 
-        // Yanlış ana parola: oturumlar yine gelir, parola gelmez
+        // Wrong master password: sessions still come through, passwords do not
         let wrong = parse_mobaxterm(&text, Some("wrong"));
         assert_eq!(wrong.len(), 4);
         assert!(wrong.iter().all(|h| h.password.is_none()));
 
-        // INI dosyası olduğu gibi kalır
+        // An INI file is left as is
         assert_eq!(mobaxterm_ini_text("[Bookmarks]\n".into()), "[Bookmarks]\n");
     }
 
@@ -1937,7 +1937,7 @@ End of search: 6 match(es) found.\r\n";
             );
             p_out.extend_from_slice(line.as_bytes());
         }
-        // Konsol kod sayfasıyla bozulmuş satırlar atlanır (u3: OEM baytı, u4: '?')
+        // Lines mangled by the console code page are skipped (u3: OEM byte, u4: '?')
         let pos = p_out.windows(2).position(|w| w == b"u3").unwrap();
         p_out[pos] = 0x81;
         let pos = p_out.windows(2).position(|w| w == b"u4").unwrap();
@@ -1973,24 +1973,24 @@ End of search: 6 match(es) found.\r\n";
 
     #[test]
     fn filezilla_comments_and_logontype() {
-        let xml = "<Servers><Server><!-- <Host>yanlis.example.com</Host> --><Host>dogru.example.com</Host>\
-<Protocol>1</Protocol><Logontype>1</Logontype><User>u</User><Keyfile>/eski/key</Keyfile>\
-<Pass>gizli</Pass></Server><!-- <Server><Host>x</Host><Protocol>1</Protocol></Server>";
+        let xml = "<Servers><Server><!-- <Host>wrong.example.com</Host> --><Host>right.example.com</Host>\
+<Protocol>1</Protocol><Logontype>1</Logontype><User>u</User><Keyfile>/old/key</Keyfile>\
+<Pass>secret</Pass></Server><!-- <Server><Host>x</Host><Protocol>1</Protocol></Server>";
         let hosts = parse_filezilla_xml(xml);
         assert_eq!(hosts.len(), 1);
-        assert_eq!(hosts[0].host, "dogru.example.com");
+        assert_eq!(hosts[0].host, "right.example.com");
         assert_eq!(
             (hosts[0].auth, hosts[0].key_path.as_deref()),
             (AuthMethod::Password, None)
         );
-        assert_eq!(hosts[0].password.as_deref(), Some("gizli"));
+        assert_eq!(hosts[0].password.as_deref(), Some("secret"));
     }
 
     #[test]
     fn putty_hkey_users_and_kitty() {
         let reg = "[HKEY_USERS\\S-1-5-21-1\\Software\\SimonTatham\\PuTTY\\Sessions\\a]\r\n\"HostName\"=\"a.example.com\"\r\n\
 [HKEY_CURRENT_USER\\Software\\9bis.com\\KiTTY\\Sessions\\k]\r\n\"HostName\"=\"k.example.com\"\r\n\
-[HKEY_CURRENT_USER\\Software\\Baska\\Sessions\\x]\r\n\"HostName\"=\"x.example.com\"\r\n";
+[HKEY_CURRENT_USER\\Software\\Other\\Sessions\\x]\r\n\"HostName\"=\"x.example.com\"\r\n";
         let names: Vec<_> = parse_putty_reg(reg)
             .into_iter()
             .map(|h| h.host.clone())
@@ -2001,15 +2001,15 @@ End of search: 6 match(es) found.\r\n";
     #[tokio::test]
     async fn import_paths_must_be_absolute() {
         assert_eq!(
-            import_mobaxterm(Some("goreli.ini".into()), None).await,
+            import_mobaxterm(Some("relative.ini".into()), None).await,
             Err("err.fs.absolute".into())
         );
         assert_eq!(
-            import_winscp("goreli.ini".into()).await,
+            import_winscp("relative.ini".into()).await,
             Err("err.fs.absolute".into())
         );
         assert_eq!(
-            import_putty("goreli.reg".into()).await,
+            import_putty("relative.reg".into()).await,
             Err("err.fs.absolute".into())
         );
     }
@@ -2024,14 +2024,14 @@ End of search: 6 match(es) found.\r\n";
 \r\n\
 [HKEY_CURRENT_USER\\Software\\SimonTatham\\PuTTY\\Sessions\\Prod%20Web%2001]\r\n\
 \"Protocol\"=\"ssh\"\r\n\
-\"HostName\"=\"10.0.1.50\"\r\n\
+\"HostName\"=\"198.51.100.50\"\r\n\
 \"PortNumber\"=dword:000008ae\r\n\
 \"UserName\"=\"deploy\"\r\n\
 \"PublicKeyFile\"=\"C:\\\\Users\\\\alice\\\\.ssh\\\\prod.ppk\"\r\n\
 \r\n\
 [HKEY_CURRENT_USER\\Software\\SimonTatham\\PuTTY\\Sessions\\Legacy%20Telnet]\r\n\
 \"Protocol\"=\"telnet\"\r\n\
-\"HostName\"=\"10.0.1.99\"\r\n\
+\"HostName\"=\"198.51.100.99\"\r\n\
 \"PublicKeyFile\"=\"C:\\\\ignored.ppk\"\r\n\
 \r\n\
 [HKEY_CURRENT_USER\\Software\\SimonTatham\\PuTTY\\Sessions\\Serial%20Ignored]\r\n\
@@ -2051,7 +2051,7 @@ End of search: 6 match(es) found.\r\n";
             ImportedHost {
                 name: "Prod Web 01".into(),
                 group: None,
-                host: "10.0.1.50".into(),
+                host: "198.51.100.50".into(),
                 port: 2222,
                 username: Some("deploy".into()),
                 auth: AuthMethod::Key,
@@ -2065,7 +2065,7 @@ End of search: 6 match(es) found.\r\n";
             ImportedHost {
                 name: "Legacy Telnet".into(),
                 group: None,
-                host: "10.0.1.99".into(),
+                host: "198.51.100.99".into(),
                 port: 23,
                 username: None,
                 auth: AuthMethod::Password,
@@ -2089,7 +2089,7 @@ End of search: 6 match(es) found.\r\n";
             }
         );
 
-        // UTF-16LE BOM kod çözümü
+        // UTF-16LE BOM decoding
         let mut utf16 = vec![0xFFu8, 0xFEu8];
         for u in reg.encode_utf16() {
             utf16.extend_from_slice(&u.to_le_bytes());
@@ -2154,7 +2154,7 @@ UserName=expuser\r\n\
 HostName=dav.example.com\r\n\
 FSProtocol=6\r\n\
 [Sessions\\Cloud/S3]\r\n\
-HostName=s3.amazonaws.com\r\n\
+HostName=s3.example.com\r\n\
 FSProtocol=7\r\n"
         );
 
@@ -2231,14 +2231,14 @@ FSProtocol=7\r\n"
             }
         );
 
-        // Yanlış kullanıcı/host anahtarı, bilinmeyen sürüm veya bozuk hex parola None döner.
+        // A wrong user/host key, unknown version or broken hex password returns None.
         assert_eq!(
             decrypt_winscp_password(&sftp_pw, "wrong", "sftp.example.com"),
             None
         );
         assert_eq!(decrypt_winscp_password("ZZZ", "u", "h"), None);
 
-        // Sürüm 0x01 olan WinSCP parolası reddedilir (yalnızca 0x00 desteklenir).
+        // A WinSCP password with version 0x01 is rejected (only 0x00 is supported).
         let enc_b = |b: u8| format!("{:02X}", (!b) ^ 0xA3);
         let bad_ver = format!(
             "{}{}{}{}{}",
@@ -2250,7 +2250,7 @@ FSProtocol=7\r\n"
         );
         assert_eq!(decrypt_winscp_password(&bad_ver, "", ""), None);
 
-        // FTP oturumunda kalan PublicKeyFile yok sayılır; parola yine çözülür.
+        // A PublicKeyFile left in an FTP session is ignored; the password is still decrypted.
         let ftp_pw = encrypt_winscp("ftpuser", "ftp2.example.com", "pw123");
         let ftp_with_key = format!(
             "[Sessions\\Leftover]\r\n\
@@ -2267,7 +2267,7 @@ Password={ftp_pw}\r\n"
         assert_eq!(ftp_hosts[0].key_path, None);
         assert_eq!(ftp_hosts[0].password.as_deref(), Some("pw123"));
 
-        // FileZilla Protocol 6 (3.10+ düz FTP) -> Protocol::Ftp, port 21
+        // FileZilla Protocol 6 (3.10+ plain FTP) -> Protocol::Ftp, port 21
         let fz6 = "<Servers><Server><Host>fz6.example.com</Host><Protocol>6</Protocol></Server></Servers>";
         let fz6_hosts = parse_filezilla_xml(fz6);
         assert_eq!(fz6_hosts.len(), 1);
