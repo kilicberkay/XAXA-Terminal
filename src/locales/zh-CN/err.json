@@ -50,6 +50,7 @@
   "err.ftp.notFound": "未找到 FTP 连接",
   "err.ftp.targetNotDir": "目标已存在且不是文件夹：{path}",
   "err.ftp.tls": "FTPS TLS 握手失败：{error}",
+  "err.ftp.tlsUnsupported": "服务器不支持 TLS (FTPES)。请将会话协议改为 FTP 以不加密方式连接。",
   "err.ftp.tooManyEntries": "文件夹中的项目过多（上限 {limit}）",
   "err.keygen.copyFailed": "无法安装公钥：{error}",
   "err.keygen.exists": "~/.ssh 中已存在同名密钥。",

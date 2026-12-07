@@ -87,6 +87,27 @@ describe("connected", () => {
     expect(a.toasts).toHaveLength(1);
   });
 
+  it("an FTP profile in active mode asks for it on connect and reconnect", async () => {
+    a.io.handlers.ftp_connect = () => "ftp1";
+    await a.openProfile({ ...jump, protocol: "ftp", port: 21, ftpActive: true });
+    await a.openProfile({ ...jump, id: "p2", protocol: "ftpes", port: 21 });
+    const sent = a.io.of("ftp_connect").map((x) => x.req as Record<string, unknown>);
+    expect(sent[0]).toMatchObject({ protocol: "ftp", profileId: "j", ftpActive: true });
+    expect(sent[1]).not.toHaveProperty("ftpActive");
+
+    a.handleFtpClosed({ connId: "ftp1", reason: "err.sftp.timeout" });
+    await a.connectFtpTab(a.app.tabs[0]!);
+    expect(a.io.of("ftp_connect").at(-1)!.req).toMatchObject({ ftpActive: true });
+  });
+
+  it("a server without TLS gets the protocol hint, not the certificate prompt", async () => {
+    a.io.handlers.ftp_connect = () => Promise.reject("err.ftp.tlsUnsupported");
+    await a.openProfile({ ...jump, protocol: "ftpes", port: 21 });
+    expect(a.prompt.current).toBeNull();
+    expect(a.io.of("ftp_connect")).toHaveLength(1);
+    expect(a.toasts.at(-1)?.message).toContain("Change the session's protocol to FTP");
+  });
+
   it("an FTP disconnect pauses the queue and Reconnect moves it to the new connection", async () => {
     a.io.handlers.ftp_connect = () => "ftp1";
     a.io.handlers.ftp_disconnect = () => null;

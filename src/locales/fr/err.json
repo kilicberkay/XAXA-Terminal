@@ -50,6 +50,7 @@
   "err.ftp.notFound": "Connexion FTP introuvable",
   "err.ftp.targetNotDir": "La cible existe et n'est pas un dossier : {path}",
   "err.ftp.tls": "Échec de la négociation TLS FTPS : {error}",
+  "err.ftp.tlsUnsupported": "Le serveur ne prend pas en charge TLS (FTPES). Changez le protocole de la session en FTP pour vous connecter sans chiffrement.",
   "err.ftp.tooManyEntries": "Le dossier contient trop d'éléments (limite {limit})",
   "err.keygen.copyFailed": "Impossible d'installer la clé publique : {error}",
   "err.keygen.exists": "Une clé portant ce nom existe déjà dans ~/.ssh.",

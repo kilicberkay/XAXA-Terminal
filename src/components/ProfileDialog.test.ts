@@ -230,6 +230,7 @@ describe("ProfileDialog — new session", () => {
           forwardAgent: false,
           keepaliveSecs: null,
           compression: false,
+          ftpActive: false,
           tunnels: [],
         },
       },
@@ -271,6 +272,7 @@ describe("ProfileDialog — new session", () => {
       forwardAgent: false,
       keepaliveSecs: null,
       compression: false,
+      ftpActive: false,
       tunnels: [],
     });
   });
@@ -385,6 +387,36 @@ describe("ProfileDialog — new session", () => {
     expect(api.called("profile_save")).toBe(false);
   });
 
+  it("FTP active mode: checkbox only for FTP protocols, saved and shown again when editing", async () => {
+    render(ProfileDialog, { profile: null, onclose: vi.fn() });
+    const proto = screen.getByLabelText("Protocol") as HTMLSelectElement;
+    expect(screen.queryByLabelText("Active mode (PORT)")).toBeNull();
+    for (const value of ["ftp", "ftps", "ftpes"]) {
+      await fireEvent.change(proto, { target: { value } });
+      expect(screen.queryByLabelText("Active mode (PORT)")).not.toBeNull();
+    }
+    await fireEvent.change(proto, { target: { value: "telnet" } });
+    expect(screen.queryByLabelText("Active mode (PORT)")).toBeNull();
+
+    await fireEvent.change(proto, { target: { value: "ftp" } });
+    await fireEvent.click(field("Active mode (PORT)"));
+    await type("Name", "Files");
+    await type("Host", "ftp.example.com");
+    await submit();
+    expect(api.argsOf("profile_save")[0].profile).toMatchObject({ protocol: "ftp", ftpActive: true });
+
+    clearMocks();
+    mockApi({ profiles_list: () => [] });
+    render(ProfileDialog, {
+      profile: prof({ id: "f1", protocol: "ftp", port: 21, ftpActive: true }),
+      onclose: vi.fn(),
+    });
+    const box = screen.getAllByLabelText("Active mode (PORT)").at(-1) as HTMLInputElement;
+    expect(box.checked).toBe(true);
+    // The advanced section opens because a setting inside it is on
+    expect(box.closest("details")?.open).toBe(true);
+  });
+
   it("switching the protocol to FTP / Telnet updates the default port and saves the protocol", async () => {
     render(ProfileDialog, { profile: null, onclose: vi.fn() });
     const proto = screen.getByLabelText("Protocol") as HTMLSelectElement;
@@ -401,6 +433,7 @@ describe("ProfileDialog — new session", () => {
       host: "ftp.example.com",
       port: 21,
       auth: "password",
+      ftpActive: false,
     });
 
     clearMocks();
@@ -571,6 +604,7 @@ describe("ProfileDialog — editing", () => {
           forwardAgent: false,
           keepaliveSecs: null,
           compression: false,
+          ftpActive: false,
           tunnels: [],
         },
       },

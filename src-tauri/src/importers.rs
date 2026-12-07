@@ -39,6 +39,9 @@ pub struct ImportedHost {
     /// The saved password is protected by the FileZilla master password and was not imported.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub password_locked: bool,
+    /// FTP site set to active mode (FileZilla "Transfer mode: Active").
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub ftp_active: bool,
 }
 
 /// Hosts plus one reason per skipped session: a session type label (e.g. "RDP"), or
@@ -75,6 +78,7 @@ impl std::fmt::Debug for ImportedHost {
             .field("proxy_jump", &self.proxy_jump)
             .field("startup_command", &self.startup_command)
             .field("password_locked", &self.password_locked)
+            .field("ftp_active", &self.ftp_active)
             .finish()
     }
 }
@@ -799,6 +803,16 @@ fn xml_filezilla_pass_locked(block: &str) -> bool {
         .is_some_and(|enc| enc.eq_ignore_ascii_case("crypt"))
 }
 
+/// `<Parameter Name="data_mode_override">active</Parameter>`: the site uses active FTP mode ("passive" or none: default).
+fn xml_filezilla_active(block: &str) -> bool {
+    block.split("<Parameter ").skip(1).any(|tag| {
+        tag.split_once('>').is_some_and(|(attrs, rest)| {
+            xml_attr(attrs, "Name") == Some("data_mode_override")
+                && rest.split("</Parameter>").next().map(str::trim) == Some("active")
+        })
+    })
+}
+
 /// Extracts SFTP, FTP, FTPS and FTPES servers from FileZilla `sitemanager.xml`, `recentservers.xml`
 /// or an exported Site Manager XML.
 pub fn parse_filezilla_xml(text: &str) -> ImportResult {
@@ -950,6 +964,7 @@ pub fn parse_filezilla_xml(text: &str) -> ImportResult {
                 proxy_jump: None,
                 startup_command: None,
                 password_locked,
+                ftp_active: xml_filezilla_active(block),
             });
         }
     }
@@ -1173,6 +1188,7 @@ pub fn parse_mobaxterm(text: &str, master_password: Option<&str>) -> ImportResul
                 proxy_jump,
                 startup_command,
                 password_locked: false,
+                ftp_active: false,
             },
             proto,
         ));
@@ -1404,6 +1420,7 @@ impl PuttySession {
             proxy_jump: None,
             startup_command: None,
             password_locked: false,
+            ftp_active: false,
         })
     }
 }
@@ -1526,6 +1543,7 @@ impl WinScpSession {
             proxy_jump: None,
             startup_command: None,
             password_locked: false,
+            ftp_active: false,
         })
     }
 }
@@ -1792,6 +1810,7 @@ mod tests {
                 proxy_jump: None,
                 startup_command: None,
                 password_locked: false,
+                ftp_active: false,
             }
         );
         assert_eq!(
@@ -1809,6 +1828,7 @@ mod tests {
                 proxy_jump: None,
                 startup_command: None,
                 password_locked: false,
+                ftp_active: false,
             }
         );
         assert_eq!(
@@ -1826,6 +1846,7 @@ mod tests {
                 proxy_jump: None,
                 startup_command: None,
                 password_locked: false,
+                ftp_active: false,
             }
         );
     }
@@ -1842,6 +1863,8 @@ mod tests {
       <User>ignored-anon</User>
       <Pass encoding="base64">aWdub3JlZA==</Pass>
       <Name>Anon FTP</Name>
+      <Parameter Name="other">active</Parameter>
+      <Parameter Name="data_mode_override">active</Parameter>
     </Server>
     <Server>
       <Host>ftps.example.com</Host>
@@ -1850,6 +1873,7 @@ mod tests {
       <User>tlsuser</User>
       <Pass encoding="base64">c2VjcmV0</Pass>
       <Name>Implicit FTPS</Name>
+      <Parameter Name="data_mode_override">passive</Parameter>
     </Server>
     <Server>
       <Host>ftpes.example.com</Host>
@@ -1900,6 +1924,7 @@ mod tests {
                 proxy_jump: None,
                 startup_command: None,
                 password_locked: false,
+                ftp_active: true,
             }
         );
         assert_eq!(
@@ -1917,6 +1942,7 @@ mod tests {
                 proxy_jump: None,
                 startup_command: None,
                 password_locked: false,
+                ftp_active: false,
             }
         );
         assert_eq!(
@@ -1934,6 +1960,7 @@ mod tests {
                 proxy_jump: None,
                 startup_command: None,
                 password_locked: false,
+                ftp_active: false,
             }
         );
 
@@ -2048,6 +2075,12 @@ mod tests {
             parse_filezilla_xml("<Server><Host>192.0.2.1</Host><Protocol>1</Protocol></Server>");
         let host = serde_json::to_value(&plain.hosts[0]).unwrap();
         assert!(host.get("passwordLocked").is_none());
+        assert!(host.get("ftpActive").is_none());
+        let active = parse_filezilla_xml(
+            r#"<Server><Host>192.0.2.1</Host><Protocol>6</Protocol><Parameter Name="data_mode_override">active</Parameter></Server>"#,
+        );
+        let host = serde_json::to_value(&active.hosts[0]).unwrap();
+        assert_eq!(host["ftpActive"], true);
     }
 
     #[test]
@@ -2091,6 +2124,7 @@ ignored=#109#0%ignored.example.com%22%root%\r\n";
                 proxy_jump: None,
                 startup_command: None,
                 password_locked: false,
+                ftp_active: false,
             }
         );
         assert_eq!(
@@ -2108,6 +2142,7 @@ ignored=#109#0%ignored.example.com%22%root%\r\n";
                 proxy_jump: None,
                 startup_command: None,
                 password_locked: false,
+                ftp_active: false,
             }
         );
         assert_eq!(
@@ -2125,6 +2160,7 @@ ignored=#109#0%ignored.example.com%22%root%\r\n";
                 proxy_jump: Some("alice@bastion.example:2222".into()),
                 startup_command: Some(r#"sudo -i; echo "a|b""#.into()),
                 password_locked: false,
+                ftp_active: false,
             }
         );
         // Multi-hop gateways keep their order; a missing user or port is left out.
@@ -2589,6 +2625,7 @@ End of search: 6 match(es) found.\r\n";
                 proxy_jump: None,
                 startup_command: None,
                 password_locked: false,
+                ftp_active: false,
             }
         );
         assert_eq!(
@@ -2606,6 +2643,7 @@ End of search: 6 match(es) found.\r\n";
                 proxy_jump: None,
                 startup_command: None,
                 password_locked: false,
+                ftp_active: false,
             }
         );
         assert_eq!(
@@ -2623,6 +2661,7 @@ End of search: 6 match(es) found.\r\n";
                 proxy_jump: None,
                 startup_command: None,
                 password_locked: false,
+                ftp_active: false,
             }
         );
 
@@ -2713,6 +2752,7 @@ FSProtocol=7\r\n"
                 proxy_jump: None,
                 startup_command: None,
                 password_locked: false,
+                ftp_active: false,
             }
         );
         assert_eq!(
@@ -2730,6 +2770,7 @@ FSProtocol=7\r\n"
                 proxy_jump: None,
                 startup_command: None,
                 password_locked: false,
+                ftp_active: false,
             }
         );
         assert_eq!(
@@ -2747,6 +2788,7 @@ FSProtocol=7\r\n"
                 proxy_jump: None,
                 startup_command: None,
                 password_locked: false,
+                ftp_active: false,
             }
         );
         assert_eq!(
@@ -2764,6 +2806,7 @@ FSProtocol=7\r\n"
                 proxy_jump: None,
                 startup_command: None,
                 password_locked: false,
+                ftp_active: false,
             }
         );
         assert_eq!(
@@ -2781,6 +2824,7 @@ FSProtocol=7\r\n"
                 proxy_jump: None,
                 startup_command: None,
                 password_locked: false,
+                ftp_active: false,
             }
         );
 

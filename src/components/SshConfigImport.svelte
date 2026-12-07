@@ -318,6 +318,7 @@
           keyPath: proto === "ssh" ? r.h.keyPath : null,
           startupCommand: importCommands && proto === "ssh" ? (r.h.startupCommand ?? null) : null,
           jumpProfileId: target?.row?.id ?? target?.profile?.id ?? null,
+          ...(r.h.ftpActive ? { ftpActive: true } : {}),
         });
       } catch (e) {
         r.error = errorText(e);

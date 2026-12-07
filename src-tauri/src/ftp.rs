@@ -113,6 +113,9 @@ pub struct FtpConnectRequest {
     pub save_secret: bool,
     #[serde(default)]
     pub accept_invalid_certs: bool,
+    /// Start in active mode (profile setting); otherwise passive with the automatic active fallback.
+    #[serde(default)]
+    pub ftp_active: bool,
 }
 
 impl Drop for FtpConnectRequest {
@@ -167,7 +170,8 @@ struct FtpConnection {
     transfer: AsyncMutex<Option<FtpSession>>,
     /// Cancel signals of running transfers (transfer id → signal).
     jobs: StdMutex<HashMap<String, watch::Sender<bool>>>,
-    /// Switched to active mode because the passive data connection failed (the transfer connection opens in the same mode).
+    /// Active mode, set by the profile or because the passive data connection failed (the transfer connection and
+    /// reconnects open in the same mode).
     active: AtomicBool,
     listing: Arc<StdMutex<Listing>>,
 }
@@ -590,6 +594,17 @@ fn ftp_connect_err(e: FtpError) -> String {
 
 fn ftp_tls_err(e: FtpError) -> String {
     crate::err!("err.ftp.tls", error = e)
+}
+
+/// `into_secure`: a refused `AUTH TLS` (e.g. vsftpd without TLS answers 530) means the server has no FTPES; a
+/// refused PBSZ/PROT after the handshake lands here too and also makes FTPES unusable. 421 (closing) is not a refusal.
+fn ftp_secure_err(e: FtpError) -> String {
+    match &e {
+        FtpError::UnexpectedResponse(r) if r.status != Status::NotAvailable => {
+            "err.ftp.tlsUnsupported".into()
+        }
+        _ => ftp_tls_err(e),
+    }
 }
 
 fn ftp_auth_err(e: FtpError) -> String {
@@ -1763,7 +1778,7 @@ async fn open_session(params: &FtpParams) -> CmdResult<FtpSession> {
                 let mut stream = stream
                     .into_secure(ctx, &params.tls_domain)
                     .await
-                    .map_err(ftp_tls_err)?;
+                    .map_err(ftp_secure_err)?;
                 stream
                     .login(params.username.as_str(), params.password.as_str())
                     .await
@@ -1868,7 +1883,10 @@ pub async fn ftp_connect(
         username,
         password,
     };
-    let session = open_session(&params).await?;
+    let mut session = open_session(&params).await?;
+    if req.ftp_active {
+        session.set_active();
+    }
 
     if req.save_secret
         && let (Some(id), Some(secret)) = (req.profile_id.clone(), req.secret.clone())
@@ -1885,7 +1903,7 @@ pub async fn ftp_connect(
         params,
         transfer: AsyncMutex::new(None),
         jobs: StdMutex::default(),
-        active: AtomicBool::new(false),
+        active: AtomicBool::new(req.ftp_active),
         listing: session.listing.clone(),
         session: AsyncMutex::new(session),
     });
@@ -2607,5 +2625,41 @@ mod tests {
         assert_eq!(req.protocol, Protocol::Ftpes);
         assert_eq!(req.username, "alice");
         assert!(!req.accept_invalid_certs);
+        assert!(!req.ftp_active);
+
+        let req: FtpConnectRequest = serde_json::from_value(serde_json::json!({
+            "host": "ftp.example.com", "port": 21, "protocol": "ftp", "username": "alice",
+            "profileId": null, "secret": null, "saveSecret": false, "ftpActive": true
+        }))
+        .unwrap();
+        assert!(req.ftp_active);
+    }
+
+    #[tokio::test]
+    async fn refused_auth_tls_reports_missing_tls_support() {
+        // vsftpd without TLS refuses AUTH TLS before login.
+        let (addr, server) = fake_server(|cmd| match cmd {
+            "AUTH TLS" => ("530 Please login with USER and PASS.", vec![]),
+            _ => ("500 unexpected", vec![]),
+        })
+        .await;
+        let params = FtpParams {
+            addr,
+            tls_domain: "localhost".into(),
+            protocol: Protocol::Ftpes,
+            accept_invalid_certs: true,
+            username: "alice".into(),
+            password: Zeroizing::new("pw".into()),
+        };
+        let e = open_session(&params).await.err().unwrap();
+        assert_eq!(e, "err.ftp.tlsUnsupported");
+        // No login is attempted over the plain connection.
+        assert_eq!(server.await.unwrap(), ["AUTH TLS"]);
+
+        // Handshake failures and a closing server keep the TLS error with its detail.
+        let e = ftp_secure_err(FtpError::SecureError("bad certificate".into()));
+        assert!(e.starts_with("err.ftp.tls|") && e.contains("bad certificate"));
+        let closing = suppaftp::types::Response::new(Status::NotAvailable, b"421 bye".to_vec());
+        assert!(ftp_secure_err(FtpError::UnexpectedResponse(closing)).starts_with("err.ftp.tls|"));
     }
 }

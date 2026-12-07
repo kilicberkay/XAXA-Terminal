@@ -482,7 +482,7 @@ describe("SshConfigImport", () => {
     expect(dialog().open).toBe(false);
   });
 
-  it("a FileZilla FTP row is saved with protocol='ftp' and its password goes to secret_set", async () => {
+  it("a FileZilla FTP row is saved with protocol='ftp' and active mode; its password goes to secret_set", async () => {
     const { m, onImported } = await setup({
       import_filezilla: () => ({ skipped: [], hosts: [
         {
@@ -495,6 +495,7 @@ describe("SshConfigImport", () => {
           auth: "password",
           keyPath: null,
           password: "ftp-secret",
+          ftpActive: true,
         },
       ] }),
       profile_save: (a) => ({ ...(a.profile as object), id: "ftp-1", hasSecret: false }),
@@ -521,6 +522,7 @@ describe("SshConfigImport", () => {
           keyPath: null,
           jumpProfileId: null,
           startupCommand: null,
+          ftpActive: true,
         },
       },
     ]);

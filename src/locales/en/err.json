@@ -50,6 +50,7 @@
   "err.ftp.notFound": "FTP connection not found",
   "err.ftp.targetNotDir": "Target exists and is not a folder: {path}",
   "err.ftp.tls": "FTPS TLS handshake failed: {error}",
+  "err.ftp.tlsUnsupported": "The server does not support TLS (FTPES). Change the session's protocol to FTP to connect without encryption.",
   "err.ftp.tooManyEntries": "Folder has too many items (limit {limit})",
   "err.keygen.copyFailed": "Could not install the public key: {error}",
   "err.keygen.exists": "A key with this name already exists in ~/.ssh.",

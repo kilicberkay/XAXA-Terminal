@@ -46,6 +46,8 @@ export interface Profile {
   proxy?: ProxyConfig | null;
   /** SSH compression (-C) */
   compression?: boolean;
+  /** FTP: start in active mode (otherwise passive, switching to active if the data connection fails) */
+  ftpActive?: boolean;
   /** Whether a password/passphrase is saved in the vault (the value itself never reaches the frontend) */
   hasSecret: boolean;
   /** Whether a TOTP (2FA) secret is saved in the vault */
@@ -95,6 +97,8 @@ export interface FtpConnectRequest {
   secret: string | null;
   saveSecret: boolean;
   acceptInvalidCerts?: boolean;
+  /** Start in active mode (profile setting) */
+  ftpActive?: boolean;
 }
 
 export interface HostKeyInfo {
@@ -278,6 +282,8 @@ export interface ImportedHost {
   startupCommand?: string | null;
   /** FileZilla: the password is protected by the FileZilla master password and was not imported */
   passwordLocked?: boolean;
+  /** FileZilla: the site uses active FTP mode */
+  ftpActive?: boolean;
 }
 
 /** Importer result: one reason per skipped session ("RDP", "VNC"…, or "invalidHost" / "unsupported") */

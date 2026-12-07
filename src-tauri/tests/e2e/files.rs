@@ -50,11 +50,9 @@ async fn ftp_successful_transfers_keep_control_connection() {
     ftp_download_fixture(FtpDownloadEnd::Success).await;
 }
 
-/// When the server firewall blocks passive data ports (PASV port refused) the session switches to active mode (PORT);
-/// the listing succeeds, the session stays open and later commands use active mode directly.
-#[tokio::test(flavor = "multi_thread")]
-#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
-async fn ftp_falls_back_to_active_when_passive_port_is_blocked() {
+/// FTP server whose firewall blocks passive data ports (PASV answers a port nobody listens on); LIST works over PORT.
+/// Connects with `ftp_active`, lists "/" twice and returns the commands the server received.
+async fn list_with_blocked_passive_ports(ftp_active: bool) -> Vec<String> {
     let control = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
     let server_port = control.local_addr().unwrap().port();
     let seen = Arc::new(Mutex::new(Vec::<String>::new()));
@@ -118,7 +116,7 @@ async fn ftp_falls_back_to_active_when_passive_port_is_blocked() {
     }
     let request = serde_json::from_value(json!({
         "host": "127.0.0.1", "port": server_port, "protocol": "ftp",
-        "username": "xaxa", "secret": "test-password", "saveSecret": false
+        "username": "xaxa", "secret": "test-password", "saveSecret": false, "ftpActive": ftp_active
     }))
     .unwrap();
     let conn = ftp::ftp_connect(app().clone(), app().state(), request)
@@ -133,14 +131,31 @@ async fn ftp_falls_back_to_active_when_passive_port_is_blocked() {
             ["a.txt"]
         );
     }
-    let cmds = seen.lock().unwrap().clone();
+    ftp::ftp_disconnect(app().state(), conn).await.unwrap();
+    seen.lock().unwrap().clone()
+}
+
+/// When the server firewall blocks passive data ports (PASV port refused) the session switches to active mode (PORT);
+/// the listing succeeds, the session stays open and later commands use active mode directly.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
+async fn ftp_falls_back_to_active_when_passive_port_is_blocked() {
+    let cmds = list_with_blocked_passive_ports(false).await;
     let count = |c: &str| cmds.iter().filter(|x| *x == c).count();
     assert_eq!(count("PASV"), 1, "{cmds:?}");
     // The liveness check before switching: PASV, NOOP, PORT (keep-alive NOOPs may follow later).
     let pasv = cmds.iter().position(|c| c == "PASV").unwrap();
     assert_eq!(cmds[pasv + 1..pasv + 3], ["NOOP", "PORT"], "{cmds:?}");
     assert_eq!(count("PORT"), 2, "{cmds:?}");
-    ftp::ftp_disconnect(app().state(), conn).await.unwrap();
+}
+
+/// A profile set to active mode never tries passive mode, so there is no wait for a blocked passive port.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
+async fn ftp_active_profile_starts_in_active_mode() {
+    let cmds = list_with_blocked_passive_ports(true).await;
+    let count = |c: &str| cmds.iter().filter(|x| *x == c).count();
+    assert_eq!((count("PASV"), count("PORT")), (0, 2), "{cmds:?}");
 }
 
 async fn ftp_download_fixture(end: FtpDownloadEnd) {

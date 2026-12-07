@@ -92,6 +92,9 @@ pub struct ProfileInput {
     /// SSH compression (-C)
     #[serde(default)]
     pub compression: bool,
+    /// FTP: start in active mode (PORT). Off: passive, switching to active only if the data connection fails.
+    #[serde(default)]
+    pub ftp_active: bool,
 }
 
 #[derive(Serialize)]
@@ -471,6 +474,7 @@ mod tests {
             cert_path: None,
             proxy: None,
             compression: false,
+            ftp_active: false,
         }
     }
 
@@ -643,6 +647,7 @@ mod tests {
             "compression",
             "favorite",
             "forwardAgent",
+            "ftpActive",
             "group",
             "hasSecret",
             "host",
@@ -675,12 +680,15 @@ mod tests {
             (AuthMethod::Key, 2222, Some("/home/u/.ssh/id"))
         );
         assert_eq!(p.jump_profile_id, None);
+        assert!(!p.ftp_active);
 
         let mut extra = base.clone();
         extra["hasSecret"] = true.into();
         extra["jumpProfileId"] = "j".into();
+        extra["ftpActive"] = true.into();
         let p: ProfileInput = serde_json::from_value(extra).unwrap();
         assert_eq!(p.jump_profile_id.as_deref(), Some("j"));
+        assert!(p.ftp_active);
 
         let mut old = base.clone();
         old.as_object_mut().unwrap().remove("jumpProfileId");

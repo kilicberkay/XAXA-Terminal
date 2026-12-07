@@ -570,6 +570,7 @@ export function openProfile(p: Profile, kind: "ssh" | "sftp" = "ssh"): Promise<v
       profileId: p.id,
       secret: null,
       saveSecret: false,
+      ...(p.ftpActive ? { ftpActive: true } : {}),
     };
     return connectFtpTab(addTab({ kind: "ftp", title: p.name, ftpReq }));
   }
@@ -1417,7 +1418,8 @@ export async function connectFtpTab(tab: Tab): Promise<void> {
         break;
       } catch (e) {
         const raw = typeof e === "string" ? e : String(e);
-        if (raw.includes("err.ftp.tls") && !acceptInvalidCerts) {
+        // Not "err.ftp.tlsUnsupported": a server without TLS is not a certificate problem
+        if (raw.includes("err.ftp.tls|") && !acceptInvalidCerts) {
           const ok = await ask<boolean>(
             {
               type: "confirm",

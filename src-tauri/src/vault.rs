@@ -1431,6 +1431,7 @@ mod tests {
             cert_path: None,
             proxy: None,
             compression: false,
+            ftp_active: false,
         }
     }
 

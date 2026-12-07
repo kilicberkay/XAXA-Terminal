@@ -75,6 +75,8 @@
   "profile.tunnelsHelp": "تبدأ تلقائيًا عند اتصال طرفية SSH. -L: منفذ محلي إلى هدف عبر الخادم؛ -R: منفذ على الخادم إلى هدف على هذا الكمبيوتر؛ -D: وكيل SOCKS5.",
   "profile.forwardAgent": "تمرير وكيل SSH (-A)",
   "profile.compression": "الضغط (-C)",
+  "profile.ftpActive": "الوضع النشط (PORT)",
+  "profile.ftpActiveHelp": "استخدمه عندما يحظر جدار الحماية في الخادم منافذ البيانات السلبية. وإلا يُستخدم الوضع السلبي ويتحوّل تلقائيًا إلى النشط إذا فشل اتصال البيانات.",
   "profile.keepaliveSecs": "فترة KeepAlive (بالثواني)",
   "profile.keepaliveHelp": "فارغ = 30 ثانية افتراضيًا، 0 = معطّل، 5–3600 ثانية.",
   "profile.keepaliveRange": "أدخل 0 أو عددًا صحيحًا بين 5 و3600.",

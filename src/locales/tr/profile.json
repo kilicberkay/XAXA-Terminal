@@ -75,6 +75,8 @@
   "profile.tunnelsHelp": "SSH terminali bağlanınca otomatik başlatılır. -L: yerel porttan sunucu üzerinden hedefe; -R: sunucudaki porttan bu bilgisayardaki hedefe; -D: SOCKS5 vekil sunucu.",
   "profile.forwardAgent": "SSH agent yönlendir (-A)",
   "profile.compression": "Sıkıştırma (-C)",
+  "profile.ftpActive": "Aktif mod (PORT)",
+  "profile.ftpActiveHelp": "Sunucunun güvenlik duvarı pasif veri portlarını engelliyorsa kullanın. Aksi halde pasif mod kullanılır ve veri bağlantısı kurulamazsa otomatik olarak aktif moda geçilir.",
   "profile.keepaliveSecs": "KeepAlive aralığı (saniye)",
   "profile.keepaliveHelp": "Boş = 30 sn varsayılan, 0 = kapalı, 5–3600 sn.",
   "profile.keepaliveRange": "0 ya da 5 ile 3600 arasında bir tam sayı girin.",

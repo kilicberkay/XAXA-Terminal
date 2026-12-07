@@ -91,6 +91,7 @@
     // type="number" binding yields number | null; keeping it as text would crash .trim()
     keepaliveSecs: (src?.keepaliveSecs ?? null) as number | null,
     compression: src?.compression ?? false,
+    ftpActive: src?.ftpActive ?? false,
     tunnels: (src?.tunnels ?? []).map(
       (x): TunnelRow => ({
         kind: x.kind,
@@ -122,6 +123,7 @@
           f.forwardAgent ||
           f.keepaliveSecs != null ||
           f.compression ||
+          f.ftpActive ||
           f.proxyKind
         ),
     ),
@@ -357,6 +359,7 @@
         forwardAgent: isSsh ? f.forwardAgent : false,
         keepaliveSecs: isSsh ? f.keepaliveSecs : null,
         compression: isSsh ? f.compression : false,
+        ftpActive: isFtp && f.ftpActive,
         tunnels: isSsh
           ? f.tunnels.map((r) => ({
               kind: r.kind,
@@ -871,6 +874,14 @@
             </button>
             <p class="help">{t("profile.tunnelsHelp")}</p>
           </fieldset>
+        {:else if isFtp}
+          <div>
+            <label class="check">
+              <input type="checkbox" bind:checked={f.ftpActive} aria-describedby="pf-ftp-active-help" />
+              {t("profile.ftpActive")}
+            </label>
+            <p id="pf-ftp-active-help" class="help">{t("profile.ftpActiveHelp")}</p>
+          </div>
         {/if}
       </div>
     </details>

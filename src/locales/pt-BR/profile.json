@@ -75,6 +75,8 @@
   "profile.tunnelsHelp": "Iniciados automaticamente quando o terminal SSH se conecta. -L: porta local para um destino via servidor; -R: porta do servidor para um destino neste computador; -D: proxy SOCKS5.",
   "profile.forwardAgent": "Encaminhar agente SSH (-A)",
   "profile.compression": "Compressão (-C)",
+  "profile.ftpActive": "Modo ativo (PORT)",
+  "profile.ftpActiveHelp": "Use quando o firewall do servidor bloquear as portas de dados passivas. Caso contrário, o modo passivo é usado e muda automaticamente para ativo se a conexão de dados falhar.",
   "profile.keepaliveSecs": "Intervalo KeepAlive (segundos)",
   "profile.keepaliveHelp": "Vazio = 30 s padrão, 0 = desativado, 5–3600 s.",
   "profile.keepaliveRange": "Digite 0 ou um número inteiro entre 5 e 3600.",

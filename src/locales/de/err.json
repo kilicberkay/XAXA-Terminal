@@ -50,6 +50,7 @@
   "err.ftp.notFound": "FTP-Verbindung nicht gefunden",
   "err.ftp.targetNotDir": "Das Ziel existiert und ist kein Ordner: {path}",
   "err.ftp.tls": "FTPS-TLS-Handshake fehlgeschlagen: {error}",
+  "err.ftp.tlsUnsupported": "Der Server unterstützt kein TLS (FTPES). Ändern Sie das Protokoll der Sitzung auf FTP, um unverschlüsselt zu verbinden.",
   "err.ftp.tooManyEntries": "Der Ordner enthält zu viele Elemente (Grenze {limit})",
   "err.keygen.copyFailed": "Der öffentliche Schlüssel konnte nicht installiert werden: {error}",
   "err.keygen.exists": "Im Ordner ~/.ssh existiert bereits ein Schlüssel mit diesem Namen.",
