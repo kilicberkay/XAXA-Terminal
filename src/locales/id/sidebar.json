@@ -46,5 +46,34 @@
   "sidebar.serialPort": "Port serial…",
   "sidebar.serialRefresh": "Segarkan daftar port",
   "sidebar.serialTitle": "Buka port serial",
-  "sidebar.unfavorite": "Hapus dari favorit"
+  "sidebar.unfavorite": "Hapus dari favorit",
+  "sidebar.moveToGroup": "Pindahkan ke grup…",
+  "sidebar.removeFromGroup": "Keluarkan dari grup",
+  "sidebar.deleteCount": "Hapus ({count})",
+  "sidebar.deleteManyTitle": "Hapus sesi",
+  "sidebar.deleteManyConfirm": {
+    "other": "{count} sesi beserta kata sandi tersimpannya di brankas akan dihapus. Tindakan ini tidak dapat dibatalkan."
+  },
+  "sidebar.deletedMany": {
+    "other": "{count} sesi dihapus"
+  },
+  "sidebar.moved": {
+    "other": "{count} sesi dipindahkan"
+  },
+  "sidebar.selectedCount": {
+    "other": "{count} dipilih"
+  },
+  "sidebar.clearSelection": "Hapus pilihan",
+  "sidebar.moveTitle": "Pindahkan ke grup",
+  "sidebar.moveHelp": {
+    "other": "{count} sesi akan dipindahkan. Pilih “Tanpa grup” untuk mengeluarkannya dari grup."
+  },
+  "sidebar.move": "Pindahkan",
+  "sidebar.renameGroup": "Ganti nama grup",
+  "sidebar.removeGroup": "Hapus grup",
+  "sidebar.removeGroupConfirm": "Grup <b>{name}</b> akan dihapus. Sesi di dalamnya tidak dihapus; sesi tersebut menjadi tanpa grup.",
+  "sidebar.groupName": "Nama grup",
+  "sidebar.groupNameRequired": "Nama grup wajib diisi",
+  "sidebar.groupRenamed": "Grup diganti namanya menjadi \"{name}\"",
+  "sidebar.groupRemoved": "Grup \"{name}\" dihapus"
 }

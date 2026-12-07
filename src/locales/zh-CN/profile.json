@@ -95,5 +95,7 @@
   "profile.proxyPort": "代理端口",
   "profile.proxyUser": "代理用户名（可选）",
   "profile.anonymousPlaceholder": "anonymous",
-  "profile.unencryptedWarning": "未加密协议——凭据和数据将以明文传输。"
+  "profile.unencryptedWarning": "未加密协议——凭据和数据将以明文传输。",
+  "profile.noGroup": "无分组",
+  "profile.createGroup": "创建分组“{name}”"
 }
