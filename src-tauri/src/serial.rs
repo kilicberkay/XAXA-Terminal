@@ -1,4 +1,4 @@
-//! Seri port (UART / COM / ttyUSB / ttyACM) terminalleri (`serial2`).
+//! Serial port (UART / COM / ttyUSB / ttyACM) terminals (`serial2`).
 use std::io::ErrorKind;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, SyncSender, TrySendError};
@@ -13,7 +13,7 @@ use crate::term::{self, TermHandle, Terminals};
 use crate::types::CmdResult;
 
 const READ_TIMEOUT: Duration = Duration::from_millis(200);
-/// Akış denetimi takılırsa yazıcı iş parçacığı sonsuza kadar beklemesin.
+/// Keeps the writer thread from waiting forever if flow control stalls.
 const WRITE_TIMEOUT: Duration = Duration::from_secs(3);
 
 #[tauri::command]
@@ -32,8 +32,8 @@ pub async fn serial_ports() -> CmdResult<Vec<String>> {
     .map_err(|e| crate::err!("err.serial.list", error = e))?
 }
 
-/// Yazma, LocalTerm gibi ayrı iş parçacığına sınırlı kanalla iletilir: komut ve kapatma
-/// takılı bir porta yazılırken asla beklemez.
+/// Like LocalTerm, writes go to a separate thread over a bounded channel: commands and close
+/// never wait while writing to a stuck port.
 struct SerialTerm {
     write_tx: Mutex<Option<SyncSender<Vec<u8>>>>,
     closed: Arc<AtomicBool>,
@@ -56,7 +56,7 @@ impl TermHandle for SerialTerm {
     }
 
     fn resize(&self, _cols: u16, _rows: u16) -> CmdResult<()> {
-        // Seri portların pencere boyutu (PTY) kavramı yoktur.
+        // Serial ports have no window size (PTY) concept.
         Ok(())
     }
 
@@ -110,7 +110,7 @@ pub async fn serial_open<R: Runtime>(
 ) -> CmdResult<String> {
     let port_name = validate_open_args(&port, baud)?.to_string();
 
-    // Bazı sürücülerde açma uzun sürebilir: tokio iş parçacığı bloklanmaz.
+    // Opening can be slow with some drivers: don't block the tokio thread.
     let (writer, reader) = tokio::task::spawn_blocking(move || open_port(&port_name, baud))
         .await
         .map_err(|e| crate::err!("err.serial.open", error = e))?
@@ -202,7 +202,7 @@ mod tests {
 
     #[test]
     fn write_never_blocks_on_stalled_writer() {
-        // Yazıcı hiç okumuyor (takılı port): kuyruk dolunca hata döner, close beklemeden çalışır.
+        // The writer never reads (stuck port): a full queue returns an error, close runs without waiting.
         let (tx, rx) = std::sync::mpsc::sync_channel(1);
         let term = SerialTerm {
             write_tx: Mutex::new(Some(tx)),
@@ -222,14 +222,14 @@ mod tests {
             write_tx: Mutex::new(Some(tx)),
             closed: Arc::new(AtomicBool::new(false)),
         };
-        term.write(b"ilk").unwrap();
-        term.write(b"ikinci").unwrap();
+        term.write(b"first").unwrap();
+        term.write(b"second").unwrap();
         let mut written = Vec::new();
         write_queued(rx, &term.closed, |data| {
             written.extend_from_slice(data);
             term.close();
             Ok(())
         });
-        assert_eq!(written, b"ilk");
+        assert_eq!(written, b"first");
     }
 }

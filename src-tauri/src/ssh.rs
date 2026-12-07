@@ -1,5 +1,5 @@
-//! SSH bağlantıları: host anahtarı doğrulama (kasadaki known_hosts), kimlik doğrulama
-//! (parola / anahtar / agent / keyboard-interactive, 2FA), çok seviyeli ProxyJump ve kabuk kanalları.
+//! SSH connections: host key verification (known_hosts in the vault), authentication
+//! (password / key / agent / keyboard-interactive, 2FA), multi-level ProxyJump and shell channels.
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -26,7 +26,7 @@ use crate::term::{self, TermHandle, Terminals};
 use crate::types::CmdResult;
 use crate::{external_edit, forward, secrets, sftp, stats, vault};
 
-// Testlerde (e2e) zaman aşımı/keepalive/2FA bekleme senaryoları saniyeler içinde biter.
+// In (e2e) tests, timeout/keepalive/2FA wait scenarios finish within seconds.
 #[cfg(not(test))]
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 #[cfg(test)]
@@ -35,7 +35,7 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
 const KEEPALIVE: Duration = Duration::from_secs(30);
 #[cfg(test)]
 const KEEPALIVE: Duration = Duration::from_secs(1);
-/// Etkileşimli girişte (2FA) kullanıcı yanıtı için bekleme süresi; dolunca yarım oturum kapatılır.
+/// How long interactive login (2FA) waits for the user's answer; when it expires, the half-open session is closed.
 #[cfg(not(test))]
 const AUTH_TIMEOUT: Duration = Duration::from_secs(180);
 #[cfg(test)]
@@ -110,7 +110,7 @@ pub enum ConnectResult {
         message: String,
         hop: &'static str,
     },
-    /// Sunucu keyboard-interactive ile soru soruyor (ör. OTP); yanıt `ssh_auth_respond` ile.
+    /// The server asks questions via keyboard-interactive (e.g. OTP); answer with `ssh_auth_respond`.
     #[serde(rename_all = "camelCase")]
     NeedInteractive {
         pending_id: String,
@@ -127,23 +127,23 @@ pub struct InteractivePrompt {
     echo: bool,
 }
 
-/// Bağlantı akışının cevabı bekleyen tarafı (ssh_connect ya da ssh_auth_respond çağrısı).
+/// The side of the connection flow waiting for the result (an ssh_connect or ssh_auth_respond call).
 type Reply = oneshot::Sender<CmdResult<ConnectResult>>;
-/// Yarım kalmış girişe kullanıcı yanıtlarını ve sonraki sonucun gideceği yeri iletir.
+/// Passes the user's answers and where to send the next result to a pending login.
 type AuthWaiter = oneshot::Sender<(Zeroizing<Vec<String>>, Reply)>;
 
 pub(crate) type SshHandle = client::Handle<Client>;
 
-/// Kayıtlı bağlantı: diğer modüller yalnızca hedef oturumu kullanır.
+/// Registered connection: other modules only use the target session.
 struct Conn {
     target: Arc<SshHandle>,
-    /// En dıştan en içe atlama sunucuları (kapatılırken tersten kapatılır).
+    /// Jump hosts from outermost to innermost (closed in reverse order).
     jumps: Vec<Arc<SshHandle>>,
     forward_agent: bool,
 }
 
 impl Conn {
-    /// Önce hedef, sonra atlama sunucuları içten dışa kapatılır.
+    /// The target is closed first, then the jump hosts from inner to outer.
     async fn disconnect(self) {
         let _ = self
             .target
@@ -161,10 +161,10 @@ type PendingMap = HashMap<PendingKey, (u64, PublicKey)>;
 #[derive(Default)]
 pub struct SshState {
     conns: Mutex<HashMap<String, Conn>>,
-    /// Son bağlantı denemelerinde görülen, henüz güvenilmemiş anahtarlar: (host, port, parmak izi) → (sıra, anahtar).
+    /// Not-yet-trusted keys seen in recent connection attempts: (host, port, fingerprint) → (sequence, key).
     pending: Mutex<PendingMap>,
     pending_seq: AtomicU64,
-    /// Kullanıcı yanıtı bekleyen etkileşimli girişler: bekleme kimliği → akışa giden kanal.
+    /// Interactive logins waiting for the user's answer: wait id → channel to the flow.
     auth_waiters: Mutex<HashMap<String, AuthWaiter>>,
 }
 
@@ -178,8 +178,8 @@ impl SshState {
             .ok_or_else(|| "err.ssh.notFound".to_string())
     }
 
-    /// Uygulama çıkışında çağrılır (tokio dışında, ana iş parçacığı): sunuculara düzgün kapanış bildirilir;
-    /// ağ takılırsa çıkış en çok 1 sn gecikir.
+    /// Called on app exit (outside tokio, main thread): servers are notified of a clean disconnect;
+    /// if the network hangs, exit is delayed by at most 1 s.
     pub fn drop_all(app: &AppHandle) {
         let ids: Vec<String> = app
             .state::<SshState>()
@@ -224,7 +224,7 @@ impl SshState {
 
 // ---------- known_hosts ----------
 
-/// OpenSSH biçimi: 22 dışındaki portlar `[host]:port` (küçük harf).
+/// OpenSSH format: ports other than 22 as `[host]:port` (lowercase).
 fn host_pattern(host: &str, port: u16) -> String {
     let host = host.to_ascii_lowercase();
     if port == 22 {
@@ -234,7 +234,7 @@ fn host_pattern(host: &str, port: u16) -> String {
     }
 }
 
-/// OpenSSH `|1|base64_salt|base64_hash` hashlenmiş known_hosts girdisini eşler (HMAC-SHA1).
+/// Matches an OpenSSH `|1|base64_salt|base64_hash` hashed known_hosts entry (HMAC-SHA1).
 pub(crate) fn matches_hashed_host(entry: &str, pattern: &str) -> bool {
     let Some(rest) = entry.strip_prefix("|1|") else {
         return false;
@@ -298,7 +298,7 @@ fn line_matches(line: &str, pattern: &str) -> bool {
         && hosts.split(',').any(|h| host_token_matches(h, pattern))
 }
 
-/// Metindeki bu host:port için kayıtlı anahtarlar; okunamayan satırlar atlanır.
+/// Keys stored in the text for this host:port; unreadable lines are skipped.
 fn stored_keys(text: &str, host: &str, port: u16) -> Vec<PublicKey> {
     let pattern = host_pattern(host, port);
     text.lines()
@@ -311,7 +311,7 @@ fn stored_keys(text: &str, host: &str, port: u16) -> Vec<PublicKey> {
         .collect()
 }
 
-/// Metindeki bu host:port için `@revoked` ile iptal edilmiş anahtarlar.
+/// Keys revoked with `@revoked` in the text for this host:port.
 fn revoked_keys(text: &str, host: &str, port: u16) -> Vec<PublicKey> {
     let pattern = host_pattern(host, port);
     text.lines()
@@ -351,18 +351,18 @@ fn classify(stored: &[PublicKey], key: &PublicKey) -> HostStatus {
     }
 }
 
-/// Bir bağlantı denemesinde kullanılan iki known_hosts metni.
+/// The two known_hosts texts used in one connection attempt.
 #[derive(Clone)]
 struct KnownHosts {
     vault: Arc<str>,
-    /// Kullanıcının ~/.ssh/known_hosts dosyası (yalnızca okunur); yoksa boş.
+    /// The user's ~/.ssh/known_hosts file (read-only); empty if missing.
     user: Arc<str>,
 }
 
-/// Dosya async okunur: tokio iş parçacığı disk için bloklanmaz.
+/// The file is read async: the tokio thread does not block on disk.
 async fn user_known_hosts(app: &AppHandle) -> Arc<str> {
-    // Windows'ta dirs::home_dir() USERPROFILE/HOME yerine SHGetKnownFolderPath kullanır; e2e testi
-    // kullanıcının gerçek ~/.ssh/known_hosts dosyasına dokunmasın diye testlerde XAXA_TEST_HOME desteklenir.
+    // On Windows dirs::home_dir() uses SHGetKnownFolderPath instead of USERPROFILE/HOME; tests support
+    // XAXA_TEST_HOME so the e2e test does not touch the user's real ~/.ssh/known_hosts.
     #[cfg(test)]
     let home = std::env::var_os("XAXA_TEST_HOME")
         .map(PathBuf::from)
@@ -378,7 +378,7 @@ async fn user_known_hosts(app: &AppHandle) -> Arc<str> {
         .into()
 }
 
-/// `@revoked` iki dosyada da geçerlidir.
+/// `@revoked` applies in both files.
 fn is_revoked(vault_text: &str, user_text: &str, host: &str, port: u16, key: &PublicKey) -> bool {
     [vault_text, user_text].iter().any(|t| {
         revoked_keys(t, host, port)
@@ -387,7 +387,7 @@ fn is_revoked(vault_text: &str, user_text: &str, host: &str, port: u16, key: &Pu
     })
 }
 
-/// Kasadaki known_hosts metni; kasada bu host için kayıt yoksa kullanıcının ~/.ssh/known_hosts dosyası.
+/// The vault's known_hosts text; the user's ~/.ssh/known_hosts if the vault has no entry for this host.
 fn host_status(
     vault_text: &str,
     user_text: &str,
@@ -405,8 +405,8 @@ fn host_status(
     classify(&stored_keys(user_text, host, port), key)
 }
 
-/// Anahtarı ekleyip yeni metni döndürür; replace=true ise bu host:port'un eski kayıtları silinir.
-/// Çok hostlu satırlarda (`h1,h2 anahtar`) yalnızca eşleşen host çıkarılır; diğerlerinin kaydı korunur.
+/// Adds the key and returns the new text; with replace=true, old entries for this host:port are removed.
+/// On multi-host lines (`h1,h2 key`) only the matching host is removed; the others' entries are kept.
 fn add_known_host(
     old: &str,
     host: &str,
@@ -444,23 +444,23 @@ fn fingerprint(key: &PublicKey) -> String {
     key.fingerprint(HashAlg::Sha256).to_string()
 }
 
-// ---------- istemci handler ----------
+// ---------- client handler ----------
 
 type RejectedKey = (PublicKey, Option<String>);
 
 pub(crate) struct Client {
     app: AppHandle,
-    /// Hedef bağlantının kimliği (atlama sunucusu oturumu da aynı kimliği kapatır).
+    /// Id of the target connection (a jump host session closes the same id).
     conn_id: String,
     host: String,
     port: u16,
-    /// Bu bağlantı denemesi için bir kez okunan known_hosts metinleri.
+    /// known_hosts texts read once for this connection attempt.
     known_hosts: KnownHosts,
     is_jump: bool,
     forward_agent: bool,
-    /// Uzak port yönlendirme (-R) için eşzamanlı bağlantı sınırı.
+    /// Concurrent connection limit for remote port forwarding (-R).
     remote_fwd_sem: Arc<tokio::sync::Semaphore>,
-    /// Anahtar reddedilirse ssh_connect'e iletilir: (anahtar, değişmişse önceki parmak izi).
+    /// Passed to ssh_connect if the key is rejected: (key, previous fingerprint if changed).
     rejected: Arc<Mutex<Option<RejectedKey>>>,
 }
 
@@ -554,14 +554,14 @@ impl client::Handler for Client {
         reply: client::ChannelOpenHandle,
         _session: &mut client::Session,
     ) -> Result<(), Self::Error> {
-        // Güvenlik: atlama sunucularında (jump) ve -A kapalıyken agent yönlendirme kesinlikle reddedilir.
+        // Security: agent forwarding is always rejected on jump hosts and when -A is off.
         if self.is_jump || !self.forward_agent {
             reply
                 .reject(russh::ChannelOpenFailure::AdministrativelyProhibited)
                 .await;
             return Ok(());
         }
-        // Kötü niyetli sunucu sınırsız agent kanalı açıp tanıtıcıları tüketemesin (-R ile ortak sınır).
+        // A malicious server must not exhaust handles by opening unlimited agent channels (limit shared with -R).
         let Ok(permit) = self.remote_fwd_sem.clone().try_acquire_owned() else {
             reply
                 .reject(russh::ChannelOpenFailure::ResourceShortage)
@@ -603,7 +603,7 @@ impl client::Handler for Client {
             msg
         };
         if let Some(conn) = close_conn(&self.app, &self.conn_id, Some(msg)) {
-            // Diğer aşama da kapatılır; kendi oturum döngümüzü beklememek için ayrı görevde.
+            // The other hop is closed too; in a separate task so we do not wait on our own session loop.
             tokio::spawn(conn.disconnect());
         }
         result
@@ -626,8 +626,8 @@ fn windows_agent_pipe() -> String {
     }
 }
 
-/// Agent başka istemciye hizmet verirken boru meşgul (ERROR_PIPE_BUSY) dönebilir: kısa aralıklarla yeniden denenir
-/// (toplam süre çağıranın zaman aşımıyla sınırlı).
+/// The agent may return pipe busy (ERROR_PIPE_BUSY) while serving another client: retried at short intervals
+/// (total time bounded by the caller's timeout).
 #[cfg(windows)]
 async fn open_agent_stream() -> Option<tokio::net::windows::named_pipe::NamedPipeClient> {
     const ERROR_PIPE_BUSY: i32 = 231;
@@ -650,7 +650,7 @@ struct SshClosed<'a> {
     reason: Option<String>,
 }
 
-/// Bağlantıyı kayıttan çıkarır, SFTP/yönlendirme/istatistik/harici düzenlemeleri bırakır ve `ssh-closed` yayar (yalnızca ilk çağrıda).
+/// Unregisters the connection, releases SFTP/forwarding/stats/external edits and emits `ssh-closed` (on the first call only).
 fn close_conn(app: &AppHandle, conn_id: &str, reason: Option<String>) -> Option<Conn> {
     let conn = app
         .state::<SshState>()
@@ -666,7 +666,7 @@ fn close_conn(app: &AppHandle, conn_id: &str, reason: Option<String>) -> Option<
     Some(conn)
 }
 
-// ---------- bağlantı ----------
+// ---------- connection ----------
 
 pub(crate) fn valid_host(host: &str) -> bool {
     !host.is_empty()
@@ -687,7 +687,7 @@ enum Creds {
     Agent,
 }
 
-/// Bağlantı denemesini durduran sonuç: komut hatası ya da kullanıcıya dönen ConnectResult.
+/// Result that stops a connection attempt: a command error or a ConnectResult returned to the user.
 enum Stop {
     Fail(String),
     Result(ConnectResult),
@@ -705,7 +705,7 @@ impl From<&str> for Stop {
     }
 }
 
-/// Kasa çağrıları Mutex alır; async yürütücüyü bloklamamak için ayrı iş parçacığında çalıştırılır.
+/// Vault calls take a Mutex; they run on a separate thread so the async executor is not blocked.
 async fn blocking<T: Send + 'static>(
     f: impl FnOnce() -> CmdResult<T> + Send + 'static,
 ) -> CmdResult<T> {
@@ -714,9 +714,9 @@ async fn blocking<T: Send + 'static>(
         .map_err(|e| e.to_string())?
 }
 
-/// Hata "kayıtlı gizli bilgi yok" sayılır.
-/// Güvenlik: kayıtlı gizli bilgi yalnızca profilin kayıtlı host/port/kullanıcı üçlüsüyle eşleşirse döner
-/// (ele geçirilmiş bir frontend başka bir sunucuya kayıtlı parolayı gönderemesin). FTP de bunu kullanır.
+/// An error counts as "no saved secret".
+/// Security: a saved secret is returned only if it matches the profile's saved host/port/user triple
+/// (a compromised frontend must not send a saved password to another server). FTP uses this too.
 pub(crate) async fn stored_secret(
     profile_id: &Option<String>,
     host: &str,
@@ -757,7 +757,7 @@ fn expand_tilde(path: &str, home: Option<&Path>) -> PathBuf {
     PathBuf::from(path)
 }
 
-/// Tek aşamanın (atlama sunucusu ya da hedef) bağlantı bilgileri.
+/// Connection details of a single hop (jump host or target).
 struct Hop {
     host: String,
     port: u16,
@@ -842,7 +842,7 @@ async fn connect_tcp(
             stream.write_all(req.as_bytes()).await.map_err(fail)?;
             stream.flush().await.map_err(fail)?;
 
-            // HTTP başlıklarını \r\n\r\n dizisine kadar bayt bayt oku (SSH bayraklarını aşırı okumamak için).
+            // Read the HTTP headers byte by byte up to \r\n\r\n (to avoid over-reading SSH bytes).
             const MAX_PROXY_HEADER_BYTES: usize = 8192;
             let mut resp = Vec::with_capacity(256);
             while !resp.ends_with(b"\r\n\r\n") {
@@ -907,7 +907,7 @@ async fn connect_tcp(
                     auth_req.push(0x01);
                     auth_req.push(u.len() as u8);
                     auth_req.extend_from_slice(u.as_bytes());
-                    auth_req.push(0x00); // boş parola
+                    auth_req.push(0x00); // empty password
                     stream.write_all(&auth_req).await.map_err(fail)?;
                     stream.flush().await.map_err(fail)?;
 
@@ -1017,8 +1017,8 @@ async fn load_cert(
         }));
     }
 
-    // Açık sertifika yolu yoksa `<keyPath>-cert.pub` dosyasını otomatik kontrol et;
-    // okunamazsa veya geçersizse sessizce düz anahtara düş.
+    // Without an explicit certificate path, check `<keyPath>-cert.pub` automatically;
+    // if unreadable or invalid, silently fall back to the plain key.
     let mut auto_os = key_path.as_os_str().to_os_string();
     auto_os.push("-cert.pub");
     let auto_path = PathBuf::from(auto_os);
@@ -1051,8 +1051,8 @@ impl Hop {
         Ok(self)
     }
 
-    /// Gizli bilgi ve anahtar ağ bağlantısından önce hazırlanır. İkinci değer: yalnızca
-    /// istekte gelen ve gerçekten kullanılan gizli bilgi (başarılı girişten sonra kaydedilir).
+    /// The secret and key are prepared before the network connection. Second value: only
+    /// a secret that came with the request and was actually used (saved after a successful login).
     async fn creds(
         &mut self,
         home: Option<&Path>,
@@ -1148,7 +1148,7 @@ impl Hop {
         }
     }
 
-    /// Bağlan (doğrudan TCP ya da `via` üzerinden direct-tcpip), host anahtarını doğrula, kimlik doğrula.
+    /// Connect (direct TCP or direct-tcpip via `via`), verify the host key, authenticate.
     #[allow(clippy::too_many_arguments)]
     async fn connect(
         &self,
@@ -1180,8 +1180,8 @@ impl Hop {
             None => Some(KEEPALIVE),
         };
         let mut preferred = russh::Preferred::default();
-        // OpenSSH uyumlu HostKeyAlgorithms önceliği: known_hosts'ta kayıtlı algoritmaları öne al
-        // (ECDSA kayıtlıyken sunucunun Ed25519 sunup sahte MITM uyarısı vermesini önler).
+        // OpenSSH-compatible HostKeyAlgorithms priority: put algorithms stored in known_hosts first
+        // (prevents a false MITM warning when ECDSA is stored but the server offers Ed25519).
         let mut known_algos: Vec<russh::keys::Algorithm> =
             stored_keys(&known_hosts.vault, &self.host, self.port)
                 .into_iter()
@@ -1216,9 +1216,9 @@ impl Hop {
         }
         let config = Arc::new(client::Config {
             window_size: 16 * 1024 * 1024,
-            // Atlama oturumu iç oturumun paketlerini taşır; varsayılan 32 KiB sınırında bölünürler. Ölçümde
-            // 256 KiB ProxyJump aktarımını ~%55 hızlandırdı, 64 KiB fark etmedi (benchmarks/findings/03-ssh.md).
-            // russh 65535 üstü için yalnız günlük satırı yazar; uygulamada günlükleyici yok.
+            // The jump session carries the inner session's packets; they are split at the default 32 KiB limit. Measured,
+            // 256 KiB sped up ProxyJump transfers by ~55%, 64 KiB made no difference (benchmarks/findings/03-ssh.md).
+            // russh only writes a log line above 65535; the app has no logger.
             maximum_packet_size: if self.label == HOP_JUMP {
                 256 * 1024
             } else {
@@ -1298,13 +1298,13 @@ impl Hop {
     }
 }
 
-/// Kaydetme hatası bağlantıyı bozmaz; gizli bilgi loglanmaz.
+/// A save error does not break the connection; the secret is not logged.
 async fn save_secret(profile_id: Option<String>, secret: Option<Zeroizing<String>>) {
     let (Some(id), Some(s)) = (profile_id, secret) else {
         return;
     };
     if let Err(e) = blocking(move || secrets::set(&id, &s)).await {
-        eprintln!("Gizli bilgi kasaya kaydedilemedi: {e}");
+        eprintln!("Could not save the secret to the vault: {e}");
     }
 }
 
@@ -1315,15 +1315,15 @@ fn on_jump(s: Stop) -> Stop {
     }
 }
 
-/// Etkileşimli giriş sorularını bekleyen komuta iletir ve kullanıcının yanıtını bekler.
+/// Forwards interactive login prompts to the waiting command and waits for the user's answer.
 struct Asker {
     app: AppHandle,
-    /// Akışın bir sonraki sonucunu bekleyen çağrı; iptal/zaman aşımında None.
+    /// The call waiting for the flow's next result; None on cancel/timeout.
     reply: Option<Reply>,
 }
 
 impl Asker {
-    /// İptal ya da zaman aşımında Err: yarım oturumu çağıran taraf kapatır.
+    /// Err on cancel or timeout: the caller closes the half-open session.
     async fn ask(
         &mut self,
         hop: &'static str,
@@ -1348,7 +1348,7 @@ impl Asker {
             instructions,
             prompts,
         }));
-        // Çağıran zaten gitti: yanıt hiç gelmeyecek, yarım oturum AUTH_TIMEOUT beklemeden kapatılır.
+        // The caller is already gone: no answer will come, so the half-open session closes without waiting for AUTH_TIMEOUT.
         if sent.is_err() {
             state.auth_waiters.lock().unwrap().remove(&pending_id);
             return Err("err.ssh.authCancelled".into());
@@ -1382,8 +1382,8 @@ impl Asker {
 #[tauri::command]
 pub async fn ssh_connect(app: AppHandle, req: ConnectRequest) -> CmdResult<ConnectResult> {
     let (reply, rx) = oneshot::channel();
-    // Etkileşimli giriş birden çok komut çağrısına yayıldığı için akış ayrı görevde sürer;
-    // her ara sonuç (needInteractive) o an bekleyen çağrıya döner.
+    // Interactive login spans several command calls, so the flow runs in a separate task;
+    // each intermediate result (needInteractive) goes to the call waiting at that moment.
     tokio::spawn(async move {
         let mut asker = Asker {
             app: app.clone(),
@@ -1400,7 +1400,7 @@ async fn connect(
     mut req: ConnectRequest,
     asker: &mut Asker,
 ) -> Result<String, Stop> {
-    // Kasa kilitliyse "err.vault.locked" hatası döner; metin bu deneme boyunca bir kez okunur.
+    // If the vault is locked, returns "err.vault.locked"; the text is read once per attempt.
     let known_hosts = KnownHosts {
         vault: blocking(vault::known_hosts_get).await?.into(),
         user: user_known_hosts(app).await,
@@ -1423,7 +1423,7 @@ async fn connect(
     let forward_agent = req.forward_agent;
     let keepalive_secs = req.keepalive_secs;
     let compression = req.compression;
-    // Çoklu atlama (Multi-Hop ProxyJump) zincirini çöz: en içten dışa oku, sonra en dıştan içe ters çevir.
+    // Resolve the multi-hop ProxyJump chain: read from innermost to outermost, then reverse to outermost first.
     let mut jumps: Vec<Hop> = Vec::new();
     let mut next_jump_id = req.jump_profile_id.take();
     let mut jump_secret = req.jump_secret.take().map(Zeroizing::new);
@@ -1455,10 +1455,10 @@ async fn connect(
         };
         jumps.push(hop.validated().map_err(Stop::Fail).map_err(on_jump)?);
     }
-    jumps.reverse(); // en dış atlama sunucusu ilk sırada
+    jumps.reverse(); // outermost jump host first
 
-    // Tüm aşamaların gizli bilgileri ağa çıkmadan hazırlanır (en dıştan içe, sonra hedef).
-    // jump_secret, gizli bilgiye gerçekten ihtiyaç duyan ilk atlama sunucusuna verilir.
+    // Secrets for all hops are prepared before touching the network (outermost to innermost, then the target).
+    // jump_secret goes to the first jump host that actually needs a secret.
     let mut jump_creds = Vec::with_capacity(jumps.len());
     for j in &mut jumps {
         let c = match j.creds(home.as_deref()).await {
@@ -1538,7 +1538,7 @@ async fn connect(
             forward_agent,
         },
     );
-    // Kayıttan önce veya kayıt sırasında kopmuşsa disconnected geri çağrısı kaydı bulamamış olabilir.
+    // If it dropped before or during registration, the disconnected callback may not have found the entry.
     if target_check.is_closed() || jumps_check.iter().any(|j| j.is_closed()) {
         if let Some(conn) = close_conn(app, &conn_id, Some("err.ssh.lost".into())) {
             conn.disconnect().await;
@@ -1555,8 +1555,8 @@ async fn rsa_hash(h: &SshHandle, key: &PublicKey) -> Option<HashAlg> {
     h.best_supported_rsa_hash().await.ok().flatten().flatten()
 }
 
-/// Sunucunun kimlik doğrulama yanıtı en çok CONNECT_TIMEOUT beklenir: yanıt vermeyen sunucu bağlantı
-/// denemesini süresiz asılı tutmasın (SSH-04).
+/// The server's auth reply is awaited for at most CONNECT_TIMEOUT: an unresponsive server must not
+/// hang the connection attempt forever (SSH-04).
 async fn auth_reply<T>(
     req: impl std::future::Future<Output = Result<T, russh::Error>>,
 ) -> Result<T, Stop> {
@@ -1566,8 +1566,8 @@ async fn auth_reply<T>(
     }
 }
 
-/// Ok(None) = başarılı, Ok(Some(mesaj)) = sunucu reddetti. Parola reddedilirse ya da sunucu ek yöntem
-/// isterse (ör. `AuthenticationMethods publickey,keyboard-interactive`) keyboard-interactive bir kez denenir.
+/// Ok(None) = success, Ok(Some(message)) = server rejected. If the password is rejected or the server
+/// requires another method (e.g. `AuthenticationMethods publickey,keyboard-interactive`), keyboard-interactive is tried once.
 async fn authenticate(
     h: &mut SshHandle,
     user: &str,
@@ -1616,7 +1616,7 @@ async fn authenticate(
                 Err(e) => return Ok(Some(crate::err!("err.ssh.agentConnect", error = e))),
             };
             if let Some(binding) = h.agent_session_binding() {
-                // Desteklemeyen agent'lar için hata önemsizdir.
+                // The error does not matter for agents that do not support it.
                 let _ = agent.bind_session(binding, false).await;
             }
             let ids = agent
@@ -1627,13 +1627,13 @@ async fn authenticate(
                 remaining_methods: MethodSet::empty(),
                 partial_success: false,
             };
-            // shortcut: agent'taki sertifikalar atlanır; gerekirse authenticate_certificate_with eklenir.
+            // shortcut: certificates in the agent are skipped; add authenticate_certificate_with if needed.
             for id in ids {
                 let AgentIdentity::PublicKey { key, .. } = id else {
                     continue;
                 };
                 let hash = rsa_hash(h, &key).await;
-                // Agent imzası kullanıcı onayı/donanım anahtarı dokunuşu bekleyebilir: süre AUTH_TIMEOUT.
+                // Agent signing may wait for user confirmation/a hardware key touch: timeout is AUTH_TIMEOUT.
                 let signed = tokio::time::timeout(
                     AUTH_TIMEOUT,
                     h.authenticate_publickey_with(user, key, hash, &mut agent),
@@ -1653,11 +1653,11 @@ async fn authenticate(
                             break;
                         }
                     }
-                    // Bağlantı koptuysa "agent reddetti" yerine gerçek hata gösterilir.
+                    // If the connection dropped, show the real error instead of "agent rejected".
                     Err(e) if h.is_closed() => {
                         return Err(Stop::Fail(crate::err!("err.ssh.authError", error = e)));
                     }
-                    // Tek anahtarın imzalama hatası (ör. onay reddedildi) sonraki anahtarı engellemez.
+                    // A signing error on one key (e.g. confirmation denied) does not block the next key.
                     Err(_) => {}
                 }
             }
@@ -1674,8 +1674,8 @@ async fn authenticate(
         else {
             return Ok(None);
         };
-        // Sunucu parola yöntemini hâlâ sunuyorsa parola gerçekten yanlıştır: aynı parolayı
-        // keyboard-interactive ile yeniden göndermek başarısız deneme sayısını ikiye katlar (fail2ban/faillock).
+        // If the server still offers password, the password really is wrong: resending it
+        // via keyboard-interactive would double the failed attempt count (fail2ban/faillock).
         if !tried_ki
             && (partial_success
                 || (password.is_some() && !remaining_methods.contains(&MethodKind::Password)))
@@ -1709,8 +1709,8 @@ fn looks_like_password(prompt: &str) -> bool {
         .any(|w| p.contains(w))
 }
 
-/// İlk dolu turda tek gizli parola istemi varsa parolayla yanıtlanır; diğer her soru (ör. OTP) kullanıcıya
-/// sorulur. İkinci değer: kullanıcıya soru soruldu mu.
+/// If the first non-empty round has a single hidden password prompt, it is answered with the password; every other question (e.g. OTP)
+/// goes to the user. Second value: whether the user was asked.
 async fn keyboard_interactive(
     h: &mut SshHandle,
     user: &str,
@@ -1794,7 +1794,7 @@ pub async fn ssh_default_keys(app: AppHandle) -> CmdResult<Vec<String>> {
     };
     blocking(move || {
         let ssh_dir = home.join(".ssh");
-        // FIDO2 (_sk) anahtarları dosyadan imzalanamaz; önerilmez (agent ile kullanılabilir).
+        // FIDO2 (_sk) keys cannot sign from a file; not suggested (usable via the agent).
         let candidates = ["id_ed25519", "id_ecdsa", "id_rsa"];
         let mut found = Vec::new();
         for name in candidates {
@@ -1844,8 +1844,8 @@ pub async fn ssh_trust_host_key(
     Ok(())
 }
 
-/// 2FA / keyboard-interactive: bekleyen girişe kullanıcının yanıtlarını iletir; sonraki sonucu döndürür.
-/// Yanıtlar loglanmaz ve bırakılırken sıfırlanır.
+/// 2FA / keyboard-interactive: passes the user's answers to the pending login; returns the next result.
+/// Answers are not logged and are zeroized on release.
 #[tauri::command]
 pub async fn ssh_auth_respond(
     state: State<'_, SshState>,
@@ -1865,7 +1865,7 @@ pub async fn ssh_auth_respond(
     rx.await.map_err(|_| "err.ssh.aborted".to_string())?
 }
 
-/// Bekleyen etkileşimli girişi iptal eder; yarım oturum akış tarafından kapatılır.
+/// Cancels the pending interactive login; the flow closes the half-open session.
 #[tauri::command]
 pub fn ssh_auth_cancel(state: State<'_, SshState>, pending_id: String) -> CmdResult<()> {
     state.auth_waiters.lock().unwrap().remove(&pending_id);
@@ -1880,10 +1880,10 @@ pub async fn ssh_disconnect(app: AppHandle, conn_id: String) -> CmdResult<()> {
     Ok(())
 }
 
-// ---------- kabuk ----------
+// ---------- shell ----------
 
-/// Yazma/boyutlandırma kanalın yazma yarısını tutan göreve iletilir.
-/// Veri kuyruğu sınırlıdır; boyutlandırma ve kapatma verinin arkasında beklemez.
+/// Writes/resizes go to the task that holds the channel's write half.
+/// The data queue is bounded; resize and close do not wait behind data.
 struct SshTerm {
     data_tx: mpsc::Sender<Vec<u8>>,
     resize_tx: tokio::sync::watch::Sender<Option<(u16, u16)>>,
@@ -1936,7 +1936,7 @@ async fn shell_writer(
             }
             maybe = data_rx.recv() => {
                 let Some(d) = maybe else { break };
-                // Uzak taraf okumazsa (pencere dolu) yazma takılır; kapatma yine de beklemez.
+                // If the remote side does not read (window full) the write stalls; close still does not wait.
                 let closing = tokio::select! {
                     res = w.data_bytes(d) => {
                         if res.is_err() {
@@ -1968,7 +1968,7 @@ async fn shell_reader(
     let mut code = None;
     let mut buf = Vec::with_capacity(FLUSH_MAX_BYTES);
     let mut flush_timer: Option<std::pin::Pin<Box<tokio::time::Sleep>>> = None;
-    // Boştayken gelen ilk parça (tuş yankısı) beklemeden gider; yalnız akış sürerken birleştirilir.
+    // The first chunk while idle (key echo) goes out immediately; chunks are batched only while streaming.
     let mut last_flush: Option<tokio::time::Instant> = None;
 
     let flush = |buf: &mut Vec<u8>| -> bool {
@@ -1981,8 +1981,8 @@ async fn shell_reader(
     };
 
     loop {
-        // Akış denetimi yok: russh kanal kuyruğuna gönderirken bağlantının tek döngüsünü bekletir; okuyucu
-        // beklerse aynı bağlantıdaki SFTP, tünel ve diğer kabuklar da durur (benchmarks/findings/12-review.md).
+        // No flow control: russh blocks the connection's single loop while sending to the channel queue; if the reader
+        // waits, SFTP, tunnels and other shells on the same connection stall too (benchmarks/findings/12-review.md).
         tokio::select! {
             biased;
             msg = async {
@@ -2037,7 +2037,7 @@ async fn shell_reader(
     term::finished(&app, &id, code);
 }
 
-/// Russh isteği sıraya alır. Sunucunun kararı ayrı bir kanal iletisiyle gelir.
+/// Russh queues the request. The server's decision arrives as a separate channel message.
 async fn wait_channel_reply(
     channel: &mut russh::Channel<Msg>,
     mut early: Option<&mut VecDeque<ChannelMsg>>,
@@ -2080,7 +2080,7 @@ pub async fn ssh_open_shell(
             .ok_or_else(|| "err.ssh.notFound".to_string())?;
         (c.target.clone(), c.forward_agent)
     };
-    // Sunucu yanıt vermezse (keepalive kapalıyken sonsuza dek) komut asılı kalmasın.
+    // If the server does not answer (forever with keepalive off), the command must not hang.
     let deadline = tokio::time::Instant::now() + CONNECT_TIMEOUT;
     let mut channel = tokio::time::timeout_at(deadline, handle.channel_open_session())
         .await
@@ -2104,7 +2104,7 @@ pub async fn ssh_open_shell(
             .await
             .map_err(|e| crate::err!("err.ssh.pty", error = e))?;
         if forward_agent {
-            // İsteğe bağlı agent yönlendirmesi kabuk açılışını bekletmez.
+            // Optional agent forwarding does not delay opening the shell.
             let _ = channel.agent_forward(false).await;
         }
         channel
@@ -2119,7 +2119,7 @@ pub async fn ssh_open_shell(
         .await
         .unwrap_or_else(|_| Err("err.ssh.timeout".into()));
     if let Err(e) = result {
-        drop(channel.into_stream()); // Russh, akış bırakılınca kanal kapatma isteğini gönderir.
+        drop(channel.into_stream()); // Russh sends the channel close request when the stream is dropped.
         return Err(e);
     }
 
@@ -2149,7 +2149,7 @@ pub async fn ssh_open_shell(
     Ok(id)
 }
 
-/// sftp.rs bunu kullanır: bağlantı üzerinde yeni bir oturum kanalı açıp "sftp" alt sistemini ister.
+/// Used by sftp.rs: opens a new session channel on the connection and requests the "sftp" subsystem.
 pub async fn open_sftp_channel(state: &SshState, conn_id: &str) -> CmdResult<russh::Channel<Msg>> {
     let handle = state.handle(conn_id)?;
     let deadline = tokio::time::Instant::now() + CONNECT_TIMEOUT;
@@ -2175,8 +2175,8 @@ pub async fn open_sftp_channel(state: &SshState, conn_id: &str) -> CmdResult<rus
     Ok(ch)
 }
 
-/// Gerçek SSH sunucusuna karşı uçtan uca testler (bkz. src-tauri/tests/e2e). macOS'ta Tauri olay döngüsü
-/// yalnızca ana iş parçacığında kurulabildiği için derlenmez (bkz. tests/e2e/mod.rs).
+/// End-to-end tests against a real SSH server (see src-tauri/tests/e2e). Not compiled on macOS because the Tauri
+/// event loop can only be created on the main thread (see tests/e2e/mod.rs).
 #[cfg(all(test, not(target_os = "macos")))]
 #[path = "../tests/e2e/mod.rs"]
 mod e2e;
@@ -2290,7 +2290,7 @@ mod tests {
             assert!(text.contains("Host: target.example:22\r\n"));
             assert!(text.contains("Proxy-Authorization: Basic YWxpY2U6\r\n"));
 
-            // Yanıt + hemen ardından gelen SSH banner tek seferde gönderilir; aşırı okuma olmamalı.
+            // The reply and the SSH banner right after it are sent at once; there must be no over-read.
             sock.write_all(b"HTTP/1.1 200 Connection Established\r\n\r\nSSH-2.0-test\r\n")
                 .await
                 .unwrap();
@@ -2311,7 +2311,7 @@ mod tests {
         assert_eq!(&banner, b"SSH-2.0-test\r\n");
         server.await.unwrap();
 
-        // 407 reddedilmeli
+        // 407 must be rejected
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         let server = tokio::spawn(async move {
@@ -2340,7 +2340,7 @@ mod tests {
 
     #[tokio::test]
     async fn connect_tcp_socks5_proxy() {
-        // 1) Kullanıcı adlı (RFC 1929) + alan adı (ATYP=0x03)
+        // 1) With user name (RFC 1929) + domain name (ATYP=0x03)
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
 
@@ -2349,7 +2349,7 @@ mod tests {
             let mut greet = [0u8; 4];
             sock.read_exact(&mut greet).await.unwrap();
             assert_eq!(greet, [0x05, 0x02, 0x00, 0x02]);
-            // RFC 1929 seç
+            // select RFC 1929
             sock.write_all(&[0x05, 0x02]).await.unwrap();
 
             let mut auth_head = [0u8; 2];
@@ -2360,7 +2360,7 @@ mod tests {
             assert_eq!(&rest, b"bob\x00");
             sock.write_all(&[0x01, 0x00]).await.unwrap();
 
-            // CONNECT isteği
+            // CONNECT request
             let mut req_head = [0u8; 5];
             sock.read_exact(&mut req_head).await.unwrap();
             assert_eq!(req_head[0..4], [0x05, 0x01, 0x00, 0x03]);
@@ -2370,7 +2370,7 @@ mod tests {
             assert_eq!(&domain_port[..domain_len], b"ssh.example");
             assert_eq!(&domain_port[domain_len..], &2222u16.to_be_bytes());
 
-            // Başarılı yanıt + hemen ardından gelen tünel verisi
+            // Success reply + tunnel data right after it
             sock.write_all(&[0x05, 0x00, 0x00, 0x01, 127, 0, 0, 1, 0, 0])
                 .await
                 .unwrap();
@@ -2392,7 +2392,7 @@ mod tests {
         assert_eq!(&buf, b"OK");
         server.await.unwrap();
 
-        // 2) Kimlik doğrulamasız + hata yanıtı (0x05 Connection refused)
+        // 2) No authentication + error reply (0x05 Connection refused)
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         let server = tokio::spawn(async move {
@@ -2402,11 +2402,11 @@ mod tests {
             assert_eq!(greet, [0x05, 0x01, 0x00]);
             sock.write_all(&[0x05, 0x00]).await.unwrap();
 
-            // IPv4 CONNECT isteği (4 başlık + 4 IP + 2 port)
+            // IPv4 CONNECT request (4 header + 4 IP + 2 port)
             let mut req = [0u8; 10];
             sock.read_exact(&mut req).await.unwrap();
             assert_eq!(req[0..4], [0x05, 0x01, 0x00, 0x01]);
-            assert_eq!(&req[4..8], &[10, 0, 0, 1]);
+            assert_eq!(&req[4..8], &[192, 0, 2, 1]);
             assert_eq!(&req[8..10], &22u16.to_be_bytes());
 
             sock.write_all(&[0x05, 0x05, 0x00, 0x01, 0, 0, 0, 0, 0, 0])
@@ -2443,7 +2443,7 @@ mod tests {
     #[test]
     fn parse_and_classify() {
         let text = format!(
-            "# yorum\n[h]:2222 {K1}\nh,other {K2} comment\n@revoked h {K1}\nbozuk satır\n[h]:2222 ssh-ed25519 bozuk\n"
+            "# comment\n[h]:2222 {K1}\nh,other {K2} comment\n@revoked h {K1}\nbroken line\n[h]:2222 ssh-ed25519 broken\n"
         );
         assert_eq!(stored_keys(&text, "h", 2222).len(), 1);
         assert_eq!(stored_keys(&text, "h", 22).len(), 1);
@@ -2459,7 +2459,7 @@ mod tests {
         assert_eq!(classify(&[], &key(K2)), HostStatus::Unknown);
         assert!(fingerprint(&key(K1)).starts_with("SHA256:"));
 
-        // Farklı algoritma (Ed25519 kayıtlıyken ECDSA gelmesi) Unknown'a düşmemeli, Changed olmalı.
+        // A different algorithm (ECDSA arriving while Ed25519 is stored) must be Changed, not Unknown.
         const K_ECDSA: &str = "ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBEmKSENjQEezOmxkZMy7opKgwFB9nkt5YRrYMjNuG5N87uRgg6CLrbo5wAdT/y6v0mKV0U2w0WZ2YB/++Tpockg=";
         let other_algo = key(K_ECDSA);
         assert_eq!(
@@ -2467,7 +2467,7 @@ mod tests {
             HostStatus::Changed(fingerprint(&key(K1)))
         );
 
-        // Büyük/küçük harf duyarsız eşleşme
+        // Case-insensitive match
         let upper = format!("Example.COM {K1}\n@revoked [EX.COM]:2222 {K2}\n");
         assert_eq!(stored_keys(&upper, "example.com", 22).len(), 1);
         assert_eq!(revoked_keys(&upper, "ex.com", 2222).len(), 1);
@@ -2479,7 +2479,7 @@ mod tests {
         let text = add_known_host(&text, "other", 22, &key(K2), false).unwrap();
         assert_eq!(text, format!("[h]:2222 {K1}\nother {K2}\n"));
 
-        // replace=false: eski kayıt kalır, yenisi eklenir.
+        // replace=false: the old entry stays and the new one is added.
         let kept = add_known_host(&text, "h", 2222, &key(K2), false).unwrap();
         assert_eq!(stored_keys(&kept, "h", 2222).len(), 2);
 
@@ -2495,13 +2495,13 @@ mod tests {
         let k1 = key(K1);
         let k2 = key(K2);
         let user_k1 = format!("h {K1}\n");
-        // @revoked satırı kasa veya ~/.ssh/known_hosts'ta kayıtlı olsa bile anahtarı reddeder.
+        // An @revoked line rejects the key even if it is stored in the vault or ~/.ssh/known_hosts.
         let vault_revoked = format!("h {K1}\n@revoked h {K1}\n");
         assert_eq!(
             host_status(&vault_revoked, &user_k1, "h", 22, &k1),
             HostStatus::Changed(fingerprint(&k1))
         );
-        // Kullanıcı dosyasındaki @revoked, kasada güvenilir kayıt olsa da geçerlidir.
+        // @revoked in the user file applies even if the vault has a trusted entry.
         let user_revoked = format!("@revoked x,h {K1}\n");
         assert_eq!(
             host_status(&user_k1, &user_revoked, "h", 22, &k1),
@@ -2510,7 +2510,7 @@ mod tests {
         assert!(is_revoked("", &user_revoked, "h", 22, &k1));
         assert!(!is_revoked("", &user_revoked, "h", 22, &k2));
 
-        // Kasada host için kayıt varsa ~/.ssh/known_hosts'a düşülmez (eski anahtar güvenilmez).
+        // If the vault has an entry for the host, do not fall back to ~/.ssh/known_hosts (the old key is not trusted).
         let vault_replaced = format!("h {K2}\n");
         assert_eq!(
             host_status(&vault_replaced, &user_k1, "h", 22, &k1),
@@ -2521,10 +2521,10 @@ mod tests {
             HostStatus::Trusted
         );
 
-        // Kasada bu host için kayıt yoksa ~/.ssh/known_hosts kullanılır (büyük/küçük harf ve hash dahil).
+        // If the vault has no entry for this host, ~/.ssh/known_hosts is used (including case and hashing).
         assert_eq!(host_status("", &user_k1, "h", 22, &k1), HostStatus::Trusted);
         assert_eq!(
-            host_status("", &format!("# yorum\nH {K1}\n"), "h", 22, &k1),
+            host_status("", &format!("# comment\nH {K1}\n"), "h", 22, &k1),
             HostStatus::Trusted
         );
         assert_eq!(
@@ -2538,7 +2538,7 @@ mod tests {
     fn replace_keeps_other_hosts_on_shared_line() {
         let text = format!("a,h,b {K1}\n[h]:2222 {K1}\nh {K1}\n");
         let out = add_known_host(&text, "h", 22, &key(K2), true).unwrap();
-        // Paylaşılan satırdan yalnızca h çıkar; başka port korunur; tek hostlu satır silinir.
+        // Only h is removed from the shared line; the other port is kept; a single-host line is deleted.
         assert_eq!(stored_keys(&out, "a", 22).len(), 1);
         assert_eq!(stored_keys(&out, "b", 22).len(), 1);
         assert_eq!(stored_keys(&out, "h", 2222).len(), 1);

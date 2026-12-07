@@ -1,4 +1,4 @@
-//! SFTP: bağlantı başına tek oturum (ilk kullanımda açılır), dosya işlemleri ve aktarımlar.
+//! SFTP: one session per connection (opened on first use), file operations and transfers.
 use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
@@ -20,13 +20,13 @@ use crate::types::{CmdResult, EntryKind, FileEntry};
 
 pub(crate) const TEXT_LIMIT: u64 = 5 * 1024 * 1024;
 const CHUNK: usize = 1024 * 1024;
-/// Klasör aktarımlarında bu boyutun altındaki dosyalar aynı SFTP oturumunda paralel aktarılır.
+/// In folder transfers, files below this size are transferred in parallel over the same SFTP session.
 const FOLDER_SMALL_MAX: u64 = 1024 * 1024;
 const FOLDER_WORKERS: usize = 6;
 const CANCELLED: &str = "err.sftp.cancelled";
 const PAUSED: &str = "err.transfer.paused";
 
-/// Aktarım durumu: çalışıyor, iptal (parça silinir), duraklatıldı (parça saklanır).
+/// Transfer state: running, cancelled (part is deleted), paused (part is kept).
 const RUN: u8 = 0;
 const CANCEL: u8 = 1;
 const PAUSE: u8 = 2;
@@ -35,12 +35,12 @@ const PAUSE: u8 = 2;
 pub struct SftpState {
     sessions: Mutex<HashMap<String, Arc<OnceCell<Arc<SftpSession>>>>>,
     transfers: Mutex<HashMap<String, Arc<AtomicU8>>>,
-    /// Yön başına tüm aktarımların paylaştığı hız sınırı
+    /// Speed limit shared by all transfers in one direction
     down_limit: Limiter,
     up_limit: Limiter,
-    /// Duraklatılan ya da hatayla biten aktarımın saklanan parçası (aktarım kimliğine göre); transfer_discard siler
+    /// Kept part of a paused or failed transfer (by transfer id); transfer_discard deletes it
     parts: Mutex<HashMap<String, Part>>,
-    /// Kalıcı sürdürme önbelleği (`<app_cache_dir>/sftp-parts.json`)
+    /// Persistent resume cache (`<app_cache_dir>/sftp-parts.json`)
     parts_file: Mutex<Option<PathBuf>>,
 }
 
@@ -49,7 +49,7 @@ enum Part {
     Local {
         target: PathBuf,
         path: PathBuf,
-        /// Kaynağın parça yazılırken görülen mtime'ı: değişmişse sürdürme eski ve yeni baytları birleştirmesin.
+        /// Source mtime seen while the part was written: if it changed, resume must not mix old and new bytes.
         #[serde(default)]
         src_mtime: Option<u32>,
     },
@@ -64,7 +64,7 @@ enum Part {
 
 impl SftpState {
     fn persist_parts(&self) {
-        // Kilit yazım boyunca tutulur: eşzamanlı aktarımlar aynı .tmp dosyasında yarışmasın.
+        // The lock is held for the whole write so concurrent transfers do not race on the same .tmp file.
         let guard = self.parts_file.lock().unwrap();
         let Some(path) = guard.as_ref() else {
             return;
@@ -92,7 +92,7 @@ impl SftpState {
     }
 }
 
-/// Açılışta önceki oturumdan kalan yarım aktarım kayıtlarını yükler (diskte artık olmayan yerel parçaları temizler).
+/// Loads unfinished transfer entries from the previous session at startup (drops local parts no longer on disk).
 pub fn init<R: Runtime>(app: &AppHandle<R>) {
     let Ok(cache) = app.path().app_cache_dir() else {
         return;
@@ -112,10 +112,10 @@ pub fn init<R: Runtime>(app: &AppHandle<R>) {
     }
 }
 
-/// Paylaşılan hız sınırı: her parça, sıradaki boş zaman dilimini ayırır (birikmiş patlama yok).
+/// Shared speed limit: each chunk reserves the next free time slot (no accumulated burst).
 #[derive(Default)]
 struct Limiter {
-    /// Bayt/sn; 0 = sınırsız
+    /// Bytes/s; 0 = unlimited
     rate: AtomicU64,
     next: Mutex<Option<Instant>>,
 }
@@ -123,11 +123,11 @@ struct Limiter {
 impl Limiter {
     fn set(&self, rate: u64) {
         self.rate.store(rate, Ordering::Relaxed);
-        // Eski hızla ayrılmış gelecek zaman dilimleri yeni hıza geçişi geciktirmesin.
+        // Future slots reserved at the old speed must not delay switching to the new speed.
         *self.next.lock().unwrap() = None;
     }
 
-    /// Okuma parçası: sınırlıyken ~100 ms'lik veri, böylece düşük sınırda bile beklemeler kısa kalır.
+    /// Read chunk: ~100 ms worth of data when limited, so waits stay short even at low limits.
     fn chunk(&self) -> usize {
         match self.rate.load(Ordering::Relaxed) {
             0 => CHUNK,
@@ -135,7 +135,7 @@ impl Limiter {
         }
     }
 
-    /// Bekleme kısa dilimlerle yapılır: düşük hızda da iptal/duraklatma gecikmeden işlenir.
+    /// Waits in short slices so cancel/pause is handled promptly even at low speed.
     async fn take(&self, n: usize, state: &AtomicU8) -> CmdResult<()> {
         let rate = self.rate.load(Ordering::Relaxed);
         if rate == 0 {
@@ -160,9 +160,9 @@ impl Limiter {
     }
 }
 
-/// ssh.rs bağlantı kapandığında çağırır: bu bağlantıya ait önbellekteki SFTP oturumunu bırakır.
-/// Yarım kalan uzak parçalar (`parts`) kopma sonrası yeniden bağlanınca sürdürülebilmesi veya
-/// `transfer_discard` ile silinebilmesi için korunur.
+/// Called by ssh.rs when the connection closes: releases the cached SFTP session of this connection.
+/// Unfinished remote parts (`parts`) are kept so they can be resumed after reconnecting or
+/// deleted with `transfer_discard`.
 pub fn drop_conn(state: &SftpState, conn_id: &str) {
     state.sessions.lock().unwrap().remove(conn_id);
 }
@@ -179,7 +179,7 @@ fn remove_cell_if_same(st: &SftpState, conn_id: &str, cell: &Arc<OnceCell<Arc<Sf
     }
 }
 
-/// Ölü/kopmuş SFTP oturumunu önbellekten çıkarır (bir sonraki çağrı yeni oturum açar).
+/// Removes a dead/dropped SFTP session from the cache (the next call opens a new session).
 pub(crate) fn evict_session(st: &SftpState, conn_id: &str, s: &Arc<SftpSession>) {
     let mut map = st.sessions.lock().unwrap();
     if let Some(cell) = map.get(conn_id)
@@ -189,7 +189,7 @@ pub(crate) fn evict_session(st: &SftpState, conn_id: &str, s: &Arc<SftpSession>)
     }
 }
 
-/// SFTP sunucu durum kodları dışındaki aktarım/kanal hatalarında önbellekteki oturumu geçersiz kılar.
+/// Invalidates the cached session on transfer/channel errors other than SFTP server status codes.
 pub(crate) fn session_err(
     st: &SftpState,
     conn_id: &str,
@@ -202,8 +202,8 @@ pub(crate) fn session_err(
     sftp_err(e)
 }
 
-/// Aktarım hatası sonrası oturum yoklanır: kanal ölmüşse (durum kodu dışı hata) önbellekten çıkarılır.
-/// Tek tek her SFTP çağrısına bağlantı kimliği taşımak yerine hata yolunda bir kez denetlenir.
+/// After a transfer error the session is probed: if the channel is dead (non-status error) it is removed from the cache.
+/// Checked once on the error path instead of passing the connection id to every SFTP call.
 pub(crate) async fn evict_if_dead<T>(st: &SftpState, conn_id: &str, result: &CmdResult<T>) {
     if result.as_ref().is_ok()
         || result
@@ -226,7 +226,7 @@ pub(crate) async fn evict_if_dead<T>(st: &SftpState, conn_id: &str, result: &Cmd
     }
 }
 
-/// İndirme parçası yalnızca sahibince okunabilir açılır; uzak izinler son adımda uygulanır.
+/// The download part is opened readable by the owner only; remote permissions are applied in the final step.
 async fn create_part(path: &Path) -> std::io::Result<tokio::fs::File> {
     let mut opts = tokio::fs::OpenOptions::new();
     opts.write(true).create_new(true);
@@ -235,7 +235,7 @@ async fn create_part(path: &Path) -> std::io::Result<tokio::fs::File> {
     opts.open(path).await
 }
 
-/// Eşzamanlı ilk çağrılar tek oturum oluşturur (OnceCell).
+/// Concurrent first calls create a single session (OnceCell).
 pub(crate) async fn session(
     ssh: &SshState,
     st: &SftpState,
@@ -249,7 +249,7 @@ pub(crate) async fn session(
         .entry(conn_id.to_string())
         .or_default()
         .clone();
-    // Bağlantı ekleme sırasında kapandıysa boş OnceCell sızmasın.
+    // If the connection closed during insert, do not leak an empty OnceCell.
     if let Err(e) = ssh.handle(conn_id) {
         remove_cell_if_same(st, conn_id, &cell);
         return Err(e);
@@ -277,7 +277,7 @@ pub(crate) async fn session(
         remove_cell_if_same(st, conn_id, &cell);
         return Err(e);
     }
-    // Başlatma hatasında bekleyen çağrılar aynı hücre üzerinden yeniden dener.
+    // On an init error, waiting calls retry through the same cell.
     res
 }
 
@@ -331,7 +331,7 @@ fn is_windows_unsafe_name(name: &str) -> bool {
         })
 }
 
-/// Uzak dosya adı tek ve normal bir yol bileşeni olmalı (localPath dışına yazmayı önler).
+/// A remote file name must be a single, normal path component (prevents writing outside localPath).
 pub(crate) fn safe_name(name: &str) -> bool {
     let mut c = Path::new(name).components();
     !name.contains(['/', '\\', '\0'])
@@ -339,7 +339,7 @@ pub(crate) fn safe_name(name: &str) -> bool {
         && matches!((c.next(), c.next()), (Some(Component::Normal(_)), None))
 }
 
-/// Kök, geçerli/üst klasör veya `..` içeren / köke çözümlenen yolların silinmesini engeller.
+/// Blocks deleting the root, the current/parent folder, or paths that contain `..` or resolve to the root.
 fn is_protected_remove_path(path: &str) -> bool {
     if path.is_empty() || path.contains('\0') {
         return true;
@@ -357,7 +357,7 @@ fn is_protected_remove_path(path: &str) -> bool {
     depth <= 0
 }
 
-/// readdir'in bildirdiği klasörler lstat ile doğrulanır: sembolik bağlar asla izlenmez.
+/// Folders reported by readdir are verified with lstat: symlinks are never followed.
 async fn real_type(s: &SftpSession, path: &str, reported: FileType) -> CmdResult<FileType> {
     if reported.is_dir() {
         Ok(s.symlink_metadata(path)
@@ -469,7 +469,7 @@ pub async fn sftp_remove(
         }
         return s.remove_dir(path).await.map_err(err);
     }
-    // Klasörler genişlik öncelikli toplanır; ters sırada silmek çocukları ebeveynlerden önce siler.
+    // Folders are collected breadth-first; deleting in reverse order removes children before parents.
     let mut dirs = vec![path];
     let mut i = 0;
     let mut touched = 0usize;
@@ -477,7 +477,7 @@ pub async fn sftp_remove(
         i += 1;
         for e in s.read_dir(&dir).await.map_err(err)? {
             let name = e.file_name();
-            // UTF-8 olmayan (kayıplı çözülmüş) adlar silme işlemini yarıda kesmesin.
+            // Non-UTF-8 (lossily decoded) names must not abort the delete.
             if name.contains('\u{fffd}') {
                 continue;
             }
@@ -519,15 +519,15 @@ async fn apply_metadata_recursive(
     if !s.symlink_metadata(&path).await.map_err(err)?.is_dir() {
         return s.set_metadata(path, attrs).await.map_err(err);
     }
-    // Klasörler en sonda, en derinden köke doğru değiştirilir: x/r iznini kaldıran mod (0644)
-    // gezinme bitmeden alt klasörlere erişimi kesmesin.
+    // Folders are changed last, deepest first: a mode that removes x/r (0644)
+    // must not cut off access to subfolders before the walk finishes.
     let mut dirs = vec![path];
     let mut i = 0usize;
     let mut touched = 1usize;
     while let Some(dir) = dirs.get(i).cloned() {
         i += 1;
-        // Gezinme için sahibine geçici rwx (son geçişte tam mod konur): OpenSSH, x izni olmayan
-        // klasörde girdileri hata vermeden listeden düşürür.
+        // Temporary owner rwx for the walk (the final pass sets the full mode): OpenSSH silently drops
+        // entries from the listing of a folder without x permission.
         if let Some(m) = attrs.permissions {
             let open = FileAttributes {
                 permissions: Some(m | 0o700),
@@ -737,7 +737,7 @@ pub async fn sftp_read_bytes(
     Ok(encode_base64(&buf))
 }
 
-/// Uzak komutlara giden yollar mutlak olmalı: "-" ile başlayan yol find/tar seçeneği olarak yorumlanmasın
+/// Paths passed to remote commands must be absolute: a path starting with "-" must not be read as a find/tar option
 fn remote_abs(p: &str) -> bool {
     p.starts_with('/') && !p.contains(['\0', '\n', '\r'])
 }
@@ -794,7 +794,7 @@ async fn run_ssh_exec(
                 }
                 ChannelMsg::ExitStatus { exit_status } => exit_code = Some(exit_status),
                 ChannelMsg::Failure => return Err("err.sftp.error".to_string()),
-                // exit-status çoğu sunucuda EOF'tan sonra gelir: kanal kapanana kadar okunur
+                // exit-status arrives after EOF on most servers: read until the channel closes
                 ChannelMsg::Close => break,
                 _ => {}
             }
@@ -882,7 +882,7 @@ pub async fn ssh_remote_archive(
         format!(
             "cd {} && zip -rq {} -- {}",
             shell_quote(dir),
-            // "./" öneki: "-" ile başlayan arşiv adı zip seçeneği sayılmasın
+            // "./" prefix: an archive name starting with "-" must not count as a zip option
             shell_quote(&format!("./{archive_name}")),
             quoted_names.join(" ")
         )
@@ -901,7 +901,7 @@ pub async fn ssh_remote_archive(
     check_exec_status(exit_code, &stderr)
 }
 
-/// Arşiv uzantısına göre tar sıkıştırma bayrağı (`.tar` sıkıştırmasız; bilinmeyen uzantı gzip).
+/// tar compression flag by archive extension (`.tar` uncompressed; unknown extension gzip).
 fn tar_compress_flag(name: &str) -> &'static str {
     let lower = name.to_ascii_lowercase();
     if lower.ends_with(".tar") {
@@ -956,7 +956,7 @@ pub async fn ssh_remote_extract(
     } else {
         return Err("err.sftp.unsupportedArchive".into());
     };
-    // Zip Slip / Tar Path Traversal koruması: mutlak veya `..` bileşenli girdiler reddedilir.
+    // Zip Slip / Tar Path Traversal guard: absolute entries or entries with `..` components are rejected.
     let (list_out, _, list_code) = run_ssh_exec(
         &ssh,
         &conn_id,
@@ -1046,11 +1046,11 @@ struct TargetMeta {
     gid: Option<u32>,
 }
 
-/// Yazma hedefi: sembolik bağsa gösterdiği dosya, mevcutsa izin ve sahip (klasör reddedilir).
-/// Yalnızca NoSuchFile hatası "yeni dosya" sayılır; izin/zaman aşımı hataları yutulmaz.
+/// Write target: the file a symlink points to, plus permissions and owner if it exists (folders are rejected).
+/// Only a NoSuchFile error counts as "new file"; permission/timeout errors are not swallowed.
 async fn write_target(s: &SftpSession, path: &str) -> CmdResult<(String, TargetMeta)> {
     match s.metadata(path).await {
-        // Klasörün üzerine taşımada yedekleme adımı klasörü gizli bir ada çevirirdi.
+        // Moving over a folder, the backup step would rename the folder to a hidden name.
         Ok(m) if m.is_dir() => Err(crate::err!("err.fs.targetIsDir", path = path)),
         Ok(m) => Ok((
             s.canonicalize(path).await.map_err(sftp_err)?,
@@ -1062,7 +1062,7 @@ async fn write_target(s: &SftpSession, path: &str) -> CmdResult<(String, TargetM
             },
         )),
         Err(SftpError::Status(st)) if st.status_code == StatusCode::NoSuchFile => {
-            // Kırık sembolik bağın yerine düz dosya yazılmasın.
+            // Do not write a plain file in place of a broken symlink.
             if s.symlink_metadata(path).await.is_ok_and(|m| m.is_symlink()) {
                 return Err("err.fs.notFound".into());
             }
@@ -1072,7 +1072,7 @@ async fn write_target(s: &SftpSession, path: &str) -> CmdResult<(String, TargetM
     }
 }
 
-/// Yerel dosya izin bitleri (Unix'te 0o777 maskeli; Windows'ta None).
+/// Local file permission bits (masked with 0o777 on Unix; None on Windows).
 fn local_file_perms(meta: &std::fs::Metadata) -> Option<u32> {
     #[cfg(unix)]
     {
@@ -1086,7 +1086,7 @@ fn local_file_perms(meta: &std::fs::Metadata) -> Option<u32> {
     }
 }
 
-/// Uzak dosya izin bitlerini indirilen yerel dosyaya uygular (Unix).
+/// Applies the remote file's permission bits to the downloaded local file (Unix).
 fn apply_local_perms(file: &std::fs::File, perms: Option<u32>) {
     #[cfg(unix)]
     if let Some(mode) = perms {
@@ -1099,7 +1099,7 @@ fn apply_local_perms(file: &std::fs::File, perms: Option<u32>) {
     }
 }
 
-/// Kaldığı yerden sürdürmede boyut yanında mtime da uyuşuyorsa "aynı dosya" sayılır.
+/// When resuming, it counts as "the same file" if mtime matches as well as size.
 fn same_mtime(local_secs: Option<u32>, remote_secs: Option<u32>) -> bool {
     match (local_secs, remote_secs) {
         (Some(a), Some(b)) => a.abs_diff(b) <= 2,
@@ -1107,7 +1107,7 @@ fn same_mtime(local_secs: Option<u32>, remote_secs: Option<u32>) -> bool {
     }
 }
 
-/// Hedefle aynı klasörde `<önek><ad><sonek>` yolu.
+/// The `<prefix><name><suffix>` path in the target's folder.
 fn sibling(target: &str, prefix: &str, suffix: &str) -> String {
     let (dir, name) = target.rsplit_once('/').unwrap_or(("", target));
     let file = format!("{prefix}{name}{suffix}");
@@ -1118,8 +1118,8 @@ fn sibling(target: &str, prefix: &str, suffix: &str) -> String {
     }
 }
 
-/// Dosyayı aynı klasörde geçici adla yazıp hedefin üzerine taşır: yarıda kalan yazma (hata, iptal, kopma)
-/// mevcut dosyayı bozmaz. Sembolik bağ ise gösterdiği dosya güncellenir; mevcut izinler korunur.
+/// Writes the file under a temp name in the same folder, then moves it over the target: an interrupted write (error, cancel, disconnect)
+/// does not corrupt the existing file. For a symlink, the file it points to is updated; existing permissions are kept.
 async fn write_via_temp<R: AsyncRead + Unpin>(
     s: &SftpSession,
     path: &str,
@@ -1154,7 +1154,7 @@ async fn write_via_temp<R: AsyncRead + Unpin>(
 
     let mut f = match tmp_open {
         Ok(f) => f,
-        // Tam içeriği bellekte bulunan metinlerde klasöre yazma izni yoksa yerinde yazmaya izin ver.
+        // For text whose full content is in memory, allow writing in place if the folder is not writable.
         Err(SftpError::Status(st))
             if limit.is_none()
                 && meta.existed
@@ -1190,11 +1190,11 @@ async fn write_via_temp<R: AsyncRead + Unpin>(
         }
         f.shutdown().await.map_err(io_err)?;
         if meta.perms.is_some() {
-            // umask izinleri kısmış olabilir; SETSTAT desteklemeyen sunucularda (Windows/FAT) yazım düşmesin.
+            // umask may have narrowed the permissions; the write must not fail on servers without SETSTAT (Windows/FAT).
             let _ = s.set_metadata(tmp.as_str(), attrs).await;
         }
         if meta.uid.is_some() || meta.gid.is_some() {
-            // root olarak başka kullanıcıya ait dosya düzenlenirken sahip (uid/gid) korunur.
+            // When editing another user's file as root, the owner (uid/gid) is kept.
             let _ = s
                 .set_metadata(
                     tmp.as_str(),
@@ -1226,7 +1226,7 @@ async fn replace(s: &SftpSession, tmp: &str, target: &str) -> CmdResult<()> {
     if s.posix_rename(tmp, target).await.map_err(sftp_err)? || s.rename(tmp, target).await.is_ok() {
         return Ok(());
     }
-    // SFTPv3 rename üzerine yazamaz: orijinal yedeğe alınır, başarısızlıkta geri konur.
+    // SFTPv3 rename cannot overwrite: the original is backed up and restored on failure.
     let backup = format!("{tmp}.orig");
     s.rename(target, backup.as_str()).await.map_err(sftp_err)?;
     if let Err(e) = s.rename(tmp, target).await {
@@ -1237,8 +1237,8 @@ async fn replace(s: &SftpSession, tmp: &str, target: &str) -> CmdResult<()> {
     Ok(())
 }
 
-/// Parçanın izin, sahip ve zamanı tek SETSTAT ile (dosya başına bir tur yerine üç); sunucu birleşik isteği
-/// reddederse her öznitelik eskisi gibi ayrı ayrı denenir. Hiçbiri aktarımı düşürmez (Windows/FAT sunucular).
+/// Sets the part's permissions, owner and time in one SETSTAT (one round trip per file instead of three); if the server
+/// rejects the combined request, each attribute is tried separately as before. None of them fails the transfer (Windows/FAT servers).
 async fn set_part_attrs(s: &SftpSession, part: &str, meta: &TargetMeta, mtime: Option<u32>) {
     let all = FileAttributes {
         permissions: meta.perms,
@@ -1279,7 +1279,7 @@ async fn set_part_attrs(s: &SftpSession, part: &str, meta: &TargetMeta, mtime: O
     }
 }
 
-// ---------- aktarımlar ----------
+// ---------- transfers ----------
 
 #[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
@@ -1290,7 +1290,7 @@ struct TransferProgress<'a> {
     current: &'a str,
 }
 
-/// Klasör taranırken bulunan dosya sayısı (toplam boyut henüz bilinmez).
+/// Number of files found while scanning a folder (total size not known yet).
 #[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 struct ScanProgress<'a> {
@@ -1298,7 +1298,7 @@ struct ScanProgress<'a> {
     files: usize,
 }
 
-/// Klasör aktarımında hedefte aynı adlı dosya varken uygulanacak kural ("sor" yanıtı da buraya iner).
+/// Rule applied when a folder transfer finds a same-named file at the target (an "ask" answer also ends up here).
 #[derive(Deserialize, Clone, Copy, Debug, PartialEq)]
 #[serde(rename_all = "lowercase")]
 pub enum FolderPolicy {
@@ -1308,7 +1308,7 @@ pub enum FolderPolicy {
 }
 
 impl FolderPolicy {
-    /// `dst`: hedef yoksa None, varsa değiştirilme zamanı. true: dosya aktarılır.
+    /// `dst`: None if the target does not exist, else its modification time. true: the file is transferred.
     fn writes(self, src_mtime: Option<u32>, dst: Option<Option<u32>>) -> bool {
         let Some(dst_mtime) = dst else {
             return true;
@@ -1458,7 +1458,7 @@ async fn write_part<W: AsyncWrite + Unpin>(
     })
 }
 
-/// Duraklatma veya okuma hatası sonrası da bekleyen yazılar bitmeden parça kullanılmamalı.
+/// Even after a pause or read error, the part must not be used before pending writes finish.
 async fn finish_part<W: AsyncWrite + Unpin>(dst: &mut W, part_valid: &mut bool) -> CmdResult<()> {
     dst.shutdown().await.map_err(|err| {
         *part_valid = false;
@@ -1466,7 +1466,7 @@ async fn finish_part<W: AsyncWrite + Unpin>(dst: &mut W, part_valid: &mut bool) 
     })
 }
 
-/// Aktarım planı: oluşturulacak klasörler ve (kaynak, hedef, boyut) dosyaları.
+/// Transfer plan: folders to create and (source, target, size) files.
 #[derive(Default)]
 struct Plan<S, D> {
     dirs: Vec<D>,
@@ -1488,7 +1488,7 @@ fn require_absolute(p: &str) -> CmdResult<PathBuf> {
     }
 }
 
-/// Aktarımı durum bayrağıyla kaydeder, çalıştırır ve kaydı siler.
+/// Registers the transfer with its state flag, runs it and removes the entry.
 async fn run_transfer<F, Fut>(st: &SftpState, id: &str, f: F) -> CmdResult<()>
 where
     F: FnOnce(Arc<AtomicU8>) -> Fut,
@@ -1508,7 +1508,7 @@ where
     r
 }
 
-// Tauri komutu: bağımlılıklar State olarak enjekte edilir, argümanlar arayüzden gelir.
+// Tauri command: dependencies are injected as State, arguments come from the UI.
 #[allow(clippy::too_many_arguments)]
 #[tauri::command]
 pub async fn sftp_download(
@@ -1524,7 +1524,7 @@ pub async fn sftp_download(
 ) -> CmdResult<()> {
     let local = require_absolute(&local_path)?;
 
-    // İptal bayrağı planlamadan önce kaydedilir: büyük klasör listelenirken verilen iptal kaybolmaz.
+    // The cancel flag is registered before planning so a cancel during a large folder listing is not lost.
     let id = transfer_id.as_str();
     let limit = &st.down_limit;
     let parts = &st.parts;
@@ -1541,7 +1541,7 @@ pub async fn sftp_download(
             done: 0,
             last: Instant::now(),
         };
-        // Seçilen öğe sembolik bağsa izlenir; klasör içindeki bağlar atlanır.
+        // A selected item that is a symlink is followed; links inside folders are skipped.
         let mut plan: Plan<String, PathBuf> = Plan::default();
         let meta = s.metadata(&remote_path).await.map_err(|e| session_err(st, conn, &s, e))?;
         if meta.is_dir() {
@@ -1552,11 +1552,11 @@ pub async fn sftp_download(
                 let mut seen_lower = std::collections::HashSet::<String>::new();
                 for e in s.read_dir(&rdir).await.map_err(|e| session_err(st, conn, &s, e))? {
                     let name = e.file_name();
-                    // Klasör indirmede UTF-8 olmayan veya platforma uygunsuz tek bir ad tüm aktarımı düşürmesin.
+                    // In folder downloads, a single non-UTF-8 or platform-invalid name must not fail the whole transfer.
                     if name.contains('\u{fffd}') || !safe_name(&name) {
                         continue;
                     }
-                    // Büyük/küçük harfe duyarsız dosya sistemlerinde (Windows/macOS) çakışan ikinci ad üzerine yazmasın.
+                    // On case-insensitive file systems (Windows/macOS) a second clashing name must not overwrite the first.
                     if cfg!(any(target_os = "windows", target_os = "macos"))
                         && !seen_lower.insert(name.to_lowercase())
                     {
@@ -1581,7 +1581,7 @@ pub async fn sftp_download(
                 prog.scanned(plan.files.len());
             }
         } else if meta.file_type() == FileType::Other && meta.permissions.is_some() {
-            // FIFO/soket/aygıt okunurken sonsuza dek bekleyebilir.
+            // Reading a FIFO/socket/device can block forever.
             return Err("err.fs.invalidPath".into());
         } else {
             plan.files
@@ -1663,7 +1663,7 @@ pub async fn sftp_download(
                         let remote_mtime = remote_meta.as_ref().and_then(|m| m.mtime);
                         let remote_perms = remote_meta.as_ref().and_then(|m| m.permissions);
                         let mut dst = create_part(&part).await.map_err(io_err)?;
-                        // Küçük dosya başına 1 MiB sıfırlanmış tampon ayrılmasın (binlerce dosyada belirgin).
+                        // Do not allocate a zeroed 1 MiB buffer per small file (noticeable with thousands of files).
                         let mut buf = vec![0u8; (size as usize).clamp(8 * 1024, CHUNK)];
                         loop {
                             if batch_abort.load(Ordering::Relaxed) {
@@ -1699,7 +1699,7 @@ pub async fn sftp_download(
                     Ok(Err(e)) => {
                         if first_err.is_none() {
                             first_err = Some(e);
-                            // abort_all yerine işbirlikçi iptal: diğer görevler .part dosyalarını temizleyip çıkar.
+                            // Cooperative cancel instead of abort_all: the other tasks clean up their .part files and exit.
                             batch_abort.store(true, Ordering::Relaxed);
                         }
                     }
@@ -1734,7 +1734,7 @@ pub async fn sftp_download(
                     None
                 }
             };
-            // Kayıt değişmediyse diske (tokio işçisinde eşzamanlı) her dosya için yeniden yazılmaz.
+            // If the entry is unchanged, it is not rewritten to disk (synchronously on a tokio worker) for every file.
             if saved.is_some() {
                 st.persist_parts();
             }
@@ -1842,7 +1842,7 @@ pub async fn sftp_download(
             }
             .await;
             if let Err(e) = r {
-                // Yalnızca yazıları doğrulanan parça yeniden kullanılabilir.
+                // Only a part whose writes were confirmed can be reused.
                 if owned {
                     if e == CANCELLED || !part_valid {
                         let _ = tokio::fs::remove_file(&part).await;
@@ -1877,7 +1877,7 @@ pub async fn sftp_download(
     r
 }
 
-// Tauri komutu: bağımlılıklar State olarak enjekte edilir, argümanlar arayüzden gelir.
+// Tauri command: dependencies are injected as State, arguments come from the UI.
 #[allow(clippy::too_many_arguments)]
 #[tauri::command]
 pub async fn sftp_upload(
@@ -1917,7 +1917,7 @@ pub async fn sftp_upload(
             while let Some((ldir, rdir)) = stack.pop() {
                 prog.check()?;
                 plan.dirs.push(rdir.clone());
-                // Hedef klasör tek listeyle okunur (dosya başına stat gidiş-dönüşü yok); yoksa boş.
+                // The target folder is read with one listing (no stat round trip per file); empty if missing.
                 let existing: HashMap<String, Option<u32>> = match policy {
                     Some(_) => s.read_dir(rdir.as_str()).await.map_or_else(
                         |_| HashMap::new(),
@@ -1931,7 +1931,7 @@ pub async fn sftp_upload(
                         .file_name()
                         .into_string()
                         .map_err(|_| "err.fs.notUtf8".to_string())?;
-                    // file_type sembolik bağı izlemez; bağlar atlanır.
+                    // file_type does not follow symlinks; links are skipped.
                     let ft = e.file_type().await.map_err(io_err)?;
                     if ft.is_dir() {
                         stack.push((e.path(), join(&rdir, &name)));
@@ -1948,7 +1948,7 @@ pub async fn sftp_upload(
                 prog.scanned(plan.files.len());
             }
         } else if !meta.is_file() {
-            // FIFO/soket/aygıt okunurken sonsuza dek bekleyebilir.
+            // Reading a FIFO/socket/device can block forever.
             return Err("err.fs.invalidPath".into());
         } else {
             plan.files.push((local.clone(), remote_path.clone(), meta.len()));
@@ -1957,7 +1957,7 @@ pub async fn sftp_upload(
 
         for d in &plan.dirs {
             if let Err(e) = s.create_dir(d.as_str()).await {
-                // Zaten var olan klasör sorun değil.
+                // An already existing folder is fine.
                 if !s.metadata(d.as_str()).await.is_ok_and(|m| m.is_dir()) {
                     return Err(sftp_err(e));
                 }
@@ -2047,7 +2047,7 @@ pub async fn sftp_upload(
                             )
                             .await
                             .map_err(sftp_err)?;
-                        // Küçük dosya başına 1 MiB sıfırlanmış tampon ayrılmasın (binlerce dosyada belirgin).
+                        // Do not allocate a zeroed 1 MiB buffer per small file (noticeable with thousands of files).
                         let mut buf = vec![0u8; (size as usize).clamp(8 * 1024, CHUNK)];
                         loop {
                             if batch_abort.load(Ordering::Relaxed) {
@@ -2108,7 +2108,7 @@ pub async fn sftp_upload(
             }
             let saved = {
                 let mut saved = parts.lock().unwrap();
-                // Başka sunucunun aynı yoldaki parçası alınmasın.
+                // Do not pick up another server's part at the same path.
                 let same = |p: &Part| matches!(p, Part::Remote { conn_id, target: prior, .. } if conn_id == conn && prior == &target);
                 if saved.get(id).is_some_and(same) {
                     saved.remove(id)
@@ -2122,7 +2122,7 @@ pub async fn sftp_upload(
                     None
                 }
             };
-            // Kayıt değişmediyse diske (tokio işçisinde eşzamanlı) her dosya için yeniden yazılmaz.
+            // If the entry is unchanged, it is not rewritten to disk (synchronously on a tokio worker) for every file.
             if saved.is_some() {
                 st.persist_parts();
             }
@@ -2186,7 +2186,7 @@ async fn plan_remote_copy(
         dirs: Vec::new(),
         files: Vec::new(),
     };
-    // Seçilen kök sembolik bağsa izlenir (indirmeyle aynı); klasör içindeki bağlar atlanır.
+    // A selected root that is a symlink is followed (same as download); links inside folders are skipped.
     let meta = src_s.metadata(src_root).await.map_err(sftp_err)?;
     if meta.file_type() == FileType::Other && meta.permissions.is_some() {
         return Err("err.fs.invalidPath".into());
@@ -2222,7 +2222,7 @@ async fn plan_remote_copy(
     Ok(plan)
 }
 
-/// Sunucudan sunucuya (Remote A -> Remote B) yerel diske yazmadan bellek üzerinden akışlı SFTP kopyalama.
+/// Server-to-server (Remote A -> Remote B) SFTP copy streamed through memory without writing to local disk.
 #[allow(clippy::too_many_arguments)]
 #[tauri::command]
 pub async fn sftp_remote_copy(
@@ -2256,7 +2256,7 @@ pub async fn sftp_remote_copy(
         let plan = plan_remote_copy(&src_s, &src_path, &dst_path).await?;
         for dir in &plan.dirs {
             if let Err(e) = dst_s.create_dir(dir).await {
-                // Zaten var olan klasör sorun değil.
+                // An already existing folder is fine.
                 if !dst_s.metadata(dir).await.is_ok_and(|m| m.is_dir()) {
                     return Err(sftp_err(e));
                 }
@@ -2343,8 +2343,8 @@ pub async fn sftp_remote_copy(
     r
 }
 
-/// Aynı sunucuda kaynağın kendisine ya da altına kopyalama: yollar sunucuda çözülerek karşılaştırılır
-/// (`/a//b`, sembolik bağ). Hedef henüz yoksa üst klasörü çözülür.
+/// Copying a source onto itself or below it on the same server: paths are compared after resolving them on the server
+/// (`/a//b`, symlinks). If the target does not exist yet, its parent folder is resolved.
 async fn is_self_copy(s: &SftpSession, src: &str, dst: &str) -> bool {
     let Ok(src) = s.canonicalize(src).await else {
         return false;
@@ -2373,7 +2373,7 @@ fn is_same_or_under(src: &str, dst: &str) -> bool {
     dst == src || dst.starts_with(&format!("{src}/")) || src.is_empty()
 }
 
-/// Hedefin ilk baytlarını kopyalarken hedef dosyayı son değiştirmeye kadar koru.
+/// While copying the target's first bytes, keep the target file until the final replace.
 async fn copy_prefix<R, S, W>(
     mut existing: R,
     source: &mut S,
@@ -2441,7 +2441,7 @@ async fn saved_prefix_matches(
     Ok(exact)
 }
 
-/// Boyut ve zaman damgası eşitliği yalnızca karşılaştırmaya aday dosyaları belirler.
+/// Equal size and timestamp only select candidate files for comparison.
 async fn completed_contents_match(
     existing: Option<impl AsyncRead + Unpin>,
     source: Option<impl AsyncRead + Unpin>,
@@ -2460,7 +2460,7 @@ async fn completed_contents_match(
     Ok(equal)
 }
 
-/// Uzak dosya geçici parçaya yazılır; son değiştirmeye kadar mevcut hedef yerinde kalır.
+/// The remote file is written to a temp part; the existing target stays in place until the final replace.
 #[allow(clippy::too_many_arguments)]
 async fn upload_file<S: AsyncRead + tokio::io::AsyncSeek + Unpin>(
     s: &SftpSession,
@@ -2512,7 +2512,7 @@ async fn upload_file<S: AsyncRead + tokio::io::AsyncSeek + Unpin>(
                     }
                 }
                 Err(_) => {
-                    // Önceki .part dosyası sunucuda artık yoksa temiz bir geçici parça ile baştan başla.
+                    // If the previous .part file is gone from the server, start over with a clean temp part.
                     existed = false;
                     part = sibling(target, ".xaxa-", &format!("{}.part", uuid::Uuid::new_v4()));
                     let f = s
@@ -2592,14 +2592,14 @@ fn set_state(st: &SftpState, id: &str, state: u8) {
     }
 }
 
-/// Aktarımı durdurur ve yarım parçayı siler; komut `err.sftp.cancelled` ile döner.
+/// Stops the transfer and deletes the partial file; the command returns `err.sftp.cancelled`.
 #[tauri::command]
 pub fn transfer_cancel(st: State<'_, SftpState>, transfer_id: String) -> CmdResult<()> {
     set_state(&st, &transfer_id, CANCEL);
     Ok(())
 }
 
-/// Aktarımı durdurur, yarım parçayı sürdürme için saklar; komut `err.transfer.paused` ile döner.
+/// Stops the transfer and keeps the partial file for resuming; the command returns `err.transfer.paused`.
 #[tauri::command]
 pub fn transfer_pause(st: State<'_, SftpState>, transfer_id: String) -> CmdResult<()> {
     set_state(&st, &transfer_id, PAUSE);
@@ -2628,7 +2628,7 @@ async fn cleanup_part(ssh: &SshState, st: &SftpState, part: Part, keep: Option<P
     }
 }
 
-/// Bağlantı yeniden kurulduğunda eski bağlantıya bağlı uzak yarım parçaları yeni bağlantıya taşır.
+/// When a connection is re-established, moves remote partial files tied to the old connection to the new one.
 #[tauri::command]
 pub fn transfer_rebind_conn(
     app: AppHandle,
@@ -2637,7 +2637,7 @@ pub fn transfer_rebind_conn(
     old_conn_id: String,
     new_conn_id: String,
 ) -> CmdResult<()> {
-    // Bekleyen harici düzenleme incelemeleri de yeni bağlantıya taşınır.
+    // Pending external edit reviews are moved to the new connection too.
     crate::external_edit::rebind_conn(&app, &edits, &old_conn_id, &new_conn_id);
     let mut parts = st.parts.lock().unwrap();
     for part in parts.values_mut() {
@@ -2652,7 +2652,7 @@ pub fn transfer_rebind_conn(
     Ok(())
 }
 
-/// Duraklatılmış ya da hatayla bitmiş aktarımın saklanan parçasını siler (kuyruktan kaldırılınca).
+/// Deletes the kept part of a paused or failed transfer (when removed from the queue).
 #[tauri::command]
 pub async fn transfer_discard(
     ssh: State<'_, SshState>,
@@ -2667,7 +2667,7 @@ pub async fn transfer_discard(
     Ok(())
 }
 
-/// Yön başına ortak hız sınırı (bayt/sn, 0 = sınırsız); çalışan aktarımlara hemen uygulanır.
+/// Shared speed limit per direction (bytes/s, 0 = unlimited); applies to running transfers immediately.
 #[tauri::command]
 pub fn transfer_set_limits(
     st: State<'_, SftpState>,
@@ -2686,7 +2686,7 @@ fn drag_root<R: Runtime>(app: &AppHandle<R>) -> CmdResult<PathBuf> {
         .map_err(|e| crate::err!("err.editor.cacheDir", error = e))
 }
 
-/// Dosya yöneticisi kopyayı bırakmadan sonra da okuyabilir.
+/// The file manager may read the copy even after the drop.
 pub fn clean_drag_cache<R: Runtime>(app: &AppHandle<R>) {
     let Ok(root) = drag_root(app) else { return };
     tauri::async_runtime::spawn(async move {
@@ -2818,7 +2818,7 @@ fn start_desktop_drag(window: &Window, paths: Vec<PathBuf>) -> CmdResult<()> {
     use gtk::prelude::*;
     use std::{cell::Cell, rc::Rc};
 
-    // GTK alıcıları dosya adlarını URI olarak okur; boşluk, yüzde ve # kaçışlı olmalı.
+    // GTK receivers read file names as URIs; space, percent and # must be escaped.
     let uris: Vec<_> = paths
         .iter()
         .map(tauri::Url::from_file_path)
@@ -2867,7 +2867,7 @@ fn start_desktop_drag(window: &Window, paths: Vec<PathBuf>) -> CmdResult<()> {
     Ok(())
 }
 
-/// e2e testleri için: kayıtlı (sürmekte olan) aktarım sayısı.
+/// For e2e tests: number of registered (in-progress) transfers.
 #[cfg(all(test, not(target_os = "macos")))]
 pub(crate) fn active_transfers(st: &SftpState) -> usize {
     st.transfers.lock().unwrap().len()
@@ -2892,16 +2892,16 @@ mod tests {
         let id = Uuid::new_v4();
         let dir = cache.path().join(id.to_string());
         std::fs::create_dir(&dir).unwrap();
-        let name = "özel # % dosya.txt";
-        std::fs::write(dir.join(name), "dosya").unwrap();
-        let folder = "örnek klasör";
+        let name = "special # % file.txt";
+        std::fs::write(dir.join(name), "file").unwrap();
+        let folder = "sample folder";
         std::fs::create_dir(dir.join(folder)).unwrap();
         let paths = drag_paths(cache.path(), id, vec![name.into(), folder.into()])
             .await
             .unwrap();
         assert_eq!(paths[0].file_name().unwrap(), name);
         assert_eq!(paths[1].file_name().unwrap(), folder);
-        for invalid in ["../başka", "yok", ".", "a\0b"] {
+        for invalid in ["../other", "missing", ".", "a\0b"] {
             assert!(
                 drag_paths(cache.path(), id, vec![invalid.into()])
                     .await
@@ -2911,7 +2911,7 @@ mod tests {
         #[cfg(unix)]
         {
             for target in [dir.join(name), dir.join(folder)] {
-                let link = format!("bağ-{}", target.file_name().unwrap().to_string_lossy());
+                let link = format!("link-{}", target.file_name().unwrap().to_string_lossy());
                 std::os::unix::fs::symlink(target, dir.join(&link)).unwrap();
                 assert!(drag_paths(cache.path(), id, vec![link]).await.is_err());
             }
@@ -2978,7 +2978,7 @@ mod tests {
         .await;
         assert!(!old_part.exists());
         assert!(new_part.exists());
-        // Aynı parça yolu korunur.
+        // The same part path is kept.
         cleanup_part(
             &ssh,
             &st,
@@ -2998,7 +2998,7 @@ mod tests {
         let lim = Limiter::default();
         lim.set(1);
         let state = Arc::new(AtomicU8::new(RUN));
-        // İlk dilim sırayı başlatır, ikincisi ~1024 sn beklemeli; iptal kısa sürede işlenmeli.
+        // The first slot starts the queue, the second should wait ~1024 s; cancel must be handled quickly.
         lim.take(1024, &state).await.unwrap();
         let flag = state.clone();
         tokio::spawn(async move {
@@ -3013,14 +3013,14 @@ mod tests {
     #[test]
     fn folder_policy_per_file_decision() {
         use FolderPolicy::*;
-        // Hedef yoksa her kural yazar.
+        // Without a target, every rule writes.
         for p in [Overwrite, Skip, Newer] {
             assert!(p.writes(Some(5), None), "{p:?}");
             assert!(p.writes(None, None), "{p:?}");
         }
         assert!(Overwrite.writes(Some(1), Some(Some(9))));
         assert!(!Skip.writes(Some(9), Some(Some(1))));
-        // Yalnızca kaynak kesin daha yeniyse; tarih bilinmiyorsa dokunulmaz.
+        // Only if the source is strictly newer; left untouched if a date is unknown.
         assert!(Newer.writes(Some(10), Some(Some(9))));
         assert!(!Newer.writes(Some(9), Some(Some(9))));
         assert!(!Newer.writes(Some(8), Some(Some(9))));
@@ -3051,7 +3051,7 @@ mod tests {
 
     #[test]
     fn old_parts_json_loads_without_mtime() {
-        // Eski sürüm kaydı: mtime yok, bu yüzden sürdürülmez (parça baştan yazılır).
+        // Old-version entry: no mtime, so it is not resumed (the part is rewritten from scratch).
         let old = r#"{"t":{"Remote":{"conn_id":"c","target":"/x","path":"/.x.part"}}}"#;
         let map: HashMap<String, Part> = serde_json::from_str(old).unwrap();
         assert!(matches!(

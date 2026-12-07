@@ -1,5 +1,5 @@
-//! Oturum kaydı: terminal çıktısını dosyaya yazar.
-//! `tee` yerel ve SSH okuyucularından her çıktı parçası için çağrılır; kayıt yoksa yalnızca bir atomik okuma yapar.
+//! Session logging: writes terminal output to a file.
+//! `tee` is called by the local and SSH readers for every output chunk; with no active log it does a single atomic read.
 use std::collections::HashMap;
 use std::fs::{File, OpenOptions};
 use std::io::{BufWriter, Write};
@@ -17,18 +17,18 @@ use crate::types::CmdResult;
 struct LogHandle {
     tx: Mutex<Option<mpsc::SyncSender<Vec<u8>>>>,
     writer: Mutex<Option<JoinHandle<std::io::Result<()>>>>,
-    /// Kuyruk doluyken atılan bayt sayısı; yazıcı iş parçacığı dosyaya bir işaret satırı yazar.
+    /// Bytes dropped while the queue was full; the writer thread writes a marker line to the file.
     dropped: Arc<AtomicU64>,
 }
 
 type Writer = JoinHandle<std::io::Result<()>>;
 
-/// Etkin kayıt sayısı: `tee` sıcak yolunda kilit almadan çıkmak için
+/// Active log count: lets the `tee` hot path return without taking the lock
 static ACTIVE: AtomicUsize = AtomicUsize::new(0);
 static LOGS: LazyLock<Mutex<HashMap<String, Arc<LogHandle>>>> = LazyLock::new(Default::default);
-/// `stop_detached` ile bırakılan, kuyruğunu boşaltmakta olan yazıcılar; çıkışta `stop_all` bekler.
+/// Writers released by `stop_detached` that are still draining their queue; `stop_all` waits for them on exit.
 static DETACHED: Mutex<Vec<Writer>> = Mutex::new(Vec::new());
-/// Hata olayı için; ilk session_log_start'ta atanır (süreçte tek uygulama vardır).
+/// For the error event; set on the first session_log_start (one app per process).
 static APP: OnceLock<AppHandle> = OnceLock::new();
 
 #[derive(Serialize, Clone)]
@@ -63,18 +63,18 @@ pub fn tee(term_id: &str, data: &[u8]) {
         logs.get(term_id).cloned()
     };
     let Some(entry) = entry else { return };
-    // Disk yazımı ayrı iş parçacığında yapılır; tokio görevini bloklamaz.
+    // Disk writes happen on a separate thread; they never block the tokio task.
     if let Some(tx) = entry.tx.lock().unwrap().as_ref()
         && let Err(mpsc::TrySendError::Full(chunk)) = tx.try_send(data.to_vec())
     {
-        // Okuyucuyu (tokio görevi) disk için bekletmemek adına atılır; kayıp dosyada işaretlenir.
+        // Dropped so the reader (tokio task) never waits on disk; the loss is marked in the file.
         entry
             .dropped
             .fetch_add(chunk.len() as u64, Ordering::Relaxed);
     }
 }
 
-/// Atılan veri varsa dosyaya tek satırlık işaret yazar.
+/// Writes a one-line marker to the file if data was dropped.
 fn write_dropped(out: &mut BufWriter<File>, dropped: &AtomicU64) -> std::io::Result<()> {
     match dropped.swap(0, Ordering::Relaxed) {
         0 => Ok(()),
@@ -115,7 +115,7 @@ fn create_file(path: &Path) -> Result<File, CreateFileErr> {
         opts.share_mode(FILE_SHARE_READ | FILE_SHARE_DELETE);
     }
     let file = opts.open(path).map_err(|e| {
-        // Windows başka bir yazıcıyla çakışan açılışı dosya kesilmeden reddeder.
+        // Windows rejects an open that conflicts with another writer before truncating the file.
         if cfg!(windows) && e.raw_os_error() == Some(32) {
             CreateFileErr::InUse
         } else {
@@ -125,8 +125,8 @@ fn create_file(path: &Path) -> Result<File, CreateFileErr> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
-        // Kesmeden önce açılan dosyanın yoldaki (bağlantı olmayan) dosyayla aynı olduğu doğrulanır:
-        // denetim ile açma arasında yol sembolik bağlantıyla değiştirilirse hedef kesilmez.
+        // Before truncating, verify the opened file is the (non-link) file at the path:
+        // if the path is swapped for a symlink between check and open, the target is not truncated.
         let (opened, at_path) = (file.metadata()?, std::fs::symlink_metadata(path)?);
         if at_path.file_type().is_symlink()
             || (opened.dev(), opened.ino()) != (at_path.dev(), at_path.ino())
@@ -134,11 +134,11 @@ fn create_file(path: &Path) -> Result<File, CreateFileErr> {
             return Err(CreateFileErr::Symlink);
         }
     }
-    // Kilit dosya tanıtıcısıyla birlikte yazıcıda kalır, kuyruk boşalmadan serbest bırakılmaz.
+    // The lock stays with the file handle in the writer and is not released until the queue drains.
     #[cfg(not(windows))]
     {
-        // Aynı anda başlatılan bir süreç (PTY, sh) kapanmış eski tanıtıcının kopyasını exec'e dek tutar;
-        // kilit birkaç ms içinde düşer. Gerçek ikinci yazıcı ~200 ms sonra yine InUse alır.
+        // A process spawned at the same moment (PTY, sh) holds a copy of the closed old handle until exec;
+        // the lock drops within a few ms. A real second writer still gets InUse after ~200 ms.
         let mut tries = 0;
         loop {
             match file.try_lock() {
@@ -161,7 +161,7 @@ fn create_file(path: &Path) -> Result<File, CreateFileErr> {
     Ok(file)
 }
 
-/// Terminalin çıktısını `path` dosyasına yazmaya başlar. plain=true ise ANSI kaçış dizileri ayıklanır.
+/// Starts writing the terminal's output to `path`. With plain=true, ANSI escape sequences are stripped.
 #[tauri::command]
 pub async fn session_log_start(
     app: AppHandle,
@@ -178,7 +178,7 @@ pub async fn session_log_start(
     tokio::task::spawn_blocking(move || start(id, &path, plain))
         .await
         .map_err(|e| crate::err!("err.log.open", error = e))??;
-    // Dosya açılırken terminal bittiyse `finished` kaydı bulamamıştır: kayıt burada bırakılır.
+    // If the terminal ended while the file was opening, `finished` found no log: release it here.
     if !terms.contains(&term_id) {
         stop_detached(&term_id);
         return Err("err.term.notFound".into());
@@ -278,8 +278,8 @@ fn finish_handle(entry: &LogHandle) -> CmdResult<()> {
     Ok(())
 }
 
-/// Kaydı hemen bırakır (sonraki `tee` yazmaz) ama kuyruğun diske yazılmasını beklemez:
-/// tokio görevinden ve eşzamanlı komutlardan çağrılır. Yazıcı arka planda biter.
+/// Releases the log immediately (the next `tee` does not write) but does not wait for the queue to reach disk:
+/// called from the tokio task and concurrent commands. The writer finishes in the background.
 pub fn stop_detached(term_id: &str) {
     let entry = {
         let mut logs = LOGS.lock().unwrap();
@@ -336,23 +336,23 @@ pub async fn session_log_stop(term_id: String) -> CmdResult<()> {
 enum State {
     #[default]
     Ground,
-    /// ESC görüldü
+    /// ESC seen
     Esc,
-    /// ESC ve ara bayt(lar) (0x20-0x2F), son bayt bekleniyor; ör. ESC ( B
+    /// ESC and intermediate byte(s) (0x20-0x2F), awaiting the final byte; e.g. ESC ( B
     EscInter,
-    /// ESC [ … son bayt (0x40-0x7E)
+    /// ESC [ … final byte (0x40-0x7E)
     Csi,
-    /// OSC/DCS/SOS/PM/APC: BEL veya ST (ESC \) ile biter
+    /// OSC/DCS/SOS/PM/APC: ends with BEL or ST (ESC \)
     Str,
-    /// dizge içinde ESC görüldü
+    /// ESC seen inside the string
     StrEsc,
 }
 
-/// Parçalara bölünmüş dizileri de doğru ayıklayan akış tabanlı ANSI temizleyici; \r\n → \n.
+/// Streaming ANSI stripper that also handles sequences split across chunks; \r\n → \n.
 #[derive(Default)]
 struct AnsiStrip {
     state: State,
-    /// bekleyen \r (ardından \n gelirse atılır)
+    /// pending \r (dropped if followed by \n)
     cr: bool,
 }
 
@@ -369,7 +369,7 @@ impl AnsiStrip {
         match self.state {
             State::Ground => match b {
                 ESC => self.state = State::Esc,
-                b'\r' => self.cr = true, // art arda \r tek \r sayılır
+                b'\r' => self.cr = true, // consecutive \r count as one \r
                 0x07 => {}
                 _ => {
                     if self.cr && b != b'\n' {
@@ -396,20 +396,20 @@ impl AnsiStrip {
             State::Csi => match b {
                 0x40..=0x7e => self.state = State::Ground,
                 ESC => self.state = State::Esc,
-                0x18 | 0x1a => self.state = State::Ground, // CAN/SUB diziyi iptal eder
+                0x18 | 0x1a => self.state = State::Ground, // CAN/SUB cancels the sequence
                 _ => {}
             },
             State::Str => match b {
                 0x07 => self.state = State::Ground,
                 ESC => self.state = State::StrEsc,
-                0x18 | 0x1a => self.state = State::Ground, // CAN/SUB dizgeyi de iptal eder
+                0x18 | 0x1a => self.state = State::Ground, // CAN/SUB also cancels the string
                 _ => {}
             },
             State::StrEsc => {
                 if b == b'\\' {
                     self.state = State::Ground;
                 } else {
-                    // ST değil: dizge biter, ESC yeni bir dizinin başıdır
+                    // not ST: the string ends and ESC starts a new sequence
                     self.state = State::Esc;
                     self.byte(b, out);
                 }
@@ -437,7 +437,7 @@ pub(crate) mod tests {
 
     #[test]
     fn colors_removed() {
-        assert_eq!(strip("\x1b[1;31mhata\x1b[0m tamam"), "hata tamam");
+        assert_eq!(strip("\x1b[1;31mfail\x1b[0m ok"), "fail ok");
         assert_eq!(strip("\x1b[38;2;255;0;0mx\x1b[m"), "x");
     }
 
@@ -449,15 +449,15 @@ pub(crate) mod tests {
 
     #[test]
     fn osc_with_bel_and_st() {
-        assert_eq!(strip("\x1b]0;başlık\x07$ ls"), "$ ls");
+        assert_eq!(strip("\x1b]0;title\x07$ ls"), "$ ls");
         assert_eq!(strip("\x1b]7;file://h/tmp\x1b\\$ "), "$ ");
         assert_eq!(strip("\x1bP+q544e\x1b\\ok"), "ok");
     }
 
     #[test]
     fn string_cancelled_by_can_sub() {
-        assert_eq!(strip("\x1b]0;yarım\x18ok"), "ok");
-        assert_eq!(strip("\x1bPq\x1ason"), "son");
+        assert_eq!(strip("\x1b]0;partial\x18ok"), "ok");
+        assert_eq!(strip("\x1bPq\x1aend"), "end");
     }
 
     #[test]
@@ -468,7 +468,7 @@ pub(crate) mod tests {
     #[test]
     fn split_sequences() {
         assert_eq!(strip_chunks(&[b"a\x1b", b"[3", b"1m", b"b"]), "ab");
-        assert_eq!(strip_chunks(&[b"\x1b]0;ba", b"slik\x1b", b"\\c"]), "c");
+        assert_eq!(strip_chunks(&[b"\x1b]0;ti", b"tle\x1b", b"\\c"]), "c");
         assert_eq!(strip_chunks(&[b"x\r", b"\ny"]), "x\ny");
     }
 
@@ -476,7 +476,7 @@ pub(crate) mod tests {
     fn crlf_normalized() {
         assert_eq!(strip("a\r\nb\r\r\nc"), "a\nb\nc");
         assert_eq!(strip("%10\r%20\n"), "%10\r%20\n");
-        assert_eq!(strip("son\r"), "son");
+        assert_eq!(strip("end\r"), "end");
     }
 
     #[test]
@@ -484,22 +484,22 @@ pub(crate) mod tests {
         assert_eq!(strip("çğış\x07ü"), "çğışü");
     }
 
-    /// Ayıklayıcının bütün durumlarından geçen derlem ve beklenen çıktısı.
-    const CORPUS: &[u8] = b"\x1b[1;31mk\xc4\xb1rm\xc4\xb1z\xc4\xb1\x1b[0m \x1b]0;ba\xc5\x9fl\xc4\xb1k\x07\x1b]7;file://h\x1b\\\x1bP+q\x1b\\a\r\nb\r\r\nc\rd\x1b(B\x1b7\x1b8e\x1b[12\x18f\x1b\x1b[0mg\x1b]2;t\x1b[1mh\x07\xc3\xbc\x1b[?2004h\x1b=\x1b ]ix\r\x1b[K\nson\r";
-    const CORPUS_OUT: &str = "kırmızı a\nb\nc\rdefghüix\nson";
+    /// Corpus that walks every stripper state (incl. multi-byte UTF-8 text) and its expected output.
+    const CORPUS: &[u8] = b"\x1b[1;31mk\xc4\xb1rm\xc4\xb1z\xc4\xb1\x1b[0m \x1b]0;ba\xc5\x9fl\xc4\xb1k\x07\x1b]7;file://h\x1b\\\x1bP+q\x1b\\a\r\nb\r\r\nc\rd\x1b(B\x1b7\x1b8e\x1b[12\x18f\x1b\x1b[0mg\x1b]2;t\x1b[1mh\x07\xc3\xbc\x1b[?2004h\x1b=\x1b ]ix\r\x1b[K\nend\r";
+    const CORPUS_OUT: &str = "kırmızı a\nb\nc\rdefghüix\nend";
 
     #[test]
     fn random_chunk_splits_match_whole_input() {
         assert_eq!(strip_chunks(&[CORPUS]), CORPUS_OUT);
-        // Bütün iki parçalı bölmeler
+        // Every two-part split
         for i in 0..=CORPUS.len() {
             assert_eq!(
                 strip_chunks(&[&CORPUS[..i], &CORPUS[i..]]),
                 CORPUS_OUT,
-                "bölme {i}"
+                "split {i}"
             );
         }
-        // Belirlenimci sözde rastgele bölmeler (xorshift), boş parçalar dahil
+        // Deterministic pseudo-random splits (xorshift), including empty chunks
         let mut seed = 0x2545_f491_4f6c_dd1du64;
         let mut next = || {
             seed ^= seed << 13;
@@ -517,15 +517,15 @@ pub(crate) mod tests {
                 s.feed(head, &mut out);
                 rest = tail;
             }
-            assert_eq!(String::from_utf8(out).unwrap(), CORPUS_OUT, "tur {round}");
+            assert_eq!(String::from_utf8(out).unwrap(), CORPUS_OUT, "round {round}");
         }
     }
 
-    // ---------- dosyaya yazma (süreç geneli LOGS/ACTIVE: testler sırayla) ----------
+    // ---------- file writing (process-wide LOGS/ACTIVE: tests run serially) ----------
 
     static SERIAL: Mutex<()> = Mutex::new(());
 
-    /// Süreç geneli kayıt durumuna dokunan diğer modül testleri de (ör. term.rs) bu kilidi alır.
+    /// Other modules' tests that touch process-wide log state (e.g. term.rs) take this lock too.
     pub(crate) fn serial() -> std::sync::MutexGuard<'static, ()> {
         SERIAL.lock().unwrap_or_else(|e| e.into_inner())
     }
@@ -551,9 +551,9 @@ pub(crate) mod tests {
         std::fs::read(p).unwrap()
     }
 
-    /// Salt okunur tanıtıcı: her yazma girişimi hata verir (dolu disk benzeri).
+    /// Read-only handle: every write attempt fails (like a full disk).
     fn failing_file(dir: &Path) -> File {
-        let p = dir.join("salt-okunur.log");
+        let p = dir.join("read-only.log");
         std::fs::write(&p, "").unwrap();
         File::open(&p).unwrap()
     }
@@ -575,32 +575,32 @@ pub(crate) mod tests {
         let t = temp();
         let s = |p: &Path| p.display().to_string();
         let (raw, plain, raw2) = (
-            t.0.join("ham.log"),
-            t.0.join("duz.log"),
-            t.0.join("ham2.log"),
+            t.0.join("raw.log"),
+            t.0.join("plain.log"),
+            t.0.join("raw2.log"),
         );
 
         assert!(
-            start("t-goreli".into(), "goreli.log", false)
+            start("t-relative".into(), "relative.log", false)
                 .unwrap_err()
                 .contains("err.log.absolute")
         );
         assert!(
-            start("t-klasor".into(), &s(&t.0), false)
+            start("t-dir".into(), &s(&t.0), false)
                 .unwrap_err()
                 .starts_with("err.log.open|")
         );
         assert_eq!(active(), 0);
 
-        // Var olan dosya kesilir ve 0600 yapılır.
-        std::fs::write(&raw, "eski içerik").unwrap();
+        // An existing file is truncated and set to 0600.
+        std::fs::write(&raw, "old content").unwrap();
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
             std::fs::set_permissions(&raw, std::fs::Permissions::from_mode(0o644)).unwrap();
         }
-        start("t-ham".into(), &s(&raw), false).unwrap();
-        start("t-duz".into(), &s(&plain), true).unwrap();
+        start("t-raw".into(), &s(&raw), false).unwrap();
+        start("t-plain".into(), &s(&plain), true).unwrap();
         assert_eq!(active(), 2);
         assert_eq!(read(&raw), b"");
         #[cfg(unix)]
@@ -612,42 +612,42 @@ pub(crate) mod tests {
             );
         }
 
-        // Her parça diske yazılır (durdurmayı beklemeden); başka terminalin çıktısı karışmaz.
-        let data = b"\x1b[31mkirmizi\x1b[0m\r\n";
-        for id in ["t-ham", "t-duz", "t-baska"] {
+        // Each chunk reaches disk (without waiting for stop); another terminal's output does not mix in.
+        let data = b"\x1b[31mred\x1b[0m\r\n";
+        for id in ["t-raw", "t-plain", "t-other"] {
             tee(id, data);
         }
         wait_read(&raw, data);
-        wait_read(&plain, b"kirmizi\n");
-        // plain kipinde parçalara bölünmüş dizi de ayıklanır.
-        tee("t-duz", b"\x1b[3");
-        tee("t-duz", b"2mz\r");
-        tee("t-duz", b"\n");
-        wait_read(&plain, b"kirmizi\nz\n");
+        wait_read(&plain, b"red\n");
+        // In plain mode a sequence split across chunks is stripped too.
+        tee("t-plain", b"\x1b[3");
+        tee("t-plain", b"2mz\r");
+        tee("t-plain", b"\n");
+        wait_read(&plain, b"red\nz\n");
 
-        // Aynı terminal yeniden başlatılırsa önceki dosya kapanır, yeni dosyaya yazılır.
-        start("t-ham".into(), &s(&raw2), false).unwrap();
+        // Restarting the same terminal closes the previous file and writes to the new one.
+        start("t-raw".into(), &s(&raw2), false).unwrap();
         assert_eq!(active(), 2);
-        tee("t-ham", b"x");
+        tee("t-raw", b"x");
         wait_read(&raw2, b"x");
         assert_eq!(read(&raw), data);
-        // Önceki yazar kapanınca aynı dosya yeniden kullanılabilir.
-        stop("t-ham").unwrap();
-        start("t-ham".into(), &s(&raw2), false).unwrap();
+        // Once the previous writer closes, the same file can be reused.
+        stop("t-raw").unwrap();
+        start("t-raw".into(), &s(&raw2), false).unwrap();
         assert_eq!(read(&raw2), b"");
 
-        // Durdurma; başlamamış veya durmuş kaydı durdurmak hata değil.
-        stop("t-ham").unwrap();
-        stop("t-ham").unwrap();
-        stop("t-hic").unwrap();
+        // Stop; stopping a never-started or already-stopped log is not an error.
+        stop("t-raw").unwrap();
+        stop("t-raw").unwrap();
+        stop("t-never").unwrap();
         assert_eq!(active(), 1);
-        stop("t-duz").unwrap();
+        stop("t-plain").unwrap();
         assert_eq!(active(), 0);
-        tee("t-ham", b"y");
-        tee("t-duz", b"y");
+        tee("t-raw", b"y");
+        tee("t-plain", b"y");
         assert_eq!(
             (read(&raw2), read(&plain)),
-            (b"".to_vec(), b"kirmizi\nz\n".to_vec())
+            (b"".to_vec(), b"red\nz\n".to_vec())
         );
     }
 
@@ -655,35 +655,35 @@ pub(crate) mod tests {
     fn active_log_prevents_second_writer_until_stopped() {
         let _g = serial();
         let dir = temp();
-        let path = dir.0.join("ortak.log");
+        let path = dir.0.join("shared.log");
         let path_text = path.to_string_lossy();
-        start("ilk-kayit".into(), &path_text, false).unwrap();
-        tee("ilk-kayit", b"ilk\n");
-        wait_read(&path, b"ilk\n");
+        start("first-log".into(), &path_text, false).unwrap();
+        tee("first-log", b"first\n");
+        wait_read(&path, b"first\n");
 
-        let same_terminal = start("ilk-kayit".into(), &path_text, false);
-        let other_terminal = start("ikinci-kayit".into(), &path_text, false);
+        let same_terminal = start("first-log".into(), &path_text, false);
+        let other_terminal = start("second-log".into(), &path_text, false);
         #[cfg(unix)]
         let alias = {
-            let alias = dir.0.join("ayni-dosya.log");
+            let alias = dir.0.join("same-file.log");
             std::fs::hard_link(&path, &alias).unwrap();
-            start("ucuncu-kayit".into(), &alias.to_string_lossy(), false)
+            start("third-log".into(), &alias.to_string_lossy(), false)
         };
-        tee("ilk-kayit", b"son\n");
-        stop("ilk-kayit").unwrap();
-        stop("ikinci-kayit").unwrap();
-        stop("ucuncu-kayit").unwrap();
+        tee("first-log", b"last\n");
+        stop("first-log").unwrap();
+        stop("second-log").unwrap();
+        stop("third-log").unwrap();
 
         assert_eq!(same_terminal, Err("err.log.inUse".into()));
         assert_eq!(other_terminal, Err("err.log.inUse".into()));
         #[cfg(unix)]
         assert_eq!(alias, Err("err.log.inUse".into()));
-        assert_eq!(read(&path), b"ilk\nson\n");
+        assert_eq!(read(&path), b"first\nlast\n");
 
-        start("yeni-kayit".into(), &path_text, false).unwrap();
-        tee("yeni-kayit", b"yeni\n");
-        stop("yeni-kayit").unwrap();
-        assert_eq!(read(&path), b"yeni\n");
+        start("new-log".into(), &path_text, false).unwrap();
+        tee("new-log", b"new\n");
+        stop("new-log").unwrap();
+        assert_eq!(read(&path), b"new\n");
     }
 
     #[test]
@@ -704,27 +704,27 @@ pub(crate) mod tests {
     #[test]
     fn symlink_target_not_truncated() {
         let t = temp();
-        let target = t.0.join("hedef");
-        let link = t.0.join("bag.log");
-        std::fs::write(&target, "korunmalı").unwrap();
+        let target = t.0.join("target");
+        let link = t.0.join("link.log");
+        std::fs::write(&target, "must-survive").unwrap();
         std::os::unix::fs::symlink(&target, &link).unwrap();
         assert!(create_file(&link).is_err());
-        assert_eq!(read(&target), "korunmalı".as_bytes());
+        assert_eq!(read(&target), "must-survive".as_bytes());
     }
 
     #[test]
     fn stop_detached_releases_without_waiting() {
         let _g = serial();
         let t = temp();
-        let p = t.0.join("ayrik.log");
-        start("t-ayrik".into(), &p.display().to_string(), false).unwrap();
-        tee("t-ayrik", b"son");
-        stop_detached("t-ayrik");
-        stop_detached("t-ayrik");
+        let p = t.0.join("detached.log");
+        start("t-detached".into(), &p.display().to_string(), false).unwrap();
+        tee("t-detached", b"last");
+        stop_detached("t-detached");
+        stop_detached("t-detached");
         assert_eq!(active(), 0);
-        tee("t-ayrik", b"sonra");
-        // Kuyruktaki veri arka planda yine de diske yazılır.
-        wait_read(&p, b"son");
+        tee("t-detached", b"after");
+        // Queued data still reaches disk in the background.
+        wait_read(&p, b"last");
     }
 
     #[test]
@@ -734,35 +734,35 @@ pub(crate) mod tests {
         let held = LOGS.lock().unwrap();
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
-            tee("t-yok", b"veri");
+            tee("t-none", b"data");
             tx.send(()).unwrap();
         });
         let fast = rx.recv_timeout(std::time::Duration::from_secs(5)).is_ok();
         drop(held);
-        assert!(fast, "kayıt yokken tee kilidi beklememeli");
+        assert!(fast, "tee must not wait on the lock when no log is active");
     }
 
     #[test]
     fn write_error_drops_log() {
         let _g = serial();
         let t = temp();
-        let ok = t.0.join("iyi.log");
-        start("t-iyi".into(), &ok.display().to_string(), false).unwrap();
-        start_with_file("t-hata".into(), failing_file(&t.0), false);
+        let ok = t.0.join("good.log");
+        start("t-good".into(), &ok.display().to_string(), false).unwrap();
+        start_with_file("t-fail".into(), failing_file(&t.0), false);
         assert_eq!(active(), 2);
-        // Yazılamayan kayıt bırakılır (uygulama yoksa olay atlanır); diğer kayıt sürer.
-        tee("t-hata", b"veri");
+        // A log that cannot be written is dropped (the event is skipped without an app); the other log continues.
+        tee("t-fail", b"data");
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
         while active() != 1 && std::time::Instant::now() < deadline {
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
-        assert!(!LOGS.lock().unwrap().contains_key("t-hata"));
+        assert!(!LOGS.lock().unwrap().contains_key("t-fail"));
         assert_eq!(active(), 1);
-        tee("t-hata", b"tekrar");
-        tee("t-iyi", b"ok");
+        tee("t-fail", b"again");
+        tee("t-good", b"ok");
         wait_read(&ok, b"ok");
-        stop("t-hata").unwrap();
-        stop("t-iyi").unwrap();
+        stop("t-fail").unwrap();
+        stop("t-good").unwrap();
         assert_eq!(active(), 0);
     }
 }
