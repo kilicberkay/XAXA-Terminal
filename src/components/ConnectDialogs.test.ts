@@ -251,6 +251,16 @@ describe("ConnectDialogs — password prompt", () => {
     expect((screen.getByRole("checkbox", { name: "Save to vault" }) as HTMLInputElement).checked).toBe(false);
   });
 
+  it("a prompt replaced without its close event (queue advanced) does not leak the password or save flag", async () => {
+    render(ConnectDialogs);
+    await ask(secretPrompt({ target: "alice@192.0.2.10" }));
+    await fireEvent.input(screen.getByLabelText("Password", { selector: "input" }), { target: { value: "pw-1" } });
+    await fireEvent.click(screen.getByRole("checkbox", { name: "Save to vault" }));
+    await ask(secretPrompt({ target: "alice@192.0.2.20" }));
+    expect((screen.getByLabelText("Password", { selector: "input" }) as HTMLInputElement).value).toBe("");
+    expect((screen.getByRole("checkbox", { name: "Save to vault" }) as HTMLInputElement).checked).toBe(false);
+  });
+
   it("locking the vault hides the prompt and clears the typed password; unlocking shows it again", async () => {
     render(ConnectDialogs);
     const resolve = await ask(secretPrompt());
