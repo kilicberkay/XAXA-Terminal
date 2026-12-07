@@ -19,7 +19,7 @@ concurrency:
 jobs:
   frontend:
     name: frontend & packaging
-    # Haftalık zamanlanmış koşu yalnız bağımlılık denetimi içindir (audit işi).
+    # The weekly scheduled run is only for the dependency audit (audit job).
     if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -57,12 +57,12 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      # tauri::generate_context! yalnız dist/ içinde en az bir dosya ister; gerçek arayüz clippy/test için gerekmez.
-      - name: Boş dist kalıbı
+      # tauri::generate_context! only needs at least one file in dist/; the real UI is not needed for clippy/test.
+      - name: Empty dist stub
         shell: bash
         run: mkdir -p dist && echo '<!doctype html>' > dist/index.html
 
-      - name: Linux bağımlılıkları
+      - name: Linux dependencies
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
@@ -85,23 +85,23 @@ jobs:
         working-directory: src-tauri
         run: cargo clippy --all-targets -- -D warnings
 
-      # Birim testleri (PTY, dosya sistemi, kabuk algılama dahil) her işletim sisteminde koşar
+      # Unit tests (PTY, file system and shell detection included) run on every OS
       - name: cargo test
         working-directory: src-tauri
         run: cargo test --lib
 
-      # Süreç içi SSH test sunucusuyla uçtan uca testler (Windows)
-      - name: cargo test (e2e, süreç içi sunucu)
+      # End-to-end tests with the in-process SSH test server (Windows)
+      - name: cargo test (e2e, in-process server)
         if: runner.os == 'Windows'
         working-directory: src-tauri
         run: cargo test --lib e2e -- --ignored --test-threads=1
 
-      # Linux: mevcut derlenmiş test ikilisini yeniden kullanarak OpenSSH + süreç içi E2E çalıştır
+      # Linux: reuse the already built test binary to run OpenSSH + in-process E2E
       - name: Docker Buildx
         if: runner.os == 'Linux'
         uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
 
-      - name: OpenSSH test sunucusu imajı
+      - name: OpenSSH test server image
         if: runner.os == 'Linux'
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
@@ -111,13 +111,13 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-      - name: OpenSSH test sunucusu başlat
+      - name: Start OpenSSH test server
         if: runner.os == 'Linux'
         run: |
           K="$RUNNER_TEMP/e2e-keys"
           mkdir -p "$K"
           ssh-keygen -q -t ed25519 -N '' -f "$K/id_ed25519"
-          ssh-keygen -q -t ed25519 -N 'e2e-anahtar-parolasi' -f "$K/id_ed25519_enc"
+          ssh-keygen -q -t ed25519 -N 'test-passphrase' -f "$K/id_ed25519_enc"
           cat "$K/id_ed25519.pub" "$K/id_ed25519_enc.pub" > "$K/authorized_keys"
           chmod 644 "$K/authorized_keys"
           docker run -d --name xaxa-e2e-sshd --network host \
@@ -127,10 +127,10 @@ jobs:
           {
             echo "XAXA_E2E_SSH=127.0.0.1:2222"
             echo "XAXA_E2E_USER=xaxa"
-            echo "XAXA_E2E_PASSWORD=e2e-parola"
+            echo "XAXA_E2E_PASSWORD=test-password"
             echo "XAXA_E2E_KEY=$K/id_ed25519"
             echo "XAXA_E2E_KEY_ENC=$K/id_ed25519_enc"
-            echo "XAXA_E2E_KEY_PASSPHRASE=e2e-anahtar-parolasi"
+            echo "XAXA_E2E_KEY_PASSPHRASE=test-passphrase"
           } >> "$GITHUB_ENV"
 
       - name: cargo test (e2e, Linux + OpenSSH)
@@ -138,7 +138,7 @@ jobs:
         working-directory: src-tauri
         run: xvfb-run -a cargo test --lib e2e -- --ignored --test-threads=1
 
-      - name: sshd günlüğü
+      - name: sshd log
         if: runner.os == 'Linux' && failure()
         run: docker logs xaxa-e2e-sshd
 

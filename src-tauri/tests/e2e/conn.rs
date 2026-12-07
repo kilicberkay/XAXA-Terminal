@@ -1,12 +1,12 @@
-//! SSH: eşzamanlı bağlantılar ve kabuklar, boyutlandırma, büyük/ikili çıktı, keepalive, bağlantı hataları,
-//! reddedilen kimlik doğrulama, agent, kullanıcı known_hosts, ProxyJump anahtar + host anahtarı akışı,
-//! 2FA süresi ve `ssh_stats`.
+//! SSH: concurrent connections and shells, resizing, large/binary output, keepalive, connection errors,
+//! rejected authentication, agent, user known_hosts, ProxyJump key + host key flow,
+//! 2FA timeout and `ssh_stats`.
 use std::time::Instant;
 
 use super::server::onlcr;
 use super::*;
 
-/// Gerçek kabukta `printf '\000\001…\377'`; sahte kabukta `bytes`.
+/// `printf '\000\001…\377'` in a real shell; `bytes` in the fake shell.
 fn bytes_command(b: &Backend) -> String {
     if b.server.is_some() {
         return "bytes\n".into();
@@ -16,11 +16,11 @@ fn bytes_command(b: &Backend) -> String {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored"]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
 async fn concurrent_connections_independent_shells() {
     const N: usize = 4;
     for b in backends().await {
-        // İlk bağlantı host anahtarını onaylar; sonra hepsi aynı anda.
+        // The first connection trusts the host key; then all at once.
         disconnect(&connect_ok(&req(&b)).await).await;
         let mut set = tokio::task::JoinSet::new();
         for _ in 0..N {
@@ -36,27 +36,27 @@ async fn concurrent_connections_independent_shells() {
             shells.push(Shell::open(c, 80, 24).await);
         }
         for (i, sh) in shells.iter().enumerate() {
-            sh.write(&format!("echo kabuk-{i}-isareti\n"));
+            sh.write(&format!("echo shell-{i}-marker\n"));
         }
         for (i, sh) in shells.iter().enumerate() {
-            sh.wait_for(format!("\r\nkabuk-{i}-isareti\r\n").as_bytes())
+            sh.wait_for(format!("\r\nshell-{i}-marker\r\n").as_bytes())
                 .await;
         }
         for (i, sh) in shells.iter().enumerate() {
             let out = sh.out.lock().unwrap().clone();
             for j in (0..N).filter(|j| *j != i) {
                 assert!(
-                    find(&out, format!("kabuk-{j}-").as_bytes()).is_none(),
-                    "{}: çıktılar karıştı",
+                    find(&out, format!("shell-{j}-").as_bytes()).is_none(),
+                    "{}: outputs got mixed",
                     b.name
                 );
             }
         }
-        // Birinin kapanması diğerlerini etkilemez.
+        // Closing one does not affect the others.
         disconnect(&conns[0]).await;
         for (i, sh) in shells.iter().enumerate().skip(1) {
-            sh.write(&format!("echo ikinci-{i}\n"));
-            sh.wait_for(format!("\r\nikinci-{i}\r\n").as_bytes()).await;
+            sh.write(&format!("echo second-{i}\n"));
+            sh.wait_for(format!("\r\nsecond-{i}\r\n").as_bytes()).await;
         }
         for c in &conns[1..] {
             disconnect(c).await;
@@ -65,7 +65,7 @@ async fn concurrent_connections_independent_shells() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored"]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
 async fn multiple_shells_and_resize() {
     for b in backends().await {
         let c = connect_ok(&req(&b)).await;
@@ -75,11 +75,11 @@ async fn multiple_shells_and_resize() {
         a.resize(100, 30);
         a.write("stty size\n");
         a.wait_for(b"\r\n30 100\r\n").await;
-        // 0 boyut yok sayılır.
+        // A size of 0 is ignored.
         term::term_resize(app().state(), a.id.clone(), 0, 0).unwrap();
         z.write("stty size\n");
-        z.write("echo z-bitti\n");
-        z.wait_for(b"\r\nz-bitti\r\n").await;
+        z.write("echo z-done\n");
+        z.wait_for(b"\r\nz-done\r\n").await;
         let out = z.out.lock().unwrap().clone();
         assert!(
             find(&out, b"\r\n24 80\r\n").is_some() && find(&out, b"30 100").is_none(),
@@ -88,15 +88,15 @@ async fn multiple_shells_and_resize() {
         );
         term::term_close(app().state(), a.id.clone()).unwrap();
         assert!(term::term_write(app().state(), a.id.clone(), "x".into()).is_err());
-        z.write("echo hala-acik\n");
-        z.wait_for(b"\r\nhala-acik\r\n").await;
+        z.write("echo still-open\n");
+        z.wait_for(b"\r\nstill-open\r\n").await;
         disconnect(&c).await;
     }
 }
 
-/// ~2,9 MB çıktı eksiksiz ve sırasıyla gelir; ardından 0..=255 baytları (PTY'nin `\n`→`\r\n` dönüşümüyle).
+/// ~2.9 MB of output arrives complete and in order; then bytes 0..=255 (with the PTY's `\n`→`\r\n` translation).
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored"]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
 async fn large_and_binary_output() {
     const N: u32 = 400_000;
     let expected: Vec<u8> = (1..=N)
@@ -107,22 +107,22 @@ async fn large_and_binary_output() {
         let c = connect_ok(&req(&b)).await;
         let sh = Shell::open(&c, 80, 24).await;
         sh.write(&format!("seq 1 {N}\n"));
-        wait_until("seq çıktısının sonu", || {
+        wait_until("end of seq output", || {
             let out = sh.out.lock().unwrap();
             out.len() >= expected.len()
                 && find(&out[out.len().saturating_sub(4096)..], &tail).is_some()
         })
         .await;
         let out = std::mem::take(&mut *sh.out.lock().unwrap());
-        let start = find(&out, b"\n1\r\n2\r\n").expect("seq başlangıcı") + 1;
+        let start = find(&out, b"\n1\r\n2\r\n").expect("start of seq") + 1;
         assert!(
             out.len() >= start + expected.len(),
-            "{}: çıktı eksik",
+            "{}: output incomplete",
             b.name
         );
         assert!(
             out[start..start + expected.len()] == expected[..],
-            "{}: çıktı bozuk ya da sırasız",
+            "{}: output corrupted or out of order",
             b.name
         );
 
@@ -133,9 +133,9 @@ async fn large_and_binary_output() {
     }
 }
 
-/// Sunucu sessizleşir (TCP açık, yanıt yok): keepalive yanıtsız kalınca bağlantı sebepli kapanır.
+/// The server goes silent (TCP open, no replies): when keepalives go unanswered the connection closes with a reason.
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored"]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
 async fn keepalive_detects_silent_server() {
     let (listener, closed) = collect("ssh-closed").await;
     for b in backends().await {
@@ -155,8 +155,8 @@ async fn keepalive_detects_silent_server() {
             b.name
         );
         assert!(app().state::<SshState>().handle(&c).is_err());
-        // Kanal kapanışı okuyucu görevde işlenir; terminal kaydı düşer.
-        wait_until("terminal kapanışı", || {
+        // Channel close is handled in the reader task; the terminal entry is dropped.
+        wait_until("terminal close", || {
             term::term_write(app().state(), sh.id.clone(), "x".into()).is_err()
         })
         .await;
@@ -165,7 +165,7 @@ async fn keepalive_detects_silent_server() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored"]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
 async fn connect_errors() {
     let b = in_process(Opts::default()).await;
     let with = |k: &str, v: Value| {
@@ -174,7 +174,7 @@ async fn connect_errors() {
         r
     };
 
-    // Kapalı port: hemen hata.
+    // Closed port: immediate error.
     let res = connect(&with("port", free_port().into())).await;
     assert!(
         res.as_ref()
@@ -183,8 +183,8 @@ async fn connect_errors() {
         show(&res)
     );
 
-    // Çözümlenemeyen ad (.invalid hiçbir zaman çözülmez).
-    let res = connect(&with("host", "xaxa-e2e-yok.invalid".into())).await;
+    // Unresolvable name (.invalid never resolves).
+    let res = connect(&with("host", "xaxa-e2e-missing.invalid".into())).await;
     assert!(
         res.as_ref()
             .is_err_and(|e| e.starts_with("err.ssh.connect|") || e == "err.ssh.timeout"),
@@ -192,7 +192,7 @@ async fn connect_errors() {
         show(&res)
     );
 
-    // Bağlantıyı kabul edip hiç konuşmayan sunucu: zaman aşımı.
+    // Server that accepts the connection but never talks: timeout.
     let silent = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let start = Instant::now();
     let res = connect(&with("port", silent.local_addr().unwrap().port().into())).await;
@@ -204,7 +204,7 @@ async fn connect_errors() {
     assert!(start.elapsed() < CONNECT_TIMEOUT + Duration::from_secs(5));
     drop(silent);
 
-    // El sıkışmayı bitirip parola isteğine hiç yanıt vermeyen sunucu: zaman aşımı (SSH-04).
+    // Server that completes the handshake but never answers the password request: timeout (SSH-04).
     let stalled = in_process(Opts {
         stall_auth: true,
         ..Opts::default()
@@ -225,10 +225,10 @@ async fn connect_errors() {
     );
     assert!(start.elapsed() < CONNECT_TIMEOUT * 2 + Duration::from_secs(5));
 
-    // Geçersiz girdiler ağa çıkmadan reddedilir.
+    // Invalid inputs are rejected before touching the network.
     for (k, v, msg) in [
         ("host", json!("a b"), "err.ssh.invalidHost"),
-        ("host", json!("kullanici@host"), "err.ssh.invalidHost"),
+        ("host", json!("alice@host"), "err.ssh.invalidHost"),
         ("port", json!(0), "err.common.port"),
         ("port", json!(70000), "err.common.port"),
         ("username", json!(""), "err.ssh.usernameRequired"),
@@ -239,9 +239,9 @@ async fn connect_errors() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored"]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
 async fn auth_rejections() {
-    let other = local_temp().join("baska_anahtar");
+    let other = local_temp().join("other_key");
     let k = PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519).unwrap();
     std::fs::write(&other, k.to_openssh(LineEnding::LF).unwrap().as_bytes()).unwrap();
     let other = other.to_string_lossy().into_owned();
@@ -250,7 +250,7 @@ async fn auth_rejections() {
     for b in backends().await {
         disconnect(&connect_ok(&req(&b)).await).await;
         let mut r = req(&b);
-        r["username"] = "xaxa-yok".into();
+        r["username"] = "xaxa-missing".into();
         let res = connect(&r).await;
         assert!(
             failed(&res, "err.ssh.badPassword"),
@@ -267,7 +267,7 @@ async fn auth_rejections() {
         );
         #[cfg(unix)]
         {
-            // Bu testte agent yok (SSH_AUTH_SOCK var olmayan bir yolu gösterir).
+            // No agent in this test (SSH_AUTH_SOCK points to a nonexistent path).
             let mut r = req(&b);
             r["auth"] = "agent".into();
             let res = connect(&r).await;
@@ -280,7 +280,7 @@ async fn auth_rejections() {
         }
         let res = connect(&key_req(
             &b,
-            &work_dir().join("yok").to_string_lossy(),
+            &work_dir().join("missing").to_string_lossy(),
             None,
         ))
         .await;
@@ -298,7 +298,7 @@ async fn auth_rejections() {
         );
     }
 
-    // Anahtar kısmi başarı, ardından istemcinin desteklemediği yöntem (parola).
+    // Key gives partial success, then a method the client does not support (password).
     let b = in_process(Opts {
         key_then_password: true,
         ..Default::default()
@@ -312,13 +312,13 @@ async fn auth_rejections() {
     );
 }
 
-/// Agent ile giriş: testin kendi ssh-agent'ı (kullanıcının agent'ına dokunulmaz); ssh-agent yoksa atlanır.
+/// Agent login: the test's own ssh-agent (the user's agent is untouched); skipped without ssh-agent.
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored"]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
 async fn agent_auth() {
     use std::process::{Command, Stdio};
-    let _ = app(); // work_dir sıfırlaması agent soketini silmesin.
+    let _ = app(); // So the work_dir reset does not delete the agent socket.
     let sock = agent_sock();
     let _ = std::fs::remove_file(&sock);
     let Ok(agent) = Command::new("ssh-agent")
@@ -328,7 +328,7 @@ async fn agent_auth() {
         .stdout(Stdio::null())
         .spawn()
     else {
-        eprintln!("ssh-agent bulunamadı; agent testi atlandı");
+        eprintln!("ssh-agent not found; agent test skipped");
         return;
     };
     struct Kill(std::process::Child);
@@ -339,7 +339,7 @@ async fn agent_auth() {
         }
     }
     let _agent = Kill(agent);
-    wait_until("agent soketi", || {
+    wait_until("agent socket", || {
         std::os::unix::net::UnixStream::connect(&sock).is_ok()
     })
     .await;
@@ -352,7 +352,7 @@ async fn agent_auth() {
             .unwrap();
         assert!(
             add.status.success(),
-            "ssh-add başarısız: {}",
+            "ssh-add failed: {}",
             String::from_utf8_lossy(&add.stderr)
         );
         let mut r = req(&b);
@@ -364,10 +364,10 @@ async fn agent_auth() {
     }
 }
 
-/// Kullanıcının ~/.ssh/known_hosts dosyası yalnızca okunur: oradaki anahtar güvenilir sayılır,
-/// eskimiş anahtar "değişti" uyarısı verir, onaylar kasaya yazılır ve dosyaya dokunulmaz.
+/// The user's ~/.ssh/known_hosts is read-only: a key there is trusted, a stale key gives a
+/// "changed" warning, confirmations go to the vault and the file is left untouched.
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored"]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
 async fn user_known_hosts_read_only() {
     let file = home_dir().join(".ssh").join("known_hosts");
     let (known, stale_srv) = (
@@ -376,7 +376,7 @@ async fn user_known_hosts_read_only() {
     );
     let stale = PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519).unwrap();
     let text = add_known_host(
-        "# kullanıcı dosyası\n",
+        "# user file\n",
         &known.host,
         known.port,
         &known.server.as_ref().unwrap().host_key,
@@ -402,13 +402,10 @@ async fn user_known_hosts_read_only() {
 
     let res = connect(&req(&known)).await;
     let Ok(ConnectResult::Connected { conn_id }) = res else {
-        panic!(
-            "kullanıcı dosyasındaki anahtar güvenilir olmalı: {}",
-            show(&res)
-        );
+        panic!("key in the user file should be trusted: {}", show(&res));
     };
     disconnect(&conn_id).await;
-    assert!(!in_vault(&known), "kasaya kopyalanmamalı");
+    assert!(!in_vault(&known), "must not be copied to the vault");
 
     let res = connect(&req(&stale_srv)).await;
     let Ok(ConnectResult::HostKeyChanged {
@@ -417,7 +414,7 @@ async fn user_known_hosts_read_only() {
         ..
     }) = res
     else {
-        panic!("değişmiş anahtar beklendi: {}", show(&res));
+        panic!("expected a changed key: {}", show(&res));
     };
     assert_eq!(previous_fingerprint, fingerprint(stale.public_key()));
     assert!(trust(&stale_srv.host, stale_srv.port, &fp, false).is_err());
@@ -431,14 +428,14 @@ async fn user_known_hosts_read_only() {
     assert_eq!(
         std::fs::read_to_string(&file).unwrap(),
         text,
-        "kullanıcı known_hosts değişti"
+        "user known_hosts changed"
     );
     std::fs::remove_file(&file).unwrap();
 }
 
-/// Anahtarla giren atlama sunucusu: önce atlama, sonra hedef host anahtarı sorulur; iç içe (çoklu) atlama bağlanır.
+/// Jump host with key auth: the jump host key is asked first, then the target's; nested (multi-hop) jumps connect.
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored"]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
 async fn proxy_jump_key_auth_and_host_prompts() {
     let (jump, target) = (
         in_process(Opts::default()).await,
@@ -466,7 +463,7 @@ async fn proxy_jump_key_auth_and_host_prompts() {
     };
     assert_eq!(asked, [jump.port, target.port]);
     std::fs::write(
-        target.server.as_ref().unwrap().root.join("hedef-isareti"),
+        target.server.as_ref().unwrap().root.join("target-marker"),
         "",
     )
     .unwrap();
@@ -474,11 +471,11 @@ async fn proxy_jump_key_auth_and_host_prompts() {
     assert!(
         s.names(&s.home().await)
             .await
-            .contains(&"hedef-isareti".to_string())
+            .contains(&"target-marker".to_string())
     );
     disconnect(&conn_id).await;
 
-    // Çoklu atlama: hedef <- nested <- jump_profile zinciri bağlanır.
+    // Multi-hop: the target <- nested <- jump_profile chain connects.
     let nested = save_profile(&jump, Some(&jump_profile), Some(&jump.key));
     r["jumpProfileId"] = nested.as_str().into();
     let res = connect(&r).await;
@@ -487,7 +484,7 @@ async fn proxy_jump_key_auth_and_host_prompts() {
     };
     disconnect(&conn_id).await;
 
-    // Harici: aynı OpenSSH sunucusu anahtarla atlama, parolayla hedef.
+    // External: same OpenSSH server as jump host with a key, target with a password.
     if let (Some(j), Some(t)) = (external(), external()) {
         let p = save_profile(&j, None, Some(&j.key));
         let mut r = req(&t);
@@ -498,9 +495,9 @@ async fn proxy_jump_key_auth_and_host_prompts() {
     }
 }
 
-/// 2FA sorusu yanıtlanmazsa bekleme süresi (testte kısaltılmış AUTH_TIMEOUT) dolunca giriş düşer.
+/// An unanswered 2FA prompt makes the login fail once the wait (AUTH_TIMEOUT, shortened in tests) expires.
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored"]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
 async fn interactive_auth_expires() {
     let b = in_process(Opts {
         otp: true,
@@ -512,7 +509,7 @@ async fn interactive_auth_expires() {
         trust(&b.host, b.port, &fingerprint, false).unwrap();
     }
     let Ok(ConnectResult::NeedInteractive { pending_id, .. }) = connect(&r).await else {
-        panic!("2FA sorusu beklendi");
+        panic!("expected a 2FA prompt");
     };
     let waiting = || {
         app()
@@ -524,7 +521,7 @@ async fn interactive_auth_expires() {
     };
     assert!(waiting());
     let start = Instant::now();
-    wait_until("bekleme süresinin dolması", || !waiting()).await;
+    wait_until("wait to expire", || !waiting()).await;
     assert!(start.elapsed() + Duration::from_millis(100) >= AUTH_TIMEOUT);
     let res = respond(&pending_id, &[OTP]).await;
     assert!(
@@ -535,7 +532,7 @@ async fn interactive_auth_expires() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored"]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
 async fn server_stats() {
     let get = |c: &str| stats::ssh_stats(app().state(), app().state(), c.to_string());
     for b in backends().await {
@@ -543,7 +540,7 @@ async fn server_stats() {
         let first = get(&c).await.unwrap();
         let second = get(&c).await.unwrap();
         if b.server.is_some() {
-            // Sabit çıktı (server::stats_output): ikinci çağrı 1 sn sonrası gibi.
+            // Fixed output (server::stats_output): the second call looks like 1 s later.
             let v = serde_json::to_value(&first).unwrap();
             assert_eq!(
                 v,
@@ -572,11 +569,11 @@ async fn server_stats() {
     }
 }
 
-/// ssh-copy-id: açık anahtar uzak `~/.ssh/authorized_keys` dosyasına bir kez eklenir (tekrar eklemez),
-/// klasör/dosya izinleri sıkıdır; geçersiz yol ve anahtar komut çalıştırılmadan reddedilir.
+/// ssh-copy-id: the public key is appended to the remote `~/.ssh/authorized_keys` once (never twice),
+/// dir/file permissions are strict; an invalid path or key is rejected without running a command.
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored"]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
 async fn ssh_copy_id_appends_once() {
     let dir = local_temp();
     let key =
@@ -584,12 +581,12 @@ async fn ssh_copy_id_appends_once() {
     let line = key.public_key().to_openssh().unwrap();
     let pub_path = dir.join("id_test.pub");
     std::fs::write(&pub_path, format!("{line}\n")).unwrap();
-    let bad = dir.join("bozuk.pub");
-    std::fs::write(&bad, "ssh-ed25519 bozuk; rm -rf ~\n").unwrap();
+    let bad = dir.join("broken.pub");
+    std::fs::write(&bad, "ssh-ed25519 broken; rm -rf ~\n").unwrap();
     let copy = |c: &str, p: &str| crate::keygen::ssh_copy_id(app().state(), c.into(), p.into());
 
     for b in backends().await {
-        // Harici OpenSSH kabında authorized_keys salt okunur bağlanır; yalnız süreç içi sunucu
+        // The external OpenSSH container mounts authorized_keys read-only; in-process server only
         if b.server.is_none() {
             continue;
         }
@@ -627,7 +624,7 @@ async fn ssh_copy_id_appends_once() {
             copy(&c, &bad.to_string_lossy()).await,
             Err("err.keygen.invalidPubKey".into())
         );
-        let missing = copy(&c, &dir.join("yok.pub").to_string_lossy()).await;
+        let missing = copy(&c, &dir.join("missing.pub").to_string_lossy()).await;
         assert!(missing.is_err_and(|e| e.starts_with("err.fs.read|")));
         disconnect(&c).await;
     }

@@ -1,7 +1,7 @@
-//! Süreç içi test SSH sunucusu (russh server + russh-sftp server): parola, açık anahtar,
-//! keyboard-interactive (parola + doğrulama kodu turları), publickey→kod kısmi başarı, sahte kabuk,
-//! gerçek dosya sistemi üzerinde SFTP, sabit `ssh_stats` çıktısı, direct-tcpip (yerel/SOCKS yönlendirme, ProxyJump)
-//! ve tcpip-forward (uzak/ters yönlendirme).
+//! In-process test SSH server (russh server + russh-sftp server): password, public key,
+//! keyboard-interactive (password + verification code rounds), publickey→code partial success, fake shell,
+//! SFTP on the real file system, fixed `ssh_stats` output, direct-tcpip (local/SOCKS forwarding, ProxyJump)
+//! and tcpip-forward (remote/reverse forwarding).
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::fs;
@@ -26,45 +26,45 @@ use tokio::task::JoinHandle;
 pub const OTP: &str = "123456";
 pub const PASSWORD_PROMPT: &str = "Password: ";
 pub const CODE_PROMPT: &str = "Verification code: ";
-/// Bu adı taşıyan yol bileşeni altında her SFTP işlemi izin hatası verir (OpenSSH kabında root'a ait klasör).
-pub const DENIED: &str = "yasak";
+/// Every SFTP operation under a path component with this name fails with a permission error (root-owned dir in the OpenSSH container).
+pub const DENIED: &str = "denied";
 
 #[derive(Clone, Default)]
 pub struct Opts {
     pub user: String,
     pub password: String,
     pub user_key: Option<PublicKey>,
-    /// Parola yöntemi kapalı; keyboard-interactive iki tur: parola, ardından doğrulama kodu.
+    /// Password method disabled; keyboard-interactive in two rounds: password, then verification code.
     pub otp: bool,
-    /// Anahtar kabul edilince ek olarak keyboard-interactive ile kod istenir (kısmi başarı).
+    /// After the key is accepted, a code is also requested via keyboard-interactive (partial success).
     pub key_then_otp: bool,
-    /// Anahtar kabul edilince ek olarak parola istenir (istemcinin desteklemediği kısmi başarı).
+    /// After the key is accepted, a password is also requested (partial success the client does not support).
     pub key_then_password: bool,
     pub reject_shell: bool,
-    /// Parola isteğine hiç yanıt verilmez (istemcinin kimlik doğrulama zaman aşımı).
+    /// The password request is never answered (client's authentication timeout).
     pub stall_auth: bool,
     pub reject_first_sftp_request: bool,
-    /// Birden çok öznitelik grubu taşıyan SETSTAT reddedilir (birleşik isteği desteklemeyen sunucu).
+    /// SETSTAT with more than one attribute group is rejected (server without combined request support).
     pub reject_combined_setstat: bool,
     pub reject_first_forward_cancel: bool,
     pub forward_cancel_gate: Option<Arc<Semaphore>>,
     pub gate: Option<Arc<Gate>>,
 }
 
-/// SFTP sunucusunu belirli bir noktada bekletir (iptal ve kopma testleri için belirlenimci "yarıda").
+/// Holds the SFTP server at a given point (a deterministic "midway" for cancel and disconnect tests).
 pub struct Gate {
     pub at: GateAt,
-    /// Sunucu beklemeye girince haber verir.
+    /// Notifies when the server starts waiting.
     pub stalled: Notify,
-    /// Kapatılınca (`close`) bekleme biter ve bir daha beklenmez.
+    /// Once closed (`close`) the wait ends and never happens again.
     pub open: Semaphore,
     pub first_write_offset: AtomicU64,
 }
 
 pub enum GateAt {
-    /// Bu bayt konumu ve sonrasındaki okuma/yazma.
+    /// Reads/writes at or after this byte offset.
     Offset(u64),
-    /// Klasör listeleme (aktarım planlama aşaması).
+    /// Directory listing (transfer planning phase).
     ReadDir,
 }
 
@@ -113,8 +113,8 @@ impl TestServer {
             methods,
             auth_rejection_time: std::time::Duration::ZERO,
             auth_rejection_time_initial: Some(std::time::Duration::ZERO),
-            // İki uç da russh olunca, iki yönde birden çok MB bekleyen veride oturum döngüleri birbirine
-            // yazarken kilitlenebiliyor; küçük pencere uçuştaki veriyi sınırlar (OpenSSH bu durumda okumayı sürdürür).
+            // With russh on both ends and several MB pending in both directions, the session loops can deadlock
+            // while writing to each other; a small window limits in-flight data (OpenSSH keeps reading here).
             window_size: 64 * 1024,
             ..Default::default()
         });
@@ -153,14 +153,14 @@ impl TestServer {
         }
     }
 
-    /// Sunucu tarafı tüm oturumları kapatır (istemcide `ssh-closed` beklenir).
+    /// Closes all sessions from the server side (the client should get `ssh-closed`).
     pub async fn kick(&self) {
         let handles: Vec<_> = self.sessions.lock().unwrap().drain(..).collect();
         for h in handles {
             let _ = h
                 .disconnect(
                     Disconnect::ByApplication,
-                    "test sunucusu kapandı".into(),
+                    "test server shut down".into(),
                     "en".into(),
                 )
                 .await;
@@ -182,19 +182,19 @@ struct Conn {
     root: PathBuf,
     canon_root: PathBuf,
     channels: HashMap<ChannelId, Channel<Msg>>,
-    /// PTY boyutları (sütun, satır); sahte kabuktaki `stty size` için.
+    /// PTY sizes (columns, rows); for `stty size` in the fake shell.
     sizes: Sizes,
     stats_calls: Arc<AtomicU64>,
-    /// 0: başlamadı, 1: parola soruldu, 2: kod soruldu
+    /// 0: not started, 1: password asked, 2: code asked
     ki_step: u8,
     key_ok: bool,
-    /// Uzak (-R) yönlendirme dinleyicileri: (adres, port) -> kabul görevi
+    /// Remote (-R) forward listeners: (address, port) -> accept task
     forwards: HashMap<(String, u32), JoinHandle<()>>,
 }
 
 impl Drop for Conn {
     fn drop(&mut self) {
-        // Oturum bitince ters yönlendirme portları da kapanır (OpenSSH ile aynı)
+        // Remote forward ports close when the session ends (same as OpenSSH)
         for (_, t) in self.forwards.drain() {
             t.abort();
         }
@@ -204,7 +204,7 @@ impl Drop for Conn {
 fn partial(prompt: &'static str) -> Auth {
     Auth::Partial {
         name: "XAXA 2FA".into(),
-        instructions: "Kimlik doğrulama uygulamanızdaki kodu girin.".into(),
+        instructions: "Enter the code from your authenticator app.".into(),
         prompts: Cow::Owned(vec![(prompt.into(), false)]),
     }
 }
@@ -326,9 +326,9 @@ impl server::Handler for Conn {
         Ok(())
     }
 
-    /// `ssh_stats` komutu (bölüm işaretleri `@@`) sabit çıktı alır; her çağrıda sayaçlar ilerler.
-    /// Unix'te diğer komutlar yerel `sh` ile koşar (HOME ve çalışma klasörü sunucu kökü): uzak find/arşiv/
-    /// ssh-copy-id gerçek kabukta denenir. Kabuk gerçek dosya sistemini görür; SFTP'deki `/x` yolu kabukta `<kök>/x`'tir.
+    /// The `ssh_stats` command (section markers `@@`) gets fixed output; counters advance on every call.
+    /// On Unix other commands run in a local `sh` (HOME and working dir are the server root): remote find/archive/
+    /// ssh-copy-id are tried in a real shell. The shell sees the real file system; SFTP path `/x` is `<root>/x` there.
     async fn exec_request(
         &mut self,
         channel: ChannelId,
@@ -407,7 +407,7 @@ impl server::Handler for Conn {
         }
     }
 
-    /// Sunucuda `address:port` dinlenir; gelen her bağlantı istemciye forwarded-tcpip kanalı olarak açılır.
+    /// Listens on `address:port` on the server; each incoming connection is opened to the client as a forwarded-tcpip channel.
     async fn tcpip_forward(
         &mut self,
         address: &str,
@@ -495,7 +495,7 @@ impl server::Handler for Conn {
     }
 }
 
-/// `n`. çağrının çıktısı: 1 sn arayla alınmış gibi CPU (%40), ağ (2000/1000 B/sn) sayaçları ilerler.
+/// Output of call `n`: CPU (40%) and network (2000/1000 B/s) counters advance as if sampled 1 s apart.
 pub fn stats_output(n: u64) -> String {
     let (busy, idle) = (100 + n * 40, 800 + n * 60);
     let (rx, tx) = (10_000 + n * 2000, 5000 + n * 1000);
@@ -512,7 +512,7 @@ pub fn stats_output(n: u64) -> String {
     )
 }
 
-/// PTY çıkış dönüşümü (ONLCR): `\n` → `\r\n`.
+/// PTY output translation (ONLCR): `\n` → `\r\n`.
 pub fn onlcr(data: &[u8]) -> Vec<u8> {
     data.iter()
         .flat_map(|b| {
@@ -526,7 +526,7 @@ pub fn onlcr(data: &[u8]) -> Vec<u8> {
         .collect()
 }
 
-/// Girdiyi yansıtır. Komutlar: `echo X`, `seq 1 N`, `bytes` (0..=255), `stty size`, `exit N`.
+/// Echoes input. Commands: `echo X`, `seq 1 N`, `bytes` (0..=255), `stty size`, `exit N`.
 async fn fake_shell(mut ch: Channel<Msg>, sizes: Sizes) {
     let _ = ch.data_bytes(&b"xaxa-test$ "[..]).await;
     let mut line = Vec::new();
@@ -570,8 +570,8 @@ async fn fake_shell(mut ch: Channel<Msg>, sizes: Sizes) {
     }
 }
 
-/// Gerçek dosya sistemi üzerinde SFTP. İstemciye kök `/` olarak görünür (Windows'ta da POSIX yollar);
-/// `..` kökün dışına çıkamaz. Yeniden adlandırma SFTPv3 gibi mevcut hedefin üzerine yazmaz (OpenSSH ile aynı).
+/// SFTP on the real file system. The client sees the root as `/` (POSIX paths on Windows too);
+/// `..` cannot escape the root. Like SFTPv3, rename does not overwrite an existing target (same as OpenSSH).
 struct SftpFs {
     root: PathBuf,
     canon_root: PathBuf,
@@ -634,7 +634,7 @@ fn set_mode(p: &std::path::Path, mode: u32) -> std::io::Result<()> {
     fs::set_permissions(p, fs::Permissions::from_mode(mode & 0o7777))
 }
 
-/// shortcut: Windows'ta unix izin bitleri yok; izin testleri yalnızca unix'te çalışır.
+/// shortcut: no unix permission bits on Windows; permission tests run on unix only.
 #[cfg(windows)]
 fn set_mode(_: &std::path::Path, _: u32) -> std::io::Result<()> {
     Ok(())

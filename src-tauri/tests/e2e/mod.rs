@@ -1,16 +1,16 @@
-//! Uçtan uca SSH testleri: gerçek komut kodu (ssh/sftp/forward/term) gerçek bir SSH sunucusuna karşı.
+//! End-to-end SSH tests: the real command code (ssh/sftp/forward/term) against a real SSH server.
 //!
-//! Arka uçlar: her testte süreç içi russh sunucusu (server.rs, 127.0.0.1:rastgele port) ve
-//! `XAXA_E2E_SSH=host:port` verilmişse harici OpenSSH sunucusu (aynı senaryolar; 2FA yalnızca süreç içi).
-//! Harici sunucu ortamı: XAXA_E2E_USER, XAXA_E2E_PASSWORD, XAXA_E2E_KEY (şifresiz ed25519),
-//! XAXA_E2E_KEY_ENC + XAXA_E2E_KEY_PASSPHRASE (şifreli ed25519).
+//! Backends: an in-process russh server in every test (server.rs, 127.0.0.1:random port) and,
+//! if `XAXA_E2E_SSH=host:port` is set, an external OpenSSH server (same scenarios; 2FA in-process only).
+//! External server env: XAXA_E2E_USER, XAXA_E2E_PASSWORD, XAXA_E2E_KEY (unencrypted ed25519),
+//! XAXA_E2E_KEY_ENC + XAXA_E2E_KEY_PASSPHRASE (encrypted ed25519).
 //!
-//! Komutlar `AppHandle<Wry>` aldığı için pencere açmayan gerçek bir Tauri uygulaması kurulur; Linux'ta GTK bir
-//! ekran ister (CI'da xvfb-run), Windows'ta ekran gerekmez. macOS'ta olay döngüsü yalnızca ana iş parçacığında
-//! kurulabildiği (tao) ve libtest testleri ayrı iş parçacığında çalıştırdığı için modül orada derlenmez.
-//! Testler `#[ignore]`: `cargo test --lib e2e -- --ignored --test-threads=1`.
-//! Kasa, HOME (kullanıcı known_hosts) ve SSH_AUTH_SOCK sürece özgü geçici klasöre yönlendirilir;
-//! kullanıcının gerçek kasasına, ~/.ssh dosyalarına ve agent'ına dokunulmaz.
+//! Commands take `AppHandle<Wry>`, so a real windowless Tauri app is built; on Linux GTK needs a
+//! display (xvfb-run in CI), Windows needs none. On macOS the event loop can only be created on the main
+//! thread (tao) and libtest runs tests on other threads, so the module is not compiled there.
+//! Tests are `#[ignore]`: `cargo test --lib e2e -- --ignored --test-threads=1`.
+//! The vault, HOME (user known_hosts) and SSH_AUTH_SOCK point to a per-process temp dir;
+//! the user's real vault, ~/.ssh files and agent are never touched.
 mod conn;
 mod files;
 mod ports;
@@ -34,12 +34,12 @@ use crate::{external_edit, forward, ftp, profiles, secrets, sftp, stats, term};
 use server::{CODE_PROMPT, OTP, Opts, TestServer};
 
 const USER: &str = "xaxa";
-const PASSWORD: &str = "e2e-parola";
-const PASSPHRASE: &str = "e2e-anahtar-parolasi";
+const PASSWORD: &str = "test-password";
+const PASSPHRASE: &str = "test-passphrase";
 const WAIT: Duration = Duration::from_secs(15);
 const FLUSH_EVENT: &str = "e2e-flush";
 
-// ---------- uygulama ve kasa ----------
+// ---------- app and vault ----------
 
 fn work_dir() -> PathBuf {
     static DIR: OnceLock<PathBuf> = OnceLock::new();
@@ -47,17 +47,17 @@ fn work_dir() -> PathBuf {
         .clone()
 }
 
-/// Testlerin HOME'u: kullanıcı known_hosts dosyası `<home>/.ssh/known_hosts`.
+/// HOME for the tests: the user known_hosts file is `<home>/.ssh/known_hosts`.
 fn home_dir() -> PathBuf {
     work_dir().join("home")
 }
 
-/// Agent testi bu yolda kendi ssh-agent'ını başlatır; yoksa agent'a bağlanılamaz.
+/// The agent test starts its own ssh-agent at this path; otherwise no agent is reachable.
 fn agent_sock() -> PathBuf {
     work_dir().join("agent.sock")
 }
 
-/// Süreç başına bir kez: pencere açmayan Tauri uygulaması + geçici klasörde açık kasa.
+/// Once per process: a windowless Tauri app + an unlocked vault in a temp dir.
 fn app() -> &'static AppHandle {
     static APP: OnceLock<AppHandle> = OnceLock::new();
     APP.get_or_init(|| {
@@ -65,8 +65,8 @@ fn app() -> &'static AppHandle {
         std::thread::spawn(move || {
             let dir = work_dir();
             std::fs::create_dir_all(home_dir().join(".ssh")).unwrap();
-            // SAFETY: süreçte bir kez, uygulama kurulmadan önce; e2e testleri tek iş parçacığında koşar
-            // (--test-threads=1), bu sırada ortamı okuyan başka iş parçacığı yoktur.
+            // SAFETY: once per process, before the app is built; e2e tests run single-threaded
+            // (--test-threads=1), so no other thread reads the environment meanwhile.
             unsafe {
                 std::env::set_var("HOME", home_dir());
                 std::env::set_var("USERPROFILE", home_dir());
@@ -87,13 +87,13 @@ fn app() -> &'static AppHandle {
                 .manage(stats::StatsState::default())
                 .manage(external_edit::EditState::default())
                 .build(ctx)
-                .expect("Tauri uygulaması kurulamadı (ekran yok mu? xvfb-run ile çalıştırın)");
+                .expect("could not build the Tauri app (no display? run with xvfb-run)");
             vault::init(app.handle()).unwrap();
-            // Bekleyen olay kuyruğu yalnızca dinleyicisi olan bir emit'te boşaltılır (bkz. wait_event).
+            // The pending event queue is only flushed by an emit that has a listener (see wait_event).
             app.listen_any(FLUSH_EVENT, |_| {});
             tauri::async_runtime::block_on(vault::vault_create(MASTER.into())).unwrap();
             tx.send(app.handle().clone()).unwrap();
-            // Uygulama (olay döngüsü sahibi) bu iş parçacığında yaşar.
+            // The app (event loop owner) lives on this thread.
             loop {
                 std::thread::park();
             }
@@ -102,7 +102,7 @@ fn app() -> &'static AppHandle {
     })
 }
 
-// ---------- arka uçlar ----------
+// ---------- backends ----------
 
 struct Keys {
     plain: String,
@@ -110,7 +110,7 @@ struct Keys {
     public: russh::keys::PublicKey,
 }
 
-/// Süreç içi sunucu için ed25519 kullanıcı anahtarı: şifresiz ve şifreli (aynı anahtar) dosyalar.
+/// ed25519 user key for the in-process server: unencrypted and encrypted (same key) files.
 fn keys() -> &'static Keys {
     static KEYS: OnceLock<Keys> = OnceLock::new();
     KEYS.get_or_init(|| {
@@ -120,7 +120,7 @@ fn keys() -> &'static Keys {
         let write = |name: &str, k: &PrivateKey| {
             let path = work_dir().join(name);
             std::fs::write(&path, k.to_openssh(LineEnding::LF).unwrap().as_bytes()).unwrap();
-            // ssh-add (agent testi) grup/diğerlerinin okuyabildiği anahtarı reddeder.
+            // ssh-add (agent test) rejects a key readable by group/others.
             #[cfg(unix)]
             std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o600))
                 .unwrap();
@@ -146,8 +146,8 @@ struct Backend {
     server: Option<TestServer>,
 }
 
-/// İşletim sistemi portları yeniden dağıtır: bu çalıştırmada aynı portu kullanmış eski bir test sunucusunun
-/// (ya da vekilin) kasadaki anahtarı yeni sunucuda "anahtar değişti" uyarısına yol açmasın.
+/// The OS reuses ports: the vault key of an earlier test server (or proxy) on the same port in this run
+/// must not cause a "key changed" warning for the new server.
 fn forget_port(port: u16) {
     let pattern = host_pattern("127.0.0.1", port);
     edit_known_hosts(|t| {
@@ -169,7 +169,7 @@ async fn in_process(opts: Opts) -> Backend {
     .await;
     forget_port(server.addr.port());
     Backend {
-        name: "süreç içi",
+        name: "in-process",
         host: "127.0.0.1".into(),
         port: server.addr.port(),
         user: USER.into(),
@@ -183,11 +183,10 @@ async fn in_process(opts: Opts) -> Backend {
 
 fn external() -> Option<Backend> {
     let addr = std::env::var("XAXA_E2E_SSH").ok()?;
-    let env =
-        |k: &str| std::env::var(k).unwrap_or_else(|_| panic!("XAXA_E2E_SSH için {k} gerekli"));
+    let env = |k: &str| std::env::var(k).unwrap_or_else(|_| panic!("XAXA_E2E_SSH requires {k}"));
     let (host, port) = addr.rsplit_once(':').expect("XAXA_E2E_SSH=host:port");
     Some(Backend {
-        name: "harici OpenSSH",
+        name: "external OpenSSH",
         host: host.into(),
         port: port.parse().expect("port"),
         user: env("XAXA_E2E_USER"),
@@ -205,7 +204,7 @@ async fn backends() -> Vec<Backend> {
     list
 }
 
-// ---------- yardımcılar ----------
+// ---------- helpers ----------
 
 fn req(b: &Backend) -> Value {
     json!({
@@ -251,7 +250,7 @@ fn trust(host: &str, port: u16, fingerprint: &str, replace: bool) -> CmdResult<(
     })
 }
 
-/// Bilinmeyen host anahtarlarına güvenir, 2FA sorularına `otp` ile yanıt verir. Ok: (bağlantı, sorulan aşamalar).
+/// Trusts unknown host keys, answers 2FA prompts with `otp`. Ok: (connection, hops asked).
 async fn drive(r: &Value, otp: Option<&str>) -> Result<(String, Vec<&'static str>), String> {
     let mut asked = Vec::new();
     let mut res = connect(r).await;
@@ -279,7 +278,7 @@ async fn drive(r: &Value, otp: Option<&str>) -> Result<(String, Vec<&'static str
             other => return Err(show(&other)),
         };
     }
-    Err("çok fazla adım".into())
+    Err("too many steps".into())
 }
 
 async fn connect_ok(r: &Value) -> String {
@@ -293,12 +292,12 @@ async fn disconnect(conn_id: &str) {
 async fn wait_until(what: &str, mut cond: impl FnMut() -> bool) {
     let start = std::time::Instant::now();
     while !cond() {
-        assert!(start.elapsed() < WAIT, "zaman aşımı: {what}");
+        assert!(start.elapsed() < WAIT, "timeout: {what}");
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
 }
 
-/// Olay yükleri (JSON) toplanır; dönen kimlikle `unlisten` edilir.
+/// Collects event payloads (JSON); `unlisten` with the returned id.
 async fn collect(event: &str) -> (tauri::EventId, Arc<Mutex<Vec<Value>>>) {
     let got = Arc::new(Mutex::new(Vec::new()));
     let sink = got.clone();
@@ -307,9 +306,9 @@ async fn collect(event: &str) -> (tauri::EventId, Arc<Mutex<Vec<Value>>>) {
             .unwrap()
             .push(serde_json::from_str(e.payload()).unwrap());
     });
-    // Kayıt da kuyruğa alınabilir; etkin olduğu bir yoklama olayıyla doğrulanır.
-    let probe = format!("yoklama-{id}");
-    wait_until("dinleyici kaydı", || {
+    // Registration can be queued too; a probe event confirms it is active.
+    let probe = format!("probe-{id}");
+    wait_until("listener registration", || {
         let _ = app().emit(event, json!({ "probe": probe }));
         has_event(&got, "probe", &probe).is_some()
     })
@@ -327,9 +326,9 @@ fn has_event(events: &Mutex<Vec<Value>>, key: &str, value: &str) -> Option<Value
 }
 
 async fn wait_event(events: &Mutex<Vec<Value>>, key: &str, value: &str) -> Value {
-    // Tauri, dinleyici tablosu meşgulken olayı kuyruğa alır ve ancak dinleyicisi olan sonraki bir emit'te iletir.
+    // While the listener table is busy Tauri queues the event and delivers it only on a later emit that has a listener.
     let what = format!(
-        "{key}={value} olayı ({} olay alındı)",
+        "{key}={value} event ({} events received)",
         events.lock().unwrap().len()
     );
     wait_until(&what, || {
@@ -340,7 +339,7 @@ async fn wait_event(events: &Mutex<Vec<Value>>, key: &str, value: &str) -> Value
     has_event(events, key, value).unwrap()
 }
 
-/// known_hosts'u ssh_trust_host_key ile aynı (kasa) kilidi altında değiştirir.
+/// Edits known_hosts under the same (vault) lock as ssh_trust_host_key.
 fn edit_known_hosts(f: impl FnOnce(&str) -> String) {
     vault::known_hosts_update(|text| Ok(Some(f(text)))).unwrap();
 }
@@ -353,7 +352,7 @@ fn free_port() -> u16 {
         .port()
 }
 
-/// Gelen her bağlantıda okuduğunu geri yazan TCP sunucusu.
+/// TCP server that writes back whatever it reads on each connection.
 async fn echo_server() -> SocketAddr {
     let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = l.local_addr().unwrap();
@@ -391,7 +390,7 @@ async fn start_forward(conn_id: &str, spec: Value) -> String {
     .unwrap()
 }
 
-/// `key` verilirse profil anahtar ile, yoksa parola ile doğrular.
+/// The profile authenticates with `key` if given, otherwise with a password.
 fn save_profile(b: &Backend, jump: Option<&str>, key: Option<&str>) -> String {
     let id = uuid::Uuid::new_v4().to_string();
     let p: profiles::ProfileInput = serde_json::from_value(json!({
@@ -408,7 +407,7 @@ fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
     hay.windows(needle.len()).position(|w| w == needle)
 }
 
-/// Açık bir kabuk: çıktı biriktirilir.
+/// An open shell: output is accumulated.
 struct Shell {
     id: String,
     out: Arc<Mutex<Vec<u8>>>,
@@ -446,15 +445,15 @@ impl Shell {
         term::term_resize(app().state(), self.id.clone(), cols, rows).unwrap();
     }
 
-    /// `needle` çıktıda görünene kadar bekler; konumunu döndürür.
+    /// Waits until `needle` shows up in the output; returns its position.
     async fn wait_for(&self, needle: &[u8]) -> usize {
-        let what = format!("kabuk çıktısı: {:?}", String::from_utf8_lossy(needle));
+        let what = format!("shell output: {:?}", String::from_utf8_lossy(needle));
         wait_until(&what, || find(&self.out.lock().unwrap(), needle).is_some()).await;
         find(&self.out.lock().unwrap(), needle).unwrap()
     }
 }
 
-/// SFTP komutları için kısayollar (bağlantı kimliğiyle).
+/// Shortcuts for SFTP commands (bound to a connection id).
 struct Sftp(String);
 
 impl Sftp {
@@ -464,7 +463,7 @@ impl Sftp {
             .unwrap()
     }
 
-    /// Ev klasöründe benzersiz bir test klasörü oluşturur.
+    /// Creates a unique test dir in the home dir.
     async fn temp_dir(&self) -> String {
         let base = format!(
             "{}/xaxa-e2e-{}",
@@ -530,7 +529,7 @@ impl Sftp {
         .await
     }
 
-    #[cfg(unix)] // tek kullanıcısı unix-only test
+    #[cfg(unix)] // only used by a unix-only test
     async fn chmod(&self, p: &str, mode: u32) -> CmdResult<()> {
         sftp::sftp_chmod(
             app().state(),
@@ -596,24 +595,24 @@ impl Sftp {
     }
 }
 
-/// Testin yerel geçici klasörü (her çağrıda yeni).
+/// The test's local temp dir (new on every call).
 fn local_temp() -> PathBuf {
-    // Uygulama kurulumu work_dir'i sıfırlar; önce kurulmalı.
+    // Building the app resets work_dir; build it first.
     let _ = app();
-    let p = work_dir().join(format!("yerel-{}", uuid::Uuid::new_v4().simple()));
+    let p = work_dir().join(format!("local-{}", uuid::Uuid::new_v4().simple()));
     std::fs::create_dir_all(&p).unwrap();
     p
 }
 
-/// Belirlenimci, tekrarlamayan desenli veri.
+/// Deterministic, non-repeating patterned data.
 fn pattern(len: usize, seed: u32) -> Vec<u8> {
     (0..len as u32)
         .map(|i| (i.wrapping_add(seed).wrapping_mul(2_654_435_761) >> 24) as u8)
         .collect()
 }
 
-/// Sunucuya giden TCP'yi aktaran vekil: `freeze` sonrası hiçbir bayt iletilmez ama soketler açık kalır
-/// (yanıt vermeyen sunucu); düşürülünce tüm bağlantılar kopar.
+/// Proxy that relays TCP to the server: after `freeze` no bytes pass but sockets stay open
+/// (unresponsive server); dropping it cuts all connections.
 struct Proxy {
     port: u16,
     frozen: Arc<std::sync::atomic::AtomicBool>,
@@ -653,7 +652,7 @@ impl Proxy {
                 break;
             }
             if frozen.load(std::sync::atomic::Ordering::Relaxed) {
-                // Soketler açık kalır, veri yutulur.
+                // Sockets stay open, data is swallowed.
                 std::future::pending::<()>().await;
             }
             if w.write_all(&buf[..n]).await.is_err() {
@@ -670,15 +669,15 @@ impl Proxy {
 
 impl Drop for Proxy {
     fn drop(&mut self) {
-        // JoinSet ile birlikte tüm aktarma görevleri (ve soketler) düşer.
+        // All relay tasks (and sockets) drop together with the JoinSet.
         self.task.abort();
     }
 }
 
-// ---------- testler ----------
+// ---------- tests ----------
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored"]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
 async fn host_key_unknown_then_trusted() {
     for b in backends().await {
         let pattern = host_pattern(&b.host, b.port);
@@ -696,7 +695,7 @@ async fn host_key_unknown_then_trusted() {
             fingerprint: fp,
         }) = connect(&r).await
         else {
-            panic!("{}: bilinmeyen anahtar beklendi", b.name);
+            panic!("{}: expected an unknown key", b.name);
         };
         assert_eq!((host.as_str(), port), (b.host.as_str(), b.port));
         assert!(!algorithm.is_empty());
@@ -704,19 +703,19 @@ async fn host_key_unknown_then_trusted() {
             assert_eq!(fp, fingerprint(&s.host_key));
         }
         assert!(
-            trust(&b.host, b.port, "SHA256:yanlis", false).is_err(),
-            "görülmemiş anahtar onaylanamaz"
+            trust(&b.host, b.port, "SHA256:wrong", false).is_err(),
+            "an unseen key cannot be confirmed"
         );
         trust(&b.host, b.port, &fp, false).unwrap();
         let Ok(ConnectResult::Connected { conn_id }) = connect(&r).await else {
-            panic!("{}: güvenildikten sonra bağlanmalı", b.name);
+            panic!("{}: should connect once trusted", b.name);
         };
         disconnect(&conn_id).await;
     }
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored"]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
 async fn host_key_changed_detected() {
     for b in backends().await {
         let r = req(&b);
@@ -732,13 +731,13 @@ async fn host_key_changed_detected() {
             ..
         }) = res
         else {
-            panic!("{}: değişmiş anahtar beklendi: {}", b.name, show(&res));
+            panic!("{}: expected a changed key: {}", b.name, show(&res));
         };
         assert_eq!(previous_fingerprint, stale_fp);
         assert_ne!(fp, stale_fp);
         assert!(
             trust(&b.host, b.port, &fp, false).is_err(),
-            "açık onay olmadan değiştirilmemeli"
+            "must not be replaced without explicit confirmation"
         );
         trust(&b.host, b.port, &fp, true).unwrap();
         let res = connect(&r).await;
@@ -750,13 +749,13 @@ async fn host_key_changed_detected() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored"]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
 async fn password_auth() {
     for b in backends().await {
         let mut r = req(&b);
         disconnect(&connect_ok(&r).await).await;
 
-        r["secret"] = "yanlis-parola".into();
+        r["secret"] = "wrong-password".into();
         let res = connect(&r).await;
         assert!(
             matches!(
@@ -788,7 +787,7 @@ async fn password_auth() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored"]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
 async fn publickey_auth() {
     for b in backends().await {
         disconnect(&connect_ok(&key_req(&b, &b.key, None)).await).await;
@@ -806,7 +805,7 @@ async fn publickey_auth() {
             b.name,
             show(&res)
         );
-        let res = connect(&key_req(&b, &b.enc_key, Some("yanlis"))).await;
+        let res = connect(&key_req(&b, &b.enc_key, Some("wrong"))).await;
         assert!(
             matches!(&res, Ok(ConnectResult::AuthFailed { message, .. }) if message == "err.ssh.badPassphrase"),
             "{}: {}",
@@ -821,9 +820,9 @@ async fn publickey_auth() {
     }
 }
 
-/// Süreç içi: parola turu otomatik yanıtlanır, kod turu kullanıcıya sorulur; yanlış kod, iptal, kayıt.
+/// In-process: the password round is answered automatically, the code round is asked; wrong code, cancel, save.
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored"]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
 async fn keyboard_interactive_2fa() {
     let b = in_process(Opts {
         otp: true,
@@ -846,23 +845,27 @@ async fn keyboard_interactive_2fa() {
             assert_eq!(hop, HOP_TARGET);
             assert_eq!(name, "XAXA 2FA");
             assert!(!instructions.is_empty());
-            assert_eq!(prompts.len(), 1, "parola turu otomatik yanıtlanmalı");
+            assert_eq!(
+                prompts.len(),
+                1,
+                "password round should be answered automatically"
+            );
             assert_eq!(
                 (prompts[0].text.as_str(), prompts[0].echo),
                 (CODE_PROMPT, false)
             );
             pending_id
         }
-        other => panic!("2FA sorusu beklendi: {}", show(&other)),
+        other => panic!("expected a 2FA prompt: {}", show(&other)),
     };
 
-    // İlk bağlantı: host anahtarı.
+    // First connection: host key.
     let Ok(ConnectResult::HostKeyUnknown { fingerprint, .. }) = connect(&r).await else {
-        panic!("bilinmeyen anahtar beklendi");
+        panic!("expected an unknown key");
     };
     trust(&b.host, b.port, &fingerprint, false).unwrap();
 
-    // Yanlış kod → authFailed; parola kaydedilmez.
+    // Wrong code → authFailed; the password is not saved.
     let id = ask(connect(&r).await);
     let res = respond(&id, &["000000"]).await;
     assert!(
@@ -872,16 +875,16 @@ async fn keyboard_interactive_2fa() {
     );
     assert!(secrets::get(&profile).unwrap().is_none());
 
-    // İptal: bekleyen giriş silinir, sonraki yanıt reddedilir.
+    // Cancel: the pending login is removed, a later answer is rejected.
     let id = ask(connect(&r).await);
     ssh_auth_cancel(app().state(), id.clone()).unwrap();
     assert!(respond(&id, &[OTP]).await.is_err());
 
-    // Yanıt sayısı uyuşmazsa deneme biter.
+    // A mismatched answer count ends the attempt.
     let id = ask(connect(&r).await);
-    assert!(respond(&id, &[OTP, "fazla"]).await.is_err());
+    assert!(respond(&id, &[OTP, "extra"]).await.is_err());
 
-    // Doğru kod → bağlandı; kasaya yalnızca parola yazılır (kod değil).
+    // Correct code → connected; only the password goes to the vault (not the code).
     let id = ask(connect(&r).await);
     let res = respond(&id, &[OTP]).await;
     let Ok(ConnectResult::Connected { conn_id }) = res else {
@@ -905,9 +908,9 @@ async fn keyboard_interactive_2fa() {
     disconnect(&conn_id).await;
 }
 
-/// `AuthenticationMethods publickey,keyboard-interactive`: anahtar kısmi başarı, ardından kod.
+/// `AuthenticationMethods publickey,keyboard-interactive`: key gives partial success, then the code.
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored"]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
 async fn publickey_then_keyboard_interactive() {
     let b = in_process(Opts {
         key_then_otp: true,
@@ -923,7 +926,7 @@ async fn publickey_then_keyboard_interactive() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored"]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
 async fn shell_open_reports_server_rejection() {
     let b = in_process(Opts {
         reject_shell: true,
@@ -949,7 +952,7 @@ async fn shell_open_reports_server_rejection() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored"]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
 async fn shell_open_write_read_exit() {
     let (exit_listener, exits) = collect("term-exit").await;
     for b in backends().await {
@@ -981,13 +984,13 @@ async fn shell_open_write_read_exit() {
         .unwrap();
         term::term_resize(app().state(), term_id.clone(), 100, 30).unwrap();
         let text = || String::from_utf8_lossy(&out.lock().unwrap()).into_owned();
-        // Gerçek kabuk ifadeyi hesaplar; sahte kabuk argümanı olduğu gibi yeni satıra yazar.
+        // A real shell evaluates the expression; the fake shell writes the argument verbatim on a new line.
         let expected = if b.server.is_some() {
             "\r\nxaxa-e2e-$((6*7))\r\n"
         } else {
             "xaxa-e2e-42"
         };
-        wait_until("kabuk çıktısı", || text().contains(expected)).await;
+        wait_until("shell output", || text().contains(expected)).await;
         term::term_write(app().state(), term_id.clone(), "exit 3\n".into()).unwrap();
         assert_eq!(
             wait_event(&exits, "termId", &term_id).await["code"],
@@ -1002,7 +1005,7 @@ async fn shell_open_write_read_exit() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored"]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
 async fn sftp_operations() {
     for b in backends().await {
         let c = connect_ok(&req(&b)).await;
@@ -1020,8 +1023,9 @@ async fn sftp_operations() {
         sftp::sftp_mkdir(ssh.clone(), st.clone(), c.clone(), base.clone())
             .await
             .unwrap();
-        let note = format!("{base}/not.txt");
-        for text in ["merhaba dünya\n", "ikinci sürüm\n"] {
+        let note = format!("{base}/note.txt");
+        // Non-ASCII text checks the UTF-8 round trip.
+        for text in ["hello wörld\n", "second version\n"] {
             sftp::sftp_write_text(
                 ssh.clone(),
                 st.clone(),
@@ -1044,7 +1048,7 @@ async fn sftp_operations() {
         let local = work_dir().join(format!("{dir_name}-up.bin"));
         let local_back = work_dir().join(format!("{dir_name}-down.bin"));
         std::fs::write(&local, &data).unwrap();
-        let remote = format!("{base}/veri.bin");
+        let remote = format!("{base}/payload.bin");
         sftp::sftp_upload(
             app().clone(),
             ssh.clone(),
@@ -1073,7 +1077,7 @@ async fn sftp_operations() {
         .unwrap();
         assert!(
             std::fs::read(&local_back).unwrap() == data,
-            "{}: indirilen veri farklı",
+            "{}: downloaded data differs",
             b.name
         );
         let _ = (
@@ -1083,25 +1087,25 @@ async fn sftp_operations() {
 
         assert_eq!(
             names(list(base.clone()).await.unwrap()),
-            ["not.txt", "veri.bin"]
+            ["note.txt", "payload.bin"]
         );
         sftp::sftp_rename(
             ssh.clone(),
             st.clone(),
             c.clone(),
             note,
-            format!("{base}/yeni.txt"),
+            format!("{base}/renamed.txt"),
         )
         .await
         .unwrap();
         assert_eq!(
             names(list(base.clone()).await.unwrap()),
-            ["veri.bin", "yeni.txt"]
+            ["payload.bin", "renamed.txt"]
         );
         sftp::sftp_remove(ssh.clone(), st.clone(), c.clone(), remote, false)
             .await
             .unwrap();
-        assert_eq!(names(list(base.clone()).await.unwrap()), ["yeni.txt"]);
+        assert_eq!(names(list(base.clone()).await.unwrap()), ["renamed.txt"]);
         sftp::sftp_remove(ssh.clone(), st.clone(), c.clone(), base.clone(), true)
             .await
             .unwrap();
@@ -1111,7 +1115,7 @@ async fn sftp_operations() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored"]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
 async fn local_forward_round_trip() {
     let echo = echo_server().await;
     for b in backends().await {
@@ -1123,7 +1127,7 @@ async fn local_forward_round_trip() {
                    "destHost": "127.0.0.1", "destPort": echo.port()}),
         )
         .await;
-        for msg in [&b"merhaba"[..], &[7u8; 50_000]] {
+        for msg in [&b"hello"[..], &[7u8; 50_000]] {
             let mut s = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
             echo_round_trip(&mut s, msg).await;
         }
@@ -1133,7 +1137,7 @@ async fn local_forward_round_trip() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored"]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
 async fn socks5_connect_round_trip() {
     let echo = echo_server().await;
     for b in backends().await {
@@ -1158,16 +1162,16 @@ async fn socks5_connect_round_trip() {
             .await
             .unwrap()
             .unwrap();
-        assert_eq!(reply[..2], [5, 0], "{}: SOCKS CONNECT başarısız", b.name);
-        echo_round_trip(&mut s, b"socks-merhaba").await;
+        assert_eq!(reply[..2], [5, 0], "{}: SOCKS CONNECT failed", b.name);
+        echo_round_trip(&mut s, b"socks-hello").await;
         forward::forward_stop(app().state(), id).await.unwrap();
         disconnect(&c).await;
     }
 }
 
-/// Süreç içi: 2FA isteyen atlama sunucusu üzerinden parola ile hedef; harici: aynı sunucu üzerinden kendisine.
+/// In-process: password target via a jump host that asks for 2FA; external: the same server through itself.
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored"]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
 async fn proxy_jump() {
     let jump = in_process(Opts {
         otp: true,
@@ -1195,19 +1199,19 @@ async fn proxy_jump() {
             .await
             .unwrap();
         assert!(!home.is_empty());
-        // SFTP atlama sunucusuna değil hedefe açılır: yalnızca hedefin kökünde olan işaret dosyası görünür.
+        // SFTP opens on the target, not the jump host: only the marker file in the target's root is visible.
         if let Some(s) = &target.server {
-            std::fs::write(s.root.join("hedef-isareti"), "").unwrap();
+            std::fs::write(s.root.join("target-marker"), "").unwrap();
             assert!(
                 Sftp(c.clone())
                     .names(&home)
                     .await
-                    .contains(&"hedef-isareti".to_string())
+                    .contains(&"target-marker".to_string())
             );
         }
 
-        // Atlama sunucusu parolası yanlışsa hata atlama aşamasına aittir.
-        r["jumpSecret"] = "yanlis".into();
+        // A wrong jump host password fails at the jump hop.
+        r["jumpSecret"] = "wrong".into();
         let res = connect(&r).await;
         assert!(
             matches!(
@@ -1226,7 +1230,7 @@ async fn proxy_jump() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored"]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
 async fn disconnect_cleanup() {
     let (closed_listener, closed) = collect("ssh-closed").await;
     let echo = echo_server().await;
@@ -1247,7 +1251,7 @@ async fn disconnect_cleanup() {
         assert!(app().state::<SshState>().handle(&c).is_err());
         assert!(
             wait_event(&closed, "connId", &c).await["reason"].is_null(),
-            "kullanıcı kapatması sebepsiz"
+            "user disconnect has no reason"
         );
         let forwards = serde_json::to_value(forward::forward_list(app().state()).unwrap()).unwrap();
         assert!(
@@ -1270,17 +1274,17 @@ async fn disconnect_cleanup() {
             }
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
-        assert!(refused, "{}: yönlendirme portu kapanmalı", b.name);
-        // İkinci kapatma sessizce geçer.
+        assert!(refused, "{}: forward port should close", b.name);
+        // A second disconnect is a silent no-op.
         disconnect(&c).await;
 
-        // Sunucu tarafı kapatma: sebep ile ssh-closed.
+        // Server-side close: ssh-closed with a reason.
         if let Some(s) = &b.server {
             let c = connect_ok(&req(&b)).await;
             s.kick().await;
             assert!(
                 wait_event(&closed, "connId", &c).await["reason"].is_string(),
-                "sunucu kapatması sebepli"
+                "server close has a reason"
             );
             assert!(app().state::<SshState>().handle(&c).is_err());
         }
@@ -1288,9 +1292,9 @@ async fn disconnect_cleanup() {
     app().unlisten(closed_listener);
 }
 
-// ---------- kasa komutları (SSH gerekmez) ----------
+// ---------- vault commands (no SSH needed) ----------
 
-const MASTER: &str = "e2e-ana-parola-123";
+const MASTER: &str = "test-master-password";
 
 fn has_totp(id: &str) -> bool {
     let list = serde_json::to_value(profiles::profiles_list().unwrap()).unwrap();
@@ -1300,13 +1304,13 @@ fn has_totp(id: &str) -> bool {
         .iter()
         .find(|p| p["id"] == id)
         .cloned();
-    // false iken alan yazılmaz
+    // the field is omitted when false
     p.unwrap()["hasTotp"] == true
 }
 
-/// TOTP sırrı profile bağlı saklanır (otpauth:// adresi de kabul edilir), kod üretilir, silinir.
+/// The TOTP secret is stored per profile (otpauth:// URIs accepted too), codes are generated, it is cleared.
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored"]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
 async fn totp_commands() {
     let _ = app();
     const SECRET: &str = "JBSWY3DPEHPK3PXP";
@@ -1323,16 +1327,16 @@ async fn totp_commands() {
         "err.totp.notFound"
     );
     assert_eq!(
-        profiles::totp_set("yok".into(), SECRET.into()).unwrap_err(),
+        profiles::totp_set("missing".into(), SECRET.into()).unwrap_err(),
         "err.profile.notFound"
     );
-    assert!(profiles::totp_set(id.clone(), "kisa".into()).is_err());
+    assert!(profiles::totp_set(id.clone(), "short".into()).is_err());
     assert!(!has_totp(&id));
 
     let uri = format!("otpauth://totp/XAXA:u?secret={SECRET}&issuer=XAXA");
     profiles::totp_set(id.clone(), uri).unwrap();
     assert!(has_totp(&id));
-    // 30 sn sınırı çağrılar arasına düşebilir: kod önceki ya da sonraki pencereyle eşleşmeli
+    // A 30 s boundary may fall between calls: the code must match the previous or next window
     let before = crate::totp::generate_now(SECRET).unwrap();
     let got = profiles::totp_code(id.clone()).unwrap();
     let after = crate::totp::generate_now(SECRET).unwrap();
@@ -1352,33 +1356,33 @@ async fn totp_commands() {
     profiles::profile_delete(id).unwrap();
 }
 
-/// Kasa klasörü taşınır (kopya + işaretçi), yazımlar yeni klasöre gider; hedefte kasa varsa kasa kilitlenir
-/// ve o kasa açılır. Göreli/olmayan klasör reddedilir.
+/// The vault dir moves (copy + pointer), writes go to the new dir; if the target has a vault, the vault locks
+/// and that one opens. Relative/nonexistent dirs are rejected.
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored"]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
 async fn vault_location_move_and_back() {
     let _ = app();
     let (locked_l, locked) = collect("vault-locked").await;
     let default = vault::vault_location_get().await.unwrap();
     assert!(!default.is_custom);
-    for bad in ["göreli/klasor", "/xaxa-e2e-olmayan-klasor"] {
+    for bad in ["relative/dir", "/xaxa-e2e-missing-dir"] {
         assert_eq!(
             vault::vault_location_set(Some(bad.into())).unwrap_err(),
             "err.fs.invalidPath"
         );
     }
 
-    let target = work_dir().join(format!("senkron-{}", uuid::Uuid::new_v4().simple()));
+    let target = work_dir().join(format!("sync-{}", uuid::Uuid::new_v4().simple()));
     std::fs::create_dir_all(&target).unwrap();
     let loc = vault::vault_location_set(Some(target.to_string_lossy().into())).unwrap();
     assert!(loc.is_custom);
     assert_eq!(PathBuf::from(&loc.dir), target);
     let moved = target.join("vault.xaxa");
     let before = std::fs::read(&moved).unwrap();
-    // Kasa açık kalır; yazım yeni klasördeki dosyaya gider
+    // The vault stays unlocked; writes go to the file in the new dir
     let id = uuid::Uuid::new_v4().to_string();
     let p: profiles::ProfileInput = serde_json::from_value(json!({
-        "id": id, "name": "e2e konum", "group": null, "host": "127.0.0.1", "port": 22,
+        "id": id, "name": "e2e location", "group": null, "host": "127.0.0.1", "port": 22,
         "username": "u", "auth": "password", "keyPath": null, "jumpProfileId": null,
     }))
     .unwrap();
@@ -1386,10 +1390,10 @@ async fn vault_location_move_and_back() {
     assert_ne!(
         std::fs::read(&moved).unwrap(),
         before,
-        "yazım taşınan kasaya gitmedi"
+        "write did not reach the moved vault"
     );
 
-    // Varsayılana dönüş: oradaki bayat kopya kenara alınır, güncel kasa taşınır ve açık kalır
+    // Back to default: the stale copy there is set aside, the current vault moves and stays unlocked
     let back = vault::vault_location_set(None).unwrap();
     assert!(!back.is_custom);
     assert_eq!(back.dir, default.dir);
@@ -1400,7 +1404,7 @@ async fn vault_location_move_and_back() {
             .unwrap()
             .iter()
             .any(|p| serde_json::to_value(p).unwrap()["id"] == id.as_str()),
-        "özel klasördeki değişiklik varsayılana taşınmadı"
+        "change in the custom dir was not moved to the default"
     );
     let stale = std::fs::read_dir(&default.dir)
         .unwrap()
@@ -1410,14 +1414,14 @@ async fn vault_location_move_and_back() {
                 .to_string_lossy()
                 .starts_with("vault.xaxa.stale-")
         });
-    assert!(stale, "bayat kopya silinmemeli, kenara alınmalı");
+    assert!(stale, "stale copy must be set aside, not deleted");
     assert!(
         locked
             .lock()
             .unwrap()
             .iter()
             .all(|e| e.get("probe").is_some()),
-        "dönüşte kasa kilitlenmemeli"
+        "vault must not lock on the way back"
     );
     app().unlisten(locked_l);
 }
