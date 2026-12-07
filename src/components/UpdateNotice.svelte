@@ -37,7 +37,7 @@
 {/if}
 
 {#if unlocked && settings.checkUpdates === null && !updates.managed}
-  <!-- Mevcut kullanıcılara bir kez sorulur; yanıt verilene kadar hiçbir istek gönderilmez -->
+  <!-- Existing users are asked once; no request is sent until they answer -->
   <div
     class="toast fixed start-4 bottom-10 z-50 w-80 max-w-[calc(100vw-2rem)] text-xs"
     role="region"
@@ -71,7 +71,7 @@
       {#if u.body?.trim()}
         <div>
           <span class="label">{t("update.releaseNotes")}</span>
-          <!-- Düz metin: Svelte metni kaçışlar, HTML yorumlanmaz -->
+          <!-- Plain text: Svelte escapes it, HTML is not interpreted -->
           <pre
             class="max-h-60 overflow-auto rounded-lg border border-line bg-wash p-3 font-sans text-xs leading-5 whitespace-pre-wrap text-fg-2">{u.body.trim()}</pre>
         </div>
