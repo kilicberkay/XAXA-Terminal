@@ -885,11 +885,13 @@ describe("panes", () => {
     await settle();
     expect(transfers[0].status).toBe("running");
     a.io.handlers.ssh_connect = () => ({ status: "connected", connId: "c2" });
+    a.io.handlers.sftp_upload = () => new Promise(() => {});
     await a.connectTab(t);
     upload.reject("connection closed"); // the old connection went away under it
     await settle();
-    expect(transfers[0]).toMatchObject({ connId: "c2", error: null });
-    expect(transfers[0].status).not.toBe("error");
+    // It resumes on the new connection instead of failing
+    expect(transfers[0]).toMatchObject({ connId: "c2", error: null, status: "running", resume: true });
+    expect(a.io.of("sftp_upload").at(-1)).toMatchObject({ connId: "c2" });
   });
 
   it("restartPane: a local pane is restarted", () => {

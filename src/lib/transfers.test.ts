@@ -527,6 +527,22 @@ describe("resilience and connection close", () => {
     }
   });
 
+  it("manual reconnect: a transfer whose pause completes after the rebind resumes on the new connection", async () => {
+    io.handlers.transfer_pause = () => undefined;
+    io.handlers.transfer_rebind_conn = () => undefined;
+    m.enqueue(up("a"));
+    await settle();
+    const first = jobs.get(byName("a").id)!;
+    m.pauseConnTransfers("c1");
+    m.rebindConnTransfers("c1", "c2");
+    await settle();
+    expect(byName("a").status).toBe("running"); // the old run is still stopping
+    first.reject("err.transfer.paused");
+    await settle();
+    expect(byName("a")).toMatchObject({ connId: "c2", status: "running" });
+    expect(io.of("sftp_upload").at(-1)).toMatchObject({ connId: "c2", resume: true });
+  });
+
   it("nothing resumes when the new connection drops while the backend rebind is in flight", async () => {
     const rebind = deferred<void>();
     io.handlers.transfer_rebind_conn = () => rebind.promise;

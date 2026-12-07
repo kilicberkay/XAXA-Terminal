@@ -56,6 +56,14 @@ const pauseRequested = new Set<string>();
 const autoPaused = new Set<string>();
 /** Connections that dropped and have not been rebound yet: their transfers must not resume */
 const deadConns = new Set<string>();
+/** New connections whose backend rebind (remote .part state) is still in flight */
+const rebinding = new Set<string>();
+
+/** A disconnect-paused transfer whose connections are all back and rebound */
+function canAutoResume(t: Transfer): boolean {
+  return t.status === "paused" && autoPaused.has(t.id) &&
+    ![t.connId, t.dstConnId].some((c) => c && (deadConns.has(c) || rebinding.has(c)));
+}
 /** When a transfer failed: one that failed just before its connection's close event is paused instead */
 const failedAt = new Map<string, number>();
 /** A socket error may reach a transfer this long before the connection's close event */
@@ -196,6 +204,8 @@ async function run(t: Transfer): Promise<void> {
     }
     cancelRequested.delete(t.id);
     pauseRequested.delete(t.id);
+    // A pause that completed after its connection was already rebound (manual reconnect) resumes here
+    if (canAutoResume(t)) resumeTransfer(t.id);
     pump();
   }
 }
@@ -323,7 +333,7 @@ export function pauseConnTransfers(connId: string): void {
  * On reconnect, moves the old connection's waiting/paused transfers and history to the new connId and resumes the ones the
  * disconnect paused (ones the user paused stay paused). A server-to-server copy resumes only once both of its
  * connections are back, and nothing resumes if the new connection drops while the backend rebind is in flight.
- * shortcut: a transfer whose pause is still pending here stays paused (Resume all); upgrade if that race shows up.
+ * A transfer whose pause is still pending here resumes from run() once the pause completes.
  */
 export function rebindConnTransfers(oldConnId: string, newConnId: string): void {
   deadConns.delete(oldConnId);
@@ -336,12 +346,12 @@ export function rebindConnTransfers(oldConnId: string, newConnId: string): void 
     if (entry.connId === oldConnId) entry.connId = newConnId;
   }
   // Remote .part state is keyed by connection: resume only once the backend has moved it (else the upload restarts at 0).
+  rebinding.add(newConnId);
   void Promise.resolve(api.transferRebindConn?.(oldConnId, newConnId))
     .catch(() => {})
     .then(() => {
-      for (const t of transfers)
-        if (usesConn(t, newConnId) && t.status === "paused" && autoPaused.has(t.id) &&
-          !deadConns.has(t.connId) && !(t.dstConnId && deadConns.has(t.dstConnId))) resumeTransfer(t.id);
+      rebinding.delete(newConnId);
+      for (const t of transfers) if (usesConn(t, newConnId) && canAutoResume(t)) resumeTransfer(t.id);
     });
 }
 
