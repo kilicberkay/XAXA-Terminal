@@ -386,6 +386,8 @@ export const api = {
   /** true: closing the window / tray Quit emits quit-requested instead of quitting */
   setQuitConfirm: (enabled: boolean) => invoke<void>("set_quit_confirm", { enabled }),
   appQuit: () => invoke<void>("app_quit"),
+  /** Shows, restores and focuses the main window (e.g. hidden in the tray) */
+  appShow: () => invoke<void>("app_show"),
 
   // Profiles and secrets (in the vault)
   profilesList: () => invoke<Profile[]>("profiles_list"),

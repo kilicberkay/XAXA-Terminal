@@ -60,6 +60,7 @@ const cases: Case[] = [
   ["setStartMinimized", [true], "set_start_minimized", { enabled: true }],
   ["setQuitConfirm", [true], "set_quit_confirm", { enabled: true }],
   ["appQuit", [], "app_quit", {}],
+  ["appShow", [], "app_show", {}],
   ["profilesList", [], "profiles_list", {}],
   ["profileSave", [profile], "profile_save", { profile }],
   ["profileDelete", ["p1"], "profile_delete", { id: "p1" }],
