@@ -27,7 +27,7 @@ export class Terminal {
   search?: SearchAddon;
   /** Seçili metin (boş: seçim yok) */
   selection = "";
-  modes = { bracketedPasteMode: false };
+  modes = { bracketedPasteMode: false, mouseTrackingMode: "none" };
   /** Son pressCtrlShift olayı */
   lastKey?: KeyboardEvent;
   private keyHandler?: (e: KeyboardEvent) => boolean;
@@ -120,8 +120,6 @@ export class Terminal {
   key(e: KeyboardEvent): boolean {
     return this.keyHandler!(e);
   }
-  /** Fare izleme kipi (fare destekli programlar açar) */
-  modes = { mouseTrackingMode: "none" };
   clearCount = 0;
   resetCount = 0;
   selectAll(): void {}
