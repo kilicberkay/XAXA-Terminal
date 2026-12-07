@@ -33,6 +33,11 @@ use crate::types::{CmdResult, EntryKind, FileEntry};
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 const OP_TIMEOUT: Duration = Duration::from_secs(30);
 const QUIT_TIMEOUT: Duration = Duration::from_secs(5);
+/// NOOP interval on the idle browsing session: well below the idle timeouts of IIS (120 s) and vsftpd (300 s).
+#[cfg(not(test))]
+const KEEPALIVE: Duration = Duration::from_secs(60);
+#[cfg(test)]
+const KEEPALIVE: Duration = Duration::from_secs(2);
 const FTP_TIMEOUT: &str = "err.sftp.timeout";
 const FTP_CLOSED: &str = "err.ftp.notFound";
 const CANCELLED: &str = "err.sftp.cancelled";
@@ -52,6 +57,24 @@ fn ends_session(error: &str) -> bool {
         )
 }
 
+/// Whether the server dropped the control connection (421, reset, EOF): logging in again can fix it.
+fn server_closed(error: &str) -> bool {
+    error == FTP_CLOSED || error.split('|').next() == Some(FTP_LOST)
+}
+
+/// NOOP with a short timeout; any reply (even an error) means the control connection is alive.
+async fn noop(session: &mut FtpSession) -> CmdResult<()> {
+    tokio::time::timeout(QUIT_TIMEOUT, async {
+        match &mut session.stream {
+            FtpStream::Plain(s) => s.noop().await,
+            FtpStream::Tls(s) => s.noop().await,
+        }
+        .map_err(ftp_err)
+    })
+    .await
+    .unwrap_or_else(|_| Err(FTP_TIMEOUT.into()))
+}
+
 /// If the passive data connection could not be established (usually a server firewall blocks passive ports) and the control
 /// connection answers NOOP, switches the session to active mode: FileZilla's "transfer mode fallback".
 /// Servers where passive mode works never take this path.
@@ -59,14 +82,7 @@ async fn fall_back_to_active(session: &mut FtpSession, active: &AtomicBool, erro
     if active.load(Ordering::Relaxed) || error.split('|').next() != Some(FTP_DATA_UNREACHABLE) {
         return false;
     }
-    let alive = tokio::time::timeout(QUIT_TIMEOUT, async {
-        match &mut session.stream {
-            FtpStream::Plain(s) => s.noop().await,
-            FtpStream::Tls(s) => s.noop().await,
-        }
-    })
-    .await;
-    if !matches!(alive, Ok(Ok(()))) {
+    if noop(session).await.is_err() {
         return false;
     }
     session.set_active();
@@ -156,6 +172,15 @@ struct FtpParams {
 }
 
 impl FtpConnection {
+    /// Logs in again with the stored details, in the mode the connection switched to.
+    async fn reopen(&self) -> CmdResult<FtpSession> {
+        let mut session = open_session(&self.params).await?;
+        if self.active.load(Ordering::Relaxed) {
+            session.set_active();
+        }
+        Ok(session)
+    }
+
     /// Stops the main session and running transfers.
     fn shutdown(&self) {
         self.closed.send_replace(true);
@@ -171,6 +196,37 @@ struct JobGuard<'a>(&'a FtpConnection, &'a str);
 impl Drop for JobGuard<'_> {
     fn drop(&mut self) {
         self.0.jobs.lock().unwrap().remove(self.1);
+    }
+}
+
+/// Sends NOOP on the idle browsing session so the server's idle timeout does not fire. A session the server dropped
+/// anyway is reopened; the connection ends only if that fails.
+async fn keep_alive(conn_id: String, connection: Arc<FtpConnection>) {
+    let mut closed = connection.closed.subscribe();
+    loop {
+        tokio::select! {
+            _ = wait_ftp_close(&mut closed) => return,
+            _ = tokio::time::sleep(KEEPALIVE) => {}
+        }
+        // Never interleave with a running command (it keeps the session busy anyway).
+        let Ok(mut session) = connection.session.try_lock() else {
+            continue;
+        };
+        let Err(error) = noop(&mut session).await else {
+            continue;
+        };
+        if !ends_session(&error) {
+            continue;
+        }
+        match ftp_step(&connection.closed, connection.reopen()).await {
+            Ok(fresh) => *session = fresh,
+            Err(_) => {
+                drop(session);
+                let state = connection.app.state::<FtpState>();
+                state.end(&conn_id, &connection, &error);
+                return;
+            }
+        }
     }
 }
 
@@ -214,21 +270,34 @@ impl FtpState {
         {
             result = make()(&mut session, &connection.closed).await;
         }
+        // The server dropped the (usually idle) control connection: log in again and repeat the command once.
+        if result.as_ref().is_err_and(|e| server_closed(e))
+            && !*connection.closed.borrow()
+            && let Ok(fresh) = ftp_step(&connection.closed, connection.reopen()).await
+        {
+            *session = fresh;
+            result = make()(&mut session, &connection.closed).await;
+        }
         if *connection.closed.borrow() || result.as_ref().is_err_and(|e| ends_session(e)) {
             // Do not leave a half-read control reply for the next command.
-            connection.shutdown();
-            let removed = self.sessions.lock().unwrap().remove(conn_id).is_some();
-            if removed {
-                let reason = match &result {
-                    Err(e) if ends_session(e) => e.as_str(),
-                    _ => FTP_CLOSED,
-                };
-                let _ = connection
-                    .app
-                    .emit("ftp-closed", FtpClosed { conn_id, reason });
-            }
+            let reason = match &result {
+                Err(e) if ends_session(e) => e.as_str(),
+                _ => FTP_CLOSED,
+            };
+            self.end(conn_id, &connection, reason);
         }
         result
+    }
+
+    /// Closes the connection and tells the UI (once).
+    fn end(&self, conn_id: &str, connection: &FtpConnection, reason: &str) {
+        connection.shutdown();
+        let removed = self.sessions.lock().unwrap().remove(conn_id).is_some();
+        if removed {
+            let _ = connection
+                .app
+                .emit("ftp-closed", FtpClosed { conn_id, reason });
+        }
     }
 
     /// `make` rebuilds the operation on every attempt (if it switches to active mode, the operation is repeated once).
@@ -303,12 +372,14 @@ impl FtpState {
             slot = connection.transfer.lock() => slot,
         };
         let result = async {
+            // The server may have dropped the idle transfer connection: check it before reuse.
+            if let Some(session) = slot.as_mut()
+                && noop(session).await.is_err_and(|e| ends_session(&e))
+            {
+                *slot = None;
+            }
             if slot.is_none() {
-                let mut session = ftp_step(&cancel, open_session(&connection.params)).await?;
-                if connection.active.load(Ordering::Relaxed) {
-                    session.set_active();
-                }
-                *slot = Some(session);
+                *slot = Some(ftp_step(&cancel, connection.reopen()).await?);
             }
             let Some(session) = slot.as_mut() else {
                 return Err(FTP_CLOSED.into());
@@ -1606,18 +1677,21 @@ pub async fn ftp_connect(
     }
 
     let conn_id = Uuid::new_v4().to_string();
-    state.sessions.lock().unwrap().insert(
-        conn_id.clone(),
-        Arc::new(FtpConnection {
-            app,
-            session: AsyncMutex::new(session),
-            closed: watch::channel(false).0,
-            params,
-            transfer: AsyncMutex::new(None),
-            jobs: StdMutex::default(),
-            active: AtomicBool::new(false),
-        }),
-    );
+    let connection = Arc::new(FtpConnection {
+        app,
+        session: AsyncMutex::new(session),
+        closed: watch::channel(false).0,
+        params,
+        transfer: AsyncMutex::new(None),
+        jobs: StdMutex::default(),
+        active: AtomicBool::new(false),
+    });
+    state
+        .sessions
+        .lock()
+        .unwrap()
+        .insert(conn_id.clone(), connection.clone());
+    tokio::spawn(keep_alive(conn_id.clone(), connection));
     Ok(conn_id)
 }
 

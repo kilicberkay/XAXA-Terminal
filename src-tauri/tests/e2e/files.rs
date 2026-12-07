@@ -136,7 +136,9 @@ async fn ftp_falls_back_to_active_when_passive_port_is_blocked() {
     let cmds = seen.lock().unwrap().clone();
     let count = |c: &str| cmds.iter().filter(|x| *x == c).count();
     assert_eq!(count("PASV"), 1, "{cmds:?}");
-    assert_eq!(count("NOOP"), 1, "{cmds:?}");
+    // The liveness check before switching: PASV, NOOP, PORT (keep-alive NOOPs may follow later).
+    let pasv = cmds.iter().position(|c| c == "PASV").unwrap();
+    assert_eq!(cmds[pasv + 1..pasv + 3], ["NOOP", "PORT"], "{cmds:?}");
     assert_eq!(count("PORT"), 2, "{cmds:?}");
     ftp::ftp_disconnect(app().state(), conn).await.unwrap();
 }
@@ -603,6 +605,66 @@ async fn ftp_lists_dotfiles_with_mlsd_or_list_a() {
         }
         ftp::ftp_disconnect(app().state(), conn).await.unwrap();
     }
+}
+
+/// The server drops idle connections with 421 (vsftpd idle_session_timeout): the next browse command and the next
+/// transfer log in again and succeed, and the tab stays connected.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
+async fn ftp_reconnects_after_idle_timeout() {
+    let fs = mem_tree(&[("/", None), ("/a.txt", Some(b"A"))]);
+    let server = mem_ftp_server(fs, false).await;
+    let conn = mem_connect(&server).await;
+    let dir = tempfile::tempdir().unwrap();
+    let download = |n: u32| {
+        ftp::ftp_download(
+            app().clone(),
+            app().state(),
+            conn.clone(),
+            "/a.txt".into(),
+            dir.path()
+                .join(format!("a{n}.txt"))
+                .to_string_lossy()
+                .into(),
+            format!("ftp-idle-{n}"),
+            None,
+        )
+    };
+    tokio::time::timeout(WAIT, download(1))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(server.count("USER"), 2, "browse and transfer connections");
+
+    server.generation.fetch_add(1, Ordering::SeqCst);
+    assert_eq!(ftp_names(&conn, "/").await, ["a.txt"]);
+    tokio::time::timeout(WAIT, download(2))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(std::fs::read(dir.path().join("a2.txt")).unwrap(), b"A");
+    assert_eq!(server.count("USER"), 4, "both connections logged in again");
+    assert_eq!(
+        ftp::ftp_home(app().state(), conn.clone()).await,
+        Ok("/".into())
+    );
+    ftp::ftp_disconnect(app().state(), conn).await.unwrap();
+}
+
+/// The idle browsing session gets NOOPs; when the server drops it anyway, the keep-alive logs in again by itself.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
+async fn ftp_keepalive_noop_and_silent_reconnect() {
+    let fs = mem_tree(&[("/", None), ("/a.txt", Some(b"A"))]);
+    let server = mem_ftp_server(fs, false).await;
+    let conn = mem_connect(&server).await;
+    wait_until("keep-alive NOOP", || server.count("NOOP") > 0).await;
+    assert_eq!(server.count("USER"), 1);
+
+    server.generation.fetch_add(1, Ordering::SeqCst);
+    wait_until("keep-alive reconnect", || server.count("USER") == 2).await;
+    assert_eq!(ftp_names(&conn, "/").await, ["a.txt"]);
+    ftp::ftp_disconnect(app().state(), conn).await.unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread")]
