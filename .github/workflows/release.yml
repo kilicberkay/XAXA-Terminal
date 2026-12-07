@@ -21,28 +21,28 @@ jobs:
       body: ${{ steps.notes.outputs.body }}
       auto: ${{ steps.notes.outputs.auto }}
     steps:
-      - name: Etiket kontrolü
+      - name: Tag check
         if: github.ref_type != 'tag'
         run: |
-          echo "::error::Elle çalıştırırken 'Use workflow from' listesinden bir v* etiketi seçin."
+          echo "::error::When running manually, pick a v* tag from the 'Use workflow from' list."
           exit 1
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
 
-      - name: Sürüm tutarlılığı
+      - name: Version consistency
         run: |
           VER="${GITHUB_REF_NAME#v}"
           PKG=$(node -p "require('./package.json').version")
           CONF=$(node -p "require('./src-tauri/tauri.conf.json').version")
           CARGO=$(awk -F'"' '/^version = / { print $2; exit }' src-tauri/Cargo.toml)
           if [[ "$VER" != "$PKG" || "$VER" != "$CONF" || "$VER" != "$CARGO" ]]; then
-            echo "::error::Sürüm uyumsuzluğu: tag=$VER package.json=$PKG tauri.conf.json=$CONF Cargo.toml=$CARGO"
+            echo "::error::Version mismatch: tag=$VER package.json=$PKG tauri.conf.json=$CONF Cargo.toml=$CARGO"
             exit 1
           fi
 
-      - name: Linux bağımlılıkları
+      - name: Linux dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends build-essential pkg-config libwebkit2gtk-4.1-dev libssl-dev libxdo-dev libayatana-appindicator3-dev librsvg2-dev
@@ -73,14 +73,14 @@ jobs:
           manifest-path: src-tauri/Cargo.toml
           arguments: --config src-tauri/deny.toml
 
-      - name: Rust kalite kapısı
+      - name: Rust quality gate
         working-directory: src-tauri
         run: |
           cargo fmt --check
           cargo clippy --all-targets -- -D warnings
           cargo test --lib
 
-      - name: Sürüm notlarını çıkar
+      - name: Extract release notes
         id: notes
         shell: bash
         run: |
@@ -132,7 +132,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Linux bağımlılıkları
+      - name: Linux dependencies
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
@@ -157,54 +157,53 @@ jobs:
       - uses: tauri-apps/tauri-action@1deb371b0cd8bd54025b384f1cd735e725c4060f # v1.0.0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          # Güncelleme paketlerini (.sig) imzalar; ortak anahtar tauri.conf.json > plugins.updater.pubkey
+          # Signs the update bundles (.sig); public key is in tauri.conf.json > plugins.updater.pubkey
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
           tagName: ${{ github.ref_name }}
           releaseName: XAXA Terminal ${{ github.ref_name }}
           releaseBody: |
-            Gizlilik odaklı SSH, SFTP ve yerel terminal istemcisi. Paketler işletim sistemi tarafından imzalı değildir; uygulama içi güncellemeler XAXA anahtarıyla imzalıdır.
             Privacy-first SSH, SFTP and local terminal client. Packages are not OS code-signed; in-app updates are signed with the XAXA updater key.
 
-            Kurulum / Installation: https://github.com/${{ github.repository }}#installation
+            Installation: https://github.com/${{ github.repository }}#installation
 
             ${{ needs.preflight.outputs.body }}
           generateReleaseNotes: ${{ needs.preflight.outputs.auto == 'true' }}
-          # latest.json taslak yayımlanınca releases/latest altında erişilebilir olur; o zamana kadar uygulamalar eski sürümü görür.
+          # latest.json becomes reachable under releases/latest once the draft is published; until then apps see the old version.
           releaseDraft: true
           uploadUpdaterJson: true
           prerelease: ${{ contains(github.ref_name, '-') }}
           args: ${{ matrix.args }}
 
-      - name: Windows kurulumunu doğrula
+      - name: Verify Windows installer
         if: runner.os == 'Windows'
         timeout-minutes: 5
         shell: pwsh
         run: |
           $targetDir = if ('${{ matrix.args }}') { "src-tauri/target/${{ matrix.target }}/release" } else { 'src-tauri/target/release' }
           $installers = @(Get-ChildItem "$targetDir/bundle/nsis" -Filter '*-setup.exe' -File)
-          if ($installers.Count -ne 1) { throw 'Tam olarak bir NSIS kurulum paketi bekleniyor.' }
+          if ($installers.Count -ne 1) { throw 'Expected exactly one NSIS installer.' }
 
-          $installDir = Join-Path $env:RUNNER_TEMP 'xaxa-kurulum-testi'
+          $installDir = Join-Path $env:RUNNER_TEMP 'xaxa-install-test'
           $process = Start-Process -FilePath $installers[0].FullName -ArgumentList '/S', "/D=$installDir" -Wait -PassThru
-          if ($process.ExitCode -ne 0) { throw "NSIS kurulumu başarısız oldu ($($process.ExitCode))." }
+          if ($process.ExitCode -ne 0) { throw "NSIS install failed ($($process.ExitCode))." }
 
-          # Tauri NSIS paketlerken ikiliye yerinde "nsis" paket türünü yamayıp sonra geri alır;
-          # bu nedenle SHA-256 farklı ama dosya boyutu ve ürün sürümü birebir aynı olmalıdır.
+          # While bundling NSIS, Tauri patches the "nsis" bundle type into the binary in place and then reverts it;
+          # so the SHA-256 differs, but file size and product version must match exactly.
           $installed = Get-Item -LiteralPath (Join-Path $installDir 'xaxa-terminal.exe')
           $built = Get-Item -LiteralPath "$targetDir/xaxa-terminal.exe"
-          if ($installed.Length -ne $built.Length) { throw "Kurulan uygulama boyutu eşleşmiyor ($($installed.Length) != $($built.Length))." }
-          if ($installed.VersionInfo.ProductVersion -ne $built.VersionInfo.ProductVersion) { throw 'Kurulan uygulama sürümü eşleşmiyor.' }
-          # Yerel terminallerde fare girdisi için exe yanında ConPTY gerekir (tauri.windows.conf.json)
+          if ($installed.Length -ne $built.Length) { throw "Installed app size does not match ($($installed.Length) != $($built.Length))." }
+          if ($installed.VersionInfo.ProductVersion -ne $built.VersionInfo.ProductVersion) { throw 'Installed app version does not match.' }
+          # Mouse input in local terminals needs ConPTY next to the exe (tauri.windows.conf.json)
           foreach ($f in 'conpty.dll', 'OpenConsole.exe') {
-            if (-not (Test-Path -LiteralPath (Join-Path $installDir $f))) { throw "$f kuruluma eklenmemiş." }
+            if (-not (Test-Path -LiteralPath (Join-Path $installDir $f))) { throw "$f is missing from the install." }
           }
 
   arch:
     name: Arch PKGBUILD
     needs: build
-    # Ön sürümler (v1.0.0-rc.1) için PKGBUILD üretilmez; render.sh yalnızca kararlı sürüm kabul eder.
+    # No PKGBUILD for pre-releases (v1.0.0-rc.1); render.sh accepts stable versions only.
     if: ${{ !contains(github.ref_name, '-') }}
     runs-on: ubuntu-22.04
     permissions:
@@ -215,19 +214,19 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: .deb indir
+      - name: Download .deb
         run: gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern '*_amd64.deb' --dir "$RUNNER_TEMP/deb"
 
-      - name: PKGBUILD ve .SRCINFO üret
+      - name: Generate PKGBUILD and .SRCINFO
         run: |
           shopt -s nullglob
           debs=("$RUNNER_TEMP"/deb/*_amd64.deb)
-          (( ${#debs[@]} == 1 )) || { echo "Tam olarak bir *_amd64.deb bekleniyor, bulunan: ${#debs[@]}" >&2; exit 1; }
+          (( ${#debs[@]} == 1 )) || { echo "Expected exactly one *_amd64.deb, found: ${#debs[@]}" >&2; exit 1; }
           deb="${debs[0]}"
           bash packaging/arch/render.sh "${TAG#v}" "$deb" LICENSE "$RUNNER_TEMP/arch"
 
-      # GitHub nokta ile başlayan varlık adlarını değiştirdiği için .SRCINFO "SRCINFO" adıyla yüklenir.
-      - name: Sürüme yükle
+      # GitHub renames assets that start with a dot, so .SRCINFO is uploaded as "SRCINFO".
+      - name: Upload to release
         run: |
           cp "$RUNNER_TEMP/arch/.SRCINFO" "$RUNNER_TEMP/arch/SRCINFO"
           gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber "$RUNNER_TEMP/arch/PKGBUILD" "$RUNNER_TEMP/arch/SRCINFO"
@@ -235,7 +234,7 @@ jobs:
   finalize:
     name: Checksums & Provenance
     needs: [build, arch]
-    # arch ön sürümlerde atlanır; yine de build başarılıysa çalışmalı.
+    # arch is skipped for pre-releases; still run when build succeeded.
     if: ${{ !cancelled() && needs.build.result == 'success' && contains(fromJSON('["success","skipped"]'), needs.arch.result) }}
     runs-on: ubuntu-latest
     permissions:
@@ -246,10 +245,10 @@ jobs:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       TAG: ${{ github.ref_name }}
     steps:
-      - name: Sürüm varlıklarını indir
+      - name: Download release assets
         run: gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/assets"
 
-      - name: SHA256SUMS.txt üret ve yükle
+      - name: Generate and upload SHA256SUMS.txt
         working-directory: ${{ runner.temp }}/assets
         run: |
           rm -f SHA256SUMS.txt
