@@ -44,6 +44,7 @@
   "err.ftp.chmodUnsupported": "Сервер не поддерживает изменение прав (SITE CHMOD)",
   "err.ftp.connect": "Не удалось подключиться по FTP: {error}",
   "err.ftp.connectionLost": "FTP-соединение потеряно: {error}",
+  "err.ftp.dataUnreachable": "Не удалось установить FTP-соединение для данных: {error}",
   "err.ftp.error": "Ошибка FTP: {error}",
   "err.ftp.invalidProtocol": "Недопустимый протокол FTP",
   "err.ftp.notFound": "FTP-подключение не найдено",
