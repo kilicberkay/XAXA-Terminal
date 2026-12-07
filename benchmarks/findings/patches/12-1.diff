@@ -4,10 +4,10 @@
      };
  
      loop {
--        // xterm geride kaldıysa kanal okunmaz: russh penceresi dolar, sunucu göndermeyi keser.
+-        // If xterm lags behind, the channel is not read: the russh window fills and the server stops sending.
 -        flow.wait().await;
-+        // Bekleme yok: russh pencereyi alırken ayarlar ve bağlantı döngüsü bu kanala gönderirken bekler;
-+        // okuyucu durursa aynı bağlantıdaki SFTP, tünel ve diğer kabuklar da durur. Sayaç yalnız bilgi amaçlı.
++        // No waiting: russh adjusts the window on receive and the connection loop waits while sending to this channel;
++        // if the reader stops, SFTP, tunnels and other shells on the same connection stop too. The counter is informational only.
          tokio::select! {
              biased;
              msg = async {
@@ -35,17 +35,17 @@
 -        self.notify.notify_waiters();
      }
  
-     /// İş parçacığı okuyucuları için (yerel PTY).
+     /// For thread readers (local PTY).
 @@ -75,21 +72,6 @@
              u = self.cv.wait_timeout(u, left).unwrap().0;
          }
      }
 -
--    /// Async okuyucular için (SSH).
+-    /// For async readers (SSH).
 -    pub async fn wait(&self) {
 -        let deadline = tokio::time::Instant::now() + FLOW_STALL;
 -        loop {
--            // notified() kontrolden önce oluşturulur: arada gelen onay kaçmaz.
+-            // notified() is created before the check: an acknowledgment arriving in between is not missed.
 -            let notified = self.notify.notified();
 -            if !self.over(*self.unacked.lock().unwrap()) {
 -                return;
@@ -67,7 +67,7 @@
 -        let flow = Flow::default();
 -        flow.sent(FLOW_HIGH + 1);
 -        let t = tokio::time::Instant::now();
--        flow.wait().await; // onay gelmezse FLOW_STALL sonra devam eder
+-        flow.wait().await; // continues after FLOW_STALL if no acknowledgment arrives
 -        assert_eq!(t.elapsed(), FLOW_STALL);
 -
 -        let flow = Arc::new(Flow::default());

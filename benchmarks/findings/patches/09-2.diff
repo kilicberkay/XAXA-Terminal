@@ -16,7 +16,7 @@ index 187cf12..72c44ed 100644
 -      raw.startsWith("err.ftp.notText|") ||
 -      raw.startsWith("err.ftp.tooBig|")
 -    );
-+    // Yerel, SFTP ve FTP okumaları aynı err.sftp.* anahtarlarını döndürür (fs_local.rs, sftp.rs, ftp.rs)
++    // Local, SFTP and FTP reads return the same err.sftp.* keys (fs_local.rs, sftp.rs, ftp.rs)
 +    const key = raw.split("|", 1)[0];
 +    return key === "err.sftp.notText" || key === "err.sftp.tooBig";
    }
@@ -31,7 +31,7 @@ index 575a328..9867c5d 100644
      expect(dialog().open).toBe(false);
    });
 +
-+  it.each(['err.sftp.tooBig|{"max":5}', "err.sftp.notTextX"])("parametreli anahtar kurtarılabilir, benzer ad değil: %s", async (err) => {
++  it.each(['err.sftp.tooBig|{"max":5}', "err.sftp.notTextX"])("a parameterized key is recoverable, a similar name is not: %s", async (err) => {
 +    mockApi({
 +      sftp_read_text: () => {
 +        throw err;
@@ -39,7 +39,7 @@ index 575a328..9867c5d 100644
 +    });
 +    render(TextEditor, { open: true, connId: "c1", path: PATH });
 +    await flush();
-+    // Kurtarılabilir hata pencereyi açık bırakır; diğerleri bildirimle kapatır
++    // A recoverable error leaves the dialog open; others close it with a notification
 +    expect(dialog().open).toBe(err.startsWith("err.sftp.tooBig"));
 +  });
  });

@@ -6,7 +6,7 @@ index 7e02947..38f8ca1 100644
      let log_id = id.clone();
      let reader_handle = handle.clone();
      let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
-+    // PTY okumaları çoğu zaman satır boyundadır; her biri ayrı IPC mesajı olmasın diye ayrı iş parçacığında birleştirilir.
++    // PTY reads are usually line-sized; they are coalesced on a separate thread so that each one is not its own IPC message.
 +    let (chunk_tx, chunk_rx) = std::sync::mpsc::sync_channel::<Vec<u8>>(256);
      std::thread::spawn(move || {
          let mut buf = vec![0u8; 64 * 1024];
@@ -19,7 +19,7 @@ index 7e02947..38f8ca1 100644
 -                        .send(InvokeResponseBody::Raw(buf[..n].to_vec()))
 -                        .is_err()
 -                    {
--                        // Webview kanalı kapandı: kabuk sahipsiz çalışmasın; waiter `finished` çağırır.
+-                        // Webview channel closed: do not leave the shell running orphaned; the waiter calls `finished`.
 -                        reader_handle.close();
 +                    if chunk_tx.send(buf[..n].to_vec()).is_err() {
                          break;
@@ -32,7 +32,7 @@ index 7e02947..38f8ca1 100644
 +        term::forward_coalesced(chunk_rx, |chunk| {
 +            crate::session_log::tee(&log_id, &chunk);
 +            if on_data.send(InvokeResponseBody::Raw(chunk)).is_err() {
-+                // Webview kanalı kapandı: kabuk sahipsiz çalışmasın; waiter `finished` çağırır.
++                // Webview channel closed: do not leave the shell running orphaned; the waiter calls `finished`.
 +                reader_handle.close();
 +                return false;
 +            }
@@ -56,7 +56,7 @@ index c770c14..aab9f48 100644
      let mut code = None;
      let mut buf = Vec::with_capacity(FLUSH_MAX_BYTES);
      let mut flush_timer: Option<std::pin::Pin<Box<tokio::time::Sleep>>> = None;
-+    // Boştayken gelen ilk parça (tuş yankısı) beklemeden gider; yalnız akış sürerken birleştirilir.
++    // The first chunk that arrives while idle (key echo) is sent without waiting; chunks are coalesced only while a stream is running.
 +    let mut last_flush: Option<tokio::time::Instant> = None;
  
      let flush = |buf: &mut Vec<u8>| -> bool {
@@ -94,8 +94,8 @@ index 0b10ce8..a979caa 100644
 --- a/src-tauri/src/term.rs
 +++ b/src-tauri/src/term.rs
 @@ -1,7 +1,9 @@
- //! Yerel ve SSH terminallerinin ortak kayıt defteri. Uygulayıcılar `TermHandle`'ı gerçekler,
- //! `Terminals::insert` ile kaydeder ve süreç/kanal bittiğinde `finished` çağırır.
+ //! Shared registry of local and SSH terminals. Implementors implement `TermHandle`,
+ //! register it with `Terminals::insert` and call `finished` when the process/channel ends.
  use std::collections::HashMap;
 +use std::sync::mpsc::{Receiver, RecvTimeoutError};
  use std::sync::{Arc, Mutex};
@@ -107,13 +107,13 @@ index 0b10ce8..a979caa 100644
      }
  }
  
-+/// Çıktı birleştirme: her IPC mesajı ana iş parçacığında bir `eval` (1 KiB üstünde ek bir fetch) demektir.
++/// Output coalescing: every IPC message means an `eval` on the main thread (plus an extra fetch above 1 KiB).
 +pub const FLUSH_INTERVAL: Duration = Duration::from_millis(8);
 +pub const FLUSH_MAX_BYTES: usize = 64 * 1024;
 +
-+/// Okuyucu iş parçacığının parçalarını birleştirip `send` ile iletir: boştayken gelen parça hemen gider
-+/// (yankı gecikmesi eklenmez), akış sürerken en çok `FLUSH_INTERVAL`'de veya `FLUSH_MAX_BYTES`'ta bir mesaj.
-+/// `send` false dönerse ya da kanal kapanıp kalan veri gönderilince döner.
++/// Coalesces the reader thread's chunks and forwards them with `send`: a chunk that arrives while idle goes out immediately
++/// (no echo delay is added); while a stream runs, at most one message per `FLUSH_INTERVAL` or `FLUSH_MAX_BYTES`.
++/// Returns when `send` returns false, or when the channel closes and the remaining data has been sent.
 +pub fn forward_coalesced(rx: Receiver<Vec<u8>>, mut send: impl FnMut(Vec<u8>) -> bool) {
 +    let mut buf: Vec<u8> = Vec::new();
 +    let mut last: Option<Instant> = None;
@@ -169,21 +169,21 @@ index 0b10ce8..a979caa 100644
 +                true
 +            })
 +        });
-+        // Boştayken tek parça bekletilmeden gider.
++        // A single chunk goes out without waiting while idle.
 +        let t0 = Instant::now();
 +        tx.send(b"a".to_vec()).unwrap();
 +        while got.lock().unwrap().is_empty() {
 +            std::thread::yield_now();
 +        }
 +        assert!(got.lock().unwrap()[0].0 - t0 < FLUSH_INTERVAL);
-+        // Ardışık küçük parçalar az sayıda mesajda, sırası ve içeriği korunarak birleşir.
++        // Consecutive small chunks merge into few messages, preserving order and content.
 +        let mut want = b"a".to_vec();
 +        for i in 0..1000u32 {
 +            let c = i.to_le_bytes().to_vec();
 +            want.extend_from_slice(&c);
 +            tx.send(c).unwrap();
 +        }
-+        // FLUSH_MAX_BYTES'a ulaşan tampon beklemeden gönderilir.
++        // A buffer that reaches FLUSH_MAX_BYTES is sent without waiting.
 +        let big = vec![7u8; FLUSH_MAX_BYTES * 2];
 +        want.extend_from_slice(&big);
 +        tx.send(big).unwrap();
@@ -193,7 +193,7 @@ index 0b10ce8..a979caa 100644
 +        let all: Vec<u8> = got.iter().flat_map(|(_, b)| b.clone()).collect();
 +        assert_eq!(all, want);
 +        assert!(got.len() < 20, "{} mesaj", got.len());
-+        // Gönderim başarısızsa kalan parçalar okunmadan döner.
++        // If sending fails, it returns without reading the remaining chunks.
 +        let (tx, rx) = std::sync::mpsc::sync_channel::<Vec<u8>>(4);
 +        tx.send(b"x".to_vec()).unwrap();
 +        let mut calls = 0;

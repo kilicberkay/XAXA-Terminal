@@ -527,7 +527,7 @@ index 9294e75..cc69a1d 100644
  
 -  const tr = (key: string, fallback: string) => (has(key) ? t(key) : fallback);
 -
-   // Etiketler çeviri anahtarı olarak saklanır; t() şablonda çağrılır (dil değişince güncellenir)
+   // Labels are stored as translation keys; t() is called in the template (updates when the language changes)
    const THEMES: Theme[] = ["light", "dark", "system"];
    const CURSORS: CursorStyle[] = ["block", "bar", "underline"];
 @@ -59,15 +57,6 @@
@@ -1173,7 +1173,7 @@ index f57abb9..c298fb0 100644
    import { settings, ui, type TerminalScheme } from "../lib/settings.svelte";
    import { parseOsc7 } from "../lib/shell";
 -  import { has, isRtl, t } from "../lib/i18n.svelte";
-+  // tr: terminal kurulumunda yerel `t` değişkeni xterm örneğidir; çeviri oradan tr ile çağrılır
++  // tr: in the terminal setup the local `t` variable is the xterm instance; translation is called from there via tr
 +  import { isRtl, t, t as tr } from "../lib/i18n.svelte";
    import { errorText, toast } from "../lib/toast.svelte";
    import ContextMenu, { type MenuItem } from "./ContextMenu.svelte";
@@ -1598,21 +1598,21 @@ index 74f41eb..ec2f4e9 100644
 --- a/src/lib/i18n.svelte.ts
 +++ b/src/lib/i18n.svelte.ts
 @@ -53,10 +53,6 @@ function getPluralRules(loc: Locale): Intl.PluralRules {
- /** Anahtar sözlükte var mı (etkin dil ya da İngilizce) */
+ /** Does the key exist in the dictionary (active language or English) */
  export const has = (key: string): boolean => lookup(key) !== undefined;
  
--/** Çeviri yoksa güvenli yedek metin döner. */
+-/** Returns a safe fallback text if there is no translation. */
 -export const tFallback = (key: string, fallback: string, params?: Params): string =>
 -  has(key) ? t(key, params) : fallback;
 -
  /**
-  * Çeviri: `{ad}` yer tutucuları params ile doldurulur. Değer çoğul nesnesiyse params.count ile biçim seçilir.
-  * Bilinmeyen anahtar olduğu gibi döner (eksik çeviri ekranda görünür, test yakalar).
+  * Translation: `{name}` placeholders are filled from params. If the value is a plural object, the form is chosen with params.count.
+  * An unknown key is returned as is (a missing translation is visible on screen and tests catch it).
 diff --git a/src/lib/i18n.test.ts b/src/lib/i18n.test.ts
 index 804af20..46fffc9 100644
 --- a/src/lib/i18n.test.ts
 +++ b/src/lib/i18n.test.ts
-@@ -118,7 +118,7 @@ describe("sözlük bütünlüğü", () => {
+@@ -118,7 +118,7 @@ describe("dictionary integrity", () => {
        query: "?raw",
        import: "default",
      });
