@@ -1,38 +1,38 @@
-# Bağımlılık denetimi (0.9.1)
+# Dependency audit (0.9.1)
 
-Ayrıntılar: [`benchmarks/findings/10-deps.md`](../../benchmarks/findings/10-deps.md). `cargo-audit` ve `cargo-deny` makinede kurulu değildi; Cargo.lock elle tarandı. CI'daki `cargo-deny` görevi sürüyor.
+Details: [`benchmarks/findings/10-deps.md`](../../benchmarks/findings/10-deps.md). `cargo-audit` and `cargo-deny` were not installed on the machine; Cargo.lock was scanned by hand. The `cargo-deny` job in CI is still in place.
 
-## Sayılar
+## Numbers
 
-| Ölçü | v0.9.0 | 0.9.1 |
+| Metric | v0.9.0 | 0.9.1 |
 | --- | --- | --- |
-| Rust doğrudan bağımlılık | 27 | 27 |
-| Benzersiz crate (Linux, normal kenarlar) | 447 | 447 |
-| Çoklu sürümlü crate (`cargo tree -d`) | ~35 | ~35 |
-| npm üretim / geliştirme bağımlılığı | 12 / 13 | 12 / 13 |
-| `cargo check --all-targets`, temiz | 1 dk 06 sn | ölçülmedi (bağımlılık değişmedi) |
-| `cargo check`, artımlı | 0,7 sn | — |
-| `npm run check` / `npm test` | 3,2 sn / 11–16 sn | ~3,5 sn / 14 sn (1 312 test) |
-| npm audit | 0 bildirim (Codex) | bağımlılık değişmedi |
+| Direct Rust dependencies | 27 | 27 |
+| Unique crates (Linux, normal edges) | 447 | 447 |
+| Crates with multiple versions (`cargo tree -d`) | ~35 | ~35 |
+| npm production / development dependencies | 12 / 13 | 12 / 13 |
+| `cargo check --all-targets`, clean | 1 min 06 s | not measured (dependencies unchanged) |
+| `cargo check`, incremental | 0.7 s | — |
+| `npm run check` / `npm test` | 3.2 s / 11–16 s | ~3.5 s / 14 s (1,312 tests) |
+| npm audit | 0 advisories (Codex) | dependencies unchanged |
 
-Bağımlılık eklenmedi, kaldırılmadı, sürüm yükseltilmedi. Lock dosyaları değişmedi.
+No dependency was added, removed or upgraded. The lock files did not change.
 
-## Bulgular
+## Findings
 
-1. **Kaldırılabilecek doğrudan Rust bağımlılığı yok.** Hepsi `src/` içinde kullanımla doğrulandı.
-   - `suppaftp` `deprecated` özelliği gerekli: implicit FTPS (`ftp.rs`) bu özelliğe bağlı.
-   - `russh` `flate2` özelliği gerekli: zlib sıkıştırması (`ssh.rs`).
-   - tokio özellikleri ve rustls `tls12` kullanımda.
-2. **npm'de kullanılmayan paket yok.** `selenium-webdriver` yalnız `e2e-ui/` için; paket içine girmiyor. Fontlar değişken ve italiksiz, toplam ~155 KB. Kiril alt kümesi `ru` için gerekli; Vietnamca ve cyrillic-ext atılırsa ~29 KB kazanılır, kozmetik olduğu için yapılmadı.
-3. **Çoklu sürümler** (aes 0.8/0.9, sha2 0.10/0.11, zbus 5/6 …) keyring, tauri eklentileri ve russh'tan geliyor. Yükseltme ayrı bir iş olarak bırakıldı.
-4. **Cargo.lock'ta not edilenler (doğrulanmadı):** `rsa 0.10.0` (eski Marvin danışmanlığı; russh `rsa` özelliği), `ssh-key 0.7.0-rc.12` ve diğer rc kripto crate'leri, `rand 0.8.8`. Danışma durumları cargo-audit olmadan doğrulanamadı; CI'daki `cargo-deny` sonucu esas alınmalı.
-5. **CI (uygulandı):**
-   - Haftalık zamanlanmış koşu yalnız `audit` işini çalıştırıyor.
-   - Rust işleri `frontend` işini beklemiyor.
-   - `frontend` işine 15 dk zaman aşımı eklendi.
-   - Bu değişiklikler CI'da henüz koşmadı; sürüm PR'ında doğrulanacak.
-6. **CI (uygulanmadı):**
-   - `release.yml` `preflight` işi `ci.yml` kapılarını yineliyor ve 4 platform derlemesini bekletiyor. Bilinçli güvenlik ağı olarak bırakıldı.
-   - `ui-e2e.yml`'deki Docker imajı önbelleksiz kuruluyor.
+1. **There is no direct Rust dependency that can be removed.** All were verified as used in `src/`.
+   - The `suppaftp` `deprecated` feature is required: implicit FTPS (`ftp.rs`) depends on it.
+   - The `russh` `flate2` feature is required: zlib compression (`ssh.rs`).
+   - The tokio features and rustls `tls12` are in use.
+2. **There is no unused npm package.** `selenium-webdriver` is only for `e2e-ui/`; it does not go into the bundle. The fonts are variable and non-italic, ~155 KB in total. The Cyrillic subset is needed for `ru`; dropping Vietnamese and cyrillic-ext would save ~29 KB, which was not done because it is cosmetic.
+3. **Multiple versions** (aes 0.8/0.9, sha2 0.10/0.11, zbus 5/6 …) come from keyring, the tauri plugins and russh. Upgrading was left as a separate task.
+4. **Noted in Cargo.lock (not verified):** `rsa 0.10.0` (old Marvin advisory; russh `rsa` feature), `ssh-key 0.7.0-rc.12` and other rc crypto crates, `rand 0.8.8`. Advisory status could not be verified without cargo-audit; the `cargo-deny` result in CI should be the reference.
+5. **CI (applied):**
+   - The weekly scheduled run only runs the `audit` job.
+   - Rust jobs no longer wait for the `frontend` job.
+   - A 15 min timeout was added to the `frontend` job.
+   - These changes have not run in CI yet; they will be verified in the release PR.
+6. **CI (not applied):**
+   - The `release.yml` `preflight` job repeats the `ci.yml` gates and holds up the 4 platform builds. It was kept as a deliberate safety net.
+   - The Docker image in `ui-e2e.yml` is built without a cache.
 
-Kripto, SSH, terminal ayrıştırma ve ağ bağımlılıklarının özel kodla değiştirilmesi önerilmedi.
+Replacing crypto, SSH, terminal parsing and network dependencies with custom code was not recommended.

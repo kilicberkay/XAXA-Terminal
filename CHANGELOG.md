@@ -193,10 +193,10 @@ Full-codebase audit release: verified and fixed findings across the backend, fro
 
 ## [0.3.0]
 
-- SFTP dosya yöneticisinde yerel ve uzak dosyaları yan yana görüntüleyin, sürükleyip bırakın ve aktarım öncesinde kaynak ile hedefi kontrol edin.
-- Klasörleri karşılaştırın, iki panelde eşzamanlı gezinin ve sık kullandığınız konumları yer imlerine ekleyin.
-- Aktarımları duraklatın, sürdürün, yeniden deneyin ve kuyruk sırasını değiştirin. Eşzamanlı aktarım sayısını ve hız sınırlarını ayarlayın.
-- Hedefte aynı adlı bir dosya varsa üzerine yazma, yeni adla kaydetme veya yarım kalan aktarımı sürdürme seçeneklerini kullanın.
-- Dosya silme ve izin değiştirme işlemleri arka planda çalışır.
-- Terminal uygulamanın açık ve koyu temasını izler. Terminal ve sekmeler için sağ tık menüleri eklendi.
-- Windows kurulumunda MSI paketinin yerini NSIS tabanlı `setup.exe` aldı.
+- View local and remote files side by side in the SFTP file manager, drag and drop between them, and check the source and target before a transfer.
+- Compare folders, browse both panes in sync, and bookmark your frequently used locations.
+- Pause, resume and retry transfers, and reorder the queue. Adjust the number of concurrent transfers and the speed limits.
+- If a file with the same name exists at the destination, choose to overwrite it, save under a new name, or resume a partial transfer.
+- File deletion and permission changes run in the background.
+- The terminal follows the app's light and dark theme. Right-click menus were added for the terminal and tabs.
+- On Windows, an NSIS-based `setup.exe` replaced the MSI package in the installer.

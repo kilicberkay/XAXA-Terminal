@@ -1,94 +1,94 @@
-# Rakip analizi
+# Competitor analysis
 
-Sınıflandırma: **[1]** yerelde ölçüldü, **[2]** resmi belge veya kaynak kod, **[3]** üçüncü taraf ölçümü, **[4]** mimari çıkarım, **[5]** doğrulanamadı. Yalnız [1] sınıfı kontrollü karşılaştırma olarak kullanılabilir.
+Classification: **[1]** measured locally, **[2]** official documentation or source code, **[3]** third-party measurement, **[4]** architectural inference, **[5]** could not be verified. Only class [1] can be used as a controlled comparison.
 
-## Yerelde ölçülen karşılaştırmalar [1]
+## Locally measured comparisons [1]
 
-| Senaryo | XAXA | Rakip | Ortam |
+| Scenario | XAXA | Competitor | Environment |
 | --- | --- | --- | --- |
-| SSH bağlan + `true` | 39 ms (russh yolu) | OpenSSH 85–126 ms | Yerel sshd, aynı algoritmalar, 5 koşu |
-| SSH bağlan + `true`, ProxyJump | 62 ms | OpenSSH 157 ms | Aynı |
-| SSH 200 MB, PTY yok, aes256-gcm | 2 090 MB/s | OpenSSH 1 333 MB/s | Aynı |
-| SSH 200 MB, ProxyJump | 0.9.0: 386–417 MB/s; 0.9.1: 608 MB/s (medyan) | OpenSSH 572 MB/s | Aynı; 0.9.1 değeri 256 KiB atlama paketiyle |
-| Yerel terminal `yes \| head -c 200M` | 0.9.0: bitmedi; 0.9.1: 32–34 sn | alacritty 20,9 sn, konsole 29,4 sn | Xvfb; rakipler kabuğun kendi `time` ölçümü, tanım birebir aynı değil |
-| Yerel terminal `seq 1 2000000` | 0.9.0: 4,2 sn; 0.9.1: 0,95 sn | alacritty 0,45–0,53 sn, konsole ~0,69 sn | Aynı uyarı |
-| SFTP | [FileZilla karşılaştırması](FILEZILLA_COMPARISON.md) | | |
+| SSH connect + `true` | 39 ms (russh path) | OpenSSH 85–126 ms | Local sshd, same algorithms, 5 runs |
+| SSH connect + `true`, ProxyJump | 62 ms | OpenSSH 157 ms | Same |
+| SSH 200 MB, no PTY, aes256-gcm | 2,090 MB/s | OpenSSH 1,333 MB/s | Same |
+| SSH 200 MB, ProxyJump | 0.9.0: 386–417 MB/s; 0.9.1: 608 MB/s (median) | OpenSSH 572 MB/s | Same; the 0.9.1 value uses the 256 KiB hop packet |
+| Local terminal `yes \| head -c 200M` | 0.9.0: did not finish; 0.9.1: 32–34 s | alacritty 20.9 s, konsole 29.4 s | Xvfb; competitors use the shell's own `time`, the definition is not identical |
+| Local terminal `seq 1 2000000` | 0.9.0: 4.2 s; 0.9.1: 0.95 s | alacritty 0.45–0.53 s, konsole ~0.69 s | Same caveat |
+| SFTP | [FileZilla comparison](FILEZILLA_COMPARISON.md) | | |
 
-SSH ölçümleri `ssh.rs` yolunun birebir kopyasıyla alındı (`benchmarks/ssh/russh-bench`), çünkü komut fonksiyonları `AppHandle` gerektiriyor. Ayrıntılar: [`benchmarks/findings/03-ssh.md`](../../benchmarks/findings/03-ssh.md), [`05-terminal.md`](../../benchmarks/findings/05-terminal.md).
+SSH measurements were taken with an exact copy of the `ssh.rs` path (`benchmarks/ssh/russh-bench`), because the command functions need an `AppHandle`. Details: [`benchmarks/findings/03-ssh.md`](../../benchmarks/findings/03-ssh.md), [`05-terminal.md`](../../benchmarks/findings/05-terminal.md).
 
-## Web araştırması (ajan 11)
+## Web research (agent 11)
 
-Yöntem: yalnızca web okuma (WebFetch/WebSearch). Yerel ölçüm yok. Kaynak kodundan alıntılar, WebFetch'in küçük modelinin özetinden geçtiği için "birebir alıntı" değil "özet"tir; kritik sayılar (OpenSSH, PuTTY, Alacritty, xterm.js, kitty) ham dosyadan çekildi.
+Method: web reading only (WebFetch/WebSearch). No local measurement. Quotes from source code passed through the summary of WebFetch's small model, so they are "summaries", not "verbatim quotes"; critical numbers (OpenSSH, PuTTY, Alacritty, xterm.js, kitty) were pulled from the raw file.
 
-Sınıflar: **[2]** resmi belge/kaynak kod, **[3]** üçüncü taraf benchmark/forum ölçümü, **[4]** mimari çıkarım, **[5]** doğrulanamadı.
-Lisans notu: GPL/AGPL kodu kopyalanmaz; yalnızca fikir/sayı referansı. Hiçbir kod kopyalama önerilmiyor.
+Classes: **[2]** official documentation/source code, **[3]** third-party benchmark/forum measurement, **[4]** architectural inference, **[5]** could not be verified.
+License note: GPL/AGPL code is not copied; only ideas and numbers are referenced. No code copying is recommended.
 
-## 1. SFTP istek pipelining: somut sayılar (en değerli bölüm)
+## 1. SFTP request pipelining: concrete numbers (the most valuable section)
 
-| İstemci | Bekleyen istek | Parça (blok) | Kaynak | Sınıf |
+| Client | Outstanding requests | Chunk (block) | Source | Class |
 |---|---|---|---|---|
-| OpenSSH `sftp` | **64** (`-R`, `DEFAULT_NUM_REQUESTS`); indirmede pencere 1'den başlar, her DATA yanıtında +1 artar, 64'te durur | **32768 B** (`-B`, `DEFAULT_COPY_BUFLEN`); sunucu `limits@openssh.com` bildirirse `min(limits.read_length, SFTP_MAX_MSG_LENGTH-1024)`; v0 sunucuda 20480 B tavan; kısa okumada `buflen` küçülür | https://raw.githubusercontent.com/openssh/openssh-portable/master/sftp-client.c , https://man.openbsd.org/sftp | [2] |
-| PuTTY `psftp`/`pscp` | bayt bazlı pencere: `req_maxsize = 1048576` (1 MiB uçuştaki veri) => 32 KiB bloklarla ≈ **32 istek** | `rr->len = 32768` | https://raw.githubusercontent.com/github/putty/master/sftp.c (özet) | [2] |
-| FileZilla `fzsftp` | psftp tabanlı (man: "based on the psftp component of PuTTY"); bakımcı: kısa-tampon tespiti PSFTP ile birebir aynı; istemci 32 KB sabit tampon varsayıyor. Kesin pencere sayısı **doğrulanamadı** (kaynak ağacına erişilemedi). Yukarıdaki PuTTY mantığından 32x32 KiB çıkarımı yapılabilir ama FileZilla'nın yaması farklı olabilir. | 32 KB | https://man.archlinux.org/man/fzsftp.1.en , https://trac.filezilla-project.org/ticket/12102 (403, arama özeti) , https://putty.cs.utah.edu/wishlist/fxp-short-reads.html | [2] (köken) / [5] (sayı) |
-| WinSCP | `SftpDownloadQueue` varsayılan **32** (güncel sürümde; eski 4); upload kuyruğu için ayrı ayar; "Optimize connection buffer size" (`SendBuf`) varsayılan açık, önerilen 262144 | belgeden doğrulanamadı | https://www.winscp.net/forum/viewtopic.php?p=88719 (geliştirici Martin'in yanıtı), https://winscp.net/eng/docs/rawsettings (SendBuf=262144) | [3] (forum; resmî belgede kuyruk uzunluğu yok) |
-| Diğer SFTP kitaplıkları (referans) | SecureBlackbox `PipelineLength` varsayılan 32; Devart 32; EnterpriseDT `SSHMaxQueuedReadRequests` 32 | - | https://docs.devart.com/sbridge/tscsftpclient_pipelinelength.htm | [2] |
+| OpenSSH `sftp` | **64** (`-R`, `DEFAULT_NUM_REQUESTS`); on download the window starts at 1, grows by 1 on each DATA reply, stops at 64 | **32768 B** (`-B`, `DEFAULT_COPY_BUFLEN`); if the server advertises `limits@openssh.com`, `min(limits.read_length, SFTP_MAX_MSG_LENGTH-1024)`; 20480 B cap on a v0 server; `buflen` shrinks on a short read | https://raw.githubusercontent.com/openssh/openssh-portable/master/sftp-client.c , https://man.openbsd.org/sftp | [2] |
+| PuTTY `psftp`/`pscp` | byte-based window: `req_maxsize = 1048576` (1 MiB in flight) => with 32 KiB blocks ≈ **32 requests** | `rr->len = 32768` | https://raw.githubusercontent.com/github/putty/master/sftp.c (summary) | [2] |
+| FileZilla `fzsftp` | based on psftp (man: "based on the psftp component of PuTTY"); maintainer: short-buffer detection is identical to PSFTP; the client assumes a fixed 32 KB buffer. The exact window count **could not be verified** (source tree not reachable). A 32x32 KiB figure can be inferred from the PuTTY logic above, but FileZilla's patch may differ. | 32 KB | https://man.archlinux.org/man/fzsftp.1.en , https://trac.filezilla-project.org/ticket/12102 (403, search summary) , https://putty.cs.utah.edu/wishlist/fxp-short-reads.html | [2] (origin) / [5] (number) |
+| WinSCP | `SftpDownloadQueue` default **32** (current version; formerly 4); a separate setting for the upload queue; "Optimize connection buffer size" (`SendBuf`) is on by default, recommended 262144 | could not be verified from documentation | https://www.winscp.net/forum/viewtopic.php?p=88719 (reply from developer Martin), https://winscp.net/eng/docs/rawsettings (SendBuf=262144) | [3] (forum; the official documentation has no queue length) |
+| Other SFTP libraries (reference) | SecureBlackbox `PipelineLength` default 32; Devart 32; EnterpriseDT `SSHMaxQueuedReadRequests` 32 | - | https://docs.devart.com/sbridge/tscsftpclient_pipelinelength.htm | [2] |
 
-Ek bulgular
-- WinSCP forum ölçümü (tek kullanıcı, v6.3.6, yüksek gecikmeli hat): indirme kuyruğu 10 -> 1,1 MB/s; 50 -> 5,8; 100 -> 9,2; 1000 -> 11,3; 1500 -> 12,6; 5000 -> 1,6 MB/s (aşırı büyük değerde çöküş). Aynı konuda OpenSSH sftp 6 MB/s, FileZilla 11,5 MiB/s. Tek ölçüm, koşullar kontrolsüz: yönü gösterir, mutlak sayıya güvenme. [3] https://www.winscp.net/forum/viewtopic.php?p=88719
-- Aynı konuda "bağlantı tamponu optimizasyonunu kapatınca" 0,55->2,8, 0,3->10,9, 0,75->35 MB/s gibi raporlar var; kullanıcıdan kullanıcıya çelişkili. [3]
-- PuTTY, SFTP'nin yavaşlığını "her blok için onay" ile açıklar ve bunun çözümü olarak çoklu blok kuyruklamayı belirtir. [2] https://putty.cs.utah.edu/wishlist/sftp-slow.html
-- Kuyruk derinliği tek başına yetmez: SSH kanal penceresi de bant genişliği-gecikme çarpımını (BDP) karşılamalı. PuTTY wishlist'i sabit 16k pencere sorununu not eder. [2] https://putty.cs.utah.edu/wishlist/flow-control.html
-- russh `client::Config` alanları (`window_size`, `maximum_packet_size`, `channel_buffer_size`) belgelenmiş, ama varsayılan değerler docs.rs sayfasında yazmıyor; XAXA'da gerçek değer `Config::default()` kaynağından okunmalı. [5] https://docs.rs/russh/latest/russh/client/struct.Config.html
+Additional findings
+- WinSCP forum measurement (single user, v6.3.6, high-latency link): download queue 10 -> 1.1 MB/s; 50 -> 5.8; 100 -> 9.2; 1000 -> 11.3; 1500 -> 12.6; 5000 -> 1.6 MB/s (collapse at an excessive value). In the same thread OpenSSH sftp got 6 MB/s and FileZilla 11.5 MiB/s. A single measurement with uncontrolled conditions: it shows the direction, do not trust the absolute number. [3] https://www.winscp.net/forum/viewtopic.php?p=88719
+- The same thread has reports such as 0.55->2.8, 0.3->10.9, 0.75->35 MB/s "after turning off connection buffer optimization"; they conflict from user to user. [3]
+- PuTTY explains SFTP slowness by "an acknowledgement for every block" and names queuing multiple blocks as the fix. [2] https://putty.cs.utah.edu/wishlist/sftp-slow.html
+- Queue depth alone is not enough: the SSH channel window must also cover the bandwidth-delay product (BDP). The PuTTY wishlist notes the fixed 16k window problem. [2] https://putty.cs.utah.edu/wishlist/flow-control.html
+- The russh `client::Config` fields (`window_size`, `maximum_packet_size`, `channel_buffer_size`) are documented, but the default values are not on the docs.rs page; in XAXA the actual value must be read from the `Config::default()` source. [5] https://docs.rs/russh/latest/russh/client/struct.Config.html
 
-## 2. Terminal çıktı batching / render stratejileri
+## 2. Terminal output batching / render strategies
 
-| Proje | Strateji | Sayılar | Kaynak | Sınıf |
+| Project | Strategy | Numbers | Source | Class |
 |---|---|---|---|---|
-| **Alacritty** | PTY okuma ayrı iş parçacığında; terminal kilidi alınamazsa okumaya devam edip biriktirir; kilitliyken en fazla 64 KiB okur ve bırakır (render aç kalmasın); yalnız `processed>0` ise `Wakeup`; senkron güncelleme (DECSET 2026) içinde yeniden çizim yok | `READ_BUFFER_SIZE = 0x10_0000` (1 MiB), `MAX_LOCKED_READ = u16::MAX` (65535) | https://raw.githubusercontent.com/alacritty/alacritty/master/alacritty_terminal/src/event_loop.rs | [2] |
-| **kitty** | çocuk programla etkileşim ayrı iş parçacığı; VT ayrıştırma SIMD; glif GPU'da önbellekli. Çizim `repaint_delay` ile, girdi `input_delay` ile geciktirilir ve birleştirilir; 1 KB'dan az bekleyen veride gecikme uygulanır, tampon dolmaya yakınsa uygulanmaz | `repaint_delay=10 ms` (~100 FPS), `input_delay=3 ms`, `sync_to_monitor=yes`. Kendi iddiası: 134,55 MB/s (sonraki ~62), render kapalı ölçüm | https://sw.kovidgoyal.net/kitty/conf/ , https://sw.kovidgoyal.net/kitty/performance/ | [2] (varsayılanlar) / [3]-benzeri üretici benchmark (kendi) |
-| **Ghostty** | ayrı render, IO-yazma ve okuma iş parçacıkları; okunan tüm dilim tek kilitle `nextSlice` ile ayrıştırılır, render isteği kuyruğa alınır (bayt başına değil); render bir `xev.Async` uyandırmasıyla tetiklenir, uyandırmalar birleşir; yeniden boyutlandırma 25 ms'de birleştirilir; görünmez yüzeyde kare atlanır | resize birleştirme 25 ms, `sync_reset_ms=1000`, imleç 600 ms. Exec.zig'den özetlenen "64 KiB x 4 tampon, 3 ms gather bütçesi" **doğrulanamadı** (özet güvenilmez). | https://raw.githubusercontent.com/ghostty-org/ghostty/main/src/termio/Termio.zig , .../renderer/Thread.zig , .../termio/Thread.zig | [2] / [5] (gather detayı) |
-| **WezTerm** | GPU (varsayılan OpenGL; WebGpu seçilebilir; yazılım yedeği), `max_fps` varsayılan 60, Wayland'de kompozitör kare bilgisi kullanılır | 60 fps | https://wezterm.org/config/lua/config/max_fps.html , .../front_end.html | [2] |
-| **Warp** | Rust, kendi UI çatısı; yalnız dikdörtgen/görüntü/glif çizen ~200 satır gölgelendirici; Alacritty ızgara kodu çatallanmış, komut başına ayrı ızgara; iddia: 144+ FPS, ortalama 1,9 ms yeniden çizim | - | https://www.warp.dev/blog/how-warp-works | [2] (üretici iddiası) |
-| **Tabby** | xterm.js; "FlowControl": her ~128K karakterde geri çağrı iliştirir, bekleyen geri çağrı >10 ise yazmayı bloklar, <5'te açar; WebGL eklentisi ayrı sınıf, bağlam kaybında en çok 3 kurtarma denemesi, sonra DOM renderer | `bytesThreshold=131072`, high 10, low 5 | https://raw.githubusercontent.com/Eugeny/tabby/master/tabby-terminal/src/frontends/xtermFrontend.ts (özet) | [2] (özet) |
-| **xterm.js (resmi rehber)** | yazma tamponu sabit 50 MB, aşan veri atılır; `write(data, cb)` geri çağrısı parça işlenince; zaman dilimli işleme (kare başına <16 ms); önerilen HIGH=100000/LOW=10000 bayt veya CALLBACK_BYTE_LIMIT=100000, HIGH=5/LOW=2; HIGH ≤ ~500K tutulmalı (Ctrl-C tepkisi) | bkz. sol | https://xtermjs.org/docs/guides/flowcontrol/ | [2] |
+| **Alacritty** | PTY reading on a separate thread; if the terminal lock cannot be taken it keeps reading and accumulates; while locked it reads at most 64 KiB and lets go (so rendering does not starve); sends `Wakeup` only if `processed>0`; no redraw inside a synchronized update (DECSET 2026) | `READ_BUFFER_SIZE = 0x10_0000` (1 MiB), `MAX_LOCKED_READ = u16::MAX` (65535) | https://raw.githubusercontent.com/alacritty/alacritty/master/alacritty_terminal/src/event_loop.rs | [2] |
+| **kitty** | interaction with the child program on a separate thread; VT parsing with SIMD; glyphs cached on the GPU. Drawing is delayed by `repaint_delay` and input by `input_delay` and merged; the delay applies to under 1 KB of pending data, not when the buffer is nearly full | `repaint_delay=10 ms` (~100 FPS), `input_delay=3 ms`, `sync_to_monitor=yes`. Its own claim: 134.55 MB/s (next ~62), measured with rendering off | https://sw.kovidgoyal.net/kitty/conf/ , https://sw.kovidgoyal.net/kitty/performance/ | [2] (defaults) / [3]-like vendor benchmark (its own) |
+| **Ghostty** | separate render, IO-write and read threads; the whole slice read is parsed with a single lock via `nextSlice`, a render request is queued (not per byte); rendering is triggered by an `xev.Async` wakeup, wakeups coalesce; resize is coalesced at 25 ms; frames are skipped on an invisible surface | resize coalescing 25 ms, `sync_reset_ms=1000`, cursor 600 ms. The "64 KiB x 4 buffers, 3 ms gather budget" summarized from Exec.zig **could not be verified** (the summary is unreliable). | https://raw.githubusercontent.com/ghostty-org/ghostty/main/src/termio/Termio.zig , .../renderer/Thread.zig , .../termio/Thread.zig | [2] / [5] (gather detail) |
+| **WezTerm** | GPU (OpenGL by default; WebGpu selectable; software fallback), `max_fps` defaults to 60, on Wayland compositor frame info is used | 60 fps | https://wezterm.org/config/lua/config/max_fps.html , .../front_end.html | [2] |
+| **Warp** | Rust, its own UI framework; ~200 lines of shaders that draw only rectangles/images/glyphs; Alacritty grid code forked, a separate grid per command; claim: 144+ FPS, average 1.9 ms redraw | - | https://www.warp.dev/blog/how-warp-works | [2] (vendor claim) |
+| **Tabby** | xterm.js; "FlowControl": attaches a callback every ~128K characters, blocks writing if pending callbacks >10, unblocks at <5; the WebGL addon is a separate class, at most 3 recovery attempts on context loss, then the DOM renderer | `bytesThreshold=131072`, high 10, low 5 | https://raw.githubusercontent.com/Eugeny/tabby/master/tabby-terminal/src/frontends/xtermFrontend.ts (summary) | [2] (summary) |
+| **xterm.js (official guide)** | write buffer fixed at 50 MB, data beyond it is discarded; the `write(data, cb)` callback fires when the chunk is processed; time-sliced processing (<16 ms per frame); recommended HIGH=100000/LOW=10000 bytes or CALLBACK_BYTE_LIMIT=100000, HIGH=5/LOW=2; HIGH should stay ≤ ~500K (Ctrl-C responsiveness) | see left | https://xtermjs.org/docs/guides/flowcontrol/ | [2] |
 
-Not: Warp ve Alacritty/Kitty/Ghostty yerel GPU, XAXA ise WebKitGTK içinde xterm.js; doğrudan sayı karşılaştırması anlamsız. Burada karşılaştırılabilir olan **kontrol akışı kalıbıdır** (okuma/ayrıştırma/çizim ayrımı, geri basınç, kare başına toplama).
+Note: Warp and Alacritty/Kitty/Ghostty are native GPU, while XAXA is xterm.js inside WebKitGTK; a direct number comparison is meaningless. What is comparable here is the **control-flow pattern** (separation of read/parse/draw, backpressure, per-frame batching).
 
-## 3. Her rakip: yığın, oturum, eşzamanlılık, aktarım, başlangıç, bakım
+## 3. Each competitor: stack, sessions, concurrency, transfer, startup, maintenance
 
-| Ürün | Yığın / render | Oturum yönetimi | Eşzamanlılık | Dosya aktarımı | Başlangıç / bakım | Lisans | Kaynak, sınıf |
+| Product | Stack / render | Session management | Concurrency | File transfer | Startup / maintenance | License | Source, class |
 |---|---|---|---|---|---|---|---|
-| FileZilla | C++, wxWidgets, libfilezilla; SFTP **ayrı süreç** (`fzsftp`, PuTTY psftp tabanlı, "non-blocking communication with SFTP process") | Site yöneticisi | Aktarım başına varsayılan eşzamanlı sayı 2 (1-10 aralığı); site/yön başına sınırlar | Bkz. §1 | Süreç başına izolasyon bakımı kolaylaştırır ama PuTTY çatalına bağımlılık (eski kodu uyarlama yükü) | GPL (belge doğrulanmadı) [5] | https://man.archlinux.org/man/fzsftp.1.en ; https://forum.filezilla-project.org/viewtopic.php?p=170098 [2/3] ; iç iş parçacığı modeli [5] |
-| WinSCP | Windows yerel (.NET kitaplığı da var); PuTTY kodu kullanır | Site, oturum, arka plan aktarım | Arka plan aktarım: "en çok eşzamanlı aktarım" ayarı (varsayılan sayısı belgede yok [5]); büyük toplu işte "tek aktarım için çoklu bağlantı" (yeni bağlantılar açılır) | SFTP kuyruğu 32 [3], SendBuf | Windows'a bağlı | GPLv3 (belgeden doğrulanmadı) [5] | https://winscp.net/eng/docs/ui_pref_background [2] |
-| PuTTY/psftp | C, tek iş parçacıklı olay döngüsü benzeri | yok (tek oturum) | tek | bkz. §1 | küçük, çok olgun | MIT [5] | https://putty.cs.utah.edu/wishlist/sftp-slow.html |
-| OpenSSH sftp | C, tek oturum, tek iş parçacığı | yok | tek; pipelining ile ağ gecikmesi gizlenir | bkz. §1 | olgun | BSD [5] | man.openbsd.org/sftp [2] |
-| MobaXterm | kapalı kaynak; gömülü X.org X sunucusu, SFTP tarayıcı kenar çubuğunda otomatik açılır, multi-exec | yan çubukta kayıtlı oturumlar | detay yok [5] | sürükle-bırak SFTP | kapalı | Ticari | https://mobaxterm.mobatek.net/features.html [2] |
-| Termius | Üçüncü taraf tarama: Electron (v21.4.4, beta) [3, güvenilirlik düşük]; ofis dışı yayınlanmış mimari yok | Kasa + uçtan uca şifreli senkron (istemcide parolayla türetilen anahtar), "offline-first", TLS 1.2 | [5] | [5] | Electron => yüksek bellek; kasa/senkron modeli XAXA'ya benzer | Ticari | https://termius.com/security [2]; https://desktopinsights.com/apps/termius [3] |
-| Tabby | Electron + Angular + TypeScript + Webpack, eklenti = Angular NgModule, xterm.js (+WebGL) | Bağlantı yöneticisi, jump host, X11, ajan yönlendirme | Node tek iş parçacığı + xterm FlowControl | SFTP dahili değil (Zmodem; `sftp-tab` eklentisi) | Eklenti yapısı bakım yükü getirir; SSH kitaplığı package.json'dan doğrulanamadı [5] | MIT | https://github.com/Eugeny/tabby ; HACKING.md [2] |
-| Ghostty | Zig çekirdek (libghostty), GTK4 (Linux)/SwiftUI (macOS) | sekme/bölme | okuma + IO-yazma + render ayrı iş parçacıkları | yok | yerel hızlı başlangıç | MIT | https://ghostty.org/docs/about [2] |
-| Alacritty | Rust, OpenGL, vte; sekme/bölme bilerek yok | yok | PTY iş parçacığı + render | yok | minimal bakım yüzeyi | Apache-2.0 | README, Cargo.toml [2] |
-| WezTerm | Rust, OpenGL/WebGpu, mux sunucu; SSH domain'leri libssh2 ile, uzak mux, TLS domain'i yeniden bağlanır | domain (yerel/unix/ssh/tls) + sekme/bölme | mux ayrık; GUI istemcisi | yok | geniş özellik = geniş bakım | MIT | https://wezterm.org/multiplexing.html [2] |
-| kitty | C + Python, OpenGL | sekme/pencere/kitten | çocuk etkileşimi ayrı iş parçacığı | `kitten transfer` (doğrulanmadı) [5] | - | GPLv3 | kitty docs [2] |
-| Warp | Rust, Metal/özel UI çatısı, bulut hesabı | bloklar | - | yok | kapalı/bulut bağımlı | Ticari (belgede yok [5]) | warp.dev blog [2] |
-| Royal TS | .NET ağırlıklı olduğu doğrulanmadı [5]; bileşenler: Rebex.net, PuTTY (SSH), FreeRDP, TightVNC | doküman tabanlı (taşınabilir, paylaşım/bulut senkronu, SQL gerekmez), kimlik nesnesi + klasör kalıtımı, dinamik kimlik bilgisi | - | FTP/SFTP/SCP bağlantı türü | Lite: 10 bağlantı | Ticari | https://www.royalapps.com/ts/win/features [2] |
+| FileZilla | C++, wxWidgets, libfilezilla; SFTP in a **separate process** (`fzsftp`, based on PuTTY psftp, "non-blocking communication with SFTP process") | Site manager | Default concurrent count per transfer is 2 (range 1-10); per-site/direction limits | See §1 | Per-process isolation eases maintenance, but depends on a PuTTY fork (burden of adapting old code) | GPL (not verified in documentation) [5] | https://man.archlinux.org/man/fzsftp.1.en ; https://forum.filezilla-project.org/viewtopic.php?p=170098 [2/3] ; internal thread model [5] |
+| WinSCP | Native Windows (also has a .NET library); uses PuTTY code | Site, session, background transfer | Background transfer: a "maximum concurrent transfers" setting (its default number is not in the documentation [5]); in large batches "multiple connections for a single transfer" (new connections are opened) | SFTP queue 32 [3], SendBuf | Tied to Windows | GPLv3 (not verified in documentation) [5] | https://winscp.net/eng/docs/ui_pref_background [2] |
+| PuTTY/psftp | C, single-threaded, event-loop-like | none (single session) | single | see §1 | small, very mature | MIT [5] | https://putty.cs.utah.edu/wishlist/sftp-slow.html |
+| OpenSSH sftp | C, single session, single thread | none | single; pipelining hides network latency | see §1 | mature | BSD [5] | man.openbsd.org/sftp [2] |
+| MobaXterm | closed source; embedded X.org X server, SFTP browser opens automatically in the sidebar, multi-exec | saved sessions in the sidebar | no detail [5] | drag-and-drop SFTP | closed | Commercial | https://mobaxterm.mobatek.net/features.html [2] |
+| Termius | Third-party scan: Electron (v21.4.4, beta) [3, low reliability]; no officially published architecture | Vault + end-to-end encrypted sync (key derived from a password on the client), "offline-first", TLS 1.2 | [5] | [5] | Electron => high memory; the vault/sync model is similar to XAXA | Commercial | https://termius.com/security [2]; https://desktopinsights.com/apps/termius [3] |
+| Tabby | Electron + Angular + TypeScript + Webpack, plugin = Angular NgModule, xterm.js (+WebGL) | Connection manager, jump host, X11, agent forwarding | Node single thread + xterm FlowControl | No built-in SFTP (Zmodem; `sftp-tab` plugin) | The plugin structure brings a maintenance burden; the SSH library could not be verified from package.json [5] | MIT | https://github.com/Eugeny/tabby ; HACKING.md [2] |
+| Ghostty | Zig core (libghostty), GTK4 (Linux)/SwiftUI (macOS) | tabs/splits | read + IO-write + render on separate threads | none | fast native startup | MIT | https://ghostty.org/docs/about [2] |
+| Alacritty | Rust, OpenGL, vte; deliberately no tabs/splits | none | PTY thread + render | none | minimal maintenance surface | Apache-2.0 | README, Cargo.toml [2] |
+| WezTerm | Rust, OpenGL/WebGpu, mux server; SSH domains via libssh2, remote mux, TLS domain reconnects | domain (local/unix/ssh/tls) + tabs/splits | mux is separate; GUI client | none | broad features = broad maintenance | MIT | https://wezterm.org/multiplexing.html [2] |
+| kitty | C + Python, OpenGL | tabs/windows/kittens | child interaction on a separate thread | `kitten transfer` (not verified) [5] | - | GPLv3 | kitty docs [2] |
+| Warp | Rust, Metal/custom UI framework, cloud account | blocks | - | none | closed/cloud dependent | Commercial (not in documentation [5]) | warp.dev blog [2] |
+| Royal TS | not verified to be mostly .NET [5]; components: Rebex.net, PuTTY (SSH), FreeRDP, TightVNC | document-based (portable, sharing/cloud sync, no SQL needed), credential object + folder inheritance, dynamic credentials | - | FTP/SFTP/SCP connection type | Lite: 10 connections | Commercial | https://www.royalapps.com/ts/win/features [2] |
 
-## 4. XAXA için somut dersler (öncelik sırasıyla)
+## 4. Concrete lessons for XAXA (in priority order)
 
-1. **SFTP okuma/yazma pipelining'i XAXA'da var mı kontrol et; yoksa en yüksek getirili iş.** Referans: OpenSSH 64 istek x 32 KiB (uçuştaki ≈ 2 MiB, yavaş başlatma: 1'den büyüyen pencere), PuTTY ≈ 1 MiB uçuşta veri, WinSCP 32 istek. XAXA için başlangıç noktası 32-64 istek x 32 KiB; sunucu `limits@openssh.com` bildirirse blok boyutu ondan türetilsin (OpenSSH kalıbı, [2]). Beklenen etki yüksek RTT'de doğrusal (BDP'ye kadar); yerel/LAN'da küçük. Ölçülmedi.
-2. **Aşırı derin kuyruk zarar verir** (WinSCP tek ölçüm: 5000'de 1,6 MB/s'a düşüş [3]): üst sınırı koy (örn. 64-128) ve sunucu `max_open_handles`/bellek sınırlarını hesaba kat.
-3. **SSH kanal penceresi ≥ BDP olmalı.** Pipelining kanal penceresi küçükse işe yaramaz. russh `window_size`/`maximum_packet_size` varsayılanlarını koddan oku [5]; bu araştırma değerini veremedi.
-4. **Terminal yoluna geri basınç ve kare başına toplama:** (a) Rust tarafında PTY/SSH çıktısını tek mesajda birleştir (kitty: 1 KB eşiğinin altında gecikme, 3 ms/10 ms; Alacritty: kilit boyunca ≤64 KiB sonra serbest bırak). (b) Ön yüzde `requestAnimationFrame` başına bir `xterm.write` (veya Tabby gibi ~128K'da geri çağrı sayacı: high 10 / low 5; xterm resmî önerisi HIGH 100000 / LOW 10000 bayt, ≤500K). (c) Geri basınç Rust tarafına taşınmalı (PTY okumayı durdur/devam), yoksa xterm'in 50 MB tamponu aşılınca veri **atılır** [2]. XAXA'nın mevcut yolunun bunu yapıp yapmadığı ajan 11 kapsamında ölçülmedi: kod okuması diğer ajanlarda.
-5. **Senkron güncelleme (DECSET 2026) farkındalığı**: Alacritty senkron blok içinde Wakeup göndermez. xterm.js 5.x bunu destekliyorsa ek iş gerekmez; desteği doğrula [5].
-6. **Yeniden boyutlandırma birleştirme (Ghostty 25 ms)**: pencere sürüklenirken PTY resize + xterm fit çağrılarını 25 ms'ye düşür. Düşük öncelik, yalnızca sürükleme sırasında.
-7. **WebGL bağlam kaybı kurtarma (Tabby: ≤3 deneme, ardından DOM renderer)**: WebKitGTK'de WebGL kararsızsa yedek kalıbı; XAXA'nın mevcut renderer seçimi başka ajanın alanı.
-8. **Eşzamanlı aktarım**: FileZilla varsayılan 2 (1-10), WinSCP arka plan aktarımlarında yeni bağlantı açar, sunucu başına oturum sınırı hataları raporlanır (FileZilla forumunda 8'in hata verdiği anekdotu [3]). XAXA'da varsayılan 2-3 paralel aktarım + tek aktarım için ayrı SFTP alt-kanalı önerilir; `MaxSessions`/`MaxStartups` sınırlarını belgele.
-9. **Süreç izolasyonu**: FileZilla SFTP'yi ayrı süreçte koşar (çökme izolasyonu, [2]); XAXA zaten tokio görevleri kullanıyor, çökme izolasyonu gerekirse (panic=abort ayarı) bunu bilinçli kabul et. [4]
-10. **Başlangıç stratejisi**: Tauri (WebKitGTK) rakip Electron'dan (Tabby, Termius) küçük; yerel GPU terminalleriyle (Ghostty/Alacritty/kitty) yarışılmaz. Dürüst konumlandırma: SSH+SFTP+kasa bütünleşik. Başlangıç süresi kıyası bu araştırmada **ölçülmedi** ve kaynak bulunamadı [5].
+1. **Check whether XAXA has SFTP read/write pipelining; if not, it is the highest-yield work.** Reference: OpenSSH 64 requests x 32 KiB (≈ 2 MiB in flight, slow start: a window growing from 1), PuTTY ≈ 1 MiB of data in flight, WinSCP 32 requests. A starting point for XAXA is 32-64 requests x 32 KiB; if the server advertises `limits@openssh.com`, derive the block size from it (OpenSSH pattern, [2]). Expected effect is linear at high RTT (up to the BDP); small on local/LAN. Not measured.
+2. **An excessively deep queue hurts** (single WinSCP measurement: drop to 1.6 MB/s at 5000 [3]): set an upper bound (e.g. 64-128) and account for the server's `max_open_handles`/memory limits.
+3. **The SSH channel window must be ≥ BDP.** Pipelining is useless if the channel window is small. Read the russh `window_size`/`maximum_packet_size` defaults from the code [5]; this research could not supply the value.
+4. **Backpressure and per-frame batching on the terminal path:** (a) On the Rust side, merge PTY/SSH output into a single message (kitty: delay under a 1 KB threshold, 3 ms/10 ms; Alacritty: ≤64 KiB while holding the lock, then release). (b) On the frontend, one `xterm.write` per `requestAnimationFrame` (or like Tabby, a callback counter at ~128K: high 10 / low 5; xterm's official recommendation HIGH 100000 / LOW 10000 bytes, ≤500K). (c) Backpressure must move to the Rust side (stop/resume PTY reading), otherwise data is **discarded** once xterm's 50 MB buffer is exceeded [2]. Whether XAXA's current path does this was not measured within agent 11's scope: code reading is with the other agents.
+5. **Awareness of synchronized updates (DECSET 2026)**: Alacritty sends no Wakeup inside a synchronized block. If xterm.js 5.x supports it, no extra work is needed; verify the support [5].
+6. **Resize coalescing (Ghostty 25 ms)**: while the window is being dragged, throttle PTY resize + xterm fit calls to 25 ms. Low priority, only during dragging.
+7. **WebGL context-loss recovery (Tabby: ≤3 attempts, then the DOM renderer)**: a fallback pattern if WebGL is unstable in WebKitGTK; XAXA's current renderer choice is another agent's area.
+8. **Concurrent transfers**: FileZilla defaults to 2 (1-10), WinSCP opens a new connection for background transfers, per-server session limit errors are reported (an anecdote on the FileZilla forum where 8 gave errors [3]). For XAXA a default of 2-3 parallel transfers plus a separate SFTP subchannel for a single transfer is suggested; document the `MaxSessions`/`MaxStartups` limits.
+9. **Process isolation**: FileZilla runs SFTP in a separate process (crash isolation, [2]); XAXA already uses tokio tasks, so if crash isolation is needed (a panic=abort setting), accept this knowingly. [4]
+10. **Startup strategy**: Tauri (WebKitGTK) is smaller than the competing Electron apps (Tabby, Termius); it cannot compete with native GPU terminals (Ghostty/Alacritty/kitty). Honest positioning: integrated SSH+SFTP+vault. A startup time comparison was **not measured** in this research and no source was found [5].
 
-## 5. Doğrulanamayanlar (açıkça)
-- fzsftp'nin kesin bekleyen istek sayısı ve blok boyutu (kaynak ağacına erişilemedi; trac 403).
-- WinSCP upload kuyruğu ve blok boyutu varsayılanları, resmî belgede yok.
-- WinSCP/FileZilla/PuTTY/OpenSSH/Royal TS/Warp lisansları: bu oturumda belgeden okunmadı (Tabby MIT, Alacritty Apache-2.0, WezTerm MIT, Ghostty MIT, kitty GPLv3 okundu).
-- Ghostty `Exec.zig` ayrıntıları (gather iş parçacığı sayıları) özet çelişkili, kullanma.
-- Termius/MobaXterm iç mimarisi: yayımlanmış belge yok; Electron bilgisi üçüncü taraf taramasından.
-- Tüm sayılar yerel XAXA ölçümü değil; XAXA'ya etkisi ayrıca ölçülmeli.
+## 5. Could not be verified (explicitly)
+- fzsftp's exact outstanding request count and block size (source tree not reachable; trac 403).
+- WinSCP upload queue and block size defaults are not in the official documentation.
+- Licenses of WinSCP/FileZilla/PuTTY/OpenSSH/Royal TS/Warp: not read from documentation in this session (Tabby MIT, Alacritty Apache-2.0, WezTerm MIT, Ghostty MIT, kitty GPLv3 were read).
+- Ghostty `Exec.zig` details (gather thread counts): the summary is contradictory, do not use it.
+- Termius/MobaXterm internal architecture: no published documentation; the Electron information comes from a third-party scan.
+- None of the numbers are local XAXA measurements; their effect on XAXA must be measured separately.
