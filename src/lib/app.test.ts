@@ -1109,6 +1109,8 @@ describe("hızlı bağlantı", () => {
     ["ssh -p2222 user@host", "user", "host", 2222],
     ["ssh user@host", "user", "host", 22],
     ["ssh user@[::1] -p 2200", "user", "::1", 2200],
+    ["ssh -l user -p 2222 host", "user", "host", 2222],
+    ["ssh -luser host:2200", "user", "host", 2200],
   ])("%s", async (text, username, host, port) => {
     a.io.handlers.ssh_connect = () => ({ status: "connected", connId: "c1" });
     expect(a.quickConnect(text)).toBe(true);
@@ -1117,7 +1119,7 @@ describe("hızlı bağlantı", () => {
       host,
       port,
       username,
-      auth: "password",
+      auth: "agent",
       keyPath: null,
       profileId: null,
       secret: null,
@@ -1132,7 +1134,6 @@ describe("hızlı bağlantı", () => {
 
   it.each([
     "",
-    "example.com",
     "u@",
     "@h",
     "u@h:0",
@@ -1147,6 +1148,10 @@ describe("hızlı bağlantı", () => {
     "ssh user@host -p 0",
     "ssh user@host -p abc",
     "ssh -p 2222",
+    "ssh -l a b@h",
+    "ssh -x u@h",
+    "ssh u@h -i",
+    "ssh a@h b@h",
   ])(
     "geçersiz: %j",
     (text) => {
@@ -1154,6 +1159,59 @@ describe("hızlı bağlantı", () => {
       expect(a.app.tabs).toEqual([]);
     },
   );
+
+  it("-i ile anahtar dosyası kullanılır", () => {
+    a.io.handlers.ssh_connect = () => new Promise(() => {});
+    expect(a.quickConnect("ssh -i ~/.ssh/id_ed25519 -p 2200 root@h")).toBe(true);
+    expect(tab().req).toMatchObject({ host: "h", port: 2200, username: "root", auth: "key", keyPath: "~/.ssh/id_ed25519" });
+  });
+
+  it("agent reddedince parola sorulur; sekme isteği parolaya geçer", async () => {
+    const results: ConnectResult[] = [
+      { status: "authFailed", message: "err.ssh.agentConnect", hop: "target" },
+      { status: "connected", connId: "c1" },
+    ];
+    a.io.handlers.ssh_connect = () => results.shift();
+    a.quickConnect("root@h");
+    await settle();
+    expect(a.prompt.current).toMatchObject({ type: "secret", kind: "password", hop: "target", error: null });
+    a.answer(a.prompt.current!, { secret: "pw", save: false });
+    await settle();
+    expect(a.io.of("ssh_connect").map((x) => [x.req.auth, x.req.secret])).toEqual([
+      ["agent", null],
+      ["password", "pw"],
+    ]);
+    expect(tab()).toMatchObject({ connId: "c1", req: { auth: "password", secret: null } });
+  });
+
+  it("kayıtlı profilin agent reddi parolaya düşmez", async () => {
+    a.io.handlers.ssh_connect = () => ({ status: "authFailed", message: "err.ssh.keyRejected", hop: "target" });
+    await a.openProfile(prof("p1", { auth: "agent" }), "ssh");
+    expect(a.prompt.current).toBeNull();
+    expect(a.io.of("ssh_connect")).toHaveLength(1);
+  });
+
+  it("girdi kayıtlı profil adıysa profil açılır", async () => {
+    a.io.handlers.ssh_connect = () => ({ status: "connected", connId: "c1" });
+    a.app.profiles = [prof("p1", { name: "web 1", host: "w" })];
+    expect(a.quickConnect(" web 1 ")).toBe(true);
+    await settle();
+    expect(tab()).toMatchObject({ title: "web 1", req: { profileId: "p1" } });
+  });
+
+  it("kullanıcı adı yoksa aynı sunucunun profili açılır, yoksa taslak düzenleyici", async () => {
+    a.io.handlers.ssh_connect = () => ({ status: "connected", connId: "c1" });
+    a.app.profiles = [prof("p1", { host: "Web.example", port: 22 })];
+    expect(a.quickConnect("web.example")).toBe(true);
+    await settle();
+    expect(tab().req).toMatchObject({ profileId: "p1" });
+    expect(a.app.editor).toBeNull();
+
+    const n = a.app.tabs.length;
+    expect(a.quickConnect("web.example:2222")).toBe(true);
+    expect(a.app.tabs).toHaveLength(n);
+    expect(a.app.editor).toEqual({ profile: null, draft: { name: "web.example", host: "web.example", port: 2222 } });
+  });
 
   it("saveTabAsProfile: taslak doldurulur; kaydedilince sekme ve bağlantı profile bağlanır", async () => {
     a.io.handlers.ssh_connect = () => ({ status: "connected", connId: "c1" });
@@ -1163,7 +1221,7 @@ describe("hızlı bağlantı", () => {
     a.saveTabAsProfile(t);
     expect(a.app.editor).toMatchObject({
       profile: null,
-      draft: { name: "root@h", host: "h", port: 2222, username: "root", auth: "password", keyPath: null },
+      draft: { name: "root@h", host: "h", port: 2222, username: "root", auth: "agent", keyPath: null },
     });
     const p = prof("p7", { name: "Yeni", host: "h", port: 2222 });
     a.app.editor!.onSaved!(p);
