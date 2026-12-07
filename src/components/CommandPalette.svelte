@@ -21,7 +21,8 @@
     toggleZoom,
     type TabKind,
   } from "../lib/app.svelte";
-  import { locale, t } from "../lib/i18n.svelte";
+  import { fold } from "../lib/fold";
+  import { t } from "../lib/i18n.svelte";
   import { shortcut, SHORTCUT_LABELS, toggleTheme, ui, zoomFont, type ShortcutId } from "../lib/settings.svelte";
   import Icon, { type IconName } from "./Icon.svelte";
 
@@ -62,9 +63,8 @@
   let prevFocus: Element | null = null;
 
   function fuzzyScore(needle: string, haystack: string): number {
-    const loc = locale();
-    const q = needle.toLocaleLowerCase(loc);
-    const h = haystack.toLocaleLowerCase(loc);
+    const q = fold(needle);
+    const h = fold(haystack);
     if (!q) return 1;
     if (h.startsWith(q)) return 1000 - h.length;
     const idx = h.indexOf(q);
