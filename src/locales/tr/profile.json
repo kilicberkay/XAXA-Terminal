@@ -95,5 +95,7 @@
   "profile.proxyPort": "Proxy portu",
   "profile.proxyUser": "Proxy kullanıcısı (isteğe bağlı)",
   "profile.anonymousPlaceholder": "anonymous",
-  "profile.unencryptedWarning": "Şifresiz protokol — kimlik bilgileri ve veriler düz metin olarak gönderilir."
+  "profile.unencryptedWarning": "Şifresiz protokol — kimlik bilgileri ve veriler düz metin olarak gönderilir.",
+  "profile.noGroup": "Grupsuz",
+  "profile.createGroup": "\"{name}\" grubunu oluştur"
 }

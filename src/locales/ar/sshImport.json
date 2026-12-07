@@ -52,9 +52,19 @@
   "sshImport.emptyPutty": "صدّر جلسات PuTTY بالأمر: reg export HKCU\\Software\\SimonTatham\\PuTTY\\Sessions putty.reg، ثم اختر الملف.",
   "sshImport.pickPutty": "اختر ملف .reg…",
   "sshImport.mobaMasterPassword": "MobaXterm كلمة المرور الرئيسية (اختياري)",
-  "sshImport.mobaMasterPlaceholder": "أدخلها لفك تشفير كلمات مرور MobaXterm.ini",
+  "sshImport.mobaMasterPlaceholder": "أدخلها لفك تشفير كلمات المرور المحفوظة",
   "sshImport.decrypt": "فك التشفير",
   "sshImport.sourceWinscp": "WinSCP",
   "sshImport.pickWinscp": "اختر WinSCP.ini…",
-  "sshImport.emptyWinscp": "اختر ملف WinSCP.ini لاستيراد جلسات SSH وSFTP وFTP."
+  "sshImport.emptyWinscp": "اختر ملف WinSCP.ini لاستيراد جلسات SSH وSFTP وFTP.",
+  "sshImport.emptyMobaxtermScanned": "لم يتم العثور على جلسات SSH/SFTP في هذا المصدر. في MobaXterm استخدم Sessions > Export لإنشاء ملف .mxtsessions ثم اختره.",
+  "sshImport.mobaLegacyHint": "لا يمكن فك تشفير كلمات المرور إلا بكلمة مرور MobaXterm الرئيسية. بدونها تُستورد الجلسات بلا كلمات مرور.",
+  "sshImport.mobaNoPasswords": "تعذّر فك تشفير أي كلمة مرور (كلمة المرور الرئيسية خاطئة أو لا توجد كلمات مرور محفوظة). يمكن استيراد الجلسات بلا كلمات مرور.",
+  "sshImport.usernameMissing": "اسم المستخدم مطلوب لعدد {count} من الجلسات",
+  "sshImport.jumpNotImported": "لم يُستورد ProxyJump ({jump}): لا توجد جلسة مطابقة",
+  "sshImport.jumpFirstHop": "ProxyJump متعدد القفزات غير مدعوم: تُستخدم القفزة الأولى فقط ({jump})",
+  "sshImport.secretFailed": "حُفظت الجلسة لكن تعذّر حفظ كلمة المرور: {error}",
+  "sshImport.secretsFailed": {
+    "other": "تعذّر حفظ كلمة المرور لـ {count} جلسة. أدخلها في محرر الجلسة."
+  }
 }

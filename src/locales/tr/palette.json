@@ -11,5 +11,6 @@
   "palette.actions": "Eylemler",
   "palette.toggleMultiExec": "Çoklu komutu aç/kapat",
   "palette.on": "Açık",
-  "palette.off": "Kapalı"
+  "palette.off": "Kapalı",
+  "palette.clearTerminal": "Terminali temizle"
 }

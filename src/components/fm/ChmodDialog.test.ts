@@ -138,4 +138,16 @@ describe("ChmodDialog", () => {
     await flush();
     expect(ondone).toHaveBeenCalledTimes(1);
   });
+
+  it("FTP: ftp_chmod çağrılır, özyinelemeli seçenek yok; desteklenmiyorsa anlaşılır hata", async () => {
+    const ipc = mockApi({ ftp_chmod: () => Promise.reject("err.ftp.chmodUnsupported") });
+    const dir: FileEntry = { ...entry("d", 0o755), kind: "dir" };
+    render(ChmodDialog, { open: true, connId: "f1", ftp: true, entries: [dir], ondone: vi.fn() });
+    expect(screen.queryByText(/özyinelemeli/)).toBeNull();
+    await fireEvent.click(applyBtn());
+    await flush();
+    expect(ipc.argsOf("ftp_chmod")).toEqual([{ connId: "f1", path: "/srv/d", mode: 0o755 }]);
+    expect(ipc.called("sftp_chmod")).toBe(false);
+    expect(toasts.at(-1)?.message).toMatch(/^d: .*SITE CHMOD/);
+  });
 });

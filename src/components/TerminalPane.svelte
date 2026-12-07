@@ -44,15 +44,16 @@
     app,
     cancelReconnect,
     capacity,
-    closePane,
     connectTab,
     focusPane,
     markExited,
     openInPane,
     openSearch,
+    paneActions,
     paneConnId,
     RECONNECT_TRIES,
     reconnectNow,
+    requestClosePane,
     restartPane,
     runStartupCommand,
     sendInput,
@@ -68,7 +69,7 @@
     type Pane,
     type Tab,
   } from "../lib/app.svelte";
-  import { settings, ui, type TerminalScheme } from "../lib/settings.svelte";
+  import { settings, ui, zoomFont, type TerminalScheme } from "../lib/settings.svelte";
   import { parseOsc7 } from "../lib/shell";
   // tr: terminal kurulumunda yerel `t` değişkeni xterm örneğidir; çeviri oradan tr ile çağrılır
   import { isRtl, t, t as tr } from "../lib/i18n.svelte";
@@ -251,8 +252,15 @@
   let fit: FitAddon | undefined;
   let sent = { cols: 0, rows: 0 };
   let exitShown = false;
+  let disposed = false;
   /** Bu bileşenin açtığı terminal (bölme sıfırlanınca pane.termId önce null olur) */
   let openedId: string | null = null;
+  /** Kabuğu açılmış pane.key; key artınca aynı xterm'de yeni kabuk açılır (geçmiş korunur) */
+  let openedKey: number | null = null;
+  /** Kabuk açılış sırası: eski kabuğun geç gelen çıktısı yeni oturuma karışmasın */
+  let gen = 0;
+  // Linux'ta (WebKitGTK) orta tık birincil seçimi zaten yerel paste olayıyla yapıştırır
+  const isLinux = typeof navigator !== "undefined" && /Linux/i.test(navigator.userAgent) && !/Android/i.test(navigator.userAgent);
 
   const multi = $derived(app.multiExec && pane.joined);
   const focused = $derived(tab.focusedPane === pane.id);
@@ -267,6 +275,19 @@
   );
   // Kendi kaynağı olan bölmede başlık hep görünür: sekme adı başka bir kabuğu/sunucuyu gösterebilir
   const header = $derived(tab.panes.length > 1 || app.multiExec || pane.logging || !!pane.source);
+  /** Bağlantı kuruluyor/yeniden deneniyor değil; oturum bitti veya bağlantı koptu: Enter/R yeniden başlatır */
+  const ended = $derived(
+    !pane.connecting &&
+      !(tab.reconnect && !ownSource) &&
+      !(tab.connecting && tab.connId && !ownSource) &&
+      (lost || pane.exited),
+  );
+
+  function restart(): void {
+    if (lost && !ownSource) void connectTab(tab);
+    else restartPane(tab, pane);
+    term?.focus();
+  }
 
   // ---- Arama ----
   // Dekorasyon renkleri #RRGGBB olmalı: birincil renk koyu terminal zemini üzerine önceden karıştırıldı
@@ -458,7 +479,8 @@
 
   /** Çok satırlı metin onaya alınırsa true döner */
   function holdMultiline(text: string): boolean {
-    if (!settings.confirmMultilinePaste || !/\r?\n/.test(text)) return false;
+    // Bracketed paste açıksa (bash 5.1+, fish, zsh, vim, Claude Code…) program metni tek parça alır, satırlar komut olarak çalışmaz
+    if (!settings.confirmMultilinePaste || term?.modes.bracketedPasteMode || !/\r?\n/.test(text)) return false;
     pendingPaste = text;
     return true;
   }
@@ -527,7 +549,6 @@
 
   onMount(() => {
     const bellBody = t("tabs.activity");
-    let disposed = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const ro = new ResizeObserver(() => {
       clearTimeout(timer);
@@ -586,6 +607,22 @@
           return false;
         }
         if (e.type !== "keydown") return true;
+        if (ended && !e.ctrlKey && !e.altKey && !e.metaKey && (e.key === "Enter" || e.code === "KeyR")) {
+          e.preventDefault();
+          restart();
+          return false;
+        }
+        // Windows alışkanlığı: seçim varsa Ctrl+C kopyalar (yoksa ^C kabuğa gider), Ctrl+V yapıştırır
+        const plainCtrl = e.ctrlKey && !e.shiftKey && !e.altKey && !e.metaKey;
+        if (settings.ctrlCopyPaste && plainCtrl && (e.code === "KeyV" || (e.code === "KeyC" && t.hasSelection()))) {
+          if (e.code === "KeyV") void paste();
+          else {
+            copy();
+            t.clearSelection();
+          }
+          e.preventDefault();
+          return false;
+        }
         const macCmd = isMac && e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey;
         const ctrlShift = e.ctrlKey && e.shiftKey && !e.altKey && !e.metaKey;
         if (!macCmd && !ctrlShift) return true;
@@ -617,12 +654,13 @@
         }
       });
       // OSC 7 (file://host/yol): uzak kabuğun klasörü dosya panelince izlenir; yerel sekmelerde şimdilik yok
-      if (isSsh)
-        t.parser.registerOscHandler(7, (data) => {
-          const cwd = parseOsc7(data);
-          if (cwd && cwd !== pane.cwd) setPaneCwd(pane, cwd);
-          return true;
-        });
+      // Bölmenin kaynağı sonradan değişebilir (aynı xterm'de yeni kabuk): koşul her dizide denetlenir
+      t.parser.registerOscHandler(7, (data) => {
+        if (!isSsh) return true;
+        const cwd = parseOsc7(data);
+        if (cwd && cwd !== pane.cwd) setPaneCwd(pane, cwd);
+        return true;
+      });
       // OSC 52 (pano): varsayılan kapalı; yalnızca ayardan açılırsa uzak tmux/vim kopyalamasına izin verilir
       let osc52Times: number[] = [];
       t.parser.registerOscHandler(52, (data) => {
@@ -720,59 +758,18 @@
       term = t;
       if (host.offsetWidth && host.offsetHeight) fit.fit();
       ro.observe(host);
-
-      // local_open / ssh_open_shell id'yi döndürmeden önce gelen ilk çıktı (ör. fish'in DA1 sorgusu)
-      // tamponlanır: term.write() termId atanmadan çalışırsa xterm'in otomatik yanıtı (onData) boşa düşer.
-      let earlyOut: Uint8Array[] | null = [];
-      // Akış denetimi: xterm'in işlediği baytlar parça parça arka uca bildirilir (term_ack)
-      let processed = 0;
-      const write = (b: Uint8Array) =>
-        t.write(b, () => {
-          processed += b.length;
-          if (processed >= ACK_STEP && openedId && !disposed) {
-            api.termAck(openedId, processed).catch(() => {});
-            processed = 0;
-          }
-        });
-      const out = (b: Uint8Array) => {
-        if (disposed) return;
-        if (earlyOut) earlyOut.push(b);
-        else write(b);
-      };
-      // Bölmenin bağlantısı kuruluyor: kabuk bağlantı bitince (bileşen yeniden kurulunca) açılır
-      if (pane.connecting) return;
-      const src = pane.source;
-      const size = { cols: t.cols, rows: t.rows };
-      try {
-        const id =
-          src?.kind === "local"
-            ? await api.localOpen(src.shell, null, size.cols, size.rows, out)
-            : src?.kind === "ssh"
-              ? await api.sshOpenShell(src.connId, size.cols, size.rows, out)
-              : tab.kind === "ssh"
-                ? await api.sshOpenShell(tab.connId!, size.cols, size.rows, out)
-                : tab.kind === "serial" && tab.serial
-                  ? await api.serialOpen(tab.serial.port, tab.serial.baud, out)
-                  : tab.kind === "telnet" && tab.telnet
-                    ? await api.telnetOpen(tab.telnet.host, tab.telnet.port, size.cols, size.rows, out)
-                    : await api.localOpen(tab.shell, null, size.cols, size.rows, out);
-        if (disposed) {
-          api.termClose(id).catch(() => {});
-          return;
-        }
-        openedId = id;
-        setPaneTerm(pane, id);
-        const buffered = earlyOut;
-        earlyOut = null;
-        for (const chunk of buffered) write(chunk);
-        if (!src && tab.kind === "ssh") runStartupCommand(tab, id);
-        sent = size;
-        refit(); // açılış sırasında boyut değiştiyse
-      } catch (e) {
-        if (disposed) return;
-        t.write(`\x1b[31m${errorText(e)}\x1b[0m\r\n`);
-        markExited(pane, null);
-      }
+      paneActions.set(pane.id, { clear: () => t.clear(), reset: () => t.reset() });
+      // Ctrl+tekerlek yazı boyutunu değiştirir (xterm kaydırmadan ve sayfa yakınlaştırmadan önce)
+      host.addEventListener(
+        "wheel",
+        (e) => {
+          if (!e.ctrlKey || !e.deltaY) return;
+          e.preventDefault();
+          e.stopPropagation();
+          zoomFont(e.deltaY < 0 ? 1 : -1);
+        },
+        { capture: true, passive: false },
+      );
     })();
 
     const unlistenLog = onSessionLogError((e) => {
@@ -784,13 +781,95 @@
       clearTimeout(timer);
       ro.disconnect();
       void unlistenLog.then((u) => u());
-      // Bölme kapanınca veya yeniden başlatılınca kayıt da biter (kayıt yoksa arka uçta etkisiz)
-      if (openedId) api.sessionLogStop(openedId).catch(() => {});
-      if (openedId) api.termClose(openedId).catch(() => {});
+      closeOpened();
+      paneActions.delete(pane.id);
       webgl?.dispose();
       webgl = undefined;
       term?.dispose();
     };
+  });
+
+  /** Bölme kapanınca veya yeni kabuk açılınca eskisi kapanır; kayıt da biter (kayıt yoksa arka uçta etkisiz) */
+  function closeOpened(): void {
+    if (!openedId) return;
+    api.sessionLogStop(openedId).catch(() => {});
+    api.termClose(openedId).catch(() => {});
+    openedId = null;
+  }
+
+  /** Kabuğu mevcut xterm'e bağlar; yeniden başlatma/bağlanmada geçmiş silinmez, araya ayraç yazılır */
+  async function openShell(t: Terminal, again: boolean): Promise<void> {
+    const my = ++gen;
+    const live = () => !disposed && my === gen;
+    closeOpened();
+    exitShown = false;
+    if (again) {
+      // Önceki program (vim, less, tmux) alternatif ekran / fare / kip bırakmış olabilir: geçmişi silmeden sıfırla
+      const note = tr(isSsh ? "terminal.reconnected" : "terminal.restarted");
+      t.write(`\x1b[?1049l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[!p\r\n\x1b[2m── ${note} ──\x1b[0m\r\n`);
+    }
+    // local_open / ssh_open_shell id'yi döndürmeden önce gelen ilk çıktı (ör. fish'in DA1 sorgusu)
+    // tamponlanır: term.write() termId atanmadan çalışırsa xterm'in otomatik yanıtı (onData) boşa düşer.
+    let earlyOut: Uint8Array[] | null = [];
+    let id: string | null = null;
+    // Akış denetimi: xterm'in işlediği baytlar parça parça arka uca bildirilir (term_ack)
+    let processed = 0;
+    const write = (b: Uint8Array) =>
+      t.write(b, () => {
+        processed += b.length;
+        if (processed >= ACK_STEP && id && live()) {
+          api.termAck(id, processed).catch(() => {});
+          processed = 0;
+        }
+      });
+    const out = (b: Uint8Array) => {
+      if (!live()) return;
+      if (earlyOut) earlyOut.push(b);
+      else write(b);
+    };
+    const src = pane.source;
+    const size = { cols: t.cols, rows: t.rows };
+    try {
+      id =
+        src?.kind === "local"
+          ? await api.localOpen(src.shell, null, size.cols, size.rows, out)
+          : src?.kind === "ssh"
+            ? await api.sshOpenShell(src.connId, size.cols, size.rows, out)
+            : tab.kind === "ssh"
+              ? await api.sshOpenShell(tab.connId!, size.cols, size.rows, out)
+              : tab.kind === "serial" && tab.serial
+                ? await api.serialOpen(tab.serial.port, tab.serial.baud, out)
+                : tab.kind === "telnet" && tab.telnet
+                  ? await api.telnetOpen(tab.telnet.host, tab.telnet.port, size.cols, size.rows, out)
+                  : await api.localOpen(tab.shell, null, size.cols, size.rows, out);
+      if (!live()) {
+        api.termClose(id).catch(() => {});
+        return;
+      }
+      openedId = id;
+      setPaneTerm(pane, id);
+      const buffered = earlyOut;
+      earlyOut = null;
+      for (const chunk of buffered) write(chunk);
+      if (!src && tab.kind === "ssh") runStartupCommand(tab, id);
+      sent = size;
+      refit(); // açılış sırasında boyut değiştiyse
+    } catch (e) {
+      if (!live()) return;
+      t.write(`\x1b[31m${errorText(e)}\x1b[0m\r\n`);
+      markExited(pane, null);
+    }
+  }
+
+  // İlk açılış ve her sıfırlama (yeniden başlat/bağlan, bölmede başka kaynak): bileşen ve xterm yaşamaya devam eder.
+  // Bölmenin bağlantısı kuruluyorsa kabuk bağlantı bitince (key artınca) açılır.
+  $effect(() => {
+    const t = term;
+    const key = pane.key;
+    if (!t || pane.connecting || key === openedKey) return;
+    const again = openedKey !== null;
+    openedKey = key;
+    untrack(() => void openShell(t, again));
   });
 
   // İşletim sisteminden SSH bölmesine sürükle-bırak ile dosya yükleme (yalnızca Tauri içinde)
@@ -910,6 +989,7 @@
 
   // Etkin sekmede odaklı bölme klavye odağını alır (bölme içi etkileşimli kontrollerden odağı çalmaz)
   $effect(() => {
+    void app.focusSeq; // sekme/bölme kapanınca odak yeniden istenir
     if (!term || app.activeId !== tab.id || !focused || pendingPaste !== null) return;
     // Açık diyalog (ayarlar, profil, komut paleti) varken odak çalınmaz
     if (document.querySelector("dialog[open]")) return;
@@ -979,7 +1059,7 @@
         class="btn-icon size-5"
         aria-label={t("terminal.closePane")}
         title={t("terminal.closePane")}
-        onclick={() => closePane(tab, pane.id)}
+        onclick={() => void requestClosePane(tab, pane.id)}
       >
         <Icon name="x" size={12} />
       </button>
@@ -993,6 +1073,11 @@
     dir="ltr"
     role="presentation"
     onpastecapture={onNativePaste}
+    onmousedown={(e) => e.button === 1 && !isLinux && e.preventDefault()}
+    onauxclick={(e) => {
+      // Orta tık yapıştırır (fare izleyen programlar orta tıkı kendileri alır)
+      if (e.button === 1 && !isLinux && (term?.modes?.mouseTrackingMode ?? "none") === "none") void paste();
+    }}
     oncontextmenu={(e) => {
       e.preventDefault();
       // PuTTY alışkanlığı: ayar açıksa sağ tık doğrudan yapıştırır (Shift+sağ tık yine menü açar)
@@ -1162,11 +1247,8 @@
       <div class="toast items-center py-2 pe-2 text-fg-2" role="status">
         <Icon name={lost ? "unplug" : "info"} class={lost ? "text-danger" : "text-muted"} />
         <span>{lost ? t("terminal.connectionLost") : t("terminal.sessionEnded")}</span>
-        <button
-          type="button"
-          class="btn btn-primary btn-sm ms-1"
-          onclick={() => (lost && !ownSource ? connectTab(tab) : restartPane(tab, pane))}
-        >
+        <span class="text-xs text-muted">{t(lost ? "terminal.reconnectHint" : "terminal.restartHint")}</span>
+        <button type="button" class="btn btn-primary btn-sm ms-1" onclick={restart}>
           <Icon name="refresh" size={14} />
           {lost ? t("terminal.reconnect") : t("terminal.restart")}
         </button>

@@ -391,7 +391,7 @@ describe("TerminalTab — oturum kaydı", () => {
 });
 
 describe("TerminalTab — oturum sonu ve yeniden bağlanma", () => {
-  it("sonlanan bölme Yeniden başlat ile yeni kabukla yeniden kurulur", async () => {
+  it("sonlanan bölme Yeniden başlat ile aynı terminalde (geçmiş korunarak) yeni kabukla açılır", async () => {
     const { ipc, tab } = await mountLocal();
     handleTermExit({ termId: "t1", code: 0 });
     await flush();
@@ -400,10 +400,21 @@ describe("TerminalTab — oturum sonu ve yeniden bağlanma", () => {
     await fireEvent.click(btn("Yeniden başlat"));
     await flush();
     expect(ipc.argsOf("local_open")).toHaveLength(2);
-    expect(terms[0].disposed).toBe(true);
-    expect(terms).toHaveLength(2);
+    expect(terms).toHaveLength(1);
+    expect(terms[0].disposed).toBe(false);
+    expect(terms[0].text()).toContain("[oturum sonlandı: kod 0]");
+    expect(terms[0].text()).toContain("── yeniden başlatıldı ──");
     expect(tab.panes[0].termId).toBe("t2");
     expect(screen.queryByRole("button", { name: "Yeniden başlat" })).toBeNull();
+
+    // İkinci sonlanmada çıkış satırı yine yazılır; Enter yeniden başlatır
+    handleTermExit({ termId: "t2", code: 1 });
+    await flush();
+    expect(terms[0].text()).toContain("[oturum sonlandı: kod 1]");
+    expect(terms[0].key(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", cancelable: true }))).toBe(false);
+    await flush();
+    expect(ipc.argsOf("local_open")).toHaveLength(3);
+    expect(tab.panes[0].termId).toBe("t3");
   });
 
   it("SSH: bağlanırken bekleme gösterilir; otomatik yeniden bağlanınca kabuk yeni bağlantıda açılır", async () => {
@@ -436,7 +447,10 @@ describe("TerminalTab — oturum sonu ve yeniden bağlanma", () => {
     expect(tab.connId).toBe("c2");
     expect(ipc.argsOf("ssh_open_shell").map((a) => a.connId)).toEqual(["c1", "c2"]);
     expect(tab.panes[0].termId).toBe("s-c2");
-    expect(terms[0].disposed).toBe(true);
+    expect(terms).toHaveLength(1);
+    expect(terms[0].disposed).toBe(false);
+    expect(terms[0].text()).toContain("── yeniden bağlandı ──");
+    expect(ipc.argsOf("term_close")).toEqual([{ termId: "s-c1" }]);
   });
 });
 

@@ -6,10 +6,14 @@
     closeTab,
     confirmCloseTabs,
     duplicateTab,
+    focusedPane,
     lockVault,
     openForwards,
     openLocal,
     openProfile,
+    openSearch,
+    paneActions,
+    requestClosePane,
     runSnippet,
     setMultiExec,
     splitPane,
@@ -17,8 +21,9 @@
     toggleZoom,
     type TabKind,
   } from "../lib/app.svelte";
-  import { locale, t } from "../lib/i18n.svelte";
-  import { toggleTheme, ui } from "../lib/settings.svelte";
+  import { fold } from "../lib/fold";
+  import { t } from "../lib/i18n.svelte";
+  import { shortcut, SHORTCUT_LABELS, toggleTheme, ui, zoomFont, type ShortcutId } from "../lib/settings.svelte";
   import Icon, { type IconName } from "./Icon.svelte";
 
   let { open = $bindable(false) }: { open?: boolean } = $props();
@@ -58,9 +63,8 @@
   let prevFocus: Element | null = null;
 
   function fuzzyScore(needle: string, haystack: string): number {
-    const loc = locale();
-    const q = needle.toLocaleLowerCase(loc);
-    const h = haystack.toLocaleLowerCase(loc);
+    const q = fold(needle);
+    const h = fold(haystack);
     if (!q) return 1;
     if (h.startsWith(q)) return 1000 - h.length;
     const idx = h.indexOf(q);
@@ -145,7 +149,7 @@
         categoryLabel: actionCat,
         label: t("tabs.newLocal"),
         icon: "terminal",
-        shortcut: "Ctrl+Shift+T",
+        shortcut: shortcut("newTab"),
         run: () => openLocal(null),
       },
       {
@@ -189,7 +193,7 @@
         categoryLabel: actionCat,
         label: t("status.settings"),
         icon: "settings",
-        shortcut: "Ctrl+,",
+        shortcut: shortcut("settings"),
         run: () => {
           app.settingsOpen = true;
         },
@@ -200,7 +204,7 @@
         categoryLabel: actionCat,
         label: t("status.lockVault"),
         icon: "lock",
-        shortcut: "Ctrl+Shift+L",
+        shortcut: shortcut("lock"),
         run: () => lockVault(),
       },
     );
@@ -214,8 +218,24 @@
           categoryLabel: actionCat,
           label: t("settings.shortcutSplitPane"),
           icon: "layout-grid",
-          shortcut: "Ctrl+Shift+D",
+          shortcut: shortcut("splitPane"),
           run: () => splitPane(cur),
+        },
+        {
+          id: "action:split-right",
+          category: "action",
+          categoryLabel: actionCat,
+          label: t("terminal.splitRow"),
+          icon: "split-h",
+          run: () => splitPane(cur, "row"),
+        },
+        {
+          id: "action:split-down",
+          category: "action",
+          categoryLabel: actionCat,
+          label: t("terminal.splitCol"),
+          icon: "split-v",
+          run: () => splitPane(cur, "col"),
         },
         {
           id: "action:zoom-pane",
@@ -223,11 +243,60 @@
           categoryLabel: actionCat,
           label: t("settings.shortcutZoomPane"),
           icon: "maximize",
-          shortcut: "Ctrl+Shift+Z",
+          shortcut: shortcut("zoomPane"),
           run: () => toggleZoom(cur),
         },
       );
     }
+    const pane = cur ? focusedPane(cur) : undefined;
+    if (cur && pane) {
+      items.push(
+        {
+          id: "action:find",
+          category: "action",
+          categoryLabel: actionCat,
+          label: t("terminal.search"),
+          icon: "search",
+          shortcut: "Ctrl+Shift+F",
+          run: () => openSearch(pane),
+        },
+        {
+          id: "action:clear",
+          category: "action",
+          categoryLabel: actionCat,
+          label: t("palette.clearTerminal"),
+          icon: "trash",
+          run: () => paneActions.get(pane.id)?.clear(),
+        },
+        {
+          id: "action:reset",
+          category: "action",
+          categoryLabel: actionCat,
+          label: t("termMenu.reset"),
+          icon: "refresh",
+          run: () => paneActions.get(pane.id)?.reset(),
+        },
+      );
+      if (cur.panes.length > 1)
+        items.push({
+          id: "action:close-pane",
+          category: "action",
+          categoryLabel: actionCat,
+          label: t("terminal.closePane"),
+          icon: "x",
+          run: () => void requestClosePane(cur, pane.id),
+        });
+    }
+    const fontItem = (id: ShortcutId, delta: number): PaletteItem => ({
+      id: `action:${id}`,
+      category: "action",
+      categoryLabel: actionCat,
+      label: t(SHORTCUT_LABELS[id]),
+      icon: "terminal",
+      shortcut: shortcut(id),
+      run: () => zoomFont(delta),
+    });
+    items.push(fontItem("fontBigger", 1), fontItem("fontSmaller", -1), fontItem("fontReset", 0));
     if (cur && cur.kind === "ssh") {
       items.push({
         id: "action:toggle-files",
@@ -235,7 +304,7 @@
         categoryLabel: actionCat,
         label: t("settings.shortcutTogglePanels"),
         icon: "folder",
-        shortcut: "Ctrl+Shift+B",
+        shortcut: shortcut("togglePanels"),
         run: () => toggleSidePanel(cur),
       });
     }
@@ -251,12 +320,20 @@
     }
     if (cur) {
       items.push({
+        id: "action:rename-tab",
+        category: "action",
+        categoryLabel: actionCat,
+        label: t("tabMenu.rename"),
+        icon: "pencil",
+        run: () => (app.renameId = cur.id),
+      });
+      items.push({
         id: "action:close-tab",
         category: "action",
         categoryLabel: actionCat,
         label: t("tabMenu.close"),
         icon: "x",
-        shortcut: "Ctrl+Shift+W",
+        shortcut: shortcut("closeTab"),
         run: () => void confirmCloseTabs([cur]).then((ok) => ok && closeTab(cur.id)),
       });
     }

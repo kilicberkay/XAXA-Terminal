@@ -95,5 +95,7 @@
   "profile.proxyPort": "Port proxy",
   "profile.proxyUser": "Utilisateur proxy (facultatif)",
   "profile.anonymousPlaceholder": "anonymous",
-  "profile.unencryptedWarning": "Protocole non chiffré — les identifiants et les données sont envoyés en clair."
+  "profile.unencryptedWarning": "Protocole non chiffré — les identifiants et les données sont envoyés en clair.",
+  "profile.noGroup": "Aucun groupe",
+  "profile.createGroup": "Créer le groupe « {name} »"
 }

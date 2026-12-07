@@ -87,5 +87,9 @@
   "terminal.uploadingFile": "{name} yükleniyor…",
   "terminal.uploadingFiles": "{count} dosya yükleniyor…",
   "terminal.uploadedFile": "{dir} klasörüne yüklendi",
-  "terminal.uploadedFiles": "{count} dosya {dir} klasörüne yüklendi"
+  "terminal.uploadedFiles": "{count} dosya {dir} klasörüne yüklendi",
+  "terminal.restarted": "yeniden başlatıldı",
+  "terminal.reconnected": "yeniden bağlandı",
+  "terminal.restartHint": "Yeniden başlatmak için Enter veya R",
+  "terminal.reconnectHint": "Yeniden bağlanmak için Enter veya R"
 }

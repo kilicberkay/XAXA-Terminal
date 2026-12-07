@@ -1,7 +1,8 @@
 <script lang="ts">
   import { app, saveSnippets } from "../lib/app.svelte";
   import { NAME_MAX, snippetError, type Snippet } from "../lib/snippets";
-  import { locale, t } from "../lib/i18n.svelte";
+  import { fold } from "../lib/fold";
+  import { t } from "../lib/i18n.svelte";
   import Icon from "./Icon.svelte";
   import Modal from "./Modal.svelte";
 
@@ -11,13 +12,9 @@
   const snippets = $derived(app.snippets);
   let filter = $state("");
   const filtered = $derived.by(() => {
-    const q = filter.trim().toLocaleLowerCase(locale());
+    const q = fold(filter.trim());
     if (!q) return snippets;
-    return snippets.filter(
-      (s) =>
-        s.name.toLocaleLowerCase(locale()).includes(q) ||
-        s.command.toLocaleLowerCase(locale()).includes(q),
-    );
+    return snippets.filter((s) => fold(s.name).includes(q) || fold(s.command).includes(q));
   });
 
   let confirmId = $state<string | null>(null);
@@ -45,8 +42,24 @@
     }
   }
 
+  // Esc/kapat yazılanı sessizce atmasın (ProfileDialog ile aynı onay)
+  let initial = "";
+  let confirmDiscard = $state(false);
+  const dirty = $derived(JSON.stringify(form) !== initial);
+  $effect(() => {
+    if (!dirty) confirmDiscard = false;
+  });
+
+  function beforeClose(): boolean {
+    if (!dirty || confirmDiscard) return true;
+    confirmDiscard = true;
+    return false;
+  }
+
   function edit(s?: Snippet) {
     form = s ? { ...s } : { id: "", name: "", command: "", execute: false };
+    initial = JSON.stringify(form);
+    confirmDiscard = false;
     tried = false;
     formOpen = true;
   }
@@ -172,7 +185,32 @@
   {/if}
 </div>
 
-<Modal bind:open={formOpen} title={t(form.id ? "snippets.editTitle" : "snippets.new")} width="max-w-lg">
+<Modal
+  bind:open={formOpen}
+  title={t(form.id ? "snippets.editTitle" : "snippets.new")}
+  width="max-w-lg"
+  onBeforeClose={beforeClose}
+>
+  {#if confirmDiscard}
+    <div
+      class="mb-3 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-warn-line bg-warn-soft p-3 text-xs text-warn-fg"
+      role="alert"
+    >
+      <span class="flex items-center gap-2">
+        <Icon name="alert" size={14} class="text-warn-strong" />
+        {t("profile.unsavedChanges")}
+      </span>
+      <div class="flex shrink-0 gap-1.5">
+        <!-- svelte-ignore a11y_autofocus -->
+        <button type="button" class="btn btn-sm" autofocus onclick={() => (confirmDiscard = false)}>
+          {t("profile.keepEditing")}
+        </button>
+        <button type="button" class="btn btn-danger btn-sm" onclick={() => (formOpen = false)}>
+          {t("profile.discard")}
+        </button>
+      </div>
+    </div>
+  {/if}
   <form id="{uid}-form" class="space-y-3" onsubmit={save} novalidate>
     <div>
       <label class="label" for="{uid}-name">{t("snippets.name")}</label>
@@ -214,7 +252,7 @@
     <p id="{uid}-err" class="field-error min-h-4" role="alert">{formError ? t(formError, { max: NAME_MAX }) : ""}</p>
   </form>
   {#snippet footer()}
-    <button type="button" class="btn" onclick={() => (formOpen = false)}>{t("common.dismiss")}</button>
+    <button type="button" class="btn" onclick={() => beforeClose() && (formOpen = false)}>{t("common.dismiss")}</button>
     <button type="submit" form="{uid}-form" class="btn btn-primary" disabled={busy}>{t("common.save")}</button>
   {/snippet}
 </Modal>

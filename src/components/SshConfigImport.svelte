@@ -1,7 +1,7 @@
 <script lang="ts">
   import { open as openDialog } from "@tauri-apps/plugin-dialog";
   import { onDestroy, untrack } from "svelte";
-  import { api, type ImportedHost } from "../lib/api";
+  import { api, type ImportedHost, type Profile } from "../lib/api";
   import { app } from "../lib/app.svelte";
   import { isRtl, t } from "../lib/i18n.svelte";
   import { errorText, toast } from "../lib/toast.svelte";
@@ -14,6 +14,7 @@
 
   const isNonSsh = (h: ImportedHost): boolean => !!h.protocol && h.protocol !== "ssh";
   const isFtpProtocol = (p?: ImportedHost["protocol"]): boolean => p === "ftp" || p === "ftps" || p === "ftpes";
+  const isWindows = typeof navigator !== "undefined" && /Win/i.test(navigator.platform || navigator.userAgent);
 
   interface Row {
     h: ImportedHost;
@@ -21,6 +22,8 @@
     exists: boolean;
     username: string;
     error: string | null;
+    /** Bu içe aktarımda kaydedilen profilin kimliği (ProxyJump bağlamak için) */
+    id: string | null;
   }
 
   const uid = $props.id();
@@ -34,6 +37,8 @@
   let busy = $state(false);
   let chosenFile = $state<string | null>(null);
   let mobaMasterPassword = $state("");
+  // Bir dosya ya da kayıt defteri gerçekten okundu: boş sonuç ilk durumdan ayrı bir iletiyle gösterilir
+  let scanned = $state(false);
 
   const selectedCount = $derived(rows.filter((r) => r.checked).length);
   const groups = $derived([...new Set(app.profiles.map((p) => p.group?.trim()).filter((g) => !!g))].sort());
@@ -78,7 +83,8 @@
     loadError = null;
     query = "";
     defaultUser = "";
-    if (next === "ssh" || next === "filezilla") void load();
+    scanned = false;
+    if (next === "ssh" || next === "filezilla" || next === "mobaxterm") void load();
   }
 
   function applyDefaultUser(next: string): void {
@@ -91,8 +97,35 @@
     }
   }
 
+  // ---- ProxyJump: aynı içe aktarımdaki takma ada ya da kayıtlı profile (ad/sunucu) bağlanır ----
+  let known = $state.raw<Profile[]>([]);
+  /** İlk atlamanın sunucu kısmı (`user@` ve `:port` atılır); çoklu atlamada yalnız ilki kullanılır */
+  const firstHop = (pj: string): string => pj.split(",")[0].trim().replace(/^[^@]*@/, "").replace(/:\d+$/, "");
+
+  function jumpTarget(r: Row): { row?: Row; profile?: Profile } | null {
+    if (isNonSsh(r.h) || !r.h.proxyJump) return null;
+    const hop = firstHop(r.h.proxyJump);
+    const ssh = (o: Row) => o !== r && !isNonSsh(o.h);
+    const row = rows.find((o) => ssh(o) && o.h.name === hop) ?? rows.find((o) => ssh(o) && o.h.host === hop);
+    if (row && (row.checked || row.id)) return { row };
+    const h = hop.toLowerCase();
+    const profile =
+      known.find((p) => (p.protocol ?? "ssh") === "ssh" && p.name === hop) ??
+      known.find((p) => (p.protocol ?? "ssh") === "ssh" && p.host.toLowerCase() === h);
+    return profile ? { profile } : {};
+  }
+
+  function jumpNote(r: Row): string | null {
+    const target = jumpTarget(r);
+    if (!target) return null;
+    const jump = r.h.proxyJump ?? "";
+    if (!target.row && !target.profile) return t("sshImport.jumpNotImported", { jump });
+    return jump.includes(",") ? t("sshImport.jumpFirstHop", { jump: firstHop(jump) }) : null;
+  }
+
   async function mapHosts(hosts: ImportedHost[]): Promise<Row[]> {
     const profiles = await api.profilesList();
+    known = profiles;
     return hosts.map((h) => {
       const exists = profiles.some(
         (p) =>
@@ -101,7 +134,7 @@
           p.port === h.port &&
           p.username === (h.username ?? ""),
       );
-      return { h, checked: !exists, exists, username: h.username ?? "", error: null };
+      return { h, checked: !exists, exists, username: h.username ?? "", error: null, id: null };
     });
   }
 
@@ -120,6 +153,7 @@
     rows = [];
     query = "";
     defaultUser = "";
+    scanned = false;
     try {
       let hosts: ImportedHost[];
       if (expectedSource === "ssh") {
@@ -132,26 +166,29 @@
           username: h.username,
           auth: h.keyPath ? "key" : "agent",
           keyPath: h.keyPath,
+          proxyJump: h.proxyJump,
         }));
       } else if (expectedSource === "filezilla") {
         hosts = await api.importFilezilla(filePath ?? chosenFile);
+      } else if (expectedSource === "mobaxterm") {
+        const target = filePath ?? chosenFile;
+        // Dosya seçilmediyse MobaXterm.ini / kayıt defteri yalnız Windows'ta otomatik okunur
+        if (!target && !isWindows) return;
+        const master = mobaMasterPassword;
+        hosts = await api.importMobaxterm(target, master || null);
+        if (master && hosts.length && !hosts.some((h) => h.password) && !destroyed && seq === loadSeq) {
+          toast(t("sshImport.mobaNoPasswords"), "info");
+        }
       } else {
         const target = filePath ?? chosenFile;
-        if (!target) {
-          if (!destroyed && seq === loadSeq) loading = false;
-          return;
-        }
-        hosts =
-          expectedSource === "putty"
-            ? await api.importPutty(target)
-            : expectedSource === "winscp"
-              ? await api.importWinscp(target)
-              : await api.importMobaxterm(target, mobaMasterPassword || null);
+        if (!target) return;
+        hosts = expectedSource === "putty" ? await api.importPutty(target) : await api.importWinscp(target);
       }
       if (destroyed || seq !== loadSeq || source !== expectedSource) return;
       const mapped = await mapHosts(hosts);
       if (destroyed || seq !== loadSeq || source !== expectedSource) return;
       rows = mapped;
+      scanned = true;
     } catch (e) {
       if (destroyed || seq !== loadSeq || source !== expectedSource) return;
       loadError = errorText(e);
@@ -170,7 +207,7 @@
           ? [{ name: "PuTTY (.reg)", extensions: ["reg"] }]
           : expectedSource === "winscp"
             ? [{ name: "WinSCP (.ini)", extensions: ["ini"] }]
-            : [{ name: "MobaXterm", extensions: ["mxtsessions", "ini"] }];
+            : [{ name: "MobaXterm", extensions: ["mxtsessions", "ini", "reg"] }];
     try {
       const picked = await openDialog({ multiple: false, directory: false, filters });
       if (destroyed || !open || source !== expectedSource || loadSeq !== seq) return;
@@ -189,17 +226,34 @@
       const proto = r.h.protocol ?? "ssh";
       r.error = proto === "ssh" && !r.username.trim() ? t("sshImport.usernameRequired") : null;
     }
-    if (sel.some((r) => r.error)) {
+    const missing = sel.filter((r) => r.error).length;
+    if (missing) {
       // Süzgeçle gizlenmiş hatalı satır varsa süzgeç temizlenir: hata görünmeden içe aktarma sessizce durmasın
       if (sel.some((r) => r.error && !filteredRows.includes(r))) query = "";
+      toast(t("sshImport.usernameMissing", { count: missing }), "error");
       return;
     }
     busy = true;
+    // Atlama sunucusu, onu kullanan satırdan önce kaydedilir (jumpProfileId kayıtlı profil ister)
+    const order: Row[] = [];
+    let pending = sel;
+    while (pending.length) {
+      const ready = pending.filter((r) => {
+        const row = jumpTarget(r)?.row;
+        return !row || !pending.includes(row);
+      });
+      const next = ready.length ? ready : pending;
+      order.push(...next);
+      pending = pending.filter((r) => !next.includes(r));
+    }
     let ok = 0;
-    for (const r of sel) {
+    let secretFailed = 0;
+    for (const r of order) {
+      const proto = r.h.protocol ?? "ssh";
+      let saved: Profile;
       try {
-        const proto = r.h.protocol ?? "ssh";
-        const saved = await api.profileSave({
+        const target = jumpTarget(r);
+        saved = await api.profileSave({
           id: "",
           name: r.h.name,
           group: group.trim() || r.h.group || null,
@@ -209,26 +263,34 @@
           username: r.username.trim(),
           auth: proto === "ssh" ? r.h.auth : "password",
           keyPath: proto === "ssh" ? r.h.keyPath : null,
-          jumpProfileId: null,
+          jumpProfileId: target?.row?.id ?? target?.profile?.id ?? null,
         });
-        if (r.h.password && ((proto === "ssh" && r.h.auth === "password") || isFtpProtocol(proto)) && saved?.id) {
-          await api.secretSet(saved.id, r.h.password);
-          r.h.password = null;
-        }
-        ok++;
-        // Tekrar denemede kopya oluşmasın
-        r.checked = false;
-        r.exists = true;
       } catch (e) {
         r.error = errorText(e);
+        continue;
+      }
+      ok++;
+      // Profil kaydedildi: parola kaydı başarısız olsa da tekrar denemede kopya oluşmasın
+      r.checked = false;
+      r.exists = true;
+      r.id = saved?.id ?? null;
+      if (r.id && r.h.password && ((proto === "ssh" && r.h.auth === "password") || isFtpProtocol(proto))) {
+        try {
+          await api.secretSet(r.id, r.h.password);
+          r.h.password = null;
+        } catch (e) {
+          secretFailed++;
+          r.error = t("sshImport.secretFailed", { error: errorText(e) });
+        }
       }
     }
     busy = false;
     const failed = sel.length - ok;
     if (failed) toast(t("sshImport.importedFailed", { count: ok, failed }), "error");
     else toast(t("sshImport.imported", { count: ok }), "success");
+    if (secretFailed) toast(t("sshImport.secretsFailed", { count: secretFailed }), "error");
     if (ok) onImported();
-    if (!failed) open = false;
+    if (!failed && !secretFailed) open = false;
   }
 
   function onsubmit(e: SubmitEvent): void {
@@ -342,7 +404,7 @@
         {#if source === "filezilla"}
           {t("sshImport.emptyFilezilla")}
         {:else if source === "mobaxterm"}
-          {t("sshImport.emptyMobaxterm")}
+          {t(scanned ? "sshImport.emptyMobaxtermScanned" : "sshImport.emptyMobaxterm")}
         {:else if source === "putty"}
           {t("sshImport.emptyPutty")}
         {:else if source === "winscp"}
@@ -365,7 +427,7 @@
       {/if}
     </div>
   {:else}
-    {#if source === "mobaxterm" && chosenFile}
+    {#if source === "mobaxterm"}
       <div class="mb-4 flex flex-wrap items-end gap-2 rounded-lg border border-line bg-wash/60 p-2.5">
         <div class="min-w-48 flex-1">
           <label class="label" for="{uid}-moba-master">
@@ -377,6 +439,7 @@
             type="password"
             autocomplete="off"
             placeholder={t("sshImport.mobaMasterPlaceholder")}
+            aria-describedby="{uid}-moba-hint"
             bind:value={mobaMasterPassword}
             onkeydown={(e) => {
               if (e.key === "Enter") {
@@ -390,6 +453,7 @@
           <Icon name="lock" size={13} />
           {t("sshImport.decrypt")}
         </button>
+        <p id="{uid}-moba-hint" class="w-full text-xs text-muted">{t("sshImport.mobaLegacyHint")}</p>
       </div>
     {/if}
     <form id="{uid}-form" {onsubmit} novalidate>
@@ -459,6 +523,7 @@
               </thead>
               <tbody>
                 {#each filteredRows as r, i (`${r.h.name}-${r.h.host}-${r.h.port}-${i}`)}
+                  {@const note = jumpNote(r)}
                   <tr class={r.checked ? "bg-accent-soft/60" : ""}>
                     <td class="ps-3">
                       <input type="checkbox" class="align-middle" bind:checked={r.checked} aria-label={t("sshImport.importRow", { name: r.h.name })} disabled={busy} />
@@ -470,6 +535,11 @@
                         {#if r.h.group}<span class="badge">{r.h.group}</span>{/if}
                         {#if r.exists}<span class="badge">{t("sshImport.exists")}</span>{/if}
                       </span>
+                      {#if note}
+                        <p class="mt-1 flex items-center gap-1 text-[11px] text-warn-fg">
+                          <Icon name="alert" size={11} class="shrink-0" />{note}
+                        </p>
+                      {/if}
                     </td>
                     <td class="font-mono">
                       <span class="inline-flex items-center gap-0.5" dir="ltr">

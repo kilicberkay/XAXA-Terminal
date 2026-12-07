@@ -5,9 +5,6 @@
   import {
     activeTab,
     app,
-    closePane,
-    closeTab,
-    confirmCloseTabs,
     connectFtpTab,
     connectTab,
     cycleTab,
@@ -20,13 +17,14 @@
     loadShells,
     lockVault,
     openLocal,
+    requestClosePane,
     splitPane,
     toggleZoom,
     tabStatus,
     vaultLocked,
   } from "./lib/app.svelte";
   import { isRtl, t } from "./lib/i18n.svelte";
-  import { clamp, settings } from "./lib/settings.svelte";
+  import { comboOf, settings, shortcut, SHORTCUT_IDS, zoomFont, type ShortcutId } from "./lib/settings.svelte";
   import { errorText, toast } from "./lib/toast.svelte";
   import CommandPalette from "./components/CommandPalette.svelte";
   import ConnectDialogs from "./components/ConnectDialogs.svelte";
@@ -71,6 +69,9 @@
         (e) => console.error("Olay dinleyicisi kurulamadı", e),
       );
     }
+    // Ctrl+tekerlek sayfayı yakınlaştırmasın (terminalde yazı boyutunu TerminalPane değiştirir)
+    const noZoom = (e: WheelEvent) => e.ctrlKey && e.preventDefault();
+    addEventListener("wheel", noZoom, { passive: false });
     const idleTimer = setInterval(() => {
       const min = settings.autoLockMinutes;
       if (min > 0 && Date.now() - lastActivity >= min * 60_000) lockVault();
@@ -79,6 +80,7 @@
       disposed = true;
       unlisten.forEach((u) => u());
       clearInterval(idleTimer);
+      removeEventListener("wheel", noZoom);
     };
   });
 
@@ -118,7 +120,7 @@
       return;
     }
 
-    // Ctrl+Alt+Ok: bölünmüş paneller arasında odak geçişi
+    // Ctrl+Alt+Ok: bölünmüş paneller arasında odak geçişi; Ctrl+Alt+1..9: sekme (terminalde Ctrl+1..9 kontrol karakteridir)
     if (e.ctrlKey && e.altKey && !e.metaKey && !e.shiftKey) {
       if (document.querySelector('dialog[open], [role="alertdialog"][aria-modal="true"]')) return;
       const vertical = e.key === "ArrowUp" || e.key === "ArrowDown";
@@ -126,6 +128,9 @@
       const back = vertical ? "ArrowUp" : isRtl() ? "ArrowRight" : "ArrowLeft";
       if (vertical || e.key === "ArrowLeft" || e.key === "ArrowRight") {
         if (tab) focusAdjacentPane(tab, e.key === back ? -1 : 1, vertical);
+      } else if (/^Digit[1-9]$/.test(e.code) && e.key === e.code.slice(5) && !e.getModifierState?.("AltGraph")) {
+        // e.key rakam değilse AltGr ile karakter yazılıyor (ör. Türkçe Q'da AltGr+7 = "{"): terminale bırakılır
+        switchTab(e.code);
       } else {
         return;
       }
@@ -134,44 +139,51 @@
       return;
     }
 
-    const mod = (e.ctrlKey || e.metaKey) && !(e.ctrlKey && e.metaKey);
-    if (!mod || e.altKey) return;
+    const combo = comboOf(e);
+    if (!combo) return;
+    const dialogOpen = !!document.querySelector('dialog[open], [role="alertdialog"][aria-modal="true"]');
+    // Kısayol kaydedilirken (ayarlar) tuşlar işleme dönüşmez
+    if (e.target instanceof Element && e.target.closest("[data-shortcut-recorder]")) return;
+    // Düz Ctrl+harf terminalde kabuğa aittir (Ctrl+B, Ctrl+K ...); yalnızca terminal dışında kısayoldur
+    const plainLetter = /^Ctrl\+[A-Z]$/.test(combo);
+    const id = inTerminal && plainLetter ? undefined : SHORTCUT_IDS.find((x) => shortcut(x) === combo);
+    const paletteKey = id === "palette" || (combo === "Ctrl+K" && !inTerminal);
 
     // Modal (<dialog open> veya alertdialog) açıkken kısayollar arkadaki sekmeleri değiştirmesin; yalnız paleti kapatma ve kilit çalışır
-    const paletteKey = (e.code === "KeyK" && !e.shiftKey && !inTerminal) || (e.shiftKey && e.code === "KeyP");
-    const lockKey = e.shiftKey && e.code === "KeyL";
-    if (document.querySelector('dialog[open], [role="alertdialog"][aria-modal="true"]') && !(paletteOpen && paletteKey) && !lockKey) return blockBrowserKeys(e, inTerminal);
+    if (dialogOpen && !(paletteOpen && paletteKey) && id !== "lock") return blockBrowserKeys(e, inTerminal);
 
-    if (e.key === "Tab") cycleTab(e.shiftKey ? -1 : 1);
-    else if (e.shiftKey && e.code === "KeyT") openLocal(null);
-    else if (e.shiftKey && e.code === "KeyW") {
-      if (tab) {
-        if (tab.panes.length > 1) closePane(tab, tab.focusedPane);
-        else void confirmCloseTabs([tab]).then((ok) => ok && closeTab(tab.id));
-      }
-    } else if (e.shiftKey && e.code === "KeyD") tab && splitPane(tab);
-    // Yalnızca terminalde: metin alanlarında Ctrl+Shift+Z yinele olarak kalır
-    else if (e.shiftKey && e.code === "KeyZ" && inTerminal) tab && toggleZoom(tab);
-    else if (e.code === "KeyB" && !e.shiftKey && !inTerminal) app.sidebarOpen = !app.sidebarOpen;
-    else if (e.code === "KeyB" && e.shiftKey) {
-      if (tab?.kind === "ssh") tab.sidePanel = !tab.sidePanel;
-      else app.sidebarOpen = !app.sidebarOpen;
-    }
-    else if (e.shiftKey && e.code === "KeyL") lockVault();
-    else if (paletteKey) paletteOpen = !paletteOpen;
-    else if (e.code === "Comma" && !e.shiftKey) app.settingsOpen = true;
-    else if (!e.shiftKey && /^Digit[1-9]$/.test(e.code)) {
-      const id = app.order[Number(e.code.slice(5)) - 1];
-      if (id) app.activeId = id;
-    } else if (e.code === "Equal" || e.code === "NumpadAdd") {
-      settings.fontSize = clamp(settings.fontSize + 1, 10, 24, 13);
-    } else if ((!e.shiftKey && e.code === "Minus") || e.code === "NumpadSubtract") {
-      settings.fontSize = clamp(settings.fontSize - 1, 10, 24, 13);
-    } else if (!e.shiftKey && (e.code === "Digit0" || e.code === "Numpad0")) {
-      settings.fontSize = 13;
-    } else return blockBrowserKeys(e, inTerminal);
+    if (paletteKey) paletteOpen = !paletteOpen;
+    else if (id) {
+      // Yalnızca terminalde: metin alanlarında Ctrl+Shift+Z yinele olarak kalır
+      if (id === "zoomPane" && !inTerminal) return blockBrowserKeys(e, inTerminal);
+      runShortcut(id);
+    } else if (/^Ctrl\+[1-9]$/.test(combo) && !inTerminal) switchTab(combo);
+    else return blockBrowserKeys(e, inTerminal);
     e.preventDefault();
     e.stopPropagation();
+  }
+
+  function switchTab(key: string): void {
+    const id = app.order[Number(key.slice(-1)) - 1];
+    if (id) app.activeId = id;
+  }
+
+  function runShortcut(id: ShortcutId): void {
+    const tab = activeTab();
+    if (id === "newTab") openLocal(null);
+    else if (id === "closeTab") tab && void requestClosePane(tab, tab.focusedPane);
+    else if (id === "splitPane") tab && splitPane(tab);
+    else if (id === "zoomPane") tab && toggleZoom(tab);
+    else if (id === "nextTab" || id === "prevTab") cycleTab(id === "prevTab" ? -1 : 1);
+    else if (id === "toggleSidebar") app.sidebarOpen = !app.sidebarOpen;
+    else if (id === "togglePanels") {
+      if (tab?.kind === "ssh") tab.sidePanel = !tab.sidePanel;
+      else app.sidebarOpen = !app.sidebarOpen;
+    } else if (id === "lock") lockVault();
+    else if (id === "settings") app.settingsOpen = true;
+    else if (id === "fontBigger") zoomFont(1);
+    else if (id === "fontSmaller") zoomFont(-1);
+    else if (id === "fontReset") zoomFont(0);
   }
 
   /**
@@ -216,7 +228,13 @@
           {:else if tab.kind === "sftp"}
             {#if tab.connId && tabStatus(tab) === "connected"}
               {#key tab.connId}
-                <FileManager connId={tab.connId} bookmarkScope={tab.req?.profileId ?? (tab.req ? JSON.stringify([tab.req.host, tab.req.port, tab.req.username]) : "")} layout="dual" />
+                <FileManager
+                  connId={tab.connId}
+                  bookmarkScope={tab.req?.profileId ?? (tab.req ? JSON.stringify([tab.req.host, tab.req.port, tab.req.username]) : "")}
+                  layout="dual"
+                  initialPaths={tab.fmPaths}
+                  onpath={(side, p) => (tab.fmPaths = { ...tab.fmPaths, [side]: p })}
+                />
               {/key}
             {:else}
               <div class="grid h-full place-items-center text-sm text-muted">
@@ -240,6 +258,8 @@
                   protocol="ftp"
                   bookmarkScope={tab.ftpReq?.profileId ?? (tab.ftpReq ? JSON.stringify([tab.ftpReq.protocol, tab.ftpReq.host, tab.ftpReq.port, tab.ftpReq.username]) : "")}
                   layout="dual"
+                  initialPaths={tab.fmPaths}
+                  onpath={(side, p) => (tab.fmPaths = { ...tab.fmPaths, [side]: p })}
                 />
               {/key}
             {:else}

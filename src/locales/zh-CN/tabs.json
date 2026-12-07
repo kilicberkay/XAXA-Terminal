@@ -14,5 +14,6 @@
   "tabs.broadcasting": "多窗格同步输入已启用",
   "tabs.activity": "新活动",
   "tabs.confirmCloseTitle": "关闭活动会话？",
-  "tabs.confirmCloseBody": "仍有正在运行的终端或 SSH 会话。仍要关闭吗？"
+  "tabs.confirmCloseBody": "仍有正在运行的终端或 SSH 会话。仍要关闭吗？",
+  "tabs.allTabs": "所有标签页"
 }

@@ -6,5 +6,6 @@
   "overwrite.rename": "Renomear",
   "overwrite.resume": "Retomar",
   "overwrite.resumeHelp": "Continua uma transferência interrompida quando o destino é menor",
-  "overwrite.newer": "Se mais recente"
+  "overwrite.newer": "Se mais recente",
+  "overwrite.folderMerge": "As pastas são mescladas; sua escolha vale para cada arquivo com o mesmo nome dentro delas."
 }

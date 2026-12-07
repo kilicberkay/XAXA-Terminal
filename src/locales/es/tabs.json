@@ -14,5 +14,6 @@
   "tabs.broadcasting": "Ejecución múltiple activa",
   "tabs.activity": "Nueva actividad",
   "tabs.confirmCloseTitle": "¿Cerrar sesión activa?",
-  "tabs.confirmCloseBody": "Hay una sesión de terminal o SSH activa. ¿Cerrar de todos modos?"
+  "tabs.confirmCloseBody": "Hay una sesión de terminal o SSH activa. ¿Cerrar de todos modos?",
+  "tabs.allTabs": "Todas las pestañas"
 }

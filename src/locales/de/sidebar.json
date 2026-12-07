@@ -3,7 +3,6 @@
   "sidebar.edit": "Bearbeiten",
   "sidebar.duplicate": "Duplizieren",
   "sidebar.copyName": "{name} (Kopie)",
-  "sidebar.duplicated": "Sitzung dupliziert",
   "sidebar.deleted": "„{name}“ gelöscht",
   "sidebar.sessions": "Sitzungen",
   "sidebar.importSshConfig": "Aus ~/.ssh/config importieren",
@@ -11,9 +10,9 @@
   "sidebar.search": "Suchen",
   "sidebar.searchSessions": "Sitzungen durchsuchen",
   "sidebar.quickPlaceholder": "user@host:22",
-  "sidebar.quickLabel": "Schnellverbindung (user@host[:port])",
-  "sidebar.quickHelp": "Schnellverbindung: Mit der Eingabetaste mit Passwort verbinden",
-  "sidebar.quickFormat": "Format: user@host[:port]",
+  "sidebar.quickLabel": "Schnellverbindung ([user@]host[:port] oder Profilname)",
+  "sidebar.quickHelp": "Schnellverbindung: versucht zuerst den SSH-Agent, fragt dann nach dem Passwort. ssh -p, -i und -l funktionieren ebenfalls",
+  "sidebar.quickFormat": "Format: [user@]host[:port] oder ssh [-p port] [-i schlüssel] [-l user] host",
   "sidebar.sessionList": "Sitzungsliste",
   "sidebar.ungrouped": "Ohne Gruppe",
   "sidebar.rowHelp": "{name} – Doppelklick oder Eingabetaste: SSH-Terminal",
@@ -47,5 +46,43 @@
   "sidebar.serialPort": "Serieller Port…",
   "sidebar.serialRefresh": "Portliste aktualisieren",
   "sidebar.serialTitle": "Seriellen Port öffnen",
-  "sidebar.unfavorite": "Aus Favoriten entfernen"
+  "sidebar.unfavorite": "Aus Favoriten entfernen",
+  "sidebar.moveToGroup": "In Gruppe verschieben…",
+  "sidebar.removeFromGroup": "Aus Gruppe entfernen",
+  "sidebar.deleteCount": "Löschen ({count})",
+  "sidebar.deleteManyTitle": "Sitzungen löschen",
+  "sidebar.deleteManyConfirm": {
+    "one": "{count} Sitzung und ihr im Tresor gespeichertes Passwort werden gelöscht. Dies kann nicht rückgängig gemacht werden.",
+    "other": "{count} Sitzungen und ihre im Tresor gespeicherten Passwörter werden gelöscht. Dies kann nicht rückgängig gemacht werden."
+  },
+  "sidebar.deletedMany": {
+    "one": "{count} Sitzung gelöscht",
+    "other": "{count} Sitzungen gelöscht"
+  },
+  "sidebar.moved": {
+    "one": "{count} Sitzung verschoben",
+    "other": "{count} Sitzungen verschoben"
+  },
+  "sidebar.selectedCount": {
+    "one": "{count} ausgewählt",
+    "other": "{count} ausgewählt"
+  },
+  "sidebar.clearSelection": "Auswahl aufheben",
+  "sidebar.moveTitle": "In Gruppe verschieben",
+  "sidebar.moveHelp": {
+    "one": "{count} Sitzung wird verschoben. Wähle „Keine Gruppe“, um sie aus der Gruppe zu nehmen.",
+    "other": "{count} Sitzungen werden verschoben. Wähle „Keine Gruppe“, um sie aus der Gruppe zu nehmen."
+  },
+  "sidebar.move": "Verschieben",
+  "sidebar.renameGroup": "Gruppe umbenennen",
+  "sidebar.removeGroup": "Gruppe auflösen",
+  "sidebar.removeGroupConfirm": "Die Gruppe <b>{name}</b> und ihre Untergruppen werden aufgelöst. Ihre Sitzungen werden nicht gelöscht, sondern sind danach ohne Gruppe.",
+  "sidebar.groupName": "Gruppenname",
+  "sidebar.groupNameRequired": "Gruppenname ist erforderlich",
+  "sidebar.groupRenamed": "Gruppe in „{name}“ umbenannt",
+  "sidebar.groupRemoved": "Gruppe „{name}“ aufgelöst",
+  "sidebar.duplicateNoSecret": "Gespeicherte Passwörter und TOTP werden nicht kopiert; bei Bedarf für die Kopie eingeben.",
+  "sidebar.sort": "Sitzungsreihenfolge",
+  "sidebar.sortName": "Nach Name",
+  "sidebar.sortRecent": "Zuletzt verwendet"
 }

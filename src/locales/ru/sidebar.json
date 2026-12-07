@@ -3,7 +3,6 @@
   "sidebar.edit": "Изменить",
   "sidebar.duplicate": "Дублировать",
   "sidebar.copyName": "{name} (копия)",
-  "sidebar.duplicated": "Сеанс продублирован",
   "sidebar.deleted": "«{name}» удалён",
   "sidebar.sessions": "Сеансы",
   "sidebar.importSshConfig": "Импорт из ~/.ssh/config",
@@ -11,9 +10,9 @@
   "sidebar.search": "Поиск",
   "sidebar.searchSessions": "Поиск сеансов",
   "sidebar.quickPlaceholder": "user@host:22",
-  "sidebar.quickLabel": "Быстрое подключение (user@host[:port])",
-  "sidebar.quickHelp": "Быстрое подключение: нажмите Enter, чтобы подключиться с паролем",
-  "sidebar.quickFormat": "Формат: user@host[:port]",
+  "sidebar.quickLabel": "Быстрое подключение ([user@]host[:port] или имя профиля)",
+  "sidebar.quickHelp": "Быстрое подключение: сначала SSH-агент, затем запрос пароля. Поддерживаются ssh -p, -i и -l",
+  "sidebar.quickFormat": "Формат: [user@]host[:port] или ssh [-p port] [-i ключ] [-l user] host",
   "sidebar.sessionList": "Список сеансов",
   "sidebar.ungrouped": "Без группы",
   "sidebar.rowHelp": "{name} — двойной щелчок или Enter: терминал SSH",
@@ -49,5 +48,53 @@
   "sidebar.serialPort": "Последовательный порт…",
   "sidebar.serialRefresh": "Обновить список портов",
   "sidebar.serialTitle": "Открыть последовательный порт",
-  "sidebar.unfavorite": "Удалить из избранного"
+  "sidebar.unfavorite": "Удалить из избранного",
+  "sidebar.moveToGroup": "Переместить в группу…",
+  "sidebar.removeFromGroup": "Убрать из группы",
+  "sidebar.deleteCount": "Удалить ({count})",
+  "sidebar.deleteManyTitle": "Удаление сеансов",
+  "sidebar.deleteManyConfirm": {
+    "one": "{count} сеанс и его сохранённый в хранилище пароль будут удалены. Это действие нельзя отменить.",
+    "few": "{count} сеанса и их сохранённые в хранилище пароли будут удалены. Это действие нельзя отменить.",
+    "many": "{count} сеансов и их сохранённые в хранилище пароли будут удалены. Это действие нельзя отменить.",
+    "other": "{count} сеанса и их сохранённые в хранилище пароли будут удалены. Это действие нельзя отменить."
+  },
+  "sidebar.deletedMany": {
+    "one": "Удалён {count} сеанс",
+    "few": "Удалено {count} сеанса",
+    "many": "Удалено {count} сеансов",
+    "other": "Удалено {count} сеанса"
+  },
+  "sidebar.moved": {
+    "one": "Перемещён {count} сеанс",
+    "few": "Перемещено {count} сеанса",
+    "many": "Перемещено {count} сеансов",
+    "other": "Перемещено {count} сеанса"
+  },
+  "sidebar.selectedCount": {
+    "one": "Выбран {count}",
+    "few": "Выбрано {count}",
+    "many": "Выбрано {count}",
+    "other": "Выбрано {count}"
+  },
+  "sidebar.clearSelection": "Снять выделение",
+  "sidebar.moveTitle": "Переместить в группу",
+  "sidebar.moveHelp": {
+    "one": "Будет перемещён {count} сеанс. Выберите «Без группы», чтобы убрать его из группы.",
+    "few": "Будет перемещено {count} сеанса. Выберите «Без группы», чтобы убрать их из группы.",
+    "many": "Будет перемещено {count} сеансов. Выберите «Без группы», чтобы убрать их из группы.",
+    "other": "Будет перемещено {count} сеанса. Выберите «Без группы», чтобы убрать их из группы."
+  },
+  "sidebar.move": "Переместить",
+  "sidebar.renameGroup": "Переименовать группу",
+  "sidebar.removeGroup": "Удалить группу",
+  "sidebar.removeGroupConfirm": "Группа <b>{name}</b> и её подгруппы будут удалены. Сеансы не удаляются и остаются без группы.",
+  "sidebar.groupName": "Название группы",
+  "sidebar.groupNameRequired": "Укажите название группы",
+  "sidebar.groupRenamed": "Группа переименована в «{name}»",
+  "sidebar.groupRemoved": "Группа «{name}» удалена",
+  "sidebar.duplicateNoSecret": "Сохранённые пароли и TOTP не копируются; при необходимости введите их для копии.",
+  "sidebar.sort": "Порядок сеансов",
+  "sidebar.sortName": "По имени",
+  "sidebar.sortRecent": "Недавние"
 }

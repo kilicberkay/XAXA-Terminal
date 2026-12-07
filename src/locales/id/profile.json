@@ -95,5 +95,7 @@
   "profile.proxyPort": "Port proxy",
   "profile.proxyUser": "Nama pengguna proxy (opsional)",
   "profile.anonymousPlaceholder": "anonymous",
-  "profile.unencryptedWarning": "Protokol tidak terenkripsi — kredensial dan data dikirim dalam teks biasa."
+  "profile.unencryptedWarning": "Protokol tidak terenkripsi — kredensial dan data dikirim dalam teks biasa.",
+  "profile.noGroup": "Tanpa grup",
+  "profile.createGroup": "Buat grup \"{name}\""
 }

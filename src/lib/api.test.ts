@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearMocks } from "@tauri-apps/api/mocks";
 import { Channel } from "@tauri-apps/api/core";
-import { api, onExternalEdit, onForwardClosed, onFtpClosed, onSshClosed, onTermExit, onTransferProgress, onVaultLocked, type ConnectRequest, type ForwardSpec, type FtpConnectRequest, type ProfileInput, type Snippet } from "./api";
+import { api, onExternalEdit, onForwardClosed, onFtpClosed, onSshClosed, onTermExit, onTransferProgress,
+  onTransferScan, onVaultLocked, type ConnectRequest, type ForwardSpec, type FtpConnectRequest, type ProfileInput, type Snippet } from "./api";
 import { ipc } from "./test-utils";
 
 let io: ReturnType<typeof ipc>;
@@ -86,6 +87,8 @@ const cases: Case[] = [
   ["fsMkdir", ["/home/new"], "fs_mkdir", { path: "/home/new" }],
   ["fsRename", ["/home/old", "/home/new"], "fs_rename", { from: "/home/old", to: "/home/new" }],
   ["fsRemove", ["/home/old", true], "fs_remove", { path: "/home/old", recursive: true }],
+  ["fsTrash", [["/home/a", "/home/b"]], "fs_trash", { paths: ["/home/a", "/home/b"] }],
+  ["fsCopy", ["/home/a", "/home/b"], "fs_copy", { from: "/home/a", to: "/home/b" }],
   ["fsReadText", ["/home/f.txt"], "fs_read_text", { path: "/home/f.txt" }],
   ["fsWriteText", ["/home/f.txt", "hi"], "fs_write_text", { path: "/home/f.txt", content: "hi" }],
   ["externalEditLocal", ["/f", null], "external_edit_local", { path: "/f", editor: null }],
@@ -124,7 +127,8 @@ const cases: Case[] = [
   ["sshConfigHosts", [], "ssh_config_hosts", {}],
   ["importFilezilla", [], "import_filezilla", { path: null }],
   ["importFilezilla", ["/tmp/sitemanager.xml"], "import_filezilla", { path: "/tmp/sitemanager.xml" }],
-  ["importMobaxterm", ["/tmp/moba.mxtsessions"], "import_mobaxterm", { path: "/tmp/moba.mxtsessions", masterPassword: null }],
+  ["importMobaxterm", [null, "mp"], "import_mobaxterm", { path: null, masterPassword: "mp" }],
+  ["importMobaxterm", ["/tmp/moba.mxtsessions"],"import_mobaxterm", { path: "/tmp/moba.mxtsessions", masterPassword: null }],
   ["importMobaxterm", ["/tmp/MobaXterm.ini", "mp"], "import_mobaxterm", { path: "/tmp/MobaXterm.ini", masterPassword: "mp" }],
   ["importPutty", ["/tmp/putty.reg"], "import_putty", { path: "/tmp/putty.reg" }],
   ["importWinscp", ["/tmp/WinSCP.ini"], "import_winscp", { path: "/tmp/WinSCP.ini" }],
@@ -137,8 +141,12 @@ const cases: Case[] = [
   ["ftpRemove", ["f1", "/d", true], "ftp_remove", { connId: "f1", path: "/d", recursive: true }],
   ["ftpReadText", ["f1", "/f.txt"], "ftp_read_text", { connId: "f1", path: "/f.txt" }],
   ["ftpWriteText", ["f1", "/f.txt", "x"], "ftp_write_text", { connId: "f1", path: "/f.txt", content: "x" }],
-  ["ftpDownload", ["f1", "/r", "/l", "tr"], "ftp_download", { connId: "f1", remotePath: "/r", localPath: "/l", transferId: "tr" }],
-  ["ftpUpload", ["f1", "/l", "/r", "tr"], "ftp_upload", { connId: "f1", localPath: "/l", remotePath: "/r", transferId: "tr" }],
+  ["ftpDownload", ["f1", "/r", "/l", "tr"], "ftp_download", { connId: "f1", remotePath: "/r", localPath: "/l", transferId: "tr", policy: "overwrite" }],
+  ["ftpDownload", ["f1", "/r", "/l", "tr", "newer"], "ftp_download", { connId: "f1", remotePath: "/r", localPath: "/l", transferId: "tr", policy: "newer" }],
+  ["ftpUpload", ["f1", "/l", "/r", "tr"], "ftp_upload", { connId: "f1", localPath: "/l", remotePath: "/r", transferId: "tr", policy: "overwrite" }],
+  ["ftpUpload", ["f1", "/l", "/r", "tr", "skip"], "ftp_upload", { connId: "f1", localPath: "/l", remotePath: "/r", transferId: "tr", policy: "skip" }],
+  ["ftpTransferCancel", ["tr"], "ftp_transfer_cancel", { transferId: "tr" }],
+  ["ftpChmod", ["f1", "/f", 0o644], "ftp_chmod", { connId: "f1", path: "/f", mode: 0o644 }],
   ["sshKeygen", ["id_xaxa"], "ssh_keygen", { name: "id_xaxa", passphrase: null }],
   ["sshCopyId", ["c1", "~/.ssh/id_xaxa.pub"], "ssh_copy_id", { connId: "c1", pubKeyPath: "~/.ssh/id_xaxa.pub" }],
   ["serialPorts", [], "serial_ports", {}],
@@ -207,6 +215,7 @@ describe("olaylar", () => {
     ["ssh-closed", onSshClosed, { connId: "c1", reason: "EOF" }],
     ["ftp-closed", onFtpClosed, { connId: "c1", reason: "err.sftp.timeout" }],
     ["transfer-progress", onTransferProgress, { transferId: "x", done: 1, total: 2, current: "/a" }],
+    ["transfer-scan", onTransferScan, { transferId: "x", files: 3 }],
     ["forward-closed", onForwardClosed, { forwardId: "f1", error: null }],
     ["external-edit", onExternalEdit, { editId: "e", connId: "c", remotePath: "/a", status: "opened", message: null }],
   ] as const)("%s yalnızca payload'ı iletir; dinleme bırakılabilir", async (event, on, payload) => {

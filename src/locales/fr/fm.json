@@ -144,5 +144,15 @@
   "fm.remoteFindTitle": "Rechercher des noms de fichiers dans ce dossier et ses sous-dossiers",
   "fm.extractOverwriteWarning": "L'extraction dans le dossier actuel écrase les fichiers existants portant le même nom.",
   "fm.extractOverwrite": "Extraire ici (écraser)",
-  "fm.extractToFolder": "Extraire dans {dir}"
+  "fm.extractToFolder": "Extraire dans {dir}",
+  "fm.trashTitle": "Déplacer vers la Corbeille",
+  "fm.trashWarning": "Déplacer les éléments suivants vers la Corbeille ?",
+  "fm.trashConfirm": "Déplacer vers la Corbeille",
+  "fm.trashFailed": "Impossible de déplacer vers la Corbeille.",
+  "fm.deletePermanent": "Supprimer définitivement",
+  "fm.scanning": {
+    "one": "Analyse… {count} fichier",
+    "many": "Analyse… {count} de fichiers",
+    "other": "Analyse… {count} fichiers"
+  }
 }

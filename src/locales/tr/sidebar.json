@@ -3,7 +3,6 @@
   "sidebar.edit": "Düzenle",
   "sidebar.duplicate": "Kopyala",
   "sidebar.copyName": "{name} (kopya)",
-  "sidebar.duplicated": "Oturum kopyalandı",
   "sidebar.deleted": "\"{name}\" silindi",
   "sidebar.sessions": "Oturumlar",
   "sidebar.importSshConfig": "~/.ssh/config'den içe aktar",
@@ -11,9 +10,9 @@
   "sidebar.search": "Ara",
   "sidebar.searchSessions": "Oturumlarda ara",
   "sidebar.quickPlaceholder": "kullanici@sunucu:22",
-  "sidebar.quickLabel": "Hızlı bağlan (kullanici@sunucu[:port])",
-  "sidebar.quickHelp": "Hızlı bağlan: Enter ile parola kullanarak bağlanır",
-  "sidebar.quickFormat": "Biçim: kullanici@sunucu[:port]",
+  "sidebar.quickLabel": "Hızlı bağlan ([kullanici@]sunucu[:port] veya profil adı)",
+  "sidebar.quickHelp": "Hızlı bağlan: önce SSH agent denenir, olmazsa parola sorulur. ssh -p, -i ve -l seçenekleri de kullanılabilir",
+  "sidebar.quickFormat": "Biçim: [kullanici@]sunucu[:port] veya ssh [-p port] [-i anahtar] [-l kullanici] sunucu",
   "sidebar.sessionList": "Oturum listesi",
   "sidebar.ungrouped": "Grupsuz",
   "sidebar.rowHelp": "{name} — çift tıkla veya Enter: SSH terminali",
@@ -46,5 +45,38 @@
   },
   "sidebar.serialNone": "Port bulunamadı. Aygıtı takın veya yolunu yazın; Linux'ta kullanıcınızın dialout veya uucp grubunda olması gerekebilir.",
   "sidebar.serialBaud": "Baud hızı",
-  "sidebar.serialConnect": "Aç"
+  "sidebar.serialConnect": "Aç",
+  "sidebar.moveToGroup": "Gruba taşı…",
+  "sidebar.removeFromGroup": "Gruptan çıkar",
+  "sidebar.deleteCount": "Sil ({count})",
+  "sidebar.deleteManyTitle": "Oturumları sil",
+  "sidebar.deleteManyConfirm": {
+    "other": "{count} oturum ve kasadaki kayıtlı parolaları silinecek. Bu işlem geri alınamaz."
+  },
+  "sidebar.deletedMany": {
+    "other": "{count} oturum silindi"
+  },
+  "sidebar.moved": {
+    "other": "{count} oturum taşındı"
+  },
+  "sidebar.selectedCount": {
+    "other": "{count} seçili"
+  },
+  "sidebar.clearSelection": "Seçimi temizle",
+  "sidebar.moveTitle": "Gruba taşı",
+  "sidebar.moveHelp": {
+    "other": "{count} oturum taşınacak. Gruptan çıkarmak için “Grupsuz”u seçin."
+  },
+  "sidebar.move": "Taşı",
+  "sidebar.renameGroup": "Grubu yeniden adlandır",
+  "sidebar.removeGroup": "Grubu kaldır",
+  "sidebar.removeGroupConfirm": "<b>{name}</b> grubu ve alt grupları kaldırılacak. İçindeki oturumlar silinmez, grupsuz kalır.",
+  "sidebar.groupName": "Grup adı",
+  "sidebar.groupNameRequired": "Grup adı gerekli",
+  "sidebar.groupRenamed": "Grup \"{name}\" olarak yeniden adlandırıldı",
+  "sidebar.groupRemoved": "\"{name}\" grubu kaldırıldı",
+  "sidebar.duplicateNoSecret": "Kayıtlı parola ve TOTP kopyalanmaz; gerekirse kopyaya girin.",
+  "sidebar.sort": "Oturum sıralaması",
+  "sidebar.sortName": "Ada göre",
+  "sidebar.sortRecent": "Son kullanılan"
 }

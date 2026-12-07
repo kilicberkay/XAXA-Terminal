@@ -142,5 +142,15 @@
   "fm.remoteFindTitle": "Pesquisar nomes de arquivo nesta pasta e em suas subpastas",
   "fm.extractOverwriteWarning": "Extrair na pasta atual substitui os arquivos existentes com o mesmo nome.",
   "fm.extractOverwrite": "Extrair aqui (substituir)",
-  "fm.extractToFolder": "Extrair em {dir}"
+  "fm.extractToFolder": "Extrair em {dir}",
+  "fm.trashTitle": "Mover para a Lixeira",
+  "fm.trashWarning": "Mover os itens a seguir para a Lixeira?",
+  "fm.trashConfirm": "Mover para a Lixeira",
+  "fm.trashFailed": "Não foi possível mover para a Lixeira.",
+  "fm.deletePermanent": "Excluir permanentemente",
+  "fm.scanning": {
+    "one": "Verificando… {count} arquivo",
+    "many": "Verificando… {count} de arquivos",
+    "other": "Verificando… {count} arquivos"
+  }
 }
