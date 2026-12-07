@@ -164,6 +164,38 @@ async fn keepalive_detects_silent_server() {
     app().unlisten(listener);
 }
 
+/// With keepalive off, a probe still finds a silent server within PROBE_TIMEOUT; a healthy connection stays open.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
+async fn probe_detects_silent_server() {
+    let (listener, closed) = collect("ssh-closed").await;
+    let b = in_process(Opts::default()).await;
+    let proxy = Proxy::start((b.host.clone(), b.port)).await;
+    let mut r = req(&b);
+    r["host"] = "127.0.0.1".into();
+    r["port"] = proxy.port.into();
+    r["keepaliveSecs"] = json!(0);
+    let c = connect_ok(&r).await;
+
+    ssh_probe(app().clone(), c.clone()).await.unwrap();
+    assert!(app().state::<SshState>().handle(&c).is_ok());
+
+    proxy.freeze();
+    let started = Instant::now();
+    ssh_probe(app().clone(), c.clone()).await.unwrap();
+    assert!(started.elapsed() < PROBE_TIMEOUT + Duration::from_secs(1));
+    assert_eq!(
+        wait_event(&closed, "connId", &c).await["reason"],
+        "err.ssh.lost"
+    );
+    assert!(app().state::<SshState>().handle(&c).is_err());
+    assert_eq!(
+        ssh_probe(app().clone(), c).await.unwrap_err(),
+        "err.ssh.notFound"
+    );
+    app().unlisten(listener);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
 async fn connect_errors() {
@@ -245,7 +277,7 @@ async fn auth_rejections() {
     let k = PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519).unwrap();
     std::fs::write(&other, k.to_openssh(LineEnding::LF).unwrap().as_bytes()).unwrap();
     let other = other.to_string_lossy().into_owned();
-    let failed = |res: &CmdResult<ConnectResult>, text: &str| matches!(res, Ok(ConnectResult::AuthFailed { message, hop: HOP_TARGET }) if message.contains(text));
+    let failed = |res: &CmdResult<ConnectResult>, text: &str| matches!(res, Ok(ConnectResult::AuthFailed { message, hop: HOP_TARGET, .. }) if message.contains(text));
 
     for b in backends().await {
         disconnect(&connect_ok(&req(&b)).await).await;

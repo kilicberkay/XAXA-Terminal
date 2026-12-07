@@ -71,6 +71,7 @@
   "terminal.filePanelWidth": "Largeur du panneau de fichiers",
   "terminal.multilinePasteTitle": {
     "one": "Coller {count} ligne ?",
+    "many": "Coller {count} lignes ?",
     "other": "Coller {count} lignes ?"
   },
   "terminal.scrollToBottom": "Défiler vers le bas",

@@ -15,5 +15,10 @@
   "tabs.activity": "Nueva actividad",
   "tabs.confirmCloseTitle": "¿Cerrar sesión activa?",
   "tabs.confirmCloseBody": "Hay una sesión de terminal o SSH activa. ¿Cerrar de todos modos?",
-  "tabs.allTabs": "Todas las pestañas"
+  "tabs.allTabs": "Todas las pestañas",
+  "tabs.confirmCloseWorkBody": {
+    "one": "Se perderá {count} transferencia sin terminar o edición sin guardar. ¿Cerrar de todos modos?",
+    "many": "Se perderán {count} transferencias sin terminar o ediciones sin guardar. ¿Cerrar de todos modos?",
+    "other": "Se perderán {count} transferencias sin terminar o ediciones sin guardar. ¿Cerrar de todos modos?"
+  }
 }

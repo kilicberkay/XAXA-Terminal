@@ -16,7 +16,7 @@ const base = (extra: Partial<ConnectRequest> = {}): ConnectRequest => ({
   secret: null,
   saveSecret: false,
   jumpProfileId: null,
-  jumpSecret: null,
+  jumpSecrets: {},
   ...extra,
 });
 const jump: Profile = {
@@ -87,9 +87,45 @@ describe("connected", () => {
     expect(a.toasts).toHaveLength(1);
   });
 
+  it("an FTP disconnect pauses the queue and Reconnect moves it to the new connection", async () => {
+    a.io.handlers.ftp_connect = () => "ftp1";
+    a.io.handlers.ftp_disconnect = () => null;
+    a.io.handlers.ftp_transfer_cancel = () => null;
+    const jobs = new Map<string, ReturnType<typeof deferred<void>>>();
+    a.io.handlers.ftp_upload = (x) => {
+      const d = deferred<void>();
+      jobs.set(x.transferId as string, d);
+      return d.promise;
+    };
+    await a.openProfile({ ...jump, protocol: "ftp", port: 21 });
+    const tab = a.app.tabs[0]!;
+    const { enqueue, transfers } = await import("./transfers.svelte");
+    const file = (name: string) => ({ connId: "ftp1", direction: "upload" as const, from: `/l/${name}`, to: `/r/${name}`, name, ftp: true });
+    const running = enqueue(file("a"));
+    const queued = enqueue(file("b"));
+    await settle();
+    expect([running.status, queued.status]).toEqual(["running", "queued"]);
+
+    a.handleFtpClosed({ connId: "ftp1", reason: "err.sftp.timeout" });
+    expect(queued.status).toBe("paused");
+    expect(a.io.of("ftp_transfer_cancel")).toEqual([{ transferId: running.id }]);
+    jobs.get(running.id)!.reject("err.ftp.notFound");
+    await settle();
+    expect(running.status).toBe("paused");
+
+    a.io.handlers.ftp_connect = () => "ftp2";
+    await a.connectFtpTab(tab);
+    expect(tab.connId).toBe("ftp2");
+    await settle();
+    // Paused by the disconnect, so they resume on the new connection (one FTP transfer at a time)
+    expect(transfers.map((t) => [t.name, t.connId, t.status])).toEqual([["a", "ftp2", "running"], ["b", "ftp2", "queued"]]);
+    expect(a.io.of("ftp_upload").at(-1)).toMatchObject({ connId: "ftp2", transferId: running.id });
+    expect(a.io.of("transfer_discard")).toEqual([]);
+  });
+
   it("connects directly; no secret in the first request", async () => {
     script([connected]);
-    expect(await a.connectSsh(base({ secret: "must-not-leak", saveSecret: true, jumpSecret: "x" }), "web-1")).toBe("c1");
+    expect(await a.connectSsh(base({ secret: "must-not-leak", saveSecret: true, jumpSecrets: { j: "x" } }), "web-1")).toBe("c1");
     expect(reqs()).toEqual([base()]);
     expect(a.prompt.current).toBeNull();
     expect(a.io.of("profiles_list")).toEqual([]);
@@ -332,13 +368,28 @@ describe("jump host", () => {
     await reply({ type: "secret", kind: "passphrase", hop: "jump", target: "ju@jh", canSave: false }, { secret: "jp", save: true });
     await reply({ type: "secret", kind: "password", hop: "target", target: "web-1", canSave: true }, { secret: "tp", save: false });
     expect(await p).toBe("c1");
-    expect(reqs().map((r) => [r.jumpSecret, r.secret, r.saveSecret])).toEqual([
+    expect(reqs().map((r) => [r.jumpSecrets?.j ?? null, r.secret, r.saveSecret])).toEqual([
       [null, null, false],
       ["jp", null, false],
       ["jp", "tp", false],
     ]);
     await settle();
     expect(a.io.of("profiles_list")).toEqual([]);
+  });
+
+  it("multi-hop: each jump host that asks gets its own password, labelled with its own profile", async () => {
+    const inner: Profile = { ...jump, id: "j2", host: "jh2", auth: "password" };
+    a.app.profiles = [jump, inner];
+    script([
+      { status: "needSecret", kind: "passphrase", hop: "jump", jumpId: "j" },
+      { status: "needSecret", kind: "password", hop: "jump", jumpId: "j2" },
+      connected,
+    ]);
+    const p = a.connectSsh(base({ jumpProfileId: "j2" }), "web-1");
+    await reply({ type: "secret", kind: "passphrase", hop: "jump", target: "ju@jh" }, { secret: "outer", save: false });
+    await reply({ type: "secret", kind: "password", hop: "jump", target: "ju@jh2" }, { secret: "inner", save: false });
+    expect(await p).toBe("c1");
+    expect(reqs().map((r) => r.jumpSecrets)).toEqual([{}, { j: "outer" }, { j: "outer", j2: "inner" }]);
   });
 
   it("the jump host rejection type comes from the jump profile's auth method", async () => {

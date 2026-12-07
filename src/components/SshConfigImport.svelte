@@ -1,7 +1,7 @@
 <script lang="ts">
   import { open as openDialog } from "@tauri-apps/plugin-dialog";
   import { onDestroy, untrack } from "svelte";
-  import { api, type ImportedHost, type Profile } from "../lib/api";
+  import { api, type ImportResult, type ImportedHost, type Profile } from "../lib/api";
   import { app } from "../lib/app.svelte";
   import { isRtl, t } from "../lib/i18n.svelte";
   import { errorText, toast } from "../lib/toast.svelte";
@@ -39,9 +39,27 @@
   let mobaMasterPassword = $state("");
   // A file or the registry was actually read: an empty result gets a message distinct from the initial state
   let scanned = $state(false);
+  // Startup commands come from an external file: saved only after an explicit opt-in
+  let importCommands = $state(false);
+  /** One reason per session the importer skipped ("RDP", "invalidHost"…) */
+  let skipped = $state<string[]>([]);
 
   const selectedCount = $derived(rows.filter((r) => r.checked).length);
   const groups = $derived([...new Set(app.profiles.map((p) => p.group?.trim()).filter((g) => !!g))].sort());
+  const skipLabel = (reason: string): string =>
+    reason === "invalidHost"
+      ? t("sshImport.skipInvalidHost")
+      : reason === "unsupported"
+        ? t("sshImport.skipUnsupported")
+        : reason;
+  // "RDP ×2, VNC ×1" in order of first appearance
+  const skippedReasons = $derived.by(() => {
+    const counts = new Map<string, number>();
+    for (const r of skipped) counts.set(r, (counts.get(r) ?? 0) + 1);
+    return [...counts].map(([r, n]) => `${skipLabel(r)} ×${n}`).join(", ");
+  });
+  const lockedCount = $derived(rows.filter((r) => r.h.passwordLocked).length);
+  const hasCommands = $derived(rows.some((r) => !!r.h.startupCommand));
   const hasMissingUser = $derived(rows.some((r) => !isNonSsh(r.h) && !r.h.username));
   const filteredRows = $derived.by(() => {
     const q = query.trim().toLowerCase();
@@ -68,18 +86,25 @@
     } else {
       untrack(() => {
         rows = [];
+        known = [];
         mobaMasterPassword = "";
       });
     }
   });
 
+  // A vault lock closes the dialog: decrypted passwords, the master password and the profile list are dropped
+  $effect(() => {
+    if (app.vault === "locked") untrack(() => (open = false));
+  });
+
   function switchSource(next: SourceKind): void {
-    if (source === next) return;
+    if (busy || source === next) return;
     source = next;
     chosenFile = null;
     mobaMasterPassword = "";
     group = next === "ssh" ? "ssh config" : "";
     rows = [];
+    skipped = [];
     loadError = null;
     query = "";
     defaultUser = "";
@@ -99,8 +124,22 @@
 
   // ---- ProxyJump: links to an alias in the same import or a saved profile (name/host) ----
   let known = $state.raw<Profile[]>([]);
-  /** Host part of the first hop (`user@` and `:port` dropped); with multiple hops only the first is used */
-  const firstHop = (pj: string): string => pj.split(",")[0].trim().replace(/^[^@]*@/, "").replace(/:\d+$/, "");
+  /** Host part of the first hop (`user@`, `:port` and IPv6 brackets dropped); with multiple hops only the first is used */
+  const firstHop = (pj: string): string =>
+    pj
+      .split(",")[0]
+      .trim()
+      .replace(/^[^@]*@/, "")
+      .replace(/:\d+$/, "")
+      .replace(/^\[(.*)\]$/, "$1");
+
+  /** Profile group: the chosen group and the session's folder; empty parts (e.g. a trailing "/") are dropped */
+  const profileGroup = (r: Row): string =>
+    [group, r.h.group ?? ""]
+      .flatMap((g) => g.split("/"))
+      .map((g) => g.trim())
+      .filter(Boolean)
+      .join("/");
 
   function jumpTarget(r: Row): { row?: Row; profile?: Profile } | null {
     if (isNonSsh(r.h) || !r.h.proxyJump) return null;
@@ -154,11 +193,13 @@
     query = "";
     defaultUser = "";
     scanned = false;
+    importCommands = false;
+    skipped = [];
     try {
-      let hosts: ImportedHost[];
+      let res: ImportResult;
       if (expectedSource === "ssh") {
         const list = await api.sshConfigHosts();
-        hosts = list.map((h) => ({
+        const hosts: ImportedHost[] = list.map((h) => ({
           name: h.alias,
           group: null,
           host: h.host,
@@ -168,26 +209,29 @@
           keyPath: h.keyPath,
           proxyJump: h.proxyJump,
         }));
+        res = { hosts, skipped: [] };
       } else if (expectedSource === "filezilla") {
-        hosts = await api.importFilezilla(filePath ?? chosenFile);
+        res = await api.importFilezilla(filePath ?? chosenFile);
       } else if (expectedSource === "mobaxterm") {
         const target = filePath ?? chosenFile;
         // Without a chosen file, MobaXterm.ini / the registry is read automatically only on Windows
         if (!target && !isWindows) return;
         const master = mobaMasterPassword;
-        hosts = await api.importMobaxterm(target, master || null);
+        res = await api.importMobaxterm(target, master || null);
+        const { hosts } = res;
         if (master && hosts.length && !hosts.some((h) => h.password) && !destroyed && seq === loadSeq) {
           toast(t("sshImport.mobaNoPasswords"), "info");
         }
       } else {
         const target = filePath ?? chosenFile;
         if (!target) return;
-        hosts = expectedSource === "putty" ? await api.importPutty(target) : await api.importWinscp(target);
+        res = expectedSource === "putty" ? await api.importPutty(target) : await api.importWinscp(target);
       }
       if (destroyed || seq !== loadSeq || source !== expectedSource) return;
-      const mapped = await mapHosts(hosts);
+      const mapped = await mapHosts(res.hosts);
       if (destroyed || seq !== loadSeq || source !== expectedSource) return;
       rows = mapped;
+      skipped = res.skipped;
       scanned = true;
     } catch (e) {
       if (destroyed || seq !== loadSeq || source !== expectedSource) return;
@@ -198,6 +242,7 @@
   }
 
   async function pickFile(): Promise<void> {
+    if (busy) return;
     const expectedSource = source;
     const seq = loadSeq;
     const filters =
@@ -233,6 +278,14 @@
       toast(t("sshImport.usernameMissing", { count: missing }), "error");
       return;
     }
+    // Same limit as the backend (characters, not UTF-16 units): checked up front so the import does not fail row by row
+    const longGroup = sel.filter((r) => [...profileGroup(r)].length > 100);
+    if (longGroup.length) {
+      for (const r of longGroup) r.error = errorText("err.profile.group");
+      if (longGroup.some((r) => !filteredRows.includes(r))) query = "";
+      toast(errorText("err.profile.group"), "error");
+      return;
+    }
     busy = true;
     // A jump host is saved before the rows that use it (jumpProfileId needs a saved profile)
     const order: Row[] = [];
@@ -256,13 +309,14 @@
         saved = await api.profileSave({
           id: "",
           name: r.h.name,
-          group: group.trim() || r.h.group || null,
+          group: profileGroup(r) || null,
           protocol: proto,
           host: r.h.host,
           port: r.h.port,
           username: r.username.trim(),
           auth: proto === "ssh" ? r.h.auth : "password",
           keyPath: proto === "ssh" ? r.h.keyPath : null,
+          startupCommand: importCommands && proto === "ssh" ? (r.h.startupCommand ?? null) : null,
           jumpProfileId: target?.row?.id ?? target?.profile?.id ?? null,
         });
       } catch (e) {
@@ -299,7 +353,8 @@
   }
 </script>
 
-<Modal bind:open title={t("sshImport.title")} width="max-w-3xl">
+<!-- While importing, closing (and switching sources) is blocked so the run is not cut off halfway -->
+<Modal bind:open title={t("sshImport.title")} width="max-w-3xl" onBeforeClose={() => !busy}>
   <div class="mb-4 flex flex-wrap items-center justify-between gap-2 border-b border-line pb-3">
     <!-- Arrow keys move between tabs (roving tabindex) -->
     <div
@@ -321,6 +376,7 @@
         role="tab"
         aria-selected={source === "ssh"}
         tabindex={source === "ssh" ? 0 : -1}
+        disabled={busy}
         class="rounded-md px-2.5 py-1 text-xs font-medium transition-colors {source === 'ssh' ? 'bg-surface text-fg shadow-xs' : 'text-muted hover:text-fg'}"
         onclick={() => switchSource("ssh")}
       >
@@ -331,6 +387,7 @@
         role="tab"
         aria-selected={source === "filezilla"}
         tabindex={source === "filezilla" ? 0 : -1}
+        disabled={busy}
         class="rounded-md px-2.5 py-1 text-xs font-medium transition-colors {source === 'filezilla' ? 'bg-surface text-fg shadow-xs' : 'text-muted hover:text-fg'}"
         onclick={() => switchSource("filezilla")}
       >
@@ -341,6 +398,7 @@
         role="tab"
         aria-selected={source === "mobaxterm"}
         tabindex={source === "mobaxterm" ? 0 : -1}
+        disabled={busy}
         class="rounded-md px-2.5 py-1 text-xs font-medium transition-colors {source === 'mobaxterm' ? 'bg-surface text-fg shadow-xs' : 'text-muted hover:text-fg'}"
         onclick={() => switchSource("mobaxterm")}
       >
@@ -351,6 +409,7 @@
         role="tab"
         aria-selected={source === "putty"}
         tabindex={source === "putty" ? 0 : -1}
+        disabled={busy}
         class="rounded-md px-2.5 py-1 text-xs font-medium transition-colors {source === 'putty' ? 'bg-surface text-fg shadow-xs' : 'text-muted hover:text-fg'}"
         onclick={() => switchSource("putty")}
       >
@@ -361,6 +420,7 @@
         role="tab"
         aria-selected={source === "winscp"}
         tabindex={source === "winscp" ? 0 : -1}
+        disabled={busy}
         class="rounded-md px-2.5 py-1 text-xs font-medium transition-colors {source === 'winscp' ? 'bg-surface text-fg shadow-xs' : 'text-muted hover:text-fg'}"
         onclick={() => switchSource("winscp")}
       >
@@ -390,6 +450,16 @@
     {/if}
   </div>
 
+  {#if !loading && !loadError && (skipped.length || lockedCount)}
+    <div class="mb-3 space-y-1 text-xs text-muted">
+      {#if skipped.length}
+        <p>{t("sshImport.skippedSummary", { count: skipped.length, reasons: skippedReasons })}</p>
+      {/if}
+      {#if lockedCount}
+        <p>{t("sshImport.passwordsLocked", { count: lockedCount })}</p>
+      {/if}
+    </div>
+  {/if}
   {#if loading}
     <p class="empty"><Icon name="refresh" size={14} class="animate-spin" />{t("common.loading")}</p>
   {:else if loadError}
@@ -494,6 +564,12 @@
           </div>
         </div>
       </div>
+      {#if hasCommands}
+        <label class="check mb-3">
+          <input type="checkbox" bind:checked={importCommands} disabled={busy} />
+          {t("sshImport.importStartupCommands")}
+        </label>
+      {/if}
       {#if !filteredRows.length}
         <p class="empty">{t("sshImport.noMatch")}</p>
       {:else}
@@ -538,6 +614,12 @@
                       {#if note}
                         <p class="mt-1 flex items-center gap-1 text-[11px] text-warn-fg">
                           <Icon name="alert" size={11} class="shrink-0" />{note}
+                        </p>
+                      {/if}
+                      {#if r.h.startupCommand}
+                        <p class="mt-1 text-[11px] text-muted">
+                          {t("sshImport.startupCommandRow")}
+                          <code class="font-mono" dir="ltr">{r.h.startupCommand}</code>
                         </p>
                       {/if}
                     </td>
@@ -599,7 +681,7 @@
     </form>
   {/if}
   {#snippet footer()}
-    <button type="button" class="btn" onclick={() => (open = false)}>{t("common.dismiss")}</button>
+    <button type="button" class="btn" disabled={busy} onclick={() => (open = false)}>{t("common.dismiss")}</button>
     <button type="submit" form="{uid}-form" class="btn btn-primary" disabled={busy || !selectedCount}>
       {selectedCount ? t("sshImport.importCount", { count: selectedCount }) : t("sshImport.import")}
     </button>

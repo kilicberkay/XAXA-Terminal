@@ -59,5 +59,6 @@
   "fmEditor.reviewNoChanges": "Nenhuma alteração detectada ainda",
   "fmEditor.conflict": "Este arquivo foi alterado no servidor desde que você o abriu. Recarregar ou sobrescrever?",
   "fmEditor.reload": "Recarregar",
-  "fmEditor.overwrite": "Sobrescrever"
+  "fmEditor.overwrite": "Sobrescrever",
+  "fmEditor.keptUnsaved": "A conexão caiu enquanto você editava {path}. Suas alterações não salvas foram mantidas e o editor será reaberto após reconectar."
 }

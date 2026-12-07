@@ -38,7 +38,7 @@
   "sshImport.sourceMobaxterm": "MobaXterm",
   "sshImport.pickFilezilla": "Elegir archivo XML…",
   "sshImport.pickMobaxterm": "Elegir .mxtsessions / .ini…",
-  "sshImport.emptyFilezilla": "No se encontraron servidores SFTP en FileZilla. Elige un archivo XML exportado del Gestor de sitios.",
+  "sshImport.emptyFilezilla": "No se encontraron servidores SFTP ni FTP en FileZilla. Elige un archivo XML exportado del Gestor de sitios.",
   "sshImport.emptyMobaxterm": "Elige un archivo .mxtsessions o MobaXterm.ini para importar sesiones SSH/SFTP.",
   "sshImport.emptyPutty": "Exporta las sesiones de PuTTY con: reg export HKCU\\Software\\SimonTatham\\PuTTY\\Sessions putty.reg, y luego elige el archivo.",
   "sshImport.pickPutty": "Elegir archivo .reg…",
@@ -57,6 +57,21 @@
   "sshImport.secretFailed": "Sesión guardada, pero no se pudo guardar la contraseña: {error}",
   "sshImport.secretsFailed": {
     "one": "No se pudo guardar la contraseña de {count} sesión. Introdúcela en el editor de sesiones.",
+    "many": "No se pudieron guardar las contraseñas de {count} sesiones. Introdúcelas en el editor de sesiones.",
     "other": "No se pudieron guardar las contraseñas de {count} sesiones. Introdúcelas en el editor de sesiones."
+  },
+  "sshImport.importStartupCommands": "Importar comandos de inicio (se ejecutan automáticamente tras cada conexión)",
+  "sshImport.startupCommandRow": "Comando de inicio:",
+  "sshImport.skippedSummary": {
+    "one": "{count} sesión omitida: {reasons}",
+    "many": "{count} sesiones omitidas: {reasons}",
+    "other": "{count} sesiones omitidas: {reasons}"
+  },
+  "sshImport.skipInvalidHost": "host no válido",
+  "sshImport.skipUnsupported": "tipo no compatible",
+  "sshImport.passwordsLocked": {
+    "one": "{count} contraseña está protegida por la contraseña maestra de FileZilla y no se importó.",
+    "many": "{count} contraseñas están protegidas por la contraseña maestra de FileZilla y no se importaron.",
+    "other": "{count} contraseñas están protegidas por la contraseña maestra de FileZilla y no se importaron."
   }
 }

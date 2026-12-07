@@ -127,6 +127,18 @@ describe("events", () => {
     expect(m.externalEdits).toEqual([]);
   });
 
+  it("a late event of a closed or stopped edit does not bring it back", async () => {
+    await ev({ status: "closed" });
+    await ev({ status: "uploaded" });
+    expect(m.externalEdits).toEqual([]);
+    io.handlers.external_edit_open = () => "e2";
+    await m.openExternal("c1", "/b");
+    expect(m.externalEdits.map((x) => x.editId)).toEqual(["e2"]);
+    await m.stopExternal("e2");
+    await ev({ editId: "e2", status: "error", message: "late" });
+    expect(m.externalEdits).toEqual([]);
+  });
+
   it("an event for an edit not in the list adds a record", async () => {
     await ev({ editId: "e2", remotePath: "/x/y.sh", status: "uploading" });
     expect(m.externalEdits[1]).toMatchObject({ editId: "e2", name: "y.sh", status: "uploading", savedAt: null });

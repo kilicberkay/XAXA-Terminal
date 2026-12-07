@@ -2,6 +2,7 @@ import { fireEvent, render, screen, within } from "@testing-library/svelte";
 import { tick } from "svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { FileEntry } from "../../lib/api";
+import { app } from "../../lib/app.svelte";
 import { toasts } from "../../lib/toast.svelte";
 import { transfers } from "../../lib/transfers.svelte";
 import { clearMocks, expectAccessibleNames, flush, mockApi, type Handler } from "../test-utils";
@@ -365,6 +366,47 @@ describe("FilePane: navigation", () => {
     expect(screen.getByRole("dialog", { name: "Edit: /home/u/a.txt" })).toBeTruthy();
   });
 
+  it("unsaved editor text survives the panel unmounting (connection lost) and reopens on the next connection to the same server", async () => {
+    const { ipc, unmount } = await remote({ editScope: "sftp|p1" }, { sftp_read_text: () => "old" });
+    await fireEvent.dblClick(row("a.txt"));
+    await flush();
+    await fireEvent.input(screen.getByLabelText("File contents"), { target: { value: "typed" } });
+    app.connections.c1 = { label: "srv", profileId: "p1", status: "closed" };
+    unmount();
+    delete app.connections.c1;
+    expect(toastMessages()).toEqual([
+      "Connection lost while editing /home/u/a.txt. Your unsaved changes are kept and the editor reopens after reconnecting.",
+    ]);
+
+    // Another server's panel does not take it
+    const other = render(FilePane, { side: "remote", connId: "c9", editScope: "sftp|p2" });
+    await flush();
+    expect(screen.queryByRole("dialog", { name: "Edit: /home/u/a.txt" })).toBeNull();
+    other.unmount();
+
+    const again = mockApi({ sftp_home: () => "/home/u", sftp_list: lister(tree), sftp_write_text: () => null });
+    render(FilePane, { side: "remote", connId: "c2", editScope: "sftp|p1" });
+    await flush();
+    expect(screen.getByRole("dialog", { name: "Edit: /home/u/a.txt" })).toBeTruthy();
+    expect((screen.getByLabelText("File contents") as HTMLTextAreaElement).value).toBe("typed");
+    expect(again.called("sftp_read_text")).toBe(false);
+    await fireEvent.click(screen.getByRole("button", { name: /^Save$/ }));
+    await flush();
+    // The old baseline goes along, so a file changed on the server meanwhile is reported as a conflict
+    expect(again.argsOf("sftp_write_text")).toEqual([{ connId: "c2", path: "/home/u/a.txt", content: "typed", expectedBaseline: "old" }]);
+    expect(ipc.called("sftp_write_text")).toBe(false);
+  });
+
+  it("closing a clean editor's panel keeps nothing", async () => {
+    const { unmount } = await remote({ editScope: "sftp|p1" });
+    await fireEvent.dblClick(row("a.txt"));
+    await flush();
+    unmount();
+    expect(toastMessages()).toEqual([]);
+    await remote({ editScope: "sftp|p1" });
+    expect(screen.queryByRole("dialog", { name: "Edit: /home/u/a.txt" })).toBeNull();
+  });
+
   it("local Windows paths: up goes to the drive root, then to the drive list", async () => {
     const local: Record<string, FileEntry[]> = {
       "C:\\Users": [{ name: "me", path: "C:\\Users\\me", kind: "dir", size: 0, mtime: null, perms: null }],
@@ -608,6 +650,10 @@ describe("FilePane: create folder / rename / delete", () => {
     await frame();
     expect([document.activeElement, box.selectionStart, box.selectionEnd]).toEqual([box, 0, 1]);
     await fireEvent.input(box, { target: { value: "c.txt" } });
+    // Enter that confirms an IME composition (CJK input) does not commit the rename
+    await fireEvent.keyDown(box, { key: "Enter", isComposing: true });
+    await flush();
+    expect(ipc.called("sftp_rename")).toBe(false);
     await fireEvent.keyDown(box, { key: "Enter" });
     await flush();
     expect(ipc.argsOf("sftp_rename")).toEqual([{ connId: "c1", from: "/home/u/a.txt", to: "/home/u/c.txt" }]);
@@ -810,6 +856,25 @@ describe("FilePane: create folder / rename / delete", () => {
     await flush();
     expect(screen.getByRole("alert").textContent).toBe("Invalid name.");
     expect(ipc.called("fs_mkdir")).toBe(false);
+  });
+
+  it("a local Windows pane compares names case-insensitively; an item may still change the case of its own name", async () => {
+    const win = (name: string): FileEntry => ({ name, path: `C:\\h\\${name}`, kind: "file", size: 0, mtime: null, perms: null });
+    const ipc = mockApi({ fs_home: () => "C:\\h", fs_list: () => [win("notes.txt"), win("todo.txt")], fs_rename: () => {} });
+    render(FilePane, { side: "local", connId: "c1" });
+    await flush();
+    await fireEvent.click(row("todo.txt"));
+    await key("F2");
+    await fireEvent.input(inlineBox()!, { target: { value: "Notes.TXT" } });
+    await fireEvent.keyDown(inlineBox()!, { key: "Enter" });
+    await flush();
+    expect(toastMessages()).toEqual(["An item with this name already exists."]);
+    expect(ipc.called("fs_rename")).toBe(false);
+
+    await fireEvent.input(inlineBox()!, { target: { value: "TODO.txt" } });
+    await fireEvent.keyDown(inlineBox()!, { key: "Enter" });
+    await flush();
+    expect(ipc.argsOf("fs_rename")).toEqual([{ from: "C:\\h\\todo.txt", to: "C:\\h\\TODO.txt" }]);
   });
 });
 
@@ -1101,6 +1166,22 @@ describe("FilePane: dragging", () => {
     expect(toastMessages()).toEqual(["b.log already exists in the target folder; skipped."]);
   });
 
+  it("moving into a local Windows folder skips names that differ only in case", async () => {
+    const win = (dir: string, name: string, kind: Kind): FileEntry => ({ name, path: `${dir}\\${name}`, kind, size: 0, mtime: null, perms: null });
+    const ipc = mockApi({
+      fs_home: () => "C:\\h",
+      fs_list: (a) => (a.path === "C:\\h" ? [win("C:\\h", "d", "dir"), win("C:\\h", "README", "file"), win("C:\\h", "x.txt", "file")] : [win("C:\\h\\d", "Readme", "file")]),
+      fs_rename: () => {},
+    });
+    render(FilePane, { side: "local", connId: "c1" });
+    await flush();
+    await fireEvent.click(row("README"));
+    await fireEvent.click(row("x.txt"), { ctrlKey: true });
+    await dragRow("README", (row("d") as HTMLTableRowElement).cells[0]);
+    expect(ipc.argsOf("fs_rename")).toEqual([{ from: "C:\\h\\x.txt", to: "C:\\h\\d\\x.txt" }]);
+    expect(toastMessages()).toEqual(["README already exists in the target folder; skipped."]);
+  });
+
   it("a folder dropped on itself is not moved", async () => {
     const { ipc } = await remote({}, { sftp_rename: () => null });
     await dragRow("docs", (row("docs") as HTMLTableRowElement).cells[0]);
@@ -1217,6 +1298,24 @@ describe("FilePane: cut / copy / paste", () => {
     await key("v", { ctrlKey: true });
     await flush();
     expect(ipc.argsOf("fs_rename")).toEqual([{ from: "/h/x.txt", to: "/h/d/x.txt" }]);
+  });
+
+  it("local Windows: a pasted copy gets a new name when only the case differs", async () => {
+    const win = (dir: string, name: string, kind: Kind): FileEntry => ({ name, path: `${dir}\\${name}`, kind, size: 0, mtime: null, perms: null });
+    const local: Record<string, FileEntry[]> = {
+      "C:\\h": [win("C:\\h", "d", "dir"), win("C:\\h", "README", "file")],
+      "C:\\h\\d": [win("C:\\h\\d", "Readme", "file")],
+    };
+    const ipc = mockApi({ fs_home: () => "C:\\h", fs_list: lister(local), fs_copy: () => {} });
+    render(FilePane, { side: "local", connId: "c1" });
+    await flush();
+    await fireEvent.click(row("README"));
+    await key("c", { ctrlKey: true });
+    await fireEvent.dblClick(row("d"));
+    await flush();
+    await key("v", { ctrlKey: true });
+    await flush();
+    expect(ipc.argsOf("fs_copy")).toEqual([{ from: "C:\\h\\README", to: "C:\\h\\d\\README (1)" }]);
   });
 
   it("dragging onto a folder moves in the local pane too", async () => {

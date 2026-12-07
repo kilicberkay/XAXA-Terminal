@@ -363,8 +363,10 @@
       selected = 0;
       if (!dlg.open) dlg.showModal?.();
       void tick().then(() => inputEl?.focus());
-    } else if (dlg.open) {
-      dlg.close?.();
+    } else {
+      if (dlg.open) dlg.close?.();
+      // Closed from outside too (the palette shortcut): focus goes back where it was
+      restoreFocus();
     }
   });
 
@@ -424,6 +426,8 @@
   }
 
   function onInputKeyDown(e: KeyboardEvent): void {
+    // Enter/Escape/arrows during an IME composition (CJK input) belong to the composition
+    if (e.isComposing) return;
     if (e.key === "Escape") {
       e.preventDefault();
       e.stopPropagation();

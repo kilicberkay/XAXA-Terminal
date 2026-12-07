@@ -18,6 +18,7 @@ vi.hoisted(() => {
 
 import type { Profile } from "../lib/api";
 import { app } from "../lib/app.svelte";
+import { settings } from "../lib/settings.svelte";
 import Home from "./Home.svelte";
 
 const prof = (id: string, name: string, host: string): Profile => ({
@@ -107,16 +108,21 @@ describe("Home", () => {
     expect(names).toEqual(["alpha", "gamma"]);
   });
 
-  it("shows the shortcut list", () => {
-    render(Home);
-    const keys = within(screen.getByRole("region", { name: "Shortcuts" }));
-    expect(keys.getByText("Ctrl+K / Ctrl+Shift+P")).toBeTruthy();
-    expect(keys.getByText("Ctrl+Shift+T")).toBeTruthy();
-    expect(keys.getByText("New local terminal")).toBeTruthy();
-    expect(keys.getByText("Ctrl+Shift+Tab")).toBeTruthy();
-    expect(keys.getByText("Ctrl+Shift+B")).toBeTruthy();
-    expect(keys.getByText("Ctrl+Shift+L")).toBeTruthy();
-    expect(keys.getAllByRole("definition")).toHaveLength(8);
+  it("shows the shortcut list with the user's own assignments", () => {
+    settings.shortcuts = { lock: "Ctrl+Shift+F12" };
+    try {
+      render(Home);
+      const keys = within(screen.getByRole("region", { name: "Shortcuts" }));
+      expect(keys.getByText("Ctrl+K / Ctrl+Shift+P")).toBeTruthy();
+      expect(keys.getByText("Ctrl+Shift+T")).toBeTruthy();
+      expect(keys.getByText("New local terminal")).toBeTruthy();
+      expect(keys.getByText("Ctrl+Shift+Tab")).toBeTruthy();
+      expect(keys.getByText("Ctrl+B")).toBeTruthy();
+      expect(keys.getByText("Ctrl+Shift+F12")).toBeTruthy();
+      expect(keys.getAllByRole("definition")).toHaveLength(8);
+    } finally {
+      settings.shortcuts = {};
+    }
   });
 
   it("with no profiles, shows new SSH and ~/.ssh/config import buttons", async () => {

@@ -1,6 +1,6 @@
 [package]
 name = "xaxa-terminal"
-version = "0.9.2"
+version = "0.9.3"
 description = "Privacy-first, local-only SSH, SFTP, and local terminal client"
 authors = ["Berkay KILIÇ"]
 license = "MIT"
@@ -36,7 +36,7 @@ portable-pty = "0.9.0"
 serial2 = "0.2"
 uuid = { version = "1.29.3", features = ["v4"] }
 zeroize = "1.9.2"
-aes = "0.8"
+aes = { version = "0.8", features = ["zeroize"] }
 sha2 = "0.10"
 argon2 = { version = "0.6.0", default-features = false, features = ["alloc", "zeroize"] }
 chacha20poly1305 = { version = "0.11.0", features = ["zeroize"] }

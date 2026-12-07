@@ -130,6 +130,24 @@ describe("dictionary integrity", () => {
     }
   });
 
+  // A plural object is either count-invariant ("other" only) or has every CLDR category of its locale;
+  // every branch keeps the non-count placeholders and tags of en
+  it.each(Object.keys(dicts))("%s: plural objects have the locale's CLDR categories", (l) => {
+    const cats = new Intl.PluralRules(l).resolvedOptions().pluralCategories as string[];
+    const noCount = (v: unknown) => holes(v).filter((h) => h !== "{count}");
+    for (const [k, v] of Object.entries(dicts[l])) {
+      if (typeof v !== "object" || v === null) continue;
+      const forms = Object.keys(v);
+      if (forms.length > 1) expect(forms.sort(), `${l}: ${k}`).toEqual([...cats].sort());
+      else expect(forms, `${l}: ${k}`).toEqual(["other"]);
+      for (const [form, text] of Object.entries(v)) {
+        expect(typeof text, `${l}: ${k}.${form}`).toBe("string");
+        expect(noCount(text), `${l}: ${k}.${form}`).toEqual(noCount(en[k]));
+        expect(new Set(tags(text)), `${l}: ${k}.${form}`).toEqual(new Set(tags(en[k])));
+      }
+    }
+  });
+
   it("all static i18n keys in the code are defined in the en dictionary", () => {
     const srcFiles = import.meta.glob<string>(["../**/*.ts", "../**/*.svelte", "!../**/*.test.ts"], {
       eager: true,

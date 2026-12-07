@@ -302,6 +302,18 @@ describe("Sidebar — delete", () => {
     return screen.getByRole("dialog", { name: "Delete session" });
   }
 
+  it("a vault lock closes the confirmation and drops the profile it held", async () => {
+    render(Sidebar);
+    const dlg = await askDelete("web-1");
+    app.vault = "locked";
+    await flush();
+    expect((dlg as HTMLDialogElement).open).toBe(false);
+    app.vault = "unlocked";
+    await flush();
+    expect(document.querySelector("dialog[open]")).toBeNull();
+    app.vault = "loading";
+  });
+
   it("the confirmation dialog shows the profile name; Cancel closes without deleting", async () => {
     render(Sidebar);
     const dlg = await askDelete("web-1");

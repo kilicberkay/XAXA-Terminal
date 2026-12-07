@@ -216,6 +216,20 @@ describe("SecuritySettings", () => {
       expect(document.querySelector("dialog[open]")).toBeNull();
     });
 
+    it("vault folder: a picker error is reported and both buttons stay disabled while the picker is open", async () => {
+      let fail!: (e: unknown) => void;
+      dlg.open.mockReturnValue(new Promise((_, rej) => (fail = rej)));
+      mockApi({ vault_location_get: () => ({ dir: "/home/alice/.xaxa", isCustom: true }) });
+      render(SecuritySettings);
+      await flush();
+      await fireEvent.click(screen.getByRole("button", { name: "Choose folder" }));
+      expect((screen.getByRole("button", { name: "Default" }) as HTMLButtonElement).disabled).toBe(true);
+      fail("could not open dialog");
+      await flush();
+      expect(lastToast()).toMatchObject({ kind: "error", message: "could not open dialog" });
+      expect((screen.getByRole("button", { name: "Choose folder" }) as HTMLButtonElement).disabled).toBe(false);
+    });
+
     it("an export failure is shown in the form", async () => {
       dlg.save.mockResolvedValue("/read-only/y.xaxa-export");
       mockApi({ vault_export: () => Promise.reject("Could not write the file") });

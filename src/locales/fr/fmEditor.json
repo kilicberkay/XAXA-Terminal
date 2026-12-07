@@ -59,5 +59,6 @@
   "fmEditor.reviewNoChanges": "Aucune modification détectée pour le moment",
   "fmEditor.conflict": "Ce fichier a été modifié sur le serveur depuis son ouverture. Recharger ou écraser ?",
   "fmEditor.reload": "Recharger",
-  "fmEditor.overwrite": "Écraser"
+  "fmEditor.overwrite": "Écraser",
+  "fmEditor.keptUnsaved": "Connexion perdue pendant la modification de {path}. Vos modifications non enregistrées sont conservées et l'éditeur se rouvrira après la reconnexion."
 }

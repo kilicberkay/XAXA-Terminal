@@ -32,7 +32,7 @@
   "sshImport.sourceMobaxterm": "MobaXterm",
   "sshImport.pickFilezilla": "选择 XML 文件…",
   "sshImport.pickMobaxterm": "选择 .mxtsessions / .ini…",
-  "sshImport.emptyFilezilla": "未在 FileZilla 中找到 SFTP 服务器。请选择从站点管理器导出的 XML 文件。",
+  "sshImport.emptyFilezilla": "未在 FileZilla 中找到 SFTP 或 FTP 服务器。请选择从站点管理器导出的 XML 文件。",
   "sshImport.emptyMobaxterm": "选择 MobaXterm 的 .mxtsessions 或 MobaXterm.ini 文件以导入 SSH/SFTP 会话。",
   "sshImport.emptyPutty": "使用以下命令导出 PuTTY 会话：reg export HKCU\\Software\\SimonTatham\\PuTTY\\Sessions putty.reg，然后选择该文件。",
   "sshImport.pickPutty": "选择 .reg 文件…",
@@ -51,5 +51,15 @@
   "sshImport.secretFailed": "会话已保存，但密码保存失败：{error}",
   "sshImport.secretsFailed": {
     "other": "{count} 个会话的密码保存失败。请在会话编辑器中输入。"
+  },
+  "sshImport.importStartupCommands": "导入启动命令（每次连接后自动运行）",
+  "sshImport.startupCommandRow": "启动命令：",
+  "sshImport.skippedSummary": {
+    "other": "已跳过 {count} 个会话：{reasons}"
+  },
+  "sshImport.skipInvalidHost": "无效主机",
+  "sshImport.skipUnsupported": "不支持的类型",
+  "sshImport.passwordsLocked": {
+    "other": "{count} 个密码受 FileZilla 主密码保护，未导入。"
   }
 }

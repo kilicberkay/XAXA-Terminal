@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { tick, untrack } from "svelte";
+  import { onDestroy, tick, untrack } from "svelte";
   import { open as openFile } from "@tauri-apps/plugin-dialog";
   import {
     api,
@@ -12,7 +12,7 @@
     type Protocol,
     type ProxyKind,
   } from "../lib/api";
-  import { app, COLOR_CLASS, loadProfiles, openProfile } from "../lib/app.svelte";
+  import { app, COLOR_CLASS, dropLockedEditor, keepEditorForm, loadProfiles, openProfile } from "../lib/app.svelte";
   import { parsePort } from "./fm/util";
   import { isRtl, t } from "../lib/i18n.svelte";
   import { errorText, toast } from "../lib/toast.svelte";
@@ -101,19 +101,28 @@
       }),
     ),
   });
-  let f = $state({ id: init?.id ?? "", ...untrack(form) });
+  // A form kept through a vault lock is this dialog's own earlier state (keepEditorForm below)
+  const kept = untrack(() => app.editor?.form) as ({ id: string } & ReturnType<typeof form>) | undefined;
+  let f = $state(kept ?? { id: init?.id ?? "", ...untrack(form) });
+  let destroyed = false;
+  // Closed by a lock: hand the unsaved form over so it reopens after unlock (the secret field is not kept)
+  onDestroy(() => {
+    destroyed = true;
+    if (app.vault === "locked") keepEditorForm($state.snapshot(f));
+  });
+  // From the form, not the profile: a form kept through a lock may have advanced fields filled in
   let moreOpen = $state(
     untrack(
       () =>
         !!(
-          src?.color ||
-          src?.favorite ||
-          src?.startupCommand ||
-          src?.tunnels?.length ||
-          src?.forwardAgent ||
-          src?.keepaliveSecs != null ||
-          src?.compression ||
-          src?.proxy
+          f.color ||
+          f.favorite ||
+          f.startupCommand ||
+          f.tunnels.length ||
+          f.forwardAgent ||
+          f.keepaliveSecs != null ||
+          f.compression ||
+          f.proxyKind
         ),
     ),
   );
@@ -359,6 +368,8 @@
           : [],
       });
       f.id = saved.id; // if saving the secret fails, a retry must not create a duplicate
+      // A lock closed the dialog mid-save: the profile is saved, it must not reopen after unlock as an unsaved form
+      if (destroyed) dropLockedEditor();
       if (saveSecret && secret && canSaveSecret) await api.secretSet(saved.id, secret);
       secret = "";
       confirmDiscard = false;

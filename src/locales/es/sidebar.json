@@ -40,6 +40,7 @@
   "sidebar.serialDevice": "Dispositivo",
   "sidebar.serialFound": {
     "one": "{count} dispositivo serie encontrado",
+    "many": "{count} dispositivos serie encontrados",
     "other": "{count} dispositivos serie encontrados"
   },
   "sidebar.serialNone": "No se encontraron puertos. Conecta el dispositivo o escribe su ruta; en Linux tu usuario puede necesitar pertenecer al grupo dialout o uucp.",
@@ -53,24 +54,29 @@
   "sidebar.deleteManyTitle": "Eliminar sesiones",
   "sidebar.deleteManyConfirm": {
     "one": "Se eliminarán {count} sesión y su contraseña guardada en la bóveda. Esta acción no se puede deshacer.",
+    "many": "Se eliminarán {count} sesiones y sus contraseñas guardadas en la bóveda. Esta acción no se puede deshacer.",
     "other": "Se eliminarán {count} sesiones y sus contraseñas guardadas en la bóveda. Esta acción no se puede deshacer."
   },
   "sidebar.deletedMany": {
     "one": "{count} sesión eliminada",
+    "many": "{count} sesiones eliminadas",
     "other": "{count} sesiones eliminadas"
   },
   "sidebar.moved": {
     "one": "{count} sesión movida",
+    "many": "{count} sesiones movidas",
     "other": "{count} sesiones movidas"
   },
   "sidebar.selectedCount": {
     "one": "{count} seleccionada",
+    "many": "{count} seleccionadas",
     "other": "{count} seleccionadas"
   },
   "sidebar.clearSelection": "Borrar selección",
   "sidebar.moveTitle": "Mover a grupo",
   "sidebar.moveHelp": {
     "one": "Se moverá {count} sesión. Elige «Sin grupo» para quitarla del grupo.",
+    "many": "Se moverán {count} sesiones. Elige «Sin grupo» para quitarlas del grupo.",
     "other": "Se moverán {count} sesiones. Elige «Sin grupo» para quitarlas del grupo."
   },
   "sidebar.move": "Mover",

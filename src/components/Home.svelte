@@ -1,6 +1,7 @@
 <script lang="ts">
   import { app, loadProfiles, openForwards, openLocal, openProfile, profileTarget } from "../lib/app.svelte";
   import { t } from "../lib/i18n.svelte";
+  import { shortcut } from "../lib/settings.svelte";
   import Icon, { type IconName } from "./Icon.svelte";
   import SshConfigImport from "./SshConfigImport.svelte";
 
@@ -21,16 +22,17 @@
     { icon: "server", key: "home.newSsh", run: () => { app.editor = { profile: null }; } },
     { icon: "network", key: "home.forwards", run: openForwards },
   ];
-  const KEYS: [string, string][] = [
-    ["Ctrl+K / Ctrl+Shift+P", "home.keyCommandPalette"],
-    ["Ctrl+Shift+T", "home.keyNewLocal"],
-    ["Ctrl+Shift+W", "home.keyCloseTab"],
-    ["Ctrl+Tab", "home.keyNextTab"],
-    ["Ctrl+Shift+Tab", "home.keyPrevTab"],
-    ["Ctrl+Shift+D", "home.keySplit"],
-    ["Ctrl+Shift+B", "home.keySidebar"],
-    ["Ctrl+Shift+L", "home.keyLockVault"],
-  ];
+  // The user's own assignments (Settings > Shortcuts); Ctrl+K is fixed
+  const KEYS: [string, string][] = $derived([
+    [`Ctrl+K / ${shortcut("palette")}`, "home.keyCommandPalette"],
+    [shortcut("newTab"), "home.keyNewLocal"],
+    [shortcut("closeTab"), "home.keyCloseTab"],
+    [shortcut("nextTab"), "home.keyNextTab"],
+    [shortcut("prevTab"), "home.keyPrevTab"],
+    [shortcut("splitPane"), "home.keySplit"],
+    [shortcut("toggleSidebar"), "home.keySidebar"],
+    [shortcut("lock"), "home.keyLockVault"],
+  ]);
 </script>
 
 <div class="@container h-full overflow-y-auto bg-page">

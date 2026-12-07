@@ -463,6 +463,102 @@ describe("resilience and connection close", () => {
     expect(byName("other").status).toBe("error");
   });
 
+  it("after a reconnect, transfers paused by the disconnect resume on the new connection; ones the user paused stay paused", async () => {
+    settings.transferParallel = 1;
+    io.handlers.transfer_pause = () => undefined;
+    let rebound = false;
+    io.handlers.transfer_rebind_conn = () => {
+      rebound = true;
+    };
+    m.enqueue(up("run", "c1"));
+    m.enqueue(up("queued", "c1"));
+    m.enqueue(up("mine", "c1"));
+    await settle();
+    await m.pauseTransfer(byName("mine").id);
+    m.pauseConnTransfers("c1");
+    jobs.get(byName("run").id)!.reject("err.transfer.paused");
+    await settle();
+    expect(m.transfers.map((t) => t.status)).toEqual(["paused", "paused", "paused"]);
+
+    io.handlers.sftp_upload = (a: Args) => {
+      // .part state must already be on the new connection when a resumed upload starts
+      expect(rebound).toBe(true);
+      const d = deferred<void>();
+      jobs.set(a.transferId as string, d);
+      return d.promise;
+    };
+    m.rebindConnTransfers("c1", "c2");
+    await settle();
+    expect(m.transfers.map((t) => [t.name, t.connId, t.status])).toEqual([
+      ["run", "c2", "running"],
+      ["queued", "c2", "queued"],
+      ["mine", "c2", "paused"],
+    ]);
+    expect(io.of("sftp_upload").at(-1)).toMatchObject({ connId: "c2", transferId: byName("run").id, resume: true });
+  });
+
+  it("a transfer that failed just before its connection's close event resumes after the reconnect", async () => {
+    io.handlers.transfer_rebind_conn = () => undefined;
+    m.enqueue(up("a"));
+    await settle();
+    jobs.get(byName("a").id)!.reject("err.ssh.closed");
+    await settle();
+    expect(byName("a").status).toBe("error");
+    m.pauseConnTransfers("c1");
+    expect(byName("a")).toMatchObject({ status: "paused", error: null, resume: true });
+    m.rebindConnTransfers("c1", "c2");
+    await settle();
+    expect(byName("a").status).toBe("running");
+    expect(io.of("sftp_upload").at(-1)).toMatchObject({ connId: "c2", resume: true });
+  });
+
+  it("an older failure is not resumed by a later disconnect", async () => {
+    vi.useFakeTimers();
+    try {
+      m.enqueue(up("a"));
+      await settle();
+      jobs.get(byName("a").id)!.reject("err.sftp.denied");
+      await settle();
+      vi.advanceTimersByTime(60_000);
+      m.pauseConnTransfers("c1");
+      expect(byName("a").status).toBe("error");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("manual reconnect: a transfer whose pause completes after the rebind resumes on the new connection", async () => {
+    io.handlers.transfer_pause = () => undefined;
+    io.handlers.transfer_rebind_conn = () => undefined;
+    m.enqueue(up("a"));
+    await settle();
+    const first = jobs.get(byName("a").id)!;
+    m.pauseConnTransfers("c1");
+    m.rebindConnTransfers("c1", "c2");
+    await settle();
+    expect(byName("a").status).toBe("running"); // the old run is still stopping
+    first.reject("err.transfer.paused");
+    await settle();
+    expect(byName("a")).toMatchObject({ connId: "c2", status: "running" });
+    expect(io.of("sftp_upload").at(-1)).toMatchObject({ connId: "c2", resume: true });
+  });
+
+  it("nothing resumes when the new connection drops while the backend rebind is in flight", async () => {
+    const rebind = deferred<void>();
+    io.handlers.transfer_rebind_conn = () => rebind.promise;
+    m.holdTransfers(true); // stays queued, so the disconnect pauses it
+    m.enqueue(up("a"));
+    m.pauseConnTransfers("c1");
+    m.holdTransfers(false);
+    await settle();
+    m.rebindConnTransfers("c1", "c2");
+    m.pauseConnTransfers("c2");
+    rebind.resolve();
+    await settle();
+    expect(byName("a")).toMatchObject({ connId: "c2", status: "paused" });
+    expect(io.of("sftp_upload")).toEqual([]);
+  });
+
   describe("remote → remote copy", () => {
     const remote = (name: string, dst = "d1") => ({ connId: "c1", dstConnId: dst, direction: "remote" as const, from: `/a/${name}`, to: `/b/${name}`, name });
 
@@ -482,6 +578,23 @@ describe("resilience and connection close", () => {
       expect(m.transfers.map((t) => t.status)).toEqual(["running", "queued", "queued"]);
     });
 
+    it("after both connections drop, the copy resumes only once both are back", async () => {
+      io.handlers.transfer_rebind_conn = () => undefined;
+      io.handlers.sftp_remote_copy = () => new Promise(() => {});
+      m.holdTransfers(true); // stays queued, so the disconnect pauses it
+      m.enqueue(remote("x"));
+      m.pauseConnTransfers("c1");
+      m.pauseConnTransfers("d1");
+      m.holdTransfers(false);
+      m.rebindConnTransfers("c1", "c2");
+      await settle();
+      expect(byName("x")).toMatchObject({ connId: "c2", dstConnId: "d1", status: "paused" });
+      m.rebindConnTransfers("d1", "d2");
+      await settle();
+      expect(byName("x").status).toBe("running");
+      expect(io.of("sftp_remote_copy").at(-1)).toMatchObject({ srcConnId: "c2", dstConnId: "d2" });
+    });
+
     it("without a target connection it does not fall back to a download, it fails", async () => {
       m.enqueue({ ...remote("x"), dstConnId: undefined });
       await settle();
@@ -497,6 +610,17 @@ describe("resilience and connection close", () => {
       m.clearFinished("d1");
       expect(m.transfers).toEqual([]);
     });
+  });
+});
+
+describe("case-insensitive local targets", () => {
+  it("two downloads to Windows paths differing only in case do not run at once", async () => {
+    settings.transferParallel = 2;
+    const down = (to: string) => ({ connId: "c1", direction: "download" as const, from: `/r${to}`, to, name: to });
+    m.enqueue(down("C:\\x\\Config.yml"));
+    m.enqueue(down("C:\\x\\config.yml"));
+    await settle();
+    expect(m.transfers.map((t) => t.status)).toEqual(["running", "queued"]);
   });
 });
 
@@ -554,5 +678,18 @@ describe("FTP", () => {
     m.resumeTransfer(b.id);
     await settle();
     expect(io.of("ftp_upload").filter((x) => x.transferId === b.id)).toHaveLength(2);
+  });
+
+  it("a resumed FTP transfer restarts its byte count at 0 so speed/ETA count from there", async () => {
+    m.enqueue(ftpUp("a"));
+    await settle();
+    const t = byName("a");
+    await progress(t.id, 500, 1000);
+    await m.pauseTransfer(t.id);
+    jobs.get(t.id)!.reject("err.sftp.cancelled");
+    await settle();
+    m.resumeTransfer(t.id);
+    await settle();
+    expect(t).toMatchObject({ status: "running", done: 0, resumedDone: 0 });
   });
 });

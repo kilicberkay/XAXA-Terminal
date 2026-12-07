@@ -37,6 +37,10 @@ export function reviewLines(before: string, after: string) {
 /** Is it a Windows path? (C:\…, C:/…, \\server\share) Remote paths are always POSIX. */
 export const isWinPath = (p: string): boolean => /^[A-Za-z]:/.test(p) || p.startsWith("\\\\");
 
+const isMacOS = typeof navigator !== "undefined" && /Mac/i.test(navigator.platform || navigator.userAgent);
+/** Does this local path compare names case-insensitively? Windows, and macOS (APFS/HFS+ default); never for remote paths */
+export const caseInsensitiveLocal = (p: string): boolean => isWinPath(p) || isMacOS;
+
 export function joinPath(dir: string, name: string): string {
   if (dir === "") return name;
   const win = isWinPath(dir);

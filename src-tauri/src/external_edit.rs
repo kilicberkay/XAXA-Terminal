@@ -619,7 +619,7 @@ pub fn external_edit_local(path: String, editor: Option<String>) -> CmdResult<()
     if !path.is_absolute() {
         return Err("err.fs.invalidPath".into());
     }
-    let file = path.canonicalize().map_err(io_err)?;
+    let file = strip_verbatim(path.canonicalize().map_err(io_err)?);
     if !file.is_file() {
         return Err("err.editor.folder".into());
     }
@@ -646,6 +646,30 @@ pub fn external_edit_local(path: String, editor: Option<String>) -> CmdResult<()
         let editor = default_text_editor(path_var.as_deref())
             .ok_or_else(|| "err.editor.notFound".to_string())?;
         launch(Some(&editor), &file)
+    }
+}
+
+/// Windows `canonicalize()` returns `\\?\C:\…` / `\\?\UNC\server\share\…`, which many editors cannot open.
+/// The prefix stays when the plain path is too long or would name another file (trailing dot/space, device name).
+fn strip_verbatim(path: PathBuf) -> PathBuf {
+    let Some(s) = path.to_str() else {
+        return path;
+    };
+    let plain = if let Some(rest) = s.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{rest}")
+    } else if let Some(rest) = s
+        .strip_prefix(r"\\?\")
+        .filter(|r| r.get(1..3) == Some(r":\"))
+    {
+        rest.to_string()
+    } else {
+        return path;
+    };
+    // The first component is the drive ("C:") or empty (UNC); the rest must be plain Win32 names.
+    if plain.len() < 260 && !plain.split('\\').skip(1).any(sftp::is_windows_unsafe_name) {
+        PathBuf::from(plain)
+    } else {
+        path
     }
 }
 
@@ -1538,5 +1562,32 @@ mod tests {
         assert!(check_batch_launch(Some(cmd), ok, true).is_ok());
         assert!(check_batch_launch(Some(exe), bad, true).is_ok());
         assert!(check_batch_launch(Some(cmd), bad, false).is_ok());
+    }
+
+    #[test]
+    fn strip_verbatim_only_when_the_plain_path_is_the_same_file() {
+        let strip = |p: &str| {
+            strip_verbatim(PathBuf::from(p))
+                .to_string_lossy()
+                .into_owned()
+        };
+        assert_eq!(
+            strip(r"\\?\C:\Users\alice\notes.txt"),
+            r"C:\Users\alice\notes.txt"
+        );
+        assert_eq!(
+            strip(r"\\?\UNC\example.com\share\a.txt"),
+            r"\\example.com\share\a.txt"
+        );
+        for keep in [
+            r"\\?\C:\dir\trailing.",
+            r"\\?\C:\dir\CON.txt",
+            r"\\?\Volume{0}\a.txt",
+            "/home/alice/notes.txt",
+        ] {
+            assert_eq!(strip(keep), keep);
+        }
+        let long = format!(r"\\?\C:\{}", "a".repeat(300));
+        assert_eq!(strip(&long), long);
     }
 }

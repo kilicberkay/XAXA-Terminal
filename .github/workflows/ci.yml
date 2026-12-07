@@ -31,6 +31,17 @@ jobs:
           node-version: lts/*
           cache: npm
 
+      # Same check as the release workflow, so a mismatch shows up in the PR rather than at tag time.
+      - name: Version consistency
+        run: |
+          PKG=$(node -p "require('./package.json').version")
+          CONF=$(node -p "require('./src-tauri/tauri.conf.json').version")
+          CARGO=$(awk -F'"' '/^version = / { print $2; exit }' src-tauri/Cargo.toml)
+          if [ "$PKG" != "$CONF" ] || [ "$PKG" != "$CARGO" ]; then
+            echo "::error::Version mismatch: package.json=$PKG tauri.conf.json=$CONF Cargo.toml=$CARGO"
+            exit 1
+          fi
+
       - run: npm ci
       - run: npm run check
       - run: npm test

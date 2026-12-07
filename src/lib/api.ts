@@ -69,8 +69,8 @@ export interface ConnectRequest {
   saveSecret: boolean;
   /** Jump host profile (read from the vault); null = direct connection */
   jumpProfileId: string | null;
-  /** Password/passphrase the user entered for the jump host; if null the vault is checked */
-  jumpSecret: string | null;
+  /** Passwords/passphrases the user entered for jump hosts, by jump profile id; missing ones are read from the vault */
+  jumpSecrets?: Record<string, string>;
   /** SSH Agent Forwarding (-A) */
   forwardAgent?: boolean;
   /** SSH keepalive interval (seconds) */
@@ -109,8 +109,9 @@ export type ConnectResult =
   | { status: "connected"; connId: string }
   | ({ status: "hostKeyUnknown" } & HostKeyInfo)
   | ({ status: "hostKeyChanged"; previousFingerprint: string } & HostKeyInfo)
-  | { status: "needSecret"; kind: "password" | "passphrase"; hop: Hop }
-  | { status: "authFailed"; message: string; hop: Hop }
+  /** jumpId: profile id of the jump host that asks (hop "jump") */
+  | { status: "needSecret"; kind: "password" | "passphrase"; hop: Hop; jumpId?: string }
+  | { status: "authFailed"; message: string; hop: Hop; jumpId?: string }
   /** 2FA / keyboard-interactive: the server asks a question (e.g. "Verification code:"). Answer: sshAuthRespond(pendingId, …) */
   | { status: "needInteractive"; pendingId: string; hop: Hop; name: string; instructions: string; prompts: InteractivePrompt[] };
 
@@ -239,11 +240,6 @@ export const onTransferScan = (cb: (e: TransferScanEvent) => void): Promise<Unli
 
 /** Rule for same-named files inside when transferring a folder onto an existing folder */
 export type FolderPolicy = FtpConflict;
-/**
- * Folder rule per transfer id. The queue (transfers) makes the call with its own arguments;
- * the rule is added here, so pause/resume/retry use the same rule too.
- */
-export const folderPolicies = new Map<string, FolderPolicy>();
 export const onForwardClosed = (cb: (e: ForwardClosedEvent) => void): Promise<UnlistenFn> =>
   listen<ForwardClosedEvent>("forward-closed", (e) => cb(e.payload));
 /** The backend could not write the session recording and stopped */
@@ -276,8 +272,18 @@ export interface ImportedHost {
   auth: AuthMethod;
   keyPath: string | null;
   password?: string | null;
-  /** ssh config only: raw ProxyJump value */
+  /** ssh config / MobaXterm gateway: raw ProxyJump value */
   proxyJump?: string | null;
+  /** MobaXterm "Execute command": saved only when the user opts in */
+  startupCommand?: string | null;
+  /** FileZilla: the password is protected by the FileZilla master password and was not imported */
+  passwordLocked?: boolean;
+}
+
+/** Importer result: one reason per skipped session ("RDP", "VNC"…, or "invalidHost" / "unsupported") */
+export interface ImportResult {
+  hosts: ImportedHost[];
+  skipped: string[];
 }
 
 export interface GeneratedKey {
@@ -328,6 +334,9 @@ export interface ExternalEditEvent {
 /** The vault was locked (manually, on timeout or from another window) */
 export const onVaultLocked = (cb: () => void): Promise<UnlistenFn> => listen("vault-locked", () => cb());
 
+/** Closing the main window or tray Quit while the frontend asked to confirm quitting (setQuitConfirm) */
+export const onQuitRequested = (cb: () => void): Promise<UnlistenFn> => listen("quit-requested", () => cb());
+
 export const onExternalEdit = (cb: (e: ExternalEditEvent) => void): Promise<UnlistenFn> =>
   listen<ExternalEditEvent>("external-edit", (e) => cb(e.payload));
 
@@ -374,6 +383,9 @@ export const api = {
   setCloseToTray: (enabled: boolean, showLabel: string, quitLabel: string) =>
     invoke<void>("set_close_to_tray", { enabled, showLabel, quitLabel }),
   setStartMinimized: (enabled: boolean) => invoke<void>("set_start_minimized", { enabled }),
+  /** true: closing the window / tray Quit emits quit-requested instead of quitting */
+  setQuitConfirm: (enabled: boolean) => invoke<void>("set_quit_confirm", { enabled }),
+  appQuit: () => invoke<void>("app_quit"),
 
   // Profiles and secrets (in the vault)
   profilesList: () => invoke<Profile[]>("profiles_list"),
@@ -405,6 +417,8 @@ export const api = {
   sshTrustHostKey: (host: string, port: number, fingerprint: string, replace: boolean) =>
     invoke<void>("ssh_trust_host_key", { host, port, fingerprint, replace }),
   sshDisconnect: (connId: string) => invoke<void>("ssh_disconnect", { connId }),
+  /** Pings the server; a dead connection is closed as lost (ssh-closed) */
+  sshProbe: (connId: string) => invoke<void>("ssh_probe", { connId }),
   /** needInteractive answers; the result is a ConnectResult again (connected, new question, authFailed …) */
   sshAuthRespond: (pendingId: string, responses: string[]) =>
     invoke<ConnectResult>("ssh_auth_respond", { pendingId, responses }),
@@ -454,10 +468,11 @@ export const api = {
     ),
   /** File or folder (recursive). Progress: transfer-progress event */
   /** resume: continues if the partial file (`.part`) is smaller than the source; the partial file is kept on error/pause */
-  sftpDownload: (connId: string, remotePath: string, localPath: string, transferId: string, resume = false) =>
-    invoke<void>("sftp_download", { connId, remotePath, localPath, transferId, resume, policy: folderPolicies.get(transferId) }),
-  sftpUpload: (connId: string, localPath: string, remotePath: string, transferId: string, resume = false) =>
-    invoke<void>("sftp_upload", { connId, localPath, remotePath, transferId, resume, policy: folderPolicies.get(transferId) }),
+  /** policy: rule for same-named files inside when the folder lands on an existing folder */
+  sftpDownload: (connId: string, remotePath: string, localPath: string, transferId: string, resume = false, policy?: FolderPolicy) =>
+    invoke<void>("sftp_download", { connId, remotePath, localPath, transferId, resume, policy }),
+  sftpUpload: (connId: string, localPath: string, remotePath: string, transferId: string, resume = false, policy?: FolderPolicy) =>
+    invoke<void>("sftp_upload", { connId, localPath, remotePath, transferId, resume, policy }),
   /** Server-to-server (Remote A -> Remote B) streaming copy through memory without writing to the local disk */
   sftpRemoteCopy: (
     srcConnId: string,
@@ -489,12 +504,12 @@ export const api = {
 
   // ~/.ssh/config, FileZilla, MobaXterm, PuTTY and WinSCP import (read only)
   sshConfigHosts: () => invoke<SshConfigHost[]>("ssh_config_hosts"),
-  importFilezilla: (path?: string | null) => invoke<ImportedHost[]>("import_filezilla", { path: path ?? null }),
+  importFilezilla: (path?: string | null) => invoke<ImportResult>("import_filezilla", { path: path ?? null }),
   /** Without path, MobaXterm.ini or the registry is read automatically on Windows */
   importMobaxterm: (path: string | null, masterPassword?: string | null) =>
-    invoke<ImportedHost[]>("import_mobaxterm", { path, masterPassword: masterPassword ?? null }),
-  importPutty: (path: string) => invoke<ImportedHost[]>("import_putty", { path }),
-  importWinscp: (path: string) => invoke<ImportedHost[]>("import_winscp", { path }),
+    invoke<ImportResult>("import_mobaxterm", { path, masterPassword: masterPassword ?? null }),
+  importPutty: (path: string) => invoke<ImportResult>("import_putty", { path }),
+  importWinscp: (path: string) => invoke<ImportResult>("import_winscp", { path }),
 
   // FTP / FTPS / FTPES file manager
   ftpConnect: (req: FtpConnectRequest) => invoke<string>("ftp_connect", { req }),

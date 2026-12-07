@@ -21,15 +21,38 @@ mod types;
 mod vault;
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use tauri::menu::{Menu, MenuItem};
+use tauri::menu::{Menu, MenuItem, MenuItemKind};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Manager, WindowEvent};
+use tauri::{AppHandle, Emitter, Manager, WindowEvent};
 
 const MAIN_TRAY: &str = "xaxa-main";
 const START_MINIMIZED_MARKER: &str = "start-minimized";
+const APP_QUIT_MENU_ID: &str = "app-quit";
 
 #[derive(Default)]
 struct CloseToTray(AtomicBool);
+
+/// Set by the frontend once it listens for `quit-requested`: closing the window / tray Quit then ask it first.
+#[derive(Default)]
+struct QuitConfirm(AtomicBool);
+
+#[tauri::command]
+fn set_quit_confirm(app: AppHandle, enabled: bool) {
+    app.state::<QuitConfirm>()
+        .0
+        .store(enabled, Ordering::Relaxed);
+}
+
+/// Quits after the frontend confirmed (RunEvent::Exit closes sessions and cleans up).
+#[tauri::command]
+fn app_quit(app: AppHandle) {
+    app.exit(0);
+}
+
+/// Hands a quit request to the frontend (it asks about running transfers and live sessions); false: quit right away.
+fn ask_frontend_to_quit(app: &AppHandle) -> bool {
+    app.state::<QuitConfirm>().0.load(Ordering::Relaxed) && app.emit("quit-requested", ()).is_ok()
+}
 
 /// Result is not cached: at login (--autostart) the panel may start after the app, and it may also
 /// close later (XPL-02). Hiding the window with no tray makes the app unreachable; the call takes at most 250 ms.
@@ -150,6 +173,39 @@ fn show_main_window(app: &AppHandle) {
     }
 }
 
+/// macOS: the default menu's Quit (Cmd+Q) sends `terminate:`, which tao turns straight into RunEvent::Exit
+/// (no applicationShouldTerminate, so there is no ExitRequested to prevent). A plain item runs the quit
+/// confirmation instead. Dock -> Quit still sends `terminate:` and is not covered.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn app_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
+    let menu = Menu::default(app)?;
+    // On macOS the first submenu is the app menu and Quit is its last item.
+    if let Some(MenuItemKind::Submenu(app_menu)) = menu.items()?.first() {
+        app_menu.remove_at(app_menu.items()?.len().saturating_sub(1))?;
+        app_menu.append(&MenuItem::with_id(
+            app,
+            APP_QUIT_MENU_ID,
+            format!("Quit {}", app.package_info().name),
+            true,
+            Some("CmdOrCtrl+Q"),
+        )?)?;
+    }
+    Ok(menu)
+}
+
+/// Tray / app menu Quit (RunEvent::Exit closes sessions and cleans up).
+fn quit_with_confirmation(app: &AppHandle) {
+    if !app.state::<QuitConfirm>().0.load(Ordering::Relaxed) {
+        app.exit(0);
+        return;
+    }
+    // Shown before asking: the confirmation dialog must be visible even if the window is hidden in the tray.
+    show_main_window(app);
+    if !ask_frontend_to_quit(app) {
+        app.exit(0);
+    }
+}
+
 fn updates_managed_externally_at(marker: &std::path::Path) -> bool {
     cfg!(target_os = "linux") && marker.exists()
 }
@@ -211,12 +267,15 @@ const ALLOWED_WHILE_LOCKED: &[&str] = &[
     "set_content_protection",
     "set_close_to_tray",
     "set_start_minimized",
+    "set_quit_confirm",
+    "app_quit",
     "updates_managed_externally",
     "local_shells",
     "term_resize",
     "term_close",
     "term_ack",
     "ssh_disconnect",
+    "ssh_probe",
     "ftp_disconnect",
     "ssh_auth_cancel",
     "session_log_stop",
@@ -268,6 +327,8 @@ pub fn run() {
                 )
                 .build(),
         );
+    #[cfg(target_os = "macos")]
+    let builder = builder.menu(app_menu);
     builder
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
@@ -281,12 +342,10 @@ pub fn run() {
         .manage(ftp::FtpState::default())
         .manage(external_edit::EditState::default())
         .manage(CloseToTray::default())
+        .manage(QuitConfirm::default())
         .on_menu_event(|app, event| match event.id().as_ref() {
             "tray-show" => show_main_window(app),
-            "tray-quit" => {
-                external_edit::cleanup(app);
-                app.exit(0);
-            }
+            "tray-quit" | APP_QUIT_MENU_ID => quit_with_confirmation(app),
             _ => {}
         })
         .on_tray_icon_event(|app, event| {
@@ -304,9 +363,10 @@ pub fn run() {
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event
                 && window.label() == "main"
-                && window.state::<CloseToTray>().0.load(Ordering::Relaxed)
-                && tray_host_available()
-                && window.hide().is_ok()
+                && ((window.state::<CloseToTray>().0.load(Ordering::Relaxed)
+                    && tray_host_available()
+                    && window.hide().is_ok())
+                    || ask_frontend_to_quit(window.app_handle()))
             {
                 api.prevent_close();
             }
@@ -337,6 +397,8 @@ pub fn run() {
             open_external_url,
             set_close_to_tray,
             set_start_minimized,
+            set_quit_confirm,
+            app_quit,
             term::term_write,
             term::term_write_raw,
             term::term_ack,
@@ -385,6 +447,7 @@ pub fn run() {
             ssh::ssh_default_keys,
             ssh::ssh_trust_host_key,
             ssh::ssh_disconnect,
+            ssh::ssh_probe,
             ssh::ssh_auth_respond,
             ssh::ssh_auth_cancel,
             session_log::session_log_start,
@@ -511,7 +574,10 @@ mod tests {
             "vault_unlock_remembered",
             "term_close",
             "local_shells",
+            "ssh_probe",
             "ftp_disconnect",
+            "set_quit_confirm",
+            "app_quit",
         ] {
             assert!(allowed_while_locked(ok), "{ok}");
         }

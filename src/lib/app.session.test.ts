@@ -457,7 +457,7 @@ describe("automatic reconnect", () => {
     await connectedTab();
     a.handleSshClosed({ connId: "c1", reason: "EOF" });
     await vi.advanceTimersByTimeAsync(2000);
-    expect(a.io.of("ssh_connect")[1].req).toMatchObject({ profileId: "p1", secret: null, saveSecret: false, jumpSecret: null });
+    expect(a.io.of("ssh_connect")[1].req).toMatchObject({ profileId: "p1", secret: null, saveSecret: false, jumpSecrets: {} });
     expect(a.prompt.current).toBeNull();
   });
 

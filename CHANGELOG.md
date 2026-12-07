@@ -2,6 +2,57 @@
 
 All notable changes to XAXA Terminal are documented in this file.
 
+## [0.9.3]
+
+Reliability and security release: a full audit of connection, transfer, import and vault code, with fixes for data-loss, security and platform-specific bugs.
+
+- **Security**:
+  - Remote archive extraction fails closed: listing errors, truncated listings and archives with symlinks or hard links are rejected.
+  - A saved password is only used over its profile's own protocol (an SSH or FTPS password never goes out over plain FTP).
+  - Known RSA host keys prefer rsa-sha2-512/256 over SHA-1 `ssh-rsa` (no false "host key changed" warning on OpenSSH 8.8+).
+  - known_hosts import rejects wildcard, negated, `@cert-authority` and `@revoked` lines; `[host]:22` matches `host`.
+  - Connection dialogs reset the password, save option and host-key confirmation for every queued prompt.
+  - Locking the vault closes dialogs holding decrypted passwords (import, sessions, snippets) and cancels pending prompts.
+  - UNC paths (`\\server\share`) are rejected for imports, the vault folder and ssh config `Include`/`IdentityFile`.
+  - Server-provided names are checked before recursive delete, chmod and download; downloads no longer follow local symlinked folders.
+- **Data safety**:
+  - Unsaved remote editor text is counted in tab, pane and quit confirmations, including text kept after a connection drop; closing without saving no longer leaves a stale warning.
+  - Quit confirmation covers macOS Cmd+Q from the app menu, counts offline external edits and saves the session before quitting.
+  - Changing the vault password keeps changes synced from another device.
+  - Renaming a file onto a hard link or a case variant no longer silently does nothing or overwrites another file; copying a folder into itself through a symlink is refused.
+  - Parallel downloads to names that differ only in case no longer write the same file on Windows/macOS.
+- **SSH**:
+  - Multi-hop ProxyJump chains ask for and send each jump host's own password.
+  - Dead connections are no longer reported alive after sleep or a network change; focus probes are throttled and skipped offline.
+  - Disconnecting and quitting no longer hang on unreachable servers; server stats wait at most 5 s.
+  - `ssh-copy-id` keeps the last key intact when `authorized_keys` has no trailing newline.
+- **FTP**:
+  - Implicit FTPS sends `PBSZ 0`/`PROT P`; IPv6 servers use EPSV.
+  - Strict servers that ignore or reject `LIST -a` show folder contents; MLSD falls back to LIST; connection errors during login are reported.
+  - Partial uploads are deleted under the transfer lock and not over a dead connection; real errors (e.g. disk full) are no longer shown as "Cancelled".
+  - Long file names download correctly; refused subfolders are not created locally.
+- **Transfers**:
+  - Transfers resume after a reconnect even when they failed just before the disconnect, after a manual reconnect, and only once both sides of a server-to-server copy are back.
+  - Speed and ETA are correct for restarted FTP transfers.
+  - Files dropped on a terminal go through the transfer queue (progress, cancel, quit protection), one drop at a time.
+- **Terminal**:
+  - A lost flow-control acknowledgement no longer slows the local terminal down permanently.
+  - Resize events apply in order; writer tasks no longer spin the CPU after a session ends.
+  - Broadcast input asks before multi-line pastes and snippets.
+  - Serial sessions survive a slow device and reopen reliably on Windows.
+- **Keyboard and UI**:
+  - Ctrl+, works on Russian, Arabic and AZERTY layouts; Ctrl+Numpad* no longer zooms; macOS Cmd shortcuts work inside the terminal.
+  - Shortcut hints show your own key bindings; IME composition no longer triggers shortcuts.
+  - Switching the file manager between one and two panes keeps the remote folder.
+- **Import**:
+  - MobaXterm: groups from `.reg` exports, IPv6 gateways, 3-field Telnet lines and key paths; Telnet passwords are no longer decrypted; UTF-8 code page systems decode ANSI files correctly.
+  - FileZilla: FTP and FTPES sites, and no false "locked password" warnings.
+  - ssh config files with a UTF-8 BOM keep their first host.
+- **Earlier fixes on this release** (FTP reliability, data-loss guards, Windows keyboard and import gaps):
+  - FTP keeps the transfer queue across disconnects, lists dotfiles, keeps idle sessions alive and imports MobaXterm/FileZilla FTP sessions.
+  - Confirmation before quitting or closing tabs with unfinished transfers or edits; files dropped on an SSH terminal ask before replacing remote files.
+  - Alt+1..9 go to programs in the terminal; punctuation shortcuts follow the keyboard layout.
+
 ## [0.9.2]
 
 User-feedback release: Windows terminal mouse support, FTP transfer rework, session grouping and many terminal and file manager fixes.

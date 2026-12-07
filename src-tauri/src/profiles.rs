@@ -1,6 +1,5 @@
 //! Connection profiles: stored in the main vault (see vault.rs). The old version's `profiles.json` file
 //! is read only to import it when the vault is created.
-use std::fs;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
@@ -107,11 +106,18 @@ pub struct Profile {
 
 /// The old version's unencrypted profile file (empty list if missing).
 pub(crate) fn load_legacy(path: &Path) -> CmdResult<Vec<ProfileInput>> {
-    match fs::read(path) {
+    use crate::types::ReadCappedErr;
+    // Size-capped like the vault itself: an inflated file must not exhaust memory.
+    match crate::types::read_bytes_capped(path, vault::MAX_IMPORT_BYTES) {
         Ok(bytes) => serde_json::from_slice(&bytes)
             .map_err(|e| crate::err!("err.profile.corrupt", path = path.display(), error = e)),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
-        Err(e) => Err(crate::err!("err.profile.read", error = e)),
+        Err(ReadCappedErr::Io(e)) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(ReadCappedErr::Io(e)) => Err(crate::err!("err.profile.read", error = e)),
+        Err(ReadCappedErr::TooBig) => Err(crate::err!("err.profile.read", error = "err.fs.tooBig")),
+        Err(ReadCappedErr::NotFile) => Err(crate::err!(
+            "err.profile.read",
+            error = "err.fs.invalidPath"
+        )),
     }
 }
 
@@ -269,6 +275,12 @@ pub(crate) const MAX_JUMP_HOPS: usize = 5;
 
 /// ProxyJump rules: the jump profile must exist, must not form a cycle, and allows at most `MAX_JUMP_HOPS` hops.
 pub(crate) fn check_jump(profiles: &[ProfileInput], p: &ProfileInput) -> CmdResult<()> {
+    // Only SSH profiles can be jump hosts: one used as a jump host cannot switch to FTP/Telnet.
+    if p.protocol != Protocol::Ssh
+        && let Some(user) = jump_user(profiles, &p.id)
+    {
+        return Err(crate::err!("err.profile.jumpInUse", name = user.name));
+    }
     let Some(mut cur_id) = p.jump_profile_id.as_deref() else {
         return Ok(());
     };
@@ -282,9 +294,10 @@ pub(crate) fn check_jump(profiles: &[ProfileInput], p: &ProfileInput) -> CmdResu
         if !visited.insert(cur_id) {
             return Err("err.profile.jumpSelf".into());
         }
+        // A non-SSH profile is not a usable jump host (the UI never offers one).
         let jump = profiles
             .iter()
-            .find(|o| o.id == cur_id)
+            .find(|o| o.id == cur_id && o.protocol == Protocol::Ssh)
             .ok_or("err.profile.jumpNotFound")?;
         depth += 1;
         if depth > MAX_JUMP_HOPS {
@@ -435,6 +448,7 @@ pub fn get(id: &str) -> CmdResult<ProfileInput> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
 
     fn input() -> ProfileInput {
         ProfileInput {
@@ -557,6 +571,27 @@ mod tests {
         // Delete guard (profile_delete uses the same check).
         assert_eq!(jump_user(&list, &jump.id).unwrap().name, "Target");
         assert!(jump_user(&list, &target.id).is_none());
+    }
+
+    #[test]
+    fn jump_host_must_be_ssh() {
+        let (mut jump, mut target) = (valid("Jump"), valid("Target"));
+        jump.protocol = Protocol::Ftp;
+        target.jump_profile_id = Some(jump.id.clone());
+        assert_eq!(
+            check_jump(std::slice::from_ref(&jump), &target).unwrap_err(),
+            "err.profile.jumpNotFound"
+        );
+        // An SSH jump host in use cannot be switched to another protocol.
+        jump.protocol = Protocol::Ssh;
+        let list = vec![jump.clone(), target];
+        check_jump(&list, &jump).unwrap();
+        jump.protocol = Protocol::Telnet;
+        assert!(
+            check_jump(&list, &jump)
+                .unwrap_err()
+                .starts_with("err.profile.jumpInUse")
+        );
     }
 
     #[test]

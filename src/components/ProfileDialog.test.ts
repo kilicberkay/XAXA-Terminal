@@ -49,6 +49,7 @@ let savedProfile: Profile;
 
 beforeEach(() => {
   app.profiles = [];
+  app.editor = null;
   toasts.length = 0;
   vi.mocked(openFile).mockReset();
   savedProfile = prof({ id: "new-id", name: "Web" });
@@ -649,6 +650,68 @@ describe("ProfileDialog — editing", () => {
     await tick();
     expect(dialogOpen()).toBe(false);
     expect(onclose).toHaveBeenCalledTimes(1);
+  });
+
+  it("a vault lock keeps the unsaved form without the password; it reopens after unlock and still asks before discarding", async () => {
+    const { vaultLocked, vaultOpened } = await import("../lib/app.svelte");
+    api = mockApi({ profiles_list: () => [], snippets_get: () => [] });
+    const existing = prof({ id: "p1", name: "Web" });
+    app.vault = "unlocked";
+    app.editor = { profile: existing };
+    const first = render(ProfileDialog, { profile: existing, onclose: vi.fn() });
+    await type("Host", "198.51.100.7");
+    await fireEvent.click(screen.getByRole("checkbox", { name: "Save password to vault" }));
+    await type("Password", "test-password");
+
+    vaultLocked();
+    first.unmount();
+    expect(app.editor).toBeNull();
+    await vaultOpened();
+    expect(app.editor!.profile).toEqual(existing);
+    expect(app.editor!.form).toMatchObject({ id: "p1", host: "198.51.100.7" });
+    expect(JSON.stringify(app.editor!.form)).not.toContain("test-password");
+
+    render(ProfileDialog, { profile: existing, onclose: vi.fn() });
+    expect(field("Host").value).toBe("198.51.100.7");
+    expect(screen.getByRole("checkbox", { name: "Save password to vault" })).toHaveProperty("checked", false);
+    expect(screen.queryByLabelText("Password")).toBeNull();
+    await fireEvent.click(btn("Cancel"));
+    await tick();
+    expect(screen.getByRole("alert").textContent).toContain("You have unsaved changes");
+  });
+
+  it("a form kept through a lock reopens with its advanced section open when it has advanced fields", async () => {
+    const { vaultLocked, vaultOpened } = await import("../lib/app.svelte");
+    api = mockApi({ profiles_list: () => [], snippets_get: () => [] });
+    app.vault = "unlocked";
+    app.editor = { profile: null };
+    const first = render(ProfileDialog, { profile: null, onclose: vi.fn() });
+    (document.querySelector("details") as HTMLDetailsElement).open = true;
+    await type("Startup command", "uptime");
+    vaultLocked();
+    first.unmount();
+    await vaultOpened();
+    render(ProfileDialog, { profile: null, onclose: vi.fn() });
+    expect((document.querySelector("details") as HTMLDetailsElement).open).toBe(true);
+    expect(field("Startup command").value).toBe("uptime");
+  });
+
+  it("a save in flight when the vault locks does not reopen the saved profile after unlock", async () => {
+    const { vaultLocked, vaultOpened } = await import("../lib/app.svelte");
+    let resolveSave!: (p: Profile) => void;
+    api = mockApi({ profile_save: () => new Promise<Profile>((r) => (resolveSave = r)), profiles_list: () => [], snippets_get: () => [] });
+    app.vault = "unlocked";
+    app.editor = { profile: null };
+    const first = render(ProfileDialog, { profile: null, onclose: vi.fn() });
+    await fillValid();
+    await submit();
+    expect(api.called("profile_save")).toBe(true);
+    vaultLocked();
+    first.unmount();
+    resolveSave(prof({ id: "p9", name: "Web" }));
+    await flush();
+    await vaultOpened();
+    expect(app.editor).toBeNull();
   });
 
   it("a .pub key file shows a warning", async () => {

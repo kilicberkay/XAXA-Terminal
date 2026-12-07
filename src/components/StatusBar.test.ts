@@ -126,7 +126,7 @@ describe("StatusBar", () => {
     ];
     render(StatusBar);
     const btn = screen.getByRole("button", { name: "Lock vault" });
-    expect(btn.getAttribute("aria-keyshortcuts")).toBe("Control+Shift+L");
+    expect(btn.getAttribute("aria-keyshortcuts")).toBe("Control+Shift+L Meta+Shift+L");
     await fireEvent.click(btn);
     await flush();
     expect(ipc.called("vault_lock")).toBe(true);

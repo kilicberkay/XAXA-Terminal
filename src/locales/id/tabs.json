@@ -15,5 +15,8 @@
   "tabs.activity": "Aktivitas baru",
   "tabs.confirmCloseTitle": "Tutup sesi aktif?",
   "tabs.confirmCloseBody": "Sesi terminal atau SSH masih berjalan. Tetap tutup?",
-  "tabs.allTabs": "Semua tab"
+  "tabs.allTabs": "Semua tab",
+  "tabs.confirmCloseWorkBody": {
+    "other": "{count} transfer yang belum selesai atau suntingan yang belum disimpan akan hilang. Tetap tutup?"
+  }
 }

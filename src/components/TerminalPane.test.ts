@@ -16,6 +16,17 @@ vi.hoisted(() => {
 });
 
 vi.mock("@tauri-apps/plugin-dialog", () => ({ ask: vi.fn(), save: vi.fn(), open: vi.fn() }));
+type DropPayload = { type: string; paths: string[]; position: { x: number; y: number } };
+const osDrop = vi.hoisted(() => ({ tauri: false, cb: null as ((ev: { payload: DropPayload }) => void) | null }));
+vi.mock("@tauri-apps/api/core", async (orig) => ({ ...(await orig()), isTauri: () => osDrop.tauri }));
+vi.mock("@tauri-apps/api/webview", () => ({
+  getCurrentWebview: () => ({
+    onDragDropEvent: async (cb: (ev: { payload: DropPayload }) => void) => {
+      osDrop.cb = cb;
+      return () => {};
+    },
+  }),
+}));
 vi.mock("@xterm/xterm", () => import("./terminal-fakes"));
 vi.mock("@xterm/addon-fit", () => import("./terminal-fakes"));
 vi.mock("@xterm/addon-search", () => import("./terminal-fakes"));
@@ -134,6 +145,22 @@ describe("TerminalPane — input and output", () => {
     outputs[0].onmessage(new TextEncoder().encode("héllo wörld").buffer as ArrayBuffer);
     expect(term.writes.at(-1)).toBeInstanceOf(Uint8Array);
     expect(term.text()).toContain("héllo wörld");
+  });
+
+  it("on Windows a local shell tells xterm it runs in ConPTY; an SSH shell does not", async () => {
+    vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 (Windows NT 10.0; Win64; x64)");
+    const { term } = await mountLocal();
+    expect(term.options.windowsPty).toEqual({ backend: "conpty", buildNumber: 22621 });
+    cleanup();
+    resetFakes();
+    const { term: ssh } = await mountSsh(() => undefined);
+    expect(ssh.options.windowsPty).toEqual({});
+  });
+
+  it("outside Windows a local shell gets no ConPTY hint", async () => {
+    vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 (X11; Linux x86_64)");
+    const { term } = await mountLocal();
+    expect(term.options.windowsPty).toEqual({});
   });
 
   it("flow control: bytes are reported with term_ack in 128 KiB steps as xterm processes them", async () => {
@@ -773,6 +800,19 @@ describe("TerminalPane — clipboard", () => {
     expect(ipc.argsOf("term_write")).toEqual([{ termId: "t1", data: "echo 1\recho 2" }]);
   });
 
+  it("with broadcast input on, multi-line text is confirmed even if this pane has bracketed paste", async () => {
+    settings.confirmMultilinePaste = true;
+    clipboard.readText.mockResolvedValue("echo 1\necho 2");
+    const { ipc, term, pane } = await mountLocal();
+    setMultiExec(true);
+    pane.joined = true;
+    term.modes.bracketedPasteMode = true;
+    term.pressCtrlShift("KeyV");
+    await flush();
+    expect(screen.getByRole("alertdialog")).toBeTruthy();
+    expect(ipc.called("term_write")).toBe(false);
+  });
+
   it("a native paste event (Shift+Insert, middle click) also goes through multi-line confirmation; a single line is left to xterm", async () => {
     settings.confirmMultilinePaste = true;
     const { ipc, container } = await mountLocal();
@@ -1048,5 +1088,101 @@ describe("TerminalPane — focus protection and unmount cleanup", () => {
     unmount();
     await flush();
     expect(ipc.argsOf("term_close")).toEqual([{ termId: "t1" }]);
+  });
+});
+
+describe("TerminalPane — dropping files onto an SSH terminal", () => {
+  const file = (dir: string, name: string) => ({ name, path: `${dir}/${name}`, kind: "file", size: 10, mtime: 100, perms: null });
+
+  async function mountDrop() {
+    osDrop.tauri = true;
+    app.vault = "unlocked";
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockReturnValue({ left: 0, top: 0, right: 500, bottom: 500, width: 500, height: 500, x: 0, y: 0, toJSON() {} });
+    const ipc = mockApi({
+      ssh_connect: () => ({ status: "connected", connId: "c1" }),
+      ssh_open_shell: () => "s1",
+      sftp_home: () => "/srv",
+      sftp_list: () => [file("/srv", "a.txt")],
+      fs_list: () => [file("/home/alice", "a.txt"), file("/home/alice", "new.txt")],
+      sftp_upload: () => undefined,
+    });
+    quickConnect("alice@server.example");
+    await flush();
+    const tab = app.tabs.at(-1)!;
+    app.activeId = tab.id;
+    const { unmount } = render(TerminalPane, { tab, pane: tab.panes[0] });
+    await flush();
+    const drop = async (paths: string[]) => {
+      osDrop.cb!({ payload: { type: "drop", paths, position: { x: 10, y: 10 } } });
+      await flush();
+    };
+    const uploads = () => ipc.argsOf("sftp_upload").map((a) => [a.localPath, a.remotePath]);
+    return { drop, uploads, unmount };
+  }
+
+  afterEach(() => {
+    osDrop.tauri = false;
+    osDrop.cb = null;
+    settings.overwritePolicy = "ask";
+  });
+
+  it("asks before replacing a same-name remote file; Skip keeps it, Overwrite replaces it", async () => {
+    const { drop, uploads } = await mountDrop();
+    await drop(["/home/alice/a.txt", "/home/alice/new.txt"]);
+    expect(screen.getByRole("dialog", { name: "File already exists" }).textContent).toContain("a.txt already exists in the target folder.");
+    expect(uploads()).toEqual([]);
+    await fireEvent.click(screen.getByRole("button", { name: "Skip" }));
+    await flush();
+    expect(uploads()).toEqual([["/home/alice/new.txt", "/srv/new.txt"]]);
+
+    await drop(["/home/alice/a.txt"]);
+    await fireEvent.click(screen.getByRole("button", { name: "Overwrite" }));
+    await flush();
+    expect(uploads().at(-1)).toEqual(["/home/alice/a.txt", "/srv/a.txt"]);
+  });
+
+  it("follows the overwrite rule without asking: rename writes under a new name, skip uploads nothing", async () => {
+    const { drop, uploads } = await mountDrop();
+    settings.overwritePolicy = "rename";
+    await drop(["/home/alice/a.txt"]);
+    expect(screen.queryByRole("dialog", { name: "File already exists" })).toBeNull();
+    expect(uploads()).toEqual([["/home/alice/a.txt", "/srv/a (1).txt"]]);
+
+    settings.overwritePolicy = "skip";
+    await drop(["/home/alice/a.txt"]);
+    expect(uploads()).toHaveLength(1);
+  });
+
+  it("a renamed item reserves its new name: a dropped item with that name is renamed too", async () => {
+    const { drop, uploads } = await mountDrop();
+    settings.overwritePolicy = "rename";
+    await drop(["/home/alice/a.txt", "/home/alice/a (1).txt"]);
+    expect(uploads()).toEqual([
+      ["/home/alice/a.txt", "/srv/a (1).txt"],
+      ["/home/alice/a (1).txt", "/srv/a (1) (1).txt"],
+    ]);
+  });
+
+  it("a second drop waits for the first one's question; nothing uploads and no toast shows when all are skipped", async () => {
+    const { uploads } = await mountDrop();
+    // Both arrive before the first one's question opens (the open dialog would reject a later drop)
+    const position = { x: 10, y: 10 };
+    osDrop.cb!({ payload: { type: "drop", paths: ["/home/alice/a.txt"], position } });
+    osDrop.cb!({ payload: { type: "drop", paths: ["/home/alice/new.txt"], position } });
+    await flush();
+    expect(screen.getByRole("dialog", { name: "File already exists" }).textContent).toContain("a.txt");
+    expect(uploads()).toEqual([]);
+    await fireEvent.click(screen.getByRole("button", { name: "Skip" }));
+    await flush(20);
+    expect(uploads()).toEqual([["/home/alice/new.txt", "/srv/new.txt"]]);
+    expect(toasts.map((x) => x.message)).toEqual(["Uploading new.txt…", "Uploaded to /srv"]);
+  });
+
+  it("closing the pane during the question uploads nothing from that drop", async () => {
+    const { drop, uploads, unmount } = await mountDrop();
+    await drop(["/home/alice/a.txt", "/home/alice/new.txt"]);
+    unmount();
+    await flush();
+    expect(uploads()).toEqual([]);
   });
 });

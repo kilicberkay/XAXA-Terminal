@@ -230,6 +230,15 @@ fn read_and_validate_pub_key(path: &Path) -> CmdResult<String> {
     Ok(line.to_string())
 }
 
+/// Appends the key unless already present; a last line without a newline is terminated first so the key
+/// does not get glued onto it.
+fn copy_id_command(pub_line: &str) -> String {
+    let quoted = shell_quote(pub_line);
+    format!(
+        "umask 077 && mkdir -p ~/.ssh && chmod 700 ~/.ssh && touch ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys && (grep -qxF {quoted} ~/.ssh/authorized_keys || (tail -c 1 ~/.ssh/authorized_keys | od -An -tx1 | grep -qE '[1-9a-f][0-9a-f]|0[0-9b-f]' && echo >> ~/.ssh/authorized_keys; printf '%s\\n' {quoted} >> ~/.ssh/authorized_keys))"
+    )
+}
+
 #[tauri::command]
 pub async fn ssh_copy_id(
     ssh: State<'_, SshState>,
@@ -242,12 +251,10 @@ pub async fn ssh_copy_id(
         return Err("err.fs.invalidPath".into());
     }
     let resolved = expand_tilde(trimmed);
-    let pub_line = read_and_validate_pub_key(&resolved)?;
-    let quoted = shell_quote(&pub_line);
-
-    let cmd = format!(
-        "umask 077 && mkdir -p ~/.ssh && chmod 700 ~/.ssh && touch ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys && (grep -qxF {quoted} ~/.ssh/authorized_keys || printf '%s\\n' {quoted} >> ~/.ssh/authorized_keys)"
-    );
+    let pub_line = tokio::task::spawn_blocking(move || read_and_validate_pub_key(&resolved))
+        .await
+        .map_err(|e| crate::err!("err.fs.read", error = e))??;
+    let cmd = copy_id_command(&pub_line);
 
     let handle = ssh.handle(&conn_id)?;
     let mut ch = handle
@@ -371,5 +378,47 @@ mod tests {
         let huge = dir.path().join("huge.pub");
         fs::write(&huge, vec![b'a'; (MAX_PUBKEY_BYTES + 10) as usize]).unwrap();
         assert!(read_and_validate_pub_key(&huge).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn copy_id_command_keeps_existing_lines_intact() {
+        let key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExampleOnlyNotARealKey alice@example.com";
+        let run = |existing: Option<&str>| {
+            let home = tempfile::tempdir().unwrap();
+            let file = home.path().join(".ssh/authorized_keys");
+            if let Some(text) = existing {
+                fs::create_dir_all(file.parent().unwrap()).unwrap();
+                fs::write(&file, text).unwrap();
+            }
+            for _ in 0..2 {
+                let ok = std::process::Command::new("sh")
+                    .arg("-c")
+                    .arg(copy_id_command(key))
+                    .env("HOME", home.path())
+                    .env("LC_ALL", "C.UTF-8")
+                    .status()
+                    .unwrap()
+                    .success();
+                assert!(ok);
+            }
+            fs::read_to_string(&file).unwrap()
+        };
+        assert_eq!(run(None), format!("{key}\n"));
+        assert_eq!(run(Some("")), format!("{key}\n"));
+        assert_eq!(
+            run(Some("ssh-rsa AAAA old\n")),
+            format!("ssh-rsa AAAA old\n{key}\n")
+        );
+        assert_eq!(
+            run(Some("ssh-rsa AAAA old")),
+            format!("ssh-rsa AAAA old\n{key}\n")
+        );
+        // A last line ending in a non-ASCII byte (a UTF-8 continuation byte) is terminated too
+        assert_eq!(
+            run(Some("ssh-rsa AAAA jos\u{e9}")),
+            format!("ssh-rsa AAAA jos\u{e9}\n{key}\n")
+        );
+        assert_eq!(run(Some(&format!("{key}\n"))), format!("{key}\n"));
     }
 }

@@ -39,17 +39,30 @@ fn shell_info(path: &Path) -> ShellInfo {
 /// Detection is not repeated on every terminal open (on Windows it runs wsl.exe); the list is refreshed by local_shells.
 static SHELLS: Mutex<Option<Vec<ShellInfo>>> = Mutex::new(None);
 
-fn refresh_shells() -> Vec<ShellInfo> {
-    let shells = detect_shells();
-    if let Ok(mut cache) = SHELLS.lock() {
-        *cache = Some(shells.clone());
+/// The shell list (detected now if `fresh` or not cached yet) and whether this call detected it.
+/// The lock is held during detection: concurrent callers (local_shells, local_open) run one detection at a time,
+/// so a slow earlier run cannot overwrite a newer result.
+fn shells(fresh: bool) -> (Vec<ShellInfo>, bool) {
+    let mut cache = SHELLS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if !fresh && let Some(cached) = cache.as_ref() {
+        return (cached.clone(), false);
     }
-    shells
+    let detected = detect_shells();
+    *cache = Some(detected.clone());
+    (detected, true)
 }
 
-fn cached_shells() -> Vec<ShellInfo> {
-    let cached = SHELLS.lock().ok().and_then(|c| c.clone());
-    cached.unwrap_or_else(refresh_shells)
+/// A shell missing from the cache (e.g. WSL distros whose `wsl -l` timed out at login) gets one fresh detection
+/// before it is rejected, so a restored WSL tab does not fail for the whole run.
+fn find_shell(
+    id: &str,
+    cached: Vec<ShellInfo>,
+    refresh: impl FnOnce() -> Vec<ShellInfo>,
+) -> Option<ShellInfo> {
+    let find = |shells: Vec<ShellInfo>| shells.into_iter().find(|i| i.id == id);
+    find(cached).or_else(|| find(refresh()))
 }
 
 /// /etc/shells may also contain entries that are not shells (tmux, screen, git-shell...).
@@ -249,7 +262,8 @@ fn parse_wsl_list(out: &[u8]) -> Vec<String> {
         .collect()
 }
 
-/// Without WSL installed, wsl.exe prints help text and exits with an error code: empty list. If it hangs, it is abandoned after 3 s.
+/// Without WSL installed, wsl.exe prints help text and exits with an error code: empty list. If it hangs, it is abandoned
+/// after 10 s (runs off the main thread; at Windows login the WSL service can take several seconds to answer).
 #[cfg(windows)]
 fn wsl_distros(wsl: &Path) -> Vec<String> {
     use std::os::windows::process::CommandExt;
@@ -273,7 +287,7 @@ fn wsl_distros(wsl: &Path) -> Vec<String> {
         let _ = out.read_to_end(&mut buf);
         buf
     });
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     let status = loop {
         match child.try_wait() {
             Ok(Some(s)) => break s,
@@ -297,7 +311,7 @@ fn wsl_distros(wsl: &Path) -> Vec<String> {
 
 #[tauri::command]
 pub async fn local_shells() -> CmdResult<Vec<ShellInfo>> {
-    tokio::task::spawn_blocking(refresh_shells)
+    tokio::task::spawn_blocking(|| shells(true).0)
         .await
         .map_err(|e| e.to_string())
 }
@@ -415,13 +429,22 @@ fn local_open_sync<R: Runtime>(
     on_data: Channel,
 ) -> CmdResult<String> {
     // The webview can only run one of the detected shells (by its id); arguments come from detection.
-    let shells = cached_shells();
     let shell = match shell {
-        Some(s) => shells
+        Some(s) => {
+            let (list, detected) = shells(false);
+            // A list detected just now is not detected again (that would double a slow wsl.exe wait).
+            find_shell(
+                &s,
+                list,
+                || if detected { Vec::new() } else { shells(true).0 },
+            )
+            .ok_or("err.local.shellNotAllowed")?
+        }
+        None => shells(false)
+            .0
             .into_iter()
-            .find(|i| i.id == s)
-            .ok_or("err.local.shellNotAllowed")?,
-        None => shells.into_iter().next().ok_or("err.local.noShell")?,
+            .next()
+            .ok_or("err.local.noShell")?,
     };
     let cwd = match cwd {
         Some(c) => PathBuf::from(c),
@@ -572,6 +595,47 @@ mod tests {
         // The extension does not show in the name; a path without a name is named after itself.
         assert_eq!(shell_info(Path::new("pwsh.exe")).name, "pwsh");
         assert_eq!(shell_info(Path::new("/")).name, "/");
+    }
+
+    #[test]
+    fn find_shell_refreshes_once_on_a_cache_miss() {
+        let wsl = ShellInfo {
+            id: "wsl:Ubuntu".into(),
+            name: "Ubuntu".into(),
+            path: r"C:\Windows\System32\wsl.exe".into(),
+            args: vec!["-d".into(), "Ubuntu".into()],
+        };
+        let cmd = shell_info(Path::new(r"C:\Windows\System32\cmd.exe"));
+        let mut refreshed = 0;
+        // Cache hit: no new detection.
+        let hit = find_shell(&cmd.id, vec![cmd.clone()], || {
+            refreshed += 1;
+            Vec::new()
+        });
+        assert_eq!(hit.map(|s| s.id), Some(cmd.id.clone()));
+        assert_eq!(refreshed, 0);
+        // The cache was filled while `wsl -l` timed out: the distro is found by a fresh detection.
+        let miss = find_shell("wsl:Ubuntu", vec![cmd.clone()], || {
+            refreshed += 1;
+            vec![cmd.clone(), wsl.clone()]
+        });
+        assert_eq!(miss.map(|s| s.args), Some(wsl.args.clone()));
+        assert_eq!(refreshed, 1);
+        // Still unknown after the refresh: rejected.
+        assert!(find_shell("wsl:Gone", vec![cmd.clone()], || vec![cmd.clone()]).is_none());
+    }
+
+    #[test]
+    fn shell_cache_reports_fresh_detection() {
+        let (detected, fresh) = shells(true);
+        assert!(fresh);
+        // Once cached, a plain lookup does not detect again (local_open then skips the miss refresh).
+        let (cached, fresh) = shells(false);
+        assert!(!fresh);
+        assert_eq!(
+            cached.iter().map(|s| &s.id).collect::<Vec<_>>(),
+            detected.iter().map(|s| &s.id).collect::<Vec<_>>()
+        );
     }
 
     /// An environment with only SystemRoot and PATH set (no install folders and no WSL distros)

@@ -88,9 +88,10 @@ pub async fn ssh_stats(
     conn_id: String,
 ) -> CmdResult<ServerStats> {
     let handle = ssh.handle(&conn_id)?;
-    // Every step has a timeout so polls do not pile up on a stuck connection.
+    // One deadline for all steps so polls do not pile up on a stuck connection.
+    let deadline = tokio::time::Instant::now() + TIMEOUT;
     let timed_out = || "err.stats.timeout".to_string();
-    let mut ch = tokio::time::timeout(TIMEOUT, handle.channel_open_session())
+    let mut ch = tokio::time::timeout_at(deadline, handle.channel_open_session())
         .await
         .map_err(|_| timed_out())?
         .map_err(|e| crate::err!("err.ssh.channel", error = e))?;
@@ -100,8 +101,9 @@ pub async fn ssh_stats(
             .map_err(|e| crate::err!("err.stats.exec", error = e))?;
         read_output(&mut ch).await
     };
-    let out = tokio::time::timeout(TIMEOUT, run).await;
-    let _ = tokio::time::timeout(TIMEOUT, ch.close()).await;
+    let out = tokio::time::timeout_at(deadline, run).await;
+    // Still polled once past the deadline, so the close request is queued unless the connection is stuck.
+    let _ = tokio::time::timeout_at(deadline, ch.close()).await;
     let out = out.map_err(|_| timed_out())??;
 
     let (mut stats, sample) = decode_stats(&out)?;

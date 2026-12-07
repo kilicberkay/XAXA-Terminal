@@ -199,6 +199,31 @@ describe("App", () => {
     xterm.remove();
   });
 
+  it("on macOS Cmd+B and Cmd+K work inside the terminal (Cmd never reaches the shell); IME composition keys are ignored", async () => {
+    const platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+    render(App);
+    await flush();
+    const xterm = document.createElement("div");
+    xterm.className = "xterm";
+    const inner = document.createElement("textarea");
+    xterm.append(inner);
+    document.body.append(xterm);
+    try {
+      expect(key({ key: "b", code: "KeyB", metaKey: true }, inner).defaultPrevented).toBe(true);
+      expect(app.sidebarOpen).toBe(false);
+      expect(key({ key: "b", code: "KeyB", ctrlKey: true }, inner).defaultPrevented).toBe(false);
+      expect(app.sidebarOpen).toBe(false);
+      expect(key({ key: "b", code: "KeyB", metaKey: true, isComposing: true }).defaultPrevented).toBe(false);
+      expect(app.sidebarOpen).toBe(false);
+      key({ key: "k", code: "KeyK", metaKey: true }, inner);
+      await flush();
+      expect(document.querySelector('[role="combobox"]')).not.toBeNull();
+    } finally {
+      xterm.remove();
+      platform.mockRestore();
+    }
+  });
+
   it("terminal shortcuts (Ctrl+C, Alt/Meta combos) are not captured", async () => {
     render(App);
     await flush();
@@ -311,6 +336,15 @@ describe("App", () => {
     expect(settings.fontSize).toBe(35);
     key({ key: "0", code: "Digit0", ctrlKey: true });
     expect(settings.fontSize).toBe(13);
+
+    // Turkish Q: "-" sits on the US "=" key and "*" on the US "-" key; the produced character decides
+    key({ key: "-", code: "Equal", ctrlKey: true });
+    expect(settings.fontSize).toBe(12);
+    key({ key: "*", code: "Minus", ctrlKey: true });
+    key({ key: "*", code: "Minus", ctrlKey: true });
+    expect(settings.fontSize).toBe(14);
+    key({ key: ",", code: "Backslash", ctrlKey: true });
+    expect(app.settingsOpen).toBe(true);
   });
 
   it("Ctrl+Shift+W closes the focused pane first if there are several; Ctrl+Alt+Arrow moves between panes", async () => {
@@ -370,6 +404,9 @@ describe("App", () => {
       // On Turkish Q, AltGr+7 = "{" (arrives as Ctrl+Alt)
       expect(key({ key: "{", code: "Digit7", ctrlKey: true, altKey: true }, inner).defaultPrevented).toBe(false);
       expect(key({ key: "2", code: "Digit2", ctrlKey: true, altKey: true }, inner).defaultPrevented).toBe(true);
+      expect(app.activeId).toBe("t2");
+      // Alt+digit stays with the program in the terminal (tmux, herdr, readline use it)
+      expect(key({ key: "1", code: "Digit1", altKey: true }, inner).defaultPrevented).toBe(false);
       expect(app.activeId).toBe("t2");
     } finally {
       xterm.remove();

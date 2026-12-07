@@ -41,7 +41,7 @@
   "sshImport.sourceMobaxterm": "MobaXterm",
   "sshImport.pickFilezilla": "Выбрать XML-файл…",
   "sshImport.pickMobaxterm": "Выбрать .mxtsessions / .ini…",
-  "sshImport.emptyFilezilla": "Серверы SFTP в FileZilla не найдены. Выберите экспортированный XML-файл менеджера сайтов.",
+  "sshImport.emptyFilezilla": "Серверы SFTP или FTP в FileZilla не найдены. Выберите экспортированный XML-файл менеджера сайтов.",
   "sshImport.emptyMobaxterm": "Выберите файл .mxtsessions или MobaXterm.ini для импорта сессий SSH/SFTP.",
   "sshImport.emptyPutty": "Экспортируйте сеансы PuTTY командой: reg export HKCU\\Software\\SimonTatham\\PuTTY\\Sessions putty.reg, затем выберите файл.",
   "sshImport.pickPutty": "Выбрать файл .reg…",
@@ -59,6 +59,25 @@
   "sshImport.jumpFirstHop": "Многошаговый ProxyJump не поддерживается: используется только первый переход ({jump})",
   "sshImport.secretFailed": "Сеанс сохранён, но пароль сохранить не удалось: {error}",
   "sshImport.secretsFailed": {
-    "other": "Не удалось сохранить пароль (сеансов: {count}). Введите его в редакторе сеанса."
+    "one": "Не удалось сохранить пароль для {count} сеанса. Введите его в редакторе сеанса.",
+    "few": "Не удалось сохранить пароли для {count} сеансов. Введите их в редакторе сеанса.",
+    "many": "Не удалось сохранить пароли для {count} сеансов. Введите их в редакторе сеанса.",
+    "other": "Не удалось сохранить пароли для {count} сеанса. Введите их в редакторе сеанса."
+  },
+  "sshImport.importStartupCommands": "Импортировать команды запуска (выполняются автоматически после каждого подключения)",
+  "sshImport.startupCommandRow": "Команда запуска:",
+  "sshImport.skippedSummary": {
+    "one": "Пропущен {count} сеанс: {reasons}",
+    "few": "Пропущено {count} сеанса: {reasons}",
+    "many": "Пропущено {count} сеансов: {reasons}",
+    "other": "Пропущено {count} сеанса: {reasons}"
+  },
+  "sshImport.skipInvalidHost": "недопустимый хост",
+  "sshImport.skipUnsupported": "неподдерживаемый тип",
+  "sshImport.passwordsLocked": {
+    "one": "{count} пароль защищён мастер-паролем FileZilla и не был импортирован.",
+    "few": "{count} пароля защищены мастер-паролем FileZilla и не были импортированы.",
+    "many": "{count} паролей защищены мастер-паролем FileZilla и не были импортированы.",
+    "other": "{count} пароля защищены мастер-паролем FileZilla и не были импортированы."
   }
 }

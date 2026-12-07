@@ -197,6 +197,26 @@ describe("vault", () => {
     expect(a.app.tabs).toHaveLength(1); // open sessions keep running
   });
 
+  it("resetVault cancels open prompts, holds the transfer queue and drops kept editor text", async () => {
+    await a.vaultOpened();
+    a.openLocal(null);
+    const t = tab();
+    a.setLayout(t, { cols: 2, rows: 2 });
+    a.setLayout(t, { cols: 2, rows: 1 });
+    const asked = a.closeHiddenPanes(t);
+    expect(a.prompt.current).not.toBeNull();
+    a.strandedEditors.push({ scope: "sftp|p1", connId: "c1", path: "/srv/a", text: "new", original: "old" });
+    await a.resetVault();
+    await asked;
+    expect(a.prompt.current).toBeNull();
+    expect(t.panes).toHaveLength(4);
+    expect(a.strandedEditors).toEqual([]);
+    const { enqueue } = await import("./transfers.svelte");
+    enqueue({ connId: "c1", direction: "upload", from: "/l/a", to: "/r/a", name: "a" });
+    await settle();
+    expect(a.io.of("sftp_upload")).toEqual([]); // the backend would reject it without a vault
+  });
+
   it("a resetVault error is thrown, the state doesn't change", async () => {
     await a.vaultOpened();
     a.app.profiles = [prof("p1")];
@@ -685,6 +705,195 @@ describe("panes", () => {
     a.settings.confirmCloseTab = false;
   });
 
+  it("closing tabs that would cancel transfers asks even with the setting off; a connection another tab keeps doesn't count", async () => {
+    a.settings.confirmCloseTab = false;
+    a.io.handlers.sftp_upload = () => new Promise(() => {});
+    let answer = "No";
+    a.io.handlers["plugin:dialog|message"] = () => answer;
+    const ssh = await sshTab();
+    await a.openProfile(prof("p1"), "sftp");
+    const sftp = tab();
+    expect(sftp.connId).toBe("c1");
+    const { enqueue } = await import("./transfers.svelte");
+    enqueue({ connId: "c1", direction: "upload", from: "/l/a", to: "/r/a", name: "a" });
+    enqueue({ connId: "c1", direction: "upload", from: "/l/b", to: "/r/b", name: "b" }, undefined, true);
+    await settle();
+
+    expect(await a.confirmCloseTabs([sftp])).toBe(true); // the SSH tab keeps c1 open
+    expect(a.io.of("plugin:dialog|message")).toEqual([]);
+
+    expect(await a.confirmCloseTabs([ssh, sftp])).toBe(false);
+    const [asked] = a.io.of("plugin:dialog|message");
+    expect(asked.message).toContain("2 unfinished transfers");
+
+    // Quitting asks the same way and quits only when confirmed
+    a.io.handlers.app_quit = () => null;
+    await a.requestQuit();
+    expect(a.io.of("app_quit")).toEqual([]);
+    answer = "Yes";
+    await a.requestQuit();
+    expect(a.io.of("plugin:dialog|message")).toHaveLength(3);
+    expect(a.io.of("app_quit")).toHaveLength(1);
+  });
+
+  it("an unsaved editor counts as pending work; quitting without any quits at once", async () => {
+    a.settings.confirmCloseTab = false;
+    a.io.handlers["plugin:dialog|message"] = () => "No";
+    a.io.handlers.app_quit = () => null;
+    await a.requestQuit();
+    expect(a.io.of("app_quit")).toHaveLength(1);
+
+    a.io.handlers.ssh_connect = () => ({ status: "connected", connId: "c1" });
+    await a.openProfile(prof("p1"), "sftp");
+    expect(await a.confirmCloseTabs([tab()])).toBe(true);
+    a.unsavedEditors.push("c1");
+    expect(await a.confirmCloseTabs([tab()])).toBe(false);
+    a.unsavedEditors.length = 0;
+    expect(a.io.of("plugin:dialog|message")).toHaveLength(1);
+  });
+
+  it("the backend is told to ask before quitting once the quit-requested listener is up", async () => {
+    a.io.handlers.vault_status = () => ({ exists: false, unlocked: false, legacyProfiles: false });
+    await a.initVault();
+    await a.initVault(); // LockScreen retries: no second listener
+    await settle();
+    expect(a.io.of("set_quit_confirm")).toEqual([{ enabled: true }]);
+    a.io.handlers.app_quit = () => null;
+    await a.io.emit("quit-requested");
+    await settle();
+    expect(a.io.of("app_quit")).toHaveLength(1);
+  });
+
+  it("focus, visibility and online probe live SSH connections once at a time, skipping ones with a running transfer", async () => {
+    const probe = deferred<void>();
+    a.io.handlers.ssh_probe = () => probe.promise;
+    await sshTab(prof("p1"), "c1");
+    await sshTab(prof("p2"), "c2");
+    a.io.handlers.sftp_upload = () => new Promise(() => {});
+    const { enqueue } = await import("./transfers.svelte");
+    enqueue({ connId: "c2", direction: "upload", from: "/l/a", to: "/r/a", name: "a" });
+    await settle();
+
+    dispatchEvent(new Event("focus"));
+    dispatchEvent(new Event("online"));
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(a.io.of("ssh_probe")).toEqual([{ connId: "c1" }]);
+    probe.resolve();
+    await settle();
+    dispatchEvent(new Event("online"));
+    expect(a.io.of("ssh_probe")).toHaveLength(2);
+
+    // A closed connection is not probed
+    a.handleSshClosed({ connId: "c1", reason: null });
+    await settle();
+    dispatchEvent(new Event("online"));
+    expect(a.io.of("ssh_probe")).toHaveLength(2);
+  });
+
+  it("probing waits for the network, skips keepalive-off connections and runs on focus at most every 30 s", async () => {
+    a.io.handlers.ssh_probe = () => undefined;
+    await sshTab(prof("p1", { keepaliveSecs: 0 }), "c1");
+    await sshTab(prof("p2"), "c2");
+    const onLine = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    dispatchEvent(new Event("focus"));
+    expect(a.io.of("ssh_probe")).toEqual([]);
+    onLine.mockReturnValue(true);
+    dispatchEvent(new Event("online"));
+    await settle();
+    expect(a.io.of("ssh_probe")).toEqual([{ connId: "c2" }]);
+    dispatchEvent(new Event("focus"));
+    expect(a.io.of("ssh_probe")).toHaveLength(1);
+    vi.advanceTimersByTime(30_000);
+    dispatchEvent(new Event("focus"));
+    expect(a.io.of("ssh_probe")).toEqual([{ connId: "c2" }, { connId: "c2" }]);
+  });
+
+  it("kept editor text of a dropped connection counts when closing and quitting, follows the reconnect, goes with the tab", async () => {
+    a.settings.confirmCloseTab = false;
+    a.settings.autoReconnect = false;
+    let answer = "No";
+    a.io.handlers["plugin:dialog|message"] = () => answer;
+    a.io.handlers.app_quit = () => null;
+    const t = await sshTab();
+    a.handleSshClosed({ connId: "c1", reason: null });
+    a.strandedEditors.push({ scope: "sftp|p1", connId: "c1", path: "/srv/app.conf", text: "new", original: "old" });
+    expect(await a.confirmCloseTabs([t])).toBe(false);
+    await a.requestQuit();
+    expect(a.io.of("app_quit")).toEqual([]);
+
+    a.io.handlers.ssh_connect = () => ({ status: "connected", connId: "c2" });
+    await a.connectTab(t);
+    expect(a.strandedEditors.map((s) => s.connId)).toEqual(["c2"]);
+
+    answer = "Yes";
+    expect(await a.confirmCloseTabs([t])).toBe(true);
+    a.closeTab(t.id);
+    expect(a.strandedEditors).toEqual([]);
+    expect(a.io.of("plugin:dialog|message")).toHaveLength(3);
+  });
+
+  it("quit: a second request while asking is ignored; offline external edit drafts of closed tabs count", async () => {
+    a.settings.confirmCloseTab = false;
+    const reply = deferred<string>();
+    a.io.handlers["plugin:dialog|message"] = () => reply.promise;
+    a.io.handlers.app_quit = () => null;
+    const { externalEdits } = await import("./externalEdits.svelte");
+    externalEdits.push({ editId: "e1", connId: "gone", remotePath: "/r/a", name: "a", status: "offline", message: null,
+      savedAt: null, review: true, offline: true });
+    const first = a.requestQuit();
+    await settle();
+    await a.requestQuit();
+    expect(a.io.of("plugin:dialog|message")).toHaveLength(1);
+    reply.resolve("Yes");
+    await first;
+    expect(a.io.of("app_quit")).toHaveLength(1);
+    externalEdits.length = 0;
+  });
+
+  it("closing a pane or hidden panes counts the transfers of the pane's own connection", async () => {
+    a.settings.confirmCloseTab = false;
+    a.io.handlers["plugin:dialog|message"] = () => "No";
+    a.io.handlers.sftp_upload = () => new Promise(() => {});
+    a.openLocal(null);
+    const t = tab();
+    a.io.handlers.ssh_connect = () => ({ status: "connected", connId: "c9" });
+    await a.launchInNewPane(t, { kind: "ssh", profile: prof("p1") });
+    const p = t.panes[1];
+    const { enqueue } = await import("./transfers.svelte");
+    enqueue({ connId: "c9", direction: "upload", from: "/l/a", to: "/r/a", name: "a" });
+    await settle();
+
+    await a.requestClosePane(t, p.id);
+    expect(t.panes).toContain(p);
+    expect(a.io.of("plugin:dialog|message")[0].message).toContain("1 unfinished transfer");
+
+    a.focusPane(t, t.panes[0]);
+    a.setLayout(t, { cols: 1, rows: 1 });
+    expect(a.hiddenPanes(t)).toEqual([p]);
+    await a.closeHiddenPanes(t);
+    expect(a.prompt.current).toBeNull(); // the transfer warning replaces the hidden-terminals prompt
+    expect(a.io.of("plugin:dialog|message")).toHaveLength(2);
+    expect(t.panes).toContain(p);
+  });
+
+  it("manual reconnect of a live connection pauses its running transfers instead of failing them", async () => {
+    const t = await sshTab();
+    const upload = deferred<void>();
+    a.io.handlers.sftp_upload = () => upload.promise;
+    const { enqueue, transfers } = await import("./transfers.svelte");
+    enqueue({ connId: "c1", direction: "upload", from: "/l/a", to: "/r/a", name: "a" });
+    await settle();
+    expect(transfers[0].status).toBe("running");
+    a.io.handlers.ssh_connect = () => ({ status: "connected", connId: "c2" });
+    a.io.handlers.sftp_upload = () => new Promise(() => {});
+    await a.connectTab(t);
+    upload.reject("connection closed"); // the old connection went away under it
+    await settle();
+    // It resumes on the new connection instead of failing
+    expect(transfers[0]).toMatchObject({ connId: "c2", error: null, status: "running", resume: true });
+    expect(a.io.of("sftp_upload").at(-1)).toMatchObject({ connId: "c2" });
+  });
+
   it("restartPane: a local pane is restarted", () => {
     a.openLocal(null);
     const p = tab().panes[0];
@@ -1164,7 +1373,6 @@ describe("quick connect", () => {
       secret: null,
       saveSecret: false,
       jumpProfileId: null,
-      jumpSecret: null,
     });
     await settle();
     expect(tab()).toMatchObject({ connecting: false, connId: "c1" });
@@ -1304,7 +1512,7 @@ describe("connection lifecycle", () => {
       secret: null,
       saveSecret: false,
       jumpProfileId: "j",
-      jumpSecret: null,
+      jumpSecrets: {},
     });
     expect(t).toMatchObject({ title: "server-p1", connId: "c1", connecting: false });
     expect(a.app.connections.c1).toEqual({ label: "server-p1", profileId: "p1", status: "connected" });

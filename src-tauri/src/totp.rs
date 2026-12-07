@@ -32,6 +32,8 @@ fn percent_decode(s: &str) -> Option<Zeroizing<String>> {
             i += 1;
         }
     }
+    // Validate the borrowed bytes first: a from_utf8 error must not drop the bytes without zeroing them.
+    std::str::from_utf8(&out).ok()?;
     String::from_utf8(std::mem::take(&mut *out))
         .ok()
         .map(Zeroizing::new)

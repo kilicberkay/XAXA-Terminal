@@ -71,6 +71,7 @@
   "terminal.filePanelWidth": "Largura do painel de arquivos",
   "terminal.multilinePasteTitle": {
     "one": "Colar {count} linha?",
+    "many": "Colar {count} linhas?",
     "other": "Colar {count} linhas?"
   },
   "terminal.scrollToBottom": "Rolar para o final",

@@ -328,6 +328,40 @@ describe("shortcuts", () => {
     expect(comboOf(ev({ code: "ControlLeft", key: "Control", ctrlKey: true }))).toBeNull();
   });
 
+  it("comboOf uses the produced character for punctuation (Turkish Q), physical keys for letters and digits", async () => {
+    const { comboOf } = await load();
+    // Turkish Q: "-" is on the US "=" key, "*" on the US "-" key, "," on Backslash, "ö" on Comma
+    expect(comboOf(ev({ code: "Equal", key: "-", ctrlKey: true }))).toBe("Ctrl+-");
+    expect(comboOf(ev({ code: "Minus", key: "*", ctrlKey: true }))).toBe("Ctrl+=");
+    expect(comboOf(ev({ code: "Backslash", key: ",", ctrlKey: true }))).toBe("Ctrl+,");
+    expect(comboOf(ev({ code: "Comma", key: "ö", ctrlKey: true }))).toBeNull();
+    expect(comboOf(ev({ code: "NumpadAdd", key: "+", ctrlKey: true }))).toBe("Ctrl+=");
+    expect(comboOf(ev({ code: "NumpadSubtract", key: "-", ctrlKey: true }))).toBe("Ctrl+-");
+    // Letters and digits stay physical: Ctrl+Shift+4 is not "Ctrl++" although Turkish Q types "+" there
+    expect(comboOf(ev({ code: "Digit4", key: "+", ctrlKey: true, shiftKey: true }))).toBe("Ctrl+Shift+4");
+    expect(comboOf(ev({ code: "KeyQ", key: "@", ctrlKey: true }))).toBe("Ctrl+Q");
+    expect(comboOf(ev({ code: "Comma", key: ",", ctrlKey: true }))).toBe("Ctrl+,");
+    expect(comboOf(ev({ code: "Comma", key: "Dead", ctrlKey: true }))).toBeNull();
+  });
+
+  it("comboOf handles AZERTY, non-Latin layouts and the numpad", async () => {
+    const { comboOf } = await load();
+    // AZERTY: "," is on KeyM, "-" on Digit6; shifted they are still the physical key
+    expect(comboOf(ev({ code: "KeyM", key: ",", ctrlKey: true }))).toBe("Ctrl+,");
+    // The digit row stays digits: AZERTY Ctrl+6 switches to tab 6
+    expect(comboOf(ev({ code: "Digit6", key: "-", ctrlKey: true }))).toBe("Ctrl+6");
+    expect(comboOf(ev({ code: "Digit6", key: "6", ctrlKey: true, shiftKey: true }))).toBe("Ctrl+Shift+6");
+    expect(comboOf(ev({ code: "KeyM", key: "?", ctrlKey: true, shiftKey: true }))).toBe("Ctrl+Shift+M");
+    // Russian / Arabic produce a letter on the physical Comma key: fall back to ","
+    expect(comboOf(ev({ code: "Comma", key: "б", ctrlKey: true }))).toBe("Ctrl+,");
+    expect(comboOf(ev({ code: "Comma", key: "و", ctrlKey: true }))).toBe("Ctrl+,");
+    expect(comboOf(ev({ code: "KeyA", key: "ф", ctrlKey: true }))).toBe("Ctrl+A");
+    // German "ö" on Semicolon is a Latin letter: not a shortcut
+    expect(comboOf(ev({ code: "Semicolon", key: "ö", ctrlKey: true }))).toBeNull();
+    // Numpad "*" is not zoom in (only the Turkish Q "*" key next to "-" is)
+    expect(comboOf(ev({ code: "NumpadMultiply", key: "*", ctrlKey: true }))).toBe("Ctrl+*");
+  });
+
   it("shortcut returns the custom assignment, else the default; zoomFont stays within limits", async () => {
     const m = await load({ shortcuts: { lock: "Ctrl+Shift+F12" }, fontSize: 36 });
     expect(m.shortcut("lock")).toBe("Ctrl+Shift+F12");

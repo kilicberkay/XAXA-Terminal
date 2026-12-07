@@ -1,6 +1,7 @@
 <script lang="ts">
-  import { onDestroy, tick } from "svelte";
+  import { onDestroy, tick, untrack } from "svelte";
   import { api } from "../../lib/api";
+  import { app, strandedEditors, unsavedEditors, type StrandedEditor } from "../../lib/app.svelte";
   import { openExternal } from "../../lib/externalEdits.svelte";
   import { t } from "../../lib/i18n.svelte";
   import { errorText, toast } from "../../lib/toast.svelte";
@@ -15,6 +16,8 @@
     onsaved,
     onOpenExternal,
     onDownload,
+    scope = "",
+    onrestore,
   }: {
     open?: boolean;
     connId: string;
@@ -23,6 +26,10 @@
     onsaved?: () => void;
     onOpenExternal?: () => void;
     onDownload?: () => void;
+    /** Identifies the server (stable across reconnects); unsaved text is kept under it when the editor unmounts */
+    scope?: string;
+    /** Called on mount with the path of kept unsaved text for this scope: the parent opens the editor on it */
+    onrestore?: (path: string) => void;
   } = $props();
 
   let dialog: HTMLDialogElement | undefined = $state();
@@ -49,6 +56,17 @@
   }
 
   const dirty = $derived(text !== original);
+  // Close and quit confirmations count connections with unsaved editors
+  $effect(() => {
+    if (!open || !dirty) return;
+    const id = connId;
+    untrack(() => unsavedEditors.push(id));
+    return () =>
+      untrack(() => {
+        const i = unsavedEditors.indexOf(id);
+        if (i >= 0) unsavedEditors.splice(i, 1);
+      });
+  });
   const lines = $derived(countNewlines(text) + 1);
 
   // Highlighting is capped and line-cached so large files are not redrawn on every keystroke
@@ -86,20 +104,34 @@
     if (gutterEl) gutterEl.scrollTop = textarea.scrollTop;
   }
 
+  function updateScrollbarW(): void {
+    if (textarea) scrollbarW = textarea.offsetWidth - textarea.clientWidth;
+  }
+
+  $effect(() => {
+    const el = textarea;
+    if (!el) return;
+    updateScrollbarW();
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(updateScrollbarW);
+    ro.observe(el);
+    return () => ro.disconnect();
+  });
+
   $effect(() => {
     void text;
     void wordWrap;
-    void tick().then(() => {
-      if (textarea) scrollbarW = textarea.offsetWidth - textarea.clientWidth;
-    });
+    void tick().then(updateScrollbarW);
   });
+
+  const MAX_MATCHES = 10_000;
   const matches = $derived.by(() => {
     if (!findQuery) return [] as number[];
     const q = findQuery.toLowerCase();
     const hay = text.toLowerCase();
     const out: number[] = [];
     let idx = 0;
-    while ((idx = hay.indexOf(q, idx)) !== -1) {
+    while (out.length < MAX_MATCHES && (idx = hay.indexOf(q, idx)) !== -1) {
       out.push(idx);
       idx += Math.max(1, q.length);
     }
@@ -112,8 +144,9 @@
   });
 
   // While focus is in the search box the textarea selection is invisible: the active match is marked in a separate layer.
-  // Text is drawn only up to the end of the match's line (enough for wrapping and position).
+  // Text is drawn only up to the end of the match's line (enough for wrapping and position), and skipped for very large files.
   const markParts = $derived.by(() => {
+    if (text.length > HL_LIMIT) return null;
     const pos = findOpen ? (matches[matchIndex] ?? -1) : -1;
     if (pos < 0) return null;
     const end = pos + findQuery.length;
@@ -127,19 +160,46 @@
 
   let loadSeq = 0;
   let destroyed = false;
+  let restore: StrandedEditor | null = null;
+  // Kept text is reopened only by an editor the user can see: one in a hidden tab (same server) must not take it into an
+  // invisible, inert modal. Re-checked when the active tab changes or the vault unlocks.
+  $effect(() => {
+    void app.activeId;
+    void app.vault;
+    if (!dialog || open || !scope || !onrestore || dialog.closest("[inert]")) return;
+    const i = strandedEditors.findIndex((s) => s.scope === scope);
+    if (i < 0) return;
+    restore = strandedEditors.splice(i, 1)[0];
+    onrestore(restore.path);
+  });
   onDestroy(() => {
     destroyed = true;
     loadSeq++;
+    // The file panel unmounts when the connection drops: keep unsaved text instead of discarding it silently.
+    // A closed tab or pane removes its connection first: its text was given up after the close confirmation.
+    if (open && dirty && !loading && !loadError && scope && app.connections[connId]?.status === "closed") {
+      strandedEditors.push({ scope, connId, path, text, original });
+      toast(t("fmEditor.keptUnsaved", { path }), "info");
+    }
   });
 
   $effect(() => {
     if (!dialog) return;
-    if (open && !dialog.open) {
-      dialog.showModal();
-      void load();
-    } else if (!open && dialog.open) {
-      loadSeq++;
-      dialog.close();
+    if (open) {
+      if (!dialog.open) {
+        dialog.showModal();
+        void load();
+      }
+    } else {
+      if (dialog.open) {
+        loadSeq++;
+        dialog.close();
+      }
+      text = "";
+      original = "";
+      confirmClose = false;
+      saveConflict = false;
+      saving = false;
     }
   });
 
@@ -161,6 +221,7 @@
   async function load() {
     const seq = ++loadSeq;
     loading = true;
+    saving = false;
     confirmClose = false;
     saveConflict = false;
     loadError = null;
@@ -170,6 +231,15 @@
     cursorLine = 1;
     cursorCol = 1;
     text = original = "";
+    if (restore?.path === path) {
+      // Kept text from before the reconnect: "original" stays the old baseline, so SFTP saves still detect outside changes
+      ({ text, original } = restore);
+      restore = null;
+      loading = false;
+      await tick();
+      textarea?.focus();
+      return;
+    }
     try {
       const content = protocol === "ftp"
         ? await api.ftpReadText(connId, path)
@@ -202,6 +272,7 @@
 
   async function save(force = false): Promise<boolean> {
     if (!dirty || saving || loading || loadError) return false;
+    const seq = loadSeq;
     saving = true;
     saveConflict = false;
     const content = text;
@@ -211,12 +282,14 @@
       } else {
         await api.sftpWriteText(connId, path, content, force ? undefined : original);
       }
+      if (destroyed || seq !== loadSeq) return false;
       original = content;
       confirmClose = false;
       toast(t("fmEditor.saved"), "success");
       onsaved?.();
       return true;
     } catch (e) {
+      if (destroyed || seq !== loadSeq) return false;
       if (!force && isConflictError(e)) {
         saveConflict = true;
       } else {
@@ -224,7 +297,7 @@
       }
       return false;
     } finally {
-      saving = false;
+      if (!destroyed && seq === loadSeq) saving = false;
     }
   }
 
@@ -259,9 +332,15 @@
     updateCursor();
     // An unfocused textarea does not scroll to the selection: center on the mark position
     void tick().then(() => {
-      if (!textarea || !markEl) return;
-      textarea.scrollTop = Math.max(0, markEl.offsetTop - textarea.clientHeight / 2);
-      textarea.scrollLeft = Math.max(0, markEl.offsetLeft - textarea.clientWidth / 2);
+      if (!textarea) return;
+      if (markEl) {
+        textarea.scrollTop = Math.max(0, markEl.offsetTop - textarea.clientHeight / 2);
+        textarea.scrollLeft = Math.max(0, markEl.offsetLeft - textarea.clientWidth / 2);
+      } else {
+        // Large file without the mark layer: center on the match's line (exact unless word wrap is on)
+        const lineHeight = parseFloat(getComputedStyle(textarea).lineHeight) || 0;
+        textarea.scrollTop = Math.max(0, countNewlines(text, pos) * lineHeight - textarea.clientHeight / 2);
+      }
       syncScroll();
     });
   }
@@ -385,7 +464,7 @@
         }}
       />
       <span class="min-w-12 text-center text-muted tabular-nums">
-        {#if findQuery}{matches.length ? `${matchIndex + 1} / ${matches.length}` : "0 / 0"}{/if}
+        {#if findQuery}{matches.length ? `${matchIndex + 1} / ${matches.length >= MAX_MATCHES ? `${MAX_MATCHES}+` : matches.length}` : "0 / 0"}{/if}
       </span>
       <button
         type="button"
