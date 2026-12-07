@@ -805,8 +805,8 @@ export function closeTab(id: string): void {
     if (tab.connId) {
       const connId = tab.connId;
       delete app.connections[connId];
-      dropConn(connId);
-      api.ftpDisconnect(connId).catch(() => {});
+      // A paused upload's part sits under its real name on the server: delete it before the connection goes
+      void dropConn(connId).then(() => api.ftpDisconnect(connId).catch(() => {}));
     }
     return;
   }
@@ -1358,10 +1358,10 @@ export const liveConnections = (): { connId: string; label: string }[] =>
     .filter(([connId, c]) => c.status === "connected" && !app.tabs.some((t) => t.kind === "ftp" && t.connId === connId))
     .map(([connId, c]) => ({ connId, label: c.label }));
 
-/** A connection closed for good: its transfers and kept editor text go with it */
-function dropConn(connId: string): void {
-  dropConnTransfers(connId);
+/** A connection closed for good: its transfers and kept editor text go with it (resolves after part cleanup) */
+function dropConn(connId: string): Promise<void> {
   for (let i = strandedEditors.length - 1; i >= 0; i--) if (strandedEditors[i].connId === connId) strandedEditors.splice(i, 1);
+  return dropConnTransfers(connId);
 }
 
 /** A reconnect replaced the connection: transfers and kept editor text move to the new one */

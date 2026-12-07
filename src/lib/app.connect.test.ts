@@ -144,6 +144,33 @@ describe("connected", () => {
     expect(a.io.of("transfer_discard")).toEqual([]);
   });
 
+  it("closing an FTP tab deletes a paused upload's part before disconnecting", async () => {
+    a.io.handlers.ftp_connect = () => "ftp1";
+    a.io.handlers.ftp_disconnect = () => null;
+    a.io.handlers.ftp_transfer_pause = () => null;
+    const upload = deferred<void>();
+    a.io.handlers.ftp_upload = () => upload.promise;
+    const discarded = deferred<void>();
+    a.io.handlers.transfer_discard = () => discarded.promise;
+    await a.openProfile({ ...jump, protocol: "ftp", port: 21 });
+    const tab = a.app.tabs[0]!;
+    const { enqueue, pauseTransfer } = await import("./transfers.svelte");
+    const t = enqueue({ connId: "ftp1", direction: "upload", from: "/l/a", to: "/r/a", name: "a", ftp: true });
+    await settle();
+    await pauseTransfer(t.id);
+    upload.reject("err.transfer.paused");
+    await settle();
+    expect(t.status).toBe("paused");
+
+    a.closeTab(tab.id);
+    await settle();
+    expect(a.io.of("transfer_discard")).toEqual([{ transferId: t.id }]);
+    expect(a.io.of("ftp_disconnect")).toEqual([]);
+    discarded.resolve();
+    await settle();
+    expect(a.io.of("ftp_disconnect")).toEqual([{ connId: "ftp1" }]);
+  });
+
   it("connects directly; no secret in the first request", async () => {
     script([connected]);
     expect(await a.connectSsh(base({ secret: "must-not-leak", saveSecret: true, jumpSecrets: { j: "x" } }), "web-1")).toBe("c1");

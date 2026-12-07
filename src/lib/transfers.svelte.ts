@@ -353,9 +353,11 @@ export function rebindConnTransfers(oldConnId: string, newConnId: string): void 
     });
 }
 
-/** Clears transfers and completion callbacks of a connection when it closes */
-export function dropConnTransfers(connId: string): void {
+/** Clears transfers and completion callbacks of a connection when it closes; resolves once their partial files
+ * are cleaned up (an FTP upload part is deleted over the connection, so it must stay open until then) */
+export function dropConnTransfers(connId: string): Promise<void> {
   deadConns.delete(connId);
+  const cleanup: Promise<unknown>[] = [];
   for (let i = transfers.length - 1; i >= 0; i--) {
     const t = transfers[i];
     if (!usesConn(t, connId)) continue;
@@ -365,8 +367,9 @@ export function dropConnTransfers(connId: string): void {
     if (t.status === "running") {
       // Running ones leave the list too: no UI is left to clean up the closed connection's list; run() finishes with its own copy
       cancelRequested.add(t.id);
-      void stop(t).catch(() => {});
-    } else if (t.status === "paused" || t.status === "error") discard(t.id);
+      cleanup.push(stop(t).catch(() => {}));
+    } else if (t.status === "paused" || t.status === "error") cleanup.push(api.transferDiscard(t.id).catch(() => {}));
     transfers.splice(i, 1);
   }
+  return Promise.all(cleanup).then(() => {});
 }
