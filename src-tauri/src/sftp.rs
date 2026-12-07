@@ -1728,7 +1728,14 @@ pub async fn sftp_download(
                         r => r?,
                     }
                 }
-                Err(e) => return Err(io_err(e)),
+                // An unsearchable parent (no execute permission) is skipped like a folder that can't be created
+                Err(e) => match entry_io_err(e) {
+                    e if *d != local && skippable(&e) => {
+                        plan.skipped.push(d.display().to_string());
+                        failed.push(d);
+                    }
+                    e => return Err(e),
+                },
             }
         }
         plan.files.retain(|(_, lp, _)| !failed.iter().any(|f| lp.starts_with(f)));

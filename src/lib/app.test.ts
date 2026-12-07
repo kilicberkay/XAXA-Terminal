@@ -868,6 +868,14 @@ describe("panes", () => {
     expect(a.io.of("plugin:dialog|message")).toHaveLength(2);
     expect(a.io.of("app_quit")).toEqual([]);
     expect(error).toHaveBeenCalled();
+
+    // The dialog itself failing doesn't quit over unsaved work either
+    a.io.handlers.app_show = () => null;
+    a.io.handlers["plugin:dialog|message"] = () => {
+      throw new Error("dialog unavailable");
+    };
+    await a.requestQuit();
+    expect(a.io.of("app_quit")).toEqual([]);
     error.mockRestore();
     a.unsavedEditors.length = 0;
   });

@@ -2,6 +2,7 @@
 use std::collections::HashMap;
 use std::future::Future;
 use std::path::Path;
+use std::pin::Pin;
 use std::str::FromStr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
@@ -15,8 +16,8 @@ use serde::{Deserialize, Serialize};
 use suppaftp::Status;
 use suppaftp::list::{File as FtpListFile, ListParser, PosixPexQuery};
 use suppaftp::tokio::{
-    AsyncFtpStream, AsyncRustlsConnector, AsyncRustlsFtpStream, ImplAsyncFtpStream, TokioTlsStream,
-    TransferStream,
+    AsyncFtpStream, AsyncRustlsConnector, AsyncRustlsFtpStream, AsyncRustlsStream,
+    AsyncTlsConnector, ImplAsyncFtpStream, TokioTlsStream, TransferStream,
 };
 use suppaftp::tokio_rustls::TlsConnector as TokioRustlsConnector;
 use suppaftp::types::{FileType, FtpError, FtpResult, Mode};
@@ -596,11 +597,34 @@ fn ftp_tls_err(e: FtpError) -> String {
     crate::err!("err.ftp.tls", error = e)
 }
 
-/// `into_secure`: a refused `AUTH TLS` (e.g. vsftpd without TLS answers 530) means the server has no FTPES; a
-/// refused PBSZ/PROT after the handshake lands here too and also makes FTPES unusable. 421 (closing) is not a refusal.
-fn ftp_secure_err(e: FtpError) -> String {
+/// Marks that the server accepted `AUTH TLS` (the handshake only starts after its 234 reply), so a refused AUTH
+/// is told apart from a PBSZ/PROT refused after the handshake. Hand-written `async_trait` signature.
+#[derive(Debug)]
+struct AuthTlsAccepted(AsyncRustlsConnector, Arc<AtomicBool>);
+
+impl AsyncTlsConnector for AuthTlsAccepted {
+    type Stream = AsyncRustlsStream;
+
+    fn connect<'a, 'b, 'f>(
+        &'a self,
+        domain: &'b str,
+        stream: tokio::net::TcpStream,
+    ) -> Pin<Box<dyn Future<Output = FtpResult<Self::Stream>> + Send + 'f>>
+    where
+        'a: 'f,
+        'b: 'f,
+        Self: 'f,
+    {
+        self.1.store(true, Ordering::Relaxed);
+        self.0.connect(domain, stream)
+    }
+}
+
+/// `into_secure`: only a refused `AUTH TLS` (e.g. vsftpd without TLS answers 530) means the server has no FTPES.
+/// A PBSZ/PROT refused after the handshake is a TLS problem, not a reason to drop encryption; 421 is closing.
+fn ftp_secure_err(e: FtpError, auth_accepted: bool) -> String {
     match &e {
-        FtpError::UnexpectedResponse(r) if r.status != Status::NotAvailable => {
+        FtpError::UnexpectedResponse(r) if !auth_accepted && r.status != Status::NotAvailable => {
             "err.ftp.tlsUnsupported".into()
         }
         _ => ftp_tls_err(e),
@@ -1771,14 +1795,18 @@ async fn open_session(params: &FtpParams) -> CmdResult<FtpSession> {
                 })
             }
             Protocol::Ftpes => {
-                let ctx = build_tls_connector(params.accept_invalid_certs)?;
+                let accepted = Arc::new(AtomicBool::new(false));
+                let ctx = AuthTlsAccepted(
+                    build_tls_connector(params.accept_invalid_certs)?,
+                    accepted.clone(),
+                );
                 let stream = AsyncRustlsFtpStream::connect(&params.addr)
                     .await
                     .map_err(ftp_connect_err)?;
                 let mut stream = stream
                     .into_secure(ctx, &params.tls_domain)
                     .await
-                    .map_err(ftp_secure_err)?;
+                    .map_err(|e| ftp_secure_err(e, accepted.load(Ordering::Relaxed)))?;
                 stream
                     .login(params.username.as_str(), params.password.as_str())
                     .await
@@ -2657,9 +2685,17 @@ mod tests {
         assert_eq!(server.await.unwrap(), ["AUTH TLS"]);
 
         // Handshake failures and a closing server keep the TLS error with its detail.
-        let e = ftp_secure_err(FtpError::SecureError("bad certificate".into()));
+        let e = ftp_secure_err(FtpError::SecureError("bad certificate".into()), true);
         assert!(e.starts_with("err.ftp.tls|") && e.contains("bad certificate"));
         let closing = suppaftp::types::Response::new(Status::NotAvailable, b"421 bye".to_vec());
-        assert!(ftp_secure_err(FtpError::UnexpectedResponse(closing)).starts_with("err.ftp.tls|"));
+        assert!(
+            ftp_secure_err(FtpError::UnexpectedResponse(closing), false)
+                .starts_with("err.ftp.tls|")
+        );
+        // PROT P refused after a successful handshake: a TLS error, never "use plain FTP".
+        let refused = suppaftp::types::Response::new(Status::BadSequence, b"503 no".to_vec());
+        assert!(
+            ftp_secure_err(FtpError::UnexpectedResponse(refused), true).starts_with("err.ftp.tls|")
+        );
     }
 }

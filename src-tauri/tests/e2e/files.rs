@@ -1440,6 +1440,18 @@ async fn sftp_folder_transfers_skip_local_entries() {
             ]),
         "download"
     );
+    // An unsearchable local folder (0o000): its subfolder can't even be checked, and is skipped the same way.
+    let dest = local_temp().join("dl0");
+    std::fs::create_dir_all(dest.join("sub")).unwrap();
+    mode(&dest.join("sub"), 0o000);
+    let r = s.download("/dl", &dest, "e2e-skip-local-down-0").await;
+    mode(&dest.join("sub"), 0o755);
+    assert_eq!(skipped_count(&r), 3, "{r:?}");
+    assert_eq!(
+        std::fs::read(dest.join("x.txt")).unwrap(),
+        b"x",
+        "download 0o000"
+    );
     assert_eq!(sftp::active_transfers(&app().state()), 0);
     disconnect(&c).await;
 }

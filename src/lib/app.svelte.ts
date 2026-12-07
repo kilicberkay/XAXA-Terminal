@@ -753,8 +753,10 @@ async function confirmLive(hasLive: boolean, work = 0, beforeAsk?: () => Promise
       title: tr("tabs.confirmCloseTitle"),
       kind: "warning",
     });
-  } catch {
-    return true;
+  } catch (e) {
+    console.error("Failed to ask before closing", e);
+    // With pending work a broken dialog cancels instead of losing it; with only live tabs it doesn't block closing
+    return !work;
   }
 }
 

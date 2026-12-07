@@ -803,14 +803,16 @@ fn xml_filezilla_pass_locked(block: &str) -> bool {
         .is_some_and(|enc| enc.eq_ignore_ascii_case("crypt"))
 }
 
-/// `<Parameter Name="data_mode_override">active</Parameter>`: the site uses active FTP mode ("passive" or none: default).
+/// `<Parameter Name="data_mode_override">active</Parameter>` (3.6x+) or `<PasvMode>MODE_ACTIVE</PasvMode>` (older
+/// versions): the site uses active FTP mode ("passive"/"MODE_PASSIVE"/"MODE_DEFAULT" or none: default).
 fn xml_filezilla_active(block: &str) -> bool {
-    block.split("<Parameter ").skip(1).any(|tag| {
-        tag.split_once('>').is_some_and(|(attrs, rest)| {
-            xml_attr(attrs, "Name") == Some("data_mode_override")
-                && rest.split("</Parameter>").next().map(str::trim) == Some("active")
+    xml_tag_text(block, "PasvMode").as_deref() == Some("MODE_ACTIVE")
+        || block.split("<Parameter ").skip(1).any(|tag| {
+            tag.split_once('>').is_some_and(|(attrs, rest)| {
+                xml_attr(attrs, "Name") == Some("data_mode_override")
+                    && rest.split("</Parameter>").next().map(str::trim) == Some("active")
+            })
         })
-    })
 }
 
 /// Extracts SFTP, FTP, FTPS and FTPES servers from FileZilla `sitemanager.xml`, `recentservers.xml`
@@ -964,7 +966,8 @@ pub fn parse_filezilla_xml(text: &str) -> ImportResult {
                 proxy_jump: None,
                 startup_command: None,
                 password_locked,
-                ftp_active: xml_filezilla_active(block),
+                ftp_active: matches!(protocol, Protocol::Ftp | Protocol::Ftps | Protocol::Ftpes)
+                    && xml_filezilla_active(block),
             });
         }
     }
@@ -2081,6 +2084,18 @@ mod tests {
         );
         let host = serde_json::to_value(&active.hosts[0]).unwrap();
         assert_eq!(host["ftpActive"], true);
+        // Older FileZilla versions write <PasvMode>; an SFTP site never gets the FTP-only flag.
+        let old = |proto: &str, mode: &str| {
+            parse_filezilla_xml(&format!(
+                "<Server><Host>192.0.2.1</Host><Protocol>{proto}</Protocol><PasvMode>{mode}</PasvMode></Server>"
+            ))
+            .hosts[0]
+                .ftp_active
+        };
+        assert!(old("0", "MODE_ACTIVE"));
+        assert!(!old("0", "MODE_PASSIVE"));
+        assert!(!old("0", "MODE_DEFAULT"));
+        assert!(!old("1", "MODE_ACTIVE"));
     }
 
     #[test]
