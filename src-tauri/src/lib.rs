@@ -436,6 +436,8 @@ pub fn run() {
             profiles::secret_clear,
             profiles::totp_set,
             profiles::totp_clear,
+            profiles::proxy_secret_set,
+            profiles::proxy_secret_clear,
             profiles::totp_code,
             fs_local::fs_home,
             fs_local::cmd::fs_list,

@@ -2044,7 +2044,7 @@ async function restoreSession(): Promise<void> {
 
 // ---- Connect flow and dialogs ----
 
-export type SecretKind = "password" | "passphrase";
+export type SecretKind = "password" | "passphrase" | "proxyPassword";
 export interface SecretAnswer {
   secret: string;
   save: boolean;
@@ -2119,16 +2119,20 @@ export async function connectSsh(base: ConnectRequest, target: string, owner?: s
   let secret: string | null = null;
   let jumpSecrets: Record<string, string> = {};
   let saveSecret = false;
+  // Only the hop that connects directly uses its proxy, so one proxy password is enough
+  let proxySecret: string | null = null;
+  let saveProxySecret = false;
   // Result returned from the needInteractive answer: processed instead of a new sshConnect
   let next: ConnectResult | null = null;
   let interactive = false;
   try {
     for (;;) {
-      const res: ConnectResult = next ?? (await api.sshConnect({ ...base, secret, saveSecret, jumpSecrets }));
+      const proxyReq: Partial<ConnectRequest> = proxySecret === null ? {} : { proxySecret, saveProxySecret };
+      const res: ConnectResult = next ?? (await api.sshConnect({ ...base, secret, saveSecret, jumpSecrets, ...proxyReq }));
       next = null;
       switch (res.status) {
         case "connected":
-          if (saveSecret) void loadProfiles(); // so hasSecret updates
+          if (saveSecret || saveProxySecret) void loadProfiles(); // so hasSecret/hasProxySecret update
           return res.connId;
         case "hostKeyUnknown":
           if (!(await ask<boolean>({ type: "hostKeyUnknown", info: res }, owner))) return null;
@@ -2159,6 +2163,23 @@ export async function connectSsh(base: ConnectRequest, target: string, owner?: s
         case "authFailed": {
           const hop: Hop = res.hop;
           if (hop === "jump" && res.jumpId) jumpId = res.jumpId;
+          if (res.status === "needSecret" ? res.kind === "proxyPassword" : res.message === "err.ssh.proxyAuth") {
+            const proxy = hop === "target" ? base.proxy : jumpProfile()?.proxy;
+            const host = proxy && (proxy.host.includes(":") ? `[${proxy.host}]` : proxy.host);
+            const a: SecretAnswer | null = await ask<SecretAnswer>({
+              type: "secret",
+              kind: "proxyPassword",
+              hop,
+              target: proxy ? `${proxy.username}@${host}:${proxy.port}` : label(hop),
+              error: res.status === "authFailed" ? errorText(res.message) : null,
+              // The backend saves it to the target profile only (a jump host's proxy password: its own dialog)
+              canSave: hop === "target" && !!base.profileId,
+            }, owner);
+            if (!a) return null;
+            proxySecret = a.secret;
+            saveProxySecret = a.save;
+            break;
+          }
           // Unsaved quick connection: falls back to password when the agent rejects; the tab request switches to password too (reconnect/save)
           const agentFallback: boolean =
             res.status === "authFailed" && hop === "target" && base.auth === "agent" && !base.profileId && !interactive;
@@ -2196,5 +2217,6 @@ export async function connectSsh(base: ConnectRequest, target: string, owner?: s
   } finally {
     secret = null;
     jumpSecrets = {};
+    proxySecret = null;
   }
 }

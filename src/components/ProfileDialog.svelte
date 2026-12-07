@@ -133,6 +133,9 @@
   let hasSecret = $state(init?.hasSecret ?? false);
   let saveSecret = $state(false);
   let secret = $state("");
+  // Like `secret`: never part of the form kept through a lock; empty = keep the saved one
+  let hasProxySecret = $state(init?.hasProxySecret ?? false);
+  let proxySecret = $state("");
   let confirmDiscard = $state(false);
   let confirmClearSecret = $state(false);
   // TOTP: the saved secret is never shown; an entered value sets or replaces it on save
@@ -146,13 +149,16 @@
   const isSsh = $derived(f.protocol === "ssh");
   const isFtp = $derived(f.protocol === "ftp" || f.protocol === "ftps" || f.protocol === "ftpes");
   const canSaveSecret = $derived(isFtp || (isSsh && f.auth !== "agent"));
+  // A proxy password needs a proxy username (HTTP Basic / RFC 1929)
+  const hasProxyUser = $derived(isSsh && !!f.proxyKind && !!f.proxyUsername.trim());
 
   const dirty = $derived.by(() => {
     const { id: _, ...rest } = f;
     return (
       JSON.stringify(rest) !== initialSnapshot ||
       (canSaveSecret && saveSecret && secret.length > 0) ||
-      (isSsh && totpSecret.length > 0)
+      (isSsh && totpSecret.length > 0) ||
+      (hasProxyUser && proxySecret.length > 0)
     );
   });
 
@@ -300,6 +306,8 @@
             ? t("profile.hostSpaces")
             : ""
         : "",
+    proxySecret:
+      hasProxyUser && new TextEncoder().encode(proxySecret).length > 255 ? t("err.profile.proxyPassword") : "",
     proxyPort:
       isSsh && f.proxyKind
         ? Number.isInteger(f.proxyPort) && f.proxyPort! >= 1 && f.proxyPort! <= 65535
@@ -372,7 +380,7 @@
     if (busy) return;
     tried = true;
     saveError = null;
-    if (errors.proxyHost || errors.proxyPort || errors.keepaliveSecs || errors.startupCommand || errors.tunnels) {
+    if (errors.proxyHost || errors.proxyPort || errors.proxySecret || errors.keepaliveSecs || errors.startupCommand || errors.tunnels) {
       moreOpen = true; // do not leave the error inside a collapsed section
     }
     if (Object.values(errors).some(Boolean)) {
@@ -426,7 +434,9 @@
       // A lock closed the dialog mid-save: the profile is saved, it must not reopen after unlock as an unsaved form
       if (destroyed) dropLockedEditor();
       if (saveSecret && secret && canSaveSecret) await api.secretSet(saved.id, secret);
+      if (proxySecret && hasProxyUser) await api.proxySecretSet(saved.id, proxySecret);
       secret = "";
+      proxySecret = "";
       if (isSsh && totpSecret.trim()) await api.totpSet(saved.id, totpSecret);
       else if (!isSsh && hasTotp) await api.totpClear(saved.id); // only SSH uses it
       totpSecret = "";
@@ -456,6 +466,17 @@
       hasTotp = false;
       confirmClearTotp = false;
       toast(t("profile.totpCleared"), "success");
+      await loadProfiles();
+    } catch (e) {
+      toast(errorText(e), "error");
+    }
+  }
+
+  async function clearProxySecret(): Promise<void> {
+    try {
+      await api.proxySecretClear(f.id);
+      hasProxySecret = false;
+      toast(t("profile.proxySecretCleared"), "success");
       await loadProfiles();
     } catch (e) {
       toast(errorText(e), "error");
@@ -495,6 +516,7 @@
   onclose={() => {
     secret = "";
     totpSecret = "";
+    proxySecret = "";
     onclose();
   }}
 >
@@ -918,6 +940,26 @@
                     autocomplete="off"
                   />
                 </div>
+                {#if hasProxyUser}
+                  <div class="col-span-6">
+                    <PasswordInput
+                      id="pf-proxy-secret"
+                      label={t("profile.proxyPassword")}
+                      bind:value={proxySecret}
+                      error={err("proxySecret")}
+                      help={t("profile.proxyPasswordHelp")}
+                      autocomplete="off"
+                    />
+                    {#if hasProxySecret && f.id}
+                      <div class="mt-2 flex items-center justify-between gap-2">
+                        <span class="badge"><Icon name="lock" size={11} />{t("profile.hasProxySecret")}</span>
+                        <button type="button" class="btn btn-ghost btn-sm text-danger" onclick={clearProxySecret}>
+                          {t("profile.clearProxySecret")}
+                        </button>
+                      </div>
+                    {/if}
+                  </div>
+                {/if}
               </div>
             {/if}
           </div>

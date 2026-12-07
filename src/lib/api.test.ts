@@ -68,6 +68,8 @@ const cases: Case[] = [
   ["secretClear", ["p1"], "secret_clear", { profileId: "p1" }],
   ["totpSet", ["p1", "JBSWY3DPEHPK3PXP"], "totp_set", { profileId: "p1", secret: "JBSWY3DPEHPK3PXP" }],
   ["totpClear", ["p1"], "totp_clear", { profileId: "p1" }],
+  ["proxySecretSet", ["p1", "s3cret"], "proxy_secret_set", { profileId: "p1", secret: "s3cret" }],
+  ["proxySecretClear", ["p1"], "proxy_secret_clear", { profileId: "p1" }],
   ["totpCode", ["p1"], "totp_code", { profileId: "p1" }],
   ["localShells", [], "local_shells", {}],
   ["termWrite", ["t1", "ls\r"], "term_write", { termId: "t1", data: "ls\r" }],

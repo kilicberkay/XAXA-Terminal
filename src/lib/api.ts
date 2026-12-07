@@ -68,10 +68,12 @@ export interface Profile {
   hasSecret: boolean;
   /** Whether a TOTP (2FA) secret is saved in the vault */
   hasTotp?: boolean;
+  /** Whether a proxy password is saved in the vault (dropped when the proxy host, port or username changes) */
+  hasProxySecret?: boolean;
 }
 
 /** A new profile is created if id is empty */
-export type ProfileInput = Omit<Profile, "hasSecret" | "hasTotp">;
+export type ProfileInput = Omit<Profile, "hasSecret" | "hasTotp" | "hasProxySecret">;
 
 export interface ConnectRequest {
   host: string;
@@ -97,6 +99,10 @@ export interface ConnectRequest {
   certPath?: string | null;
   /** HTTP CONNECT / SOCKS5 proxy for the SSH connection */
   proxy?: ProxyConfig | null;
+  /** Typed proxy password for the hop that connects directly (outermost jump host, else the target); null = vault */
+  proxySecret?: string | null;
+  /** Save proxySecret to the target profile after a successful login (ignored with jump hosts) */
+  saveProxySecret?: boolean;
   /** SSH compression (-C) */
   compression?: boolean;
 }
@@ -130,7 +136,7 @@ export type ConnectResult =
   | ({ status: "hostKeyUnknown" } & HostKeyInfo)
   | ({ status: "hostKeyChanged"; previousFingerprint: string } & HostKeyInfo)
   /** jumpId: profile id of the jump host that asks (hop "jump") */
-  | { status: "needSecret"; kind: "password" | "passphrase"; hop: Hop; jumpId?: string }
+  | { status: "needSecret"; kind: "password" | "passphrase" | "proxyPassword"; hop: Hop; jumpId?: string }
   | { status: "authFailed"; message: string; hop: Hop; jumpId?: string }
   /** 2FA / keyboard-interactive: the server asks a question (e.g. "Verification code:"). Answer: sshAuthRespond(pendingId, …) */
   | { status: "needInteractive"; pendingId: string; hop: Hop; name: string; instructions: string; prompts: InteractivePrompt[] };
@@ -426,6 +432,8 @@ export const api = {
   secretClear: (profileId: string) => invoke<void>("secret_clear", { profileId }),
   totpSet: (profileId: string, secret: string) => invoke<void>("totp_set", { profileId, secret }),
   totpClear: (profileId: string) => invoke<void>("totp_clear", { profileId }),
+  proxySecretSet: (profileId: string, secret: string) => invoke<void>("proxy_secret_set", { profileId, secret }),
+  proxySecretClear: (profileId: string) => invoke<void>("proxy_secret_clear", { profileId }),
   totpCode: (profileId: string) => invoke<TotpCode>("totp_code", { profileId }),
 
   // Terminals (local and SSH use the same registry)

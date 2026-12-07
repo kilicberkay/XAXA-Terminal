@@ -105,6 +105,13 @@ pub struct Profile {
     has_secret: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     has_totp: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    has_proxy_secret: bool,
+}
+
+/// A saved proxy password belongs to this proxy host, port and username (the proxy kind may change).
+pub(crate) fn same_proxy(a: &ProxyConfig, b: &ProxyConfig) -> bool {
+    a.host.eq_ignore_ascii_case(&b.host) && a.port == b.port && a.username == b.username
 }
 
 /// The old version's unencrypted profile file (empty list if missing).
@@ -347,10 +354,12 @@ pub(crate) fn check_jump(profiles: &[ProfileInput], p: &ProfileInput) -> CmdResu
 fn listed(d: &vault::Payload, profile: ProfileInput) -> Profile {
     let has_secret = d.secrets.contains_key(&profile.id);
     let has_totp = d.totp.contains_key(&profile.id);
+    let has_proxy_secret = d.proxy_secrets.contains_key(&profile.id);
     Profile {
         profile,
         has_secret,
         has_totp,
+        has_proxy_secret,
     }
 }
 
@@ -364,7 +373,18 @@ fn list(d: &vault::Payload) -> Vec<Profile> {
 fn save(d: &mut vault::Payload, profile: ProfileInput) -> CmdResult<Profile> {
     check_jump(&d.profiles, &profile)?;
     match d.profiles.iter_mut().find(|p| p.id == profile.id) {
-        Some(existing) => *existing = profile.clone(),
+        Some(existing) => {
+            // A removed or changed proxy drops its saved password (it must not go to another proxy).
+            let keep = existing
+                .proxy
+                .as_ref()
+                .zip(profile.proxy.as_ref())
+                .is_some_and(|(a, b)| same_proxy(a, b));
+            if !keep {
+                d.proxy_secrets.remove(&profile.id);
+            }
+            *existing = profile.clone();
+        }
         None => d.profiles.push(profile.clone()),
     }
     Ok(listed(d, profile))
@@ -377,6 +397,7 @@ fn delete(d: &mut vault::Payload, id: &str) -> CmdResult<()> {
     d.profiles.retain(|p| p.id != id);
     d.secrets.remove(id);
     d.totp.remove(id);
+    d.proxy_secrets.remove(id);
     Ok(())
 }
 
@@ -407,6 +428,59 @@ pub fn totp_code(profile_id: String) -> CmdResult<crate::totp::TotpCode> {
         let s = d.totp.get(&profile_id).ok_or("err.totp.notFound")?;
         crate::totp::generate_now(s.0.as_str())
     })
+}
+
+/// SOCKS5 (RFC 1929) allows 1–255 bytes; a password needs a proxy username.
+#[tauri::command(async)]
+pub fn proxy_secret_set(profile_id: String, secret: String) -> CmdResult<()> {
+    let secret = Zeroizing::new(secret);
+    if !(1..=255).contains(&secret.len()) {
+        return Err("err.profile.proxyPassword".into());
+    }
+    vault::update(|d| {
+        let p = d
+            .profiles
+            .iter()
+            .find(|p| p.id == profile_id)
+            .ok_or("err.profile.notFound")?;
+        if !p.proxy.as_ref().is_some_and(|x| x.username.is_some()) {
+            return Err("err.profile.proxyPassword".into());
+        }
+        d.proxy_secrets
+            .insert(profile_id, vault::Secret(secret.to_string()));
+        Ok(())
+    })
+}
+
+#[tauri::command(async)]
+pub fn proxy_secret_clear(profile_id: String) -> CmdResult<()> {
+    vault::update(|d| {
+        d.proxy_secrets.remove(&profile_id);
+        Ok(())
+    })
+}
+
+/// For ssh.rs: the saved proxy password only if `proxy` is the profile's own proxy (a compromised frontend
+/// must not send it to another host).
+pub(crate) fn proxy_secret(id: &str, proxy: &ProxyConfig) -> CmdResult<Option<Zeroizing<String>>> {
+    vault::read(|d| Ok(owned_proxy_secret(d, id, proxy)))
+}
+
+fn owned_proxy_secret(
+    d: &vault::Payload,
+    id: &str,
+    proxy: &ProxyConfig,
+) -> Option<Zeroizing<String>> {
+    let owned = d
+        .profiles
+        .iter()
+        .find(|p| p.id == id)
+        .and_then(|p| p.proxy.as_ref())
+        .is_some_and(|own| same_proxy(own, proxy));
+    owned
+        .then(|| d.proxy_secrets.get(id))
+        .flatten()
+        .map(|s| Zeroizing::new(s.0.clone()))
 }
 
 #[tauri::command(async)]
@@ -634,10 +708,13 @@ mod tests {
             profile: p,
             has_secret: true,
             has_totp: false,
+            has_proxy_secret: false,
         })
         .unwrap();
         assert_eq!(v["auth"], "password");
         assert_eq!(v["hasSecret"], true);
+        // Like hasTotp: only sent when true
+        assert!(v.get("hasProxySecret").is_none());
         assert!(v.get("keyPath").is_some());
         let keys: Vec<_> = v.as_object().unwrap().keys().cloned().collect();
         let mut want = [
@@ -805,6 +882,64 @@ mod tests {
         assert_eq!(d.profiles.len(), 2);
         delete(&mut d, "missing").unwrap();
         assert_eq!(d.profiles.len(), 2);
+    }
+
+    #[test]
+    fn proxy_secret_follows_the_proxy() {
+        let mut d = vault::Payload::empty();
+        let proxy = ProxyConfig {
+            kind: ProxyKind::Http,
+            host: "proxy.example".into(),
+            port: 8080,
+            username: Some("alice".into()),
+        };
+        let mut p = valid("P");
+        p.proxy = Some(proxy.clone());
+        save(&mut d, p.clone()).unwrap();
+        let put = |d: &mut vault::Payload| {
+            d.proxy_secrets
+                .insert(p.id.clone(), vault::Secret("s3cret".into()));
+        };
+        put(&mut d);
+        assert!(list(&d)[0].has_proxy_secret);
+
+        // Returned only for the profile's own proxy (host case-insensitive).
+        let mut upper = proxy.clone();
+        upper.host = "PROXY.example".into();
+        assert_eq!(
+            owned_proxy_secret(&d, &p.id, &upper)
+                .as_deref()
+                .map(String::as_str),
+            Some("s3cret")
+        );
+        let mut other = proxy.clone();
+        other.host = "198.51.100.7".into();
+        assert!(owned_proxy_secret(&d, &p.id, &other).is_none());
+        assert!(owned_proxy_secret(&d, "missing", &proxy).is_none());
+
+        // A kind change keeps it; a new host, port or user and a removed proxy drop it.
+        let mut socks = p.clone();
+        socks.proxy.as_mut().unwrap().kind = ProxyKind::Socks5;
+        assert!(save(&mut d, socks).unwrap().has_proxy_secret);
+        let changes: Vec<fn(&mut ProfileInput)> = vec![
+            |p| p.proxy.as_mut().unwrap().host = "198.51.100.7".into(),
+            |p| p.proxy.as_mut().unwrap().port = 3128,
+            |p| p.proxy.as_mut().unwrap().username = Some("bob".into()),
+            |p| p.proxy = None,
+        ];
+        for (i, change) in changes.into_iter().enumerate() {
+            save(&mut d, p.clone()).unwrap();
+            put(&mut d);
+            let mut changed = p.clone();
+            change(&mut changed);
+            assert!(!save(&mut d, changed).unwrap().has_proxy_secret, "case {i}");
+            assert!(d.proxy_secrets.is_empty(), "case {i}");
+        }
+
+        save(&mut d, p.clone()).unwrap();
+        put(&mut d);
+        delete(&mut d, &p.id).unwrap();
+        assert!(d.proxy_secrets.is_empty());
     }
 
     #[test]

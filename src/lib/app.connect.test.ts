@@ -272,6 +272,38 @@ describe("needSecret / authFailed", () => {
     expect(a.toasts.at(-1)).toMatchObject({ kind: "error", message: "web-1: No agent key" });
   });
 
+  it("proxy password: asked with the proxy label, kept for the following attempts; a rejection asks again", async () => {
+    const proxy = { kind: "http" as const, host: "proxy.example", port: 8080, username: "alice" };
+    script([
+      { status: "needSecret", kind: "proxyPassword", hop: "target" },
+      { status: "authFailed", message: "err.ssh.proxyAuth", hop: "target" },
+      { status: "needSecret", kind: "password", hop: "target" },
+      connected,
+    ]);
+    const p = a.connectSsh(base({ proxy }), "web-1");
+    const ask = { type: "secret", kind: "proxyPassword", hop: "target", target: "alice@proxy.example:8080", canSave: true };
+    await reply({ ...ask, error: null }, { secret: "bad", save: false });
+    await reply({ ...ask, error: "The proxy rejected the username or password" }, { secret: "good", save: true });
+    await reply({ type: "secret", kind: "password", error: null }, { secret: "pw", save: false });
+    expect(await p).toBe("c1");
+    expect(reqs().map((r) => [r.proxySecret, r.saveProxySecret, r.secret])).toEqual([
+      [undefined, undefined, null],
+      ["bad", false, null],
+      ["good", true, null],
+      ["good", true, "pw"],
+    ]);
+    await settle();
+    expect(a.io.of("profiles_list")).toHaveLength(1);
+  });
+
+  it("a jump host's proxy password is labelled with its proxy and can't be saved here", async () => {
+    a.app.profiles = [{ ...jump, proxy: { kind: "socks5", host: "2001:db8::1", port: 1080, username: "bob" } }];
+    script([{ status: "needSecret", kind: "proxyPassword", hop: "jump", jumpId: "j" }]);
+    const p = a.connectSsh(base({ jumpProfileId: "j" }), "web-1");
+    await reply({ type: "secret", kind: "proxyPassword", hop: "jump", target: "bob@[2001:db8::1]:1080", canSave: false }, null);
+    expect(await p).toBeNull();
+  });
+
   it("cancelling the password dialog gives null", async () => {
     script([{ status: "authFailed", message: "x", hop: "target" }]);
     const p = a.connectSsh(base(), "web-1");

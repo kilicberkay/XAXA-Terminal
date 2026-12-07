@@ -239,6 +239,15 @@ describe("ConnectDialogs — password prompt", () => {
     expect(screen.getByText("The target server is reached through this jump host.")).toBeTruthy();
   });
 
+  it("proxy password: titled 'Proxy password' and names the proxy, also for a jump host", async () => {
+    render(ConnectDialogs);
+    await ask(secretPrompt({ kind: "proxyPassword", hop: "jump", target: "alice@proxy.example:8080" }));
+    expect(screen.getByRole("dialog", { name: "Proxy password" })).toBeTruthy();
+    expect(screen.getByText(/Enter the proxy password for/).textContent).toContain("alice@proxy.example:8080");
+    expect(screen.queryByText("The target server is reached through this jump host.")).toBeNull();
+    expect((screen.getByLabelText("Proxy password", { selector: "input" }) as HTMLInputElement).type).toBe("password");
+  });
+
   it("Cancel returns null and the typed password does not carry over to the next prompt", async () => {
     render(ConnectDialogs);
     const resolve = await ask(secretPrompt());

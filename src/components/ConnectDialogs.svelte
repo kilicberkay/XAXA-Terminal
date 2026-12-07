@@ -1,6 +1,6 @@
 <script lang="ts">
   import { api } from "../lib/api";
-  import { answer, app, prompt } from "../lib/app.svelte";
+  import { answer, app, prompt, type SecretKind } from "../lib/app.svelte";
   import { rich, t, type Segment } from "../lib/i18n.svelte";
   import { errorText, toast } from "../lib/toast.svelte";
   import Icon from "./Icon.svelte";
@@ -15,6 +15,13 @@
       toast(t("security.khCopyFailed", { error: errorText(e) }), "error");
     }
   }
+
+  /** Field label and prompt text per secret kind */
+  const SECRET_KEYS: Record<SecretKind, [string, string]> = {
+    password: ["connect.password", "connect.enterPassword"],
+    passphrase: ["connect.passphrase", "connect.enterPassphrase"],
+    proxyPassword: ["connect.proxyPassword", "connect.enterProxyPassword"],
+  };
 
   // The secret stays here only until it is submitted
   let secret = $state("");
@@ -238,16 +245,18 @@
         {/snippet}
       </Modal>
     {:else}
-      {@const label = t(p.kind === "passphrase" ? "connect.passphrase" : "connect.password")}
+      {@const label = t(SECRET_KEYS[p.kind][0])}
+      <!-- A proxy prompt names the proxy itself, not the jump host -->
+      {@const viaJump = p.hop === "jump" && p.kind !== "proxyPassword"}
       <Modal
         open
-        title={p.hop === "jump" ? t("connect.jumpTitle", { target: p.target }) : label}
+        title={viaJump ? t("connect.jumpTitle", { target: p.target }) : label}
         onclose={() => (reset(), answer(p, null))}
       >
         <form id="secret-form" class="space-y-3" onsubmit={submitSecret}>
           <p class="text-fg-2">
-            {@render segs(rich(p.kind === "passphrase" ? "connect.enterPassphrase" : "connect.enterPassword", { target: p.target }))}
-            {#if p.hop === "jump"}<span class="text-muted">{t("connect.viaJump")}</span>{/if}
+            {@render segs(rich(SECRET_KEYS[p.kind][1], { target: p.target }))}
+            {#if viaJump}<span class="text-muted">{t("connect.viaJump")}</span>{/if}
           </p>
           <PasswordInput
             id="secret"
