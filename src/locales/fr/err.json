@@ -42,6 +42,7 @@
   "err.fs.writePath": "Impossible d’écrire le fichier ({path}) : {error}",
   "err.ftp.auth": "Échec de l’authentification FTP : {error}",
   "err.ftp.connect": "Échec de la connexion FTP : {error}",
+  "err.ftp.connectionLost": "Connexion FTP perdue : {error}",
   "err.ftp.error": "Erreur FTP : {error}",
   "err.ftp.invalidProtocol": "Protocole FTP non valide",
   "err.ftp.notFound": "Connexion FTP introuvable",
