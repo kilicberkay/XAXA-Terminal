@@ -15,5 +15,10 @@
   "tabs.activity": "Nouvelle activité",
   "tabs.confirmCloseTitle": "Fermer la session active ?",
   "tabs.confirmCloseBody": "Une session terminal ou SSH est toujours active. Fermer quand même ?",
-  "tabs.allTabs": "Tous les onglets"
+  "tabs.allTabs": "Tous les onglets",
+  "tabs.confirmCloseWorkBody": {
+    "one": "{count} transfert inachevé ou modification non enregistrée sera perdu. Fermer quand même ?",
+    "many": "{count} transferts inachevés ou modifications non enregistrées seront perdus. Fermer quand même ?",
+    "other": "{count} transferts inachevés ou modifications non enregistrées seront perdus. Fermer quand même ?"
+  }
 }

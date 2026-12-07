@@ -15,5 +15,10 @@
   "tabs.activity": "Nova atividade",
   "tabs.confirmCloseTitle": "Fechar sessão ativa?",
   "tabs.confirmCloseBody": "Há uma sessão de terminal ou SSH ativa. Fechar mesmo assim?",
-  "tabs.allTabs": "Todas as abas"
+  "tabs.allTabs": "Todas as abas",
+  "tabs.confirmCloseWorkBody": {
+    "one": "{count} transferência não concluída ou edição não salva será perdida. Fechar mesmo assim?",
+    "many": "{count} transferências não concluídas ou edições não salvas serão perdidas. Fechar mesmo assim?",
+    "other": "{count} transferências não concluídas ou edições não salvas serão perdidas. Fechar mesmo assim?"
+  }
 }

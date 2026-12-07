@@ -15,5 +15,9 @@
   "tabs.activity": "Neue Aktivität",
   "tabs.confirmCloseTitle": "Aktive Sitzung schließen?",
   "tabs.confirmCloseBody": "Eine aktive Terminal- oder SSH-Sitzung läuft noch. Trotzdem schließen?",
-  "tabs.allTabs": "Alle Tabs"
+  "tabs.allTabs": "Alle Tabs",
+  "tabs.confirmCloseWorkBody": {
+    "one": "{count} unvollständige Übertragung oder ungespeicherte Bearbeitung geht verloren. Trotzdem schließen?",
+    "other": "{count} unvollständige Übertragungen oder ungespeicherte Bearbeitungen gehen verloren. Trotzdem schließen?"
+  }
 }

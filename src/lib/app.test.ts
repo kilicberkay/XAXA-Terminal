@@ -685,6 +685,62 @@ describe("panes", () => {
     a.settings.confirmCloseTab = false;
   });
 
+  it("closing tabs that would cancel transfers asks even with the setting off; a connection another tab keeps doesn't count", async () => {
+    a.settings.confirmCloseTab = false;
+    a.io.handlers.sftp_upload = () => new Promise(() => {});
+    let answer = "No";
+    a.io.handlers["plugin:dialog|message"] = () => answer;
+    const ssh = await sshTab();
+    await a.openProfile(prof("p1"), "sftp");
+    const sftp = tab();
+    expect(sftp.connId).toBe("c1");
+    const { enqueue } = await import("./transfers.svelte");
+    enqueue({ connId: "c1", direction: "upload", from: "/l/a", to: "/r/a", name: "a" });
+    enqueue({ connId: "c1", direction: "upload", from: "/l/b", to: "/r/b", name: "b" }, undefined, true);
+    await settle();
+
+    expect(await a.confirmCloseTabs([sftp])).toBe(true); // the SSH tab keeps c1 open
+    expect(a.io.of("plugin:dialog|message")).toEqual([]);
+
+    expect(await a.confirmCloseTabs([ssh, sftp])).toBe(false);
+    const [asked] = a.io.of("plugin:dialog|message");
+    expect(asked.message).toContain("2 unfinished transfers");
+
+    // Quitting asks the same way and quits only when confirmed
+    a.io.handlers.app_quit = () => null;
+    await a.requestQuit();
+    expect(a.io.of("app_quit")).toEqual([]);
+    answer = "Yes";
+    await a.requestQuit();
+    expect(a.io.of("plugin:dialog|message")).toHaveLength(3);
+    expect(a.io.of("app_quit")).toHaveLength(1);
+  });
+
+  it("an unsaved editor counts as pending work; quitting without any quits at once", async () => {
+    a.settings.confirmCloseTab = false;
+    a.io.handlers["plugin:dialog|message"] = () => "No";
+    a.io.handlers.app_quit = () => null;
+    await a.requestQuit();
+    expect(a.io.of("app_quit")).toHaveLength(1);
+
+    a.io.handlers.ssh_connect = () => ({ status: "connected", connId: "c1" });
+    await a.openProfile(prof("p1"), "sftp");
+    expect(await a.confirmCloseTabs([tab()])).toBe(true);
+    a.unsavedEditors.push("c1");
+    expect(await a.confirmCloseTabs([tab()])).toBe(false);
+    a.unsavedEditors.length = 0;
+    expect(a.io.of("plugin:dialog|message")).toHaveLength(1);
+  });
+
+  it("the backend is told to ask before quitting once the quit-requested listener is up", async () => {
+    await settle();
+    expect(a.io.of("set_quit_confirm")).toEqual([{ enabled: true }]);
+    a.io.handlers.app_quit = () => null;
+    await a.io.emit("quit-requested");
+    await settle();
+    expect(a.io.of("app_quit")).toHaveLength(1);
+  });
+
   it("restartPane: a local pane is restarted", () => {
     a.openLocal(null);
     const p = tab().panes[0];

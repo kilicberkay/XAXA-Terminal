@@ -3,6 +3,7 @@ import { ask as askDialog, save } from "@tauri-apps/plugin-dialog";
 import { notifyDisconnect } from "./notify";
 import {
   api,
+  onQuitRequested,
   type ConnectRequest,
   type ConnectResult,
   type FtpClosedEvent,
@@ -22,7 +23,8 @@ import { fillSnippet, LEGACY_SNIPPETS_KEY, mergeSnippets, parseSnippets, snippet
 import { t as tr } from "./i18n.svelte";
 import { errorText, toast } from "./toast.svelte";
 import { settings } from "./settings.svelte";
-import { dropConnTransfers, holdTransfers, pauseConnTransfers, rebindConnTransfers } from "./transfers.svelte";
+import { dropConnTransfers, holdTransfers, pauseConnTransfers, rebindConnTransfers, transfers } from "./transfers.svelte";
+import { externalEdits } from "./externalEdits.svelte";
 
 export type TabKind = "local" | "ssh" | "sftp" | "ftp" | "telnet" | "forwards" | "serial";
 export type Status = "connecting" | "connected" | "closed";
@@ -649,23 +651,55 @@ export function saveTabAsProfile(tab: Tab): void {
 
 const livePane = (p: Pane): boolean => !!p.termId && !p.exited;
 
-/** If the live tab close confirmation setting is on and there is at least one live terminal/SSH, asks the user */
-export function confirmCloseTabs(tabs: Tab[]): Promise<boolean> {
-  return confirmLive(
-    tabs.some((t) => t.panes.some(livePane) || (t.kind === "ssh" && tabStatus(t) === "connected")),
+/** Connection ids of text editors with unsaved changes (one entry per open editor; the editor adds and removes it) */
+export const unsavedEditors = $state<string[]>([]);
+
+const tabConns = (t: Tab): (string | null)[] => [t.connId, ...t.panes.map(paneConn)];
+
+/** Transfers, external edits and unsaved editors lost when these connections close */
+function pendingWork(conns: Set<string>): number {
+  const active = transfers.filter(
+    (t) =>
+      (t.status === "running" || t.status === "queued" || t.status === "paused") &&
+      (conns.has(t.connId) || (!!t.dstConnId && conns.has(t.dstConnId))),
+  );
+  return (
+    active.length +
+    externalEdits.filter((e) => conns.has(e.connId)).length +
+    unsavedEditors.filter((c) => conns.has(c)).length
   );
 }
 
-async function confirmLive(hasLive: boolean): Promise<boolean> {
-  if (!settings.confirmCloseTab || !hasLive) return true;
+/**
+ * Asks before closing tabs that would cancel transfers or drop unsaved edits (always), or end a live terminal/SSH session
+ * (only with the live tab close confirmation setting on). Connections still used by another tab are not counted.
+ */
+export function confirmCloseTabs(tabs: Tab[]): Promise<boolean> {
+  const rest = app.tabs.filter((t) => !tabs.includes(t));
+  const conns = new Set(
+    tabs.flatMap(tabConns).filter((c): c is string => !!c && !rest.some((t) => tabConns(t).includes(c))),
+  );
+  return confirmLive(
+    tabs.some((t) => t.panes.some(livePane) || (t.kind === "ssh" && tabStatus(t) === "connected")),
+    pendingWork(conns),
+  );
+}
+
+async function confirmLive(hasLive: boolean, work = 0): Promise<boolean> {
+  if (!work && (!settings.confirmCloseTab || !hasLive)) return true;
   try {
-    return await askDialog(tr("tabs.confirmCloseBody"), {
+    return await askDialog(work ? tr("tabs.confirmCloseWorkBody", { count: work }) : tr("tabs.confirmCloseBody"), {
       title: tr("tabs.confirmCloseTitle"),
       kind: "warning",
     });
   } catch {
     return true;
   }
+}
+
+/** Window close / tray Quit: asks like closing every tab, then quits */
+export async function requestQuit(): Promise<void> {
+  if (await confirmCloseTabs(app.tabs)) await api.appQuit().catch((e) => toast(errorText(e), "error"));
 }
 
 export function closeTab(id: string): void {
@@ -1693,6 +1727,10 @@ function flushSession(): void {
   pendingSave = null;
 }
 addEventListener("beforeunload", flushSession);
+// Until the listener is up the backend quits without asking: a frontend that failed to load never blocks closing.
+onQuitRequested(() => void requestQuit())
+  .then(() => api.setQuitConfirm(true))
+  .catch((e) => console.error("Failed to set up quit confirmation", e));
 
 $effect.root(() => {
   $effect(() => {
