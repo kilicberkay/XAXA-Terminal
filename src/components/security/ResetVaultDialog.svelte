@@ -8,12 +8,12 @@
   let { open = $bindable(false) }: { open?: boolean } = $props();
 
   const uid = $props.id();
-  // Onay sözcüğü dile göre (tr: SIFIRLA)
+  // Confirmation word depends on the language (tr: SIFIRLA)
   const word = $derived(t("security.resetWord"));
   let typed = $state("");
   let busy = $state(false);
   let error = $state("");
-  // Küçük harfle yazılan da kabul ("sıfırla" Türkçe büyük harfe çevrilince aynı)
+  // Lowercase input is accepted too ("sıfırla" upper-cases to the same word in Turkish)
   const ok = $derived(typed.trim().toLocaleUpperCase(locale()) === word.toLocaleUpperCase(locale()));
 
   async function submit(e: SubmitEvent): Promise<void> {

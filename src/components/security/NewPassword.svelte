@@ -16,7 +16,7 @@
     label?: string;
     value?: string;
     confirm?: string;
-    /** Gönderim denendiyse hatalar gösterilir */
+    /** Show errors once submission was attempted */
     tried?: boolean;
     autofocus?: boolean;
     disabled?: boolean;

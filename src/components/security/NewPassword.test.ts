@@ -3,8 +3,8 @@ import { describe, expect, it } from "vitest";
 import { expectAccessibleNames } from "../test-utils";
 import NewPassword from "./NewPassword.svelte";
 
-const pw = () => screen.getByLabelText("Ana parola") as HTMLInputElement;
-const confirm = () => screen.getByLabelText("Parolayı tekrarla") as HTMLInputElement;
+const pw = () => screen.getByLabelText("Master password") as HTMLInputElement;
+const confirm = () => screen.getByLabelText("Repeat password") as HTMLInputElement;
 const strength = () => document.getElementById("n-strength")?.textContent?.replace(/\s+/g, " ").trim();
 
 async function type(el: HTMLInputElement, v: string): Promise<void> {
@@ -12,56 +12,56 @@ async function type(el: HTMLInputElement, v: string): Promise<void> {
 }
 
 describe("NewPassword", () => {
-  it("boşken kuralı anlatır; parola alanı güç metniyle açıklanır", () => {
+  it("explains the rule when empty; the password field is described by the strength text", () => {
     render(NewPassword, { id: "n" });
-    expect(strength()).toBe("En az 10 karakter. Uzun bir cümle veya karışık karakterler kullanın.");
+    expect(strength()).toBe("At least 10 characters. Use a long phrase or a mix of characters.");
     expect(pw().getAttribute("aria-describedby")).toBe("n-strength");
     expect(pw().autocomplete).toBe("new-password");
     expect(confirm().autocomplete).toBe("new-password");
   });
 
   it.each([
-    ["kısa", "Güç: Çok kısa"],
-    ["abcdefghij", "Güç: Zayıf — daha uzun bir parola veya büyük harf, rakam ve sembol ekleyin."],
-    ["abcdefghijkl", "Güç: Orta — daha uzun bir parola veya büyük harf, rakam ve sembol ekleyin."],
-    ["Abcdefgh1jkl", "Güç: İyi"],
-    ["Çok-Güçlü-Parola-2026!", "Güç: Güçlü"],
-  ])("güç göstergesi: %s → %s", async (value, text) => {
+    ["short", "Strength: Too short"],
+    ["abcdefghij", "Strength: Weak — use a longer password or add uppercase letters, digits and symbols."],
+    ["abcdefghijkl", "Strength: Fair — use a longer password or add uppercase letters, digits and symbols."],
+    ["Abcdefgh1jkl", "Strength: Good"],
+    ["Very-Strong-Passphrase-2026!", "Strength: Strong"],
+  ])("strength meter: %s → %s", async (value, text) => {
     render(NewPassword, { id: "n" });
     await type(pw(), value);
     expect(strength()).toBe(text);
   });
 
-  it("gönderim denenmeden hata gösterilmez", async () => {
+  it("no errors shown before a submit attempt", async () => {
     render(NewPassword, { id: "n" });
-    await type(pw(), "kısa");
-    await type(confirm(), "farklı");
+    await type(pw(), "short");
+    await type(confirm(), "different");
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
-  it("denendiyse kısa parola ve eşleşmeme hataları ilgili alanlarda gösterilir", async () => {
-    render(NewPassword, { id: "n", tried: true, value: "kısa", confirm: "farklı" });
+  it("after an attempt, short password and mismatch errors show on their fields", async () => {
+    render(NewPassword, { id: "n", tried: true, value: "short", confirm: "different" });
     const alerts = screen.getAllByRole("alert").map((a) => a.textContent);
-    expect(alerts).toEqual(["En az 10 karakter olmalı", "Parolalar eşleşmiyor"]);
+    expect(alerts).toEqual(["Must be at least 10 characters", "Passwords do not match"]);
     expect(pw().getAttribute("aria-invalid")).toBe("true");
     expect(confirm().getAttribute("aria-invalid")).toBe("true");
     expect(pw().getAttribute("aria-describedby")).toBe("n-pw-err n-strength");
   });
 
-  it("denendiyse ve geçerliyse hata yok; düzeltilince hata kaybolur", async () => {
+  it("no error after an attempt when valid; the error disappears once fixed", async () => {
     render(NewPassword, { id: "n", tried: true, value: "Abcdefgh1jkl", confirm: "Abcdefgh1jk" });
-    expect(screen.getAllByRole("alert").map((a) => a.textContent)).toEqual(["Parolalar eşleşmiyor"]);
+    expect(screen.getAllByRole("alert").map((a) => a.textContent)).toEqual(["Passwords do not match"]);
     await type(confirm(), "Abcdefgh1jkl");
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
-  it("etiket özelleştirilebilir ve devre dışı bırakılabilir", () => {
-    render(NewPassword, { id: "n", label: "Yeni ana parola", disabled: true });
-    expect((screen.getByLabelText("Yeni ana parola") as HTMLInputElement).disabled).toBe(true);
+  it("label can be customized and the field disabled", () => {
+    render(NewPassword, { id: "n", label: "New master password", disabled: true });
+    expect((screen.getByLabelText("New master password") as HTMLInputElement).disabled).toBe(true);
     expect(confirm().disabled).toBe(true);
   });
 
-  it("erişilebilir adlar", () => {
+  it("accessible names", () => {
     const { container } = render(NewPassword, { id: "n", tried: true, value: "x", confirm: "y" });
     expectAccessibleNames(container);
   });

@@ -8,7 +8,7 @@
   let { open = $bindable(false) }: { open?: boolean } = $props();
 
   let hosts = $state<KnownHost[]>([]);
-  // Hash'lenmiş kayıtlarda Rust "err.knownHosts.hashed" anahtarı döner; kimlik olarak ham değer kalır, gösterimde çevrilir
+  // For hashed entries Rust returns the "err.knownHosts.hashed" key; the raw value stays as the id and is translated for display
   const hostName = (host: string): string => errorText(host);
   let loading = $state(false);
   let loadError = $state("");

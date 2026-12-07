@@ -28,7 +28,7 @@
   let resetOpen = $state(false);
   let knownHostsOpen = $state(false);
   let path = $state("");
-  // change: current = mevcut ana parola; import: current = dosya parolası
+  // change: current = current master password; import: current = file password
   let current = $state("");
   let next = $state("");
   let confirm = $state("");
@@ -133,7 +133,7 @@
     if (action !== "export" && !current) return;
     if (action !== "import" && (errs.password || errs.confirm)) return;
     const [a, cur, nw] = [action, current, next];
-    clear(); // parolalar istek gönderilir gönderilmez durumdan silinir
+    clear(); // passwords are cleared from state as soon as the request is sent
     busy = true;
     try {
       if (a === "change") {
