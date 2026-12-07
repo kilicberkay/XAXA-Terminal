@@ -456,9 +456,7 @@
             class="flex min-h-0 min-w-0 {(tab.zoomed && tab.zoomed !== pane.id) || i >= capacity(tab.layout) ? 'hidden' : ''}"
             style:grid-row={tab.layout.main && i === 0 && !tab.zoomed ? "1 / -1" : null}
           >
-            {#key pane.key}
-              <TerminalPane {tab} {pane} />
-            {/key}
+            <TerminalPane {tab} {pane} />
           </div>
         {/each}
         {#each { length: emptyCells }, i (i)}

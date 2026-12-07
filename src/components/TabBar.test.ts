@@ -151,11 +151,14 @@ describe("TabBar — kapatma", () => {
     expect(app.activeId).toBeNull();
   });
 
-  it("etkin olmayan sekmeyi kapatmak etkin sekmeyi değiştirmez", async () => {
+  it("etkin olmayan sekmeyi kapatmak etkin sekmeyi değiştirmez; terminal odağı geri istenir", async () => {
     app.activeId = "t3";
     render(TabBar);
+    const seq = app.focusSeq;
     await fireEvent.click(screen.getByRole("button", { name: "Sekmeyi kapat: bash" }));
+    await flush();
     expect(app.activeId).toBe("t3");
+    expect(app.focusSeq).toBe(seq + 1);
   });
 
   it("bağlantıyı kullanan son sekme kapanınca SSH bağlantısı kesilir", async () => {
@@ -343,6 +346,48 @@ describe("TabBar — sekme menüsü", () => {
     await fireEvent.click(screen.getByRole("menuitem", { name: "Yeniden bağlan" }));
     await flush();
     expect(ipc.called("ssh_connect")).toBe(true);
+  });
+});
+
+describe("TabBar — taşma ve yeniden adlandırma isteği", () => {
+  it("sekmeler sığmazsa Tüm sekmeler listesi çıkar; seçilen sekme etkinleşir", async () => {
+    const observers: (() => void)[] = [];
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(cb: () => void) {
+          observers.push(cb);
+        }
+        observe() {}
+        disconnect() {}
+      },
+    );
+    try {
+      render(TabBar);
+      await flush();
+      expect(screen.queryByRole("button", { name: "Tüm sekmeler" })).toBeNull();
+      const strip = tabGroup("bash").parentElement!;
+      Object.defineProperty(strip, "scrollWidth", { configurable: true, value: 900 });
+      Object.defineProperty(strip, "clientWidth", { configurable: true, value: 300 });
+      observers.forEach((cb) => cb());
+      await flush();
+      await fireEvent.click(screen.getByRole("button", { name: "Tüm sekmeler" }));
+      const items = screen.getAllByRole("menuitem").map((m) => m.textContent?.trim());
+      expect(items).toEqual(["bash ✓", "web-1", "SFTP: web-1"]);
+      await fireEvent.click(screen.getByRole("menuitem", { name: "SFTP: web-1" }));
+      expect(app.activeId).toBe("t3");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("app.renameId (komut paleti) sekmenin ad alanını açar", async () => {
+    render(TabBar);
+    app.renameId = "t2";
+    await flush();
+    const input = screen.getByRole("textbox", { name: "Sekmeyi yeniden adlandır" }) as HTMLInputElement;
+    expect(input.value).toBe("web-1");
+    expect(app.renameId).toBeNull();
   });
 });
 

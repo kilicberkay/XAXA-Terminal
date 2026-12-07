@@ -117,5 +117,19 @@
   "settings.macOptionIsMeta": "将 Option 键用作 Meta 键",
   "settings.macOptionIsMetaHelp": "在 macOS 上使用 Option 键发送 Alt/Meta 序列。",
   "settings.autoDownloadUpdates": "后台自动下载更新",
-  "settings.autoDownloadUpdatesHelp": "静默下载并验证签名更新，以便立即安装。"
+  "settings.autoDownloadUpdatesHelp": "静默下载并验证签名更新，以便立即安装。",
+  "settings.ctrlCopyPaste": "使用 Ctrl+C / Ctrl+V 复制和粘贴",
+  "settings.ctrlCopyPasteHelp": "有选中内容时 Ctrl+C 复制，否则向 shell 发送中断 (^C)；Ctrl+V 粘贴。",
+  "settings.wheel": "滚轮",
+  "settings.shortcutsEditable": "应用快捷键",
+  "settings.shortcutsEditableHelp": "点击快捷键并按下新的按键（需包含 Ctrl；Esc 取消）。",
+  "settings.shortcutRecord": "请按键…",
+  "settings.shortcutReset": "恢复默认",
+  "settings.shortcutConflict": "{keys} 已被占用：{action}",
+  "settings.shortcutFixed": "内置快捷键",
+  "settings.shortcutNextTab": "下一个标签页",
+  "settings.shortcutPrevTab": "上一个标签页",
+  "settings.shortcutFontBigger": "增大字号",
+  "settings.shortcutFontSmaller": "减小字号",
+  "settings.shortcutFontReset": "重置字号"
 }
