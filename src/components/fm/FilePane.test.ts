@@ -811,6 +811,25 @@ describe("FilePane: create folder / rename / delete", () => {
     expect(screen.getByRole("alert").textContent).toBe("Invalid name.");
     expect(ipc.called("fs_mkdir")).toBe(false);
   });
+
+  it("a local Windows pane compares names case-insensitively; an item may still change the case of its own name", async () => {
+    const win = (name: string): FileEntry => ({ name, path: `C:\\h\\${name}`, kind: "file", size: 0, mtime: null, perms: null });
+    const ipc = mockApi({ fs_home: () => "C:\\h", fs_list: () => [win("notes.txt"), win("todo.txt")], fs_rename: () => {} });
+    render(FilePane, { side: "local", connId: "c1" });
+    await flush();
+    await fireEvent.click(row("todo.txt"));
+    await key("F2");
+    await fireEvent.input(inlineBox()!, { target: { value: "Notes.TXT" } });
+    await fireEvent.keyDown(inlineBox()!, { key: "Enter" });
+    await flush();
+    expect(toastMessages()).toEqual(["An item with this name already exists."]);
+    expect(ipc.called("fs_rename")).toBe(false);
+
+    await fireEvent.input(inlineBox()!, { target: { value: "TODO.txt" } });
+    await fireEvent.keyDown(inlineBox()!, { key: "Enter" });
+    await flush();
+    expect(ipc.argsOf("fs_rename")).toEqual([{ from: "C:\\h\\todo.txt", to: "C:\\h\\TODO.txt" }]);
+  });
 });
 
 describe("FilePane: context menu", () => {
@@ -1099,6 +1118,22 @@ describe("FilePane: dragging", () => {
     await dragRow("a.txt", (row("docs") as HTMLTableRowElement).cells[0]);
     expect(ipc.argsOf("sftp_rename")).toEqual([{ connId: "c1", from: "/home/u/a.txt", to: "/home/u/docs/a.txt" }]);
     expect(toastMessages()).toEqual(["b.log already exists in the target folder; skipped."]);
+  });
+
+  it("moving into a local Windows folder skips names that differ only in case", async () => {
+    const win = (dir: string, name: string, kind: Kind): FileEntry => ({ name, path: `${dir}\\${name}`, kind, size: 0, mtime: null, perms: null });
+    const ipc = mockApi({
+      fs_home: () => "C:\\h",
+      fs_list: (a) => (a.path === "C:\\h" ? [win("C:\\h", "d", "dir"), win("C:\\h", "README", "file"), win("C:\\h", "x.txt", "file")] : [win("C:\\h\\d", "Readme", "file")]),
+      fs_rename: () => {},
+    });
+    render(FilePane, { side: "local", connId: "c1" });
+    await flush();
+    await fireEvent.click(row("README"));
+    await fireEvent.click(row("x.txt"), { ctrlKey: true });
+    await dragRow("README", (row("d") as HTMLTableRowElement).cells[0]);
+    expect(ipc.argsOf("fs_rename")).toEqual([{ from: "C:\\h\\x.txt", to: "C:\\h\\d\\x.txt" }]);
+    expect(toastMessages()).toEqual(["README already exists in the target folder; skipped."]);
   });
 
   it("a folder dropped on itself is not moved", async () => {

@@ -189,5 +189,6 @@
   "err.vault.unknownFormat": "Dosya biçimi tanınmıyor veya bu sürümle uyumsuz",
   "err.vault.write": "Kasa yazılamadı: {error}",
   "err.vault.wrongFilePassword": "Dosya parolası yanlış veya dosya bozuk",
-  "err.vault.wrongPassword": "Ana parola yanlış"
+  "err.vault.wrongPassword": "Ana parola yanlış",
+  "err.fs.exists": "Bu adda bir öğe zaten var"
 }

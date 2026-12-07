@@ -189,5 +189,6 @@
   "err.vault.unknownFormat": "Format de fichier non reconnu ou incompatible avec cette version",
   "err.vault.write": "Impossible d’écrire le coffre : {error}",
   "err.vault.wrongFilePassword": "Mot de passe du fichier incorrect ou fichier corrompu",
-  "err.vault.wrongPassword": "Mot de passe principal incorrect"
+  "err.vault.wrongPassword": "Mot de passe principal incorrect",
+  "err.fs.exists": "Un élément portant ce nom existe déjà"
 }

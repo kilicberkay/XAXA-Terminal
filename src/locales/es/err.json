@@ -189,5 +189,6 @@
   "err.vault.unknownFormat": "Formato de archivo no reconocido o incompatible con esta versión",
   "err.vault.write": "No se pudo escribir la bóveda: {error}",
   "err.vault.wrongFilePassword": "Contraseña del archivo incorrecta o archivo dañado",
-  "err.vault.wrongPassword": "Contraseña maestra incorrecta"
+  "err.vault.wrongPassword": "Contraseña maestra incorrecta",
+  "err.fs.exists": "Ya existe un elemento con este nombre"
 }

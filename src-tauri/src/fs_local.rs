@@ -109,7 +109,31 @@ pub fn fs_rename(from: String, to: String) -> CmdResult<()> {
     if is_root(src) || is_root(dst) {
         return Err("err.fs.invalidPath".into());
     }
+    // std::fs::rename replaces an existing target (on Windows also a file whose name differs only in case).
+    // shortcut: check-then-rename is not atomic; a target created in between is still replaced.
+    if std::fs::symlink_metadata(dst).is_ok() && !same_entry(src, dst) {
+        return Err("err.fs.exists".into());
+    }
     std::fs::rename(src, dst).map_err(|e| crate::err!("err.fs.write", error = e))
+}
+
+/// Both paths name the same entry, e.g. a case-only rename on a case-insensitive file system.
+#[cfg(unix)]
+fn same_entry(a: &Path, b: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    match (std::fs::symlink_metadata(a), std::fs::symlink_metadata(b)) {
+        (Ok(x), Ok(y)) => x.dev() == y.dev() && x.ino() == y.ino(),
+        _ => false,
+    }
+}
+
+/// Both paths name the same entry: same folder, names equal ignoring case, and they resolve to the same file.
+#[cfg(not(unix))]
+fn same_entry(a: &Path, b: &Path) -> bool {
+    let folded = |p: &Path| p.file_name().map(|n| n.to_string_lossy().to_lowercase());
+    a.parent() == b.parent()
+        && folded(a) == folded(b)
+        && matches!((std::fs::canonicalize(a), std::fs::canonicalize(b)), (Ok(x), Ok(y)) if x == y)
 }
 
 pub fn fs_remove(path: String, recursive: bool) -> CmdResult<()> {
@@ -669,6 +693,22 @@ mod tests {
         let renamed = sub.join("new.txt");
         fs_rename(file.display().to_string(), renamed.display().to_string()).unwrap();
         assert!(!file.exists() && renamed.is_file());
+
+        // Rename never replaces another existing item
+        let other = sub.join("other.txt");
+        fs_write_text(other.display().to_string(), "keep".into()).unwrap();
+        assert_eq!(
+            fs_rename(renamed.display().to_string(), other.display().to_string()),
+            Err("err.fs.exists".into())
+        );
+        assert_eq!(fs_read_text(other.display().to_string()).unwrap(), "keep");
+        assert_eq!(
+            fs_read_text(renamed.display().to_string()).unwrap(),
+            "hello"
+        );
+        // Renaming an entry onto itself (what a case-only rename is on a case-insensitive file system) is allowed
+        fs_rename(renamed.display().to_string(), renamed.display().to_string()).unwrap();
+        assert!(renamed.is_file());
 
         fs_remove(sub.display().to_string(), true).unwrap();
         assert!(!sub.exists());

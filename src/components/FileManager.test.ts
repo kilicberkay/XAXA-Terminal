@@ -500,6 +500,20 @@ describe("FileManager: overwrite prompt", () => {
     expect(xfer(ipc, "sftp_upload")).toEqual([{ connId: "c1", localPath: "/home/me/a.txt", remotePath: "/srv/a.txt" }]);
   });
 
+  it("a download into a local Windows folder asks when names differ only in case; the server side stays case-sensitive", async () => {
+    local["C:\\Users\\me"].push(ent("C:\\Users\\me\\B.TXT"), ent("C:\\Users\\me\\C.TXT"));
+    const { ipc } = await setup({}, {}, "C:\\Users\\me");
+    await dragTo("Remote", ["b.txt"], "Local");
+    expect(ow().textContent).toContain("b.txt already exists in the target folder.");
+    await fireEvent.click(screen.getByRole("button", { name: "Skip" }));
+    await flush();
+    expect(ipc.called("sftp_download")).toBe(false);
+
+    await dragTo("Local", ["C.TXT"], "Remote");
+    expect(screen.queryByRole("dialog", { name: "File already exists" })).toBeNull();
+    expect(xfer(ipc, "sftp_upload")).toEqual([{ connId: "c1", localPath: "C:\\Users\\me\\C.TXT", remotePath: "/srv/C.TXT" }]);
+  });
+
   it("asks for each conflict; 'Apply to remaining conflicts' applies to the rest without asking", async () => {
     const { ipc } = await setup();
     await dragTo("Local", ["a.txt", "c.txt"], "Remote");

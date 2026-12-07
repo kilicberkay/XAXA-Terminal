@@ -189,5 +189,6 @@
   "err.vault.unknownFormat": "Format berkas tidak dikenali atau tidak kompatibel dengan versi ini",
   "err.vault.write": "Tidak dapat menulis brankas: {error}",
   "err.vault.wrongFilePassword": "Kata sandi berkas salah atau berkas rusak",
-  "err.vault.wrongPassword": "Kata sandi utama salah"
+  "err.vault.wrongPassword": "Kata sandi utama salah",
+  "err.fs.exists": "Item dengan nama ini sudah ada"
 }

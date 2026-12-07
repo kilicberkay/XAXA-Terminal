@@ -189,5 +189,6 @@
   "err.vault.unknownFormat": "文件格式无法识别，或与当前版本不兼容",
   "err.vault.write": "无法写入保管库：{error}",
   "err.vault.wrongFilePassword": "文件密码错误，或文件已损坏",
-  "err.vault.wrongPassword": "主密码错误"
+  "err.vault.wrongPassword": "主密码错误",
+  "err.fs.exists": "已存在同名项目"
 }
