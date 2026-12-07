@@ -1138,7 +1138,7 @@ describe("term-exit", () => {
 describe("hızlı bağlantı", () => {
   it.each([
     ["root@example.com", "root", "example.com", 22],
-    ["  admin@10.0.0.1:2222 ", "admin", "10.0.0.1", 2222],
+    ["  admin@192.0.2.1:2222 ", "admin", "192.0.2.1", 2222],
     ["u@[::1]:2200", "u", "::1", 2200],
     ["u@[fe80::1]", "u", "fe80::1", 22],
     ["u@h:65535", "u", "h", 65535],
