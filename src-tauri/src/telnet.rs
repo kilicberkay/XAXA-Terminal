@@ -334,7 +334,13 @@ async fn telnet_writer(
                 }
             }
             res = resize_rx.changed() => {
-                let dims = if res.is_ok() { *resize_rx.borrow_and_update() } else { None };
+                // The handle (resize sender) is gone: the terminal no longer exists. Without this the
+                // always-ready Err would spin the loop, since this task keeps its own close_tx alive.
+                if res.is_err() {
+                    let _ = writer.shutdown().await;
+                    break;
+                }
+                let dims = *resize_rx.borrow_and_update();
                 if let Some((cols, rows)) = dims {
                     let pkt = encode_naws(cols, rows);
                     if !write_or_close(&mut writer, &pkt, &mut close_rx).await {
@@ -806,5 +812,29 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(term.write(b"after").unwrap_err(), "err.term.closed");
+    }
+
+    // multi_thread: before the fix the writer never yields, so a single-thread timeout could not fire.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn writer_exits_when_handle_dropped_without_close() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let stream = TcpStream::connect(listener.local_addr().unwrap())
+            .await
+            .unwrap();
+        let (term, parts) = prepare_session(stream, 80, 24);
+        let _ctrl_tx = parts.ctrl_tx; // the reader would still hold it
+        let writer = tokio::spawn(telnet_writer(
+            parts.write_half,
+            parts.data_rx,
+            parts.ctrl_rx,
+            parts.resize_rx,
+            parts.close_tx,
+            parts.close_rx,
+        ));
+        drop(term);
+        tokio::time::timeout(Duration::from_secs(3), writer)
+            .await
+            .unwrap()
+            .unwrap();
     }
 }
