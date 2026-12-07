@@ -1917,7 +1917,7 @@ export async function connectSsh(base: ConnectRequest, target: string, owner?: s
         case "authFailed": {
           const hop: Hop = res.hop;
           // Kayıtsız hızlı bağlantı: agent reddedince parolaya düşülür; sekme isteği de parolaya geçer (yeniden bağlanma/kaydetme)
-          const agentFallback =
+          const agentFallback: boolean =
             res.status === "authFailed" && hop === "target" && auths.target === "agent" && !base.profileId && !interactive;
           if (agentFallback) base.auth = auths.target = "password";
           else if (res.status === "needSecret") kinds[hop] = res.kind;

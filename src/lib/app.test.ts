@@ -1177,7 +1177,7 @@ describe("hızlı bağlantı", () => {
     expect(a.prompt.current).toMatchObject({ type: "secret", kind: "password", hop: "target", error: null });
     a.answer(a.prompt.current!, { secret: "pw", save: false });
     await settle();
-    expect(a.io.of("ssh_connect").map((x) => [x.req.auth, x.req.secret])).toEqual([
+    expect(a.io.of("ssh_connect").map((x) => x.req as { auth: string; secret: string | null }).map((r) => [r.auth, r.secret])).toEqual([
       ["agent", null],
       ["password", "pw"],
     ]);

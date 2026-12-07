@@ -49,5 +49,7 @@
   "sshImport.jumpNotImported": "ProxyJump ({jump}) tidak diimpor: tidak ada sesi yang cocok",
   "sshImport.jumpFirstHop": "ProxyJump multi-hop tidak didukung: hanya lompatan pertama ({jump}) yang dipakai",
   "sshImport.secretFailed": "Sesi disimpan, tetapi kata sandinya gagal disimpan: {error}",
-  "sshImport.secretsFailed": "Kata sandi gagal disimpan untuk {count} sesi. Masukkan di editor sesi."
+  "sshImport.secretsFailed": {
+    "other": "Kata sandi gagal disimpan untuk {count} sesi. Masukkan di editor sesi."
+  }
 }

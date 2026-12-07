@@ -49,5 +49,7 @@
   "sshImport.jumpNotImported": "ProxyJump ({jump}) içe aktarılmadı: eşleşen oturum yok",
   "sshImport.jumpFirstHop": "Çoklu ProxyJump desteklenmiyor: yalnızca ilk atlama ({jump}) kullanılır",
   "sshImport.secretFailed": "Oturum kaydedildi ama parola kaydedilemedi: {error}",
-  "sshImport.secretsFailed": "Parola kaydedilemedi: {count} oturum. Parolayı oturum düzenleyiciden girin."
+  "sshImport.secretsFailed": {
+    "other": "Parola kaydedilemedi: {count} oturum. Parolayı oturum düzenleyiciden girin."
+  }
 }

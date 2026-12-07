@@ -58,5 +58,7 @@
   "sshImport.jumpNotImported": "ProxyJump ({jump}) не импортирован: нет подходящего сеанса",
   "sshImport.jumpFirstHop": "Многошаговый ProxyJump не поддерживается: используется только первый переход ({jump})",
   "sshImport.secretFailed": "Сеанс сохранён, но пароль сохранить не удалось: {error}",
-  "sshImport.secretsFailed": "Не удалось сохранить пароль (сеансов: {count}). Введите его в редакторе сеанса."
+  "sshImport.secretsFailed": {
+    "other": "Не удалось сохранить пароль (сеансов: {count}). Введите его в редакторе сеанса."
+  }
 }
