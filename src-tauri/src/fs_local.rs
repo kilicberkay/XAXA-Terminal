@@ -117,9 +117,24 @@ pub fn fs_rename(from: String, to: String) -> CmdResult<()> {
     std::fs::rename(src, dst).map_err(|e| crate::err!("err.fs.write", error = e))
 }
 
-/// Both paths name the same entry, e.g. a case-only rename on a case-insensitive file system.
-#[cfg(unix)]
+/// `b` is only another spelling of the existing entry `a` (a case-only rename on a case-insensitive file system):
+/// same folder, same file (links not followed) and no entry spelled exactly like `b`. Hard links and entries in a
+/// case-sensitive folder are separate entries, so renaming onto them would silently do nothing or replace them.
 fn same_entry(a: &Path, b: &Path) -> bool {
+    let (Some(parent), Some(name)) = (b.parent(), b.file_name()) else {
+        return false;
+    };
+    if a.parent() != Some(parent) || !same_file(a, b) {
+        return false;
+    }
+    a.file_name() == Some(name)
+        || std::fs::read_dir(parent)
+            // An unreadable entry might be `b` itself: fail closed.
+            .is_ok_and(|mut rd| !rd.any(|e| e.map_or(true, |e| e.file_name() == name)))
+}
+
+#[cfg(unix)]
+fn same_file(a: &Path, b: &Path) -> bool {
     use std::os::unix::fs::MetadataExt;
     match (std::fs::symlink_metadata(a), std::fs::symlink_metadata(b)) {
         (Ok(x), Ok(y)) => x.dev() == y.dev() && x.ino() == y.ino(),
@@ -127,13 +142,39 @@ fn same_entry(a: &Path, b: &Path) -> bool {
     }
 }
 
-/// Both paths name the same entry: same folder, names equal ignoring case, and they resolve to the same file.
-#[cfg(not(unix))]
-fn same_entry(a: &Path, b: &Path) -> bool {
-    let folded = |p: &Path| p.file_name().map(|n| n.to_string_lossy().to_lowercase());
-    a.parent() == b.parent()
-        && folded(a) == folded(b)
-        && matches!((std::fs::canonicalize(a), std::fs::canonicalize(b)), (Ok(x), Ok(y)) if x == y)
+#[cfg(windows)]
+fn same_file(a: &Path, b: &Path) -> bool {
+    let (Some(x), Some(y)) = (file_id(a), file_id(b)) else {
+        return false;
+    };
+    x == y
+}
+
+/// Volume serial and file index of the entry itself (a symlink/junction is not followed, a broken one works too).
+#[cfg(windows)]
+fn file_id(p: &Path) -> Option<[u32; 3]> {
+    use std::os::windows::{fs::OpenOptionsExt, io::AsRawHandle};
+    const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+    const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+    // kernel32 is always linked on Windows: no extra crate is needed for this one call.
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetFileInformationByHandle(file: *mut std::ffi::c_void, info: *mut [u32; 13]) -> i32;
+    }
+    // Same open as std's symlink_metadata: no access rights needed, folders need backup semantics.
+    let file = std::fs::OpenOptions::new()
+        .access_mode(0)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS)
+        .open(p)
+        .ok()?;
+    // BY_HANDLE_FILE_INFORMATION is 13 DWORDs: attributes, 3 FILETIMEs (2 DWORDs each), volume serial,
+    // size high/low, link count, file index high/low.
+    let mut info = [0u32; 13];
+    // SAFETY: the handle is open for the call; `info` is a writable buffer of the struct's size and layout.
+    if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) } == 0 {
+        return None;
+    }
+    Some([info[7], info[11], info[12]])
 }
 
 pub fn fs_remove(path: String, recursive: bool) -> CmdResult<()> {
@@ -250,11 +291,26 @@ fn trash_command(paths: &[&Path]) -> std::process::Command {
 pub fn fs_copy(from: String, to: String) -> CmdResult<()> {
     let src = require_abs(&from)?;
     let dst = require_abs(&to)?;
-    if is_root(src) || is_root(dst) || dst.starts_with(src) {
+    if is_root(src) || is_root(dst) || is_inside(dst, src) {
         return Err("err.fs.invalidPath".into());
     }
     let meta = std::fs::metadata(src).map_err(|e| crate::err!("err.fs.read", error = e))?;
     copy_tree(src, dst, &meta).map_err(|e| crate::err!("err.fs.write", error = e))
+}
+
+/// `dst` (not created yet) is `src` or lies under it, also through symlinks or another letter case:
+/// copying a folder into itself would recurse forever.
+fn is_inside(dst: &Path, src: &Path) -> bool {
+    let real = |p: &Path| std::fs::canonicalize(p).ok();
+    let real_dst = dst
+        .parent()
+        .and_then(real)
+        .zip(dst.file_name())
+        .map(|(p, n)| p.join(n));
+    match (real(src), real_dst) {
+        (Some(s), Some(d)) => d.starts_with(s),
+        _ => dst.starts_with(src),
+    }
 }
 
 fn copy_tree(src: &Path, dst: &Path, meta: &std::fs::Metadata) -> std::io::Result<()> {
@@ -710,6 +766,31 @@ mod tests {
         fs_rename(renamed.display().to_string(), renamed.display().to_string()).unwrap();
         assert!(renamed.is_file());
 
+        // A hard link is another entry of the same file: renaming onto it must not be a silent no-op,
+        // nor may a differently-cased hard link (case-sensitive file system) count as a case-only rename.
+        for name in ["hard.txt", "NEW.txt"] {
+            let link = sub.join(name);
+            if let Err(e) = std::fs::hard_link(&renamed, &link) {
+                // Case-insensitive file system: "NEW.txt" already is `renamed`, a case-only rename is allowed.
+                assert_eq!(
+                    (name, e.kind()),
+                    ("NEW.txt", std::io::ErrorKind::AlreadyExists)
+                );
+                let s = |p: &Path| p.display().to_string();
+                fs_rename(s(&renamed), s(&link)).unwrap();
+                assert_eq!(names(&list(&sub)), ["NEW.txt", "other.txt"]);
+                fs_rename(s(&link), s(&renamed)).unwrap();
+                assert_eq!(names(&list(&sub)), ["new.txt", "other.txt"]);
+                continue;
+            }
+            assert_eq!(
+                fs_rename(renamed.display().to_string(), link.display().to_string()),
+                Err("err.fs.exists".into())
+            );
+            assert!(renamed.is_file() && link.is_file());
+            std::fs::remove_file(&link).unwrap();
+        }
+
         fs_remove(sub.display().to_string(), true).unwrap();
         assert!(!sub.exists());
 
@@ -773,6 +854,22 @@ mod tests {
             Err("err.fs.invalidPath".into())
         );
         assert!(!src.join("sub").join("inner").exists());
+
+        // Also through a symlink to the source (it would otherwise recurse until the path is too long).
+        #[cfg(unix)]
+        {
+            let link = d.path().join("link");
+            std::os::unix::fs::symlink(&src, &link).unwrap();
+            assert_eq!(
+                fs_copy(s(&src), s(&link.join("sub").join("inner"))),
+                Err("err.fs.invalidPath".into())
+            );
+            assert_eq!(
+                fs_copy(s(&link), s(&src.join("inner"))),
+                Err("err.fs.invalidPath".into())
+            );
+            assert!(!src.join("sub").join("inner").exists() && !src.join("inner").exists());
+        }
     }
 
     #[test]
