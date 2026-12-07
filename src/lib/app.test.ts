@@ -646,6 +646,45 @@ describe("bölmeler", () => {
     expect(a.app.tabs).toEqual([]);
   });
 
+  it("requestClosePane: ayar açıksa yalnızca canlı bölmede sorar; son bölmede sekme onayıyla kapanır; kapatmalar odak ister", async () => {
+    a.openLocal(null);
+    const t = tab();
+    a.splitPane(t);
+    a.splitPane(t);
+    const [p1, p2, p3] = t.panes;
+    a.setPaneTerm(p1, "t1");
+    a.setPaneTerm(p2, "t2");
+    a.markExited(p2, 0);
+    let answer = false;
+    a.io.handlers["plugin:dialog|message"] = () => (answer ? "Yes" : "No");
+    const seq = a.app.focusSeq;
+
+    // Ayar kapalı: sorulmaz
+    a.settings.confirmCloseTab = false;
+    await a.requestClosePane(t, p3.id);
+    expect(t.panes).toHaveLength(2);
+    expect(a.app.focusSeq).toBe(seq + 1);
+
+    a.settings.confirmCloseTab = true;
+    await a.requestClosePane(t, p2.id); // sonlanmış: sormadan kapanır
+    expect(a.io.of("plugin:dialog|message")).toHaveLength(0);
+    expect(t.panes.map((p) => p.id)).toEqual([p1.id]);
+
+    a.splitPane(t);
+    await a.requestClosePane(t, p1.id); // canlı: sorar, reddedilince kalır
+    expect(a.io.of("plugin:dialog|message")).toHaveLength(1);
+    expect(t.panes).toHaveLength(2);
+    answer = true;
+    await a.requestClosePane(t, p1.id);
+    expect(t.panes).toHaveLength(1);
+
+    a.setPaneTerm(t.panes[0], "t9");
+    await a.requestClosePane(t, t.panes[0].id); // son bölme: sekme onayı
+    expect(a.io.of("plugin:dialog|message")).toHaveLength(3);
+    expect(a.app.tabs).toEqual([]);
+    a.settings.confirmCloseTab = false;
+  });
+
   it("restartPane: yerel bölme yeniden kurulur", () => {
     a.openLocal(null);
     const p = tab().panes[0];

@@ -11,5 +11,6 @@
   "palette.actions": "Actions",
   "palette.toggleMultiExec": "Toggle Multi-exec",
   "palette.on": "On",
-  "palette.off": "Off"
+  "palette.off": "Off",
+  "palette.clearTerminal": "Clear terminal"
 }

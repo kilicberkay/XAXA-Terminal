@@ -11,5 +11,6 @@
   "palette.actions": "الإجراءات",
   "palette.toggleMultiExec": "تبديل التنفيذ المتعدد",
   "palette.on": "مفعّل",
-  "palette.off": "معطّل"
+  "palette.off": "معطّل",
+  "palette.clearTerminal": "مسح الطرفية"
 }

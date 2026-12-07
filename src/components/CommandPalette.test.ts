@@ -2,7 +2,7 @@ import { fireEvent, render } from "@testing-library/svelte";
 import { ask } from "@tauri-apps/plugin-dialog";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Profile } from "../lib/api";
-import { app, openLocal } from "../lib/app.svelte";
+import { app, openLocal, paneActions } from "../lib/app.svelte";
 import { settings } from "../lib/settings.svelte";
 import CommandPalette from "./CommandPalette.svelte";
 import { clearMocks, expectAccessibleNames, flush, isModal, mockApi } from "./test-utils";
@@ -184,6 +184,47 @@ describe("CommandPalette", () => {
     expect(ask).toHaveBeenCalledOnce();
     expect(app.tabs).toHaveLength(1);
     settings.confirmCloseTab = false;
+  });
+
+  it("terminal eylemleri: ara, temizle, sıfırla, yazı boyutu, yeniden adlandır, böl, bölmeyi kapat", async () => {
+    openLocal(null);
+    const tab = app.tabs[0];
+    const pane = tab.panes[0];
+    const calls: string[] = [];
+    paneActions.set(pane.id, { clear: () => calls.push("clear"), reset: () => calls.push("reset") });
+    settings.fontSize = 13;
+    const run = async (label: string) => {
+      const { getByRole, unmount } = render(CommandPalette, { props: { open: true } });
+      await flush();
+      const input = getByRole("combobox");
+      await fireEvent.input(input, { target: { value: label } });
+      await flush();
+      expect(getByRole("option", { selected: true }).textContent).toContain(label);
+      await fireEvent.keyDown(input, { key: "Enter" });
+      await flush();
+      unmount();
+    };
+    try {
+      await run("Terminalde ara");
+      expect(pane.searchSeq).toBe(1);
+      await run("Terminali temizle");
+      await run("Terminali sıfırla");
+      expect(calls).toEqual(["clear", "reset"]);
+      await run("Yazı boyutunu büyüt");
+      expect(settings.fontSize).toBe(14);
+      await run("Yazı boyutunu sıfırla");
+      expect(settings.fontSize).toBe(13);
+      await run("Sekmeyi yeniden adlandır");
+      expect(app.renameId).toBe(tab.id);
+      app.renameId = null;
+      await run("Alt alta böl");
+      expect(tab.panes).toHaveLength(2);
+      expect(tab.layout).toEqual({ cols: 1, rows: 2 });
+      await run("Bölmeyi kapat");
+      expect(tab.panes).toHaveLength(1);
+    } finally {
+      paneActions.delete(pane.id);
+    }
   });
 
   it("profil üzerinde Shift+Enter SFTP sekmesi açar", async () => {

@@ -88,5 +88,9 @@
   "terminal.uploadingFile": "Enviando {name}…",
   "terminal.uploadingFiles": "Enviando {count} arquivos…",
   "terminal.uploadedFile": "Enviado para {dir}",
-  "terminal.uploadedFiles": "{count} arquivos enviados para {dir}"
+  "terminal.uploadedFiles": "{count} arquivos enviados para {dir}",
+  "terminal.restarted": "reiniciado",
+  "terminal.reconnected": "reconectado",
+  "terminal.restartHint": "Pressione Enter ou R para reiniciar",
+  "terminal.reconnectHint": "Pressione Enter ou R para reconectar"
 }

@@ -24,6 +24,8 @@ const DEFAULTS = {
   cursorStyle: "block",
   cursorBlink: true,
   copyOnSelect: false,
+  ctrlCopyPaste: false, // jsdom Windows değil
+  shortcuts: {},
   sidePanelWidth: 300,
   externalEditor: "",
   autoLockMinutes: 15,
@@ -85,6 +87,8 @@ describe("yükleme", () => {
       cursorStyle: "underline",
       cursorBlink: false,
       copyOnSelect: true,
+      ctrlCopyPaste: true,
+      shortcuts: { newTab: "Ctrl+Shift+N", fontBigger: "Ctrl+F5" },
       sidePanelWidth: 500,
       externalEditor: "code --wait",
       autoLockMinutes: 0,
@@ -131,7 +135,7 @@ describe("yükleme", () => {
     ["theme", 1, "system"],
     ["theme", "light", "light"],
     ["fontSize", 9, 10],
-    ["fontSize", 25, 24],
+    ["fontSize", 37, 36],
     ["fontSize", 12.6, 13],
     ["fontSize", "14", 13],
     ["fontSize", null, 13],
@@ -178,6 +182,9 @@ describe("yükleme", () => {
     ["overwritePolicy", "delete", "ask"],
     ["confirmTransfer", "false", true],
     ["rightClickPaste", "true", false],
+    ["ctrlCopyPaste", "yes", false],
+    ["shortcuts", { newTab: "Ctrl+Alt+T", closeTab: 5, bilinmeyen: "Ctrl+X", lock: "Ctrl+Shift+F12" }, { lock: "Ctrl+Shift+F12" }],
+    ["shortcuts", "Ctrl+T", {}],
   ])("%s = %j → %j", async (key, value, expected) => {
     const m = await load(`{"${key}": ${value === 1e400 ? "1e400" : JSON.stringify(value)}}`, true);
     expect(m.settings[key as keyof typeof m.settings]).toEqual(expected);
@@ -302,5 +309,34 @@ describe("tema", () => {
     } finally {
       delete (document as { startViewTransition?: unknown }).startViewTransition;
     }
+  });
+});
+
+describe("kısayollar", () => {
+  const ev = (init: KeyboardEventInit) => new KeyboardEvent("keydown", init);
+
+  it("comboOf fiziksel tuşu Ctrl[+Shift]+Tuş biçimine çevirir; Alt'lı ve Ctrl'süz tuşlar alınmaz", async () => {
+    const { comboOf } = await load();
+    expect(comboOf(ev({ code: "KeyT", key: "T", ctrlKey: true, shiftKey: true }))).toBe("Ctrl+Shift+T");
+    expect(comboOf(ev({ code: "KeyT", key: "t", metaKey: true }))).toBe("Ctrl+T");
+    expect(comboOf(ev({ code: "Equal", key: "+", ctrlKey: true, shiftKey: true }))).toBe("Ctrl+=");
+    expect(comboOf(ev({ code: "Numpad0", key: "0", ctrlKey: true }))).toBe("Ctrl+0");
+    expect(comboOf(ev({ code: "F5", key: "F5", ctrlKey: true }))).toBe("Ctrl+F5");
+    expect(comboOf(ev({ code: "Tab", key: "Tab", ctrlKey: true, shiftKey: true }))).toBe("Ctrl+Shift+Tab");
+    expect(comboOf(ev({ code: "KeyT", key: "t", ctrlKey: true, altKey: true }))).toBeNull();
+    expect(comboOf(ev({ code: "KeyT", key: "t", shiftKey: true }))).toBeNull();
+    expect(comboOf(ev({ code: "ControlLeft", key: "Control", ctrlKey: true }))).toBeNull();
+  });
+
+  it("shortcut özel atamayı, yoksa varsayılanı döndürür; zoomFont sınırlar içinde kalır", async () => {
+    const m = await load({ shortcuts: { lock: "Ctrl+Shift+F12" }, fontSize: 36 });
+    expect(m.shortcut("lock")).toBe("Ctrl+Shift+F12");
+    expect(m.shortcut("newTab")).toBe("Ctrl+Shift+T");
+    m.zoomFont(1);
+    expect(m.settings.fontSize).toBe(36);
+    m.zoomFont(-1);
+    expect(m.settings.fontSize).toBe(35);
+    m.zoomFont(0);
+    expect(m.settings.fontSize).toBe(13);
   });
 });

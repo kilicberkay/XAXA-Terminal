@@ -97,5 +97,9 @@
   "terminal.uploadingFile": "جارٍ رفع {name}…",
   "terminal.uploadingFiles": "جارٍ رفع {count} ملفات…",
   "terminal.uploadedFile": "تم الرفع إلى {dir}",
-  "terminal.uploadedFiles": "تم رفع {count} ملفات إلى {dir}"
+  "terminal.uploadedFiles": "تم رفع {count} ملفات إلى {dir}",
+  "terminal.restarted": "أُعيد التشغيل",
+  "terminal.reconnected": "أُعيد الاتصال",
+  "terminal.restartHint": "اضغط Enter أو R لإعادة التشغيل",
+  "terminal.reconnectHint": "اضغط Enter أو R لإعادة الاتصال"
 }
