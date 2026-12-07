@@ -733,6 +733,9 @@ describe("panes", () => {
   });
 
   it("the backend is told to ask before quitting once the quit-requested listener is up", async () => {
+    a.io.handlers.vault_status = () => ({ exists: false, unlocked: false, legacyProfiles: false });
+    await a.initVault();
+    await a.initVault(); // LockScreen retries: no second listener
     await settle();
     expect(a.io.of("set_quit_confirm")).toEqual([{ enabled: true }]);
     a.io.handlers.app_quit = () => null;

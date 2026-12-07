@@ -272,7 +272,16 @@ export async function unlockRemembered(): Promise<boolean> {
   return true;
 }
 
+let quitListening: Promise<unknown> | null = null;
+
 export async function initVault(): Promise<void> {
+  // Until the listener is up the backend quits without asking: a frontend that failed to load never blocks closing.
+  quitListening ??= onQuitRequested(() => void requestQuit())
+    .then(() => api.setQuitConfirm(true))
+    .catch((e) => {
+      quitListening = null;
+      console.error("Failed to set up quit confirmation", e);
+    });
   app.vaultError = null;
   try {
     const s = await api.vaultStatus();
@@ -1753,10 +1762,6 @@ function flushSession(): void {
   pendingSave = null;
 }
 addEventListener("beforeunload", flushSession);
-// Until the listener is up the backend quits without asking: a frontend that failed to load never blocks closing.
-onQuitRequested(() => void requestQuit())
-  .then(() => api.setQuitConfirm(true))
-  .catch((e) => console.error("Failed to set up quit confirmation", e));
 
 $effect.root(() => {
   $effect(() => {
