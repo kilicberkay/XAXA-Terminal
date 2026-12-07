@@ -897,7 +897,7 @@ enum MobaSection {
     Credentials,
 }
 
-/// Extracts SSH (0) and SFTP (7) sessions from a MobaXterm `.mxtsessions` or `MobaXterm.ini` file.
+/// Extracts SSH (0), Telnet (1), FTP (6) and SFTP (7) sessions from a MobaXterm `.mxtsessions` or `MobaXterm.ini` file.
 /// When `master_password` is given, passwords in the `[Passwords]` and `[Credentials]` sections are decrypted too.
 pub fn parse_mobaxterm(text: &str, master_password: Option<&str>) -> Vec<ImportedHost> {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
@@ -989,10 +989,14 @@ pub fn parse_mobaxterm(text: &str, master_password: Option<&str>) -> Vec<Importe
             continue;
         }
         let session_type = fields[0].trim();
-        let proto = match session_type {
-            "0" => "ssh",
-            "7" => "sftp",
-            _ => continue, // others (RDP, VNC, Telnet, etc.) are skipped
+        // Type numbers follow MobaXterm's session button order (SSH, Telnet, Rsh, Xdmcp, RDP, VNC, FTP, SFTP, ...).
+        // shortcut: Telnet and FTP import host, port and user only; FTP TLS/passive flags are undocumented.
+        let (proto, protocol, default_port) = match session_type {
+            "0" => ("ssh", Protocol::Ssh, 22),
+            "1" => ("telnet", Protocol::Telnet, 23),
+            "6" => ("ftp", Protocol::Ftp, 21),
+            "7" => ("sftp", Protocol::Ssh, 22),
+            _ => continue, // others (RDP, VNC, Serial, etc.) are skipped
         };
         let host = fields[1].trim();
         if host.is_empty() || !ssh::valid_host(host) {
@@ -1003,14 +1007,18 @@ pub fn parse_mobaxterm(text: &str, master_password: Option<&str>) -> Vec<Importe
             .parse::<u16>()
             .ok()
             .filter(|&p| p > 0)
-            .unwrap_or(22);
+            .unwrap_or(default_port);
         // `<default>` means MobaXterm's global default login: the profile asks for a username instead.
         let username = Some(fields[3].trim())
             .filter(|u| !u.is_empty() && *u != "<default>")
             .map(ToString::to_string);
         // SSH: key at 14, gateway at 8-10, command at 7; SFTP: key at 9 (7 is the ASCII-mode flag).
         let ssh_session = session_type == "0";
-        let key_path = moba_key_path(fields.get(if ssh_session { 14 } else { 9 }).copied());
+        let key_path = match session_type {
+            "0" => moba_key_path(fields.get(14).copied()),
+            "7" => moba_key_path(fields.get(9).copied()),
+            _ => None,
+        };
         let (proxy_jump, startup_command) = if ssh_session {
             (
                 moba_gateway(&fields),
@@ -1044,7 +1052,7 @@ pub fn parse_mobaxterm(text: &str, master_password: Option<&str>) -> Vec<Importe
                 auth,
                 key_path,
                 password: None,
-                protocol: Protocol::Ssh,
+                protocol,
                 proxy_jump,
                 startup_command,
             },
@@ -1930,6 +1938,57 @@ ignored=#109#0%ignored.example.com%22%root%\r\n";
         assert_eq!(
             moba_gateway(&["0", "h", "22", "u", "", "", "", "", ""]),
             None
+        );
+    }
+
+    #[test]
+    fn parses_mobaxterm_ftp_and_telnet_sessions() {
+        let master = "Synthetic-Master-2";
+        let pw = encrypt_moba(master, "test-password");
+        let ini = format!(
+            "[Bookmarks]\r\n\
+vsftpd=#130#6%192.0.2.40%%alice%-1%0%%0#MobaFont\r\n\
+router=#98#1%192.0.2.41%2323%%%-1#MobaFont\r\n\
+[Passwords]\r\n\
+alice@192.0.2.40={pw}\r\n"
+        );
+        let hosts = parse_mobaxterm(&ini, Some(master));
+        let summary: Vec<_> = hosts
+            .iter()
+            .map(|h| {
+                (
+                    h.name.as_str(),
+                    h.protocol,
+                    h.port,
+                    h.username.as_deref(),
+                    h.auth,
+                    h.key_path.as_deref(),
+                    h.password.as_deref(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            summary,
+            [
+                (
+                    "vsftpd",
+                    Protocol::Ftp,
+                    21,
+                    Some("alice"),
+                    AuthMethod::Password,
+                    None,
+                    Some("test-password"),
+                ),
+                (
+                    "router",
+                    Protocol::Telnet,
+                    2323,
+                    None,
+                    AuthMethod::Password,
+                    None,
+                    None,
+                ),
+            ]
         );
     }
 
