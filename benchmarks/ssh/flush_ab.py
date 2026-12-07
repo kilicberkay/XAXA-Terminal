@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""shell_reader boşaltma A/B: LEADING=0 (mevcut, her parça 8 ms bekler) / LEADING=1 (yama 03-1).
-Etkileşimli: 40 kısa satır, 50 ms arayla (tuş yankısı benzeri). Toplu: PTY üzerinden büyük cat.
-Kullanım: flush_ab.py <sshd-dizini> <port> <payload> <russh-bench> <çıktı.json> [tekrar]
+"""shell_reader flush A/B: LEADING=0 (current, every chunk waits 8 ms) / LEADING=1 (patch 03-1).
+Interactive: 40 short lines, 50 ms apart (like key echo). Bulk: a large cat over a PTY.
+Usage: flush_ab.py <sshd-dir> <port> <payload> <russh-bench> <out.json> [reps]
 """
 import json, os, statistics, subprocess, sys
 d, port, payload, rb, out = sys.argv[1:6]

@@ -7,18 +7,18 @@ import { errorText, toast } from "./toast.svelte";
 
 const DAY = 24 * 60 * 60 * 1000;
 
-/** idle → downloading → ready (arka planda indirildi) → installed (yeniden başlatma bekler) */
+/** idle → downloading → ready (downloaded in the background) → installed (awaiting restart) */
 export type UpdatePhase = "idle" | "downloading" | "ready" | "installed";
 
 export const updates = $state({
-  /** Sunucunun duyurduğu, imzası indirmede doğrulanacak yeni sürüm */
+  /** New version announced by the server; its signature is verified on download */
   available: null as Update | null,
   checking: false,
   phase: "idle" as UpdatePhase,
-  /** 0..1; boyut bilinmiyorsa null */
+  /** 0..1; null if the size is unknown */
   progress: null as number | null,
   dialogOpen: false,
-  /** Paket yöneticisi güncelliyor (Arch): denetim ve onay kartı yok */
+  /** A package manager updates the app (Arch): no checks and no prompt card */
   managed: false,
 });
 
@@ -29,11 +29,11 @@ const managedReady = api.updatesManagedExternally().then(
 
 let inflight: Promise<Update | null> | null = null;
 
-/** GitHub'daki latest.json'u sorgular; yeni sürüm yoksa null. Hata fırlatır. */
+/** Queries latest.json on GitHub; null if there is no new version. Throws on error. */
 export async function checkNow(): Promise<Update | null> {
   if (inflight) return inflight;
   if (updates.checking) return null;
-  // İndirilen/indirilmekte olan güncelleme kapatılıp yerine indirilmemiş biri konmasın
+  // Don't replace an update that is downloaded/downloading with one that isn't
   if (updates.phase !== "idle") return updates.available;
   let run: Promise<Update | null> | null = null;
   run = (async () => {
@@ -43,7 +43,7 @@ export async function checkNow(): Promise<Update | null> {
       try {
         const next = await check({ timeout: 30_000 });
         const old = updates.available as Update | null;
-        // Denetim sürerken indirme başladıysa eldeki güncelleme korunur, yenisi bırakılır
+        // If a download started during the check, keep the current update and drop the new one
         if (updates.phase !== "idle") {
           if (next && next !== old) void next.close?.().catch(() => {});
           return old;
@@ -62,7 +62,7 @@ export async function checkNow(): Promise<Update | null> {
   return run;
 }
 
-/** Otomatik denetim: yalnızca izin verildiyse; ağ yok / geliştirme sürümü gibi hatalar sessizce geçilir */
+/** Automatic check: only if allowed; errors like no network / dev build are skipped silently */
 export async function autoCheck(): Promise<void> {
   if (settings.checkUpdates !== true || updates.checking || inflight) return;
   if (await managedReady) return;
@@ -73,11 +73,11 @@ export async function autoCheck(): Promise<void> {
       void downloadInBackground();
     }
   } catch (e) {
-    console.debug("güncelleme denetimi başarısız:", errorText(e));
+    console.debug("update check failed:", errorText(e));
   }
 }
 
-/** Arka planda sessizce indirir ve minisign imzasını doğrular; kurulum kullanıcı onayında veya çıkışta yapılır. */
+/** Silently downloads in the background and verifies the minisign signature; install happens on user approval or on exit. */
 export async function downloadInBackground(): Promise<void> {
   const u = updates.available;
   if (!u || updates.phase !== "idle" || typeof u.download !== "function") return;
@@ -97,12 +97,12 @@ export async function downloadInBackground(): Promise<void> {
   } catch (e) {
     updates.phase = "idle";
     updates.progress = null;
-    console.debug("arka plan güncelleme indirmesi başarısız:", errorText(e));
+    console.debug("background update download failed:", errorText(e));
   }
 }
 
 let started = false;
-/** Kasa ilk açıldığında çağrılır: ~10 sn sonra bir kez, sonra çalıştığı sürece 24 saatte bir */
+/** Called the first time the vault unlocks: once after ~10 s, then every 24 h while running */
 export function startAutoChecks(): void {
   if (started) return;
   started = true;
@@ -119,7 +119,7 @@ export async function downloadAndInstall(): Promise<void> {
   let total = 0;
   let done = 0;
   try {
-    // İmza tauri.conf.json'daki ortak anahtarla Rust tarafında doğrulanır; uymazsa kurulum yapılmaz.
+    // The signature is verified in Rust with the public key in tauri.conf.json; no install if it doesn't match.
     if (alreadyDownloaded && typeof u.install === "function") {
       await u.install();
     } else {

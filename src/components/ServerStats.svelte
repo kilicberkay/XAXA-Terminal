@@ -15,9 +15,9 @@
   const MAX_USERS = 3;
 
   let stats = $state<ServerStats | null>(null);
-  /** Son CPU örnekleri (çizgi grafik için) */
+  /** Recent CPU samples (for the line chart) */
   let history = $state<number[]>([]);
-  /** Sunucu istatistik komutunu desteklemediğini bildirdiyse yeni bağlantıyı bekle. */
+  /** If the server reported it does not support the stats command, wait for a new connection. */
   let unsupported = $state(false);
   let visible = $state(document.visibilityState === "visible");
   let expanded = $state(false);
@@ -45,7 +45,7 @@
     let retryIn = INTERVAL;
 
     async function tick() {
-      // Önceki istek hâlâ sürüyorsa (ör. sekme hızla gizlenip açıldı) üst üste binmesin
+      // Do not overlap if the previous request is still running (e.g. the tab was quickly hidden and shown)
       await inflight;
       if (stopped) return;
       const req = api.sshStats(id);
@@ -62,7 +62,7 @@
           unsupported = true;
           return;
         }
-        console.warn("Sunucu durumu alınamadı:", e);
+        console.warn("Failed to get server status:", e);
         timer = setTimeout(tick, retryIn);
         retryIn = Math.min(retryIn * 2, MAX_RETRY_INTERVAL);
         return;
@@ -80,19 +80,19 @@
   const fmt = $derived(
     [0, 1, 2].map((d) => new Intl.NumberFormat(locale(), { minimumFractionDigits: d, maximumFractionDigits: d })),
   );
-  /** Dile göre yüzde: tr "%42", en "42%" */
+  /** Locale-aware percent: tr "%42", en "42%" */
   const pct = (v: number, d = 0) => fmtNumber(v / 100, { style: "percent", minimumFractionDigits: d, maximumFractionDigits: d });
   const UNITS = ["B", "KiB", "MiB", "GiB", "TiB"];
   const unitOf = (n: number) => Math.min(UNITS.length - 1, Math.max(0, Math.floor(Math.log(n) / Math.log(1024))));
   const inUnit = (n: number, u: number, d: number) => fmt[u === 0 ? 0 : d].format(n / 1024 ** u);
-  /** "1,2 MiB/s"; 100 ve üstü tam sayı */
+  /** "1.2 MiB/s"; integer at 100 and above */
   const rate = (n: number | null) => {
     if (n === null) return "—";
     const u = unitOf(n);
     const v = n / 1024 ** u;
     return `${fmt[u === 0 || v >= 100 ? 0 : 1].format(v)} ${UNITS[u]}/s`;
   };
-  /** "5,47 / 15,31 GiB": iki değer toplamın biriminde */
+  /** "5.47 / 15.31 GiB": both values in the total's unit */
   const pair = (used: number, total: number) => {
     const u = unitOf(total);
     return `${inUnit(used, u, 2)} / ${inUnit(total, u, 2)} ${UNITS[u]}`;
@@ -101,7 +101,7 @@
 
   const perSec = (n: number) => t("stats.bytesPerSec", { count: Math.round(n), n: fmt[0].format(Math.round(n)) });
 
-  /** "137 gün", "3 sa 12 dk", "12 dk"; long=true ise gün + saat + dakika */
+  /** "137 days", "3 h 12 min", "12 min"; long=true gives days + hours + minutes */
   function uptime(sec: number, long = false): string {
     const m = Math.floor(sec / 60);
     const h = Math.floor(m / 60);
@@ -122,7 +122,7 @@
   const mem = $derived(stats ? usagePct(stats.memUsed, stats.memTotal) : 0);
   const cpu = $derived(stats?.cpu == null ? null : Math.round(stats.cpu));
 
-  /** Sağa yaslı: en yeni örnek en sağda, eski örnekler sola doğru */
+  /** Right-aligned: the newest sample is rightmost, older ones go left */
   const spark = $derived.by(() => {
     if (history.length < 2) return null;
     const step = SPARK_W / (HISTORY - 1);
@@ -142,7 +142,7 @@
     if (expanded && e.key === "Escape") {
       e.preventDefault();
       e.stopPropagation();
-      // Odak kapanan açılır pencerede kaldıysa açan düğmeye döner
+      // If focus was left in the closed popover, it returns to the toggle button
       const inside = rootEl?.contains(document.activeElement);
       expanded = false;
       if (inside) toggleBtn?.focus();
@@ -298,7 +298,7 @@
         aria-label={t("stats.group")}
         onclick={() => (expanded = !expanded)}
         onwheel={(e) => {
-          // RTL'de scrollLeft sıfırdan negatife gider
+          // In RTL, scrollLeft goes from zero to negative
           if (!e.deltaX) e.currentTarget.scrollLeft += isRtl() ? -e.deltaY : e.deltaY;
         }}
       >

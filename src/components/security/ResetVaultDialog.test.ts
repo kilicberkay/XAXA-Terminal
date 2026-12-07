@@ -1,18 +1,20 @@
 import { fireEvent, render, screen } from "@testing-library/svelte";
 import { tick } from "svelte";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { app } from "../../lib/app.svelte";
+import { loadLocale } from "../../lib/i18n.svelte";
+import { settings } from "../../lib/settings.svelte";
 import { clearMocks, expectAccessibleNames, flush, mockApi } from "../test-utils";
 import ResetVaultDialog from "./ResetVaultDialog.svelte";
 
-// settings.svelte.ts yüklenirken matchMedia ister; jsdom'da yok. vi.hoisted içe aktarmalardan önce çalışır.
+// settings.svelte.ts needs matchMedia at load; jsdom lacks it. vi.hoisted runs before imports.
 vi.hoisted(() => {
   window.matchMedia ??= (media: string) =>
     ({ matches: false, media, addEventListener() {}, removeEventListener() {} }) as unknown as MediaQueryList;
 });
 
-const word = () => screen.getByLabelText(/Onaylamak için/) as HTMLInputElement;
-const resetBtn = () => screen.getByRole("button", { name: "Kasayı sıfırla" }) as HTMLButtonElement;
+const word = () => screen.getByLabelText(/to confirm/) as HTMLInputElement;
+const resetBtn = () => screen.getByRole("button", { name: "Reset vault" }) as HTMLButtonElement;
 const dialog = () => document.querySelector("dialog") as HTMLDialogElement;
 
 async function type(v: string): Promise<void> {
@@ -25,22 +27,22 @@ beforeEach(() => {
 });
 
 describe("ResetVaultDialog", () => {
-  it("onay sözcüğü yazılmadan sıfırlama düğmesi etkisiz ve vaultReset çağrılmaz", async () => {
+  it("reset button is inactive and vaultReset is not called until the confirmation word is typed", async () => {
     const ipc = mockApi();
     render(ResetVaultDialog, { open: true });
-    expect(screen.getByRole("dialog", { name: "Kasayı sıfırla" })).toBeTruthy();
-    expect(screen.getByText(/uygulamadan kaldırılır/)).toBeTruthy();
+    expect(screen.getByRole("dialog", { name: "Reset vault" })).toBeTruthy();
+    expect(screen.getByText(/removed from the app/)).toBeTruthy();
     expect(resetBtn().disabled).toBe(true);
-    await type("SIFIRL");
+    await type("RESE");
     expect(resetBtn().disabled).toBe(true);
-    // Enter ile form gönderimi de korunur
+    // Submitting the form with Enter is guarded too
     await fireEvent.submit(word().form as HTMLFormElement);
     await flush();
     expect(ipc.called("vault_reset")).toBe(false);
     expect(app.vault).toBe("locked");
   });
 
-  it.each(["SIFIRLA", "sıfırla", "  sıfırla  "])("'%s' yazınca sıfırlar, kurulum kipine geçer ve kapanır", async (v) => {
+  it.each(["RESET", "reset", "  reset  "])("typing '%s' resets, switches to setup mode and closes", async (v) => {
     const ipc = mockApi();
     render(ResetVaultDialog, { open: true });
     await type(v);
@@ -52,18 +54,41 @@ describe("ResetVaultDialog", () => {
     expect(dialog().open).toBe(false);
   });
 
-  it("'sifirla' (noktalı i olmadan Türkçe büyütmede SİFİRLA) kabul edilmez", async () => {
-    mockApi();
-    render(ResetVaultDialog, { open: true });
-    await type("sifirla");
-    expect(resetBtn().disabled).toBe(true);
+  // The confirmation word is localized; Turkish upper-casing (dotted/dotless i) is checked with the tr locale
+  describe("Turkish locale", () => {
+    const trWord = () => screen.getByRole("textbox") as HTMLInputElement;
+    const trResetBtn = () => screen.getByRole("button", { name: "Kasayı sıfırla" }) as HTMLButtonElement;
+    beforeEach(async () => {
+      settings.language = "tr";
+      await loadLocale("tr");
+    });
+    afterEach(() => {
+      settings.language = "system";
+    });
+
+    it.each(["SIFIRLA", "sıfırla", "  sıfırla  "])("typing '%s' resets", async (v) => {
+      const ipc = mockApi();
+      render(ResetVaultDialog, { open: true });
+      await fireEvent.input(trWord(), { target: { value: v } });
+      expect(trResetBtn().disabled).toBe(false);
+      await fireEvent.click(trResetBtn());
+      await flush();
+      expect(ipc.argsOf("vault_reset")).toHaveLength(1);
+    });
+
+    it("'sifirla' (dotted i, upper-cases to SİFİRLA in Turkish) is rejected", async () => {
+      mockApi();
+      render(ResetVaultDialog, { open: true });
+      await fireEvent.input(trWord(), { target: { value: "sifirla" } });
+      expect(trResetBtn().disabled).toBe(true);
+    });
   });
 
-  it("Vazgeç hiçbir şey yapmadan kapatır; yeniden açılınca alan boştur", async () => {
+  it("Cancel closes without doing anything; the field is empty when reopened", async () => {
     const ipc = mockApi();
     const { rerender } = render(ResetVaultDialog, { open: true });
-    await type("SIFIRLA");
-    await fireEvent.click(screen.getByRole("button", { name: "Vazgeç" }));
+    await type("RESET");
+    await fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     await tick();
     expect(dialog().open).toBe(false);
     expect(ipc.called("vault_reset")).toBe(false);
@@ -72,25 +97,25 @@ describe("ResetVaultDialog", () => {
     expect(word().value).toBe("");
   });
 
-  it("hata olursa açık kalır, hatayı alanla ilişkili gösterir", async () => {
-    mockApi({ vault_reset: () => Promise.reject("Kasa dosyası silinemedi") });
+  it("on error stays open and shows the error linked to the field", async () => {
+    mockApi({ vault_reset: () => Promise.reject("Could not delete the vault file") });
     render(ResetVaultDialog, { open: true });
-    await type("SIFIRLA");
+    await type("RESET");
     await fireEvent.click(resetBtn());
     await flush();
     expect(dialog().open).toBe(true);
-    expect(screen.getByRole("alert").textContent).toBe("Kasa dosyası silinemedi");
+    expect(screen.getByRole("alert").textContent).toBe("Could not delete the vault file");
     expect(word().getAttribute("aria-invalid")).toBe("true");
     expect(word().getAttribute("aria-describedby")).toBe(screen.getByRole("alert").id);
     expect(app.vault).toBe("locked");
     expect(resetBtn().disabled).toBe(false);
   });
 
-  it("istek sürerken düğme etkisiz (çift gönderim yok)", async () => {
+  it("button is inactive while the request runs (no double submit)", async () => {
     let done!: () => void;
     const ipc = mockApi({ vault_reset: () => new Promise<void>((r) => (done = r)) });
     render(ResetVaultDialog, { open: true });
-    await type("SIFIRLA");
+    await type("RESET");
     await fireEvent.click(resetBtn());
     await flush();
     expect(resetBtn().disabled).toBe(true);
@@ -102,7 +127,7 @@ describe("ResetVaultDialog", () => {
     expect(dialog().open).toBe(false);
   });
 
-  it("erişilebilir adlar", async () => {
+  it("accessible names", async () => {
     mockApi();
     render(ResetVaultDialog, { open: true });
     expectAccessibleNames(document.body);

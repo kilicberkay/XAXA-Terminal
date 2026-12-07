@@ -29,37 +29,37 @@ export type Status = "connecting" | "connected" | "closed";
 
 export interface Pane {
   id: string;
-  /** Artınca bölme aynı terminalde (geçmiş korunarak) yeni kabuk açar */
+  /** When incremented, the pane opens a new shell in the same terminal (keeping history) */
   key: number;
   termId: string | null;
   exited: boolean;
   exitCode: number | null;
-  /** Çoklu komuta katılıyor mu */
+  /** Whether it takes part in broadcast input */
   joined: boolean;
-  /** Kabuğun OSC 7 ile bildirdiği klasör (yalnızca SSH); henüz gelmediyse null */
+  /** Folder the shell reported via OSC 7 (SSH only); null if not received yet */
   cwd: string | null;
-  /** Çıktı dosyaya kaydediliyor mu */
+  /** Whether output is being recorded to a file */
   logging: boolean;
-  /** Artınca bölmede arama çubuğu açılır/odaklanır */
+  /** When incremented, the pane's search bar opens/focuses */
   searchSeq: number;
-  /** Bölmenin kendi kaynağı; yoksa sekmenin kaynağı (sekme kabuğu, sekme bağlantısı, seri port) */
+  /** The pane's own source; otherwise the tab's source (tab shell, tab connection, serial port) */
   source?: PaneSource | null;
-  /** Bölme için SSH bağlantısı kuruluyor: kabuk bağlantı bitince açılır */
+  /** An SSH connection is being set up for the pane: the shell opens when it finishes */
   connecting?: boolean;
 }
 
-/** Aynı ızgarada farklı kaynaklar: herhangi bir sekmede yerel kabuk veya başka bir sunucu */
+/** Different sources in the same grid: a local shell or another server in any tab */
 export type PaneSource =
   | { kind: "local"; shell: string | null; title: string }
   | { kind: "ssh"; connId: string; profileId: string; title: string };
 
-/** Bölmede açılacak şey (kullanıcının seçimi); bağlanınca PaneSource olur */
+/** What to open in the pane (the user's choice); becomes a PaneSource once connected */
 export type LaunchTarget = { kind: "local"; shell: ShellInfo | null } | { kind: "ssh"; profile: Profile };
 
-/** Otomatik yeniden bağlanma durumu */
+/** Automatic reconnect state */
 export interface Reconnect {
   attempt: number;
-  /** Sonraki denemenin zamanı (ms); null: deneme sürüyor veya ağ bekleniyor */
+  /** Time of the next attempt (ms); null: an attempt is running or waiting for the network */
   at: number | null;
   offline: boolean;
 }
@@ -68,9 +68,9 @@ export interface Tab {
   id: string;
   kind: TabKind;
   title: string;
-  /** yerel kabuk yolu (null: varsayılan) */
+  /** local shell path (null: default) */
   shell: string | null;
-  /** ssh/sftp için yeniden bağlanma isteği; secret her zaman null */
+  /** reconnect request for ssh/sftp; secret is always null */
   req: ConnectRequest | null;
   connId: string | null;
   connecting: boolean;
@@ -78,30 +78,30 @@ export interface Tab {
   layout: Layout;
   focusedPane: string;
   sidePanel: boolean;
-  /** Dosya paneli terminalin klasörünü izlesin mi */
+  /** Whether the file panel follows the terminal's folder */
   follow: boolean;
-  /** Hızlı bağlantı için "Bu oturumu kaydet" önerisi gösterilsin mi */
+  /** Whether to show the "Save this session" offer for a quick connection */
   offerSave: boolean;
   reconnect: Reconnect | null;
-  /** Arka plan sekmesinde terminal zili çaldı mı */
+  /** Whether the terminal bell rang in a background tab */
   bell?: boolean;
-  /** Seri port sekmesi: aygıt yolu ve hız */
+  /** Serial port tab: device path and baud rate */
   serial?: { port: string; baud: number } | null;
-  /** Telnet sekmesi: hedef sunucu ve port */
+  /** Telnet tab: target host and port */
   telnet?: { host: string; port: number } | null;
-  /** FTP/FTPS/FTPES yeniden bağlanma isteği; secret her zaman null */
+  /** FTP/FTPS/FTPES reconnect request; secret is always null */
   ftpReq?: FtpConnectRequest | null;
-  /** Geçici olarak tek başına gösterilen bölme (Ctrl+Shift+Z) */
+  /** Pane shown alone temporarily (Ctrl+Shift+Z) */
   zoomed?: string | null;
-  /** Sütun ve satır oranları (grid fr); yoksa eşit */
+  /** Column and row ratios (grid fr); equal if missing */
   sizes?: { cols: number[]; rows: number[] } | null;
-  /** Dosya yöneticisinin son klasörleri: yeniden bağlanınca paneller buraya döner */
+  /** The file manager's last folders: panels return here after reconnecting */
   fmPaths?: { local?: string; remote?: string };
-  /** Kullanıcı yeniden adlandırdı: başlık oturumla birlikte saklanır */
+  /** Renamed by the user: the title is saved with the session */
   renamed?: boolean;
 }
 
-/** Bölme ızgarası. main: ilk bölme soldaki sütunun tamamını kaplar, diğerleri sağda alt alta (cols = 2) */
+/** Pane grid. main: the first pane fills the whole left column, the others stack on the right (cols = 2) */
 export interface Layout {
   cols: number;
   rows: number;
@@ -116,7 +116,7 @@ export interface Connection {
 
 const RECENT_KEY = "xaxa.recent";
 
-/** localStorage dolu/kısıtlıysa hata akışı (sekme açma, kaydetme zamanlayıcısı) bozmasın: değer yalnızca saklanmaz */
+/** If localStorage is full/restricted, don't break the error flow (opening tabs, the save timer): the value just isn't stored */
 function readStore(key: string): string | null {
   try {
     return localStorage.getItem(key);
@@ -129,17 +129,17 @@ function writeStore(key: string, value: string | null): void {
     if (value === null) localStorage.removeItem(key);
     else localStorage.setItem(key, value);
   } catch {
-    // depolama dolu veya kısıtlı
+    // storage full or restricted
   }
 }
 const FOLLOW_KEY = "xaxa.follow";
 const MAX_PANES = 9;
-/** Tek sırada (yan yana ya da alt alta) en fazla bölme; fazlası ızgaraya geçer */
+/** Max panes in a single row (side by side or stacked); more switch to a grid */
 const MAX_LINE = 4;
 
 export const capacity = (l: Layout): number => (l.main ? l.rows + 1 : l.cols * l.rows);
 
-/** Düzen seçicideki hazır düzenler */
+/** Preset layouts in the layout picker */
 export const LAYOUTS: Layout[] = [
   { cols: 1, rows: 1 },
   { cols: 2, rows: 1 },
@@ -154,7 +154,7 @@ export const LAYOUTS: Layout[] = [
 
 export const sameLayout = (a: Layout, b: Layout): boolean => a.cols === b.cols && a.rows === b.rows && !a.main === !b.main;
 
-/** Dışarıdan (oturum kaydı) gelen düzeni doğrular */
+/** Validates a layout coming from outside (session record) */
 function validLayout(v: unknown): Layout | null {
   if (!v || typeof v !== "object") return null;
   const { cols, rows, main } = v as Record<string, unknown>;
@@ -165,11 +165,11 @@ function validLayout(v: unknown): Layout | null {
   return capacity(l) <= MAX_PANES ? l : null;
 }
 
-/** Izgara dolunca bölme sayısına göre seçilen düzen */
+/** Layout picked by pane count once the grid is full */
 const gridFor = (n: number): Layout =>
   n <= 3 ? { cols: 2, rows: 2, main: true } : n <= 4 ? { cols: 2, rows: 2 } : n <= 6 ? { cols: 3, rows: 2 } : { cols: 3, rows: 3 };
 
-/** Bölme kapanınca boş kalan son satır/sütun atılır */
+/** When a pane closes, the empty last row/column is dropped */
 function shrink(l: Layout, n: number): Layout {
   if (n <= 1) return { cols: 1, rows: 1 };
   if (l.main && n <= l.rows) return l.rows > 2 ? shrink({ ...l, rows: l.rows - 1 }, n) : { cols: 2, rows: 1 };
@@ -188,29 +188,29 @@ function loadRecent(): string[] {
   }
 }
 
-/** loading: durum bekleniyor; setup: kasa yok (ilk kurulum); locked/unlocked */
+/** loading: waiting for status; setup: no vault (first run); locked/unlocked */
 export type VaultMode = "loading" | "setup" | "locked" | "unlocked";
 
 export const app = $state({
   vault: "loading" as VaultMode,
-  /** vaultStatus alınamadıysa hata metni (kilit ekranında gösterilir) */
+  /** Error text if vaultStatus failed (shown on the lock screen) */
   vaultError: null as string | null,
-  /** Kasaya taşınacak eski şifresiz profiller var */
+  /** There are old unencrypted profiles to move into the vault */
   legacyProfiles: false,
   profiles: [] as Profile[],
   snippets: [] as Snippet[],
   shells: [] as ShellInfo[],
-  /** Oluşturulma sırası: DOM taşınmasın diye içerik bu sırayla çizilir */
+  /** Creation order: content is drawn in this order so DOM nodes don't move */
   tabs: [] as Tab[],
-  /** Sekme çubuğundaki görünen sıra (id) */
+  /** Visible order in the tab bar (ids) */
   order: [] as string[],
   activeId: null as string | null,
   connections: {} as Record<string, Connection>,
   multiExec: false,
   sidebarOpen: true,
   settingsOpen: false,
-  /** Profil düzenleyici: profile null ise yeni oturum (draft ile ön doldurulabilir) */
-  // tabId: diyaloğu açan sekme; sekme kapanınca diyalog da kapanır (SVE-02)
+  /** Profile editor: if profile is null, a new session (can be prefilled with draft) */
+  // tabId: tab that opened the dialog; the dialog closes when that tab closes (SVE-02)
   editor: null as {
     profile: Profile | null;
     draft?: Partial<Profile>;
@@ -218,30 +218,30 @@ export const app = $state({
     tabId?: string;
   } | null,
   recent: loadRecent(),
-  /** Artınca etkin sekmenin odaklı terminali klavye odağını geri alır (ör. sekme kapatılınca) */
+  /** When incremented, the active tab's focused terminal takes back keyboard focus (e.g. after a tab closes) */
   focusSeq: 0,
-  /** Sekme çubuğunda yeniden adlandırma alanı açılacak sekme (komut paleti) */
+  /** Tab whose rename field opens in the tab bar (command palette) */
   renameId: null as string | null,
 });
 
-/** Bölmelerin terminal işlemleri (komut paleti için); TerminalPane kaydeder */
+/** Terminal actions of panes (for the command palette); registered by TerminalPane */
 export const paneActions = new Map<string, { clear(): void; reset(): void }>();
 
 let seq = 0;
 const uid = () => String(++seq);
 
-// ---- Kasa ----
+// ---- Vault ----
 
 let focusBeforeLock: Element | null = null;
 let vaultGen = 0;
 
-// ---- Bu cihazda hatırla (OS anahtarlığı) ----
+// ---- Remember on this device (OS keychain) ----
 
 const REMEMBER_KEY = "xaxa.vaultRemembered";
-/** Arayüz durumu; anahtarın kendisi yalnızca OS anahtarlığında */
+/** UI state; the key itself lives only in the OS keychain */
 export const remember = $state({
   on: readStore(REMEMBER_KEY) === "1",
-  /** Bu oturumda kasa kilitlendiyse anahtarlıkla açma kapalı: ana parola gerekir (backend de reddeder) */
+  /** If the vault was locked in this session, keychain unlock is off: the master password is required (the backend rejects too) */
   lockedInSession: false,
 });
 
@@ -250,13 +250,13 @@ function setRememberFlag(on: boolean): void {
   writeStore(REMEMBER_KEY, on ? "1" : null);
 }
 
-/** Açık kasanın anahtarını anahtarlığa yazar/siler; hata çağırana fırlatılır */
+/** Writes/deletes the unlocked vault's key in the keychain; errors are thrown to the caller */
 export async function setRemember(on: boolean): Promise<void> {
   await api.vaultRemember(on);
   setRememberFlag(on);
 }
 
-/** Anahtarlıkla açmayı dener; anahtar yok/geçersizse işaret kalkar. Başarıda true. */
+/** Tries to unlock with the keychain; the flag is cleared if the key is missing/invalid. true on success. */
 export async function unlockRemembered(): Promise<boolean> {
   try {
     await api.vaultUnlockRemembered();
@@ -278,7 +278,7 @@ export async function initVault(): Promise<void> {
     if (!s.exists) app.vault = "setup";
     else if (!s.unlocked) {
       app.vault = "locked";
-      // Yalnızca uygulama açılışında otomatik: elle/otomatik kilitlemeden sonra kullanıcı düğmeyle açar
+      // Automatic only at app startup: after a manual/automatic lock the user unlocks with the button
       if (remember.on && !remember.lockedInSession) await unlockRemembered();
     } else await vaultOpened();
   } catch (e) {
@@ -286,13 +286,13 @@ export async function initVault(): Promise<void> {
   }
 }
 
-/** Kasa açıldı (kurulum veya kilit açma): kasadaki veriler yeniden okunur */
+/** The vault was unlocked (setup or unlock): vault data is read again */
 export async function vaultOpened(): Promise<void> {
   const gen = vaultGen;
   app.vault = "unlocked";
   app.legacyProfiles = false;
   holdTransfers(false);
-  // Kullanıcı kilitlemeden önceki yerine döner (ör. terminal)
+  // Return to where the user was before locking (e.g. terminal)
   const el = focusBeforeLock;
   focusBeforeLock = null;
   if (el instanceof HTMLElement) void tick().then(() => el.isConnected && el.focus());
@@ -309,7 +309,7 @@ export function lockVault(): void {
   );
 }
 
-/** vault-locked olayı veya elle kilitleme sonrası */
+/** After the vault-locked event or a manual lock */
 export function vaultLocked(): void {
   if (app.vault !== "unlocked") return;
   vaultGen++;
@@ -317,18 +317,18 @@ export function vaultLocked(): void {
   app.vault = "locked";
   holdTransfers(true);
   remember.lockedInSession = true;
-  // Kasa içeriği kilitliyken arayüz belleğinde de kalmasın; açılınca yeniden yüklenir
+  // Don't keep vault contents in UI memory while locked either; reloaded on unlock
   app.profiles = [];
   app.snippets = [];
   app.editor = null;
   app.settingsOpen = false;
-  // Açık/sıradaki bağlantı soruları iptal: kilit ekranının üst katmanında açılıp bilgi göstermesinler
+  // Cancel open/queued connection prompts: they must not open on top of the lock screen and show info
   const pending = [...(prompt.current ? [prompt.current] : []), ...promptQueue.splice(0)];
   prompt.current = null;
   for (const p of pending) p.resolve(null);
 }
 
-/** Kasayı ve içindekileri siler; hata çağırana fırlatılır. Açık oturumlar sürer. */
+/** Deletes the vault and its contents; errors are thrown to the caller. Open sessions keep running. */
 export async function resetVault(): Promise<void> {
   await api.vaultReset();
   setRememberFlag(false);
@@ -343,7 +343,7 @@ export async function resetVault(): Promise<void> {
   app.vault = "setup";
 }
 
-// ---- Kayıtlı komutlar ----
+// ---- Saved snippets ----
 
 export async function loadSnippets(): Promise<void> {
   const gen = vaultGen;
@@ -357,7 +357,7 @@ export async function loadSnippets(): Promise<void> {
     toast(tr("session.snippetsLoadFailed", { error: errorText(e) }), "error");
     return;
   }
-  // Tek seferlik taşıma: eski sürümün localStorage kaydı kasaya eklenip silinir
+  // One-time migration: the old version's localStorage record is added to the vault and deleted
   const legacy = readStore(LEGACY_SNIPPETS_KEY);
   if (legacy !== null && (await saveSnippets(mergeSnippets(app.snippets, parseSnippets(legacy)))))
     writeStore(LEGACY_SNIPPETS_KEY, null);
@@ -377,7 +377,7 @@ export async function saveSnippets(next: Snippet[]): Promise<boolean> {
   }
 }
 
-// ---- Profiller ve kabuklar ----
+// ---- Profiles and shells ----
 
 export async function loadProfiles(): Promise<boolean> {
   const gen = vaultGen;
@@ -394,7 +394,7 @@ export async function loadProfiles(): Promise<boolean> {
   }
 }
 
-/** Geri yükleme kabuk listesini bekler: varsayılan kabuk ve WSL adları boş listeyle çözülmesin */
+/** Restore waits for the shell list: the default shell and WSL names must not resolve against an empty list */
 let shellsLoaded: Promise<void> = Promise.resolve();
 
 export function loadShells(): Promise<void> {
@@ -419,7 +419,7 @@ export function forgetRecent(id: string): void {
   writeStore(RECENT_KEY, JSON.stringify(app.recent));
 }
 
-// ---- Sekmeler ----
+// ---- Tabs ----
 
 const newPane = (joined = !app.multiExec): Pane => ({
   id: uid(),
@@ -453,7 +453,7 @@ function addTab(init: Pick<Tab, "kind" | "title"> & Partial<Tab>): Tab {
     reconnect: null,
     ...init,
   });
-  const tab = app.tabs[app.tabs.length - 1]; // reaktif proxy
+  const tab = app.tabs[app.tabs.length - 1]; // reactive proxy
   app.order.push(tab.id);
   app.activeId = tab.id;
   return tab;
@@ -461,7 +461,7 @@ function addTab(init: Pick<Tab, "kind" | "title"> & Partial<Tab>): Tab {
 
 export const activeTab = (): Tab | undefined => app.tabs.find((t) => t.id === app.activeId);
 
-/** Kabuk verilmezse ayardaki varsayılan; o da yoksa (veya artık bulunmuyorsa) null: arka ucun ilk kabuğu */
+/** Without a shell, the default from settings; if that is missing too (or no longer exists), null: the backend's first shell */
 const resolveShell = (shell: ShellInfo | null): ShellInfo | null =>
   shell ?? app.shells.find((x) => x.id === settings.defaultShell) ?? null;
 
@@ -470,7 +470,7 @@ export function openLocal(shell: ShellInfo | null): void {
   addTab({ kind: "local", title: s?.name ?? tr("session.localTitle"), shell: s?.id ?? null });
 }
 
-/** Seri port terminali (aygıt tek sekmede açılabilir; ikinci açılış arka uçta hata verir) */
+/** Serial port terminal (a device can open in one tab only; a second open errors in the backend) */
 export function openSerial(port: string, baud: number): void {
   addTab({ kind: "serial", title: `${port.split(/[\\/]/).pop() || port} @ ${baud}`, serial: { port, baud } });
 }
@@ -509,11 +509,11 @@ const profileReq = (p: Profile): ConnectRequest => ({
   ...(p.proxy ? { proxy: p.proxy } : {}),
 });
 
-/** Profilin açık bağlantısı (varsa); SFTP sekmeleri ve bölmeler yeniden kimlik doğrulamadan kullanır */
+/** The profile's open connection (if any); SFTP tabs and panes use it without re-authenticating */
 const liveConn = (profileId: string): string | null =>
   Object.entries(app.connections).find(([, c]) => c.profileId === profileId && c.status === "connected")?.[0] ?? null;
 
-/** Bağlantı denemesi bitince çözülür (oturum geri yüklemede sıralı bağlanmak için) */
+/** Resolves when the connection attempt ends (to connect sequentially during session restore) */
 export function openProfile(p: Profile, kind: "ssh" | "sftp" = "ssh"): Promise<void> {
   touchRecent(p.id);
   const proto = p.protocol ?? "ssh";
@@ -535,7 +535,7 @@ export function openProfile(p: Profile, kind: "ssh" | "sftp" = "ssh"): Promise<v
   }
   const req = profileReq(p);
   const title = kind === "sftp" ? `SFTP: ${p.name}` : p.name;
-  // SFTP aynı profilin açık bağlantısını kullanır (yeniden kimlik doğrulama gerekmez)
+  // SFTP uses the same profile's open connection (no re-authentication needed)
   const live = kind === "sftp" ? liveConn(p.id) : null;
   if (live) addTab({ kind, title, req, connId: live });
   else return connectTab(addTab({ kind, title, req }));
@@ -546,12 +546,12 @@ interface QuickTarget {
   username: string | null;
   host: string;
   port: number;
-  /** Port açıkça yazıldı mı (kayıtlı profil eşlemesinde kullanılır) */
+  /** Whether the port was written explicitly (used to match a saved profile) */
   portGiven: boolean;
   keyPath: string | null;
 }
 
-/** `[user@]host[:port]` ya da `ssh [-p port] [-i anahtar] [-l user] [user@]host` */
+/** `[user@]host[:port]` or `ssh [-p port] [-i key] [-l user] [user@]host` */
 function parseQuickConnect(raw: string): QuickTarget | null {
   let s = raw.trim();
   if (!s) return null;
@@ -564,7 +564,7 @@ function parseQuickConnect(raw: string): QuickTarget | null {
     for (let i = 0; i < tokens.length; i++) {
       const flag = /^-([pil])(.*)$/.exec(tokens[i]);
       if (!flag) {
-        if (tokens[i].startsWith("-")) return null; // desteklenmeyen seçenek
+        if (tokens[i].startsWith("-")) return null; // unsupported option
         rest.push(tokens[i]);
         continue;
       }
@@ -590,9 +590,9 @@ function parseQuickConnect(raw: string): QuickTarget | null {
 }
 
 /**
- * Hızlı bağlantı: girdi kayıtlı bir profil adıysa o profil açılır. Kullanıcı adı yoksa aynı sunucunun
- * kayıtlı SSH profili açılır; o da yoksa kullanıcı adını girmek için taslak profil düzenleyicisi açılır.
- * Kimlik doğrulama: `-i` verilmişse anahtar, yoksa önce SSH agent, reddedilirse parola. Biçim hatalıysa false.
+ * Quick connect: if the input is a saved profile name, that profile opens. Without a user name the same server's
+ * saved SSH profile opens; if there is none, a draft profile editor opens to enter the user name.
+ * Authentication: a key if `-i` is given, otherwise SSH agent first, then password if rejected. false if malformed.
  */
 export function quickConnect(text: string): boolean {
   const named = app.profiles.find((p) => p.name === text.trim());
@@ -628,7 +628,7 @@ export function quickConnect(text: string): boolean {
   return true;
 }
 
-/** Hızlı bağlantı sekmesini kaydetme diyaloğu; kaydedilince sekme ve bağlantı yeni profile bağlanır */
+/** Dialog to save a quick connection tab; once saved, the tab and connection are linked to the new profile */
 export function saveTabAsProfile(tab: Tab): void {
   if (!tab.req) return;
   const { host, port, username, auth, keyPath } = tab.req;
@@ -638,7 +638,7 @@ export function saveTabAsProfile(tab: Tab): void {
     draft: { name: tab.title, host, port, username, auth, keyPath },
     onSaved: (p) => {
       tab.offerSave = false;
-      tab.req = profileReq(p); // yeniden bağlanma kayıtlı profili kullanır
+      tab.req = profileReq(p); // reconnect uses the saved profile
       tab.title = p.name;
       const c = tab.connId ? app.connections[tab.connId] : undefined;
       if (c) Object.assign(c, { profileId: p.id, label: p.name });
@@ -649,7 +649,7 @@ export function saveTabAsProfile(tab: Tab): void {
 
 const livePane = (p: Pane): boolean => !!p.termId && !p.exited;
 
-/** Canlı sekme kapatma onayı ayarı açıksa ve en az bir canlı terminal/SSH varsa kullanıcıdan onay ister */
+/** If the live tab close confirmation setting is on and there is at least one live terminal/SSH, asks the user */
 export function confirmCloseTabs(tabs: Tab[]): Promise<boolean> {
   return confirmLive(
     tabs.some((t) => t.panes.some(livePane) || (t.kind === "ssh" && tabStatus(t) === "connected")),
@@ -695,7 +695,7 @@ export function closeOtherTabs(id: string): void {
   for (const other of app.order.filter((x) => x !== id)) closeTab(other);
 }
 
-/** Sıradaki (soldan sağa dillerde sağdaki) sekmeleri kapatır */
+/** Closes the following tabs (to the right in left-to-right languages) */
 export function closeTabsAfter(id: string): void {
   const i = app.order.indexOf(id);
   if (i >= 0) for (const other of app.order.slice(i + 1)) closeTab(other);
@@ -716,7 +716,7 @@ export function setTabBell(tab: Tab, on: boolean): void {
   tab.bell = on;
 }
 
-/** Aynı kabuğu ya da aynı sunucuyu yeni sekmede açar (kayıtlı profil varsa profilden) */
+/** Opens the same shell or the same server in a new tab (from the saved profile if any) */
 export function duplicateTab(tab: Tab): void {
   if (tab.kind === "local") return void addTab({ kind: "local", title: tab.title, shell: tab.shell });
   if (tab.kind === "telnet" && tab.telnet)
@@ -737,7 +737,7 @@ export function cycleTab(dir: 1 | -1): void {
   const n = app.order.length;
   if (!n) return;
   const i = app.activeId ? app.order.indexOf(app.activeId) : -1;
-  // Etkin sekme yoksa ileri ilk, geri son sekmeye gider.
+  // Without an active tab, forward goes to the first, backward to the last tab.
   app.activeId = app.order[i < 0 ? (dir > 0 ? 0 : n - 1) : (i + dir + n) % n];
 }
 
@@ -755,9 +755,9 @@ export function tabStatus(tab: Tab): Status | null {
   return tab.connId && app.connections[tab.connId]?.status === "connected" ? "connected" : "closed";
 }
 
-// ---- Bölmeler ----
+// ---- Panes ----
 
-/** Sekmenin kaynağını kullanan yeni bölme için SSH sekmesinin bağlı olması gerekir; kendi kaynağı olan bölme için gerekmez */
+/** A new pane using the tab's source needs the SSH tab to be connected; a pane with its own source doesn't */
 const canSplit = (tab: Tab, ownSource = false): boolean => {
   if (tab.kind !== "local" && tab.kind !== "ssh") return false;
   if (!ownSource && tab.kind === "ssh" && tabStatus(tab) !== "connected") {
@@ -770,16 +770,16 @@ const canSplit = (tab: Tab, ownSource = false): boolean => {
 const addPane = (tab: Tab, at = tab.panes.length, init: Partial<Pane> = {}): Pane => {
   const current = focusedPane(tab);
   tab.panes.splice(at, 0, { ...newPane(current ? current.joined : !app.multiExec), ...init });
-  return tab.panes[at]; // reaktif proxy
+  return tab.panes[at]; // reactive proxy
 };
 
-/** Düzene sığmayan bölmeler gizlenir ama kapatılmaz (kabuklar çalışır); sıra korunur, büyük düzen onları geri getirir */
+/** Panes that don't fit the layout are hidden but not closed (shells keep running); order is kept, a larger layout brings them back */
 export const visibleCount = (tab: Tab): number => Math.min(tab.panes.length, capacity(tab.layout));
 export const hiddenPanes = (tab: Tab): Pane[] => tab.panes.slice(capacity(tab.layout));
 
 /**
- * Yeni bölme açar: ızgarada boş hücre varsa oraya, yoksa istenen yönde büyür; o yönde yer yoksa daha büyük ızgaraya geçer.
- * Gizli bölmeler varken yeni bölme ilk yeni hücreye yerleşir (gizlilerin arkasına düşmez).
+ * Opens a new pane: into an empty grid cell if any, otherwise grows in the requested direction; with no room there, moves to a larger grid.
+ * With hidden panes, the new pane goes into the first new cell (not behind the hidden ones).
  */
 export function splitPane(tab: Tab, orientation?: "row" | "col", init: Partial<Pane> = {}): Pane | undefined {
   if (tab.kind !== "local" && tab.kind !== "ssh") return;
@@ -802,9 +802,9 @@ export function splitPane(tab: Tab, orientation?: "row" | "col", init: Partial<P
 }
 
 /**
- * Hazır düzene geçer: önce gizli bölmeler geri gelir, kalan boş hücrelere yeni bölme açılır.
- * Küçük düzende fazla bölmeler gizlenir, kapatılmaz. Odaklı bölme her zaman görünür kalır;
- * cell verilirse o hücreye taşınır.
+ * Switches to a preset layout: hidden panes come back first, new panes open in the remaining empty cells.
+ * In a smaller layout extra panes are hidden, not closed. The focused pane always stays visible;
+ * if cell is given, it moves to that cell.
  */
 export function setLayout(tab: Tab, layout: Layout, cell?: number): void {
   const cap = capacity(layout);
@@ -821,7 +821,7 @@ export function setLayout(tab: Tab, layout: Layout, cell?: number): void {
   }
 }
 
-/** Gizli bölmeyi odaklı bölmenin hücresine getirir; odaklı bölme onun yerine gizlenir */
+/** Brings a hidden pane into the focused pane's cell; the focused pane is hidden in its place */
 export function showPane(tab: Tab, pane: Pane): void {
   const i = tab.panes.indexOf(pane);
   if (i < 0) return;
@@ -835,7 +835,7 @@ export function showPane(tab: Tab, pane: Pane): void {
   tab.zoomed = null;
 }
 
-/** Gizli bölmeleri onay alarak kapatır (içlerindeki süreçler sonlanır) */
+/** Closes hidden panes after confirmation (processes in them end) */
 export async function closeHiddenPanes(tab: Tab): Promise<void> {
   const count = hiddenPanes(tab).length;
   if (!count) return;
@@ -846,7 +846,7 @@ export async function closeHiddenPanes(tab: Tab): Promise<void> {
     action: tr("terminal.closeHiddenAction"),
   });
   if (!ok || !app.tabs.includes(tab)) return;
-  // Diyalog açıkken düzen değişmiş olabilir: güncel gizlileri kapat
+  // The layout may have changed while the dialog was open: close the current hidden ones
   const keep = tab.panes.slice(0, capacity(tab.layout));
   const dropped = tab.panes.slice(keep.length).map(paneConn);
   tab.panes = keep;
@@ -855,12 +855,12 @@ export async function closeHiddenPanes(tab: Tab): Promise<void> {
   if (tab.zoomed && !keep.some((p) => p.id === tab.zoomed)) tab.zoomed = null;
 }
 
-/** Ayar açıksa canlı bölmeyi (son bölmede sekmeyi) kapatmadan önce onay ister */
+/** If the setting is on, asks for confirmation before closing a live pane (the tab on the last pane) */
 export async function requestClosePane(tab: Tab, paneId: string): Promise<void> {
   const pane = tab.panes.find((p) => p.id === paneId);
   if (!pane) return;
   const ok = tab.panes.length <= 1 ? await confirmCloseTabs([tab]) : await confirmLive(livePane(pane));
-  // Onay beklerken sekme veya bölme kapanmış olabilir
+  // The tab or pane may have closed while waiting for confirmation
   if (ok && app.tabs.includes(tab) && tab.panes.includes(pane)) closePane(tab, paneId);
 }
 
@@ -872,7 +872,7 @@ export function closePane(tab: Tab, paneId: string): void {
   if (conn) releaseConn(conn);
   if (tab.focusedPane === paneId) tab.focusedPane = tab.panes[0].id;
   if (tab.zoomed === paneId) tab.zoomed = null;
-  // Gizli bölme varsa sıradaki görünür olur; düzen yalnız hücreler boşalınca küçülür
+  // If there is a hidden pane the next one becomes visible; the layout shrinks only when cells empty
   const next = shrink(tab.layout, tab.panes.length);
   if (tab.panes.length < capacity(tab.layout) && !sameLayout(next, tab.layout)) {
     tab.layout = next;
@@ -880,7 +880,7 @@ export function closePane(tab: Tab, paneId: string): void {
   }
 }
 
-/** Odaklı bölmeyi geçici olarak tüm alana büyütür / geri alır */
+/** Temporarily maximizes the focused pane to the whole area / restores it */
 export function toggleZoom(tab: Tab): void {
   if (tab.panes.length < 2 && !tab.zoomed) return;
   tab.zoomed = tab.zoomed ? null : tab.focusedPane;
@@ -890,14 +890,14 @@ export const resetPaneSizes = (tab: Tab): void => {
   tab.sizes = null;
 };
 
-/** Sütun ya da satır oranları (kayıtlı değilse eşit) */
+/** Column or row ratios (equal if not saved) */
 export function trackSizes(tab: Tab, axis: "cols" | "rows"): number[] {
   const n = tab.layout[axis];
   const s = tab.sizes?.[axis];
   return s?.length === n ? s : Array(n).fill(1 / n);
 }
 
-/** Bölme çizgisi sürüklenince iki komşu sütunun/satırın oranı değişir; her biri en az %10 kalır */
+/** Dragging a divider changes the ratio of two neighboring columns/rows; each keeps at least 10% */
 export function resizePanes(tab: Tab, axis: "cols" | "rows", index: number, delta: number): void {
   const sizes = [...trackSizes(tab, axis)];
   if (index < 0 || index >= sizes.length - 1) return;
@@ -909,11 +909,11 @@ export function resizePanes(tab: Tab, axis: "cols" | "rows", index: number, delt
   tab.sizes = { cols: trackSizes(tab, "cols"), rows: trackSizes(tab, "rows"), [axis]: sizes };
 }
 
-// Bileşenler prop'ları doğrudan değiştirmesin diye durum değişiklikleri burada
+// State changes live here so components don't mutate props directly
 export const focusPane = (tab: Tab, pane: Pane): void => {
   tab.focusedPane = pane.id;
 };
-/** vertical: ızgarada bir satır yukarı/aşağı (sütun sayısı kadar atlar); ana bölmeli düzende sıra sırayla gezilir */
+/** vertical: one row up/down in the grid (skips by the column count); in the main-pane layout it walks in order */
 export function focusAdjacentPane(tab: Tab, delta: number, vertical = false): void {
   if (tab.zoomed) return;
   const n = visibleCount(tab);
@@ -948,21 +948,21 @@ export const setPaneCwd = (pane: Pane, cwd: string): void => {
 };
 export function toggleFollow(tab: Tab): void {
   tab.follow = !tab.follow;
-  writeStore(FOLLOW_KEY, tab.follow ? "1" : "0"); // yeni sekmeler son seçimi kullanır
+  writeStore(FOLLOW_KEY, tab.follow ? "1" : "0"); // new tabs use the last choice
 }
 
 export const focusedPane = (tab: Tab): Pane | undefined => tab.panes.find((p) => p.id === tab.focusedPane);
 
-/** Kabuğa OSC 7 kancasını kurar (yalnızca kullanıcı isteğiyle) */
+/** Installs the OSC 7 hook in the shell (only on user request) */
 export function enableCwdReport(tab: Tab): void {
   const p = focusedPane(tab);
   if (p?.termId) api.termWrite(p.termId, OSC7_HOOK).catch((e) => toast(errorText(e), "error"));
 }
 
-/** Dosya panelindeki klasöre odaklı bölmede geçer (çoklu komut açık olsa da yalnızca odaklı bölme) */
+/** Switches the focused pane to the file panel's folder (only the focused pane, even with broadcast input on) */
 export function cdFocusedPane(tab: Tab, path: string): void {
   const p = focusedPane(tab);
-  if (!p?.termId || p.cwd === path) return; // terminal zaten orada: takip döngüsü olmasın
+  if (!p?.termId || p.cwd === path) return; // the terminal is already there: avoid a follow loop
   if (unsafeForTerminal(path)) return toast(tr("session.unsafeFolder"), "error");
   api.termWrite(p.termId, cdLine(path)).catch((e) => toast(errorText(e), "error"));
 }
@@ -974,7 +974,7 @@ export function markExited(p: Pane, code: number | null): void {
 }
 
 function resetPane(p: Pane): void {
-  // Kayıt eski kabuk kapatılırken durdurulur (TerminalPane)
+  // Recording is stopped when the old shell closes (TerminalPane)
   p.logging = false;
   p.termId = null;
   p.cwd = null;
@@ -983,12 +983,12 @@ function resetPane(p: Pane): void {
   p.key++;
 }
 
-/** Sonlanan bölmeyi yeniden başlatır; SSH bağlantısı kopmuşsa önce yeniden bağlanır */
+/** Restarts an ended pane; reconnects first if the SSH connection dropped */
 export function restartPane(tab: Tab, pane: Pane): void {
   const src = pane.source;
   if (src?.kind === "ssh") {
     if (app.connections[src.connId]?.status === "connected") return resetPane(pane);
-    // Bu bağlantıyı bir sekme zaten yeniden bağlamaya çalışıyorsa çift bağlantı açma; sekmenin beklemesini uyandır.
+    // If a tab is already trying to reconnect this connection, don't open a second one; wake up the tab's wait.
     const ownerTab = app.tabs.find(
       (t) => (t.kind === "ssh" || t.kind === "sftp") && t.connId === src.connId && (t.reconnect || t.connecting),
     );
@@ -1007,12 +1007,12 @@ export function restartPane(tab: Tab, pane: Pane): void {
   else resetPane(pane);
 }
 
-// ---- Bölme kaynakları ----
+// ---- Pane sources ----
 
-/** Bölmenin kendi SSH bağlantısı (sekmenin bağlantısını kullanıyorsa null) */
+/** The pane's own SSH connection (null if it uses the tab's connection) */
 const paneConn = (p: Pane | undefined): string | null => (p?.source?.kind === "ssh" ? p.source.connId : null);
 
-/** Bölmede çalışan bağlantı: kendi kaynağı, yoksa SSH sekmesinin bağlantısı; yerel/seri bölmede null */
+/** Connection the pane runs on: its own source, else the SSH tab's connection; null for local/serial panes */
 export function paneConnId(tab: Tab, pane: Pane): string | null {
   if (pane.source) return paneConn(pane);
   return tab.kind === "ssh" ? tab.connId : null;
@@ -1020,7 +1020,7 @@ export function paneConnId(tab: Tab, pane: Pane): string | null {
 
 const inflightProfiles = new Map<string, Promise<string | null>>();
 
-/** Profil için açık bağlantıyı kullanır, yoksa bağlanır (eşzamanlı çağrılar tekilleştirilir); iptal veya hatada null */
+/** Uses the profile's open connection or connects (concurrent calls are deduplicated); null on cancel or error */
 async function connectProfile(p: Profile): Promise<string | null> {
   touchRecent(p.id);
   const live = liveConn(p.id);
@@ -1042,11 +1042,11 @@ async function connectProfile(p: Profile): Promise<string | null> {
 function setSource(pane: Pane, source: PaneSource): void {
   const old = paneConn(pane);
   pane.source = source;
-  resetPane(pane); // eski kabuk kapanır, yenisi açılır
+  resetPane(pane); // old shell closes, a new one opens
   const next = paneConn(pane);
   if (old && old !== next) {
     if (next && source.kind === "ssh" && app.connections[old]?.profileId === source.profileId) {
-      // Aynı profile yeniden bağlanıldı: eski bağlantıyı paylaşan diğer bölmeleri ve aktarımları koru.
+      // Reconnected to the same profile: keep the other panes and transfers sharing the old connection.
       for (const t of app.tabs)
         for (const p of t.panes)
           if (p !== pane && p.source?.kind === "ssh" && p.source.connId === old) {
@@ -1065,17 +1065,17 @@ const localSource = (shell: ShellInfo | null): PaneSource => {
 };
 
 const paneConnectSeq = new WeakMap<Pane, number>();
-/** Profil bağlantısını bekleyen bölme sayısı: bekleyen varken iptal edilen bölme paylaşılan bağlantıyı kapatmasın */
+/** Panes waiting for a profile connection: while any wait, a cancelled pane must not close the shared connection */
 const profileWaiters = new Map<string, number>();
 
-/** Bekleyen başka bölme yoksa bağlantıyı bırakır (o bölme bağlantıyı henüz kendine bağlamamış olabilir) */
+/** Releases the connection if no other pane is waiting (that pane may not have bound the connection yet) */
 function releaseUnclaimed(profileId: string, connId: string | null): void {
   if (connId && !profileWaiters.has(profileId)) releaseConn(connId);
 }
 
 /**
- * Bölmede başka bir kaynak açar: mevcut süreç kapanır, seçilen kabuk/sunucu başlar.
- * Bağlantı iptal edilir veya kurulamazsa bölme olduğu gibi kalır; henüz hiç açılmamışsa sekmenin kaynağıyla açılır.
+ * Opens another source in the pane: the current process closes, the selected shell/server starts.
+ * If the connection is cancelled or fails, the pane stays as is; if it never opened, it opens with the tab's source.
  */
 export async function openInPane(tab: Tab, pane: Pane, target: LaunchTarget): Promise<boolean> {
   const seq = (paneConnectSeq.get(pane) ?? 0) + 1;
@@ -1111,7 +1111,7 @@ export async function openInPane(tab: Tab, pane: Pane, target: LaunchTarget): Pr
   return true;
 }
 
-/** Yeni bölmede (boş hücre veya bölme) seçilen kaynağı açar; SSH bağlantısı kurulamazsa bölme kapanır */
+/** Opens the selected source in a new pane (empty cell or split); the pane closes if the SSH connection fails */
 export async function launchInNewPane(tab: Tab, target: LaunchTarget): Promise<void> {
   if (target.kind === "local") {
     splitPane(tab, undefined, { source: localSource(target.shell) });
@@ -1124,10 +1124,10 @@ export async function launchInNewPane(tab: Tab, target: LaunchTarget): Promise<v
     closePane(tab, pane.id);
 }
 
-// ---- Çoklu komut ----
+// ---- Broadcast input ----
 
 const allPanes = (): Pane[] => app.tabs.flatMap((t) => t.panes);
-/** Gizli bölmeler çoklu komuta katılmaz: görünmeyen terminale farkında olmadan komut gitmesin */
+/** Hidden panes don't take part in broadcast input: commands must not reach an invisible terminal unnoticed */
 const visiblePanes = (): Pane[] =>
   app.tabs.flatMap((t) => t.panes.slice(0, capacity(t.layout)).filter((p) => !t.zoomed || p.id === t.zoomed));
 
@@ -1146,7 +1146,7 @@ export const joinedCount = (): number => visiblePanes().filter((p) => p.joined &
 
 function writeAll(targets: Pane[], data: string): void {
   for (const p of targets) {
-    // Yazma hatası genelde terminalin az önce kapandığı anlamına gelir; arayüzü term-exit olayı günceller
+    // A write error usually means the terminal just closed; the term-exit event updates the UI
     if (p.termId && !p.connecting) api.termWrite(p.termId, data).catch(() => {});
   }
 }
@@ -1156,27 +1156,27 @@ export function sendInput(pane: Pane, data: string, broadcast = true): void {
   writeAll(members.includes(pane) ? members : [pane], data);
 }
 
-/** Kayıtlı komutu etkin terminale (çoklu komut açıksa katılan tüm bölmelere) gönderir */
+/** Sends a saved snippet to the active terminal (to all joined panes if broadcast input is on) */
 export async function runSnippet(command: string, execute: boolean, name = ""): Promise<void> {
   const tab = activeTab();
   const pane = tab && focusedPane(tab);
   if (!pane?.termId) return toast(tr("session.openTerminalFirst"));
-  // {{değişken}} içeren komutta değerler önce sorulur
+  // For a command with {{variables}} the values are asked first
   const vars = snippetVars(command);
   if (vars.length) {
     const values = await ask<Record<string, string>>({ type: "vars", name, vars });
     if (!values) return;
     command = fillSnippet(command, values);
   }
-  // Diyalog açıkken sekme veya odak değişmiş olabilir: güncel odaklı bölmeyi yeniden al
+  // The tab or focus may have changed while the dialog was open: get the current focused pane again
   const targetTab = activeTab();
   const targetPane = targetTab && focusedPane(targetTab);
   if (!targetPane?.termId) return toast(tr("session.openTerminalFirst"));
-  // Gruptan çıkarılmış odaklı bölmeden çalıştırılan komut diğer sunuculara gitmesin
+  // A command run from a focused pane removed from the group must not go to the other servers
   sendInput(targetPane, command.replace(/\r?\n/g, "\r") + (execute ? "\r" : ""));
 }
 
-// ---- Profil ekleri: renk, başlangıç komutu, kayıtlı tüneller ----
+// ---- Profile extras: color, startup command, saved tunnels ----
 
 export const COLOR_CLASS: Record<ProfileColor, string> = {
   red: "bg-red-500",
@@ -1191,10 +1191,10 @@ export const tabProfile = (tab: Tab): Profile | undefined => {
   return pid ? app.profiles.find((p) => p.id === pid) : undefined;
 };
 
-/** Başlangıç komutunun çalıştığı bağlantılar: bölme açmak komutu (ör. tmux attach) tekrar çalıştırmasın */
+/** Connections where the startup command ran: opening a pane must not rerun the command (e.g. tmux attach) */
 const startupDone = new Set<string>();
 
-/** Bağlantıda açılan ilk SSH kabuğunda profilin başlangıç komutunu bir kez çalıştırır (yeniden bağlanınca yine) */
+/** Runs the profile's startup command once in the first SSH shell opened on the connection (again after reconnect) */
 export function runStartupCommand(tab: Tab, termId: string): void {
   const cmd = tabProfile(tab)?.startupCommand?.trim();
   if (!cmd || !tab.connId || startupDone.has(tab.connId)) return;
@@ -1202,7 +1202,7 @@ export function runStartupCommand(tab: Tab, termId: string): void {
   api.termWrite(termId, cmd.replace(/\r?\n/g, "\r") + "\r").catch(() => {});
 }
 
-/** Profildeki kayıtlı tünelleri yeni bağlantıda başlatır (bağlantı kapanınca arka uç hepsini durdurur) */
+/** Starts the profile's saved tunnels on a new connection (the backend stops them all when the connection closes) */
 function startSavedTunnels(tab: Tab, connId: string): void {
   if (tab.kind !== "ssh") return;
   for (const spec of tabProfile(tab)?.tunnels ?? [])
@@ -1221,14 +1221,14 @@ export async function toggleFavorite(p: Profile): Promise<void> {
   }
 }
 
-// ---- Bağlantılar ----
+// ---- Connections ----
 
 export const liveConnections = (): { connId: string; label: string }[] =>
   Object.entries(app.connections)
     .filter(([connId, c]) => c.status === "connected" && !app.tabs.some((t) => t.kind === "ftp" && t.connId === connId))
     .map(([connId, c]) => ({ connId, label: c.label }));
 
-/** Bağlantıyı kullanan sekme veya bölme kalmadıysa kapatır */
+/** Closes the connection if no tab or pane uses it anymore */
 function releaseConn(connId: string): void {
   if (app.tabs.some((t) => t.connId === connId || t.panes.some((p) => paneConn(p) === connId))) return;
   const c = app.connections[connId];
@@ -1238,7 +1238,7 @@ function releaseConn(connId: string): void {
   if (c?.status !== "closed") api.sshDisconnect(connId).catch((e) => toast(errorText(e), "error"));
 }
 
-/** Sekmenin bağlantısını kurar (ilk bağlantı veya yeniden bağlanma) */
+/** Sets up the tab's connection (first connection or reconnect) */
 export async function connectTab(tab: Tab): Promise<void> {
   if (!tab.req || tab.connecting) return;
   const peers = tab.connId ? app.tabs.filter((peer) => peer.connId === tab.connId) : [tab];
@@ -1248,12 +1248,12 @@ export async function connectTab(tab: Tab): Promise<void> {
   const connId = await connectSsh(tab.req, tab.title, tab.id);
   tab.connecting = false;
   if (!app.tabs.some((t) => t.id === tab.id)) {
-    // Bağlanırken sekme kapatıldı
+    // The tab was closed while connecting
     if (connId) api.sshDisconnect(connId).catch(() => {});
     return;
   }
   if (!connId || !attachConn(tab, connId, tab.req.profileId)) {
-    if (!tab.connId) closeTab(tab.id); // hiç bağlanmamış sekme kalmasın
+    if (!tab.connId) closeTab(tab.id); // don't leave a tab that never connected
   }
 }
 
@@ -1265,7 +1265,7 @@ export function handleFtpClosed({ connId, reason }: FtpClosedEvent): void {
   toast(tr("session.labeledError", { label: connection.label, error: errorText(reason) }), "error");
 }
 
-/** FTP / FTPS / FTPES bağlantısını kurar (ilk bağlantı veya yeniden bağlanma) */
+/** Sets up the FTP / FTPS / FTPES connection (first connection or reconnect) */
 export async function connectFtpTab(tab: Tab): Promise<void> {
   if (!tab.ftpReq || tab.connecting) return;
   tab.connecting = true;
@@ -1351,7 +1351,7 @@ export async function connectFtpTab(tab: Tab): Promise<void> {
   }
 }
 
-// Olay, bağlantıyı döndüren IPC yanıtından önce gelebilir.
+// The event may arrive before the IPC response that returns the connection.
 const earlySshClosures = new Set<string>();
 
 function registerSsh(connId: string, label: string, profileId: string | null): boolean {
@@ -1360,13 +1360,13 @@ function registerSsh(connId: string, label: string, profileId: string | null): b
   return true;
 }
 
-/** Yeni bağlantıyı sekmeye bağlar: kabuklar yeniden açılır, dosya paneli (connId anahtarlı) yenilenir */
+/** Binds a new connection to the tab: shells reopen, the file panel (keyed by connId) refreshes */
 function attachConn(tab: Tab, connId: string, profileId: string | null): boolean {
   if (!registerSsh(connId, tab.title, profileId)) return false;
   const old = tab.connId;
   tab.connId = connId;
   for (const p of tab.panes) if (!p.source) resetPane(p);
-  // Bu bağlantıyı paylaşan sekmeler (ör. aynı profilin SFTP sekmesi) ve kendi kaynağı olarak kullanan bölmeler de yeni bağlantıya geçer
+  // Tabs sharing this connection (e.g. the same profile's SFTP tab) and panes using it as their own source move to the new connection too
   for (const t of app.tabs) {
     if (old && t !== tab && t.connId === old) t.connId = connId;
     for (const p of t.panes)
@@ -1386,7 +1386,7 @@ function attachConn(tab: Tab, connId: string, profileId: string | null): boolean
 export function handleTermExit(e: TermExitEvent): void {
   const p = allPanes().find((p) => p.termId === e.termId);
   if (!p) {
-    // Hemen kapanan kabuklarda term-exit olayı invoke yanıtından önce gelebilir; setPaneTerm yakalasın.
+    // For shells that close immediately the term-exit event may arrive before the invoke response; setPaneTerm catches it.
     earlyTermExits.set(e.termId, e.code);
     setTimeout(() => earlyTermExits.delete(e.termId), 30_000);
     return;
@@ -1395,12 +1395,12 @@ export function handleTermExit(e: TermExitEvent): void {
   markExited(p, e.code);
 }
 
-/** Yeniden bağlanan bölme bağlantıları → beklemeyi erken bitiren işlev (restartPane "şimdi dene" için) */
+/** Reconnecting pane connections → function that ends the wait early (for restartPane "try now") */
 const paneReconnecting = new Map<string, () => void>();
 
 /**
- * ms bekler; online verilirse ağ gelince de biter. Dinleyici her turda kaldırılır: bölme kapanınca
- * en geç ms sonra döngü biter, sızan dinleyici kalmaz.
+ * Waits ms; if online is given, also ends when the network returns. The listener is removed each round: when the pane closes
+ * the loop ends after at most ms, no listener leaks.
  */
 function paneWait(connId: string, ms: number, online = false): Promise<void> {
   return new Promise((resolve) => {
@@ -1417,7 +1417,7 @@ function paneWait(connId: string, ms: number, online = false): Promise<void> {
 
 async function autoReconnectPaneConn(oldConnId: string, profileId: string): Promise<void> {
   if (paneReconnecting.has(oldConnId)) return;
-  // İstek şimdi alınır: kasa beklerken kilitlenirse app.profiles boşalır
+  // Take the request now: if the vault locks while waiting, app.profiles empties
   const profile = app.profiles.find((p) => p.id === profileId);
   if (!profile) return;
   const req = profileReq(profile);
@@ -1427,7 +1427,7 @@ async function autoReconnectPaneConn(oldConnId: string, profileId: string): Prom
     for (const sec of BACKOFF_SEC) {
       await paneWait(oldConnId, sec * 1000);
       if (!stillUsed()) return;
-      // Ağ yokken veya kasa kilitliyken deneme hakkı harcanmaz
+      // No attempt is used up while offline or while the vault is locked
       while (stillUsed() && (!navigator.onLine || app.vault === "locked")) await paneWait(oldConnId, 5000, true);
       if (!stillUsed()) return;
       const res = await connectQuiet(req);
@@ -1466,16 +1466,16 @@ export function handleSshClosed(e: SshClosedEvent): void {
   }
   if (c.status === "closed") return;
   c.status = "closed";
-  // Geçici kopmada aktarım kuyruğu ve .part dosyaları korunur; sekme kapanınca (releaseConn) silinir.
+  // On a temporary disconnect the transfer queue and .part files are kept; deleted when the tab closes (releaseConn).
   pauseConnTransfers(e.connId);
   const lostMsg = e.reason
     ? tr("session.connectionLostReason", { label: c.label, reason: errorText(e.reason) })
     : tr("session.connectionLost", { label: c.label });
   toast(lostMsg, "error");
   notifyDisconnect(c.label, lostMsg);
-  // reason null: kullanıcı kapattı; kendi kapattıklarımız (releaseConn) zaten connections'tan silinmiş olur
+  // reason null: the user closed it; ones we closed ourselves (releaseConn) are already removed from connections
   if (e.reason === null || !settings.autoReconnect) return;
-  // Bağlantıyı tek sekme yeniden kurar (SSH öncelikli, yoksa SFTP); attachConn paylaşan sekmeleri de taşır
+  // A single tab re-establishes the connection (SSH first, else SFTP); attachConn moves the sharing tabs too
   const owner =
     app.tabs.find((t) => t.kind === "ssh" && t.connId === e.connId) ??
     app.tabs.find((t) => t.kind === "sftp" && t.connId === e.connId);
@@ -1488,14 +1488,14 @@ export function handleSshClosed(e: SshClosedEvent): void {
   }
 }
 
-// ---- Otomatik yeniden bağlanma ----
+// ---- Automatic reconnect ----
 
 const BACKOFF_SEC = [2, 5, 10, 20, 30, 30];
 export const RECONNECT_TRIES = BACKOFF_SEC.length;
-/** Bekleyen yeniden bağlanma beklemesini hemen bitirir (Şimdi dene / İptal / sekme kapandı) */
+/** Ends a pending reconnect wait at once (Try now / Cancel / tab closed) */
 const wakers = new Map<string, () => void>();
 
-/** ms süre veya ms=null ise ağın geri gelmesini bekler; wakers ile erken uyandırılabilir */
+/** Waits ms, or for the network to return if ms=null; can be woken early via wakers */
 function pause(tab: Tab, ms: number | null): Promise<void> {
   return new Promise((resolve) => {
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -1518,7 +1518,7 @@ export function cancelReconnect(tab: Tab): void {
   wakers.get(tab.id)?.();
 }
 
-/** Diyalogsuz bağlanma: kasadaki bilgilerle olmuyorsa (soru, host anahtarı, kimlik hatası) "user", ağ/sunucu hatasında "retry" */
+/** Connect without dialogs: "user" if the vault data isn't enough (prompt, host key, auth error), "retry" on network/server errors */
 async function connectQuiet(req: ConnectRequest): Promise<{ connId: string } | "user" | "retry"> {
   try {
     const res = await api.sshConnect({ ...req, secret: null, saveSecret: false, jumpSecret: null });
@@ -1534,13 +1534,13 @@ async function autoReconnect(tab: Tab): Promise<void> {
   const req = tab.req;
   if (!req) return;
   tab.reconnect = { attempt: 0, at: null, offline: false };
-  const r = tab.reconnect; // reaktif proxy: kimliği iptal/yeni döngü ayrımı için
-  // İptal veya sekme kapatma tab.reconnect'i null yapar
+  const r = tab.reconnect; // reactive proxy: its identity tells cancel from a new loop
+  // Cancel or closing the tab sets tab.reconnect to null
   const alive = () => tab.reconnect === r && app.tabs.some((t) => t.id === tab.id);
   for (const [i, sec] of BACKOFF_SEC.entries()) {
     Object.assign(r, { attempt: i + 1, at: Date.now() + sec * 1000 });
     await pause(tab, sec * 1000);
-    // Kasa kilitliyken bağlantı reddedilir: deneme hakkı harcanmadan açılması beklenir
+    // Connections are rejected while the vault is locked: wait for unlock without using up an attempt
     while (alive() && (!navigator.onLine || app.vault === "locked")) {
       Object.assign(r, { at: null, offline: !navigator.onLine });
       await pause(tab, navigator.onLine ? 2000 : null);
@@ -1560,11 +1560,11 @@ async function autoReconnect(tab: Tab): Promise<void> {
     }
     if (res === "user") break;
   }
-  // Denemeler bitti veya kullanıcı girdisi gerekiyor: normal "Bağlantı koptu / Yeniden bağlan" görünür
+  // Attempts are over or user input is needed: the normal "Connection lost / Reconnect" shows
   if (alive()) tab.reconnect = null;
 }
 
-// ---- Oturum kaydı ----
+// ---- Session recording ----
 
 function logFileName(title: string): string {
   const d = new Date();
@@ -1573,7 +1573,7 @@ function logFileName(title: string): string {
   return `${title.replace(/[\\/:*?"<>|\s]+/g, "_")}-${stamp}.log`;
 }
 
-/** plain: ANSI renk/kontrol dizileri ayıklanır */
+/** plain: ANSI color/control sequences are stripped */
 export async function startSessionLog(tab: Tab, pane: Pane, plain: boolean): Promise<void> {
   const termId = pane.termId;
   if (!termId) return toast(tr("session.terminalNotOpen"));
@@ -1599,7 +1599,7 @@ export function stopSessionLog(pane: Pane): void {
   if (pane.termId) api.sessionLogStop(pane.termId).catch((e) => toast(errorText(e), "error"));
 }
 
-/** Arka uç yazamadığı kaydı kendisi bıraktı (session-log-error) */
+/** The backend stopped a recording it couldn't write (session-log-error) */
 export function sessionLogFailed(pane: Pane, message: string): void {
   pane.logging = false;
   toast(errorText(message), "error");
@@ -1609,31 +1609,31 @@ export function openSearch(pane: Pane): void {
   pane.searchSeq++;
 }
 
-// ---- Sekmeleri geri yükleme ----
+// ---- Restoring tabs ----
 
 const SESSION_KEY = "xaxa.session";
 
-/** Yalnızca profil kimliği ve yerel kabuk yolu saklanır: host, kullanıcı adı veya gizli bilgi yok */
+/** Only the profile id and local shell path are stored: no host, user name or secrets */
 interface SavedTab {
   kind: TabKind;
   shell: string | null;
-  /** Seri port: aygıt yolu ve hız (gizli bilgi değil) */
+  /** Serial port: device path and baud rate (not secret) */
   serial?: { port: string; baud: number } | null;
-  /** Telnet: sunucu ve port */
+  /** Telnet: host and port */
   telnet?: { host: string; port: number } | null;
   profileId: string | null;
   panes: number;
   layout: Layout;
-  /** Eski kayıtlar: düzen yerine yalnızca yön */
+  /** Old records: only the orientation instead of a layout */
   orientation?: unknown;
   sidePanel: boolean;
-  /** Bölme oranları (yalnızca kullanıcı boyutlandırdıysa saklanır) */
+  /** Pane ratios (stored only if the user resized) */
   sizes?: { cols: number[]; rows: number[] };
-  /** Yakınlaştırılmış bölme indeksi */
+  /** Index of the zoomed pane */
   zoomed?: number;
-  /** Kendi kaynağı olan bölmeler (sırayla; null: sekmenin kaynağı). Yalnızca kabuk kimliği ve profil kimliği saklanır */
+  /** Panes with their own source (in order; null: the tab's source). Only the shell id and profile id are stored */
   sources?: (SavedSource | null)[];
-  /** Kullanıcının verdiği sekme adı (yalnızca yeniden adlandırıldıysa) */
+  /** Tab name given by the user (only if renamed) */
   title?: string;
 }
 type SavedSource = { kind: "local"; shell: string | null } | { kind: "ssh"; profileId: string };
@@ -1649,10 +1649,10 @@ interface SavedSession {
   active: number;
 }
 
-/** Geri yükleme bitmeden kayıt yazılmaz (boş başlangıç listesi önceki oturumu ezmesin) */
+/** Nothing is written until restore finishes (an empty initial list must not overwrite the previous session) */
 const session = $state({ restored: false });
 let restoreStarted = false;
-/** Kilitle yarıda kalan geri yükleme bu kayıttan sürer (açılmış sekmeler yinelenmesin) */
+/** A restore interrupted by a lock continues from this record (opened tabs are not duplicated) */
 let restoreNext = 0;
 
 function snapshot(): SavedSession {
@@ -1661,7 +1661,7 @@ function snapshot(): SavedSession {
     const t = app.tabs.find((x) => x.id === id);
     if (!t) continue;
     const profileId = t.req?.profileId ?? t.ftpReq?.profileId ?? null;
-    if ((t.kind === "ssh" || t.kind === "sftp" || t.kind === "ftp") && !profileId) continue; // hızlı bağlantı
+    if ((t.kind === "ssh" || t.kind === "sftp" || t.kind === "ftp") && !profileId) continue; // quick connection
     if (id === app.activeId) out.active = out.tabs.length;
     out.tabs.push({
       kind: t.kind,
@@ -1721,13 +1721,13 @@ function loadSession(): SavedSession | null {
 }
 
 let portsCache: Promise<string[]> | null = null;
-/** Geri yükleme sırasında port listesi bir kez alınır */
+/** The port list is fetched once during restore */
 function serialPorts(): Promise<string[]> {
   portsCache ??= api.serialPorts().catch(() => []);
   return portsCache;
 }
 
-/** Kayıttaki bölme kaynakları dışarıdan gelir: yalnızca bilinen biçimler; silinmiş profil sekmenin kaynağına düşer */
+/** Pane sources in the record come from outside: only known forms; a deleted profile falls back to the tab's source */
 function restoreSources(tab: Tab, raw: unknown, sshLater: [Pane, Profile][]): void {
   if (!Array.isArray(raw)) return;
   tab.panes.forEach((pane, k) => {
@@ -1740,13 +1740,13 @@ function restoreSources(tab: Tab, raw: unknown, sshLater: [Pane, Profile][]): vo
     } else if (kind === "ssh" && typeof profileId === "string") {
       const profile = app.profiles.find((p) => p.id === profileId);
       if (!profile) return;
-      pane.connecting = true; // sekmenin kabuğu açılmasın; bağlantı sonra kurulur
+      pane.connecting = true; // the tab's shell must not open; the connection is set up later
       sshLater.push([pane, profile]);
     }
   });
 }
 
-/** Kasa bu çalıştırmada ilk kez açıldığında son sekmeleri sırayla açar (bağlantı diyalogları tek tek gelir) */
+/** The first time the vault unlocks in this run, opens the last tabs in order (connection dialogs come one by one) */
 async function restoreSession(): Promise<void> {
   if (restoreStarted) return;
   restoreStarted = true;
@@ -1767,7 +1767,7 @@ async function restoreSession(): Promise<void> {
       if (!s || typeof s !== "object") continue;
       let pending: Promise<void> = Promise.resolve();
       if (s.kind === "local") {
-        // Kayıtta kabuk kimliği; eski kayıtlarda yolu (çoğu kabukta ikisi aynı)
+        // The record holds the shell id; old records hold the path (the same for most shells)
         const id = typeof s.shell === "string" && s.shell ? s.shell : null;
         const known = id ? app.shells.find((x) => x.id === id) ?? app.shells.find((x) => x.path === id && !x.args.length) : null;
         openLocal(id ? (known ?? { id, name: id.split(/[\\/]/).pop() || id, path: id, args: [] }) : null);
@@ -1776,12 +1776,12 @@ async function restoreSession(): Promise<void> {
       } else if (s.kind === "serial") {
         const port = typeof s.serial?.port === "string" ? s.serial.port : "";
         const baud = Number(s.serial?.baud);
-        // Aygıt takılı değilse sekme açılmaz (hata veren boş sekme kalmasın)
+        // If the device isn't plugged in the tab doesn't open (no empty tab left with an error)
         if (!port || !Number.isInteger(baud) || baud <= 0 || !(await serialPorts()).includes(port)) continue;
         openSerial(port, baud);
       } else if (s.kind === "ssh" || s.kind === "sftp") {
         const p = app.profiles.find((x) => x.id === s.profileId);
-        if (!p) continue; // profil silinmiş
+        if (!p) continue; // profile deleted
         pending = openProfile(p, s.kind);
       } else if (s.kind === "ftp") {
         const p = app.profiles.find((x) => x.id === s.profileId);
@@ -1798,7 +1798,7 @@ async function restoreSession(): Promise<void> {
       if (tab.kind === "local" || tab.kind === "ssh") {
         let n = Math.min(MAX_PANES, Math.max(1, Math.trunc(Number(s.panes)) || 1));
         const valid = validLayout(s.layout);
-        // Eski kayıtlarda düzen yerine yön (orientation) ve en fazla 4 bölme vardı
+        // Old records had an orientation instead of a layout and at most 4 panes
         if (!valid) n = Math.min(n, MAX_LINE);
         const layout = valid ?? (s.orientation === "col" ? { cols: 1, rows: n } : { cols: n, rows: 1 });
         while (tab.panes.length < n) tab.panes.push(newPane());
@@ -1818,11 +1818,11 @@ async function restoreSession(): Promise<void> {
       if (typeof s.title === "string") renameTab(tab.id, s.title.slice(0, 200));
       if (i === saved.active) activeId = tab.id;
       await pending;
-      // Başka sunuculara bağlanan bölmeler sekmenin bağlantısından sonra, sırayla (diyaloglar üst üste binmesin)
-      // Sekmenin bağlantısı iptal edildiyse sekme kapanmıştır: bölmeler için diyalog açılmasın
+      // Panes connecting to other servers come after the tab's connection, in order (so dialogs don't stack)
+      // If the tab's connection was cancelled the tab is closed: no dialogs for the panes
       for (const [pane, profile] of sshLater.splice(0)) {
         if (app.vault !== "unlocked") {
-          // Kilitliyken bağlanılmaz: bölme sekmenin kaynağıyla açılır
+          // No connecting while locked: the pane opens with the tab's source
           lockedMidRestore = true;
           pane.connecting = false;
           resetPane(pane);
@@ -1840,7 +1840,7 @@ async function restoreSession(): Promise<void> {
   }
 }
 
-// ---- Bağlanma akışı ve diyaloglar ----
+// ---- Connect flow and dialogs ----
 
 export type SecretKind = "password" | "passphrase";
 export interface SecretAnswer {
@@ -1860,13 +1860,13 @@ export type Prompt =
       prompts: InteractivePrompt[];
     }
   | { type: "vars"; name: string; vars: string[] }
-  /** Geri alınamaz bir işlem için genel onay (yanıt: true/false) */
+  /** Generic confirmation for an irreversible action (answer: true/false) */
   | { type: "confirm"; title: string; body: string; action: string };
-/** owner: diyaloğu açan sekme; sekme kapanınca diyaloğu da iptal edilir */
+/** owner: the tab that opened the dialog; its dialog is cancelled too when the tab closes */
 type ActivePrompt = Prompt & { resolve: (v: unknown) => void; owner?: string };
 
 class PromptState {
-  // raw: kimlik karşılaştırması (answer) proxy yüzünden bozulmasın
+  // raw: so identity comparison (answer) isn't broken by the proxy
   current = $state.raw<ActivePrompt | null>(null);
 }
 export const prompt = new PromptState();
@@ -1883,21 +1883,21 @@ function ask<T>(p: Prompt, owner?: string): Promise<T | null> {
   });
 }
 
-/** Yalnızca hâlâ açık olan isteği yanıtlar; eski diyaloğun geç gelen close olayı yenisini iptal etmez */
+/** Answers only the request that is still open; a late close event of an old dialog doesn't cancel the new one */
 export function answer(p: ActivePrompt, value: unknown): void {
   if (prompt.current !== p) return;
   prompt.current = promptQueue.shift() ?? null;
   p.resolve(value);
 }
 
-/** Sekme kapanınca onun açık/sıradaki bağlantı diyalogları iptal (null) yanıtlanır */
+/** When a tab closes, its open/queued connection dialogs are answered with cancel (null) */
 function dismissPrompts(owner: string): void {
   for (let i = promptQueue.length - 1; i >= 0; i--)
     if (promptQueue[i].owner === owner) promptQueue.splice(i, 1)[0].resolve(null);
   if (prompt.current?.owner === owner) answer(prompt.current, null);
 }
 
-/** Host anahtarı, parola ve kimlik doğrulama adımlarını (atlama sunucusu dahil) diyaloglarla yürütür; iptal/hata → null */
+/** Runs host key, password and authentication steps (jump host included) via dialogs; cancel/error → null */
 export async function connectSsh(base: ConnectRequest, target: string, owner?: string): Promise<string | null> {
   const jump = base.jumpProfileId ? app.profiles.find((p) => p.id === base.jumpProfileId) : undefined;
   const labels: Record<Hop, string> = { jump: jump ? `${jump.username}@${jump.host}` : tr("session.jumpHost"), target };
@@ -1906,11 +1906,11 @@ export async function connectSsh(base: ConnectRequest, target: string, owner?: s
     jump: jump?.auth === "key" ? "passphrase" : "password",
     target: base.auth === "key" ? "passphrase" : "password",
   };
-  // Aşama başına ayrı: hedefin parolası sorulurken atlama sunucusununki tekrar gönderilmeli
+  // Separate per stage: the jump host's password must be sent again while the target's password is asked
   let secret: string | null = null;
   let jumpSecret: string | null = null;
   let saveSecret = false;
-  // needInteractive yanıtından dönen sonuç: yeni sshConnect yerine bu işlenir
+  // Result returned from the needInteractive answer: processed instead of a new sshConnect
   let next: ConnectResult | null = null;
   let interactive = false;
   try {
@@ -1919,7 +1919,7 @@ export async function connectSsh(base: ConnectRequest, target: string, owner?: s
       next = null;
       switch (res.status) {
         case "connected":
-          if (saveSecret) void loadProfiles(); // hasSecret güncellensin
+          if (saveSecret) void loadProfiles(); // so hasSecret updates
           return res.connId;
         case "hostKeyUnknown":
           if (!(await ask<boolean>({ type: "hostKeyUnknown", info: res }, owner))) return null;
@@ -1944,12 +1944,12 @@ export async function connectSsh(base: ConnectRequest, target: string, owner?: s
         case "needSecret":
         case "authFailed": {
           const hop: Hop = res.hop;
-          // Kayıtsız hızlı bağlantı: agent reddedince parolaya düşülür; sekme isteği de parolaya geçer (yeniden bağlanma/kaydetme)
+          // Unsaved quick connection: falls back to password when the agent rejects; the tab request switches to password too (reconnect/save)
           const agentFallback: boolean =
             res.status === "authFailed" && hop === "target" && auths.target === "agent" && !base.profileId && !interactive;
           if (agentFallback) base.auth = auths.target = "password";
           else if (res.status === "needSecret") kinds[hop] = res.kind;
-          // 2FA sonrası ret: anahtar/agent için yeniden sorulacak parola yok
+          // Rejected after 2FA: no password to ask again for key/agent
           else if (auths[hop] === "agent" || (interactive && auths[hop] !== "password")) {
             toast(tr("session.labeledError", { label: labels[hop], error: errorText(res.message) }), "error");
             return null;
@@ -1961,7 +1961,7 @@ export async function connectSsh(base: ConnectRequest, target: string, owner?: s
             hop,
             target: labels[hop],
             error: res.status === "authFailed" && !agentFallback ? errorText(res.message) : null,
-            // Sözleşmede atlama sunucusu parolasını kaydetme alanı yok: o profilin kendi diyaloğundan kaydedilir
+            // The contract has no field to save the jump host password: it is saved from that profile's own dialog
             canSave: hop === "target" && !!base.profileId,
           }, owner);
           if (!a) return null;

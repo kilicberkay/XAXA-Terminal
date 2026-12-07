@@ -162,7 +162,7 @@
     openMenu(tab, isRtl() ? r.right : r.left, r.bottom, el);
   }
 
-  // Sekmeler sığmıyorsa sonda tüm sekmelerin listesi açılır
+  // If the tabs do not fit, a list of all tabs opens at the end
   let overflow = $state(false);
   $effect(() => {
     const el = strip;
@@ -189,7 +189,7 @@
     };
   }
 
-  // Komut paletinden yeniden adlandırma
+  // Rename from the command palette
   $effect(() => {
     const id = app.renameId;
     if (!id) return;
@@ -198,7 +198,7 @@
     if (tab) void startRename(tab);
   });
 
-  // Etkin sekme taşma alanındaysa görünür yere kaydır (ör. Ctrl+Tab ile geçişte)
+  // Scroll the active tab into view if it is in the overflow area (e.g. when switching with Ctrl+Tab)
   $effect(() => {
     const id = app.activeId;
     strip?.querySelector(`[data-tab="${CSS.escape(id ?? "")}"]`)?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
@@ -226,7 +226,7 @@
     </button>
   </div>
 
-  <!-- Taşmada sekmeler önce daralır, sonra yatay kayar (tekerlek de yatay kaydırır) -->
+  <!-- On overflow, tabs shrink first, then scroll horizontally (the wheel scrolls horizontally too) -->
   <div
     bind:this={strip}
     class="-mb-px flex min-w-0 items-stretch overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"

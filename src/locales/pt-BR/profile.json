@@ -20,7 +20,7 @@
   "profile.group": "Grupo",
   "profile.optional": "Opcional",
   "profile.host": "Host",
-  "profile.hostPlaceholder": "exemplo.com ou 192.0.2.5",
+  "profile.hostPlaceholder": "exemplo.com ou 192.0.2.10",
   "profile.port": "Porta",
   "profile.username": "Nome de usuário",
   "profile.jump": "Host de salto (ProxyJump)",

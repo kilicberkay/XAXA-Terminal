@@ -1,137 +1,137 @@
-# 03: SSH bağlantı yolu performansı (src-tauri/src/ssh.rs, russh 0.65.4)
+# 03: SSH connection path performance (src-tauri/src/ssh.rs, russh 0.65.4)
 
-## Yöntem
-- Sunucu: kullanıcı modunda OpenSSH 10.6p2 sshd (`benchmarks/ssh/sshd-up.sh`, 127.0.0.1, geçici host anahtarı, sahte ed25519
-  istemci anahtarı, `UsePAM no`, `StrictModes no`). Uzak kabuk fish (`cmd` → `fish -c`), iki istemcide de aynı.
-- İstemci A: `/usr/bin/ssh` (OpenSSH 10.6p2). İstemci B: `benchmarks/ssh/russh-bench`, XAXA yolunun kopyası.
-  `ssh.rs` AppHandle istediği için doğrudan çağrılamadı. Kopyalanan kısımlar: `Hop::connect` Config'i
-  (window 16 MiB, nodelay, keepalive 30 s/3, varsayılan maximum_packet_size 32 KiB ve channel_buffer_size 100),
-  ProxyJump (`channel_open_direct_tcpip` + `into_stream`), `ssh_open_shell` PTY isteği ve `shell_reader`
-  tamponlaması (64 KiB / 8 ms). Bunlara ek olarak aynı Cargo.lock ve aynı release profili (opt "s", LTO, kripto crate'leri opt 3) kullanıldı.
-- Algoritmalar iki tarafta zorlandı: kex `curve25519-sha256` (strict-kex/ext-info korunur), host key `ssh-ed25519`,
-  şifre `chacha20-poly1305@openssh.com` ve `aes256-gcm@openssh.com`. Host anahtarı known_hosts ile katı doğrulanır.
-  Yanlış anahtarla bağlantının reddedildiği de doğrulandı.
-- Yük: 202,6 MB base64(urandom) dosyası, `cat` ile. Her senaryo 5 kez, dönüşümlü sırayla (ABAB) koşuldu, her koşu
-  bench.lock altında. Asıl sayılar `results/03/ssh-vs-russh-run2.*` dosyasından (load ~1). İlk koşu
-  (`ssh-vs-russh.*`) load 40 altında yapıldı ve çok gürültülü; yalnız arşiv için duruyor.
-- Disk dolması (/tmp "No space") yalnız birim testi derlemesini bozdu. O derleme diskte yeniden yapıldı. Hiçbir ölçüm bundan etkilenmedi.
+## Method
+- Server: user-mode OpenSSH 10.6p2 sshd (`benchmarks/ssh/sshd-up.sh`, 127.0.0.1, temporary host key, fake ed25519
+  client key, `UsePAM no`, `StrictModes no`). Remote shell is fish (`cmd` → `fish -c`), the same for both clients.
+- Client A: `/usr/bin/ssh` (OpenSSH 10.6p2). Client B: `benchmarks/ssh/russh-bench`, a copy of the XAXA path.
+  `ssh.rs` could not be called directly because it needs an AppHandle. Copied parts: the `Hop::connect` Config
+  (window 16 MiB, nodelay, keepalive 30 s/3, default maximum_packet_size 32 KiB and channel_buffer_size 100),
+  ProxyJump (`channel_open_direct_tcpip` + `into_stream`), the `ssh_open_shell` PTY request and the `shell_reader`
+  buffering (64 KiB / 8 ms). In addition, the same Cargo.lock and the same release profile (opt "s", LTO, crypto crates at opt 3) were used.
+- Algorithms were forced on both sides: kex `curve25519-sha256` (strict-kex/ext-info kept), host key `ssh-ed25519`,
+  ciphers `chacha20-poly1305@openssh.com` and `aes256-gcm@openssh.com`. The host key is strictly verified against known_hosts.
+  It was also verified that a connection with a wrong key is rejected.
+- Load: a 202.6 MB base64(urandom) file, via `cat`. Each scenario ran 5 times, in interleaved order (ABAB), each run
+  under bench.lock. The main numbers come from `results/03/ssh-vs-russh-run2.*` (load ~1). The first run
+  (`ssh-vs-russh.*`) was done under load 40 and is very noisy; it is kept for the archive only.
+- The disk filling up (/tmp "No space") only broke the unit test build. That build was redone on disk. No measurement was affected by it.
 
-## Ölçüm özeti (medyan, run2)
-| Senaryo | OpenSSH | russh (XAXA yolu) |
+## Measurement summary (median, run2)
+| Scenario | OpenSSH | russh (XAXA path) |
 |---|---|---|
-| bağlan + `true`, chacha (süreç duvar saati) | 126 ms | 38,9 ms |
-| bağlan + `true`, aes256-gcm | 84,8 ms | 38,5 ms |
-| bağlan + `true`, ProxyJump | 157 ms | 62,2 ms |
-| toplu, PTY yok, chacha | 593 MB/s | 682 MB/s |
-| toplu, PTY yok, aes256-gcm | 1333 MB/s | 2090 MB/s |
-| toplu, PTY, chacha | 106 MB/s | 125 MB/s |
-| toplu, PTY, aes256-gcm | 124 MB/s | 126 MB/s |
-| toplu, ProxyJump, chacha | **572 MB/s** | **386 MB/s** |
+| connect + `true`, chacha (process wall clock) | 126 ms | 38.9 ms |
+| connect + `true`, aes256-gcm | 84.8 ms | 38.5 ms |
+| connect + `true`, ProxyJump | 157 ms | 62.2 ms |
+| bulk, no PTY, chacha | 593 MB/s | 682 MB/s |
+| bulk, no PTY, aes256-gcm | 1333 MB/s | 2090 MB/s |
+| bulk, PTY, chacha | 106 MB/s | 125 MB/s |
+| bulk, PTY, aes256-gcm | 124 MB/s | 126 MB/s |
+| bulk, ProxyJump, chacha | **572 MB/s** | **386 MB/s** |
 
-russh aşamaları (yerel): TCP <1 ms, kex bitişi 8 ms, kimlik doğrulama bitişi 24 ms, kanal 24,5 ms. Exec'ten ilk bayta kadar
-yaklaşık 14 ms geçiyor; bunun büyük kısmı fish açılışı.
-50 ms RTT'de (kullanıcı modu `delay_proxy.py`, `results/03/rtt-50ms.json`): OpenSSH 492 ms, russh 435 ms. russh dökümü:
-kex 156 ms (vekil bağlantısı dahil yaklaşık 3 RTT), kimlik doğrulama +162 ms (yaklaşık 3 RTT), kanal +51 ms (1 RTT), exec yanıtı +66 ms.
-PTY isteği ile shell/exec isteği russh'ta cevap beklenmeden ardışık gönderiliyor; ek RTT eklemiyor.
+russh phases (local): TCP <1 ms, kex done at 8 ms, auth done at 24 ms, channel at 24.5 ms. About 14 ms pass from exec to the first byte;
+most of that is fish startup.
+At 50 ms RTT (user-mode `delay_proxy.py`, `results/03/rtt-50ms.json`): OpenSSH 492 ms, russh 435 ms. russh breakdown:
+kex 156 ms (about 3 RTT including the proxy connection), auth +162 ms (about 3 RTT), channel +51 ms (1 RTT), exec reply +66 ms.
+In russh the PTY request and the shell/exec request are sent back to back without waiting for a reply; they add no extra RTT.
 
-## Bulgular (önem sırasıyla)
+## Findings (by severity)
 
-### 1. Etkileşimli çıktıya sabit 8 ms gecikme ekleniyor (tuş yankısı). Yama: patches/03-1.diff
-- Yer: `src-tauri/src/ssh.rs:2031-2061` (`shell_reader`).
-- Sorun: Boşta gelen ilk veri parçası bile hemen gönderilmiyor; önce 8 ms'lik zamanlayıcı kuruluyor. Bu yüzden her tuş yankısı ve
-  her prompt, xterm'e en az 8 ms geç ulaşıyor.
-- Kök neden: Birleştirme penceresi yalnız arkadan tetikleniyor (trailing-edge).
-- Öneri: Önden tetikleme (leading-edge). Son boşaltmadan beri 8 ms geçtiyse ve zamanlayıcı kurulu değilse parça hemen
-  gönderilir. Sonraki parçalar eskisi gibi 8 ms içinde birleşir; 64 KiB sınırı aynı kalır. Kontrol saf bir `flush_due`
-  yardımcısında duruyor ve `flush_due_leading_edge` birim testiyle (duraklatılmış tokio saati) sınanıyor.
-- Ölçülen (`results/03/flush-ab.json`, PTY, 50 ms arayla 40 satır, 5×ABAB). Gecikme, verinin varışından IPC'ye
-  verilmesine kadar geçen süre:
-  - Mevcut kod: medyan 9,1 ms, en çok 9,2 ms.
-  - Yamalı: medyan 0,01 ms, en çok 0,11 ms.
-  - Toplu PTY (200 MB) etkilenmiyor: 117 → 120 MB/s, parça sayısı aynı (3041), CPU 0,89 → 0,87 s.
-- Risk: düşük. Bir parça artı birleştirme davranışı korunuyor. Sınama: yamalı ağaçta `cargo test --lib ssh::tests`
-  13/13, e2e `ssh::e2e::conn` 13/13 (xvfb-run), clippy'de ssh.rs için uyarı yok.
-- Not: IPC ve xterm tarafındaki maliyet bu ölçüme dahil değil; tüketici olarak mpsc kullanıldı.
+### 1. A fixed 8 ms delay is added to interactive output (key echo). Patch: patches/03-1.diff
+- Where: `src-tauri/src/ssh.rs:2031-2061` (`shell_reader`).
+- Problem: Even the first data chunk that arrives while idle is not sent immediately; an 8 ms timer is set first. So every key echo and
+  every prompt reaches xterm at least 8 ms late.
+- Root cause: The coalescing window is triggered only from behind (trailing-edge).
+- Suggestion: Leading-edge triggering. If 8 ms have passed since the last flush and no timer is set, the chunk is sent
+  immediately. Later chunks are coalesced within 8 ms as before; the 64 KiB limit stays the same. The check lives in a pure `flush_due`
+  helper and is tested by the `flush_due_leading_edge` unit test (paused tokio clock).
+- Measured (`results/03/flush-ab.json`, PTY, 40 lines at 50 ms intervals, 5×ABAB). Latency is the time from data arrival to
+  handing it to IPC:
+  - Current code: median 9.1 ms, max 9.2 ms.
+  - Patched: median 0.01 ms, max 0.11 ms.
+  - Bulk PTY (200 MB) is not affected: 117 → 120 MB/s, same chunk count (3041), CPU 0.89 → 0.87 s.
+- Risk: low. The one-chunk-plus-coalescing behavior is preserved. Testing: on the patched tree `cargo test --lib ssh::tests`
+  13/13, e2e `ssh::e2e::conn` 13/13 (xvfb-run), no clippy warnings for ssh.rs.
+- Note: the IPC and xterm-side cost is not included in this measurement; an mpsc was used as the consumer.
 
-### 2. ProxyJump aktarımı OpenSSH'ın yaklaşık %67'sinde. Yama: patches/03-2.diff
-- Yer: `src-tauri/src/ssh.rs:1295-1302` (`Hop::connect` Config, `maximum_packet_size` varsayılanı 32 KiB).
-- Sorun: İç oturumun yaklaşık 32 KiB'lik SSH paketleri, atlama oturumunun 32 KiB'lik kanal paketlerine sığmıyor. Her paket ikiye
-  bölünüyor ve paket ile mesaj sayısı ikiye katlanıyor.
-- Öneri: Yalnız atlama (HOP_JUMP) oturumunda `maximum_packet_size: 256 KiB`. Doğrudan bağlantılar değişmiyor.
-- Ölçülen (`results/03/cfg-ab-jump.*`, `patch03-2-ab.*`, 7×ABAB):
+### 2. ProxyJump transfer is at about 67% of OpenSSH. Patch: patches/03-2.diff
+- Where: `src-tauri/src/ssh.rs:1295-1302` (`Hop::connect` Config, `maximum_packet_size` default 32 KiB).
+- Problem: The inner session's SSH packets of about 32 KiB do not fit into the hop session's 32 KiB channel packets. Every packet is split
+  in two, doubling the packet and message count.
+- Suggestion: `maximum_packet_size: 256 KiB` only on the hop (HOP_JUMP) session. Direct connections are unchanged.
+- Measured (`results/03/cfg-ab-jump.*`, `patch03-2-ab.*`, 7×ABAB):
 
-  | Varyant | Medyan | min–max |
+  | Variant | Median | min–max |
   |---|---|---|
-  | mevcut | 363–417 MB/s | — |
-  | yama 03-2 (yalnız dış oturum 256 KiB) | **569 MB/s (+%36)** | 499–631 |
-  | iki oturumda da 256 KiB | 648 MB/s | — |
-  | yalnız 64 KiB | 474 MB/s | — |
+  | current | 363–417 MB/s | — |
+  | patch 03-2 (outer session only, 256 KiB) | **569 MB/s (+36%)** | 499–631 |
+  | 256 KiB on both sessions | 648 MB/s | — |
+  | 64 KiB only | 474 MB/s | — |
 
-  Bayt sayıları her koşuda tam (202 631 579). Doğrudan bağlantıda 256 KiB'nin etkisi yok (679 ve 693 MB/s, gürültü içinde).
-- Risk: düşük. RFC 4254'e göre alıcı, kabul ettiği en büyük paketi kendisi bildirir. OpenSSH sunucusuyla çalıştığı ölçüldü.
-  Paket başına bellek 256 KiB'ye çıkıyor. Diğer SSH sunucu yazılımlarıyla denenmedi.
-- **Üç değerli yeniden ölçüm** (koordinatör isteği; `results/03/jump-maxpkt-3way.*`): yalnız dış oturum, ProxyJump, 200 MB,
-  kilit altında 5×ABAB, load ~0,5. Bayt sayıları üç varyantta da tam (202 631 579).
+  Byte counts are exact in every run (202 631 579). On a direct connection 256 KiB has no effect (679 and 693 MB/s, within noise).
+- Risk: low. Per RFC 4254, the receiver announces the largest packet it accepts. It was measured to work with an OpenSSH server.
+  Memory per packet rises to 256 KiB. Not tested with other SSH server software.
+- **Three-value re-measurement** (coordinator's request; `results/03/jump-maxpkt-3way.*`): outer session only, ProxyJump, 200 MB,
+  5×ABAB under the lock, load ~0.5. Byte counts are exact for all three variants (202 631 579).
 
-  | Değer | Medyan | min–max |
+  | Value | Median | min–max |
   |---|---|---|
-  | 32 KiB (taban) | 393 MB/s | 321–453 |
+  | 32 KiB (baseline) | 393 MB/s | 321–453 |
   | 65535 | 336 MB/s | 293–488 |
-  | 256 KiB | 608 MB/s (+%55) | 485–643 |
+  | 256 KiB | 608 MB/s (+55%) | 485–643 |
 
-  65535 tabandan farklı değil; aralıklar örtüşüyor ve medyanı daha düşük. Önceki koşuda iki oturumda da 64 KiB 474 MB/s vermişti; o koşu iç
-  oturumu da değiştirdiği için bununla karşılaştırılamaz.
-- Neden 65535 yetmiyor (doğrulanmadı): iç oturumun yaklaşık 32 KiB'lik paketleri artı başlıkları,
-  sshd'nin direct-tcpip okuma parçalarıyla 64 KiB sınırında hâlâ bölünüyor olabilir.
-- Uyarı mesajı: russh `client/mod.rs:1232`'deki 65535 kontrolü yalnız `error!` günlüğü yazıyor, davranışı değiştirmiyor.
-  256 KiB'de aktarım bütün koşularda doğru tamamlandı.
-- Öneri: kazanç isteniyorsa 256 KiB, yalnız HOP_JUMP için. Günlük kirliliği istenmiyorsa 32 KiB'de kalın.
-  65535'in ölçülen bir faydası yok.
+  65535 is not different from the baseline; the ranges overlap and its median is lower. In the earlier run, 64 KiB on both sessions gave 474 MB/s; that run also changed the inner
+  session, so it is not comparable with this one.
+- Why 65535 is not enough (not verified): the inner session's packets of about 32 KiB plus headers may still be split at the 64 KiB boundary
+  by sshd's direct-tcpip read chunks.
+- Warning message: the 65535 check at russh `client/mod.rs:1232` only writes an `error!` log and does not change behavior.
+  At 256 KiB the transfer completed correctly in all runs.
+- Suggestion: if the gain is wanted, 256 KiB, for HOP_JUMP only. If log noise is unwanted, stay at 32 KiB.
+  65535 has no measured benefit.
 
-### 3. Pencere 16 MiB, ProxyJump'ta 2 MiB'den yavaş (bilgi, yama yok)
-- Ölçülen: atlama oturumunda russh varsayılanı 2 MiB pencere 534 MB/s, XAXA'nın 16 MiB'i 363 MB/s. Doğrudan bağlantıda fark yok
-  (677 ve 693 MB/s).
-- Yerelde (RTT yaklaşık 0) ölçüldü. 16 MiB pencere yüksek gecikmeli hatlarda (BDP) işe yarar; bunu ölçemedim, çünkü root/tc yok
-  ve Python vekili toplu aktarım için çok yavaş.
-- Öneri: 03-2 uygulandıktan sonra değiştirme. 256 KiB paket ile 2 MiB pencerenin birlikte kullanımı (532 MB/s), yalnız 256 KiB'den (648 MB/s)
-  daha kötü. Düşük öncelik.
+### 3. 16 MiB window is slower than 2 MiB on ProxyJump (info, no patch)
+- Measured: on the hop session, russh's default 2 MiB window gives 534 MB/s, XAXA's 16 MiB gives 363 MB/s. No difference on a direct connection
+  (677 and 693 MB/s).
+- Measured locally (RTT about 0). A 16 MiB window helps on high-latency links (BDP); I could not measure this because there is no root/tc
+  and the Python proxy is too slow for bulk transfer.
+- Suggestion: do not change after 03-2 is applied. Using a 256 KiB packet together with a 2 MiB window (532 MB/s) is worse than 256 KiB alone (648 MB/s).
+  Low priority.
 
-### 4. channel_buffer_size, nodelay, Nagle: darboğaz yok
-- `nodelay: true` ve `TcpStream::set_nodelay` zaten açık (`ssh.rs:893,902,1299`).
-- `CHANBUF=1024` ölçüldü: doğrudan 679 MB/s, atlama 366 MB/s; ikisi de değişmedi.
-- Öneri yok.
+### 4. channel_buffer_size, nodelay, Nagle: no bottleneck
+- `nodelay: true` and `TcpStream::set_nodelay` are already on (`ssh.rs:893,902,1299`).
+- `CHANBUF=1024` was measured: direct 679 MB/s, hop 366 MB/s; neither changed.
+- No suggestion.
 
-### 5. PTY aktarımının sınırı sunucu tarafında (bilgi)
-- PTY'de sshd, pty'den küçük parçalar okuyor: 200 MB için 111k–150k mesaj, mesaj başına yaklaşık 1,4 KB. PTY olmadan 6184 mesaj
-  (32 KiB). OpenSSH istemcisi de aynı tavanda (106–124 MB/s). russh'ın CPU'su PTY'de 0,84 s, PTY'siz 0,25 s.
-- İstemciden düzeltilemez. `shell_reader`'ın 64 KiB birleştirmesi IPC parça sayısını zaten 3041'e indiriyor.
+### 5. The PTY transfer limit is on the server side (info)
+- With a PTY, sshd reads small chunks from the pty: 111k–150k messages for 200 MB, about 1.4 KB per message. Without a PTY there are 6184 messages
+  (32 KiB). The OpenSSH client hits the same ceiling (106–124 MB/s). russh CPU is 0.84 s with PTY, 0.25 s without.
+- Cannot be fixed from the client. `shell_reader`'s 64 KiB coalescing already brings the IPC chunk count down to 3041.
 
-### 6. Şifreli anahtar çözme (bcrypt-pbkdf): sorun yok
-- `bcrypt-pbkdf` ve `blowfish` opt-level 3 listesinde değil. A/B sonucu (`results/03/keyload.json`): opt "s" 166,8 ms,
-  opt 3 171,4 ms, `ssh-keygen -y` 156 ms. Kazanç yok, yama önerilmiyor.
-- Çözme zaten `spawn_blocking` içinde (`ssh.rs:1183,1208`).
+### 6. Encrypted key decryption (bcrypt-pbkdf): no problem
+- `bcrypt-pbkdf` and `blowfish` are not in the opt-level 3 list. A/B result (`results/03/keyload.json`): opt "s" 166.8 ms,
+  opt 3 171.4 ms, `ssh-keygen -y` 156 ms. No gain, patch not recommended.
+- Decryption is already inside `spawn_blocking` (`ssh.rs:1183,1208`).
 
-### 7. Bağlantı kurulumu: sorun yok
-- russh, OpenSSH'tan hızlı: yerelde 39 ve 85–126 ms (OpenSSH süreç açılışı dahil); 50 ms RTT'de 435 ve 492 ms.
-- Atlama sunucuları sırayla bağlanıyor; bu zorunlu.
-- Sıkıştırma isteğe bağlı ve varsayılanı kapalı (`ProfileDialog.svelte:353`). Ölçülmedi; düşük öncelik.
-- Kapanış (`Conn::disconnect`) yalnız mesaj gönderiyor, beklemiyor.
+### 7. Connection setup: no problem
+- russh is faster than OpenSSH: 39 and 85–126 ms locally (OpenSSH includes process startup); 435 and 492 ms at 50 ms RTT.
+- Jump hosts are connected in sequence; this is unavoidable.
+- Compression is optional and off by default (`ProfileDialog.svelte:353`). Not measured; low priority.
+- Closing (`Conn::disconnect`) only sends a message and does not wait.
 
-## Ölçülmeyenler
-- Gerçek XAXA ikilisi ve webview IPC ile xterm maliyeti: tüketici mpsc ile taklit edildi.
-- Yüksek RTT'de toplu aktarım ve pencere etkisi.
-- Sıkıştırma.
-- Agent ve şifreyle kimlik doğrulama gecikmesi.
+## Not measured
+- The real XAXA binary and the webview IPC plus xterm cost: imitated with a consumer mpsc.
+- Bulk transfer and window effect at high RTT.
+- Compression.
+- Agent and password authentication latency.
 
-## Dosyalar
-- Betikler: `benchmarks/ssh/`:
-  - `sshd-up.sh`: geçici sshd.
-  - `bench.py`: ssh ile russh karşılaştırması.
-  - `flush_ab.py`: yama 03-1 A/B.
-  - `cfg_ab.py`: Config A/B; `VARIANTS` ile alt küme seçilir.
-  - `rtt.py` ve `delay_proxy.py`: gecikmeli hat ölçümü.
-  - `keyload.py`: şifreli anahtar çözme süresi.
-  - `russh-bench/`: ortam değişkenleri `WINDOW`, `MAXPKT`, `CHANBUF`, `JUMP_MAXPKT`, `LEADING`, `SINK`.
-- Ham sonuçlar: `benchmarks/results/03/`.
-- Yamalar: `benchmarks/findings/patches/03-1.diff` (shell_reader + test), `03-2.diff` (atlama maxpkt). İkisi de `git apply`
-  ile tek tek ve birlikte uygulanabiliyor.
+## Files
+- Scripts: `benchmarks/ssh/`:
+  - `sshd-up.sh`: temporary sshd.
+  - `bench.py`: ssh vs russh comparison.
+  - `flush_ab.py`: patch 03-1 A/B.
+  - `cfg_ab.py`: Config A/B; `VARIANTS` selects a subset.
+  - `rtt.py` and `delay_proxy.py`: delayed-link measurement.
+  - `keyload.py`: encrypted key decryption time.
+  - `russh-bench/`: environment variables `WINDOW`, `MAXPKT`, `CHANBUF`, `JUMP_MAXPKT`, `LEADING`, `SINK`.
+- Raw results: `benchmarks/results/03/`.
+- Patches: `benchmarks/findings/patches/03-1.diff` (shell_reader + test), `03-2.diff` (hop maxpkt). Both can be applied with `git apply`
+  individually and together.

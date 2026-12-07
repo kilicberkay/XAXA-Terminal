@@ -3,9 +3,9 @@ index aff6548..ca78c1d 100644
 --- a/src-tauri/tests/e2e/mod.rs
 +++ b/src-tauri/tests/e2e/mod.rs
 @@ -11,6 +11,7 @@
- //! Testler `#[ignore]`: `cargo test --lib e2e -- --ignored --test-threads=1`.
- //! Kasa, HOME (kullanıcı known_hosts) ve SSH_AUTH_SOCK geçici klasöre (`<tmp>/xaxa-e2e`) yönlendirilir;
- //! kullanıcının gerçek kasasına, ~/.ssh dosyalarına ve agent'ına dokunulmaz.
+ //! Tests are `#[ignore]`d: `cargo test --lib e2e -- --ignored --test-threads=1`.
+ //! The vault, HOME (user known_hosts) and SSH_AUTH_SOCK are redirected to a temp folder (`<tmp>/xaxa-e2e`);
+ //! the user's real vault, ~/.ssh files and agent are not touched.
 +mod bench;
  mod conn;
  mod files;
@@ -16,14 +16,14 @@ index 0000000..36f8356
 --- /dev/null
 +++ b/src-tauri/tests/e2e/bench.rs
 @@ -0,0 +1,132 @@
-+//! Aktarım hızı ölçümü (test değil): gerçek `sftp_upload`/`sftp_download` komutları harici bir OpenSSH
-+//! sunucusuna karşı. Sunucu ve istemci aynı makinede olduğundan bütünlük doğrudan dosya sisteminden
-+//! SHA-256 ile doğrulanır. Ortam:
-+//!   XAXA_BENCH_SSH=host:port, XAXA_BENCH_USER, XAXA_BENCH_KEY (şifresiz anahtar)
-+//!   XAXA_BENCH_DATA (kaynak klasör), XAXA_BENCH_WORK (uzak/yerel hedeflerin kökü, mutlak)
-+//!   XAXA_BENCH_CASES (virgüllü göreli adlar), XAXA_BENCH_REPS (varsayılan 3), XAXA_BENCH_OUT (jsonl)
-+//!   XAXA_BENCH_LABEL (sonuç etiketi), XAXA_BENCH_DIRS (up,down; varsayılan ikisi)
-+//! Çalıştırma: benchmarks/transfer/run-xaxa.sh
++//! Transfer speed benchmark (not a test): the real `sftp_upload`/`sftp_download` commands against an external OpenSSH
++//! server. Since server and client are on the same machine, integrity is verified directly from the file system
++//! with SHA-256. Environment:
++//!   XAXA_BENCH_SSH=host:port, XAXA_BENCH_USER, XAXA_BENCH_KEY (unencrypted key)
++//!   XAXA_BENCH_DATA (source folder), XAXA_BENCH_WORK (root of the remote/local targets, absolute)
++//!   XAXA_BENCH_CASES (comma-separated relative names), XAXA_BENCH_REPS (default 3), XAXA_BENCH_OUT (jsonl)
++//!   XAXA_BENCH_LABEL (result label), XAXA_BENCH_DIRS (up,down; both by default)
++//! Run: benchmarks/transfer/run-xaxa.sh
 +use std::collections::BTreeMap;
 +use std::io::Write as _;
 +use std::path::{Path, PathBuf};
@@ -34,10 +34,10 @@ index 0000000..36f8356
 +use super::*;
 +
 +fn env(k: &str) -> String {
-+    std::env::var(k).unwrap_or_else(|_| panic!("{k} gerekli"))
++    std::env::var(k).unwrap_or_else(|_| panic!("{k} is required"))
 +}
 +
-+/// Göreli yol → SHA-256 (tek dosyada anahtar boş dize).
++/// Relative path → SHA-256 (the key is an empty string for a single file).
 +fn tree_hash(root: &Path) -> BTreeMap<String, String> {
 +    fn walk(base: &Path, p: &Path, out: &mut BTreeMap<String, String>) {
 +        let meta = std::fs::symlink_metadata(p).unwrap();
@@ -66,7 +66,7 @@ index 0000000..36f8356
 +    }
 +}
 +
-+/// Süreç CPU süresi (kullanıcı + çekirdek, saniye); Linux'ta saat tıkı 100 Hz.
++/// Process CPU time (user + kernel, seconds); the clock tick is 100 Hz on Linux.
 +fn cpu_secs() -> f64 {
 +    let s = std::fs::read_to_string("/proc/self/stat").unwrap();
 +    let rest = &s[s.rfind(')').unwrap() + 2..];
@@ -83,7 +83,7 @@ index 0000000..36f8356
 +}
 +
 +#[tokio::test(flavor = "multi_thread")]
-+#[ignore = "ölçüm: benchmarks/transfer/run-xaxa.sh"]
++#[ignore = "benchmark: benchmarks/transfer/run-xaxa.sh"]
 +async fn bench_transfer() {
 +    let (host, port) = env("XAXA_BENCH_SSH")
 +        .rsplit_once(':')
@@ -112,7 +112,7 @@ index 0000000..36f8356
 +        .unwrap();
 +    let (c, _) = drive(&key_req(&b, &b.key, None), None).await.unwrap();
 +    let s = Sftp(c.clone());
-+    // SFTP oturumu (kanal + init) ilk aktarımın süresine girmesin.
++    // Keep the SFTP session (channel + init) out of the first transfer's timing.
 +    s.home().await;
 +    std::fs::create_dir_all(&work).unwrap();
 +
@@ -142,7 +142,7 @@ index 0000000..36f8356
 +                });
 +                writeln!(out, "{line}").unwrap();
 +                eprintln!("{line}");
-+                assert!(ok, "{case} {dir}: SHA-256 farklı");
++                assert!(ok, "{case} {dir}: SHA-256 mismatch");
 +            }
 +        }
 +    }

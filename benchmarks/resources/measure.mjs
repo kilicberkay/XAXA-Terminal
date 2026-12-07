@@ -1,8 +1,8 @@
-// Ajan 07: XAXA Terminal süreç ağacının (uygulama + WebKitWebProcess/NetworkProcess + kabuklar) RAM/CPU/fd/iş parçacığı ölçümü.
-// Xvfb altında, yalıtılmış HOME/XDG ile; e2e-ui/helpers.mjs'in seçici yardımcıları yeniden kullanılır.
-// Port 4444 başka ajanlarla çakışmasın diye tauri-driver kendi portuyla başlatılır.
+// Agent 07: RAM/CPU/fd/thread measurement of the XAXA Terminal process tree (app + WebKitWebProcess/NetworkProcess + shells).
+// Under Xvfb with an isolated HOME/XDG; reuses the selector helpers from e2e-ui/helpers.mjs.
+// tauri-driver is started on its own port so port 4444 does not clash with other agents.
 //
-// Kullanım (kilitli):
+// Usage (locked):
 //   flock /tmp/.../bench.lock node benchmarks/resources/measure.mjs --app <ikili> --out benchmarks/results/07/run1.json [--cycles 60] [--idle 60]
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
@@ -23,9 +23,9 @@ const IDLE_S = Number(arg("idle", "60"));
 const BIG_LINES = Number(arg("big", "3000000"));
 const PORT = Number(arg("port", "4571"));
 const BIG_REPEAT = Number(arg("bigRepeat", "5"));
-// Ek ayarlar (ör. '{"cursorBlink":false}'), kasa oluşturulmadan önce localStorage'a yazılır
+// Extra settings (e.g. '{"cursorBlink":false}'), written to localStorage before the vault is created
 const EXTRA = JSON.parse(arg("settings", "{}"));
-const PASSWORD = "Bench-Parola-2026!x";
+const PASSWORD = "bench-password-2026";
 const HZ = 100; // getconf CLK_TCK
 const tabs = By.css("header [data-tab]");
 
@@ -96,7 +96,7 @@ function sampleProc(pid, root) {
     hwmKb: kb(status, "VmHWM"),
     pssKb: kb(smaps, "Pss"),
     pssAnonKb: kb(smaps, "Pss_Anon"),
-    // USS: başka süreçlerin (ör. eşzamanlı WebKit örnekleri) paylaşımından etkilenmez
+    // USS: unaffected by sharing with other processes (e.g. concurrent WebKit instances)
     ussKb: (kb(smaps, "Private_Clean") ?? 0) + (kb(smaps, "Private_Dirty") ?? 0),
     threads: kb(status, "Threads"),
     fds,
@@ -120,7 +120,7 @@ function sample(root, label) {
     procs,
   };
 }
-/** İki örnek arasında süreç başına CPU % (tek çekirdek = %100). Ölen/yeni süreçler kendi kayıtlarıyla. */
+/** Per-process CPU % between two samples (one core = 100%). Dead/new processes use their own records. */
 function cpuBetween(a, b) {
   const dt = (b.t - a.t) / 1000;
   const before = new Map(a.procs.map((p) => [p.pid, p.ticks]));
@@ -173,7 +173,7 @@ function findApp() {
 }
 const log = (...a) => console.error(`[${new Date().toISOString().slice(11, 19)}]`, ...a);
 const settle = async (root, maxMs = 20_000, quietPct = 3) => {
-  // CPU sakinleşene kadar (1 sn pencerede toplam < quietPct) bekler; sınırla.
+  // Waits until the CPU settles (total < quietPct over a 1 s window); bounded.
   const end = Date.now() + maxMs;
   let prev = sample(root, "settle");
   while (Date.now() < end) {
@@ -199,23 +199,23 @@ try {
   root = await h.waitFor(findApp, { message: "uygulama PID" });
   log("app pid", root);
   await d.executeScript(
-    "localStorage.setItem('xaxa.settings', JSON.stringify({ ...JSON.parse(localStorage.getItem('xaxa.settings') || '{}'), ...arguments[0], language: 'tr' })); location.reload();",
+    "localStorage.setItem('xaxa.settings', JSON.stringify({ ...JSON.parse(localStorage.getItem('xaxa.settings') || '{}'), ...arguments[0], language: 'en' })); location.reload();",
     EXTRA,
   );
-  await h.visible(d, h.text("Ana parola oluşturun"), { timeout: 30_000 });
+  await h.visible(d, h.text("Create a master password"), { timeout: 30_000 });
   result.phases.lockScreenMs = Date.now() - tLaunch;
-  await h.type(d, h.field("Ana parola"), PASSWORD);
-  await h.type(d, h.field("Parolayı tekrarla"), PASSWORD);
+  await h.type(d, h.field("Master password"), PASSWORD);
+  await h.type(d, h.field("Repeat password"), PASSWORD);
   const updates = await h.visible(d, By.css('dialog[aria-labelledby="lock-title"] input[type="checkbox"]'));
-  if (await updates.isSelected()) await updates.click(); // ağa çıkma
-  await h.click(d, h.button("Kasayı oluştur"));
+  if (await updates.isSelected()) await updates.click(); // no network access
+  await h.click(d, h.button("Create vault"));
   await h.waitMain(d);
   await settle(root);
   await h.sleep(5000);
-  result.phases.fresh = sample(root, "fresh (kasa oluşturuldu, sekme yok)");
+  result.phases.fresh = sample(root, "fresh (vault created, no tabs)");
   log("fresh", result.phases.fresh.total);
 
-  // Boşta, sekme yok
+  // Idle, no tabs
   const idle = async (label) => {
     const a = sample(root, `${label}:start`);
     const mem = [];
@@ -229,34 +229,34 @@ try {
   result.phases.idleNoTab = await idle("idleNoTab");
   log("idle no tab cpu%", result.phases.idleNoTab.cpu.totalPct.toFixed(2));
 
-  // Bir yerel sekme açık, boşta
-  await h.click(d, h.label("Yeni yerel terminal"));
+  // One local tab open, idle
+  await h.click(d, h.label("New local terminal"));
   await h.typeInTerminal(d, "echo ready_$((2+3))\n");
   await h.searchTerminal(d, "ready_5");
   await settle(root);
   await h.sleep(3000);
-  result.phases.oneTab = sample(root, "bir yerel sekme açık");
+  result.phases.oneTab = sample(root, "one local tab open");
   result.phases.idleOneTab = await idle("idleOneTab");
   log("idle one tab cpu%", result.phases.idleOneTab.cpu.totalPct.toFixed(2));
 
-  // Sekme aç/kapat döngüsü
+  // Tab open/close cycle
   const closeAll = async () => {
     while ((await d.findElements(tabs)).length) {
       const n = (await d.findElements(tabs)).length;
-      await h.click(d, By.css('[aria-label^="Sekmeyi kapat"]'));
-      await h.waitFor(async () => (await d.findElements(tabs)).length < n, { message: "sekme kapandı" });
+      await h.click(d, By.css('[aria-label^="Close tab"]'));
+      await h.waitFor(async () => (await d.findElements(tabs)).length < n, { message: "tab closed" });
     }
   };
   await closeAll();
-  await h.sleep(3000); // 2 sn SIGKILL iş parçacığı bitsin
+  await h.sleep(3000); // let the 2 s SIGKILL thread finish
   await settle(root);
   const cyc = [sample(root, "cycle 0")];
   const cycStart = cyc[0];
   for (let i = 1; i <= CYCLES; i++) {
-    await h.click(d, h.label("Yeni yerel terminal"));
+    await h.click(d, h.label("New local terminal"));
     await h.visible(d, By.css(".xterm-screen"), { timeout: 20_000 });
-    // Kabuk gerçekten başladı (PTY + sh): ağaçta bir kabuk görünene kadar bekle
-    await h.waitFor(() => sample(root, "").procs.some((p) => p.kind === "shell"), { message: "kabuk başladı" });
+    // The shell really started (PTY + sh): wait until a shell shows up in the tree
+    await h.waitFor(() => sample(root, "").procs.some((p) => p.kind === "shell"), { message: "shell started" });
     await closeAll();
     await h.sleep(400);
     const s = sample(root, `cycle ${i}`);
@@ -283,8 +283,8 @@ try {
   result.phases.cyclesEnd = cycEnd;
   result.phases.cyclesCpu = cpuBetween(cycStart, cycEnd);
 
-  // Büyük çıktı
-  await h.click(d, h.label("Yeni yerel terminal"));
+  // Large output
+  await h.click(d, h.label("New local terminal"));
   await h.typeInTerminal(d, "echo ready_$((3+4))\n");
   await h.searchTerminal(d, "ready_7");
   await settle(root);
@@ -307,7 +307,7 @@ try {
     }
     bigSeries.push({ ms: Date.now() - tBig, pssKb: s.total.pssKb, ussKb: s.total.ussKb, webUss: s.byKind.web?.ussKb, appPss: s.byKind.app?.pssKb, webPss: s.byKind.web?.pssKb, ticks: s.total.ticks });
     if (shellDoneMs === null && existsSync(flag)) shellDoneMs = Date.now() - tBig;
-    // Kabuk bitti ve ağaç 1 sn boyunca sakin (< %5): ön yüz çıktıyı tüketti
+    // Shell finished and the tree stayed quiet for 1 s (< 5%): the frontend consumed the output
     if (shellDoneMs !== null && Date.now() - prev.t >= 1000) {
       if (cpuBetween(prev, s).totalPct < 5) {
         drained = Date.now() - tBig;
@@ -323,7 +323,7 @@ try {
   await h.sleep(3000);
   await settle(root);
   await h.sleep(10_000);
-  const bigClosed = sample(root, "big: sekme kapandı +10s");
+  const bigClosed = sample(root, "big: tab closed +10s");
   result.phases.big = {
     lines: BIG_LINES,
     bytes: Number(spawnSync("sh", ["-c", `seq 1 ${BIG_LINES} | wc -c`]).stdout.toString().trim()),
@@ -339,26 +339,26 @@ try {
   result.series.big = bigSeries;
   log("big", { shellDoneMs, drained, peakTotal: Math.max(...bigSeries.map((x) => x.pssKb)) });
 
-  // Büyük çıktı tekrarı: sekme aç → seq → kapat; sızıntı (doğrusal artış) mı tutma (plato) mı?
+  // Large output repeat: open tab → seq → close; leak (linear growth) or retention (plateau)?
   const rep = [sample(root, "bigRepeat 0")];
   for (let i = 1; i <= BIG_REPEAT; i++) {
     const f = path.join(home, `rep${i}.done`);
-    await h.click(d, h.label("Yeni yerel terminal"));
+    await h.click(d, h.label("New local terminal"));
     await h.typeInTerminal(d, `seq 1 ${BIG_LINES}; : > ${f}\n`);
     await h.waitFor(() => existsSync(f), { timeout: 120_000, message: "seq bitti" });
     await settle(root, 60_000, 5);
-    const open = sample(root, `bigRepeat ${i} açık`);
+    const open = sample(root, `bigRepeat ${i} open`);
     await closeAll();
     await h.sleep(3000);
     await settle(root);
-    const closed = sample(root, `bigRepeat ${i} kapalı`);
+    const closed = sample(root, `bigRepeat ${i} closed`);
     rep.push(open, closed);
     log("bigRepeat", i, open.total.pssKb, closed.total.pssKb);
   }
   result.series.bigRepeat = rep.map((s) => ({ label: s.label, ...s.total, appPss: s.byKind.app?.pssKb, webPss: s.byKind.web?.pssKb, appUss: s.byKind.app?.ussKb, webUss: s.byKind.web?.ussKb, webAnon: s.procs.find((p) => p.kind === "web")?.pssAnonKb, appThreads: s.byKind.app?.threads, appFds: s.byKind.app?.fds }));
 } catch (e) {
   result.error = String(e?.stack ?? e);
-  log("HATA", e);
+  log("ERROR", e);
   if (d) {
     try {
       writeFileSync(OUT.replace(/\.json$/, "-fail.png"), await d.takeScreenshot(), "base64");
@@ -367,7 +367,7 @@ try {
 } finally {
   mkdirSync(path.dirname(OUT), { recursive: true });
   writeFileSync(OUT, JSON.stringify(result, null, 1));
-  log("yazıldı", OUT);
+  log("written", OUT);
   if (d) await d.quit().catch(() => {});
   for (const p of [driverProc, xvfb]) {
     try {

@@ -7,9 +7,9 @@ const BELL_COOLDOWN_MS = 5_000;
 const lastCmdAt = new Map<string, number>();
 const CMD_COOLDOWN_MS = 5_000;
 
-/** İzin bir kez istenir; ret önbelleklenmez: izin sonradan OS ayarından verilirse isPermissionGranted görür */
+/** Permission is requested once; a denial is not cached: if granted later in OS settings, isPermissionGranted sees it */
 let requested = false;
-/** Eşzamanlı bildirimler tek izin denetimini paylaşır (izin isteği üst üste açılmasın) */
+/** Concurrent notifications share one permission check (so permission prompts don't stack) */
 let checking: Promise<boolean> | null = null;
 
 function ensurePermission(): Promise<boolean> {
@@ -31,7 +31,7 @@ function ensurePermission(): Promise<boolean> {
   return p;
 }
 
-/** Pencere odaksız veya gizliyken yalnızca metadata içeren yerel OS bildirimi gönderir (içerik/kimlik bilgisi asla gönderilmez). */
+/** Sends a local OS notification with metadata only while the window is unfocused or hidden (content/credentials are never sent). */
 async function sendIfBackground(title: string, body: string): Promise<void> {
   if (app.vault !== "unlocked") return;
   if (typeof document !== "undefined" && document.hasFocus() && document.visibilityState === "visible") return;
@@ -39,7 +39,7 @@ async function sendIfBackground(title: string, body: string): Promise<void> {
   try {
     sendNotification({ title, body });
   } catch {
-    // test veya desteklenmeyen ortamda sessizce geç
+    // skip silently in tests or unsupported environments
   }
 }
 
@@ -48,7 +48,7 @@ export function notifyBell(tabId: string, title: string, body: string): void {
   const now = Date.now();
   const prev = lastBellAt.get(tabId) ?? 0;
   if (now - prev < BELL_COOLDOWN_MS) return;
-  // Kapanan sekmelerin kayıtları birikmesin: süresi geçenler atılır
+  // Don't let records of closed tabs pile up: expired ones are dropped
   for (const [id, at] of lastBellAt) if (now - at >= BELL_COOLDOWN_MS) lastBellAt.delete(id);
   lastBellAt.set(tabId, now);
   void sendIfBackground(title, body);

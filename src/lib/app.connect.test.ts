@@ -1,4 +1,4 @@
-// connectSsh durum makinesi: her ConnectResult durumu, diyaloglar, atlama sunucusu ve hatalar
+// connectSsh state machine: every ConnectResult status, dialogs, jump host and errors
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearMocks } from "@tauri-apps/api/mocks";
 import type { ConnectRequest, ConnectResult, Profile } from "./api";
@@ -21,7 +21,7 @@ const base = (extra: Partial<ConnectRequest> = {}): ConnectRequest => ({
 });
 const jump: Profile = {
   id: "j",
-  name: "Atlama",
+  name: "bastion",
   group: null,
   host: "jh",
   port: 22,
@@ -31,14 +31,14 @@ const jump: Profile = {
   jumpProfileId: null,
   hasSecret: false,
 };
-const hostKey = { host: "h", port: 2222, algorithm: "ssh-ed25519", fingerprint: "SHA256:yeni" };
+const hostKey = { host: "h", port: 2222, algorithm: "ssh-ed25519", fingerprint: "SHA256:new" };
 const connected: ConnectResult = { status: "connected", connId: "c1" };
 
-/** ssh_connect ve ssh_auth_respond sırayla bu sonuçları döner (Error → ret) */
+/** ssh_connect and ssh_auth_respond return these results in order (Error → rejection) */
 function script(connect: (ConnectResult | Error)[], respond: (ConnectResult | Error)[] = []) {
   const next = (q: (ConnectResult | Error)[]) => () => {
     const r = q.shift();
-    if (!r) throw new Error("beklenmeyen çağrı");
+    if (!r) throw new Error("unexpected call");
     return r instanceof Error ? Promise.reject(r.message) : r;
   };
   a.io.handlers.ssh_connect = next(connect);
@@ -46,7 +46,7 @@ function script(connect: (ConnectResult | Error)[], respond: (ConnectResult | Er
 }
 const reqs = () => a.io.of("ssh_connect").map((x) => x.req as ConnectRequest);
 
-/** Açık diyaloğu bekler, türünü ve içeriğini doğrular, yanıtlar */
+/** Waits for the open dialog, checks its type and content, answers it */
 async function reply(expected: Record<string, unknown>, value: unknown) {
   await settle();
   const p = a.prompt.current;
@@ -67,7 +67,7 @@ afterEach(async () => {
 });
 
 describe("connected", () => {
-  it("kapanan FTP sekmesi yeniden bağlanır ve eski kapanış olayı yeni oturumu etkilemez", async () => {
+  it("a closed FTP tab reconnects and the old close event doesn't affect the new session", async () => {
     a.io.handlers.ftp_connect = () => "ftp1";
     a.io.handlers.ftp_disconnect = () => null;
     await a.openProfile({ ...jump, protocol: "ftp", port: 21 });
@@ -87,15 +87,15 @@ describe("connected", () => {
     expect(a.toasts).toHaveLength(1);
   });
 
-  it("doğrudan bağlanır; ilk istekte gizli bilgi yok", async () => {
+  it("connects directly; no secret in the first request", async () => {
     script([connected]);
-    expect(await a.connectSsh(base({ secret: "sızmasın", saveSecret: true, jumpSecret: "x" }), "Sunucu")).toBe("c1");
+    expect(await a.connectSsh(base({ secret: "must-not-leak", saveSecret: true, jumpSecret: "x" }), "web-1")).toBe("c1");
     expect(reqs()).toEqual([base()]);
     expect(a.prompt.current).toBeNull();
     expect(a.io.of("profiles_list")).toEqual([]);
   });
 
-  it("bağlantı yanıtından önce kapanan oturumu canlı göstermez", async () => {
+  it("doesn't show a session that closed before the connect response as live", async () => {
     const opening = deferred<ConnectResult>();
     a.io.handlers.ssh_connect = () => opening.promise;
     a.quickConnect("u@h");
@@ -111,22 +111,22 @@ describe("connected", () => {
   });
 });
 
-describe("host anahtarı", () => {
-  it("bilinmeyen anahtar güvenilince kaydedilip yeniden bağlanılır", async () => {
+describe("host key", () => {
+  it("an unknown key is saved once trusted and the connection retried", async () => {
     script([{ status: "hostKeyUnknown", ...hostKey }, connected]);
-    const p = a.connectSsh(base(), "Sunucu");
+    const p = a.connectSsh(base(), "web-1");
     await reply({ type: "hostKeyUnknown", info: { status: "hostKeyUnknown", ...hostKey } }, true);
     expect(await p).toBe("c1");
-    expect(a.io.of("ssh_trust_host_key")).toEqual([{ host: "h", port: 2222, fingerprint: "SHA256:yeni", replace: false }]);
+    expect(a.io.of("ssh_trust_host_key")).toEqual([{ host: "h", port: 2222, fingerprint: "SHA256:new", replace: false }]);
     expect(reqs()).toHaveLength(2);
   });
 
-  it("değişmiş anahtar önceki parmak iziyle gösterilir; onaylanınca yerine konur", async () => {
-    script([{ status: "hostKeyChanged", previousFingerprint: "SHA256:eski", ...hostKey }, connected]);
-    const p = a.connectSsh(base(), "Sunucu");
-    await reply({ type: "hostKeyChanged", previous: "SHA256:eski", info: { fingerprint: "SHA256:yeni" } }, true);
+  it("a changed key is shown with the previous fingerprint; replaced once confirmed", async () => {
+    script([{ status: "hostKeyChanged", previousFingerprint: "SHA256:old", ...hostKey }, connected]);
+    const p = a.connectSsh(base(), "web-1");
+    await reply({ type: "hostKeyChanged", previous: "SHA256:old", info: { fingerprint: "SHA256:new" } }, true);
     expect(await p).toBe("c1");
-    expect(a.io.of("ssh_trust_host_key")).toEqual([{ host: "h", port: 2222, fingerprint: "SHA256:yeni", replace: true }]);
+    expect(a.io.of("ssh_trust_host_key")).toEqual([{ host: "h", port: 2222, fingerprint: "SHA256:new", replace: true }]);
   });
 
   it.each([
@@ -134,39 +134,39 @@ describe("host anahtarı", () => {
     ["hostKeyUnknown", null],
     ["hostKeyChanged", false],
     ["hostKeyChanged", null],
-  ] as const)("%s reddedilince (%s) bağlanılmaz, anahtar kaydedilmez", async (status, value) => {
-    script([{ status, previousFingerprint: "SHA256:eski", ...hostKey } as ConnectResult]);
-    const p = a.connectSsh(base(), "Sunucu");
+  ] as const)("when %s is declined (%s) it doesn't connect, the key isn't saved", async (status, value) => {
+    script([{ status, previousFingerprint: "SHA256:old", ...hostKey } as ConnectResult]);
+    const p = a.connectSsh(base(), "web-1");
     await reply({ type: status }, value);
     expect(await p).toBeNull();
     expect(a.io.of("ssh_trust_host_key")).toEqual([]);
     expect(reqs()).toHaveLength(1);
   });
 
-  it("anahtar kaydedilemezse bildirilir", async () => {
+  it("reports if the key can't be saved", async () => {
     script([{ status: "hostKeyUnknown", ...hostKey }]);
-    a.io.handlers.ssh_trust_host_key = () => Promise.reject("kasa kilitli");
-    const p = a.connectSsh(base(), "Sunucu");
+    a.io.handlers.ssh_trust_host_key = () => Promise.reject("vault locked");
+    const p = a.connectSsh(base(), "web-1");
     await reply({ type: "hostKeyUnknown" }, true);
     expect(await p).toBeNull();
-    expect(a.toasts.at(-1)).toMatchObject({ kind: "error", message: "Sunucu: kasa kilitli" });
+    expect(a.toasts.at(-1)).toMatchObject({ kind: "error", message: "web-1: vault locked" });
   });
 });
 
 describe("needSecret / authFailed", () => {
-  it("parola sorulur; kaydet seçilirse saveSecret gönderilir ve profiller yenilenir", async () => {
+  it("asks for the password; if save is chosen saveSecret is sent and profiles refresh", async () => {
     script([{ status: "needSecret", kind: "password", hop: "target" }, connected]);
-    const p = a.connectSsh(base(), "Sunucu");
-    await reply({ type: "secret", kind: "password", hop: "target", target: "Sunucu", error: null, canSave: true }, { secret: "pw", save: true });
+    const p = a.connectSsh(base(), "web-1");
+    await reply({ type: "secret", kind: "password", hop: "target", target: "web-1", error: null, canSave: true }, { secret: "pw", save: true });
     expect(await p).toBe("c1");
     expect(reqs()[1]).toEqual(base({ secret: "pw", saveSecret: true }));
     await settle();
     expect(a.io.of("profiles_list")).toHaveLength(1);
   });
 
-  it("kaydetme kapalıysa profiller yenilenmez", async () => {
+  it("profiles don't refresh if save is off", async () => {
     script([{ status: "needSecret", kind: "password", hop: "target" }, connected]);
-    const p = a.connectSsh(base(), "Sunucu");
+    const p = a.connectSsh(base(), "web-1");
     await reply({ type: "secret" }, { secret: "pw", save: false });
     await p;
     expect(reqs()[1]).toEqual(base({ secret: "pw", saveSecret: false }));
@@ -174,50 +174,50 @@ describe("needSecret / authFailed", () => {
     expect(a.io.of("profiles_list")).toEqual([]);
   });
 
-  it("hızlı bağlantıda (profil yok) kaydetme önerilmez", async () => {
+  it("no save offer for a quick connection (no profile)", async () => {
     script([{ status: "needSecret", kind: "password", hop: "target" }]);
     const p = a.connectSsh(base({ profileId: null }), "u@h");
     await reply({ type: "secret", canSave: false }, null);
     expect(await p).toBeNull();
   });
 
-  it("anahtar parolası (passphrase) türü sunucudan gelir", async () => {
+  it("the key passphrase type comes from the server", async () => {
     script([{ status: "needSecret", kind: "passphrase", hop: "target" }]);
-    const p = a.connectSsh(base(), "Sunucu");
+    const p = a.connectSsh(base(), "web-1");
     await reply({ type: "secret", kind: "passphrase" }, null);
     expect(await p).toBeNull();
   });
 
-  it("yanlış parola: hata metniyle yeniden sorulur, yeni parolayla denenir", async () => {
+  it("wrong password: asked again with the error text, retried with the new password", async () => {
     script([
       { status: "needSecret", kind: "password", hop: "target" },
-      { status: "authFailed", message: "Parola yanlış", hop: "target" },
+      { status: "authFailed", message: "Wrong password", hop: "target" },
       connected,
     ]);
-    const p = a.connectSsh(base(), "Sunucu");
+    const p = a.connectSsh(base(), "web-1");
     await reply({ type: "secret", error: null }, { secret: "a", save: true });
-    await reply({ type: "secret", kind: "password", error: "Parola yanlış" }, { secret: "b", save: false });
+    await reply({ type: "secret", kind: "password", error: "Wrong password" }, { secret: "b", save: false });
     expect(await p).toBe("c1");
     expect(reqs().map((r) => [r.secret, r.saveSecret])).toEqual([[null, false], ["a", true], ["b", false]]);
   });
 
-  it("anahtar ile ret: passphrase sorulur", async () => {
-    script([{ status: "authFailed", message: "Anahtar reddedildi", hop: "target" }]);
-    const p = a.connectSsh(base({ auth: "key", keyPath: "/k" }), "Sunucu");
-    await reply({ type: "secret", kind: "passphrase", error: "Anahtar reddedildi" }, null);
+  it("rejected with a key: the passphrase is asked", async () => {
+    script([{ status: "authFailed", message: "Key rejected", hop: "target" }]);
+    const p = a.connectSsh(base({ auth: "key", keyPath: "/k" }), "web-1");
+    await reply({ type: "secret", kind: "passphrase", error: "Key rejected" }, null);
     expect(await p).toBeNull();
   });
 
-  it("agent ile ret: sorulacak parola yok, bildirilir", async () => {
-    script([{ status: "authFailed", message: "Agent anahtarı yok", hop: "target" }]);
-    expect(await a.connectSsh(base({ auth: "agent" }), "Sunucu")).toBeNull();
+  it("rejected with the agent: no password to ask, reported", async () => {
+    script([{ status: "authFailed", message: "No agent key", hop: "target" }]);
+    expect(await a.connectSsh(base({ auth: "agent" }), "web-1")).toBeNull();
     expect(a.prompt.current).toBeNull();
-    expect(a.toasts.at(-1)).toMatchObject({ kind: "error", message: "Sunucu: Agent anahtarı yok" });
+    expect(a.toasts.at(-1)).toMatchObject({ kind: "error", message: "web-1: No agent key" });
   });
 
-  it("parola diyaloğu iptal edilince null", async () => {
+  it("cancelling the password dialog gives null", async () => {
     script([{ status: "authFailed", message: "x", hop: "target" }]);
-    const p = a.connectSsh(base(), "Sunucu");
+    const p = a.connectSsh(base(), "web-1");
     await reply({ type: "secret" }, null);
     expect(await p).toBeNull();
     expect(reqs()).toHaveLength(1);
@@ -229,37 +229,37 @@ describe("needInteractive (2FA)", () => {
     status: "needInteractive",
     pendingId,
     hop,
-    name: "Doğrulama",
-    instructions: "Kodu girin",
+    name: "Verification",
+    instructions: "Enter the code",
     prompts: [{ text: "Code:", echo: false }],
   });
 
-  it("çok turlu: her yanıt ssh_auth_respond ile gider, yeni ssh_connect açılmaz", async () => {
+  it("multi-round: each answer goes via ssh_auth_respond, no new ssh_connect opens", async () => {
     script([ask("pd1")], [ask("pd2"), connected]);
-    const p = a.connectSsh(base(), "Sunucu");
+    const p = a.connectSsh(base(), "web-1");
     await reply(
-      { type: "interactive", hop: "target", target: "Sunucu", name: "Doğrulama", instructions: "Kodu girin", prompts: [{ text: "Code:", echo: false }] },
+      { type: "interactive", hop: "target", target: "web-1", name: "Verification", instructions: "Enter the code", prompts: [{ text: "Code:", echo: false }] },
       ["123456"],
     );
-    await reply({ type: "interactive" }, ["parola"]);
+    await reply({ type: "interactive" }, ["123456"]);
     expect(await p).toBe("c1");
     expect(a.io.of("ssh_auth_respond")).toEqual([
       { pendingId: "pd1", responses: ["123456"] },
-      { pendingId: "pd2", responses: ["parola"] },
+      { pendingId: "pd2", responses: ["123456"] },
     ]);
     expect(reqs()).toHaveLength(1);
   });
 
-  it("iptal: ssh_auth_cancel gönderilir", async () => {
+  it("cancel: ssh_auth_cancel is sent", async () => {
     script([ask("pd1")]);
-    const p = a.connectSsh(base(), "Sunucu");
+    const p = a.connectSsh(base(), "web-1");
     await reply({ type: "interactive" }, null);
     expect(await p).toBeNull();
     await settle();
     expect(a.io.of("ssh_auth_cancel")).toEqual([{ pendingId: "pd1" }]);
   });
 
-  it("kapanan sekmeye geç gelen doğrulama isteğini iptal eder", async () => {
+  it("cancels a verification request arriving late for a closed tab", async () => {
     const opening = deferred<ConnectResult>();
     a.io.handlers.ssh_connect = () => opening.promise;
     a.quickConnect("u@h");
@@ -274,10 +274,10 @@ describe("needInteractive (2FA)", () => {
     expect(a.io.of("ssh_auth_cancel")).toEqual([{ pendingId: "pd1" }]);
   });
 
-  it("iptal isteği hata verse de sessiz geçer", async () => {
+  it("silent even if the cancel request fails", async () => {
     script([ask("pd1")]);
-    a.io.handlers.ssh_auth_cancel = () => Promise.reject("süresi doldu");
-    const p = a.connectSsh(base(), "Sunucu");
+    a.io.handlers.ssh_auth_cancel = () => Promise.reject("expired");
+    const p = a.connectSsh(base(), "web-1");
     await reply({ type: "interactive" }, null);
     const n = a.toasts.length;
     expect(await p).toBeNull();
@@ -285,52 +285,52 @@ describe("needInteractive (2FA)", () => {
     expect(a.toasts.length).toBe(n);
   });
 
-  it("2FA sonrası ret: anahtarlı girişte parola sorulmaz", async () => {
-    script([ask("pd1")], [{ status: "authFailed", message: "Kod yanlış", hop: "target" }]);
-    const p = a.connectSsh(base({ auth: "key", keyPath: "/k" }), "Sunucu");
+  it("rejected after 2FA: no password asked for a key login", async () => {
+    script([ask("pd1")], [{ status: "authFailed", message: "Wrong code", hop: "target" }]);
+    const p = a.connectSsh(base({ auth: "key", keyPath: "/k" }), "web-1");
     await reply({ type: "interactive" }, ["000000"]);
     expect(await p).toBeNull();
-    expect(a.toasts.at(-1)).toMatchObject({ kind: "error", message: "Sunucu: Kod yanlış" });
+    expect(a.toasts.at(-1)).toMatchObject({ kind: "error", message: "web-1: Wrong code" });
   });
 
-  it("2FA sonrası ret: parolalı girişte parola hata metniyle sorulur", async () => {
-    script([ask("pd1"), connected], [{ status: "authFailed", message: "Kod yanlış", hop: "target" }]);
-    const p = a.connectSsh(base(), "Sunucu");
+  it("rejected after 2FA: for a password login the password is asked with the error text", async () => {
+    script([ask("pd1"), connected], [{ status: "authFailed", message: "Wrong code", hop: "target" }]);
+    const p = a.connectSsh(base(), "web-1");
     await reply({ type: "interactive" }, ["000000"]);
-    await reply({ type: "secret", kind: "password", error: "Kod yanlış" }, { secret: "pw", save: false });
+    await reply({ type: "secret", kind: "password", error: "Wrong code" }, { secret: "pw", save: false });
     expect(await p).toBe("c1");
     expect(reqs()[1].secret).toBe("pw");
   });
 
-  it("yanıt gönderilemezse bildirilir", async () => {
-    script([ask("pd1")], [new Error("oturum bulunamadı")]);
-    const p = a.connectSsh(base(), "Sunucu");
+  it("reported if the answer can't be sent", async () => {
+    script([ask("pd1")], [new Error("session not found")]);
+    const p = a.connectSsh(base(), "web-1");
     await reply({ type: "interactive" }, ["1"]);
     expect(await p).toBeNull();
-    expect(a.toasts.at(-1)).toMatchObject({ message: "Sunucu: oturum bulunamadı" });
+    expect(a.toasts.at(-1)).toMatchObject({ message: "web-1: session not found" });
   });
 
-  it("atlama sunucusunun 2FA'sı atlama etiketiyle sorulur", async () => {
+  it("the jump host's 2FA is asked with the jump label", async () => {
     a.app.profiles = [jump];
     script([ask("pd1", "jump")], [connected]);
-    const p = a.connectSsh(base({ jumpProfileId: "j" }), "Sunucu");
+    const p = a.connectSsh(base({ jumpProfileId: "j" }), "web-1");
     await reply({ type: "interactive", hop: "jump", target: "ju@jh" }, ["1"]);
     expect(await p).toBe("c1");
   });
 });
 
-describe("atlama sunucusu", () => {
-  it("önce atlama, sonra hedef sorulur; atlama parolası her denemede yeniden gönderilir", async () => {
+describe("jump host", () => {
+  it("jump first, then target is asked; the jump password is resent on each attempt", async () => {
     a.app.profiles = [jump];
     script([
       { status: "needSecret", kind: "passphrase", hop: "jump" },
       { status: "needSecret", kind: "password", hop: "target" },
       connected,
     ]);
-    const p = a.connectSsh(base({ jumpProfileId: "j" }), "Sunucu");
-    // sözleşmede atlama parolasını kaydetme alanı yok: save yok sayılır
+    const p = a.connectSsh(base({ jumpProfileId: "j" }), "web-1");
+    // the contract has no field to save the jump password: save is ignored
     await reply({ type: "secret", kind: "passphrase", hop: "jump", target: "ju@jh", canSave: false }, { secret: "jp", save: true });
-    await reply({ type: "secret", kind: "password", hop: "target", target: "Sunucu", canSave: true }, { secret: "tp", save: false });
+    await reply({ type: "secret", kind: "password", hop: "target", target: "web-1", canSave: true }, { secret: "tp", save: false });
     expect(await p).toBe("c1");
     expect(reqs().map((r) => [r.jumpSecret, r.secret, r.saveSecret])).toEqual([
       [null, null, false],
@@ -341,71 +341,71 @@ describe("atlama sunucusu", () => {
     expect(a.io.of("profiles_list")).toEqual([]);
   });
 
-  it("atlama sunucusu ret türü atlama profilinin kimlik yönteminden gelir", async () => {
+  it("the jump host rejection type comes from the jump profile's auth method", async () => {
     a.app.profiles = [jump];
-    script([{ status: "authFailed", message: "Anahtar reddedildi", hop: "jump" }]);
-    const p = a.connectSsh(base({ jumpProfileId: "j" }), "Sunucu");
-    await reply({ type: "secret", kind: "passphrase", hop: "jump", error: "Anahtar reddedildi" }, null);
+    script([{ status: "authFailed", message: "Key rejected", hop: "jump" }]);
+    const p = a.connectSsh(base({ jumpProfileId: "j" }), "web-1");
+    await reply({ type: "secret", kind: "passphrase", hop: "jump", error: "Key rejected" }, null);
     expect(await p).toBeNull();
   });
 
-  it("agent kullanan atlama sunucusunda ret bildirilir", async () => {
+  it("a rejection on a jump host using the agent is reported", async () => {
     a.app.profiles = [{ ...jump, auth: "agent" }];
-    script([{ status: "authFailed", message: "Agent yok", hop: "jump" }]);
-    expect(await a.connectSsh(base({ jumpProfileId: "j", auth: "agent" }), "Sunucu")).toBeNull();
-    expect(a.toasts.at(-1)?.message).toBe("ju@jh: Agent yok");
+    script([{ status: "authFailed", message: "No agent", hop: "jump" }]);
+    expect(await a.connectSsh(base({ jumpProfileId: "j", auth: "agent" }), "web-1")).toBeNull();
+    expect(a.toasts.at(-1)?.message).toBe("ju@jh: No agent");
   });
 
-  it("atlama profili silinmişse genel etiket ve parola türü kullanılır", async () => {
+  it("if the jump profile was deleted, the generic label and password type are used", async () => {
     script([{ status: "needSecret", kind: "password", hop: "jump" }]);
-    const p = a.connectSsh(base({ jumpProfileId: "silinmis" }), "Sunucu");
-    await reply({ type: "secret", kind: "password", hop: "jump", target: "atlama sunucusu" }, null);
+    const p = a.connectSsh(base({ jumpProfileId: "deleted" }), "web-1");
+    await reply({ type: "secret", kind: "password", hop: "jump", target: "jump host" }, null);
     expect(await p).toBeNull();
   });
 });
 
-describe("hatalar ve diyalog yanıtı", () => {
-  it("ssh_connect hatası hedef adıyla bildirilir", async () => {
-    script([new Error("Bağlantı reddedildi")]);
-    expect(await a.connectSsh(base(), "Sunucu")).toBeNull();
-    expect(a.toasts.at(-1)).toMatchObject({ kind: "error", message: "Sunucu: Bağlantı reddedildi" });
+describe("errors and dialog answers", () => {
+  it("an ssh_connect error is reported with the target name", async () => {
+    script([new Error("Connection refused")]);
+    expect(await a.connectSsh(base(), "web-1")).toBeNull();
+    expect(a.toasts.at(-1)).toMatchObject({ kind: "error", message: "web-1: Connection refused" });
   });
 
-  it("answer yalnızca hâlâ açık diyaloğu yanıtlar (geç gelen close yenisini iptal etmez)", async () => {
+  it("answer only answers the dialog still open (a late close doesn't cancel the new one)", async () => {
     script([
       { status: "needSecret", kind: "password", hop: "target" },
-      { status: "authFailed", message: "yanlış", hop: "target" },
+      { status: "authFailed", message: "wrong", hop: "target" },
       connected,
     ]);
-    const p = a.connectSsh(base(), "Sunucu");
+    const p = a.connectSsh(base(), "web-1");
     await settle();
     const first = a.prompt.current!;
     a.answer(first, { secret: "a", save: false });
     await settle();
     const second = a.prompt.current!;
     expect(second).not.toBe(first);
-    a.answer(first, null); // eski diyaloğun close olayı
+    a.answer(first, null); // the old dialog's close event
     expect(a.prompt.current).toBe(second);
     a.answer(second, { secret: "b", save: false });
     expect(await p).toBe("c1");
     expect(a.prompt.current).toBeNull();
   });
 
-  it("eşzamanlı SSH istemleri FIFO kuyruğuna alınır; ilki yanıtlanınca ikincisi gösterilir", async () => {
+  it("concurrent SSH prompts are queued FIFO; the second shows once the first is answered", async () => {
     let n = 0;
     a.io.handlers.ssh_connect = (args) => {
       const req = args.req as { secret: string | null; host: string };
       if (!req.secret) return { status: "needSecret", kind: "password", hop: "target" };
       return { status: "connected", connId: `c${++n}-${req.host}` };
     };
-    const p1 = a.connectSsh(base({ host: "h1" }), "Sunucu 1");
-    const p2 = a.connectSsh(base({ host: "h2" }), "Sunucu 2");
+    const p1 = a.connectSsh(base({ host: "h1" }), "app-1");
+    const p2 = a.connectSsh(base({ host: "h2" }), "app-2");
     await settle();
-    expect(a.prompt.current).toMatchObject({ type: "secret", target: "Sunucu 1" });
+    expect(a.prompt.current).toMatchObject({ type: "secret", target: "app-1" });
     a.answer(a.prompt.current!, { secret: "pw1", save: false });
     await settle();
     expect(await p1).toBe("c1-h1");
-    expect(a.prompt.current).toMatchObject({ type: "secret", target: "Sunucu 2" });
+    expect(a.prompt.current).toMatchObject({ type: "secret", target: "app-2" });
     a.answer(a.prompt.current!, { secret: "pw2", save: false });
     expect(await p2).toBe("c2-h2");
     expect(a.prompt.current).toBeNull();

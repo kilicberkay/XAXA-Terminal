@@ -2,7 +2,7 @@ import { fireEvent, render, screen, within } from "@testing-library/svelte";
 import { tick } from "svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-// settings.svelte.ts yüklenirken matchMedia ister; jsdom'da yok
+// settings.svelte.ts needs matchMedia when it loads; jsdom has none
 vi.hoisted(() => {
   window.matchMedia ??= ((media: string) => ({
     matches: false,
@@ -33,7 +33,7 @@ const relaunchMock = vi.mocked(relaunch);
 
 type OnEvent = (e: DownloadEvent) => void;
 
-/** Test kontrolünde indirme: olaylar `emit` ile, sonuç `finish`/`fail` ile */
+/** Test-controlled download: events via `emit`, result via `finish`/`fail` */
 function fakeUpdate(over: Partial<Update> = {}) {
   const ctl = { emit: (() => {}) as OnEvent, finish: () => {}, fail: (_e: unknown) => {} };
   const downloadAndInstall = vi.fn(
@@ -48,7 +48,7 @@ function fakeUpdate(over: Partial<Update> = {}) {
     version: "1.2.0",
     currentVersion: "1.1.0",
     date: "2026-12-01T12:00:00Z",
-    body: "Hata düzeltmeleri",
+    body: "Bug fixes",
     downloadAndInstall,
     ...over,
   } as unknown as Update;
@@ -56,8 +56,8 @@ function fakeUpdate(over: Partial<Update> = {}) {
 }
 
 const dialog = () => document.querySelector("dialog") as HTMLDialogElement | null;
-const consent = () => screen.queryByRole("region", { name: "Güncellemeler otomatik denetlensin mi?" });
-const badge = () => screen.queryByRole("button", { name: /Güncelleme: v/ });
+const consent = () => screen.queryByRole("region", { name: "Check for updates automatically?" });
+const badge = () => screen.queryByRole("button", { name: /Update: v/ });
 const storedSettings = () => JSON.parse(localStorage.getItem("xaxa.settings") ?? "{}");
 
 async function openWith(over: Partial<Update> = {}) {
@@ -88,8 +88,8 @@ describe("UpdateNotice", () => {
     vi.useRealTimers();
   });
 
-  // startAutoChecks modül genelinde bir kez çalışır; bu yüzden ilk test olmalı
-  it("otomatik denetim kasa açılınca başlar: ~10 sn sonra ilk denetim", async () => {
+  // startAutoChecks runs once per module, so this must be the first test
+  it("auto-check starts when the vault unlocks: first check after ~10 s", async () => {
     vi.useFakeTimers();
     settings.checkUpdates = true;
     app.vault = "locked";
@@ -105,7 +105,7 @@ describe("UpdateNotice", () => {
     expect(checkMock).toHaveBeenCalledWith({ timeout: 30_000 });
   });
 
-  it("kasa kilitliyken onay kartı ve rozet gösterilmez", () => {
+  it("shows no consent card or badge while the vault is locked", () => {
     app.vault = "locked";
     updates.available = fakeUpdate().u;
     render(UpdateNotice);
@@ -113,20 +113,20 @@ describe("UpdateNotice", () => {
     expect(badge()).toBeNull();
   });
 
-  it("henüz seçim yapılmadıysa onay kartı sorulur; yanıt verilene kadar istek gönderilmez", async () => {
+  it("asks with a consent card if no choice was made yet; sends no request until answered", async () => {
     render(UpdateNotice);
     const card = consent()!;
     expect(card).not.toBeNull();
-    expect(within(card).getByText(/kimlik bilgisi gönderilmez/)).toBeTruthy();
-    expect(within(card).getByRole("button", { name: "Evet" })).toBeTruthy();
-    expect(within(card).getByRole("button", { name: "Hayır" })).toBeTruthy();
+    expect(within(card).getByText(/no identifying information is sent/)).toBeTruthy();
+    expect(within(card).getByRole("button", { name: "Yes" })).toBeTruthy();
+    expect(within(card).getByRole("button", { name: "No" })).toBeTruthy();
     await flush();
     expect(checkMock).not.toHaveBeenCalled();
   });
 
-  it("Hayır: tercih false olarak saklanır, kart kapanır, denetim yapılmaz", async () => {
+  it("No: stores the preference as false, closes the card, does not check", async () => {
     render(UpdateNotice);
-    await fireEvent.click(within(consent()!).getByRole("button", { name: "Hayır" }));
+    await fireEvent.click(within(consent()!).getByRole("button", { name: "No" }));
     await flush();
     expect(settings.checkUpdates).toBe(false);
     expect(storedSettings().checkUpdates).toBe(false);
@@ -134,9 +134,9 @@ describe("UpdateNotice", () => {
     expect(checkMock).not.toHaveBeenCalled();
   });
 
-  it("Evet: tercih true olarak saklanır, kart kapanır ve hemen denetlenir", async () => {
+  it("Yes: stores the preference as true, closes the card and checks right away", async () => {
     render(UpdateNotice);
-    await fireEvent.click(within(consent()!).getByRole("button", { name: "Evet" }));
+    await fireEvent.click(within(consent()!).getByRole("button", { name: "Yes" }));
     await flush();
     expect(settings.checkUpdates).toBe(true);
     expect(storedSettings().checkUpdates).toBe(true);
@@ -144,15 +144,15 @@ describe("UpdateNotice", () => {
     expect(checkMock).toHaveBeenCalledTimes(1);
   });
 
-  it("Evet sonrası yeni sürüm bulunursa rozet görünür", async () => {
+  it("shows the badge if a new version is found after Yes", async () => {
     checkMock.mockResolvedValue(fakeUpdate().u);
     render(UpdateNotice);
-    await fireEvent.click(within(consent()!).getByRole("button", { name: "Evet" }));
+    await fireEvent.click(within(consent()!).getByRole("button", { name: "Yes" }));
     await flush();
-    expect(badge()?.textContent?.trim()).toBe("Güncelleme: v1.2.0");
+    expect(badge()?.textContent?.trim()).toBe("Update: v1.2.0");
   });
 
-  it("paket yöneticisi güncelliyorsa veya tercih zaten verildiyse kart gösterilmez", async () => {
+  it("shows no card if the package manager updates the app or the preference is already set", async () => {
     updates.managed = true;
     const { unmount } = render(UpdateNotice);
     expect(consent()).toBeNull();
@@ -163,7 +163,7 @@ describe("UpdateNotice", () => {
     expect(consent()).toBeNull();
   });
 
-  it("yeni sürüm varsa rozet görünür; tıklanınca ayrıntı penceresi açılır", async () => {
+  it("shows the badge when a new version exists; clicking it opens the details dialog", async () => {
     settings.checkUpdates = true;
     updates.available = fakeUpdate().u;
     render(UpdateNotice);
@@ -171,28 +171,28 @@ describe("UpdateNotice", () => {
     await fireEvent.click(badge()!);
     expect(updates.dialogOpen).toBe(true);
     expect(dialog()?.open).toBe(true);
-    expect(screen.getByRole("dialog", { name: "Güncelleme: v1.2.0" })).toBeTruthy();
+    expect(screen.getByRole("dialog", { name: "Update: v1.2.0" })).toBeTruthy();
   });
 
-  it("yeni sürüm yoksa rozet ve pencere yok", () => {
+  it("no badge or dialog without a new version", () => {
     settings.checkUpdates = true;
     render(UpdateNotice);
     expect(badge()).toBeNull();
     expect(dialog()).toBeNull();
   });
 
-  it("pencere sürüm bilgilerini ve tarihini gösterir; Kapat kapatır", async () => {
+  it("the dialog shows version info and date; Close closes it", async () => {
     await openWith();
     const d = within(dialog()!);
     const pairs = [...dialog()!.querySelectorAll("dt")].map((dt) => [dt.textContent, dt.nextElementSibling?.textContent]);
     expect(pairs).toEqual([
-      ["Yeni sürüm", "v1.2.0"],
-      ["Kullanılan sürüm", "v1.1.0"],
-      ["Yayın tarihi", "1 Aralık 2026"],
+      ["New version", "v1.2.0"],
+      ["Current version", "v1.1.0"],
+      ["Release date", "December 1, 2026"],
     ]);
-    expect(d.getByText("Hata düzeltmeleri")).toBeTruthy();
-    // Başlıktaki × ve alttaki metin düğmesi ikisi de "Kapat"; alttakine basılır
-    const closers = d.getAllByRole("button", { name: "Kapat" });
+    expect(d.getByText("Bug fixes")).toBeTruthy();
+    // The × in the header and the text button at the bottom are both "Close"; the bottom one is clicked
+    const closers = d.getAllByRole("button", { name: "Close" });
     expect(closers).toHaveLength(2);
     await fireEvent.click(closers[1]);
     await tick();
@@ -200,14 +200,14 @@ describe("UpdateNotice", () => {
     expect(dialog()?.open).toBe(false);
   });
 
-  it("geçersiz tarih ve boş sürüm notu gösterilmez", async () => {
-    await openWith({ date: "bozuk", body: "   " });
-    expect(within(dialog()!).queryByText("Yayın tarihi")).toBeNull();
-    expect(within(dialog()!).queryByText("Sürüm notları")).toBeNull();
+  it("hides an invalid date and empty release notes", async () => {
+    await openWith({ date: "invalid", body: "   " });
+    expect(within(dialog()!).queryByText("Release date")).toBeNull();
+    expect(within(dialog()!).queryByText("Release notes")).toBeNull();
   });
 
-  it("sürüm notları düz metin olarak gösterilir; HTML öğe oluşturmaz", async () => {
-    const body = `  <img src=x onerror="alert(1)"><script>alert(2)</script><b>kalın</b> & <a href="javascript:alert(3)">bağlantı</a>\n2. satır  `;
+  it("shows release notes as plain text; creates no HTML elements", async () => {
+    const body = `  <img src=x onerror="alert(1)"><script>alert(2)</script><b>bold</b> & <a href="javascript:alert(3)">link</a>\nline 2  `;
     await openWith({ body });
     const pre = dialog()!.querySelector("pre")!;
     expect(pre.textContent).toBe(body.trim());
@@ -215,93 +215,93 @@ describe("UpdateNotice", () => {
     for (const sel of ["img", "script", "b", "a"]) expect(dialog()!.querySelector(sel)).toBeNull();
   });
 
-  it("yeniden başlatma uyarısı açık bağlantı sayısını gösterir", async () => {
+  it("the restart warning shows the number of open connections", async () => {
     app.connections = {
       a: { label: "web", profileId: null, status: "connected" },
       b: { label: "db", profileId: "p1", status: "connected" },
-      c: { label: "eski", profileId: null, status: "closed" },
-      d: { label: "yeni", profileId: null, status: "connecting" },
+      c: { label: "old", profileId: null, status: "closed" },
+      d: { label: "new", profileId: null, status: "connecting" },
     };
     await openWith();
-    const warn = within(dialog()!).getByText(/açık SSH oturumları kapanır/);
-    expect(warn.textContent).toContain("kapanır (şu an 2 bağlantı açık).");
+    const warn = within(dialog()!).getByText(/open SSH sessions are closed/);
+    expect(warn.textContent).toContain("are closed (2 connections open now).");
 
     app.connections.a.status = "closed";
     await tick();
-    expect(warn.textContent).toContain("(şu an 1 bağlantı açık)");
+    expect(warn.textContent).toContain("(1 connection open now)");
 
     app.connections = {};
     await tick();
-    expect(warn.textContent).toContain("açık SSH oturumları kapanır.");
-    expect(warn.textContent).not.toContain("şu an");
+    expect(warn.textContent).toContain("open SSH sessions are closed.");
+    expect(warn.textContent).not.toContain("open now");
   });
 
-  it("indirme ilerlemesi yüzde olarak gösterilir; bitince yeniden başlatma istenir", async () => {
+  it("shows download progress as a percentage; asks to restart when done", async () => {
     const { ctl, downloadAndInstall } = await openWith();
     const d = within(dialog()!);
-    await fireEvent.click(d.getByRole("button", { name: "İndir ve yükle" }));
+    await fireEvent.click(d.getByRole("button", { name: "Download and install" }));
     expect(downloadAndInstall).toHaveBeenCalledTimes(1);
-    expect((d.getByRole("button", { name: "İndir ve yükle" }) as HTMLButtonElement).disabled).toBe(true);
-    expect(d.getByRole("status").textContent?.trim()).toBe("İndiriliyor…");
+    expect((d.getByRole("button", { name: "Download and install" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(d.getByRole("status").textContent?.trim()).toBe("Downloading…");
 
     ctl.emit({ event: "Started", data: { contentLength: 1000 } });
     ctl.emit({ event: "Progress", data: { chunkLength: 250 } });
     await tick();
-    const bar = d.getByRole("progressbar", { name: "İndirme ilerlemesi" }) as HTMLProgressElement;
+    const bar = d.getByRole("progressbar", { name: "Download progress" }) as HTMLProgressElement;
     expect(bar.value).toBe(0.25);
-    expect(d.getByRole("status").textContent?.trim()).toBe("İndiriliyor: %25");
+    expect(d.getByRole("status").textContent?.trim()).toBe("Downloading: 25%");
 
     ctl.emit({ event: "Progress", data: { chunkLength: 755 } });
     await tick();
-    expect(d.getByRole("status").textContent?.trim()).toBe("İndiriliyor: %100");
+    expect(d.getByRole("status").textContent?.trim()).toBe("Downloading: 100%");
 
     ctl.emit({ event: "Finished" });
     ctl.finish();
     await flush();
-    expect(d.getByRole("status").textContent).toBe("Güncelleme kuruldu. Etkinleşmesi için yeniden başlatın.");
-    expect(d.queryByRole("button", { name: "İndir ve yükle" })).toBeNull();
+    expect(d.getByRole("status").textContent).toBe("Update installed. Restart to apply it.");
+    expect(d.queryByRole("button", { name: "Download and install" })).toBeNull();
     expect(relaunchMock).not.toHaveBeenCalled();
 
-    await fireEvent.click(d.getByRole("button", { name: "Yeniden başlat" }));
+    await fireEvent.click(d.getByRole("button", { name: "Restart" }));
     await flush();
     expect(relaunchMock).toHaveBeenCalledTimes(1);
   });
 
-  it("boyut bilinmiyorsa belirsiz ilerleme gösterilir", async () => {
+  it("shows indeterminate progress when the size is unknown", async () => {
     const { ctl } = await openWith();
-    await fireEvent.click(screen.getByRole("button", { name: "İndir ve yükle" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Download and install" }));
     ctl.emit({ event: "Started", data: {} });
     ctl.emit({ event: "Progress", data: { chunkLength: 500 } });
     await tick();
-    expect(screen.getByRole("status").textContent?.trim()).toBe("İndiriliyor…");
+    expect(screen.getByRole("status").textContent?.trim()).toBe("Downloading…");
     expect(screen.getByRole("progressbar").hasAttribute("value")).toBe(false);
   });
 
-  it("indirme/kurulum hatası bildirilir ve yeniden denenebilir", async () => {
+  it("reports a download/install error and allows retrying", async () => {
     const { ctl, downloadAndInstall } = await openWith();
-    await fireEvent.click(screen.getByRole("button", { name: "İndir ve yükle" }));
-    ctl.fail("imza doğrulanamadı");
+    await fireEvent.click(screen.getByRole("button", { name: "Download and install" }));
+    ctl.fail("signature verification failed");
     await flush();
-    expect(toasts.map((t) => [t.kind, t.message])).toEqual([["error", "Güncelleme kurulamadı: imza doğrulanamadı"]]);
+    expect(toasts.map((t) => [t.kind, t.message])).toEqual([["error", "Could not install the update: signature verification failed"]]);
     expect(screen.queryByRole("progressbar")).toBeNull();
-    const btn = screen.getByRole("button", { name: "İndir ve yükle" }) as HTMLButtonElement;
+    const btn = screen.getByRole("button", { name: "Download and install" }) as HTMLButtonElement;
     expect(btn.disabled).toBe(false);
     await fireEvent.click(btn);
     expect(downloadAndInstall).toHaveBeenCalledTimes(2);
   });
 
-  it("yeniden başlatma hatası bildirilir", async () => {
-    relaunchMock.mockRejectedValue(new Error("izin yok"));
+  it("reports a restart error", async () => {
+    relaunchMock.mockRejectedValue(new Error("permission denied"));
     const { ctl } = await openWith();
-    await fireEvent.click(screen.getByRole("button", { name: "İndir ve yükle" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Download and install" }));
     ctl.finish();
     await flush();
-    await fireEvent.click(screen.getByRole("button", { name: "Yeniden başlat" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Restart" }));
     await flush();
-    expect(toasts.map((t) => [t.kind, t.message])).toEqual([["error", "Yeniden başlatılamadı: izin yok"]]);
+    expect(toasts.map((t) => [t.kind, t.message])).toEqual([["error", "Could not restart: permission denied"]]);
   });
 
-  it("erişilebilirlik: kart, rozet ve pencere durumlarında denetimlerin adı var", async () => {
+  it("accessibility: controls have names in the card, badge and dialog states", async () => {
     updates.available = fakeUpdate().u;
     render(UpdateNotice);
     expect(consent()).not.toBeNull();
@@ -309,7 +309,7 @@ describe("UpdateNotice", () => {
     expectAccessibleNames(document.body);
     await fireEvent.click(badge()!);
     expectAccessibleNames(document.body);
-    await fireEvent.click(screen.getByRole("button", { name: "İndir ve yükle" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Download and install" }));
     expectAccessibleNames(document.body);
   });
 });

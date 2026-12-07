@@ -15,7 +15,7 @@
     }
   }
 
-  // Gizli bilgi yalnızca gönderilene kadar burada durur
+  // The secret stays here only until it is submitted
   let secret = $state("");
   let save = $state(false);
   let confirmed = $state(false);
@@ -29,7 +29,7 @@
     answer(p, value);
   }
 
-  // Yanıtlar reaktif durumda tutulmaz: gönderimde formdan okunur, {#key} her turda alanları yeniler
+  // Answers are not kept in reactive state: read from the form on submit; {#key} resets the fields each round
   function submitInteractive(e: SubmitEvent): void {
     e.preventDefault();
     const p = prompt.current;
@@ -59,13 +59,13 @@
     confirmed = false;
   }
 
-  // Kasa kilitliyken bekleyen istek gizlenir (kilit açılınca yeniden gösterilir); yazılmış parola silinir
+  // While the vault is locked the pending request is hidden (shown again on unlock); a typed password is cleared
   $effect(() => {
     if (app.vault !== "unlocked") reset();
   });
 </script>
 
-<!-- <b>: vurgulu sunucu adı, <code>: monospace hedef -->
+<!-- <b>: highlighted server name, <code>: monospace target -->
 {#snippet segs(list: Segment[])}{#each list as s, i (i)}{#if s.tag === "b"}<strong class="font-semibold" dir="ltr">{s.text}</strong>{:else if s.tag === "code"}<span class="font-mono text-fg-strong" dir="ltr">{s.text}</span>{:else}{s.text}{/if}{/each}{/snippet}
 
 {#if prompt.current && app.vault === "unlocked"}

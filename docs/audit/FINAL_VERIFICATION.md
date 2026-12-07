@@ -1,67 +1,67 @@
-# Son doğrulama (0.9.1)
+# Final verification (0.9.1)
 
-- Dal: `release/0.9.1`, taban `d0270e3` (v0.9.0).
-- İçerik: Codex'in hata düzeltmeleri ([BUG_HUNT_REPORT](BUG_HUNT_REPORT.md)), Codex'in açık bıraktığı bulguların kapatılması ve performans/sadeleştirme değişiklikleri ([OPTIMIZATION_REPORT](OPTIMIZATION_REPORT.md)).
+- Branch: `release/0.9.1`, base `d0270e3` (v0.9.0).
+- Contents: Codex's bug fixes ([BUG_HUNT_REPORT](BUG_HUNT_REPORT.md)), closing the findings Codex left open, and performance/simplification changes ([OPTIMIZATION_REPORT](OPTIMIZATION_REPORT.md)).
 
-## Yerel kapılar (Linux, CachyOS)
+## Local gates (Linux, CachyOS)
 
-| Kontrol | Sonuç |
+| Check | Result |
 | --- | --- |
-| `npm run check` (svelte-check) | 274 dosya, 0 hata, 0 uyarı |
-| `npm test` (vitest) | 1 312 / 1 312 geçti |
-| `npm run build` | geçti |
-| `cargo fmt --check` | temiz |
-| `cargo clippy --all-targets --locked -D warnings` | temiz |
-| `cargo test --lib -- --include-ignored --test-threads=1` (Xvfb; süreç içi SSH/SFTP/FTP e2e dahil) | 285 / 285 geçti |
-| `tauri build --no-bundle` (release) | geçti; ikili 14 071 744 bayt |
-| UI Selenium (`e2e-ui/`, yerel, Docker sshd olmadan) | İlk açılış, kilit, yerel terminal ve sürücü testi geçti. Profil CRUD adımı "Diğer işlemler" tıklamasında WebDriver yanıt vermeden takıldı; sonraki adımlar iptal oldu. **Aynı takılma v0.9.0 (`d0270e3`) debug ikilisinde de birebir oluştu**, yani regresyon değil (CI-04). Bağlam menüsü değişikliği geri alınınca da takıldı. CI'daki `ui-e2e` koşusu esas alınacak. |
+| `npm run check` (svelte-check) | 274 files, 0 errors, 0 warnings |
+| `npm test` (vitest) | 1,312 / 1,312 passed |
+| `npm run build` | passed |
+| `cargo fmt --check` | clean |
+| `cargo clippy --all-targets --locked -D warnings` | clean |
+| `cargo test --lib -- --include-ignored --test-threads=1` (Xvfb; includes in-process SSH/SFTP/FTP e2e) | 285 / 285 passed |
+| `tauri build --no-bundle` (release) | passed; binary 14,071,744 bytes |
+| UI Selenium (`e2e-ui/`, local, without Docker sshd) | First launch, lock, local terminal and driver tests passed. The profile CRUD step hung on the "More actions" click with WebDriver not responding; later steps were cancelled. **The same hang occurred identically on the v0.9.0 (`d0270e3`) debug binary**, so it is not a regression (CI-04). It also hung after the context menu change was reverted. The `ui-e2e` run in CI is the reference. |
 
-## Kapatılan Codex açıkları
+## Codex gaps closed
 
-| Kimlik | Düzeltme | Test |
+| ID | Fix | Test |
 | --- | --- | --- |
-| SSH-04 | Kimlik doğrulama adımlarına süre sınırı (`auth_reply`) | `connect_errors`: yanıt vermeyen sunucu → `err.ssh.timeout`. Düzeltme olmadan test asılı kaldı. |
-| RUST-05 | Yerel dosya komutları `spawn_blocking` ile | `commands_run_on_blocking_pool` |
-| SEC-02 | Kasa okuma ve yazmasında boyut sınırı | `oversized_vault_file_is_rejected_without_reading` |
-| UI-02 | Bağlam menüsü kapanınca odak geri verilir | `ContextMenu.test.ts` |
-| SVE-02 | Profil kaydetme diyaloğu sekmesiyle kapanır | `app.test.ts`. Düzeltme olmadan kırmızı. |
-| XPL-01 / XPL-02 | Tepsi kurulamazsa pencere gösterilir; tepsi hizmeti kapanışta yeniden denetlenir | Yalnız kod incelemesi; gerçek masaüstünde doğrulanmadı |
-| PERF-02 | Çıktı birleştirme ve akış denetimi | [OPTIMIZATION_REPORT](OPTIMIZATION_REPORT.md) §1–2 |
+| SSH-04 | Time limit on authentication steps (`auth_reply`) | `connect_errors`: unresponsive server → `err.ssh.timeout`. Without the fix the test hung. |
+| RUST-05 | Local file commands run via `spawn_blocking` | `commands_run_on_blocking_pool` |
+| SEC-02 | Size limit on vault read and write | `oversized_vault_file_is_rejected_without_reading` |
+| UI-02 | Focus is restored when the context menu closes | `ContextMenu.test.ts` |
+| SVE-02 | Profile save dialog closes with its tab | `app.test.ts`. Red without the fix. |
+| XPL-01 / XPL-02 | The window is shown if the tray cannot be set up; the tray service is re-checked on close | Code review only; not verified on a real desktop |
+| PERF-02 | Output coalescing and flow control | [OPTIMIZATION_REPORT](OPTIMIZATION_REPORT.md) §1–2 |
 
-## CI'da bulunan
+## Found in CI
 
-- `ui-e2e` ilk koşuda uzak düzenleme adımında düştü. Ekran görüntüsünde terminale yazılan `xaxa-e2e-4427-incele.conf` adı `xaxa-ee2-4427-inecle.conf` olarak ulaşmıştı.
-- Kök neden: `term_write` ve `term_write_raw` `async` komutlardı, ardışık tuşlar farklı işçilerde yarışıyordu.
-- Düzeltme: Komutlar senkron yapıldı; ana iş parçacığında geliş sırasıyla çalışıyorlar. Tüm yazma uygulamaları bloklamayan `try_send` kullanıyor.
-- Aynı yarış v0.9.0'da da vardı (komutlar orada da `async`).
+- `ui-e2e` failed on its first run at the remote edit step. In the screenshot, the name `xaxa-e2e-4427-incele.conf` typed into the terminal had arrived as `xaxa-ee2-4427-inecle.conf`.
+- Root cause: `term_write` and `term_write_raw` were `async` commands, so consecutive keystrokes raced on different workers.
+- Fix: The commands were made synchronous; they now run on the main thread in arrival order. All write implementations use the non-blocking `try_send`.
+- The same race existed in v0.9.0 (the commands were `async` there too).
 
-## Bağımsız inceleme (ajan 12) ve sonucu
+## Independent review (agent 12) and outcome
 
-| Bulgu | Önem | Sonuç |
+| Finding | Severity | Outcome |
 | --- | --- | --- |
-| SSH okuyucusunda akış denetimi beklemesi tüm russh bağlantısını durduruyor | Yüksek | SSH'ten kaldırıldı; yalnız yerel PTY'de kaldı |
-| Oturum kaydı ileticiye taşınınca veri kaybı ve sıra sorunu | Orta | Kayıt okuma anına geri alındı; EOF'ta kuyruk boşalmadan çıkış yok |
-| Okuma sınırını aşan kasa yazılabiliyordu | Düşük | Yazmada da sınır var |
+| A flow-control wait in the SSH reader stalls the whole russh connection | High | Removed from SSH; kept only for the local PTY |
+| Moving session logging to the forwarder caused data loss and ordering problems | Medium | Logging moved back to the read point; at EOF there is no exit before the queue drains |
+| A vault larger than the read limit could be written | Low | The limit also applies on write |
 
-## Güvenlik
+## Security
 
-- **Değişmeyenler:** Host anahtarı doğrulaması, şifreleme algoritmaları, KDF ve kasa biçimi değişmedi.
-- **`term_ack` kilitli kasa izin listesinde.** Yalnız bayt sayısı alıyor; veri döndürmüyor.
-- **SETSTAT birleştirme:** Yalnız öznitelik isteklerini etkiliyor. Bütünlük (`.part` + rename) aynı.
-- **Test verisi:** Gerçek kasa, `~/.ssh` ya da üretim sunucusu kullanılmadı. Testler geçici dizin ve sahte kimlik bilgileriyle koştu.
+- **Unchanged:** Host key verification, cipher algorithms, the KDF and the vault format did not change.
+- **`term_ack` is on the locked-vault allowlist.** It only takes a byte count; it returns no data.
+- **SETSTAT merging:** Affects only attribute requests. Integrity (`.part` + rename) is the same.
+- **Test data:** No real vault, `~/.ssh` or production server was used. Tests ran with a temporary directory and fake credentials.
 
-## Doğrulanamayanlar
+## Could not be verified
 
-- **Windows ve macOS çalışma zamanı:** Derleme ve testler CI'da koşacak. Performans ölçümü ve elle deneme yapılmadı.
-- **Gerçek masaüstünde tepsi davranışı** (XPL-01/02).
-- **FileZilla ve FTP hız ölçümü:** Bkz. [FILEZILLA_COMPARISON](FILEZILLA_COMPARISON.md).
-- **Akış denetimi sıra testi:** `pty_exit_after_large_output_keeps_order` bu makinede düzeltme olmadan da geçti; düzeltmenin kırmızı/yeşil kanıtı yok.
-- **CI değişiklikleri** (`ci.yml`): Sürüm PR'ında ilk kez koşacak.
+- **Windows and macOS runtime:** Builds and tests will run in CI. No performance measurement or manual trial was done.
+- **Tray behavior on a real desktop** (XPL-01/02).
+- **FileZilla and FTP speed measurement:** See [FILEZILLA_COMPARISON](FILEZILLA_COMPARISON.md).
+- **Flow-control ordering test:** `pty_exit_after_large_output_keeps_order` passed on this machine even without the fix; there is no red/green proof for the fix.
+- **CI changes** (`ci.yml`): Will run for the first time on the release PR.
 
-## Bilinen riskler
+## Known risks
 
-- **SSH'te webview geri basıncı yok.** v0.9.0 ile aynı: Çok hızlı SSH çıktısında xterm 50 MB sınırında parça düşürebilir.
-- **PTY-01 xterm'in özel bir alanına dayanıyor:** `_core.coreService.onUserInput`.
-- **`stored_secret` protokole bakmıyor.** Önceden var olan durum, ayrıntı [MAINTAINABILITY_REPORT](MAINTAINABILITY_REPORT.md) öneri 5.
-- **PERF-01:** PTY'yi açık tutan arka plan süreci okuyucu iş parçacığını yaşatır.
-- **Selenium profil CRUD adımı (CI-04):** Bu makinede v0.9.0 dahil her koşuda takılıyor; kök neden bulunmadı (WebKitWebDriver tıklama çağrısı dönmüyor).
+- **No webview backpressure on SSH.** Same as v0.9.0: With very fast SSH output, xterm may drop chunks at the 50 MB limit.
+- **PTY-01 relies on a private xterm field:** `_core.coreService.onUserInput`.
+- **`stored_secret` ignores the protocol.** A pre-existing condition; details in [MAINTAINABILITY_REPORT](MAINTAINABILITY_REPORT.md) recommendation 5.
+- **PERF-01:** A background process that keeps the PTY open keeps the reader thread alive.
+- **Selenium profile CRUD step (CI-04):** Hangs on every run on this machine, including v0.9.0; root cause not found (the WebKitWebDriver click call does not return).

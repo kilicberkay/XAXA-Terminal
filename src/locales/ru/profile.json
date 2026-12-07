@@ -20,7 +20,7 @@
   "profile.group": "Группа",
   "profile.optional": "Необязательно",
   "profile.host": "Хост",
-  "profile.hostPlaceholder": "example.com или 192.0.2.5",
+  "profile.hostPlaceholder": "example.com или 192.0.2.10",
   "profile.port": "Порт",
   "profile.username": "Имя пользователя",
   "profile.jump": "Промежуточный хост (ProxyJump)",

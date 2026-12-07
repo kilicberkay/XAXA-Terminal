@@ -1,5 +1,5 @@
-//! Yerel ve SSH terminallerinin ortak kayıt defteri. Uygulayıcılar `TermHandle`'ı gerçekler,
-//! `Terminals::insert` ile kaydeder ve süreç/kanal bittiğinde `finished` çağırır.
+//! Shared registry of local and SSH terminals. Implementors implement `TermHandle`,
+//! register via `Terminals::insert` and call `finished` when the process/channel ends.
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
@@ -14,7 +14,7 @@ use crate::types::CmdResult;
 pub trait TermHandle: Send + Sync {
     fn write(&self, data: &[u8]) -> CmdResult<()>;
     fn resize(&self, cols: u16, rows: u16) -> CmdResult<()>;
-    /// Süreci/kanalı sonlandırır; tekrar çağrılması zararsız olmalı.
+    /// Terminates the process/channel; calling it again must be harmless.
     fn close(&self);
 }
 
@@ -24,20 +24,20 @@ pub struct Terminals {
     flows: Mutex<HashMap<String, Arc<Flow>>>,
 }
 
-/// Akış denetimi: webview'a gönderilip xterm'in henüz işlemediği bayt sayısı. Yerel PTY okuyucusu `FLOW_HIGH`
-/// üstünde bekler; böylece hızlı çıktı (ör. `yes`) webview belleğini şişirmez, xterm'in 50 MB yazma
-/// sınırında parça düşmez ve geri basınç kabuğa ulaşır. Ön yüz işlenen baytları `term_ack` ile bildirir.
-/// SSH'te kullanılmaz: russh'ta okuyucunun beklemesi tüm bağlantıyı durdurur (ssh.rs shell_reader).
+/// Flow control: bytes sent to the webview that xterm has not processed yet. The local PTY reader waits
+/// above `FLOW_HIGH`, so fast output (e.g. `yes`) does not bloat webview memory, no chunks are dropped at
+/// xterm's 50 MB write limit, and back-pressure reaches the shell. The frontend reports processed bytes via `term_ack`.
+/// Not used for SSH: in russh a waiting reader stalls the whole connection (ssh.rs shell_reader).
 #[derive(Default)]
 pub struct Flow {
-    /// Onaylanmamış bayt sayısı
+    /// Unacknowledged byte count
     unacked: Mutex<usize>,
     closed: AtomicBool,
     cv: Condvar,
 }
 
 pub const FLOW_HIGH: usize = 4 * 1024 * 1024;
-/// Onay hiç gelmezse (ör. kaybolan IPC) terminal donmasın: bu süreden sonra beklemeden gönderilir.
+/// If an ack never arrives (e.g. lost IPC) the terminal must not freeze: after this time, send without waiting.
 const FLOW_STALL: Duration = Duration::from_secs(2);
 
 impl Flow {
@@ -61,7 +61,7 @@ impl Flow {
         self.cv.notify_all();
     }
 
-    /// İş parçacığı okuyucuları için (yerel PTY).
+    /// For thread readers (local PTY).
     pub fn wait_blocking(&self) {
         let deadline = Instant::now() + FLOW_STALL;
         let mut u = self.unacked.lock().unwrap();
@@ -84,7 +84,7 @@ impl Terminals {
         self.inner.lock().unwrap().insert(id, handle);
     }
 
-    /// Okuyucunun bekleyeceği akış denetimi kaydı; terminal kapanınca bekleyen okuyucu serbest kalır.
+    /// Flow control entry the reader waits on; a waiting reader is released when the terminal closes.
     pub fn flow(&self, id: &str) -> Arc<Flow> {
         self.flows
             .lock()
@@ -126,13 +126,13 @@ impl Terminals {
     }
 }
 
-/// Çıktı birleştirme: her IPC mesajı ana iş parçacığında bir `eval` (1 KiB üstünde ek bir fetch) demektir.
+/// Output batching: each IPC message costs an `eval` on the main thread (plus a fetch above 1 KiB).
 pub const FLUSH_INTERVAL: Duration = Duration::from_millis(8);
 pub const FLUSH_MAX_BYTES: usize = 64 * 1024;
 
-/// Okuyucu iş parçacığının parçalarını birleştirip `send` ile iletir: boştayken gelen parça hemen gider
-/// (yankı gecikmesi eklenmez), akış sürerken en çok `FLUSH_INTERVAL`'de veya `FLUSH_MAX_BYTES`'ta bir mesaj.
-/// `send` false dönerse ya da kanal kapanıp kalan veri gönderilince döner.
+/// Batches the reader thread's chunks and forwards them via `send`: a chunk arriving while idle goes out at once
+/// (no echo latency), while streaming at most one message per `FLUSH_INTERVAL` or `FLUSH_MAX_BYTES`.
+/// Returns when `send` returns false or the channel closes and the remaining data is sent.
 pub fn forward_coalesced(rx: Receiver<Vec<u8>>, mut send: impl FnMut(Vec<u8>) -> bool) {
     let mut buf: Vec<u8> = Vec::new();
     let mut last: Option<Instant> = None;
@@ -150,7 +150,7 @@ pub fn forward_coalesced(rx: Receiver<Vec<u8>>, mut send: impl FnMut(Vec<u8>) ->
                 } else {
                     buf.extend_from_slice(&chunk);
                 }
-                // Gönderim yavaşken (ekran geride) biriken parçalar da alınır: mesajlar küçük kalmasın.
+                // While sending is slow (screen lagging), also take the queued chunks so messages are not tiny.
                 while buf.len() < FLUSH_MAX_BYTES {
                     match rx.try_recv() {
                         Ok(more) => buf.extend_from_slice(&more),
@@ -184,16 +184,16 @@ struct TermExit<'a> {
     code: Option<i32>,
 }
 
-/// Okuyucu görev/iş parçacığı, süreç veya kanal bittiğinde çağırır: kaydı siler ve `term-exit` yayar.
+/// Called by the reader task/thread when the process or channel ends: removes the entry and emits `term-exit`.
 pub fn finished<R: Runtime>(app: &AppHandle<R>, id: &str, code: Option<i32>) {
     app.state::<Terminals>().remove(id);
-    // Okuyucu tokio görevinden çağrılır: kayıt dosyasının diske yazılması beklenmez.
+    // Called from the reader's tokio task: does not wait for the log file to reach disk.
     crate::session_log::stop_detached(id);
     let _ = app.emit("term-exit", TermExit { term_id: id, code });
 }
 
-// Yazma komutları senkron: ana iş parçacığında geliş sırasıyla çalışır. `async` olunca her tuş ayrı işçide
-// koşar ve ardışık tuşlar yer değiştirebilir ("e2e" → "ee2"). Tüm `write` uygulamaları `try_send`, bloklamaz.
+// Write commands are sync: they run on the main thread in arrival order. With `async` each key runs on a separate
+// worker and consecutive keys can swap ("e2e" → "ee2"). All `write` impls use `try_send` and never block.
 #[tauri::command]
 pub fn term_write(terms: State<'_, Terminals>, term_id: String, data: String) -> CmdResult<()> {
     terms.get(&term_id)?.write(data.as_bytes())
@@ -208,7 +208,7 @@ pub fn term_write_raw(
     terms.get(&term_id)?.write(&data)
 }
 
-/// xterm'in işlediği bayt sayısı (akış denetimi). Bilinmeyen terminal sessizce yok sayılır.
+/// Bytes processed by xterm (flow control). An unknown terminal is silently ignored.
 #[tauri::command]
 pub fn term_ack(terms: State<'_, Terminals>, term_id: String, bytes: usize) {
     if let Some(f) = terms.flows.lock().unwrap().get(&term_id) {
@@ -238,7 +238,7 @@ pub fn term_close(terms: State<'_, Terminals>, term_id: String) -> CmdResult<()>
     Ok(())
 }
 
-/// Testler için ekran gerektirmeyen sahte (MockRuntime) Tauri uygulaması ve olay toplayıcı.
+/// Headless fake (MockRuntime) Tauri app and event collector for tests.
 #[cfg(test)]
 pub(crate) mod testing {
     use std::sync::{Arc, Mutex};
@@ -254,7 +254,7 @@ pub(crate) mod testing {
         build(None)
     }
 
-    /// Uygulama klasörleri (önbellek: `<root>/caches`) gerçek kullanıcı klasörleri yerine `root` altında.
+    /// App folders (cache: `<root>/caches`) live under `root` instead of the real user folders.
     pub fn mock_app_at(root: &std::path::Path) -> App<MockRuntime> {
         build(Some(root))
     }
@@ -267,12 +267,12 @@ pub(crate) mod testing {
             .manage(super::Terminals::default())
             .build(ctx)
             .unwrap();
-        // Dinleyici tablosu meşgulken yayılan olaylar kuyruğa alınır; dinleyicisi olan bir sonraki emit'te iletilir.
+        // Events emitted while the listener table is busy are queued; they are delivered on the next emit that has a listener.
         app.listen_any(FLUSH, |_| {});
         app
     }
 
-    /// `event` yüklerini JSON olarak toplar.
+    /// Collects `event` payloads as JSON.
     pub fn collect(app: &App<MockRuntime>, event: &str) -> Arc<Mutex<Vec<Value>>> {
         let got = Arc::new(Mutex::new(Vec::new()));
         let sink = got.clone();
@@ -284,7 +284,7 @@ pub(crate) mod testing {
         got
     }
 
-    /// `cond` sağlanana kadar (en çok 15 sn) bekler; kuyruktaki olaylar her turda boşaltılır.
+    /// Waits until `cond` holds (at most 15 s); queued events are flushed each round.
     pub fn wait_until(app: &App<MockRuntime>, what: &str, mut cond: impl FnMut() -> bool) {
         let deadline = Instant::now() + Duration::from_secs(15);
         loop {
@@ -292,12 +292,12 @@ pub(crate) mod testing {
             if cond() {
                 return;
             }
-            assert!(Instant::now() < deadline, "zaman aşımı: {what}");
+            assert!(Instant::now() < deadline, "timed out: {what}");
             std::thread::sleep(Duration::from_millis(10));
         }
     }
 
-    /// `key == value` olan ilk olayı bekler.
+    /// Waits for the first event with `key == value`.
     pub fn wait_event(
         app: &App<MockRuntime>,
         events: &Mutex<Vec<Value>>,
@@ -312,7 +312,7 @@ pub(crate) mod testing {
                 .find(|e| e[key] == value)
                 .cloned()
         };
-        wait_until(app, &format!("{key}={value} olayı"), || find().is_some());
+        wait_until(app, &format!("{key}={value} event"), || find().is_some());
         find().unwrap()
     }
 }
@@ -357,7 +357,7 @@ mod tests {
         let flow = Arc::new(Flow::default());
         flow.sent(FLOW_HIGH);
         let t = Instant::now();
-        flow.wait_blocking(); // sınırda beklemez
+        flow.wait_blocking(); // does not wait at the limit
         assert!(t.elapsed() < Duration::from_millis(100));
 
         flow.sent(1);
@@ -373,7 +373,7 @@ mod tests {
         assert!(waited >= Duration::from_millis(40), "{waited:?}");
         assert!(waited < FLOW_STALL, "{waited:?}");
 
-        // Fazla onay sayacı eksiye düşürmez; kapanınca bekleme biter.
+        // Excess acks do not push the counter below zero; closing ends the wait.
         flow.ack(usize::MAX);
         flow.sent(FLOW_HIGH + 1);
         flow.close();
@@ -393,21 +393,21 @@ mod tests {
                 true
             })
         });
-        // Boştayken tek parça bekletilmeden gider.
+        // While idle, a single chunk goes out without delay.
         let t0 = Instant::now();
         tx.send(b"a".to_vec()).unwrap();
         while got.lock().unwrap().is_empty() {
             std::thread::yield_now();
         }
         assert!(got.lock().unwrap()[0].0 - t0 < FLUSH_INTERVAL);
-        // Ardışık küçük parçalar az sayıda mesajda, sırası ve içeriği korunarak birleşir.
+        // Consecutive small chunks merge into few messages, keeping order and content.
         let mut want = b"a".to_vec();
         for i in 0..1000u32 {
             let c = i.to_le_bytes().to_vec();
             want.extend_from_slice(&c);
             tx.send(c).unwrap();
         }
-        // FLUSH_MAX_BYTES'a ulaşan tampon beklemeden gönderilir.
+        // A buffer that reaches FLUSH_MAX_BYTES is sent without waiting.
         let big = vec![7u8; FLUSH_MAX_BYTES * 2];
         want.extend_from_slice(&big);
         tx.send(big).unwrap();
@@ -416,8 +416,8 @@ mod tests {
         let got = got.lock().unwrap();
         let all: Vec<u8> = got.iter().flat_map(|(_, b)| b.clone()).collect();
         assert_eq!(all, want);
-        assert!(got.len() < 20, "{} mesaj", got.len());
-        // Gönderim başarısızsa kalan parçalar okunmadan döner.
+        assert!(got.len() < 20, "{} messages", got.len());
+        // If sending fails, it returns without reading the remaining chunks.
         let (tx, rx) = std::sync::mpsc::sync_channel::<Vec<u8>>(4);
         tx.send(b"x".to_vec()).unwrap();
         let mut calls = 0;
@@ -449,15 +449,15 @@ mod tests {
         assert!(other.written.lock().unwrap().is_empty());
 
         term_resize(app.state(), id.clone(), 120, 40).unwrap();
-        // Sıfır boyut (gizli sekme) yok sayılır; bilinmeyen oturumda bile hata vermez.
+        // Zero size (hidden tab) is ignored; no error even for an unknown session.
         term_resize(app.state(), id.clone(), 0, 40).unwrap();
         term_resize(app.state(), id.clone(), 120, 0).unwrap();
-        term_resize(app.state(), "yok".into(), 0, 0).unwrap();
+        term_resize(app.state(), "missing".into(), 0, 0).unwrap();
         assert_eq!(*fake.sizes.lock().unwrap(), [(120, 40)]);
 
         term_close(app.state(), id.clone()).unwrap();
         assert_eq!(fake.closed.load(Ordering::SeqCst), 1);
-        // Kapanan oturum kayıttan silinir; tekrar kapatmak zararsız ve handle'a ulaşmaz.
+        // A closed session is removed from the registry; closing again is harmless and does not reach the handle.
         term_close(app.state(), id.clone()).unwrap();
         assert_eq!(fake.closed.load(Ordering::SeqCst), 1);
         assert_eq!(
@@ -466,7 +466,7 @@ mod tests {
         );
         assert!(term_resize(app.state(), id, 80, 24).is_err());
 
-        // Diğer oturum etkilenmez.
+        // The other session is unaffected.
         assert_eq!(other.closed.load(Ordering::SeqCst), 0);
         term_write(app.state(), other_id, "y".into()).unwrap();
     }
@@ -474,10 +474,10 @@ mod tests {
     #[test]
     fn unknown_session_errors() {
         let app = mock_app();
-        assert!(term_write(app.state(), "yok".into(), "x".into()).is_err());
-        assert!(term_write_raw(app.state(), "yok".into(), vec![0xff]).is_err());
-        assert!(term_resize(app.state(), "yok".into(), 80, 24).is_err());
-        term_close(app.state(), "yok".into()).unwrap();
+        assert!(term_write(app.state(), "missing".into(), "x".into()).is_err());
+        assert!(term_write_raw(app.state(), "missing".into(), vec![0xff]).is_err());
+        assert!(term_resize(app.state(), "missing".into(), 80, 24).is_err());
+        term_close(app.state(), "missing".into()).unwrap();
     }
 
     #[test]
@@ -492,10 +492,10 @@ mod tests {
         assert_eq!(ev, serde_json::json!({"termId": id, "code": 3}));
         crate::types::api_ts::assert_matches("TermExitEvent", &ev);
         assert!(term_write(app.state(), id.clone(), "x".into()).is_err());
-        // Süreç kendiliğinden bittiğinde close çağrılmaz.
+        // close is not called when the process ends on its own.
         assert_eq!(fake.closed.load(Ordering::SeqCst), 0);
 
-        // Kod bilinmiyorsa null; kayıtta olmayan kimlik için de olay yayılır (term_close sonrası).
+        // null if the code is unknown; the event is emitted even for an unregistered id (after term_close).
         finished(app.handle(), &id2, None);
         assert_eq!(
             wait_event(&app, &exits, "termId", &id2)["code"],
@@ -503,7 +503,7 @@ mod tests {
         );
         assert!(term_write(app.state(), id2.clone(), "x".into()).is_err());
         finished(app.handle(), &id2, Some(0));
-        wait_until(&app, "üçüncü olay", || exits.lock().unwrap().len() == 3);
+        wait_until(&app, "third event", || exits.lock().unwrap().len() == 3);
     }
 
     #[test]
@@ -524,11 +524,11 @@ mod tests {
         term_close(app.state(), id1.clone()).unwrap();
         finished(app.handle(), &id2, Some(0));
 
-        // Kapatıldıktan sonra tee artık dosyaya yazmamalı; kuyruktaki veri arka planda yazılır.
+        // After close, tee must no longer write to the file; queued data is written in the background.
         crate::session_log::tee(&id1, b"x");
         crate::session_log::tee(&id2, b"y");
         let read = |p: &std::path::Path| std::fs::read(p).unwrap();
-        wait_until(&app, "kayıtlar diske yazıldı", || {
+        wait_until(&app, "logs written to disk", || {
             read(&p1) == b"a" && read(&p2) == b"b"
         });
         std::thread::sleep(std::time::Duration::from_millis(50));

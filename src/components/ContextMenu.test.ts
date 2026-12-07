@@ -7,9 +7,9 @@ import ContextMenu, { type MenuItem } from "./ContextMenu.svelte";
 function setup(extra: Partial<MenuItem>[] = []) {
   const runs = { a: vi.fn(), b: vi.fn(), c: vi.fn() };
   const items: MenuItem[] = [
-    { label: "Düzenle", icon: "edit", run: runs.a },
-    { label: "Yolu kopyala", icon: "copy", sep: true, run: runs.b },
-    { label: "Sil", icon: "trash", danger: true, run: runs.c },
+    { label: "Edit", icon: "edit", run: runs.a },
+    { label: "Copy path", icon: "copy", sep: true, run: runs.b },
+    { label: "Delete", icon: "trash", danger: true, run: runs.c },
     ...(extra as MenuItem[]),
   ];
   const onclose = vi.fn();
@@ -20,40 +20,40 @@ function setup(extra: Partial<MenuItem>[] = []) {
 const item = (name: string) => screen.getByRole("menuitem", { name });
 
 describe("ContextMenu", () => {
-  it("öğeleri sırayla gösterir, ayırıcıyı ve tehlikeli öğeyi işaretler, ilk öğeye odaklanır", async () => {
+  it("shows items in order, marks the separator and the danger item, focuses the first item", async () => {
     setup();
     await tick();
     const menu = screen.getByRole("menu");
-    expect(screen.getAllByRole("menuitem").map((b) => b.textContent?.trim())).toEqual(["Düzenle", "Yolu kopyala", "Sil"]);
+    expect(screen.getAllByRole("menuitem").map((b) => b.textContent?.trim())).toEqual(["Edit", "Copy path", "Delete"]);
     expect(screen.getAllByRole("separator")).toHaveLength(1);
-    expect(item("Sil").className).toContain("menu-item-danger");
-    expect(document.activeElement).toBe(item("Düzenle"));
+    expect(item("Delete").className).toContain("menu-item-danger");
+    expect(document.activeElement).toBe(item("Edit"));
     expect(menu.style.left).toBe("40px");
     expect(menu.style.top).toBe("50px");
     expectAccessibleNames(document.body);
   });
 
-  it("öğeye tıklamak menüyü kapatır ve yalnızca o öğenin eylemini çalıştırır", async () => {
+  it("clicking an item closes the menu and runs only that item's action", async () => {
     const { runs, onclose } = setup();
-    await fireEvent.click(item("Yolu kopyala"));
+    await fireEvent.click(item("Copy path"));
     expect(onclose).toHaveBeenCalledTimes(1);
     expect(runs.b).toHaveBeenCalledTimes(1);
     expect(runs.a).not.toHaveBeenCalled();
     expect(runs.c).not.toHaveBeenCalled();
   });
 
-  it("kapanınca odak menüyü açan öğeye döner; menü dışındaki yeni odağa dokunmaz", async () => {
+  it("on close, focus returns to the opener; new focus outside the menu is left alone", async () => {
     const opener = document.createElement("button");
     const other = document.createElement("input");
     document.body.append(opener, other);
     opener.focus();
     const first = setup();
     await tick();
-    expect(document.activeElement).toBe(item("Düzenle"));
+    expect(document.activeElement).toBe(item("Edit"));
     first.unmount();
     expect(document.activeElement).toBe(opener);
 
-    // Eylem başka bir öğeye odaklandıysa (ör. açılan diyalog) odak geri alınmaz.
+    // If the action focused another element (e.g. an opened dialog), focus is not taken back.
     const second = setup();
     await tick();
     other.focus();
@@ -63,24 +63,24 @@ describe("ContextMenu", () => {
     other.remove();
   });
 
-  it("ok tuşları döngüsel gezinir, Home/End uçlara gider", async () => {
+  it("arrow keys wrap around, Home/End go to the ends", async () => {
     setup();
     await tick();
     const menu = screen.getByRole("menu");
     await fireEvent.keyDown(menu, { key: "ArrowDown" });
-    expect(document.activeElement).toBe(item("Yolu kopyala"));
+    expect(document.activeElement).toBe(item("Copy path"));
     await fireEvent.keyDown(menu, { key: "ArrowDown" });
     await fireEvent.keyDown(menu, { key: "ArrowDown" });
-    expect(document.activeElement).toBe(item("Düzenle"));
+    expect(document.activeElement).toBe(item("Edit"));
     await fireEvent.keyDown(menu, { key: "ArrowUp" });
-    expect(document.activeElement).toBe(item("Sil"));
+    expect(document.activeElement).toBe(item("Delete"));
     await fireEvent.keyDown(menu, { key: "Home" });
-    expect(document.activeElement).toBe(item("Düzenle"));
+    expect(document.activeElement).toBe(item("Edit"));
     await fireEvent.keyDown(menu, { key: "End" });
-    expect(document.activeElement).toBe(item("Sil"));
+    expect(document.activeElement).toBe(item("Delete"));
   });
 
-  it.each(["Escape", "Tab"])("%s menüyü kapatır, eylem çalışmaz", async (key) => {
+  it.each(["Escape", "Tab"])("%s closes the menu without running an action", async (key) => {
     const { runs, onclose } = setup();
     await tick();
     await fireEvent.keyDown(screen.getByRole("menu"), { key });
@@ -88,7 +88,7 @@ describe("ContextMenu", () => {
     expect(runs.a).not.toHaveBeenCalled();
   });
 
-  it("Esc alttaki dinleyicilere yayılmaz", async () => {
+  it("Esc does not propagate to listeners below", async () => {
     setup();
     await tick();
     const outer = vi.fn();
@@ -98,15 +98,15 @@ describe("ContextMenu", () => {
     expect(outer).not.toHaveBeenCalled();
   });
 
-  it("dışarıya tıklamak kapatır, menü içine tıklamak kapatmaz", async () => {
+  it("clicking outside closes, clicking inside does not", async () => {
     const { onclose } = setup();
-    await fireEvent.pointerDown(item("Düzenle"));
+    await fireEvent.pointerDown(item("Edit"));
     expect(onclose).not.toHaveBeenCalled();
     await fireEvent.pointerDown(document.body);
     expect(onclose).toHaveBeenCalledTimes(1);
   });
 
-  it("pencere odağı kaybedince veya yeniden boyutlanınca kapanır", async () => {
+  it("closes when the window loses focus or is resized", async () => {
     const { onclose } = setup();
     await fireEvent.blur(window);
     await fireEvent(window, new Event("resize"));

@@ -1,4 +1,4 @@
-//! Birden fazla modülün paylaştığı serileştirilebilir tipler (src/lib/api.ts ile aynı).
+//! Serializable types shared by several modules (mirrors src/lib/api.ts).
 use serde::Serialize;
 
 #[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq)]
@@ -17,24 +17,24 @@ pub struct FileEntry {
     pub path: String,
     pub kind: EntryKind,
     pub size: u64,
-    /// unix saniye
+    /// unix seconds
     pub mtime: Option<i64>,
-    /// unix izin bitleri
+    /// unix permission bits
     pub perms: Option<u32>,
 }
 
-/// Komut hatası: kullanıcıya gösterilecek kısa mesaj; arayüzde çevrilen `err!` anahtarı ya da düz metin.
+/// Command error: short user-facing message; an `err!` key translated by the UI, or plain text.
 pub type CmdResult<T> = Result<T, String>;
 
-/// Sınırlı dosya okuma hatası (TOCTOU önlemek için önce açılır, fd üzerinde `fstat` ve `.take()` uygulanır).
+/// Bounded file read error (opened first to avoid TOCTOU; `fstat` and `.take()` are applied to the fd).
 pub enum ReadCappedErr {
     NotFile,
     TooBig,
     Io(std::io::Error),
 }
 
-/// Dosyayı açmadan önce normal dosya olduğunu (FIFO/aygıt dosyalarında bloklanmamak için)
-/// ve açtıktan sonra fd üzerinde `fstat` ile TOCTOU olmadan `limit` baytı aşmadığını doğrular.
+/// Checks before opening that it is a regular file (so FIFOs/device files don't block)
+/// and after opening, via `fstat` on the fd without TOCTOU, that it does not exceed `limit` bytes.
 pub fn read_bytes_capped(path: &std::path::Path, limit: u64) -> Result<Vec<u8>, ReadCappedErr> {
     use std::io::Read;
     let pre = std::fs::metadata(path).map_err(ReadCappedErr::Io)?;
@@ -59,8 +59,8 @@ pub fn read_bytes_capped(path: &std::path::Path, limit: u64) -> Result<Vec<u8>, 
     Ok(buf)
 }
 
-/// Arayüzde çevrilen hata metni: `err.<anahtar>` ya da `err.<anahtar>|{"ad":"değer"}`
-/// (src/lib/i18n.svelte.ts translateError; sözlük src/locales/*/err.json).
+/// Error text translated by the UI: `err.<key>` or `err.<key>|{"name":"value"}`
+/// (src/lib/i18n.svelte.ts translateError; dictionary src/locales/*/err.json).
 pub fn tr_err(key: &str, params: &[(&str, &dyn std::fmt::Display)]) -> String {
     if params.is_empty() {
         return key.into();
@@ -83,12 +83,12 @@ macro_rules! err {
     };
 }
 
-/// src/lib/api.ts ile sözleşme denetimi için yardımcılar (yalnızca testler).
+/// Helpers for contract checks against src/lib/api.ts (tests only).
 #[cfg(test)]
 pub(crate) mod api_ts {
     const API_TS: &str = include_str!("../../src/lib/api.ts");
 
-    /// `export interface <name> { ... }` gövdesindeki alan adları (tanım sırasıyla).
+    /// Field names in the `export interface <name> { ... }` body (in declaration order).
     pub fn fields(name: &str) -> Vec<String> {
         let start = format!("export interface {name} {{");
         API_TS
@@ -106,7 +106,7 @@ pub(crate) mod api_ts {
             .collect()
     }
 
-    /// `export type <name> = "a" | "b";` birleşimindeki dize değerleri.
+    /// String values of the `export type <name> = "a" | "b";` union.
     pub fn union(name: &str) -> Vec<String> {
         let start = format!("export type {name} = ");
         let line = API_TS
@@ -120,14 +120,14 @@ pub(crate) mod api_ts {
             .collect()
     }
 
-    /// JSON nesnesinin anahtarları TS arayüzünün alanlarıyla birebir aynı mı?
+    /// Are the JSON object's keys exactly the TS interface's fields?
     pub fn assert_matches(name: &str, json: &serde_json::Value) {
         let mut keys: Vec<String> = json.as_object().unwrap().keys().cloned().collect();
         let mut ts = fields(name);
-        assert!(!ts.is_empty(), "api.ts içinde {name} bulunamadı");
+        assert!(!ts.is_empty(), "{name} not found in api.ts");
         keys.sort();
         ts.sort();
-        assert_eq!(keys, ts, "{name}: Rust JSON alanları api.ts ile uyuşmuyor");
+        assert_eq!(keys, ts, "{name}: Rust JSON fields do not match api.ts");
     }
 }
 
@@ -198,7 +198,7 @@ mod tests {
         );
         api_ts::assert_matches("FileEntry", &v);
 
-        // Bilinmeyen alanlar null olarak gönderilir (atlanmaz): TS tipi `number | null`.
+        // Unknown fields are sent as null (not skipped): TS type `number | null`.
         let e = FileEntry {
             mtime: None,
             perms: None,
@@ -211,7 +211,7 @@ mod tests {
     #[test]
     fn api_ts_parser() {
         assert_eq!(api_ts::fields("ShellInfo"), ["id", "name", "path", "args"]);
-        assert!(api_ts::fields("YokBoyleBirTip").is_empty());
+        assert!(api_ts::fields("NoSuchType").is_empty());
         assert_eq!(
             api_ts::union("EntryKind"),
             ["file", "dir", "symlink", "other"]

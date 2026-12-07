@@ -1,104 +1,104 @@
-# 06 — Svelte 5 / frontend performans incelemesi
+# 06 — Svelte 5 / frontend performance review
 
-Taban: v0.9.0 (d0270e3). Kapsam: `src/` altındaki bileşenler, `lib/*.svelte.ts` store'ları, yardımcılar, stiller, `vite.config.ts`.
-Ölçümler `flock bench.lock` altında alındı; makine başka ajanlarla paylaşımlıydı.
+Baseline: v0.9.0 (d0270e3). Scope: components under `src/`, `lib/*.svelte.ts` stores, helpers, styles, `vite.config.ts`.
+Measurements were taken under `flock bench.lock`; the machine was shared with other agents.
 
 ## Baseline (worktree, v0.9.0)
 
-| Komut | Sonuç | Duvar süresi (3 koşu) |
+| Command | Result | Wall time (3 runs) |
 |---|---|---|
-| `npm run build` | başarılı, 541 modül | 3,94 / 3,52 / 3,55 sn (vite'ın kendi değeri 0,89–3,27 sn) |
-| `npm run check` (svelte-check) | 265 dosya, **0 hata, 0 uyarı** | 3,17 / 3,08 / 3,11 sn |
-| `npm test` (vitest) | 51 dosya, **1289/1289 geçti** | 10,92 / 11,03 / 11,04 sn (ilk soğuk koşu: vitest Duration 14,47 sn) |
+| `npm run build` | succeeded, 541 modules | 3.94 / 3.52 / 3.55 s (vite's own value 0.89–3.27 s) |
+| `npm run check` (svelte-check) | 265 files, **0 errors, 0 warnings** | 3.17 / 3.08 / 3.11 s |
+| `npm test` (vitest) | 51 files, **1289/1289 passed** | 10.92 / 11.03 / 11.04 s (first cold run: vitest Duration 14.47 s) |
 
-Ham veri: `benchmarks/results/06/timings.jsonl`, `build.log`, `check.log`, `test.log`. Betik: `benchmarks/frontend/baseline.sh`.
+Raw data: `benchmarks/results/06/timings.jsonl`, `build.log`, `check.log`, `test.log`. Script: `benchmarks/frontend/baseline.sh`.
 
-### Bundle boyutları (vite build, v0.9.0)
+### Bundle sizes (vite build, v0.9.0)
 
-| Parça | Ham | gzip |
+| Chunk | Raw | gzip |
 |---|---|---|
-| `file-manager-*.js` | **944,76 kB** | 273,19 kB |
-| `xterm-*.js` | 504,82 kB | 131,29 kB |
-| `index-*.js` | 197,34 kB | 58,63 kB |
-| `settings-*.js` | 57,16 kB | 16,12 kB |
-| `index-*.css` | 88,11 kB | 16,20 kB |
-| Geist + Geist Mono woff2 (11 alt küme) | 147 kB toplam | — (`unicode-range` ile yalnız gereken alt küme yüklenir) |
+| `file-manager-*.js` | **944.76 kB** | 273.19 kB |
+| `xterm-*.js` | 504.82 kB | 131.29 kB |
+| `index-*.js` | 197.34 kB | 58.63 kB |
+| `settings-*.js` | 57.16 kB | 16.12 kB |
+| `index-*.css` | 88.11 kB | 16.20 kB |
+| Geist + Geist Mono woff2 (11 subsets) | 147 kB total | — (only the needed subset is loaded via `unicode-range`) |
 
-`index.html` dört JS parçasının hepsini açılışta yükler (`modulepreload`). Projede **hiç dinamik `import()` yok**; yani açılışta
-yüklenen JS = **1 704 kB** ham. Tauri yerel varlıkları sıkıştırmasız sunar: gzip sütunu burada önemsizdir, ayrıştırma maliyeti önemlidir.
+`index.html` loads all four JS chunks at startup (`modulepreload`). The project has **no dynamic `import()` at all**; so the JS
+loaded at startup = **1,704 kB** raw. Tauri serves local assets uncompressed: the gzip column is irrelevant here, parse cost is what matters.
 
-## Bulgular (önem sırasıyla)
+## Findings (by importance)
 
-### 1. Orta — 10 dilin sözlüğü açılışta yükleniyor (açılış JS'inin ~%41'i)
-- **Yer:** `src/lib/i18n.svelte.ts:10` — `import.meta.glob("../locales/*/*.json", { eager: true })`.
-- **Sorun:** Her dilin 35 bölüm dosyası (toplam küçültülmüş 698 kB JSON) pakete gömülüyor ve açılışta ayrıştırılıp nesneye
-  dönüştürülüyor; yalnız etkin dil + İngilizce (yedek) gerekli. Rolldown bunları `file-manager` parçasına koymuş: parçanın 944 kB
-  olmasının nedeni dosya yöneticisi değil, sözlükler.
-- **Kanıt (JavaScriptCore = Linux'taki Tauri motoru, `/usr/lib/webkit2gtk-4.1/jsc`):**
-  - Sözlük verisi ayrıştırma+çalıştırma, 15 koşu ABAB (`benchmarks/results/06/locale-jsc.json`):
-    10 dil süreç süresi medyan **23,6 ms** (min 21,3, maks 26,8, sd 1,5) — en+tr **13,2 ms** (min 11,5, maks 17,8, sd 1,9);
-    dosya içi değerlendirme 6,79 ms → 1,57 ms.
-  - Parça ön-ayrıştırma (`checkModuleSyntax`, 9 tekrar medyan): `file-manager` 870 kB **6,76 ms** → yamadan sonra 302 kB **4,63 ms**
-    (+ `tr` parçası 0,28 ms). `benchmarks/results/06/chunk-parse-jsc.json`, `patched/chunk-parse-jsc.json`.
-- **Öneri / yama `patches/06-1.diff`:** İngilizce gömülü kalır; diğer diller `src/locales/<dil>/index.ts` (dilin bölümlerini
-  birleştiren tek satır) üzerinden tembel yüklenir, dil başına **tek istek**. `loadLocale()` + `ready` sözü; `main.ts` ilk çizimden
-  önce `await ready` yapar (İngilizceden dile sıçrama/flash yok). Dil değişince `$effect` ilgili sözlüğü yükler; yüklenene kadar
-  önceki dil/İngilizce görünür. Yükleme hatası İngilizcede kalır ve sonraki seçimde yeniden dener.
-  - Testler: `test-setup.ts` ve `resetModules` kullanan yardımcılar (`test-utils.loadApp`, transfers/externalEdits/updates/i18n)
-    `ready`'yi bekler. Yeni testler: tembel yükleme + İngilizce yedek; her dil klasörünün `index.ts` yükleyicisi olduğu
-    (`AVAILABLE` = sözlük klasörleri).
-  - Doğrulandı (yamalı kopyada): `svelte-check` 0 hata/0 uyarı, `vitest` **1291/1291**, `vite build` başarılı.
-- **Ölçülen kazanç:** açılış JS'i 1 704 kB → **1 061 kB** (İngilizce kullanıcı), Türkçe için +62 kB parça; JSC'de açılışta
-  ~**7–10 ms** daha az ayrıştırma+çalıştırma ve 9 dilin sözlük nesneleri bellekte tutulmaz (bellek farkı ölçülmedi).
-  Gerçek uygulama açılış süresine etkisi **ölçülmedi** (release ikili/WebDriver ölçümü Ajan 07'nin alanı).
-- **Risk:** düşük–orta. `main.ts` üst düzey `await` kullanır (hedef es2022, WebKitGTK destekler). Yeni dil ekleyen kişi
-  `index.ts`'i kopyalamalı; unutursa yeni test yakalar. CONTRIBUTING.md'deki dil notu bu adımı içerecek şekilde güncellenmeli
-  (yamada yok).
+### 1. Medium — the dictionaries of 10 languages are loaded at startup (~41% of the startup JS)
+- **Where:** `src/lib/i18n.svelte.ts:10` — `import.meta.glob("../locales/*/*.json", { eager: true })`.
+- **Problem:** The 35 section files of every language (698 kB of minified JSON in total) are embedded in the bundle and parsed and
+  turned into objects at startup; only the active language + English (the fallback) are needed. Rolldown put them in the `file-manager` chunk: the chunk
+  is 944 kB because of the dictionaries, not the file manager.
+- **Evidence (JavaScriptCore = the Tauri engine on Linux, `/usr/lib/webkit2gtk-4.1/jsc`):**
+  - Dictionary data parse+run, 15 runs ABAB (`benchmarks/results/06/locale-jsc.json`):
+    10 languages process time median **23.6 ms** (min 21.3, max 26.8, sd 1.5) — en+tr **13.2 ms** (min 11.5, max 17.8, sd 1.9);
+    in-file evaluation 6.79 ms → 1.57 ms.
+  - Chunk pre-parse (`checkModuleSyntax`, median of 9 repetitions): `file-manager` 870 kB **6.76 ms** → after the patch 302 kB **4.63 ms**
+    (+ the `tr` chunk 0.28 ms). `benchmarks/results/06/chunk-parse-jsc.json`, `patched/chunk-parse-jsc.json`.
+- **Suggestion / patch `patches/06-1.diff`:** English stays embedded; other languages are loaded lazily through `src/locales/<lang>/index.ts` (a one-liner that
+  merges the language's sections), **one request** per language. `loadLocale()` + a `ready` promise; `main.ts` does `await ready` before the first
+  paint (no jump/flash from English to the language). When the language changes, `$effect` loads the relevant dictionary; until it loads the
+  previous language/English is shown. A load error stays in English and retries on the next selection.
+  - Tests: `test-setup.ts` and the helpers that use `resetModules` (`test-utils.loadApp`, transfers/externalEdits/updates/i18n)
+    wait for `ready`. New tests: lazy loading + English fallback; every language folder has an `index.ts` loader
+    (`AVAILABLE` = dictionary folders).
+  - Verified (on the patched copy): `svelte-check` 0 errors/0 warnings, `vitest` **1291/1291**, `vite build` succeeded.
+- **Measured gain:** startup JS 1,704 kB → **1,061 kB** (English user), +62 kB chunk for Turkish; in JSC about
+  **7–10 ms** less parse+run at startup, and the dictionary objects of 9 languages are not held in memory (memory difference not measured).
+  The effect on real application startup time was **not measured** (release binary/WebDriver measurement is Agent 07's area).
+- **Risk:** low–medium. `main.ts` uses a top-level `await` (target es2022, WebKitGTK supports it). Whoever adds a new language
+  must copy `index.ts`; if they forget, the new test catches it. The language note in CONTRIBUTING.md should be updated to include this step
+  (not in the patch).
 
-### 2. Düşük — `manualChunks` beklenen işi yapmıyor
-- **Yer:** `vite.config.ts:20-29`.
-- **Sorun:** `text-editor`, `file-manager`, `settings` parçaları statik içe aktarıldıkları için hepsi açılışta `modulepreload`
-  ediliyor; bölme hiçbir şeyi ertelemiyor. `text-editor` parçası hiç oluşmuyor (birleşmiş), Svelte çalışma zamanı da
-  `file-manager` parçasına düşmüş. Zararsız ama yanıltıcı.
-- **Öneri:** Ya kaldır ya da gerçekten tembel yükle. Tembel yükleme adayları (`SettingsDialog` 57 kB, `TextEditor`+`highlight`
-  ~23 kB kaynak, `SshConfigImport`, `ProfileDialog`): JSC ön-ayrıştırması `settings` için 0,90 ms; toplam kazanç ~1–2 ms tahmini,
-  `{#if open}` + `{#await import()}` ile odak/animasyon davranışı değişir. **Değmez; yama yok.**
+### 2. Low — `manualChunks` does not do the expected job
+- **Where:** `vite.config.ts:20-29`.
+- **Problem:** The `text-editor`, `file-manager`, `settings` chunks are all `modulepreload`ed at startup because they are statically imported;
+  the split defers nothing. The `text-editor` chunk is never produced (merged), and the Svelte runtime also landed in the
+  `file-manager` chunk. Harmless but misleading.
+- **Suggestion:** Either remove it or really lazy-load. Lazy-loading candidates (`SettingsDialog` 57 kB, `TextEditor`+`highlight`
+  ~23 kB source, `SshConfigImport`, `ProfileDialog`): JSC pre-parse is 0.90 ms for `settings`; the total gain is estimated at ~1–2 ms,
+  and `{#if open}` + `{#await import()}` would change focus/animation behavior. **Not worth it; no patch.**
 
-### 3. Bilgi — FilePane `$state` → `$state.raw` kazanç getirmiyor (öneri geri çekildi)
-- `FilePane.svelte:76 entries`, `FileManager.svelte:116-117` yalnız bütün olarak atanıyor; derin vekil gereksiz görünüyordu.
-- Mikro ölçüm (`benchmarks/frontend/view.*`, vitest+svelte derleyicisi, 7 tekrar ABAB, `results/06/filepane-view.json`):
-  50 000 girdi yükle+süz+sırala `$state` 119,0 ms vs `$state.raw` 117,3 ms; yeniden sıralama 115,3 vs 118,2 ms; 1k/10k'da da fark
-  gürültü içinde. Maliyetin tamamı `Intl.Collator` sıralaması. **Değişiklik önerilmiyor.**
-- Büyük klasör yolu zaten iyi: >200 satırda sanal liste (`VIRTUAL_THRESHOLD`, `OVERSCAN`), süzme 100 ms gecikmeli. Ek
-  virtualization gerekmiyor; aktarım listesi ve komut paleti veri boyutu küçük (paleti kapalıyken `allItems` hiç hesaplanmıyor).
+### 3. Info — FilePane `$state` → `$state.raw` brings no gain (suggestion withdrawn)
+- `FilePane.svelte:76 entries` and `FileManager.svelte:116-117` are only assigned as a whole; the deep proxy looked unnecessary.
+- Micro-benchmark (`benchmarks/frontend/view.*`, vitest+svelte compiler, 7 repetitions ABAB, `results/06/filepane-view.json`):
+  load+filter+sort of 50,000 entries `$state` 119.0 ms vs `$state.raw` 117.3 ms; re-sort 115.3 vs 118.2 ms; at 1k/10k the difference is
+  within noise too. All of the cost is the `Intl.Collator` sort. **No change recommended.**
+- The large-folder path is already good: a virtual list above 200 rows (`VIRTUAL_THRESHOLD`, `OVERSCAN`), filtering with a 100 ms delay. No extra
+  virtualization is needed; the transfer list and command palette have small data (`allItems` is never computed while the palette is closed).
 
-### 4. Bilgi — zamanlayıcı/dinleyici/effect denetimi: sızıntı bulunmadı
-Tüm `setInterval`/`setTimeout`/`addEventListener`/`ResizeObserver`/Tauri `listen` kullanımları tarandı:
-- `App.svelte:68` boşta kilit 10 sn aralığı — temizleniyor, ucuz.
-- `TerminalPane.svelte:358` 500 ms geri sayım yalnız `tab.reconnect` sürerken; temizleniyor.
-- `ServerStats.svelte:38` 5 sn yoklama yalnız etkin sekme + görünür pencere + bağlı iken; uçuştaki istek beklenir.
-- `updates.svelte.ts:109-110` günlük denetim (modül ömrü boyunca, bilerek).
-- Gizli sekmeler: WebGL bağlamı yalnız etkin sekmenin görünür bölmelerinde (`webglEligible`); gizli dosya yöneticisi yoklamıyor.
-- Terminal sıcak yolu: çıktı ikili `Channel<ArrayBuffer>` ile doğrudan `term.write`; satır başına reaktif yazım yok
-  (`scrolledUp` aynı değerde no-op).
-- Oturum kaydı effect'i (`app.svelte.ts:1591`) yalnız düzen/sıra/profil alanlarını okur; başlık/cwd değişimleri tetiklemez; 500 ms
+### 4. Info — timer/listener/effect audit: no leak found
+All `setInterval`/`setTimeout`/`addEventListener`/`ResizeObserver`/Tauri `listen` uses were scanned:
+- `App.svelte:68` idle-lock 10 s interval — cleaned up, cheap.
+- `TerminalPane.svelte:358` 500 ms countdown only while `tab.reconnect` runs; cleaned up.
+- `ServerStats.svelte:38` 5 s polling only while the tab is active + the window is visible + connected; an in-flight request is awaited.
+- `updates.svelte.ts:109-110` daily check (for the module lifetime, deliberately).
+- Hidden tabs: the WebGL context only in the visible panes of the active tab (`webglEligible`); a hidden file manager does not poll.
+- Terminal hot path: output goes directly to `term.write` through a binary `Channel<ArrayBuffer>`; no per-line reactive write
+  (`scrolledUp` is a no-op on the same value).
+- The session-save effect (`app.svelte.ts:1591`) reads only layout/order/profile fields; title/cwd changes do not trigger it; 500 ms
   debounce.
-- `svelte-check` 0 uyarı; dışa aktarılan ama kullanılmayan sembol bulunmadı (betikle tarandı).
+- `svelte-check` 0 warnings; no exported but unused symbol found (scanned with a script).
 
-### 5. Bilgi — test süresi
-`vitest` her dosya için ayrı işçi (51 × ~327 ms); vitest kendisi `isolate: false` ile ≥2 sn kazanç öneriyor. Testler `resetModules`
-ve modül durumu kullandığı için riskli; önerilmiyor.
+### 5. Info — test time
+`vitest` uses a separate worker per file (51 × ~327 ms); vitest itself suggests `isolate: false` for a gain of ≥2 s. Because tests use `resetModules`
+and module state it is risky; not recommended.
 
-## Yamalar
-- `benchmarks/findings/patches/06-1.diff` — tembel dil yükleme (worktree köküne `git apply --check` geçti).
+## Patches
+- `benchmarks/findings/patches/06-1.diff` — lazy language loading (`git apply --check` passed at the worktree root).
 
-## Tekrar kullanılabilir betikler
-- `benchmarks/frontend/baseline.sh` — build/check/test süreleri (`LC_ALL=C`).
-- `benchmarks/frontend/locale-jsc.py` — sözlük ayrıştırma maliyeti JSC'de, ABAB.
+## Reusable scripts
+- `benchmarks/frontend/baseline.sh` — build/check/test times (`LC_ALL=C`).
+- `benchmarks/frontend/locale-jsc.py` — dictionary parse cost in JSC, ABAB.
 - `benchmarks/frontend/chunk-parse-jsc.js` — `jsc chunk-parse-jsc.js -- dist/assets/*.js`.
-- `benchmarks/frontend/view.svelte.ts`, `view.bench.test.ts`, `vitest.config.ts` — FilePane türetim mikro ölçümü.
+- `benchmarks/frontend/view.svelte.ts`, `view.bench.test.ts`, `vitest.config.ts` — FilePane derivation micro-benchmark.
 
-## Not
-Yamalı kopyanın build/test süreleri (`results/06/patched/timings.jsonl`: build ~1,0 sn, test ~6,6 sn) tmpfs üzerindeki ayrı bir
-kopyada ölçüldü; disk ve önbellek farkı yüzünden baseline ile **karşılaştırılamaz**, kazanç olarak sunulmamalı.
-"No space" kaynaklı bozulmuş ölçüm yok (loglarda tarandı).
+## Note
+The patched copy's build/test times (`results/06/patched/timings.jsonl`: build ~1.0 s, test ~6.6 s) were measured on a separate
+copy on tmpfs; because of the disk and cache difference they are **not comparable** with the baseline and must not be presented as a gain.
+There is no measurement corrupted by "No space" (scanned in the logs).

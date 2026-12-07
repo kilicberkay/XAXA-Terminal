@@ -7,7 +7,7 @@ index e425786..41f65e6 100644
                          let remote_perms = remote_meta.as_ref().and_then(|m| m.permissions);
                          let mut dst = create_part(&part).await.map_err(io_err)?;
 -                        let mut buf = vec![0u8; CHUNK];
-+                        // Küçük dosya başına 1 MiB sıfırlanmış tampon ayrılmasın (binlerce dosyada belirgin).
++                        // Do not allocate a zeroed 1 MiB buffer per small file (noticeable across thousands of files).
 +                        let mut buf = vec![0u8; (size as usize).clamp(8 * 1024, CHUNK)];
                          loop {
                              if batch_abort.load(Ordering::Relaxed) {
@@ -17,7 +17,7 @@ index e425786..41f65e6 100644
                              .await
                              .map_err(sftp_err)?;
 -                        let mut buf = vec![0u8; CHUNK];
-+                        // Küçük dosya başına 1 MiB sıfırlanmış tampon ayrılmasın (binlerce dosyada belirgin).
++                        // Do not allocate a zeroed 1 MiB buffer per small file (noticeable across thousands of files).
 +                        let mut buf = vec![0u8; (size as usize).clamp(8 * 1024, CHUNK)];
                          loop {
                              if batch_abort.load(Ordering::Relaxed) {

@@ -2,7 +2,7 @@
  "file-manager-C7geE6L7.js": {
   "bytes": 944811,
   "bySource": {
-   "(eşlemesiz)": 725039,
+   "(unmapped)": 725039,
    "svelte": 52885,
    "src/components/fm/FilePane.svelte": 28873,
    "src/lib/app.svelte.ts": 28024,
@@ -36,7 +36,7 @@
  "index-9QOYseL0.js": {
   "bytes": 197385,
   "bySource": {
-   "(eşlemesiz)": 63733,
+   "(unmapped)": 63733,
    "src/components/TerminalPane.svelte": 21591,
    "src/components/ProfileDialog.svelte": 18685,
    "src/components/Sidebar.svelte": 13184,
@@ -62,7 +62,7 @@
  "settings-iAC-JRZ8.js": {
   "bytes": 57208,
   "bySource": {
-   "(eşlemesiz)": 21445,
+   "(unmapped)": 21445,
    "src/components/SettingsDialog.svelte": 17964,
    "src/components/security/SecuritySettings.svelte": 6748,
    "src/components/security/KnownHostsDialog.svelte": 3564,
@@ -84,7 +84,7 @@
    "@xterm/addon-search": 31933,
    "@xterm/addon-unicode11": 24853,
    "@xterm/addon-web-links": 2360,
-   "(eşlemesiz)": 1319,
+   "(unmapped)": 1319,
    "@xterm/addon-fit": 1192
   }
  }

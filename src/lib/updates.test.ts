@@ -13,7 +13,7 @@ let settings: typeof import("./settings.svelte").settings;
 let toasts: typeof import("./toast.svelte").toasts;
 let io: ReturnType<typeof ipc>;
 
-const MANAGED_TEXT = "Bu kurulum paket yöneticisiyle güncellenir (ör. pacman -Syu).";
+const MANAGED_TEXT = "This installation is updated by the package manager (e.g. pacman -Syu).";
 const DAY = 24 * 60 * 60 * 1000;
 
 async function load(managed: boolean | Error = false): Promise<void> {
@@ -27,7 +27,7 @@ async function load(managed: boolean | Error = false): Promise<void> {
   await settle();
 }
 
-/** downloadAndInstall verilen olayları sırayla yollar; her olaydan sonraki ilerleme kaydedilir */
+/** downloadAndInstall sends the given events in order; progress after each event is recorded */
 function fakeUpdate(events: DownloadEvent[], fail?: string) {
   const seen: (number | null)[] = [];
   const u = {
@@ -57,7 +57,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-/** Sınıf örneği: $state düz nesneyi proxy'ler, kimlik karşılaştırması bozulur */
+/** Class instance: $state proxies plain objects, which breaks identity comparison */
 const handle = (version: string, close: () => Promise<void>) =>
   new (class {
     version = version;
@@ -65,8 +65,8 @@ const handle = (version: string, close: () => Promise<void>) =>
   })() as unknown as Update;
 
 describe("checkNow", () => {
-  it("30 sn zaman aşımıyla denetler; bulunan sürüm saklanır ve sonraki denetimde yeni sürüm kontrol edilir", async () => {
-    // gerçek Update bir sınıf örneği: $state onu vekile sarmaz
+  it("checks with a 30 s timeout; the found version is stored and the next check looks for a new version", async () => {
+    // a real Update is a class instance: $state does not wrap it in a proxy
     const close = vi.fn().mockResolvedValue(undefined);
     const u1 = new (class {
       version = "2.0.0";
@@ -85,7 +85,7 @@ describe("checkNow", () => {
     expect(h.check).toHaveBeenCalledTimes(2);
   });
 
-  it("yeni sürüm yoksa null; checking denetim süresince true", async () => {
+  it("null if there is no new version; checking is true during the check", async () => {
     const d = deferred<null>();
     h.check.mockReturnValue(d.promise);
     const p = m.checkNow();
@@ -96,13 +96,13 @@ describe("checkNow", () => {
     expect(m.updates.checking).toBe(false);
   });
 
-  it("hata çağırana fırlatılır, checking sıfırlanır", async () => {
-    h.check.mockRejectedValue(new Error("ağ yok"));
-    await expect(m.checkNow()).rejects.toThrow("ağ yok");
+  it("the error is thrown to the caller, checking is reset", async () => {
+    h.check.mockRejectedValue(new Error("no network"));
+    await expect(m.checkNow()).rejects.toThrow("no network");
     expect(m.updates.checking).toBe(false);
   });
 
-  it("eşzamanlı checkNow çağrıları tek denetimi paylaşır", async () => {
+  it("concurrent checkNow calls share one check", async () => {
     const d = deferred<Update | null>();
     h.check.mockReturnValue(d.promise);
     const p1 = m.checkNow();
@@ -118,7 +118,7 @@ describe("checkNow", () => {
     expect(await p2).toBe(u);
   });
 
-  it("önceki available üzerine yazılmadan önce close() çağrılır", async () => {
+  it("close() is called before the previous available is overwritten", async () => {
     const close = vi.fn().mockResolvedValue(undefined);
     const old = new (class {
       version = "1.0.0";
@@ -137,7 +137,7 @@ describe("checkNow", () => {
     expect(await p).toBe(next);
     expect(close).toHaveBeenCalledOnce();
   });
-  it.each(["downloading", "ready", "installed"] as const)("phase %s iken indirilen güncelleme kapatılmaz ve değiştirilmez", async (phase) => {
+  it.each(["downloading", "ready", "installed"] as const)("in phase %s the downloaded update is neither closed nor replaced", async (phase) => {
     const close = vi.fn().mockResolvedValue(undefined);
     const cur = handle("2.0.0", close);
     m.updates.available = cur;
@@ -148,7 +148,7 @@ describe("checkNow", () => {
     expect(m.updates.phase).toBe(phase);
   });
 
-  it("denetim sürerken indirme başlarsa eldeki güncelleme korunur, yeni sonuç kapatılır", async () => {
+  it("if a download starts during the check, the current update is kept and the new result closed", async () => {
     const cur = handle("2.0.0", vi.fn().mockResolvedValue(undefined));
     const nextClose = vi.fn().mockResolvedValue(undefined);
     const next = handle("3.0.0", nextClose);
@@ -165,48 +165,48 @@ describe("checkNow", () => {
   });
 });
 
-describe("paket yöneticisiyle güncellenen kurulum (Arch)", () => {
+describe("installation updated by a package manager (Arch)", () => {
   beforeEach(() => load(true));
 
-  it("managed işaretlenir; elle denetim açıklayıcı mesajla reddedilir", async () => {
+  it("marked managed; a manual check is rejected with an explanatory message", async () => {
     expect(m.updates.managed).toBe(true);
     await expect(m.checkNow()).rejects.toThrow(MANAGED_TEXT);
     expect(h.check).not.toHaveBeenCalled();
   });
 
-  it("otomatik denetim hiç yapılmaz", async () => {
+  it("never runs the automatic check", async () => {
     settings.checkUpdates = true;
     await m.autoCheck();
     expect(h.check).not.toHaveBeenCalled();
   });
 
-  it("komut hata verirse yönetilmiyor sayılır", async () => {
-    await load(new Error("komut yok"));
+  it("treated as unmanaged if the command fails", async () => {
+    await load(new Error("no command"));
     expect(m.updates.managed).toBe(false);
     await m.checkNow();
     expect(h.check).toHaveBeenCalledOnce();
   });
 });
 
-describe("otomatik denetim", () => {
-  it.each([null, false])("checkUpdates = %s iken denetlenmez", async (v) => {
+describe("automatic check", () => {
+  it.each([null, false])("does not check while checkUpdates = %s", async (v) => {
     settings.checkUpdates = v;
     await m.autoCheck();
     expect(h.check).not.toHaveBeenCalled();
   });
 
-  it("izin verildiyse denetler; hata sessizce geçilir (bildirim yok)", async () => {
+  it("checks if allowed; an error is skipped silently (no toast)", async () => {
     settings.checkUpdates = true;
     const debug = vi.spyOn(console, "debug").mockImplementation(() => {});
-    h.check.mockRejectedValue("dev sürümü");
+    h.check.mockRejectedValue("dev build");
     const before = toasts.length;
     await m.autoCheck();
     expect(h.check).toHaveBeenCalledOnce();
-    expect(debug).toHaveBeenCalledWith("güncelleme denetimi başarısız:", "dev sürümü");
+    expect(debug).toHaveBeenCalledWith("update check failed:", "dev build");
     expect(toasts.length).toBe(before);
   });
 
-  it("süren denetim varken yenisi başlatılmaz", async () => {
+  it("does not start a new check while one is running", async () => {
     settings.checkUpdates = true;
     const d = deferred<null>();
     h.check.mockReturnValue(d.promise);
@@ -218,7 +218,7 @@ describe("otomatik denetim", () => {
     await first;
   });
 
-  it("startAutoChecks: 10 sn sonra bir kez, sonra 24 saatte bir; ikinci çağrı zamanlayıcı eklemez", async () => {
+  it("startAutoChecks: once after 10 s, then every 24 h; a second call adds no timer", async () => {
     vi.useFakeTimers();
     settings.checkUpdates = true;
     m.startAutoChecks();
@@ -235,7 +235,7 @@ describe("otomatik denetim", () => {
     expect(h.check).toHaveBeenCalledTimes(3);
   });
 
-  it("zamanlayıcılar izin sonradan kapatılırsa denetlemez", async () => {
+  it("timers don't check if permission is revoked later", async () => {
     vi.useFakeTimers();
     settings.checkUpdates = false;
     m.startAutoChecks();
@@ -244,13 +244,13 @@ describe("otomatik denetim", () => {
   });
 });
 
-describe("indirme ve kurulum", () => {
-  it("güncelleme yoksa hiçbir şey yapmaz", async () => {
+describe("download and install", () => {
+  it("does nothing if there is no update", async () => {
     await m.downloadAndInstall();
     expect(m.updates.phase).toBe("idle");
   });
 
-  it("boyut biliniyorsa ilerleme oranı, 1'i geçmez; bitince installed", async () => {
+  it("progress ratio if the size is known, never above 1; installed when done", async () => {
     const { u, seen } = fakeUpdate([
       { event: "Started", data: { contentLength: 1000 } },
       { event: "Progress", data: { chunkLength: 250 } },
@@ -264,7 +264,7 @@ describe("indirme ve kurulum", () => {
     expect(m.updates.phase).toBe("installed");
   });
 
-  it("boyut bilinmiyorsa ilerleme null kalır, bitişte 1", async () => {
+  it("progress stays null if the size is unknown, 1 at the end", async () => {
     const { u, seen } = fakeUpdate([
       { event: "Started", data: {} },
       { event: "Progress", data: { chunkLength: 100 } },
@@ -275,7 +275,7 @@ describe("indirme ve kurulum", () => {
     expect(seen).toEqual([null, null, 1]);
   });
 
-  it("indirme sürerken downloading; ikinci çağrı yok sayılır", async () => {
+  it("downloading while the download runs; a second call is ignored", async () => {
     const d = deferred<void>();
     const fn = vi.fn(() => d.promise);
     m.updates.available = { downloadAndInstall: fn } as unknown as Update;
@@ -290,26 +290,26 @@ describe("indirme ve kurulum", () => {
     expect(m.updates.phase).toBe("installed");
   });
 
-  it("hata bildirim olur; durum yeniden denenebilir hâle döner", async () => {
-    const { u, fn } = fakeUpdate([{ event: "Started", data: { contentLength: 10 } }, { event: "Progress", data: { chunkLength: 5 } }], "imza geçersiz");
+  it("an error becomes a toast; the state returns to a retryable one", async () => {
+    const { u, fn } = fakeUpdate([{ event: "Started", data: { contentLength: 10 } }, { event: "Progress", data: { chunkLength: 5 } }], "invalid signature");
     m.updates.available = u;
     await m.downloadAndInstall();
     expect(m.updates).toMatchObject({ phase: "idle", progress: null });
-    expect(toasts.at(-1)).toMatchObject({ kind: "error", message: "Güncelleme kurulamadı: imza geçersiz" });
+    expect(toasts.at(-1)).toMatchObject({ kind: "error", message: "Could not install the update: invalid signature" });
     await m.downloadAndInstall();
     expect(fn).toHaveBeenCalledTimes(2);
   });
 });
 
-describe("yeniden başlatma", () => {
-  it("relaunch çağrılır", async () => {
+describe("restart", () => {
+  it("calls relaunch", async () => {
     await m.restart();
     expect(h.relaunch).toHaveBeenCalledOnce();
   });
 
-  it("hata bildirilir", async () => {
-    h.relaunch.mockRejectedValue("izin yok");
+  it("an error is reported", async () => {
+    h.relaunch.mockRejectedValue("permission denied");
     await m.restart();
-    expect(toasts.at(-1)).toMatchObject({ kind: "error", message: "Yeniden başlatılamadı: izin yok" });
+    expect(toasts.at(-1)).toMatchObject({ kind: "error", message: "Could not restart: permission denied" });
   });
 });

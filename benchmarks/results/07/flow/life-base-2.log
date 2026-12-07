@@ -1,9 +1,9 @@
 
-(xaxa-terminal:555179): atspi-WARNING **: 21:17:57.677: Couldn't connect to accessibility bus: Failed to connect to socket /run/user/1000/at-spi/bus_0: Bağlantı reddedildi
+(xaxa-terminal:555179): atspi-WARNING **: 21:17:57.677: Couldn't connect to accessibility bus: Failed to connect to socket /run/user/1000/at-spi/bus_0: Connection refused
 MESA-EGL: warning: DRI3 error: Could not get DRI3 device
 MESA-EGL: warning: Ensure your X server supports DRI3 to get accelerated rendering
 
-** (process:555230): WARNING **: 21:17:57.765: Can't connect to a11y bus: Bağlanılamadı: Bağlantı reddedildi
+** (process:555230): WARNING **: 21:17:57.765: Can't connect to a11y bus: Failed to connect: Connection refused
 [18:17:57] app pid 555179
 
 (xaxa-terminal:555179): libayatana-appindicator-WARNING **: 21:17:57.911: libayatana-appindicator is deprecated. Please use libayatana-appindicator-glib in newly written code.
@@ -37,4 +37,4 @@ MESA-EGL: warning: Ensure your X server supports DRI3 to get accelerated renderi
   ticks: 439
 }
 [18:21:03] big { shellDoneMs: 262, drained: 2088, peakTotal: 444569 }
-[18:21:03] yazıldı <repo>/benchmarks/results/07/flow/life-base-2.json
+[18:21:03] wrote <repo>/benchmarks/results/07/flow/life-base-2.json

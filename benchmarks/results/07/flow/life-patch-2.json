@@ -12,7 +12,7 @@
  "phases": {
   "lockScreenMs": 517,
   "fresh": {
-   "label": "fresh (kasa oluşturuldu, sekme yok)",
+   "label": "fresh (vault created, no tabs)",
    "t": 1796581274113,
    "total": {
     "n": 3,
@@ -274,7 +274,7 @@
    ]
   },
   "oneTab": {
-   "label": "bir yerel sekme açık",
+   "label": "one local tab open",
    "t": 1796581338978,
    "total": {
     "n": 4,
@@ -1164,7 +1164,7 @@
     ]
    },
    "afterClose": {
-    "label": "big: sekme kapandı +10s",
+    "label": "big: tab closed +10s",
     "t": 1796581453127,
     "total": {
      "n": 3,

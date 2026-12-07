@@ -368,7 +368,7 @@
     }
   });
 
-  // Arama metni değişince seçim her zaman en iyi eşleşmeye (0) sıfırlanır
+  // When the query changes, selection always resets to the best match (0)
   $effect(() => {
     void query;
     selected = 0;

@@ -7,7 +7,7 @@ import { transfers } from "../../lib/transfers.svelte";
 import { clearMocks, expectAccessibleNames, flush, mockApi, type Handler } from "../test-utils";
 import FilePane from "./FilePane.svelte";
 
-// settings.svelte.ts yüklenirken matchMedia ister; jsdom'da yok. vi.hoisted içe aktarmalardan önce çalışır.
+// settings.svelte.ts needs matchMedia when it loads; jsdom has none. vi.hoisted runs before the imports.
 vi.hoisted(() => {
   window.matchMedia ??= (media: string) =>
     ({ matches: false, media, addEventListener() {}, removeEventListener() {} }) as unknown as MediaQueryList;
@@ -23,7 +23,7 @@ const ent = (dir: string, name: string, kind: Kind, size = 0, mtime: number | nu
   perms,
 });
 
-/** Uzak ağaç: her test kendi kopyasını alır (mkdir vb. değiştirebilir) */
+/** Remote tree: each test gets its own copy (mkdir etc. may change it) */
 function remoteTree(): Record<string, FileEntry[]> {
   return {
     "/": [ent("/", "home", "dir", 4096)],
@@ -44,7 +44,7 @@ function remoteTree(): Record<string, FileEntry[]> {
 function lister(tree: Record<string, FileEntry[]>): Handler {
   return (a) => {
     const l = tree[String(a.path)];
-    if (!l) throw "Böyle bir dosya yok";
+    if (!l) throw "No such file";
     return structuredClone(l);
   };
 }
@@ -64,7 +64,7 @@ const names = () => rows().map((r) => (r as HTMLTableRowElement).cells[0].textCo
 const row = (name: string) => rows().find((r) => (r as HTMLTableRowElement).cells[0].textContent?.trim() === name)!;
 const selectedNames = () => rows().filter((r) => r.getAttribute("aria-selected") === "true").map((r) => (r as HTMLTableRowElement).cells[0].textContent?.trim());
 const status = () => document.querySelector("[aria-live=polite]")?.textContent?.trim();
-const pathBox = (side = "Uzak") => screen.getByRole("textbox", { name: `${side} yol` }) as HTMLInputElement;
+const pathBox = (side = "Remote") => screen.getByRole("textbox", { name: `${side} path` }) as HTMLInputElement;
 const key = (k: string, mods: KeyboardEventInit = {}) => fireEvent.keyDown(grid(), { key: k, ...mods });
 const menuItems = () => screen.queryAllByRole("menuitem").map((b) => b.textContent?.trim());
 const listCalls = (ipc: { argsOf: (c: string) => Record<string, unknown>[] }, cmd = "sftp_list") => ipc.argsOf(cmd).map((a) => a.path);
@@ -82,16 +82,16 @@ afterEach(() => {
   toasts.splice(0);
 });
 
-describe("FilePane: listeleme", () => {
-  it("uzak: ana dizini sftp_home + sftp_list ile listeler; klasörler önce, gizli dosyalar gizli", async () => {
+describe("FilePane: listing", () => {
+  it("remote: lists the home folder with sftp_home + sftp_list; folders first, hidden files hidden", async () => {
     const { ipc } = await remote();
     expect(ipc.argsOf("sftp_home")).toEqual([{ connId: "c1" }]);
     expect(ipc.argsOf("sftp_list")).toEqual([{ connId: "c1", path: "/home/u" }]);
     expect(pathBox().value).toBe("/home/u");
     expect(names()).toEqual(["docs", "src", "a.txt", "b.log", "link"]);
-    expect(status()).toBe("5 öğe");
-    expect(screen.getByRole("region", { name: "Uzak dosyalar" })).toBeTruthy();
-    // boyut, izin sütunları
+    expect(status()).toBe("5 items");
+    expect(screen.getByRole("region", { name: "Remote files" })).toBeTruthy();
+    // size, permission columns
     const a = row("a.txt") as HTMLTableRowElement;
     expect(a.cells[1].textContent?.trim()).toBe("300 B");
     expect(a.cells[3].textContent?.trim()).toBe("-rw-r--r--");
@@ -101,123 +101,123 @@ describe("FilePane: listeleme", () => {
     expectAccessibleNames(document.body);
   });
 
-  it("yerel: fs_home + fs_list kullanır; uzak işlem düğmeleri yoktur", async () => {
+  it("local: uses fs_home + fs_list; no remote action buttons", async () => {
     const ipc = mockApi({ fs_home: () => "/home/me", fs_list: () => [ent("/home/me", "x.txt", "file", 1)] });
     render(FilePane, { side: "local", connId: "c1" });
     await flush();
     expect(ipc.argsOf("fs_list")).toEqual([{ path: "/home/me" }]);
     expect(ipc.called("sftp_list")).toBe(false);
     expect(names()).toEqual(["x.txt"]);
-    expect(screen.getByRole("region", { name: "Yerel dosyalar" })).toBeTruthy();
-    expect(screen.getByRole("grid", { name: "Yerel dosya listesi" })).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Yeni klasör" })).toBeNull();
+    expect(screen.getByRole("region", { name: "Local files" })).toBeTruthy();
+    expect(screen.getByRole("grid", { name: "Local file list" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "New folder" })).toBeNull();
     expectAccessibleNames(document.body);
   });
 
-  it("dar görünümde yalnızca Ad ve Boyut sütunları", async () => {
+  it("only Name and Size columns in the narrow view", async () => {
     await remote({ compact: true });
-    expect(screen.getAllByRole("columnheader").map((h) => h.textContent?.trim())).toEqual(["Ad", "Boyut"]);
+    expect(screen.getAllByRole("columnheader").map((h) => h.textContent?.trim())).toEqual(["Name", "Size"]);
   });
 
-  it("yüklenirken 'Yükleniyor…' ve aria-busy gösterilir", async () => {
+  it("shows 'Loading…' and aria-busy while loading", async () => {
     let resolve!: (v: FileEntry[]) => void;
     await remote({}, { sftp_list: () => new Promise((r) => (resolve = r)) });
-    expect(screen.getByText("Yükleniyor…")).toBeTruthy();
+    expect(screen.getByText("Loading…")).toBeTruthy();
     expect(grid().getAttribute("aria-busy")).toBe("true");
     resolve([ent("/home/u", "a", "file")]);
     await flush();
-    expect(screen.queryByText("Yükleniyor…")).toBeNull();
+    expect(screen.queryByText("Loading…")).toBeNull();
     expect(grid().getAttribute("aria-busy")).toBe("false");
     expect(names()).toEqual(["a"]);
   });
 
-  it("boş klasörde 'Klasör boş.' gösterilir", async () => {
+  it("shows 'Folder is empty.' for an empty folder", async () => {
     tree["/home/u"] = [];
     await remote();
-    expect(screen.getByText("Klasör boş.")).toBeTruthy();
-    expect(status()).toBe("0 öğe");
+    expect(screen.getByText("Folder is empty.")).toBeTruthy();
+    expect(status()).toBe("0 items");
   });
 
-  it("ana dizin alınamazsa hata gösterilir; 'Tekrar dene' yeniden yükler", async () => {
+  it("shows an error if the home folder cannot be read; 'Try again' reloads", async () => {
     let fail = true;
     const { ipc } = await remote(
       {},
       {
         sftp_home: () => {
-          if (fail) throw "SFTP kanalı açılamadı";
+          if (fail) throw "could not open SFTP channel";
           return "/home/u";
         },
       },
     );
-    expect(screen.getByRole("alert").textContent).toContain("SFTP kanalı açılamadı");
-    expect(toastMessages()).toEqual(["Uzak ana dizin alınamadı: SFTP kanalı açılamadı"]);
+    expect(screen.getByRole("alert").textContent).toContain("could not open SFTP channel");
+    expect(toastMessages()).toEqual(["Could not get remote home folder: could not open SFTP channel"]);
     expect(screen.queryByRole("grid")).toBeNull();
     expectAccessibleNames(document.body);
     fail = false;
-    await fireEvent.click(screen.getByRole("button", { name: "Tekrar dene" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     await flush();
     expect(ipc.argsOf("sftp_home")).toHaveLength(2);
     expect(names()).toEqual(["docs", "src", "a.txt", "b.log", "link"]);
-    expect(screen.queryByText("SFTP kanalı açılamadı")).toBeNull();
+    expect(screen.queryByText("could not open SFTP channel")).toBeNull();
   });
 
-  it("ilk listeleme hatası panelde gösterilir", async () => {
+  it("shows the first listing error in the pane", async () => {
     delete tree["/home/u"];
     await remote();
-    expect(screen.getByRole("alert").textContent).toContain("Böyle bir dosya yok");
-    expect(toastMessages()).toEqual(["/home/u: Böyle bir dosya yok"]);
+    expect(screen.getByRole("alert").textContent).toContain("No such file");
+    expect(toastMessages()).toEqual(["/home/u: No such file"]);
   });
 
-  it("yenileme hatasında mevcut liste korunur, hata satırı gösterilir", async () => {
+  it("on a refresh error the current list is kept and an error row is shown", async () => {
     await remote();
     delete tree["/home/u"];
     await key("F5");
     await flush();
     expect(names()).toEqual(["docs", "src", "a.txt", "b.log", "link"]);
-    expect(within(grid()).getByText("Böyle bir dosya yok")).toBeTruthy();
+    expect(within(grid()).getByText("No such file")).toBeTruthy();
   });
 });
 
-describe("FilePane: sıralama", () => {
+describe("FilePane: sorting", () => {
   const header = (n: string) => screen.getByRole("columnheader", { name: n });
   const sortBtn = (n: string) => screen.getByRole("button", { name: n });
 
-  it("varsayılan Ad artan; aynı sütun yön değiştirir; klasörler her zaman önce", async () => {
+  it("default is Name ascending; the same column flips direction; folders always first", async () => {
     await remote();
-    expect(header("Ad").getAttribute("aria-sort")).toBe("ascending");
-    expect(header("Boyut").getAttribute("aria-sort")).toBe("none");
-    await fireEvent.click(sortBtn("Ad"));
-    expect(header("Ad").getAttribute("aria-sort")).toBe("descending");
+    expect(header("Name").getAttribute("aria-sort")).toBe("ascending");
+    expect(header("Size").getAttribute("aria-sort")).toBe("none");
+    await fireEvent.click(sortBtn("Name"));
+    expect(header("Name").getAttribute("aria-sort")).toBe("descending");
     expect(names()).toEqual(["src", "docs", "link", "b.log", "a.txt"]);
   });
 
-  it("Boyut: artan/azalan, eşitlikte ada göre", async () => {
+  it("Size: ascending/descending, ties by name", async () => {
     await remote();
-    await fireEvent.click(sortBtn("Boyut"));
-    expect(header("Boyut").getAttribute("aria-sort")).toBe("ascending");
-    expect(header("Ad").getAttribute("aria-sort")).toBe("none");
+    await fireEvent.click(sortBtn("Size"));
+    expect(header("Size").getAttribute("aria-sort")).toBe("ascending");
+    expect(header("Name").getAttribute("aria-sort")).toBe("none");
     expect(names()).toEqual(["docs", "src", "link", "b.log", "a.txt"]);
-    await fireEvent.click(sortBtn("Boyut"));
-    expect(header("Boyut").getAttribute("aria-sort")).toBe("descending");
+    await fireEvent.click(sortBtn("Size"));
+    expect(header("Size").getAttribute("aria-sort")).toBe("descending");
     expect(names()).toEqual(["src", "docs", "a.txt", "b.log", "link"]);
   });
 
-  it("Değiştirilme ve İzinler sütunlarına göre sıralar; yeni sütun artan başlar", async () => {
+  it("sorts by the Modified and Permissions columns; a new column starts ascending", async () => {
     await remote();
-    await fireEvent.click(sortBtn("Değiştirilme"));
+    await fireEvent.click(sortBtn("Modified"));
     expect(names()).toEqual(["src", "docs", "a.txt", "b.log", "link"]);
-    await fireEvent.click(sortBtn("Değiştirilme"));
-    await fireEvent.click(sortBtn("İzinler"));
-    expect(header("İzinler").getAttribute("aria-sort")).toBe("ascending");
+    await fireEvent.click(sortBtn("Modified"));
+    await fireEvent.click(sortBtn("Permissions"));
+    expect(header("Permissions").getAttribute("aria-sort")).toBe("ascending");
     expect(names()).toEqual(["docs", "src", "b.log", "a.txt", "link"]);
   });
 });
 
-describe("FilePane: sıralama tercihi", () => {
-  it("sıralama taraf başına saklanır ve açılışta uygulanır", async () => {
+describe("FilePane: sort preference", () => {
+  it("sorting is stored per side and applied on open", async () => {
     const first = await remote();
-    await fireEvent.click(screen.getByRole("button", { name: "Boyut" }));
-    await fireEvent.click(screen.getByRole("button", { name: "Boyut" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Size" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Size" }));
     expect(localStorage.getItem("xaxa.fm.sort.remote")).toBe("size:desc");
     expect(localStorage.getItem("xaxa.fm.sort.local")).toBeNull();
     first.unmount();
@@ -225,15 +225,15 @@ describe("FilePane: sıralama tercihi", () => {
     expect(names()).toEqual(["src", "docs", "a.txt", "b.log", "link"]);
   });
 
-  it("bozuk kayıt yok sayılır", async () => {
-    localStorage.setItem("xaxa.fm.sort.remote", "yok:desc");
+  it("a corrupt entry is ignored", async () => {
+    localStorage.setItem("xaxa.fm.sort.remote", "bogus:desc");
     await remote();
-    expect(screen.getByRole("columnheader", { name: "Ad" }).getAttribute("aria-sort")).toBe("ascending");
+    expect(screen.getByRole("columnheader", { name: "Name" }).getAttribute("aria-sort")).toBe("ascending");
   });
 });
 
-describe("FilePane: gezinme", () => {
-  it("klasöre çift tıklamak içine girer, yol ve liste güncellenir", async () => {
+describe("FilePane: navigation", () => {
+  it("double-clicking a folder enters it; path and list update", async () => {
     const { ipc } = await remote();
     await fireEvent.dblClick(row("docs"));
     await flush();
@@ -242,13 +242,13 @@ describe("FilePane: gezinme", () => {
     expect(names()).toEqual(["readme.md"]);
   });
 
-  it("Enter imleçteki klasöre girer; Backspace üst dizine çıkıp geldiği klasörü seçer", async () => {
+  it("Enter enters the folder at the cursor; Backspace goes up and selects the folder it came from", async () => {
     await remote();
     await fireEvent.click(row("src"));
     await key("Enter");
     await flush();
     expect(pathBox().value).toBe("/home/u/src");
-    expect(screen.getByText("Klasör boş.")).toBeTruthy();
+    expect(screen.getByText("Folder is empty.")).toBeTruthy();
     await key("Backspace");
     await flush();
     expect(pathBox().value).toBe("/home/u");
@@ -256,9 +256,9 @@ describe("FilePane: gezinme", () => {
     expect(grid().getAttribute("aria-activedescendant")).toBe(row("src").id);
   });
 
-  it("Yukarı düğmesi kökte devre dışıdır", async () => {
+  it("the Up button is disabled at the root", async () => {
     await remote();
-    const upBtn = screen.getByRole("button", { name: "Yukarı" }) as HTMLButtonElement;
+    const upBtn = screen.getByRole("button", { name: "Up" }) as HTMLButtonElement;
     await fireEvent.click(upBtn);
     await flush();
     expect(pathBox().value).toBe("/home");
@@ -269,28 +269,28 @@ describe("FilePane: gezinme", () => {
     expect(upBtn.disabled).toBe(true);
   });
 
-  it("açılış yolu varsa oraya döner; açılamazsa ana dizine düşer", async () => {
+  it("returns to the initial path if given; falls back to the home folder if it cannot open", async () => {
     const { ipc, unmount } = await remote({ initialPath: "/home/u/docs" });
     expect(pathBox().value).toBe("/home/u/docs");
     expect(ipc.called("sftp_home")).toBe(false);
     unmount();
     clearMocks();
-    const again = await remote({ initialPath: "/silindi" });
+    const again = await remote({ initialPath: "/deleted" });
     expect(pathBox().value).toBe("/home/u");
-    expect(listCalls(again.ipc)).toEqual(["/silindi", "/home/u"]);
+    expect(listCalls(again.ipc)).toEqual(["/deleted", "/home/u"]);
     expect(toastMessages()).toEqual([]);
   });
 
-  it("Ana dizin düğmesi ana dizine döner", async () => {
+  it("the Home folder button returns home", async () => {
     await remote();
     await fireEvent.dblClick(row("docs"));
     await flush();
-    await fireEvent.click(screen.getByRole("button", { name: "Ana dizin" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Home folder" }));
     await flush();
     expect(pathBox().value).toBe("/home/u");
   });
 
-  it("yol kutusunda Enter girilen yola gider", async () => {
+  it("Enter in the path box goes to the typed path", async () => {
     const { ipc } = await remote();
     await fireEvent.input(pathBox(), { target: { value: "  /home/u/docs " } });
     await fireEvent.keyDown(pathBox(), { key: "Enter" });
@@ -299,56 +299,56 @@ describe("FilePane: gezinme", () => {
     expect(names()).toEqual(["readme.md"]);
   });
 
-  it("geçersiz yol: hata bildirilir, yol kutusu ve liste eski haline döner", async () => {
+  it("invalid path: reports an error, restores the path box and list", async () => {
     await remote();
-    await fireEvent.input(pathBox(), { target: { value: "/yok" } });
+    await fireEvent.input(pathBox(), { target: { value: "/missing" } });
     await fireEvent.keyDown(pathBox(), { key: "Enter" });
     await flush();
-    expect(toastMessages()).toEqual(["/yok: Böyle bir dosya yok"]);
+    expect(toastMessages()).toEqual(["/missing: No such file"]);
     expect(pathBox().value).toBe("/home/u");
     expect(names()).toEqual(["docs", "src", "a.txt", "b.log", "link"]);
-    expect(screen.queryByText("Böyle bir dosya yok")).toBeNull();
+    expect(screen.queryByText("No such file")).toBeNull();
   });
 
-  it("yol kutusunda Esc düzenlemeyi geri alır", async () => {
+  it("Esc in the path box reverts the edit", async () => {
     await remote();
-    await fireEvent.input(pathBox(), { target: { value: "/baska" } });
+    await fireEvent.input(pathBox(), { target: { value: "/other" } });
     await fireEvent.keyDown(pathBox(), { key: "Escape" });
     expect(pathBox().value).toBe("/home/u");
   });
 
-  it("geç gelen eski yanıt yeni gezinmeyi ezmez", async () => {
+  it("a late old reply does not override a newer navigation", async () => {
     const pending: Record<string, (v: FileEntry[]) => void> = {};
     await remote(
       {},
       {
         sftp_list: (a) => {
           const p = String(a.path);
-          if (p === "/yavas") return new Promise((r) => (pending[p] = r));
+          if (p === "/slow") return new Promise((r) => (pending[p] = r));
           return lister(tree)(a);
         },
       },
     );
-    await fireEvent.input(pathBox(), { target: { value: "/yavas" } });
+    await fireEvent.input(pathBox(), { target: { value: "/slow" } });
     await fireEvent.keyDown(pathBox(), { key: "Enter" });
     await fireEvent.dblClick(row("docs"));
     await flush();
-    pending["/yavas"]([ent("/yavas", "eski", "file")]);
+    pending["/slow"]([ent("/slow", "old", "file")]);
     await flush();
     expect(pathBox().value).toBe("/home/u/docs");
     expect(names()).toEqual(["readme.md"]);
   });
 
-  it("sembolik bağ klasörse içine girer, değilse düzenleyicide açılır", async () => {
-    tree["/home/u/link"] = [ent("/home/u/link", "hedef", "file")];
+  it("a symlink to a folder is entered, otherwise it opens in the editor", async () => {
+    tree["/home/u/link"] = [ent("/home/u/link", "target", "file")];
     const { ipc } = await remote();
     await fireEvent.dblClick(row("link"));
     await flush();
     expect(pathBox().value).toBe("/home/u/link");
-    expect(names()).toEqual(["hedef"]);
+    expect(names()).toEqual(["target"]);
 
     delete tree["/home/u/link"];
-    await fireEvent.click(screen.getByRole("button", { name: "Yukarı" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Up" }));
     await flush();
     await fireEvent.dblClick(row("link"));
     await flush();
@@ -357,15 +357,15 @@ describe("FilePane: gezinme", () => {
     expect(ipc.argsOf("sftp_read_text")).toEqual([{ connId: "c1", path: "/home/u/link" }]);
   });
 
-  it("uzak dosyaya çift tıklamak düzenleyiciyi açar", async () => {
+  it("double-clicking a remote file opens the editor", async () => {
     const { ipc } = await remote();
     await fireEvent.dblClick(row("a.txt"));
     await flush();
     expect(ipc.argsOf("sftp_read_text")).toEqual([{ connId: "c1", path: "/home/u/a.txt" }]);
-    expect(screen.getByRole("dialog", { name: "Düzenle: /home/u/a.txt" })).toBeTruthy();
+    expect(screen.getByRole("dialog", { name: "Edit: /home/u/a.txt" })).toBeTruthy();
   });
 
-  it("yerel Windows yolları: üst dizin sürücü köküne, oradan sürücü listesine çıkar", async () => {
+  it("local Windows paths: up goes to the drive root, then to the drive list", async () => {
     const local: Record<string, FileEntry[]> = {
       "C:\\Users": [{ name: "me", path: "C:\\Users\\me", kind: "dir", size: 0, mtime: null, perms: null }],
       "C:\\": [{ name: "Users", path: "C:\\Users", kind: "dir", size: 0, mtime: null, perms: null }],
@@ -377,21 +377,21 @@ describe("FilePane: gezinme", () => {
     await fireEvent.click(row("me"));
     await key("Backspace");
     await flush();
-    expect(pathBox("Yerel").value).toBe("C:\\");
+    expect(pathBox("Local").value).toBe("C:\\");
     expect(selectedNames()).toEqual(["Users"]);
     await key("Backspace");
     await flush();
-    expect(pathBox("Yerel").value).toBe("");
+    expect(pathBox("Local").value).toBe("");
     expect(names()).toEqual(["C:\\"]);
-    expect((screen.getByRole("button", { name: "Yukarı" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole("button", { name: "Up" }) as HTMLButtonElement).disabled).toBe(true);
     expect(listCalls(ipc, "fs_list")).toEqual(["C:\\Users", "C:\\", ""]);
   });
 });
 
-describe("FilePane: gizli dosyalar ve süzgeç", () => {
-  it("gizli dosya düğmesi nokta ile başlayanları gösterir ve tercihi saklar", async () => {
+describe("FilePane: hidden files and filter", () => {
+  it("the hidden files button shows dotfiles and stores the preference", async () => {
     await remote();
-    const btn = screen.getByRole("button", { name: "Gizli dosyaları göster" });
+    const btn = screen.getByRole("button", { name: "Show hidden files" });
     expect(btn.getAttribute("aria-pressed")).toBe("false");
     expect(names()).not.toContain(".bashrc");
     await fireEvent.click(btn);
@@ -403,19 +403,19 @@ describe("FilePane: gizli dosyalar ve süzgeç", () => {
     expect(localStorage.getItem("xaxa.fm.showHidden")).toBe("0");
   });
 
-  it("saklanan tercih açılışta uygulanır", async () => {
+  it("the stored preference applies on open", async () => {
     localStorage.setItem("xaxa.fm.showHidden", "1");
     await remote();
     expect(names()).toContain(".bashrc");
   });
 
-  it("süzgeç ada göre (büyük/küçük harf duyarsız) süzer; eşleşme yoksa bildirir; gezinince sıfırlanır", async () => {
+  it("the filter matches names (case-insensitive); reports no matches; resets on navigation", async () => {
     await remote();
-    const box = screen.getByRole("textbox", { name: "Dosya adına göre süz" }) as HTMLInputElement;
+    const box = screen.getByRole("textbox", { name: "Filter by file name" }) as HTMLInputElement;
     await fireEvent.input(box, { target: { value: "LOG" } });
     expect(names()).toEqual(["b.log"]);
     await fireEvent.input(box, { target: { value: "zzz" } });
-    expect(screen.getByText("Eşleşen öğe yok.")).toBeTruthy();
+    expect(screen.getByText("No matching items.")).toBeTruthy();
     await fireEvent.input(box, { target: { value: "doc" } });
     await fireEvent.dblClick(row("docs"));
     await flush();
@@ -423,25 +423,25 @@ describe("FilePane: gizli dosyalar ve süzgeç", () => {
   });
 });
 
-describe("FilePane: seçim ve klavye", () => {
-  it("tıklama tek seçer; Ctrl+tıklama ekler/çıkarır; Shift+tıklama aralık seçer", async () => {
+describe("FilePane: selection and keyboard", () => {
+  it("click selects one; Ctrl+click adds/removes; Shift+click selects a range", async () => {
     await remote();
     await fireEvent.click(row("src"));
     expect(selectedNames()).toEqual(["src"]);
-    expect(status()).toBe("5 öğe · 1 seçili");
+    expect(status()).toBe("5 items · 1 selected");
     await fireEvent.click(row("b.log"), { ctrlKey: true });
     expect(selectedNames()).toEqual(["src", "b.log"]);
     await fireEvent.click(row("src"), { metaKey: true });
     expect(selectedNames()).toEqual(["b.log"]);
     await fireEvent.click(row("link"), { shiftKey: true });
-    // çapa son Ctrl+tıklanan satırdır (src)
+    // the anchor is the last Ctrl+clicked row (src)
     expect(selectedNames()).toEqual(["src", "a.txt", "b.log", "link"]);
     await fireEvent.click(row("docs"));
     await fireEvent.click(row("a.txt"), { shiftKey: true });
     expect(selectedNames()).toEqual(["docs", "src", "a.txt"]);
   });
 
-  it("başka klasöre geçince Shift+tıklama eski klasörün çapasını kullanmaz", async () => {
+  it("after moving to another folder, Shift+click does not use the old folder's anchor", async () => {
     for (const n of ["w.md", "x.md", "y.md", "z.md"]) tree["/home/u/docs"].push(ent("/home/u/docs", n, "file"));
     await remote();
     await fireEvent.click(row("a.txt"));
@@ -451,24 +451,24 @@ describe("FilePane: seçim ve klavye", () => {
     expect(selectedNames()).toEqual(["z.md"]);
   });
 
-  it("süzgeç listeyi daraltınca Shift+tıklama yalnızca görünen öğeleri seçer", async () => {
+  it("when the filter narrows the list, Shift+click selects only visible items", async () => {
     await remote();
     await fireEvent.click(row("link"));
-    await fireEvent.input(screen.getByRole("textbox", { name: "Dosya adına göre süz" }), { target: { value: "." } });
+    await fireEvent.input(screen.getByRole("textbox", { name: "Filter by file name" }), { target: { value: "." } });
     expect(names()).toEqual(["a.txt", "b.log"]);
     await fireEvent.click(row("b.log"), { shiftKey: true });
     expect(selectedNames()).toEqual(["b.log"]);
-    expect(status()).toBe("2 öğe · 1 seçili · 100 B");
+    expect(status()).toBe("2 items · 1 selected · 100 B");
   });
 
-  it("boş alana tıklamak seçimi temizler", async () => {
+  it("clicking empty space clears the selection", async () => {
     await remote();
     await fireEvent.click(row("src"));
     await fireEvent.click(grid().parentElement!);
     expect(selectedNames()).toEqual([]);
   });
 
-  it("oklar, Home/End, PageUp/PageDown imleci taşır; Shift ile aralık seçer", async () => {
+  it("arrows, Home/End, PageUp/PageDown move the cursor; Shift selects a range", async () => {
     await remote();
     await key("ArrowDown");
     expect(selectedNames()).toEqual(["docs"]);
@@ -489,7 +489,7 @@ describe("FilePane: seçim ve klavye", () => {
     expect(selectedNames()).toEqual(["docs", "src", "a.txt", "b.log", "link"]);
   });
 
-  it("Ctrl+A hepsini seçer; tuşlar yalnızca liste odaktayken işlenir", async () => {
+  it("Ctrl+A selects all; keys are handled only while the list has focus", async () => {
     await remote();
     await key("a", { ctrlKey: true });
     expect(selectedNames()).toEqual(["docs", "src", "a.txt", "b.log", "link"]);
@@ -498,17 +498,17 @@ describe("FilePane: seçim ve klavye", () => {
     expect(selectedNames()).toEqual(["docs"]);
   });
 
-  it("F5 listeyi yeniler", async () => {
+  it("F5 refreshes the list", async () => {
     const { ipc } = await remote();
     await key("F5");
     await flush();
     expect(listCalls(ipc)).toEqual(["/home/u", "/home/u"]);
   });
 
-  it("toolbar indir düğmesi seçim yokken devre dışı, seçimle ontransfer çağırır", async () => {
+  it("the toolbar download button is disabled without a selection and calls ontransfer with one", async () => {
     const ontransfer = vi.fn();
     await remote({ ontransfer });
-    const btn = screen.getByRole("button", { name: "Seçilenleri indir" }) as HTMLButtonElement;
+    const btn = screen.getByRole("button", { name: "Download selected" }) as HTMLButtonElement;
     expect(btn.disabled).toBe(true);
     await fireEvent.click(row("a.txt"));
     await fireEvent.click(row("b.log"), { ctrlKey: true });
@@ -516,19 +516,19 @@ describe("FilePane: seçim ve klavye", () => {
     expect(ontransfer).toHaveBeenCalledWith([tree["/home/u"][3], tree["/home/u"][2]]);
   });
 
-  it("Dosya/Klasör yükle düğmeleri onupload'ı doğru bayrakla çağırır", async () => {
+  it("the Upload files/folder buttons call onupload with the right flag", async () => {
     const onupload = vi.fn();
     await remote({ onupload });
-    await fireEvent.click(screen.getByRole("button", { name: "Dosya yükle" }));
-    await fireEvent.click(screen.getByRole("button", { name: "Klasör yükle" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Upload files" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Upload folder" }));
     expect(onupload.mock.calls).toEqual([[false], [true]]);
   });
 });
 
-describe("FilePane: klasör oluştur / yeniden adlandır / sil", () => {
-  const nameBox = () => screen.getByRole("textbox", { name: "Ad" }) as HTMLInputElement;
+describe("FilePane: create folder / rename / delete", () => {
+  const nameBox = () => screen.getByRole("textbox", { name: "Name" }) as HTMLInputElement;
 
-  it("Yeni klasör: sftp_mkdir tam yolla çağrılır, liste yenilenir ve yeni klasör seçilir", async () => {
+  it("New folder: calls sftp_mkdir with the full path, refreshes the list and selects the new folder", async () => {
     const { ipc } = await remote(
       {},
       {
@@ -537,68 +537,68 @@ describe("FilePane: klasör oluştur / yeniden adlandır / sil", () => {
         },
       },
     );
-    await fireEvent.click(screen.getByRole("button", { name: "Yeni klasör" }));
-    expect(modal("Yeni klasör")).toBeTruthy();
+    await fireEvent.click(screen.getByRole("button", { name: "New folder" }));
+    expect(modal("New folder")).toBeTruthy();
     expectAccessibleNames(document.body);
-    await fireEvent.input(nameBox(), { target: { value: " yeni " } });
-    await fireEvent.click(screen.getByRole("button", { name: "Oluştur" }));
+    await fireEvent.input(nameBox(), { target: { value: " new " } });
+    await fireEvent.click(screen.getByRole("button", { name: "Create" }));
     await flush();
-    expect(ipc.argsOf("sftp_mkdir")).toEqual([{ connId: "c1", path: "/home/u/yeni" }]);
-    expect((document.querySelector("dialog[aria-label='Yeni klasör']") as HTMLDialogElement).open).toBe(false);
-    expect(selectedNames()).toEqual(["yeni"]);
+    expect(ipc.argsOf("sftp_mkdir")).toEqual([{ connId: "c1", path: "/home/u/new" }]);
+    expect((document.querySelector("dialog[aria-label='New folder']") as HTMLDialogElement).open).toBe(false);
+    expect(selectedNames()).toEqual(["new"]);
   });
 
-  it("kökte yeni klasör yolu tek eğik çizgiyle birleşir", async () => {
+  it("at the root the new folder path joins with a single slash", async () => {
     const { ipc } = await remote();
     await fireEvent.input(pathBox(), { target: { value: "/" } });
     await fireEvent.keyDown(pathBox(), { key: "Enter" });
     await flush();
-    await fireEvent.click(screen.getByRole("button", { name: "Yeni klasör" }));
+    await fireEvent.click(screen.getByRole("button", { name: "New folder" }));
     await fireEvent.input(nameBox(), { target: { value: "opt" } });
-    await fireEvent.click(screen.getByRole("button", { name: "Oluştur" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Create" }));
     await flush();
     expect(ipc.argsOf("sftp_mkdir")).toEqual([{ connId: "c1", path: "/opt" }]);
   });
 
   it.each([
-    ["", "Ad boş olamaz."],
-    ["a/b", "Ad “/” içeremez."],
-    [".", "Geçersiz ad."],
-    ["..", "Geçersiz ad."],
-    ["docs", "Bu adda bir öğe zaten var."],
-  ])("geçersiz klasör adı %j: %s; çağrı yapılmaz", async (v, msg) => {
+    ["", "Name cannot be empty."],
+    ["a/b", "Name cannot contain “/”."],
+    [".", "Invalid name."],
+    ["..", "Invalid name."],
+    ["docs", "An item with this name already exists."],
+  ])("invalid folder name %j: %s; no call is made", async (v, msg) => {
     const { ipc } = await remote();
-    await fireEvent.click(screen.getByRole("button", { name: "Yeni klasör" }));
+    await fireEvent.click(screen.getByRole("button", { name: "New folder" }));
     await fireEvent.input(nameBox(), { target: { value: v } });
-    await fireEvent.click(screen.getByRole("button", { name: "Oluştur" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Create" }));
     await flush();
     expect(screen.getByRole("alert").textContent).toBe(msg);
     expect(nameBox().getAttribute("aria-invalid")).toBe("true");
     expect(ipc.called("sftp_mkdir")).toBe(false);
   });
 
-  it("sunucu hatası iletişim kutusunda gösterilir, kutu açık kalır", async () => {
+  it("shows a server error in the dialog and keeps it open", async () => {
     await remote(
       {},
       {
         sftp_mkdir: () => {
-          throw "İzin reddedildi";
+          throw "Permission denied";
         },
       },
     );
-    await fireEvent.click(screen.getByRole("button", { name: "Yeni klasör" }));
+    await fireEvent.click(screen.getByRole("button", { name: "New folder" }));
     await fireEvent.input(nameBox(), { target: { value: "x" } });
-    await fireEvent.click(screen.getByRole("button", { name: "Oluştur" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Create" }));
     await flush();
-    expect(screen.getByRole("alert").textContent).toBe("İzin reddedildi");
-    expect((document.querySelector("dialog[aria-label='Yeni klasör']") as HTMLDialogElement).open).toBe(true);
+    expect(screen.getByRole("alert").textContent).toBe("Permission denied");
+    expect((document.querySelector("dialog[aria-label='New folder']") as HTMLDialogElement).open).toBe(true);
   });
 
-  const inlineBox = () => within(grid()).queryByRole("textbox", { name: "Yeniden adlandır" }) as HTMLInputElement | null;
-  /** Satır içi kutunun odak/seçim karesini çalıştırır */
+  const inlineBox = () => within(grid()).queryByRole("textbox", { name: "Rename" }) as HTMLInputElement | null;
+  /** Runs the inline box's focus/selection frame */
   const frame = () => new Promise((r) => requestAnimationFrame(r));
 
-  it("F2 satır içinde yeniden adlandırır: uzantısız ad seçili, Enter sftp_rename'i tam yollarla çağırır", async () => {
+  it("F2 renames inline: the name without extension is selected, Enter calls sftp_rename with full paths", async () => {
     const { ipc } = await remote();
     await fireEvent.click(row("a.txt"));
     await key("F2");
@@ -615,7 +615,7 @@ describe("FilePane: klasör oluştur / yeniden adlandır / sil", () => {
     expect(document.activeElement).toBe(grid());
   });
 
-  it("Esc vazgeçer; ad değişmezse çağrı yapılmaz; odak kaybı kaydeder", async () => {
+  it("Esc cancels; no call if the name is unchanged; losing focus saves", async () => {
     const { ipc } = await remote({}, { sftp_rename: () => null });
     await fireEvent.click(row("a.txt"));
     await key("F2");
@@ -633,14 +633,14 @@ describe("FilePane: klasör oluştur / yeniden adlandır / sil", () => {
     expect(ipc.argsOf("sftp_rename")).toEqual([{ connId: "c1", from: "/home/u/a.txt", to: "/home/u/y.txt" }]);
   });
 
-  it("geçersiz ad bildirilir: Enter'da kutu açık kalır, odak kaybında vazgeçilir", async () => {
+  it("an invalid name is reported: the box stays open on Enter and cancels on blur", async () => {
     const { ipc } = await remote();
     await fireEvent.click(row("a.txt"));
     await key("F2");
     await fireEvent.input(inlineBox()!, { target: { value: "docs" } });
     await fireEvent.keyDown(inlineBox()!, { key: "Enter" });
     await flush();
-    expect(toastMessages()).toEqual(["Bu adda bir öğe zaten var."]);
+    expect(toastMessages()).toEqual(["An item with this name already exists."]);
     expect(inlineBox()).not.toBeNull();
     await fireEvent.input(inlineBox()!, { target: { value: "a/b" } });
     await fireEvent.blur(inlineBox()!);
@@ -649,7 +649,7 @@ describe("FilePane: klasör oluştur / yeniden adlandır / sil", () => {
     expect(ipc.called("sftp_rename")).toBe(false);
   });
 
-  it("seçili öğenin adına yavaş ikinci tıklama yeniden adlandırır; çift tıklama yeniden adlandırmaz", async () => {
+  it("a slow second click on the selected item's name renames; a double-click does not", async () => {
     await remote();
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     try {
@@ -669,18 +669,18 @@ describe("FilePane: klasör oluştur / yeniden adlandır / sil", () => {
     }
   });
 
-  it("Delete onay ister; onaylanınca seçili her öğe için sftp_remove çağrılır (klasör özyinelemeli, bağ değil)", async () => {
+  it("Delete asks for confirmation; then calls sftp_remove for each selected item (folders recursive, links not)", async () => {
     const { ipc } = await remote();
     await fireEvent.click(row("docs"));
     await fireEvent.click(row("a.txt"), { ctrlKey: true });
     await fireEvent.click(row("link"), { ctrlKey: true });
     await key("Delete");
-    const dlg = modal("Silmeyi onayla");
-    expect(dlg.textContent).toContain("Klasörler tüm içerikleriyle birlikte kalıcı olarak silinecek.");
-    expect(dlg.textContent).toContain("docs/ (özyinelemeli)");
+    const dlg = modal("Confirm deletion");
+    expect(dlg.textContent).toContain("Folders will be permanently deleted with all their contents.");
+    expect(dlg.textContent).toContain("docs/ (recursive)");
     expect(ipc.called("sftp_remove")).toBe(false);
     expectAccessibleNames(document.body);
-    await fireEvent.click(screen.getByRole("button", { name: "3 öğeyi sil" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Delete 3 items" }));
     await flush();
     expect(ipc.argsOf("sftp_remove")).toEqual([
       { connId: "c1", path: "/home/u/docs", recursive: true },
@@ -691,55 +691,55 @@ describe("FilePane: klasör oluştur / yeniden adlandır / sil", () => {
     expect(listCalls(ipc)).toEqual(["/home/u", "/home/u"]);
   });
 
-  it("yalnızca dosya silinirken klasör uyarısı çıkmaz; Vazgeç silmez", async () => {
+  it("no folder warning when deleting only files; Cancel does not delete", async () => {
     const { ipc } = await remote();
     await fireEvent.click(row("a.txt"));
     await key("Delete");
-    const dlg = modal("Silmeyi onayla");
-    expect(dlg.textContent).toContain("Aşağıdaki öğeler kalıcı olarak silinecek.");
-    expect(dlg.textContent).not.toContain("Klasörler");
-    await fireEvent.click(screen.getByRole("button", { name: "Vazgeç" }));
+    const dlg = modal("Confirm deletion");
+    expect(dlg.textContent).toContain("The following items will be permanently deleted.");
+    expect(dlg.textContent).not.toContain("Folders");
+    await fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     await flush();
     expect(ipc.called("sftp_remove")).toBe(false);
     expect((dlg as HTMLDialogElement).open).toBe(false);
   });
 
-  it("silme hatası bildirilir, diğer öğeler yine silinir", async () => {
+  it("a delete error is reported; other items are still deleted", async () => {
     const { ipc } = await remote(
       {},
       {
         sftp_remove: (a) => {
-          if (a.path === "/home/u/a.txt") throw "meşgul";
+          if (a.path === "/home/u/a.txt") throw "busy";
         },
       },
     );
     await fireEvent.click(row("a.txt"));
     await fireEvent.click(row("b.log"), { ctrlKey: true });
     await key("Delete");
-    await fireEvent.click(screen.getByRole("button", { name: "2 öğeyi sil" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Delete 2 items" }));
     await flush();
     expect(ipc.argsOf("sftp_remove").map((a) => a.path)).toEqual(["/home/u/a.txt", "/home/u/b.log"]);
-    expect(toastMessages()).toEqual(["a.txt: meşgul"]);
+    expect(toastMessages()).toEqual(["a.txt: busy"]);
   });
 
-  it("silme onaylanınca modal hemen kapanır ve arka planda silerken durum göstergesi gösterir", async () => {
+  it("once delete is confirmed the modal closes at once and a status indicator shows while deleting in the background", async () => {
     let finish!: () => void;
     const { ipc } = await remote({}, { sftp_remove: () => new Promise<void>((r) => { finish = r; }) });
     await fireEvent.click(row("a.txt"));
     await key("Delete");
-    const dlg = modal("Silmeyi onayla");
-    await fireEvent.click(screen.getByRole("button", { name: "1 öğeyi sil" }));
+    const dlg = modal("Confirm deletion");
+    await fireEvent.click(screen.getByRole("button", { name: "Delete 1 item" }));
     await flush();
     expect((dlg as HTMLDialogElement).open).toBe(false);
-    expect(screen.getByText("1 öğe siliniyor…")).toBeTruthy();
+    expect(screen.getByText("Deleting 1 item…")).toBeTruthy();
     expect(listCalls(ipc)).toEqual(["/home/u"]);
     finish();
     await flush();
-    expect(screen.queryByText("1 öğe siliniyor…")).toBeNull();
+    expect(screen.queryByText("Deleting 1 item…")).toBeNull();
     expect(listCalls(ipc)).toEqual(["/home/u", "/home/u"]);
   });
 
-  it("yerel panelde F2 yeniden adlandırır; Delete Geri Dönüşüm Kutusu'na, Shift+Delete kalıcı siler", async () => {
+  it("in the local pane F2 renames; Delete moves to the Recycle Bin, Shift+Delete deletes permanently", async () => {
     const ipc = mockApi({ fs_home: () => "/h", fs_list: () => [ent("/h", "x", "file"), ent("/h", "d", "dir")], fs_rename: () => {}, fs_remove: () => {} });
     render(FilePane, { side: "local", connId: "c1" });
     await flush();
@@ -753,29 +753,29 @@ describe("FilePane: klasör oluştur / yeniden adlandır / sil", () => {
     await fireEvent.click(row("x"));
     await fireEvent.click(row("d"), { ctrlKey: true });
     await key("Delete");
-    const dlg = modal("Geri Dönüşüm Kutusu'na taşı");
-    expect(dlg.textContent).toContain("Aşağıdaki öğeler Geri Dönüşüm Kutusu'na taşınsın mı?");
-    expect(dlg.textContent).not.toContain("geri alınamaz");
-    await fireEvent.click(within(dlg).getByRole("button", { name: "Geri Dönüşüm Kutusu'na taşı" }));
+    const dlg = modal("Move to Recycle Bin");
+    expect(dlg.textContent).toContain("Move the following items to the Recycle Bin?");
+    expect(dlg.textContent).not.toContain("cannot be undone");
+    await fireEvent.click(within(dlg).getByRole("button", { name: "Move to Recycle Bin" }));
     await flush();
     expect(ipc.argsOf("fs_trash")).toEqual([{ paths: ["/h/d", "/h/x"] }]);
     expect(ipc.called("fs_remove")).toBe(false);
 
     await fireEvent.click(row("x"));
     await key("Delete", { shiftKey: true });
-    expect(modal("Silmeyi onayla").textContent).toContain("Bu işlem geri alınamaz.");
-    await fireEvent.click(screen.getByRole("button", { name: "Kalıcı olarak sil" }));
+    expect(modal("Confirm deletion").textContent).toContain("This cannot be undone.");
+    await fireEvent.click(screen.getByRole("button", { name: "Delete permanently" }));
     await flush();
     expect(ipc.argsOf("fs_remove")).toEqual([{ path: "/h/x", recursive: false }]);
     expect(ipc.argsOf("fs_trash")).toHaveLength(1);
   });
 
-  it("Geri Dönüşüm Kutusu'na taşınamayanlar kalıcı silinmez; yalnızca ayrıca onaylanırsa silinir", async () => {
+  it("items that cannot go to the Recycle Bin are not deleted permanently unless confirmed separately", async () => {
     const listing = [ent("/h", "a", "file"), ent("/h", "b", "file")];
     const ipc = mockApi({
       fs_home: () => "/h",
       fs_list: () => structuredClone(listing),
-      // "a" taşındı, "b" yerinde kaldı
+      // "a" was moved, "b" stayed in place
       fs_trash: () => {
         listing.splice(0, 1);
         throw "err.fs.write|error=b: No Recycle Bin on this drive";
@@ -787,110 +787,110 @@ describe("FilePane: klasör oluştur / yeniden adlandır / sil", () => {
     await fireEvent.click(row("a"));
     await fireEvent.click(row("b"), { ctrlKey: true });
     await key("Delete");
-    await fireEvent.click(screen.getByRole("button", { name: "Geri Dönüşüm Kutusu'na taşı" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Move to Recycle Bin" }));
     await flush();
     expect(ipc.called("fs_remove")).toBe(false);
     expect(toastMessages()).toHaveLength(1);
-    const dlg = modal("Silmeyi onayla");
-    expect(dlg.textContent).toContain("Geri Dönüşüm Kutusu'na taşınamadı.");
+    const dlg = modal("Confirm deletion");
+    expect(dlg.textContent).toContain("Could not move to the Recycle Bin.");
     expect(within(dlg).getAllByRole("listitem").map((li) => li.textContent?.trim())).toEqual(["b"]);
-    await fireEvent.click(within(dlg).getByRole("button", { name: "Kalıcı olarak sil" }));
+    await fireEvent.click(within(dlg).getByRole("button", { name: "Delete permanently" }));
     await flush();
     expect(ipc.argsOf("fs_remove")).toEqual([{ path: "/h/b", recursive: false }]);
   });
 
-  it("yerel Windows panelinde ters eğik çizgili ad reddedilir", async () => {
+  it("a name with a backslash is rejected in a local Windows pane", async () => {
     const ipc = mockApi({ fs_home: () => "C:\\h", fs_list: () => [] });
     render(FilePane, { side: "local", connId: "c1" });
     await flush();
     await fireEvent.contextMenu(grid());
-    await fireEvent.click(screen.getByRole("menuitem", { name: "Yeni klasör" }));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "New folder" }));
     await fireEvent.input(nameBox(), { target: { value: "a\\b" } });
-    await fireEvent.click(screen.getByRole("button", { name: "Oluştur" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Create" }));
     await flush();
-    expect(screen.getByRole("alert").textContent).toBe("Geçersiz ad.");
+    expect(screen.getByRole("alert").textContent).toBe("Invalid name.");
     expect(ipc.called("fs_mkdir")).toBe(false);
   });
 });
 
-describe("FilePane: bağlam menüsü", () => {
+describe("FilePane: context menu", () => {
   const cbs = () => ({ ontransfer: vi.fn(), onupload: vi.fn(), oncd: vi.fn() });
 
-  it("uzak dosya için öğeler", async () => {
+  it("items for a remote file", async () => {
     await remote(cbs());
     await fireEvent.contextMenu(row("a.txt"));
     expect(selectedNames()).toEqual(["a.txt"]);
     expect(menuItems()).toEqual([
-      "Düzenle",
-      "Harici editörde aç",
-      "İnceleyerek düzenle",
-      "İndir",
-      "Yükle…",
-      "Yeniden adlandır",
-      "Taşı…",
-      "Sıkıştır (.tar.gz)",
-      "İzinler…",
-      "Sil",
-      "Kuyruğa ekle",
-      "Yolu kopyala",
-      "Yeni dosya",
-      "Yeni klasör",
-      "Yenile",
+      "Edit",
+      "Open in external editor",
+      "Edit with review",
+      "Download",
+      "Upload…",
+      "Rename",
+      "Move to…",
+      "Compress (.tar.gz)",
+      "Permissions…",
+      "Delete",
+      "Add to queue",
+      "Copy path",
+      "New file",
+      "New folder",
+      "Refresh",
     ]);
     expectAccessibleNames(document.body);
   });
 
-  it("uzak klasör, çoklu seçim ve boş alan için öğeler", async () => {
+  it("items for a remote folder, multi-selection and empty space", async () => {
     await remote(cbs());
     await fireEvent.contextMenu(row("docs"));
     expect(menuItems()).toEqual([
-      "Terminalde buraya git",
-      "İndir",
-      "Yükle…",
-      "Yeniden adlandır",
-      "Taşı…",
-      "Sıkıştır (.tar.gz)",
-      "İzinler…",
-      "Sil",
-      "Kuyruğa ekle",
-      "Yolu kopyala",
-      "Yeni dosya",
-      "Yeni klasör",
-      "Yenile",
+      "Go here in terminal",
+      "Download",
+      "Upload…",
+      "Rename",
+      "Move to…",
+      "Compress (.tar.gz)",
+      "Permissions…",
+      "Delete",
+      "Add to queue",
+      "Copy path",
+      "New file",
+      "New folder",
+      "Refresh",
     ]);
     await fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
     await fireEvent.click(row("a.txt"), { ctrlKey: true });
-    // seçili satıra sağ tıklama seçimi korur
+    // right-clicking a selected row keeps the selection
     await fireEvent.contextMenu(row("a.txt"));
     expect(selectedNames()).toEqual(["docs", "a.txt"]);
-    expect(menuItems()).toEqual(["İndir", "Yükle…", "Taşı…", "Sıkıştır (.tar.gz)", "İzinler…", "Sil", "Kuyruğa ekle", "Yolu kopyala", "Yeni dosya", "Yeni klasör", "Yenile"]);
+    expect(menuItems()).toEqual(["Download", "Upload…", "Move to…", "Compress (.tar.gz)", "Permissions…", "Delete", "Add to queue", "Copy path", "New file", "New folder", "Refresh"]);
     await fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
     await fireEvent.contextMenu(grid().parentElement!);
     expect(selectedNames()).toEqual([]);
-    expect(menuItems()).toEqual(["Terminalde buraya git", "Yükle…", "Yolu kopyala", "Yeni dosya", "Yeni klasör", "Yenile"]);
+    expect(menuItems()).toEqual(["Go here in terminal", "Upload…", "Copy path", "New file", "New folder", "Refresh"]);
   });
 
-  it("geri çağrılar verilmezse ilgili öğeler çıkmaz", async () => {
+  it("items whose callbacks are not given do not appear", async () => {
     await remote();
     await fireEvent.contextMenu(row("docs"));
-    expect(menuItems()).toEqual(["Yeniden adlandır", "Taşı…", "Sıkıştır (.tar.gz)", "İzinler…", "Sil", "Yolu kopyala", "Yeni dosya", "Yeni klasör", "Yenile"]);
+    expect(menuItems()).toEqual(["Rename", "Move to…", "Compress (.tar.gz)", "Permissions…", "Delete", "Copy path", "New file", "New folder", "Refresh"]);
   });
 
-  it("Sıkıştır benzersiz arşiv adıyla çalışır; arşivde Buraya çıkar onaydan sonra çalışır", async () => {
+  it("Compress uses a unique archive name; Extract here on an archive works after confirmation", async () => {
     tree["/home/u"].push(ent("/home/u", "a.txt.tar.gz", "file", 10));
     const { ipc } = await remote({}, { ssh_remote_archive: () => undefined, ssh_remote_extract: () => undefined, sftp_mkdir: () => undefined });
     await fireEvent.contextMenu(row("a.txt"));
-    await fireEvent.click(screen.getByRole("menuitem", { name: "Sıkıştır (.tar.gz)" }));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Compress (.tar.gz)" }));
     await flush();
     expect(ipc.argsOf("ssh_remote_archive")).toEqual([
       { connId: "c1", dir: "/home/u", names: ["a.txt"], archiveName: "a.txt-1.tar.gz" },
     ]);
 
     await fireEvent.contextMenu(row("a.txt.tar.gz"));
-    await fireEvent.click(screen.getByRole("menuitem", { name: "Buraya çıkar" }));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Extract here" }));
     expect(ipc.argsOf("ssh_remote_extract")).toEqual([]);
-    // Varsayılan: arşiv adında yeni klasöre (var olan "a.txt" dosyası yüzünden a.txt-1)
-    await fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "a.txt-1 klasörüne çıkar" }));
+    // Default: into a new folder named after the archive (a.txt-1 because the file "a.txt" exists)
+    await fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Extract to a.txt-1" }));
     await flush();
     expect(ipc.argsOf("sftp_mkdir")).toEqual([{ connId: "c1", path: "/home/u/a.txt-1" }]);
     expect(ipc.argsOf("ssh_remote_extract")).toEqual([
@@ -898,13 +898,13 @@ describe("FilePane: bağlam menüsü", () => {
     ]);
 
     await fireEvent.contextMenu(row("a.txt.tar.gz"));
-    await fireEvent.click(screen.getByRole("menuitem", { name: "Buraya çıkar" }));
-    await fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Buraya çıkar (üzerine yaz)" }));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Extract here" }));
+    await fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Extract here (overwrite)" }));
     await flush();
     expect(ipc.argsOf("ssh_remote_extract").at(-1)).toEqual({ connId: "c1", archivePath: "/home/u/a.txt.tar.gz", destDir: "/home/u" });
   });
 
-  it("görsel çift tıkla önizlenir; uzak arama sonucu klasörüne gider", async () => {
+  it("double-clicking an image previews it; a remote search result opens its folder", async () => {
     tree["/home/u"].push(ent("/home/u", "logo.png", "file", 10));
     const { ipc } = await remote({}, { sftp_read_bytes: () => "iVBORw0KGgo=", ssh_remote_find: () => ["/home/u/docs/readme.md"] });
     await fireEvent.dblClick(row("logo.png"));
@@ -914,9 +914,9 @@ describe("FilePane: bağlam menüsü", () => {
     await fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
     await flush();
 
-    await fireEvent.click(screen.getByRole("button", { name: "Sunucuda ara" }));
-    await fireEvent.input(screen.getByRole("textbox", { name: "Dosya adı içerir" }), { target: { value: "readme" } });
-    await fireEvent.click(screen.getByRole("button", { name: "Ara" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Search on server" }));
+    await fireEvent.input(screen.getByRole("textbox", { name: "File name contains" }), { target: { value: "readme" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Search" }));
     await flush();
     expect(ipc.argsOf("ssh_remote_find")).toEqual([{ connId: "c1", dir: "/home/u", query: "readme" }]);
     await fireEvent.click(screen.getByRole("button", { name: "/home/u/docs/readme.md" }));
@@ -924,106 +924,106 @@ describe("FilePane: bağlam menüsü", () => {
     expect(ipc.argsOf("sftp_list").at(-1)).toEqual({ connId: "c1", path: "/home/u/docs" });
   });
 
-  it("yerel panel öğeleri", async () => {
+  it("local pane items", async () => {
     const ipc = mockApi({ fs_home: () => "/h", fs_list: () => [ent("/h", "x", "file")] });
     const ontransfer = vi.fn();
     render(FilePane, { side: "local", connId: "c1", ontransfer });
     await flush();
     await fireEvent.contextMenu(row("x"));
-    expect(menuItems()).toEqual(["Düzenle", "Yükle", "Yeniden adlandır", "Sil", "Kuyruğa ekle", "Yolu kopyala", "Yeni dosya", "Yeni klasör", "Yenile"]);
-    await fireEvent.click(screen.getByRole("menuitem", { name: "Düzenle" }));
+    expect(menuItems()).toEqual(["Edit", "Upload", "Rename", "Delete", "Add to queue", "Copy path", "New file", "New folder", "Refresh"]);
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Edit" }));
     expect(ipc.argsOf("external_edit_local")).toEqual([{ path: "/h/x", editor: null }]);
     await fireEvent.contextMenu(row("x"));
-    await fireEvent.click(screen.getByRole("menuitem", { name: "Yükle" }));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Upload" }));
     expect(ontransfer).toHaveBeenCalledWith([ent("/h", "x", "file")]);
     await fireEvent.contextMenu(grid().parentElement!);
-    expect(menuItems()).toEqual(["Yolu kopyala", "Yeni dosya", "Yeni klasör", "Yenile"]);
+    expect(menuItems()).toEqual(["Copy path", "New file", "New folder", "Refresh"]);
   });
 
-  it("İndir, Yükle…, Terminalde buraya git geri çağrıları doğru değerlerle çalışır", async () => {
+  it("Download, Upload…, Go here in terminal callbacks get the right values", async () => {
     const c = cbs();
     await remote(c);
     await fireEvent.contextMenu(row("docs"));
-    await fireEvent.click(screen.getByRole("menuitem", { name: "Terminalde buraya git" }));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Go here in terminal" }));
     expect(c.oncd).toHaveBeenLastCalledWith("/home/u/docs");
     expect(screen.queryByRole("menu")).toBeNull();
     expect(document.activeElement).toBe(grid());
     await fireEvent.contextMenu(grid().parentElement!);
-    await fireEvent.click(screen.getByRole("menuitem", { name: "Terminalde buraya git" }));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Go here in terminal" }));
     expect(c.oncd).toHaveBeenLastCalledWith("/home/u");
     await fireEvent.contextMenu(row("b.log"));
-    await fireEvent.click(screen.getByRole("menuitem", { name: "İndir" }));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Download" }));
     expect(c.ontransfer).toHaveBeenCalledWith([tree["/home/u"][2]]);
     await fireEvent.contextMenu(row("b.log"));
-    await fireEvent.click(screen.getByRole("menuitem", { name: "Yükle…" }));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Upload…" }));
     expect(c.onupload).toHaveBeenCalledWith(false);
   });
 
-  it("Düzenle düzenleyiciyi, İzinler… izin kutusunu açar; Harici editörde aç external_edit_open çağırır", async () => {
+  it("Edit opens the editor, Permissions… the permissions dialog; Open in external editor calls external_edit_open", async () => {
     const { ipc } = await remote({}, { external_edit_open: () => "e1" });
     await fireEvent.contextMenu(row("b.log"));
-    await fireEvent.click(screen.getByRole("menuitem", { name: "İzinler…" }));
-    expect(modal("İzinler")).toBeTruthy();
-    expect((screen.getByLabelText("Sekizlik (octal)") as HTMLInputElement).value).toBe("600");
-    await fireEvent.click(screen.getByRole("button", { name: "Vazgeç" }));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Permissions…" }));
+    expect(modal("Permissions")).toBeTruthy();
+    expect((screen.getByLabelText("Octal") as HTMLInputElement).value).toBe("600");
+    await fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
 
     await fireEvent.contextMenu(row("b.log"));
-    await fireEvent.click(screen.getByRole("menuitem", { name: "Harici editörde aç" }));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Open in external editor" }));
     await flush();
     expect(ipc.argsOf("external_edit_open")).toEqual([{ connId: "c1", remotePath: "/home/u/b.log", editor: null }]);
 
     await fireEvent.contextMenu(row("b.log"));
-    await fireEvent.click(screen.getByRole("menuitem", { name: "Düzenle" }));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Edit" }));
     await flush();
     expect(ipc.argsOf("sftp_read_text")).toEqual([{ connId: "c1", path: "/home/u/b.log" }]);
   });
 
-  it("Sil ve Yeniden adlandır menüden onay/ad kutusunu açar", async () => {
+  it("Delete and Rename from the menu open the confirmation/name box", async () => {
     await remote();
     await fireEvent.contextMenu(row("a.txt"));
-    await fireEvent.click(screen.getByRole("menuitem", { name: "Sil" }));
-    expect(modal("Silmeyi onayla").textContent).toContain("a.txt");
-    await fireEvent.click(screen.getByRole("button", { name: "Vazgeç" }));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Delete" }));
+    expect(modal("Confirm deletion").textContent).toContain("a.txt");
+    await fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     await fireEvent.contextMenu(row("a.txt"));
-    await fireEvent.click(screen.getByRole("menuitem", { name: "Yeniden adlandır" }));
-    expect((within(grid()).getByRole("textbox", { name: "Yeniden adlandır" }) as HTMLInputElement).value).toBe("a.txt");
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Rename" }));
+    expect((within(grid()).getByRole("textbox", { name: "Rename" }) as HTMLInputElement).value).toBe("a.txt");
   });
 
-  it("Yolu kopyala seçili öğenin (yoksa geçerli klasörün) yolunu panoya yazar", async () => {
+  it("Copy path writes the selected item's path (or the current folder's) to the clipboard", async () => {
     const writeText = vi.fn(async () => {});
     Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
     await remote();
     await fireEvent.contextMenu(row("a.txt"));
-    await fireEvent.click(screen.getByRole("menuitem", { name: "Yolu kopyala" }));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Copy path" }));
     await fireEvent.contextMenu(grid().parentElement!);
-    await fireEvent.click(screen.getByRole("menuitem", { name: "Yolu kopyala" }));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Copy path" }));
     await flush();
     expect(writeText.mock.calls).toEqual([["/home/u/a.txt"], ["/home/u"]]);
-    expect(toastMessages()).toEqual(["Yol kopyalandı"]);
+    expect(toastMessages()).toEqual(["Path copied"]);
   });
 
-  it("Yenile ve Yeni klasör menüden çalışır", async () => {
+  it("Refresh and New folder work from the menu", async () => {
     const { ipc } = await remote();
     await fireEvent.contextMenu(grid().parentElement!);
-    await fireEvent.click(screen.getByRole("menuitem", { name: "Yenile" }));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Refresh" }));
     await flush();
     expect(listCalls(ipc)).toEqual(["/home/u", "/home/u"]);
     await fireEvent.contextMenu(grid().parentElement!);
-    await fireEvent.click(screen.getByRole("menuitem", { name: "Yeni klasör" }));
-    expect(modal("Yeni klasör")).toBeTruthy();
+    await fireEvent.click(screen.getByRole("menuitem", { name: "New folder" }));
+    expect(modal("New folder")).toBeTruthy();
   });
 
-  it.each([{ key: "ContextMenu" }, { key: "F10", shiftKey: true }])("klavyeden menü açılır (%o)", async (k) => {
+  it.each([{ key: "ContextMenu" }, { key: "F10", shiftKey: true }])("the menu opens from the keyboard (%o)", async (k) => {
     await remote();
     await key("ArrowDown");
     await key(k.key, k);
     expect(screen.getByRole("menu")).toBeTruthy();
-    expect(menuItems()[0]).toBe("Yeniden adlandır");
+    expect(menuItems()[0]).toBe("Rename");
   });
 });
 
-describe("FilePane: sürükleme", () => {
-  /** Satırdan basıp `over` öğesine kadar sürükler; `release` false ise bırakmaz */
+describe("FilePane: dragging", () => {
+  /** Presses on a row and drags to `over`; does not release if `release` is false */
   async function dragRow(name: string, over: Element, { dist = 40, release = true } = {}) {
     await fireEvent.pointerDown(row(name), { button: 0, clientX: 0, clientY: 0 });
     await fireEvent.pointerMove(over, { clientX: dist, clientY: 0 });
@@ -1031,10 +1031,10 @@ describe("FilePane: sürükleme", () => {
     await flush();
   }
 
-  /** Karşı panel yerine geçen hedef: fmdrop olaylarını toplar */
+  /** Target standing in for the opposite pane: collects fmdrop events */
   function fakePane(attrs: Record<string, string> = {}) {
     const el = document.body.appendChild(document.createElement("section"));
-    Object.entries({ "data-fm-pane": "diger", "data-fm-side": "local", "data-fm-conn": "c1", "data-fm-accept": "1", ...attrs }).forEach(
+    Object.entries({ "data-fm-pane": "other", "data-fm-side": "local", "data-fm-conn": "c1", "data-fm-accept": "1", ...attrs }).forEach(
       ([k, v]) => el.setAttribute(k, v),
     );
     const got: string[] = [];
@@ -1042,9 +1042,9 @@ describe("FilePane: sürükleme", () => {
     return { el, got };
   }
 
-  afterEach(() => document.querySelectorAll("section[data-fm-pane=diger]").forEach((e) => e.remove()));
+  afterEach(() => document.querySelectorAll("section[data-fm-pane=other]").forEach((e) => e.remove()));
 
-  it("eşik aşılmadan sürükleme başlamaz; aşılınca satır seçilir ve karşı panele bırakılır", async () => {
+  it("dragging does not start below the threshold; past it the row is selected and dropped on the opposite pane", async () => {
     await remote();
     const target = fakePane();
     await dragRow("a.txt", target.el, { dist: 2 });
@@ -1054,7 +1054,7 @@ describe("FilePane: sürükleme", () => {
     expect(target.got).toEqual(["remote"]);
   });
 
-  it("çoklu seçim korunur; başka bağlantının, aynı tarafın ya da bırakma kabul etmeyen panelin üstüne bırakılmaz", async () => {
+  it("multi-selection is kept; no drop on another connection, the same side or a pane that does not accept drops", async () => {
     await remote();
     await fireEvent.click(row("a.txt"));
     await fireEvent.click(row("b.log"), { ctrlKey: true });
@@ -1068,22 +1068,22 @@ describe("FilePane: sürükleme", () => {
     expect(selectedNames()).toEqual(["a.txt", "b.log"]);
   });
 
-  it("sürüklerken rozet gösterilir, Esc iptal eder", async () => {
+  it("shows a badge while dragging; Esc cancels", async () => {
     await remote();
     const target = fakePane();
     await dragRow("a.txt", target.el, { release: false });
-    expect(screen.getByText("1 öğe")).toBeTruthy();
+    expect(screen.getByText("1 item")).toBeTruthy();
     await fireEvent.keyDown(window, { key: "Escape" });
     await fireEvent.pointerUp(target.el, { clientX: 40, clientY: 0 });
     await flush();
-    expect(screen.queryByText("1 öğe")).toBeNull();
+    expect(screen.queryByText("1 item")).toBeNull();
     expect(target.got).toEqual([]);
   });
 
-  it("panel fmdrop olayında yalnızca diğer taraftan gelene ondropfrom çağırır", async () => {
+  it("on fmdrop the pane calls ondropfrom only for drops from the other side", async () => {
     const ondropfrom = vi.fn();
     await remote({ ondropfrom });
-    const region = screen.getByRole("region", { name: "Uzak dosyalar" });
+    const region = screen.getByRole("region", { name: "Remote files" });
     expect(region.getAttribute("data-fm-accept")).toBe("1");
     region.dispatchEvent(new CustomEvent("fmdrop", { detail: "remote" }));
     expect(ondropfrom).not.toHaveBeenCalled();
@@ -1091,38 +1091,38 @@ describe("FilePane: sürükleme", () => {
     expect(ondropfrom).toHaveBeenCalledWith("local");
   });
 
-  it("aynı paneldeki klasöre bırakma taşır; hedefte aynı ad varsa atlar", async () => {
+  it("dropping on a folder in the same pane moves; skips names that already exist in the target", async () => {
     tree["/home/u/docs"].push(ent("/home/u/docs", "b.log", "file", 1));
     const { ipc } = await remote({}, { sftp_rename: () => null });
     await fireEvent.click(row("a.txt"));
     await fireEvent.click(row("b.log"), { ctrlKey: true });
     await dragRow("a.txt", (row("docs") as HTMLTableRowElement).cells[0]);
     expect(ipc.argsOf("sftp_rename")).toEqual([{ connId: "c1", from: "/home/u/a.txt", to: "/home/u/docs/a.txt" }]);
-    expect(toastMessages()).toEqual(["b.log hedef klasörde zaten var; atlandı."]);
+    expect(toastMessages()).toEqual(["b.log already exists in the target folder; skipped."]);
   });
 
-  it("klasör kendi üstüne bırakılınca taşınmaz", async () => {
+  it("a folder dropped on itself is not moved", async () => {
     const { ipc } = await remote({}, { sftp_rename: () => null });
     await dragRow("docs", (row("docs") as HTMLTableRowElement).cells[0]);
     expect(ipc.called("sftp_rename")).toBe(false);
   });
 
-  it("Taşı… menüsü yazılan klasöre taşır; kendi içine taşımayı reddeder", async () => {
+  it("Move to… moves into the typed folder; refuses moving into itself", async () => {
     const { ipc } = await remote({}, { sftp_rename: () => null });
     await fireEvent.contextMenu(row("docs"));
-    await fireEvent.click(screen.getByRole("menuitem", { name: "Taşı…" }));
-    const box = within(modal("Taşı")).getByRole("textbox", { name: "Hedef klasör" });
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Move to…" }));
+    const box = within(modal("Move")).getByRole("textbox", { name: "Target folder" });
     await fireEvent.input(box, { target: { value: "/home/u/docs/x" } });
     await fireEvent.submit(box.closest("form")!);
     await flush();
-    expect(within(modal("Taşı")).getByRole("alert").textContent).toBe("Klasör kendi içine taşınamaz.");
+    expect(within(modal("Move")).getByRole("alert").textContent).toBe("A folder can't be moved into itself.");
     await fireEvent.input(box, { target: { value: "/home/u/src/" } });
     await fireEvent.submit(box.closest("form")!);
     await flush();
     expect(ipc.argsOf("sftp_rename")).toEqual([{ connId: "c1", from: "/home/u/docs", to: "/home/u/src/docs" }]);
   });
 
-  it("taşıma sırasında bileşen kaldırılırsa döngü durur ve yenileme yapılmaz", async () => {
+  it("if the component unmounts during a move the loop stops and no refresh happens", async () => {
     let resolveList!: (v: FileEntry[]) => void;
     const { ipc, unmount } = await remote(
       {},
@@ -1144,8 +1144,8 @@ describe("FilePane: sürükleme", () => {
   });
 });
 
-describe("FilePane: kes / kopyala / yapıştır", () => {
-  it("uzak: Ctrl+X, başka klasöre gidip Ctrl+V taşır; aynı klasöre yapıştırma bir şey yapmaz", async () => {
+describe("FilePane: cut / copy / paste", () => {
+  it("remote: Ctrl+X, then Ctrl+V in another folder moves; pasting into the same folder does nothing", async () => {
     const { ipc } = await remote({}, { sftp_rename: () => null });
     await fireEvent.click(row("a.txt"));
     await key("x", { ctrlKey: true });
@@ -1163,7 +1163,7 @@ describe("FilePane: kes / kopyala / yapıştır", () => {
     expect(ipc.argsOf("sftp_rename")).toHaveLength(1);
   });
 
-  it("uzak SFTP: Ctrl+C / Ctrl+V sunucu içi kopyayı kuyruğa ekler; aynı klasörde yeni ad alır", async () => {
+  it("remote SFTP: Ctrl+C / Ctrl+V queues a server-side copy; gets a new name in the same folder", async () => {
     const { ipc } = await remote({}, { sftp_remote_copy: () => null });
     await fireEvent.click(row("a.txt"));
     await key("c", { ctrlKey: true });
@@ -1175,7 +1175,7 @@ describe("FilePane: kes / kopyala / yapıştır", () => {
     transfers.splice(0);
   });
 
-  it("FTP'de Ctrl+C kopyalamaz", async () => {
+  it("Ctrl+C does not copy on FTP", async () => {
     const ipc = mockApi({ ftp_home: () => "/home/u", ftp_list: lister(tree) });
     render(FilePane, { side: "remote", connId: "c1", protocol: "ftp" });
     await flush();
@@ -1186,7 +1186,7 @@ describe("FilePane: kes / kopyala / yapıştır", () => {
     expect(ipc.calls.map((c) => c.cmd).filter((c) => c !== "ftp_list" && c !== "ftp_home")).toEqual([]);
   });
 
-  it("yerel: Ctrl+C / Ctrl+V fs_copy ile kopyalar, Ctrl+X / Ctrl+V fs_rename ile taşır", async () => {
+  it("local: Ctrl+C / Ctrl+V copies with fs_copy, Ctrl+X / Ctrl+V moves with fs_rename", async () => {
     const local: Record<string, FileEntry[]> = {
       "/h": [ent("/h", "d", "dir"), ent("/h", "x.txt", "file")],
       "/h/d": [],
@@ -1207,8 +1207,8 @@ describe("FilePane: kes / kopyala / yapıştır", () => {
     await flush();
     await key("v", { ctrlKey: true });
     await flush();
-    expect(toastMessages()).toEqual(["Klasör kendi içine taşınamaz."]);
-    await fireEvent.click(screen.getByRole("button", { name: "Yukarı" }));
+    expect(toastMessages()).toEqual(["A folder can't be moved into itself."]);
+    await fireEvent.click(screen.getByRole("button", { name: "Up" }));
     await flush();
     await fireEvent.click(row("x.txt"));
     await key("x", { ctrlKey: true });
@@ -1219,7 +1219,7 @@ describe("FilePane: kes / kopyala / yapıştır", () => {
     expect(ipc.argsOf("fs_rename")).toEqual([{ from: "/h/x.txt", to: "/h/d/x.txt" }]);
   });
 
-  it("yerel panelde de klasöre sürükleyip bırakmak taşır", async () => {
+  it("dragging onto a folder moves in the local pane too", async () => {
     const local: Record<string, FileEntry[]> = { "/h": [ent("/h", "d", "dir"), ent("/h", "x.txt", "file")], "/h/d": [] };
     const ipc = mockApi({ fs_home: () => "/h", fs_list: lister(local), fs_rename: () => {} });
     render(FilePane, { side: "local", connId: "c1" });
@@ -1233,41 +1233,41 @@ describe("FilePane: kes / kopyala / yapıştır", () => {
   });
 });
 
-describe("FilePane: imleç sıkıştırma, dar hata sütunu ve gizli dosya eşitlemesi", () => {
-  it("süzgeç listeyi daraltınca cursor ve aria-activedescendant güncellenir; boşalınca kalkar", async () => {
+describe("FilePane: cursor clamping, narrow error column and hidden file sync", () => {
+  it("when the filter narrows the list, cursor and aria-activedescendant update; cleared when empty", async () => {
     await remote();
     await fireEvent.click(row("b.log"));
     expect(grid().getAttribute("aria-activedescendant")).toMatch(/-r3$/);
 
-    const filterBox = screen.getByRole("textbox", { name: "Dosya adına göre süz" });
+    const filterBox = screen.getByRole("textbox", { name: "Filter by file name" });
     await fireEvent.input(filterBox, { target: { value: "a.txt" } });
     await flush();
     expect(grid().getAttribute("aria-activedescendant")).toMatch(/-r0$/);
 
-    await fireEvent.input(filterBox, { target: { value: "yok-boyle-dosya" } });
+    await fireEvent.input(filterBox, { target: { value: "no-such-file" } });
     await flush();
     expect(grid().hasAttribute("aria-activedescendant")).toBe(false);
   });
 
-  it("compact kipinde satır içi hata hücresi colspan=2 kullanır", async () => {
+  it("in compact mode the inline error cell uses colspan=2", async () => {
     let fail = false;
     await remote(
       { compact: true },
       {
         sftp_list: (a) => {
-          if (fail) throw "yenileme hatası";
+          if (fail) throw "refresh error";
           return structuredClone(tree[String(a.path)] ?? []);
         },
       },
     );
     fail = true;
-    await fireEvent.click(screen.getByRole("button", { name: "Yenile" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
     await flush();
-    const cell = screen.getByText("yenileme hatası").closest("td")!;
+    const cell = screen.getByText("refresh error").closest("td")!;
     expect(cell.getAttribute("colspan")).toBe("2");
   });
 
-  it("çift panelde gizli dosya ayarı bir panelde değişince diğeri de hemen güncellenir", async () => {
+  it("in the dual view, changing the hidden files setting in one pane updates the other at once", async () => {
     localStorage.clear();
     mockApi({
       fs_home: () => "/home/u",
@@ -1278,7 +1278,7 @@ describe("FilePane: imleç sıkıştırma, dar hata sütunu ve gizli dosya eşit
     render(FilePane, { side: "local", connId: "c1" });
     render(FilePane, { side: "remote", connId: "c1" });
     await flush();
-    const buttons = screen.getAllByRole("button", { name: "Gizli dosyaları göster" });
+    const buttons = screen.getAllByRole("button", { name: "Show hidden files" });
     expect(buttons.map((b) => b.getAttribute("aria-pressed"))).toEqual(["false", "false"]);
 
     await fireEvent.click(buttons[0]);
@@ -1287,35 +1287,35 @@ describe("FilePane: imleç sıkıştırma, dar hata sütunu ve gizli dosya eşit
     expect(screen.getAllByText(".bashrc")).toHaveLength(2);
   });
 
-  it("breadcrumb parçalarına tıklayınca üst dizine gider; Ctrl+L metin kutusunu açar ve blur eski yolu geri yükler", async () => {
+  it("clicking breadcrumb parts goes up; Ctrl+L opens the text box and blur restores the old path", async () => {
     await remote();
-    const nav = screen.getByRole("navigation", { name: "Klasör yolu" });
+    const nav = screen.getByRole("navigation", { name: "Path breadcrumbs" });
     expect(
       within(nav)
         .getAllByRole("button")
         .map((b) => b.textContent?.trim())
         .filter(Boolean),
     ).toEqual(["/", "home", "u"]);
-    expect(within(nav).getByRole("button", { name: "Yolu düzenle" })).toBeTruthy();
+    expect(within(nav).getByRole("button", { name: "Edit path" })).toBeTruthy();
 
     await fireEvent.click(within(nav).getByRole("button", { name: "home" }));
     await flush();
     expect(pathBox().value).toBe("/home");
     expect(names()).toEqual(["u"]);
 
-    // Ctrl+L ile ham yol düzenleme modu açılır
-    await fireEvent.keyDown(screen.getByRole("region", { name: "Uzak dosyalar" }), { key: "l", code: "KeyL", ctrlKey: true });
+    // Ctrl+L opens raw path editing mode
+    await fireEvent.keyDown(screen.getByRole("region", { name: "Remote files" }), { key: "l", code: "KeyL", ctrlKey: true });
     await flush();
-    expect(screen.queryByRole("navigation", { name: "Klasör yolu" })).toBeNull();
+    expect(screen.queryByRole("navigation", { name: "Path breadcrumbs" })).toBeNull();
     const box = pathBox();
     await fireEvent.input(box, { target: { value: "/edited-not-submitted" } });
     await fireEvent.blur(box);
     await flush();
     expect(pathBox().value).toBe("/home");
-    expect(screen.getByRole("navigation", { name: "Klasör yolu" })).toBeTruthy();
+    expect(screen.getByRole("navigation", { name: "Path breadcrumbs" })).toBeTruthy();
   });
 
-  it("Yeni dosya eylemi sftp_write_text ile boş dosya oluşturur ve listeyi yeniler", async () => {
+  it("the New file action creates an empty file with sftp_write_text and refreshes the list", async () => {
     const { ipc } = await remote(
       {},
       {
@@ -1324,22 +1324,22 @@ describe("FilePane: imleç sıkıştırma, dar hata sütunu ve gizli dosya eşit
         },
       },
     );
-    await fireEvent.click(screen.getByRole("button", { name: "Yeni dosya" }));
-    expect(modal("Yeni dosya")).toBeTruthy();
-    await fireEvent.input(screen.getByRole("textbox", { name: "Ad" }), { target: { value: "notes.txt" } });
-    await fireEvent.click(screen.getByRole("button", { name: "Oluştur" }));
+    await fireEvent.click(screen.getByRole("button", { name: "New file" }));
+    expect(modal("New file")).toBeTruthy();
+    await fireEvent.input(screen.getByRole("textbox", { name: "Name" }), { target: { value: "notes.txt" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Create" }));
     await flush();
     expect(ipc.argsOf("sftp_write_text")).toEqual([{ connId: "c1", path: "/home/u/notes.txt", content: "" }]);
     expect(selectedNames()).toEqual(["notes.txt"]);
   });
 
-  it("süzgeç temizle (×) düğmesi ve Escape tuşu süzgeci temizler", async () => {
+  it("the clear filter (×) button and Escape clear the filter", async () => {
     await remote();
-    const box = screen.getByRole("textbox", { name: "Dosya adına göre süz" }) as HTMLInputElement;
-    expect(screen.queryByRole("button", { name: "Filtreyi temizle" })).toBeNull();
+    const box = screen.getByRole("textbox", { name: "Filter by file name" }) as HTMLInputElement;
+    expect(screen.queryByRole("button", { name: "Clear filter" })).toBeNull();
     await fireEvent.input(box, { target: { value: "log" } });
     expect(names()).toEqual(["b.log"]);
-    await fireEvent.click(screen.getByRole("button", { name: "Filtreyi temizle" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Clear filter" }));
     expect(box.value).toBe("");
     expect(names()).toEqual(["docs", "src", "a.txt", "b.log", "link"]);
 
@@ -1350,10 +1350,10 @@ describe("FilePane: imleç sıkıştırma, dar hata sütunu ve gizli dosya eşit
     expect(names()).toEqual(["docs", "src", "a.txt", "b.log", "link"]);
   });
 
-  it("durum çubuğu seçili dosyaların toplam boyutunu gösterir", async () => {
+  it("the status bar shows the total size of selected files", async () => {
     await remote();
     await fireEvent.click(row("a.txt"));
     await fireEvent.click(row("b.log"), { ctrlKey: true });
-    expect(status()).toBe("5 öğe · 2 seçili · 400 B");
+    expect(status()).toBe("5 items · 2 selected · 400 B");
   });
 });

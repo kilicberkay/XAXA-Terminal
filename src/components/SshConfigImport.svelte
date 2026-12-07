@@ -22,7 +22,7 @@
     exists: boolean;
     username: string;
     error: string | null;
-    /** Bu içe aktarımda kaydedilen profilin kimliği (ProxyJump bağlamak için) */
+    /** ID of the profile saved in this import (for linking ProxyJump) */
     id: string | null;
   }
 
@@ -37,7 +37,7 @@
   let busy = $state(false);
   let chosenFile = $state<string | null>(null);
   let mobaMasterPassword = $state("");
-  // Bir dosya ya da kayıt defteri gerçekten okundu: boş sonuç ilk durumdan ayrı bir iletiyle gösterilir
+  // A file or the registry was actually read: an empty result gets a message distinct from the initial state
   let scanned = $state(false);
 
   const selectedCount = $derived(rows.filter((r) => r.checked).length);
@@ -97,9 +97,9 @@
     }
   }
 
-  // ---- ProxyJump: aynı içe aktarımdaki takma ada ya da kayıtlı profile (ad/sunucu) bağlanır ----
+  // ---- ProxyJump: links to an alias in the same import or a saved profile (name/host) ----
   let known = $state.raw<Profile[]>([]);
-  /** İlk atlamanın sunucu kısmı (`user@` ve `:port` atılır); çoklu atlamada yalnız ilki kullanılır */
+  /** Host part of the first hop (`user@` and `:port` dropped); with multiple hops only the first is used */
   const firstHop = (pj: string): string => pj.split(",")[0].trim().replace(/^[^@]*@/, "").replace(/:\d+$/, "");
 
   function jumpTarget(r: Row): { row?: Row; profile?: Profile } | null {
@@ -172,7 +172,7 @@
         hosts = await api.importFilezilla(filePath ?? chosenFile);
       } else if (expectedSource === "mobaxterm") {
         const target = filePath ?? chosenFile;
-        // Dosya seçilmediyse MobaXterm.ini / kayıt defteri yalnız Windows'ta otomatik okunur
+        // Without a chosen file, MobaXterm.ini / the registry is read automatically only on Windows
         if (!target && !isWindows) return;
         const master = mobaMasterPassword;
         hosts = await api.importMobaxterm(target, master || null);
@@ -228,13 +228,13 @@
     }
     const missing = sel.filter((r) => r.error).length;
     if (missing) {
-      // Süzgeçle gizlenmiş hatalı satır varsa süzgeç temizlenir: hata görünmeden içe aktarma sessizce durmasın
+      // If a failing row is hidden by the filter, clear the filter so the import does not stop silently with an unseen error
       if (sel.some((r) => r.error && !filteredRows.includes(r))) query = "";
       toast(t("sshImport.usernameMissing", { count: missing }), "error");
       return;
     }
     busy = true;
-    // Atlama sunucusu, onu kullanan satırdan önce kaydedilir (jumpProfileId kayıtlı profil ister)
+    // A jump host is saved before the rows that use it (jumpProfileId needs a saved profile)
     const order: Row[] = [];
     let pending = sel;
     while (pending.length) {
@@ -270,7 +270,7 @@
         continue;
       }
       ok++;
-      // Profil kaydedildi: parola kaydı başarısız olsa da tekrar denemede kopya oluşmasın
+      // The profile was saved: even if saving the password failed, a retry must not create a duplicate
       r.checked = false;
       r.exists = true;
       r.id = saved?.id ?? null;
@@ -301,7 +301,7 @@
 
 <Modal bind:open title={t("sshImport.title")} width="max-w-3xl">
   <div class="mb-4 flex flex-wrap items-center justify-between gap-2 border-b border-line pb-3">
-    <!-- Sekmeler arasında ok tuşlarıyla gezilir (dolaşan tabindex) -->
+    <!-- Arrow keys move between tabs (roving tabindex) -->
     <div
       class="inline-flex overflow-hidden rounded-lg border border-line bg-wash p-0.5"
       role="tablist"

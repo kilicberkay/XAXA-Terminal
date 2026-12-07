@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Kullanıcı modunda geçici OpenSSH sunucusu (root gerekmez). Kullanım:
-#   sshd.sh start <dizin> [port] [sftp-server|internal-sftp]   -> <dizin>/env dosyasına bağlantı bilgisi yazar
+# Temporary user-mode OpenSSH server (no root needed). Usage:
+#   sshd.sh start <dir> [port] [sftp-server|internal-sftp]   -> writes connection info to <dir>/env
 #   sshd.sh stop  <dizin>
-# Yalnız 127.0.0.1'i dinler; yalnız <dizin>/client_key ile anahtar doğrulaması kabul eder.
+# Listens on 127.0.0.1 only; accepts only key authentication with <dir>/client_key.
 set -euo pipefail
 cmd=${1:?start|stop}; dir=${2:?dizin}
 mkdir -p "$dir"; dir=$(cd "$dir" && pwd)
@@ -36,7 +36,7 @@ XAXA_BENCH_SSH=127.0.0.1:$port
 XAXA_BENCH_USER=$(id -un)
 XAXA_BENCH_KEY=$dir/client_key
 EOF
-  echo "sshd hazır: 127.0.0.1:$port ($subsys)";;
+  echo "sshd ready: 127.0.0.1:$port ($subsys)";;
 stop)
   [ -f "$dir/sshd.bgpid" ] && kill "$(cat "$dir/sshd.bgpid")" 2>/dev/null || true
   rm -f "$dir/sshd.bgpid";;

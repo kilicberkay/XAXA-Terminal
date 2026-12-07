@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""russh Config A/B (WINDOW/MAXPKT/CHANBUF) toplu aktarımda, doğrudan ve ProxyJump. Dönüşümlü koşar.
-Kullanım: cfg_ab.py <sshd-dizini> <port> <payload> <russh-bench> <çıktı.json> [tekrar] [direct|jump]
+"""russh Config A/B (WINDOW/MAXPKT/CHANBUF) on bulk transfer, direct and ProxyJump. Runs interleaved.
+Usage: cfg_ab.py <sshd-dir> <port> <payload> <russh-bench> <out.json> [reps] [direct|jump]
 """
 import json, os, statistics, subprocess, sys
 d, port, payload, rb, out = sys.argv[1:6]
@@ -17,7 +17,7 @@ VARIANTS = {
     "patch03-2(outer maxpkt256K)": {"JUMP_MAXPKT": str(256 * 1024)},
     "outer maxpkt65535": {"JUMP_MAXPKT": "65535"},
 }
-only = os.environ.get("VARIANTS")  # virgülle ayrılmış alt küme
+only = os.environ.get("VARIANTS")  # comma-separated subset
 if only:
     VARIANTS = {k: v for k, v in VARIANTS.items() if k in only.split(",")}
 def run(env, jump):

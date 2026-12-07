@@ -1,4 +1,4 @@
-//! SSH anahtar çifti üretimi (Ed25519) ve uzak sunucuya açık anahtar kurulumu (`ssh-copy-id`).
+//! SSH key pair generation (Ed25519) and installing the public key on a remote server (`ssh-copy-id`).
 use std::fs::{self, OpenOptions};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -30,7 +30,7 @@ pub struct GeneratedKey {
     pub fingerprint: String,
 }
 
-/// İşletim sistemi CSPRNG'si (`getrandom`). Hata panik yerine döndürülür (sürümde `panic = "abort"`).
+/// OS CSPRNG (`getrandom`). Errors are returned instead of panicking (release uses `panic = "abort"`).
 struct OsRng;
 
 impl TryRng for OsRng {
@@ -55,7 +55,7 @@ impl TryRng for OsRng {
 
 impl TryCryptoRng for OsRng {}
 
-/// Anahtar dosya adı doğrulaması: 1..=64 karakter, yalnızca `[A-Za-z0-9._-]`, `..` ve baştaki `.` yasak.
+/// Key file name validation: 1..=64 characters, only `[A-Za-z0-9._-]`, `..` and a leading `.` are forbidden.
 pub(crate) fn valid_key_name(name: &str) -> bool {
     !name.is_empty()
         && name.len() <= 64
@@ -66,7 +66,7 @@ pub(crate) fn valid_key_name(name: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
 }
 
-/// POSIX kabuğu için güvenli tek tırnak kaçışı: `'` → `'\''`.
+/// Safe single-quote escaping for a POSIX shell: `'` → `'\''`.
 pub(crate) fn shell_quote(s: &str) -> String {
     let mut out = String::with_capacity(s.len() + 2);
     out.push('\'');
@@ -96,8 +96,8 @@ fn expand_tilde(path: &str) -> PathBuf {
     PathBuf::from(path)
 }
 
-/// Yoksa doğrudan 0700 ile oluşturur (umask ile geniş açılıp sonra daraltılma arası pencere olmaz).
-/// Var olan klasörün izinlerine dokunulmaz: kullanıcının bilinçli ayarı olabilir.
+/// If missing, creates it directly with 0700 (no window between a wide umask creation and narrowing it later).
+/// Permissions of an existing directory are left alone: they may be the user's deliberate setting.
 fn ensure_ssh_dir(dir: &Path) -> CmdResult<()> {
     let mut builder = fs::DirBuilder::new();
     builder.recursive(true);
@@ -133,7 +133,7 @@ pub async fn ssh_keygen(
     name: String,
     passphrase: Option<String>,
 ) -> CmdResult<GeneratedKey> {
-    // Erken dönüşlerde de bellekte açık kalmasın
+    // Do not leave it in memory on early returns either
     let passphrase = passphrase.map(Zeroizing::new);
     let name = name.trim().to_string();
     if !valid_key_name(&name) {
@@ -223,7 +223,7 @@ fn read_and_validate_pub_key(path: &Path) -> CmdResult<String> {
         .map(str::trim)
         .find(|l| !l.is_empty())
         .ok_or_else(|| "err.keygen.invalidPubKey".to_string())?;
-    // Yalnız ayrıştırılabilen OpenSSH açık anahtarı uzak authorized_keys'e eklenir
+    // Only a parseable OpenSSH public key is appended to the remote authorized_keys
     if line.contains(['\r', '\n', '\0']) || PublicKey::from_openssh(line).is_err() {
         return Err("err.keygen.invalidPubKey".into());
     }
@@ -237,7 +237,7 @@ pub async fn ssh_copy_id(
     pub_key_path: String,
 ) -> CmdResult<()> {
     let trimmed = pub_key_path.trim();
-    // UNC yolu Windows'ta dışarıya SMB bağlantısı (NTLM özeti sızıntısı) açar
+    // A UNC path on Windows opens an outbound SMB connection (NTLM hash leak)
     if trimmed.is_empty() || crate::profiles::is_unc_path(trimmed) {
         return Err("err.fs.invalidPath".into());
     }
@@ -268,7 +268,7 @@ pub async fn ssh_copy_id(
                     stderr.extend_from_slice(&data);
                 }
                 ChannelMsg::Failure => return Err("err.keygen.copyFailed".to_string()),
-                // exit-status çoğu sunucuda EOF'tan sonra gelir: kanal kapanana kadar okunur
+                // On most servers exit-status arrives after EOF: read until the channel closes
                 ChannelMsg::Close => break,
                 _ => {}
             }
@@ -343,10 +343,10 @@ mod tests {
         assert!(Path::new(&generated.private_path).is_file());
         assert!(Path::new(&generated.public_path).is_file());
 
-        // Üzerine yazma engellenmeli.
+        // Overwriting must be blocked.
         assert!(generate_ed25519_in(&ssh_dir, "test_key", None).is_err());
 
-        // Şifreli özel anahtar doğru parolayla çözülmeli.
+        // The encrypted private key must decrypt with the right passphrase.
         let pem = fs::read_to_string(&generated.private_path).unwrap();
         let loaded = PrivateKey::from_openssh(&pem).unwrap();
         assert!(loaded.is_encrypted());
@@ -356,7 +356,7 @@ mod tests {
             generated.public_key
         );
 
-        // read_and_validate_pub_key: geçerli .pub kabul edilir, özel anahtar ve bozuk önek reddedilir
+        // read_and_validate_pub_key: a valid .pub is accepted, a private key and a bad prefix are rejected
         let valid = read_and_validate_pub_key(Path::new(&generated.public_path)).unwrap();
         assert_eq!(valid, generated.public_key);
         assert!(read_and_validate_pub_key(Path::new(&generated.private_path)).is_err());
@@ -364,7 +364,7 @@ mod tests {
         let bad = dir.path().join("bad.pub");
         fs::write(&bad, "not-a-key AAAA\n").unwrap();
         assert!(read_and_validate_pub_key(&bad).is_err());
-        // Önek doğru ama anahtar gövdesi geçersiz
+        // Prefix is correct but the key body is invalid
         fs::write(&bad, "ssh-ed25519 AAAA; touch /tmp/x\n").unwrap();
         assert!(read_and_validate_pub_key(&bad).is_err());
 

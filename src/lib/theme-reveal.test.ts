@@ -11,7 +11,7 @@ function button(left = 100, top = 50, size = 20): HTMLElement {
   return b;
 }
 
-/** document.startViewTransition taklidi; ready/finished elle çözülür */
+/** Mock of document.startViewTransition; ready/finished are resolved by hand */
 function mockTransition() {
   const ready = deferred<void>();
   const finished = deferred<void>();
@@ -35,8 +35,8 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe("geri dönüş: tema anında değişir", () => {
-  it("View Transitions API yoksa (jsdom)", () => {
+describe("fallback: the theme changes instantly", () => {
+  it("without the View Transitions API (jsdom)", () => {
     expect(typeof document.startViewTransition).not.toBe("function");
     const apply = vi.fn();
     reveal(apply, button());
@@ -45,9 +45,9 @@ describe("geri dönüş: tema anında değişir", () => {
   });
 
   it.each([
-    ["köken yok", () => undefined],
-    ["köken null", () => null],
-    ["köken Element değil", () => ({}) as Element],
+    ["no origin", () => undefined],
+    ["null origin", () => null],
+    ["origin is not an Element", () => ({}) as Element],
   ])("%s", (_, origin) => {
     const t = mockTransition();
     const apply = vi.fn();
@@ -56,7 +56,7 @@ describe("geri dönüş: tema anında değişir", () => {
     expect(t.start).not.toHaveBeenCalled();
   });
 
-  it("hareket azaltılmışsa", () => {
+  it("with reduced motion", () => {
     media.set(REDUCED, true);
     const t = mockTransition();
     const apply = vi.fn();
@@ -65,7 +65,7 @@ describe("geri dönüş: tema anında değişir", () => {
     expect(t.start).not.toHaveBeenCalled();
   });
 
-  it("belge gizliyse", () => {
+  it("when the document is hidden", () => {
     const t = mockTransition();
     const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
     const apply = vi.fn();
@@ -75,7 +75,7 @@ describe("geri dönüş: tema anında değişir", () => {
     hidden.mockRestore();
   });
 
-  it("startViewTransition fırlatırsa sınıf kaldırılır ve tema yine uygulanır", () => {
+  it("if startViewTransition throws, the class is removed and the theme still applies", () => {
     Object.assign(document, {
       startViewTransition: () => {
         throw new Error("InvalidStateError");
@@ -88,14 +88,14 @@ describe("geri dönüş: tema anında değişir", () => {
   });
 });
 
-describe("dalgalı geçiş", () => {
+describe("wavy transition", () => {
   const parse = (clip: string) =>
     clip
       .replace(/^polygon\(|\)$/g, "")
       .split(", ")
       .map((p) => p.split(" ").map((v) => parseFloat(v)));
 
-  it("düğmenin ortasından çıkar, ekranı tamamen kaplar ve bitince sınıfı kaldırır", async () => {
+  it("starts from the button center, covers the whole screen and removes the class when done", async () => {
     const t = mockTransition();
     const apply = vi.fn();
     const [x, y] = [110, 60]; // 100+20/2, 50+20/2
@@ -115,16 +115,16 @@ describe("dalgalı geçiş", () => {
       expect(poly).toHaveLength(144);
       for (const pt of poly) expect(pt.every(Number.isFinite)).toBe(true);
     }
-    // ilk kare: yarıçap 0 → tüm köşeler merkezde
+    // first frame: radius 0 → all vertices at the center
     for (const [px, py] of polys[0]) {
       expect(px).toBeCloseTo(x, 1);
       expect(py).toBeCloseTo(y, 1);
     }
-    // son kare: dalga çukuru bile en uzak köşeyi geçer
+    // last frame: even the wave trough passes the farthest corner
     const cover = Math.hypot(Math.max(x, innerWidth - x), Math.max(y, innerHeight - y));
     const minR = Math.min(...polys[48].map(([px, py]) => Math.hypot(px - x, py - y)));
     expect(minR).toBeGreaterThan(cover);
-    // yarıçap yavaş başlar, hızlanır, yumuşak durur (monoton artar)
+    // radius starts slow, speeds up, eases to a stop (monotonically increasing)
     const meanR = polys.map((p) => p.reduce((s, [px, py]) => s + Math.hypot(px - x, py - y), 0) / p.length);
     for (let i = 1; i < meanR.length; i++) expect(meanR[i]).toBeGreaterThanOrEqual(meanR[i - 1]);
     expect(meanR[1] - meanR[0]).toBeLessThan(meanR[25] - meanR[24]);
@@ -135,7 +135,7 @@ describe("dalgalı geçiş", () => {
     expect(root.classList.contains("theme-reveal")).toBe(false);
   });
 
-  it("geçiş atlanırsa (ready/finished reddedilir) hata yutulur ve sınıf kaldırılır", async () => {
+  it("if the transition is skipped (ready/finished rejected) the error is swallowed and the class removed", async () => {
     const t = mockTransition();
     reveal(vi.fn(), button());
     t.ready.reject(new Error("skipped"));
@@ -145,7 +145,7 @@ describe("dalgalı geçiş", () => {
     expect(root.classList.contains("theme-reveal")).toBe(false);
   });
 
-  it("hızlı ardışık geçişte önceki geçişin finished olayı yenisinin theme-reveal sınıfını kaldırmaz", async () => {
+  it("in rapid successive transitions the previous finished event does not remove the new theme-reveal class", async () => {
     const r1 = deferred<void>();
     const f1 = deferred<void>();
     const r2 = deferred<void>();

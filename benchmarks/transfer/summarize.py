@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""jsonl ölçümlerini (tool, case, dir) başına özetler: medyan/min/max/stdev süre, medyan MiB/s ve CPU.
-Kullanım: summarize.py a.jsonl [b.jsonl ...] [--csv out.csv]
-OpenSSH kayıtlarında `secs_net` (bağlantı süresi çıkarılmış) varsa o kullanılır ve sütun 'net' diye işaretlenir.
+"""Summarizes jsonl measurements per (tool, case, dir): median/min/max/stdev time, median MiB/s and CPU.
+Usage: summarize.py a.jsonl [b.jsonl ...] [--csv out.csv]
+If OpenSSH records have `secs_net` (connection time subtracted), it is used and the column is marked 'net'.
 """
 import json, statistics as st, sys
 

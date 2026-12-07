@@ -28,7 +28,7 @@
     onclose,
   }: {
     profile: Profile | null;
-    /** Yeni oturum için ön doldurma (ör. hızlı bağlantı) */
+    /** Prefill for a new session (e.g. quick connect) */
     draft?: Partial<Profile>;
     onsaved?: (p: Profile) => void;
     onclose: () => void;
@@ -40,7 +40,7 @@
   let busy = $state(false);
   let tried = $state(false);
 
-  /** Formdaki tünel satırı: portlar düzenlenirken metin olarak tutulur */
+  /** Tunnel row in the form: ports are kept as text while editing */
   interface TunnelRow {
     kind: ForwardKind;
     bindHost: string;
@@ -81,14 +81,14 @@
     proxyHost: src?.proxy?.host ?? "",
     proxyPort: (src?.proxy?.port ?? null) as number | null,
     proxyUsername: src?.proxy?.username ?? "",
-    /** "" = atlama yok */
+    /** "" = no jump host */
     jump: src?.jumpProfileId ?? "",
-    /** "" = renk yok */
+    /** "" = no color */
     color: (src?.color ?? "") as ProfileColor | "",
     favorite: src?.favorite ?? false,
     startupCommand: src?.startupCommand ?? "",
     forwardAgent: src?.forwardAgent ?? false,
-    // type="number" bağlaması number | null üretir; metin tutulursa .trim() çöker
+    // type="number" binding yields number | null; keeping it as text would crash .trim()
     keepaliveSecs: (src?.keepaliveSecs ?? null) as number | null,
     compression: src?.compression ?? false,
     tunnels: (src?.tunnels ?? []).map(
@@ -153,7 +153,7 @@
     !parsePort(r.bindPort) ||
     (r.kind !== "dynamic" && (!r.destHost.trim() || !parsePort(r.destPort)));
 
-  // ---- Anahtar üretici ----
+  // ---- Key generator ----
   let keygenOpen = $state(false);
   let keyName = $state("id_xaxa_ed25519");
   let keyPass = $state("");
@@ -198,7 +198,7 @@
     { value: "agent", key: "profile.authAgent" },
   ];
 
-  // Çoklu atlama (Multi-Hop ProxyJump): döngü oluşturacak profiller elenir
+  // Multi-hop (ProxyJump): profiles that would create a cycle are filtered out
   const createsJumpCycle = (candidateId: string): boolean => {
     if (!f.id) return false;
     let cur: string | null = candidateId;
@@ -218,7 +218,7 @@
   );
   const secretLabel = $derived(t(isSsh && f.auth === "key" ? "profile.passphrase" : "profile.password"));
 
-  // Backend kurallarının aynısı; son kontrol yine sunucu tarafında
+  // Same rules as the backend; the final check is still server-side
   const errors = $derived({
     name: !f.name.trim() ? t("profile.nameRequired") : f.name.trim().length > 100 ? t("profile.nameTooLong", { max: 100 }) : "",
     host: !f.host.trim() ? t("profile.hostRequired") : /\s/.test(f.host.trim()) ? t("profile.hostSpaces") : "",
@@ -310,7 +310,7 @@
     tried = true;
     saveError = null;
     if (errors.proxyHost || errors.proxyPort || errors.keepaliveSecs || errors.startupCommand || errors.tunnels) {
-      moreOpen = true; // hata kapalı bölümde kalmasın
+      moreOpen = true; // do not leave the error inside a collapsed section
     }
     if (Object.values(errors).some(Boolean)) {
       requestAnimationFrame(() => {
@@ -358,7 +358,7 @@
             }))
           : [],
       });
-      f.id = saved.id; // gizli bilgi kaydı başarısız olursa tekrar denemede kopya oluşmasın
+      f.id = saved.id; // if saving the secret fails, a retry must not create a duplicate
       if (saveSecret && secret && canSaveSecret) await api.secretSet(saved.id, secret);
       secret = "";
       confirmDiscard = false;
@@ -655,7 +655,7 @@
       <div class="space-y-4 border-t border-line p-3">
         <div>
           <span class="label" id="pf-color">{t("profile.color")}</span>
-          <!-- Radyo grubu: ok tuşlarıyla seçilir, yalnız seçili renk sekme sırasındadır -->
+          <!-- Radio group: arrow keys select; only the selected color is in the tab order -->
           <div
             class="flex flex-wrap items-center gap-2"
             role="radiogroup"

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Kullanıcı modunda geçici OpenSSH sunucusu (root gerekmez). Kullanım: sshd-up.sh <dizin> [port]
-# Çıktı: <dizin>/client_key (sahte ed25519), <dizin>/sshd.pid, <dizin>/known_hosts, <dizin>/ssh_config
+# Temporary user-mode OpenSSH server (no root needed). Usage: sshd-up.sh <dir> [port]
+# Output: <dir>/client_key (fake ed25519), <dir>/sshd.pid, <dir>/known_hosts, <dir>/ssh_config
 set -euo pipefail
 D=$(realpath -m "${1:?dizin}"); PORT=${2:-22022}
 mkdir -p "$D"; chmod 700 "$D"
@@ -37,5 +37,5 @@ Host bench
 CFG
 [ -f "$D/sshd.pid" ] && kill "$(cat "$D/sshd.pid")" 2>/dev/null || true
 /usr/bin/sshd -D -f "$D/sshd_config" -E "$D/sshd.log" & 
-for _ in $(seq 50); do ssh -F "$D/ssh_config" -o BatchMode=yes bench true 2>/dev/null && { echo "sshd hazır: 127.0.0.1:$PORT"; exit 0; }; sleep 0.1; done
-echo "sshd başlamadı; bkz. $D/sshd.log" >&2; exit 1
+for _ in $(seq 50); do ssh -F "$D/ssh_config" -o BatchMode=yes bench true 2>/dev/null && { echo "sshd ready: 127.0.0.1:$PORT"; exit 0; }; sleep 0.1; done
+echo "sshd did not start; see $D/sshd.log" >&2; exit 1

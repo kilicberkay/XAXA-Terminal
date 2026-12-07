@@ -1,7 +1,7 @@
-// Yerel kabukta büyük çıktı: Enter'dan xterm ayrıştırıcısının sondaki BEL'e ulaşmasına kadar geçen süre.
-// Bitiş işareti: bellStyle=visual iken xterm onBell -> bölmeye "ring-2" sınıfı (TerminalPane.svelte onBell).
-// Ayrıca: kabuğun kendi `time` ölçümü (üretici süresi), kanal fetch sayısı (>=1 KiB mesajlar), RSS tepe değerleri.
-// Kullanım: node benchmarks/terminal/flood.mjs [tekrar] ['komut' ...]   (ör. flood.mjs 3 'seq 1 2000000')
+// Large output in a local shell: time from Enter until the xterm parser reaches the trailing BEL.
+// End marker: with bellStyle=visual, xterm onBell -> the "ring-2" class on the pane (TerminalPane.svelte onBell).
+// Also: the shell's own `time` measurement (producer time), channel fetch count (messages >= 1 KiB), RSS peaks.
+// Usage: node benchmarks/terminal/flood.mjs [reps] ['command' ...]   (e.g. flood.mjs 3 'seq 1 2000000')
 import { readFileSync, readdirSync, writeFileSync, mkdirSync } from "node:fs";
 import { h, start, stop, firstRun, APP } from "./lib.mjs";
 
@@ -49,16 +49,16 @@ try {
   );
   await firstRun(d);
   console.error("bellStyle:", await d.executeScript("return JSON.parse(localStorage.getItem('xaxa.settings')||'{}').bellStyle"));
-  await h.click(d, h.label("Yeni yerel terminal"));
+  await h.click(d, h.label("New local terminal"));
   await h.typeInTerminal(d, "PS1='$ '; export PS1\n");
   await h.sleep(1000);
   const renderer = await d.executeScript("return document.querySelectorAll('.xterm canvas').length > 1 ? 'webgl' : 'dom'");
   for (let i = 0; i < reps; i++) {
     for (const cmd of cmds) {
-      // Sayfa içi ölçüm: Enter keydown -> ring-2 sınıfı; kanal fetch'leri PerformanceObserver ile sayılır.
+      // In-page measurement: Enter keydown -> ring-2 class; channel fetches are counted with a PerformanceObserver.
       await d.executeScript(`
         window.__b = { t0: 0, t1: 0, fetches: 0, fetchBytes: 0, discards: 0 };
-        // xterm WriteBuffer >50 MB bekleyen veride write() fırlatır ("write data discarded"): Channel bunu yakalayıp yeniden fırlatır.
+        // xterm WriteBuffer throws from write() with >50 MB pending ("write data discarded"): Channel catches and rethrows it.
         if (!window.__berr) { window.__berr = 1; window.addEventListener('error', (e) => { if (/discarded/.test(String(e.message))) window.__b.discards++; }); }
         const host = document.querySelector('.xterm').parentElement;
         window.__bmo?.disconnect();
@@ -75,14 +75,14 @@ try {
         for (const [k, v] of Object.entries(rssByComm(rootPid))) peak[k] = Math.max(peak[k] ?? 0, v);
       }, 200);
       const before = rssByComm(rootPid);
-      // Komut yazılır, Enter ayrı gönderilir; t0 Enter'dan hemen önce (WebDriver gidiş-dönüşü ~ms, ölçüme dahil).
-      // BENCH_BG=1: komut 2 sn bekleyip başlar; bu sürede yeni sekme açılır, ölçülen bölme arka planda kalır.
+      // The command is typed and Enter is sent separately; t0 is right before Enter (WebDriver round trip ~ms, included).
+      // BENCH_BG=1: the command waits 2 s before starting; a new tab opens meanwhile, so the measured pane stays in the background.
       await h.typeInTerminal(d, `clear; ${bg ? "sleep 2; " : ""}time ${cmd} ; printf '\\a'`);
       await d.executeScript("window.__b.t0 = performance.now()");
       await h.typeInTerminal(d, "\n");
       if (bg) {
         await d.executeScript("window.__b.t0 += 2000");
-        await h.click(d, h.label("Yeni yerel terminal"));
+        await h.click(d, h.label("New local terminal"));
       }
       const tEnd = Date.now() + 900_000;
       let r;
@@ -93,7 +93,7 @@ try {
       }
       clearInterval(sampler);
       await h.sleep(500);
-      // Kabuğun time çıktısı (real) WebGL'de canvas'ta; aramayla bulunmaz, o yüzden ayrı dosyaya da yazılmaz.
+      // The shell's time output (real) is on the WebGL canvas; it cannot be found by search, so it is not written to a separate file either.
       const res = {
         label, app: APP, renderer, background: bg, cmd, rep: i,
         render_ms: r.t1 ? Math.round(r.t1 - r.t0) : null,
@@ -102,7 +102,7 @@ try {
       console.log(JSON.stringify(res));
       results.push(res);
       if (bg) {
-        const closers = await d.findElements(h.By.css('[aria-label^="Sekmeyi kapat"]'));
+        const closers = await d.findElements(h.By.css('[aria-label^="Close tab"]'));
         await closers.at(-1).click();
         await h.sleep(1000);
       }

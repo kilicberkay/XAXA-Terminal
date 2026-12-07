@@ -7,6 +7,6 @@ node_modules
 vite.config.js.timestamp-*
 vite.config.ts.timestamp-*
 
-# Claude Code yerel dosyaları
+# Claude Code local files
 .claude/worktrees/
 .claude/settings.local.json

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# XAXA arka uç aktarım ölçümü: derlenmiş lib test ikilisindeki e2e::bench::bench_transfer'i koşturur.
-# Kullanım: run-xaxa.sh <test ikilisi> <sshd/env> <veri> <iş klasörü> <case,case> <reps> <out.jsonl> [etiket] [port]
-# İkili: CARGO_TARGET_DIR=<hedef> cargo test --release --lib --no-run  (çıktıdaki "Executable" yolu)
-# Ekran: GTK için xvfb-run kullanılır (gerçek oturuma pencere açılmaz; zaten açılmaz).
+# XAXA backend transfer benchmark: runs e2e::bench::bench_transfer from the compiled lib test binary.
+# Usage: run-xaxa.sh <test binary> <sshd/env> <data> <work dir> <case,case> <reps> <out.jsonl> [label] [port]
+# Binary: CARGO_TARGET_DIR=<target> cargo test --release --lib --no-run  (the "Executable" path in the output)
+# Display: xvfb-run is used for GTK (no window opens on the real session).
 set -euo pipefail
 bin=${1:?}; envf=${2:?}; data=${3:?}; work=${4:?}; cases=${5:?}; reps=${6:?}; out=${7:?}
 label=${8:-xaxa}; port=${9:-}

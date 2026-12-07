@@ -1,4 +1,4 @@
-//! Port yönlendirme: yerel (-L), uzak/ters (-R) ve dinamik SOCKS5 (-D), SSH direct-tcpip ve tcpip-forward üzerinden.
+//! Port forwarding: local (-L), remote/reverse (-R) and dynamic SOCKS5 (-D), over SSH direct-tcpip and tcpip-forward.
 use std::collections::HashMap;
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
@@ -63,9 +63,9 @@ type RemoteTarget = (String, u16, tokio::sync::watch::Sender<bool>);
 #[derive(Default)]
 pub struct ForwardState {
     inner: Mutex<HashMap<String, Entry>>,
-    /// Uzak (-R) yönlendirme hedefleri: (conn_id, bind_host, bind_port) -> (dest_host, dest_port, cancel_tx).
+    /// Remote (-R) forwarding targets: (conn_id, bind_host, bind_port) -> (dest_host, dest_port, cancel_tx).
     remote_targets: Mutex<HashMap<RemoteKey, RemoteTarget>>,
-    /// Port 0 ile açılmakta olan -R istekleri: bekleyen sayı + bildirim (yarış önleme).
+    /// -R requests being opened with port 0: pending count + notification (race prevention).
     pending_remote: Mutex<HashMap<String, (usize, Arc<tokio::sync::Notify>)>>,
 }
 
@@ -109,7 +109,7 @@ impl Drop for PendingRemoteGuard<'_> {
 }
 
 impl ForwardState {
-    /// ssh.rs `server_channel_open_forwarded_tcpip` tarafından çağrılır: uzak bağlantı için yerel hedefi bulur.
+    /// Called by ssh.rs `server_channel_open_forwarded_tcpip`: finds the local target for a remote connection.
     pub(crate) fn lookup_remote(
         &self,
         conn_id: &str,
@@ -124,8 +124,8 @@ impl ForwardState {
         )) {
             return (!*cancel.borrow()).then(|| (host.clone(), *port, cancel.subscribe()));
         }
-        // Adres yazımı uyuşmazsa (ör. "" / "0.0.0.0") yalnızca port tek bir yönlendirmeye aitse eşleşir;
-        // aynı porta farklı adreslerde iki -R varsa rastgele hedefe yönlendirilmez.
+        // If the address spelling differs (e.g. "" / "0.0.0.0") it matches only when the port belongs to a single forward;
+        // with two -R on the same port at different addresses, traffic is not routed to an arbitrary target.
         let mut same_port = targets
             .iter()
             .filter(|((cid, _, port), _)| cid == conn_id && *port == connected_port);
@@ -137,7 +137,7 @@ impl ForwardState {
         }
     }
 
-    /// Port 0 ile açılmakta olan bir `-R` isteği tamamlanana kadar bekleyip hedefi arar.
+    /// Waits until a `-R` request being opened with port 0 completes, then looks up the target.
     pub(crate) async fn lookup_remote_wait(
         &self,
         conn_id: &str,
@@ -174,7 +174,7 @@ struct ForwardClosed<'a> {
     error: Option<String>,
 }
 
-/// ssh.rs bağlantı kapandığında çağırır: bu bağlantının tüm yönlendirmelerini durdurur.
+/// Called by ssh.rs when a connection closes: stops all forwards of that connection.
 pub fn drop_conn(app: &AppHandle, state: &ForwardState, conn_id: &str) {
     {
         let mut targets = state.remote_targets.lock().unwrap();
@@ -199,7 +199,7 @@ pub fn drop_conn(app: &AppHandle, state: &ForwardState, conn_id: &str) {
             match e.kind {
                 EntryKind::LocalTask(task) => {
                     task.abort();
-                    // Olay, dinleyici (port) gerçekten kapandıktan sonra yayılır.
+                    // The event is emitted after the listener (port) has actually closed.
                     tauri::async_runtime::spawn(async move {
                         let _ = task.await;
                         let error = Some("err.ssh.closed".into());
@@ -227,7 +227,7 @@ pub fn drop_conn(app: &AppHandle, state: &ForwardState, conn_id: &str) {
     }
 }
 
-/// Boş ve "localhost" 127.0.0.1 olur (güvenli varsayılan); IPv6 köşeli parantezle de yazılabilir (`[::1]`).
+/// Empty and "localhost" become 127.0.0.1 (safe default); IPv6 may also be written in brackets (`[::1]`).
 fn parse_bind_host(h: &str) -> Option<IpAddr> {
     match h.trim() {
         "" | "localhost" => Some(IpAddr::V4(Ipv4Addr::LOCALHOST)),
@@ -432,7 +432,7 @@ pub async fn forward_start(
             let (app, id) = (app.clone(), id.clone());
             tokio::spawn(async move {
                 let error = run_listener(listener, handle, dest).await;
-                // Kayıt hâlâ varsa (durdurulmadıysa) kapandığını bildir.
+                // If the entry still exists (not stopped), report that it closed.
                 if app
                     .state::<ForwardState>()
                     .inner
@@ -463,7 +463,7 @@ pub async fn forward_start(
             },
         );
     }
-    // bind sırasında SSH bağlantısı kapandıysa yönlendirmeyi temizle.
+    // If the SSH connection closed during bind, clean up the forward.
     if ssh_state.handle(&conn_id).is_err() || handle_check.is_closed() {
         let entry = fwd_state.inner.lock().unwrap().remove(&id);
         if let Some(Entry {
@@ -479,7 +479,7 @@ pub async fn forward_start(
     Ok(id)
 }
 
-/// Görev iptal edildiğinde JoinSet düşer ve tüm bağlantı görevleri de iptal olur.
+/// When the task is cancelled the JoinSet is dropped and all connection tasks are cancelled too.
 async fn run_listener(
     listener: TcpListener,
     handle: Arc<SshHandle>,
@@ -489,7 +489,7 @@ async fn run_listener(
     let sem = Arc::new(tokio::sync::Semaphore::new(MAX_FORWARD_CONNS));
     let mut conns = JoinSet::new();
     loop {
-        // Biten bağlantı görevleri her turda toplanır: yoğun trafikte JoinSet büyümesin.
+        // Finished connection tasks are reaped every round: keep the JoinSet from growing under heavy traffic.
         while conns.try_join_next().is_some() {}
         let Ok(permit) = sem.clone().acquire_owned().await else {
             return String::new();
@@ -513,7 +513,7 @@ async fn run_listener(
                         | io::ErrorKind::Interrupted
                         | io::ErrorKind::WouldBlock
                 ) => {}
-                // EMFILE/ENFILE gibi geçici dosya tanıtıcı hatalarında tüm yönlendirmeyi düşürmek yerine kısa bekle.
+                // On transient file descriptor errors such as EMFILE/ENFILE, wait briefly instead of dropping the whole forward.
                 Err(_) => {
                     tokio::time::sleep(std::time::Duration::from_millis(50)).await;
                 }
@@ -529,7 +529,7 @@ async fn open_direct(
     port: u16,
     peer: SocketAddr,
 ) -> io::Result<russh::ChannelStream<russh::client::Msg>> {
-    // Yanıt vermeyen hedef bağlantı iznini (MAX_FORWARD_CONNS) süresiz tutmasın.
+    // An unresponsive target must not hold a connection permit (MAX_FORWARD_CONNS) indefinitely.
     tokio::time::timeout(
         DIAL_TIMEOUT,
         handle.channel_open_direct_tcpip(
@@ -558,7 +558,7 @@ async fn serve_local(
         .map(|_| ())
 }
 
-// ---------- SOCKS5 (RFC 1928): yalnızca kimlik doğrulamasız CONNECT ----------
+// ---------- SOCKS5 (RFC 1928): unauthenticated CONNECT only ----------
 
 const SOCKS_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(15);
 const DIAL_TIMEOUT: Duration = Duration::from_secs(15);
@@ -570,11 +570,11 @@ async fn socks_reply<S: AsyncWrite + Unpin>(s: &mut S, rep: u8) -> io::Result<()
     s.write_all(&[5, rep, 0, 1, 0, 0, 0, 0, 0, 0]).await
 }
 
-/// Selamlaşma ve CONNECT isteğini okur. Ok(Err(kod)) = istemciye hata yanıtı gönderildi.
+/// Reads the greeting and the CONNECT request. Ok(Err(code)) = an error reply was sent to the client.
 async fn socks_handshake<S: AsyncRead + AsyncWrite + Unpin>(
     s: &mut S,
 ) -> io::Result<Result<(String, u16), u8>> {
-    let bad = || io::Error::new(io::ErrorKind::InvalidData, "SOCKS5 değil");
+    let bad = || io::Error::new(io::ErrorKind::InvalidData, "not SOCKS5");
     let mut hdr = [0u8; 2];
     s.read_exact(&mut hdr).await?;
     if hdr[0] != 5 {
@@ -609,8 +609,8 @@ async fn socks_handshake<S: AsyncRead + AsyncWrite + Unpin>(
             s.read_exact(&mut len).await?;
             let mut name = vec![0u8; len[0].into()];
             s.read_exact(&mut name).await?;
-            // Geçersiz ad da port okunduktan sonra reddedilir: okunmamış veriyle kapanan soket Windows'ta RST
-            // gönderir ve istemci hata yanıtını alamaz.
+            // An invalid name is also rejected only after the port is read: a socket closed with unread data sends RST
+            // on Windows and the client never gets the error reply.
             String::from_utf8(name)
                 .ok()
                 .filter(|n| ssh::valid_host(n))
@@ -689,7 +689,7 @@ pub async fn forward_stop(fwd_state: State<'_, ForwardState>, forward_id: String
     match kind {
         EntryKind::LocalTask(task) => {
             task.abort();
-            // Dinleyici düştüğünde aynı port yeniden açılabilir.
+            // The same port can be reopened once the listener is dropped.
             let _ = task.await;
         }
         EntryKind::Remote(remote) => {
@@ -754,25 +754,25 @@ mod tests {
         dom.extend_from_slice(&[1, 187]);
         assert_eq!(run(&dom).await.0.unwrap(), Ok(("example.com".into(), 443)));
 
-        // Yalnızca kullanıcı/parola yöntemi: reddedilir.
+        // Username/password method only: rejected.
         let (r, out) = run(&[5, 1, 2]).await;
         assert_eq!(r.unwrap(), Err(0xFF));
         assert_eq!(out, [5, 0xFF]);
 
-        // BIND komutu desteklenmez.
+        // The BIND command is not supported.
         let (r, out) = run(&[5, 1, 0, 5, 2, 0, 1, 1, 2, 3, 4, 0, 80]).await;
         assert_eq!(r.unwrap(), Err(REP_CMD_NOT_SUPPORTED));
         assert_eq!(out[2..4], [5, REP_CMD_NOT_SUPPORTED]);
 
-        // Bilinmeyen adres türü.
+        // Unknown address type.
         let (r, _) = run(&[5, 1, 0, 5, 1, 0, 9]).await;
         assert_eq!(r.unwrap(), Err(REP_ATYP_NOT_SUPPORTED));
 
-        // SOCKS4 reddedilir.
+        // SOCKS4 is rejected.
         assert!(run(&[4, 1]).await.0.is_err());
     }
 
-    /// Geçersiz alan adında port da okunur: okunmamış veri kalırsa Windows kapanışta RST gönderir, yanıt kaybolur.
+    /// For an invalid domain name the port is read too: with unread data left, Windows sends RST on close and the reply is lost.
     #[tokio::test]
     async fn socks5_invalid_domain_consumes_request() {
         let (mut client, mut server) = tokio::io::duplex(1024);
@@ -788,7 +788,7 @@ mod tests {
         let left =
             tokio::time::timeout(std::time::Duration::from_millis(50), server.read(&mut rest))
                 .await;
-        assert!(left.is_err(), "istekte okunmamış bayt kaldı");
+        assert!(left.is_err(), "unread bytes left in the request");
     }
 
     #[tokio::test]

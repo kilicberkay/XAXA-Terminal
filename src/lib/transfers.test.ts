@@ -7,7 +7,7 @@ let m: Mod;
 let toasts: typeof import("./toast.svelte").toasts;
 let settings: typeof import("./settings.svelte").settings;
 let io: ReturnType<typeof ipc>;
-/** transferId → arka uçtaki bekleyen aktarım */
+/** transferId → pending transfer in the backend */
 let jobs: Map<string, ReturnType<typeof deferred<void>>>;
 
 beforeEach(async () => {
@@ -32,27 +32,27 @@ afterEach(() => {
   localStorage.clear();
 });
 
-const up = (name: string, connId = "c1") => ({ connId, direction: "upload" as const, from: `/yerel/${name}`, to: `/uzak/${name}`, name });
+const up = (name: string, connId = "c1") => ({ connId, direction: "upload" as const, from: `/local/${name}`, to: `/remote/${name}`, name });
 const byName = (name: string) => m.transfers.find((t) => t.name === name)!;
 const progress = (transferId: string, done: number, total: number, current = "") =>
   io.emit("transfer-progress", { transferId, done, total, current });
 
-describe("kuyruk", () => {
-  it("yükleme ve indirme doğru komut ve argümanlarla başlar", async () => {
+describe("queue", () => {
+  it("upload and download start with the right command and arguments", async () => {
     m.enqueue(up("a.txt"));
-    m.enqueue({ connId: "c2", direction: "download", from: "/uzak/b", to: "/yerel/b", name: "b" });
+    m.enqueue({ connId: "c2", direction: "download", from: "/remote/b", to: "/local/b", name: "b" });
     await settle();
     expect(io.of("sftp_upload")).toEqual([
-      { connId: "c1", localPath: "/yerel/a.txt", remotePath: "/uzak/a.txt", transferId: byName("a.txt").id, resume: false },
+      { connId: "c1", localPath: "/local/a.txt", remotePath: "/remote/a.txt", transferId: byName("a.txt").id, resume: false },
     ]);
     expect(io.of("sftp_download")).toEqual([
-      { connId: "c2", remotePath: "/uzak/b", localPath: "/yerel/b", transferId: byName("b").id, resume: false },
+      { connId: "c2", remotePath: "/remote/b", localPath: "/local/b", transferId: byName("b").id, resume: false },
     ]);
     expect(byName("a.txt")).toMatchObject({ status: "running", done: 0, total: 0, error: null });
     expect(byName("a.txt").startedAt).toBeGreaterThan(0);
   });
 
-  it("kasa kilitliyken sıradakiler başlamaz, açılınca kaldığı yerden sürer", async () => {
+  it("while the vault is locked queued ones don't start; they continue where they left off on unlock", async () => {
     for (const n of ["1", "2", "3"]) m.enqueue(up(n));
     await settle();
     m.holdTransfers(true);
@@ -65,7 +65,7 @@ describe("kuyruk", () => {
     expect(byName("3").status).toBe("running");
   });
 
-  it("en fazla 2 aktarım aynı anda çalışır; biten yerini sıradakine bırakır", async () => {
+  it("at most 2 transfers run at once; a finished one makes room for the next", async () => {
     for (const n of ["1", "2", "3", "4"]) m.enqueue(up(n));
     await settle();
     expect(m.transfers.map((t) => t.status)).toEqual(["running", "running", "queued", "queued"]);
@@ -73,38 +73,38 @@ describe("kuyruk", () => {
     jobs.get(byName("1").id)!.resolve();
     await settle();
     expect(m.transfers.map((t) => t.status)).toEqual(["done", "running", "running", "queued"]);
-    jobs.get(byName("2").id)!.reject("ağ hatası");
+    jobs.get(byName("2").id)!.reject("network error");
     await settle();
     expect(m.transfers.map((t) => t.status)).toEqual(["done", "error", "running", "running"]);
   });
 
-  it("kimlikler benzersiz", () => {
+  it("ids are unique", () => {
     m.enqueue(up("a"));
     m.enqueue(up("a"));
     expect(new Set(m.transfers.map((t) => t.id)).size).toBe(2);
   });
 });
 
-describe("ilerleme ve sonuç", () => {
-  it("transfer-progress çalışan aktarımı günceller; bitince done = total", async () => {
+describe("progress and result", () => {
+  it("transfer-progress updates the running transfer; done = total when finished", async () => {
     const onDone = vi.fn();
     m.enqueue(up("a"), onDone);
     await settle();
     const t = byName("a");
-    await progress(t.id, 10, 100, "/yerel/a/1");
-    expect(t).toMatchObject({ done: 10, total: 100, current: "/yerel/a/1" });
-    await progress("bilinmeyen", 1, 1);
+    await progress(t.id, 10, 100, "/local/a/1");
+    expect(t).toMatchObject({ done: 10, total: 100, current: "/local/a/1" });
+    await progress("unknown", 1, 1);
     expect(onDone).not.toHaveBeenCalled();
     jobs.get(t.id)!.resolve();
     await settle();
     expect(t).toMatchObject({ status: "done", done: 100, total: 100 });
     expect(onDone).toHaveBeenCalledOnce();
-    // bitmiş aktarıma geç gelen olay yok sayılır
+    // a late event for a finished transfer is ignored
     await progress(t.id, 5, 100);
     expect(t.done).toBe(100);
   });
 
-  it("boyut bilinmiyorsa (total 0) done olduğu gibi kalır", async () => {
+  it("done stays as is if the size is unknown (total 0)", async () => {
     m.enqueue(up("a"));
     await settle();
     jobs.get(byName("a").id)!.resolve();
@@ -112,27 +112,27 @@ describe("ilerleme ve sonuç", () => {
     expect(byName("a")).toMatchObject({ status: "done", done: 0, total: 0 });
   });
 
-  it("sıradaki aktarıma ilerleme yazılmaz", async () => {
+  it("no progress is written to a queued transfer", async () => {
     for (const n of ["1", "2", "3"]) m.enqueue(up(n));
     await settle();
     await progress(byName("3").id, 50, 100);
     expect(byName("3")).toMatchObject({ status: "queued", done: 0, total: 0 });
   });
 
-  it("hata: durum, metin, bildirim; onDone yine çağrılır (yarım dosya için liste yenilensin)", async () => {
+  it("error: status, text, toast; onDone is still called (to refresh the listing for the partial file)", async () => {
     const onDone = vi.fn();
     m.enqueue(up("a"), onDone);
     await settle();
-    jobs.get(byName("a").id)!.reject("Disk dolu");
+    jobs.get(byName("a").id)!.reject("Disk full");
     await settle();
-    expect(byName("a")).toMatchObject({ status: "error", error: "Disk dolu" });
-    expect(toasts.at(-1)).toMatchObject({ kind: "error", message: "a: Disk dolu" });
+    expect(byName("a")).toMatchObject({ status: "error", error: "Disk full" });
+    expect(toasts.at(-1)).toMatchObject({ kind: "error", message: "a: Disk full" });
     expect(onDone).toHaveBeenCalledOnce();
   });
 });
 
-describe("iptal", () => {
-  it("çalışan aktarım: transfer_cancel gönderilir, arka uç hatası iptal sayılır (bildirim yok)", async () => {
+describe("cancel", () => {
+  it("running transfer: transfer_cancel is sent, the backend error counts as cancel (no toast)", async () => {
     const onDone = vi.fn();
     m.enqueue(up("a"), onDone);
     await settle();
@@ -140,26 +140,26 @@ describe("iptal", () => {
     const before = toasts.length;
     await m.cancelTransfer(t.id);
     expect(io.of("transfer_cancel")).toEqual([{ transferId: t.id }]);
-    jobs.get(t.id)!.reject("İptal edildi");
+    jobs.get(t.id)!.reject("Cancelled");
     await settle();
     expect(t).toMatchObject({ status: "cancelled", error: null });
     expect(toasts.length).toBe(before);
     expect(onDone).toHaveBeenCalledOnce();
   });
 
-  it("iptal isteği başarısızsa bildirilir ve sonraki hata normal hata olur", async () => {
-    io.handlers.transfer_cancel = () => Promise.reject("bulunamadı");
+  it("if the cancel request fails it is reported and the next error is a normal error", async () => {
+    io.handlers.transfer_cancel = () => Promise.reject("not found");
     m.enqueue(up("a"));
     await settle();
     const t = byName("a");
     await m.cancelTransfer(t.id);
-    expect(toasts.at(-1)).toMatchObject({ kind: "error", message: "İptal edilemedi: bulunamadı" });
-    jobs.get(t.id)!.reject("bağlantı koptu");
+    expect(toasts.at(-1)).toMatchObject({ kind: "error", message: "Couldn't cancel: not found" });
+    jobs.get(t.id)!.reject("connection lost");
     await settle();
-    expect(t).toMatchObject({ status: "error", error: "bağlantı koptu" });
+    expect(t).toMatchObject({ status: "error", error: "connection lost" });
   });
 
-  it("sıradaki aktarım hiç başlamadan iptal edilir; onDone çağrılmaz", async () => {
+  it("a queued transfer is cancelled before it ever starts; onDone is not called", async () => {
     const onDone = vi.fn();
     m.enqueue(up("1"));
     m.enqueue(up("2"));
@@ -174,37 +174,37 @@ describe("iptal", () => {
     expect(onDone).not.toHaveBeenCalled();
   });
 
-  it("bitmiş veya bilinmeyen aktarımda etkisiz", async () => {
+  it("no effect on a finished or unknown transfer", async () => {
     m.enqueue(up("a"));
     await settle();
     jobs.get(byName("a").id)!.resolve();
     await settle();
     await m.cancelTransfer(byName("a").id);
-    await m.cancelTransfer("yok");
+    await m.cancelTransfer("missing");
     expect(io.of("transfer_cancel")).toEqual([]);
     expect(byName("a").status).toBe("done");
   });
 });
 
-describe("temizleme", () => {
-  it("yalnızca o bağlantının bitmiş/hatalı/iptal aktarımları silinir", async () => {
+describe("clearing", () => {
+  it("only that connection's finished/failed/cancelled transfers are removed", async () => {
     for (const n of ["ok", "err", "run", "q"]) m.enqueue(up(n));
-    m.enqueue(up("baska", "c2"));
+    m.enqueue(up("other", "c2"));
     await settle();
     jobs.get(byName("ok").id)!.resolve();
     jobs.get(byName("err").id)!.reject("x");
-    await settle(); // run ve q başladı, baska sırada
-    await m.cancelTransfer(byName("baska").id);
+    await settle(); // run and q started, other is queued
+    await m.cancelTransfer(byName("other").id);
     m.enqueue(up("q2"));
     m.clearFinished("c1");
-    expect(m.transfers.map((t) => t.name)).toEqual(["run", "q", "baska", "q2"]);
+    expect(m.transfers.map((t) => t.name)).toEqual(["run", "q", "other", "q2"]);
     m.clearFinished("c2");
     expect(m.transfers.map((t) => t.name)).toEqual(["run", "q", "q2"]);
   });
 });
 
-describe("paralellik ve hız sınırı (ayarlar)", () => {
-  it("paralel sayısı ayardan gelir ve artınca bekleyenler hemen başlar", async () => {
+describe("parallelism and speed limit (settings)", () => {
+  it("the parallel count comes from the setting and waiting ones start at once when it grows", async () => {
     settings.transferParallel = 1;
     for (const n of ["1", "2", "3"]) m.enqueue(up(n));
     await settle();
@@ -214,7 +214,7 @@ describe("paralellik ve hız sınırı (ayarlar)", () => {
     expect(m.transfers.map((t) => t.status)).toEqual(["running", "running", "running"]);
   });
 
-  it("hız sınırı değişince bayt/sn olarak gönderilir; sınırsız varsayılan açılışta gönderilmez", async () => {
+  it("a changed speed limit is sent in bytes/s; the unlimited default is not sent on startup", async () => {
     await settle();
     expect(io.of("transfer_set_limits")).toEqual([]);
     settings.limitDownKBps = 100;
@@ -223,7 +223,7 @@ describe("paralellik ve hız sınırı (ayarlar)", () => {
     expect(io.of("transfer_set_limits").at(-1)).toEqual({ downloadBps: 102400, uploadBps: 2048 });
   });
 
-  it("kayıtlı sınır açılışta uygulanır", async () => {
+  it("a saved limit is applied on startup", async () => {
     localStorage.setItem("xaxa.settings", JSON.stringify({ limitUpKBps: 10 }));
     vi.resetModules();
     io = ipc();
@@ -233,8 +233,8 @@ describe("paralellik ve hız sınırı (ayarlar)", () => {
   });
 });
 
-describe("duraklat, sürdür, yeniden dene", () => {
-  it("çalışan aktarım duraklatılır (bildirim yok, onDone bekler); sürdürünce resume=true ile yeniden başlar", async () => {
+describe("pause, resume, retry", () => {
+  it("a running transfer is paused (no toast, onDone waits); on resume it restarts with resume=true", async () => {
     const onDone = vi.fn();
     m.enqueue(up("a"), onDone);
     await settle();
@@ -258,7 +258,7 @@ describe("duraklat, sürdür, yeniden dene", () => {
     expect(onDone).toHaveBeenCalledOnce();
   });
 
-  it("'err.transfer.paused' hatası istek olmadan da duraklatma sayılır", async () => {
+  it("an 'err.transfer.paused' error counts as a pause even without a request", async () => {
     m.enqueue(up("a"));
     await settle();
     jobs.get(byName("a").id)!.reject("err.transfer.paused");
@@ -266,7 +266,7 @@ describe("duraklat, sürdür, yeniden dene", () => {
     expect(byName("a").status).toBe("paused");
   });
 
-  it("başarısız aktarım resume=true ile yeniden denenir; bekleyen duraklatılırsa hiç başlamaz", async () => {
+  it("a failed transfer is retried with resume=true; a paused waiting one never starts", async () => {
     settings.transferParallel = 1;
     const refresh = vi.fn();
     m.enqueue(up("a"), refresh);
@@ -274,7 +274,7 @@ describe("duraklat, sürdür, yeniden dene", () => {
     await settle();
     await m.pauseTransfer(byName("b").id);
     expect(byName("b").status).toBe("paused");
-    jobs.get(byName("a").id)!.reject("bağlantı koptu");
+    jobs.get(byName("a").id)!.reject("connection lost");
     await settle();
     expect(byName("a").status).toBe("error");
     expect(io.of("sftp_upload")).toHaveLength(1);
@@ -287,7 +287,7 @@ describe("duraklat, sürdür, yeniden dene", () => {
     expect(refresh).toHaveBeenCalledTimes(2);
   });
 
-  it("tümünü duraklat / sürdür yalnızca o bağlantıda; duraklatılmış aktarım iptal edilebilir", async () => {
+  it("pause / resume all only on that connection; a paused transfer can be cancelled", async () => {
     settings.transferParallel = 1;
     m.enqueue(up("a"));
     m.enqueue(up("b"));
@@ -301,7 +301,7 @@ describe("duraklat, sürdür, yeniden dene", () => {
     expect(byName("x").status).toBe("running");
     await m.cancelTransfer(byName("b").id);
     expect(byName("b").status).toBe("cancelled");
-    // Duraklatılmış aktarımın yarım parçası iptalde silinir
+    // A paused transfer's partial file is deleted on cancel
     expect(io.of("transfer_discard")).toEqual([{ transferId: byName("b").id }]);
     m.resumeAll("c1");
     expect(byName("a").status).toBe("queued");
@@ -309,8 +309,8 @@ describe("duraklat, sürdür, yeniden dene", () => {
   });
 });
 
-describe("sıra", () => {
-  it("bekleyen aktarım aynı bağlantının bekleyenleri arasında yukarı/aşağı taşınır", async () => {
+describe("order", () => {
+  it("a waiting transfer moves up/down among the same connection's waiting ones", async () => {
     settings.transferParallel = 1;
     for (const n of ["run", "a", "b"]) m.enqueue(up(n));
     m.enqueue(up("x", "c2"));
@@ -318,14 +318,14 @@ describe("sıra", () => {
     await settle();
     m.moveTransfer(byName("c").id, -1);
     expect(m.transfers.map((t) => t.name)).toEqual(["run", "a", "c", "x", "b"]);
-    m.moveTransfer(byName("a").id, -1); // önünde bekleyen yok (run çalışıyor)
-    m.moveTransfer(byName("run").id, 1); // çalışan taşınmaz
+    m.moveTransfer(byName("a").id, -1); // nothing waiting before it (run is running)
+    m.moveTransfer(byName("run").id, 1); // a running one does not move
     expect(m.transfers.map((t) => t.name)).toEqual(["run", "a", "c", "x", "b"]);
     m.moveTransfer(byName("a").id, 1);
     expect(m.transfers.map((t) => t.name)).toEqual(["run", "c", "a", "x", "b"]);
   });
 
-  it("temizleme başarısız aktarımın saklanan parçasını siler, bitenlerinkini istemez", async () => {
+  it("clearing deletes a failed transfer's kept partial file, not asked for finished ones", async () => {
     m.enqueue(up("ok"));
     m.enqueue(up("bad"));
     await settle();
@@ -339,7 +339,7 @@ describe("sıra", () => {
     expect(io.of("transfer_discard")).toEqual([{ transferId: bad }]);
   });
 
-  it("temizleme duraklatılmışları silmez", async () => {
+  it("clearing does not remove paused ones", async () => {
     m.enqueue(up("a"));
     await settle();
     jobs.get(byName("a").id)!.reject("err.transfer.paused");
@@ -349,8 +349,8 @@ describe("sıra", () => {
   });
 });
 
-describe("dayanıklılık ve bağlantı kapanışı", () => {
-  it("duraklatıp hemen iptal edince (err.transfer.paused) yarım parça silinir", async () => {
+describe("resilience and connection close", () => {
+  it("pausing then cancelling at once (err.transfer.paused) deletes the partial file", async () => {
     m.enqueue(up("a"));
     await settle();
     const t = byName("a");
@@ -362,24 +362,24 @@ describe("dayanıklılık ve bağlantı kapanışı", () => {
     expect(io.of("transfer_discard")).toEqual([{ transferId: t.id }]);
   });
 
-  it("transfer_set_limits başarısız olursa önbellek zehirlenmez", async () => {
+  it("a failed transfer_set_limits does not poison the cache", async () => {
     const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
     let fail = true;
-    io.handlers.transfer_set_limits = () => (fail ? Promise.reject("hata") : undefined);
+    io.handlers.transfer_set_limits = () => (fail ? Promise.reject("error") : undefined);
     settings.limitDownKBps = 50;
     await settle();
     expect(io.of("transfer_set_limits")).toHaveLength(1);
     fail = false;
     settings.limitDownKBps = 0;
     await settle();
-    // önbellek 0/0 olarak kaldığı için 0'a dönünce çağrı gerekmez; tekrar 50'ye geçince yeniden gönderilir
+    // the cache stayed 0/0, so going back to 0 needs no call; switching to 50 again sends it again
     settings.limitDownKBps = 50;
     await settle();
     expect(io.of("transfer_set_limits")).toHaveLength(2);
     errSpy.mockRestore();
   });
 
-  it("transfer-progress dinleyicisi ilk denemede başarısız olursa sonraki aktarımda yeniden kurulur", async () => {
+  it("if the transfer-progress listener fails on the first attempt, it is set up again on the next transfer", async () => {
     const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
     const internals = (window as unknown as { __TAURI_INTERNALS__: { invoke: (...a: unknown[]) => Promise<unknown> } })
       .__TAURI_INTERNALS__;
@@ -388,7 +388,7 @@ describe("dayanıklılık ve bağlantı kapanışı", () => {
     internals.invoke = (cmd, ...rest) => {
       if (cmd === "plugin:event|listen" && fail) {
         fail = false;
-        return Promise.reject("dinlenemedi");
+        return Promise.reject("listen failed");
       }
       return real(cmd, ...rest);
     };
@@ -404,7 +404,7 @@ describe("dayanıklılık ve bağlantı kapanışı", () => {
     errSpy.mockRestore();
   });
 
-  it("dropConnTransfers o bağlantının tüm aktarımlarını (çalışan dahil, iptal edilerek) ve onFinish geri çağrılarını temizler", async () => {
+  it("dropConnTransfers clears all of that connection's transfers (including running, by cancelling) and onFinish callbacks", async () => {
     settings.transferParallel = 1;
     const onDoneRun = vi.fn();
     const onDoneQueued = vi.fn();
@@ -416,14 +416,14 @@ describe("dayanıklılık ve bağlantı kapanışı", () => {
     m.dropConnTransfers("c1");
     expect(m.transfers.map((t) => t.name)).toEqual(["other"]);
     expect(io.of("transfer_cancel")).toEqual([{ transferId: runId }]);
-    jobs.get(runId)!.reject("kapandı");
+    jobs.get(runId)!.reject("closed");
     await settle();
     expect(m.transfers.map((t) => t.name)).toEqual(["other"]);
     expect(onDoneRun).not.toHaveBeenCalled();
     expect(onDoneQueued).not.toHaveBeenCalled();
   });
 
-  it("duraklatıp sürdürünce resumedDone başlangıç baytını kaydeder", async () => {
+  it("pause then resume records the starting byte in resumedDone", async () => {
     m.enqueue(up("a"));
     await settle();
     const t = byName("a");
@@ -441,16 +441,16 @@ describe("dayanıklılık ve bağlantı kapanışı", () => {
     expect(t.resumedDone).toBe(500);
   });
 
-  it("retryFailed yalnızca o bağlantının hatalı aktarımlarını yeniden sıraya alır", async () => {
+  it("retryFailed requeues only that connection's failed transfers", async () => {
     settings.transferParallel = 2;
     m.enqueue(up("a", "c1"));
     m.enqueue(up("b", "c1"));
     m.enqueue(up("other", "c2"));
     await settle();
-    jobs.get(byName("a").id)!.reject("hata1");
-    jobs.get(byName("b").id)!.reject("hata2");
+    jobs.get(byName("a").id)!.reject("error1");
+    jobs.get(byName("b").id)!.reject("error2");
     await settle();
-    jobs.get(byName("other").id)!.reject("hata3");
+    jobs.get(byName("other").id)!.reject("error3");
     await settle();
     expect(byName("a").status).toBe("error");
     expect(byName("b").status).toBe("error");
@@ -463,10 +463,10 @@ describe("dayanıklılık ve bağlantı kapanışı", () => {
     expect(byName("other").status).toBe("error");
   });
 
-  describe("uzak → uzak kopya", () => {
+  describe("remote → remote copy", () => {
     const remote = (name: string, dst = "d1") => ({ connId: "c1", dstConnId: dst, direction: "remote" as const, from: `/a/${name}`, to: `/b/${name}`, name });
 
-    it("hedef bağlantıyla sftp_remote_copy çağrılır; aynı hedef dosyaya ikinci kopya beklemede kalır", async () => {
+    it("sftp_remote_copy is called with the target connection; a second copy to the same target file stays queued", async () => {
       io.handlers.sftp_remote_copy = (a: Args) => {
         const d = deferred<void>();
         jobs.set(a.transferId as string, d);
@@ -474,7 +474,7 @@ describe("dayanıklılık ve bağlantı kapanışı", () => {
       };
       m.enqueue(remote("x"));
       m.enqueue({ ...remote("x"), connId: "c9" });
-      // Hedef bağlantıya aynı yola yükleme de aynı dosyadır
+      // An upload to the same path on the target connection is the same file too
       m.enqueue({ ...up("x", "d1"), to: "/b/x", name: "y" });
       await settle();
       expect(io.of("sftp_remote_copy")).toHaveLength(1);
@@ -482,15 +482,15 @@ describe("dayanıklılık ve bağlantı kapanışı", () => {
       expect(m.transfers.map((t) => t.status)).toEqual(["running", "queued", "queued"]);
     });
 
-    it("hedef bağlantısı yoksa indirmeye düşmez, hata olur", async () => {
+    it("without a target connection it does not fall back to a download, it fails", async () => {
       m.enqueue({ ...remote("x"), dstConnId: undefined });
       await settle();
       expect(io.of("sftp_download")).toEqual([]);
       expect(byName("x").status).toBe("error");
     });
 
-    it("toplu işlemler hedef bağlantıyla da eşleşir", async () => {
-      io.handlers.sftp_remote_copy = () => Promise.reject("hata");
+    it("bulk actions match the target connection too", async () => {
+      io.handlers.sftp_remote_copy = () => Promise.reject("error");
       m.enqueue(remote("x"));
       await settle();
       expect(byName("x").status).toBe("error");
@@ -513,14 +513,14 @@ describe("FTP", () => {
     io.handlers.ftp_transfer_cancel = () => undefined;
   });
 
-  it("ftp komutlarıyla kurala göre başlar; aynı bağlantıda tek aktarım çalışır", async () => {
+  it("starts with ftp commands per the policy; one transfer runs per connection", async () => {
     m.enqueue({ ...ftpUp("dir"), policy: "newer" });
-    m.enqueue({ connId: "f1", direction: "download", from: "/uzak/b", to: "/yerel/b", name: "b", ftp: true });
+    m.enqueue({ connId: "f1", direction: "download", from: "/remote/b", to: "/local/b", name: "b", ftp: true });
     m.enqueue(ftpUp("c", "f2"));
     await settle();
     expect(m.transfers.map((t) => t.status)).toEqual(["running", "queued", "running"]);
     expect(io.of("ftp_upload")[0]).toEqual({
-      connId: "f1", localPath: "/yerel/dir", remotePath: "/uzak/dir", transferId: byName("dir").id, policy: "newer",
+      connId: "f1", localPath: "/local/dir", remotePath: "/remote/dir", transferId: byName("dir").id, policy: "newer",
     });
     expect(io.of("sftp_upload")).toEqual([]);
     await progress(byName("dir").id, 5, 10);
@@ -529,11 +529,11 @@ describe("FTP", () => {
     await settle();
     expect(byName("b").status).toBe("running");
     expect(io.of("ftp_download")).toEqual([
-      { connId: "f1", remotePath: "/uzak/b", localPath: "/yerel/b", transferId: byName("b").id, policy: "overwrite" },
+      { connId: "f1", remotePath: "/remote/b", localPath: "/local/b", transferId: byName("b").id, policy: "overwrite" },
     ]);
   });
 
-  it("iptal ve duraklatma ftp_transfer_cancel gönderir; duraklatılan baştan yeniden başlar", async () => {
+  it("cancel and pause send ftp_transfer_cancel; a paused one restarts from scratch", async () => {
     m.enqueue(ftpUp("a"));
     m.enqueue(ftpUp("b"));
     await settle();

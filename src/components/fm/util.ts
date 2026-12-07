@@ -1,10 +1,10 @@
-// Dosya yöneticisi için saf yardımcılar (DOM yok; Vitest ile denenir: util.test.ts).
+// Pure helpers for the file manager (no DOM; tested with Vitest: util.test.ts).
 
-/** Küçük metinlerde değişen satırları, ekleme/silme sonrasındaki kaymaları hesaba katarak işaretler. */
+/** Marks changed lines in small texts, accounting for shifts after insertions/deletions. */
 export function reviewLines(before: string, after: string) {
   const left = before.split("\n");
   const right = after.split("\n");
-  // ponytail: Büyük metinleri yan yana göster. Sınır: sütun başına 500 satır. Yükseltme: büyük dosyalarda da vurgu istenirse bellek sınırlı diff kullan.
+  // ponytail: show large texts side by side. Limit: 500 lines per column. Upgrade: use a memory-bounded diff if large files need highlighting too.
   if (left.length > 500 || right.length > 500) return null;
   const width = right.length + 1;
   const matches = new Uint16Array((left.length + 1) * width);
@@ -34,7 +34,7 @@ export function reviewLines(before: string, after: string) {
   return { oldLines, newLines };
 }
 
-/** Windows yolu mu? (C:\…, C:/…, \\sunucu\paylaşım) Uzak yollar her zaman POSIX'tir. */
+/** Is it a Windows path? (C:\…, C:/…, \\server\share) Remote paths are always POSIX. */
 export const isWinPath = (p: string): boolean => /^[A-Za-z]:/.test(p) || p.startsWith("\\\\");
 
 export function joinPath(dir: string, name: string): string {
@@ -44,7 +44,7 @@ export function joinPath(dir: string, name: string): string {
   return dir + (win ? "\\" : "/") + name;
 }
 
-/** Gezinme kökünün altındaki güvenli göreli yol bileşenleri. */
+/** Safe relative path components below the browsing root. */
 export function relativeParts(root: string, path: string): string[] | null {
   const windows = isWinPath(root);
   const split = (p: string) => p.split(windows ? /[\\/]+/ : /\/+/).filter(Boolean);
@@ -58,7 +58,7 @@ export function relativeParts(root: string, path: string): string[] | null {
   return relative.every(isSafeName) ? relative : null;
 }
 
-/** Üst dizin; kökte null. Windows'ta "C:\" üstü sürücü listesidir (""). */
+/** Parent directory; null at the root. On Windows the parent of "C:\" is the drive list (""). */
 export function parentPath(p: string): string | null {
   if (p === "") return null;
   if (!isWinPath(p)) {
@@ -68,7 +68,7 @@ export function parentPath(p: string): string | null {
     return i <= 0 ? (t.startsWith("/") ? "/" : null) : t.slice(0, i);
   }
   const t = p.replace(/[\\/]+$/, "");
-  // Windows UNC paylaşım kökü (\\sunucu\paylaşım) daha yukarı çıkamaz.
+  // A Windows UNC share root (\\server\share) cannot go further up.
   if (/^\\\\[^\\/]+[\\/][^\\/]+$/.test(t)) return null;
   if (/^[A-Za-z]:$/.test(t)) return "";
   const i = Math.max(t.lastIndexOf("\\"), t.lastIndexOf("/"));
@@ -84,7 +84,7 @@ export function baseName(p: string): string {
   return parts[parts.length - 1] || t;
 }
 
-/** Sunucudan gelen adın yerel hedefe güvenle eklenebilir olması (yol geçişi engeli). */
+/** Whether a name from the server can be safely appended to a local target (blocks path traversal). */
 export const isSafeName = (name: string): boolean =>
   name !== "" && name !== "." && name !== ".." && !/[\\/\0]/.test(name);
 
@@ -95,7 +95,7 @@ export function rwx(mode: number): string {
   return s;
 }
 
-/** 3 hane; setuid/setgid/sticky varsa 4 hane */
+/** 3 digits; 4 digits with setuid/setgid/sticky */
 export const toOctal = (mode: number): string => {
   const m = mode & 0o7777;
   return m.toString(8).padStart(m > 0o777 ? 4 : 3, "0");
@@ -105,7 +105,7 @@ export const parseOctal = (s: string): number | null => (/^[0-7]{3,4}$/.test(s.t
 
 const sizeFmtCache = new Map<string, Intl.NumberFormat>();
 
-/** locale: ondalık ayırıcı için (tr: "1,5 KiB"); birimler IEC kısaltması olarak her dilde aynı kalır */
+/** locale: for the decimal separator (tr: "1,5 KiB"); units stay the same IEC abbreviations in every language */
 export function formatSize(n: number, locale = "en"): string {
   const units = ["B", "KiB", "MiB", "GiB", "TiB"];
   let v = n;
@@ -137,6 +137,6 @@ export const isLoopback = (host: string): boolean => {
   return h === "localhost" || h === "::1" || /^127(\.\d{1,3}){3}$/.test(h);
 };
 
-/** Kullanım yüzdesi (0–100, tamsayı); toplam 0 ise 0 */
+/** Usage percent (0–100, integer); 0 if the total is 0 */
 export const usagePct = (used: number, total: number): number =>
   total > 0 ? Math.min(100, Math.max(0, Math.round((used / total) * 100))) : 0;

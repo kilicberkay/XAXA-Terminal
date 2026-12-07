@@ -1,4 +1,4 @@
-//! Saf Rust asenkron Telnet istemcisi (RFC 854, RFC 1073 NAWS, RFC 1091 TTYPE).
+//! Pure Rust async Telnet client (RFC 854, RFC 1073 NAWS, RFC 1091 TTYPE).
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -36,7 +36,7 @@ const TTYPE_IS: u8 = 0;
 const TTYPE_SEND: u8 = 1;
 const TERM_TYPE: &[u8] = b"xterm-256color";
 
-/// Kullanıcı verisindeki her `0xFF` (IAC) baytını Telnet tel protokolüne göre `0xFF 0xFF` olarak kaçırır.
+/// Escapes every `0xFF` (IAC) byte in user data as `0xFF 0xFF` per the Telnet wire protocol.
 fn escape_iac(data: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(data.len());
     for &b in data {
@@ -48,7 +48,7 @@ fn escape_iac(data: &[u8]) -> Vec<u8> {
     out
 }
 
-/// RFC 1073 NAWS alt müzakere paketini oluşturur; boyut baytları içindeki `0xFF` değerlerini kaçırır.
+/// Builds the RFC 1073 NAWS subnegotiation packet; escapes `0xFF` values in the size bytes.
 fn encode_naws(cols: u16, rows: u16) -> Vec<u8> {
     let mut out = Vec::with_capacity(13);
     out.push(IAC);
@@ -126,7 +126,7 @@ impl TelnetParser {
                         self.state = ParseState::Subneg;
                     }
                     _ => {
-                        // 2 baytlık IAC komutları (NOP, GA, AYT, BRK vb.) yok sayılır.
+                        // 2-byte IAC commands (NOP, GA, AYT, BRK, etc.) are ignored.
                         self.state = ParseState::Data;
                     }
                 },

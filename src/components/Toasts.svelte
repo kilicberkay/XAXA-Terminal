@@ -7,7 +7,7 @@
 
   $effect(() => {
     const el = container;
-    // Her yeni toast'ta popover'ı gizleyip yeniden aç: açık <dialog> modalının üst katmanında kalsın.
+    // Hide and reshow the popover on every new toast so it stays above an open <dialog> modal.
     const count = toasts.length;
     const latestId = toasts[count - 1]?.id;
     void latestId;
@@ -17,7 +17,7 @@
         try {
           el.hidePopover?.();
         } catch {
-          // henüz açık değilse yoksay
+          // ignore if not open yet
         }
         el.showPopover?.();
       } else {

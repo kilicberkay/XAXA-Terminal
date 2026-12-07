@@ -5,7 +5,7 @@
     icon: IconName;
     run: () => void;
     danger?: boolean;
-    /** öncesine ayırıcı çizgi */
+    /** separator line before the item */
     sep?: boolean;
   }
 </script>
@@ -18,7 +18,7 @@
 
   let menu: HTMLDivElement | undefined = $state();
   let pos = $state({ left: 0, top: 0 });
-  // Menü kapanınca odak açan öğeye döner: Tab sırası body'den yeniden başlamasın (UI-02)
+  // On close, focus returns to the opener so the Tab order does not restart from body (UI-02)
   const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   $effect(() => () => {
     const a = document.activeElement;
@@ -27,7 +27,7 @@
 
   $effect(() => {
     if (!menu) return;
-    // Pencere kenarından taşmasın; sağdan sola dillerde menü imlecin soluna açılır
+    // Keep it inside the window; in RTL languages the menu opens to the left of the cursor
     const r = menu.getBoundingClientRect();
     const want = isRtl() ? x - r.width : x;
     pos = {
@@ -53,7 +53,7 @@
       list[e.key === "Home" ? 0 : list.length - 1]?.focus();
     } else if (e.key === "Escape" || e.key === "Tab") {
       e.preventDefault();
-      // Esc alttaki dinleyicileri (arama çubuğu, açılır pencere) de kapatmasın
+      // Esc must not also close listeners below (search bar, popup)
       if (e.key === "Escape") e.stopPropagation();
       onclose();
     }

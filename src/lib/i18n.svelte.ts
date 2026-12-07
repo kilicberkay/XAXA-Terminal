@@ -1,21 +1,21 @@
 import { detectLocale, LOCALES, RTL, type Locale } from "./locales";
 import { settings } from "./settings.svelte";
 
-/** Çoğul biçimler Intl.PluralRules kategorileriyle seçilir; "other" zorunlu. */
+/** Plural forms are picked by Intl.PluralRules categories; "other" is required. */
 type Plural = Partial<Record<Intl.LDMLPluralRule, string>> & { other: string };
 type Dict = Record<string, string | Plural>;
 export type Params = Record<string, string | number>;
 
-// locales/<dil>/<bölüm>.json: bölüm dosyaları dil başına tek sözlükte birleşir.
-// İngilizce (yedek) pakete gömülür; diğer diller seçilince yüklenir. Her dilin index.ts'i bölümlerini
-// birleştirir: dil başına tek parça ve tek istek (yeni dilde index.ts eksikse i18n.test.ts yakalar).
+// locales/<lang>/<section>.json: section files merge into one dictionary per language.
+// English (fallback) is bundled; other languages load when selected. Each language's index.ts merges
+// its sections: one chunk and one request per language (i18n.test.ts catches a new language missing index.ts).
 const enFiles = import.meta.glob<Dict>("../locales/en/*.json", { eager: true, import: "default" });
 const lazyFiles = import.meta.glob<Dict>(["../locales/*/index.ts", "!../locales/en/index.ts"], { import: "default" });
 const langOf = (path: string) => path.split("/").at(-2) as Locale;
 let dicts = $state.raw<Partial<Record<Locale, Dict>>>({ en: Object.assign({}, ...Object.values(enFiles)) });
 const loading = new Map<Locale, Promise<void>>();
 
-/** Dil sözlüğünü yükler; yüklüyse ya da sözlüğü yoksa hemen biter. Hata olursa İngilizce kalır. */
+/** Loads a language dictionary; resolves at once if loaded or if there is no dictionary. Stays English on error. */
 export function loadLocale(lang: Locale): Promise<void> {
   if (dicts[lang]) return Promise.resolve();
   let p = loading.get(lang);
@@ -26,8 +26,8 @@ export function loadLocale(lang: Locale): Promise<void> {
         if (d) dicts = { ...dicts, [lang]: d };
       },
       (e) => {
-        loading.delete(lang); // sonraki seçimde yeniden denensin
-        console.error("dil yüklenemedi:", lang, e);
+        loading.delete(lang); // retry on the next selection
+        console.error("failed to load locale:", lang, e);
       },
     );
     loading.set(lang, p);
@@ -35,7 +35,7 @@ export function loadLocale(lang: Locale): Promise<void> {
   return p;
 }
 
-/** Sözlüğü olan diller (ayarlardaki seçici yalnızca bunları gösterir) */
+/** Languages with a dictionary (the settings picker shows only these) */
 export const AVAILABLE = LOCALES.filter(
   (l) => l.code === "en" || Object.keys(lazyFiles).some((p) => langOf(p) === l.code),
 );
@@ -48,17 +48,17 @@ const systemLocale = (): Locale =>
 
 const state = $state({ system: systemLocale() });
 
-/** Etkin dil: ayardaki seçim, "system" ise işletim sistemi dili */
+/** Active language: the setting's choice, or the OS language if "system" */
 export function locale(): Locale {
   const l = settings.language;
   if (l !== "system" && dicts[l]) return l;
   return dicts[state.system] ? state.system : "en";
 }
 
-/** İstenen dil (henüz yüklenmemiş olabilir) */
+/** Requested language (may not be loaded yet) */
 const wanted = (): Locale => (settings.language !== "system" ? settings.language : state.system);
 
-/** Açılış: ilk çizimden önce beklenir ki metinler İngilizceden sonra dile atlamasın (main.ts) */
+/** Startup: awaited before the first render so text doesn't jump from English to the language (main.ts) */
 export const ready: Promise<void> = loadLocale(wanted());
 
 export const isRtl = (): boolean => RTL.includes(locale());
@@ -80,12 +80,12 @@ function getPluralRules(loc: Locale): Intl.PluralRules {
   return pr;
 }
 
-/** Anahtar sözlükte var mı (etkin dil ya da İngilizce) */
+/** Whether the key is in the dictionary (active language or English) */
 export const has = (key: string): boolean => lookup(key) !== undefined;
 
 /**
- * Çeviri: `{ad}` yer tutucuları params ile doldurulur. Değer çoğul nesnesiyse params.count ile biçim seçilir.
- * Bilinmeyen anahtar olduğu gibi döner (eksik çeviri ekranda görünür, test yakalar).
+ * Translation: `{name}` placeholders are filled from params. If the value is a plural object, params.count picks the form.
+ * An unknown key is returned as is (a missing translation shows on screen, tests catch it).
  */
 export function t(key: string, params?: Params): string {
   let v = lookup(key);
@@ -99,13 +99,13 @@ export function t(key: string, params?: Params): string {
 
 export interface Segment {
   text: string;
-  /** Biçimli parça: <b>…</b> ya da <code>…</code>; düz metin için null */
+  /** Formatted part: <b>…</b> or <code>…</code>; null for plain text */
   tag: "b" | "code" | null;
 }
 
 /**
- * Biçimli çeviri: değerdeki <b>…</b> ve <code>…</code> parçalara ayrılır; HTML olarak yorumlanmaz
- * (parametreler kaçışsız metin olarak kalır). Kelime sırası dile göre değişebildiği için cümle bölünmez.
+ * Rich translation: <b>…</b> and <code>…</code> in the value are split into parts; not interpreted as HTML
+ * (params stay unescaped text). The sentence is not split, since word order varies by language.
  */
 export function rich(key: string, params?: Params): Segment[] {
   const out: Segment[] = [];
@@ -145,8 +145,8 @@ export function fmtDate(d: Date | number, opts?: Intl.DateTimeFormatOptions): st
 }
 
 /**
- * Rust komut hataları: "err.anahtar" ya da "err.anahtar|{json parametreler}". Sözlükte olmayan ya da
- * bu biçimde olmayan metin (ör. işletim sistemi hatası) olduğu gibi gösterilir.
+ * Rust command errors: "err.key" or "err.key|{json params}". Text not in the dictionary or not
+ * in this form (e.g. an OS error) is shown as is.
  */
 export function translateError(msg: string): string {
   const m = /^(err\.[\w.]+)(?:\|(\{.*\}))?$/s.exec(msg);

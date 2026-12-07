@@ -1,20 +1,20 @@
 #!/usr/bin/env python3
-"""Başlangıç süresi ölçümü (Linux, Xvfb). Bağımlılık yok: python3 stdlib + xdotool + tauri-driver.
+"""Startup time measurement (Linux, Xvfb). No dependencies: python3 stdlib + xdotool + tauri-driver.
 
-Kullanım:
+Usage:
   Xvfb :88 -screen 0 1600x1000x24 -nolisten tcp &
-  DISPLAY=:88 python3 startup.py --bin <ikili> [<ikili2> ...] --mode window --runs 10 --out sonuç.json
-  DISPLAY=:88 python3 startup.py --bin <ikili> --mode driver --runs 10 --out sonuç.json
-Betik kendi D-Bus oturumunu açar ve sonunda o oturumun etkinleştirdiği servisleri (portal, a11y, ksecretd) kapatır:
-single-instance eklentisi oturum veriyolunda ad alır; gerçek oturumda açık bir XAXA varsa ölçülen süreç ona devredip çıkar.
+  DISPLAY=:88 python3 startup.py --bin <binary> [<binary2> ...] --mode window --runs 10 --out result.json
+  DISPLAY=:88 python3 startup.py --bin <binary> --mode driver --runs 10 --out result.json
+The script opens its own D-Bus session and at the end shuts down the services that session activated (portal, a11y, ksecretd):
+the single-instance plugin claims a name on the session bus; if a XAXA is open in the real session, the measured process hands over to it and exits.
 
 Modlar:
-  window  ikili doğrudan başlatılır; süre = exec → pencere eşlendi (setup() içindeki show; xdotool ile 2 ms yoklama).
-  driver  tauri-driver üzerinden; WebDriver oturumu açılış süresi + sayfa içi Navigation/Paint/Resource Timing ve
-          kurulum ekranındaki #lock-new-pw öğesinin çizildiği an (vault_status IPC'si + ilk çizim).
-Soğuk: her koşuda yeni HOME/XDG (WebKit önbelleği ve uygulama verisi yok) + ikilinin sayfa önbelleğinden
-  posix_fadvise(DONTNEED) ile atılması (root gerekmez; paylaşılan WebKit/GTK kütüphaneleri başka süreçlerce
-  eşlenmiş olabilir, onlar atılamaz). Sıcak: tek HOME, bir ısınma koşusundan sonra.
+  window  the binary is started directly; time = exec → window mapped (show in setup(); polled every 2 ms with xdotool).
+  driver  through tauri-driver; WebDriver session start time + in-page Navigation/Paint/Resource Timing and
+          the moment the #lock-new-pw element on the setup screen is painted (vault_status IPC + first paint).
+Cold: a fresh HOME/XDG per run (no WebKit cache or app data) + the binary is dropped from the page cache
+  with posix_fadvise(DONTNEED) (no root needed; shared WebKit/GTK libraries may be mapped by other processes
+  and cannot be dropped). Warm: a single HOME, after one warm-up run.
 """
 import argparse, json, os, threading, shutil, signal, socket, statistics, subprocess, tempfile, time, urllib.error, urllib.request
 
@@ -49,8 +49,8 @@ def visible_window(env):
 
 
 def kill_group(p):
-    """Süreç grubunun tamamı (sürücü, WebKitWebDriver, uygulama) bitene kadar bekler: yarım kapanmış bir
-    örnek varken yenisi başlarsa single-instance ona devredip çıkar ve ölçüm asılı kalır."""
+    """Waits until the whole process group (driver, WebKitWebDriver, app) has exited: if a new instance starts while a half-closed
+    one exists, single-instance hands over to it and exits, and the measurement hangs."""
     sig = signal.SIGTERM
     end = time.time() + 5
     while True:
@@ -58,7 +58,7 @@ def kill_group(p):
             os.killpg(p.pid, sig)
         except ProcessLookupError:
             break
-        p.poll()  # zombi kalmasın
+        p.poll()  # avoid leaving a zombie
         if time.time() > end:
             sig = signal.SIGKILL
         time.sleep(0.05)
@@ -75,9 +75,9 @@ def run_window(binary, home, timeout=30):
             if visible_window(env):
                 return {"window_ms": (time.perf_counter() - t0) * 1000}
             if p.poll() is not None:
-                raise RuntimeError(f"süreç erken çıktı ({p.returncode})")
+                raise RuntimeError(f"process exited early ({p.returncode})")
             time.sleep(0.002)
-        raise TimeoutError("pencere görünmedi")
+        raise TimeoutError("window did not appear")
     finally:
         kill_group(p)
 
@@ -103,7 +103,7 @@ def wait_port(port, timeout=15):
     raise TimeoutError(f"port {port}")
 
 
-# Öğe zaten varsa hemen döner (already=true): o durumda ready_ms bir üst sınırdır.
+# Returns immediately if the element already exists (already=true): then ready_ms is an upper bound.
 PAGE_JS = """
 const done = arguments[arguments.length - 1];
 const sel = arguments[0];
@@ -129,12 +129,12 @@ def run_driver(binary, home, port):
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
     try:
         wait_port(port)
-        wait_port(port + 1)  # tauri-driver yerel sürücüyü ayrıca başlatır; erken istek bağlantıyı düşürür
+        wait_port(port + 1)  # tauri-driver starts the native driver separately; an early request drops the connection
         base = f"http://127.0.0.1:{port}"
         caps = {"capabilities": {"alwaysMatch": {"browserName": "wry", "tauri:options": {"application": binary}}}}
         win = {}
 
-        def watch_window():  # pencerenin eşlendiği an (duvar saati; timeOrigin ile aynı saat)
+        def watch_window():  # the moment the window is mapped (wall clock; same clock as timeOrigin)
             while "t" not in win and time.time() * 1000 - t_wall < 30000:
                 if visible_window(env):
                     win["t"] = time.time() * 1000
@@ -160,7 +160,7 @@ def run_driver(binary, home, port):
             out["window_after_post_ms"] = win["t"] - t_wall
         if fcp is not None:
             out["fcp_after_post_ms"] = origin + fcp
-            if "t" in win:  # pencere görünür ama içerik çizilmemiş süre (boş pencere)
+            if "t" in win:  # time the window is visible but content is not yet painted (blank window)
                 out["blank_window_ms"] = origin + fcp - out["window_after_post_ms"]
         if not page["already"]:
             out["ready_after_post_ms"] = origin + page["ready_ms"]
@@ -178,7 +178,7 @@ def summary(vals):
 
 
 def private_bus():
-    """Özel oturum veriyolu; etkinleştirilen servisler ortamdaki işaretle bulunup sonda kapatılır."""
+    """Private session bus; the services it activates are found via a marker in the environment and shut down at the end."""
     mark = f"XAXA_STARTUP_BUS={os.getpid()}"
     os.environ["XAXA_STARTUP_BUS"] = str(os.getpid())
     out = subprocess.run(["dbus-daemon", "--session", "--fork", "--print-address=1", "--print-pid=1"],
@@ -201,7 +201,7 @@ def private_bus():
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--bin", required=True, nargs="+", help="bir veya daha çok ikili (ABAB dönüşümlü koşulur)")
+    ap.add_argument("--bin", required=True, nargs="+", help="one or more binaries (run interleaved, ABAB)")
     ap.add_argument("--mode", choices=["window", "driver"], default="window")
     ap.add_argument("--runs", type=int, default=10)
     ap.add_argument("--port", type=int, default=4544)
@@ -214,7 +214,7 @@ def main():
     raw = {b: {"cold": [], "warm": []} for b in bins}
     one = (lambda b, h: run_window(b, h)) if a.mode == "window" else (lambda b, h: run_driver(b, h, a.port))
     try:
-        for b in bins:  # sıcak HOME'u ısıt (WebKit önbelleği, uygulama verisi oluşur)
+        for b in bins:  # warm up the warm HOME (creates the WebKit cache and app data)
             os.makedirs(warm_homes[b])
             one(b, warm_homes[b])
         for i in range(a.runs):
