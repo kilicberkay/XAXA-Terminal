@@ -7,8 +7,8 @@
 +const FLUSH_INTERVAL: Duration = Duration::from_millis(8);
 +const FLUSH_MAX_BYTES: usize = 64 * 1024;
 +
-+/// Tampon hemen boşaltılsın mı: dolduysa ya da son boşaltmadan beri FLUSH_INTERVAL geçtiyse (boşta gelen ilk
-+/// parça, ör. tuş yankısı, 8 ms beklemez). Aksi halde zamanlayıcı ardından gelenleri birleştirir.
++/// Should the buffer be flushed now: if it is full or FLUSH_INTERVAL has passed since the last flush (the first
++/// chunk that arrives while idle, e.g. key echo, does not wait 8 ms). Otherwise the timer coalesces what follows.
 +fn flush_due(len: usize, timer_armed: bool, last_flush: Option<tokio::time::Instant>) -> bool {
 +    len >= FLUSH_MAX_BYTES
 +        || (!timer_armed && last_flush.is_none_or(|t| t.elapsed() >= FLUSH_INTERVAL))
@@ -74,12 +74,12 @@
 +    #[tokio::test(start_paused = true)]
 +    async fn flush_due_leading_edge() {
 +        let now = tokio::time::Instant::now();
-+        assert!(flush_due(1, false, None), "boşta ilk parça hemen gider");
-+        assert!(!flush_due(1, false, Some(now)), "az önce boşaltıldı: birleştir");
-+        assert!(!flush_due(1, true, None), "zamanlayıcı kuruluysa ona bırak");
-+        assert!(flush_due(FLUSH_MAX_BYTES, true, Some(now)), "dolu tampon her zaman gider");
++        assert!(flush_due(1, false, None), "first chunk while idle goes out immediately");
++        assert!(!flush_due(1, false, Some(now)), "just flushed: coalesce");
++        assert!(!flush_due(1, true, None), "if the timer is armed, leave it to the timer");
++        assert!(flush_due(FLUSH_MAX_BYTES, true, Some(now)), "a full buffer always goes out");
 +        tokio::time::advance(FLUSH_INTERVAL).await;
-+        assert!(flush_due(1, false, Some(now)), "aralık geçtiyse hemen gider");
++        assert!(flush_due(1, false, Some(now)), "goes out immediately if the interval has passed");
 +    }
 +
      #[test]

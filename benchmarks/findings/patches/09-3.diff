@@ -105,11 +105,11 @@ index c770c14..e810603 100644
          matches_hashed_host(token, pattern)
 @@ -794,8 +709,8 @@ async fn blocking<T: Send + 'static>(
  
- /// Hata "kayıtlı gizli bilgi yok" sayılır.
- /// Güvenlik: kayıtlı gizli bilgi yalnızca profilin kayıtlı host/port/kullanıcı üçlüsüyle eşleşirse döner
--/// (ele geçirilmiş bir frontend başka bir sunucuya kayıtlı parolayı gönderemesin).
+ /// The error is treated as "no saved secret".
+ /// Security: a saved secret is returned only if it matches the profile's saved host/port/user triple
+-/// (so a compromised frontend cannot send a saved password to another server).
 -async fn stored_secret(
-+/// (ele geçirilmiş bir frontend başka bir sunucuya kayıtlı parolayı gönderemesin). FTP de bunu kullanır.
++/// (so a compromised frontend cannot send a saved password to another server). FTP uses this too.
 +pub(crate) async fn stored_secret(
      profile_id: &Option<String>,
      host: &str,
@@ -136,7 +136,7 @@ index 520aa74..a611e3f 100644
 @@ -170,7 +170,7 @@ fn sha1(data: &[u8]) -> [u8; 20] {
  }
  
- /// Anahtardan türeyen ara tamponlar (k, ipad, opad, inner) kullanımdan sonra sıfırlanır.
+ /// Intermediate buffers derived from the key (k, ipad, opad, inner) are zeroed after use.
 -fn hmac_sha1(key: &[u8], msg: &[u8]) -> [u8; 20] {
 +pub(crate) fn hmac_sha1(key: &[u8], msg: &[u8]) -> [u8; 20] {
      let mut k = Zeroizing::new([0u8; 64]);

@@ -4,8 +4,8 @@
          }
          let config = Arc::new(client::Config {
              window_size: 16 * 1024 * 1024,
-+            // Atlama sunucusu iç oturumun ~32 KiB'lik paketlerini taşır; 32 KiB sınırında her biri ikiye
-+            // bölünür. Daha büyük sınır ProxyJump aktarımını hızlandırır (benchmarks/findings/03-ssh.md).
++            // The jump server carries the inner session's ~32 KiB packets; at a 32 KiB limit each one is split in
++            // two. A larger limit speeds up ProxyJump transfers (benchmarks/findings/03-ssh.md).
 +            maximum_packet_size: if self.label == HOP_JUMP { 256 * 1024 } else { 32 * 1024 },
              keepalive_interval,
              keepalive_max: 3,

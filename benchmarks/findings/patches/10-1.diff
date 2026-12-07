@@ -5,7 +5,7 @@ diff --color -ru a/.github/workflows/ci.yml b/.github/workflows/ci.yml
  jobs:
    frontend:
      name: frontend & packaging
-+    # Haftalık zamanlanmış koşu yalnız bağımlılık denetimi içindir (audit işi).
++    # The weekly scheduled run is for the dependency audit only (the audit job).
 +    if: github.event_name != 'schedule'
      runs-on: ubuntu-latest
 +    timeout-minutes: 15
@@ -39,10 +39,10 @@ diff --color -ru a/.github/workflows/ci.yml b/.github/workflows/ci.yml
 -        with:
 -          name: frontend-dist
 -          path: dist
-+      # tauri::generate_context! yalnız dist/ içinde en az bir dosya ister; gerçek arayüz clippy/test için gerekmez.
-+      - name: Boş dist kalıbı
++      # tauri::generate_context! only needs at least one file in dist/; the real frontend is not needed for clippy/test.
++      - name: Empty dist placeholder
 +        shell: bash
 +        run: mkdir -p dist && echo '<!doctype html>' > dist/index.html
  
-       - name: Linux bağımlılıkları
+       - name: Linux dependencies
          if: runner.os == 'Linux'

@@ -22,7 +22,7 @@ index f5f945e..03f04fa 100644
 @@ -151,7 +151,7 @@ describe("durdurma", () => {
  
  describe("dinleyici", () => {
-   it("dinleyici kurulamazsa açma bildirilir ve sonraki açmada yeniden denenir", async () => {
+   it("if the listener cannot be set up, the open is reported and retried on the next open", async () => {
 -    vi.resetModules();
 +    await freshModules();
      io = ipc();
@@ -36,29 +36,29 @@ index 74f41eb..35261e6 100644
  type Dict = Record<string, string | Plural>;
  export type Params = Record<string, string | number>;
  
--// locales/<dil>/<bölüm>.json: bölüm dosyaları dil başına tek sözlükte birleşir
+-// locales/<lang>/<section>.json: section files merge into a single dictionary per language
 -const files = import.meta.glob<Dict>("../locales/*/*.json", { eager: true, import: "default" });
 -const dicts: Partial<Record<Locale, Dict>> = {};
 -for (const [path, dict] of Object.entries(files)) {
 -  const lang = path.split("/").at(-2) as Locale;
 -  dicts[lang] = { ...dicts[lang], ...dict };
 -}
-+// locales/<dil>/<bölüm>.json: bölüm dosyaları dil başına tek sözlükte birleşir. Yalnız yedek dil (en) ana
-+// pakettedir; diğerleri ilk kullanımda ayrı parça olarak yüklenir (10 dilin tümü ~750 KB JS, açılışta ayrıştırılıyordu).
++// locales/<lang>/<section>.json: section files merge into a single dictionary per language. Only the fallback language (en) is in the main
++// bundle; the others load as separate chunks on first use (all 10 languages were ~750 KB of JS, parsed at startup).
 +const langOf = (path: string) => path.split("/").at(-2) as Locale;
 +const enFiles = import.meta.glob<Dict>("../locales/en/*.json", { eager: true, import: "default" });
 +const lazyFiles = import.meta.glob<Dict>(["../locales/*/*.json", "!../locales/en/*.json"], { import: "default" });
-+// Yeniden atanarak güncellenir: yüklenen dil t() çağıranlarını yeniden çizdirir.
++// Updated by reassignment: a newly loaded language re-renders the t() callers.
 +let dicts: Partial<Record<Locale, Dict>> = $state.raw({ en: Object.assign({}, ...Object.values(enFiles)) });
  
- /** Sözlüğü olan diller (ayarlardaki seçici yalnızca bunları gösterir) */
+ /** Languages that have a dictionary (the selector in settings shows only these) */
 -export const AVAILABLE = LOCALES.filter((l) => dicts[l.code]);
 +export const AVAILABLE = LOCALES.filter((l) => l.code === "en" || Object.keys(lazyFiles).some((p) => langOf(p) === l.code));
 +const availableCodes: readonly Locale[] = AVAILABLE.map((l) => l.code);
 +
 +const loading = new Map<Locale, Promise<void>>();
 +
-+/** Dilin sözlüğünü yükler (bir kez). Hata olursa İngilizce yedekte kalınır ve sonraki çağrı yeniden dener. */
++/** Loads the language's dictionary (once). On error the English fallback stays and the next call retries. */
 +export function loadLocale(lang: Locale): Promise<void> {
 +  if (dicts[lang]) return Promise.resolve();
 +  let p = loading.get(lang);
@@ -70,7 +70,7 @@ index 74f41eb..35261e6 100644
 +      },
 +      (e) => {
 +        loading.delete(lang);
-+        console.error(`Dil yüklenemedi: ${lang}`, e);
++        console.error(`Failed to load language: ${lang}`, e);
 +      },
 +    );
 +    loading.set(lang, p);
@@ -87,7 +87,7 @@ index 74f41eb..35261e6 100644
  
  const state = $state({ system: systemLocale() });
  
- /** Etkin dil: ayardaki seçim, "system" ise işletim sistemi dili */
+ /** Active language: the setting's choice, or the OS language if "system" */
  export function locale(): Locale {
    const l = settings.language;
 -  return l !== "system" && dicts[l] ? l : state.system;
@@ -128,7 +128,7 @@ index 804af20..70ff102 100644
      expect((await load("en")).t("settings.language")).toBe("Language");
    });
  
-+  it("diller tembel yüklenir: yüklenene kadar İngilizce yedek, sonra seçilen dil", async () => {
++  it("languages load lazily: English fallback until loaded, then the selected language", async () => {
 +    const m = await load("de");
 +    expect(m.locale()).toBe("de");
 +    expect(m.t("settings.language")).toBe("Language");
@@ -137,7 +137,7 @@ index 804af20..70ff102 100644
 +    expect(m.AVAILABLE.map((l) => l.code).sort()).toEqual(Object.keys(dicts).sort());
 +  });
 +
-   it("yer tutucu, bilinmeyen anahtar ve eksik parametre", async () => {
+   it("placeholder, unknown key and missing parameter", async () => {
      const { t } = await load("en");
      expect(t("settings.languageSystem", { name: "Türkçe" })).toBe("System (Türkçe)");
 diff --git a/src/lib/test-utils.ts b/src/lib/test-utils.ts
@@ -145,11 +145,11 @@ index d2d1a6c..0db10df 100644
 --- a/src/lib/test-utils.ts
 +++ b/src/lib/test-utils.ts
 @@ -72,8 +72,14 @@ export function stubMatchMedia(initial: Record<string, boolean> = {}) {
-  * flushSync aynı svelte çalışma zamanından gelir: resetModules sonrası testteki svelte örneği farklıdır.
-  * localStorage yüklemeden önce hazırlanmalı.
+  * flushSync comes from the same svelte runtime: after resetModules the svelte instance in the test is different.
+  * localStorage must be prepared before loading.
   */
 -export async function loadApp() {
-+/** vi.resetModules + taze i18n örneğine Türkçe sözlük (diller tembel yüklenir; bileşen testleri Türkçe arar) */
++/** vi.resetModules + the Turkish dictionary on a fresh i18n instance (languages load lazily; component tests look for Turkish) */
 +export async function freshModules(): Promise<void> {
    vi.resetModules();
 +  await (await import("./i18n.svelte")).loadLocale("tr");
@@ -181,9 +181,9 @@ index 2192f57..9f5e7c0 100644
    io = ipc();
    jobs = new Map();
    const job = (a: Args) => {
-@@ -224,7 +224,7 @@ describe("paralellik ve hız sınırı (ayarlar)", () => {
+@@ -224,7 +224,7 @@ describe("concurrency and speed limit (settings)", () => {
  
-   it("kayıtlı sınır açılışta uygulanır", async () => {
+   it("the saved limit is applied at startup", async () => {
      localStorage.setItem("xaxa.settings", JSON.stringify({ limitUpKBps: 10 }));
 -    vi.resetModules();
 +    await freshModules();
@@ -203,7 +203,7 @@ index 6864ab3..411431e 100644
  
  const h = vi.hoisted(() => ({ check: vi.fn(), relaunch: vi.fn() }));
  vi.mock("@tauri-apps/plugin-updater", () => ({ check: h.check }));
-@@ -17,7 +17,7 @@ const MANAGED_TEXT = "Bu kurulum paket yöneticisiyle güncellenir (ör. pacman
+@@ -17,7 +17,7 @@ const MANAGED_TEXT = "This installation is updated by the package manager (e.g. pacman
  const DAY = 24 * 60 * 60 * 1000;
  
  async function load(managed: boolean | Error = false): Promise<void> {
@@ -217,12 +217,12 @@ index 7285704..1134b10 100644
 --- a/src/main.ts
 +++ b/src/main.ts
 @@ -2,5 +2,9 @@ import "./app.css";
- import "./lib/settings.svelte"; // tema sınıfı ilk çizimden önce uygulanır
+ import "./lib/settings.svelte"; // the theme class is applied before the first paint
  import { mount } from "svelte";
  import App from "./App.svelte";
 +import { loadLocale, locale } from "./lib/i18n.svelte";
 +
-+// İlk çizim seçili dille olsun (İngilizce yanıp sönmesin): yalnız o dilin parçası beklenir.
++// Make the first paint use the selected language (no English flash): only that language's chunk is awaited.
 +await loadLocale(locale());
  
  export default mount(App, { target: document.getElementById("app")! });
@@ -234,7 +234,7 @@ index 66aaaf7..2534fdd 100644
  if (!window.matchMedia)
    window.matchMedia = (query: string) =>
      ({ media: query, matches: false, addEventListener() {}, removeEventListener() {} }) as unknown as MediaQueryList;
-+// Diller tembel yüklenir: bileşen testleri Türkçe sözlüğü hazır bulsun. Dinamik içe aktarma: i18n,
-+// yukarıdaki navigator.languages tanımından sonra yüklenmeli (statik import en üste taşınır).
++// Languages load lazily: let component tests find the Turkish dictionary ready. Dynamic import: i18n
++// must load after the navigator.languages definition above (a static import is hoisted to the top).
 +await (await import("./lib/i18n.svelte")).loadLocale("tr");
 +export {};
