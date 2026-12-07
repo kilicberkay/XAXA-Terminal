@@ -948,11 +948,34 @@ describe("FileManager: FTP", () => {
     const { ipc } = await ftpSetup({ ftp_upload: () => undefined });
     await dragTo("Local", ["a.txt", "proj"], "Remote");
     expect(ipc.argsOf("ftp_upload").map(({ transferId, ...rest }) => (expect(typeof transferId).toBe("string"), rest))).toEqual([
-      { connId: "c1", localPath: "/home/me/proj", remotePath: "/srv/proj", policy: "newer" },
-      { connId: "c1", localPath: "/home/me/a.txt", remotePath: "/srv/a.txt", policy: "overwrite" },
+      { connId: "c1", localPath: "/home/me/proj", remotePath: "/srv/proj", policy: "newer", resume: false },
+      { connId: "c1", localPath: "/home/me/a.txt", remotePath: "/srv/a.txt", policy: "overwrite", resume: false },
     ]);
     expect(ipc.called("sftp_upload")).toBe(false);
     expect(transfers.map((t) => [t.name, t.ftp, t.status])).toEqual([["proj", true, "done"], ["a.txt", true, "done"]]);
+  });
+
+  it("the Resume button is offered for a smaller target and sends resume=true", async () => {
+    settings.overwritePolicy = "ask";
+    local["/home/me"] = [{ ...ent("/home/me/a.txt"), size: 10, mtime: 200 }];
+    remote["/srv"].push({ ...ent("/srv/a.txt"), size: 4, mtime: 100 });
+    const { ipc } = await ftpSetup({ ftp_upload: () => undefined });
+    await dragTo("Local", ["a.txt"], "Remote");
+    await fireEvent.click(screen.getByRole("button", { name: "Resume" }));
+    await flush();
+    expect(ipc.argsOf("ftp_upload").map((a) => [a.remotePath, a.resume])).toEqual([["/srv/a.txt", true]]);
+  });
+
+  it("the Resume rule resumes files and the files of an existing folder", async () => {
+    settings.overwritePolicy = "resume";
+    local["/home/me"] = [{ ...ent("/home/me/a.txt"), size: 10, mtime: 200 }, ent("/home/me/proj", "dir")];
+    remote["/srv"].push({ ...ent("/srv/a.txt"), size: 4, mtime: 100 }, ent("/srv/proj", "dir"));
+    const { ipc } = await ftpSetup({ ftp_upload: () => undefined });
+    await dragTo("Local", ["a.txt", "proj"], "Remote");
+    expect(ipc.argsOf("ftp_upload").map((a) => [a.remotePath, a.resume, a.policy])).toEqual([
+      ["/srv/proj", true, "overwrite"],
+      ["/srv/a.txt", true, "overwrite"],
+    ]);
   });
 
   it("the permissions menu opens for Unix listings and calls ftp_chmod", async () => {

@@ -111,7 +111,7 @@ describe("connected", () => {
   it("an FTP disconnect pauses the queue and Reconnect moves it to the new connection", async () => {
     a.io.handlers.ftp_connect = () => "ftp1";
     a.io.handlers.ftp_disconnect = () => null;
-    a.io.handlers.ftp_transfer_cancel = () => null;
+    a.io.handlers.ftp_transfer_pause = () => null;
     const jobs = new Map<string, ReturnType<typeof deferred<void>>>();
     a.io.handlers.ftp_upload = (x) => {
       const d = deferred<void>();
@@ -129,7 +129,7 @@ describe("connected", () => {
 
     a.handleFtpClosed({ connId: "ftp1", reason: "err.sftp.timeout" });
     expect(queued.status).toBe("paused");
-    expect(a.io.of("ftp_transfer_cancel")).toEqual([{ transferId: running.id }]);
+    expect(a.io.of("ftp_transfer_pause")).toEqual([{ transferId: running.id }]);
     jobs.get(running.id)!.reject("err.ftp.notFound");
     await settle();
     expect(running.status).toBe("paused");
@@ -140,7 +140,7 @@ describe("connected", () => {
     await settle();
     // Paused by the disconnect, so they resume on the new connection (one FTP transfer at a time)
     expect(transfers.map((t) => [t.name, t.connId, t.status])).toEqual([["a", "ftp2", "running"], ["b", "ftp2", "queued"]]);
-    expect(a.io.of("ftp_upload").at(-1)).toMatchObject({ connId: "ftp2", transferId: running.id });
+    expect(a.io.of("ftp_upload").at(-1)).toMatchObject({ connId: "ftp2", transferId: running.id, resume: true });
     expect(a.io.of("transfer_discard")).toEqual([]);
   });
 

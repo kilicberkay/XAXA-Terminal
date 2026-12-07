@@ -32,7 +32,7 @@ export interface Transfer {
   resumedDone: number;
   /** Resume from the partial file on the next run (pause, retry, "Resume" rule) */
   resume: boolean;
-  /** FTP transfer: no resume (a paused one restarts from scratch), one transfer per connection */
+  /** FTP transfer: one transfer per connection */
   ftp?: boolean;
   /** Rule applied to existing files inside a folder transfer onto an existing folder */
   policy?: FtpConflict;
@@ -158,8 +158,6 @@ function pump(): void {
 async function run(t: Transfer): Promise<void> {
   t.status = "running";
   t.startedAt = Date.now();
-  // FTP has no resume: a paused/retried FTP transfer starts from 0 again
-  if (t.ftp) t.done = 0;
   t.resumedDone = t.done;
   t.error = null;
   failedAt.delete(t.id);
@@ -167,8 +165,8 @@ async function run(t: Transfer): Promise<void> {
     await listenProgress();
     if (t.ftp) {
       const policy = t.policy ?? "overwrite";
-      if (t.direction === "upload") await api.ftpUpload(t.connId, t.from, t.to, t.id, policy);
-      else await api.ftpDownload(t.connId, t.from, t.to, t.id, policy);
+      if (t.direction === "upload") await api.ftpUpload(t.connId, t.from, t.to, t.id, policy, t.resume);
+      else await api.ftpDownload(t.connId, t.from, t.to, t.id, policy, t.resume);
     }
     else if (t.direction === "upload") await api.sftpUpload(t.connId, t.from, t.to, t.id, t.resume, t.policy);
     else if (t.direction === "remote") {
@@ -243,7 +241,7 @@ export async function pauseTransfer(id: string): Promise<void> {
   if (t?.status !== "running") return;
   pauseRequested.add(id);
   try {
-    await (t.ftp ? stop(t) : api.transferPause(id));
+    await (t.ftp ? api.ftpTransferPause(id) : api.transferPause(id));
   } catch (e) {
     pauseRequested.delete(id);
     toast(tr("transferQueue.pauseFailed", { error: errorText(e) }), "error");
@@ -286,7 +284,7 @@ export function moveTransfer(id: string, delta: -1 | 1): void {
 
 const discard = (id: string): void => void api.transferDiscard(id).catch(() => {});
 
-/** Stops a running transfer; FTP keeps no partial file, a paused FTP transfer restarts from scratch when resumed */
+/** Stops a running transfer and deletes its partial file */
 const stop = (t: Transfer): Promise<void> => (t.ftp ? api.ftpTransferCancel(t.id) : api.transferCancel(t.id));
 
 export function clearFinished(connId: string): void {
@@ -324,7 +322,7 @@ export function pauseConnTransfers(connId: string): void {
       autoPaused.add(t.id);
       // Leave the status to run()'s catch block: avoids a double-start race and sets resume = true.
       pauseRequested.add(t.id);
-      void (t.ftp ? stop(t) : api.transferPause(t.id)).catch(() => {});
+      void (t.ftp ? api.ftpTransferPause(t.id) : api.transferPause(t.id)).catch(() => {});
     }
   }
 }

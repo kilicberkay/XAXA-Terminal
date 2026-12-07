@@ -382,14 +382,13 @@
         }
         if (s.kind === "dir" && dst.kind === "dir" && policy !== "rename") {
           inner = policy === "resume" ? "overwrite" : policy;
-          d = { action: "write", name: s.name, resume: !isFtp && policy === "resume" };
+          d = { action: "write", name: s.name, resume: policy === "resume" };
         } else d = decide(policy, s, dst, isTaken);
       }
       if (d.action === "skip" || destroyed) continue;
       taken.add(fold(d.name));
       reserved.add(fold(d.name));
       const destPath = joinPath(targetDir, d.name);
-      // FTP does not support resume: on "Resume" the file is rewritten from the start
       enqueue(
         {
           connId,
@@ -397,7 +396,8 @@
           from: s.path,
           to: destPath,
           name: d.name,
-          ...(isFtp ? { ftp: true, policy: inner ?? "overwrite", resume: false } : { resume: d.resume, policy: inner }),
+          resume: d.resume,
+          ...(isFtp ? { ftp: true, policy: inner ?? "overwrite" } : { policy: inner }),
         },
         () => {
           if (!destroyed) (direction === "upload" ? remotePane : localPane)?.refresh();
@@ -804,7 +804,7 @@
     <button
       type="button"
       class="btn"
-      disabled={isFtp || !ow || !canResume(ow.src, ow.dst)}
+      disabled={!ow || !canResume(ow.src, ow.dst)}
       title={t("overwrite.resumeHelp")}
       onclick={() => answer("resume")}>{t("overwrite.resume")}</button
     >

@@ -1,5 +1,5 @@
 //! FTP / FTPS (implicit) / FTPES (explicit) backend: connection management, file operations and transfers.
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::path::Path;
 use std::pin::Pin;
@@ -22,13 +22,14 @@ use suppaftp::tokio::{
 use suppaftp::tokio_rustls::TlsConnector as TokioRustlsConnector;
 use suppaftp::types::{FileType, FtpError, FtpResult, Mode};
 use tauri::{AppHandle, Emitter, Manager, State};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 use tokio::sync::{Mutex as AsyncMutex, watch};
 use uuid::Uuid;
 use zeroize::{Zeroize, Zeroizing};
 
 use crate::profiles::Protocol;
 use crate::secrets;
+use crate::sftp::{PAUSED, Part, SftpState};
 use crate::types::{CmdResult, EntryKind, FileEntry};
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
@@ -171,6 +172,8 @@ struct FtpConnection {
     transfer: AsyncMutex<Option<FtpSession>>,
     /// Cancel signals of running transfers (transfer id → signal).
     jobs: StdMutex<HashMap<String, watch::Sender<bool>>>,
+    /// Running transfers stopped by pause (their part is kept for resuming), not by cancel.
+    pausing: StdMutex<HashSet<String>>,
     /// Active mode, set by the profile or because the passive data connection failed (the transfer connection and
     /// reconnects open in the same mode).
     active: AtomicBool,
@@ -212,6 +215,7 @@ struct JobGuard<'a>(&'a FtpConnection, &'a str);
 impl Drop for JobGuard<'_> {
     fn drop(&mut self) {
         self.0.jobs.lock().unwrap().remove(self.1);
+        self.0.pausing.lock().unwrap().remove(self.1);
     }
 }
 
@@ -347,12 +351,13 @@ impl FtpState {
 
     /// Runs the transfer on the separate transfer connection (opening it if needed). On cancel or connection error
     /// the transfer connection is closed; the next transfer opens a new one. The main session is unaffected.
-    /// If the transfer fails while `partial` holds a remote path, that file is deleted before the next transfer starts.
+    /// If the transfer fails while `partial` holds an upload's remote file that is not kept for resuming, that file is
+    /// deleted before the next transfer starts.
     async fn transfer<T, Op>(
         &self,
         conn_id: &str,
         transfer_id: &str,
-        partial: Option<&StdMutex<Option<String>>>,
+        partial: &StdMutex<Option<Part>>,
         make: impl Fn() -> Op,
     ) -> CmdResult<T>
     where
@@ -381,10 +386,12 @@ impl FtpState {
         if *connection.closed.borrow() {
             return Err(FTP_CLOSED.into());
         }
-        // "not found" if the connection closed, "cancelled" if only the transfer was stopped.
+        // "not found" if the connection closed, "paused" or "cancelled" if only the transfer was stopped.
         let stopped = || {
             if *connection.closed.borrow() {
                 FTP_CLOSED.to_string()
+            } else if connection.pausing.lock().unwrap().contains(transfer_id) {
+                PAUSED.to_string()
             } else {
                 CANCELLED.to_string()
             }
@@ -423,16 +430,20 @@ impl FtpState {
             // An interrupted data channel leaves the control connection in an unknown state: do not reuse it.
             *slot = None;
         }
+        let result = match result {
+            Err(_) if *cancel.borrow() => Err(stopped()),
+            result => result,
+        };
         // A dropped or timed-out connection is not retried here: it would only wait for an unreachable server.
-        if result
-            .as_ref()
-            .is_err_and(|e| *cancel.borrow() || !ends_session(e))
-            && let Some(path) = partial.and_then(|p| p.lock().unwrap().take())
-        {
+        let discard = match &result {
+            Err(e) if !ends_session(e) => {
+                let mut partial = partial.lock().unwrap();
+                partial.take_if(|part| matches!(part, Part::Remote { .. }) && !keep_part(e, part))
+            }
+            _ => None,
+        };
+        if let Some(Part::Remote { path, .. }) = discard {
             remove_partial(&connection, &mut slot, &path).await;
-        }
-        if *cancel.borrow() && result.is_err() {
-            return Err(stopped());
         }
         result
     }
@@ -457,6 +468,88 @@ async fn remove_partial(connection: &FtpConnection, slot: &mut Option<FtpSession
     .await;
     if removed.is_err_and(|e| ends_session(&e)) {
         *slot = None;
+    }
+}
+
+impl FtpState {
+    /// Best-effort DELE of a kept partial upload; false if `conn_id` is not an open FTP connection.
+    pub(crate) async fn remove_part(&self, conn_id: &str, path: &str) -> bool {
+        let connection = self.sessions.lock().unwrap().get(conn_id).cloned();
+        let Some(connection) = connection else {
+            return false;
+        };
+        let mut slot = connection.transfer.lock().await;
+        remove_partial(&connection, &mut slot, path).await;
+        true
+    }
+}
+
+/// Whether an interrupted transfer's part is kept for resuming: it was paused or cut off (not cancelled or refused),
+/// and the source's size and mtime are known, so resuming can tell whether it is still the same file.
+fn keep_part(error: &str, part: &Part) -> bool {
+    let (Part::Local {
+        src_mtime,
+        src_size,
+        ..
+    }
+    | Part::Remote {
+        src_mtime,
+        src_size,
+        ..
+    }) = part;
+    (error == PAUSED || ends_session(error)) && src_mtime.is_some() && src_size.is_some()
+}
+
+/// The kept part matching `same`: this transfer's own or, when resuming, one an earlier transfer left. Returns its key.
+fn find_part(
+    st: &SftpState,
+    id: &str,
+    resume: bool,
+    same: impl Fn(&Part) -> bool,
+) -> Option<(String, Part)> {
+    let parts = st.parts.lock().unwrap();
+    match parts.get(id) {
+        Some(part) if same(part) => Some((id.to_string(), part.clone())),
+        _ if resume => parts
+            .iter()
+            .find(|(_, part)| same(part))
+            .map(|(key, part)| (key.clone(), part.clone())),
+        _ => None,
+    }
+}
+
+async fn discard_part(app: &AppHandle, part: Part) {
+    match part {
+        Part::Local { path, .. } => {
+            let _ = tokio::fs::remove_file(path).await;
+        }
+        Part::Remote { conn_id, path, .. } => {
+            app.state::<FtpState>().remove_part(&conn_id, &path).await;
+        }
+    }
+}
+
+/// After a transfer: the part of a paused or cut-off one is kept for resuming, otherwise a local part is deleted (an
+/// upload's remote file was already deleted under the transfer lock if the server was reachable). A finished
+/// transfer's leftover entry is discarded.
+async fn settle_part(app: &AppHandle, id: &str, result: &CmdResult<()>, part: Option<Part>) {
+    let st = app.state::<SftpState>();
+    let stale = match (result, part) {
+        (Ok(()), _) => st.parts.lock().unwrap().remove(id),
+        (Err(e), Some(part)) if keep_part(e, &part) => {
+            let prev = st.parts.lock().unwrap().insert(id.to_string(), part);
+            st.persist_parts();
+            prev
+        }
+        (Err(_), Some(Part::Local { path, .. })) => {
+            let _ = tokio::fs::remove_file(path).await;
+            None
+        }
+        _ => None,
+    };
+    if let Some(stale) = stale {
+        st.persist_parts();
+        discard_part(app, stale).await;
     }
 }
 
@@ -1172,6 +1265,27 @@ async fn remote_size<T: TokioTlsStream + Send>(
     }
 }
 
+/// Modification time (MDTM, UTC) for the resume check; None if the server does not report it.
+async fn remote_mtime<T: TokioTlsStream + Send>(
+    stream: &mut ImplAsyncFtpStream<T>,
+    path: &str,
+) -> CmdResult<Option<i64>> {
+    match stream.mdtm(path).await {
+        // Read with the MLSx time parser, like MLSD listings.
+        Ok(time) => Ok(ListParser::parse_mlsd(&format!(
+            "modify={}; x",
+            time.strftime("%Y%m%d%H%M%S")
+        ))
+        .ok()
+        .and_then(|f| system_time_to_unix(f.modified()))),
+        Err(FtpError::UnexpectedResponse(response)) if response.status != Status::NotAvailable => {
+            Ok(None)
+        }
+        Err(FtpError::BadResponse) => Ok(None),
+        Err(error) => Err(ftp_err(error)),
+    }
+}
+
 async fn read_text_from<T: TokioTlsStream + Send>(
     stream: &mut ImplAsyncFtpStream<T>,
     closed: &watch::Sender<bool>,
@@ -1355,28 +1469,110 @@ async fn remote_is_dir<T: TokioTlsStream + Send>(
     Ok(is_dir)
 }
 
+/// Resume state of a running transfer.
+struct Resume<'a> {
+    /// Continue a kept part of the target (pause, retry or the "resume" rule).
+    on: bool,
+    conn_id: &'a str,
+    /// The file being written: after an interruption it is kept for resuming or deleted (`settle_part`).
+    partial: &'a StdMutex<Option<Part>>,
+}
+
+/// Downloads into a `.part` file next to the target and renames it over the target when complete. A kept part of the
+/// same source (same size and mtime) is continued with REST; if the server refuses REST, the file starts over.
+#[allow(clippy::too_many_arguments)]
 async fn download_from<T: TokioTlsStream + Send>(
     stream: &mut ImplAsyncFtpStream<T>,
     closed: &watch::Sender<bool>,
     prog: &mut Progress<'_>,
+    resume: &Resume<'_>,
     remote_path: &str,
     local_path: &Path,
+    size: Option<u64>,
+    mtime: Option<i64>,
 ) -> CmdResult<()> {
     let current = file_name_of(remote_path);
+    let st = prog.app.state::<SftpState>();
+    let src_mtime = mtime.and_then(|m| u32::try_from(m).ok());
+    let saved = find_part(
+        &st,
+        prog.id,
+        resume.on,
+        |p| matches!(p, Part::Local { target, .. } if target == local_path),
+    );
+    let mut offset = match &saved {
+        Some((
+            _,
+            Part::Local {
+                path,
+                src_mtime: m,
+                src_size: s,
+                ..
+            },
+        )) if resume.on
+            && src_mtime.is_some()
+            && *m == src_mtime
+            && size.is_some()
+            && *s == size =>
+        {
+            tokio::fs::symlink_metadata(path)
+                .await
+                .ok()
+                .filter(|m| m.is_file() && size.is_some_and(|size| m.len() <= size))
+                .map_or(0, |m| m.len())
+        }
+        _ => 0,
+    };
 
     let mut transfer = ftp_step(closed, async {
+        if offset > 0 {
+            stream
+                .resume_transfer(offset as usize)
+                .await
+                .map_err(ftp_err)?;
+            match stream.retr_as_stream(remote_path).await.map_err(ftp_err) {
+                // The server refused REST: the whole file is downloaded again.
+                Err(e) if refused(&e) => offset = 0,
+                result => return result,
+            }
+        }
         stream.retr_as_stream(remote_path).await.map_err(ftp_err)
     })
     .await?;
-    // A fixed-length name: appending to a long file name could exceed the file system's name limit.
-    let part_path = local_path.with_file_name(format!(".xaxa-{}.part", Uuid::new_v4()));
+    // The entry is taken only now: an active-mode retry of a failed RETR still finds it.
+    if let Some((key, _)) = &saved {
+        st.parts.lock().unwrap().remove(key);
+        st.persist_parts();
+    }
+    let part_path = match saved {
+        Some((_, Part::Local { path, .. })) if offset > 0 => path,
+        saved => {
+            if let Some((_, Part::Local { path, .. })) = saved {
+                let _ = tokio::fs::remove_file(path).await;
+            }
+            // A fixed-length name: appending to a long file name could exceed the file system's name limit.
+            local_path.with_file_name(format!(".xaxa-{}.part", Uuid::new_v4()))
+        }
+    };
+    *resume.partial.lock().unwrap() = Some(Part::Local {
+        target: local_path.to_path_buf(),
+        path: part_path.clone(),
+        src_mtime,
+        src_size: size,
+    });
+    prog.done += offset;
     prog.emit(current);
-    let mut created = false;
     let copy = async {
-        let mut file = tokio::fs::File::create_new(&part_path)
-            .await
-            .map_err(io_err)?;
-        created = true;
+        let mut file = if offset > 0 {
+            tokio::fs::OpenOptions::new()
+                .append(true)
+                .open(&part_path)
+                .await
+        } else {
+            tokio::fs::File::create_new(&part_path).await
+        }
+        .map_err(io_err)?;
+        let mut written = offset;
         let mut buf = vec![0u8; TRANSFER_CHUNK];
         loop {
             let n = ftp_step(closed, async {
@@ -1390,20 +1586,26 @@ async fn download_from<T: TokioTlsStream + Send>(
                 file.write_all(&buf[..n]).await.map_err(io_err)
             })
             .await?;
+            written += n as u64;
             prog.add(n as u64, current);
         }
-        ftp_step(closed, async { file.flush().await.map_err(io_err) }).await
+        ftp_step(closed, async { file.flush().await.map_err(io_err) }).await?;
+        Ok::<_, String>(written)
     }
     .await;
     let result = match copy {
         Err(error) => abort_transfer(stream, closed, transfer, &error)
             .await
             .and(Err(error)),
-        Ok(()) => {
+        Ok(written) => {
             async {
                 ftp_step(closed, async { transfer.finish().await.map_err(ftp_err) }).await?;
                 if *closed.borrow() {
                     return Err(FTP_CLOSED.into());
+                }
+                // A server that ignored REST sent the file from the start: the result would be corrupt.
+                if offset > 0 && Some(written) != size {
+                    return Err(crate::err!("err.ftp.resumeMismatch"));
                 }
                 tokio::fs::rename(&part_path, local_path)
                     .await
@@ -1412,37 +1614,104 @@ async fn download_from<T: TokioTlsStream + Send>(
             .await
         }
     };
-    if result.is_err() && created {
-        let _ = tokio::fs::remove_file(&part_path).await;
+    match &result {
+        Ok(()) => *resume.partial.lock().unwrap() = None,
+        // Refused or failed (not cut off or stopped): the part is of no use.
+        Err(e) if !ends_session(e) => {
+            if resume.partial.lock().unwrap().take().is_some() {
+                let _ = tokio::fs::remove_file(&part_path).await;
+            }
+        }
+        Err(_) => {}
     }
     result?;
     prog.emit(current);
     Ok(())
 }
 
-/// While STOR runs, `partial` holds the remote path: the file already exists (created or truncated) and is
-/// incomplete until the server confirms the transfer.
+/// Uploads straight to the target. A kept partial upload of the same source (same size and mtime) is continued with
+/// APPE from the size the server has; if the server refuses APPE, the file starts over. While the transfer runs,
+/// `resume.partial` holds the target: it exists (created or truncated) and is incomplete until the server confirms it.
 async fn upload_to<T: TokioTlsStream + Send>(
     stream: &mut ImplAsyncFtpStream<T>,
     closed: &watch::Sender<bool>,
     prog: &mut Progress<'_>,
-    partial: &StdMutex<Option<String>>,
+    resume: &Resume<'_>,
     local_path: &Path,
     remote_path: &str,
 ) -> CmdResult<()> {
     let mut file = tokio::fs::File::open(local_path).await.map_err(io_err)?;
+    let meta = file.metadata().await.map_err(io_err)?;
+    let size = meta.len();
+    let src_mtime = local_mtime(&meta).and_then(|m| u32::try_from(m).ok());
     let current = file_name_of(remote_path);
+    let st = prog.app.state::<SftpState>();
+    let same_target = |p: &Part| matches!(p, Part::Remote { conn_id, target, .. } if conn_id == resume.conn_id && target == remote_path);
+    let mut offset = 0;
+    if resume.on
+        && src_mtime.is_some()
+        && let Some((
+            _,
+            Part::Remote {
+                src_mtime: m,
+                src_size: s,
+                ..
+            },
+        )) = find_part(&st, prog.id, true, same_target)
+        && m == src_mtime
+        && s == Some(size)
+    {
+        offset = ftp_step(closed, remote_size(stream, remote_path))
+            .await?
+            .filter(|n| *n <= size)
+            .unwrap_or(0);
+    }
 
     let mut transfer = ftp_step(closed, async {
+        if offset > 0 {
+            match stream
+                .append_with_stream(remote_path)
+                .await
+                .map_err(ftp_err)
+            {
+                // The server refused APPE: the whole file is uploaded again.
+                Err(e) if refused(&e) => offset = 0,
+                result => return result,
+            }
+        }
         stream.put_with_stream(remote_path).await.map_err(ftp_err)
     })
     .await?;
-    *partial.lock().unwrap() = Some(remote_path.to_string());
+    *resume.partial.lock().unwrap() = Some(Part::Remote {
+        conn_id: resume.conn_id.to_string(),
+        target: remote_path.to_string(),
+        path: remote_path.to_string(),
+        src_mtime,
+        src_size: Some(size),
+    });
+    // The target now belongs to this upload: an older transfer's entry for it goes, so discarding that one cannot
+    // delete this file.
+    let dropped = {
+        let mut parts = st.parts.lock().unwrap();
+        let before = parts.len();
+        parts.retain(|_, p| !same_target(p));
+        before != parts.len()
+    };
+    if dropped {
+        st.persist_parts();
+    }
 
+    prog.done += offset;
     prog.emit(current);
     let mut buf = vec![0u8; TRANSFER_CHUNK];
 
     let copy = async {
+        ftp_step(closed, async {
+            file.seek(std::io::SeekFrom::Start(offset))
+                .await
+                .map_err(io_err)
+        })
+        .await?;
         loop {
             let n = ftp_step(closed, async { file.read(&mut buf).await.map_err(io_err) }).await?;
             if n == 0 {
@@ -1469,27 +1738,43 @@ async fn upload_to<T: TokioTlsStream + Send>(
     }
 
     ftp_step(closed, async { transfer.finish().await.map_err(ftp_err) }).await?;
-    *partial.lock().unwrap() = None;
+    // A server that mishandled APPE would leave a corrupt file (it is deleted as a failed upload).
+    if offset > 0 && ftp_step(closed, remote_size(stream, remote_path)).await? != Some(size) {
+        return Err(crate::err!("err.ftp.resumeMismatch"));
+    }
+    *resume.partial.lock().unwrap() = None;
     prog.emit(current);
     Ok(())
 }
 
 /// Downloads a file or folder (recursively). Symlinks, special files and names unsafe for a local path
 /// inside the folder are skipped; `policy` is applied to existing files.
+#[allow(clippy::too_many_arguments)]
 async fn download<T: TokioTlsStream + Send>(
     stream: &mut ImplAsyncFtpStream<T>,
     listing: &StdMutex<Listing>,
     closed: &watch::Sender<bool>,
     prog: &mut Progress<'_>,
+    resume: &Resume<'_>,
     remote_root: &str,
     local_root: &Path,
     policy: Conflict,
 ) -> CmdResult<()> {
     if !remote_is_dir(stream, closed, remote_root).await? {
-        prog.total = ftp_step(closed, remote_size(stream, remote_root))
-            .await?
-            .unwrap_or(0);
-        return download_from(stream, closed, prog, remote_root, local_root).await;
+        let size = ftp_step(closed, remote_size(stream, remote_root)).await?;
+        let mtime = ftp_step(closed, remote_mtime(stream, remote_root)).await?;
+        prog.total = size.unwrap_or(0);
+        return download_from(
+            stream,
+            closed,
+            prog,
+            resume,
+            remote_root,
+            local_root,
+            size,
+            mtime,
+        )
+        .await;
     }
 
     let mut dirs = vec![Item {
@@ -1579,7 +1864,12 @@ async fn download<T: TokioTlsStream + Send>(
             Err(_) => true,
         };
         if write {
-            match download_from(stream, closed, prog, &f.remote, &f.local).await {
+            let (size, mtime) = (Some(f.size), f.mtime);
+            match download_from(
+                stream, closed, prog, resume, &f.remote, &f.local, size, mtime,
+            )
+            .await
+            {
                 Err(e) if refused(&e) => skipped.push(f.remote.clone()),
                 result => result?,
             }
@@ -1616,7 +1906,7 @@ async fn upload<T: TokioTlsStream + Send>(
     listing: &StdMutex<Listing>,
     closed: &watch::Sender<bool>,
     prog: &mut Progress<'_>,
-    partial: &StdMutex<Option<String>>,
+    resume: &Resume<'_>,
     local_root: &Path,
     remote_root: &str,
     policy: Conflict,
@@ -1624,7 +1914,7 @@ async fn upload<T: TokioTlsStream + Send>(
     let meta = tokio::fs::metadata(local_root).await.map_err(io_err)?;
     if meta.is_file() {
         prog.total = meta.len();
-        return upload_to(stream, closed, prog, partial, local_root, remote_root).await;
+        return upload_to(stream, closed, prog, resume, local_root, remote_root).await;
     }
     if !meta.is_dir() {
         return Err("err.fs.invalidPath".into());
@@ -1710,14 +2000,29 @@ async fn upload<T: TokioTlsStream + Send>(
             listed.push(None);
         }
     }
+    // The partial file the upload stopped in is in the listing too: it is continued whatever the rule.
+    let resuming = match prog
+        .app
+        .state::<SftpState>()
+        .parts
+        .lock()
+        .unwrap()
+        .get(prog.id)
+    {
+        Some(Part::Remote {
+            conn_id, target, ..
+        }) if resume.on && conn_id == resume.conn_id => Some(target.clone()),
+        _ => None,
+    };
     for f in &files {
         let write = match listed[f.parent].as_ref().and_then(|m| m.get(&f.name)) {
+            _ if resuming.as_ref() == Some(&f.remote) => true,
             Some(e) if e.kind == EntryKind::Dir => false,
             Some(e) => should_write(policy, f.mtime, e.mtime),
             None => true,
         };
         if write {
-            upload_to(stream, closed, prog, partial, &f.local, &f.remote).await?;
+            upload_to(stream, closed, prog, resume, &f.local, &f.remote).await?;
         } else {
             prog.add(f.size, &f.name);
         }
@@ -1931,6 +2236,7 @@ pub async fn ftp_connect(
         params,
         transfer: AsyncMutex::new(None),
         jobs: StdMutex::default(),
+        pausing: StdMutex::default(),
         active: AtomicBool::new(req.ftp_active),
         listing: session.listing.clone(),
         session: AsyncMutex::new(session),
@@ -2110,6 +2416,7 @@ pub async fn ftp_download(
     remote_path: String,
     local_path: String,
     transfer_id: String,
+    resume: bool,
     policy: Option<Conflict>,
 ) -> CmdResult<()> {
     validate_ftp_arg(&remote_path, "err.fs.invalidPath")?;
@@ -2118,22 +2425,31 @@ pub async fn ftp_download(
         return Err("err.fs.localAbsolute".into());
     }
     let policy = policy.unwrap_or_default();
-    state
-        .transfer(&conn_id, &transfer_id, None, || {
+    let partial = StdMutex::new(None);
+    let resume = Resume {
+        on: resume,
+        conn_id: &conn_id,
+        partial: &partial,
+    };
+    let result = state
+        .transfer(&conn_id, &transfer_id, &partial, || {
             async |session, closed| {
                 let mut prog = Progress::new(&app, &transfer_id);
                 let listing = &session.listing;
+                let (remote, resume) = (&remote_path, &resume);
                 match &mut session.stream {
                     FtpStream::Plain(s) => {
-                        download(s, listing, closed, &mut prog, &remote_path, local, policy).await
+                        download(s, listing, closed, &mut prog, resume, remote, local, policy).await
                     }
                     FtpStream::Tls(s) => {
-                        download(s, listing, closed, &mut prog, &remote_path, local, policy).await
+                        download(s, listing, closed, &mut prog, resume, remote, local, policy).await
                     }
                 }
             }
         })
-        .await
+        .await;
+    settle_part(&app, &transfer_id, &result, partial.into_inner().unwrap()).await;
+    result
 }
 
 #[tauri::command]
@@ -2145,6 +2461,7 @@ pub async fn ftp_upload(
     local_path: String,
     remote_path: String,
     transfer_id: String,
+    resume: bool,
     policy: Option<Conflict>,
 ) -> CmdResult<()> {
     validate_ftp_arg(&remote_path, "err.fs.invalidPath")?;
@@ -2153,48 +2470,53 @@ pub async fn ftp_upload(
         return Err("err.fs.localAbsolute".into());
     }
     let policy = policy.unwrap_or_default();
-    // Never leave a truncated file under the real name, where "skip"/"newer" would keep it. If it replaced an
-    // existing file (overwrite), the original is already gone and the partial copy is still worse than none.
+    // Never leave a truncated file under the real name, where "skip"/"newer" would keep it: it is kept only while
+    // the transfer can resume it (paused or cut off), and deleted when that transfer is discarded. If it replaced
+    // an existing file (overwrite), the original is already gone and the partial copy is still worse than none.
     let partial = StdMutex::new(None);
-    state
-        .transfer(&conn_id, &transfer_id, Some(&partial), || {
+    let resume = Resume {
+        on: resume,
+        conn_id: &conn_id,
+        partial: &partial,
+    };
+    let result = state
+        .transfer(&conn_id, &transfer_id, &partial, || {
             async |session, closed| {
                 let mut prog = Progress::new(&app, &transfer_id);
                 let listing = &session.listing;
+                let (remote, resume) = (&remote_path, &resume);
                 match &mut session.stream {
                     FtpStream::Plain(s) => {
-                        upload(
-                            s,
-                            listing,
-                            closed,
-                            &mut prog,
-                            &partial,
-                            local,
-                            &remote_path,
-                            policy,
-                        )
-                        .await
+                        upload(s, listing, closed, &mut prog, resume, local, remote, policy).await
                     }
                     FtpStream::Tls(s) => {
-                        upload(
-                            s,
-                            listing,
-                            closed,
-                            &mut prog,
-                            &partial,
-                            local,
-                            &remote_path,
-                            policy,
-                        )
-                        .await
+                        upload(s, listing, closed, &mut prog, resume, local, remote, policy).await
                     }
                 }
             }
         })
-        .await
+        .await;
+    settle_part(&app, &transfer_id, &result, partial.into_inner().unwrap()).await;
+    result
 }
 
-/// Stops a running FTP transfer; the command returns `err.sftp.cancelled`, the partial download is deleted.
+/// Pauses a running FTP transfer: the command returns `err.transfer.paused` and its part is kept for resuming.
+#[tauri::command]
+pub fn ftp_transfer_pause(state: State<'_, FtpState>, transfer_id: String) -> CmdResult<()> {
+    for connection in state.sessions.lock().unwrap().values() {
+        if let Some(job) = connection.jobs.lock().unwrap().get(&transfer_id) {
+            connection
+                .pausing
+                .lock()
+                .unwrap()
+                .insert(transfer_id.clone());
+            job.send_replace(true);
+        }
+    }
+    Ok(())
+}
+
+/// Stops a running FTP transfer; the command returns `err.sftp.cancelled` and the partial file is deleted.
 #[tauri::command]
 pub fn ftp_transfer_cancel(state: State<'_, FtpState>, transfer_id: String) -> CmdResult<()> {
     for connection in state.sessions.lock().unwrap().values() {
@@ -2287,6 +2609,29 @@ mod tests {
         assert!(!should_write(Conflict::Newer, Some(9), None));
         let p: Conflict = serde_json::from_value(serde_json::json!("newer")).unwrap();
         assert_eq!(p, Conflict::Newer);
+    }
+
+    #[test]
+    fn parts_are_kept_only_when_resumable() {
+        let part = |src_mtime, src_size| Part::Remote {
+            conn_id: "c".into(),
+            target: "/a".into(),
+            path: "/a".into(),
+            src_mtime,
+            src_size,
+        };
+        let known = part(Some(1), Some(2));
+        let lost = crate::err!("err.ftp.connectionLost", error = "reset");
+        for kept in [PAUSED, FTP_CLOSED, FTP_TIMEOUT, lost.as_str()] {
+            assert!(keep_part(kept, &known), "{kept}");
+        }
+        let refused = crate::err!("err.ftp.error", error = "550");
+        for dropped in [CANCELLED, refused.as_str(), "err.ftp.resumeMismatch"] {
+            assert!(!keep_part(dropped, &known), "{dropped}");
+        }
+        // Without the source's mtime or size, resuming could not tell a changed file apart.
+        assert!(!keep_part(PAUSED, &part(None, Some(2))));
+        assert!(!keep_part(PAUSED, &part(Some(1), None)));
     }
 
     #[test]

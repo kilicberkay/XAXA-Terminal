@@ -48,6 +48,7 @@
   "err.ftp.error": "FTP hatası: {error}",
   "err.ftp.invalidProtocol": "Geçersiz FTP protokolü",
   "err.ftp.notFound": "FTP bağlantısı bulunamadı",
+  "err.ftp.resumeMismatch": "Devam ettirilen dosyanın boyutu kaynakla eşleşmiyor. Dosyayı yeniden aktarın.",
   "err.ftp.targetNotDir": "Hedef var ve klasör değil: {path}",
   "err.ftp.tls": "FTPS TLS el sıkışması başarısız: {error}",
   "err.ftp.tlsUnsupported": "Sunucu TLS'i (FTPES) desteklemiyor. Şifrelemesiz bağlanmak için oturumun protokolünü FTP olarak değiştirin.",

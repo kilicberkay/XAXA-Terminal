@@ -531,13 +531,19 @@ export const api = {
   ftpReadText: (connId: string, path: string) => invoke<string>("ftp_read_text", { connId, path }),
   ftpWriteText: (connId: string, path: string, content: string) =>
     invoke<void>("ftp_write_text", { connId, path, content }),
-  /** File or folder (recursive; policy applies to existing files inside the folder). Runs on a separate transfer connection */
-  ftpDownload: (connId: string, remotePath: string, localPath: string, transferId: string, policy: FtpConflict = "overwrite") =>
-    invoke<void>("ftp_download", { connId, remotePath, localPath, transferId, policy }),
-  ftpUpload: (connId: string, localPath: string, remotePath: string, transferId: string, policy: FtpConflict = "overwrite") =>
-    invoke<void>("ftp_upload", { connId, localPath, remotePath, transferId, policy }),
-  /** The transfer returns with "err.sftp.cancelled" */
+  /**
+   * File or folder (recursive; policy applies to existing files inside the folder). Runs on a separate transfer connection.
+   * resume: continues the kept part of the same source with REST/APPE (the whole file if the server refuses); a paused or
+   * cut-off transfer keeps its part, transferDiscard deletes it
+   */
+  ftpDownload: (connId: string, remotePath: string, localPath: string, transferId: string, policy: FtpConflict = "overwrite", resume = false) =>
+    invoke<void>("ftp_download", { connId, remotePath, localPath, transferId, policy, resume }),
+  ftpUpload: (connId: string, localPath: string, remotePath: string, transferId: string, policy: FtpConflict = "overwrite", resume = false) =>
+    invoke<void>("ftp_upload", { connId, localPath, remotePath, transferId, policy, resume }),
+  /** The transfer returns with "err.sftp.cancelled" and its partial file is deleted */
   ftpTransferCancel: (transferId: string) => invoke<void>("ftp_transfer_cancel", { transferId }),
+  /** The transfer returns with "err.transfer.paused" and keeps its part for resuming */
+  ftpTransferPause: (transferId: string) => invoke<void>("ftp_transfer_pause", { transferId }),
   /** SITE CHMOD; "err.ftp.chmodUnsupported" if the server doesn't support it */
   ftpChmod: (connId: string, path: string, mode: number) => invoke<void>("ftp_chmod", { connId, path, mode }),
 
