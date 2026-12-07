@@ -60,5 +60,9 @@
   "sshImport.emptyMobaxtermScanned": "لم يتم العثور على جلسات SSH/SFTP في هذا المصدر. في MobaXterm استخدم Sessions > Export لإنشاء ملف .mxtsessions ثم اختره.",
   "sshImport.mobaLegacyHint": "لا يمكن فك تشفير كلمات المرور إلا بكلمة مرور MobaXterm الرئيسية. بدونها تُستورد الجلسات بلا كلمات مرور.",
   "sshImport.mobaNoPasswords": "تعذّر فك تشفير أي كلمة مرور (كلمة المرور الرئيسية خاطئة أو لا توجد كلمات مرور محفوظة). يمكن استيراد الجلسات بلا كلمات مرور.",
-  "sshImport.usernameMissing": "اسم المستخدم مطلوب لعدد {count} من الجلسات"
+  "sshImport.usernameMissing": "اسم المستخدم مطلوب لعدد {count} من الجلسات",
+  "sshImport.jumpNotImported": "لم يُستورد ProxyJump ({jump}): لا توجد جلسة مطابقة",
+  "sshImport.jumpFirstHop": "ProxyJump متعدد القفزات غير مدعوم: تُستخدم القفزة الأولى فقط ({jump})",
+  "sshImport.secretFailed": "حُفظت الجلسة لكن تعذّر حفظ كلمة المرور: {error}",
+  "sshImport.secretsFailed": "تعذّر حفظ كلمة المرور لـ {count} جلسة. أدخلها في محرر الجلسة."
 }

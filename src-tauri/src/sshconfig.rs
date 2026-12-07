@@ -16,6 +16,8 @@ pub struct SshConfigHost {
     pub port: u16,
     pub username: Option<String>,
     pub key_path: Option<String>,
+    /// Ham ProxyJump değeri (`none` hariç); profile bağlama arayüzde yapılır.
+    pub proxy_jump: Option<String>,
 }
 
 #[tauri::command]
@@ -269,12 +271,14 @@ impl Parser<'_> {
                     _ => None,
                 })
             });
+        let proxy_jump = get("proxyjump").filter(|v| !v.eq_ignore_ascii_case("none"));
         Some(SshConfigHost {
             alias: alias.to_string(),
             host,
             port,
             username,
             key_path,
+            proxy_jump,
         })
     }
 }
@@ -659,9 +663,9 @@ Host *
     }
 
     #[test]
-    fn proxy_jump_and_match_ignored() {
-        // ProxyJump içe aktarılmaz (SshConfigHost'ta karşılığı yok); diğer alanları etkilemez.
-        for pj in ["bastion", "user@bastion:2222", "a@b:22,c@d", "none"] {
+    fn proxy_jump_and_match() {
+        // ProxyJump ham değeriyle döner (`none` = yok); diğer alanları etkilemez.
+        for pj in ["bastion", "user@bastion:2222", "a@b:22,c@d", "none", "NONE"] {
             let list = parse(&format!(
                 "Host x\n  ProxyJump {pj}\n  User u\nHost bastion\n"
             ));
@@ -670,6 +674,9 @@ Host *
                 (list[0].host.as_str(), list[0].username.as_deref()),
                 ("x", Some("u"))
             );
+            let want = (!pj.eq_ignore_ascii_case("none")).then_some(pj);
+            assert_eq!(list[0].proxy_jump.as_deref(), want, "{pj}");
+            assert_eq!(list[1].proxy_jump, None);
         }
         // `Match all` her girdiye uygulanır; diğer Match blokları sonraki Host satırına kadar atlanır.
         let list = parse(
@@ -787,10 +794,11 @@ Host *
             port: 22,
             username: None,
             key_path: Some("k".into()),
+            proxy_jump: Some("b".into()),
         };
         assert_eq!(
             serde_json::to_value(h).unwrap(),
-            serde_json::json!({"alias": "a", "host": "h", "port": 22, "username": null, "keyPath": "k"})
+            serde_json::json!({"alias": "a", "host": "h", "port": 22, "username": null, "keyPath": "k", "proxyJump": "b"})
         );
     }
 }
