@@ -48,6 +48,7 @@
   "err.ftp.error": "خطأ FTP: {error}",
   "err.ftp.invalidProtocol": "بروتوكول FTP غير صالح",
   "err.ftp.notFound": "لم يتم العثور على اتصال FTP",
+  "err.ftp.resumeMismatch": "حجم الملف المستأنف لا يطابق حجم المصدر. انقله مرة أخرى.",
   "err.ftp.targetNotDir": "الهدف موجود وليس مجلدًا: {path}",
   "err.ftp.tls": "فشلت مصافحة TLS لـ FTPS: {error}",
   "err.ftp.tlsUnsupported": "الخادم لا يدعم TLS (FTPES). غيّر بروتوكول الجلسة إلى FTP للاتصال دون تشفير.",

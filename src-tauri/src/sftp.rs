@@ -24,7 +24,7 @@ const CHUNK: usize = 1024 * 1024;
 const FOLDER_SMALL_MAX: u64 = 1024 * 1024;
 const FOLDER_WORKERS: usize = 6;
 const CANCELLED: &str = "err.sftp.cancelled";
-const PAUSED: &str = "err.transfer.paused";
+pub(crate) const PAUSED: &str = "err.transfer.paused";
 
 /// Transfer state: running, cancelled (part is deleted), paused (part is kept).
 const RUN: u8 = 0;
@@ -38,20 +38,23 @@ pub struct SftpState {
     /// Speed limit shared by all transfers in one direction
     down_limit: Limiter,
     up_limit: Limiter,
-    /// Kept part of a paused or failed transfer (by transfer id); transfer_discard deletes it
-    parts: Arc<Mutex<HashMap<String, Part>>>,
+    /// Kept part of a paused or failed transfer (by transfer id, FTP ones too); transfer_discard deletes it
+    pub(crate) parts: Arc<Mutex<HashMap<String, Part>>>,
     /// Persistent resume cache (`<app_cache_dir>/sftp-parts.json`)
     parts_file: Arc<Mutex<Option<PathBuf>>>,
 }
 
 #[derive(Serialize, Deserialize, Clone)]
-enum Part {
+pub(crate) enum Part {
     Local {
         target: PathBuf,
         path: PathBuf,
         /// Source mtime seen while the part was written: if it changed, resume must not mix old and new bytes.
         #[serde(default)]
         src_mtime: Option<u32>,
+        /// Source size (FTP only: it cannot compare the part's bytes with the source)
+        #[serde(default)]
+        src_size: Option<u64>,
     },
     Remote {
         conn_id: String,
@@ -59,12 +62,14 @@ enum Part {
         path: String,
         #[serde(default)]
         src_mtime: Option<u32>,
+        #[serde(default)]
+        src_size: Option<u64>,
     },
 }
 
 impl SftpState {
     /// Saves `parts` on the blocking pool: disk I/O must not stall the async worker running transfers.
-    fn persist_parts(&self) {
+    pub(crate) fn persist_parts(&self) {
         let (file, parts) = (self.parts_file.clone(), self.parts.clone());
         tauri::async_runtime::spawn_blocking(move || write_parts(&file, &parts));
     }
@@ -2008,6 +2013,7 @@ pub async fn sftp_download(
                                 target: lp.clone(),
                                 path: part.clone(),
                                 src_mtime: part_mtime,
+                                src_size: None,
                             },
                         );
                         st.persist_parts();
@@ -2364,6 +2370,7 @@ pub async fn sftp_upload(
                         target,
                         path: path.clone(),
                         src_mtime: local_mtime,
+                        src_size: None,
                     },
                 );
                 st.persist_parts();
@@ -2559,6 +2566,7 @@ pub async fn sftp_remote_copy(
                         target,
                         path: path.clone(),
                         src_mtime,
+                        src_size: None,
                     },
                 );
                 st.persist_parts();
@@ -2896,11 +2904,18 @@ pub fn transfer_rebind_conn(
 pub async fn transfer_discard(
     ssh: State<'_, SshState>,
     st: State<'_, SftpState>,
+    ftp: State<'_, crate::ftp::FtpState>,
     transfer_id: String,
 ) -> CmdResult<()> {
     let part = st.parts.lock().unwrap().remove(&transfer_id);
     if let Some(part) = part {
         st.persist_parts();
+        // An FTP upload's part is deleted over its FTP connection.
+        if let Part::Remote { conn_id, path, .. } = &part
+            && ftp.remove_part(conn_id, path).await
+        {
+            return Ok(());
+        }
         cleanup_part(&ssh, &st, part, None).await;
     }
     Ok(())
@@ -3247,6 +3262,7 @@ mod tests {
                 target: dir.path().join("a.txt"),
                 path: old_part.clone(),
                 src_mtime: None,
+                src_size: None,
             },
             Some(PartRef::Local(&new_part)),
         )
@@ -3261,6 +3277,7 @@ mod tests {
                 target: dir.path().join("a.txt"),
                 path: new_part.clone(),
                 src_mtime: None,
+                src_size: None,
             },
             Some(PartRef::Local(&new_part)),
         )
@@ -3366,6 +3383,7 @@ mod tests {
             &map["t"],
             Part::Remote {
                 src_mtime: None,
+                src_size: None,
                 ..
             }
         ));

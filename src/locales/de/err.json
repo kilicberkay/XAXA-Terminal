@@ -48,6 +48,7 @@
   "err.ftp.error": "FTP-Fehler: {error}",
   "err.ftp.invalidProtocol": "Ungültiges FTP-Protokoll",
   "err.ftp.notFound": "FTP-Verbindung nicht gefunden",
+  "err.ftp.resumeMismatch": "Die fortgesetzte Datei hat nicht die Größe der Quelle. Übertragen Sie sie erneut.",
   "err.ftp.targetNotDir": "Das Ziel existiert und ist kein Ordner: {path}",
   "err.ftp.tls": "FTPS-TLS-Handshake fehlgeschlagen: {error}",
   "err.ftp.tlsUnsupported": "Der Server unterstützt kein TLS (FTPES). Ändern Sie das Protokoll der Sitzung auf FTP, um unverschlüsselt zu verbinden.",

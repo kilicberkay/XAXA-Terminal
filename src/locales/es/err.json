@@ -48,6 +48,7 @@
   "err.ftp.error": "Error de FTP: {error}",
   "err.ftp.invalidProtocol": "Protocolo FTP no válido",
   "err.ftp.notFound": "Conexión FTP no encontrada",
+  "err.ftp.resumeMismatch": "El archivo reanudado no coincide con el tamaño del origen. Vuelva a transferirlo.",
   "err.ftp.targetNotDir": "El destino existe y no es una carpeta: {path}",
   "err.ftp.tls": "Error en el protocolo TLS de FTPS: {error}",
   "err.ftp.tlsUnsupported": "El servidor no admite TLS (FTPES). Cambie el protocolo de la sesión a FTP para conectarse sin cifrado.",

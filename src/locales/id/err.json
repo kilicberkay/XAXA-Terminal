@@ -48,6 +48,7 @@
   "err.ftp.error": "Kesalahan FTP: {error}",
   "err.ftp.invalidProtocol": "Protokol FTP tidak valid",
   "err.ftp.notFound": "Koneksi FTP tidak ditemukan",
+  "err.ftp.resumeMismatch": "Ukuran file yang dilanjutkan tidak sesuai dengan sumber. Transfer ulang file tersebut.",
   "err.ftp.targetNotDir": "Target sudah ada dan bukan folder: {path}",
   "err.ftp.tls": "Handshake TLS FTPS gagal: {error}",
   "err.ftp.tlsUnsupported": "Server tidak mendukung TLS (FTPES). Ubah protokol sesi menjadi FTP untuk terhubung tanpa enkripsi.",

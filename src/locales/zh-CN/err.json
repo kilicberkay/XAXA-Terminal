@@ -48,6 +48,7 @@
   "err.ftp.error": "FTP 错误：{error}",
   "err.ftp.invalidProtocol": "无效的 FTP 协议",
   "err.ftp.notFound": "未找到 FTP 连接",
+  "err.ftp.resumeMismatch": "续传后的文件大小与源文件不一致。请重新传输。",
   "err.ftp.targetNotDir": "目标已存在且不是文件夹：{path}",
   "err.ftp.tls": "FTPS TLS 握手失败：{error}",
   "err.ftp.tlsUnsupported": "服务器不支持 TLS (FTPES)。请将会话协议改为 FTP 以不加密方式连接。",
