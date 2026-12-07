@@ -119,8 +119,20 @@ export class Terminal {
   key(e: KeyboardEvent): boolean {
     return this.keyHandler!(e);
   }
+  /** Fare izleme kipi (fare destekli programlar açar) */
+  modes = { mouseTrackingMode: "none" };
+  clearCount = 0;
+  resetCount = 0;
   selectAll(): void {}
-  clear(): void {}
+  clearSelection(): void {
+    this.selection = "";
+  }
+  clear(): void {
+    this.clearCount++;
+  }
+  reset(): void {
+    this.resetCount++;
+  }
   /** Kullanıcı fareyle metin seçmiş gibi */
   select(text: string): void {
     this.selection = text;
