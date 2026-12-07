@@ -190,5 +190,6 @@
   "err.vault.write": "Impossible d’écrire le coffre : {error}",
   "err.vault.wrongFilePassword": "Mot de passe du fichier incorrect ou fichier corrompu",
   "err.vault.wrongPassword": "Mot de passe principal incorrect",
-  "err.ftp.skipped": "{count} élément(s) n'ont pas pu être téléchargés : {names}"
+  "err.ftp.skipped": "{count} élément(s) n'ont pas pu être téléchargés : {names}",
+  "err.fs.exists": "Un élément portant ce nom existe déjà"
 }

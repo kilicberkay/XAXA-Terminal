@@ -1,5 +1,11 @@
+<script lang="ts" module>
+  type Stranded = { scope: string; path: string; text: string; original: string };
+  /** Unsaved text of editors that unmounted while open (the connection dropped); reopened by the next editor of the same server */
+  const stranded: Stranded[] = [];
+</script>
+
 <script lang="ts">
-  import { onDestroy, tick } from "svelte";
+  import { onDestroy, onMount, tick } from "svelte";
   import { api } from "../../lib/api";
   import { openExternal } from "../../lib/externalEdits.svelte";
   import { t } from "../../lib/i18n.svelte";
@@ -15,6 +21,8 @@
     onsaved,
     onOpenExternal,
     onDownload,
+    scope = "",
+    onrestore,
   }: {
     open?: boolean;
     connId: string;
@@ -23,6 +31,10 @@
     onsaved?: () => void;
     onOpenExternal?: () => void;
     onDownload?: () => void;
+    /** Identifies the server (stable across reconnects); unsaved text is kept under it when the editor unmounts */
+    scope?: string;
+    /** Called on mount with the path of kept unsaved text for this scope: the parent opens the editor on it */
+    onrestore?: (path: string) => void;
   } = $props();
 
   let dialog: HTMLDialogElement | undefined = $state();
@@ -127,9 +139,21 @@
 
   let loadSeq = 0;
   let destroyed = false;
+  let restore: Stranded | null = null;
+  onMount(() => {
+    const i = scope && onrestore ? stranded.findIndex((s) => s.scope === scope) : -1;
+    if (i < 0) return;
+    restore = stranded.splice(i, 1)[0];
+    onrestore!(restore.path);
+  });
   onDestroy(() => {
     destroyed = true;
     loadSeq++;
+    // The file panel unmounts when the connection drops: keep unsaved text instead of discarding it silently
+    if (open && dirty && !loading && !loadError && scope) {
+      stranded.push({ scope, path, text, original });
+      toast(t("fmEditor.keptUnsaved", { path }), "info");
+    }
   });
 
   $effect(() => {
@@ -170,6 +194,15 @@
     cursorLine = 1;
     cursorCol = 1;
     text = original = "";
+    if (restore?.path === path) {
+      // Kept text from before the reconnect: "original" stays the old baseline, so SFTP saves still detect outside changes
+      ({ text, original } = restore);
+      restore = null;
+      loading = false;
+      await tick();
+      textarea?.focus();
+      return;
+    }
     try {
       const content = protocol === "ftp"
         ? await api.ftpReadText(connId, path)

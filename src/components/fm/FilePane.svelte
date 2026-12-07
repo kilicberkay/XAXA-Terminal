@@ -41,6 +41,7 @@
     ondesktopdrag,
     ondropfrom,
     oncd,
+    editScope = "",
   }: {
     side: Side;
     connId: string;
@@ -64,6 +65,8 @@
     ondropfrom?: (from: Side) => void;
     /** Remote: cd to this folder in the terminal */
     oncd?: ((path: string) => void) | null;
+    /** Remote: the server's identity across reconnects; unsaved editor text survives a dropped connection under it */
+    editScope?: string;
   } = $props();
 
   const uid = $props.id();
@@ -717,7 +720,9 @@
     if (name === "." || name === "..") return t("fm.nameInvalid");
     // On Windows "\" is a path separator: the name must not escape into a subfolder
     if (!remote && isWinPath(baseDir) && name.includes("\\")) return t("fm.nameInvalid");
-    if (name !== current && entries.some((e) => e.name === name)) return t("fm.nameExists");
+    // Windows names are case-insensitive; the entry being renamed itself may change case
+    const fold = (n: string) => (!remote && isWinPath(baseDir) ? n.toLowerCase() : n);
+    if (entries.some((e) => e.name !== current && fold(e.name) === fold(name))) return t("fm.nameExists");
     return null;
   }
 
@@ -1075,9 +1080,11 @@
   /** Moves items into a folder; an item whose name already exists in the target is skipped (not overwritten) */
   async function moveInto(items: FileEntry[], dir: string) {
     if (!canMoveInto(items, dir)) return toast(t("dnd.moveIntoSelf"), "error");
+    // Windows names are case-insensitive: "README" would replace "Readme"
+    const fold = (n: string) => (!remote && isWinPath(dir) ? n.toLowerCase() : n);
     let names: Set<string>;
     try {
-      names = new Set((await list(dir)).map((e) => e.name));
+      names = new Set((await list(dir)).map((e) => fold(e.name)));
     } catch (e) {
       if (!destroyed) toast(`${dir}: ${errorText(e)}`, "error");
       return;
@@ -1085,7 +1092,7 @@
     if (destroyed) return;
     for (const it of items) {
       if (destroyed) return;
-      if (names.has(it.name)) {
+      if (names.has(fold(it.name))) {
         toast(t("dnd.moveExists", { name: it.name }), "error");
         continue;
       }
@@ -1611,5 +1618,11 @@
     onsaved={refresh}
     onOpenExternal={isSftp ? () => openExternal(connId, editPath) : undefined}
     onDownload={ontransfer && editEntry ? () => ontransfer([editEntry!]) : undefined}
+    scope={editScope}
+    onrestore={(p) => {
+      editPath = p;
+      editEntry = null;
+      editOpen = true;
+    }}
   />
 {/if}

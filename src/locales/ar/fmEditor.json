@@ -65,5 +65,6 @@
   "fmEditor.reviewNoChanges": "لم يتم اكتشاف أي تغييرات بعد",
   "fmEditor.conflict": "تغيّر هذا الملف على الخادم منذ فتحه. هل تريد إعادة التحميل أم الاستبدال؟",
   "fmEditor.reload": "إعادة تحميل",
-  "fmEditor.overwrite": "استبدال"
+  "fmEditor.overwrite": "استبدال",
+  "fmEditor.keptUnsaved": "انقطع الاتصال أثناء تحرير {path}. تم الاحتفاظ بتغييراتك غير المحفوظة وسيُعاد فتح المحرر بعد إعادة الاتصال."
 }

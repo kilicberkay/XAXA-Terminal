@@ -60,18 +60,6 @@ export const SHORTCUT_IDS = Object.keys(SHORTCUTS) as ShortcutId[];
 export const FIXED_SHORTCUTS = ["Ctrl+K", "Ctrl+Shift+C", "Ctrl+Shift+V", "Ctrl+Shift+F", ..."123456789".split("").map((d) => `Ctrl+${d}`)];
 
 const KEY_NAMES: Record<string, string> = {
-  Equal: "=",
-  NumpadAdd: "=",
-  Minus: "-",
-  NumpadSubtract: "-",
-  Comma: ",",
-  Period: ".",
-  Slash: "/",
-  Semicolon: ";",
-  Quote: "'",
-  BracketLeft: "[",
-  BracketRight: "]",
-  Backquote: "`",
   Tab: "Tab",
   Space: "Space",
   Enter: "Enter",
@@ -85,21 +73,24 @@ const KEY_NAMES: Record<string, string> = {
 };
 
 /**
- * Turns a key with Ctrl (Cmd on macOS) into the "Ctrl+Shift+T" form (physical key, independent of keyboard layout).
+ * Turns a key with Ctrl (Cmd on macOS) into the "Ctrl+Shift+T" form.
+ * Letters, digits and named keys use the physical key (independent of keyboard layout); punctuation uses the
+ * character the layout produces (e.key), so Ctrl+"-" is "-" on Turkish Q too, where "-" sits on the US "=" key.
  * Combos with Alt are not taken: on Windows Ctrl+Alt is AltGr, used to type characters.
  */
 export function comboOf(e: KeyboardEvent): string | null {
   if (e.ctrlKey === e.metaKey || e.altKey) return null;
   const c = e.code || e.key; // code may be empty in synthetic events
+  const punct = e.key.length === 1 && !/[\p{L}\p{N}\s]/u.test(e.key) ? e.key : undefined;
   const key = /^Key[A-Z]$/.test(c)
     ? c.slice(3)
     : /^(Digit|Numpad)[0-9]$/.test(c)
       ? c.slice(-1)
       : /^(F([1-9]|1[0-2])|Arrow(Up|Down|Left|Right))$/.test(c)
         ? c
-        : KEY_NAMES[c];
+        : (KEY_NAMES[c] ?? (punct === "+" || punct === "*" ? "=" : punct));
   if (!key) return null;
-  // Ctrl++ (Shift+=) zooms in too: Shift is ignored on the "=" key
+  // Ctrl++ (Shift+= on US) and Ctrl+* (the key next to "-" on Turkish Q) zoom in too: Shift is ignored on "="
   return `Ctrl+${e.shiftKey && key !== "=" ? "Shift+" : ""}${key}`;
 }
 

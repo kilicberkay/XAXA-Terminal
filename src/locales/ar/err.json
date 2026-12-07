@@ -190,5 +190,6 @@
   "err.vault.write": "تعذّرت كتابة الخزنة: {error}",
   "err.vault.wrongFilePassword": "كلمة مرور الملف خاطئة أو الملف تالف",
   "err.vault.wrongPassword": "كلمة المرور الرئيسية خاطئة",
-  "err.ftp.skipped": "تعذّر تنزيل {count} من العناصر: {names}"
+  "err.ftp.skipped": "تعذّر تنزيل {count} من العناصر: {names}",
+  "err.fs.exists": "يوجد عنصر بهذا الاسم بالفعل"
 }

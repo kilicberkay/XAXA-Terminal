@@ -102,6 +102,8 @@
     api.setStartMinimized(settings.startMinimized).catch(() => {});
   });
 
+  const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent);
+
   // Auto-lock: last keyboard/mouse/touch activity in the window (xterm included)
   let lastActivity = Date.now();
   const touch = () => (lastActivity = Date.now());
@@ -117,6 +119,16 @@
     // F5 (page reload) is blocked outside the terminal
     if (!inTerminal && (e.code === "F5" || e.key === "F5")) {
       e.preventDefault();
+      return;
+    }
+
+    // Alt+1..9: tab by physical key on every layout (on Turkish Q Windows turns Ctrl+Alt+digit into AltGr characters).
+    // Not on macOS, where Option+digit types characters.
+    if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && !isMac && /^Digit[1-9]$/.test(e.code) && !e.getModifierState?.("AltGraph")) {
+      if (document.querySelector('dialog[open], [role="alertdialog"][aria-modal="true"]')) return;
+      switchTab(e.code);
+      e.preventDefault();
+      e.stopPropagation();
       return;
     }
 

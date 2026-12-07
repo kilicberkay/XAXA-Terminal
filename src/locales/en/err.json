@@ -190,5 +190,6 @@
   "err.vault.write": "Couldn't write the vault: {error}",
   "err.vault.wrongFilePassword": "Wrong file password or the file is corrupt",
   "err.vault.wrongPassword": "Wrong master password",
-  "err.ftp.skipped": "{count} item(s) could not be downloaded: {names}"
+  "err.ftp.skipped": "{count} item(s) could not be downloaded: {names}",
+  "err.fs.exists": "An item with this name already exists"
 }

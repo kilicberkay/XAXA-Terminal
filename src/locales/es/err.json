@@ -190,5 +190,6 @@
   "err.vault.write": "No se pudo escribir la bóveda: {error}",
   "err.vault.wrongFilePassword": "Contraseña del archivo incorrecta o archivo dañado",
   "err.vault.wrongPassword": "Contraseña maestra incorrecta",
-  "err.ftp.skipped": "No se pudieron descargar {count} elemento(s): {names}"
+  "err.ftp.skipped": "No se pudieron descargar {count} elemento(s): {names}",
+  "err.fs.exists": "Ya existe un elemento con este nombre"
 }

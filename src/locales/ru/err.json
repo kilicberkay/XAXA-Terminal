@@ -190,5 +190,6 @@
   "err.vault.write": "Не удалось записать хранилище: {error}",
   "err.vault.wrongFilePassword": "Неверный пароль файла или файл повреждён",
   "err.vault.wrongPassword": "Неверный мастер-пароль",
-  "err.ftp.skipped": "Не удалось скачать элементы ({count}): {names}"
+  "err.ftp.skipped": "Не удалось скачать элементы ({count}): {names}",
+  "err.fs.exists": "Элемент с таким именем уже существует"
 }

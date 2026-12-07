@@ -36,7 +36,7 @@
     dst.kind === "file" && src.kind !== "dir" && src.size != null && dst.size < src.size;
 
   /** "name (1).ext", "name (2).ext"…; appended at the end for folders and names without an extension; a dotfile's leading dot is not an extension */
-  export function uniqueName(name: string, taken: Set<string>, isDir: boolean): string {
+  export function uniqueName(name: string, taken: Pick<Set<string>, "has">, isDir: boolean): string {
     const dot = isDir ? -1 : name.lastIndexOf(".");
     const [stem, ext] = dot > 0 ? [name.slice(0, dot), name.slice(dot)] : [name, ""];
     for (let i = 1; ; i++) {
@@ -46,7 +46,7 @@
   }
 
   /** Decision by rule when the target has an item with the same name (dst) ("ask" never arrives here: the user is asked first) */
-  export function decide(policy: Exclude<OverwritePolicy, "ask">, src: Source, dst: FileEntry, taken: Set<string>): Decision {
+  export function decide(policy: Exclude<OverwritePolicy, "ask">, src: Source, dst: FileEntry, taken: Pick<Set<string>, "has">): Decision {
     switch (policy) {
       case "overwrite":
         return { action: "write", name: src.name, resume: false };
@@ -70,6 +70,7 @@
   import { open as openDialog } from "@tauri-apps/plugin-dialog";
   import { onDestroy, onMount, untrack } from "svelte";
   import { api, folderPolicies, type FolderPolicy } from "../lib/api";
+  import { app } from "../lib/app.svelte";
   import { fmtDate, locale, rich, t } from "../lib/i18n.svelte";
   import { settings } from "../lib/settings.svelte";
 
@@ -78,7 +79,7 @@
   import ExternalEditList from "./fm/ExternalEditList.svelte";
   import FilePane from "./fm/FilePane.svelte";
   import TransferList from "./fm/TransferList.svelte";
-  import { baseName, formatSize, isSafeName, joinPath, parentPath, relativeParts } from "./fm/util";
+  import { baseName, formatSize, isSafeName, isWinPath, joinPath, parentPath, relativeParts } from "./fm/util";
   import Icon from "./Icon.svelte";
   import Modal from "./Modal.svelte";
 
@@ -172,6 +173,8 @@
     if (layout === "single") syncRoots = null;
   });
 
+  // Stable across reconnects (connId changes): the profile or host, else the connection's label
+  const editScope = $derived(`${protocol}|${bookmarkScope || app.connections[connId]?.label || connId}`);
   const bookmarkKey = $derived(`xaxa.fm.bookmarks.${bookmarkScope || connId}`);
   let bookmarks = $derived.by((): Paths[] => {
     try {
@@ -334,24 +337,27 @@
     if (destroyed || !sources.length) return;
     if (isFtp && direction === "remote") return;
     if (!targetDir) return toast(t("fm.noTargetDir"), "error");
+    // Windows file names are case-insensitive: "Config.yml" collides with "config.yml" in a local target folder
+    const fold = direction === "download" && isWinPath(targetDir) ? (name: string) => name.toLowerCase() : (name: string) => name;
     let existing: Map<string, FileEntry>;
     try {
       const list =
         direction === "upload"
           ? await (isFtp ? api.ftpList(connId, targetDir) : api.sftpList(connId, targetDir))
           : await api.fsList(targetDir);
-      existing = new Map(list.map((e) => [e.name, e]));
+      existing = new Map(list.map((e) => [fold(e.name), e]));
     } catch (e) {
       return toast(`${targetDir}: ${errorText(e)}`, "error");
     }
     if (direction === "upload") sources = await withLocalMeta(sources);
     // Renamed items count as taken too, so two "a (1).txt" in one transfer do not collide
     const taken = new Set(existing.keys());
+    const isTaken = { has: (name: string) => taken.has(fold(name)) };
     const reserved = new Set(transfers.filter((job) =>
       job.direction === direction && (direction === "download" || job.connId === connId) &&
       (job.status === "queued" || job.status === "running" || job.status === "paused") &&
       joinPath(targetDir, baseName(job.to)) === job.to,
-    ).map((job) => baseName(job.to)));
+    ).map((job) => fold(baseName(job.to))));
     for (const name of reserved) taken.add(name);
     let all: Exclude<OverwritePolicy, "ask"> | null = settings.overwritePolicy === "ask" ? null : settings.overwritePolicy;
     for (const s of sources) {
@@ -361,9 +367,9 @@
         toast(t("fm.invalidNameSkipped", { name: s.name }), "error");
         continue;
       }
-      const dst: FileEntry | undefined = reserved.has(s.name)
+      const dst: FileEntry | undefined = reserved.has(fold(s.name))
         ? { name: s.name, path: joinPath(targetDir, s.name), kind: "other", size: 0, mtime: null, perms: null }
-        : existing.get(s.name);
+        : existing.get(fold(s.name));
       let d: Decision = { action: "write", name: s.name, resume: false };
       // Folder onto an existing folder: merged, the rule applies to every file inside (except "Rename")
       let inner: FolderPolicy | undefined;
@@ -377,11 +383,11 @@
         if (s.kind === "dir" && dst.kind === "dir" && policy !== "rename") {
           inner = policy === "resume" ? "overwrite" : policy;
           d = { action: "write", name: s.name, resume: !isFtp && policy === "resume" };
-        } else d = decide(policy, s, dst, taken);
+        } else d = decide(policy, s, dst, isTaken);
       }
       if (d.action === "skip" || destroyed) continue;
-      taken.add(d.name);
-      reserved.add(d.name);
+      taken.add(fold(d.name));
+      reserved.add(fold(d.name));
       const destPath = joinPath(targetDir, d.name);
       // FTP does not support resume: on "Resume" the file is rewritten from the start
       const job = enqueue(
@@ -663,6 +669,7 @@
           onselect={(count) => (remoteSelectedCount = count)}
           compared={remoteDiff}
           oncd={onCd}
+          {editScope}
         />
         {#if osDragOver}
           <div
@@ -692,6 +699,7 @@
         ondesktop={isFtp ? undefined : prepareDesktop}
         ondesktopdrag={isFtp ? undefined : prepareDesktop}
         oncd={onCd}
+        {editScope}
       />
       {#if osDragOver}
         <div

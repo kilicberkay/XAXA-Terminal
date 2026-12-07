@@ -736,7 +736,7 @@
               {t("settings.shortcutsTabs")}
             </h4>
             <dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-xs text-fg-2">
-              <dt dir="ltr"><span class="kbd">Ctrl+1..9</span> / <span class="kbd">Ctrl+Alt+1..9</span></dt>
+              <dt dir="ltr"><span class="kbd">Ctrl+1..9</span> / <span class="kbd">Ctrl+Alt+1..9</span>{#if !isMac}{" / "}<span class="kbd">Alt+1..9</span>{/if}</dt>
               <dd>{t("settings.shortcutSwitchTab")}</dd>
               <dt dir="ltr"><span class="kbd">Ctrl+Alt+Arrow</span></dt>
               <dd>{t("settings.shortcutFocusPane")}</dd>

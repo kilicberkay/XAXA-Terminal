@@ -190,5 +190,6 @@
   "err.vault.write": "Tidak dapat menulis brankas: {error}",
   "err.vault.wrongFilePassword": "Kata sandi berkas salah atau berkas rusak",
   "err.vault.wrongPassword": "Kata sandi utama salah",
-  "err.ftp.skipped": "{count} item tidak dapat diunduh: {names}"
+  "err.ftp.skipped": "{count} item tidak dapat diunduh: {names}",
+  "err.fs.exists": "Item dengan nama ini sudah ada"
 }

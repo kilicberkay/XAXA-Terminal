@@ -38,7 +38,7 @@
   import { WebglAddon } from "@xterm/addon-webgl";
   import { WebLinksAddon } from "@xterm/addon-web-links";
   import { Unicode11Addon } from "@xterm/addon-unicode11";
-  import { api, onSessionLogError } from "../lib/api";
+  import { api, folderPolicies, onSessionLogError, type FileEntry, type FolderPolicy } from "../lib/api";
   import { notifyBell, notifyCommandDone } from "../lib/notify";
   import {
     app,
@@ -69,15 +69,17 @@
     type Pane,
     type Tab,
   } from "../lib/app.svelte";
-  import { settings, ui, zoomFont, type TerminalScheme } from "../lib/settings.svelte";
+  import { settings, ui, zoomFont, type OverwritePolicy, type TerminalScheme } from "../lib/settings.svelte";
   import { parseOsc7 } from "../lib/shell";
   // tr: in terminal setup the local `t` is the xterm instance, so translation is called as tr there
-  import { isRtl, t, t as tr } from "../lib/i18n.svelte";
+  import { isRtl, rich, t, t as tr } from "../lib/i18n.svelte";
   import { errorText, toast } from "../lib/toast.svelte";
   import ContextMenu, { type MenuItem } from "./ContextMenu.svelte";
-  import { baseName, joinPath } from "./fm/util";
+  import { decide, type Decision, type Source } from "./FileManager.svelte";
+  import { baseName, joinPath, parentPath } from "./fm/util";
   import { launchItems } from "./launchItems";
   import Icon from "./Icon.svelte";
+  import Modal from "./Modal.svelte";
 
   let { tab, pane }: { tab: Tab; pane: Pane } = $props();
 
@@ -261,6 +263,7 @@
   let gen = 0;
   // On Linux (WebKitGTK) middle click already pastes the primary selection via a native paste event
   const isLinux = typeof navigator !== "undefined" && /Linux/i.test(navigator.userAgent) && !/Android/i.test(navigator.userAgent);
+  const isWindows = typeof navigator !== "undefined" && /Windows/i.test(navigator.userAgent);
 
   const multi = $derived(app.multiExec && pane.joined);
   const focused = $derived(tab.focusedPane === pane.id);
@@ -425,12 +428,39 @@
     return pt.x >= r.left && pt.x <= r.right && pt.y >= r.top && pt.y <= r.bottom;
   }
 
+  /** Kind/size/date of a dropped local item (for the "newer"/"resume" rules) from its folder's listing */
+  async function localSource(path: string, name: string): Promise<Source> {
+    const parent = parentPath(path);
+    const e = parent === null ? undefined : (await api.fsList(parent).catch(() => [])).find((x) => x.name === name);
+    return e ? { path, name, kind: e.kind, size: e.size, mtime: e.mtime } : { path, name };
+  }
+
+  type DropConflict = { name: string; all: boolean; resolve: (r: { policy: Exclude<OverwritePolicy, "ask">; all: boolean }) => void };
+  let dropConflict = $state<DropConflict | null>(null);
+  let dropConflictOpen = $state(false);
+
+  function askDropConflict(name: string) {
+    return new Promise<{ policy: Exclude<OverwritePolicy, "ask">; all: boolean }>((resolve) => {
+      dropConflict = { name, all: false, resolve };
+      dropConflictOpen = true;
+    });
+  }
+
+  function answerDrop(policy: Exclude<OverwritePolicy, "ask">): void {
+    const cur = dropConflict;
+    dropConflict = null;
+    dropConflictOpen = false;
+    cur?.resolve({ policy, all: cur.all });
+  }
+
   async function uploadDropped(paths: string[]): Promise<void> {
     const connId = paneConnId(tab, pane);
     if (!connId || app.connections[connId]?.status !== "connected" || !paths.length) return;
     let dir: string;
+    let existing: Map<string, FileEntry>;
     try {
       dir = pane.cwd || (await api.sftpHome(connId));
+      existing = new Map((await api.sftpList(connId, dir)).map((e) => [e.name, e]));
     } catch (e) {
       toast(errorText(e), "error");
       return;
@@ -443,16 +473,40 @@
       "info",
     );
     let ok = 0;
+    // Same-name items follow the file manager's overwrite rule (ask by default) instead of being replaced
+    const taken = new Set(existing.keys());
+    let all: Exclude<OverwritePolicy, "ask"> | null = settings.overwritePolicy === "ask" ? null : settings.overwritePolicy;
     for (const localPath of paths) {
       const name = baseName(localPath);
       if (!name) continue;
-      const remotePath = joinPath(dir, name);
+      const dst = existing.get(name);
+      let d: Decision = { action: "write", name, resume: false };
+      let inner: FolderPolicy | undefined;
+      if (dst) {
+        const src = await localSource(localPath, name);
+        let policy = all;
+        if (policy === null) {
+          const r = await askDropConflict(name);
+          policy = r.policy;
+          if (r.all) all = r.policy;
+        }
+        // Folder onto a folder: merged, the rule applies to the files inside (as in the file manager)
+        if (src.kind === "dir" && dst.kind === "dir" && policy !== "rename") {
+          inner = policy === "resume" ? "overwrite" : policy;
+          d = { action: "write", name, resume: policy === "resume" };
+        } else d = decide(policy, src, dst, taken);
+      }
+      if (d.action === "skip") continue;
+      taken.add(d.name);
       const transferId = crypto.randomUUID();
+      if (inner) folderPolicies.set(transferId, inner);
       try {
-        await api.sftpUpload(connId, localPath, remotePath, transferId);
+        await api.sftpUpload(connId, localPath, joinPath(dir, d.name), transferId, d.resume);
         ok++;
       } catch (e) {
         toast(`${name}: ${errorText(e)}`, "error");
+      } finally {
+        folderPolicies.delete(transferId);
       }
     }
     if (ok > 0) {
@@ -830,6 +884,10 @@
       else write(b);
     };
     const src = pane.source;
+    // Local shells on Windows run in ConPTY, which adds empty rows when the window grows instead of pulling scrollback back.
+    // The bundled conpty.dll reflows, so a build >= 21376 keeps xterm's reflow on. SSH/serial/telnet are not ConPTY.
+    const local = src ? src.kind === "local" : tab.kind === "local";
+    t.options.windowsPty = isWindows && local ? { backend: "conpty", buildNumber: 22621 } : {};
     const size = { cols: t.cols, rows: t.rows };
     try {
       id =
@@ -907,6 +965,7 @@
       destroyed = true;
       dragOver = false;
       unlisten?.();
+      if (dropConflict) answerDrop("skip");
     };
   });
 
@@ -1258,6 +1317,27 @@
     </div>
   {/if}
 </div>
+
+<Modal bind:open={dropConflictOpen} title={t("fm.overwriteTitle")} onclose={() => dropConflict && answerDrop("skip")}>
+  {#if dropConflict}
+    <p class="mb-3 text-fg-2">
+      {#each rich("fm.overwriteText", { name: dropConflict.name }) as s}{#if s.tag === "b"}<strong
+            class="font-mono font-medium break-all text-fg-strong"
+            dir="auto">{s.text}</strong
+          >{:else}{s.text}{/if}{/each}
+    </p>
+    <label class="check">
+      <input type="checkbox" bind:checked={dropConflict.all} />
+      {t("fm.overwriteApplyAll")}
+    </label>
+  {/if}
+  {#snippet footer()}
+    <button type="button" class="btn" onclick={() => answerDrop("skip")}>{t("fm.skip")}</button>
+    <button type="button" class="btn" onclick={() => answerDrop("rename")}>{t("overwrite.rename")}</button>
+    <button type="button" class="btn" onclick={() => answerDrop("newer")}>{t("overwrite.newer")}</button>
+    <button type="button" class="btn btn-danger" onclick={() => answerDrop("overwrite")}>{t("fm.overwrite")}</button>
+  {/snippet}
+</Modal>
 
 {#if menu}
   <!-- The launcher opens in the same place with new items: recompute position and initial focus -->

@@ -55,5 +55,6 @@
   "fmEditor.reviewNoChanges": "Belum ada perubahan terdeteksi",
   "fmEditor.conflict": "Berkas ini berubah di server sejak dibuka. Muat ulang atau timpa?",
   "fmEditor.reload": "Muat ulang",
-  "fmEditor.overwrite": "Timpa"
+  "fmEditor.overwrite": "Timpa",
+  "fmEditor.keptUnsaved": "Koneksi terputus saat menyunting {path}. Perubahan yang belum disimpan tetap disimpan dan editor terbuka lagi setelah terhubung kembali."
 }
