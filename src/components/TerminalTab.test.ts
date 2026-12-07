@@ -404,6 +404,8 @@ describe("TerminalTab — oturum sonu ve yeniden bağlanma", () => {
     expect(terms[0].disposed).toBe(false);
     expect(terms[0].text()).toContain("[oturum sonlandı: kod 0]");
     expect(terms[0].text()).toContain("── yeniden başlatıldı ──");
+    // Yeni kabuk eski ekranın üstüne çizmesin: görünen ekran geçmişe kaydırılır, imleç başa alınır
+    expect(terms[0].text()).toContain(`\x1b[J${"\n".repeat(terms[0].rows - 1)}\x1b[H`);
     expect(tab.panes[0].termId).toBe("t2");
     expect(screen.queryByRole("button", { name: "Yeniden başlat" })).toBeNull();
 
