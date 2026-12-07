@@ -20,7 +20,7 @@
     input?: HTMLInputElement;
     error?: string;
     help?: string;
-    /** Alanı açıklayan ek öğe id'leri (ör. güç göstergesi) */
+    /** Extra ids of elements describing the field (e.g. strength meter) */
     describedby?: string;
     autocomplete?: "off" | "current-password" | "new-password" | "one-time-code";
     autofocus?: boolean;

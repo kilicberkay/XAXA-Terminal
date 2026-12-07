@@ -2,7 +2,7 @@ import { render } from "@testing-library/svelte";
 import { expect, it } from "vitest";
 import Icon from "./Icon.svelte";
 
-it("ikon svg olarak çizilir ve ekran okuyucudan gizlenir", () => {
+it("icon renders as svg and is hidden from screen readers", () => {
   const { container } = render(Icon, { name: "search" });
   const svg = container.querySelector("svg");
   expect(svg).not.toBeNull();
