@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, within } from "@testing-library/svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { tick } from "svelte";
 
 // settings.svelte.ts (via app.svelte.ts) needs matchMedia when it loads; jsdom has none
 vi.hoisted(() => {
@@ -46,6 +47,20 @@ describe("SnippetsPanel", () => {
   afterEach(() => {
     clearMocks();
     vi.restoreAllMocks();
+  });
+
+  it("a vault lock closes the form and drops the typed command", async () => {
+    setup();
+    await fireEvent.click(screen.getByRole("button", { name: "New snippet" }));
+    await fireEvent.input(screen.getByLabelText("Command"), { target: { value: "mysql -p'not-a-real-secret'" } });
+    app.vault = "locked";
+    await tick();
+    expect(openDialogs()).toEqual([]);
+    app.vault = "unlocked";
+    await tick();
+    await fireEvent.click(screen.getByRole("button", { name: "New snippet" }));
+    expect((screen.getByLabelText("Command") as HTMLTextAreaElement).value).toBe("");
+    app.vault = "loading";
   });
 
   it("shows a hint when there are no saved snippets", () => {
@@ -303,13 +318,19 @@ describe("SnippetsPanel", () => {
     expect(btn.className).toContain("focus-visible:ring-2");
   });
 
-  it("with multi-exec on, execute=true snippets ask for inline broadcast confirmation", async () => {
+  it("with multi-exec on, execute=true and multi-line snippets ask for inline broadcast confirmation", async () => {
     app.multiExec = true;
     try {
-      const { onRun } = setup();
-      // execute=false is sent directly
+      const { onRun } = setup({}, [s1, s2, { id: "s3", name: "Cd", command: "cd /var/log", execute: false }]);
+      // single-line execute=false is sent directly
+      await fireEvent.click(screen.getByRole("button", { name: "Type snippet Cd into the terminal" }));
+      expect(onRun).toHaveBeenCalledTimes(1);
+
+      // multi-line execute=false: its line breaks run every line but the last, so it asks too
       await fireEvent.click(screen.getByRole("button", { name: "Type snippet Update into the terminal" }));
       expect(onRun).toHaveBeenCalledTimes(1);
+      expect(screen.getByText("Broadcast to all panes?")).toBeTruthy();
+      await fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
 
       // execute=true asks for confirmation first
       await fireEvent.click(screen.getByRole("button", { name: "Run snippet Disk" }));
