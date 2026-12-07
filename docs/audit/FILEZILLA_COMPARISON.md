@@ -1,83 +1,83 @@
-# FileZilla ve OpenSSH ile dosya aktarımı karşılaştırması
+# File transfer comparison with FileZilla and OpenSSH
 
-Ayrıntılar ve ham veriler: [`benchmarks/findings/04-transfer.md`](../../benchmarks/findings/04-transfer.md), `benchmarks/results/04/`.
+Details and raw data: [`benchmarks/findings/04-transfer.md`](../../benchmarks/findings/04-transfer.md), `benchmarks/results/04/`.
 
-## FileZilla neden otomatik ölçülmedi
+## Why FileZilla was not measured automatically
 
-Makinede FileZilla 3.72.1 kurulu. Ancak:
+FileZilla 3.72.1 is installed on the machine. However:
 
-- Arayüzü Wayland altında güvenilir biçimde betikle sürülemiyor.
-- SFTP bileşeni `fzsftp` komut satırından ayrı çalıştırılamıyor.
+- Its UI cannot be scripted reliably under Wayland.
+- The SFTP component `fzsftp` cannot be run on its own from the command line.
 
-Bu yüzden **hiçbir FileZilla sayısı ölçülmedi ya da tahmin edilmedi.** Elle ölçüm için yordam: [`benchmarks/filezilla/PROCEDURE.md`](../../benchmarks/filezilla/PROCEDURE.md). Yordam şunları kullanır:
+So **no FileZilla number was measured or estimated.** Procedure for a manual measurement: [`benchmarks/filezilla/PROCEDURE.md`](../../benchmarks/filezilla/PROCEDURE.md). The procedure uses:
 
-- XAXA ölçümüyle aynı yerel sunucu ve aynı veri seti;
-- SHA-256 doğrulaması;
-- ayrı bir `XDG_CONFIG_HOME` ve ayrı ssh-agent, böylece kullanıcının FileZilla ayarlarına dokunulmaz.
+- the same local server and the same data set as the XAXA measurement;
+- SHA-256 verification;
+- a separate `XDG_CONFIG_HOME` and a separate ssh-agent, so the user's FileZilla settings are left alone.
 
-Ölçülen rakip **OpenSSH `sftp -b`** oldu. Tablolardaki "Rakip" sütunu OpenSSH'tır, FileZilla değil. Web kaynaklarına göre FileZilla'nın SFTP motoru PuTTY psftp tabanlı ve 32 KiB bloklar kullanıyor ([rakip analizi](COMPETITOR_ANALYSIS.md), sınıf [2]/[5]).
+The competitor that was measured is **OpenSSH `sftp -b`**. The "Competitor" column in the tables is OpenSSH, not FileZilla. According to web sources, FileZilla's SFTP engine is based on PuTTY psftp and uses 32 KiB blocks ([competitor analysis](COMPETITOR_ANALYSIS.md), class [2]/[5]).
 
-## Yöntem
+## Method
 
-- **Sunucu:** Kullanıcı modunda yerel OpenSSH 10.6p2 `sshd`. Şifre chacha20-poly1305, sıkıştırma yok.
-- **XAXA tarafı:** Gerçek `sftp_upload`/`sftp_download` komutları, release profiliyle (`patches/04-0-bench-harness.diff`).
-- **OpenSSH tarafı:** Tek ControlMaster bağlantısı kullanıldı. Kanal açılış süresi ayrıca ölçülüp sonuçtan çıkarıldı.
-- **Gecikme:** 20 ms RTT, root gerektirmeyen Python TCP vekiliyle eklendi.
-- **Koşu:** Araçlar dönüşümlü koşuldu, kilit altında. Yerel ölçümler 5 tur, gecikmeli ölçümler 3 tur; tablolarda medyan var.
-- **Doğrulama:** 563 aktarımın hepsi SHA-256 ile doğrulandı.
+- **Server:** Local OpenSSH 10.6p2 `sshd` in user mode. Cipher chacha20-poly1305, no compression.
+- **XAXA side:** The real `sftp_upload`/`sftp_download` commands, with the release profile (`patches/04-0-bench-harness.diff`).
+- **OpenSSH side:** A single ControlMaster connection was used. Channel open time was measured separately and subtracted from the result.
+- **Latency:** 20 ms RTT, added with a Python TCP proxy that needs no root.
+- **Runs:** The tools alternated, under a lock. Local measurements used 5 rounds, latency measurements 3 rounds; the tables show medians.
+- **Verification:** All 563 transfers were verified with SHA-256.
 
-## Sonuçlar
+## Results
 
-| Metrik | XAXA v0.9.0 | XAXA 0.9.1 | Rakip (OpenSSH sftp) | Doğrulama |
+| Metric | XAXA v0.9.0 | XAXA 0.9.1 | Competitor (OpenSSH sftp) | Verification |
 | --- | --- | --- | --- | --- |
-| 1000 küçük dosya yükleme, 20 ms RTT | 28,01 sn | 24,54 sn (−%12,4) | 62,86 sn | SHA-256, 3 tur |
-| 100 küçük dosya yükleme, 20 ms RTT | 2,870 sn | 2,521 sn (−%12,2) | 6,361 sn | aynı |
-| Klasör ağacı yükleme (82 dosya), 20 ms RTT | 3,078 sn | 2,784 sn (−%9,6) | 6,634 sn | aynı |
-| 1000 küçük dosya indirme, 20 ms RTT | 14,51 sn | 14,50 sn | 83,97 sn | aynı |
-| 100 MiB indirme, 20 ms RTT | 243 MiB/s | aynı | 79 MiB/s | aynı |
-| 100 MiB yükleme, 20 ms RTT | 64 MiB/s | aynı | 81 MiB/s | aynı |
-| 100 MiB indirme, yerel | 605 MiB/s | aynı | 746 MiB/s | 5 tur |
-| 100 MiB yükleme, yerel | 570 MiB/s | aynı | 612 MiB/s | 5 tur |
-| 1000 küçük dosya indirme, yerel (btrfs hedef) | 0,374 sn | aynı | 0,308 sn | 5 tur |
-| 1000 küçük dosya yükleme, yerel | 192 ms | 185 ms (gürültü içinde) | 214 ms | 5 tur |
-| FTP / FTPS | ölçülmedi | ölçülmedi | — | yerel FTP sunucusu yok |
-| FileZilla | — | — | ölçülmedi | elle yordam hazır |
+| Upload of 1000 small files, 20 ms RTT | 28.01 s | 24.54 s (−12.4%) | 62.86 s | SHA-256, 3 rounds |
+| Upload of 100 small files, 20 ms RTT | 2.870 s | 2.521 s (−12.2%) | 6.361 s | same |
+| Folder tree upload (82 files), 20 ms RTT | 3.078 s | 2.784 s (−9.6%) | 6.634 s | same |
+| Download of 1000 small files, 20 ms RTT | 14.51 s | 14.50 s | 83.97 s | same |
+| 100 MiB download, 20 ms RTT | 243 MiB/s | same | 79 MiB/s | same |
+| 100 MiB upload, 20 ms RTT | 64 MiB/s | same | 81 MiB/s | same |
+| 100 MiB download, local | 605 MiB/s | same | 746 MiB/s | 5 rounds |
+| 100 MiB upload, local | 570 MiB/s | same | 612 MiB/s | 5 rounds |
+| Download of 1000 small files, local (btrfs target) | 0.374 s | same | 0.308 s | 5 rounds |
+| Upload of 1000 small files, local | 192 ms | 185 ms (within noise) | 214 ms | 5 rounds |
+| FTP / FTPS | not measured | not measured | — | no local FTP server |
+| FileZilla | — | — | not measured | manual procedure ready |
 
-## 0.9.1'de yapılan
+## Done in 0.9.1
 
-**Birleşik SETSTAT.** Küçük dosya yüklemesinde her dosya sunucuya 8 tur gidiyordu. Bunların ikisi ayrı öznitelik istekleriydi (izin, zaman). Artık izin, sahip ve zaman tek istekte gönderiliyor. Sunucu birleşik isteği reddederse eski ayrı istekler deneniyor.
+**Combined SETSTAT.** In a small-file upload, each file made 8 round trips to the server. Two of them were separate attribute requests (permissions, time). Permissions, owner and time are now sent in one request. If the server rejects the combined request, the old separate requests are tried.
 
-- Kod: `sftp.rs` `set_part_attrs`.
-- Test: `sftp_upload_sets_attrs_even_when_combined_setstat_is_rejected`. Geri dönüş yolu olmadan kırmızı, düzeltmeyle yeşil.
+- Code: `sftp.rs` `set_part_attrs`.
+- Test: `sftp_upload_sets_attrs_even_when_combined_setstat_is_rejected`. Red without the fallback path, green with the fix.
 
-## Değiştirilmeyenler ve nedenleri
+## Not changed, and why
 
-- **Gecikmeli bağlantıda büyük dosya yükleme OpenSSH'tan %21 yavaş.**
-  - Uçuştaki veri 8 × 256 KiB ile sınırlı ve sunucunun kanal penceresine takılıyor.
-  - 16 eşzamanlı yazma bu senaryoda 76,6 MiB/s veriyor; ancak yerelde 10 MiB yüklemeyi 39 ms'den 81 ms'ye çıkarıyor. Bu ~40 ms beklemenin kaynağı bulunamadı.
-  - Bu yüzden uygulanmadı (`patches/04-2-upload-window.diff`, deneysel).
-- **Küçük dosya indirmede dosya başına `fsync`.** btrfs'te 1000 dosyada ~0,18 sn ek maliyet getiriyor. Çökmede yarım dosya kalmasını önlediği için korundu.
-- **Yerelde tek akış OpenSSH'tan %7–19 yavaş.**
-  - XAXA bu sırada tek çekirdeğin ~%91'ini kullanıyor; şifreleme ve kopyalama aynı süreçte yapılıyor.
-  - Fark ancak 600 MiB/s üstü bağlantıda görünür.
-- **Güçlü yönler korundu.** Gecikmeli bağlantıda indirme OpenSSH'ın 3,1 katı, küçük dosyalarda 2,2–5,8 katı hızlı. Bunu sağlayan iki yapıya dokunulmadı:
-  - 32 isteklik okuma boru hattı;
-  - klasörlerde 6 paralel işçi.
+- **Large file upload on a high-latency link is 21% slower than OpenSSH.**
+  - In-flight data is limited to 8 × 256 KiB and runs into the server's channel window.
+  - 16 concurrent writes give 76.6 MiB/s in this scenario; but locally they raise a 10 MiB upload from 39 ms to 81 ms. The source of that ~40 ms wait was not found.
+  - So it was not applied (`patches/04-2-upload-window.diff`, experimental).
+- **Per-file `fsync` in small-file download.** It adds ~0.18 s over 1000 files on btrfs. Kept because it prevents half-written files after a crash.
+- **Single stream locally is 7–19% slower than OpenSSH.**
+  - XAXA uses ~91% of one core at that point; encryption and copying happen in the same process.
+  - The difference only shows on links above 600 MiB/s.
+- **Strengths were kept.** Download on a high-latency link is 3.1× OpenSSH, and 2.2–5.8× faster for small files. The two structures that provide this were left alone:
+  - a 32-request read pipeline;
+  - 6 parallel workers on folders.
 
-## FTP notları (ölçülmedi, koddan)
+## FTP notes (not measured, from the code)
 
-- Oturum kilidi aktarım boyunca tutuluyor; aynı bağlantıda listeleme bekliyor.
-- Klasör aktarımı ve sürdürme yok.
-- İndirmede `fsync` yok.
-- Geçici dosya `File::create` ile açılıyor.
+- The session lock is held for the whole transfer; listing on the same connection waits.
+- No folder transfer and no resume.
+- No `fsync` on download.
+- The temporary file is opened with `File::create`.
 
-Codex'in FILE-02 düzeltmesi FTP aktarımına zaman aşımı ve kapanışta iptal ekledi.
+Codex's FILE-02 fix added a timeout and cancel-on-close to FTP transfers.
 
-## Ölçülmeyenler
+## Not measured
 
-- 1 GiB dosyalar (ölçüm sırasında `/tmp` doldu)
+- 1 GiB files (`/tmp` filled up during measurement)
 - FTP/FTPS
 - FileZilla
-- gerçek WAN
-- paralel kuyruk (`transferParallel` > 1)
-- sunucu tarafı CPU
+- real WAN
+- parallel queue (`transferParallel` > 1)
+- server-side CPU
