@@ -434,22 +434,39 @@ pub fn totp_code(profile_id: String) -> CmdResult<crate::totp::TotpCode> {
 #[tauri::command(async)]
 pub fn proxy_secret_set(profile_id: String, secret: String) -> CmdResult<()> {
     let secret = Zeroizing::new(secret);
+    vault::update(|d| put_proxy_secret(d, profile_id, &secret, None))
+}
+
+/// For ssh.rs: a password typed at connect time is saved only if it was typed for the profile's own proxy.
+pub(crate) fn proxy_secret_save_typed(
+    profile_id: String,
+    secret: &str,
+    typed_for: &ProxyConfig,
+) -> CmdResult<()> {
+    vault::update(|d| put_proxy_secret(d, profile_id, secret, Some(typed_for)))
+}
+
+fn put_proxy_secret(
+    d: &mut vault::Payload,
+    profile_id: String,
+    secret: &str,
+    typed_for: Option<&ProxyConfig>,
+) -> CmdResult<()> {
     if !(1..=255).contains(&secret.len()) {
         return Err("err.profile.proxyPassword".into());
     }
-    vault::update(|d| {
-        let p = d
-            .profiles
-            .iter()
-            .find(|p| p.id == profile_id)
-            .ok_or("err.profile.notFound")?;
-        if !p.proxy.as_ref().is_some_and(|x| x.username.is_some()) {
-            return Err("err.profile.proxyPassword".into());
-        }
-        d.proxy_secrets
-            .insert(profile_id, vault::Secret(secret.to_string()));
-        Ok(())
-    })
+    let p = d
+        .profiles
+        .iter()
+        .find(|p| p.id == profile_id)
+        .ok_or("err.profile.notFound")?;
+    let own = p.proxy.as_ref().filter(|x| x.username.is_some());
+    if !own.is_some_and(|own| typed_for.is_none_or(|t| same_proxy(own, t))) {
+        return Err("err.profile.proxyPassword".into());
+    }
+    d.proxy_secrets
+        .insert(profile_id, vault::Secret(secret.to_string()));
+    Ok(())
 }
 
 #[tauri::command(async)]
@@ -916,6 +933,14 @@ mod tests {
         other.host = "198.51.100.7".into();
         assert!(owned_proxy_secret(&d, &p.id, &other).is_none());
         assert!(owned_proxy_secret(&d, "missing", &proxy).is_none());
+
+        // A password typed for another proxy is never saved under this profile (it would go to its own proxy).
+        d.proxy_secrets.clear();
+        assert!(put_proxy_secret(&mut d, p.id.clone(), "typed", Some(&other)).is_err());
+        assert!(d.proxy_secrets.is_empty());
+        put_proxy_secret(&mut d, p.id.clone(), "typed", Some(&upper)).unwrap();
+        assert_eq!(d.proxy_secrets[&p.id].0, "typed");
+        put(&mut d);
 
         // A kind change keeps it; a new host, port or user and a removed proxy drop it.
         let mut socks = p.clone();

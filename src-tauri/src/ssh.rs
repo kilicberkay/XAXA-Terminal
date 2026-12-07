@@ -1667,9 +1667,13 @@ async fn connect(
     };
 
     if save_proxy_secret
-        && let (Some(id), Some(mut s)) = (target.profile_id.clone(), target.proxy_secret.take())
+        && let (Some(id), Some(proxy), Some(s)) = (
+            target.profile_id.clone(),
+            target.proxy.clone(),
+            target.proxy_secret.take(),
+        )
     {
-        let saved = blocking(move || profiles::proxy_secret_set(id, std::mem::take(&mut *s))).await;
+        let saved = blocking(move || profiles::proxy_secret_save_typed(id, &s, &proxy)).await;
         if let Err(e) = saved {
             eprintln!("Could not save the proxy password to the vault: {e}");
         }
