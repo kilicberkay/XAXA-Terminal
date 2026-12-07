@@ -15,7 +15,7 @@ index c770c14..8013461 100644
                  Some(ChannelMsg::Data { data }) | Some(ChannelMsg::ExtendedData { data, .. }) => {
                      buf.extend_from_slice(&data);
 -                    if buf.len() >= FLUSH_MAX_BYTES {
-+                    // Boşta gelen ilk parça (tuş yankısı) 8 ms beklemeden gider; akış sürerken toplanır.
++                    // The first chunk that arrives while idle (key echo) goes out without the 8 ms wait; chunks are collected while a stream runs.
 +                    let idle = last_flush.is_none_or(|t| t.elapsed() >= FLUSH_INTERVAL);
 +                    if buf.len() >= FLUSH_MAX_BYTES || (idle && flush_timer.is_none()) {
                          flush_timer = None;

@@ -1,6 +1,6 @@
-// Vite çıktısındaki her JS parçasının baytlarını kaynak dosya gruplarına atfeder (sourcemap mappings üzerinden).
-// Kullanım: npx vite build --outDir <dir> --sourcemap && node bundle-attrib.mjs <dir>/assets
-// shortcut: bir eşlemeden sonraki eşlemeye kadar olan baytlar o kaynağa sayılır (satır sonu dahil); kesin değil, ±%2 yeterli.
+// Attributes the bytes of each JS chunk in the Vite output to source file groups (via sourcemap mappings).
+// Usage: npx vite build --outDir <dir> --sourcemap && node bundle-attrib.mjs <dir>/assets
+// shortcut: bytes from one mapping to the next count toward that source (newline included); not exact, ±2% is enough.
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 
@@ -49,10 +49,10 @@ for (const f of readdirSync(dir).filter((f) => f.endsWith(".js"))) {
     }
     for (let i = 0; i < pts.length; i++) {
       const end = i + 1 < pts.length ? pts[i + 1][0] : text.length + 1;
-      const g = pts[i][1] < 0 ? "(eşlemesiz)" : group(map.sources[pts[i][1]]);
+      const g = pts[i][1] < 0 ? "(unmapped)" : group(map.sources[pts[i][1]]);
       acc[g] = (acc[g] ?? 0) + Buffer.byteLength(text.slice(pts[i][0], end));
     }
-    if (!pts.length) acc["(eşlemesiz)"] = (acc["(eşlemesiz)"] ?? 0) + text.length + 1;
+    if (!pts.length) acc["(unmapped)"] = (acc["(unmapped)"] ?? 0) + text.length + 1;
   });
   result[f] = { bytes: Buffer.byteLength(code), bySource: Object.fromEntries(Object.entries(acc).sort((a, b) => b[1] - a[1])) };
 }

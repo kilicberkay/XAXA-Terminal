@@ -6,7 +6,7 @@ index 7e02947..fe73b78 100644
      let log_id = id.clone();
      let reader_handle = handle.clone();
      let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
-+    // Sınırlı kuyruk: gönderici geride kalırsa okuyucu durur, PTY kabuğu yavaşlatır (bellek büyümez).
++    // Bounded queue: if the sender lags, the reader stops and the PTY slows the shell (memory does not grow).
 +    let (chunk_tx, chunk_rx) = std::sync::mpsc::sync_channel::<Vec<u8>>(256);
      std::thread::spawn(move || {
          let mut buf = vec![0u8; 64 * 1024];
@@ -19,7 +19,7 @@ index 7e02947..fe73b78 100644
 -                        .send(InvokeResponseBody::Raw(buf[..n].to_vec()))
 -                        .is_err()
 -                    {
--                        // Webview kanalı kapandı: kabuk sahipsiz çalışmasın; waiter `finished` çağırır.
+-                        // Webview channel closed: do not leave the shell running orphaned; the waiter calls `finished`.
 -                        reader_handle.close();
 +                    if chunk_tx.send(buf[..n].to_vec()).is_err() {
                          break;
@@ -32,7 +32,7 @@ index 7e02947..fe73b78 100644
 +        coalesce(chunk_rx, |chunk| {
 +            crate::session_log::tee(&log_id, &chunk);
 +            if on_data.send(InvokeResponseBody::Raw(chunk)).is_err() {
-+                // Webview kanalı kapandı: kabuk sahipsiz çalışmasın; waiter `finished` çağırır.
++                // Webview channel closed: do not leave the shell running orphaned; the waiter calls `finished`.
 +                reader_handle.close();
 +                return false;
 +            }
@@ -48,8 +48,8 @@ index 7e02947..fe73b78 100644
 +const FLUSH_INTERVAL: std::time::Duration = std::time::Duration::from_millis(8);
 +const FLUSH_MAX_BYTES: usize = 64 * 1024;
 +
-+/// PTY okumaları (yoğun çıktıda çoğu <100 bayt) tek IPC mesajında birleştirilir. Boşta gelen ilk parça
-+/// (tuş yankısı) beklemeden gider; akış sürerken parçalar 8 ms ya da 64 KiB dolana kadar toplanır.
++/// PTY reads (mostly <100 bytes under heavy output) are coalesced into one IPC message. The first chunk that arrives while idle
++/// (key echo) goes out without waiting; while a stream runs, chunks are collected until 8 ms or 64 KiB.
 +fn coalesce(rx: std::sync::mpsc::Receiver<Vec<u8>>, mut emit: impl FnMut(Vec<u8>) -> bool) {
 +    use std::sync::mpsc::RecvTimeoutError;
 +    use std::time::Instant;
@@ -83,14 +83,14 @@ index 7e02947..fe73b78 100644
 +            sink.lock().unwrap().push(c);
 +            true
 +        }));
-+        // Boşta gelen ilk parça hemen gider (yankı gecikmesi eklenmez).
++        // The first chunk that arrives while idle goes out immediately (no echo delay is added).
 +        tx.send(b"a".to_vec()).unwrap();
 +        let start = std::time::Instant::now();
 +        while got.lock().unwrap().is_empty() {
 +            assert!(start.elapsed() < std::time::Duration::from_secs(2));
 +            std::thread::yield_now();
 +        }
-+        // Akış sürerken çok sayıda küçük parça birkaç mesajda, sırası korunarak birleşir.
++        // While a stream runs, many small chunks merge into a few messages, preserving order.
 +        let mut want = b"a".to_vec();
 +        for i in 0..20_000u32 {
 +            let c = format!("{i}\r\n").into_bytes();

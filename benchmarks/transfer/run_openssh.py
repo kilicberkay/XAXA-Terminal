@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Referans: OpenSSH `sftp -b` ile aynı aktarımlar (OpenSSH sftp, FileZilla DEĞİL).
+"""Reference: the same transfers with OpenSSH `sftp -b` (OpenSSH sftp, NOT FileZilla).
 
-Kullanım: run_openssh.py --env <sshd/env> --data <dizin> --work <dizin> --cases a,b --reps 3 --out x.jsonl
-          [--port-override P] [--label openssh-sftp] [--dirs up,down] [-- ek sftp seçenekleri]
-Süre: secs bağlantıyı içerir; secs_net = secs - (aynı turda ölçülen yalnız-bağlantı süresi).
-Bütünlük: sunucu aynı makinede; hedef ağaç SHA-256 ile kaynakla karşılaştırılır.
+Usage: run_openssh.py --env <sshd/env> --data <dir> --work <dir> --cases a,b --reps 3 --out x.jsonl
+          [--port-override P] [--label openssh-sftp] [--dirs up,down] [-- extra sftp options]
+Timing: secs includes the connection; secs_net = secs - (connection-only time measured in the same round).
+Integrity: the server runs on the same machine; the target tree is compared with the source by SHA-256.
 """
 import argparse, hashlib, tempfile, json, os, resource, shutil, subprocess, sys, time
 
@@ -43,7 +43,7 @@ def remove(p):
 
 
 def quote(p):
-    # sftp toplu komutlarında çift tırnak içinde yalnız " ve \ kaçırılır.
+    # In sftp batch commands only " and \ are escaped inside double quotes.
     return '"' + p.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
@@ -67,10 +67,10 @@ def main():
     base = ["sftp", "-q", "-i", env["XAXA_BENCH_KEY"], "-P", port, "-o", "BatchMode=yes",
             "-o", "StrictHostKeyChecking=accept-new", "-o", f"UserKnownHostsFile={kh}",
             "-o", "HostKeyAlias=xaxa-bench", *a.extra]
-    # Tek SSH bağlantısı (ControlMaster) yeniden kullanılır: XAXA da ölçümde açık bağlantıyı kullanır.
-    # Kalan sabit maliyet (kanal + sftp-server başlatma) "pwd" turuyla ölçülüp secs_net'te çıkarılır.
+    # A single SSH connection (ControlMaster) is reused: XAXA also uses an already open connection when measured.
+    # The remaining fixed cost (channel + sftp-server start) is measured with a "pwd" round and subtracted in secs_net.
     os.makedirs(a.work, exist_ok=True)
-    # Unix soket yolu ~108 baytla sınırlı: iş klasörü uzun olabilir, kısa geçici klasör kullanılır.
+    # Unix socket paths are limited to ~108 bytes: the work dir may be long, so a short temp dir is used.
     sock = os.path.join(tempfile.mkdtemp(prefix="xb-"), "cm")
     ssh = ["ssh", "-i", env["XAXA_BENCH_KEY"], "-p", port, "-o", "BatchMode=yes",
            "-o", "StrictHostKeyChecking=accept-new", "-o", f"UserKnownHostsFile={kh}",
@@ -86,7 +86,7 @@ def main():
 
 
 def proc_cpu(pid):
-    # Ana bağlantı (ControlMaster) şifrelemeyi yapar; CPU'su çocuk rusage'ına girmez, /proc'tan okunur.
+    # The master connection (ControlMaster) does the encryption; its CPU is not in the child rusage, so it is read from /proc.
     f = open(f"/proc/{pid}/stat").read().rsplit(")", 1)[1].split()
     return (int(f[11]) + int(f[12])) / os.sysconf("SC_CLK_TCK")
 
@@ -103,7 +103,7 @@ def run(a, base, master):
                     remove(dst)
                     verb = "put" if d == "up" else "get"
                     batch = f"{verb} {rec}{quote(src)} {quote(dst)}\n"
-                    # Bağlantı + kimlik doğrulama süresi ayrıca ölçülür (XAXA ölçümü bağlantıyı içermez).
+                    # Connection + authentication time is measured separately (the XAXA measurement excludes the connection).
                     t0 = time.perf_counter()
                     subprocess.run(base, input=b"pwd\n", capture_output=True, check=True)
                     connect = time.perf_counter() - t0
@@ -126,7 +126,7 @@ def run(a, base, master):
                     print(json.dumps(line), file=out, flush=True)
                     print(json.dumps(line), file=sys.stderr)
                     if not ok:
-                        sys.exit(f"{case} {d}: SHA-256 farklı")
+                        sys.exit(f"{case} {d}: SHA-256 mismatch")
 
 
 if __name__ == "__main__":

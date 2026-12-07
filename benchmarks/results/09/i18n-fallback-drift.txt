@@ -1,4 +1,4 @@
-yedekli çağrı: 168, en sözlüğünden farklı yedek: 9
+calls with fallback: 168, fallbacks differing from the en dictionary: 9
 src/components/ProfileDialog.svelte: profile.chooseCert
     kod: 'Choose SSH certificate'
     en : 'Choose certificate'

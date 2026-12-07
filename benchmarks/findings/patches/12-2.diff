@@ -4,7 +4,7 @@
              match reader.read(&mut buf) {
                  Ok(0) | Err(_) => break,
                  Ok(n) => {
-+                    // Kayıt okununca yazılır: akış denetimi beklerken süreç biterse finished kaydı kapatır, kuyruktaki kuyruk kaybolmasın.
++                    // Written once the record is read: if the process ends while waiting for flow control, finished closes the record, so the queued data is not lost.
 +                    crate::session_log::tee(&log_id, &buf[..n]);
                      if chunk_tx.send(buf[..n].to_vec()).is_err() {
                          break;
@@ -14,6 +14,6 @@
      std::thread::spawn(move || {
          term::forward_coalesced(chunk_rx, |chunk| {
 -            crate::session_log::tee(&log_id, &chunk);
-             // xterm geride kaldıysa bekler: kuyruk dolar, okuyucu durur, kabuk PTY'de yavaşlar.
+             // If xterm lags behind, it waits: the queue fills, the reader stops, and the shell slows down at the PTY.
              flow.wait_blocking();
              flow.sent(chunk.len());

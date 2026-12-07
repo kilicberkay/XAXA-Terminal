@@ -330,57 +330,57 @@ test sftp::tests::cleanup_part_removes_replaced_local_file ... ok
 test sftp::tests::remove_path_protection ... ok
 test sftp::tests::download_part_is_private ... ok
 test sftp::tests::shell_quote_neutralizes_injection_metachars ... ok
-test ssh::e2e::conn::agent_auth ... ignored, e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored
-test ssh::e2e::conn::auth_rejections ... ignored, e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored
-test ssh::e2e::conn::concurrent_connections_independent_shells ... ignored, e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored
-test ssh::e2e::conn::connect_errors ... ignored, e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored
-test ssh::e2e::conn::interactive_auth_expires ... ignored, e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored
-test ssh::e2e::conn::keepalive_detects_silent_server ... ignored, e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored
-test ssh::e2e::conn::large_and_binary_output ... ignored, e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored
-test ssh::e2e::conn::multiple_shells_and_resize ... ignored, e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored
-test ssh::e2e::conn::proxy_jump_key_auth_and_host_prompts ... ignored, e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored
-test ssh::e2e::conn::server_stats ... ignored, e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored
-test ssh::e2e::conn::ssh_copy_id_appends_once ... ignored, e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored
-test ssh::e2e::conn::user_known_hosts_read_only ... ignored, e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored
-test ssh::e2e::disconnect_cleanup ... ignored, e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored
-test ssh::e2e::files::external_edit_review_preserves_draft_on_conflict ... ignored, e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored
-test ssh::e2e::files::external_edit_uploads_changes ... ignored, e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored
-test ssh::e2e::files::remote_find_archive_extract ... ignored, e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored
-test ssh::e2e::files::sftp_chmod_and_modes ... ignored, e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored
+test ssh::e2e::conn::agent_auth ... ignored, e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored
+test ssh::e2e::conn::auth_rejections ... ignored, e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored
+test ssh::e2e::conn::concurrent_connections_independent_shells ... ignored, e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored
+test ssh::e2e::conn::connect_errors ... ignored, e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored
+test ssh::e2e::conn::interactive_auth_expires ... ignored, e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored
+test ssh::e2e::conn::keepalive_detects_silent_server ... ignored, e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored
+test ssh::e2e::conn::large_and_binary_output ... ignored, e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored
+test ssh::e2e::conn::multiple_shells_and_resize ... ignored, e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored
+test ssh::e2e::conn::proxy_jump_key_auth_and_host_prompts ... ignored, e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored
+test ssh::e2e::conn::server_stats ... ignored, e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored
+test ssh::e2e::conn::ssh_copy_id_appends_once ... ignored, e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored
+test ssh::e2e::conn::user_known_hosts_read_only ... ignored, e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored
+test ssh::e2e::disconnect_cleanup ... ignored, e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored
+test ssh::e2e::files::external_edit_review_preserves_draft_on_conflict ... ignored, e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored
+test ssh::e2e::files::external_edit_uploads_changes ... ignored, e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored
+test ssh::e2e::files::remote_find_archive_extract ... ignored, e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored
+test ssh::e2e::files::sftp_chmod_and_modes ... ignored, e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored
 test sftp::tests::old_parts_json_loads_without_mtime ... ok
-test ssh::e2e::files::sftp_concurrent_transfers ... ignored, e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored
-test ssh::e2e::files::sftp_large_file_progress ... ignored, e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored
-test ssh::e2e::files::sftp_permission_denied ... ignored, e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored
-test ssh::e2e::files::sftp_remote_copy_between_servers ... ignored, e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored
-test ssh::e2e::files::sftp_rename_and_delete ... ignored, e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored
-test ssh::e2e::files::sftp_server_disconnect_mid_transfer ... ignored, e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored
-test ssh::e2e::files::sftp_symlinks ... ignored, e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored
-test ssh::e2e::files::sftp_text_limits ... ignored, e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored
+test ssh::e2e::files::sftp_concurrent_transfers ... ignored, e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored
+test ssh::e2e::files::sftp_large_file_progress ... ignored, e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored
+test ssh::e2e::files::sftp_permission_denied ... ignored, e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored
+test ssh::e2e::files::sftp_remote_copy_between_servers ... ignored, e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored
+test ssh::e2e::files::sftp_rename_and_delete ... ignored, e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored
+test ssh::e2e::files::sftp_server_disconnect_mid_transfer ... ignored, e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored
+test ssh::e2e::files::sftp_symlinks ... ignored, e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored
+test ssh::e2e::files::sftp_text_limits ... ignored, e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored
 test sftp::tests::remote_abs_rejects_relative_and_option_like_paths ... ok
-test ssh::e2e::files::sftp_transfer_cancel_mid_way ... ignored, e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored
-test ssh::e2e::files::sftp_transfer_cancel_while_planning ... ignored, e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored
-test ssh::e2e::files::sftp_transfer_pause_and_resume ... ignored, e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored
-test ssh::e2e::files::sftp_transfer_speed_limit ... ignored, e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored
-test ssh::e2e::files::sftp_tree_round_trip_and_overwrite ... ignored, e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored
-test ssh::e2e::files::transfer_rebind_and_discard ... ignored, e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored
-test ssh::e2e::host_key_changed_detected ... ignored, e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored
-test ssh::e2e::host_key_unknown_then_trusted ... ignored, e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored
-test ssh::e2e::keyboard_interactive_2fa ... ignored, e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored
-test ssh::e2e::local_forward_round_trip ... ignored, e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored
-test ssh::e2e::password_auth ... ignored, e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored
-test ssh::e2e::ports::forward_bind_errors_and_port_reuse ... ignored, e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored
-test ssh::e2e::ports::forwards_closed_when_connection_drops ... ignored, e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored
-test ssh::e2e::ports::local_forward_many_clients ... ignored, e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored
-test ssh::e2e::ports::remote_forward_round_trip ... ignored, e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored
-test ssh::e2e::ports::socks5_edge_cases ... ignored, e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored
-test ssh::e2e::proxy_jump ... ignored, e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored
-test ssh::e2e::publickey_auth ... ignored, e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored
-test ssh::e2e::publickey_then_keyboard_interactive ... ignored, e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored
-test ssh::e2e::sftp_operations ... ignored, e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored
-test ssh::e2e::shell_open_write_read_exit ... ignored, e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored
-test ssh::e2e::socks5_connect_round_trip ... ignored, e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored
-test ssh::e2e::totp_commands ... ignored, e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored
-test ssh::e2e::vault_location_move_and_back ... ignored, e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored
+test ssh::e2e::files::sftp_transfer_cancel_mid_way ... ignored, e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored
+test ssh::e2e::files::sftp_transfer_cancel_while_planning ... ignored, e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored
+test ssh::e2e::files::sftp_transfer_pause_and_resume ... ignored, e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored
+test ssh::e2e::files::sftp_transfer_speed_limit ... ignored, e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored
+test ssh::e2e::files::sftp_tree_round_trip_and_overwrite ... ignored, e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored
+test ssh::e2e::files::transfer_rebind_and_discard ... ignored, e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored
+test ssh::e2e::host_key_changed_detected ... ignored, e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored
+test ssh::e2e::host_key_unknown_then_trusted ... ignored, e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored
+test ssh::e2e::keyboard_interactive_2fa ... ignored, e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored
+test ssh::e2e::local_forward_round_trip ... ignored, e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored
+test ssh::e2e::password_auth ... ignored, e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored
+test ssh::e2e::ports::forward_bind_errors_and_port_reuse ... ignored, e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored
+test ssh::e2e::ports::forwards_closed_when_connection_drops ... ignored, e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored
+test ssh::e2e::ports::local_forward_many_clients ... ignored, e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored
+test ssh::e2e::ports::remote_forward_round_trip ... ignored, e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored
+test ssh::e2e::ports::socks5_edge_cases ... ignored, e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored
+test ssh::e2e::proxy_jump ... ignored, e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored
+test ssh::e2e::publickey_auth ... ignored, e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored
+test ssh::e2e::publickey_then_keyboard_interactive ... ignored, e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored
+test ssh::e2e::sftp_operations ... ignored, e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored
+test ssh::e2e::shell_open_write_read_exit ... ignored, e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored
+test ssh::e2e::socks5_connect_round_trip ... ignored, e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored
+test ssh::e2e::totp_commands ... ignored, e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored
+test ssh::e2e::vault_location_move_and_back ... ignored, e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored
 test ssh::tests::connect_request_json ... ok
 test ftp::tests::parse_posix_list_lines ... ok
 test ssh::tests::connect_result_json ... ok

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""vault.rs `update` diskte iki write_atomic yapar (yedek + ana): her biri yaz+fsync+rename+klasör fsync.
-Bu betik aynı dizi sistem çağrısının süresini ölçer (tokio işçisinin ne kadar bloklandığına alt sınır).
-Kullanım: fsync_cost.py <hedef_klasör> [boyut_bayt] [tekrar]"""
+"""vault.rs `update` does two write_atomic calls on disk (backup + main): each is write+fsync+rename+directory fsync.
+This script measures the duration of the same syscall sequence (a lower bound on how long a tokio worker is blocked).
+Usage: fsync_cost.py <target_dir> [size_bytes] [reps]"""
 import os, sys, time, json, statistics, uuid
 d = sys.argv[1]; size = int(sys.argv[2]) if len(sys.argv) > 2 else 64 * 1024; n = int(sys.argv[3]) if len(sys.argv) > 3 else 30
 os.makedirs(d, exist_ok=True)

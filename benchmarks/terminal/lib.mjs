@@ -1,5 +1,5 @@
-// Uygulamayı Xvfb + tauri-driver altında yalıtılmış HOME ile başlatır (e2e-ui/helpers.mjs yardımcılarını kullanır).
-// helpers.mjs sabit 4444 portunu kullanır; diğer ajanlarla çakışmasın diye burada ayrı port.
+// Starts the app under Xvfb + tauri-driver with an isolated HOME (uses the e2e-ui/helpers.mjs helpers).
+// helpers.mjs uses the fixed port 4444; a separate port is used here so it does not clash with other agents.
 import { spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
@@ -51,17 +51,17 @@ export async function stop(driver) {
   rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 });
 }
 
-/** İlk açılış: kasa oluştur, dil tr, ana pencere. */
+/** First run: create the vault, language en, main window. */
 export async function firstRun(d) {
   const { By, visible, type, click, field, text, button } = h;
   await d.executeScript(
-    "localStorage.setItem('xaxa.settings', JSON.stringify({ ...JSON.parse(localStorage.getItem('xaxa.settings') || '{}'), language: 'tr' })); location.reload();",
+    "localStorage.setItem('xaxa.settings', JSON.stringify({ ...JSON.parse(localStorage.getItem('xaxa.settings') || '{}'), language: 'en' })); location.reload();",
   );
-  await visible(d, text("Ana parola oluşturun"), { timeout: 30_000 });
-  await type(d, field("Ana parola"), "Bench-Parola-2026!x");
-  await type(d, field("Parolayı tekrarla"), "Bench-Parola-2026!x");
+  await visible(d, text("Create a master password"), { timeout: 30_000 });
+  await type(d, field("Master password"), "bench-password-2026");
+  await type(d, field("Repeat password"), "bench-password-2026");
   const updates = await visible(d, By.css('dialog[aria-labelledby="lock-title"] input[type="checkbox"]'));
   if (await updates.isSelected()) await updates.click();
-  await click(d, button("Kasayı oluştur"));
+  await click(d, button("Create vault"));
   await h.waitMain(d);
 }

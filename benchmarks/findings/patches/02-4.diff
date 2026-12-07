@@ -5,9 +5,9 @@ index c20a8a2..0f501e4 100644
 @@ -925,9 +925,13 @@ struct Global {
  static GLOBAL: OnceLock<Global> = OnceLock::new();
  
- /// Kasanın bulunduğu klasörü döndürür (BYO senkronizasyon: Syncthing / Nextcloud / iCloud / Git).
-+/// Eşzamanlı komut ana iş parçacığında çalışır; kasa kilidi açma/parola değiştirme (Argon2) sırasında
-+/// tutulduğundan arayüz donmasın diye ayrı iş parçacığında beklenir.
+ /// Returns the folder that holds the vault (BYO sync: Syncthing / Nextcloud / iCloud / Git).
++/// A synchronous command runs on the main thread; the vault lock is held during unlock/password change (Argon2),
++/// so it is awaited on a separate thread to keep the UI from freezing.
  #[tauri::command]
 -pub fn vault_location_get() -> CmdResult<VaultLocation> {
 -    Ok(vault()?.location())
@@ -17,7 +17,7 @@ index c20a8a2..0f501e4 100644
 +        .map_err(|e| crate::err!("err.vault.read", error = e))?
  }
  
- /// Kasa klasörünü özel bir klasöre taşır veya `None` ile varsayılana döndürür.
+ /// Moves the vault folder to a custom folder, or restores the default with `None`.
 diff --git a/src-tauri/tests/e2e/mod.rs b/src-tauri/tests/e2e/mod.rs
 index aff6548..9a42079 100644
 --- a/src-tauri/tests/e2e/mod.rs
@@ -29,5 +29,5 @@ index aff6548..9a42079 100644
 -    let default = vault::vault_location_get().unwrap();
 +    let default = vault::vault_location_get().await.unwrap();
      assert!(!default.is_custom);
-     for bad in ["göreli/klasor", "/xaxa-e2e-olmayan-klasor"] {
+     for bad in ["relative/dir", "/xaxa-e2e-missing-dir"] {
          assert_eq!(

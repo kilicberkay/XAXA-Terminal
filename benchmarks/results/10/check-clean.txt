@@ -1,1 +1,1 @@
-bash: satır 1: /usr/bin/time: Böyle bir dosya ya da dizin yok
+bash: line 1: /usr/bin/time: No such file or directory

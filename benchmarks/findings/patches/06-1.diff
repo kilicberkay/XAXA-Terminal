@@ -17,7 +17,7 @@ index f5f945e..970643c 100644
 +    await (await import("./i18n.svelte")).ready;
      await fresh.openExternal("c1", "/a");
      expect(io.of("external_edit_open")).toEqual([]);
-     expect(t.toasts.at(-1)).toMatchObject({ message: "Harici editörde açılamadı: dinlenemedi" });
+     expect(t.toasts.at(-1)).toMatchObject({ message: "Could not open in the external editor: could not listen" });
 diff --git a/src/lib/i18n.svelte.ts b/src/lib/i18n.svelte.ts
 index 74f41eb..7685ec0 100644
 --- a/src/lib/i18n.svelte.ts
@@ -26,22 +26,22 @@ index 74f41eb..7685ec0 100644
  type Dict = Record<string, string | Plural>;
  export type Params = Record<string, string | number>;
  
--// locales/<dil>/<bölüm>.json: bölüm dosyaları dil başına tek sözlükte birleşir
+-// locales/<lang>/<section>.json: section files merge into a single dictionary per language
 -const files = import.meta.glob<Dict>("../locales/*/*.json", { eager: true, import: "default" });
 -const dicts: Partial<Record<Locale, Dict>> = {};
 -for (const [path, dict] of Object.entries(files)) {
 -  const lang = path.split("/").at(-2) as Locale;
 -  dicts[lang] = { ...dicts[lang], ...dict };
-+// locales/<dil>/<bölüm>.json: bölüm dosyaları dil başına tek sözlükte birleşir.
-+// İngilizce (yedek) pakete gömülür; diğer diller yalnızca seçilince yüklenir (açılışta ~580 KB daha az JS).
++// locales/<lang>/<section>.json: section files merge into a single dictionary per language.
++// English (the fallback) is embedded in the bundle; other languages load only when selected (~580 KB less JS at startup).
 +const enFiles = import.meta.glob<Dict>("../locales/en/*.json", { eager: true, import: "default" });
-+// Her dilin index.ts'i bölümlerini birleştirir: dil başına tek istek
++// Each language's index.ts merges its sections: one request per language
 +const lazyFiles = import.meta.glob<Dict>(["../locales/*/index.ts", "!../locales/en/index.ts"], { import: "default" });
 +const langOf = (path: string) => path.split("/").at(-2) as Locale;
 +let dicts = $state.raw<Partial<Record<Locale, Dict>>>({ en: Object.assign({}, ...Object.values(enFiles)) });
 +const loading = new Map<Locale, Promise<void>>();
 +
-+/** Dil sözlüğünü yükler; yüklüyse ya da sözlüğü yoksa hemen biter. Hata olursa İngilizce kalır. */
++/** Loads the language dictionary; finishes immediately if already loaded or if there is no dictionary. On error English stays. */
 +export function loadLocale(lang: Locale): Promise<void> {
 +  if (dicts[lang]) return Promise.resolve();
 +  let p = loading.get(lang);
@@ -52,8 +52,8 @@ index 74f41eb..7685ec0 100644
 +        if (d) dicts = { ...dicts, [lang]: d };
 +      },
 +      (e) => {
-+        loading.delete(lang); // sonraki seçimde yeniden denensin
-+        console.error("dil yüklenemedi:", lang, e);
++        loading.delete(lang); // retry on the next selection
++        console.error("failed to load language:", lang, e);
 +      },
 +    );
 +    loading.set(lang, p);
@@ -61,14 +61,14 @@ index 74f41eb..7685ec0 100644
 +  return p;
  }
  
- /** Sözlüğü olan diller (ayarlardaki seçici yalnızca bunları gösterir) */
+ /** Languages that have a dictionary (the selector in settings shows only these) */
 -export const AVAILABLE = LOCALES.filter((l) => dicts[l.code]);
 +export const AVAILABLE = LOCALES.filter((l) => l.code === "en" || Object.keys(lazyFiles).some((p) => langOf(p) === l.code));
  
  const systemLocale = (): Locale =>
    detectLocale(
 @@ -28,9 +49,16 @@ const state = $state({ system: systemLocale() });
- /** Etkin dil: ayardaki seçim, "system" ise işletim sistemi dili */
+ /** Active language: the setting's choice, or the OS language if "system" */
  export function locale(): Locale {
    const l = settings.language;
 -  return l !== "system" && dicts[l] ? l : state.system;
@@ -76,10 +76,10 @@ index 74f41eb..7685ec0 100644
 +  return dicts[state.system] ? state.system : "en";
  }
  
-+/** İstenen dil (henüz yüklenmemiş olabilir) */
++/** Requested language (may not be loaded yet) */
 +const wanted = (): Locale => (settings.language !== "system" ? settings.language : state.system);
 +
-+/** Açılış: ilk çizimden önce beklenir ki metinler İngilizceden sonra dile atlamasın (main.ts) */
++/** Startup: awaited before the first paint so that texts do not jump from English to the language afterwards (main.ts) */
 +export const ready: Promise<void> = loadLocale(wanted());
 +
  export const isRtl = (): boolean => RTL.includes(locale());
@@ -111,14 +111,14 @@ index 804af20..3a5b83d 100644
  
  afterEach(() => localStorage.clear());
 @@ -49,6 +51,20 @@ describe("t", () => {
-     expect(t("yok.boyle.anahtar")).toBe("yok.boyle.anahtar");
+     expect(t("missing.no.such.key")).toBe("missing.no.such.key");
    });
  
-+  it("her dil seçicide: sözlük klasörü olan her dilin index.ts yükleyicisi var", async () => {
++  it("every language in the selector: each language with a dictionary folder has an index.ts loader", async () => {
 +    expect((await load("en")).AVAILABLE.map((l) => l.code).sort()).toEqual(Object.keys(dicts).sort());
 +  });
 +
-+  it("diğer diller seçilince yüklenir; o zamana dek İngilizce yedek", async () => {
++  it("other languages load when selected; English fallback until then", async () => {
 +    const m = await load("en");
 +    const { settings } = await import("./settings.svelte");
 +    settings.language = "de";
@@ -128,9 +128,9 @@ index 804af20..3a5b83d 100644
 +    expect(m.t("settings.language")).toBe("Sprache");
 +  });
 +
-   it("html lang ve dir ayarla izlenir", async () => {
+   it("html lang and dir follow the setting", async () => {
      await load("en");
-     // resetModules sonrası yüklenen Svelte çalışma zamanı: üstte içe aktarılan flushSync başka örneğe ait
+     // Svelte runtime loaded after resetModules: the flushSync imported at the top belongs to another instance
 @@ -59,6 +75,8 @@ describe("t", () => {
      expect(document.documentElement.dir).toBe("ltr");
      settings.language = "ar";
@@ -148,7 +148,7 @@ index d2d1a6c..e932b27 100644
    const mod = await import("./app.svelte");
    const { settings } = await import("./settings.svelte");
    const { toasts } = await import("./toast.svelte");
-+  await (await import("./i18n.svelte")).ready; // Türkçe sözlük tembel yüklenir
++  await (await import("./i18n.svelte")).ready; // the Turkish dictionary is loaded lazily
    return { ...mod, io, media, flushSync, settings, toasts };
  }
  export type AppCtx = Awaited<ReturnType<typeof loadApp>>;
@@ -182,7 +182,7 @@ index 0000000..9e283e3
 --- /dev/null
 +++ b/src/locales/ar/index.ts
 @@ -0,0 +1,2 @@
-+// Dilin bölüm dosyaları tek parçada yüklenir (i18n.svelte.ts tembel içe aktarır)
++// The language's section files load as one chunk (i18n.svelte.ts imports it lazily)
 +export default Object.assign({}, ...Object.values(import.meta.glob<Record<string, unknown>>("./*.json", { eager: true, import: "default" })));
 diff --git a/src/locales/de/index.ts b/src/locales/de/index.ts
 new file mode 100644
@@ -190,7 +190,7 @@ index 0000000..9e283e3
 --- /dev/null
 +++ b/src/locales/de/index.ts
 @@ -0,0 +1,2 @@
-+// Dilin bölüm dosyaları tek parçada yüklenir (i18n.svelte.ts tembel içe aktarır)
++// The language's section files load as one chunk (i18n.svelte.ts imports it lazily)
 +export default Object.assign({}, ...Object.values(import.meta.glob<Record<string, unknown>>("./*.json", { eager: true, import: "default" })));
 diff --git a/src/locales/es/index.ts b/src/locales/es/index.ts
 new file mode 100644
@@ -198,7 +198,7 @@ index 0000000..9e283e3
 --- /dev/null
 +++ b/src/locales/es/index.ts
 @@ -0,0 +1,2 @@
-+// Dilin bölüm dosyaları tek parçada yüklenir (i18n.svelte.ts tembel içe aktarır)
++// The language's section files load as one chunk (i18n.svelte.ts imports it lazily)
 +export default Object.assign({}, ...Object.values(import.meta.glob<Record<string, unknown>>("./*.json", { eager: true, import: "default" })));
 diff --git a/src/locales/fr/index.ts b/src/locales/fr/index.ts
 new file mode 100644
@@ -206,7 +206,7 @@ index 0000000..9e283e3
 --- /dev/null
 +++ b/src/locales/fr/index.ts
 @@ -0,0 +1,2 @@
-+// Dilin bölüm dosyaları tek parçada yüklenir (i18n.svelte.ts tembel içe aktarır)
++// The language's section files load as one chunk (i18n.svelte.ts imports it lazily)
 +export default Object.assign({}, ...Object.values(import.meta.glob<Record<string, unknown>>("./*.json", { eager: true, import: "default" })));
 diff --git a/src/locales/id/index.ts b/src/locales/id/index.ts
 new file mode 100644
@@ -214,7 +214,7 @@ index 0000000..9e283e3
 --- /dev/null
 +++ b/src/locales/id/index.ts
 @@ -0,0 +1,2 @@
-+// Dilin bölüm dosyaları tek parçada yüklenir (i18n.svelte.ts tembel içe aktarır)
++// The language's section files load as one chunk (i18n.svelte.ts imports it lazily)
 +export default Object.assign({}, ...Object.values(import.meta.glob<Record<string, unknown>>("./*.json", { eager: true, import: "default" })));
 diff --git a/src/locales/pt-BR/index.ts b/src/locales/pt-BR/index.ts
 new file mode 100644
@@ -222,7 +222,7 @@ index 0000000..9e283e3
 --- /dev/null
 +++ b/src/locales/pt-BR/index.ts
 @@ -0,0 +1,2 @@
-+// Dilin bölüm dosyaları tek parçada yüklenir (i18n.svelte.ts tembel içe aktarır)
++// The language's section files load as one chunk (i18n.svelte.ts imports it lazily)
 +export default Object.assign({}, ...Object.values(import.meta.glob<Record<string, unknown>>("./*.json", { eager: true, import: "default" })));
 diff --git a/src/locales/ru/index.ts b/src/locales/ru/index.ts
 new file mode 100644
@@ -230,7 +230,7 @@ index 0000000..9e283e3
 --- /dev/null
 +++ b/src/locales/ru/index.ts
 @@ -0,0 +1,2 @@
-+// Dilin bölüm dosyaları tek parçada yüklenir (i18n.svelte.ts tembel içe aktarır)
++// The language's section files load as one chunk (i18n.svelte.ts imports it lazily)
 +export default Object.assign({}, ...Object.values(import.meta.glob<Record<string, unknown>>("./*.json", { eager: true, import: "default" })));
 diff --git a/src/locales/tr/index.ts b/src/locales/tr/index.ts
 new file mode 100644
@@ -238,7 +238,7 @@ index 0000000..9e283e3
 --- /dev/null
 +++ b/src/locales/tr/index.ts
 @@ -0,0 +1,2 @@
-+// Dilin bölüm dosyaları tek parçada yüklenir (i18n.svelte.ts tembel içe aktarır)
++// The language's section files load as one chunk (i18n.svelte.ts imports it lazily)
 +export default Object.assign({}, ...Object.values(import.meta.glob<Record<string, unknown>>("./*.json", { eager: true, import: "default" })));
 diff --git a/src/locales/zh-CN/index.ts b/src/locales/zh-CN/index.ts
 new file mode 100644
@@ -246,19 +246,19 @@ index 0000000..9e283e3
 --- /dev/null
 +++ b/src/locales/zh-CN/index.ts
 @@ -0,0 +1,2 @@
-+// Dilin bölüm dosyaları tek parçada yüklenir (i18n.svelte.ts tembel içe aktarır)
++// The language's section files load as one chunk (i18n.svelte.ts imports it lazily)
 +export default Object.assign({}, ...Object.values(import.meta.glob<Record<string, unknown>>("./*.json", { eager: true, import: "default" })));
 diff --git a/src/main.ts b/src/main.ts
 index 7285704..f094ab7 100644
 --- a/src/main.ts
 +++ b/src/main.ts
 @@ -2,5 +2,8 @@ import "./app.css";
- import "./lib/settings.svelte"; // tema sınıfı ilk çizimden önce uygulanır
+ import "./lib/settings.svelte"; // the theme class is applied before the first paint
  import { mount } from "svelte";
  import App from "./App.svelte";
 +import { ready } from "./lib/i18n.svelte";
 +
-+await ready; // seçili dilin sözlüğü (İngilizce değilse) ilk çizimden önce yüklenir
++await ready; // the selected language's dictionary (if not English) loads before the first paint
  
  export default mount(App, { target: document.getElementById("app")! });
 diff --git a/src/test-setup.ts b/src/test-setup.ts
@@ -266,12 +266,12 @@ index 66aaaf7..e004553 100644
 --- a/src/test-setup.ts
 +++ b/src/test-setup.ts
 @@ -1,6 +1,9 @@
-+export {}; // üst düzey await için modül
- // Bileşen testleri Türkçe metinleri arar: sistem dili Türkçe kabul edilir.
++export {}; // module, for top-level await
+ // Component tests look for Turkish texts: the system language is assumed to be Turkish.
  Object.defineProperty(navigator, "languages", { value: ["tr-TR"], configurable: true });
- // jsdom'da matchMedia yok; i18n → ayarlar modülü her yerde yüklenir. Testler stubMatchMedia ile ezebilir.
+ // jsdom has no matchMedia; the i18n → settings module is loaded everywhere. Tests can override it with stubMatchMedia.
  if (!window.matchMedia)
    window.matchMedia = (query: string) =>
      ({ media: query, matches: false, addEventListener() {}, removeEventListener() {} }) as unknown as MediaQueryList;
-+// Diller tembel yüklenir: bileşen testleri Türkçe sözlük hazır olunca başlar
++// Languages load lazily: component tests start once the Turkish dictionary is ready
 +await (await import("./lib/i18n.svelte")).ready;

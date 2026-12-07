@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""PTY okuma parça boyutu dağılımı: local.rs okuyucusu her read() sonucunu ayrı IPC mesajı olarak gönderir.
-Kullanım: pty_chunks.py <bayt> [komut...]  (varsayılan: head -c <bayt> /dev/zero | base64)"""
+"""PTY read chunk size distribution: the local.rs reader sends each read() result as a separate IPC message.
+Usage: pty_chunks.py <bytes> [command...]  (default: head -c <bayt> /dev/zero | base64)"""
 import os, pty, sys, json, statistics, time, select
 args = sys.argv[1:]
-coalesce = "--coalesce" in args  # 02-1.diff davranışı: ilk parçadan sonra 8 ms / 64 KiB topla
+coalesce = "--coalesce" in args  # 02-1.diff behavior: after the first chunk, collect for 8 ms / 64 KiB
 args = [a for a in args if a != "--coalesce"]
 n = int(args[0]) if args else 50_000_000
 cmd = args[1:] or ["sh", "-c", f"head -c {n} /dev/zero | base64 -w 120"]
@@ -15,7 +15,7 @@ t0 = time.monotonic()
 eof = False
 while not eof:
     try:
-        b = os.read(fd, 64 * 1024)  # local.rs ile aynı tampon
+        b = os.read(fd, 64 * 1024)  # same buffer as local.rs
     except OSError:
         break
     if not b:

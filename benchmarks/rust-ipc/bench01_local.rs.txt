@@ -1,5 +1,5 @@
         #[test]
-        #[ignore = "ölçüm: XAXA_BENCH_FILE=<dosya> cargo test --lib bench_pty_messages -- --ignored --nocapture"]
+        #[ignore = "benchmark: XAXA_BENCH_FILE=<dosya> cargo test --lib bench_pty_messages -- --ignored --nocapture"]
         fn bench_pty_messages() {
             let file = std::env::var("XAXA_BENCH_FILE").unwrap();
             let app = mock_app();
