@@ -37,9 +37,13 @@
   "sshImport.pickPutty": ".reg dosyası seçin…",
   "sshImport.emptyPutty": "PuTTY oturumlarını şu komutla dışa aktarın: reg export HKCU\\Software\\SimonTatham\\PuTTY\\Sessions putty.reg; ardından dosyayı seçin.",
   "sshImport.mobaMasterPassword": "MobaXterm ana parolası (isteğe bağlı)",
-  "sshImport.mobaMasterPlaceholder": "MobaXterm.ini şifrelerini çözmek için girin",
+  "sshImport.mobaMasterPlaceholder": "Kayıtlı parolaları çözmek için girin",
   "sshImport.decrypt": "Çöz",
   "sshImport.sourceWinscp": "WinSCP",
   "sshImport.pickWinscp": "WinSCP.ini seç…",
-  "sshImport.emptyWinscp": "SSH, SFTP ve FTP oturumlarını içe aktarmak için bir WinSCP.ini dosyası seçin."
+  "sshImport.emptyWinscp": "SSH, SFTP ve FTP oturumlarını içe aktarmak için bir WinSCP.ini dosyası seçin.",
+  "sshImport.emptyMobaxtermScanned": "Bu kaynakta SSH/SFTP oturumu bulunamadı. MobaXterm'de Sessions > Export ile bir .mxtsessions dosyası oluşturup seçebilirsiniz.",
+  "sshImport.mobaLegacyHint": "Parolalar yalnızca MobaXterm ana parolasıyla çözülür. Ana parola kullanılmıyorsa oturumlar parolasız aktarılır.",
+  "sshImport.mobaNoPasswords": "Hiç parola çözülemedi (ana parola yanlış olabilir ya da kayıtlı parola yok). Oturumlar parolasız içe aktarılabilir.",
+  "sshImport.usernameMissing": "Kullanıcı adı gerekli: {count} oturum"
 }
