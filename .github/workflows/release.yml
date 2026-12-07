@@ -196,6 +196,10 @@ jobs:
           $built = Get-Item -LiteralPath "$targetDir/xaxa-terminal.exe"
           if ($installed.Length -ne $built.Length) { throw "Kurulan uygulama boyutu eşleşmiyor ($($installed.Length) != $($built.Length))." }
           if ($installed.VersionInfo.ProductVersion -ne $built.VersionInfo.ProductVersion) { throw 'Kurulan uygulama sürümü eşleşmiyor.' }
+          # Yerel terminallerde fare girdisi için exe yanında ConPTY gerekir (tauri.windows.conf.json)
+          foreach ($f in 'conpty.dll', 'OpenConsole.exe') {
+            if (-not (Test-Path -LiteralPath (Join-Path $installDir $f))) { throw "$f kuruluma eklenmemiş." }
+          }
 
   arch:
     name: Arch PKGBUILD
