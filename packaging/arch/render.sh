@@ -1,18 +1,18 @@
 #!/usr/bin/env bash
-# Kullanım: render.sh <sürüm> <amd64 .deb> <LICENSE> <çıktı klasörü>
-# Şablon PKGBUILD'i doldurur ve makepkg olmadan .SRCINFO üretir.
+# Usage: render.sh <version> <amd64 .deb> <LICENSE> <output dir>
+# Fills in the PKGBUILD template and generates .SRCINFO without makepkg.
 set -euo pipefail
 
-[[ $# -eq 4 ]] || { echo "Kullanım: $0 <sürüm> <deb> <LICENSE> <çıktı>" >&2; exit 2; }
+[[ $# -eq 4 ]] || { echo "Usage: $0 <version> <deb> <LICENSE> <output>" >&2; exit 2; }
 ver=$1 deb=$2 license=$3 out=$4
-[[ $ver =~ ^[0-9]+(\.[0-9]+)*$ ]] || { echo "Geçersiz sürüm: $ver" >&2; exit 2; }
-[[ -f $deb && -f $license ]] || { echo "Dosya bulunamadı: $deb / $license" >&2; exit 2; }
+[[ $ver =~ ^[0-9]+(\.[0-9]+)*$ ]] || { echo "Invalid version: $ver" >&2; exit 2; }
+[[ -f $deb && -f $license ]] || { echo "File not found: $deb / $license" >&2; exit 2; }
 
 here=$(dirname "$0")
 mkdir -p "$out"
-# GitHub varlık adındaki boşlukları noktaya çevirir; URL'de yalnızca bu güvenli ad kullanılır.
+# GitHub turns spaces in asset names into dots; only this safe name is used in the URL.
 asset=$(basename "$deb")
-[[ $asset =~ ^[A-Za-z0-9._+-]+$ ]] || { echo "Beklenmeyen varlık adı: $asset" >&2; exit 2; }
+[[ $asset =~ ^[A-Za-z0-9._+-]+$ ]] || { echo "Unexpected asset name: $asset" >&2; exit 2; }
 
 sed -e "s|@PKGVER@|$ver|g" \
     -e "s|@DEB_ASSET@|$asset|g" \
@@ -21,10 +21,10 @@ sed -e "s|@PKGVER@|$ver|g" \
     "$here/PKGBUILD" > "$out/PKGBUILD"
 
 if grep -q '@[A-Z0-9_]*@' "$out/PKGBUILD"; then
-  echo "Doldurulmamış alan kaldı" >&2; exit 1
+  echo "Unfilled placeholder left" >&2; exit 1
 fi
 
-# PKGBUILD bash'tir: alt kabukta kaynaklayıp değişkenleri .SRCINFO biçiminde yazar.
+# PKGBUILD is bash: source it in a subshell and write the variables in .SRCINFO format.
 (
   # shellcheck disable=SC1091
   source "$out/PKGBUILD"
@@ -47,4 +47,4 @@ fi
   echo "pkgname = $pkgname"
 ) > "$out/.SRCINFO"
 
-echo "Üretildi: $out/PKGBUILD $out/.SRCINFO"
+echo "Generated: $out/PKGBUILD $out/.SRCINFO"

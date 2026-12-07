@@ -1,5 +1,5 @@
 # Maintainer: Berkay KILIÇ (https://github.com/kilicberkay)
-# Bu dosya bir şablondur; @...@ alanlarını packaging/arch/render.sh doldurur.
+# This file is a template; packaging/arch/render.sh fills in the @...@ placeholders.
 pkgname=xaxa-terminal-bin
 pkgver=@PKGVER@
 pkgrel=1
@@ -20,6 +20,6 @@ sha256sums=('@DEB_SHA256@'
 package() {
   bsdtar -xf data.tar.* -C "$pkgdir"
   install -Dm644 "LICENSE-${pkgver}" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
-  # Uygulama içi güncellemeyi kapatır: güncellemeyi pacman yapar
+  # Disables in-app updates: pacman handles updates
   echo pacman | install -Dm644 /dev/stdin "$pkgdir/usr/share/xaxa-terminal/package-manager"
 }
