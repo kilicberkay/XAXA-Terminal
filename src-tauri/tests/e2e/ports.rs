@@ -1,5 +1,5 @@
-//! Port yönlendirme: dolu port, durdurunca portun boşalması, çok istemci ve büyük veri, SOCKS5 uç durumları,
-//! bağlantı kopunca `forward-closed`.
+//! Port forwarding: busy port, port released on stop, many clients and large data, SOCKS5 edge cases,
+//! `forward-closed` when the connection drops.
 use super::*;
 
 fn local_spec(port: u16, dest: SocketAddr) -> Value {
@@ -33,7 +33,7 @@ fn listed(id: &str) -> bool {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored"]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
 async fn forward_bind_errors_and_port_reuse() {
     let echo = echo_server().await;
     for b in backends().await {
@@ -48,7 +48,7 @@ async fn forward_bind_errors_and_port_reuse() {
         );
         drop(busy);
         for (k, v) in [
-            ("bindHost", json!("bir.alan.adi")),
+            ("bindHost", json!("bind.example")),
             ("bindPort", json!(0)),
             ("destHost", json!("a b")),
             ("destPort", json!(70000)),
@@ -58,31 +58,31 @@ async fn forward_bind_errors_and_port_reuse() {
             assert!(try_forward(&c, spec).await.is_err(), "{k}");
         }
         assert!(
-            try_forward("bağlantı-yok", local_spec(free_port(), echo))
+            try_forward("no-such-conn", local_spec(free_port(), echo))
                 .await
                 .is_err()
         );
 
-        // Durdurulan yönlendirmenin portu hemen yeniden kullanılabilir.
+        // A stopped forward's port can be reused immediately.
         let port = free_port();
         for i in 0..20u8 {
             let id = try_forward(&c, local_spec(port, echo))
                 .await
-                .unwrap_or_else(|e| panic!("{}: tur {i}: {e}", b.name));
+                .unwrap_or_else(|e| panic!("{}: round {i}: {e}", b.name));
             assert!(listed(&id));
             let mut s = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
             echo_round_trip(&mut s, &[i; 100]).await;
             stop_forward(&id).await;
             assert!(!listed(&id));
         }
-        // Durdurulan yönlendirme yeni bağlantı kabul etmez.
+        // A stopped forward accepts no new connections.
         assert!(TcpStream::connect(("127.0.0.1", port)).await.is_err());
         disconnect(&c).await;
     }
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored"]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
 async fn local_forward_many_clients() {
     let echo = echo_server().await;
     for b in backends().await {
@@ -104,10 +104,10 @@ async fn local_forward_many_clients() {
                 let (_, res) = tokio::join!(send, recv);
                 assert!(
                     res.is_ok(),
-                    "istemci {i}: zaman aşımı, {} bayt alındı",
+                    "client {i}: timeout, {} bytes received",
                     got.len()
                 );
-                assert!(got == data, "istemci {i}: veri bozuk");
+                assert!(got == data, "client {i}: data corrupted");
             });
         }
         while let Some(r) = set.join_next().await {
@@ -118,7 +118,7 @@ async fn local_forward_many_clients() {
     }
 }
 
-/// SOCKS5 isteği gönderir; yanıtın ilk iki baytını (sürüm, kod) döndürür.
+/// Sends a SOCKS5 request; returns the first two bytes of the reply (version, code).
 async fn socks(port: u16, greeting: &[u8], request: &[u8]) -> (TcpStream, Vec<u8>) {
     let mut s = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
     s.write_all(greeting).await.unwrap();
@@ -136,7 +136,7 @@ async fn socks(port: u16, greeting: &[u8], request: &[u8]) -> (TcpStream, Vec<u8
         .await
         .unwrap()
         .unwrap();
-    // Bağlı adres: IPv4 (4) ya da IPv6 (16) + port.
+    // Bound address: IPv4 (4) or IPv6 (16) + port.
     let rest = if reply[3] == 4 { 18 } else { 6 };
     let mut tail = vec![0; rest];
     tokio::time::timeout(WAIT, s.read_exact(&mut tail))
@@ -154,10 +154,10 @@ fn connect_req(atyp: u8, addr: &[u8], port: u16) -> Vec<u8> {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored"]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
 async fn socks5_edge_cases() {
     let echo = echo_server().await;
-    // IPv6 geri döngü yoksa (bazı kapsayıcılar) IPv6 adımı atlanır.
+    // Without IPv6 loopback (some containers) the IPv6 step is skipped.
     let echo6 = match TcpListener::bind("[::1]:0").await {
         Ok(l) => {
             let addr = l.local_addr().unwrap();
@@ -187,8 +187,8 @@ async fn socks5_edge_cases() {
         let mut domain = vec![9u8];
         domain.extend_from_slice(b"localhost");
         let (mut s, rep) = socks(port, &[5, 1, 0], &connect_req(3, &domain, echo.port())).await;
-        assert_eq!(rep, ok, "{}: alan adı", b.name);
-        echo_round_trip(&mut s, b"alan-adi").await;
+        assert_eq!(rep, ok, "{}: domain name", b.name);
+        echo_round_trip(&mut s, b"domain-name").await;
 
         let (mut s, rep) = socks(
             port,
@@ -210,9 +210,9 @@ async fn socks5_edge_cases() {
             echo_round_trip(&mut s, b"ipv6").await;
         }
 
-        // Yalnızca kullanıcı/parola yöntemi: "kabul edilebilir yöntem yok".
+        // Username/password method only: "no acceptable methods".
         assert_eq!(socks(port, &[5, 1, 2], &[]).await.1, [5, 0xFF]);
-        // BIND komutu desteklenmez (7), bilinmeyen adres türü (8).
+        // BIND command not supported (7), unknown address type (8).
         let mut bind = connect_req(1, &[127, 0, 0, 1], echo.port());
         bind[1] = 2;
         assert_eq!(socks(port, &[5, 1, 0], &bind).await.1, [5, 7]);
@@ -224,12 +224,12 @@ async fn socks5_edge_cases() {
             .unwrap()
             .unwrap();
         assert_eq!(reply[..2], [5, 8]);
-        // Hedef bağlantıyı reddeder ya da ad geçersiz: genel hata (1).
+        // Target refuses the connection or the name is invalid: general failure (1).
         let refused = connect_req(1, &[127, 0, 0, 1], free_port());
         assert_eq!(
             socks(port, &[5, 1, 0], &refused).await.1,
             [5, 1],
-            "{}: reddeden hedef",
+            "{}: refusing target",
             b.name
         );
         let mut bad = vec![3u8];
@@ -244,9 +244,9 @@ async fn socks5_edge_cases() {
     }
 }
 
-/// Bağlantı koparsa (TCP kesilir) tüm yönlendirmeler `forward-closed` ile kapanır ve portlar boşalır.
+/// If the connection drops (TCP cut) all forwards close with `forward-closed` and the ports are released.
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored"]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
 async fn forwards_closed_when_connection_drops() {
     let (closed_l, closed) = collect("forward-closed").await;
     let (ssh_l, ssh_closed) = collect("ssh-closed").await;
@@ -266,7 +266,7 @@ async fn forwards_closed_when_connection_drops() {
         .await
         .unwrap();
         let mut s = TcpStream::connect(("127.0.0.1", p1)).await.unwrap();
-        echo_round_trip(&mut s, b"kopmadan once").await;
+        echo_round_trip(&mut s, b"before drop").await;
 
         drop(proxy);
         assert!(wait_event(&ssh_closed, "connId", &c).await["reason"].is_string());
@@ -275,10 +275,10 @@ async fn forwards_closed_when_connection_drops() {
             assert_eq!(e["error"], "err.ssh.closed", "{}", b.name);
             assert!(!listed(id));
         }
-        // Portlar boşaldı: yeniden dinlenebilir.
+        // Ports released: they can be bound again.
         for p in [p1, p2] {
             std::net::TcpListener::bind(("127.0.0.1", p))
-                .unwrap_or_else(|e| panic!("{}: port {p} boşalmadı: {e}", b.name));
+                .unwrap_or_else(|e| panic!("{}: port {p} not released: {e}", b.name));
         }
     }
     app().unlisten(closed_l);
@@ -290,7 +290,7 @@ fn remote_spec(port: u16, dest: SocketAddr) -> Value {
            "destHost": "127.0.0.1", "destPort": dest.port()})
 }
 
-/// Listede görünen yönlendirmenin sunucu tarafı portu (port 0 isteğinde sunucunun seçtiği).
+/// Server-side port of a listed forward (the one the server picked when port 0 was requested).
 fn bound_port(id: &str) -> u16 {
     let list = serde_json::to_value(forward::forward_list(app().state()).unwrap()).unwrap();
     let f = list
@@ -302,22 +302,22 @@ fn bound_port(id: &str) -> u16 {
     f.unwrap()["spec"]["bindPort"].as_u64().unwrap() as u16
 }
 
-/// Ters (-R) yönlendirme: sunucudaki porta gelen bağlantı istemci tarafındaki hedefe ulaşır; port 0 isteğinde
-/// sunucunun seçtiği port kaydedilir; aynı port ikinci kez açılamaz; durdurunca ve bağlantı kopunca kapanır.
+/// Remote (-R) forward: a connection to the server port reaches the client-side target; for port 0 the
+/// server-picked port is recorded; the same port cannot be opened twice; closes on stop and on disconnect.
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored"]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
 async fn remote_forward_round_trip() {
     let (closed_l, closed) = collect("forward-closed").await;
     let echo = echo_server().await;
     for b in backends().await {
         let c = connect_ok(&req(&b)).await;
 
-        // Sabit port
+        // Fixed port
         let fixed = free_port();
         let id = try_forward(&c, remote_spec(fixed, echo)).await.unwrap();
         assert_eq!(bound_port(&id), fixed, "{}", b.name);
         let mut s = TcpStream::connect(("127.0.0.1", fixed)).await.unwrap();
-        echo_round_trip(&mut s, b"ters yonlendirme").await;
+        echo_round_trip(&mut s, b"remote forward").await;
         let res = try_forward(&c, remote_spec(fixed, echo)).await;
         assert!(
             res.as_ref()
@@ -328,12 +328,12 @@ async fn remote_forward_round_trip() {
         drop(s);
         stop_forward(&id).await;
         assert!(!listed(&id));
-        wait_until("ters yönlendirme portu kapanır", || {
+        wait_until("remote forward port closes", || {
             std::net::TcpStream::connect(("127.0.0.1", fixed)).is_err()
         })
         .await;
 
-        // Port 0: sunucu seçer; iki eşzamanlı istek birbirinin hedefini almaz
+        // Port 0: the server picks; two concurrent requests do not get each other's target
         let echo2 = echo_server().await;
         let (a, z) = tokio::join!(
             try_forward(&c, remote_spec(0, echo)),
@@ -347,7 +347,7 @@ async fn remote_forward_round_trip() {
             echo_round_trip(&mut s, &pattern(64 * 1024, u32::from(p))).await;
         }
 
-        // Bağlantı kapanınca ters yönlendirmeler `forward-closed` ile düşer
+        // On disconnect, remote forwards drop with `forward-closed`
         disconnect(&c).await;
         for id in [&a, &z] {
             assert_eq!(
@@ -361,7 +361,7 @@ async fn remote_forward_round_trip() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored"]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
 async fn rejected_remote_stop_can_be_retried() {
     let backend = in_process(Opts {
         reject_first_forward_cancel: true,
@@ -373,7 +373,7 @@ async fn rejected_remote_stop_can_be_retried() {
     let id = try_forward(&conn, remote_spec(0, echo)).await.unwrap();
     let port = bound_port(&id);
     let mut active = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
-    echo_round_trip(&mut active, b"ilk veri").await;
+    echo_round_trip(&mut active, b"first data").await;
 
     let result = forward::forward_stop(app().state(), id.clone()).await;
     assert!(result.is_err_and(|e| e.starts_with("err.forward.stop|")));
@@ -392,7 +392,7 @@ async fn rejected_remote_stop_can_be_retried() {
 
     stop_forward(&id).await;
     assert!(!listed(&id));
-    wait_until("sunucu dinleme portunu kapattı", || {
+    wait_until("server closed the listening port", || {
         std::net::TcpStream::connect(("127.0.0.1", port)).is_err()
     })
     .await;
@@ -400,7 +400,7 @@ async fn rejected_remote_stop_can_be_retried() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "e2e: ekran (DISPLAY) gerekir; cargo test --lib e2e -- --ignored"]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
 async fn remote_stop_times_out_without_restoring_relay() {
     let gate = Arc::new(tokio::sync::Semaphore::new(0));
     let backend = in_process(Opts {
@@ -426,7 +426,7 @@ async fn remote_stop_times_out_without_restoring_relay() {
             .is_none()
     );
 
-    // İlk isteğin gecikmiş reddi ikinci isteğin onayını etkilememeli.
+    // The delayed rejection of the first request must not affect the second one's confirmation.
     gate.add_permits(1);
     tokio::join!(stop_forward(&id), stop_forward(&id));
     assert!(!listed(&id));
