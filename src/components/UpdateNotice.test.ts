@@ -219,8 +219,8 @@ describe("UpdateNotice", () => {
     app.connections = {
       a: { label: "web", profileId: null, status: "connected" },
       b: { label: "db", profileId: "p1", status: "connected" },
-      c: { label: "eski", profileId: null, status: "closed" },
-      d: { label: "yeni", profileId: null, status: "connecting" },
+      c: { label: "old", profileId: null, status: "closed" },
+      d: { label: "new", profileId: null, status: "connecting" },
     };
     await openWith();
     const warn = within(dialog()!).getByText(/open SSH sessions are closed/);

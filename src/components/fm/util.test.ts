@@ -16,10 +16,10 @@ import {
 
 describe("fm/util", () => {
   it("line diff does not mark lines kept after insertions", () => {
-    const diff = reviewLines("a\nb\nsil\nc\n", "a\nekle\nb\nc\n");
+    const diff = reviewLines("a\nb\nremoved\nc\n", "a\nadded\nb\nc\n");
     expect(diff).not.toBeNull();
-    expect(diff!.oldLines.filter((line) => line.changed).map((line) => line.text)).toEqual(["sil"]);
-    expect(diff!.newLines.filter((line) => line.changed).map((line) => line.text)).toEqual(["ekle"]);
+    expect(diff!.oldLines.filter((line) => line.changed).map((line) => line.text)).toEqual(["removed"]);
+    expect(diff!.newLines.filter((line) => line.changed).map((line) => line.text)).toEqual(["added"]);
     expect(reviewLines("\n".repeat(500), "")).toBeNull();
   });
 
