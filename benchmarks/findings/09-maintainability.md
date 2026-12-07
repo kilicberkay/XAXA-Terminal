@@ -1,35 +1,35 @@
-# 09 — Sürdürülebilirlik ve mimari sadeleştirme
+# 09 — Maintainability and architectural simplification
 
-Taban: v0.9.0 (d0270e3). Bakış açısı: projeyi yıllarca tek başına sürdürecek geliştirici.
-Bu rapor bir kod değişikliği yapmaz; öneriler `patches/09-*.diff` dosyalarındadır.
+Baseline: v0.9.0 (d0270e3). Viewpoint: a developer who will maintain the project alone for years.
+This report makes no code changes; the suggestions are in the `patches/09-*.diff` files.
 
-## Metrikler (önce → yamalar sonrası)
+## Metrics (before → after patches)
 
-Sayım: boş olmayan, `//` yorum olmayan satırlar. Rust'ta `#[cfg(test)] mod` blokları üretimden ayrıldı.
-Betik: `benchmarks/maintainability/metrics.py` → `results/09/metrics-{before,after}.json`.
+Counting: non-empty lines that are not `//` comments. In Rust, `#[cfg(test)] mod` blocks were separated from production.
+Script: `benchmarks/maintainability/metrics.py` → `results/09/metrics-{before,after}.json`.
 
-| Grup | Dosya | Önce | Sonra (09-1..4) |
+| Group | Files | Before | After (09-1..4) |
 |---|---:|---:|---:|
-| Rust üretim (`src-tauri/src`) | 22 | 12 994 | 12 890 |
-| Rust satır içi test | – | 6 115 | 6 121 |
-| TS üretim (`src/**/*.ts`) | 18 | 3 494 | 3 489 |
-| Svelte (`src/**/*.svelte`) | 33 | 11 103 | 11 065 |
-| TS testleri | 55 | 14 738 | 14 748 |
-| **Üretim toplamı** | 73 | **27 591** | **27 444** (−147) |
+| Rust production (`src-tauri/src`) | 22 | 12,994 | 12,890 |
+| Rust inline tests | – | 6,115 | 6,121 |
+| TS production (`src/**/*.ts`) | 18 | 3,494 | 3,489 |
+| Svelte (`src/**/*.svelte`) | 33 | 11,103 | 11,065 |
+| TS tests | 55 | 14,738 | 14,748 |
+| **Production total** | 73 | **27,591** | **27,444** (−147) |
 
-Satır kazancı küçük, çünkü asıl kazanç satır değil doğruluk kaynağı sayısı: 186 gömülü İngilizce
-kopya ve 12 yerel çeviri yardımcısı silindi, iki elle yazılmış SHA-1/HMAC'tan biri kaldı, güvenlik açısından
-önemli bir eşleme kontrolünün kopyası kaldırıldı.
+The line gain is small, because the real gain is not lines but the number of sources of truth: 186 embedded English
+copies and 12 local translation helpers were deleted, one of the two hand-written SHA-1/HMAC copies was removed, and a copy of a
+security-relevant matching check was removed.
 
-En uzun 15 fonksiyon (yaklaşık, imza satırından kapanış parantezine):
+The 15 longest functions (approximate, from the signature line to the closing brace):
 
-| Satır | Konum |
+| Lines | Location |
 |---:|---|
 | 323 | `src-tauri/src/sftp.rs:1413` `sftp_download` |
 | 282 | `src-tauri/src/sftp.rs:1740` `sftp_upload` |
 | 235 | `src-tauri/src/forward.rs:248` `forward_start` |
 | 210 | `src-tauri/src/importers.rs:620` `parse_mobaxterm` |
-| 209 | `src-tauri/src/lib.rs:259` `run` (builder; uzunluğu doğal) |
+| 209 | `src-tauri/src/lib.rs:259` `run` (builder; its length is natural) |
 | 179 | `src-tauri/src/ssh.rs:885` `connect_tcp` |
 | 152 | `src-tauri/src/ssh.rs:1468` `connect` |
 | 147 | `src-tauri/src/sftp.rs:2261` `upload_file` |
@@ -41,140 +41,140 @@ En uzun 15 fonksiyon (yaklaşık, imza satırından kapanış parantezine):
 | 130 | `src-tauri/src/importers.rs:465` `parse_filezilla_xml` |
 | 130 | `src-tauri/src/local.rs:409` `local_open_sync` |
 
-TS/Svelte tarafında en uzunlar: `app.svelte.ts:1640 restoreSession` 91, `app.svelte.ts:1180 connectFtpTab` 86,
+On the TS/Svelte side the longest are: `app.svelte.ts:1640 restoreSession` 91, `app.svelte.ts:1180 connectFtpTab` 86,
 `fm/FilePane.svelte:474 onKeydown` 81, `app.svelte.ts:1789 connectSsh` 78.
 
-Temiz çıkan kontroller (kanıtlı):
-- Kayıtlı 105 Tauri komutunun hepsinin frontend'de bir `invoke("…")` karşılığı var; kayıtsız çağrı yok
+Checks that came out clean (with evidence):
+- All 105 registered Tauri commands have an `invoke("…")` counterpart in the frontend; there is no unregistered call
   (`results/09/tauri-commands-*.txt`).
-- TODO/FIXME/XXX/HACK yok. `#[allow(dead_code)]` yok.
-- Locale paritesi: 10 dil × 1197 anahtar, eksik/fazla 0. **Otomatik test zaten var**:
-  `src/lib/i18n.test.ts` "sözlük bütünlüğü" (bölüm dosyaları, anahtar kümesi, `{yer tutucu}`, `<b>/<code>`,
-  çoğul `other`) ve "koddaki tüm sabit anahtarlar en'de tanımlı". Yeni vitest gerekmiyor.
-- Ölü i18n anahtarı: sabit eşleşme + dinamik önek (`settings.${key}`, `profile.color_${c}` vb.) ile 0.
-  `en/err.json` içindeki her anahtar Rust/TS'de üretiliyor.
-- Rust ↔ TS model yinelemesi `types.rs` testinde `include_str!("../../src/lib/api.ts")` ile alan alan
-  denetleniyor; bu iyi bir kalıp.
-- npm ve Cargo doğrudan bağımlılıklarının hepsi kullanılıyor.
+- No TODO/FIXME/XXX/HACK. No `#[allow(dead_code)]`.
+- Locale parity: 10 languages × 1197 keys, 0 missing/extra. **An automated test already exists**:
+  `src/lib/i18n.test.ts` "dictionary integrity" (section files, key set, `{placeholder}`, `<b>/<code>`,
+  plural `other`) and "all constant keys in the code are defined in en". No new vitest is needed.
+- Dead i18n keys: 0, by constant match + dynamic prefix (`settings.${key}`, `profile.color_${c}` etc.).
+  Every key in `en/err.json` is produced in Rust/TS.
+- Rust ↔ TS model duplication is checked field by field in the `types.rs` test with `include_str!("../../src/lib/api.ts")`;
+  this is a good pattern.
+- All direct npm and Cargo dependencies are used.
 
-## Bulgular (önem sırasıyla)
+## Findings (by importance)
 
-### 1. Gömülü İngilizce yedek metinler: ikinci doğruluk kaynağı, 9 kopya zaten sapmış — YAMA 09-1
-- **Konum:** 18 dosya, 186 çağrı. 11 bileşende kopyalanmış yerel yardımcı
+### 1. Embedded English fallback texts: a second source of truth, 9 copies have already drifted — PATCH 09-1
+- **Location:** 18 files, 186 calls. A local helper copied in 11 components
   (`const tr = (key, fallback) => has(key) ? t(key) : fallback`, `const label = …`), `i18n.svelte.ts:57 tFallback`,
-  `has("k") ? t("k") : "…"` üçlüleri (Sidebar 6, ServerStats 5, SnippetsPanel 3, SecuritySettings 1,
+  `has("k") ? t("k") : "…"` ternaries (Sidebar 6, ServerStats 5, SnippetsPanel 3, SecuritySettings 1,
   app.svelte.ts 3), `ProfileDialog` `PROTOCOLS[].fallback`, `SettingsDialog` `SCHEME_LABELS`.
-- **Kök neden:** Yedek dal hiç çalışmaz. `lookup()` zaten `en`'e düşüyor; `i18n.test.ts` her `tr(...)`
-  anahtarının `en`'de olmasını, parite testi her dilde olmasını zorunlu kılıyor. 186 anahtarın hepsi `en`'de var
-  (betikle doğrulandı).
-- **Kanıt (sapma):** `results/09/i18n-fallback-drift.txt` — 9 yedek `en` değerinden farklı, ör.
-  `profile.proxyPort` kodda "Port", sözlükte "Proxy port"; aynı `sidebar.jumpBadge` anahtarı bir yerde
-  "ProxyJump", diğerinde "Jump" yedeğiyle yazılmış.
-- **Öneri:** Hepsi doğrudan `t(key[, params])`. Yalnız `TerminalPane` terminal kurulum kapsamında yerel `t`
-  xterm örneği olduğu için `t as tr` takma adı (yorumlu) kullanıldı; `app.svelte.ts` zaten bu kalıbı kullanıyor.
-  `ForwardsView`'deki önceden de kullanılmayan `has` içe aktarması da silindi. Test regex'i `(?:t|tr)`'ye indirildi.
-- **Gelecek kolaylığı:** Metin değişikliği tek yerde (JSON) yapılır; yeni bileşen yazan kişi kopyalanacak
-  bir yardımcı görmez; çevirmen kodda unutulmuş İngilizce metin aramaz.
-- **Risk:** Düşük. Ekrandaki metin değişmez (yedek dal ölüydü). Doğrulama: `svelte-check` 0 hata,
-  `vitest` 51 dosya / 1289 test geçti.
+- **Root cause:** The fallback branch never runs. `lookup()` already falls back to `en`; `i18n.test.ts` requires every `tr(...)`
+  key to be in `en`, and the parity test requires it in every language. All 186 keys are in `en`
+  (verified with a script).
+- **Evidence (drift):** `results/09/i18n-fallback-drift.txt` — 9 fallbacks differ from the `en` value, e.g.
+  `profile.proxyPort` is "Port" in the code and "Proxy port" in the dictionary; the same key `sidebar.jumpBadge` is written in one place with the
+  fallback "ProxyJump" and in another with "Jump".
+- **Suggestion:** Everything becomes a direct `t(key[, params])`. Only in `TerminalPane`, because the local `t` in the terminal setup scope
+  is the xterm instance, a `t as tr` alias (commented) was used; `app.svelte.ts` already uses this pattern.
+  The previously unused `has` import in `ForwardsView` was also deleted. The test regex was reduced to `(?:t|tr)`.
+- **Future ease:** A text change is made in one place (JSON); someone writing a new component does not see a helper to
+  copy; the translator does not look for English text forgotten in the code.
+- **Risk:** Low. The on-screen text does not change (the fallback branch was dead). Verification: `svelte-check` 0 errors,
+  `vitest` 51 files / 1289 tests passed.
 
-### 2. `stored_secret` güvenlik eşlemesi iki kopya — YAMA 09-3 + 09-4
-- **Konum:** `src-tauri/src/ssh.rs:798` ve `src-tauri/src/ftp.rs:269`; birebir aynı
-  "kayıtlı parola yalnız profilin host/port/kullanıcı üçlüsüyle eşleşirse" kontrolü.
-- **Kök neden:** FTP eklenirken kopyalanmış.
-- **Öneri:** `ssh::stored_secret` `pub(crate)`; FTP onu çağırır; `ftp.rs`'teki kopya ve artık kullanılmayan
-  `profiles::self` içe aktarması silinir. Davranış aynı (`spawn_blocking` + hata → `None`).
-- **Gelecek kolaylığı:** Eşleme kuralı sıkılaştırılırsa (ör. kullanıcı adında büyük/küçük harf, IDN host)
-  bir yerde değişir; iki protokol arasında sessiz güvenlik farkı oluşamaz.
-- **Risk:** Düşük. `09-4`, `09-3`'teki `pub(crate)` değişikliğine bağlıdır.
+### 2. The `stored_secret` security matching is in two copies — PATCH 09-3 + 09-4
+- **Location:** `src-tauri/src/ssh.rs:798` and `src-tauri/src/ftp.rs:269`; the identical
+  "the saved password only if it matches the profile's host/port/user triple" check.
+- **Root cause:** Copied when FTP was added.
+- **Suggestion:** `ssh::stored_secret` becomes `pub(crate)`; FTP calls it; the copy in `ftp.rs` and the now-unused
+  `profiles::self` import are deleted. Behavior is the same (`spawn_blocking` + error → `None`).
+- **Future ease:** If the matching rule is tightened (e.g. case in the user name, IDN hosts) it changes in
+  one place; no silent security difference can arise between the two protocols.
+- **Risk:** Low. `09-4` depends on the `pub(crate)` change in `09-3`.
 
-### 3. Elle yazılmış SHA-1 + HMAC-SHA1 iki kopya — YAMA 09-3
-- **Konum:** `ssh.rs:286 sha1`, `ssh.rs:348 hmac_sha1` (known_hosts `|1|` eşleme) ve `totp.rs:110/173`.
-- **Kök neden:** Aynı algoritma iki modülde ayrı yazılmış; `totp` sürümü ara tamponları sıfırlıyor (üst küme).
-- **Kanıt:** `results/09/dupes-before.txt` (16 ortak pencere). `matches_hashed_host` için pozitif test yoktu.
-- **Öneri:** `ssh.rs` `crate::totp::hmac_sha1`'i kullanır, kendi kopyası (~85 satır) silinir. Python `hmac`
-  ile üretilmiş gerçek bir OpenSSH `|1|salt|hash` girdisiyle yeni test eklendi
+### 3. Hand-written SHA-1 + HMAC-SHA1 in two copies — PATCH 09-3
+- **Location:** `ssh.rs:286 sha1`, `ssh.rs:348 hmac_sha1` (known_hosts `|1|` matching) and `totp.rs:110/173`.
+- **Root cause:** The same algorithm was written separately in two modules; the `totp` version zeroes the intermediate buffers (a superset).
+- **Evidence:** `results/09/dupes-before.txt` (16 shared windows). There was no positive test for `matches_hashed_host`.
+- **Suggestion:** `ssh.rs` uses `crate::totp::hmac_sha1`, its own copy (~85 lines) is deleted. A new test was added with a real OpenSSH
+  `|1|salt|hash` entry produced with Python `hmac`
   (`hashed_known_hosts_entry_matches_openssh_hmac_sha1`).
-- **Gelecek kolaylığı:** Kripto kodu tek yerde, test vektörüyle korunuyor.
-- **Not:** `sha1`/`hmac` crate'leri `Cargo.lock`'ta dolaylı olarak var; doğrudan bağımlılık yapmak ~140 satırı
-  daha siler ama yeni bağımlılık onayı gerektirir (yamaya dahil edilmedi).
-- **Doğrulama:** `cargo clippy --all-targets -D warnings` temiz; `cargo test --lib ssh:: totp:: ftp:: vault::tests::merge`
-  41 geçti (`results/09/cargo-test-patched.log`).
+- **Future ease:** The crypto code is in one place, protected by a test vector.
+- **Note:** The `sha1`/`hmac` crates are indirectly in `Cargo.lock`; making them a direct dependency would delete ~140 more
+  lines but needs approval for a new dependency (not included in the patch).
+- **Verification:** `cargo clippy --all-targets -D warnings` clean; `cargo test --lib ssh:: totp:: ftp:: vault::tests::merge`
+  41 passed (`results/09/cargo-test-patched.log`).
 
-### 4. Hiç üretilmeyen hata anahtarlarına ölü dallar — YAMA 09-2
-- **Konum:** `src/components/fm/TextEditor.svelte:149 isRecoverableReadError` `err.ftp.notText` /
-  `err.ftp.tooBig` için 4 koşul içeriyor.
-- **Kanıt:** Bu anahtarlar ne Rust'ta ne sözlükte var; FTP okuması da `err.sftp.*` döndürüyor
+### 4. Dead branches for error keys that are never produced — PATCH 09-2
+- **Location:** `src/components/fm/TextEditor.svelte:149 isRecoverableReadError` has 4 conditions for `err.ftp.notText` /
+  `err.ftp.tooBig`.
+- **Evidence:** These keys are neither in Rust nor in the dictionary; FTP reading also returns `err.sftp.*`
   (`ftp.rs:573,596,622,627,629`).
-- **Öneri:** `raw.split("|", 1)[0]` ile anahtar alınır, iki karşılaştırma kalır. Parametreli anahtar ve
-  benzer adlı anahtar için küçük test eklendi.
-- **Gelecek kolaylığı:** Okuyan kişi var olmayan bir FTP hata sözleşmesi aramaz.
+- **Suggestion:** Take the key with `raw.split("|", 1)[0]`, leaving two comparisons. A small test was added for a parameterized key and
+  a similarly named key.
+- **Future ease:** A reader does not look for a nonexistent FTP error contract.
 
-### 5. UI'dan ulaşılamayan komutlar ve "yetim" TOTP özelliği — karar gerekli, yama yok
-`api.ts`'te tanımlı ama yalnız `api.test.ts`'te çağrılan sarmalayıcılar (grep ile doğrulandı):
+### 5. Commands unreachable from the UI and the "orphan" TOTP feature — decision needed, no patch
+Wrappers defined in `api.ts` but called only in `api.test.ts` (verified with grep):
 - `fsReadText` → `fs_read_text` (`fs_local.rs:143`)
 - `sshDefaultKeys` → `ssh_default_keys` (`ssh.rs:1857`)
-- `sftpChown` → `sftp_chown` (`sftp.rs:587`; Rust e2e testi var)
-- `sftpSymlink` → `sftp_symlink` (`sftp.rs:622`; Rust e2e testi var)
-- `totpSet/totpClear/totpCode` → `profiles.rs:368-389`. **TOTP'un hiç arayüzü yok**: `totp.rs` (275 satır),
-  kasa alanı `Payload.totp`, `Profile.hasTotp`, 4 `err.totp.*` anahtarı × 10 dil, CHANGELOG'da özellik olarak geçiyor.
+- `sftpChown` → `sftp_chown` (`sftp.rs:587`; has a Rust e2e test)
+- `sftpSymlink` → `sftp_symlink` (`sftp.rs:622`; has a Rust e2e test)
+- `totpSet/totpClear/totpCode` → `profiles.rs:368-389`. **TOTP has no UI at all**: `totp.rs` (275 lines),
+  the vault field `Payload.totp`, `Profile.hasTotp`, 4 `err.totp.*` keys × 10 languages, and it is listed as a feature in the CHANGELOG.
 
-Bu komutlar IPC yüzeyini büyütüyor (kilitli kasa izin listesi, yetki denetimi, bakım) ama kullanıcıya bir şey
-sunmuyor. Seçenekler: (a) arayüzünü ekle, (b) komut kaydını ve `api.ts` sarmalayıcısını kaldır, Rust işlevini
-gerekiyorsa testte tut. TOTP için kasa alanı **silinmemeli** (mevcut kasalardaki veriyi düşürür). 09-3 sonrası
-`ssh.rs` `totp::hmac_sha1`'e bağlı; TOTP kaldırılırsa bu işlev taşınmalı. Ürün kararı olduğu için yama yazılmadı.
+These commands enlarge the IPC surface (locked-vault allowlist, authorization checks, maintenance) but offer nothing
+to the user. Options: (a) add the UI, (b) remove the command registration and the `api.ts` wrapper, keeping the Rust function in a test
+if needed. For TOTP the vault field **must not be deleted** (it would drop data in existing vaults). After 09-3
+`ssh.rs` depends on `totp::hmac_sha1`; if TOTP is removed this function must be moved. No patch was written since it is a product decision.
 
-### 6. Yinelenen aktarım mantığı (sftp.rs) — yüksek değer, yüksek risk; yama yok
-- `sftp_download` ↔ `sftp_upload` 31 ortak 6 satırlık pencere (küçük dosyaları paralel işçilerle aktarma bloğu),
-  `sftp_upload` ↔ `upload_file` 16, `sftp_remove` ↔ `apply_metadata_recursive` 2 (genişlik öncelikli gezinme,
-  `MAX_RECURSIVE_ENTRIES`, `\u{fffd}` atlama).
-- İki fonksiyon dosyadaki en uzun iki fonksiyon (323 / 282 satır). Duraklatma, sürdürme, iptal ve hız sınırı
-  kuralı değiştiğinde iki yerde aynı düzeltme gerekir.
-- Öneri: paralel küçük-dosya bloğunu tek yardımcı işleve çıkarmak (yeni katman değil, mevcut dosyada).
-  Aktarım performansı üzerinde çalışan ajanlarla çakışma riski nedeniyle yama yazılmadı; e2e aktarım testleri
-  altında ayrı iş olarak yapılmalı.
+### 6. Duplicated transfer logic (sftp.rs) — high value, high risk; no patch
+- `sftp_download` ↔ `sftp_upload` have 31 shared 6-line windows (the block that transfers small files with parallel workers),
+  `sftp_upload` ↔ `upload_file` 16, `sftp_remove` ↔ `apply_metadata_recursive` 2 (breadth-first traversal,
+  `MAX_RECURSIVE_ENTRIES`, skipping `\u{fffd}`).
+- The two functions are the two longest in the file (323 / 282 lines). When the pause, resume, cancel and rate-limit
+  rules change, the same fix is needed in two places.
+- Suggestion: extract the parallel small-file block into a single helper function (not a new layer, in the existing file).
+  No patch was written because of the risk of conflicting with the agents working on transfer performance; it should be done as separate work
+  under the e2e transfer tests.
 
-### 7. Rust ve TS'de aynı sabitler, eşleme testi yok — düşük öncelik
-- Kasa parolası en az 10: `src/lib/password.ts:3 MIN_PASSWORD` ↔ `vault.rs:50 MIN_PASSWORD_CHARS`.
-- Snippet adı en çok 60: `src/lib/snippets.ts:7 NAME_MAX` ↔ `vault.rs:398` sabit `60`.
-- Sapma olursa TS formu kabul eder, Rust reddeder (ya da tersi). Öneri: `types.rs`'teki `include_str!` testine
-  iki satırlık sabit karşılaştırması eklemek; yeni katman gerekmez.
+### 7. The same constants in Rust and TS, no matching test — low priority
+- Vault password minimum 10: `src/lib/password.ts:3 MIN_PASSWORD` ↔ `vault.rs:50 MIN_PASSWORD_CHARS`.
+- Snippet name at most 60: `src/lib/snippets.ts:7 NAME_MAX` ↔ `vault.rs:398` constant `60`.
+- If they diverge, the TS form accepts and Rust rejects (or vice versa). Suggestion: add a two-line constant comparison to the
+  `include_str!` test in `types.rs`; no new layer is needed.
 
-### 8. Sözlük içeriği eskimiş — çeviri işi
-`sshImport.emptyFilezilla` "No SFTP servers found in FileZilla" diyor; FileZilla içe aktarıcısı FTP/FTPS/FTPES de
-alıyor (`importers.rs` testleri `parses_filezilla_ftp_ftps_ftpes_…`). Silinen kod yedeği ("SFTP/FTP") doğruydu.
-10 dilde metin güncellenmeli (09-1 metni değiştirmez).
+### 8. Dictionary content is stale — translation work
+`sshImport.emptyFilezilla` says "No SFTP servers found in FileZilla"; the FileZilla importer also takes FTP/FTPS/FTPES
+(`importers.rs` tests `parses_filezilla_ftp_ftps_ftpes_…`). The fallback in the deleted code ("SFTP/FTP") was correct.
+The text must be updated in 10 languages (09-1 does not change the text).
 
-### 9. Diğer gözlemler — düşük öncelik
-- Base64 çözücü iki kopya: `ssh.rs:259 b64_decode` ↔ `importers.rs:345 decode_base64_bytes` (ikincisi boşluk
-  atlayan üst küme). Modüller arası bağımlılık eklememek için bırakıldı.
-- 31 adet `.catch(() => {})`: çoğu kapatma/bağlantı kesme gibi "en iyi çaba" temizliği, makul.
-  `SettingsDialog.svelte:46` (autostart durumu) ve `SecuritySettings.svelte:47` (kasa konumu) okuma hatasını
-  gizler; kullanıcı boş alan görür. Rust'ta 156 `let _ =` / `.ok();` tek tek incelenmedi.
-- `App.test.ts` `./lib/app.svelte` işlevlerini taklit ediyor: kısayol → işlev eşlemesini test ediyor,
-  davranışı değil. Kabul edilebilir, ama bu testler gerçek akış bozulunca da geçer.
-- Büyük dosyalar: `sftp.rs` 2902, `vault.rs` 2668, `ssh.rs` 2592, `app.svelte.ts` 1866, `FilePane.svelte` 1432
-  satır (testler dahil). Bölme önerilmiyor; önce 6. bulgudaki yineleme giderilmeli.
-- Yük altında kararsız testler: tam vitest koşusunda `app.connect.test.ts` ve `app.test.ts`'ten birer test
-  zaman aşımıyla düştü, tek başına koşunca 162/162 geçti (makine başka ajanlarla yüklüydü).
+### 9. Other observations — low priority
+- The base64 decoder is in two copies: `ssh.rs:259 b64_decode` ↔ `importers.rs:345 decode_base64_bytes` (the second is a superset that
+  skips whitespace). Left alone so as not to add a dependency between modules.
+- 31 `.catch(() => {})`: most are "best effort" cleanup such as closing/disconnecting, reasonable.
+  `SettingsDialog.svelte:46` (autostart state) and `SecuritySettings.svelte:47` (vault location) hide a read error;
+  the user sees an empty field. The 156 `let _ =` / `.ok();` in Rust were not examined one by one.
+- `App.test.ts` mocks the `./lib/app.svelte` functions: it tests the shortcut → function mapping, not the
+  behavior. Acceptable, but these tests also pass when the real flow breaks.
+- Large files: `sftp.rs` 2902, `vault.rs` 2668, `ssh.rs` 2592, `app.svelte.ts` 1866, `FilePane.svelte` 1432
+  lines (including tests). Splitting is not recommended; first remove the duplication in finding 6.
+- Tests unstable under load: in a full vitest run one test each from `app.connect.test.ts` and `app.test.ts`
+  failed with a timeout; run alone, 162/162 passed (the machine was loaded by other agents).
 
-## Yamalar
+## Patches
 
-| Dosya | İçerik | Doğrulama |
+| File | Contents | Verification |
 |---|---|---|
-| `patches/09-1.diff` | Gömülü i18n yedekleri, 12 yardımcı, `tFallback` silindi (21 dosya, +208/−255) | svelte-check 0 hata; vitest 1289/1289 |
-| `patches/09-2.diff` | `TextEditor` ölü `err.ftp.*` dalları + test | ilgili testler geçti |
-| `patches/09-3.diff` | `ssh.rs` SHA-1/HMAC kopyası silindi, `totp::hmac_sha1` paylaşıldı, hashed-host testi; `stored_secret` `pub(crate)` | clippy -D warnings temiz; 41 Rust testi geçti |
-| `patches/09-4.diff` | FTP `stored_secret` kopyası silindi (09-3 gerekir) | aynı derleme |
+| `patches/09-1.diff` | Embedded i18n fallbacks, 12 helpers, `tFallback` deleted (21 files, +208/−255) | svelte-check 0 errors; vitest 1289/1289 |
+| `patches/09-2.diff` | `TextEditor` dead `err.ftp.*` branches + test | the relevant tests passed |
+| `patches/09-3.diff` | `ssh.rs` SHA-1/HMAC copy deleted, `totp::hmac_sha1` shared, hashed-host test; `stored_secret` `pub(crate)` | clippy -D warnings clean; 41 Rust tests passed |
+| `patches/09-4.diff` | FTP `stored_secret` copy deleted (requires 09-3) | same build |
 
-Dört yama birlikte `git apply --check` ile worktree tabanına temiz uygulanıyor.
+The four patches together apply cleanly to the worktree baseline with `git apply --check`.
 
-## Tekrar kullanılabilir betikler
-- `benchmarks/maintainability/metrics.py <kök> <çıktı.json>`: satır sayıları, fonksiyon uzunlukları,
-  locale paritesi, kullanılmayan anahtarlar.
-- `benchmarks/maintainability/dupes.py <kök> [N]`: yinelenen N satırlık bloklar.
-- `benchmarks/maintainability/i18n_fallbacks.py <kök> [--rewrite]`: gömülü yedek metin envanteri ve sapma.
+## Reusable scripts
+- `benchmarks/maintainability/metrics.py <root> <out.json>`: line counts, function lengths,
+  locale parity, unused keys.
+- `benchmarks/maintainability/dupes.py <root> [N]`: duplicated N-line blocks.
+- `benchmarks/maintainability/i18n_fallbacks.py <root> [--rewrite]`: inventory and drift of embedded fallback texts.
 
-## Ölçülmeyenler
-- Tam `cargo test` ve Rust e2e koşulmadı (yalnız etkilenen modüller); tam `cargo clippy --all-targets` koşuldu.
-- `npm run build` ve UI e2e (tauri-driver) koşulmadı.
+## Not measured
+- Full `cargo test` and Rust e2e were not run (only the affected modules); full `cargo clippy --all-targets` was run.
+- `npm run build` and UI e2e (tauri-driver) were not run.
