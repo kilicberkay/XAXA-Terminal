@@ -1,17 +1,18 @@
-//! SSH key pair generation (Ed25519) and installing the public key on a remote server (`ssh-copy-id`).
+//! SSH key pair generation (Ed25519, RSA, ECDSA) and installing the public key on a remote server (`ssh-copy-id`).
 use std::fs::{self, OpenOptions};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use chacha20poly1305::aead::common::getrandom;
+use rand::{SeedableRng, rngs::StdRng};
 use russh::ChannelMsg;
 use russh::keys::ssh_key::{
-    HashAlg, LineEnding, PrivateKey, PublicKey,
-    private::Ed25519Keypair,
+    EcdsaCurve, HashAlg, LineEnding, PrivateKey, PublicKey,
+    private::{EcdsaKeypair, Ed25519Keypair, RsaKeypair},
     rand_core::{TryCryptoRng, TryRng},
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager, State};
 use zeroize::Zeroizing;
 
@@ -28,6 +29,22 @@ pub struct GeneratedKey {
     pub public_path: String,
     pub public_key: String,
     pub fingerprint: String,
+}
+
+#[derive(Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeyType {
+    #[serde(rename = "ed25519")]
+    Ed25519,
+    #[serde(rename = "rsa-3072")]
+    Rsa3072,
+    #[serde(rename = "rsa-4096")]
+    Rsa4096,
+    #[serde(rename = "ecdsa-p256")]
+    EcdsaP256,
+    #[serde(rename = "ecdsa-p384")]
+    EcdsaP384,
+    #[serde(rename = "ecdsa-p521")]
+    EcdsaP521,
 }
 
 /// OS CSPRNG (`getrandom`). Errors are returned instead of panicking (release uses `panic = "abort"`).
@@ -131,6 +148,7 @@ fn write_new_file(path: &Path, content: &[u8], unix_mode: u32) -> CmdResult<()> 
 pub async fn ssh_keygen(
     app: AppHandle,
     name: String,
+    key_type: KeyType,
     passphrase: Option<String>,
 ) -> CmdResult<GeneratedKey> {
     // Do not leave it in memory on early returns either
@@ -145,14 +163,42 @@ pub async fn ssh_keygen(
         .map_err(|e| crate::err!("err.fs.home", error = e))?;
     let ssh_dir = home.join(".ssh");
 
-    tokio::task::spawn_blocking(move || generate_ed25519_in(&ssh_dir, &name, passphrase.as_deref()))
-        .await
-        .map_err(|e| crate::err!("err.keygen.failed", error = e))?
+    // RSA generation takes seconds: keep it off the async runtime threads
+    tokio::task::spawn_blocking(move || {
+        generate_key_in(&ssh_dir, &name, key_type, passphrase.as_deref())
+    })
+    .await
+    .map_err(|e| crate::err!("err.keygen.failed", error = e))?
 }
 
-fn generate_ed25519_in(
+fn new_private_key(key_type: KeyType) -> CmdResult<PrivateKey> {
+    let mut seed = Zeroizing::new([0u8; 32]);
+    OsRng
+        .try_fill_bytes(&mut *seed)
+        .map_err(|e| crate::err!("err.keygen.failed", error = e))?;
+    // RSA/ECDSA generation needs an infallible RNG: a ChaCha CSPRNG seeded from the OS
+    let rng = || StdRng::from_seed(*seed);
+    let key = match key_type {
+        KeyType::Ed25519 => return Ok(Ed25519Keypair::from_seed(&seed).into()),
+        KeyType::Rsa3072 => RsaKeypair::random(&mut rng(), 3072).map(PrivateKey::from),
+        KeyType::Rsa4096 => RsaKeypair::random(&mut rng(), 4096).map(PrivateKey::from),
+        KeyType::EcdsaP256 => {
+            EcdsaKeypair::random(&mut rng(), EcdsaCurve::NistP256).map(PrivateKey::from)
+        }
+        KeyType::EcdsaP384 => {
+            EcdsaKeypair::random(&mut rng(), EcdsaCurve::NistP384).map(PrivateKey::from)
+        }
+        KeyType::EcdsaP521 => {
+            EcdsaKeypair::random(&mut rng(), EcdsaCurve::NistP521).map(PrivateKey::from)
+        }
+    };
+    key.map_err(|e| crate::err!("err.keygen.failed", error = e))
+}
+
+fn generate_key_in(
     ssh_dir: &Path,
     name: &str,
+    key_type: KeyType,
     passphrase: Option<&String>,
 ) -> CmdResult<GeneratedKey> {
     ensure_ssh_dir(ssh_dir)?;
@@ -162,11 +208,7 @@ fn generate_ed25519_in(
         return Err("err.keygen.exists".into());
     }
 
-    let mut rng = OsRng;
-    let mut seed = Zeroizing::new([0u8; 32]);
-    rng.try_fill_bytes(&mut *seed)
-        .map_err(|e| crate::err!("err.keygen.failed", error = e))?;
-    let mut key = PrivateKey::from(Ed25519Keypair::from_seed(&seed));
+    let mut key = new_private_key(key_type)?;
 
     let public_key = key
         .public_key()
@@ -178,7 +220,7 @@ fn generate_ed25519_in(
         && !pass.is_empty()
     {
         key = key
-            .encrypt(&mut rng, pass.as_bytes())
+            .encrypt(&mut OsRng, pass.as_bytes())
             .map_err(|e| crate::err!("err.keygen.failed", error = e))?;
     }
 
@@ -343,15 +385,20 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let ssh_dir = dir.path().join(".ssh");
 
-        let generated =
-            generate_ed25519_in(&ssh_dir, "test_key", Some(&"s3cret-pass".to_string())).unwrap();
+        let generated = generate_key_in(
+            &ssh_dir,
+            "test_key",
+            KeyType::Ed25519,
+            Some(&"s3cret-pass".to_string()),
+        )
+        .unwrap();
         assert!(generated.public_key.starts_with("ssh-ed25519 "));
         assert!(generated.fingerprint.starts_with("SHA256:"));
         assert!(Path::new(&generated.private_path).is_file());
         assert!(Path::new(&generated.public_path).is_file());
 
         // Overwriting must be blocked.
-        assert!(generate_ed25519_in(&ssh_dir, "test_key", None).is_err());
+        assert!(generate_key_in(&ssh_dir, "test_key", KeyType::Ed25519, None).is_err());
 
         // The encrypted private key must decrypt with the right passphrase.
         let pem = fs::read_to_string(&generated.private_path).unwrap();
@@ -378,6 +425,95 @@ mod tests {
         let huge = dir.path().join("huge.pub");
         fs::write(&huge, vec![b'a'; (MAX_PUBKEY_BYTES + 10) as usize]).unwrap();
         assert!(read_and_validate_pub_key(&huge).is_err());
+    }
+
+    /// Generates `key_type` into a fresh ~/.ssh and checks the files parse back to the reported key.
+    fn assert_key_round_trip(
+        key_type: KeyType,
+        pass: Option<&str>,
+        prefix: &str,
+        bits: Option<u32>,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let generated =
+            generate_key_in(dir.path(), "k", key_type, pass.map(str::to_string).as_ref()).unwrap();
+        assert!(generated.public_key.starts_with(prefix), "{key_type:?}");
+        assert_eq!(
+            fs::read_to_string(&generated.public_path).unwrap(),
+            format!("{}\n", generated.public_key)
+        );
+        assert_eq!(
+            read_and_validate_pub_key(Path::new(&generated.public_path)).unwrap(),
+            generated.public_key
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(&generated.private_path)
+                .unwrap()
+                .permissions()
+                .mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
+
+        let loaded =
+            PrivateKey::from_openssh(fs::read_to_string(&generated.private_path).unwrap()).unwrap();
+        assert_eq!(loaded.is_encrypted(), pass.is_some(), "{key_type:?}");
+        let key = match pass {
+            Some(p) => loaded.decrypt(p).unwrap(),
+            None => loaded,
+        };
+        assert_eq!(key.public_key().to_openssh().unwrap(), generated.public_key);
+        assert_eq!(
+            key.fingerprint(HashAlg::Sha256).to_string(),
+            generated.fingerprint
+        );
+        assert_eq!(key.key_data().rsa().map(|k| k.key_size()), bits);
+    }
+
+    #[test]
+    fn generates_ecdsa_and_unencrypted_ed25519_keypairs() {
+        assert_key_round_trip(KeyType::Ed25519, None, "ssh-ed25519 ", None);
+        for (key_type, prefix) in [
+            (KeyType::EcdsaP256, "ecdsa-sha2-nistp256 "),
+            (KeyType::EcdsaP384, "ecdsa-sha2-nistp384 "),
+            (KeyType::EcdsaP521, "ecdsa-sha2-nistp521 "),
+        ] {
+            assert_key_round_trip(key_type, None, prefix, None);
+            assert_key_round_trip(key_type, Some("s3cret-pass"), prefix, None);
+        }
+    }
+
+    // One 3072-bit key only: RSA generation takes seconds; the passphrase path is shared with the other types
+    #[test]
+    fn generates_encrypted_rsa_3072_keypair() {
+        assert_key_round_trip(
+            KeyType::Rsa3072,
+            Some("s3cret-pass"),
+            "ssh-rsa ",
+            Some(3072),
+        );
+    }
+
+    #[test]
+    #[ignore = "slow: 4096-bit RSA generation"]
+    fn generates_rsa_4096_keypair() {
+        assert_key_round_trip(KeyType::Rsa4096, None, "ssh-rsa ", Some(4096));
+    }
+
+    #[test]
+    fn key_type_uses_frontend_names() {
+        for (json, key_type) in [
+            ("\"ed25519\"", KeyType::Ed25519),
+            ("\"rsa-3072\"", KeyType::Rsa3072),
+            ("\"rsa-4096\"", KeyType::Rsa4096),
+            ("\"ecdsa-p256\"", KeyType::EcdsaP256),
+            ("\"ecdsa-p384\"", KeyType::EcdsaP384),
+            ("\"ecdsa-p521\"", KeyType::EcdsaP521),
+        ] {
+            assert_eq!(serde_json::from_str::<KeyType>(json).unwrap(), key_type);
+        }
+        assert!(serde_json::from_str::<KeyType>("\"dsa\"").is_err());
     }
 
     #[cfg(unix)]

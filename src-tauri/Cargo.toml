@@ -28,6 +28,8 @@ tauri-plugin-dialog = "2"
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "sync", "net", "io-util", "fs", "macros", "time"] }
 russh = { version = "0.65.4", default-features = false, features = ["ring", "rsa", "flate2"] }
 russh-sftp = "4.0.0"
+# Seeded CSPRNG for RSA/ECDSA key generation (already in the dependency tree via russh)
+rand = { version = "0.10", default-features = false, features = ["std_rng"] }
 suppaftp = { version = "13.1.0", features = ["tokio-rustls-ring", "deprecated"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 rustls-native-certs = "0.8"

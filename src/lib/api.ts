@@ -292,6 +292,8 @@ export interface ImportResult {
   skipped: string[];
 }
 
+export type SshKeyType = "ed25519" | "rsa-3072" | "rsa-4096" | "ecdsa-p256" | "ecdsa-p384" | "ecdsa-p521";
+
 export interface GeneratedKey {
   privatePath: string;
   publicPath: string;
@@ -542,8 +544,8 @@ export const api = {
   ftpChmod: (connId: string, path: string, mode: number) => invoke<void>("ftp_chmod", { connId, path, mode }),
 
   // SSH key generator and ssh-copy-id
-  sshKeygen: (name: string, passphrase?: string | null) =>
-    invoke<GeneratedKey>("ssh_keygen", { name, passphrase: passphrase ?? null }),
+  sshKeygen: (name: string, passphrase?: string | null, keyType: SshKeyType = "ed25519") =>
+    invoke<GeneratedKey>("ssh_keygen", { name, keyType, passphrase: passphrase ?? null }),
   sshCopyId: (connId: string, pubKeyPath: string) => invoke<void>("ssh_copy_id", { connId, pubKeyPath }),
 
   // Serial port and Telnet sessions

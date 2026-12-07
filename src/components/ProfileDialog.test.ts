@@ -839,9 +839,41 @@ describe("ProfileDialog — color, favorite, startup command, tunnels, key gener
     await type("File name", "id_test");
     await fireEvent.click(btn("Create key"));
     await flush();
-    expect(api.argsOf("ssh_keygen")).toEqual([{ name: "id_test", passphrase: null }]);
+    expect(api.argsOf("ssh_keygen")).toEqual([{ name: "id_test", keyType: "ed25519", passphrase: null }]);
     expect(field("Private key file").value).toBe("/home/alice/.ssh/id_test");
     expect(screen.getByText("ssh-ed25519 AAAA test")).toBeTruthy();
+  });
+
+  it("New key: the type selector sends the key type, switches the default file name and shows a busy state", async () => {
+    let finish!: (key: unknown) => void;
+    api = mockApi({ ssh_keygen: () => new Promise((resolve) => (finish = resolve)) });
+    render(ProfileDialog, { profile: null, onclose: vi.fn() });
+    await fireEvent.click(btn("Private key"));
+    await fireEvent.click(btn("New key"));
+    const keyType = field("Key type");
+    expect(keyType.value).toBe("ed25519");
+    expect(field("File name").value).toBe("id_xaxa_ed25519");
+
+    await fireEvent.change(keyType, { target: { value: "ecdsa-p256" } });
+    expect(field("File name").value).toBe("id_ecdsa");
+    await fireEvent.change(keyType, { target: { value: "rsa-4096" } });
+    expect(field("File name").value).toBe("id_rsa");
+    await type("File name", "id_work");
+    await fireEvent.change(keyType, { target: { value: "rsa-3072" } });
+    expect(field("File name").value).toBe("id_work");
+
+    await fireEvent.click(btn("Create key"));
+    await flush();
+    expect(api.argsOf("ssh_keygen")).toEqual([{ name: "id_work", keyType: "rsa-3072", passphrase: null }]);
+    const busy = btn("Creating key…");
+    expect(busy.getAttribute("aria-busy")).toBe("true");
+    expect((busy as HTMLButtonElement).disabled).toBe(true);
+    expect(keyType.disabled).toBe(true);
+
+    finish({ privatePath: "/home/alice/.ssh/id_work", publicPath: "/home/alice/.ssh/id_work.pub", publicKey: "ssh-rsa AAAA test", fingerprint: "SHA256:abc" });
+    await flush();
+    expect(field("Private key file").value).toBe("/home/alice/.ssh/id_work");
+    expect(screen.getByText("ssh-rsa AAAA test")).toBeTruthy();
   });
 });
 
