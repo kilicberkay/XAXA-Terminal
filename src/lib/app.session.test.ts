@@ -259,6 +259,28 @@ describe("geri yükleme", () => {
     expect(t.panes[2]).toMatchObject({ connecting: false, source: { connId: "c2", profileId: "p1" } });
   });
 
+  it("yeniden adlandırılan sekmenin adı saklanır ve geri yüklenir; adlandırılmamışsa saklanmaz", async () => {
+    await unlock([prof("p1")]);
+    a.openLocal(null);
+    a.openLocal(null);
+    a.renameTab(tab(0).id, "  derleme  ");
+    await persist();
+    const raw = saved().tabs;
+    expect(raw[0].title).toBe("derleme");
+    expect(raw[1]).not.toHaveProperty("title");
+
+    await disposeApp(a);
+    a = await loadApp();
+    store([...raw, { kind: "local", shell: null, panes: 1, title: 42 }, { kind: "local", shell: null, panes: 1, title: "   " }]);
+    await unlock();
+    expect(a.app.tabs.map((t) => [t.title === "derleme", !!t.renamed])).toEqual([
+      [true, true],
+      [false, false],
+      [false, false],
+      [false, false],
+    ]);
+  });
+
   it("bozuk kaynak kaydı yok sayılır", async () => {
     store([{ kind: "local", shell: null, panes: 2, layout: { cols: 2, rows: 1 }, sources: [{ kind: "ssh" }, "x"] }]);
     await unlock();

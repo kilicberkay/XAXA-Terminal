@@ -1,7 +1,8 @@
+import { ask as askDialog } from "@tauri-apps/plugin-dialog";
 import { emit } from "@tauri-apps/api/event";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { app, handleSshClosed, handleTermExit, openLocal, openSerial, quickConnect, setMultiExec } from "../lib/app.svelte";
+import { app, handleSshClosed, handleTermExit, openLocal, openSerial, paneActions, quickConnect, setMultiExec, splitPane } from "../lib/app.svelte";
 import { settings, ui } from "../lib/settings.svelte";
 import { toasts } from "../lib/toast.svelte";
 import TerminalPane from "./TerminalPane.svelte";
@@ -14,6 +15,7 @@ vi.hoisted(() => {
     ({ matches: false, media, addEventListener() {}, removeEventListener() {} }) as unknown as MediaQueryList;
 });
 
+vi.mock("@tauri-apps/plugin-dialog", () => ({ ask: vi.fn(), save: vi.fn(), open: vi.fn() }));
 vi.mock("@xterm/xterm", () => import("./terminal-fakes"));
 vi.mock("@xterm/addon-fit", () => import("./terminal-fakes"));
 vi.mock("@xterm/addon-search", () => import("./terminal-fakes"));
@@ -82,6 +84,9 @@ beforeEach(() => {
   settings.fontFamily = "";
   settings.terminalScheme = "default";
   settings.confirmMultilinePaste = true;
+  settings.ctrlCopyPaste = false;
+  settings.fontSize = 13;
+  settings.confirmCloseTab = false;
 });
 
 afterEach(async () => {
@@ -496,6 +501,33 @@ describe("TerminalPane — oturum sonu", () => {
     expect(screen.queryByRole("status")).toBeNull();
   });
 
+  it("sonlanan bölmede R yeniden başlatır ve ipucu gösterilir; çalışırken R kabuğa gider", async () => {
+    const { ipc, pane, term, outputs } = await mountLocal();
+    const r = () => new KeyboardEvent("keydown", { key: "r", code: "KeyR", cancelable: true });
+    expect(term.key(r())).toBe(true);
+
+    handleTermExit({ termId: "t1", code: 0 });
+    await flush();
+    expect(statusText()).toContain("Yeniden başlatmak için Enter veya R");
+    // Ctrl+R gibi değiştiricili tuşlar yeniden başlatmaz
+    expect(term.key(new KeyboardEvent("keydown", { key: "r", code: "KeyR", ctrlKey: true }))).toBe(true);
+    const ev = r();
+    expect(term.key(ev)).toBe(false);
+    expect(ev.defaultPrevented).toBe(true);
+    await flush();
+    expect(ipc.argsOf("local_open")).toHaveLength(2);
+    expect(pane.termId).toBe("t2");
+    // Aynı xterm kullanılır; ayraç yazılır
+    expect(terms).toHaveLength(1);
+    expect(term.text()).toContain("── yeniden başlatıldı ──");
+    expect(ipc.argsOf("term_close")).toEqual([{ termId: "t1" }]);
+    // Eski kabuğun geç gelen çıktısı yeni oturuma karışmaz
+    outputs[0].onmessage(new TextEncoder().encode("ESKI").buffer as ArrayBuffer);
+    outputs[1].onmessage(new TextEncoder().encode("YENI").buffer as ArrayBuffer);
+    expect(term.text()).not.toContain("ESKI");
+    expect(term.text()).toContain("YENI");
+  });
+
   it("kayıt sürerken terminal kapanırsa kayıt durdurulur", async () => {
     const { ipc, pane } = await mountLocal();
     pane.logging = true;
@@ -829,6 +861,106 @@ describe("TerminalPane — pano", () => {
     await advance(150);
     expect(clipboard.writeText).toHaveBeenCalledTimes(1);
   });
+
+  const ctrl = (code: string) => new KeyboardEvent("keydown", { code, key: code.slice(3).toLowerCase(), ctrlKey: true, cancelable: true });
+
+  it("Windows tarzı: seçim varken Ctrl+C kopyalar ve seçimi kaldırır, yoksa ^C kabuğa gider; Ctrl+V yapıştırır", async () => {
+    settings.ctrlCopyPaste = true;
+    clipboard.readText.mockResolvedValue("ls");
+    const { ipc, term } = await mountLocal();
+    expect(term.key(ctrl("KeyC"))).toBe(true); // seçim yok: xterm ^C gönderir
+    term.selection = "seçili";
+    const ev = ctrl("KeyC");
+    expect(term.key(ev)).toBe(false);
+    expect(ev.defaultPrevented).toBe(true);
+    expect(clipboard.writeText).toHaveBeenCalledWith("seçili");
+    expect(term.hasSelection()).toBe(false);
+
+    expect(term.key(ctrl("KeyV"))).toBe(false);
+    await flush();
+    expect(ipc.argsOf("term_write")).toEqual([{ termId: "t1", data: "ls" }]);
+  });
+
+  it("Windows tarzı kopyalama kapalıyken Ctrl+C / Ctrl+V xterm'e bırakılır", async () => {
+    const { term } = await mountLocal();
+    term.selection = "seçili";
+    expect(term.key(ctrl("KeyC"))).toBe(true);
+    expect(term.key(ctrl("KeyV"))).toBe(true);
+    expect(clipboard.writeText).not.toHaveBeenCalled();
+    expect(clipboard.readText).not.toHaveBeenCalled();
+  });
+
+  it("Linux'ta orta tık yerel paste olayına bırakılır (çift yapıştırma yok)", async () => {
+    clipboard.readText.mockResolvedValue("pwd");
+    vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 (X11; Linux x86_64)");
+    const { container } = await mountLocal();
+    const host = container.querySelector('[role="presentation"]')!;
+    await fireEvent(host, new MouseEvent("auxclick", { button: 1, bubbles: true }));
+    await flush();
+    expect(clipboard.readText).not.toHaveBeenCalled();
+  });
+
+  it("orta tık panodan yapıştırır (Windows); fare izleyen programda yapıştırmaz", async () => {
+    clipboard.readText.mockResolvedValue("pwd");
+    vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 (Windows NT 10.0; Win64; x64)");
+    const { ipc, term, container } = await mountLocal();
+    const host = container.querySelector('[role="presentation"]')!;
+    await fireEvent(host, new MouseEvent("auxclick", { button: 1, bubbles: true }));
+    await flush();
+    expect(ipc.argsOf("term_write")).toEqual([{ termId: "t1", data: "pwd" }]);
+
+    term.modes.mouseTrackingMode = "vt200";
+    await fireEvent(host, new MouseEvent("auxclick", { button: 1, bubbles: true }));
+    await flush();
+    expect(ipc.argsOf("term_write")).toHaveLength(1);
+  });
+});
+
+describe("TerminalPane — yazı boyutu ve bölme işlemleri", () => {
+  it("Ctrl+tekerlek yazı boyutunu değiştirir ve sayfa yakınlaşmasını engeller; düz tekerlek dokunulmaz", async () => {
+    const { container, term } = await mountLocal();
+    const host = container.querySelector('[role="presentation"]')!;
+    const wheel = (deltaY: number, ctrlKey: boolean) => {
+      const ev = new WheelEvent("wheel", { deltaY, ctrlKey, bubbles: true, cancelable: true });
+      host.dispatchEvent(ev);
+      return ev.defaultPrevented;
+    };
+    expect(wheel(-100, true)).toBe(true);
+    expect(settings.fontSize).toBe(14);
+    wheel(100, true);
+    wheel(100, true);
+    expect(settings.fontSize).toBe(12);
+    expect(wheel(100, false)).toBe(false);
+    expect(settings.fontSize).toBe(12);
+    await flush();
+    expect(term.options.fontSize).toBe(12);
+  });
+
+  it("komut paleti için temizle/sıfırla işlemleri kaydedilir, kaldırılınca silinir", async () => {
+    const { pane, term, unmount } = await mountLocal();
+    paneActions.get(pane.id)!.clear();
+    paneActions.get(pane.id)!.reset();
+    expect([term.clearCount, term.resetCount]).toEqual([1, 1]);
+    unmount();
+    expect(paneActions.has(pane.id)).toBe(false);
+  });
+
+  it("bölme kapatma: ayar açıksa canlı bölme için onay istenir, reddedilirse kapanmaz", async () => {
+    settings.confirmCloseTab = true;
+    const ask = vi.mocked(askDialog).mockResolvedValue(false);
+    const { tab } = await mountLocal();
+    splitPane(tab);
+    await flush();
+    await fireEvent.click(screen.getAllByRole("button", { name: "Bölmeyi kapat" })[0]);
+    await flush();
+    expect(ask).toHaveBeenCalledOnce();
+    expect(tab.panes).toHaveLength(2);
+
+    ask.mockResolvedValue(true);
+    await fireEvent.click(screen.getAllByRole("button", { name: "Bölmeyi kapat" })[0]);
+    await flush();
+    expect(tab.panes).toHaveLength(1);
+  });
 });
 
 describe("TerminalPane — OSC 7 klasör bildirimi", () => {
@@ -854,9 +986,9 @@ describe("TerminalPane — OSC 7 klasör bildirimi", () => {
     }
   });
 
-  it("yerel sekmede OSC 7 işleyicisi kaydedilmez", async () => {
+  it("yerel sekmede OSC 7 yok sayılır (klasör izlenmez)", async () => {
     const { pane, term } = await mountLocal();
-    expect(term.osc(7, "file://localhost/tmp")).toBeUndefined();
+    expect(term.osc(7, "file://localhost/tmp")).toBe(true);
     expect(pane.cwd).toBeNull();
   });
 });
@@ -888,6 +1020,14 @@ describe("TerminalPane — odak koruması ve kaldırma temizliği", () => {
     await flush();
     expect(term.focusCount).toBe(before);
     dlg.remove();
+  });
+
+  it("başka sekme/bölme kapatılınca (focusSeq) etkin bölme odağı geri alır", async () => {
+    const { term } = await mountLocal();
+    const before = term.focusCount;
+    app.focusSeq++;
+    await flush();
+    expect(term.focusCount).toBe(before + 1);
   });
 
   it("kaldırılırken pane.termId sıfırlanmış olsa bile açtığı terminali kapatır", async () => {

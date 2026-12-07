@@ -88,5 +88,9 @@
   "terminal.uploadingFile": "Subiendo {name}…",
   "terminal.uploadingFiles": "Subiendo {count} archivos…",
   "terminal.uploadedFile": "Subido a {dir}",
-  "terminal.uploadedFiles": "{count} archivos subidos a {dir}"
+  "terminal.uploadedFiles": "{count} archivos subidos a {dir}",
+  "terminal.restarted": "reiniciado",
+  "terminal.reconnected": "reconectado",
+  "terminal.restartHint": "Pulsa Enter o R para reiniciar",
+  "terminal.reconnectHint": "Pulsa Enter o R para reconectar"
 }
