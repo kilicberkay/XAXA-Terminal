@@ -2,6 +2,7 @@
 //! text limits, rename/delete, concurrent transfers and external editor upload.
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
 
 use super::server::{DENIED, Gate, GateAt};
@@ -352,13 +353,38 @@ async fn ftp_download_fixture(end: FtpDownloadEnd) {
 /// Small FTP server over an in-memory tree: path → file contents, or None for a directory.
 type MemFs = Arc<Mutex<BTreeMap<String, Option<Vec<u8>>>>>;
 
-async fn mem_ftp_server(fs: MemFs) -> u16 {
+/// Handle of a running `mem_ftp_server`.
+struct MemFtp {
+    port: u16,
+    /// Every command line received, on all connections.
+    log: Arc<Mutex<Vec<String>>>,
+    /// Bumping it makes every connection opened before answer its next command with 421 and close (an idle timeout).
+    generation: Arc<AtomicUsize>,
+}
+
+impl MemFtp {
+    fn count(&self, prefix: &str) -> usize {
+        let log = self.log.lock().unwrap();
+        log.iter().filter(|l| l.starts_with(prefix)).count()
+    }
+}
+
+/// Like vsftpd, a plain LIST hides dotfiles (`LIST -a` shows them). With `mlsd` the server advertises MLST in FEAT and
+/// serves MLSD instead. A name containing U+FFFD stands for a legacy-codepage name the client decoded lossily: the
+/// server cannot find it (550).
+async fn mem_ftp_server(fs: MemFs, mlsd: bool) -> MemFtp {
     let control = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
-    let port = control.local_addr().unwrap().port();
+    let server = MemFtp {
+        port: control.local_addr().unwrap().port(),
+        log: Arc::default(),
+        generation: Arc::default(),
+    };
+    let (log, generation) = (server.log.clone(), server.generation.clone());
     tokio::spawn(async move {
         loop {
             let (stream, _) = control.accept().await.unwrap();
-            let fs = fs.clone();
+            let (fs, log, generation) = (fs.clone(), log.clone(), generation.clone());
+            let born = generation.load(Ordering::SeqCst);
             tokio::spawn(async move {
                 let (rx, mut tx) = stream.into_split();
                 tx.write_all(b"220 XAXA memory FTP\r\n").await.unwrap();
@@ -366,13 +392,35 @@ async fn mem_ftp_server(fs: MemFs) -> u16 {
                 let mut data_listener: Option<TcpListener> = None;
                 let mut cwd = "/".to_string();
                 while let Ok(Some(line)) = commands.next_line().await {
+                    log.lock().unwrap().push(line.clone());
+                    if generation.load(Ordering::SeqCst) != born {
+                        let _ = tx.write_all(b"421 Timeout.\r\n").await;
+                        return;
+                    }
                     let (cmd, arg) = line.split_once(' ').unwrap_or((&line, ""));
                     let arg = arg.to_string();
                     let is_dir = |p: &str| matches!(fs.lock().unwrap().get(p), Some(None));
+                    let children = |dir: &str| -> Vec<(String, Option<usize>)> {
+                        let prefix = format!("{}/", dir.trim_end_matches('/'));
+                        let fs = fs.lock().unwrap();
+                        fs.iter()
+                            .filter_map(|(path, item)| {
+                                let name = path.strip_prefix(&prefix)?;
+                                (!name.is_empty() && !name.contains('/'))
+                                    .then(|| (name.to_string(), item.as_ref().map(Vec::len)))
+                            })
+                            .collect()
+                    };
                     let response = match cmd {
                         "USER" => "331 Password\r\n".into(),
                         "PASS" => "230 OK\r\n".into(),
-                        "TYPE" => "200 OK\r\n".into(),
+                        "TYPE" | "NOOP" => "200 OK\r\n".into(),
+                        "FEAT" if mlsd => {
+                            "211-Features:\r\n MLST type*;size*;modify*;\r\n UTF8\r\n211 End\r\n"
+                                .into()
+                        }
+                        "FEAT" => "211-Features:\r\n PASV\r\n SIZE\r\n UTF8\r\n211 End\r\n".into(),
+                        "OPTS" => "200 Always in UTF8 mode.\r\n".into(),
                         "PWD" => format!("257 \"{cwd}\"\r\n"),
                         "CWD" if is_dir(&arg) => {
                             cwd = arg;
@@ -381,6 +429,14 @@ async fn mem_ftp_server(fs: MemFs) -> u16 {
                         "MKD" if !fs.lock().unwrap().contains_key(&arg) => {
                             fs.lock().unwrap().insert(arg.clone(), None);
                             format!("257 \"{arg}\"\r\n")
+                        }
+                        "DELE" if matches!(fs.lock().unwrap().get(&arg), Some(Some(_))) => {
+                            fs.lock().unwrap().remove(&arg);
+                            "250 OK\r\n".into()
+                        }
+                        "RMD" if is_dir(&arg) && children(&arg).is_empty() => {
+                            fs.lock().unwrap().remove(&arg);
+                            "250 OK\r\n".into()
                         }
                         "SIZE" => match fs.lock().unwrap().get(&arg) {
                             Some(Some(bytes)) => format!("213 {}\r\n", bytes.len()),
@@ -392,7 +448,16 @@ async fn mem_ftp_server(fs: MemFs) -> u16 {
                             data_listener = Some(listener);
                             format!("227 Passive (127,0,0,1,{high},{low})\r\n")
                         }
-                        "LIST" | "RETR" | "STOR" => {
+                        "RETR"
+                            if arg.contains('\u{FFFD}')
+                                || !matches!(fs.lock().unwrap().get(&arg), Some(Some(_))) =>
+                        {
+                            "550 Failed to open file.\r\n".into()
+                        }
+                        "MLSD" if !mlsd => "500 Unknown command.\r\n".into(),
+                        // A server that takes no LIST options (paths under /strict)
+                        "LIST" if arg.starts_with("-a /strict") => "501 Invalid option.\r\n".into(),
+                        "LIST" | "MLSD" | "RETR" | "STOR" => {
                             tx.write_all(b"150 Data\r\n").await.unwrap();
                             let (mut data, _) =
                                 data_listener.take().unwrap().accept().await.unwrap();
@@ -404,21 +469,29 @@ async fn mem_ftp_server(fs: MemFs) -> u16 {
                                 let out = if cmd == "RETR" {
                                     fs.lock().unwrap()[&arg].clone().unwrap()
                                 } else {
-                                    let prefix = format!("{}/", arg.trim_end_matches('/'));
+                                    let (all, dir) = match arg.strip_prefix("-a ") {
+                                        Some(dir) => (true, dir),
+                                        None => (cmd == "MLSD", arg.as_str()),
+                                    };
                                     let mut out = String::new();
-                                    for (path, item) in fs.lock().unwrap().iter() {
-                                        let Some(name) = path.strip_prefix(&prefix) else {
-                                            continue;
-                                        };
-                                        if name.is_empty() || name.contains('/') {
+                                    for (name, size) in children(dir) {
+                                        if name.starts_with('.') && !all {
                                             continue;
                                         }
-                                        let (mode, size) = match item {
-                                            None => ("drwxr-xr-x", 0),
-                                            Some(b) => ("-rw-r--r--", b.len()),
+                                        out += &match (cmd, size) {
+                                            ("MLSD", None) => format!(
+                                                "type=dir;modify=20240101000000; {name}\r\n"
+                                            ),
+                                            ("MLSD", Some(n)) => format!(
+                                                "type=file;size={n};modify=20240101000000; {name}\r\n"
+                                            ),
+                                            (_, None) => format!(
+                                                "drwxr-xr-x 1 u g 0 Jan 01  2024 {name}\r\n"
+                                            ),
+                                            (_, Some(n)) => format!(
+                                                "-rw-r--r-- 1 u g {n} Jan 01  2024 {name}\r\n"
+                                            ),
                                         };
-                                        out +=
-                                            &format!("{mode} 1 u g {size} Jan 01  2024 {name}\r\n");
                                     }
                                     out.into_bytes()
                                 };
@@ -441,22 +514,103 @@ async fn mem_ftp_server(fs: MemFs) -> u16 {
             });
         }
     });
-    port
+    server
+}
+
+fn mem_tree(entries: &[(&str, Option<&[u8]>)]) -> MemFs {
+    let tree = entries
+        .iter()
+        .map(|(path, data)| (path.to_string(), data.map(<[u8]>::to_vec)));
+    Arc::new(Mutex::new(tree.collect()))
+}
+
+async fn mem_connect(server: &MemFtp) -> String {
+    let request = serde_json::from_value(json!({
+        "host": "127.0.0.1", "port": server.port, "protocol": "ftp",
+        "username": "alice", "secret": "test-password", "saveSecret": false
+    }))
+    .unwrap();
+    ftp::ftp_connect(app().clone(), app().state(), request)
+        .await
+        .unwrap()
+}
+
+async fn ftp_names(conn: &str, path: &str) -> Vec<String> {
+    let entries = ftp::ftp_list(app().state(), conn.into(), path.into()).await;
+    entries.unwrap().into_iter().map(|e| e.name).collect()
+}
+
+/// Dotfiles (hidden from a plain LIST on vsftpd) are listed, downloaded and deleted: through MLSD when FEAT
+/// advertises it, otherwise through `LIST -a`, and plain LIST when the server rejects the option.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
+async fn ftp_lists_dotfiles_with_mlsd_or_list_a() {
+    for mlsd in [false, true] {
+        let fs = mem_tree(&[
+            ("/", None),
+            ("/site", None),
+            ("/site/.htaccess", Some(b"deny")),
+            ("/site/index.php", Some(b"<?php")),
+            ("/site/.git", None),
+            ("/site/.git/HEAD", Some(b"ref")),
+            ("/strict", None),
+            ("/strict/a.txt", Some(b"A")),
+        ]);
+        let server = mem_ftp_server(fs.clone(), mlsd).await;
+        let conn = mem_connect(&server).await;
+        assert_eq!(
+            ftp_names(&conn, "/site").await,
+            [".git", ".htaccess", "index.php"]
+        );
+        let listing = if mlsd { "MLSD /site" } else { "LIST -a /site" };
+        assert_eq!(server.count(listing), 1, "{mlsd}");
+
+        let dl = tempfile::tempdir().unwrap();
+        let dest = dl.path().join("site");
+        let id = format!("ftp-dotfiles-{mlsd}");
+        let download = ftp::ftp_download(
+            app().clone(),
+            app().state(),
+            conn.clone(),
+            "/site".into(),
+            dest.to_string_lossy().into_owned(),
+            id,
+            None,
+        );
+        tokio::time::timeout(WAIT, download).await.unwrap().unwrap();
+        assert_eq!(
+            local_tree(&dest),
+            BTreeMap::from([
+                (".git".to_string(), None),
+                (".git/HEAD".to_string(), Some(b"ref".to_vec())),
+                (".htaccess".to_string(), Some(b"deny".to_vec())),
+                ("index.php".to_string(), Some(b"<?php".to_vec())),
+            ])
+        );
+
+        // Recursive delete sees the dotfiles, so the folder is empty when it is removed.
+        ftp::ftp_remove(app().state(), conn.clone(), "/site".into(), true)
+            .await
+            .unwrap();
+        assert!(!fs.lock().unwrap().keys().any(|p| p.starts_with("/site")));
+
+        if !mlsd {
+            // `LIST -a` rejected: plain LIST, and the session stops sending the option.
+            assert_eq!(ftp_names(&conn, "/strict").await, ["a.txt"]);
+            assert_eq!(ftp_names(&conn, "/strict").await, ["a.txt"]);
+            assert_eq!(server.count("LIST -a /strict"), 1);
+            assert_eq!(server.count("LIST /strict"), 2);
+        }
+        ftp::ftp_disconnect(app().state(), conn).await.unwrap();
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
 async fn ftp_folder_transfers_conflicts_and_chmod() {
     let fs: MemFs = Arc::new(Mutex::new(BTreeMap::from([("/".to_string(), None)])));
-    let port = mem_ftp_server(fs.clone()).await;
-    let request = serde_json::from_value(json!({
-        "host": "127.0.0.1", "port": port, "protocol": "ftp",
-        "username": "xaxa", "secret": "test-password", "saveSecret": false
-    }))
-    .unwrap();
-    let conn = ftp::ftp_connect(app().clone(), app().state(), request)
-        .await
-        .unwrap();
+    let server = mem_ftp_server(fs.clone(), false).await;
+    let conn = mem_connect(&server).await;
     let dir = tempfile::tempdir().unwrap();
     let src = dir.path().join("source");
     std::fs::create_dir_all(src.join("sub")).unwrap();

@@ -13,13 +13,13 @@ use rustls::{DigitallySignedStruct, Error as TlsError, RootCertStore, SignatureS
 use rustls_pki_types::{CertificateDer, ServerName, UnixTime};
 use serde::{Deserialize, Serialize};
 use suppaftp::Status;
-use suppaftp::list::{File as FtpListFile, PosixPexQuery};
+use suppaftp::list::{File as FtpListFile, ListParser, PosixPexQuery};
 use suppaftp::tokio::{
     AsyncFtpStream, AsyncRustlsConnector, AsyncRustlsFtpStream, ImplAsyncFtpStream, TokioTlsStream,
     TransferStream,
 };
 use suppaftp::tokio_rustls::TlsConnector as TokioRustlsConnector;
-use suppaftp::types::{FileType, FtpError, Mode};
+use suppaftp::types::{FileType, FtpError, FtpResult, Mode};
 use tauri::{AppHandle, Emitter, Manager, State};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::{Mutex as AsyncMutex, watch};
@@ -60,9 +60,9 @@ async fn fall_back_to_active(session: &mut FtpSession, active: &AtomicBool, erro
         return false;
     }
     let alive = tokio::time::timeout(QUIT_TIMEOUT, async {
-        match session {
-            FtpSession::Plain(s) => s.noop().await,
-            FtpSession::Tls(s) => s.noop().await,
+        match &mut session.stream {
+            FtpStream::Plain(s) => s.noop().await,
+            FtpStream::Tls(s) => s.noop().await,
         }
     })
     .await;
@@ -97,16 +97,31 @@ impl Drop for FtpConnectRequest {
     }
 }
 
-enum FtpSession {
+enum FtpStream {
     Plain(AsyncFtpStream),
     Tls(AsyncRustlsFtpStream),
 }
 
+/// A logged-in control connection and the listing command chosen for it.
+struct FtpSession {
+    stream: FtpStream,
+    listing: Listing,
+}
+
+/// Folder listing command, chosen from FEAT after login.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Listing {
+    Mlsd,
+    /// `LIST -a`: vsftpd and Pure-FTPd hide dotfiles from a plain LIST.
+    ListAll,
+    List,
+}
+
 impl FtpSession {
     fn set_active(&mut self) {
-        match self {
-            FtpSession::Plain(s) => s.set_mode(Mode::Active),
-            FtpSession::Tls(s) => s.set_mode(Mode::Active),
+        match &mut self.stream {
+            FtpStream::Plain(s) => s.set_mode(Mode::Active),
+            FtpStream::Tls(s) => s.set_mode(Mode::Active),
         }
     }
 }
@@ -743,10 +758,67 @@ fn parse_list_line(dir: &str, line: &str) -> Option<FileEntry> {
 }
 
 fn parse_list_output(dir: &str, lines: &[String]) -> Vec<FileEntry> {
-    let mut entries: Vec<FileEntry> = lines
-        .iter()
-        .filter_map(|line| parse_list_line(dir, line))
-        .collect();
+    sort_entries(
+        lines
+            .iter()
+            .filter_map(|line| parse_list_line(dir, line))
+            .collect(),
+    )
+}
+
+/// Parses an MLSD line (RFC 3659: `fact=value;...; name`, exact UTC times); the folder's own and parent entries are skipped.
+fn parse_mlsd_line(dir: &str, line: &str) -> Option<FileEntry> {
+    let (facts, name) = match line.strip_prefix(' ') {
+        Some(name) => ("", name),
+        // Fact values cannot contain ';', so the first "; " ends the facts.
+        None => line.split_once("; ")?,
+    };
+    if name.is_empty() || name == "." || name == ".." {
+        return None;
+    }
+    let mut entry = FileEntry {
+        name: name.to_string(),
+        path: join_remote(dir, name),
+        kind: EntryKind::Other,
+        size: 0,
+        mtime: None,
+        perms: None,
+    };
+    for fact in facts.split(';') {
+        let Some((key, value)) = fact.split_once('=') else {
+            continue;
+        };
+        match key.to_ascii_lowercase().as_str() {
+            "type" => {
+                let value = value.to_ascii_lowercase();
+                entry.kind = match value.as_str() {
+                    "file" => EntryKind::File,
+                    "dir" => EntryKind::Dir,
+                    "cdir" | "pdir" => return None,
+                    // ProFTPD: OS.unix=symlink, Pure-FTPd: OS.unix=slink:<target>
+                    v if v.starts_with("os.unix=symlink") || v.starts_with("os.unix=slink") => {
+                        EntryKind::Symlink
+                    }
+                    _ => EntryKind::Other,
+                };
+            }
+            "size" => entry.size = value.parse().unwrap_or(0),
+            // suppaftp's MLSx parser reads the `YYYYMMDDHHMMSS[.sss]` UTC time.
+            "modify" => {
+                entry.mtime = ListParser::parse_mlsd(&format!("modify={value}; x"))
+                    .ok()
+                    .and_then(|f| system_time_to_unix(f.modified()));
+            }
+            "unix.mode" => {
+                entry.perms = u32::from_str_radix(value, 8).ok().filter(|m| *m <= 0o7777);
+            }
+            _ => {}
+        }
+    }
+    Some(entry)
+}
+
+fn sort_entries(mut entries: Vec<FileEntry>) -> Vec<FileEntry> {
     entries.sort_by_cached_key(|e| {
         (
             e.kind != EntryKind::Dir,
@@ -759,8 +831,39 @@ fn parse_list_output(dir: &str, lines: &[String]) -> Vec<FileEntry> {
 
 // ---------- Generic stream operations (shared by Plain & TLS) ----------
 
+/// Lists a folder with the session's listing command. A server that rejects `LIST -a` gets plain LIST for the rest
+/// of the session.
+async fn list_dir<T: TokioTlsStream + Send>(
+    stream: &mut ImplAsyncFtpStream<T>,
+    listing: &mut Listing,
+    path: &str,
+) -> FtpResult<Vec<FileEntry>> {
+    match *listing {
+        Listing::Mlsd => {
+            let lines = stream.mlsd(Some(path)).await?;
+            Ok(sort_entries(
+                lines
+                    .iter()
+                    .filter_map(|line| parse_mlsd_line(path, line))
+                    .collect(),
+            ))
+        }
+        Listing::ListAll => match stream.list(Some(&format!("-a {path}"))).await {
+            Ok(lines) => Ok(parse_list_output(path, &lines)),
+            Err(FtpError::UnexpectedResponse(r)) if r.status.code() >= 500 => {
+                let lines = stream.list(Some(path)).await?;
+                *listing = Listing::List;
+                Ok(parse_list_output(path, &lines))
+            }
+            Err(e) => Err(e),
+        },
+        Listing::List => Ok(parse_list_output(path, &stream.list(Some(path)).await?)),
+    }
+}
+
 async fn remove_path<T: TokioTlsStream + Send>(
     stream: &mut ImplAsyncFtpStream<T>,
+    listing: &mut Listing,
     path: &str,
     recursive: bool,
 ) -> CmdResult<()> {
@@ -774,8 +877,8 @@ async fn remove_path<T: TokioTlsStream + Send>(
         if stream.rmdir(path).await.is_ok() {
             return Ok(());
         }
-        if let Ok(lines) = stream.list(Some(path)).await
-            && !parse_list_output(path, &lines).is_empty()
+        if let Ok(entries) = list_dir(stream, listing, path).await
+            && !entries.is_empty()
         {
             return Err("err.fs.notEmpty".into());
         }
@@ -783,8 +886,8 @@ async fn remove_path<T: TokioTlsStream + Send>(
     }
 
     // Collect folders breadth-first; deleting in reverse order removes children before parents.
-    let initial_lines = match stream.list(Some(path)).await {
-        Ok(lines) => lines,
+    let initial_entries = match list_dir(stream, listing, path).await {
+        Ok(entries) => entries,
         Err(_) => {
             return stream.rmdir(path).await.map_err(|_| ftp_err(rm_err));
         }
@@ -793,15 +896,15 @@ async fn remove_path<T: TokioTlsStream + Send>(
     let mut dirs = vec![path.to_string()];
     let mut i = 0usize;
     let mut touched = 0usize;
-    let mut first_lines = Some(initial_lines);
+    let mut first_entries = Some(initial_entries);
 
     while let Some(dir) = dirs.get(i).cloned() {
         i += 1;
-        let lines = match first_lines.take() {
-            Some(l) => l,
-            None => stream.list(Some(&dir)).await.map_err(ftp_err)?,
+        let entries = match first_entries.take() {
+            Some(entries) => entries,
+            None => list_dir(stream, listing, &dir).await.map_err(ftp_err)?,
         };
-        for entry in parse_list_output(&dir, &lines) {
+        for entry in entries {
             touched += 1;
             if touched > MAX_RECURSIVE_ENTRIES {
                 return Err("err.sftp.tooBig".into());
@@ -1141,6 +1244,7 @@ async fn upload_to<T: TokioTlsStream + Send>(
 /// inside the folder are skipped; `policy` is applied to existing files.
 async fn download<T: TokioTlsStream + Send>(
     stream: &mut ImplAsyncFtpStream<T>,
+    listing: &mut Listing,
     closed: &watch::Sender<bool>,
     prog: &mut Progress<'_>,
     remote_root: &str,
@@ -1169,12 +1273,12 @@ async fn download<T: TokioTlsStream + Send>(
         let (rdir, ldir) = (dir.remote.clone(), dir.local.clone());
         let parent = i;
         i += 1;
-        let lines = ftp_step(closed, async {
-            stream.list(Some(&rdir)).await.map_err(ftp_err)
+        let entries = ftp_step(closed, async {
+            list_dir(stream, listing, &rdir).await.map_err(ftp_err)
         })
         .await?;
         let mut seen_lower = std::collections::HashSet::new();
-        for e in parse_list_output(&rdir, &lines) {
+        for e in entries {
             touched += 1;
             if touched > MAX_RECURSIVE_ENTRIES {
                 return Err(too_many());
@@ -1238,6 +1342,7 @@ async fn download<T: TokioTlsStream + Send>(
 /// FTP command are skipped; `policy` is applied to existing remote files.
 async fn upload<T: TokioTlsStream + Send>(
     stream: &mut ImplAsyncFtpStream<T>,
+    listing: &mut Listing,
     closed: &watch::Sender<bool>,
     prog: &mut Progress<'_>,
     local_root: &Path,
@@ -1316,11 +1421,12 @@ async fn upload<T: TokioTlsStream + Send>(
             }
         };
         if exists {
-            let lines = ftp_step(closed, async {
-                stream.list(Some(&dir.remote)).await.map_err(ftp_err)
+            let entries = ftp_step(closed, async {
+                list_dir(stream, listing, &dir.remote)
+                    .await
+                    .map_err(ftp_err)
             })
             .await?;
-            let entries = parse_list_output(&dir.remote, &lines);
             listed.push(Some(
                 entries.into_iter().map(|e| (e.name.clone(), e)).collect(),
             ));
@@ -1350,6 +1456,19 @@ async fn upload<T: TokioTlsStream + Send>(
 
 // ---------- Tauri commands ----------
 
+/// Reads FEAT after login and picks the listing command.
+async fn negotiate<T: TokioTlsStream + Send>(stream: &mut ImplAsyncFtpStream<T>) -> Listing {
+    // A server without FEAT (or with a malformed reply) gets the LIST fallbacks.
+    let features = stream.feat().await.unwrap_or_default();
+    let has = |name: &str| features.keys().any(|k| k.eq_ignore_ascii_case(name));
+    // RFC 3659 advertises MLSD under the MLST feature; some servers list MLSD too.
+    if has("MLST") || has("MLSD") {
+        Listing::Mlsd
+    } else {
+        Listing::ListAll
+    }
+}
+
 /// Logs in with the stored details (main connection and transfer connection take the same path).
 async fn open_session(params: &FtpParams) -> CmdResult<FtpSession> {
     tokio::time::timeout(CONNECT_TIMEOUT, async {
@@ -1368,7 +1487,11 @@ async fn open_session(params: &FtpParams) -> CmdResult<FtpSession> {
                     .map_err(ftp_err)?;
                 // The control connection's IP instead of the IP in the PASV reply: NAT/multi-homed servers report a wrong address
                 stream.set_passive_nat_workaround(true);
-                Ok::<FtpSession, String>(FtpSession::Plain(stream))
+                let listing = negotiate(&mut stream).await;
+                Ok::<FtpSession, String>(FtpSession {
+                    stream: FtpStream::Plain(stream),
+                    listing,
+                })
             }
             Protocol::Ftpes => {
                 let ctx = build_tls_connector(params.accept_invalid_certs)?;
@@ -1388,7 +1511,11 @@ async fn open_session(params: &FtpParams) -> CmdResult<FtpSession> {
                     .await
                     .map_err(ftp_err)?;
                 stream.set_passive_nat_workaround(true);
-                Ok(FtpSession::Tls(stream))
+                let listing = negotiate(&mut stream).await;
+                Ok(FtpSession {
+                    stream: FtpStream::Tls(stream),
+                    listing,
+                })
             }
             Protocol::Ftps => {
                 let ctx = build_tls_connector(params.accept_invalid_certs)?;
@@ -1408,7 +1535,11 @@ async fn open_session(params: &FtpParams) -> CmdResult<FtpSession> {
                     .await
                     .map_err(ftp_err)?;
                 stream.set_passive_nat_workaround(true);
-                Ok(FtpSession::Tls(stream))
+                let listing = negotiate(&mut stream).await;
+                Ok(FtpSession {
+                    stream: FtpStream::Tls(stream),
+                    listing,
+                })
             }
             _ => Err(crate::err!("err.ftp.invalidProtocol")),
         }
@@ -1492,9 +1623,9 @@ pub async fn ftp_connect(
 
 async fn quit(session: &mut FtpSession) {
     let _ = tokio::time::timeout(QUIT_TIMEOUT, async {
-        match session {
-            FtpSession::Plain(s) => s.quit().await,
-            FtpSession::Tls(s) => s.quit().await,
+        match &mut session.stream {
+            FtpStream::Plain(s) => s.quit().await,
+            FtpStream::Tls(s) => s.quit().await,
         }
     })
     .await;
@@ -1524,9 +1655,9 @@ pub async fn ftp_disconnect(state: State<'_, FtpState>, conn_id: String) -> CmdR
 pub async fn ftp_home(state: State<'_, FtpState>, conn_id: String) -> CmdResult<String> {
     state
         .command(&conn_id, || {
-            async |session, _| match session {
-                FtpSession::Plain(s) => s.pwd().await.map_err(ftp_err),
-                FtpSession::Tls(s) => s.pwd().await.map_err(ftp_err),
+            async |session, _| match &mut session.stream {
+                FtpStream::Plain(s) => s.pwd().await.map_err(ftp_err),
+                FtpStream::Tls(s) => s.pwd().await.map_err(ftp_err),
             }
         })
         .await
@@ -1539,15 +1670,17 @@ pub async fn ftp_list(
     path: String,
 ) -> CmdResult<Vec<FileEntry>> {
     validate_ftp_arg(&path, "err.fs.invalidPath")?;
-    let lines = state
+    state
         .command(&conn_id, || {
-            async |session, _| match session {
-                FtpSession::Plain(s) => s.list(Some(&path)).await.map_err(ftp_err),
-                FtpSession::Tls(s) => s.list(Some(&path)).await.map_err(ftp_err),
+            async |session, _| {
+                let listing = &mut session.listing;
+                match &mut session.stream {
+                    FtpStream::Plain(s) => list_dir(s, listing, &path).await.map_err(ftp_err),
+                    FtpStream::Tls(s) => list_dir(s, listing, &path).await.map_err(ftp_err),
+                }
             }
         })
-        .await?;
-    Ok(parse_list_output(&path, &lines))
+        .await
 }
 
 #[tauri::command]
@@ -1555,9 +1688,9 @@ pub async fn ftp_mkdir(state: State<'_, FtpState>, conn_id: String, path: String
     validate_ftp_arg(&path, "err.fs.invalidPath")?;
     state
         .command(&conn_id, || {
-            async |session, _| match session {
-                FtpSession::Plain(s) => s.mkdir(&path).await.map_err(ftp_err),
-                FtpSession::Tls(s) => s.mkdir(&path).await.map_err(ftp_err),
+            async |session, _| match &mut session.stream {
+                FtpStream::Plain(s) => s.mkdir(&path).await.map_err(ftp_err),
+                FtpStream::Tls(s) => s.mkdir(&path).await.map_err(ftp_err),
             }
         })
         .await
@@ -1574,9 +1707,9 @@ pub async fn ftp_rename(
     validate_ftp_arg(&to, "err.fs.invalidPath")?;
     state
         .command(&conn_id, || {
-            async |session, _| match session {
-                FtpSession::Plain(s) => s.rename(&from, &to).await.map_err(ftp_err),
-                FtpSession::Tls(s) => s.rename(&from, &to).await.map_err(ftp_err),
+            async |session, _| match &mut session.stream {
+                FtpStream::Plain(s) => s.rename(&from, &to).await.map_err(ftp_err),
+                FtpStream::Tls(s) => s.rename(&from, &to).await.map_err(ftp_err),
             }
         })
         .await
@@ -1595,9 +1728,12 @@ pub async fn ftp_remove(
     }
     state
         .command(&conn_id, || {
-            async |session, _| match session {
-                FtpSession::Plain(s) => remove_path(s, &path, recursive).await,
-                FtpSession::Tls(s) => remove_path(s, &path, recursive).await,
+            async |session, _| {
+                let listing = &mut session.listing;
+                match &mut session.stream {
+                    FtpStream::Plain(s) => remove_path(s, listing, &path, recursive).await,
+                    FtpStream::Tls(s) => remove_path(s, listing, &path, recursive).await,
+                }
             }
         })
         .await
@@ -1612,9 +1748,9 @@ pub async fn ftp_read_text(
     validate_ftp_arg(&path, "err.fs.invalidPath")?;
     state
         .command(&conn_id, || {
-            async |session, closed| match session {
-                FtpSession::Plain(s) => read_text_from(s, closed, &path).await,
-                FtpSession::Tls(s) => read_text_from(s, closed, &path).await,
+            async |session, closed| match &mut session.stream {
+                FtpStream::Plain(s) => read_text_from(s, closed, &path).await,
+                FtpStream::Tls(s) => read_text_from(s, closed, &path).await,
             }
         })
         .await
@@ -1630,9 +1766,9 @@ pub async fn ftp_write_text(
     validate_ftp_arg(&path, "err.fs.invalidPath")?;
     state
         .command(&conn_id, || {
-            async |session, closed| match session {
-                FtpSession::Plain(s) => write_text_to(s, closed, &path, content.as_bytes()).await,
-                FtpSession::Tls(s) => write_text_to(s, closed, &path, content.as_bytes()).await,
+            async |session, closed| match &mut session.stream {
+                FtpStream::Plain(s) => write_text_to(s, closed, &path, content.as_bytes()).await,
+                FtpStream::Tls(s) => write_text_to(s, closed, &path, content.as_bytes()).await,
             }
         })
         .await
@@ -1659,12 +1795,13 @@ pub async fn ftp_download(
         .transfer(&conn_id, &transfer_id, || {
             async |session, closed| {
                 let mut prog = Progress::new(&app, &transfer_id);
-                match session {
-                    FtpSession::Plain(s) => {
-                        download(s, closed, &mut prog, &remote_path, local, policy).await
+                let listing = &mut session.listing;
+                match &mut session.stream {
+                    FtpStream::Plain(s) => {
+                        download(s, listing, closed, &mut prog, &remote_path, local, policy).await
                     }
-                    FtpSession::Tls(s) => {
-                        download(s, closed, &mut prog, &remote_path, local, policy).await
+                    FtpStream::Tls(s) => {
+                        download(s, listing, closed, &mut prog, &remote_path, local, policy).await
                     }
                 }
             }
@@ -1693,12 +1830,13 @@ pub async fn ftp_upload(
         .transfer(&conn_id, &transfer_id, || {
             async |session, closed| {
                 let mut prog = Progress::new(&app, &transfer_id);
-                match session {
-                    FtpSession::Plain(s) => {
-                        upload(s, closed, &mut prog, local, &remote_path, policy).await
+                let listing = &mut session.listing;
+                match &mut session.stream {
+                    FtpStream::Plain(s) => {
+                        upload(s, listing, closed, &mut prog, local, &remote_path, policy).await
                     }
-                    FtpSession::Tls(s) => {
-                        upload(s, closed, &mut prog, local, &remote_path, policy).await
+                    FtpStream::Tls(s) => {
+                        upload(s, listing, closed, &mut prog, local, &remote_path, policy).await
                     }
                 }
             }
@@ -1758,9 +1896,9 @@ pub async fn ftp_chmod(
     state
         .command(&conn_id, || {
             async |session, _| {
-                match session {
-                    FtpSession::Plain(s) => s.site(&command).await,
-                    FtpSession::Tls(s) => s.site(&command).await,
+                match &mut session.stream {
+                    FtpStream::Plain(s) => s.site(&command).await,
+                    FtpStream::Tls(s) => s.site(&command).await,
                 }
                 .map(drop)
                 .map_err(chmod_err)
@@ -1933,6 +2071,44 @@ mod tests {
         assert_eq!(entries[2].name, "readme.txt");
         assert_eq!(entries[2].kind, EntryKind::File);
         assert_eq!(entries[2].size, 403);
+    }
+
+    #[test]
+    fn parse_mlsd_lines() {
+        let e = parse_mlsd_line(
+            "/pub",
+            "type=file;size=12;modify=20240102030405.123;UNIX.mode=0640; .htaccess",
+        )
+        .unwrap();
+        assert_eq!(
+            (e.name.as_str(), e.path.as_str()),
+            (".htaccess", "/pub/.htaccess")
+        );
+        assert_eq!(
+            (e.kind, e.size, e.perms),
+            (EntryKind::File, 12, Some(0o640))
+        );
+        assert_eq!(e.mtime, Some(1_704_164_645));
+        let e = parse_mlsd_line("/", "Type=dir;Modify=20240102030405; my dir; x").unwrap();
+        assert_eq!(
+            (e.name.as_str(), e.kind, e.perms),
+            ("my dir; x", EntryKind::Dir, None)
+        );
+        let link = parse_mlsd_line("/", "type=OS.unix=slink:/etc/x;size=6; ln").unwrap();
+        assert_eq!(link.kind, EntryKind::Symlink);
+        assert_eq!(
+            parse_mlsd_line("/", "type=OS.unix=symlink; l")
+                .unwrap()
+                .kind,
+            EntryKind::Symlink
+        );
+        assert_eq!(
+            parse_mlsd_line("/", " bare").unwrap().kind,
+            EntryKind::Other
+        );
+        assert!(parse_mlsd_line("/", "type=cdir;modify=20240102030405; /pub").is_none());
+        assert!(parse_mlsd_line("/", "type=pdir; ..").is_none());
+        assert!(parse_mlsd_line("/", "no facts").is_none());
     }
 
     #[test]
