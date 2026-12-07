@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, within } from "@testing-library/svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-// settings.svelte.ts (app.svelte.ts üzerinden) yüklenirken matchMedia ister; jsdom'da yok
+// settings.svelte.ts (via app.svelte.ts) needs matchMedia when it loads; jsdom has none
 vi.hoisted(() => {
   window.matchMedia ??= ((media: string) => ({
     matches: false,
@@ -22,13 +22,13 @@ import SnippetsPanel from "./SnippetsPanel.svelte";
 import { clearMocks, expectAccessibleNames, flush, mockApi, type Handler } from "./test-utils";
 
 const s1: Snippet = { id: "s1", name: "Disk", command: "df -h", execute: true };
-const s2: Snippet = { id: "s2", name: "Güncelle", command: "sudo apt update\nsudo apt upgrade", execute: false };
+const s2: Snippet = { id: "s2", name: "Update", command: "sudo apt update\nsudo apt upgrade", execute: false };
 
 const dialog = (name: string) => screen.getByRole("dialog", { name });
 const openDialogs = () => [...document.querySelectorAll("dialog[open]")].map((d) => d.getAttribute("aria-label"));
 const input = (name: string) => screen.getByLabelText(name) as HTMLInputElement;
 const type = (name: string, value: string) => fireEvent.input(input(name), { target: { value } });
-const saveBtn = () => screen.getByRole("button", { name: "Kaydet" }) as HTMLButtonElement;
+const saveBtn = () => screen.getByRole("button", { name: "Save" }) as HTMLButtonElement;
 const formError = () => screen.getByRole("alert").textContent;
 
 function setup(handlers: Record<string, Handler> = {}, list: Snippet[] = [s1, s2]) {
@@ -48,165 +48,165 @@ describe("SnippetsPanel", () => {
     vi.restoreAllMocks();
   });
 
-  it("kayıtlı komut yokken açıklama gösterilir", () => {
+  it("shows a hint when there are no saved snippets", () => {
     setup({}, []);
     expect(screen.queryByRole("list")).toBeNull();
-    expect(screen.getByText(/Sık kullandığınız komutları kaydedin/)).toBeTruthy();
+    expect(screen.getByText(/Save commands you use often/)).toBeTruthy();
   });
 
-  it("komutlar ad ve ilk satırıyla listelenir; düğme adı çalıştırma biçimini söyler", () => {
+  it("lists snippets with name and first line; the button name tells how it runs", () => {
     setup();
-    const items = within(screen.getByRole("list", { name: "Kayıtlı komutlar" })).getAllByRole("listitem");
+    const items = within(screen.getByRole("list", { name: "Saved snippets" })).getAllByRole("listitem");
     expect(items).toHaveLength(2);
-    const run1 = screen.getByRole("button", { name: "Disk komutunu çalıştır" });
+    const run1 = screen.getByRole("button", { name: "Run snippet Disk" });
     expect(run1.textContent).toContain("df -h");
-    const run2 = screen.getByRole("button", { name: "Güncelle komutunu terminale yaz" });
+    const run2 = screen.getByRole("button", { name: "Type snippet Update into the terminal" });
     expect(run2.textContent).toContain("sudo apt update");
     expect(run2.textContent).not.toContain("upgrade");
-    expect(run2.getAttribute("title")).toBe("sudo apt update\nsudo apt upgrade\n(Enter gönderilmez)");
-    expect(screen.getByRole("button", { name: "Düzenle: Disk" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Sil: Güncelle" })).toBeTruthy();
+    expect(run2.getAttribute("title")).toBe("sudo apt update\nsudo apt upgrade\n(Enter is not sent)");
+    expect(screen.getByRole("button", { name: "Edit: Disk" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Delete: Update" })).toBeTruthy();
   });
 
-  it("tıklanınca komut, çalıştırma (Enter) bilgisiyle gönderilir", async () => {
+  it("click sends the command with the run (Enter) flag", async () => {
     const { onRun, m } = setup();
-    await fireEvent.click(screen.getByRole("button", { name: "Disk komutunu çalıştır" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Run snippet Disk" }));
     expect(onRun).toHaveBeenLastCalledWith("df -h", true, "Disk");
-    await fireEvent.click(screen.getByRole("button", { name: "Güncelle komutunu terminale yaz" }));
-    expect(onRun).toHaveBeenLastCalledWith("sudo apt update\nsudo apt upgrade", false, "Güncelle");
+    await fireEvent.click(screen.getByRole("button", { name: "Type snippet Update into the terminal" }));
+    expect(onRun).toHaveBeenLastCalledWith("sudo apt update\nsudo apt upgrade", false, "Update");
     expect(onRun).toHaveBeenCalledTimes(2);
     expect(m.called("snippets_set")).toBe(false);
   });
 
-  it("yeni komut eklenir: snippets_set tam liste ile çağrılır, ad kırpılır, komut korunur", async () => {
+  it("adds a snippet: snippets_set gets the full list, the name is trimmed, the command kept", async () => {
     vi.spyOn(crypto, "randomUUID").mockReturnValue("0000-new" as ReturnType<Crypto["randomUUID"]>);
     const { m } = setup();
-    await fireEvent.click(screen.getByRole("button", { name: "Yeni komut" }));
-    expect(openDialogs()).toEqual(["Yeni komut"]);
-    expect(input("Ad").value).toBe("");
-    expect((screen.getByRole("checkbox", { name: "Enter ile çalıştır" }) as HTMLInputElement).checked).toBe(false);
+    await fireEvent.click(screen.getByRole("button", { name: "New snippet" }));
+    expect(openDialogs()).toEqual(["New snippet"]);
+    expect(input("Name").value).toBe("");
+    expect((screen.getByRole("checkbox", { name: "Run with Enter" }) as HTMLInputElement).checked).toBe(false);
 
-    await type("Ad", "  Loglar  ");
-    await fireEvent.input(screen.getByLabelText("Komut"), { target: { value: "  tail -f /var/log/syslog\n" } });
-    await fireEvent.click(screen.getByRole("checkbox", { name: "Enter ile çalıştır" }));
+    await type("Name", "  Logs  ");
+    await fireEvent.input(screen.getByLabelText("Command"), { target: { value: "  tail -f /var/log/syslog\n" } });
+    await fireEvent.click(screen.getByRole("checkbox", { name: "Run with Enter" }));
     await fireEvent.click(saveBtn());
     await flush();
 
-    const added = { id: "0000-new", name: "Loglar", command: "  tail -f /var/log/syslog\n", execute: true };
+    const added = { id: "0000-new", name: "Logs", command: "  tail -f /var/log/syslog\n", execute: true };
     expect(m.argsOf("snippets_set")).toEqual([{ snippets: [s1, s2, added] }]);
     expect(app.snippets).toEqual([s1, s2, added]);
     expect(openDialogs()).toEqual([]);
-    expect(screen.getByRole("button", { name: "Loglar komutunu çalıştır" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Run snippet Logs" })).toBeTruthy();
   });
 
-  it("boş ad ve boş komut reddedilir; hata alanla ilişkilendirilir", async () => {
+  it("rejects an empty name and command; the error is linked to the field", async () => {
     const { m } = setup();
-    await fireEvent.click(screen.getByRole("button", { name: "Yeni komut" }));
+    await fireEvent.click(screen.getByRole("button", { name: "New snippet" }));
     expect(formError()).toBe("");
-    expect(input("Ad").getAttribute("aria-invalid")).toBe("false");
+    expect(input("Name").getAttribute("aria-invalid")).toBe("false");
 
     await fireEvent.click(saveBtn());
-    expect(formError()).toBe("Ad gerekli");
-    expect(input("Ad").getAttribute("aria-invalid")).toBe("true");
-    expect(input("Ad").getAttribute("aria-describedby")).toBe(screen.getByRole("alert").id);
+    expect(formError()).toBe("Name is required");
+    expect(input("Name").getAttribute("aria-invalid")).toBe("true");
+    expect(input("Name").getAttribute("aria-describedby")).toBe(screen.getByRole("alert").id);
 
-    await type("Ad", "Bir ad");
-    expect(formError()).toBe("Komut gerekli");
-    expect(input("Ad").getAttribute("aria-invalid")).toBe("false");
-    const cmd = screen.getByLabelText("Komut");
+    await type("Name", "A name");
+    expect(formError()).toBe("Command is required");
+    expect(input("Name").getAttribute("aria-invalid")).toBe("false");
+    const cmd = screen.getByLabelText("Command");
     expect(cmd.getAttribute("aria-invalid")).toBe("true");
     expect(cmd.getAttribute("aria-describedby")).toBe(screen.getByRole("alert").id);
 
     await fireEvent.input(cmd, { target: { value: "   \n " } });
     await fireEvent.click(saveBtn());
-    expect(formError()).toBe("Komut gerekli");
+    expect(formError()).toBe("Command is required");
     expect(m.called("snippets_set")).toBe(false);
-    expect(openDialogs()).toEqual(["Yeni komut"]);
+    expect(openDialogs()).toEqual(["New snippet"]);
   });
 
-  it("60 karakterden uzun ad reddedilir", async () => {
+  it("rejects a name longer than 60 characters", async () => {
     const { m } = setup();
-    await fireEvent.click(screen.getByRole("button", { name: "Yeni komut" }));
-    expect(input("Ad").maxLength).toBe(60);
-    await type("Ad", "x".repeat(61));
-    await fireEvent.input(screen.getByLabelText("Komut"), { target: { value: "ls" } });
+    await fireEvent.click(screen.getByRole("button", { name: "New snippet" }));
+    expect(input("Name").maxLength).toBe(60);
+    await type("Name", "x".repeat(61));
+    await fireEvent.input(screen.getByLabelText("Command"), { target: { value: "ls" } });
     await fireEvent.click(saveBtn());
-    expect(formError()).toBe("Ad en fazla 60 karakter olabilir");
-    expect(input("Ad").getAttribute("aria-invalid")).toBe("true");
+    expect(formError()).toBe("Name can be at most 60 characters");
+    expect(input("Name").getAttribute("aria-invalid")).toBe("true");
     expect(m.called("snippets_set")).toBe(false);
   });
 
-  it("düzenleme: form doldurulur, aynı kimlikle yerinde güncellenir", async () => {
+  it("edit: fills the form and updates in place with the same id", async () => {
     const { m } = setup();
-    await fireEvent.click(screen.getByRole("button", { name: "Düzenle: Disk" }));
-    expect(openDialogs()).toEqual(["Komutu düzenle"]);
-    expect(input("Ad").value).toBe("Disk");
-    expect((screen.getByLabelText("Komut") as HTMLTextAreaElement).value).toBe("df -h");
-    expect((screen.getByRole("checkbox", { name: "Enter ile çalıştır" }) as HTMLInputElement).checked).toBe(true);
+    await fireEvent.click(screen.getByRole("button", { name: "Edit: Disk" }));
+    expect(openDialogs()).toEqual(["Edit snippet"]);
+    expect(input("Name").value).toBe("Disk");
+    expect((screen.getByLabelText("Command") as HTMLTextAreaElement).value).toBe("df -h");
+    expect((screen.getByRole("checkbox", { name: "Run with Enter" }) as HTMLInputElement).checked).toBe(true);
 
-    await type("Ad", "Disk alanı");
-    await fireEvent.click(screen.getByRole("checkbox", { name: "Enter ile çalıştır" }));
+    await type("Name", "Disk space");
+    await fireEvent.click(screen.getByRole("checkbox", { name: "Run with Enter" }));
     await fireEvent.click(saveBtn());
     await flush();
 
-    const edited = { id: "s1", name: "Disk alanı", command: "df -h", execute: false };
+    const edited = { id: "s1", name: "Disk space", command: "df -h", execute: false };
     expect(m.argsOf("snippets_set")).toEqual([{ snippets: [edited, s2] }]);
     expect(app.snippets).toEqual([edited, s2]);
     expect(openDialogs()).toEqual([]);
-    expect(screen.getByRole("button", { name: "Disk alanı komutunu terminale yaz" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Type snippet Disk space into the terminal" })).toBeTruthy();
   });
 
-  it("düzenleme vazgeçilirse kayıt değişmez", async () => {
+  it("cancelling an edit leaves the record unchanged", async () => {
     const { m } = setup();
-    await fireEvent.click(screen.getByRole("button", { name: "Düzenle: Disk" }));
-    await type("Ad", "Başka");
-    await fireEvent.click(within(dialog("Komutu düzenle")).getAllByRole("button", { name: "Vazgeç" }).at(-1)!);
-    // Yazılan metin varken önce onay istenir
-    expect(openDialogs()).toEqual(["Komutu düzenle"]);
-    const banner = within(dialog("Komutu düzenle")).getByText(/Kaydedilmemiş değişiklikler var/).closest("[role=alert]")!;
-    await fireEvent.click(within(banner as HTMLElement).getByRole("button", { name: "Vazgeç" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Edit: Disk" }));
+    await type("Name", "Other");
+    await fireEvent.click(within(dialog("Edit snippet")).getAllByRole("button", { name: "Cancel" }).at(-1)!);
+    // With typed text, confirmation is asked first
+    expect(openDialogs()).toEqual(["Edit snippet"]);
+    const banner = within(dialog("Edit snippet")).getByText(/You have unsaved changes/).closest("[role=alert]")!;
+    await fireEvent.click(within(banner as HTMLElement).getByRole("button", { name: "Discard" }));
     expect(openDialogs()).toEqual([]);
     expect(m.called("snippets_set")).toBe(false);
     expect(app.snippets).toEqual([s1, s2]);
   });
 
-  it("Esc yazılan metni sessizce atmaz; değişiklik yoksa doğrudan kapanır", async () => {
+  it("Esc does not silently drop typed text; closes directly without changes", async () => {
     setup();
-    await fireEvent.click(screen.getByRole("button", { name: "Yeni komut" }));
+    await fireEvent.click(screen.getByRole("button", { name: "New snippet" }));
     await fireEvent.keyDown(document.body, { key: "Escape" });
     expect(openDialogs()).toEqual([]);
 
-    await fireEvent.click(screen.getByRole("button", { name: "Yeni komut" }));
-    await fireEvent.input(screen.getByLabelText("Komut"), { target: { value: "tail -f log" } });
+    await fireEvent.click(screen.getByRole("button", { name: "New snippet" }));
+    await fireEvent.input(screen.getByLabelText("Command"), { target: { value: "tail -f log" } });
     await fireEvent.keyDown(document.body, { key: "Escape" });
-    expect(openDialogs()).toEqual(["Yeni komut"]);
-    expect(screen.getByText(/Kaydedilmemiş değişiklikler var/)).toBeTruthy();
-    await fireEvent.click(screen.getByRole("button", { name: "Düzenlemeye devam et" }));
-    expect(screen.queryByText(/Kaydedilmemiş değişiklikler var/)).toBeNull();
-    expect((screen.getByLabelText("Komut") as HTMLTextAreaElement).value).toBe("tail -f log");
+    expect(openDialogs()).toEqual(["New snippet"]);
+    expect(screen.getByText(/You have unsaved changes/)).toBeTruthy();
+    await fireEvent.click(screen.getByRole("button", { name: "Keep editing" }));
+    expect(screen.queryByText(/You have unsaved changes/)).toBeNull();
+    expect((screen.getByLabelText("Command") as HTMLTextAreaElement).value).toBe("tail -f log");
   });
 
-  it("kaydetme hatası bildirilir; form açık kalır ve liste değişmez", async () => {
+  it("reports a save error; the form stays open and the list unchanged", async () => {
     const { m } = setup({
       snippets_set: () => {
-        throw "Kasa kilitli";
+        throw "Vault is locked";
       },
     });
-    await fireEvent.click(screen.getByRole("button", { name: "Düzenle: Disk" }));
-    await type("Ad", "Yeni ad");
+    await fireEvent.click(screen.getByRole("button", { name: "Edit: Disk" }));
+    await type("Name", "New name");
     await fireEvent.click(saveBtn());
     await flush();
     expect(m.argsOf("snippets_set")).toHaveLength(1);
-    expect(toasts.map((t) => [t.kind, t.message])).toEqual([["error", "Komutlar kaydedilemedi: Kasa kilitli"]]);
-    expect(openDialogs()).toEqual(["Komutu düzenle"]);
+    expect(toasts.map((t) => [t.kind, t.message])).toEqual([["error", "Couldn't save snippets: Vault is locked"]]);
+    expect(openDialogs()).toEqual(["Edit snippet"]);
     expect(app.snippets).toEqual([s1, s2]);
     expect(saveBtn().disabled).toBe(false);
   });
 
-  it("kayıt sürerken Kaydet devre dışıdır ve ikinci kayıt gönderilmez", async () => {
+  it("Save is disabled while saving and no second save is sent", async () => {
     let resolve!: () => void;
     const { m } = setup({ snippets_set: () => new Promise<void>((r) => (resolve = r)) });
-    await fireEvent.click(screen.getByRole("button", { name: "Düzenle: Disk" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Edit: Disk" }));
     await fireEvent.click(saveBtn());
     await flush();
     expect(saveBtn().disabled).toBe(true);
@@ -217,113 +217,113 @@ describe("SnippetsPanel", () => {
     expect(openDialogs()).toEqual([]);
   });
 
-  it("silme onay ister; onaylanınca listeden çıkarılarak kaydedilir", async () => {
+  it("delete asks for confirmation; once confirmed, saves the list without it", async () => {
     const { m } = setup();
-    await fireEvent.click(screen.getByRole("button", { name: "Sil: Disk" }));
-    expect(openDialogs()).toEqual(["Komutu sil"]);
-    expect(within(dialog("Komutu sil")).getByText("“Disk” komutu silinecek.")).toBeTruthy();
+    await fireEvent.click(screen.getByRole("button", { name: "Delete: Disk" }));
+    expect(openDialogs()).toEqual(["Delete snippet"]);
+    expect(within(dialog("Delete snippet")).getByText("The snippet “Disk” will be deleted.")).toBeTruthy();
     expect(m.called("snippets_set")).toBe(false);
 
-    await fireEvent.click(within(dialog("Komutu sil")).getByRole("button", { name: "Sil" }));
+    await fireEvent.click(within(dialog("Delete snippet")).getByRole("button", { name: "Delete" }));
     await flush();
     expect(m.argsOf("snippets_set")).toEqual([{ snippets: [s2] }]);
     expect(app.snippets).toEqual([s2]);
     expect(openDialogs()).toEqual([]);
-    expect(screen.queryByRole("button", { name: "Disk komutunu çalıştır" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Run snippet Disk" })).toBeNull();
   });
 
-  it("silmeden vazgeçilirse hiçbir şey kaydedilmez", async () => {
+  it("saves nothing when the delete is cancelled", async () => {
     const { m } = setup();
-    await fireEvent.click(screen.getByRole("button", { name: "Sil: Disk" }));
-    await fireEvent.click(within(dialog("Komutu sil")).getByRole("button", { name: "Vazgeç" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Delete: Disk" }));
+    await fireEvent.click(within(dialog("Delete snippet")).getByRole("button", { name: "Cancel" }));
     expect(openDialogs()).toEqual([]);
     expect(m.called("snippets_set")).toBe(false);
     expect(app.snippets).toEqual([s1, s2]);
   });
 
-  it("silme hatası bildirilir ve onay penceresi açık kalır", async () => {
+  it("reports a delete error and keeps the confirmation dialog open", async () => {
     setup({
       snippets_set: () => {
-        throw "disk dolu";
+        throw "disk full";
       },
     });
-    await fireEvent.click(screen.getByRole("button", { name: "Sil: Disk" }));
-    await fireEvent.click(within(dialog("Komutu sil")).getByRole("button", { name: "Sil" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Delete: Disk" }));
+    await fireEvent.click(within(dialog("Delete snippet")).getByRole("button", { name: "Delete" }));
     await flush();
-    expect(toasts.map((t) => t.message)).toEqual(["Komutlar kaydedilemedi: disk dolu"]);
-    expect(openDialogs()).toEqual(["Komutu sil"]);
+    expect(toasts.map((t) => t.message)).toEqual(["Couldn't save snippets: disk full"]);
+    expect(openDialogs()).toEqual(["Delete snippet"]);
     expect(app.snippets).toEqual([s1, s2]);
   });
 
-  it("erişilebilirlik: liste, form ve silme onayında denetimlerin adı var", async () => {
+  it("accessibility: controls have names in the list, form and delete confirmation", async () => {
     setup();
     expectAccessibleNames(document.body);
-    await fireEvent.click(screen.getByRole("button", { name: "Yeni komut" }));
+    await fireEvent.click(screen.getByRole("button", { name: "New snippet" }));
     await fireEvent.click(saveBtn());
     expectAccessibleNames(document.body);
-    await fireEvent.click(screen.getByRole("button", { name: "Vazgeç" }));
-    await fireEvent.click(screen.getByRole("button", { name: "Sil: Disk" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Delete: Disk" }));
     expectAccessibleNames(document.body);
   });
 
-  it("5'ten fazla komut varken arama kutusu görünür ve ad/komuta göre süzer", async () => {
+  it("with more than 5 snippets a search box appears and filters by name/command", async () => {
     const many: Snippet[] = Array.from({ length: 6 }, (_, i) => ({
       id: `s${i}`,
-      name: `Komut ${i}`,
+      name: `Snippet ${i}`,
       command: i === 3 ? "docker ps" : i === 4 ? "uname -a # LINUX" : `echo ${i}`,
       execute: false,
     }));
     setup({}, many);
-    const search = screen.getByRole("searchbox", { name: "Komutları filtrele" });
+    const search = screen.getByRole("searchbox", { name: "Filter snippets" });
     await fireEvent.input(search, { target: { value: "docker" } });
-    expect(within(screen.getByRole("list", { name: "Kayıtlı komutlar" })).getAllByRole("listitem")).toHaveLength(1);
+    expect(within(screen.getByRole("list", { name: "Saved snippets" })).getAllByRole("listitem")).toHaveLength(1);
 
-    // Türkçe arayüzde "LINUX" "lınux" olmaz
+    // "LINUX" must not lowercase to "lınux" (Turkish dotless i) under a Turkish UI
     await fireEvent.input(search, { target: { value: "linux" } });
-    expect(within(screen.getByRole("list", { name: "Kayıtlı komutlar" })).getAllByRole("listitem")).toHaveLength(1);
+    expect(within(screen.getByRole("list", { name: "Saved snippets" })).getAllByRole("listitem")).toHaveLength(1);
 
-    await fireEvent.input(search, { target: { value: "olmayan-komut" } });
+    await fireEvent.input(search, { target: { value: "missing-command" } });
     expect(screen.queryByRole("list")).toBeNull();
-    expect(screen.getByText("Eşleşen komut yok.")).toBeTruthy();
+    expect(screen.getByText("No matching snippets.")).toBeTruthy();
   });
 
-  it("Ctrl+Enter / Cmd+Enter ile komut metin alanından kaydedilir", async () => {
+  it("Ctrl+Enter / Cmd+Enter saves from the command text area", async () => {
     const { m } = setup();
-    await fireEvent.click(screen.getByRole("button", { name: "Düzenle: Disk" }));
-    const cmd = screen.getByLabelText("Komut");
+    await fireEvent.click(screen.getByRole("button", { name: "Edit: Disk" }));
+    const cmd = screen.getByLabelText("Command");
     await fireEvent.keyDown(cmd, { key: "Enter", ctrlKey: true });
     await flush();
     expect(m.argsOf("snippets_set")).toHaveLength(1);
     expect(openDialogs()).toEqual([]);
   });
 
-  it("klavye odak halkası focus-visible:ring-2 kullanır", () => {
+  it("the keyboard focus ring uses focus-visible:ring-2", () => {
     setup();
-    const btn = screen.getByRole("button", { name: "Disk komutunu çalıştır" });
+    const btn = screen.getByRole("button", { name: "Run snippet Disk" });
     expect(btn.className).toContain("focus-visible:ring-2");
   });
 
-  it("çoklu komut etkinken execute=true komutlarda satır içi yayın onayı ister", async () => {
+  it("with multi-exec on, execute=true snippets ask for inline broadcast confirmation", async () => {
     app.multiExec = true;
     try {
       const { onRun } = setup();
-      // execute=false olan doğrudan gönderilir
-      await fireEvent.click(screen.getByRole("button", { name: "Güncelle komutunu terminale yaz" }));
+      // execute=false is sent directly
+      await fireEvent.click(screen.getByRole("button", { name: "Type snippet Update into the terminal" }));
       expect(onRun).toHaveBeenCalledTimes(1);
 
-      // execute=true olan önce onay ister
-      await fireEvent.click(screen.getByRole("button", { name: "Disk komutunu çalıştır" }));
+      // execute=true asks for confirmation first
+      await fireEvent.click(screen.getByRole("button", { name: "Run snippet Disk" }));
       expect(onRun).toHaveBeenCalledTimes(1);
-      expect(screen.getByText("Tüm bölmelere gönderilsin mi?")).toBeTruthy();
+      expect(screen.getByText("Broadcast to all panes?")).toBeTruthy();
 
-      // Vazgeç onayı kapatır, çalıştırmaz
-      await fireEvent.click(screen.getByRole("button", { name: "İptal" }));
-      expect(screen.queryByText("Tüm bölmelere gönderilsin mi?")).toBeNull();
+      // Cancel closes the confirmation without running
+      await fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+      expect(screen.queryByText("Broadcast to all panes?")).toBeNull();
       expect(onRun).toHaveBeenCalledTimes(1);
 
-      // Tekrar tıklayıp Çalıştır ile onaylayınca çalışır
-      await fireEvent.click(screen.getByRole("button", { name: "Disk komutunu çalıştır" }));
-      await fireEvent.click(screen.getByRole("button", { name: "Çalıştır" }));
+      // Clicking again and confirming with Run runs it
+      await fireEvent.click(screen.getByRole("button", { name: "Run snippet Disk" }));
+      await fireEvent.click(screen.getByRole("button", { name: "Run" }));
       expect(onRun).toHaveBeenCalledTimes(2);
       expect(onRun).toHaveBeenLastCalledWith("df -h", true, "Disk");
     } finally {

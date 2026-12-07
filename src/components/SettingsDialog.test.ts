@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from "@testing-library/svelte";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/svelte";
 import { open as openFile } from "@tauri-apps/plugin-dialog";
 import { check, type Update } from "@tauri-apps/plugin-updater";
 import { tick } from "svelte";
@@ -11,7 +11,7 @@ import { updates } from "../lib/updates.svelte";
 import SettingsDialog from "./SettingsDialog.svelte";
 import { clearMocks, expectAccessibleNames, flush, mockApi } from "./test-utils";
 
-// settings.svelte.ts modül yüklenirken matchMedia kullanır; jsdom'da yok
+// settings.svelte.ts uses matchMedia when the module loads; jsdom has none
 vi.hoisted(() => {
   window.matchMedia ??= ((q: string) =>
     ({ matches: false, media: q, addEventListener() {}, removeEventListener() {} }) as unknown as MediaQueryList);
@@ -27,7 +27,7 @@ const num = (label: string) => screen.getByLabelText(label) as HTMLInputElement;
 const status = () => screen.getByRole("status");
 
 async function openCat(name: string): Promise<void> {
-  const nav = screen.getByRole("navigation", { name: "Ayarlar" });
+  const nav = screen.getByRole("navigation", { name: "Settings" });
   await fireEvent.click(within(nav).getByRole("button", { name }));
   await tick();
 }
@@ -46,72 +46,72 @@ beforeEach(() => {
 afterEach(() => clearMocks());
 
 describe("SettingsDialog", () => {
-  it("dil seçici: sistem dili (tr) ve sözlüğü olan diller; seçim ayara ve html lang'a yansır", async () => {
+  it("language picker: system language (en) and languages with a dictionary; the choice updates the setting and html lang", async () => {
     render(SettingsDialog);
-    const select = screen.getByLabelText("Dil") as HTMLSelectElement;
+    const select = screen.getByLabelText("Language") as HTMLSelectElement;
     const options = [...select.options];
     expect(options[0].value).toBe("system");
-    expect(options[0].textContent).toBe("Sistem (Türkçe)");
+    expect(options[0].textContent).toBe("System (English)");
     expect(options.map((o) => o.value)).toEqual(expect.arrayContaining(["en", "tr"]));
     expect(options.find((o) => o.value === "en")?.lang).toBe("en");
-    await fireEvent.change(select, { target: { value: "en" } });
+    await fireEvent.change(select, { target: { value: "tr" } });
     await tick();
-    expect(settings.language).toBe("en");
-    expect(document.documentElement.lang).toBe("en");
-    // Arayüz yeniden yüklenmeden değişir
-    expect(screen.getByLabelText("Language")).toBe(select);
+    expect(settings.language).toBe("tr");
+    await waitFor(() => expect(document.documentElement.lang).toBe("tr"));
+    // The UI switches to Turkish without a reload
+    expect(screen.getByLabelText("Dil")).toBe(select);
     await fireEvent.change(select, { target: { value: "system" } });
     await tick();
-    expect(document.documentElement.lang).toBe("tr");
+    expect(document.documentElement.lang).toBe("en");
   });
 
-  it("app.settingsOpen ile açılır; kapatınca bayrak sıfırlanır", async () => {
+  it("opens via app.settingsOpen; closing resets the flag", async () => {
     render(SettingsDialog);
-    expect(screen.getByRole("dialog", { name: "Ayarlar" })).toBeTruthy();
-    await fireEvent.click(btn("Kapat"));
+    expect(screen.getByRole("dialog", { name: "Settings" })).toBeTruthy();
+    await fireEvent.click(btn("Close"));
     await tick();
     expect(app.settingsOpen).toBe(false);
   });
 
-  it("sol menü araması kategorileri süzer ve eşleşene geçer", async () => {
+  it("the side menu search filters categories and switches to the match", async () => {
     render(SettingsDialog);
-    const search = screen.getByRole("searchbox", { name: "Ayarlarda ara" });
+    const search = screen.getByRole("searchbox", { name: "Search settings" });
     await fireEvent.input(search, { target: { value: "scrollback" } });
     await tick();
-    const nav = screen.getByRole("navigation", { name: "Ayarlar" });
+    const nav = screen.getByRole("navigation", { name: "Settings" });
     expect(within(nav).getAllByRole("button").map((b) => b.textContent?.trim())).toEqual(["Terminal"]);
-    expect(screen.getByLabelText("Geri kaydırma")).toBeTruthy();
+    expect(screen.getByLabelText("Scrollback")).toBeTruthy();
     await fireEvent.input(search, { target: { value: "zzzz-no-match" } });
     await tick();
-    expect(screen.getByText("Filtreyle eşleşen ayar yok.")).toBeTruthy();
+    expect(screen.getByText("No settings match your filter.")).toBeTruthy();
   });
 
   it.each([
-    ["autostart", "Genel"],
-    ["bildirim", "Genel"],
+    ["autostart", "General"],
+    ["notification", "General"],
     ["osc52", "Terminal"],
-    ["satır yüksekliği", "Terminal"],
-    ["ekran okuyucu", "Terminal"],
-  ])("yeni ayarlar da aranır: %j → %s", async (q, cat) => {
+    ["line height", "Terminal"],
+    ["screen reader", "Terminal"],
+  ])("newer settings are searchable too: %j → %s", async (q, cat) => {
     render(SettingsDialog);
-    await fireEvent.input(screen.getByRole("searchbox", { name: "Ayarlarda ara" }), { target: { value: q } });
+    await fireEvent.input(screen.getByRole("searchbox", { name: "Search settings" }), { target: { value: q } });
     await tick();
-    const nav = screen.getByRole("navigation", { name: "Ayarlar" });
+    const nav = screen.getByRole("navigation", { name: "Settings" });
     expect(within(nav).getAllByRole("button").map((b) => b.textContent?.trim())).toContain(cat);
   });
 
   it.each([
-    ["Genel", "Sekmeleri geri yükle", "restoreTabs"],
-    ["Genel", "Kopunca yeniden bağlan", "autoReconnect"],
-    ["Terminal", "İmleç yanıp sönsün", "cursorBlink"],
-    ["Terminal", "Seçince panoya kopyala", "copyOnSelect"],
-    ["Terminal", "Çok satırlı yapıştırmayı onayla", "confirmMultilinePaste"],
-    ["Güvenlik ve Kasa", "Ekran görüntüsü koruması", "contentProtection"],
-  ] as const)("anahtar '%s' → '%s' ayarın ilk değerini gösterir ve değiştirir (%s)", async (cat, name, key) => {
+    ["General", "Restore tabs", "restoreTabs"],
+    ["General", "Reconnect when dropped", "autoReconnect"],
+    ["Terminal", "Blinking cursor", "cursorBlink"],
+    ["Terminal", "Copy on select", "copyOnSelect"],
+    ["Terminal", "Confirm multi-line paste", "confirmMultilinePaste"],
+    ["Security & Vault", "Screen capture protection", "contentProtection"],
+  ] as const)("switch '%s' → '%s' shows the initial value and toggles it (%s)", async (cat, name, key) => {
     for (const start of [true, false]) {
       settings[key] = start;
       const { unmount } = render(SettingsDialog);
-      if (cat !== "Genel") await openCat(cat);
+      if (cat !== "General") await openCat(cat);
       expect(sw(name).checked).toBe(start);
       await fireEvent.click(sw(name));
       expect(settings[key]).toBe(!start);
@@ -120,19 +120,19 @@ describe("SettingsDialog", () => {
     }
   });
 
-  it("anahtar dış değişikliği yansıtır", async () => {
+  it("the switch reflects external changes", async () => {
     render(SettingsDialog);
     await openCat("Terminal");
     settings.copyOnSelect = true;
     await tick();
-    expect(sw("Seçince panoya kopyala").checked).toBe(true);
+    expect(sw("Copy on select").checked).toBe(true);
   });
 
-  it("otomatik denetim: seçilmemişse (null) kapalı görünür; açınca true, kapatınca false olur", async () => {
+  it("auto-check: shows off when unset (null); turning on sets true, off sets false", async () => {
     settings.checkUpdates = null;
     render(SettingsDialog);
-    await openCat("Hakkında ve Güncellemeler");
-    const s = sw("Güncellemeleri otomatik denetle");
+    await openCat("About & Updates");
+    const s = sw("Check for updates automatically");
     expect(s.checked).toBe(false);
     await fireEvent.click(s);
     expect(settings.checkUpdates).toBe(true);
@@ -140,65 +140,65 @@ describe("SettingsDialog", () => {
     expect(settings.checkUpdates).toBe(false);
   });
 
-  it("otomatik denetim: true ise açık görünür", async () => {
+  it("auto-check: shows on when true", async () => {
     settings.checkUpdates = true;
     render(SettingsDialog);
-    await openCat("Hakkında ve Güncellemeler");
-    expect(sw("Güncellemeleri otomatik denetle").checked).toBe(true);
+    await openCat("About & Updates");
+    expect(sw("Check for updates automatically").checked).toBe(true);
   });
 
-  it("tema düğmeleri seçili temayı gösterir ve değiştirir", async () => {
+  it("theme buttons show and change the selected theme", async () => {
     settings.theme = "light";
     render(SettingsDialog);
-    const group = screen.getByRole("group", { name: "Tema" });
+    const group = screen.getByRole("group", { name: "Theme" });
     const pressed = () =>
       within(group)
         .getAllByRole("button")
         .filter((b) => b.getAttribute("aria-pressed") === "true")
         .map((b) => b.textContent?.trim());
-    expect(pressed()).toEqual(["Açık"]);
-    await fireEvent.click(within(group).getByRole("button", { name: "Koyu" }));
+    expect(pressed()).toEqual(["Light"]);
+    await fireEvent.click(within(group).getByRole("button", { name: "Dark" }));
     expect(settings.theme).toBe("dark");
-    expect(pressed()).toEqual(["Koyu"]);
-    await fireEvent.click(within(group).getByRole("button", { name: "Sistem" }));
+    expect(pressed()).toEqual(["Dark"]);
+    await fireEvent.click(within(group).getByRole("button", { name: "System" }));
     expect(settings.theme).toBe("system");
   });
 
-  it("imleç biçimi düğmeleri seçili biçimi gösterir ve değiştirir", async () => {
+  it("cursor style buttons show and change the selected style", async () => {
     settings.cursorStyle = "bar";
     render(SettingsDialog);
     await openCat("Terminal");
-    const group = screen.getByRole("group", { name: "İmleç biçimi" });
-    expect(within(group).getByRole("button", { name: "Çizgi" }).getAttribute("aria-pressed")).toBe("true");
-    await fireEvent.click(within(group).getByRole("button", { name: "Alt çizgi" }));
+    const group = screen.getByRole("group", { name: "Cursor style" });
+    expect(within(group).getByRole("button", { name: "Bar" }).getAttribute("aria-pressed")).toBe("true");
+    await fireEvent.click(within(group).getByRole("button", { name: "Underline" }));
     expect(settings.cursorStyle).toBe("underline");
-    expect(within(group).getByRole("button", { name: "Alt çizgi" }).getAttribute("aria-pressed")).toBe("true");
-    expect(within(group).getByRole("button", { name: "Çizgi" }).getAttribute("aria-pressed")).toBe("false");
+    expect(within(group).getByRole("button", { name: "Underline" }).getAttribute("aria-pressed")).toBe("true");
+    expect(within(group).getByRole("button", { name: "Bar" }).getAttribute("aria-pressed")).toBe("false");
   });
 
-  it("Terminal: yazı tipi ailesi ve renk şeması ayarlanır", async () => {
+  it("Terminal: sets the font family and color scheme", async () => {
     render(SettingsDialog);
     await openCat("Terminal");
-    const ff = screen.getByLabelText("Yazı tipi ailesi") as HTMLInputElement;
-    expect(ff.placeholder).toBe("Geist Mono (varsayılan)");
+    const ff = screen.getByLabelText("Font family") as HTMLInputElement;
+    expect(ff.placeholder).toBe("Geist Mono (default)");
     await fireEvent.input(ff, { target: { value: "  JetBrains Mono  " } });
     expect(settings.fontFamily).toBe("JetBrains Mono");
 
-    const scheme = screen.getByLabelText("Renk şeması") as HTMLSelectElement;
+    const scheme = screen.getByLabelText("Color scheme") as HTMLSelectElement;
     expect([...scheme.options].map((o) => o.value)).toEqual(TERMINAL_SCHEMES);
     await fireEvent.change(scheme, { target: { value: "nord" } });
     expect(settings.terminalScheme).toBe("nord");
   });
 
   it.each([
-    ["Yazı boyutu", "fontSize", "16", 16],
-    ["Yazı boyutu", "fontSize", "99", 36],
-    ["Yazı boyutu", "fontSize", "3", 10],
-    ["Yazı boyutu", "fontSize", "", 13],
-    ["Geri kaydırma", "scrollback", "5000", 5000],
-    ["Geri kaydırma", "scrollback", "999999", 100000],
-    ["Geri kaydırma", "scrollback", "1", 1000],
-  ] as const)("%s alanı %j → %d (sınıra çekilip alana geri yazılır)", async (label, key, input, expected) => {
+    ["Font size", "fontSize", "16", 16],
+    ["Font size", "fontSize", "99", 36],
+    ["Font size", "fontSize", "3", 10],
+    ["Font size", "fontSize", "", 13],
+    ["Scrollback", "scrollback", "5000", 5000],
+    ["Scrollback", "scrollback", "999999", 100000],
+    ["Scrollback", "scrollback", "1", 1000],
+  ] as const)("%s field %j → %d (clamped and written back to the field)", async (label, key, input, expected) => {
     render(SettingsDialog);
     await openCat("Terminal");
     expect(num(label).value).toBe(String(initial[key]));
@@ -207,92 +207,92 @@ describe("SettingsDialog", () => {
     expect(num(label).value).toBe(String(expected));
   });
 
-  it("sayısal alanlar oninput ile anında kaydedilir (hemen Esc basılsa da kaybolmaz)", async () => {
+  it("numeric fields save instantly on input (not lost if Esc is pressed right away)", async () => {
     render(SettingsDialog);
     await openCat("Terminal");
-    await fireEvent.input(num("Yazı boyutu"), { target: { value: "18" } });
+    await fireEvent.input(num("Font size"), { target: { value: "18" } });
     await fireEvent.keyDown(document.body, { key: "Escape" });
     await tick();
     expect(app.settingsOpen).toBe(false);
     expect(settings.fontSize).toBe(18);
   });
 
-  it("otomatik kilit seçimi ayarı gösterir ve sayı olarak yazar", async () => {
+  it("the auto-lock select shows the setting and writes it as a number", async () => {
     settings.autoLockMinutes = 5;
     render(SettingsDialog);
-    await openCat("Güvenlik ve Kasa");
-    const sel = screen.getByLabelText("Hareketsizlikte otomatik kilitle") as HTMLSelectElement;
+    await openCat("Security & Vault");
+    const sel = screen.getByLabelText("Lock automatically when idle") as HTMLSelectElement;
     expect(sel.value).toBe("5");
     await fireEvent.change(sel, { target: { value: "0" } });
     expect(settings.autoLockMinutes).toBe(0);
-    expect(sel.selectedOptions[0].textContent).toBe("Hiçbir zaman");
+    expect(sel.selectedOptions[0].textContent).toBe("Never");
   });
 
-  it("Aktarımlar: paralel sayı ve hız sınırları aralığa çekilir; üzerine yazma kuralı seçilir", async () => {
+  it("Transfers: parallel count and speed limits are clamped; the overwrite rule is selectable", async () => {
     render(SettingsDialog);
-    await openCat("Dosyalar ve Aktarımlar");
-    const par = num("Aynı anda aktarım");
+    await openCat("Files & Transfers");
+    const par = num("Simultaneous transfers");
     await fireEvent.change(par, { target: { value: "25" } });
     expect(settings.transferParallel).toBe(10);
     expect(par.value).toBe("10");
-    await fireEvent.change(num("İndirme sınırı (KiB/s)"), { target: { value: "512" } });
-    await fireEvent.change(num("Yükleme sınırı (KiB/s)"), { target: { value: "-3" } });
+    await fireEvent.change(num("Download limit (KiB/s)"), { target: { value: "512" } });
+    await fireEvent.change(num("Upload limit (KiB/s)"), { target: { value: "-3" } });
     expect([settings.limitDownKBps, settings.limitUpKBps]).toEqual([512, 0]);
-    const sel = screen.getByLabelText("Hedefte aynı ad varsa") as HTMLSelectElement;
+    const sel = screen.getByLabelText("If the target already exists") as HTMLSelectElement;
     expect(sel.value).toBe("ask");
     await fireEvent.change(sel, { target: { value: "newer" } });
     expect(settings.overwritePolicy).toBe("newer");
     expect([...sel.options].map((o) => o.value)).toEqual(["ask", "overwrite", "newer", "resume", "rename", "skip"]);
-    expect(sw("Aktarımdan önce onay sor").checked).toBe(true);
-    await fireEvent.click(sw("Aktarımdan önce onay sor"));
+    expect(sw("Confirm before transferring").checked).toBe(true);
+    await fireEvent.click(sw("Confirm before transferring"));
     expect(settings.confirmTransfer).toBe(false);
   });
 
-  it("Terminal: 'Sağ tık yapıştırsın' anahtarı ayarı değiştirir", async () => {
+  it("Terminal: the 'Right-click pastes' switch changes the setting", async () => {
     render(SettingsDialog);
     await openCat("Terminal");
-    expect(sw("Sağ tık yapıştırsın").checked).toBe(false);
-    await fireEvent.click(sw("Sağ tık yapıştırsın"));
+    expect(sw("Right-click pastes").checked).toBe(false);
+    await fireEvent.click(sw("Right-click pastes"));
     expect(settings.rightClickPaste).toBe(true);
   });
 
-  it("harici editör: yazılan değer kırpılarak kaydedilir ve Temizle düğmesi alanı boşaltır", async () => {
+  it("external editor: the typed value is trimmed and saved; the Clear button empties the field", async () => {
     render(SettingsDialog);
-    await openCat("Dosyalar ve Aktarımlar");
-    const input = screen.getByLabelText("Harici editör") as HTMLInputElement;
-    expect(screen.queryByRole("button", { name: "Harici düzenleyiciyi temizle" })).toBeNull();
+    await openCat("Files & Transfers");
+    const input = screen.getByLabelText("External editor") as HTMLInputElement;
+    expect(screen.queryByRole("button", { name: "Clear external editor" })).toBeNull();
     await fireEvent.change(input, { target: { value: "  code --wait  " } });
     expect(settings.externalEditor).toBe("code --wait");
     expect(input.value).toBe("code --wait");
-    await fireEvent.click(btn("Harici düzenleyiciyi temizle"));
+    await fireEvent.click(btn("Clear external editor"));
     expect(settings.externalEditor).toBe("");
     expect(input.value).toBe("");
   });
 
-  it("harici editör: Gözat ile seçilen yol yazılır, vazgeçilirse değişmez", async () => {
+  it("external editor: Browse writes the chosen path; cancelling leaves it unchanged", async () => {
     settings.externalEditor = "vim";
     render(SettingsDialog);
-    await openCat("Dosyalar ve Aktarımlar");
-    const files = screen.getByRole("region", { name: "Dosyalar" });
+    await openCat("Files & Transfers");
+    const files = screen.getByRole("region", { name: "Files" });
     vi.mocked(openFile).mockResolvedValueOnce(null);
-    await fireEvent.click(within(files).getByRole("button", { name: "Gözat" }));
+    await fireEvent.click(within(files).getByRole("button", { name: "Browse" }));
     await flush();
     expect(settings.externalEditor).toBe("vim");
     vi.mocked(openFile).mockResolvedValueOnce("/usr/bin/code");
-    await fireEvent.click(within(files).getByRole("button", { name: "Gözat" }));
+    await fireEvent.click(within(files).getByRole("button", { name: "Browse" }));
     await flush();
     expect(settings.externalEditor).toBe("/usr/bin/code");
-    expect((screen.getByLabelText("Harici editör") as HTMLInputElement).value).toBe("/usr/bin/code");
+    expect((screen.getByLabelText("External editor") as HTMLInputElement).value).toBe("/usr/bin/code");
   });
 
-  it("Genel: tepsi, küçültülmüş başlatma ve bildirim anahtarları ayara yazılır", async () => {
+  it("General: tray, start minimized and notification switches update the settings", async () => {
     render(SettingsDialog);
     const keys = [
-      ["Kapatınca sistem tepsisine gönder", "closeToTray"],
-      ["Tepside küçültülmüş başlat", "startMinimized"],
-      ["SSH bağlantı kopması", "notifyDisconnect"],
-      ["SFTP aktarımı tamamlandı", "notifyTransfer"],
-      ["Terminal zili", "notifyBell"],
+      ["Close to system tray", "closeToTray"],
+      ["Start minimized to tray", "startMinimized"],
+      ["SSH disconnection", "notifyDisconnect"],
+      ["SFTP transfer finished", "notifyTransfer"],
+      ["Terminal bell", "notifyBell"],
     ] as const;
     for (const [name, key] of keys) {
       const before = settings[key];
@@ -302,7 +302,7 @@ describe("SettingsDialog", () => {
     }
   });
 
-  it("sistem açılışında başlat: durum eklentiden okunur; açma hatası bildirilir ve anahtar geri döner", async () => {
+  it("launch on startup: the state comes from the plugin; an enable error is reported and the switch reverts", async () => {
     let enabled = true;
     const ipc = mockApi({
       "plugin:autostart|is_enabled": () => enabled,
@@ -311,12 +311,12 @@ describe("SettingsDialog", () => {
         return null;
       },
       "plugin:autostart|enable": () => {
-        throw "izin yok";
+        throw "permission denied";
       },
     });
     render(SettingsDialog);
     await flush();
-    const s = sw("Sistem açılışında başlat");
+    const s = sw("Launch on system startup");
     expect(s.checked).toBe(true);
 
     await fireEvent.click(s);
@@ -326,84 +326,84 @@ describe("SettingsDialog", () => {
 
     await fireEvent.click(s);
     await flush();
-    expect(toasts.map((t) => t.message)).toEqual(["izin yok"]);
+    expect(toasts.map((t) => t.message)).toEqual(["permission denied"]);
     expect(s.checked).toBe(false);
     expect(s.disabled).toBe(false);
   });
 
-  it("Terminal: OSC 52, zil biçimi ve ekran okuyucu ayarları yazılır", async () => {
+  it("Terminal: writes OSC 52, bell style and screen reader settings", async () => {
     render(SettingsDialog);
     await openCat("Terminal");
-    await fireEvent.change(screen.getByLabelText("OSC 52 pano (tmux / vim)"), { target: { value: "write" } });
+    await fireEvent.change(screen.getByLabelText("OSC 52 clipboard (tmux / vim)"), { target: { value: "write" } });
     expect(settings.osc52Clipboard).toBe("write");
-    await fireEvent.change(screen.getByRole("combobox", { name: "Terminal zili" }), { target: { value: "none" } });
+    await fireEvent.change(screen.getByRole("combobox", { name: "Terminal bell" }), { target: { value: "none" } });
     expect(settings.bellStyle).toBe("none");
     const sr = settings.screenReaderMode;
-    await fireEvent.click(sw("Ekran okuyucu modu"));
+    await fireEvent.click(sw("Screen reader mode"));
     expect(settings.screenReaderMode).toBe(!sr);
   });
 
-  it("Oturumlar grubu iki oturum anahtarını içerir", () => {
+  it("the Sessions group contains the session switches", () => {
     render(SettingsDialog);
-    const group = screen.getByRole("region", { name: "Oturumlar" });
+    const group = screen.getByRole("region", { name: "Sessions" });
     expect(within(group).getAllByRole("switch").map((s) => s.getAttribute("aria-describedby"))).toEqual([
       "st-restoreTabs-help",
       "st-autoReconnect-help",
       "st-confirmCloseTab-help",
     ]);
-    expect(within(group).getByRole("switch", { name: "Sekmeleri geri yükle" })).toBeTruthy();
-    expect(within(group).getByRole("switch", { name: "Kopunca yeniden bağlan" })).toBeTruthy();
-    expect(within(group).getByText(/Yalnızca profil kimlikleri saklanır/)).toBeTruthy();
+    expect(within(group).getByRole("switch", { name: "Restore tabs" })).toBeTruthy();
+    expect(within(group).getByRole("switch", { name: "Reconnect when dropped" })).toBeTruthy();
+    expect(within(group).getByText(/Only profile IDs are stored/)).toBeTruthy();
   });
 
-  it("kısayollar gruplanmış olarak listelenir", async () => {
+  it("lists shortcuts in groups", async () => {
     render(SettingsDialog);
-    await openCat("Kısayollar");
-    const keys = screen.getByRole("region", { name: "Kısayollar" });
+    await openCat("Shortcuts");
+    const keys = screen.getByRole("region", { name: "Shortcuts" });
     const rows = [...keys.querySelectorAll("dt")].map((dt) => [
       dt.textContent?.replace(/\s+/g, " ").trim(),
       dt.nextElementSibling?.textContent?.trim(),
     ]);
     expect(rows).toEqual(
       expect.arrayContaining([
-        ["Ctrl+Shift+C / Ctrl+Shift+V", "Kopyala / yapıştır (veya sağ tık)"],
-        ["Ctrl+Shift+F", "Terminalde ara"],
-        ["Ctrl+Tekerlek", "Yazı boyutunu büyüt / küçült / sıfırla"],
-        ["Ctrl+1..9 / Ctrl+Alt+1..9", "1–9 arası sekmeye geç"],
-        ["Ctrl+K", "Hızlı bağlan / komut paleti"],
-        ["Ctrl+S", "Dosyayı kaydet"],
+        ["Ctrl+Shift+C / Ctrl+Shift+V", "Copy / paste (or right-click)"],
+        ["Ctrl+Shift+F", "Search in terminal"],
+        ["Ctrl+Wheel", "Zoom in / out / reset font size"],
+        ["Ctrl+1..9 / Ctrl+Alt+1..9", "Switch to tab 1–9"],
+        ["Ctrl+K", "Quick connect / command palette"],
+        ["Ctrl+S", "Save file"],
       ]),
     );
-    // Uygulama kısayolları düzenlenebilir listede: ad + geçerli tuşlar
-    expect(screen.getByRole("button", { name: "Yeni yerel terminal sekmesi Ctrl+Shift+T" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Kasayı kilitle Ctrl+Shift+L" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Yazı boyutunu büyüt Ctrl+=" })).toBeTruthy();
+    // App shortcuts are in an editable list: name + current keys
+    expect(screen.getByRole("button", { name: "New local terminal tab Ctrl+Shift+T" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Lock vault Ctrl+Shift+L" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Increase font size Ctrl+=" })).toBeTruthy();
   });
 
-  it("kısayol kaydedilir; çakışma uyarılır, Esc vazgeçer, varsayılana dönülür", async () => {
+  it("records a shortcut; warns on conflicts, Esc cancels, reset restores the default", async () => {
     settings.shortcuts = {};
     render(SettingsDialog);
-    await openCat("Kısayollar");
-    const rec = screen.getByRole("button", { name: "Yeni yerel terminal sekmesi Ctrl+Shift+T" });
+    await openCat("Shortcuts");
+    const rec = screen.getByRole("button", { name: "New local terminal tab Ctrl+Shift+T" });
     await fireEvent.click(rec);
-    expect(rec.textContent?.trim()).toBe("Tuşlara basın…");
-    // Yalnızca değiştirici veya Ctrl'süz tuş: beklemeye devam
+    expect(rec.textContent?.trim()).toBe("Press keys…");
+    // Only a modifier, or a key without Ctrl: keep waiting
     await fireEvent.keyDown(rec, { key: "Control", code: "ControlLeft", ctrlKey: true });
     await fireEvent.keyDown(rec, { key: "n", code: "KeyN" });
     expect(settings.shortcuts).toEqual({});
-    // Başka işleme atanmış tuş reddedilir
+    // A key assigned to another action is rejected
     await fireEvent.keyDown(rec, { key: "L", code: "KeyL", ctrlKey: true, shiftKey: true });
-    expect(screen.getByRole("alert").textContent).toContain("Ctrl+Shift+L zaten kullanılıyor: Kasayı kilitle");
-    // Sabit kısayol da reddedilir
+    expect(screen.getByRole("alert").textContent).toContain("Ctrl+Shift+L is already used: Lock vault");
+    // A built-in shortcut is rejected too
     await fireEvent.keyDown(rec, { key: "k", code: "KeyK", ctrlKey: true });
-    expect(screen.getByRole("alert").textContent).toContain("sabit kısayol");
+    expect(screen.getByRole("alert").textContent).toContain("built-in shortcut");
     expect(settings.shortcuts).toEqual({});
     await fireEvent.keyDown(rec, { key: "N", code: "KeyN", ctrlKey: true, shiftKey: true });
     expect(settings.shortcuts).toEqual({ newTab: "Ctrl+Shift+N" });
     expect(screen.queryByRole("alert")).toBeNull();
     expect(rec.textContent?.trim()).toBe("Ctrl+Shift+N");
 
-    // Esc kaydı bırakır, atama değişmez
+    // Esc stops recording; the binding is unchanged
     await fireEvent.click(rec);
     const esc = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
     rec.dispatchEvent(esc);
@@ -411,72 +411,72 @@ describe("SettingsDialog", () => {
     expect(esc.defaultPrevented).toBe(true);
     expect(rec.textContent?.trim()).toBe("Ctrl+Shift+N");
 
-    await fireEvent.click(screen.getByRole("button", { name: "Varsayılana döndür: Yeni yerel terminal sekmesi" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Reset to default: New local terminal tab" }));
     expect(settings.shortcuts).toEqual({});
     expect(rec.textContent?.trim()).toBe("Ctrl+Shift+T");
   });
 
-  it("erişilebilirlik: tüm kategorilerdeki denetimlerin adı var", async () => {
+  it("accessibility: controls in every category have names", async () => {
     render(SettingsDialog);
-    for (const cat of ["Genel", "Terminal", "Dosyalar ve Aktarımlar", "Güvenlik ve Kasa", "Kısayollar", "Hakkında ve Güncellemeler"]) {
+    for (const cat of ["General", "Terminal", "Files & Transfers", "Security & Vault", "Shortcuts", "About & Updates"]) {
       await openCat(cat);
       expectAccessibleNames(document.body);
     }
   });
 });
 
-describe("SettingsDialog — güncellemeler", () => {
-  it("kullanılan sürüm gösterilir", async () => {
+describe("SettingsDialog — updates", () => {
+  it("shows the current version", async () => {
     render(SettingsDialog);
-    await openCat("Hakkında ve Güncellemeler");
-    expect(status().textContent).toBe(`Kullanılan sürüm: v${version}`);
+    await openCat("About & Updates");
+    expect(status().textContent).toBe(`Current version: v${version}`);
   });
 
-  it("güncel: sonuç metni gösterilir, güncelleme diyaloğu açılmaz", async () => {
+  it("up to date: shows the result text, does not open the update dialog", async () => {
     vi.mocked(check).mockResolvedValueOnce(null);
     render(SettingsDialog);
-    await openCat("Hakkında ve Güncellemeler");
-    await fireEvent.click(btn("Şimdi denetle"));
+    await openCat("About & Updates");
+    await fireEvent.click(btn("Check now"));
     await flush();
     expect(check).toHaveBeenCalledWith({ timeout: 30_000 });
-    expect(status().textContent).toContain("En güncel sürümü kullanıyorsunuz.");
+    expect(status().textContent).toContain("You are using the latest version.");
     expect(updates.dialogOpen).toBe(false);
   });
 
-  it("yeni sürüm: sürüm metni gösterilir ve güncelleme diyaloğu açılır", async () => {
+  it("new version: shows the version text and opens the update dialog", async () => {
     vi.mocked(check).mockResolvedValueOnce({ version: "9.9.9" } as Update);
     render(SettingsDialog);
-    await openCat("Hakkında ve Güncellemeler");
-    await fireEvent.click(btn("Şimdi denetle"));
+    await openCat("About & Updates");
+    await fireEvent.click(btn("Check now"));
     await flush();
-    expect(status().textContent).toContain("Yeni sürüm var: v9.9.9");
+    expect(status().textContent).toContain("New version available: v9.9.9");
     expect(updates.dialogOpen).toBe(true);
   });
 
-  it("hata: bildirim gösterilir, önceki sonuç metni temizlenir", async () => {
-    vi.mocked(check).mockResolvedValueOnce(null).mockRejectedValueOnce("ağ yok");
+  it("error: shows a toast and clears the previous result text", async () => {
+    vi.mocked(check).mockResolvedValueOnce(null).mockRejectedValueOnce("no network");
     render(SettingsDialog);
-    await openCat("Hakkında ve Güncellemeler");
-    await fireEvent.click(btn("Şimdi denetle"));
+    await openCat("About & Updates");
+    await fireEvent.click(btn("Check now"));
     await flush();
-    expect(status().textContent).toContain("En güncel");
-    await fireEvent.click(btn("Şimdi denetle"));
+    expect(status().textContent).toContain("the latest version");
+    await fireEvent.click(btn("Check now"));
     await flush();
-    expect(toasts.map((t) => [t.kind, t.message])).toEqual([["error", "Güncelleme denetlenemedi: ağ yok"]]);
-    expect(status().textContent).toBe(`Kullanılan sürüm: v${version}`);
-    expect(btn("Şimdi denetle").disabled).toBe(false);
+    expect(toasts.map((t) => [t.kind, t.message])).toEqual([["error", "Could not check for updates: no network"]]);
+    expect(status().textContent).toBe(`Current version: v${version}`);
+    expect(btn("Check now").disabled).toBe(false);
   });
 
-  it("denetim sürerken düğme devre dışı", async () => {
+  it("the button is disabled while checking", async () => {
     let release!: (u: Update | null) => void;
     vi.mocked(check).mockReturnValueOnce(new Promise((r) => (release = r)));
     render(SettingsDialog);
-    await openCat("Hakkında ve Güncellemeler");
-    await fireEvent.click(btn("Şimdi denetle"));
+    await openCat("About & Updates");
+    await fireEvent.click(btn("Check now"));
     await flush();
-    expect(btn("Şimdi denetle").disabled).toBe(true);
+    expect(btn("Check now").disabled).toBe(true);
     release(null);
     await flush();
-    expect(btn("Şimdi denetle").disabled).toBe(false);
+    expect(btn("Check now").disabled).toBe(false);
   });
 });

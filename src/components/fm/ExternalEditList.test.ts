@@ -5,7 +5,7 @@ import { toasts } from "../../lib/toast.svelte";
 import { clearMocks, expectAccessibleNames, flush, mockApi } from "../test-utils";
 import ExternalEditList from "./ExternalEditList.svelte";
 
-// settings.svelte.ts yüklenirken matchMedia ister; jsdom'da yok. vi.hoisted içe aktarmalardan önce çalışır.
+// settings.svelte.ts needs matchMedia when it loads; jsdom has none. vi.hoisted runs before the imports.
 vi.hoisted(() => {
   window.matchMedia ??= (media: string) =>
     ({ matches: false, media, addEventListener() {}, removeEventListener() {} }) as unknown as MediaQueryList;
@@ -22,7 +22,7 @@ function add(x: Partial<ExternalEdit> & Pick<ExternalEdit, "editId" | "name">): 
   });
 }
 
-const stopBtn = (name: string) => screen.getByRole("button", { name: `${name} izlemesini durdur` });
+const stopBtn = (name: string) => screen.getByRole("button", { name: `Stop watching ${name}` });
 
 afterEach(() => {
   externalEdits.splice(0);
@@ -31,36 +31,36 @@ afterEach(() => {
 });
 
 describe("ExternalEditList", () => {
-  it("bu bağlantıda açık dosya yoksa hiçbir şey çizilmez", () => {
-    add({ editId: "e", name: "baska.txt", connId: "c2" });
+  it("renders nothing when no file is open on this connection", () => {
+    add({ editId: "e", name: "other.txt", connId: "c2" });
     const { container } = render(ExternalEditList, { connId: "c1" });
     expect(container.querySelector("section")).toBeNull();
   });
 
-  it("dosyaları durumlarıyla gösterir", () => {
+  it("shows files with their status", () => {
     const savedAt = new Date(2026, 0, 2, 13, 4, 5).getTime();
     add({ editId: "1", name: "a.txt" });
     add({ editId: "2", name: "b.txt", status: "uploading" });
     add({ editId: "3", name: "c.txt", status: "uploaded", savedAt });
-    add({ editId: "4", name: "d.txt", status: "error", message: "bağlantı koptu" });
+    add({ editId: "4", name: "d.txt", status: "error", message: "connection lost" });
     add({ editId: "5", name: "e.txt", status: "error" });
-    add({ editId: "6", name: "baska.txt", connId: "c2" });
+    add({ editId: "6", name: "other.txt", connId: "c2" });
     render(ExternalEditList, { connId: "c1" });
 
-    const region = screen.getByRole("region", { name: "Harici editörde açık dosyalar" });
+    const region = screen.getByRole("region", { name: "Files open in external editor" });
     const rows = [...region.querySelectorAll("li")].map((li) => li.textContent?.replace(/\s+/g, " ").trim());
     expect(rows).toEqual([
-      "a.txt Açıldı Durdur",
-      "b.txt Yükleniyor… Durdur",
-      "c.txt Kaydedildi 13:04:05 Durdur",
-      "d.txt Hata: bağlantı koptu Durdur",
-      "e.txt Hata: bilinmiyor Durdur",
+      "a.txt Opened Stop",
+      "b.txt Uploading… Stop",
+      "c.txt Saved 1:04:05 PM Stop",
+      "d.txt Error: connection lost Stop",
+      "e.txt Error: unknown Stop",
     ]);
     expect(screen.getByText("a.txt").getAttribute("title")).toBe("/srv/a.txt");
     expectAccessibleNames(document.body);
   });
 
-  it("Durdur external_edit_stop çağırır ve öğeyi listeden kaldırır", async () => {
+  it("Stop calls external_edit_stop and removes the item from the list", async () => {
     const ipc = mockApi();
     add({ editId: "e1", name: "a.txt" });
     add({ editId: "e2", name: "b.txt" });
@@ -72,7 +72,7 @@ describe("ExternalEditList", () => {
     expect(screen.getByText("b.txt")).toBeTruthy();
   });
 
-  it("son öğe durdurulunca bölüm kaybolur", async () => {
+  it("the section disappears when the last item is stopped", async () => {
     mockApi();
     add({ editId: "e1", name: "a.txt" });
     render(ExternalEditList, { connId: "c1" });
@@ -81,10 +81,10 @@ describe("ExternalEditList", () => {
     expect(screen.queryByRole("region")).toBeNull();
   });
 
-  it("durdurma başarısızsa öğe kalır ve hata bildirilir", async () => {
+  it("if stopping fails the item stays and the error is reported", async () => {
     mockApi({
       external_edit_stop: () => {
-        throw "bulunamadı";
+        throw "not found";
       },
     });
     add({ editId: "e1", name: "a.txt" });
@@ -92,10 +92,10 @@ describe("ExternalEditList", () => {
     await fireEvent.click(stopBtn("a.txt"));
     await flush();
     expect(screen.getByText("a.txt")).toBeTruthy();
-    expect(toasts.map((t) => t.message)).toEqual(["Durdurulamadı: bulunamadı"]);
+    expect(toasts.map((t) => t.message)).toEqual(["Couldn't stop: not found"]);
   });
 
-  it("inceleme modalı: değişiklik yok ipucu, kopyala bildirimi, eşzamanlı kaydırma ve taslağı sil ipucu", async () => {
+  it("review modal: no-changes hint, copy toast, synced scrolling and discard draft tooltip", async () => {
     const writeText = vi.fn(async () => {});
     Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
     mockApi({
@@ -109,26 +109,26 @@ describe("ExternalEditList", () => {
     add({ editId: "r1", name: "cfg.ini", review: true, status: "draft" });
     render(ExternalEditList, { connId: "c1" });
 
-    // Taslağı sil düğmesinin ipucu normal izleme durdurma ipucundan farklıdır
-    const discardBtn = screen.getByRole("button", { name: "Taslağı sil cfg.ini" });
-    expect(discardBtn.getAttribute("title")).toBe("Sunucuya kaydetmeden yerel taslağı sil");
+    // The discard draft button's tooltip differs from the normal stop watching tooltip
+    const discardBtn = screen.getByRole("button", { name: "Discard draft cfg.ini" });
+    expect(discardBtn.getAttribute("title")).toBe("Discard local draft without saving to server");
 
-    await fireEvent.click(screen.getByRole("button", { name: "Değişiklikleri incele" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Review changes" }));
     await flush();
 
-    // Değişiklik yokken ipucu görünür ve kaydetme düğmesi devre dışıdır
-    expect(screen.getByText("Henüz değişiklik algılanmadı")).toBeTruthy();
-    expect((screen.getByRole("button", { name: "Sunucuya kaydet" }) as HTMLButtonElement).disabled).toBe(true);
+    // Without changes the hint shows and the save button is disabled
+    expect(screen.getByText("No changes detected yet")).toBeTruthy();
+    expect((screen.getByRole("button", { name: "Save to server" }) as HTMLButtonElement).disabled).toBe(true);
 
-    // Taslağı kopyala bildirimi gösterir
-    await fireEvent.click(screen.getByRole("button", { name: "Taslağı kopyala" }));
+    // Copy draft shows a toast
+    await fireEvent.click(screen.getByRole("button", { name: "Copy draft" }));
     await flush();
     expect(writeText).toHaveBeenCalledWith("line1\nline2");
-    expect(toasts.map((t) => t.message)).toEqual(["Kopyalandı"]);
+    expect(toasts.map((t) => t.message)).toEqual(["Copied"]);
 
-    // İki inceleme paneli arasında eşzamanlı kaydırma
-    const left = screen.getByRole("region", { name: "Sunucudaki sürüm" }).querySelector("div.overflow-auto") as HTMLElement;
-    const right = screen.getByRole("region", { name: "Yerel taslak" }).querySelector("div.overflow-auto") as HTMLElement;
+    // Synced scrolling between the two review panes
+    const left = screen.getByRole("region", { name: "Server version" }).querySelector("div.overflow-auto") as HTMLElement;
+    const right = screen.getByRole("region", { name: "Local draft" }).querySelector("div.overflow-auto") as HTMLElement;
     left.scrollTop = 120;
     left.scrollLeft = 24;
     await fireEvent.scroll(left);
@@ -136,87 +136,87 @@ describe("ExternalEditList", () => {
     expect(right.scrollLeft).toBe(24);
   });
 
-  describe("inceleme kaydetme", () => {
+  describe("saving a review", () => {
     const openReview = async () => {
       add({ editId: "r1", name: "cfg.ini", review: true, status: "draft" });
       render(ExternalEditList, { connId: "c1" });
-      await fireEvent.click(screen.getByRole("button", { name: "Değişiklikleri incele" }));
+      await fireEvent.click(screen.getByRole("button", { name: "Review changes" }));
       await flush();
     };
-    const saveBtn = () => screen.getByRole("button", { name: "Sunucuya kaydet" }) as HTMLButtonElement;
+    const saveBtn = () => screen.getByRole("button", { name: "Save to server" }) as HTMLButtonElement;
     const changed = { baseline: "a=1", remote: "a=1", draft: "a=2", issue: null };
 
-    it("başarılı kaydetme taslağı gönderir ve modalı kapatır", async () => {
+    it("a successful save sends the draft and closes the modal", async () => {
       const ipc = mockApi({ external_edit_preview: () => changed, external_edit_save_review: () => null });
       await openReview();
       expect(saveBtn().disabled).toBe(false);
       await fireEvent.click(saveBtn());
       await flush();
       expect(ipc.argsOf("external_edit_save_review")).toEqual([{ editId: "r1", draft: "a=2" }]);
-      expect(screen.queryByRole("button", { name: "Sunucuya kaydet" })).toBeNull();
+      expect(screen.queryByRole("button", { name: "Save to server" })).toBeNull();
     });
 
-    it("kaydetme hatasında önizleme yenilenir, hata gösterilir, modal açık kalır", async () => {
+    it("on a save error the preview refreshes, the error shows and the modal stays open", async () => {
       const ipc = mockApi({
         external_edit_preview: () => changed,
         external_edit_save_review: () => {
-          throw "izin reddedildi";
+          throw "permission denied";
         },
       });
       await openReview();
       await fireEvent.click(saveBtn());
       await flush();
       expect(ipc.argsOf("external_edit_preview")).toHaveLength(2);
-      expect(screen.getByRole("alert").textContent).toContain("izin reddedildi");
+      expect(screen.getByRole("alert").textContent).toContain("permission denied");
       expect(saveBtn().disabled).toBe(false);
     });
 
-    it("sunucudaki dosya değiştiyse çakışma uyarısı gösterilir ve kaydetme kapalıdır", async () => {
+    it("shows a conflict warning and disables saving if the server file changed", async () => {
       mockApi({ external_edit_preview: () => ({ ...changed, remote: "a=9" }) });
       await openReview();
-      expect(screen.getByRole("alert").textContent).toContain("Sunucudaki dosya değişti. Yerel taslak korundu.");
+      expect(screen.getByRole("alert").textContent).toContain("The server file changed. Your local draft is still available.");
       expect(saveBtn().disabled).toBe(true);
     });
 
-    it("önizleme yüklenemezse hata gösterilir, kaydetme kapalıdır", async () => {
+    it("shows an error and disables saving if the preview fails to load", async () => {
       mockApi({
         external_edit_preview: () => {
-          throw "bağlantı yok";
+          throw "no connection";
         },
       });
       await openReview();
-      expect(screen.getByRole("alert").textContent).toContain("bağlantı yok");
+      expect(screen.getByRole("alert").textContent).toContain("no connection");
       expect(saveBtn().disabled).toBe(true);
     });
 
-    it("pano yazılamazsa hata bildirilir", async () => {
+    it("reports an error if the clipboard cannot be written", async () => {
       const writeText = vi.fn(async () => {
-        throw "pano kilitli";
+        throw "clipboard locked";
       });
       Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
       mockApi({ external_edit_preview: () => changed });
       await openReview();
-      await fireEvent.click(screen.getByRole("button", { name: "Taslağı kopyala" }));
+      await fireEvent.click(screen.getByRole("button", { name: "Copy draft" }));
       await flush();
-      expect(toasts.map((t) => t.message)).toEqual(["pano kilitli"]);
+      expect(toasts.map((t) => t.message)).toEqual(["clipboard locked"]);
     });
   });
 
-  it("taslağı sil onay ister; iptalde durdurulmaz, onayda durdurulur", async () => {
+  it("discard draft asks for confirmation; stops only when confirmed", async () => {
     const ipc = mockApi();
     add({ editId: "r1", name: "cfg.ini", review: true, status: "draft" });
     render(ExternalEditList, { connId: "c1" });
-    await fireEvent.click(screen.getByRole("button", { name: "Taslağı sil cfg.ini" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Discard draft cfg.ini" }));
     await flush();
-    expect(screen.getByText("Yerel düzenleme kopyası silinsin mi?")).toBeTruthy();
-    await fireEvent.click(screen.getByRole("button", { name: "Vazgeç" }));
+    expect(screen.getByText("Discard the local editing copy?")).toBeTruthy();
+    await fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     await flush();
     expect(ipc.called("external_edit_stop")).toBe(false);
 
-    await fireEvent.click(screen.getByRole("button", { name: "Taslağı sil cfg.ini" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Discard draft cfg.ini" }));
     await flush();
-    // Onay modalındaki düğmenin adı yalnız "Taslağı sil"
-    await fireEvent.click(screen.getByRole("button", { name: "Taslağı sil" }));
+    // The button in the confirmation modal is named just "Discard draft"
+    await fireEvent.click(screen.getByRole("button", { name: "Discard draft" }));
     await flush();
     expect(ipc.argsOf("external_edit_stop")).toEqual([{ editId: "r1" }]);
   });

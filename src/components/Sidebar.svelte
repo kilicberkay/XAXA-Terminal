@@ -57,7 +57,7 @@
   let collapsed = $state<Record<string, boolean>>(loadCollapsed());
   let shellsOpen = $state(localStorage.getItem(SHELLS_KEY) !== "0");
   let snippetsOpen = $state(localStorage.getItem(SNIPPETS_KEY) !== "0");
-  /** Çoklu seçim; aralık seçiminin çapası son tıklanan satır düğmesi */
+  /** Multi-selection; the range anchor is the last clicked row button */
   let selectedIds = $state<string[]>([]);
   let anchor: HTMLElement | null = null;
   let width = $state(loadWidth());
@@ -164,19 +164,19 @@
   let removingGroup = $state<string | null>(null);
 
   const UNGROUPED = "";
-  /** Favoriler en üstte ayrı grup olarak da listelenir (profil kendi grubunda da kalır) */
+  /** Favorites are also listed as a separate group at the top (the profile stays in its own group too) */
   const FAVORITES = "\u0000favorites";
 
-  /** "/" iç içe grup ayırıcıdır ("Staging/DB"); veri modeli düz metin kalır */
+  /** "/" separates nested groups ("Staging/DB"); the data model stays plain text */
   const groupPath = (p: Profile): string =>
     (p.group ?? "")
       .split("/")
       .map((s) => s.trim())
       .filter(Boolean)
       .join("/");
-  /** Grubun kendisi ve tüm alt grupları */
+  /** The group itself and all its subgroups */
   const underGroup = (path: string, g: string): boolean => path === g || path.startsWith(`${g}/`);
-  /** Üst grupların yolları ("a/b/c" → "a", "a/b") */
+  /** Paths of the parent groups ("a/b/c" → "a", "a/b") */
   const ancestors = (path: string): string[] =>
     path.split("/").slice(0, -1).map((_, i, parts) => parts.slice(0, i + 1).join("/"));
   const cmpPath = (a: string, b: string): number => {
@@ -198,7 +198,7 @@
       if (q && !hay.includes(q)) continue;
       const g = groupPath(p) || UNGROUPED;
       map.set(g, [...(map.get(g) ?? []), p]);
-      // Doğrudan profili olmayan üst gruplar da başlık olarak görünür
+      // Parent groups without direct profiles also show as headers
       for (const a of ancestors(g)) if (!map.has(a)) map.set(a, []);
       if (p.favorite) favs.push(p);
     }
@@ -207,10 +207,10 @@
       const i = app.recent.indexOf(p.id);
       return i < 0 ? Infinity : i;
     };
-    // Son kullanılan: son kullanılanlar önde, kalanlar ada göre (Infinity - Infinity = NaN → ada göre)
+    // Recently used: recent ones first, the rest by name (Infinity - Infinity = NaN → by name)
     const order = sortBy === "recent" ? (a: Profile, b: Profile) => rank(a) - rank(b) || byName(a, b) : byName;
     for (const list of [...map.values(), favs]) list.sort(order);
-    // Alt gruplar üst grubun hemen altında; grupsuz profiller en sonda
+    // Subgroups right below their parent; ungrouped profiles last
     const paths = [...map.keys()].sort((a, b) => (a === UNGROUPED ? 1 : b === UNGROUPED ? -1 : cmpPath(a, b)));
     const sections = paths.map((path) => ({
       path,
@@ -224,7 +224,7 @@
     return favs.length && !q ? [{ path: FAVORITES, depth: 0, list: favs, total: favs.length }, ...sections] : sections;
   });
 
-  // Toplu işlemler yalnız görünen (aramaya uyan) seçili satırlara uygulanır: gizli profil yanlışlıkla silinmesin
+  // Bulk actions apply only to visible (search-matching) selected rows, so a hidden profile is not deleted by mistake
   const visibleIds = $derived(new Set(groups.flatMap((s) => s.list.map((p) => p.id))));
   const selectedProfiles = $derived(app.profiles.filter((p) => selectedIds.includes(p.id) && visibleIds.has(p.id)));
   const inGroup = (g: string) => app.profiles.filter((p) => underGroup(groupPath(p), g));
@@ -233,7 +233,7 @@
   function selectRow(e: MouseEvent | KeyboardEvent, row: HTMLElement): void {
     const id = row.dataset.id ?? "";
     if (e.shiftKey) {
-      // Aralık görünür sırayla; Favoriler'deki kopya satırlar bir kez sayılır
+      // The range follows visible order; duplicate rows in Favorites count once
       const rows = rowsOf(row);
       const b = rows.indexOf(row);
       const a = anchor && rows.includes(anchor) ? rows.indexOf(anchor) : b;
@@ -249,7 +249,7 @@
     anchor = row;
   }
 
-  /** Profillerin grubunu değiştirir (kasadaki parolaya dokunmaz); sırayla kaydedip listeyi bir kez yeniler */
+  /** Changes the profiles' group (leaves vault passwords alone); saves one by one, then refreshes the list once */
   async function setGroup(list: Profile[], group: string | ((p: Profile) => string), done?: string): Promise<void> {
     const target = (p: Profile) => (typeof group === "string" ? group : group(p)).trim() || null;
     const todo = list.filter((p) => (p.group?.trim() || null) !== target(p));
@@ -279,7 +279,7 @@
     if (!renaming?.to.trim()) return;
     const { from, to } = renaming;
     renaming = null;
-    // Alt gruplar da yeni öneke taşınır ("Staging/DB" → "Test/DB")
+    // Subgroups move to the new prefix too ("Staging/DB" → "Test/DB")
     void setGroup(inGroup(from), (p) => to.trim() + groupPath(p).slice(from.length), t("sidebar.groupRenamed", { name: to.trim() }));
   }
 
@@ -290,15 +290,15 @@
     void setGroup(inGroup(g), "", t("sidebar.groupRemoved", { name: g }));
   }
 
-  // ---- Sürükle-bırak: satırı (veya seçimi) grup başlığına bırakmak grubunu değiştirir ----
-  // HTML5 DnD kullanılmaz: Tauri'nin dosya bırakma desteği Windows'ta (WebView2) onu kapatır (bkz. FilePane)
+  // ---- Drag and drop: dropping a row (or the selection) on a group header changes its group ----
+  // No HTML5 DnD: Tauri's file drop support disables it on Windows (WebView2) (see FilePane)
   const DRAG_THRESHOLD = 4;
   let press: { x: number; y: number; pointer: number; id: string } | null = null;
   let drag = $state<{ x: number; y: number; list: Profile[] } | null>(null);
   let dropGroup = $state<string | null>(null);
   let suppressClick = false;
 
-  // jsdom'da elementFromPoint yok: olay hedefine düşülür
+  // jsdom has no elementFromPoint: fall back to the event target
   function groupAt(e: PointerEvent): string | null {
     const el = document.elementFromPoint
       ? document.elementFromPoint(e.clientX, e.clientY)
@@ -333,7 +333,7 @@
     const target = d ? groupAt(e) : null;
     endDrag();
     if (!d) return;
-    // Bırakmanın ardından gelen tıklama seçimi değiştirmesin
+    // The click that follows the drop must not change the selection
     suppressClick = true;
     setTimeout(() => (suppressClick = false));
     if (target !== null) void setGroup(d.list, target);
@@ -346,7 +346,7 @@
     endDrag();
   }
 
-  // ---- Seri port ----
+  // ---- Serial port ----
   const BAUDS = [1200, 2400, 4800, 9600, 19200, 38400, 57600, 115200, 230400, 460800, 921600];
   let serialOpen = $state(false);
   let serialPorts = $state<string[]>([]);
@@ -450,7 +450,7 @@
     menu = null;
   }
 
-  /** Kopya kaydedilmeden düzenleyicide açılır: kasadaki parola/TOTP kopyalanmaz, kullanıcı girebilsin */
+  /** The copy opens unsaved in the editor: the vault password/TOTP is not copied, so the user can enter it */
   function duplicate(p: Profile): void {
     const { id: _, hasSecret, hasTotp, ...rest } = p;
     app.editor = { profile: null, draft: { ...rest, name: t("sidebar.copyName", { name: p.name }).slice(0, 100) } };
@@ -461,13 +461,13 @@
     if (!deleting) return;
     const list = deleting;
     deleting = null;
-    // Parola/TOTP'yi backend profille birlikte siler; ayrıca silinmez (atlama sunucusu reddinde parola kaybolmasın).
-    // Toplu silmede atlama sunucusu, onu kullanan profillerden sonra silinir.
+    // The backend deletes the password/TOTP with the profile; not deleted separately (so a rejected jump host keeps its password).
+    // In bulk delete, a jump host is deleted after the profiles that use it.
     const order: Profile[] = [];
     let rest = list;
     while (rest.length) {
       const free = rest.filter((p) => !rest.some((o) => o.jumpProfileId === p.id));
-      // Döngü backend'de engellenir; yine de olursa kalanlar sırayla denenir
+      // The backend prevents cycles; if one happens anyway, the rest are tried in turn
       const next = free.length ? free : rest;
       order.push(...next);
       rest = rest.filter((p) => !next.includes(p));
@@ -484,7 +484,7 @@
       await loadProfiles();
     } catch (e) {
       toast(errorText(e), "error");
-      // Toplu silme yarıda kaldıysa silinenler listeden düşsün
+      // If a bulk delete stopped halfway, drop the deleted ones from the list
       if (list.length > 1) await loadProfiles();
     }
   }
@@ -498,7 +498,7 @@
 >
   <div class="flex h-10 shrink-0 items-center gap-0.5 border-b border-line pe-1.5 ps-3">
     <h2 class="eyebrow flex-1">{t("sidebar.sessions")}</h2>
-    <!-- Dar kenar çubuğunda yer kaplamasın diye iki kip arasında geçiş yapan tek düğme -->
+    <!-- A single button that toggles between the two modes, to save space in the narrow sidebar -->
     <button
       type="button"
       class="btn-icon"
@@ -578,7 +578,7 @@
       {@const showHeader = groups.length > 1 || group !== UNGROUPED}
       {@const isExpanded = searching || !collapsed[group]}
       {@const editable = group !== FAVORITES && group !== UNGROUPED}
-      <!-- Kapalı üst grubun alt grupları gizlenir -->
+      <!-- Subgroups of a collapsed parent group are hidden -->
       {#if searching || !ancestors(group).some((a) => collapsed[a])}
       {#if showHeader}
         <button
@@ -648,7 +648,7 @@
                     e.preventDefault();
                     openProfile(p, "ssh");
                   } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-                    // Satırlar arasında ok tuşlarıyla gezinme (her satırın düğmeleri Tab ile kalır); Shift seçimi genişletir
+                    // Arrow keys move between rows (each row's buttons stay on Tab); Shift extends the selection
                     e.preventDefault();
                     const rows = rowsOf(e.currentTarget);
                     const next = rows[rows.indexOf(e.currentTarget) + (e.key === "ArrowDown" ? 1 : -1)];
@@ -709,7 +709,7 @@
                   <span class="block truncate font-mono text-[11px] leading-4 text-muted" dir="ltr">{profileTarget(p)}</span>
                 </span>
               </button>
-              <!-- Arka plan satırın rengiyle aynı (yüzey + seçim/üzerine gelme tonu); sol kenar maskeyle solar -->
+              <!-- Background matches the row color (surface + selection/hover tint); the left edge fades with a mask -->
               <div
                 class="pointer-events-none absolute inset-y-0 inset-e-1 flex items-center ps-6 opacity-0 transition-opacity [mask-image:linear-gradient(to_left,#000_calc(100%-1.5rem),transparent)] group-focus-within:pointer-events-auto group-focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100 rtl:[mask-image:linear-gradient(to_right,#000_calc(100%-1.5rem),transparent)] {selected
                   ? 'bg-[linear-gradient(var(--accent-soft),var(--accent-soft)),linear-gradient(var(--surface),var(--surface))]'

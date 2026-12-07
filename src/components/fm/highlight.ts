@@ -1,5 +1,5 @@
-// Metin düzenleyici için küçük sözdizimi vurgulayıcı (bağımlılık yok). Çıktı her zaman HTML kaçışlıdır.
-// shortcut: satır tabanlı düzenli ifadeler; çok satırlı dizgi/yorum (ör. YAML blok, heredoc) renklenmez. Gerekirse gerçek ayrıştırıcıya geçilir.
+// Small syntax highlighter for the text editor (no dependencies). Output is always HTML-escaped.
+// shortcut: line-based regexes; multi-line strings/comments (e.g. YAML blocks, heredocs) are not colored. Switch to a real parser if needed.
 
 export type Lang = "json" | "yaml" | "shell" | "ini";
 
@@ -16,7 +16,7 @@ type Kind = keyof typeof CLASS;
 const STR = String.raw`"(?:[^"\\\n]|\\.)*"|'[^'\n]*'`;
 const NUM = String.raw`\b-?\d+(?:\.\d+)?\b`;
 
-/** Sıra önemli: ilk eşleşen kural kazanır */
+/** Order matters: the first matching rule wins */
 const RULES: Record<Lang, [Kind, string][]> = {
   json: [
     ["key", String.raw`"(?:[^"\\\n]|\\.)*"(?=\s*:)`],
@@ -53,7 +53,7 @@ const COMPILED = Object.fromEntries(
 
 const escapeHtml = (s: string): string => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
-/** Dosya adına göre dil; tanınmıyorsa null (vurgulama yapılmaz) */
+/** Language by file name; null if unknown (no highlighting) */
 export function languageOf(path: string): Lang | null {
   const name = path.split("/").pop()?.toLowerCase() ?? "";
   if (/\.(json|jsonc)$/.test(name)) return "json";
@@ -87,7 +87,7 @@ export function highlight(text: string, lang: Lang): string {
   return parts.join("");
 }
 
-/** Satır tabanlı önbellekli vurgulama: büyük dosyalarda tek satır düzenlemesinde %99 önbellek isabeti sağlar. */
+/** Line-based cached highlighting: a single-line edit in a large file gets a 99% cache hit rate. */
 export function highlightLines(text: string, lang: Lang, cache: Map<string, string>): string {
   if (cache.size > 20_000) cache.clear();
   const lines = text.split("\n");

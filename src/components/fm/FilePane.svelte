@@ -1,8 +1,8 @@
 <script lang="ts" module>
   const HIDDEN_KEY = "xaxa.fm.showHidden";
-  /** Pointer ile sürükleme vurgusu: paneller arasında paylaşılır (hedef panel kimliği ve klasör) */
+  /** Pointer drag highlight: shared between panes (target pane id and folder) */
   const dnd = $state<{ over: string | null; overDir: string | null }>({ over: null, overDir: null });
-  /** Gizli dosya görünürlüğü: çift panelde tüm FilePane örnekleri arasında paylaşılır */
+  /** Hidden file visibility: shared by all FilePane instances in the dual view */
   const prefs = $state({ showHidden: localStorage.getItem(HIDDEN_KEY) === "1" });
 </script>
 
@@ -45,24 +45,24 @@
     side: Side;
     connId: string;
     protocol?: "sftp" | "ftp";
-    /** dar yan panel: yalnızca ad + boyut */
+    /** narrow side panel: name + size only */
     compact?: boolean;
     path?: string;
-    /** Açılışta (yeniden bağlanınca) bu klasöre dön; açılamazsa ana dizin */
+    /** On open (after reconnect) return to this folder; the home folder if it cannot be opened */
     initialPath?: string;
-    /** Seçimi diğer tarafa gönder (uzak: İndir, yerel: Yükle) */
+    /** Send the selection to the other side (remote: Download, local: Upload) */
     ontransfer?: (entries: FileEntry[], held?: boolean) => void;
     onentries?: (entries: FileEntry[]) => void;
     onnavigate?: (path: string) => void;
     onselect?: (count: number) => void;
     compared?: Map<string, "only" | "different" | "newer" | "older">;
-    /** Yerel dosya/klasör seçip bu (uzak) dizine yükle */
+    /** Pick a local file/folder and upload it to this (remote) folder */
     onupload?: (directory: boolean) => void;
     ondesktop?: (entries: FileEntry[]) => void;
     ondesktopdrag?: (entries: FileEntry[], signal: AbortSignal) => void;
-    /** Diğer panelden sürükle-bırak */
+    /** Drag and drop from the other pane */
     ondropfrom?: (from: Side) => void;
-    /** Uzak: terminalde bu dizine geç */
+    /** Remote: cd to this folder in the terminal */
     oncd?: ((path: string) => void) | null;
   } = $props();
 
@@ -229,7 +229,7 @@
     }
   });
 
-  // connId değişince (yeniden bağlanma) baştan yükle; açılış yolu yalnızca ilk yüklemede denenir
+  // Reload from scratch when connId changes (reconnect); the initial path is tried only on the first load
   let startPath = untrack(() => initialPath);
   $effect(() => {
     void connId;
@@ -249,7 +249,7 @@
     loading = true;
     try {
       const home = isFtp ? await api.ftpHome(connId) : remote ? await api.sftpHome(connId) : await api.fsHome();
-      // Bu arada başka bir gezinme (ör. terminali izleme) başladıysa onu ezme
+      // Do not override another navigation started meanwhile (e.g. following the terminal)
       if (seq !== reqSeq) return;
       await navigate(home, { initial: true });
     } catch (e) {
@@ -260,7 +260,7 @@
     }
   }
 
-  /** false: listelenemedi (sembolik bağ ise dosya olarak ele alınır) */
+  /** false: could not list (a symlink is then treated as a file) */
   async function navigate(p: string, opts: { focus?: string; initial?: boolean; quiet?: boolean; mirrored?: boolean } = {}): Promise<boolean> {
     const seq = ++reqSeq;
     loading = true;
@@ -289,7 +289,7 @@
       if (seq !== reqSeq) return false;
       if (opts.quiet) return false;
       const msg = errorText(e);
-      // İlk yükleme / yenileme hatası veya henüz hiç klasör yüklenmediyse panelde gösterilir
+      // Shown in the pane on a first load / refresh error, or if no folder has loaded yet
       if (opts.initial || p === path || path === "") error = msg;
       toast(`${p}: ${msg}`, "error");
       pathInput = path;
@@ -333,7 +333,7 @@
     }
   }
 
-  // --- Görsel önizleme (uzak) ---
+  // --- Image preview (remote) ---
   const IMAGE_MIME: Record<string, string> = {
     png: "image/png",
     jpg: "image/jpeg",
@@ -356,7 +356,7 @@
     preview = { name: e.name, path: e.path, url: null };
     try {
       const b64 = await api.sftpReadBytes(connId, e.path);
-      // SVG <img> içinde betik çalıştırmaz; veri URL'si yalnızca bu önizlemede kullanılır
+      // SVG in <img> runs no scripts; the data URL is used only in this preview
       if (seq === previewSeq && preview?.path === e.path) preview.url = `data:${mime};base64,${b64}`;
     } catch (err) {
       if (seq === previewSeq) {
@@ -366,7 +366,7 @@
     }
   }
 
-  // --- Uzak arama ---
+  // --- Remote search ---
   let findOpen = $state(false);
   let findQuery = $state("");
   let findBusy = $state(false);
@@ -392,7 +392,7 @@
     if (dir !== null) void navigate(dir, { focus: p.split("/").pop() });
   }
 
-  // --- Uzak arşivleme ---
+  // --- Remote archiving ---
   const ARCHIVE_RE = /\.(zip|tar|tar\.gz|tgz|tar\.bz2|tbz2|tar\.xz|txz)$/i;
   let extractTarget = $state<FileEntry | null>(null);
   let extractBaseDir = "";
@@ -401,7 +401,7 @@
     const base = sel.length === 1 ? sel[0].name : (path.replace(/\/+$/, "").split("/").pop() || "archive");
     const taken = new Set(entries.map((x) => x.name));
     let name = `${base}.tar.gz`;
-    for (let i = 1; taken.has(name); i++) name = `${base}-${i}.tar.gz`; // var olan dosyanın üzerine yazılmasın
+    for (let i = 1; taken.has(name); i++) name = `${base}-${i}.tar.gz`; // do not overwrite an existing file
     toast(t("fm.compressing", { name }));
     try {
       await api.sshRemoteArchive(connId, path, sel.map((x) => x.name), name);
@@ -412,7 +412,7 @@
     }
   }
 
-  /** Arşiv adından türetilmiş, bu klasörde olmayan alt klasör adı (çıkarma hiçbir dosyanın üzerine yazmasın) */
+  /** Subfolder name derived from the archive name and not present in this folder (extraction must not overwrite any file) */
   const extractDir = $derived.by(() => {
     if (!extractTarget) return "";
     const base = extractTarget.name.replace(ARCHIVE_RE, "") || "archive";
@@ -440,7 +440,7 @@
     }
   }
 
-  // --- Seçim ---
+  // --- Selection ---
   function selectOnly(i: number) {
     selected.clear();
     if (view[i]) selected.add(view[i].path);
@@ -449,7 +449,7 @@
   }
 
   function selectRange(i: number) {
-    // Süzgeç listeyi daraltmış olabilir: görünmeyen çapa yok sayılır
+    // The filter may have narrowed the list: an invisible anchor is ignored
     if (anchor < 0 || anchor >= view.length) anchor = i;
     selected.clear();
     for (let k = Math.min(anchor, i); k <= Math.max(anchor, i); k++) selected.add(view[k].path);
@@ -462,7 +462,7 @@
 
   function scrollTo(i: number) {
     if (virtualized && scrollEl) {
-      // Satır konumu yapışkan başlık ve hata satırı payıyla hesaplanır; satır başlığın altında kalmasın
+      // Row position accounts for the sticky header and error row so the row is not hidden under the header
       const headH = table?.tHead?.offsetHeight ?? 0;
       const first = document.getElementById(`${uid}-r${winStart}`);
       const base = first
@@ -481,7 +481,7 @@
   function onRowClick(e: MouseEvent, i: number) {
     if (suppressClick) return;
     clearTimeout(renameTimer);
-    // Tek seçili öğenin adına yavaş ikinci tıklama (çift tıklama değilse) yeniden adlandırır
+    // A slow second click on the name of the single selected item (not a double-click) renames it
     const en = view[i];
     if (!e.shiftKey && !e.ctrlKey && !e.metaKey && e.detail === 1 && cursor === i && selection.length === 1 && selected.has(en.path)
       && e.target instanceof Element && e.target.closest("[data-name]")) {
@@ -585,7 +585,7 @@
     }
   }
 
-  // --- Bağlam menüsü ---
+  // --- Context menu ---
   function openMenuAtCursor() {
     const row = document.getElementById(`${uid}-r${cursor}`);
     const r = (row ?? table)?.getBoundingClientRect();
@@ -651,7 +651,7 @@
           },
         });
       if (sel.length) {
-        // FTP'de izin yalnız Unix biçimli listede (izinler okunabiliyorsa) sunulur; SITE CHMOD yoksa sunucu hatası anlaşılır gösterilir
+        // On FTP, permissions are offered only for Unix-style listings (when readable); without SITE CHMOD the server error is shown clearly
         const chmod = isSftp || sel.every((e) => e.perms !== null);
         if (chmod) items.push({ label: t("fmMenu.permissions"), icon: "lock", sep: true, run: () => openChmod(sel) });
         items.push({ label: t("fmMenu.delete"), icon: "trash", sep: !chmod, danger: true, run: () => askDelete(sel) });
@@ -692,7 +692,7 @@
     }
   }
 
-  // --- Uzak işlemler: klasör/dosya oluştur / yeniden adlandır ---
+  // --- Remote actions: create folder/file / rename ---
   let prompt = $state<{ mode: "mkdir" | "mkfile" | "move"; baseDir: string; value: string; error: string | null }>({
     mode: "mkdir",
     baseDir: "",
@@ -715,13 +715,13 @@
     if (!name) return t("fm.nameEmpty");
     if (name.includes("/")) return t("fm.nameSlash");
     if (name === "." || name === "..") return t("fm.nameInvalid");
-    // Windows'ta "\" yol ayıracıdır: ad alt klasöre kaçmasın
+    // On Windows "\" is a path separator: the name must not escape into a subfolder
     if (!remote && isWinPath(baseDir) && name.includes("\\")) return t("fm.nameInvalid");
     if (name !== current && entries.some((e) => e.name === name)) return t("fm.nameExists");
     return null;
   }
 
-  // --- Satır içi yeniden adlandırma (F2 / seçili ada yavaş ikinci tıklama) ---
+  // --- Inline rename (F2 / slow second click on the selected name) ---
   let renaming = $state<{ entry: FileEntry; value: string } | null>(null);
   let renameTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -734,7 +734,7 @@
   }
 
   function renameInput(el: HTMLInputElement) {
-    // Bağlam menüsü kapanırken tabloya odak verir: odak bir kare sonra alınır
+    // The context menu focuses the table as it closes: take focus one frame later
     requestAnimationFrame(() => {
       el.focus();
       const dot = renaming?.entry.kind === "dir" ? -1 : el.value.lastIndexOf(".");
@@ -747,7 +747,7 @@
     table?.focus();
   }
 
-  /** keep: geçersiz adda kutu açık kalır (Enter); odak kaybında vazgeçilir */
+  /** keep: with an invalid name the box stays open (Enter); losing focus cancels */
   async function commitRename(keep: boolean) {
     const r = renaming;
     if (!r) return;
@@ -773,11 +773,11 @@
     }
   }
 
-  // --- Kes / kopyala / yapıştır (aynı panel) ---
+  // --- Cut / copy / paste (same pane) ---
   let clip = $state<{ op: "cut" | "copy"; items: FileEntry[]; dir: string } | null>(null);
   const cutPaths = $derived(new Set(clip?.op === "cut" ? clip.items.map((en) => en.path) : []));
 
-  /** Hedef klasörde boş ad: "ad (1).uzantı" (kopya kendi klasörüne yapıştırılınca da) */
+  /** A free name in the target folder: "name (1).ext" (also when pasting a copy into its own folder) */
   function freeName(name: string, isDir: boolean, taken: Set<string>): string {
     const dot = isDir ? -1 : name.lastIndexOf(".");
     const [stem, ext] = dot > 0 ? [name.slice(0, dot), name.slice(dot)] : [name, ""];
@@ -803,7 +803,7 @@
       taken.add(name);
       const to = joinPath(dir, name);
       if (remote) {
-        // Sunucu içi kopya aktarım kuyruğundan geçer (ilerleme ve iptal orada)
+        // A server-side copy goes through the transfer queue (progress and cancel live there)
         enqueue({ connId, dstConnId: connId, direction: "remote", from: it.path, to, name }, () => {
           if (!destroyed && path === dir) refresh();
         });
@@ -865,10 +865,10 @@
     requestAnimationFrame(() => el.select());
   }
 
-  // --- Silme ---
+  // --- Delete ---
   let deleteTargets = $state<FileEntry[]>([]);
   let deleteOpen = $state(false);
-  /** Yerelde varsayılan Geri Dönüşüm Kutusu'dur; Shift+Delete ve taşınamayanlar kalıcı silinir (uzak hep kalıcı) */
+  /** Locally the default is the Recycle Bin; Shift+Delete and items that cannot be moved are deleted permanently (remote is always permanent) */
   let deletePermanent = $state(true);
   let trashFailed = $state(false);
   let deletingCount = $state(0);
@@ -893,7 +893,7 @@
         await api.fsTrash(targets.map((en) => en.path));
       } catch (err) {
         toast(errorText(err), "error");
-        // Taşınamayan öğe yerinde kalır; kalıcı silme yalnızca ayrıca onaylanırsa yapılır
+        // An item that cannot be moved stays in place; permanent delete happens only after a separate confirmation
         const left = await api.fsList(targetDir).then((l) => new Set(l.map((en) => en.path)), () => null);
         const failed = targets.filter((en) => !left || left.has(en.path));
         if (failed.length && !destroyed) {
@@ -909,7 +909,7 @@
     }
     for (const en of targets) {
       try {
-        // Sembolik bağ özyinelemeli silinmez: yalnızca bağ kaldırılır
+        // A symlink is not deleted recursively: only the link is removed
         if (isFtp) await api.ftpRemove(connId, en.path, en.kind === "dir");
         else if (remote) await api.sftpRemove(connId, en.path, en.kind === "dir");
         else await api.fsRemove(en.path, en.kind === "dir");
@@ -922,7 +922,7 @@
     if (!destroyed && path === targetDir) refresh();
   }
 
-  // --- İzinler / düzenleyici ---
+  // --- Permissions / editor ---
   let chmodTargets = $state<FileEntry[]>([]);
   let chmodOpen = $state(false);
   function openChmod(sel: FileEntry[]) {
@@ -939,10 +939,10 @@
     editOpen = true;
   }
 
-  // --- Sürükle-bırak (pointer olaylarıyla) ---
-  // HTML5 DnD kullanılmaz: Tauri'nin dosya bırakma desteği Windows'ta (WebView2) onu kapatır.
-  // Diğer panele bırakma: hedef panele "fmdrop" olayı gönderilir, o da kendi ondropfrom'unu çağırır.
-  // Aynı panelde (uzak) bir klasöre bırakma: seçim o klasöre taşınır.
+  // --- Drag and drop (with pointer events) ---
+  // No HTML5 DnD: Tauri's file drop support disables it on Windows (WebView2).
+  // Dropping on the other pane: an "fmdrop" event is sent to the target pane, which calls its own ondropfrom.
+  // Dropping on a folder in the same (remote) pane: the selection moves into that folder.
   const DRAG_THRESHOLD = 4;
   const DESKTOP_EDGE = 40;
   let press: { x: number; y: number; i: number; pointer: number; row: HTMLElement } | null = null;
@@ -950,7 +950,7 @@
   let drag = $state<{ x: number; y: number; items: FileEntry[] } | null>(null);
   let suppressClick = false;
 
-  /** Klasör, taşınan öğelerden biri ya da onun alt klasörü değilse */
+  /** If the folder is not one of the moved items or a subfolder of one */
   const canMoveInto = (items: FileEntry[], dir: string) => {
     const sep = !remote && isWinPath(dir) ? "\\" : "/";
     return !items.some((it) => dir === it.path || dir.startsWith(it.path.replace(/[\\/]+$/, "") + sep));
@@ -962,7 +962,7 @@
     }
   }
 
-  // Dokunmatikte olay hep basılan öğeye gider: konumdan bulunur (jsdom'da elementFromPoint yok)
+  // On touch the event always goes to the pressed element: find it by position (jsdom has no elementFromPoint)
   const hit = (e: PointerEvent): Element | null =>
     document.elementFromPoint
       ? document.elementFromPoint(e.clientX, e.clientY)
@@ -992,7 +992,7 @@
     dnd.over = dnd.overDir = null;
   }
 
-  // Görünür yükseklik yalnız kaydırmada değil boyut değişiminde de güncellenir (uzun bölmede boş alt kısım kalmasın)
+  // The visible height updates on resize, not just on scroll (so a tall pane has no empty bottom)
   $effect(() => {
     const el = scrollEl;
     if (!el || typeof ResizeObserver === "undefined") return;
@@ -1042,7 +1042,7 @@
     const target = d ? dropTarget(hit(e), d.items) : null;
     endDrag();
     if (!d) return;
-    // Bırakmanın ardından gelen tıklama seçimi tek öğeye indirmesin
+    // The click that follows the drop must not reduce the selection to one item
     suppressClick = true;
     setTimeout(() => (suppressClick = false));
     if (target?.dir) void moveInto(d.items, target.dir);
@@ -1072,7 +1072,7 @@
     };
   }
 
-  /** Öğeleri klasöre taşır; hedefte aynı adlı öğe varsa o öğe atlanır (üzerine yazılmaz) */
+  /** Moves items into a folder; an item whose name already exists in the target is skipped (not overwritten) */
   async function moveInto(items: FileEntry[], dir: string) {
     if (!canMoveInto(items, dir)) return toast(t("dnd.moveIntoSelf"), "error");
     let names: Set<string>;
@@ -1149,7 +1149,7 @@
   data-fm-accept={ondropfrom ? "1" : "0"}
   {@attach paneAttachment}
 >
-  <!-- Yol çubuğu -->
+  <!-- Path bar -->
   <div class="flex h-9 shrink-0 items-center gap-2 border-b border-line px-2">
     {#if !compact}
       <span class="eyebrow shrink-0">{t(remote ? "fm.remote" : "fm.local")}</span>
@@ -1215,7 +1215,7 @@
     />
   </div>
 
-  <!-- Araç çubuğu + süzgeç (dar panelde süzgeç alt satıra iner) -->
+  <!-- Toolbar + filter (in a narrow pane the filter wraps to the next line) -->
   <div class="flex shrink-0 flex-wrap items-center gap-0.5 border-b border-line px-1.5 py-1">
     <button type="button" class="btn-icon" aria-label={t("fm.up")} title={t("fm.upTitle")} disabled={up === null} onclick={goUp}>
       <Icon name="arrow-up" />
@@ -1314,7 +1314,7 @@
     </div>
   </div>
 
-  <!-- Liste -->
+  <!-- List -->
   <div
     bind:this={scrollEl}
     class="min-h-0 flex-1 overflow-auto scroll-pt-7"
@@ -1476,7 +1476,7 @@
   </div>
 {/if}
 
-<!-- Oluştur / yeniden adlandır / sil yerel bölmede de kullanılır -->
+<!-- Create / rename / delete are used in the local pane too -->
 <Modal
     bind:open={promptOpen}
     title={prompt.mode === "mkdir" ? t("fm.newFolder") : prompt.mode === "mkfile" ? t("fm.newFile") : t("dnd.moveTitle")}

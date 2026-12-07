@@ -23,7 +23,7 @@
       osc.start();
       osc.stop(bellAudioCtx.currentTime + 0.08);
     } catch {
-      // ses bağlamı engellenirse yoksay
+      // ignore if the audio context is blocked
     }
   }
 </script>
@@ -71,7 +71,7 @@
   } from "../lib/app.svelte";
   import { settings, ui, zoomFont, type TerminalScheme } from "../lib/settings.svelte";
   import { parseOsc7 } from "../lib/shell";
-  // tr: terminal kurulumunda yerel `t` değişkeni xterm örneğidir; çeviri oradan tr ile çağrılır
+  // tr: in terminal setup the local `t` is the xterm instance, so translation is called as tr there
   import { isRtl, t, t as tr } from "../lib/i18n.svelte";
   import { errorText, toast } from "../lib/toast.svelte";
   import ContextMenu, { type MenuItem } from "./ContextMenu.svelte";
@@ -81,7 +81,7 @@
 
   let { tab, pane }: { tab: Tab; pane: Pane } = $props();
 
-  /** Akış denetimi onay adımı; arka uç sınırı (term.rs FLOW_HIGH, 4 MiB) bunun çok üstünde */
+  /** Flow control ack step; the backend limit (term.rs FLOW_HIGH, 4 MiB) is far above this */
   const ACK_STEP = 128 * 1024;
   const BASE_FONT = '"Geist Mono Variable", ui-monospace, monospace';
   function xtermFont(): string {
@@ -90,7 +90,7 @@
     const fam = /\s/.test(custom) && !/["',]/.test(custom) ? `"${custom}"` : custom;
     return `${fam}, ${BASE_FONT}`;
   }
-  // Terminal yüzeyi uygulama temasını izler: her tema için okunaklı 16 renk
+  // The terminal surface follows the app theme: 16 readable colors per theme
   const DARK: ITheme = {
     foreground: "#e4e4e7",
     black: "#27272a",
@@ -237,7 +237,7 @@
     if (settings.terminalScheme !== "default") {
       return { ...SCHEMES[settings.terminalScheme] };
     }
-    // Bölme hep koyu (.dark): zemin bölmenin kendi kapsamından okunur
+    // The pane is always dark (.dark): the background is read from the pane's own scope
     const bg = (root && getComputedStyle(root).getPropertyValue("--term-bg").trim()) || "#09090b";
     return { ...DARK, background: bg, cursorAccent: bg };
   }
@@ -253,19 +253,19 @@
   let sent = { cols: 0, rows: 0 };
   let exitShown = false;
   let disposed = false;
-  /** Bu bileşenin açtığı terminal (bölme sıfırlanınca pane.termId önce null olur) */
+  /** The terminal this component opened (pane.termId becomes null first when the pane resets) */
   let openedId: string | null = null;
-  /** Kabuğu açılmış pane.key; key artınca aynı xterm'de yeni kabuk açılır (geçmiş korunur) */
+  /** pane.key whose shell is open; when key increments a new shell opens in the same xterm (history kept) */
   let openedKey: number | null = null;
-  /** Kabuk açılış sırası: eski kabuğun geç gelen çıktısı yeni oturuma karışmasın */
+  /** Shell open sequence: late output from the old shell must not leak into the new session */
   let gen = 0;
-  // Linux'ta (WebKitGTK) orta tık birincil seçimi zaten yerel paste olayıyla yapıştırır
+  // On Linux (WebKitGTK) middle click already pastes the primary selection via a native paste event
   const isLinux = typeof navigator !== "undefined" && /Linux/i.test(navigator.userAgent) && !/Android/i.test(navigator.userAgent);
 
   const multi = $derived(app.multiExec && pane.joined);
   const focused = $derived(tab.focusedPane === pane.id);
   const status = $derived(tabStatus(tab));
-  /** Bölme sekmenin kaynağını (kabuk, bağlantı, seri port) kullanıyor; kendi kaynağı varsa sekmenin bağlantı durumu ilgilendirmez */
+  /** The pane uses the tab's source (shell, connection, serial port); with its own source the tab's connection state does not matter */
   const ownSource = $derived(pane.source ?? null);
   const isSsh = $derived(ownSource ? ownSource.kind === "ssh" : tab.kind === "ssh");
   const lost = $derived(
@@ -273,9 +273,9 @@
       ? ownSource.kind === "ssh" && app.connections[ownSource.connId]?.status !== "connected"
       : tab.kind === "ssh" && status === "closed",
   );
-  // Kendi kaynağı olan bölmede başlık hep görünür: sekme adı başka bir kabuğu/sunucuyu gösterebilir
+  // A pane with its own source always shows its header: the tab name may refer to another shell/server
   const header = $derived(tab.panes.length > 1 || app.multiExec || pane.logging || !!pane.source);
-  /** Bağlantı kuruluyor/yeniden deneniyor değil; oturum bitti veya bağlantı koptu: Enter/R yeniden başlatır */
+  /** Not connecting/retrying; the session ended or the connection dropped: Enter/R restarts */
   const ended = $derived(
     !pane.connecting &&
       !(tab.reconnect && !ownSource) &&
@@ -289,8 +289,8 @@
     term?.focus();
   }
 
-  // ---- Arama ----
-  // Dekorasyon renkleri #RRGGBB olmalı: birincil renk koyu terminal zemini üzerine önceden karıştırıldı
+  // ---- Search ----
+  // Decoration colors must be #RRGGBB: the primary color is pre-blended over the dark terminal background
   const DECORATIONS: ISearchOptions["decorations"] = {
     matchBackground: "#5b273b",
     matchOverviewRuler: "#f74a87",
@@ -332,14 +332,14 @@
       if (dir === 1) search.findNext(query, opts);
       else search.findPrevious(query, opts);
     } catch {
-      // Geçersiz düzenli ifade
+      // Invalid regex
       invalid = true;
       results = null;
       search.clearDecorations();
     }
   }
 
-  // Eklenti seçenek değişikliğini algılamıyor (lastSearchOptions karşılaştırmadan önce yazılıyor): önbellek temizlenir
+  // The addon does not detect option changes (lastSearchOptions is written before comparing): clear the cache
   function refind(): void {
     search?.clearDecorations();
     find(1, true);
@@ -364,14 +364,14 @@
     term?.focus();
   }
 
-  // Araç çubuğundaki arama düğmesi
+  // The search button in the toolbar
   $effect(() => {
     if (pane.searchSeq === seenSearchSeq) return;
     seenSearchSeq = pane.searchSeq;
     void showSearch();
   });
 
-  // ---- Yeniden bağlanma geri sayımı ----
+  // ---- Reconnect countdown ----
   let now = $state(Date.now());
   $effect(() => {
     if (!tab.reconnect) return;
@@ -388,7 +388,7 @@
     try {
       fit.fit();
     } catch {
-      return; // yeniden oluşturma sırasında ölçüm alınamazsa bir sonraki boyutlandırmayı bekle
+      return; // if it cannot be measured during re-creation, wait for the next resize
     }
     if (pane.termId && (term.cols !== sent.cols || term.rows !== sent.rows)) {
       sent = { cols: term.cols, rows: term.rows };
@@ -477,15 +477,15 @@
     term?.focus();
   }
 
-  /** Çok satırlı metin onaya alınırsa true döner */
+  /** Returns true if multi-line text was sent for confirmation */
   function holdMultiline(text: string): boolean {
-    // Bracketed paste açıksa (bash 5.1+, fish, zsh, vim, Claude Code…) program metni tek parça alır, satırlar komut olarak çalışmaz
+    // With bracketed paste on (bash 5.1+, fish, zsh, vim, Claude Code…) the program gets the text as one block, lines do not run as commands
     if (!settings.confirmMultilinePaste || term?.modes.bracketedPasteMode || !/\r?\n/.test(text)) return false;
     pendingPaste = text;
     return true;
   }
 
-  // Shift+Insert, orta tık ve menüden yapıştırma xterm'in textarea'sına yerel paste olayı olarak gelir
+  // Shift+Insert, middle click and menu paste reach xterm's textarea as a native paste event
   function onNativePaste(e: ClipboardEvent): void {
     if (!holdMultiline(e.clipboardData?.getData("text/plain") ?? "")) return;
     e.preventDefault();
@@ -507,7 +507,7 @@
     }
   }
 
-  // ---- Sağ tık menüsü ----
+  // ---- Context menu ----
   let menu = $state<{ x: number; y: number; items: MenuItem[] } | null>(null);
 
   function openMenu(x: number, y: number): void {
@@ -529,7 +529,7 @@
       items.push({
         label: t("terminal.openInPane"),
         icon: "terminal",
-        // Menü kapanınca aynı yerde başlatıcı açılır
+        // When the menu closes, the launcher opens in the same place
         run: () => (menu = { x, y, items: launchItems((target) => void openInPane(tab, pane, target)) }),
       });
     if (tab.panes.length > 1)
@@ -556,7 +556,7 @@
     });
 
     (async () => {
-      // Ölçüm doğru olsun diye font yüklenmeden terminal açılmaz
+      // The terminal does not open before the font loads, so measurements are right
       const font = xtermFont();
       await document.fonts.load(`${settings.fontSize}px ${font}`).catch(() => {});
       await document.fonts.ready;
@@ -572,21 +572,21 @@
         screenReaderMode: settings.screenReaderMode,
         macOptionIsMeta: settings.macOptionIsMeta,
         theme: xtermTheme(),
-        // Arama dekorasyonları (eşleşme vurgusu ve sayacı) önerilen API'yi kullanır
+        // Search decorations (match highlight and counter) use the proposed API
         allowProposedApi: true,
       });
       try {
         tTerm.loadAddon(new Unicode11Addon());
         if (tTerm.unicode) tTerm.unicode.activeVersion = "11";
       } catch {
-        // test stub veya desteklenmeyen ortamda sessizce geç
+        // skip silently in a test stub or unsupported environment
       }
       const t = tTerm;
       fit = new FitAddon();
       t.loadAddon(fit);
       search = new SearchAddon();
       t.loadAddon(search);
-      // Bağlantılar Ctrl/Cmd+tıkla açılır: düz tıklama seçim ve fare destekli programlara kalır
+      // Links open with Ctrl/Cmd+click: a plain click is left for selection and mouse-aware programs
       t.loadAddon(
         new WebLinksAddon((ev, uri) => {
           if (!ev.ctrlKey && !ev.metaKey) return;
@@ -612,7 +612,7 @@
           restart();
           return false;
         }
-        // Windows alışkanlığı: seçim varsa Ctrl+C kopyalar (yoksa ^C kabuğa gider), Ctrl+V yapıştırır
+        // Windows habit: Ctrl+C copies if there is a selection (otherwise ^C goes to the shell), Ctrl+V pastes
         const plainCtrl = e.ctrlKey && !e.shiftKey && !e.altKey && !e.metaKey;
         if (settings.ctrlCopyPaste && plainCtrl && (e.code === "KeyV" || (e.code === "KeyC" && t.hasSelection()))) {
           if (e.code === "KeyV") void paste();
@@ -632,11 +632,11 @@
         } else if (e.code === "KeyV") void paste();
         else if (e.code === "KeyF") openSearch(pane);
         else return true;
-        e.preventDefault(); // tarayıcının kendi yapıştırması ikinci kez yazmasın
+        e.preventDefault(); // keep the browser's own paste from typing it a second time
         return false;
       });
-      // xterm'in genel onData olayı hem kullanıcı girdisini hem terminal yanıtını taşır.
-      // Kilitli sürüm, kullanıcı girdisini hemen öncesinde onUserInput ile işaretler.
+      // xterm's generic onData event carries both user input and terminal replies.
+      // The pinned version marks user input right before it with onUserInput.
       const core = (t as unknown as {
         _core?: { coreService?: { onUserInput?: (fn: () => void) => { dispose(): void } } };
       })._core?.coreService;
@@ -653,15 +653,15 @@
           void api.termWriteRaw(pane.termId, bytes).catch(() => {});
         }
       });
-      // OSC 7 (file://host/yol): uzak kabuğun klasörü dosya panelince izlenir; yerel sekmelerde şimdilik yok
-      // Bölmenin kaynağı sonradan değişebilir (aynı xterm'de yeni kabuk): koşul her dizide denetlenir
+      // OSC 7 (file://host/path): the file panel follows the remote shell's folder; not for local tabs yet
+      // The pane's source can change later (new shell in the same xterm): the condition is checked on every sequence
       t.parser.registerOscHandler(7, (data) => {
         if (!isSsh) return true;
         const cwd = parseOsc7(data);
         if (cwd && cwd !== pane.cwd) setPaneCwd(pane, cwd);
         return true;
       });
-      // OSC 52 (pano): varsayılan kapalı; yalnızca ayardan açılırsa uzak tmux/vim kopyalamasına izin verilir
+      // OSC 52 (clipboard): off by default; remote tmux/vim copy is allowed only if enabled in settings
       let osc52Times: number[] = [];
       t.parser.registerOscHandler(52, (data) => {
         const mode = settings.osc52Clipboard;
@@ -682,13 +682,13 @@
               let bin = "";
               for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
               const b64 = btoa(bin);
-              // Doğrudan bu pane'e yaz: multiExec ile diğer panellere yayınlanmasın
+              // Write directly to this pane so multiExec does not broadcast it to other panes
               return api.termWrite(targetId, `\x1b]52;${sel};${b64}\x07`);
             })
             .catch(() => {});
           return true;
         }
-        // Yazma: 1 MiB ve saniyede en fazla 5 yazma sınırı
+        // Write: limited to 1 MiB and at most 5 writes per second
         const now = Date.now();
         osc52Times = osc52Times.filter((ts) => now - ts < 1000);
         if (osc52Times.length >= 5 || payload.length > 1_400_000) return true;
@@ -701,11 +701,11 @@
           const text = new TextDecoder().decode(bytes);
           void navigator.clipboard?.writeText(text).catch(() => {});
         } catch {
-          // geçersiz base64 sessizce yoksayılır
+          // invalid base64 is silently ignored
         }
         return true;
       });
-      // OSC 133 (FinalTerm / kabuk entegrasyonu): uzun süren (≥ 10 sn) komut bitince arka planda bildir
+      // OSC 133 (FinalTerm / shell integration): notify in the background when a long (≥ 10 s) command finishes
       let cmdStart: number | null = null;
       t.parser.registerOscHandler(133, (data) => {
         const parts = data.split(";");
@@ -759,7 +759,7 @@
       if (host.offsetWidth && host.offsetHeight) fit.fit();
       ro.observe(host);
       paneActions.set(pane.id, { clear: () => t.clear(), reset: () => t.reset() });
-      // Ctrl+tekerlek yazı boyutunu değiştirir (xterm kaydırmadan ve sayfa yakınlaştırmadan önce)
+      // Ctrl+wheel changes the font size (before xterm scrolling and page zoom)
       host.addEventListener(
         "wheel",
         (e) => {
@@ -789,7 +789,7 @@
     };
   });
 
-  /** Bölme kapanınca veya yeni kabuk açılınca eskisi kapanır; kayıt da biter (kayıt yoksa arka uçta etkisiz) */
+  /** When the pane closes or a new shell opens, the old one closes; recording stops too (a no-op in the backend without one) */
   function closeOpened(): void {
     if (!openedId) return;
     api.sessionLogStop(openedId).catch(() => {});
@@ -797,24 +797,24 @@
     openedId = null;
   }
 
-  /** Kabuğu mevcut xterm'e bağlar; yeniden başlatma/bağlanmada geçmiş silinmez, araya ayraç yazılır */
+  /** Attaches the shell to the existing xterm; restart/reconnect keeps history and writes a separator */
   async function openShell(t: Terminal, again: boolean): Promise<void> {
     const my = ++gen;
     const live = () => !disposed && my === gen;
     closeOpened();
     exitShown = false;
     if (again) {
-      // Önceki program (vim, less, tmux) alternatif ekran / fare / kip bırakmış olabilir: geçmişi silmeden sıfırla
+      // The previous program (vim, less, tmux) may have left the alternate screen / mouse / modes on: reset without clearing history
       const note = tr(isSsh ? "terminal.reconnected" : "terminal.restarted");
       t.write(`\x1b[?1049l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[!p\r\n\x1b[2m── ${note} ──\x1b[0m\r\n`);
-      // Yerel kabuk (Windows'ta ConPTY) ekranı boş varsayıp en üstten çizer: görünen ekranı geçmişe kaydır
+      // A local shell (ConPTY on Windows) assumes an empty screen and draws from the top: scroll the visible screen into history
       if (!isSsh) t.write(`\x1b[J${"\n".repeat(Math.max(t.rows - 1, 0))}\x1b[H`);
     }
-    // local_open / ssh_open_shell id'yi döndürmeden önce gelen ilk çıktı (ör. fish'in DA1 sorgusu)
-    // tamponlanır: term.write() termId atanmadan çalışırsa xterm'in otomatik yanıtı (onData) boşa düşer.
+    // Output arriving before local_open / ssh_open_shell returns the id (e.g. fish's DA1 query)
+    // is buffered: if term.write() runs before termId is set, xterm's automatic reply (onData) is lost.
     let earlyOut: Uint8Array[] | null = [];
     let id: string | null = null;
-    // Akış denetimi: xterm'in işlediği baytlar parça parça arka uca bildirilir (term_ack)
+    // Flow control: bytes processed by xterm are reported to the backend in chunks (term_ack)
     let processed = 0;
     const write = (b: Uint8Array) =>
       t.write(b, () => {
@@ -855,7 +855,7 @@
       for (const chunk of buffered) write(chunk);
       if (!src && tab.kind === "ssh") runStartupCommand(tab, id);
       sent = size;
-      refit(); // açılış sırasında boyut değiştiyse
+      refit(); // in case the size changed while opening
     } catch (e) {
       if (!live()) return;
       t.write(`\x1b[31m${errorText(e)}\x1b[0m\r\n`);
@@ -863,8 +863,8 @@
     }
   }
 
-  // İlk açılış ve her sıfırlama (yeniden başlat/bağlan, bölmede başka kaynak): bileşen ve xterm yaşamaya devam eder.
-  // Bölmenin bağlantısı kuruluyorsa kabuk bağlantı bitince (key artınca) açılır.
+  // First open and every reset (restart/reconnect, another source in the pane): the component and xterm stay alive.
+  // If the pane's connection is still connecting, the shell opens once it is done (when key increments).
   $effect(() => {
     const t = term;
     const key = pane.key;
@@ -874,7 +874,7 @@
     untrack(() => void openShell(t, again));
   });
 
-  // İşletim sisteminden SSH bölmesine sürükle-bırak ile dosya yükleme (yalnızca Tauri içinde)
+  // Upload files by drag and drop from the OS onto an SSH pane (only inside Tauri)
   onMount(() => {
     if (!isTauri()) return;
     let unlisten: (() => void) | undefined;
@@ -901,7 +901,7 @@
           () => {},
         );
     } catch {
-      // test veya desteklenmeyen ortamda sessizce geç
+      // skip silently in tests or unsupported environments
     }
     return () => {
       destroyed = true;
@@ -910,7 +910,7 @@
     };
   });
 
-  // Aktif sekmedeki görünür bölmeler yalnızca WebGL bağlamı tutar (≤9 bağlam; arka plan sekmeleri DOM'a döner)
+  // Only visible panes in the active tab hold a WebGL context (≤9 contexts; background tabs fall back to DOM)
   let webgl: WebglAddon | undefined;
   let webglFailed = false;
   let pasteDialogEl: HTMLDivElement | undefined = $state();
@@ -933,7 +933,7 @@
         gl.onContextLoss(() => {
           gl.dispose();
           if (webgl === gl) webgl = undefined;
-          t.refresh(0, t.rows - 1); // DOM çiziciye temiz geçiş
+          t.refresh(0, t.rows - 1); // clean switch to the DOM renderer
         });
         t.loadAddon(gl);
         webgl = gl;
@@ -951,7 +951,7 @@
     if (pendingPaste !== null) void tick().then(() => cancelPasteBtn?.focus());
   });
 
-  // Ayarlar ve tema açık terminallere canlı uygulanır
+  // Settings and theme apply live to open terminals
   let fontSeq = 0;
   $effect(() => {
     const { fontFamily, fontSize, lineHeight, scrollback, cursorStyle, cursorBlink, screenReaderMode, macOptionIsMeta, terminalScheme } = settings;
@@ -959,7 +959,7 @@
     void terminalScheme;
     void ui.dark;
     if (!term) return;
-    // Yazı tipi yüklenmeden ölçülürse sütun/satır yedek yazı tipiyle hesaplanır
+    // If measured before the font loads, columns/rows are computed with the fallback font
     const cur = term;
     const font = xtermFont();
     const seq = ++fontSeq;
@@ -989,14 +989,14 @@
     }
   });
 
-  // Etkin sekmede odaklı bölme klavye odağını alır (bölme içi etkileşimli kontrollerden odağı çalmaz)
+  // In the active tab the focused pane takes keyboard focus (without stealing it from interactive controls inside the pane)
   $effect(() => {
-    void app.focusSeq; // sekme/bölme kapanınca odak yeniden istenir
+    void app.focusSeq; // focus is requested again when a tab/pane closes
     if (!term || app.activeId !== tab.id || !focused || pendingPaste !== null) return;
-    // Açık diyalog (ayarlar, profil, komut paleti) varken odak çalınmaz
+    // Focus is not stolen while a dialog (settings, profile, command palette) is open
     if (document.querySelector("dialog[open]")) return;
     const active = document.activeElement;
-    // Bölme dışındaki metin alanları (ör. kenar çubuğu araması) odağını korur
+    // Text fields outside the pane (e.g. the sidebar search) keep their focus
     if (active instanceof HTMLElement && !root?.contains(active) && active.closest("input, textarea, select, [contenteditable]")) return;
     if (active instanceof HTMLElement && root?.contains(active) && !host?.contains(active)) {
       if (active.closest("button, input, select, textarea, a, [tabindex]")) return;
@@ -1068,7 +1068,7 @@
     </div>
   {/if}
 
-  <!-- Dolgu .xterm üzerinde: FitAddon üst öğenin dolgusunu hesaba katmaz, taşma olur -->
+  <!-- Padding is on .xterm: FitAddon ignores the parent's padding, which would overflow -->
   <div
     bind:this={host}
     class="min-h-0 flex-1 overflow-hidden [&>.xterm]:px-2 [&>.xterm]:pt-1"
@@ -1077,12 +1077,12 @@
     onpastecapture={onNativePaste}
     onmousedown={(e) => e.button === 1 && !isLinux && e.preventDefault()}
     onauxclick={(e) => {
-      // Orta tık yapıştırır (fare izleyen programlar orta tıkı kendileri alır)
+      // Middle click pastes (mouse-tracking programs take the middle click themselves)
       if (e.button === 1 && !isLinux && (term?.modes?.mouseTrackingMode ?? "none") === "none") void paste();
     }}
     oncontextmenu={(e) => {
       e.preventDefault();
-      // PuTTY alışkanlığı: ayar açıksa sağ tık doğrudan yapıştırır (Shift+sağ tık yine menü açar)
+      // PuTTY habit: with the setting on, right-click pastes directly (Shift+right-click still opens the menu)
       if (settings.rightClickPaste && !e.shiftKey) void paste();
       else openMenu(e.clientX, e.clientY);
     }}
@@ -1139,7 +1139,7 @@
   {/if}
 
   {#if pendingPaste !== null}
-    <!-- Perde: onay açıkken terminale tıklanıp yazılamasın; odak iletişim kutusunda kalır -->
+    <!-- Overlay: while the confirmation is open the terminal cannot be clicked or typed into; focus stays in the dialog -->
     <div class="absolute inset-0 z-30 bg-black/30" role="presentation" onmousedown={(e) => e.preventDefault()}></div>
     <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
     <div
@@ -1260,7 +1260,7 @@
 </div>
 
 {#if menu}
-  <!-- Başlatıcı aynı yerde yeni öğelerle açılır: konum ve ilk odak yeniden hesaplansın -->
+  <!-- The launcher opens in the same place with new items: recompute position and initial focus -->
   {#key menu}
     <ContextMenu x={menu.x} y={menu.y} items={menu.items} onclose={closeMenu} />
   {/key}

@@ -1,11 +1,11 @@
-// Bileşen testleri için ortak yardımcılar (uygulama paketine girmez; yalnızca *.test.ts dosyaları içe aktarır).
+// Shared helpers for component tests (not part of the app bundle; only *.test.ts files import it).
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { queryAllByRole } from "@testing-library/svelte";
 import { expect } from "vitest";
 
-// jsdom <dialog> modal API'sini uygulamıyor. Tarayıcı davranışının test için gereken kısmı:
-// showModal/close, `open` özelliği, modal açıkken Esc → cancel → close.
-// Odak hapsi ve odağın geri dönmesi tarayıcıya ait olduğu için burada taklit edilmez.
+// jsdom does not implement the <dialog> modal API. The browser behavior the tests need:
+// showModal/close, the `open` property, Esc → cancel → close while modal.
+// Focus trapping and focus restoration belong to the browser, so they are not emulated here.
 const proto = HTMLDialogElement.prototype as HTMLDialogElement & { __modal?: boolean };
 if (!Object.prototype.hasOwnProperty.call(proto, "showModal")) {
   Object.defineProperty(proto, "open", {
@@ -42,10 +42,10 @@ if (!Object.prototype.hasOwnProperty.call(proto, "showModal")) {
   });
 }
 
-/** Modal'ın tarayıcıda modal olarak (showModal) açılıp açılmadığı */
+/** Whether the dialog was opened as a modal (showModal) */
 export const isModal = (d: Element): boolean => !!(d as HTMLDialogElement & { __modal?: boolean }).__modal;
 
-// jsdom Popover API'sini (showPopover/hidePopover) uygulamıyor ama UA stilinde [popover] { display: none } var.
+// jsdom does not implement the Popover API (showPopover/hidePopover), but its UA style has [popover] { display: none }.
 if (!Object.prototype.hasOwnProperty.call(HTMLElement.prototype, "showPopover")) {
   HTMLElement.prototype.showPopover = function (this: HTMLElement) {
     this.setAttribute("data-popover-open", "");
@@ -60,8 +60,8 @@ if (!Object.prototype.hasOwnProperty.call(HTMLElement.prototype, "showPopover"))
 export type Handler = (args: Record<string, unknown>) => unknown;
 
 /**
- * Tauri IPC'yi taklit eder. Komut adına göre işleyici; tanımsız komut `undefined` döner.
- * Her çağrı `calls` dizisine yazılır. Olaylar (listen/emit) de taklit edilir.
+ * Mocks Tauri IPC. One handler per command name; an unknown command returns `undefined`.
+ * Every call is recorded in `calls`. Events (listen/emit) are mocked too.
  */
 export function mockApi(handlers: Record<string, Handler> = {}) {
   const calls: { cmd: string; args: Record<string, unknown> }[] = [];
@@ -75,7 +75,7 @@ export function mockApi(handlers: Record<string, Handler> = {}) {
   );
   return {
     calls,
-    /** Belirli bir komutun argümanları, çağrı sırasıyla */
+    /** Arguments of a given command, in call order */
     argsOf: (cmd: string) => calls.filter((c) => c.cmd === cmd).map((c) => c.args),
     called: (cmd: string) => calls.some((c) => c.cmd === cmd),
   };
@@ -102,7 +102,7 @@ const INTERACTIVE_ROLES = [
   "textbox",
 ] as const;
 
-/** Erişilebilirlik dumanı: görünür her etkileşimli denetimin erişilebilir bir adı olmalı. */
+/** Accessibility smoke test: every visible interactive control must have an accessible name. */
 export function expectAccessibleNames(container: HTMLElement): void {
   const unnamed: string[] = [];
   for (const role of INTERACTIVE_ROLES) {
@@ -110,10 +110,10 @@ export function expectAccessibleNames(container: HTMLElement): void {
     const named = new Set(queryAllByRole(container, role, { name: (n) => n.trim().length > 0 }));
     for (const el of all) if (!named.has(el)) unnamed.push(`${role}: ${el.outerHTML.slice(0, 160)}`);
   }
-  expect(unnamed, "erişilebilir adı olmayan denetimler").toEqual([]);
+  expect(unnamed, "controls without an accessible name").toEqual([]);
 }
 
-/** Bekleyen promise'leri ve Svelte güncellemelerini boşaltır */
+/** Flushes pending promises and Svelte updates */
 export const flush = async (n = 5): Promise<void> => {
   for (let i = 0; i < n; i++) await new Promise((r) => setTimeout(r, 0));
 };
