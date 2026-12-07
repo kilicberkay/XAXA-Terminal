@@ -95,5 +95,7 @@
   "profile.proxyPort": "منفذ الوكيل",
   "profile.proxyUser": "اسم مستخدم الوكيل (اختياري)",
   "profile.anonymousPlaceholder": "anonymous",
-  "profile.unencryptedWarning": "بروتوكول غير مشفر — تُرسل بيانات الاعتماد والبيانات كنص عادي."
+  "profile.unencryptedWarning": "بروتوكول غير مشفر — تُرسل بيانات الاعتماد والبيانات كنص عادي.",
+  "profile.noGroup": "بلا مجموعة",
+  "profile.createGroup": "إنشاء المجموعة \"{name}\""
 }

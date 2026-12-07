@@ -95,5 +95,7 @@
   "profile.proxyPort": "Proxy port",
   "profile.proxyUser": "Proxy username (optional)",
   "profile.anonymousPlaceholder": "anonymous",
-  "profile.unencryptedWarning": "Unencrypted protocol — credentials and data are sent in plain text."
+  "profile.unencryptedWarning": "Unencrypted protocol — credentials and data are sent in plain text.",
+  "profile.noGroup": "No group",
+  "profile.createGroup": "Create group \"{name}\""
 }

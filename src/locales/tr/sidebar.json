@@ -46,5 +46,34 @@
   },
   "sidebar.serialNone": "Port bulunamadı. Aygıtı takın veya yolunu yazın; Linux'ta kullanıcınızın dialout veya uucp grubunda olması gerekebilir.",
   "sidebar.serialBaud": "Baud hızı",
-  "sidebar.serialConnect": "Aç"
+  "sidebar.serialConnect": "Aç",
+  "sidebar.moveToGroup": "Gruba taşı…",
+  "sidebar.removeFromGroup": "Gruptan çıkar",
+  "sidebar.deleteCount": "Sil ({count})",
+  "sidebar.deleteManyTitle": "Oturumları sil",
+  "sidebar.deleteManyConfirm": {
+    "other": "{count} oturum ve kasadaki kayıtlı parolaları silinecek. Bu işlem geri alınamaz."
+  },
+  "sidebar.deletedMany": {
+    "other": "{count} oturum silindi"
+  },
+  "sidebar.moved": {
+    "other": "{count} oturum taşındı"
+  },
+  "sidebar.selectedCount": {
+    "other": "{count} seçili"
+  },
+  "sidebar.clearSelection": "Seçimi temizle",
+  "sidebar.moveTitle": "Gruba taşı",
+  "sidebar.moveHelp": {
+    "other": "{count} oturum taşınacak. Gruptan çıkarmak için “Grupsuz”u seçin."
+  },
+  "sidebar.move": "Taşı",
+  "sidebar.renameGroup": "Grubu yeniden adlandır",
+  "sidebar.removeGroup": "Grubu kaldır",
+  "sidebar.removeGroupConfirm": "<b>{name}</b> grubu kaldırılacak. İçindeki oturumlar silinmez, grupsuz kalır.",
+  "sidebar.groupName": "Grup adı",
+  "sidebar.groupNameRequired": "Grup adı gerekli",
+  "sidebar.groupRenamed": "Grup \"{name}\" olarak yeniden adlandırıldı",
+  "sidebar.groupRemoved": "\"{name}\" grubu kaldırıldı"
 }

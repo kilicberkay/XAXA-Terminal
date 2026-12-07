@@ -207,7 +207,16 @@ describe("Sidebar — bağlam menüsü", () => {
     await fireEvent.contextMenu(screen.getByText("web-1"));
     const menu = screen.getByRole("menu");
     const items = within(menu).getAllByRole("menuitem").map((b) => b.textContent?.trim());
-    expect(items).toEqual(["SSH terminali", "SFTP", "Düzenle", "Kopyala", "Favorilere ekle", "Sil"]);
+    expect(items).toEqual([
+      "SSH terminali",
+      "SFTP",
+      "Düzenle",
+      "Kopyala",
+      "Favorilere ekle",
+      "Gruba taşı…",
+      "Gruptan çıkar",
+      "Sil",
+    ]);
     expect(document.activeElement).toBe(within(menu).getByRole("menuitem", { name: "SSH terminali" }));
     await fireEvent.keyDown(menu, { key: "Escape" });
     expect(screen.queryByRole("menu")).toBeNull();
@@ -575,6 +584,144 @@ describe("Sidebar — favoriler, renk ve seri port", () => {
     await fireEvent.change(screen.getByLabelText("Baud hızı"), { target: { value: "9600" } });
     await fireEvent.click(screen.getByRole("button", { name: "Aç" }));
     expect(app.tabs.at(-1)).toMatchObject({ kind: "serial", serial: { port: "/dev/ttyACM0", baud: 9600 } });
+  });
+});
+
+describe("Sidebar — çoklu seçim ve gruplama", () => {
+  const isSel = (name: string) => profileButton(name).closest("li")!.hasAttribute("data-selected");
+  const selectedNames = () => ["test-box", "db-1", "web-1", "nas"].filter(isSel);
+  const header = (name: RegExp) => within(nav()).getByRole("button", { name });
+  const saves = () => ipc.argsOf("profile_save").map((a) => a.profile as Record<string, unknown>);
+
+  it("Ctrl ile tek tek, Shift ile görünür sırada aralık seçer; Esc çoklu seçimi temizler; sayaç duyurulur", async () => {
+    render(Sidebar);
+    await fireEvent.click(profileButton("test-box"));
+    await fireEvent.click(profileButton("web-1"), { shiftKey: true });
+    expect(selectedNames()).toEqual(["test-box", "db-1", "web-1"]);
+    expect(screen.getByText("3 seçili").closest("[aria-live='polite']")).toBeTruthy();
+    await fireEvent.click(profileButton("db-1"), { ctrlKey: true });
+    expect(selectedNames()).toEqual(["test-box", "web-1"]);
+    await fireEvent.click(profileButton("nas"), { ctrlKey: true });
+    expect(selectedNames()).toEqual(["test-box", "web-1", "nas"]);
+    await fireEvent.keyDown(profileButton("nas"), { key: "Escape" });
+    expect(selectedNames()).toEqual([]);
+    expect(screen.queryByText(/seçili$/)).toBeNull();
+    // Düz tıklama tek seçime döner
+    await fireEvent.click(profileButton("web-1"), { ctrlKey: true });
+    await fireEvent.click(profileButton("nas"), { ctrlKey: true });
+    await fireEvent.click(profileButton("db-1"));
+    expect(selectedNames()).toEqual(["db-1"]);
+  });
+
+  it("Shift+ok seçimi genişletir, Ctrl+A görünür tüm satırları seçer, temizle düğmesi seçimi kaldırır", async () => {
+    render(Sidebar);
+    await fireEvent.click(profileButton("db-1"));
+    await fireEvent.keyDown(profileButton("db-1"), { key: "ArrowDown", shiftKey: true });
+    expect(selectedNames()).toEqual(["db-1", "web-1"]);
+    expect(document.activeElement).toBe(profileButton("web-1"));
+    await fireEvent.keyDown(profileButton("web-1"), { key: "ArrowDown", shiftKey: true });
+    expect(selectedNames()).toEqual(["db-1", "web-1", "nas"]);
+    await fireEvent.keyDown(profileButton("nas"), { key: "ArrowUp", shiftKey: true });
+    expect(selectedNames()).toEqual(["db-1", "web-1"]);
+    await fireEvent.keyDown(profileButton("web-1"), { key: "a", code: "KeyA", ctrlKey: true });
+    expect(selectedNames()).toEqual(["test-box", "db-1", "web-1", "nas"]);
+    await fireEvent.click(screen.getByRole("button", { name: "Seçimi temizle" }));
+    expect(selectedNames()).toEqual([]);
+  });
+
+  it("çoklu seçimde bağlam menüsü toplu işlemleri gösterir; Gruba taşı seçilenleri sırayla kaydeder", async () => {
+    render(Sidebar);
+    await fireEvent.click(profileButton("db-1"));
+    await fireEvent.click(profileButton("nas"), { ctrlKey: true });
+    await fireEvent.contextMenu(screen.getByText("nas"));
+    const items = within(screen.getByRole("menu")).getAllByRole("menuitem").map((b) => b.textContent?.trim());
+    expect(items).toEqual(["Gruba taşı…", "Gruptan çıkar", "Sil (2)"]);
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Gruba taşı…" }));
+    const dlg = screen.getByRole("dialog", { name: "Gruba taşı" });
+    const box = within(dlg).getByRole("combobox", { name: "Grup" });
+    await fireEvent.input(box, { target: { value: "de" } });
+    await fireEvent.keyDown(box, { key: "Enter" });
+    expect((box as HTMLInputElement).value).toBe("Dev");
+    await fireEvent.click(within(dlg).getByRole("button", { name: "Taşı" }));
+    await flush();
+    expect(saves().map((p) => [p.id, p.group])).toEqual([
+      ["p2", "Dev"],
+      ["p4", "Dev"],
+    ]);
+    // Kasa alanları gönderilmez: kayıtlı parola etkilenmez
+    for (const p of saves()) expect(p).not.toHaveProperty("hasSecret");
+    expect(ipc.called("profiles_list")).toBe(true);
+    expect(toasts.map((t) => [t.kind, t.message])).toEqual([["success", "2 oturum taşındı"]]);
+  });
+
+  it("toplu silme onayı sayıyı gösterir ve hepsini siler", async () => {
+    render(Sidebar);
+    await fireEvent.click(profileButton("db-1"));
+    await fireEvent.click(profileButton("nas"), { ctrlKey: true });
+    await fireEvent.contextMenu(screen.getByText("db-1"));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Sil (2)" }));
+    const dlg = screen.getByRole("dialog", { name: "Oturumları sil" });
+    expect(within(dlg).getByText(/^2 oturum/)).toBeTruthy();
+    await fireEvent.click(within(dlg).getByRole("button", { name: "Sil" }));
+    await flush();
+    expect(ipc.argsOf("profile_delete")).toEqual([{ id: "p2" }, { id: "p4" }]);
+    expect(ipc.argsOf("secret_clear")).toEqual([{ profileId: "p2" }]);
+    expect(toasts.map((t) => [t.kind, t.message])).toEqual([["success", "2 oturum silindi"]]);
+  });
+
+  it("grup başlığı menüsü: yeniden adlandırma boş adı reddeder, gruptaki tüm profilleri kaydeder", async () => {
+    render(Sidebar);
+    // Grupsuz başlığının menüsü yok
+    await fireEvent.contextMenu(header(/^Grupsuz/));
+    expect(screen.queryByRole("menu")).toBeNull();
+    await fireEvent.keyDown(header(/^Üretim/), { key: "F10", shiftKey: true });
+    const items = within(screen.getByRole("menu")).getAllByRole("menuitem").map((b) => b.textContent?.trim());
+    expect(items).toEqual(["Grubu yeniden adlandır", "Grubu kaldır"]);
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Grubu yeniden adlandır" }));
+    const dlg = screen.getByRole("dialog", { name: "Grubu yeniden adlandır" });
+    const input = within(dlg).getByLabelText("Grup adı") as HTMLInputElement;
+    expect(input.value).toBe("Üretim");
+    await fireEvent.input(input, { target: { value: "  " } });
+    expect(within(dlg).getByText("Grup adı gerekli")).toBeTruthy();
+    expect((within(dlg).getByRole("button", { name: "Kaydet" }) as HTMLButtonElement).disabled).toBe(true);
+    // Var olan grupla birleştirmeye izin verilir
+    await fireEvent.input(input, { target: { value: "Dev" } });
+    await fireEvent.click(within(dlg).getByRole("button", { name: "Kaydet" }));
+    await flush();
+    expect(saves().map((p) => [p.id, p.group])).toEqual([
+      ["p1", "Dev"],
+      ["p2", "Dev"],
+    ]);
+    expect(toasts.map((t) => t.message)).toEqual(['Grup "Dev" olarak yeniden adlandırıldı']);
+  });
+
+  it("Grubu kaldır onaydan sonra profilleri grupsuz bırakır, silmez", async () => {
+    render(Sidebar);
+    await fireEvent.contextMenu(header(/^Dev/));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Grubu kaldır" }));
+    const dlg = screen.getByRole("dialog", { name: "Grubu kaldır" });
+    await fireEvent.click(within(dlg).getByRole("button", { name: "Grubu kaldır" }));
+    await flush();
+    expect(saves().map((p) => [p.id, p.group])).toEqual([["p3", null]]);
+    expect(ipc.called("profile_delete")).toBe(false);
+  });
+
+  it("seçili satırlar grup başlığına sürüklenince taşınır; Favoriler başlığı bırakma hedefi değil", async () => {
+    app.profiles[0].favorite = true;
+    render(Sidebar);
+    await fireEvent.click(profileButton("db-1"));
+    await fireEvent.click(profileButton("nas"), { ctrlKey: true });
+    const dev = header(/^Dev/);
+    await fireEvent.pointerDown(profileButton("nas"), { button: 0, clientX: 10, clientY: 10, pointerId: 1 });
+    await fireEvent.pointerMove(dev, { clientX: 10, clientY: 60, pointerId: 1, buttons: 1 });
+    expect(dev.className).toContain("bg-accent-soft");
+    expect(header(/^Favoriler/).hasAttribute("data-drop-group")).toBe(false);
+    await fireEvent.pointerUp(dev, { clientX: 10, clientY: 60, pointerId: 1 });
+    await flush();
+    expect(saves().map((p) => [p.id, p.group])).toEqual([
+      ["p2", "Dev"],
+      ["p4", "Dev"],
+    ]);
   });
 });
 
