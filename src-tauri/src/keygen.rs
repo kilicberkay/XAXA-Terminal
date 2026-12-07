@@ -235,7 +235,7 @@ fn read_and_validate_pub_key(path: &Path) -> CmdResult<String> {
 fn copy_id_command(pub_line: &str) -> String {
     let quoted = shell_quote(pub_line);
     format!(
-        "umask 077 && mkdir -p ~/.ssh && chmod 700 ~/.ssh && touch ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys && (grep -qxF {quoted} ~/.ssh/authorized_keys || (tail -c 1 ~/.ssh/authorized_keys | od -An -tx1 | grep -qv 0a && echo >> ~/.ssh/authorized_keys; printf '%s\\n' {quoted} >> ~/.ssh/authorized_keys))"
+        "umask 077 && mkdir -p ~/.ssh && chmod 700 ~/.ssh && touch ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys && (grep -qxF {quoted} ~/.ssh/authorized_keys || (tail -c 1 ~/.ssh/authorized_keys | od -An -tx1 | grep -qE '[1-9a-f][0-9a-f]|0[0-9b-f]' && echo >> ~/.ssh/authorized_keys; printf '%s\\n' {quoted} >> ~/.ssh/authorized_keys))"
     )
 }
 
