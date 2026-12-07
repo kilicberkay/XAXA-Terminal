@@ -3,8 +3,8 @@ import { t } from "../lib/i18n.svelte";
 import type { MenuItem } from "./ContextMenu.svelte";
 
 /**
- * Bölme başlatıcısı: yerel kabuklar (WSL dağıtımları dahil), ayırıcı, SSH profilleri (favoriler önce, sonra ada göre).
- * shortcut: arama yok, profiller düz liste; profil sayısı çok artarsa komut paleti tarzı aranabilir seçiciye geçilmeli.
+ * Pane launcher: local shells (including WSL distros), a separator, SSH profiles (favorites first, then by name).
+ * shortcut: no search, profiles are a flat list; if profiles grow a lot, switch to a searchable command-palette picker.
  */
 export function launchItems(run: (target: LaunchTarget) => void): MenuItem[] {
   const shells: MenuItem[] = app.shells.length

@@ -51,13 +51,13 @@
   const dirty = $derived(text !== original);
   const lines = $derived(countNewlines(text) + 1);
 
-  // Vurgulama büyük dosyada her tuşta yeniden çizim yapmasın diye sınırlı + satır önbellekli
+  // Highlighting is capped and line-cached so large files are not redrawn on every keystroke
   const HL_LIMIT = 200_000;
   const lang = $derived(languageOf(path));
   const hlOn = $derived(!!lang && text.length <= HL_LIMIT);
   const hlCache = new Map<string, string>();
   let hlCacheLang: Lang | null = null;
-  // Sondaki satır sonu: katman textarea ile aynı yükseklikte kalsın
+  // Trailing newline: keeps the layer the same height as the textarea
   const highlighted = $derived.by(() => {
     if (!hlOn || !lang) return "";
     if (hlCacheLang !== lang) {
@@ -66,13 +66,13 @@
     }
     return highlightLines(text, lang, hlCache) + "\n ";
   });
-  // shortcut: satır kaydırma açıkken numaralar sarılan satırlarla hizalanamaz, gizlenir.
+  // shortcut: with word wrap on, line numbers cannot align with wrapped lines, so they are hidden.
   const lineNumbers = $derived(wordWrap ? "" : Array.from({ length: lines }, (_, i) => i + 1).join("\n") + "\n ");
   let hlEl: HTMLPreElement | undefined = $state();
   let gutterEl: HTMLPreElement | undefined = $state();
   let markLayer: HTMLPreElement | undefined = $state();
   let markEl: HTMLElement | undefined = $state();
-  // Katmanlar kaydırma çubuğu kadar dar tutulur: sözcük kaydırmada satırlar aynı sütunda sarılsın
+  // Layers are kept narrower by the scrollbar width so wrapped lines break at the same column
   let scrollbarW = $state(0);
   const textDir = $derived(hlOn || lineNumbers ? "ltr" : "auto");
 
@@ -111,8 +111,8 @@
     matchIndex = 0;
   });
 
-  // Odak arama kutusundayken textarea seçimi görünmez: etkin eşleşme ayrı katmanda işaretlenir.
-  // Metin yalnız eşleşmenin satır sonuna kadar çizilir (sarma ve konum için yeterli).
+  // While focus is in the search box the textarea selection is invisible: the active match is marked in a separate layer.
+  // Text is drawn only up to the end of the match's line (enough for wrapping and position).
   const markParts = $derived.by(() => {
     const pos = findOpen ? (matches[matchIndex] ?? -1) : -1;
     if (pos < 0) return null;
@@ -145,7 +145,7 @@
 
   function isRecoverableReadError(e: unknown): boolean {
     const raw = typeof e === "string" ? e : e instanceof Error ? e.message : String(e);
-    // Yerel, SFTP ve FTP okumaları aynı err.sftp.* anahtarlarını döndürür (fs_local.rs, sftp.rs, ftp.rs)
+    // Local, SFTP and FTP reads return the same err.sftp.* keys (fs_local.rs, sftp.rs, ftp.rs)
     const key = raw.split("|", 1)[0];
     return key === "err.sftp.notText" || key === "err.sftp.tooBig";
   }
@@ -257,7 +257,7 @@
     const pos = matches[matchIndex];
     textarea.setSelectionRange(pos, pos + findQuery.length);
     updateCursor();
-    // Odaksız textarea seçime kaymaz: işaret konumuna göre ortala
+    // An unfocused textarea does not scroll to the selection: center on the mark position
     void tick().then(() => {
       if (!textarea || !markEl) return;
       textarea.scrollTop = Math.max(0, markEl.offsetTop - textarea.clientHeight / 2);
@@ -286,7 +286,7 @@
       const el = e.currentTarget as HTMLTextAreaElement;
       const start = el.selectionStart;
       const end = el.selectionEnd;
-      // Tarayıcının yerleşik Ctrl+Z geri alma geçmişini korumak için önce insertText dene
+      // Try insertText first to keep the browser's built-in Ctrl+Z undo history
       if (typeof document.execCommand === "function" && document.execCommand("insertText", false, "  ")) {
         text = el.value;
         updateCursor();
@@ -471,7 +471,7 @@
               class="pointer-events-none absolute inset-y-0 left-0 m-0 overflow-hidden p-4 font-mono text-[13px] leading-5 text-fg {wordWrap
                 ? 'break-words whitespace-pre-wrap'
                 : 'whitespace-pre'}"
-              dir="ltr"><!-- highlight() çıktısı HTML kaçışlıdır -->{@html highlighted}</pre>
+              dir="ltr"><!-- highlight() output is HTML-escaped -->{@html highlighted}</pre>
           {/if}
           <textarea
             bind:this={textarea}

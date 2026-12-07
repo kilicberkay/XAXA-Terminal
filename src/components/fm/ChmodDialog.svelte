@@ -20,7 +20,7 @@
   let mode = $state(0o644);
   let octal = $state("644");
   let recursive = $state(false);
-  // FTP'de (SITE CHMOD) özyinelemeli uygulama yok
+  // FTP (SITE CHMOD) has no recursive apply
   const hasDir = $derived(!ftp && entries.some((e) => e.kind === "dir"));
   const valid = $derived(parseOctal(octal) !== null);
   let destroyed = false;
