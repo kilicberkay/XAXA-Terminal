@@ -654,6 +654,17 @@ describe("Sidebar — çoklu seçim ve gruplama", () => {
     expect(toasts.map((t) => [t.kind, t.message])).toEqual([["success", "2 oturum taşındı"]]);
   });
 
+  it("aramayla gizlenen seçili profiller toplu işleme girmez", async () => {
+    render(Sidebar);
+    await fireEvent.click(profileButton("db-1"));
+    await fireEvent.click(profileButton("nas"), { ctrlKey: true });
+    await fireEvent.click(profileButton("web-1"), { ctrlKey: true });
+    await fireEvent.input(screen.getByRole("searchbox", { name: "Oturumlarda ara" }), { target: { value: "-1" } });
+    expect(screen.getByText("2 seçili")).toBeTruthy();
+    await fireEvent.contextMenu(screen.getByText("web-1"));
+    expect(screen.getByRole("menuitem", { name: "Sil (2)" })).toBeTruthy();
+  });
+
   it("toplu silme onayı sayıyı gösterir ve hepsini siler", async () => {
     render(Sidebar);
     await fireEvent.click(profileButton("db-1"));
