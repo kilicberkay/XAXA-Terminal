@@ -1,5 +1,5 @@
-//! Profil parolaları/passphrase'leri: ana kasada (bkz. vault.rs), profil kimliğine göre.
-//! Değerler hiçbir zaman frontend'e dönmez. Kilitliyken her işlem Err("err.vault.locked").
+//! Profile passwords/passphrases: stored in the main vault (see vault.rs), keyed by profile id.
+//! Values are never returned to the frontend. While locked, every operation is Err("err.vault.locked").
 use zeroize::Zeroizing;
 
 use crate::types::CmdResult;
@@ -17,7 +17,7 @@ pub fn set(profile_id: &str, secret: &str) -> CmdResult<()> {
     vault::update(|d| insert(d, profile_id, secret))
 }
 
-/// Yalnızca var olan profil için; öncekinin üzerine yazar.
+/// Only for an existing profile; overwrites the previous value.
 fn insert(d: &mut Payload, profile_id: &str, secret: &str) -> CmdResult<()> {
     if !d.profiles.iter().any(|p| p.id == profile_id) {
         return Err("err.profile.notFound".into());
@@ -52,10 +52,10 @@ mod tests {
         );
         assert!(d.secrets.is_empty());
         d.profiles.push(p.clone());
-        insert(&mut d, &p.id, "bir").unwrap();
-        insert(&mut d, &p.id, "iki").unwrap();
+        insert(&mut d, &p.id, "one").unwrap();
+        insert(&mut d, &p.id, "two").unwrap();
         assert_eq!(d.secrets.len(), 1);
-        assert_eq!(d.secrets[&p.id].0, "iki");
+        assert_eq!(d.secrets[&p.id].0, "two");
         assert!(insert(&mut d, "", "x").is_err());
     }
 }
