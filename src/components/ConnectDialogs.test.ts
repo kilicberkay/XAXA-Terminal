@@ -6,7 +6,7 @@ import { app, connectSsh, prompt, type Prompt } from "../lib/app.svelte";
 import ConnectDialogs from "./ConnectDialogs.svelte";
 import { clearMocks, expectAccessibleNames, flush, mockApi } from "./test-utils";
 
-// settings.svelte.ts modül yüklenirken matchMedia kullanır; jsdom'da yok
+// settings.svelte.ts uses matchMedia at module load; jsdom lacks it
 vi.hoisted(() => {
   window.matchMedia ??= ((q: string) =>
     ({ matches: false, media: q, addEventListener() {}, removeEventListener() {} }) as unknown as MediaQueryList);
@@ -27,13 +27,13 @@ const base: ConnectRequest = {
 };
 const hostKey = { host: "srv.example.com", port: 2222, algorithm: "ssh-ed25519", fingerprint: "SHA256:NEWfp+abc/123" };
 
-/** ssh_connect / ssh_auth_respond yanıtlarını sırayla döndürür */
+/** Returns ssh_connect / ssh_auth_respond results in order */
 function backend(results: ConnectResult[]) {
   const queue = [...results];
   return mockApi({ ssh_connect: () => queue.shift(), ssh_auth_respond: () => queue.shift() });
 }
 
-/** Doğrudan bir istem açar; yanıt resolve ile yakalanır */
+/** Opens a prompt directly; the answer is captured via resolve */
 async function ask(p: Prompt) {
   const resolve = vi.fn();
   prompt.current = { ...p, resolve };
@@ -51,22 +51,22 @@ beforeEach(() => {
 });
 afterEach(() => clearMocks());
 
-describe("ConnectDialogs — sunucu anahtarı", () => {
-  it("istem yokken hiçbir şey çizilmez", () => {
+describe("ConnectDialogs — host key", () => {
+  it("renders nothing without a prompt", () => {
     render(ConnectDialogs);
     expect(dialog()).toBeNull();
   });
 
-  it("bilinmeyen anahtar: sunucu, algoritma ve parmak izi gösterilir; Güven → known_hosts'a eklenir ve bağlanılır", async () => {
+  it("unknown key: shows host, algorithm and fingerprint; Trust adds it to known_hosts and connects", async () => {
     const api = backend([{ status: "hostKeyUnknown", ...hostKey }, { status: "connected", connId: "c1" }]);
     render(ConnectDialogs);
     const result = connectSsh(base, "root@srv");
     await flush();
-    expect(screen.getByRole("dialog", { name: "Bilinmeyen sunucu anahtarı" })).toBeTruthy();
+    expect(screen.getByRole("dialog", { name: "Unknown host key" })).toBeTruthy();
     expect(screen.getByText("srv.example.com:2222")).toBeTruthy();
     expect(screen.getByText("ssh-ed25519")).toBeTruthy();
     expect(screen.getByText("SHA256:NEWfp+abc/123")).toBeTruthy();
-    await fireEvent.click(btn("Güven ve bağlan"));
+    await fireEvent.click(btn("Trust and connect"));
     expect(await result).toBe("c1");
     expect(api.argsOf("ssh_trust_host_key")).toEqual([
       { host: "srv.example.com", port: 2222, fingerprint: "SHA256:NEWfp+abc/123", replace: false },
@@ -77,10 +77,10 @@ describe("ConnectDialogs — sunucu anahtarı", () => {
   });
 
   it.each([
-    ["İptal", () => fireEvent.click(btn("İptal"))],
-    ["Kapat", () => fireEvent.click(btn("Kapat"))],
+    ["Cancel", () => fireEvent.click(btn("Cancel"))],
+    ["Close", () => fireEvent.click(btn("Close"))],
     ["Esc", () => fireEvent.keyDown(document.body, { key: "Escape" })],
-  ])("bilinmeyen anahtar: %s → bağlantı iptal, anahtar eklenmez", async (_, act) => {
+  ])("unknown key: %s cancels the connection and does not add the key", async (_, act) => {
     const api = backend([{ status: "hostKeyUnknown", ...hostKey }]);
     render(ConnectDialogs);
     const result = connectSsh(base, "root@srv");
@@ -91,7 +91,7 @@ describe("ConnectDialogs — sunucu anahtarı", () => {
     expect(prompt.current).toBeNull();
   });
 
-  it("değişen anahtar: kayıtlı ve yeni parmak izi gösterilir; onay kutusu işaretlenmeden değiştirilemez", async () => {
+  it("changed key: shows saved and new fingerprints; cannot replace until the checkbox is ticked", async () => {
     const api = backend([
       { status: "hostKeyChanged", previousFingerprint: "SHA256:OLDfp", ...hostKey },
       { status: "connected", connId: "c2" },
@@ -99,15 +99,15 @@ describe("ConnectDialogs — sunucu anahtarı", () => {
     render(ConnectDialogs);
     const result = connectSsh(base, "root@srv");
     await flush();
-    expect(screen.getByRole("dialog", { name: "UYARI: Sunucu anahtarı değişti" })).toBeTruthy();
+    expect(screen.getByRole("dialog", { name: "WARNING: Host key changed" })).toBeTruthy();
     expect(screen.getByText("srv.example.com:2222")).toBeTruthy();
-    expect(screen.getByText("Kayıtlı parmak izi").nextElementSibling?.textContent).toBe("SHA256:OLDfp");
-    expect(screen.getByText("Yeni parmak izi (ssh-ed25519)").nextElementSibling?.textContent).toBe(
+    expect(screen.getByText("Saved fingerprint").nextElementSibling?.textContent).toBe("SHA256:OLDfp");
+    expect(screen.getByText("New fingerprint (ssh-ed25519)").nextElementSibling?.textContent).toBe(
       "SHA256:NEWfp+abc/123",
     );
-    const replace = btn("Anahtarı değiştir ve bağlan");
+    const replace = btn("Replace key and connect");
     expect(replace.disabled).toBe(true);
-    await fireEvent.click(screen.getByRole("checkbox", { name: /Anahtar değişikliğinin beklendiğini doğruladım/ }));
+    await fireEvent.click(screen.getByRole("checkbox", { name: /I have confirmed the key change was expected/ }));
     expect(replace.disabled).toBe(false);
     await fireEvent.click(replace);
     expect(await result).toBe("c2");
@@ -116,49 +116,49 @@ describe("ConnectDialogs — sunucu anahtarı", () => {
     ]);
   });
 
-  it("değişen anahtar: İptal → false ile yanıtlanır", async () => {
+  it("changed key: Cancel answers false", async () => {
     const resolve = await ask({ type: "hostKeyChanged", info: hostKey, previous: "SHA256:OLDfp" });
     render(ConnectDialogs);
-    await fireEvent.click(btn("İptal"));
+    await fireEvent.click(btn("Cancel"));
     expect(resolve).toHaveBeenCalledExactlyOnceWith(false);
     expect(prompt.current).toBeNull();
   });
 
-  it("değişen anahtar: onay işareti sonraki isteğe taşınmaz", async () => {
+  it("changed key: the checkbox does not carry over to the next prompt", async () => {
     render(ConnectDialogs);
     await ask({ type: "hostKeyChanged", info: hostKey, previous: "SHA256:OLDfp" });
     await fireEvent.click(screen.getByRole("checkbox"));
-    await fireEvent.click(btn("İptal"));
+    await fireEvent.click(btn("Cancel"));
     await ask({ type: "hostKeyChanged", info: hostKey, previous: "SHA256:OLDfp" });
     expect((screen.getByRole("checkbox") as HTMLInputElement).checked).toBe(false);
-    expect(btn("Anahtarı değiştir ve bağlan").disabled).toBe(true);
+    expect(btn("Replace key and connect").disabled).toBe(true);
   });
 
-  it("bilinmeyen anahtar: İptal autofocus taşır (Güven taşımaz) ve parmak izi kopyalanabilir", async () => {
+  it("unknown key: Cancel has autofocus (Trust does not) and the fingerprint can be copied", async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
     render(ConnectDialogs);
     await ask({ type: "hostKeyUnknown", info: hostKey });
-    expect(btn("İptal").hasAttribute("autofocus")).toBe(true);
-    expect(btn("Güven ve bağlan").hasAttribute("autofocus")).toBe(false);
-    await fireEvent.click(btn("Parmak izini kopyala"));
+    expect(btn("Cancel").hasAttribute("autofocus")).toBe(true);
+    expect(btn("Trust and connect").hasAttribute("autofocus")).toBe(false);
+    await fireEvent.click(btn("Copy fingerprint"));
     await flush();
     expect(writeText).toHaveBeenCalledExactlyOnceWith("SHA256:NEWfp+abc/123");
     Reflect.deleteProperty(navigator, "clipboard");
   });
 
-  it("değişen anahtar: parmak izi kopyalanabilir", async () => {
+  it("changed key: the fingerprint can be copied", async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
     render(ConnectDialogs);
     await ask({ type: "hostKeyChanged", info: hostKey, previous: "SHA256:OLDfp" });
-    await fireEvent.click(btn("Parmak izini kopyala"));
+    await fireEvent.click(btn("Copy fingerprint"));
     await flush();
     expect(writeText).toHaveBeenCalledExactlyOnceWith("SHA256:NEWfp+abc/123");
     Reflect.deleteProperty(navigator, "clipboard");
   });
 
-  it("erişilebilirlik: anahtar diyalogları", async () => {
+  it("accessibility: host key dialogs", async () => {
     render(ConnectDialogs);
     await ask({ type: "hostKeyUnknown", info: hostKey });
     expectAccessibleNames(document.body);
@@ -168,7 +168,7 @@ describe("ConnectDialogs — sunucu anahtarı", () => {
   });
 });
 
-describe("ConnectDialogs — parola istemi", () => {
+describe("ConnectDialogs — password prompt", () => {
   const secretPrompt = (o: Partial<Extract<Prompt, { type: "secret" }>> = {}): Prompt => ({
     type: "secret",
     kind: "password",
@@ -179,92 +179,92 @@ describe("ConnectDialogs — parola istemi", () => {
     ...o,
   });
 
-  it("parola: başlık/etiket 'Parola'; boşken Bağlan kapalı; gönderimde {secret, save} döner", async () => {
+  it("password: title/label 'Password'; Connect disabled while empty; submit returns {secret, save}", async () => {
     render(ConnectDialogs);
     const resolve = await ask(secretPrompt());
-    expect(screen.getByRole("dialog", { name: "Parola" })).toBeTruthy();
-    expect(screen.getByText(/için parolayı girin\./)).toBeTruthy();
-    const input = screen.getByLabelText("Parola", { selector: "input" }) as HTMLInputElement;
+    expect(screen.getByRole("dialog", { name: "Password" })).toBeTruthy();
+    expect(screen.getByText(/Enter the password for/)).toBeTruthy();
+    const input = screen.getByLabelText("Password", { selector: "input" }) as HTMLInputElement;
     expect(input.type).toBe("password");
-    // PasswordInput Göster/Gizle düğmesi
-    await fireEvent.click(btn("Parola: göster"));
+    // PasswordInput Show/Hide button
+    await fireEvent.click(btn("Password: show"));
     expect(input.type).toBe("text");
-    await fireEvent.click(btn("Parola: gizle"));
+    await fireEvent.click(btn("Password: hide"));
     expect(input.type).toBe("password");
-    expect(btn("Bağlan").disabled).toBe(true);
-    await fireEvent.input(input, { target: { value: "hunter2" } });
-    expect(btn("Bağlan").disabled).toBe(false);
-    await fireEvent.click(btn("Bağlan"));
-    expect(resolve).toHaveBeenCalledExactlyOnceWith({ secret: "hunter2", save: false });
+    expect(btn("Connect").disabled).toBe(true);
+    await fireEvent.input(input, { target: { value: "test-password" } });
+    expect(btn("Connect").disabled).toBe(false);
+    await fireEvent.click(btn("Connect"));
+    expect(resolve).toHaveBeenCalledExactlyOnceWith({ secret: "test-password", save: false });
   });
 
-  it("Kasaya kaydet işaretliyse save: true döner", async () => {
+  it("returns save: true when Save to vault is checked", async () => {
     render(ConnectDialogs);
     const resolve = await ask(secretPrompt());
-    await fireEvent.input(screen.getByLabelText("Parola", { selector: "input" }), { target: { value: "pw" } });
-    await fireEvent.click(screen.getByRole("checkbox", { name: "Kasaya kaydet" }));
+    await fireEvent.input(screen.getByLabelText("Password", { selector: "input" }), { target: { value: "pw" } });
+    await fireEvent.click(screen.getByRole("checkbox", { name: "Save to vault" }));
     await fireEvent.submit(document.getElementById("secret-form")!);
     expect(resolve).toHaveBeenCalledExactlyOnceWith({ secret: "pw", save: true });
   });
 
-  it("boş parolayla form gönderimi yanıtlamaz", async () => {
+  it("submitting with an empty password does not answer", async () => {
     render(ConnectDialogs);
     const resolve = await ask(secretPrompt());
     await fireEvent.submit(document.getElementById("secret-form")!);
     expect(resolve).not.toHaveBeenCalled();
   });
 
-  it("passphrase: başlık/etiket 'Anahtar parolası'; kaydedilemiyorsa kutu yok", async () => {
+  it("passphrase: title/label 'Key passphrase'; no checkbox when it cannot be saved", async () => {
     render(ConnectDialogs);
     await ask(secretPrompt({ kind: "passphrase", canSave: false }));
-    expect(screen.getByRole("dialog", { name: "Anahtar parolası" })).toBeTruthy();
-    expect(screen.getByText(/için özel anahtarın parolasını girin\./)).toBeTruthy();
-    expect((screen.getByLabelText("Anahtar parolası", { selector: "input" }) as HTMLInputElement).type).toBe("password");
+    expect(screen.getByRole("dialog", { name: "Key passphrase" })).toBeTruthy();
+    expect(screen.getByText(/Enter the private key passphrase for/)).toBeTruthy();
+    expect((screen.getByLabelText("Key passphrase", { selector: "input" }) as HTMLInputElement).type).toBe("password");
     expect(screen.queryByRole("checkbox")).toBeNull();
   });
 
-  it("hatalı parola: hata uyarısı gösterilir ve alana bağlanır", async () => {
+  it("wrong password: the error alert is shown and linked to the field", async () => {
     render(ConnectDialogs);
-    await ask(secretPrompt({ error: "Parola yanlış" }));
-    expect(screen.getByRole("alert").textContent).toContain("Parola yanlış");
-    const input = screen.getByLabelText("Parola", { selector: "input" });
+    await ask(secretPrompt({ error: "Wrong password" }));
+    expect(screen.getByRole("alert").textContent).toContain("Wrong password");
+    const input = screen.getByLabelText("Password", { selector: "input" });
     expect(input.getAttribute("aria-invalid")).toBe("true");
     expect(input.getAttribute("aria-describedby")).toBe("secret-err");
   });
 
-  it("atlama sunucusu: başlıkta hedef belirtilir", async () => {
+  it("jump host: the title names the target", async () => {
     render(ConnectDialogs);
-    await ask(secretPrompt({ hop: "jump", target: "ops@bastion" }));
-    expect(screen.getByRole("dialog", { name: "Atlama sunucusu: ops@bastion" })).toBeTruthy();
-    expect(screen.getByText("Hedef sunucuya bu atlama sunucusu üzerinden bağlanılıyor.")).toBeTruthy();
+    await ask(secretPrompt({ hop: "jump", target: "deploy@bastion.example" }));
+    expect(screen.getByRole("dialog", { name: "Jump host: deploy@bastion.example" })).toBeTruthy();
+    expect(screen.getByText("The target server is reached through this jump host.")).toBeTruthy();
   });
 
-  it("İptal null döner ve yazılan parola sonraki isteğe taşınmaz", async () => {
+  it("Cancel returns null and the typed password does not carry over to the next prompt", async () => {
     render(ConnectDialogs);
     const resolve = await ask(secretPrompt());
-    await fireEvent.input(screen.getByLabelText("Parola", { selector: "input" }), { target: { value: "pw" } });
-    await fireEvent.click(screen.getByRole("checkbox", { name: "Kasaya kaydet" }));
-    await fireEvent.click(btn("İptal"));
+    await fireEvent.input(screen.getByLabelText("Password", { selector: "input" }), { target: { value: "pw" } });
+    await fireEvent.click(screen.getByRole("checkbox", { name: "Save to vault" }));
+    await fireEvent.click(btn("Cancel"));
     expect(resolve).toHaveBeenCalledExactlyOnceWith(null);
     await ask(secretPrompt());
-    expect((screen.getByLabelText("Parola", { selector: "input" }) as HTMLInputElement).value).toBe("");
-    expect((screen.getByRole("checkbox", { name: "Kasaya kaydet" }) as HTMLInputElement).checked).toBe(false);
+    expect((screen.getByLabelText("Password", { selector: "input" }) as HTMLInputElement).value).toBe("");
+    expect((screen.getByRole("checkbox", { name: "Save to vault" }) as HTMLInputElement).checked).toBe(false);
   });
 
-  it("kasa kilitlenince istem gizlenir ve yazılan parola silinir; açılınca yeniden gösterilir", async () => {
+  it("locking the vault hides the prompt and clears the typed password; unlocking shows it again", async () => {
     render(ConnectDialogs);
     const resolve = await ask(secretPrompt());
-    await fireEvent.input(screen.getByLabelText("Parola", { selector: "input" }), { target: { value: "pw" } });
+    await fireEvent.input(screen.getByLabelText("Password", { selector: "input" }), { target: { value: "pw" } });
     app.vault = "locked";
     await tick();
     expect(dialog()).toBeNull();
     app.vault = "unlocked";
     await tick();
-    expect((screen.getByLabelText("Parola", { selector: "input" }) as HTMLInputElement).value).toBe("");
+    expect((screen.getByLabelText("Password", { selector: "input" }) as HTMLInputElement).value).toBe("");
     expect(resolve).not.toHaveBeenCalled();
   });
 
-  it("uçtan uca: girilen parola ve kaydet seçimi ssh_connect isteğine gider", async () => {
+  it("end to end: the password and save choice reach the ssh_connect request", async () => {
     const api = backend([
       { status: "needSecret", kind: "password", hop: "target" },
       { status: "connected", connId: "c3" },
@@ -272,31 +272,31 @@ describe("ConnectDialogs — parola istemi", () => {
     render(ConnectDialogs);
     const result = connectSsh(base, "root@srv");
     await flush();
-    await fireEvent.input(screen.getByLabelText("Parola", { selector: "input" }), { target: { value: "pw" } });
-    await fireEvent.click(screen.getByRole("checkbox", { name: "Kasaya kaydet" }));
-    await fireEvent.click(btn("Bağlan"));
+    await fireEvent.input(screen.getByLabelText("Password", { selector: "input" }), { target: { value: "pw" } });
+    await fireEvent.click(screen.getByRole("checkbox", { name: "Save to vault" }));
+    await fireEvent.click(btn("Connect"));
     expect(await result).toBe("c3");
     expect(api.argsOf("ssh_connect")[1].req).toMatchObject({ secret: "pw", saveSecret: true, jumpSecret: null });
   });
 
-  it("erişilebilirlik: parola istemi (hata ve kaydet kutusu ile)", async () => {
+  it("accessibility: password prompt (with error and save checkbox)", async () => {
     render(ConnectDialogs);
-    await ask(secretPrompt({ error: "Parola yanlış" }));
+    await ask(secretPrompt({ error: "Wrong password" }));
     expectAccessibleNames(document.body);
   });
 });
 
-describe("ConnectDialogs — Doğrulama (keyboard-interactive)", () => {
+describe("ConnectDialogs — Verification (keyboard-interactive)", () => {
   const XSS = `<img src=x onerror="window.__xss=1">`;
   const interactive = {
     status: "needInteractive",
     pendingId: "pend-42",
     hop: "target",
-    name: `Ad ${XSS}`,
-    instructions: `Talimat ${XSS}\nikinci satır`,
+    name: `Name ${XSS}`,
+    instructions: `Instructions ${XSS}\nsecond line`,
     prompts: [
       { text: "Verification code: ", echo: false },
-      { text: "Kullanıcı:", echo: true },
+      { text: "Username:", echo: true },
       { text: "   ", echo: false },
     ],
   } as const satisfies ConnectResult;
@@ -309,56 +309,56 @@ describe("ConnectDialogs — Doğrulama (keyboard-interactive)", () => {
     return { api, result };
   }
 
-  it("istem başına bir alan; echo=false parola, echo=true metin; boş istem metni için yedek etiket", async () => {
+  it("one field per prompt; echo=false is a password, echo=true is text; fallback label for blank prompt text", async () => {
     await open();
-    expect(screen.getByRole("dialog", { name: "Doğrulama" })).toBeTruthy();
+    expect(screen.getByRole("dialog", { name: "Verification" })).toBeTruthy();
     const inputs = [...document.querySelectorAll("#interactive-form input")] as HTMLInputElement[];
     expect(inputs).toHaveLength(3);
     const code = screen.getByLabelText("Verification code:") as HTMLInputElement;
-    const user = screen.getByLabelText("Kullanıcı:") as HTMLInputElement;
-    const third = screen.getByLabelText("Yanıt 3") as HTMLInputElement;
+    const user = screen.getByLabelText("Username:") as HTMLInputElement;
+    const third = screen.getByLabelText("Response 3") as HTMLInputElement;
     expect(inputs).toEqual([code, user, third]);
     expect([code.type, user.type, third.type]).toEqual(["password", "text", "password"]);
     expect(code.autocomplete).toBe("one-time-code");
     expect(user.autocomplete).toBe("off");
   });
 
-  it("ad ve talimatlar HTML olarak değil düz metin olarak gösterilir", async () => {
+  it("name and instructions are shown as plain text, not HTML", async () => {
     await open();
     expect(document.querySelector("img")).toBeNull();
     expect((window as { __xss?: number }).__xss).toBeUndefined();
-    expect(screen.getByText(`Ad ${XSS}`)).toBeTruthy();
-    // Satır sonu korunur (whitespace-pre-line); normalizer kapalı: metin birebir
-    expect(screen.getByText(`Talimat ${XSS}\nikinci satır`, { normalizer: (t) => t })).toBeTruthy();
+    expect(screen.getByText(`Name ${XSS}`)).toBeTruthy();
+    // Line breaks are kept (whitespace-pre-line); normalizer off: exact text
+    expect(screen.getByText(`Instructions ${XSS}\nsecond line`, { normalizer: (t) => t })).toBeTruthy();
   });
 
-  it("gönderim (Enter/Doğrula) yanıtları sırayla ssh_auth_respond'a iletir", async () => {
+  it("submit (Enter/Verify) sends the answers in order to ssh_auth_respond", async () => {
     const { api, result } = await open();
     await fireEvent.input(screen.getByLabelText("Verification code:"), { target: { value: "123456" } });
-    await fireEvent.input(screen.getByLabelText("Kullanıcı:"), { target: { value: "berk" } });
-    // Alanlar ve Doğrula düğmesi aynı forma bağlı: tarayıcıda Enter bu formu gönderir
+    await fireEvent.input(screen.getByLabelText("Username:"), { target: { value: "alice" } });
+    // Fields and the Verify button share one form: Enter submits it in the browser
     const form = document.getElementById("interactive-form") as HTMLFormElement;
     expect((screen.getByLabelText("Verification code:") as HTMLInputElement).form).toBe(form);
-    expect(btn("Doğrula").form).toBe(form);
-    expect(btn("Doğrula").type).toBe("submit");
+    expect(btn("Verify").form).toBe(form);
+    expect(btn("Verify").type).toBe("submit");
     await fireEvent.submit(form);
     expect(await result).toBe("c4");
-    expect(api.argsOf("ssh_auth_respond")).toEqual([{ pendingId: "pend-42", responses: ["123456", "berk", ""] }]);
+    expect(api.argsOf("ssh_auth_respond")).toEqual([{ pendingId: "pend-42", responses: ["123456", "alice", ""] }]);
     expect(api.called("ssh_auth_cancel")).toBe(false);
   });
 
-  it("Doğrula düğmesi formu gönderir", async () => {
+  it("Verify button submits the form", async () => {
     const { api, result } = await open();
     await fireEvent.input(screen.getByLabelText("Verification code:"), { target: { value: "1" } });
-    await fireEvent.click(btn("Doğrula"));
+    await fireEvent.click(btn("Verify"));
     expect(await result).toBe("c4");
     expect(api.argsOf("ssh_auth_respond")[0].responses).toEqual(["1", "", ""]);
   });
 
   it.each([
-    ["İptal", () => fireEvent.click(btn("İptal"))],
+    ["Cancel", () => fireEvent.click(btn("Cancel"))],
     ["Esc", () => fireEvent.keyDown(document.body, { key: "Escape" })],
-  ])("%s → ssh_auth_cancel bekleyen kimlikle çağrılır, bağlantı iptal", async (_, act) => {
+  ])("%s calls ssh_auth_cancel with the pending id and cancels the connection", async (_, act) => {
     const { api, result } = await open();
     await act();
     expect(await result).toBeNull();
@@ -366,20 +366,20 @@ describe("ConnectDialogs — Doğrulama (keyboard-interactive)", () => {
     expect(api.called("ssh_auth_respond")).toBe(false);
   });
 
-  it("art arda sorularda alanlar yenilenir (önceki yanıt taşınmaz)", async () => {
+  it("fields reset between consecutive prompts (previous answer does not carry over)", async () => {
     const api = backend([
-      { ...structuredClone(interactive), prompts: [{ text: "Parola:", echo: false }] } as ConnectResult,
-      { ...structuredClone(interactive), pendingId: "pend-43", prompts: [{ text: "Kod:", echo: false }] } as ConnectResult,
+      { ...structuredClone(interactive), prompts: [{ text: "Password:", echo: false }] } as ConnectResult,
+      { ...structuredClone(interactive), pendingId: "pend-43", prompts: [{ text: "Code:", echo: false }] } as ConnectResult,
       { status: "connected", connId: "c5" },
     ]);
     render(ConnectDialogs);
     const result = connectSsh(base, "root@srv");
     await flush();
-    await fireEvent.input(screen.getByLabelText("Parola:"), { target: { value: "pw" } });
+    await fireEvent.input(screen.getByLabelText("Password:"), { target: { value: "pw" } });
     await fireEvent.submit(document.getElementById("interactive-form")!);
     await flush();
-    expect((screen.getByLabelText("Kod:") as HTMLInputElement).value).toBe("");
-    await fireEvent.input(screen.getByLabelText("Kod:"), { target: { value: "999" } });
+    expect((screen.getByLabelText("Code:") as HTMLInputElement).value).toBe("");
+    await fireEvent.input(screen.getByLabelText("Code:"), { target: { value: "999" } });
     await fireEvent.submit(document.getElementById("interactive-form")!);
     expect(await result).toBe("c5");
     expect(api.argsOf("ssh_auth_respond")).toEqual([
@@ -388,13 +388,13 @@ describe("ConnectDialogs — Doğrulama (keyboard-interactive)", () => {
     ]);
   });
 
-  it("atlama sunucusu için başlıkta sunucu belirtilir", async () => {
+  it("the title names the host for a jump host", async () => {
     render(ConnectDialogs);
-    await ask({ type: "interactive", hop: "jump", target: "ops@bastion", name: "", instructions: "", prompts: [] });
-    expect(screen.getByRole("dialog", { name: "Doğrulama — atlama sunucusu: ops@bastion" })).toBeTruthy();
+    await ask({ type: "interactive", hop: "jump", target: "deploy@bastion.example", name: "", instructions: "", prompts: [] });
+    expect(screen.getByRole("dialog", { name: "Verification — jump host: deploy@bastion.example" })).toBeTruthy();
   });
 
-  it("erişilebilirlik: doğrulama diyaloğu", async () => {
+  it("accessibility: verification dialog", async () => {
     await open();
     expectAccessibleNames(document.body);
   });
