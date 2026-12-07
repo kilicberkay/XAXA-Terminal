@@ -90,5 +90,9 @@
   "terminal.uploadingFile": "Загрузка {name}…",
   "terminal.uploadingFiles": "Загрузка файлов ({count})…",
   "terminal.uploadedFile": "Загружено в {dir}",
-  "terminal.uploadedFiles": "Загружено файлов ({count}) в {dir}"
+  "terminal.uploadedFiles": "Загружено файлов ({count}) в {dir}",
+  "terminal.restarted": "перезапущено",
+  "terminal.reconnected": "переподключено",
+  "terminal.restartHint": "Enter или R — перезапустить",
+  "terminal.reconnectHint": "Enter или R — переподключиться"
 }

@@ -22,6 +22,7 @@
     type TabKind,
   } from "../lib/app.svelte";
   import { isRtl, t } from "../lib/i18n.svelte";
+  import { shortcut } from "../lib/settings.svelte";
   import ContextMenu, { type MenuItem } from "./ContextMenu.svelte";
   import Icon, { type IconName } from "./Icon.svelte";
 
@@ -161,6 +162,42 @@
     openMenu(tab, isRtl() ? r.right : r.left, r.bottom, el);
   }
 
+  // Sekmeler sığmıyorsa sonda tüm sekmelerin listesi açılır
+  let overflow = $state(false);
+  $effect(() => {
+    const el = strip;
+    void ordered.length;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const check = () => (overflow = el.scrollWidth > el.clientWidth + 1);
+    check();
+    const ro = new ResizeObserver(check);
+    ro.observe(el);
+    return () => ro.disconnect();
+  });
+
+  function openTabList(el: HTMLElement): void {
+    const r = el.getBoundingClientRect();
+    menu = {
+      x: isRtl() ? r.left : r.right,
+      y: r.bottom,
+      opener: el,
+      items: ordered.map((tab) => ({
+        label: tab.id === app.activeId ? `${tab.title} ✓` : tab.title,
+        icon: ICON[tab.kind],
+        run: () => (app.activeId = tab.id),
+      })),
+    };
+  }
+
+  // Komut paletinden yeniden adlandırma
+  $effect(() => {
+    const id = app.renameId;
+    if (!id) return;
+    app.renameId = null;
+    const tab = app.tabs.find((x) => x.id === id);
+    if (tab) void startRename(tab);
+  });
+
   // Etkin sekme taşma alanındaysa görünür yere kaydır (ör. Ctrl+Tab ile geçişte)
   $effect(() => {
     const id = app.activeId;
@@ -182,7 +219,7 @@
       class="btn-icon aria-pressed:bg-transparent aria-pressed:text-fg aria-pressed:hover:bg-wash"
       aria-label={t("tabs.toggleSidebar")}
       aria-pressed={app.sidebarOpen}
-      title={t("tabs.sidebarShortcut", { keys: "Ctrl+B" })}
+      title={t("tabs.sidebarShortcut", { keys: shortcut("toggleSidebar") })}
       onclick={() => (app.sidebarOpen = !app.sidebarOpen)}
     >
       <Icon name="panel-left" class="rtl:-scale-x-100" />
@@ -300,7 +337,7 @@
           data-tab-close
           class="btn-icon me-1 size-6 {active ? '' : 'opacity-0 group-focus-within:opacity-100 group-hover:opacity-100'}"
           aria-label={t("tabs.closeTab", { title: tab.title })}
-          title={t("tabs.closeShortcut", { keys: "Ctrl+Shift+W" })}
+          title={t("tabs.closeShortcut", { keys: shortcut("closeTab") })}
           onclick={() => void requestClose(tab)}
         >
           <Icon name="x" size={14} />
@@ -308,12 +345,26 @@
       </div>
     {/each}
   </div>
+  {#if overflow}
+    <div class="flex items-center ps-1">
+      <button
+        type="button"
+        class="btn-icon"
+        aria-label={t("tabs.allTabs")}
+        title={t("tabs.allTabs")}
+        aria-haspopup="menu"
+        onclick={(e) => openTabList(e.currentTarget)}
+      >
+        <Icon name="chevron-down" />
+      </button>
+    </div>
+  {/if}
   <div class="flex items-center px-1">
     <button
       type="button"
       class="btn-icon"
       aria-label={t("tabs.newLocal")}
-      title={t("tabs.newLocalShortcut", { keys: "Ctrl+Shift+T" })}
+      title={t("tabs.newLocalShortcut", { keys: shortcut("newTab") })}
       onclick={() => openLocal(null)}
     >
       <Icon name="plus" />

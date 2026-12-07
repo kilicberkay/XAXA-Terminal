@@ -1,5 +1,5 @@
 <script lang="ts" module>
-  import type { FileEntry } from "../lib/api";
+  import type { FileEntry, FtpConflict } from "../lib/api";
   import type { OverwritePolicy } from "../lib/settings.svelte";
 
   export type CompareMark = "only" | "different" | "newer" | "older";
@@ -350,6 +350,8 @@
         ? { name: s.name, path: joinPath(targetDir, s.name), kind: "other", size: 0, mtime: null, perms: null }
         : existing.get(s.name);
       let d: Decision = { action: "write", name: s.name, resume: false };
+      // FTP klasör aktarımında var olan hedef klasörün içindeki dosyalara da aynı kural uygulanır
+      let inner: FtpConflict = "overwrite";
       if (dst) {
         let policy = all;
         if (policy === null) {
@@ -357,36 +359,27 @@
           policy = r.policy;
           if (r.all) all = r.policy;
         }
-        d = decide(policy, s, dst, taken);
+        if (isFtp && policy === "newer" && s.kind === "dir" && dst.kind === "dir") {
+          // Klasör tarihi değil, içindeki her dosyanın tarihi karşılaştırılır
+          d = { action: "write", name: s.name, resume: false };
+          inner = "newer";
+        } else d = decide(policy, s, dst, taken);
       }
       if (d.action === "skip" || destroyed) continue;
       taken.add(d.name);
       reserved.add(d.name);
       const destPath = joinPath(targetDir, d.name);
-      if (isFtp) {
-        const transferId = crypto.randomUUID();
-        const op =
-          direction === "upload"
-            ? api.ftpUpload(connId, s.path, destPath, transferId)
-            : api.ftpDownload(connId, s.path, destPath, transferId);
-        void op
-          .then(
-            () => {
-              if (!destroyed) (direction === "upload" ? remotePane : localPane)?.refresh();
-            },
-            (e) => {
-              if (!destroyed) toast(`${d.name}: ${errorText(e)}`, "error");
-            },
-          );
-      } else {
-        enqueue(
-          { connId, direction, from: s.path, to: destPath, name: d.name, resume: d.resume },
-          () => {
-            if (!destroyed) (direction === "upload" ? remotePane : localPane)?.refresh();
-          },
-          held,
-        );
-      }
+      // FTP sürdürmeyi desteklemez: "Sürdür" kararında dosya baştan yazılır
+      const job = isFtp
+        ? { ftp: true, policy: inner, resume: false }
+        : { resume: d.resume };
+      enqueue(
+        { connId, direction, from: s.path, to: destPath, name: d.name, ...job },
+        () => {
+          if (!destroyed) (direction === "upload" ? remotePane : localPane)?.refresh();
+        },
+        held,
+      );
     }
   }
 

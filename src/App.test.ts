@@ -27,6 +27,7 @@ vi.mock("./lib/app.svelte", async (orig) => {
     openLocal: vi.fn(),
     closeTab: vi.fn(),
     closePane: vi.fn(),
+    requestClosePane: vi.fn(async () => {}),
     splitPane: vi.fn(),
     focusAdjacentPane: vi.fn(),
     lockVault: vi.fn(),
@@ -300,14 +301,14 @@ describe("App", () => {
     key({ key: "9", code: "Digit9", ctrlKey: true });
     expect(app.activeId).toBe("t2");
 
-    // Yazı tipi boyutu (+1, -1, sıfırla, 10..24 aralığı)
-    settings.fontSize = 23;
+    // Yazı tipi boyutu (+1, -1, sıfırla, 10..36 aralığı; Ctrl++ de büyütür)
+    settings.fontSize = 35;
     key({ key: "=", code: "Equal", ctrlKey: true });
-    expect(settings.fontSize).toBe(24);
-    key({ key: "=", code: "Equal", ctrlKey: true });
-    expect(settings.fontSize).toBe(24);
+    expect(settings.fontSize).toBe(36);
+    key({ key: "+", code: "Equal", ctrlKey: true, shiftKey: true });
+    expect(settings.fontSize).toBe(36);
     key({ key: "-", code: "Minus", ctrlKey: true });
-    expect(settings.fontSize).toBe(23);
+    expect(settings.fontSize).toBe(35);
     key({ key: "0", code: "Digit0", ctrlKey: true });
     expect(settings.fontSize).toBe(13);
   });
@@ -344,14 +345,56 @@ describe("App", () => {
       dialog.remove();
     }
 
+    // Onay (ayar açıksa) ve son bölmede sekmeyi kapatma requestClosePane'de
     key({ key: "W", code: "KeyW", ctrlKey: true, shiftKey: true });
-    expect(appMod.closePane).toHaveBeenCalledWith(app.tabs[0], "p2");
-    expect(appMod.closeTab).not.toHaveBeenCalled();
+    expect(appMod.requestClosePane).toHaveBeenCalledWith(app.tabs[0], "p2");
+  });
 
-    app.tabs[0].panes = [p1];
-    key({ key: "W", code: "KeyW", ctrlKey: true, shiftKey: true });
-    await flush(); // sekme kapatma onayı (confirmCloseTabs) beklenir
-    expect(appMod.closeTab).toHaveBeenCalledWith("t1");
+  it("terminalde Ctrl+1..9 kabuğa kalır, Ctrl+Alt+1..9 sekme değiştirir; AltGr karakteri terminale gider", async () => {
+    app.tabs = [
+      { id: "t1", kind: "local", title: "one", shell: null, req: null, connId: null, connecting: false, panes: [], layout: { cols: 1, rows: 1 }, focusedPane: "", sidePanel: true, follow: true, offerSave: false, reconnect: null },
+      { id: "t2", kind: "local", title: "two", shell: null, req: null, connId: null, connecting: false, panes: [], layout: { cols: 1, rows: 1 }, focusedPane: "", sidePanel: true, follow: true, offerSave: false, reconnect: null },
+    ];
+    app.order = ["t1", "t2"];
+    app.activeId = "t1";
+    render(App);
+    await flush();
+    const xterm = document.createElement("div");
+    xterm.className = "xterm";
+    const inner = document.createElement("textarea");
+    xterm.append(inner);
+    document.body.append(xterm);
+    try {
+      expect(key({ key: "2", code: "Digit2", ctrlKey: true }, inner).defaultPrevented).toBe(false);
+      expect(app.activeId).toBe("t1");
+      // Türkçe Q'da AltGr+7 = "{" (Ctrl+Alt olarak gelir)
+      expect(key({ key: "{", code: "Digit7", ctrlKey: true, altKey: true }, inner).defaultPrevented).toBe(false);
+      expect(key({ key: "2", code: "Digit2", ctrlKey: true, altKey: true }, inner).defaultPrevented).toBe(true);
+      expect(app.activeId).toBe("t2");
+    } finally {
+      xterm.remove();
+    }
+  });
+
+  it("özel kısayol varsayılanın yerine geçer; kısayol kaydedilirken uygulama kısayolu çalışmaz", async () => {
+    settings.shortcuts = { newTab: "Ctrl+Shift+N" };
+    try {
+      render(App);
+      await flush();
+      key({ key: "T", code: "KeyT", ctrlKey: true, shiftKey: true });
+      expect(appMod.openLocal).not.toHaveBeenCalled();
+      key({ key: "N", code: "KeyN", ctrlKey: true, shiftKey: true });
+      expect(appMod.openLocal).toHaveBeenCalledWith(null);
+
+      const rec = document.createElement("button");
+      rec.dataset.shortcutRecorder = "";
+      document.body.append(rec);
+      key({ key: "L", code: "KeyL", ctrlKey: true, shiftKey: true }, rec);
+      expect(appMod.lockVault).not.toHaveBeenCalled();
+      rec.remove();
+    } finally {
+      settings.shortcuts = {};
+    }
   });
 
   it("Ctrl+K ve Ctrl+Shift+P komut paletini açıp kapatır; arama ve klavye ile komut çalıştırır", async () => {

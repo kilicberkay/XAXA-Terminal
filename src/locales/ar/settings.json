@@ -117,5 +117,19 @@
   "settings.macOptionIsMeta": "استخدام Option كمفتاح Meta",
   "settings.macOptionIsMetaHelp": "إرسال تسلسلات Alt/Meta باستخدام Option على macOS.",
   "settings.autoDownloadUpdates": "تنزيل التحديثات في الخلفية",
-  "settings.autoDownloadUpdatesHelp": "تنزيل التحديثات الموقّعة والتحقق منها بصمت لتثبيت فوري."
+  "settings.autoDownloadUpdatesHelp": "تنزيل التحديثات الموقّعة والتحقق منها بصمت لتثبيت فوري.",
+  "settings.ctrlCopyPaste": "النسخ واللصق باستخدام Ctrl+C / Ctrl+V",
+  "settings.ctrlCopyPasteHelp": "عند وجود تحديد ينسخ Ctrl+C، وإلا يرسل مقاطعة (^C) إلى الصدفة؛ ويلصق Ctrl+V.",
+  "settings.wheel": "العجلة",
+  "settings.shortcutsEditable": "اختصارات التطبيق",
+  "settings.shortcutsEditableHelp": "انقر على اختصار ثم اضغط المفاتيح الجديدة (مع Ctrl؛ Esc للإلغاء).",
+  "settings.shortcutRecord": "اضغط المفاتيح…",
+  "settings.shortcutReset": "استعادة الافتراضي",
+  "settings.shortcutConflict": "{keys} مستخدم بالفعل: {action}",
+  "settings.shortcutFixed": "اختصار ثابت",
+  "settings.shortcutNextTab": "علامة التبويب التالية",
+  "settings.shortcutPrevTab": "علامة التبويب السابقة",
+  "settings.shortcutFontBigger": "تكبير حجم الخط",
+  "settings.shortcutFontSmaller": "تصغير حجم الخط",
+  "settings.shortcutFontReset": "إعادة تعيين حجم الخط"
 }

@@ -27,7 +27,7 @@ export class Terminal {
   search?: SearchAddon;
   /** Seçili metin (boş: seçim yok) */
   selection = "";
-  modes = { bracketedPasteMode: false };
+  modes = { bracketedPasteMode: false, mouseTrackingMode: "none" };
   /** Son pressCtrlShift olayı */
   lastKey?: KeyboardEvent;
   private keyHandler?: (e: KeyboardEvent) => boolean;
@@ -120,8 +120,18 @@ export class Terminal {
   key(e: KeyboardEvent): boolean {
     return this.keyHandler!(e);
   }
+  clearCount = 0;
+  resetCount = 0;
   selectAll(): void {}
-  clear(): void {}
+  clearSelection(): void {
+    this.selection = "";
+  }
+  clear(): void {
+    this.clearCount++;
+  }
+  reset(): void {
+    this.resetCount++;
+  }
   /** Kullanıcı fareyle metin seçmiş gibi */
   select(text: string): void {
     this.selection = text;
