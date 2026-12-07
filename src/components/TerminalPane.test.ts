@@ -346,8 +346,24 @@ describe("TerminalPane — input and output", () => {
     expect(tab.title).toBe("ttyUSB0 @ 9600");
     render(TerminalPane, { tab, pane: tab.panes[0] });
     await flush();
-    expect(ipc.argsOf("serial_open")).toEqual([{ port: "/dev/ttyUSB0", baud: 9600, onData: expect.anything() }]);
+    const settings = { dataBits: 8, parity: "none", stopBits: 1, flowControl: "none" };
+    expect(ipc.argsOf("serial_open")).toEqual([{ port: "/dev/ttyUSB0", baud: 9600, settings, onData: expect.anything() }]);
     expect(tab.panes[0].termId).toBe("ser1");
+  });
+
+  it("a serial port tab sends its line settings and keeps them on restart", async () => {
+    const ipc = mockApi({ serial_open: () => "ser1" });
+    const settings = { dataBits: 7, parity: "even", stopBits: 2, flowControl: "hardware" } as const;
+    openSerial("COM3", 19200, settings);
+    const tab = app.tabs.at(-1)!;
+    render(TerminalPane, { tab, pane: tab.panes[0] });
+    await flush();
+    handleTermExit({ termId: "ser1", code: null });
+    await flush();
+    await fireEvent.click(screen.getByRole("button", { name: "Restart" }));
+    await flush();
+    const call = { port: "COM3", baud: 19200, settings, onData: expect.anything() };
+    expect(ipc.argsOf("serial_open")).toEqual([call, call]);
   });
 
   it("a link opens in the browser only with Ctrl/Cmd+click", async () => {

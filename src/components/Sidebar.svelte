@@ -1,6 +1,15 @@
 <script lang="ts">
   import { onDestroy } from "svelte";
-  import { api, type Profile } from "../lib/api";
+  import {
+    api,
+    SERIAL_DATA_BITS,
+    SERIAL_DEFAULTS,
+    SERIAL_FLOW_CONTROLS,
+    SERIAL_PARITIES,
+    SERIAL_STOP_BITS,
+    type Profile,
+    type SerialSettings,
+  } from "../lib/api";
   import { shortcut } from "../lib/settings.svelte";
   import {
     app,
@@ -368,6 +377,7 @@
   let serialPorts = $state<string[]>([]);
   let serialPort = $state("");
   let serialBaud = $state(115200);
+  const serialLine = $state<SerialSettings>({ ...SERIAL_DEFAULTS });
   let serialLoading = $state(false);
 
   async function loadSerialPorts(): Promise<void> {
@@ -391,7 +401,7 @@
   function connectSerial(e: SubmitEvent): void {
     e.preventDefault();
     if (!serialPort.trim()) return;
-    openSerial(serialPort.trim(), serialBaud);
+    openSerial(serialPort.trim(), serialBaud, { ...serialLine });
     serialOpen = false;
   }
 
@@ -919,6 +929,32 @@
       <select id="serial-baud" class="field" bind:value={serialBaud}>
         {#each BAUDS as b (b)}<option value={b}>{b}</option>{/each}
       </select>
+    </div>
+    <div class="grid grid-cols-2 gap-3">
+      <div>
+        <label class="label" for="serial-data-bits">{t("sidebar.serialDataBits")}</label>
+        <select id="serial-data-bits" class="field" bind:value={serialLine.dataBits}>
+          {#each SERIAL_DATA_BITS as b (b)}<option value={b}>{b}</option>{/each}
+        </select>
+      </div>
+      <div>
+        <label class="label" for="serial-parity">{t("sidebar.serialParity")}</label>
+        <select id="serial-parity" class="field" bind:value={serialLine.parity}>
+          {#each SERIAL_PARITIES as p (p)}<option value={p}>{t(`sidebar.serialParity_${p}`)}</option>{/each}
+        </select>
+      </div>
+      <div>
+        <label class="label" for="serial-stop-bits">{t("sidebar.serialStopBits")}</label>
+        <select id="serial-stop-bits" class="field" bind:value={serialLine.stopBits}>
+          {#each SERIAL_STOP_BITS as b (b)}<option value={b}>{b}</option>{/each}
+        </select>
+      </div>
+      <div>
+        <label class="label" for="serial-flow">{t("sidebar.serialFlow")}</label>
+        <select id="serial-flow" class="field" bind:value={serialLine.flowControl}>
+          {#each SERIAL_FLOW_CONTROLS as f (f)}<option value={f}>{t(`sidebar.serialFlow_${f}`)}</option>{/each}
+        </select>
+      </div>
     </div>
   </form>
   {#snippet footer()}

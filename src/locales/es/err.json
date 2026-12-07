@@ -91,6 +91,7 @@
   "err.profile.username": "El nombre de usuario debe tener entre 1 y 64 caracteres",
   "err.serial.invalidBaud": "Velocidad en baudios no válida.",
   "err.serial.invalidPort": "Puerto serie no válido.",
+  "err.serial.invalidSettings": "Configuración de línea serie no válida.",
   "err.serial.list": "No se pudieron listar los puertos serie: {error}",
   "err.serial.open": "No se pudo abrir el puerto serie: {error}",
   "err.sftp.cancelled": "Cancelado",

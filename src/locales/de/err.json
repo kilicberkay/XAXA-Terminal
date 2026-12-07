@@ -91,6 +91,7 @@
   "err.profile.username": "Der Benutzername muss 1–64 Zeichen lang sein",
   "err.serial.invalidBaud": "Ungültige Baudrate.",
   "err.serial.invalidPort": "Ungültiger serieller Port.",
+  "err.serial.invalidSettings": "Ungültige Einstellungen der seriellen Leitung.",
   "err.serial.list": "Serielle Ports konnten nicht aufgelistet werden: {error}",
   "err.serial.open": "Der serielle Port konnte nicht geöffnet werden: {error}",
   "err.sftp.cancelled": "Abgebrochen",

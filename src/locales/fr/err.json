@@ -91,6 +91,7 @@
   "err.profile.username": "Le nom d’utilisateur doit comporter de 1 à 64 caractères",
   "err.serial.invalidBaud": "Débit en bauds invalide.",
   "err.serial.invalidPort": "Port série invalide.",
+  "err.serial.invalidSettings": "Paramètres de ligne série non valides.",
   "err.serial.list": "Impossible de lister les ports série : {error}",
   "err.serial.open": "Impossible d'ouvrir le port série : {error}",
   "err.sftp.cancelled": "Annulé",

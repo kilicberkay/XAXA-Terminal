@@ -91,6 +91,7 @@
   "err.profile.username": "Kullanıcı adı 1-64 karakter olmalı",
   "err.serial.invalidBaud": "Geçersiz baud hızı.",
   "err.serial.invalidPort": "Geçersiz seri port.",
+  "err.serial.invalidSettings": "Geçersiz seri hat ayarları.",
   "err.serial.list": "Seri portlar listelenemedi: {error}",
   "err.serial.open": "Seri port açılamadı: {error}",
   "err.sftp.cancelled": "İptal edildi",

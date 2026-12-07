@@ -193,7 +193,13 @@ describe("terminal output channel", () => {
   it.each([
     ["localOpen", (cb: (b: Uint8Array) => void) => api.localOpen("/bin/zsh", "/tmp", 80, 24, cb), "local_open", { shell: "/bin/zsh", cwd: "/tmp", cols: 80, rows: 24 }],
     ["sshOpenShell", (cb: (b: Uint8Array) => void) => api.sshOpenShell("c1", 120, 40, cb), "ssh_open_shell", { connId: "c1", cols: 120, rows: 40 }],
-    ["serialOpen", (cb: (b: Uint8Array) => void) => api.serialOpen("/dev/ttyUSB0", 115200, cb), "serial_open", { port: "/dev/ttyUSB0", baud: 115200 }],
+    [
+      "serialOpen",
+      (cb: (b: Uint8Array) => void) =>
+        api.serialOpen({ port: "/dev/ttyUSB0", baud: 115200, dataBits: 7, parity: "odd", stopBits: 2, flowControl: "software" }, cb),
+      "serial_open",
+      { port: "/dev/ttyUSB0", baud: 115200, settings: { dataBits: 7, parity: "odd", stopBits: 2, flowControl: "software" } },
+    ],
     ["telnetOpen", (cb: (b: Uint8Array) => void) => api.telnetOpen("switch.example", 23, 80, 24, cb), "telnet_open", { host: "switch.example", port: 23, cols: 80, rows: 24 }],
   ] as const)("%s: arguments and ArrayBuffer → Uint8Array delivery (in order)", async (_, open, cmd, expected) => {
     io.handlers[cmd] = () => "t1";

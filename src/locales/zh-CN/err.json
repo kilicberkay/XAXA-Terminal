@@ -91,6 +91,7 @@
   "err.profile.username": "用户名必须为 1–64 个字符",
   "err.serial.invalidBaud": "波特率无效。",
   "err.serial.invalidPort": "串口无效。",
+  "err.serial.invalidSettings": "串口线路参数无效。",
   "err.serial.list": "无法列出串口：{error}",
   "err.serial.open": "无法打开串口：{error}",
   "err.sftp.cancelled": "已取消",
