@@ -282,7 +282,7 @@ export function pauseConnTransfers(connId: string): void {
     } else if (t.status === "running") {
       // Leave the status to run()'s catch block: avoids a double-start race and sets resume = true.
       pauseRequested.add(t.id);
-      void api.transferPause(t.id).catch(() => {});
+      void (t.ftp ? stop(t) : api.transferPause(t.id)).catch(() => {});
     }
   }
 }

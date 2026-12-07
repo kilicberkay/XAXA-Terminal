@@ -1262,6 +1262,8 @@ export function handleFtpClosed({ connId, reason }: FtpClosedEvent): void {
   const connection = app.connections[connId];
   if (connection?.status !== "connected") return;
   connection.status = "closed";
+  // Like SSH: the queue is kept (paused) and moves to the new connection on reconnect instead of failing item by item.
+  pauseConnTransfers(connId);
   toast(tr("session.labeledError", { label: connection.label, error: errorText(reason) }), "error");
 }
 
@@ -1346,7 +1348,7 @@ export async function connectFtpTab(tab: Tab): Promise<void> {
   app.connections[connId] = { label: tab.title, profileId: base.profileId, status: "connected" };
   if (old && old !== connId) {
     delete app.connections[old];
-    dropConnTransfers(old);
+    rebindConnTransfers(old, connId);
     api.ftpDisconnect(old).catch(() => {});
   }
 }
