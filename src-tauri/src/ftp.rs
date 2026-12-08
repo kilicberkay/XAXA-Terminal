@@ -54,7 +54,7 @@ const REPROBE_INTERVAL: Duration = Duration::from_secs(60);
 const TIE: Duration = Duration::from_millis(5);
 /// Cleanup of transfers and kept partial uploads when a connection is closed on purpose.
 const CLOSE_TIMEOUT: Duration = Duration::from_secs(5);
-/// NOOP interval on the idle browsing session: well below the idle timeouts of IIS (120 s) and vsftpd (300 s).
+/// NOOP interval on the idle sessions: well below the idle timeouts of IIS (120 s) and vsftpd (300 s).
 #[cfg(not(test))]
 const KEEPALIVE: Duration = Duration::from_secs(60);
 #[cfg(test)]
@@ -501,7 +501,7 @@ impl Drop for JobGuard<'_> {
     }
 }
 
-/// Sends NOOP on the idle browsing session so the server's idle timeout does not fire. A session the server dropped
+/// Sends NOOP on the idle browsing and transfer sessions so the server's idle timeout does not fire. A session the server dropped
 /// anyway is reopened; the connection ends only if that fails.
 async fn keep_alive(conn_id: String, connection: Arc<FtpConnection>) {
     let mut closed = connection.closed.subscribe();
@@ -509,6 +509,14 @@ async fn keep_alive(conn_id: String, connection: Arc<FtpConnection>) {
         tokio::select! {
             _ = wait_ftp_close(&mut closed) => return,
             _ = tokio::time::sleep(KEEPALIVE) => {}
+        }
+        // The idle transfer connection too: one a NAT or the server dropped would cost the next transfer a NOOP
+        // timeout; a dead one is closed here and the next transfer logs in again.
+        if let Ok(mut slot) = connection.transfer.try_lock()
+            && let Some(session) = slot.as_mut()
+            && noop(session, &connection.closed).await.is_err()
+        {
+            *slot = None;
         }
         // Never interleave with a running command (it keeps the session busy anyway).
         let Ok(mut session) = connection.session.try_lock() else {
