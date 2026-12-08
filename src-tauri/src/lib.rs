@@ -40,6 +40,8 @@ struct QuitConfirm(AtomicBool);
 
 #[tauri::command]
 fn set_quit_confirm(app: AppHandle, enabled: bool) {
+    #[cfg(windows)]
+    startup_trace::log(format_args!("frontend ready (set_quit_confirm {enabled})"));
     app.state::<QuitConfirm>()
         .0
         .store(enabled, Ordering::Relaxed);
@@ -184,14 +186,77 @@ fn show_main_window(app: &AppHandle) {
         #[cfg(windows)]
         if !WEBVIEW_VISIBILITY_SYNCED.swap(true, Ordering::Relaxed) {
             let webview: &tauri::Webview = window.as_ref();
-            let _ = webview.hide();
-            let _ = webview.show();
+            let hidden = webview.hide();
+            let shown = webview.show();
+            startup_trace::log(format_args!(
+                "first show visible={:?} focused={:?} minimized={:?} webview hide={hidden:?} show={shown:?}",
+                window.is_visible(),
+                window.is_focused(),
+                window.is_minimized()
+            ));
         }
     }
 }
 
 #[cfg(windows)]
 static WEBVIEW_VISIBILITY_SYNCED: AtomicBool = AtomicBool::new(false);
+
+/// Windows: timestamps of the first two minutes of startup in logs/startup.log (setup, page load, show, webview resync,
+/// focus, frontend ready), to tell why the window can stay white after an update. Local file only, never sent anywhere.
+#[cfg(windows)]
+mod startup_trace {
+    use std::io::Write;
+    use std::sync::{Mutex, OnceLock};
+    use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+    use tauri::Manager;
+
+    const MAX_LEN: u64 = 256 * 1024;
+    const WINDOW: Duration = Duration::from_secs(120);
+    static START: OnceLock<Instant> = OnceLock::new();
+    static FILE: Mutex<Option<std::fs::File>> = Mutex::new(None);
+
+    pub fn start() {
+        START.get_or_init(Instant::now);
+    }
+
+    pub fn open(app: &tauri::AppHandle) {
+        let Ok(dir) = app.path().app_log_dir() else {
+            return;
+        };
+        let path = dir.join("startup.log");
+        let too_big = std::fs::metadata(&path).is_ok_and(|m| m.len() > MAX_LEN);
+        let file = std::fs::create_dir_all(&dir).and_then(|_| {
+            std::fs::OpenOptions::new()
+                .create(true)
+                .append(!too_big)
+                .write(true)
+                .truncate(too_big)
+                .open(&path)
+        });
+        if let Ok(file) = file {
+            *FILE.lock().unwrap_or_else(|e| e.into_inner()) = Some(file);
+            let unix = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_secs();
+            let args: Vec<String> = std::env::args().skip(1).collect();
+            log(format_args!(
+                "start unix={unix} v{} args={args:?}",
+                app.package_info().version
+            ));
+        }
+    }
+
+    pub fn log(msg: std::fmt::Arguments) {
+        let elapsed = START.get().map(Instant::elapsed).unwrap_or_default();
+        if elapsed > WINDOW {
+            return;
+        }
+        if let Some(file) = FILE.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+            let _ = writeln!(file, "+{}ms {msg}", elapsed.as_millis());
+        }
+    }
+}
 
 /// Windows: the window is first shown when setup wants it shown (not in the tray) and the page has loaded, in any order.
 #[cfg_attr(not(windows), allow(dead_code))]
@@ -209,7 +274,9 @@ fn completes_first_show(before: u8, step: u8) -> bool {
 #[cfg(windows)]
 fn show_when_loaded(app: &AppHandle, step: u8) {
     static STATE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
-    if completes_first_show(STATE.fetch_or(step, Ordering::Relaxed), step) {
+    let before = STATE.fetch_or(step, Ordering::Relaxed);
+    startup_trace::log(format_args!("show step={step} before={before}"));
+    if completes_first_show(before, step) {
         show_main_window(app);
     }
 }
@@ -347,6 +414,8 @@ fn guard_locked(
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    #[cfg(windows)]
+    startup_trace::start();
     let builder = tauri::Builder::default();
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     let builder = builder
@@ -371,6 +440,12 @@ pub fn run() {
     // still be covered (logon transition, installer window) when shown.
     #[cfg(windows)]
     let builder = builder.on_page_load(|webview, payload| {
+        startup_trace::log(format_args!(
+            "page-load {:?} {} {}",
+            payload.event(),
+            webview.label(),
+            payload.url()
+        ));
         if webview.label() == "main" && payload.event() == tauri::webview::PageLoadEvent::Finished {
             show_when_loaded(webview.app_handle(), PAGE_LOADED);
         }
@@ -407,6 +482,12 @@ pub fn run() {
             }
         })
         .on_window_event(|window, event| {
+            #[cfg(windows)]
+            if let WindowEvent::Focused(focused) = event
+                && window.label() == "main"
+            {
+                startup_trace::log(format_args!("main focused={focused}"));
+            }
             if let WindowEvent::CloseRequested { api, .. } = event
                 && window.label() == "main"
                 && ((window.state::<CloseToTray>().0.load(Ordering::Relaxed)
@@ -418,6 +499,8 @@ pub fn run() {
             }
         })
         .setup(|app| {
+            #[cfg(windows)]
+            startup_trace::open(app.handle());
             vault::init(app.handle())?;
             sftp::init(app.handle());
             external_edit::cleanup(app.handle());
@@ -433,6 +516,8 @@ pub fn run() {
                 )
                 .is_ok()
                 && app.tray_by_id(MAIN_TRAY).is_some();
+            #[cfg(windows)]
+            startup_trace::log(format_args!("setup in_tray={in_tray}"));
             if !in_tray {
                 #[cfg(windows)]
                 show_when_loaded(app.handle(), SHOW_REQUESTED);
