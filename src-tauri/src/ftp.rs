@@ -1215,25 +1215,39 @@ fn ftp_err(e: FtpError) -> String {
         554 => "err.ftp.cannotResume",
         _ => return crate::err!("err.ftp.error", error = e, code = code),
     };
+    // `reply` is the whole reply as shown ("553 Could not create file.", or "553" without text): the templates
+    // print it as is, so an empty text leaves no dangling space. `code` stays apart for the frontend's classifier.
+    let reply = if reply.is_empty() {
+        code.to_string()
+    } else {
+        format!("{code} {reply}")
+    };
     crate::types::tr_err(key, &[("code", &code), ("reply", &reply)])
 }
 
 /// A reply's code and its text without the code prefix of each line: `553 Could not create file.` →
 /// (553, "Could not create file."). The code comes from the text, as suppaftp has no `Status` for some (554).
+/// Only the reply's own code followed by `-`, a space or nothing is a prefix: text lines such as dates stay whole.
 fn reply_parts(r: &suppaftp::types::Response) -> (u32, String) {
     let text = String::from_utf8_lossy(&r.body);
-    let coded = |l: &str| l.len() >= 3 && l.as_bytes()[..3].iter().all(u8::is_ascii_digit);
-    let code = match text.get(..3) {
-        Some(digits) if coded(&text) => digits.parse().unwrap_or(0),
+    let first = text.lines().next().unwrap_or_default();
+    let code = match first.get(..3) {
+        Some(digits)
+            if digits.bytes().all(|b| b.is_ascii_digit())
+                && matches!(first.as_bytes().get(3), None | Some(b' ' | b'-')) =>
+        {
+            digits.parse().unwrap_or(0)
+        }
         _ => r.status.code(),
     };
+    let prefix = code.to_string();
     let reply = text
         .lines()
         .map(|l| {
-            if coded(l) {
-                l[3..].trim_start_matches(['-', ' '])
-            } else {
-                l
+            match l.strip_prefix(prefix.as_str()) {
+                Some(rest) if rest.is_empty() => rest,
+                Some(rest) => rest.strip_prefix(['-', ' ']).unwrap_or(l),
+                None => l,
             }
             .trim()
         })
@@ -2679,6 +2693,25 @@ fn refused(error: &str) -> bool {
     )
 }
 
+/// The server refused this one file (no permission, bad name, busy): a folder upload skips it and goes on. Space,
+/// quota, login, data connection and other replies would fail every file the same way, so the upload stops.
+fn file_refused(error: &str) -> bool {
+    matches!(
+        error.split('|').next(),
+        Some("err.ftp.denied" | "err.ftp.unavailable" | "err.ftp.nameRefused" | "err.ftp.busy")
+    )
+}
+
+/// A skipped file's error with the failed DELE of what the upload left (`leftover`, a raw error): the incomplete
+/// file is still on the server.
+fn with_leftover(error: &str, rm: &str) -> String {
+    let (key, params) = error.split_once('|').unwrap_or((error, "{}"));
+    let mut params: serde_json::Map<String, serde_json::Value> =
+        serde_json::from_str(params).unwrap_or_default();
+    params.insert("leftover".into(), rm.into());
+    format!("{key}|{}", serde_json::Value::Object(params))
+}
+
 /// Uploads a file or folder (recursively). Symlinks inside the folder and names unsafe to put in an
 /// FTP command are skipped; `policy` is applied to existing remote files.
 #[allow(clippy::too_many_arguments)]
@@ -2807,8 +2840,10 @@ async fn upload<T: TokioTlsStream + Send>(
     // Files the server refused (e.g. 553 for a name it does not allow): the rest is still uploaded.
     let mut skipped = Vec::new();
     for f in &files {
-        let write = match listed[f.parent].as_ref().and_then(|m| m.get(&f.name)) {
-            _ if resuming.as_ref() == Some(&f.remote) => true,
+        let resumed = resuming.as_ref() == Some(&f.remote);
+        let existing = listed[f.parent].as_ref().and_then(|m| m.get(&f.name));
+        let write = match existing {
+            _ if resumed => true,
             Some(e) if e.kind == EntryKind::Dir => false,
             Some(e) => should_write(policy, f.mtime, e.mtime),
             None => true,
@@ -2819,11 +2854,27 @@ async fn upload<T: TokioTlsStream + Send>(
         }
         match upload_to(stream, closed, prog, resume, &f.local, &f.remote).await {
             Err(e) if refused(&e) => {
-                // A file refused after its data was sent (e.g. 452 at the end) is of no use, as for a single upload.
+                // A file the server had before is never deleted after its reply: servers that store uploads under a
+                // temporary name still have it intact. Only a file this upload created (or resumed) is of no use.
                 let part = resume.partial.lock().unwrap().take();
-                if let Some(Part::Remote { path, .. }) = part {
-                    let _ =
-                        ftp_step(closed, async { stream.rm(&path).await.map_err(ftp_err) }).await;
+                let created = existing.is_none() || resumed;
+                if !file_refused(&e) {
+                    // Space, quota, login...: every other file would fail the same way. An own file is left to
+                    // the job, which deletes it (see FtpState::transfer).
+                    *resume.partial.lock().unwrap() = part.filter(|_| created);
+                    return Err(e);
+                }
+                let mut e = e;
+                if let Some(Part::Remote { path, .. }) = part.as_ref().filter(|_| created) {
+                    match ftp_step(closed, async { stream.rm(path).await.map_err(ftp_err) }).await {
+                        Ok(()) => {}
+                        // The connection dropped: the job keeps the file as a part, to resume or discard later.
+                        Err(rm) if ends_session(&rm) => {
+                            *resume.partial.lock().unwrap() = part;
+                            return Err(rm);
+                        }
+                        Err(rm) => e = with_leftover(&e, &rm),
+                    }
                 }
                 skipped.push((f.remote.clone(), e));
             }
@@ -3540,10 +3591,12 @@ mod tests {
             if key == "err.ftp.error" {
                 assert!(params["error"].as_str().unwrap().contains(text), "{e}");
             } else {
-                assert_eq!(params["reply"], text, "{e}");
+                assert_eq!(params["reply"], format!("{code} {text}"), "{e}");
             }
             let closing = code == 421;
             assert_eq!(refused(&e), !closing, "{e}");
+            // Only a refusal of this one file lets a folder upload go on.
+            assert_eq!(file_refused(&e), matches!(code, 450 | 550 | 553), "{e}");
             assert_eq!(ends_session(&e), closing, "{e}");
             assert_eq!(server_closed(&e), closing, "{e}");
             assert_eq!(keep_part(&e, &known), closing, "{e}");
@@ -3565,11 +3618,34 @@ mod tests {
         let e = reply(550, "550-Cannot open file:\r\n550 Permission denied");
         assert_eq!(
             e,
-            r#"err.ftp.denied|{"code":"550","reply":"Cannot open file: Permission denied"}"#
+            r#"err.ftp.denied|{"code":"550","reply":"550 Cannot open file: Permission denied"}"#
         );
         assert_eq!(
             reply(553, ""),
-            r#"err.ftp.nameRefused|{"code":"553","reply":""}"#
+            r#"err.ftp.nameRefused|{"code":"553","reply":"553"}"#
+        );
+        assert_eq!(
+            reply(553, "553"),
+            r#"err.ftp.nameRefused|{"code":"553","reply":"553"}"#
+        );
+        // Text lines that start with digits keep them; only the reply's own code is a prefix.
+        let e = reply(
+            451,
+            "451-Upload failed:\r\n2024-01-01 12:00 disk error\r\n4510 bytes written\r\n451 Try again",
+        );
+        assert_eq!(
+            e,
+            r#"err.ftp.serverError|{"code":"451","reply":"451 Upload failed: 2024-01-01 12:00 disk error 4510 bytes written Try again"}"#
+        );
+        // A body without a code takes the status code and stays whole.
+        let e = reply(550, "2024 is not a file");
+        assert_eq!(
+            e,
+            r#"err.ftp.unavailable|{"code":"550","reply":"550 2024 is not a file"}"#
+        );
+        assert_eq!(
+            with_leftover(&reply(553, "No."), "err.ftp.denied|{}"),
+            r#"err.ftp.nameRefused|{"code":"553","leftover":"err.ftp.denied|{}","reply":"553 No."}"#
         );
         // Not a reply: unchanged.
         assert_eq!(ftp_err(FtpError::DataConnectionAlreadyOpen), FTP_CLOSED);
@@ -3578,7 +3654,7 @@ mod tests {
     #[test]
     fn folder_skips_report_relative_paths_and_reasons() {
         assert_eq!(skipped_result(&[], "/up"), Ok(()));
-        let refused = r#"err.ftp.nameRefused|{"code":"553","reply":"Could not create file."}"#;
+        let refused = r#"err.ftp.nameRefused|{"code":"553","reply":"553 Could not create file."}"#;
         let mut skipped = vec![
             ("/up/sub/dir/file.php".to_string(), refused.to_string()),
             ("/up/a.txt".to_string(), "err.ftp.busy|{}".to_string()),
@@ -3617,7 +3693,7 @@ mod tests {
         let e = ftp_err(s.put_with_stream("/up/bad.php").await.err().unwrap());
         assert_eq!(
             e,
-            r#"err.ftp.nameRefused|{"code":"553","reply":"Could not create file."}"#
+            r#"err.ftp.nameRefused|{"code":"553","reply":"553 Could not create file."}"#
         );
         assert!(refused(&e) && !ends_session(&e));
         drop(session);
@@ -3705,7 +3781,7 @@ mod tests {
             items,
             serde_json::json!([{
                 "rel": "sub/dir/file.php",
-                "error": r#"err.ftp.nameRefused|{"code":"553","reply":"Could not create file."}"#,
+                "error": r#"err.ftp.nameRefused|{"code":"553","reply":"553 Could not create file."}"#,
             }])
         );
         for stored in [
@@ -3718,8 +3794,93 @@ mod tests {
         assert!(!seen.iter().any(|c| c.starts_with("DELE ")), "{seen:?}");
         assert_eq!(
             single,
-            Err(r#"err.ftp.nameRefused|{"code":"553","reply":"Could not create file."}"#.into())
+            Err(
+                r#"err.ftp.nameRefused|{"code":"553","reply":"553 Could not create file."}"#.into()
+            )
         );
+    }
+
+    /// A full server (452 after the data) stops a folder upload: the other files would fail the same way. A file the
+    /// server had before is not deleted (on servers that store uploads under a temporary name it is intact); one the
+    /// upload created is left to the job, which deletes it.
+    #[cfg(target_os = "linux")]
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "needs a display (DISPLAY): cargo test --lib refused_upload -- --ignored"]
+    async fn refused_upload_stops_when_the_server_is_full() {
+        const NO_SPACE: &str =
+            r#"err.ftp.noSpace|{"code":"452","reply":"452 Insufficient storage space."}"#;
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("site");
+        std::fs::create_dir_all(&root).unwrap();
+        for f in ["a.txt", "b.txt"] {
+            std::fs::write(root.join(f), b"").unwrap();
+        }
+        let (addr, server) = fake_server(logged_in(|cmd| match cmd {
+            "PWD" => ("257 \"/\"", vec![]),
+            "CWD /up" | "CWD /" => ("250 ok", vec![]),
+            "CWD /new" => ("550 No such directory.", vec![]),
+            "MKD /new" => ("257 created", vec![]),
+            "LIST -a /up" => (
+                "150",
+                vec![
+                    FILE_LINE,
+                    "-rw-r--r--    1 alice users      12 Jan 15 10:30 b.txt",
+                ],
+            ),
+            c if c.starts_with("STOR ") => ("150|452 Insufficient storage space.", vec![]),
+            _ => ("500 unknown", vec![]),
+        }))
+        .await;
+        let mut session = open_session(&test_params(addr, Protocol::Ftp, data_mode(false)))
+            .await
+            .unwrap();
+        let app = bench::app();
+        let prog = Progress::new(app, "full-upload");
+        let partial = StdMutex::new(None);
+        let resume = Resume {
+            on: false,
+            conn_id: "c",
+            partial: &partial,
+        };
+        let closed = watch::channel(false).0;
+        let listing = session.listing.clone();
+        let FtpStream::Plain(s) = &mut session.stream else {
+            panic!("plain FTP");
+        };
+        let mut upload_to = async |target: &str| {
+            upload(
+                s,
+                &listing,
+                &closed,
+                &prog,
+                &resume,
+                &root,
+                target,
+                Conflict::Overwrite,
+            )
+            .await
+        };
+        let existing = upload_to("/up").await;
+        let existing_part = partial.lock().unwrap().take();
+        let created = upload_to("/new").await;
+        let created_part = partial.lock().unwrap().take();
+        drop(session);
+        let seen = server.await.unwrap();
+
+        assert_eq!(existing, Err(NO_SPACE.into()));
+        assert!(
+            existing_part.is_none(),
+            "a file the server had is left alone"
+        );
+        assert_eq!(created, Err(NO_SPACE.into()));
+        assert!(
+            matches!(&created_part, Some(Part::Remote { path, .. }) if path.starts_with("/new/")),
+            "a created file goes to the job"
+        );
+        let stores: Vec<_> = seen.iter().filter(|c| c.starts_with("STOR ")).collect();
+        assert_eq!(stores.len(), 2, "one file per upload: {seen:?}");
+        assert!(stores[0].starts_with("STOR /up/") && stores[1].starts_with("STOR /new/"));
+        assert!(!seen.iter().any(|c| c.starts_with("DELE ")), "{seen:?}");
     }
 
     #[test]
@@ -3982,6 +4143,11 @@ mod tests {
             } else {
                 seen.push(line.clone());
                 let (code, body) = reply(&line);
+                // "150|<reply>": after the data, `<reply>` ends the transfer instead of 226 (a refusal at the end).
+                let (code, end) = match code.strip_prefix("150|") {
+                    Some(end) => ("150", end),
+                    None => (code, "226 done"),
+                };
                 if code != "150" {
                     code.to_string()
                 } else {
@@ -4002,7 +4168,7 @@ mod tests {
                         d.write_all(format!("{l}\r\n").as_bytes()).await.unwrap();
                     }
                     drop(d);
-                    "226 done".to_string()
+                    end.to_string()
                 }
             };
             write

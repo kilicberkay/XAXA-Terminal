@@ -563,16 +563,20 @@ fn entry_io_err(e: std::io::Error) -> String {
 const MAX_SKIPPED_ITEMS: usize = 500;
 
 /// The error of a folder transfer that skipped entries (`err.sftp.skipped`, `err.ftp.skipped`): `count`, the first
-/// three `names` and `items`, a JSON array of `{rel, error}` with the path relative to the matching `roots` entry
-/// (the transfer's source or target folder) and the raw error of that entry.
+/// three `names` and `items`, a JSON array of `{rel, error}` with the path relative to the longest matching `roots`
+/// entry (the transfer's source or target folder) and the raw error of that entry.
 pub(crate) fn skipped_err(key: &str, skipped: &[(String, String)], roots: &[&str]) -> String {
     let rel = |p: &str| {
+        // The longest root wins: one root may be a prefix of the other ("/" or /data → /data/backup/data).
+        // shortcut: a path under the shorter root that also lies under the longer one is cut at the longer one;
+        // store the side with each skipped path if that ever matters.
         let rel = roots
             .iter()
-            .find_map(|r| {
+            .filter_map(|r| {
                 p.strip_prefix(r.trim_end_matches(['/', '\\']))?
                     .strip_prefix(['/', '\\'])
             })
+            .min_by_key(|rel| rel.len())
             .unwrap_or(p);
         if cfg!(windows) {
             rel.replace('\\', "/")
@@ -3882,6 +3886,33 @@ mod tests {
                 { "rel": "/elsewhere/sub", "error": "err.fs.notFound" },
                 { "rel": "x/y", "error": "err.fs.denied" },
             ])
+        );
+        // A root that is a prefix of the other ("/" or /data → /data/backup/data): the longer one gives `rel`.
+        let rels = |roots: &[&str], paths: &[&str]| {
+            let skipped: Vec<(String, String)> = paths
+                .iter()
+                .map(|p| (p.to_string(), "err.fs.denied".into()))
+                .collect();
+            let err = skipped_err("err.sftp.skipped", &skipped, roots);
+            let params: serde_json::Value =
+                serde_json::from_str(err.split_once('|').unwrap().1).unwrap();
+            let items: Vec<serde_json::Value> =
+                serde_json::from_str(params["items"].as_str().unwrap()).unwrap();
+            items
+                .iter()
+                .map(|i| i["rel"].as_str().unwrap().to_string())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            rels(
+                &["/data", "/data/backup/data"],
+                &["/data/backup/data/x", "/data/y"]
+            ),
+            ["x", "y"]
+        );
+        assert_eq!(
+            rels(&["/", "/home/alice/dl"], &["/home/alice/dl/a", "/b/c"]),
+            ["a", "b/c"]
         );
     }
 

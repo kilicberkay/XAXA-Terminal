@@ -355,7 +355,10 @@ async fn ftp_download_fixture(end: FtpDownloadEnd) {
         .expect("the pending FTP transfer should finish")
         .unwrap();
     // A server reply (421) carries {code, reply}; the key decides the outcome.
-    let key = result.as_ref().err().map(|e| e.split('|').next().unwrap_or_default());
+    let key = result
+        .as_ref()
+        .err()
+        .map(|e| e.split('|').next().unwrap_or_default());
     assert_eq!(key, Some(expected.1), "unexpected result: {result:?}");
     // Losing the transfer connection does not close the main session: no ftp-closed, browsing continues.
     assert!(
