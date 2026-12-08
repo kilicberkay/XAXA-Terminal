@@ -2,11 +2,36 @@
   import { version } from "../../package.json";
   import { app, joinedCount, liveConnections, lockVault, setMultiExec } from "../lib/app.svelte";
   import { shortcut, toggleTheme, ui } from "../lib/settings.svelte";
-  import { t } from "../lib/i18n.svelte";
+  import { fmtNumber, locale, t } from "../lib/i18n.svelte";
+  import { transferSummary } from "../lib/transfers.svelte";
+  import { formatSize } from "./fm/util";
   import Icon from "./Icon.svelte";
   import UpdateNotice from "./UpdateNotice.svelte";
 
   const live = $derived(liveConnections().length);
+
+  const xfer = $derived(transferSummary());
+  const moving = $derived(xfer.active + xfer.queued);
+  const failed = $derived(xfer.failed + xfer.partial);
+  const pct = $derived(fmtNumber(xfer.pct / 100, { style: "percent", maximumFractionDigits: 0 }));
+  const unit = (n: number, u: "second" | "minute" | "hour") => fmtNumber(n, { style: "unit", unit: u, unitDisplay: "narrow" });
+  // shortcut: ETA rounded to its largest unit; the transfer list shows the exact one
+  const eta = (s: number) =>
+    s < 60 ? unit(Math.ceil(s), "second") : s < 3600 ? unit(Math.round(s / 60), "minute") : unit(Math.round(s / 3600), "hour");
+  const xferText = $derived(
+    [
+      t("status.transfers"),
+      ...(moving
+        ? [
+            t("status.transfersActive", { count: moving }),
+            t("status.transfersDone", { pct }),
+            ...(xfer.rate > 0 ? [`${formatSize(xfer.rate, locale())}/s`] : []),
+            ...(xfer.eta !== null ? [t("status.transfersLeft", { time: eta(xfer.eta) })] : []),
+          ]
+        : []),
+      ...(failed ? [t("status.transfersFailed", { count: failed })] : []),
+    ].join(" · "),
+  );
 </script>
 
 <footer class="flex h-7 shrink-0 items-center gap-3 border-t border-line bg-surface px-2 text-xs text-subtle">
@@ -14,6 +39,16 @@
     <Icon name="plug" size={13} class={live ? "text-success" : ""} />
     {t("status.connections", { count: live })}
   </span>
+
+  {#if moving || failed}
+    <span class="flex items-center gap-1.5 tabular-nums" title={xferText}>
+      <span class="sr-only">{xferText}</span>
+      {#if moving}<span aria-hidden="true">⇅ {moving} · {pct}</span>{/if}
+      {#if failed}
+        <span class="flex items-center gap-1 text-warning" aria-hidden="true"><Icon name="alert" size={13} />{failed}</span>
+      {/if}
+    </span>
+  {/if}
 
   {#if app.multiExec}
     <div class="flex items-center gap-2 rounded bg-primary-500 py-0.5 pe-0.5 ps-2 font-medium text-on-accent" role="status">

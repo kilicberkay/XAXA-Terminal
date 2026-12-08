@@ -5,7 +5,7 @@ import { emit } from "@tauri-apps/api/event";
 import type { FileEntry } from "../lib/api";
 import { settings } from "../lib/settings.svelte";
 import { toasts } from "../lib/toast.svelte";
-import { transferLog, transfers } from "../lib/transfers.svelte";
+import { transferLog, transfers, type Transfer } from "../lib/transfers.svelte";
 import FileManager, { decide, uniqueName } from "./FileManager.svelte";
 import { clearMocks, expectAccessibleNames, flush, mockApi, type Handler } from "./test-utils";
 
@@ -218,7 +218,9 @@ describe("FileManager: dual panel", () => {
     await fireEvent.click(screen.getByRole("button", { name: "Resume transfer of a.txt" }));
     await flush();
     expect(ipc.argsOf("sftp_upload")).toMatchObject([{ localPath: "/home/me/a.txt", resume: false }]);
-    await fireEvent.click(screen.getByRole("button", { name: "Clear finished" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Clear" }));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Clear finished" }));
+    expect(transfers).toEqual([]);
     await fireEvent.click(screen.getByRole("button", { name: "Transfer log" }));
     expect(within(screen.getByRole("dialog", { name: "Transfer log" })).getByText("/home/me/a.txt → /srv/a.txt")).toBeTruthy();
   });
@@ -565,6 +567,38 @@ describe("FileManager: dual panel", () => {
   });
 });
 
+describe("FileManager: show a transfer in its folder", () => {
+  const done = (o: Partial<Transfer> & Pick<Transfer, "id" | "direction" | "from" | "to">): Transfer => ({
+    connId: "c1", name: o.to.split(/[\\/]/).pop()!, status: "done", done: 1, total: 1, current: "", error: null,
+    startedAt: 0, resumedDone: 0, resume: false, rate: 0, attempt: 0, retryAt: null, ...o,
+  });
+  const reveal = async (id: string) => {
+    await fireEvent.contextMenu(document.querySelector(`[role=row][data-id="${id}"]`)!);
+    await fireEvent.click(screen.getByRole("menuitem", { name: /Show in folder|fmTransfers\.reveal/ }));
+    await flush();
+  };
+  const selectedIn = (side: "Local" | "Remote") =>
+    within(pane(side)).getAllByRole("row").filter((r) => r.getAttribute("aria-selected") === "true").map((r) => r.textContent);
+
+  it("an upload opens the remote target folder with the item selected; a download the local one", async () => {
+    await setup();
+    transfers.push(
+      done({ id: "u", direction: "upload", from: "/home/me/a.txt", to: "/var/log/syslog" }),
+      done({ id: "d", direction: "download", from: "/srv/b.txt", to: "/home/me/c.txt" }),
+    );
+    await flush();
+    await goTo("Local", "/dl");
+    await reveal("u");
+    expect(pathOf("Remote")).toBe("/var/log");
+    expect(selectedIn("Remote")).toEqual([expect.stringContaining("syslog")]);
+    expect(pathOf("Local")).toBe("/dl");
+
+    await reveal("d");
+    expect(pathOf("Local")).toBe("/home/me");
+    expect(selectedIn("Local")).toEqual([expect.stringContaining("c.txt")]);
+  });
+});
+
 describe("FileManager: overwrite prompt", () => {
   beforeEach(() => {
     remote["/srv"].push(ent("/srv/a.txt"), ent("/srv/c.txt"));
@@ -605,7 +639,7 @@ describe("FileManager: overwrite prompt", () => {
     const { ipc } = await setup();
     await dragTo("Local", ["a.txt", "c.txt"], "Remote");
     expect(ow().textContent).toContain("a.txt");
-    await fireEvent.click(screen.getByRole("checkbox", { name: "Apply to remaining conflicts" }));
+    await fireEvent.click(screen.getByRole("checkbox", { name: "Apply to the remaining 1 conflict in this transfer" }));
     await fireEvent.click(screen.getByRole("button", { name: "Overwrite" }));
     await flush();
     expect(screen.queryByRole("dialog", { name: "File already exists" })).toBeNull();
@@ -618,6 +652,8 @@ describe("FileManager: overwrite prompt", () => {
     await fireEvent.click(screen.getByRole("button", { name: "Skip" }));
     await flush();
     expect(ow().textContent).toContain("c.txt");
+    // The last conflict of the batch: no count
+    expect(screen.getByRole("checkbox", { name: "Apply to remaining conflicts" })).toBeTruthy();
     await fireEvent.click(screen.getByRole("button", { name: "Overwrite" }));
     await flush();
     expect(xfer(ipc, "sftp_upload").map((a) => a.remotePath)).toEqual(["/srv/c.txt"]);
@@ -647,6 +683,16 @@ describe("FileManager: overwrite prompt", () => {
     expect(ipc.argsOf("sftp_upload")).toMatchObject([{ remotePath: "/srv/proj (1)", policy: undefined }]);
     await dragTo("Local", ["a.txt"], "Remote");
     expect(ow().textContent).not.toContain("Folders are merged");
+  });
+
+  it("Skip gets the initial focus; Overwrite is the last, destructive button", async () => {
+    await setup();
+    await dragTo("Local", ["a.txt"], "Remote");
+    const buttons = within(ow()).getAllByRole("button").filter((b) => b.getAttribute("aria-label") !== "Close");
+    expect(buttons.map((b) => b.textContent?.trim())).toEqual(["Skip", "Rename", "Resume", "If newer", "Overwrite"]);
+    expect(buttons[0].hasAttribute("autofocus")).toBe(true);
+    expect(buttons.filter((b) => b.hasAttribute("autofocus"))).toHaveLength(1);
+    expect(buttons[4].classList.contains("btn-danger")).toBe(true);
   });
 
   it("closing with Esc counts as skip", async () => {
@@ -720,6 +766,26 @@ describe("FileManager: overwrite rule and dialog options", () => {
     expect(xfer(ipc, "sftp_upload").map((a) => a.remotePath)).toEqual(["/srv/a.txt"]);
   });
 
+  it("files the rule skips are counted on the batch's first job, before or after it was queued", async () => {
+    settings.overwritePolicy = "newer";
+    await setup();
+    // c.txt (older, skipped) comes first: the count goes with the enqueue
+    await uploadSel(["c.txt", "a.txt"]);
+    expect(transfers.map((x) => [x.name, x.skippedByPolicy])).toEqual([["a.txt", 1]]);
+    transfers.splice(0);
+    // a.txt is queued first: the later skip updates it
+    await uploadSel(["a.txt", "c.txt"]);
+    expect(transfers.map((x) => [x.name, x.skippedByPolicy])).toEqual([["a.txt", 1]]);
+  });
+
+  it("a lone skipped file queues nothing", async () => {
+    settings.overwritePolicy = "skip";
+    const { ipc } = await setup();
+    await uploadSel(["a.txt"]);
+    expect(transfers).toEqual([]);
+    expect(ipc.called("sftp_upload")).toBe(false);
+  });
+
   it("default rule 'rename': uploads under a new name", async () => {
     settings.overwritePolicy = "rename";
     const { ipc } = await setup();
@@ -733,11 +799,18 @@ describe("FileManager: overwrite rule and dialog options", () => {
     const dlg = screen.getByRole("dialog", { name: "File already exists" });
     expect(within(dlg).getByText("Source")).toBeTruthy();
     expect(within(dlg).getByText("Target")).toBeTruthy();
+    // a.txt: the source is newer and larger than the target
+    const badges = (label: string) => [...within(dlg).getByText(label).nextElementSibling!.querySelectorAll(".badge")].map((b) => b.textContent);
+    expect(badges("Source")).toEqual(["Newer", "Larger"]);
+    expect(badges("Target")).toEqual(["Smaller"]);
     expectAccessibleNames(document.body);
     await fireEvent.click(screen.getByRole("button", { name: "Resume" }));
     await flush();
     // c.txt: target has the same size → Resume disabled
     expect((screen.getByRole("button", { name: "Resume" }) as HTMLButtonElement).disabled).toBe(true);
+    // c.txt: same size, the target is newer
+    expect(badges("Source")).toEqual([]);
+    expect(badges("Target")).toEqual(["Newer"]);
     await fireEvent.click(screen.getByRole("button", { name: "Rename" }));
     await flush();
     expect(ipc.argsOf("sftp_upload").map((a) => [a.remotePath, a.resume])).toEqual([
@@ -749,7 +822,7 @@ describe("FileManager: overwrite rule and dialog options", () => {
   it("'If newer' + apply to all handles the remaining conflicts without asking", async () => {
     const { ipc } = await setup();
     await uploadSel(["c.txt", "a.txt"]);
-    await fireEvent.click(screen.getByRole("checkbox", { name: "Apply to remaining conflicts" }));
+    await fireEvent.click(screen.getByRole("checkbox", { name: "Apply to the remaining 1 conflict in this transfer" }));
     await fireEvent.click(screen.getByRole("button", { name: "If newer" }));
     await flush();
     expect(screen.queryByRole("dialog", { name: "File already exists" })).toBeNull();

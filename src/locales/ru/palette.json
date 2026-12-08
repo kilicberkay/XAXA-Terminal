@@ -12,5 +12,7 @@
   "palette.toggleMultiExec": "Переключить мульти-ввод",
   "palette.on": "Вкл",
   "palette.off": "Выкл",
-  "palette.clearTerminal": "Очистить терминал"
+  "palette.clearTerminal": "Очистить терминал",
+  "palette.retryFailedTransfers": "Повторить неудачные передачи",
+  "palette.clearFinishedTransfers": "Очистить завершённые передачи"
 }

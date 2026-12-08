@@ -7,5 +7,13 @@
   "overwrite.resume": "Retomar",
   "overwrite.resumeHelp": "Continua uma transferência interrompida quando o destino é menor",
   "overwrite.newer": "Se mais recente",
-  "overwrite.folderMerge": "As pastas são mescladas; sua escolha vale para cada arquivo com o mesmo nome dentro delas."
+  "overwrite.folderMerge": "As pastas são mescladas; sua escolha vale para cada arquivo com o mesmo nome dentro delas.",
+  "overwrite.badgeNewer": "Mais recente",
+  "overwrite.badgeLarger": "Maior",
+  "overwrite.badgeSmaller": "Menor",
+  "overwrite.applyRemaining": {
+    "one": "Aplicar ao {count} conflito restante desta transferência",
+    "many": "Aplicar aos {count} de conflitos restantes desta transferência",
+    "other": "Aplicar aos {count} conflitos restantes desta transferência"
+  }
 }

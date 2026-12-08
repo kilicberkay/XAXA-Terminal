@@ -14,5 +14,10 @@
   "status.switchDark": "Zum dunklen Design wechseln",
   "status.lightTheme": "Helles Design",
   "status.darkTheme": "Dunkles Design",
-  "status.settings": "Einstellungen"
+  "status.settings": "Einstellungen",
+  "status.transfers": "Übertragungen",
+  "status.transfersActive": "Laufend: {count}",
+  "status.transfersDone": "{pct} erledigt",
+  "status.transfersLeft": "noch {time}",
+  "status.transfersFailed": "Fehlgeschlagen oder unvollständig: {count}"
 }

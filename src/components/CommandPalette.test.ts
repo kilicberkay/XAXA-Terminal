@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Profile } from "../lib/api";
 import { app, openLocal, paneActions } from "../lib/app.svelte";
 import { settings } from "../lib/settings.svelte";
+import { holdTransfers, transfers, type Transfer } from "../lib/transfers.svelte";
 import CommandPalette from "./CommandPalette.svelte";
 import { clearMocks, expectAccessibleNames, flush, isModal, mockApi } from "./test-utils";
 
@@ -253,5 +254,45 @@ describe("CommandPalette", () => {
     await flush();
     expect(app.tabs.some((tab) => tab.kind === "sftp" && tab.title.includes("Staging DB"))).toBe(true);
     vi.restoreAllMocks();
+  });
+
+  it("transfer commands appear only when applicable: retry failed and clear finished on every connection", async () => {
+    // The queue is held so retried jobs stay queued instead of running
+    holdTransfers(true);
+    const job = (id: string, connId: string, status: Transfer["status"]): Transfer => ({
+      id, connId, status, direction: "upload", from: `/l/${id}`, to: `/r/${id}`, name: id, done: 0, total: 0, current: "",
+      error: status === "error" ? "boom" : null, startedAt: 0, resumedDone: 0, resume: false, rate: 0, attempt: 0, retryAt: null,
+    });
+    const labels = () => [...document.querySelectorAll("[role=option]")].map((o) => o.textContent ?? "");
+    const run = async (label: string) => {
+      const { getByRole, unmount } = render(CommandPalette, { props: { open: true } });
+      await flush();
+      await fireEvent.input(getByRole("combobox"), { target: { value: label } });
+      await flush();
+      expect(getByRole("option", { selected: true }).textContent).toContain(label);
+      await fireEvent.keyDown(getByRole("combobox"), { key: "Enter" });
+      await flush();
+      unmount();
+    };
+    try {
+      const first = render(CommandPalette, { props: { open: true } });
+      await flush();
+      expect(labels().some((l) => /failed transfers|finished transfers/.test(l))).toBe(false);
+      first.unmount();
+
+      transfers.push(job("a", "c1", "error"), job("b", "c2", "error"), job("c", "c2", "done"), job("d", "c1", "running"));
+      await run("Retry failed transfers");
+      expect(transfers.map((x) => x.status)).toEqual(["queued", "queued", "done", "running"]);
+
+      await run("Clear finished transfers");
+      expect(transfers.map((x) => x.id)).toEqual(["a", "b", "d"]);
+
+      render(CommandPalette, { props: { open: true } });
+      await flush();
+      expect(labels().some((l) => /failed transfers|finished transfers/.test(l))).toBe(false);
+    } finally {
+      transfers.splice(0);
+      holdTransfers(false);
+    }
   });
 });

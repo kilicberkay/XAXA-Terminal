@@ -13,5 +13,6 @@
   "transferQueue.pauseAll": "Приостановить все",
   "transferQueue.resumeAll": "Продолжить все",
   "transferQueue.pauseFailed": "Не удалось приостановить: {error}",
-  "transferQueue.retryFailed": "Повторить неудачные"
+  "transferQueue.retryFailed": "Повторить неудачные",
+  "transferQueue.moveTop": "В начало очереди"
 }

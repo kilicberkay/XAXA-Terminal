@@ -1,3 +1,35 @@
 {
-  "transfers.cancelFailed": "Tidak dapat membatalkan: {error}"
+  "transfers.cancelFailed": "Tidak dapat membatalkan: {error}",
+  "transfers.failedMany": {
+    "other": "{count} transfer gagal"
+  },
+  "transfers.failedNotify": "Buka daftar transfer untuk detailnya.",
+  "transfers.kind.permission.title": "Akses ditolak",
+  "transfers.kind.permission.hint": "Periksa izin folder di server atau hubungi administratornya.",
+  "transfers.kind.notFound.title": "Tidak ditemukan",
+  "transfers.kind.notFound.hint": "File atau folder mungkin telah dipindahkan atau dihapus; segarkan daftar.",
+  "transfers.kind.space.title": "Disk server penuh",
+  "transfers.kind.space.hint": "Kosongkan ruang di server, lalu coba lagi.",
+  "transfers.kind.quota.title": "Kuota terlampaui",
+  "transfers.kind.quota.hint": "Kuota penyimpanan akun Anda penuh; hapus file atau minta ruang tambahan ke penyedia.",
+  "transfers.kind.readOnly.title": "Lokasi hanya-baca",
+  "transfers.kind.readOnly.hint": "Lokasi ini tidak dapat ditulisi; pilih folder lain.",
+  "transfers.kind.busy.title": "Server sibuk",
+  "transfers.kind.busy.hint": "Server kelebihan beban; transfer akan dicoba ulang secara otomatis.",
+  "transfers.kind.server.title": "Kesalahan server",
+  "transfers.kind.server.hint": "Server melaporkan masalah sementara; coba lagi sebentar lagi.",
+  "transfers.kind.connection.title": "Masalah koneksi",
+  "transfers.kind.connection.hint": "Koneksi terputus atau habis waktu; periksa jaringan Anda lalu coba lagi.",
+  "transfers.kind.auth.title": "Belum masuk",
+  "transfers.kind.auth.hint": "Sesi telah kedaluwarsa; sambungkan ulang lalu coba lagi.",
+  "transfers.kind.resume.title": "Tidak dapat melanjutkan",
+  "transfers.kind.resume.hint": "Server tidak dapat melanjutkan file ini; mulai ulang dari awal.",
+  "transfers.kind.locked.title": "File sedang digunakan",
+  "transfers.kind.locked.hint": "Program lain sedang menggunakan file ini; tutup lalu coba lagi.",
+  "transfers.kind.diskFull.title": "Disk lokal penuh",
+  "transfers.kind.diskFull.hint": "Kosongkan ruang di komputer ini, lalu coba lagi.",
+  "transfers.kind.partial.title": "Beberapa item gagal",
+  "transfers.kind.partial.hint": "Sisanya sudah ditransfer; coba ulang hanya item yang gagal.",
+  "transfers.kind.unknown.title": "Transfer gagal",
+  "transfers.kind.unknown.hint": "Salin detailnya dan bagikan jika masalah berlanjut."
 }

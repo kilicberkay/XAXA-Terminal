@@ -1,3 +1,35 @@
 {
-  "transfers.cancelFailed": "Não foi possível cancelar: {error}"
+  "transfers.cancelFailed": "Não foi possível cancelar: {error}",
+  "transfers.failedMany": {
+    "other": "Transferências com falha: {count}"
+  },
+  "transfers.failedNotify": "Abra a lista de transferências para ver os detalhes.",
+  "transfers.kind.permission.title": "Permissão negada",
+  "transfers.kind.permission.hint": "Verifique as permissões da pasta no servidor ou consulte o administrador.",
+  "transfers.kind.notFound.title": "Não encontrado",
+  "transfers.kind.notFound.hint": "O arquivo ou a pasta pode ter sido movido ou excluído; atualize a lista.",
+  "transfers.kind.space.title": "Disco do servidor cheio",
+  "transfers.kind.space.hint": "Libere espaço no servidor e tente novamente.",
+  "transfers.kind.quota.title": "Cota excedida",
+  "transfers.kind.quota.hint": "A cota de armazenamento da sua conta está cheia; exclua arquivos ou peça mais espaço ao provedor.",
+  "transfers.kind.readOnly.title": "Local somente leitura",
+  "transfers.kind.readOnly.hint": "Não é possível gravar neste local; escolha outra pasta.",
+  "transfers.kind.busy.title": "Servidor ocupado",
+  "transfers.kind.busy.hint": "O servidor está sobrecarregado; a transferência será repetida automaticamente.",
+  "transfers.kind.server.title": "Erro do servidor",
+  "transfers.kind.server.hint": "O servidor relatou um problema temporário; tente novamente em instantes.",
+  "transfers.kind.connection.title": "Problema de conexão",
+  "transfers.kind.connection.hint": "A conexão caiu ou expirou; verifique sua rede e tente novamente.",
+  "transfers.kind.auth.title": "Sessão não iniciada",
+  "transfers.kind.auth.hint": "A sessão expirou; reconecte e tente novamente.",
+  "transfers.kind.resume.title": "Não é possível retomar",
+  "transfers.kind.resume.hint": "O servidor não consegue continuar este arquivo; reinicie-o do começo.",
+  "transfers.kind.locked.title": "Arquivo em uso",
+  "transfers.kind.locked.hint": "Outro programa está usando o arquivo; feche-o e tente novamente.",
+  "transfers.kind.diskFull.title": "Disco local cheio",
+  "transfers.kind.diskFull.hint": "Libere espaço neste computador e tente novamente.",
+  "transfers.kind.partial.title": "Alguns itens falharam",
+  "transfers.kind.partial.hint": "O restante foi transferido; repita apenas os itens com falha.",
+  "transfers.kind.unknown.title": "Falha na transferência",
+  "transfers.kind.unknown.hint": "Copie os detalhes e compartilhe-os se o problema continuar."
 }

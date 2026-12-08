@@ -1,3 +1,35 @@
 {
-  "transfers.cancelFailed": "Не удалось отменить: {error}"
+  "transfers.cancelFailed": "Не удалось отменить: {error}",
+  "transfers.failedMany": {
+    "other": "Неудачных передач: {count}"
+  },
+  "transfers.failedNotify": "Подробности — в списке передач.",
+  "transfers.kind.permission.title": "Доступ запрещён",
+  "transfers.kind.permission.hint": "Проверьте права на папку на сервере или обратитесь к администратору.",
+  "transfers.kind.notFound.title": "Не найдено",
+  "transfers.kind.notFound.hint": "Файл или папка могли быть перемещены или удалены; обновите список.",
+  "transfers.kind.space.title": "Диск сервера заполнен",
+  "transfers.kind.space.hint": "Освободите место на сервере и повторите попытку.",
+  "transfers.kind.quota.title": "Квота превышена",
+  "transfers.kind.quota.hint": "Квота хранилища вашей учётной записи исчерпана; удалите файлы или запросите больше места у хостинга.",
+  "transfers.kind.readOnly.title": "Только для чтения",
+  "transfers.kind.readOnly.hint": "В это место нельзя записывать; выберите другую папку.",
+  "transfers.kind.busy.title": "Сервер занят",
+  "transfers.kind.busy.hint": "Сервер перегружен; передача будет повторена автоматически.",
+  "transfers.kind.server.title": "Ошибка сервера",
+  "transfers.kind.server.hint": "Сервер сообщил о временной проблеме; повторите попытку чуть позже.",
+  "transfers.kind.connection.title": "Проблема соединения",
+  "transfers.kind.connection.hint": "Соединение прервалось или истекло время ожидания; проверьте сеть и повторите попытку.",
+  "transfers.kind.auth.title": "Вход не выполнен",
+  "transfers.kind.auth.hint": "Сеанс истёк; переподключитесь и повторите попытку.",
+  "transfers.kind.resume.title": "Невозможно продолжить",
+  "transfers.kind.resume.hint": "Сервер не может продолжить этот файл; начните передачу заново.",
+  "transfers.kind.locked.title": "Файл занят",
+  "transfers.kind.locked.hint": "Файл используется другой программой; закройте её и повторите попытку.",
+  "transfers.kind.diskFull.title": "Локальный диск заполнен",
+  "transfers.kind.diskFull.hint": "Освободите место на этом компьютере и повторите попытку.",
+  "transfers.kind.partial.title": "Некоторые элементы не переданы",
+  "transfers.kind.partial.hint": "Остальное передано; повторите только неудавшиеся элементы.",
+  "transfers.kind.unknown.title": "Ошибка передачи",
+  "transfers.kind.unknown.hint": "Если проблема не исчезнет, скопируйте подробности и поделитесь ими."
 }

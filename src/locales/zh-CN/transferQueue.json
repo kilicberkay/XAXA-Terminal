@@ -13,5 +13,6 @@
   "transferQueue.pauseAll": "全部暂停",
   "transferQueue.resumeAll": "全部继续",
   "transferQueue.pauseFailed": "无法暂停：{error}",
-  "transferQueue.retryFailed": "重试失败项"
+  "transferQueue.retryFailed": "重试失败项",
+  "transferQueue.moveTop": "移到最前"
 }

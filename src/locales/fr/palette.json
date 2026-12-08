@@ -12,5 +12,7 @@
   "palette.toggleMultiExec": "Basculer l'exécution multiple",
   "palette.on": "Activé",
   "palette.off": "Désactivé",
-  "palette.clearTerminal": "Effacer le terminal"
+  "palette.clearTerminal": "Effacer le terminal",
+  "palette.retryFailedTransfers": "Relancer les transferts échoués",
+  "palette.clearFinishedTransfers": "Effacer les transferts terminés"
 }

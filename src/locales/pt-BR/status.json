@@ -16,5 +16,10 @@
   "status.switchDark": "Mudar para o tema escuro",
   "status.lightTheme": "Tema claro",
   "status.darkTheme": "Tema escuro",
-  "status.settings": "Configurações"
+  "status.settings": "Configurações",
+  "status.transfers": "Transferências",
+  "status.transfersActive": "Em andamento: {count}",
+  "status.transfersDone": "{pct} concluído",
+  "status.transfersLeft": "faltam {time}",
+  "status.transfersFailed": "Com falha ou incompletas: {count}"
 }

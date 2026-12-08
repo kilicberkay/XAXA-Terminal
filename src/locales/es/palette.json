@@ -12,5 +12,7 @@
   "palette.toggleMultiExec": "Alternar ejecución múltiple",
   "palette.on": "Activado",
   "palette.off": "Desactivado",
-  "palette.clearTerminal": "Limpiar terminal"
+  "palette.clearTerminal": "Limpiar terminal",
+  "palette.retryFailedTransfers": "Reintentar transferencias fallidas",
+  "palette.clearFinishedTransfers": "Borrar transferencias finalizadas"
 }

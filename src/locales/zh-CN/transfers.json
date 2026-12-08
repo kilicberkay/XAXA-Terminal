@@ -1,3 +1,35 @@
 {
-  "transfers.cancelFailed": "无法取消：{error}"
+  "transfers.cancelFailed": "无法取消：{error}",
+  "transfers.failedMany": {
+    "other": "{count} 个传输失败"
+  },
+  "transfers.failedNotify": "打开传输列表查看详情。",
+  "transfers.kind.permission.title": "权限被拒绝",
+  "transfers.kind.permission.hint": "请检查服务器上该文件夹的权限，或联系其管理员。",
+  "transfers.kind.notFound.title": "未找到",
+  "transfers.kind.notFound.hint": "文件或文件夹可能已被移动或删除；请刷新列表。",
+  "transfers.kind.space.title": "服务器磁盘已满",
+  "transfers.kind.space.hint": "请释放服务器上的空间后重试。",
+  "transfers.kind.quota.title": "超出配额",
+  "transfers.kind.quota.hint": "您账户的存储配额已用完；请删除文件或向服务商申请更多空间。",
+  "transfers.kind.readOnly.title": "只读位置",
+  "transfers.kind.readOnly.hint": "无法写入此位置；请选择其他文件夹。",
+  "transfers.kind.busy.title": "服务器繁忙",
+  "transfers.kind.busy.hint": "服务器负载过高；传输将自动重试。",
+  "transfers.kind.server.title": "服务器错误",
+  "transfers.kind.server.hint": "服务器报告了临时问题；请稍后重试。",
+  "transfers.kind.connection.title": "连接问题",
+  "transfers.kind.connection.hint": "连接已断开或超时；请检查网络后重试。",
+  "transfers.kind.auth.title": "未登录",
+  "transfers.kind.auth.hint": "会话已过期；请重新连接后重试。",
+  "transfers.kind.resume.title": "无法续传",
+  "transfers.kind.resume.hint": "服务器无法继续传输此文件；请从头重新开始。",
+  "transfers.kind.locked.title": "文件被占用",
+  "transfers.kind.locked.hint": "另一个程序正在使用该文件；请将其关闭后重试。",
+  "transfers.kind.diskFull.title": "本地磁盘已满",
+  "transfers.kind.diskFull.hint": "请释放此计算机上的空间后重试。",
+  "transfers.kind.partial.title": "部分项目失败",
+  "transfers.kind.partial.hint": "其余项目已传输；只需重试失败的项目。",
+  "transfers.kind.unknown.title": "传输失败",
+  "transfers.kind.unknown.hint": "如果问题仍然存在，请复制详细信息并分享。"
 }

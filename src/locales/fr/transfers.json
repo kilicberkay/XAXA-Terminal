@@ -1,3 +1,35 @@
 {
-  "transfers.cancelFailed": "Impossible d’annuler : {error}"
+  "transfers.cancelFailed": "Impossible d’annuler : {error}",
+  "transfers.failedMany": {
+    "other": "Transferts en échec : {count}"
+  },
+  "transfers.failedNotify": "Ouvrez la liste des transferts pour plus de détails.",
+  "transfers.kind.permission.title": "Accès refusé",
+  "transfers.kind.permission.hint": "Vérifiez les autorisations du dossier sur le serveur ou contactez son administrateur.",
+  "transfers.kind.notFound.title": "Introuvable",
+  "transfers.kind.notFound.hint": "Le fichier ou le dossier a peut-être été déplacé ou supprimé ; actualisez la liste.",
+  "transfers.kind.space.title": "Disque du serveur plein",
+  "transfers.kind.space.hint": "Libérez de l’espace sur le serveur, puis réessayez.",
+  "transfers.kind.quota.title": "Quota dépassé",
+  "transfers.kind.quota.hint": "Le quota de stockage de votre compte est atteint ; supprimez des fichiers ou demandez plus d’espace à l’hébergeur.",
+  "transfers.kind.readOnly.title": "Emplacement en lecture seule",
+  "transfers.kind.readOnly.hint": "Impossible d’écrire à cet emplacement ; choisissez un autre dossier.",
+  "transfers.kind.busy.title": "Serveur occupé",
+  "transfers.kind.busy.hint": "Le serveur est surchargé ; le transfert sera relancé automatiquement.",
+  "transfers.kind.server.title": "Erreur du serveur",
+  "transfers.kind.server.hint": "Le serveur signale un problème temporaire ; réessayez dans un instant.",
+  "transfers.kind.connection.title": "Problème de connexion",
+  "transfers.kind.connection.hint": "La connexion a été coupée ou a expiré ; vérifiez votre réseau et réessayez.",
+  "transfers.kind.auth.title": "Non connecté",
+  "transfers.kind.auth.hint": "La session a expiré ; reconnectez-vous et réessayez.",
+  "transfers.kind.resume.title": "Reprise impossible",
+  "transfers.kind.resume.hint": "Le serveur ne peut pas reprendre ce fichier ; relancez-le depuis le début.",
+  "transfers.kind.locked.title": "Fichier en cours d’utilisation",
+  "transfers.kind.locked.hint": "Un autre programme utilise le fichier ; fermez-le et réessayez.",
+  "transfers.kind.diskFull.title": "Disque local plein",
+  "transfers.kind.diskFull.hint": "Libérez de l’espace sur cet ordinateur, puis réessayez.",
+  "transfers.kind.partial.title": "Certains éléments ont échoué",
+  "transfers.kind.partial.hint": "Le reste a été transféré ; relancez uniquement les éléments en échec.",
+  "transfers.kind.unknown.title": "Échec du transfert",
+  "transfers.kind.unknown.hint": "Copiez les détails et partagez-les si le problème persiste."
 }

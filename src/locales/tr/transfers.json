@@ -1,3 +1,35 @@
 {
-  "transfers.cancelFailed": "İptal edilemedi: {error}"
+  "transfers.cancelFailed": "İptal edilemedi: {error}",
+  "transfers.failedMany": {
+    "other": "{count} aktarım başarısız oldu"
+  },
+  "transfers.failedNotify": "Ayrıntılar için aktarım listesini açın.",
+  "transfers.kind.permission.title": "Erişim reddedildi",
+  "transfers.kind.permission.hint": "Sunucudaki klasör izinlerini kontrol edin veya yöneticisine danışın.",
+  "transfers.kind.notFound.title": "Bulunamadı",
+  "transfers.kind.notFound.hint": "Dosya veya klasör taşınmış ya da silinmiş olabilir; listeyi yenileyin.",
+  "transfers.kind.space.title": "Sunucu diski dolu",
+  "transfers.kind.space.hint": "Sunucuda yer açın, ardından yeniden deneyin.",
+  "transfers.kind.quota.title": "Kota aşıldı",
+  "transfers.kind.quota.hint": "Hesabınızın depolama kotası dolu; dosya silin veya sağlayıcıdan ek alan isteyin.",
+  "transfers.kind.readOnly.title": "Salt okunur konum",
+  "transfers.kind.readOnly.hint": "Bu konuma yazılamaz; başka bir klasör seçin.",
+  "transfers.kind.busy.title": "Sunucu meşgul",
+  "transfers.kind.busy.hint": "Sunucu aşırı yüklü; aktarım otomatik olarak yeniden denenecek.",
+  "transfers.kind.server.title": "Sunucu hatası",
+  "transfers.kind.server.hint": "Sunucu geçici bir sorun bildirdi; biraz sonra yeniden deneyin.",
+  "transfers.kind.connection.title": "Bağlantı sorunu",
+  "transfers.kind.connection.hint": "Bağlantı koptu veya zaman aşımına uğradı; ağınızı kontrol edip yeniden deneyin.",
+  "transfers.kind.auth.title": "Oturum açılmamış",
+  "transfers.kind.auth.hint": "Oturumun süresi doldu; yeniden bağlanıp tekrar deneyin.",
+  "transfers.kind.resume.title": "Devam ettirilemiyor",
+  "transfers.kind.resume.hint": "Sunucu bu dosyaya kaldığı yerden devam edemiyor; baştan başlatın.",
+  "transfers.kind.locked.title": "Dosya kullanımda",
+  "transfers.kind.locked.hint": "Dosyayı başka bir program kullanıyor; kapatıp yeniden deneyin.",
+  "transfers.kind.diskFull.title": "Yerel disk dolu",
+  "transfers.kind.diskFull.hint": "Bu bilgisayarda yer açın, ardından yeniden deneyin.",
+  "transfers.kind.partial.title": "Bazı öğeler aktarılamadı",
+  "transfers.kind.partial.hint": "Geri kalanı aktarıldı; yalnızca başarısız öğeleri yeniden deneyin.",
+  "transfers.kind.unknown.title": "Aktarım başarısız",
+  "transfers.kind.unknown.hint": "Sorun sürerse ayrıntıları kopyalayıp paylaşın."
 }

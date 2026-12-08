@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/svelte";
 import { emit } from "@tauri-apps/api/event";
 import { tick } from "svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { enqueue, transfers, type Transfer } from "../../lib/transfers.svelte";
+import { enqueue, transferLog, transfers, type Transfer } from "../../lib/transfers.svelte";
 import { clearMocks, expectAccessibleNames, mockApi } from "../test-utils";
 import TransferList from "./TransferList.svelte";
 
@@ -21,6 +21,9 @@ function add(t: Partial<Transfer> & Pick<Transfer, "id" | "name" | "status">): v
     startedAt: NOW,
     resumedDone: 0,
     resume: false,
+    rate: 0,
+    attempt: 0,
+    retryAt: null,
     ...t,
   });
 }
@@ -35,6 +38,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers();
   transfers.splice(0);
+  transferLog.splice(0);
   cleanup();
   clearMocks();
 });
@@ -66,15 +70,14 @@ describe("TransferList", () => {
     add({ id: "6", name: "other.bin", status: "running", connId: "c2" });
     render(TransferList, { connId: "c1" });
 
-    const region = screen.getByRole("region", { name: "Transfers" });
-    expect(region.querySelectorAll("li")).toHaveLength(5);
+    expect(screen.getAllByRole("row")).toHaveLength(5);
     expect(screen.queryByText("other.bin")).toBeNull();
     expect(screen.getByText("2 active")).toBeTruthy();
     // 4 MiB / 4 s = 1 MiB/s; 4 MiB left → 4s (numbers and units in en format)
     expect(screen.getByText("4.0 MiB / 8.0 MiB · 1.0 MiB/s · 4s")).toBeTruthy();
-    expect(screen.getByText("Queued")).toBeTruthy();
+    expect(screen.getByText("Queued · #1")).toBeTruthy();
     expect(screen.getByText("Completed · 10 B")).toBeTruthy();
-    expect(screen.getByText("Error")).toBeTruthy();
+    expect(screen.getByText("Transfer failed")).toBeTruthy();
     expect(screen.getByText("permission denied")).toBeTruthy();
     expect(screen.getByText("Cancelled")).toBeTruthy();
     expect(screen.getByText("running.bin").getAttribute("title")).toBe("/local/running.bin → /remote/running.bin");
@@ -140,9 +143,9 @@ describe("TransferList", () => {
     add({ id: "1", name: "a.bin", status: "error", error: "permission denied", finishedAt: NOW + 1000 });
     add({ id: "2", name: "b.bin", status: "cancelled", finishedAt: NOW + 1000 });
     render(TransferList, { connId: "c1" });
-    await fireEvent.click(screen.getByRole("button", { name: /^a\.bin Error/ }));
+    await fireEvent.click(screen.getByRole("button", { name: /^a\.bin Transfer failed/ }));
     expect(screen.getByRole("dialog", { name: "a.bin" }).textContent).toContain("permission denied");
-    await fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    await fireEvent.click(screen.getAllByRole("button", { name: "Close" })[0]);
     await fireEvent.click(screen.getByRole("button", { name: /^b\.bin Cancelled/ }));
     expect(screen.getByRole("dialog", { name: "b.bin" }).textContent).not.toContain("Duration");
   });
@@ -174,15 +177,17 @@ describe("TransferList", () => {
     expect(ipc.called("transfer_cancel")).toBe(false);
   });
 
-  it("'Clear finished' removes only finished transfers; disabled when all are active", async () => {
+  it("'Clear' menu: 'Clear finished' removes only finished transfers; disabled when all are active", async () => {
     add({ id: "1", name: "a", status: "running" });
     add({ id: "2", name: "b", status: "done" });
     add({ id: "3", name: "c", status: "error", error: "x" });
     add({ id: "4", name: "d", status: "done", connId: "c2" });
     render(TransferList, { connId: "c1" });
-    const clear = screen.getByRole("button", { name: "Clear finished" }) as HTMLButtonElement;
+    const clear = screen.getByRole("button", { name: "Clear" }) as HTMLButtonElement;
     expect(clear.disabled).toBe(false);
     await fireEvent.click(clear);
+    expect(screen.getAllByRole("menuitem").map((m) => m.textContent?.trim())).toEqual(["Clear completed", "Clear failed", "Clear finished"]);
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Clear finished" }));
     expect(screen.queryByText("b")).toBeNull();
     expect(screen.queryByText("c")).toBeNull();
     expect(screen.getByText("a")).toBeTruthy();
@@ -277,5 +282,275 @@ describe("TransferList", () => {
     await fireEvent.click(screen.getByRole("button", { name: "Hide transfers" }));
     const bar = screen.getByRole("progressbar", { name: "Overall transfer progress" });
     expect(bar.getAttribute("aria-valuenow")).toBe("25");
+  });
+
+  it("filter strip: counts, dimmed empty segments, arrow keys, kept per connection", async () => {
+    add({ id: "1", name: "run.bin", status: "running", total: 10, done: 1 });
+    add({ id: "2", name: "wait.bin", status: "queued" });
+    add({ id: "3", name: "bad.bin", status: "error", error: "boom" });
+    const { unmount } = render(TransferList, { connId: "c1" });
+    const seg = (name: RegExp) => screen.getByRole("button", { name });
+    expect(seg(/^All 3$/).getAttribute("aria-pressed")).toBe("true");
+    expect(seg(/^Done 0$/).className).toContain("opacity-50");
+    await fireEvent.click(seg(/^Failed 1$/));
+    expect(screen.getAllByRole("row").map((r) => r.dataset.id)).toEqual(["3"]);
+    // Arrow keys move the pressed segment (roving tabindex)
+    seg(/^Failed 1$/).focus();
+    await fireEvent.keyDown(seg(/^Failed 1$/), { key: "ArrowRight" });
+    expect(seg(/^Done 0$/).getAttribute("aria-pressed")).toBe("true");
+    expect(document.activeElement).toBe(seg(/^Done 0$/));
+    await fireEvent.keyDown(seg(/^Done 0$/), { key: "ArrowLeft" });
+    unmount();
+    render(TransferList, { connId: "c1" });
+    expect(screen.getByRole("button", { name: /^Failed 1$/ }).getAttribute("aria-pressed")).toBe("true");
+    await fireEvent.click(screen.getByRole("button", { name: /^All 3$/ }));
+  });
+
+  it("a search box appears only with more than 10 transfers", async () => {
+    for (let i = 0; i < 11; i++) add({ id: `${i}`, name: `file${i}.bin`, status: "done" });
+    render(TransferList, { connId: "c1" });
+    const search = screen.getByRole("searchbox", { name: "Search transfers" });
+    await fireEvent.input(search, { target: { value: "file10" } });
+    expect(screen.getAllByRole("row").map((r) => r.dataset.id)).toEqual(["10"]);
+  });
+
+  it("a partly failed folder is a warning with counts and failures by kind", () => {
+    const items = [
+      ...["a", "b", "c", "d"].map((n) => ({ rel: `sub/${n}.txt`, error: "err.fs.denied" })),
+      ...["e", "f"].map((n) => ({ rel: `${n}.txt`, error: "err.sftp.quota" })),
+    ];
+    add({
+      id: "p",
+      name: "site",
+      status: "error",
+      files: 4273,
+      error: `err.sftp.skipped|${JSON.stringify({ count: 6, names: "a.txt", items: JSON.stringify(items) })}`,
+    });
+    render(TransferList, { connId: "c1" });
+    const head = screen.getByText("4,267/4,273 · 6 failed");
+    expect(head.className).toContain("text-warning");
+    expect(head.className).not.toContain("text-danger");
+    expect(screen.getByText("Permission denied ×4 · Quota exceeded ×2").className).toContain("text-warning");
+    // The header counts failed jobs, not files
+    expect(screen.getByText("1 failed", { selector: ".badge" }).className).toContain("text-warning");
+  });
+
+  it("inline expand: hint, target, server reply with copy, actions and the details link", async () => {
+    const writeText = vi.fn(() => Promise.resolve());
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    add({ id: "f", name: "a.bin", status: "error", error: 'err.ftp.error|{"code":553,"reply":"Could not create file."}' });
+    render(TransferList, { connId: "c1", onreveal: vi.fn() });
+    const more = screen.getByRole("button", { name: "Details of a.bin" });
+    expect(more.getAttribute("aria-expanded")).toBe("false");
+    await fireEvent.click(more);
+    expect(more.getAttribute("aria-expanded")).toBe("true");
+    const block = document.getElementById(more.getAttribute("aria-controls")!)!;
+    expect(block.textContent).toContain("Copy the details and share them");
+    expect(block.textContent).toContain("/remote/a.bin");
+    expect(block.textContent).toContain("Server: 553 Could not create file.");
+    await fireEvent.click(screen.getByRole("button", { name: "Copy server reply" }));
+    expect(writeText).toHaveBeenLastCalledWith("553 Could not create file.");
+    await fireEvent.click(screen.getByRole("button", { name: "Copy details" }));
+    expect(writeText).toHaveBeenLastCalledWith(expect.stringContaining("Reply: Could not create file."));
+    await fireEvent.click(screen.getByRole("button", { name: "All details…" }));
+    expect(screen.getByRole("dialog", { name: "a.bin" }).textContent).toContain("553 Could not create file.");
+    expectAccessibleNames(document.body);
+    Reflect.deleteProperty(navigator, "clipboard");
+  });
+
+  it("a partial job's group retries only its items; the modal lists the groups", async () => {
+    mockApi({ sftp_upload: () => new Promise(() => {}) });
+    const items = [
+      { rel: "x/1.txt", error: "err.fs.denied" },
+      { rel: "x/2.txt", error: "err.fs.denied" },
+      { rel: "x/3.txt", error: "err.fs.denied" },
+      { rel: "y.txt", error: 'err.ftp.error|{"code":552,"reply":"Quota"}' },
+    ];
+    add({ id: "p", name: "site", status: "error", files: 10, error: `err.sftp.skipped|${JSON.stringify({ count: 4, items: JSON.stringify(items) })}` });
+    render(TransferList, { connId: "c1" });
+    await fireEvent.click(screen.getByRole("button", { name: /^site / }));
+    const dialog = screen.getByRole("dialog", { name: "site" });
+    expect(dialog.textContent).toContain("4 of 10 files were not transferred");
+    const groups = dialog.querySelectorAll("details");
+    expect(groups).toHaveLength(2);
+    expect(groups[0].open).toBe(true);
+    expect(groups[1].open).toBe(false);
+    expect(groups[0].querySelector("summary")!.textContent).toBe("Permission denied ×3");
+    expect(dialog.textContent).toContain("y.txt 552 Quota");
+    await fireEvent.click(screen.getAllByRole("button", { name: "Close" })[0]);
+
+    await fireEvent.click(screen.getByRole("button", { name: "Details of site" }));
+    expect(screen.getByText("x/1.txt, x/2.txt +1 more")).toBeTruthy();
+    await fireEvent.click(screen.getAllByRole("button", { name: "Retry these" })[0]);
+    expect(transfers.filter((x) => x.id !== "p").map((x) => x.name)).toEqual(["x/1.txt", "x/2.txt", "x/3.txt"]);
+    expect(screen.getAllByText("Transfer failed ×1")).toHaveLength(2);
+  });
+
+  it("failed and cancelled rows have a Remove button; done rows do not", async () => {
+    add({ id: "e", name: "a", status: "error", error: "x" });
+    add({ id: "c", name: "b", status: "cancelled" });
+    add({ id: "d", name: "c", status: "done" });
+    render(TransferList, { connId: "c1" });
+    expect(screen.queryByRole("button", { name: "Remove c from the list" })).toBeNull();
+    await fireEvent.click(screen.getByRole("button", { name: "Remove a from the list" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Remove b from the list" }));
+    expect(transfers.map((x) => x.id)).toEqual(["d"]);
+  });
+
+  it("row context menu: single-row actions and multi-selection Remove/Retry", async () => {
+    const writeText = vi.fn(() => Promise.resolve());
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    const onreveal = vi.fn();
+    add({ id: "q1", name: "a", status: "queued" });
+    add({ id: "q2", name: "b", status: "queued" });
+    add({ id: "e", name: "c", status: "error", error: "boom" });
+    add({ id: "d", name: "d", status: "done" });
+    render(TransferList, { connId: "c1", onreveal });
+    const row = (id: string) => screen.getAllByRole("row").find((r) => r.dataset.id === id)!;
+    const items = () => screen.getAllByRole("menuitem").map((m) => m.textContent?.trim());
+
+    await fireEvent.contextMenu(row("q2"));
+    expect(items()).toEqual(["Pause", "Move to top", "Copy source path", "Copy target path", "Show in folder", "Cancel"]);
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Move to top" }));
+    expect(transfers.map((x) => x.id)).toEqual(["q2", "q1", "e", "d"]);
+
+    await fireEvent.contextMenu(row("e"));
+    expect(items()).toEqual(["Retry", "Copy error", "Copy source path", "Copy target path", "Show in folder", "Remove"]);
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Copy target path" }));
+    await vi.waitFor(() => expect(writeText).toHaveBeenLastCalledWith("/remote/c"));
+    await fireEvent.contextMenu(row("e"));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Show in folder" }));
+    expect(onreveal).toHaveBeenCalledWith("/remote/c", "c1");
+
+    // Ctrl+click adds to the selection; Remove applies to its finished rows
+    await fireEvent.click(row("e"));
+    await fireEvent.click(row("d"), { ctrlKey: true });
+    expect(row("d").getAttribute("aria-selected")).toBe("true");
+    await fireEvent.contextMenu(row("d"));
+    expect(items()).toEqual(["Retry (1)", "Remove (2)"]);
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Remove (2)" }));
+    expect(transfers.map((x) => x.id)).toEqual(["q2", "q1"]);
+
+    // Shift+click selects a range
+    await fireEvent.click(row("q2"));
+    await fireEvent.click(row("q1"), { shiftKey: true });
+    expect(screen.getAllByRole("row").filter((r) => r.getAttribute("aria-selected") === "true")).toHaveLength(2);
+    Reflect.deleteProperty(navigator, "clipboard");
+  });
+
+  it("keyboard: arrows move, Enter expands, Shift+Enter opens details, R retries, Delete removes, Shift+F10 opens the menu", async () => {
+    mockApi({ sftp_upload: () => new Promise(() => {}) });
+    add({ id: "a", name: "a.bin", status: "done" });
+    add({ id: "b", name: "b.bin", status: "cancelled" });
+    add({ id: "c", name: "c.bin", status: "error", error: "boom" });
+    render(TransferList, { connId: "c1" });
+    const rows = () => screen.getAllByRole("row");
+    expect(rows().map((r) => r.tabIndex)).toEqual([0, -1, -1]);
+    rows()[0].focus();
+    await fireEvent.keyDown(rows()[0], { key: "ArrowDown" });
+    expect(document.activeElement).toBe(rows()[1]);
+    expect(rows().map((r) => r.tabIndex)).toEqual([-1, 0, -1]);
+
+    await fireEvent.keyDown(rows()[1], { key: "Enter" });
+    expect(screen.getByRole("button", { name: "Details of b.bin" }).getAttribute("aria-expanded")).toBe("true");
+    await fireEvent.keyDown(rows()[1], { key: "Enter", shiftKey: true });
+    expect(screen.getByRole("dialog", { name: "b.bin" })).toBeTruthy();
+    await fireEvent.click(screen.getAllByRole("button", { name: "Close" })[0]);
+
+    await fireEvent.keyDown(rows()[1], { key: "Delete" });
+    expect(transfers.map((x) => x.id)).toEqual(["a", "c"]);
+    await vi.waitFor(() => expect(document.activeElement).toBe(rows()[1]));
+
+    await fireEvent.keyDown(rows()[1], { key: "r" });
+    expect(transfers.find((x) => x.id === "c")!.status).not.toBe("error");
+
+    await fireEvent.keyDown(rows()[0], { key: "F10", shiftKey: true });
+    expect(screen.getByRole("menu")).toBeTruthy();
+  });
+
+  it("an automatic retry shows its countdown and can run now", async () => {
+    mockApi({ sftp_upload: () => new Promise(() => {}) });
+    add({ id: "w", name: "w.bin", status: "error", error: "err.ftp.busy", attempt: 1, retryAt: NOW + 4000 + 8000 });
+    render(TransferList, { connId: "c1" });
+    expect(screen.getByText("Retry 2/3 in 8s")).toBeTruthy();
+    expect(screen.getByRole("button", { name: /^Queued 1$/ })).toBeTruthy();
+    await fireEvent.click(screen.getByRole("button", { name: "Retry w.bin now" }));
+    expect(transfers[0].status).not.toBe("error");
+  });
+
+  it("header: aggregate progress, failed badge, all-completed summary and the collapsed bar colour", async () => {
+    add({ id: "1", name: "a", status: "running", done: 50, total: 100, rate: 25 });
+    add({ id: "2", name: "b", status: "error", error: "boom" });
+    const { unmount } = render(TransferList, { connId: "c1" });
+    expect(screen.getByText("50% · 25 B/s · ~2s")).toBeTruthy();
+    expect(screen.getByText("1 failed").className).toContain("text-danger");
+    await fireEvent.click(screen.getByRole("button", { name: "Hide transfers" }));
+    const bar = screen.getByRole("progressbar", { name: "Overall transfer progress" });
+    expect(bar.firstElementChild!.className).toContain("bg-warning");
+    unmount();
+    transfers.splice(0);
+    add({ id: "3", name: "c", status: "done" });
+    add({ id: "4", name: "d", status: "done" });
+    render(TransferList, { connId: "c1" });
+    expect(screen.getByText("2 completed").className).toContain("text-success");
+  });
+
+  it("progress bars describe bytes and percent in aria-valuetext", () => {
+    add({ id: "1", name: "a", status: "running", done: 25, total: 100 });
+    render(TransferList, { connId: "c1" });
+    expect(screen.getByRole("progressbar", { name: "a progress" }).getAttribute("aria-valuetext")).toBe("25 B / 100 B, 25%");
+  });
+
+  it("announces finished, failed and partial transitions, not progress", async () => {
+    add({ id: "1", name: "a.bin", status: "running", total: 100, done: 1 });
+    add({ id: "2", name: "b.bin", status: "running", total: 100, done: 1 });
+    const { container } = render(TransferList, { connId: "c1" });
+    const live = container.querySelector('[aria-live="polite"]')!;
+    expect(live.textContent).toBe("");
+    transfers[0].done = 50;
+    await tick();
+    expect(live.textContent).toBe("");
+    transfers[0].status = "done";
+    await tick();
+    expect(live.textContent).toBe("a.bin completed");
+    transfers[1].error = "err.ftp.busy";
+    transfers[1].status = "error";
+    await tick();
+    expect(live.textContent).toBe("b.bin failed: Server busy");
+  });
+
+  it("lists server-to-server copies of the target connection too", () => {
+    add({ id: "r", name: "copy.bin", status: "running", connId: "c2", dstConnId: "c1", direction: "remote" });
+    render(TransferList, { connId: "c1" });
+    expect(screen.getByText("copy.bin")).toBeTruthy();
+    expect(screen.getAllByText("Copy between servers").length).toBeGreaterThan(0);
+  });
+
+  it("log: errors/skipped filter, search, translated errors and copy", async () => {
+    const writeText = vi.fn(() => Promise.resolve());
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    const entry = (name: string, status: Transfer["status"], error: string | null) =>
+      transferLog.push({ connId: "c1", direction: "upload", name, from: `/l/${name}`, to: `/r/${name}`, status, error, startedAt: NOW, done: 0, resumedDone: 0, total: 0, at: NOW });
+    entry("ok.bin", "done", null);
+    entry("bad.bin", "error", 'err.ftp.error|{"code":553,"reply":"Could not create file."}');
+    entry("part", "error", `err.sftp.skipped|${JSON.stringify({ count: 1, items: JSON.stringify([{ rel: "z.txt", error: "err.fs.denied" }]) })}`);
+    render(TransferList, { connId: "c1" });
+    await fireEvent.click(screen.getByRole("button", { name: "Transfer log" }));
+    const dialog = screen.getByRole("dialog", { name: "Transfer log" });
+    const names = () => [...dialog.querySelectorAll("li strong")].map((s) => s.textContent);
+    expect(names()).toEqual(["ok.bin", "bad.bin", "part"]);
+    await fireEvent.click(screen.getByRole("button", { name: /^Errors 2$/ }));
+    expect(names()).toEqual(["bad.bin", "part"]);
+    expect(dialog.textContent).toContain("Server: 553 Could not create file.");
+    await fireEvent.click(screen.getByRole("button", { name: /^Skipped 1$/ }));
+    expect(names()).toEqual(["part"]);
+    expect(dialog.textContent).toContain("Some items failed");
+    await fireEvent.click(screen.getByRole("button", { name: /^All 3$/ }));
+    await fireEvent.input(screen.getByRole("searchbox", { name: "Search log" }), { target: { value: "ok" } });
+    expect(names()).toEqual(["ok.bin"]);
+    await fireEvent.click(screen.getByRole("button", { name: "Copy log" }));
+    expect(writeText).toHaveBeenLastCalledWith(expect.stringContaining("ok.bin"));
+    expect(writeText).toHaveBeenLastCalledWith(expect.not.stringContaining("bad.bin"));
+    Reflect.deleteProperty(navigator, "clipboard");
   });
 });

@@ -24,6 +24,7 @@
   import { fold } from "../lib/fold";
   import { t } from "../lib/i18n.svelte";
   import { shortcut, SHORTCUT_LABELS, toggleTheme, ui, zoomFont, type ShortcutId } from "../lib/settings.svelte";
+  import { clearFinished, retryFailed, transfers, type TransferStatus } from "../lib/transfers.svelte";
   import Icon, { type IconName } from "./Icon.svelte";
 
   let { open = $bindable(false) }: { open?: boolean } = $props();
@@ -208,6 +209,29 @@
         run: () => lockVault(),
       },
     );
+
+    const connsWith = (...statuses: TransferStatus[]) =>
+      new Set(transfers.filter((x) => statuses.includes(x.status)).map((x) => x.connId));
+    const failedConns = connsWith("error");
+    if (failedConns.size)
+      items.push({
+        id: "action:retry-transfers",
+        category: "action",
+        categoryLabel: actionCat,
+        label: t("palette.retryFailedTransfers"),
+        icon: "refresh",
+        run: () => failedConns.forEach((c) => retryFailed(c)),
+      });
+    const finishedConns = connsWith("done", "error", "cancelled");
+    if (finishedConns.size)
+      items.push({
+        id: "action:clear-transfers",
+        category: "action",
+        categoryLabel: actionCat,
+        label: t("palette.clearFinishedTransfers"),
+        icon: "trash",
+        run: () => finishedConns.forEach((c) => clearFinished(c)),
+      });
 
     const cur = activeTab();
     if (cur && (cur.kind === "local" || cur.kind === "ssh")) {

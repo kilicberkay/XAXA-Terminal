@@ -2,6 +2,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearMocks } from "@tauri-apps/api/mocks";
 import { deferred, ipc, settle, type Args } from "./test-utils";
 
+const notification = vi.hoisted(() => ({ send: vi.fn() }));
+vi.mock("@tauri-apps/plugin-notification", () => ({
+  isPermissionGranted: () => Promise.resolve(true),
+  requestPermission: () => Promise.resolve("granted"),
+  sendNotification: notification.send,
+}));
+
 type Mod = typeof import("./transfers.svelte");
 let m: Mod;
 let toasts: typeof import("./toast.svelte").toasts;
@@ -760,5 +767,241 @@ describe("FTP", () => {
     await progress(t.id, 300, 1000);
     await progress(t.id, 600, 1000);
     expect(t).toMatchObject({ done: 600, resumedDone: 300 });
+  });
+});
+
+describe("failures", () => {
+  const busy = 'err.ftp.busy|{"code":421,"reply":"Too many users"}';
+  const transferToasts = () => toasts.filter((x) => x.kind === "error").map((x) => x.message);
+
+  it("the raw backend error is stored (and logged); the toast shows the translated kind", async () => {
+    m.enqueue(up("a"));
+    await settle();
+    jobs.get(byName("a").id)!.reject("err.fs.denied");
+    await settle();
+    expect(byName("a")).toMatchObject({ status: "error", error: "err.fs.denied", retryAt: null, attempt: 0 });
+    expect(m.transferLog[0]).toMatchObject({ status: "error", error: "err.fs.denied" });
+    expect(toasts.at(-1)).toMatchObject({ kind: "error", message: "a: Permission denied" });
+  });
+
+  it("a transient error is retried automatically after 2 s, 8 s and 30 s, resuming; only the final failure is reported", async () => {
+    vi.useFakeTimers();
+    try {
+      m.enqueue(up("a"));
+      await settle();
+      const t = byName("a");
+      for (const [i, delay] of [2_000, 8_000, 30_000].entries()) {
+        jobs.get(t.id)!.reject(busy);
+        await settle();
+        expect(t).toMatchObject({ status: "error", error: busy, attempt: i, retryAt: Date.now() + delay });
+        expect(transferToasts()).toEqual([]);
+        expect(m.transferLog).toEqual([]);
+        vi.advanceTimersByTime(delay - 1);
+        await settle();
+        expect(t.status).toBe("error");
+        vi.advanceTimersByTime(1);
+        await settle();
+        expect(t).toMatchObject({ status: "running", attempt: i + 1, retryAt: null, error: null });
+        expect(io.of("sftp_upload").at(-1)).toMatchObject({ transferId: t.id, resume: true });
+      }
+      jobs.get(t.id)!.reject(busy);
+      await settle();
+      expect(t).toMatchObject({ status: "error", attempt: 3, retryAt: null });
+      expect(transferToasts()).toEqual(["a: Server busy"]);
+      expect(m.transferLog).toHaveLength(1);
+      vi.advanceTimersByTime(60_000);
+      await settle();
+      expect(io.of("sftp_upload")).toHaveLength(4);
+      // A manual retry starts the automatic budget over
+      m.resumeTransfer(t.id);
+      await settle();
+      expect(t).toMatchObject({ status: "running", attempt: 0 });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("space is retried once after 30 s, locked twice; permanent errors never", async () => {
+    vi.useFakeTimers();
+    try {
+      for (const n of ["space", "locked", "denied"]) m.enqueue(up(n, n));
+      await settle();
+      jobs.get(byName("space").id)!.reject('err.sftp.noSpace|{"code":4,"reply":"no space"}');
+      jobs.get(byName("locked").id)!.reject('err.fs.locked|{"error":"in use"}');
+      jobs.get(byName("denied").id)!.reject('err.ftp.denied|{"code":550,"reply":"denied"}');
+      await settle();
+      expect(m.transfers.map((t) => t.retryAt && t.retryAt - Date.now())).toEqual([30_000, 2_000, null]);
+      vi.advanceTimersByTime(2_000);
+      await settle();
+      jobs.get(byName("locked").id)!.reject('err.fs.locked|{"error":"in use"}');
+      await settle();
+      expect(byName("locked").retryAt! - Date.now()).toBe(8_000);
+      vi.advanceTimersByTime(28_000);
+      await settle();
+      jobs.get(byName("space").id)!.reject('err.sftp.noSpace|{"code":4,"reply":"no space"}');
+      jobs.get(byName("locked").id)!.reject('err.fs.locked|{"error":"in use"}');
+      await settle();
+      expect(m.transfers.map((t) => [t.status, t.attempt, t.retryAt])).toEqual([["error", 1, null], ["error", 2, null], ["error", 0, null]]);
+      const calls = (id: string) => io.of("sftp_upload").filter((a) => a.transferId === id).length;
+      expect(["space", "locked", "denied"].map((n) => calls(byName(n).id))).toEqual([2, 3, 1]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("cancel, pause, remove and a disconnect each stop a pending automatic retry", async () => {
+    vi.useFakeTimers();
+    try {
+      io.handlers.transfer_pause = () => undefined;
+      for (const n of ["c", "p", "r", "d"]) m.enqueue(up(n, n));
+      await settle();
+      for (const n of ["c", "p", "r", "d"]) jobs.get(byName(n).id)!.reject(busy);
+      await settle();
+      await m.cancelTransfer(byName("c").id);
+      await m.pauseTransfer(byName("p").id);
+      m.removeTransfers([byName("r").id]);
+      m.pauseConnTransfers("d");
+      expect(byName("c")).toMatchObject({ status: "cancelled", retryAt: null });
+      expect(byName("p")).toMatchObject({ status: "paused", retryAt: null, resume: true, error: null });
+      expect(m.transfers.some((t) => t.name === "r")).toBe(false);
+      expect(byName("d")).toMatchObject({ status: "paused", retryAt: null, resume: true });
+      expect(m.transferLog.map((e) => [e.name, e.status])).toEqual([["r", "error"], ["c", "cancelled"]]);
+      vi.advanceTimersByTime(60_000);
+      await settle();
+      expect(io.of("sftp_upload")).toHaveLength(4);
+      expect(transferToasts()).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("failures within 3 s share one toast and one OS notification; a later one gets its own", async () => {
+    vi.useFakeTimers();
+    try {
+      (await import("./app.svelte")).app.vault = "unlocked";
+      settings.notifyTransfer = true;
+      vi.spyOn(document, "hasFocus").mockReturnValue(false);
+      notification.send.mockReset();
+      for (const n of ["a", "b", "c", "d"]) m.enqueue(up(n, n));
+      await settle();
+      jobs.get(byName("a").id)!.reject("err.fs.denied");
+      await settle();
+      expect(transferToasts()).toEqual(["a: Permission denied"]);
+      vi.advanceTimersByTime(1_000);
+      jobs.get(byName("b").id)!.reject("boom");
+      jobs.get(byName("c").id)!.reject("err.fs.notFound");
+      await settle();
+      expect(transferToasts()).toEqual(["3 transfers failed"]);
+      vi.advanceTimersByTime(2_000);
+      await settle(200);
+      expect(notification.send).toHaveBeenCalledOnce();
+      expect(notification.send).toHaveBeenCalledWith({ title: "3 transfers failed", body: "Open the transfer list for details." });
+      jobs.get(byName("d").id)!.reject("boom");
+      await settle();
+      expect(transferToasts()).toEqual(["3 transfers failed", "d: boom"]);
+      vi.advanceTimersByTime(3_000);
+      await settle(200);
+      expect(notification.send).toHaveBeenLastCalledWith({ title: "d", body: "boom" });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("partial folder transfers", () => {
+  const items = [
+    { rel: "a/b.php", error: "err.fs.denied" },
+    { rel: "c.txt", error: 'err.sftp.noSpace|{"code":4,"reply":"full"}' },
+    { rel: "d.txt", error: "err.fs.denied" },
+  ];
+  const skipped = JSON.stringify({ count: 3, names: "b.php, c.txt, d.txt", items: JSON.stringify(items) });
+
+  async function failFolder(t: Parameters<Mod["enqueue"]>[0]) {
+    m.enqueue({ ...t, policy: "skip" }, vi.fn());
+    await settle();
+    jobs.get(byName(t.name).id)!.reject(`err.sftp.skipped|${skipped}`);
+    await settle();
+    return byName(t.name);
+  }
+
+  it("retrying chosen items queues single-file uploads under the POSIX roots; the parent keeps the rest", async () => {
+    const parent = await failFolder({ connId: "c1", direction: "upload", from: "/local/dir", to: "/remote/dir", name: "dir" });
+    expect(toasts.at(-1)!.message).toBe("dir: Some items failed");
+    m.retryFailedItems(parent.id, ["a/b.php", "missing"]);
+    await settle();
+    expect(byName("a/b.php")).toMatchObject({ connId: "c1", direction: "upload", policy: "skip", from: "/local/dir/a/b.php", to: "/remote/dir/a/b.php", resume: false });
+    expect(io.of("sftp_upload").at(-1)).toMatchObject({ localPath: "/local/dir/a/b.php", remotePath: "/remote/dir/a/b.php" });
+    const { failedItems, classify } = await import("./transferErrors");
+    expect(failedItems(parent.error).map((i) => i.rel)).toEqual(["c.txt", "d.txt"]);
+    expect(JSON.parse(parent.error!.slice(parent.error!.indexOf("|") + 1))).toMatchObject({ count: 2, names: "c.txt, d.txt" });
+    expect(classify(parent.error!).kind).toBe("partial");
+    m.retryFailedItems(parent.id);
+    expect(m.transfers.map((t) => t.name)).toEqual(["a/b.php", "c.txt", "d.txt"]);
+  });
+
+  it("a Windows local target gets backslash paths", async () => {
+    const parent = await failFolder({ connId: "c1", direction: "download", from: "/srv/dir", to: "C:\\Users\\x\\dir", name: "dir" });
+    m.retryFailedItems(parent.id, ["a/b.php"]);
+    expect(byName("a/b.php")).toMatchObject({ direction: "download", from: "/srv/dir/a/b.php", to: "C:\\Users\\x\\dir\\a\\b.php" });
+  });
+});
+
+describe("queue management", () => {
+  it("restartTransfer runs a failed transfer again from zero", async () => {
+    m.enqueue(up("a"));
+    await settle();
+    const t = byName("a");
+    await progress(t.id, 40, 100);
+    jobs.get(t.id)!.reject('err.ftp.cannotResume|{"code":554,"reply":"REST not supported"}');
+    await settle();
+    m.restartTransfer(t.id);
+    await settle();
+    expect(t).toMatchObject({ status: "running", done: 0, resume: false });
+    expect(io.of("sftp_upload").at(-1)).toMatchObject({ transferId: t.id, resume: false });
+  });
+
+  it("removeTransfers skips active ones; clearTransfers picks done or failed", async () => {
+    for (const n of ["ok", "bad", "run"]) m.enqueue(up(n, n));
+    await settle();
+    jobs.get(byName("ok").id)!.resolve();
+    jobs.get(byName("bad").id)!.reject("x");
+    await settle();
+    m.removeTransfers(m.transfers.map((t) => t.id).filter((id) => id !== byName("bad").id));
+    expect(m.transfers.map((t) => t.name)).toEqual(["bad", "run"]);
+    m.clearTransfers("bad", "done");
+    expect(m.transfers.map((t) => t.name)).toEqual(["bad", "run"]);
+    m.clearTransfers("bad", "failed");
+    expect(m.transfers.map((t) => t.name)).toEqual(["run"]);
+  });
+
+  it("transferSummary counts per state and derives the rate and ETA from running transfers", async () => {
+    vi.useFakeTimers();
+    try {
+      for (const n of ["run", "q"]) m.enqueue(up(n));
+      m.enqueue(up("held"), undefined, true);
+      m.enqueue(up("ok", "c2"));
+      m.enqueue(up("bad", "c2"));
+      m.enqueue({ ...up("part", "c3"), skippedByPolicy: 2 });
+      await settle();
+      jobs.get(byName("ok").id)!.resolve();
+      jobs.get(byName("bad").id)!.reject("err.fs.denied");
+      jobs.get(byName("part").id)!.reject('err.sftp.skipped|{"count":1,"names":"x","items":"[]"}');
+      await settle();
+      const run = byName("run");
+      await progress(run.id, 0, 10_000);
+      vi.advanceTimersByTime(1_000);
+      await progress(run.id, 1_000, 10_000);
+      const rate = (1 - Math.exp(-1_000 / 5_000)) * 1_000;
+      expect(run.rate).toBeCloseTo(rate);
+      expect(byName("part").skippedByPolicy).toBe(2);
+      expect(m.transferSummary()).toEqual({ active: 2, queued: 0, paused: 1, failed: 1, partial: 1, done: 1, pct: 10, rate: run.rate, eta: 9_000 / run.rate });
+      expect(m.transferSummary("c1")).toMatchObject({ active: 2, failed: 0, done: 0 });
+      jobs.get(run.id)!.resolve();
+      await settle();
+      expect(run.rate).toBe(0);
+      expect(m.transferSummary("c1")).toMatchObject({ rate: 0, eta: null });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

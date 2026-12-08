@@ -12,5 +12,7 @@
   "palette.toggleMultiExec": "Toggle Multi-exec",
   "palette.on": "On",
   "palette.off": "Off",
-  "palette.clearTerminal": "Clear terminal"
+  "palette.clearTerminal": "Clear terminal",
+  "palette.retryFailedTransfers": "Retry failed transfers",
+  "palette.clearFinishedTransfers": "Clear finished transfers"
 }

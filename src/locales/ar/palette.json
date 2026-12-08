@@ -12,5 +12,7 @@
   "palette.toggleMultiExec": "تبديل التنفيذ المتعدد",
   "palette.on": "مفعّل",
   "palette.off": "معطّل",
-  "palette.clearTerminal": "مسح الطرفية"
+  "palette.clearTerminal": "مسح الطرفية",
+  "palette.retryFailedTransfers": "إعادة محاولة عمليات النقل الفاشلة",
+  "palette.clearFinishedTransfers": "مسح عمليات النقل المنتهية"
 }

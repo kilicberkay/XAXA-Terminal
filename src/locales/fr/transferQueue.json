@@ -13,5 +13,6 @@
   "transferQueue.pauseAll": "Tout suspendre",
   "transferQueue.resumeAll": "Tout reprendre",
   "transferQueue.pauseFailed": "Impossible de suspendre : {error}",
-  "transferQueue.retryFailed": "Réessayer les échecs"
+  "transferQueue.retryFailed": "Réessayer les échecs",
+  "transferQueue.moveTop": "Placer en tête"
 }

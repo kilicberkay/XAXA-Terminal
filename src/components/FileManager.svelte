@@ -75,7 +75,7 @@
   import { settings } from "../lib/settings.svelte";
 
   import { errorText, toast } from "../lib/toast.svelte";
-  import { enqueue, transfers, type Transfer, type TransferDirection } from "../lib/transfers.svelte";
+  import { enqueue, transferLog, transfers, type Transfer, type TransferDirection } from "../lib/transfers.svelte";
   import ExternalEditList from "./fm/ExternalEditList.svelte";
   import FilePane from "./fm/FilePane.svelte";
   import TransferList from "./fm/TransferList.svelte";
@@ -288,15 +288,31 @@
   }
 
   // --- Overwrite prompt ---
-  type Ask = { src: Source; dst: FileEntry; all: boolean; resolve: (r: { policy: Exclude<OverwritePolicy, "ask">; all: boolean }) => void };
+  type Ask = {
+    src: Source;
+    dst: FileEntry;
+    /** Conflicts still ahead in this transfer ("apply to all" covers them) */
+    remaining: number;
+    all: boolean;
+    resolve: (r: { policy: Exclude<OverwritePolicy, "ask">; all: boolean }) => void;
+  };
   let ow = $state<Ask | null>(null);
   let owOpen = $state(false);
 
-  function askOverwrite(src: Source, dst: FileEntry) {
+  function askOverwrite(src: Source, dst: FileEntry, remaining: number) {
     return new Promise<{ policy: Exclude<OverwritePolicy, "ask">; all: boolean }>((resolve) => {
-      ow = { src, dst, all: false, resolve };
+      ow = { src, dst, remaining, all: false, resolve };
       owOpen = true;
     });
+  }
+
+  /** Comparison hints for one side of a conflict; the newer badge follows the "If newer" rule (strictly later) */
+  function hints(a: Source, b: Source): string[] {
+    if ([a.kind, b.kind].some((k) => k === "dir" || k === "other")) return [];
+    const out: string[] = [];
+    if (a.mtime != null && b.mtime != null && a.mtime > b.mtime) out.push(t("overwrite.badgeNewer"));
+    if (a.size != null && b.size != null && a.size !== b.size) out.push(t(a.size > b.size ? "overwrite.badgeLarger" : "overwrite.badgeSmaller"));
+    return out;
   }
 
   function answer(policy: Exclude<OverwritePolicy, "ask">) {
@@ -360,7 +376,11 @@
     ).map((job) => fold(baseName(job.to))));
     for (const name of reserved) taken.add(name);
     let all: Exclude<OverwritePolicy, "ask"> | null = settings.overwritePolicy === "ask" ? null : settings.overwritePolicy;
-    for (const s of sources) {
+    const conflicts = (name: string) => reserved.has(fold(name)) || existing.has(fold(name));
+    // Items the conflict rule skipped are reported on the batch's first job (a batch with no job reports nothing)
+    let skipped = 0;
+    let batchJob: Transfer | undefined;
+    for (const [i, s] of sources.entries()) {
       if (destroyed) return;
       // The server-provided name is appended to the local path: names like "../" are rejected
       if (!isSafeName(s.name)) {
@@ -376,7 +396,8 @@
       if (dst) {
         let policy = all;
         if (policy === null) {
-          const r = await askOverwrite(s, dst);
+          const remaining = sources.slice(i + 1).filter((x) => isSafeName(x.name) && conflicts(x.name)).length;
+          const r = await askOverwrite(s, dst, remaining);
           policy = r.policy;
           if (r.all) all = r.policy;
         }
@@ -385,11 +406,16 @@
           d = { action: "write", name: s.name, resume: policy === "resume" };
         } else d = decide(policy, s, dst, isTaken);
       }
-      if (d.action === "skip" || destroyed) continue;
+      if (destroyed) return;
+      if (d.action === "skip") {
+        skipped++;
+        if (batchJob) batchJob.skippedByPolicy = skipped;
+        continue;
+      }
       taken.add(fold(d.name));
       reserved.add(fold(d.name));
       const destPath = joinPath(targetDir, d.name);
-      enqueue(
+      const job = enqueue(
         {
           connId,
           direction,
@@ -398,13 +424,33 @@
           name: d.name,
           resume: d.resume,
           ...(isFtp ? { ftp: true, policy: inner ?? "overwrite" } : { policy: inner }),
+          ...(skipped > 0 && !batchJob && { skippedByPolicy: skipped }),
         },
         () => {
           if (!destroyed) (direction === "upload" ? remotePane : localPane)?.refreshAfterTransfer();
         },
         held,
       );
+      batchJob ??= job;
     }
+  }
+
+  /** Shows a transfer's file in the pane of its side: the parent folder, with the item selected */
+  function reveal(path: string, conn: string) {
+    if (conn !== connId) return;
+    const isUnder = (root: string) => root === path || relativeParts(root, path) !== null;
+    const job = [...transfers, ...transferLog].find((x) => x.connId === conn && (isUnder(x.to) || isUnder(x.from)));
+    if (!job) return;
+    const atTarget = isUnder(job.to);
+    // A server-to-server copy's target is on another connection's pane
+    if (job.direction === "remote" && atTarget && !("dstConnId" in job && job.dstConnId === connId)) return;
+    const side = job.direction === "remote" || (job.direction === "upload") === atTarget ? "remote" : "local";
+    const pane = side === "remote" ? remotePane : localPane;
+    const dir = parentPath(path);
+    if (!pane || dir === null) return;
+    void pane.navigateTo(dir, baseName(path)).then((ok) => {
+      if (ok) void mirror(side, dir);
+    });
   }
 
   type DesktopBatch = { id: string; items: { source: FileEntry; transfer: Transfer }[] };
@@ -778,7 +824,7 @@
     </div>
   {/if}
   {#if !isFtp}<ExternalEditList {connId} />{/if}
-  <TransferList {connId} />
+  <TransferList {connId} onreveal={reveal} />
 </div>
 
 <Modal
@@ -848,6 +894,9 @@
         {t("overwrite.unknown")}
       {/if}
     {/snippet}
+    {#snippet badges(a: Source, b: Source)}
+      {#each hints(a, b) as hint}<span class="badge ms-1.5 align-middle">{hint}</span>{/each}
+    {/snippet}
     <p class="mb-3 text-fg-2">
       {#each rich("fm.overwriteText", { name: ow.src.name }) as s}{#if s.tag === "b"}<strong
             class="font-mono font-medium break-all text-fg-strong"
@@ -856,20 +905,21 @@
     </p>
     <dl class="mb-3 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 rounded-lg bg-wash px-3 py-2 text-xs">
       <dt class="text-muted">{t("overwrite.source")}</dt>
-      <dd class="tabular-nums" dir="auto">{@render info(ow.src)}</dd>
+      <dd class="tabular-nums" dir="auto">{@render info(ow.src)}{@render badges(ow.src, ow.dst)}</dd>
       <dt class="text-muted">{t("overwrite.target")}</dt>
-      <dd class="tabular-nums" dir="auto">{@render info(ow.dst)}</dd>
+      <dd class="tabular-nums" dir="auto">{@render info(ow.dst)}{@render badges(ow.dst, ow.src)}</dd>
     </dl>
     {#if ow.src.kind === "dir" && ow.dst.kind === "dir"}
       <p class="help mb-2">{t("overwrite.folderMerge")}</p>
     {/if}
     <label class="check">
       <input type="checkbox" bind:checked={ow.all} />
-      {t("fm.overwriteApplyAll")}
+      {ow.remaining > 0 ? t("overwrite.applyRemaining", { count: ow.remaining }) : t("fm.overwriteApplyAll")}
     </label>
   {/if}
   {#snippet footer()}
-    <button type="button" class="btn" onclick={() => answer("skip")}>{t("fm.skip")}</button>
+    <!-- svelte-ignore a11y_autofocus -->
+    <button type="button" class="btn" autofocus onclick={() => answer("skip")}>{t("fm.skip")}</button>
     <button type="button" class="btn" onclick={() => answer("rename")}>{t("overwrite.rename")}</button>
     <!-- FTP cannot check that a smaller target is the source's beginning: it continues only parts it kept itself (pause/retry) -->
     <button

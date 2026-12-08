@@ -14,5 +14,10 @@
   "status.switchDark": "Switch to dark theme",
   "status.lightTheme": "Light theme",
   "status.darkTheme": "Dark theme",
-  "status.settings": "Settings"
+  "status.settings": "Settings",
+  "status.transfers": "Transfers",
+  "status.transfersActive": "In progress: {count}",
+  "status.transfersDone": "{pct} done",
+  "status.transfersLeft": "{time} left",
+  "status.transfersFailed": "Failed or incomplete: {count}"
 }
