@@ -179,7 +179,7 @@
         </p>
       {:else}
         <form onsubmit={start} class="space-y-4" novalidate>
-          <div class="grid gap-4 @lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+          <div class="grid gap-4 @2xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
             <div class="min-w-0">
               <label class="label" for="fw-conn">{t("forwards.connection")}</label>
               <select id="fw-conn" class="field" bind:value={connId}>

@@ -168,7 +168,11 @@
     const el = strip;
     void ordered.length;
     if (!el || typeof ResizeObserver === "undefined") return;
-    const check = () => (overflow = el.scrollWidth > el.clientWidth + 1);
+    const check = () => {
+      overflow = el.scrollWidth > el.clientWidth + 1;
+      // Keep the active tab visible when the window shrinks
+      if (overflow) el.querySelector("[aria-current]")?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+    };
     check();
     const ro = new ResizeObserver(check);
     ro.observe(el);
@@ -242,7 +246,7 @@
       <div
         data-tab={tab.id}
         data-tab-index={i}
-        class="group relative flex w-48 max-w-56 min-w-28 shrink items-center border-e border-line text-sm transition-colors {active
+        class="group relative flex w-52 max-w-64 min-w-32 shrink items-center border-e border-line text-sm transition-colors {active
           ? 'bg-surface text-fg-strong'
           : 'text-subtle hover:bg-wash hover:text-fg'} {i === 0 ? 'border-s' : ''}"
         role="group"
@@ -335,7 +339,9 @@
         <button
           type="button"
           data-tab-close
-          class="btn-icon me-1 size-6 {active ? '' : 'opacity-0 group-focus-within:opacity-100 group-hover:opacity-100'}"
+          class="btn-icon size-6 {active
+            ? 'me-1'
+            : 'absolute inset-e-1 top-1/2 -translate-y-1/2 bg-wash opacity-0 group-focus-within:opacity-100 group-hover:opacity-100'}"
           aria-label={t("tabs.closeTab", { title: tab.title })}
           title={t("tabs.closeShortcut", { keys: shortcut("closeTab") })}
           onclick={() => void requestClose(tab)}

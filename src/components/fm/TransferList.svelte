@@ -610,7 +610,7 @@
           {/if}
         </div>
       {/if}
-      <div bind:this={grid} id="{uid}-list" role="list" aria-label={t("fmTransfers.listLabel")} class="max-h-36 overflow-auto border-t border-hairline">
+      <div bind:this={grid} id="{uid}-list" role="list" aria-label={t("fmTransfers.listLabel")} class="max-h-[min(9rem,22vh)] overflow-auto border-t border-hairline">
         {#each view as x, i (x.id)}
           {@const pct = x.total ? Math.min(100, Math.round((x.done / x.total) * 100)) : x.status === "done" ? 100 : 0}
           {@const st = stateOf(x)}

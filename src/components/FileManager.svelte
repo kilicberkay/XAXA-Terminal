@@ -696,32 +696,35 @@
         {t("fm.sync")}
       </button>
     {/if}
-    <select
-      class="field field-sm min-w-0 max-w-full flex-1"
-      aria-label={t("fm.bookmarks")}
-      bind:value={bookmarkIndex}
-      onchange={() => {
-        if (bookmarkIndex >= 0) openBookmark(bookmarkIndex);
-      }}
-    >
-      <option value={-1}>{t("fm.bookmarks")}</option>
-      {#each bookmarks as item, index}
-        <option value={index}>{layout === "dual" && item.local ? `${item.local} ↔ ${item.remote}` : item.remote}</option>
-      {/each}
-    </select>
-    <button type="button" class="btn btn-xs" disabled={bookmarkIndex < 0} onclick={() => openBookmark()}>{t("fm.bookmarkOpen")}</button>
-    <button
-      type="button"
-      class="btn btn-xs"
-      disabled={layout === "dual" ? (!localPath || !remotePath || currentBookmarked) : (!remotePath || currentBookmarked)}
-      onclick={() => saveBookmarks([...bookmarks, { local: layout === "dual" ? localPath : "", remote: remotePath }])}
-    >{t("fm.bookmarkAdd")}</button>
-    <button
-      type="button"
-      class="btn btn-xs"
-      disabled={bookmarkIndex < 0}
-      onclick={() => saveBookmarks(bookmarks.filter((_, index) => index !== bookmarkIndex))}
-    >{t("fm.bookmarkRemove")}</button>
+    <!-- Bookmark controls wrap as one group, never split across lines -->
+    <div class="flex min-w-0 max-w-full flex-[1_1_20rem] items-center gap-1">
+      <select
+        class="field field-sm min-w-24 flex-1"
+        aria-label={t("fm.bookmarks")}
+        bind:value={bookmarkIndex}
+        onchange={() => {
+          if (bookmarkIndex >= 0) openBookmark(bookmarkIndex);
+        }}
+      >
+        <option value={-1}>{t("fm.bookmarks")}</option>
+        {#each bookmarks as item, index}
+          <option value={index}>{layout === "dual" && item.local ? `${item.local} ↔ ${item.remote}` : item.remote}</option>
+        {/each}
+      </select>
+      <button type="button" class="btn btn-xs shrink-0" disabled={bookmarkIndex < 0} onclick={() => openBookmark()}>{t("fm.bookmarkOpen")}</button>
+      <button
+        type="button"
+        class="btn btn-xs shrink-0"
+        disabled={layout === "dual" ? (!localPath || !remotePath || currentBookmarked) : (!remotePath || currentBookmarked)}
+        onclick={() => saveBookmarks([...bookmarks, { local: layout === "dual" ? localPath : "", remote: remotePath }])}
+      >{t("fm.bookmarkAdd")}</button>
+      <button
+        type="button"
+        class="btn btn-xs shrink-0"
+        disabled={bookmarkIndex < 0}
+        onclick={() => saveBookmarks(bookmarks.filter((_, index) => index !== bookmarkIndex))}
+      >{t("fm.bookmarkRemove")}</button>
+    </div>
   </div>
   <!-- The remote pane keeps its place in both layouts, so switching layouts does not remount it (path, selection, editor) -->
   <div class="flex min-h-0 flex-1 gap-px bg-line">
@@ -744,7 +747,7 @@
           {#if localSelectedCount > 0}
             <span
               aria-hidden="true"
-              class="absolute -end-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-primary-500 px-1 text-[10px] font-medium text-on-accent tabular-nums"
+              class="absolute -end-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-primary-700 px-1 text-[10px] font-medium text-on-accent tabular-nums"
             >{localSelectedCount}</span>
           {/if}
         </button>
@@ -760,7 +763,7 @@
           {#if remoteSelectedCount > 0}
             <span
               aria-hidden="true"
-              class="absolute -end-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-primary-500 px-1 text-[10px] font-medium text-on-accent tabular-nums"
+              class="absolute -end-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-primary-700 px-1 text-[10px] font-medium text-on-accent tabular-nums"
             >{remoteSelectedCount}</span>
           {/if}
         </button>

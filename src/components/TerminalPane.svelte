@@ -1174,7 +1174,7 @@
   {#if searchOpen}
     <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
     <div
-      class="absolute end-3 z-30 flex max-w-[calc(100%-1.5rem)] items-center gap-0.5 rounded-lg border border-line bg-raised p-1 text-fg-2 shadow-lg {header ? 'top-9' : 'top-2'}"
+      class="absolute end-3 z-30 flex max-w-[calc(100%-1.5rem)] flex-wrap items-center justify-end gap-0.5 rounded-lg border border-line bg-raised p-1 text-fg-2 shadow-lg {header ? 'top-9' : 'top-2'}"
       role="search"
       onkeydown={(e) => {
         if (e.key === "Escape") {
@@ -1192,7 +1192,7 @@
       <input
         bind:this={searchInput}
         bind:value={query}
-        class="field h-7 w-48 min-w-0 shrink text-xs"
+        class="field h-7 w-48 max-w-full text-xs"
         placeholder={t("terminal.searchPlaceholder")}
         aria-label={t("terminal.search")}
         aria-invalid={invalid}
@@ -1303,7 +1303,7 @@
     </div>
   {:else if tab.reconnect && !ownSource}
     <div class="absolute inset-x-0 bottom-6 z-20 flex justify-center px-4">
-      <div class="toast items-center py-2 pe-2 text-fg-2">
+      <div class="toast max-w-full flex-wrap items-center py-2 pe-2 text-fg-2">
         <Icon name="refresh" size={14} class="animate-spin text-muted" />
         <span role="status">
           {tab.reconnect.offline ? t("terminal.waitingNetwork") : t("terminal.reconnecting")} ({t("terminal.attempt", {
@@ -1329,7 +1329,7 @@
     </div>
   {:else if lost || pane.exited}
     <div class="absolute inset-x-0 bottom-6 z-20 flex justify-center px-4">
-      <div class="toast items-center py-2 pe-2 text-fg-2" role="status">
+      <div class="toast max-w-full flex-wrap items-center py-2 pe-2 text-fg-2" role="status">
         <Icon name={lost ? "unplug" : "info"} class={lost ? "text-danger" : "text-muted"} />
         <span>{lost ? t("terminal.connectionLost") : t("terminal.sessionEnded")}</span>
         <span class="text-xs text-muted">{t(lost ? "terminal.reconnectHint" : "terminal.restartHint")}</span>

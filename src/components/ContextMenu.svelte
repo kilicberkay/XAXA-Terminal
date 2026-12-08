@@ -70,7 +70,7 @@
   bind:this={menu}
   role="menu"
   tabindex="-1"
-  class="menu fixed z-50 max-h-[calc(100vh-8px)] overflow-y-auto"
+  class="menu fixed z-50 max-h-[calc(100vh-8px)] max-w-[calc(100vw-8px)] overflow-y-auto"
   style="left: {pos.left}px; top: {pos.top}px"
   {onkeydown}
 >
@@ -86,7 +86,7 @@
       }}
     >
       <Icon name={item.icon} size={14} />
-      {item.label}
+      <span class="min-w-0 truncate" title={item.label}>{item.label}</span>
     </button>
   {/each}
 </div>

@@ -221,7 +221,7 @@
   flush={true}
   onclose={() => (filter = "")}
 >
-  <div class="flex min-h-[min(460px,calc(85vh-3rem))] max-h-[75vh]">
+  <div class="flex h-[min(640px,calc(85vh-3rem))]">
     <aside class="flex w-[210px] shrink-0 flex-col gap-2 border-e border-line bg-wash/40 p-2.5">
       <div class="relative">
         <Icon name="search" size={14} class="pointer-events-none absolute start-2.5 top-1/2 -translate-y-1/2 text-muted" />
@@ -245,7 +245,7 @@
             onclick={() => (active = cat.id)}
           >
             <Icon name={cat.icon} size={15} />
-            <span class="truncate">{cat.label()}</span>
+            <span class="min-w-0 break-words">{cat.label()}</span>
           </button>
         {/each}
       </nav>
@@ -333,7 +333,7 @@
             </div>
           </section>
 
-          <section class="space-y-3 pt-5" aria-labelledby="st-h-sessions">
+          <section class="space-y-3 py-5" aria-labelledby="st-h-sessions">
             <h3 id="st-h-sessions" class="text-sm font-semibold text-fg-strong">{t("settings.sessions")}</h3>
             {#each SESSION_SWITCHES as key (key)}
               <div class="flex items-start justify-between gap-4">
@@ -716,7 +716,7 @@
 
           <div class="space-y-2">
             <h4 class="eyebrow">{t("settings.terminal")}</h4>
-            <dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-xs text-fg-2">
+            <dl class="grid grid-cols-[14rem_1fr] gap-x-4 gap-y-1.5 text-xs text-fg-2">
               <dt dir="ltr">
                 <span class="kbd">Ctrl+Shift+C</span> / <span class="kbd">Ctrl+Shift+V</span>{#if settings.ctrlCopyPaste}
                   / <span class="kbd">Ctrl+C</span> / <span class="kbd">Ctrl+V</span>{/if}
@@ -735,7 +735,7 @@
             <h4 class="eyebrow">
               {t("settings.shortcutsTabs")}
             </h4>
-            <dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-xs text-fg-2">
+            <dl class="grid grid-cols-[14rem_1fr] gap-x-4 gap-y-1.5 text-xs text-fg-2">
               <dt dir="ltr"><span class="kbd">Ctrl+1..9</span> / <span class="kbd">Ctrl+Alt+1..9</span></dt>
               <dd>{t("settings.shortcutSwitchTab")}</dd>
               <dt dir="ltr"><span class="kbd">Ctrl+Alt+Arrow</span></dt>
@@ -769,7 +769,7 @@
                     <button
                       type="button"
                       id="scb-{id}"
-                      class="kbd min-w-24 cursor-pointer text-center {recording === id ? 'ring-2 ring-primary-500' : ''}"
+                      class="kbd w-32 cursor-pointer justify-center text-center {recording === id ? 'ring-2 ring-primary-500' : ''}"
                       dir="ltr"
                       data-shortcut-recorder
                       aria-labelledby="sc-{id} scb-{id}"
@@ -794,7 +794,7 @@
             <h4 class="eyebrow">
               {t("settings.shortcutsEditor")}
             </h4>
-            <dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-xs text-fg-2">
+            <dl class="grid grid-cols-[14rem_1fr] gap-x-4 gap-y-1.5 text-xs text-fg-2">
               <dt dir="ltr"><span class="kbd">Ctrl+S</span></dt>
               <dd>{t("settings.shortcutEditorSave")}</dd>
               <dt dir="ltr"><span class="kbd">Ctrl+F</span></dt>

@@ -406,6 +406,7 @@
         role="tab"
         aria-selected={source === "ssh"}
         tabindex={source === "ssh" ? 0 : -1}
+        dir="ltr"
         disabled={busy}
         class="rounded-md px-2.5 py-1 text-xs font-medium transition-colors {source === 'ssh' ? 'bg-surface text-fg shadow-xs' : 'text-muted hover:text-fg'}"
         onclick={() => switchSource("ssh")}

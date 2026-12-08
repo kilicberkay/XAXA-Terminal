@@ -2,6 +2,24 @@
 
 All notable changes to XAXA Terminal are documented in this file.
 
+## [0.9.9]
+
+Layout fix release: the file manager, toolbars and dialogs no longer squash, cut or misalign controls in narrow windows and panes. No change to transfers, connections or the vault.
+
+- **File manager**:
+  - Fixed the Name column shrinking to a few letters in a narrow pane on Linux (WebKitGTK), a regression in 0.9.8.
+  - Path breadcrumbs fold the leading folders into "…" (click to go there) and keep the current folder readable instead of cutting every segment.
+  - The local and remote panes keep the same height and alignment: one row of actions and one row for the filter. In a narrow pane, New file/folder, Upload and Find on server move to a "⋯" menu.
+  - Bookmarks (list, Open, Add, Remove) wrap as one group; the list is no longer squashed to two letters.
+  - The transfer list takes less height in short windows.
+- **Server stats bar** hides items that do not fit as a whole (in priority order) instead of cutting text such as uptime or speed in half; everything is still in the details popover.
+- **Terminal**: the search bar and the "Connection lost" / reconnect cards fit in narrow split panes.
+- **Tabs**: titles stay readable with many tabs open (the close button of inactive tabs shows on hover and takes no room), and the active tab scrolls into view when the window shrinks.
+- **Sidebar**: the Snippets and Local terminal sections share at most 40% of the height, so the session list is no longer squeezed.
+- **Home**: the action cards show their descriptions again instead of raw translation keys.
+- **Dialogs**: Settings keeps one height across categories and aligns the shortcut list; port forwarding drops to one column in a narrow window; long context menu labels are cut with the full text on hover; the `~/.ssh/config` tab reads correctly in Arabic.
+- **Primary buttons** use a deeper pink with white text (5.6:1 contrast).
+
 ## [0.9.8]
 
 Transfer clarity release: failed uploads and downloads say what went wrong and what to do, the transfer panel shows queue state at a glance, and FTP folder uploads no longer stop at the first refused file. No change to integrity checks or the vault.
