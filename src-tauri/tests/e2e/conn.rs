@@ -15,6 +15,115 @@ fn bytes_command(b: &Backend) -> String {
     format!("printf '{esc}'\n")
 }
 
+/// Flooding a shell faster than xterm renders must keep at most the flow-control window in flight to the webview
+/// (xterm drops writes once 50 MB are pending, benchmarks/findings/05-terminal.md), keep every byte in order and
+/// not stall another shell on the same connection (russh has a single packet loop per connection).
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
+async fn flooded_shell_is_flow_controlled_without_stalling_the_connection() {
+    use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+    let n: u32 = std::env::var("XAXA_FLOOD_N").map_or(3_000_000, |v| v.parse().unwrap());
+    // Bytes per second xterm consumes: 314.6 MB in 38 s in benchmarks/findings/05-terminal.md.
+    const RATE: usize = 8 * 1024 * 1024;
+    let expected: Vec<u8> = (1..=n)
+        .flat_map(|i| format!("{i}\r\n").into_bytes())
+        .collect();
+    let tail = format!("\r\n{n}\r\n").into_bytes();
+    for b in backends().await {
+        let c = connect_ok(&req(&b)).await;
+        let other = Shell::open(&c, 80, 24).await;
+        let out = Arc::new(Mutex::new(Vec::new()));
+        let (sent, consumed, peak) = (
+            Arc::new(AtomicUsize::new(0)),
+            Arc::new(AtomicUsize::new(0)),
+            Arc::new(AtomicUsize::new(0)),
+        );
+        let on_data = {
+            let (out, sent, consumed, peak) =
+                (out.clone(), sent.clone(), consumed.clone(), peak.clone());
+            Channel::new(move |body| {
+                if let InvokeResponseBody::Raw(bytes) = body {
+                    let s = sent.fetch_add(bytes.len(), SeqCst) + bytes.len();
+                    peak.fetch_max(s - consumed.load(SeqCst), SeqCst);
+                    out.lock().unwrap().extend_from_slice(&bytes);
+                }
+                Ok(())
+            })
+        };
+        let id = ssh_open_shell(
+            app().clone(),
+            app().state(),
+            app().state(),
+            c.clone(),
+            80,
+            24,
+            on_data,
+        )
+        .await
+        .unwrap();
+        // Emulated xterm: consumes RATE bytes/s and acknowledges what it consumed, as TerminalPane does.
+        let reader = {
+            let (id, sent, consumed) = (id.clone(), sent.clone(), consumed.clone());
+            tokio::spawn(async move {
+                loop {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                    let was = consumed.load(SeqCst);
+                    let now = (was + RATE / 100).min(sent.load(SeqCst));
+                    consumed.store(now, SeqCst);
+                    if now > was {
+                        term::term_ack(app().state(), id.clone(), now - was);
+                    }
+                }
+            })
+        };
+        term::term_write(app().state(), id.clone(), format!("seq 1 {n}\n")).unwrap();
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let t = Instant::now();
+        other.write("echo still-responsive\n");
+        other.wait_for(b"\r\nstill-responsive\r\n").await;
+        let other_ms = t.elapsed().as_millis();
+
+        let deadline = Instant::now() + WAIT + Duration::from_secs((expected.len() / RATE) as u64);
+        loop {
+            let done = {
+                let o = out.lock().unwrap();
+                o.len() >= expected.len()
+                    && find(&o[o.len().saturating_sub(4096)..], &tail).is_some()
+            };
+            if done && consumed.load(SeqCst) == sent.load(SeqCst) {
+                break;
+            }
+            assert!(Instant::now() < deadline, "{}: flood timed out", b.name);
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        reader.abort();
+        let peak = peak.load(SeqCst);
+        println!(
+            "flood {}: {} bytes, peak in flight {peak}, other shell echo {other_ms} ms",
+            b.name,
+            expected.len()
+        );
+        let out = std::mem::take(&mut *out.lock().unwrap());
+        let start = find(&out, b"\n1\r\n2\r\n").expect("start of seq") + 1;
+        assert!(
+            out[start..start + expected.len()] == expected[..],
+            "{}: output corrupted or out of order",
+            b.name
+        );
+        assert!(
+            peak <= term::FLOW_HIGH + term::FLUSH_MAX_BYTES,
+            "{}: {peak} bytes in flight",
+            b.name
+        );
+        assert!(
+            other_ms < 2000,
+            "{}: other shell stalled {other_ms} ms",
+            b.name
+        );
+        disconnect(&c).await;
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
 async fn concurrent_connections_independent_shells() {

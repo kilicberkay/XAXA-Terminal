@@ -27,13 +27,14 @@ pub struct Terminals {
 /// Flow control: bytes sent to the webview that xterm has not processed yet. The local PTY reader waits
 /// above `FLOW_HIGH`, so fast output (e.g. `yes`) does not bloat webview memory, no chunks are dropped at
 /// xterm's 50 MB write limit, and back-pressure reaches the shell. The frontend reports processed bytes via `term_ack`.
-/// Not used for SSH: in russh a waiting reader stalls the whole connection (ssh.rs shell_reader).
+/// SSH waits only in a separate sender task (`wait`): a waiting channel reader would stall the whole russh connection.
 #[derive(Default)]
 pub struct Flow {
     /// Unacknowledged byte count
     unacked: Mutex<usize>,
     closed: AtomicBool,
     cv: Condvar,
+    notify: tokio::sync::Notify,
 }
 
 pub const FLOW_HIGH: usize = 4 * 1024 * 1024;
@@ -53,12 +54,30 @@ impl Flow {
         let mut u = self.unacked.lock().unwrap();
         *u = u.saturating_sub(n);
         self.cv.notify_all();
+        self.notify.notify_waiters();
     }
 
     fn close(&self) {
         let _u = self.unacked.lock().unwrap();
         self.closed.store(true, Ordering::Release);
         self.cv.notify_all();
+        self.notify.notify_waiters();
+    }
+
+    /// Async `wait_blocking`, for the SSH sender task.
+    pub async fn wait(&self) {
+        let deadline = tokio::time::Instant::now() + FLOW_STALL;
+        loop {
+            // Created before the check: an ack in between still wakes it (notify_waiters wakes created futures).
+            let acked = self.notify.notified();
+            if !self.over(*self.unacked.lock().unwrap()) {
+                return;
+            }
+            if tokio::time::timeout_at(deadline, acked).await.is_err() {
+                *self.unacked.lock().unwrap() = 0;
+                return;
+            }
+        }
     }
 
     /// For thread readers (local PTY).
@@ -398,6 +417,43 @@ mod tests {
         let t = Instant::now();
         flow.wait_blocking();
         assert!(t.elapsed() < Duration::from_millis(100));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn async_flow_waits_for_ack_or_close_and_resets_after_stall() {
+        let flow = Arc::new(Flow::default());
+        flow.sent(FLOW_HIGH);
+        flow.wait().await; // does not wait at the limit
+
+        flow.sent(1);
+        let f = flow.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            f.ack(1);
+        });
+        let t = tokio::time::Instant::now();
+        flow.wait().await;
+        assert_eq!(t.elapsed(), Duration::from_millis(50));
+
+        // Lost ack: released after the stall, then the counter starts afresh.
+        flow.sent(FLOW_HIGH + 1);
+        let t = tokio::time::Instant::now();
+        flow.wait().await;
+        assert_eq!(t.elapsed(), FLOW_STALL);
+        flow.sent(1024);
+        let t = tokio::time::Instant::now();
+        flow.wait().await;
+        assert_eq!(t.elapsed(), Duration::ZERO);
+
+        flow.sent(FLOW_HIGH + 1);
+        let f = flow.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+            f.close();
+        });
+        let t = tokio::time::Instant::now();
+        flow.wait().await;
+        assert_eq!(t.elapsed(), Duration::from_millis(10));
     }
 
     #[test]

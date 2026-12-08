@@ -64,6 +64,16 @@ const KEX_ORDER: &[russh::kex::Name] = &[
     russh::kex::EXTENSION_OPENSSH_STRICT_KEX_AS_CLIENT,
     russh::kex::EXTENSION_OPENSSH_STRICT_KEX_AS_SERVER,
 ];
+/// russh's default cipher set with AES-256-GCM ahead of ChaCha20-Poly1305: with hardware AES it measured
+/// 2090 vs 682 MB/s (benchmarks/findings/03-ssh.md). Other targets keep russh's ChaCha-first default.
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+const CIPHER_ORDER: &[russh::cipher::Name] = &[
+    russh::cipher::AES_256_GCM,
+    russh::cipher::CHACHA20_POLY1305,
+    russh::cipher::AES_256_CTR,
+    russh::cipher::AES_192_CTR,
+    russh::cipher::AES_128_CTR,
+];
 /// How long interactive login (2FA) waits for the user's answer; when it expires, the half-open session is closed.
 #[cfg(not(test))]
 const AUTH_TIMEOUT: Duration = Duration::from_secs(180);
@@ -1318,6 +1328,10 @@ impl Hop {
             kex: std::borrow::Cow::Borrowed(KEX_ORDER),
             ..Default::default()
         };
+        #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+        {
+            preferred.cipher = std::borrow::Cow::Borrowed(CIPHER_ORDER);
+        }
         // OpenSSH-compatible HostKeyAlgorithms priority: put algorithms stored in known_hosts first
         // (prevents a false MITM warning when ECDSA is stored but the server offers Ed25519).
         let mut known_algos: Vec<russh::keys::Algorithm> =
@@ -2213,9 +2227,24 @@ async fn shell_reader(
     mut r: ChannelReadHalf,
     mut early: VecDeque<ChannelMsg>,
     on_data: Channel,
+    flow: Arc<term::Flow>,
     close_tx: tokio::sync::watch::Sender<bool>,
 ) {
     use term::{FLUSH_INTERVAL, FLUSH_MAX_BYTES};
+
+    // Flow control lives in a separate task: the reader keeps draining the russh channel, because a waiting reader
+    // blocks the connection's single packet loop, stalling SFTP, tunnels and other shells (12-review.md). The queue
+    // is unbounded by design; it holds what xterm has not taken yet, which used to pile up in the webview instead.
+    let (tx, mut rx) = mpsc::unbounded_channel::<Vec<u8>>();
+    let sender = tokio::spawn(async move {
+        while let Some(chunk) = rx.recv().await {
+            flow.wait().await;
+            flow.sent(chunk.len());
+            if on_data.send(InvokeResponseBody::Raw(chunk)).is_err() {
+                break;
+            }
+        }
+    });
 
     let mut code = None;
     let mut buf = Vec::with_capacity(FLUSH_MAX_BYTES);
@@ -2229,12 +2258,10 @@ async fn shell_reader(
         }
         crate::session_log::tee(&id, buf);
         let chunk = std::mem::replace(buf, Vec::with_capacity(FLUSH_MAX_BYTES));
-        on_data.send(InvokeResponseBody::Raw(chunk)).is_ok()
+        tx.send(chunk).is_ok()
     };
 
     loop {
-        // No flow control: russh blocks the connection's single loop while sending to the channel queue; if the reader
-        // waits, SFTP, tunnels and other shells on the same connection stall too (benchmarks/findings/12-review.md).
         tokio::select! {
             biased;
             msg = async {
@@ -2286,6 +2313,9 @@ async fn shell_reader(
         }
     }
     let _ = flush(&mut buf);
+    // The exit notice must follow the last chunk.
+    drop(tx);
+    let _ = sender.await;
     term::finished(&app, &id, code);
 }
 
@@ -2390,12 +2420,14 @@ pub async fn ssh_open_shell(
         }),
     );
     tokio::spawn(shell_writer(write, data_rx, resize_rx, close_rx));
+    let flow = terms.flow(&id);
     tokio::spawn(shell_reader(
         app,
         id.clone(),
         read,
         early,
         on_data,
+        flow,
         close_for_reader,
     ));
     Ok(id)
@@ -2552,6 +2584,17 @@ mod tests {
         assert!(pos(russh::kex::ECDH_SHA2_NISTP521) < pos(russh::kex::DH_GEX_SHA256));
         assert_eq!(KEX_ORDER.len(), default.kex.len() + 3);
         assert!(!KEX_ORDER.iter().any(|k| k.as_ref().contains("sha1")));
+    }
+
+    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+    #[test]
+    fn cipher_order_puts_aes_gcm_first_and_keeps_russh_defaults() {
+        let default = russh::Preferred::default();
+        let set =
+            |c: &[russh::cipher::Name]| c.iter().copied().collect::<std::collections::HashSet<_>>();
+        assert_eq!(CIPHER_ORDER.len(), default.cipher.len());
+        assert_eq!(set(CIPHER_ORDER), set(&default.cipher));
+        assert_eq!(CIPHER_ORDER[0], russh::cipher::AES_256_GCM);
     }
 
     #[test]
