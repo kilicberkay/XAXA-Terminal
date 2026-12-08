@@ -63,7 +63,6 @@ async fn connect_addrs(addrs: Vec<SocketAddr>) -> io::Result<TcpStream> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::Instant;
 
     fn addr(s: &str) -> SocketAddr {
         s.parse().unwrap()
@@ -100,6 +99,7 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[tokio::test]
     async fn a_silent_first_address_does_not_block_the_next() {
+        use std::time::Instant;
         // Linux drops SYNs to a listener whose accept queue is full, like a firewall dropping the first address.
         let socket = tokio::net::TcpSocket::new_v4().unwrap();
         socket.bind(addr("127.0.0.1:0")).unwrap();
