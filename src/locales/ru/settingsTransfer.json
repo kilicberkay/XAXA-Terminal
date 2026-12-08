@@ -1,7 +1,7 @@
 {
   "settingsTransfer.title": "Передачи",
   "settingsTransfer.parallel": "Одновременных передач",
-  "settingsTransfer.parallelHelp": "От {min} до {max}",
+  "settingsTransfer.parallelHelp": "На соединение, от {min} до {max}",
   "settingsTransfer.limitDown": "Ограничение загрузки (КиБ/с)",
   "settingsTransfer.limitUp": "Ограничение отправки (КиБ/с)",
   "settingsTransfer.limitHelp": "0 = без ограничений. Ограничение общее для всех передач и применяется сразу.",

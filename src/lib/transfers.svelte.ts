@@ -1,4 +1,4 @@
-// SFTP/FTP transfer queue: at most settings.transferParallel transfers run at once (one per connection for FTP);
+// SFTP/FTP transfer queue: at most settings.transferParallel transfers run at once per connection (one for FTP);
 // progress comes from the transfer-progress event.
 import { untrack } from "svelte";
 import { caseInsensitiveLocal } from "../components/fm/util";
@@ -145,16 +145,22 @@ export function holdTransfers(on: boolean): void {
   if (!on) pump();
 }
 
+/** Connections a transfer loads: its source, and the target too for a server-to-server copy */
+const connsOf = (t: Transfer): string[] => (t.dstConnId && t.dstConnId !== t.connId ? [t.connId, t.dstConnId] : [t.connId]);
+
 function pump(): void {
   if (held) return;
-  let running = transfers.filter((t) => t.status === "running").length;
+  // Each connection runs up to transferParallel transfers, so one busy server does not stall the others
+  const running = new Map<string, number>();
+  const count = (t: Transfer) => connsOf(t).forEach((c) => running.set(c, (running.get(c) ?? 0) + 1));
+  transfers.filter((t) => t.status === "running").forEach(count);
   for (const t of transfers) {
-    if (running >= settings.transferParallel) break;
     if (t.status !== "queued") continue;
+    if (connsOf(t).some((c) => (running.get(c) ?? 0) >= settings.transferParallel)) continue;
     // Two transfers must not write the same target file at once; the FTP transfer connection carries transfers one by one
     if (transfers.some((other) => other.status === "running" &&
       (destKey(other) === destKey(t) || (t.ftp && other.ftp && other.connId === t.connId)))) continue;
-    running++;
+    count(t);
     void run(t);
   }
 }
