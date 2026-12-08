@@ -4087,6 +4087,8 @@ mod tests {
         passive_delay: Duration,
         /// PORT is accepted, but data commands after it are never answered: the server cannot connect back (NAT).
         active_silent: bool,
+        /// Wait before the server connects back for an active data command.
+        active_delay: Duration,
         /// Listen on ::1 (EPSV/EPRT) instead of 127.0.0.1.
         ipv6: bool,
     }
@@ -4164,6 +4166,7 @@ mod tests {
                         }
                         (None, Some(_)) if data.active_silent => continue,
                         (None, Some(target)) => {
+                            tokio::time::sleep(data.active_delay).await;
                             write.write_all(b"150 here\r\n").await.unwrap();
                             tokio::net::TcpStream::connect(target).await.unwrap()
                         }
@@ -4237,8 +4240,13 @@ mod tests {
 
     #[tokio::test]
     async fn probe_prefers_passive_unless_active_is_clearly_faster() {
-        // Equally fast: passive (a first passive listing slowed by a busy test machine gets a second try).
-        let (usable, mode, _, seen) = probe_server(Data::default()).await;
+        // Active not faster: passive. Active gets a 20 ms handicap so loopback jitter on a busy CI machine (seen on
+        // Windows) cannot make an equally fast passive listing lose twice.
+        let (usable, mode, _, seen) = probe_server(Data {
+            active_delay: Duration::from_millis(20),
+            ..Data::default()
+        })
+        .await;
         assert!(usable && !mode.active() && remembered(&mode) == Some(false));
         assert_eq!(seen[..3], ["LIST", "PORT", "LIST"]);
 
