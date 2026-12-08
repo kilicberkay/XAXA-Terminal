@@ -414,8 +414,9 @@ struct FtpConnection {
 }
 
 struct FtpParams {
-    addr: String,
-    tls_domain: String,
+    /// Name or IP (without brackets): looked up for connecting and the TLS server name.
+    host: String,
+    port: u16,
     protocol: Protocol,
     accept_invalid_certs: bool,
     username: String,
@@ -2410,10 +2411,16 @@ async fn negotiate<T: TokioTlsStream + Send>(
 
 /// Logs in with the stored details (main connection and transfer connection take the same path).
 async fn open_session(params: &FtpParams) -> CmdResult<FtpSession> {
+    // Happy Eyeballs: a host whose first address is dropped would otherwise wait out CONNECT_TIMEOUT on it.
+    let tcp = async || {
+        crate::net::connect(&params.host, params.port)
+            .await
+            .map_err(|e| ftp_connect_err(FtpError::ConnectionError(e)))
+    };
     let mut session = tokio::time::timeout(CONNECT_TIMEOUT, async {
         match params.protocol {
             Protocol::Ftp => {
-                let mut stream = AsyncFtpStream::connect(&params.addr)
+                let mut stream = AsyncFtpStream::connect_with_stream(tcp().await?)
                     .await
                     .map_err(ftp_connect_err)?
                     .passive_stream_builder(passive_builder(&params.mode))
@@ -2443,13 +2450,13 @@ async fn open_session(params: &FtpParams) -> CmdResult<FtpSession> {
                     build_tls_connector(params.accept_invalid_certs)?,
                     accepted.clone(),
                 );
-                let stream = AsyncRustlsFtpStream::connect(&params.addr)
+                let stream = AsyncRustlsFtpStream::connect_with_stream(tcp().await?)
                     .await
                     .map_err(ftp_connect_err)?
                     .passive_stream_builder(passive_builder(&params.mode))
                     .active_mode(DATA_CONNECT_TIMEOUT);
                 let mut stream = stream
-                    .into_secure(ctx, &params.tls_domain)
+                    .into_secure(ctx, &params.host)
                     .await
                     .map_err(|e| ftp_secure_err(e, accepted.load(Ordering::Relaxed)))?;
                 stream
@@ -2471,10 +2478,10 @@ async fn open_session(params: &FtpParams) -> CmdResult<FtpSession> {
             }
             Protocol::Ftps => {
                 let ctx = build_tls_connector(params.accept_invalid_certs)?;
-                let mut stream = AsyncRustlsFtpStream::connect_secure_implicit(
-                    &params.addr,
+                let mut stream = AsyncRustlsFtpStream::connect_secure_implicit_with_stream(
+                    tcp().await?,
                     ctx,
-                    &params.tls_domain,
+                    &params.host,
                 )
                 .await
                 .map_err(ftp_tls_err)?
@@ -2558,13 +2565,9 @@ pub async fn ftp_connect(
 
     let addr = format_addr(&host, req.port);
     let params = FtpParams {
-        mode: Arc::new(DataMode::new(
-            addr.clone(),
-            req.ftp_active,
-            state.modes.clone(),
-        )),
-        addr,
-        tls_domain: host.trim_matches(['[', ']']).to_string(),
+        mode: Arc::new(DataMode::new(addr, req.ftp_active, state.modes.clone())),
+        host: host.trim_matches(['[', ']']).to_string(),
+        port: req.port,
         protocol: req.protocol,
         accept_invalid_certs: req.accept_invalid_certs,
         username,
@@ -3403,9 +3406,10 @@ mod tests {
     }
 
     fn test_params(addr: String, protocol: Protocol, mode: Arc<DataMode>) -> FtpParams {
+        let addr: std::net::SocketAddr = addr.parse().unwrap();
         FtpParams {
-            addr,
-            tls_domain: "localhost".into(),
+            host: addr.ip().to_string(),
+            port: addr.port(),
             protocol,
             accept_invalid_certs: true,
             username: "alice".into(),
