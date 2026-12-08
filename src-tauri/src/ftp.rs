@@ -1962,6 +1962,15 @@ async fn download<T: TokioTlsStream + Send>(
         }
     }
     prog.total = files.iter().map(|f| f.size).sum();
+    // Other rules may still skip files, so the count is only final when everything is overwritten.
+    if policy == Conflict::Overwrite {
+        crate::sftp::emit_planned(
+            prog.app,
+            prog.id,
+            files.len(),
+            files.iter().map(|f| f.remote.as_str()),
+        );
+    }
 
     for (idx, dir) in dirs.iter().enumerate() {
         if unlisted.contains(&idx) {
@@ -2089,6 +2098,15 @@ async fn upload<T: TokioTlsStream + Send>(
         }
     }
     prog.total = files.iter().map(|f| f.size).sum();
+    // Other rules may still skip files, so the count is only final when everything is overwritten.
+    if policy == Conflict::Overwrite {
+        crate::sftp::emit_planned(
+            prog.app,
+            prog.id,
+            files.len(),
+            files.iter().map(|f| f.remote.as_str()),
+        );
+    }
 
     // Contents of folders that already exist at the target (for the conflict rule); newly created ones are empty (None).
     let mut listed: Vec<Option<HashMap<String, FileEntry>>> = Vec::with_capacity(dirs.len());

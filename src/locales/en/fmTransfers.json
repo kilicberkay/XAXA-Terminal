@@ -17,5 +17,14 @@
   "fmTransfers.cancel": "Cancel",
   "fmTransfers.log": "Transfer log",
   "fmTransfers.noLog": "There are no transfer records in this session yet.",
-  "fmTransfers.overallProgress": "Overall transfer progress"
+  "fmTransfers.overallProgress": "Overall transfer progress",
+  "fmTransfers.files": {
+    "one": "{count} file",
+    "other": "{count} files"
+  },
+  "fmTransfers.fileList": "Files",
+  "fmTransfers.statusLabel": "Status",
+  "fmTransfers.transferred": "Transferred",
+  "fmTransfers.duration": "Duration",
+  "fmTransfers.speed": "Average speed"
 }

@@ -17,5 +17,13 @@
   "fmTransfers.cancel": "İptal",
   "fmTransfers.log": "Aktarım günlüğü",
   "fmTransfers.noLog": "Bu oturumda henüz aktarım kaydı yok.",
-  "fmTransfers.overallProgress": "Genel aktarım ilerlemesi"
+  "fmTransfers.overallProgress": "Genel aktarım ilerlemesi",
+  "fmTransfers.files": {
+    "other": "{count} dosya"
+  },
+  "fmTransfers.fileList": "Dosyalar",
+  "fmTransfers.statusLabel": "Durum",
+  "fmTransfers.transferred": "Aktarılan",
+  "fmTransfers.duration": "Süre",
+  "fmTransfers.speed": "Ortalama hız"
 }

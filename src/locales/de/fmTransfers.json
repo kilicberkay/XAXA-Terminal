@@ -17,5 +17,14 @@
   "fmTransfers.cancel": "Abbrechen",
   "fmTransfers.log": "Übertragungsprotokoll",
   "fmTransfers.noLog": "In dieser Sitzung gibt es noch keine Übertragungen.",
-  "fmTransfers.overallProgress": "Gesamtfortschritt der Übertragung"
+  "fmTransfers.overallProgress": "Gesamtfortschritt der Übertragung",
+  "fmTransfers.files": {
+    "one": "{count} Datei",
+    "other": "{count} Dateien"
+  },
+  "fmTransfers.fileList": "Dateien",
+  "fmTransfers.statusLabel": "Status",
+  "fmTransfers.transferred": "Übertragen",
+  "fmTransfers.duration": "Dauer",
+  "fmTransfers.speed": "Durchschnittliche Geschwindigkeit"
 }
