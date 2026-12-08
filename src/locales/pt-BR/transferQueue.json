@@ -13,5 +13,6 @@
   "transferQueue.pauseAll": "Pausar tudo",
   "transferQueue.resumeAll": "Retomar tudo",
   "transferQueue.pauseFailed": "Não foi possível pausar: {error}",
-  "transferQueue.retryFailed": "Tentar novamente as falhas"
+  "transferQueue.retryFailed": "Tentar novamente todas as falhas",
+  "transferQueue.moveTop": "Mover para o topo"
 }

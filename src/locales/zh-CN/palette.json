@@ -12,5 +12,7 @@
   "palette.toggleMultiExec": "切换多窗格同步输入",
   "palette.on": "开",
   "palette.off": "关",
-  "palette.clearTerminal": "清空终端"
+  "palette.clearTerminal": "清空终端",
+  "palette.retryFailedTransfers": "重试失败的传输",
+  "palette.clearFinishedTransfers": "清除已完成的传输"
 }

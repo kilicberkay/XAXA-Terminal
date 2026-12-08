@@ -12,5 +12,10 @@
   "status.switchDark": "切换到深色主题",
   "status.lightTheme": "浅色主题",
   "status.darkTheme": "深色主题",
-  "status.settings": "设置"
+  "status.settings": "设置",
+  "status.transfers": "传输",
+  "status.transfersActive": "进行中：{count}",
+  "status.transfersDone": "已完成 {pct}",
+  "status.transfersLeft": "剩余 {time}",
+  "status.transfersFailed": "失败或未完成：{count}"
 }

@@ -7,5 +7,13 @@
   "overwrite.resume": "Reprendre",
   "overwrite.resumeHelp": "Reprend un transfert interrompu si la cible est plus petite",
   "overwrite.newer": "Si plus récent",
-  "overwrite.folderMerge": "Les dossiers sont fusionnés ; votre choix s’applique à chaque fichier du même nom qu’ils contiennent."
+  "overwrite.folderMerge": "Les dossiers sont fusionnés ; votre choix s’applique à chaque fichier du même nom qu’ils contiennent.",
+  "overwrite.badgeNewer": "Plus récent",
+  "overwrite.badgeLarger": "Plus grand",
+  "overwrite.badgeSmaller": "Plus petit",
+  "overwrite.applyRemaining": {
+    "one": "Appliquer au {count} conflit restant de ce transfert",
+    "many": "Appliquer aux {count} de conflits restants de ce transfert",
+    "other": "Appliquer aux {count} conflits restants de ce transfert"
+  }
 }

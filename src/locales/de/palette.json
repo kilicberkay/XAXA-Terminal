@@ -12,5 +12,7 @@
   "palette.toggleMultiExec": "Mehrfachausführung umschalten",
   "palette.on": "Ein",
   "palette.off": "Aus",
-  "palette.clearTerminal": "Terminal leeren"
+  "palette.clearTerminal": "Terminal leeren",
+  "palette.retryFailedTransfers": "Fehlgeschlagene Übertragungen wiederholen",
+  "palette.clearFinishedTransfers": "Abgeschlossene Übertragungen entfernen"
 }

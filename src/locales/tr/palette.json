@@ -12,5 +12,7 @@
   "palette.toggleMultiExec": "Çoklu komutu aç/kapat",
   "palette.on": "Açık",
   "palette.off": "Kapalı",
-  "palette.clearTerminal": "Terminali temizle"
+  "palette.clearTerminal": "Terminali temizle",
+  "palette.retryFailedTransfers": "Başarısız aktarımları yeniden dene",
+  "palette.clearFinishedTransfers": "Biten aktarımları temizle"
 }

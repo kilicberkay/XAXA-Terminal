@@ -7,5 +7,16 @@
   "overwrite.resume": "استئناف",
   "overwrite.resumeHelp": "يستأنف نقلًا متوقفًا إذا كان الهدف أصغر",
   "overwrite.newer": "إذا كان أحدث",
-  "overwrite.folderMerge": "تُدمج المجلدات؛ ويُطبَّق اختيارك على كل ملف يحمل الاسم نفسه بداخلها."
+  "overwrite.folderMerge": "تُدمج المجلدات؛ ويُطبَّق اختيارك على كل ملف يحمل الاسم نفسه بداخلها.",
+  "overwrite.badgeNewer": "أحدث",
+  "overwrite.badgeLarger": "أكبر",
+  "overwrite.badgeSmaller": "أصغر",
+  "overwrite.applyRemaining": {
+    "zero": "تطبيق على {count} تعارض متبقٍ في هذا النقل",
+    "one": "تطبيق على التعارض المتبقي ({count}) في هذا النقل",
+    "two": "تطبيق على التعارضين المتبقيين ({count}) في هذا النقل",
+    "few": "تطبيق على {count} تعارضات متبقية في هذا النقل",
+    "many": "تطبيق على {count} تعارضًا متبقيًا في هذا النقل",
+    "other": "تطبيق على {count} تعارض متبقٍ في هذا النقل"
+  }
 }

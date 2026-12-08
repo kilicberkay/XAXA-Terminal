@@ -20,7 +20,28 @@ vi.hoisted(() => {
 import { version } from "../../package.json";
 import { app, type Pane, type Tab } from "../lib/app.svelte";
 import { settings, ui } from "../lib/settings.svelte";
+import { transfers, type Transfer } from "../lib/transfers.svelte";
 import StatusBar from "./StatusBar.svelte";
+
+const job = (o: Partial<Transfer> & Pick<Transfer, "status">): Transfer => ({
+  id: `t-${Math.random()}`,
+  connId: "c1",
+  direction: "upload",
+  from: "/l/a",
+  to: "/r/a",
+  name: "a",
+  done: 0,
+  total: 0,
+  current: "",
+  error: null,
+  startedAt: 0,
+  resumedDone: 0,
+  resume: false,
+  rate: 0,
+  attempt: 0,
+  retryAt: null,
+  ...o,
+});
 
 const pane = (o: Partial<Pane>): Pane => ({
   id: `pane-${Math.random()}`,
@@ -69,7 +90,10 @@ beforeEach(() => {
   });
 });
 
-afterEach(() => clearMocks());
+afterEach(() => {
+  clearMocks();
+  transfers.splice(0);
+});
 
 describe("StatusBar", () => {
   it("counts only connected SSH sessions and updates live", async () => {
@@ -160,6 +184,47 @@ describe("StatusBar", () => {
     render(StatusBar);
     await fireEvent.click(screen.getByRole("button", { name: "Settings" }));
     expect(app.settingsOpen).toBe(true);
+  });
+
+  it("transfer summary: hidden when idle, progress while active, failures in red (partial ones in amber)", async () => {
+    const { container } = render(StatusBar);
+    const summary = () => container.querySelector("[title^='Transfers']");
+    expect(summary()).toBeNull();
+
+    transfers.push(
+      job({ status: "running", done: 300_000, total: 1_000_000, rate: 10_240 }),
+      job({ status: "queued", done: 120_000, total: 1_000_000 }),
+      job({ status: "done", done: 5, total: 5 }),
+    );
+    await tick();
+    expect(summary()?.querySelector("[aria-hidden=true]")?.textContent).toBe("⇅ 2 · 21%");
+    expect(summary()?.getAttribute("title")).toBe("Transfers · In progress: 2 · 21% done · 10 KiB/s · 3m left");
+    expect(summary()?.querySelector(".sr-only")?.textContent).toBe(summary()?.getAttribute("title"));
+
+    transfers.push(job({ status: "error", error: "err.sftp.skipped|{\"count\":1}" }));
+    await tick();
+    expect(summary()?.querySelector(".text-warning")?.textContent).toBe("1");
+    transfers.pop();
+    transfers.push(job({ status: "error", error: "boom" }));
+    await tick();
+    expect(summary()?.querySelector(".text-warning")).toBeNull();
+    expect(summary()?.querySelector(".text-danger")?.textContent).toBe("1");
+    expect(summary()?.getAttribute("title")).toMatch(/· Failed or incomplete: 1$/);
+
+    // Only failures left: no progress part
+    transfers.splice(0, 3);
+    await tick();
+    expect(summary()?.textContent).not.toContain("⇅");
+    expect(summary()?.getAttribute("title")).toBe("Transfers · Failed or incomplete: 1");
+
+    // Counts use the number format of the language
+    for (let i = 0; i < 1234; i++) transfers.push(job({ status: "queued" }));
+    await tick();
+    expect(summary()?.querySelector("[aria-hidden=true]")?.textContent).toMatch(/^⇅ 1,234 · /);
+
+    transfers.splice(0);
+    await tick();
+    expect(summary()).toBeNull();
   });
 
   it("shows the app version", () => {

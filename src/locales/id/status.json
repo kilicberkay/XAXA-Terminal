@@ -12,5 +12,10 @@
   "status.switchDark": "Beralih ke tema gelap",
   "status.lightTheme": "Tema terang",
   "status.darkTheme": "Tema gelap",
-  "status.settings": "Pengaturan"
+  "status.settings": "Pengaturan",
+  "status.transfers": "Transfer",
+  "status.transfersActive": "Berjalan: {count}",
+  "status.transfersDone": "{pct} selesai",
+  "status.transfersLeft": "{time} lagi",
+  "status.transfersFailed": "Gagal atau tidak lengkap: {count}"
 }

@@ -348,13 +348,18 @@ async fn ftp_download_fixture(end: FtpDownloadEnd) {
             (Duration::from_secs(1), "err.sftp.cancelled")
         }
         FtpDownloadEnd::Timeout => (Duration::from_secs(35), "err.sftp.timeout"),
-        _ => (WAIT, "err.ftp.notFound"),
+        _ => (WAIT, "err.ftp.closedByServer"),
     };
     let result = tokio::time::timeout(expected.0, task)
         .await
         .expect("the pending FTP transfer should finish")
         .unwrap();
-    assert_eq!(result, Err(expected.1.into()));
+    // A server reply (421) carries {code, reply}; the key decides the outcome.
+    let key = result
+        .as_ref()
+        .err()
+        .map(|e| e.split('|').next().unwrap_or_default());
+    assert_eq!(key, Some(expected.1), "unexpected result: {result:?}");
     // Losing the transfer connection does not close the main session: no ftp-closed, browsing continues.
     assert!(
         tokio::time::timeout(Duration::from_millis(300), recv_close)

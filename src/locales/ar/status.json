@@ -22,5 +22,10 @@
   "status.switchDark": "التبديل إلى السمة الداكنة",
   "status.lightTheme": "السمة الفاتحة",
   "status.darkTheme": "السمة الداكنة",
-  "status.settings": "الإعدادات"
+  "status.settings": "الإعدادات",
+  "status.transfers": "عمليات النقل",
+  "status.transfersActive": "قيد التنفيذ: {count}",
+  "status.transfersDone": "اكتمل {pct}",
+  "status.transfersLeft": "متبقٍ {time}",
+  "status.transfersFailed": "فشلت أو غير مكتملة: {count}"
 }

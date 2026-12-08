@@ -1,6 +1,6 @@
 [package]
 name = "xaxa-terminal"
-version = "0.9.7"
+version = "0.9.8"
 description = "Local-only SSH, SFTP, and terminal client. No account. No cloud. No telemetry."
 authors = ["Berkay KILIÇ"]
 license = "MIT"

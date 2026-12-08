@@ -18,5 +18,10 @@
   "status.switchDark": "Переключить на тёмную тему",
   "status.lightTheme": "Светлая тема",
   "status.darkTheme": "Тёмная тема",
-  "status.settings": "Настройки"
+  "status.settings": "Настройки",
+  "status.transfers": "Передачи",
+  "status.transfersActive": "Выполняется: {count}",
+  "status.transfersDone": "Готово: {pct}",
+  "status.transfersLeft": "Осталось: {time}",
+  "status.transfersFailed": "С ошибкой или не завершено: {count}"
 }

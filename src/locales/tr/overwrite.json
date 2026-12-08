@@ -7,5 +7,11 @@
   "overwrite.resume": "Sürdür",
   "overwrite.resumeHelp": "Hedef daha küçükse yarım kalan aktarımı sürdürür",
   "overwrite.newer": "Daha yeniyse",
-  "overwrite.folderMerge": "Klasörler birleştirilir; seçimin klasördeki aynı adlı her dosyaya uygulanır."
+  "overwrite.folderMerge": "Klasörler birleştirilir; seçimin klasördeki aynı adlı her dosyaya uygulanır.",
+  "overwrite.badgeNewer": "Daha yeni",
+  "overwrite.badgeLarger": "Daha büyük",
+  "overwrite.badgeSmaller": "Daha küçük",
+  "overwrite.applyRemaining": {
+    "other": "Bu aktarımda kalan {count} çakışmaya da uygula"
+  }
 }

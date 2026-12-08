@@ -12,5 +12,7 @@
   "palette.toggleMultiExec": "Alihkan eksekusi ganda",
   "palette.on": "Aktif",
   "palette.off": "Nonaktif",
-  "palette.clearTerminal": "Bersihkan terminal"
+  "palette.clearTerminal": "Bersihkan terminal",
+  "palette.retryFailedTransfers": "Coba lagi transfer yang gagal",
+  "palette.clearFinishedTransfers": "Bersihkan transfer yang selesai"
 }

@@ -7,5 +7,12 @@
   "overwrite.resume": "Fortsetzen",
   "overwrite.resumeHelp": "Setzt eine abgebrochene Übertragung fort, wenn das Ziel kleiner ist",
   "overwrite.newer": "Wenn neuer",
-  "overwrite.folderMerge": "Ordner werden zusammengeführt; Ihre Wahl gilt für jede gleichnamige Datei darin."
+  "overwrite.folderMerge": "Ordner werden zusammengeführt; Ihre Wahl gilt für jede gleichnamige Datei darin.",
+  "overwrite.badgeNewer": "Neuer",
+  "overwrite.badgeLarger": "Größer",
+  "overwrite.badgeSmaller": "Kleiner",
+  "overwrite.applyRemaining": {
+    "one": "Auf den verbleibenden {count} Konflikt dieser Übertragung anwenden",
+    "other": "Auf die verbleibenden {count} Konflikte dieser Übertragung anwenden"
+  }
 }

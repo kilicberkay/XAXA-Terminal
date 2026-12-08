@@ -736,6 +736,21 @@ describe("panes", () => {
     expect(a.io.of("app_quit")).toHaveLength(1);
   });
 
+  it("a failed transfer waiting for its automatic retry counts as pending work", async () => {
+    a.settings.confirmCloseTab = false;
+    a.io.handlers.sftp_upload = () => Promise.reject('err.ftp.busy|{"code":450,"reply":"busy"}');
+    a.io.handlers["plugin:dialog|message"] = () => "No";
+    const ssh = await sshTab();
+    const { enqueue, cancelTransfer } = await import("./transfers.svelte");
+    const t = enqueue({ connId: "c1", direction: "upload", from: "/l/a", to: "/r/a", name: "a" });
+    await settle();
+    expect(t).toMatchObject({ status: "error" });
+    expect(t.retryAt).not.toBeNull();
+    expect(await a.confirmCloseTabs([ssh])).toBe(false);
+    expect(a.io.of("plugin:dialog|message")[0].message).toContain("1 unfinished transfer");
+    await cancelTransfer(t.id); // stops the pending retry timer
+  });
+
   it("an unsaved editor counts as pending work; quitting without any quits at once", async () => {
     a.settings.confirmCloseTab = false;
     a.io.handlers["plugin:dialog|message"] = () => "No";

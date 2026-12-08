@@ -7,5 +7,13 @@
   "overwrite.resume": "Reanudar",
   "overwrite.resumeHelp": "Continúa una transferencia interrumpida si el destino es más pequeño",
   "overwrite.newer": "Si es más reciente",
-  "overwrite.folderMerge": "Las carpetas se combinan; su elección se aplica a cada archivo con el mismo nombre que contengan."
+  "overwrite.folderMerge": "Las carpetas se combinan; su elección se aplica a cada archivo con el mismo nombre que contengan.",
+  "overwrite.badgeNewer": "Más reciente",
+  "overwrite.badgeLarger": "Más grande",
+  "overwrite.badgeSmaller": "Más pequeño",
+  "overwrite.applyRemaining": {
+    "one": "Aplicar al {count} conflicto restante de esta transferencia",
+    "many": "Aplicar a los {count} de conflictos restantes de esta transferencia",
+    "other": "Aplicar a los {count} conflictos restantes de esta transferencia"
+  }
 }

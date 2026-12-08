@@ -7,5 +7,11 @@
   "overwrite.resume": "Lanjutkan",
   "overwrite.resumeHelp": "Melanjutkan transfer yang terputus jika target lebih kecil",
   "overwrite.newer": "Jika lebih baru",
-  "overwrite.folderMerge": "Folder digabungkan; pilihan Anda berlaku untuk setiap file bernama sama di dalamnya."
+  "overwrite.folderMerge": "Folder digabungkan; pilihan Anda berlaku untuk setiap file bernama sama di dalamnya.",
+  "overwrite.badgeNewer": "Lebih baru",
+  "overwrite.badgeLarger": "Lebih besar",
+  "overwrite.badgeSmaller": "Lebih kecil",
+  "overwrite.applyRemaining": {
+    "other": "Terapkan ke {count} konflik tersisa dalam transfer ini"
+  }
 }

@@ -7,5 +7,12 @@
   "overwrite.resume": "Resume",
   "overwrite.resumeHelp": "Continues an interrupted transfer when the target is smaller",
   "overwrite.newer": "If newer",
-  "overwrite.folderMerge": "Folders are merged; your choice applies to every file with the same name inside."
+  "overwrite.folderMerge": "Folders are merged; your choice applies to every file with the same name inside.",
+  "overwrite.badgeNewer": "Newer",
+  "overwrite.badgeLarger": "Larger",
+  "overwrite.badgeSmaller": "Smaller",
+  "overwrite.applyRemaining": {
+    "one": "Apply to the remaining {count} conflict in this transfer",
+    "other": "Apply to the remaining {count} conflicts in this transfer"
+  }
 }

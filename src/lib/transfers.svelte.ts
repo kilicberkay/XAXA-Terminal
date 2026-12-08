@@ -1,12 +1,14 @@
 // SFTP/FTP transfer queue: at most settings.transferParallel transfers run at once per connection;
 // progress comes from the transfer-progress event.
 import { untrack } from "svelte";
-import { caseInsensitiveLocal } from "../components/fm/util";
+import { SvelteSet } from "svelte/reactivity";
+import { caseInsensitiveLocal, isWinPath, joinPath } from "../components/fm/util";
 import { api, onTransferProgress, onTransferScan, type FtpConflict } from "./api";
 import { t as tr } from "./i18n.svelte";
 import { notifyTransfer } from "./notify";
 import { settings } from "./settings.svelte";
-import { errorText, toast } from "./toast.svelte";
+import { errorText, dismiss, toast, toasts } from "./toast.svelte";
+import { classify, failedItems, kindTitle, RETRY_DELAYS, type FailedItem } from "./transferErrors";
 
 export type TransferStatus = "queued" | "running" | "paused" | "done" | "error" | "cancelled";
 export type TransferDirection = "upload" | "download" | "remote";
@@ -26,6 +28,7 @@ export interface Transfer {
   done: number;
   total: number;
   current: string;
+  /** Raw backend error ("err.key|{params}" or plain text): render with errorText / classify */
   error: string | null;
   startedAt: number;
   /** Byte count at resume start (speed/ETA are computed only from newly transferred bytes) */
@@ -42,6 +45,14 @@ export interface Transfer {
   files?: number;
   /** Folder transfer: the first planned remote paths (bounded by the backend) */
   paths?: string[];
+  /** Bytes/s, a moving average over ~5 s while running; 0 otherwise */
+  rate: number;
+  /** Automatic retries done since the last manual start */
+  attempt: number;
+  /** When the scheduled automatic retry runs (epoch ms); the job stays "error" until then */
+  retryAt: number | null;
+  /** Files the conflict rule skipped (set by the caller) */
+  skippedByPolicy?: number;
 }
 
 /** Rust ends a paused transfer with this error: not counted as a failure */
@@ -56,6 +67,7 @@ export const transferLog = $state<TransferLogEntry[]>([]);
 
 function record(t: Transfer) {
   t.finishedAt = Date.now();
+  t.rate = 0;
   const { connId, direction, name, from, to, status, error, startedAt, finishedAt, done, resumedDone, total, files, paths } = t;
   transferLog.unshift({ connId, direction, name, from, to, status, error, startedAt, finishedAt, done, resumedDone, total, files, paths, at: finishedAt });
   // ponytail: keeps the last 200 results in memory. Limit: cleared when the app closes. Upgrade: when a persistent audit log is needed.
@@ -65,7 +77,10 @@ const onFinish = new Map<string, () => void>();
 const cancelRequested = new Set<string>();
 const pauseRequested = new Set<string>();
 /** Paused by a disconnect, not by the user: resumed when the connection comes back (rebindConnTransfers) */
-const autoPaused = new Set<string>();
+const autoPaused = new SvelteSet<string>();
+/** Paused by a dropped connection; resumes when it is back (the UI shows "waiting for reconnect") */
+export const isAutoPaused = (id: string): boolean =>
+  autoPaused.has(id) && transfers.some((t) => t.id === id && t.status === "paused");
 /** Connections that dropped and have not been rebound yet: their transfers must not resume */
 const deadConns = new Set<string>();
 /** New connections whose backend rebind (remote .part state) is still in flight */
@@ -84,6 +99,25 @@ const CLOSE_GRACE_MS = 10_000;
  * could not resume), which speed/ETA count from */
 const startPending = new Set<string>();
 let listening: Promise<unknown> | null = null;
+/** Last progress sample per running transfer, for the speed average */
+const samples = new Map<string, { at: number; done: number }>();
+/** Time constant of the speed average */
+const RATE_WINDOW_MS = 5_000;
+/** Pending automatic retries */
+const retryTimers = new Map<string, ReturnType<typeof setTimeout>>();
+function cancelRetry(t: Transfer): void {
+  clearTimeout(retryTimers.get(t.id));
+  retryTimers.delete(t.id);
+  t.retryAt = null;
+}
+
+/** When the queue last went from idle to busy: transferSummary's progress also counts jobs done since then */
+let batchStart = 0;
+/** Call before a job becomes queued */
+function markBatch(): void {
+  if (!transfers.some((t) => t.status === "running" || t.status === "queued" || (t.status === "error" && t.retryAt !== null)))
+    batchStart = Date.now();
+}
 
 let parallel = settings.transferParallel;
 let limits = "0/0"; // Rust starts unlimited: on startup sent only if a limit is saved
@@ -118,6 +152,14 @@ function listenProgress(): Promise<unknown> {
       const t = runningTransfer(p.transferId);
       if (!t) return;
       if (startPending.delete(t.id)) t.resumedDone = p.done;
+      const now = Date.now();
+      const prev = samples.get(t.id);
+      if (!prev || p.done < prev.done) samples.set(t.id, { at: now, done: p.done });
+      else if (now > prev.at) {
+        const inst = ((p.done - prev.done) * 1000) / (now - prev.at);
+        t.rate += (1 - Math.exp(-(now - prev.at) / RATE_WINDOW_MS)) * (inst - t.rate);
+        samples.set(t.id, { at: now, done: p.done });
+      }
       t.done = p.done;
       t.total = p.total;
       t.current = p.current;
@@ -136,14 +178,15 @@ function listenProgress(): Promise<unknown> {
 }
 
 export function enqueue(
-  t: Pick<Transfer, "connId" | "dstConnId" | "direction" | "from" | "to" | "name" | "ftp" | "policy"> & { resume?: boolean },
+  t: Pick<Transfer, "connId" | "dstConnId" | "direction" | "from" | "to" | "name" | "ftp" | "policy" | "skippedByPolicy"> & { resume?: boolean },
   onDone?: () => void,
   held = false,
 ): Transfer {
   void listenProgress();
+  if (!held) markBatch();
   const id = crypto.randomUUID();
   const index = transfers.length;
-  transfers.push({ resume: false, ...t, id, status: held ? "paused" : "queued", done: 0, total: 0, current: "", error: null, startedAt: 0, resumedDone: 0 });
+  transfers.push({ resume: false, ...t, id, status: held ? "paused" : "queued", done: 0, total: 0, current: "", error: null, startedAt: 0, resumedDone: 0, rate: 0, attempt: 0, retryAt: null });
   if (onDone) onFinish.set(id, onDone);
   pump();
   return transfers[index];
@@ -191,6 +234,9 @@ async function run(t: Transfer): Promise<void> {
   t.status = "running";
   t.startedAt = Date.now();
   t.resumedDone = t.done;
+  t.rate = 0;
+  t.retryAt = null;
+  samples.delete(t.id);
   if (t.ftp) startPending.add(t.id);
   t.error = null;
   failedAt.delete(t.id);
@@ -220,18 +266,24 @@ async function run(t: Transfer): Promise<void> {
       t.resume = true;
     } else {
       t.status = "error";
-      t.error = errorText(e);
+      t.error = typeof e === "string" ? e : e instanceof Error ? e.message : String(e);
       failedAt.set(t.id, Date.now());
-      toast(tr("session.labeledError", { label: t.name, error: t.error }), "error");
+      const delay = RETRY_DELAYS[classify(t.error).kind]?.[t.attempt];
+      if (delay === undefined) reportFailure(t);
+      else scheduleRetry(t, delay);
     }
   } finally {
+    t.rate = 0;
+    samples.delete(t.id);
     // A partial file may be at the target after cancel/error too: refresh the listing anyway
     // A paused transfer still gets the completion callback when resumed
     if (t.status !== "paused") {
       autoPaused.delete(t.id);
-      record(t);
+      // A failure waiting for its automatic retry is logged once its final attempt ends
+      if (t.retryAt === null) record(t);
       onFinish.get(t.id)?.();
-      if (t.status !== "error") onFinish.delete(t.id);
+      // A failed or cancelled job may be retried/restarted and needs it again; removing it from the list drops it
+      if (t.status === "done") onFinish.delete(t.id);
     }
     cancelRequested.delete(t.id);
     startPending.delete(t.id);
@@ -242,16 +294,52 @@ async function run(t: Transfer): Promise<void> {
   }
 }
 
+function scheduleRetry(t: Transfer, delay: number): void {
+  t.retryAt = Date.now() + delay;
+  retryTimers.set(t.id, setTimeout(() => {
+    retryTimers.delete(t.id);
+    if (t.status !== "error") return;
+    t.attempt++;
+    requeue(t);
+  }, delay));
+}
+
+/** Failures within this window share one toast */
+const FAIL_BURST_MS = 3_000;
+let burst: { count: number; until: number; message: string } | null = null;
+
+/** One toast per burst of failures (updated as more fail) and one OS notification when the burst ends */
+function reportFailure(t: Transfer): void {
+  const now = Date.now();
+  const kind = classify(t.error ?? "").kind;
+  // An unknown error has no better title than its own text
+  const reason = kind === "unknown" ? errorText(t.error) : kindTitle(kind);
+  const single = `${t.name}: ${reason}`;
+  if (burst && now < burst.until) {
+    burst.count++;
+    const old = toasts.find((x) => x.kind === "error" && x.message === burst!.message);
+    if (old) dismiss(old.id);
+    burst.message = tr("transfers.failedMany", { count: burst.count });
+  } else {
+    const b = (burst = { count: 1, until: now + FAIL_BURST_MS, message: single });
+    setTimeout(() => {
+      notifyTransfer(b.count === 1 ? t.name : b.message, b.count === 1 ? reason : tr("transfers.failedNotify"));
+      if (burst === b) burst = null;
+    }, FAIL_BURST_MS);
+  }
+  toast(burst.message, "error");
+}
+
 export async function cancelTransfer(id: string): Promise<void> {
   autoPaused.delete(id);
   const t = transfers.find((x) => x.id === id);
   if (!t) return;
-  if (t.status === "queued" || t.status === "paused") {
-    // The paused one's partial file (.part) is no longer needed
-    if (t.status === "paused") discard(id);
+  if (t.status === "queued" || t.status === "paused" || (t.status === "error" && t.retryAt !== null)) {
+    cancelRetry(t);
+    // The kept partial file (.part) is no longer needed
+    if (t.status !== "queued") discard(id);
     t.status = "cancelled";
     record(t);
-    onFinish.delete(id);
     return;
   }
   if (t.status !== "running") return;
@@ -268,8 +356,11 @@ export async function cancelTransfer(id: string): Promise<void> {
 export async function pauseTransfer(id: string): Promise<void> {
   autoPaused.delete(id);
   const t = transfers.find((x) => x.id === id);
-  if (t?.status === "queued") {
+  if (t?.status === "queued" || (t?.status === "error" && t.retryAt !== null)) {
+    if (t.status === "error") t.resume = true;
+    cancelRetry(t);
     t.status = "paused";
+    t.error = null;
     return;
   }
   if (t?.status !== "running") return;
@@ -282,16 +373,78 @@ export async function pauseTransfer(id: string): Promise<void> {
   }
 }
 
-/** Queues a paused or failed transfer to resume from its partial file */
-export function resumeTransfer(id: string): void {
-  autoPaused.delete(id);
-  const t = transfers.find((x) => x.id === id);
-  if (t?.status !== "paused" && t?.status !== "error") return;
+function requeue(t: Transfer): void {
+  markBatch();
+  autoPaused.delete(t.id);
+  cancelRetry(t);
   if (t.status === "error") t.resume = true;
   t.status = "queued";
   t.error = null;
   pump();
 }
+
+/** Queues a paused or failed transfer to resume from its partial file; the automatic retry budget starts over */
+export function resumeTransfer(id: string): void {
+  const t = transfers.find((x) => x.id === id);
+  if (t?.status !== "paused" && t?.status !== "error") return;
+  t.attempt = 0;
+  requeue(t);
+}
+
+/** Runs a failed transfer now instead of waiting for its automatic retry */
+export const retryNow = (id: string): void => resumeTransfer(id);
+
+/** Runs a failed, paused or cancelled transfer again from zero (its partial file is overwritten) */
+export function restartTransfer(id: string): void {
+  const t = transfers.find((x) => x.id === id);
+  if (t?.status !== "paused" && t?.status !== "error" && t?.status !== "cancelled") return;
+  t.attempt = 0;
+  markBatch();
+  autoPaused.delete(t.id);
+  cancelRetry(t);
+  Object.assign(t, { status: "queued", error: null, resume: false, done: 0, resumedDone: 0 });
+  pump();
+}
+
+/** Path below a transfer root; rel uses "/" separators, turned into backslashes under a Windows local root */
+const below = (root: string, rel: string): string => joinPath(root, isWinPath(root) ? rel.replaceAll("/", "\\") : rel);
+
+/** Whether a failed folder entry may be transferred again (an unsafe name would overwrite the sibling it collides with) */
+const retryable = (i: FailedItem): boolean => classify(i.error).kind !== "unsafeName";
+
+/**
+ * Queues the failed entries of a partial folder transfer (all, or only rels) as single-file transfers. They leave the
+ * parent's failure list; a parent with no failure left is removed (one with failures beyond the listed items stays).
+ */
+export function retryFailedItems(id: string, rels?: string[]): void {
+  const t = transfers.find((x) => x.id === id);
+  if (t?.status !== "error" || !t.error) return;
+  const items = failedItems(t.error);
+  const picked = items.filter((i) => retryable(i) && (!rels || rels.includes(i.rel)));
+  if (!picked.length) return;
+  const onDone = onFinish.get(t.id);
+  for (const { rel } of picked) {
+    const { connId, dstConnId, direction, ftp, policy } = t;
+    enqueue({ connId, dstConnId, direction, ftp, policy, from: below(t.from, rel), to: below(t.to, rel), name: rel }, onDone);
+  }
+  const left = items.filter((i) => !picked.includes(i));
+  const [key, json] = t.error.split(/\|(.*)/s);
+  const params = JSON.parse(json) as Record<string, unknown>;
+  // count also covers entries beyond the backend's item cap and ones failedItems dropped
+  const count = Math.max(left.length, Number(params.count) - picked.length || 0);
+  if (!count) {
+    removeTransfers([t.id]);
+    return;
+  }
+  t.error = `${key}|${JSON.stringify({ ...params, ...skippedParams(count, left) })}`;
+}
+
+/** The backend's *.skipped params for the entries still failed (names: the first 3 base names) */
+const skippedParams = (count: number, left: FailedItem[]) => ({
+  count,
+  names: left.slice(0, 3).map((i) => i.rel.split("/").at(-1)).join(", "),
+  items: JSON.stringify(left),
+});
 
 export function pauseAll(connId: string): void {
   for (const t of transfers) if (usesConn(t, connId)) void pauseTransfer(t.id);
@@ -301,8 +454,13 @@ export function resumeAll(connId: string): void {
   for (const t of transfers) if (usesConn(t, connId) && t.status === "paused") resumeTransfer(t.id);
 }
 
+/** Retries a connection's failed jobs: only the failed entries of a partial folder job, the others resume */
 export function retryFailed(connId: string): void {
-  for (const t of transfers) if (usesConn(t, connId) && t.status === "error") resumeTransfer(t.id);
+  // A copy: retryFailedItems adds and removes jobs
+  for (const t of transfers.filter((x) => usesConn(x, connId) && x.status === "error")) {
+    if (failedItems(t.error).length) retryFailedItems(t.id);
+    else resumeTransfer(t.id);
+  }
 }
 
 /** Swaps a waiting transfer with the previous/next waiting one on the same connection (order = start order) */
@@ -321,18 +479,75 @@ const discard = (id: string): void => void api.transferDiscard(id).catch(() => {
 /** Stops a running transfer and deletes its partial file */
 const stop = (t: Transfer): Promise<void> => (t.ftp ? api.ftpTransferCancel(t.id) : api.transferCancel(t.id));
 
-export function clearFinished(connId: string): void {
+const CLEARED: Record<"done" | "failed" | "finished", TransferStatus[]> = {
+  done: ["done"],
+  failed: ["error"],
+  finished: ["done", "error", "cancelled"],
+};
+
+/** Removes the listed transfers that are not active (done, failed or cancelled) */
+export function removeTransfers(ids: string[]): void {
+  removeWhere((t) => ids.includes(t.id) && CLEARED.finished.includes(t.status));
+}
+
+/** Removes a connection's completed ("done"), failed ("failed") or all three kinds of ended ("finished") transfers */
+export function clearTransfers(connId: string, which: keyof typeof CLEARED): void {
+  removeWhere((t) => usesConn(t, connId) && CLEARED[which].includes(t.status));
+}
+
+export const clearFinished = (connId: string): void => clearTransfers(connId, "finished");
+
+function removeWhere(match: (t: Transfer) => boolean): void {
   for (let i = transfers.length - 1; i >= 0; i--) {
     const t = transfers[i];
-    if (usesConn(t, connId) && (t.status === "done" || t.status === "error" || t.status === "cancelled")) {
-      // A failed transfer's partial file was kept for retry; it is deleted once removed from the list
-      if (t.status === "error") discard(t.id);
-      onFinish.delete(t.id);
-      autoPaused.delete(t.id);
-      failedAt.delete(t.id);
-      transfers.splice(i, 1);
+    if (!match(t)) continue;
+    // A failed transfer's partial file was kept for retry; it is deleted once removed from the list
+    if (t.status === "error") {
+      discard(t.id);
+      // A failure waiting for its automatic retry was not logged yet
+      if (t.retryAt !== null) record(t);
     }
+    cancelRetry(t);
+    onFinish.delete(t.id);
+    autoPaused.delete(t.id);
+    failedAt.delete(t.id);
+    transfers.splice(i, 1);
   }
+}
+
+/**
+ * Queue totals of one connection (or all); rate = running speeds summed, eta in seconds for the unfinished bytes.
+ * pct/eta count running and queued jobs (also ones waiting for an automatic retry) with a known size, plus jobs done
+ * since the queue was last idle so a finished big job doesn't make pct jump back; paused jobs are left out.
+ */
+export function transferSummary(connId?: string) {
+  const s = { active: 0, queued: 0, paused: 0, failed: 0, partial: 0, done: 0, pct: 0, rate: 0, eta: null as number | null };
+  let done = 0;
+  let total = 0;
+  let busy = false;
+  for (const t of transfers) {
+    if (connId !== undefined && !usesConn(t, connId)) continue;
+    if (t.status === "running") s.active++;
+    else if (t.status === "queued") s.queued++;
+    else if (t.status === "paused") s.paused++;
+    else if (t.status === "done") s.done++;
+    else if (t.status === "error") {
+      // One waiting for its automatic retry counts as queued, not failed
+      if (t.retryAt !== null) s.queued++;
+      else if (classify(t.error ?? "").kind === "partial") s.partial++;
+      else s.failed++;
+    }
+    const active = t.status === "running" || t.status === "queued" || t.retryAt !== null;
+    busy ||= active;
+    if (t.total > 0 && (active || (t.status === "done" && (t.finishedAt ?? 0) >= batchStart))) {
+      done += t.done;
+      total += t.total;
+    }
+    if (t.status === "running") s.rate += t.rate;
+  }
+  s.pct = busy && total ? Math.min(100, (done / total) * 100) : 0;
+  s.eta = s.rate > 0 ? Math.max(0, total - done) / s.rate : null;
+  return s;
 }
 
 /** On a temporary disconnect, stops non-running transfers without removing them; they can resume after reconnecting. */
@@ -341,9 +556,11 @@ export function pauseConnTransfers(connId: string): void {
   const now = Date.now();
   for (const t of transfers) {
     if (!usesConn(t, connId)) continue;
-    if (t.status === "error" && now - (failedAt.get(t.id) ?? -Infinity) < CLOSE_GRACE_MS) {
-      // Failed by the same disconnect just before the close event arrived: resume it with the others
+    if (t.status === "error" && (t.retryAt !== null || now - (failedAt.get(t.id) ?? -Infinity) < CLOSE_GRACE_MS)) {
+      // Failed by the same disconnect just before the close event arrived, or waiting for an automatic retry:
+      // resume it with the others
       failedAt.delete(t.id);
+      cancelRetry(t);
       t.status = "paused";
       t.resume = true;
       t.error = null;
@@ -398,6 +615,9 @@ export function dropConnTransfers(connId: string): Promise<void> {
     onFinish.delete(t.id);
     autoPaused.delete(t.id);
     failedAt.delete(t.id);
+    // A failure waiting for its automatic retry was not logged yet
+    if (t.retryAt !== null) record(t);
+    cancelRetry(t);
     if (t.status === "running") {
       // Running ones leave the list too: no UI is left to clean up the closed connection's list; run() finishes with its own copy
       cancelRequested.add(t.id);

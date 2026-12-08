@@ -2,6 +2,28 @@
 
 All notable changes to XAXA Terminal are documented in this file.
 
+## [0.9.8]
+
+Transfer clarity release: failed uploads and downloads say what went wrong and what to do, the transfer panel shows queue state at a glance, and FTP folder uploads no longer stop at the first refused file. No change to integrity checks or the vault.
+
+- **Readable errors (FTP, SFTP, local disk)**:
+  - FTP replies are named instead of shown raw: 553 "server refused to create this file (no write permission or name not allowed)", 550 permission denied or not found, 552 quota, 452 server disk full, 450 file busy, 421 server closed the connection, 530 not logged in, 554 cannot resume. The server's own reply is kept next to the explanation. This applies everywhere errors appear (transfers, delete, rename, new folder, permissions).
+  - SFTP servers reporting a full disk, quota or read-only file system get their own messages; a full local disk and (Windows) a file locked by another program are named too.
+- **Transfer panel**:
+  - Filters: All / Active / Queued / Failed / Completed with counts; the header shows overall progress, live speed and time left, and a failed count.
+  - A folder transfer where only some files failed is shown as partial ("4,267/4,273 · 6 failed") with the reasons grouped ("Permission denied ×4 · Quota exceeded ×2") instead of a red error.
+  - Expanding a row shows the explanation, the server reply, the failed files and actions: retry only these files, retry from zero, show in folder, copy details for support.
+  - Busy-server, temporary server errors and dropped connections retry automatically (2 s, 8 s, 30 s) with a countdown; permanent errors never do. Rows waiting for a reconnect say so.
+  - Right-click menu, multi-select (Ctrl/Shift), keyboard navigation (arrows, Enter, Delete, R), remove single finished or failed transfers, clear completed / failed / all finished.
+  - The transfer log can be filtered to errors or skipped items, searched and copied.
+  - Several failures at once produce one notification instead of a toast each; failures also notify the system when the window is in the background.
+  - Server-to-server copies show in both connections' panels.
+- **FTP folder uploads** skip files the server refuses (550/553/450) and continue with the rest, then list what was skipped and why. A full disk, quota or session error still stops the upload, and a file that existed on the server before the upload is never deleted.
+- **Conflict dialog**: marks the newer and larger side and shows how many conflicts remain for "apply to all"; files skipped by the rule are counted on the transfer.
+- **Status bar** shows a transfer summary (active count, progress, failures); the command palette can retry failed and clear finished transfers.
+- **File manager**: fixed names shrinking to a few letters in a narrow pane with more than 200 entries (for example after showing hidden files).
+- **Windows**: the first two minutes of startup are written to `%LOCALAPPDATA%\com.xaxa.terminal\logs\startup.log` (local only) to diagnose the white window some users still see after an update.
+
 ## [0.9.7]
 
 Adaptive networking release: transfers and connections adjust to the server and the link instead of fixed guesses, plus Windows fixes for startup and drag-out. No change to integrity checks or the vault.

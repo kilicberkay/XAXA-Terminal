@@ -12,5 +12,10 @@
   "status.switchDark": "Koyu temaya geç",
   "status.lightTheme": "Açık tema",
   "status.darkTheme": "Koyu tema",
-  "status.settings": "Ayarlar"
+  "status.settings": "Ayarlar",
+  "status.transfers": "Aktarımlar",
+  "status.transfersActive": "Devam eden: {count}",
+  "status.transfersDone": "{pct} tamamlandı",
+  "status.transfersLeft": "{time} kaldı",
+  "status.transfersFailed": "Başarısız veya eksik: {count}"
 }

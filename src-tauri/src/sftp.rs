@@ -428,14 +428,41 @@ pub(crate) fn sftp_err(e: SftpError) -> String {
             StatusCode::NoSuchFile => "err.fs.notFound".into(),
             StatusCode::PermissionDenied => "err.fs.denied".into(),
             _ if s.error_message.is_empty() => crate::err!("err.sftp.error", error = s.status_code),
-            _ => crate::err!("err.sftp.error", error = s.error_message),
+            _ => sftp_reply_err(&s.error_message),
         },
         _ => crate::err!("err.sftp.error", error = e),
     }
 }
 
+/// A server message that names a common cause (full disk, quota, read-only file system) gets its own key.
+fn sftp_reply_err(reply: &str) -> String {
+    let text = reply.to_ascii_lowercase();
+    let says = |words: &[&str]| words.iter().any(|w| text.contains(w));
+    if says(&["no space", "disk full", "enospc"]) {
+        crate::err!("err.sftp.noSpace", reply = reply)
+    } else if says(&["quota"]) {
+        crate::err!("err.sftp.quota", reply = reply)
+    } else if says(&["read-only", "read only", "erofs"]) {
+        crate::err!("err.sftp.readOnly", reply = reply)
+    } else {
+        crate::err!("err.sftp.error", error = reply)
+    }
+}
+
+/// Local file errors; a full disk (ENOSPC, Windows 112/39) and a file locked by another program (Windows sharing/lock
+/// violation 32/33) get their own keys.
 pub(crate) fn io_err(e: std::io::Error) -> String {
-    crate::err!("err.fs.error", error = e)
+    let os = e.raw_os_error();
+    if e.kind() == std::io::ErrorKind::StorageFull
+        || (cfg!(unix) && os == Some(28))
+        || (cfg!(windows) && matches!(os, Some(112 | 39)))
+    {
+        crate::err!("err.fs.diskFull", error = e)
+    } else if cfg!(windows) && matches!(os, Some(32 | 33)) {
+        crate::err!("err.fs.locked", error = e)
+    } else {
+        crate::err!("err.fs.error", error = e)
+    }
 }
 
 fn join(dir: &str, name: &str) -> String {
@@ -532,25 +559,59 @@ fn entry_io_err(e: std::io::Error) -> String {
     }
 }
 
-/// Ends a folder transfer: entries that were skipped are reported (count and the first names), never dropped silently.
-fn skipped_result(skipped: &[String]) -> CmdResult<()> {
+/// Most skipped entries listed with their reason in a folder transfer's result (`count` stays the real total).
+const MAX_SKIPPED_ITEMS: usize = 500;
+
+/// The error of a folder transfer that skipped entries (`err.sftp.skipped`, `err.ftp.skipped`): `count`, the first
+/// three `names` and `items`, a JSON array of `{rel, error}` with the path relative to the longest matching `roots`
+/// entry (the transfer's source or target folder) and the raw error of that entry.
+pub(crate) fn skipped_err(key: &str, skipped: &[(String, String)], roots: &[&str]) -> String {
+    let rel = |p: &str| {
+        // The longest root wins: one root may be a prefix of the other ("/" or /data → /data/backup/data).
+        // shortcut: a path under the shorter root that also lies under the longer one is cut at the longer one;
+        // store the side with each skipped path if that ever matters.
+        let rel = roots
+            .iter()
+            .filter_map(|r| {
+                p.strip_prefix(r.trim_end_matches(['/', '\\']))?
+                    .strip_prefix(['/', '\\'])
+            })
+            .min_by_key(|rel| rel.len())
+            .unwrap_or(p);
+        if cfg!(windows) {
+            rel.replace('\\', "/")
+        } else {
+            rel.to_string()
+        }
+    };
+    let rels: Vec<String> = skipped.iter().map(|(p, _)| rel(p)).collect();
+    let names: Vec<&str> = rels
+        .iter()
+        .take(3)
+        .map(|r| r.rsplit('/').next().unwrap_or(r))
+        .collect();
+    let items: Vec<serde_json::Value> = rels
+        .iter()
+        .zip(skipped)
+        .take(MAX_SKIPPED_ITEMS)
+        .map(|(rel, (_, error))| serde_json::json!({ "rel": rel, "error": error }))
+        .collect();
+    crate::types::tr_err(
+        key,
+        &[
+            ("count", &skipped.len()),
+            ("names", &names.join(", ")),
+            ("items", &serde_json::Value::Array(items)),
+        ],
+    )
+}
+
+/// Ends a folder transfer: entries that were skipped are reported (see `skipped_err`), never dropped silently.
+fn skipped_result(skipped: &[(String, String)], roots: &[&str]) -> CmdResult<()> {
     if skipped.is_empty() {
         return Ok(());
     }
-    let names: Vec<_> = skipped
-        .iter()
-        .take(3)
-        .map(|p| {
-            Path::new(p)
-                .file_name()
-                .map_or(p.into(), |n| n.to_string_lossy())
-        })
-        .collect();
-    Err(crate::err!(
-        "err.sftp.skipped",
-        count = skipped.len(),
-        names = names.join(", ")
-    ))
+    Err(skipped_err("err.sftp.skipped", skipped, roots))
 }
 
 /// Creates the remote folders of a plan, parents first. A subfolder that cannot be created (no access) is skipped
@@ -568,8 +629,8 @@ async fn create_remote_dirs<S>(s: &SftpSession, plan: &mut Plan<S, String>) -> C
                 if i == 0 || !skippable(&e) {
                     return Err(e);
                 }
-                plan.skipped.push(d.clone());
                 failed.push(format!("{d}/"));
+                plan.skipped.push((d.clone(), e));
             }
         }
     }
@@ -1832,12 +1893,12 @@ async fn finish_part<W: AsyncWrite + Unpin>(dst: &mut W, part_valid: &mut bool) 
     })
 }
 
-/// Transfer plan: folders to create, (source, target, size) files and the paths of skipped entries.
+/// Transfer plan: folders to create, (source, target, size) files and the (path, error) of skipped entries.
 #[derive(Default)]
 struct Plan<S, D> {
     dirs: Vec<D>,
     files: Vec<(S, D, u64)>,
-    skipped: Vec<String>,
+    skipped: Vec<(String, String)>,
 }
 
 impl<S, D> Plan<S, D> {
@@ -1930,7 +1991,7 @@ pub async fn sftp_download(
                     // A subfolder that cannot be listed is skipped (and not created locally); the selected folder aborts.
                     let entries = match entries.map_err(|e| session_err(st, conn, &s, e)) {
                         Err(e) if rdir != remote_path && skippable(&e) => {
-                            plan.skipped.push(rdir);
+                            plan.skipped.push((rdir, e));
                             continue;
                         }
                         entries => entries?,
@@ -1951,7 +2012,7 @@ pub async fn sftp_download(
                             || (cfg!(any(target_os = "windows", target_os = "macos"))
                                 && !seen_lower.insert(name.to_lowercase()))
                         {
-                            plan.skipped.push(rp);
+                            plan.skipped.push((rp, crate::err!("err.fs.unsafeName", name = name)));
                             continue;
                         }
                         let lp = ldir.join(&name);
@@ -1971,7 +2032,7 @@ pub async fn sftp_download(
                 }).collect()).await?;
                 for (rp, lp, attrs, ft) in typed {
                     match ft.map_err(sftp_err) {
-                        Err(e) if skippable(&e) => plan.skipped.push(rp),
+                        Err(e) if skippable(&e) => plan.skipped.push((rp, e)),
                         Err(e) => return Err(e),
                         Ok(FileType::Dir) => level.push((rp, lp)),
                         Ok(FileType::File) => files.push((rp, lp, attrs)),
@@ -2010,7 +2071,7 @@ pub async fn sftp_download(
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                     match tokio::fs::create_dir_all(d).await.map_err(entry_io_err) {
                         Err(e) if *d != local && skippable(&e) => {
-                            plan.skipped.push(d.display().to_string());
+                            plan.skipped.push((d.display().to_string(), e));
                             failed.push(d);
                         }
                         r => r?,
@@ -2019,7 +2080,7 @@ pub async fn sftp_download(
                 // An unsearchable parent (no execute permission) is skipped like a folder that can't be created
                 Err(e) => match entry_io_err(e) {
                     e if *d != local && skippable(&e) => {
-                        plan.skipped.push(d.display().to_string());
+                        plan.skipped.push((d.display().to_string(), e));
                         failed.push(d);
                     }
                     e => return Err(e),
@@ -2142,7 +2203,7 @@ pub async fn sftp_download(
             while let Some(res) = set.join_next_with_id().await {
                 match res {
                     Ok((_, Ok(()))) => {}
-                    Ok((task, Err(e))) if skippable(&e) => plan.skipped.extend(names.remove(&task)),
+                    Ok((task, Err(e))) if skippable(&e) => plan.skipped.extend(names.remove(&task).map(|n| (n, e))),
                     Ok((_, Err(e))) => {
                         if first_err.is_none() {
                             first_err = Some(e);
@@ -2313,7 +2374,7 @@ pub async fn sftp_download(
                     }
                 }
                 if skip {
-                    plan.skipped.push(rp.clone());
+                    plan.skipped.push((rp.clone(), e));
                     continue;
                 }
                 return Err(e);
@@ -2325,7 +2386,7 @@ pub async fn sftp_download(
             cleanup_part(&ssh, st, stale, None).await;
         }
         prog.emit(plan.files.last().map_or("", |f| f.0.as_str()));
-        skipped_result(&plan.skipped)
+        skipped_result(&plan.skipped, &[&remote_path, &local.display().to_string()])
     })
     .await;
     evict_if_dead(st, conn, &r).await;
@@ -2390,7 +2451,7 @@ pub async fn sftp_upload(
                 // A subfolder that cannot be read on either side is skipped; the selected folder aborts.
                 let (existing, mut rd) = match read {
                     Err(e) if ldir != local && skippable(&e) => {
-                        plan.skipped.push(ldir.display().to_string());
+                        plan.skipped.push((ldir.display().to_string(), e));
                         continue;
                     }
                     read => read?,
@@ -2403,13 +2464,13 @@ pub async fn sftp_upload(
                     }
                     // A non-UTF-8 name, or an entry that vanished meanwhile, skips only that entry.
                     let Ok(name) = e.file_name().into_string() else {
-                        plan.skipped.push(e.path().display().to_string());
+                        plan.skipped.push((e.path().display().to_string(), "err.fs.notUtf8".into()));
                         continue;
                     };
                     // file_type does not follow symlinks; links are skipped.
                     let ft = match e.file_type().await.map_err(entry_io_err) {
                         Err(err) if skippable(&err) => {
-                            plan.skipped.push(e.path().display().to_string());
+                            plan.skipped.push((e.path().display().to_string(), err));
                             continue;
                         }
                         ft => ft?,
@@ -2419,7 +2480,7 @@ pub async fn sftp_upload(
                     } else if ft.is_file() {
                         let m = match e.metadata().await.map_err(entry_io_err) {
                             Err(err) if skippable(&err) => {
-                                plan.skipped.push(e.path().display().to_string());
+                                plan.skipped.push((e.path().display().to_string(), err));
                                 continue;
                             }
                             m => m?,
@@ -2484,7 +2545,7 @@ pub async fn sftp_upload(
             // A file of a folder that cannot be read here or checked at the target is skipped.
             let (target, mut meta, mut src) = match opened {
                 Err(e) if folder && skippable(&e) => {
-                    plan.skipped.push(lp.display().to_string());
+                    plan.skipped.push((lp.display().to_string(), e));
                     continue;
                 }
                 opened => opened?,
@@ -2535,11 +2596,14 @@ pub async fn sftp_upload(
             }
             let r = upload_file(&s, &target, meta, &mut src, *size, local_mtime, kept_mtime, resume, &mut prog, &current, &mut kept).await;
             // A file of a folder that cannot be written at the target is skipped; its part is of no use.
-            if folder && r.as_ref().is_err_and(|e| skippable(e)) {
+            if folder
+                && let Err(e) = &r
+                && skippable(e)
+            {
                 if let Some(path) = kept {
                     let _ = s.remove_file(path.as_str()).await;
                 }
-                plan.skipped.push(lp.display().to_string());
+                plan.skipped.push((lp.display().to_string(), e.clone()));
                 continue;
             }
             if let Some(path) = kept {
@@ -2566,7 +2630,7 @@ pub async fn sftp_upload(
             cleanup_part(&ssh, st, stale, None).await;
         }
         prog.emit(plan.files.last().map_or("", |f| f.1.as_str()));
-        skipped_result(&plan.skipped)
+        skipped_result(&plan.skipped, &[&local.display().to_string(), &remote_path])
     })
     .await;
     evict_if_dead(st, conn, &r).await;
@@ -2623,7 +2687,7 @@ async fn put_small_files(
     prog: &mut Progress<'_>,
     files: Vec<(SmallSrc, String, u64)>,
     resume: bool,
-    skipped: &mut Vec<String>,
+    skipped: &mut Vec<(String, String)>,
 ) -> CmdResult<()> {
     let done = Arc::new(AtomicU64::new(prog.done));
     let last = Arc::new(Mutex::new(prog.last));
@@ -2731,7 +2795,9 @@ async fn put_small_files(
     while let Some(res) = set.join_next_with_id().await {
         match res {
             Ok((_, Ok(()))) => {}
-            Ok((task, Err(e))) if skippable(&e) => skipped.extend(names.remove(&task)),
+            Ok((task, Err(e))) if skippable(&e) => {
+                skipped.extend(names.remove(&task).map(|n| (n, e)))
+            }
             Ok((_, Err(e))) => {
                 if first_err.is_none() {
                     first_err = Some(e);
@@ -2791,7 +2857,7 @@ async fn plan_remote_copy(
             // A subfolder that cannot be listed is skipped (and not created); the selected folder aborts.
             let entries = match entries.map_err(sftp_err) {
                 Err(e) if sr != src_root && skippable(&e) => {
-                    plan.skipped.push(sr);
+                    plan.skipped.push((sr, e));
                     continue;
                 }
                 entries => entries?,
@@ -2805,7 +2871,8 @@ async fn plan_remote_copy(
                 let name = e.file_name();
                 let sp = join(&sr, &name);
                 if name.contains('\u{fffd}') || !safe_name(&name) {
-                    plan.skipped.push(sp);
+                    plan.skipped
+                        .push((sp, crate::err!("err.fs.unsafeName", name = name)));
                     continue;
                 }
                 let dp = join(&dr, &name);
@@ -2830,7 +2897,7 @@ async fn plan_remote_copy(
         .await?;
         for (sp, dp, size, ft) in typed {
             match ft.map_err(sftp_err) {
-                Err(e) if skippable(&e) => plan.skipped.push(sp),
+                Err(e) if skippable(&e) => plan.skipped.push((sp, e)),
                 Err(e) => return Err(e),
                 Ok(FileType::Dir) => level.push((sp, dp)),
                 Ok(FileType::File) => plan.files.push((sp, dp, size)),
@@ -2923,7 +2990,7 @@ pub async fn sftp_remote_copy(
             // A file of a folder that cannot be read at the source or checked at the target is skipped.
             let (target, mut meta, mut src_file) = match opened {
                 Err(e) if folder && skippable(&e) => {
-                    plan.skipped.push(sp.clone());
+                    plan.skipped.push((sp.clone(), e));
                     continue;
                 }
                 opened => opened?,
@@ -2965,11 +3032,14 @@ pub async fn sftp_remote_copy(
             }
             let r = upload_file(&dst_s, &target, meta, &mut src_file, *size, src_mtime, kept_mtime, resume, &mut prog, sp, &mut kept).await;
             // A file of a folder that cannot be written at the target is skipped; its part is of no use.
-            if folder && r.as_ref().is_err_and(|e| skippable(e)) {
+            if folder
+                && let Err(e) = &r
+                && skippable(e)
+            {
                 if let Some(path) = kept {
                     let _ = dst_s.remove_file(path.as_str()).await;
                 }
-                plan.skipped.push(sp.clone());
+                plan.skipped.push((sp.clone(), e.clone()));
                 continue;
             }
             if let Some(path) = kept {
@@ -2996,7 +3066,7 @@ pub async fn sftp_remote_copy(
             cleanup_part(&ssh, st, stale, None).await;
         }
         prog.emit(plan.files.last().map_or("", |f| f.1.as_str()));
-        skipped_result(&plan.skipped)
+        skipped_result(&plan.skipped, &[&src_path, &dst_path])
     })
     .await;
     evict_if_dead(st, &src_conn_id, &r).await;
@@ -3780,19 +3850,115 @@ mod tests {
         assert!(!skippable(CANCELLED));
         assert!(!skippable(PAUSED));
 
-        assert_eq!(skipped_result(&[]), Ok(()));
-        let err = skipped_result(&[
-            "/srv/a/denied".into(),
-            "/home/alice/up/b\u{fffd}.txt".into(),
-            "sub".into(),
-            "/srv/a/x/y".into(),
-        ])
-        .unwrap_err();
+        assert_eq!(skipped_result(&[], &["/srv/a"]), Ok(()));
+        let local = if cfg!(windows) {
+            r"C:\Users\alice\up"
+        } else {
+            "/home/alice/up"
+        };
+        let in_local = if cfg!(windows) {
+            "C:\\Users\\alice\\up\\x\\b\u{fffd}.txt"
+        } else {
+            "/home/alice/up/x/b\u{fffd}.txt"
+        };
+        let skipped: Vec<(String, String)> = [
+            ("/srv/a/denied", "err.fs.denied"),
+            (in_local, "err.fs.notUtf8"),
+            ("/elsewhere/sub", "err.fs.notFound"),
+            ("/srv/a/x/y", "err.fs.denied"),
+        ]
+        .map(|(p, e)| (p.into(), e.into()))
+        .into();
+        let err = skipped_result(&skipped, &["/srv/a/", local]).unwrap_err();
         let (key, params) = err.split_once('|').unwrap();
         assert_eq!(key, "err.sftp.skipped");
         let params: serde_json::Value = serde_json::from_str(params).unwrap();
         assert_eq!(params["count"], "4");
         assert_eq!(params["names"], "denied, b\u{fffd}.txt, sub");
+        // Paths relative to the source or target folder, `/`-separated; one outside both stays whole.
+        let items: serde_json::Value =
+            serde_json::from_str(params["items"].as_str().unwrap()).unwrap();
+        assert_eq!(
+            items,
+            serde_json::json!([
+                { "rel": "denied", "error": "err.fs.denied" },
+                { "rel": "x/b\u{fffd}.txt", "error": "err.fs.notUtf8" },
+                { "rel": "/elsewhere/sub", "error": "err.fs.notFound" },
+                { "rel": "x/y", "error": "err.fs.denied" },
+            ])
+        );
+        // A root that is a prefix of the other ("/" or /data → /data/backup/data): the longer one gives `rel`.
+        let rels = |roots: &[&str], paths: &[&str]| {
+            let skipped: Vec<(String, String)> = paths
+                .iter()
+                .map(|p| (p.to_string(), "err.fs.denied".into()))
+                .collect();
+            let err = skipped_err("err.sftp.skipped", &skipped, roots);
+            let params: serde_json::Value =
+                serde_json::from_str(err.split_once('|').unwrap().1).unwrap();
+            let items: Vec<serde_json::Value> =
+                serde_json::from_str(params["items"].as_str().unwrap()).unwrap();
+            items
+                .iter()
+                .map(|i| i["rel"].as_str().unwrap().to_string())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            rels(
+                &["/data", "/data/backup/data"],
+                &["/data/backup/data/x", "/data/y"]
+            ),
+            ["x", "y"]
+        );
+        assert_eq!(
+            rels(&["/", "/home/alice/dl"], &["/home/alice/dl/a", "/b/c"]),
+            ["a", "b/c"]
+        );
+    }
+
+    #[test]
+    fn server_and_disk_errors_name_the_cause() {
+        use russh_sftp::protocol::Status;
+        let status = |status_code, msg: &str| {
+            sftp_err(SftpError::Status(Status {
+                id: 0,
+                status_code,
+                error_message: msg.into(),
+                language_tag: String::new(),
+            }))
+        };
+        // The keys a folder transfer skips on stay exactly as they were.
+        assert_eq!(
+            status(StatusCode::PermissionDenied, "denied"),
+            "err.fs.denied"
+        );
+        assert_eq!(status(StatusCode::NoSuchFile, "gone"), "err.fs.notFound");
+        for (msg, key) in [
+            ("No space left on device", "err.sftp.noSpace"),
+            ("write failed: ENOSPC", "err.sftp.noSpace"),
+            ("Disk full", "err.sftp.noSpace"),
+            ("Disk quota exceeded", "err.sftp.quota"),
+            ("Read-only file system", "err.sftp.readOnly"),
+            ("EROFS", "err.sftp.readOnly"),
+        ] {
+            let e = status(StatusCode::Failure, msg);
+            assert_eq!(e, crate::types::tr_err(key, &[("reply", &msg)]));
+            assert!(!skippable(&e), "{e}");
+        }
+        assert!(status(StatusCode::Failure, "Failure").starts_with("err.sftp.error|"));
+        assert!(status(StatusCode::Failure, "").starts_with("err.sftp.error|"));
+
+        use std::io::{Error, ErrorKind};
+        assert!(io_err(Error::from(ErrorKind::StorageFull)).starts_with("err.fs.diskFull|"));
+        let full = if cfg!(windows) { 112 } else { 28 };
+        assert!(io_err(Error::from_raw_os_error(full)).starts_with("err.fs.diskFull|"));
+        assert_eq!(
+            io_err(Error::from_raw_os_error(32)).starts_with("err.fs.locked|"),
+            cfg!(windows)
+        );
+        assert!(io_err(Error::from(ErrorKind::Other)).starts_with("err.fs.error|"));
+        // A full disk still aborts a folder transfer.
+        assert!(!skippable(&entry_io_err(Error::from_raw_os_error(full))));
     }
 
     #[test]

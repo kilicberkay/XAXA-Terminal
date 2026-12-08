@@ -295,7 +295,7 @@ fn test_tls(dir: &Path) -> Option<TlsAcceptor> {
 }
 
 /// Once per process: a windowless Tauri app with the FTP and SFTP state (parts are not persisted).
-fn app() -> &'static AppHandle {
+pub(super) fn app() -> &'static AppHandle {
     static APP: OnceLock<AppHandle> = OnceLock::new();
     APP.get_or_init(|| {
         let (tx, rx) = std::sync::mpsc::channel();
