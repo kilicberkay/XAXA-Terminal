@@ -425,7 +425,7 @@
   }
 
   async function prepareDesktop(entries: FileEntry[], signal?: AbortSignal) {
-    if (isFtp || !entries.length) return;
+    if (!entries.length) return;
     if (signal && stagedId && stagedEntries === entries && (preparingDesktop || (desktopBatch?.id === stagedId && !failedDesktop))) {
       followDesktopGesture(stagedId, signal);
       return;
@@ -443,7 +443,7 @@
         id,
         items: entries.map((source) => {
           const { path, name } = source;
-          return { source, transfer: enqueue({ connId, direction: "download", from: path, to: joinPath(dir, name), name }) };
+          return { source, transfer: enqueue({ connId, direction: "download", from: path, to: joinPath(dir, name), name, ...(isFtp && { ftp: true }) }) };
         }),
       };
     } catch (e) {
@@ -553,7 +553,8 @@
 
 <svelte:window onkeydown={onFindKey} />
 
-<div class="flex h-full min-h-0 flex-col bg-page" bind:this={root}>
+<!-- Busy cursor while a held drag waits for the download: releasing now would not drop anything -->
+<div class="flex h-full min-h-0 flex-col bg-page {desktopGesture ? '**:cursor-progress' : ''}" bind:this={root}>
   <div class="flex shrink-0 flex-wrap items-center gap-1 border-b border-line bg-surface p-1">
     {#if layout === "dual"}
       <button type="button" class="btn btn-xs" aria-pressed={comparing} onclick={() => (comparing = !comparing)}>
@@ -664,8 +665,8 @@
         compact={layout !== "dual"}
         ontransfer={download}
         onupload={pickUpload}
-        ondesktop={isFtp ? undefined : prepareDesktop}
-        ondesktopdrag={isFtp ? undefined : prepareDesktop}
+        ondesktop={prepareDesktop}
+        ondesktopdrag={prepareDesktop}
         ondropfrom={layout === "dual" ? onDropFrom : undefined}
         onentries={layout === "dual" ? (entries) => (remoteEntries = entries) : undefined}
         onnavigate={layout === "dual" ? (path) => mirror("remote", path) : undefined}

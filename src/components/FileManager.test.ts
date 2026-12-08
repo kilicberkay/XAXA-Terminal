@@ -979,6 +979,27 @@ describe("FileManager: FTP", () => {
     ]);
   });
 
+  it("dragging a file to the window edge downloads it via ftp_download, then starts the desktop drag", async () => {
+    let finish!: () => void;
+    const { ipc, container } = await ftpSetup({
+      sftp_drag_prepare: () => "/tmp/cache",
+      ftp_download: () => new Promise<void>((resolve) => { finish = resolve; }),
+      sftp_drag_start: () => undefined,
+    });
+    const mouse = { pointerId: 1, pointerType: "mouse", button: 0, buttons: 1 };
+    await fireEvent.pointerDown(rowIn("Remote", "b.txt"), { ...mouse, clientX: 120, clientY: 90 });
+    await fireEvent.pointerMove(document.body, { ...mouse, clientX: innerWidth - 10, clientY: 90 });
+    await flush();
+    const [batch] = ipc.argsOf("sftp_drag_prepare");
+    expect(ipc.argsOf("ftp_download")).toMatchObject([{ localPath: "/tmp/cache/b.txt", remotePath: "/srv/b.txt", policy: "overwrite" }]);
+    expect(ipc.called("sftp_download")).toBe(false);
+    expect(container.querySelector(".\\*\\*\\:cursor-progress")).toBeTruthy();
+    finish();
+    await flush();
+    expect(ipc.argsOf("sftp_drag_start")).toEqual([batch]);
+    expect(container.querySelector(".\\*\\*\\:cursor-progress")).toBeNull();
+  });
+
   it("the permissions menu opens for Unix listings and calls ftp_chmod", async () => {
     remote["/srv"] = [{ ...ent("/srv/b.txt"), perms: 0o644 }, ent("/srv/d.txt")];
     const { ipc } = await ftpSetup({ ftp_chmod: () => undefined });
