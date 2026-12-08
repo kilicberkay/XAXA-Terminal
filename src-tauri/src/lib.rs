@@ -6,6 +6,7 @@ mod ftp;
 mod importers;
 mod keygen;
 mod local;
+mod net;
 mod profiles;
 mod secrets;
 mod serial;

@@ -571,7 +571,7 @@ impl client::Handler for Client {
                 }
                 conn = tokio::time::timeout(
                     Duration::from_secs(15),
-                    tokio::net::TcpStream::connect((dest_host.as_str(), dest_port)),
+                    crate::net::connect(&dest_host, dest_port),
                 ) => conn,
             };
             match conn {
@@ -873,14 +873,14 @@ async fn connect_tcp(
 ) -> Result<TcpStream, String> {
     let fail = |e: std::io::Error| crate::err!("err.ssh.connect", error = e);
     let Some(proxy) = proxy else {
-        let stream = TcpStream::connect((host, port)).await.map_err(fail)?;
+        let stream = crate::net::connect(host, port).await.map_err(fail)?;
         let _ = stream.set_nodelay(true);
         return Ok(stream);
     };
     if !valid_host(&proxy.host) || proxy.port == 0 {
         return Err("err.ssh.invalidHost".into());
     }
-    let mut stream = TcpStream::connect((proxy.host.as_str(), proxy.port))
+    let mut stream = crate::net::connect(&proxy.host, proxy.port)
         .await
         .map_err(fail)?;
     let _ = stream.set_nodelay(true);
