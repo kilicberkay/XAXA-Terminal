@@ -1,6 +1,8 @@
 {
   "err.common.port": "端口必须介于 1 到 65535 之间",
   "err.drag.start": "无法开始拖动：{error}",
+  "err.drag.longPath": "路径过长，无法拖到 Windows（最多 259 个字符）：{path}",
+  "err.drag.target": "此放置目标无法接收远程文件。请将其放到文件资源管理器的文件夹或桌面上。",
   "err.editor.alreadyOpen": "此文件已在另一个编辑会话中打开。",
   "err.editor.cacheDir": "找不到缓存文件夹：{error}",
   "err.editor.conflict": "服务器上的文件已更改。本地草稿已保留。",
@@ -52,6 +54,7 @@
   "err.ftp.targetNotDir": "目标已存在且不是文件夹：{path}",
   "err.ftp.tls": "FTPS TLS 握手失败：{error}",
   "err.ftp.tlsUnsupported": "服务器不支持 TLS (FTPES)。请将会话协议改为 FTP 以不加密方式连接。",
+  "err.ftp.tooManyConnections": "FTP 服务器不再接受更多连接：{error}",
   "err.ftp.tooManyEntries": "文件夹中的项目过多（上限 {limit}）",
   "err.keygen.copyFailed": "无法安装公钥：{error}",
   "err.keygen.exists": "~/.ssh 中已存在同名密钥。",

@@ -1,6 +1,8 @@
 {
   "err.common.port": "Port must be between 1 and 65535",
   "err.drag.start": "Could not start dragging: {error}",
+  "err.drag.longPath": "Path too long for dragging to Windows (max. 259 characters): {path}",
+  "err.drag.target": "This drop target cannot receive remote files. Drop them on a File Explorer folder or the desktop.",
   "err.editor.alreadyOpen": "This file is open in another editing session.",
   "err.editor.cacheDir": "Cache folder not found: {error}",
   "err.editor.conflict": "The server file changed. Your local draft is still available.",
@@ -52,6 +54,7 @@
   "err.ftp.targetNotDir": "Target exists and is not a folder: {path}",
   "err.ftp.tls": "FTPS TLS handshake failed: {error}",
   "err.ftp.tlsUnsupported": "The server does not support TLS (FTPES). Change the session's protocol to FTP to connect without encryption.",
+  "err.ftp.tooManyConnections": "The FTP server is not accepting more connections: {error}",
   "err.ftp.tooManyEntries": "Folder has too many items (limit {limit})",
   "err.keygen.copyFailed": "Could not install the public key: {error}",
   "err.keygen.exists": "A key with this name already exists in ~/.ssh.",

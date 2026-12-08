@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearMocks } from "@tauri-apps/api/mocks";
 import { Channel } from "@tauri-apps/api/core";
-import { api, onExternalEdit, onForwardClosed, onFtpClosed, onSshClosed, onTermExit, onTransferProgress,
+import { api, onDragOutFetch, onExternalEdit, onForwardClosed, onFtpClosed, onSshClosed, onTermExit, onTransferProgress,
   onTransferScan, onVaultLocked, type ConnectRequest, type ForwardSpec, type FtpConnectRequest, type ProfileInput, type Snippet } from "./api";
 import { ipc } from "./test-utils";
 
@@ -122,6 +122,8 @@ const cases: Case[] = [
   ],
   ["sftpDragPrepare", ["batch", ["file"]], "sftp_drag_prepare", { id: "batch", names: ["file"] }],
   ["sftpDragStart", ["batch", ["file"]], "sftp_drag_start", { id: "batch", names: ["file"] }],
+  ["dragOutStart", ["batch", ["file"]], "drag_out_start", { id: "batch", names: ["file"] }],
+  ["dragOutDone", ["batch", true], "drag_out_done", { id: "batch", ok: true }],
   ["transferCancel", ["tr"], "transfer_cancel", { transferId: "tr" }],
   ["transferPause", ["tr"], "transfer_pause", { transferId: "tr" }],
   ["transferDiscard", ["tr"], "transfer_discard", { transferId: "tr" }],
@@ -149,6 +151,7 @@ const cases: Case[] = [
   ["ftpWriteText", ["f1", "/f.txt", "x"], "ftp_write_text", { connId: "f1", path: "/f.txt", content: "x" }],
   ["ftpDownload", ["f1", "/r", "/l", "tr"], "ftp_download", { connId: "f1", remotePath: "/r", localPath: "/l", transferId: "tr", policy: "overwrite", resume: false }],
   ["ftpDownload", ["f1", "/r", "/l", "tr", "newer", true], "ftp_download", { connId: "f1", remotePath: "/r", localPath: "/l", transferId: "tr", policy: "newer", resume: true }],
+  ["ftpDownload", ["f1", "/r", "/l", "tr", "skip", false, 4], "ftp_download", { connId: "f1", remotePath: "/r", localPath: "/l", transferId: "tr", policy: "skip", resume: false, parallel: 4 }],
   ["ftpUpload", ["f1", "/l", "/r", "tr"], "ftp_upload", { connId: "f1", localPath: "/l", remotePath: "/r", transferId: "tr", policy: "overwrite", resume: false }],
   ["ftpUpload", ["f1", "/l", "/r", "tr", "skip", true], "ftp_upload", { connId: "f1", localPath: "/l", remotePath: "/r", transferId: "tr", policy: "skip", resume: true }],
   ["ftpTransferCancel", ["tr"], "ftp_transfer_cancel", { transferId: "tr" }],
@@ -230,6 +233,7 @@ describe("events", () => {
     ["ftp-closed", onFtpClosed, { connId: "c1", reason: "err.sftp.timeout" }],
     ["transfer-progress", onTransferProgress, { transferId: "x", done: 1, total: 2, current: "/a" }],
     ["transfer-scan", onTransferScan, { transferId: "x", files: 3 }],
+    ["drag-out-fetch", onDragOutFetch, "batch"],
     ["forward-closed", onForwardClosed, { forwardId: "f1", error: null }],
     ["external-edit", onExternalEdit, { editId: "e", connId: "c", remotePath: "/a", status: "opened", message: null }],
   ] as const)("%s forwards only the payload; listening can be stopped", async (event, on, payload) => {

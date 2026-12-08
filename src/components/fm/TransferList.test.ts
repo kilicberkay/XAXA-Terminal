@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/svelte";
 import { emit } from "@tauri-apps/api/event";
 import { tick } from "svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { transfers, type Transfer } from "../../lib/transfers.svelte";
+import { enqueue, transfers, type Transfer } from "../../lib/transfers.svelte";
 import { clearMocks, expectAccessibleNames, mockApi } from "../test-utils";
 import TransferList from "./TransferList.svelte";
 
@@ -41,12 +41,12 @@ afterEach(() => {
 
 describe("TransferList", () => {
   it("shows the number of files found while scanning a folder", async () => {
-    mockApi();
-    add({ id: "k", name: "folder", status: "running" });
+    mockApi({ sftp_upload: () => new Promise(() => {}) });
+    const { id } = enqueue({ connId: "c1", direction: "upload", from: "/local/folder", to: "/remote/folder", name: "folder" });
     render(TransferList, { connId: "c1" });
     await new Promise((r) => setTimeout(r, 0));
     expect(screen.getByText("Transferring")).toBeTruthy();
-    await emit("transfer-scan", { transferId: "k", files: 42 });
+    await emit("transfer-scan", { transferId: id, files: 42 });
     await tick();
     expect(screen.getByText("Scanning… 42 files")).toBeTruthy();
   });
@@ -73,7 +73,7 @@ describe("TransferList", () => {
     // 4 MiB / 4 s = 1 MiB/s; 4 MiB left → 4s (numbers and units in en format)
     expect(screen.getByText("4.0 MiB / 8.0 MiB · 1.0 MiB/s · 4s")).toBeTruthy();
     expect(screen.getByText("Queued")).toBeTruthy();
-    expect(screen.getByText("Completed")).toBeTruthy();
+    expect(screen.getByText("Completed · 10 B")).toBeTruthy();
     expect(screen.getByText("Error")).toBeTruthy();
     expect(screen.getByText("permission denied")).toBeTruthy();
     expect(screen.getByText("Cancelled")).toBeTruthy();
@@ -91,6 +91,60 @@ describe("TransferList", () => {
       ["a progress", "25"],
       ["b progress", "0"],
     ]);
+  });
+
+  it("a finished folder transfer sums up files, size and duration", () => {
+    add({
+      id: "1",
+      name: "photos",
+      status: "done",
+      done: 340 * 1024 * 1024,
+      total: 340 * 1024 * 1024,
+      finishedAt: NOW + 41_000,
+      files: 12,
+      paths: ["/remote/photos/a.jpg"],
+    });
+    render(TransferList, { connId: "c1" });
+    expect(screen.getByText("Completed · 12 files · 340 MiB · 41s")).toBeTruthy();
+  });
+
+  it("a transfer opens its details: paths, status, duration, speed and the files of a folder", async () => {
+    add({
+      id: "1",
+      name: "photos",
+      direction: "download",
+      from: "/srv/photos",
+      to: "/home/u/photos",
+      status: "done",
+      done: 8 * 1024 * 1024,
+      total: 8 * 1024 * 1024,
+      finishedAt: NOW + 4000,
+      files: 3,
+      paths: ["/srv/photos/a.jpg", "/srv/photos/2024/b.jpg"],
+    });
+    render(TransferList, { connId: "c1" });
+    const row = screen.getByRole("button", { name: /^photos Completed/ });
+    expect(row.getAttribute("aria-haspopup")).toBe("dialog");
+    await fireEvent.click(row);
+    const dialog = screen.getByRole("dialog", { name: "photos" });
+    const text = dialog.textContent!;
+    for (const part of ["/srv/photos", "/home/u/photos", "Completed", "8.0 MiB", "4s", "2.0 MiB/s", "… and 1 more item"]) {
+      expect(text).toContain(part);
+    }
+    const files = screen.getByRole("list", { name: "Files" });
+    expect([...files.querySelectorAll("li")].slice(0, 2).map((li) => li.textContent)).toEqual(["a.jpg", "2024/b.jpg"]);
+    expectAccessibleNames(dialog);
+  });
+
+  it("a failed transfer's details show the error; a cancelled one has no duration", async () => {
+    add({ id: "1", name: "a.bin", status: "error", error: "permission denied", finishedAt: NOW + 1000 });
+    add({ id: "2", name: "b.bin", status: "cancelled", finishedAt: NOW + 1000 });
+    render(TransferList, { connId: "c1" });
+    await fireEvent.click(screen.getByRole("button", { name: /^a\.bin Error/ }));
+    expect(screen.getByRole("dialog", { name: "a.bin" }).textContent).toContain("permission denied");
+    await fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    await fireEvent.click(screen.getByRole("button", { name: /^b\.bin Cancelled/ }));
+    expect(screen.getByRole("dialog", { name: "b.bin" }).textContent).not.toContain("Duration");
   });
 
   it("a folder transfer shows the current file name", () => {

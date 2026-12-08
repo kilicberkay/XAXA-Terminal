@@ -1,0 +1,122 @@
+//! TCP connect with Happy Eyeballs (RFC 8305). `TcpStream::connect((host, port))` tries the resolved addresses one
+//! after another, so a host whose first address (usually IPv6) is silently dropped waits for the OS connect timeout
+//! and the working address is never reached. Here the address families alternate and the next attempt starts
+//! ATTEMPT_DELAY after the previous one (or as soon as it fails); the first connection wins.
+
+use std::collections::VecDeque;
+use std::io;
+use std::net::SocketAddr;
+use std::time::Duration;
+
+use tokio::net::TcpStream;
+use tokio::task::JoinSet;
+
+/// RFC 8305 recommends 250 ms: long enough for a healthy connect, short next to a lost SYN (1-3 s).
+const ATTEMPT_DELAY: Duration = Duration::from_millis(250);
+
+pub async fn connect(host: &str, port: u16) -> io::Result<TcpStream> {
+    let addrs = tokio::net::lookup_host((host, port)).await?.collect();
+    connect_addrs(interleave(addrs)).await
+}
+
+/// Alternates address families, starting with the resolver's first choice.
+fn interleave(addrs: Vec<SocketAddr>) -> Vec<SocketAddr> {
+    let Some(first_v6) = addrs.first().map(SocketAddr::is_ipv6) else {
+        return addrs;
+    };
+    let (mut first, mut other): (VecDeque<_>, VecDeque<_>) =
+        addrs.into_iter().partition(|a| a.is_ipv6() == first_v6);
+    let mut out = Vec::with_capacity(first.len() + other.len());
+    while !first.is_empty() || !other.is_empty() {
+        out.extend(first.pop_front());
+        out.extend(other.pop_front());
+    }
+    out
+}
+
+async fn connect_addrs(addrs: Vec<SocketAddr>) -> io::Result<TcpStream> {
+    let mut pending = addrs.into_iter().peekable();
+    // Dropping the set aborts the attempts that lost.
+    let mut attempts = JoinSet::new();
+    let mut last_err = None;
+    loop {
+        if let Some(addr) = pending.next() {
+            attempts.spawn(TcpStream::connect(addr));
+        }
+        if attempts.is_empty() {
+            return Err(last_err.unwrap_or_else(|| {
+                io::Error::new(io::ErrorKind::NotFound, "no address resolved")
+            }));
+        }
+        let more = pending.peek().is_some();
+        tokio::select! {
+            Some(result) = attempts.join_next() => match result {
+                Ok(Ok(stream)) => return Ok(stream),
+                Ok(Err(e)) => last_err = Some(e),
+                Err(e) => last_err = Some(io::Error::other(e)),
+            },
+            _ = tokio::time::sleep(ATTEMPT_DELAY), if more => {}
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn addr(s: &str) -> SocketAddr {
+        s.parse().unwrap()
+    }
+
+    #[test]
+    fn families_alternate_from_the_first_choice() {
+        let v6a = addr("[2001:db8::1]:22");
+        let v6b = addr("[2001:db8::2]:22");
+        let v4a = addr("192.0.2.1:22");
+        let v4b = addr("192.0.2.2:22");
+        assert_eq!(
+            interleave(vec![v6a, v6b, v4a, v4b]),
+            vec![v6a, v4a, v6b, v4b]
+        );
+        assert_eq!(interleave(vec![v4a, v6a, v6b]), vec![v4a, v6a, v6b]);
+        assert_eq!(interleave(vec![]), vec![]);
+    }
+
+    #[tokio::test]
+    async fn all_refused_returns_the_last_error() {
+        let closed = {
+            let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            l.local_addr().unwrap()
+        };
+        let e = connect_addrs(vec![closed, closed]).await.unwrap_err();
+        assert_eq!(e.kind(), io::ErrorKind::ConnectionRefused);
+        assert_eq!(
+            connect_addrs(vec![]).await.unwrap_err().kind(),
+            io::ErrorKind::NotFound
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn a_silent_first_address_does_not_block_the_next() {
+        use std::time::Instant;
+        // Linux drops SYNs to a listener whose accept queue is full, like a firewall dropping the first address.
+        let socket = tokio::net::TcpSocket::new_v4().unwrap();
+        socket.bind(addr("127.0.0.1:0")).unwrap();
+        let full = socket.listen(0).unwrap();
+        let silent = full.local_addr().unwrap();
+        let mut queued = Vec::new();
+        while let Ok(Ok(s)) =
+            tokio::time::timeout(Duration::from_millis(300), TcpStream::connect(silent)).await
+        {
+            queued.push(s);
+        }
+        let open = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let target = open.local_addr().unwrap();
+
+        let started = Instant::now();
+        let stream = connect_addrs(vec![silent, target]).await.unwrap();
+        assert_eq!(stream.peer_addr().unwrap(), target);
+        assert!(started.elapsed() < Duration::from_secs(1));
+    }
+}

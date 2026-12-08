@@ -1,8 +1,8 @@
-// SFTP/FTP transfer queue: at most settings.transferParallel transfers run at once (one per connection for FTP);
+// SFTP/FTP transfer queue: at most settings.transferParallel transfers run at once per connection;
 // progress comes from the transfer-progress event.
 import { untrack } from "svelte";
 import { caseInsensitiveLocal } from "../components/fm/util";
-import { api, onTransferProgress, type FtpConflict } from "./api";
+import { api, onTransferProgress, onTransferScan, type FtpConflict } from "./api";
 import { t as tr } from "./i18n.svelte";
 import { notifyTransfer } from "./notify";
 import { settings } from "./settings.svelte";
@@ -36,16 +36,28 @@ export interface Transfer {
   ftp?: boolean;
   /** Rule applied to existing files inside a folder transfer onto an existing folder */
   policy?: FtpConflict;
+  /** When the last run ended (done, error, cancelled) */
+  finishedAt?: number;
+  /** Folder transfer: files found so far while scanning, final once paths is set */
+  files?: number;
+  /** Folder transfer: the first planned remote paths (bounded by the backend) */
+  paths?: string[];
 }
 
 /** Rust ends a paused transfer with this error: not counted as a failure */
 const PAUSED = "err.transfer.paused";
 
 export const transfers = $state<Transfer[]>([]);
-export const transferLog = $state<(Pick<Transfer, "connId" | "direction" | "name" | "from" | "to" | "status" | "error"> & { at: number })[]>([]);
+export type TransferLogEntry = Pick<
+  Transfer,
+  "connId" | "direction" | "name" | "from" | "to" | "status" | "error" | "startedAt" | "finishedAt" | "done" | "resumedDone" | "total" | "files" | "paths"
+> & { at: number };
+export const transferLog = $state<TransferLogEntry[]>([]);
 
-function record({ connId, direction, name, from, to, status, error }: Transfer) {
-  transferLog.unshift({ connId, direction, name, from, to, status, error, at: Date.now() });
+function record(t: Transfer) {
+  t.finishedAt = Date.now();
+  const { connId, direction, name, from, to, status, error, startedAt, finishedAt, done, resumedDone, total, files, paths } = t;
+  transferLog.unshift({ connId, direction, name, from, to, status, error, startedAt, finishedAt, done, resumedDone, total, files, paths, at: finishedAt });
   // ponytail: keeps the last 200 results in memory. Limit: cleared when the app closes. Upgrade: when a persistent audit log is needed.
   if (transferLog.length > 200) transferLog.pop();
 }
@@ -98,15 +110,25 @@ $effect.root(() => {
   });
 });
 
+const runningTransfer = (id: string): Transfer | undefined => transfers.find((x) => x.id === id && x.status === "running");
+
 function listenProgress(): Promise<unknown> {
-  listening ??= onTransferProgress((p) => {
-    const t = transfers.find((x) => x.id === p.transferId);
-    if (!t || t.status !== "running") return;
-    if (startPending.delete(t.id)) t.resumedDone = p.done;
-    t.done = p.done;
-    t.total = p.total;
-    t.current = p.current;
-  }).catch((e) => {
+  listening ??= Promise.all([
+    onTransferProgress((p) => {
+      const t = runningTransfer(p.transferId);
+      if (!t) return;
+      if (startPending.delete(t.id)) t.resumedDone = p.done;
+      t.done = p.done;
+      t.total = p.total;
+      t.current = p.current;
+    }),
+    onTransferScan((e) => {
+      const t = runningTransfer(e.transferId);
+      if (!t) return;
+      t.files = e.files;
+      if (e.paths) t.paths = e.paths;
+    }),
+  ]).catch((e) => {
     listening = null;
     console.error("failed to listen for transfer-progress:", e);
   });
@@ -145,16 +167,22 @@ export function holdTransfers(on: boolean): void {
   if (!on) pump();
 }
 
+/** Connections a transfer loads: its source, and the target too for a server-to-server copy */
+const connsOf = (t: Transfer): string[] => (t.dstConnId && t.dstConnId !== t.connId ? [t.connId, t.dstConnId] : [t.connId]);
+
 function pump(): void {
   if (held) return;
-  let running = transfers.filter((t) => t.status === "running").length;
+  // Each connection runs up to transferParallel transfers, so one busy server does not stall the others
+  const running = new Map<string, number>();
+  const count = (t: Transfer) => connsOf(t).forEach((c) => running.set(c, (running.get(c) ?? 0) + 1));
+  transfers.filter((t) => t.status === "running").forEach(count);
   for (const t of transfers) {
-    if (running >= settings.transferParallel) break;
     if (t.status !== "queued") continue;
-    // Two transfers must not write the same target file at once; the FTP transfer connection carries transfers one by one
+    if (connsOf(t).some((c) => (running.get(c) ?? 0) >= settings.transferParallel)) continue;
+    // Two transfers must not write the same target file at once
     if (transfers.some((other) => other.status === "running" &&
-      (destKey(other) === destKey(t) || (t.ftp && other.ftp && other.connId === t.connId)))) continue;
-    running++;
+      destKey(other) === destKey(t))) continue;
+    count(t);
     void run(t);
   }
 }
@@ -171,7 +199,7 @@ async function run(t: Transfer): Promise<void> {
     if (t.ftp) {
       const policy = t.policy ?? "overwrite";
       if (t.direction === "upload") await api.ftpUpload(t.connId, t.from, t.to, t.id, policy, t.resume);
-      else await api.ftpDownload(t.connId, t.from, t.to, t.id, policy, t.resume);
+      else await api.ftpDownload(t.connId, t.from, t.to, t.id, policy, t.resume, settings.transferParallel);
     }
     else if (t.direction === "upload") await api.sftpUpload(t.connId, t.from, t.to, t.id, t.resume, t.policy);
     else if (t.direction === "remote") {

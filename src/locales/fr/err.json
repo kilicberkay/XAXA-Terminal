@@ -1,6 +1,8 @@
 {
   "err.common.port": "Le port doit être compris entre 1 et 65535",
   "err.drag.start": "Impossible de commencer le glissement : {error}",
+  "err.drag.longPath": "Chemin trop long pour le glisser vers Windows (259 caractères max.) : {path}",
+  "err.drag.target": "Cette cible ne peut pas recevoir de fichiers distants. Déposez-les dans un dossier de l'Explorateur de fichiers ou sur le bureau.",
   "err.editor.alreadyOpen": "Ce fichier est déjà ouvert dans une autre session de modification.",
   "err.editor.cacheDir": "Dossier de cache introuvable : {error}",
   "err.editor.conflict": "Le fichier sur le serveur a changé. Le brouillon local est conservé.",
@@ -52,6 +54,7 @@
   "err.ftp.targetNotDir": "La cible existe et n'est pas un dossier : {path}",
   "err.ftp.tls": "Échec de la négociation TLS FTPS : {error}",
   "err.ftp.tlsUnsupported": "Le serveur ne prend pas en charge TLS (FTPES). Changez le protocole de la session en FTP pour vous connecter sans chiffrement.",
+  "err.ftp.tooManyConnections": "Le serveur FTP n’accepte plus de connexions : {error}",
   "err.ftp.tooManyEntries": "Le dossier contient trop d'éléments (limite {limit})",
   "err.keygen.copyFailed": "Impossible d'installer la clé publique : {error}",
   "err.keygen.exists": "Une clé portant ce nom existe déjà dans ~/.ssh.",

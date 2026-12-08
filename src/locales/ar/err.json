@@ -1,6 +1,8 @@
 {
   "err.common.port": "يجب أن يكون المنفذ بين 1 و65535",
   "err.drag.start": "تعذر بدء السحب: {error}",
+  "err.drag.longPath": "المسار أطول من أن يُسحب إلى Windows (بحد أقصى 259 حرفًا): {path}",
+  "err.drag.target": "لا يمكن لهذا الهدف استقبال ملفات بعيدة. أفلتها في مجلد في مستكشف الملفات أو على سطح المكتب.",
   "err.editor.alreadyOpen": "هذا الملف مفتوح في جلسة تحرير أخرى.",
   "err.editor.cacheDir": "لم يُعثر على مجلد الذاكرة المؤقتة: {error}",
   "err.editor.conflict": "تغيّر الملف على الخادم. ما زالت مسودتك المحلية محفوظة.",
@@ -52,6 +54,7 @@
   "err.ftp.targetNotDir": "الهدف موجود وليس مجلدًا: {path}",
   "err.ftp.tls": "فشلت مصافحة TLS لـ FTPS: {error}",
   "err.ftp.tlsUnsupported": "الخادم لا يدعم TLS (FTPES). غيّر بروتوكول الجلسة إلى FTP للاتصال دون تشفير.",
+  "err.ftp.tooManyConnections": "خادم FTP لا يقبل مزيدًا من الاتصالات: {error}",
   "err.ftp.tooManyEntries": "يحتوي المجلد على عناصر كثيرة جدًا (الحد {limit})",
   "err.keygen.copyFailed": "تعذّر تثبيت المفتاح العام: {error}",
   "err.keygen.exists": "يوجد مفتاح بهذا الاسم بالفعل في ~/.ssh.",

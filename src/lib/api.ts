@@ -62,7 +62,7 @@ export interface Profile {
   proxy?: ProxyConfig | null;
   /** SSH compression (-C) */
   compression?: boolean;
-  /** FTP: start in active mode (otherwise passive, switching to active if the data connection fails) */
+  /** FTP: always active mode (otherwise the faster of passive and active is picked after connecting) */
   ftpActive?: boolean;
   /** Whether a password/passphrase is saved in the vault (the value itself never reaches the frontend) */
   hasSecret: boolean;
@@ -260,9 +260,14 @@ export const onTransferProgress = (cb: (e: TransferProgressEvent) => void): Prom
 export interface TransferScanEvent {
   transferId: string;
   files: number;
+  /** Only once a folder transfer is planned: files is final, with its first remote paths (bounded) */
+  paths?: string[];
 }
 export const onTransferScan = (cb: (e: TransferScanEvent) => void): Promise<UnlistenFn> =>
   listen<TransferScanEvent>("transfer-scan", (e) => cb(e.payload));
+/** Windows: a drop target asks for the dragged items (drag id); answer with api.dragOutDone */
+export const onDragOutFetch = (cb: (id: string) => void): Promise<UnlistenFn> =>
+  listen<string>("drag-out-fetch", (e) => cb(e.payload));
 
 /** Rule for same-named files inside when transferring a folder onto an existing folder */
 export type FolderPolicy = FtpConflict;
@@ -524,6 +529,10 @@ export const api = {
   /** Stops and deletes the partial file; the transfer returns with "err.sftp.cancelled" */
   sftpDragPrepare: (id: string, names: string[]) => invoke<string>("sftp_drag_prepare", { id, names }),
   sftpDragStart: (id: string, names: string[]) => invoke<void>("sftp_drag_start", { id, names }),
+  /** Windows: starts the drag at once; true once the drop target took the items and will ask for them (onDragOutFetch) */
+  dragOutStart: (id: string, names: string[]) => invoke<boolean>("drag_out_start", { id, names }),
+  /** Answers onDragOutFetch: the items are in the drag cache (ok) or their download failed */
+  dragOutDone: (id: string, ok: boolean) => invoke<void>("drag_out_done", { id, ok }),
   transferCancel: (transferId: string) => invoke<void>("transfer_cancel", { transferId }),
   /** Stops, keeps the partial file for resuming; the transfer returns with "err.transfer.paused" */
   transferPause: (transferId: string) => invoke<void>("transfer_pause", { transferId }),
@@ -567,8 +576,16 @@ export const api = {
    * resume: continues the kept part of the same source with REST/APPE (the whole file if the server refuses); a paused or
    * cut-off transfer keeps its part, transferDiscard deletes it
    */
-  ftpDownload: (connId: string, remotePath: string, localPath: string, transferId: string, policy: FtpConflict = "overwrite", resume = false) =>
-    invoke<void>("ftp_download", { connId, remotePath, localPath, transferId, policy, resume }),
+  /** `parallel`: transfer sessions a folder download may use for its small files (one if not given) */
+  ftpDownload: (
+    connId: string,
+    remotePath: string,
+    localPath: string,
+    transferId: string,
+    policy: FtpConflict = "overwrite",
+    resume = false,
+    parallel?: number,
+  ) => invoke<void>("ftp_download", { connId, remotePath, localPath, transferId, policy, resume, parallel }),
   ftpUpload: (connId: string, localPath: string, remotePath: string, transferId: string, policy: FtpConflict = "overwrite", resume = false) =>
     invoke<void>("ftp_upload", { connId, localPath, remotePath, transferId, policy, resume }),
   /** The transfer returns with "err.sftp.cancelled" and its partial file is deleted */

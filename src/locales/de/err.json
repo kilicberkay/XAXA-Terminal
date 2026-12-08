@@ -1,6 +1,8 @@
 {
   "err.common.port": "Der Port muss zwischen 1 und 65535 liegen",
   "err.drag.start": "Ziehen konnte nicht gestartet werden: {error}",
+  "err.drag.longPath": "Pfad zu lang zum Ziehen nach Windows (max. 259 Zeichen): {path}",
+  "err.drag.target": "Dieses Ziel kann keine entfernten Dateien annehmen. Legen Sie sie in einem Explorer-Ordner oder auf dem Desktop ab.",
   "err.editor.alreadyOpen": "Die Datei ist bereits in einer anderen Bearbeitungssitzung geöffnet.",
   "err.editor.cacheDir": "Cache-Ordner nicht gefunden: {error}",
   "err.editor.conflict": "Die Datei auf dem Server wurde geändert. Der lokale Entwurf bleibt erhalten.",
@@ -52,6 +54,7 @@
   "err.ftp.targetNotDir": "Das Ziel existiert und ist kein Ordner: {path}",
   "err.ftp.tls": "FTPS-TLS-Handshake fehlgeschlagen: {error}",
   "err.ftp.tlsUnsupported": "Der Server unterstützt kein TLS (FTPES). Ändern Sie das Protokoll der Sitzung auf FTP, um unverschlüsselt zu verbinden.",
+  "err.ftp.tooManyConnections": "Der FTP-Server nimmt keine weiteren Verbindungen an: {error}",
   "err.ftp.tooManyEntries": "Der Ordner enthält zu viele Elemente (Grenze {limit})",
   "err.keygen.copyFailed": "Der öffentliche Schlüssel konnte nicht installiert werden: {error}",
   "err.keygen.exists": "Im Ordner ~/.ssh existiert bereits ein Schlüssel mit diesem Namen.",

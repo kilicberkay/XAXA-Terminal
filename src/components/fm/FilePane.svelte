@@ -306,6 +306,23 @@
     void navigate(path);
   }
 
+  /** Refresh after a finished transfer: at once for a lone one, at most every 500 ms while a batch keeps finishing
+   * (the last one always gets a trailing refresh), so N dropped files do not cost N listings */
+  const TRANSFER_REFRESH_MS = 500;
+  let lastTransferRefresh = -Infinity;
+  let transferRefreshTimer: ReturnType<typeof setTimeout> | undefined;
+  export function refreshAfterTransfer() {
+    if (transferRefreshTimer) return;
+    const run = () => {
+      transferRefreshTimer = undefined;
+      lastTransferRefresh = Date.now();
+      if (!destroyed) refresh();
+    };
+    const wait = lastTransferRefresh + TRANSFER_REFRESH_MS - Date.now();
+    if (wait <= 0) run();
+    else transferRefreshTimer = setTimeout(run, wait);
+  }
+
   export function navigateTo(p: string) {
     return navigate(p, { mirrored: true });
   }
@@ -812,7 +829,7 @@
       if (remote) {
         // A server-side copy goes through the transfer queue (progress and cancel live there)
         enqueue({ connId, dstConnId: connId, direction: "remote", from: it.path, to, name }, () => {
-          if (!destroyed && path === dir) refresh();
+          if (!destroyed && path === dir) refreshAfterTransfer();
         });
         continue;
       }
@@ -1020,6 +1037,7 @@
     destroyed = true;
     clearTimeout(typeAheadTimer);
     clearTimeout(renameTimer);
+    clearTimeout(transferRefreshTimer);
     if (press) endDrag();
   });
 

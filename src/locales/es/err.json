@@ -1,6 +1,8 @@
 {
   "err.common.port": "El puerto debe estar entre 1 y 65535",
   "err.drag.start": "No se pudo iniciar el arrastre: {error}",
+  "err.drag.longPath": "Ruta demasiado larga para arrastrar a Windows (máx. 259 caracteres): {path}",
+  "err.drag.target": "Este destino no puede recibir archivos remotos. Suéltelos en una carpeta del Explorador de archivos o en el escritorio.",
   "err.editor.alreadyOpen": "Este archivo está abierto en otra sesión de edición.",
   "err.editor.cacheDir": "No se encontró la carpeta de caché: {error}",
   "err.editor.conflict": "El archivo del servidor cambió. Tu borrador local se conserva.",
@@ -52,6 +54,7 @@
   "err.ftp.targetNotDir": "El destino existe y no es una carpeta: {path}",
   "err.ftp.tls": "Error en el protocolo TLS de FTPS: {error}",
   "err.ftp.tlsUnsupported": "El servidor no admite TLS (FTPES). Cambie el protocolo de la sesión a FTP para conectarse sin cifrado.",
+  "err.ftp.tooManyConnections": "El servidor FTP no acepta más conexiones: {error}",
   "err.ftp.tooManyEntries": "La carpeta tiene demasiados elementos (límite {limit})",
   "err.keygen.copyFailed": "No se pudo instalar la clave pública: {error}",
   "err.keygen.exists": "Ya existe una clave con este nombre en ~/.ssh.",

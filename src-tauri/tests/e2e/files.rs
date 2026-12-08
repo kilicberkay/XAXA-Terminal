@@ -275,6 +275,7 @@ async fn ftp_download_fixture(end: FtpDownloadEnd) {
                 id.into(),
                 false,
                 None,
+                None,
             )
             .await
         })
@@ -656,6 +657,7 @@ async fn ftp_lists_dotfiles_with_mlsd_or_list_a() {
             id,
             false,
             None,
+            None,
         );
         tokio::time::timeout(WAIT, download).await.unwrap().unwrap();
         assert_eq!(
@@ -717,6 +719,7 @@ async fn ftp_folder_download_skips_refused_entries() {
         "ftp-refused".into(),
         false,
         None,
+        None,
     );
     let error = tokio::time::timeout(WAIT, download)
         .await
@@ -737,6 +740,92 @@ async fn ftp_folder_download_skips_refused_entries() {
         ftp::ftp_home(app().state(), conn.clone()).await,
         Ok("/".into())
     );
+    ftp::ftp_disconnect(app().state(), conn).await.unwrap();
+}
+
+/// A folder of small files is downloaded on several transfer sessions; every file arrives whole and no partial
+/// file is left behind.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
+async fn ftp_folder_download_uses_parallel_sessions() {
+    let names: Vec<String> = (0..40).map(|i| format!("/site/f{i:02}.txt")).collect();
+    let mut entries: Vec<(&str, Option<&[u8]>)> = vec![("/", None), ("/site", None)];
+    entries.extend(names.iter().map(|n| (n.as_str(), Some(n.as_bytes()))));
+    let server = mem_ftp_server(mem_tree(&entries), false).await;
+    let conn = mem_connect(&server).await;
+    let dir = tempfile::tempdir().unwrap();
+    let dest = dir.path().join("site");
+    let download = ftp::ftp_download(
+        app().clone(),
+        app().state(),
+        conn.clone(),
+        "/site".into(),
+        dest.to_string_lossy().into_owned(),
+        "ftp-parallel".into(),
+        false,
+        None,
+        Some(4),
+    );
+    tokio::time::timeout(WAIT, download).await.unwrap().unwrap();
+    let expected: BTreeMap<_, _> = names
+        .iter()
+        .map(|n| (n["/site/".len()..].to_string(), Some(n.as_bytes().to_vec())))
+        .collect();
+    assert_eq!(local_tree(&dest), expected);
+    assert_eq!(server.count("RETR"), names.len());
+    // The browsing session, the transfer one and at least one extra.
+    assert!(server.count("USER") >= 3, "{}", server.count("USER"));
+    ftp::ftp_disconnect(app().state(), conn).await.unwrap();
+}
+
+/// The global speed limit (Settings > Transfers) applies to FTP like SFTP: download and upload each follow their own limit.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
+async fn ftp_transfers_follow_the_speed_limit() {
+    let data = vec![7u8; 512 * 1024];
+    let server = mem_ftp_server(mem_tree(&[("/", None), ("/one.bin", Some(&data))]), false).await;
+    let conn = mem_connect(&server).await;
+    let dir = tempfile::tempdir().unwrap();
+    let local = dir.path().join("one.bin");
+
+    // 512 KiB at 256 KiB/s: the first slice does not wait, the rest takes ~1.9 s.
+    sftp::transfer_set_limits(app().state(), 256 * 1024, 0).unwrap();
+    let t = Instant::now();
+    let download = ftp::ftp_download(
+        app().clone(),
+        app().state(),
+        conn.clone(),
+        "/one.bin".into(),
+        local.to_string_lossy().into_owned(),
+        "ftp-limit-down".into(),
+        false,
+        None,
+        None,
+    );
+    let result = tokio::time::timeout(WAIT, download).await;
+    let took = t.elapsed();
+    sftp::transfer_set_limits(app().state(), 0, 0).unwrap();
+    result.unwrap().unwrap();
+    assert!(took >= Duration::from_millis(1500), "download {took:?}");
+    assert!(std::fs::read(&local).unwrap() == data);
+
+    sftp::transfer_set_limits(app().state(), 0, 256 * 1024).unwrap();
+    let t = Instant::now();
+    let upload = ftp::ftp_upload(
+        app().clone(),
+        app().state(),
+        conn.clone(),
+        local.to_string_lossy().into_owned(),
+        "/back.bin".into(),
+        "ftp-limit-up".into(),
+        false,
+        None,
+    );
+    let result = tokio::time::timeout(WAIT, upload).await;
+    let took = t.elapsed();
+    sftp::transfer_set_limits(app().state(), 0, 0).unwrap();
+    result.unwrap().unwrap();
+    assert!(took >= Duration::from_millis(1500), "upload {took:?}");
     ftp::ftp_disconnect(app().state(), conn).await.unwrap();
 }
 
@@ -794,6 +883,7 @@ fn ftp_get(
         local,
         args.2,
         resume,
+        None,
         None,
     )
 }
@@ -1155,8 +1245,11 @@ async fn ftp_reconnects_after_idle_timeout() {
             format!("ftp-idle-{n}"),
             false,
             None,
+            None,
         )
     };
+    // The mode probe logs in the transfer connection (the server refuses PORT: passive stays).
+    wait_until("mode probe", || server.count("PORT") == 1).await;
     tokio::time::timeout(WAIT, download(1))
         .await
         .unwrap()
@@ -1178,18 +1271,20 @@ async fn ftp_reconnects_after_idle_timeout() {
     ftp::ftp_disconnect(app().state(), conn).await.unwrap();
 }
 
-/// The idle browsing session gets NOOPs; when the server drops it anyway, the keep-alive logs in again by itself.
+/// The idle browsing session gets NOOPs; when the server drops it anyway, the keep-alive logs in again by itself
+/// (the idle transfer session from the mode probe is just closed).
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
 async fn ftp_keepalive_noop_and_silent_reconnect() {
     let fs = mem_tree(&[("/", None), ("/a.txt", Some(b"A"))]);
     let server = mem_ftp_server(fs, false).await;
     let conn = mem_connect(&server).await;
+    wait_until("mode probe", || server.count("PORT") == 1).await;
     wait_until("keep-alive NOOP", || server.count("NOOP") > 0).await;
-    assert_eq!(server.count("USER"), 1);
+    assert_eq!(server.count("USER"), 2);
 
     server.generation.fetch_add(1, Ordering::SeqCst);
-    wait_until("keep-alive reconnect", || server.count("USER") == 2).await;
+    wait_until("keep-alive reconnect", || server.count("USER") == 3).await;
     assert_eq!(ftp_names(&conn, "/").await, ["a.txt"]);
     ftp::ftp_disconnect(app().state(), conn).await.unwrap();
 }
@@ -1256,6 +1351,7 @@ async fn ftp_folder_transfers_conflicts_and_chmod() {
             dl.to_string_lossy().into_owned(),
             "ftp-download".into(),
             false,
+            None,
             None,
         ),
     )
@@ -2103,6 +2199,78 @@ async fn sftp_text_limits() {
     }
 }
 
+/// Recursive chmod, folder planning, remote copy and recursive delete run in parallel (levels, small-file workers):
+/// at 100 ms RTT, 9 folders and 80 files take seconds instead of one round trip at a time (~15 s, 85 s for the copy).
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
+async fn sftp_recursive_operations_run_in_parallel() {
+    use std::os::unix::fs::PermissionsExt;
+    let b = in_process(server::Opts::default()).await;
+    let server = b.server.as_ref().unwrap();
+    let tree = server.root.join("tree");
+    for d in 0..4 {
+        let sub = tree.join(format!("d{d}"));
+        std::fs::create_dir_all(sub.join("deeper")).unwrap();
+        for f in 0..10 {
+            std::fs::write(sub.join(format!("f{f}.txt")), pattern(100, d * 10 + f)).unwrap();
+            std::fs::write(sub.join(format!("deeper/g{f}.txt")), pattern(50, f)).unwrap();
+        }
+    }
+    let (port, _proxy) = bench::delay_proxy(server.addr, Duration::from_millis(50)).await;
+    forget_port(port);
+    let mut r = req(&b);
+    r["port"] = port.into();
+    let c = connect_ok(&r).await;
+    let s = Sftp(c.clone());
+    s.home().await;
+    let limit = Duration::from_secs(6);
+
+    let t = Instant::now();
+    sftp::sftp_chmod(
+        app().state(),
+        app().state(),
+        c.clone(),
+        "/tree".into(),
+        0o751,
+        Some(true),
+    )
+    .await
+    .unwrap();
+    let took = t.elapsed();
+    eprintln!("chmod {took:?}");
+    assert!(took < limit, "chmod {took:?}");
+    let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode(&tree), 0o751);
+    assert_eq!(mode(&tree.join("d3/deeper")), 0o751);
+    assert_eq!(mode(&tree.join("d2/deeper/g9.txt")), 0o751);
+
+    let local = local_temp().join("tree");
+    let t = Instant::now();
+    s.download("/tree", &local, "e2e-par-down").await.unwrap();
+    eprintln!("download {:?}", t.elapsed());
+    assert_eq!(local_tree(&local), local_tree(&tree));
+
+    // Server-to-server copy: ~11 round trips per small file, 85 s here one file at a time.
+    let t = Instant::now();
+    remote_copy(&c, "/tree", &c, "/copy", "e2e-par-copy", false)
+        .await
+        .unwrap();
+    let took = t.elapsed();
+    eprintln!("remote copy {took:?}");
+    assert!(took < Duration::from_secs(25), "remote copy {took:?}");
+    assert_eq!(local_tree(&server.root.join("copy")), local_tree(&tree));
+    assert_eq!(mode(&server.root.join("copy/d1/f3.txt")), 0o751);
+
+    let t = Instant::now();
+    s.remove("/tree", true).await.unwrap();
+    let took = t.elapsed();
+    eprintln!("remove {took:?}");
+    assert!(took < limit, "remove {took:?}");
+    assert!(!tree.exists());
+    disconnect(&c).await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
 async fn sftp_rename_and_delete() {
@@ -2161,6 +2329,62 @@ async fn sftp_rename_and_delete() {
             );
         }
         s.remove(&base, true).await.unwrap();
+        disconnect(&c).await;
+    }
+}
+
+/// Concurrent large uploads get their own SFTP channel (each channel is capped by the server's window per round trip):
+/// at 20 ms RTT three uploads take about as long as one. Extra channels close with their upload; if the server refuses
+/// more channels (MaxSessions), the uploads share the main one.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
+async fn sftp_concurrent_uploads_use_extra_channels() {
+    let data = pattern(2 * 1024 * 1024, 77);
+    let src = local_temp().join("big.bin");
+    std::fs::write(&src, &data).unwrap();
+    async fn uploads(c: &str, src: &Path, n: usize, tag: &str) -> Duration {
+        let t = Instant::now();
+        let mut set = tokio::task::JoinSet::new();
+        for i in 0..n {
+            let (s, src) = (Sftp(c.to_string()), src.to_path_buf());
+            let (remote, id) = (format!("/{tag}-{i}.bin"), format!("e2e-{tag}-{i}"));
+            set.spawn(async move { s.upload(&src, &remote, &id).await });
+        }
+        while let Some(r) = set.join_next().await {
+            r.unwrap().unwrap();
+        }
+        t.elapsed()
+    }
+    for channels in [None, Some(1)] {
+        let b = in_process(server::Opts {
+            sftp_channels: channels,
+            ..Default::default()
+        })
+        .await;
+        let server = b.server.as_ref().unwrap();
+        let (port, _proxy) = bench::delay_proxy(server.addr, Duration::from_millis(10)).await;
+        forget_port(port);
+        let mut r = req(&b);
+        r["port"] = port.into();
+        let c = connect_ok(&r).await;
+        Sftp(c.clone()).home().await;
+        let one = uploads(&c, &src, 1, "one").await;
+        let three = uploads(&c, &src, 3, "three").await;
+        for i in 0..3 {
+            assert!(std::fs::read(server.root.join(format!("three-{i}.bin"))).unwrap() == data);
+        }
+        assert_eq!(sftp::upload_sessions(&app().state(), &c), 0);
+        if channels.is_none() {
+            assert!(
+                three < one * 2,
+                "own channels: one {one:?}, three {three:?}"
+            );
+        } else {
+            assert!(
+                three > one * 2,
+                "shared channel: one {one:?}, three {three:?}"
+            );
+        }
         disconnect(&c).await;
     }
 }
@@ -2589,6 +2813,82 @@ async fn sftp_transfer_speed_limit() {
     assert!(std::fs::read(dir.join("slow.bin")).unwrap() == data);
     disconnect(&c).await;
     app().unlisten(progress_l);
+}
+
+/// A speed limit keeps the parallel small-file workers of folder transfers (they share the limiter): a non-binding
+/// limit does not make a folder sequential on latency, and a binding limit still caps the whole folder.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
+async fn sftp_folder_speed_limit_keeps_parallel_workers() {
+    let _guard = Unlimited;
+    let b = in_process(server::Opts::default()).await;
+    let server = b.server.as_ref().unwrap();
+    let root = server.root.clone();
+    std::fs::create_dir_all(root.join("many")).unwrap();
+    for i in 0..24 {
+        std::fs::write(root.join(format!("many/f{i:02}.bin")), pattern(1024, i)).unwrap();
+    }
+    std::fs::create_dir_all(root.join("big")).unwrap();
+    for i in 0..8 {
+        std::fs::write(root.join(format!("big/f{i}.bin")), pattern(128 * 1024, i)).unwrap();
+    }
+    let dir = local_temp();
+
+    // 100 ms RTT: one by one, 24 files cost ~10 s down and ~20 s up; 12 workers need about a second.
+    sftp::transfer_set_limits(app().state(), 1024 * 1024, 1024 * 1024).unwrap();
+    let (port, _proxy) = bench::delay_proxy(server.addr, Duration::from_millis(50)).await;
+    forget_port(port);
+    let mut r = req(&b);
+    r["port"] = port.into();
+    let c = connect_ok(&r).await;
+    let s = Sftp(c.clone());
+    s.home().await;
+    let t = Instant::now();
+    s.download("/many", &dir.join("many"), "e2e-limit-folder-down")
+        .await
+        .unwrap();
+    let down = t.elapsed();
+    s.upload(&dir.join("many"), "/many-up", "e2e-limit-folder-up")
+        .await
+        .unwrap();
+    let up = t.elapsed() - down;
+    assert!(down < Duration::from_secs(5), "download {down:?}");
+    assert!(up < Duration::from_secs(8), "upload {up:?}");
+    assert_eq!(
+        local_tree(&dir.join("many")),
+        local_tree(&root.join("many"))
+    );
+    assert_eq!(
+        local_tree(&root.join("many-up")),
+        local_tree(&root.join("many"))
+    );
+    disconnect(&c).await;
+
+    // 1 MiB in 8 small files at 256 KiB/s takes ~4 s in each direction, also on parallel workers.
+    let c = connect_ok(&req(&b)).await;
+    let s = Sftp(c.clone());
+    sftp::transfer_set_limits(app().state(), 256 * 1024, 256 * 1024).unwrap();
+    let t = Instant::now();
+    s.download("/big", &dir.join("big"), "e2e-limit-big-down")
+        .await
+        .unwrap();
+    let down = t.elapsed();
+    s.upload(&dir.join("big"), "/big-up", "e2e-limit-big-up")
+        .await
+        .unwrap();
+    let up = t.elapsed() - down;
+    for took in [down, up] {
+        assert!(
+            took >= Duration::from_secs(3) && took < Duration::from_secs(30),
+            "{down:?} / {up:?}"
+        );
+    }
+    assert_eq!(local_tree(&dir.join("big")), local_tree(&root.join("big")));
+    assert_eq!(
+        local_tree(&root.join("big-up")),
+        local_tree(&root.join("big"))
+    );
+    disconnect(&c).await;
 }
 
 /// Starts an upload to the gated server, pauses it midway and checks the saved partial file.

@@ -2,7 +2,7 @@
 //! (password / key / agent / keyboard-interactive, 2FA), multi-level ProxyJump and shell channels.
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -63,6 +63,16 @@ const KEX_ORDER: &[russh::kex::Name] = &[
     russh::kex::EXTENSION_SUPPORT_AS_SERVER,
     russh::kex::EXTENSION_OPENSSH_STRICT_KEX_AS_CLIENT,
     russh::kex::EXTENSION_OPENSSH_STRICT_KEX_AS_SERVER,
+];
+/// russh's default cipher set with AES-256-GCM ahead of ChaCha20-Poly1305: with hardware AES it measured
+/// 2090 vs 682 MB/s (benchmarks/findings/03-ssh.md). Other targets keep russh's ChaCha-first default.
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+const CIPHER_ORDER: &[russh::cipher::Name] = &[
+    russh::cipher::AES_256_GCM,
+    russh::cipher::CHACHA20_POLY1305,
+    russh::cipher::AES_256_CTR,
+    russh::cipher::AES_192_CTR,
+    russh::cipher::AES_128_CTR,
 ];
 /// How long interactive login (2FA) waits for the user's answer; when it expires, the half-open session is closed.
 #[cfg(not(test))]
@@ -571,7 +581,7 @@ impl client::Handler for Client {
                 }
                 conn = tokio::time::timeout(
                     Duration::from_secs(15),
-                    tokio::net::TcpStream::connect((dest_host.as_str(), dest_port)),
+                    crate::net::connect(&dest_host, dest_port),
                 ) => conn,
             };
             match conn {
@@ -873,14 +883,14 @@ async fn connect_tcp(
 ) -> Result<TcpStream, String> {
     let fail = |e: std::io::Error| crate::err!("err.ssh.connect", error = e);
     let Some(proxy) = proxy else {
-        let stream = TcpStream::connect((host, port)).await.map_err(fail)?;
+        let stream = crate::net::connect(host, port).await.map_err(fail)?;
         let _ = stream.set_nodelay(true);
         return Ok(stream);
     };
     if !valid_host(&proxy.host) || proxy.port == 0 {
         return Err("err.ssh.invalidHost".into());
     }
-    let mut stream = TcpStream::connect((proxy.host.as_str(), proxy.port))
+    let mut stream = crate::net::connect(&proxy.host, proxy.port)
         .await
         .map_err(fail)?;
     let _ = stream.set_nodelay(true);
@@ -1318,6 +1328,10 @@ impl Hop {
             kex: std::borrow::Cow::Borrowed(KEX_ORDER),
             ..Default::default()
         };
+        #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+        {
+            preferred.cipher = std::borrow::Cow::Borrowed(CIPHER_ORDER);
+        }
         // OpenSSH-compatible HostKeyAlgorithms priority: put algorithms stored in known_hosts first
         // (prevents a false MITM warning when ECDSA is stored but the server offers Ed25519).
         let mut known_algos: Vec<russh::keys::Algorithm> =
@@ -1342,7 +1356,8 @@ impl Hop {
             ]);
         }
         let config = Arc::new(client::Config {
-            window_size: 16 * 1024 * 1024,
+            // Room for 64 SFTP reads on long links (sftp::read_depth): 100 MiB down at 20 ms RTT 229 -> 346 MiB/s.
+            window_size: 32 * 1024 * 1024,
             // The jump session carries the inner session's packets; they are split at the default 32 KiB limit. Measured,
             // 256 KiB sped up ProxyJump transfers by ~55%, 64 KiB made no difference (benchmarks/findings/03-ssh.md).
             // russh only writes a log line above 65535; the app has no logger.
@@ -2207,15 +2222,41 @@ async fn shell_writer(
     }
 }
 
+/// Shell output waiting for xterm beyond this is dropped oldest-first: ~4 s of drain at xterm's measured flood speed
+/// (benchmarks/findings/05-terminal.md), below its own 50 MB write-discard limit.
+pub(crate) const SHELL_QUEUE_MAX: usize = 16 * 1024 * 1024;
+
 async fn shell_reader(
     app: AppHandle,
     id: String,
     mut r: ChannelReadHalf,
     mut early: VecDeque<ChannelMsg>,
     on_data: Channel,
+    flow: Arc<term::Flow>,
     close_tx: tokio::sync::watch::Sender<bool>,
 ) {
     use term::{FLUSH_INTERVAL, FLUSH_MAX_BYTES};
+
+    // Flow control lives in a separate task: the reader keeps draining the russh channel, because a waiting reader
+    // blocks the connection's single packet loop, stalling SFTP, tunnels and other shells (12-review.md). The queue
+    // holds what xterm has not taken yet; above SHELL_QUEUE_MAX the oldest chunks are dropped (the session log already
+    // has them), so after Ctrl+C on a flood the latest output and the prompt show within seconds.
+    let (tx, mut rx) = mpsc::unbounded_channel::<Vec<u8>>();
+    let queued = Arc::new(AtomicUsize::new(0));
+    let sender_queued = queued.clone();
+    let sender = tokio::spawn(async move {
+        while let Some(chunk) = rx.recv().await {
+            let left = sender_queued.fetch_sub(chunk.len(), Ordering::Relaxed) - chunk.len();
+            if left > SHELL_QUEUE_MAX {
+                continue;
+            }
+            flow.wait().await;
+            flow.sent(chunk.len());
+            if on_data.send(InvokeResponseBody::Raw(chunk)).is_err() {
+                break;
+            }
+        }
+    });
 
     let mut code = None;
     let mut buf = Vec::with_capacity(FLUSH_MAX_BYTES);
@@ -2229,12 +2270,11 @@ async fn shell_reader(
         }
         crate::session_log::tee(&id, buf);
         let chunk = std::mem::replace(buf, Vec::with_capacity(FLUSH_MAX_BYTES));
-        on_data.send(InvokeResponseBody::Raw(chunk)).is_ok()
+        queued.fetch_add(chunk.len(), Ordering::Relaxed);
+        tx.send(chunk).is_ok()
     };
 
     loop {
-        // No flow control: russh blocks the connection's single loop while sending to the channel queue; if the reader
-        // waits, SFTP, tunnels and other shells on the same connection stall too (benchmarks/findings/12-review.md).
         tokio::select! {
             biased;
             msg = async {
@@ -2286,6 +2326,9 @@ async fn shell_reader(
         }
     }
     let _ = flush(&mut buf);
+    // The exit notice must follow the last chunk.
+    drop(tx);
+    let _ = sender.await;
     term::finished(&app, &id, code);
 }
 
@@ -2390,12 +2433,14 @@ pub async fn ssh_open_shell(
         }),
     );
     tokio::spawn(shell_writer(write, data_rx, resize_rx, close_rx));
+    let flow = terms.flow(&id);
     tokio::spawn(shell_reader(
         app,
         id.clone(),
         read,
         early,
         on_data,
+        flow,
         close_for_reader,
     ));
     Ok(id)
@@ -2552,6 +2597,17 @@ mod tests {
         assert!(pos(russh::kex::ECDH_SHA2_NISTP521) < pos(russh::kex::DH_GEX_SHA256));
         assert_eq!(KEX_ORDER.len(), default.kex.len() + 3);
         assert!(!KEX_ORDER.iter().any(|k| k.as_ref().contains("sha1")));
+    }
+
+    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+    #[test]
+    fn cipher_order_puts_aes_gcm_first_and_keeps_russh_defaults() {
+        let default = russh::Preferred::default();
+        let set =
+            |c: &[russh::cipher::Name]| c.iter().copied().collect::<std::collections::HashSet<_>>();
+        assert_eq!(CIPHER_ORDER.len(), default.cipher.len());
+        assert_eq!(set(CIPHER_ORDER), set(&default.cipher));
+        assert_eq!(CIPHER_ORDER[0], russh::cipher::AES_256_GCM);
     }
 
     #[test]

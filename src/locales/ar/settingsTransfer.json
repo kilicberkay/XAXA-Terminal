@@ -1,7 +1,7 @@
 {
   "settingsTransfer.title": "عمليات النقل",
   "settingsTransfer.parallel": "عمليات النقل المتزامنة",
-  "settingsTransfer.parallelHelp": "بين {min} و{max}",
+  "settingsTransfer.parallelHelp": "لكل اتصال، بين {min} و{max}",
   "settingsTransfer.limitDown": "حد التنزيل (KiB/ث)",
   "settingsTransfer.limitUp": "حد الرفع (KiB/ث)",
   "settingsTransfer.limitHelp": "0 = بلا حد. الحد مشترك بين كل عمليات النقل ويُطبَّق فورًا.",

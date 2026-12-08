@@ -511,7 +511,7 @@ pub async fn telnet_open<R: Runtime>(
 ) -> CmdResult<String> {
     validate_open_args(&host, port)?;
 
-    let stream = tokio::time::timeout(CONNECT_TIMEOUT, TcpStream::connect((host.as_str(), port)))
+    let stream = tokio::time::timeout(CONNECT_TIMEOUT, crate::net::connect(&host, port))
         .await
         .map_err(|_| "err.ssh.timeout".to_string())?
         .map_err(|e| crate::err!("err.ssh.connect", error = e))?;

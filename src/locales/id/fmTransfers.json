@@ -17,5 +17,13 @@
   "fmTransfers.cancel": "Batal",
   "fmTransfers.log": "Log transfer",
   "fmTransfers.noLog": "Belum ada catatan transfer dalam sesi ini.",
-  "fmTransfers.overallProgress": "Kemajuan transfer keseluruhan"
+  "fmTransfers.overallProgress": "Kemajuan transfer keseluruhan",
+  "fmTransfers.files": {
+    "other": "{count} file"
+  },
+  "fmTransfers.fileList": "File",
+  "fmTransfers.statusLabel": "Status",
+  "fmTransfers.transferred": "Ditransfer",
+  "fmTransfers.duration": "Durasi",
+  "fmTransfers.speed": "Kecepatan rata-rata"
 }

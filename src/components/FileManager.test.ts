@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/svelte";
 import { SvelteMap } from "svelte/reactivity";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { emit } from "@tauri-apps/api/event";
 import type { FileEntry } from "../lib/api";
 import { settings } from "../lib/settings.svelte";
 import { toasts } from "../lib/toast.svelte";
@@ -274,6 +275,48 @@ describe("FileManager: dual panel", () => {
     expect(screen.getByRole("button", { name: "Drag files to desktop" })).toBeTruthy();
   });
 
+  describe("Windows drag to the desktop", () => {
+    async function dragOut(protocol: "sftp" | "ftp", download: Handler) {
+      osDrop.tauri = true;
+      const ua = vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 (Windows NT 10.0; Win64; x64)");
+      onTestFinished(() => ua.mockRestore());
+      const { ipc } = await setup(protocol === "ftp" ? { protocol } : {}, {
+        ftp_home: () => "/srv",
+        ftp_list: lister(remote),
+        drag_out_start: () => true,
+        sftp_drag_prepare: () => "/tmp/cache",
+        [`${protocol}_download`]: download,
+        drag_out_done: () => undefined,
+      });
+      const mouse = { pointerId: 1, pointerType: "mouse", button: 0, buttons: 1 };
+      await fireEvent.pointerDown(rowIn("Remote", "b.txt"), { ...mouse, clientX: 120, clientY: 90 });
+      await fireEvent.pointerMove(document.body, { ...mouse, clientX: innerWidth - 10, clientY: 90 });
+      await flush();
+      const [start] = ipc.argsOf("drag_out_start");
+      expect(start).toMatchObject({ id: expect.any(String), names: ["b.txt"] });
+      // Nothing downloads before the drop target asks
+      expect(ipc.called("sftp_drag_prepare") || ipc.called(`${protocol}_download`)).toBe(false);
+      await emit("drag-out-fetch", start.id);
+      await flush();
+      expect(ipc.argsOf(`${protocol}_download`)).toMatchObject([{ localPath: "/tmp/cache/b.txt", remotePath: "/srv/b.txt" }]);
+      return { ipc, id: start.id };
+    }
+
+    it.each(["sftp", "ftp"] as const)("%s: the drag starts at once; the drop target gets the items after the download", async (protocol) => {
+      let finish!: () => void;
+      const { ipc, id } = await dragOut(protocol, () => new Promise<void>((resolve) => { finish = resolve; }));
+      expect(ipc.called("drag_out_done")).toBe(false);
+      finish();
+      await flush();
+      expect(ipc.argsOf("drag_out_done")).toEqual([{ id, ok: true }]);
+    });
+
+    it("a failed download cancels the drop", async () => {
+      const { ipc, id } = await dragOut("sftp", () => { throw "err.sftp.cancelled"; });
+      expect(ipc.argsOf("drag_out_done")).toEqual([{ id, ok: false }]);
+    });
+  });
+
   it("local-to-remote drag-and-drop calls sftp_upload with the right paths, reloads the remote list when done and lists the transfer", async () => {
     const { ipc } = await setup();
     await dragTo("Local", ["a.txt", "c.txt"], "Remote");
@@ -282,12 +325,37 @@ describe("FileManager: dual panel", () => {
       { connId: "c1", localPath: "/home/me/c.txt", remotePath: "/srv/c.txt" },
     ]);
     expect(ipc.called("sftp_download")).toBe(false);
-    // conflict check + two reloads
-    expect(ipc.argsOf("sftp_list").map((a) => a.path)).toEqual(["/srv", "/srv", "/srv", "/srv"]);
+    // conflict check + a reload at once after the first transfer + a trailing one for the second
+    expect(ipc.argsOf("sftp_list").map((a) => a.path)).toEqual(["/srv", "/srv", "/srv"]);
+    await vi.waitFor(() => expect(ipc.argsOf("sftp_list").map((a) => a.path)).toEqual(["/srv", "/srv", "/srv", "/srv"]));
     const list = screen.getByRole("region", { name: "Transfers" });
     expect(within(list).getByText("a.txt")).toBeTruthy();
-    expect(within(list).getAllByText("Completed")).toHaveLength(2);
+    expect(within(list).getAllByText(/^Completed/)).toHaveLength(2);
     expectAccessibleNames(document.body);
+  });
+
+  it("finished transfers of a batch reload the target list at most every 500 ms, the last one included", async () => {
+    local["/home/me"].push(ent("/home/me/e.txt"), ent("/home/me/f.txt"));
+    let failF = true;
+    const { ipc } = await setup({}, {
+      sftp_upload: (a) => {
+        if (a.remotePath === "/srv/f.txt" && failF) throw "boom";
+      },
+    });
+    await dragTo("Local", ["a.txt", "c.txt", "e.txt", "f.txt"], "Remote");
+    const lists = () => ipc.argsOf("sftp_list").length;
+    expect(ipc.argsOf("sftp_upload")).toHaveLength(4);
+    // mount + conflict check + one prompt reload; the other three finished transfers (one failed) share one trailing reload
+    expect(lists()).toBe(3);
+    await vi.waitFor(() => expect(lists()).toBe(4));
+    await new Promise((r) => setTimeout(r, 600));
+    expect(lists()).toBe(4);
+
+    // A lone transfer (here a retry) long after the batch reloads at once
+    failF = false;
+    await fireEvent.click(screen.getByRole("button", { name: "Retry transfer of f.txt" }));
+    await flush();
+    expect(lists()).toBe(5);
   });
 
   it("remote-to-local drag-and-drop calls sftp_download with the right paths", async () => {
@@ -977,6 +1045,27 @@ describe("FileManager: FTP", () => {
       ["/srv/proj", true, "overwrite"],
       ["/srv/a.txt", true, "overwrite"],
     ]);
+  });
+
+  it("dragging a file to the window edge downloads it via ftp_download, then starts the desktop drag", async () => {
+    let finish!: () => void;
+    const { ipc, container } = await ftpSetup({
+      sftp_drag_prepare: () => "/tmp/cache",
+      ftp_download: () => new Promise<void>((resolve) => { finish = resolve; }),
+      sftp_drag_start: () => undefined,
+    });
+    const mouse = { pointerId: 1, pointerType: "mouse", button: 0, buttons: 1 };
+    await fireEvent.pointerDown(rowIn("Remote", "b.txt"), { ...mouse, clientX: 120, clientY: 90 });
+    await fireEvent.pointerMove(document.body, { ...mouse, clientX: innerWidth - 10, clientY: 90 });
+    await flush();
+    const [batch] = ipc.argsOf("sftp_drag_prepare");
+    expect(ipc.argsOf("ftp_download")).toMatchObject([{ localPath: "/tmp/cache/b.txt", remotePath: "/srv/b.txt", policy: "overwrite" }]);
+    expect(ipc.called("sftp_download")).toBe(false);
+    expect(container.querySelector(".\\*\\*\\:cursor-progress")).toBeTruthy();
+    finish();
+    await flush();
+    expect(ipc.argsOf("sftp_drag_start")).toEqual([batch]);
+    expect(container.querySelector(".\\*\\*\\:cursor-progress")).toBeNull();
   });
 
   it("the permissions menu opens for Unix listings and calls ftp_chmod", async () => {

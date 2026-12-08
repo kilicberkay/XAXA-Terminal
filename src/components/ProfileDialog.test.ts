@@ -390,16 +390,16 @@ describe("ProfileDialog — new session", () => {
   it("FTP active mode: checkbox only for FTP protocols, saved and shown again when editing", async () => {
     render(ProfileDialog, { profile: null, onclose: vi.fn() });
     const proto = screen.getByLabelText("Protocol") as HTMLSelectElement;
-    expect(screen.queryByLabelText("Active mode (PORT)")).toBeNull();
+    expect(screen.queryByLabelText("Always use active mode (PORT)")).toBeNull();
     for (const value of ["ftp", "ftps", "ftpes"]) {
       await fireEvent.change(proto, { target: { value } });
-      expect(screen.queryByLabelText("Active mode (PORT)")).not.toBeNull();
+      expect(screen.queryByLabelText("Always use active mode (PORT)")).not.toBeNull();
     }
     await fireEvent.change(proto, { target: { value: "telnet" } });
-    expect(screen.queryByLabelText("Active mode (PORT)")).toBeNull();
+    expect(screen.queryByLabelText("Always use active mode (PORT)")).toBeNull();
 
     await fireEvent.change(proto, { target: { value: "ftp" } });
-    await fireEvent.click(field("Active mode (PORT)"));
+    await fireEvent.click(field("Always use active mode (PORT)"));
     await type("Name", "Files");
     await type("Host", "ftp.example.com");
     await submit();
@@ -411,7 +411,7 @@ describe("ProfileDialog — new session", () => {
       profile: prof({ id: "f1", protocol: "ftp", port: 21, ftpActive: true }),
       onclose: vi.fn(),
     });
-    const box = screen.getAllByLabelText("Active mode (PORT)").at(-1) as HTMLInputElement;
+    const box = screen.getAllByLabelText("Always use active mode (PORT)").at(-1) as HTMLInputElement;
     expect(box.checked).toBe(true);
     // The advanced section opens because a setting inside it is on
     expect(box.closest("details")?.open).toBe(true);

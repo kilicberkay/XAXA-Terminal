@@ -7044,7 +7044,7 @@ dependencies = [
 
 [[package]]
 name = "xaxa-terminal"
-version = "0.9.6"
+version = "0.9.7"
 dependencies = [
  "aes 0.8.4",
  "argon2",
@@ -7076,6 +7076,8 @@ dependencies = [
  "tempfile",
  "tokio",
  "uuid",
+ "windows 0.62.2",
+ "windows-core 0.62.2",
  "zeroize",
 ]
 

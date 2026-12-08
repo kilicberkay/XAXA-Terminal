@@ -19,5 +19,15 @@
   "fmTransfers.cancel": "Cancelar",
   "fmTransfers.log": "Registro de transferencias",
   "fmTransfers.noLog": "Aún no hay transferencias en esta sesión.",
-  "fmTransfers.overallProgress": "Progreso general de transferencia"
+  "fmTransfers.overallProgress": "Progreso general de transferencia",
+  "fmTransfers.files": {
+    "one": "{count} archivo",
+    "many": "{count} de archivos",
+    "other": "{count} archivos"
+  },
+  "fmTransfers.fileList": "Archivos",
+  "fmTransfers.statusLabel": "Estado",
+  "fmTransfers.transferred": "Transferido",
+  "fmTransfers.duration": "Duración",
+  "fmTransfers.speed": "Velocidad media"
 }

@@ -1,7 +1,7 @@
 {
   "settingsTransfer.title": "Übertragungen",
   "settingsTransfer.parallel": "Gleichzeitige Übertragungen",
-  "settingsTransfer.parallelHelp": "Zwischen {min} und {max}",
+  "settingsTransfer.parallelHelp": "Pro Verbindung, zwischen {min} und {max}",
   "settingsTransfer.limitDown": "Download-Limit (KiB/s)",
   "settingsTransfer.limitUp": "Upload-Limit (KiB/s)",
   "settingsTransfer.limitHelp": "0 = unbegrenzt. Das Limit gilt gemeinsam für alle Übertragungen und sofort.",

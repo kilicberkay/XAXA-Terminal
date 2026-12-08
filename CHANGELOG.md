@@ -2,6 +2,35 @@
 
 All notable changes to XAXA Terminal are documented in this file.
 
+## [0.9.7]
+
+Adaptive networking release: transfers and connections adjust to the server and the link instead of fixed guesses, plus Windows fixes for startup and drag-out. No change to integrity checks or the vault.
+
+- **FTP / FTPS / FTPES**:
+  - Passive or active data mode is picked automatically: after connecting, a background probe times both on the transfer connection and the faster one is used and remembered per server until the app quits. A profile with active mode turned on still forces active mode.
+  - Transfer connections are pooled: transfers on one server run in parallel (Settings > Transfers), and folder downloads fetch small files over several sessions. When a server refuses extra logins (421/530), the pool stays at the number it accepted. 1000 small files at 20 ms: 47 s → 15 s.
+  - The global speed limit now applies to FTP as well as SFTP.
+  - Fixed: after one session fell back to active mode the other stayed passive and could close the connection on its next error. The mode probe gives up on active mode after 2 s, so servers that cannot connect back keep passive mode.
+  - The idle transfer connection is kept alive, the control connection uses Happy Eyeballs, and system root certificates are loaded once per run.
+- **SFTP**:
+  - Folder transfers keep their parallel small-file workers when a speed limit is set.
+  - Recursive delete, chmod/chown, folder planning and server-to-server copies run in parallel (100 ms link: chmod 14.7 s → 2.9 s, delete 13.8 s → 2.7 s, server-to-server copy 85 s → 11 s).
+  - Long links get 64 reads in flight and a 32 MiB window (100 MiB download at 20 ms: 229 → 346 MiB/s); concurrent large uploads get their own channel (4 uploads at 20 ms: 42 → 150 MiB/s total).
+  - Request timeout raised from 60 s to 300 s, so downloads over very slow links no longer fail.
+- **SSH and terminals**:
+  - SSH, proxy, telnet and FTP connect with Happy Eyeballs (RFC 8305): a host whose IPv6 address is silently dropped connects over IPv4 within 250 ms instead of timing out.
+  - SSH shell output is flow-controlled like local terminals, so large outputs no longer lose data in the terminal; beyond a 16 MiB backlog the oldest output is dropped, so Ctrl+C on a flood shows the prompt within seconds.
+  - AES-256-GCM is preferred over ChaCha20-Poly1305 on x86_64 and aarch64.
+  - Terminals in background tabs stop rendering until the tab is shown.
+  - Server stats polling slows down for servers that answer slowly.
+- **Transfers**:
+  - The parallel transfer limit applies per connection, so one busy server no longer holds back the others.
+  - Finished transfers show file count, size and duration; clicking a transfer opens its details (paths, status, speed, transferred files).
+  - The file list refreshes once per batch of finished transfers instead of after each one.
+- **Windows**:
+  - Fixed the white window after starting with Windows or after an update: the window is shown once the page has loaded, and WebView2 visibility is resynced on the first show.
+  - Remote files and folders (SFTP and FTP) can be dragged straight to Explorer or the desktop: the download starts on drop, shows in the transfer list and can be cancelled. Paths too long for the drag API show an error instead of closing the app.
+
 ## [0.9.6]
 
 Performance release: transfer settings tuned from measurements against local in-process SFTP and FTP/FTPS servers. No change to integrity checks, timeouts or the vault.

@@ -22,5 +22,18 @@
   "fmTransfers.cancel": "إلغاء",
   "fmTransfers.log": "سجل النقل",
   "fmTransfers.noLog": "لا توجد سجلات نقل في هذه الجلسة بعد.",
-  "fmTransfers.overallProgress": "تقدم النقل الإجمالي"
+  "fmTransfers.overallProgress": "تقدم النقل الإجمالي",
+  "fmTransfers.files": {
+    "zero": "{count} ملف",
+    "one": "ملف واحد",
+    "two": "ملفان",
+    "few": "{count} ملفات",
+    "many": "{count} ملفًا",
+    "other": "{count} ملف"
+  },
+  "fmTransfers.fileList": "الملفات",
+  "fmTransfers.statusLabel": "الحالة",
+  "fmTransfers.transferred": "المنقول",
+  "fmTransfers.duration": "المدة",
+  "fmTransfers.speed": "متوسط السرعة"
 }

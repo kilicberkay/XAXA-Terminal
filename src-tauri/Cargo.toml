@@ -1,6 +1,6 @@
 [package]
 name = "xaxa-terminal"
-version = "0.9.6"
+version = "0.9.7"
 description = "Local-only SSH, SFTP, and terminal client. No account. No cloud. No telemetry."
 authors = ["Berkay KILIÇ"]
 license = "MIT"
@@ -148,5 +148,21 @@ opt-level = 3
 [target.'cfg(target_os = "linux")'.dependencies]
 gtk = "0.19"
 
+# Drag-out as virtual files (src/drag_out/win.rs); both are already in the tree via tauri/wry.
+# windows-core is needed by the `#[implement]` macro of `windows`.
+[target.'cfg(windows)'.dependencies]
+windows-core = "0.62"
+windows = { version = "0.62", features = [
+    "Win32_Graphics_Gdi",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Com_Marshal",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_DataExchange",
+    "Win32_System_Memory",
+    "Win32_System_Ole",
+    "Win32_System_SystemServices",
+    "Win32_UI_Shell_Common",
+] }
+
 [target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
-drag = { git = "https://github.com/crabnebula-dev/drag-rs.git", rev = "c86aad16b0829e61fd26eab57b8dec03b8f6870c", version = "2.1.1" }
+drag ={ git = "https://github.com/crabnebula-dev/drag-rs.git", rev = "c86aad16b0829e61fd26eab57b8dec03b8f6870c", version = "2.1.1" }

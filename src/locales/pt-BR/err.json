@@ -1,6 +1,8 @@
 {
   "err.common.port": "A porta deve estar entre 1 e 65535",
   "err.drag.start": "Não foi possível iniciar o arraste: {error}",
+  "err.drag.longPath": "Caminho longo demais para arrastar para o Windows (máx. 259 caracteres): {path}",
+  "err.drag.target": "Este destino não aceita arquivos remotos. Solte-os em uma pasta do Explorador de Arquivos ou na área de trabalho.",
   "err.editor.alreadyOpen": "Este arquivo está aberto em outra sessão de edição.",
   "err.editor.cacheDir": "Pasta de cache não encontrada: {error}",
   "err.editor.conflict": "O arquivo no servidor mudou. Seu rascunho local foi mantido.",
@@ -52,6 +54,7 @@
   "err.ftp.targetNotDir": "O destino existe e não é uma pasta: {path}",
   "err.ftp.tls": "Falha no handshake TLS do FTPS: {error}",
   "err.ftp.tlsUnsupported": "O servidor não oferece suporte a TLS (FTPES). Altere o protocolo da sessão para FTP para conectar sem criptografia.",
+  "err.ftp.tooManyConnections": "O servidor FTP não está aceitando mais conexões: {error}",
   "err.ftp.tooManyEntries": "A pasta tem itens demais (limite {limit})",
   "err.keygen.copyFailed": "Não foi possível instalar a chave pública: {error}",
   "err.keygen.exists": "Já existe uma chave com este nome em ~/.ssh.",
