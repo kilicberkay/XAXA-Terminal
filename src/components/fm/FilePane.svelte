@@ -323,8 +323,9 @@
     else transferRefreshTimer = setTimeout(run, wait);
   }
 
-  export function navigateTo(p: string) {
-    return navigate(p, { mirrored: true });
+  /** focus: name of an item to select and scroll to once listed */
+  export function navigateTo(p: string, focus?: string) {
+    return navigate(p, { mirrored: true, focus });
   }
 
   export function getSelected(): FileEntry[] {
@@ -1379,13 +1380,23 @@
         tabindex="0"
         onkeydown={onKeydown}
       >
+        <!-- The colspan rows below (virtual spacers, error) create every column; columns hidden by the container query
+             must be 0 wide, otherwise table-fixed splits the free width with Name -->
+        <colgroup>
+          <col />
+          <col class="w-20" />
+          {#if !compact}
+            <col class="w-0 @min-[22rem]:w-32" />
+            <col class="w-0 @min-[28rem]:w-24" />
+          {/if}
+        </colgroup>
         <thead class="text-start text-muted">
           <tr>
             {@render th("name", t("fm.colName"), "")}
-            {@render th("size", t("fm.colSize"), "w-20 text-end")}
+            {@render th("size", t("fm.colSize"), "text-end")}
             {#if !compact}
-              {@render th("mtime", t("fm.colModified"), "hidden w-32 @min-[22rem]:table-cell")}
-              {@render th("perms", t("fm.colPerms"), "hidden w-24 @min-[28rem]:table-cell")}
+              {@render th("mtime", t("fm.colModified"), "hidden @min-[22rem]:table-cell")}
+              {@render th("perms", t("fm.colPerms"), "hidden @min-[28rem]:table-cell")}
             {/if}
           </tr>
         </thead>

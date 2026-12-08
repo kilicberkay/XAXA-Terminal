@@ -120,6 +120,21 @@ describe("FilePane: listing", () => {
     expect(screen.getAllByRole("columnheader").map((h) => h.textContent?.trim())).toEqual(["Name", "Size"]);
   });
 
+  // jsdom has no table layout: guard the structure. A virtualized list has colspan spacer rows that create
+  // every column; a column hidden by the container query must default to 0 wide, or table-fixed gives it
+  // a share of the free width and Name collapses to a few characters.
+  it.each([false, true])("columns hidden by the container query are 0 wide in a long list (compact: %s)", async (compact) => {
+    tree["/home/u"] = Array.from({ length: 250 }, (_, i) => ent("/home/u", `.a-very-long-hidden-file-name-${i}`, "file", i));
+    await remote({ compact });
+    await fireEvent.click(screen.getByRole("button", { name: "Show hidden files" }));
+    const spacers = grid().querySelectorAll<HTMLTableCellElement>("tr[aria-hidden] > td[colspan]");
+    expect(spacers.length).toBeGreaterThan(0);
+    const cols = [...grid().querySelectorAll("colgroup > col")].map((c) => c.className);
+    expect(cols.length).toBe(Math.max(...[...spacers].map((td) => td.colSpan)));
+    expect(cols.slice(0, 2)).toEqual(["", "w-20"]);
+    for (const c of cols.slice(2)) expect(c.split(" ")[0]).toBe("w-0");
+  });
+
   it("shows 'Loading…' and aria-busy while loading", async () => {
     let resolve!: (v: FileEntry[]) => void;
     await remote({}, { sftp_list: () => new Promise((r) => (resolve = r)) });
