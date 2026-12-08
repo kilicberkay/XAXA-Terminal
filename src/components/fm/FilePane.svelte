@@ -1151,7 +1151,7 @@
 
 {#snippet th(k: typeof sortKey, label: string, cls: string)}
   <th
-    class="sticky top-0 z-[1] h-7 bg-surface px-2 font-medium shadow-[inset_0_-1px_0_var(--line)] {cls}"
+    class="sticky top-0 z-[1] h-7 bg-surface px-2 font-medium shadow-[inset_0_-1px_0_var(--line)] {cls || 'text-start'}"
     aria-sort={ariaSort(k)}
   >
     <button

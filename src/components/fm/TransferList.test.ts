@@ -79,7 +79,7 @@ describe("TransferList", () => {
 
     expect(rows()).toHaveLength(5);
     expect(screen.queryByText("other.bin")).toBeNull();
-    expect(screen.getByText("2 active")).toBeTruthy();
+    expect(screen.getByText("2 in progress")).toBeTruthy();
     // 4 MiB / 4 s = 1 MiB/s; 4 MiB left → 4s (numbers and units in en format)
     expect(screen.getByText("4.0 MiB / 8.0 MiB · 1.0 MiB/s · 4s")).toBeTruthy();
     expect(screen.getByText("Queued · #1")).toBeTruthy();
@@ -254,7 +254,7 @@ describe("TransferList", () => {
     expect(screen.queryByText("a")).toBeNull();
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
     expect(toggle.getAttribute("aria-label")).toBe("Show transfers");
-    expect(screen.getByText("1 active")).toBeTruthy();
+    expect(screen.getByText("1 in progress")).toBeTruthy();
   });
 
   it("after pause/resume, speed and ETA use only the bytes above resumedDone", () => {
@@ -374,7 +374,7 @@ describe("TransferList", () => {
   it("inline expand: hint, target, server reply with copy, actions and the details link", async () => {
     const writeText = vi.fn(() => Promise.resolve());
     Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
-    add({ id: "f", name: "a.bin", status: "error", error: 'err.ftp.error|{"code":553,"reply":"Could not create file."}' });
+    add({ id: "f", name: "a.bin", status: "error", error: 'err.ftp.error|{"code":"553","reply":"553 Could not create file."}' });
     render(TransferList, { connId: "c1", onreveal: vi.fn() });
     const more = screen.getByRole("button", { name: "Details of a.bin" });
     expect(more.getAttribute("aria-expanded")).toBe("false");
@@ -384,10 +384,11 @@ describe("TransferList", () => {
     expect(block.textContent).toContain("Copy the details and share them");
     expect(block.textContent).toContain("/remote/a.bin");
     expect(block.textContent).toContain("Server: 553 Could not create file.");
+    expect(block.textContent).not.toContain("553 553");
     await fireEvent.click(screen.getByRole("button", { name: "Copy server reply" }));
     expect(writeText).toHaveBeenLastCalledWith("553 Could not create file.");
     await fireEvent.click(screen.getByRole("button", { name: "Copy details" }));
-    expect(writeText).toHaveBeenLastCalledWith(expect.stringContaining("Reply: Could not create file."));
+    expect(writeText).toHaveBeenLastCalledWith(expect.stringContaining("Reply: 553 Could not create file."));
     await fireEvent.click(screen.getByRole("button", { name: "All details…" }));
     expect(screen.getByRole("dialog", { name: "a.bin" }).textContent).toContain("553 Could not create file.");
     expectAccessibleNames(document.body);
@@ -400,7 +401,7 @@ describe("TransferList", () => {
       { rel: "x/1.txt", error: "err.fs.denied" },
       { rel: "x/2.txt", error: "err.fs.denied" },
       { rel: "x/3.txt", error: "err.fs.denied" },
-      { rel: "y.txt", error: 'err.ftp.error|{"code":552,"reply":"Quota"}' },
+      { rel: "y.txt", error: 'err.ftp.error|{"code":"552","reply":"552 Quota"}' },
     ];
     add({ id: "p", name: "site", status: "error", files: 10, error: `err.sftp.skipped|${JSON.stringify({ count: 4, items: JSON.stringify(items) })}` });
     render(TransferList, { connId: "c1" });
@@ -611,7 +612,7 @@ describe("TransferList", () => {
     await loadLocale("ar");
     try {
       add({ id: "1", name: "a.bin", status: "running", done: 4 * 1024 * 1024, total: 8 * 1024 * 1024 });
-      add({ id: "2", name: "b.bin", status: "error", error: 'err.ftp.error|{"code":553,"reply":"Could not create file."}' });
+      add({ id: "2", name: "b.bin", status: "error", error: 'err.ftp.error|{"code":"553","reply":"553 Could not create file."}' });
       render(TransferList, { connId: "c1" });
       const text = screen.getByText("a.bin").nextElementSibling!.textContent!;
       // LRI <size>/s PDI: the unit stays with its number ("4.0 MiB/s", not "s · 1/4.0 MiB")
@@ -637,7 +638,7 @@ describe("TransferList", () => {
     const entry = (name: string, status: Transfer["status"], error: string | null) =>
       transferLog.push({ connId: "c1", direction: "upload", name, from: `/l/${name}`, to: `/r/${name}`, status, error, startedAt: NOW, done: 0, resumedDone: 0, total: 0, at: NOW });
     entry("ok.bin", "done", null);
-    entry("bad.bin", "error", 'err.ftp.error|{"code":553,"reply":"Could not create file."}');
+    entry("bad.bin", "error", 'err.ftp.error|{"code":"553","reply":"553 Could not create file."}');
     entry("part", "error", `err.sftp.skipped|${JSON.stringify({ count: 1, items: JSON.stringify([{ rel: "z.txt", error: "err.fs.denied" }]) })}`);
     render(TransferList, { connId: "c1" });
     await openMore();
@@ -648,7 +649,7 @@ describe("TransferList", () => {
     await fireEvent.click(screen.getByRole("button", { name: /^Errors 2$/ }));
     expect(names()).toEqual(["bad.bin", "part"]);
     expect(dialog.textContent).toContain("Server: 553 Could not create file.");
-    await fireEvent.click(screen.getByRole("button", { name: /^Skipped 1$/ }));
+    await fireEvent.click(screen.getByRole("button", { name: /^Incomplete 1$/ }));
     expect(names()).toEqual(["part"]);
     expect(dialog.textContent).toContain("Some items failed");
     await fireEvent.click(screen.getByRole("button", { name: /^All 3$/ }));

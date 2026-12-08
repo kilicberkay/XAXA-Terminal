@@ -2857,7 +2857,12 @@ async fn upload<T: TokioTlsStream + Send>(
                 // A file the server had before is never deleted after its reply: servers that store uploads under a
                 // temporary name still have it intact. Only a file this upload created (or resumed) is of no use.
                 let part = resume.partial.lock().unwrap().take();
-                let created = existing.is_none() || resumed;
+                // Case-insensitive servers (IIS) may hold the target under another case: treat that as existing too.
+                let created = resumed
+                    || (existing.is_none()
+                        && !listed[f.parent]
+                            .as_ref()
+                            .is_some_and(|m| m.keys().any(|k| k.eq_ignore_ascii_case(&f.name))));
                 if !file_refused(&e) {
                     // Space, quota, login...: every other file would fail the same way. An own file is left to
                     // the job, which deletes it (see FtpState::transfer).

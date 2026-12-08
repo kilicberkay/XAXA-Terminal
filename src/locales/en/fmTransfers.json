@@ -10,7 +10,7 @@
   "fmTransfers.show": "Show transfers",
   "fmTransfers.hide": "Hide transfers",
   "fmTransfers.active": {
-    "other": "{count} active"
+    "other": "{count} in progress"
   },
   "fmTransfers.clearFinished": "Clear finished",
   "fmTransfers.progressLabel": "{name} progress",
@@ -74,7 +74,7 @@
   "fmTransfers.announce.partial": "{name} finished with failures: {count} failed",
   "fmTransfers.logFilter": "Filter log",
   "fmTransfers.log.errors": "Errors",
-  "fmTransfers.log.skipped": "Skipped",
+  "fmTransfers.log.skipped": "Incomplete",
   "fmTransfers.searchLog": "Search log",
   "fmTransfers.copyLog": "Copy log",
   "fmTransfers.noMatch": "No matching entries.",

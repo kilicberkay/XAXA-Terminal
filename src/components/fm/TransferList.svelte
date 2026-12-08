@@ -218,7 +218,8 @@
     }
   }
 
-  const replyText = (info: ErrorInfo) => [info.code, info.reply].filter((v) => v !== undefined).join(" ");
+  // The FTP reply already starts with its code ("553 Could not create file."); SFTP codes mean nothing to users.
+  const replyText = (info: ErrorInfo) => info.reply ?? (info.code !== undefined ? String(info.code) : "");
 
   /** Second line of a failed row: the server reply or the message; a partial job's failures by kind */
   function errorLine(raw: string): string {
@@ -480,7 +481,7 @@
         onclick={() => set(s.id)}
       >
         {s.label}
-        <span class="tabular-nums text-muted">{fmtNumber(s.count)}</span>
+        <span class="tabular-nums text-subtle">{fmtNumber(s.count)}</span>
       </button>
     {/each}
   </div>
@@ -643,7 +644,7 @@
                 <div class="min-w-0 flex-1">
                   <button
                     type="button"
-                    class="group flex w-full gap-2 rounded text-start"
+                    class="group flex w-full flex-wrap gap-x-2 rounded text-start @min-[24rem]:flex-nowrap"
                     aria-haspopup="dialog"
                     tabindex={tab}
                     onclick={(e) => {
@@ -652,7 +653,7 @@
                   >
                     <span class="min-w-[8ch] flex-1 truncate text-fg-2 group-hover:underline" dir="auto" title="{x.from} → {x.to}">{x.name}</span>
                     <span
-                      class="flex max-w-[60%] min-w-0 items-center gap-1 tabular-nums {st === 'error'
+                      class="flex max-w-full min-w-0 items-center gap-1 tabular-nums @min-[24rem]:max-w-[60%] {st === 'error'
                         ? 'text-danger'
                         : st === 'partial' || st === 'retry'
                           ? 'text-warning'
@@ -823,7 +824,7 @@
                       <div class="flex items-center gap-2">
                         <div class="min-w-0 flex-1">
                           <p class="font-medium">{kindTitle(g.kind)} ×{fmtNumber(g.items.length)}</p>
-                          <p class="truncate font-mono text-muted" dir="auto">
+                          <p class="truncate font-mono text-subtle" dir="auto">
                             {g.items
                               .slice(0, 2)
                               .map((it) => it.rel)
@@ -991,28 +992,28 @@
     <dl class="grid grid-cols-[auto_1fr] items-baseline gap-x-3 gap-y-1.5 rounded-lg bg-wash px-3 py-2 text-xs">
       <!-- An error replaces the status row: "Status: Error" would only repeat it -->
       {#if info && info.kind !== "partial"}
-        <dt class="text-muted">{t("fmTransfers.status.error")}</dt>
-        <dd class="break-all text-danger" dir="auto">{errorText(info.raw)}</dd>
+        <dt class="text-subtle">{t("fmTransfers.status.error")}</dt>
+        <dd class="break-words text-danger" dir="auto">{errorText(info.raw)}</dd>
       {:else}
-        <dt class="text-muted">{t("fmTransfers.statusLabel")}</dt>
+        <dt class="text-subtle">{t("fmTransfers.statusLabel")}</dt>
         <dd class={info?.kind === "partial" ? "text-warning" : x.status === "done" ? "text-success" : "text-fg-2"}>
           {statusText(x)}
         </dd>
       {/if}
       {#if info?.reply}
-        <dt class="text-muted">{t("fmTransfers.server")}</dt>
+        <dt class="text-subtle">{t("fmTransfers.server")}</dt>
         <dd class="break-all font-mono" dir="auto">{replyText(info)}</dd>
       {/if}
-      <dt class="text-muted">{t("fm.transferFrom")}</dt>
+      <dt class="text-subtle">{t("fm.transferFrom")}</dt>
       <dd class="min-w-0 break-all font-mono text-fg-strong" dir="ltr">{x.from}</dd>
-      <dt class="text-muted">{t("fm.transferTo")}</dt>
+      <dt class="text-subtle">{t("fm.transferTo")}</dt>
       <dd class="min-w-0 break-all font-mono text-fg-strong" dir="ltr">{x.to}</dd>
       {#if x.total}
-        <dt class="text-muted">{t("fmTransfers.transferred")}</dt>
+        <dt class="text-subtle">{t("fmTransfers.transferred")}</dt>
         <dd class="tabular-nums">{x.status === "done" ? size(x.total) : `${size(x.done)} / ${size(x.total)}`}</dd>
       {/if}
       {#if x.files !== undefined}
-        <dt class="text-muted">{t("fmTransfers.fileList")}</dt>
+        <dt class="text-subtle">{t("fmTransfers.fileList")}</dt>
         <dd class="flex flex-wrap items-center gap-x-3 tabular-nums">
           {#if okCount(x, failed) !== null}
             <span class="inline-flex items-center gap-1"><Icon name="check" size={12} class="text-success" />{t("fmTransfers.okCount", { count: fmtNumber(okCount(x, failed) ?? 0) })}</span>
@@ -1026,15 +1027,15 @@
         </dd>
       {/if}
       {#if secs !== null}
-        <dt class="text-muted">{t("fmTransfers.duration")}</dt>
+        <dt class="text-subtle">{t("fmTransfers.duration")}</dt>
         <dd class="tabular-nums">{formatEta(Math.ceil(secs))}</dd>
       {/if}
       {#if speed}
-        <dt class="text-muted">{t("fmTransfers.speed")}</dt>
+        <dt class="text-subtle">{t("fmTransfers.speed")}</dt>
         <dd class="tabular-nums">{speedText(speed)}</dd>
       {/if}
       {#if x.startedAt}
-        <dt class="text-muted">{t("fmTransfers.started")}</dt>
+        <dt class="text-subtle">{t("fmTransfers.started")}</dt>
         <dd class="tabular-nums">{when(x.startedAt)}</dd>
       {/if}
     </dl>

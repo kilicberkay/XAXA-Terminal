@@ -10,7 +10,7 @@
   "fmTransfers.show": "Aktarımları göster",
   "fmTransfers.hide": "Aktarımları gizle",
   "fmTransfers.active": {
-    "other": "{count} etkin"
+    "other": "{count} devam eden"
   },
   "fmTransfers.clearFinished": "Bitenleri temizle",
   "fmTransfers.progressLabel": "{name} ilerleme",
@@ -73,7 +73,7 @@
   "fmTransfers.announce.partial": "{name} hatalarla bitti: {count} başarısız",
   "fmTransfers.logFilter": "Günlüğü filtrele",
   "fmTransfers.log.errors": "Hatalar",
-  "fmTransfers.log.skipped": "Atlananlar",
+  "fmTransfers.log.skipped": "Eksik kalanlar",
   "fmTransfers.searchLog": "Günlükte ara",
   "fmTransfers.copyLog": "Günlüğü kopyala",
   "fmTransfers.noMatch": "Eşleşen kayıt yok.",
