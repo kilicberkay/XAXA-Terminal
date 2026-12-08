@@ -8,6 +8,7 @@ Performance release: transfer settings tuned from measurements against local in-
 
 - **SFTP**: folder transfers move up to 12 small files at once instead of 6; on a 20 ms link, 1000 small files transfer about twice as fast.
 - **FTP / FTPS / FTPES**: transfers read and write in 256 KiB chunks instead of 64 KiB; single-file throughput on fast links roughly doubles.
+- **FTP connect on firewalled servers**: when a server's passive data ports are silently dropped, the switch to active mode now happens after 5 s instead of the OS connect timeout (~21 s on Windows, 30 s elsewhere), and later connections to the same server start in active mode until the app quits.
 - **Benchmarks**: ignored `cargo test` benchmarks for SFTP and FTP/FTPS, with results and method in `benchmarks/findings/13-*` and `14-*`.
 
 ## [0.9.5]

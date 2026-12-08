@@ -35,6 +35,12 @@ use crate::types::{CmdResult, EntryKind, FileEntry};
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 const OP_TIMEOUT: Duration = Duration::from_secs(30);
 const QUIT_TIMEOUT: Duration = Duration::from_secs(5);
+/// Passive data connection: a firewall that drops the passive ports would otherwise stall until the OS gives up
+/// (~21 s on Windows, OP_TIMEOUT elsewhere) before the active fallback. Covers two lost SYNs on Linux, one on Windows.
+#[cfg(not(test))]
+const DATA_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+#[cfg(test)]
+const DATA_CONNECT_TIMEOUT: Duration = Duration::from_millis(300);
 /// Cleanup of transfers and kept partial uploads when a connection is closed on purpose.
 const CLOSE_TIMEOUT: Duration = Duration::from_secs(5);
 /// NOOP interval on the idle browsing session: well below the idle timeouts of IIS (120 s) and vsftpd (300 s).
@@ -88,18 +94,39 @@ async fn noop(session: &mut FtpSession, closed: &watch::Sender<bool>) -> CmdResu
 async fn fall_back_to_active(
     session: &mut FtpSession,
     closed: &watch::Sender<bool>,
-    active: &AtomicBool,
+    connection: &FtpConnection,
     error: &str,
 ) -> bool {
-    if active.load(Ordering::Relaxed) || error.split('|').next() != Some(FTP_DATA_UNREACHABLE) {
+    if connection.active.load(Ordering::Relaxed)
+        || error.split('|').next() != Some(FTP_DATA_UNREACHABLE)
+    {
         return false;
     }
     if noop(session, closed).await.is_err() {
         return false;
     }
     session.set_active();
-    active.store(true, Ordering::Relaxed);
+    connection.active.store(true, Ordering::Relaxed);
+    // shortcut: remembered until the app quits, and never tried passive again; persist it per profile if users ask.
+    let state = connection.app.state::<FtpState>();
+    state
+        .passive_blocked
+        .lock()
+        .unwrap()
+        .insert(connection.params.addr.clone());
     true
+}
+
+/// Opens the passive data connection within DATA_CONNECT_TIMEOUT; a timeout maps to FTP_DATA_UNREACHABLE (active fallback).
+fn passive_connect(
+    addr: std::net::SocketAddr,
+) -> Pin<Box<dyn Future<Output = FtpResult<tokio::net::TcpStream>> + Send + Sync>> {
+    Box::pin(async move {
+        tokio::time::timeout(DATA_CONNECT_TIMEOUT, tokio::net::TcpStream::connect(addr))
+            .await
+            .unwrap_or_else(|_| Err(std::io::ErrorKind::TimedOut.into()))
+            .map_err(FtpError::ConnectionError)
+    })
 }
 const TEXT_LIMIT: u64 = 5 * 1024 * 1024;
 // 256 KiB: a quarter of the per-chunk overhead of 64 KiB (tokio::fs blocking-pool hops, step timers), ~2x on loopback;
@@ -163,6 +190,8 @@ impl FtpSession {
 #[derive(Default)]
 pub struct FtpState {
     sessions: StdMutex<HashMap<String, Arc<FtpConnection>>>,
+    /// Servers (`host:port`) whose passive data connection failed: later connections start in active mode.
+    passive_blocked: StdMutex<HashSet<String>>,
 }
 
 struct FtpConnection {
@@ -343,7 +372,7 @@ impl FtpState {
         };
         let mut result = make()(&mut session, &connection.closed).await;
         if let Err(e) = &result
-            && fall_back_to_active(&mut session, &connection.closed, &connection.active, e).await
+            && fall_back_to_active(&mut session, &connection.closed, &connection, e).await
         {
             result = make()(&mut session, &connection.closed).await;
         }
@@ -485,7 +514,7 @@ impl FtpState {
             };
             let result = make()(session, &cancel).await;
             match result {
-                Err(e) if fall_back_to_active(session, &cancel, &connection.active, &e).await => {
+                Err(e) if fall_back_to_active(session, &cancel, &connection, &e).await => {
                     make()(session, &cancel).await
                 }
                 result => result,
@@ -2173,7 +2202,8 @@ async fn open_session(params: &FtpParams) -> CmdResult<FtpSession> {
             Protocol::Ftp => {
                 let mut stream = AsyncFtpStream::connect(&params.addr)
                     .await
-                    .map_err(ftp_connect_err)?;
+                    .map_err(ftp_connect_err)?
+                    .passive_stream_builder(passive_connect);
                 stream
                     .login(params.username.as_str(), params.password.as_str())
                     .await
@@ -2198,7 +2228,8 @@ async fn open_session(params: &FtpParams) -> CmdResult<FtpSession> {
                 );
                 let stream = AsyncRustlsFtpStream::connect(&params.addr)
                     .await
-                    .map_err(ftp_connect_err)?;
+                    .map_err(ftp_connect_err)?
+                    .passive_stream_builder(passive_connect);
                 let mut stream = stream
                     .into_secure(ctx, &params.tls_domain)
                     .await
@@ -2226,7 +2257,8 @@ async fn open_session(params: &FtpParams) -> CmdResult<FtpSession> {
                     &params.tls_domain,
                 )
                 .await
-                .map_err(ftp_tls_err)?;
+                .map_err(ftp_tls_err)?
+                .passive_stream_builder(passive_connect);
                 stream
                     .login(params.username.as_str(), params.password.as_str())
                     .await
@@ -2308,7 +2340,8 @@ pub async fn ftp_connect(
         password,
     };
     let mut session = open_session(&params).await?;
-    if req.ftp_active {
+    let active = req.ftp_active || state.passive_blocked.lock().unwrap().contains(&params.addr);
+    if active {
         session.set_active();
     }
 
@@ -2329,7 +2362,7 @@ pub async fn ftp_connect(
         jobs: StdMutex::default(),
         pausing: StdMutex::default(),
         closing: AtomicBool::new(false),
-        active: AtomicBool::new(req.ftp_active),
+        active: AtomicBool::new(active),
         listing: session.listing.clone(),
         session: AsyncMutex::new(session),
     });
@@ -3023,6 +3056,28 @@ mod tests {
         // A really empty folder keeps `LIST -a`.
         let (counts, mode, _) = list_twice(|_| ("150", vec![]), Listing::ListAll).await;
         assert_eq!((counts, mode), (vec![0, 0], Listing::ListAll));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn passive_connect_gives_up_on_a_silent_port() {
+        // Linux drops SYNs to a listener whose accept queue is full, like a firewall dropping the passive ports.
+        let socket = tokio::net::TcpSocket::new_v4().unwrap();
+        socket.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+        let listener = socket.listen(0).unwrap();
+        let addr = listener.local_addr().unwrap();
+        let mut queued = Vec::new();
+        while let Ok(Ok(stream)) =
+            tokio::time::timeout(DATA_CONNECT_TIMEOUT, tokio::net::TcpStream::connect(addr)).await
+        {
+            queued.push(stream);
+        }
+        let started = Instant::now();
+        let Err(e) = passive_connect(addr).await else {
+            panic!("connected to a full accept queue");
+        };
+        assert!(started.elapsed() < DATA_CONNECT_TIMEOUT * 2);
+        assert!(ftp_err(e).starts_with("err.ftp.dataUnreachable|"));
     }
 
     #[tokio::test]
