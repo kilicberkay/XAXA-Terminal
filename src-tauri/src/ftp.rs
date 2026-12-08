@@ -5,7 +5,7 @@ use std::path::Path;
 use std::pin::Pin;
 use std::str::FromStr;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex as StdMutex};
+use std::sync::{Arc, Mutex as StdMutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
@@ -793,12 +793,18 @@ fn build_tls_connector(accept_invalid_certs: bool) -> CmdResult<AsyncRustlsConne
             .with_custom_certificate_verifier(Arc::new(NoCertVerifier(provider)))
             .with_no_client_auth()
     } else {
-        let mut roots = RootCertStore::empty();
-        let native = rustls_native_certs::load_native_certs();
-        for cert in native.certs {
-            let _ = roots.add(cert);
-        }
-        builder.with_root_certificates(roots).with_no_client_auth()
+        // The system store is read from disk or the OS keychain: once per app run, not on every login.
+        static ROOTS: OnceLock<Arc<RootCertStore>> = OnceLock::new();
+        let roots = ROOTS.get_or_init(|| {
+            let mut roots = RootCertStore::empty();
+            for cert in rustls_native_certs::load_native_certs().certs {
+                let _ = roots.add(cert);
+            }
+            Arc::new(roots)
+        });
+        builder
+            .with_root_certificates(roots.clone())
+            .with_no_client_auth()
     };
 
     let connector = TokioRustlsConnector::from(Arc::new(config));
