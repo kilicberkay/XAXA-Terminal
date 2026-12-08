@@ -282,12 +282,37 @@ describe("FileManager: dual panel", () => {
       { connId: "c1", localPath: "/home/me/c.txt", remotePath: "/srv/c.txt" },
     ]);
     expect(ipc.called("sftp_download")).toBe(false);
-    // conflict check + two reloads
-    expect(ipc.argsOf("sftp_list").map((a) => a.path)).toEqual(["/srv", "/srv", "/srv", "/srv"]);
+    // conflict check + a reload at once after the first transfer + a trailing one for the second
+    expect(ipc.argsOf("sftp_list").map((a) => a.path)).toEqual(["/srv", "/srv", "/srv"]);
+    await vi.waitFor(() => expect(ipc.argsOf("sftp_list").map((a) => a.path)).toEqual(["/srv", "/srv", "/srv", "/srv"]));
     const list = screen.getByRole("region", { name: "Transfers" });
     expect(within(list).getByText("a.txt")).toBeTruthy();
     expect(within(list).getAllByText("Completed")).toHaveLength(2);
     expectAccessibleNames(document.body);
+  });
+
+  it("finished transfers of a batch reload the target list at most every 500 ms, the last one included", async () => {
+    local["/home/me"].push(ent("/home/me/e.txt"), ent("/home/me/f.txt"));
+    let failF = true;
+    const { ipc } = await setup({}, {
+      sftp_upload: (a) => {
+        if (a.remotePath === "/srv/f.txt" && failF) throw "boom";
+      },
+    });
+    await dragTo("Local", ["a.txt", "c.txt", "e.txt", "f.txt"], "Remote");
+    const lists = () => ipc.argsOf("sftp_list").length;
+    expect(ipc.argsOf("sftp_upload")).toHaveLength(4);
+    // mount + conflict check + one prompt reload; the other three finished transfers (one failed) share one trailing reload
+    expect(lists()).toBe(3);
+    await vi.waitFor(() => expect(lists()).toBe(4));
+    await new Promise((r) => setTimeout(r, 600));
+    expect(lists()).toBe(4);
+
+    // A lone transfer (here a retry) long after the batch reloads at once
+    failF = false;
+    await fireEvent.click(screen.getByRole("button", { name: "Retry transfer of f.txt" }));
+    await flush();
+    expect(lists()).toBe(5);
   });
 
   it("remote-to-local drag-and-drop calls sftp_download with the right paths", async () => {
