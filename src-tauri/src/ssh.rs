@@ -64,6 +64,16 @@ const KEX_ORDER: &[russh::kex::Name] = &[
     russh::kex::EXTENSION_OPENSSH_STRICT_KEX_AS_CLIENT,
     russh::kex::EXTENSION_OPENSSH_STRICT_KEX_AS_SERVER,
 ];
+/// russh's default cipher set with AES-256-GCM ahead of ChaCha20-Poly1305: with hardware AES it measured
+/// 2090 vs 682 MB/s (benchmarks/findings/03-ssh.md). Other targets keep russh's ChaCha-first default.
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+const CIPHER_ORDER: &[russh::cipher::Name] = &[
+    russh::cipher::AES_256_GCM,
+    russh::cipher::CHACHA20_POLY1305,
+    russh::cipher::AES_256_CTR,
+    russh::cipher::AES_192_CTR,
+    russh::cipher::AES_128_CTR,
+];
 /// How long interactive login (2FA) waits for the user's answer; when it expires, the half-open session is closed.
 #[cfg(not(test))]
 const AUTH_TIMEOUT: Duration = Duration::from_secs(180);
@@ -1318,6 +1328,10 @@ impl Hop {
             kex: std::borrow::Cow::Borrowed(KEX_ORDER),
             ..Default::default()
         };
+        #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+        {
+            preferred.cipher = std::borrow::Cow::Borrowed(CIPHER_ORDER);
+        }
         // OpenSSH-compatible HostKeyAlgorithms priority: put algorithms stored in known_hosts first
         // (prevents a false MITM warning when ECDSA is stored but the server offers Ed25519).
         let mut known_algos: Vec<russh::keys::Algorithm> =
@@ -2552,6 +2566,17 @@ mod tests {
         assert!(pos(russh::kex::ECDH_SHA2_NISTP521) < pos(russh::kex::DH_GEX_SHA256));
         assert_eq!(KEX_ORDER.len(), default.kex.len() + 3);
         assert!(!KEX_ORDER.iter().any(|k| k.as_ref().contains("sha1")));
+    }
+
+    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+    #[test]
+    fn cipher_order_puts_aes_gcm_first_and_keeps_russh_defaults() {
+        let default = russh::Preferred::default();
+        let set =
+            |c: &[russh::cipher::Name]| c.iter().copied().collect::<std::collections::HashSet<_>>();
+        assert_eq!(CIPHER_ORDER.len(), default.cipher.len());
+        assert_eq!(set(CIPHER_ORDER), set(&default.cipher));
+        assert_eq!(CIPHER_ORDER[0], russh::cipher::AES_256_GCM);
     }
 
     #[test]
