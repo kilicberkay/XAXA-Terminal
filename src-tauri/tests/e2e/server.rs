@@ -53,6 +53,10 @@ pub struct Opts {
     pub reject_first_forward_cancel: bool,
     pub forward_cancel_gate: Option<Arc<Semaphore>>,
     pub gate: Option<Arc<Gate>>,
+    /// SSH channel window; default 64 KiB (see `start`). The transfer benchmark uses russh/OpenSSH's 2 MiB.
+    pub window_size: Option<u32>,
+    /// TCP_NODELAY on accepted sockets (russh default: off, Nagle on).
+    pub nodelay: bool,
 }
 
 /// Holds the SFTP server at a given point (a deterministic "midway" for cancel and disconnect tests).
@@ -119,7 +123,7 @@ impl TestServer {
             auth_rejection_time_initial: Some(std::time::Duration::ZERO),
             // With russh on both ends and several MB pending in both directions, the session loops can deadlock
             // while writing to each other; a small window limits in-flight data (OpenSSH keeps reading here).
-            window_size: 64 * 1024,
+            window_size: opts.window_size.unwrap_or(64 * 1024),
             ..Default::default()
         });
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -130,6 +134,10 @@ impl TestServer {
             let (sessions, root) = (sessions.clone(), root.clone());
             tokio::spawn(async move {
                 while let Ok((tcp, _)) = listener.accept().await {
+                    // russh applies `Config::nodelay` only in its own accept loop, not in `run_stream`.
+                    if opts.nodelay {
+                        let _ = tcp.set_nodelay(true);
+                    }
                     let handler = Conn {
                         opts: opts.clone(),
                         root: root.clone(),

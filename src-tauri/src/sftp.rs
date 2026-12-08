@@ -22,7 +22,9 @@ pub(crate) const TEXT_LIMIT: u64 = 5 * 1024 * 1024;
 const CHUNK: usize = 1024 * 1024;
 /// In folder transfers, files below this size are transferred in parallel over the same SFTP session.
 const FOLDER_SMALL_MAX: u64 = 1024 * 1024;
-const FOLDER_WORKERS: usize = 6;
+/// Small files cost ~4-8 round trips each, so throughput scales with workers on latency (6 -> 12: ~2x at 20 ms RTT,
+/// benchmarks/findings/13-transfer-tuning-sftp.md).
+const FOLDER_WORKERS: usize = 12;
 const CANCELLED: &str = "err.sftp.cancelled";
 pub(crate) const PAUSED: &str = "err.transfer.paused";
 
@@ -276,6 +278,9 @@ pub(crate) async fn session(
                     max_packet_len: 262_144,
                     max_write_packet_len: 262_144,
                     max_concurrent_reads: 32,
+                    // Upload in-flight data is capped by the server's channel window (2 MiB on OpenSSH/russh), so
+                    // more writes barely help on latency and double the delayed-ACK stalls on servers that send
+                    // small replies under Nagle (13-transfer-tuning-sftp.md).
                     max_concurrent_writes: 8,
                     request_timeout_secs: 60,
                 },

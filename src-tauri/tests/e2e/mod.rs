@@ -11,6 +11,7 @@
 //! Tests are `#[ignore]`: `cargo test --lib e2e -- --ignored --test-threads=1`.
 //! The vault, HOME (user known_hosts) and SSH_AUTH_SOCK point to a per-process temp dir;
 //! the user's real vault, ~/.ssh files and agent are never touched.
+mod bench;
 mod conn;
 mod files;
 mod ports;
