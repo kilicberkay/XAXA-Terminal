@@ -3857,7 +3857,7 @@ mod tests {
             "/home/alice/up"
         };
         let in_local = if cfg!(windows) {
-            r"C:\Users\alice\up\x\b\u{fffd}.txt"
+            "C:\\Users\\alice\\up\\x\\b\u{fffd}.txt"
         } else {
             "/home/alice/up/x/b\u{fffd}.txt"
         };
