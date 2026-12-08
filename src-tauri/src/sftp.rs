@@ -3347,7 +3347,7 @@ pub fn transfer_set_limits(
     Ok(())
 }
 
-fn drag_root<R: Runtime>(app: &AppHandle<R>) -> CmdResult<PathBuf> {
+pub(crate) fn drag_root<R: Runtime>(app: &AppHandle<R>) -> CmdResult<PathBuf> {
     app.path()
         .app_cache_dir()
         .map(|p| p.join("drag-out"))
@@ -3386,7 +3386,7 @@ pub fn clean_drag_cache<R: Runtime>(app: &AppHandle<R>) {
     });
 }
 
-fn validate_drag_names(names: &[String]) -> CmdResult<()> {
+pub(crate) fn validate_drag_names(names: &[String]) -> CmdResult<()> {
     if names.is_empty() {
         return Err("err.fs.invalidPath".into());
     }
@@ -3471,6 +3471,10 @@ const DRAG_ICON: &[u8] = include_bytes!("../icons/32x32.png");
 
 #[cfg(not(target_os = "linux"))]
 fn start_desktop_drag(window: &Window, paths: Vec<PathBuf>) -> CmdResult<()> {
+    #[cfg(windows)]
+    if let Some(path) = paths.iter().find(|p| !crate::drag_out::shell_path_ok(p)) {
+        return Err(crate::err!("err.drag.longPath", path = path.display()));
+    }
     drag::start_drag(
         window,
         drag::DragItem::Files(paths),

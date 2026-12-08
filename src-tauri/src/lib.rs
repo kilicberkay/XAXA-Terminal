@@ -1,4 +1,5 @@
 // Module ownership: term.rs and types.rs are the shared contract; commands are registered only in this file.
+mod drag_out;
 mod external_edit;
 mod forward;
 mod fs_local;
@@ -521,6 +522,8 @@ pub fn run() {
             sftp::sftp_download,
             sftp::sftp_drag_prepare,
             sftp::sftp_drag_start,
+            drag_out::drag_out_start,
+            drag_out::drag_out_done,
             sftp::sftp_upload,
             sftp::sftp_remote_copy,
             sftp::ssh_remote_find,

@@ -69,7 +69,7 @@
   import { getCurrentWebview } from "@tauri-apps/api/webview";
   import { open as openDialog } from "@tauri-apps/plugin-dialog";
   import { onDestroy, onMount, untrack } from "svelte";
-  import { api, type FolderPolicy } from "../lib/api";
+  import { api, onDragOutFetch, type FolderPolicy } from "../lib/api";
   import { app } from "../lib/app.svelte";
   import { fmtDate, locale, rich, t } from "../lib/i18n.svelte";
   import { settings } from "../lib/settings.svelte";
@@ -425,7 +425,7 @@
   }
 
   async function prepareDesktop(entries: FileEntry[], signal?: AbortSignal) {
-    if (isFtp || !entries.length) return;
+    if (!entries.length) return;
     if (signal && stagedId && stagedEntries === entries && (preparingDesktop || (desktopBatch?.id === stagedId && !failedDesktop))) {
       followDesktopGesture(stagedId, signal);
       return;
@@ -443,7 +443,7 @@
         id,
         items: entries.map((source) => {
           const { path, name } = source;
-          return { source, transfer: enqueue({ connId, direction: "download", from: path, to: joinPath(dir, name), name }) };
+          return { source, transfer: enqueue({ connId, direction: "download", from: path, to: joinPath(dir, name), name, ...(isFtp && { ftp: true }) }) };
         }),
       };
     } catch (e) {
@@ -467,6 +467,75 @@
       desktopGesture.signal.aborted || !readyDesktop) return;
     desktopGesture = null;
     void beginDesktopDrag(desktopBatch);
+  });
+
+  // Windows: like WinSCP/FileZilla the drag leaves the window at once; Explorer asks for the items after the drop
+  // (drag-out-fetch) and waits while they download through the queue. Elsewhere the items download first.
+  const virtualDrag = isTauri() && /Windows/i.test(navigator.userAgent);
+  /** Dropped items the target has not asked for yet, by drag id */
+  const dropped = new Map<string, FileEntry[]>();
+  let fetching = $state<{ id: string; transfers: Transfer[] }[]>([]);
+  let draggingOut = false;
+
+  async function startVirtualDrag(entries: FileEntry[]) {
+    if (draggingOut || !entries.length) return;
+    draggingOut = true;
+    const id = crypto.randomUUID();
+    dropped.set(id, entries);
+    try {
+      if (!(await api.dragOutStart(id, entries.map(({ name }) => name)))) dropped.delete(id);
+    } catch (e) {
+      dropped.delete(id);
+      toast(errorText(e), "error");
+    } finally {
+      draggingOut = false;
+    }
+  }
+
+  function answerFetch(id: string, ok: boolean) {
+    api.dragOutDone(id, ok).catch((e) => toast(errorText(e), "error"));
+  }
+
+  async function fetchDropped(id: string) {
+    const entries = dropped.get(id);
+    if (!entries) return;
+    dropped.delete(id);
+    try {
+      const dir = await api.sftpDragPrepare(id, entries.map(({ name }) => name));
+      fetching.push({
+        id,
+        transfers: entries.map(({ path, name }) =>
+          enqueue({ connId, direction: "download", from: path, to: joinPath(dir, name), name, ...(isFtp && { ftp: true }) })),
+      });
+    } catch (e) {
+      toast(errorText(e), "error");
+      answerFetch(id, false);
+    }
+  }
+
+  // Explorer gets the items once every download has ended; a failed or cancelled one cancels the drop
+  $effect(() => {
+    const ended = fetching.filter((f) => f.transfers.every((t) => t.status === "done" || t.status === "error" || t.status === "cancelled"));
+    if (!ended.length) return;
+    fetching = fetching.filter((f) => !ended.includes(f));
+    for (const f of ended) answerFetch(f.id, f.transfers.every((t) => t.status === "done"));
+  });
+
+  onMount(() => {
+    if (!virtualDrag) return;
+    let unlisten: (() => void) | undefined;
+    let gone = false;
+    onDragOutFetch((id) => void fetchDropped(id)).then(
+      (fn) => (gone ? fn() : (unlisten = fn)),
+      (e) => console.error("Failed to listen for drag-out-fetch:", e),
+    );
+    return () => {
+      gone = true;
+      unlisten?.();
+      // Explorer would otherwise wait for these forever
+      for (const id of dropped.keys()) answerFetch(id, false);
+      for (const f of fetching) answerFetch(f.id, false);
+    };
   });
 
   function startDesktopDrag(e: PointerEvent) {
@@ -553,7 +622,8 @@
 
 <svelte:window onkeydown={onFindKey} />
 
-<div class="flex h-full min-h-0 flex-col bg-page" bind:this={root}>
+<!-- Busy cursor while a held drag waits for the download: releasing now would not drop anything -->
+<div class="flex h-full min-h-0 flex-col bg-page {desktopGesture ? '**:cursor-progress' : ''}" bind:this={root}>
   <div class="flex shrink-0 flex-wrap items-center gap-1 border-b border-line bg-surface p-1">
     {#if layout === "dual"}
       <button type="button" class="btn btn-xs" aria-pressed={comparing} onclick={() => (comparing = !comparing)}>
@@ -664,8 +734,8 @@
         compact={layout !== "dual"}
         ontransfer={download}
         onupload={pickUpload}
-        ondesktop={isFtp ? undefined : prepareDesktop}
-        ondesktopdrag={isFtp ? undefined : prepareDesktop}
+        ondesktop={prepareDesktop}
+        ondesktopdrag={virtualDrag ? startVirtualDrag : prepareDesktop}
         ondropfrom={layout === "dual" ? onDropFrom : undefined}
         onentries={layout === "dual" ? (entries) => (remoteEntries = entries) : undefined}
         onnavigate={layout === "dual" ? (path) => mirror("remote", path) : undefined}

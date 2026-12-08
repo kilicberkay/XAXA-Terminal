@@ -265,6 +265,9 @@ export interface TransferScanEvent {
 }
 export const onTransferScan = (cb: (e: TransferScanEvent) => void): Promise<UnlistenFn> =>
   listen<TransferScanEvent>("transfer-scan", (e) => cb(e.payload));
+/** Windows: a drop target asks for the dragged items (drag id); answer with api.dragOutDone */
+export const onDragOutFetch = (cb: (id: string) => void): Promise<UnlistenFn> =>
+  listen<string>("drag-out-fetch", (e) => cb(e.payload));
 
 /** Rule for same-named files inside when transferring a folder onto an existing folder */
 export type FolderPolicy = FtpConflict;
@@ -526,6 +529,10 @@ export const api = {
   /** Stops and deletes the partial file; the transfer returns with "err.sftp.cancelled" */
   sftpDragPrepare: (id: string, names: string[]) => invoke<string>("sftp_drag_prepare", { id, names }),
   sftpDragStart: (id: string, names: string[]) => invoke<void>("sftp_drag_start", { id, names }),
+  /** Windows: starts the drag at once; true once the drop target took the items and will ask for them (onDragOutFetch) */
+  dragOutStart: (id: string, names: string[]) => invoke<boolean>("drag_out_start", { id, names }),
+  /** Answers onDragOutFetch: the items are in the drag cache (ok) or their download failed */
+  dragOutDone: (id: string, ok: boolean) => invoke<void>("drag_out_done", { id, ok }),
   transferCancel: (transferId: string) => invoke<void>("transfer_cancel", { transferId }),
   /** Stops, keeps the partial file for resuming; the transfer returns with "err.transfer.paused" */
   transferPause: (transferId: string) => invoke<void>("transfer_pause", { transferId }),

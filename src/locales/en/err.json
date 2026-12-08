@@ -1,6 +1,8 @@
 {
   "err.common.port": "Port must be between 1 and 65535",
   "err.drag.start": "Could not start dragging: {error}",
+  "err.drag.longPath": "Path too long for dragging to Windows (max. 259 characters): {path}",
+  "err.drag.target": "This drop target cannot receive remote files. Drop them on a File Explorer folder or the desktop.",
   "err.editor.alreadyOpen": "This file is open in another editing session.",
   "err.editor.cacheDir": "Cache folder not found: {error}",
   "err.editor.conflict": "The server file changed. Your local draft is still available.",

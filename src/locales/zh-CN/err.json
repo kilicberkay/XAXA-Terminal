@@ -1,6 +1,8 @@
 {
   "err.common.port": "端口必须介于 1 到 65535 之间",
   "err.drag.start": "无法开始拖动：{error}",
+  "err.drag.longPath": "路径过长，无法拖到 Windows（最多 259 个字符）：{path}",
+  "err.drag.target": "此放置目标无法接收远程文件。请将其放到文件资源管理器的文件夹或桌面上。",
   "err.editor.alreadyOpen": "此文件已在另一个编辑会话中打开。",
   "err.editor.cacheDir": "找不到缓存文件夹：{error}",
   "err.editor.conflict": "服务器上的文件已更改。本地草稿已保留。",

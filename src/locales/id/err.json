@@ -1,6 +1,8 @@
 {
   "err.common.port": "Port harus antara 1 dan 65535",
   "err.drag.start": "Tidak dapat mulai menyeret: {error}",
+  "err.drag.longPath": "Jalur terlalu panjang untuk diseret ke Windows (maks. 259 karakter): {path}",
+  "err.drag.target": "Target ini tidak dapat menerima berkas jarak jauh. Letakkan di folder File Explorer atau di desktop.",
   "err.editor.alreadyOpen": "Berkas ini terbuka di sesi pengeditan lain.",
   "err.editor.cacheDir": "Folder cache tidak ditemukan: {error}",
   "err.editor.conflict": "Berkas di server berubah. Draf lokal tetap tersedia.",
