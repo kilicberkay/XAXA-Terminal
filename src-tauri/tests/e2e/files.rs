@@ -2103,6 +2103,67 @@ async fn sftp_text_limits() {
     }
 }
 
+/// Recursive chmod, folder planning and recursive delete walk a tree level by level in parallel: at
+/// 100 ms RTT each one is a few seconds for 9 folders and 80 files instead of ~10 s one round trip at a time.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
+async fn sftp_recursive_operations_run_in_parallel() {
+    use std::os::unix::fs::PermissionsExt;
+    let b = in_process(server::Opts::default()).await;
+    let server = b.server.as_ref().unwrap();
+    let tree = server.root.join("tree");
+    for d in 0..4 {
+        let sub = tree.join(format!("d{d}"));
+        std::fs::create_dir_all(sub.join("deeper")).unwrap();
+        for f in 0..10 {
+            std::fs::write(sub.join(format!("f{f}.txt")), pattern(100, d * 10 + f)).unwrap();
+            std::fs::write(sub.join(format!("deeper/g{f}.txt")), pattern(50, f)).unwrap();
+        }
+    }
+    let (port, _proxy) = bench::delay_proxy(server.addr, Duration::from_millis(50)).await;
+    forget_port(port);
+    let mut r = req(&b);
+    r["port"] = port.into();
+    let c = connect_ok(&r).await;
+    let s = Sftp(c.clone());
+    s.home().await;
+    let limit = Duration::from_secs(6);
+
+    let t = Instant::now();
+    sftp::sftp_chmod(
+        app().state(),
+        app().state(),
+        c.clone(),
+        "/tree".into(),
+        0o751,
+        Some(true),
+    )
+    .await
+    .unwrap();
+    let took = t.elapsed();
+    eprintln!("chmod {took:?}");
+    assert!(took < limit, "chmod {took:?}");
+    let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode(&tree), 0o751);
+    assert_eq!(mode(&tree.join("d3/deeper")), 0o751);
+    assert_eq!(mode(&tree.join("d2/deeper/g9.txt")), 0o751);
+
+    let local = local_temp().join("tree");
+    let t = Instant::now();
+    s.download("/tree", &local, "e2e-par-down").await.unwrap();
+    eprintln!("download {:?}", t.elapsed());
+    assert_eq!(local_tree(&local), local_tree(&tree));
+
+    let t = Instant::now();
+    s.remove("/tree", true).await.unwrap();
+    let took = t.elapsed();
+    eprintln!("remove {took:?}");
+    assert!(took < limit, "remove {took:?}");
+    assert!(!tree.exists());
+    disconnect(&c).await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
 async fn sftp_rename_and_delete() {

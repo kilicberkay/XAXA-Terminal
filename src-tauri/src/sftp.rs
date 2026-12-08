@@ -557,13 +557,16 @@ pub async fn sftp_remove(
         }
         return s.remove_dir(path).await.map_err(err);
     }
-    // Folders are collected breadth-first; deleting in reverse order removes children before parents.
-    let mut dirs = vec![path];
-    let mut i = 0;
+    // Folders are walked level by level (each level in parallel); deleting the levels in reverse order removes
+    // children before parents.
+    let mut levels = vec![vec![path]];
     let mut touched = 0usize;
-    while let Some(dir) = dirs.get(i).cloned() {
-        i += 1;
-        for e in s.read_dir(&dir).await.map_err(err)? {
+    loop {
+        let entries = list_level(&s, levels.last().unwrap(), None)
+            .await
+            .map_err(err)?;
+        let mut found = Vec::new();
+        for (dir, e) in entries {
             let name = e.file_name();
             // Non-UTF-8 (lossily decoded) names must not abort the delete.
             if !remote_name_ok(&name) {
@@ -573,18 +576,99 @@ pub async fn sftp_remove(
             if touched > MAX_RECURSIVE_ENTRIES {
                 return Err(too_many());
             }
-            let p = join(&dir, &name);
-            if real_type(&s, &p, e.file_type()).await.map_err(err)? == FileType::Dir {
-                dirs.push(p);
-            } else {
-                s.remove_file(p).await.map_err(err)?;
-            }
+            found.push((join(&dir, &name), e.file_type()));
         }
+        let next: Vec<String> = run_bounded(
+            found
+                .into_iter()
+                .map(|(p, ft)| {
+                    let s = s.clone();
+                    async move {
+                        if real_type(&s, &p, ft).await? == FileType::Dir {
+                            return Ok(Some(p));
+                        }
+                        s.remove_file(p).await.map(|()| None)
+                    }
+                })
+                .collect(),
+        )
+        .await
+        .map_err(err)?
+        .into_iter()
+        .flatten()
+        .collect();
+        if next.is_empty() {
+            break;
+        }
+        levels.push(next);
     }
-    for d in dirs.iter().rev() {
-        s.remove_dir(d.as_str()).await.map_err(err)?;
+    for level in levels.into_iter().rev() {
+        run_bounded(
+            level
+                .into_iter()
+                .map(|d| {
+                    let s = s.clone();
+                    async move { s.remove_dir(d).await }
+                })
+                .collect(),
+        )
+        .await
+        .map_err(err)?;
     }
     Ok(())
+}
+
+/// Runs `jobs` with at most `FOLDER_WORKERS` in flight and returns their results in completion order. The first error
+/// is returned at once; the jobs still running are aborted when the set is dropped.
+async fn run_bounded<T, E, F>(jobs: Vec<F>) -> Result<Vec<T>, E>
+where
+    F: Future<Output = Result<T, E>> + Send + 'static,
+    T: Send + 'static,
+    E: Send + 'static,
+{
+    let mut jobs = jobs.into_iter();
+    let mut set = tokio::task::JoinSet::new();
+    let mut out = Vec::new();
+    loop {
+        while set.len() < FOLDER_WORKERS
+            && let Some(job) = jobs.next()
+        {
+            set.spawn(job);
+        }
+        let Some(done) = set.join_next().await else {
+            return Ok(out);
+        };
+        // A panicking job panics the caller, as the sequential loop did.
+        out.push(done.unwrap_or_else(|e| std::panic::resume_unwind(e.into_panic()))?);
+    }
+}
+
+/// Lists the folders of one walk level in parallel: (folder, entry) pairs. `open`: attributes set on each folder
+/// before it is listed.
+async fn list_level(
+    s: &Arc<SftpSession>,
+    dirs: &[String],
+    open: Option<FileAttributes>,
+) -> Result<Vec<(String, russh_sftp::client::fs::DirEntry)>, SftpError> {
+    let listed = run_bounded(
+        dirs.iter()
+            .map(|d| {
+                let (s, d, open) = (s.clone(), d.clone(), open.clone());
+                async move {
+                    if let Some(open) = open {
+                        s.set_metadata(d.as_str(), open).await?;
+                    }
+                    let entries = s.read_dir(d.as_str()).await?;
+                    Ok::<_, SftpError>((d, entries))
+                }
+            })
+            .collect(),
+    )
+    .await?;
+    Ok(listed
+        .into_iter()
+        .flat_map(|(d, entries)| entries.map(move |e| (d.clone(), e)))
+        .collect())
 }
 
 const MAX_RECURSIVE_ENTRIES: usize = 100_000;
@@ -607,24 +691,22 @@ async fn apply_metadata_recursive(
     if !s.symlink_metadata(&path).await.map_err(err)?.is_dir() {
         return s.set_metadata(path, attrs).await.map_err(err);
     }
-    // Folders are changed last, deepest first: a mode that removes x/r (0644)
-    // must not cut off access to subfolders before the walk finishes.
-    let mut dirs = vec![path];
-    let mut i = 0usize;
+    // Folders are changed last, deepest level first: a mode that removes x/r (0644)
+    // must not cut off access to subfolders before the walk finishes. Each level runs in parallel.
+    // Temporary owner rwx for the walk (the final pass sets the full mode): OpenSSH silently drops
+    // entries from the listing of a folder without x permission.
+    let open = attrs.permissions.map(|m| FileAttributes {
+        permissions: Some(m | 0o700),
+        ..Default::default()
+    });
+    let mut levels = vec![vec![path]];
     let mut touched = 1usize;
-    while let Some(dir) = dirs.get(i).cloned() {
-        i += 1;
-        // Temporary owner rwx for the walk (the final pass sets the full mode): OpenSSH silently drops
-        // entries from the listing of a folder without x permission.
-        if let Some(m) = attrs.permissions {
-            let open = FileAttributes {
-                permissions: Some(m | 0o700),
-                ..Default::default()
-            };
-            s.set_metadata(&dir, open).await.map_err(err)?;
-        }
-        let entries = s.read_dir(&dir).await.map_err(err)?;
-        for e in entries {
+    loop {
+        let entries = list_level(s, levels.last().unwrap(), open.clone())
+            .await
+            .map_err(err)?;
+        let mut found = Vec::new();
+        for (dir, e) in entries {
             let name = e.file_name();
             if !remote_name_ok(&name) {
                 continue;
@@ -633,19 +715,45 @@ async fn apply_metadata_recursive(
             if touched > MAX_RECURSIVE_ENTRIES {
                 return Err(too_many());
             }
-            let p = join(&dir, &name);
-            let ft = real_type(s, &p, e.file_type()).await.map_err(err)?;
-            match ft {
-                FileType::Symlink => {}
-                FileType::Dir => dirs.push(p),
-                _ => s.set_metadata(&p, attrs.clone()).await.map_err(err)?,
-            }
+            found.push((join(&dir, &name), e.file_type()));
         }
+        let next: Vec<String> = run_bounded(
+            found
+                .into_iter()
+                .map(|(p, ft)| {
+                    let (s, attrs) = (s.clone(), attrs.clone());
+                    async move {
+                        match real_type(&s, &p, ft).await? {
+                            FileType::Symlink => Ok(None),
+                            FileType::Dir => Ok(Some(p)),
+                            _ => s.set_metadata(p, attrs).await.map(|()| None),
+                        }
+                    }
+                })
+                .collect(),
+        )
+        .await
+        .map_err(err)?
+        .into_iter()
+        .flatten()
+        .collect();
+        if next.is_empty() {
+            break;
+        }
+        levels.push(next);
     }
-    for d in dirs.iter().rev() {
-        s.set_metadata(d.as_str(), attrs.clone())
-            .await
-            .map_err(err)?;
+    for level in levels.into_iter().rev() {
+        run_bounded(
+            level
+                .into_iter()
+                .map(|d| {
+                    let (s, attrs) = (s.clone(), attrs.clone());
+                    async move { s.set_metadata(d, attrs).await }
+                })
+                .collect(),
+        )
+        .await
+        .map_err(err)?;
     }
     Ok(())
 }
@@ -1658,58 +1766,80 @@ pub async fn sftp_download(
         let mut plan: Plan<String, PathBuf> = Plan::default();
         let meta = s.metadata(&remote_path).await.map_err(|e| session_err(st, conn, &s, e))?;
         if meta.is_dir() {
-            let mut queue = vec![(remote_path.clone(), local.clone())];
+            let mut level = vec![(remote_path.clone(), local.clone())];
             let mut touched = 0usize;
-            while let Some((rdir, ldir)) = queue.pop() {
+            while !level.is_empty() {
                 prog.check()?;
-                // A subfolder that cannot be listed is skipped (and not created locally); the selected folder aborts.
-                let entries = match s.read_dir(&rdir).await.map_err(|e| session_err(st, conn, &s, e)) {
-                    Err(e) if rdir != remote_path && skippable(&e) => {
-                        plan.skipped.push(rdir);
-                        continue;
+                // The folders of one level are listed in parallel, then entries reported as folders are checked with lstat.
+                let listed = run_bounded(level.drain(..).map(|(rdir, ldir)| {
+                    let (s, state) = (s.clone(), prog.state.clone());
+                    async move {
+                        check_state(&state)?;
+                        let entries = s.read_dir(rdir.as_str()).await;
+                        CmdResult::Ok((rdir, ldir, entries))
                     }
-                    entries => entries?,
-                };
-                plan.dirs.push(ldir.clone());
-                let mut seen_lower = std::collections::HashSet::<String>::new();
-                for e in entries {
-                    touched += 1;
-                    if touched > MAX_RECURSIVE_ENTRIES {
-                        return Err(too_many());
-                    }
-                    let name = e.file_name();
-                    let rp = join(&rdir, &name);
-                    // A non-UTF-8 or platform-invalid name, or (on case-insensitive Windows/macOS file systems) a second
-                    // clashing name that would overwrite the first, skips only that entry.
-                    if name.contains('\u{fffd}')
-                        || !safe_name(&name)
-                        || (cfg!(any(target_os = "windows", target_os = "macos"))
-                            && !seen_lower.insert(name.to_lowercase()))
-                    {
-                        plan.skipped.push(rp);
-                        continue;
-                    }
-                    let ft = match real_type(&s, &rp, e.file_type()).await.map_err(sftp_err) {
-                        Err(e) if skippable(&e) => {
+                }).collect()).await?;
+                let (mut dirs, mut files) = (Vec::new(), Vec::new());
+                for (rdir, ldir, entries) in listed {
+                    // A subfolder that cannot be listed is skipped (and not created locally); the selected folder aborts.
+                    let entries = match entries.map_err(|e| session_err(st, conn, &s, e)) {
+                        Err(e) if rdir != remote_path && skippable(&e) => {
+                            plan.skipped.push(rdir);
+                            continue;
+                        }
+                        entries => entries?,
+                    };
+                    plan.dirs.push(ldir.clone());
+                    let mut seen_lower = std::collections::HashSet::<String>::new();
+                    for e in entries {
+                        touched += 1;
+                        if touched > MAX_RECURSIVE_ENTRIES {
+                            return Err(too_many());
+                        }
+                        let name = e.file_name();
+                        let rp = join(&rdir, &name);
+                        // A non-UTF-8 or platform-invalid name, or (on case-insensitive Windows/macOS file systems) a second
+                        // clashing name that would overwrite the first, skips only that entry.
+                        if name.contains('\u{fffd}')
+                            || !safe_name(&name)
+                            || (cfg!(any(target_os = "windows", target_os = "macos"))
+                                && !seen_lower.insert(name.to_lowercase()))
+                        {
                             plan.skipped.push(rp);
                             continue;
                         }
-                        ft => ft?,
-                    };
-                    match ft {
-                        FileType::Dir => queue.push((rp, ldir.join(&name))),
-                        FileType::File => {
-                            let lp = ldir.join(&name);
-                            if let Some(p) = policy.filter(|p| *p != FolderPolicy::Overwrite) {
-                                let dst = tokio::fs::metadata(&lp).await.ok();
-                                if !p.writes(e.metadata().mtime, dst.map(|m| file_mtime_secs(&m))) {
-                                    continue;
-                                }
-                            }
-                            plan.files.push((rp, lp, e.metadata().len()))
+                        let lp = ldir.join(&name);
+                        match e.file_type() {
+                            ft if ft.is_dir() => dirs.push((rp, lp, e.metadata())),
+                            FileType::File => files.push((rp, lp, e.metadata())),
+                            _ => {}
                         }
-                        _ => {}
                     }
+                }
+                let typed = run_bounded(dirs.into_iter().map(|(rp, lp, attrs)| {
+                    let s = s.clone();
+                    async move {
+                        let ft = real_type(&s, &rp, FileType::Dir).await;
+                        CmdResult::Ok((rp, lp, attrs, ft))
+                    }
+                }).collect()).await?;
+                for (rp, lp, attrs, ft) in typed {
+                    match ft.map_err(sftp_err) {
+                        Err(e) if skippable(&e) => plan.skipped.push(rp),
+                        Err(e) => return Err(e),
+                        Ok(FileType::Dir) => level.push((rp, lp)),
+                        Ok(FileType::File) => files.push((rp, lp, attrs)),
+                        Ok(_) => {}
+                    }
+                }
+                for (rp, lp, attrs) in files {
+                    if let Some(p) = policy.filter(|p| *p != FolderPolicy::Overwrite) {
+                        let dst = tokio::fs::metadata(&lp).await.ok();
+                        if !p.writes(attrs.mtime, dst.map(|m| file_mtime_secs(&m))) {
+                            continue;
+                        }
+                    }
+                    plan.files.push((rp, lp, attrs.len()))
                 }
                 prog.scanned(plan.files.len());
             }
@@ -2407,7 +2537,7 @@ pub async fn sftp_upload(
 }
 
 async fn plan_remote_copy(
-    src_s: &SftpSession,
+    src_s: &Arc<SftpSession>,
     src_root: &str,
     dst_root: &str,
 ) -> CmdResult<Plan<String, String>> {
@@ -2423,44 +2553,72 @@ async fn plan_remote_copy(
             .push((src_root.to_string(), dst_root.to_string(), size));
         return Ok(plan);
     }
-    let mut queue = vec![(src_root.to_string(), dst_root.to_string())];
-    let mut i = 0usize;
+    let mut level = vec![(src_root.to_string(), dst_root.to_string())];
     let mut touched = 0usize;
-    while let Some((sr, dr)) = queue.get(i).cloned() {
-        i += 1;
-        // A subfolder that cannot be listed is skipped (and not created); the selected folder aborts.
-        let entries = match src_s.read_dir(&sr).await.map_err(sftp_err) {
-            Err(e) if i > 1 && skippable(&e) => {
-                plan.skipped.push(sr);
-                continue;
-            }
-            entries => entries?,
-        };
-        plan.dirs.push(dr.clone());
-        for e in entries {
-            touched += 1;
-            if touched > MAX_RECURSIVE_ENTRIES {
-                return Err(too_many());
-            }
-            let name = e.file_name();
-            let sp = join(&sr, &name);
-            if name.contains('\u{fffd}') || !safe_name(&name) {
-                plan.skipped.push(sp);
-                continue;
-            }
-            let dp = join(&dr, &name);
-            let ft = match real_type(src_s, &sp, e.file_type()).await.map_err(sftp_err) {
-                Err(e) if skippable(&e) => {
+    while !level.is_empty() {
+        // The folders of one level are listed in parallel, then entries reported as folders are checked with lstat.
+        let listed = run_bounded(
+            level
+                .drain(..)
+                .map(|(sr, dr)| {
+                    let s = src_s.clone();
+                    async move {
+                        let entries = s.read_dir(sr.as_str()).await;
+                        CmdResult::Ok((sr, dr, entries))
+                    }
+                })
+                .collect(),
+        )
+        .await?;
+        let mut dirs = Vec::new();
+        for (sr, dr, entries) in listed {
+            // A subfolder that cannot be listed is skipped (and not created); the selected folder aborts.
+            let entries = match entries.map_err(sftp_err) {
+                Err(e) if sr != src_root && skippable(&e) => {
+                    plan.skipped.push(sr);
+                    continue;
+                }
+                entries => entries?,
+            };
+            plan.dirs.push(dr.clone());
+            for e in entries {
+                touched += 1;
+                if touched > MAX_RECURSIVE_ENTRIES {
+                    return Err(too_many());
+                }
+                let name = e.file_name();
+                let sp = join(&sr, &name);
+                if name.contains('\u{fffd}') || !safe_name(&name) {
                     plan.skipped.push(sp);
                     continue;
                 }
-                ft => ft?,
-            };
-            if ft == FileType::Dir {
-                queue.push((sp, dp));
-            } else if ft == FileType::File {
-                let sz = e.metadata().len();
-                plan.files.push((sp, dp, sz));
+                let dp = join(&dr, &name);
+                match e.file_type() {
+                    ft if ft.is_dir() => dirs.push((sp, dp, e.metadata().len())),
+                    FileType::File => plan.files.push((sp, dp, e.metadata().len())),
+                    _ => {}
+                }
+            }
+        }
+        let typed = run_bounded(
+            dirs.into_iter()
+                .map(|(sp, dp, size)| {
+                    let s = src_s.clone();
+                    async move {
+                        let ft = real_type(&s, &sp, FileType::Dir).await;
+                        CmdResult::Ok((sp, dp, size, ft))
+                    }
+                })
+                .collect(),
+        )
+        .await?;
+        for (sp, dp, size, ft) in typed {
+            match ft.map_err(sftp_err) {
+                Err(e) if skippable(&e) => plan.skipped.push(sp),
+                Err(e) => return Err(e),
+                Ok(FileType::Dir) => level.push((sp, dp)),
+                Ok(FileType::File) => plan.files.push((sp, dp, size)),
+                Ok(_) => {}
             }
         }
     }
