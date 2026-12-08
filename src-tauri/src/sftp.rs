@@ -33,9 +33,14 @@ const RUN: u8 = 0;
 const CANCEL: u8 = 1;
 const PAUSE: u8 = 2;
 
+type UploadUse = (Arc<SftpSession>, usize);
+
 #[derive(Default)]
 pub struct SftpState {
     sessions: Mutex<HashMap<String, Arc<OnceCell<Arc<SftpSession>>>>>,
+    /// Sessions carrying large uploads per connection, with the number of uploads on each (`upload_session`).
+    uploads: Mutex<HashMap<String, Vec<UploadUse>>>,
+    upload_open: tokio::sync::Mutex<()>,
     transfers: Mutex<HashMap<String, Arc<AtomicU8>>>,
     /// Speed limit shared by all transfers in one direction
     down_limit: Limiter,
@@ -180,6 +185,18 @@ impl Limiter {
 /// deleted with `transfer_discard`.
 pub fn drop_conn(state: &SftpState, conn_id: &str) {
     state.sessions.lock().unwrap().remove(conn_id);
+    state.uploads.lock().unwrap().remove(conn_id);
+}
+
+/// For e2e tests: sessions with running large uploads on the connection (main and extra).
+#[cfg(all(test, not(target_os = "macos")))]
+pub(crate) fn upload_sessions(state: &SftpState, conn_id: &str) -> usize {
+    state
+        .uploads
+        .lock()
+        .unwrap()
+        .get(conn_id)
+        .map_or(0, Vec::len)
 }
 
 #[cfg(all(test, not(target_os = "macos")))]
@@ -270,28 +287,7 @@ pub(crate) async fn session(
         return Err(e);
     }
     let res = cell
-        .get_or_try_init(|| async {
-            let started = Instant::now();
-            let ch = ssh::open_sftp_channel(ssh, conn_id).await?;
-            let s = SftpSession::new_with_config(
-                ch.into_stream(),
-                russh_sftp::client::Config {
-                    max_packet_len: 262_144,
-                    max_write_packet_len: 262_144,
-                    max_concurrent_reads: read_depth(started.elapsed()),
-                    // Upload in-flight data is capped by the server's channel window (2 MiB on OpenSSH/russh), so
-                    // more writes barely help on latency and double the delayed-ACK stalls on servers that send
-                    // small replies under Nagle (13-transfer-tuning-sftp.md).
-                    max_concurrent_writes: 8,
-                    // A reply can queue behind all reads in flight (32 x 256 KiB = 8 MiB per transfer): 60 s failed
-                    // a 4 MiB download below ~1 Mbit/s. Dead links are detected by the SSH keepalive instead.
-                    request_timeout_secs: 300,
-                },
-            )
-            .await
-            .map_err(|e| crate::err!("err.sftp.start", error = e))?;
-            Ok::<_, String>(Arc::new(s))
-        })
+        .get_or_try_init(|| open_session(ssh, conn_id))
         .await
         .cloned();
     if let Err(e) = ssh.handle(conn_id) {
@@ -300,6 +296,119 @@ pub(crate) async fn session(
     }
     // On an init error, waiting calls retry through the same cell.
     res
+}
+
+/// Opens a new SFTP channel and session on the connection.
+async fn open_session(ssh: &SshState, conn_id: &str) -> CmdResult<Arc<SftpSession>> {
+    let started = Instant::now();
+    let ch = ssh::open_sftp_channel(ssh, conn_id).await?;
+    let s = SftpSession::new_with_config(
+        ch.into_stream(),
+        russh_sftp::client::Config {
+            max_packet_len: 262_144,
+            max_write_packet_len: 262_144,
+            max_concurrent_reads: read_depth(started.elapsed()),
+            // Upload in-flight data is capped by the server's channel window (2 MiB on OpenSSH/russh), so
+            // more writes barely help on latency and double the delayed-ACK stalls on servers that send
+            // small replies under Nagle (13-transfer-tuning-sftp.md).
+            max_concurrent_writes: 8,
+            // A reply can queue behind all reads in flight (32 x 256 KiB = 8 MiB per transfer): 60 s failed
+            // a 4 MiB download below ~1 Mbit/s. Dead links are detected by the SSH keepalive instead.
+            request_timeout_secs: 300,
+        },
+    )
+    .await
+    .map_err(|e| crate::err!("err.sftp.start", error = e))?;
+    Ok(Arc::new(s))
+}
+
+/// Concurrent uploads per connection that get their own SFTP channel (`upload_session`).
+const UPLOAD_CHANNELS: usize = 4;
+
+/// The session that carries the large files of one upload. Upload speed per channel is capped by the server's channel
+/// window (~2 MiB per round trip on OpenSSH), so each concurrent upload gets its own channel (two 100 MiB uploads at
+/// 20 ms RTT: 41 -> 80 MiB/s in total): the main session first, then up to `UPLOAD_CHANNELS - 1` extra sessions that
+/// open on demand and close with their last upload. If a channel cannot be opened (MaxSessions is shared with
+/// terminal tabs), the least busy session is shared.
+async fn upload_session<'a>(
+    ssh: &SshState,
+    st: &'a SftpState,
+    conn_id: &str,
+    main: &Arc<SftpSession>,
+) -> UploadSlot<'a> {
+    let slot = |s: Arc<SftpSession>| UploadSlot {
+        st,
+        conn_id: conn_id.to_string(),
+        s,
+    };
+    // Claims the main session if no large upload runs on it, else returns the number of busy sessions.
+    let claim_main = || {
+        let mut uploads = st.uploads.lock().unwrap();
+        let list = uploads.entry(conn_id.to_string()).or_default();
+        if list.iter().any(|(s, _)| Arc::ptr_eq(s, main)) {
+            return Err(list.len());
+        }
+        list.push((main.clone(), 1));
+        Ok(())
+    };
+    if claim_main().is_ok() {
+        return slot(main.clone());
+    }
+    // One extra channel opens at a time, so concurrent uploads cannot open more than the limit.
+    let _opening = st.upload_open.lock().await;
+    let busy = match claim_main() {
+        Ok(()) => return slot(main.clone()),
+        Err(busy) => busy,
+    };
+    if busy < UPLOAD_CHANNELS
+        && let Ok(extra) = open_session(ssh, conn_id).await
+    {
+        let mut uploads = st.uploads.lock().unwrap();
+        uploads
+            .entry(conn_id.to_string())
+            .or_default()
+            .push((extra.clone(), 1));
+        return slot(extra);
+    }
+    let mut uploads = st.uploads.lock().unwrap();
+    let list = uploads.entry(conn_id.to_string()).or_default();
+    let s = match list.iter_mut().min_by_key(|(_, n)| *n) {
+        Some((s, n)) => {
+            *n += 1;
+            s.clone()
+        }
+        None => {
+            list.push((main.clone(), 1));
+            main.clone()
+        }
+    };
+    drop(uploads);
+    slot(s)
+}
+
+/// An upload's claim on a session from `upload_session`; an extra session closes when its last claim is dropped.
+struct UploadSlot<'a> {
+    st: &'a SftpState,
+    conn_id: String,
+    s: Arc<SftpSession>,
+}
+
+impl Drop for UploadSlot<'_> {
+    fn drop(&mut self) {
+        let mut uploads = self.st.uploads.lock().unwrap();
+        let Some(list) = uploads.get_mut(&self.conn_id) else {
+            return;
+        };
+        if let Some(i) = list.iter().position(|(s, _)| Arc::ptr_eq(s, &self.s)) {
+            list[i].1 -= 1;
+            if list[i].1 == 0 {
+                list.swap_remove(i);
+            }
+        }
+        if list.is_empty() {
+            uploads.remove(&self.conn_id);
+        }
+    }
 }
 
 /// Reads in flight per download, from the time the SFTP channel took to open (channel open + subsystem request: two
@@ -2325,6 +2434,13 @@ pub async fn sftp_upload(
                 .collect();
             put_small_files(&app, &s, &mut prog, files, resume, &mut plan.skipped).await?;
         }
+        // Large files take their own channel if another upload already fills the main one.
+        let slot = if seq_files.iter().any(|f| f.2 > FOLDER_SMALL_MAX) {
+            Some(upload_session(&ssh, st, conn, &s).await)
+        } else {
+            None
+        };
+        let s = slot.as_ref().map_or_else(|| s.clone(), |u| u.s.clone());
         for (lp, rp, size) in seq_files {
             let current = lp.to_string_lossy();
             prog.check()?;
@@ -2756,6 +2872,12 @@ pub async fn sftp_remote_copy(
                 .collect();
             put_small_files(&app, &dst_s, &mut prog, files, resume, &mut plan.skipped).await?;
         }
+        let slot = if seq_files.iter().any(|f| f.2 > FOLDER_SMALL_MAX) {
+            Some(upload_session(&ssh, st, &dst_conn_id, &dst_s).await)
+        } else {
+            None
+        };
+        let dst_s = slot.as_ref().map_or_else(|| dst_s.clone(), |u| u.s.clone());
         for (sp, dp, size) in seq_files {
             prog.check()?;
             let opened: CmdResult<_> = async {

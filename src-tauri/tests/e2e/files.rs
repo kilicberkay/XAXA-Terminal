@@ -2237,6 +2237,62 @@ async fn sftp_rename_and_delete() {
     }
 }
 
+/// Concurrent large uploads get their own SFTP channel (each channel is capped by the server's window per round trip):
+/// at 20 ms RTT three uploads take about as long as one. Extra channels close with their upload; if the server refuses
+/// more channels (MaxSessions), the uploads share the main one.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
+async fn sftp_concurrent_uploads_use_extra_channels() {
+    let data = pattern(2 * 1024 * 1024, 77);
+    let src = local_temp().join("big.bin");
+    std::fs::write(&src, &data).unwrap();
+    async fn uploads(c: &str, src: &Path, n: usize, tag: &str) -> Duration {
+        let t = Instant::now();
+        let mut set = tokio::task::JoinSet::new();
+        for i in 0..n {
+            let (s, src) = (Sftp(c.to_string()), src.to_path_buf());
+            let (remote, id) = (format!("/{tag}-{i}.bin"), format!("e2e-{tag}-{i}"));
+            set.spawn(async move { s.upload(&src, &remote, &id).await });
+        }
+        while let Some(r) = set.join_next().await {
+            r.unwrap().unwrap();
+        }
+        t.elapsed()
+    }
+    for channels in [None, Some(1)] {
+        let b = in_process(server::Opts {
+            sftp_channels: channels,
+            ..Default::default()
+        })
+        .await;
+        let server = b.server.as_ref().unwrap();
+        let (port, _proxy) = bench::delay_proxy(server.addr, Duration::from_millis(10)).await;
+        forget_port(port);
+        let mut r = req(&b);
+        r["port"] = port.into();
+        let c = connect_ok(&r).await;
+        Sftp(c.clone()).home().await;
+        let one = uploads(&c, &src, 1, "one").await;
+        let three = uploads(&c, &src, 3, "three").await;
+        for i in 0..3 {
+            assert!(std::fs::read(server.root.join(format!("three-{i}.bin"))).unwrap() == data);
+        }
+        assert_eq!(sftp::upload_sessions(&app().state(), &c), 0);
+        if channels.is_none() {
+            assert!(
+                three < one * 2,
+                "own channels: one {one:?}, three {three:?}"
+            );
+        } else {
+            assert!(
+                three > one * 2,
+                "shared channel: one {one:?}, three {three:?}"
+            );
+        }
+        disconnect(&c).await;
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
 async fn sftp_concurrent_transfers() {
