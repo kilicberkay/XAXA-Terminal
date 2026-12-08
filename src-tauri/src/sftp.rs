@@ -282,7 +282,9 @@ pub(crate) async fn session(
                     // more writes barely help on latency and double the delayed-ACK stalls on servers that send
                     // small replies under Nagle (13-transfer-tuning-sftp.md).
                     max_concurrent_writes: 8,
-                    request_timeout_secs: 60,
+                    // A reply can queue behind all reads in flight (32 x 256 KiB = 8 MiB per transfer): 60 s failed
+                    // a 4 MiB download below ~1 Mbit/s. Dead links are detected by the SSH keepalive instead.
+                    request_timeout_secs: 300,
                 },
             )
             .await
