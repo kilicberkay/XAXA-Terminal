@@ -144,3 +144,25 @@ export const isLoopback = (host: string): boolean => {
 /** Usage percent (0–100, integer); 0 if the total is 0 */
 export const usagePct = (used: number, total: number): number =>
   total > 0 ? Math.min(100, Math.max(0, Math.round((used / total) * 100))) : 0;
+
+/**
+ * Breadcrumb folding for the 12px monospace path bar (widths are estimates). Segments 1..start-1 fold into "…";
+ * the last segment always stays and the root is dropped too when root + "…" + last would not fit.
+ */
+export function crumbStart(labels: string[], availPx: number): { start: number; root: boolean } {
+  const width = (l: string) => l.length * 7.3 + 22; // text + padding + chevron
+  const ELLIPSIS = 40;
+  const n = labels.length;
+  if (n <= 2) return { start: 1, root: true };
+  let used = width(labels[0]);
+  let start = n - 1;
+  for (let i = n - 1; i >= 1; i--) {
+    const w = width(labels[i]);
+    // reserve room for "…" unless everything fits
+    if (i === n - 1 || used + w + (i > 1 ? ELLIPSIS : 0) <= availPx) {
+      used += w;
+      start = i;
+    } else break;
+  }
+  return { start, root: start === 1 || width(labels[0]) + ELLIPSIS + width(labels[n - 1]) <= availPx };
+}

@@ -781,6 +781,8 @@
     {/each}
   </nav>
 
+  <!-- Bottom sections scroll together so they never squeeze the session list out on short windows -->
+  <div class="max-h-[40vh] shrink-0 overflow-y-auto">
   <div class="border-t border-line p-1.5 text-sm">
     <button
       type="button"
@@ -792,7 +794,7 @@
       <span class="eyebrow">{t("sidebar.snippets")}</span>
     </button>
     {#if snippetsOpen}
-      <div class="max-h-64 overflow-y-auto">
+      <div>
         <SnippetsPanel onRun={runSnippet} />
       </div>
     {/if}
@@ -829,7 +831,7 @@
       </button>
     </div>
     {#if shellsOpen}
-      <ul class="max-h-40 overflow-y-auto">
+      <ul>
         {#each app.shells as s (s.id)}
           <li>
             <button
@@ -847,6 +849,7 @@
         {/each}
       </ul>
     {/if}
+  </div>
   </div>
 
   <!-- svelte-ignore a11y_no_noninteractive_element_interactions, a11y_no_noninteractive_tabindex -->
@@ -881,7 +884,7 @@
 
 {#if drag}
   <div
-    class="pointer-events-none fixed z-50 rounded-md bg-primary-500 px-2 py-0.5 text-[11px] font-medium text-on-accent shadow-lg {isRtl()
+    class="pointer-events-none fixed z-50 rounded-md bg-primary-700 px-2 py-0.5 text-[11px] font-medium text-on-accent shadow-lg {isRtl()
       ? '-translate-x-full'
       : ''}"
     style="left: {drag.x + (isRtl() ? -12 : 12)}px; top: {drag.y + 12}px"

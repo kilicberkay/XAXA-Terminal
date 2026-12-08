@@ -20,7 +20,7 @@
   import ChmodDialog from "./ChmodDialog.svelte";
   import ContextMenu, { type MenuItem } from "../ContextMenu.svelte";
   import TextEditor from "./TextEditor.svelte";
-  import { caseInsensitiveLocal, formatSize, isWinPath, joinPath, parentPath, rwx } from "./util";
+  import { caseInsensitiveLocal, crumbStart, formatSize, isWinPath, joinPath, parentPath, rwx } from "./util";
 
   type Side = "local" | "remote";
 
@@ -73,6 +73,11 @@
   const remote = $derived(side === "remote");
   const isFtp = $derived(remote && protocol === "ftp");
   const isSftp = $derived(remote && protocol !== "ftp");
+  // Visible columns from the pane width (22rem: Modified, 28rem: Permissions). Rows, spacers and headers all use the
+  // same count: WebKit's table-fixed treats a 0-wide hidden column as auto and splits Name's width with it
+  let paneWidth = $state(0);
+  const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+  const cols = $derived(compact ? 2 : paneWidth >= 28 * rem ? 4 : paneWidth >= 22 * rem ? 3 : 2);
   const dateFmt = $derived(new Intl.DateTimeFormat(locale(), { dateStyle: "short", timeStyle: "short" }));
 
   prefs.showHidden = localStorage.getItem(HIDDEN_KEY) === "1";
@@ -197,6 +202,14 @@
     }
     return out;
   });
+
+  // Narrow panes fold the middle of the path into "…" so the last segments stay readable
+  const crumbFold = $derived(
+    paneWidth ? crumbStart(breadcrumbs.map((c) => c.label), paneWidth - (compact ? 48 : 88)) : { start: 1, root: true },
+  );
+  const crumbFrom = $derived(crumbFold.start);
+  // Narrow panes move the rarely used toolbar actions into a "…" menu
+  const wideBar = $derived(paneWidth === 0 || paneWidth >= 24 * rem);
 
   $effect(() => {
     onselect?.(selection.length);
@@ -699,6 +712,24 @@
     menu = { x, y, items };
   }
 
+  function openFind() {
+    findResults = null;
+    findOpen = true;
+  }
+
+  function openMoreMenu(e: MouseEvent) {
+    const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    const items: MenuItem[] = [];
+    if (isSftp) items.push({ label: t("fm.remoteFind"), icon: "search", run: openFind });
+    items.push({ label: t("fm.newFile"), icon: "file", sep: items.length > 0, run: () => openPrompt("mkfile") });
+    items.push({ label: t("fm.newFolder"), icon: "folder-plus", run: () => openPrompt("mkdir") });
+    if (onupload) {
+      items.push({ label: t("fm.uploadFile"), icon: "upload", run: () => onupload(false) });
+      items.push({ label: t("fm.uploadFolder"), icon: "folder", run: () => onupload(true) });
+    }
+    menu = { x: isRtl() ? r.right : r.left, y: r.bottom + 2, items };
+  }
+
   function closeMenu() {
     menu = null;
     table?.focus();
@@ -1097,7 +1128,10 @@
     };
     el.addEventListener("fmdrop", onDrop);
     el.addEventListener("keydown", onSectionKeydown);
+    const ro = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(() => (paneWidth = el.clientWidth));
+    ro?.observe(el);
     return () => {
+      ro?.disconnect();
       el.removeEventListener("fmdrop", onDrop);
       el.removeEventListener("keydown", onSectionKeydown);
     };
@@ -1174,7 +1208,7 @@
 />
 
 <section
-  class="@container flex h-full min-h-0 min-w-0 flex-col bg-surface {dnd.over === uid && !dnd.overDir ? 'ring-2 ring-primary-500 ring-inset' : ''}"
+  class="flex h-full min-h-0 min-w-0 flex-col bg-surface {dnd.over === uid && !dnd.overDir ? 'ring-2 ring-primary-500 ring-inset' : ''}"
   aria-label={t(remote ? "fm.remoteFiles" : "fm.localFiles")}
   data-fm-pane={uid}
   data-fm-side={side}
@@ -1195,18 +1229,32 @@
       >
         {#if breadcrumbs.length}
           {#each breadcrumbs as seg, i (seg.path)}
-            {#if i > 0}
-              <Icon name="chevron-right" size={11} class="shrink-0 text-muted" />
+            {#if i === crumbFrom && i > 1}
+              {#if crumbFold.root}<Icon name="chevron-right" size={11} class="shrink-0 text-muted" />{/if}
+              <button
+                type="button"
+                class="shrink-0 rounded px-1 py-0.5 text-fg-2 hover:bg-wash hover:text-fg-strong"
+                title={breadcrumbs[i - 1].path}
+                aria-label={breadcrumbs[i - 1].path}
+                onclick={() => void navigate(breadcrumbs[i - 1].path)}
+              >
+                …
+              </button>
             {/if}
-            <button
-              type="button"
-              class="{i === 0 ? 'shrink-0' : 'min-w-0 truncate'} rounded px-1 py-0.5 hover:bg-wash hover:text-fg-strong {i === breadcrumbs.length - 1 ? 'font-medium text-fg-strong' : 'text-fg-2'}"
-              title={seg.path}
-              aria-current={i === breadcrumbs.length - 1 ? "location" : undefined}
-              onclick={() => void navigate(seg.path)}
-            >
-              {seg.label}
-            </button>
+            {#if i === 0 ? crumbFold.root : i >= crumbFrom}
+              {#if i > 0}
+                <Icon name="chevron-right" size={11} class="shrink-0 text-muted" />
+              {/if}
+              <button
+                type="button"
+                class="{i === 0 ? 'shrink-0' : 'min-w-0 truncate'} rounded px-1 py-0.5 hover:bg-wash hover:text-fg-strong {i === breadcrumbs.length - 1 ? 'font-medium text-fg-strong' : 'text-fg-2'}"
+                title={seg.path}
+                aria-current={i === breadcrumbs.length - 1 ? "location" : undefined}
+                onclick={() => void navigate(seg.path)}
+              >
+                {seg.label}
+              </button>
+            {/if}
           {/each}
         {:else}
           <span class="px-1 text-muted">{remote ? "/" : t("fm.drives")}</span>
@@ -1238,7 +1286,9 @@
         if (e.isComposing) return;
         if (e.key === "Enter") {
           editingPath = false;
-          void navigate(pathInput.trim());
+          const target = pathInput.trim();
+          if (target) void navigate(target);
+          else pathInput = path;
           table?.focus();
         } else if (e.key === "Escape") {
           pathInput = path;
@@ -1249,8 +1299,8 @@
     />
   </div>
 
-  <!-- Toolbar + filter (in a narrow pane the filter wraps to the next line) -->
-  <div class="flex shrink-0 flex-wrap items-center gap-0.5 border-b border-line px-1.5 py-1">
+  <!-- Toolbar: one fixed-height row of actions, then the filter row; the same in both panes so their lists align -->
+  <div class="flex h-9 shrink-0 items-center gap-0.5 overflow-hidden border-b border-line px-1.5">
     <button type="button" class="btn-icon" aria-label={t("fm.up")} title={t("fm.upTitle")} disabled={up === null} onclick={goUp}>
       <Icon name="arrow-up" />
     </button>
@@ -1261,33 +1311,30 @@
       <Icon name="refresh" class={loading ? "animate-spin" : ""} />
     </button>
     {#if remote}
-      {#if isSftp}
-        <button
-          type="button"
-          class="btn-icon"
-          aria-label={t("fm.remoteFind")}
-          title={t("fm.remoteFindTitle")}
-          onclick={() => {
-            findResults = null;
-            findOpen = true;
-          }}
-        >
-          <Icon name="search" />
+      {#if wideBar}
+        {#if isSftp}
+          <button type="button" class="btn-icon" aria-label={t("fm.remoteFind")} title={t("fm.remoteFindTitle")} onclick={openFind}>
+            <Icon name="search" />
+          </button>
+        {/if}
+        <span class="toolbar-sep mx-0.5" aria-hidden="true"></span>
+        <button type="button" class="btn-icon" aria-label={t("fm.newFile")} title={t("fm.newFile")} onclick={() => openPrompt("mkfile")}>
+          <Icon name="file" />
         </button>
-      {/if}
-      <span class="toolbar-sep mx-0.5" aria-hidden="true"></span>
-      <button type="button" class="btn-icon" aria-label={t("fm.newFile")} title={t("fm.newFile")} onclick={() => openPrompt("mkfile")}>
-        <Icon name="file" />
-      </button>
-      <button type="button" class="btn-icon" aria-label={t("fm.newFolder")} title={t("fm.newFolder")} onclick={() => openPrompt("mkdir")}>
-        <Icon name="folder-plus" />
-      </button>
-      {#if onupload}
-        <button type="button" class="btn-icon" aria-label={t("fm.uploadFile")} title={t("fm.uploadFile")} onclick={() => onupload(false)}>
-          <Icon name="upload" />
+        <button type="button" class="btn-icon" aria-label={t("fm.newFolder")} title={t("fm.newFolder")} onclick={() => openPrompt("mkdir")}>
+          <Icon name="folder-plus" />
         </button>
-        <button type="button" class="btn-icon" aria-label={t("fm.uploadFolder")} title={t("fm.uploadFolder")} onclick={() => onupload(true)}>
-          <Icon name="folder" />
+        {#if onupload}
+          <button type="button" class="btn-icon" aria-label={t("fm.uploadFile")} title={t("fm.uploadFile")} onclick={() => onupload(false)}>
+            <Icon name="upload" />
+          </button>
+          <button type="button" class="btn-icon" aria-label={t("fm.uploadFolder")} title={t("fm.uploadFolder")} onclick={() => onupload(true)}>
+            <Icon name="folder" />
+          </button>
+        {/if}
+      {:else}
+        <button type="button" class="btn-icon" aria-label={t("sidebar.more")} title={t("sidebar.more")} aria-haspopup="menu" onclick={openMoreMenu}>
+          <Icon name="more" />
         </button>
       {/if}
       {#if ontransfer}
@@ -1303,49 +1350,49 @@
         </button>
       {/if}
     {/if}
-    <div class="ms-auto flex min-w-36 flex-1 items-center gap-0.5 ps-1">
-      <div class="relative min-w-0 flex-1">
-        <Icon name="search" size={12} class="pointer-events-none absolute start-2 top-1/2 -translate-y-1/2 text-muted" />
-        <input
-          bind:this={filterInputEl}
-          class="field field-sm ps-6 pe-6"
-          placeholder={t("fm.filter")}
-          aria-label={t("fm.filterLabel")}
-          bind:value={filter}
-          onkeydown={(e) => {
-            if (e.key === "Escape" && filter) {
-              e.preventDefault();
-              e.stopPropagation();
-              filter = "";
-            }
+  </div>
+  <div class="flex h-9 shrink-0 items-center gap-1 border-b border-line px-1.5">
+    <div class="relative min-w-0 flex-1">
+      <Icon name="search" size={12} class="pointer-events-none absolute start-2 top-1/2 -translate-y-1/2 text-muted" />
+      <input
+        bind:this={filterInputEl}
+        class="field field-sm ps-6 pe-6"
+        placeholder={t("fm.filter")}
+        aria-label={t("fm.filterLabel")}
+        bind:value={filter}
+        onkeydown={(e) => {
+          if (e.key === "Escape" && filter) {
+            e.preventDefault();
+            e.stopPropagation();
+            filter = "";
+          }
+        }}
+      />
+      {#if filter}
+        <button
+          type="button"
+          class="absolute end-1 top-1/2 flex size-5 -translate-y-1/2 items-center justify-center rounded text-muted hover:text-fg"
+          aria-label={t("fm.clearFilter")}
+          title={t("fm.clearFilter")}
+          onclick={() => {
+            filter = "";
+            filterInputEl?.focus();
           }}
-        />
-        {#if filter}
-          <button
-            type="button"
-            class="absolute end-1 top-1/2 flex size-5 -translate-y-1/2 items-center justify-center rounded text-muted hover:text-fg"
-            aria-label={t("fm.clearFilter")}
-            title={t("fm.clearFilter")}
-            onclick={() => {
-              filter = "";
-              filterInputEl?.focus();
-            }}
-          >
-            <Icon name="x" size={12} />
-          </button>
-        {/if}
-      </div>
-      <button
-        type="button"
-        class="btn-icon"
-        aria-label={t("fm.showHidden")}
-        aria-pressed={showHidden}
-        title={t("fm.hiddenFiles")}
-        onclick={toggleShowHidden}
-      >
-        <Icon name={showHidden ? "eye" : "eye-off"} />
-      </button>
+        >
+          <Icon name="x" size={12} />
+        </button>
+      {/if}
     </div>
+    <button
+      type="button"
+      class="btn-icon"
+      aria-label={t("fm.showHidden")}
+      aria-pressed={showHidden}
+      title={t("fm.hiddenFiles")}
+      onclick={toggleShowHidden}
+    >
+      <Icon name={showHidden ? "eye" : "eye-off"} />
+    </button>
   </div>
 
   <!-- List -->
@@ -1380,32 +1427,20 @@
         tabindex="0"
         onkeydown={onKeydown}
       >
-        <!-- The colspan rows below (virtual spacers, error) create every column; columns hidden by the container query
-             must be 0 wide, otherwise table-fixed splits the free width with Name -->
-        <colgroup>
-          <col />
-          <col class="w-20" />
-          {#if !compact}
-            <col class="w-0 @min-[22rem]:w-32" />
-            <col class="w-0 @min-[28rem]:w-24" />
-          {/if}
-        </colgroup>
         <thead class="text-start text-muted">
           <tr>
             {@render th("name", t("fm.colName"), "")}
-            {@render th("size", t("fm.colSize"), "text-end")}
-            {#if !compact}
-              {@render th("mtime", t("fm.colModified"), "hidden @min-[22rem]:table-cell")}
-              {@render th("perms", t("fm.colPerms"), "hidden @min-[28rem]:table-cell")}
-            {/if}
+            {@render th("size", t("fm.colSize"), "w-20 text-end")}
+            {#if cols >= 3}{@render th("mtime", t("fm.colModified"), "w-32")}{/if}
+            {#if cols >= 4}{@render th("perms", t("fm.colPerms"), "w-24")}{/if}
           </tr>
         </thead>
         <tbody>
           {#if error}
-            <tr><td colspan={compact ? 2 : 4} class="bg-danger-soft px-2 py-1 text-danger">{error}</td></tr>
+            <tr><td colspan={cols} class="bg-danger-soft px-2 py-1 text-danger">{error}</td></tr>
           {/if}
           {#if padTop > 0}
-            <tr aria-hidden="true"><td colspan={compact ? 2 : 4} style:height="{padTop}px" class="p-0"></td></tr>
+            <tr aria-hidden="true"><td colspan={cols} style:height="{padTop}px" class="p-0"></td></tr>
           {/if}
           {#each rendered as e, offset (e.path)}
             {@const i = winStart + offset}
@@ -1474,14 +1509,16 @@
               <td class="px-2 text-end whitespace-nowrap text-muted tabular-nums">
                 {#if e.kind !== "dir"}<span dir="ltr">{formatSize(e.size, locale())}</span>{/if}
               </td>
-              {#if !compact}
-                <td class="hidden truncate px-2 text-muted tabular-nums @min-[22rem]:table-cell">{e.mtime ? dateFmt.format(e.mtime * 1000) : ""}</td>
-                <td class="hidden px-2 font-mono text-[11px] text-muted @min-[28rem]:table-cell" dir="ltr">{e.perms !== null ? kindChar(e) + rwx(e.perms) : ""}</td>
+              {#if cols >= 3}
+                <td class="truncate px-2 text-muted tabular-nums">{e.mtime ? dateFmt.format(e.mtime * 1000) : ""}</td>
+              {/if}
+              {#if cols >= 4}
+                <td class="px-2 font-mono text-[11px] text-muted" dir="ltr">{e.perms !== null ? kindChar(e) + rwx(e.perms) : ""}</td>
               {/if}
             </tr>
           {/each}
           {#if padBottom > 0}
-            <tr aria-hidden="true"><td colspan={compact ? 2 : 4} style:height="{padBottom}px" class="p-0"></td></tr>
+            <tr aria-hidden="true"><td colspan={cols} style:height="{padBottom}px" class="p-0"></td></tr>
           {/if}
         </tbody>
       </table>
@@ -1512,7 +1549,7 @@
 
 {#if drag}
   <div
-    class="pointer-events-none fixed z-50 rounded-md bg-primary-500 px-2 py-0.5 text-[11px] font-medium text-on-accent shadow-lg {isRtl()
+    class="pointer-events-none fixed z-50 rounded-md bg-primary-700 px-2 py-0.5 text-[11px] font-medium text-on-accent shadow-lg {isRtl()
       ? '-translate-x-full'
       : ''}"
     style="left: {drag.x + (isRtl() ? -12 : 12)}px; top: {drag.y + 12}px"

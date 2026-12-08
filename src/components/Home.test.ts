@@ -55,6 +55,13 @@ afterEach(() => clearMocks());
 const recentSection = () => screen.getByRole("region", { name: "Recent" });
 
 describe("Home", () => {
+  // The card descriptions are built as `${key}Desc`; a removed key rendered as raw "home.localDesc" text
+  it("shows translated card descriptions, no raw translation keys", () => {
+    const { container } = render(Home);
+    expect(container.textContent).not.toMatch(/home\.\w+/);
+    expect(screen.getByRole("button", { name: /^Local terminal/ }).textContent).toContain("New terminal with the default shell");
+  });
+
   it("Local terminal card opens a local tab with the default shell", async () => {
     render(Home);
     await fireEvent.click(screen.getByRole("button", { name: /^Local terminal/ }));

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   baseName,
+  crumbStart,
   formatSize,
   isLoopback,
   isSafeName,
@@ -87,5 +88,18 @@ describe("fm/util", () => {
     expect(usagePct(1, 2)).toBe(50);
     expect(usagePct(5, 0)).toBe(0);
     expect(usagePct(3, 2)).toBe(100);
+  });
+});
+
+describe("crumbStart", () => {
+  const deep = ["/", "home", "xaxa", "projects", "deep-folder"];
+  it("keeps everything when it fits", () => {
+    expect(crumbStart(["/", "home", "xaxa"], 400)).toEqual({ start: 1, root: true });
+  });
+  it("folds leading segments but keeps the last one", () => {
+    expect(crumbStart(deep, 200)).toEqual({ start: 4, root: true });
+  });
+  it("drops the root when root, ellipsis and last do not fit", () => {
+    expect(crumbStart(deep, 10)).toEqual({ start: 4, root: false });
   });
 });

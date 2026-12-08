@@ -1,7 +1,7 @@
 <script lang="ts">
   import { untrack } from "svelte";
   import { api, type ServerStats } from "../lib/api";
-  import { fmtNumber, isRtl, locale, t } from "../lib/i18n.svelte";
+  import { fmtNumber, locale, t } from "../lib/i18n.svelte";
   import { usagePct } from "./fm/util";
   import Icon from "./Icon.svelte";
 
@@ -299,15 +299,12 @@
       <!-- svelte-ignore a11y_click_events_have_key_events -->
       <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
       <div
-        class="flex min-w-0 flex-1 cursor-pointer items-stretch divide-x divide-hairline overflow-x-auto overflow-y-hidden whitespace-nowrap [mask-image:linear-gradient(to_right,black_calc(100%-16px),transparent)] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden [&>*]:flex [&>*]:shrink-0 [&>*]:items-center [&>*]:gap-1.5 [&>*]:px-2.5"
+        class="flex min-w-0 flex-1 cursor-pointer flex-wrap content-start items-stretch divide-x divide-hairline overflow-hidden whitespace-nowrap [&>*]:flex [&>*]:h-7 [&>*]:shrink-0 [&>*]:items-center [&>*]:gap-1.5 [&>*]:px-2.5"
         role="group"
         aria-label={t("stats.group")}
         onclick={() => (expanded = !expanded)}
-        onwheel={(e) => {
-          // In RTL, scrollLeft goes from zero to negative
-          if (!e.deltaX) e.currentTarget.scrollLeft += isRtl() ? -e.deltaY : e.deltaY;
-        }}
       >
+      <!-- Items that do not fit wrap to a second line that is clipped, so whole items disappear (in priority order) instead of being cut in half; the details popover lists everything -->
       {#if stats.hostname}
         <span title={t("stats.hostTitle", { hostname: stats.hostname, cores: stats.cores })}>
           <Icon name="server" size={12} class="text-muted" />

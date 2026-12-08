@@ -36,8 +36,8 @@
   --color-zinc-900: #17171d;
   --color-zinc-950: #0e0e12;
 
-  /* Ink text on pink: white on Signal Pink is only 3.3:1 */
-  --color-on-accent: #0e0e12;
+  /* White text on pink: text needs Pink 700 behind it (5.6:1); on Signal Pink it is only 3.3:1, enough for icons only */
+  --color-on-accent: #fff;
 
   /* Brand standard easing: fast start, long settle */
   --ease-smooth: cubic-bezier(0.2, 0, 0, 1);
@@ -123,7 +123,7 @@
     --btn-bg-hover: var(--color-zinc-50);
     --btn-border: var(--color-zinc-200);
     --btn-border-hover: var(--color-zinc-300);
-    --btn-primary-hover: var(--color-primary-400);
+    --btn-primary-hover: var(--color-primary-800);
     --focus-ring: var(--color-primary-700);
     --shadow-pop: 0 10px 30px -10px rgb(14 14 18 / 0.18), 0 2px 6px -2px rgb(14 14 18 / 0.08);
     --scrollbar: rgb(138 138 147 / 0.35);
@@ -184,7 +184,7 @@
     --btn-bg-hover: rgb(255 255 255 / 0.08);
     --btn-border: rgb(255 255 255 / 0.1);
     --btn-border-hover: rgb(255 255 255 / 0.16);
-    --btn-primary-hover: var(--color-primary-400);
+    --btn-primary-hover: var(--color-primary-800);
     --focus-ring: var(--color-primary-400);
     --shadow-pop: 0 12px 32px -8px rgb(0 0 0 / 0.65), 0 2px 8px -2px rgb(0 0 0 / 0.5);
     --scrollbar: rgb(255 255 255 / 0.14);
@@ -492,14 +492,14 @@
   .btn[aria-disabled="true"] {
     @apply pointer-events-none opacity-50;
   }
-  /* Brand primary button: Pink 500 with Ink text (5.8:1) */
+  /* Brand primary button: Pink 700 with white text (5.6:1) */
   .btn-primary,
   .btn-primary:hover {
     border-color: transparent;
     color: var(--color-on-accent);
   }
   .btn-primary {
-    background-color: var(--color-primary-500);
+    background-color: var(--color-primary-700);
     box-shadow: var(--field-shadow);
   }
   .btn-primary:hover {

@@ -14,6 +14,18 @@ vi.hoisted(() => {
     ({ matches: false, media, addEventListener() {}, removeEventListener() {} }) as unknown as MediaQueryList;
 });
 
+// jsdom has no layout: the pane reports paneWidth px and the ResizeObserver fires once on observe
+let paneWidth = 800;
+globalThis.ResizeObserver = class {
+  constructor(private cb: ResizeObserverCallback) {}
+  observe(el: Element) {
+    Object.defineProperty(el, "clientWidth", { configurable: true, get: () => paneWidth });
+    this.cb([], this as unknown as ResizeObserver);
+  }
+  unobserve() {}
+  disconnect() {}
+} as unknown as typeof ResizeObserver;
+
 type Kind = FileEntry["kind"];
 const ent = (dir: string, name: string, kind: Kind, size = 0, mtime: number | null = null, perms: number | null = 0o644): FileEntry => ({
   name,
@@ -74,6 +86,7 @@ const modal = (name: string) => screen.getByRole("dialog", { name });
 
 beforeEach(() => {
   tree = remoteTree();
+  paneWidth = 800;
   localStorage.clear();
   Element.prototype.scrollIntoView = vi.fn();
 });
@@ -120,19 +133,37 @@ describe("FilePane: listing", () => {
     expect(screen.getAllByRole("columnheader").map((h) => h.textContent?.trim())).toEqual(["Name", "Size"]);
   });
 
-  // jsdom has no table layout: guard the structure. A virtualized list has colspan spacer rows that create
-  // every column; a column hidden by the container query must default to 0 wide, or table-fixed gives it
-  // a share of the free width and Name collapses to a few characters.
-  it.each([false, true])("columns hidden by the container query are 0 wide in a long list (compact: %s)", async (compact) => {
+  // jsdom has no table layout: guard the structure. WebKit's table-fixed gives a column that exists in any row but is
+  // hidden (0 wide) a share of the free width, so Name collapsed; every row must span exactly the visible columns.
+  it.each([
+    [800, false, 4],
+    [400, false, 3],
+    [300, false, 2],
+    [800, true, 2],
+  ])("width %ipx (compact: %s): %i columns, spacer rows span exactly those", async (width, compact, n) => {
+    paneWidth = width;
     tree["/home/u"] = Array.from({ length: 250 }, (_, i) => ent("/home/u", `.a-very-long-hidden-file-name-${i}`, "file", i));
     await remote({ compact });
     await fireEvent.click(screen.getByRole("button", { name: "Show hidden files" }));
     const spacers = grid().querySelectorAll<HTMLTableCellElement>("tr[aria-hidden] > td[colspan]");
     expect(spacers.length).toBeGreaterThan(0);
-    const cols = [...grid().querySelectorAll("colgroup > col")].map((c) => c.className);
-    expect(cols.length).toBe(Math.max(...[...spacers].map((td) => td.colSpan)));
-    expect(cols.slice(0, 2)).toEqual(["", "w-20"]);
-    for (const c of cols.slice(2)) expect(c.split(" ")[0]).toBe("w-0");
+    expect(screen.getAllByRole("columnheader")).toHaveLength(n);
+    for (const td of spacers) expect(td.colSpan).toBe(n);
+    for (const row of grid().querySelectorAll("tbody tr:not([aria-hidden])")) expect(row.children.length).toBe(n);
+  });
+
+  it("a narrow pane moves the file actions into a More actions menu", async () => {
+    paneWidth = 300;
+    await remote({ onupload: () => {} });
+    expect(screen.queryByRole("button", { name: "New file" })).toBeNull();
+    await fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+    expect(screen.getAllByRole("menuitem").map((m) => m.textContent?.trim())).toEqual([
+      "Search on server",
+      "New file",
+      "New folder",
+      "Upload files",
+      "Upload folder",
+    ]);
   });
 
   it("shows 'Loading…' and aria-busy while loading", async () => {
