@@ -17,5 +17,16 @@
   "fmTransfers.cancel": "Отмена",
   "fmTransfers.log": "Журнал передач",
   "fmTransfers.noLog": "В этом сеансе ещё нет записей о передачах.",
-  "fmTransfers.overallProgress": "Общий прогресс передачи"
+  "fmTransfers.overallProgress": "Общий прогресс передачи",
+  "fmTransfers.files": {
+    "one": "{count} файл",
+    "few": "{count} файла",
+    "many": "{count} файлов",
+    "other": "{count} файла"
+  },
+  "fmTransfers.fileList": "Файлы",
+  "fmTransfers.statusLabel": "Статус",
+  "fmTransfers.transferred": "Передано",
+  "fmTransfers.duration": "Длительность",
+  "fmTransfers.speed": "Средняя скорость"
 }

@@ -260,6 +260,8 @@ export const onTransferProgress = (cb: (e: TransferProgressEvent) => void): Prom
 export interface TransferScanEvent {
   transferId: string;
   files: number;
+  /** Only once a folder transfer is planned: files is final, with its first remote paths (bounded) */
+  paths?: string[];
 }
 export const onTransferScan = (cb: (e: TransferScanEvent) => void): Promise<UnlistenFn> =>
   listen<TransferScanEvent>("transfer-scan", (e) => cb(e.payload));

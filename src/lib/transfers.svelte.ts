@@ -2,7 +2,7 @@
 // progress comes from the transfer-progress event.
 import { untrack } from "svelte";
 import { caseInsensitiveLocal } from "../components/fm/util";
-import { api, onTransferProgress, type FtpConflict } from "./api";
+import { api, onTransferProgress, onTransferScan, type FtpConflict } from "./api";
 import { t as tr } from "./i18n.svelte";
 import { notifyTransfer } from "./notify";
 import { settings } from "./settings.svelte";
@@ -36,16 +36,28 @@ export interface Transfer {
   ftp?: boolean;
   /** Rule applied to existing files inside a folder transfer onto an existing folder */
   policy?: FtpConflict;
+  /** When the last run ended (done, error, cancelled) */
+  finishedAt?: number;
+  /** Folder transfer: files found so far while scanning, final once paths is set */
+  files?: number;
+  /** Folder transfer: the first planned remote paths (bounded by the backend) */
+  paths?: string[];
 }
 
 /** Rust ends a paused transfer with this error: not counted as a failure */
 const PAUSED = "err.transfer.paused";
 
 export const transfers = $state<Transfer[]>([]);
-export const transferLog = $state<(Pick<Transfer, "connId" | "direction" | "name" | "from" | "to" | "status" | "error"> & { at: number })[]>([]);
+export type TransferLogEntry = Pick<
+  Transfer,
+  "connId" | "direction" | "name" | "from" | "to" | "status" | "error" | "startedAt" | "finishedAt" | "done" | "resumedDone" | "total" | "files" | "paths"
+> & { at: number };
+export const transferLog = $state<TransferLogEntry[]>([]);
 
-function record({ connId, direction, name, from, to, status, error }: Transfer) {
-  transferLog.unshift({ connId, direction, name, from, to, status, error, at: Date.now() });
+function record(t: Transfer) {
+  t.finishedAt = Date.now();
+  const { connId, direction, name, from, to, status, error, startedAt, finishedAt, done, resumedDone, total, files, paths } = t;
+  transferLog.unshift({ connId, direction, name, from, to, status, error, startedAt, finishedAt, done, resumedDone, total, files, paths, at: finishedAt });
   // ponytail: keeps the last 200 results in memory. Limit: cleared when the app closes. Upgrade: when a persistent audit log is needed.
   if (transferLog.length > 200) transferLog.pop();
 }
@@ -98,15 +110,25 @@ $effect.root(() => {
   });
 });
 
+const runningTransfer = (id: string): Transfer | undefined => transfers.find((x) => x.id === id && x.status === "running");
+
 function listenProgress(): Promise<unknown> {
-  listening ??= onTransferProgress((p) => {
-    const t = transfers.find((x) => x.id === p.transferId);
-    if (!t || t.status !== "running") return;
-    if (startPending.delete(t.id)) t.resumedDone = p.done;
-    t.done = p.done;
-    t.total = p.total;
-    t.current = p.current;
-  }).catch((e) => {
+  listening ??= Promise.all([
+    onTransferProgress((p) => {
+      const t = runningTransfer(p.transferId);
+      if (!t) return;
+      if (startPending.delete(t.id)) t.resumedDone = p.done;
+      t.done = p.done;
+      t.total = p.total;
+      t.current = p.current;
+    }),
+    onTransferScan((e) => {
+      const t = runningTransfer(e.transferId);
+      if (!t) return;
+      t.files = e.files;
+      if (e.paths) t.paths = e.paths;
+    }),
+  ]).catch((e) => {
     listening = null;
     console.error("failed to listen for transfer-progress:", e);
   });

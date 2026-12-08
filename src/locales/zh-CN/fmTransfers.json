@@ -17,5 +17,13 @@
   "fmTransfers.cancel": "取消",
   "fmTransfers.log": "传输日志",
   "fmTransfers.noLog": "此会话中尚无传输记录。",
-  "fmTransfers.overallProgress": "总体传输进度"
+  "fmTransfers.overallProgress": "总体传输进度",
+  "fmTransfers.files": {
+    "other": "{count} 个文件"
+  },
+  "fmTransfers.fileList": "文件",
+  "fmTransfers.statusLabel": "状态",
+  "fmTransfers.transferred": "已传输",
+  "fmTransfers.duration": "用时",
+  "fmTransfers.speed": "平均速度"
 }

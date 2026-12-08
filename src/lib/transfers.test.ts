@@ -112,6 +112,27 @@ describe("progress and result", () => {
     expect(byName("a")).toMatchObject({ status: "done", done: 0, total: 0 });
   });
 
+  it("transfer-scan sets the file count and planned paths; the log keeps them with the timing", async () => {
+    m.enqueue(up("dir"));
+    await settle();
+    const t = byName("dir");
+    await io.emit("transfer-scan", { transferId: t.id, files: 7 });
+    expect([t.files, t.paths]).toEqual([7, undefined]);
+    await io.emit("transfer-scan", { transferId: t.id, files: 9, paths: ["/remote/dir/a"] });
+    expect(t).toMatchObject({ files: 9, paths: ["/remote/dir/a"] });
+    await progress(t.id, 100, 100);
+    jobs.get(t.id)!.resolve();
+    await settle();
+    expect(t.finishedAt).toBeGreaterThanOrEqual(t.startedAt);
+    expect(m.transferLog[0]).toMatchObject({
+      name: "dir", status: "done", files: 9, paths: ["/remote/dir/a"], done: 100, total: 100,
+      startedAt: t.startedAt, finishedAt: t.finishedAt, at: t.finishedAt,
+    });
+    // a late event for a finished transfer is ignored
+    await io.emit("transfer-scan", { transferId: t.id, files: 1 });
+    expect(t.files).toBe(9);
+  });
+
   it("no progress is written to a queued transfer", async () => {
     for (const n of ["1", "2", "3"]) m.enqueue(up(n));
     await settle();

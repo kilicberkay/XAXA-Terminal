@@ -1,7 +1,4 @@
 <script lang="ts">
-  import { onMount } from "svelte";
-  import { SvelteMap } from "svelte/reactivity";
-  import { onTransferScan } from "../../lib/api";
   import { fmtDate, fmtNumber, isRtl, locale, t } from "../../lib/i18n.svelte";
   import {
     cancelTransfer,
@@ -15,27 +12,13 @@
     transfers,
     transferLog,
     type Transfer,
+    type TransferLogEntry,
   } from "../../lib/transfers.svelte";
   import Icon from "../Icon.svelte";
   import Modal from "../Modal.svelte";
   import { formatSize } from "./util";
 
   let { connId }: { connId: string } = $props();
-
-  /** Number of files found while scanning a folder (by transfer id) */
-  const scanned = new SvelteMap<string, number>();
-  onMount(() => {
-    let unlisten: (() => void) | undefined;
-    let destroyed = false;
-    onTransferScan((e) => scanned.set(e.transferId, e.files)).then(
-      (fn) => (destroyed ? fn() : (unlisten = fn)),
-      (e) => console.error("transfer-scan dinlenemedi:", e),
-    );
-    return () => {
-      destroyed = true;
-      unlisten?.();
-    };
-  });
 
   const list = $derived(transfers.filter((x) => x.connId === connId));
   const active = $derived(list.filter((x) => x.status === "queued" || x.status === "running").length);
@@ -52,6 +35,9 @@
   let collapsed = $state(false);
   let logOpen = $state(false);
   const log = $derived(transferLog.filter((x) => x.connId === connId));
+  let detailsOpen = $state(false);
+  let detailsId = $state("");
+  const details = $derived(transfers.find((x) => x.id === detailsId));
 
   // Unit abbreviations come from Intl per language (en: 3m 15s, tr: 3d 15sn)
   const unit = (n: number, u: "second" | "minute" | "hour") => fmtNumber(n, { style: "unit", unit: u, unitDisplay: "narrow" });
@@ -65,20 +51,57 @@
     return s > 0 ? `${unit(m, "minute")} ${unit(s, "second")}` : unit(m, "minute");
   }
 
+  // LRI…PDI: keep a size with Latin units ("1,0 MiB") from being reversed in a right-to-left sentence
+  const size = (n: number) =>
+    isRtl() ? String.fromCodePoint(0x2066) + formatSize(n, locale()) + String.fromCodePoint(0x2069) : formatSize(n, locale());
+
+  /** A transfer or a log entry */
+  type Stats = Omit<TransferLogEntry, "at">;
+
+  const statusText = (x: Stats) =>
+    x.status === "paused" ? t("transferQueue.status.paused") : t(`fmTransfers.status.${x.status}`);
+
+  /** Seconds of the last run (running: so far); none for a paused, waiting or cancelled one */
+  function seconds(x: Stats): number | null {
+    if (!x.startedAt) return null;
+    if (x.status === "running") return (Date.now() - x.startedAt) / 1000;
+    if ((x.status === "done" || x.status === "error") && x.finishedAt) return (x.finishedAt - x.startedAt) / 1000;
+    return null;
+  }
+
+  /** Average bytes per second of the last run, counting only bytes it transferred itself (not resumed ones) */
+  function rate(x: Stats): number | null {
+    const secs = seconds(x);
+    return secs ? Math.max(0, x.done - (x.resumedDone ?? 0)) / secs : null;
+  }
+
+  /** Finished: "12 files · 340 MB · 41s"; the file count only once the backend reported the final one */
+  function summary(x: Stats): string {
+    const secs = seconds(x);
+    return [
+      x.paths && x.files !== undefined ? t("fmTransfers.files", { count: x.files }) : "",
+      x.total ? size(x.total) : "",
+      secs !== null ? formatEta(Math.ceil(secs)) : "",
+    ].filter(Boolean).join(" · ");
+  }
+
   function detail(x: Transfer): string {
-    if (x.status === "paused") return t("transferQueue.status.paused");
-    const files = scanned.get(x.id);
-    if (x.status === "running" && !x.total && files !== undefined) return t("fm.scanning", { count: files });
-    if (x.status !== "running" || !x.total) return t(`fmTransfers.status.${x.status}`);
-    const secs = (Date.now() - x.startedAt) / 1000;
-    const transferred = Math.max(0, x.done - (x.resumedDone ?? 0));
-    const rate = secs > 0 ? transferred / secs : 0;
-    const eta = rate > 0 ? Math.ceil((x.total - x.done) / rate) : null;
-    // LRI…PDI: keep a size with Latin units ("1,0 MiB") from being reversed in a right-to-left sentence
-    const size = (n: number) =>
-      isRtl() ? String.fromCodePoint(0x2066) + formatSize(n, locale()) + String.fromCodePoint(0x2069) : formatSize(n, locale());
-    const progress = t("fmTransfers.progress", { done: size(x.done), total: size(x.total), rate: size(rate) });
+    if (x.status === "running" && !x.total && x.files !== undefined) return t("fm.scanning", { count: x.files });
+    if (x.status === "done") return [statusText(x), summary(x)].filter(Boolean).join(" · ");
+    if (x.status !== "running" || !x.total) return statusText(x);
+    const speed = rate(x) ?? 0;
+    const eta = speed > 0 ? Math.ceil((x.total - x.done) / speed) : null;
+    const progress = t("fmTransfers.progress", { done: size(x.done), total: size(x.total), rate: size(speed) });
     return eta !== null ? `${progress} · ${formatEta(eta)}` : progress;
+  }
+
+  /** A planned path relative to the transferred folder (paths are remote: the source of a download, the target of an upload) */
+  function relative(x: Transfer, path: string): string {
+    for (const root of [x.from, x.to]) {
+      const prefix = root.endsWith("/") ? root : `${root}/`;
+      if (path.startsWith(prefix)) return path.slice(prefix.length);
+    }
+    return path;
   }
 </script>
 
@@ -153,14 +176,22 @@
           <li class="flex items-center gap-2 px-2 py-1.5">
             <Icon name={x.direction === "upload" ? "upload" : "download"} size={14} class="text-muted" />
             <div class="min-w-0 flex-1">
-              <div class="flex gap-2">
-                <span class="min-w-0 flex-1 truncate text-fg-2" dir="auto" title="{x.from} → {x.to}">{x.name}</span>
+              <button
+                type="button"
+                class="group flex w-full gap-2 rounded text-start"
+                aria-haspopup="dialog"
+                onclick={() => {
+                  detailsId = x.id;
+                  detailsOpen = true;
+                }}
+              >
+                <span class="min-w-0 flex-1 truncate text-fg-2 group-hover:underline" dir="auto" title="{x.from} → {x.to}">{x.name}</span>
                 <span
                   class="shrink-0 tabular-nums {x.status === 'error' ? 'text-danger' : x.status === 'done' ? 'text-success' : 'text-muted'}"
                 >
                   {detail(x)}
                 </span>
-              </div>
+              </button>
               {#if x.status === "error"}
                 <p class="truncate text-danger" title={x.error}>{x.error}</p>
               {:else if x.status === "running" || x.status === "queued" || x.status === "paused"}
@@ -245,7 +276,7 @@
           <p class="flex flex-wrap items-center gap-x-2">
             <Icon name={entry.direction === "upload" ? "upload" : "download"} size={14} />
             <strong class="break-all" dir="auto">{entry.name}</strong>
-            <span>{t(`fmTransfers.status.${entry.status}`)}</span>
+            <span>{[statusText(entry), entry.status === "done" ? summary(entry) : ""].filter(Boolean).join(" · ")}</span>
             <time datetime={new Date(entry.at).toISOString()}>
               {fmtDate(entry.at, { dateStyle: "short", timeStyle: "medium" })}
             </time>
@@ -257,5 +288,56 @@
     </ul>
   {:else}
     <p>{t("fmTransfers.noLog")}</p>
+  {/if}
+</Modal>
+
+<Modal bind:open={detailsOpen} title={details?.name ?? ""} width="max-w-lg">
+  {#if details}
+    {@const x = details}
+    {@const secs = seconds(x)}
+    {@const speed = rate(x)}
+    <dl class="grid grid-cols-[auto_1fr] items-baseline gap-x-3 gap-y-1.5 rounded-lg bg-wash px-3 py-2 text-xs">
+      <dt class="text-muted">{t("fmTransfers.statusLabel")}</dt>
+      <dd class={x.status === "error" ? "text-danger" : x.status === "done" ? "text-success" : "text-fg-2"}>{statusText(x)}</dd>
+      {#if x.error}
+        <dt class="text-muted">{t("fmTransfers.status.error")}</dt>
+        <dd class="break-all text-danger">{x.error}</dd>
+      {/if}
+      <dt class="text-muted">{t("fm.transferFrom")}</dt>
+      <dd class="min-w-0 break-all font-mono text-fg-strong" dir="ltr">{x.from}</dd>
+      <dt class="text-muted">{t("fm.transferTo")}</dt>
+      <dd class="min-w-0 break-all font-mono text-fg-strong" dir="ltr">{x.to}</dd>
+      {#if x.total}
+        <dt class="text-muted">{t("fmTransfers.transferred")}</dt>
+        <dd class="tabular-nums">{x.status === "done" ? size(x.total) : `${size(x.done)} / ${size(x.total)}`}</dd>
+      {/if}
+      {#if x.files !== undefined}
+        <dt class="text-muted">{t("fmTransfers.fileList")}</dt>
+        <dd class="tabular-nums">{fmtNumber(x.files)}</dd>
+      {/if}
+      {#if secs !== null}
+        <dt class="text-muted">{t("fmTransfers.duration")}</dt>
+        <dd class="tabular-nums">{formatEta(Math.ceil(secs))}</dd>
+      {/if}
+      {#if speed}
+        <dt class="text-muted">{t("fmTransfers.speed")}</dt>
+        <dd class="tabular-nums">{size(speed)}/s</dd>
+      {/if}
+    </dl>
+    {#if x.paths?.length}
+      <!-- svelte-ignore a11y_no_noninteractive_tabindex (a scrollable list must be reachable by keyboard) -->
+      <ul
+        class="mt-3 max-h-48 space-y-0.5 overflow-auto rounded-lg border border-line bg-wash p-2 font-mono text-xs text-fg-2"
+        aria-label={t("fmTransfers.fileList")}
+        tabindex="0"
+      >
+        {#each x.paths as path (path)}
+          <li class="truncate" dir="auto" title={path}>{relative(x, path)}</li>
+        {/each}
+        {#if (x.files ?? 0) > x.paths.length}
+          <li class="text-muted">{t("fm.andMore", { count: (x.files ?? 0) - x.paths.length })}</li>
+        {/if}
+      </ul>
+    {/if}
   {/if}
 </Modal>

@@ -1637,6 +1637,30 @@ struct TransferProgress<'a> {
 struct ScanProgress<'a> {
     transfer_id: &'a str,
     files: usize,
+    /// Only on the final event: the first planned remote paths, for the transfer details.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    paths: Option<Vec<&'a str>>,
+}
+
+/// Paths sent for a folder transfer's details (the frontend keeps them in memory).
+const PLANNED_PATHS: usize = 100;
+
+/// Final file count of a folder transfer with its first remote paths, sent once planning is done.
+pub(crate) fn emit_planned<'a>(
+    app: &AppHandle,
+    transfer_id: &str,
+    files: usize,
+    paths: impl Iterator<Item = &'a str>,
+) {
+    let paths = Some(paths.take(PLANNED_PATHS).collect());
+    let _ = app.emit(
+        "transfer-scan",
+        ScanProgress {
+            transfer_id,
+            files,
+            paths,
+        },
+    );
 }
 
 /// Rule applied when a folder transfer finds a same-named file at the target (an "ask" answer also ends up here).
@@ -1689,6 +1713,7 @@ impl Progress<'_> {
             let p = ScanProgress {
                 transfer_id: self.id,
                 files,
+                paths: None,
             };
             let _ = self.app.emit("transfer-scan", p);
         }
@@ -2004,6 +2029,9 @@ pub async fn sftp_download(
         plan.files.retain(|(_, lp, _)| !failed.iter().any(|f| lp.starts_with(f)));
         prog.total = plan.total();
         let folder = meta.is_dir();
+        if folder {
+            emit_planned(&app, id, plan.files.len(), plan.files.iter().map(|f| f.0.as_str()));
+        }
         let saved_target = parts.lock().unwrap().get(id).and_then(|p| match p {
             Part::Local { target, .. } => Some(target.clone()),
             _ => None,
@@ -2415,6 +2443,9 @@ pub async fn sftp_upload(
         let folder = meta.is_dir();
         create_remote_dirs(&s, &mut plan).await?;
         prog.total = plan.total();
+        if folder {
+            emit_planned(&app, id, plan.files.len(), plan.files.iter().map(|f| f.1.as_str()));
+        }
 
         let saved_target = parts.lock().unwrap().get(id).and_then(|p| match p {
             Part::Remote { conn_id, target, .. } if conn_id == conn => Some(target.clone()),
@@ -2853,6 +2884,9 @@ pub async fn sftp_remote_copy(
             state,
             limit: &st.up_limit,
         };
+        if folder {
+            emit_planned(&app, &transfer_id, plan.files.len(), plan.files.iter().map(|f| f.0.as_str()));
+        }
         prog.emit(&src_path);
         let saved_target = parts.lock().unwrap().get(&transfer_id).and_then(|p| match p {
             Part::Remote { conn_id, target, .. } if *conn_id == dst_conn_id => Some(target.clone()),
@@ -3509,6 +3543,26 @@ pub(crate) fn active_transfers(st: &SftpState) -> usize {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn scan_progress_sends_paths_only_when_planned() {
+        let scan = |paths| {
+            serde_json::to_value(super::ScanProgress {
+                transfer_id: "t",
+                files: 2,
+                paths,
+            })
+            .unwrap()
+        };
+        assert_eq!(
+            scan(None),
+            serde_json::json!({ "transferId": "t", "files": 2 })
+        );
+        assert_eq!(
+            scan(Some(vec!["/a", "/b"])),
+            serde_json::json!({ "transferId": "t", "files": 2, "paths": ["/a", "/b"] })
+        );
+    }
+
     #[test]
     fn remote_abs_rejects_relative_and_option_like_paths() {
         assert!(super::remote_abs("/srv/app"));

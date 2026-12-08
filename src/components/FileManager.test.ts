@@ -287,7 +287,7 @@ describe("FileManager: dual panel", () => {
     await vi.waitFor(() => expect(ipc.argsOf("sftp_list").map((a) => a.path)).toEqual(["/srv", "/srv", "/srv", "/srv"]));
     const list = screen.getByRole("region", { name: "Transfers" });
     expect(within(list).getByText("a.txt")).toBeTruthy();
-    expect(within(list).getAllByText("Completed")).toHaveLength(2);
+    expect(within(list).getAllByText(/^Completed/)).toHaveLength(2);
     expectAccessibleNames(document.body);
   });
 
