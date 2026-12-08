@@ -2227,9 +2227,24 @@ async fn shell_reader(
     mut r: ChannelReadHalf,
     mut early: VecDeque<ChannelMsg>,
     on_data: Channel,
+    flow: Arc<term::Flow>,
     close_tx: tokio::sync::watch::Sender<bool>,
 ) {
     use term::{FLUSH_INTERVAL, FLUSH_MAX_BYTES};
+
+    // Flow control lives in a separate task: the reader keeps draining the russh channel, because a waiting reader
+    // blocks the connection's single packet loop, stalling SFTP, tunnels and other shells (12-review.md). The queue
+    // is unbounded by design; it holds what xterm has not taken yet, which used to pile up in the webview instead.
+    let (tx, mut rx) = mpsc::unbounded_channel::<Vec<u8>>();
+    let sender = tokio::spawn(async move {
+        while let Some(chunk) = rx.recv().await {
+            flow.wait().await;
+            flow.sent(chunk.len());
+            if on_data.send(InvokeResponseBody::Raw(chunk)).is_err() {
+                break;
+            }
+        }
+    });
 
     let mut code = None;
     let mut buf = Vec::with_capacity(FLUSH_MAX_BYTES);
@@ -2243,12 +2258,10 @@ async fn shell_reader(
         }
         crate::session_log::tee(&id, buf);
         let chunk = std::mem::replace(buf, Vec::with_capacity(FLUSH_MAX_BYTES));
-        on_data.send(InvokeResponseBody::Raw(chunk)).is_ok()
+        tx.send(chunk).is_ok()
     };
 
     loop {
-        // No flow control: russh blocks the connection's single loop while sending to the channel queue; if the reader
-        // waits, SFTP, tunnels and other shells on the same connection stall too (benchmarks/findings/12-review.md).
         tokio::select! {
             biased;
             msg = async {
@@ -2300,6 +2313,9 @@ async fn shell_reader(
         }
     }
     let _ = flush(&mut buf);
+    // The exit notice must follow the last chunk.
+    drop(tx);
+    let _ = sender.await;
     term::finished(&app, &id, code);
 }
 
@@ -2404,12 +2420,14 @@ pub async fn ssh_open_shell(
         }),
     );
     tokio::spawn(shell_writer(write, data_rx, resize_rx, close_rx));
+    let flow = terms.flow(&id);
     tokio::spawn(shell_reader(
         app,
         id.clone(),
         read,
         early,
         on_data,
+        flow,
         close_for_reader,
     ));
     Ok(id)
