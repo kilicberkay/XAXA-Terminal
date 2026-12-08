@@ -41,6 +41,17 @@ const QUIT_TIMEOUT: Duration = Duration::from_secs(5);
 const DATA_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 #[cfg(test)]
 const DATA_CONNECT_TIMEOUT: Duration = Duration::from_millis(300);
+/// Active attempt of the mode probe: a server that cannot connect back may not answer until its own timeout.
+#[cfg(not(test))]
+const PROBE_ACTIVE_TIMEOUT: Duration = Duration::from_secs(2);
+#[cfg(test)]
+const PROBE_ACTIVE_TIMEOUT: Duration = Duration::from_millis(300);
+/// A passive data connection slower than this (a lost SYN is retransmitted after 1 s) has the modes compared again,
+/// at most once per REPROBE_INTERVAL.
+const SLOW_CONNECT: Duration = Duration::from_secs(1);
+const REPROBE_INTERVAL: Duration = Duration::from_secs(60);
+/// Probe results closer than this are a tie (passive wins).
+const TIE: Duration = Duration::from_millis(5);
 /// Cleanup of transfers and kept partial uploads when a connection is closed on purpose.
 const CLOSE_TIMEOUT: Duration = Duration::from_secs(5);
 /// NOOP interval on the idle browsing session: well below the idle timeouts of IIS (120 s) and vsftpd (300 s).
@@ -54,7 +65,7 @@ const CANCELLED: &str = "err.sftp.cancelled";
 /// A connection dropped by a network error; the detail travels in the `err!` parameter, the session is closed like FTP_CLOSED.
 const FTP_LOST: &str = "err.ftp.connectionLost";
 /// The data connection could not be established (timeout/refused/unreachable); the session is closed like FTP_LOST, but first
-/// it switches to active mode and retries once.
+/// it switches modes and retries once (see switch_mode).
 const FTP_DATA_UNREACHABLE: &str = "err.ftp.dataUnreachable";
 
 /// Whether the error requires closing the session (timeout, closed or network-dropped connection)
@@ -88,17 +99,22 @@ async fn noop(session: &mut FtpSession, closed: &watch::Sender<bool>) -> CmdResu
     .await
 }
 
-/// If the passive data connection could not be established (usually a server firewall blocks passive ports) and the control
-/// connection answers NOOP, switches the session and its connection to active mode: FileZilla's "transfer mode
-/// fallback". Servers where passive mode works never take this path.
-async fn fall_back_to_active(
+/// The data connection could not be established: unless the profile forces active mode, the connection switches to
+/// the other mode. A failed passive connection (usually a server firewall blocks the passive ports) leaves the control
+/// connection clean, so if it answers NOOP the session switches too and the operation is repeated: FileZilla's "transfer
+/// mode fallback". After a failed active one the server may still owe a reply, so that session is not reused.
+async fn switch_mode(
     session: &mut FtpSession,
     closed: &watch::Sender<bool>,
     mode: &DataMode,
     error: &str,
 ) -> bool {
+    if mode.forced || error.split('|').next() != Some(FTP_DATA_UNREACHABLE) {
+        return false;
+    }
     // The session's mode, not the connection's: another session may have switched the connection already.
-    if session.active || error.split('|').next() != Some(FTP_DATA_UNREACHABLE) {
+    if session.active {
+        mode.set_active(false);
         return false;
     }
     if noop(session, closed).await.is_err() {
@@ -109,8 +125,8 @@ async fn fall_back_to_active(
     true
 }
 
-/// Runs the operation in the connection's current data mode; if its data connection fails, switches to active mode
-/// (see fall_back_to_active) and runs it once more.
+/// Runs the operation in the connection's current data mode; if its data connection fails, switches modes
+/// (see switch_mode) and runs it once more.
 async fn in_mode<T, Op>(
     session: &mut FtpSession,
     closed: &watch::Sender<bool>,
@@ -122,23 +138,135 @@ where
 {
     session.set_active(mode.active());
     match make()(session, closed).await {
-        Err(e) if fall_back_to_active(session, closed, mode, &e).await => {
-            make()(session, closed).await
-        }
+        Err(e) if switch_mode(session, closed, mode, &e).await => make()(session, closed).await,
         result => result,
     }
 }
 
-/// Opens the passive data connection within DATA_CONNECT_TIMEOUT; a timeout maps to FTP_DATA_UNREACHABLE (active fallback).
+/// Opens the passive data connection within DATA_CONNECT_TIMEOUT; a timeout maps to FTP_DATA_UNREACHABLE (active
+/// fallback). A connection that took longer than SLOW_CONNECT (a lost SYN) asks for the modes to be compared again.
 fn passive_connect(
     addr: std::net::SocketAddr,
+    mode: Arc<DataMode>,
 ) -> Pin<Box<dyn Future<Output = FtpResult<tokio::net::TcpStream>> + Send + Sync>> {
     Box::pin(async move {
-        tokio::time::timeout(DATA_CONNECT_TIMEOUT, tokio::net::TcpStream::connect(addr))
-            .await
-            .unwrap_or_else(|_| Err(std::io::ErrorKind::TimedOut.into()))
-            .map_err(FtpError::ConnectionError)
+        let started = Instant::now();
+        let stream =
+            tokio::time::timeout(DATA_CONNECT_TIMEOUT, tokio::net::TcpStream::connect(addr))
+                .await
+                .unwrap_or_else(|_| Err(std::io::ErrorKind::TimedOut.into()))
+                .map_err(FtpError::ConnectionError)?;
+        if started.elapsed() > SLOW_CONNECT {
+            mode.slow.store(true, Ordering::Relaxed);
+        }
+        Ok(stream)
     })
+}
+
+fn passive_builder(
+    mode: &Arc<DataMode>,
+) -> impl Fn(
+    std::net::SocketAddr,
+) -> Pin<Box<dyn Future<Output = FtpResult<tokio::net::TcpStream>> + Send + Sync>>
++ Send
++ Sync
++ 'static {
+    let mode = mode.clone();
+    move |addr| passive_connect(addr, mode.clone())
+}
+
+/// Compares the data modes on the transfer connection in the background when due (right after connecting to an
+/// unknown server, or after a slow passive connection); browsing goes on meanwhile, and the probed session stays
+/// open for the next transfer.
+fn probe_in_background(connection: &Arc<FtpConnection>, connected: bool) {
+    let mode = &connection.params.mode;
+    if !(connected || mode.slow.load(Ordering::Relaxed))
+        || *connection.closed.borrow()
+        || connection.closing.load(Ordering::Relaxed)
+        || !mode.probe_due()
+    {
+        return;
+    }
+    let connection = connection.clone();
+    tokio::spawn(async move {
+        let mut slot = connection.transfer.lock().await;
+        let probed = ftp_step(&connection.closed, async {
+            if slot.is_none() {
+                *slot = Some(connection.reopen().await?);
+            }
+            match slot.as_mut() {
+                Some(session) => Ok(probe(session, &connection.params.mode).await),
+                None => Err(FTP_CLOSED.to_string()),
+            }
+        })
+        .await;
+        if probed != Ok(true) {
+            *slot = None;
+        }
+    });
+}
+
+/// Duration of a small data command (LIST of the working folder: data connection, listing, close and final reply)
+/// in the given mode. `Err` if it did not finish within `limit`: the control connection may still owe a reply.
+async fn time_listing(
+    session: &mut FtpSession,
+    active: bool,
+    limit: Duration,
+) -> Result<Option<Duration>, ()> {
+    session.set_active(active);
+    let started = Instant::now();
+    let listed = tokio::time::timeout(limit, async {
+        match &mut session.stream {
+            FtpStream::Plain(s) => s.list(None).await,
+            FtpStream::Tls(s) => s.list(None).await,
+        }
+    })
+    .await
+    .map_err(drop)?;
+    Ok(listed.ok().map(|_| started.elapsed()))
+}
+
+/// Whether active mode is clearly faster: ties (within 20% or TIE) go to passive, which needs nothing from the
+/// client's network.
+fn active_faster(active: Duration, passive: Duration) -> bool {
+    active + (passive / 5).max(TIE) < passive
+}
+
+/// Times a listing in passive and in active mode on `session` and sets the connection to the faster one (remembered
+/// for the server). An active attempt is cut off after PROBE_ACTIVE_TIMEOUT: a server that cannot connect back may
+/// stay silent until its own timeout. Returns false if the session cannot be reused after such a cut.
+async fn probe(session: &mut FtpSession, mode: &DataMode) -> bool {
+    mode.slow.store(false, Ordering::Relaxed);
+    let Ok(mut passive) = time_listing(session, false, OP_TIMEOUT).await else {
+        return false;
+    };
+    let active = time_listing(session, true, PROBE_ACTIVE_TIMEOUT).await;
+    let usable = active.is_ok();
+    let active = active.ok().flatten();
+    // The first data connection may have paid for warming up: passive gets a second try before it loses.
+    if usable && active.is_some_and(|a| passive.is_none_or(|p| active_faster(a, p))) {
+        match time_listing(session, false, OP_TIMEOUT).await {
+            Ok(again) => {
+                passive = match (passive, again) {
+                    (Some(p), Some(q)) => Some(p.min(q)),
+                    (p, q) => p.or(q),
+                }
+            }
+            Err(()) => return false,
+        }
+    }
+    match (passive, active) {
+        (Some(p), Some(a)) => mode.set_active(active_faster(a, p)),
+        (None, Some(_)) => mode.set_active(true),
+        (Some(_), None) => mode.set_active(false),
+        // Inconclusive (e.g. the listing is refused either way): keep the mode, a later connection probes again.
+        (None, None) => {}
+    }
+    mode.slow.store(false, Ordering::Relaxed);
+    if usable {
+        session.set_active(mode.active());
+    }
+    usable
 }
 const TEXT_LIMIT: u64 = 5 * 1024 * 1024;
 // 256 KiB: a quarter of the per-chunk overhead of 64 KiB (tokio::fs blocking-pool hops, step timers), ~2x on loopback;
@@ -158,7 +286,7 @@ pub struct FtpConnectRequest {
     pub save_secret: bool,
     #[serde(default)]
     pub accept_invalid_certs: bool,
-    /// Start in active mode (profile setting); otherwise passive with the automatic active fallback.
+    /// Always active mode (profile setting); otherwise the faster mode is picked automatically (see probe).
     #[serde(default)]
     pub ftp_active: bool,
 }
@@ -208,32 +336,62 @@ impl FtpSession {
 #[derive(Default)]
 pub struct FtpState {
     sessions: StdMutex<HashMap<String, Arc<FtpConnection>>>,
-    /// Servers (`host:port`) whose passive data connection failed: later connections start in active mode.
-    passive_blocked: Arc<StdMutex<HashSet<String>>>,
+    /// Data mode per server (`host:port`, true = active), probed or switched to by an earlier connection: later
+    /// connections start in it without probing.
+    modes: Arc<StdMutex<HashMap<String, bool>>>,
 }
 
 /// Data connection mode of one connection. Its sessions (browsing and transfer) apply it before each operation, so a
 /// switch learned on one session reaches the others.
 struct DataMode {
     addr: String,
+    /// Profile setting: always active, never probed or switched.
+    forced: bool,
     active: AtomicBool,
-    passive_blocked: Arc<StdMutex<HashSet<String>>>,
+    /// A passive data connection was slow (see passive_connect).
+    slow: AtomicBool,
+    /// No new probe before this time (one at a time, and slow connections do not trigger them back to back).
+    next_probe: StdMutex<Instant>,
+    modes: Arc<StdMutex<HashMap<String, bool>>>,
 }
 
 impl DataMode {
+    fn new(addr: String, forced: bool, modes: Arc<StdMutex<HashMap<String, bool>>>) -> Self {
+        let known = modes.lock().unwrap().get(&addr).copied();
+        DataMode {
+            active: AtomicBool::new(forced || known == Some(true)),
+            // Unknown servers are probed once connected.
+            next_probe: StdMutex::new(if forced || known.is_some() {
+                Instant::now() + REPROBE_INTERVAL
+            } else {
+                Instant::now()
+            }),
+            slow: AtomicBool::new(false),
+            addr,
+            forced,
+            modes,
+        }
+    }
+
     fn active(&self) -> bool {
         self.active.load(Ordering::Relaxed)
     }
 
     fn set_active(&self, active: bool) {
         self.active.store(active, Ordering::Relaxed);
-        // shortcut: remembered until the app quits, and never tried passive again; persist it per profile if users ask.
-        if active {
-            self.passive_blocked
-                .lock()
-                .unwrap()
-                .insert(self.addr.clone());
+        // shortcut: remembered until the app quits; persist it per profile if users ask.
+        self.modes.lock().unwrap().insert(self.addr.clone(), active);
+    }
+
+    /// Whether to probe now: an unknown server right after connecting, or after a slow passive connection.
+    fn probe_due(&self) -> bool {
+        let mut next = self.next_probe.lock().unwrap();
+        let now = Instant::now();
+        if self.forced || now < *next {
+            return false;
         }
+        *next = now + REPROBE_INTERVAL;
+        true
     }
 }
 
@@ -262,7 +420,7 @@ struct FtpParams {
     accept_invalid_certs: bool,
     username: String,
     password: Zeroizing<String>,
-    /// Active mode, set by the profile or because the passive data connection failed (sessions open in it).
+    /// Data mode: set by the profile, the probe or a failed data connection (sessions open in it).
     mode: Arc<DataMode>,
 }
 
@@ -411,8 +569,14 @@ impl FtpState {
         };
         let mode = &connection.params.mode;
         let mut result = in_mode(&mut session, &connection.closed, mode, &make).await;
-        // The server dropped the (usually idle) control connection: log in again and repeat the command once.
-        if result.as_ref().is_err_and(|e| server_closed(e))
+        // The server dropped the (usually idle) control connection, or a failed active data connection switched the
+        // connection to passive mode but left this session unusable: log in again and repeat the command once.
+        let retry = |e: &String| {
+            server_closed(e)
+                || (e.split('|').next() == Some(FTP_DATA_UNREACHABLE)
+                    && session.active != mode.active())
+        };
+        if result.as_ref().is_err_and(retry)
             && !*connection.closed.borrow()
             && let Ok(fresh) = ftp_step(&connection.closed, connection.reopen()).await
         {
@@ -427,6 +591,8 @@ impl FtpState {
             };
             self.end(conn_id, &connection, reason);
         }
+        drop(session);
+        probe_in_background(&connection, false);
         result
     }
 
@@ -579,6 +745,7 @@ impl FtpState {
         // Settled before the job ends, so closing the connection waits for it.
         let part = partial.lock().unwrap().take();
         settle_part(&connection.app, transfer_id, error, part).await;
+        probe_in_background(&connection, false);
         result
     }
 }
@@ -2241,7 +2408,7 @@ async fn open_session(params: &FtpParams) -> CmdResult<FtpSession> {
                 let mut stream = AsyncFtpStream::connect(&params.addr)
                     .await
                     .map_err(ftp_connect_err)?
-                    .passive_stream_builder(passive_connect)
+                    .passive_stream_builder(passive_builder(&params.mode))
                     // Mode::Active only to set the accept timeout; negotiate() sets the passive mode.
                     .active_mode(DATA_CONNECT_TIMEOUT);
                 stream
@@ -2271,7 +2438,7 @@ async fn open_session(params: &FtpParams) -> CmdResult<FtpSession> {
                 let stream = AsyncRustlsFtpStream::connect(&params.addr)
                     .await
                     .map_err(ftp_connect_err)?
-                    .passive_stream_builder(passive_connect)
+                    .passive_stream_builder(passive_builder(&params.mode))
                     .active_mode(DATA_CONNECT_TIMEOUT);
                 let mut stream = stream
                     .into_secure(ctx, &params.tls_domain)
@@ -2303,7 +2470,7 @@ async fn open_session(params: &FtpParams) -> CmdResult<FtpSession> {
                 )
                 .await
                 .map_err(ftp_tls_err)?
-                .passive_stream_builder(passive_connect)
+                .passive_stream_builder(passive_builder(&params.mode))
                 .active_mode(DATA_CONNECT_TIMEOUT);
                 stream
                     .login(params.username.as_str(), params.password.as_str())
@@ -2382,13 +2549,12 @@ pub async fn ftp_connect(
     validate_ftp_arg(&password, "err.ftp.auth")?;
 
     let addr = format_addr(&host, req.port);
-    let active = req.ftp_active || state.passive_blocked.lock().unwrap().contains(&addr);
     let params = FtpParams {
-        mode: Arc::new(DataMode {
-            addr: addr.clone(),
-            active: AtomicBool::new(active),
-            passive_blocked: state.passive_blocked.clone(),
-        }),
+        mode: Arc::new(DataMode::new(
+            addr.clone(),
+            req.ftp_active,
+            state.modes.clone(),
+        )),
         addr,
         tls_domain: host.trim_matches(['[', ']']).to_string(),
         protocol: req.protocol,
@@ -2423,6 +2589,7 @@ pub async fn ftp_connect(
         .lock()
         .unwrap()
         .insert(conn_id.clone(), connection.clone());
+    probe_in_background(&connection, true);
     tokio::spawn(keep_alive(conn_id.clone(), connection));
     Ok(conn_id)
 }
@@ -3130,12 +3297,101 @@ mod tests {
         }
     }
 
+    /// Mode of a connection to a server seen for the first time; `active` as set by the profile.
     fn data_mode(active: bool) -> Arc<DataMode> {
-        Arc::new(DataMode {
-            addr: "192.0.2.10:21".into(),
-            active: AtomicBool::new(active),
-            passive_blocked: Default::default(),
-        })
+        Arc::new(DataMode::new(
+            "192.0.2.10:21".into(),
+            active,
+            Default::default(),
+        ))
+    }
+
+    fn remembered(mode: &DataMode) -> Option<bool> {
+        mode.modes.lock().unwrap().get(&mode.addr).copied()
+    }
+
+    async fn probe_server(data: Data) -> (bool, Arc<DataMode>, Duration, Vec<String>) {
+        let (addr, server) = fake_server_with(
+            data,
+            logged_in(|cmd| match cmd {
+                "LIST" => ("150", vec![FILE_LINE]),
+                _ => ("500 unknown", vec![]),
+            }),
+        )
+        .await;
+        let mode = data_mode(false);
+        let mut session = open_session(&test_params(addr, Protocol::Ftp, mode.clone()))
+            .await
+            .unwrap();
+        let started = Instant::now();
+        let usable = probe(&mut session, &mode).await;
+        let elapsed = started.elapsed();
+        if usable {
+            assert_eq!(session.active, mode.active());
+        }
+        drop(session);
+        let seen = server.await.unwrap();
+        (usable, mode, elapsed, seen[4..].to_vec())
+    }
+
+    #[tokio::test]
+    async fn probe_prefers_passive_unless_active_is_clearly_faster() {
+        // Equally fast: passive (a first passive listing slowed by a busy test machine gets a second try).
+        let (usable, mode, _, seen) = probe_server(Data::default()).await;
+        assert!(usable && !mode.active() && remembered(&mode) == Some(false));
+        assert_eq!(seen[..3], ["LIST", "PORT", "LIST"]);
+
+        // Slow passive data connections: active, after passive lost twice.
+        let slow = Data {
+            passive_delay: Duration::from_millis(60),
+            ..Data::default()
+        };
+        let (usable, mode, _, seen) = probe_server(slow).await;
+        assert!(usable && mode.active() && remembered(&mode) == Some(true));
+        assert_eq!(seen, ["LIST", "PORT", "LIST", "LIST"]);
+
+        // Ties within 20% or 5 ms go to passive.
+        let ms = Duration::from_millis;
+        assert!(!active_faster(ms(9), ms(10)) && !active_faster(ms(85), ms(100)));
+        assert!(active_faster(ms(70), ms(100)) && active_faster(ms(1), ms(1000)));
+    }
+
+    #[tokio::test]
+    async fn probe_does_not_wait_for_a_server_that_cannot_connect_back() {
+        let nat = Data {
+            active_silent: true,
+            ..Data::default()
+        };
+        let (usable, mode, elapsed, _) = probe_server(nat).await;
+        // The silent session still owes a reply: it is not reused.
+        assert!(!usable && !mode.active() && remembered(&mode) == Some(false));
+        assert!(elapsed < PROBE_ACTIVE_TIMEOUT * 2, "{elapsed:?}");
+    }
+
+    #[tokio::test]
+    async fn failed_active_data_connection_switches_back_unless_forced() {
+        // The server announces the transfer but never connects back.
+        let server = || {
+            fake_server(logged_in(|cmd| match cmd {
+                "LIST -a /d" => ("150 opening", vec![]),
+                _ => ("500 unknown", vec![]),
+            }))
+        };
+        for forced in [false, true] {
+            let mode = data_mode(forced);
+            mode.set_active(true);
+            let (addr, _server) = server().await;
+            let mut session = open_session(&test_params(addr, Protocol::Ftp, mode.clone()))
+                .await
+                .unwrap();
+            let started = Instant::now();
+            let e = list_in_mode(&mut session, &mode).await.unwrap_err();
+            assert!(e.starts_with("err.ftp.dataUnreachable|"), "{e}");
+            assert!(started.elapsed() < DATA_CONNECT_TIMEOUT * 3);
+            // The session itself stays as it was: a reply may still be due on it.
+            assert!(session.active);
+            assert_eq!(mode.active(), forced);
+        }
     }
 
     fn test_params(addr: String, protocol: Protocol, mode: Arc<DataMode>) -> FtpParams {
@@ -3188,14 +3444,7 @@ mod tests {
 
         // The transfer session finds the passive ports blocked and switches the connection to active mode.
         assert_eq!(list_in_mode(&mut transfer, &mode).await, Ok(1));
-        assert!(
-            mode.active()
-                && mode
-                    .passive_blocked
-                    .lock()
-                    .unwrap()
-                    .contains("192.0.2.10:21")
-        );
+        assert!(mode.active() && remembered(&mode) == Some(true));
         // The browsing session goes straight to PORT instead of failing (and ending the connection) first.
         assert_eq!(list_in_mode(&mut main, &mode).await, Ok(1));
         drop((main, transfer));
@@ -3240,25 +3489,6 @@ mod tests {
         drop(session);
         let seen = server.await.unwrap();
         assert_eq!(&seen[seen.len() - 2..], ["EPSV", "LIST -a /d"]);
-    }
-
-    #[tokio::test]
-    async fn active_data_connection_that_never_comes_gives_up() {
-        // The server announces the transfer but never connects back.
-        let (addr, _server) = fake_server(logged_in(|cmd| match cmd {
-            "LIST -a /d" => ("150 opening", vec![]),
-            _ => ("500 unknown", vec![]),
-        }))
-        .await;
-        let mut session = open_session(&test_params(addr, Protocol::Ftp, data_mode(true)))
-            .await
-            .unwrap();
-        let started = Instant::now();
-        let e = list_in_mode(&mut session, &data_mode(true))
-            .await
-            .unwrap_err();
-        assert!(e.starts_with("err.ftp.dataUnreachable|"), "{e}");
-        assert!(started.elapsed() < DATA_CONNECT_TIMEOUT * 3);
     }
 
     const FILE_LINE: &str = "-rw-r--r--    1 alice users      12 Jan 15 10:30 a.txt";
@@ -3324,7 +3554,7 @@ mod tests {
             queued.push(stream);
         }
         let started = Instant::now();
-        let Err(e) = passive_connect(addr).await else {
+        let Err(e) = passive_connect(addr, data_mode(false)).await else {
             panic!("connected to a full accept queue");
         };
         assert!(started.elapsed() < DATA_CONNECT_TIMEOUT * 2);

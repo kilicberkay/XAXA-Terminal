@@ -62,7 +62,7 @@ export interface Profile {
   proxy?: ProxyConfig | null;
   /** SSH compression (-C) */
   compression?: boolean;
-  /** FTP: start in active mode (otherwise passive, switching to active if the data connection fails) */
+  /** FTP: always active mode (otherwise the faster of passive and active is picked after connecting) */
   ftpActive?: boolean;
   /** Whether a password/passphrase is saved in the vault (the value itself never reaches the frontend) */
   hasSecret: boolean;
