@@ -2103,8 +2103,8 @@ async fn sftp_text_limits() {
     }
 }
 
-/// Recursive chmod, folder planning and recursive delete walk a tree level by level in parallel: at
-/// 100 ms RTT each one is a few seconds for 9 folders and 80 files instead of ~10 s one round trip at a time.
+/// Recursive chmod, folder planning, remote copy and recursive delete run in parallel (levels, small-file workers):
+/// at 100 ms RTT, 9 folders and 80 files take seconds instead of one round trip at a time (~15 s, 85 s for the copy).
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
@@ -2154,6 +2154,17 @@ async fn sftp_recursive_operations_run_in_parallel() {
     s.download("/tree", &local, "e2e-par-down").await.unwrap();
     eprintln!("download {:?}", t.elapsed());
     assert_eq!(local_tree(&local), local_tree(&tree));
+
+    // Server-to-server copy: ~11 round trips per small file, 85 s here one file at a time.
+    let t = Instant::now();
+    remote_copy(&c, "/tree", &c, "/copy", "e2e-par-copy", false)
+        .await
+        .unwrap();
+    let took = t.elapsed();
+    eprintln!("remote copy {took:?}");
+    assert!(took < Duration::from_secs(25), "remote copy {took:?}");
+    assert_eq!(local_tree(&server.root.join("copy")), local_tree(&tree));
+    assert_eq!(mode(&server.root.join("copy/d1/f3.txt")), 0o751);
 
     let t = Instant::now();
     s.remove("/tree", true).await.unwrap();

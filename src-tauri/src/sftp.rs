@@ -2307,133 +2307,11 @@ pub async fn sftp_upload(
             (Vec::new(), plan.files.iter().collect())
         };
         if !small_files.is_empty() {
-            let done = Arc::new(AtomicU64::new(prog.done));
-            let last = Arc::new(Mutex::new(prog.last));
-            let sem = Arc::new(tokio::sync::Semaphore::new(FOLDER_WORKERS));
-            let batch_abort = Arc::new(std::sync::atomic::AtomicBool::new(false));
-            let mut set = tokio::task::JoinSet::new();
-            let mut names = HashMap::new();
-            for (lp, rp, size) in small_files {
-                let name = lp.display().to_string();
-                let s = s.clone();
-                let app = app.clone();
-                let id_owned = id.to_string();
-                let state = prog.state.clone();
-                let batch_abort = batch_abort.clone();
-                let done = done.clone();
-                let last = last.clone();
-                let sem = sem.clone();
-                let total = prog.total;
-                let lp = lp.clone();
-                let rp = rp.clone();
-                let size = *size;
-                let task = set.spawn(async move {
-                    let _permit = sem.acquire().await.map_err(|_| CANCELLED.to_string())?;
-                    if batch_abort.load(Ordering::Relaxed) {
-                        return Err(CANCELLED.to_string());
-                    }
-                    check_state(&state)?;
-                    let transfers = app.state::<SftpState>();
-                    let limit = &transfers.up_limit;
-                    let current = lp.to_string_lossy().into_owned();
-                    let (target, mut meta) = write_target(&s, &rp).await?;
-                    let local_meta = tokio::fs::metadata(&lp).await.ok();
-                    let local_mtime = local_meta.as_ref().and_then(file_mtime_secs);
-                    if meta.perms.is_none() {
-                        meta.perms = local_meta.as_ref().and_then(local_file_perms);
-                    }
-                    if resume
-                        && let Ok(m) = s.symlink_metadata(&target).await
-                        && m.is_regular()
-                        && m.len() == size
-                        && same_mtime(local_mtime, m.mtime)
-                    {
-                        let check = Progress {
-                            app: &app,
-                            id: &id_owned,
-                            state: state.clone(),
-                            limit,
-                            total,
-                            done: 0,
-                            last: Instant::now(),
-                        };
-                        if completed_contents_match(
-                            s.open(target.as_str()).await.ok(),
-                            tokio::fs::File::open(&lp).await.ok(),
-                            size, &check, false,
-                        ).await? {
-                            add_shared_progress(&app, &id_owned, &done, &last, total, size, &current);
-                            return Ok(());
-                        }
-                    }
-                    let part = sibling(&target, ".xaxa-", &format!("{}.part", Uuid::new_v4()));
-                    let attrs = FileAttributes {
-                        permissions: meta.perms,
-                        ..Default::default()
-                    };
-                    let r = async {
-                        let mut src = tokio::fs::File::open(&lp).await.map_err(entry_io_err)?;
-                        let mut dst = s
-                            .open_with_flags_and_attributes(
-                                part.as_str(),
-                                OpenFlags::CREATE | OpenFlags::EXCLUDE | OpenFlags::WRITE,
-                                attrs.clone(),
-                            )
-                            .await
-                            .map_err(sftp_err)?;
-                        // Do not allocate a zeroed 1 MiB buffer per small file (noticeable with thousands of files).
-                        let mut buf = vec![0u8; (size as usize).clamp(8 * 1024, CHUNK)];
-                        loop {
-                            if batch_abort.load(Ordering::Relaxed) {
-                                return Err(CANCELLED.to_string());
-                            }
-                            check_state(&state)?;
-                            let want = limit.chunk().min(buf.len());
-                            let n = src.read(&mut buf[..want]).await.map_err(io_err)?;
-                            if n == 0 {
-                                break;
-                            }
-                            limit.take(n, &state).await?;
-                            dst.write_all(&buf[..n]).await.map_err(io_err)?;
-                            add_shared_progress(&app, &id_owned, &done, &last, total, n as u64, &current);
-                        }
-                        dst.shutdown().await.map_err(io_err)?;
-                        set_part_attrs(&s, &part, &meta, local_mtime).await;
-                        replace(&s, &part, &target).await
-                    }
-                    .await;
-                    if r.is_err() {
-                        let _ = s.remove_file(part.as_str()).await;
-                    }
-                    r
-                });
-                names.insert(task.id(), name);
-            }
-            let mut first_err: Option<String> = None;
-            while let Some(res) = set.join_next_with_id().await {
-                match res {
-                    Ok((_, Ok(()))) => {}
-                    Ok((task, Err(e))) if skippable(&e) => plan.skipped.extend(names.remove(&task)),
-                    Ok((_, Err(e))) => {
-                        if first_err.is_none() {
-                            first_err = Some(e);
-                            batch_abort.store(true, Ordering::Relaxed);
-                        }
-                    }
-                    Err(e) if !e.is_cancelled() => {
-                        if first_err.is_none() {
-                            first_err = Some(e.to_string());
-                            batch_abort.store(true, Ordering::Relaxed);
-                        }
-                    }
-                    Err(_) => {}
-                }
-            }
-            prog.done = done.load(Ordering::Relaxed);
-            prog.last = *last.lock().unwrap();
-            if let Some(e) = first_err {
-                return Err(e);
-            }
+            let files = small_files
+                .into_iter()
+                .map(|(lp, rp, size)| (SmallSrc::Local(lp.clone()), rp.clone(), *size))
+                .collect();
+            put_small_files(&app, &s, &mut prog, files, resume, &mut plan.skipped).await?;
         }
         for (lp, rp, size) in seq_files {
             let current = lp.to_string_lossy();
@@ -2534,6 +2412,185 @@ pub async fn sftp_upload(
     .await;
     evict_if_dead(st, conn, &r).await;
     r
+}
+
+/// Source of a small file written by `put_small_files`: a local file (upload) or a file on a server (remote copy).
+enum SmallSrc {
+    Local(PathBuf),
+    Remote(Arc<SftpSession>, String),
+}
+
+impl SmallSrc {
+    fn name(&self) -> String {
+        match self {
+            Self::Local(p) => p.display().to_string(),
+            Self::Remote(_, p) => p.clone(),
+        }
+    }
+
+    async fn open(&self) -> CmdResult<Box<dyn AsyncRead + Unpin + Send>> {
+        Ok(match self {
+            Self::Local(p) => Box::new(tokio::fs::File::open(p).await.map_err(entry_io_err)?),
+            Self::Remote(s, p) => Box::new(s.open(p.as_str()).await.map_err(sftp_err)?),
+        })
+    }
+
+    /// Modification time and permission bits (None if unknown).
+    async fn meta(&self) -> (Option<u32>, Option<u32>) {
+        match self {
+            Self::Local(p) => {
+                let m = tokio::fs::metadata(p).await.ok();
+                (
+                    m.as_ref().and_then(file_mtime_secs),
+                    m.as_ref().and_then(local_file_perms),
+                )
+            }
+            Self::Remote(s, p) => {
+                let m = s.metadata(p.as_str()).await.ok();
+                (
+                    m.as_ref().and_then(|m| m.mtime),
+                    m.and_then(|m| m.permissions.map(|p| p & 0o777)),
+                )
+            }
+        }
+    }
+}
+
+/// Writes the small files of a folder upload or server-to-server copy to `s` on up to `FOLDER_WORKERS` parallel tasks
+/// (round trips, not bandwidth, limit them). Per-entry errors go to `skipped`; the first other error stops the rest.
+async fn put_small_files(
+    app: &AppHandle,
+    s: &Arc<SftpSession>,
+    prog: &mut Progress<'_>,
+    files: Vec<(SmallSrc, String, u64)>,
+    resume: bool,
+    skipped: &mut Vec<String>,
+) -> CmdResult<()> {
+    let done = Arc::new(AtomicU64::new(prog.done));
+    let last = Arc::new(Mutex::new(prog.last));
+    let sem = Arc::new(tokio::sync::Semaphore::new(FOLDER_WORKERS));
+    let batch_abort = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let mut set = tokio::task::JoinSet::new();
+    let mut names = HashMap::new();
+    for (src, rp, size) in files {
+        let name = src.name();
+        let s = s.clone();
+        let app = app.clone();
+        let id_owned = prog.id.to_string();
+        let state = prog.state.clone();
+        let batch_abort = batch_abort.clone();
+        let done = done.clone();
+        let last = last.clone();
+        let sem = sem.clone();
+        let total = prog.total;
+        let task = set.spawn(async move {
+            let _permit = sem.acquire().await.map_err(|_| CANCELLED.to_string())?;
+            if batch_abort.load(Ordering::Relaxed) {
+                return Err(CANCELLED.to_string());
+            }
+            check_state(&state)?;
+            let transfers = app.state::<SftpState>();
+            let limit = &transfers.up_limit;
+            let current = src.name();
+            let (target, mut meta) = write_target(&s, &rp).await?;
+            let (src_mtime, src_perms) = src.meta().await;
+            if meta.perms.is_none() {
+                meta.perms = src_perms;
+            }
+            if resume
+                && let Ok(m) = s.symlink_metadata(&target).await
+                && m.is_regular()
+                && m.len() == size
+                && same_mtime(src_mtime, m.mtime)
+            {
+                let check = Progress {
+                    app: &app,
+                    id: &id_owned,
+                    state: state.clone(),
+                    limit,
+                    total,
+                    done: 0,
+                    last: Instant::now(),
+                };
+                if completed_contents_match(
+                    s.open(target.as_str()).await.ok(),
+                    src.open().await.ok(),
+                    size,
+                    &check,
+                    false,
+                )
+                .await?
+                {
+                    add_shared_progress(&app, &id_owned, &done, &last, total, size, &current);
+                    return Ok(());
+                }
+            }
+            let part = sibling(&target, ".xaxa-", &format!("{}.part", Uuid::new_v4()));
+            let attrs = FileAttributes {
+                permissions: meta.perms,
+                ..Default::default()
+            };
+            let r = async {
+                let mut src = src.open().await?;
+                let mut dst = s
+                    .open_with_flags_and_attributes(
+                        part.as_str(),
+                        OpenFlags::CREATE | OpenFlags::EXCLUDE | OpenFlags::WRITE,
+                        attrs.clone(),
+                    )
+                    .await
+                    .map_err(sftp_err)?;
+                // Do not allocate a zeroed 1 MiB buffer per small file (noticeable with thousands of files).
+                let mut buf = vec![0u8; (size as usize).clamp(8 * 1024, CHUNK)];
+                loop {
+                    if batch_abort.load(Ordering::Relaxed) {
+                        return Err(CANCELLED.to_string());
+                    }
+                    check_state(&state)?;
+                    let want = limit.chunk().min(buf.len());
+                    let n = src.read(&mut buf[..want]).await.map_err(io_err)?;
+                    if n == 0 {
+                        break;
+                    }
+                    limit.take(n, &state).await?;
+                    dst.write_all(&buf[..n]).await.map_err(io_err)?;
+                    add_shared_progress(&app, &id_owned, &done, &last, total, n as u64, &current);
+                }
+                dst.shutdown().await.map_err(io_err)?;
+                set_part_attrs(&s, &part, &meta, src_mtime).await;
+                replace(&s, &part, &target).await
+            }
+            .await;
+            if r.is_err() {
+                let _ = s.remove_file(part.as_str()).await;
+            }
+            r
+        });
+        names.insert(task.id(), name);
+    }
+    let mut first_err: Option<String> = None;
+    while let Some(res) = set.join_next_with_id().await {
+        match res {
+            Ok((_, Ok(()))) => {}
+            Ok((task, Err(e))) if skippable(&e) => skipped.extend(names.remove(&task)),
+            Ok((_, Err(e))) => {
+                if first_err.is_none() {
+                    first_err = Some(e);
+                    batch_abort.store(true, Ordering::Relaxed);
+                }
+            }
+            Err(e) if !e.is_cancelled() => {
+                if first_err.is_none() {
+                    first_err = Some(e.to_string());
+                    batch_abort.store(true, Ordering::Relaxed);
+                }
+            }
+            Err(_) => {}
+        }
+    }
+    prog.done = done.load(Ordering::Relaxed);
+    prog.last = *last.lock().unwrap();
+    first_err.map_or(Ok(()), Err)
 }
 
 async fn plan_remote_copy(
@@ -2669,7 +2726,25 @@ pub async fn sftp_remote_copy(
             limit: &st.up_limit,
         };
         prog.emit(&src_path);
-        for (sp, dp, size) in &plan.files {
+        let saved_target = parts.lock().unwrap().get(&transfer_id).and_then(|p| match p {
+            Part::Remote { conn_id, target, .. } if *conn_id == dst_conn_id => Some(target.clone()),
+            _ => None,
+        });
+        let (small_files, seq_files): (Vec<_>, Vec<_>) = if plan.files.len() > 1 {
+            plan.files.iter().partition(|(_, dp, size)| {
+                *size <= FOLDER_SMALL_MAX && saved_target.as_ref() != Some(dp)
+            })
+        } else {
+            (Vec::new(), plan.files.iter().collect())
+        };
+        if !small_files.is_empty() {
+            let files = small_files
+                .into_iter()
+                .map(|(sp, dp, size)| (SmallSrc::Remote(src_s.clone(), sp.clone()), dp.clone(), *size))
+                .collect();
+            put_small_files(&app, &dst_s, &mut prog, files, resume, &mut plan.skipped).await?;
+        }
+        for (sp, dp, size) in seq_files {
             prog.check()?;
             let opened: CmdResult<_> = async {
                 let (target, meta) = write_target(&dst_s, dp).await?;
