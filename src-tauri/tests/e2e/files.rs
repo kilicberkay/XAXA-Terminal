@@ -2591,6 +2591,82 @@ async fn sftp_transfer_speed_limit() {
     app().unlisten(progress_l);
 }
 
+/// A speed limit keeps the parallel small-file workers of folder transfers (they share the limiter): a non-binding
+/// limit does not make a folder sequential on latency, and a binding limit still caps the whole folder.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
+async fn sftp_folder_speed_limit_keeps_parallel_workers() {
+    let _guard = Unlimited;
+    let b = in_process(server::Opts::default()).await;
+    let server = b.server.as_ref().unwrap();
+    let root = server.root.clone();
+    std::fs::create_dir_all(root.join("many")).unwrap();
+    for i in 0..24 {
+        std::fs::write(root.join(format!("many/f{i:02}.bin")), pattern(1024, i)).unwrap();
+    }
+    std::fs::create_dir_all(root.join("big")).unwrap();
+    for i in 0..8 {
+        std::fs::write(root.join(format!("big/f{i}.bin")), pattern(128 * 1024, i)).unwrap();
+    }
+    let dir = local_temp();
+
+    // 100 ms RTT: one by one, 24 files cost ~10 s down and ~20 s up; 12 workers need about a second.
+    sftp::transfer_set_limits(app().state(), 1024 * 1024, 1024 * 1024).unwrap();
+    let (port, _proxy) = bench::delay_proxy(server.addr, Duration::from_millis(50)).await;
+    forget_port(port);
+    let mut r = req(&b);
+    r["port"] = port.into();
+    let c = connect_ok(&r).await;
+    let s = Sftp(c.clone());
+    s.home().await;
+    let t = Instant::now();
+    s.download("/many", &dir.join("many"), "e2e-limit-folder-down")
+        .await
+        .unwrap();
+    let down = t.elapsed();
+    s.upload(&dir.join("many"), "/many-up", "e2e-limit-folder-up")
+        .await
+        .unwrap();
+    let up = t.elapsed() - down;
+    assert!(down < Duration::from_secs(5), "download {down:?}");
+    assert!(up < Duration::from_secs(8), "upload {up:?}");
+    assert_eq!(
+        local_tree(&dir.join("many")),
+        local_tree(&root.join("many"))
+    );
+    assert_eq!(
+        local_tree(&root.join("many-up")),
+        local_tree(&root.join("many"))
+    );
+    disconnect(&c).await;
+
+    // 1 MiB in 8 small files at 256 KiB/s takes ~4 s in each direction, also on parallel workers.
+    let c = connect_ok(&req(&b)).await;
+    let s = Sftp(c.clone());
+    sftp::transfer_set_limits(app().state(), 256 * 1024, 256 * 1024).unwrap();
+    let t = Instant::now();
+    s.download("/big", &dir.join("big"), "e2e-limit-big-down")
+        .await
+        .unwrap();
+    let down = t.elapsed();
+    s.upload(&dir.join("big"), "/big-up", "e2e-limit-big-up")
+        .await
+        .unwrap();
+    let up = t.elapsed() - down;
+    for took in [down, up] {
+        assert!(
+            took >= Duration::from_secs(3) && took < Duration::from_secs(30),
+            "{down:?} / {up:?}"
+        );
+    }
+    assert_eq!(local_tree(&dir.join("big")), local_tree(&root.join("big")));
+    assert_eq!(
+        local_tree(&root.join("big-up")),
+        local_tree(&root.join("big"))
+    );
+    disconnect(&c).await;
+}
+
 /// Starts an upload to the gated server, pauses it midway and checks the saved partial file.
 async fn paused_upload(
     c: &str,

@@ -1755,14 +1755,14 @@ pub async fn sftp_download(
             Part::Local { target, .. } => Some(target.clone()),
             _ => None,
         });
-        let (small_files, seq_files): (Vec<_>, Vec<_>) =
-            if plan.files.len() > 1 && limit.rate.load(Ordering::Relaxed) == 0 {
-                plan.files.iter().partition(|(_, lp, size)| {
-                    *size <= FOLDER_SMALL_MAX && saved_target.as_ref() != Some(lp)
-                })
-            } else {
-                (Vec::new(), plan.files.iter().collect())
-            };
+        // Small files run on parallel workers; a speed limit is shared by the workers (one limiter per direction).
+        let (small_files, seq_files): (Vec<_>, Vec<_>) = if plan.files.len() > 1 {
+            plan.files.iter().partition(|(_, lp, size)| {
+                *size <= FOLDER_SMALL_MAX && saved_target.as_ref() != Some(lp)
+            })
+        } else {
+            (Vec::new(), plan.files.iter().collect())
+        };
         if !small_files.is_empty() {
             let done = Arc::new(AtomicU64::new(prog.done));
             let last = Arc::new(Mutex::new(prog.last));
@@ -1790,6 +1790,8 @@ pub async fn sftp_download(
                         return Err(CANCELLED.to_string());
                     }
                     check_state(&state)?;
+                    let transfers = app.state::<SftpState>();
+                    let limit = &transfers.down_limit;
                     if resume
                         && let Ok(m) = tokio::fs::symlink_metadata(&lp).await
                         && m.is_file()
@@ -1797,12 +1799,11 @@ pub async fn sftp_download(
                     {
                         let remote_mtime = s.metadata(rp.as_str()).await.ok().and_then(|rm| rm.mtime);
                         if same_mtime(file_mtime_secs(&m), remote_mtime) {
-                            let transfers = app.state::<SftpState>();
                             let check = Progress {
                                 app: &app,
                                 id: &id_owned,
                                 state: state.clone(),
-                                limit: &transfers.down_limit,
+                                limit,
                                 total,
                                 done: 0,
                                 last: Instant::now(),
@@ -1831,10 +1832,12 @@ pub async fn sftp_download(
                                 return Err(CANCELLED.to_string());
                             }
                             check_state(&state)?;
-                            let n = src.read(&mut buf).await.map_err(io_err)?;
+                            let want = limit.chunk().min(buf.len());
+                            let n = src.read(&mut buf[..want]).await.map_err(io_err)?;
                             if n == 0 {
                                 break;
                             }
+                            limit.take(n, &state).await?;
                             dst.write_all(&buf[..n]).await.map_err(io_err)?;
                             add_shared_progress(&app, &id_owned, &done, &last, total, n as u64, &rp);
                         }
@@ -2164,14 +2167,13 @@ pub async fn sftp_upload(
             Part::Remote { conn_id, target, .. } if conn_id == conn => Some(target.clone()),
             _ => None,
         });
-        let (small_files, seq_files): (Vec<_>, Vec<_>) =
-            if plan.files.len() > 1 && limit.rate.load(Ordering::Relaxed) == 0 {
-                plan.files.iter().partition(|(_, rp, size)| {
-                    *size <= FOLDER_SMALL_MAX && saved_target.as_ref() != Some(rp)
-                })
-            } else {
-                (Vec::new(), plan.files.iter().collect())
-            };
+        let (small_files, seq_files): (Vec<_>, Vec<_>) = if plan.files.len() > 1 {
+            plan.files.iter().partition(|(_, rp, size)| {
+                *size <= FOLDER_SMALL_MAX && saved_target.as_ref() != Some(rp)
+            })
+        } else {
+            (Vec::new(), plan.files.iter().collect())
+        };
         if !small_files.is_empty() {
             let done = Arc::new(AtomicU64::new(prog.done));
             let last = Arc::new(Mutex::new(prog.last));
@@ -2199,6 +2201,8 @@ pub async fn sftp_upload(
                         return Err(CANCELLED.to_string());
                     }
                     check_state(&state)?;
+                    let transfers = app.state::<SftpState>();
+                    let limit = &transfers.up_limit;
                     let current = lp.to_string_lossy().into_owned();
                     let (target, mut meta) = write_target(&s, &rp).await?;
                     let local_meta = tokio::fs::metadata(&lp).await.ok();
@@ -2212,12 +2216,11 @@ pub async fn sftp_upload(
                         && m.len() == size
                         && same_mtime(local_mtime, m.mtime)
                     {
-                        let transfers = app.state::<SftpState>();
                         let check = Progress {
                             app: &app,
                             id: &id_owned,
                             state: state.clone(),
-                            limit: &transfers.up_limit,
+                            limit,
                             total,
                             done: 0,
                             last: Instant::now(),
@@ -2253,10 +2256,12 @@ pub async fn sftp_upload(
                                 return Err(CANCELLED.to_string());
                             }
                             check_state(&state)?;
-                            let n = src.read(&mut buf).await.map_err(io_err)?;
+                            let want = limit.chunk().min(buf.len());
+                            let n = src.read(&mut buf[..want]).await.map_err(io_err)?;
                             if n == 0 {
                                 break;
                             }
+                            limit.take(n, &state).await?;
                             dst.write_all(&buf[..n]).await.map_err(io_err)?;
                             add_shared_progress(&app, &id_owned, &done, &last, total, n as u64, &current);
                         }

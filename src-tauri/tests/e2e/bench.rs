@@ -114,7 +114,10 @@ fn remove(p: &Path) {
 
 /// TCP relay that delays every chunk by `one_way` in each direction (RTT = 2 x one_way), order preserved,
 /// bandwidth unlimited (same model as benchmarks/transfer/delay_proxy.py). Dropping the set cuts all relays.
-async fn delay_proxy(upstream: SocketAddr, one_way: Duration) -> (u16, tokio::task::JoinSet<()>) {
+pub(super) async fn delay_proxy(
+    upstream: SocketAddr,
+    one_way: Duration,
+) -> (u16, tokio::task::JoinSet<()>) {
     async fn pipe(
         mut r: tokio::net::tcp::OwnedReadHalf,
         mut w: tokio::net::tcp::OwnedWriteHalf,
