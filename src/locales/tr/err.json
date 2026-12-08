@@ -1,6 +1,8 @@
 {
   "err.common.port": "Port 1-65535 arasında olmalı",
   "err.drag.start": "Sürükleme başlatılamadı: {error}",
+  "err.drag.longPath": "Windows'a sürüklemek için yol çok uzun (en fazla 259 karakter): {path}",
+  "err.drag.target": "Bu bırakma hedefi uzak dosyaları alamıyor. Dosyaları bir Dosya Gezgini klasörüne veya masaüstüne bırakın.",
   "err.editor.alreadyOpen": "Dosya başka bir düzenleme oturumunda açık.",
   "err.editor.cacheDir": "Önbellek klasörü bulunamadı: {error}",
   "err.editor.conflict": "Sunucudaki dosya değişti. Yerel taslak korundu.",
