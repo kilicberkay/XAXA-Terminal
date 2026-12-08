@@ -271,13 +271,14 @@ pub(crate) async fn session(
     }
     let res = cell
         .get_or_try_init(|| async {
+            let started = Instant::now();
             let ch = ssh::open_sftp_channel(ssh, conn_id).await?;
             let s = SftpSession::new_with_config(
                 ch.into_stream(),
                 russh_sftp::client::Config {
                     max_packet_len: 262_144,
                     max_write_packet_len: 262_144,
-                    max_concurrent_reads: 32,
+                    max_concurrent_reads: read_depth(started.elapsed()),
                     // Upload in-flight data is capped by the server's channel window (2 MiB on OpenSSH/russh), so
                     // more writes barely help on latency and double the delayed-ACK stalls on servers that send
                     // small replies under Nagle (13-transfer-tuning-sftp.md).
@@ -299,6 +300,17 @@ pub(crate) async fn session(
     }
     // On an init error, waiting calls retry through the same cell.
     res
+}
+
+/// Reads in flight per download, from the time the SFTP channel took to open (channel open + subsystem request: two
+/// round trips). 64 x 256 KiB with the 32 MiB channel window: 100 MiB down at 20 ms RTT 229 -> 346 MiB/s; on short
+/// links 64 reads only add requests past EOF (1000 small files at 0 ms: -34 %), so they stay at 32 there.
+fn read_depth(channel_open: Duration) -> usize {
+    if channel_open >= Duration::from_millis(30) {
+        64
+    } else {
+        32
+    }
 }
 
 pub(crate) fn sftp_err(e: SftpError) -> String {
@@ -3610,6 +3622,14 @@ mod tests {
         assert_eq!(tar_compress_flag("a.tbz2"), "j");
         assert_eq!(tar_compress_flag("a.tar.gz"), "z");
         assert_eq!(tar_compress_flag("a.tgz"), "z");
+    }
+
+    #[test]
+    fn read_depth_grows_on_long_links() {
+        assert_eq!(read_depth(Duration::ZERO), 32);
+        assert_eq!(read_depth(Duration::from_millis(29)), 32);
+        assert_eq!(read_depth(Duration::from_millis(30)), 64);
+        assert_eq!(read_depth(Duration::from_millis(400)), 64);
     }
 
     #[test]
