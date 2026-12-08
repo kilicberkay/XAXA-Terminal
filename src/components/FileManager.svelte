@@ -75,7 +75,7 @@
   import { settings } from "../lib/settings.svelte";
 
   import { errorText, toast } from "../lib/toast.svelte";
-  import { enqueue, transferLog, transfers, type Transfer, type TransferDirection } from "../lib/transfers.svelte";
+  import { enqueue, transfers, type Transfer, type TransferDirection } from "../lib/transfers.svelte";
   import ExternalEditList from "./fm/ExternalEditList.svelte";
   import FilePane from "./fm/FilePane.svelte";
   import TransferList from "./fm/TransferList.svelte";
@@ -435,16 +435,13 @@
     }
   }
 
-  /** Shows a transfer's file in the pane of its side: the parent folder, with the item selected */
-  function reveal(path: string, conn: string) {
-    if (conn !== connId) return;
-    const isUnder = (root: string) => root === path || relativeParts(root, path) !== null;
-    const job = [...transfers, ...transferLog].find((x) => x.connId === conn && (isUnder(x.to) || isUnder(x.from)));
-    if (!job) return;
-    const atTarget = isUnder(job.to);
-    // A server-to-server copy's target is on another connection's pane
-    if (job.direction === "remote" && atTarget && !("dstConnId" in job && job.dstConnId === connId)) return;
-    const side = job.direction === "remote" || (job.direction === "upload") === atTarget ? "remote" : "local";
+  /** Shows one end of a transfer in the pane of its side: the parent folder, with the item selected */
+  function reveal(x: Transfer, end: "from" | "to") {
+    const path = x[end];
+    // Both ends of a server-to-server copy are remote, the target on the destination connection
+    const side = x.direction === "remote" || (x.direction === "upload") === (end === "to") ? "remote" : "local";
+    const conn = x.direction === "remote" && end === "to" ? x.dstConnId : x.connId;
+    if (side === "remote" && conn !== connId) return;
     const pane = side === "remote" ? remotePane : localPane;
     const dir = parentPath(path);
     if (!pane || dir === null) return;

@@ -23,13 +23,13 @@
       t("status.transfers"),
       ...(moving
         ? [
-            t("status.transfersActive", { count: moving }),
+            t("status.transfersActive", { count: fmtNumber(moving) }),
             t("status.transfersDone", { pct }),
             ...(xfer.rate > 0 ? [`${formatSize(xfer.rate, locale())}/s`] : []),
             ...(xfer.eta !== null ? [t("status.transfersLeft", { time: eta(xfer.eta) })] : []),
           ]
         : []),
-      ...(failed ? [t("status.transfersFailed", { count: failed })] : []),
+      ...(failed ? [t("status.transfersFailed", { count: fmtNumber(failed) })] : []),
     ].join(" · "),
   );
 </script>
@@ -43,9 +43,12 @@
   {#if moving || failed}
     <span class="flex items-center gap-1.5 tabular-nums" title={xferText}>
       <span class="sr-only">{xferText}</span>
-      {#if moving}<span aria-hidden="true">⇅ {moving} · {pct}</span>{/if}
+      {#if moving}<span aria-hidden="true">⇅ {fmtNumber(moving)} · {pct}</span>{/if}
       {#if failed}
-        <span class="flex items-center gap-1 text-warning" aria-hidden="true"><Icon name="alert" size={13} />{failed}</span>
+        <!-- As the transfer panel's badge: red with a failed job, amber when only folders failed partly -->
+        <span class="flex items-center gap-1 {xfer.failed ? 'text-danger' : 'text-warning'}" aria-hidden="true"
+          ><Icon name="alert" size={13} />{fmtNumber(failed)}</span
+        >
       {/if}
     </span>
   {/if}

@@ -13,6 +13,6 @@
   "transferQueue.pauseAll": "Tümünü duraklat",
   "transferQueue.resumeAll": "Tümünü sürdür",
   "transferQueue.pauseFailed": "Duraklatılamadı: {error}",
-  "transferQueue.retryFailed": "Başarısızları yeniden dene",
+  "transferQueue.retryFailed": "Tüm başarısızları yeniden dene",
   "transferQueue.moveTop": "En üste taşı"
 }

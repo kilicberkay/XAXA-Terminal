@@ -4,7 +4,8 @@
   "fmTransfers.status.done": "Завершено",
   "fmTransfers.status.error": "Ошибка",
   "fmTransfers.status.cancelled": "Отменено",
-  "fmTransfers.progress": "{done} / {total} · {rate}/с",
+  "fmTransfers.progress": "{done} / {total} · {rate}",
+  "fmTransfers.rate": "{size}/с",
   "fmTransfers.title": "Передачи",
   "fmTransfers.show": "Показать передачи",
   "fmTransfers.hide": "Скрыть передачи",
@@ -39,7 +40,7 @@
   "fmTransfers.filter.active": "Активные",
   "fmTransfers.filter.queued": "В очереди",
   "fmTransfers.filter.failed": "С ошибкой",
-  "fmTransfers.filter.done": "Готово",
+  "fmTransfers.filter.done": "Завершённые",
   "fmTransfers.search": "Поиск по передачам",
   "fmTransfers.listLabel": "Список передач",
   "fmTransfers.remoteCopy": "Копирование между серверами",
@@ -78,5 +79,9 @@
   "fmTransfers.log.skipped": "Пропущенные",
   "fmTransfers.searchLog": "Поиск в журнале",
   "fmTransfers.copyLog": "Копировать журнал",
-  "fmTransfers.noMatch": "Нет подходящих записей."
+  "fmTransfers.noMatch": "Нет подходящих записей.",
+  "fmTransfers.retryFailedItems": "Повторить неудачные элементы",
+  "fmTransfers.moreActions": "Другие действия с передачами",
+  "fmTransfers.selected": "Выбрано",
+  "fmTransfers.waitingReconnect": "Ожидание переподключения"
 }

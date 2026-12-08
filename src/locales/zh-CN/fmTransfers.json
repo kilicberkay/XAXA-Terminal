@@ -4,7 +4,8 @@
   "fmTransfers.status.done": "已完成",
   "fmTransfers.status.error": "错误",
   "fmTransfers.status.cancelled": "已取消",
-  "fmTransfers.progress": "{done} / {total} · {rate}/s",
+  "fmTransfers.progress": "{done} / {total} · {rate}",
+  "fmTransfers.rate": "{size}/s",
   "fmTransfers.title": "传输",
   "fmTransfers.show": "显示传输",
   "fmTransfers.hide": "隐藏传输",
@@ -75,5 +76,9 @@
   "fmTransfers.log.skipped": "已跳过",
   "fmTransfers.searchLog": "搜索日志",
   "fmTransfers.copyLog": "复制日志",
-  "fmTransfers.noMatch": "没有匹配的记录。"
+  "fmTransfers.noMatch": "没有匹配的记录。",
+  "fmTransfers.retryFailedItems": "重试失败的项目",
+  "fmTransfers.moreActions": "更多传输操作",
+  "fmTransfers.selected": "已选中",
+  "fmTransfers.waitingReconnect": "等待重新连接"
 }

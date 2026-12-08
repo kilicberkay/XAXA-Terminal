@@ -18,10 +18,12 @@
     kindTitle,
     RETRY_DELAYS,
     type ErrorInfo,
+    type FailedItem,
   } from "../../lib/transferErrors";
   import {
     cancelTransfer,
     clearTransfers,
+    isAutoPaused,
     moveTransfer,
     pauseAll,
     pauseTransfer,
@@ -43,7 +45,8 @@
   import Modal from "../Modal.svelte";
   import { formatSize } from "./util";
 
-  let { connId, onreveal }: { connId: string; onreveal?: (path: string, connId: string) => void } = $props();
+  let { connId, onreveal }: { connId: string; onreveal?: (t: Transfer, end: "from" | "to") => void } = $props();
+  const uid = $props.id();
 
   // A server-to-server copy shows on both of its connections
   const list = $derived(transfers.filter((x) => x.connId === connId || x.dstConnId === connId));
@@ -52,10 +55,12 @@
   const failedN = $derived(sum.failed + sum.partial);
   const allFailed = $derived(sum.failed > 0 && !sum.partial && !sum.done && !busy && !sum.paused);
   const finished = $derived(list.some(isFinished));
+  /** Paused by the user; the others wait for their connection to come back */
+  const userPaused = $derived(list.some((x) => x.status === "paused" && !isAutoPaused(x.id)));
   const aggregate = $derived(
     [
       fmtNumber(Math.floor(sum.pct) / 100, { style: "percent" }),
-      sum.rate > 0 ? `${size(sum.rate)}/s` : "",
+      sum.rate > 0 ? speedText(sum.rate) : "",
       sum.eta !== null ? `~${formatEta(Math.ceil(sum.eta))}` : "",
     ]
       .filter(Boolean)
@@ -113,7 +118,9 @@
   let announcement = $state("");
   $effect(() => {
     const said: string[] = [];
+    const ids = new Set<string>();
     for (const x of list) {
+      ids.add(x.id);
       const s = stateOf(x);
       const prev = seen.get(x.id);
       seen.set(x.id, s);
@@ -122,7 +129,12 @@
       else if (s === "partial") said.push(t("fmTransfers.announce.partial", { name: x.name, count: failedCount(x.error ?? "") }));
       else if (s === "error") said.push(t("fmTransfers.announce.failed", { name: x.name, error: kindTitle(classify(x.error ?? "").kind) }));
     }
-    if (said.length) announcement = said.join(" ");
+    for (const id of seen.keys()) if (!ids.has(id)) seen.delete(id);
+    if (!said.length) return;
+    // Cleared first so the same sentence twice in a row is read again
+    const text = said.join(" ");
+    announcement = "";
+    void tick().then(() => (announcement = text));
   });
 
   function isFinished(x: Transfer): boolean {
@@ -130,6 +142,7 @@
   }
 
   function stateOf(x: Transfer): string {
+    if (x.status === "paused" && isAutoPaused(x.id)) return "reconnect";
     if (x.status !== "error") return x.status;
     if (x.retryAt !== null) return "retry";
     return classify(x.error ?? "").kind === "partial" ? "partial" : "error";
@@ -147,9 +160,15 @@
     return s > 0 ? `${unit(m, "minute")} ${unit(s, "second")}` : unit(m, "minute");
   }
 
-  // LRI…PDI: keep a size with Latin units ("1,0 MiB") from being reversed in a right-to-left sentence
+  // LRI…PDI: keep a size with Latin units ("1,0 MiB", "4.0 MiB/s") from being reversed in a right-to-left sentence
+  function isolate(s: string): string {
+    return isRtl() ? String.fromCodePoint(0x2066) + s + String.fromCodePoint(0x2069) : s;
+  }
   function size(n: number): string {
-    return isRtl() ? String.fromCodePoint(0x2066) + formatSize(n, locale()) + String.fromCodePoint(0x2069) : formatSize(n, locale());
+    return isolate(formatSize(n, locale()));
+  }
+  function speedText(n: number): string {
+    return isolate(t("fmTransfers.rate", { size: formatSize(n, locale()) }));
   }
   const percent = (p: number) => fmtNumber(p / 100, { style: "percent" });
 
@@ -185,6 +204,10 @@
       .join(" · ");
   }
 
+  /** Transferred files of a partial job; unknown (null) when the failed entries (folders, unreadable ones too)
+   * outnumber the reported file count */
+  const okCount = (x: Stats, failed: number) => (x.files !== undefined && x.files >= failed ? x.files - failed : null);
+
   /** Real number of failed entries of a partial job: the backend's count, its item list is bounded */
   function failedCount(raw: string): number {
     const n = failedItems(raw).length;
@@ -217,8 +240,9 @@
       const info = classify(x.error ?? "");
       if (info.kind !== "partial") return kindTitle(info.kind);
       const failed = failedCount(info.raw);
-      const files = x.files ?? failed;
-      return `${fmtNumber(files - failed)}/${fmtNumber(files)} · ${t("fmTransfers.failedCount", { count: fmtNumber(failed) })}`;
+      const ok = okCount(x, failed);
+      const text = t("fmTransfers.failedCount", { count: fmtNumber(failed) });
+      return ok === null ? text : `${fmtNumber(ok)}/${fmtNumber(x.files ?? 0)} · ${text}`;
     }
     if (x.status === "queued") return t("fmTransfers.queuedAt", { n: queuePos(x) });
     if (x.status === "running" && !x.total && x.files !== undefined) return t("fm.scanning", { count: x.files });
@@ -226,10 +250,11 @@
       const skipped = x.skippedByPolicy ? `⤼ ${t("fmTransfers.skipped", { count: fmtNumber(x.skippedByPolicy) })}` : "";
       return [statusText(x), summary(x), skipped].filter(Boolean).join(" · ");
     }
+    if (x.status === "paused" && isAutoPaused(x.id)) return t("fmTransfers.waitingReconnect");
     if (x.status !== "running" || !x.total) return statusText(x);
     const speed = x.rate > 0 ? x.rate : (rate(x) ?? 0);
     const eta = speed > 0 ? Math.ceil((x.total - x.done) / speed) : null;
-    const progress = t("fmTransfers.progress", { done: size(x.done), total: size(x.total), rate: size(speed) });
+    const progress = t("fmTransfers.progress", { done: size(x.done), total: size(x.total), rate: speedText(speed) });
     return eta !== null ? `${progress} · ${formatEta(eta)}` : progress;
   }
 
@@ -254,7 +279,10 @@
   }
 
   const canRetry = (x: Transfer) => x.status === "error" || x.status === "cancelled";
-  const isActive = (x: Transfer) => x.status === "running" || x.status === "queued" || x.status === "paused";
+  /** Failed, with an automatic retry scheduled: still pausable and cancellable */
+  const waiting = (x: Transfer) => x.status === "error" && x.retryAt !== null;
+  const isActive = (x: Transfer) => x.status === "running" || x.status === "queued" || x.status === "paused" || waiting(x);
+  const canRetryGroup = (items: FailedItem[]) => classify(items[0]?.error ?? "").actions.includes("retry");
 
   async function copy(text: string): Promise<void> {
     try {
@@ -265,8 +293,9 @@
     }
   }
 
-  /** Target of "Show in folder": the transferred item at its destination, on the destination connection */
-  const reveal = (x: Transfer) => onreveal?.(x.to, x.dstConnId ?? x.connId);
+  /** "Show in folder" opens the destination; a server-to-server copy's one may be on another connection's file manager */
+  const canReveal = (x: Transfer) => !!onreveal && (x.direction !== "remote" || x.dstConnId === connId);
+  const reveal = (x: Transfer) => onreveal?.(x, "to");
 
   function openDetails(x: Transfer): void {
     detailsId = x.id;
@@ -354,9 +383,9 @@
     if (retryable.length)
       items.push({ label: many(t("transferQueue.retry"), retryable), icon: "refresh", run: () => retryable.forEach(retry) });
     if (sel.length === 1) {
-      if (x.status === "running" || x.status === "queued")
+      if (x.status === "running" || x.status === "queued" || waiting(x))
         items.push({ label: t("transferQueue.pause"), icon: "pause", run: () => void pauseTransfer(x.id) });
-      if (x.status === "paused") items.push({ label: t("transferQueue.resume"), icon: "play", run: () => resumeTransfer(x.id) });
+      if (stateOf(x) === "paused") items.push({ label: t("transferQueue.resume"), icon: "play", run: () => resumeTransfer(x.id) });
       if (x.status === "queued")
         items.push({
           label: t("transferQueue.moveTop"),
@@ -368,7 +397,7 @@
       if (x.error) items.push({ label: t("fmTransfers.copyError"), icon: "copy", sep: true, run: () => void copy(errorText(x.error ?? "")) });
       items.push({ label: t("fmTransfers.copySource"), icon: "copy", sep: !x.error, run: () => void copy(x.from) });
       items.push({ label: t("fmTransfers.copyTarget"), icon: "copy", run: () => void copy(x.to) });
-      if (onreveal) items.push({ label: t("fmTransfers.reveal"), icon: "folder", run: () => reveal(x) });
+      if (canReveal(x)) items.push({ label: t("fmTransfers.reveal"), icon: "folder", run: () => reveal(x) });
     }
     const removable = sel.filter(isFinished);
     if (removable.length) items.push({ label: many(t("fmTransfers.remove"), removable), icon: "trash", sep: true, run: () => remove(removable) });
@@ -384,21 +413,33 @@
     menu = { x: px, y: py, items };
   }
 
-  function openClearMenu(e: MouseEvent): void {
+  function openMoreMenu(e: MouseEvent): void {
     const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    const items: MenuItem[] = [{ label: t("fmTransfers.log"), icon: "clock", run: () => (logOpen = true) }];
+    if (finished) items.push(...clearItems());
+    menu = { x: isRtl() ? r.right : r.left, y: r.bottom, items };
+  }
+
+  function clearItems(): MenuItem[] {
     const items: MenuItem[] = [];
     if (sum.done) items.push({ label: t("fmTransfers.clearDone"), icon: "check", run: () => clearTransfers(connId, "done") });
     if (list.some((x) => x.status === "error"))
       items.push({ label: t("fmTransfers.clearFailed"), icon: "alert", run: () => clearTransfers(connId, "failed") });
     items.push({ label: t("fmTransfers.clearFinished"), icon: "trash", run: () => clearTransfers(connId, "finished") });
-    menu = { x: isRtl() ? r.right : r.left, y: r.bottom, items };
+    items[0].sep = true;
+    return items;
   }
 
   function segKeys(e: KeyboardEvent): void {
-    if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
     const btns = [...(e.currentTarget as HTMLElement).querySelectorAll<HTMLButtonElement>("button")];
     const i = btns.indexOf(document.activeElement as HTMLButtonElement);
-    const next = btns[(i + ((e.key === "ArrowRight") !== isRtl() ? 1 : -1) + btns.length) % btns.length];
+    const step = (e.key === "ArrowRight") !== isRtl() ? 1 : -1;
+    const next =
+      e.key === "Home" ? btns[0]
+      : e.key === "End" ? btns.at(-1)
+      : e.key === "ArrowLeft" || e.key === "ArrowRight" ? btns[(i + step + btns.length) % btns.length]
+      : undefined;
+    if (!next) return;
     e.preventDefault();
     next.focus();
     next.click();
@@ -428,12 +469,12 @@
 </script>
 
 {#snippet segments(label: string, items: { id: string; label: string; count: number }[], value: string, set: (v: string) => void)}
-  <!-- Arrow keys move between the options (roving tabindex) -->
-  <div class="segmented h-7" role="toolbar" aria-label={label} tabindex="-1" onkeydown={segKeys}>
+  <!-- Arrow keys, Home and End move between the options (roving tabindex); scrolls sideways when the pane is too narrow -->
+  <div class="segmented h-7 max-w-full overflow-x-auto" role="toolbar" aria-label={label} tabindex="-1" onkeydown={segKeys}>
     {#each items as s (s.id)}
       <button
         type="button"
-        class="segment px-2 {s.count ? '' : 'opacity-50'}"
+        class="segment px-2 focus-visible:-outline-offset-2 {s.count ? '' : 'text-muted'}"
         aria-pressed={value === s.id}
         tabindex={value === s.id ? 0 : -1}
         onclick={() => set(s.id)}
@@ -445,68 +486,90 @@
   </div>
 {/snippet}
 
+<!-- "Server: {reply}" with the reply isolated, so "553 Could not create file." keeps its order in a right-to-left sentence -->
+{#snippet serverReply(reply: string)}
+  {@const [pre, post] = t("fmTransfers.serverReply", { reply: "\u0000" }).split("\u0000")}
+  {pre}<bdi>{reply}</bdi>{post}
+{/snippet}
+
 <div class="sr-only" aria-live="polite">{announcement}</div>
 
 {#if list.length || log.length}
-  <section class="shrink-0 border-t border-line bg-surface text-xs" aria-label={t("fmTransfers.title")}>
+  <section class="@container shrink-0 border-t border-line bg-surface text-xs" aria-label={t("fmTransfers.title")}>
     <div class="flex min-h-8 flex-wrap items-center gap-1 ps-1 pe-1.5 py-0.5">
       <button
         type="button"
         class="btn-icon size-6"
         aria-expanded={!collapsed}
+        aria-controls="{uid}-list"
         aria-label={t(collapsed ? "fmTransfers.show" : "fmTransfers.hide")}
         title={t(collapsed ? "fmTransfers.show" : "fmTransfers.hide")}
         onclick={() => (collapsed = !collapsed)}
       >
         <Icon name={collapsed ? "chevron-right" : "chevron-down"} size={14} class="rtl:-scale-x-100" />
       </button>
-      <h3 class="eyebrow min-w-0 flex-1 truncate">{t("fmTransfers.title")}</h3>
+      <h3 class="eyebrow min-w-0 shrink-0">{t("fmTransfers.title")}</h3>
       {#if busy}
         <span class="badge">{t("fmTransfers.active", { count: busy })}</span>
-        <span class="shrink-0 tabular-nums text-muted">{aggregate}</span>
-      {:else if sum.paused}
+        <span class="hidden shrink-0 tabular-nums text-muted @min-[28rem]:inline">{aggregate}</span>
+      {:else if userPaused}
         <span class="badge"><Icon name="pause" size={12} />{t("transferQueue.status.paused")}</span>
+      {:else if sum.paused}
+        <span class="badge"><Icon name="unplug" size={12} />{t("fmTransfers.waitingReconnect")}</span>
       {:else if sum.done && !failedN}
-        <span class="badge text-success"><Icon name="check" size={12} />{t("fmTransfers.completedCount", { count: fmtNumber(sum.done) })}</span>
+        <span class="badge"><Icon name="check" size={12} class="text-success" />{t("fmTransfers.completedCount", { count: fmtNumber(sum.done) })}</span>
       {/if}
       {#if failedN}
         <span class="badge {sum.failed ? 'text-danger' : 'text-warning'}">
           <Icon name="alert" size={12} />{t("fmTransfers.failedCount", { count: fmtNumber(failedN) })}
         </span>
       {/if}
-      {#if busy}
+      <div class="ms-auto flex shrink-0 items-center gap-1">
+        {#if failedN}
+          <button
+            type="button"
+            class="btn btn-ghost btn-xs"
+            aria-label={t("transferQueue.retryFailed")}
+            title={t("transferQueue.retryFailed")}
+            onclick={() => retryFailed(connId)}
+          >
+            <Icon name="refresh" size={12} />
+            <span class="hidden @min-[28rem]:inline">{t("transferQueue.retryFailed")}</span>
+          </button>
+        {/if}
+        <!-- One slot: pausing everything leaves only "Resume all" -->
+        {#if busy}
+          <button
+            type="button"
+            class="btn-icon size-6"
+            aria-label={t("transferQueue.pauseAll")}
+            title={t("transferQueue.pauseAll")}
+            onclick={() => pauseAll(connId)}
+          >
+            <Icon name="pause" size={14} />
+          </button>
+        {:else if userPaused}
+          <button
+            type="button"
+            class="btn-icon size-6"
+            aria-label={t("transferQueue.resumeAll")}
+            title={t("transferQueue.resumeAll")}
+            onclick={() => resumeAll(connId)}
+          >
+            <Icon name="play" size={14} />
+          </button>
+        {/if}
         <button
           type="button"
           class="btn-icon size-6"
-          aria-label={t("transferQueue.pauseAll")}
-          title={t("transferQueue.pauseAll")}
-          onclick={() => pauseAll(connId)}
+          aria-haspopup="menu"
+          aria-label={t("fmTransfers.moreActions")}
+          title={t("fmTransfers.moreActions")}
+          onclick={openMoreMenu}
         >
-          <Icon name="pause" size={14} />
+          <Icon name="more" size={14} />
         </button>
-      {/if}
-      {#if sum.paused}
-        <button
-          type="button"
-          class="btn-icon size-6"
-          aria-label={t("transferQueue.resumeAll")}
-          title={t("transferQueue.resumeAll")}
-          onclick={() => resumeAll(connId)}
-        >
-          <Icon name="play" size={14} class="rtl:-scale-x-100" />
-        </button>
-      {/if}
-      {#if failedN}
-        <button type="button" class="btn btn-ghost btn-xs" onclick={() => retryFailed(connId)}>
-          <Icon name="refresh" size={12} />
-          {t("transferQueue.retryFailed")}
-        </button>
-      {/if}
-      <button type="button" class="btn btn-ghost btn-xs" onclick={() => (logOpen = true)}>{t("fmTransfers.log")}</button>
-      <button type="button" class="btn btn-ghost btn-xs" aria-haspopup="menu" onclick={openClearMenu} disabled={!finished}>
-        {t("fmTransfers.clear")}
-        <Icon name="chevron-down" size={12} />
-      </button>
+      </div>
     </div>
     {#if collapsed && (busy || failedN)}
       {@const tone = !failedN ? "bg-primary-500" : allFailed ? "bg-danger" : "bg-warning"}
@@ -546,25 +609,20 @@
           {/if}
         </div>
       {/if}
-      <div
-        bind:this={grid}
-        role="grid"
-        aria-label={t("fmTransfers.listLabel")}
-        aria-multiselectable="true"
-        class="max-h-36 overflow-auto border-t border-hairline"
-      >
+      <div bind:this={grid} id="{uid}-list" role="list" aria-label={t("fmTransfers.listLabel")} class="max-h-36 overflow-auto border-t border-hairline">
         {#each view as x, i (x.id)}
           {@const pct = x.total ? Math.min(100, Math.round((x.done / x.total) * 100)) : x.status === "done" ? 100 : 0}
           {@const st = stateOf(x)}
           {@const tab = x.id === focusId ? 0 : -1}
           {@const open = expanded.has(x.id)}
           {@const info = x.error ? classify(x.error) : null}
+          {@const text = detail(x)}
+          <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions (rows are a roving-tabindex list with keyboard actions) -->
           <div
-            role="row"
+            role="listitem"
             data-id={x.id}
             tabindex={tab}
-            aria-selected={selected.has(x.id)}
-            class="px-2 py-1.5 {selected.has(x.id) ? 'bg-accent-soft' : ''}"
+            class="px-2 py-1.5 focus-visible:-outline-offset-2 {selected.has(x.id) ? 'bg-accent-soft' : ''}"
             onclick={(e) => onRowClick(e, x, i)}
             onkeydown={(e) => onRowKey(e, x, i)}
             oncontextmenu={(e) => {
@@ -572,7 +630,8 @@
               openRowMenu(x, e.clientX, e.clientY);
             }}
           >
-            <div role="gridcell">
+            <div>
+              {#if selected.has(x.id)}<span class="sr-only">{t("fmTransfers.selected")}</span>{/if}
               <div class="flex items-center gap-2">
                 {#if x.direction === "remote"}
                   <span class="w-3.5 shrink-0 text-center text-muted" title={t("fmTransfers.remoteCopy")}>
@@ -591,28 +650,30 @@
                       if (!e.shiftKey && !e.ctrlKey && !e.metaKey) openDetails(x);
                     }}
                   >
-                    <span class="min-w-0 flex-1 truncate text-fg-2 group-hover:underline" dir="auto" title="{x.from} → {x.to}">{x.name}</span>
+                    <span class="min-w-[8ch] flex-1 truncate text-fg-2 group-hover:underline" dir="auto" title="{x.from} → {x.to}">{x.name}</span>
                     <span
-                      class="inline-flex shrink-0 items-center gap-1 tabular-nums {st === 'error'
+                      class="flex max-w-[60%] min-w-0 items-center gap-1 tabular-nums {st === 'error'
                         ? 'text-danger'
                         : st === 'partial' || st === 'retry'
                           ? 'text-warning'
                           : st === 'done'
                             ? 'text-success'
                             : 'text-muted'}"
+                      title={text}
                     >
-                      {#if st === "done"}<Icon name="check" size={12} />
-                      {:else if st === "error" || st === "partial"}<Icon name="alert" size={12} />
-                      {:else if st === "retry"}<Icon name="refresh" size={12} />
-                      {:else if st === "cancelled"}<Icon name="x" size={12} />
-                      {:else if st === "paused"}<Icon name="pause" size={12} />
-                      {:else if st === "queued"}<Icon name="clock" size={12} />{/if}
-                      {detail(x)}
+                      {#if st === "done"}<Icon name="check" size={12} class="shrink-0" />
+                      {:else if st === "error" || st === "partial"}<Icon name="alert" size={12} class="shrink-0" />
+                      {:else if st === "retry"}<Icon name="refresh" size={12} class="shrink-0" />
+                      {:else if st === "cancelled"}<Icon name="x" size={12} class="shrink-0" />
+                      {:else if st === "paused"}<Icon name="pause" size={12} class="shrink-0" />
+                      {:else if st === "reconnect"}<Icon name="unplug" size={12} class="shrink-0" />
+                      {:else if st === "queued"}<Icon name="clock" size={12} class="shrink-0" />{/if}
+                      <span class="truncate">{text}</span>
                     </span>
                   </button>
                   {#if x.status === "error" && x.error}
                     {@const line = errorLine(x.error)}
-                    <p class="truncate {st === 'error' ? 'text-danger' : 'text-warning'}" title={line}>{line}</p>
+                    <p class="truncate {st === 'error' ? 'text-danger' : 'text-warning'}" dir="auto" title={line}>{line}</p>
                   {:else if isActive(x)}
                     <div
                       class="mt-1 h-1 overflow-hidden rounded-full bg-line"
@@ -623,7 +684,7 @@
                       aria-valuenow={pct}
                       aria-valuetext={x.total ? t("fmTransfers.valueText", { done: size(x.done), total: size(x.total), pct: percent(pct) }) : undefined}
                     >
-                      <div class="h-full bg-primary-500 transition-[width]" style="inline-size: {pct}%"></div>
+                      <div class="h-full {x.status === 'paused' ? 'bg-muted' : 'bg-primary-500'} transition-[width]" style="inline-size: {pct}%"></div>
                     </div>
                     {#if x.current && x.current !== x.name}<p class="truncate text-muted" title={x.current}>{x.current}</p>{/if}
                   {/if}
@@ -650,7 +711,7 @@
                     <Icon name="arrow-down" size={14} />
                   </button>
                 {/if}
-                {#if x.status === "running" || x.status === "queued"}
+                {#if x.status === "running" || x.status === "queued" || st === "retry"}
                   <button
                     type="button"
                     class="btn-icon size-6"
@@ -661,7 +722,7 @@
                   >
                     <Icon name="pause" size={14} />
                   </button>
-                {:else if x.status === "paused"}
+                {:else if st === "paused"}
                   <button
                     type="button"
                     class="btn-icon size-6"
@@ -670,9 +731,10 @@
                     title={t("transferQueue.resume")}
                     onclick={() => resumeTransfer(x.id)}
                   >
-                    <Icon name="play" size={14} class="rtl:-scale-x-100" />
+                    <Icon name="play" size={14} />
                   </button>
-                {:else if st === "retry"}
+                {/if}
+                {#if st === "retry"}
                   <button
                     type="button"
                     class="btn-icon size-6"
@@ -681,7 +743,7 @@
                     title={t("fmTransfers.retryNow")}
                     onclick={() => retryNow(x.id)}
                   >
-                    <Icon name="play" size={14} class="rtl:-scale-x-100" />
+                    <Icon name="refresh" size={14} />
                   </button>
                 {:else if canRetry(x)}
                   <button
@@ -737,13 +799,13 @@
                 <div id="transfer-more-{x.id}" class="mt-1.5 space-y-1.5 rounded-md bg-wash px-2 py-1.5 text-fg-2">
                   {#if info && info.kind !== "partial"}<p>{kindHint(info.kind)}</p>{/if}
                   <p class="flex min-w-0 gap-1.5">
-                    <span class="shrink-0 text-muted">{t("fm.transferTo")}</span>
+                    <span class="shrink-0 text-fg-3">{t("fm.transferTo")}</span>
                     <span class="truncate font-mono" dir="ltr" title={x.to}>{x.to}</span>
                   </p>
                   {#if info?.reply}
                     {@const reply = replyText(info)}
                     <p class="flex min-w-0 items-center gap-1">
-                      <span class="min-w-0 flex-1 truncate" dir="auto" title={reply}>{t("fmTransfers.serverReply", { reply })}</span>
+                      <span class="min-w-0 flex-1 truncate" title={reply}>{@render serverReply(reply)}</span>
                       <button
                         type="button"
                         class="btn-icon size-6"
@@ -768,14 +830,16 @@
                               .join(", ")}{g.items.length > 2 ? ` ${t("fmTransfers.andMore", { count: fmtNumber(g.items.length - 2) })}` : ""}
                           </p>
                         </div>
-                        <button
-                          type="button"
-                          class="btn btn-ghost btn-xs"
-                          tabindex={tab}
-                          onclick={() => retryFailedItems(x.id, g.items.map((it) => it.rel))}
-                        >
-                          {t("fmTransfers.retryThese")}
-                        </button>
+                        {#if canRetryGroup(g.items)}
+                          <button
+                            type="button"
+                            class="btn btn-ghost btn-xs"
+                            tabindex={tab}
+                            onclick={() => retryFailedItems(x.id, g.items.map((it) => it.rel))}
+                          >
+                            {t("fmTransfers.retryThese")}
+                          </button>
+                        {/if}
                       </div>
                     {/each}
                   {/if}
@@ -789,7 +853,7 @@
                         <button type="button" class="btn btn-ghost btn-xs" tabindex={tab} onclick={() => restartTransfer(x.id)}>
                           <Icon name="refresh" size={12} />{t("fmTransfers.restart")}
                         </button>
-                      {:else if a === "reveal" && onreveal}
+                      {:else if a === "reveal" && canReveal(x)}
                         <button type="button" class="btn btn-ghost btn-xs" tabindex={tab} onclick={() => reveal(x)}>
                           <Icon name="folder" size={12} />{t("fmTransfers.reveal")}
                         </button>
@@ -799,7 +863,7 @@
                         </button>
                       {/if}
                     {/each}
-                    {#if !info && onreveal}
+                    {#if !info && canReveal(x)}
                       <button type="button" class="btn btn-ghost btn-xs" tabindex={tab} onclick={() => reveal(x)}>
                         <Icon name="folder" size={12} />{t("fmTransfers.reveal")}
                       </button>
@@ -868,10 +932,10 @@
               <details class="mt-1">
                 <summary class="cursor-pointer {info.kind === 'partial' ? 'text-warning' : 'text-danger'}">{kindTitle(info.kind)}</summary>
                 <div class="mt-1 space-y-0.5 ps-4">
-                  <p class="break-all">{errorText(entry.error)}</p>
-                  {#if info.reply}<p class="break-all" dir="auto">{t("fmTransfers.serverReply", { reply: replyText(info) })}</p>{/if}
+                  <p class="break-all" dir="auto">{errorText(entry.error)}</p>
+                  {#if info.reply}<p class="break-all">{@render serverReply(replyText(info))}</p>{/if}
                   {#each failedItems(entry.error) as it (it.rel)}
-                    <p class="break-all font-mono" dir="auto">{it.rel}: <span class="text-muted">{errorText(it.error)}</span></p>
+                    <p class="break-all font-mono" dir="auto">{it.rel}: <bdi class="text-muted">{errorText(it.error)}</bdi></p>
                   {/each}
                 </div>
               </details>
@@ -896,7 +960,7 @@
     {@const failed = info?.kind === "partial" ? failedCount(info.raw) : 0}
     {#if info?.kind === "partial"}
       <p class="mb-3 flex items-center gap-1.5 font-medium text-warning">
-        <Icon name="alert" size={14} />{t("fmTransfers.partialHeadline", { failed: fmtNumber(failed), total: fmtNumber(x.files ?? failed) })}
+        <Icon name="alert" size={14} />{t("fmTransfers.partialHeadline", { failed: fmtNumber(failed), total: fmtNumber(Math.max(x.files ?? 0, failed)) })}
       </p>
       {#each groupFailed(failedItems(info.raw)) as g, gi (g.kind)}
         <details class="mb-2 rounded-lg border border-line" open={gi === 0}>
@@ -908,13 +972,15 @@
               {#each g.items as it (it.rel)}
                 {@const why = classify(it.error)}
                 <li class="truncate" dir="auto" title="{it.rel}: {errorText(it.error)}">
-                  {it.rel} <span class="text-muted">{why.reply ? replyText(why) : errorText(it.error)}</span>
+                  {it.rel} <bdi class="text-muted">{why.reply ? replyText(why) : errorText(it.error)}</bdi>
                 </li>
               {/each}
             </ul>
-            <button type="button" class="btn btn-ghost btn-xs mt-2" onclick={() => retryFailedItems(x.id, g.items.map((it) => it.rel))}>
-              {t("fmTransfers.retryThese")}
-            </button>
+            {#if canRetryGroup(g.items)}
+              <button type="button" class="btn btn-ghost btn-xs mt-2" onclick={() => retryFailedItems(x.id, g.items.map((it) => it.rel))}>
+                {t("fmTransfers.retryThese")}
+              </button>
+            {/if}
           </div>
         </details>
       {/each}
@@ -923,13 +989,15 @@
       <p class="mb-3 text-xs text-muted">{kindHint(info.kind)}</p>
     {/if}
     <dl class="grid grid-cols-[auto_1fr] items-baseline gap-x-3 gap-y-1.5 rounded-lg bg-wash px-3 py-2 text-xs">
-      <dt class="text-muted">{t("fmTransfers.statusLabel")}</dt>
-      <dd class={info?.kind === "partial" ? "text-warning" : x.status === "error" ? "text-danger" : x.status === "done" ? "text-success" : "text-fg-2"}>
-        {statusText(x)}
-      </dd>
+      <!-- An error replaces the status row: "Status: Error" would only repeat it -->
       {#if info && info.kind !== "partial"}
         <dt class="text-muted">{t("fmTransfers.status.error")}</dt>
-        <dd class="break-all text-danger">{errorText(info.raw)}</dd>
+        <dd class="break-all text-danger" dir="auto">{errorText(info.raw)}</dd>
+      {:else}
+        <dt class="text-muted">{t("fmTransfers.statusLabel")}</dt>
+        <dd class={info?.kind === "partial" ? "text-warning" : x.status === "done" ? "text-success" : "text-fg-2"}>
+          {statusText(x)}
+        </dd>
       {/if}
       {#if info?.reply}
         <dt class="text-muted">{t("fmTransfers.server")}</dt>
@@ -946,7 +1014,9 @@
       {#if x.files !== undefined}
         <dt class="text-muted">{t("fmTransfers.fileList")}</dt>
         <dd class="flex flex-wrap items-center gap-x-3 tabular-nums">
-          <span class="inline-flex items-center gap-1"><Icon name="check" size={12} class="text-success" />{t("fmTransfers.okCount", { count: fmtNumber(x.files - failed) })}</span>
+          {#if okCount(x, failed) !== null}
+            <span class="inline-flex items-center gap-1"><Icon name="check" size={12} class="text-success" />{t("fmTransfers.okCount", { count: fmtNumber(okCount(x, failed) ?? 0) })}</span>
+          {/if}
           {#if failed}
             <span class="inline-flex items-center gap-1"><Icon name="alert" size={12} class="text-warning" />{t("fmTransfers.failedCount", { count: fmtNumber(failed) })}</span>
           {/if}
@@ -961,7 +1031,7 @@
       {/if}
       {#if speed}
         <dt class="text-muted">{t("fmTransfers.speed")}</dt>
-        <dd class="tabular-nums">{size(speed)}/s</dd>
+        <dd class="tabular-nums">{speedText(speed)}</dd>
       {/if}
       {#if x.startedAt}
         <dt class="text-muted">{t("fmTransfers.started")}</dt>
@@ -1000,7 +1070,7 @@
             detailsOpen = false;
           }}
         >
-          <Icon name="refresh" size={14} />{t("transferQueue.retryFailed")}
+          <Icon name="refresh" size={14} />{t(classify(x.error ?? "").kind === "partial" ? "fmTransfers.retryFailedItems" : "transferQueue.retry")}
         </button>
       {/if}
     {/if}

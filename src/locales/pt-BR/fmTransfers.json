@@ -4,7 +4,8 @@
   "fmTransfers.status.done": "Concluída",
   "fmTransfers.status.error": "Erro",
   "fmTransfers.status.cancelled": "Cancelada",
-  "fmTransfers.progress": "{done} / {total} · {rate}/s",
+  "fmTransfers.progress": "{done} / {total} · {rate}",
+  "fmTransfers.rate": "{size}/s",
   "fmTransfers.title": "Transferências",
   "fmTransfers.show": "Mostrar transferências",
   "fmTransfers.hide": "Ocultar transferências",
@@ -77,5 +78,9 @@
   "fmTransfers.log.skipped": "Ignorados",
   "fmTransfers.searchLog": "Pesquisar no registro",
   "fmTransfers.copyLog": "Copiar registro",
-  "fmTransfers.noMatch": "Nenhuma entrada correspondente."
+  "fmTransfers.noMatch": "Nenhuma entrada correspondente.",
+  "fmTransfers.retryFailedItems": "Tentar novamente os itens com falha",
+  "fmTransfers.moreActions": "Mais ações de transferência",
+  "fmTransfers.selected": "Selecionada",
+  "fmTransfers.waitingReconnect": "Aguardando reconexão"
 }

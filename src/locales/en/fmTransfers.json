@@ -4,7 +4,8 @@
   "fmTransfers.status.done": "Completed",
   "fmTransfers.status.error": "Error",
   "fmTransfers.status.cancelled": "Cancelled",
-  "fmTransfers.progress": "{done} / {total} · {rate}/s",
+  "fmTransfers.progress": "{done} / {total} · {rate}",
+  "fmTransfers.rate": "{size}/s",
   "fmTransfers.title": "Transfers",
   "fmTransfers.show": "Show transfers",
   "fmTransfers.hide": "Hide transfers",
@@ -37,7 +38,7 @@
   "fmTransfers.filter.active": "Active",
   "fmTransfers.filter.queued": "Queued",
   "fmTransfers.filter.failed": "Failed",
-  "fmTransfers.filter.done": "Done",
+  "fmTransfers.filter.done": "Completed",
   "fmTransfers.search": "Search transfers",
   "fmTransfers.listLabel": "Transfer list",
   "fmTransfers.remoteCopy": "Copy between servers",
@@ -76,5 +77,9 @@
   "fmTransfers.log.skipped": "Skipped",
   "fmTransfers.searchLog": "Search log",
   "fmTransfers.copyLog": "Copy log",
-  "fmTransfers.noMatch": "No matching entries."
+  "fmTransfers.noMatch": "No matching entries.",
+  "fmTransfers.retryFailedItems": "Retry failed items",
+  "fmTransfers.moreActions": "More transfer actions",
+  "fmTransfers.selected": "Selected",
+  "fmTransfers.waitingReconnect": "Waiting for reconnect"
 }

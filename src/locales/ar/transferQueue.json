@@ -13,6 +13,6 @@
   "transferQueue.pauseAll": "إيقاف الكل مؤقتًا",
   "transferQueue.resumeAll": "استئناف الكل",
   "transferQueue.pauseFailed": "تعذّر الإيقاف المؤقت: {error}",
-  "transferQueue.retryFailed": "إعادة محاولة الفاشلة",
+  "transferQueue.retryFailed": "إعادة محاولة كل الفاشلة",
   "transferQueue.moveTop": "نقل إلى الأعلى"
 }

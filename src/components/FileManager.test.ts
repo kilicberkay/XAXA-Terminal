@@ -218,10 +218,11 @@ describe("FileManager: dual panel", () => {
     await fireEvent.click(screen.getByRole("button", { name: "Resume transfer of a.txt" }));
     await flush();
     expect(ipc.argsOf("sftp_upload")).toMatchObject([{ localPath: "/home/me/a.txt", resume: false }]);
-    await fireEvent.click(screen.getByRole("button", { name: "Clear" }));
+    await fireEvent.click(screen.getByRole("button", { name: "More transfer actions" }));
     await fireEvent.click(screen.getByRole("menuitem", { name: "Clear finished" }));
     expect(transfers).toEqual([]);
-    await fireEvent.click(screen.getByRole("button", { name: "Transfer log" }));
+    await fireEvent.click(screen.getByRole("button", { name: "More transfer actions" }));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Transfer log" }));
     expect(within(screen.getByRole("dialog", { name: "Transfer log" })).getByText("/home/me/a.txt → /srv/a.txt")).toBeTruthy();
   });
 
@@ -332,7 +333,7 @@ describe("FileManager: dual panel", () => {
     await vi.waitFor(() => expect(ipc.argsOf("sftp_list").map((a) => a.path)).toEqual(["/srv", "/srv", "/srv", "/srv"]));
     const list = screen.getByRole("region", { name: "Transfers" });
     expect(within(list).getByText("a.txt")).toBeTruthy();
-    expect(within(list).getAllByText(/^Completed/)).toHaveLength(2);
+    expect(within(list).getAllByText(/^Completed/, { selector: "[role=listitem] *" })).toHaveLength(2);
     expectAccessibleNames(document.body);
   });
 
@@ -573,7 +574,7 @@ describe("FileManager: show a transfer in its folder", () => {
     startedAt: 0, resumedDone: 0, resume: false, rate: 0, attempt: 0, retryAt: null, ...o,
   });
   const reveal = async (id: string) => {
-    await fireEvent.contextMenu(document.querySelector(`[role=row][data-id="${id}"]`)!);
+    await fireEvent.contextMenu(document.querySelector(`[role=listitem][data-id="${id}"]`)!);
     await fireEvent.click(screen.getByRole("menuitem", { name: /Show in folder|fmTransfers\.reveal/ }));
     await flush();
   };
@@ -596,6 +597,22 @@ describe("FileManager: show a transfer in its folder", () => {
     await reveal("d");
     expect(pathOf("Local")).toBe("/home/me");
     expect(selectedIn("Local")).toEqual([expect.stringContaining("c.txt")]);
+  });
+
+  it("a server-to-server copy shows its target only in the destination connection's file manager", async () => {
+    await setup();
+    transfers.push(
+      done({ id: "in", direction: "remote", connId: "c2", dstConnId: "c1", from: "/other/syslog", to: "/var/log/syslog" }),
+      done({ id: "out", direction: "remote", connId: "c1", dstConnId: "c2", from: "/srv/b.txt", to: "/elsewhere/b.txt" }),
+    );
+    await flush();
+    await reveal("in");
+    expect(pathOf("Remote")).toBe("/var/log");
+    expect(selectedIn("Remote")).toEqual([expect.stringContaining("syslog")]);
+
+    // The target lives on c2, which this file manager does not show
+    await fireEvent.contextMenu(document.querySelector('[role=listitem][data-id="out"]')!);
+    expect(screen.queryByRole("menuitem", { name: /Show in folder|fmTransfers\.reveal/ })).toBeNull();
   });
 });
 

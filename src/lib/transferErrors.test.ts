@@ -11,7 +11,7 @@ const reply = (key: string, code = 550) => `${key}|${JSON.stringify({ code, repl
 describe("classify", () => {
   const cases: [string, ErrorKind][] = [
     [reply("err.ftp.denied"), "permission"],
-    [reply("err.ftp.nameRefused", 553), "permission"],
+    [reply("err.ftp.nameRefused", 553), "nameRefused"],
     ["err.fs.denied", "permission"],
     [reply("err.ftp.unavailable"), "notFound"],
     ["err.fs.notFound", "notFound"],
@@ -26,7 +26,7 @@ describe("classify", () => {
     ['err.ftp.error|{"error":"odd","code":500}', "unknown"],
     ['err.ftp.error|{"error":"odd"}', "unknown"],
     ['err.sftp.error|{"error":"odd"}', "unknown"],
-    [reply("err.ftp.closedByServer", 421), "connection"],
+    [reply("err.ftp.closedByServer", 421), "closed"],
     [reply("err.ftp.dataFailed", 426), "connection"],
     ['err.ftp.dataUnreachable|{"error":"refused"}', "connection"],
     ['err.ftp.connectionLost|{"error":"reset"}', "connection"],
@@ -36,6 +36,8 @@ describe("classify", () => {
     [reply("err.ftp.cannotResume", 554), "resume"],
     ['err.fs.locked|{"error":"in use"}', "locked"],
     ["err.fs.diskFull", "diskFull"],
+    ['err.fs.unsafeName|{"name":"readme"}', "unsafeName"],
+    ["err.fs.notUtf8", "unsafeName"],
     ['err.fs.error|{"error":"odd"}', "unknown"],
     ["err.sftp.cancelled", "unknown"],
     ['err.sftp.skipped|{"count":1,"names":"a","items":"[]"}', "partial"],
@@ -67,15 +69,23 @@ describe("classify", () => {
     expect(of(reply("err.ftp.cannotResume", 554)).actions).toEqual(["restart", "copy"]);
     expect(of('err.sftp.skipped|{"count":1}').actions).toEqual(["retry", "copy"]);
     expect(of(reply("err.ftp.notLoggedIn", 530))).toEqual({ transient: false, actions: ["retry", "copy"] });
+    expect(of(reply("err.ftp.closedByServer", 421))).toEqual({ transient: true, actions: ["retry", "copy"] });
+    expect(of(reply("err.ftp.nameRefused", 553))).toEqual({ transient: false, actions: ["retry", "reveal", "copy"] });
+    // Retrying an unsafe name would overwrite the sibling it collides with
+    expect(of('err.fs.unsafeName|{"name":"readme"}')).toEqual({ transient: false, actions: ["reveal", "copy"] });
+    expect(of("err.fs.notUtf8").actions).not.toContain("retry");
   });
 
   it("every kind has a translated title and hint", () => {
-    const kinds: ErrorKind[] = ["permission", "notFound", "space", "quota", "readOnly", "busy", "server", "connection", "auth", "resume", "locked", "diskFull", "partial", "unknown"];
+    const kinds: ErrorKind[] = ["permission", "notFound", "space", "quota", "readOnly", "busy", "server", "connection", "closed", "auth", "resume", "locked", "diskFull", "nameRefused", "unsafeName", "partial", "unknown"];
     for (const k of kinds) {
       expect(kindTitle(k)).not.toContain("transfers.kind");
       expect(kindHint(k)).not.toContain("transfers.kind");
     }
     expect(kindTitle("permission")).toBe("Permission denied");
+    // A 421 is the server's doing, not the user's network
+    expect(kindHint("closed")).toMatch(/connection limit or an idle timeout/);
+    expect(kindHint("closed")).not.toMatch(/network/);
   });
 });
 
@@ -126,10 +136,16 @@ describe("errorReport", () => {
   it("lists the job, the translated error and the raw code/reply", () => {
     const text = errorReport({ ...base, error: 'err.ftp.busy|{"code":421,"reply":"421 Too many users"}' });
     for (const line of ["Name: dir", "Direction: upload", "From: /local/dir", "To: /remote/dir", "Protocol: ftp", "Status: error",
-      "Bytes: 10 / 100", "Automatic retries: 3", "Kind: busy", "Code: 421", "Reply: 421 Too many users",
+      "Bytes: 10 / 100", "Automatic retries: 3", "Kind: busy", "Reply: 421 Too many users",
       'Raw: err.ftp.busy|{"code":421,"reply":"421 Too many users"}'])
       expect(text).toContain(line);
     expect(text).toMatch(/^Error: .+/m);
+    // The FTP reply carries its code (as the backend sends it, a string); a bare code is printed once
+    expect(text).not.toContain("Code:");
+    const bare = errorReport({ ...base, error: 'err.ftp.nameRefused|{"code":"553","reply":"553"}' });
+    expect(bare).toMatch(/^Reply: 553$/m);
+    expect(bare).not.toContain("Code:");
+    expect(errorReport({ ...base, error: 'err.sftp.noSpace|{"code":4,"reply":"no space"}' })).toContain("Code: 4\nReply: no space");
   });
 
   it("lists failed items with their reasons", () => {

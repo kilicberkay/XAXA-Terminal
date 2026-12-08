@@ -474,6 +474,18 @@ describe("resilience and connection close", () => {
     expect(onDoneQueued).not.toHaveBeenCalled();
   });
 
+  it("dropConnTransfers logs a failure that was waiting for its automatic retry", async () => {
+    m.enqueue(up("a", "c1"));
+    await settle();
+    jobs.get(byName("a").id)!.reject('err.ftp.busy|{"code":450,"reply":"busy"}');
+    await settle();
+    expect(byName("a").retryAt).not.toBeNull();
+    expect(m.transferLog).toEqual([]);
+    await m.dropConnTransfers("c1");
+    expect(m.transfers).toEqual([]);
+    expect(m.transferLog.map((e) => [e.name, e.status])).toEqual([["a", "error"]]);
+  });
+
   it("pause then resume records the starting byte in resumedDone", async () => {
     m.enqueue(up("a"));
     await settle();
@@ -530,6 +542,7 @@ describe("resilience and connection close", () => {
     jobs.get(byName("run").id)!.reject("err.transfer.paused");
     await settle();
     expect(m.transfers.map((t) => t.status)).toEqual(["paused", "paused", "paused"]);
+    expect(["run", "queued", "mine"].map((n) => m.isAutoPaused(byName(n).id))).toEqual([true, true, false]);
 
     io.handlers.sftp_upload = (a: Args) => {
       // .part state must already be on the new connection when a resumed upload starts
@@ -546,6 +559,7 @@ describe("resilience and connection close", () => {
       ["mine", "c2", "paused"],
     ]);
     expect(io.of("sftp_upload").at(-1)).toMatchObject({ connId: "c2", transferId: byName("run").id, resume: true });
+    expect(m.transfers.some((t) => m.isAutoPaused(t.id))).toBe(false);
   });
 
   it("a transfer that failed just before its connection's close event resumes after the reconnect", async () => {
@@ -939,6 +953,50 @@ describe("partial folder transfers", () => {
     expect(m.transfers.map((t) => t.name)).toEqual(["a/b.php", "c.txt", "d.txt"]);
   });
 
+  it("a parent with failures beyond the listed items stays with the remaining count", async () => {
+    const parent = await failFolder({ connId: "c1", direction: "upload", from: "/local/dir", to: "/remote/dir", name: "dir" });
+    // 800 failed, only the first 3 are listed (backend cap / entries failedItems drops)
+    parent.error = `err.sftp.skipped|${JSON.stringify({ count: 800, names: "b.php, c.txt, d.txt", items: JSON.stringify(items) })}`;
+    m.retryFailedItems(parent.id);
+    expect(m.transfers.map((t) => t.name)).toEqual(["dir", "a/b.php", "c.txt", "d.txt"]);
+    const { failedItems, classify } = await import("./transferErrors");
+    expect(classify(parent.error).kind).toBe("partial");
+    expect(failedItems(parent.error)).toEqual([]);
+    expect(JSON.parse(parent.error.slice(parent.error.indexOf("|") + 1))).toMatchObject({ count: 797, names: "" });
+  });
+
+  it("entries skipped for an unsafe name are never retried (that would overwrite their sibling)", async () => {
+    m.enqueue({ ...up("dir"), policy: "skip" });
+    await settle();
+    const list = [{ rel: "README", error: 'err.fs.unsafeName|{"name":"README"}' }, { rel: "x", error: "err.fs.notUtf8" }, items[0]];
+    jobs.get(byName("dir").id)!.reject(`err.sftp.skipped|${JSON.stringify({ count: 3, names: "README, x, b.php", items: JSON.stringify(list) })}`);
+    await settle();
+    const parent = byName("dir");
+    m.retryFailedItems(parent.id, ["README", "x"]);
+    m.retryFailedItems(parent.id);
+    expect(m.transfers.map((t) => t.name)).toEqual(["dir", "a/b.php"]);
+    const { failedItems } = await import("./transferErrors");
+    expect(failedItems(parent.error).map((i) => i.rel)).toEqual(["README", "x"]);
+  });
+
+  it("retryFailed retries only a partial job's failed items; other failures resume", async () => {
+    settings.transferParallel = 5;
+    const parent = await failFolder({ connId: "c1", direction: "upload", from: "/local/dir", to: "/remote/dir", name: "dir" });
+    m.enqueue(up("plain"));
+    await settle();
+    jobs.get(byName("plain").id)!.reject("err.fs.denied");
+    await settle();
+    const uploads = io.of("sftp_upload").length;
+    m.retryFailed("c1");
+    await settle();
+    expect(m.transfers.some((t) => t.id === parent.id)).toBe(false);
+    expect(m.transfers.map((t) => t.name)).toEqual(["plain", "a/b.php", "c.txt", "d.txt"]);
+    const started = io.of("sftp_upload").slice(uploads).map((a) => a.localPath);
+    expect(started).not.toContain("/local/dir");
+    expect(started).toContain("/local/plain");
+    expect(byName("plain")).toMatchObject({ status: "running", resume: true });
+  });
+
   it("a Windows local target gets backslash paths", async () => {
     const parent = await failFolder({ connId: "c1", direction: "download", from: "/srv/dir", to: "C:\\Users\\x\\dir", name: "dir" });
     m.retryFailedItems(parent.id, ["a/b.php"]);
@@ -958,6 +1016,52 @@ describe("queue management", () => {
     await settle();
     expect(t).toMatchObject({ status: "running", done: 0, resume: false });
     expect(io.of("sftp_upload").at(-1)).toMatchObject({ transferId: t.id, resume: false });
+  });
+
+  it("restarting a cancelled transfer still calls its completion callback", async () => {
+    const onDone = vi.fn();
+    m.enqueue(up("1"));
+    m.enqueue(up("2"));
+    m.enqueue(up("a"), onDone);
+    await settle();
+    const t = byName("a");
+    await m.cancelTransfer(t.id);
+    expect(t.status).toBe("cancelled");
+    m.restartTransfer(t.id);
+    jobs.get(byName("1").id)!.resolve();
+    await settle();
+    expect(t.status).toBe("running");
+    jobs.get(t.id)!.resolve();
+    await settle();
+    expect(t.status).toBe("done");
+    expect(onDone).toHaveBeenCalledOnce();
+  });
+
+  it("transferSummary pct ignores paused jobs and unknown sizes and doesn't drop when a big job finishes", async () => {
+    settings.transferParallel = 2;
+    m.enqueue(up("big"));
+    m.enqueue(up("small"));
+    m.enqueue(up("q"));
+    m.enqueue(up("held"), undefined, true);
+    m.enqueue(up("old", "c2"));
+    await settle();
+    // A job done before the current batch doesn't count
+    jobs.get(byName("old").id)!.resolve();
+    await progress(byName("old").id, 5_000, 5_000);
+    await settle();
+    byName("held").total = 1_000_000;
+    await progress(byName("big").id, 900, 1_000);
+    await progress(byName("small").id, 0, 100);
+    // The queued job's size is still unknown (0) and the paused one is left out
+    expect(m.transferSummary("c1").pct).toBeCloseTo((900 / 1_100) * 100);
+    jobs.get(byName("big").id)!.resolve();
+    await settle();
+    expect(m.transferSummary("c1").pct).toBeCloseTo((1_000 / 1_100) * 100);
+    jobs.get(byName("small").id)!.resolve();
+    jobs.get(byName("q").id)!.resolve();
+    await settle();
+    // Idle: no progress to show
+    expect(m.transferSummary("c1").pct).toBe(0);
   });
 
   it("removeTransfers skips active ones; clearTransfers picks done or failed", async () => {

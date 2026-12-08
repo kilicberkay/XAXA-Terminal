@@ -729,7 +729,9 @@ function connsClosedWith(tabs: Tab[], panes: Pane[] = []): Set<string> {
 function pendingWork(conns: Set<string> | null): number {
   const lost = (c: string | null | undefined): boolean => !conns || (!!c && conns.has(c));
   const active = transfers.filter(
-    (t) => (t.status === "running" || t.status === "queued" || t.status === "paused") && (lost(t.connId) || lost(t.dstConnId)),
+    (t) =>
+      (t.status === "running" || t.status === "queued" || t.status === "paused" || (t.status === "error" && t.retryAt !== null)) &&
+      (lost(t.connId) || lost(t.dstConnId)),
   );
   return (
     active.length +

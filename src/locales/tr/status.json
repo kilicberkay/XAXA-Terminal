@@ -14,7 +14,7 @@
   "status.darkTheme": "Koyu tema",
   "status.settings": "Ayarlar",
   "status.transfers": "Aktarımlar",
-  "status.transfersActive": "Süren: {count}",
+  "status.transfersActive": "Devam eden: {count}",
   "status.transfersDone": "{pct} tamamlandı",
   "status.transfersLeft": "{time} kaldı",
   "status.transfersFailed": "Başarısız veya eksik: {count}"

@@ -6,7 +6,8 @@ import type { Transfer } from "./transfers.svelte";
 
 export type ErrorKind =
   | "permission" | "notFound" | "space" | "quota" | "readOnly" | "busy" | "server"
-  | "connection" | "auth" | "resume" | "locked" | "diskFull" | "partial" | "unknown";
+  | "connection" | "closed" | "auth" | "resume" | "locked" | "diskFull" | "nameRefused" | "unsafeName" | "partial"
+  | "unknown";
 export type ErrorAction = "retry" | "restart" | "reveal" | "copy";
 export interface ErrorInfo {
   raw: string;
@@ -25,7 +26,7 @@ export interface FailedItem {
 
 const KINDS: Record<string, ErrorKind> = {
   "err.ftp.denied": "permission",
-  "err.ftp.nameRefused": "permission",
+  "err.ftp.nameRefused": "nameRefused",
   "err.fs.denied": "permission",
   "err.ftp.unavailable": "notFound",
   "err.fs.notFound": "notFound",
@@ -36,7 +37,7 @@ const KINDS: Record<string, ErrorKind> = {
   "err.sftp.readOnly": "readOnly",
   "err.ftp.busy": "busy",
   "err.ftp.serverError": "server",
-  "err.ftp.closedByServer": "connection",
+  "err.ftp.closedByServer": "closed",
   "err.ftp.dataFailed": "connection",
   "err.ftp.dataUnreachable": "connection",
   "err.ftp.connectionLost": "connection",
@@ -47,6 +48,8 @@ const KINDS: Record<string, ErrorKind> = {
   "err.ftp.resumeMismatch": "resume",
   "err.fs.locked": "locked",
   "err.fs.diskFull": "diskFull",
+  "err.fs.unsafeName": "unsafeName",
+  "err.fs.notUtf8": "unsafeName",
   "err.sftp.skipped": "partial",
   "err.ftp.skipped": "partial",
 };
@@ -55,12 +58,17 @@ const KINDS: Record<string, ErrorKind> = {
 export const RETRY_DELAYS: Partial<Record<ErrorKind, number[]>> = {
   busy: [2_000, 8_000, 30_000],
   server: [2_000, 8_000, 30_000],
+  // A 421 also closes the session: the close event pauses the job until the connection is back
+  closed: [2_000, 8_000, 30_000],
   space: [30_000],
   locked: [2_000, 8_000],
 };
 
 const ACTIONS: Partial<Record<ErrorKind, ErrorAction[]>> = {
   permission: ["retry", "reveal", "copy"],
+  nameRefused: ["retry", "reveal", "copy"],
+  // Retrying would write over the sibling the name collides with
+  unsafeName: ["reveal", "copy"],
   notFound: ["reveal", "copy"],
   readOnly: ["reveal", "copy"],
   quota: ["copy"],
@@ -147,7 +155,8 @@ export function errorReport(t: Transfer): string {
     lines.push(`Error: ${errorText(t.error)}`, `Kind: ${info.kind}`);
     // A partial job's raw string carries the item list, which is printed readably below
     if (info.kind !== "partial") lines.push(`Raw: ${t.error}`);
-    if (info.code !== undefined) lines.push(`Code: ${info.code}`);
+    // An FTP reply already starts with its code ("553 Could not create file.")
+    if (info.code !== undefined && !info.reply?.startsWith(String(info.code))) lines.push(`Code: ${info.code}`);
     if (info.reply) lines.push(`Reply: ${info.reply}`);
     const items = failedItems(t.error);
     if (items.length) {

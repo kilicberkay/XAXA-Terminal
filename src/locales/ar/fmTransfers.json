@@ -4,7 +4,8 @@
   "fmTransfers.status.done": "اكتمل",
   "fmTransfers.status.error": "خطأ",
   "fmTransfers.status.cancelled": "أُلغي",
-  "fmTransfers.progress": "{done} / {total} · {rate}/s",
+  "fmTransfers.progress": "{done} / {total} · {rate}",
+  "fmTransfers.rate": "{size}/s",
   "fmTransfers.title": "عمليات النقل",
   "fmTransfers.show": "إظهار عمليات النقل",
   "fmTransfers.hide": "إخفاء عمليات النقل",
@@ -85,5 +86,9 @@
   "fmTransfers.log.skipped": "المتخطاة",
   "fmTransfers.searchLog": "البحث في السجل",
   "fmTransfers.copyLog": "نسخ السجل",
-  "fmTransfers.noMatch": "لا توجد إدخالات مطابقة."
+  "fmTransfers.noMatch": "لا توجد إدخالات مطابقة.",
+  "fmTransfers.retryFailedItems": "إعادة محاولة العناصر الفاشلة",
+  "fmTransfers.moreActions": "إجراءات نقل إضافية",
+  "fmTransfers.selected": "محدد",
+  "fmTransfers.waitingReconnect": "بانتظار إعادة الاتصال"
 }

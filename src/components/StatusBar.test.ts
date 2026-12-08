@@ -186,7 +186,7 @@ describe("StatusBar", () => {
     expect(app.settingsOpen).toBe(true);
   });
 
-  it("transfer summary: hidden when idle, progress while active, a warning for failures", async () => {
+  it("transfer summary: hidden when idle, progress while active, failures in red (partial ones in amber)", async () => {
     const { container } = render(StatusBar);
     const summary = () => container.querySelector("[title^='Transfers']");
     expect(summary()).toBeNull();
@@ -201,9 +201,14 @@ describe("StatusBar", () => {
     expect(summary()?.getAttribute("title")).toBe("Transfers · In progress: 2 · 21% done · 10 KiB/s · 3m left");
     expect(summary()?.querySelector(".sr-only")?.textContent).toBe(summary()?.getAttribute("title"));
 
-    transfers.push(job({ status: "error", error: "boom" }));
+    transfers.push(job({ status: "error", error: "err.sftp.skipped|{\"count\":1}" }));
     await tick();
     expect(summary()?.querySelector(".text-warning")?.textContent).toBe("1");
+    transfers.pop();
+    transfers.push(job({ status: "error", error: "boom" }));
+    await tick();
+    expect(summary()?.querySelector(".text-warning")).toBeNull();
+    expect(summary()?.querySelector(".text-danger")?.textContent).toBe("1");
     expect(summary()?.getAttribute("title")).toMatch(/· Failed or incomplete: 1$/);
 
     // Only failures left: no progress part
@@ -211,6 +216,11 @@ describe("StatusBar", () => {
     await tick();
     expect(summary()?.textContent).not.toContain("⇅");
     expect(summary()?.getAttribute("title")).toBe("Transfers · Failed or incomplete: 1");
+
+    // Counts use the number format of the language
+    for (let i = 0; i < 1234; i++) transfers.push(job({ status: "queued" }));
+    await tick();
+    expect(summary()?.querySelector("[aria-hidden=true]")?.textContent).toMatch(/^⇅ 1,234 · /);
 
     transfers.splice(0);
     await tick();

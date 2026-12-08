@@ -4,7 +4,8 @@
   "fmTransfers.status.done": "Abgeschlossen",
   "fmTransfers.status.error": "Fehler",
   "fmTransfers.status.cancelled": "Abgebrochen",
-  "fmTransfers.progress": "{done} / {total} · {rate}/s",
+  "fmTransfers.progress": "{done} / {total} · {rate}",
+  "fmTransfers.rate": "{size}/s",
   "fmTransfers.title": "Übertragungen",
   "fmTransfers.show": "Übertragungen anzeigen",
   "fmTransfers.hide": "Übertragungen ausblenden",
@@ -37,7 +38,7 @@
   "fmTransfers.filter.active": "Aktiv",
   "fmTransfers.filter.queued": "Wartend",
   "fmTransfers.filter.failed": "Fehlgeschlagen",
-  "fmTransfers.filter.done": "Fertig",
+  "fmTransfers.filter.done": "Abgeschlossen",
   "fmTransfers.search": "Übertragungen durchsuchen",
   "fmTransfers.listLabel": "Übertragungsliste",
   "fmTransfers.remoteCopy": "Kopie zwischen Servern",
@@ -76,5 +77,9 @@
   "fmTransfers.log.skipped": "Übersprungen",
   "fmTransfers.searchLog": "Protokoll durchsuchen",
   "fmTransfers.copyLog": "Protokoll kopieren",
-  "fmTransfers.noMatch": "Keine passenden Einträge."
+  "fmTransfers.noMatch": "Keine passenden Einträge.",
+  "fmTransfers.retryFailedItems": "Fehlgeschlagene Elemente wiederholen",
+  "fmTransfers.moreActions": "Weitere Übertragungsaktionen",
+  "fmTransfers.selected": "Ausgewählt",
+  "fmTransfers.waitingReconnect": "Wartet auf erneute Verbindung"
 }

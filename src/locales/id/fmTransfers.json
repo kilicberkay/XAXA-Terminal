@@ -4,7 +4,8 @@
   "fmTransfers.status.done": "Selesai",
   "fmTransfers.status.error": "Kesalahan",
   "fmTransfers.status.cancelled": "Dibatalkan",
-  "fmTransfers.progress": "{done} / {total} · {rate}/s",
+  "fmTransfers.progress": "{done} / {total} · {rate}",
+  "fmTransfers.rate": "{size}/s",
   "fmTransfers.title": "Transfer",
   "fmTransfers.show": "Tampilkan transfer",
   "fmTransfers.hide": "Sembunyikan transfer",
@@ -75,5 +76,9 @@
   "fmTransfers.log.skipped": "Dilewati",
   "fmTransfers.searchLog": "Cari di log",
   "fmTransfers.copyLog": "Salin log",
-  "fmTransfers.noMatch": "Tidak ada entri yang cocok."
+  "fmTransfers.noMatch": "Tidak ada entri yang cocok.",
+  "fmTransfers.retryFailedItems": "Coba lagi item yang gagal",
+  "fmTransfers.moreActions": "Tindakan transfer lainnya",
+  "fmTransfers.selected": "Dipilih",
+  "fmTransfers.waitingReconnect": "Menunggu sambungan ulang"
 }
