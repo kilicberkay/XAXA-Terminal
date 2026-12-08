@@ -275,6 +275,7 @@ async fn ftp_download_fixture(end: FtpDownloadEnd) {
                 id.into(),
                 false,
                 None,
+                None,
             )
             .await
         })
@@ -656,6 +657,7 @@ async fn ftp_lists_dotfiles_with_mlsd_or_list_a() {
             id,
             false,
             None,
+            None,
         );
         tokio::time::timeout(WAIT, download).await.unwrap().unwrap();
         assert_eq!(
@@ -717,6 +719,7 @@ async fn ftp_folder_download_skips_refused_entries() {
         "ftp-refused".into(),
         false,
         None,
+        None,
     );
     let error = tokio::time::timeout(WAIT, download)
         .await
@@ -737,6 +740,41 @@ async fn ftp_folder_download_skips_refused_entries() {
         ftp::ftp_home(app().state(), conn.clone()).await,
         Ok("/".into())
     );
+    ftp::ftp_disconnect(app().state(), conn).await.unwrap();
+}
+
+/// A folder of small files is downloaded on several transfer sessions; every file arrives whole and no partial
+/// file is left behind.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
+async fn ftp_folder_download_uses_parallel_sessions() {
+    let names: Vec<String> = (0..40).map(|i| format!("/site/f{i:02}.txt")).collect();
+    let mut entries: Vec<(&str, Option<&[u8]>)> = vec![("/", None), ("/site", None)];
+    entries.extend(names.iter().map(|n| (n.as_str(), Some(n.as_bytes()))));
+    let server = mem_ftp_server(mem_tree(&entries), false).await;
+    let conn = mem_connect(&server).await;
+    let dir = tempfile::tempdir().unwrap();
+    let dest = dir.path().join("site");
+    let download = ftp::ftp_download(
+        app().clone(),
+        app().state(),
+        conn.clone(),
+        "/site".into(),
+        dest.to_string_lossy().into_owned(),
+        "ftp-parallel".into(),
+        false,
+        None,
+        Some(4),
+    );
+    tokio::time::timeout(WAIT, download).await.unwrap().unwrap();
+    let expected: BTreeMap<_, _> = names
+        .iter()
+        .map(|n| (n["/site/".len()..].to_string(), Some(n.as_bytes().to_vec())))
+        .collect();
+    assert_eq!(local_tree(&dest), expected);
+    assert_eq!(server.count("RETR"), names.len());
+    // The browsing session, the transfer one and at least one extra.
+    assert!(server.count("USER") >= 3, "{}", server.count("USER"));
     ftp::ftp_disconnect(app().state(), conn).await.unwrap();
 }
 
@@ -794,6 +832,7 @@ fn ftp_get(
         local,
         args.2,
         resume,
+        None,
         None,
     )
 }
@@ -1155,8 +1194,11 @@ async fn ftp_reconnects_after_idle_timeout() {
             format!("ftp-idle-{n}"),
             false,
             None,
+            None,
         )
     };
+    // The mode probe logs in the transfer connection (the server refuses PORT: passive stays).
+    wait_until("mode probe", || server.count("PORT") == 1).await;
     tokio::time::timeout(WAIT, download(1))
         .await
         .unwrap()
@@ -1178,18 +1220,20 @@ async fn ftp_reconnects_after_idle_timeout() {
     ftp::ftp_disconnect(app().state(), conn).await.unwrap();
 }
 
-/// The idle browsing session gets NOOPs; when the server drops it anyway, the keep-alive logs in again by itself.
+/// The idle browsing session gets NOOPs; when the server drops it anyway, the keep-alive logs in again by itself
+/// (the idle transfer session from the mode probe is just closed).
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
 async fn ftp_keepalive_noop_and_silent_reconnect() {
     let fs = mem_tree(&[("/", None), ("/a.txt", Some(b"A"))]);
     let server = mem_ftp_server(fs, false).await;
     let conn = mem_connect(&server).await;
+    wait_until("mode probe", || server.count("PORT") == 1).await;
     wait_until("keep-alive NOOP", || server.count("NOOP") > 0).await;
-    assert_eq!(server.count("USER"), 1);
+    assert_eq!(server.count("USER"), 2);
 
     server.generation.fetch_add(1, Ordering::SeqCst);
-    wait_until("keep-alive reconnect", || server.count("USER") == 2).await;
+    wait_until("keep-alive reconnect", || server.count("USER") == 3).await;
     assert_eq!(ftp_names(&conn, "/").await, ["a.txt"]);
     ftp::ftp_disconnect(app().state(), conn).await.unwrap();
 }
@@ -1256,6 +1300,7 @@ async fn ftp_folder_transfers_conflicts_and_chmod() {
             dl.to_string_lossy().into_owned(),
             "ftp-download".into(),
             false,
+            None,
             None,
         ),
     )

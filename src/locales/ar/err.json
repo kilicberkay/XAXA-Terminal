@@ -52,6 +52,7 @@
   "err.ftp.targetNotDir": "الهدف موجود وليس مجلدًا: {path}",
   "err.ftp.tls": "فشلت مصافحة TLS لـ FTPS: {error}",
   "err.ftp.tlsUnsupported": "الخادم لا يدعم TLS (FTPES). غيّر بروتوكول الجلسة إلى FTP للاتصال دون تشفير.",
+  "err.ftp.tooManyConnections": "خادم FTP لا يقبل مزيدًا من الاتصالات: {error}",
   "err.ftp.tooManyEntries": "يحتوي المجلد على عناصر كثيرة جدًا (الحد {limit})",
   "err.keygen.copyFailed": "تعذّر تثبيت المفتاح العام: {error}",
   "err.keygen.exists": "يوجد مفتاح بهذا الاسم بالفعل في ~/.ssh.",

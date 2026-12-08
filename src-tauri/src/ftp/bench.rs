@@ -8,7 +8,8 @@
 //!   cargo test --release --lib ftp::bench -- --ignored --nocapture
 //! ```
 //! Optional: FTP_BENCH_REPS (5), FTP_BENCH_RTTS ("0,20" ms), FTP_BENCH_PROTOS ("ftp,ftpes,ftps"),
-//! FTP_BENCH_CASES ("1M,10M,100M,small1000"), FTP_BENCH_DIRS ("up,down"), FTP_BENCH_TMP (/dev/shm if present).
+//! FTP_BENCH_CASES ("1M,10M,100M,small1000"), FTP_BENCH_DIRS ("up,down"), FTP_BENCH_TMP (/dev/shm if present),
+//! FTP_BENCH_PARALLEL (1: transfer sessions a folder download may use).
 //! TLS cases need the `openssl` CLI for a throwaway self-signed certificate.
 use std::io::{Read, Seek, Write};
 use std::net::SocketAddr;
@@ -455,6 +456,7 @@ async fn transfer_throughput() {
             .collect()
     };
     let reps: usize = env("FTP_BENCH_REPS", "5").parse().unwrap();
+    let parallel: usize = env("FTP_BENCH_PARALLEL", "1").parse().unwrap();
     let label = env("FTP_BENCH_LABEL", "xaxa-ftp");
     let tmp = env(
         "FTP_BENCH_TMP",
@@ -631,6 +633,7 @@ async fn transfer_throughput() {
                                 id,
                                 false,
                                 Some(Conflict::Overwrite),
+                                Some(parallel),
                             )
                             .await;
                         }

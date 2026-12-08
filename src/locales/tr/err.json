@@ -52,6 +52,7 @@
   "err.ftp.targetNotDir": "Hedef var ve klasör değil: {path}",
   "err.ftp.tls": "FTPS TLS el sıkışması başarısız: {error}",
   "err.ftp.tlsUnsupported": "Sunucu TLS'i (FTPES) desteklemiyor. Şifrelemesiz bağlanmak için oturumun protokolünü FTP olarak değiştir.",
+  "err.ftp.tooManyConnections": "FTP sunucusu daha fazla bağlantı kabul etmiyor: {error}",
   "err.ftp.tooManyEntries": "Klasörde çok fazla öğe var (sınır {limit})",
   "err.keygen.copyFailed": "Açık anahtar sunucuya eklenemedi: {error}",
   "err.keygen.exists": "~/.ssh içinde bu adda bir anahtar zaten var.",
