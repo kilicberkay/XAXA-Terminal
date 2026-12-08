@@ -152,8 +152,16 @@ describe("FilePane: listing", () => {
     for (const row of grid().querySelectorAll("tbody tr:not([aria-hidden])")) expect(row.children.length).toBe(n);
   });
 
+  // 9 icons need 9 × 28 + 24 = 276px: the default window's ~285px pane keeps every action visible (CI e2e clicks New folder)
+  it("a pane wide enough for the full icon row shows every action inline", async () => {
+    paneWidth = 285;
+    await remote({ onupload: () => {}, ontransfer: () => {} });
+    expect(screen.getByRole("button", { name: "New folder" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "More actions" })).toBeNull();
+  });
+
   it("a narrow pane moves the file actions into a More actions menu", async () => {
-    paneWidth = 300;
+    paneWidth = 240;
     await remote({ onupload: () => {} });
     expect(screen.queryByRole("button", { name: "New file" })).toBeNull();
     await fireEvent.click(screen.getByRole("button", { name: "More actions" }));

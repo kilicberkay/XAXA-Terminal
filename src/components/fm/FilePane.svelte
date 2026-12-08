@@ -208,8 +208,9 @@
     paneWidth ? crumbStart(breadcrumbs.map((c) => c.label), paneWidth - (compact ? 48 : 88)) : { start: 1, root: true },
   );
   const crumbFrom = $derived(crumbFold.start);
-  // Narrow panes move the rarely used toolbar actions into a "…" menu
-  const wideBar = $derived(paneWidth === 0 || paneWidth >= 24 * rem);
+  // The rarely used toolbar actions move into a "…" menu only when the full row of 28px icons does not fit
+  const barIcons = $derived(3 + (isSftp ? 1 : 0) + 2 + (onupload ? 2 : 0) + (ontransfer ? 1 : 0));
+  const wideBar = $derived(paneWidth === 0 || paneWidth >= barIcons * 1.75 * rem + 1.5 * rem);
 
   $effect(() => {
     onselect?.(selection.length);
@@ -1300,7 +1301,7 @@
   </div>
 
   <!-- Toolbar: one fixed-height row of actions, then the filter row; the same in both panes so their lists align -->
-  <div class="flex h-9 shrink-0 items-center gap-0.5 overflow-hidden border-b border-line px-1.5">
+  <div class="flex h-9 shrink-0 items-center overflow-hidden border-b border-line px-1.5">
     <button type="button" class="btn-icon" aria-label={t("fm.up")} title={t("fm.upTitle")} disabled={up === null} onclick={goUp}>
       <Icon name="arrow-up" />
     </button>
