@@ -2,6 +2,14 @@
 
 All notable changes to XAXA Terminal are documented in this file.
 
+## [0.9.6]
+
+Performance release: transfer settings tuned from measurements against local in-process SFTP and FTP/FTPS servers. No change to integrity checks, timeouts or the vault.
+
+- **SFTP**: folder transfers move up to 12 small files at once instead of 6; on a 20 ms link, 1000 small files transfer about twice as fast.
+- **FTP / FTPS / FTPES**: transfers read and write in 256 KiB chunks instead of 64 KiB; single-file throughput on fast links roughly doubles.
+- **Benchmarks**: ignored `cargo test` benchmarks for SFTP and FTP/FTPS, with results and method in `benchmarks/findings/13-*` and `14-*`.
+
 ## [0.9.5]
 
 Brand release: XAXA Terminal moves to the XAXA brand system v1.0 (new mark, colors, terminal palette and icons). No change to connections, transfers or the vault.
