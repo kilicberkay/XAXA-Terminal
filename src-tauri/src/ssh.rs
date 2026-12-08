@@ -2,7 +2,7 @@
 //! (password / key / agent / keyboard-interactive, 2FA), multi-level ProxyJump and shell channels.
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -2221,6 +2221,10 @@ async fn shell_writer(
     }
 }
 
+/// Shell output waiting for xterm beyond this is dropped oldest-first: ~4 s of drain at xterm's measured flood speed
+/// (benchmarks/findings/05-terminal.md), below its own 50 MB write-discard limit.
+pub(crate) const SHELL_QUEUE_MAX: usize = 16 * 1024 * 1024;
+
 async fn shell_reader(
     app: AppHandle,
     id: String,
@@ -2234,10 +2238,17 @@ async fn shell_reader(
 
     // Flow control lives in a separate task: the reader keeps draining the russh channel, because a waiting reader
     // blocks the connection's single packet loop, stalling SFTP, tunnels and other shells (12-review.md). The queue
-    // is unbounded by design; it holds what xterm has not taken yet, which used to pile up in the webview instead.
+    // holds what xterm has not taken yet; above SHELL_QUEUE_MAX the oldest chunks are dropped (the session log already
+    // has them), so after Ctrl+C on a flood the latest output and the prompt show within seconds.
     let (tx, mut rx) = mpsc::unbounded_channel::<Vec<u8>>();
+    let queued = Arc::new(AtomicUsize::new(0));
+    let sender_queued = queued.clone();
     let sender = tokio::spawn(async move {
         while let Some(chunk) = rx.recv().await {
+            let left = sender_queued.fetch_sub(chunk.len(), Ordering::Relaxed) - chunk.len();
+            if left > SHELL_QUEUE_MAX {
+                continue;
+            }
             flow.wait().await;
             flow.sent(chunk.len());
             if on_data.send(InvokeResponseBody::Raw(chunk)).is_err() {
@@ -2258,6 +2269,7 @@ async fn shell_reader(
         }
         crate::session_log::tee(&id, buf);
         let chunk = std::mem::replace(buf, Vec::with_capacity(FLUSH_MAX_BYTES));
+        queued.fetch_add(chunk.len(), Ordering::Relaxed);
         tx.send(chunk).is_ok()
     };
 
