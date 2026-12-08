@@ -102,7 +102,9 @@ async fn fall_back_to_active(
     true
 }
 const TEXT_LIMIT: u64 = 5 * 1024 * 1024;
-const TRANSFER_CHUNK: usize = 64 * 1024;
+// 256 KiB: a quarter of the per-chunk overhead of 64 KiB (tokio::fs blocking-pool hops, step timers), ~2x on loopback;
+// no change once latency-bound (benchmarks/findings/14-transfer-tuning-ftp.md).
+const TRANSFER_CHUNK: usize = 256 * 1024;
 const MAX_RECURSIVE_ENTRIES: usize = 100_000;
 
 #[derive(Deserialize)]
@@ -2655,6 +2657,9 @@ pub async fn ftp_chmod(
         })
         .await
 }
+
+#[cfg(all(test, target_os = "linux"))]
+mod bench;
 
 #[cfg(test)]
 mod tests {
