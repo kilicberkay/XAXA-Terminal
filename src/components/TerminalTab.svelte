@@ -451,9 +451,12 @@
         </div>
       {:else}
         {#each tab.panes as pane, i (pane.id)}
-          <!-- Panes other than the maximized one, and those that do not fit the layout, are hidden but not removed: shells keep running -->
+          <!-- Panes other than the maximized one, those that do not fit the layout and all panes of a background tab are hidden
+               but not removed: shells keep running. display:none (not visibility) lets xterm pause rendering. -->
           <div
-            class="flex min-h-0 min-w-0 {(tab.zoomed && tab.zoomed !== pane.id) || i >= capacity(tab.layout) ? 'hidden' : ''}"
+            class="flex min-h-0 min-w-0 {app.activeId !== tab.id || (tab.zoomed && tab.zoomed !== pane.id) || i >= capacity(tab.layout)
+              ? 'hidden'
+              : ''}"
             style:grid-row={tab.layout.main && i === 0 && !tab.zoomed ? "1 / -1" : null}
           >
             <TerminalPane {tab} {pane} />

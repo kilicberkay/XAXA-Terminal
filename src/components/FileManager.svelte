@@ -400,7 +400,7 @@
           ...(isFtp ? { ftp: true, policy: inner ?? "overwrite" } : { policy: inner }),
         },
         () => {
-          if (!destroyed) (direction === "upload" ? remotePane : localPane)?.refresh();
+          if (!destroyed) (direction === "upload" ? remotePane : localPane)?.refreshAfterTransfer();
         },
         held,
       );

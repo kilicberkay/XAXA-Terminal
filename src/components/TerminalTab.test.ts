@@ -5,7 +5,7 @@ import { answer, app, handleSshClosed, handleTermExit, openLocal, prompt, quickC
 import { OSC7_HOOK } from "../lib/shell";
 import { toasts } from "../lib/toast.svelte";
 import TerminalTab from "./TerminalTab.svelte";
-import { resetFakes, terms } from "./terminal-fakes";
+import { fitSize, resetFakes, terms } from "./terminal-fakes";
 import { clearMocks, expectAccessibleNames, flush, mockApi, type Handler } from "./test-utils";
 
 // settings.svelte.ts needs matchMedia when it loads; jsdom has none. vi.hoisted runs before the imports.
@@ -113,6 +113,33 @@ describe("TerminalTab — panes", () => {
     expect(screen.queryByRole("separator", { name: "Resize panes" })).toBeNull();
     await fireEvent.click(screen.getAllByRole("button", { name: "Restore panes" })[0]);
     expect(tab.zoomed).toBeNull();
+  });
+
+  it("a background tab's panes are display:none and fit at once when the tab is shown again", async () => {
+    vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(800);
+    vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(600);
+    app.vault = "unlocked";
+    try {
+      const { tab, ipc, container } = await mountLocal();
+      app.activeId = tab.id;
+      await flush();
+      const wrapper = container.querySelector("[data-panes] > div")!;
+      expect(wrapper.classList.contains("hidden")).toBe(false);
+
+      app.activeId = "other";
+      await flush();
+      expect(wrapper.classList.contains("hidden")).toBe(true);
+
+      // The window was resized while the tab was in the background: no ResizeObserver tick is needed
+      Object.assign(fitSize, { cols: 120, rows: 40 });
+      app.activeId = tab.id;
+      await flush();
+      expect(wrapper.classList.contains("hidden")).toBe(false);
+      expect(terms[0].cols).toBe(120);
+      expect(ipc.argsOf("term_resize")).toEqual([{ termId: "t1", cols: 120, rows: 40 }]);
+    } finally {
+      app.vault = "loading";
+    }
   });
 
   it("opens at most 9 panes", async () => {

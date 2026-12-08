@@ -189,11 +189,11 @@ describe("cancel", () => {
 describe("clearing", () => {
   it("only that connection's finished/failed/cancelled transfers are removed", async () => {
     for (const n of ["ok", "err", "run", "q"]) m.enqueue(up(n));
-    m.enqueue(up("other", "c2"));
+    m.enqueue(up("other", "c2"), undefined, true);
     await settle();
     jobs.get(byName("ok").id)!.resolve();
     jobs.get(byName("err").id)!.reject("x");
-    await settle(); // run and q started, other is queued
+    await settle(); // run and q started, other is held
     await m.cancelTransfer(byName("other").id);
     m.enqueue(up("q2"));
     m.clearFinished("c1");
@@ -204,6 +204,28 @@ describe("clearing", () => {
 });
 
 describe("parallelism and speed limit (settings)", () => {
+  it("the parallel count applies per connection: a busy server does not hold back another one", async () => {
+    settings.transferParallel = 1;
+    io.handlers.sftp_remote_copy = (a: Args) => {
+      const d = deferred<void>();
+      jobs.set(a.transferId as string, d);
+      return d.promise;
+    };
+    m.enqueue(up("a1", "c1"));
+    m.enqueue(up("a2", "c1"));
+    m.enqueue(up("b1", "c2"));
+    // A server-to-server copy needs a free slot on both of its connections
+    m.enqueue({ connId: "c3", dstConnId: "c2", direction: "remote", from: "/x", to: "/y", name: "copy" });
+    m.enqueue(up("c1", "c3"));
+    await settle();
+    expect(m.transfers.map((t) => t.status)).toEqual(["running", "queued", "running", "queued", "running"]);
+    jobs.get(byName("b1").id)!.resolve();
+    jobs.get(byName("c1").id)!.resolve();
+    await settle();
+    expect(byName("copy").status).toBe("running");
+    expect(byName("a2").status).toBe("queued");
+  });
+
   it("the parallel count comes from the setting and waiting ones start at once when it grows", async () => {
     settings.transferParallel = 1;
     for (const n of ["1", "2", "3"]) m.enqueue(up(n));
@@ -304,7 +326,8 @@ describe("pause, resume, retry", () => {
     // A paused transfer's partial file is deleted on cancel
     expect(io.of("transfer_discard")).toEqual([{ transferId: byName("b").id }]);
     m.resumeAll("c1");
-    expect(byName("a").status).toBe("queued");
+    // x running on c2 does not take c1's slot
+    expect(byName("a").status).toBe("running");
     expect(byName("b").status).toBe("cancelled");
   });
 });

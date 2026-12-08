@@ -1,7 +1,7 @@
 {
   "settingsTransfer.title": "Transfer",
   "settingsTransfer.parallel": "Transfer bersamaan",
-  "settingsTransfer.parallelHelp": "Antara {min} dan {max}",
+  "settingsTransfer.parallelHelp": "Per koneksi, antara {min} dan {max}",
   "settingsTransfer.limitDown": "Batas unduh (KiB/s)",
   "settingsTransfer.limitUp": "Batas unggah (KiB/s)",
   "settingsTransfer.limitHelp": "0 = tanpa batas. Batas berlaku bersama untuk semua transfer dan langsung diterapkan.",
