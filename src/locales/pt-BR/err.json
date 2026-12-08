@@ -52,6 +52,7 @@
   "err.ftp.targetNotDir": "O destino existe e não é uma pasta: {path}",
   "err.ftp.tls": "Falha no handshake TLS do FTPS: {error}",
   "err.ftp.tlsUnsupported": "O servidor não oferece suporte a TLS (FTPES). Altere o protocolo da sessão para FTP para conectar sem criptografia.",
+  "err.ftp.tooManyConnections": "O servidor FTP não está aceitando mais conexões: {error}",
   "err.ftp.tooManyEntries": "A pasta tem itens demais (limite {limit})",
   "err.keygen.copyFailed": "Não foi possível instalar a chave pública: {error}",
   "err.keygen.exists": "Já existe uma chave com este nome em ~/.ssh.",

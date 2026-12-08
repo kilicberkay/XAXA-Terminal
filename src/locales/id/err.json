@@ -52,6 +52,7 @@
   "err.ftp.targetNotDir": "Target sudah ada dan bukan folder: {path}",
   "err.ftp.tls": "Handshake TLS FTPS gagal: {error}",
   "err.ftp.tlsUnsupported": "Server tidak mendukung TLS (FTPES). Ubah protokol sesi menjadi FTP untuk terhubung tanpa enkripsi.",
+  "err.ftp.tooManyConnections": "Server FTP tidak menerima koneksi lagi: {error}",
   "err.ftp.tooManyEntries": "Folder berisi terlalu banyak item (batas {limit})",
   "err.keygen.copyFailed": "Kunci publik tidak dapat dipasang: {error}",
   "err.keygen.exists": "Kunci dengan nama ini sudah ada di ~/.ssh.",

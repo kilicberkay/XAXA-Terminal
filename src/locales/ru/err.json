@@ -52,6 +52,7 @@
   "err.ftp.targetNotDir": "Цель существует и не является папкой: {path}",
   "err.ftp.tls": "Ошибка TLS-рукопожатия FTPS: {error}",
   "err.ftp.tlsUnsupported": "Сервер не поддерживает TLS (FTPES). Измените протокол сеанса на FTP, чтобы подключиться без шифрования.",
+  "err.ftp.tooManyConnections": "FTP-сервер не принимает новые подключения: {error}",
   "err.ftp.tooManyEntries": "В папке слишком много элементов (предел {limit})",
   "err.keygen.copyFailed": "Не удалось установить открытый ключ: {error}",
   "err.keygen.exists": "Ключ с таким именем уже существует в ~/.ssh.",

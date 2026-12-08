@@ -149,6 +149,7 @@ const cases: Case[] = [
   ["ftpWriteText", ["f1", "/f.txt", "x"], "ftp_write_text", { connId: "f1", path: "/f.txt", content: "x" }],
   ["ftpDownload", ["f1", "/r", "/l", "tr"], "ftp_download", { connId: "f1", remotePath: "/r", localPath: "/l", transferId: "tr", policy: "overwrite", resume: false }],
   ["ftpDownload", ["f1", "/r", "/l", "tr", "newer", true], "ftp_download", { connId: "f1", remotePath: "/r", localPath: "/l", transferId: "tr", policy: "newer", resume: true }],
+  ["ftpDownload", ["f1", "/r", "/l", "tr", "skip", false, 4], "ftp_download", { connId: "f1", remotePath: "/r", localPath: "/l", transferId: "tr", policy: "skip", resume: false, parallel: 4 }],
   ["ftpUpload", ["f1", "/l", "/r", "tr"], "ftp_upload", { connId: "f1", localPath: "/l", remotePath: "/r", transferId: "tr", policy: "overwrite", resume: false }],
   ["ftpUpload", ["f1", "/l", "/r", "tr", "skip", true], "ftp_upload", { connId: "f1", localPath: "/l", remotePath: "/r", transferId: "tr", policy: "skip", resume: true }],
   ["ftpTransferCancel", ["tr"], "ftp_transfer_cancel", { transferId: "tr" }],

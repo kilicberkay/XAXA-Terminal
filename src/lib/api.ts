@@ -567,8 +567,16 @@ export const api = {
    * resume: continues the kept part of the same source with REST/APPE (the whole file if the server refuses); a paused or
    * cut-off transfer keeps its part, transferDiscard deletes it
    */
-  ftpDownload: (connId: string, remotePath: string, localPath: string, transferId: string, policy: FtpConflict = "overwrite", resume = false) =>
-    invoke<void>("ftp_download", { connId, remotePath, localPath, transferId, policy, resume }),
+  /** `parallel`: transfer sessions a folder download may use for its small files (one if not given) */
+  ftpDownload: (
+    connId: string,
+    remotePath: string,
+    localPath: string,
+    transferId: string,
+    policy: FtpConflict = "overwrite",
+    resume = false,
+    parallel?: number,
+  ) => invoke<void>("ftp_download", { connId, remotePath, localPath, transferId, policy, resume, parallel }),
   ftpUpload: (connId: string, localPath: string, remotePath: string, transferId: string, policy: FtpConflict = "overwrite", resume = false) =>
     invoke<void>("ftp_upload", { connId, localPath, remotePath, transferId, policy, resume }),
   /** The transfer returns with "err.sftp.cancelled" and its partial file is deleted */
