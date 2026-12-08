@@ -176,6 +176,39 @@ fn show_main_window(app: &AppHandle) {
         let _ = window.show();
         let _ = window.unminimize();
         let _ = window.set_focus();
+        // WebView2 was created in the hidden window and wry does not tell it when the window is shown. Chromium does
+        // not recompute visibility on a plain show, only on activation or restore, which an app started at login or by
+        // the updater does not get: the page stays white. Hiding and showing the webview once makes it recompute.
+        #[cfg(windows)]
+        if !WEBVIEW_VISIBILITY_SYNCED.swap(true, Ordering::Relaxed) {
+            let webview: &tauri::Webview = window.as_ref();
+            let _ = webview.hide();
+            let _ = webview.show();
+        }
+    }
+}
+
+#[cfg(windows)]
+static WEBVIEW_VISIBILITY_SYNCED: AtomicBool = AtomicBool::new(false);
+
+/// Windows: the window is first shown when setup wants it shown (not in the tray) and the page has loaded, in any order.
+#[cfg_attr(not(windows), allow(dead_code))]
+const SHOW_REQUESTED: u8 = 1;
+#[cfg_attr(not(windows), allow(dead_code))]
+const PAGE_LOADED: u8 = 2;
+
+/// True only for the step that completes both conditions, so the window is shown once.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn completes_first_show(before: u8, step: u8) -> bool {
+    const BOTH: u8 = SHOW_REQUESTED | PAGE_LOADED;
+    before != BOTH && before | step == BOTH
+}
+
+#[cfg(windows)]
+fn show_when_loaded(app: &AppHandle, step: u8) {
+    static STATE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+    if completes_first_show(STATE.fetch_or(step, Ordering::Relaxed), step) {
+        show_main_window(app);
     }
 }
 
@@ -332,6 +365,14 @@ pub fn run() {
         );
     #[cfg(target_os = "macos")]
     let builder = builder.menu(app_menu);
+    // Showing the window before the page has loaded shows a white window, and at login or after an update it can
+    // still be covered (logon transition, installer window) when shown.
+    #[cfg(windows)]
+    let builder = builder.on_page_load(|webview, payload| {
+        if webview.label() == "main" && payload.event() == tauri::webview::PageLoadEvent::Finished {
+            show_when_loaded(webview.app_handle(), PAGE_LOADED);
+        }
+    });
     builder
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
@@ -391,6 +432,9 @@ pub fn run() {
                 .is_ok()
                 && app.tray_by_id(MAIN_TRAY).is_some();
             if !in_tray {
+                #[cfg(windows)]
+                show_when_loaded(app.handle(), SHOW_REQUESTED);
+                #[cfg(not(windows))]
                 show_main_window(app.handle());
             }
             Ok(())
@@ -615,6 +659,19 @@ mod tests {
         ] {
             assert!(!allowed_while_locked(bad), "{bad}");
         }
+    }
+
+    #[test]
+    fn first_show_waits_for_setup_and_page_load() {
+        // Either order shows exactly once, on the second step.
+        assert!(!completes_first_show(0, SHOW_REQUESTED));
+        assert!(completes_first_show(SHOW_REQUESTED, PAGE_LOADED));
+        assert!(!completes_first_show(0, PAGE_LOADED));
+        assert!(completes_first_show(PAGE_LOADED, SHOW_REQUESTED));
+        // A reload after the first show, or a tray start (show never requested), shows nothing.
+        let both = SHOW_REQUESTED | PAGE_LOADED;
+        assert!(!completes_first_show(both, PAGE_LOADED));
+        assert!(!completes_first_show(PAGE_LOADED, PAGE_LOADED));
     }
 
     #[test]
