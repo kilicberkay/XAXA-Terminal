@@ -1356,7 +1356,8 @@ impl Hop {
             ]);
         }
         let config = Arc::new(client::Config {
-            window_size: 16 * 1024 * 1024,
+            // Room for 64 SFTP reads on long links (sftp::read_depth): 100 MiB down at 20 ms RTT 229 -> 346 MiB/s.
+            window_size: 32 * 1024 * 1024,
             // The jump session carries the inner session's packets; they are split at the default 32 KiB limit. Measured,
             // 256 KiB sped up ProxyJump transfers by ~55%, 64 KiB made no difference (benchmarks/findings/03-ssh.md).
             // russh only writes a log line above 65535; the app has no logger.

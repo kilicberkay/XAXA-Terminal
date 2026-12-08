@@ -48,6 +48,8 @@ pub struct Opts {
     /// The password request is never answered (client's authentication timeout).
     pub stall_auth: bool,
     pub reject_first_sftp_request: bool,
+    /// SFTP subsystem requests accepted per connection; later ones are rejected (like OpenSSH's MaxSessions).
+    pub sftp_channels: Option<usize>,
     /// SETSTAT with more than one attribute group is rejected (server without combined request support).
     pub reject_combined_setstat: bool,
     pub reject_first_forward_cancel: bool,
@@ -416,6 +418,14 @@ impl server::Handler for Conn {
     ) -> Result<(), Self::Error> {
         if name == "sftp" && std::mem::take(&mut self.opts.reject_first_sftp_request) {
             return session.channel_failure(channel);
+        }
+        if name == "sftp"
+            && let Some(left) = &mut self.opts.sftp_channels
+        {
+            if *left == 0 {
+                return session.channel_failure(channel);
+            }
+            *left -= 1;
         }
         match self.channels.remove(&channel) {
             Some(ch) if name == "sftp" => {
