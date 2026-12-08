@@ -1,4 +1,4 @@
-// SFTP/FTP transfer queue: at most settings.transferParallel transfers run at once per connection (one for FTP);
+// SFTP/FTP transfer queue: at most settings.transferParallel transfers run at once per connection;
 // progress comes from the transfer-progress event.
 import { untrack } from "svelte";
 import { caseInsensitiveLocal } from "../components/fm/util";
@@ -157,9 +157,9 @@ function pump(): void {
   for (const t of transfers) {
     if (t.status !== "queued") continue;
     if (connsOf(t).some((c) => (running.get(c) ?? 0) >= settings.transferParallel)) continue;
-    // Two transfers must not write the same target file at once; the FTP transfer connection carries transfers one by one
+    // Two transfers must not write the same target file at once
     if (transfers.some((other) => other.status === "running" &&
-      (destKey(other) === destKey(t) || (t.ftp && other.ftp && other.connId === t.connId)))) continue;
+      destKey(other) === destKey(t))) continue;
     count(t);
     void run(t);
   }
@@ -177,7 +177,7 @@ async function run(t: Transfer): Promise<void> {
     if (t.ftp) {
       const policy = t.policy ?? "overwrite";
       if (t.direction === "upload") await api.ftpUpload(t.connId, t.from, t.to, t.id, policy, t.resume);
-      else await api.ftpDownload(t.connId, t.from, t.to, t.id, policy, t.resume);
+      else await api.ftpDownload(t.connId, t.from, t.to, t.id, policy, t.resume, settings.transferParallel);
     }
     else if (t.direction === "upload") await api.sftpUpload(t.connId, t.from, t.to, t.id, t.resume, t.policy);
     else if (t.direction === "remote") {

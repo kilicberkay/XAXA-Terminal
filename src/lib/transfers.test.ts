@@ -661,24 +661,26 @@ describe("FTP", () => {
     io.handlers.ftp_transfer_pause = () => undefined;
   });
 
-  it("starts with ftp commands per the policy; one transfer runs per connection", async () => {
+  it("starts with ftp commands per the policy; up to transferParallel run per connection", async () => {
     m.enqueue({ ...ftpUp("dir"), policy: "newer" });
     m.enqueue({ connId: "f1", direction: "download", from: "/remote/b", to: "/local/b", name: "b", ftp: true });
-    m.enqueue(ftpUp("c", "f2"));
+    m.enqueue(ftpUp("c"));
+    m.enqueue(ftpUp("d", "f2"));
     await settle();
-    expect(m.transfers.map((t) => t.status)).toEqual(["running", "queued", "running"]);
+    // The backend pools transfer connections, so FTP follows the same per-connection limit as SFTP (2 by default)
+    expect(m.transfers.map((t) => t.status)).toEqual(["running", "running", "queued", "running"]);
     expect(io.of("ftp_upload")[0]).toEqual({
       connId: "f1", localPath: "/local/dir", remotePath: "/remote/dir", transferId: byName("dir").id, policy: "newer", resume: false,
     });
+    expect(io.of("ftp_download")).toEqual([
+      { connId: "f1", remotePath: "/remote/b", localPath: "/local/b", transferId: byName("b").id, policy: "overwrite", resume: false, parallel: 2 },
+    ]);
     expect(io.of("sftp_upload")).toEqual([]);
     await progress(byName("dir").id, 5, 10);
     expect(byName("dir")).toMatchObject({ done: 5, total: 10 });
     jobs.get(byName("dir").id)!.resolve();
     await settle();
-    expect(byName("b").status).toBe("running");
-    expect(io.of("ftp_download")).toEqual([
-      { connId: "f1", remotePath: "/remote/b", localPath: "/local/b", transferId: byName("b").id, policy: "overwrite", resume: false },
-    ]);
+    expect(byName("c").status).toBe("running");
   });
 
   it("cancel sends ftp_transfer_cancel, pause sends ftp_transfer_pause; paused and failed ones resume from their part", async () => {

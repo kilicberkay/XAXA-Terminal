@@ -123,24 +123,29 @@ describe("connected", () => {
     const { enqueue, transfers } = await import("./transfers.svelte");
     const file = (name: string) => ({ connId: "ftp1", direction: "upload" as const, from: `/l/${name}`, to: `/r/${name}`, name, ftp: true });
     const running = enqueue(file("a"));
-    const queued = enqueue(file("b"));
+    const second = enqueue(file("b"));
+    const queued = enqueue(file("c"));
     await settle();
-    expect([running.status, queued.status]).toEqual(["running", "queued"]);
+    expect([running.status, second.status, queued.status]).toEqual(["running", "running", "queued"]);
 
     a.handleFtpClosed({ connId: "ftp1", reason: "err.sftp.timeout" });
     expect(queued.status).toBe("paused");
-    expect(a.io.of("ftp_transfer_pause")).toEqual([{ transferId: running.id }]);
+    expect(a.io.of("ftp_transfer_pause")).toEqual([{ transferId: running.id }, { transferId: second.id }]);
     jobs.get(running.id)!.reject("err.ftp.notFound");
+    jobs.get(second.id)!.reject("err.ftp.notFound");
     await settle();
-    expect(running.status).toBe("paused");
+    expect([running.status, second.status]).toEqual(["paused", "paused"]);
 
     a.io.handlers.ftp_connect = () => "ftp2";
     await a.connectFtpTab(tab);
     expect(tab.connId).toBe("ftp2");
     await settle();
-    // Paused by the disconnect, so they resume on the new connection (one FTP transfer at a time)
-    expect(transfers.map((t) => [t.name, t.connId, t.status])).toEqual([["a", "ftp2", "running"], ["b", "ftp2", "queued"]]);
-    expect(a.io.of("ftp_upload").at(-1)).toMatchObject({ connId: "ftp2", transferId: running.id, resume: true });
+    // Paused by the disconnect, so they resume on the new connection (up to transferParallel at a time)
+    expect(transfers.map((t) => [t.name, t.connId, t.status])).toEqual([
+      ["a", "ftp2", "running"], ["b", "ftp2", "running"], ["c", "ftp2", "queued"],
+    ]);
+    expect(a.io.of("ftp_upload").at(-2)).toMatchObject({ connId: "ftp2", transferId: running.id, resume: true });
+    expect(a.io.of("ftp_upload").at(-1)).toMatchObject({ connId: "ftp2", transferId: second.id, resume: true });
     expect(a.io.of("transfer_discard")).toEqual([]);
   });
 
