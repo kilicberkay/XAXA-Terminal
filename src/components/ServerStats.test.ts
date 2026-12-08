@@ -142,6 +142,33 @@ describe("ServerStats", () => {
     expect(meter("CPU usage").textContent).toBe("30%");
   });
 
+  it("stretches the interval to 20x a slow reply (max 60 s) and returns to 5 s when replies are fast", async () => {
+    const delays = [1500, 4000];
+    let n = 0;
+    const m = mockApi({
+      ssh_stats: () => {
+        const ms = delays[n++];
+        return ms ? new Promise<Stats>((r) => setTimeout(() => r(sample()), ms)) : sample();
+      },
+    });
+    render(ServerStats, { connId: "c1", active: true });
+    await step(1500);
+    expect(m.argsOf("ssh_stats")).toHaveLength(1);
+    // 1.5 s reply → next poll after 30 s
+    await step(29_999);
+    expect(m.argsOf("ssh_stats")).toHaveLength(1);
+    await step(1);
+    expect(m.argsOf("ssh_stats")).toHaveLength(2);
+    // 4 s reply → 80 s, capped at 60 s
+    await step(4000 + 59_999);
+    expect(m.argsOf("ssh_stats")).toHaveLength(2);
+    await step(1);
+    expect(m.argsOf("ssh_stats")).toHaveLength(3);
+    // Fast reply → back to 5 s
+    await step(5000);
+    expect(m.argsOf("ssh_stats")).toHaveLength(4);
+  });
+
   it("stops polling when unmounted", async () => {
     const m = mockApi({ ssh_stats: () => sample() });
     const { unmount } = render(ServerStats, { connId: "c1", active: true });

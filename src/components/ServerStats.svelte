@@ -8,7 +8,9 @@
   let { connId, active }: { connId: string; active: boolean } = $props();
 
   const INTERVAL = 5000;
-  const MAX_RETRY_INTERVAL = 60_000;
+  const MAX_INTERVAL = 60_000;
+  /** Each poll forks several processes on the server; a slow reply stretches the interval so polling stays under ~5% of the time. */
+  const SLOW_FACTOR = 20;
   const HISTORY = 30;
   const SPARK_W = 48;
   const SPARK_H = 14;
@@ -48,11 +50,14 @@
       // Do not overlap if the previous request is still running (e.g. the tab was quickly hidden and shown)
       await inflight;
       if (stopped) return;
+      const started = Date.now();
       const req = api.sshStats(id);
       inflight = req.catch(() => {});
+      let next: number;
       try {
         const s = await req;
         if (stopped) return;
+        next = Math.min(Math.max(INTERVAL, SLOW_FACTOR * (Date.now() - started)), MAX_INTERVAL);
         retryIn = INTERVAL;
         stats = s;
         if (s.cpu !== null) history = [...history, s.cpu].slice(-HISTORY);
@@ -64,10 +69,10 @@
         }
         console.warn("Failed to get server status:", e);
         timer = setTimeout(tick, retryIn);
-        retryIn = Math.min(retryIn * 2, MAX_RETRY_INTERVAL);
+        retryIn = Math.min(retryIn * 2, MAX_INTERVAL);
         return;
       }
-      timer = setTimeout(tick, INTERVAL);
+      timer = setTimeout(tick, next);
     }
 
     void tick();
