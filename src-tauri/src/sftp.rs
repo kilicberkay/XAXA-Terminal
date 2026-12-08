@@ -29,7 +29,7 @@ const CANCELLED: &str = "err.sftp.cancelled";
 pub(crate) const PAUSED: &str = "err.transfer.paused";
 
 /// Transfer state: running, cancelled (part is deleted), paused (part is kept).
-const RUN: u8 = 0;
+pub(crate) const RUN: u8 = 0;
 const CANCEL: u8 = 1;
 const PAUSE: u8 = 2;
 
@@ -43,8 +43,8 @@ pub struct SftpState {
     upload_open: tokio::sync::Mutex<()>,
     transfers: Mutex<HashMap<String, Arc<AtomicU8>>>,
     /// Speed limit shared by all transfers in one direction
-    down_limit: Limiter,
-    up_limit: Limiter,
+    pub(crate) down_limit: Limiter,
+    pub(crate) up_limit: Limiter,
     /// Kept part of a paused or failed transfer (by transfer id, FTP ones too); transfer_discard deletes it
     pub(crate) parts: Arc<Mutex<HashMap<String, Part>>>,
     /// Persistent resume cache (`<app_cache_dir>/sftp-parts.json`)
@@ -134,7 +134,7 @@ pub fn init<R: Runtime>(app: &AppHandle<R>) {
 
 /// Shared speed limit: each chunk reserves the next free time slot (no accumulated burst).
 #[derive(Default)]
-struct Limiter {
+pub(crate) struct Limiter {
     /// Bytes/s; 0 = unlimited
     rate: AtomicU64,
     next: Mutex<Option<Instant>>,
@@ -148,7 +148,7 @@ impl Limiter {
     }
 
     /// Read chunk: ~100 ms worth of data when limited, so waits stay short even at low limits.
-    fn chunk(&self) -> usize {
+    pub(crate) fn chunk(&self) -> usize {
         match self.rate.load(Ordering::Relaxed) {
             0 => CHUNK,
             r => (r / 10).clamp(1024, CHUNK as u64) as usize,
@@ -156,7 +156,7 @@ impl Limiter {
     }
 
     /// Waits in short slices so cancel/pause is handled promptly even at low speed.
-    async fn take(&self, n: usize, state: &AtomicU8) -> CmdResult<()> {
+    pub(crate) async fn take(&self, n: usize, state: &AtomicU8) -> CmdResult<()> {
         let rate = self.rate.load(Ordering::Relaxed);
         if rate == 0 {
             return Ok(());

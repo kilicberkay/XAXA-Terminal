@@ -778,6 +778,57 @@ async fn ftp_folder_download_uses_parallel_sessions() {
     ftp::ftp_disconnect(app().state(), conn).await.unwrap();
 }
 
+/// The global speed limit (Settings > Transfers) applies to FTP like SFTP: download and upload each follow their own limit.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
+async fn ftp_transfers_follow_the_speed_limit() {
+    let data = vec![7u8; 512 * 1024];
+    let server = mem_ftp_server(mem_tree(&[("/", None), ("/one.bin", Some(&data))]), false).await;
+    let conn = mem_connect(&server).await;
+    let dir = tempfile::tempdir().unwrap();
+    let local = dir.path().join("one.bin");
+
+    // 512 KiB at 256 KiB/s: the first slice does not wait, the rest takes ~1.9 s.
+    sftp::transfer_set_limits(app().state(), 256 * 1024, 0).unwrap();
+    let t = Instant::now();
+    let download = ftp::ftp_download(
+        app().clone(),
+        app().state(),
+        conn.clone(),
+        "/one.bin".into(),
+        local.to_string_lossy().into_owned(),
+        "ftp-limit-down".into(),
+        false,
+        None,
+        None,
+    );
+    let result = tokio::time::timeout(WAIT, download).await;
+    let took = t.elapsed();
+    sftp::transfer_set_limits(app().state(), 0, 0).unwrap();
+    result.unwrap().unwrap();
+    assert!(took >= Duration::from_millis(1500), "download {took:?}");
+    assert!(std::fs::read(&local).unwrap() == data);
+
+    sftp::transfer_set_limits(app().state(), 0, 256 * 1024).unwrap();
+    let t = Instant::now();
+    let upload = ftp::ftp_upload(
+        app().clone(),
+        app().state(),
+        conn.clone(),
+        local.to_string_lossy().into_owned(),
+        "/back.bin".into(),
+        "ftp-limit-up".into(),
+        false,
+        None,
+    );
+    let result = tokio::time::timeout(WAIT, upload).await;
+    let took = t.elapsed();
+    sftp::transfer_set_limits(app().state(), 0, 0).unwrap();
+    result.unwrap().unwrap();
+    assert!(took >= Duration::from_millis(1500), "upload {took:?}");
+    ftp::ftp_disconnect(app().state(), conn).await.unwrap();
+}
+
 /// A cancelled upload does not leave a truncated file under the real name (where "skip" would keep it): it is
 /// deleted over a fresh login, and the session stays usable.
 #[tokio::test(flavor = "multi_thread")]

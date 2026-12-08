@@ -4,7 +4,7 @@ use std::future::Future;
 use std::path::Path;
 use std::pin::Pin;
 use std::str::FromStr;
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex as StdMutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -29,7 +29,7 @@ use zeroize::{Zeroize, Zeroizing};
 
 use crate::profiles::Protocol;
 use crate::secrets;
-use crate::sftp::{PAUSED, Part, SftpState};
+use crate::sftp::{PAUSED, Part, RUN, SftpState};
 use crate::types::{CmdResult, EntryKind, FileEntry};
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
@@ -2105,9 +2105,11 @@ async fn download_from<T: TokioTlsStream + Send>(
         .map_err(io_err)?;
         let mut written = offset;
         let mut buf = vec![0u8; TRANSFER_CHUNK];
+        let limit = &st.down_limit;
         loop {
+            let want = limit.chunk().min(buf.len());
             let n = ftp_step(closed, async {
-                transfer.read(&mut buf).await.map_err(io_err)
+                transfer.read(&mut buf[..want]).await.map_err(io_err)
             })
             .await?;
             if n == 0 {
@@ -2117,6 +2119,8 @@ async fn download_from<T: TokioTlsStream + Send>(
                 file.write_all(&buf[..n]).await.map_err(io_err)
             })
             .await?;
+            // The global speed limit is shared with SFTP; cancel and pause come through `closed`.
+            ftp_step(closed, limit.take(n, &AtomicU8::new(RUN))).await?;
             written += n as u64;
             prog.add(n as u64, current);
         }
@@ -2243,11 +2247,17 @@ async fn upload_to<T: TokioTlsStream + Send>(
                 .map_err(io_err)
         })
         .await?;
+        let limit = &st.up_limit;
         loop {
-            let n = ftp_step(closed, async { file.read(&mut buf).await.map_err(io_err) }).await?;
+            let want = limit.chunk().min(buf.len());
+            let n = ftp_step(closed, async {
+                file.read(&mut buf[..want]).await.map_err(io_err)
+            })
+            .await?;
             if n == 0 {
                 return Ok(());
             }
+            ftp_step(closed, limit.take(n, &AtomicU8::new(RUN))).await?;
             let mut remaining = &buf[..n];
             while !remaining.is_empty() {
                 let n = ftp_step(closed, async {
