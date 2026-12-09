@@ -3307,8 +3307,10 @@ async fn upload_file<S: AsyncRead + tokio::io::AsyncSeek + Unpin>(
     .await;
     match &result {
         Err(e) if e == CANCELLED || !part_valid => {
-            if kept.take().is_some() {
-                let _ = s.remove_file(part.as_str()).await;
+            // A part that cannot be removed (connection lost mid-write) stays recorded instead of being orphaned on
+            // the server: a resume compares its content before continuing it, and discarding the transfer deletes it.
+            if kept.is_some() && s.remove_file(part.as_str()).await.is_ok() {
+                *kept = None;
             }
         }
         Ok(()) => *kept = None,

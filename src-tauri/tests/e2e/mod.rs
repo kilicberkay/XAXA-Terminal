@@ -13,6 +13,7 @@
 //! the user's real vault, ~/.ssh files and agent are never touched.
 mod bench;
 mod conn;
+mod faults;
 mod files;
 mod lab;
 mod ports;
