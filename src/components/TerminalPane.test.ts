@@ -945,6 +945,30 @@ describe("TerminalPane — clipboard", () => {
     expect(ipc.called("term_write")).toBe(false);
   });
 
+  it("bracketed paste markers are stripped from every paste path so pasted text cannot end the paste early", async () => {
+    settings.confirmMultilinePaste = true;
+    const evil = "a\x1b[201~b\x1b[20\x1b[201~1~c";
+    clipboard.readText.mockResolvedValue(evil);
+    const { ipc, term, container } = await mountLocal();
+    term.pressCtrlShift("KeyV");
+    await flush();
+    const host = container.querySelector('[role="presentation"][dir="ltr"]')!;
+    const ev = new Event("paste", { bubbles: true, cancelable: true });
+    Object.defineProperty(ev, "clipboardData", { value: { getData: () => evil } });
+    host.dispatchEvent(ev);
+    expect(ev.defaultPrevented).toBe(true);
+    clipboard.readText.mockResolvedValue("x\n\x1b[200~y");
+    term.pressCtrlShift("KeyV");
+    await flush();
+    await fireEvent.click(screen.getByRole("button", { name: "Paste" }));
+    await flush();
+    expect(ipc.argsOf("term_write")).toEqual([
+      { termId: "t1", data: "abc" },
+      { termId: "t1", data: "abc" },
+      { termId: "t1", data: "x\ry" },
+    ]);
+  });
+
   it("right-click opens the menu; Copy appears with a selection; items work", async () => {
     clipboard.readText.mockResolvedValue("pwd");
     const { ipc, container, term } = await mountLocal();
