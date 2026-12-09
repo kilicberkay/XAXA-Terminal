@@ -117,14 +117,13 @@
     --row-stripe: color-mix(in oklab, #0e0e12 2.5%, transparent);
     --field-bg: #ffffff;
     --field-fg: #0e0e12;
-    /* Brand --line-control (Steel): form control borders need >= 3:1 (WCAG 1.4.11) */
-    --field-border: var(--color-zinc-500);
-    --field-border-hover: var(--color-zinc-600);
+    --field-border: var(--color-zinc-300);
+    --field-border-hover: var(--color-zinc-400);
     --field-shadow: 0 1px 2px rgb(14 14 18 / 0.05);
     /* neutral-600: 5.3:1 on white (Steel is only 3.4:1) */
     --placeholder: var(--color-zinc-600);
-    --control-border: var(--color-zinc-500);
-    --control-border-hover: var(--color-zinc-600);
+    --control-border: var(--color-zinc-300);
+    --control-border-hover: var(--color-zinc-400);
     --control-off: var(--color-zinc-300);
     --control-off-hover: var(--color-zinc-400);
     --control-on: var(--color-primary-500);
@@ -186,14 +185,14 @@
     /* Field background slightly lighter than surface: a distinct box on a dark panel, not a pit */
     --field-bg: #202027;
     --field-fg: #f4f4f6;
-    --field-border: var(--color-zinc-500);
-    --field-border-hover: var(--color-zinc-400);
+    --field-border: rgb(255 255 255 / 0.1);
+    --field-border-hover: rgb(255 255 255 / 0.2);
     --field-shadow: none;
     --placeholder: var(--color-zinc-500);
     /* Terminal is Ink: the XAXA Dark terminal theme background */
     --term-bg: #0e0e12;
-    --control-border: var(--color-zinc-500);
-    --control-border-hover: var(--color-zinc-400);
+    --control-border: var(--color-zinc-600);
+    --control-border-hover: var(--color-zinc-500);
     --control-off: var(--color-zinc-700);
     --control-off-hover: var(--color-zinc-600);
     --control-on: var(--color-primary-500);
