@@ -2,6 +2,10 @@
 
 All notable changes to XAXA Terminal are documented in this file.
 
+## [Unreleased]
+
+- **Keyword highlighting** (Settings › Terminal, off by default): rules (plain text or regex, match case, a color from the terminal palette) color matching words in terminal output, with defaults for errors, warnings and success. Rules can be reordered (higher wins on overlap), invalid regexes are shown inline, and a preview line shows the result. A rule can also send a desktop notification when new output matches in a background tab (at most once per 30 s per tab). Output, copy, session logs and recordings are unchanged; full-screen programs (vim, less, htop) are not highlighted.
+
 ## [0.9.10]
 
 Brand and fix release: the app moves to the XAXA brand v3 colors, logo and icons, the blank white window after Windows login or an update is fixed, and FileZilla imports no longer force TLS. No change to transfers, connections or the vault.
