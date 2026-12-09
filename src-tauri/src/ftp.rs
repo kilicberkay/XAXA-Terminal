@@ -2495,8 +2495,8 @@ async fn join_all(futures: Vec<impl Future<Output = ()>>) {
     .await;
 }
 
-/// Downloads a file or folder (recursively). Symlinks, special files and names unsafe for a local path
-/// inside the folder are skipped; `policy` is applied to existing files.
+/// Downloads a file or folder (recursively). Symlinks and special files inside the folder are skipped; names unsafe
+/// for a local path are skipped and reported; `policy` is applied to existing files.
 #[allow(clippy::too_many_arguments)]
 async fn download<T: TokioTlsStream + Send>(
     stream: &mut ImplAsyncFtpStream<T>,
@@ -2564,14 +2564,14 @@ async fn download<T: TokioTlsStream + Send>(
             if touched > MAX_RECURSIVE_ENTRIES {
                 return Err(too_many());
             }
-            // The name from the server is appended to a local path: it must be a single, safe path component.
-            if !crate::sftp::safe_name(&e.name) || validate_ftp_arg(&e.name, "").is_err() {
-                continue;
-            }
-            // On case-insensitive file systems a second name must not overwrite the first.
-            if cfg!(any(target_os = "windows", target_os = "macos"))
-                && !seen_lower.insert(e.name.to_lowercase())
+            // The name from the server is appended to a local path: it must be a single, safe path component. On
+            // case-insensitive file systems a second name must not overwrite the first. Either is reported (like SFTP).
+            if !crate::sftp::safe_name(&e.name)
+                || validate_ftp_arg(&e.name, "").is_err()
+                || (cfg!(any(target_os = "windows", target_os = "macos"))
+                    && !seen_lower.insert(e.name.to_lowercase()))
             {
+                skipped.push((e.path, crate::err!("err.fs.unsafeName", name = e.name)));
                 continue;
             }
             let item = Item {
