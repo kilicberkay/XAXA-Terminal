@@ -71,7 +71,7 @@
     type Pane,
     type Tab,
   } from "../lib/app.svelte";
-  import { settings, shortcut, ui, zoomFont, type OverwritePolicy } from "../lib/settings.svelte";
+  import { markRuleSlow, settings, shortcut, ui, zoomFont, type OverwritePolicy } from "../lib/settings.svelte";
   import { parseOsc7 } from "../lib/shell";
   import { schemeBackground, terminalTheme } from "../lib/terminalTheme";
   // tr: in terminal setup the local `t` is the xterm instance, so translation is called as tr there
@@ -921,10 +921,14 @@
   $effect(() => {
     const t = term;
     if (!t || !settings.keywordHighlight) return;
-    const h = highlightTerminal(t, (rule) => {
-      if (document.hasFocus() && app.activeId === tab.id) return;
-      if (app.activeId !== tab.id) setTabBell(tab, true);
-      notifyKeyword(tab.id, tab.title, tr("highlight.notifyBody", { pattern: rule.pattern }));
+    const h = highlightTerminal(t, {
+      onNotify: (_, text) => {
+        if (document.hasFocus() && app.activeId === tab.id) return;
+        if (app.activeId !== tab.id) setTabBell(tab, true);
+        const clipped = text.length > 60 ? `${text.slice(0, 59)}…` : text;
+        notifyKeyword(tab.id, tab.title, tr("highlight.notifyBody", { text: clipped }));
+      },
+      onSlow: markRuleSlow,
     });
     $effect(() => {
       void ui.dark;

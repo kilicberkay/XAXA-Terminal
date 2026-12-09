@@ -124,7 +124,7 @@ describe("loading", () => {
       bellStyle: "visual",
       keywordHighlight: true,
       highlightRules: [
-        { id: "r1", pattern: "timeout", regex: false, caseSensitive: true, color: "magenta", enabled: false, notify: true },
+        { id: "r1", pattern: "timeout", regex: false, caseSensitive: true, wholeWord: false, color: "magenta", enabled: false, notify: true, slow: true },
       ],
     };
     expect({ ...(await load(v)).settings }).toEqual(v);
@@ -197,7 +197,7 @@ describe("loading", () => {
     [
       "highlightRules",
       [null, { id: "a", pattern: "p".repeat(300), color: "pink", enabled: 0 }, { id: "a", pattern: "dup" }, { id: "b" }],
-      [{ id: "a", pattern: "p".repeat(200), regex: false, caseSensitive: false, color: "red", enabled: true, notify: false }],
+      [{ id: "a", pattern: "p".repeat(200), regex: false, caseSensitive: false, wholeWord: true, color: "red", enabled: true, notify: false, slow: false }],
     ],
     ["highlightRules", [], []],
   ])("%s = %j → %j", async (key, value, expected) => {

@@ -380,3 +380,9 @@ export function setTheme(theme: Theme, origin?: Element | null): void {
 export function toggleTheme(origin?: Element | null): void {
   setTheme(ui.dark ? "light" : "dark", origin);
 }
+
+/** A regex rule timed out in the worker: it stays off (and Settings says so) until its pattern changes */
+export function markRuleSlow(id: string): void {
+  const rule = settings.highlightRules.find((r) => r.id === id);
+  if (rule) rule.slow = true;
+}

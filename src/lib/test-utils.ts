@@ -99,3 +99,41 @@ export async function disposeApp(ctx: AppCtx | undefined): Promise<void> {
 
 export const DARK = "(prefers-color-scheme: dark)";
 export const REDUCED = "(prefers-reduced-motion: reduce)";
+
+// The part of Node's worker_threads the regex worker adapter uses (the project has no @types/node)
+interface NodeWorker {
+  postMessage(msg: unknown): void;
+  terminate(): Promise<number>;
+  on(event: "message", fn: (data: unknown) => void): void;
+}
+
+/**
+ * Runs the keyword-highlight regex worker body in a Node worker thread (jsdom has no Worker), so a
+ * catastrophic regex really blocks only that thread. Returns a cleanup function.
+ */
+export async function useNodeRegexWorker(): Promise<() => Promise<void>> {
+  const { Worker } = (await import("node:worker_threads" as string)) as {
+    Worker: new (code: string, opts: { eval: true }) => NodeWorker;
+  };
+  const { setRegexWorker } = await import("./keywordHighlight");
+  const { regexWorkerMain } = await import("./regexWorker");
+  const workers: NodeWorker[] = [];
+  setRegexWorker(() => {
+    // esbuild may wrap functions in __name(): define it for the eval'd copy
+    const w = new Worker(
+      `const { parentPort } = require("node:worker_threads"); const __name = (f) => f; (${regexWorkerMain.toString()})(parentPort);`,
+      { eval: true },
+    );
+    workers.push(w);
+    const like = {
+      onmessage: null as ((e: { data: unknown }) => void) | null,
+      postMessage: (m: unknown) => w.postMessage(m),
+      terminate: () => void w.terminate(),
+    };
+    w.on("message", (data) => like.onmessage?.({ data }));
+    return like;
+  });
+  return async () => {
+    await Promise.all(workers.map((w) => w.terminate()));
+  };
+}
