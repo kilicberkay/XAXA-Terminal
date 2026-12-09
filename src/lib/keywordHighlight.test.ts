@@ -147,9 +147,20 @@ describe("highlightTerminal", () => {
     ]);
   });
 
+  it("a flood (a screen of new lines since the last scan) is not decorated until it settles; notify still works", async () => {
+    const { term, h, live, onNotify } = setup(20, 3);
+    await write(term, "error\r\n".repeat(5) + "ok");
+    h.scan();
+    expect(live()).toEqual([]);
+    expect(onNotify).toHaveBeenCalledOnce();
+    h.scan(); // the follow-up scan after the output settled
+    expect(live()).toHaveLength(3);
+  });
+
   it("only the viewport is decorated; rows that scroll out are disposed", async () => {
     const { term, h, live } = setup(20, 3);
     await write(term, "error 1\r\nline\r\nline\r\nline\r\nerror 2");
+    h.scan(); // a flood: skipped
     h.scan();
     expect(live()).toEqual([[4, 0, 5, "#ff0000"]]);
     term.scrollToTop();

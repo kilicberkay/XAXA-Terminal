@@ -25,6 +25,8 @@ export const MAX_SCAN_CHARS = 1000;
 const MAX_MATCHES = 50;
 /** Scanning stops for this frame after this many ms and continues in the next one */
 const FRAME_BUDGET_MS = 6;
+/** While a whole screen of lines arrives per frame, the screen is checked this often instead of every frame */
+const FLOOD_RETRY_MS = 150;
 
 export const DEFAULT_HIGHLIGHT_RULES: readonly HighlightRule[] = [
   {
@@ -226,6 +228,8 @@ export interface Highlighter {
  * Decorates rule matches in the visible rows only: the cost per frame depends on the terminal size, not on
  * the output rate, and decorations of rows that leave the viewport are disposed. Alternate-screen programs
  * (vim, less, htop) are not highlighted: xterm decorations only exist in the normal buffer.
+ * During a flood (a whole screen of new lines since the last scan, view at the bottom) nothing is decorated:
+ * the text is unreadable anyway and markers slow down xterm's scrolling. The screen is decorated once output settles.
  * onNotify runs for a notify rule matching in a line that changed through new output on the screen.
  * shortcut: lines that scroll past between two frames are not scanned for notifications during a flood;
  * scanning every written line would be needed for that.
@@ -234,9 +238,14 @@ export function highlightTerminal(term: Terminal, onNotify: (rule: CompiledRule)
   let rules: CompiledRule[] = [];
   let colors = FALLBACK;
   let lines: Scanned[] = [];
+  // Visible lines without matches are remembered by text, not with a marker: every marker costs a callback
+  // per line xterm trims from a full scrollback, which adds up during a flood
+  let clean = new Set<string>();
   let pending: (() => void) | null = null;
   /** Output was written since the last scan */
   let written = false;
+  /** Line feeds since the last scan */
+  let fed = 0;
 
   const drop = (l: Scanned) => {
     for (const d of l.decos) d.dispose();
@@ -245,6 +254,7 @@ export function highlightTerminal(term: Terminal, onNotify: (rule: CompiledRule)
   const clear = () => {
     lines.forEach(drop);
     lines = [];
+    clean = new Set();
   };
 
   // A hidden window does not run animation frames, but background notifications still need scanning
@@ -262,10 +272,14 @@ export function highlightTerminal(term: Terminal, onNotify: (rule: CompiledRule)
   function scan(): void {
     pending?.();
     pending = null;
-    const notify = written;
+    const notify = written && rules.some((r) => r.notify);
     written = false;
+    const flood = fed >= term.rows;
+    fed = 0;
     const buf = term.buffer.active;
     if (buf.type !== "normal" || !rules.length) return clear();
+    const decorate = !flood || buf.viewportY !== buf.baseY;
+    if (!decorate) clear();
     const bottom = buf.viewportY + term.rows - 1;
     // Start at the logical line the top row belongs to (a few rows back at most)
     let y = buf.viewportY;
@@ -279,6 +293,7 @@ export function highlightTerminal(term: Terminal, onNotify: (rule: CompiledRule)
       else drop(l);
       return keep;
     });
+    const nextClean = new Set<string>();
     const cell = buf.getNullCell();
     const cursorAbs = buf.baseY + buf.cursorY;
     const t0 = performance.now();
@@ -301,14 +316,20 @@ export function highlightTerminal(term: Terminal, onNotify: (rule: CompiledRule)
       if (!rows.length) break;
       text = text.trimEnd();
       const old = known.get(y);
-      if (old?.text !== text) {
+      let matches: Match[] = [];
+      if (!decorate) {
+        if (notify && !notified) matches = findMatches(text, rules);
+      } else if (!old && clean.has(text)) {
+        nextClean.add(text);
+      } else if (old?.text !== text) {
         if (old) {
           drop(old);
           lines.splice(lines.indexOf(old), 1);
         }
-        const entry: Scanned = { markers: [term.registerMarker(y - cursorAbs)], text, decos: [] };
-        lines.push(entry);
-        const matches = findMatches(text, rules);
+        matches = findMatches(text, rules);
+        if (!matches.length) nextClean.add(text);
+        const entry: Scanned = { markers: matches.length ? [term.registerMarker(y - cursorAbs)] : [], text, decos: [] };
+        if (matches.length) lines.push(entry);
         const maps: { from: number[]; to: number[] }[] = [];
         for (const m of matches) {
           rows.forEach((row, i) => {
@@ -328,16 +349,21 @@ export function highlightTerminal(term: Terminal, onNotify: (rule: CompiledRule)
             if (deco) entry.decos.push(deco);
           });
         }
-        // Only new output on the screen notifies, not scrollback revealed by scrolling or a rule change
-        if (notify && !notified && y >= buf.baseY) {
-          const hit = matches.find((m) => rules[m.rule].notify);
-          if (hit) {
-            notified = true;
-            onNotify(rules[hit.rule]);
-          }
+      }
+      // Only new output on the screen notifies, not scrollback revealed by scrolling or a rule change
+      if (notify && !notified && y >= buf.baseY) {
+        const hit = matches.find((m) => rules[m.rule].notify);
+        if (hit) {
+          notified = true;
+          onNotify(rules[hit.rule]);
         }
       }
       y += rows.length;
+    }
+    clean = nextClean;
+    if (!decorate && !pending) {
+      const id = setTimeout(scan, FLOOD_RETRY_MS);
+      pending = () => clearTimeout(id);
     }
   }
 
@@ -346,6 +372,7 @@ export function highlightTerminal(term: Terminal, onNotify: (rule: CompiledRule)
       written = true;
       schedule();
     }),
+    term.onLineFeed(() => fed++),
     term.onScroll(schedule),
     term.onResize(schedule),
     term.buffer.onBufferChange(() => {
