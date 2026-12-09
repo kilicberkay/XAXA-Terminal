@@ -883,13 +883,14 @@ pub fn parse_filezilla_xml(text: &str) -> ImportResult {
             let block = block.as_str();
             pos += end_rel + "</Server>".len();
 
-            // Protocol: 0 = FTP using explicit TLS if available (imported as FTPES: there is no "if available" mode;
-            // a server without TLS needs a switch to FTP), 1 = SFTP, 3 = Implicit FTPS, 4 = Explicit FTPS (FTPES), 6 = Plain FTP (3.10+)
+            // Protocol: 0 = FTP using explicit TLS if available, 1 = SFTP, 3 = Implicit FTPS, 4 = Explicit FTPS (FTPES),
+            // 6 = Plain FTP (3.10+). 0 is imported as FTP: there is no "if available" mode, and FileZilla itself falls
+            // back to plain FTP when the server refuses AUTH TLS, so FTPES would break sites that worked there.
             let (protocol, default_port) = match xml_tag_text(block, "Protocol").as_deref() {
                 Some("1") => (Protocol::Ssh, 22),
-                Some("6") => (Protocol::Ftp, 21),
+                Some("0") | Some("6") => (Protocol::Ftp, 21),
                 Some("3") => (Protocol::Ftps, 990),
-                Some("0") | Some("4") => (Protocol::Ftpes, 21),
+                Some("4") => (Protocol::Ftpes, 21),
                 other => {
                     skip(
                         &mut skipped,
@@ -1827,7 +1828,7 @@ mod tests {
                 auth: AuthMethod::Password,
                 key_path: None,
                 password: None,
-                protocol: Protocol::Ftpes,
+                protocol: Protocol::Ftp,
                 proxy_jump: None,
                 startup_command: None,
                 password_locked: false,
@@ -1923,7 +1924,7 @@ mod tests {
                 auth: AuthMethod::Password,
                 key_path: None,
                 password: None,
-                protocol: Protocol::Ftpes,
+                protocol: Protocol::Ftp,
                 proxy_jump: None,
                 startup_command: None,
                 password_locked: false,
@@ -1970,7 +1971,7 @@ mod tests {
         let recent = parse_filezilla_xml(recentservers).hosts;
         assert_eq!(recent.len(), 2);
         assert_eq!(recent[1].name, "quick.example.com");
-        assert_eq!(recent[1].protocol, Protocol::Ftpes);
+        assert_eq!(recent[1].protocol, Protocol::Ftp);
         assert_eq!(recent[1].port, 2121);
         assert_eq!(recent[1].password.as_deref(), Some("quickpw"));
 
