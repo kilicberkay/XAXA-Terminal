@@ -36,13 +36,16 @@ const TTYPE_IS: u8 = 0;
 const TTYPE_SEND: u8 = 1;
 const TERM_TYPE: &[u8] = b"xterm-256color";
 
-/// Escapes every `0xFF` (IAC) byte in user data as `0xFF 0xFF` per the Telnet wire protocol.
+/// Encodes user data for the NVT wire (RFC 854): every `0xFF` (IAC) byte becomes `0xFF 0xFF` and a CR not followed
+/// by LF becomes CR NUL (Enter sends a bare CR; servers may otherwise treat the next byte as part of the line end).
 fn escape_iac(data: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(data.len());
-    for &b in data {
+    for (i, &b) in data.iter().enumerate() {
         out.push(b);
         if b == IAC {
             out.push(IAC);
+        } else if b == b'\r' && data.get(i + 1) != Some(&b'\n') {
+            out.push(0);
         }
     }
     out
@@ -711,6 +714,13 @@ mod tests {
             escape_iac(&[0x41, 0xFF, 0x42, 0xFF]),
             vec![0x41, 0xFF, 0xFF, 0x42, 0xFF, 0xFF]
         );
+    }
+
+    #[test]
+    fn escape_iac_sends_bare_cr_as_cr_nul() {
+        assert_eq!(escape_iac(b"ls\r"), b"ls\r\0");
+        assert_eq!(escape_iac(b"a\rb\r\nc"), b"a\r\0b\r\nc");
+        assert_eq!(escape_iac("ı\r".as_bytes()), [0xC4, 0xB1, b'\r', 0]);
     }
 
     #[tokio::test]
