@@ -39,7 +39,8 @@
   import { WebLinksAddon } from "@xterm/addon-web-links";
   import { Unicode11Addon } from "@xterm/addon-unicode11";
   import { api, onSessionLogError, type FileEntry, type FolderPolicy } from "../lib/api";
-  import { notifyBell, notifyCommandDone } from "../lib/notify";
+  import { compileRules, highlightTerminal, paletteColors } from "../lib/keywordHighlight";
+  import { notifyBell, notifyCommandDone, notifyKeyword } from "../lib/notify";
   import { enqueue, transfers } from "../lib/transfers.svelte";
   import {
     app,
@@ -1064,6 +1065,22 @@
     term.options.macOptionIsMeta = macOptionIsMeta;
     term.options.theme = xtermTheme();
     if (app.activeId === tab.id) refit();
+  });
+
+  // Keyword highlighting exists only while it is on: no cost when off. Rule and theme changes redraw it.
+  $effect(() => {
+    const t = term;
+    if (!t || !settings.keywordHighlight) return;
+    const h = highlightTerminal(t, (rule) => {
+      if (document.hasFocus() && app.activeId === tab.id) return;
+      if (app.activeId !== tab.id) setTabBell(tab, true);
+      notifyKeyword(tab.id, tab.title, tr("highlight.notifyBody", { pattern: rule.pattern }));
+    });
+    $effect(() => {
+      void ui.dark;
+      h.setRules(compileRules(settings.highlightRules), paletteColors(xtermTheme()));
+    });
+    return () => h.dispose();
   });
 
   $effect(() => {
