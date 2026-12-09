@@ -21,6 +21,7 @@ mod term;
 mod totp;
 mod types;
 mod vault;
+mod x11;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::menu::{Menu, MenuItem, MenuItemKind};

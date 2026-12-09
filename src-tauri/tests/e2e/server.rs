@@ -59,6 +59,29 @@ pub struct Opts {
     pub window_size: Option<u32>,
     /// TCP_NODELAY on accepted sockets (russh default: off, Nagle on).
     pub nodelay: bool,
+    /// x11-req is accepted and answered with an X11 channel (otherwise refused).
+    pub x11: Option<X11Probe>,
+}
+
+/// On x11-req the server opens an `x11` channel like sshd does for a remote X client: it sends an X11 connection
+/// setup with the requested cookie (or a wrong one) and stores the first reply bytes (empty: the channel was refused or closed).
+#[derive(Clone, Default)]
+pub struct X11Probe {
+    pub wrong_cookie: bool,
+    pub reply: Arc<Mutex<Option<Vec<u8>>>>,
+}
+
+fn x11_setup(proto: &str, cookie: &[u8]) -> Vec<u8> {
+    let pad = |v: &mut Vec<u8>| v.resize(v.len().div_ceil(4) * 4, 0);
+    let mut v = vec![b'l', 0, 11, 0, 0, 0];
+    v.extend_from_slice(&u16::try_from(proto.len()).unwrap().to_le_bytes());
+    v.extend_from_slice(&u16::try_from(cookie.len()).unwrap().to_le_bytes());
+    v.extend_from_slice(&[0, 0]);
+    v.extend_from_slice(proto.as_bytes());
+    pad(&mut v);
+    v.extend_from_slice(cookie);
+    pad(&mut v);
+    v
 }
 
 /// Holds the SFTP server at a given point (a deterministic "midway" for cancel and disconnect tests).
@@ -354,6 +377,49 @@ impl server::Handler for Conn {
         };
         session.channel_success(channel)?;
         tokio::spawn(fake_shell(ch, self.sizes.clone()));
+        Ok(())
+    }
+
+    async fn x11_request(
+        &mut self,
+        channel: ChannelId,
+        _single_connection: bool,
+        proto: &str,
+        cookie: &str,
+        _screen: u32,
+        session: &mut Session,
+    ) -> Result<(), Self::Error> {
+        let Some(probe) = self.opts.x11.clone() else {
+            return session.channel_failure(channel);
+        };
+        session.channel_success(channel)?;
+        let mut cookie: Vec<u8> = (0..cookie.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&cookie[i..i + 2], 16).unwrap())
+            .collect();
+        if probe.wrong_cookie {
+            cookie[0] ^= 1;
+        }
+        let (handle, setup) = (session.handle(), x11_setup(proto, &cookie));
+        tokio::spawn(async move {
+            use tokio::io::{AsyncReadExt, AsyncWriteExt};
+            let mut reply = Vec::new();
+            if let Ok(ch) = handle.channel_open_x11("127.0.0.1", 40000).await {
+                let mut s = ch.into_stream();
+                let _ = s.write_all(&setup).await;
+                let mut buf = [0u8; 8];
+                let _ = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+                    while reply.len() < 8 {
+                        match s.read(&mut buf).await {
+                            Ok(n) if n > 0 => reply.extend_from_slice(&buf[..n]),
+                            _ => break,
+                        }
+                    }
+                })
+                .await;
+            }
+            *probe.reply.lock().unwrap() = Some(reply);
+        });
         Ok(())
     }
 

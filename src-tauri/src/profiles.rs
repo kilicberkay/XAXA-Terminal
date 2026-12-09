@@ -77,6 +77,12 @@ pub struct ProfileInput {
     /// SSH Agent Forwarding (-A): lets the remote server use the local SSH agent (off by default)
     #[serde(default)]
     pub forward_agent: bool,
+    /// X11 forwarding (-X): remote X11 apps open windows on the local X server (off by default)
+    #[serde(default)]
+    pub forward_x11: bool,
+    /// Trusted X11 forwarding (-Y): remote X11 apps get full access to the local display (off by default)
+    #[serde(default)]
+    pub forward_x11_trusted: bool,
     /// SSH keepalive interval (seconds): None = 30s default, Some(0) = off, Some(5..=3600)
     #[serde(default)]
     pub keepalive_secs: Option<u16>,
@@ -560,6 +566,8 @@ mod tests {
             startup_command: None,
             tunnels: Vec::new(),
             forward_agent: false,
+            forward_x11: false,
+            forward_x11_trusted: false,
             keepalive_secs: None,
             protocol: Protocol::Ssh,
             cert_path: None,
@@ -741,6 +749,8 @@ mod tests {
             "compression",
             "favorite",
             "forwardAgent",
+            "forwardX11",
+            "forwardX11Trusted",
             "ftpActive",
             "group",
             "hasSecret",
@@ -775,14 +785,19 @@ mod tests {
         );
         assert_eq!(p.jump_profile_id, None);
         assert!(!p.ftp_active);
+        // Old vaults without the X11 fields: forwarding stays off
+        assert!(!p.forward_x11 && !p.forward_x11_trusted);
 
         let mut extra = base.clone();
         extra["hasSecret"] = true.into();
         extra["jumpProfileId"] = "j".into();
         extra["ftpActive"] = true.into();
+        extra["forwardX11"] = true.into();
+        extra["forwardX11Trusted"] = true.into();
         let p: ProfileInput = serde_json::from_value(extra).unwrap();
         assert_eq!(p.jump_profile_id.as_deref(), Some("j"));
         assert!(p.ftp_active);
+        assert!(p.forward_x11 && p.forward_x11_trusted);
 
         let mut old = base.clone();
         old.as_object_mut().unwrap().remove("jumpProfileId");

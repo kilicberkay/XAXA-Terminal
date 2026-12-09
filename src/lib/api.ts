@@ -52,6 +52,10 @@ export interface Profile {
   tunnels?: ForwardSpec[];
   /** SSH Agent Forwarding (-A): use the local SSH agent on the remote server */
   forwardAgent?: boolean;
+  /** X11 forwarding (-X) */
+  forwardX11?: boolean;
+  /** Trusted X11 forwarding (-Y): remote apps get full access to the local display */
+  forwardX11Trusted?: boolean;
   /** SSH keepalive interval (seconds): null/undefined = 30s default, 0 = off, 5–3600 */
   keepaliveSecs?: number | null;
   /** Connection protocol (default: ssh) */
@@ -93,6 +97,12 @@ export interface ConnectRequest {
   jumpSecrets?: Record<string, string>;
   /** SSH Agent Forwarding (-A) */
   forwardAgent?: boolean;
+  /** X11 forwarding (-X) */
+  forwardX11?: boolean;
+  /** Trusted X11 forwarding (-Y) */
+  forwardX11Trusted?: boolean;
+  /** X server address from the settings (used when DISPLAY is not set) */
+  x11Display?: string;
   /** SSH keepalive interval (seconds) */
   keepaliveSecs?: number | null;
   /** SSH certificate path (-cert.pub) */
@@ -252,6 +262,13 @@ export const onTermExit = (cb: (e: TermExitEvent) => void): Promise<UnlistenFn> 
   listen<TermExitEvent>("term-exit", (e) => cb(e.payload));
 export const onSshClosed = (cb: (e: SshClosedEvent) => void): Promise<UnlistenFn> =>
   listen<SshClosedEvent>("ssh-closed", (e) => cb(e.payload));
+export interface SshWarningEvent {
+  connId: string;
+  /** Error key (translated with errorText) */
+  message: string;
+}
+export const onSshWarning = (cb: (e: SshWarningEvent) => void): Promise<UnlistenFn> =>
+  listen<SshWarningEvent>("ssh-warning", (e) => cb(e.payload));
 export const onFtpClosed = (cb: (e: FtpClosedEvent) => void): Promise<UnlistenFn> =>
   listen<FtpClosedEvent>("ftp-closed", (e) => cb(e.payload));
 export const onTransferProgress = (cb: (e: TransferProgressEvent) => void): Promise<UnlistenFn> =>
@@ -292,6 +309,10 @@ export interface SshConfigHost {
   proxyJump: string | null;
   /** LocalForward / RemoteForward / DynamicForward lines as saved tunnels */
   tunnels: ForwardSpec[];
+  /** ForwardX11 yes (only present when true) */
+  forwardX11?: boolean;
+  /** ForwardX11Trusted yes (only present when true) */
+  forwardX11Trusted?: boolean;
   /** Settings not imported, one reason per line */
   skipped: SshConfigSkip[];
 }
@@ -316,6 +337,10 @@ export interface ImportedHost {
   passwordLocked?: boolean;
   /** FileZilla: the site uses active FTP mode */
   ftpActive?: boolean;
+  /** PuTTY X11Forward (never trusted) */
+  forwardX11?: boolean;
+  /** ssh config ForwardX11Trusted */
+  forwardX11Trusted?: boolean;
 }
 
 /** Importer result: one reason per skipped session ("RDP", "VNC"…, or "invalidHost" / "unsupported") */

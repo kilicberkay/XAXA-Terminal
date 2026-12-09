@@ -1005,6 +1005,48 @@ async fn shell_open_reports_server_rejection() {
     assert!(result.is_err_and(|e| e.starts_with("err.term.shell|")));
 }
 
+/// X11 forwarding against the real X server of the test display (Xvfb in CI): the setup with our fake cookie reaches
+/// the X server with the real one (reply 1 = Success) in trusted and untrusted (xauth) mode; a wrong cookie is dropped.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
+async fn x11_forwarding_swaps_the_cookie_and_rejects_others() {
+    for (trusted, wrong_cookie) in [(true, false), (false, false), (true, true)] {
+        let probe = server::X11Probe {
+            wrong_cookie,
+            ..Default::default()
+        };
+        let b = in_process(Opts {
+            x11: Some(probe.clone()),
+            ..Opts::default()
+        })
+        .await;
+        let mut request = req(&b);
+        request["forwardX11"] = json!(true);
+        request["forwardX11Trusted"] = json!(trusted);
+        let c = connect_ok(&request).await;
+        ssh_open_shell(
+            app().clone(),
+            app().state(),
+            app().state(),
+            c.clone(),
+            80,
+            24,
+            Channel::new(|_| Ok(())),
+        )
+        .await
+        .unwrap();
+        wait_until("x11 reply", || probe.reply.lock().unwrap().is_some()).await;
+        let reply = probe.reply.lock().unwrap().take().unwrap();
+        disconnect(&c).await;
+        let case = format!("trusted {trusted}, wrong cookie {wrong_cookie}");
+        if wrong_cookie {
+            assert!(reply.is_empty(), "{case}: {reply:?}");
+        } else {
+            assert_eq!(reply.first(), Some(&1), "{case}: {reply:?}");
+        }
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
 async fn shell_open_write_read_exit() {

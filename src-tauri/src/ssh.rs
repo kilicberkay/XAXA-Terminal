@@ -26,7 +26,7 @@ use zeroize::{Zeroize, Zeroizing};
 use crate::profiles::{self, AuthMethod, Protocol, ProxyConfig, ProxyKind};
 use crate::term::{self, TermHandle, Terminals};
 use crate::types::CmdResult;
-use crate::{external_edit, forward, secrets, sftp, stats, vault};
+use crate::{external_edit, forward, secrets, sftp, stats, vault, x11};
 
 // In (e2e) tests, timeout/keepalive/2FA wait scenarios finish within seconds.
 #[cfg(not(test))]
@@ -105,6 +105,14 @@ pub struct ConnectRequest {
     jump_secrets: std::collections::HashMap<String, String>,
     #[serde(default)]
     forward_agent: bool,
+    /// X11 forwarding (-X), trusted (-Y) only together with it
+    #[serde(default)]
+    forward_x11: bool,
+    #[serde(default)]
+    forward_x11_trusted: bool,
+    /// X display from the app settings, used when DISPLAY is not set
+    #[serde(default)]
+    x11_display: Option<String>,
     #[serde(default)]
     keepalive_secs: Option<u16>,
     #[serde(default)]
@@ -194,6 +202,7 @@ struct Conn {
     /// Jump hosts from outermost to innermost (closed in reverse order).
     jumps: Vec<Arc<SshHandle>>,
     forward_agent: bool,
+    x11: Option<Arc<x11::X11>>,
 }
 
 impl Conn {
@@ -512,6 +521,8 @@ pub(crate) struct Client {
     known_hosts: KnownHosts,
     is_jump: bool,
     forward_agent: bool,
+    /// Set only on the target when X11 forwarding is on.
+    x11: Option<Arc<x11::X11>>,
     /// Concurrent connection limit for remote port forwarding (-R).
     remote_fwd_sem: Arc<tokio::sync::Semaphore>,
     /// Passed to ssh_connect if the key is rejected: (key, previous fingerprint if changed).
@@ -635,6 +646,35 @@ impl client::Handler for Client {
             reply.accept().await;
             let mut ch = channel.into_stream();
             let _ = tokio::io::copy_bidirectional(&mut agent, &mut ch).await;
+        });
+        Ok(())
+    }
+
+    async fn server_channel_open_x11(
+        &mut self,
+        channel: russh::Channel<Msg>,
+        _originator_address: &str,
+        _originator_port: u32,
+        reply: client::ChannelOpenHandle,
+        _session: &mut client::Session,
+    ) -> Result<(), Self::Error> {
+        // Security: X11 channels are rejected unless this connection asked for X11 forwarding (never on jump hosts).
+        let Some(x11) = self.x11.clone() else {
+            reply
+                .reject(russh::ChannelOpenFailure::AdministrativelyProhibited)
+                .await;
+            return Ok(());
+        };
+        let Ok(permit) = self.remote_fwd_sem.clone().try_acquire_owned() else {
+            reply
+                .reject(russh::ChannelOpenFailure::ResourceShortage)
+                .await;
+            return Ok(());
+        };
+        let (app, conn_id) = (self.app.clone(), self.conn_id.clone());
+        tokio::spawn(async move {
+            let _permit = permit;
+            x11.serve(app, conn_id, channel, reply).await;
         });
         Ok(())
     }
@@ -1303,6 +1343,7 @@ impl Hop {
         creds: Creds,
         via: Option<&SshHandle>,
         forward_agent: bool,
+        x11: Option<Arc<x11::X11>>,
         keepalive_secs: Option<u16>,
         compression: bool,
         asker: &mut Asker,
@@ -1316,6 +1357,7 @@ impl Hop {
             known_hosts: known_hosts.clone(),
             is_jump: self.label == HOP_JUMP,
             forward_agent: self.label != HOP_JUMP && forward_agent,
+            x11: x11.filter(|_| self.label != HOP_JUMP),
             remote_fwd_sem: Arc::new(tokio::sync::Semaphore::new(128)),
             rejected: rejected.clone(),
         };
@@ -1630,6 +1672,18 @@ async fn connect(
     let (creds, to_save) = target.creds(home.as_deref()).await?;
 
     let conn_id = uuid::Uuid::new_v4().to_string();
+    // A display problem does not block the login: the session opens without X11 and says why.
+    let x11 = if req.forward_x11 {
+        match x11::X11::new(req.forward_x11_trusted, req.x11_display.as_deref()) {
+            Ok(x) => Some(Arc::new(x)),
+            Err(e) => {
+                x11::warn_event(app, &conn_id, &e);
+                None
+            }
+        }
+    } else {
+        None
+    };
     let mut jump_handles: Vec<Arc<SshHandle>> = Vec::with_capacity(jumps.len());
     for (j, c) in jumps.iter().zip(jump_creds) {
         let via = jump_handles.last().map(Arc::as_ref);
@@ -1641,6 +1695,7 @@ async fn connect(
                 c,
                 via,
                 false,
+                None,
                 keepalive_secs,
                 compression,
                 asker,
@@ -1666,6 +1721,7 @@ async fn connect(
             creds,
             via_target,
             forward_agent,
+            x11.clone(),
             keepalive_secs,
             compression,
             asker,
@@ -1704,6 +1760,7 @@ async fn connect(
             target: handle,
             jumps: jump_handles,
             forward_agent,
+            x11,
         },
     );
     // If it dropped before or during registration, the disconnected callback may not have found the entry.
@@ -2368,12 +2425,12 @@ pub async fn ssh_open_shell(
     rows: u16,
     on_data: Channel,
 ) -> CmdResult<String> {
-    let (handle, forward_agent) = {
+    let (handle, forward_agent, x11) = {
         let map = state.conns.lock().unwrap();
         let c = map
             .get(&conn_id)
             .ok_or_else(|| "err.ssh.notFound".to_string())?;
-        (c.target.clone(), c.forward_agent)
+        (c.target.clone(), c.forward_agent, c.x11.clone())
     };
     // If the server does not answer (forever with keepalive off), the command must not hang.
     let deadline = tokio::time::Instant::now() + CONNECT_TIMEOUT;
@@ -2398,6 +2455,19 @@ pub async fn ssh_open_shell(
         wait_channel_reply(&mut channel, Some(&mut early))
             .await
             .map_err(|e| crate::err!("err.ssh.pty", error = e))?;
+        if let Some(x) = &x11 {
+            // Like `ssh -X`: a refusal (X11Forwarding no, no xauth on the server) is shown once; the shell still opens.
+            let ok = channel
+                .request_x11(true, false, x11::PROTO, x.fake_hex(), x.screen)
+                .await
+                .is_ok()
+                && wait_channel_reply(&mut channel, Some(&mut early))
+                    .await
+                    .is_ok();
+            if !ok {
+                x.warn(&app, &conn_id, "err.x11.refused".into());
+            }
+        }
         if forward_agent {
             // Optional agent forwarding does not delay opening the shell.
             let _ = channel.agent_forward(false).await;
