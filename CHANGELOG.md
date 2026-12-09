@@ -4,7 +4,7 @@ All notable changes to XAXA Terminal are documented in this file.
 
 ## [Unreleased]
 
-- **Keyword highlighting** (Settings › Terminal, off by default): rules (plain text or regex, match case, a color from the terminal palette) color matching words in terminal output, with defaults for errors, warnings and success. Rules can be reordered (higher wins on overlap), invalid regexes are shown inline, and a preview line shows the result. A rule can also send a desktop notification when new output matches in a background tab (at most once per 30 s per tab). Output, copy, session logs and recordings are unchanged; full-screen programs (vim, less, htop) are not highlighted.
+- **Keyword highlighting** (Settings › Terminal or the command palette, off by default): rules (comma-separated words with a whole-word option, or a regex; match case; a color from the terminal palette) color matching words in terminal output, with defaults for errors, warnings and success. Rules can be reordered (higher wins on overlap), errors are shown inline, and a preview line shows the result. Regexes run in a background worker: one that takes too long is turned off instead of freezing the terminal. A rule can also send a desktop notification when new output matches in a background tab (at most once per 30 s per tab). Output, copy, session logs and recordings are unchanged; full-screen programs (vim, less, htop) and text the program already colored are not recolored.
 
 ## [0.9.10]
 
