@@ -93,9 +93,10 @@
           <!-- Brand opening motion: chevrons slide in, the cursor blinks twice in the channel, then the static mark -->
           <svg class="brand-mark size-12" viewBox="0 0 1024 1024" role="img" aria-label="XAXA Terminal">
             <rect width="1024" height="1024" rx="229.07" fill="#0E0E12" />
-            <path class="l" fill="#FFFFFF" d="M204.8 204.8 L361.35 204.8 L487.42 461.89 L487.42 562.11 L361.35 819.2 L204.8 819.2 L355.45 512 Z" />
-            <path class="r" fill="#F74A87" d="M819.2 204.8 L662.65 204.8 L536.58 461.89 L536.58 562.11 L662.65 819.2 L819.2 819.2 L668.55 512 Z" />
-            <rect class="c" x="499" y="430" width="26" height="164" fill="#F74A87" />
+            <rect x="7.17" y="7.17" width="1009.66" height="1009.66" rx="221.9" fill="none" stroke="#2A2A31" stroke-width="14.34" />
+            <path class="l" fill="#FFFFFF" d="M204.8 204.8 L345.57 204.8 L484.35 456.32 L484.35 567.68 L345.57 819.2 L204.8 819.2 L374.3 512 Z" />
+            <path class="r" fill="#F74A87" d="M819.2 204.8 L678.43 204.8 L539.65 456.32 L539.65 567.68 L678.43 819.2 L819.2 819.2 L649.7 512 Z" />
+            <rect class="c" x="503.4" y="454.86" width="17.2" height="114.28" fill="#FF6FA1" />
           </svg>
           <div>
             <h1 id="lock-title" class="mt-0.5 text-lg font-semibold tracking-tight text-fg-strong">
