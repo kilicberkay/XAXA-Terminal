@@ -116,5 +116,8 @@
   "profile.totpCleared": "Секрет TOTP удалён",
   "profile.totpRemaining": "осталось {seconds} с",
   "profile.copyTotp": "Копировать код",
-  "profile.totpCopied": "Код скопирован"
+  "profile.totpCopied": "Код скопирован",
+  "profile.forwardX11": "Пробросить X11 (-X)",
+  "profile.forwardX11Trusted": "Доверенный проброс X11 (-Y)",
+  "profile.forwardX11TrustedHelp": "Доверенный режим даёт удалённым X11-приложениям полный доступ к вашему дисплею, включая другие окна и ввод с клавиатуры. Используйте его только с серверами, которым вы доверяете."
 }

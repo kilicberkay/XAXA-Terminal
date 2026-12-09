@@ -216,5 +216,9 @@
   "err.sftp.quota": "Se superó su cuota de disco en el servidor: {reply}",
   "err.sftp.readOnly": "El sistema de archivos del servidor es de solo lectura: {reply}",
   "err.fs.diskFull": "El disco local está lleno: {error}",
-  "err.fs.locked": "Otro programa está usando el archivo: {error}"
+  "err.fs.locked": "Otro programa está usando el archivo: {error}",
+  "err.x11.noServer": "Reenvío X11: no hay ningún servidor X accesible en {display}. Inicie un servidor X (Windows: VcXsrv, X410 o Xming; macOS: XQuartz) o defina la pantalla X en Ajustes.",
+  "err.x11.noCookie": "Reenvío X11: no se encontró ninguna cookie de xauth para {display}; se conecta al servidor X sin autenticación.",
+  "err.x11.untrusted": "Reenvío X11: no se pudo crear una cookie X11 no fiable con xauth ({error}). Instale xauth o active el reenvío X11 de confianza (-Y) para este perfil.",
+  "err.x11.refused": "Reenvío X11: el servidor rechazó la solicitud (puede que X11Forwarding esté desactivado en su sshd_config, o que falte xauth en el servidor)."
 }

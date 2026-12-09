@@ -129,5 +129,7 @@
   "settings.shortcutPrevTab": "Vorheriger Tab",
   "settings.shortcutFontBigger": "Schrift vergrößern",
   "settings.shortcutFontSmaller": "Schrift verkleinern",
-  "settings.shortcutFontReset": "Schriftgröße zurücksetzen"
+  "settings.shortcutFontReset": "Schriftgröße zurücksetzen",
+  "settings.x11Display": "X-Display",
+  "settings.x11DisplayHelp": "X-Server-Adresse für die X11-Weiterleitung, wenn die Umgebungsvariable DISPLAY nicht gesetzt ist (z. B. VcXsrv, X410 oder Xming unter Windows). Standard: 127.0.0.1:0.0."
 }

@@ -129,5 +129,7 @@
   "settings.shortcutPrevTab": "Aba anterior",
   "settings.shortcutFontBigger": "Aumentar fonte",
   "settings.shortcutFontSmaller": "Diminuir fonte",
-  "settings.shortcutFontReset": "Redefinir tamanho da fonte"
+  "settings.shortcutFontReset": "Redefinir tamanho da fonte",
+  "settings.x11Display": "Display X",
+  "settings.x11DisplayHelp": "Endereço do servidor X usado no encaminhamento X11 quando a variável de ambiente DISPLAY não está definida (por exemplo, VcXsrv, X410 ou Xming no Windows). Padrão: 127.0.0.1:0.0."
 }

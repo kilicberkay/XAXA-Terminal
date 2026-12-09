@@ -216,5 +216,9 @@
   "err.sftp.quota": "Sunucudaki disk kotan aşıldı: {reply}",
   "err.sftp.readOnly": "Sunucunun dosya sistemi salt okunur: {reply}",
   "err.fs.diskFull": "Yerel disk dolu: {error}",
-  "err.fs.locked": "Dosya başka bir program tarafından kullanılıyor: {error}"
+  "err.fs.locked": "Dosya başka bir program tarafından kullanılıyor: {error}",
+  "err.x11.noServer": "X11 yönlendirme: {display} adresinde erişilebilir bir X sunucusu yok. Bir X sunucusu başlatın (Windows: VcXsrv, X410 veya Xming; macOS: XQuartz) ya da Ayarlar'dan X ekranını belirleyin.",
+  "err.x11.noCookie": "X11 yönlendirme: {display} için xauth çerezi bulunamadı; X sunucusuna kimlik doğrulaması olmadan bağlanılıyor.",
+  "err.x11.untrusted": "X11 yönlendirme: xauth ile güvenilmeyen X11 çerezi oluşturulamadı ({error}). xauth'u kurun veya bu profil için güvenilen X11 yönlendirmeyi (-Y) etkinleştirin.",
+  "err.x11.refused": "X11 yönlendirme: sunucu isteği reddetti (sshd_config içinde X11Forwarding kapalı olabilir veya sunucuda xauth eksik)."
 }

@@ -228,6 +228,8 @@ describe("ProfileDialog — new session", () => {
           favorite: false,
           startupCommand: null,
           forwardAgent: false,
+          forwardX11: false,
+          forwardX11Trusted: false,
           keepaliveSecs: null,
           compression: false,
           ftpActive: false,
@@ -270,11 +272,30 @@ describe("ProfileDialog — new session", () => {
       favorite: false,
       startupCommand: null,
       forwardAgent: false,
+      forwardX11: false,
+      forwardX11Trusted: false,
       keepaliveSecs: null,
       compression: false,
       ftpActive: false,
       tunnels: [],
     });
+  });
+
+  it("X11: the trusted option only shows when X11 is on; both are saved, and trusted is dropped when X11 is off", async () => {
+    render(ProfileDialog, { profile: null, onclose: vi.fn() });
+    await fillValid();
+    expect(screen.queryByLabelText("Trusted X11 forwarding (-Y)")).toBeNull();
+    await fireEvent.click(field("Forward X11 (-X)"));
+    await fireEvent.click(field("Trusted X11 forwarding (-Y)"));
+    await submit();
+    expect(api.argsOf("profile_save")[0].profile).toMatchObject({ forwardX11: true, forwardX11Trusted: true });
+
+    clearMocks();
+    api = mockApi({ profile_save: () => savedProfile, profiles_list: () => [savedProfile] });
+    render(ProfileDialog, { profile: prof({ id: "x1", forwardX11: true, forwardX11Trusted: true }), onclose: vi.fn() });
+    await fireEvent.click(screen.getAllByLabelText("Forward X11 (-X)").at(-1)!);
+    await submit();
+    expect(api.argsOf("profile_save")[0].profile).toMatchObject({ forwardX11: false, forwardX11Trusted: false });
   });
 
   it("keyPath is sent as null after switching away from the key method", async () => {
@@ -602,6 +623,8 @@ describe("ProfileDialog — editing", () => {
           favorite: false,
           startupCommand: null,
           forwardAgent: false,
+          forwardX11: false,
+          forwardX11Trusted: false,
           keepaliveSecs: null,
           compression: false,
           ftpActive: false,

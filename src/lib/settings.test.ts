@@ -42,6 +42,7 @@ const DEFAULTS = {
   confirmTransfer: true,
   rightClickPaste: false,
   fontFamily: "",
+  x11Display: "",
   terminalScheme: "default",
   confirmMultilinePaste: true,
   osc52Clipboard: "off",
@@ -105,6 +106,7 @@ describe("loading", () => {
       confirmTransfer: false,
       rightClickPaste: true,
       fontFamily: "JetBrainsMono Nerd Font",
+      x11Display: "192.0.2.10:0.0",
       terminalScheme: "dracula",
       confirmMultilinePaste: false,
       osc52Clipboard: "write",
@@ -202,6 +204,12 @@ describe("helpers", () => {
     expect(clamp(Infinity, 1, 10, 3)).toBe(3);
     expect(clamp("5", 1, 10, 3)).toBe(3);
     expect(clamp(undefined, 1, 10, 3)).toBe(3);
+  });
+
+  it("x11Display: trimmed, limited to 255 characters, non-strings become empty", async () => {
+    expect((await load({ x11Display: "  192.0.2.10:0.0 " })).settings.x11Display).toBe("192.0.2.10:0.0");
+    expect((await load({ x11Display: "a".repeat(300) })).settings.x11Display).toHaveLength(255);
+    expect((await load({ x11Display: 5 })).settings.x11Display).toBe("");
   });
 
   it("cleanEditor: trims, limits, empties non-strings", async () => {

@@ -216,5 +216,9 @@
   "err.sftp.quota": "Kuota disk Anda di server terlampaui: {reply}",
   "err.sftp.readOnly": "Sistem berkas server hanya-baca: {reply}",
   "err.fs.diskFull": "Disk lokal penuh: {error}",
-  "err.fs.locked": "Berkas sedang digunakan oleh program lain: {error}"
+  "err.fs.locked": "Berkas sedang digunakan oleh program lain: {error}",
+  "err.x11.noServer": "Penerusan X11: tidak ada server X yang dapat dijangkau di {display}. Jalankan server X (Windows: VcXsrv, X410 atau Xming; macOS: XQuartz) atau atur tampilan X di Pengaturan.",
+  "err.x11.noCookie": "Penerusan X11: cookie xauth untuk {display} tidak ditemukan; terhubung ke server X tanpa autentikasi.",
+  "err.x11.untrusted": "Penerusan X11: tidak dapat membuat cookie X11 tidak tepercaya dengan xauth ({error}). Instal xauth, atau aktifkan penerusan X11 tepercaya (-Y) untuk profil ini.",
+  "err.x11.refused": "Penerusan X11: server menolak permintaan (X11Forwarding mungkin dinonaktifkan di sshd_config-nya, atau xauth tidak ada di server)."
 }

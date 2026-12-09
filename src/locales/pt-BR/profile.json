@@ -116,5 +116,8 @@
   "profile.totpCleared": "Segredo TOTP excluído",
   "profile.totpRemaining": "restam {seconds} s",
   "profile.copyTotp": "Copiar código",
-  "profile.totpCopied": "Código copiado"
+  "profile.totpCopied": "Código copiado",
+  "profile.forwardX11": "Encaminhar X11 (-X)",
+  "profile.forwardX11Trusted": "Encaminhamento X11 confiável (-Y)",
+  "profile.forwardX11TrustedHelp": "O modo confiável dá a aplicativos X11 remotos acesso total à sua tela, incluindo outras janelas e a entrada do teclado. Use-o apenas com servidores em que você confia."
 }

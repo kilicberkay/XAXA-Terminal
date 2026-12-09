@@ -129,5 +129,7 @@
   "settings.shortcutPrevTab": "Pestaña anterior",
   "settings.shortcutFontBigger": "Aumentar tamaño de fuente",
   "settings.shortcutFontSmaller": "Reducir tamaño de fuente",
-  "settings.shortcutFontReset": "Restablecer tamaño de fuente"
+  "settings.shortcutFontReset": "Restablecer tamaño de fuente",
+  "settings.x11Display": "Pantalla X",
+  "settings.x11DisplayHelp": "Dirección del servidor X usada para el reenvío X11 cuando la variable de entorno DISPLAY no está definida (p. ej., VcXsrv, X410 o Xming en Windows). Predeterminado: 127.0.0.1:0.0."
 }

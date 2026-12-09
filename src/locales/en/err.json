@@ -216,5 +216,9 @@
   "err.sftp.quota": "Your disk quota on the server is exceeded: {reply}",
   "err.sftp.readOnly": "The server's file system is read-only: {reply}",
   "err.fs.diskFull": "The local disk is full: {error}",
-  "err.fs.locked": "The file is in use by another program: {error}"
+  "err.fs.locked": "The file is in use by another program: {error}",
+  "err.x11.noServer": "X11 forwarding: no X server is reachable at {display}. Start an X server (Windows: VcXsrv, X410 or Xming; macOS: XQuartz) or set the X display in Settings.",
+  "err.x11.noCookie": "X11 forwarding: no xauth cookie found for {display}; connecting to the X server without authentication.",
+  "err.x11.untrusted": "X11 forwarding: could not create an untrusted X11 cookie with xauth ({error}). Install xauth, or enable trusted X11 forwarding (-Y) for this profile.",
+  "err.x11.refused": "X11 forwarding: the server refused the request (X11Forwarding may be disabled in its sshd_config, or xauth is missing on the server)."
 }

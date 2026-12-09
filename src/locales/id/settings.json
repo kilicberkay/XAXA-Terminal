@@ -129,5 +129,7 @@
   "settings.shortcutPrevTab": "Tab sebelumnya",
   "settings.shortcutFontBigger": "Perbesar ukuran font",
   "settings.shortcutFontSmaller": "Perkecil ukuran font",
-  "settings.shortcutFontReset": "Atur ulang ukuran font"
+  "settings.shortcutFontReset": "Atur ulang ukuran font",
+  "settings.x11Display": "Tampilan X",
+  "settings.x11DisplayHelp": "Alamat server X yang dipakai untuk penerusan X11 saat variabel lingkungan DISPLAY tidak diatur (mis. VcXsrv, X410 atau Xming di Windows). Default: 127.0.0.1:0.0."
 }

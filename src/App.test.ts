@@ -39,7 +39,7 @@ const unlisten = vi.hoisted(() => ({ count: 0 }));
 vi.mock("./lib/api", async (orig) => {
   const m = await orig<typeof import("./lib/api")>();
   const on = () => vi.fn(async () => () => void unlisten.count++);
-  return { ...m, onTermExit: on(), onSshClosed: on(), onFtpClosed: on(), onVaultLocked: on() };
+  return { ...m, onTermExit: on(), onSshClosed: on(), onSshWarning: on(), onFtpClosed: on(), onVaultLocked: on() };
 });
 
 import * as apiMod from "./lib/api";
@@ -87,11 +87,12 @@ describe("App", () => {
     expect(appMod.loadShells).toHaveBeenCalledOnce();
     expect(apiMod.onTermExit).toHaveBeenCalledWith(appMod.handleTermExit);
     expect(apiMod.onSshClosed).toHaveBeenCalledWith(appMod.handleSshClosed);
+    expect(apiMod.onSshWarning).toHaveBeenCalledWith(appMod.handleSshWarning);
     expect(apiMod.onFtpClosed).toHaveBeenCalledWith(appMod.handleFtpClosed);
     expect(apiMod.onVaultLocked).toHaveBeenCalledWith(appMod.vaultLocked);
     unlisten.count = 0;
     unmount();
-    expect(unlisten.count).toBe(4);
+    expect(unlisten.count).toBe(5);
   });
 
   it("if the component unmounts before listeners are set up, late-resolving listeners are cleaned up at once", async () => {
@@ -114,7 +115,7 @@ describe("App", () => {
     await flush();
     unlisten.count = 0;
     unmount();
-    expect(unlisten.count).toBe(3);
+    expect(unlisten.count).toBe(4);
     errSpy.mockRestore();
   });
 

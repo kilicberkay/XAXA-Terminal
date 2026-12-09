@@ -116,5 +116,8 @@
   "profile.totpCleared": "TOTP secret deleted",
   "profile.totpRemaining": "{seconds} s left",
   "profile.copyTotp": "Copy code",
-  "profile.totpCopied": "Code copied"
+  "profile.totpCopied": "Code copied",
+  "profile.forwardX11": "Forward X11 (-X)",
+  "profile.forwardX11Trusted": "Trusted X11 forwarding (-Y)",
+  "profile.forwardX11TrustedHelp": "Trusted mode gives remote X11 apps full access to your display, including other windows and keyboard input. Use it only with servers you trust."
 }

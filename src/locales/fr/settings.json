@@ -129,5 +129,7 @@
   "settings.shortcutPrevTab": "Onglet précédent",
   "settings.shortcutFontBigger": "Agrandir la police",
   "settings.shortcutFontSmaller": "Réduire la police",
-  "settings.shortcutFontReset": "Réinitialiser la taille de police"
+  "settings.shortcutFontReset": "Réinitialiser la taille de police",
+  "settings.x11Display": "Affichage X",
+  "settings.x11DisplayHelp": "Adresse du serveur X utilisée pour la redirection X11 lorsque la variable d'environnement DISPLAY n'est pas définie (p. ex. VcXsrv, X410 ou Xming sous Windows). Par défaut : 127.0.0.1:0.0."
 }

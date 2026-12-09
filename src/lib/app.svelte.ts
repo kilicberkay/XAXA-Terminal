@@ -23,6 +23,7 @@ import {
   type ShellInfo,
   type Snippet,
   type SshClosedEvent,
+  type SshWarningEvent,
   type TermExitEvent,
 } from "./api";
 import { cdLine, OSC7_HOOK, unsafeForTerminal } from "./shell";
@@ -554,6 +555,9 @@ const profileReq = (p: Profile): ConnectRequest => ({
   saveSecret: false,
   jumpProfileId: p.jumpProfileId,
   ...(p.forwardAgent ? { forwardAgent: true } : {}),
+  ...(p.forwardX11 ? { forwardX11: true } : {}),
+  ...(p.forwardX11 && p.forwardX11Trusted ? { forwardX11Trusted: true } : {}),
+  ...(p.forwardX11 && settings.x11Display ? { x11Display: settings.x11Display } : {}),
   ...(p.keepaliveSecs != null ? { keepaliveSecs: p.keepaliveSecs } : {}),
   ...(p.compression ? { compression: true } : {}),
   ...(p.certPath ? { certPath: p.certPath } : {}),
@@ -1601,6 +1605,11 @@ async function autoReconnectPaneConn(oldConnId: string, profileId: string): Prom
   } finally {
     paneReconnecting.delete(oldConnId);
   }
+}
+
+export function handleSshWarning(e: SshWarningEvent): void {
+  const label = app.connections[e.connId]?.label;
+  toast(label ? `${label}: ${errorText(e.message)}` : errorText(e.message), "error");
 }
 
 export function handleSshClosed(e: SshClosedEvent): void {

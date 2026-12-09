@@ -129,5 +129,7 @@
   "settings.shortcutPrevTab": "Предыдущая вкладка",
   "settings.shortcutFontBigger": "Увеличить шрифт",
   "settings.shortcutFontSmaller": "Уменьшить шрифт",
-  "settings.shortcutFontReset": "Сбросить размер шрифта"
+  "settings.shortcutFontReset": "Сбросить размер шрифта",
+  "settings.x11Display": "Дисплей X",
+  "settings.x11DisplayHelp": "Адрес X-сервера для проброса X11, если переменная окружения DISPLAY не задана (например, VcXsrv, X410 или Xming в Windows). По умолчанию: 127.0.0.1:0.0."
 }

@@ -116,5 +116,8 @@
   "profile.totpCleared": "TOTP-Geheimnis gelöscht",
   "profile.totpRemaining": "noch {seconds} s",
   "profile.copyTotp": "Code kopieren",
-  "profile.totpCopied": "Code kopiert"
+  "profile.totpCopied": "Code kopiert",
+  "profile.forwardX11": "X11 weiterleiten (-X)",
+  "profile.forwardX11Trusted": "Vertrauenswürdige X11-Weiterleitung (-Y)",
+  "profile.forwardX11TrustedHelp": "Der vertrauenswürdige Modus gewährt Remote-X11-Anwendungen vollen Zugriff auf Ihre Anzeige, einschließlich anderer Fenster und Tastatureingaben. Verwenden Sie ihn nur mit Servern, denen Sie vertrauen."
 }

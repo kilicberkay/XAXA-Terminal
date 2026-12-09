@@ -116,5 +116,8 @@
   "profile.totpCleared": "تم حذف سر TOTP",
   "profile.totpRemaining": "متبقٍ {seconds} ث",
   "profile.copyTotp": "نسخ الرمز",
-  "profile.totpCopied": "تم نسخ الرمز"
+  "profile.totpCopied": "تم نسخ الرمز",
+  "profile.forwardX11": "تمرير X11 (-X)",
+  "profile.forwardX11Trusted": "تمرير X11 الموثوق (-Y)",
+  "profile.forwardX11TrustedHelp": "يمنح الوضع الموثوق تطبيقات X11 البعيدة وصولاً كاملاً إلى شاشتك، بما في ذلك النوافذ الأخرى وإدخال لوحة المفاتيح. استخدمه فقط مع الخوادم التي تثق بها."
 }

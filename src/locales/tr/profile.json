@@ -116,5 +116,8 @@
   "profile.totpCleared": "TOTP sırrı silindi",
   "profile.totpRemaining": "{seconds} sn kaldı",
   "profile.copyTotp": "Kodu kopyala",
-  "profile.totpCopied": "Kod kopyalandı"
+  "profile.totpCopied": "Kod kopyalandı",
+  "profile.forwardX11": "X11 yönlendirme (-X)",
+  "profile.forwardX11Trusted": "Güvenilen X11 yönlendirme (-Y)",
+  "profile.forwardX11TrustedHelp": "Güvenilen mod, uzak X11 uygulamalarına diğer pencereler ve klavye girdisi dahil ekranınıza tam erişim verir. Yalnızca güvendiğiniz sunucularda kullanın."
 }

@@ -100,6 +100,31 @@ describe("connected", () => {
     expect(a.io.of("ftp_connect").at(-1)!.req).toMatchObject({ ftpActive: true });
   });
 
+  it("an SSH profile sends X11 fields only when enabled (x11Display and trusted need X11 on)", async () => {
+    a.settings.x11Display = "192.0.2.10:0.0";
+    script([connected, connected, connected]);
+    await a.openProfile({ ...jump, forwardX11Trusted: true });
+    await a.openProfile({ ...jump, forwardX11: true });
+    await a.openProfile({ ...jump, forwardX11: true, forwardX11Trusted: true });
+    const [off, on, trusted] = reqs();
+    for (const k of ["forwardX11", "forwardX11Trusted", "x11Display"]) expect(off).not.toHaveProperty(k);
+    expect(on).toMatchObject({ forwardX11: true, x11Display: "192.0.2.10:0.0" });
+    expect(on).not.toHaveProperty("forwardX11Trusted");
+    expect(trusted).toMatchObject({ forwardX11: true, forwardX11Trusted: true });
+    a.settings.x11Display = "";
+  });
+
+  it("ssh-warning shows the translated message with the connection label as an error toast", async () => {
+    script([connected]);
+    await a.openProfile(jump);
+    a.handleSshWarning({ connId: "c1", message: "err.x11.refused" });
+    a.handleSshWarning({ connId: "gone", message: "err.x11.refused" });
+    const [labeled, bare] = a.toasts.slice(-2);
+    expect(labeled).toMatchObject({ kind: "error" });
+    expect(labeled!.message).toMatch(/^.+: X11 forwarding: the server refused/);
+    expect(bare!.message).toMatch(/^X11 forwarding: the server refused/);
+  });
+
   it("a server without TLS gets the protocol hint, not the certificate prompt", async () => {
     a.io.handlers.ftp_connect = () => Promise.reject("err.ftp.tlsUnsupported");
     await a.openProfile({ ...jump, protocol: "ftpes", port: 21 });

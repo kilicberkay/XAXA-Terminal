@@ -216,5 +216,9 @@
   "err.sftp.quota": "تجاوزت حصة القرص الخاصة بك على الخادم: {reply}",
   "err.sftp.readOnly": "نظام ملفات الخادم للقراءة فقط: {reply}",
   "err.fs.diskFull": "القرص المحلي ممتلئ: {error}",
-  "err.fs.locked": "الملف قيد الاستخدام من برنامج آخر: {error}"
+  "err.fs.locked": "الملف قيد الاستخدام من برنامج آخر: {error}",
+  "err.x11.noServer": "تمرير X11: لا يوجد خادم X يمكن الوصول إليه على {display}. شغّل خادم X (Windows: VcXsrv أو X410 أو Xming؛ macOS: XQuartz) أو حدّد شاشة X في الإعدادات.",
+  "err.x11.noCookie": "تمرير X11: لم يُعثر على ملف تعريف xauth لـ {display}؛ يجري الاتصال بخادم X دون مصادقة.",
+  "err.x11.untrusted": "تمرير X11: تعذّر إنشاء ملف تعريف X11 غير موثوق باستخدام xauth ({error}). ثبّت xauth أو فعّل تمرير X11 الموثوق (-Y) لهذا الملف الشخصي.",
+  "err.x11.refused": "تمرير X11: رفض الخادم الطلب (قد يكون X11Forwarding معطّلًا في sshd_config الخاص به، أو أن xauth غير موجود على الخادم)."
 }

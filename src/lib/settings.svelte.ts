@@ -174,6 +174,8 @@ export interface Settings {
   rightClickPaste: boolean;
   /** Custom terminal font family (default Geist Mono if empty) */
   fontFamily: string;
+  /** X server address for X11 forwarding when DISPLAY is not set; empty = 127.0.0.1:0.0 */
+  x11Display: string;
   /** Terminal color scheme */
   terminalScheme: TerminalScheme;
   /** Ask for confirmation when pasting multi-line text */
@@ -230,6 +232,7 @@ const DEFAULTS: Settings = {
   confirmTransfer: true,
   rightClickPaste: false,
   fontFamily: "",
+  x11Display: "",
   terminalScheme: "default",
   confirmMultilinePaste: true,
   osc52Clipboard: "off",
@@ -295,6 +298,7 @@ function load(): Settings {
     confirmTransfer: typeof raw.confirmTransfer === "boolean" ? raw.confirmTransfer : DEFAULTS.confirmTransfer,
     rightClickPaste: raw.rightClickPaste === true,
     fontFamily: typeof raw.fontFamily === "string" ? raw.fontFamily.trim().slice(0, 120) : "",
+    x11Display: typeof raw.x11Display === "string" ? raw.x11Display.trim().slice(0, 255) : "",
     terminalScheme: TERMINAL_SCHEMES.includes(raw.terminalScheme as TerminalScheme)
       ? (raw.terminalScheme as TerminalScheme)
       : "default",
