@@ -131,7 +131,7 @@
   "settings.shortcutFontSmaller": "Decrease font size",
   "settings.shortcutFontReset": "Reset font size",
   "settings.sessionLogs": "Automatic session logs",
-  "settings.sessionLogsHelp": "Used by profiles with “Log sessions automatically”. Each session gets a new file named after the profile and the start time. Logs may contain sensitive output and are stored unencrypted.",
+  "settings.sessionLogsHelp": "Used by sessions with “Log sessions automatically” turned on. Each connection gets a new file named after the session and the start time. Logs may contain sensitive output and are stored unencrypted.",
   "settings.logFolder": "Log folder",
   "settings.logFolderDefault": "Default: logs/sessions in the app data folder",
   "settings.pickLogFolder": "Choose log folder",

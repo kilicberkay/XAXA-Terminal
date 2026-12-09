@@ -489,6 +489,10 @@ export const api = {
   sessionLogStart: (termId: string, path: string, plain: boolean) =>
     invoke<void>("session_log_start", { termId, path, plain }),
   sessionLogStop: (termId: string) => invoke<void>("session_log_stop", { termId }),
+  /** File of the terminal's active recording; null if it is not (or no longer) recording */
+  sessionLogPath: (termId: string) => invoke<string | null>("session_log_path", { termId }),
+  /** Folder of automatic session logs when none is set */
+  sessionLogDefaultDir: () => invoke<string>("session_log_default_dir"),
 
   // Local file system (dual-pane file manager)
   fsHome: () => invoke<string>("fs_home"),

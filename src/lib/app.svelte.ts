@@ -50,6 +50,8 @@ export interface Pane {
   cwd: string | null;
   /** Whether output is being recorded to a file */
   logging: boolean;
+  /** The recording's file (shown in the badge tooltip) */
+  logPath?: string | null;
   /** When incremented, the pane's search bar opens/focuses */
   searchSeq: number;
   /** The pane's own source; otherwise the tab's source (tab shell, tab connection, serial port) */
@@ -1061,7 +1063,7 @@ const earlyTermExits = new Map<string, number | null>();
 /** autoLogging: the backend already records this shell (the profile's "Log sessions automatically") */
 export const setPaneTerm = (pane: Pane, termId: string, autoLogging = false): void => {
   pane.termId = termId;
-  if (autoLogging) pane.logging = true;
+  if (autoLogging) Object.assign(pane, { logging: true, logPath: null });
   if (earlyTermExits.has(termId)) {
     const code = earlyTermExits.get(termId) ?? null;
     earlyTermExits.delete(termId);
@@ -1791,6 +1793,16 @@ function logFileName(title: string): string {
   return `${title.replace(/[\\/:*?"<>|\s]+/g, "_")}-${stamp}.log`;
 }
 
+/**
+ * The automatic recording's file once the shell is open; null means it already ended (e.g. a write error
+ * reported before the pane knew its terminal id), so the badge goes away.
+ */
+export function setPaneLogPath(pane: Pane, termId: string, path: string | null): void {
+  if (pane.termId !== termId || !pane.logging) return; // another shell, or the user stopped it meanwhile
+  if (path) pane.logPath = path;
+  else pane.logging = false;
+}
+
 /** plain: ANSI color/control sequences are stripped */
 export async function startSessionLog(tab: Tab, pane: Pane, plain: boolean): Promise<void> {
   const termId = pane.termId;
@@ -1804,7 +1816,7 @@ export async function startSessionLog(tab: Tab, pane: Pane, plain: boolean): Pro
     });
     if (!path || !active()) return;
     await api.sessionLogStart(termId, path, plain);
-    if (active()) pane.logging = true;
+    if (active()) Object.assign(pane, { logging: true, logPath: path });
     else void api.sessionLogStop(termId).catch((e) => toast(errorText(e), "error"));
   } catch (e) {
     toast(tr("session.logStartFailed", { error: errorText(e) }), "error");

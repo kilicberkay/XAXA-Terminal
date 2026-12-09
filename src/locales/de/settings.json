@@ -131,7 +131,7 @@
   "settings.shortcutFontSmaller": "Schrift verkleinern",
   "settings.shortcutFontReset": "Schriftgröße zurücksetzen",
   "settings.sessionLogs": "Automatische Sitzungsprotokolle",
-  "settings.sessionLogsHelp": "Gilt für Profile mit „Sitzungen automatisch protokollieren“. Jede Sitzung erhält eine neue Datei, benannt nach Profil und Startzeit. Protokolle können vertrauliche Ausgaben enthalten und werden unverschlüsselt gespeichert.",
+  "settings.sessionLogsHelp": "Gilt für Sitzungen, bei denen „Sitzungen automatisch protokollieren“ aktiviert ist. Jede Verbindung erhält eine neue Datei, benannt nach Sitzung und Startzeit. Protokolle können vertrauliche Ausgaben enthalten und werden unverschlüsselt gespeichert.",
   "settings.logFolder": "Protokollordner",
   "settings.logFolderDefault": "Standard: logs/sessions im App-Datenordner",
   "settings.pickLogFolder": "Protokollordner wählen",

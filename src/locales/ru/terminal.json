@@ -94,5 +94,6 @@
   "terminal.restarted": "перезапущено",
   "terminal.reconnected": "переподключено",
   "terminal.restartHint": "Enter или R — перезапустить",
-  "terminal.reconnectHint": "Enter или R — переподключиться"
+  "terminal.reconnectHint": "Enter или R — переподключиться",
+  "terminal.recordingTo": "Запись в {path}"
 }

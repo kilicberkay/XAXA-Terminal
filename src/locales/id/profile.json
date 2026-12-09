@@ -118,5 +118,5 @@
   "profile.copyTotp": "Salin kode",
   "profile.totpCopied": "Kode disalin",
   "profile.autoLog": "Catat sesi secara otomatis",
-  "profile.autoLogHelp": "Setiap sesi terminal profil ini direkam ke berkas baru di folder log yang diatur di Pengaturan. Log dapat berisi output sensitif dan disimpan tanpa enkripsi."
+  "profile.autoLogHelp": "Setiap koneksi sesi ini direkam ke berkas baru di folder log (Pengaturan › Terminal). Log dapat berisi output sensitif dan disimpan tanpa enkripsi."
 }

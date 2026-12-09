@@ -131,7 +131,7 @@
   "settings.shortcutFontSmaller": "Perkecil ukuran font",
   "settings.shortcutFontReset": "Atur ulang ukuran font",
   "settings.sessionLogs": "Log sesi otomatis",
-  "settings.sessionLogsHelp": "Dipakai oleh profil dengan “Catat sesi secara otomatis”. Setiap sesi mendapat berkas baru yang dinamai sesuai profil dan waktu mulai. Log dapat berisi output sensitif dan disimpan tanpa enkripsi.",
+  "settings.sessionLogsHelp": "Berlaku untuk sesi dengan “Catat sesi secara otomatis” aktif. Setiap koneksi mendapat berkas baru yang dinamai sesuai sesi dan waktu mulai. Log dapat berisi output sensitif dan disimpan tanpa enkripsi.",
   "settings.logFolder": "Folder log",
   "settings.logFolderDefault": "Bawaan: logs/sessions di folder data aplikasi",
   "settings.pickLogFolder": "Pilih folder log",

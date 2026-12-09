@@ -1303,6 +1303,28 @@ describe("automatic session logs", () => {
     expect(a.autoLogFor(tab(), tab().panes[0])).toBeUndefined();
   });
 
+  it("setPaneLogPath keeps the file for the tooltip; null drops the badge; another shell or a stop is ignored", () => {
+    a.openLocal(null);
+    const p = tab().panes[0];
+    a.setPaneTerm(p, "t1", true);
+    a.setPaneLogPath(p, "t0", "/home/u/old.log");
+    expect(p.logPath).toBeNull();
+    a.setPaneLogPath(p, "t1", "/home/u/a.log");
+    expect(p).toMatchObject({ logging: true, logPath: "/home/u/a.log" });
+    a.setPaneLogPath(p, "t1", null);
+    expect(p.logging).toBe(false);
+    a.setPaneTerm(p, "t2", true);
+    a.stopSessionLog(p);
+    a.setPaneLogPath(p, "t2", "/home/u/b.log");
+    expect(p.logging).toBe(false);
+  });
+
+  it("FTP profiles open no terminal, so nothing is logged", () => {
+    void a.openProfile(prof("f1", { protocol: "ftp", port: 21, autoLog: true }));
+    expect(tab().kind).toBe("ftp");
+    expect(tab().panes).toEqual([]);
+  });
+
   it("setPaneTerm(autoLogging) shows the recording; stopping and an early exit stop it like a manual recording", async () => {
     a.openLocal(null);
     const p = tab().panes[0];

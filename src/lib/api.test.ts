@@ -88,6 +88,8 @@ const cases: Case[] = [
   ["knownHostsRemove", ["[h]:2222", "SHA256:x"], "known_hosts_remove", { host: "[h]:2222", fingerprint: "SHA256:x" }],
   ["sessionLogStart", ["t1", "/a.log", true], "session_log_start", { termId: "t1", path: "/a.log", plain: true }],
   ["sessionLogStop", ["t1"], "session_log_stop", { termId: "t1" }],
+  ["sessionLogPath", ["t1"], "session_log_path", { termId: "t1" }],
+  ["sessionLogDefaultDir", [], "session_log_default_dir", {}],
   ["fsHome", [], "fs_home", {}],
   ["fsList", ["/home"], "fs_list", { path: "/home" }],
   ["fsMkdir", ["/home/new"], "fs_mkdir", { path: "/home/new" }],

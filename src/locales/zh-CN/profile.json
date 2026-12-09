@@ -118,5 +118,5 @@
   "profile.copyTotp": "复制验证码",
   "profile.totpCopied": "验证码已复制",
   "profile.autoLog": "自动记录会话",
-  "profile.autoLogHelp": "此配置的每个终端会话都会记录到设置中指定的日志文件夹内的新文件。日志可能包含敏感输出，且以未加密形式存储。"
+  "profile.autoLogHelp": "此会话的每次连接都会记录到日志文件夹中的新文件（设置 › 终端）。日志可能包含敏感输出，且以未加密形式存储。"
 }

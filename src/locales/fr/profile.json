@@ -118,5 +118,5 @@
   "profile.copyTotp": "Copier le code",
   "profile.totpCopied": "Code copié",
   "profile.autoLog": "Journaliser les sessions automatiquement",
-  "profile.autoLogHelp": "Chaque session de terminal de ce profil est enregistrée dans un nouveau fichier du dossier des journaux défini dans les Paramètres. Les journaux peuvent contenir des sorties sensibles et sont stockés sans chiffrement."
+  "profile.autoLogHelp": "Chaque connexion de cette session est enregistrée dans un nouveau fichier du dossier des journaux (Paramètres › Terminal). Les journaux peuvent contenir des sorties sensibles et sont stockés sans chiffrement."
 }

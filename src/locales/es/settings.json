@@ -131,7 +131,7 @@
   "settings.shortcutFontSmaller": "Reducir tamaño de fuente",
   "settings.shortcutFontReset": "Restablecer tamaño de fuente",
   "settings.sessionLogs": "Registros automáticos de sesión",
-  "settings.sessionLogsHelp": "Los usan los perfiles con «Registrar sesiones automáticamente». Cada sesión obtiene un archivo nuevo con el nombre del perfil y la hora de inicio. Los registros pueden contener salida confidencial y se guardan sin cifrar.",
+  "settings.sessionLogsHelp": "Se aplica a las sesiones con «Registrar sesiones automáticamente» activado. Cada conexión obtiene un archivo nuevo con el nombre de la sesión y la hora de inicio. Los registros pueden contener salida confidencial y se guardan sin cifrar.",
   "settings.logFolder": "Carpeta de registros",
   "settings.logFolderDefault": "Predeterminada: logs/sessions en la carpeta de datos de la app",
   "settings.pickLogFolder": "Elegir carpeta de registros",

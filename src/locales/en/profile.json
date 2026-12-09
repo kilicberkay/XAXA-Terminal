@@ -118,5 +118,5 @@
   "profile.copyTotp": "Copy code",
   "profile.totpCopied": "Code copied",
   "profile.autoLog": "Log sessions automatically",
-  "profile.autoLogHelp": "Every terminal session of this profile is recorded to a new file in the log folder set in Settings. Logs may contain sensitive output and are stored unencrypted."
+  "profile.autoLogHelp": "Every connection of this session is recorded to a new file in the log folder (Settings › Terminal). Logs may contain sensitive output and are stored unencrypted."
 }

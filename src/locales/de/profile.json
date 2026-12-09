@@ -118,5 +118,5 @@
   "profile.copyTotp": "Code kopieren",
   "profile.totpCopied": "Code kopiert",
   "profile.autoLog": "Sitzungen automatisch protokollieren",
-  "profile.autoLogHelp": "Jede Terminalsitzung dieses Profils wird in einer neuen Datei im Protokollordner aus den Einstellungen gespeichert. Protokolle können vertrauliche Ausgaben enthalten und werden unverschlüsselt gespeichert."
+  "profile.autoLogHelp": "Jede Verbindung dieser Sitzung wird in einer neuen Datei im Protokollordner gespeichert (Einstellungen › Terminal). Protokolle können vertrauliche Ausgaben enthalten und werden unverschlüsselt gespeichert."
 }
