@@ -141,7 +141,12 @@ impl Drop for ConnectRequest {
 #[serde(tag = "status", rename_all = "camelCase")]
 pub enum ConnectResult {
     #[serde(rename_all = "camelCase")]
-    Connected { conn_id: String },
+    Connected {
+        conn_id: String,
+        /// Problems that did not stop the login (error keys, e.g. a bad X display); shown once per connect.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        warnings: Vec<String>,
+    },
     #[serde(rename_all = "camelCase")]
     HostKeyUnknown {
         host: String,
@@ -665,7 +670,7 @@ impl client::Handler for Client {
                 .await;
             return Ok(());
         };
-        let Ok(permit) = self.remote_fwd_sem.clone().try_acquire_owned() else {
+        let Ok(permit) = x11.channels.clone().try_acquire_owned() else {
             reply
                 .reject(russh::ChannelOpenFailure::ResourceShortage)
                 .await;
@@ -1517,6 +1522,8 @@ struct Asker {
     app: AppHandle,
     /// The call waiting for the flow's next result; None on cancel/timeout.
     reply: Option<Reply>,
+    /// Sent with the final `connected` result only, so a retried attempt (host key, 2FA) shows them once.
+    warnings: Vec<String>,
 }
 
 impl Asker {
@@ -1568,7 +1575,10 @@ impl Asker {
     fn finish(self, result: Result<String, Stop>) {
         if let Some(reply) = self.reply {
             let _ = reply.send(match result {
-                Ok(conn_id) => Ok(ConnectResult::Connected { conn_id }),
+                Ok(conn_id) => Ok(ConnectResult::Connected {
+                    conn_id,
+                    warnings: self.warnings,
+                }),
                 Err(Stop::Result(r)) => Ok(r),
                 Err(Stop::Fail(e)) => Err(e),
             });
@@ -1585,6 +1595,7 @@ pub async fn ssh_connect(app: AppHandle, req: ConnectRequest) -> CmdResult<Conne
         let mut asker = Asker {
             app: app.clone(),
             reply: Some(reply),
+            warnings: Vec::new(),
         };
         let result = connect(&app, req, &mut asker).await;
         asker.finish(result);
@@ -1677,7 +1688,8 @@ async fn connect(
         match x11::X11::new(req.forward_x11_trusted, req.x11_display.as_deref()) {
             Ok(x) => Some(Arc::new(x)),
             Err(e) => {
-                x11::warn_event(app, &conn_id, &e);
+                eprintln!("X11 forwarding: {e}");
+                asker.warnings.push(e);
                 None
             }
         }
@@ -2711,9 +2723,16 @@ mod tests {
         assert_eq!(v["previousFingerprint"], "SHA256:b");
         let v = serde_json::to_value(ConnectResult::Connected {
             conn_id: "c".into(),
+            warnings: Vec::new(),
         })
         .unwrap();
         assert_eq!(v, serde_json::json!({"status": "connected", "connId": "c"}));
+        let v = serde_json::to_value(ConnectResult::Connected {
+            conn_id: "c".into(),
+            warnings: vec!["err.x11.badDisplay".into()],
+        })
+        .unwrap();
+        assert_eq!(v["warnings"], serde_json::json!(["err.x11.badDisplay"]));
         let v = serde_json::to_value(ConnectResult::NeedSecret {
             kind: "password",
             hop: HOP_JUMP,

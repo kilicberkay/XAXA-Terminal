@@ -1,19 +1,19 @@
 //! X11 forwarding like OpenSSH `ssh -X` / `ssh -Y`. The server only gets a random fake MIT-MAGIC-COOKIE-1; an
-//! `x11` channel it opens must present exactly that cookie (checked before anything reaches the local X server),
-//! which is then replaced with the real one from xauth. Untrusted mode (-X) uses a fresh cookie from
+//! `x11` channel it opens must present exactly that cookie (checked before the local X server is even contacted),
+//! which is then replaced with the real one from xauth. Untrusted mode (-X) uses a cookie from
 //! `xauth generate … untrusted` (X SECURITY extension), so remote apps cannot read other windows or keystrokes.
 use std::collections::HashSet;
 use std::ffi::OsStr;
-#[cfg(unix)]
 use std::path::PathBuf;
-use std::sync::Mutex;
-use std::time::Duration;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use chacha20poly1305::aead::common::getrandom;
 use russh::client::{ChannelOpenHandle, Msg};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+use tokio::sync::Semaphore;
 use zeroize::Zeroizing;
 
 pub(crate) const PROTO: &str = "MIT-MAGIC-COOKIE-1";
@@ -21,13 +21,24 @@ const COOKIE_LEN: usize = 16;
 /// Used when DISPLAY is not set and no X display is configured (VcXsrv / X410 / Xming default on Windows).
 const DEFAULT_DISPLAY: &str = "127.0.0.1:0.0";
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+#[cfg(not(test))]
 const SETUP_TIMEOUT: Duration = Duration::from_secs(30);
+// e2e tests wait for unanswered channels to be closed.
+#[cfg(test)]
+const SETUP_TIMEOUT: Duration = Duration::from_secs(5);
 const XAUTH_TIMEOUT: Duration = Duration::from_secs(10);
+/// Untrusted cookies are created with this X server timeout and renewed a minute before it.
+const UNTRUSTED_TIMEOUT_SECS: u64 = 1200;
+const UNTRUSTED_RENEW: Duration = Duration::from_secs(UNTRUSTED_TIMEOUT_SECS - 60);
+/// Concurrent X11 channels per connection (own limit: an X11 flood must not starve -R forwards).
+pub(crate) const MAX_CHANNELS: usize = 128;
 /// XQuartz installs xauth here; apps started from Finder do not have /opt/X11/bin on PATH (OpenSSH uses the same path).
 #[cfg(target_os = "macos")]
 const XAUTH: &str = "/opt/X11/bin/xauth";
 #[cfg(not(target_os = "macos"))]
 const XAUTH: &str = "xauth";
+
+type Cookie = Zeroizing<Vec<u8>>;
 
 #[derive(Debug, PartialEq, Eq)]
 enum Target {
@@ -45,6 +56,9 @@ pub(crate) struct X11 {
     fake: [u8; COOKIE_LEN],
     /// Error keys already shown for this connection: each warning appears once.
     warned: Mutex<HashSet<String>>,
+    pub(crate) channels: Arc<Semaphore>,
+    /// Untrusted cookie, made once per connection like OpenSSH (renewed before the X server drops it).
+    untrusted: tokio::sync::Mutex<Option<(Instant, Cookie)>>,
 }
 
 #[derive(Serialize, Clone)]
@@ -54,37 +68,35 @@ struct SshWarning<'a> {
     message: &'a str,
 }
 
-/// Shows `message` (an error key) as a toast for the connection.
-pub(crate) fn warn_event(app: &AppHandle, conn_id: &str, message: &str) {
-    eprintln!("X11 forwarding: {message}");
-    let _ = app.emit("ssh-warning", SshWarning { conn_id, message });
-}
-
 impl X11 {
     /// DISPLAY wins over the configured X display (app setting), then 127.0.0.1:0.0.
+    /// Err: an `err.x11.badDisplay` message.
     pub(crate) fn new(trusted: bool, configured: Option<&str>) -> Result<Self, String> {
-        let display = std::env::var("DISPLAY")
-            .ok()
-            .filter(|d| !d.trim().is_empty())
-            .or_else(|| {
-                configured
-                    .map(str::trim)
-                    .filter(|d| !d.is_empty())
-                    .map(String::from)
-            })
-            .unwrap_or_else(|| DEFAULT_DISPLAY.into());
-        let Some((target, screen)) = parse_display(&display) else {
-            return Err(crate::err!("err.x11.noServer", display = display));
+        let env = std::env::var("DISPLAY").ok();
+        let display = [env.as_deref(), configured]
+            .into_iter()
+            .flatten()
+            .map(str::trim)
+            .find(|d| !d.is_empty())
+            .unwrap_or(DEFAULT_DISPLAY);
+        Self::with_display(display, trusted)
+    }
+
+    fn with_display(display: &str, trusted: bool) -> Result<Self, String> {
+        let Some((target, screen)) = parse_display(display) else {
+            return Err(crate::err!("err.x11.badDisplay", display = display));
         };
         let mut fake = [0u8; COOKIE_LEN];
         getrandom::fill(&mut fake).map_err(|e| e.to_string())?;
         Ok(Self {
-            display,
+            display: display.into(),
             target,
             screen,
             trusted,
             fake,
             warned: Mutex::default(),
+            channels: Arc::new(Semaphore::new(MAX_CHANNELS)),
+            untrusted: tokio::sync::Mutex::default(),
         })
     }
 
@@ -92,15 +104,18 @@ impl X11 {
         self.fake.iter().map(|b| format!("{b:02x}")).collect()
     }
 
+    /// Shows `message` (an error key) as a toast for the connection, once per key.
     pub(crate) fn warn(&self, app: &AppHandle, conn_id: &str, message: String) {
         let key = message.split('|').next().unwrap_or_default().to_string();
         if self.warned.lock().unwrap().insert(key) {
-            warn_event(app, conn_id, &message);
+            eprintln!("X11 forwarding: {message}");
+            let message = &message;
+            let _ = app.emit("ssh-warning", SshWarning { conn_id, message });
         }
     }
 
-    /// Serves an `x11` channel the server opened: connect to the local X server, check the fake cookie, swap in
-    /// the real one, then pipe both ways.
+    /// Serves an `x11` channel the server opened: check the fake cookie, swap in the real one, connect to the
+    /// local X server, then pipe both ways. Dropping the stream closes the channel (russh sends the close).
     pub(crate) async fn serve(
         &self,
         app: AppHandle,
@@ -108,12 +123,33 @@ impl X11 {
         channel: russh::Channel<Msg>,
         reply: ChannelOpenHandle,
     ) {
-        match &self.target {
+        reply.accept().await;
+        let mut ch = channel.into_stream();
+        let Some((setup_len, buf)) = read_setup(&mut ch, &self.fake).await else {
+            // Security core (OpenSSH x11_open_helper): nothing without our fake cookie reaches the X server.
+            eprintln!("X11 forwarding: rejected a connection without the expected cookie");
+            return;
+        };
+        let real = match self.real_cookie().await {
+            Ok(real) => real,
+            Err(message) => return self.warn(&app, &conn_id, message),
+        };
+        // Expected on Windows: X servers there usually run without access control and trusted mode is preselected.
+        if real.is_none() && !(cfg!(windows) && self.trusted) {
+            let message = crate::err!("err.x11.noCookie", display = self.display);
+            self.warn(&app, &conn_id, message);
+        }
+        let mut first = rewrite_setup(&buf[..setup_len], real.as_deref().map(Vec::as_slice));
+        first.extend_from_slice(&buf[setup_len..]);
+        let connected = match &self.target {
             Target::Tcp(host, port) => {
                 match tokio::time::timeout(CONNECT_TIMEOUT, crate::net::connect(host, *port)).await
                 {
-                    Ok(Ok(sock)) => self.pipe(sock, &app, &conn_id, channel, reply).await,
-                    _ => self.refuse(reply, &app, &conn_id).await,
+                    Ok(Ok(sock)) => {
+                        forward(sock, &first, &mut ch).await;
+                        true
+                    }
+                    _ => false,
                 }
             }
             #[cfg(unix)]
@@ -121,85 +157,91 @@ impl X11 {
                 match tokio::time::timeout(CONNECT_TIMEOUT, tokio::net::UnixStream::connect(path))
                     .await
                 {
-                    Ok(Ok(sock)) => self.pipe(sock, &app, &conn_id, channel, reply).await,
-                    _ => self.refuse(reply, &app, &conn_id).await,
+                    Ok(Ok(sock)) => {
+                        forward(sock, &first, &mut ch).await;
+                        true
+                    }
+                    _ => false,
                 }
             }
+        };
+        if !connected {
+            let message = crate::err!("err.x11.noServer", display = self.display);
+            self.warn(&app, &conn_id, message);
         }
     }
 
-    /// No local X server: the remote app gets a channel open failure, the user a one-time hint.
-    async fn refuse(&self, reply: ChannelOpenHandle, app: &AppHandle, conn_id: &str) {
-        reply.reject(russh::ChannelOpenFailure::ConnectFailed).await;
-        let message = crate::err!("err.x11.noServer", display = self.display);
-        self.warn(app, conn_id, message);
+    /// The cookie the local X server expects. Trusted (-Y): the user's own (None if xauth or the entry is missing:
+    /// connect without authorization, like OpenSSH). Untrusted (-X): an untrusted cookie; failing that, the
+    /// channel is refused (OpenSSH never falls back to full access either). Err: a message key.
+    async fn real_cookie(&self) -> Result<Option<Cookie>, String> {
+        let display = xauth_display(&self.display);
+        if self.trusted {
+            let list = tokio::task::spawn_blocking(move || {
+                let args = ["list".as_ref(), display.as_ref()];
+                run(XAUTH.as_ref(), &args, XAUTH_TIMEOUT)
+            });
+            let out = list.await.ok().and_then(Result::ok).flatten();
+            return Ok(out.and_then(|o| parse_xauth_list(&o)));
+        }
+        let mut cached = self.untrusted.lock().await;
+        if let Some((made, cookie)) = cached.as_ref()
+            && made.elapsed() < UNTRUSTED_RENEW
+        {
+            return Ok(Some(cookie.clone()));
+        }
+        let made = Instant::now();
+        let cookie = tokio::task::spawn_blocking(move || {
+            untrusted_cookie(XAUTH.as_ref(), &display, XAUTH_TIMEOUT)
+        })
+        .await
+        .map_err(|e| crate::err!("err.x11.untrusted", error = e))??;
+        *cached = Some((made, cookie.clone()));
+        Ok(Some(cookie))
     }
+}
 
-    async fn pipe<S: AsyncRead + AsyncWrite + Unpin>(
-        &self,
-        mut sock: S,
-        app: &AppHandle,
-        conn_id: &str,
-        channel: russh::Channel<Msg>,
-        reply: ChannelOpenHandle,
-    ) {
-        reply.accept().await;
-        // Dropping the stream closes the channel (russh sends the close request).
-        let mut ch = channel.into_stream();
-        let mut buf = Vec::with_capacity(128);
-        let read_setup = async {
-            let mut chunk = [0u8; 64];
-            loop {
-                match check_setup(&buf, &self.fake) {
-                    Ok(Some(len)) => return Some(len),
-                    Err(()) => return None,
-                    Ok(None) => {}
-                }
-                match ch.read(&mut chunk).await {
-                    Ok(n) if n > 0 => buf.extend_from_slice(&chunk[..n]),
-                    _ => return None,
-                }
+/// Reads the X11 connection setup from the channel (bounded by [`SETUP_TIMEOUT`]): its length and the bytes
+/// read so far (a client may already send requests after it). None if it lacks our fake cookie or never completes.
+async fn read_setup<R: AsyncRead + Unpin>(ch: &mut R, fake: &[u8]) -> Option<(usize, Vec<u8>)> {
+    let mut buf = Vec::with_capacity(128);
+    let read = async {
+        let mut chunk = [0u8; 64];
+        loop {
+            match check_setup(&buf, fake) {
+                Ok(Some(len)) => return Some(len),
+                Err(()) => return None,
+                Ok(None) => {}
             }
-        };
-        let Some(setup_len) = tokio::time::timeout(SETUP_TIMEOUT, read_setup)
-            .await
-            .ok()
-            .flatten()
-        else {
-            // Security core (OpenSSH x11_open_helper): nothing without our fake cookie reaches the X server.
-            eprintln!("X11 forwarding: rejected a connection without the expected cookie");
-            return;
-        };
-        let (display, trusted) = (self.display.clone(), self.trusted);
-        let real = tokio::time::timeout(
-            XAUTH_TIMEOUT,
-            tokio::task::spawn_blocking(move || real_cookie(&display, trusted)),
-        )
-        .await;
-        let real = match real {
-            Ok(Ok(Ok(cookie))) => cookie,
-            Ok(Ok(Err(e))) => {
-                self.warn(app, conn_id, crate::err!("err.x11.untrusted", error = e));
-                return;
+            match ch.read(&mut chunk).await {
+                Ok(n) if n > 0 => buf.extend_from_slice(&chunk[..n]),
+                _ => return None,
             }
-            _ => {
-                let e = "xauth timed out";
-                self.warn(app, conn_id, crate::err!("err.x11.untrusted", error = e));
-                return;
-            }
-        };
-        if real.is_none() {
-            self.warn(
-                app,
-                conn_id,
-                crate::err!("err.x11.noCookie", display = self.display),
-            );
         }
-        let mut first = rewrite_setup(&buf[..setup_len], real.as_deref().map(Vec::as_slice));
-        first.extend_from_slice(&buf[setup_len..]);
-        if sock.write_all(&first).await.is_ok() {
-            let _ = tokio::io::copy_bidirectional(&mut sock, &mut ch).await;
-        }
+    };
+    let len = tokio::time::timeout(SETUP_TIMEOUT, read)
+        .await
+        .ok()
+        .flatten()?;
+    Some((len, buf))
+}
+
+async fn forward<S, C>(mut sock: S, first: &[u8], ch: &mut C)
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+    C: AsyncRead + AsyncWrite + Unpin,
+{
+    if sock.write_all(first).await.is_ok() {
+        let _ = tokio::io::copy_bidirectional(&mut sock, ch).await;
+    }
+}
+
+/// Display name for xauth: like OpenSSH, `localhost:N` is looked up as `unix:N` (xauth stores local
+/// cookies under the host name, which `localhost` does not match).
+fn xauth_display(display: &str) -> String {
+    match display.strip_prefix("localhost:") {
+        Some(n) => format!("unix:{n}"),
+        None => display.into(),
     }
 }
 
@@ -300,71 +342,109 @@ fn rewrite_setup(setup: &[u8], real: Option<&[u8]>) -> Zeroizing<Vec<u8>> {
     out
 }
 
-/// Runs xauth directly (no shell); Ok(None) if it is not installed.
-fn xauth(args: &[&OsStr]) -> Result<Option<Zeroizing<Vec<u8>>>, String> {
+/// Runs `program` directly (no shell); Ok(None) if it is not installed. A run longer than `timeout` is killed
+/// (an unresponsive X server must not leave a stuck xauth behind).
+fn run(program: &OsStr, args: &[&OsStr], timeout: Duration) -> Result<Option<Cookie>, String> {
+    use std::io::Read;
     use std::process::{Command, Stdio};
-    let mut cmd = Command::new(XAUTH);
-    cmd.args(args).stdin(Stdio::null()).stderr(Stdio::piped());
+    let mut cmd = Command::new(program);
+    cmd.args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         cmd.creation_flags(CREATE_NO_WINDOW);
     }
-    match cmd.output() {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(e) => Err(e.to_string()),
-        Ok(o) if o.status.success() => Ok(Some(Zeroizing::new(o.stdout))),
-        Ok(o) => {
-            let err = String::from_utf8_lossy(&o.stderr);
-            Err(err.trim().chars().take(200).collect())
+    let mut child = match cmd.spawn() {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e.to_string()),
+        Ok(c) => c,
+    };
+    // shortcut: output is read after exit, fine for xauth's few lines (far below a pipe buffer); read it
+    // while polling if a caller ever expects more.
+    let deadline = Instant::now() + timeout;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(10)),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err("xauth timed out".into());
+            }
         }
+    };
+    let mut out = Zeroizing::new(Vec::new());
+    if let Some(mut s) = child.stdout.take() {
+        let _ = s.read_to_end(&mut out);
+    }
+    if status.success() {
+        return Ok(Some(out));
+    }
+    let mut err = Vec::new();
+    if let Some(mut s) = child.stderr.take() {
+        let _ = s.read_to_end(&mut err);
+    }
+    Err(String::from_utf8_lossy(&err)
+        .trim()
+        .chars()
+        .take(200)
+        .collect())
+}
+
+/// A new untrusted cookie from `xauth generate`, via a private temp file. Err: a message key.
+fn untrusted_cookie(xauth: &OsStr, display: &str, timeout: Duration) -> Result<Cookie, String> {
+    let fail = |e: String| crate::err!("err.x11.untrusted", error = e);
+    let missing = || "err.x11.xauthMissing".to_string();
+    let dir = TempDir::new().map_err(|e| fail(e.to_string()))?;
+    let file = dir.0.join("xauthfile");
+    let (f, d) = (file.as_os_str(), OsStr::new(display));
+    let secs = UNTRUSTED_TIMEOUT_SECS.to_string();
+    let generate = ["-f".as_ref(), f, "generate".as_ref(), d, PROTO.as_ref()];
+    let generate = [
+        &generate[..],
+        &["untrusted".as_ref(), "timeout".as_ref(), secs.as_ref()],
+    ]
+    .concat();
+    run(xauth, &generate, timeout)
+        .map_err(fail)?
+        .ok_or_else(missing)?;
+    let list = ["-f".as_ref(), f, "list".as_ref(), d];
+    let out = run(xauth, &list, timeout)
+        .map_err(fail)?
+        .ok_or_else(missing)?;
+    parse_xauth_list(&out).ok_or_else(|| fail("no cookie generated".into()))
+}
+
+/// A new directory only the current user can read (fails instead of reusing an existing one); removed on drop,
+/// so also on early returns and panics.
+struct TempDir(PathBuf);
+
+impl TempDir {
+    fn new() -> std::io::Result<Self> {
+        let mut rnd = [0u8; 8];
+        getrandom::fill(&mut rnd).map_err(std::io::Error::other)?;
+        let name: String = rnd.iter().map(|b| format!("{b:02x}")).collect();
+        let dir = std::env::temp_dir().join(format!("xaxa-x11-{name}"));
+        let mut builder = std::fs::DirBuilder::new();
+        #[cfg(unix)]
+        std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+        builder.create(&dir)?;
+        Ok(Self(dir))
     }
 }
 
-/// The cookie the local X server expects. Trusted (-Y): the user's own (None if xauth or the entry is missing:
-/// connect without authorization, like OpenSSH). Untrusted (-X): a fresh untrusted cookie; failing that, the
-/// connection is refused (OpenSSH does not fall back to full access either).
-fn real_cookie(display: &str, trusted: bool) -> Result<Option<Zeroizing<Vec<u8>>>, String> {
-    let d = OsStr::new(display);
-    if trusted {
-        let out = xauth(&[OsStr::new("list"), d]).ok().flatten();
-        return Ok(out.and_then(|o| parse_xauth_list(&o)));
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
     }
-    let dir = private_temp_dir().map_err(|e| e.to_string())?;
-    let file = dir.join("xauthfile");
-    let f = file.as_os_str();
-    let generated = (|| {
-        let missing = || "xauth not found".to_string();
-        // Like OpenSSH: revoked by the X server 20 minutes after its last client disconnects.
-        let generate = ["generate", display, PROTO, "untrusted", "timeout", "1200"];
-        let mut args = vec![OsStr::new("-f"), f];
-        args.extend(generate.iter().map(OsStr::new));
-        xauth(&args)?.ok_or_else(missing)?;
-        let out = xauth(&[OsStr::new("-f"), f, OsStr::new("list"), d])?.ok_or_else(missing)?;
-        parse_xauth_list(&out)
-            .map(Some)
-            .ok_or_else(|| "no cookie generated".to_string())
-    })();
-    let _ = std::fs::remove_dir_all(&dir);
-    generated
-}
-
-/// A new directory only the current user can read (fails instead of reusing an existing one).
-fn private_temp_dir() -> std::io::Result<std::path::PathBuf> {
-    let mut rnd = [0u8; 8];
-    getrandom::fill(&mut rnd).map_err(std::io::Error::other)?;
-    let name: String = rnd.iter().map(|b| format!("{b:02x}")).collect();
-    let dir = std::env::temp_dir().join(format!("xaxa-x11-{name}"));
-    let mut builder = std::fs::DirBuilder::new();
-    #[cfg(unix)]
-    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
-    builder.create(&dir)?;
-    Ok(dir)
 }
 
 /// First MIT-MAGIC-COOKIE-1 entry of `xauth list` output (`<display>  MIT-MAGIC-COOKIE-1  <hex>` per line).
-fn parse_xauth_list(out: &[u8]) -> Option<Zeroizing<Vec<u8>>> {
+fn parse_xauth_list(out: &[u8]) -> Option<Cookie> {
     String::from_utf8_lossy(out).lines().find_map(|line| {
         let mut f = line.split_whitespace();
         let (_, proto, hex) = (f.next()?, f.next()?, f.next()?);
@@ -560,11 +640,88 @@ mod tests {
 
     #[test]
     fn fake_cookie_is_random_hex() {
-        let (a, b) = (X11::new(false, None), X11::new(false, None));
-        if let (Ok(a), Ok(b)) = (a, b) {
-            assert_eq!(a.fake_hex().len(), 32);
-            assert!(a.fake_hex().bytes().all(|c| c.is_ascii_hexdigit()));
-            assert_ne!(a.fake_hex(), b.fake_hex());
+        let a = X11::with_display("127.0.0.1:0", false).unwrap();
+        let b = X11::with_display("127.0.0.1:0", false).unwrap();
+        assert_eq!(a.fake_hex().len(), 32);
+        assert!(a.fake_hex().bytes().all(|c| c.is_ascii_hexdigit()));
+        assert_ne!(a.fake_hex(), b.fake_hex());
+        assert!(
+            X11::with_display("bad display", false)
+                .is_err_and(|e| e.starts_with("err.x11.badDisplay|"))
+        );
+    }
+
+    #[test]
+    fn xauth_looks_up_localhost_as_unix() {
+        assert_eq!(xauth_display("localhost:10.0"), "unix:10.0");
+        assert_eq!(xauth_display(":0"), ":0");
+        assert_eq!(xauth_display("192.0.2.7:0"), "192.0.2.7:0");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn setup_times_out_and_arrives_in_pieces() {
+        let (mut client, mut server) = tokio::io::duplex(256);
+        let started = tokio::time::Instant::now();
+        assert_eq!(read_setup(&mut server, &FAKE).await, None);
+        assert_eq!(started.elapsed(), SETUP_TIMEOUT);
+
+        let pkt = setup(b'B', PROTO.as_bytes(), &FAKE);
+        let reader = tokio::spawn(async move { read_setup(&mut server, &FAKE).await });
+        // Pieces of 5 bytes, the last one already carrying the next request.
+        let mut sent = pkt.clone();
+        sent.extend_from_slice(b"next");
+        for part in sent.chunks(5) {
+            // The reader stops (and drops its end) once the setup is complete.
+            let _ = client.write_all(part).await;
+            tokio::time::sleep(Duration::from_millis(10)).await;
         }
+        let (len, buf) = reader.await.unwrap().unwrap();
+        assert_eq!((len, &buf[..len]), (pkt.len(), &pkt[..]));
+        assert!(b"next".starts_with(&buf[len..]) && buf.len() > len);
+    }
+
+    #[test]
+    fn missing_xauth_is_reported() {
+        let missing = OsStr::new("/nonexistent/xaxa-test-xauth");
+        assert_eq!(run(missing, &[], Duration::from_secs(1)), Ok(None));
+        assert_eq!(
+            untrusted_cookie(missing, ":0", Duration::from_secs(1)).map(|_| ()),
+            Err("err.x11.xauthMissing".to_string())
+        );
+    }
+
+    /// A hanging xauth (unresponsive X server) is killed at the timeout and its temp dir removed.
+    #[cfg(unix)]
+    #[test]
+    fn hanging_xauth_is_killed_and_cleaned_up() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let (fake, log) = (dir.path().join("xauth"), dir.path().join("log"));
+        // Logs its pid and the `-f` file, then hangs (exec: the pid is the one to kill).
+        let script = format!(
+            "#!/bin/sh\necho \"$$ $2\" > '{}'\nexec sleep 30\n",
+            log.display()
+        );
+        std::fs::write(&fake, script).unwrap();
+        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let started = Instant::now();
+        let res = untrusted_cookie(fake.as_os_str(), ":0", Duration::from_millis(300));
+        assert!(res.is_err_and(|e| e.contains("xauth timed out")));
+        assert!(started.elapsed() < Duration::from_secs(5));
+        let logged = std::fs::read_to_string(&log).unwrap();
+        let (pid, file) = logged.trim().split_once(' ').unwrap();
+        let alive = std::process::Command::new("kill")
+            .args(["-0", pid])
+            .stderr(std::process::Stdio::null())
+            .status()
+            .unwrap()
+            .success();
+        assert!(!alive, "xauth {pid} still running");
+        let temp = std::path::Path::new(file).parent().unwrap();
+        assert!(
+            temp.starts_with(std::env::temp_dir()) && !temp.exists(),
+            "{temp:?}"
+        );
     }
 }

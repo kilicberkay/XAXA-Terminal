@@ -554,7 +554,7 @@ async fn user_known_hosts_read_only() {
     };
 
     let res = connect(&req(&known)).await;
-    let Ok(ConnectResult::Connected { conn_id }) = res else {
+    let Ok(ConnectResult::Connected { conn_id, .. }) = res else {
         panic!("key in the user file should be trusted: {}", show(&res));
     };
     disconnect(&conn_id).await;
@@ -574,7 +574,7 @@ async fn user_known_hosts_read_only() {
     trust(&stale_srv.host, stale_srv.port, &fp, true).unwrap();
     assert!(in_vault(&stale_srv));
     let res = connect(&req(&stale_srv)).await;
-    let Ok(ConnectResult::Connected { conn_id }) = res else {
+    let Ok(ConnectResult::Connected { conn_id, .. }) = res else {
         panic!("{}", show(&res));
     };
     disconnect(&conn_id).await;
@@ -609,7 +609,7 @@ async fn proxy_jump_key_auth_and_host_prompts() {
                 asked.push(port);
                 trust(&host, port, &fingerprint, false).unwrap();
             }
-            Ok(ConnectResult::Connected { conn_id }) => break conn_id,
+            Ok(ConnectResult::Connected { conn_id, .. }) => break conn_id,
             other => panic!("{}", show(&other)),
         }
         assert!(asked.len() <= 2, "{asked:?}");
@@ -632,7 +632,7 @@ async fn proxy_jump_key_auth_and_host_prompts() {
     let nested = save_profile(&jump, Some(&jump_profile), Some(&jump.key));
     r["jumpProfileId"] = nested.as_str().into();
     let res = connect(&r).await;
-    let Ok(ConnectResult::Connected { conn_id }) = res else {
+    let Ok(ConnectResult::Connected { conn_id, .. }) = res else {
         panic!("{}", show(&res));
     };
     disconnect(&conn_id).await;
