@@ -1,16 +1,17 @@
 //! Session logging: writes terminal output to a file.
 //! `tee` is called by the local and SSH readers for every output chunk; with no active log it does a single atomic read.
+//! Profiles with "Log sessions automatically" get a log opened by `open_auto` before their reader starts.
 use std::collections::HashMap;
 use std::fs::{File, OpenOptions};
 use std::io::{BufWriter, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, OnceLock, mpsc};
 use std::thread::JoinHandle;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use serde::Serialize;
-use tauri::{AppHandle, Emitter};
+use serde::{Deserialize, Serialize};
+use tauri::{AppHandle, Emitter, Manager, Runtime};
 
 use crate::term::Terminals;
 use crate::types::CmdResult;
@@ -39,15 +40,26 @@ struct LogError<'a> {
     message: String,
 }
 
+/// Sets the app handle for the error event at startup (auto logs can start before any session_log_start).
+pub fn init(app: AppHandle) {
+    let _ = APP.set(app);
+}
+
 fn write_chunk(
     out: &mut BufWriter<File>,
     strip: &mut Option<AnsiStrip>,
+    stamp: &mut Option<LineStamp>,
     data: &[u8],
 ) -> std::io::Result<()> {
     match strip {
         Some(s) => {
             let mut buf = Vec::with_capacity(data.len());
             s.feed(data, &mut buf);
+            if let Some(st) = stamp {
+                let mut stamped = Vec::with_capacity(buf.len() + 32);
+                st.feed(&buf, unix_now(), &mut stamped);
+                buf = stamped;
+            }
             out.write_all(&buf)?;
         }
         None => out.write_all(data)?,
@@ -95,14 +107,10 @@ impl From<std::io::Error> for CreateFileErr {
     }
 }
 
-fn create_file(path: &Path) -> Result<File, CreateFileErr> {
-    if let Ok(meta) = std::fs::symlink_metadata(path)
-        && meta.file_type().is_symlink()
-    {
-        return Err(CreateFileErr::Symlink);
-    }
+/// Write-only, 0600 on Unix; on Windows no other writer may open the file.
+fn log_open_options() -> OpenOptions {
     let mut opts = OpenOptions::new();
-    opts.write(true).create(true).truncate(false);
+    opts.write(true);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
@@ -115,6 +123,17 @@ fn create_file(path: &Path) -> Result<File, CreateFileErr> {
         const FILE_SHARE_DELETE: u32 = 4;
         opts.share_mode(FILE_SHARE_READ | FILE_SHARE_DELETE);
     }
+    opts
+}
+
+fn create_file(path: &Path) -> Result<File, CreateFileErr> {
+    if let Ok(meta) = std::fs::symlink_metadata(path)
+        && meta.file_type().is_symlink()
+    {
+        return Err(CreateFileErr::Symlink);
+    }
+    let mut opts = log_open_options();
+    opts.create(true).truncate(false);
     let file = opts.open(path).map_err(|e| {
         // Windows rejects an open that conflicts with another writer before truncating the file.
         if cfg!(windows) && e.raw_os_error() == Some(32) {
@@ -197,11 +216,204 @@ pub(crate) fn start(term_id: String, path: &str, plain: bool) -> CmdResult<()> {
         CreateFileErr::InUse => "err.log.inUse".into(),
         CreateFileErr::Io(e) => crate::err!("err.log.open", error = e),
     })?;
-    start_with_file(term_id, file, plain);
+    start_with_file(term_id, file, plain, None);
     Ok(())
 }
 
-fn start_with_file(term_id: String, file: File, plain: bool) {
+/// "Log sessions automatically" request sent with ssh_open_shell / telnet_open.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AutoLog {
+    /// Profile name; sanitized into the file name
+    name: String,
+    /// Log folder; empty = `<app data>/logs/sessions`, created on demand
+    #[serde(default)]
+    dir: String,
+    /// Strip ANSI sequences (otherwise raw output)
+    plain: bool,
+    /// `[YYYY-MM-DD HH:MM:SS] ` before each line (plain only)
+    timestamps: bool,
+    /// Local time offset from UTC in minutes (east positive) for the file name and line stamps.
+    /// shortcut: fixed when the log opens, so a DST change mid-session shifts stamps by an hour; use a tz-aware clock if that matters.
+    utc_offset_min: i32,
+}
+
+/// An opened auto-log file; `start` attaches it once the terminal id exists, before the reader runs, so no output is missed.
+pub struct AutoLogFile {
+    file: File,
+    plain: bool,
+    stamp: Option<i64>,
+}
+
+impl AutoLogFile {
+    pub fn start(self, term_id: String) {
+        start_with_file(term_id, self.file, self.plain, self.stamp);
+    }
+}
+
+/// Creates the profile's log file. An error fails the open: a profile set to be logged never runs unlogged.
+pub async fn open_auto<R: Runtime>(
+    app: &AppHandle<R>,
+    log: Option<AutoLog>,
+) -> CmdResult<Option<AutoLogFile>> {
+    let Some(log) = log else { return Ok(None) };
+    let dir = if log.dir.trim().is_empty() {
+        app.path()
+            .app_data_dir()
+            .map_err(|e| crate::err!("err.log.open", error = e))?
+            .join("logs")
+            .join("sessions")
+    } else {
+        PathBuf::from(&log.dir)
+    };
+    let offset = i64::from(log.utc_offset_min.clamp(-18 * 60, 18 * 60)) * 60;
+    let (plain, timestamps) = (log.plain, log.timestamps);
+    let file =
+        tokio::task::spawn_blocking(move || create_auto_file(&dir, &log.name, unix_now() + offset))
+            .await
+            .map_err(|e| crate::err!("err.log.open", error = e))??;
+    Ok(Some(AutoLogFile {
+        file,
+        plain,
+        stamp: (plain && timestamps).then_some(offset),
+    }))
+}
+
+/// `<dir>/<name>_<YYYY-MM-DD_HH-MM-SS>.log`; an existing file is never touched, a numbered suffix is added instead.
+fn create_auto_file(dir: &Path, name: &str, local_secs: i64) -> CmdResult<File> {
+    if !dir.is_absolute() {
+        return Err("err.log.absolute".into());
+    }
+    let mut builder = std::fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    builder
+        .create(dir)
+        .map_err(|e| crate::err!("err.log.open", error = e))?;
+    let [y, mo, d, h, mi, s] = civil(local_secs);
+    let base = format!(
+        "{}_{y:04}-{mo:02}-{d:02}_{h:02}-{mi:02}-{s:02}",
+        sanitize_name(name)
+    );
+    for n in 0..1000 {
+        let path = match n {
+            0 => dir.join(format!("{base}.log")),
+            n => dir.join(format!("{base}_{n}.log")),
+        };
+        // create_new fails on any existing entry (symlinks included): nothing is overwritten or followed
+        let mut opts = log_open_options();
+        let file = match opts.create_new(true).open(&path) {
+            Ok(file) => file,
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(crate::err!("err.log.open", error = e)),
+        };
+        // Held like a manual log's lock: a manual recording into this file gets err.log.inUse instead of truncating it.
+        #[cfg(not(windows))]
+        file.try_lock().map_err(|_| "err.log.inUse".to_string())?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            file.set_permissions(std::fs::Permissions::from_mode(0o600))
+                .map_err(|e| crate::err!("err.log.open", error = e))?;
+        }
+        return Ok(file);
+    }
+    Err(crate::err!(
+        "err.log.open",
+        error = "too many files with the same name"
+    ))
+}
+
+/// Profile name → file name part: no path separators, Windows-illegal or control characters, no leading/trailing dots,
+/// no Windows device names (CON, NUL, COM1…); at most 64 characters.
+fn sanitize_name(name: &str) -> String {
+    let mut out = String::new();
+    for c in name.chars().take(64) {
+        if c.is_control()
+            || c.is_whitespace()
+            || matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*')
+        {
+            if !out.ends_with('_') {
+                out.push('_');
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    let out = out.trim_matches(|c| c == '.' || c == '_');
+    if out.is_empty() {
+        return "session".into();
+    }
+    // Windows takes the part before the first dot as the device name (CON.txt is CON)
+    let stem = out
+        .split('.')
+        .next()
+        .unwrap_or_default()
+        .to_ascii_uppercase();
+    let device = matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || (stem.len() == 4
+            && (stem.starts_with("COM") || stem.starts_with("LPT"))
+            && matches!(stem.as_bytes()[3], b'1'..=b'9'));
+    if device {
+        format!("_{out}")
+    } else {
+        out.into()
+    }
+}
+
+fn unix_now() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64)
+}
+
+/// Seconds since the epoch → [year, month, day, hour, minute, second] (H. Hinnant's civil_from_days).
+fn civil(secs: i64) -> [i64; 6] {
+    let (days, sod) = (secs.div_euclid(86_400), secs.rem_euclid(86_400));
+    let z = days + 719_468;
+    let (era, doe) = (z.div_euclid(146_097), z.rem_euclid(146_097));
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    [year, month, day, sod / 3600, sod % 3600 / 60, sod % 60]
+}
+
+/// Prefixes every line with `[YYYY-MM-DD HH:MM:SS] `. The line-start state carries across chunks:
+/// a line split over several reads gets one stamp, taken when its first byte arrives.
+struct LineStamp {
+    /// Local offset from UTC in seconds
+    offset: i64,
+    line_start: bool,
+}
+
+impl LineStamp {
+    fn new(offset: i64) -> Self {
+        Self {
+            offset,
+            line_start: true,
+        }
+    }
+
+    fn feed(&mut self, input: &[u8], unix_secs: i64, out: &mut Vec<u8>) {
+        for &b in input {
+            if self.line_start {
+                let [y, mo, d, h, mi, s] = civil(unix_secs + self.offset);
+                let _ = write!(out, "[{y:04}-{mo:02}-{d:02} {h:02}:{mi:02}:{s:02}] ");
+            }
+            out.push(b);
+            self.line_start = b == b'\n';
+        }
+    }
+}
+
+fn start_with_file(term_id: String, file: File, plain: bool, stamp: Option<i64>) {
     let (tx, rx) = mpsc::sync_channel::<Vec<u8>>(512);
     let dropped = Arc::new(AtomicU64::new(0));
     let handle = Arc::new(LogHandle {
@@ -214,14 +426,15 @@ fn start_with_file(term_id: String, file: File, plain: bool) {
     let jh = std::thread::spawn(move || {
         let mut out = BufWriter::new(file);
         let mut strip = plain.then(AnsiStrip::default);
+        let mut stamp = stamp.map(LineStamp::new);
         while let Ok(chunk) = rx.recv() {
             let mut batch_bytes = chunk.len();
-            let mut write_res = write_chunk(&mut out, &mut strip, &chunk);
+            let mut write_res = write_chunk(&mut out, &mut strip, &mut stamp, &chunk);
             while write_res.is_ok() && batch_bytes < 256 * 1024 {
                 match rx.try_recv() {
                     Ok(more) => {
                         batch_bytes += more.len();
-                        write_res = write_chunk(&mut out, &mut strip, &more);
+                        write_res = write_chunk(&mut out, &mut strip, &mut stamp, &more);
                     }
                     Err(_) => break,
                 }
@@ -775,12 +988,147 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn sanitize_name_blocks_traversal_and_windows_names() {
+        assert_eq!(sanitize_name("web-01 (prod)"), "web-01_(prod)");
+        assert_eq!(sanitize_name("../../etc/passwd"), "etc_passwd");
+        assert_eq!(sanitize_name(r"..\..\Windows\x"), "Windows_x");
+        assert_eq!(sanitize_name("a<>:\"|?*b\t\nc"), "a_b_c");
+        assert_eq!(sanitize_name(".."), "session");
+        assert_eq!(sanitize_name("  "), "session");
+        assert_eq!(sanitize_name("con"), "_con");
+        assert_eq!(sanitize_name("NUL.example.com"), "_NUL.example.com");
+        assert_eq!(sanitize_name("lpt9"), "_lpt9");
+        assert_eq!(sanitize_name("COM10"), "COM10");
+        assert_eq!(sanitize_name("console"), "console");
+        assert_eq!(sanitize_name("sunucu-ğüş"), "sunucu-ğüş");
+        assert_eq!(sanitize_name(&"x".repeat(200)).len(), 64);
+    }
+
+    #[test]
+    fn civil_dates() {
+        assert_eq!(civil(0), [1970, 1, 1, 0, 0, 0]);
+        assert_eq!(civil(-1), [1969, 12, 31, 23, 59, 59]);
+        assert_eq!(civil(951_782_400), [2000, 2, 29, 0, 0, 0]);
+        assert_eq!(civil(1_700_000_000), [2023, 11, 14, 22, 13, 20]);
+        assert_eq!(civil(4_107_542_399), [2100, 2, 28, 23, 59, 59]);
+    }
+
+    fn stamp_chunks(chunks: &[&[u8]], offset: i64) -> String {
+        let mut st = LineStamp::new(offset);
+        let mut out = Vec::new();
+        for c in chunks {
+            st.feed(c, 1_700_000_000, &mut out);
+        }
+        String::from_utf8(out).unwrap()
+    }
+
+    #[test]
+    fn line_stamps_survive_chunk_splits() {
+        const P: &str = "[2023-11-14 22:13:20] ";
+        let want = format!("{P}one\n{P}two\n{P}three");
+        let input = b"one\ntwo\nthree";
+        assert_eq!(stamp_chunks(&[input], 0), want);
+        for i in 0..=input.len() {
+            assert_eq!(
+                stamp_chunks(&[&input[..i], &input[i..]], 0),
+                want,
+                "split {i}"
+            );
+        }
+        let bytes: Vec<&[u8]> = input.chunks(1).collect();
+        assert_eq!(stamp_chunks(&bytes, 0), want);
+        // A trailing newline stamps nothing until the next line starts; empty lines get a stamp.
+        assert_eq!(stamp_chunks(&[b"a\n"], 0), format!("{P}a\n"));
+        assert_eq!(stamp_chunks(&[b"a\n", b"\n"], 0), format!("{P}a\n{P}\n"));
+        // Local offset (+03:00)
+        assert_eq!(stamp_chunks(&[b"x"], 3 * 3600), "[2023-11-15 01:13:20] x");
+    }
+
+    #[test]
+    fn auto_log_file_is_new_private_and_never_overwrites() {
+        let _g = serial();
+        let t = temp();
+        let dir = t.0.join("logs").join("sessions");
+        assert_eq!(
+            create_auto_file(Path::new("relative"), "x", 0).unwrap_err(),
+            "err.log.absolute"
+        );
+        let secs = 1_700_000_000;
+        let first = create_auto_file(&dir, "../web 01", secs).unwrap();
+        let name = "web_01_2023-11-14_22-13-20";
+        let p0 = dir.join(format!("{name}.log"));
+        assert!(p0.is_file());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                std::fs::metadata(&p0).unwrap().permissions().mode() & 0o777,
+                0o600
+            );
+            assert_eq!(
+                std::fs::metadata(&dir).unwrap().permissions().mode() & 0o777,
+                0o700
+            );
+        }
+        // The same name and second: a suffix, the first file is untouched.
+        std::fs::write(dir.join(format!("{name}_1.log")), "keep").unwrap();
+        create_auto_file(&dir, "../web 01", secs).unwrap();
+        assert_eq!(read(&dir.join(format!("{name}_1.log"))), b"keep");
+        assert!(dir.join(format!("{name}_2.log")).is_file());
+        // A symlink at the target name is skipped, not followed.
+        #[cfg(unix)]
+        {
+            let target = t.0.join("target");
+            std::fs::write(&target, "must-survive").unwrap();
+            std::os::unix::fs::symlink(&target, dir.join("s_2023-11-14_22-13-20.log")).unwrap();
+            create_auto_file(&dir, "s", secs).unwrap();
+            assert_eq!(read(&target), b"must-survive");
+            assert!(dir.join("s_2023-11-14_22-13-20_1.log").is_file());
+        }
+        // The auto log is locked: a manual recording into it does not truncate it.
+        #[cfg(not(windows))]
+        assert_eq!(
+            start("t-manual".into(), &p0.display().to_string(), false),
+            Err("err.log.inUse".into())
+        );
+        drop(first);
+    }
+
+    #[test]
+    fn auto_log_writes_stamped_plain_lines() {
+        let _g = serial();
+        let t = temp();
+        let file = create_auto_file(&t.0, "p", 0).unwrap();
+        let path = t.0.join("p_1970-01-01_00-00-00.log");
+        AutoLogFile {
+            file,
+            plain: true,
+            stamp: Some(0),
+        }
+        .start("t-auto".into());
+        tee("t-auto", b"\x1b[32mok\x1b[0m\r");
+        tee("t-auto", b"\nnext");
+        stop("t-auto").unwrap();
+        let text = String::from_utf8(read(&path)).unwrap();
+        let lines: Vec<&str> = text.split('\n').collect();
+        assert_eq!(lines.len(), 2, "{text:?}");
+        assert!(
+            lines[0].starts_with('[') && lines[0].ends_with("] ok"),
+            "{text:?}"
+        );
+        assert!(
+            lines[1].starts_with('[') && lines[1].ends_with("] next"),
+            "{text:?}"
+        );
+    }
+
+    #[test]
     fn write_error_drops_log() {
         let _g = serial();
         let t = temp();
         let ok = t.0.join("good.log");
         start("t-good".into(), &ok.display().to_string(), false).unwrap();
-        start_with_file("t-fail".into(), failing_file(&t.0), false);
+        start_with_file("t-fail".into(), failing_file(&t.0), false, None);
         assert_eq!(active(), 2);
         // A log that cannot be written is dropped (the event is skipped without an app); the other log continues.
         tee("t-fail", b"data");

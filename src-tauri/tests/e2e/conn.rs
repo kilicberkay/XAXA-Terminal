@@ -58,6 +58,7 @@ async fn flooded_shell_is_flow_controlled_without_stalling_the_connection() {
             80,
             24,
             on_data,
+            None,
         )
         .await
         .unwrap();

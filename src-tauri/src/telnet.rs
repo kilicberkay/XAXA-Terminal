@@ -508,6 +508,7 @@ pub async fn telnet_open<R: Runtime>(
     cols: u16,
     rows: u16,
     on_data: Channel,
+    log: Option<crate::session_log::AutoLog>,
 ) -> CmdResult<String> {
     validate_open_args(&host, port)?;
 
@@ -516,10 +517,14 @@ pub async fn telnet_open<R: Runtime>(
         .map_err(|_| "err.ssh.timeout".to_string())?
         .map_err(|e| crate::err!("err.ssh.connect", error = e))?;
     let _ = stream.set_nodelay(true);
+    let log = crate::session_log::open_auto(&app, log).await?;
 
     let id = Terminals::new_id();
     let (handle, parts) = prepare_session(stream, cols, rows);
     app.state::<Terminals>().insert(id.clone(), handle);
+    if let Some(log) = log {
+        log.start(id.clone());
+    }
 
     let term_id = id.clone();
     let finish_app = app.clone();
