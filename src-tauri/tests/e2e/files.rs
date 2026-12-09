@@ -158,6 +158,15 @@ async fn ftp_active_profile_starts_in_active_mode() {
     assert_eq!((count("PASV"), count("PORT")), (0, 2), "{cmds:?}");
 }
 
+/// Windows reports a client that closed with unread data as a reset instead of EOF: both mean the client is done.
+fn or_closed<T>(result: std::io::Result<T>, closed: T) -> T {
+    use std::io::ErrorKind::{BrokenPipe, ConnectionAborted, ConnectionReset};
+    match result {
+        Err(e) if matches!(e.kind(), ConnectionReset | ConnectionAborted | BrokenPipe) => closed,
+        result => result.unwrap(),
+    }
+}
+
 async fn ftp_download_fixture(end: FtpDownloadEnd) {
     let control = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
     let server_port = control.local_addr().unwrap().port();
@@ -176,7 +185,7 @@ async fn ftp_download_fixture(end: FtpDownloadEnd) {
                     tx.write_all(b"220 XAXA local FTP test\r\n").await.unwrap();
                     let mut commands = BufReader::new(rx).lines();
                     let mut data_listener = None;
-                    while let Some(line) = commands.next_line().await.unwrap() {
+                    while let Some(line) = or_closed(commands.next_line().await, None) {
                         let response = match line.split(' ').next().unwrap() {
                             "USER" => "331 Password required\r\n".into(),
                             "PASS" => "230 Logged in\r\n".into(),
@@ -206,8 +215,8 @@ async fn ftp_download_fixture(end: FtpDownloadEnd) {
                                     data.write_all(b"1st").await.unwrap();
                                     let started = started.lock().unwrap().take().unwrap();
                                     started.send(()).unwrap();
-                                    assert_eq!(data.read(&mut [0]).await.unwrap(), 0);
-                                    assert!(commands.next_line().await.unwrap().is_none());
+                                    assert_eq!(or_closed(data.read(&mut [0]).await, 0), 0);
+                                    assert!(or_closed(commands.next_line().await, None).is_none());
                                     return;
                                 }
                             }
@@ -222,12 +231,12 @@ async fn ftp_download_fixture(end: FtpDownloadEnd) {
                             }
                             "PWD" => "257 \"/\" Current directory\r\n".into(),
                             "QUIT" => {
-                                tx.write_all(b"221 Closed\r\n").await.unwrap();
+                                or_closed(tx.write_all(b"221 Closed\r\n").await, ());
                                 return;
                             }
                             _ => "500 Not supported\r\n".into(),
                         };
-                        tx.write_all(response.as_bytes()).await.unwrap();
+                        or_closed(tx.write_all(response.as_bytes()).await, ());
                     }
                 }));
             }
