@@ -514,7 +514,7 @@ pub fn run() {
                 && set_close_to_tray(
                     app.handle().clone(),
                     true,
-                    "Show XAXA".into(),
+                    "Show XAXA Terminal".into(),
                     "Quit".into(),
                 )
                 .is_ok()
