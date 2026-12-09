@@ -1,6 +1,7 @@
 <script lang="ts">
   import { disable as disableAutostart, enable as enableAutostart, isEnabled as isAutostartEnabled } from "@tauri-apps/plugin-autostart";
   import { open as openFile } from "@tauri-apps/plugin-dialog";
+  import { tick } from "svelte";
   import { version } from "../../package.json";
   import { app } from "../lib/app.svelte";
   import { AVAILABLE, rich, t } from "../lib/i18n.svelte";
@@ -121,6 +122,16 @@
 
   let active = $state<CategoryId>("general");
   let filter = $state("");
+
+  /** From the notification settings: the keyword rules live under Terminal */
+  async function openHighlight(): Promise<void> {
+    filter = "";
+    active = "terminal";
+    await tick();
+    const el = document.querySelector<HTMLElement>("#st-highlight input");
+    el?.scrollIntoView({ block: "start" });
+    el?.focus();
+  }
 
   const visibleCategories = $derived.by(() => {
     const q = filter.trim().toLowerCase();
@@ -372,6 +383,12 @@
                 />
               </div>
             {/each}
+            <p class="help">
+              {t("highlight.generalHint")}
+              <button type="button" class="text-link underline underline-offset-2" onclick={openHighlight}
+                >{t("highlight.openSettings")}</button
+              >
+            </p>
           </section>
         </div>
       {:else if active === "terminal"}
@@ -595,7 +612,7 @@
             </div>
           {/if}
         </section>
-        <div class="mt-5 border-t border-line pt-5">
+        <div id="st-highlight" class="mt-5 border-t border-line pt-5">
           <HighlightSettings />
         </div>
       {:else if active === "files"}
