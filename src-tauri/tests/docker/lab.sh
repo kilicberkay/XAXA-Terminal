@@ -138,7 +138,8 @@ run_tests() {
 }
 
 case "${1:-up}" in
-up) up && print_env ;;
+# Build and compose output go to stderr so that `eval "$(lab.sh up)"` sees only the exports.
+up) up >&2 && print_env ;;
 down) down ;;
 env) print_env ;;
 test) run_tests ;;
