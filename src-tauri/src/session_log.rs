@@ -21,6 +21,8 @@ struct LogHandle {
     writer: Mutex<Option<JoinHandle<std::io::Result<()>>>>,
     /// Bytes dropped while the queue was full; the writer thread writes a marker line to the file.
     dropped: Arc<AtomicU64>,
+    /// Shown in the recording badge's tooltip
+    path: PathBuf,
 }
 
 type Writer = JoinHandle<std::io::Result<()>>;
@@ -87,11 +89,20 @@ pub fn tee(term_id: &str, data: &[u8]) {
     }
 }
 
-/// Writes a one-line marker to the file if data was dropped.
-fn write_dropped(out: &mut BufWriter<File>, dropped: &AtomicU64) -> std::io::Result<()> {
+/// Writes a one-line marker to the file if data was dropped; the next line gets a timestamp again.
+fn write_dropped(
+    out: &mut BufWriter<File>,
+    dropped: &AtomicU64,
+    stamp: &mut Option<LineStamp>,
+) -> std::io::Result<()> {
     match dropped.swap(0, Ordering::Relaxed) {
         0 => Ok(()),
-        n => write!(out, "\n[xaxa: {n} bytes dropped]\n"),
+        n => {
+            if let Some(st) = stamp {
+                st.line_start = true;
+            }
+            write!(out, "\n[xaxa: {n} bytes dropped]\n")
+        }
     }
 }
 
@@ -216,8 +227,29 @@ pub(crate) fn start(term_id: String, path: &str, plain: bool) -> CmdResult<()> {
         CreateFileErr::InUse => "err.log.inUse".into(),
         CreateFileErr::Io(e) => crate::err!("err.log.open", error = e),
     })?;
-    start_with_file(term_id, file, plain, None);
+    start_with_file(term_id, file, path.to_path_buf(), plain, None);
     Ok(())
+}
+
+/// Path of the terminal's active log; None if it is not (or no longer) recording.
+#[tauri::command]
+pub fn session_log_path(term_id: String) -> Option<String> {
+    let logs = LOGS.lock().unwrap();
+    logs.get(&term_id).map(|e| e.path.display().to_string())
+}
+
+/// The automatic logs' folder when none is set: `<app local data>/logs/sessions` (not roaming on Windows).
+fn default_dir<R: Runtime>(app: &AppHandle<R>) -> CmdResult<PathBuf> {
+    let dir = app
+        .path()
+        .app_local_data_dir()
+        .map_err(|e| crate::err!("err.log.open", error = e))?;
+    Ok(dir.join("logs").join("sessions"))
+}
+
+#[tauri::command]
+pub fn session_log_default_dir(app: AppHandle) -> CmdResult<String> {
+    default_dir(&app).map(|d| d.display().to_string())
 }
 
 /// "Log sessions automatically" request sent with ssh_open_shell / telnet_open.
@@ -241,48 +273,57 @@ pub struct AutoLog {
 /// An opened auto-log file; `start` attaches it once the terminal id exists, before the reader runs, so no output is missed.
 pub struct AutoLogFile {
     file: File,
+    path: PathBuf,
     plain: bool,
     stamp: Option<i64>,
 }
 
 impl AutoLogFile {
     pub fn start(self, term_id: String) {
-        start_with_file(term_id, self.file, self.plain, self.stamp);
+        start_with_file(term_id, self.file, self.path, self.plain, self.stamp);
     }
 }
 
-/// Creates the profile's log file. An error fails the open: a profile set to be logged never runs unlogged.
+/// Opening the log must not hold the shell open forever on a hung disk (e.g. a dead network share).
+const AUTO_OPEN_LIMIT: Duration = Duration::from_secs(10);
+
+/// Creates the profile's log file. An error fails the open: a profile set to be logged never runs unlogged;
+/// the message (err.log.autoOpen) names the folder so the user can pick another one or turn the option off.
 pub async fn open_auto<R: Runtime>(
     app: &AppHandle<R>,
     log: Option<AutoLog>,
 ) -> CmdResult<Option<AutoLogFile>> {
     let Some(log) = log else { return Ok(None) };
     let dir = if log.dir.trim().is_empty() {
-        app.path()
-            .app_data_dir()
-            .map_err(|e| crate::err!("err.log.open", error = e))?
-            .join("logs")
-            .join("sessions")
+        default_dir(app)?
     } else {
         PathBuf::from(&log.dir)
     };
+    let shown = dir.display().to_string();
     let offset = i64::from(log.utc_offset_min.clamp(-18 * 60, 18 * 60)) * 60;
     let (plain, timestamps) = (log.plain, log.timestamps);
-    let file =
-        tokio::task::spawn_blocking(move || create_auto_file(&dir, &log.name, unix_now() + offset))
-            .await
-            .map_err(|e| crate::err!("err.log.open", error = e))??;
+    let task =
+        tokio::task::spawn_blocking(move || create_auto_file(&dir, &log.name, unix_now() + offset));
+    let fail =
+        |error: &dyn std::fmt::Display| crate::err!("err.log.autoOpen", dir = shown, error = error);
+    let (file, path) = match tokio::time::timeout(AUTO_OPEN_LIMIT, task).await {
+        Ok(Ok(Ok(opened))) => opened,
+        Ok(Ok(Err(e))) => return Err(fail(&e)),
+        Ok(Err(e)) => return Err(fail(&e)),
+        Err(_) => return Err(fail(&"err.ssh.timeout")),
+    };
     Ok(Some(AutoLogFile {
         file,
+        path,
         plain,
         stamp: (plain && timestamps).then_some(offset),
     }))
 }
 
 /// `<dir>/<name>_<YYYY-MM-DD_HH-MM-SS>.log`; an existing file is never touched, a numbered suffix is added instead.
-fn create_auto_file(dir: &Path, name: &str, local_secs: i64) -> CmdResult<File> {
+fn create_auto_file(dir: &Path, name: &str, local_secs: i64) -> std::io::Result<(File, PathBuf)> {
     if !dir.is_absolute() {
-        return Err("err.log.absolute".into());
+        return Err(std::io::Error::other("err.log.absolute"));
     }
     let mut builder = std::fs::DirBuilder::new();
     builder.recursive(true);
@@ -291,9 +332,7 @@ fn create_auto_file(dir: &Path, name: &str, local_secs: i64) -> CmdResult<File> 
         use std::os::unix::fs::DirBuilderExt;
         builder.mode(0o700);
     }
-    builder
-        .create(dir)
-        .map_err(|e| crate::err!("err.log.open", error = e))?;
+    builder.create(dir)?;
     let [y, mo, d, h, mi, s] = civil(local_secs);
     let base = format!(
         "{}_{y:04}-{mo:02}-{d:02}_{h:02}-{mi:02}-{s:02}",
@@ -309,40 +348,49 @@ fn create_auto_file(dir: &Path, name: &str, local_secs: i64) -> CmdResult<File> 
         let file = match opts.create_new(true).open(&path) {
             Ok(file) => file,
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(e) => return Err(crate::err!("err.log.open", error = e)),
+            Err(e) => return Err(e),
         };
         // Held like a manual log's lock: a manual recording into this file gets err.log.inUse instead of truncating it.
         #[cfg(not(windows))]
-        file.try_lock().map_err(|_| "err.log.inUse".to_string())?;
+        file.try_lock()
+            .map_err(|_| std::io::Error::other("err.log.inUse"))?;
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            file.set_permissions(std::fs::Permissions::from_mode(0o600))
-                .map_err(|e| crate::err!("err.log.open", error = e))?;
+            file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
         }
-        return Ok(file);
+        return Ok((file, path));
     }
-    Err(crate::err!(
-        "err.log.open",
-        error = "too many files with the same name"
+    Err(std::io::Error::new(
+        std::io::ErrorKind::AlreadyExists,
+        "too many files with the same name",
     ))
 }
 
-/// Profile name → file name part: no path separators, Windows-illegal or control characters, no leading/trailing dots,
-/// no Windows device names (CON, NUL, COM1…); at most 64 characters.
+/// Byte budget for the name part: the whole file name stays far below the 255-byte (or UTF-16 unit) limit.
+const NAME_MAX_BYTES: usize = 128;
+
+/// Profile name → file name part: no path separators, Windows-illegal, control or bidi override characters,
+/// no leading/trailing dots, no Windows device names (CON, NUL, COM1…); at most NAME_MAX_BYTES, cut on a char boundary.
 fn sanitize_name(name: &str) -> String {
     let mut out = String::new();
-    for c in name.chars().take(64) {
-        if c.is_control()
-            || c.is_whitespace()
-            || matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*')
+    for c in name.chars() {
+        // Bidi controls (e.g. U+202E) could make the shown file name differ from the real one
+        if matches!(c, '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
         {
-            if !out.ends_with('_') {
-                out.push('_');
-            }
-        } else {
-            out.push(c);
+            continue;
         }
+        let bad = c.is_control()
+            || c.is_whitespace()
+            || matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*');
+        if bad && out.ends_with('_') {
+            continue;
+        }
+        let c = if bad { '_' } else { c };
+        if out.len() + c.len_utf8() > NAME_MAX_BYTES {
+            break;
+        }
+        out.push(c);
     }
     let out = out.trim_matches(|c| c == '.' || c == '_');
     if out.is_empty() {
@@ -354,10 +402,14 @@ fn sanitize_name(name: &str) -> String {
         .next()
         .unwrap_or_default()
         .to_ascii_uppercase();
-    let device = matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
-        || (stem.len() == 4
-            && (stem.starts_with("COM") || stem.starts_with("LPT"))
-            && matches!(stem.as_bytes()[3], b'1'..=b'9'));
+    let device = matches!(
+        stem.as_str(),
+        "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+    ) || ((stem.starts_with("COM") || stem.starts_with("LPT"))
+        && matches!(
+            &stem[3..],
+            "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
+        ));
     if device {
         format!("_{out}")
     } else {
@@ -413,13 +465,14 @@ impl LineStamp {
     }
 }
 
-fn start_with_file(term_id: String, file: File, plain: bool, stamp: Option<i64>) {
+fn start_with_file(term_id: String, file: File, path: PathBuf, plain: bool, stamp: Option<i64>) {
     let (tx, rx) = mpsc::sync_channel::<Vec<u8>>(512);
     let dropped = Arc::new(AtomicU64::new(0));
     let handle = Arc::new(LogHandle {
         tx: Mutex::new(Some(tx)),
         writer: Mutex::new(None),
         dropped: dropped.clone(),
+        path,
     });
     let id_for_thread = term_id.clone();
     let entry_for_thread = Arc::downgrade(&handle);
@@ -440,7 +493,7 @@ fn start_with_file(term_id: String, file: File, plain: bool, stamp: Option<i64>)
                 }
             }
             let flush_res = write_res
-                .and_then(|()| write_dropped(&mut out, &dropped))
+                .and_then(|()| write_dropped(&mut out, &dropped, &mut stamp))
                 .and_then(|()| out.flush());
             if let Err(e) = flush_res {
                 if let Some(entry) = entry_for_thread.upgrade() {
@@ -465,7 +518,7 @@ fn start_with_file(term_id: String, file: File, plain: bool, stamp: Option<i64>)
                 return Err(e);
             }
         }
-        write_dropped(&mut out, &dropped)?;
+        write_dropped(&mut out, &dropped, &mut stamp)?;
         out.flush()
     });
     *handle.writer.lock().unwrap() = Some(jh);
@@ -603,6 +656,11 @@ impl AnsiStrip {
                     out.push(b);
                 }
             },
+            // A byte >= 0x80 after a stray ESC is text (e.g. a UTF-8 lead byte), not part of a sequence
+            State::Esc | State::EscInter if b >= 0x80 => {
+                self.state = State::Ground;
+                self.byte(b, out);
+            }
             State::Esc => {
                 self.state = match b {
                     b'[' => State::Csi,
@@ -701,6 +759,13 @@ pub(crate) mod tests {
         assert_eq!(strip("a\r\nb\r\r\nc"), "a\nb\nc");
         assert_eq!(strip("%10\r%20\n"), "%10\r%20\n");
         assert_eq!(strip("end\r"), "end");
+    }
+
+    #[test]
+    fn stray_escape_keeps_utf8_text() {
+        assert_eq!(strip("\x1bçx"), "çx");
+        assert_eq!(strip("\x1b(ğy"), "ğy");
+        assert_eq!(strip_chunks(&[b"\x1b", "ü".as_bytes()]), "ü");
     }
 
     #[test]
@@ -916,10 +981,10 @@ pub(crate) mod tests {
         let p = t.0.join("d.log");
         let mut out = BufWriter::new(File::create(&p).unwrap());
         let dropped = AtomicU64::new(0);
-        write_dropped(&mut out, &dropped).unwrap();
+        write_dropped(&mut out, &dropped, &mut None).unwrap();
         dropped.fetch_add(42, Ordering::Relaxed);
-        write_dropped(&mut out, &dropped).unwrap();
-        write_dropped(&mut out, &dropped).unwrap();
+        write_dropped(&mut out, &dropped, &mut None).unwrap();
+        write_dropped(&mut out, &dropped, &mut None).unwrap();
         drop(out);
         assert_eq!(read(&p), b"\n[xaxa: 42 bytes dropped]\n");
     }
@@ -1001,7 +1066,53 @@ pub(crate) mod tests {
         assert_eq!(sanitize_name("COM10"), "COM10");
         assert_eq!(sanitize_name("console"), "console");
         assert_eq!(sanitize_name("sunucu-ğüş"), "sunucu-ğüş");
-        assert_eq!(sanitize_name(&"x".repeat(200)).len(), 64);
+        assert_eq!(sanitize_name(&"x".repeat(200)).len(), NAME_MAX_BYTES);
+        // Cut on a char boundary within the byte budget (4-byte emoji, 2-byte ğ)
+        assert_eq!(sanitize_name(&"😀".repeat(64)), "😀".repeat(32));
+        assert_eq!(
+            sanitize_name(&format!("{}ğ", "x".repeat(127))),
+            "x".repeat(127)
+        );
+        for name in ["conin$", "CONOUT$.txt", "com0", "COM¹", "lpt³"] {
+            assert_eq!(sanitize_name(name), format!("_{name}"));
+        }
+        assert_eq!(sanitize_name("COM⁴"), "COM⁴");
+        // Bidi controls are removed, not replaced
+        assert_eq!(
+            sanitize_name("ab\u{202E}gol.exe\u{2066}\u{200F}"),
+            "abgol.exe"
+        );
+    }
+
+    #[test]
+    fn long_emoji_name_creates_a_file() {
+        let t = temp();
+        let (_file, path) = create_auto_file(&t.0, &"😀".repeat(64), 0).unwrap();
+        assert!(path.is_file());
+        assert!(path.file_name().unwrap().len() < 255);
+    }
+
+    #[test]
+    fn dropped_marker_restarts_the_line_stamp() {
+        let t = temp();
+        let p = t.0.join("d.log");
+        let mut out = BufWriter::new(File::create(&p).unwrap());
+        let mut strip = Some(AnsiStrip::default());
+        let mut stamp = Some(LineStamp::new(0));
+        write_chunk(&mut out, &mut strip, &mut stamp, b"half").unwrap();
+        let dropped = AtomicU64::new(7);
+        write_dropped(&mut out, &dropped, &mut stamp).unwrap();
+        write_chunk(&mut out, &mut strip, &mut stamp, b"next").unwrap();
+        drop(out);
+        let text = String::from_utf8(read(&p)).unwrap();
+        let lines: Vec<&str> = text.split('\n').collect();
+        assert_eq!(lines.len(), 3, "{text:?}");
+        assert!(lines[0].ends_with("] half"), "{text:?}");
+        assert_eq!(lines[1], "[xaxa: 7 bytes dropped]");
+        assert!(
+            lines[2].starts_with('[') && lines[2].ends_with("] next"),
+            "{text:?}"
+        );
     }
 
     #[test]
@@ -1050,7 +1161,9 @@ pub(crate) mod tests {
         let t = temp();
         let dir = t.0.join("logs").join("sessions");
         assert_eq!(
-            create_auto_file(Path::new("relative"), "x", 0).unwrap_err(),
+            create_auto_file(Path::new("relative"), "x", 0)
+                .unwrap_err()
+                .to_string(),
             "err.log.absolute"
         );
         let secs = 1_700_000_000;
@@ -1098,17 +1211,23 @@ pub(crate) mod tests {
     fn auto_log_writes_stamped_plain_lines() {
         let _g = serial();
         let t = temp();
-        let file = create_auto_file(&t.0, "p", 0).unwrap();
-        let path = t.0.join("p_1970-01-01_00-00-00.log");
+        let (file, path) = create_auto_file(&t.0, "p", 0).unwrap();
+        assert_eq!(path, t.0.join("p_1970-01-01_00-00-00.log"));
         AutoLogFile {
             file,
+            path: path.clone(),
             plain: true,
             stamp: Some(0),
         }
         .start("t-auto".into());
+        assert_eq!(
+            session_log_path("t-auto".into()),
+            Some(path.display().to_string())
+        );
         tee("t-auto", b"\x1b[32mok\x1b[0m\r");
         tee("t-auto", b"\nnext");
         stop("t-auto").unwrap();
+        assert_eq!(session_log_path("t-auto".into()), None);
         let text = String::from_utf8(read(&path)).unwrap();
         let lines: Vec<&str> = text.split('\n').collect();
         assert_eq!(lines.len(), 2, "{text:?}");
@@ -1128,7 +1247,13 @@ pub(crate) mod tests {
         let t = temp();
         let ok = t.0.join("good.log");
         start("t-good".into(), &ok.display().to_string(), false).unwrap();
-        start_with_file("t-fail".into(), failing_file(&t.0), false, None);
+        start_with_file(
+            "t-fail".into(),
+            failing_file(&t.0),
+            PathBuf::new(),
+            false,
+            None,
+        );
         assert_eq!(active(), 2);
         // A log that cannot be written is dropped (the event is skipped without an app); the other log continues.
         tee("t-fail", b"data");

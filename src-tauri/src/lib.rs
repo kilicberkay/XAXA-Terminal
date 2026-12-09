@@ -593,6 +593,8 @@ pub fn run() {
             ssh::ssh_auth_cancel,
             session_log::session_log_start,
             session_log::session_log_stop,
+            session_log::session_log_path,
+            session_log::session_log_default_dir,
             vault::known_hosts_list,
             vault::known_hosts_remove,
             ssh::ssh_open_shell,

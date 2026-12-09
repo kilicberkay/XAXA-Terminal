@@ -216,5 +216,6 @@
   "err.sftp.quota": "Ihr Speicherkontingent auf dem Server ist überschritten: {reply}",
   "err.sftp.readOnly": "Das Dateisystem des Servers ist schreibgeschützt: {reply}",
   "err.fs.diskFull": "Der lokale Datenträger ist voll: {error}",
-  "err.fs.locked": "Die Datei wird von einem anderen Programm verwendet: {error}"
+  "err.fs.locked": "Die Datei wird von einem anderen Programm verwendet: {error}",
+  "err.log.autoOpen": "Das automatische Sitzungsprotokoll konnte in {dir} nicht erstellt werden: {error}. Wählen Sie unter Einstellungen › Terminal einen anderen Protokollordner oder deaktivieren Sie „Sitzungen automatisch protokollieren“ für diese Sitzung."
 }

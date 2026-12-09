@@ -216,5 +216,6 @@
   "err.sftp.quota": "你在服务器上的磁盘配额已用完：{reply}",
   "err.sftp.readOnly": "服务器的文件系统为只读：{reply}",
   "err.fs.diskFull": "本地磁盘已满：{error}",
-  "err.fs.locked": "该文件正被其他程序使用：{error}"
+  "err.fs.locked": "该文件正被其他程序使用：{error}",
+  "err.log.autoOpen": "无法在 {dir} 中创建自动会话日志：{error}。请在“设置 › 终端”中选择其他日志文件夹，或为此会话关闭“自动记录会话”。"
 }

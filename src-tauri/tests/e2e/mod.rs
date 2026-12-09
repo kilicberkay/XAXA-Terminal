@@ -1122,6 +1122,46 @@ async fn shell_auto_log_records_from_the_first_byte() {
 
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
+async fn shell_auto_log_failure_refuses_the_shell() {
+    for b in backends().await {
+        // A regular file where the log folder should be
+        let not_dir =
+            std::env::temp_dir().join(format!("xaxa-e2e-notdir-{}", uuid::Uuid::new_v4()));
+        std::fs::write(&not_dir, "").unwrap();
+        let conn_id = connect_ok(&req(&b)).await;
+        let log = serde_json::from_value(json!({
+            "name": "e2e", "dir": not_dir, "plain": true, "timestamps": true, "utcOffsetMin": 0
+        }))
+        .unwrap();
+        let before = app().state::<term::Terminals>().count();
+        let err = ssh_open_shell(
+            app().clone(),
+            app().state(),
+            app().state(),
+            conn_id.clone(),
+            80,
+            24,
+            Channel::new(|_| Ok(())),
+            Some(log),
+        )
+        .await
+        .unwrap_err();
+        assert!(err.starts_with("err.log.autoOpen|"), "{}: {err}", b.name);
+        assert_eq!(
+            app().state::<term::Terminals>().count(),
+            before,
+            "{}",
+            b.name
+        );
+        // The connection itself stays usable
+        Shell::open(&conn_id, 80, 24).await.write("exit\n");
+        disconnect(&conn_id).await;
+        let _ = std::fs::remove_file(&not_dir);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
 async fn sftp_operations() {
     for b in backends().await {
         let c = connect_ok(&req(&b)).await;
