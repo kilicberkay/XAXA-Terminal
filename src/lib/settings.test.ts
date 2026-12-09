@@ -59,6 +59,9 @@ const DEFAULTS = {
   bellStyle: "none",
   keywordHighlight: false,
   highlightRules: DEFAULT_HIGHLIGHT_RULES,
+  autoLogDir: "",
+  autoLogPlain: true,
+  autoLogTimestamps: true,
 };
 
 beforeEach(() => {
@@ -126,6 +129,9 @@ describe("loading", () => {
       highlightRules: [
         { id: "r1", pattern: "timeout", regex: false, caseSensitive: true, wholeWord: false, color: "magenta", enabled: false, notify: true, slow: true },
       ],
+      autoLogDir: "/home/u/audit",
+      autoLogPlain: false,
+      autoLogTimestamps: false,
     };
     expect({ ...(await load(v)).settings }).toEqual(v);
   });
@@ -162,6 +168,10 @@ describe("loading", () => {
     ["defaultShell", 7, ""],
     ["defaultShell", null, ""],
     ["defaultShell", "x".repeat(2000), "x".repeat(1024)],
+    ["autoLogDir", 7, ""],
+    ["autoLogDir", "x".repeat(2000), "x".repeat(1024)],
+    ["autoLogPlain", "false", true],
+    ["autoLogTimestamps", 0, true],
     ["externalEditor", "  vim  ", "vim"],
     ["externalEditor", 42, ""],
     ["externalEditor", "x".repeat(300), "x".repeat(260)],

@@ -216,5 +216,6 @@
   "err.sftp.quota": "Your disk quota on the server is exceeded: {reply}",
   "err.sftp.readOnly": "The server's file system is read-only: {reply}",
   "err.fs.diskFull": "The local disk is full: {error}",
-  "err.fs.locked": "The file is in use by another program: {error}"
+  "err.fs.locked": "The file is in use by another program: {error}",
+  "err.log.autoOpen": "Couldn't create the automatic session log in {dir}: {error}. Choose another log folder in Settings › Terminal, or turn off “Log sessions automatically” for this session."
 }

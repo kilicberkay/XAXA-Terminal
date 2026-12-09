@@ -92,6 +92,7 @@ describe("SettingsDialog", () => {
     ["osc52", "Terminal"],
     ["line height", "Terminal"],
     ["screen reader", "Terminal"],
+    ["log folder", "Terminal"],
   ])("newer settings are searchable too: %j → %s", async (q, cat) => {
     render(SettingsDialog);
     await fireEvent.input(screen.getByRole("searchbox", { name: "Search settings" }), { target: { value: q } });
@@ -290,6 +291,42 @@ describe("SettingsDialog", () => {
     await flush();
     expect(settings.externalEditor).toBe("/usr/bin/code");
     expect((screen.getByLabelText("External editor") as HTMLInputElement).value).toBe("/usr/bin/code");
+  });
+
+  it("Terminal: automatic session logs show the resolved folder; Browse/Default change it; format and timestamps", async () => {
+    const DEFAULT_DIR = "/home/u/.local/share/xaxa/logs/sessions";
+    mockApi({ session_log_default_dir: () => DEFAULT_DIR });
+    render(SettingsDialog);
+    await openCat("Terminal");
+    await flush();
+    const logs = screen.getByRole("region", { name: "Automatic session logs" });
+    expect(logs.getAttribute("aria-describedby")).toBe("st-logs-help");
+    const folder = within(logs).getByRole("group", { name: "Log folder" });
+    expect(within(folder).getByTitle(DEFAULT_DIR).textContent).toBe(DEFAULT_DIR);
+    expect(within(folder).queryByRole("textbox")).toBeNull();
+    expect(within(folder).queryByRole("button", { name: "Use the default log folder" })).toBeNull();
+
+    const long = "/home/u/" + "deep/".repeat(20) + "audit-logs";
+    vi.mocked(openFile).mockResolvedValueOnce(long);
+    await fireEvent.click(within(folder).getByRole("button", { name: "Browse" }));
+    await flush();
+    expect(vi.mocked(openFile)).toHaveBeenCalledWith(expect.objectContaining({ directory: true }));
+    expect(settings.autoLogDir).toBe(long);
+    // A long path keeps its end visible; the full path is in the tooltip
+    const shown = within(folder).getByTitle(long).textContent!;
+    expect(shown.startsWith("…") && shown.endsWith("/audit-logs") && shown.length < long.length).toBe(true);
+    await fireEvent.click(within(folder).getByRole("button", { name: "Use the default log folder" }));
+    expect(settings.autoLogDir).toBe("");
+
+    expect(screen.getByLabelText("Format").className).toContain("w-72");
+    expect(sw("Timestamp each line").checked).toBe(true);
+    await fireEvent.change(screen.getByLabelText("Format"), { target: { value: "raw" } });
+    expect(settings.autoLogPlain).toBe(false);
+    // Raw: shown off and disabled, the stored choice is kept for plain text
+    expect(sw("Timestamp each line")).toMatchObject({ checked: false, disabled: true });
+    expect(settings.autoLogTimestamps).toBe(true);
+    await fireEvent.change(screen.getByLabelText("Format"), { target: { value: "plain" } });
+    expect(sw("Timestamp each line")).toMatchObject({ checked: true, disabled: false });
   });
 
   it("General: tray, start minimized and notification switches update the settings", async () => {

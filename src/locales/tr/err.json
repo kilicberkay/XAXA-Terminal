@@ -216,5 +216,6 @@
   "err.sftp.quota": "Sunucudaki disk kotan aşıldı: {reply}",
   "err.sftp.readOnly": "Sunucunun dosya sistemi salt okunur: {reply}",
   "err.fs.diskFull": "Yerel disk dolu: {error}",
-  "err.fs.locked": "Dosya başka bir program tarafından kullanılıyor: {error}"
+  "err.fs.locked": "Dosya başka bir program tarafından kullanılıyor: {error}",
+  "err.log.autoOpen": "{dir} içinde otomatik oturum günlüğü oluşturulamadı: {error}. Ayarlar › Terminal bölümünden başka bir günlük klasörü seçin veya bu oturum için “Oturumları otomatik kaydet” seçeneğini kapatın."
 }

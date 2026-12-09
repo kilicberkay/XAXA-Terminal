@@ -2,7 +2,8 @@ import { ask as askDialog } from "@tauri-apps/plugin-dialog";
 import { emit } from "@tauri-apps/api/event";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { app, handleSshClosed, handleTermExit, openLocal, openSerial, paneActions, quickConnect, setMultiExec, splitPane } from "../lib/app.svelte";
+import { app, handleSshClosed, handleTermExit, openLocal, openProfile, openSerial, paneActions, quickConnect, setMultiExec, splitPane } from "../lib/app.svelte";
+import type { Profile } from "../lib/api";
 import { settings, ui } from "../lib/settings.svelte";
 import { toasts } from "../lib/toast.svelte";
 import TerminalPane from "./TerminalPane.svelte";
@@ -687,6 +688,95 @@ describe("TerminalPane — reconnect", () => {
     expect(tab.reconnect).toBeNull();
     expect(ipc.argsOf("ssh_connect")).toHaveLength(1);
     expect(statusText()).toContain("Connection lost");
+  });
+});
+
+describe("TerminalPane — automatic session logs", () => {
+  const profile = (extra: Partial<Profile> = {}): Profile => ({
+    id: "p1",
+    name: "web",
+    group: null,
+    host: "web.example",
+    port: 22,
+    username: "root",
+    auth: "password",
+    keyPath: null,
+    jumpProfileId: null,
+    autoLog: true,
+    hasSecret: false,
+    ...extra,
+  });
+  afterEach(() => {
+    app.profiles = [];
+  });
+
+  async function mountProfileSsh(logPath: (termId: string) => string | null) {
+    let n = 0;
+    const ipc = mockApi({
+      ssh_connect: () => ({ status: "connected", connId: `c${++n}` }),
+      ssh_open_shell: (a) => `s-${a.connId}`,
+      session_log_path: (a) => logPath(a.termId as string),
+    });
+    app.profiles = [profile()];
+    quickConnect("root@web.example");
+    await flush();
+    const tab = app.tabs.at(-1)!;
+    tab.req!.profileId = "p1";
+    render(TerminalPane, { tab, pane: tab.panes[0] });
+    await flush();
+    return { ipc, tab };
+  }
+
+  it("SSH: the log request goes with ssh_open_shell, the badge shows the file; a reconnect requests a new log", async () => {
+    const { ipc, tab } = await mountProfileSsh((id) => `/home/u/logs/web_${id}.log`);
+    expect(ipc.argsOf("ssh_open_shell")).toEqual([
+      expect.objectContaining({ connId: "c1", log: expect.objectContaining({ name: "web", dir: "", plain: true, timestamps: true }) }),
+    ]);
+    expect(tab.panes[0].logging).toBe(true);
+    expect(screen.getByTitle("Recording to /home/u/logs/web_s-c1.log")).toBeTruthy();
+
+    vi.useFakeTimers();
+    handleSshClosed({ connId: "c1", reason: "timeout" });
+    await advance(2000);
+    expect(ipc.argsOf("ssh_open_shell").map((a) => [a.connId, !!a.log])).toEqual([
+      ["c1", true],
+      ["c2", true],
+    ]);
+    expect(screen.getByTitle("Recording to /home/u/logs/web_s-c2.log")).toBeTruthy();
+  });
+
+  it("a log that already ended when the shell opened leaves no false recording badge", async () => {
+    const { tab } = await mountProfileSsh(() => null);
+    expect(tab.panes[0].logging).toBe(false);
+    expect(screen.queryByText("Rec")).toBeNull();
+  });
+
+  it("Telnet profile: telnet_open gets the log request", async () => {
+    const ipc = mockApi({ telnet_open: () => "tn1", session_log_path: () => "/l/sw.log" });
+    const sw = profile({ id: "t1", name: "sw", protocol: "telnet", port: 23 });
+    app.profiles = [sw];
+    void openProfile(sw);
+    const tab = app.tabs.at(-1)!;
+    render(TerminalPane, { tab, pane: tab.panes[0] });
+    await flush();
+    expect(ipc.argsOf("telnet_open")).toEqual([
+      expect.objectContaining({ host: "web.example", port: 23, log: expect.objectContaining({ name: "sw" }) }),
+    ]);
+    expect(tab.panes[0].logging).toBe(true);
+  });
+
+  it("local shells and serial ports never send a log request", async () => {
+    app.profiles = [profile()];
+    const ipc = mockApi({ local_open: () => "l1", serial_open: () => "ser1" });
+    openLocal(null);
+    render(TerminalPane, { tab: app.tabs.at(-1)!, pane: app.tabs.at(-1)!.panes[0] });
+    openSerial("/dev/ttyUSB0", 9600);
+    render(TerminalPane, { tab: app.tabs.at(-1)!, pane: app.tabs.at(-1)!.panes[0] });
+    await flush();
+    expect(ipc.argsOf("local_open")[0]).not.toHaveProperty("log");
+    expect(ipc.argsOf("serial_open")[0]).not.toHaveProperty("log");
+    expect(ipc.called("session_log_path")).toBe(false);
+    expect(app.tabs.flatMap((t) => t.panes.map((p) => p.logging))).toEqual([false, false]);
   });
 });
 

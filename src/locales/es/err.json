@@ -216,5 +216,6 @@
   "err.sftp.quota": "Se superó su cuota de disco en el servidor: {reply}",
   "err.sftp.readOnly": "El sistema de archivos del servidor es de solo lectura: {reply}",
   "err.fs.diskFull": "El disco local está lleno: {error}",
-  "err.fs.locked": "Otro programa está usando el archivo: {error}"
+  "err.fs.locked": "Otro programa está usando el archivo: {error}",
+  "err.log.autoOpen": "No se pudo crear el registro automático de sesión en {dir}: {error}. Elige otra carpeta de registros en Ajustes › Terminal o desactiva «Registrar sesiones automáticamente» para esta sesión."
 }

@@ -116,5 +116,7 @@
   "profile.totpCleared": "تم حذف سر TOTP",
   "profile.totpRemaining": "متبقٍ {seconds} ث",
   "profile.copyTotp": "نسخ الرمز",
-  "profile.totpCopied": "تم نسخ الرمز"
+  "profile.totpCopied": "تم نسخ الرمز",
+  "profile.autoLog": "تسجيل الجلسات تلقائيًا",
+  "profile.autoLogHelp": "يُسجَّل كل اتصال بهذه الجلسة في ملف جديد داخل مجلد السجلات (الإعدادات › الطرفية). قد تحتوي السجلات على مخرجات حساسة وتُخزَّن دون تشفير."
 }

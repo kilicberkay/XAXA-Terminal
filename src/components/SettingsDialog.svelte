@@ -3,6 +3,7 @@
   import { open as openFile } from "@tauri-apps/plugin-dialog";
   import { tick } from "svelte";
   import { version } from "../../package.json";
+  import { api } from "../lib/api";
   import { app } from "../lib/app.svelte";
   import { AVAILABLE, rich, t } from "../lib/i18n.svelte";
   import { detectLocale, LOCALES } from "../lib/locales";
@@ -47,11 +48,20 @@
   const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent);
   let autostart = $state(false);
   let autostartBusy = $state(false);
+  /** Resolved default folder of automatic session logs (empty until the backend answers) */
+  let defaultLogDir = $state("");
+  const logDir = $derived(settings.autoLogDir || defaultLogDir);
+  /** Long paths keep their end (the folder name) visible; the full path is in the tooltip */
+  const pathTail = (p: string, max = 56): string => (p.length > max ? `…${p.slice(-(max - 1))}` : p);
 
   $effect(() => {
     if (!app.settingsOpen) return;
     void isAutostartEnabled()
       .then((v) => (autostart = v))
+      .catch(() => {});
+    void api
+      .sessionLogDefaultDir()
+      .then((d) => (defaultLogDir = d))
       .catch(() => {});
   });
 
@@ -88,7 +98,7 @@
       icon: "terminal",
       label: () => t("settings.terminal"),
       keywords: () =>
-        `${t("settings.terminal")} ${t("settings.fontSize")} ${t("settings.fontFamily")} ${t("settings.terminalScheme")} ${t("settings.scrollback")} ${t("settings.cursorStyle")} ${t("settings.cursorBlink")} ${t("settings.copyOnSelect")} ${t("settings.ctrlCopyPaste")} ${t("settingsTransfer.rightClickPaste")} ${t("settings.confirmMultilinePaste")} ${t("settings.defaultShell")} ${t("settings.osc52Clipboard")} ${t("settings.lineHeight")} ${t("settings.bellStyle")} ${t("settings.screenReaderMode")} ${t("settings.macOptionIsMeta")} ${t("highlight.title")} keyword highlight regex font color scheme scrollback cursor paste shell wsl powershell bash osc52 clipboard line height bell screen reader accessibility option meta macos`,
+        `${t("settings.terminal")} ${t("settings.fontSize")} ${t("settings.fontFamily")} ${t("settings.terminalScheme")} ${t("settings.scrollback")} ${t("settings.cursorStyle")} ${t("settings.cursorBlink")} ${t("settings.copyOnSelect")} ${t("settings.ctrlCopyPaste")} ${t("settingsTransfer.rightClickPaste")} ${t("settings.confirmMultilinePaste")} ${t("settings.defaultShell")} ${t("settings.osc52Clipboard")} ${t("settings.lineHeight")} ${t("settings.bellStyle")} ${t("settings.screenReaderMode")} ${t("settings.macOptionIsMeta")} ${t("settings.sessionLogs")} ${t("settings.logFolder")} ${t("highlight.title")} keyword highlight regex font color scheme scrollback cursor paste shell wsl powershell bash osc52 clipboard line height bell screen reader accessibility option meta macos log logging audit`,
     },
     {
       id: "files",
@@ -213,6 +223,15 @@
       if (u) updates.dialogOpen = true;
     } catch (e) {
       toast(t("settings.updateCheckFailed", { error: errorText(e) }), "error");
+    }
+  }
+
+  async function browseLogDir(): Promise<void> {
+    try {
+      const path = await openFile({ title: t("settings.pickLogFolder"), multiple: false, directory: true });
+      if (typeof path === "string") settings.autoLogDir = path;
+    } catch (e) {
+      toast(errorText(e), "error");
     }
   }
 
@@ -392,228 +411,284 @@
           </section>
         </div>
       {:else if active === "terminal"}
-        <section class="space-y-4" aria-labelledby="st-h-term">
-          <h3 id="st-h-term" class="text-sm font-semibold text-fg-strong">{t("settings.terminal")}</h3>
-          <div class="grid grid-cols-2 gap-3">
-            <div>
-              <label class="label" for="st-font">{t("settings.fontSize")}</label>
-              <input
-                id="st-font"
-                class="field"
-                type="number"
-                min={FONT_MIN}
-                max={FONT_MAX}
-                aria-describedby="st-font-help"
-                value={settings.fontSize}
-                oninput={(e) => commitNum(e.currentTarget, "fontSize", FONT_MIN, FONT_MAX, false)}
-                onchange={(e) => commitNum(e.currentTarget, "fontSize", FONT_MIN, FONT_MAX, true)}
-              />
-              <p id="st-font-help" class="help">{t("settings.fontSizeHelp", { min: FONT_MIN, max: FONT_MAX })}</p>
+        <div class="divide-y divide-line">
+          <section class="space-y-4 pb-5" aria-labelledby="st-h-term">
+            <h3 id="st-h-term" class="text-sm font-semibold text-fg-strong">{t("settings.terminal")}</h3>
+            <div class="grid grid-cols-2 gap-3">
+              <div>
+                <label class="label" for="st-font">{t("settings.fontSize")}</label>
+                <input
+                  id="st-font"
+                  class="field"
+                  type="number"
+                  min={FONT_MIN}
+                  max={FONT_MAX}
+                  aria-describedby="st-font-help"
+                  value={settings.fontSize}
+                  oninput={(e) => commitNum(e.currentTarget, "fontSize", FONT_MIN, FONT_MAX, false)}
+                  onchange={(e) => commitNum(e.currentTarget, "fontSize", FONT_MIN, FONT_MAX, true)}
+                />
+                <p id="st-font-help" class="help">{t("settings.fontSizeHelp", { min: FONT_MIN, max: FONT_MAX })}</p>
+              </div>
+              <div>
+                <label class="label" for="st-scroll">{t("settings.scrollback")}</label>
+                <input
+                  id="st-scroll"
+                  class="field"
+                  type="number"
+                  min="1000"
+                  max="100000"
+                  step="1000"
+                  aria-describedby="st-scroll-help"
+                  value={settings.scrollback}
+                  oninput={(e) => commitNum(e.currentTarget, "scrollback", 1000, 100000, false)}
+                  onchange={(e) => commitNum(e.currentTarget, "scrollback", 1000, 100000, true)}
+                />
+                <p id="st-scroll-help" class="help">{t("settings.scrollbackHelp", { min: 1000, max: 100000 })}</p>
+              </div>
             </div>
-            <div>
-              <label class="label" for="st-scroll">{t("settings.scrollback")}</label>
-              <input
-                id="st-scroll"
-                class="field"
-                type="number"
-                min="1000"
-                max="100000"
-                step="1000"
-                aria-describedby="st-scroll-help"
-                value={settings.scrollback}
-                oninput={(e) => commitNum(e.currentTarget, "scrollback", 1000, 100000, false)}
-                onchange={(e) => commitNum(e.currentTarget, "scrollback", 1000, 100000, true)}
-              />
-              <p id="st-scroll-help" class="help">{t("settings.scrollbackHelp", { min: 1000, max: 100000 })}</p>
-            </div>
-          </div>
 
-          <div class="grid grid-cols-2 gap-3">
-            <div>
-              <label class="label" for="st-font-family">{t("settings.fontFamily")}</label>
-              <input
-                id="st-font-family"
-                class="field font-mono text-xs"
-                maxlength="120"
-                spellcheck="false"
-                autocomplete="off"
-                dir="ltr"
-                placeholder={t("settings.fontFamilyPlaceholder")}
-                value={settings.fontFamily}
-                oninput={(e) => commitFontFamily(e.currentTarget, false)}
-                onchange={(e) => commitFontFamily(e.currentTarget, true)}
-              />
+            <div class="grid grid-cols-2 gap-3">
+              <div>
+                <label class="label" for="st-font-family">{t("settings.fontFamily")}</label>
+                <input
+                  id="st-font-family"
+                  class="field font-mono text-xs"
+                  maxlength="120"
+                  spellcheck="false"
+                  autocomplete="off"
+                  dir="ltr"
+                  placeholder={t("settings.fontFamilyPlaceholder")}
+                  value={settings.fontFamily}
+                  oninput={(e) => commitFontFamily(e.currentTarget, false)}
+                  onchange={(e) => commitFontFamily(e.currentTarget, true)}
+                />
+              </div>
+              <div>
+                <label class="label" for="st-scheme">{t("settings.terminalScheme")}</label>
+                <select id="st-scheme" class="field" bind:value={settings.terminalScheme}>
+                  {#each TERMINAL_SCHEMES as scheme (scheme)}
+                    <option value={scheme}>{t(`settings.scheme.${scheme}`)}</option>
+                  {/each}
+                </select>
+              </div>
             </div>
+
             <div>
-              <label class="label" for="st-scheme">{t("settings.terminalScheme")}</label>
-              <select id="st-scheme" class="field" bind:value={settings.terminalScheme}>
-                {#each TERMINAL_SCHEMES as scheme (scheme)}
-                  <option value={scheme}>{t(`settings.scheme.${scheme}`)}</option>
+              <label class="label" for="st-default-shell">{t("settings.defaultShell")}</label>
+              <select id="st-default-shell" class="field w-72 max-w-full" aria-describedby="st-default-shell-help" bind:value={settings.defaultShell}>
+                <option value="">{t("settings.defaultShellSystem")}</option>
+                {#each app.shells as s (s.id)}
+                  <option value={s.id}>{s.name}</option>
                 {/each}
+                <!-- If the saved shell is no longer found, the selection must not change silently -->
+                {#if settings.defaultShell && !app.shells.some((s) => s.id === settings.defaultShell)}
+                  <option value={settings.defaultShell}>{t("settings.defaultShellMissing", { id: settings.defaultShell })}</option>
+                {/if}
               </select>
+              <p id="st-default-shell-help" class="help">{t("settings.defaultShellHelp")}</p>
             </div>
-          </div>
 
-          <div>
-            <label class="label" for="st-default-shell">{t("settings.defaultShell")}</label>
-            <select id="st-default-shell" class="field w-72 max-w-full" aria-describedby="st-default-shell-help" bind:value={settings.defaultShell}>
-              <option value="">{t("settings.defaultShellSystem")}</option>
-              {#each app.shells as s (s.id)}
-                <option value={s.id}>{s.name}</option>
-              {/each}
-              <!-- If the saved shell is no longer found, the selection must not change silently -->
-              {#if settings.defaultShell && !app.shells.some((s) => s.id === settings.defaultShell)}
-                <option value={settings.defaultShell}>{t("settings.defaultShellMissing", { id: settings.defaultShell })}</option>
-              {/if}
-            </select>
-            <p id="st-default-shell-help" class="help">{t("settings.defaultShellHelp")}</p>
-          </div>
-
-          <div>
-            <span class="label" id="st-cursor">{t("settings.cursorStyle")}</span>
-            <div class="segmented" role="group" aria-labelledby="st-cursor">
-              {#each CURSORS as c (c)}
-                <button
-                  type="button"
-                  class="segment"
-                  aria-pressed={settings.cursorStyle === c}
-                  onclick={() => (settings.cursorStyle = c)}
-                >
-                  {t(`settings.cursor.${c}`)}
-                </button>
-              {/each}
+            <div>
+              <span class="label" id="st-cursor">{t("settings.cursorStyle")}</span>
+              <div class="segmented" role="group" aria-labelledby="st-cursor">
+                {#each CURSORS as c (c)}
+                  <button
+                    type="button"
+                    class="segment"
+                    aria-pressed={settings.cursorStyle === c}
+                    onclick={() => (settings.cursorStyle = c)}
+                  >
+                    {t(`settings.cursor.${c}`)}
+                  </button>
+                {/each}
+              </div>
             </div>
-          </div>
 
-          {#each SWITCHES as key (key)}
+            {#each SWITCHES as key (key)}
+              <div class="flex items-start justify-between gap-4">
+                <div>
+                  <label class="text-sm text-fg" for="st-{key}">{t(`settings.${key}`)}</label>
+                  <p id="st-{key}-help" class="help">{t(`settings.${key}Help`)}</p>
+                </div>
+                <input
+                  id="st-{key}"
+                  type="checkbox"
+                  class="switch mt-0.5"
+                  role="switch"
+                  aria-describedby="st-{key}-help"
+                  bind:checked={settings[key]}
+                />
+              </div>
+            {/each}
+
             <div class="flex items-start justify-between gap-4">
               <div>
-                <label class="text-sm text-fg" for="st-{key}">{t(`settings.${key}`)}</label>
-                <p id="st-{key}-help" class="help">{t(`settings.${key}Help`)}</p>
+                <label class="text-sm text-fg" for="st-rightClickPaste">{t("settingsTransfer.rightClickPaste")}</label>
+                <p id="st-rightClickPaste-help" class="help">{t("settingsTransfer.rightClickPasteHelp")}</p>
               </div>
               <input
-                id="st-{key}"
+                id="st-rightClickPaste"
                 type="checkbox"
                 class="switch mt-0.5"
                 role="switch"
-                aria-describedby="st-{key}-help"
-                bind:checked={settings[key]}
+                aria-describedby="st-rightClickPaste-help"
+                bind:checked={settings.rightClickPaste}
               />
             </div>
-          {/each}
 
-          <div class="flex items-start justify-between gap-4">
-            <div>
-              <label class="text-sm text-fg" for="st-rightClickPaste">{t("settingsTransfer.rightClickPaste")}</label>
-              <p id="st-rightClickPaste-help" class="help">{t("settingsTransfer.rightClickPasteHelp")}</p>
+            <div class="flex items-start justify-between gap-4">
+              <div>
+                <label class="text-sm text-fg" for="st-confirmMultilinePaste">
+                  {t("settings.confirmMultilinePaste")}
+                </label>
+                <p id="st-confirmMultilinePaste-help" class="help">
+                  {t("settings.confirmMultilinePasteHelp",
+                  )}
+                </p>
+              </div>
+              <input
+                id="st-confirmMultilinePaste"
+                type="checkbox"
+                class="switch mt-0.5"
+                role="switch"
+                aria-describedby="st-confirmMultilinePaste-help"
+                bind:checked={settings.confirmMultilinePaste}
+              />
             </div>
-            <input
-              id="st-rightClickPaste"
-              type="checkbox"
-              class="switch mt-0.5"
-              role="switch"
-              aria-describedby="st-rightClickPaste-help"
-              bind:checked={settings.rightClickPaste}
-            />
-          </div>
 
-          <div class="flex items-start justify-between gap-4">
             <div>
-              <label class="text-sm text-fg" for="st-confirmMultilinePaste">
-                {t("settings.confirmMultilinePaste")}
+              <label class="label" for="st-osc52">
+                {t("settings.osc52Clipboard")}
               </label>
-              <p id="st-confirmMultilinePaste-help" class="help">
-                {t("settings.confirmMultilinePasteHelp",
+              <select id="st-osc52" class="field w-64 max-w-full" bind:value={settings.osc52Clipboard}>
+                <option value="off">{t("settings.osc52.off")}</option>
+                <option value="write">{t("settings.osc52.write")}</option>
+                <option value="readwrite">{t("settings.osc52.readwrite")}</option>
+              </select>
+              <p class="help">
+                {t("settings.osc52ClipboardHelp",
                 )}
               </p>
             </div>
-            <input
-              id="st-confirmMultilinePaste"
-              type="checkbox"
-              class="switch mt-0.5"
-              role="switch"
-              aria-describedby="st-confirmMultilinePaste-help"
-              bind:checked={settings.confirmMultilinePaste}
-            />
-          </div>
 
-          <div>
-            <label class="label" for="st-osc52">
-              {t("settings.osc52Clipboard")}
-            </label>
-            <select id="st-osc52" class="field w-64 max-w-full" bind:value={settings.osc52Clipboard}>
-              <option value="off">{t("settings.osc52.off")}</option>
-              <option value="write">{t("settings.osc52.write")}</option>
-              <option value="readwrite">{t("settings.osc52.readwrite")}</option>
-            </select>
-            <p class="help">
-              {t("settings.osc52ClipboardHelp",
-              )}
-            </p>
-          </div>
-
-          <div class="grid grid-cols-2 gap-3">
-            <div>
-              <label class="label" for="st-line-height">{t("settings.lineHeight")}</label>
-              <input
-                id="st-line-height"
-                class="field"
-                type="number"
-                min="1"
-                max="2"
-                step="0.1"
-                value={settings.lineHeight}
-                onchange={(e) => {
-                  const n = Number(e.currentTarget.value);
-                  settings.lineHeight = Number.isFinite(n) ? Math.min(2, Math.max(1, Math.round(n * 10) / 10)) : 1.2;
-                  e.currentTarget.value = String(settings.lineHeight);
-                }}
-              />
+            <div class="grid grid-cols-2 gap-3">
+              <div>
+                <label class="label" for="st-line-height">{t("settings.lineHeight")}</label>
+                <input
+                  id="st-line-height"
+                  class="field"
+                  type="number"
+                  min="1"
+                  max="2"
+                  step="0.1"
+                  value={settings.lineHeight}
+                  onchange={(e) => {
+                    const n = Number(e.currentTarget.value);
+                    settings.lineHeight = Number.isFinite(n) ? Math.min(2, Math.max(1, Math.round(n * 10) / 10)) : 1.2;
+                    e.currentTarget.value = String(settings.lineHeight);
+                  }}
+                />
+              </div>
+              <div>
+                <label class="label" for="st-bell">{t("settings.bellStyle")}</label>
+                <select id="st-bell" class="field" bind:value={settings.bellStyle}>
+                  {#each BELL_STYLES as b (b)}
+                    <option value={b}>{t(`settings.bell.${b}`)}</option>
+                  {/each}
+                </select>
+              </div>
             </div>
-            <div>
-              <label class="label" for="st-bell">{t("settings.bellStyle")}</label>
-              <select id="st-bell" class="field" bind:value={settings.bellStyle}>
-                {#each BELL_STYLES as b (b)}
-                  <option value={b}>{t(`settings.bell.${b}`)}</option>
-                {/each}
-              </select>
-            </div>
-          </div>
 
-          <div class="flex items-start justify-between gap-4">
-            <div>
-              <label class="text-sm text-fg" for="st-screenReader">{t("settings.screenReaderMode")}</label>
-              <p id="st-screenReader-help" class="help">{t("settings.screenReaderModeHelp")}</p>
-            </div>
-            <input
-              id="st-screenReader"
-              type="checkbox"
-              class="switch mt-0.5"
-              role="switch"
-              aria-describedby="st-screenReader-help"
-              bind:checked={settings.screenReaderMode}
-            />
-          </div>
-
-          {#if isMac}
             <div class="flex items-start justify-between gap-4">
               <div>
-                <label class="text-sm text-fg" for="st-macOptionIsMeta">{t("settings.macOptionIsMeta")}</label>
-                <p id="st-macOptionIsMeta-help" class="help">{t("settings.macOptionIsMetaHelp")}</p>
+                <label class="text-sm text-fg" for="st-screenReader">{t("settings.screenReaderMode")}</label>
+                <p id="st-screenReader-help" class="help">{t("settings.screenReaderModeHelp")}</p>
               </div>
               <input
-                id="st-macOptionIsMeta"
+                id="st-screenReader"
                 type="checkbox"
                 class="switch mt-0.5"
                 role="switch"
-                aria-describedby="st-macOptionIsMeta-help"
-                bind:checked={settings.macOptionIsMeta}
+                aria-describedby="st-screenReader-help"
+                bind:checked={settings.screenReaderMode}
               />
             </div>
-          {/if}
-        </section>
-        <div id="st-highlight" class="mt-5 border-t border-line pt-5">
-          <HighlightSettings />
+
+            {#if isMac}
+              <div class="flex items-start justify-between gap-4">
+                <div>
+                  <label class="text-sm text-fg" for="st-macOptionIsMeta">{t("settings.macOptionIsMeta")}</label>
+                  <p id="st-macOptionIsMeta-help" class="help">{t("settings.macOptionIsMetaHelp")}</p>
+                </div>
+                <input
+                  id="st-macOptionIsMeta"
+                  type="checkbox"
+                  class="switch mt-0.5"
+                  role="switch"
+                  aria-describedby="st-macOptionIsMeta-help"
+                  bind:checked={settings.macOptionIsMeta}
+                />
+              </div>
+            {/if}
+          </section>
+
+          <section class="space-y-3 py-5" aria-labelledby="st-h-logs" aria-describedby="st-logs-help">
+            <h3 id="st-h-logs" class="text-sm font-semibold text-fg-strong">{t("settings.sessionLogs")}</h3>
+            <p id="st-logs-help" class="help">{t("settings.sessionLogsHelp")}</p>
+            <div class="flex items-start justify-between gap-3" role="group" aria-labelledby="st-log-dir">
+              <div class="min-w-0">
+                <p id="st-log-dir" class="text-sm text-fg">{t("settings.logFolder")}</p>
+                {#if logDir}
+                  <p class="mt-1 font-mono text-xs text-fg-2" dir="ltr" title={logDir}>{pathTail(logDir)}</p>
+                {:else}
+                  <p class="help mt-1">{t("settings.logFolderDefault")}</p>
+                {/if}
+              </div>
+              <div class="flex shrink-0 gap-1.5">
+                <button type="button" class="btn btn-sm" onclick={browseLogDir}>
+                  <Icon name="folder" size={13} />{t("settings.browse")}
+                </button>
+                {#if settings.autoLogDir}
+                  <button type="button" class="btn btn-ghost btn-sm" onclick={() => (settings.autoLogDir = "")}>
+                    {t("settings.clearLogFolder")}
+                  </button>
+                {/if}
+              </div>
+            </div>
+            <div>
+              <label class="label" for="st-log-format">{t("settings.logFormat")}</label>
+              <select
+                id="st-log-format"
+                class="field w-72 max-w-full"
+                value={settings.autoLogPlain ? "plain" : "raw"}
+                onchange={(e) => (settings.autoLogPlain = e.currentTarget.value === "plain")}
+              >
+                <option value="plain">{t("terminal.logPlain")}</option>
+                <option value="raw">{t("terminal.logRaw")}</option>
+              </select>
+            </div>
+            <div class="flex items-start justify-between gap-4">
+              <!-- Raw logs have no timestamps: shown off and dimmed, the stored choice is kept for plain text -->
+              <div class={settings.autoLogPlain ? "" : "opacity-60"}>
+                <label class="text-sm text-fg" for="st-log-timestamps">{t("settings.logTimestamps")}</label>
+                <p id="st-log-timestamps-help" class="help">{t("settings.logTimestampsHelp")}</p>
+              </div>
+              <input
+                id="st-log-timestamps"
+                type="checkbox"
+                class="switch mt-0.5"
+                role="switch"
+                aria-describedby="st-log-timestamps-help"
+                disabled={!settings.autoLogPlain}
+                checked={settings.autoLogPlain && settings.autoLogTimestamps}
+                onchange={(e) => (settings.autoLogTimestamps = e.currentTarget.checked)}
+              />
+            </div>
+          </section>
+          <div id="st-highlight" class="pt-5">
+            <HighlightSettings />
+          </div>
         </div>
       {:else if active === "files"}
         <div class="divide-y divide-line">

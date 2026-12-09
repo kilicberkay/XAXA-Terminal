@@ -216,5 +216,6 @@
   "err.sftp.quota": "Votre quota disque sur le serveur est dépassé : {reply}",
   "err.sftp.readOnly": "Le système de fichiers du serveur est en lecture seule : {reply}",
   "err.fs.diskFull": "Le disque local est plein : {error}",
-  "err.fs.locked": "Le fichier est utilisé par un autre programme : {error}"
+  "err.fs.locked": "Le fichier est utilisé par un autre programme : {error}",
+  "err.log.autoOpen": "Impossible de créer le journal de session automatique dans {dir} : {error}. Choisissez un autre dossier des journaux dans Paramètres › Terminal, ou désactivez « Journaliser les sessions automatiquement » pour cette session."
 }

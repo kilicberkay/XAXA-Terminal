@@ -216,5 +216,6 @@
   "err.sftp.quota": "Kuota disk Anda di server terlampaui: {reply}",
   "err.sftp.readOnly": "Sistem berkas server hanya-baca: {reply}",
   "err.fs.diskFull": "Disk lokal penuh: {error}",
-  "err.fs.locked": "Berkas sedang digunakan oleh program lain: {error}"
+  "err.fs.locked": "Berkas sedang digunakan oleh program lain: {error}",
+  "err.log.autoOpen": "Tidak dapat membuat log sesi otomatis di {dir}: {error}. Pilih folder log lain di Pengaturan › Terminal, atau nonaktifkan “Catat sesi secara otomatis” untuk sesi ini."
 }

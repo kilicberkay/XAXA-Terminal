@@ -505,6 +505,7 @@ pub fn run() {
             #[cfg(windows)]
             startup_trace::open(app.handle());
             vault::init(app.handle())?;
+            session_log::init(app.handle().clone());
             sftp::init(app.handle());
             external_edit::cleanup(app.handle());
             sftp::clean_drag_cache(app.handle());
@@ -592,6 +593,8 @@ pub fn run() {
             ssh::ssh_auth_cancel,
             session_log::session_log_start,
             session_log::session_log_stop,
+            session_log::session_log_path,
+            session_log::session_log_default_dir,
             vault::known_hosts_list,
             vault::known_hosts_remove,
             ssh::ssh_open_shell,

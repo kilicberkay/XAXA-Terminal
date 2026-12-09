@@ -116,5 +116,7 @@
   "profile.totpCleared": "TOTP secret deleted",
   "profile.totpRemaining": "{seconds} s left",
   "profile.copyTotp": "Copy code",
-  "profile.totpCopied": "Code copied"
+  "profile.totpCopied": "Code copied",
+  "profile.autoLog": "Log sessions automatically",
+  "profile.autoLogHelp": "Every connection of this session is recorded to a new file in the log folder (Settings › Terminal). Logs may contain sensitive output and are stored unencrypted."
 }

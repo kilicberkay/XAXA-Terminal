@@ -95,6 +95,9 @@ pub struct ProfileInput {
     /// FTP: start in active mode (PORT). Off: passive, switching to active only if the data connection fails.
     #[serde(default)]
     pub ftp_active: bool,
+    /// Record every terminal session of this profile to the log folder (SSH, Telnet; off by default)
+    #[serde(default)]
+    pub auto_log: bool,
 }
 
 #[derive(Serialize)]
@@ -566,6 +569,7 @@ mod tests {
             proxy: None,
             compression: false,
             ftp_active: false,
+            auto_log: false,
         }
     }
 
@@ -736,6 +740,7 @@ mod tests {
         let keys: Vec<_> = v.as_object().unwrap().keys().cloned().collect();
         let mut want = [
             "auth",
+            "autoLog",
             "certPath",
             "color",
             "compression",
@@ -774,15 +779,18 @@ mod tests {
             (AuthMethod::Key, 2222, Some("/home/u/.ssh/id"))
         );
         assert_eq!(p.jump_profile_id, None);
-        assert!(!p.ftp_active);
+        // Vaults and backups written before autoLog existed load with it off.
+        assert!(!p.ftp_active && !p.auto_log);
 
         let mut extra = base.clone();
         extra["hasSecret"] = true.into();
         extra["jumpProfileId"] = "j".into();
         extra["ftpActive"] = true.into();
+        extra["autoLog"] = true.into();
         let p: ProfileInput = serde_json::from_value(extra).unwrap();
         assert_eq!(p.jump_profile_id.as_deref(), Some("j"));
-        assert!(p.ftp_active);
+        assert!(p.ftp_active && p.auto_log);
+        assert_eq!(serde_json::to_value(&p).unwrap()["autoLog"], true);
 
         let mut old = base.clone();
         old.as_object_mut().unwrap().remove("jumpProfileId");

@@ -205,6 +205,12 @@ export interface Settings {
   keywordHighlight: boolean;
   /** Keyword highlight rules in priority order */
   highlightRules: HighlightRule[];
+  /** Folder of automatic session logs (profiles with "Log sessions automatically"); empty = app data logs/sessions */
+  autoLogDir: string;
+  /** Automatic logs: ANSI sequences stripped (plain text) instead of raw output */
+  autoLogPlain: boolean;
+  /** Automatic plain logs: [YYYY-MM-DD HH:MM:SS] before each line */
+  autoLogTimestamps: boolean;
 }
 
 export const AUTO_LOCK_OPTIONS = [0, 5, 15, 30, 60];
@@ -251,6 +257,9 @@ const DEFAULTS: Settings = {
   bellStyle: "none",
   keywordHighlight: false,
   highlightRules: defaultRules(),
+  autoLogDir: "",
+  autoLogPlain: true,
+  autoLogTimestamps: true,
 };
 
 export const MAX_EDITOR_LEN = 260;
@@ -327,6 +336,9 @@ function load(): Settings {
     bellStyle: BELL_STYLES.includes(raw.bellStyle as BellStyle) ? (raw.bellStyle as BellStyle) : "none",
     keywordHighlight: raw.keywordHighlight === true,
     highlightRules: cleanRules(raw.highlightRules),
+    autoLogDir: typeof raw.autoLogDir === "string" ? raw.autoLogDir.slice(0, 1024) : "",
+    autoLogPlain: typeof raw.autoLogPlain === "boolean" ? raw.autoLogPlain : DEFAULTS.autoLogPlain,
+    autoLogTimestamps: typeof raw.autoLogTimestamps === "boolean" ? raw.autoLogTimestamps : DEFAULTS.autoLogTimestamps,
   };
 }
 

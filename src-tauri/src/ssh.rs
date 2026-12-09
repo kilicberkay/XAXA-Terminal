@@ -2359,6 +2359,7 @@ async fn wait_channel_reply(
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn ssh_open_shell(
     app: AppHandle,
     state: State<'_, SshState>,
@@ -2367,6 +2368,7 @@ pub async fn ssh_open_shell(
     cols: u16,
     rows: u16,
     on_data: Channel,
+    log: Option<crate::session_log::AutoLog>,
 ) -> CmdResult<String> {
     let (handle, forward_agent) = {
         let map = state.conns.lock().unwrap();
@@ -2413,10 +2415,18 @@ pub async fn ssh_open_shell(
     let result = tokio::time::timeout_at(deadline, setup)
         .await
         .unwrap_or_else(|_| Err("err.ssh.timeout".into()));
-    if let Err(e) = result {
-        drop(channel.into_stream()); // Russh sends the channel close request when the stream is dropped.
-        return Err(e);
-    }
+    // Opened after the shell is up (no empty log for a failed open), started before the reader (the MOTD is logged too)
+    let log = match result {
+        Ok(()) => crate::session_log::open_auto(&app, log).await,
+        Err(e) => Err(e),
+    };
+    let log = match log {
+        Ok(log) => log,
+        Err(e) => {
+            drop(channel.into_stream()); // Russh sends the channel close request when the stream is dropped.
+            return Err(e);
+        }
+    };
 
     let (read, write) = channel.split();
     let (data_tx, data_rx) = mpsc::channel(1024);
@@ -2433,6 +2443,9 @@ pub async fn ssh_open_shell(
         }),
     );
     tokio::spawn(shell_writer(write, data_rx, resize_rx, close_rx));
+    if let Some(log) = log {
+        log.start(id.clone());
+    }
     let flow = terms.flow(&id);
     tokio::spawn(shell_reader(
         app,

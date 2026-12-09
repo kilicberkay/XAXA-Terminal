@@ -129,5 +129,14 @@
   "settings.shortcutPrevTab": "Önceki sekme",
   "settings.shortcutFontBigger": "Yazı boyutunu büyüt",
   "settings.shortcutFontSmaller": "Yazı boyutunu küçült",
-  "settings.shortcutFontReset": "Yazı boyutunu sıfırla"
+  "settings.shortcutFontReset": "Yazı boyutunu sıfırla",
+  "settings.sessionLogs": "Otomatik oturum günlükleri",
+  "settings.sessionLogsHelp": "“Oturumları otomatik kaydet” seçeneği açık olan oturumlar için geçerlidir. Her bağlantı, oturum adı ve başlangıç zamanıyla adlandırılan yeni bir dosyaya yazılır. Günlükler hassas çıktılar içerebilir ve şifrelenmeden saklanır.",
+  "settings.logFolder": "Günlük klasörü",
+  "settings.logFolderDefault": "Varsayılan: uygulama veri klasöründe logs/sessions",
+  "settings.pickLogFolder": "Günlük klasörünü seç",
+  "settings.clearLogFolder": "Varsayılan günlük klasörünü kullan",
+  "settings.logFormat": "Biçim",
+  "settings.logTimestamps": "Her satıra zaman damgası ekle",
+  "settings.logTimestampsHelp": "Her satırın başına yerel saatle [YYYY-MM-DD HH:MM:SS] ekler. Yalnızca düz metin biçiminde geçerlidir."
 }

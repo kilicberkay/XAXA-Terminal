@@ -129,5 +129,14 @@
   "settings.shortcutPrevTab": "Предыдущая вкладка",
   "settings.shortcutFontBigger": "Увеличить шрифт",
   "settings.shortcutFontSmaller": "Уменьшить шрифт",
-  "settings.shortcutFontReset": "Сбросить размер шрифта"
+  "settings.shortcutFontReset": "Сбросить размер шрифта",
+  "settings.sessionLogs": "Автоматические журналы сеансов",
+  "settings.sessionLogsHelp": "Применяется к сеансам, у которых включён параметр «Автоматически записывать сеансы». Для каждого подключения создаётся новый файл с именем сеанса и временем начала. Журналы могут содержать конфиденциальный вывод и хранятся в незашифрованном виде.",
+  "settings.logFolder": "Папка журналов",
+  "settings.logFolderDefault": "По умолчанию: logs/sessions в папке данных приложения",
+  "settings.pickLogFolder": "Выбрать папку журналов",
+  "settings.clearLogFolder": "Использовать папку журналов по умолчанию",
+  "settings.logFormat": "Формат",
+  "settings.logTimestamps": "Метка времени в каждой строке",
+  "settings.logTimestampsHelp": "Добавляет [YYYY-MM-DD HH:MM:SS] по местному времени перед каждой строкой. Только для обычного текста."
 }

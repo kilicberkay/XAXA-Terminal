@@ -432,6 +432,7 @@ impl Shell {
             cols,
             rows,
             on_data,
+            None,
         )
         .await
         .unwrap();
@@ -998,6 +999,7 @@ async fn shell_open_reports_server_rejection() {
         80,
         24,
         Channel::new(|_| Ok(())),
+        None,
     )
     .await;
     disconnect(&c).await;
@@ -1027,6 +1029,7 @@ async fn shell_open_write_read_exit() {
             80,
             24,
             on_data,
+            None,
         )
         .await
         .unwrap();
@@ -1056,6 +1059,105 @@ async fn shell_open_write_read_exit() {
         disconnect(&conn_id).await;
     }
     app().unlisten(exit_listener);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
+async fn shell_auto_log_records_from_the_first_byte() {
+    let (exit_listener, exits) = collect("term-exit").await;
+    for b in backends().await {
+        let dir = std::env::temp_dir().join(format!("xaxa-e2e-autolog-{}", uuid::Uuid::new_v4()));
+        let conn_id = connect_ok(&req(&b)).await;
+        let out = Arc::new(Mutex::new(Vec::new()));
+        let sink = out.clone();
+        let on_data = Channel::new(move |body| {
+            if let InvokeResponseBody::Raw(bytes) = body {
+                sink.lock().unwrap().extend_from_slice(&bytes);
+            }
+            Ok(())
+        });
+        let log = serde_json::from_value(json!({
+            "name": "../e2e profile", "dir": dir, "plain": false, "timestamps": true, "utcOffsetMin": 0
+        }))
+        .unwrap();
+        let term_id = ssh_open_shell(
+            app().clone(),
+            app().state(),
+            app().state(),
+            conn_id.clone(),
+            80,
+            24,
+            on_data,
+            Some(log),
+        )
+        .await
+        .unwrap();
+        term::term_write(app().state(), term_id.clone(), "echo auto-log\n".into()).unwrap();
+        wait_until("shell output", || {
+            find(&out.lock().unwrap(), b"auto-log").is_some()
+        })
+        .await;
+        term::term_write(app().state(), term_id.clone(), "exit 0\n".into()).unwrap();
+        wait_event(&exits, "termId", &term_id).await;
+        // Raw mode: the file holds exactly what the terminal received, banner and first prompt included.
+        let files: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .collect();
+        assert_eq!(files.len(), 1, "{}", b.name);
+        let name = files[0].file_name().unwrap().to_string_lossy().into_owned();
+        assert!(
+            name.starts_with("e2e_profile_") && name.ends_with(".log"),
+            "{name}"
+        );
+        wait_until("log file", || {
+            std::fs::read(&files[0]).unwrap() == *out.lock().unwrap()
+        })
+        .await;
+        disconnect(&conn_id).await;
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+    app().unlisten(exit_listener);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
+async fn shell_auto_log_failure_refuses_the_shell() {
+    for b in backends().await {
+        // A regular file where the log folder should be
+        let not_dir =
+            std::env::temp_dir().join(format!("xaxa-e2e-notdir-{}", uuid::Uuid::new_v4()));
+        std::fs::write(&not_dir, "").unwrap();
+        let conn_id = connect_ok(&req(&b)).await;
+        let log = serde_json::from_value(json!({
+            "name": "e2e", "dir": not_dir, "plain": true, "timestamps": true, "utcOffsetMin": 0
+        }))
+        .unwrap();
+        let before = app().state::<term::Terminals>().count();
+        let err = ssh_open_shell(
+            app().clone(),
+            app().state(),
+            app().state(),
+            conn_id.clone(),
+            80,
+            24,
+            Channel::new(|_| Ok(())),
+            Some(log),
+        )
+        .await
+        .unwrap_err();
+        assert!(err.starts_with("err.log.autoOpen|"), "{}: {err}", b.name);
+        assert_eq!(
+            app().state::<term::Terminals>().count(),
+            before,
+            "{}",
+            b.name
+        );
+        // The connection itself stays usable
+        Shell::open(&conn_id, 80, 24).await.write("exit\n");
+        disconnect(&conn_id).await;
+        let _ = std::fs::remove_file(&not_dir);
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

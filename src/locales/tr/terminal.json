@@ -91,5 +91,6 @@
   "terminal.restarted": "yeniden başlatıldı",
   "terminal.reconnected": "yeniden bağlandı",
   "terminal.restartHint": "Yeniden başlatmak için Enter veya R",
-  "terminal.reconnectHint": "Yeniden bağlanmak için Enter veya R"
+  "terminal.reconnectHint": "Yeniden bağlanmak için Enter veya R",
+  "terminal.recordingTo": "Kaydediliyor: {path}"
 }

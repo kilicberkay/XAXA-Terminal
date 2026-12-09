@@ -335,6 +335,24 @@ describe("restore", () => {
     }
   });
 
+  it("a telnet profile tab keeps its profile id through save and restore (automatic logging)", async () => {
+    const sw = { ...prof("t1"), name: "Switch", protocol: "telnet" as const, port: 23, autoLog: true };
+    await unlock([sw]);
+    await a.openProfile(sw);
+    await persist();
+    expect(saved().tabs[0].telnet).toEqual({ host: "t1.example", port: 23, profileId: "t1" });
+
+    await disposeApp(a);
+    a = await loadApp();
+    localStorage.setItem(
+      SESSION,
+      JSON.stringify({ tabs: [{ kind: "telnet", shell: null, profileId: null, panes: 1, sidePanel: true, telnet: { host: "t1.example", port: 23, profileId: "t1" } }], active: 0 }),
+    );
+    await unlock([sw]);
+    expect(tab().telnet).toEqual({ host: "t1.example", port: 23, profileId: "t1" });
+    expect(a.autoLogFor(tab(), tab().panes[0])).toMatchObject({ name: "Switch" });
+  });
+
   it("connections are made in order: the next dialog/connection doesn't start before the previous finishes", async () => {
     store([
       { kind: "ssh", profileId: "p1", panes: 1 },
