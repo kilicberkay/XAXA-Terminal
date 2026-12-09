@@ -30,6 +30,7 @@
   } from "../lib/settings.svelte";
   import { errorText, toast } from "../lib/toast.svelte";
   import { checkNow, updates } from "../lib/updates.svelte";
+  import HighlightSettings from "./HighlightSettings.svelte";
   import Icon, { type IconName } from "./Icon.svelte";
   import Modal from "./Modal.svelte";
   import SecuritySettings from "./security/SecuritySettings.svelte";
@@ -86,7 +87,7 @@
       icon: "terminal",
       label: () => t("settings.terminal"),
       keywords: () =>
-        `${t("settings.terminal")} ${t("settings.fontSize")} ${t("settings.fontFamily")} ${t("settings.terminalScheme")} ${t("settings.scrollback")} ${t("settings.cursorStyle")} ${t("settings.cursorBlink")} ${t("settings.copyOnSelect")} ${t("settings.ctrlCopyPaste")} ${t("settingsTransfer.rightClickPaste")} ${t("settings.confirmMultilinePaste")} ${t("settings.defaultShell")} ${t("settings.osc52Clipboard")} ${t("settings.lineHeight")} ${t("settings.bellStyle")} ${t("settings.screenReaderMode")} ${t("settings.macOptionIsMeta")} font color scheme scrollback cursor paste shell wsl powershell bash osc52 clipboard line height bell screen reader accessibility option meta macos`,
+        `${t("settings.terminal")} ${t("settings.fontSize")} ${t("settings.fontFamily")} ${t("settings.terminalScheme")} ${t("settings.scrollback")} ${t("settings.cursorStyle")} ${t("settings.cursorBlink")} ${t("settings.copyOnSelect")} ${t("settings.ctrlCopyPaste")} ${t("settingsTransfer.rightClickPaste")} ${t("settings.confirmMultilinePaste")} ${t("settings.defaultShell")} ${t("settings.osc52Clipboard")} ${t("settings.lineHeight")} ${t("settings.bellStyle")} ${t("settings.screenReaderMode")} ${t("settings.macOptionIsMeta")} ${t("highlight.title")} keyword highlight regex font color scheme scrollback cursor paste shell wsl powershell bash osc52 clipboard line height bell screen reader accessibility option meta macos`,
     },
     {
       id: "files",
@@ -594,6 +595,9 @@
             </div>
           {/if}
         </section>
+        <div class="mt-5 border-t border-line pt-5">
+          <HighlightSettings />
+        </div>
       {:else if active === "files"}
         <div class="divide-y divide-line">
           <section class="space-y-3 pb-5" aria-labelledby="st-h-files">
