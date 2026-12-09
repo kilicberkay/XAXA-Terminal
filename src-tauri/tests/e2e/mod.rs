@@ -14,6 +14,7 @@
 mod bench;
 mod conn;
 mod files;
+mod lab;
 mod ports;
 mod server;
 
