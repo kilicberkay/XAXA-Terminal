@@ -10,13 +10,18 @@ const MB = 1024 * 1024;
 const WORDS = ["GET /api/v1/items 200", "connection reset", "build step", "cache miss", "user login"];
 const TAGS = ["INFO", "INFO", "INFO", "DEBUG", "WARN", "ERROR", "INFO", "ok"];
 
-/** Fake log lines in 64 KiB chunks; every 7th line wraps. every: each line matches a rule (worst case), else 3 in 8 */
-function log(bytes: number, every: boolean): string[] {
+type Kind = "3_in_8_lines_match" | "every_line_matches" | "1000_char_lines";
+const KINDS: Kind[] = ["3_in_8_lines_match", "every_line_matches", "1000_char_lines"];
+const EVENTS = { onNotify() {}, onSlow() {} };
+
+/** Fake log lines in 64 KiB chunks; every 7th line wraps (1000_char_lines: every line, 5 rows) */
+function log(bytes: number, kind: Kind): string[] {
+  const every = kind !== "3_in_8_lines_match";
   const chunks: string[] = [];
   let chunk = "";
   let size = 0;
   for (let i = 0; size < bytes; i++) {
-    const tail = i % 7 ? "" : " " + "x".repeat(220);
+    const tail = kind === "1000_char_lines" ? " " + "x".repeat(930) : i % 7 ? "" : " " + "x".repeat(220);
     const line = `2026-01-01T00:00:${String(i % 60).padStart(2, "0")}Z ${TAGS[i % TAGS.length]} worker-${i % 16} ${WORDS[i % WORDS.length]}${tail} ${every ? "failed" : "status"}=${i % 3}\r\n`;
     chunk += line;
     size += line.length;
@@ -34,7 +39,7 @@ const write = (t: Terminal, s: string) => new Promise<void>((r) => t.write(s, r)
 
 async function flood(chunks: string[], highlight: boolean): Promise<number> {
   const term = new Terminal({ cols: 200, rows: 50, scrollback: 10000, allowProposedApi: true });
-  const h = highlight ? highlightTerminal(term, () => {}) : null;
+  const h = highlight ? highlightTerminal(term, EVENTS) : null;
   h?.setRules(compileRules(DEFAULT_HIGHLIGHT_RULES), paletteColors({}));
   const t0 = performance.now();
   for (const c of chunks) await write(term, c);
@@ -44,14 +49,18 @@ async function flood(chunks: string[], highlight: boolean): Promise<number> {
   return total;
 }
 
-/** A scan right after a full screen of new lines (flood: notify rules only), then the settled scan (decorates all 50 rows) */
-async function viewportScans(): Promise<{ flood: number[]; decorate: number[] }> {
+/**
+ * A scan right after a full screen of new lines (flood: notify rules only), then the settled scan that decorates
+ * all 50 rows: short lines, or lines of 1000 characters (5 rows each, matches at both ends)
+ */
+async function viewportScans(long: boolean): Promise<{ flood: number[]; decorate: number[] }> {
   const term = new Terminal({ cols: 200, rows: 50, scrollback: 1000, allowProposedApi: true });
-  const h = highlightTerminal(term, () => {});
+  const h = highlightTerminal(term, EVENTS);
   h.setRules(compileRules(DEFAULT_HIGHLIGHT_RULES.map((r) => ({ ...r, notify: true }))), paletteColors({}));
   const out = { flood: [] as number[], decorate: [] as number[] };
   for (let i = 0; i < 40; i++) {
-    await write(term, `ERROR warn ok failed ${"y".repeat(150)} error ${i}\r\n`.repeat(50));
+    const line = `ERROR warn OK failed ${"y".repeat(long ? 950 : 150)} error ${i}`;
+    await write(term, `${line}\r\n`.repeat(50));
     for (const kind of ["flood", "decorate"] as const) {
       const t0 = performance.now();
       h.scan();
@@ -65,25 +74,27 @@ async function viewportScans(): Promise<{ flood: number[]; decorate: number[] }>
 
 test("keyword highlighting: flood throughput and per-frame cost", async () => {
   const res: Record<string, unknown> = {};
-  for (const every of [false, true]) {
-    const chunks = log(20 * MB, every);
+  for (const kind of KINDS) {
+    const chunks = log(20 * MB, kind);
     const off: number[] = [];
     const on: number[] = [];
     for (let rep = 0; rep < 7; rep++) {
       off.push(await flood(chunks, false));
       on.push(await flood(chunks, true));
     }
-    res[`flood_20MB_200x50_${every ? "every_line_matches" : "3_in_8_lines_match"}`] = {
+    res[`flood_20MB_200x50_${kind}`] = {
       off_ms: { median: median(off), all: off },
       on_ms: { median: median(on), all: on },
       overhead_pct: ((median(on) - median(off)) / median(off)) * 100,
     };
   }
-  const scans = await viewportScans();
-  res.scan_200x50_ms = {
-    flood: { median: median(scans.flood), max: Math.max(...scans.flood) },
-    decorate_all_rows: { median: median(scans.decorate), max: Math.max(...scans.decorate) },
-  };
+  for (const long of [false, true]) {
+    const scans = await viewportScans(long);
+    res[`scan_200x50_ms${long ? "_1000_char_lines" : ""}`] = {
+      flood: { median: median(scans.flood), max: Math.max(...scans.flood) },
+      decorate_all_rows: { median: median(scans.decorate), max: Math.max(...scans.decorate) },
+    };
+  }
   if (process.env.OUT_DIR) {
     mkdirSync(process.env.OUT_DIR, { recursive: true });
     writeFileSync(`${process.env.OUT_DIR}/keyword-highlight.json`, JSON.stringify(res, null, 2));
