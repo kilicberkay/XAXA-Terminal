@@ -235,6 +235,8 @@
           auth: h.keyPath ? "key" : "agent",
           keyPath: h.keyPath,
           proxyJump: h.proxyJump,
+          ...(h.forwardX11 ? { forwardX11: true } : {}),
+          ...(h.forwardX11Trusted ? { forwardX11Trusted: true } : {}),
         }));
         res = { hosts, skipped: [] };
       } else if (expectedSource === "filezilla") {
@@ -347,6 +349,8 @@
           startupCommand: importCommands && proto === "ssh" ? (r.h.startupCommand ?? null) : null,
           jumpProfileId: target?.row?.id ?? target?.profile?.id ?? null,
           ...(r.h.ftpActive ? { ftpActive: true } : {}),
+          ...(proto === "ssh" && r.h.forwardX11 ? { forwardX11: true } : {}),
+          ...(proto === "ssh" && r.h.forwardX11 && r.h.forwardX11Trusted ? { forwardX11Trusted: true } : {}),
           ...(r.tunnels.length ? { tunnels: r.tunnels } : {}),
         });
       } catch (e) {

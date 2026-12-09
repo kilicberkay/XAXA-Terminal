@@ -42,6 +42,9 @@ pub struct ImportedHost {
     /// FTP site set to active mode (FileZilla "Transfer mode: Active").
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub ftp_active: bool,
+    /// X11 forwarding on (PuTTY `X11Forward`); imported as untrusted (-X).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub forward_x11: bool,
 }
 
 /// Hosts plus one reason per skipped session: a session type label (e.g. "RDP"), or
@@ -79,6 +82,7 @@ impl std::fmt::Debug for ImportedHost {
             .field("startup_command", &self.startup_command)
             .field("password_locked", &self.password_locked)
             .field("ftp_active", &self.ftp_active)
+            .field("forward_x11", &self.forward_x11)
             .finish()
     }
 }
@@ -969,6 +973,7 @@ pub fn parse_filezilla_xml(text: &str) -> ImportResult {
                 password_locked,
                 ftp_active: matches!(protocol, Protocol::Ftp | Protocol::Ftps | Protocol::Ftpes)
                     && xml_filezilla_active(block),
+                forward_x11: false,
             });
         }
     }
@@ -1193,6 +1198,7 @@ pub fn parse_mobaxterm(text: &str, master_password: Option<&str>) -> ImportResul
                 startup_command,
                 password_locked: false,
                 ftp_active: false,
+                forward_x11: false,
             },
             proto,
         ));
@@ -1364,6 +1370,7 @@ struct PuttySession {
     username: Option<String>,
     key_path: Option<String>,
     protocol: Option<String>,
+    x11: bool,
 }
 
 impl PuttySession {
@@ -1425,6 +1432,7 @@ impl PuttySession {
             startup_command: None,
             password_locked: false,
             ftp_active: false,
+            forward_x11: self.x11 && protocol == Protocol::Ssh,
         })
     }
 }
@@ -1548,6 +1556,7 @@ impl WinScpSession {
             startup_command: None,
             password_locked: false,
             ftp_active: false,
+            forward_x11: false,
         })
     }
 }
@@ -1700,6 +1709,8 @@ pub fn parse_putty_reg(text: &str) -> ImportResult {
             sess.key_path = unescape_reg_str(val);
         } else if key.eq_ignore_ascii_case("Protocol") {
             sess.protocol = unescape_reg_str(val);
+        } else if key.eq_ignore_ascii_case("X11Forward") {
+            sess.x11 = val.eq_ignore_ascii_case("dword:00000001");
         } else if key.eq_ignore_ascii_case("PortNumber")
             && let Some(hex) = val
                 .get(..6)
@@ -1815,6 +1826,7 @@ mod tests {
                 startup_command: None,
                 password_locked: false,
                 ftp_active: false,
+                forward_x11: false,
             }
         );
         assert_eq!(
@@ -1833,6 +1845,7 @@ mod tests {
                 startup_command: None,
                 password_locked: false,
                 ftp_active: false,
+                forward_x11: false,
             }
         );
         assert_eq!(
@@ -1851,6 +1864,7 @@ mod tests {
                 startup_command: None,
                 password_locked: false,
                 ftp_active: false,
+                forward_x11: false,
             }
         );
     }
@@ -1929,6 +1943,7 @@ mod tests {
                 startup_command: None,
                 password_locked: false,
                 ftp_active: true,
+                forward_x11: false,
             }
         );
         assert_eq!(
@@ -1947,6 +1962,7 @@ mod tests {
                 startup_command: None,
                 password_locked: false,
                 ftp_active: false,
+                forward_x11: false,
             }
         );
         assert_eq!(
@@ -1965,6 +1981,7 @@ mod tests {
                 startup_command: None,
                 password_locked: false,
                 ftp_active: false,
+                forward_x11: false,
             }
         );
 
@@ -2141,6 +2158,7 @@ ignored=#109#0%ignored.example.com%22%root%\r\n";
                 startup_command: None,
                 password_locked: false,
                 ftp_active: false,
+                forward_x11: false,
             }
         );
         assert_eq!(
@@ -2159,6 +2177,7 @@ ignored=#109#0%ignored.example.com%22%root%\r\n";
                 startup_command: None,
                 password_locked: false,
                 ftp_active: false,
+                forward_x11: false,
             }
         );
         assert_eq!(
@@ -2177,6 +2196,7 @@ ignored=#109#0%ignored.example.com%22%root%\r\n";
                 startup_command: Some(r#"sudo -i; echo "a|b""#.into()),
                 password_locked: false,
                 ftp_active: false,
+                forward_x11: false,
             }
         );
         // Multi-hop gateways keep their order; a missing user or port is left out.
@@ -2607,9 +2627,11 @@ End of search: 6 match(es) found.\r\n";
 \"PortNumber\"=dword:000008ae\r\n\
 \"UserName\"=\"deploy\"\r\n\
 \"PublicKeyFile\"=\"C:\\\\Users\\\\alice\\\\.ssh\\\\prod.ppk\"\r\n\
+\"X11Forward\"=dword:00000001\r\n\
 \r\n\
 [HKEY_CURRENT_USER\\Software\\SimonTatham\\PuTTY\\Sessions\\Legacy%20Telnet]\r\n\
 \"Protocol\"=\"telnet\"\r\n\
+\"X11Forward\"=dword:00000001\r\n\
 \"HostName\"=\"198.51.100.99\"\r\n\
 \"PublicKeyFile\"=\"C:\\\\ignored.ppk\"\r\n\
 \r\n\
@@ -2642,6 +2664,7 @@ End of search: 6 match(es) found.\r\n";
                 startup_command: None,
                 password_locked: false,
                 ftp_active: false,
+                forward_x11: true,
             }
         );
         assert_eq!(
@@ -2660,6 +2683,7 @@ End of search: 6 match(es) found.\r\n";
                 startup_command: None,
                 password_locked: false,
                 ftp_active: false,
+                forward_x11: false,
             }
         );
         assert_eq!(
@@ -2678,6 +2702,7 @@ End of search: 6 match(es) found.\r\n";
                 startup_command: None,
                 password_locked: false,
                 ftp_active: false,
+                forward_x11: false,
             }
         );
 
@@ -2769,6 +2794,7 @@ FSProtocol=7\r\n"
                 startup_command: None,
                 password_locked: false,
                 ftp_active: false,
+                forward_x11: false,
             }
         );
         assert_eq!(
@@ -2787,6 +2813,7 @@ FSProtocol=7\r\n"
                 startup_command: None,
                 password_locked: false,
                 ftp_active: false,
+                forward_x11: false,
             }
         );
         assert_eq!(
@@ -2805,6 +2832,7 @@ FSProtocol=7\r\n"
                 startup_command: None,
                 password_locked: false,
                 ftp_active: false,
+                forward_x11: false,
             }
         );
         assert_eq!(
@@ -2823,6 +2851,7 @@ FSProtocol=7\r\n"
                 startup_command: None,
                 password_locked: false,
                 ftp_active: false,
+                forward_x11: false,
             }
         );
         assert_eq!(
@@ -2841,6 +2870,7 @@ FSProtocol=7\r\n"
                 startup_command: None,
                 password_locked: false,
                 ftp_active: false,
+                forward_x11: false,
             }
         );
 
