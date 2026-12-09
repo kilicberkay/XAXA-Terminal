@@ -252,12 +252,13 @@ impl Parser<'_> {
 
     /// Like OpenSSH: the first value found in matching blocks, in file order, wins.
     fn resolve(&self, alias: &str) -> Option<SshConfigHost> {
-        let opts = || {
-            self.blocks
-                .iter()
-                .filter(|b| b.conds.iter().all(|c| host_matches(c, alias)))
-                .flat_map(|b| &b.opts)
-        };
+        // Matched once per alias: every option lookup below walks these blocks again.
+        let matching: Vec<&Block> = self
+            .blocks
+            .iter()
+            .filter(|b| b.conds.iter().all(|c| host_matches(c, alias)))
+            .collect();
+        let opts = || matching.iter().flat_map(|b| &b.opts);
         let get = |key: &str| opts().find(|(k, _)| k == key).map(|(_, v)| v[0].clone());
         // %% is split off first: "%%h" stays a literal "%h".
         let host = get("hostname").map_or_else(
@@ -1005,8 +1006,8 @@ Host *
     #[test]
     fn large_config() {
         let mut text = String::from("Host *\n  User deploy\n");
-        // shortcut: resolution grows quadratically with aliases × blocks; 4000 aliases take ~10 s in a debug build.
-        // A realistic upper bound (1000 aliases) is measured here; pre-match blocks if larger files are needed.
+        // shortcut: resolution grows quadratically with aliases × blocks; 2000 aliases (MAX_ALIASES) take ~2 s in a
+        // debug build. A realistic upper bound (1000 aliases) is measured here; index blocks if larger files are needed.
         for i in 0..500 {
             text.push_str(&format!(
                 "Host h{i} alias{i}\n  HostName h{i}.example.com\n  Port {}\n",
