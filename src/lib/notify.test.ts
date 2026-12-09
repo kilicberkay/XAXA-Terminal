@@ -90,6 +90,23 @@ describe("notification filters", () => {
     now.mockRestore();
   });
 
+  it("keyword matches: a flood sends one notification; 30 s per tab and 5 s across tabs", async () => {
+    n.granted.mockResolvedValue(true);
+    const now = vi.spyOn(Date, "now").mockReturnValue(100_000);
+    for (let i = 0; i < 1000; i++) m.notifyKeyword("t1", `flood ${i}`, "");
+    m.notifyKeyword("t2", "other tab, too soon", "");
+    now.mockReturnValue(105_000);
+    m.notifyKeyword("t1", "same tab, too soon", "");
+    m.notifyKeyword("t2", "other tab", "");
+    now.mockReturnValue(129_999);
+    m.notifyKeyword("t1", "same tab, still too soon", "");
+    now.mockReturnValue(130_000);
+    m.notifyKeyword("t1", "same tab again", "");
+    await settle();
+    expect(n.send.mock.calls.map((c) => c[0].title)).toEqual(["flood 0", "other tab", "same tab again"]);
+    now.mockRestore();
+  });
+
   it("silently not sent if the permission check fails", async () => {
     n.granted.mockRejectedValue(new Error("x"));
     m.notifyTransfer("a", "b");
