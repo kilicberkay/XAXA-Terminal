@@ -2,7 +2,7 @@
 # Listens on 127.0.0.1:2222 on the host network. No 2FA (keyboard-interactive OTP) here; the in-process server covers it.
 FROM alpine:3.20
 ARG PASSWORD=test-password
-RUN apk add --no-cache openssh \
+RUN apk add --no-cache openssh xauth xeyes xdpyinfo \
  && ssh-keygen -A \
  && adduser -D -s /bin/sh xaxa \
  && echo "xaxa:${PASSWORD}" | chpasswd \

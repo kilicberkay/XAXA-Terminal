@@ -1,0 +1,50 @@
+# Local protocol lab: every server the app talks to, on 127.0.0.1 (host network, like CI).
+# Start with ./lab.sh up; it creates the keys, waits until every service is healthy and prints the XAXA_E2E_* variables.
+#   2222 OpenSSH (password, keys, SFTP, forwarding, X11)   2223 jump host (ProxyJump)
+#   2121 FTP + FTPES (AUTH TLS)   2990 implicit FTPS   2323 Telnet   user xaxa / test-password
+name: xaxa-lab
+x-health: &health
+  interval: 1s
+  timeout: 5s
+  retries: 60
+services:
+  sshd:
+    build: .
+    image: xaxa-e2e-sshd:lab
+    network_mode: host
+    volumes:
+      - ${XAXA_LAB_DIR:?}/authorized_keys:/home/xaxa/.ssh/authorized_keys:ro
+    healthcheck:
+      <<: *health
+      test: ["CMD-SHELL", "nc -w 2 127.0.0.1 2222 </dev/null | grep -q ^SSH-"]
+  jump:
+    image: xaxa-e2e-sshd:lab
+    pull_policy: never
+    network_mode: host
+    command: ["/usr/sbin/sshd", "-D", "-e", "-p", "2223"]
+    volumes:
+      - ${XAXA_LAB_DIR:?}/authorized_keys:/home/xaxa/.ssh/authorized_keys:ro
+    healthcheck:
+      <<: *health
+      test: ["CMD-SHELL", "nc -w 2 127.0.0.1 2223 </dev/null | grep -q ^SSH-"]
+  ftp:
+    build: legacy
+    image: xaxa-e2e-legacy:lab
+    network_mode: host
+    command: ["proftpd", "-n"]
+    healthcheck:
+      <<: *health
+      # Both listeners answer with a 220 greeting, the implicit one inside TLS.
+      test:
+        - CMD-SHELL
+        - >-
+          printf 'QUIT\r\n' | nc -w 2 127.0.0.1 2121 | grep -q ^220 &&
+          (sleep 1; printf 'QUIT\r\n') | openssl s_client -quiet -connect 127.0.0.1:2990 2>/dev/null | grep -q ^220
+  telnet:
+    image: xaxa-e2e-legacy:lab
+    pull_policy: never
+    network_mode: host
+    command: ["telnetd", "-F", "-b", "127.0.0.1:2323", "-l", "/bin/login"]
+    healthcheck:
+      <<: *health
+      test: ["CMD-SHELL", "nc -z -w 2 127.0.0.1 2323"]
