@@ -152,6 +152,8 @@ struct Backend {
 /// The OS reuses ports: the vault key of an earlier test server (or proxy) on the same port in this run
 /// must not cause a "key changed" warning for the new server.
 fn forget_port(port: u16) {
+    // The vault lives in the app's work dir: build the app first.
+    let _ = app();
     let pattern = host_pattern("127.0.0.1", port);
     edit_known_hosts(|t| {
         t.lines()

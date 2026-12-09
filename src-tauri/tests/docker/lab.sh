@@ -21,6 +21,10 @@ export XAXA_E2E_KEY_PASSPHRASE=test-passphrase
 export XAXA_E2E_FTP=127.0.0.1:2121
 export XAXA_E2E_FTPS=127.0.0.1:2990
 export XAXA_E2E_TELNET=127.0.0.1:2323
+export XAXA_E2E_DROPBEAR=127.0.0.1:2224
+export XAXA_E2E_SSH_RSA_SHA1=127.0.0.1:2225
+export XAXA_E2E_SSH_KEX_SHA1=127.0.0.1:2226
+export XAXA_E2E_VSFTPD=127.0.0.1:2122
 # The app opens ttyA; the test talks to it through ttyB (socat pty pair).
 export XAXA_E2E_SERIAL=$XAXA_LAB_DIR/ttyA
 export XAXA_E2E_SERIAL_PEER=$XAXA_LAB_DIR/ttyB

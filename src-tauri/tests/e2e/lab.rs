@@ -43,7 +43,10 @@ async fn ftp_open(
 
 async fn ftp_entries(conn: &str, path: &str) -> Vec<(String, u64)> {
     let list = ftp::ftp_list(app().state(), conn.into(), path.into()).await;
-    list.unwrap().into_iter().map(|e| (e.name, e.size)).collect()
+    list.unwrap()
+        .into_iter()
+        .map(|e| (e.name, e.size))
+        .collect()
 }
 
 /// Connect (self-signed certificate refused unless accepted), list, upload, download, rename, delete and a
@@ -72,7 +75,9 @@ async fn lab_ftp_ftpes_ftps_file_operations() {
             if tls {
                 let refused = ftp_open(host, *port, *protocol, false).await;
                 assert!(
-                    refused.as_ref().is_err_and(|e| e.starts_with("err.ftp.tls")),
+                    refused
+                        .as_ref()
+                        .is_err_and(|e| e.starts_with("err.ftp.tls")),
                     "{case}: self-signed certificate must be refused: {refused:?}"
                 );
             }
@@ -140,7 +145,9 @@ async fn lab_ftp_ftpes_ftps_file_operations() {
             )
             .await;
             assert!(
-                denied.as_ref().is_err_and(|e| e.starts_with("err.ftp.denied")),
+                denied
+                    .as_ref()
+                    .is_err_and(|e| e.starts_with("err.ftp.denied")),
                 "{case}: {denied:?}"
             );
 
@@ -152,7 +159,10 @@ async fn lab_ftp_ftpes_ftps_file_operations() {
                 .await
                 .unwrap();
             let names = ftp_entries(&conn, &home).await;
-            assert!(!names.iter().any(|(n, _)| dir.ends_with(n.as_str())), "{case}");
+            assert!(
+                !names.iter().any(|(n, _)| dir.ends_with(n.as_str())),
+                "{case}"
+            );
             ftp::ftp_disconnect(app().state(), conn).await.unwrap();
         }
     }
@@ -286,4 +296,352 @@ async fn lab_x11_forwarding_through_openssh() {
     sh.wait_for(b"display=localhost:").await;
     sh.wait_for(b"x11-42").await;
     disconnect(&c).await;
+}
+
+/// Dropbear (shell, SFTP through OpenSSH's sftp-server) and an OpenSSH offering only an ssh-rsa (SHA-1) host key
+/// connect; an OpenSSH offering only SHA-1 key exchange (disabled in the app) fails at once with a clear error.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
+async fn lab_ssh_interop_dropbear_and_legacy_crypto() {
+    let Some(base) = external() else {
+        return;
+    };
+    for (var, connects) in [
+        ("XAXA_E2E_DROPBEAR", true),
+        ("XAXA_E2E_SSH_RSA_SHA1", true),
+        ("XAXA_E2E_SSH_KEX_SHA1", false),
+    ] {
+        let Some((host, port)) = lab_addr(var) else {
+            continue;
+        };
+        let b = Backend {
+            host,
+            port,
+            ..external().unwrap()
+        };
+        forget_port(port);
+        let res = tokio::time::timeout(WAIT, drive(&key_req(&b, &base.key, None), None))
+            .await
+            .unwrap_or_else(|_| panic!("{var}: connect hangs"));
+        if !connects {
+            let err = res.unwrap_err();
+            assert!(
+                err.contains("err.ssh.connect") && err.contains("No common Kex"),
+                "{var}: {err}"
+            );
+            continue;
+        }
+        let conn = res.unwrap_or_else(|e| panic!("{var}: {e}")).0;
+        let sh = Shell::open(&conn, 80, 24).await;
+        sh.write("echo shell-$((40+2))\n");
+        sh.wait_for(b"shell-42").await;
+        let s = Sftp(conn.clone());
+        let dir = s.temp_dir().await;
+        s.write(&format!("{dir}/a.txt"), "hello").await.unwrap();
+        assert_eq!(
+            s.read(&format!("{dir}/a.txt")).await.unwrap(),
+            "hello",
+            "{var}"
+        );
+        s.remove(&dir, true).await.unwrap();
+        disconnect(&conn).await;
+    }
+}
+
+/// Names that break naive quoting, trimming, encoding or path joining; content = the name (one file is empty).
+fn edge_names() -> Vec<String> {
+    let mut names: Vec<String> = [
+        "with space.txt",
+        " lead",
+        "trail ",
+        "  both  ",
+        "Türkçe çğıİöşü.txt",
+        "emoji 😀.txt",
+        "caf\u{e9} nfc",
+        "cafe\u{301} nfd",
+        "#hash",
+        "100%",
+        "q?",
+        "star*",
+        "quo'te\"s",
+        "back\\slash",
+        "empty",
+    ]
+    .map(String::from)
+    .into();
+    names.push(format!("{}.txt", "l".repeat(251)));
+    names
+}
+
+fn edge_content(name: &str) -> &str {
+    if name == "empty" { "" } else { name }
+}
+
+fn write_edge_files(dir: &std::path::Path) {
+    for n in edge_names() {
+        std::fs::write(dir.join(&n), edge_content(&n)).unwrap();
+    }
+}
+
+/// A folder download got every edge file except the backslash name, which is not a safe local path component and
+/// is reported as skipped.
+fn assert_edge_download(case: &str, dir: &std::path::Path, res: CmdResult<()>) {
+    let err = res.unwrap_err();
+    assert!(
+        err.contains(r#""count":"1""#) && err.contains("unsafeName"),
+        "{case}: {err}"
+    );
+    let mut expected: Vec<String> = edge_names()
+        .into_iter()
+        .filter(|n| !n.contains('\\'))
+        .collect();
+    let mut got: Vec<String> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
+    expected.sort();
+    got.sort();
+    assert_eq!(got, expected, "{case}");
+    for n in got {
+        assert_eq!(
+            std::fs::read_to_string(dir.join(&n)).unwrap(),
+            edge_content(&n),
+            "{case}: {n:?}"
+        );
+    }
+}
+
+/// Download of ~/edge/tree: ok/a.txt, a symlink loop (self, ok/up, not followed) and the unreadable locked/, which
+/// is reported as skipped. vsftpd answers LIST of an unreadable folder with success and no entries: nothing to report.
+fn assert_tree_download(case: &str, dir: &std::path::Path, res: CmdResult<()>) {
+    if case == "vsftpd" {
+        res.unwrap();
+    } else {
+        let err = res.unwrap_err();
+        assert!(
+            err.contains("skipped") && err.contains("locked"),
+            "{case}: {err}"
+        );
+    }
+    assert_eq!(
+        std::fs::read_to_string(dir.join("ok/a.txt")).unwrap(),
+        "ok\n",
+        "{case}"
+    );
+    assert!(!dir.join("locked/s.txt").exists(), "{case}");
+}
+
+/// Edge-case names round trip over SFTP (OpenSSH, Dropbear): list, single download, folder download; a folder
+/// with 5000 entries lists in reasonable time; a folder download stops at a symlink loop and skips what it cannot read.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
+async fn lab_sftp_edge_case_files() {
+    let Some(base) = external() else {
+        return;
+    };
+    let mut servers = vec![("openssh", base.host.clone(), base.port)];
+    if let Some((host, port)) = lab_addr("XAXA_E2E_DROPBEAR") {
+        servers.push(("dropbear", host, port));
+    }
+    let src = local_temp();
+    write_edge_files(&src);
+    for (case, host, port) in servers {
+        let b = Backend {
+            host,
+            port,
+            ..external().unwrap()
+        };
+        forget_port(port);
+        let conn = connect_ok(&key_req(&b, &base.key, None)).await;
+        let s = Sftp(conn.clone());
+        let dir = s.temp_dir().await;
+        for n in edge_names() {
+            s.upload(
+                &src.join(&n),
+                &format!("{dir}/{n}"),
+                &format!("edge-up-{case}"),
+            )
+            .await
+            .unwrap_or_else(|e| panic!("{case}: upload {n:?}: {e}"));
+        }
+        let mut listed = s.names(&dir).await;
+        let mut expected = edge_names();
+        listed.sort();
+        expected.sort();
+        assert_eq!(listed, expected, "{case}");
+        let one = local_temp();
+        for n in edge_names() {
+            s.download(
+                &format!("{dir}/{n}"),
+                &one.join(&n),
+                &format!("edge-down-{case}"),
+            )
+            .await
+            .unwrap_or_else(|e| panic!("{case}: download {n:?}: {e}"));
+            assert_eq!(
+                std::fs::read_to_string(one.join(&n)).unwrap(),
+                edge_content(&n),
+                "{case}: {n:?}"
+            );
+        }
+        let all = local_temp().join("all");
+        let res = s.download(&dir, &all, &format!("edge-dir-{case}")).await;
+        assert_edge_download(case, &all, res);
+        s.remove(&dir, true).await.unwrap();
+
+        let home = s.home().await;
+        let started = std::time::Instant::now();
+        assert_eq!(
+            s.list(&format!("{home}/edge/many")).await.unwrap().len(),
+            5000,
+            "{case}"
+        );
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "{case}: {:?}",
+            started.elapsed()
+        );
+
+        let tree = local_temp().join("tree");
+        let res = tokio::time::timeout(
+            WAIT,
+            s.download(
+                &format!("{home}/edge/tree"),
+                &tree,
+                &format!("edge-tree-{case}"),
+            ),
+        )
+        .await
+        .unwrap_or_else(|_| panic!("{case}: folder download with a symlink loop hangs"));
+        assert_tree_download(case, &tree, res);
+        disconnect(&conn).await;
+    }
+}
+
+/// The same over plain FTP on ProFTPD (MLSD) and vsftpd (LIST only).
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
+async fn lab_ftp_edge_case_files() {
+    let servers: Vec<_> = [("proftpd", "XAXA_E2E_FTP"), ("vsftpd", "XAXA_E2E_VSFTPD")]
+        .into_iter()
+        .filter_map(|(case, var)| lab_addr(var).map(|a| (case, a)))
+        .collect();
+    let src = local_temp();
+    write_edge_files(&src);
+    for (case, (host, port)) in servers {
+        let conn = ftp_open(&host, port, Protocol::Ftp, false).await.unwrap();
+        let home = ftp::ftp_home(app().state(), conn.clone()).await.unwrap();
+        let home = home.trim_end_matches('/');
+        let dir = format!("{home}/xaxa-e2e-{}", uuid::Uuid::new_v4().simple());
+        ftp::ftp_mkdir(app().state(), conn.clone(), dir.clone())
+            .await
+            .unwrap();
+        for n in edge_names() {
+            let local = src.join(&n).to_string_lossy().into_owned();
+            let id = format!("edge-up-{case}");
+            ftp::ftp_upload(
+                app().clone(),
+                app().state(),
+                conn.clone(),
+                local,
+                format!("{dir}/{n}"),
+                id,
+                false,
+                None,
+            )
+            .await
+            .unwrap_or_else(|e| panic!("{case}: upload {n:?}: {e}"));
+        }
+        let mut listed: Vec<String> = ftp_entries(&conn, &dir)
+            .await
+            .into_iter()
+            .map(|e| e.0)
+            .collect();
+        let mut expected = edge_names();
+        listed.sort();
+        expected.sort();
+        assert_eq!(listed, expected, "{case}");
+        let one = local_temp();
+        for n in edge_names() {
+            let local = one.join(&n).to_string_lossy().into_owned();
+            let id = format!("edge-down-{case}");
+            ftp::ftp_download(
+                app().clone(),
+                app().state(),
+                conn.clone(),
+                format!("{dir}/{n}"),
+                local,
+                id,
+                false,
+                None,
+                None,
+            )
+            .await
+            .unwrap_or_else(|e| panic!("{case}: download {n:?}: {e}"));
+            assert_eq!(
+                std::fs::read_to_string(one.join(&n)).unwrap(),
+                edge_content(&n),
+                "{case}: {n:?}"
+            );
+        }
+        let all = local_temp().join("all");
+        let local = all.to_string_lossy().into_owned();
+        let res = ftp::ftp_download(
+            app().clone(),
+            app().state(),
+            conn.clone(),
+            dir.clone(),
+            local,
+            format!("edge-dir-{case}"),
+            false,
+            None,
+            None,
+        )
+        .await;
+        assert_edge_download(case, &all, res);
+        // A recursive delete skips backslash names (a path separator on Windows servers): delete that one by itself.
+        ftp::ftp_remove(
+            app().state(),
+            conn.clone(),
+            format!("{dir}/back\\slash"),
+            false,
+        )
+        .await
+        .unwrap();
+        ftp::ftp_remove(app().state(), conn.clone(), dir.clone(), true)
+            .await
+            .unwrap();
+
+        let started = std::time::Instant::now();
+        assert_eq!(
+            ftp_entries(&conn, &format!("{home}/edge/many")).await.len(),
+            5000,
+            "{case}"
+        );
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "{case}: {:?}",
+            started.elapsed()
+        );
+
+        let tree = local_temp().join("tree");
+        let local = tree.to_string_lossy().into_owned();
+        let res = tokio::time::timeout(
+            WAIT,
+            ftp::ftp_download(
+                app().clone(),
+                app().state(),
+                conn.clone(),
+                format!("{home}/edge/tree"),
+                local,
+                format!("edge-tree-{case}"),
+                false,
+                None,
+                None,
+            ),
+        )
+        .await
+        .unwrap_or_else(|_| panic!("{case}: folder download with a symlink loop hangs"));
+        assert_tree_download(case, &tree, res);
+    }
 }

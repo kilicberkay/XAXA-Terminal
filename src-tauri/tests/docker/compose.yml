@@ -2,6 +2,8 @@
 # Start with ./lab.sh up; it creates the keys, waits until every service is healthy and prints the XAXA_E2E_* variables.
 #   2222 OpenSSH (password, keys, SFTP, forwarding, X11)   2223 jump host (ProxyJump)
 #   2121 FTP + FTPES (AUTH TLS)   2990 implicit FTPS   2323 Telnet   user xaxa / test-password
+#   2224 Dropbear   2225 OpenSSH with only an ssh-rsa (SHA-1) host key   2226 OpenSSH with only SHA-1 key exchange
+#   2122 vsftpd (plain FTP, LIST only)
 name: xaxa-lab
 x-health: &health
   interval: 1s
@@ -27,6 +29,47 @@ services:
     healthcheck:
       <<: *health
       test: ["CMD-SHELL", "nc -w 2 127.0.0.1 2223 </dev/null | grep -q ^SSH-"]
+  dropbear:
+    image: xaxa-e2e-sshd:lab
+    pull_policy: never
+    network_mode: host
+    # -R: host keys created on first connection; -s: no password login for root (none here anyway).
+    command: ["sh", "-c", "cp /run/keys/authorized_keys /home/xaxa/.ssh/ && chown -R xaxa /home/xaxa/.ssh && exec dropbear -F -E -R -p 127.0.0.1:2224"]
+    volumes:
+      - ${XAXA_LAB_DIR:?}/authorized_keys:/run/keys/authorized_keys:ro
+    healthcheck:
+      <<: *health
+      test: ["CMD-SHELL", "nc -w 2 127.0.0.1 2224 </dev/null | grep -q ^SSH-"]
+  ssh-rsa-sha1:
+    image: xaxa-e2e-sshd:lab
+    pull_policy: never
+    network_mode: host
+    command: ["/usr/sbin/sshd", "-D", "-e", "-p", "2225", "-o", "HostKey=/etc/ssh/ssh_host_rsa_key",
+              "-o", "HostKeyAlgorithms=ssh-rsa"]
+    volumes:
+      - ${XAXA_LAB_DIR:?}/authorized_keys:/home/xaxa/.ssh/authorized_keys:ro
+    healthcheck:
+      <<: *health
+      test: ["CMD-SHELL", "nc -w 2 127.0.0.1 2225 </dev/null | grep -q ^SSH-"]
+  kex-sha1:
+    image: xaxa-e2e-sshd:lab
+    pull_policy: never
+    network_mode: host
+    command: ["/usr/sbin/sshd", "-D", "-e", "-p", "2226", "-o", "KexAlgorithms=diffie-hellman-group14-sha1"]
+    volumes:
+      - ${XAXA_LAB_DIR:?}/authorized_keys:/home/xaxa/.ssh/authorized_keys:ro
+    healthcheck:
+      <<: *health
+      test: ["CMD-SHELL", "nc -w 2 127.0.0.1 2226 </dev/null | grep -q ^SSH-"]
+  vsftpd:
+    image: xaxa-e2e-legacy:lab
+    pull_policy: never
+    network_mode: host
+    # The listener segfaults now and then when sessions end (musl build): restart it; open sessions live on.
+    command: ["sh", "-c", "while :; do vsftpd /etc/vsftpd/vsftpd.conf; sleep 0.1; done"]
+    healthcheck:
+      <<: *health
+      test: ["CMD-SHELL", "printf 'QUIT\\r\\n' | nc -w 2 127.0.0.1 2122 | grep -q ^220"]
   ftp:
     build: legacy
     image: xaxa-e2e-legacy:lab
