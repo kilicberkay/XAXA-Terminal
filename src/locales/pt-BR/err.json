@@ -216,5 +216,6 @@
   "err.sftp.quota": "Sua cota de disco no servidor foi excedida: {reply}",
   "err.sftp.readOnly": "O sistema de arquivos do servidor é somente leitura: {reply}",
   "err.fs.diskFull": "O disco local está cheio: {error}",
-  "err.fs.locked": "O arquivo está sendo usado por outro programa: {error}"
+  "err.fs.locked": "O arquivo está sendo usado por outro programa: {error}",
+  "err.log.autoOpen": "Não foi possível criar o log automático de sessão em {dir}: {error}. Escolha outra pasta de logs em Configurações › Terminal ou desative “Registrar sessões automaticamente” para esta sessão."
 }

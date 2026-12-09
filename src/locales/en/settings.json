@@ -129,5 +129,14 @@
   "settings.shortcutPrevTab": "Previous tab",
   "settings.shortcutFontBigger": "Increase font size",
   "settings.shortcutFontSmaller": "Decrease font size",
-  "settings.shortcutFontReset": "Reset font size"
+  "settings.shortcutFontReset": "Reset font size",
+  "settings.sessionLogs": "Automatic session logs",
+  "settings.sessionLogsHelp": "Used by sessions with “Log sessions automatically” turned on. Each connection gets a new file named after the session and the start time. Logs may contain sensitive output and are stored unencrypted.",
+  "settings.logFolder": "Log folder",
+  "settings.logFolderDefault": "Default: logs/sessions in the app data folder",
+  "settings.pickLogFolder": "Choose log folder",
+  "settings.clearLogFolder": "Use the default log folder",
+  "settings.logFormat": "Format",
+  "settings.logTimestamps": "Timestamp each line",
+  "settings.logTimestampsHelp": "Adds [YYYY-MM-DD HH:MM:SS] in local time before each line. Plain text only."
 }

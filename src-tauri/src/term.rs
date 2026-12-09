@@ -119,6 +119,11 @@ impl Terminals {
         self.inner.lock().unwrap().contains_key(id)
     }
 
+    #[cfg(test)]
+    pub fn count(&self) -> usize {
+        self.inner.lock().unwrap().len()
+    }
+
     fn get(&self, id: &str) -> CmdResult<Arc<dyn TermHandle>> {
         self.inner
             .lock()

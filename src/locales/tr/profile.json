@@ -116,5 +116,7 @@
   "profile.totpCleared": "TOTP sırrı silindi",
   "profile.totpRemaining": "{seconds} sn kaldı",
   "profile.copyTotp": "Kodu kopyala",
-  "profile.totpCopied": "Kod kopyalandı"
+  "profile.totpCopied": "Kod kopyalandı",
+  "profile.autoLog": "Oturumları otomatik kaydet",
+  "profile.autoLogHelp": "Bu oturumun her bağlantısı, günlük klasöründe yeni bir dosyaya kaydedilir (Ayarlar › Terminal). Günlükler hassas çıktılar içerebilir ve şifrelenmeden saklanır."
 }

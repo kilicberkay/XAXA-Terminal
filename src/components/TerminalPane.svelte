@@ -43,6 +43,7 @@
   import { enqueue, transfers } from "../lib/transfers.svelte";
   import {
     app,
+    autoLogFor,
     cancelReconnect,
     capacity,
     connectTab,
@@ -61,6 +62,7 @@
     sessionLogFailed,
     setJoined,
     setPaneCwd,
+    setPaneLogPath,
     setPaneTerm,
     setTabBell,
     splitPane,
@@ -914,25 +916,30 @@
     const local = src ? src.kind === "local" : tab.kind === "local";
     t.options.windowsPty = isWindows && local ? { backend: "conpty", buildNumber: 22621 } : {};
     const size = { cols: t.cols, rows: t.rows };
+    const log = autoLogFor(tab, pane);
     try {
       id =
         src?.kind === "local"
           ? await api.localOpen(src.shell, null, size.cols, size.rows, out)
           : src?.kind === "ssh"
-            ? await api.sshOpenShell(src.connId, size.cols, size.rows, out)
+            ? await api.sshOpenShell(src.connId, size.cols, size.rows, out, log)
             : tab.kind === "ssh"
-              ? await api.sshOpenShell(tab.connId!, size.cols, size.rows, out)
+              ? await api.sshOpenShell(tab.connId!, size.cols, size.rows, out, log)
               : tab.kind === "serial" && tab.serial
                 ? await api.serialOpen(tab.serial, out)
                 : tab.kind === "telnet" && tab.telnet
-                  ? await api.telnetOpen(tab.telnet.host, tab.telnet.port, size.cols, size.rows, out)
+                  ? await api.telnetOpen(tab.telnet.host, tab.telnet.port, size.cols, size.rows, out, log)
                   : await api.localOpen(tab.shell, null, size.cols, size.rows, out);
       if (!live()) {
         api.termClose(id).catch(() => {});
         return;
       }
       openedId = id;
-      setPaneTerm(pane, id);
+      setPaneTerm(pane, id, !!log);
+      if (log) {
+        const termId = id;
+        api.sessionLogPath(termId).then((p) => live() && setPaneLogPath(pane, termId, p), () => {});
+      }
       const buffered = earlyOut;
       earlyOut = null;
       for (const chunk of buffered) write(chunk);
@@ -1127,7 +1134,7 @@
         </button>
       {/if}
       {#if pane.logging}
-        <span class="flex shrink-0 items-center gap-1.5 rounded bg-danger-soft px-1.5 py-0.5 text-[11px] font-medium text-danger" title={t("terminal.recordingTitle")}>
+        <span class="flex shrink-0 items-center gap-1.5 rounded bg-danger-soft px-1.5 py-0.5 text-[11px] font-medium text-danger" title={pane.logPath ? t("terminal.recordingTo", { path: pane.logPath }) : t("terminal.recordingTitle")}>
           <span class="size-1.5 animate-pulse rounded-full bg-danger-border" aria-hidden="true"></span>{t("terminal.recording")}
         </span>
         <button

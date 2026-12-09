@@ -91,5 +91,6 @@
   "terminal.restarted": "dimulai ulang",
   "terminal.reconnected": "tersambung ulang",
   "terminal.restartHint": "Tekan Enter atau R untuk memulai ulang",
-  "terminal.reconnectHint": "Tekan Enter atau R untuk menyambung ulang"
+  "terminal.reconnectHint": "Tekan Enter atau R untuk menyambung ulang",
+  "terminal.recordingTo": "Merekam ke {path}"
 }

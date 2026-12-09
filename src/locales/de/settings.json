@@ -129,5 +129,14 @@
   "settings.shortcutPrevTab": "Vorheriger Tab",
   "settings.shortcutFontBigger": "Schrift vergrößern",
   "settings.shortcutFontSmaller": "Schrift verkleinern",
-  "settings.shortcutFontReset": "Schriftgröße zurücksetzen"
+  "settings.shortcutFontReset": "Schriftgröße zurücksetzen",
+  "settings.sessionLogs": "Automatische Sitzungsprotokolle",
+  "settings.sessionLogsHelp": "Gilt für Sitzungen, bei denen „Sitzungen automatisch protokollieren“ aktiviert ist. Jede Verbindung erhält eine neue Datei, benannt nach Sitzung und Startzeit. Protokolle können vertrauliche Ausgaben enthalten und werden unverschlüsselt gespeichert.",
+  "settings.logFolder": "Protokollordner",
+  "settings.logFolderDefault": "Standard: logs/sessions im App-Datenordner",
+  "settings.pickLogFolder": "Protokollordner wählen",
+  "settings.clearLogFolder": "Standard-Protokollordner verwenden",
+  "settings.logFormat": "Format",
+  "settings.logTimestamps": "Jede Zeile mit Zeitstempel versehen",
+  "settings.logTimestampsHelp": "Fügt vor jeder Zeile [YYYY-MM-DD HH:MM:SS] in Ortszeit ein. Nur bei reinem Text."
 }

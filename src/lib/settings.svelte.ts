@@ -200,6 +200,12 @@ export interface Settings {
   screenReaderMode: boolean;
   /** Terminal bell notification: off / visual / audible */
   bellStyle: BellStyle;
+  /** Folder of automatic session logs (profiles with "Log sessions automatically"); empty = app data logs/sessions */
+  autoLogDir: string;
+  /** Automatic logs: ANSI sequences stripped (plain text) instead of raw output */
+  autoLogPlain: boolean;
+  /** Automatic plain logs: [YYYY-MM-DD HH:MM:SS] before each line */
+  autoLogTimestamps: boolean;
 }
 
 export const AUTO_LOCK_OPTIONS = [0, 5, 15, 30, 60];
@@ -244,6 +250,9 @@ const DEFAULTS: Settings = {
   lineHeight: 1.2,
   screenReaderMode: false,
   bellStyle: "none",
+  autoLogDir: "",
+  autoLogPlain: true,
+  autoLogTimestamps: true,
 };
 
 export const MAX_EDITOR_LEN = 260;
@@ -318,6 +327,9 @@ function load(): Settings {
         : DEFAULTS.lineHeight,
     screenReaderMode: raw.screenReaderMode === true,
     bellStyle: BELL_STYLES.includes(raw.bellStyle as BellStyle) ? (raw.bellStyle as BellStyle) : "none",
+    autoLogDir: typeof raw.autoLogDir === "string" ? raw.autoLogDir.slice(0, 1024) : "",
+    autoLogPlain: typeof raw.autoLogPlain === "boolean" ? raw.autoLogPlain : DEFAULTS.autoLogPlain,
+    autoLogTimestamps: typeof raw.autoLogTimestamps === "boolean" ? raw.autoLogTimestamps : DEFAULTS.autoLogTimestamps,
   };
 }
 
