@@ -1,6 +1,7 @@
 <script lang="ts">
   import { disable as disableAutostart, enable as enableAutostart, isEnabled as isAutostartEnabled } from "@tauri-apps/plugin-autostart";
   import { open as openFile } from "@tauri-apps/plugin-dialog";
+  import { tick } from "svelte";
   import { version } from "../../package.json";
   import { api } from "../lib/api";
   import { app } from "../lib/app.svelte";
@@ -31,6 +32,7 @@
   } from "../lib/settings.svelte";
   import { errorText, toast } from "../lib/toast.svelte";
   import { checkNow, updates } from "../lib/updates.svelte";
+  import HighlightSettings from "./HighlightSettings.svelte";
   import Icon, { type IconName } from "./Icon.svelte";
   import Modal from "./Modal.svelte";
   import SecuritySettings from "./security/SecuritySettings.svelte";
@@ -96,7 +98,7 @@
       icon: "terminal",
       label: () => t("settings.terminal"),
       keywords: () =>
-        `${t("settings.terminal")} ${t("settings.fontSize")} ${t("settings.fontFamily")} ${t("settings.terminalScheme")} ${t("settings.scrollback")} ${t("settings.cursorStyle")} ${t("settings.cursorBlink")} ${t("settings.copyOnSelect")} ${t("settings.ctrlCopyPaste")} ${t("settingsTransfer.rightClickPaste")} ${t("settings.confirmMultilinePaste")} ${t("settings.defaultShell")} ${t("settings.osc52Clipboard")} ${t("settings.lineHeight")} ${t("settings.bellStyle")} ${t("settings.screenReaderMode")} ${t("settings.macOptionIsMeta")} ${t("settings.sessionLogs")} ${t("settings.logFolder")} font color scheme scrollback cursor paste shell wsl powershell bash osc52 clipboard line height bell screen reader accessibility option meta macos log logging audit`,
+        `${t("settings.terminal")} ${t("settings.fontSize")} ${t("settings.fontFamily")} ${t("settings.terminalScheme")} ${t("settings.scrollback")} ${t("settings.cursorStyle")} ${t("settings.cursorBlink")} ${t("settings.copyOnSelect")} ${t("settings.ctrlCopyPaste")} ${t("settingsTransfer.rightClickPaste")} ${t("settings.confirmMultilinePaste")} ${t("settings.defaultShell")} ${t("settings.osc52Clipboard")} ${t("settings.lineHeight")} ${t("settings.bellStyle")} ${t("settings.screenReaderMode")} ${t("settings.macOptionIsMeta")} ${t("settings.sessionLogs")} ${t("settings.logFolder")} ${t("highlight.title")} keyword highlight regex font color scheme scrollback cursor paste shell wsl powershell bash osc52 clipboard line height bell screen reader accessibility option meta macos log logging audit`,
     },
     {
       id: "files",
@@ -130,6 +132,16 @@
 
   let active = $state<CategoryId>("general");
   let filter = $state("");
+
+  /** From the notification settings: the keyword rules live under Terminal */
+  async function openHighlight(): Promise<void> {
+    filter = "";
+    active = "terminal";
+    await tick();
+    // focus() also scrolls the section into view
+    const el = document.querySelector<HTMLElement>("#st-highlight input");
+    el?.focus();
+  }
 
   const visibleCategories = $derived.by(() => {
     const q = filter.trim().toLowerCase();
@@ -390,6 +402,12 @@
                 />
               </div>
             {/each}
+            <p class="help">
+              {t("highlight.generalHint")}
+              <button type="button" class="text-link underline underline-offset-2" onclick={openHighlight}
+                >{t("highlight.openSettings")}</button
+              >
+            </p>
           </section>
         </div>
       {:else if active === "terminal"}
@@ -615,7 +633,7 @@
             {/if}
           </section>
 
-          <section class="space-y-3 pt-5" aria-labelledby="st-h-logs" aria-describedby="st-logs-help">
+          <section class="space-y-3 py-5" aria-labelledby="st-h-logs" aria-describedby="st-logs-help">
             <h3 id="st-h-logs" class="text-sm font-semibold text-fg-strong">{t("settings.sessionLogs")}</h3>
             <p id="st-logs-help" class="help">{t("settings.sessionLogsHelp")}</p>
             <div class="flex items-start justify-between gap-3" role="group" aria-labelledby="st-log-dir">
@@ -668,6 +686,9 @@
               />
             </div>
           </section>
+          <div id="st-highlight" class="pt-5">
+            <HighlightSettings />
+          </div>
         </div>
       {:else if active === "files"}
         <div class="divide-y divide-line">

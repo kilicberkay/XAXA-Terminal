@@ -10,6 +10,7 @@
   "palette.snippets": "Snippets",
   "palette.actions": "Ações",
   "palette.toggleMultiExec": "Alternar execução múltipla",
+  "palette.toggleKeywordHighlight": "Alternar destaque de palavras-chave",
   "palette.on": "Ativado",
   "palette.off": "Desativado",
   "palette.clearTerminal": "Limpar terminal",

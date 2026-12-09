@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { DEFAULT_HIGHLIGHT_RULES } from "./keywordHighlight";
 import { DARK, settle, stubMatchMedia } from "./test-utils";
 
 const KEY = "xaxa.settings";
@@ -56,6 +57,8 @@ const DEFAULTS = {
   lineHeight: 1.2,
   screenReaderMode: false,
   bellStyle: "none",
+  keywordHighlight: false,
+  highlightRules: DEFAULT_HIGHLIGHT_RULES,
   autoLogDir: "",
   autoLogPlain: true,
   autoLogTimestamps: true,
@@ -122,6 +125,10 @@ describe("loading", () => {
       lineHeight: 1.5,
       screenReaderMode: true,
       bellStyle: "visual",
+      keywordHighlight: true,
+      highlightRules: [
+        { id: "r1", pattern: "timeout", regex: false, caseSensitive: true, wholeWord: false, color: "magenta", enabled: false, notify: true, slow: true },
+      ],
       autoLogDir: "/home/u/audit",
       autoLogPlain: false,
       autoLogTimestamps: false,
@@ -195,6 +202,14 @@ describe("loading", () => {
     ["ctrlCopyPaste", "yes", false],
     ["shortcuts", { newTab: "Ctrl+Alt+T", closeTab: 5, unknown: "Ctrl+X", lock: "Ctrl+Shift+F12" }, { lock: "Ctrl+Shift+F12" }],
     ["shortcuts", "Ctrl+T", {}],
+    ["keywordHighlight", "true", false],
+    ["highlightRules", "x", DEFAULT_HIGHLIGHT_RULES],
+    [
+      "highlightRules",
+      [null, { id: "a", pattern: "p".repeat(300), color: "pink", enabled: 0 }, { id: "a", pattern: "dup" }, { id: "b" }],
+      [{ id: "a", pattern: "p".repeat(200), regex: false, caseSensitive: false, wholeWord: true, color: "red", enabled: true, notify: false, slow: false }],
+    ],
+    ["highlightRules", [], []],
   ])("%s = %j → %j", async (key, value, expected) => {
     const m = await load(`{"${key}": ${value === 1e400 ? "1e400" : JSON.stringify(value)}}`, true);
     expect(m.settings[key as keyof typeof m.settings]).toEqual(expected);
