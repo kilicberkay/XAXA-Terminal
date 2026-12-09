@@ -132,7 +132,7 @@
     {:else if p.type === "hostKeyChanged"}
       <Modal open title={t("connect.changedTitle")} width="max-w-lg" onclose={() => (reset(), answer(p, false))}>
         <div class="space-y-3">
-          <div class="flex gap-3 rounded-lg border border-red-300 bg-danger-soft p-3 text-danger dark:border-red-900">
+          <div class="flex gap-3 rounded-lg border border-danger/30 bg-danger-soft p-3 text-danger">
             <Icon name="shield-alert" size={20} class="mt-0.5" />
             <p class="text-sm">
               {@render segs(rich("connect.changedText", { address: `${p.info.host}:${p.info.port}` }))}

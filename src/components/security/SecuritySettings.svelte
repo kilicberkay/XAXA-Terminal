@@ -254,7 +254,7 @@
     </div>
   {/if}
 
-  <div class="rounded-lg border border-red-300 p-3 dark:border-red-900" role="group" aria-labelledby="{uid}-danger">
+  <div class="rounded-lg border border-danger/30 p-3" role="group" aria-labelledby="{uid}-danger">
     <h4 id="{uid}-danger" class="text-sm font-semibold text-danger">{t("security.dangerZone")}</h4>
     <div class="mt-1 flex items-center justify-between gap-4">
       <p class="help mt-0">{t("security.resetHelp")}</p>

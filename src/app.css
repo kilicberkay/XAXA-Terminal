@@ -4,7 +4,7 @@
 @import "@fontsource-variable/geist-mono";
 @import "@xterm/xterm/css/xterm.css";
 
-/* XAXA brand tokens v1.0 (xaxa-brand/tokens/xaxa.css): Ink/Paper neutrals, Signal Pink scale, functional colors. */
+/* XAXA brand tokens v3.0 (xaxa-brand/tokens/xaxa.css): Ink/Paper neutrals, Signal Pink scale, functional colors. */
 @custom-variant dark (&:where(.dark, .dark *));
 
 @theme {
@@ -86,35 +86,38 @@
     --subtle: var(--color-zinc-700);
     --muted: var(--color-zinc-600);
     --link: var(--color-primary-700);
-    --danger: #c2321e;
-    --warning: #9a5a00;
-    --success: #1e8049;
+    /* Status text tones (brand --{status}-text): Lc >= 75 on every light surface */
+    --danger: #8b2d01;
+    --warning: #684a01;
+    --success: #015a3f;
     --surface: var(--color-white);
     /* Menus, toasts, popups: one step lighter than surface in the dark theme */
     --raised: var(--color-white);
-    --line: var(--color-zinc-200);
+    /* Lines and washes are Ink alpha: the same contrast on every nested surface */
+    --line: color-mix(in oklab, #0e0e12 14%, transparent);
     --line-2: var(--color-zinc-100);
-    --hairline: color-mix(in oklab, var(--color-zinc-200) 80%, transparent);
-    --wash: var(--color-zinc-100);
-    --danger-soft: #fde3de;
-    --accent-soft: var(--color-primary-50);
-    --line-strong: var(--color-zinc-300);
+    --hairline: color-mix(in oklab, #0e0e12 8%, transparent);
+    --wash: color-mix(in oklab, #0e0e12 5%, transparent);
+    --danger-soft: #ffefe9;
+    --accent-soft: color-mix(in oklab, var(--color-primary-500) 10%, transparent);
+    --line-strong: color-mix(in oklab, #0e0e12 26%, transparent);
     --page: var(--color-zinc-50);
-    --warn-fg: #9a5a00;
-    --warn-strong: #7a4700;
-    --warn-line: color-mix(in oklab, #f2b33d 45%, transparent);
-    --warn-soft: #fdf0d5;
+    --warn-fg: var(--warning);
+    --warn-strong: var(--warning);
+    --warn-line: color-mix(in oklab, #a87a03 45%, transparent);
+    --warn-soft: #fcf1dd;
 
-    --row-stripe: color-mix(in oklab, var(--color-zinc-100) 55%, transparent);
+    --row-stripe: color-mix(in oklab, #0e0e12 2.5%, transparent);
     --field-bg: #ffffff;
     --field-fg: #0e0e12;
-    --field-border: var(--color-zinc-300);
-    --field-border-hover: var(--color-zinc-400);
+    /* Brand --line-control (Steel): form control borders need >= 3:1 (WCAG 1.4.11) */
+    --field-border: var(--color-zinc-500);
+    --field-border-hover: var(--color-zinc-600);
     --field-shadow: 0 1px 2px rgb(14 14 18 / 0.05);
     /* neutral-600: 5.3:1 on white (Steel is only 3.4:1) */
     --placeholder: var(--color-zinc-600);
-    --control-border: var(--color-zinc-300);
-    --control-border-hover: var(--color-zinc-400);
+    --control-border: var(--color-zinc-500);
+    --control-border-hover: var(--color-zinc-600);
     --control-off: var(--color-zinc-300);
     --control-off-hover: var(--color-zinc-400);
     --control-on: var(--color-primary-500);
@@ -124,6 +127,8 @@
     --btn-border: var(--color-zinc-200);
     --btn-border-hover: var(--color-zinc-300);
     --btn-primary-hover: var(--color-primary-800);
+    --btn-danger: #8d2f01;
+    --btn-danger-hover: #742400;
     --focus-ring: var(--color-primary-700);
     --shadow-pop: 0 10px 30px -10px rgb(14 14 18 / 0.18), 0 2px 6px -2px rgb(14 14 18 / 0.08);
     --scrollbar: rgb(138 138 147 / 0.35);
@@ -136,46 +141,49 @@
 
   .dark {
     color-scheme: dark;
-    --primary-rgb: 255 111 161;
-    --primary-strong: var(--color-primary-300);
+    --primary-rgb: 247 74 135;
+    --primary-strong: var(--color-primary-500);
 
     --fg: var(--color-zinc-50);
     --fg-strong: var(--color-white);
     --fg-2: var(--color-zinc-200);
     --fg-3: var(--color-zinc-300);
-    --subtle: var(--color-zinc-300);
-    --muted: var(--color-zinc-400);
-    --link: var(--color-primary-400);
-    --danger: #ff7a66;
-    --warning: #f2b33d;
-    --success: #3dc27a;
+    --subtle: var(--color-zinc-200);
+    /* Secondary text Lc >= 60 on every dark surface (brand v3 --fg-muted) */
+    --muted: var(--color-zinc-300);
+    /* No pink-400 text in the dark theme: accents use Signal Pink (brand --index) */
+    --link: var(--color-primary-500);
+    --danger: #fec5b1;
+    --warning: #facb73;
+    --success: #7ce6b9;
     --surface: var(--color-zinc-900);
-    --raised: #1e1e25;
-    --line: var(--color-zinc-800);
+    /* neutral-850: fixed lightness step page -> surface -> raised */
+    --raised: #202027;
+    --line: color-mix(in oklab, var(--color-white) 12%, transparent);
     --line-2: var(--color-zinc-700);
     --hairline: color-mix(in oklab, var(--color-white) 7%, transparent);
     --wash: color-mix(in oklab, var(--color-white) 6%, transparent);
-    --danger-soft: #33140f;
+    --danger-soft: #321b13;
     --accent-soft: color-mix(in oklab, var(--color-primary-500) 14%, transparent);
-    --line-strong: var(--color-zinc-700);
+    --line-strong: color-mix(in oklab, var(--color-white) 20%, transparent);
     --page: var(--color-zinc-950);
-    --warn-fg: #f2b33d;
-    --warn-strong: #f7c96a;
-    --warn-line: color-mix(in oklab, #f2b33d 22%, transparent);
-    --warn-soft: #2e2108;
+    --warn-fg: var(--warning);
+    --warn-strong: var(--warning);
+    --warn-line: color-mix(in oklab, #feba08 22%, transparent);
+    --warn-soft: #2b200a;
 
-    --row-stripe: rgb(255 255 255 / 0.025);
+    --row-stripe: rgb(255 255 255 / 0.03);
     /* Field background slightly lighter than surface: a distinct box on a dark panel, not a pit */
-    --field-bg: #1e1e25;
+    --field-bg: #202027;
     --field-fg: #f4f4f6;
-    --field-border: rgb(255 255 255 / 0.1);
-    --field-border-hover: rgb(255 255 255 / 0.2);
+    --field-border: var(--color-zinc-500);
+    --field-border-hover: var(--color-zinc-400);
     --field-shadow: none;
     --placeholder: var(--color-zinc-500);
     /* Terminal is Ink: the XAXA Dark terminal theme background */
     --term-bg: #0e0e12;
-    --control-border: var(--color-zinc-600);
-    --control-border-hover: var(--color-zinc-500);
+    --control-border: var(--color-zinc-500);
+    --control-border-hover: var(--color-zinc-400);
     --control-off: var(--color-zinc-700);
     --control-off-hover: var(--color-zinc-600);
     --control-on: var(--color-primary-500);
@@ -184,8 +192,10 @@
     --btn-bg-hover: rgb(255 255 255 / 0.08);
     --btn-border: rgb(255 255 255 / 0.1);
     --btn-border-hover: rgb(255 255 255 / 0.16);
-    --btn-primary-hover: var(--color-primary-800);
-    --focus-ring: var(--color-primary-400);
+    --btn-primary-hover: #d02f6c;
+    --btn-danger: #973201;
+    --btn-danger-hover: #a83902;
+    --focus-ring: var(--color-primary-500);
     --shadow-pop: 0 12px 32px -8px rgb(0 0 0 / 0.65), 0 2px 8px -2px rgb(0 0 0 / 0.5);
     --scrollbar: rgb(255 255 255 / 0.14);
     --scrollbar-hover: rgb(255 255 255 / 0.26);
@@ -511,10 +521,10 @@
     color: #fff;
   }
   .btn-danger {
-    background-color: #c2321e;
+    background-color: var(--btn-danger);
   }
   .btn-danger:hover {
-    background-color: #9e2716;
+    background-color: var(--btn-danger-hover);
   }
   .btn-ghost {
     border-color: transparent;
@@ -575,7 +585,7 @@
   }
   .field[aria-invalid="true"]:focus,
   .textarea[aria-invalid="true"]:focus {
-    box-shadow: 0 0 0 3px rgb(239 68 68 / 0.2);
+    box-shadow: 0 0 0 3px color-mix(in oklab, var(--danger) 20%, transparent);
   }
   .field-sm {
     @apply h-7 rounded-md px-2 text-xs;

@@ -1124,8 +1124,8 @@
         </button>
       {/if}
       {#if pane.logging}
-        <span class="flex shrink-0 items-center gap-1.5 rounded bg-red-500/15 px-1.5 py-0.5 text-[11px] font-medium text-danger" title={t("terminal.recordingTitle")}>
-          <span class="size-1.5 animate-pulse rounded-full bg-red-500" aria-hidden="true"></span>{t("terminal.recording")}
+        <span class="flex shrink-0 items-center gap-1.5 rounded bg-danger-soft px-1.5 py-0.5 text-[11px] font-medium text-danger" title={t("terminal.recordingTitle")}>
+          <span class="size-1.5 animate-pulse rounded-full bg-danger" aria-hidden="true"></span>{t("terminal.recording")}
         </span>
         <button
           type="button"
