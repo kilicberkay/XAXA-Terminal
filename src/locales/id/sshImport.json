@@ -69,5 +69,7 @@
   },
   "sshImport.forwardsInvalid": {
     "other": "{count} forward tidak valid tidak diimpor"
-  }
+  },
+  "sshImport.x11Row": "Penerusan X11 (-X)",
+  "sshImport.x11TrustedRow": "Penerusan X11 tepercaya (-Y)"
 }

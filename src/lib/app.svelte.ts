@@ -1506,8 +1506,13 @@ export async function connectFtpTab(tab: Tab): Promise<void> {
 const earlySshClosures = new Set<string>();
 
 function registerSsh(connId: string, label: string, profileId: string | null): boolean {
-  if (earlySshClosures.delete(connId)) return false;
+  if (earlySshClosures.delete(connId)) {
+    connWarnings.delete(connId);
+    return false;
+  }
   app.connections[connId] = { label, profileId, status: "connected" };
+  for (const w of connWarnings.get(connId) ?? []) showWarning(w, label, profileId);
+  connWarnings.delete(connId);
   return true;
 }
 
@@ -1607,9 +1612,27 @@ async function autoReconnectPaneConn(oldConnId: string, profileId: string): Prom
   }
 }
 
+/** Connect warnings wait here until the connection is registered (the label is known then) */
+const connWarnings = new Map<string, string[]>();
+
+const FSI = String.fromCodePoint(0x2068);
+const PDI = String.fromCodePoint(0x2069);
+
+/** The label is isolated so an RTL label can't reorder the text around it; noCookie is only informational */
+function showWarning(key: string, label: string | undefined, profileId: string | null | undefined): void {
+  const text = errorText(key);
+  const edit = profileId && key.startsWith("err.x11.xauthMissing") ? app.profiles.find((p) => p.id === profileId) : undefined;
+  toast(
+    label ? `${FSI}${label}${PDI}: ${text}` : text,
+    key.startsWith("err.x11.noCookie") ? "info" : "error",
+    15000,
+    edit && { label: tr("profile.editTitle"), run: () => (app.editor = { profile: edit }) },
+  );
+}
+
 export function handleSshWarning(e: SshWarningEvent): void {
-  const label = app.connections[e.connId]?.label;
-  toast(label ? `${label}: ${errorText(e.message)}` : errorText(e.message), "error");
+  const c = app.connections[e.connId];
+  showWarning(e.message, c?.label, c?.profileId);
 }
 
 export function handleSshClosed(e: SshClosedEvent): void {
@@ -1724,7 +1747,10 @@ export function cancelReconnect(tab: Tab): void {
 async function connectQuiet(req: ConnectRequest): Promise<{ connId: string } | "user" | "retry"> {
   try {
     const res = await api.sshConnect({ ...req, secret: null, saveSecret: false, jumpSecrets: {} });
-    if (res.status === "connected") return { connId: res.connId };
+    if (res.status === "connected") {
+      if (res.warnings?.length) connWarnings.set(res.connId, res.warnings);
+      return { connId: res.connId };
+    }
     if (res.status === "needInteractive") api.sshAuthCancel(res.pendingId).catch(() => {});
     return "user";
   } catch {
@@ -2144,6 +2170,7 @@ export async function connectSsh(base: ConnectRequest, target: string, owner?: s
       switch (res.status) {
         case "connected":
           if (saveSecret || saveProxySecret) void loadProfiles(); // so hasSecret/hasProxySecret update
+          if (res.warnings?.length) connWarnings.set(res.connId, res.warnings);
           return res.connId;
         case "hostKeyUnknown":
           if (!(await ask<boolean>({ type: "hostKeyUnknown", info: res }, owner))) return null;

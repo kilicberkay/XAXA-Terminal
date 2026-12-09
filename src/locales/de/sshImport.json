@@ -77,5 +77,7 @@
   "sshImport.forwardsInvalid": {
     "one": "{count} ungültige Weiterleitung nicht importiert",
     "other": "{count} ungültige Weiterleitungen nicht importiert"
-  }
+  },
+  "sshImport.x11Row": "X11-Weiterleitung (-X)",
+  "sshImport.x11TrustedRow": "Vertrauenswürdige X11-Weiterleitung (-Y)"
 }

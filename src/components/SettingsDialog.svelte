@@ -23,6 +23,7 @@
     SHORTCUT_LABELS,
     SHORTCUTS,
     TERMINAL_SCHEMES,
+    validX11Display,
     type CursorStyle,
     type ShortcutId,
     type TerminalScheme,
@@ -161,6 +162,9 @@
     settings.fontFamily = input.value.trim().slice(0, 120);
     if (writeBack) input.value = settings.fontFamily;
   }
+
+  // The value is saved even when invalid (nothing lost on Esc); the connection then warns and this shows why
+  const x11Invalid = $derived(!validX11Display(settings.x11Display));
 
   function commitX11Display(input: HTMLInputElement, writeBack: boolean): void {
     settings.x11Display = input.value.trim().slice(0, 255);
@@ -366,11 +370,13 @@
                 autocomplete="off"
                 dir="ltr"
                 placeholder="127.0.0.1:0.0"
-                aria-describedby="st-x11-display-help"
+                aria-describedby="st-x11-display-help{x11Invalid ? ' st-x11-display-err' : ''}"
+                aria-invalid={x11Invalid}
                 value={settings.x11Display}
                 oninput={(e) => commitX11Display(e.currentTarget, false)}
                 onchange={(e) => commitX11Display(e.currentTarget, true)}
               />
+              {#if x11Invalid}<p id="st-x11-display-err" class="field-error" role="alert">{t("settings.x11DisplayInvalid")}</p>{/if}
               <p id="st-x11-display-help" class="help">{t("settings.x11DisplayHelp")}</p>
             </div>
           </section>

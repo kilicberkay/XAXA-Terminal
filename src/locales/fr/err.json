@@ -220,5 +220,7 @@
   "err.x11.noServer": "Redirection X11 : aucun serveur X n'est joignable à l'adresse {display}. Démarrez un serveur X (Windows : VcXsrv, X410 ou Xming ; macOS : XQuartz) ou définissez l'affichage X dans les Paramètres.",
   "err.x11.noCookie": "Redirection X11 : aucun cookie xauth trouvé pour {display} ; connexion au serveur X sans authentification.",
   "err.x11.untrusted": "Redirection X11 : impossible de créer un cookie X11 non fiable avec xauth ({error}). Installez xauth ou activez la redirection X11 de confiance (-Y) pour ce profil.",
-  "err.x11.refused": "Redirection X11 : le serveur a refusé la requête (X11Forwarding est peut-être désactivé dans son sshd_config, ou xauth est absent sur le serveur)."
+  "err.x11.refused": "Redirection X11 : le serveur a refusé la requête (X11Forwarding est peut-être désactivé dans son sshd_config, ou xauth est absent sur le serveur).",
+  "err.x11.badDisplay": "Redirection X11 : « {display} » n'est pas un affichage X valide (attendu, p. ex., :0, localhost:10.0 ou 127.0.0.1:0.0). Corrigez-le dans les Paramètres.",
+  "err.x11.xauthMissing": "La redirection X11 non fiable nécessite xauth, que les serveurs X sous Windows ne fournissent généralement pas. Activez « Redirection X11 de confiance (-Y) » dans Modifier la session › Plus d'options, puis reconnectez-vous."
 }

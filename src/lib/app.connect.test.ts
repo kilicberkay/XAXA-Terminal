@@ -125,6 +125,32 @@ describe("connected", () => {
     expect(bare!.message).toMatch(/^X11 forwarding: the server refused/);
   });
 
+  it("connect warnings: one labeled toast each, once per successful connect (noCookie is info, 15 s)", async () => {
+    const warnings = ['err.x11.badDisplay|{"display":"x"}', 'err.x11.noCookie|{"display":":0"}'];
+    script([{ status: "hostKeyUnknown", ...hostKey }, { ...connected, warnings }]);
+    const opened = a.openProfile(jump);
+    await reply({ type: "hostKeyUnknown" }, true);
+    await opened;
+    const warns = () => a.toasts.filter((t) => t.message.includes("X11 forwarding"));
+    expect(warns().map((t) => t.kind)).toEqual(["error", "info"]);
+    expect(warns().every((t) => t.message.startsWith("\u2068bastion\u2069: X11 forwarding"))).toBe(true);
+    vi.advanceTimersByTime(14_900);
+    expect(warns()).toHaveLength(2);
+    vi.advanceTimersByTime(200);
+    expect(warns()).toHaveLength(0);
+  });
+
+  it("ssh-warning xauthMissing offers an action that opens the profile editor", async () => {
+    a.app.profiles = [jump];
+    script([connected]);
+    await a.openProfile(jump);
+    a.handleSshWarning({ connId: "c1", message: "err.x11.xauthMissing" });
+    const t = a.toasts.at(-1)!;
+    expect(t.kind).toBe("error");
+    t.action!.run();
+    expect(a.app.editor?.profile?.id).toBe("j");
+  });
+
   it("a server without TLS gets the protocol hint, not the certificate prompt", async () => {
     a.io.handlers.ftp_connect = () => Promise.reject("err.ftp.tlsUnsupported");
     await a.openProfile({ ...jump, protocol: "ftpes", port: 21 });

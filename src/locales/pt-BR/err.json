@@ -220,5 +220,7 @@
   "err.x11.noServer": "Encaminhamento X11: nenhum servidor X acessível em {display}. Inicie um servidor X (Windows: VcXsrv, X410 ou Xming; macOS: XQuartz) ou defina o display X nas Configurações.",
   "err.x11.noCookie": "Encaminhamento X11: nenhum cookie xauth encontrado para {display}; conectando ao servidor X sem autenticação.",
   "err.x11.untrusted": "Encaminhamento X11: não foi possível criar um cookie X11 não confiável com xauth ({error}). Instale o xauth ou ative o encaminhamento X11 confiável (-Y) para este perfil.",
-  "err.x11.refused": "Encaminhamento X11: o servidor recusou a solicitação (X11Forwarding pode estar desativado no sshd_config dele, ou o xauth não está instalado no servidor)."
+  "err.x11.refused": "Encaminhamento X11: o servidor recusou a solicitação (X11Forwarding pode estar desativado no sshd_config dele, ou o xauth não está instalado no servidor).",
+  "err.x11.badDisplay": "Encaminhamento X11: \"{display}\" não é um display X válido (esperado, por exemplo, :0, localhost:10.0 ou 127.0.0.1:0.0). Corrija nas Configurações.",
+  "err.x11.xauthMissing": "O encaminhamento X11 não confiável precisa do xauth, que os servidores X do Windows normalmente não fornecem. Ative 'Encaminhamento X11 confiável (-Y)' em Editar sessão › Mais opções e reconecte."
 }

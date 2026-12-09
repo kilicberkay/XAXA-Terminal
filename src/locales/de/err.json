@@ -220,5 +220,7 @@
   "err.x11.noServer": "X11-Weiterleitung: Unter {display} ist kein X-Server erreichbar. Starten Sie einen X-Server (Windows: VcXsrv, X410 oder Xming; macOS: XQuartz) oder legen Sie das X-Display in den Einstellungen fest.",
   "err.x11.noCookie": "X11-Weiterleitung: Für {display} wurde kein xauth-Cookie gefunden; die Verbindung zum X-Server erfolgt ohne Authentifizierung.",
   "err.x11.untrusted": "X11-Weiterleitung: Mit xauth konnte kein nicht vertrauenswürdiges X11-Cookie erstellt werden ({error}). Installieren Sie xauth oder aktivieren Sie für dieses Profil die vertrauenswürdige X11-Weiterleitung (-Y).",
-  "err.x11.refused": "X11-Weiterleitung: Der Server hat die Anfrage abgelehnt (X11Forwarding ist in der sshd_config möglicherweise deaktiviert oder xauth fehlt auf dem Server)."
+  "err.x11.refused": "X11-Weiterleitung: Der Server hat die Anfrage abgelehnt (X11Forwarding ist in der sshd_config möglicherweise deaktiviert oder xauth fehlt auf dem Server).",
+  "err.x11.badDisplay": "X11-Weiterleitung: „{display}“ ist kein gültiges X-Display (erwartet z. B. :0, localhost:10.0 oder 127.0.0.1:0.0). Korrigieren Sie es in den Einstellungen.",
+  "err.x11.xauthMissing": "Die nicht vertrauenswürdige X11-Weiterleitung benötigt xauth, das X-Server unter Windows meist nicht mitbringen. Aktivieren Sie „Vertrauenswürdige X11-Weiterleitung (-Y)“ unter Sitzung bearbeiten › Weitere Optionen und verbinden Sie sich erneut."
 }

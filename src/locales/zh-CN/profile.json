@@ -119,5 +119,7 @@
   "profile.totpCopied": "验证码已复制",
   "profile.forwardX11": "转发 X11 (-X)",
   "profile.forwardX11Trusted": "受信任的 X11 转发 (-Y)",
-  "profile.forwardX11TrustedHelp": "受信任模式会让远程 X11 应用完全访问您的显示,包括其他窗口和键盘输入。请仅用于您信任的服务器。"
+  "profile.forwardX11TrustedHelp": "受信任模式会让远程 X11 应用完全访问您的显示，包括其他窗口和键盘输入。请仅用于您信任的服务器。",
+  "profile.forwardX11Help": "需要 X 服务器；在 Windows 上默认为 127.0.0.1:0.0，详见设置。",
+  "profile.forwardX11TrustedHelpWin": "大多数 Windows X 服务器只能在受信任模式下工作。远程 X 应用可以看到其他 X 窗口和共享剪贴板。"
 }

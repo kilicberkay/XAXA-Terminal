@@ -130,6 +130,7 @@
   "settings.shortcutFontBigger": "تكبير حجم الخط",
   "settings.shortcutFontSmaller": "تصغير حجم الخط",
   "settings.shortcutFontReset": "إعادة تعيين حجم الخط",
-  "settings.x11Display": "شاشة X",
-  "settings.x11DisplayHelp": "عنوان خادم X المستخدم لتمرير X11 عندما لا يكون متغير البيئة DISPLAY معيّنًا (مثل VcXsrv أو X410 أو Xming على Windows). الافتراضي: 127.0.0.1:0.0."
+  "settings.x11Display": "شاشة X11 (⁦DISPLAY⁩)",
+  "settings.x11DisplayHelp": "تُستخدم عندما لا يكون متغير البيئة ⁦DISPLAY⁩ معيّنًا. على Linux وmacOS يتجاوز المتغير ⁦DISPLAY⁩ هذا الإعداد. الافتراضي: ⁦127.0.0.1:0.0⁩. تُطبَّق التغييرات عند الاتصال التالي.",
+  "settings.x11DisplayInvalid": "شاشة X غير صالحة (مثل ⁦:0⁩ أو ⁦localhost:10.0⁩ أو ⁦127.0.0.1:0.0⁩)"
 }

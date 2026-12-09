@@ -142,7 +142,8 @@ export interface HostKeyInfo {
 }
 
 export type ConnectResult =
-  | { status: "connected"; connId: string }
+  /** warnings: X11 problems found while connecting (error keys), omitted when empty */
+  | { status: "connected"; connId: string; warnings?: string[] }
   | ({ status: "hostKeyUnknown" } & HostKeyInfo)
   | ({ status: "hostKeyChanged"; previousFingerprint: string } & HostKeyInfo)
   /** jumpId: profile id of the jump host that asks (hop "jump") */

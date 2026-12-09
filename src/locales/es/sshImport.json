@@ -85,5 +85,7 @@
     "one": "{count} reenvío no válido no importado",
     "many": "{count} reenvíos no válidos no importados",
     "other": "{count} reenvíos no válidos no importados"
-  }
+  },
+  "sshImport.x11Row": "Reenvío X11 (-X)",
+  "sshImport.x11TrustedRow": "Reenvío X11 de confianza (-Y)"
 }

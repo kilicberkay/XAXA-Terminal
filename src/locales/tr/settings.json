@@ -130,6 +130,7 @@
   "settings.shortcutFontBigger": "Yazı boyutunu büyüt",
   "settings.shortcutFontSmaller": "Yazı boyutunu küçült",
   "settings.shortcutFontReset": "Yazı boyutunu sıfırla",
-  "settings.x11Display": "X ekranı",
-  "settings.x11DisplayHelp": "DISPLAY ortam değişkeni ayarlı değilse X11 yönlendirme için kullanılan X sunucusu adresi (örn. Windows'ta VcXsrv, X410 veya Xming). Varsayılan: 127.0.0.1:0.0."
+  "settings.x11Display": "X11 ekranı (DISPLAY)",
+  "settings.x11DisplayHelp": "DISPLAY ortam değişkeni ayarlı değilse kullanılır. Linux ve macOS'ta DISPLAY ortam değişkeni bu ayarı geçersiz kılar. Varsayılan: 127.0.0.1:0.0. Değişiklikler sonraki bağlantıda geçerli olur.",
+  "settings.x11DisplayInvalid": "Geçerli bir X ekranı değil (örn. :0, localhost:10.0, 127.0.0.1:0.0)"
 }

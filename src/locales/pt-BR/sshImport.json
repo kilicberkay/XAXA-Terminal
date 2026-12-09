@@ -85,5 +85,7 @@
     "one": "{count} encaminhamento inválido não importado",
     "many": "{count} encaminhamentos inválidos não importados",
     "other": "{count} encaminhamentos inválidos não importados"
-  }
+  },
+  "sshImport.x11Row": "Encaminhamento X11 (-X)",
+  "sshImport.x11TrustedRow": "Encaminhamento X11 confiável (-Y)"
 }

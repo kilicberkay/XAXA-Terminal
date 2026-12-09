@@ -130,6 +130,7 @@
   "settings.shortcutFontBigger": "Увеличить шрифт",
   "settings.shortcutFontSmaller": "Уменьшить шрифт",
   "settings.shortcutFontReset": "Сбросить размер шрифта",
-  "settings.x11Display": "Дисплей X",
-  "settings.x11DisplayHelp": "Адрес X-сервера для проброса X11, если переменная окружения DISPLAY не задана (например, VcXsrv, X410 или Xming в Windows). По умолчанию: 127.0.0.1:0.0."
+  "settings.x11Display": "Дисплей X11 (DISPLAY)",
+  "settings.x11DisplayHelp": "Используется, если переменная окружения DISPLAY не задана. В Linux и macOS переменная окружения DISPLAY переопределяет эту настройку. По умолчанию: 127.0.0.1:0.0. Изменения применяются при следующем подключении.",
+  "settings.x11DisplayInvalid": "Недопустимый дисплей X (например, :0, localhost:10.0, 127.0.0.1:0.0)"
 }

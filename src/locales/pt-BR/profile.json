@@ -119,5 +119,7 @@
   "profile.totpCopied": "Código copiado",
   "profile.forwardX11": "Encaminhar X11 (-X)",
   "profile.forwardX11Trusted": "Encaminhamento X11 confiável (-Y)",
-  "profile.forwardX11TrustedHelp": "O modo confiável dá a aplicativos X11 remotos acesso total à sua tela, incluindo outras janelas e a entrada do teclado. Use-o apenas com servidores em que você confia."
+  "profile.forwardX11TrustedHelp": "O modo confiável dá a aplicativos X11 remotos acesso total à sua tela, incluindo outras janelas e a entrada do teclado. Use-o apenas com servidores em que você confia.",
+  "profile.forwardX11Help": "É necessário um servidor X; no Windows o padrão é 127.0.0.1:0.0, veja as Configurações.",
+  "profile.forwardX11TrustedHelpWin": "A maioria dos servidores X do Windows só funciona no modo confiável. Aplicativos X remotos podem ver outras janelas X e a área de transferência compartilhada."
 }

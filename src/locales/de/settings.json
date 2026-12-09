@@ -130,6 +130,7 @@
   "settings.shortcutFontBigger": "Schrift vergrößern",
   "settings.shortcutFontSmaller": "Schrift verkleinern",
   "settings.shortcutFontReset": "Schriftgröße zurücksetzen",
-  "settings.x11Display": "X-Display",
-  "settings.x11DisplayHelp": "X-Server-Adresse für die X11-Weiterleitung, wenn die Umgebungsvariable DISPLAY nicht gesetzt ist (z. B. VcXsrv, X410 oder Xming unter Windows). Standard: 127.0.0.1:0.0."
+  "settings.x11Display": "X11-Display (DISPLAY)",
+  "settings.x11DisplayHelp": "Wird verwendet, wenn die Umgebungsvariable DISPLAY nicht gesetzt ist. Unter Linux und macOS überschreibt die Umgebungsvariable DISPLAY diese Einstellung. Standard: 127.0.0.1:0.0. Änderungen gelten ab der nächsten Verbindung.",
+  "settings.x11DisplayInvalid": "Kein gültiges X-Display (z. B. :0, localhost:10.0, 127.0.0.1:0.0)"
 }

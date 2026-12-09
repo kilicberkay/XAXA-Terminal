@@ -5,6 +5,8 @@ export interface Toast {
   id: number;
   kind: ToastKind;
   message: string;
+  /** Optional button (e.g. open the profile editor) */
+  action?: { label: string; run: () => void };
 }
 
 interface TimerEntry {
@@ -26,14 +28,14 @@ function scheduleDismiss(id: number, ms: number): void {
   timers.set(id, { timer, remaining: ms, startedAt: Date.now() });
 }
 
-export function toast(message: string, kind: ToastKind = "info", ms = kind === "error" ? 7000 : 3500): void {
+export function toast(message: string, kind: ToastKind = "info", ms = kind === "error" ? 7000 : 3500, action?: Toast["action"]): void {
   const existing = toasts.find((t) => t.message === message && t.kind === kind);
   if (existing) {
     scheduleDismiss(existing.id, ms);
     return;
   }
   const id = next++;
-  toasts.push({ id, kind, message });
+  toasts.push({ id, kind, message, ...(action ? { action } : {}) });
   scheduleDismiss(id, ms);
   while (toasts.length > MAX_TOASTS) dismiss(toasts[0].id);
 }

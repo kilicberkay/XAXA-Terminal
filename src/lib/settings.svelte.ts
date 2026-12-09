@@ -19,6 +19,19 @@ export const FONT_MAX = 36;
 const FONT_DEFAULT = 13;
 
 const isWindows = typeof navigator !== "undefined" && /Windows/i.test(navigator.userAgent);
+/** Evaluated per call (unlike isWindows) so tests can change the user agent */
+export const onWindows = (): boolean => typeof navigator !== "undefined" && /Win/i.test(navigator.platform || navigator.userAgent);
+
+/** Same rules as the backend's X display check: empty, host:N[.S] (6000+N <= 65535) or /socket/path:N[.S] */
+export function validX11Display(v: string): boolean {
+  if (!v) return true;
+  const m = /^(.*):(\d+)(?:\.\d+)?$/s.exec(v);
+  if (!m) return false;
+  const [, host, n] = m;
+  if (host.startsWith("/")) return true;
+  if (6000 + Number(n) > 65535) return false;
+  return host === "" || host === "unix" || /^\[[^\]\s]+\]$/.test(host) || !/[\s,#*?![\]@/\\]/.test(host);
+}
 
 /** Defaults of app-wide shortcuts (App.svelte); in-terminal shortcuts are fixed */
 export const SHORTCUTS = {

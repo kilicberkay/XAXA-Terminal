@@ -130,6 +130,7 @@
   "settings.shortcutFontBigger": "Aumentar fonte",
   "settings.shortcutFontSmaller": "Diminuir fonte",
   "settings.shortcutFontReset": "Redefinir tamanho da fonte",
-  "settings.x11Display": "Display X",
-  "settings.x11DisplayHelp": "Endereço do servidor X usado no encaminhamento X11 quando a variável de ambiente DISPLAY não está definida (por exemplo, VcXsrv, X410 ou Xming no Windows). Padrão: 127.0.0.1:0.0."
+  "settings.x11Display": "Display X11 (DISPLAY)",
+  "settings.x11DisplayHelp": "Usado quando a variável de ambiente DISPLAY não está definida. No Linux e no macOS, a variável de ambiente DISPLAY substitui esta configuração. Padrão: 127.0.0.1:0.0. As alterações valem a partir da próxima conexão.",
+  "settings.x11DisplayInvalid": "Display X inválido (por exemplo, :0, localhost:10.0, 127.0.0.1:0.0)"
 }

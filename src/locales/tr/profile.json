@@ -117,7 +117,9 @@
   "profile.totpRemaining": "{seconds} sn kaldı",
   "profile.copyTotp": "Kodu kopyala",
   "profile.totpCopied": "Kod kopyalandı",
-  "profile.forwardX11": "X11 yönlendirme (-X)",
+  "profile.forwardX11": "X11 yönlendir (-X)",
   "profile.forwardX11Trusted": "Güvenilen X11 yönlendirme (-Y)",
-  "profile.forwardX11TrustedHelp": "Güvenilen mod, uzak X11 uygulamalarına diğer pencereler ve klavye girdisi dahil ekranınıza tam erişim verir. Yalnızca güvendiğiniz sunucularda kullanın."
+  "profile.forwardX11TrustedHelp": "Güvenilen mod, uzak X11 uygulamalarına diğer pencereler ve klavye girdisi dahil ekranına tam erişim verir. Yalnızca güvendiğin sunucularda kullan.",
+  "profile.forwardX11Help": "X sunucusu gerekir; Windows'ta varsayılan 127.0.0.1:0.0, Ayarlar'a bak.",
+  "profile.forwardX11TrustedHelpWin": "Windows'taki X sunucularının çoğu yalnızca güvenilen modda çalışır. Uzak X uygulamaları diğer X pencerelerini ve paylaşılan panoyu görebilir."
 }

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from "@testing-library/svelte";
+import { fireEvent, cleanup, render, screen, within } from "@testing-library/svelte";
 import { open as openFile } from "@tauri-apps/plugin-dialog";
 import { tick } from "svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -296,6 +296,28 @@ describe("ProfileDialog — new session", () => {
     await fireEvent.click(screen.getAllByLabelText("Forward X11 (-X)").at(-1)!);
     await submit();
     expect(api.argsOf("profile_save")[0].profile).toMatchObject({ forwardX11: false, forwardX11Trusted: false });
+  });
+
+  it("X11 on Windows: ticking -X preselects -Y (still uncheckable) with the Windows help; on Linux it does not", async () => {
+    render(ProfileDialog, { profile: null, onclose: vi.fn() });
+    await fillValid();
+    expect(screen.getByRole("group", { name: "Forward X11 (-X)" })).toBeTruthy();
+    await fireEvent.click(field("Forward X11 (-X)"));
+    expect(screen.getByText("X server needed; on Windows default 127.0.0.1:0.0, see Settings.")).toBeTruthy();
+    expect((field("Trusted X11 forwarding (-Y)") as HTMLInputElement).checked).toBe(false);
+    expect(screen.getByText(/full access to your display/)).toBeTruthy();
+
+    cleanup();
+    const platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
+    render(ProfileDialog, { profile: null, onclose: vi.fn() });
+    await fillValid();
+    await fireEvent.click(field("Forward X11 (-X)"));
+    const trusted = field("Trusted X11 forwarding (-Y)") as HTMLInputElement;
+    expect(trusted.checked).toBe(true);
+    expect(screen.getByText(/Most Windows X servers only work in trusted mode/)).toBeTruthy();
+    await fireEvent.click(trusted);
+    expect(trusted.checked).toBe(false);
+    platform.mockRestore();
   });
 
   it("keyPath is sent as null after switching away from the key method", async () => {

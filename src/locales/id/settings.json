@@ -130,6 +130,7 @@
   "settings.shortcutFontBigger": "Perbesar ukuran font",
   "settings.shortcutFontSmaller": "Perkecil ukuran font",
   "settings.shortcutFontReset": "Atur ulang ukuran font",
-  "settings.x11Display": "Tampilan X",
-  "settings.x11DisplayHelp": "Alamat server X yang dipakai untuk penerusan X11 saat variabel lingkungan DISPLAY tidak diatur (mis. VcXsrv, X410 atau Xming di Windows). Default: 127.0.0.1:0.0."
+  "settings.x11Display": "Tampilan X11 (DISPLAY)",
+  "settings.x11DisplayHelp": "Dipakai saat variabel lingkungan DISPLAY tidak diatur. Di Linux dan macOS, variabel lingkungan DISPLAY menimpa pengaturan ini. Default: 127.0.0.1:0.0. Perubahan berlaku pada koneksi berikutnya.",
+  "settings.x11DisplayInvalid": "Bukan tampilan X yang valid (mis. :0, localhost:10.0, 127.0.0.1:0.0)"
 }
