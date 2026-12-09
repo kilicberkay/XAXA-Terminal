@@ -1,4 +1,5 @@
 import { tick, untrack } from "svelte";
+import { cleanRules, defaultRules, type HighlightRule } from "./keywordHighlight";
 import { isLocale, type Language } from "./locales";
 import { reveal } from "./theme-reveal";
 
@@ -200,6 +201,10 @@ export interface Settings {
   screenReaderMode: boolean;
   /** Terminal bell notification: off / visual / audible */
   bellStyle: BellStyle;
+  /** Recolor terminal text that matches highlightRules (off by default) */
+  keywordHighlight: boolean;
+  /** Keyword highlight rules in priority order */
+  highlightRules: HighlightRule[];
 }
 
 export const AUTO_LOCK_OPTIONS = [0, 5, 15, 30, 60];
@@ -244,6 +249,8 @@ const DEFAULTS: Settings = {
   lineHeight: 1.2,
   screenReaderMode: false,
   bellStyle: "none",
+  keywordHighlight: false,
+  highlightRules: defaultRules(),
 };
 
 export const MAX_EDITOR_LEN = 260;
@@ -318,6 +325,8 @@ function load(): Settings {
         : DEFAULTS.lineHeight,
     screenReaderMode: raw.screenReaderMode === true,
     bellStyle: BELL_STYLES.includes(raw.bellStyle as BellStyle) ? (raw.bellStyle as BellStyle) : "none",
+    keywordHighlight: raw.keywordHighlight === true,
+    highlightRules: cleanRules(raw.highlightRules),
   };
 }
 
