@@ -329,7 +329,11 @@ impl Parser<'_> {
                 }
             }
         }
-        let yes = |key: &str| get(key).is_some_and(|v| v.eq_ignore_ascii_case("yes"));
+        // OpenSSH accepts `true` as a synonym of `yes`.
+        let yes = |key: &str| {
+            get(key)
+                .is_some_and(|v| v.eq_ignore_ascii_case("yes") || v.eq_ignore_ascii_case("true"))
+        };
         let forward_x11 = yes("forwardx11");
         Some(SshConfigHost {
             alias: alias.to_string(),
@@ -1068,7 +1072,8 @@ Host *
     #[test]
     fn maps_forward_x11() {
         let text = "Host x\n  ForwardX11 yes\nHost y\n  ForwardX11 yes\n  ForwardX11Trusted yes\n\
-            Host t\n  ForwardX11Trusted yes\nHost n\n  ForwardX11 no\nHost n m\n  ForwardX11 yes\n";
+            Host t\n  ForwardX11Trusted yes\nHost n\n  ForwardX11 no\nHost n m\n  ForwardX11 yes\n\
+            Host z\n  ForwardX11 TRUE\n  ForwardX11Trusted true\n";
         let list = parse_config(text, Path::new("/home/u"), None);
         let x11 = |a: &str| {
             let h = by_alias(&list, a);
@@ -1081,6 +1086,7 @@ Host *
         // First value wins, as in OpenSSH.
         assert_eq!(x11("n"), (false, false));
         assert_eq!(x11("m"), (true, false));
+        assert_eq!(x11("z"), (true, true));
     }
 
     const FORWARD_FIXTURE: &str = r#"

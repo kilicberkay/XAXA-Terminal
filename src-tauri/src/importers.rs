@@ -1710,13 +1710,9 @@ pub fn parse_putty_reg(text: &str) -> ImportResult {
         } else if key.eq_ignore_ascii_case("Protocol") {
             sess.protocol = unescape_reg_str(val);
         } else if key.eq_ignore_ascii_case("X11Forward") {
-            sess.x11 = val.eq_ignore_ascii_case("dword:00000001");
+            sess.x11 = reg_dword(val).is_some_and(|n| n != 0);
         } else if key.eq_ignore_ascii_case("PortNumber")
-            && let Some(hex) = val
-                .get(..6)
-                .filter(|p| p.eq_ignore_ascii_case("dword:"))
-                .and_then(|_| val.get(6..))
-            && let Ok(n) = u32::from_str_radix(hex.trim(), 16)
+            && let Some(n) = reg_dword(val)
             && let Ok(p) = u16::try_from(n)
         {
             sess.port = Some(p);
@@ -1724,6 +1720,15 @@ pub fn parse_putty_reg(text: &str) -> ImportResult {
     }
     flush(&mut current, &mut out);
     out
+}
+
+/// `dword:0000abcd` (hex) from a `.reg` export.
+fn reg_dword(val: &str) -> Option<u32> {
+    let hex = val
+        .get(..6)
+        .filter(|p| p.eq_ignore_ascii_case("dword:"))
+        .and_then(|_| val.get(6..))?;
+    u32::from_str_radix(hex.trim(), 16).ok()
 }
 
 #[cfg(test)]
@@ -2611,6 +2616,25 @@ End of search: 6 match(es) found.\r\n";
             import_putty(r"\\fileserver\share\putty.reg".into()).await,
             Err("err.fs.invalidPath".into())
         );
+    }
+
+    #[test]
+    fn putty_x11_forward_is_any_non_zero_dword() {
+        let reg = |v: &str| {
+            format!(
+                "[HKEY_CURRENT_USER\\Software\\SimonTatham\\PuTTY\\Sessions\\s]\r\n\
+                 \"HostName\"=\"192.0.2.1\"\r\n\"X11Forward\"={v}\r\n"
+            )
+        };
+        for (v, on) in [
+            ("dword:00000001", true),
+            ("dword:00000002", true),
+            ("dword:ffffffff", true),
+            ("dword:00000000", false),
+            ("\"1\"", false),
+        ] {
+            assert_eq!(parse_putty_reg(&reg(v)).hosts[0].forward_x11, on, "{v}");
+        }
     }
 
     #[test]
