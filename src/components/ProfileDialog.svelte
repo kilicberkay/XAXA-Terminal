@@ -97,6 +97,7 @@
     keepaliveSecs: (src?.keepaliveSecs ?? null) as number | null,
     compression: src?.compression ?? false,
     ftpActive: src?.ftpActive ?? false,
+    autoLog: src?.autoLog ?? false,
     tunnels: (src?.tunnels ?? []).map(
       (x): TunnelRow => ({
         kind: x.kind,
@@ -130,6 +131,7 @@
           f.keepaliveSecs != null ||
           f.compression ||
           f.ftpActive ||
+          f.autoLog ||
           f.proxyKind
         ),
     ),
@@ -426,6 +428,7 @@
         keepaliveSecs: isSsh ? f.keepaliveSecs : null,
         compression: isSsh ? f.compression : false,
         ftpActive: isFtp && f.ftpActive,
+        autoLog: !isFtp && f.autoLog,
         tunnels: isSsh
           ? f.tunnels.map((r) => ({
               kind: r.kind,
@@ -888,6 +891,15 @@
           <input type="checkbox" bind:checked={f.favorite} />
           {t("profile.favorite")}
         </label>
+        {#if !isFtp}
+          <div>
+            <label class="check">
+              <input type="checkbox" bind:checked={f.autoLog} aria-describedby="pf-auto-log-help" />
+              {t("profile.autoLog")}
+            </label>
+            <p id="pf-auto-log-help" class="help">{t("profile.autoLogHelp")}</p>
+          </div>
+        {/if}
         {#if isSsh}
           <div class="space-y-2">
             <label class="label" for="pf-proxy-kind">{t("profile.proxy")}</label>

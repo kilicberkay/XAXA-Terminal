@@ -91,5 +91,6 @@
   "terminal.restarted": "已重新启动",
   "terminal.reconnected": "已重新连接",
   "terminal.restartHint": "按 Enter 或 R 重新启动",
-  "terminal.reconnectHint": "按 Enter 或 R 重新连接"
+  "terminal.reconnectHint": "按 Enter 或 R 重新连接",
+  "terminal.recordingTo": "正在录制到 {path}"
 }

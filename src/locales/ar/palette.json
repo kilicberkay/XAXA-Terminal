@@ -10,6 +10,7 @@
   "palette.snippets": "المقتطفات",
   "palette.actions": "الإجراءات",
   "palette.toggleMultiExec": "تبديل التنفيذ المتعدد",
+  "palette.toggleKeywordHighlight": "تبديل تمييز الكلمات المفتاحية",
   "palette.on": "مفعّل",
   "palette.off": "معطّل",
   "palette.clearTerminal": "مسح الطرفية",

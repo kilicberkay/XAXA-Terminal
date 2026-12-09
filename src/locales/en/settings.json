@@ -132,5 +132,14 @@
   "settings.shortcutFontReset": "Reset font size",
   "settings.x11Display": "X11 display (DISPLAY)",
   "settings.x11DisplayHelp": "Used when the DISPLAY environment variable isn't set. On Linux and macOS, the DISPLAY environment variable overrides this setting. Default: 127.0.0.1:0.0. Changes apply on the next connection.",
-  "settings.x11DisplayInvalid": "Not a valid X display (e.g. :0, localhost:10.0, 127.0.0.1:0.0)"
+  "settings.x11DisplayInvalid": "Not a valid X display (e.g. :0, localhost:10.0, 127.0.0.1:0.0)",
+  "settings.sessionLogs": "Automatic session logs",
+  "settings.sessionLogsHelp": "Used by sessions with “Log sessions automatically” turned on. Each connection gets a new file named after the session and the start time. Logs may contain sensitive output and are stored unencrypted.",
+  "settings.logFolder": "Log folder",
+  "settings.logFolderDefault": "Default: logs/sessions in the app data folder",
+  "settings.pickLogFolder": "Choose log folder",
+  "settings.clearLogFolder": "Use the default log folder",
+  "settings.logFormat": "Format",
+  "settings.logTimestamps": "Timestamp each line",
+  "settings.logTimestampsHelp": "Adds [YYYY-MM-DD HH:MM:SS] in local time before each line. Plain text only."
 }

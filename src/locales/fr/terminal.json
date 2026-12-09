@@ -93,5 +93,6 @@
   "terminal.restarted": "redémarré",
   "terminal.reconnected": "reconnecté",
   "terminal.restartHint": "Entrée ou R pour redémarrer",
-  "terminal.reconnectHint": "Entrée ou R pour se reconnecter"
+  "terminal.reconnectHint": "Entrée ou R pour se reconnecter",
+  "terminal.recordingTo": "Enregistrement dans {path}"
 }

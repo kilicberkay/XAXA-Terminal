@@ -132,5 +132,14 @@
   "settings.shortcutFontReset": "Atur ulang ukuran font",
   "settings.x11Display": "Tampilan X11 (DISPLAY)",
   "settings.x11DisplayHelp": "Dipakai saat variabel lingkungan DISPLAY tidak diatur. Di Linux dan macOS, variabel lingkungan DISPLAY menimpa pengaturan ini. Default: 127.0.0.1:0.0. Perubahan berlaku pada koneksi berikutnya.",
-  "settings.x11DisplayInvalid": "Bukan tampilan X yang valid (mis. :0, localhost:10.0, 127.0.0.1:0.0)"
+  "settings.x11DisplayInvalid": "Bukan tampilan X yang valid (mis. :0, localhost:10.0, 127.0.0.1:0.0)",
+  "settings.sessionLogs": "Log sesi otomatis",
+  "settings.sessionLogsHelp": "Berlaku untuk sesi dengan “Catat sesi secara otomatis” aktif. Setiap koneksi mendapat berkas baru yang dinamai sesuai sesi dan waktu mulai. Log dapat berisi output sensitif dan disimpan tanpa enkripsi.",
+  "settings.logFolder": "Folder log",
+  "settings.logFolderDefault": "Bawaan: logs/sessions di folder data aplikasi",
+  "settings.pickLogFolder": "Pilih folder log",
+  "settings.clearLogFolder": "Gunakan folder log bawaan",
+  "settings.logFormat": "Format",
+  "settings.logTimestamps": "Beri cap waktu tiap baris",
+  "settings.logTimestampsHelp": "Menambahkan [YYYY-MM-DD HH:MM:SS] dalam waktu lokal sebelum setiap baris. Hanya untuk teks biasa."
 }

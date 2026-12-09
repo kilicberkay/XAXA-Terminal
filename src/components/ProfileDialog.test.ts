@@ -233,6 +233,7 @@ describe("ProfileDialog — new session", () => {
           keepaliveSecs: null,
           compression: false,
           ftpActive: false,
+          autoLog: false,
           tunnels: [],
         },
       },
@@ -277,6 +278,7 @@ describe("ProfileDialog — new session", () => {
       keepaliveSecs: null,
       compression: false,
       ftpActive: false,
+      autoLog: false,
       tunnels: [],
     });
   });
@@ -457,6 +459,30 @@ describe("ProfileDialog — new session", () => {
     const box = screen.getAllByLabelText("Always use active mode (PORT)").at(-1) as HTMLInputElement;
     expect(box.checked).toBe(true);
     // The advanced section opens because a setting inside it is on
+    expect(box.closest("details")?.open).toBe(true);
+  });
+
+  it("automatic logging: SSH and Telnet only, warns about unencrypted logs, saved and shown again when editing", async () => {
+    const LABEL = "Log sessions automatically";
+    render(ProfileDialog, { profile: null, onclose: vi.fn() });
+    const proto = screen.getByLabelText("Protocol") as HTMLSelectElement;
+    expect(field(LABEL).checked).toBe(false);
+    expect(field(LABEL).getAttribute("aria-describedby")).toBe("pf-auto-log-help");
+    expect(document.getElementById("pf-auto-log-help")?.textContent).toMatch(/stored unencrypted/);
+    await fireEvent.change(proto, { target: { value: "ftp" } });
+    expect(screen.queryByLabelText(LABEL)).toBeNull();
+    await fireEvent.change(proto, { target: { value: "telnet" } });
+    await fireEvent.click(field(LABEL));
+    await type("Name", "Switch");
+    await type("Host", "192.0.2.1");
+    await submit();
+    expect(api.argsOf("profile_save")[0].profile).toMatchObject({ protocol: "telnet", autoLog: true });
+
+    clearMocks();
+    mockApi({ profiles_list: () => [] });
+    render(ProfileDialog, { profile: prof({ id: "s1", autoLog: true }), onclose: vi.fn() });
+    const box = screen.getAllByLabelText(LABEL).at(-1) as HTMLInputElement;
+    expect(box.checked).toBe(true);
     expect(box.closest("details")?.open).toBe(true);
   });
 
@@ -650,6 +676,7 @@ describe("ProfileDialog — editing", () => {
           keepaliveSecs: null,
           compression: false,
           ftpActive: false,
+          autoLog: false,
           tunnels: [],
         },
       },

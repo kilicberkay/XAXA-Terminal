@@ -121,5 +121,7 @@
   "profile.forwardX11Trusted": "Reenvío X11 de confianza (-Y)",
   "profile.forwardX11TrustedHelp": "El modo de confianza da a las aplicaciones X11 remotas acceso total a su pantalla, incluidas otras ventanas y la entrada del teclado. Úselo solo con servidores de confianza.",
   "profile.forwardX11Help": "Se necesita un servidor X; en Windows, el valor predeterminado es 127.0.0.1:0.0 (consulte Ajustes).",
-  "profile.forwardX11TrustedHelpWin": "La mayoría de los servidores X de Windows solo funcionan en modo de confianza. Las aplicaciones X remotas pueden ver otras ventanas X y el portapapeles compartido."
+  "profile.forwardX11TrustedHelpWin": "La mayoría de los servidores X de Windows solo funcionan en modo de confianza. Las aplicaciones X remotas pueden ver otras ventanas X y el portapapeles compartido.",
+  "profile.autoLog": "Registrar sesiones automáticamente",
+  "profile.autoLogHelp": "Cada conexión de esta sesión se guarda en un archivo nuevo en la carpeta de registros (Ajustes › Terminal). Los registros pueden contener salida confidencial y se guardan sin cifrar."
 }

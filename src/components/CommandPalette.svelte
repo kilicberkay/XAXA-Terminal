@@ -23,7 +23,7 @@
   } from "../lib/app.svelte";
   import { fold } from "../lib/fold";
   import { t } from "../lib/i18n.svelte";
-  import { shortcut, SHORTCUT_LABELS, toggleTheme, ui, zoomFont, type ShortcutId } from "../lib/settings.svelte";
+  import { settings, shortcut, SHORTCUT_LABELS, toggleTheme, ui, zoomFont, type ShortcutId } from "../lib/settings.svelte";
   import { clearFinished, retryFailed, transfers, type TransferStatus } from "../lib/transfers.svelte";
   import Icon, { type IconName } from "./Icon.svelte";
 
@@ -179,6 +179,15 @@
         detail: app.multiExec ? t("palette.on") : t("palette.off"),
         icon: "broadcast",
         run: () => setMultiExec(!app.multiExec),
+      },
+      {
+        id: "action:keyword-highlight",
+        category: "action",
+        categoryLabel: actionCat,
+        label: t("palette.toggleKeywordHighlight"),
+        detail: settings.keywordHighlight ? t("palette.on") : t("palette.off"),
+        icon: "eye",
+        run: () => (settings.keywordHighlight = !settings.keywordHighlight),
       },
       {
         id: "action:theme",

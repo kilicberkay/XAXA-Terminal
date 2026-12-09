@@ -508,6 +508,7 @@ pub async fn telnet_open<R: Runtime>(
     cols: u16,
     rows: u16,
     on_data: Channel,
+    log: Option<crate::session_log::AutoLog>,
 ) -> CmdResult<String> {
     validate_open_args(&host, port)?;
 
@@ -516,10 +517,14 @@ pub async fn telnet_open<R: Runtime>(
         .map_err(|_| "err.ssh.timeout".to_string())?
         .map_err(|e| crate::err!("err.ssh.connect", error = e))?;
     let _ = stream.set_nodelay(true);
+    let log = crate::session_log::open_auto(&app, log).await?;
 
     let id = Terminals::new_id();
     let (handle, parts) = prepare_session(stream, cols, rows);
     app.state::<Terminals>().insert(id.clone(), handle);
+    if let Some(log) = log {
+        log.start(id.clone());
+    }
 
     let term_id = id.clone();
     let finish_app = app.clone();
@@ -812,6 +817,46 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(term.write(b"after").unwrap_err(), "err.term.closed");
+    }
+
+    /// A profile set to auto-log must not open unlogged: a bad log folder refuses the session and closes the socket.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn auto_log_failure_refuses_the_session() {
+        let app = crate::term::testing::mock_app();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = tokio::spawn(async move {
+            let (mut sock, _) = listener.accept().await.unwrap();
+            let mut buf = [0u8; 16];
+            // EOF once the client drops the connection
+            tokio::time::timeout(Duration::from_secs(5), sock.read(&mut buf))
+                .await
+                .unwrap()
+                .unwrap()
+        });
+        // A regular file where the log folder should be
+        let not_dir = std::env::temp_dir().join(format!("xaxa-telnet-{}", uuid::Uuid::new_v4()));
+        std::fs::write(&not_dir, "").unwrap();
+        let log = serde_json::from_value(serde_json::json!({
+            "name": "sw", "dir": not_dir, "plain": true, "timestamps": true, "utcOffsetMin": 0
+        }))
+        .unwrap();
+        let err = telnet_open(
+            app.handle().clone(),
+            "127.0.0.1".into(),
+            port,
+            80,
+            24,
+            Channel::new(|_| Ok(())),
+            Some(log),
+        )
+        .await
+        .unwrap_err();
+        let _ = std::fs::remove_file(&not_dir);
+        assert!(err.starts_with("err.log.autoOpen|"), "{err}");
+        assert!(err.contains("xaxa-telnet-"), "{err}");
+        assert_eq!(app.state::<Terminals>().count(), 0);
+        assert_eq!(server.await.unwrap(), 0);
     }
 
     // multi_thread: before the fix the writer never yields, so a single-thread timeout could not fire.

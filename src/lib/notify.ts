@@ -6,6 +6,10 @@ const lastBellAt = new Map<string, number>();
 const BELL_COOLDOWN_MS = 5_000;
 const lastCmdAt = new Map<string, number>();
 const CMD_COOLDOWN_MS = 5_000;
+const lastKeywordAt = new Map<string, number>();
+let lastKeywordAny = 0;
+const KEYWORD_TAB_COOLDOWN_MS = 30_000;
+const KEYWORD_COOLDOWN_MS = 5_000;
 
 /** Permission is requested once; a denial is not cached: if granted later in OS settings, isPermissionGranted sees it */
 let requested = false;
@@ -31,10 +35,16 @@ function ensurePermission(): Promise<boolean> {
   return p;
 }
 
-/** Sends a local OS notification with metadata only while the window is unfocused or hidden (content/credentials are never sent). */
+const inForeground = () =>
+  typeof document !== "undefined" && document.hasFocus() && document.visibilityState === "visible";
+
+/**
+ * Sends a local OS notification while the window is unfocused or hidden. Bodies are metadata, except keyword
+ * matches: the matched text of a rule the user chose to be notified about (clipped).
+ */
 async function sendIfBackground(title: string, body: string): Promise<void> {
   if (app.vault !== "unlocked") return;
-  if (typeof document !== "undefined" && document.hasFocus() && document.visibilityState === "visible") return;
+  if (inForeground()) return;
   if (!(await ensurePermission())) return;
   try {
     sendNotification({ title, body });
@@ -74,4 +84,16 @@ export function notifyCommandDone(tabId: string, title: string, exitCode: number
   lastCmdAt.set(tabId, now);
   const msg = exitCode !== null && exitCode !== 0 && !body.includes(String(exitCode)) ? `${body} (${exitCode})` : body;
   void sendIfBackground(title, msg);
+}
+
+/** Keyword rule matched new output: at most once per 30 s per tab and once per 5 s overall, so a flood of matches can't spam */
+export function notifyKeyword(tabId: string, title: string, body: string): void {
+  // Nothing is sent in the foreground: don't start a cooldown that would swallow the next background match
+  if (inForeground()) return;
+  const now = Date.now();
+  if (now - lastKeywordAny < KEYWORD_COOLDOWN_MS || now - (lastKeywordAt.get(tabId) ?? 0) < KEYWORD_TAB_COOLDOWN_MS) return;
+  for (const [id, at] of lastKeywordAt) if (now - at >= KEYWORD_TAB_COOLDOWN_MS) lastKeywordAt.delete(id);
+  lastKeywordAt.set(tabId, now);
+  lastKeywordAny = now;
+  void sendIfBackground(title, body);
 }

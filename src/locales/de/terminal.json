@@ -92,5 +92,6 @@
   "terminal.restarted": "neu gestartet",
   "terminal.reconnected": "neu verbunden",
   "terminal.restartHint": "Enter oder R zum Neustarten",
-  "terminal.reconnectHint": "Enter oder R zum erneuten Verbinden"
+  "terminal.reconnectHint": "Enter oder R zum erneuten Verbinden",
+  "terminal.recordingTo": "Aufzeichnung nach {path}"
 }
