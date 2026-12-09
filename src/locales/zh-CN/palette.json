@@ -10,6 +10,7 @@
   "palette.snippets": "命令片段",
   "palette.actions": "操作",
   "palette.toggleMultiExec": "切换多窗格同步输入",
+  "palette.toggleKeywordHighlight": "切换关键词高亮",
   "palette.on": "开",
   "palette.off": "关",
   "palette.clearTerminal": "清空终端",

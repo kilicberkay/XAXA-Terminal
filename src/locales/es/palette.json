@@ -10,6 +10,7 @@
   "palette.snippets": "Fragmentos",
   "palette.actions": "Acciones",
   "palette.toggleMultiExec": "Alternar ejecución múltiple",
+  "palette.toggleKeywordHighlight": "Alternar resaltado de palabras clave",
   "palette.on": "Activado",
   "palette.off": "Desactivado",
   "palette.clearTerminal": "Limpiar terminal",

@@ -153,6 +153,19 @@ describe("CommandPalette", () => {
     btn.remove();
   });
 
+  it("Toggle keyword highlighting flips the setting", async () => {
+    settings.keywordHighlight = false;
+    const { getByRole } = render(CommandPalette, { props: { open: true } });
+    await flush();
+    const input = getByRole("combobox");
+    await fireEvent.input(input, { target: { value: "keyword highlighting" } });
+    await flush();
+    await fireEvent.keyDown(input, { key: "Enter" });
+    await flush();
+    expect(settings.keywordHighlight).toBe(true);
+    settings.keywordHighlight = false;
+  });
+
   it("Escape closes and restores the previous focus", async () => {
     const btn = document.createElement("button");
     document.body.appendChild(btn);

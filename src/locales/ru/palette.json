@@ -10,6 +10,7 @@
   "palette.snippets": "Сниппеты",
   "palette.actions": "Действия",
   "palette.toggleMultiExec": "Переключить мульти-ввод",
+  "palette.toggleKeywordHighlight": "Переключить подсветку ключевых слов",
   "palette.on": "Вкл",
   "palette.off": "Выкл",
   "palette.clearTerminal": "Очистить терминал",
