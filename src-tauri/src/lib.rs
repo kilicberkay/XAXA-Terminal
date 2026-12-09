@@ -183,6 +183,9 @@ fn show_main_window(app: &AppHandle) {
         // WebView2 was created in the hidden window and wry does not tell it when the window is shown. Chromium does
         // not recompute visibility on a plain show, only on activation or restore, which an app started at login or by
         // the updater does not get: the page stays white. Hiding and showing the webview once makes it recompute.
+        // Chromium's native occlusion tracking can also mark the window occluded at login or behind the installer
+        // and keep it white until the foreground window changes, so it is disabled for the main window in
+        // tauri.conf.json (additionalBrowserArgs, which replaces wry's defaults, so those are listed there too).
         #[cfg(windows)]
         if !WEBVIEW_VISIBILITY_SYNCED.swap(true, Ordering::Relaxed) {
             let webview: &tauri::Webview = window.as_ref();
