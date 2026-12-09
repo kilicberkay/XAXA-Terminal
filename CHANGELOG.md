@@ -4,7 +4,7 @@ All notable changes to XAXA Terminal are documented in this file.
 
 ## [Unreleased]
 
-- **SSH X11 forwarding**: new per-profile "Forward X11 (-X)" option (off by default) with an optional "Trusted (-Y)" mode, like OpenSSH. The server only gets a random fake cookie; each X11 connection must present it before the real cookie (a fresh untrusted one from `xauth` in -X mode) is passed to the local X server. Works through ProxyJump and in split panes. Unix sockets, TCP displays and XQuartz launchd sockets are supported; on Windows an X server such as VcXsrv, X410 or Xming is needed (new "X display" setting, default `127.0.0.1:0.0`). `ForwardX11` / `ForwardX11Trusted` from `~/.ssh/config` and PuTTY's X11 forwarding flag are imported; trusted mode is cleared when importing a vault export.
+- **SSH X11 forwarding**: new per-profile "Forward X11 (-X)" option (off by default) with an optional "Trusted (-Y)" mode, like OpenSSH. The server only gets a random fake cookie; each X11 connection must present it before the real cookie (in -X mode an untrusted one from `xauth`, made once per connection) is passed to the local X server. -X never falls back to trusted access. Works through ProxyJump and in split panes. Unix sockets, TCP displays and XQuartz launchd sockets are supported. Windows has no built-in X server: install one such as VcXsrv, X410 or Xming (new "X11 display" setting, default `127.0.0.1:0.0`). On Windows, ticking X11 forwarding preselects trusted mode, because those X servers usually come without xauth, which untrusted mode needs. `ForwardX11` / `ForwardX11Trusted` from `~/.ssh/config` and PuTTY's X11 forwarding flag are imported (trusted preselected on Windows); trusted mode is cleared when importing a vault export.
 
 ## [0.9.10]
 
