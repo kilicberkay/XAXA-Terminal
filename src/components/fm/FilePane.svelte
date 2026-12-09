@@ -1497,9 +1497,9 @@
                     <span class="truncate" dir="auto" data-name>{e.name}</span>
                   {/if}
                   {#if compared?.get(e.name) === "only"}
-                    <span class="shrink-0 text-[11px] font-medium text-emerald-700 dark:text-emerald-400">{t("fm.onlyHere")}</span>
+                    <span class="shrink-0 text-[11px] font-medium text-success">{t("fm.onlyHere")}</span>
                   {:else if compared?.get(e.name) === "newer"}
-                    <span class="shrink-0 text-[11px] font-medium text-emerald-700 dark:text-emerald-400">{t("fm.newer")}</span>
+                    <span class="shrink-0 text-[11px] font-medium text-success">{t("fm.newer")}</span>
                   {:else if compared?.get(e.name) === "older"}
                     <span class="shrink-0 text-[11px] text-muted">{t("fm.older")}</span>
                   {:else if compared?.get(e.name) === "different"}

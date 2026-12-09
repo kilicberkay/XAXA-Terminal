@@ -435,10 +435,10 @@
     const connectItems: MenuItem[] = isSshProfile(p)
       ? [
           { icon: "terminal", label: t("sidebar.sshTerminal"), run: () => openProfile(p, "ssh") },
-          { icon: "folder", label: "SFTP", run: () => openProfile(p, "sftp") },
+          { icon: "sftp", label: "SFTP", run: () => openProfile(p, "sftp") },
         ]
       : isFtpProfile(p)
-        ? [{ icon: "folder", label: (p.protocol ?? "ftp").toUpperCase(), run: () => openProfile(p, "ssh") }]
+        ? [{ icon: "sftp", label: (p.protocol ?? "ftp").toUpperCase(), run: () => openProfile(p, "ssh") }]
         : [{ icon: "terminal", label: "Telnet", run: () => openProfile(p, "ssh") }];
     menu = {
       x,
@@ -704,8 +704,8 @@
                   {#if status}
                     <span
                       class="absolute -end-0.5 -bottom-0.5 size-2 rounded-full ring-1 ring-surface {status === 'connected'
-                        ? 'bg-success'
-                        : 'bg-warning animate-pulse'}"
+                        ? 'bg-success-border'
+                        : 'bg-warning-border animate-pulse'}"
                       data-status={status}
                       title={status === "connected"
                         ? t("sidebar.statusConnected")
@@ -748,11 +748,11 @@
                   title={isFtp ? (p.protocol ?? "ftp").toUpperCase() : isSsh ? t("sidebar.sshTerminal") : "Telnet"}
                   onclick={() => openProfile(p, "ssh")}
                 >
-                  <Icon name={isFtp ? "folder" : "terminal"} size={14} />
+                  <Icon name={isFtp ? "sftp" : "terminal"} size={14} />
                 </button>
                 {#if isSsh}
                   <button type="button" class="btn-icon size-6" aria-label="SFTP: {p.name}" title="SFTP" onclick={() => openProfile(p, "sftp")}>
-                    <Icon name="folder" size={14} />
+                    <Icon name="sftp" size={14} />
                   </button>
                 {/if}
                 <button

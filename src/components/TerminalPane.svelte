@@ -93,32 +93,34 @@
     const fam = /\s/.test(custom) && !/["',]/.test(custom) ? `"${custom}"` : custom;
     return `${fam}, ${BASE_FONT}`;
   }
-  // XAXA Dark (xaxa-brand/tokens/terminal-theme.json); the background comes from --term-bg
+  // XAXA Ink / Obsidian (xaxa-brand/tokens/terminal-theme.json): equal-Lc ANSI colors, pink is only the cursor;
+  // the background comes from --term-bg (Ink in the dark app theme, Obsidian in the light one)
   const DARK: ITheme = {
     foreground: "#F4F4F6",
-    black: "#17171D",
-    red: "#FF7A66",
-    green: "#3DC27A",
-    yellow: "#F2B33D",
-    blue: "#7AA7FF",
-    magenta: "#F74A87",
-    cyan: "#5CC8D6",
+    black: "#323239",
+    red: "#FD9A77",
+    green: "#4FC798",
+    yellow: "#DDAB48",
+    blue: "#8BB4FE",
+    magenta: "#D89DEF",
+    cyan: "#0DC4D5",
     white: "#DCDCE0",
-    brightBlack: "#6B6B74",
-    brightRed: "#FF9A8A",
-    brightGreen: "#6FD89A",
-    brightYellow: "#F7C96A",
-    brightBlue: "#A3C2FF",
-    brightMagenta: "#FF9BBD",
-    brightCyan: "#8ADCE6",
+    brightBlack: "#B3B3BC",
+    brightRed: "#FEC5B1",
+    brightGreen: "#7CE6B9",
+    brightYellow: "#FACB73",
+    brightBlue: "#BCD4FE",
+    brightMagenta: "#EDC4FE",
+    brightCyan: "#5BE4F4",
     brightWhite: "#FFFFFF",
     cursor: "#F74A87",
-    selectionBackground: "#531028",
     selectionForeground: "#FFFFFF",
     scrollbarSliderBackground: "rgba(255, 255, 255, 0.12)",
     scrollbarSliderHoverBackground: "rgba(255, 255, 255, 0.22)",
     scrollbarSliderActiveBackground: "rgba(255, 255, 255, 0.3)",
   };
+  const INK_SELECTION: ITheme = { selectionBackground: "#592137", selectionInactiveBackground: "#2B2B2E" };
+  const OBSIDIAN_SELECTION: ITheme = { selectionBackground: "#5F273F", selectionInactiveBackground: "#333338" };
   const SCHEMES: Record<Exclude<TerminalScheme, "default">, ITheme> = {
     dracula: {
       background: "#282a36",
@@ -243,7 +245,8 @@
     }
     // The pane is always dark (.dark): the background is read from the pane's own scope
     const bg = (root && getComputedStyle(root).getPropertyValue("--term-bg").trim()) || "#0E0E12";
-    return { ...DARK, background: bg, cursorAccent: bg };
+    const selection = bg.toLowerCase() === "#0e0e12" ? INK_SELECTION : OBSIDIAN_SELECTION;
+    return { ...DARK, ...selection, background: bg, cursorAccent: bg };
   }
 
   const schemeBg = $derived(
@@ -1124,8 +1127,8 @@
         </button>
       {/if}
       {#if pane.logging}
-        <span class="flex shrink-0 items-center gap-1.5 rounded bg-red-500/15 px-1.5 py-0.5 text-[11px] font-medium text-danger" title={t("terminal.recordingTitle")}>
-          <span class="size-1.5 animate-pulse rounded-full bg-red-500" aria-hidden="true"></span>{t("terminal.recording")}
+        <span class="flex shrink-0 items-center gap-1.5 rounded bg-danger-soft px-1.5 py-0.5 text-[11px] font-medium text-danger" title={t("terminal.recordingTitle")}>
+          <span class="size-1.5 animate-pulse rounded-full bg-danger-border" aria-hidden="true"></span>{t("terminal.recording")}
         </span>
         <button
           type="button"
@@ -1227,7 +1230,7 @@
     <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
     <div
       bind:this={pasteDialogEl}
-      class="absolute inset-x-3 z-30 flex flex-col gap-2 rounded-lg border border-warning/50 bg-raised p-2.5 text-xs text-fg shadow-lg {header ? 'top-9' : 'top-2'}"
+      class="absolute inset-x-3 z-30 flex flex-col gap-2 rounded-lg border border-warning-border/50 bg-raised p-2.5 text-xs text-fg shadow-lg {header ? 'top-9' : 'top-2'}"
       role="alertdialog"
       aria-modal="true"
       tabindex="-1"
@@ -1292,7 +1295,7 @@
   {/if}
 
   {#if multi}
-    <div class="pointer-events-none absolute inset-0 z-10 ring-2 ring-warning ring-inset"></div>
+    <div class="pointer-events-none absolute inset-0 z-10 ring-2 ring-warning-border ring-inset"></div>
   {:else if focused && tab.panes.length > 1}
     <div class="pointer-events-none absolute inset-0 z-10 ring-1 ring-primary-500/50 ring-inset"></div>
   {/if}

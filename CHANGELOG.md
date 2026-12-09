@@ -2,6 +2,19 @@
 
 All notable changes to XAXA Terminal are documented in this file.
 
+## [0.9.10]
+
+Brand and fix release: the app moves to the XAXA brand v3 colors, logo and icons, the blank white window after Windows login or an update is fixed, and FileZilla imports no longer force TLS. No change to transfers, connections or the vault.
+
+- **Windows: blank window at startup**: the main window could stay white after starting at login or relaunching after an update until the tray or taskbar icon was clicked. WebView2 native occlusion tracking is now disabled for the main window.
+- **FileZilla import**: sites using FileZilla's default "Use explicit FTP over TLS if available" are imported as plain FTP instead of FTPES, so servers without TLS connect after import. "Require explicit FTP over TLS" still imports as FTPES.
+- **Brand v3**:
+  - UI colors follow the XAXA color system v3 (status tones, lines and washes, form control borders at 3:1 or more, Signal Pink focus and accents in dark). Connection dots, progress and strength bars, the broadcast ring and invalid field borders use the brand indicator tones.
+  - New terminal ANSI palettes (Ink for light, Obsidian for dark); pink is only used for the cursor.
+  - New logo geometry for the app icons, favicon, Home, lock screen and README.
+  - Brand terminal, server, SFTP and info icons; SFTP/FTP sessions get their own icon in tabs, the sidebar, the command palette and Home.
+  - Tray menu and close-to-tray help say "XAXA Terminal"; Home shows the tagline "Your terminal. Direct." (Turkish: "Terminalin. Doğrudan.").
+
 ## [0.9.9]
 
 Layout fix release: the file manager, toolbars and dialogs no longer squash, cut or misalign controls in narrow windows and panes. No change to transfers, connections or the vault.
