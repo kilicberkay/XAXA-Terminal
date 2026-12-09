@@ -107,6 +107,19 @@ describe("notification filters", () => {
     now.mockRestore();
   });
 
+  it("keyword matches while the window is in the foreground don't start the cooldown", async () => {
+    n.granted.mockResolvedValue(true);
+    const now = vi.spyOn(Date, "now").mockReturnValue(100_000);
+    vi.mocked(document.hasFocus).mockReturnValue(true);
+    m.notifyKeyword("t1", "focused", "");
+    vi.mocked(document.hasFocus).mockReturnValue(false);
+    now.mockReturnValue(101_000);
+    m.notifyKeyword("t1", "background", "");
+    await settle();
+    expect(n.send.mock.calls.map((c) => c[0].title)).toEqual(["background"]);
+    now.mockRestore();
+  });
+
   it("silently not sent if the permission check fails", async () => {
     n.granted.mockRejectedValue(new Error("x"));
     m.notifyTransfer("a", "b");
