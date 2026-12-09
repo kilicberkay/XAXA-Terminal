@@ -1,9 +1,10 @@
 <script lang="ts" module>
   // Lucide (ISC) paths drawn in the XAXA icon style (1.5 stroke, butt caps, miter joins);
-  // terminal, server, check and key come from the brand set (xaxa-brand/assets/icons).
+  // terminal, server, sftp, check, info and key come from the brand set (xaxa-brand/assets/icons).
   export const ICONS = {
-    terminal: '<rect width="17.5" height="14.5" x="3.25" y="4.75" rx="1"/><path d="m7 9.25 2.75 2.75L7 14.75M12 15h5"/>',
-    server: '<rect width="16.5" height="7" x="3.75" y="3.75" rx="1"/><rect width="16.5" height="7" x="3.75" y="13.25" rx="1"/><path d="M7 7.25h2M7 16.75h2"/>',
+    terminal: '<rect width="17.5" height="14.5" x="3.25" y="4.75" rx="1"/><path d="M7 9.25 10 12l-3 2.75M12 15h5"/>',
+    server: '<rect width="16.5" height="7" x="3.75" y="3.75" rx="1"/><rect width="16.5" height="7" x="3.75" y="13.25" rx="1"/><path d="M7 7.25h2.5M7 16.75h2.5M16 7.25h1.5M16 16.75h1.5"/>',
+    sftp: '<rect width="17.5" height="15.5" x="3.25" y="4.25" rx="1"/><path d="M12 4.25v15.5M6 10h3.5M6 13.5h3.5M14.5 10H18M14.5 13.5H18"/>',
     folder: '<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>',
     file: '<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/>',
     link: '<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>',
@@ -42,7 +43,7 @@
     copy: '<rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>',
     check: '<path d="m4.5 12.5 4.75 4.75L19.5 7"/>',
     alert: '<circle cx="12" cy="12" r="10"/><path d="M12 8v4"/><path d="M12 15.75v.5"/>',
-    info: '<circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 7.75v.5"/>',
+    info: '<path d="M4.75 4.75h14.5v14.5H4.75ZM12 10.75v6M12 7.25v1"/>',
     "panel-left": '<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/>',
     zap: '<path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"/>',
     network: '<rect x="16" y="16" width="6" height="6" rx="1"/><rect x="2" y="16" width="6" height="6" rx="1"/><rect x="9" y="2" width="6" height="6" rx="1"/><path d="M5 16v-3a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v3"/><path d="M12 12V8"/>',

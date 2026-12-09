@@ -34,8 +34,8 @@
   const TAB_ICON: Record<TabKind, IconName> = {
     local: "terminal",
     ssh: "server",
-    sftp: "folder",
-    ftp: "folder",
+    sftp: "sftp",
+    ftp: "sftp",
     telnet: "terminal",
     forwards: "network",
     serial: "usb",
@@ -119,7 +119,7 @@
         categoryLabel: profileCat,
         label: p.name,
         detail: p.username ? `${p.username}@${hostPort}` : hostPort,
-        icon: isFtp ? "folder" : proto === "telnet" ? "terminal" : "server",
+        icon: isFtp ? "sftp" : proto === "telnet" ? "terminal" : "server",
         shortcut: isSsh ? t("palette.shiftSftp") : undefined,
         run: (shift) => {
           void openProfile(p, isSsh && shift ? "sftp" : "ssh");

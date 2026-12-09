@@ -13,7 +13,7 @@
   );
 
   function profileIcon(protocol?: string): IconName {
-    if (protocol === "ftp" || protocol === "ftps" || protocol === "ftpes") return "folder";
+    if (protocol === "ftp" || protocol === "ftps" || protocol === "ftpes") return "sftp";
     if (protocol === "telnet") return "terminal";
     return "server";
   }
