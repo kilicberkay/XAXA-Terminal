@@ -3384,3 +3384,74 @@ async fn remote_find_archive_extract() {
         disconnect(&c).await;
     }
 }
+
+/// Open file descriptors of this process (Linux only; elsewhere 0, so the check is a no-op).
+fn open_fds() -> usize {
+    std::fs::read_dir("/proc/self/fd").map_or(0, |d| d.count())
+}
+
+/// Opening and closing many SSH shells, SFTP sessions, forwards and FTP sessions leaves no file descriptors,
+/// tokio tasks or state map entries behind.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
+async fn open_close_cycles_leak_nothing() {
+    const ROUNDS: usize = 50;
+    let b = in_process(Opts::default()).await;
+    let ftp_server = mem_ftp_server(mem_tree(&[("/a.txt", Some(b"a"))]), true).await;
+    let echo = echo_server().await;
+    let terms = app().state::<term::Terminals>();
+    let round = async || {
+        let c = connect_ok(&req(&b)).await;
+        let shell = Shell::open(&c, 80, 24).await;
+        shell.write("echo leak-check\n");
+        shell.wait_for(b"leak-check").await;
+        sftp::sftp_home(app().state(), app().state(), c.clone())
+            .await
+            .unwrap();
+        let port = free_port();
+        let fwd = start_forward(
+            &c,
+            json!({"kind": "local", "bindHost": "127.0.0.1", "bindPort": port,
+                   "destHost": "127.0.0.1", "destPort": echo.port()}),
+        )
+        .await;
+        let mut s = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+        echo_round_trip(&mut s, b"ping").await;
+        drop(s);
+        forward::forward_stop(app().state(), fwd.clone()).await.unwrap();
+        term::term_close(app().state(), shell.id.clone()).unwrap();
+        disconnect(&c).await;
+        let f = mem_connect(&ftp_server).await;
+        assert_eq!(ftp_names(&f, "/").await, ["a.txt"]);
+        ftp::ftp_disconnect(app().state(), f.clone()).await.unwrap();
+
+        // Closing removes the session from every state map.
+        assert!(app().state::<SshState>().handle(&c).is_err());
+        assert!(!sftp::has_session_slot(&app().state(), &c));
+        assert!(!app().state::<term::Terminals>().contains(&shell.id));
+        let forwards = serde_json::to_value(forward::forward_list(app().state()).unwrap()).unwrap();
+        assert!(forwards.as_array().unwrap().iter().all(|f| f["id"] != fwd.as_str()));
+        assert!(ftp::ftp_home(app().state(), f).await.is_err());
+    };
+    // Warm-up: lazily created resources (vault, runtime workers, caches) are not leaks.
+    for _ in 0..3 {
+        round().await;
+    }
+    let metrics = tokio::runtime::Handle::current().metrics();
+    // Small tolerance: idle runtime and server bookkeeping may hold a few at any moment.
+    async fn settle(what: &str, base: usize, now: impl Fn() -> usize) {
+        let start = std::time::Instant::now();
+        while now() > base + 5 {
+            assert!(start.elapsed() < WAIT, "{what}: baseline {base}, now {}", now());
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let (fds, tasks, term_count) = (open_fds(), metrics.num_alive_tasks(), terms.count());
+    for _ in 0..ROUNDS {
+        round().await;
+    }
+    settle("open fds", fds, open_fds).await;
+    settle("tokio tasks", tasks, || metrics.num_alive_tasks()).await;
+    assert_eq!(terms.count(), term_count);
+}
