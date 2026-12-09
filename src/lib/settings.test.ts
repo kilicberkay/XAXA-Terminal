@@ -53,7 +53,7 @@ const DEFAULTS = {
   notifyDisconnect: true,
   confirmCloseTab: false,
   macOptionIsMeta: false,
-  lineHeight: 1.2,
+  lineHeight: 1.5,
   screenReaderMode: false,
   bellStyle: "none",
 };

@@ -241,7 +241,8 @@ const DEFAULTS: Settings = {
   notifyDisconnect: true,
   confirmCloseTab: false,
   macOptionIsMeta: false,
-  lineHeight: 1.2,
+  // Brand default terminal type: Geist Mono 13 px / 1.5
+  lineHeight: 1.5,
   screenReaderMode: false,
   bellStyle: "none",
 };

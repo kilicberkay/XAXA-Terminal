@@ -129,7 +129,7 @@ describe("TerminalPane — input and output", () => {
     settings.fontFamily = "JetBrains Mono";
     settings.terminalScheme = "dracula";
     await flush();
-    expect(term.options.fontFamily).toBe('"JetBrains Mono", "Geist Mono Variable", ui-monospace, monospace');
+    expect(term.options.fontFamily).toBe('"JetBrains Mono", "Geist Mono Variable", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace');
     expect((term.options.theme as { background: string }).background).toBe("#282a36");
 
     settings.terminalScheme = "nord";

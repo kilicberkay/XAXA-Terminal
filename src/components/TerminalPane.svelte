@@ -86,39 +86,41 @@
 
   /** Flow control ack step; the backend limit (term.rs FLOW_HIGH, 4 MiB) is far above this */
   const ACK_STEP = 128 * 1024;
-  const BASE_FONT = '"Geist Mono Variable", ui-monospace, monospace';
+  const BASE_FONT = '"Geist Mono Variable", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
   function xtermFont(): string {
     const custom = settings.fontFamily.trim();
     if (!custom) return BASE_FONT;
     const fam = /\s/.test(custom) && !/["',]/.test(custom) ? `"${custom}"` : custom;
     return `${fam}, ${BASE_FONT}`;
   }
-  // XAXA Dark (xaxa-brand/tokens/terminal-theme.json); the background comes from --term-bg
+  // XAXA Ink / Obsidian (xaxa-brand/tokens/terminal-theme.json): equal-Lc ANSI colors, pink is only the cursor;
+  // the background comes from --term-bg (Ink in the dark app theme, Obsidian in the light one)
   const DARK: ITheme = {
     foreground: "#F4F4F6",
-    black: "#17171D",
-    red: "#FF7A66",
-    green: "#3DC27A",
-    yellow: "#F2B33D",
-    blue: "#7AA7FF",
-    magenta: "#F74A87",
-    cyan: "#5CC8D6",
+    black: "#323239",
+    red: "#FD9A77",
+    green: "#4FC798",
+    yellow: "#DDAB48",
+    blue: "#8BB4FE",
+    magenta: "#D89DEF",
+    cyan: "#0DC4D5",
     white: "#DCDCE0",
-    brightBlack: "#6B6B74",
-    brightRed: "#FF9A8A",
-    brightGreen: "#6FD89A",
-    brightYellow: "#F7C96A",
-    brightBlue: "#A3C2FF",
-    brightMagenta: "#FF9BBD",
-    brightCyan: "#8ADCE6",
+    brightBlack: "#B3B3BC",
+    brightRed: "#FEC5B1",
+    brightGreen: "#7CE6B9",
+    brightYellow: "#FACB73",
+    brightBlue: "#BCD4FE",
+    brightMagenta: "#EDC4FE",
+    brightCyan: "#5BE4F4",
     brightWhite: "#FFFFFF",
     cursor: "#F74A87",
-    selectionBackground: "#531028",
     selectionForeground: "#FFFFFF",
     scrollbarSliderBackground: "rgba(255, 255, 255, 0.12)",
     scrollbarSliderHoverBackground: "rgba(255, 255, 255, 0.22)",
     scrollbarSliderActiveBackground: "rgba(255, 255, 255, 0.3)",
   };
+  const INK_SELECTION: ITheme = { selectionBackground: "#592137", selectionInactiveBackground: "#2B2B2E" };
+  const OBSIDIAN_SELECTION: ITheme = { selectionBackground: "#5F273F", selectionInactiveBackground: "#333338" };
   const SCHEMES: Record<Exclude<TerminalScheme, "default">, ITheme> = {
     dracula: {
       background: "#282a36",
@@ -243,7 +245,8 @@
     }
     // The pane is always dark (.dark): the background is read from the pane's own scope
     const bg = (root && getComputedStyle(root).getPropertyValue("--term-bg").trim()) || "#0E0E12";
-    return { ...DARK, background: bg, cursorAccent: bg };
+    const selection = bg.toLowerCase() === "#0e0e12" ? INK_SELECTION : OBSIDIAN_SELECTION;
+    return { ...DARK, ...selection, background: bg, cursorAccent: bg };
   }
 
   const schemeBg = $derived(
