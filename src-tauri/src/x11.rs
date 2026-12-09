@@ -429,10 +429,11 @@ impl TempDir {
         getrandom::fill(&mut rnd).map_err(std::io::Error::other)?;
         let name: String = rnd.iter().map(|b| format!("{b:02x}")).collect();
         let dir = std::env::temp_dir().join(format!("xaxa-x11-{name}"));
-        let mut builder = std::fs::DirBuilder::new();
         #[cfg(unix)]
-        std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
-        builder.create(&dir)?;
+        std::os::unix::fs::DirBuilderExt::mode(&mut std::fs::DirBuilder::new(), 0o700)
+            .create(&dir)?;
+        #[cfg(not(unix))]
+        std::fs::create_dir(&dir)?;
         Ok(Self(dir))
     }
 }
