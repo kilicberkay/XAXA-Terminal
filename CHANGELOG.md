@@ -2,14 +2,13 @@
 
 All notable changes to XAXA Terminal are documented in this file.
 
-## [Unreleased]
+## [0.9.11]
+
+Feature release: SSH sessions can forward X11 (`-X` / `-Y`, with an X server such as VcXsrv or X410 on Windows), SSH and Telnet sessions can be logged automatically to timestamped files, and keyword highlighting colors matches in terminal output with optional notifications from background tabs. All three are off by default; existing profiles and vaults load unchanged.
 
 - **Automatic session logs**: SSH and Telnet sessions have a new "Log sessions automatically" option (off by default). Every connection is recorded from its first byte to `<session name>_<YYYY-MM-DD_HH-MM-SS>.log` in the log folder (Settings › Terminal, which shows the full path; default `logs/sessions` in the app's local data folder), as plain text with an optional `[YYYY-MM-DD HH:MM:SS]` prefix per line (on by default) or raw output. Each reconnect or restart starts a new file; existing files are never overwritten. If the log file can't be created within 10 seconds, the shell doesn't open and the error names the folder and how to fix it. The recording badge's tooltip shows the log file. Logs are not encrypted and may contain sensitive output; on Linux and macOS they are readable only by you (0600). Serial ports have no saved sessions and are not logged automatically; manual recording works as before.
-
 - **Keyword highlighting** (Settings › Terminal or the command palette, off by default): rules (comma-separated words with a whole-word option, or a regex; match case; a color from the terminal palette) color matching words in terminal output, with defaults for errors, warnings and success. Rules can be reordered (higher wins on overlap), errors are shown inline, and a preview line shows the result. Regexes run in a background worker: one that takes too long is turned off instead of freezing the terminal. A rule can also send a desktop notification when new output matches in a background tab (at most once per 30 s per tab). Output, copy, session logs and recordings are unchanged; full-screen programs (vim, less, htop) and text the program already colored are not recolored.
-
 - **SSH X11 forwarding**: new per-profile "Forward X11 (-X)" option (off by default) with an optional "Trusted (-Y)" mode, like OpenSSH. The server only gets a random fake cookie; each X11 connection must present it before the real cookie (in -X mode an untrusted one from `xauth`, made once per connection) is passed to the local X server. -X never falls back to trusted access. Works through ProxyJump and in split panes. Unix sockets, TCP displays and XQuartz launchd sockets are supported. Windows has no built-in X server: install one such as VcXsrv, X410 or Xming (new "X11 display" setting, default `127.0.0.1:0.0`). On Windows, ticking X11 forwarding preselects trusted mode, because those X servers usually come without xauth, which untrusted mode needs. `ForwardX11` / `ForwardX11Trusted` from `~/.ssh/config` and PuTTY's X11 forwarding flag are imported (trusted preselected on Windows); trusted mode is cleared when importing a vault export.
-
 - Home tagline is back to the brand signature "Your server. Direct." (Turkish: "Sunucun. Doğrudan.").
 
 ## [0.9.10]
