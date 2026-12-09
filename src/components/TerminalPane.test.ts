@@ -339,6 +339,25 @@ describe("TerminalPane — input and output", () => {
     app.profiles = [];
   });
 
+  it("a profile with automatic logging opens the shell with a log request and shows the recording badge", async () => {
+    const ipc = mockApi({ ssh_connect: () => ({ status: "connected", connId: "c1" }), ssh_open_shell: () => "s1" });
+    app.profiles = [
+      { id: "p1", name: "web", group: null, host: "web", port: 22, username: "root", auth: "password", keyPath: null, jumpProfileId: null, autoLog: true, hasSecret: false },
+    ];
+    quickConnect("root@web");
+    await flush();
+    const tab = app.tabs.at(-1)!;
+    tab.req!.profileId = "p1";
+    render(TerminalPane, { tab, pane: tab.panes[0] });
+    await flush();
+    expect(ipc.argsOf("ssh_open_shell")).toEqual([
+      expect.objectContaining({ connId: "c1", log: expect.objectContaining({ name: "web", dir: "", plain: true, timestamps: true }) }),
+    ]);
+    expect(tab.panes[0].logging).toBe(true);
+    expect(screen.getByTitle("Output is being recorded to a file")).toBeTruthy();
+    app.profiles = [];
+  });
+
   it("a serial port tab opens the device and speed with serial_open", async () => {
     const ipc = mockApi({ serial_open: () => "ser1" });
     openSerial("/dev/ttyUSB0", 9600);

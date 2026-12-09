@@ -9,6 +9,7 @@ import {
   SERIAL_FLOW_CONTROLS,
   SERIAL_PARITIES,
   SERIAL_STOP_BITS,
+  type AutoLog,
   type ConnectRequest,
   type ConnectResult,
   type FtpClosedEvent,
@@ -96,8 +97,8 @@ export interface Tab {
   bell?: boolean;
   /** Serial port tab: device path, baud rate and line settings */
   serial?: SerialTarget | null;
-  /** Telnet tab: target host and port */
-  telnet?: { host: string; port: number } | null;
+  /** Telnet tab: target host and port; profileId when opened from a profile (automatic logging) */
+  telnet?: { host: string; port: number; profileId?: string } | null;
   /** FTP/FTPS/FTPES reconnect request; secret is always null */
   ftpReq?: FtpConnectRequest | null;
   /** Pane shown alone temporarily (Ctrl+Shift+Z) */
@@ -582,7 +583,7 @@ export function openProfile(p: Profile, kind: "ssh" | "sftp" = "ssh"): Promise<v
     return connectFtpTab(addTab({ kind: "ftp", title: p.name, ftpReq }));
   }
   if (proto === "telnet") {
-    addTab({ kind: "telnet", title: p.name, telnet: { host: p.host, port: p.port } });
+    addTab({ kind: "telnet", title: p.name, telnet: { host: p.host, port: p.port, profileId: p.id } });
     return Promise.resolve();
   }
   const req = profileReq(p);
@@ -1057,8 +1058,10 @@ export function focusAdjacentPane(tab: Tab, delta: number, vertical = false): vo
 }
 const earlyTermExits = new Map<string, number | null>();
 
-export const setPaneTerm = (pane: Pane, termId: string): void => {
+/** autoLogging: the backend already records this shell (the profile's "Log sessions automatically") */
+export const setPaneTerm = (pane: Pane, termId: string, autoLogging = false): void => {
   pane.termId = termId;
+  if (autoLogging) pane.logging = true;
   if (earlyTermExits.has(termId)) {
     const code = earlyTermExits.get(termId) ?? null;
     earlyTermExits.delete(termId);
@@ -1759,6 +1762,28 @@ async function autoReconnect(tab: Tab): Promise<void> {
 
 // ---- Session recording ----
 
+/**
+ * "Log sessions automatically" request for the pane's next shell: SSH and Telnet profiles only.
+ * Each shell (also after a reconnect or restart) gets its own new file.
+ */
+export function autoLogFor(tab: Tab, pane: Pane): AutoLog | undefined {
+  const src = pane.source;
+  const profileId = src
+    ? src.kind === "ssh" && src.profileId
+    : tab.kind === "ssh"
+      ? tab.req?.profileId
+      : tab.kind === "telnet" && tab.telnet?.profileId;
+  const p = profileId ? app.profiles.find((x) => x.id === profileId) : undefined;
+  if (!p?.autoLog) return undefined;
+  return {
+    name: p.name,
+    dir: settings.autoLogDir,
+    plain: settings.autoLogPlain,
+    timestamps: settings.autoLogTimestamps,
+    utcOffsetMin: -new Date().getTimezoneOffset(),
+  };
+}
+
 function logFileName(title: string): string {
   const d = new Date();
   const p = (n: number) => String(n).padStart(2, "0");
@@ -1812,8 +1837,8 @@ interface SavedTab {
   shell: string | null;
   /** Serial port: device path, baud rate and line settings (not secret; older records have no line settings) */
   serial?: Partial<SerialTarget> | null;
-  /** Telnet: host and port */
-  telnet?: { host: string; port: number } | null;
+  /** Telnet: host, port and the profile it was opened from */
+  telnet?: { host: string; port: number; profileId?: string } | null;
   profileId: string | null;
   panes: number;
   layout: Layout;
@@ -1995,7 +2020,8 @@ async function restoreSession(): Promise<void> {
         const host = typeof s.telnet?.host === "string" ? s.telnet.host.trim() : "";
         const port = Number(s.telnet?.port);
         if (!host || !Number.isInteger(port) || port < 1 || port > 65535) continue;
-        addTab({ kind: "telnet", title: host, telnet: { host, port } });
+        const profileId = typeof s.telnet?.profileId === "string" ? s.telnet.profileId : undefined;
+        addTab({ kind: "telnet", title: host, telnet: { host, port, ...(profileId ? { profileId } : {}) } });
       } else continue;
       const tab = activeTab();
       if (!tab) continue;

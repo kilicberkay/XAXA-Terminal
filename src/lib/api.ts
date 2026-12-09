@@ -64,12 +64,26 @@ export interface Profile {
   compression?: boolean;
   /** FTP: always active mode (otherwise the faster of passive and active is picked after connecting) */
   ftpActive?: boolean;
+  /** SSH/Telnet: record every terminal session to the log folder (Settings) */
+  autoLog?: boolean;
   /** Whether a password/passphrase is saved in the vault (the value itself never reaches the frontend) */
   hasSecret: boolean;
   /** Whether a TOTP (2FA) secret is saved in the vault */
   hasTotp?: boolean;
   /** Whether a proxy password is saved in the vault (dropped when the proxy host, port or username changes) */
   hasProxySecret?: boolean;
+}
+
+/** "Log sessions automatically": the backend creates the file before the shell's first output */
+export interface AutoLog {
+  /** Profile name (sanitized into the file name by the backend) */
+  name: string;
+  /** Log folder; empty = the app data folder's logs/sessions */
+  dir: string;
+  plain: boolean;
+  timestamps: boolean;
+  /** Local time offset from UTC in minutes (east positive) */
+  utcOffsetMin: number;
 }
 
 /** A new profile is created if id is empty */
@@ -445,8 +459,8 @@ export const api = {
   localShells: () => invoke<ShellInfo[]>("local_shells"),
   localOpen: (shell: string | null, cwd: string | null, cols: number, rows: number, onOutput: TermOutput) =>
     invoke<string>("local_open", { shell, cwd, cols, rows, onData: outputChannel(onOutput) }),
-  sshOpenShell: (connId: string, cols: number, rows: number, onOutput: TermOutput) =>
-    invoke<string>("ssh_open_shell", { connId, cols, rows, onData: outputChannel(onOutput) }),
+  sshOpenShell: (connId: string, cols: number, rows: number, onOutput: TermOutput, log?: AutoLog) =>
+    invoke<string>("ssh_open_shell", { connId, cols, rows, onData: outputChannel(onOutput), log }),
   termWrite: (termId: string, data: string) => invoke<void>("term_write", { termId, data }),
   termWriteRaw: (termId: string, data: number[]) => invoke<void>("term_write_raw", { termId, data }),
   /** Flow control: bytes processed by xterm (the local terminal pauses reading at 4 MiB of unacknowledged data) */
@@ -604,8 +618,8 @@ export const api = {
   serialPorts: () => invoke<string[]>("serial_ports"),
   serialOpen: ({ port, baud, ...settings }: SerialTarget, onOutput: (data: Uint8Array) => void) =>
     invoke<string>("serial_open", { port, baud, settings, onData: outputChannel(onOutput) }),
-  telnetOpen: (host: string, port: number, cols: number, rows: number, onOutput: TermOutput) =>
-    invoke<string>("telnet_open", { host, port, cols, rows, onData: outputChannel(onOutput) }),
+  telnetOpen: (host: string, port: number, cols: number, rows: number, onOutput: TermOutput, log?: AutoLog) =>
+    invoke<string>("telnet_open", { host, port, cols, rows, onData: outputChannel(onOutput), log }),
 
   // External URL opener (http/https only)
   openExternalUrl: (url: string) => invoke<void>("open_external_url", { url }),

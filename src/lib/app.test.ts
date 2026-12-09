@@ -1270,6 +1270,54 @@ describe("folder sync (OSC 7)", () => {
   });
 });
 
+describe("automatic session logs", () => {
+  it("autoLogFor: only SSH/Telnet profiles with autoLog; sends the log settings and the local UTC offset", async () => {
+    const web = prof("p1", { name: "web 01", autoLog: true });
+    const sw = prof("t1", { protocol: "telnet", port: 23, autoLog: true });
+    a.app.profiles = [web, prof("p2"), sw];
+    Object.assign(a.settings, { autoLogDir: "/home/u/audit", autoLogPlain: false, autoLogTimestamps: false });
+    const ssh = await sshTab(web);
+    const pane = ssh.panes[0];
+    expect(a.autoLogFor(ssh, pane)).toEqual({
+      name: "web 01",
+      dir: "/home/u/audit",
+      plain: false,
+      timestamps: false,
+      utcOffsetMin: -new Date().getTimezoneOffset(),
+    });
+    // A pane with its own source follows that source's profile
+    pane.source = { kind: "ssh", connId: "c2", profileId: "p2", title: "server-p2" };
+    expect(a.autoLogFor(ssh, pane)).toBeUndefined();
+    pane.source = { kind: "ssh", connId: "c2", profileId: "p1", title: "web 01" };
+    expect(a.autoLogFor(ssh, pane)).toMatchObject({ name: "web 01" });
+    pane.source = { kind: "local", shell: null, title: "sh" };
+    expect(a.autoLogFor(ssh, pane)).toBeUndefined();
+
+    await a.openProfile(sw);
+    expect(tab().telnet).toEqual({ host: "t1.example", port: 23, profileId: "t1" });
+    expect(a.autoLogFor(tab(), tab().panes[0])).toMatchObject({ name: "server-t1" });
+    // Turning the option off applies to the next session
+    a.app.profiles[2].autoLog = false;
+    expect(a.autoLogFor(tab(), tab().panes[0])).toBeUndefined();
+    a.openLocal(null);
+    expect(a.autoLogFor(tab(), tab().panes[0])).toBeUndefined();
+  });
+
+  it("setPaneTerm(autoLogging) shows the recording; stopping and an early exit stop it like a manual recording", async () => {
+    a.openLocal(null);
+    const p = tab().panes[0];
+    a.setPaneTerm(p, "t1", true);
+    expect(p.logging).toBe(true);
+    a.stopSessionLog(p);
+    expect(a.io.of("session_log_stop")).toEqual([{ termId: "t1" }]);
+    expect(p.logging).toBe(false);
+
+    a.handleTermExit({ termId: "t2", code: 0 });
+    a.setPaneTerm(p, "t2", true);
+    expect(p).toMatchObject({ logging: false, exited: true });
+  });
+});
+
 describe("session recording", () => {
   beforeEach(() => {
     vi.setSystemTime(new Date(2026, 0, 2, 3, 4, 5));

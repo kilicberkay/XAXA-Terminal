@@ -208,6 +208,13 @@ describe("terminal output channel", () => {
       { port: "/dev/ttyUSB0", baud: 115200, settings: { dataBits: 7, parity: "odd", stopBits: 2, flowControl: "software" } },
     ],
     ["telnetOpen", (cb: (b: Uint8Array) => void) => api.telnetOpen("switch.example", 23, 80, 24, cb), "telnet_open", { host: "switch.example", port: 23, cols: 80, rows: 24 }],
+    [
+      "telnetOpen (auto log)",
+      (cb: (b: Uint8Array) => void) =>
+        api.telnetOpen("switch.example", 23, 80, 24, cb, { name: "sw", dir: "", plain: true, timestamps: true, utcOffsetMin: 180 }),
+      "telnet_open",
+      { host: "switch.example", port: 23, cols: 80, rows: 24, log: { name: "sw", dir: "", plain: true, timestamps: true, utcOffsetMin: 180 } },
+    ],
   ] as const)("%s: arguments and ArrayBuffer → Uint8Array delivery (in order)", async (_, open, cmd, expected) => {
     io.handlers[cmd] = () => "t1";
     const got: number[][] = [];

@@ -43,6 +43,7 @@
   import { enqueue, transfers } from "../lib/transfers.svelte";
   import {
     app,
+    autoLogFor,
     cancelReconnect,
     capacity,
     connectTab,
@@ -914,25 +915,26 @@
     const local = src ? src.kind === "local" : tab.kind === "local";
     t.options.windowsPty = isWindows && local ? { backend: "conpty", buildNumber: 22621 } : {};
     const size = { cols: t.cols, rows: t.rows };
+    const log = autoLogFor(tab, pane);
     try {
       id =
         src?.kind === "local"
           ? await api.localOpen(src.shell, null, size.cols, size.rows, out)
           : src?.kind === "ssh"
-            ? await api.sshOpenShell(src.connId, size.cols, size.rows, out)
+            ? await api.sshOpenShell(src.connId, size.cols, size.rows, out, log)
             : tab.kind === "ssh"
-              ? await api.sshOpenShell(tab.connId!, size.cols, size.rows, out)
+              ? await api.sshOpenShell(tab.connId!, size.cols, size.rows, out, log)
               : tab.kind === "serial" && tab.serial
                 ? await api.serialOpen(tab.serial, out)
                 : tab.kind === "telnet" && tab.telnet
-                  ? await api.telnetOpen(tab.telnet.host, tab.telnet.port, size.cols, size.rows, out)
+                  ? await api.telnetOpen(tab.telnet.host, tab.telnet.port, size.cols, size.rows, out, log)
                   : await api.localOpen(tab.shell, null, size.cols, size.rows, out);
       if (!live()) {
         api.termClose(id).catch(() => {});
         return;
       }
       openedId = id;
-      setPaneTerm(pane, id);
+      setPaneTerm(pane, id, !!log);
       const buffered = earlyOut;
       earlyOut = null;
       for (const chunk of buffered) write(chunk);
