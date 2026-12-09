@@ -494,7 +494,15 @@
       await document.fonts.ready;
       if (disposed) return;
 
+      // Links open with Ctrl/Cmd+click: a plain click is left for selection and mouse-aware programs.
+      // OSC 8 hyperlinks come from remote output: without this handler xterm would open any scheme (javascript:, file:).
+      const openLink = (ev: MouseEvent, uri: string) => {
+        if (!ev.ctrlKey && !ev.metaKey) return;
+        ev.preventDefault();
+        api.openExternalUrl(uri).catch((e) => toast(errorText(e), "error"));
+      };
       const tTerm = new Terminal({
+        linkHandler: { activate: openLink },
         fontFamily: font,
         fontSize: settings.fontSize,
         lineHeight: settings.lineHeight,
@@ -518,14 +526,7 @@
       t.loadAddon(fit);
       search = new SearchAddon();
       t.loadAddon(search);
-      // Links open with Ctrl/Cmd+click: a plain click is left for selection and mouse-aware programs
-      t.loadAddon(
-        new WebLinksAddon((ev, uri) => {
-          if (!ev.ctrlKey && !ev.metaKey) return;
-          ev.preventDefault();
-          api.openExternalUrl(uri).catch((e) => toast(errorText(e), "error"));
-        }),
-      );
+      t.loadAddon(new WebLinksAddon(openLink));
       search.onDidChangeResults(({ resultIndex, resultCount }) => {
         results = { index: resultIndex, count: resultCount };
       });

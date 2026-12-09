@@ -376,6 +376,15 @@ describe("TerminalPane — input and output", () => {
     expect(ipc.argsOf("open_external_url")).toEqual([{ url: "https://example.com" }]);
   });
 
+  it("an OSC 8 hyperlink opens only with Ctrl/Cmd+click and through the backend URL check", async () => {
+    const { ipc, term } = await mountLocal({ open_external_url: () => undefined });
+    const activate = (term.options.linkHandler as { activate: (e: MouseEvent, uri: string) => void }).activate;
+    activate(new MouseEvent("click"), "javascript:alert(1)");
+    activate(new MouseEvent("click", { ctrlKey: true }), "file:///etc/passwd");
+    await flush();
+    expect(ipc.argsOf("open_external_url")).toEqual([{ url: "file:///etc/passwd" }]);
+  });
+
   it("if the shell cannot open, the error is written to the terminal and the pane shows as ended", async () => {
     const { pane, term } = await mountLocal({ local_open: () => Promise.reject("shell not found") });
     expect(term.text()).toContain("shell not found");
