@@ -120,6 +120,13 @@ describe("SettingsDialog", () => {
     }
   });
 
+  it("desktop notifications link to keyword highlighting under Terminal and focus its switch", async () => {
+    render(SettingsDialog);
+    await fireEvent.click(btn("Open keyword highlighting"));
+    await tick();
+    expect(document.activeElement).toBe(sw("Highlight keywords"));
+  });
+
   it("the switch reflects external changes", async () => {
     render(SettingsDialog);
     await openCat("Terminal");

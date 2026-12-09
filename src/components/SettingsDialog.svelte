@@ -128,8 +128,8 @@
     filter = "";
     active = "terminal";
     await tick();
+    // focus() also scrolls the section into view
     const el = document.querySelector<HTMLElement>("#st-highlight input");
-    el?.scrollIntoView({ block: "start" });
     el?.focus();
   }
 
