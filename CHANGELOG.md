@@ -2,6 +2,10 @@
 
 All notable changes to XAXA Terminal are documented in this file.
 
+## [Unreleased]
+
+- **Automatic session logs**: SSH and Telnet profiles have a new "Log sessions automatically" option (off by default). Every terminal of the profile is recorded from its first byte to `<profile name>_<YYYY-MM-DD_HH-MM-SS>.log` in the log folder (Settings → Terminal; default `logs/sessions` in the app data folder), as plain text with an optional `[YYYY-MM-DD HH:MM:SS]` prefix per line (on by default) or raw output. Each reconnect or restart starts a new file; existing files are never overwritten. If the log file can't be created, the shell doesn't open and the error is shown. Logs are not encrypted and may contain sensitive output; on Linux and macOS they are readable only by you (0600). Serial ports have no profiles and are not logged automatically; manual recording works as before.
+
 ## [0.9.10]
 
 Brand and fix release: the app moves to the XAXA brand v3 colors, logo and icons, the blank white window after Windows login or an update is fixed, and FileZilla imports no longer force TLS. No change to transfers, connections or the vault.

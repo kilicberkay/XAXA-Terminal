@@ -129,5 +129,14 @@
   "settings.shortcutPrevTab": "Onglet précédent",
   "settings.shortcutFontBigger": "Agrandir la police",
   "settings.shortcutFontSmaller": "Réduire la police",
-  "settings.shortcutFontReset": "Réinitialiser la taille de police"
+  "settings.shortcutFontReset": "Réinitialiser la taille de police",
+  "settings.sessionLogs": "Journaux de session automatiques",
+  "settings.sessionLogsHelp": "Utilisés par les profils avec « Journaliser les sessions automatiquement ». Chaque session obtient un nouveau fichier nommé d'après le profil et l'heure de début. Les journaux peuvent contenir des sorties sensibles et sont stockés sans chiffrement.",
+  "settings.logFolder": "Dossier des journaux",
+  "settings.logFolderDefault": "Par défaut : logs/sessions dans le dossier de données de l'app",
+  "settings.pickLogFolder": "Choisir le dossier des journaux",
+  "settings.clearLogFolder": "Utiliser le dossier des journaux par défaut",
+  "settings.logFormat": "Format",
+  "settings.logTimestamps": "Horodater chaque ligne",
+  "settings.logTimestampsHelp": "Ajoute [YYYY-MM-DD HH:MM:SS] en heure locale avant chaque ligne. Texte brut uniquement."
 }

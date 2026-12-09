@@ -86,7 +86,7 @@
       icon: "terminal",
       label: () => t("settings.terminal"),
       keywords: () =>
-        `${t("settings.terminal")} ${t("settings.fontSize")} ${t("settings.fontFamily")} ${t("settings.terminalScheme")} ${t("settings.scrollback")} ${t("settings.cursorStyle")} ${t("settings.cursorBlink")} ${t("settings.copyOnSelect")} ${t("settings.ctrlCopyPaste")} ${t("settingsTransfer.rightClickPaste")} ${t("settings.confirmMultilinePaste")} ${t("settings.defaultShell")} ${t("settings.osc52Clipboard")} ${t("settings.lineHeight")} ${t("settings.bellStyle")} ${t("settings.screenReaderMode")} ${t("settings.macOptionIsMeta")} font color scheme scrollback cursor paste shell wsl powershell bash osc52 clipboard line height bell screen reader accessibility option meta macos`,
+        `${t("settings.terminal")} ${t("settings.fontSize")} ${t("settings.fontFamily")} ${t("settings.terminalScheme")} ${t("settings.scrollback")} ${t("settings.cursorStyle")} ${t("settings.cursorBlink")} ${t("settings.copyOnSelect")} ${t("settings.ctrlCopyPaste")} ${t("settingsTransfer.rightClickPaste")} ${t("settings.confirmMultilinePaste")} ${t("settings.defaultShell")} ${t("settings.osc52Clipboard")} ${t("settings.lineHeight")} ${t("settings.bellStyle")} ${t("settings.screenReaderMode")} ${t("settings.macOptionIsMeta")} ${t("settings.sessionLogs")} ${t("settings.logFolder")} font color scheme scrollback cursor paste shell wsl powershell bash osc52 clipboard line height bell screen reader accessibility option meta macos log logging audit`,
     },
     {
       id: "files",
@@ -201,6 +201,15 @@
       if (u) updates.dialogOpen = true;
     } catch (e) {
       toast(t("settings.updateCheckFailed", { error: errorText(e) }), "error");
+    }
+  }
+
+  async function browseLogDir(): Promise<void> {
+    try {
+      const path = await openFile({ title: t("settings.pickLogFolder"), multiple: false, directory: true });
+      if (typeof path === "string") settings.autoLogDir = path;
+    } catch (e) {
+      toast(errorText(e), "error");
     }
   }
 
@@ -593,6 +602,65 @@
               />
             </div>
           {/if}
+
+          <div class="space-y-3 border-t border-line pt-4" role="group" aria-labelledby="st-h-logs">
+            <div>
+              <h4 id="st-h-logs" class="text-sm font-medium text-fg">{t("settings.sessionLogs")}</h4>
+              <p class="help">{t("settings.sessionLogsHelp")}</p>
+            </div>
+            <div>
+              <label class="label" for="st-log-dir">{t("settings.logFolder")}</label>
+              <div class="flex gap-2">
+                <input
+                  id="st-log-dir"
+                  class="field font-mono text-xs"
+                  readonly
+                  dir="ltr"
+                  placeholder={t("settings.logFolderDefault")}
+                  value={settings.autoLogDir}
+                />
+                {#if settings.autoLogDir}
+                  <button
+                    type="button"
+                    class="btn-icon shrink-0"
+                    aria-label={t("settings.clearLogFolder")}
+                    title={t("settings.clearLogFolder")}
+                    onclick={() => (settings.autoLogDir = "")}
+                  >
+                    <Icon name="x" size={14} />
+                  </button>
+                {/if}
+                <button type="button" class="btn shrink-0" onclick={browseLogDir}>{t("settings.browse")}</button>
+              </div>
+            </div>
+            <div>
+              <label class="label" for="st-log-format">{t("settings.logFormat")}</label>
+              <select
+                id="st-log-format"
+                class="field"
+                value={settings.autoLogPlain ? "plain" : "raw"}
+                onchange={(e) => (settings.autoLogPlain = e.currentTarget.value === "plain")}
+              >
+                <option value="plain">{t("terminal.logPlain")}</option>
+                <option value="raw">{t("terminal.logRaw")}</option>
+              </select>
+            </div>
+            <div class="flex items-start justify-between gap-4">
+              <div>
+                <label class="text-sm text-fg" for="st-log-timestamps">{t("settings.logTimestamps")}</label>
+                <p id="st-log-timestamps-help" class="help">{t("settings.logTimestampsHelp")}</p>
+              </div>
+              <input
+                id="st-log-timestamps"
+                type="checkbox"
+                class="switch mt-0.5"
+                role="switch"
+                aria-describedby="st-log-timestamps-help"
+                disabled={!settings.autoLogPlain}
+                bind:checked={settings.autoLogTimestamps}
+              />
+            </div>
+          </div>
         </section>
       {:else if active === "files"}
         <div class="divide-y divide-line">

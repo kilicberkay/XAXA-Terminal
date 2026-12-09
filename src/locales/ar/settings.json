@@ -129,5 +129,14 @@
   "settings.shortcutPrevTab": "علامة التبويب السابقة",
   "settings.shortcutFontBigger": "تكبير حجم الخط",
   "settings.shortcutFontSmaller": "تصغير حجم الخط",
-  "settings.shortcutFontReset": "إعادة تعيين حجم الخط"
+  "settings.shortcutFontReset": "إعادة تعيين حجم الخط",
+  "settings.sessionLogs": "سجلات الجلسات التلقائية",
+  "settings.sessionLogsHelp": "تستخدمها الملفات الشخصية التي فُعّل فيها «تسجيل الجلسات تلقائيًا». تحصل كل جلسة على ملف جديد يحمل اسم الملف الشخصي ووقت البدء. قد تحتوي السجلات على مخرجات حساسة وتُخزَّن دون تشفير.",
+  "settings.logFolder": "مجلد السجلات",
+  "settings.logFolderDefault": "الافتراضي: logs/sessions في مجلد بيانات التطبيق",
+  "settings.pickLogFolder": "اختيار مجلد السجلات",
+  "settings.clearLogFolder": "استخدام مجلد السجلات الافتراضي",
+  "settings.logFormat": "التنسيق",
+  "settings.logTimestamps": "إضافة طابع زمني لكل سطر",
+  "settings.logTimestampsHelp": "يضيف [YYYY-MM-DD HH:MM:SS] بالتوقيت المحلي قبل كل سطر. للنص العادي فقط."
 }

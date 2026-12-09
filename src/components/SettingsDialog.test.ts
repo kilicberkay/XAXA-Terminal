@@ -92,6 +92,7 @@ describe("SettingsDialog", () => {
     ["osc52", "Terminal"],
     ["line height", "Terminal"],
     ["screen reader", "Terminal"],
+    ["log folder", "Terminal"],
   ])("newer settings are searchable too: %j → %s", async (q, cat) => {
     render(SettingsDialog);
     await fireEvent.input(screen.getByRole("searchbox", { name: "Search settings" }), { target: { value: q } });
@@ -283,6 +284,27 @@ describe("SettingsDialog", () => {
     await flush();
     expect(settings.externalEditor).toBe("/usr/bin/code");
     expect((screen.getByLabelText("External editor") as HTMLInputElement).value).toBe("/usr/bin/code");
+  });
+
+  it("Terminal: automatic session logs folder, format and timestamps", async () => {
+    render(SettingsDialog);
+    await openCat("Terminal");
+    const logs = screen.getByRole("group", { name: "Automatic session logs" });
+    const folder = screen.getByLabelText("Log folder") as HTMLInputElement;
+    expect(folder.readOnly).toBe(true);
+    expect(folder.placeholder).toBe("Default: logs/sessions in the app data folder");
+    vi.mocked(openFile).mockResolvedValueOnce("/home/u/audit");
+    await fireEvent.click(within(logs).getByRole("button", { name: "Browse" }));
+    await flush();
+    expect(vi.mocked(openFile)).toHaveBeenCalledWith(expect.objectContaining({ directory: true }));
+    expect(settings.autoLogDir).toBe("/home/u/audit");
+    await fireEvent.click(btn("Use the default log folder"));
+    expect(settings.autoLogDir).toBe("");
+
+    expect(sw("Timestamp each line").checked).toBe(true);
+    await fireEvent.change(screen.getByLabelText("Format"), { target: { value: "raw" } });
+    expect(settings.autoLogPlain).toBe(false);
+    expect(sw("Timestamp each line").disabled).toBe(true);
   });
 
   it("General: tray, start minimized and notification switches update the settings", async () => {

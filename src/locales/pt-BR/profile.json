@@ -116,5 +116,7 @@
   "profile.totpCleared": "Segredo TOTP excluído",
   "profile.totpRemaining": "restam {seconds} s",
   "profile.copyTotp": "Copiar código",
-  "profile.totpCopied": "Código copiado"
+  "profile.totpCopied": "Código copiado",
+  "profile.autoLog": "Registrar sessões automaticamente",
+  "profile.autoLogHelp": "Cada sessão de terminal deste perfil é gravada em um novo arquivo na pasta de logs definida nas Configurações. Os logs podem conter saídas sensíveis e são armazenados sem criptografia."
 }

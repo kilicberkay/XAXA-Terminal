@@ -129,5 +129,14 @@
   "settings.shortcutPrevTab": "Tab sebelumnya",
   "settings.shortcutFontBigger": "Perbesar ukuran font",
   "settings.shortcutFontSmaller": "Perkecil ukuran font",
-  "settings.shortcutFontReset": "Atur ulang ukuran font"
+  "settings.shortcutFontReset": "Atur ulang ukuran font",
+  "settings.sessionLogs": "Log sesi otomatis",
+  "settings.sessionLogsHelp": "Dipakai oleh profil dengan “Catat sesi secara otomatis”. Setiap sesi mendapat berkas baru yang dinamai sesuai profil dan waktu mulai. Log dapat berisi output sensitif dan disimpan tanpa enkripsi.",
+  "settings.logFolder": "Folder log",
+  "settings.logFolderDefault": "Bawaan: logs/sessions di folder data aplikasi",
+  "settings.pickLogFolder": "Pilih folder log",
+  "settings.clearLogFolder": "Gunakan folder log bawaan",
+  "settings.logFormat": "Format",
+  "settings.logTimestamps": "Beri cap waktu tiap baris",
+  "settings.logTimestampsHelp": "Menambahkan [YYYY-MM-DD HH:MM:SS] dalam waktu lokal sebelum setiap baris. Hanya untuk teks biasa."
 }

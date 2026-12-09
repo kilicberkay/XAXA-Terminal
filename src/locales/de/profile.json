@@ -116,5 +116,7 @@
   "profile.totpCleared": "TOTP-Geheimnis gelöscht",
   "profile.totpRemaining": "noch {seconds} s",
   "profile.copyTotp": "Code kopieren",
-  "profile.totpCopied": "Code kopiert"
+  "profile.totpCopied": "Code kopiert",
+  "profile.autoLog": "Sitzungen automatisch protokollieren",
+  "profile.autoLogHelp": "Jede Terminalsitzung dieses Profils wird in einer neuen Datei im Protokollordner aus den Einstellungen gespeichert. Protokolle können vertrauliche Ausgaben enthalten und werden unverschlüsselt gespeichert."
 }

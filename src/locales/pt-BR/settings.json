@@ -129,5 +129,14 @@
   "settings.shortcutPrevTab": "Aba anterior",
   "settings.shortcutFontBigger": "Aumentar fonte",
   "settings.shortcutFontSmaller": "Diminuir fonte",
-  "settings.shortcutFontReset": "Redefinir tamanho da fonte"
+  "settings.shortcutFontReset": "Redefinir tamanho da fonte",
+  "settings.sessionLogs": "Logs automáticos de sessão",
+  "settings.sessionLogsHelp": "Usados pelos perfis com “Registrar sessões automaticamente”. Cada sessão ganha um novo arquivo com o nome do perfil e o horário de início. Os logs podem conter saídas sensíveis e são armazenados sem criptografia.",
+  "settings.logFolder": "Pasta de logs",
+  "settings.logFolderDefault": "Padrão: logs/sessions na pasta de dados do app",
+  "settings.pickLogFolder": "Escolher pasta de logs",
+  "settings.clearLogFolder": "Usar a pasta de logs padrão",
+  "settings.logFormat": "Formato",
+  "settings.logTimestamps": "Carimbo de hora em cada linha",
+  "settings.logTimestampsHelp": "Adiciona [YYYY-MM-DD HH:MM:SS] no horário local antes de cada linha. Somente texto simples."
 }
