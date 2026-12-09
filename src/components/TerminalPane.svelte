@@ -86,7 +86,7 @@
 
   /** Flow control ack step; the backend limit (term.rs FLOW_HIGH, 4 MiB) is far above this */
   const ACK_STEP = 128 * 1024;
-  const BASE_FONT = '"Geist Mono Variable", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+  const BASE_FONT = '"Geist Mono Variable", ui-monospace, monospace';
   function xtermFont(): string {
     const custom = settings.fontFamily.trim();
     if (!custom) return BASE_FONT;
