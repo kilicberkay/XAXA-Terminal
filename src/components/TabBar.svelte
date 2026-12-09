@@ -29,8 +29,8 @@
   const ICON: Record<TabKind, IconName> = {
     local: "terminal",
     ssh: "server",
-    sftp: "folder",
-    ftp: "folder",
+    sftp: "sftp",
+    ftp: "sftp",
     telnet: "terminal",
     forwards: "network",
     serial: "usb",
