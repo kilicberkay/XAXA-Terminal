@@ -81,6 +81,8 @@ built with Tauri 2 (Rust) and Svelte 5.
 - WebGL-accelerated `xterm.js` rendering, in-terminal search, clickable links, session recording (plain text or raw ANSI).
 - Local shells: anything in `/etc/shells` on Linux and macOS; PowerShell 7, Windows PowerShell, Command Prompt, Git Bash and WSL on Windows.
 - Serial ports (COM / `/dev/tty*`) and Telnet sessions as terminal tabs.
+- Automatic per-profile session logs with optional timestamps.
+- **Keyword highlighting** (off by default): color words or regex matches in the output, with optional notifications when a background tab matches.
 
 ### Files
 
@@ -93,6 +95,7 @@ built with Tauri 2 (Rust) and Svelte 5.
 
 - Password, private key, OpenSSH certificates, SSH agent and keyboard-interactive / 2FA, with optional TOTP autofill.
 - ProxyJump chains, HTTP CONNECT and SOCKS5 proxies, local / remote / dynamic port forwarding.
+- X11 forwarding (`-X` / `-Y`); on Windows with an X server such as VcXsrv or X410.
 - Strict `known_hosts` verification with a built-in Known Hosts manager.
 - Session groups (nested), favorites, color tags, quick connect from `user@host:port` or an `ssh …` command, tab restore.
 
@@ -105,6 +108,8 @@ built with Tauri 2 (Rust) and Svelte 5.
 - **Multi-exec**: broadcast input to the selected panes; hidden panes never receive broadcast input.
 - **Local shells**: any shell listed in `/etc/shells` (`zsh`, `bash`, `fish`, …) on Linux and macOS, or PowerShell 7, Windows PowerShell, Command Prompt, Git Bash and WSL distributions on Windows, with a configurable default shell. On Windows, the installer ships Microsoft's ConPTY so mouse input reaches TUI apps (vim, tmux, htop).
 - **Serial and Telnet**: serial ports with data bits, parity, stop bits and flow control; Telnet sessions as terminal tabs.
+- **Session logs**: record any session by hand (plain text or raw ANSI), or turn on automatic logging per SSH / Telnet profile: every connection is written to its own `<session name>_<date>_<time>.log` in a configurable folder, with an optional `[YYYY-MM-DD HH:MM:SS]` prefix per line.
+- **Keyword highlighting** (off by default): rules of words or regexes color matches in terminal output, with defaults for errors, warnings and success. A rule can also send a desktop notification when new output matches in a background tab. Copied text, logs and recordings stay unchanged.
 - **Clipboard**: optional Windows-style `Ctrl+C` / `Ctrl+V` (on by default on Windows), copy on select, middle-click paste, multi-line paste confirmation (skipped when the program uses bracketed paste), and opt-in OSC 52 clipboard access for remote tmux / vim.
 - **Sessions**: groups and nested groups (`Staging/DB`), multi-select move and delete, sorting by name or recent use, quick connect (`host`, `host:port`, or an `ssh -p … -i … user@host` command), and tab restore on startup (can be turned off).
 - **Command palette**: `Ctrl+K` / `Ctrl+Shift+P` for sessions, tabs, terminal actions and transfers.
@@ -117,6 +122,7 @@ built with Tauri 2 (Rust) and Svelte 5.
 - **ProxyJump and proxies**: jump / bastion hosts with per-hop authentication and host key verification, HTTP CONNECT and SOCKS5 proxies (optional username and password).
 - **Host keys**: strict `known_hosts` validation with SHA-256 fingerprints, key-change warnings, `@revoked` enforcement and a Known Hosts manager.
 - **Import**: `~/.ssh/config` (including `Include`, port forwards and `ssh -W` ProxyCommand), FileZilla (`sitemanager.xml`), MobaXterm (`.mxtsessions` / `MobaXterm.ini`, read automatically on Windows), PuTTY / KiTTY (`.reg` export) and WinSCP (`WinSCP.ini`). FileZilla and MobaXterm FTP sites and MobaXterm Telnet sessions are imported too.
+- **X11 forwarding**: per-profile `-X` (untrusted cookie from `xauth`) or `-Y` (trusted), also through ProxyJump; the server only gets a random fake cookie. Windows has no built-in X server: install one such as VcXsrv or X410 (configurable X11 display, default `127.0.0.1:0.0`); trusted mode is preselected there because those servers usually ship without `xauth`.
 - **Keys**: generate Ed25519, RSA or ECDSA keys in the app and install the public key on a server (`ssh-copy-id`).
 - **Per-profile options**: agent forwarding, compression, keep-alive, auto-reconnect, startup commands, auto-start tunnels, color tags and favorites.
 - **Dual-stack connect**: SSH, proxy, Telnet and FTP connections use Happy Eyeballs (RFC 8305), so a host with a broken IPv6 route falls back to IPv4 quickly.
