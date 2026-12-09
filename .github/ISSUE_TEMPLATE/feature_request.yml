@@ -1,23 +1,51 @@
-name: Feature Request
-description: Suggest a new feature or improvement for XAXA Terminal
+name: Feature request
+description: Suggest a new feature or an improvement
 labels: ["enhancement"]
 body:
+  - type: markdown
+    attributes:
+      value: |
+        XAXA Terminal is local-only by design: no accounts, cloud services or telemetry. Requests that need those are out of scope.
   - type: textarea
     id: problem
     attributes:
-      label: Problem or Motivation
-      description: What workflow or pain point does this feature address?
+      label: Problem or motivation
+      description: What are you trying to do, and what gets in the way today?
+      placeholder: I manage 40 servers and need to …
     validations:
       required: true
   - type: textarea
     id: proposal
     attributes:
-      label: Proposed Solution
-      description: Describe how you envision this feature working.
+      label: Proposed solution
+      description: How should it work from the user's point of view?
     validations:
       required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      multiple: true
+      options:
+        - Terminal / panes / multi-exec
+        - SSH / authentication / ProxyJump
+        - SFTP / FTP / file manager
+        - Transfers
+        - Port forwarding / proxies
+        - Sessions / import
+        - Vault / security
+        - UI / themes / translations
+        - Packaging / installation
+        - Other
   - type: textarea
     id: alternatives
     attributes:
-      label: Alternatives Considered
-      description: Any workarounds or alternative designs you considered.
+      label: Alternatives and prior art
+      description: Workarounds you use today, or how other tools (MobaXterm, WinSCP, Termius, …) handle it.
+  - type: checkboxes
+    id: confirm
+    attributes:
+      label: Checklist
+      options:
+        - label: I searched existing issues and this has not been requested yet.
+          required: true
