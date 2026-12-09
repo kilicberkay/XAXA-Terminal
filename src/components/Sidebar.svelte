@@ -704,8 +704,8 @@
                   {#if status}
                     <span
                       class="absolute -end-0.5 -bottom-0.5 size-2 rounded-full ring-1 ring-surface {status === 'connected'
-                        ? 'bg-success'
-                        : 'bg-warning animate-pulse'}"
+                        ? 'bg-success-border'
+                        : 'bg-warning-border animate-pulse'}"
                       data-status={status}
                       title={status === "connected"
                         ? t("sidebar.statusConnected")

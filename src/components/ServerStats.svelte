@@ -121,7 +121,7 @@
   }
 
   const level = (pct: number) => (pct >= 90 ? "danger" : pct >= 80 ? "warning" : "ok");
-  const barColor = { ok: "bg-primary-500", warning: "bg-warning", danger: "bg-danger" };
+  const barColor = { ok: "bg-primary-500", warning: "bg-warning-border", danger: "bg-danger-border" };
   const textColor = { ok: "", warning: "text-warning", danger: "text-danger" };
 
   const mem = $derived(stats ? usagePct(stats.memUsed, stats.memTotal) : 0);

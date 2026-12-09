@@ -55,6 +55,9 @@
   --color-danger: var(--danger);
   --color-warning: var(--warning);
   --color-success: var(--success);
+  --color-danger-border: var(--danger-border);
+  --color-warning-border: var(--warning-border);
+  --color-success-border: var(--success-border);
   --color-surface: var(--surface);
   --color-line: var(--line);
   --color-line-2: var(--line-2);
@@ -90,6 +93,10 @@
     --danger: #8b2d01;
     --warning: #684a01;
     --success: #015a3f;
+    /* Status indicator tones (brand --{status}-border, >= 3:1): dots, bars, rings, invalid borders */
+    --danger-border: #852b01;
+    --warning-border: #a87a03;
+    --success-border: #05976b;
     --surface: var(--color-white);
     /* Menus, toasts, popups: one step lighter than surface in the dark theme */
     --raised: var(--color-white);
@@ -104,7 +111,7 @@
     --page: var(--color-zinc-50);
     --warn-fg: var(--warning);
     --warn-strong: var(--warning);
-    --warn-line: color-mix(in oklab, #a87a03 45%, transparent);
+    --warn-line: color-mix(in oklab, var(--warning-border) 45%, transparent);
     --warn-soft: #fcf1dd;
 
     --row-stripe: color-mix(in oklab, #0e0e12 2.5%, transparent);
@@ -156,6 +163,9 @@
     --danger: #fec5b1;
     --warning: #facb73;
     --success: #7ce6b9;
+    --danger-border: #d04801;
+    --warning-border: #feba08;
+    --success-border: #05dfa0;
     --surface: var(--color-zinc-900);
     /* neutral-850: fixed lightness step page -> surface -> raised */
     --raised: #202027;
@@ -169,7 +179,7 @@
     --page: var(--color-zinc-950);
     --warn-fg: var(--warning);
     --warn-strong: var(--warning);
-    --warn-line: color-mix(in oklab, #feba08 22%, transparent);
+    --warn-line: color-mix(in oklab, var(--warning-border) 22%, transparent);
     --warn-soft: #2b200a;
 
     --row-stripe: rgb(255 255 255 / 0.03);
@@ -332,7 +342,7 @@
   }
   input[type="checkbox"][aria-invalid="true"],
   input[type="radio"][aria-invalid="true"] {
-    border-color: var(--danger);
+    border-color: var(--danger-border);
   }
   input[type="checkbox"]:disabled,
   input[type="radio"]:disabled {
@@ -581,11 +591,11 @@
   }
   .field[aria-invalid="true"],
   .textarea[aria-invalid="true"] {
-    border-color: var(--danger);
+    border-color: var(--danger-border);
   }
   .field[aria-invalid="true"]:focus,
   .textarea[aria-invalid="true"]:focus {
-    box-shadow: 0 0 0 3px color-mix(in oklab, var(--danger) 20%, transparent);
+    box-shadow: 0 0 0 3px color-mix(in oklab, var(--danger-border) 20%, transparent);
   }
   .field-sm {
     @apply h-7 rounded-md px-2 text-xs;

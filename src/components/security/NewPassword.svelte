@@ -24,7 +24,7 @@
 
   const score = $derived(passwordScore(value));
   const errors = $derived(newPasswordErrors(value, confirm));
-  const bar = $derived(score >= GOOD ? "bg-success" : score === 2 ? "bg-warning" : "bg-danger");
+  const bar = $derived(score >= GOOD ? "bg-success-border" : score === 2 ? "bg-warning-border" : "bg-danger-border");
 </script>
 
 <div class="space-y-3">
