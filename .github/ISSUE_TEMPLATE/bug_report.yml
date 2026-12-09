@@ -1,49 +1,117 @@
-name: Bug Report
-description: Report a bug or unexpected behavior in XAXA Terminal
+name: Bug report
+description: Something does not work as expected in XAXA Terminal
 labels: ["bug"]
 body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the report. **Security vulnerabilities must not be reported here**: see [SECURITY.md](https://github.com/kilicberkay/XAXA-Terminal/blob/main/SECURITY.md).
+
+        Before you paste anything, **remove real hostnames, IP addresses, usernames, paths, keys and passwords**. Replace them with placeholders such as `192.0.2.10`, `host.example.com` or `deploy`.
   - type: textarea
     id: description
     attributes:
-      label: Description
-      description: A clear and concise description of the bug.
+      label: What happened?
+      description: A clear description of the bug and what you expected instead.
+      placeholder: When I upload a folder over FTPES, the transfer stops at 0% and …
     validations:
       required: true
   - type: textarea
     id: steps
     attributes:
-      label: Steps to Reproduce
+      label: Steps to reproduce
       placeholder: |
-        1. Open XAXA Terminal
-        2. Connect to ...
-        3. Click ...
-    validations:
-      required: true
-  - type: textarea
-    id: expected
-    attributes:
-      label: Expected Behavior
+        1. Connect to an SFTP server with ProxyJump
+        2. Open the dual-pane file manager
+        3. Drag a folder to the remote side
+        4. …
     validations:
       required: true
   - type: input
     id: version
     attributes:
-      label: XAXA Terminal Version
-      placeholder: "e.g. 0.7.0"
+      label: XAXA Terminal version
+      description: Shown in the status bar and in Settings → About & Updates.
+      placeholder: "0.9.10"
     validations:
       required: true
   - type: dropdown
     id: os
     attributes:
-      label: Operating System
+      label: Operating system
       options:
-        - Linux
         - Windows
         - macOS
+        - Linux
+    validations:
+      required: true
+  - type: input
+    id: os-version
+    attributes:
+      label: OS version / distribution
+      placeholder: Windows 11 24H2, macOS 15.2, Ubuntu 24.04 (Wayland), …
+    validations:
+      required: true
+  - type: dropdown
+    id: install
+    attributes:
+      label: Installation type
+      options:
+        - Windows installer (.exe)
+        - macOS disk image (.dmg)
+        - Debian / Ubuntu (.deb)
+        - Fedora / openSUSE (.rpm)
+        - AppImage
+        - Arch Linux (PKGBUILD)
+        - Built from source
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Affected area
+      multiple: true
+      options:
+        - SSH terminal
+        - SFTP / file manager
+        - FTP / FTPS / FTPES
+        - Transfers
+        - Telnet
+        - Serial
+        - Local shell
+        - Port forwarding / proxies / ProxyJump
+        - Vault / lock screen
+        - Session import
+        - Settings / UI / translations
+        - Updates / installation
+        - Other
     validations:
       required: true
   - type: textarea
+    id: server
+    attributes:
+      label: Server details (if relevant)
+      description: Server software and version, authentication method, jump hosts or proxies. No real hostnames.
+      placeholder: OpenSSH 9.6 on Ubuntu 24.04, key auth through one ProxyJump hop
+  - type: textarea
     id: logs
     attributes:
-      label: Additional Context / Screenshots
-      description: Add any relevant logs, error messages, or screenshots.
+      label: Error messages and logs
+      description: |
+        Exact error text, toasts or terminal output. On Windows, startup problems are logged to `%LOCALAPPDATA%\com.xaxa.terminal\logs\startup.log`.
+        **Redact hostnames, IPs, usernames and paths before pasting.**
+      render: text
+  - type: textarea
+    id: extra
+    attributes:
+      label: Screenshots or additional context
+      description: Screenshots help a lot. Make sure they do not show real hosts or credentials.
+  - type: checkboxes
+    id: confirm
+    attributes:
+      label: Checklist
+      options:
+        - label: I searched existing issues and this is not a duplicate.
+          required: true
+        - label: I removed real hostnames, IP addresses, usernames, paths and secrets from this report.
+          required: true

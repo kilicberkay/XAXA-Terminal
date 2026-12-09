@@ -1,14 +1,23 @@
 ## Summary
 
-<!-- Briefly describe what this PR changes and why. -->
+<!-- What does this change and why? -->
 
-## Related Issue
+Closes #
 
-<!-- Closes #123 -->
+## Type of change
+
+- [ ] Bug fix
+- [ ] New feature or improvement
+- [ ] Translation
+- [ ] Documentation
+- [ ] Build / CI / packaging
 
 ## Checklist
 
-- [ ] `npm run check` passes with 0 errors
-- [ ] `npm test` passes
-- [ ] `cargo clippy --all-targets` and `cargo test --lib` pass (if Rust code changed)
-- [ ] Translations updated across `src/locales/` (if user-facing strings changed)
+- [ ] `npm run check` and `npm test` pass
+- [ ] `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and `cargo test --lib` pass (if Rust code changed)
+- [ ] Logic changes come with tests
+- [ ] New user-visible strings are in every locale under `src/locales/`
+- [ ] User-visible changes have a line under `## [Unreleased]` in `CHANGELOG.md`
+- [ ] Tests, fixtures and screenshots use fake data only (RFC 5737 addresses, `example.com`)
+- [ ] UI changes include before / after screenshots

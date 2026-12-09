@@ -1,31 +1,47 @@
 # Security Policy
 
-## Supported Versions
+XAXA Terminal stores SSH credentials and infrastructure metadata, so security reports get priority. The security model is summarized in the [README](README.md#security-model).
 
-Only the latest minor release receives security fixes.
+## Supported versions
+
+Only the latest minor release line receives security fixes. Please reproduce issues on the [latest release](https://github.com/kilicberkay/XAXA-Terminal/releases/latest) before reporting.
 
 | Version | Supported |
 | ------- | --------- |
 | 0.9.x   | Yes       |
 | < 0.9   | No        |
 
-## Code Signing
+## Reporting a vulnerability
 
-Release packages are not OS code-signed (no Windows Authenticode, no Apple Developer ID / notarization). Verify downloads with `SHA256SUMS.txt` and the GitHub build provenance attestation. In-app updates are verified against the embedded minisign public key.
+**Do not open a public issue, pull request or discussion for a vulnerability.**
 
-## Reporting a Vulnerability
+Report it privately through GitHub: [**Report a vulnerability**](https://github.com/kilicberkay/XAXA-Terminal/security/advisories/new) (repository **Security** tab → **Report a vulnerability**). If that form is not available, open an issue that only asks for a private contact channel, without any technical details.
 
-If you discover a security vulnerability in XAXA Terminal (such as vault cryptography, host key verification, SFTP path handling, or terminal injection issues), please **do not** open a public GitHub issue.
+Examples of what we want to hear about:
 
-Instead, report it privately using **GitHub Security Advisories** (`Security` → `Report a vulnerability` at `https://github.com/kilicberkay/xaxa-terminal/security/advisories/new`) or contact the maintainer directly via GitHub (`@kilicberkay`).
+- Vault cryptography, key handling or anything that exposes secrets in memory, on disk or in logs
+- Host key verification bypasses (`known_hosts`, ProxyJump hops, certificates)
+- Path traversal or unsafe file handling in SFTP, FTP, archives or the external editor round-trip
+- Terminal escape-sequence injection (OSC 52, OSC 7, links) or IPC commands reachable from untrusted input
+- Update signature verification issues
 
 Please include:
-- A clear description of the vulnerability and its potential impact
-- Steps to reproduce or a minimal proof of concept
-- Affected version and operating system
 
-## Response Timeline
+- A description of the issue and its impact
+- Steps to reproduce or a minimal proof of concept (use fake hosts and credentials)
+- The XAXA Terminal version, operating system and installation type
 
-- **Acknowledgment:** Within 72 hours of receiving your report.
-- **Triage & fix plan:** Within 7 days for confirmed vulnerabilities.
-- **Disclosure:** Coordinated with the reporter once a patched release is available.
+## What to expect
+
+- **Acknowledgment** within 72 hours.
+- **Triage and fix plan** within 7 days for confirmed vulnerabilities.
+- **Coordinated disclosure** with the reporter once a fixed release is available.
+
+## Verifying releases
+
+Release packages are not OS code-signed yet (no Windows Authenticode, no Apple Developer ID or notarization). You can verify downloads with:
+
+- `SHA256SUMS.txt`, attached to every release
+- the GitHub build provenance attestation: `gh attestation verify <file> --repo kilicberkay/XAXA-Terminal`
+
+In-app updates are verified against the minisign public key embedded in the app before installation.

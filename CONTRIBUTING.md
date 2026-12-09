@@ -1,13 +1,78 @@
-# Contributing
+# Contributing to XAXA Terminal
 
-1. Fork and create a branch from `main`.
-2. Install: `npm ci` (Node LTS, stable Rust, and the Tauri 2 platform dependencies listed in the README).
-3. Before opening a PR, run:
-   ```sh
-   npm run check && npm test
-   cd src-tauri && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test --lib
-   ```
-4. Add or update a test for logic changes. New user-visible strings must be added to every locale in `src/locales/<lang>/<section>.json` using the `<section>.*` key prefix (`npm test` verifies key parity across all locales).
-5. Do not add telemetry or network calls other than the documented opt-in update check.
+Thanks for helping. Bug reports, translations, documentation and code are all welcome. By taking part you agree to the [Code of Conduct](CODE_OF_CONDUCT.md).
 
-Report security issues privately (see [SECURITY.md](SECURITY.md)).
+> [!IMPORTANT]
+> Never report a vulnerability in a public issue. Follow [SECURITY.md](SECURITY.md) instead.
+
+## Ground rules
+
+- **Local-only stays local-only.** No telemetry, analytics or network calls other than the documented opt-in update check.
+- **Fake data only.** Tests, fixtures, screenshots and examples use documentation addresses from RFC 5737 (`192.0.2.0/24`, `198.51.100.0/24`, `203.0.113.0/24`), `example.com` hosts and generic users such as `deploy` or `admin`. Never commit real hosts, keys, vaults, paths or names.
+- **English** for code comments, docs, commit messages and test names.
+- **Small, focused pull requests.** Open an issue first for larger features so the design can be agreed on before you spend time on it.
+
+## Development setup
+
+You need [Node.js](https://nodejs.org/) LTS, [Rust](https://rustup.rs/) (stable) and the Tauri 2 system dependencies listed under [Build from source](README.md#build-from-source).
+
+```sh
+git clone https://github.com/kilicberkay/XAXA-Terminal.git
+cd XAXA-Terminal
+npm ci
+npm run tauri dev     # app with hot reload
+```
+
+Project layout:
+
+| Path | Contents |
+| --- | --- |
+| `src/` | Svelte 5 + TypeScript frontend (`components/`, `lib/`, `locales/`) |
+| `src-tauri/` | Rust backend: SSH, SFTP, FTP, PTY, vault, importers |
+| `src-tauri/tests/e2e/` | Rust end-to-end tests against in-process and OpenSSH test servers |
+| `e2e-ui/` | WebDriver UI tests (`tauri-driver`) |
+| `packaging/` | Arch Linux `PKGBUILD` template |
+| `docs/` | Brand assets, screenshots and background reports (`docs/audit/`) |
+
+## Checks
+
+CI runs these on every pull request; run them locally before you push:
+
+```sh
+npm run check         # Svelte and TypeScript diagnostics
+npm test              # Vitest unit and component tests (includes locale key parity)
+npm run build         # production frontend build
+
+cd src-tauri
+cargo fmt --check
+cargo clippy --all-targets -- -D warnings
+cargo test --lib
+```
+
+The Rust end-to-end suite needs Docker for the OpenSSH test server and is optional locally: `cargo test --lib e2e -- --ignored --skip e2e::bench --test-threads=1`.
+
+## Making changes
+
+- **Tests:** add or update a test for every logic change. Bug fixes should come with a test that fails without the fix.
+- **Translations:** every user-visible string goes into all ten locales in `src/locales/<lang>/<section>.json` with the `<section>.*` key prefix. `npm test` fails when a key is missing in any locale.
+- **Changelog:** describe user-visible changes in one line under `## [Unreleased]` in [CHANGELOG.md](CHANGELOG.md).
+- **UI changes:** include a before / after screenshot in the pull request, taken with fake data.
+
+## Commit messages
+
+Use [Conventional Commits](https://www.conventionalcommits.org/) with an optional scope, as in the existing history:
+
+```text
+fix(import): map FileZilla "FTP if available" to plain FTP
+feat(brand): use the full product name in tray strings
+docs: refresh README
+```
+
+Common types: `feat`, `fix`, `perf`, `refactor`, `style`, `test`, `docs`, `chore`. Keep the subject under about 72 characters and explain the *why* in the body when it is not obvious.
+
+## Pull requests
+
+1. Fork the repository and create a branch from `main`.
+2. Make your change with tests, translations and a changelog line where they apply.
+3. Run the checks above.
+4. Open a pull request and fill in the template.

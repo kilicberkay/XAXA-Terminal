@@ -87,7 +87,7 @@ describe("XAXA Terminal (real app)", () => {
     assert.equal(await updates.isSelected(), false);
     await click(d, button("Create vault"));
     await h.waitMain(d);
-    await visible(d, text("Your terminal. Direct."));
+    await visible(d, text("Your server. Direct."));
   });
 
   step("lock: Ctrl+Shift+L, a wrong password shows an error, the right one unlocks", async () => {

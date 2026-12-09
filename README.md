@@ -1,228 +1,296 @@
 <div align="center">
-  <picture><source media="(prefers-color-scheme: dark)" srcset="docs/brand/readme-header-dark.svg"><img alt="XAXA — Own the connection." src="docs/brand/readme-header-light.svg"></picture>
-  <h1>XAXA Terminal</h1>
-  <p>
-    <strong>No account. No cloud. No telemetry.</strong><br />
-    A local-only SSH, SFTP, and local terminal client.<br />
-    A lightweight, open-source, cross-platform alternative to MobaXterm — built with Tauri 2 (Rust) and Svelte 5.
-  </p>
 
-  <p>
-    <a href="https://github.com/kilicberkay/xaxa-terminal/releases">
-      <img src="https://img.shields.io/github/v/release/kilicberkay/xaxa-terminal?style=flat-square&color=C02863" alt="Latest Release" />
-    </a>
-    <a href="https://github.com/kilicberkay/xaxa-terminal/actions/workflows/ci.yml">
-      <img src="https://img.shields.io/github/actions/workflow/status/kilicberkay/xaxa-terminal/ci.yml?style=flat-square&label=CI" alt="CI Status" />
-    </a>
-    <a href="LICENSE">
-      <img src="https://img.shields.io/github/license/kilicberkay/xaxa-terminal?style=flat-square" alt="MIT License" />
-    </a>
-    <img src="https://img.shields.io/badge/platforms-Windows%20%7C%20Linux%20%7C%20macOS-555?style=flat-square" alt="Platforms" />
-  </p>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/brand/readme-header-dark.svg">
+  <img alt="XAXA Terminal — Your server. Direct." src="docs/brand/readme-header-light.svg" width="100%">
+</picture>
 
-  <p>
-    <a href="#features">Features</a> •
-    <a href="#screenshots">Screenshots</a> •
-    <a href="#security--privacy">Security</a> •
-    <a href="#installation">Installation</a> •
-    <a href="#build-from-source">Build from Source</a> •
-    <a href="#keyboard-shortcuts">Shortcuts</a>
-  </p>
+### Local-only SSH, SFTP, FTP/FTPS, Telnet, serial and local terminal client for Windows, Linux and macOS.
+
+No account. No cloud. No telemetry. A lightweight, open-source alternative to MobaXterm,<br>
+built with Tauri 2 (Rust) and Svelte 5.
+
+[![Latest release](https://img.shields.io/github/v/release/kilicberkay/XAXA-Terminal?style=flat-square&color=C02863&label=release)](https://github.com/kilicberkay/XAXA-Terminal/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/kilicberkay/XAXA-Terminal/total?style=flat-square&color=4A4A52)](https://github.com/kilicberkay/XAXA-Terminal/releases)
+[![CI](https://img.shields.io/github/actions/workflow/status/kilicberkay/XAXA-Terminal/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/kilicberkay/XAXA-Terminal/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/github/license/kilicberkay/XAXA-Terminal?style=flat-square&color=4A4A52)](LICENSE)
+![Platforms](https://img.shields.io/badge/platforms-Windows%20%7C%20Linux%20%7C%20macOS-4A4A52?style=flat-square)
+
+**[Download the latest release](https://github.com/kilicberkay/XAXA-Terminal/releases/latest)** &nbsp;·&nbsp;
+[Install](#install) &nbsp;·&nbsp;
+[Features](#features) &nbsp;·&nbsp;
+[Security](#security-model) &nbsp;·&nbsp;
+[Shortcuts](#keyboard-shortcuts) &nbsp;·&nbsp;
+[Build](#build-from-source)
+
 </div>
 
-<p align="center">
-  <img src="docs/screenshots/terminal-sftp-dark.png" alt="XAXA Terminal — SSH terminal, SFTP side panel, and live server stats in dark mode" width="100%" />
-</p>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/terminal-sftp-dark.png">
+  <img alt="XAXA Terminal: an SSH session to web-01 with the SFTP side panel, saved sessions in groups, and live server stats in the status bar" src="docs/screenshots/terminal-sftp-light.png" width="100%">
+</picture>
 
----
+## Why XAXA
+
+- **Your infrastructure stays on your machine.** No account, no cloud sync, no backend, no analytics. Profiles, secrets, known hosts and snippets live in one local vault file encrypted with Argon2id and XChaCha20-Poly1305.
+- **Every protocol in one window.** SSH, SFTP, FTP/FTPS/FTPES, Telnet, serial ports and local shells, with a terminal, a dual-pane file manager and a tunnel manager side by side.
+- **Small and native.** A Rust backend on the system WebView instead of a bundled browser: the 0.9.10 Windows installer is 4.7 MiB, the macOS disk images 5.2–5.6 MiB and the `.deb`/`.rpm` packages 6.5 MiB.
+- **Bring your sessions with you.** Import hosts from `~/.ssh/config`, MobaXterm, PuTTY / KiTTY, WinSCP and FileZilla.
+
+## Tour
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="docs/screenshots/file-manager-dark.png"><img alt="Dual-pane local and remote file manager with a transfer queue showing two running transfers, one paused and one completed" src="docs/screenshots/file-manager-dark.png"></a>
+      <p align="center"><b>Dual-pane file manager</b> with a resumable transfer queue</p>
+    </td>
+    <td width="50%" valign="top">
+      <a href="docs/screenshots/multi-exec-dark.png"><img alt="Four SSH sessions to different servers in a 2×2 grid with multi-exec broadcast enabled" src="docs/screenshots/multi-exec-dark.png"></a>
+      <p align="center"><b>Split panes and multi-exec</b> across servers</p>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="docs/screenshots/port-forwards-dark.png"><img alt="Port forwarding view with local, dynamic SOCKS5 and remote tunnels" src="docs/screenshots/port-forwards-dark.png"></a>
+      <p align="center"><b>Port forwarding</b>: <code>-L</code>, <code>-R</code> and SOCKS5 <code>-D</code></p>
+    </td>
+    <td width="50%" valign="top">
+      <a href="docs/screenshots/command-palette-dark.png"><img alt="Command palette listing saved sessions and snippets" src="docs/screenshots/command-palette-dark.png"></a>
+      <p align="center"><b>Command palette</b> for sessions, tabs and snippets</p>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="docs/screenshots/vault-locked-dark.png"><img alt="Lock screen asking for the master password" src="docs/screenshots/vault-locked-dark.png"></a>
+      <p align="center"><b>Encrypted vault</b> with auto-lock</p>
+    </td>
+    <td width="50%" valign="top">
+      <a href="docs/screenshots/settings-arabic-dark.png"><img alt="Settings dialog in Arabic with a right-to-left layout" src="docs/screenshots/settings-arabic-dark.png"></a>
+      <p align="center"><b>10 languages</b>, including Arabic (RTL)</p>
+    </td>
+  </tr>
+</table>
 
 ## Features
 
-### Terminal & Workflow
-- **Tabs & Grid Split Panes:** Drag-to-reorder tabs, grid & main+stack split layouts (up to 3×3) with per-pane independent shells or SSH profiles, WebGL-accelerated `xterm.js` rendering, in-terminal search, and session recording (plain text or raw ANSI).
-- **Multi-Exec:** Broadcast input simultaneously across multiple selected terminal panes.
-- **Local Shells:** Open local `zsh`, `bash`, `fish`, PowerShell 7, WSL distributions, Git Bash, or Command Prompt sessions alongside your SSH tabs, with a configurable default shell.
-- **Serial & Telnet Terminals:** Open serial ports (COM / `/dev/tty*`, with data bits, parity, stop bits and flow control) and Telnet sessions as terminal tabs.
-- **Command Palette:** `Ctrl+K` / `Ctrl+Shift+P` for quick access to sessions and actions.
-- **Snippets:** Save reusable commands in the encrypted vault and execute or paste them with a single click.
-- **Themes & Localization:** Adaptive Dark and Light themes, plus 10 built-in languages — English, Turkish, German, French, Spanish, Portuguese (BR), Russian, Indonesian, Simplified Chinese, and Arabic (full RTL).
+### Terminal
 
-### SSH & Security
-- **Authentication:** Password, private key (with passphrase), OpenSSH user certificates, SSH agent, and 2FA / keyboard-interactive prompts, with optional TOTP code autofill per profile.
-- **ProxyJump & Proxies:** Connect through jump/bastion hosts with per-hop authentication and host key verification, or tunnel through HTTP CONNECT and SOCKS5 proxies (with optional username and password).
-- **Host Key Verification:** Strict `known_hosts` validation with SHA-256 fingerprints, key-change warnings, `@revoked` enforcement, and a built-in Known Hosts manager.
-- **Session Import:** Import existing hosts directly from `~/.ssh/config` (including `Include` directives, port forwards and `ssh -W` ProxyCommand), **FileZilla** (`sitemanager.xml`), **MobaXterm** (`.mxtsessions` / `MobaXterm.ini`), **PuTTY** (`.reg` export), and **WinSCP** (`WinSCP.ini`).
-- **SSH Key Generator & `ssh-copy-id`:** Generate Ed25519, RSA or ECDSA keys in the app and install the public key on a server.
-- **Per-Profile Options:** Agent forwarding, compression, keep-alive, auto-reconnect, startup commands, auto-start tunnels, color tags, and favorites.
-- **Encrypted Master-Password Vault:** Profiles, secrets, known hosts, and snippets are encrypted with **Argon2id + XChaCha20-Poly1305** in a single local file, with configurable auto-lock and password-protected export/import backups. Optional TOTP (RFC 6238) codes can be stored in the vault, and the vault file can live in a folder of your choice (e.g. a synced directory you control).
-- **Screenshot Protection:** Hides window contents from screen capture and recording tools on Windows and macOS.
+- Tabs and split panes in grid or main + stack layouts (up to 3×3); each pane can run its own local shell or SSH session.
+- **Multi-exec**: type once, send to every selected pane.
+- WebGL-accelerated `xterm.js` rendering, in-terminal search, clickable links, session recording (plain text or raw ANSI).
+- Local shells: anything in `/etc/shells` on Linux and macOS; PowerShell 7, Windows PowerShell, Command Prompt, Git Bash and WSL on Windows.
+- Serial ports (COM / `/dev/tty*`) and Telnet sessions as terminal tabs.
+- Automatic per-profile session logs with optional timestamps.
+- **Keyword highlighting** (off by default): color words or regex matches in the output, with optional notifications when a background tab matches.
 
-### SFTP, FTP & File Manager
-- **Protocols:** SFTP over SSH, plus standalone **FTP / FTPS / FTPES** connections (passive with automatic active fallback, or active mode per profile).
-- **Side Panel & Dual-Pane Modes:** Browse remote directories next to your shell or switch to a full Local ↔ Remote dual-pane file manager with folder comparison, synchronized browsing, and bookmarks.
-- **Folder Follow (OSC 7):** Automatically syncs the SFTP panel with your terminal's working directory, and lets you `cd` the terminal from the file tree.
-- **External Editor Round-Trip:** Open remote files in your local editor; saved changes are detected automatically and uploaded back (with an optional diff review mode).
-- **Remote Tools:** Remote find, archive and extract, remote-to-remote copy, a built-in syntax-highlighted text editor, and local file manager operations (create, rename, delete).
-- **Transfer Queue:** Resumable uploads/downloads (SFTP and FTP), concurrent transfer limits, bandwidth throttling, and drag-and-drop support.
+### Files
 
-### Desktop Integration
-Autostart at login, start minimized to the tray, close to tray, window-state persistence, native notifications, and optional background update downloads (see **Settings**).
+- SFTP side panel next to the shell, or a full local ↔ remote dual-pane file manager with folder comparison, synchronized browsing and bookmarks.
+- Standalone FTP, FTPS and FTPES connections.
+- Resumable transfer queue with parallel and speed limits, conflict rules and automatic retry of temporary errors.
+- Folder follow (OSC 7), external editor round-trip, built-in text editor, remote find, archive / extract and recursive `chmod` / `chown`.
 
-### Networking & Monitoring
-- **Port Forwarding:** Create and manage local (`-L`), remote (`-R`), and dynamic SOCKS5 (`-D`) SSH tunnels from a dedicated view.
-- **Live Server Stats:** Lightweight status bar showing CPU, memory, network throughput, uptime, active sessions, and disk usage for connected Linux servers.
+### Connections
 
----
+- Password, private key, OpenSSH certificates, SSH agent and keyboard-interactive / 2FA, with optional TOTP autofill.
+- ProxyJump chains, HTTP CONNECT and SOCKS5 proxies, local / remote / dynamic port forwarding.
+- X11 forwarding (`-X` / `-Y`); on Windows with an X server such as VcXsrv or X410.
+- Strict `known_hosts` verification with a built-in Known Hosts manager.
+- Session groups (nested), favorites, color tags, quick connect from `user@host:port` or an `ssh …` command, tab restore.
 
-## Screenshots
+<details>
+<summary><b>Full feature reference</b></summary>
 
-### Dual-Pane SFTP File Manager
-<p align="center">
-  <img src="docs/screenshots/file-manager-dark.png" alt="Dual-pane SFTP file manager alongside SSH terminal" width="100%" />
-</p>
+#### Terminal and workflow
 
-### Port Forwarding (`-L` Local & `-D` Dynamic SOCKS5)
-<p align="center">
-  <img src="docs/screenshots/port-forwards-dark.png" alt="Port forwarding tunnel manager" width="100%" />
-</p>
+- **Tabs and split panes**: drag-to-reorder tabs, grid and main + stack layouts up to 3×3, per-pane local shells or SSH profiles, zoom a pane, move focus with the keyboard.
+- **Multi-exec**: broadcast input to the selected panes; hidden panes never receive broadcast input.
+- **Local shells**: any shell listed in `/etc/shells` (`zsh`, `bash`, `fish`, …) on Linux and macOS, or PowerShell 7, Windows PowerShell, Command Prompt, Git Bash and WSL distributions on Windows, with a configurable default shell. On Windows, the installer ships Microsoft's ConPTY so mouse input reaches TUI apps (vim, tmux, htop).
+- **Serial and Telnet**: serial ports with data bits, parity, stop bits and flow control; Telnet sessions as terminal tabs.
+- **Session logs**: record any session by hand (plain text or raw ANSI), or turn on automatic logging per SSH / Telnet profile: every connection is written to its own `<session name>_<date>_<time>.log` in a configurable folder, with an optional `[YYYY-MM-DD HH:MM:SS]` prefix per line.
+- **Keyword highlighting** (off by default): rules of words or regexes color matches in terminal output, with defaults for errors, warnings and success. A rule can also send a desktop notification when new output matches in a background tab. Copied text, logs and recordings stay unchanged.
+- **Clipboard**: optional Windows-style `Ctrl+C` / `Ctrl+V` (on by default on Windows), copy on select, middle-click paste, multi-line paste confirmation (skipped when the program uses bracketed paste), and opt-in OSC 52 clipboard access for remote tmux / vim.
+- **Sessions**: groups and nested groups (`Staging/DB`), multi-select move and delete, sorting by name or recent use, quick connect (`host`, `host:port`, or an `ssh -p … -i … user@host` command), and tab restore on startup (can be turned off).
+- **Command palette**: `Ctrl+K` / `Ctrl+Shift+P` for sessions, tabs, terminal actions and transfers.
+- **Snippets**: reusable commands stored in the encrypted vault; run or paste them with one click.
+- **Themes and languages**: dark, light or follow the system; six terminal color schemes; English, Turkish, German, French, Spanish, Portuguese (BR), Russian, Indonesian, Simplified Chinese and Arabic (RTL).
 
-### Light Theme
-<p align="center">
-  <img src="docs/screenshots/terminal-sftp-light.png" alt="XAXA Terminal in light mode" width="100%" />
-</p>
+#### SSH
 
----
+- **Authentication**: password, private key (with passphrase), OpenSSH user certificates, SSH agent, and keyboard-interactive / 2FA prompts, with optional TOTP (RFC 6238) autofill per profile.
+- **ProxyJump and proxies**: jump / bastion hosts with per-hop authentication and host key verification, HTTP CONNECT and SOCKS5 proxies (optional username and password).
+- **Host keys**: strict `known_hosts` validation with SHA-256 fingerprints, key-change warnings, `@revoked` enforcement and a Known Hosts manager.
+- **Import**: `~/.ssh/config` (including `Include`, port forwards and `ssh -W` ProxyCommand), FileZilla (`sitemanager.xml`), MobaXterm (`.mxtsessions` / `MobaXterm.ini`, read automatically on Windows), PuTTY / KiTTY (`.reg` export) and WinSCP (`WinSCP.ini`). FileZilla and MobaXterm FTP sites and MobaXterm Telnet sessions are imported too.
+- **X11 forwarding**: per-profile `-X` (untrusted cookie from `xauth`) or `-Y` (trusted), also through ProxyJump; the server only gets a random fake cookie. Windows has no built-in X server: install one such as VcXsrv or X410 (configurable X11 display, default `127.0.0.1:0.0`); trusted mode is preselected there because those servers usually ship without `xauth`.
+- **Keys**: generate Ed25519, RSA or ECDSA keys in the app and install the public key on a server (`ssh-copy-id`).
+- **Per-profile options**: agent forwarding, compression, keep-alive, auto-reconnect, startup commands, auto-start tunnels, color tags and favorites.
+- **Dual-stack connect**: SSH, proxy, Telnet and FTP connections use Happy Eyeballs (RFC 8305), so a host with a broken IPv6 route falls back to IPv4 quickly.
 
-## Security & Privacy
+#### SFTP, FTP and file manager
 
-XAXA Terminal is designed to keep all credentials and infrastructure metadata strictly on your machine.
+- **Protocols**: SFTP over SSH, plus standalone FTP / FTPS / FTPES (passive or active mode chosen per server, or active mode forced per profile; parallel transfers over pooled connections).
+- **Layouts**: side panel next to the shell, or a local ↔ remote dual-pane file manager with folder comparison, synchronized browsing and bookmarks.
+- **Folder follow (OSC 7)**: the panel follows the terminal's working directory, and you can `cd` the terminal from the file tree.
+- **External editor round-trip**: open remote files in your local editor; saved changes are detected and uploaded back, with an optional diff review.
+- **Remote tools**: remote find, archive and extract, server-to-server copy, recursive `chmod` / `chown`, a syntax-highlighted text editor, and local file operations (create, rename, cut / copy / paste, delete to Recycle Bin / Trash).
+- **Transfer queue**: resumable uploads and downloads (SFTP and FTP), per-connection parallel limits, speed limits, overwrite / newer-only / rename / resume / skip rules, automatic retry of temporary server errors, plain-language error explanations with per-file failure lists, and drag-and-drop. On Windows, remote files can be dragged straight to Explorer or the desktop.
+
+#### Networking and monitoring
+
+- **Port forwarding**: local (`-L`), remote (`-R`) and dynamic SOCKS5 (`-D`) tunnels from a dedicated view; tunnels can be saved to a profile and started automatically.
+- **Server stats**: a status bar with CPU, load, memory, network throughput, uptime, logged-in users and disk usage for connected Linux servers.
+
+#### Desktop integration
+
+- Autostart at login, start minimized to the tray, close to tray, window-state persistence.
+- Native notifications for the terminal bell, finished transfers, disconnects, and commands of 10 s or more finishing in background tabs (when the shell emits OSC 133 marks).
+- Optional, signed in-app updates (see [Security model](#security-model)).
+- Screenshot protection: hides window contents from screen capture on Windows and macOS.
+
+</details>
+
+## How it compares
+
+| | XAXA Terminal | MobaXterm | Termius | Tabby | PuTTY + WinSCP |
+| --- | :---: | :---: | :---: | :---: | :---: |
+| Open source | MIT | No (freeware EULA) | — | MIT | MIT + GPLv3 |
+| Windows / Linux / macOS | ✅ / ✅ / ✅ | Windows | ✅ / ✅ / ✅ | ✅ / ✅ / ✅ | Windows ¹ |
+| SFTP file browser | ✅ | ✅ | ✅ | — | ✅ (WinSCP) |
+| FTP / FTPS | ✅ / ✅ | ✅ / — | — | — | ✅ / ✅ (WinSCP) |
+| Telnet / serial | ✅ / ✅ | ✅ / ✅ | ✅ / ✅ | ✅ / ✅ | ✅ / ✅ (PuTTY) |
+| Local shell tabs | ✅ | ✅ | ✅ | ✅ | — |
+| Credential storage | Master-password vault | Master password | Encrypted vault | Encrypted container | Master password (WinSCP) |
+| Cloud sync | None, by design | — | Paid plans | — | — |
+| RDP / VNC | ❌ | ✅ | — | — | — |
+| Runtime | Tauri (system WebView) | — | — | Electron | — |
+
+— means the vendor's official pages do not state it (checked December 2026). ¹ PuTTY also runs on Unix; WinSCP is Windows-only.
+If you need RDP or VNC, MobaXterm still covers that; XAXA focuses on SSH, file transfer and terminals.
+
+## Install
+
+Pre-built packages for every release are on the [Releases](https://github.com/kilicberkay/XAXA-Terminal/releases) page.
+
+| Platform | Package | How to install |
+| --- | --- | --- |
+| Windows (x64) | `XAXA.Terminal_<version>_x64-setup.exe` | Run the installer (per-user, no administrator rights). |
+| macOS 10.15+ (Apple Silicon / Intel) | `XAXA.Terminal_<version>_aarch64.dmg` / `_x64.dmg` | Open the disk image and drag **XAXA Terminal** to **Applications**. |
+| Debian / Ubuntu | `XAXA.Terminal_<version>_amd64.deb` | `sudo apt install ./XAXA.Terminal_<version>_amd64.deb` |
+| Fedora / openSUSE | `XAXA.Terminal-<version>-1.x86_64.rpm` | `sudo dnf install ./XAXA.Terminal-<version>-1.x86_64.rpm` or `sudo zypper install ./…rpm` |
+| Any Linux (x86_64) | `XAXA.Terminal_<version>_amd64.AppImage` | `chmod +x XAXA.Terminal_*.AppImage && ./XAXA.Terminal_*.AppImage` |
+| Arch Linux | `PKGBUILD` (+ `SRCINFO`) attached to each stable release | Download `PKGBUILD` into an empty directory and run `makepkg -si`. |
+
+> [!IMPORTANT]
+> Packages are not OS code-signed yet (no Authenticode, no Apple notarization). Windows SmartScreen may warn on first run: choose **More info → Run anyway**. On macOS, if Gatekeeper blocks the app, run:
+> ```sh
+> xattr -dr com.apple.quarantine "/Applications/XAXA Terminal.app"
+> ```
+> Every release ships `SHA256SUMS.txt` and a GitHub build provenance attestation, so you can verify downloads.
+
+> [!NOTE]
+> In-app updates work for the Windows installer, macOS and the AppImage, and are verified with the project's minisign key. Installs from `.deb`, `.rpm` or the `PKGBUILD` do not self-update; install the newer package instead.
+
+## Security model
+
+XAXA Terminal keeps credentials and infrastructure metadata on your machine. Details and reporting: [SECURITY.md](SECURITY.md).
 
 | Aspect | Implementation |
 | --- | --- |
-| **Cloud & Accounts** | None — 100% local-only, no accounts, no cloud sync, no backend server. |
-| **Telemetry** | None — zero analytics or crash reporting. |
-| **Vault Encryption** | Argon2id (`64 MiB`, `t=3`, `p=1`) key derivation + XChaCha20-Poly1305 AEAD with random salt, per-write 24-byte nonce, and header AAD. |
-| **Memory Hygiene** | Master password is never written to disk; keys and decrypted vault contents are zeroized and cleared from memory when locked. |
-| **Private Keys** | Key files are never copied into the vault; only their file path is stored. |
-| **Remember on this device (opt-in)** | Off by default. When enabled, the derived vault key (never the master password) is stored in the OS keychain (macOS Keychain, Windows Credential Manager, Linux Secret Service) so the vault opens without a password at startup. Anyone with access to your signed-in OS account can then open the vault. Changing the password updates the stored key; resetting the vault removes it. |
-| **Signed Updates** | Optional update checks (`github.com` / `objects.githubusercontent.com`) are opt-in and can be disabled in **Settings → Updates**. Packages are verified against the embedded minisign public key before installation. |
+| Accounts, cloud, telemetry | None. No backend server, no analytics, no crash reporting. |
+| Vault encryption | Argon2id (64 MiB, t=3, p=1) key derivation + XChaCha20-Poly1305 AEAD with a random salt, a fresh 24-byte nonce per write and header AAD. |
+| Memory hygiene | The master password is never written to disk; keys and decrypted vault contents are zeroized when the vault locks. |
+| Private keys | Never copied into the vault; only the file path is stored. |
+| Remember on this device | Off by default. When enabled, the derived vault key (never the password) is stored in the OS keychain so the vault opens at startup; anyone signed in to your OS account can then open it. |
+| Updates | Update checks against GitHub Releases are opt-in (**Settings → Updates**); packages are verified against the embedded minisign public key before installation. |
+| Local diagnostics | Windows only: the first two minutes of startup are logged to `%LOCALAPPDATA%\com.xaxa.terminal\logs\startup.log`. It never leaves your machine. |
 
-**Vault file location (`vault.xaxa`):**
+<details>
+<summary><b>Where data is stored</b></summary>
+
+The vault file `vault.xaxa` lives in:
+
 - **Linux:** `~/.config/com.xaxa.terminal/`
 - **Windows:** `%APPDATA%\com.xaxa.terminal\`
 - **macOS:** `~/Library/Application Support/com.xaxa.terminal/`
 
-> **Note:** Non-sensitive UI preferences (theme, font size, language, recent sessions) are stored in webview `localStorage`. A forgotten master password cannot be recovered — use **Settings → Security → Export** to keep encrypted backups. See [SECURITY.md](SECURITY.md) to report security issues.
+You can move it to a folder of your choice (for example a synced directory you control). Non-sensitive UI preferences (theme, font size, language, recent sessions and open tabs for restore — profile IDs, local shells and serial / Telnet targets, never passwords) are stored in the WebView's `localStorage`.
 
----
+</details>
 
-## Installation
+> [!WARNING]
+> A forgotten master password cannot be recovered. Keep encrypted backups with **Settings → Security → Export**.
 
-Pre-built binaries are available on the [Releases](https://github.com/kilicberkay/xaxa-terminal/releases) page.
+## Keyboard shortcuts
 
-> Release packages are not OS code-signed (no Authenticode signing or Apple notarization yet; this needs paid certificates), so your OS may show a first-run warning. In-app updates are independently signed with the project's minisign updater key.
+| Shortcut | Action |
+| --- | --- |
+| `Ctrl+K` (outside the terminal) / `Ctrl+Shift+P` | Command palette |
+| `Ctrl+Shift+T` | New local terminal |
+| `Ctrl+Shift+W` | Close the focused pane (the tab when it is the last pane) |
+| `Ctrl+Tab` / `Ctrl+Shift+Tab` | Next / previous tab |
+| `Ctrl+1` – `Ctrl+9` | Go to tab 1–9 (outside the terminal) |
+| `Ctrl+Alt+1` – `Ctrl+Alt+9` | Go to tab 1–9 (also inside the terminal) |
+| `Ctrl+Shift+D` | Split the active pane |
+| `Ctrl+Shift+Z` | Zoom / restore the focused pane |
+| `Ctrl+Alt+Arrow` | Move focus between panes |
+| `Ctrl+Shift+C` / `Ctrl+Shift+V` | Copy / paste in the terminal |
+| `Ctrl+Shift+F` | Search in the terminal |
+| `Ctrl+B` | Toggle the sidebar (outside the terminal) |
+| `Ctrl+Shift+B` | Toggle the SFTP side panel on SSH tabs; the sidebar on other tabs |
+| `Ctrl+=` / `Ctrl+-` / `Ctrl+0` | Bigger / smaller / reset terminal font |
+| `Ctrl+,` | Settings |
+| `Ctrl+Shift+L` | Lock the vault |
 
-### Windows
-Download and run `XAXA.Terminal_<version>_x64-setup.exe` (per-user install, no administrator rights required).  
-If SmartScreen displays a warning, click **More info** → **Run anyway**.
+<details>
+<summary>More shortcuts and macOS notes</summary>
 
-### Debian / Ubuntu
-```sh
-sudo apt install ./XAXA.Terminal_<version>_amd64.deb
-```
+| Shortcut | Action |
+| --- | --- |
+| `Ctrl+Click` | Open a link in the terminal |
+| `Ctrl+S` / `Ctrl+F` | Save / find in the built-in editor |
+| `Ctrl+F` or `/` · `F2` · `F5` | Filter · rename · refresh in the file manager |
 
-### Fedora / openSUSE
-```sh
-sudo dnf install ./XAXA.Terminal-<version>-1.x86_64.rpm      # Fedora
-sudo zypper install ./XAXA.Terminal-<version>-1.x86_64.rpm   # openSUSE
-```
+App shortcuts can be reassigned in **Settings → Shortcuts**. On macOS, use `Cmd` instead of `Ctrl` (pane focus and `Ctrl+Alt+1` – `Ctrl+Alt+9` keep `Ctrl+Alt`); `Cmd+B`, `Cmd+K` and `Cmd+1` – `Cmd+9` work inside the terminal too.
 
-### Linux AppImage
-```sh
-chmod +x XAXA.Terminal_<version>_amd64.AppImage
-./XAXA.Terminal_<version>_amd64.AppImage
-```
+</details>
 
-### Arch Linux
-Each release includes a `PKGBUILD` and `SRCINFO` (the `.SRCINFO` file, uploaded without the leading dot) for `xaxa-terminal-bin`. Pre-releases do not get a `PKGBUILD`. Download `PKGBUILD` into an empty directory and build:
-```sh
-makepkg -si
-```
+## Build from source
 
-### macOS
-Download `aarch64.dmg` (Apple Silicon) or `x64.dmg` (Intel) and drag **XAXA Terminal** to **Applications**.  
-Because the app is not notarized by Apple, clear the quarantine attribute if Gatekeeper blocks it:
-```sh
-xattr -dr com.apple.quarantine "/Applications/XAXA Terminal.app"
-```
+**Prerequisites:** [Node.js](https://nodejs.org/) LTS, [Rust](https://rustup.rs/) (stable) and the Tauri 2 system dependencies:
 
----
+<details>
+<summary>Linux, Windows and macOS dependencies</summary>
 
-## Build from Source
-
-**Prerequisites:** [Node.js](https://nodejs.org/) LTS, [Rust](https://rustup.rs/) (stable), and platform-specific Tauri 2 dependencies:
-
-- **Debian / Ubuntu:**
+- **Debian / Ubuntu**
   ```sh
   sudo apt install build-essential pkg-config libwebkit2gtk-4.1-dev libssl-dev libxdo-dev libayatana-appindicator3-dev librsvg2-dev patchelf
   ```
-- **Fedora:**
+- **Fedora**
   ```sh
   sudo dnf install webkit2gtk4.1-devel openssl-devel libxdo-devel libappindicator-gtk3-devel librsvg2-devel patchelf
   sudo dnf group install "c-development"
   ```
-- **Arch Linux:**
+- **Arch Linux**
   ```sh
   sudo pacman -S --needed base-devel webkit2gtk-4.1 openssl xdotool libappindicator-gtk3 librsvg patchelf
   ```
 - **Windows:** Microsoft C++ Build Tools (*Desktop development with C++*) and WebView2.
 - **macOS:** Xcode Command Line Tools (`xcode-select --install`).
 
-**Build & Run:**
+</details>
+
 ```sh
 npm ci
-npm run tauri dev     # Run in development mode with HMR
-npm run tauri build   # Build production bundles in src-tauri/target/release/bundle/
+npm run tauri dev     # development build with hot reload
+npm run tauri build   # release bundles in src-tauri/target/release/bundle/
 ```
 
-**Run Tests & Checks:**
-```sh
-npm run check         # Svelte & TypeScript diagnostics
-npm test              # Frontend unit & component tests (Vitest)
-cd src-tauri && cargo clippy --all-targets && cargo test --lib
-```
+Checks and tests are described in [CONTRIBUTING.md](CONTRIBUTING.md).
 
----
+## Contributing
 
-## Keyboard Shortcuts
-
-| Shortcut | Action |
-| --- | --- |
-| `Ctrl+Shift+T` | Open a new local terminal |
-| `Ctrl+Shift+W` | Close the focused pane (closes the tab when it is the last pane) |
-| `Ctrl+Tab` / `Ctrl+Shift+Tab` | Next / previous tab |
-| `Ctrl+1` – `Ctrl+9` | Switch to tab 1–9 (outside the terminal) |
-| `Ctrl+Alt+1` – `Ctrl+Alt+9` | Switch to tab 1–9 (also inside the terminal) |
-| `Ctrl+Shift+D` | Split active terminal pane |
-| `Ctrl+Shift+Z` | Zoom / restore the focused pane (in terminal) |
-| `Ctrl+Alt+Arrow` | Move focus between split panes |
-| `Ctrl+Shift+C` / `Ctrl+Shift+V` | Copy / paste in terminal |
-| `Ctrl+B` | Toggle sidebar (outside the terminal) |
-| `Ctrl+Shift+B` | Toggle the SFTP side panel on SSH tabs; sidebar on other tabs |
-| `Ctrl+K` (outside terminal) / `Ctrl+Shift+P` | Command palette |
-| `Ctrl+,` | Open settings |
-| `Ctrl+=` / `Ctrl+-` / `Ctrl+0` | Increase / decrease / reset terminal font size |
-| `Ctrl+Shift+F` | Search in terminal |
-| `Ctrl+Click` | Open link in terminal |
-| `Ctrl+S` / `Ctrl+F` | Save / find in built-in file editor |
-| `Ctrl+F` or `/` / `F2` / `F5` | Filter / rename / refresh in file manager |
-| `Ctrl+Shift+L` | Lock vault immediately |
-
-App shortcuts can be reassigned in Settings → Shortcuts.
-
-On macOS, use `Cmd` instead of `Ctrl` (pane focus and `Ctrl+Alt+1` – `Ctrl+Alt+9` keep `Ctrl+Alt`); `Cmd+B`, `Cmd+K` and `Cmd+1` – `Cmd+9` work inside the terminal too.
-
----
+Bug reports, translations and pull requests are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) and the [Code of Conduct](CODE_OF_CONDUCT.md) first, and report vulnerabilities privately as described in [SECURITY.md](SECURITY.md). Release notes are in [CHANGELOG.md](CHANGELOG.md).
 
 ## License
 
