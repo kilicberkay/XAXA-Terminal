@@ -17,6 +17,7 @@
   import { app, COLOR_CLASS, dropLockedEditor, keepEditorForm, loadProfiles, openProfile } from "../lib/app.svelte";
   import { parsePort } from "./fm/util";
   import { isRtl, t } from "../lib/i18n.svelte";
+  import { onWindows } from "../lib/settings.svelte";
   import { errorText, toast } from "../lib/toast.svelte";
   import GroupPicker from "./GroupPicker.svelte";
   import Icon from "./Icon.svelte";
@@ -90,10 +91,13 @@
     favorite: src?.favorite ?? false,
     startupCommand: src?.startupCommand ?? "",
     forwardAgent: src?.forwardAgent ?? false,
+    forwardX11: src?.forwardX11 ?? false,
+    forwardX11Trusted: src?.forwardX11Trusted ?? false,
     // type="number" binding yields number | null; keeping it as text would crash .trim()
     keepaliveSecs: (src?.keepaliveSecs ?? null) as number | null,
     compression: src?.compression ?? false,
     ftpActive: src?.ftpActive ?? false,
+    autoLog: src?.autoLog ?? false,
     tunnels: (src?.tunnels ?? []).map(
       (x): TunnelRow => ({
         kind: x.kind,
@@ -123,9 +127,11 @@
           f.startupCommand ||
           f.tunnels.length ||
           f.forwardAgent ||
+          f.forwardX11 ||
           f.keepaliveSecs != null ||
           f.compression ||
           f.ftpActive ||
+          f.autoLog ||
           f.proxyKind
         ),
     ),
@@ -417,9 +423,12 @@
         favorite: f.favorite,
         startupCommand: isSsh ? f.startupCommand.trim() || null : null,
         forwardAgent: isSsh ? f.forwardAgent : false,
+        forwardX11: isSsh ? f.forwardX11 : false,
+        forwardX11Trusted: isSsh && f.forwardX11 ? f.forwardX11Trusted : false,
         keepaliveSecs: isSsh ? f.keepaliveSecs : null,
         compression: isSsh ? f.compression : false,
         ftpActive: isFtp && f.ftpActive,
+        autoLog: !isFtp && f.autoLog,
         tunnels: isSsh
           ? f.tunnels.map((r) => ({
               kind: r.kind,
@@ -882,6 +891,15 @@
           <input type="checkbox" bind:checked={f.favorite} />
           {t("profile.favorite")}
         </label>
+        {#if !isFtp}
+          <div>
+            <label class="check">
+              <input type="checkbox" bind:checked={f.autoLog} aria-describedby="pf-auto-log-help" />
+              {t("profile.autoLog")}
+            </label>
+            <p id="pf-auto-log-help" class="help">{t("profile.autoLogHelp")}</p>
+          </div>
+        {/if}
         {#if isSsh}
           <div class="space-y-2">
             <label class="label" for="pf-proxy-kind">{t("profile.proxy")}</label>
@@ -972,6 +990,30 @@
               <input type="checkbox" bind:checked={f.compression} />
               {t("profile.compression")}
             </label>
+            <fieldset class="col-span-2 min-w-0">
+              <legend class="sr-only">{t("profile.forwardX11")}</legend>
+              <label class="check">
+                <input
+                  type="checkbox"
+                  bind:checked={f.forwardX11}
+                  onchange={() => {
+                    if (f.forwardX11 && onWindows()) f.forwardX11Trusted = true;
+                  }}
+                  aria-describedby="pf-x11-help"
+                />
+                {t("profile.forwardX11")}
+              </label>
+              <p id="pf-x11-help" class="help ms-5">{t("profile.forwardX11Help")}</p>
+              {#if f.forwardX11}
+                <label class="check mt-1 ms-5">
+                  <input type="checkbox" bind:checked={f.forwardX11Trusted} aria-describedby="pf-x11-trusted-help" />
+                  {t("profile.forwardX11Trusted")}
+                </label>
+                <p id="pf-x11-trusted-help" class="help ms-5">
+                  {t(onWindows() ? "profile.forwardX11TrustedHelpWin" : "profile.forwardX11TrustedHelp")}
+                </p>
+              {/if}
+            </fieldset>
           </div>
           <div>
             <label class="label" for="pf-keepalive">{t("profile.keepaliveSecs")}</label>

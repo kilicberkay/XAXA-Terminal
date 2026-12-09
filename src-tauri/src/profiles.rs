@@ -77,6 +77,12 @@ pub struct ProfileInput {
     /// SSH Agent Forwarding (-A): lets the remote server use the local SSH agent (off by default)
     #[serde(default)]
     pub forward_agent: bool,
+    /// X11 forwarding (-X): remote X11 apps open windows on the local X server (off by default)
+    #[serde(default)]
+    pub forward_x11: bool,
+    /// Trusted X11 forwarding (-Y): remote X11 apps get full access to the local display (off by default)
+    #[serde(default)]
+    pub forward_x11_trusted: bool,
     /// SSH keepalive interval (seconds): None = 30s default, Some(0) = off, Some(5..=3600)
     #[serde(default)]
     pub keepalive_secs: Option<u16>,
@@ -95,6 +101,9 @@ pub struct ProfileInput {
     /// FTP: start in active mode (PORT). Off: passive, switching to active only if the data connection fails.
     #[serde(default)]
     pub ftp_active: bool,
+    /// Record every terminal session of this profile to the log folder (SSH, Telnet; off by default)
+    #[serde(default)]
+    pub auto_log: bool,
 }
 
 #[derive(Serialize)]
@@ -560,12 +569,15 @@ mod tests {
             startup_command: None,
             tunnels: Vec::new(),
             forward_agent: false,
+            forward_x11: false,
+            forward_x11_trusted: false,
             keepalive_secs: None,
             protocol: Protocol::Ssh,
             cert_path: None,
             proxy: None,
             compression: false,
             ftp_active: false,
+            auto_log: false,
         }
     }
 
@@ -736,11 +748,14 @@ mod tests {
         let keys: Vec<_> = v.as_object().unwrap().keys().cloned().collect();
         let mut want = [
             "auth",
+            "autoLog",
             "certPath",
             "color",
             "compression",
             "favorite",
             "forwardAgent",
+            "forwardX11",
+            "forwardX11Trusted",
             "ftpActive",
             "group",
             "hasSecret",
@@ -774,15 +789,23 @@ mod tests {
             (AuthMethod::Key, 2222, Some("/home/u/.ssh/id"))
         );
         assert_eq!(p.jump_profile_id, None);
-        assert!(!p.ftp_active);
+        // Old vaults without the X11 fields: forwarding stays off
+        assert!(!p.forward_x11 && !p.forward_x11_trusted);
+        // Vaults and backups written before autoLog existed load with it off.
+        assert!(!p.ftp_active && !p.auto_log);
 
         let mut extra = base.clone();
         extra["hasSecret"] = true.into();
         extra["jumpProfileId"] = "j".into();
         extra["ftpActive"] = true.into();
+        extra["forwardX11"] = true.into();
+        extra["forwardX11Trusted"] = true.into();
+        extra["autoLog"] = true.into();
         let p: ProfileInput = serde_json::from_value(extra).unwrap();
         assert_eq!(p.jump_profile_id.as_deref(), Some("j"));
-        assert!(p.ftp_active);
+        assert!(p.ftp_active && p.auto_log);
+        assert!(p.forward_x11 && p.forward_x11_trusted);
+        assert_eq!(serde_json::to_value(&p).unwrap()["autoLog"], true);
 
         let mut old = base.clone();
         old.as_object_mut().unwrap().remove("jumpProfileId");

@@ -116,5 +116,12 @@
   "profile.totpCleared": "TOTP secret deleted",
   "profile.totpRemaining": "{seconds} s left",
   "profile.copyTotp": "Copy code",
-  "profile.totpCopied": "Code copied"
+  "profile.totpCopied": "Code copied",
+  "profile.forwardX11": "Forward X11 (-X)",
+  "profile.forwardX11Trusted": "Trusted X11 forwarding (-Y)",
+  "profile.forwardX11TrustedHelp": "Trusted mode gives remote X11 apps full access to your display, including other windows and keyboard input. Use it only with servers you trust.",
+  "profile.forwardX11Help": "X server needed; on Windows default 127.0.0.1:0.0, see Settings.",
+  "profile.forwardX11TrustedHelpWin": "Most Windows X servers only work in trusted mode. Remote X apps can see other X windows and the shared clipboard.",
+  "profile.autoLog": "Log sessions automatically",
+  "profile.autoLogHelp": "Every connection of this session is recorded to a new file in the log folder (Settings › Terminal). Logs may contain sensitive output and are stored unencrypted."
 }

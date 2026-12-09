@@ -116,5 +116,12 @@
   "profile.totpCleared": "Secret TOTP supprimé",
   "profile.totpRemaining": "encore {seconds} s",
   "profile.copyTotp": "Copier le code",
-  "profile.totpCopied": "Code copié"
+  "profile.totpCopied": "Code copié",
+  "profile.forwardX11": "Rediriger X11 (-X)",
+  "profile.forwardX11Trusted": "Redirection X11 de confiance (-Y)",
+  "profile.forwardX11TrustedHelp": "Le mode de confiance donne aux applications X11 distantes un accès complet à votre affichage, y compris aux autres fenêtres et à la saisie clavier. Ne l'utilisez qu'avec des serveurs de confiance.",
+  "profile.forwardX11Help": "Serveur X requis ; sous Windows, valeur par défaut 127.0.0.1:0.0, voir les Paramètres.",
+  "profile.forwardX11TrustedHelpWin": "La plupart des serveurs X sous Windows ne fonctionnent qu'en mode de confiance. Les applications X distantes peuvent voir les autres fenêtres X et le presse-papiers partagé.",
+  "profile.autoLog": "Journaliser les sessions automatiquement",
+  "profile.autoLogHelp": "Chaque connexion de cette session est enregistrée dans un nouveau fichier du dossier des journaux (Paramètres › Terminal). Les journaux peuvent contenir des sorties sensibles et sont stockés sans chiffrement."
 }

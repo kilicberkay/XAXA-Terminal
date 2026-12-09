@@ -30,6 +30,11 @@ pub struct SshConfigHost {
     pub proxy_jump: Option<String>,
     /// LocalForward / RemoteForward / DynamicForward lines as saved profile tunnels.
     pub tunnels: Vec<ForwardSpec>,
+    /// `ForwardX11 yes`; trusted (`ForwardX11Trusted yes`) only together with it
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub forward_x11: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub forward_x11_trusted: bool,
     /// Settings not imported, one reason per line: [`SKIP_PROXY_COMMAND`], [`SKIP_FORWARD_UNSUPPORTED`]
     /// or [`SKIP_FORWARD_INVALID`]; the UI translates them.
     pub skipped: Vec<&'static str>,
@@ -247,12 +252,13 @@ impl Parser<'_> {
 
     /// Like OpenSSH: the first value found in matching blocks, in file order, wins.
     fn resolve(&self, alias: &str) -> Option<SshConfigHost> {
-        let opts = || {
-            self.blocks
-                .iter()
-                .filter(|b| b.conds.iter().all(|c| host_matches(c, alias)))
-                .flat_map(|b| &b.opts)
-        };
+        // Matched once per alias: every option lookup below walks these blocks again.
+        let matching: Vec<&Block> = self
+            .blocks
+            .iter()
+            .filter(|b| b.conds.iter().all(|c| host_matches(c, alias)))
+            .collect();
+        let opts = || matching.iter().flat_map(|b| &b.opts);
         let get = |key: &str| opts().find(|(k, _)| k == key).map(|(_, v)| v[0].clone());
         // %% is split off first: "%%h" stays a literal "%h".
         let host = get("hostname").map_or_else(
@@ -324,6 +330,12 @@ impl Parser<'_> {
                 }
             }
         }
+        // OpenSSH accepts `true` as a synonym of `yes`.
+        let yes = |key: &str| {
+            get(key)
+                .is_some_and(|v| v.eq_ignore_ascii_case("yes") || v.eq_ignore_ascii_case("true"))
+        };
+        let forward_x11 = yes("forwardx11");
         Some(SshConfigHost {
             alias: alias.to_string(),
             host,
@@ -332,6 +344,8 @@ impl Parser<'_> {
             key_path,
             proxy_jump,
             tunnels,
+            forward_x11,
+            forward_x11_trusted: forward_x11 && yes("forwardx11trusted"),
             skipped,
         })
     }
@@ -992,8 +1006,8 @@ Host *
     #[test]
     fn large_config() {
         let mut text = String::from("Host *\n  User deploy\n");
-        // shortcut: resolution grows quadratically with aliases × blocks; 4000 aliases take ~10 s in a debug build.
-        // A realistic upper bound (1000 aliases) is measured here; pre-match blocks if larger files are needed.
+        // shortcut: resolution grows quadratically with aliases × blocks; 2000 aliases (MAX_ALIASES) take ~2 s in a
+        // debug build. A realistic upper bound (1000 aliases) is measured here; index blocks if larger files are needed.
         for i in 0..500 {
             text.push_str(&format!(
                 "Host h{i} alias{i}\n  HostName h{i}.example.com\n  Port {}\n",
@@ -1032,6 +1046,8 @@ Host *
                 dest_host: None,
                 dest_port: None,
             }],
+            forward_x11: true,
+            forward_x11_trusted: true,
             skipped: vec![SKIP_PROXY_COMMAND],
         };
         let v = serde_json::to_value(h).unwrap();
@@ -1039,6 +1055,7 @@ Host *
             v,
             serde_json::json!({"alias": "a", "host": "h", "port": 22, "username": null, "keyPath": "k", "proxyJump": "b",
                 "tunnels": [{"kind": "dynamic", "bindHost": "127.0.0.1", "bindPort": 1080, "destHost": null, "destPort": null}],
+                "forwardX11": true, "forwardX11Trusted": true,
                 "skipped": ["proxyCommand"]})
         );
         crate::types::api_ts::assert_matches("SshConfigHost", &v);
@@ -1051,6 +1068,26 @@ Host *
                 SKIP_FORWARD_INVALID
             ]
         );
+    }
+
+    #[test]
+    fn maps_forward_x11() {
+        let text = "Host x\n  ForwardX11 yes\nHost y\n  ForwardX11 yes\n  ForwardX11Trusted yes\n\
+            Host t\n  ForwardX11Trusted yes\nHost n\n  ForwardX11 no\nHost n m\n  ForwardX11 yes\n\
+            Host z\n  ForwardX11 TRUE\n  ForwardX11Trusted true\n";
+        let list = parse_config(text, Path::new("/home/u"), None);
+        let x11 = |a: &str| {
+            let h = by_alias(&list, a);
+            (h.forward_x11, h.forward_x11_trusted)
+        };
+        assert_eq!(x11("x"), (true, false));
+        assert_eq!(x11("y"), (true, true));
+        // Trusted alone does not turn forwarding on.
+        assert_eq!(x11("t"), (false, false));
+        // First value wins, as in OpenSSH.
+        assert_eq!(x11("n"), (false, false));
+        assert_eq!(x11("m"), (true, false));
+        assert_eq!(x11("z"), (true, true));
     }
 
     const FORWARD_FIXTURE: &str = r#"

@@ -436,10 +436,12 @@ fn merge(d: &mut Payload, incoming: &Payload, sanitize_untrusted: bool) -> usize
         }
         let mut p = p.clone();
         if sanitize_untrusted {
-            // In imported profiles, the auto-run command, tunnels and agent forwarding are cleared for safety.
+            // In imported profiles, the auto-run command, tunnels, agent forwarding and trusted X11 forwarding
+            // (full access to the local display) are cleared for safety.
             p.startup_command = None;
             p.tunnels.clear();
             p.forward_agent = false;
+            p.forward_x11_trusted = false;
         }
         if profiles::validate(&mut p).is_err() || !seen.insert(p.id.clone()) {
             continue;
@@ -1435,12 +1437,15 @@ mod tests {
             startup_command: None,
             tunnels: Vec::new(),
             forward_agent: false,
+            forward_x11: false,
+            forward_x11_trusted: false,
             keepalive_secs: None,
             protocol: crate::profiles::Protocol::Ssh,
             cert_path: None,
             proxy: None,
             compression: false,
             ftp_active: false,
+            auto_log: false,
         }
     }
 
@@ -1524,7 +1529,8 @@ mod tests {
         );
         assert!(!v.backup_path().exists());
 
-        let p = profile("A");
+        let mut p = profile("A");
+        p.auto_log = true;
         v.update(|d| {
             d.secrets.insert(p.id.clone(), Secret("secret".into()));
             d.profiles.push(p.clone());
@@ -1567,6 +1573,7 @@ mod tests {
         assert_eq!(fresh.fails, 0);
         let d = fresh.data().unwrap();
         assert_eq!(d.profiles[0].id, p.id);
+        assert!(d.profiles[0].auto_log);
         assert_eq!(d.secrets[&p.id].0, "secret");
     }
 
@@ -1649,6 +1656,21 @@ mod tests {
     }
 
     #[test]
+    fn merge_keeps_x11_but_drops_trusted_x11_from_untrusted_files() {
+        let mut p = profile("X");
+        p.forward_x11 = true;
+        p.forward_x11_trusted = true;
+        let mut incoming = Payload::empty();
+        incoming.profiles.push(p.clone());
+        let mut own = Payload::empty();
+        merge(&mut own, &incoming, false);
+        assert!(own.profiles[0].forward_x11 && own.profiles[0].forward_x11_trusted);
+        let mut d = Payload::empty();
+        merge(&mut d, &incoming, true);
+        assert!(d.profiles[0].forward_x11 && !d.profiles[0].forward_x11_trusted);
+    }
+
+    #[test]
     fn merge_carries_totp_only_for_added_profiles() {
         let existing = profile("Existing");
         let added = profile("New");
@@ -1726,6 +1748,7 @@ mod tests {
         let shared = profile("Shared");
         let mut jumper = profile("Jumper");
         jumper.jump_profile_id = Some(uuid::Uuid::new_v4().to_string()); // unresolvable jump
+        jumper.auto_log = true;
         let mut via_shared = profile("Via shared");
         via_shared.jump_profile_id = Some(shared.id.clone());
         a.update(|d| {
@@ -1771,6 +1794,7 @@ mod tests {
         assert!(!d.secrets.contains_key(&shared.id)); // an existing profile's password is not taken
         assert_eq!(d.secrets[&jumper.id].0, "j-secret");
         assert_eq!(find(&jumper.id).jump_profile_id, None);
+        assert!(find(&jumper.id).auto_log && !find(&via_shared.id).auto_log);
         assert_eq!(
             find(&via_shared.id).jump_profile_id.as_deref(),
             Some(shared.id.as_str())

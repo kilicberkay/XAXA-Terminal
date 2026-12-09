@@ -52,6 +52,10 @@ export interface Profile {
   tunnels?: ForwardSpec[];
   /** SSH Agent Forwarding (-A): use the local SSH agent on the remote server */
   forwardAgent?: boolean;
+  /** X11 forwarding (-X) */
+  forwardX11?: boolean;
+  /** Trusted X11 forwarding (-Y): remote apps get full access to the local display */
+  forwardX11Trusted?: boolean;
   /** SSH keepalive interval (seconds): null/undefined = 30s default, 0 = off, 5–3600 */
   keepaliveSecs?: number | null;
   /** Connection protocol (default: ssh) */
@@ -64,12 +68,26 @@ export interface Profile {
   compression?: boolean;
   /** FTP: always active mode (otherwise the faster of passive and active is picked after connecting) */
   ftpActive?: boolean;
+  /** SSH/Telnet: record every terminal session to the log folder (Settings) */
+  autoLog?: boolean;
   /** Whether a password/passphrase is saved in the vault (the value itself never reaches the frontend) */
   hasSecret: boolean;
   /** Whether a TOTP (2FA) secret is saved in the vault */
   hasTotp?: boolean;
   /** Whether a proxy password is saved in the vault (dropped when the proxy host, port or username changes) */
   hasProxySecret?: boolean;
+}
+
+/** "Log sessions automatically": the backend creates the file before the shell's first output */
+export interface AutoLog {
+  /** Profile name (sanitized into the file name by the backend) */
+  name: string;
+  /** Log folder; empty = the app data folder's logs/sessions */
+  dir: string;
+  plain: boolean;
+  timestamps: boolean;
+  /** Local time offset from UTC in minutes (east positive) */
+  utcOffsetMin: number;
 }
 
 /** A new profile is created if id is empty */
@@ -93,6 +111,12 @@ export interface ConnectRequest {
   jumpSecrets?: Record<string, string>;
   /** SSH Agent Forwarding (-A) */
   forwardAgent?: boolean;
+  /** X11 forwarding (-X) */
+  forwardX11?: boolean;
+  /** Trusted X11 forwarding (-Y) */
+  forwardX11Trusted?: boolean;
+  /** X server address from the settings (used when DISPLAY is not set) */
+  x11Display?: string;
   /** SSH keepalive interval (seconds) */
   keepaliveSecs?: number | null;
   /** SSH certificate path (-cert.pub) */
@@ -132,7 +156,8 @@ export interface HostKeyInfo {
 }
 
 export type ConnectResult =
-  | { status: "connected"; connId: string }
+  /** warnings: X11 problems found while connecting (error keys), omitted when empty */
+  | { status: "connected"; connId: string; warnings?: string[] }
   | ({ status: "hostKeyUnknown" } & HostKeyInfo)
   | ({ status: "hostKeyChanged"; previousFingerprint: string } & HostKeyInfo)
   /** jumpId: profile id of the jump host that asks (hop "jump") */
@@ -252,6 +277,13 @@ export const onTermExit = (cb: (e: TermExitEvent) => void): Promise<UnlistenFn> 
   listen<TermExitEvent>("term-exit", (e) => cb(e.payload));
 export const onSshClosed = (cb: (e: SshClosedEvent) => void): Promise<UnlistenFn> =>
   listen<SshClosedEvent>("ssh-closed", (e) => cb(e.payload));
+export interface SshWarningEvent {
+  connId: string;
+  /** Error key (translated with errorText) */
+  message: string;
+}
+export const onSshWarning = (cb: (e: SshWarningEvent) => void): Promise<UnlistenFn> =>
+  listen<SshWarningEvent>("ssh-warning", (e) => cb(e.payload));
 export const onFtpClosed = (cb: (e: FtpClosedEvent) => void): Promise<UnlistenFn> =>
   listen<FtpClosedEvent>("ftp-closed", (e) => cb(e.payload));
 export const onTransferProgress = (cb: (e: TransferProgressEvent) => void): Promise<UnlistenFn> =>
@@ -292,6 +324,10 @@ export interface SshConfigHost {
   proxyJump: string | null;
   /** LocalForward / RemoteForward / DynamicForward lines as saved tunnels */
   tunnels: ForwardSpec[];
+  /** ForwardX11 yes (only present when true) */
+  forwardX11?: boolean;
+  /** ForwardX11Trusted yes (only present when true) */
+  forwardX11Trusted?: boolean;
   /** Settings not imported, one reason per line */
   skipped: SshConfigSkip[];
 }
@@ -316,6 +352,10 @@ export interface ImportedHost {
   passwordLocked?: boolean;
   /** FileZilla: the site uses active FTP mode */
   ftpActive?: boolean;
+  /** PuTTY X11Forward (never trusted) */
+  forwardX11?: boolean;
+  /** ssh config ForwardX11Trusted */
+  forwardX11Trusted?: boolean;
 }
 
 /** Importer result: one reason per skipped session ("RDP", "VNC"…, or "invalidHost" / "unsupported") */
@@ -445,8 +485,8 @@ export const api = {
   localShells: () => invoke<ShellInfo[]>("local_shells"),
   localOpen: (shell: string | null, cwd: string | null, cols: number, rows: number, onOutput: TermOutput) =>
     invoke<string>("local_open", { shell, cwd, cols, rows, onData: outputChannel(onOutput) }),
-  sshOpenShell: (connId: string, cols: number, rows: number, onOutput: TermOutput) =>
-    invoke<string>("ssh_open_shell", { connId, cols, rows, onData: outputChannel(onOutput) }),
+  sshOpenShell: (connId: string, cols: number, rows: number, onOutput: TermOutput, log?: AutoLog) =>
+    invoke<string>("ssh_open_shell", { connId, cols, rows, onData: outputChannel(onOutput), log }),
   termWrite: (termId: string, data: string) => invoke<void>("term_write", { termId, data }),
   termWriteRaw: (termId: string, data: number[]) => invoke<void>("term_write_raw", { termId, data }),
   /** Flow control: bytes processed by xterm (the local terminal pauses reading at 4 MiB of unacknowledged data) */
@@ -475,6 +515,10 @@ export const api = {
   sessionLogStart: (termId: string, path: string, plain: boolean) =>
     invoke<void>("session_log_start", { termId, path, plain }),
   sessionLogStop: (termId: string) => invoke<void>("session_log_stop", { termId }),
+  /** File of the terminal's active recording; null if it is not (or no longer) recording */
+  sessionLogPath: (termId: string) => invoke<string | null>("session_log_path", { termId }),
+  /** Folder of automatic session logs when none is set */
+  sessionLogDefaultDir: () => invoke<string>("session_log_default_dir"),
 
   // Local file system (dual-pane file manager)
   fsHome: () => invoke<string>("fs_home"),
@@ -604,8 +648,8 @@ export const api = {
   serialPorts: () => invoke<string[]>("serial_ports"),
   serialOpen: ({ port, baud, ...settings }: SerialTarget, onOutput: (data: Uint8Array) => void) =>
     invoke<string>("serial_open", { port, baud, settings, onData: outputChannel(onOutput) }),
-  telnetOpen: (host: string, port: number, cols: number, rows: number, onOutput: TermOutput) =>
-    invoke<string>("telnet_open", { host, port, cols, rows, onData: outputChannel(onOutput) }),
+  telnetOpen: (host: string, port: number, cols: number, rows: number, onOutput: TermOutput, log?: AutoLog) =>
+    invoke<string>("telnet_open", { host, port, cols, rows, onData: outputChannel(onOutput), log }),
 
   // External URL opener (http/https only)
   openExternalUrl: (url: string) => invoke<void>("open_external_url", { url }),

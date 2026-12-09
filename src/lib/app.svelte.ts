@@ -9,6 +9,7 @@ import {
   SERIAL_FLOW_CONTROLS,
   SERIAL_PARITIES,
   SERIAL_STOP_BITS,
+  type AutoLog,
   type ConnectRequest,
   type ConnectResult,
   type FtpClosedEvent,
@@ -23,6 +24,7 @@ import {
   type ShellInfo,
   type Snippet,
   type SshClosedEvent,
+  type SshWarningEvent,
   type TermExitEvent,
 } from "./api";
 import { cdLine, OSC7_HOOK, unsafeForTerminal } from "./shell";
@@ -49,6 +51,8 @@ export interface Pane {
   cwd: string | null;
   /** Whether output is being recorded to a file */
   logging: boolean;
+  /** The recording's file (shown in the badge tooltip) */
+  logPath?: string | null;
   /** When incremented, the pane's search bar opens/focuses */
   searchSeq: number;
   /** The pane's own source; otherwise the tab's source (tab shell, tab connection, serial port) */
@@ -96,8 +100,8 @@ export interface Tab {
   bell?: boolean;
   /** Serial port tab: device path, baud rate and line settings */
   serial?: SerialTarget | null;
-  /** Telnet tab: target host and port */
-  telnet?: { host: string; port: number } | null;
+  /** Telnet tab: target host and port; profileId when opened from a profile (automatic logging) */
+  telnet?: { host: string; port: number; profileId?: string } | null;
   /** FTP/FTPS/FTPES reconnect request; secret is always null */
   ftpReq?: FtpConnectRequest | null;
   /** Pane shown alone temporarily (Ctrl+Shift+Z) */
@@ -554,6 +558,9 @@ const profileReq = (p: Profile): ConnectRequest => ({
   saveSecret: false,
   jumpProfileId: p.jumpProfileId,
   ...(p.forwardAgent ? { forwardAgent: true } : {}),
+  ...(p.forwardX11 ? { forwardX11: true } : {}),
+  ...(p.forwardX11 && p.forwardX11Trusted ? { forwardX11Trusted: true } : {}),
+  ...(p.forwardX11 && settings.x11Display ? { x11Display: settings.x11Display } : {}),
   ...(p.keepaliveSecs != null ? { keepaliveSecs: p.keepaliveSecs } : {}),
   ...(p.compression ? { compression: true } : {}),
   ...(p.certPath ? { certPath: p.certPath } : {}),
@@ -582,7 +589,7 @@ export function openProfile(p: Profile, kind: "ssh" | "sftp" = "ssh"): Promise<v
     return connectFtpTab(addTab({ kind: "ftp", title: p.name, ftpReq }));
   }
   if (proto === "telnet") {
-    addTab({ kind: "telnet", title: p.name, telnet: { host: p.host, port: p.port } });
+    addTab({ kind: "telnet", title: p.name, telnet: { host: p.host, port: p.port, profileId: p.id } });
     return Promise.resolve();
   }
   const req = profileReq(p);
@@ -1057,8 +1064,10 @@ export function focusAdjacentPane(tab: Tab, delta: number, vertical = false): vo
 }
 const earlyTermExits = new Map<string, number | null>();
 
-export const setPaneTerm = (pane: Pane, termId: string): void => {
+/** autoLogging: the backend already records this shell (the profile's "Log sessions automatically") */
+export const setPaneTerm = (pane: Pane, termId: string, autoLogging = false): void => {
   pane.termId = termId;
+  if (autoLogging) Object.assign(pane, { logging: true, logPath: null });
   if (earlyTermExits.has(termId)) {
     const code = earlyTermExits.get(termId) ?? null;
     earlyTermExits.delete(termId);
@@ -1502,8 +1511,13 @@ export async function connectFtpTab(tab: Tab): Promise<void> {
 const earlySshClosures = new Set<string>();
 
 function registerSsh(connId: string, label: string, profileId: string | null): boolean {
-  if (earlySshClosures.delete(connId)) return false;
+  if (earlySshClosures.delete(connId)) {
+    connWarnings.delete(connId);
+    return false;
+  }
   app.connections[connId] = { label, profileId, status: "connected" };
+  for (const w of connWarnings.get(connId) ?? []) showWarning(w, label, profileId);
+  connWarnings.delete(connId);
   return true;
 }
 
@@ -1601,6 +1615,29 @@ async function autoReconnectPaneConn(oldConnId: string, profileId: string): Prom
   } finally {
     paneReconnecting.delete(oldConnId);
   }
+}
+
+/** Connect warnings wait here until the connection is registered (the label is known then) */
+const connWarnings = new Map<string, string[]>();
+
+const FSI = String.fromCodePoint(0x2068);
+const PDI = String.fromCodePoint(0x2069);
+
+/** The label is isolated so an RTL label can't reorder the text around it; noCookie is only informational */
+function showWarning(key: string, label: string | undefined, profileId: string | null | undefined): void {
+  const text = errorText(key);
+  const edit = profileId && key.startsWith("err.x11.xauthMissing") ? app.profiles.find((p) => p.id === profileId) : undefined;
+  toast(
+    label ? `${FSI}${label}${PDI}: ${text}` : text,
+    key.startsWith("err.x11.noCookie") ? "info" : "error",
+    15000,
+    edit && { label: tr("profile.editTitle"), run: () => (app.editor = { profile: edit }) },
+  );
+}
+
+export function handleSshWarning(e: SshWarningEvent): void {
+  const c = app.connections[e.connId];
+  showWarning(e.message, c?.label, c?.profileId);
 }
 
 export function handleSshClosed(e: SshClosedEvent): void {
@@ -1715,7 +1752,10 @@ export function cancelReconnect(tab: Tab): void {
 async function connectQuiet(req: ConnectRequest): Promise<{ connId: string } | "user" | "retry"> {
   try {
     const res = await api.sshConnect({ ...req, secret: null, saveSecret: false, jumpSecrets: {} });
-    if (res.status === "connected") return { connId: res.connId };
+    if (res.status === "connected") {
+      if (res.warnings?.length) connWarnings.set(res.connId, res.warnings);
+      return { connId: res.connId };
+    }
     if (res.status === "needInteractive") api.sshAuthCancel(res.pendingId).catch(() => {});
     return "user";
   } catch {
@@ -1759,11 +1799,43 @@ async function autoReconnect(tab: Tab): Promise<void> {
 
 // ---- Session recording ----
 
+/**
+ * "Log sessions automatically" request for the pane's next shell: SSH and Telnet profiles only.
+ * Each shell (also after a reconnect or restart) gets its own new file.
+ */
+export function autoLogFor(tab: Tab, pane: Pane): AutoLog | undefined {
+  const src = pane.source;
+  const profileId = src
+    ? src.kind === "ssh" && src.profileId
+    : tab.kind === "ssh"
+      ? tab.req?.profileId
+      : tab.kind === "telnet" && tab.telnet?.profileId;
+  const p = profileId ? app.profiles.find((x) => x.id === profileId) : undefined;
+  if (!p?.autoLog) return undefined;
+  return {
+    name: p.name,
+    dir: settings.autoLogDir,
+    plain: settings.autoLogPlain,
+    timestamps: settings.autoLogTimestamps,
+    utcOffsetMin: -new Date().getTimezoneOffset(),
+  };
+}
+
 function logFileName(title: string): string {
   const d = new Date();
   const p = (n: number) => String(n).padStart(2, "0");
   const stamp = `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
   return `${title.replace(/[\\/:*?"<>|\s]+/g, "_")}-${stamp}.log`;
+}
+
+/**
+ * The automatic recording's file once the shell is open; null means it already ended (e.g. a write error
+ * reported before the pane knew its terminal id), so the badge goes away.
+ */
+export function setPaneLogPath(pane: Pane, termId: string, path: string | null): void {
+  if (pane.termId !== termId || !pane.logging) return; // another shell, or the user stopped it meanwhile
+  if (path) pane.logPath = path;
+  else pane.logging = false;
 }
 
 /** plain: ANSI color/control sequences are stripped */
@@ -1779,7 +1851,7 @@ export async function startSessionLog(tab: Tab, pane: Pane, plain: boolean): Pro
     });
     if (!path || !active()) return;
     await api.sessionLogStart(termId, path, plain);
-    if (active()) pane.logging = true;
+    if (active()) Object.assign(pane, { logging: true, logPath: path });
     else void api.sessionLogStop(termId).catch((e) => toast(errorText(e), "error"));
   } catch (e) {
     toast(tr("session.logStartFailed", { error: errorText(e) }), "error");
@@ -1812,8 +1884,8 @@ interface SavedTab {
   shell: string | null;
   /** Serial port: device path, baud rate and line settings (not secret; older records have no line settings) */
   serial?: Partial<SerialTarget> | null;
-  /** Telnet: host and port */
-  telnet?: { host: string; port: number } | null;
+  /** Telnet: host, port and the profile it was opened from */
+  telnet?: { host: string; port: number; profileId?: string } | null;
   profileId: string | null;
   panes: number;
   layout: Layout;
@@ -1995,7 +2067,8 @@ async function restoreSession(): Promise<void> {
         const host = typeof s.telnet?.host === "string" ? s.telnet.host.trim() : "";
         const port = Number(s.telnet?.port);
         if (!host || !Number.isInteger(port) || port < 1 || port > 65535) continue;
-        addTab({ kind: "telnet", title: host, telnet: { host, port } });
+        const profileId = typeof s.telnet?.profileId === "string" ? s.telnet.profileId : undefined;
+        addTab({ kind: "telnet", title: host, telnet: { host, port, ...(profileId ? { profileId } : {}) } });
       } else continue;
       const tab = activeTab();
       if (!tab) continue;
@@ -2135,6 +2208,7 @@ export async function connectSsh(base: ConnectRequest, target: string, owner?: s
       switch (res.status) {
         case "connected":
           if (saveSecret || saveProxySecret) void loadProfiles(); // so hasSecret/hasProxySecret update
+          if (res.warnings?.length) connWarnings.set(res.connId, res.warnings);
           return res.connId;
         case "hostKeyUnknown":
           if (!(await ask<boolean>({ type: "hostKeyUnknown", info: res }, owner))) return null;

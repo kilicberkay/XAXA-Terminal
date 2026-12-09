@@ -85,5 +85,7 @@
     "one": "{count} redirection invalide non importée",
     "many": "{count} redirections invalides non importées",
     "other": "{count} redirections invalides non importées"
-  }
+  },
+  "sshImport.x11Row": "Redirection X11 (-X)",
+  "sshImport.x11TrustedRow": "Redirection X11 de confiance (-Y)"
 }

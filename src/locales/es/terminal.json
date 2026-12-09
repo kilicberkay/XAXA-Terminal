@@ -93,5 +93,6 @@
   "terminal.restarted": "reiniciado",
   "terminal.reconnected": "reconectado",
   "terminal.restartHint": "Pulsa Enter o R para reiniciar",
-  "terminal.reconnectHint": "Pulsa Enter o R para reconectar"
+  "terminal.reconnectHint": "Pulsa Enter o R para reconectar",
+  "terminal.recordingTo": "Grabando en {path}"
 }

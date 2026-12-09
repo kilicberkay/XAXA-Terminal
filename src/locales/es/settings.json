@@ -129,5 +129,17 @@
   "settings.shortcutPrevTab": "Pestaña anterior",
   "settings.shortcutFontBigger": "Aumentar tamaño de fuente",
   "settings.shortcutFontSmaller": "Reducir tamaño de fuente",
-  "settings.shortcutFontReset": "Restablecer tamaño de fuente"
+  "settings.shortcutFontReset": "Restablecer tamaño de fuente",
+  "settings.x11Display": "Pantalla X11 (DISPLAY)",
+  "settings.x11DisplayHelp": "Se usa cuando la variable de entorno DISPLAY no está definida. En Linux y macOS, la variable de entorno DISPLAY tiene prioridad sobre este ajuste. Predeterminado: 127.0.0.1:0.0. Los cambios se aplican en la siguiente conexión.",
+  "settings.x11DisplayInvalid": "Pantalla X no válida (p. ej., :0, localhost:10.0, 127.0.0.1:0.0)",
+  "settings.sessionLogs": "Registros automáticos de sesión",
+  "settings.sessionLogsHelp": "Se aplica a las sesiones con «Registrar sesiones automáticamente» activado. Cada conexión obtiene un archivo nuevo con el nombre de la sesión y la hora de inicio. Los registros pueden contener salida confidencial y se guardan sin cifrar.",
+  "settings.logFolder": "Carpeta de registros",
+  "settings.logFolderDefault": "Predeterminada: logs/sessions en la carpeta de datos de la app",
+  "settings.pickLogFolder": "Elegir carpeta de registros",
+  "settings.clearLogFolder": "Usar la carpeta de registros predeterminada",
+  "settings.logFormat": "Formato",
+  "settings.logTimestamps": "Marca de tiempo en cada línea",
+  "settings.logTimestampsHelp": "Añade [YYYY-MM-DD HH:MM:SS] en hora local antes de cada línea. Solo en texto sin formato."
 }

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearMocks } from "@tauri-apps/api/mocks";
 import { Channel } from "@tauri-apps/api/core";
-import { api, onDragOutFetch, onExternalEdit, onForwardClosed, onFtpClosed, onSshClosed, onTermExit, onTransferProgress,
+import { api, onDragOutFetch, onExternalEdit, onForwardClosed, onFtpClosed, onSshClosed, onSshWarning, onTermExit, onTransferProgress,
   onTransferScan, onVaultLocked, type ConnectRequest, type ForwardSpec, type FtpConnectRequest, type ProfileInput, type Snippet } from "./api";
 import { ipc } from "./test-utils";
 
@@ -88,6 +88,8 @@ const cases: Case[] = [
   ["knownHostsRemove", ["[h]:2222", "SHA256:x"], "known_hosts_remove", { host: "[h]:2222", fingerprint: "SHA256:x" }],
   ["sessionLogStart", ["t1", "/a.log", true], "session_log_start", { termId: "t1", path: "/a.log", plain: true }],
   ["sessionLogStop", ["t1"], "session_log_stop", { termId: "t1" }],
+  ["sessionLogPath", ["t1"], "session_log_path", { termId: "t1" }],
+  ["sessionLogDefaultDir", [], "session_log_default_dir", {}],
   ["fsHome", [], "fs_home", {}],
   ["fsList", ["/home"], "fs_list", { path: "/home" }],
   ["fsMkdir", ["/home/new"], "fs_mkdir", { path: "/home/new" }],
@@ -208,6 +210,13 @@ describe("terminal output channel", () => {
       { port: "/dev/ttyUSB0", baud: 115200, settings: { dataBits: 7, parity: "odd", stopBits: 2, flowControl: "software" } },
     ],
     ["telnetOpen", (cb: (b: Uint8Array) => void) => api.telnetOpen("switch.example", 23, 80, 24, cb), "telnet_open", { host: "switch.example", port: 23, cols: 80, rows: 24 }],
+    [
+      "telnetOpen (auto log)",
+      (cb: (b: Uint8Array) => void) =>
+        api.telnetOpen("switch.example", 23, 80, 24, cb, { name: "sw", dir: "", plain: true, timestamps: true, utcOffsetMin: 180 }),
+      "telnet_open",
+      { host: "switch.example", port: 23, cols: 80, rows: 24, log: { name: "sw", dir: "", plain: true, timestamps: true, utcOffsetMin: 180 } },
+    ],
   ] as const)("%s: arguments and ArrayBuffer → Uint8Array delivery (in order)", async (_, open, cmd, expected) => {
     io.handlers[cmd] = () => "t1";
     const got: number[][] = [];
@@ -230,6 +239,7 @@ describe("events", () => {
   it.each([
     ["term-exit", onTermExit, { termId: "t1", code: 0 }],
     ["ssh-closed", onSshClosed, { connId: "c1", reason: "EOF" }],
+    ["ssh-warning", onSshWarning, { connId: "c1", message: "err.x11.refused" }],
     ["ftp-closed", onFtpClosed, { connId: "c1", reason: "err.sftp.timeout" }],
     ["transfer-progress", onTransferProgress, { transferId: "x", done: 1, total: 2, current: "/a" }],
     ["transfer-scan", onTransferScan, { transferId: "x", files: 3 }],

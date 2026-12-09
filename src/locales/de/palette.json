@@ -10,6 +10,7 @@
   "palette.snippets": "Snippets",
   "palette.actions": "Aktionen",
   "palette.toggleMultiExec": "Mehrfachausführung umschalten",
+  "palette.toggleKeywordHighlight": "Schlüsselwort-Hervorhebung umschalten",
   "palette.on": "Ein",
   "palette.off": "Aus",
   "palette.clearTerminal": "Terminal leeren",

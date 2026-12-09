@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { DEFAULT_HIGHLIGHT_RULES } from "./keywordHighlight";
 import { DARK, settle, stubMatchMedia } from "./test-utils";
 
 const KEY = "xaxa.settings";
@@ -42,6 +43,7 @@ const DEFAULTS = {
   confirmTransfer: true,
   rightClickPaste: false,
   fontFamily: "",
+  x11Display: "",
   terminalScheme: "default",
   confirmMultilinePaste: true,
   osc52Clipboard: "off",
@@ -56,6 +58,11 @@ const DEFAULTS = {
   lineHeight: 1.2,
   screenReaderMode: false,
   bellStyle: "none",
+  keywordHighlight: false,
+  highlightRules: DEFAULT_HIGHLIGHT_RULES,
+  autoLogDir: "",
+  autoLogPlain: true,
+  autoLogTimestamps: true,
 };
 
 beforeEach(() => {
@@ -105,6 +112,7 @@ describe("loading", () => {
       confirmTransfer: false,
       rightClickPaste: true,
       fontFamily: "JetBrainsMono Nerd Font",
+      x11Display: "192.0.2.10:0.0",
       terminalScheme: "dracula",
       confirmMultilinePaste: false,
       osc52Clipboard: "write",
@@ -119,6 +127,13 @@ describe("loading", () => {
       lineHeight: 1.5,
       screenReaderMode: true,
       bellStyle: "visual",
+      keywordHighlight: true,
+      highlightRules: [
+        { id: "r1", pattern: "timeout", regex: false, caseSensitive: true, wholeWord: false, color: "magenta", enabled: false, notify: true, slow: true },
+      ],
+      autoLogDir: "/home/u/audit",
+      autoLogPlain: false,
+      autoLogTimestamps: false,
     };
     expect({ ...(await load(v)).settings }).toEqual(v);
   });
@@ -155,6 +170,10 @@ describe("loading", () => {
     ["defaultShell", 7, ""],
     ["defaultShell", null, ""],
     ["defaultShell", "x".repeat(2000), "x".repeat(1024)],
+    ["autoLogDir", 7, ""],
+    ["autoLogDir", "x".repeat(2000), "x".repeat(1024)],
+    ["autoLogPlain", "false", true],
+    ["autoLogTimestamps", 0, true],
     ["externalEditor", "  vim  ", "vim"],
     ["externalEditor", 42, ""],
     ["externalEditor", "x".repeat(300), "x".repeat(260)],
@@ -185,6 +204,14 @@ describe("loading", () => {
     ["ctrlCopyPaste", "yes", false],
     ["shortcuts", { newTab: "Ctrl+Alt+T", closeTab: 5, unknown: "Ctrl+X", lock: "Ctrl+Shift+F12" }, { lock: "Ctrl+Shift+F12" }],
     ["shortcuts", "Ctrl+T", {}],
+    ["keywordHighlight", "true", false],
+    ["highlightRules", "x", DEFAULT_HIGHLIGHT_RULES],
+    [
+      "highlightRules",
+      [null, { id: "a", pattern: "p".repeat(300), color: "pink", enabled: 0 }, { id: "a", pattern: "dup" }, { id: "b" }],
+      [{ id: "a", pattern: "p".repeat(200), regex: false, caseSensitive: false, wholeWord: true, color: "red", enabled: true, notify: false, slow: false }],
+    ],
+    ["highlightRules", [], []],
   ])("%s = %j → %j", async (key, value, expected) => {
     const m = await load(`{"${key}": ${value === 1e400 ? "1e400" : JSON.stringify(value)}}`, true);
     expect(m.settings[key as keyof typeof m.settings]).toEqual(expected);
@@ -202,6 +229,20 @@ describe("helpers", () => {
     expect(clamp(Infinity, 1, 10, 3)).toBe(3);
     expect(clamp("5", 1, 10, 3)).toBe(3);
     expect(clamp(undefined, 1, 10, 3)).toBe(3);
+  });
+
+  it("x11Display: trimmed, limited to 255 characters, non-strings become empty", async () => {
+    expect((await load({ x11Display: "  192.0.2.10:0.0 " })).settings.x11Display).toBe("192.0.2.10:0.0");
+    expect((await load({ x11Display: "a".repeat(300) })).settings.x11Display).toHaveLength(255);
+    expect((await load({ x11Display: 5 })).settings.x11Display).toBe("");
+  });
+
+  it("validX11Display: empty, host:N[.S], [ipv6], unix and socket paths pass; bad host characters and ports fail", async () => {
+    const { validX11Display } = await load();
+    for (const ok of ["", ":0", ":10.1", "localhost:10.0", "127.0.0.1:0.0", "unix:0", "[::1]:0", "/tmp/launchd-1/org.xquartz:0", ":59535"])
+      expect(validX11Display(ok), ok).toBe(true);
+    for (const bad of ["0", "localhost", ":", ":a", ":0.", ":0.x", "host:-1", ":59536", "a b:0", "a,b:0", "a#b:0", "a@b:0", "a/b:0", "a\\b:0", "[::1:0", "a!b:0", "a*b:0"])
+      expect(validX11Display(bad), bad).toBe(false);
   });
 
   it("cleanEditor: trims, limits, empties non-strings", async () => {

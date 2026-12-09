@@ -69,5 +69,7 @@
   },
   "sshImport.forwardsInvalid": {
     "other": "未导入 {count} 个无效转发"
-  }
+  },
+  "sshImport.x11Row": "X11 转发 (-X)",
+  "sshImport.x11TrustedRow": "受信任的 X11 转发 (-Y)"
 }

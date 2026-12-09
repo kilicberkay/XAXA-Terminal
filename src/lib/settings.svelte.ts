@@ -1,4 +1,5 @@
 import { tick, untrack } from "svelte";
+import { cleanRules, defaultRules, type HighlightRule } from "./keywordHighlight";
 import { isLocale, type Language } from "./locales";
 import { reveal } from "./theme-reveal";
 
@@ -19,6 +20,19 @@ export const FONT_MAX = 36;
 const FONT_DEFAULT = 13;
 
 const isWindows = typeof navigator !== "undefined" && /Windows/i.test(navigator.userAgent);
+/** Evaluated per call (unlike isWindows) so tests can change the user agent */
+export const onWindows = (): boolean => typeof navigator !== "undefined" && /Win/i.test(navigator.platform || navigator.userAgent);
+
+/** Same rules as the backend's X display check: empty, host:N[.S] (6000+N <= 65535) or /socket/path:N[.S] */
+export function validX11Display(v: string): boolean {
+  if (!v) return true;
+  const m = /^(.*):(\d+)(?:\.\d+)?$/s.exec(v);
+  if (!m) return false;
+  const [, host, n] = m;
+  if (host.startsWith("/")) return true;
+  if (6000 + Number(n) > 65535) return false;
+  return host === "" || host === "unix" || /^\[[^\]\s]+\]$/.test(host) || !/[\s,#*?![\]@/\\]/.test(host);
+}
 
 /** Defaults of app-wide shortcuts (App.svelte); in-terminal shortcuts are fixed */
 export const SHORTCUTS = {
@@ -174,6 +188,8 @@ export interface Settings {
   rightClickPaste: boolean;
   /** Custom terminal font family (default Geist Mono if empty) */
   fontFamily: string;
+  /** X server address for X11 forwarding when DISPLAY is not set; empty = 127.0.0.1:0.0 */
+  x11Display: string;
   /** Terminal color scheme */
   terminalScheme: TerminalScheme;
   /** Ask for confirmation when pasting multi-line text */
@@ -200,6 +216,16 @@ export interface Settings {
   screenReaderMode: boolean;
   /** Terminal bell notification: off / visual / audible */
   bellStyle: BellStyle;
+  /** Recolor terminal text that matches highlightRules (off by default) */
+  keywordHighlight: boolean;
+  /** Keyword highlight rules in priority order */
+  highlightRules: HighlightRule[];
+  /** Folder of automatic session logs (profiles with "Log sessions automatically"); empty = app data logs/sessions */
+  autoLogDir: string;
+  /** Automatic logs: ANSI sequences stripped (plain text) instead of raw output */
+  autoLogPlain: boolean;
+  /** Automatic plain logs: [YYYY-MM-DD HH:MM:SS] before each line */
+  autoLogTimestamps: boolean;
 }
 
 export const AUTO_LOCK_OPTIONS = [0, 5, 15, 30, 60];
@@ -230,6 +256,7 @@ const DEFAULTS: Settings = {
   confirmTransfer: true,
   rightClickPaste: false,
   fontFamily: "",
+  x11Display: "",
   terminalScheme: "default",
   confirmMultilinePaste: true,
   osc52Clipboard: "off",
@@ -244,6 +271,11 @@ const DEFAULTS: Settings = {
   lineHeight: 1.2,
   screenReaderMode: false,
   bellStyle: "none",
+  keywordHighlight: false,
+  highlightRules: defaultRules(),
+  autoLogDir: "",
+  autoLogPlain: true,
+  autoLogTimestamps: true,
 };
 
 export const MAX_EDITOR_LEN = 260;
@@ -295,6 +327,7 @@ function load(): Settings {
     confirmTransfer: typeof raw.confirmTransfer === "boolean" ? raw.confirmTransfer : DEFAULTS.confirmTransfer,
     rightClickPaste: raw.rightClickPaste === true,
     fontFamily: typeof raw.fontFamily === "string" ? raw.fontFamily.trim().slice(0, 120) : "",
+    x11Display: typeof raw.x11Display === "string" ? raw.x11Display.trim().slice(0, 255) : "",
     terminalScheme: TERMINAL_SCHEMES.includes(raw.terminalScheme as TerminalScheme)
       ? (raw.terminalScheme as TerminalScheme)
       : "default",
@@ -318,6 +351,11 @@ function load(): Settings {
         : DEFAULTS.lineHeight,
     screenReaderMode: raw.screenReaderMode === true,
     bellStyle: BELL_STYLES.includes(raw.bellStyle as BellStyle) ? (raw.bellStyle as BellStyle) : "none",
+    keywordHighlight: raw.keywordHighlight === true,
+    highlightRules: cleanRules(raw.highlightRules),
+    autoLogDir: typeof raw.autoLogDir === "string" ? raw.autoLogDir.slice(0, 1024) : "",
+    autoLogPlain: typeof raw.autoLogPlain === "boolean" ? raw.autoLogPlain : DEFAULTS.autoLogPlain,
+    autoLogTimestamps: typeof raw.autoLogTimestamps === "boolean" ? raw.autoLogTimestamps : DEFAULTS.autoLogTimestamps,
   };
 }
 
@@ -370,4 +408,10 @@ export function setTheme(theme: Theme, origin?: Element | null): void {
 
 export function toggleTheme(origin?: Element | null): void {
   setTheme(ui.dark ? "light" : "dark", origin);
+}
+
+/** A regex rule timed out in the worker: it stays off (and Settings says so) until its pattern changes */
+export function markRuleSlow(id: string): void {
+  const rule = settings.highlightRules.find((r) => r.id === id);
+  if (rule) rule.slow = true;
 }

@@ -10,6 +10,7 @@
   "palette.snippets": "Cuplikan",
   "palette.actions": "Tindakan",
   "palette.toggleMultiExec": "Alihkan eksekusi ganda",
+  "palette.toggleKeywordHighlight": "Alihkan penyorotan kata kunci",
   "palette.on": "Aktif",
   "palette.off": "Nonaktif",
   "palette.clearTerminal": "Bersihkan terminal",

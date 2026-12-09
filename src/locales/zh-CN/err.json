@@ -216,5 +216,12 @@
   "err.sftp.quota": "你在服务器上的磁盘配额已用完：{reply}",
   "err.sftp.readOnly": "服务器的文件系统为只读：{reply}",
   "err.fs.diskFull": "本地磁盘已满：{error}",
-  "err.fs.locked": "该文件正被其他程序使用：{error}"
+  "err.fs.locked": "该文件正被其他程序使用：{error}",
+  "err.x11.noServer": "X11 转发：无法连接到 {display} 上的 X 服务器。请启动 X 服务器（Windows：VcXsrv、X410 或 Xming；macOS：XQuartz），或在设置中指定 X 显示。",
+  "err.x11.noCookie": "X11 转发：未找到 {display} 的 xauth cookie；将在无认证的情况下连接 X 服务器。",
+  "err.x11.untrusted": "X11 转发：无法通过 xauth 创建不受信任的 X11 cookie（{error}）。请安装 xauth，或为此配置启用受信任的 X11 转发 (-Y)。",
+  "err.x11.refused": "X11 转发：服务器拒绝了该请求（其 sshd_config 中可能禁用了 X11Forwarding，或服务器上缺少 xauth）。",
+  "err.x11.badDisplay": "X11 转发：“{display}”不是有效的 X 显示（应类似 :0、localhost:10.0 或 127.0.0.1:0.0）。请在设置中修正。",
+  "err.x11.xauthMissing": "不受信任的 X11 转发需要 xauth，而 Windows 上的 X 服务器通常不提供。请在“编辑会话 › 更多选项”中开启“受信任的 X11 转发 (-Y)”，然后重新连接。",
+  "err.log.autoOpen": "无法在 {dir} 中创建自动会话日志：{error}。请在“设置 › 终端”中选择其他日志文件夹，或为此会话关闭“自动记录会话”。"
 }

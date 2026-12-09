@@ -10,6 +10,7 @@
   "palette.snippets": "Komutlar",
   "palette.actions": "Eylemler",
   "palette.toggleMultiExec": "Çoklu komutu aç/kapat",
+  "palette.toggleKeywordHighlight": "Anahtar kelime vurgulamayı aç/kapat",
   "palette.on": "Açık",
   "palette.off": "Kapalı",
   "palette.clearTerminal": "Terminali temizle",

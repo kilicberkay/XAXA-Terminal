@@ -129,5 +129,17 @@
   "settings.shortcutPrevTab": "Onglet précédent",
   "settings.shortcutFontBigger": "Agrandir la police",
   "settings.shortcutFontSmaller": "Réduire la police",
-  "settings.shortcutFontReset": "Réinitialiser la taille de police"
+  "settings.shortcutFontReset": "Réinitialiser la taille de police",
+  "settings.x11Display": "Affichage X11 (DISPLAY)",
+  "settings.x11DisplayHelp": "Utilisé lorsque la variable d'environnement DISPLAY n'est pas définie. Sous Linux et macOS, la variable d'environnement DISPLAY remplace ce paramètre. Par défaut : 127.0.0.1:0.0. Les modifications s'appliquent à la prochaine connexion.",
+  "settings.x11DisplayInvalid": "Affichage X non valide (p. ex. :0, localhost:10.0, 127.0.0.1:0.0)",
+  "settings.sessionLogs": "Journaux de session automatiques",
+  "settings.sessionLogsHelp": "S'applique aux sessions où « Journaliser les sessions automatiquement » est activé. Chaque connexion obtient un nouveau fichier nommé d'après la session et l'heure de début. Les journaux peuvent contenir des sorties sensibles et sont stockés sans chiffrement.",
+  "settings.logFolder": "Dossier des journaux",
+  "settings.logFolderDefault": "Par défaut : logs/sessions dans le dossier de données de l'app",
+  "settings.pickLogFolder": "Choisir le dossier des journaux",
+  "settings.clearLogFolder": "Utiliser le dossier des journaux par défaut",
+  "settings.logFormat": "Format",
+  "settings.logTimestamps": "Horodater chaque ligne",
+  "settings.logTimestampsHelp": "Ajoute [YYYY-MM-DD HH:MM:SS] en heure locale avant chaque ligne. Texte brut uniquement."
 }

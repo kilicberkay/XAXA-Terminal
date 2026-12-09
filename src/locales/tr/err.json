@@ -216,5 +216,12 @@
   "err.sftp.quota": "Sunucudaki disk kotan aşıldı: {reply}",
   "err.sftp.readOnly": "Sunucunun dosya sistemi salt okunur: {reply}",
   "err.fs.diskFull": "Yerel disk dolu: {error}",
-  "err.fs.locked": "Dosya başka bir program tarafından kullanılıyor: {error}"
+  "err.fs.locked": "Dosya başka bir program tarafından kullanılıyor: {error}",
+  "err.x11.noServer": "X11 yönlendirme: {display} adresinde erişilebilir bir X sunucusu yok. Bir X sunucusu başlat (Windows: VcXsrv, X410 veya Xming; macOS: XQuartz) ya da Ayarlar'dan X ekranını belirle.",
+  "err.x11.noCookie": "X11 yönlendirme: {display} için xauth çerezi bulunamadı; X sunucusuna kimlik doğrulaması olmadan bağlanılıyor.",
+  "err.x11.untrusted": "X11 yönlendirme: xauth ile güvenilmeyen X11 çerezi oluşturulamadı ({error}). xauth'u kur veya bu profil için güvenilen X11 yönlendirmeyi (-Y) etkinleştir.",
+  "err.x11.refused": "X11 yönlendirme: sunucu isteği reddetti (sshd_config içinde X11Forwarding kapalı olabilir veya sunucuda xauth eksik).",
+  "err.x11.badDisplay": "X11 yönlendirme: \"{display}\" geçerli bir X ekranı değil (örn. :0, localhost:10.0 veya 127.0.0.1:0.0). Ayarlar'dan düzelt.",
+  "err.x11.xauthMissing": "Güvenilmeyen X11 yönlendirme xauth gerektirir, Windows'taki X sunucuları bunu genelde sağlamaz. Oturumu düzenle › Diğer seçenekler altında 'Güvenilen X11 yönlendirme (-Y)' seçeneğini aç, sonra yeniden bağlan.",
+  "err.log.autoOpen": "{dir} içinde otomatik oturum günlüğü oluşturulamadı: {error}. Ayarlar › Terminal bölümünden başka bir günlük klasörü seçin veya bu oturum için “Oturumları otomatik kaydet” seçeneğini kapatın."
 }
