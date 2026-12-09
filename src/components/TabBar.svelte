@@ -35,7 +35,7 @@
     forwards: "network",
     serial: "usb",
   };
-  const DOT = { connecting: "bg-warning animate-pulse", connected: "bg-success", closed: "bg-muted" };
+  const DOT = { connecting: "bg-warning-border animate-pulse", connected: "bg-success-border", closed: "bg-muted" };
 
   const ordered = $derived(app.order.map((id) => app.tabs.find((t) => t.id === id)).filter((t) => t !== undefined));
   const DRAG_THRESHOLD = 4;
@@ -316,7 +316,7 @@
             {#if color}<span class="sr-only">({t(`profile.color_${color}`)})</span>{/if}
             {#if broadcasting}
               <span
-                class="size-2 shrink-0 rounded-full bg-warning"
+                class="size-2 shrink-0 rounded-full bg-warning-border"
                 data-broadcast-badge
                 title={t("tabs.broadcasting")}
               ></span>

@@ -573,7 +573,7 @@
       </div>
     </div>
     {#if collapsed && (busy || failedN)}
-      {@const tone = !failedN ? "bg-primary-500" : allFailed ? "bg-danger" : "bg-warning"}
+      {@const tone = !failedN ? "bg-primary-500" : allFailed ? "bg-danger-border" : "bg-warning-border"}
       {#if busy}
         <div
           class="h-1 w-full overflow-hidden bg-line"

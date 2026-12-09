@@ -1128,7 +1128,7 @@
       {/if}
       {#if pane.logging}
         <span class="flex shrink-0 items-center gap-1.5 rounded bg-danger-soft px-1.5 py-0.5 text-[11px] font-medium text-danger" title={t("terminal.recordingTitle")}>
-          <span class="size-1.5 animate-pulse rounded-full bg-danger" aria-hidden="true"></span>{t("terminal.recording")}
+          <span class="size-1.5 animate-pulse rounded-full bg-danger-border" aria-hidden="true"></span>{t("terminal.recording")}
         </span>
         <button
           type="button"
@@ -1230,7 +1230,7 @@
     <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
     <div
       bind:this={pasteDialogEl}
-      class="absolute inset-x-3 z-30 flex flex-col gap-2 rounded-lg border border-warning/50 bg-raised p-2.5 text-xs text-fg shadow-lg {header ? 'top-9' : 'top-2'}"
+      class="absolute inset-x-3 z-30 flex flex-col gap-2 rounded-lg border border-warning-border/50 bg-raised p-2.5 text-xs text-fg shadow-lg {header ? 'top-9' : 'top-2'}"
       role="alertdialog"
       aria-modal="true"
       tabindex="-1"
@@ -1295,7 +1295,7 @@
   {/if}
 
   {#if multi}
-    <div class="pointer-events-none absolute inset-0 z-10 ring-2 ring-warning ring-inset"></div>
+    <div class="pointer-events-none absolute inset-0 z-10 ring-2 ring-warning-border ring-inset"></div>
   {:else if focused && tab.panes.length > 1}
     <div class="pointer-events-none absolute inset-0 z-10 ring-1 ring-primary-500/50 ring-inset"></div>
   {/if}
