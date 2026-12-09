@@ -117,6 +117,11 @@
   "profile.totpRemaining": "{seconds} dtk lagi",
   "profile.copyTotp": "Salin kode",
   "profile.totpCopied": "Kode disalin",
+  "profile.forwardX11": "Teruskan X11 (-X)",
+  "profile.forwardX11Trusted": "Penerusan X11 tepercaya (-Y)",
+  "profile.forwardX11TrustedHelp": "Mode tepercaya memberi aplikasi X11 jarak jauh akses penuh ke tampilan Anda, termasuk jendela lain dan input keyboard. Gunakan hanya dengan server yang Anda percayai.",
+  "profile.forwardX11Help": "Server X diperlukan; di Windows defaultnya 127.0.0.1:0.0, lihat Pengaturan.",
+  "profile.forwardX11TrustedHelpWin": "Sebagian besar server X di Windows hanya berfungsi dalam mode tepercaya. Aplikasi X jarak jauh dapat melihat jendela X lain dan clipboard bersama.",
   "profile.autoLog": "Catat sesi secara otomatis",
   "profile.autoLogHelp": "Setiap koneksi sesi ini direkam ke berkas baru di folder log (Pengaturan › Terminal). Log dapat berisi output sensitif dan disimpan tanpa enkripsi."
 }

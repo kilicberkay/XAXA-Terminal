@@ -257,7 +257,7 @@ async fn drive(r: &Value, otp: Option<&str>) -> Result<(String, Vec<&'static str
     let mut res = connect(r).await;
     for _ in 0..10 {
         res = match res {
-            Ok(ConnectResult::Connected { conn_id }) => return Ok((conn_id, asked)),
+            Ok(ConnectResult::Connected { conn_id, .. }) => return Ok((conn_id, asked)),
             Ok(ConnectResult::HostKeyUnknown {
                 host,
                 port,
@@ -709,7 +709,7 @@ async fn host_key_unknown_then_trusted() {
             "an unseen key cannot be confirmed"
         );
         trust(&b.host, b.port, &fp, false).unwrap();
-        let Ok(ConnectResult::Connected { conn_id }) = connect(&r).await else {
+        let Ok(ConnectResult::Connected { conn_id, .. }) = connect(&r).await else {
             panic!("{}: should connect once trusted", b.name);
         };
         disconnect(&conn_id).await;
@@ -743,7 +743,7 @@ async fn host_key_changed_detected() {
         );
         trust(&b.host, b.port, &fp, true).unwrap();
         let res = connect(&r).await;
-        let Ok(ConnectResult::Connected { conn_id }) = res else {
+        let Ok(ConnectResult::Connected { conn_id, .. }) = res else {
             panic!("{}: {}", b.name, show(&res));
         };
         disconnect(&conn_id).await;
@@ -817,7 +817,7 @@ async fn publickey_auth() {
             show(&res)
         );
         let res = connect(&key_req(&b, &b.enc_key, Some(&b.passphrase))).await;
-        let Ok(ConnectResult::Connected { conn_id }) = res else {
+        let Ok(ConnectResult::Connected { conn_id, .. }) = res else {
             panic!("{}: {}", b.name, show(&res));
         };
         disconnect(&conn_id).await;
@@ -891,7 +891,7 @@ async fn keyboard_interactive_2fa() {
     // Correct code → connected; only the password goes to the vault (not the code).
     let id = ask(connect(&r).await);
     let res = respond(&id, &[OTP]).await;
-    let Ok(ConnectResult::Connected { conn_id }) = res else {
+    let Ok(ConnectResult::Connected { conn_id, .. }) = res else {
         panic!("{}", show(&res));
     };
     assert_eq!(
@@ -1005,6 +1005,170 @@ async fn shell_open_reports_server_rejection() {
     disconnect(&c).await;
 
     assert!(result.is_err_and(|e| e.starts_with("err.term.shell|")));
+}
+
+/// A real X server is reachable (Xvfb under xvfb-run in CI, WSLg locally); the Windows job has none.
+fn has_x_server() -> bool {
+    std::env::var_os("DISPLAY").is_some_and(|d| !d.is_empty())
+}
+
+async fn open_shell(conn_id: &str) -> String {
+    ssh_open_shell(
+        app().clone(),
+        app().state(),
+        app().state(),
+        conn_id.into(),
+        80,
+        24,
+        Channel::new(|_| Ok(())),
+        None,
+    )
+    .await
+    .unwrap()
+}
+
+async fn x11_reply(probe: &server::X11Probe) -> Vec<u8> {
+    wait_until("x11 reply", || probe.reply.lock().unwrap().is_some()).await;
+    probe.reply.lock().unwrap().take().unwrap()
+}
+
+fn x11_req(b: &Backend, trusted: bool) -> Value {
+    let mut r = req(b);
+    r["forwardX11"] = json!(true);
+    r["forwardX11Trusted"] = json!(trusted);
+    r
+}
+
+/// X11 forwarding against the real X server of the test display: the setup with our fake cookie reaches the X
+/// server with the real one (reply 1 = Success) in trusted and untrusted (xauth) mode; a wrong cookie is dropped.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
+async fn x11_forwarding_swaps_the_cookie_and_rejects_others() {
+    for (trusted, wrong_cookie) in [(true, false), (false, false), (true, true)] {
+        if !wrong_cookie && !has_x_server() {
+            continue;
+        }
+        let probe = server::X11Probe {
+            wrong_cookie,
+            ..Default::default()
+        };
+        let b = in_process(Opts {
+            x11: Some(probe.clone()),
+            ..Opts::default()
+        })
+        .await;
+        let c = connect_ok(&x11_req(&b, trusted)).await;
+        open_shell(&c).await;
+        let reply = x11_reply(&probe).await;
+        disconnect(&c).await;
+        let case = format!("trusted {trusted}, wrong cookie {wrong_cookie}");
+        if wrong_cookie {
+            assert!(reply.is_empty(), "{case}: {reply:?}");
+        } else {
+            assert_eq!(reply.first(), Some(&1), "{case}: {reply:?}");
+        }
+    }
+}
+
+/// X11 channels the client did not ask for are rejected: without -X, and on a jump host while the target has -X.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
+async fn x11_channels_only_from_the_target_that_asked() {
+    let unrequested = server::X11Probe {
+        unrequested: true,
+        ..Default::default()
+    };
+    let b = in_process(Opts {
+        x11: Some(unrequested.clone()),
+        ..Opts::default()
+    })
+    .await;
+    let c = connect_ok(&req(&b)).await;
+    open_shell(&c).await;
+    assert!(x11_reply(&unrequested).await.is_empty());
+    disconnect(&c).await;
+
+    // ProxyJump: the jump host opens an X11 channel when the target is tunneled; the target asked for X11.
+    let jump_probe = server::X11Probe {
+        unrequested: true,
+        ..Default::default()
+    };
+    let target_probe = server::X11Probe::default();
+    let jump = in_process(Opts {
+        x11: Some(jump_probe.clone()),
+        ..Opts::default()
+    })
+    .await;
+    let target = in_process(Opts {
+        x11: Some(target_probe.clone()),
+        ..Opts::default()
+    })
+    .await;
+    let mut r = x11_req(&target, true);
+    r["jumpProfileId"] = save_profile(&jump, None, Some(&jump.key)).into();
+    let c = connect_ok(&r).await;
+    assert!(x11_reply(&jump_probe).await.is_empty());
+    open_shell(&c).await;
+    let reply = x11_reply(&target_probe).await;
+    disconnect(&c).await;
+    assert_eq!(target_probe.cookies.lock().unwrap().len(), 1);
+    if has_x_server() {
+        assert_eq!(reply.first(), Some(&1), "{reply:?}");
+    }
+}
+
+/// At most `x11::MAX_CHANNELS` X11 channels at once; ones that never send a setup are closed after the setup timeout.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
+async fn x11_channels_are_bounded_and_time_out() {
+    let probe = server::X11Probe {
+        flood: crate::x11::MAX_CHANNELS + 1,
+        ..Default::default()
+    };
+    let b = in_process(Opts {
+        x11: Some(probe.clone()),
+        ..Opts::default()
+    })
+    .await;
+    let c = connect_ok(&x11_req(&b, true)).await;
+    open_shell(&c).await;
+    wait_until("x11 flood", || probe.flood_result.lock().unwrap().is_some()).await;
+    disconnect(&c).await;
+    let n = crate::x11::MAX_CHANNELS;
+    assert_eq!(*probe.flood_result.lock().unwrap(), Some((n, n)));
+}
+
+/// Split panes: every shell sends x11-req with the connection's one fake cookie; a refusal is shown once.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
+async fn x11_split_panes_share_the_cookie_and_warn_once() {
+    let (listener, warnings) = collect("ssh-warning").await;
+    let probe = server::X11Probe {
+        refuse: true,
+        ..Default::default()
+    };
+    let b = in_process(Opts {
+        x11: Some(probe.clone()),
+        ..Opts::default()
+    })
+    .await;
+    let c = connect_ok(&x11_req(&b, false)).await;
+    open_shell(&c).await;
+    open_shell(&c).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    disconnect(&c).await;
+    app().unlisten(listener);
+    let cookies = probe.cookies.lock().unwrap().clone();
+    assert_eq!(cookies.len(), 2);
+    assert_eq!(cookies[0], cookies[1]);
+    let refused: Vec<_> = warnings
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|w| w["connId"] == c.as_str() && w["message"] == "err.x11.refused")
+        .cloned()
+        .collect();
+    assert_eq!(refused.len(), 1, "{refused:?}");
 }
 
 #[tokio::test(flavor = "multi_thread")]

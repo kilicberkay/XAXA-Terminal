@@ -819,6 +819,67 @@ describe("SshConfigImport", () => {
     expect(m.argsOf("import_mobaxterm").at(-1)).toEqual({ path: null, masterPassword: null });
   });
 
+  describe("X11", () => {
+    const x11Hosts: SshConfigHost[] = [
+      { alias: "gui", host: "192.0.2.20", port: 22, username: "u", keyPath: null, proxyJump: null, tunnels: [], skipped: [], forwardX11: true, forwardX11Trusted: true },
+      { alias: "plain", host: "192.0.2.21", port: 22, username: "u", keyPath: null, proxyJump: null, tunnels: [], skipped: [], forwardX11: true },
+    ];
+    const putty = (extra: object) => ({
+      import_putty: () => ({ skipped: [], hosts: [{ name: "pu", group: null, host: "192.0.2.30", port: 22, username: "u", auth: "agent", keyPath: null, forwardX11: true, ...extra }] }),
+    });
+    const importPutty = async (handlers: Record<string, Handler>) => {
+      const { m } = await setup(handlers);
+      vi.mocked(openDialog).mockResolvedValueOnce("/tmp/putty.reg");
+      await fireEvent.click(within(dialog()).getByRole("tab", { name: "PuTTY" }));
+      await flush();
+      await fireEvent.click(within(dialog()).getAllByRole("button", { name: /Choose/ })[0]);
+      await flush();
+      return m;
+    };
+
+    it("ssh config: keeps -X and -Y as parsed and shows a note for each", async () => {
+      const { m } = await setup({ ssh_config_hosts: () => x11Hosts });
+      expect(within(rowOf("gui")).getByText("Trusted X11 forwarding (-Y)")).toBeTruthy();
+      expect(within(rowOf("plain")).getByText("X11 forwarding (-X)")).toBeTruthy();
+      expect(within(rowOf("plain")).queryByText("Trusted X11 forwarding (-Y)")).toBeNull();
+      await fireEvent.click(importBtn());
+      await flush();
+      const saved = m.argsOf("profile_save").map((a) => a.profile as Profile);
+      expect(saved.find((q) => q.name === "gui")).toMatchObject({ forwardX11: true, forwardX11Trusted: true });
+      const plain = saved.find((q) => q.name === "plain")!;
+      expect(plain.forwardX11).toBe(true);
+      expect(plain).not.toHaveProperty("forwardX11Trusted");
+    });
+
+    it("PuTTY: X11 only on non-Windows", async () => {
+      const m = await importPutty(putty({}));
+      await fireEvent.click(importBtn());
+      await flush();
+      expect(m.argsOf("profile_save")[0].profile).toMatchObject({ forwardX11: true });
+      expect(m.argsOf("profile_save")[0].profile).not.toHaveProperty("forwardX11Trusted");
+    });
+
+    it("PuTTY on Windows: trusted preselected", async () => {
+      vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
+      const m = await importPutty(putty({}));
+      expect(within(rowOf("pu")).getByText("Trusted X11 forwarding (-Y)")).toBeTruthy();
+      await fireEvent.click(importBtn());
+      await flush();
+      expect(m.argsOf("profile_save")[0].profile).toMatchObject({ forwardX11: true, forwardX11Trusted: true });
+    });
+
+    it("a non-SSH imported session never gets X11 fields or a note", async () => {
+      vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
+      const m = await importPutty(putty({ protocol: "telnet", forwardX11Trusted: true }));
+      expect(within(rowOf("pu")).queryByText(/X11/)).toBeNull();
+      await fireEvent.click(importBtn());
+      await flush();
+      const saved = m.argsOf("profile_save")[0].profile as Profile;
+      expect(saved).not.toHaveProperty("forwardX11");
+      expect(saved).not.toHaveProperty("forwardX11Trusted");
+    });
+  });
+
   it("accessibility: controls have names in the list, error and empty states", async () => {
     await setup();
     expectAccessibleNames(document.body);

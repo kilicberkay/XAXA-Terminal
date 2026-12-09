@@ -43,6 +43,7 @@ const DEFAULTS = {
   confirmTransfer: true,
   rightClickPaste: false,
   fontFamily: "",
+  x11Display: "",
   terminalScheme: "default",
   confirmMultilinePaste: true,
   osc52Clipboard: "off",
@@ -111,6 +112,7 @@ describe("loading", () => {
       confirmTransfer: false,
       rightClickPaste: true,
       fontFamily: "JetBrainsMono Nerd Font",
+      x11Display: "192.0.2.10:0.0",
       terminalScheme: "dracula",
       confirmMultilinePaste: false,
       osc52Clipboard: "write",
@@ -227,6 +229,20 @@ describe("helpers", () => {
     expect(clamp(Infinity, 1, 10, 3)).toBe(3);
     expect(clamp("5", 1, 10, 3)).toBe(3);
     expect(clamp(undefined, 1, 10, 3)).toBe(3);
+  });
+
+  it("x11Display: trimmed, limited to 255 characters, non-strings become empty", async () => {
+    expect((await load({ x11Display: "  192.0.2.10:0.0 " })).settings.x11Display).toBe("192.0.2.10:0.0");
+    expect((await load({ x11Display: "a".repeat(300) })).settings.x11Display).toHaveLength(255);
+    expect((await load({ x11Display: 5 })).settings.x11Display).toBe("");
+  });
+
+  it("validX11Display: empty, host:N[.S], [ipv6], unix and socket paths pass; bad host characters and ports fail", async () => {
+    const { validX11Display } = await load();
+    for (const ok of ["", ":0", ":10.1", "localhost:10.0", "127.0.0.1:0.0", "unix:0", "[::1]:0", "/tmp/launchd-1/org.xquartz:0", ":59535"])
+      expect(validX11Display(ok), ok).toBe(true);
+    for (const bad of ["0", "localhost", ":", ":a", ":0.", ":0.x", "host:-1", ":59536", "a b:0", "a,b:0", "a#b:0", "a@b:0", "a/b:0", "a\\b:0", "[::1:0", "a!b:0", "a*b:0"])
+      expect(validX11Display(bad), bad).toBe(false);
   });
 
   it("cleanEditor: trims, limits, empties non-strings", async () => {

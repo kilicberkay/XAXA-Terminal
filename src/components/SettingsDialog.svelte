@@ -25,6 +25,7 @@
     SHORTCUT_LABELS,
     SHORTCUTS,
     TERMINAL_SCHEMES,
+    validX11Display,
     type CursorStyle,
     type ShortcutId,
     type TerminalScheme,
@@ -91,7 +92,7 @@
       icon: "settings",
       label: () => t("settings.catGeneral"),
       keywords: () =>
-        `${t("settings.catGeneral")} ${t("settings.appearance")} ${t("settings.theme")} ${t("settings.language")} ${t("settings.closeToTray")} ${t("settings.sessions")} ${t("settings.restoreTabs")} ${t("settings.autoReconnect")} ${t("settings.autostart")} ${t("settings.startMinimized")} ${t("settings.notifications")} theme language tray sessions tabs reconnect autostart startup minimized notifications`,
+        `${t("settings.catGeneral")} ${t("settings.appearance")} ${t("settings.theme")} ${t("settings.language")} ${t("settings.closeToTray")} ${t("settings.sessions")} ${t("settings.restoreTabs")} ${t("settings.autoReconnect")} ${t("settings.x11Display")} ${t("settings.autostart")} ${t("settings.startMinimized")} ${t("settings.notifications")} theme language tray sessions tabs reconnect x11 display autostart startup minimized notifications`,
     },
     {
       id: "terminal",
@@ -182,6 +183,14 @@
   function commitFontFamily(input: HTMLInputElement, writeBack: boolean): void {
     settings.fontFamily = input.value.trim().slice(0, 120);
     if (writeBack) input.value = settings.fontFamily;
+  }
+
+  // The value is saved even when invalid (nothing lost on Esc); the connection then warns and this shows why
+  const x11Invalid = $derived(!validX11Display(settings.x11Display));
+
+  function commitX11Display(input: HTMLInputElement, writeBack: boolean): void {
+    settings.x11Display = input.value.trim().slice(0, 255);
+    if (writeBack) input.value = settings.x11Display;
   }
 
   // ---- Shortcut binding ----
@@ -382,6 +391,25 @@
                 />
               </div>
             {/each}
+            <div>
+              <label class="label" for="st-x11-display">{t("settings.x11Display")}</label>
+              <input
+                id="st-x11-display"
+                class="field font-mono text-xs"
+                maxlength="255"
+                spellcheck="false"
+                autocomplete="off"
+                dir="ltr"
+                placeholder="127.0.0.1:0.0"
+                aria-describedby="st-x11-display-help{x11Invalid ? ' st-x11-display-err' : ''}"
+                aria-invalid={x11Invalid}
+                value={settings.x11Display}
+                oninput={(e) => commitX11Display(e.currentTarget, false)}
+                onchange={(e) => commitX11Display(e.currentTarget, true)}
+              />
+              {#if x11Invalid}<p id="st-x11-display-err" class="field-error" role="alert">{t("settings.x11DisplayInvalid")}</p>{/if}
+              <p id="st-x11-display-help" class="help">{t("settings.x11DisplayHelp")}</p>
+            </div>
           </section>
 
           <section class="space-y-3 pt-5" aria-labelledby="st-h-notify">

@@ -11,6 +11,7 @@
     type SshConfigSkip,
   } from "../lib/api";
   import { app } from "../lib/app.svelte";
+  import { onWindows } from "../lib/settings.svelte";
   import { isRtl, rich, t } from "../lib/i18n.svelte";
   import { errorText, toast } from "../lib/toast.svelte";
   import { isLoopback } from "./fm/util";
@@ -23,7 +24,9 @@
 
   const isNonSsh = (h: ImportedHost): boolean => !!h.protocol && h.protocol !== "ssh";
   const isFtpProtocol = (p?: ImportedHost["protocol"]): boolean => p === "ftp" || p === "ftps" || p === "ftpes";
-  const isWindows = typeof navigator !== "undefined" && /Win/i.test(navigator.platform || navigator.userAgent);
+  const isWindows = onWindows;
+  /** Most Windows X servers only work in trusted mode, so trusted is preselected there */
+  const x11Trusted = (h: ImportedHost): boolean => !!h.forwardX11 && (!!h.forwardX11Trusted || isWindows());
 
   interface Row {
     h: ImportedHost;
@@ -235,6 +238,8 @@
           auth: h.keyPath ? "key" : "agent",
           keyPath: h.keyPath,
           proxyJump: h.proxyJump,
+          ...(h.forwardX11 ? { forwardX11: true } : {}),
+          ...(h.forwardX11Trusted ? { forwardX11Trusted: true } : {}),
         }));
         res = { hosts, skipped: [] };
       } else if (expectedSource === "filezilla") {
@@ -242,7 +247,7 @@
       } else if (expectedSource === "mobaxterm") {
         const target = filePath ?? chosenFile;
         // Without a chosen file, MobaXterm.ini / the registry is read automatically only on Windows
-        if (!target && !isWindows) return;
+        if (!target && !isWindows()) return;
         const master = mobaMasterPassword;
         res = await api.importMobaxterm(target, master || null);
         const { hosts } = res;
@@ -347,6 +352,8 @@
           startupCommand: importCommands && proto === "ssh" ? (r.h.startupCommand ?? null) : null,
           jumpProfileId: target?.row?.id ?? target?.profile?.id ?? null,
           ...(r.h.ftpActive ? { ftpActive: true } : {}),
+          ...(proto === "ssh" && r.h.forwardX11 ? { forwardX11: true } : {}),
+          ...(proto === "ssh" && x11Trusted(r.h) ? { forwardX11Trusted: true } : {}),
           ...(r.tunnels.length ? { tunnels: r.tunnels } : {}),
         });
       } catch (e) {
@@ -662,6 +669,15 @@
                                   >{:else}{seg.text}{/if}{/each}
                             </span>
                           </p>
+                        {/if}
+                      {/if}
+                      {#if r.h.forwardX11 && !isNonSsh(r.h)}
+                        {#if x11Trusted(r.h)}
+                          <p class="mt-1 flex items-center gap-1 text-[11px] text-warn-fg">
+                            <Icon name="shield" size={11} class="shrink-0" />{t("sshImport.x11TrustedRow")}
+                          </p>
+                        {:else}
+                          <p class="mt-1 text-[11px] text-muted">{t("sshImport.x11Row")}</p>
                         {/if}
                       {/if}
                       {#each droppedNotes(r) as dn (dn)}

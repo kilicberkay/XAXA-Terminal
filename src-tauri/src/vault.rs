@@ -436,10 +436,12 @@ fn merge(d: &mut Payload, incoming: &Payload, sanitize_untrusted: bool) -> usize
         }
         let mut p = p.clone();
         if sanitize_untrusted {
-            // In imported profiles, the auto-run command, tunnels and agent forwarding are cleared for safety.
+            // In imported profiles, the auto-run command, tunnels, agent forwarding and trusted X11 forwarding
+            // (full access to the local display) are cleared for safety.
             p.startup_command = None;
             p.tunnels.clear();
             p.forward_agent = false;
+            p.forward_x11_trusted = false;
         }
         if profiles::validate(&mut p).is_err() || !seen.insert(p.id.clone()) {
             continue;
@@ -1435,6 +1437,8 @@ mod tests {
             startup_command: None,
             tunnels: Vec::new(),
             forward_agent: false,
+            forward_x11: false,
+            forward_x11_trusted: false,
             keepalive_secs: None,
             protocol: crate::profiles::Protocol::Ssh,
             cert_path: None,
@@ -1649,6 +1653,21 @@ mod tests {
         let mut fresh = vault_in(&t);
         fresh.unlock("new-password-123").unwrap();
         assert_eq!(fresh.data().unwrap().known_hosts, "h k\n");
+    }
+
+    #[test]
+    fn merge_keeps_x11_but_drops_trusted_x11_from_untrusted_files() {
+        let mut p = profile("X");
+        p.forward_x11 = true;
+        p.forward_x11_trusted = true;
+        let mut incoming = Payload::empty();
+        incoming.profiles.push(p.clone());
+        let mut own = Payload::empty();
+        merge(&mut own, &incoming, false);
+        assert!(own.profiles[0].forward_x11 && own.profiles[0].forward_x11_trusted);
+        let mut d = Payload::empty();
+        merge(&mut d, &incoming, true);
+        assert!(d.profiles[0].forward_x11 && !d.profiles[0].forward_x11_trusted);
     }
 
     #[test]

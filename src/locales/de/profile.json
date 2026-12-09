@@ -117,6 +117,11 @@
   "profile.totpRemaining": "noch {seconds} s",
   "profile.copyTotp": "Code kopieren",
   "profile.totpCopied": "Code kopiert",
+  "profile.forwardX11": "X11 weiterleiten (-X)",
+  "profile.forwardX11Trusted": "Vertrauenswürdige X11-Weiterleitung (-Y)",
+  "profile.forwardX11TrustedHelp": "Der vertrauenswürdige Modus gewährt Remote-X11-Anwendungen vollen Zugriff auf Ihre Anzeige, einschließlich anderer Fenster und Tastatureingaben. Verwenden Sie ihn nur mit Servern, denen Sie vertrauen.",
+  "profile.forwardX11Help": "X-Server erforderlich; unter Windows Standard 127.0.0.1:0.0, siehe Einstellungen.",
+  "profile.forwardX11TrustedHelpWin": "Die meisten X-Server unter Windows funktionieren nur im vertrauenswürdigen Modus. Remote-X-Anwendungen können andere X-Fenster und die gemeinsame Zwischenablage sehen.",
   "profile.autoLog": "Sitzungen automatisch protokollieren",
   "profile.autoLogHelp": "Jede Verbindung dieser Sitzung wird in einer neuen Datei im Protokollordner gespeichert (Einstellungen › Terminal). Protokolle können vertrauliche Ausgaben enthalten und werden unverschlüsselt gespeichert."
 }

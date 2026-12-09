@@ -217,5 +217,11 @@
   "err.sftp.readOnly": "Sistem berkas server hanya-baca: {reply}",
   "err.fs.diskFull": "Disk lokal penuh: {error}",
   "err.fs.locked": "Berkas sedang digunakan oleh program lain: {error}",
+  "err.x11.noServer": "Penerusan X11: tidak ada server X yang dapat dijangkau di {display}. Jalankan server X (Windows: VcXsrv, X410 atau Xming; macOS: XQuartz) atau atur tampilan X di Pengaturan.",
+  "err.x11.noCookie": "Penerusan X11: cookie xauth untuk {display} tidak ditemukan; terhubung ke server X tanpa autentikasi.",
+  "err.x11.untrusted": "Penerusan X11: tidak dapat membuat cookie X11 tidak tepercaya dengan xauth ({error}). Instal xauth, atau aktifkan penerusan X11 tepercaya (-Y) untuk profil ini.",
+  "err.x11.refused": "Penerusan X11: server menolak permintaan (X11Forwarding mungkin dinonaktifkan di sshd_config-nya, atau xauth tidak ada di server).",
+  "err.x11.badDisplay": "Penerusan X11: \"{display}\" bukan tampilan X yang valid (contoh yang diharapkan: :0, localhost:10.0 atau 127.0.0.1:0.0). Perbaiki di Pengaturan.",
+  "err.x11.xauthMissing": "Penerusan X11 tidak tepercaya memerlukan xauth, yang biasanya tidak disediakan server X di Windows. Aktifkan 'Penerusan X11 tepercaya (-Y)' di Edit sesi › Opsi lainnya, lalu sambungkan ulang.",
   "err.log.autoOpen": "Tidak dapat membuat log sesi otomatis di {dir}: {error}. Pilih folder log lain di Pengaturan › Terminal, atau nonaktifkan “Catat sesi secara otomatis” untuk sesi ini."
 }

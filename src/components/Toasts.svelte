@@ -50,6 +50,10 @@
       />
       <span class="sr-only">{t(item.kind === "error" ? "common.toastError" : item.kind === "success" ? "common.toastSuccess" : "common.toastInfo")}</span>
       <p class="min-w-0 flex-1 leading-5 break-words text-fg-2 select-text">{item.message}</p>
+      {#if item.action}
+        {@const action = item.action}
+        <button type="button" class="btn btn-ghost btn-sm shrink-0" onclick={() => { action.run(); dismiss(item.id); }}>{action.label}</button>
+      {/if}
       <button type="button" class="btn-icon -my-0.5 -me-1.5 size-6" aria-label={t("common.dismissToast")} onclick={() => dismiss(item.id)}>
         <Icon name="x" size={14} />
       </button>

@@ -59,6 +59,88 @@ pub struct Opts {
     pub window_size: Option<u32>,
     /// TCP_NODELAY on accepted sockets (russh default: off, Nagle on).
     pub nodelay: bool,
+    /// x11-req is accepted and answered with an X11 channel (otherwise refused).
+    pub x11: Option<X11Probe>,
+}
+
+/// On x11-req the server opens an `x11` channel like sshd does for a remote X client: it sends an X11 connection
+/// setup with the requested cookie (or a wrong one) and stores the first reply bytes (empty: the channel was refused or closed).
+#[derive(Clone, Default)]
+pub struct X11Probe {
+    pub wrong_cookie: bool,
+    /// x11-req is refused (sshd with `X11Forwarding no`).
+    pub refuse: bool,
+    /// Instead of one connection, this many x11 channels are opened at once and never send a setup.
+    pub flood: usize,
+    /// An x11 channel is opened without any x11-req: when a shell starts and when a direct-tcpip channel
+    /// opens (a jump host).
+    pub unrequested: bool,
+    /// Cookies of the x11-req requests received.
+    pub cookies: Arc<Mutex<Vec<String>>>,
+    pub reply: Arc<Mutex<Option<Vec<u8>>>>,
+    /// Flood: (channels the client accepted, how many of those it closed later).
+    pub flood_result: Arc<Mutex<Option<(usize, usize)>>>,
+}
+
+impl X11Probe {
+    fn connect(&self, handle: server::Handle, setup: Vec<u8>) {
+        let slot = self.reply.clone();
+        tokio::spawn(async move {
+            use tokio::io::{AsyncReadExt, AsyncWriteExt};
+            let mut reply = Vec::new();
+            if let Ok(ch) = handle.channel_open_x11("127.0.0.1", 40000).await {
+                let mut s = ch.into_stream();
+                let _ = s.write_all(&setup).await;
+                let mut buf = [0u8; 8];
+                let _ = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+                    while reply.len() < 8 {
+                        match s.read(&mut buf).await {
+                            Ok(n) if n > 0 => reply.extend_from_slice(&buf[..n]),
+                            _ => break,
+                        }
+                    }
+                })
+                .await;
+            }
+            *slot.lock().unwrap() = Some(reply);
+        });
+    }
+
+    fn flood(&self, handle: server::Handle) {
+        let (n, slot) = (self.flood, self.flood_result.clone());
+        tokio::spawn(async move {
+            use tokio::io::AsyncReadExt;
+            let mut open = Vec::new();
+            for _ in 0..n {
+                if let Ok(ch) = handle.channel_open_x11("127.0.0.1", 40000).await {
+                    open.push(ch.into_stream());
+                }
+            }
+            let accepted = open.len();
+            let mut closed = 0;
+            for mut s in open {
+                let mut b = [0u8; 1];
+                let read = tokio::time::timeout(std::time::Duration::from_secs(15), s.read(&mut b));
+                if matches!(read.await, Ok(Ok(0) | Err(_))) {
+                    closed += 1;
+                }
+            }
+            *slot.lock().unwrap() = Some((accepted, closed));
+        });
+    }
+}
+
+fn x11_setup(proto: &str, cookie: &[u8]) -> Vec<u8> {
+    let pad = |v: &mut Vec<u8>| v.resize(v.len().div_ceil(4) * 4, 0);
+    let mut v = vec![b'l', 0, 11, 0, 0, 0];
+    v.extend_from_slice(&u16::try_from(proto.len()).unwrap().to_le_bytes());
+    v.extend_from_slice(&u16::try_from(cookie.len()).unwrap().to_le_bytes());
+    v.extend_from_slice(&[0, 0]);
+    v.extend_from_slice(proto.as_bytes());
+    pad(&mut v);
+    v.extend_from_slice(cookie);
+    pad(&mut v);
+    v
 }
 
 /// Holds the SFTP server at a given point (a deterministic "midway" for cancel and disconnect tests).
@@ -204,6 +286,15 @@ struct Conn {
     key_ok: bool,
     /// Remote (-R) forward listeners: (address, port) -> accept task
     forwards: HashMap<(String, u32), JoinHandle<()>>,
+}
+
+impl Conn {
+    /// An X11 channel nobody asked for (probe `unrequested`), with a well-formed setup.
+    fn unrequested_x11(&self, session: &Session) {
+        if let Some(p) = self.opts.x11.as_ref().filter(|p| p.unrequested) {
+            p.connect(session.handle(), x11_setup("MIT-MAGIC-COOKIE-1", &[0; 16]));
+        }
+    }
 }
 
 impl Drop for Conn {
@@ -353,7 +444,40 @@ impl server::Handler for Conn {
             return session.channel_failure(channel);
         };
         session.channel_success(channel)?;
+        self.unrequested_x11(session);
         tokio::spawn(fake_shell(ch, self.sizes.clone()));
+        Ok(())
+    }
+
+    async fn x11_request(
+        &mut self,
+        channel: ChannelId,
+        _single_connection: bool,
+        proto: &str,
+        cookie: &str,
+        _screen: u32,
+        session: &mut Session,
+    ) -> Result<(), Self::Error> {
+        let Some(probe) = self.opts.x11.clone() else {
+            return session.channel_failure(channel);
+        };
+        probe.cookies.lock().unwrap().push(cookie.to_string());
+        if probe.refuse {
+            return session.channel_failure(channel);
+        }
+        session.channel_success(channel)?;
+        if probe.flood > 0 {
+            probe.flood(session.handle());
+            return Ok(());
+        }
+        let mut cookie: Vec<u8> = (0..cookie.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&cookie[i..i + 2], 16).unwrap())
+            .collect();
+        if probe.wrong_cookie {
+            cookie[0] ^= 1;
+        }
+        probe.connect(session.handle(), x11_setup(proto, &cookie));
         Ok(())
     }
 
@@ -514,8 +638,9 @@ impl server::Handler for Conn {
         _orig_addr: &str,
         _orig_port: u32,
         reply: ChannelOpenHandle,
-        _session: &mut Session,
+        session: &mut Session,
     ) -> Result<(), Self::Error> {
+        self.unrequested_x11(session);
         let Ok(port) = u16::try_from(port) else {
             reply.reject(ChannelOpenFailure::ConnectFailed).await;
             return Ok(());

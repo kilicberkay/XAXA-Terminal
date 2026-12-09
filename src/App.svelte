@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import type { UnlistenFn } from "@tauri-apps/api/event";
-  import { api, onFtpClosed, onSshClosed, onTermExit, onVaultLocked } from "./lib/api";
+  import { api, onFtpClosed, onSshClosed, onSshWarning, onTermExit, onVaultLocked } from "./lib/api";
   import {
     activeTab,
     app,
@@ -11,6 +11,7 @@
     focusAdjacentPane,
     handleFtpClosed,
     handleSshClosed,
+    handleSshWarning,
     handleTermExit,
     initVault,
     liveConnections,
@@ -58,6 +59,7 @@
     for (const p of [
       onTermExit(handleTermExit),
       onSshClosed(handleSshClosed),
+      onSshWarning(handleSshWarning),
       onFtpClosed(handleFtpClosed),
       onVaultLocked(vaultLocked),
     ]) {
