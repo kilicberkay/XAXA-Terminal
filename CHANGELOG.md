@@ -2,6 +2,10 @@
 
 All notable changes to XAXA Terminal are documented in this file.
 
+## [Unreleased]
+
+- **SSH X11 forwarding**: new per-profile "Forward X11 (-X)" option (off by default) with an optional "Trusted (-Y)" mode, like OpenSSH. The server only gets a random fake cookie; each X11 connection must present it before the real cookie (a fresh untrusted one from `xauth` in -X mode) is passed to the local X server. Works through ProxyJump and in split panes. Unix sockets, TCP displays and XQuartz launchd sockets are supported; on Windows an X server such as VcXsrv, X410 or Xming is needed (new "X display" setting, default `127.0.0.1:0.0`). `ForwardX11` / `ForwardX11Trusted` from `~/.ssh/config` and PuTTY's X11 forwarding flag are imported; trusted mode is cleared when importing a vault export.
+
 ## [0.9.10]
 
 Brand and fix release: the app moves to the XAXA brand v3 colors, logo and icons, the blank white window after Windows login or an update is fixed, and FileZilla imports no longer force TLS. No change to transfers, connections or the vault.
