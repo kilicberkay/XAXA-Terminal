@@ -1,9 +1,9 @@
 <div align="center">
-  <picture><source media="(prefers-color-scheme: dark)" srcset="docs/brand/readme-header-dark.svg"><img alt="XAXA — Own the connection." src="docs/brand/readme-header-light.svg"></picture>
+  <picture><source media="(prefers-color-scheme: dark)" srcset="docs/brand/readme-header-dark.svg"><img alt="XAXA — Your server. Direct." src="docs/brand/readme-header-light.svg"></picture>
   <h1>XAXA Terminal</h1>
   <p>
     <strong>No account. No cloud. No telemetry.</strong><br />
-    A local-only SSH, SFTP, and local terminal client.<br />
+    A local-only SSH, SFTP, FTP/FTPS, Telnet, serial, and local terminal client.<br />
     A lightweight, open-source, cross-platform alternative to MobaXterm — built with Tauri 2 (Rust) and Svelte 5.
   </p>
 
@@ -41,36 +41,39 @@
 ### Terminal & Workflow
 - **Tabs & Grid Split Panes:** Drag-to-reorder tabs, grid & main+stack split layouts (up to 3×3) with per-pane independent shells or SSH profiles, WebGL-accelerated `xterm.js` rendering, in-terminal search, and session recording (plain text or raw ANSI).
 - **Multi-Exec:** Broadcast input simultaneously across multiple selected terminal panes.
-- **Local Shells:** Open local `zsh`, `bash`, `fish`, PowerShell 7, WSL distributions, Git Bash, or Command Prompt sessions alongside your SSH tabs, with a configurable default shell.
+- **Local Shells:** Open any shell listed in `/etc/shells` (`zsh`, `bash`, `fish`, …) on Linux and macOS, or PowerShell 7, Windows PowerShell, Command Prompt, Git Bash, and WSL distributions on Windows, alongside your SSH tabs, with a configurable default shell. On Windows, the installer ships Microsoft's ConPTY so mouse input reaches TUI apps (vim, tmux, htop).
 - **Serial & Telnet Terminals:** Open serial ports (COM / `/dev/tty*`, with data bits, parity, stop bits and flow control) and Telnet sessions as terminal tabs.
-- **Command Palette:** `Ctrl+K` / `Ctrl+Shift+P` for quick access to sessions and actions.
+- **Clipboard & Paste:** Optional Windows-style `Ctrl+C` / `Ctrl+V` (on by default on Windows), copy on select, middle-click paste, multi-line paste confirmation (skipped when the program uses bracketed paste), and opt-in OSC 52 clipboard access for remote tmux/vim.
+- **Sessions:** Groups and nested groups (`Staging/DB`), multi-select bulk move and delete, sorting by name or recent use, quick connect (`host`, `host:port`, or an `ssh -p … -i … user@host` command), and tab restore on startup (can be turned off).
+- **Command Palette:** `Ctrl+K` / `Ctrl+Shift+P` for quick access to sessions, terminal actions, and transfers.
 - **Snippets:** Save reusable commands in the encrypted vault and execute or paste them with a single click.
-- **Themes & Localization:** Adaptive Dark and Light themes, plus 10 built-in languages — English, Turkish, German, French, Spanish, Portuguese (BR), Russian, Indonesian, Simplified Chinese, and Arabic (full RTL).
+- **Themes & Localization:** Dark, Light, or follow-the-system theme, plus 10 built-in languages — English, Turkish, German, French, Spanish, Portuguese (BR), Russian, Indonesian, Simplified Chinese, and Arabic (full RTL).
 
 ### SSH & Security
 - **Authentication:** Password, private key (with passphrase), OpenSSH user certificates, SSH agent, and 2FA / keyboard-interactive prompts, with optional TOTP code autofill per profile.
 - **ProxyJump & Proxies:** Connect through jump/bastion hosts with per-hop authentication and host key verification, or tunnel through HTTP CONNECT and SOCKS5 proxies (with optional username and password).
 - **Host Key Verification:** Strict `known_hosts` validation with SHA-256 fingerprints, key-change warnings, `@revoked` enforcement, and a built-in Known Hosts manager.
-- **Session Import:** Import existing hosts directly from `~/.ssh/config` (including `Include` directives, port forwards and `ssh -W` ProxyCommand), **FileZilla** (`sitemanager.xml`), **MobaXterm** (`.mxtsessions` / `MobaXterm.ini`), **PuTTY** (`.reg` export), and **WinSCP** (`WinSCP.ini`).
+- **Session Import:** Import existing hosts directly from `~/.ssh/config` (including `Include` directives, port forwards and `ssh -W` ProxyCommand), **FileZilla** (`sitemanager.xml`), **MobaXterm** (`.mxtsessions` / `MobaXterm.ini`, or read automatically on Windows), **PuTTY / KiTTY** (`.reg` export), and **WinSCP** (`WinSCP.ini`). FileZilla and MobaXterm FTP sites and MobaXterm Telnet sessions are imported too.
 - **SSH Key Generator & `ssh-copy-id`:** Generate Ed25519, RSA or ECDSA keys in the app and install the public key on a server.
 - **Per-Profile Options:** Agent forwarding, compression, keep-alive, auto-reconnect, startup commands, auto-start tunnels, color tags, and favorites.
 - **Encrypted Master-Password Vault:** Profiles, secrets, known hosts, and snippets are encrypted with **Argon2id + XChaCha20-Poly1305** in a single local file, with configurable auto-lock and password-protected export/import backups. Optional TOTP (RFC 6238) codes can be stored in the vault, and the vault file can live in a folder of your choice (e.g. a synced directory you control).
 - **Screenshot Protection:** Hides window contents from screen capture and recording tools on Windows and macOS.
 
 ### SFTP, FTP & File Manager
-- **Protocols:** SFTP over SSH, plus standalone **FTP / FTPS / FTPES** connections (passive with automatic active fallback, or active mode per profile).
+- **Protocols:** SFTP over SSH, plus standalone **FTP / FTPS / FTPES** connections (passive or active data mode picked automatically per server, or active mode forced per profile; parallel transfers over pooled connections).
 - **Side Panel & Dual-Pane Modes:** Browse remote directories next to your shell or switch to a full Local ↔ Remote dual-pane file manager with folder comparison, synchronized browsing, and bookmarks.
 - **Folder Follow (OSC 7):** Automatically syncs the SFTP panel with your terminal's working directory, and lets you `cd` the terminal from the file tree.
 - **External Editor Round-Trip:** Open remote files in your local editor; saved changes are detected automatically and uploaded back (with an optional diff review mode).
-- **Remote Tools:** Remote find, archive and extract, remote-to-remote copy, a built-in syntax-highlighted text editor, and local file manager operations (create, rename, delete).
-- **Transfer Queue:** Resumable uploads/downloads (SFTP and FTP), concurrent transfer limits, bandwidth throttling, and drag-and-drop support.
+- **Remote Tools:** Remote find, archive and extract, server-to-server copy, recursive `chmod` / `chown`, a built-in syntax-highlighted text editor, and local file operations (create, rename, cut/copy/paste, delete to Recycle Bin / Trash).
+- **Transfer Queue:** Resumable uploads/downloads (SFTP and FTP), per-connection parallel limits, speed limits, overwrite / newer-only / rename / resume / skip conflict handling, automatic retry of temporary server errors, plain-language error explanations with per-file failure lists, and drag-and-drop. On Windows, remote files and folders can be dragged straight to Explorer or the desktop.
 
 ### Desktop Integration
-Autostart at login, start minimized to the tray, close to tray, window-state persistence, native notifications, and optional background update downloads (see **Settings**).
+Autostart at login, start minimized to the tray, close to tray, window-state persistence, native notifications (terminal bell, finished transfers, disconnects, and commands of 10 s or more finishing in background tabs when the shell emits OSC 133 marks), and optional background update downloads (see **Settings**).
 
 ### Networking & Monitoring
 - **Port Forwarding:** Create and manage local (`-L`), remote (`-R`), and dynamic SOCKS5 (`-D`) SSH tunnels from a dedicated view.
-- **Live Server Stats:** Lightweight status bar showing CPU, memory, network throughput, uptime, active sessions, and disk usage for connected Linux servers.
+- **Live Server Stats:** Lightweight status bar showing CPU, load, memory, network throughput, uptime, logged-in users, and disk usage for connected Linux servers.
+- **Dual-Stack Connect:** SSH, proxy, Telnet, and FTP connections use Happy Eyeballs (RFC 8305), so a host with a broken IPv6 route falls back to IPv4 quickly.
 
 ---
 
@@ -105,14 +108,15 @@ XAXA Terminal is designed to keep all credentials and infrastructure metadata st
 | **Memory Hygiene** | Master password is never written to disk; keys and decrypted vault contents are zeroized and cleared from memory when locked. |
 | **Private Keys** | Key files are never copied into the vault; only their file path is stored. |
 | **Remember on this device (opt-in)** | Off by default. When enabled, the derived vault key (never the master password) is stored in the OS keychain (macOS Keychain, Windows Credential Manager, Linux Secret Service) so the vault opens without a password at startup. Anyone with access to your signed-in OS account can then open the vault. Changing the password updates the stored key; resetting the vault removes it. |
-| **Signed Updates** | Optional update checks (`github.com` / `objects.githubusercontent.com`) are opt-in and can be disabled in **Settings → Updates**. Packages are verified against the embedded minisign public key before installation. |
+| **Signed Updates** | Update checks against GitHub Releases are opt-in and can be disabled in **Settings → Updates**. Packages are verified against the embedded minisign public key before installation. |
+| **Local Diagnostics** | Windows only: the first two minutes of startup are timestamped in `%LOCALAPPDATA%\com.xaxa.terminal\logs\startup.log`. The file stays on your machine and is never uploaded. |
 
 **Vault file location (`vault.xaxa`):**
 - **Linux:** `~/.config/com.xaxa.terminal/`
 - **Windows:** `%APPDATA%\com.xaxa.terminal\`
 - **macOS:** `~/Library/Application Support/com.xaxa.terminal/`
 
-> **Note:** Non-sensitive UI preferences (theme, font size, language, recent sessions) are stored in webview `localStorage`. A forgotten master password cannot be recovered — use **Settings → Security → Export** to keep encrypted backups. See [SECURITY.md](SECURITY.md) to report security issues.
+> **Note:** Non-sensitive UI preferences (theme, font size, language, recent sessions, and open tabs for restore — profile IDs, local shells, and serial / Telnet targets, never passwords) are stored in webview `localStorage`. A forgotten master password cannot be recovered — use **Settings → Security → Export** to keep encrypted backups. See [SECURITY.md](SECURITY.md) to report security issues.
 
 ---
 
@@ -120,7 +124,9 @@ XAXA Terminal is designed to keep all credentials and infrastructure metadata st
 
 Pre-built binaries are available on the [Releases](https://github.com/kilicberkay/xaxa-terminal/releases) page.
 
-> Release packages are not OS code-signed (no Authenticode signing or Apple notarization yet; this needs paid certificates), so your OS may show a first-run warning. In-app updates are independently signed with the project's minisign updater key.
+> Release packages are not OS code-signed (no Authenticode signing or Apple notarization yet; this needs paid certificates), so your OS may show a first-run warning. In-app updates are independently signed with the project's minisign updater key. Each release also includes `SHA256SUMS.txt` and a GitHub build provenance attestation.
+>
+> In-app updates are available for the Windows installer, macOS, and the AppImage. Installs from `.deb`, `.rpm`, or the Arch `PKGBUILD` do not self-update; install the newer package instead.
 
 ### Windows
 Download and run `XAXA.Terminal_<version>_x64-setup.exe` (per-user install, no administrator rights required).  
@@ -150,7 +156,7 @@ makepkg -si
 ```
 
 ### macOS
-Download `aarch64.dmg` (Apple Silicon) or `x64.dmg` (Intel) and drag **XAXA Terminal** to **Applications**.  
+Requires macOS 10.15 or later. Download `XAXA.Terminal_<version>_aarch64.dmg` (Apple Silicon) or `XAXA.Terminal_<version>_x64.dmg` (Intel) and drag **XAXA Terminal** to **Applications**.  
 Because the app is not notarized by Apple, clear the quarantine attribute if Gatekeeper blocks it:
 ```sh
 xattr -dr com.apple.quarantine "/Applications/XAXA Terminal.app"

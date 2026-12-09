@@ -2,6 +2,10 @@
 
 All notable changes to XAXA Terminal are documented in this file.
 
+## [Unreleased]
+
+- Home tagline is back to the brand signature "Your server. Direct." (Turkish: "Sunucun. Doğrudan.").
+
 ## [0.9.10]
 
 Brand and fix release: the app moves to the XAXA brand v3 colors, logo and icons, the blank white window after Windows login or an update is fixed, and FileZilla imports no longer force TLS. No change to transfers, connections or the vault.
