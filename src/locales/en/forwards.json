@@ -44,5 +44,14 @@
   "forwards.remote": "Remote",
   "forwards.saveToProfile": "Save to “{name}”",
   "forwards.saveToProfileTitle": "Save this tunnel in the session; it starts automatically on every connection",
-  "forwards.savedToProfile": "Tunnel saved to “{name}”"
+  "forwards.savedToProfile": "Tunnel saved to “{name}”",
+  "forwards.stopAllTitle": "Stop all tunnels?",
+  "forwards.stopAllWarning": {
+    "one": "{count} active tunnel will stop.",
+    "other": "{count} active tunnels will stop."
+  },
+  "forwards.stopped": "Stopped tunnels",
+  "forwards.restart": "Restart",
+  "forwards.restartLabel": "Restart tunnel {addr}",
+  "forwards.dismissLabel": "Remove {addr} from the list"
 }
