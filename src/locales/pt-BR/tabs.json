@@ -25,5 +25,6 @@
   "tabs.moveShared": "Esta aba compartilha a conexão com outra aba, então não pode ser movida para outra janela.",
   "tabs.moveBusy": "Aguarde a conexão ficar pronta e as transferências e edições terminarem; depois mova a aba.",
   "tabs.moveUnsupported": "Somente abas de terminal podem ser movidas para outra janela.",
-  "tabs.moveFailed": "Não foi possível mover a aba: {error}"
+  "tabs.moveFailed": "Não foi possível mover a aba: {error}",
+  "tabs.releaseToDetach": "Solte para mover para uma nova janela"
 }

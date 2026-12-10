@@ -53,6 +53,8 @@
   let press: { x: number; y: number; from: number; pointer: number } | null = null;
   let dragging = $state(false);
   let dropAt = $state(-1);
+  /** Pointer position while a release would move the dragged tab to a new window (the hint follows it) */
+  let detachAt = $state<{ x: number; y: number } | null>(null);
   let suppressClick = false;
   let strip: HTMLDivElement | undefined = $state();
   let menu = $state<{ x: number; y: number; items: MenuItem[]; opener: HTMLElement } | null>(null);
@@ -110,6 +112,15 @@
     press = null;
     dragging = false;
     dropAt = -1;
+    detachAt = null;
+  }
+
+  /** Released here, off the tabs, the dragged tab would move to a new window */
+  function detachesAt(e: PointerEvent, from: number): boolean {
+    const dragged = ordered[from];
+    const bottom = strip?.getBoundingClientRect().bottom ?? 0;
+    const outside = e.clientY < 0 || e.clientX < 0 || e.clientX > innerWidth || e.clientY > Math.min(innerHeight, bottom + DETACH_DISTANCE);
+    return outside && !!dragged && detachable(dragged);
   }
 
   function onWindowPointerMove(e: PointerEvent): void {
@@ -120,6 +131,7 @@
       dragging = true;
     }
     dropAt = tabIndexAt(e);
+    detachAt = dropAt < 0 && detachesAt(e, press.from) ? { x: e.clientX, y: e.clientY } : null;
   }
 
   function onWindowPointerUp(e: PointerEvent): void {
@@ -132,10 +144,7 @@
     if (!wasDragging) return;
     suppressClick = true;
     setTimeout(() => (suppressClick = false));
-    const dragged = ordered[from];
-    const bottom = strip?.getBoundingClientRect().bottom ?? 0;
-    const outside = e.clientY < 0 || e.clientX < 0 || e.clientX > innerWidth || e.clientY > Math.min(innerHeight, bottom + DETACH_DISTANCE);
-    if (hit < 0 && outside && dragged && detachable(dragged)) void moveTabToWindow(dragged);
+    if (hit < 0 && detachesAt(e, from)) void moveTabToWindow(ordered[from]);
     else if (target >= 0 && target !== from) moveTab(from, target);
   }
 
@@ -256,6 +265,20 @@
   onpointercancel={endDrag}
   onblur={endDrag}
 />
+
+{#if detachAt}
+  <!-- Past the threshold a release opens a new window: said before it happens, so it is not a surprise -->
+  <div
+    class="pointer-events-none fixed z-50 rounded-md bg-primary-700 px-2 py-0.5 text-[11px] font-medium text-on-accent shadow-lg {isRtl()
+      ? '-translate-x-full'
+      : ''}"
+    style="left: {detachAt.x + (isRtl() ? -12 : 12)}px; top: {detachAt.y + 12}px"
+    role="status"
+    data-detach-hint
+  >
+    {t("tabs.releaseToDetach")}
+  </div>
+{/if}
 
 <header class="flex h-10 shrink-0 items-stretch border-b border-line bg-page">
   <!-- Tab windows have no sidebar -->

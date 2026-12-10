@@ -214,6 +214,18 @@ describe("TabBar — drag to reorder", () => {
     expect(app.order).toEqual(["t1", "t2", "t3"]);
   });
 
+  it("dragged far below the tab bar, a hint says a release moves the tab to a new window; back on the tabs it goes", async () => {
+    render(TabBar);
+    await fireEvent.pointerDown(tabGroup("bash"), { button: 0, clientX: 10, clientY: 10, pointerId: 1 });
+    await fireEvent.pointerMove(window, { clientX: 10, clientY: 60, pointerId: 1, buttons: 1 });
+    expect(document.querySelector("[data-detach-hint]")).toBeNull();
+    await fireEvent.pointerMove(window, { clientX: 10, clientY: 400, pointerId: 1, buttons: 1 });
+    expect(document.querySelector("[data-detach-hint]")?.textContent?.trim()).toBe("Release to move to a new window");
+    await fireEvent.pointerMove(tabGroup("web-1"), { clientX: 200, clientY: 10, pointerId: 1, buttons: 1 });
+    expect(document.querySelector("[data-detach-hint]")).toBeNull();
+    await fireEvent.pointerCancel(window, { pointerId: 1 });
+  });
+
   it("movement below the drag threshold keeps the order", async () => {
     render(TabBar);
     await fireEvent.pointerDown(tabGroup("bash"), { button: 0, clientX: 10, clientY: 10, pointerId: 1 });

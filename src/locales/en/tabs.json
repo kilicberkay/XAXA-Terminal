@@ -24,5 +24,6 @@
   "tabs.moveShared": "This tab shares its connection with another tab, so it can't move to another window.",
   "tabs.moveBusy": "Wait until the connection is ready and its transfers and edits finish, then move the tab.",
   "tabs.moveUnsupported": "Only terminal tabs can move to another window.",
-  "tabs.moveFailed": "Couldn't move the tab: {error}"
+  "tabs.moveFailed": "Couldn't move the tab: {error}",
+  "tabs.releaseToDetach": "Release to move to a new window"
 }

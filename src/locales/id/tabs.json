@@ -23,5 +23,6 @@
   "tabs.moveShared": "Tab ini berbagi koneksi dengan tab lain, jadi tidak dapat dipindahkan ke jendela lain.",
   "tabs.moveBusy": "Tunggu hingga koneksi siap serta transfer dan suntingannya selesai, lalu pindahkan tab.",
   "tabs.moveUnsupported": "Hanya tab terminal yang dapat dipindahkan ke jendela lain.",
-  "tabs.moveFailed": "Tidak dapat memindahkan tab: {error}"
+  "tabs.moveFailed": "Tidak dapat memindahkan tab: {error}",
+  "tabs.releaseToDetach": "Lepaskan untuk memindahkan ke jendela baru"
 }

@@ -25,5 +25,6 @@
   "tabs.moveShared": "Cet onglet partage sa connexion avec un autre onglet : il ne peut pas être déplacé vers une autre fenêtre.",
   "tabs.moveBusy": "Attendez que la connexion soit prête et que ses transferts et modifications soient terminés, puis déplacez l'onglet.",
   "tabs.moveUnsupported": "Seuls les onglets de terminal peuvent être déplacés vers une autre fenêtre.",
-  "tabs.moveFailed": "Impossible de déplacer l'onglet : {error}"
+  "tabs.moveFailed": "Impossible de déplacer l'onglet : {error}",
+  "tabs.releaseToDetach": "Relâchez pour déplacer vers une nouvelle fenêtre"
 }
