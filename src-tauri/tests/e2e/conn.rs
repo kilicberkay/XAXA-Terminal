@@ -703,6 +703,7 @@ async fn server_stats() {
                     "memTotal": 2048000u64 * 1024, "memUsed": 512000u64 * 1024, "netRx": null, "netTx": null,
                     "uptime": 1000, "users": [{"name": "xaxa", "sessions": 1}],
                     "disks": [{"mount": "/", "total": 1000 * 1024, "used": 400 * 1024}],
+                    "ports": [],
                 })
             );
             assert_eq!(

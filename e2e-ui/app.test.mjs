@@ -48,7 +48,7 @@ async function profileMenu(name, item) {
 const profileRow = (name) => By.xpath(`//nav[@aria-label="Session list"]//span[normalize-space()="${name}"]`);
 
 async function openSettings() {
-  await click(d, label("Settings"));
+  await click(d, By.css('button[aria-label="Settings"]'));
   await visible(d, By.css('dialog[aria-label="Settings"]'));
 }
 
