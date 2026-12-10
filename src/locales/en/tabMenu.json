@@ -5,5 +5,9 @@
   "tabMenu.duplicate": "Duplicate",
   "tabMenu.reconnect": "Reconnect",
   "tabMenu.closeAll": "Close all tabs",
-  "tabMenu.rename": "Rename tab"
+  "tabMenu.rename": "Rename tab",
+  "tabMenu.reconnectForce": "Reconnect (force)",
+  "tabMenu.restart": "Restart",
+  "tabMenu.color": "Color: {color}",
+  "tabMenu.colorDefault": "Color: profile default"
 }

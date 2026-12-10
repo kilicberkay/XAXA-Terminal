@@ -22,6 +22,9 @@ const FONT_DEFAULT = 13;
 const isWindows = typeof navigator !== "undefined" && /Windows/i.test(navigator.userAgent);
 /** Evaluated per call (unlike isWindows) so tests can change the user agent */
 export const onWindows = (): boolean => typeof navigator !== "undefined" && /Win/i.test(navigator.platform || navigator.userAgent);
+/** Evaluated per call so tests can change the platform */
+export const isMac = (): boolean =>
+  typeof navigator !== "undefined" && /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent);
 
 /** Same rules as the backend's X display check: empty, host:N[.S] (6000+N <= 65535) or /socket/path:N[.S] */
 export function validX11Display(v: string): boolean {
@@ -37,11 +40,19 @@ export function validX11Display(v: string): boolean {
 /** Defaults of app-wide shortcuts (App.svelte); in-terminal shortcuts are fixed */
 export const SHORTCUTS = {
   newTab: "Ctrl+Shift+T",
+  reopenTab: "Ctrl+Shift+Y",
   closeTab: "Ctrl+Shift+W",
+  closePane: "Ctrl+Shift+X",
+  renameTab: "Ctrl+Shift+F2",
   splitPane: "Ctrl+Shift+D",
+  splitDown: "Ctrl+Shift+O",
   zoomPane: "Ctrl+Shift+Z",
   nextTab: "Ctrl+Tab",
   prevTab: "Ctrl+Shift+Tab",
+  moveTabLeft: "Ctrl+Shift+PageUp",
+  moveTabRight: "Ctrl+Shift+PageDown",
+  toggleRecording: "Ctrl+Shift+E",
+  toggleBroadcast: "Ctrl+Shift+A",
   toggleSidebar: "Ctrl+B",
   togglePanels: "Ctrl+Shift+B",
   palette: "Ctrl+Shift+P",
@@ -50,16 +61,25 @@ export const SHORTCUTS = {
   fontBigger: "Ctrl+=",
   fontSmaller: "Ctrl+-",
   fontReset: "Ctrl+0",
+  shortcutList: "Ctrl+Shift+H",
 } as const;
 export type ShortcutId = keyof typeof SHORTCUTS;
 /** Translation keys of the shortcut names */
 export const SHORTCUT_LABELS: Record<ShortcutId, string> = {
   newTab: "settings.shortcutNewTab",
+  reopenTab: "settings.shortcutReopenTab",
   closeTab: "settings.shortcutCloseTab",
+  closePane: "settings.shortcutClosePane",
+  renameTab: "settings.shortcutRenameTab",
   splitPane: "settings.shortcutSplitPane",
+  splitDown: "settings.shortcutSplitDown",
   zoomPane: "settings.shortcutZoomPane",
   nextTab: "settings.shortcutNextTab",
   prevTab: "settings.shortcutPrevTab",
+  moveTabLeft: "settings.shortcutMoveTabLeft",
+  moveTabRight: "settings.shortcutMoveTabRight",
+  toggleRecording: "settings.shortcutToggleRecording",
+  toggleBroadcast: "settings.shortcutToggleBroadcast",
   toggleSidebar: "tabs.toggleSidebar",
   togglePanels: "settings.shortcutTogglePanels",
   palette: "settings.shortcutCommandPalette",
@@ -68,10 +88,22 @@ export const SHORTCUT_LABELS: Record<ShortcutId, string> = {
   fontBigger: "settings.shortcutFontBigger",
   fontSmaller: "settings.shortcutFontSmaller",
   fontReset: "settings.shortcutFontReset",
+  shortcutList: "settings.shortcutList",
 };
 export const SHORTCUT_IDS = Object.keys(SHORTCUTS) as ShortcutId[];
-/** Fixed shortcuts (in-terminal, Ctrl+K, tab numbers): assigning them counts as a conflict */
-export const FIXED_SHORTCUTS = ["Ctrl+K", "Ctrl+Shift+C", "Ctrl+Shift+V", "Ctrl+Shift+F", ..."123456789".split("").map((d) => `Ctrl+${d}`)];
+/** Fixed shortcuts (in-terminal, Ctrl+K, tab numbers, pane focus): assigning them counts as a conflict */
+export const FIXED_SHORTCUTS = [
+  "Ctrl+K",
+  "Ctrl+Shift+C",
+  "Ctrl+Shift+V",
+  "Ctrl+Shift+F",
+  ..."123456789".split("").flatMap((d) => [`Ctrl+${d}`, `Ctrl+Alt+${d}`]),
+  ...["Up", "Down", "Left", "Right"].map((d) => `Ctrl+Alt+Arrow${d}`),
+];
+
+/** Display form of a combo: on macOS Ctrl (Cmd) and Alt (Option) show as ⌘ and ⌥ */
+export const keyLabel = (combo: string): string =>
+  isMac() ? combo.replace(/^Ctrl\+/, "⌘").replace(/(^|\+|⌘)Alt\+/, "$1⌥").replace("Shift+", "⇧") : combo;
 
 const KEY_NAMES: Record<string, string> = {
   Tab: "Tab",
@@ -102,18 +134,23 @@ const PHYSICAL_PUNCT: Record<string, string> = {
 };
 
 /**
- * Turns a key with Ctrl (Cmd on macOS) into the "Ctrl+Shift+T" form.
+ * Turns a key with Ctrl (Cmd on macOS) and/or Alt into the "Ctrl+Alt+Shift+T" form.
  * Letters, digits and named keys use the physical key (independent of keyboard layout); punctuation uses the
  * character the layout produces (e.key), so Ctrl+"-" is "-" on Turkish Q too, where "-" sits on the US "=" key,
  * and unshifted "," / "=" also work on AZERTY (KeyM). Digit keys stay digits (AZERTY Ctrl+6 is tab 6, not Ctrl+-).
  * When a non-Latin layout produces a letter on a
  * physical punctuation key (e.g. Russian/Arabic Comma), it falls back to the physical punctuation key.
- * Combos with Alt are not taken: on Windows Ctrl+Alt is AltGr, used to type characters.
+ * Plain keys (no Ctrl/Cmd, no Alt) are not taken. AltGr (Ctrl+Alt on Windows) types characters, so it is not a combo.
  */
 export function comboOf(e: KeyboardEvent): string | null {
-  if (e.ctrlKey === e.metaKey || e.altKey) return null;
+  if (e.ctrlKey && e.metaKey) return null;
+  const ctrl = e.ctrlKey || e.metaKey;
+  if (!ctrl && !e.altKey) return null;
+  if (e.altKey && e.getModifierState?.("AltGraph")) return null;
   const c = e.code || e.key; // code may be empty in synthetic events
-  const punct = e.key.length === 1 && !/[\p{L}\p{N}\s]/u.test(e.key) ? e.key : undefined;
+  // shortcut: with Alt (macOS Option types symbols) punctuation uses the physical US key; a layout-aware map would be exact
+  const produced = e.key.length === 1 && !/[\p{L}\p{N}\s]/u.test(e.key) ? e.key : undefined;
+  const punct = e.altKey ? (PHYSICAL_PUNCT[c] ?? produced) : produced;
   let key: string | undefined;
   if (!e.shiftKey && (punct === "," || punct === "-" || punct === "=") && !/^Digit/.test(c)) {
     key = punct;
@@ -133,17 +170,22 @@ export function comboOf(e: KeyboardEvent): string | null {
   }
   if (!key) return null;
   // Ctrl++ (Shift+= on US) and Ctrl+* (the key next to "-" on Turkish Q) zoom in too: Shift is ignored on "="
-  return `Ctrl+${e.shiftKey && key !== "=" ? "Shift+" : ""}${key}`;
+  return `${ctrl ? "Ctrl+" : ""}${e.altKey ? "Alt+" : ""}${e.shiftKey && key !== "=" ? "Shift+" : ""}${key}`;
 }
 
 const validCombo = (v: unknown): v is string =>
-  typeof v === "string" && v.length <= 24 && /^Ctrl\+(Shift\+)?[^+]+$/.test(v);
+  typeof v === "string" && v.length <= 24 && /^(Ctrl\+(Alt\+)?|Alt\+)(Shift\+)?[^+]+$/.test(v);
 
 export const shortcut = (id: ShortcutId): string => settings.shortcuts[id] ?? SHORTCUTS[id];
 
-/** Changes the font size by delta; 0 resets to the default */
+/** Session zoom: an offset on top of the saved font size, never written to the settings */
+export const zoom = $state({ offset: 0 });
+/** Font size the terminals use: the saved size plus the session zoom */
+export const termFontSize = (): number => clamp(settings.fontSize + zoom.offset, FONT_MIN, FONT_MAX, FONT_DEFAULT);
+
+/** Zooms the terminals by delta points; 0 goes back to the saved font size */
 export function zoomFont(delta: number): void {
-  settings.fontSize = delta ? clamp(settings.fontSize + delta, FONT_MIN, FONT_MAX, FONT_DEFAULT) : FONT_DEFAULT;
+  zoom.offset = delta ? clamp(termFontSize() + delta, FONT_MIN, FONT_MAX, FONT_DEFAULT) - settings.fontSize : 0;
 }
 
 export interface Settings {

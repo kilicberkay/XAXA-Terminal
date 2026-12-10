@@ -202,7 +202,11 @@ describe("loading", () => {
     ["confirmTransfer", "false", true],
     ["rightClickPaste", "true", false],
     ["ctrlCopyPaste", "yes", false],
-    ["shortcuts", { newTab: "Ctrl+Alt+T", closeTab: 5, unknown: "Ctrl+X", lock: "Ctrl+Shift+F12" }, { lock: "Ctrl+Shift+F12" }],
+    [
+      "shortcuts",
+      { newTab: "Ctrl+Alt+T", closeTab: 5, unknown: "Ctrl+X", lock: "Ctrl+Shift+F12", palette: "T", settings: "Shift+X", zoomPane: "Alt+Shift+Z" },
+      { newTab: "Ctrl+Alt+T", lock: "Ctrl+Shift+F12", zoomPane: "Alt+Shift+Z" },
+    ],
     ["shortcuts", "Ctrl+T", {}],
     ["keywordHighlight", "true", false],
     ["highlightRules", "x", DEFAULT_HIGHLIGHT_RULES],
@@ -356,7 +360,7 @@ describe("theme", () => {
 describe("shortcuts", () => {
   const ev = (init: KeyboardEventInit) => new KeyboardEvent("keydown", init);
 
-  it("comboOf turns the physical key into Ctrl[+Shift]+Key; keys with Alt or without Ctrl are not taken", async () => {
+  it("comboOf turns the physical key into Ctrl[+Alt][+Shift]+Key or Alt[+Shift]+Key; plain keys and AltGr are not taken", async () => {
     const { comboOf } = await load();
     expect(comboOf(ev({ code: "KeyT", key: "T", ctrlKey: true, shiftKey: true }))).toBe("Ctrl+Shift+T");
     expect(comboOf(ev({ code: "KeyT", key: "t", metaKey: true }))).toBe("Ctrl+T");
@@ -364,8 +368,17 @@ describe("shortcuts", () => {
     expect(comboOf(ev({ code: "Numpad0", key: "0", ctrlKey: true }))).toBe("Ctrl+0");
     expect(comboOf(ev({ code: "F5", key: "F5", ctrlKey: true }))).toBe("Ctrl+F5");
     expect(comboOf(ev({ code: "Tab", key: "Tab", ctrlKey: true, shiftKey: true }))).toBe("Ctrl+Shift+Tab");
-    expect(comboOf(ev({ code: "KeyT", key: "t", ctrlKey: true, altKey: true }))).toBeNull();
+    expect(comboOf(ev({ code: "KeyT", key: "t", ctrlKey: true, altKey: true }))).toBe("Ctrl+Alt+T");
+    expect(comboOf(ev({ code: "KeyT", key: "T", altKey: true, shiftKey: true }))).toBe("Alt+Shift+T");
+    expect(comboOf(ev({ code: "PageUp", key: "PageUp", ctrlKey: true, shiftKey: true }))).toBe("Ctrl+Shift+PageUp");
+    // macOS Option types a symbol: punctuation falls back to the physical key
+    expect(comboOf(ev({ code: "Comma", key: "≤", altKey: true }))).toBe("Alt+,");
+    // AltGr (Ctrl+Alt on Windows) types characters
+    const altGr = ev({ code: "KeyQ", key: "@", ctrlKey: true, altKey: true });
+    vi.spyOn(altGr, "getModifierState").mockImplementation((k) => k === "AltGraph");
+    expect(comboOf(altGr)).toBeNull();
     expect(comboOf(ev({ code: "KeyT", key: "t", shiftKey: true }))).toBeNull();
+    expect(comboOf(ev({ code: "KeyT", key: "t" }))).toBeNull();
     expect(comboOf(ev({ code: "ControlLeft", key: "Control", ctrlKey: true }))).toBeNull();
   });
 
@@ -408,10 +421,44 @@ describe("shortcuts", () => {
     expect(m.shortcut("lock")).toBe("Ctrl+Shift+F12");
     expect(m.shortcut("newTab")).toBe("Ctrl+Shift+T");
     m.zoomFont(1);
-    expect(m.settings.fontSize).toBe(36);
+    expect(m.termFontSize()).toBe(36);
     m.zoomFont(-1);
-    expect(m.settings.fontSize).toBe(35);
+    expect(m.termFontSize()).toBe(35);
     m.zoomFont(0);
-    expect(m.settings.fontSize).toBe(13);
+    expect(m.termFontSize()).toBe(36);
+  });
+
+  it("zoom is a session offset: the saved font size never changes and reset goes back to it", async () => {
+    const m = await load({ fontSize: 16 });
+    m.zoomFont(1);
+    m.zoomFont(1);
+    expect(m.termFontSize()).toBe(18);
+    expect(m.settings.fontSize).toBe(16);
+    // Changing the saved size keeps the zoom on top of it
+    m.settings.fontSize = 20;
+    expect(m.termFontSize()).toBe(22);
+    for (let i = 0; i < 40; i++) m.zoomFont(-1);
+    expect(m.termFontSize()).toBe(m.FONT_MIN);
+    m.zoomFont(0);
+    expect(m.zoom.offset).toBe(0);
+    expect(m.termFontSize()).toBe(20);
+  });
+
+  it("keyLabel shows ⌘ / ⌥ / ⇧ on macOS only; fixed shortcuts cover pane focus and tab switching", async () => {
+    const m = await load();
+    expect(m.keyLabel("Ctrl+Alt+Shift+T")).toBe("Ctrl+Alt+Shift+T");
+    const platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+    try {
+      expect(m.keyLabel("Ctrl+Shift+T")).toBe("⌘⇧T");
+      expect(m.keyLabel("Ctrl+Alt+K")).toBe("⌘⌥K");
+      expect(m.keyLabel("Alt+K")).toBe("⌥K");
+    } finally {
+      platform.mockRestore();
+    }
+    expect(m.FIXED_SHORTCUTS).toEqual(expect.arrayContaining(["Ctrl+Alt+1", "Ctrl+Alt+ArrowLeft", "Ctrl+9"]));
+    // Every default is unique and none is a fixed shortcut
+    const defaults = Object.values(m.SHORTCUTS);
+    expect(new Set(defaults).size).toBe(defaults.length);
+    expect(defaults.filter((c) => m.FIXED_SHORTCUTS.includes(c))).toEqual([]);
   });
 });

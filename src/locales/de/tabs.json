@@ -19,5 +19,6 @@
   "tabs.confirmCloseWorkBody": {
     "one": "{count} unvollständige Übertragung oder ungespeicherte Bearbeitung geht verloren. Trotzdem schließen?",
     "other": "{count} unvollständige Übertragungen oder ungespeicherte Bearbeitungen gehen verloren. Trotzdem schließen?"
-  }
+  },
+  "tabs.noClosedTabs": "Keine kürzlich geschlossenen Tabs"
 }

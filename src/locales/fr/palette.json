@@ -15,5 +15,16 @@
   "palette.off": "Désactivé",
   "palette.clearTerminal": "Effacer le terminal",
   "palette.retryFailedTransfers": "Relancer les transferts échoués",
-  "palette.clearFinishedTransfers": "Effacer les transferts terminés"
+  "palette.clearFinishedTransfers": "Effacer les transferts terminés",
+  "palette.shortcuts": "Raccourcis",
+  "palette.shortcutsTitle": "Raccourcis clavier",
+  "palette.shortcutsPlaceholder": "Rechercher un raccourci…",
+  "palette.showShortcuts": "Afficher les raccourcis clavier",
+  "palette.toggleCopyOnSelect": "Basculer la copie à la sélection",
+  "palette.broadcastAll": "Multi-exécution : inclure tous les terminaux",
+  "palette.broadcastTab": "Multi-exécution : cet onglet uniquement",
+  "palette.broadcastNone": "Multi-exécution : retirer tous les terminaux",
+  "palette.reopenTab": "Rouvrir l'onglet fermé",
+  "palette.layout": "Disposition : {name}",
+  "palette.startRecording": "Démarrer l'enregistrement (texte brut)"
 }

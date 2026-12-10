@@ -20,5 +20,6 @@
     "one": "{count} transfert inachevé ou modification non enregistrée sera perdu. Fermer quand même ?",
     "many": "{count} transferts inachevés ou modifications non enregistrées seront perdus. Fermer quand même ?",
     "other": "{count} transferts inachevés ou modifications non enregistrées seront perdus. Fermer quand même ?"
-  }
+  },
+  "tabs.noClosedTabs": "Aucun onglet fermé récemment"
 }

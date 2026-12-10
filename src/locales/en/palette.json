@@ -15,5 +15,16 @@
   "palette.off": "Off",
   "palette.clearTerminal": "Clear terminal",
   "palette.retryFailedTransfers": "Retry failed transfers",
-  "palette.clearFinishedTransfers": "Clear finished transfers"
+  "palette.clearFinishedTransfers": "Clear finished transfers",
+  "palette.shortcuts": "Shortcuts",
+  "palette.shortcutsTitle": "Keyboard shortcuts",
+  "palette.shortcutsPlaceholder": "Search shortcuts…",
+  "palette.showShortcuts": "Show keyboard shortcuts",
+  "palette.toggleCopyOnSelect": "Toggle copy on select",
+  "palette.broadcastAll": "Multi-exec: join all terminals",
+  "palette.broadcastTab": "Multi-exec: this tab only",
+  "palette.broadcastNone": "Multi-exec: leave all terminals",
+  "palette.reopenTab": "Reopen closed tab",
+  "palette.layout": "Layout: {name}",
+  "palette.startRecording": "Start recording (plain text)"
 }

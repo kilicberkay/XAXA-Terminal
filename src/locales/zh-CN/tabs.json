@@ -18,5 +18,6 @@
   "tabs.allTabs": "所有标签页",
   "tabs.confirmCloseWorkBody": {
     "other": "{count} 个未完成的传输或未保存的编辑将会丢失。仍要关闭吗？"
-  }
+  },
+  "tabs.noClosedTabs": "没有最近关闭的标签页"
 }

@@ -5,5 +5,9 @@
   "tabMenu.duplicate": "Duplizieren",
   "tabMenu.reconnect": "Neu verbinden",
   "tabMenu.closeAll": "Alle Tabs schließen",
-  "tabMenu.rename": "Tab umbenennen"
+  "tabMenu.rename": "Tab umbenennen",
+  "tabMenu.reconnectForce": "Neu verbinden (erzwingen)",
+  "tabMenu.restart": "Neu starten",
+  "tabMenu.color": "Farbe: {color}",
+  "tabMenu.colorDefault": "Farbe: Profilstandard"
 }

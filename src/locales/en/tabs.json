@@ -19,5 +19,6 @@
   "tabs.confirmCloseWorkBody": {
     "one": "{count} unfinished transfer or unsaved edit will be lost. Close anyway?",
     "other": "{count} unfinished transfers or unsaved edits will be lost. Close anyway?"
-  }
+  },
+  "tabs.noClosedTabs": "No recently closed tabs"
 }

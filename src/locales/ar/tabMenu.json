@@ -5,5 +5,9 @@
   "tabMenu.duplicate": "تكرار",
   "tabMenu.reconnect": "إعادة الاتصال",
   "tabMenu.closeAll": "إغلاق جميع التبويبات",
-  "tabMenu.rename": "إعادة تسمية التبويب"
+  "tabMenu.rename": "إعادة تسمية التبويب",
+  "tabMenu.reconnectForce": "إعادة الاتصال (إجباري)",
+  "tabMenu.restart": "إعادة التشغيل",
+  "tabMenu.color": "اللون: {color}",
+  "tabMenu.colorDefault": "اللون: افتراضي الملف الشخصي"
 }

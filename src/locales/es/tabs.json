@@ -20,5 +20,6 @@
     "one": "Se perderá {count} transferencia sin terminar o edición sin guardar. ¿Cerrar de todos modos?",
     "many": "Se perderán {count} transferencias sin terminar o ediciones sin guardar. ¿Cerrar de todos modos?",
     "other": "Se perderán {count} transferencias sin terminar o ediciones sin guardar. ¿Cerrar de todos modos?"
-  }
+  },
+  "tabs.noClosedTabs": "No hay pestañas cerradas recientemente"
 }

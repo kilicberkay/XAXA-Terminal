@@ -1,7 +1,7 @@
 import { save } from "@tauri-apps/plugin-dialog";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { answer, app, handleSshClosed, handleTermExit, openLocal, prompt, quickConnect, setMultiExec } from "../lib/app.svelte";
+import { answer, app, handleSshClosed, handleTermExit, openLocal, openSerial, prompt, quickConnect, setMultiExec } from "../lib/app.svelte";
 import { OSC7_HOOK } from "../lib/shell";
 import { toasts } from "../lib/toast.svelte";
 import TerminalTab from "./TerminalTab.svelte";
@@ -71,6 +71,33 @@ describe("TerminalTab — panes", () => {
     expect(terms).toHaveLength(1);
     // A single pane has no pane header
     expect(screen.queryByRole("button", { name: "Close pane" })).toBeNull();
+  });
+
+  it("the record button is disabled while the pane has ended; split titles name their shortcuts", async () => {
+    const { tab } = await mountLocal();
+    expect(btn("Record session…").disabled).toBe(false);
+    expect(btn("Split side by side").title).toBe("Split side by side (Ctrl+Shift+D)");
+    expect(btn("Split top and bottom").title).toBe("Split top and bottom (Ctrl+Shift+O)");
+    handleTermExit({ termId: "t1", code: 0 });
+    await flush();
+    expect(tab.panes[0].exited).toBe(true);
+    expect(btn("Record session…").disabled).toBe(true);
+  });
+
+  it("serial and telnet tabs show the split buttons disabled with a reason instead of hiding them", async () => {
+    mockApi({ serial_open: () => "s1" });
+    openSerial("/dev/ttyUSB0", 9600);
+    const tab = app.tabs[0];
+    render(TerminalTab, { tab });
+    await flush();
+    for (const name of ["Split side by side", "Split top and bottom"]) {
+      const b = btn(name);
+      expect(b.getAttribute("aria-disabled")).toBe("true");
+      expect(b.title).toBe("Splitting isn't available in serial and telnet tabs");
+      await fireEvent.click(b);
+    }
+    expect(tab.panes).toHaveLength(1);
+    expect(screen.queryByRole("button", { name: "Pane layout" })).toBeNull();
   });
 
   it("splitting side by side and top/bottom opens a new shell, grows the grid and focuses the new pane", async () => {
@@ -163,20 +190,20 @@ describe("TerminalTab — panes", () => {
     expect(tab.layout).toEqual({ cols: 2, rows: 2, main: true });
     expect(tab.panes.map((p) => p.id).indexOf(first)).toBe(1);
     expect(terms).toHaveLength(3);
-    expect(screen.queryByRole("group", { name: "Pane layout" })).toBeNull();
+    expect(screen.queryByRole("dialog", { name: "Pane layout" })).toBeNull();
 
     await fireEvent.click(btn("Pane layout"));
     expect(btn("Large pane + 2").getAttribute("aria-pressed")).toBe("true");
     expect(btn("Single pane").title).toBe("Single pane · Terminals to hide: 2");
     await fireEvent.keyDown(btn("2 columns × 2 rows"), { key: "Escape" });
-    expect(screen.queryByRole("group", { name: "Pane layout" })).toBeNull();
+    expect(screen.queryByRole("dialog", { name: "Pane layout" })).toBeNull();
   });
 
   it("layout picker: opens on mouse hover, a following click does not close it; closes on leave", async () => {
     await mountLocal();
     vi.useFakeTimers();
     const opener = btn("Pane layout");
-    const group = () => screen.queryByRole("group", { name: "Pane layout" });
+    const group = () => screen.queryByRole("dialog", { name: "Pane layout" });
     await fireEvent.pointerEnter(opener.parentElement!, { pointerType: "mouse" });
     expect(group()).not.toBeNull();
     await fireEvent.click(opener);
@@ -587,6 +614,8 @@ describe("TerminalTab — accessibility", () => {
     await flush();
     const b = btn("Show local panel");
     expect(b.getAttribute("aria-pressed")).toBe("false");
+    // Its own icon, not the "split side by side" one
+    expect(b.querySelector("svg")?.innerHTML).not.toBe(btn("Split side by side").querySelector("svg")?.innerHTML);
     await fireEvent.click(b);
     await flush();
     expect(b.getAttribute("aria-pressed")).toBe("true");

@@ -5,5 +5,9 @@
   "tabMenu.duplicate": "Çoğalt",
   "tabMenu.reconnect": "Yeniden bağlan",
   "tabMenu.closeAll": "Tüm sekmeleri kapat",
-  "tabMenu.rename": "Sekmeyi yeniden adlandır"
+  "tabMenu.rename": "Sekmeyi yeniden adlandır",
+  "tabMenu.reconnectForce": "Yeniden bağlan (zorla)",
+  "tabMenu.restart": "Yeniden başlat",
+  "tabMenu.color": "Renk: {color}",
+  "tabMenu.colorDefault": "Renk: profil varsayılanı"
 }

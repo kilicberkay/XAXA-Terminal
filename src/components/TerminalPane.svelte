@@ -49,13 +49,16 @@
     capacity,
     connectTab,
     focusPane,
+    joinedCount,
     markExited,
     openInPane,
     openSearch,
     paneActions,
     paneConnId,
+    paneLabel,
     RECONNECT_TRIES,
     reconnectNow,
+    renamePane,
     requestClosePane,
     restartPane,
     runStartupCommand,
@@ -65,6 +68,7 @@
     setPaneCwd,
     setPaneLogPath,
     setPaneTerm,
+    setPaneTitle,
     setTabBell,
     splitPane,
     stopSessionLog,
@@ -73,7 +77,17 @@
     type Pane,
     type Tab,
   } from "../lib/app.svelte";
-  import { markRuleSlow, settings, shortcut, ui, zoomFont, type OverwritePolicy } from "../lib/settings.svelte";
+  import {
+    isMac,
+    keyLabel,
+    markRuleSlow,
+    settings,
+    shortcut,
+    termFontSize,
+    ui,
+    zoomFont,
+    type OverwritePolicy,
+  } from "../lib/settings.svelte";
   import { parseOsc7 } from "../lib/shell";
   import { schemeBackground, terminalTheme } from "../lib/terminalTheme";
   // tr: in terminal setup the local `t` is the xterm instance, so translation is called as tr there
@@ -263,7 +277,9 @@
   }
 
   let pendingPaste = $state<string | null>(null);
-  const pasteLines = $derived(pendingPaste ? pendingPaste.split(/\r?\n/).length : 0);
+  /** Broadcast paste with a command that can do damage on every joined server */
+  let pasteDanger = $state(false);
+  const pasteLines = $derived(pendingPaste ? pendingPaste.replace(/\r?\n$/, "").split(/\r?\n/).length : 0);
   const pastePreview = $derived(
     pendingPaste ? pendingPaste.split(/\r?\n/).slice(0, 3).join("\n").slice(0, 200) : "",
   );
@@ -395,10 +411,11 @@
     }
   }
 
-  function confirmPaste(): void {
+  /** oneLine: the lines are joined with spaces so nothing runs before the user presses Enter */
+  function confirmPaste(oneLine = false): void {
     const text = pendingPaste;
     pendingPaste = null;
-    if (text) term?.paste(text);
+    if (text) term?.paste(oneLine ? text.replace(/(\r?\n)+$/, "").replace(/\r?\n/g, " ") : text);
     term?.focus();
   }
 
@@ -407,12 +424,14 @@
     term?.focus();
   }
 
-  /** Returns true if multi-line text was sent for confirmation */
+  /** Returns true if the text was sent for confirmation (multi-line, or a risky command while broadcasting) */
   function holdMultiline(text: string): boolean {
     // With bracketed paste on (bash 5.1+, fish, zsh, vim, Claude Code…) the program gets the text as one block, lines do not run as commands.
     // Broadcast input also reaches other panes whose programs may not have it on: always ask then.
     const broadcast = app.multiExec && pane.joined;
-    if (!settings.confirmMultilinePaste || (term?.modes.bracketedPasteMode && !broadcast) || !/\r?\n/.test(text)) return false;
+    pasteDanger = broadcast && RISKY_PASTE.test(text);
+    const ask = settings.confirmMultilinePaste && !(term?.modes.bracketedPasteMode && !broadcast) && /\r?\n/.test(text);
+    if (!ask && !pasteDanger) return false;
     pendingPaste = text;
     return true;
   }
@@ -437,6 +456,35 @@
     } catch (e) {
       toast(t("terminal.pasteFailed", { error: errorText(e) }), "error");
     }
+  }
+
+  // shortcut: a fixed pattern (sudo, rm -rf/-fr) catches the common cases only; a configurable list if users ask
+  const RISKY_PASTE = /(^|[\s;&|(])(sudo|rm\s+(-\w+\s+)*-\w*(rf|fr)\w*)(\s|$)/;
+
+  // ---- Pane name (header) ----
+  let editingName = $state(false);
+  let nameDraft = $state("");
+  let nameInput = $state<HTMLInputElement>();
+  async function startPaneRename(): Promise<void> {
+    nameDraft = pane.name ?? "";
+    editingName = true;
+    await tick();
+    nameInput?.focus();
+  }
+  function endPaneRename(save: boolean): void {
+    if (!editingName) return;
+    editingName = false;
+    if (save) renamePane(pane, nameDraft);
+    term?.focus();
+  }
+
+  // ---- Size badge: columns × rows for a moment after a resize ----
+  let sizeBadge = $state<string | null>(null);
+  let sizeTimer: ReturnType<typeof setTimeout> | undefined;
+  function showSize(cols: number, rows: number): void {
+    sizeBadge = `${cols}×${rows}`;
+    clearTimeout(sizeTimer);
+    sizeTimer = setTimeout(() => (sizeBadge = null), 1000);
   }
 
   // ---- Context menu ----
@@ -490,13 +538,13 @@
     (async () => {
       // The terminal does not open before the font loads, so measurements are right
       const font = xtermFont();
-      await document.fonts.load(`${settings.fontSize}px ${font}`).catch(() => {});
+      await document.fonts.load(`${termFontSize()}px ${font}`).catch(() => {});
       await document.fonts.ready;
       if (disposed) return;
 
       const tTerm = new Terminal({
         fontFamily: font,
-        fontSize: settings.fontSize,
+        fontSize: termFontSize(),
         lineHeight: settings.lineHeight,
         scrollback: settings.scrollback,
         cursorStyle: settings.cursorStyle,
@@ -530,8 +578,7 @@
         results = { index: resultIndex, count: resultCount };
       });
       t.open(host);
-      const isMac =
-        typeof navigator !== "undefined" && /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent);
+      const mac = isMac();
       t.attachCustomKeyEventHandler((e) => {
         if (e.type === "keydown" && (e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey && !e.ctrlKey && !e.altKey))) {
           e.preventDefault();
@@ -555,7 +602,7 @@
           e.preventDefault();
           return false;
         }
-        const macCmd = isMac && e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey;
+        const macCmd = mac && e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey;
         const ctrlShift = e.ctrlKey && e.shiftKey && !e.altKey && !e.metaKey;
         if (!macCmd && !ctrlShift) return true;
         if (e.code === "KeyC") {
@@ -592,6 +639,10 @@
         const cwd = parseOsc7(data);
         if (cwd && cwd !== pane.cwd) setPaneCwd(pane, cwd);
         return true;
+      });
+      // OSC 0/2 (window title): names the tab unless the user renamed it
+      t.onTitleChange?.((title) => {
+        if (!disposed) setPaneTitle(tab, pane, title);
       });
       // OSC 52 (clipboard): off by default; remote tmux/vim copy is allowed only if enabled in settings
       let osc52Times: number[] = [];
@@ -689,6 +740,10 @@
       });
       term = t;
       if (host.offsetWidth && host.offsetHeight) fit.fit();
+      // Only later resizes show the size (window, panes, font zoom), not the first fit
+      t.onResize?.(({ cols, rows }) => {
+        if (!disposed && host.offsetWidth) showSize(cols, rows);
+      });
       ro.observe(host);
       paneActions.set(pane.id, { clear: () => t.clear(), reset: () => t.reset() });
       // Ctrl+wheel changes the font size (before xterm scrolling and page zoom)
@@ -711,6 +766,7 @@
     return () => {
       disposed = true;
       clearTimeout(timer);
+      clearTimeout(sizeTimer);
       ro.disconnect();
       void unlistenLog.then((u) => u());
       closeOpened();
@@ -896,7 +952,8 @@
   // Settings and theme apply live to open terminals
   let fontSeq = 0;
   $effect(() => {
-    const { fontFamily, fontSize, lineHeight, scrollback, cursorStyle, cursorBlink, screenReaderMode, macOptionIsMeta, terminalScheme } = settings;
+    const { fontFamily, lineHeight, scrollback, cursorStyle, cursorBlink, screenReaderMode, macOptionIsMeta, terminalScheme } = settings;
+    const fontSize = termFontSize();
     void fontFamily;
     void terminalScheme;
     void ui.dark;
@@ -988,14 +1045,42 @@
           {t("terminal.join")}
         </label>
       {/if}
-      <span class="min-w-0 flex-1 truncate font-mono" dir="auto">{pane.source?.title ?? tab.title} #{tab.panes.indexOf(pane) + 1}</span>
+      {#if editingName}
+        <input
+          bind:this={nameInput}
+          bind:value={nameDraft}
+          type="text"
+          class="field h-5 min-w-0 flex-1 px-1 font-mono text-xs"
+          aria-label={t("terminal.renamePane")}
+          onblur={() => endPaneRename(true)}
+          onkeydown={(e) => {
+            if (e.key === "Enter" || e.key === "Escape") {
+              e.preventDefault();
+              e.stopPropagation();
+              endPaneRename(e.key === "Enter");
+            }
+          }}
+        />
+      {:else}
+        <!-- svelte-ignore a11y_no_static_element_interactions -->
+        <span class="min-w-0 flex-1 truncate font-mono" dir="auto" ondblclick={() => void startPaneRename()}>{paneLabel(tab, pane)}</span>
+        <button
+          type="button"
+          class="btn-icon size-5"
+          aria-label={t("terminal.renamePane")}
+          title={t("terminal.renamePane")}
+          onclick={() => void startPaneRename()}
+        >
+          <Icon name="pencil" size={12} />
+        </button>
+      {/if}
       {#if tab.panes.length > 1}
         <button
           type="button"
           class="btn-icon size-5"
           aria-label={t(tab.zoomed ? "terminal.restorePane" : "terminal.zoomPane")}
           aria-pressed={tab.zoomed === pane.id}
-          title="{t(tab.zoomed ? 'terminal.restorePane' : 'terminal.zoomPane')} ({shortcut('zoomPane')})"
+          title="{t(tab.zoomed ? 'terminal.restorePane' : 'terminal.zoomPane')} ({keyLabel(shortcut('zoomPane'))})"
           onclick={() => {
             focusPane(tab, pane);
             toggleZoom(tab);
@@ -1022,7 +1107,7 @@
         type="button"
         class="btn-icon size-5"
         aria-label={t("terminal.closePane")}
-        title={t("terminal.closePane")}
+        title="{t('terminal.closePane')} ({keyLabel(shortcut('closePane'))})"
         onclick={() => void requestClosePane(tab, pane.id)}
       >
         <Icon name="x" size={12} />
@@ -1112,7 +1197,7 @@
       role="alertdialog"
       aria-modal="true"
       tabindex="-1"
-      aria-label={t("terminal.multilinePasteTitle", { count: pasteLines })}
+      aria-label={pasteLines > 1 ? t("terminal.multilinePasteTitle", { count: pasteLines }) : t("terminal.riskyPasteTitle")}
       onkeydown={(e) => {
         if (e.key === "Escape") {
           e.preventDefault();
@@ -1134,16 +1219,34 @@
       <div class="flex items-center gap-2">
         <Icon name="alert" size={14} class="text-warning" />
         <span class="min-w-0 flex-1 font-medium">
-          {t("terminal.multilinePasteTitle", { count: pasteLines })}
+          {pasteLines > 1 ? t("terminal.multilinePasteTitle", { count: pasteLines }) : t("terminal.riskyPasteTitle")}
         </span>
-        <button type="button" class="btn btn-primary btn-sm" onclick={confirmPaste}>
+        <button type="button" class="btn btn-primary btn-sm" onclick={() => confirmPaste()}>
           {t("termMenu.paste")}
         </button>
+        {#if pasteLines > 1}
+          <button type="button" class="btn btn-sm" onclick={() => confirmPaste(true)}>
+            {t("terminal.pasteOneLine")}
+          </button>
+        {/if}
         <button bind:this={cancelPasteBtn} type="button" class="btn btn-sm" onclick={cancelPaste}>
           {t("terminal.cancel")}
         </button>
       </div>
+      {#if pasteDanger}
+        <p class="text-warning" data-paste-danger>{t("terminal.riskyPasteBody", { count: joinedCount() })}</p>
+      {/if}
       <pre class="max-h-20 overflow-auto rounded bg-surface px-2 py-1 font-mono text-[11px] text-subtle">{pastePreview}</pre>
+    </div>
+  {/if}
+
+  {#if sizeBadge}
+    <div
+      class="pointer-events-none absolute top-1/2 left-1/2 z-20 -translate-x-1/2 -translate-y-1/2 rounded-md bg-black/70 px-2 py-1 font-mono text-xs text-fg"
+      aria-hidden="true"
+      data-size-badge
+    >
+      {sizeBadge}
     </div>
   {/if}
 

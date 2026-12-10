@@ -15,5 +15,16 @@
   "palette.off": "Выкл",
   "palette.clearTerminal": "Очистить терминал",
   "palette.retryFailedTransfers": "Повторить неудачные передачи",
-  "palette.clearFinishedTransfers": "Очистить завершённые передачи"
+  "palette.clearFinishedTransfers": "Очистить завершённые передачи",
+  "palette.shortcuts": "Сочетания клавиш",
+  "palette.shortcutsTitle": "Сочетания клавиш",
+  "palette.shortcutsPlaceholder": "Поиск сочетаний…",
+  "palette.showShortcuts": "Показать сочетания клавиш",
+  "palette.toggleCopyOnSelect": "Переключить копирование при выделении",
+  "palette.broadcastAll": "Мультивыполнение: подключить все терминалы",
+  "palette.broadcastTab": "Мультивыполнение: только эта вкладка",
+  "palette.broadcastNone": "Мультивыполнение: отключить все терминалы",
+  "palette.reopenTab": "Открыть закрытую вкладку",
+  "palette.layout": "Раскладка: {name}",
+  "palette.startRecording": "Начать запись (обычный текст)"
 }

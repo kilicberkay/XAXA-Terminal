@@ -20,5 +20,6 @@
     "one": "{count} transferência não concluída ou edição não salva será perdida. Fechar mesmo assim?",
     "many": "{count} transferências não concluídas ou edições não salvas serão perdidas. Fechar mesmo assim?",
     "other": "{count} transferências não concluídas ou edições não salvas serão perdidas. Fechar mesmo assim?"
-  }
+  },
+  "tabs.noClosedTabs": "Nenhuma aba fechada recentemente"
 }

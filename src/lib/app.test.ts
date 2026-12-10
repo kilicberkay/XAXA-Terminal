@@ -446,9 +446,10 @@ describe("tabs", () => {
 
     // renameTab, focusAdjacentPane, bell, closeAllTabs
     a.renameTab(t.id, "  Production  ");
-    expect(t.title).toBe("Production");
+    expect(t).toMatchObject({ title: "Production", renamed: true });
+    // An empty name gives the automatic name back
     a.renameTab(t.id, "   ");
-    expect(t.title).toBe("Production");
+    expect(t).toMatchObject({ title: "Local terminal", renamed: false });
 
     a.splitPane(t);
     const [p1, p2] = t.panes;
@@ -469,6 +470,114 @@ describe("tabs", () => {
     a.closeAllTabs();
     expect(a.app.tabs).toEqual([]);
     expect(t2.id).toBeTruthy();
+  });
+});
+
+describe("tab extras", () => {
+  it("OSC title names a tab the user didn't rename; it follows the focused pane; pane names and labels", () => {
+    a.openLocal(null);
+    const t = tab();
+    const p1 = t.panes[0];
+    a.setPaneTitle(t, p1, "vim notes.txt");
+    expect(t.title).toBe("vim notes.txt");
+    const p2 = a.splitPane(t)!;
+    a.focusPane(t, p2);
+    expect(t.title).toBe("Local terminal");
+    a.setPaneTitle(t, p1, "htop");
+    expect(t.title).toBe("Local terminal");
+    a.focusPane(t, p1);
+    expect(t.title).toBe("htop");
+    expect(a.paneLabel(t, p1)).toBe("htop #1");
+    expect(a.paneLabel(t, p2)).toBe("Local terminal #2");
+    a.renamePane(p2, "  logs ");
+    expect(a.paneLabel(t, p2)).toBe("logs");
+    a.renamePane(p2, "");
+    expect(a.paneLabel(t, p2)).toBe("Local terminal #2");
+    // A renamed tab keeps its name; clearing it brings the program title back
+    a.renameTab(t.id, "Build");
+    a.setPaneTitle(t, p1, "make");
+    expect(t.title).toBe("Build");
+    a.renameTab(t.id, "");
+    expect(t.title).toBe("make");
+  });
+
+  it("reopens the last closed tabs (at most 10) with their name and color; nothing left shows a note", () => {
+    a.openLocal(null);
+    const t = tab();
+    a.renameTab(t.id, "Build");
+    a.setTabColor(t, "green");
+    a.closeTab(t.id);
+    expect(a.closedTabCount()).toBe(1);
+    a.reopenClosedTab();
+    expect(tab()).toMatchObject({ kind: "local", title: "Build", renamed: true, color: "green" });
+    expect(a.closedTabCount()).toBe(0);
+    for (let i = 0; i < 12; i++) a.openLocal(null);
+    a.closeAllTabs();
+    expect(a.closedTabCount()).toBe(10);
+    // Port forwarding is not remembered
+    a.openForwards();
+    a.closeTab(tab().id);
+    expect(a.closedTabCount()).toBe(10);
+    for (let i = 0; i < 10; i++) a.reopenClosedTab();
+    expect(a.closedTabCount()).toBe(0);
+    const before = a.app.tabs.length;
+    a.reopenClosedTab();
+    expect(a.app.tabs.length).toBe(before);
+  });
+
+  it("serial tabs reopen but are not duplicated; tab color falls back to the profile", () => {
+    a.openSerial("/dev/ttyUSB0", 9600);
+    const s = tab();
+    a.duplicateTab(s);
+    expect(a.app.tabs).toHaveLength(1);
+    a.closeTab(s.id);
+    a.reopenClosedTab();
+    expect(tab()).toMatchObject({ kind: "serial", serial: { port: "/dev/ttyUSB0", baud: 9600 } });
+    expect(a.tabColor(tab())).toBeUndefined();
+    a.setTabColor(tab(), "red");
+    expect(a.tabColor(tab())).toBe("red");
+  });
+
+  it("moveActiveTab moves one place without wrapping", () => {
+    a.openLocal(null);
+    const first = tab().id;
+    a.openLocal(null);
+    const second = tab().id;
+    a.moveActiveTab(1);
+    expect(a.app.order).toEqual([first, second]);
+    a.moveActiveTab(-1);
+    expect(a.app.order).toEqual([second, first]);
+    a.moveActiveTab(-1);
+    expect(a.app.order).toEqual([second, first]);
+  });
+
+  it("broadcast scope: join all, leave all; hidden joined panes are counted apart", () => {
+    a.openLocal(null);
+    const t1 = tab();
+    a.splitPane(t1);
+    a.openLocal(null);
+    const t2 = tab();
+    for (const [i, p] of [...t1.panes, ...t2.panes].entries()) a.setPaneTerm(p, `term${i}`);
+    a.broadcastAll();
+    expect(a.app.multiExec).toBe(true);
+    expect(a.broadcastScope()).toEqual({ panes: 3, tabs: 2, hidden: 0 });
+    a.toggleZoom(t1);
+    expect(a.broadcastScope()).toEqual({ panes: 2, tabs: 2, hidden: 1 });
+    a.broadcastNone();
+    expect(a.broadcastScope()).toEqual({ panes: 0, tabs: 0, hidden: 0 });
+    expect(a.app.multiExec).toBe(true);
+  });
+
+  it("reconnectState and reconnectTab: terminal tabs restart ended panes only", () => {
+    a.openLocal(null);
+    const t = tab();
+    const p = t.panes[0];
+    a.setPaneTerm(p, "term1");
+    expect(a.reconnectState(t)).toBeNull();
+    a.markExited(p, 0);
+    expect(a.reconnectState(t)).toBe("reconnect");
+    a.reconnectTab(t);
+    expect(p).toMatchObject({ exited: false, key: 1 });
   });
 });
 

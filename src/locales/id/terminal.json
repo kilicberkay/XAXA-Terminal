@@ -50,7 +50,7 @@
   "terminal.close": "Tutup",
   "terminal.recordSession": "Rekam sesi…",
   "terminal.splitRow": "Pisah berdampingan",
-  "terminal.splitRowTitle": "Pisah berdampingan (Ctrl+Shift+D)",
+  "terminal.splitRowTitle": "Pisah berdampingan ({keys})",
   "terminal.splitCol": "Pisah atas dan bawah",
   "terminal.layout": "Tata letak panel",
   "terminal.layoutGrid": "{cols} kolom × {rows} baris",
@@ -92,5 +92,13 @@
   "terminal.reconnected": "tersambung ulang",
   "terminal.restartHint": "Tekan Enter atau R untuk memulai ulang",
   "terminal.reconnectHint": "Tekan Enter atau R untuk menyambung ulang",
-  "terminal.recordingTo": "Merekam ke {path}"
+  "terminal.recordingTo": "Merekam ke {path}",
+  "terminal.splitColTitle": "Pisah atas dan bawah ({keys})",
+  "terminal.splitUnavailable": "Pemisahan tidak tersedia di tab serial dan telnet",
+  "terminal.renamePane": "Ganti nama panel",
+  "terminal.pasteOneLine": "Tempel sebagai satu baris",
+  "terminal.riskyPasteTitle": "Tempel perintah berisiko?",
+  "terminal.riskyPasteBody": {
+    "other": "Multi-eksekusi aktif: perintah sudo / rm -rf ini akan dikirim ke {count} terminal."
+  }
 }

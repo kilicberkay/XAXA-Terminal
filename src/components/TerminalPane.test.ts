@@ -4,7 +4,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/sv
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { app, handleSshClosed, handleTermExit, openLocal, openProfile, openSerial, paneActions, quickConnect, setMultiExec, splitPane } from "../lib/app.svelte";
 import type { Profile } from "../lib/api";
-import { settings, ui } from "../lib/settings.svelte";
+import { settings, termFontSize, ui, zoomFont } from "../lib/settings.svelte";
 import { toasts } from "../lib/toast.svelte";
 import TerminalPane from "./TerminalPane.svelte";
 import { fitSize, resetFakes, resizeCallbacks, terms, WebLinksAddon } from "./terminal-fakes";
@@ -936,6 +936,89 @@ describe("TerminalPane — clipboard", () => {
     expect(ipc.called("term_write")).toBe(false);
   });
 
+  it("multi-line paste can be sent as one line; the dialog counts lines without the trailing newline", async () => {
+    settings.confirmMultilinePaste = true;
+    clipboard.readText.mockResolvedValue("echo 1\necho 2\n");
+    const { ipc, term } = await mountLocal();
+    term.pressCtrlShift("KeyV");
+    await flush();
+    expect(screen.getByRole("alertdialog", { name: "Paste 2 lines?" })).toBeTruthy();
+    await fireEvent.click(screen.getByRole("button", { name: "Paste as one line" }));
+    await flush();
+    expect(ipc.argsOf("term_write")).toEqual([{ termId: "t1", data: "echo 1 echo 2" }]);
+  });
+
+  it("while broadcasting, a single-line sudo / rm -rf paste asks first; other lines and non-broadcast panes don't", async () => {
+    settings.confirmMultilinePaste = false;
+    const { ipc, term, pane } = await mountLocal();
+    clipboard.readText.mockResolvedValue("sudo reboot");
+    term.pressCtrlShift("KeyV");
+    await flush();
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(ipc.argsOf("term_write")).toHaveLength(1);
+
+    setMultiExec(true);
+    pane.joined = true;
+    for (const risky of ["sudo reboot", "cd /tmp && rm -rf build", "rm -fr x"]) {
+      clipboard.readText.mockResolvedValue(risky);
+      term.pressCtrlShift("KeyV");
+      await flush();
+      const dialog = screen.getByRole("alertdialog", { name: "Paste a risky command?" });
+      expect(dialog.querySelector("[data-paste-danger]")).not.toBeNull();
+      expect(screen.queryByRole("button", { name: "Paste as one line" })).toBeNull();
+      await fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+      await flush();
+    }
+    expect(ipc.argsOf("term_write")).toHaveLength(1);
+    clipboard.readText.mockResolvedValue("ls -rf; echo sudoers");
+    term.pressCtrlShift("KeyV");
+    await flush();
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(ipc.argsOf("term_write")).toHaveLength(2);
+  });
+
+  it("OSC title names the tab and the pane header; the pane can be renamed from its header", async () => {
+    const { tab, pane, term } = await mountLocal();
+    term.setTitle("htop");
+    await flush();
+    expect(tab.title).toBe("htop");
+    splitPane(tab);
+    await flush();
+    expect(screen.getByText("htop #1")).toBeTruthy();
+    await fireEvent.click(screen.getAllByRole("button", { name: "Rename pane" })[0]);
+    await flush();
+    const input = screen.getByRole("textbox", { name: "Rename pane" });
+    await fireEvent.input(input, { target: { value: "monitor" } });
+    await fireEvent.keyDown(input, { key: "Enter" });
+    await flush();
+    expect(pane.name).toBe("monitor");
+    expect(screen.getByText("monitor")).toBeTruthy();
+    // Escape keeps the old name
+    await fireEvent.dblClick(screen.getByText("monitor"));
+    await flush();
+    const again = screen.getByRole("textbox", { name: "Rename pane" });
+    await fireEvent.input(again, { target: { value: "other" } });
+    await fireEvent.keyDown(again, { key: "Escape" });
+    await flush();
+    expect(pane.name).toBe("monitor");
+  });
+
+  it("a resize shows the columns × rows badge for a moment", async () => {
+    vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(800);
+    const { term, container } = await mountLocal();
+    vi.useFakeTimers();
+    try {
+      term.resize(120, 40);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(container.querySelector("[data-size-badge]")?.textContent?.trim()).toBe("120×40");
+      await vi.advanceTimersByTimeAsync(1100);
+      expect(container.querySelector("[data-size-badge]")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+      vi.restoreAllMocks();
+    }
+  });
+
   it("right-click opens the menu; Copy appears with a selection; items work", async () => {
     clipboard.readText.mockResolvedValue("pwd");
     const { ipc, container, term } = await mountLocal();
@@ -1097,15 +1180,21 @@ describe("TerminalPane — font size and pane actions", () => {
       host.dispatchEvent(ev);
       return ev.defaultPrevented;
     };
+    const base = settings.fontSize;
     expect(wheel(-100, true)).toBe(true);
-    expect(settings.fontSize).toBe(14);
+    expect(termFontSize()).toBe(base + 1);
     wheel(100, true);
     wheel(100, true);
-    expect(settings.fontSize).toBe(12);
+    expect(termFontSize()).toBe(base - 1);
     expect(wheel(100, false)).toBe(false);
-    expect(settings.fontSize).toBe(12);
+    expect(termFontSize()).toBe(base - 1);
+    // Zoom is a session offset: the saved size stays
+    expect(settings.fontSize).toBe(base);
     await flush();
-    expect(term.options.fontSize).toBe(12);
+    expect(term.options.fontSize).toBe(base - 1);
+    zoomFont(0);
+    await flush();
+    expect(term.options.fontSize).toBe(base);
   });
 
   it("clear/reset actions are registered for the command palette and removed on unmount", async () => {

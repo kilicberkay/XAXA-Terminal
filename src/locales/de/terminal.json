@@ -50,7 +50,7 @@
   "terminal.close": "Schließen",
   "terminal.recordSession": "Sitzung aufzeichnen …",
   "terminal.splitRow": "Nebeneinander teilen",
-  "terminal.splitRowTitle": "Nebeneinander teilen (Ctrl+Shift+D)",
+  "terminal.splitRowTitle": "Nebeneinander teilen ({keys})",
   "terminal.splitCol": "Oben und unten teilen",
   "terminal.layout": "Bereichslayout",
   "terminal.layoutGrid": "{cols} Spalten × {rows} Zeilen",
@@ -93,5 +93,14 @@
   "terminal.reconnected": "neu verbunden",
   "terminal.restartHint": "Enter oder R zum Neustarten",
   "terminal.reconnectHint": "Enter oder R zum erneuten Verbinden",
-  "terminal.recordingTo": "Aufzeichnung nach {path}"
+  "terminal.recordingTo": "Aufzeichnung nach {path}",
+  "terminal.splitColTitle": "Übereinander teilen ({keys})",
+  "terminal.splitUnavailable": "Teilen ist in seriellen und Telnet-Tabs nicht verfügbar",
+  "terminal.renamePane": "Bereich umbenennen",
+  "terminal.pasteOneLine": "Als eine Zeile einfügen",
+  "terminal.riskyPasteTitle": "Riskanten Befehl einfügen?",
+  "terminal.riskyPasteBody": {
+    "one": "Multi-Exec ist aktiv: Dieser sudo-/rm -rf-Befehl geht an {count} Terminal.",
+    "other": "Multi-Exec ist aktiv: Dieser sudo-/rm -rf-Befehl geht an {count} Terminals."
+  }
 }

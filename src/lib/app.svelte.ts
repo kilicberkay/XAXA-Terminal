@@ -59,6 +59,10 @@ export interface Pane {
   source?: PaneSource | null;
   /** An SSH connection is being set up for the pane: the shell opens when it finishes */
   connecting?: boolean;
+  /** Window title the program set (OSC 0/2) */
+  termTitle?: string | null;
+  /** Name given by the user (pane header) */
+  name?: string | null;
 }
 
 /** Different sources in the same grid: a local shell or another server in any tab */
@@ -112,6 +116,10 @@ export interface Tab {
   fmPaths?: { local?: string; remote?: string };
   /** Renamed by the user: the title is saved with the session */
   renamed?: boolean;
+  /** Name the tab was opened with: the title goes back to it when the user clears the name */
+  autoTitle?: string;
+  /** Tab color chosen for this tab only (otherwise the profile's color) */
+  color?: ProfileColor | null;
 }
 
 /** Pane grid. main: the first pane fills the whole left column, the others stack on the right (cols = 2) */
@@ -389,6 +397,7 @@ export async function resetVault(): Promise<void> {
   app.snippets = [];
   app.recent = [];
   writeStore(RECENT_KEY, null);
+  closedTabs.length = 0;
   app.settingsOpen = false;
   app.editor = null;
   lockedEditor = null;
@@ -507,6 +516,7 @@ function addTab(init: Pick<Tab, "kind" | "title"> & Partial<Tab>): Tab {
     follow: readStore(FOLLOW_KEY) !== "0",
     offerSave: false,
     reconnect: null,
+    autoTitle: init.title,
     ...init,
   });
   const tab = app.tabs[app.tabs.length - 1]; // reactive proxy
@@ -697,7 +707,8 @@ export function saveTabAsProfile(tab: Tab): void {
     onSaved: (p) => {
       tab.offerSave = false;
       tab.req = profileReq(p); // reconnect uses the saved profile
-      tab.title = p.name;
+      tab.autoTitle = p.name;
+      if (!tab.renamed) tab.title = p.name;
       const c = tab.connId ? app.connections[tab.connId] : undefined;
       if (c) Object.assign(c, { profileId: p.id, label: p.name });
       touchRecent(p.id);
@@ -806,6 +817,7 @@ export function closeTab(id: string): void {
   const o = app.order.indexOf(id);
   if (o >= 0) app.order.splice(o, 1);
   if (app.activeId === id) app.activeId = app.order[Math.min(Math.max(0, o), app.order.length - 1)] ?? null;
+  rememberClosed(tab);
   if (tab.reconnect) cancelReconnect(tab);
   dismissPrompts(tab.id);
   if (app.editor?.tabId === id) app.editor = null;
@@ -836,32 +848,113 @@ export function closeAllTabs(): void {
   for (const id of [...app.order]) closeTab(id);
 }
 
+/** An empty name gives the tab its automatic name back (the program's title or the name it was opened with) */
 export function renameTab(id: string, title: string): void {
-  const clean = title.trim();
-  if (!clean) return;
+  const clean = title.trim().slice(0, 200);
   const t = app.tabs.find((x) => x.id === id);
-  if (t) Object.assign(t, { title: clean, renamed: true });
+  if (!t) return;
+  if (clean) {
+    t.autoTitle ??= t.title;
+    Object.assign(t, { title: clean, renamed: true });
+  } else {
+    t.renamed = false;
+    syncTitle(t);
+  }
 }
+
+/** A tab not renamed by the user shows its focused pane's program title (OSC 0/2) */
+function syncTitle(tab: Tab): void {
+  if (!tab.renamed) tab.title = focusedPane(tab)?.termTitle || tab.autoTitle || tab.title;
+}
+
+export function setPaneTitle(tab: Tab, pane: Pane, title: string): void {
+  pane.termTitle = title.trim().slice(0, 200) || null;
+  if (tab.focusedPane === pane.id) syncTitle(tab);
+}
+
+/** An empty name goes back to the automatic pane label */
+export function renamePane(pane: Pane, name: string): void {
+  pane.name = name.trim().slice(0, 200) || null;
+}
+
+/** Pane name for its header and the hidden panes list */
+export function paneLabel(tab: Tab, pane: Pane): string {
+  if (pane.name) return pane.name;
+  const base = pane.termTitle || pane.source?.title || tab.autoTitle || tab.title;
+  return `${base} #${tab.panes.indexOf(pane) + 1}`;
+}
+
+/** Where the pane's session runs (user@host:port, serial port, shell) */
+export function paneTarget(tab: Tab, pane?: Pane): string {
+  if (pane?.source) return pane.source.title;
+  if (tab.req) return `${tab.req.username}@${tab.req.host}:${tab.req.port}`;
+  if (tab.ftpReq) return `${tab.ftpReq.username}@${tab.ftpReq.host}:${tab.ftpReq.port}`;
+  if (tab.serial) return `${tab.serial.port} @ ${tab.serial.baud}`;
+  if (tab.telnet) return `${tab.telnet.host}:${tab.telnet.port}`;
+  return tab.shell ?? tr("terminal.defaultShell");
+}
+
+export function setTabColor(tab: Tab, color: ProfileColor | null): void {
+  tab.color = color;
+}
+
+/** This tab's own color first, then its profile's */
+export const tabColor = (tab: Tab): ProfileColor | undefined => tab.color ?? tabProfile(tab)?.color ?? undefined;
 
 export function setTabBell(tab: Tab, on: boolean): void {
   tab.bell = on;
 }
 
-/** Opens the same shell or the same server in a new tab (from the saved profile if any) */
-export function duplicateTab(tab: Tab): void {
-  if (tab.kind === "local") return void addTab({ kind: "local", title: tab.title, shell: tab.shell });
-  if (tab.kind === "telnet" && tab.telnet)
-    return void addTab({ kind: "telnet", title: tab.title, telnet: { ...tab.telnet } });
-  if (tab.kind === "ftp" && tab.ftpReq) {
-    const p = tab.ftpReq.profileId ? app.profiles.find((x) => x.id === tab.ftpReq?.profileId) : undefined;
+/** What reopens a tab: its source and name (no secrets: req/ftpReq never hold one) */
+type LaunchParams = Pick<Tab, "kind" | "title" | "shell" | "req" | "offerSave" | "serial" | "telnet" | "ftpReq">;
+
+/** Opens the same shell or the same server in a new tab (from the saved profile if any); returns the new tab */
+function relaunch(src: LaunchParams): Tab | undefined {
+  const before = app.tabs.length;
+  if (src.kind === "local") addTab({ kind: "local", title: src.title, shell: src.shell });
+  else if (src.kind === "telnet" && src.telnet) addTab({ kind: "telnet", title: src.title, telnet: { ...src.telnet } });
+  else if (src.kind === "serial" && src.serial) addTab({ kind: "serial", title: src.title, serial: { ...src.serial } });
+  else if (src.kind === "ftp" && src.ftpReq) {
+    const p = src.ftpReq.profileId ? app.profiles.find((x) => x.id === src.ftpReq?.profileId) : undefined;
     if (p) void openProfile(p, "ssh");
-    else void connectFtpTab(addTab({ kind: "ftp", title: tab.title, ftpReq: { ...tab.ftpReq } }));
-    return;
+    else void connectFtpTab(addTab({ kind: "ftp", title: src.title, ftpReq: { ...src.ftpReq } }));
+  } else if ((src.kind === "ssh" || src.kind === "sftp") && src.req) {
+    const p = src.req.profileId ? app.profiles.find((x) => x.id === src.req?.profileId) : undefined;
+    if (p) void openProfile(p, src.kind);
+    else void connectTab(addTab({ kind: src.kind, title: src.title, req: { ...src.req }, offerSave: src.offerSave }));
   }
-  if ((tab.kind !== "ssh" && tab.kind !== "sftp") || !tab.req) return;
-  const p = tab.req.profileId ? app.profiles.find((x) => x.id === tab.req?.profileId) : undefined;
-  if (p) void openProfile(p, tab.kind);
-  else void connectTab(addTab({ kind: tab.kind, title: tab.title, req: { ...tab.req }, offerSave: tab.offerSave }));
+  // The tab is added synchronously, the connection follows
+  return app.tabs.length > before ? app.tabs[app.tabs.length - 1] : undefined;
+}
+
+/** A serial device opens in one tab only, so serial tabs are not duplicated */
+export function duplicateTab(tab: Tab): void {
+  if (tab.kind !== "serial") relaunch({ ...tab, title: tab.autoTitle ?? tab.title });
+}
+
+// ---- Reopening closed tabs ----
+
+const MAX_CLOSED = 10;
+type ClosedTab = LaunchParams & { renamed: boolean; color: ProfileColor | null };
+const closedTabs = $state<ClosedTab[]>([]);
+export const closedTabCount = (): number => closedTabs.length;
+
+function rememberClosed(tab: Tab): void {
+  if (tab.kind === "forwards") return;
+  const { kind, shell, req, offerSave, serial, telnet, ftpReq } = $state.snapshot(tab);
+  const title = tab.renamed ? tab.title : (tab.autoTitle ?? tab.title);
+  closedTabs.push({ kind, title, shell, req, offerSave, serial, telnet, ftpReq, renamed: !!tab.renamed, color: tab.color ?? null });
+  if (closedTabs.length > MAX_CLOSED) closedTabs.shift();
+}
+
+/** Opens the most recently closed tab again with the same source, name and color */
+export function reopenClosedTab(): void {
+  const src = closedTabs.pop();
+  if (!src) return void toast(tr("tabs.noClosedTabs"));
+  const tab = relaunch(src);
+  if (!tab) return;
+  if (src.renamed) renameTab(tab.id, src.title);
+  if (src.color) tab.color = src.color;
 }
 
 export function cycleTab(dir: 1 | -1): void {
@@ -876,6 +969,12 @@ export function moveTab(from: number, to: number): void {
   if (from < 0 || from >= app.order.length || to < 0 || to >= app.order.length) return;
   const [id] = app.order.splice(from, 1);
   app.order.splice(to, 0, id);
+}
+
+/** Moves the active tab one place back (-1) or forward (1) in the tab bar; no wrap-around */
+export function moveActiveTab(dir: 1 | -1): void {
+  const i = app.activeId ? app.order.indexOf(app.activeId) : -1;
+  if (i >= 0) moveTab(i, i + dir);
 }
 
 export function tabStatus(tab: Tab): Status | null {
@@ -1051,6 +1150,7 @@ export function resizePanes(tab: Tab, axis: "cols" | "rows", index: number, delt
 // State changes live here so components don't mutate props directly
 export const focusPane = (tab: Tab, pane: Pane): void => {
   tab.focusedPane = pane.id;
+  syncTitle(tab);
 };
 /** vertical: one row up/down in the grid (skips by the column count); in the main-pane layout it walks in order */
 export function focusAdjacentPane(tab: Tab, delta: number, vertical = false): void {
@@ -1283,7 +1383,32 @@ export function setMultiExec(on: boolean): void {
   }
 }
 
+/** Every pane in every tab takes part in broadcast input */
+export function broadcastAll(): void {
+  app.multiExec = true;
+  for (const p of allPanes()) p.joined = true;
+}
+
+/** Every pane leaves broadcast input; the mode stays on so panes can join again one by one */
+export function broadcastNone(): void {
+  for (const p of allPanes()) p.joined = false;
+}
+
 export const joinedCount = (): number => visiblePanes().filter((p) => p.joined && p.termId).length;
+
+/** Joined panes that get input and the tabs they are in; hidden: joined panes that get nothing while hidden */
+export function broadcastScope(): { panes: number; tabs: number; hidden: number } {
+  const visible = new Set(visiblePanes());
+  const scope = { panes: 0, tabs: 0, hidden: 0 };
+  for (const t of app.tabs) {
+    const live = t.panes.filter((p) => p.joined && p.termId);
+    const shown = live.filter((p) => visible.has(p)).length;
+    scope.panes += shown;
+    scope.hidden += live.length - shown;
+    if (shown) scope.tabs++;
+  }
+  return scope;
+}
 
 function writeAll(targets: Pane[], data: string): void {
   for (const p of targets) {
@@ -1389,6 +1514,24 @@ function releaseConn(connId: string): void {
   startupDone.delete(connId);
   dropConn(connId);
   if (c?.status !== "closed") api.sshDisconnect(connId).catch((e) => toast(errorText(e), "error"));
+}
+
+/** "reconnect": the session ended; "force": SSH is still connected (a new connection replaces it); null: nothing to do */
+export function reconnectState(tab: Tab): "reconnect" | "force" | null {
+  const st = tabStatus(tab);
+  if (tab.kind === "ssh" && tab.req) return st === "connected" ? "force" : st === "closed" ? "reconnect" : null;
+  if (tab.kind === "sftp" && tab.req) return st === "closed" ? "reconnect" : null;
+  if (tab.kind === "ftp" && tab.ftpReq) return st === "closed" ? "reconnect" : null;
+  if (tab.kind === "local" || tab.kind === "telnet" || tab.kind === "serial")
+    return tab.panes.some((p) => p.exited) ? "reconnect" : null;
+  return null;
+}
+
+/** Reconnects SSH/SFTP/FTP tabs; terminal tabs (local, telnet, serial) restart their ended panes */
+export function reconnectTab(tab: Tab): void {
+  if (tab.kind === "ftp") void connectFtpTab(tab);
+  else if (tab.kind === "ssh" || tab.kind === "sftp") void connectTab(tab);
+  else for (const p of tab.panes) if (p.exited) restartPane(tab, p);
 }
 
 /** Sets up the tab's connection (first connection or reconnect) */
@@ -1858,6 +2001,12 @@ export async function startSessionLog(tab: Tab, pane: Pane, plain: boolean): Pro
   }
 }
 
+/** Shortcut: stops a recording, or starts a plain-text one (asks for the file) */
+export function toggleRecording(tab: Tab, pane: Pane): void {
+  if (pane.logging) stopSessionLog(pane);
+  else if (pane.termId && !pane.connecting && !pane.exited) void startSessionLog(tab, pane, true);
+}
+
 export function stopSessionLog(pane: Pane): void {
   if (!pane.logging) return;
   pane.logging = false;
@@ -1900,6 +2049,10 @@ interface SavedTab {
   sources?: (SavedSource | null)[];
   /** Tab name given by the user (only if renamed) */
   title?: string;
+  /** Tab color chosen for this tab only */
+  color?: ProfileColor;
+  /** Pane names given by the user (in order; null: automatic) */
+  paneNames?: (string | null)[];
 }
 type SavedSource = { kind: "local"; shell: string | null } | { kind: "ssh"; profileId: string };
 
@@ -1945,6 +2098,8 @@ function snapshot(): SavedSession {
         : {}),
       ...(t.panes.some((p) => p.source) ? { sources: t.panes.map(savedSource) } : {}),
       ...(t.renamed ? { title: t.title } : {}),
+      ...(t.color ? { color: t.color } : {}),
+      ...(t.panes.some((p) => p.name) ? { paneNames: t.panes.map((p) => p.name ?? null) } : {}),
     });
   }
   return out;
@@ -2090,7 +2245,10 @@ async function restoreSession(): Promise<void> {
           tab.zoomed = tab.panes[s.zoomed].id;
         }
         restoreSources(tab, s.sources, sshLater);
+        const names: unknown = s.paneNames;
+        if (Array.isArray(names)) tab.panes.forEach((p, k) => typeof names[k] === "string" && renamePane(p, names[k]));
       }
+      if (typeof s.color === "string" && Object.hasOwn(COLOR_CLASS, s.color)) tab.color = s.color;
       if (typeof s.sidePanel === "boolean") tab.sidePanel = s.sidePanel;
       if (typeof s.title === "string") renameTab(tab.id, s.title.slice(0, 200));
       if (i === saved.active) activeId = tab.id;

@@ -15,5 +15,16 @@
   "palette.off": "معطّل",
   "palette.clearTerminal": "مسح الطرفية",
   "palette.retryFailedTransfers": "إعادة محاولة عمليات النقل الفاشلة",
-  "palette.clearFinishedTransfers": "مسح عمليات النقل المنتهية"
+  "palette.clearFinishedTransfers": "مسح عمليات النقل المنتهية",
+  "palette.shortcuts": "الاختصارات",
+  "palette.shortcutsTitle": "اختصارات لوحة المفاتيح",
+  "palette.shortcutsPlaceholder": "ابحث في الاختصارات…",
+  "palette.showShortcuts": "عرض اختصارات لوحة المفاتيح",
+  "palette.toggleCopyOnSelect": "تبديل النسخ عند التحديد",
+  "palette.broadcastAll": "التنفيذ المتعدد: ضم كل الطرفيات",
+  "palette.broadcastTab": "التنفيذ المتعدد: هذا التبويب فقط",
+  "palette.broadcastNone": "التنفيذ المتعدد: إخراج كل الطرفيات",
+  "palette.reopenTab": "إعادة فتح التبويب المغلق",
+  "palette.layout": "التخطيط: {name}",
+  "palette.startRecording": "بدء التسجيل (نص عادي)"
 }

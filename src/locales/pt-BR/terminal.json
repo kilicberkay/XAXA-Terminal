@@ -50,7 +50,7 @@
   "terminal.close": "Fechar",
   "terminal.recordSession": "Gravar sessão…",
   "terminal.splitRow": "Dividir lado a lado",
-  "terminal.splitRowTitle": "Dividir lado a lado (Ctrl+Shift+D)",
+  "terminal.splitRowTitle": "Dividir lado a lado ({keys})",
   "terminal.splitCol": "Dividir em cima e embaixo",
   "terminal.layout": "Layout dos painéis",
   "terminal.layoutGrid": "{cols} colunas × {rows} linhas",
@@ -94,5 +94,15 @@
   "terminal.reconnected": "reconectado",
   "terminal.restartHint": "Pressione Enter ou R para reiniciar",
   "terminal.reconnectHint": "Pressione Enter ou R para reconectar",
-  "terminal.recordingTo": "Gravando em {path}"
+  "terminal.recordingTo": "Gravando em {path}",
+  "terminal.splitColTitle": "Dividir em cima e embaixo ({keys})",
+  "terminal.splitUnavailable": "A divisão não está disponível em abas seriais e telnet",
+  "terminal.renamePane": "Renomear painel",
+  "terminal.pasteOneLine": "Colar em uma linha",
+  "terminal.riskyPasteTitle": "Colar um comando arriscado?",
+  "terminal.riskyPasteBody": {
+    "one": "A multiexecução está ativa: este comando sudo / rm -rf irá para {count} terminal.",
+    "many": "A multiexecução está ativa: este comando sudo / rm -rf irá para {count} de terminais.",
+    "other": "A multiexecução está ativa: este comando sudo / rm -rf irá para {count} terminais."
+  }
 }

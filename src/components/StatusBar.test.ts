@@ -19,7 +19,7 @@ vi.hoisted(() => {
 
 import { version } from "../../package.json";
 import { app, type Pane, type Tab } from "../lib/app.svelte";
-import { settings, ui } from "../lib/settings.svelte";
+import { settings, termFontSize, ui, zoomFont } from "../lib/settings.svelte";
 import { transfers, type Transfer } from "../lib/transfers.svelte";
 import StatusBar from "./StatusBar.svelte";
 
@@ -124,13 +124,38 @@ describe("StatusBar", () => {
     app.multiExec = true;
     render(StatusBar);
     const status = screen.getByRole("status");
-    expect(status.textContent).toMatch(/Multi-exec on: 2 terminals/);
+    expect(status.textContent).toMatch(/Multi-exec on: 2 terminals\s+in 2 tabs/);
     app.tabs[0].panes[1].joined = true;
     await tick();
-    expect(status.textContent).toMatch(/Multi-exec on: 3 terminals/);
+    expect(status.textContent).toMatch(/Multi-exec on: 3 terminals\s+in 2 tabs/);
+    // A joined pane hidden by maximize is shown as not receiving instead of dropping silently
+    app.tabs[0].zoomed = app.tabs[0].panes[0].id;
+    await tick();
+    expect(status.textContent).toMatch(/Multi-exec on: 2 terminals\s+in 2 tabs\s*1 hidden, not receiving/);
     await fireEvent.click(screen.getByRole("button", { name: "Close" }));
     expect(app.multiExec).toBe(false);
     expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  it("shows the focused session and its recording; a zoom badge resets the terminal zoom", async () => {
+    const p = pane({ termId: "x", logging: true });
+    app.tabs = [{ ...tab("t1", [p]), req: { host: "192.0.2.10", port: 22, username: "deploy" } as Tab["req"] }];
+    app.activeId = "t1";
+    settings.fontSize = 13;
+    zoomFont(0);
+    render(StatusBar);
+    const info = document.querySelector("[data-session-info]")!;
+    expect(info.textContent).toContain("deploy@192.0.2.10:22");
+    expect(info.textContent).toContain("Rec");
+    expect(screen.queryByRole("button", { name: /Reset terminal zoom/ })).toBeNull();
+    zoomFont(1);
+    zoomFont(1);
+    await tick();
+    const badge = screen.getByRole("button", { name: /Reset terminal zoom/ });
+    expect(badge.textContent?.trim()).toMatch(/^115\s?%$/);
+    await fireEvent.click(badge);
+    expect(termFontSize()).toBe(13);
+    expect(screen.queryByRole("button", { name: /Reset terminal zoom/ })).toBeNull();
   });
 
   it("Lock vault locks the vault and clears profiles from memory", async () => {
