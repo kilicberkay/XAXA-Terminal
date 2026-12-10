@@ -3670,7 +3670,11 @@ mod tests {
             assert_eq!(file_refused(&e), matches!(code, 450 | 550 | 553), "{e}");
             assert_eq!(ends_session(&e), closing, "{e}");
             assert_eq!(server_closed(&e), closing, "{e}");
-            assert_eq!(keep_part(&e, &known), closing || matches!(code, 425 | 426), "{e}");
+            assert_eq!(
+                keep_part(&e, &known),
+                closing || matches!(code, 425 | 426),
+                "{e}"
+            );
         }
         // The old keys answer as before.
         let old = crate::err!("err.ftp.error", error = "550");

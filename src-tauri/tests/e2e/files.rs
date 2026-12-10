@@ -3418,7 +3418,9 @@ async fn open_close_cycles_leak_nothing() {
         let mut s = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
         echo_round_trip(&mut s, b"ping").await;
         drop(s);
-        forward::forward_stop(app().state(), fwd.clone()).await.unwrap();
+        forward::forward_stop(app().state(), fwd.clone())
+            .await
+            .unwrap();
         term::term_close(app().state(), shell.id.clone()).unwrap();
         disconnect(&c).await;
         let f = mem_connect(&ftp_server).await;
@@ -3430,7 +3432,13 @@ async fn open_close_cycles_leak_nothing() {
         assert!(!sftp::has_session_slot(&app().state(), &c));
         assert!(!app().state::<term::Terminals>().contains(&shell.id));
         let forwards = serde_json::to_value(forward::forward_list(app().state()).unwrap()).unwrap();
-        assert!(forwards.as_array().unwrap().iter().all(|f| f["id"] != fwd.as_str()));
+        assert!(
+            forwards
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|f| f["id"] != fwd.as_str())
+        );
         assert!(ftp::ftp_home(app().state(), f).await.is_err());
     };
     // Warm-up: lazily created resources (vault, runtime workers, caches) are not leaks.
@@ -3442,7 +3450,11 @@ async fn open_close_cycles_leak_nothing() {
     async fn settle(what: &str, base: usize, now: impl Fn() -> usize) {
         let start = std::time::Instant::now();
         while now() > base + 5 {
-            assert!(start.elapsed() < WAIT, "{what}: baseline {base}, now {}", now());
+            assert!(
+                start.elapsed() < WAIT,
+                "{what}: baseline {base}, now {}",
+                now()
+            );
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
     }

@@ -883,8 +883,14 @@ mod tests {
         let file = sub.join("not.txt");
         fs_write_text(file.display().to_string(), "hello".into()).unwrap();
         assert_eq!(fs_read_text(file.display().to_string()).unwrap(), "hello");
-        assert_eq!(fs_read_bytes(file.display().to_string()).unwrap(), "aGVsbG8=");
-        assert_eq!(fs_read_bytes("relative".into()).unwrap_err(), "err.fs.absolute");
+        assert_eq!(
+            fs_read_bytes(file.display().to_string()).unwrap(),
+            "aGVsbG8="
+        );
+        assert_eq!(
+            fs_read_bytes("relative".into()).unwrap_err(),
+            "err.fs.absolute"
+        );
 
         let renamed = sub.join("new.txt");
         fs_rename(file.display().to_string(), renamed.display().to_string()).unwrap();
