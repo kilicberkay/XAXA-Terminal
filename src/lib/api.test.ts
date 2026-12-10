@@ -179,6 +179,7 @@ const cases: Case[] = [
   ["sshCopyId", ["c1", "~/.ssh/id_xaxa.pub"], "ssh_copy_id", { connId: "c1", pubKeyPath: "~/.ssh/id_xaxa.pub" }],
   ["serialPorts", [], "serial_ports", {}],
   ["openExternalUrl", ["https://example.com"], "open_external_url", { url: "https://example.com" }],
+  ["launchTake", [], "launch_take", {}],
   ["sftpReadBytes", ["c1", "/img.png"], "sftp_read_bytes", { connId: "c1", path: "/img.png" }],
   ["sshRemoteFind", ["c1", "/srv", "nginx"], "ssh_remote_find", { connId: "c1", dir: "/srv", query: "nginx" }],
   ["sshRemoteArchive", ["c1", "/srv", ["a", "b"], "out.tar.gz"], "ssh_remote_archive", { connId: "c1", dir: "/srv", names: ["a", "b"], archiveName: "out.tar.gz" }],

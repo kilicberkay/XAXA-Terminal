@@ -312,26 +312,27 @@
     list: Profile[],
     change: (p: Profile) => Partial<ProfileInput> | null,
     done: (count: number) => string,
-  ): Promise<void> {
+  ): Promise<Set<string>> {
     const todo = list.flatMap((p) => {
       const c = change(p);
-      return c ? [{ ...profileInput(p), ...c }] : [];
+      return c ? [{ id: p.id, input: { ...profileInput(p), ...c } }] : [];
     });
-    if (!todo.length) return;
-    let ok = 0;
+    const saved = new Set<string>();
+    if (!todo.length) return saved;
     let error: unknown = null;
-    for (const p of todo) {
+    for (const { id, input } of todo) {
       try {
-        await api.profileSave(p);
-        ok++;
+        await api.profileSave(input);
+        saved.add(id);
       } catch (e) {
         error ??= e;
       }
     }
-    if (error === null) toast(done(ok), "success");
-    else if (ok) toast(t("sidebar.updatedPartial", { done: ok, count: todo.length, error: errorText(error) }), "error");
+    if (error === null) toast(done(saved.size), "success");
+    else if (saved.size) toast(t("sidebar.updatedPartial", { done: saved.size, count: todo.length, error: errorText(error) }), "error");
     else toast(errorText(error), "error");
     await loadProfiles();
+    return saved;
   }
 
   async function setGroup(
@@ -344,22 +345,23 @@
     const target = (p: Profile) => (typeof group === "string" ? group : group(p)).trim() || null;
     // History restores each profile's old group
     const moves = list.filter((p) => (p.group?.trim() || null) !== target(p)).map((p) => ({ id: p.id, group: p.group ?? null }));
-    await saveMany(
+    const saved = await saveMany(
       list,
       (p) => ((p.group?.trim() || null) === target(p) ? null : { group: target(p) }),
       (count) => done ?? t("sidebar.moved", { count }),
     );
-    if (moves.length) record(type, name, { count: moves.length, restore: { kind: "groups", moves } });
+    const doneMoves = moves.filter((m) => saved.has(m.id));
+    if (doneMoves.length) record(type, name, { count: doneMoves.length, restore: { kind: "groups", moves: doneMoves } });
   }
 
   const updated = (count: number): string => t("sidebar.updated", { count });
 
-  function setColor(list: Profile[], color: ProfileColor | null): Promise<void> {
-    return saveMany(list, (p) => ((p.color ?? null) === color ? null : { color }), updated);
+  async function setColor(list: Profile[], color: ProfileColor | null): Promise<void> {
+    await saveMany(list, (p) => ((p.color ?? null) === color ? null : { color }), updated);
   }
 
-  function setFavorite(list: Profile[], favorite: boolean): Promise<void> {
-    return saveMany(list, (p) => (!!p.favorite === favorite ? null : { favorite }), updated);
+  async function setFavorite(list: Profile[], favorite: boolean): Promise<void> {
+    await saveMany(list, (p) => (!!p.favorite === favorite ? null : { favorite }), updated);
   }
 
   function colorItems(list: Profile[]): MenuItem[] {
@@ -619,8 +621,10 @@
     const el = document.elementFromPoint
       ? document.elementFromPoint(e.clientX, e.clientY)
       : e.target instanceof Element ? e.target : null;
-    const h = el?.closest<HTMLElement>("[data-drop-group], [data-drop-favorites]");
-    return !h ? null : h.dataset.dropGroup ?? FAVORITES;
+    const h = el?.closest<HTMLElement>("[data-drop-group], [data-drop-favorites], [data-row-drop-group], [data-row-drop-favorites]");
+    if (!h) return null;
+    if (h.hasAttribute("data-drop-favorites") || h.hasAttribute("data-row-drop-favorites")) return FAVORITES;
+    return h.dataset.dropGroup ?? h.dataset.rowDropGroup ?? null;
   }
 
   function endDrag(): void {
@@ -905,10 +909,12 @@
     );
   }
 
+  let flushingDelete: Promise<void> = Promise.resolve();
   function flushDelete(): Promise<void> {
     const entry = pendingDelete;
-    if (!entry) return Promise.resolve();
-    return commitDelete(entry);
+    if (!entry) return flushingDelete;
+    flushingDelete = flushingDelete.then(() => commitDelete(entry));
+    return flushingDelete;
   }
 
   async function commitDelete(entry: PendingDelete): Promise<void> {
@@ -980,6 +986,16 @@
     deleteProfiles([...list, ...dependents]);
   }
 
+  function rowTarget(p: Profile): string {
+    const full = profileTarget(p);
+    const user = p.username.trim().toLowerCase();
+    const name = p.name.trim().toLowerCase();
+    if (user && (name === user || name.replace(/\s+/g, "-") === user) && full.toLowerCase().startsWith(`${user}@`)) {
+      return full.slice(user.length + 1);
+    }
+    return full;
+  }
+
 </script>
 
 <aside
@@ -1020,16 +1036,16 @@
     </button>
   </div>
 
-  <div class="space-y-2 border-b border-line p-2">
+  <div class="space-y-1.5 border-b border-line p-1.5">
     <div class="relative">
-      <Icon name="search" size={14} class="pointer-events-none absolute start-2.5 top-1/2 -translate-y-1/2 text-muted" />
-      <input class="field ps-8" type="search" placeholder={t("sidebar.search")} aria-label={t("sidebar.searchSessions")} bind:value={search} />
+      <Icon name="search" size={13} class="pointer-events-none absolute start-2 top-1/2 -translate-y-1/2 text-muted" />
+      <input class="field field-sm ps-7" type="search" placeholder={t("sidebar.search")} title={t("sidebar.searchHint")} aria-label={t("sidebar.searchSessions")} bind:value={search} />
     </div>
     <form onsubmit={submitQuick}>
       <div class="relative">
-        <Icon name="zap" size={14} class="pointer-events-none absolute start-2.5 top-1/2 -translate-y-1/2 text-muted" />
+        <Icon name="zap" size={13} class="pointer-events-none absolute start-2 top-1/2 -translate-y-1/2 text-muted" />
         <input
-          class="field ps-8 font-mono text-xs"
+          class="field field-sm ps-7 font-mono text-xs"
           dir="ltr"
           placeholder={t("sidebar.quickPlaceholder")}
           aria-label={t("sidebar.quickLabel")}
@@ -1147,6 +1163,8 @@
               class="group relative flex items-center rounded-md {selected ? 'bg-accent-soft' : 'hover:bg-wash'}"
               data-selected={selected || undefined}
               data-color={p.color || undefined}
+              data-row-drop-group={group === FAVORITES ? undefined : group}
+              data-row-drop-favorites={group === FAVORITES || undefined}
               oncontextmenu={(e) => {
                 e.preventDefault();
                 if (!selected) selectedIds = [p.id];
@@ -1155,7 +1173,7 @@
             >
               <button
                 type="button"
-                class="flex min-w-0 flex-1 items-center gap-2 rounded-md py-1.5 pe-2 focus-visible:-outline-offset-2 {showHeader ? 'ps-6' : 'ps-2'}"
+                class="flex min-w-0 flex-1 items-center gap-2 rounded-md py-0.5 pe-2 focus-visible:-outline-offset-2 {showHeader ? 'ps-6' : 'ps-2'}"
                 style={depth ? `padding-inline-start: ${1.5 + depth * 0.75}rem` : undefined}
                 title={[
                   t(isFtp ? "sidebar.rowHelpFtp" : isSsh ? "sidebar.rowHelp" : "sidebar.rowHelpTelnet", {
@@ -1243,7 +1261,7 @@
                 </span>
                 <span class="min-w-0 flex-1 text-start">
                   <span class="flex items-center gap-1.5">
-                    <span class="block truncate leading-5 text-fg">{p.name}</span>
+                    <span class="block truncate text-[13px] leading-5 text-fg">{p.name}</span>
                     {#if p.protocol && p.protocol !== "ssh"}
                       <span
                         class="inline-flex shrink-0 items-center rounded bg-wash px-1 text-[10px] leading-4 font-medium uppercase text-muted"
@@ -1267,7 +1285,7 @@
                       </span>
                     {/if}
                   </span>
-                  <span class="block truncate font-mono text-[11px] leading-4 text-muted" dir="ltr">{profileTarget(p)}</span>
+                  <span class="block truncate font-mono text-[11px] leading-3.5 text-muted" dir="ltr" title={profileTarget(p)}>{rowTarget(p)}</span>
                 </span>
               </button>
               <!-- Background matches the row color (surface + selection/hover tint); the left edge fades with a mask -->
@@ -1545,10 +1563,10 @@
         autofocus
         spellcheck="false"
         autocomplete="off"
-        aria-invalid={!renaming.to.trim()}
-        aria-describedby={renaming.to.trim() ? undefined : "rename-group-err"}
+        aria-invalid={!cleanPath(renaming.to)}
+        aria-describedby={cleanPath(renaming.to) ? undefined : "rename-group-err"}
       />
-      {#if !renaming.to.trim()}<p id="rename-group-err" class="field-error">{t("sidebar.groupNameRequired")}</p>{/if}
+      {#if !cleanPath(renaming.to)}<p id="rename-group-err" class="field-error">{t("sidebar.groupNameRequired")}</p>{/if}
       {#if renaming.from === null}<p class="help">{t("sidebar.newGroupHelp")}</p>{/if}
       {#if renaming.merge}
         <p class="mt-2 rounded-lg border border-warn-line bg-warn-soft p-2 text-xs text-warn-fg" role="alert">
@@ -1559,7 +1577,7 @@
   {/if}
   {#snippet footer()}
     <button type="button" class="btn" onclick={() => (renaming = null)}>{t("common.cancel")}</button>
-    <button type="submit" form="rename-group-form" class="btn btn-primary" disabled={!renaming?.to.trim()}>
+    <button type="submit" form="rename-group-form" class="btn btn-primary" disabled={!renaming || !cleanPath(renaming.to)}>
       {t(renaming?.merge ? "sidebar.merge" : renaming?.from === null ? "sidebar.next" : "common.save")}
     </button>
   {/snippet}

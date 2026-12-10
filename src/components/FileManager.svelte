@@ -478,8 +478,8 @@
         },
         () => {
           if (!destroyed) (direction === "upload" ? remotePane : localPane)?.refreshAfterTransfer();
-          // A move deletes the source once it is fully copied; a folder merged under a rule that may skip files is kept
-          if (move && job.status === "done" && (inner === undefined || inner === "overwrite")) void removeSource(direction, s);
+          // A move deletes the source once it is fully copied; a folder merged under a rule that may skip files or split retries is kept
+          if (move && job.status === "done" && !job.retried && (inner === undefined || inner === "overwrite")) void removeSource(direction, s);
           // Skipped or failed entries (links, special files, no access): the source stays, said once
           else if (move && job.status === "error" && job.retryAt === null && !keptShown) {
             keptShown = true;
@@ -490,6 +490,7 @@
       );
       batchJob ??= job;
     }
+    if (skipped > 0 && !batchJob && !held) toast(t("fmTransfers.skipped", { count: skipped }), "info");
   }
 
   /** Deletes a moved item's source (the local one after an upload, the remote one after a download) */

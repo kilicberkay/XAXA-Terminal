@@ -200,6 +200,44 @@ jobs:
             if (-not (Test-Path -LiteralPath (Join-Path $installDir $f))) { throw "$f is missing from the install." }
           }
 
+      - name: Package Windows portable zip
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          $ver = $env:TAG.TrimStart('v')
+          $installDir = Join-Path $env:RUNNER_TEMP 'xaxa-install-test'
+          $stage = Join-Path $env:RUNNER_TEMP 'xaxa-portable'
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          foreach ($f in 'xaxa-terminal.exe', 'conpty.dll', 'OpenConsole.exe') {
+            Copy-Item -LiteralPath (Join-Path $installDir $f) -Destination $stage
+          }
+          New-Item -ItemType File -Force -Path (Join-Path $stage 'portable') | Out-Null
+          Set-Content -Path (Join-Path $stage 'README-PORTABLE.txt') -Value @(
+            'XAXA Terminal — Portable Edition'
+            ''
+            'Because the "portable" marker file is present next to xaxa-terminal.exe,'
+            'your encrypted vault (vault.xaxa) and activity history are stored inside the'
+            'local "data" folder next to the executable instead of %APPDATA%.'
+          )
+          $zipPath = Join-Path $env:RUNNER_TEMP "XAXA.Terminal_${ver}_x64-portable.zip"
+          Compress-Archive -Path "$stage\*" -DestinationPath $zipPath -Force
+          gh release upload "$env:TAG" --repo "$env:GITHUB_REPOSITORY" --clobber "$zipPath"
+
+      - name: Sign Windows artifacts (SignPath.io)
+        if: runner.os == 'Windows' && vars.SIGNPATH_ORG_ID != '' && secrets.SIGNPATH_API_TOKEN != ''
+        uses: signpath/github-action-submit-signing-request@v2
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORG_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+          github-artifact-id: ''
+          wait-for-completion: true
+          output-artifact-directory: ${{ runner.temp }}/signed
+
   arch:
     name: Arch PKGBUILD
     needs: build
@@ -231,11 +269,62 @@ jobs:
           cp "$RUNNER_TEMP/arch/.SRCINFO" "$RUNNER_TEMP/arch/SRCINFO"
           gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber "$RUNNER_TEMP/arch/PKGBUILD" "$RUNNER_TEMP/arch/SRCINFO"
 
+  manifests:
+    name: Homebrew / Scoop / Winget manifests
+    needs: build
+    if: ${{ !contains(github.ref_name, '-') }}
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Download release binaries
+        run: |
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" \
+            --pattern '*_aarch64.dmg' \
+            --pattern '*_x64.dmg' \
+            --pattern '*_x64-portable.zip' \
+            --pattern '*_x64-setup.exe' \
+            --dir "$RUNNER_TEMP/bin"
+
+      - name: Render Homebrew, Scoop and Winget manifests
+        run: |
+          shopt -s nullglob
+          ver="${TAG#v}"
+          arm=("$RUNNER_TEMP"/bin/*_aarch64.dmg)
+          x64=("$RUNNER_TEMP"/bin/*_x64.dmg)
+          zip=("$RUNNER_TEMP"/bin/*_x64-portable.zip)
+          exe=("$RUNNER_TEMP"/bin/*_x64-setup.exe)
+          bash packaging/homebrew/render.sh "$ver" "${arm[0]}" "${x64[0]}" "$RUNNER_TEMP/out/homebrew"
+          bash packaging/scoop/render.sh "$ver" "${zip[0]}" "$RUNNER_TEMP/out/scoop"
+          bash packaging/winget/render.sh "$ver" "${exe[0]}" "$RUNNER_TEMP/out/winget"
+
+      - name: Upload manifests to release
+        run: |
+          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber \
+            "$RUNNER_TEMP/out/homebrew/xaxa-terminal.rb" \
+            "$RUNNER_TEMP/out/scoop/xaxa-terminal.json" \
+            "$RUNNER_TEMP/out/winget/kilicberkay.XAXATerminal.yaml" \
+            "$RUNNER_TEMP/out/winget/kilicberkay.XAXATerminal.installer.yaml" \
+            "$RUNNER_TEMP/out/winget/kilicberkay.XAXATerminal.locale.en-US.yaml"
+
+      - name: Submit Winget PR (when WINGET_TOKEN is configured)
+        if: secrets.WINGET_TOKEN != ''
+        uses: vedantmgoyal9/winget-releaser@v2
+        with:
+          identifier: kilicberkay.XAXATerminal
+          token: ${{ secrets.WINGET_TOKEN }}
+          installers-regex: '_x64-setup\.exe$'
+
   finalize:
     name: Checksums & Provenance
-    needs: [build, arch]
-    # arch is skipped for pre-releases; still run when build succeeded.
-    if: ${{ !cancelled() && needs.build.result == 'success' && contains(fromJSON('["success","skipped"]'), needs.arch.result) }}
+    needs: [build, arch, manifests]
+    # arch/manifests are skipped for pre-releases; still run when build succeeded.
+    if: ${{ !cancelled() && needs.build.result == 'success' && contains(fromJSON('["success","skipped"]'), needs.arch.result) && contains(fromJSON('["success","skipped"]'), needs.manifests.result) }}
     runs-on: ubuntu-latest
     permissions:
       contents: write

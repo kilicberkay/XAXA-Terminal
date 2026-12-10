@@ -1,9 +1,9 @@
 <script lang="ts">
-  import { app, beforeLock, beforeQuit, saveSnippets } from "../lib/app.svelte";
-  import { NAME_MAX, snippetError, type Snippet } from "../lib/snippets";
+  import { activeTab, app, beforeLock, beforeQuit, saveSnippets, tabProfile } from "../lib/app.svelte";
+  import { NAME_MAX, rankSnippetsForProfile, snippetError, type Snippet } from "../lib/snippets";
   import { fold } from "../lib/fold";
   import { t } from "../lib/i18n.svelte";
-  import { dismiss, toast, toasts } from "../lib/toast.svelte";
+  import { dismiss, errorText, toast, toasts } from "../lib/toast.svelte";
   import Icon from "./Icon.svelte";
   import Modal from "./Modal.svelte";
 
@@ -14,7 +14,11 @@
   const uid = $props.id();
   /** Deleted snippets stay hidden until the Undo toast expires */
   let hiddenIds = $state<string[]>([]);
-  const snippets = $derived(app.snippets.filter((s) => !hiddenIds.includes(s.id)));
+  const snippets = $derived.by(() => {
+    const visible = app.snippets.filter((s) => !hiddenIds.includes(s.id));
+    const tab = activeTab();
+    return rankSnippetsForProfile(visible, tab ? tabProfile(tab) : null);
+  });
   let filter = $state("");
   const filtered = $derived.by(() => {
     const q = fold(filter.trim());
@@ -31,10 +35,26 @@
   let formOpen = $state(false);
   let tried = $state(false);
   let busy = $state(false);
-  const formError = $derived(tried ? snippetError(form.name, form.command) : null);
+  let formError = $derived(tried ? snippetError(form.name, form.command) : null);
   const nameBad = $derived(tried && (!form.name.trim() || form.name.trim().length > NAME_MAX));
   const cmdBad = $derived(tried && !nameBad && !form.command.trim());
 
+
+  let copiedId = $state<string | null>(null);
+  let copyTimer: ReturnType<typeof setTimeout> | undefined;
+
+  async function copySnippet(s: Snippet): Promise<void> {
+    try {
+      await navigator.clipboard?.writeText(s.command);
+      copiedId = s.id;
+      clearTimeout(copyTimer);
+      copyTimer = setTimeout(() => {
+        if (copiedId === s.id) copiedId = null;
+      }, 1500);
+    } catch (e) {
+      toast(errorText(e), "error");
+    }
+  }
 
   async function persist(next: Snippet[]): Promise<boolean> {
     busy = true;
@@ -185,7 +205,7 @@
     </button>
   </div>
 
-  {#if snippets.length > 5}
+  {#if snippets.length > 5 || filter}
     <div class="px-2 pb-1">
       <div class="relative">
         <Icon name="search" size={12} class="pointer-events-none absolute start-2 top-1/2 -translate-y-1/2 text-muted" />
@@ -204,22 +224,32 @@
     {#if filtered.length}
       <ul aria-label={t("snippets.saved")}>
         {#each filtered as s (s.id)}
+          {@const hasVars = /\{\{[^}]+\}\}/.test(s.command)}
           <li class="group relative rounded-md hover:bg-wash focus-within:bg-wash">
-            <div class="flex items-center">
+            <div class="relative flex items-center">
               <button
                 type="button"
-                class="flex min-w-0 flex-1 items-center gap-2 rounded-md py-1 pe-1 ps-3 text-start focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary-500/60"
+                class="flex min-w-0 flex-1 items-center gap-2 rounded-md py-1.5 pe-3 ps-3 text-start focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary-500/60"
                 title={s.execute ? s.command : t("snippets.noEnterTitle", { command: s.command })}
                 aria-label={t(s.execute ? "snippets.runLabel" : "snippets.typeLabel", { name: s.name })}
                 onclick={() => handleRun(s)}
               >
                 <Icon name={s.execute ? "play" : "terminal"} size={13} class="text-muted {s.execute ? 'rtl:-scale-x-100' : ''}" />
                 <span class="min-w-0 flex-1">
-                  <span class="block truncate text-fg">{s.name}</span>
+                  <span class="flex items-center gap-1.5">
+                    <span class="min-w-0 truncate text-fg">{s.name}</span>
+                    {#if hasVars}
+                      <span
+                        class="shrink-0 rounded bg-accent-soft px-1 font-mono text-[10px] leading-4 text-link"
+                        dir="ltr"
+                        aria-hidden="true"
+                      >{"{{}}"}</span>
+                    {/if}
+                  </span>
                   <span class="block truncate font-mono text-[11px] text-muted" dir="ltr">{s.command.split("\n")[0]}</span>
                 </span>
               </button>
-              <div class="flex shrink-0 items-center pe-1 opacity-0 group-focus-within:opacity-100 group-hover:opacity-100">
+              <div class="pointer-events-none absolute inset-y-0 end-1 flex items-center rounded-md bg-surface/95 ps-1.5 opacity-0 transition-opacity group-focus-within:pointer-events-auto group-focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100">
                 {#if app.multiExec}
                   <button
                     type="button"
@@ -234,6 +264,15 @@
                     <Icon name="locate" size={13} />
                   </button>
                 {/if}
+                <button
+                  type="button"
+                  class="btn-icon size-6 {copiedId === s.id ? 'text-success' : ''}"
+                  aria-label="{t('snippets.copy')}: {s.name}"
+                  title={t("snippets.copy")}
+                  onclick={() => void copySnippet(s)}
+                >
+                  <Icon name={copiedId === s.id ? "check" : "copy"} size={13} />
+                </button>
                 <button type="button" class="btn-icon size-6" aria-label={t("snippets.editFor", { name: s.name })} title={t("snippets.edit")} onclick={() => edit(s)}>
                   <Icon name="pencil" size={13} />
                 </button>
@@ -269,14 +308,16 @@
         {/each}
       </ul>
     {:else}
-      <p class="px-3 py-2 text-xs text-muted">
-        {t("snippets.noMatch")}
-      </p>
+      <div class="empty">
+        <Icon name="search" size={20} class="mb-2 opacity-50" />
+        <p class="text-xs text-muted">{t("snippets.noMatch")}</p>
+      </div>
     {/if}
   {:else}
-    <p class="px-3 py-2 text-xs text-muted">
-      {t("snippets.empty")}
-    </p>
+    <div class="empty">
+      <Icon name="terminal" size={20} class="mb-2 opacity-50" />
+      <p class="text-xs text-muted">{t("snippets.empty")}</p>
+    </div>
   {/if}
 </div>
 
@@ -339,6 +380,7 @@
         }}
       ></textarea>
       <p id="{uid}-cmd-help" class="help">{t("snippets.multilineHelp")}</p>
+      <p class="help">{t("snippets.varsHint")}</p>
     </div>
     <label class="check">
       <input type="checkbox" bind:checked={form.execute} />

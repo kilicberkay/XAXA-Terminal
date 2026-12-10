@@ -5,6 +5,7 @@ export interface Toast {
   id: number;
   kind: ToastKind;
   message: string;
+  durationMs?: number;
   /** Optional button (e.g. open the profile editor) */
   action?: { label: string; run: () => void };
   /** Runs when the toast times out, is closed or is pushed out, not when its action runs (e.g. a delete waiting for Undo) */
@@ -52,10 +53,13 @@ export function toast(
   }
   if (kind === "error") toastHooks.onError?.(message);
   const id = next++;
-  toasts.push({ id, kind, message, ...(action ? { action } : {}), ...(onExpire ? { onExpire } : {}) });
+  toasts.push({ id, kind, message, ...(ms > 0 ? { durationMs: ms } : {}), ...(action ? { action } : {}), ...(onExpire ? { onExpire } : {}) });
   scheduleDismiss(id, ms);
-  // The oldest toast without a button goes first: an Undo must not vanish because of an error burst
-  while (toasts.length > MAX_TOASTS) dismiss((toasts.find((t) => !t.action) ?? toasts[0]).id, true);
+  // Drop non-error/non-action toasts first so persistent errors and Undo toasts aren't evicted by copy feedback
+  while (toasts.length > MAX_TOASTS) {
+    const victim = toasts.find((t) => !t.action && t.kind !== "error") ?? toasts.find((t) => !t.action) ?? toasts[0];
+    dismiss(victim.id, true);
+  }
 }
 
 export function pauseToast(id: number): void {

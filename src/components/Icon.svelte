@@ -86,8 +86,8 @@
   fill="none"
   stroke="currentColor"
   stroke-width="1.5"
-  stroke-linecap="butt"
-  stroke-linejoin="miter"
+  stroke-linecap="round"
+  stroke-linejoin="round"
   stroke-miterlimit="4"
   aria-hidden="true"
   class="shrink-0 {cls}">{@html ICONS[name]}</svg

@@ -199,23 +199,16 @@ describe("TerminalTab — panes", () => {
     expect(screen.queryByRole("dialog", { name: "Pane layout" })).toBeNull();
   });
 
-  it("layout picker: opens on mouse hover, a following click does not close it; closes on leave", async () => {
+  it("layout picker: opens on click, second click closes; hover does not pop it up", async () => {
     await mountLocal();
-    vi.useFakeTimers();
     const opener = btn("Pane layout");
     const group = () => screen.queryByRole("dialog", { name: "Pane layout" });
     await fireEvent.pointerEnter(opener.parentElement!, { pointerType: "mouse" });
-    expect(group()).not.toBeNull();
+    expect(group()).toBeNull();
     await fireEvent.click(opener);
     expect(group()).not.toBeNull();
     await fireEvent.click(opener); // the second click closes it
     expect(group()).toBeNull();
-    await fireEvent.click(opener);
-    expect(group()).not.toBeNull();
-    await fireEvent.pointerLeave(opener.parentElement!, { pointerType: "mouse" });
-    await vi.advanceTimersByTimeAsync(250);
-    expect(group()).toBeNull();
-    // Hover does not open it on touch
     await fireEvent.pointerEnter(opener.parentElement!, { pointerType: "touch" });
     expect(group()).toBeNull();
   });

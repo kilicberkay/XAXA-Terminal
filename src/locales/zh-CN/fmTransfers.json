@@ -80,5 +80,7 @@
   "fmTransfers.retryFailedItems": "重试失败的项目",
   "fmTransfers.moreActions": "更多传输操作",
   "fmTransfers.selected": "已选中",
-  "fmTransfers.waitingReconnect": "等待重新连接"
+  "fmTransfers.waitingReconnect": "等待重新连接",
+  "fmTransfers.retried": "已重试 {count}",
+  "fmTransfers.resize": "调整传输列表大小"
 }

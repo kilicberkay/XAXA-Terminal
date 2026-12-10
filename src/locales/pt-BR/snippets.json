@@ -24,5 +24,7 @@
   "snippets.deleted": "Comando “{name}” excluído",
   "snippets.undo": "Desfazer",
   "snippets.runFocused": "Executar só no painel em foco",
-  "snippets.runFocusedFor": "Executar o comando {name} só no painel em foco"
+  "snippets.runFocusedFor": "Executar o comando {name} só no painel em foco",
+  "snippets.varsHint": "Variáveis: {{name}} pergunta antes de executar; {{date}} e {{clipboard}} são preenchidos automaticamente.",
+  "snippets.copy": "Copiar comando"
 }

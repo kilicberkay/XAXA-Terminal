@@ -146,5 +146,6 @@
   "sidebar.tagsEdit": "Добавить или удалить теги…",
   "sidebar.tagsAdd": "Добавить теги",
   "sidebar.tagsRemove": "Удалить теги",
-  "sidebar.actions": "Действия…"
+  "sidebar.actions": "Действия…",
+  "sidebar.searchHint": "Фильтр по имени, пользователю, хосту, группе или тегу"
 }

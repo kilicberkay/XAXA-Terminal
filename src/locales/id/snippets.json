@@ -24,5 +24,7 @@
   "snippets.deleted": "Snippet “{name}” dihapus",
   "snippets.undo": "Urungkan",
   "snippets.runFocused": "Jalankan hanya di panel yang difokuskan",
-  "snippets.runFocusedFor": "Jalankan cuplikan {name} hanya di panel yang difokuskan"
+  "snippets.runFocusedFor": "Jalankan cuplikan {name} hanya di panel yang difokuskan",
+  "snippets.varsHint": "Variabel: {{name}} meminta input sebelum berjalan; {{date}} dan {{clipboard}} terisi otomatis.",
+  "snippets.copy": "Salin perintah"
 }

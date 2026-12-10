@@ -23,5 +23,6 @@
   "update.close": "Kapat",
   "update.restart": "Yeniden başlat",
   "update.install": "İndir ve yükle",
-  "update.ready": "Güncelleme indirildi ve doğrulandı. Uygulamak için Kur’a bas."
+  "update.ready": "Güncelleme indirildi ve doğrulandı. Uygulamak için Kur’a bas.",
+  "update.apply": "Kur"
 }

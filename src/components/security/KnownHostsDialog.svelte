@@ -115,7 +115,7 @@
           </tr>
         </thead>
         <tbody>
-          {#each shown as h (`${h.host} ${h.fingerprint}`)}
+          {#each shown as h, i (`${h.host} ${h.fingerprint} ${i}`)}
             <tr>
               <td class="font-mono text-xs">
                 <div class="max-w-48 truncate" dir="ltr" title={hostName(h.host)}>{hostName(h.host)}</div>

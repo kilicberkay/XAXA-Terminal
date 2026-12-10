@@ -2,6 +2,7 @@
   import { untrack } from "svelte";
   import { api, type ServerStats } from "../lib/api";
   import { fmtNumber, locale, t } from "../lib/i18n.svelte";
+  import { errorText, toast } from "../lib/toast.svelte";
   import { usagePct } from "./fm/util";
   import Icon from "./Icon.svelte";
 
@@ -25,6 +26,9 @@
   let expanded = $state(false);
   let toggleBtn: HTMLButtonElement | undefined = $state();
   let refreshSeq = $state(0);
+  let refreshing = $state(false);
+  let forwarded = $state<Record<number, boolean>>({});
+  let forwarding = $state<number | null>(null);
   let rootEl: HTMLDivElement | undefined = $state();
   let inflight: Promise<unknown> | null = null;
 
@@ -35,6 +39,9 @@
       history = [];
       unsupported = false;
       expanded = false;
+      forwarded = {};
+      forwarding = null;
+      inflight = null;
     });
   });
 
@@ -71,6 +78,8 @@
         timer = setTimeout(tick, retryIn);
         retryIn = Math.min(retryIn * 2, MAX_INTERVAL);
         return;
+      } finally {
+        if (!stopped) refreshing = false;
       }
       timer = setTimeout(tick, next);
     }
@@ -88,7 +97,7 @@
   /** Locale-aware percent: tr "%42", en "42%" */
   const pct = (v: number, d = 0) => fmtNumber(v / 100, { style: "percent", minimumFractionDigits: d, maximumFractionDigits: d });
   const UNITS = ["B", "KiB", "MiB", "GiB", "TiB"];
-  const unitOf = (n: number) => Math.min(UNITS.length - 1, Math.max(0, Math.floor(Math.log(n) / Math.log(1024))));
+  const unitOf = (n: number) => (n <= 0 ? 0 : Math.min(UNITS.length - 1, Math.max(0, Math.floor(Math.log(n) / Math.log(1024)))));
   const inUnit = (n: number, u: number, d: number) => fmt[u === 0 ? 0 : d].format(n / 1024 ** u);
   /** "1.2 MiB/s"; integer at 100 and above */
   const rate = (n: number | null) => {
@@ -137,9 +146,31 @@
   });
 
   const users = $derived(stats?.users ?? []);
+  const ports = $derived(stats?.ports ?? []);
   const usersTitle = $derived(users.map((u) => `${u.name} (${u.sessions})`).join(", "));
 
+  async function forwardPort(port: number): Promise<void> {
+    if (forwarding === port || forwarded[port]) return;
+    forwarding = port;
+    try {
+      await api.forwardStart(connId, {
+        kind: "local",
+        bindHost: "127.0.0.1",
+        bindPort: port,
+        destHost: "127.0.0.1",
+        destPort: port,
+      });
+      forwarded = { ...forwarded, [port]: true };
+      toast(t("forwards.started", { addr: `127.0.0.1:${port}` }), "success");
+    } catch (e) {
+      toast(errorText(e), "error");
+    } finally {
+      if (forwarding === port) forwarding = null;
+    }
+  }
+
   function refreshNow(): void {
+    refreshing = true;
     refreshSeq++;
   }
 
@@ -183,7 +214,7 @@
   <div bind:this={rootEl} class="relative shrink-0">
     {#if expanded}
       <div
-        class="absolute inset-x-2 bottom-full z-40 mb-1.5 max-h-80 max-w-md overflow-y-auto rounded-xl border border-line bg-raised p-3 text-xs text-fg-2"
+        class="@container absolute inset-x-2 bottom-full z-40 mb-1.5 max-h-80 max-w-md overflow-y-auto rounded-xl border border-line bg-raised p-3 text-xs text-fg-2"
         style="box-shadow: var(--shadow-pop)"
         role="region"
         aria-label={t("stats.details")}
@@ -202,7 +233,7 @@
               title={t("stats.refresh")}
               onclick={refreshNow}
             >
-              <Icon name="refresh" size={13} />
+              <Icon name="refresh" size={13} class={refreshing ? "animate-spin" : ""} />
             </button>
             <button
               type="button"
@@ -219,7 +250,7 @@
           </div>
         </div>
 
-        <div class="grid grid-cols-2 gap-x-4 gap-y-2">
+        <div class="grid grid-cols-1 gap-x-4 gap-y-2 @xs:grid-cols-2">
           <div>
             <div class="text-[11px] text-muted">CPU</div>
             <div class="mt-0.5 flex items-baseline gap-2 tabular-nums">
@@ -274,6 +305,32 @@
                     <span class="block h-full rounded-full {barColor[level(used)]}" style="width: {used}%"></span>
                   </span>
                   <span class="w-9 shrink-0 text-end tabular-nums {textColor[level(used)]}">{pct(used)}</span>
+                </div>
+              {/each}
+            </div>
+          </div>
+        {/if}
+
+        {#if ports.length}
+          <div class="mt-3 border-t border-hairline pt-2">
+            <div class="mb-1.5 text-[11px] text-muted">TCP · {t("forwards.kindLocal")}</div>
+            <div class="space-y-1">
+              {#each ports as p (p.port)}
+                <div class="flex items-center gap-2">
+                  <span class="shrink-0 font-mono text-[11px] font-medium text-fg" dir="ltr">:{p.port}</span>
+                  <span class="min-w-0 flex-1 truncate font-mono text-[11px] text-muted" dir="ltr">
+                    {p.process ? `${p.process} (${p.bind})` : p.bind}
+                  </span>
+                  <button
+                    type="button"
+                    class="btn btn-xs shrink-0"
+                    disabled={forwarding === p.port || forwarded[p.port]}
+                    title={t("forwards.start")}
+                    onclick={() => void forwardPort(p.port)}
+                  >
+                    <Icon name={forwarded[p.port] ? "check" : "link"} size={11} />
+                    <span>{forwarded[p.port] ? `127.0.0.1:${p.port}` : "-L"}</span>
+                  </button>
                 </div>
               {/each}
             </div>

@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { open as openFile } from "@tauri-apps/plugin-dialog";
   import { api } from "../lib/api";
   import {
     app,
@@ -16,6 +15,7 @@
     paneConnId,
     paneLabel,
     paneTarget,
+    readStore,
     resetPaneSizes,
     resizePanes,
     saveTabAsProfile,
@@ -27,6 +27,7 @@
     toggleFollow,
     toggleSidePanel,
     trackSizes,
+    writeStore,
     type Pane,
     type Tab,
   } from "../lib/app.svelte";
@@ -113,7 +114,7 @@
       items: launchItems((target) => void launchInNewPane(tab, target)),
     };
   }
-  const target = $derived(paneTarget(tab));
+  const target = $derived(paneTarget(tab, focused));
   /** Serial and telnet tabs run a single session: splitting is shown but not available */
   const canSplit = $derived(tab.kind !== "serial" && tab.kind !== "telnet");
 
@@ -125,36 +126,13 @@
   // Local + remote view in the side panel (like FileZilla); the preference persists across all tabs
   const DUAL_KEY = "xaxa.sideDual";
   const DUAL_MIN_WIDTH = 620;
-  let dual = $state(localStorage.getItem(DUAL_KEY) === "1");
+  let dual = $state(readStore(DUAL_KEY) === "1");
 
   function toggleDual(): void {
     dual = !dual;
-    localStorage.setItem(DUAL_KEY, dual ? "1" : "0");
+    writeStore(DUAL_KEY, dual ? "1" : "0");
     if (dual && !tab.sidePanel) toggleSidePanel(tab);
     if (dual && settings.sidePanelWidth < DUAL_MIN_WIDTH) setWidth(DUAL_MIN_WIDTH);
-  }
-
-  // ---- ssh-copy-id ----
-  let copyingKey = $state(false);
-  async function installPublicKey(): Promise<void> {
-    const connId = fileConn;
-    if (!connId || copyingKey) return;
-    try {
-      const path = await openFile({
-        title: t("terminal.choosePublicKey"),
-        multiple: false,
-        directory: false,
-        filters: [{ name: t("terminal.publicKeyFilter"), extensions: ["pub"] }],
-      });
-      if (typeof path !== "string") return;
-      copyingKey = true;
-      await api.sshCopyId(connId, path);
-      toast(t("terminal.publicKeyInstalled"), "success");
-    } catch (e) {
-      toast(errorText(e), "error");
-    } finally {
-      copyingKey = false;
-    }
   }
 
   // ---- Pane grid and dividers ----
@@ -271,16 +249,6 @@
         onclick={() => toggleFollow(tab)}
       >
         <Icon name="locate" />
-      </button>
-      <button
-        type="button"
-        class="btn-icon"
-        aria-label={t("terminal.installPublicKey")}
-        title={t("terminal.installPublicKeyTitle")}
-        disabled={fileStatus !== "connected" || copyingKey}
-        onclick={installPublicKey}
-      >
-        <Icon name="key" />
       </button>
       {#if tab.follow && fileStatus === "connected" && focusedConn === fileConn && focused?.termId && !focused.cwd}
         <button

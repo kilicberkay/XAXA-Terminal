@@ -1767,6 +1767,203 @@ describe("quick connect", () => {
   });
 });
 
+describe("launch requests (CLI & URI)", () => {
+  it("opens saved profile by name (SSH or SFTP) and toasts when missing", async () => {
+    a.io.handlers.ssh_connect = () => ({ status: "connected", connId: "c1" });
+    a.app.profiles = [prof("p1", { name: "Prod Web", host: "web.example" })];
+    a.applyLaunchRequest({ kind: "profile", name: "prod web", sftp: true });
+    await settle();
+    expect(tab()).toMatchObject({ kind: "sftp", title: "SFTP: Prod Web", req: { profileId: "p1" } });
+
+    const before = a.app.tabs.length;
+    a.applyLaunchRequest({ kind: "profile", name: "missing", sftp: false });
+    expect(a.app.tabs).toHaveLength(before);
+    expect(a.toasts.at(-1)?.kind).toBe("error");
+  });
+
+  it("opens sftp:// URI with initial remotePath, ftp://, telnet:// and --local", async () => {
+    a.io.handlers.ssh_connect = () => ({ status: "connected", connId: "c1" });
+    a.io.handlers.ftp_connect = () => "f1";
+    a.applyLaunchRequest({
+      kind: "ssh",
+      host: "files.example",
+      port: 2222,
+      portGiven: true,
+      username: "deploy",
+      keyPath: null,
+      sftp: true,
+      remotePath: "/var/www",
+    });
+    await settle();
+    expect(tab()).toMatchObject({
+      kind: "sftp",
+      title: "SFTP: deploy@files.example",
+      fmPaths: { remote: "/var/www" },
+      req: { host: "files.example", port: 2222, username: "deploy" },
+    });
+
+    a.applyLaunchRequest({
+      kind: "ftp",
+      protocol: "ftps",
+      host: "ftp.example",
+      port: 990,
+      portGiven: false,
+      username: "bob",
+      remotePath: "/pub",
+    });
+    await settle();
+    expect(tab()).toMatchObject({
+      kind: "ftp",
+      fmPaths: { remote: "/pub" },
+      ftpReq: { protocol: "ftps", host: "ftp.example", port: 990, username: "bob" },
+    });
+
+    a.applyLaunchRequest({ kind: "telnet", host: "sw.lan", port: 2323, portGiven: true });
+    expect(tab()).toMatchObject({ kind: "telnet", title: "sw.lan:2323", telnet: { host: "sw.lan", port: 2323 } });
+
+    a.applyLaunchRequest({ kind: "local" });
+    expect(tab().kind).toBe("local");
+  });
+
+  it("drainLaunchRequests does nothing while locked and drains once unlocked", async () => {
+    a.io.handlers.launch_take = () => [{ kind: "local" }];
+    a.app.vault = "locked";
+    await a.drainLaunchRequests();
+    expect(a.io.of("launch_take")).toHaveLength(0);
+    expect(a.app.tabs).toHaveLength(0);
+
+    a.app.vault = "unlocked";
+    await a.drainLaunchRequests();
+    expect(a.io.of("launch_take")).toHaveLength(1);
+    expect(a.app.tabs).toHaveLength(1);
+    expect(tab().kind).toBe("local");
+  });
+
+  it("respects explicit -i key instead of hijacking a saved profile, and aborts if vault locks mid-IPC", async () => {
+    a.io.handlers.ssh_connect = () => ({ status: "connected", connId: "c1" });
+    a.app.profiles = [prof("p1", { name: "Web", host: "web.example", port: 22, username: "root", auth: "password" })];
+    // Explicit -i key must not silently fall back to the password-based saved profile
+    a.applyLaunchRequest({
+      kind: "ssh",
+      host: "web.example",
+      port: 22,
+      portGiven: false,
+      username: "root",
+      keyPath: "~/.ssh/custom_key",
+      sftp: false,
+      remotePath: null,
+    });
+    await settle();
+    expect(tab().req).toMatchObject({ profileId: null, auth: "key", keyPath: "~/.ssh/custom_key" });
+
+    // sftp://host without username matches saved SSH profile and opens SFTP with remotePath
+    a.applyLaunchRequest({
+      kind: "ssh",
+      host: "web.example",
+      port: 22,
+      portGiven: false,
+      username: null,
+      keyPath: null,
+      sftp: true,
+      remotePath: "/etc/nginx",
+    });
+    await settle();
+    expect(tab()).toMatchObject({ kind: "sftp", req: { profileId: "p1" }, fmPaths: { remote: "/etc/nginx" } });
+
+    // ftp://host without username opens FTP draft editor
+    a.applyLaunchRequest({ kind: "ftp", protocol: "ftp", host: "files.lan", port: 21, portGiven: false, username: null, remotePath: null });
+    expect(a.app.editor).toMatchObject({ draft: { protocol: "ftp", host: "files.lan", port: 21 } });
+
+    // Vault locks while launch_take IPC is in flight -> no tab opens
+    let resolveTake!: (v: unknown) => void;
+    a.io.handlers.launch_take = () => new Promise((r) => (resolveTake = r));
+    a.app.vault = "unlocked";
+    const before = a.app.tabs.length;
+    const p = a.drainLaunchRequests();
+    a.app.vault = "locked";
+    resolveTake([{ kind: "local" }]);
+    await p;
+    expect(a.app.tabs).toHaveLength(before);
+  });
+});
+
+describe("production guardrails", () => {
+  it("excludes red-tagged (production) panes from auto-join in setMultiExec and broadcastAll", async () => {
+    a.io.handlers.ssh_connect = () => ({ status: "connected", connId: "c1" });
+    const prod = prof("prod1", { name: "Prod DB", color: "red" });
+    const dev = prof("dev1", { name: "Dev Web", color: "green" });
+    a.app.profiles = [prod, dev];
+    await a.openProfile(prod, "ssh");
+    const prodTab = tab();
+    await a.openProfile(dev, "ssh");
+    const devTab = tab();
+
+    a.app.activeId = prodTab.id;
+    a.setMultiExec(true);
+    expect(prodTab.panes[0].joined).toBe(false);
+
+    a.broadcastAll();
+    expect(prodTab.panes[0].joined).toBe(false);
+    expect(devTab.panes[0].joined).toBe(true);
+
+    // Explicit opt-in still works
+    a.setJoined(prodTab.panes[0], true);
+    expect(prodTab.panes[0].joined).toBe(true);
+
+    // Mixed split-pane tab: dev pane joins, red/prod pane inside the same tab stays excluded
+    a.app.activeId = devTab.id;
+    a.splitPane(devTab, "row");
+    devTab.panes[1].source = { kind: "ssh", connId: "c1", profileId: prod.id, title: prod.name };
+    a.setMultiExec(true);
+    expect(devTab.panes[0].joined).toBe(true);
+    expect(devTab.panes[1].joined).toBe(false);
+  });
+});
+
+describe("saved workspaces", () => {
+  it("saves, reopens and deletes named workspaces with split layouts", async () => {
+    a.app.vault = "unlocked";
+    a.openLocal(null);
+    const t0 = tab();
+    a.splitPane(t0, "row");
+    const ws = a.saveWorkspace("Daily Grid");
+    expect(ws).not.toBeNull();
+    expect(ws!.session.tabs).toHaveLength(1);
+    expect(ws!.session.tabs[0].panes).toBe(2);
+
+    a.closeTab(t0.id);
+    expect(a.app.tabs).toHaveLength(0);
+
+    expect(await a.openWorkspace(ws!.id)).toBe(true);
+    expect(a.app.tabs).toHaveLength(1);
+    expect(tab().panes).toHaveLength(2);
+
+    a.deleteWorkspace(ws!.id);
+    expect(a.workspaces.some((w) => w.id === ws!.id)).toBe(false);
+
+    // Edge cases: empty name / 0 tabs return null; case-insensitive overwrite keeps 1 entry; missing profile doesn't crash
+    expect(a.saveWorkspace("   ")).toBeNull();
+    a.closeTab(tab().id);
+    expect(a.saveWorkspace("Empty")).toBeNull();
+
+    a.io.handlers.ssh_connect = () => ({ status: "connected", connId: "c1" });
+    const p = prof("p-ws", { name: "Temp Server" });
+    a.app.profiles = [p];
+    await a.openProfile(p, "ssh");
+    const ws1 = a.saveWorkspace("Ops");
+    const ws2 = a.saveWorkspace("ops");
+    expect(ws1!.id).toBe(ws2!.id);
+    expect(a.workspaces.filter((w) => w.name.toLowerCase() === "ops")).toHaveLength(1);
+
+    // Delete the profile and reopen the workspace: skips missing profile without throwing
+    a.closeTab(tab().id);
+    a.app.profiles = [];
+    expect(await a.openWorkspace(ws2!.id)).toBe(true);
+    expect(a.app.tabs).toHaveLength(0);
+    a.deleteWorkspace(ws2!.id);
+  });
+});
+
 describe("connection lifecycle", () => {
   it("openProfile: the profile request is built without secrets, recorded once connected", async () => {
     const t = await sshTab(prof("p1", { auth: "key", keyPath: "/k", jumpProfileId: "j" }));

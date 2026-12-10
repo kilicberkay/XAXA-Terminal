@@ -3,7 +3,7 @@
   "security.loading": "Yükleniyor…",
   "security.resetWord": "SIFIRLA",
   "security.resetTitle": "Kasayı sıfırla",
-  "security.resetWarning": "Kasadaki tüm oturumlar, kayıtlı parolalar, known_hosts kayıtları ve komutlar <b>uygulamadan kaldırılır</b>. Eski kasa dosyası yapılandırma klasöründe şifreli yedek olarak kalır (yalnız eski ana parolayla açılabilir). Ardından yeni bir ana parola belirlersin. Açık bağlantılar kapanmaz.",
+  "security.resetWarning": "Kasadaki tüm oturumlar, kayıtlı parolalar, known_hosts kayıtları ve komutlar <b>uygulamadan kaldırılır</b>. Eski kasa dosyası yapılandırma klasöründe şifreli yedek olarak kalır (yalnızca eski ana parolayla açılabilir). Ardından yeni bir ana parola belirlersin. Açık bağlantılar kapanmaz.",
   "security.resetTypeWord": "Onaylamak için <b>{word}</b> yaz",
   "security.resetHelp": "Tüm oturumları, parolaları ve komutları kaldırır; eski kasa şifreli yedek olarak saklanır.",
   "security.dangerZone": "Tehlikeli bölge",
@@ -41,7 +41,7 @@
   "security.imported": {
     "other": "{count} profil eklendi"
   },
-  "security.autoLock": "Hareketsizlikte otomatik kilitle",
+  "security.autoLock": "Boşta kalınca kilitle",
   "security.never": "Hiçbir zaman",
   "security.minutes": {
     "other": "{count} dakika"
@@ -64,7 +64,7 @@
   "security.vaultLocation": "Kasa klasörü (Senkronizasyon)",
   "security.vaultLocationHelp": "vault.xaxa dosyasını senkronize bir klasörde (Syncthing, Nextcloud, iCloud, Git) sakla. Dış değişiklikler otomatik birleştirilir.",
   "security.vaultLocationChoose": "Klasör seç",
-  "security.vaultLocationReset": "Varsayılan",
+  "security.vaultLocationReset": "Varsayılana döndür",
   "security.vaultLocationUpdated": "Kasa klasörü güncellendi.",
   "security.importSettings": "Dosyadaki ayarları da uygula",
   "security.importSettingsHelp": "Düzenleyici, kabuk, kayıt klasörü, pano, X11 ve güncelleme ayarları olduğu gibi kalır; ekran görüntüsü koruması ve otomatik kilit yalnızca daha sıkı hale gelebilir."

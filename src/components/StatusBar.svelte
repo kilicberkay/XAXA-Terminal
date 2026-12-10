@@ -3,6 +3,8 @@
   import {
     activeTab,
     app,
+    broadcastAll,
+    broadcastNone,
     broadcastScope,
     focusedPane,
     liveConnections,
@@ -108,19 +110,27 @@
   {/if}
 
   {#if scope}
-    <div class="flex items-center gap-2 rounded bg-primary-700 py-0.5 pe-0.5 ps-2 font-medium text-on-accent" role="status">
-      <Icon name="broadcast" size={13} />
-      {t("status.multiExecOn", { count: scope.panes })}
-      {t("status.broadcastTabs", { count: scope.tabs })}
-      {#if scope.hidden}
-        <span class="rounded bg-white/20 px-1" title={t("status.broadcastHiddenTitle")}>{t("status.broadcastHidden", { count: scope.hidden })}</span>
-      {/if}
-      <button
-        type="button"
-        class="rounded px-1.5 py-px hover:bg-white/20 focus-visible:outline-white"
-        onclick={() => setMultiExec(false)}
-      >
-        {t("common.close")}
+    <div class="flex items-center gap-1.5">
+      <div class="flex items-center gap-2 rounded border border-warn-line bg-warn-soft py-0.5 pe-0.5 ps-2 font-medium text-warn-fg" role="status">
+        <Icon name="broadcast" size={13} />
+        {t("status.multiExecOn", { count: scope.panes })}
+        {t("status.broadcastTabs", { count: scope.tabs })}
+        {#if scope.hidden}
+          <span class="rounded bg-warning/15 px-1" title={t("status.broadcastHiddenTitle")}>{t("status.broadcastHidden", { count: scope.hidden })}</span>
+        {/if}
+        <button
+          type="button"
+          class="rounded px-1.5 py-px hover:bg-warning/20"
+          onclick={() => setMultiExec(false)}
+        >
+          {t("common.close")}
+        </button>
+      </div>
+      <button type="button" class="btn btn-xs h-5 px-1.5" title={t("palette.broadcastAll")} onclick={broadcastAll}>
+        {t("fmTransfers.filter.all")}
+      </button>
+      <button type="button" class="btn btn-xs h-5 px-1.5" title={t("palette.broadcastNone")} onclick={broadcastNone}>
+        {t("palette.broadcastNone")}
       </button>
     </div>
   {/if}

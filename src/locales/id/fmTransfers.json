@@ -80,5 +80,7 @@
   "fmTransfers.retryFailedItems": "Coba lagi item yang gagal",
   "fmTransfers.moreActions": "Tindakan transfer lainnya",
   "fmTransfers.selected": "Dipilih",
-  "fmTransfers.waitingReconnect": "Menunggu sambungan ulang"
+  "fmTransfers.waitingReconnect": "Menunggu sambungan ulang",
+  "fmTransfers.retried": "{count} dicoba ulang",
+  "fmTransfers.resize": "Ubah ukuran daftar transfer"
 }

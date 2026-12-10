@@ -37,5 +37,7 @@
   "transfers.kind.partial.title": "Beberapa item gagal",
   "transfers.kind.partial.hint": "Sisanya sudah ditransfer; coba ulang hanya item yang gagal.",
   "transfers.kind.unknown.title": "Transfer gagal",
-  "transfers.kind.unknown.hint": "Salin detailnya dan bagikan jika masalah berlanjut."
+  "transfers.kind.unknown.hint": "Salin detailnya dan bagikan jika masalah berlanjut.",
+  "transfers.kind.specialEntry.title": "Tautan dan berkas khusus dilewati",
+  "transfers.kind.specialEntry.hint": "Tautan simbolik, soket, dan berkas khusus tidak dapat ditransfer langsung."
 }

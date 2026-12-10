@@ -1,7 +1,7 @@
 {
   "sidebar.sshTerminal": "SSH terminali",
   "sidebar.edit": "Düzenle",
-  "sidebar.duplicate": "Kopyala",
+  "sidebar.duplicate": "Çoğalt",
   "sidebar.copyName": "{name} (kopya)",
   "sidebar.deleted": "\"{name}\" silindi",
   "sidebar.sessions": "Oturumlar",
@@ -112,18 +112,19 @@
   "sidebar.newSessionInGroup": "Bu grupta yeni oturum",
   "sidebar.newGroup": "Yeni grup…",
   "sidebar.newGroupTitle": "Yeni grup",
-  "sidebar.newGroupHelp": "Grup, içinde bir oturum olduğunda görünür: ardından bu grubun doldurulduğu yeni oturum düzenleyicisi açılır.",
+  "sidebar.newGroupHelp": "Gruplar en az bir oturum içerdiğinde görünür; devam edince bu grup seçili olarak yeni oturum penceresi açılır.",
   "sidebar.next": "İleri",
   "sidebar.collapseAll": "Tümünü daralt",
   "sidebar.expandAll": "Tümünü genişlet",
   "sidebar.undo": "Geri al",
   "sidebar.jumpDependents": "Bu oturumlar silinen bir oturumu atlama sunucusu olarak kullanıyor ve onunla birlikte silinecek:",
-  "sidebar.mergeConfirm": "\"{name}\" adında bir grup zaten var. İki grubu birleştirmek için tekrar kaydedin.",
+  "sidebar.mergeConfirm": "\"{name}\" adında bir grup zaten var. İki grubu birleştirmek için tekrar kaydet.",
   "sidebar.merge": "Birleştir",
   "sidebar.rowHelpFtp": "{name} — çift tıkla veya Enter: {proto} dosya tarayıcısı",
   "sidebar.rowHelpTelnet": "{name} — çift tıkla veya Enter: Telnet terminali",
   "sidebar.tagsEdit": "Etiket ekle veya kaldır…",
   "sidebar.tagsAdd": "Etiket ekle",
   "sidebar.tagsRemove": "Etiket kaldır",
-  "sidebar.actions": "İşlemler…"
+  "sidebar.actions": "İşlemler…",
+  "sidebar.searchHint": "Ad, kullanıcı, sunucu, grup veya etikete göre filtrele"
 }

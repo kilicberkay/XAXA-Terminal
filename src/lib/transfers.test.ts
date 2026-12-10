@@ -950,7 +950,8 @@ describe("partial folder transfers", () => {
     expect(JSON.parse(parent.error!.slice(parent.error!.indexOf("|") + 1))).toMatchObject({ count: 2, names: "c.txt, d.txt" });
     expect(classify(parent.error!).kind).toBe("partial");
     m.retryFailedItems(parent.id);
-    expect(m.transfers.map((t) => t.name)).toEqual(["a/b.php", "c.txt", "d.txt"]);
+    expect(m.transfers.map((t) => t.name)).toEqual(["dir", "a/b.php", "c.txt", "d.txt"]);
+    expect(parent).toMatchObject({ status: "done", error: null, retried: 3 });
   });
 
   it("a parent with failures beyond the listed items stays with the remaining count", async () => {
@@ -965,18 +966,23 @@ describe("partial folder transfers", () => {
     expect(JSON.parse(parent.error.slice(parent.error.indexOf("|") + 1))).toMatchObject({ count: 797, names: "" });
   });
 
-  it("entries skipped for an unsafe name are never retried (that would overwrite their sibling)", async () => {
+  it("entries skipped for an unsafe name or special entry are never retried", async () => {
     m.enqueue({ ...up("dir"), policy: "skip" });
     await settle();
-    const list = [{ rel: "README", error: 'err.fs.unsafeName|{"name":"README"}' }, { rel: "x", error: "err.fs.notUtf8" }, items[0]];
-    jobs.get(byName("dir").id)!.reject(`err.sftp.skipped|${JSON.stringify({ count: 3, names: "README, x, b.php", items: JSON.stringify(list) })}`);
+    const list = [
+      { rel: "README", error: 'err.fs.unsafeName|{"name":"README"}' },
+      { rel: "x", error: "err.fs.notUtf8" },
+      { rel: "node_modules/.bin/next", error: "err.fs.special" },
+      items[0],
+    ];
+    jobs.get(byName("dir").id)!.reject(`err.sftp.skipped|${JSON.stringify({ count: 4, names: "README, x, next", items: JSON.stringify(list) })}`);
     await settle();
     const parent = byName("dir");
-    m.retryFailedItems(parent.id, ["README", "x"]);
+    m.retryFailedItems(parent.id, ["README", "x", "node_modules/.bin/next"]);
     m.retryFailedItems(parent.id);
     expect(m.transfers.map((t) => t.name)).toEqual(["dir", "a/b.php"]);
     const { failedItems } = await import("./transferErrors");
-    expect(failedItems(parent.error).map((i) => i.rel)).toEqual(["README", "x"]);
+    expect(failedItems(parent.error).map((i) => i.rel)).toEqual(["README", "x", "node_modules/.bin/next"]);
   });
 
   it("retryFailed retries only a partial job's failed items; other failures resume", async () => {
@@ -989,8 +995,8 @@ describe("partial folder transfers", () => {
     const uploads = io.of("sftp_upload").length;
     m.retryFailed("c1");
     await settle();
-    expect(m.transfers.some((t) => t.id === parent.id)).toBe(false);
-    expect(m.transfers.map((t) => t.name)).toEqual(["plain", "a/b.php", "c.txt", "d.txt"]);
+    expect(parent).toMatchObject({ status: "done", error: null, retried: 3 });
+    expect(m.transfers.map((t) => t.name)).toEqual(["dir", "plain", "a/b.php", "c.txt", "d.txt"]);
     const started = io.of("sftp_upload").slice(uploads).map((a) => a.localPath);
     expect(started).not.toContain("/local/dir");
     expect(started).toContain("/local/plain");

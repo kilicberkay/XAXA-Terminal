@@ -52,5 +52,6 @@
   "forwards.stopped": "已停止的隧道",
   "forwards.restart": "重新启动",
   "forwards.restartLabel": "重新启动隧道 {addr}",
-  "forwards.dismissLabel": "从列表中移除 {addr}"
+  "forwards.dismissLabel": "从列表中移除 {addr}",
+  "forwards.edit": "加载到表单"
 }

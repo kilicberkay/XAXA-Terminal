@@ -17,12 +17,12 @@
   "status.transfersActive": "Devam eden: {count}",
   "status.transfersDone": "{pct} tamamlandı",
   "status.transfersLeft": "{time} kaldı",
-  "status.transfersFailed": "Başarısız veya eksik: {count}",
+  "status.transfersFailed": "{count} başarısız",
   "status.broadcastTabs": {
     "other": "({count} sekmede)"
   },
   "status.broadcastHidden": {
-    "other": "{count} gizli, komut almıyor"
+    "other": "{count} gizli (hariç)"
   },
   "status.broadcastHiddenTitle": "Büyütme veya düzen yüzünden gizlenen dahil bölmeler, yeniden görünene kadar çoklu komut almaz",
   "status.zoomReset": "Terminal yakınlaştırmasını sıfırla ({pct})",

@@ -96,9 +96,10 @@
     return fmtDate(day, { dateStyle: "medium" });
   }
 
+  const rtf = $derived(new Intl.RelativeTimeFormat(locale(), { numeric: "auto" }));
+
   function ago(at: number): string {
     const s = Math.round((at - now) / 1000);
-    const rtf = new Intl.RelativeTimeFormat(locale(), { numeric: "auto" });
     if (Math.abs(s) < 60) return rtf.format(0, "second");
     if (Math.abs(s) < 3600) return rtf.format(Math.round(s / 60), "minute");
     if (Math.abs(s) < 86400) return rtf.format(Math.round(s / 3600), "hour");
@@ -129,40 +130,66 @@
 </script>
 
 <div class="flex h-full min-h-0 flex-col text-sm">
-  <div class="space-y-2 border-b border-line p-2">
-    <div class="flex items-center gap-2">
-      <div class="relative min-w-0 flex-1">
-        <Icon name="search" size={12} class="pointer-events-none absolute start-2 top-1/2 -translate-y-1/2 text-muted" />
-        <input type="search" class="field field-sm ps-7" placeholder={t("history.search")} aria-label={t("history.search")} bind:value={query} />
-      </div>
-      <select class="field field-sm w-auto" aria-label={t("history.range")} bind:value={range}>
+  <div class="space-y-2 border-b border-line p-2.5">
+    <div class="relative">
+      <Icon name="search" size={12} class="pointer-events-none absolute start-2.5 top-1/2 -translate-y-1/2 text-muted" />
+      <input
+        type="search"
+        class="field field-sm ps-7"
+        placeholder={t("history.search")}
+        aria-label={t("history.search")}
+        bind:value={query}
+        oninput={() => (limit = PAGE)}
+      />
+    </div>
+    <div class="flex items-center gap-1.5">
+      <select
+        class="field field-sm min-w-0 flex-1"
+        aria-label={t("history.filters")}
+        bind:value={filter}
+        onchange={() => (limit = PAGE)}
+      >
+        {#each FILTERS as f (f)}<option value={f}>{t(FILTER_LABEL[f])}</option>{/each}
+      </select>
+      <select
+        class="field field-sm min-w-0 flex-1"
+        aria-label={t("history.range")}
+        bind:value={range}
+        onchange={() => (limit = PAGE)}
+      >
         {#each RANGES as r (r)}<option value={r}>{t(RANGE_LABEL[r])}</option>{/each}
       </select>
-    </div>
-    <select
-      class="field field-sm w-auto self-start"
-      aria-label={t("history.filters")}
-      bind:value={filter}
-      onchange={() => (limit = PAGE)}
-    >
-      {#each FILTERS as f (f)}<option value={f}>{t(FILTER_LABEL[f])}</option>{/each}
-    </select>
-    <div class="flex justify-end">
-      <button type="button" class="btn btn-ghost btn-xs" disabled={!history.events.length} onclick={() => (confirmClear = true)}>
-        <Icon name="trash" size={13} />{t("history.clear")}
+      <button
+        type="button"
+        class="btn-icon size-7 shrink-0 hover:text-danger"
+        aria-label={t("history.clear")}
+        title={t("history.clear")}
+        disabled={!history.events.length}
+        onclick={() => (confirmClear = true)}
+      >
+        <Icon name="trash" size={14} />
       </button>
     </div>
   </div>
 
   <div class="min-h-0 flex-1 overflow-y-auto p-1">
-    {#if loadError}
-      <p class="px-3 py-2 text-xs text-danger" role="alert">{t("history.loadFailed", { error: loadError })}</p>
+    {#if loadError && !history.events.length}
+      <div class="empty">
+        <Icon name="alert" size={20} class="mb-2 text-danger opacity-80" />
+        <p class="text-xs text-danger" role="alert">{t("history.loadFailed", { error: loadError })}</p>
+      </div>
     {:else if !history.loaded}
-      <p class="px-3 py-2 text-xs text-muted">{t("history.loading")}</p>
+      <p class="empty text-xs">{t("history.loading")}</p>
     {:else if !history.events.length}
-      <p class="px-3 py-2 text-xs text-muted">{t("history.empty")}</p>
+      <div class="empty">
+        <Icon name="clock" size={20} class="mb-2 opacity-50" />
+        <p class="text-xs text-muted">{t("history.empty")}</p>
+      </div>
     {:else if !matches.length}
-      <p class="px-3 py-2 text-xs text-muted">{t("history.noMatch")}</p>
+      <div class="empty">
+        <Icon name="search" size={20} class="mb-2 opacity-50" />
+        <p class="text-xs text-muted">{t("history.noMatch")}</p>
+      </div>
     {:else}
       {#each days as d (d.day)}
         <section aria-labelledby="{uid}-d{d.day}">

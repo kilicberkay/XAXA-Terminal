@@ -29,6 +29,7 @@
   const uid = $props.id();
   let dialog: HTMLDialogElement | undefined = $state();
   let body: HTMLDivElement | undefined = $state();
+  let backdropDown = false;
 
   $effect(() => {
     if (!dialog) return;
@@ -60,7 +61,12 @@
   aria-label={title}
   aria-labelledby="{uid}-title"
   aria-describedby={describedby}
-  class="modal m-auto w-[calc(100%-2rem)] {width} rounded-xl border border-line bg-surface p-0 text-fg backdrop:bg-black/40 backdrop:backdrop-blur-[2px] dark:backdrop:bg-black/60"
+  class="modal m-auto w-[calc(100%-2rem)] {width} overflow-hidden rounded-xl border border-line bg-surface p-0 text-fg backdrop:bg-black/40 backdrop:backdrop-blur-[2px] dark:backdrop:bg-black/60"
+  onpointerdown={(e) => (backdropDown = e.target === dialog)}
+  onclick={(e) => {
+    if (backdropDown && e.target === dialog) requestClose();
+    backdropDown = false;
+  }}
   oncancel={(e) => {
     if (onBeforeClose?.() === false) e.preventDefault();
   }}
@@ -70,14 +76,14 @@
   }}
 >
   {#if open}
-    <div class="flex max-h-[85vh] flex-col">
+    <div class="flex max-h-[85vh] flex-col overflow-hidden">
       <div class="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-line pe-2 ps-4">
         <h2 id="{uid}-title" class="truncate text-sm font-semibold text-fg-strong" title={title}>{title}</h2>
         <button type="button" class="btn-icon" aria-label={t("common.close")} title={t("common.closeEsc")} onclick={requestClose}>
-          <Icon name="x" />
+          <Icon name="x" size={14} />
         </button>
       </div>
-      <div bind:this={body} tabindex="-1" class="min-h-0 flex-1 outline-none {flush ? 'overflow-hidden' : 'overflow-auto p-4'} text-sm">{@render children()}</div>
+      <div bind:this={body} tabindex="-1" class="min-h-0 flex-1 outline-none {flush ? 'flex flex-col overflow-clip' : 'overflow-auto p-4'} text-sm">{@render children()}</div>
       {#if footer}
         <div class="flex shrink-0 flex-wrap justify-end gap-2 border-t border-line bg-page/40 px-4 py-3">{@render footer()}</div>
       {/if}

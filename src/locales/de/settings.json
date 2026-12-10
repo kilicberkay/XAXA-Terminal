@@ -151,10 +151,6 @@
   "settings.shortcutToggleRecording": "Aufzeichnung starten / stoppen",
   "settings.shortcutToggleBroadcast": "Multi-Exec umschalten",
   "settings.shortcutList": "Tastenkürzel anzeigen",
-  "settings.uiScale": "Größe der Oberfläche",
-  "settings.accentColor": "Akzentfarbe",
-  "settings.accentColorHelp": "Wird bei Bedarf automatisch angepasst, damit Text und Bedienelemente in beiden Designs lesbar bleiben.",
-  "settings.accentReset": "Standard verwenden",
   "settings.lineHeightHelp": "{min}–{max} × Schriftgröße",
   "settings.backup": "Einstellungsdatei",
   "settings.backupHelp": "Übertragen Sie Ihre Einstellungen als JSON-Datei auf einen anderen Computer. Profile und Passwörter bleiben im Tresor; dafür gibt es den verschlüsselten Export.",
@@ -171,5 +167,6 @@
   "settings.programTabTitle": "Programme dürfen den Tab-Titel setzen",
   "settings.programTabTitleHelp": "Programme wie htop oder vim können Tab und Bereich umbenennen (OSC-Titel). Wenn aus, behält der Tab den Sitzungsnamen und der Programmtitel erscheint im Tooltip.",
   "settings.shortcutAltWarning": "{keys} ist auch eine Shell-Taste (z. B. springen Alt+B / Alt+F wortweise): Im Terminal nimmt dieses Kürzel sie der Shell weg.",
-  "settings.shortcutFmSwitchPane": "Dateimanager: vom lokalen zum entfernten Bereich wechseln (Tab im entfernten Bereich verlässt den Dateimanager)"
+  "settings.shortcutFmSwitchPane": "Dateimanager: vom lokalen zum entfernten Bereich wechseln (Tab im entfernten Bereich verlässt den Dateimanager)",
+  "settings.shortcutResetAll": "Alle zurücksetzen"
 }

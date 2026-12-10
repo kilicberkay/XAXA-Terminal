@@ -81,5 +81,7 @@
   "fmTransfers.retryFailedItems": "Retry failed items",
   "fmTransfers.moreActions": "More transfer actions",
   "fmTransfers.selected": "Selected",
-  "fmTransfers.waitingReconnect": "Waiting for reconnect"
+  "fmTransfers.waitingReconnect": "Waiting for reconnect",
+  "fmTransfers.retried": "{count} retried",
+  "fmTransfers.resize": "Resize transfer list"
 }

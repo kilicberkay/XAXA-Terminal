@@ -891,6 +891,26 @@ impl Vault {
         Ok(next)
     }
 
+    /// Merges external disk changes (from Syncthing/Nextcloud/iCloud/OneDrive) into the open in-memory vault
+    /// without writing back to disk. Returns Ok(true) if new external changes were merged.
+    fn sync_from_disk(&mut self) -> CmdResult<bool> {
+        if self.open.is_none() {
+            return Ok(false);
+        }
+        let Some(cur_stamp) = self.disk_stamp() else {
+            return Ok(false);
+        };
+        if !self.last_stamp.is_some_and(|prev| cur_stamp != prev) {
+            return Ok(false);
+        }
+        let merged = self.with_external_changes()?;
+        self.last_stamp = Some(cur_stamp);
+        if let Some(u) = self.open.as_mut() {
+            u.data = merged;
+        }
+        Ok(true)
+    }
+
     fn create(&mut self, password: &str) -> CmdResult<()> {
         check_password(password)?;
         if self
@@ -1358,15 +1378,37 @@ pub fn lock_all() {
 }
 
 /// Called once from `setup`.
+/// Portable mode: if a `portable` / `portable.flag` file or a `data/` directory sits next to the
+/// executable, store `vault.xaxa` and `history.xaxa` inside `<exe_dir>/data` instead of OS profile dirs.
+pub fn portable_data_dir_for(exe_path: &Path) -> Option<PathBuf> {
+    let dir = exe_path.parent()?;
+    let has_marker = dir.join("portable").exists()
+        || dir.join("portable.flag").exists()
+        || dir.join("data").is_dir();
+    has_marker.then(|| dir.join("data"))
+}
+
+pub fn portable_data_dir() -> Option<PathBuf> {
+    std::env::current_exe()
+        .ok()
+        .and_then(|exe| portable_data_dir_for(&exe))
+}
+
 pub fn init(app: &AppHandle) -> CmdResult<()> {
-    let config_dir = app
-        .path()
-        .app_config_dir()
-        .map_err(|e| crate::err!("err.vault.configDir", error = e))?;
-    let data_dir = app
-        .path()
-        .app_data_dir()
-        .map_err(|e| crate::err!("err.vault.dataDir", error = e))?;
+    let (config_dir, data_dir) = if let Some(portable) = portable_data_dir() {
+        fs::create_dir_all(&portable).map_err(|e| crate::err!("err.vault.configDir", error = e))?;
+        (portable.clone(), portable)
+    } else {
+        let config_dir = app
+            .path()
+            .app_config_dir()
+            .map_err(|e| crate::err!("err.vault.configDir", error = e))?;
+        let data_dir = app
+            .path()
+            .app_data_dir()
+            .map_err(|e| crate::err!("err.vault.dataDir", error = e))?;
+        (config_dir, data_dir)
+    };
     let global = Global {
         vault: Mutex::new(Vault::new(config_dir, data_dir, KDF_DEFAULT)),
         gate: tokio::sync::Mutex::new(()),
@@ -1374,7 +1416,35 @@ pub fn init(app: &AppHandle) -> CmdResult<()> {
     };
     GLOBAL
         .set(global)
-        .map_err(|_| "err.vault.alreadyInit".to_string())
+        .map_err(|_| "err.vault.alreadyInit".to_string())?;
+    start_sync_watcher(app.clone());
+    Ok(())
+}
+
+/// Polls `vault.xaxa` metadata every 5 s while unlocked; if an external sync tool updated the file,
+/// merges it in memory and notifies the main window to refresh profiles and snippets.
+fn start_sync_watcher(app: AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        let mut interval = tokio::time::interval(Duration::from_secs(5));
+        interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        interval.tick().await; // skip immediate tick at startup
+        loop {
+            interval.tick().await;
+            if !is_unlocked() {
+                continue;
+            }
+            let synced = tokio::task::spawn_blocking(|| {
+                vault().ok().and_then(|mut v| v.sync_from_disk().ok())
+            })
+            .await
+            .ok()
+            .flatten()
+            .unwrap_or(false);
+            if synced {
+                let _ = app.emit_to("main", "vault-synced", ());
+            }
+        }
+    });
 }
 
 fn global() -> CmdResult<&'static Global> {
@@ -1731,6 +1801,8 @@ mod tests {
             auto_log: false,
             tags: Vec::new(),
             notes: String::new(),
+            serial: None,
+            expect_rules: Vec::new(),
         }
     }
 
@@ -2812,6 +2884,93 @@ mod tests {
             .unwrap_err();
         assert_eq!(e, EXTERNAL_CHANGED);
         assert_eq!(fs::read(b.path()).unwrap(), on_disk);
+    }
+
+    #[test]
+    fn sync_from_disk_merges_external_changes_live() {
+        let t = temp();
+        let mut a = vault_in(&t);
+        a.create(PW).unwrap();
+        let mut b = vault_in(&t);
+        b.unlock(PW).unwrap();
+
+        // No change yet
+        assert!(!b.sync_from_disk().unwrap());
+
+        // Device A writes a new snippet
+        std::thread::sleep(Duration::from_millis(20));
+        a.update(|d| {
+            d.snippets.push(Snippet {
+                id: "sync-1".into(),
+                name: "From A".into(),
+                command: "echo hi".into(),
+                execute: false,
+            });
+            Ok(())
+        })
+        .unwrap();
+
+        // Device B detects and merges live without writing
+        assert!(b.sync_from_disk().unwrap());
+        assert_eq!(
+            b.data()
+                .unwrap()
+                .snippets
+                .iter()
+                .map(|s| s.id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["sync-1"]
+        );
+        // Second call sees no new change
+        assert!(!b.sync_from_disk().unwrap());
+
+        // Mid-sync truncated/corrupt file: fails safely without losing in-memory data or advancing stamp
+        let good_bytes = fs::read(a.path()).unwrap();
+        std::thread::sleep(Duration::from_millis(20));
+        fs::write(a.path(), &good_bytes[..16]).unwrap();
+        assert_eq!(b.sync_from_disk().unwrap_err(), EXTERNAL_CHANGED);
+        assert_eq!(b.data().unwrap().snippets.len(), 1);
+
+        // Once the sync finishes writing a valid file, the next poll merges it cleanly
+        std::thread::sleep(Duration::from_millis(20));
+        fs::write(a.path(), &good_bytes).unwrap();
+        a.update(|d| {
+            d.snippets.push(Snippet {
+                id: "sync-2".into(),
+                name: "Recovered".into(),
+                command: "echo ok".into(),
+                execute: false,
+            });
+            Ok(())
+        })
+        .unwrap();
+        assert!(b.sync_from_disk().unwrap());
+        assert_eq!(b.data().unwrap().snippets.len(), 2);
+
+        // Password changed on another device: sync_from_disk refuses without corrupting memory
+        std::thread::sleep(Duration::from_millis(20));
+        a.change_password(PW, "other-device-pw-99").unwrap();
+        assert_eq!(b.sync_from_disk().unwrap_err(), EXTERNAL_CHANGED);
+        assert_eq!(b.data().unwrap().snippets.len(), 2);
+
+        // Locked vault never reads disk
+        b.lock();
+        assert!(!b.sync_from_disk().unwrap());
+    }
+
+    #[test]
+    fn portable_data_dir_detects_marker_and_folder() {
+        let t = temp();
+        fs::create_dir_all(&t.0).unwrap();
+        let exe = t.0.join("xaxa-terminal.exe");
+        assert_eq!(portable_data_dir_for(&exe), None);
+
+        fs::write(t.0.join("portable"), b"").unwrap();
+        assert_eq!(portable_data_dir_for(&exe), Some(t.0.join("data")));
+        fs::remove_file(t.0.join("portable")).unwrap();
+
+        fs::create_dir_all(t.0.join("data")).unwrap();
+        assert_eq!(portable_data_dir_for(&exe), Some(t.0.join("data")));
     }
 
     #[test]

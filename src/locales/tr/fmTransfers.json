@@ -73,12 +73,14 @@
   "fmTransfers.announce.partial": "{name} hatalarla bitti: {count} başarısız",
   "fmTransfers.logFilter": "Günlüğü filtrele",
   "fmTransfers.log.errors": "Hatalar",
-  "fmTransfers.log.skipped": "Eksik kalanlar",
+  "fmTransfers.log.skipped": "Atlananlar",
   "fmTransfers.searchLog": "Günlükte ara",
   "fmTransfers.copyLog": "Günlüğü kopyala",
   "fmTransfers.noMatch": "Eşleşen kayıt yok.",
-  "fmTransfers.retryFailedItems": "Başarısız öğeleri yeniden dene",
+  "fmTransfers.retryFailedItems": "Hatalı öğeleri dene",
   "fmTransfers.moreActions": "Diğer aktarım işlemleri",
   "fmTransfers.selected": "Seçili",
-  "fmTransfers.waitingReconnect": "Yeniden bağlanma bekleniyor"
+  "fmTransfers.waitingReconnect": "Bağlantı bekleniyor",
+  "fmTransfers.retried": "{count} yeniden denendi",
+  "fmTransfers.resize": "Aktarım listesini boyutlandır"
 }

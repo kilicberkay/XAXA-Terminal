@@ -23,7 +23,7 @@
   "home.checklistHost": "添加服务器或导入 ~/.ssh/config",
   "home.checklistPalette": "试用命令面板",
   "home.checklistPaletteOpen": "打开",
-  "home.checklistTheme": "选择主题和强调色",
+  "home.checklistTheme": "选择主题",
   "home.checklistThemeOpen": "外观设置",
   "home.clearRecent": "清除",
   "home.clearRecentLabel": "清除最近的会话"

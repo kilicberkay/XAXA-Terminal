@@ -37,5 +37,7 @@
   "transfers.kind.partial.title": "部分项目失败",
   "transfers.kind.partial.hint": "其余项目已传输；只需重试失败的项目。",
   "transfers.kind.unknown.title": "传输失败",
-  "transfers.kind.unknown.hint": "如果问题仍然存在，请复制详细信息并分享。"
+  "transfers.kind.unknown.hint": "如果问题仍然存在，请复制详细信息并分享。",
+  "transfers.kind.specialEntry.title": "已跳过链接和特殊文件",
+  "transfers.kind.specialEntry.hint": "符号链接、套接字和设备文件无法直接传输。"
 }

@@ -90,11 +90,11 @@
     --muted: var(--color-zinc-600);
     --link: var(--color-primary-700);
     /* Status text tones (brand --{status}-text): Lc >= 75 on every light surface */
-    --danger: #8b2d01;
+    --danger: #b91c1c;
     --warning: #684a01;
     --success: #015a3f;
     /* Status indicator tones (brand --{status}-border, >= 3:1): dots, bars, rings, invalid borders */
-    --danger-border: #852b01;
+    --danger-border: #dc2626;
     --warning-border: #a87a03;
     --success-border: #05976b;
     --surface: var(--color-white);
@@ -105,10 +105,11 @@
     --line-2: var(--color-zinc-100);
     --hairline: color-mix(in oklab, #0e0e12 8%, transparent);
     --wash: color-mix(in oklab, #0e0e12 5%, transparent);
-    --danger-soft: #ffefe9;
+    --danger-soft: #fef2f2;
     --accent-soft: color-mix(in oklab, var(--color-primary-500) 10%, transparent);
     --line-strong: color-mix(in oklab, #0e0e12 26%, transparent);
     --page: var(--color-zinc-50);
+    --term-bg: var(--color-zinc-900);
     --warn-fg: var(--warning);
     --warn-strong: var(--warning);
     --warn-line: color-mix(in oklab, var(--warning-border) 45%, transparent);
@@ -133,13 +134,13 @@
     --btn-border: var(--color-zinc-200);
     --btn-border-hover: var(--color-zinc-300);
     --btn-primary-hover: var(--color-primary-800);
-    --btn-danger: #8d2f01;
-    --btn-danger-hover: #742400;
+    --btn-danger: #dc2626;
+    --btn-danger-hover: #b91c1c;
     --focus-ring: var(--color-primary-700);
     --shadow-pop: 0 10px 30px -10px rgb(14 14 18 / 0.18), 0 2px 6px -2px rgb(14 14 18 / 0.08);
     --scrollbar: rgb(138 138 147 / 0.35);
     --scrollbar-hover: rgb(138 138 147 / 0.6);
-    --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238a8a93' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+    --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%236b6b74' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
     --icon-check: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2.5 6.25 4.85 8.5 9.5 3.5'/%3E%3C/svg%3E");
     --icon-dash: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round'%3E%3Cpath d='M3 6h6'/%3E%3C/svg%3E");
     --icon-x: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238a8a93' stroke-width='2.5' stroke-linecap='round'%3E%3Cpath d='M18 6 6 18M6 6l12 12'/%3E%3C/svg%3E");
@@ -155,14 +156,14 @@
     --fg-2: var(--color-zinc-200);
     --fg-3: var(--color-zinc-300);
     --subtle: var(--color-zinc-200);
-    /* Secondary text Lc >= 60 on every dark surface (brand v3 --fg-muted) */
-    --muted: var(--color-zinc-300);
+    /* Secondary helper text visually distinct from labels while staying legible on dark surfaces */
+    --muted: var(--color-zinc-400);
     /* No pink-400 text in the dark theme: accents use Signal Pink (brand --index) */
     --link: var(--color-primary-500);
-    --danger: #fec5b1;
+    --danger: #f87171;
     --warning: #facb73;
     --success: #7ce6b9;
-    --danger-border: #d04801;
+    --danger-border: #ef4444;
     --warning-border: #feba08;
     --success-border: #05dfa0;
     --surface: var(--color-zinc-900);
@@ -172,7 +173,7 @@
     --line-2: var(--color-zinc-700);
     --hairline: color-mix(in oklab, var(--color-white) 7%, transparent);
     --wash: color-mix(in oklab, var(--color-white) 6%, transparent);
-    --danger-soft: #321b13;
+    --danger-soft: color-mix(in oklab, #ef4444 15%, transparent);
     --accent-soft: color-mix(in oklab, var(--color-primary-500) 14%, transparent);
     --line-strong: color-mix(in oklab, var(--color-white) 20%, transparent);
     --page: var(--color-zinc-950);
@@ -201,9 +202,9 @@
     --btn-bg-hover: rgb(255 255 255 / 0.08);
     --btn-border: rgb(255 255 255 / 0.1);
     --btn-border-hover: rgb(255 255 255 / 0.16);
-    --btn-primary-hover: #d02f6c;
-    --btn-danger: #973201;
-    --btn-danger-hover: #a83902;
+    --btn-primary-hover: var(--color-primary-600);
+    --btn-danger: #dc2626;
+    --btn-danger-hover: #ef4444;
     --focus-ring: var(--color-primary-500);
     --shadow-pop: 0 12px 32px -8px rgb(0 0 0 / 0.65), 0 2px 8px -2px rgb(0 0 0 / 0.5);
     --scrollbar: rgb(255 255 255 / 0.14);
@@ -317,8 +318,8 @@
     height: 0.375rem;
     border-radius: 999px;
   }
-  input[type="checkbox"]:hover,
-  input[type="radio"]:hover {
+  input[type="checkbox"]:hover:not(:disabled),
+  input[type="radio"]:hover:not(:disabled) {
     border-color: var(--control-border-hover);
   }
   input[type="checkbox"]:checked,
@@ -327,9 +328,9 @@
     border-color: var(--control-on);
     background-color: var(--control-on);
   }
-  input[type="checkbox"]:checked:hover,
-  input[type="checkbox"]:indeterminate:hover,
-  input[type="radio"]:checked:hover {
+  input[type="checkbox"]:checked:hover:not(:disabled),
+  input[type="checkbox"]:indeterminate:hover:not(:disabled),
+  input[type="radio"]:checked:hover:not(:disabled) {
     border-color: var(--control-on-hover);
     background-color: var(--control-on-hover);
   }
@@ -392,7 +393,7 @@
   select {
     appearance: none;
     -webkit-appearance: none;
-    padding-inline-end: 1.75rem !important;
+    padding-inline-end: 1.75rem;
     background-image: var(--select-chevron);
     background-repeat: no-repeat;
     background-position: right 0.5rem center;
@@ -425,7 +426,8 @@
     cursor: pointer;
   }
   input[type="range"]:focus-visible {
-    outline: none;
+    outline: 2px solid transparent;
+    outline-offset: 2px;
   }
   input[type="range"]:disabled {
     cursor: not-allowed;
@@ -544,6 +546,28 @@
     border-color: transparent;
     background-color: var(--wash);
   }
+  .btn-danger-outline {
+    border-color: color-mix(in oklab, var(--danger-border) 42%, transparent);
+    background-color: color-mix(in oklab, var(--danger-soft) 75%, transparent);
+    color: var(--danger);
+    box-shadow: none;
+  }
+  .btn-danger-outline:hover {
+    border-color: color-mix(in oklab, var(--danger-border) 68%, transparent);
+    background-color: var(--danger-soft);
+    color: var(--danger);
+  }
+  .btn-danger-ghost {
+    border-color: transparent;
+    background-color: transparent;
+    color: var(--danger);
+    box-shadow: none;
+  }
+  .btn-danger-ghost:hover {
+    border-color: transparent;
+    background-color: var(--danger-soft);
+    color: var(--danger);
+  }
   .btn-sm {
     @apply h-7 gap-1 rounded-md px-2.5 text-xs;
   }
@@ -551,7 +575,11 @@
     @apply h-6 gap-1 rounded-md px-2 text-xs;
   }
   .btn-icon {
-    @apply inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-subtle transition-[color,background-color,transform] hover:bg-wash hover:text-fg active:scale-[0.98] disabled:pointer-events-none disabled:opacity-40;
+    @apply inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-subtle hover:bg-wash hover:text-fg active:scale-[0.98] disabled:pointer-events-none disabled:opacity-40;
+    transition:
+      color 120ms var(--ease-smooth),
+      background-color 120ms var(--ease-smooth),
+      transform 120ms var(--ease-smooth);
   }
   .btn-icon[aria-pressed="true"] {
     @apply bg-accent-soft text-link;
@@ -575,13 +603,15 @@
   .textarea {
     @apply py-2 leading-5;
   }
-  .field:hover,
-  .textarea:hover {
+  .field:hover:not(:disabled),
+  .textarea:hover:not(:disabled) {
     border-color: var(--field-border-hover);
   }
   .field:focus,
   .textarea:focus {
     border-color: var(--color-primary-500);
+    outline: 2px solid transparent;
+    outline-offset: -2px;
     box-shadow: 0 0 0 3px rgb(var(--primary-rgb) / 0.2);
   }
   .field:disabled,
@@ -722,9 +752,15 @@
   .menu-item > svg {
     @apply text-muted;
   }
-  .menu-item:hover,
-  .menu-item:focus-visible {
+  .menu-item:hover {
     @apply bg-wash text-fg-strong;
+  }
+  .menu-item:focus-visible {
+    @apply bg-accent-soft text-fg-strong;
+    box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--focus-ring) 45%, transparent);
+  }
+  .menu-item:disabled {
+    @apply pointer-events-none opacity-45;
   }
   .menu-item:hover > svg,
   .menu-item:focus-visible > svg {
@@ -789,7 +825,29 @@
   }
 }
 
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation-duration: 220ms;
+  animation-timing-function: var(--ease-smooth);
+}
+
+html.theme-transition,
+html.theme-transition *,
+html.theme-transition *::before,
+html.theme-transition *::after {
+  transition:
+    background-color 200ms var(--ease-smooth),
+    color 200ms var(--ease-smooth),
+    border-color 200ms var(--ease-smooth),
+    fill 200ms var(--ease-smooth),
+    stroke 200ms var(--ease-smooth) !important;
+}
+
 @media (prefers-reduced-motion: reduce) {
+  ::view-transition-old(root),
+  ::view-transition-new(root) {
+    animation-duration: 0ms !important;
+  }
   *,
   *::before,
   *::after,
@@ -799,20 +857,6 @@
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
   }
-}
-
-/* Wavy theme transition (lib/theme-reveal.ts, from xaxa-panel): the old view stays fixed below,
-   the new view opens from the button with a wavy edge; elements' own color transitions are paused meanwhile. */
-html.theme-reveal::view-transition-old(root),
-html.theme-reveal::view-transition-new(root) {
-  animation: none;
-  mix-blend-mode: normal;
-}
-
-html.theme-reveal *,
-html.theme-reveal *::before,
-html.theme-reveal *::after {
-  transition: none !important;
 }
 
 /* xterm.css paints the viewport #000; make the padding and scrollbar match the terminal background (it stayed black in the light theme) */

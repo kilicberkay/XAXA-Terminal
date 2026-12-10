@@ -38,6 +38,7 @@ describe("classify", () => {
     ["err.fs.diskFull", "diskFull"],
     ['err.fs.unsafeName|{"name":"readme"}', "unsafeName"],
     ["err.fs.notUtf8", "unsafeName"],
+    ["err.fs.special", "specialEntry"],
     ['err.fs.error|{"error":"odd"}', "unknown"],
     ["err.sftp.cancelled", "unknown"],
     ['err.sftp.skipped|{"count":1,"names":"a","items":"[]"}', "partial"],
@@ -74,10 +75,11 @@ describe("classify", () => {
     // Retrying an unsafe name would overwrite the sibling it collides with
     expect(of('err.fs.unsafeName|{"name":"readme"}')).toEqual({ transient: false, actions: ["reveal", "copy"] });
     expect(of("err.fs.notUtf8").actions).not.toContain("retry");
+    expect(of("err.fs.special")).toEqual({ transient: false, actions: ["reveal", "copy"] });
   });
 
   it("every kind has a translated title and hint", () => {
-    const kinds: ErrorKind[] = ["permission", "notFound", "space", "quota", "readOnly", "busy", "server", "connection", "closed", "auth", "resume", "locked", "diskFull", "nameRefused", "unsafeName", "partial", "unknown"];
+    const kinds: ErrorKind[] = ["permission", "notFound", "space", "quota", "readOnly", "busy", "server", "connection", "closed", "auth", "resume", "locked", "diskFull", "nameRefused", "unsafeName", "specialEntry", "partial", "unknown"];
     for (const k of kinds) {
       expect(kindTitle(k)).not.toContain("transfers.kind");
       expect(kindHint(k)).not.toContain("transfers.kind");

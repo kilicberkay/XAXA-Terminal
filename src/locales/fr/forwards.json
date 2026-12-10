@@ -54,5 +54,6 @@
   "forwards.stopped": "Tunnels arrêtés",
   "forwards.restart": "Redémarrer",
   "forwards.restartLabel": "Redémarrer le tunnel {addr}",
-  "forwards.dismissLabel": "Retirer {addr} de la liste"
+  "forwards.dismissLabel": "Retirer {addr} de la liste",
+  "forwards.edit": "Charger dans le formulaire"
 }

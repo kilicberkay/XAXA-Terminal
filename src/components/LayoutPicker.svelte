@@ -24,42 +24,26 @@
   let wrap: HTMLDivElement | undefined = $state();
   let opener: HTMLButtonElement | undefined = $state();
   let panel: HTMLDivElement | undefined = $state();
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  /** The panel opened on hover: the following click must not close it */
-  let autoOpened = false;
   /** Roving tabindex: the grid is one tab stop, on the last focused cell (first: the current layout) */
   let rove = $state(-1);
   const current = $derived(Math.max(0, LAYOUTS.findIndex((l) => sameLayout(l, tab.layout))));
 
-  // Opens on hover; closes after a short delay so moving from the button to the panel does not close it
-  function show(e: PointerEvent): void {
-    clearTimeout(timer);
-    if (e.pointerType !== "mouse" || open) return;
-    open = autoOpened = true;
-  }
-  function hide(): void {
-    clearTimeout(timer);
-    timer = setTimeout(close, 200);
-  }
   function close(): void {
-    open = autoOpened = false;
+    open = false;
     rove = -1;
   }
   function toggle(): void {
-    if (autoOpened) autoOpened = false;
-    else open = !open;
+    open = !open;
   }
   // Opens only on click, Enter/Space (a click) or ArrowDown: not on focus, so tabbing past it does not pop it up
   function backToOpener(): void {
     opener?.focus();
   }
-  $effect(() => () => clearTimeout(timer));
 
   const cells = (): HTMLButtonElement[] => (panel ? [...panel.querySelectorAll<HTMLButtonElement>("button")] : []);
 
   async function focusCell(): Promise<void> {
     open = true;
-    autoOpened = false;
     rove = current;
     await tick();
     cells()[rove]?.focus();
@@ -110,8 +94,6 @@
   bind:this={wrap}
   class="relative"
   role="presentation"
-  onpointerenter={show}
-  onpointerleave={hide}
   onfocusout={(e) => {
     if (!wrap?.contains(e.relatedTarget as Node | null)) close();
   }}

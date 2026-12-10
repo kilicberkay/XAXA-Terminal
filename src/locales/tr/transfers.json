@@ -37,5 +37,7 @@
   "transfers.kind.partial.title": "Bazı öğeler aktarılamadı",
   "transfers.kind.partial.hint": "Geri kalanı aktarıldı; yalnızca başarısız öğeleri yeniden dene.",
   "transfers.kind.unknown.title": "Aktarım başarısız",
-  "transfers.kind.unknown.hint": "Sorun sürerse ayrıntıları kopyalayıp paylaş."
+  "transfers.kind.unknown.hint": "Sorun sürerse ayrıntıları kopyalayıp paylaş.",
+  "transfers.kind.specialEntry.title": "Bağlantılar ve özel dosyalar atlandı",
+  "transfers.kind.specialEntry.hint": "Sembolik bağlantılar, soketler ve aygıt dosyaları doğrudan aktarılamaz."
 }

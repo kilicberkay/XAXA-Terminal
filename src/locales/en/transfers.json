@@ -37,5 +37,7 @@
   "transfers.kind.partial.title": "Some items failed",
   "transfers.kind.partial.hint": "The rest was transferred; retry only the failed items.",
   "transfers.kind.unknown.title": "Transfer failed",
-  "transfers.kind.unknown.hint": "Copy the details and share them if the problem persists."
+  "transfers.kind.unknown.hint": "Copy the details and share them if the problem persists.",
+  "transfers.kind.specialEntry.title": "Links and special files skipped",
+  "transfers.kind.specialEntry.hint": "Symbolic links, sockets, and device files cannot be transferred directly."
 }

@@ -214,6 +214,11 @@
     </p>
   {/if}
   {#if preview}
+    {#if !comparison}
+      <p class="mb-3 rounded-lg border border-warn-line bg-warn-soft p-3 text-sm text-warn-fg">
+        {t("fmEditor.reviewTooLarge")}
+      </p>
+    {/if}
     <div class="grid gap-3 md:grid-cols-2">
       {@render textPane("left", t(preview.remote === null ? "fmEditor.reviewBaseline" : "fmEditor.reviewRemote"), preview.remote ?? preview.baseline, comparison?.oldLines, false)}
       {@render textPane("right", t("fmEditor.reviewDraft"), preview.draft, comparison?.newLines, true)}

@@ -132,5 +132,6 @@
   "sidebar.tagsEdit": "Tags hinzufügen oder entfernen…",
   "sidebar.tagsAdd": "Tags hinzufügen",
   "sidebar.tagsRemove": "Tags entfernen",
-  "sidebar.actions": "Aktionen…"
+  "sidebar.actions": "Aktionen…",
+  "sidebar.searchHint": "Nach Name, Benutzer, Host, Gruppe oder Tag filtern"
 }

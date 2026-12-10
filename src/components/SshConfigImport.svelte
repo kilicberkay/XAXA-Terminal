@@ -221,16 +221,18 @@
     loadSeq++;
   });
 
-  async function load(filePath?: string | null) {
+  async function load(filePath?: string | null, opts?: { preserve?: boolean }) {
     const seq = ++loadSeq;
     const expectedSource = source;
     loading = true;
     loadError = null;
     rows = [];
     query = "";
-    defaultUser = "";
+    if (!opts?.preserve) {
+      defaultUser = "";
+      importCommands = false;
+    }
     scanned = false;
-    importCommands = false;
     skipped = [];
     try {
       let res: ImportResult;
@@ -497,6 +499,11 @@
         {t("sshImport.pickWinscp")}
       </button>
     {/if}
+    {#if chosenFile && source !== "ssh"}
+      <span class="badge max-w-48 truncate font-mono" dir="ltr" title={chosenFile}>
+        {chosenFile.split(/[/\\]/).pop()}
+      </span>
+    {/if}
   </div>
 
   {#if !loading && !loadError && (skipped.length || lockedCount)}
@@ -568,7 +575,7 @@
             }}
           />
         </div>
-        <button type="button" class="btn btn-sm" disabled={loading || busy} onclick={() => void load()}>
+        <button type="button" class="btn btn-sm" disabled={loading || busy} onclick={() => void load(undefined, { preserve: true })}>
           <Icon name="lock" size={13} />
           {t("sshImport.decrypt")}
         </button>

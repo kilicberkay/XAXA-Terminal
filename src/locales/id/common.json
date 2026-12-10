@@ -13,5 +13,6 @@
   "common.retry": "Coba lagi",
   "common.copyMessage": "Salin pesan",
   "common.copied": "Disalin ke papan klip",
-  "common.copyFailed": "Tidak dapat menyalin ke papan klip"
+  "common.copyFailed": "Tidak dapat menyalin ke papan klip",
+  "common.dismissAll": "Tutup semua"
 }

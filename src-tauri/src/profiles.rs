@@ -20,6 +20,30 @@ pub enum Protocol {
     /// Explicit FTPS (AUTH TLS, default port 21)
     Ftpes,
     Telnet,
+    Serial,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(default, rename_all = "camelCase")]
+pub struct SerialProfileConfig {
+    pub baud: u32,
+    pub data_bits: u8,
+    pub parity: crate::serial::Parity,
+    pub stop_bits: u8,
+    pub flow_control: crate::serial::FlowControl,
+}
+
+impl Default for SerialProfileConfig {
+    fn default() -> Self {
+        let d = crate::serial::SerialSettings::default();
+        Self {
+            baud: 115_200,
+            data_bits: d.data_bits,
+            parity: d.parity,
+            stop_bits: d.stop_bits,
+            flow_control: d.flow_control,
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
@@ -45,6 +69,19 @@ pub enum AuthMethod {
     Password,
     Key,
     Agent,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ExpectRule {
+    pub pattern: String,
+    pub send: String,
+    #[serde(default = "default_true")]
+    pub once: bool,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 /// On-disk format and `profile_save` input (no hasSecret).
@@ -110,6 +147,12 @@ pub struct ProfileInput {
     /// Free-form notes shown in the host tooltip (at most 2000 characters)
     #[serde(default)]
     pub notes: String,
+    /// Serial port line settings (used when `protocol == Protocol::Serial`)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub serial: Option<SerialProfileConfig>,
+    /// Auto-respond (Expect) triggers run on terminal output (at most 10 rules)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub expect_rules: Vec<ExpectRule>,
 }
 
 #[derive(Serialize)]
@@ -187,11 +230,29 @@ pub(crate) fn validate(p: &mut ProfileInput) -> CmdResult<()> {
     if !(1..=100).contains(&len(&p.name)) || has_ctrl(&p.name) {
         return Err("err.profile.name".into());
     }
-    if !(1..=253).contains(&len(&p.host)) || !crate::ssh::valid_host(&p.host) {
-        return Err("err.profile.host".into());
-    }
-    if p.port == 0 {
-        return Err("err.common.port".into());
+    if p.protocol == Protocol::Serial {
+        p.host = p.host.trim().to_string();
+        if !(1..=253).contains(&len(&p.host)) || has_ctrl(&p.host) {
+            return Err("err.serial.invalidPort".into());
+        }
+        let cfg = p.serial.unwrap_or_default();
+        if cfg.baud == 0 {
+            return Err("err.serial.invalidBaud".into());
+        }
+        if !matches!(cfg.data_bits, 5..=8) || !matches!(cfg.stop_bits, 1 | 2) {
+            return Err("err.serial.invalidSettings".into());
+        }
+        p.serial = Some(cfg);
+        if p.port == 0 {
+            p.port = 1;
+        }
+    } else {
+        if !(1..=253).contains(&len(&p.host)) || !crate::ssh::valid_host(&p.host) {
+            return Err("err.profile.host".into());
+        }
+        if p.port == 0 {
+            return Err("err.common.port".into());
+        }
     }
     if p.protocol == Protocol::Ssh {
         if !(1..=64).contains(&len(&p.username)) || has_ctrl(&p.username) {
@@ -251,6 +312,18 @@ pub(crate) fn validate(p: &mut ProfileInput) -> CmdResult<()> {
     }
     if p.startup_command.as_deref().is_some_and(|s| len(s) > 500) {
         return Err("err.profile.startupCommand".into());
+    }
+    if p.expect_rules.len() > 10 {
+        return Err("err.profile.startupCommand".into());
+    }
+    for rule in &mut p.expect_rules {
+        rule.pattern = rule.pattern.trim().to_string();
+        if !(1..=200).contains(&len(&rule.pattern))
+            || has_ctrl(&rule.pattern)
+            || len(&rule.send) > 500
+        {
+            return Err("err.profile.startupCommand".into());
+        }
     }
     // Trimmed, empty ones and case-insensitive duplicates dropped (first spelling wins)
     let mut tags: Vec<String> = Vec::new();
@@ -682,7 +755,73 @@ mod tests {
             auto_log: false,
             tags: Vec::new(),
             notes: String::new(),
+            serial: None,
+            expect_rules: Vec::new(),
         }
+    }
+
+    #[test]
+    fn validate_serial_profile() {
+        let mut p = input();
+        p.protocol = Protocol::Serial;
+        p.host = "/dev/ttyUSB0".into();
+        p.port = 0;
+        p.username = String::new();
+        p.serial = Some(SerialProfileConfig {
+            baud: 9600,
+            ..SerialProfileConfig::default()
+        });
+        validate(&mut p).unwrap();
+        assert_eq!(p.host, "/dev/ttyUSB0");
+        assert_eq!(p.serial.unwrap().baud, 9600);
+        assert_eq!(p.port, 1);
+
+        p.serial.as_mut().unwrap().baud = 0;
+        assert_eq!(validate(&mut p).unwrap_err(), "err.serial.invalidBaud");
+        p.serial.as_mut().unwrap().baud = 115_200;
+        p.serial.as_mut().unwrap().data_bits = 9;
+        assert_eq!(validate(&mut p).unwrap_err(), "err.serial.invalidSettings");
+        p.serial.as_mut().unwrap().data_bits = 8;
+        p.serial.as_mut().unwrap().stop_bits = 3;
+        assert_eq!(validate(&mut p).unwrap_err(), "err.serial.invalidSettings");
+        p.serial.as_mut().unwrap().stop_bits = 1;
+        p.host = "   ".into();
+        assert_eq!(validate(&mut p).unwrap_err(), "err.serial.invalidPort");
+    }
+
+    #[test]
+    fn validate_expect_rules_bounds() {
+        let mut p = input();
+        p.expect_rules = (0..11)
+            .map(|i| ExpectRule {
+                pattern: format!("p{i}"),
+                send: "ok\\r".into(),
+                once: true,
+            })
+            .collect();
+        assert!(validate(&mut p).is_err());
+
+        p.expect_rules = vec![ExpectRule {
+            pattern: "   ".into(),
+            send: "ok".into(),
+            once: true,
+        }];
+        assert!(validate(&mut p).is_err());
+
+        p.expect_rules = vec![ExpectRule {
+            pattern: "Password:".into(),
+            send: "x".repeat(501),
+            once: true,
+        }];
+        assert!(validate(&mut p).is_err());
+
+        p.expect_rules = vec![ExpectRule {
+            pattern: "  Password:  ".into(),
+            send: "enable\\r".into(),
+            once: true,
+        }];
+        validate(&mut p).unwrap();
+        assert_eq!(p.expect_rules[0].pattern, "Password:");
     }
 
     #[test]

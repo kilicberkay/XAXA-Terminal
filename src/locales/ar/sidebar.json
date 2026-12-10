@@ -160,5 +160,6 @@
   "sidebar.tagsEdit": "إضافة وسوم أو إزالتها…",
   "sidebar.tagsAdd": "إضافة وسوم",
   "sidebar.tagsRemove": "إزالة وسوم",
-  "sidebar.actions": "الإجراءات…"
+  "sidebar.actions": "الإجراءات…",
+  "sidebar.searchHint": "تصفية حسب الاسم أو المستخدم أو المضيف أو المجموعة أو الوسم"
 }

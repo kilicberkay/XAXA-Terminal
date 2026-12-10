@@ -151,10 +151,6 @@
   "settings.shortcutToggleRecording": "Start / stop recording",
   "settings.shortcutToggleBroadcast": "Toggle multi-exec",
   "settings.shortcutList": "Show keyboard shortcuts",
-  "settings.uiScale": "Interface size",
-  "settings.accentColor": "Accent color",
-  "settings.accentColorHelp": "Adjusted automatically where needed so text and controls stay readable in both themes.",
-  "settings.accentReset": "Use default",
   "settings.lineHeightHelp": "{min}–{max} × the font size",
   "settings.backup": "Settings file",
   "settings.backupHelp": "Move your settings to another computer as a JSON file. Profiles and passwords stay in the vault; use the encrypted export for them.",
@@ -171,5 +167,6 @@
   "settings.programTabTitle": "Let programs set the tab title",
   "settings.programTabTitleHelp": "Programs like htop or vim can rename the tab and pane (OSC title). When off, the tab keeps the session name and the program's title is shown in its tooltip.",
   "settings.shortcutAltWarning": "{keys} is also a shell key (e.g. Alt+B / Alt+F move by word): in the terminal this shortcut takes it from the shell.",
-  "settings.shortcutFmSwitchPane": "File manager: switch from the local to the remote pane (Tab in the remote pane leaves the file manager)"
+  "settings.shortcutFmSwitchPane": "File manager: switch from the local to the remote pane (Tab in the remote pane leaves the file manager)",
+  "settings.shortcutResetAll": "Reset all"
 }

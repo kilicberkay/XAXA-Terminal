@@ -24,5 +24,7 @@
   "snippets.deleted": "已删除代码片段“{name}”",
   "snippets.undo": "撤销",
   "snippets.runFocused": "仅在聚焦的窗格中运行",
-  "snippets.runFocusedFor": "仅在聚焦的窗格中运行片段 {name}"
+  "snippets.runFocusedFor": "仅在聚焦的窗格中运行片段 {name}",
+  "snippets.varsHint": "变量：{{name}} 在运行前提示输入；{{date}} 和 {{clipboard}} 会自动填充。",
+  "snippets.copy": "复制命令"
 }

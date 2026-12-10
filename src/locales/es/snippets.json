@@ -24,5 +24,7 @@
   "snippets.deleted": "Fragmento “{name}” eliminado",
   "snippets.undo": "Deshacer",
   "snippets.runFocused": "Ejecutar solo en el panel enfocado",
-  "snippets.runFocusedFor": "Ejecutar el fragmento {name} solo en el panel enfocado"
+  "snippets.runFocusedFor": "Ejecutar el fragmento {name} solo en el panel enfocado",
+  "snippets.varsHint": "Variables: {{name}} solicita valor antes de ejecutar; {{date}} y {{clipboard}} se completan automáticamente.",
+  "snippets.copy": "Copiar comando"
 }

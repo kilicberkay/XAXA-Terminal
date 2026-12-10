@@ -53,5 +53,6 @@
   "forwards.stopped": "Gestoppte Tunnel",
   "forwards.restart": "Neu starten",
   "forwards.restartLabel": "Tunnel {addr} neu starten",
-  "forwards.dismissLabel": "{addr} aus der Liste entfernen"
+  "forwards.dismissLabel": "{addr} aus der Liste entfernen",
+  "forwards.edit": "In Formular laden"
 }

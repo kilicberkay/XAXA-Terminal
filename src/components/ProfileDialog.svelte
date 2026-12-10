@@ -4,17 +4,25 @@
   import {
     api,
     PROFILE_COLORS,
+    SERIAL_DATA_BITS,
+    SERIAL_DEFAULTS,
+    SERIAL_FLOW_CONTROLS,
+    SERIAL_PARITIES,
+    SERIAL_STOP_BITS,
     splitTags,
     TAG_MAX,
     TAGS_MAX,
     profileInput,
     type AuthMethod,
+    type ExpectRule,
     type ForwardKind,
     type GeneratedKey,
     type Profile,
     type ProfileColor,
     type Protocol,
     type ProxyKind,
+    type SerialFlowControl,
+    type SerialParity,
     type SshKeyType,
     type TotpCode,
   } from "../lib/api";
@@ -50,6 +58,7 @@
 
   /** Tunnel row in the form: ports are kept as text while editing */
   interface TunnelRow {
+    id: string;
     kind: ForwardKind;
     bindHost: string;
     bindPort: string;
@@ -62,8 +71,9 @@
     ftps: 990,
     ftpes: 21,
     telnet: 23,
+    serial: 1,
   };
-  const STANDARD_PORTS = new Set([22, 21, 990, 23]);
+  const STANDARD_PORTS = new Set([22, 21, 990, 23, 1]);
 
   const PROTOCOLS: { value: Protocol; key: string }[] = [
     { value: "ssh", key: "profile.protocolSsh" },
@@ -71,6 +81,7 @@
     { value: "ftps", key: "profile.protocolFtps" },
     { value: "ftpes", key: "profile.protocolFtpes" },
     { value: "telnet", key: "profile.protocolTelnet" },
+    { value: "serial", key: "sidebar.serialPort" },
   ];
 
   const initProtocol: Protocol = src?.protocol ?? "ssh";
@@ -103,10 +114,17 @@
     compression: src?.compression ?? false,
     ftpActive: src?.ftpActive ?? false,
     autoLog: src?.autoLog ?? false,
+    serialBaud: src?.serial?.baud ?? 115200,
+    serialDataBits: src?.serial?.dataBits ?? SERIAL_DEFAULTS.dataBits,
+    serialParity: (src?.serial?.parity ?? SERIAL_DEFAULTS.parity) as SerialParity,
+    serialStopBits: src?.serial?.stopBits ?? SERIAL_DEFAULTS.stopBits,
+    serialFlowControl: (src?.serial?.flowControl ?? SERIAL_DEFAULTS.flowControl) as SerialFlowControl,
+    expectRules: (src?.expectRules ?? []).map((r): ExpectRule => ({ pattern: r.pattern, send: r.send, once: r.once })),
     tags: [...(src?.tags ?? [])],
     notes: src?.notes ?? "",
     tunnels: (src?.tunnels ?? []).map(
       (x): TunnelRow => ({
+        id: crypto.randomUUID(),
         kind: x.kind,
         bindHost: x.bindHost,
         bindPort: String(x.bindPort),
@@ -139,6 +157,7 @@
           f.compression ||
           f.ftpActive ||
           f.autoLog ||
+          f.expectRules.length > 0 ||
           f.proxyKind
         ),
     ),
@@ -161,6 +180,7 @@
 
   const isSsh = $derived(f.protocol === "ssh");
   const isFtp = $derived(f.protocol === "ftp" || f.protocol === "ftps" || f.protocol === "ftpes");
+  const isSerial = $derived(f.protocol === "serial");
   const canSaveSecret = $derived(isFtp || (isSsh && f.auth !== "agent"));
   // A proxy password needs a proxy username (HTTP Basic / RFC 1929)
   const hasProxyUser = $derived(isSsh && !!f.proxyKind && !!f.proxyUsername.trim());
@@ -273,6 +293,51 @@
   });
 
   const isPublicKey = $derived(f.auth === "key" && /\.pub$/i.test(f.keyPath.trim()));
+
+  /** Top reusable SSH identities derived from existing saved profiles (username + auth + key/cert) */
+  interface IdentityPreset {
+    key: string;
+    username: string;
+    auth: AuthMethod;
+    keyPath: string;
+    certPath: string;
+    label: string;
+    count: number;
+  }
+  const identityPresets = $derived.by<IdentityPreset[]>(() => {
+    if (profile || !isSsh) return [];
+    const map = new Map<string, IdentityPreset>();
+    for (const p of app.profiles) {
+      if ((p.protocol ?? "ssh") !== "ssh" || !p.username.trim()) continue;
+      const kp = p.auth === "key" ? (p.keyPath ?? "").trim() : "";
+      const cp = p.auth === "key" ? (p.certPath ?? "").trim() : "";
+      const key = `${p.username}|${p.auth}|${kp}|${cp}`;
+      const existing = map.get(key);
+      if (existing) {
+        existing.count++;
+      } else {
+        const keyName = kp ? kp.split(/[\\/]/).pop() || kp : "";
+        const suffix = p.auth === "key" && keyName ? keyName : p.auth;
+        map.set(key, {
+          key,
+          username: p.username,
+          auth: p.auth,
+          keyPath: kp,
+          certPath: cp,
+          label: `${p.username} · ${suffix}`,
+          count: 1,
+        });
+      }
+    }
+    return [...map.values()].sort((a, b) => b.count - a.count).slice(0, 5);
+  });
+
+  function applyIdentity(preset: IdentityPreset): void {
+    f.username = preset.username;
+    f.auth = preset.auth;
+    f.keyPath = preset.keyPath;
+    f.certPath = preset.certPath;
+  }
 
   const AUTHS: { value: AuthMethod; key: string }[] = [
     { value: "password", key: "profile.authPassword" },
@@ -432,9 +497,8 @@
       moreOpen = true; // do not leave the error inside a collapsed section
     }
     if (Object.values(errors).some(Boolean)) {
-      requestAnimationFrame(() => {
-        document.querySelector<HTMLElement>('#profile-form [aria-invalid="true"]')?.focus();
-      });
+      await tick();
+      document.querySelector<HTMLElement>('#profile-form [aria-invalid="true"]')?.focus();
       return;
     }
     busy = true;
@@ -455,11 +519,30 @@
         group: f.group.trim() || null,
         protocol: f.protocol,
         host: f.host.trim(),
-        port: f.port!,
-        username: f.protocol === "telnet" ? "" : f.username.trim(),
+        port: isSerial ? 1 : f.port!,
+        username: f.protocol === "telnet" || isSerial ? "" : f.username.trim(),
         auth: isSsh ? f.auth : "password",
         keyPath: isSsh && f.auth === "key" ? f.keyPath.trim() : null,
         certPath: isSsh && f.auth === "key" ? f.certPath.trim() || null : null,
+        ...(isSerial
+          ? {
+              serial: {
+                baud: Math.max(1, Math.trunc(Number(f.serialBaud) || 115200)),
+                dataBits: f.serialDataBits,
+                parity: f.serialParity,
+                stopBits: f.serialStopBits,
+                flowControl: f.serialFlowControl,
+              },
+            }
+          : {}),
+        ...(!isFtp && f.expectRules.some((r) => r.pattern.trim())
+          ? {
+              expectRules: f.expectRules
+                .filter((r) => r.pattern.trim())
+                .slice(0, 10)
+                .map((r) => ({ pattern: r.pattern.trim(), send: r.send, once: r.once })),
+            }
+          : {}),
         proxy,
         jumpProfileId: isSsh ? f.jump || null : null,
         color: f.color || null,
@@ -641,36 +724,83 @@
         </p>
       {/if}
     </div>
-    <div class="col-span-4">
-      <label class="label" for="pf-host">{t("profile.host")}</label>
+    <div class={isSerial ? "col-span-4" : "col-span-4"}>
+      <label class="label" for="pf-host">{t(isSerial ? "sidebar.serialDevice" : "profile.host")}</label>
       <input
         id="pf-host"
         class="field font-mono"
         dir="ltr"
         bind:value={f.host}
-        placeholder={t("profile.hostPlaceholder")}
+        placeholder={isSerial ? "/dev/ttyUSB0 / COM3" : t("profile.hostPlaceholder")}
         spellcheck="false"
         aria-invalid={!!err("host")}
         aria-describedby={err("host") ? "pf-host-err" : undefined}
       />
       {#if err("host")}<p id="pf-host-err" class="field-error">{err("host")}</p>{/if}
     </div>
-    <div class="col-span-2">
-      <label class="label" for="pf-port">{t("profile.port")}</label>
-      <input
-        id="pf-port"
-        class="field font-mono"
-        dir="ltr"
-        type="number"
-        min="1"
-        max="65535"
-        bind:value={f.port}
-        aria-invalid={!!err("port")}
-        aria-describedby={err("port") ? "pf-port-err" : undefined}
-      />
-      {#if err("port")}<p id="pf-port-err" class="field-error">{err("port")}</p>{/if}
-    </div>
-    {#if f.protocol !== "telnet"}
+    {#if isSerial}
+      <div class="col-span-2">
+        <label class="label" for="pf-baud">{t("sidebar.serialBaud")}</label>
+        <input id="pf-baud" class="field font-mono" dir="ltr" type="number" min="1" bind:value={f.serialBaud} />
+      </div>
+      <div class="col-span-6 grid grid-cols-4 gap-2">
+        <div>
+          <label class="label" for="pf-s-bits">{t("sidebar.serialDataBits")}</label>
+          <select id="pf-s-bits" class="field" bind:value={f.serialDataBits}>
+            {#each SERIAL_DATA_BITS as b (b)}<option value={b}>{b}</option>{/each}
+          </select>
+        </div>
+        <div>
+          <label class="label" for="pf-s-parity">{t("sidebar.serialParity")}</label>
+          <select id="pf-s-parity" class="field" bind:value={f.serialParity}>
+            {#each SERIAL_PARITIES as p (p)}<option value={p}>{p}</option>{/each}
+          </select>
+        </div>
+        <div>
+          <label class="label" for="pf-s-stop">{t("sidebar.serialStopBits")}</label>
+          <select id="pf-s-stop" class="field" bind:value={f.serialStopBits}>
+            {#each SERIAL_STOP_BITS as s (s)}<option value={s}>{s}</option>{/each}
+          </select>
+        </div>
+        <div>
+          <label class="label" for="pf-s-flow">{t("sidebar.serialFlow")}</label>
+          <select id="pf-s-flow" class="field" bind:value={f.serialFlowControl}>
+            {#each SERIAL_FLOW_CONTROLS as fc (fc)}<option value={fc}>{fc}</option>{/each}
+          </select>
+        </div>
+      </div>
+    {:else}
+      <div class="col-span-2">
+        <label class="label" for="pf-port">{t("profile.port")}</label>
+        <input
+          id="pf-port"
+          class="field font-mono"
+          dir="ltr"
+          type="number"
+          min="1"
+          max="65535"
+          bind:value={f.port}
+          aria-invalid={!!err("port")}
+          aria-describedby={err("port") ? "pf-port-err" : undefined}
+        />
+        {#if err("port")}<p id="pf-port-err" class="field-error">{err("port")}</p>{/if}
+      </div>
+    {/if}
+    {#if f.protocol !== "telnet" && !isSerial}
+      {#if identityPresets.length > 0}
+        <div class="col-span-6 flex flex-wrap items-center gap-1.5">
+          <Icon name="key" size={12} class="shrink-0 text-muted" />
+          {#each identityPresets as preset (preset.key)}
+            <button
+              type="button"
+              class="btn btn-xs font-mono text-[11px]"
+              onclick={() => applyIdentity(preset)}
+            >
+              {preset.label}
+            </button>
+          {/each}
+        </div>
+      {/if}
       <div class="col-span-6">
         <label class="label" for="pf-user">{t("profile.username")}</label>
         <input
@@ -836,7 +966,7 @@
           {:else}
             <div class="flex items-center justify-between gap-2">
               <span class="badge"><Icon name="lock" size={11} />{t("profile.hasSecret")}</span>
-              <button type="button" class="btn btn-ghost btn-sm text-danger" onclick={() => (confirmClearSecret = true)}>
+              <button type="button" class="btn btn-danger-ghost btn-sm" onclick={() => (confirmClearSecret = true)}>
                 {t("profile.clearSecret")}
               </button>
             </div>
@@ -879,7 +1009,7 @@
                   >
                 </span>
               {/if}
-              <button type="button" class="btn btn-ghost btn-sm text-danger" onclick={() => (confirmClearTotp = true)}>
+              <button type="button" class="btn btn-danger-ghost btn-sm" onclick={() => (confirmClearTotp = true)}>
                 {t("profile.clearTotp")}
               </button>
             </div>
@@ -1001,6 +1131,51 @@
             </label>
             <p id="pf-auto-log-help" class="help">{t("profile.autoLogHelp")}</p>
           </div>
+          <div class="space-y-2">
+            <div class="flex items-center justify-between">
+              <span class="label mb-0">Expect / Auto-respond</span>
+              {#if f.expectRules.length < 10}
+                <button
+                  type="button"
+                  class="btn btn-xs"
+                  onclick={() => (f.expectRules = [...f.expectRules, { pattern: "", send: "", once: true }])}
+                >
+                  <Icon name="plus" size={11} />
+                  <span>{t("highlight.add")}</span>
+                </button>
+              {/if}
+            </div>
+            {#each f.expectRules as rule, idx (idx)}
+              <div class="flex items-center gap-1.5">
+                <input
+                  class="field h-7 flex-1 font-mono text-xs"
+                  dir="ltr"
+                  bind:value={rule.pattern}
+                  placeholder="Match (e.g. Password:)"
+                  spellcheck="false"
+                />
+                <input
+                  class="field h-7 flex-1 font-mono text-xs"
+                  dir="ltr"
+                  bind:value={rule.send}
+                  placeholder="Send (e.g. enable\r)"
+                  spellcheck="false"
+                />
+                <label class="check shrink-0 text-[11px]" title="Fire once per session">
+                  <input type="checkbox" bind:checked={rule.once} />
+                  <span>1×</span>
+                </label>
+                <button
+                  type="button"
+                  class="btn-icon size-7 shrink-0"
+                  aria-label={t("common.delete")}
+                  onclick={() => (f.expectRules = f.expectRules.filter((_, i) => i !== idx))}
+                >
+                  <Icon name="x" size={12} />
+                </button>
+              </div>
+            {/each}
+          </div>
         {/if}
         {#if isSsh}
           <div class="space-y-2">
@@ -1073,7 +1248,7 @@
                     {#if hasProxySecret && f.id}
                       <div class="mt-2 flex items-center justify-between gap-2">
                         <span class="badge"><Icon name="lock" size={11} />{t("profile.hasProxySecret")}</span>
-                        <button type="button" class="btn btn-ghost btn-sm text-danger" onclick={clearProxySecret}>
+                        <button type="button" class="btn btn-danger-ghost btn-sm" onclick={clearProxySecret}>
                           {t("profile.clearProxySecret")}
                         </button>
                       </div>
@@ -1152,7 +1327,7 @@
           </div>
           <fieldset>
             <legend class="label">{t("profile.tunnels")}</legend>
-            {#each f.tunnels as r, i (i)}
+            {#each f.tunnels as r, i (r.id)}
               <div class="mb-2 flex flex-wrap items-center gap-1.5" dir="ltr">
                 <select class="field w-auto" bind:value={r.kind} aria-label={t("forwards.kind")}>
                   <option value="local">-L</option>
@@ -1199,7 +1374,7 @@
               type="button"
               class="btn btn-sm"
               disabled={f.tunnels.length >= 20}
-              onclick={() => f.tunnels.push({ kind: "local", bindHost: "127.0.0.1", bindPort: "", destHost: "localhost", destPort: "" })}
+              onclick={() => f.tunnels.push({ id: crypto.randomUUID(), kind: "local", bindHost: "127.0.0.1", bindPort: "", destHost: "localhost", destPort: "" })}
             >
               <Icon name="plus" size={12} />{t("profile.addTunnel")}
             </button>

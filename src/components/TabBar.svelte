@@ -2,6 +2,7 @@
   import { tick } from "svelte";
   import {
     app,
+    capacity,
     closeAllTabs,
     COLOR_CLASS,
     closeOtherTabs,
@@ -11,6 +12,7 @@
     duplicateTab,
     focusedPane,
     hasTerminal,
+    moveBlocker,
     moveTab,
     openForwards,
     openLocal,
@@ -120,7 +122,7 @@
     const dragged = ordered[from];
     const bottom = strip?.getBoundingClientRect().bottom ?? 0;
     const outside = e.clientY < 0 || e.clientX < 0 || e.clientX > innerWidth || e.clientY > Math.min(innerHeight, bottom + DETACH_DISTANCE);
-    return outside && !!dragged && detachable(dragged);
+    return outside && !!dragged && detachable(dragged) && !moveBlocker(dragged);
   }
 
   function onWindowPointerMove(e: PointerEvent): void {
@@ -300,7 +302,7 @@
   <!-- On overflow, tabs shrink first, then scroll horizontally (the wheel scrolls horizontally too) -->
   <div
     bind:this={strip}
-    class="-mb-px flex min-w-0 items-stretch overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+    class="flex min-w-0 items-stretch overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
     onwheel={(e) => {
       if (e.deltaY && !e.deltaX) e.currentTarget.scrollLeft += isRtl() ? -e.deltaY : e.deltaY;
     }}
@@ -308,7 +310,8 @@
     {#each ordered as tab, i (tab.id)}
       {@const active = tab.id === app.activeId}
       {@const st = tabStatus(tab)}
-      {@const broadcasting = app.multiExec && tab.panes.some((p) => p.joined)}
+      {@const broadcasting =
+        app.multiExec && tab.panes.slice(0, capacity(tab.layout)).some((p) => p.joined && (!tab.zoomed || p.id === tab.zoomed))}
       {@const color = tabColor(tab)}
       {@const program = focusedPane(tab)?.termTitle}
       <div
@@ -352,7 +355,10 @@
             aria-current={active ? "page" : undefined}
             title={program && program !== tab.title ? `${tab.title} — ${program}` : tab.title}
             onclick={() => {
-              if (!suppressClick) app.activeId = tab.id;
+              if (!suppressClick) {
+                app.activeId = tab.id;
+                app.focusSeq++;
+              }
             }}
             ondblclick={() => void startRename(tab)}
             oncontextmenu={(e) => {
@@ -448,7 +454,7 @@
   <div class="flex items-center gap-1 px-2">
     <button
       type="button"
-      class="btn btn-sm {app.multiExec ? 'btn-primary' : 'btn-ghost text-subtle'}"
+      class="btn btn-sm {app.multiExec ? 'border-warn-line bg-warn-soft text-warning hover:bg-warn-soft' : 'btn-ghost text-subtle'}"
       aria-pressed={app.multiExec}
       title={keyHint(t("tabs.multiExecHelp"), shortcut("toggleBroadcast"))}
       onclick={() => setMultiExec(!app.multiExec)}
@@ -456,9 +462,11 @@
       <Icon name="broadcast" size={14} />
       {t("tabs.multiExec")}
     </button>
-    <button type="button" class="btn-icon" aria-label={t("tabs.forwards")} title={t("tabs.forwards")} onclick={openForwards}>
-      <Icon name="network" />
-    </button>
+    {#if !tabWindow}
+      <button type="button" class="btn-icon" aria-label={t("tabs.forwards")} title={t("tabs.forwards")} onclick={openForwards}>
+        <Icon name="network" />
+      </button>
+    {/if}
   </div>
 </header>
 

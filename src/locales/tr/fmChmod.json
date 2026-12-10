@@ -16,6 +16,6 @@
   "fmChmod.ownerId": "Sahip kimliği (uid)",
   "fmChmod.groupId": "Grup kimliği (gid)",
   "fmChmod.ownerFtp": "FTP sahibi veya grubu değiştiremez.",
-  "fmChmod.ownerInvalid": "0 ile 4294967294 arasında bir sayı girin ya da boş bırakın.",
-  "fmChmod.ownerHelp": "Sayısal kimlikler. Geçerli sahibi veya grubu korumak için boş bırakın."
+  "fmChmod.ownerInvalid": "0 ile 4294967294 arasında bir sayı gir ya da boş bırak.",
+  "fmChmod.ownerHelp": "Sayısal kimlikler. Mevcut sahibi veya grubu korumak için boş bırak."
 }

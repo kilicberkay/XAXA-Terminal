@@ -13,5 +13,6 @@
   "common.retry": "重试",
   "common.copyMessage": "复制消息",
   "common.copied": "已复制到剪贴板",
-  "common.copyFailed": "无法复制到剪贴板"
+  "common.copyFailed": "无法复制到剪贴板",
+  "common.dismissAll": "全部关闭"
 }

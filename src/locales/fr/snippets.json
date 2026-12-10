@@ -24,5 +24,7 @@
   "snippets.deleted": "Commande « {name} » supprimée",
   "snippets.undo": "Annuler",
   "snippets.runFocused": "Exécuter uniquement dans le volet actif",
-  "snippets.runFocusedFor": "Exécuter la commande {name} uniquement dans le volet actif"
+  "snippets.runFocusedFor": "Exécuter la commande {name} uniquement dans le volet actif",
+  "snippets.varsHint": "Variables : {{name}} demande avant exécution ; {{date}} et {{clipboard}} sont remplis automatiquement.",
+  "snippets.copy": "Copier la commande"
 }

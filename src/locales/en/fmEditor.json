@@ -58,5 +58,6 @@
   "fmEditor.conflict": "This file changed on the server since you opened it. Reload or overwrite?",
   "fmEditor.reload": "Reload",
   "fmEditor.overwrite": "Overwrite",
-  "fmEditor.keptUnsaved": "Connection lost while editing {path}. Your unsaved changes are kept and the editor reopens after reconnecting."
+  "fmEditor.keptUnsaved": "Connection lost while editing {path}. Your unsaved changes are kept and the editor reopens after reconnecting.",
+  "fmEditor.reviewTooLarge": "This file is too large for an inline diff. You can still upload the modified file or discard local changes."
 }

@@ -15,6 +15,7 @@ const TIMEOUT: Duration = Duration::from_secs(5);
 const OUTPUT_LIMIT: usize = 256 * 1024;
 const FAILED: &str = "err.stats.failed";
 const MAX_DISKS: usize = 8;
+const MAX_PORTS: usize = 12;
 
 /// Fixed command (no user input). Since the user's login shell may be fish/csh,
 /// everything runs inside `sh -c`; sections are separated by `@@name` lines. In containers the root (`/`) may be
@@ -29,7 +30,8 @@ echo @@mem; grep -E \"^(MemTotal|MemAvailable|MemFree|Buffers|Cached):\" /proc/m
 echo @@cores; nproc 2>/dev/null || grep -c ^processor /proc/cpuinfo; echo @@stat; head -n 1 /proc/stat; \
 echo @@net; cat /proc/net/dev; echo @@who; who 2>/dev/null; \
 echo @@mounts; grep -E \"^/dev/| zfs |^overlay / \" /proc/mounts; \
-echo @@df; df -kPl -x tmpfs -x devtmpfs -x squashfs 2>/dev/null || df -kP / 2>/dev/null'";
+echo @@df; df -kPl -x tmpfs -x devtmpfs -x squashfs 2>/dev/null || df -kP / 2>/dev/null; \
+echo @@ports; (ss -tlnpH 2>/dev/null || ss -tlnH 2>/dev/null) | head -n 40'";
 
 #[derive(Serialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -46,6 +48,16 @@ pub struct ServerStats {
     pub uptime: u64,
     pub users: Vec<UserSessions>,
     pub disks: Vec<Disk>,
+    #[serde(default)]
+    pub ports: Vec<ListeningPort>,
+}
+
+#[derive(Serialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ListeningPort {
+    pub port: u16,
+    pub bind: String,
+    pub process: Option<String>,
 }
 
 #[derive(Serialize, Clone, Debug, PartialEq)]
@@ -210,6 +222,7 @@ fn parse_stats(out: &str) -> Option<(ServerStats, Sample)> {
         uptime: uptime as u64,
         users: parse_users(out),
         disks: parse_disks(out),
+        ports: parse_ports(out),
     };
     Some((
         stats,
@@ -351,6 +364,59 @@ fn parse_disks(out: &str) -> Vec<Disk> {
     disks
 }
 
+/// Listening TCP sockets from `ss -tlnpH` / `ss -tlnH` (deduplicated by port, sorted ascending).
+fn parse_ports(out: &str) -> Vec<ListeningPort> {
+    let mut by_port: BTreeMap<u16, ListeningPort> = BTreeMap::new();
+    for line in section(out, "ports") {
+        let mut cols = line.split_whitespace();
+        let Some(state) = cols.next() else { continue };
+        if state != "LISTEN" {
+            continue;
+        }
+        // LISTEN Recv-Q Send-Q LocalAddress:Port PeerAddress:Port [users:(("proc",...))]
+        let Some(local) = cols.nth(2) else { continue };
+        let Some((raw_bind, raw_port)) = local.rsplit_once(':') else {
+            continue;
+        };
+        let Ok(port) = raw_port.parse::<u16>() else {
+            continue;
+        };
+        if port == 0 {
+            continue;
+        }
+        let bind = raw_bind
+            .trim_start_matches('[')
+            .trim_end_matches(']')
+            .split('%')
+            .next()
+            .unwrap_or(raw_bind)
+            .to_string();
+        let process = line
+            .find("users:((\"")
+            .and_then(|idx| line[idx + 9..].split('"').next())
+            .filter(|name| !name.is_empty())
+            .map(str::to_string);
+        match by_port.get_mut(&port) {
+            Some(existing) => {
+                if existing.process.is_none() && process.is_some() {
+                    existing.process = process;
+                }
+            }
+            None => {
+                by_port.insert(
+                    port,
+                    ListeningPort {
+                        port,
+                        bind,
+                        process,
+                    },
+                );
+            }
+        }
+    }
+    by_port.into_values().take(MAX_PORTS).collect()
+}
+
 fn apply_rates(stats: &mut ServerStats, prev: &Sample, cur: &Sample) {
     stats.cpu = cpu_percent(
         (prev.cpu_total, prev.cpu_idle),
@@ -458,6 +524,7 @@ tmpfs               1609180       32   1609148       1% /run/user/1000
                     disk("/boot/efi", 524288, 5243),
                     disk("/mnt/my data", 2000000, 1000000),
                 ],
+                ports: vec![],
             }
         );
         assert_eq!(
@@ -876,6 +943,7 @@ Filesystem           1024-blocks    Used Available Capacity Mounted on
                 "netRx": 100.0, "netTx": 0.0, "uptime": 350735,
                 "users": [{"name": "alice", "sessions": 1}],
                 "disks": [{"mount": "/", "total": 102400000u64 * 1024, "used": 88064000u64 * 1024}],
+                "ports": [],
             })
         );
         crate::types::api_ts::assert_matches("ServerStats", &v);
@@ -889,5 +957,53 @@ Filesystem           1024-blocks    Used Available Capacity Mounted on
                 &serde_json::Value::Null
             )
         );
+    }
+
+    #[test]
+    fn parses_listening_ports_from_ss() {
+        let out = "\
+@@ports
+LISTEN 0 128 127.0.0.1:5432 0.0.0.0:* users:((\"postgres\",pid=120,fd=5))
+LISTEN 0 511 [::]:80 [::]:* users:((\"nginx\",pid=42,fd=6))
+LISTEN 0 511 0.0.0.0:80 0.0.0.0:*
+LISTEN 0 128 [::1%lo]:6379 [::]:*
+ESTAB  0 0   10.0.0.1:22 10.0.0.2:55555
+";
+        assert_eq!(
+            parse_ports(out),
+            vec![
+                ListeningPort {
+                    port: 80,
+                    bind: "::".into(),
+                    process: Some("nginx".into()),
+                },
+                ListeningPort {
+                    port: 5432,
+                    bind: "127.0.0.1".into(),
+                    process: Some("postgres".into()),
+                },
+                ListeningPort {
+                    port: 6379,
+                    bind: "::1".into(),
+                    process: None,
+                },
+            ]
+        );
+
+        // Edge cases: port 0, overflow port, duplicate where process appears on second line, cap at MAX_PORTS (12).
+        let mut edge = String::from(
+            "@@ports\n\
+             LISTEN 0 128 0.0.0.0:0 0.0.0.0:*\n\
+             LISTEN 0 128 0.0.0.0:99999 0.0.0.0:*\n\
+             LISTEN 0 128 0.0.0.0:443 0.0.0.0:*\n\
+             LISTEN 0 128 [::]:443 [::]:* users:((\"caddy\",pid=9,fd=3))\n",
+        );
+        for p in 8000..8020 {
+            edge.push_str(&format!("LISTEN 0 128 127.0.0.1:{p} 0.0.0.0:*\n"));
+        }
+        let parsed = parse_ports(&edge);
+        assert_eq!(parsed.len(), MAX_PORTS);
+        assert_eq!(parsed[0].port, 443);
+        assert_eq!(parsed[0].process.as_deref(), Some("caddy"));
     }
 }

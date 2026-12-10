@@ -166,4 +166,4 @@ windows = { version = "0.62", features = [
 ] }
 
 [target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
-drag ={ git = "https://github.com/crabnebula-dev/drag-rs.git", rev = "c86aad16b0829e61fd26eab57b8dec03b8f6870c", version = "2.1.1" }
+drag = { git = "https://github.com/crabnebula-dev/drag-rs.git", rev = "c86aad16b0829e61fd26eab57b8dec03b8f6870c", version = "2.1.1" }

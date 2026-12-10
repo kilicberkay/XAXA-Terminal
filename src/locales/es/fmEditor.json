@@ -60,5 +60,6 @@
   "fmEditor.conflict": "Este archivo cambió en el servidor desde que lo abriste. ¿Recargar o sobrescribir?",
   "fmEditor.reload": "Recargar",
   "fmEditor.overwrite": "Sobrescribir",
-  "fmEditor.keptUnsaved": "Se perdió la conexión mientras editabas {path}. Tus cambios sin guardar se conservan y el editor se volverá a abrir al reconectar."
+  "fmEditor.keptUnsaved": "Se perdió la conexión mientras editabas {path}. Tus cambios sin guardar se conservan y el editor se volverá a abrir al reconectar.",
+  "fmEditor.reviewTooLarge": "Este archivo es demasiado grande para mostrar la comparación en línea. Aún puedes subir el archivo modificado o descartar los cambios locales."
 }

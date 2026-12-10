@@ -139,5 +139,6 @@
   "sidebar.tagsEdit": "Ajouter ou retirer des étiquettes…",
   "sidebar.tagsAdd": "Ajouter des étiquettes",
   "sidebar.tagsRemove": "Retirer des étiquettes",
-  "sidebar.actions": "Actions…"
+  "sidebar.actions": "Actions…",
+  "sidebar.searchHint": "Filtrer par nom, utilisateur, hôte, groupe ou tag"
 }

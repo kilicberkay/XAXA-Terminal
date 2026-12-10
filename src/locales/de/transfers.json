@@ -37,5 +37,7 @@
   "transfers.kind.partial.title": "Einige Elemente fehlgeschlagen",
   "transfers.kind.partial.hint": "Der Rest wurde übertragen; wiederholen Sie nur die fehlgeschlagenen Elemente.",
   "transfers.kind.unknown.title": "Übertragung fehlgeschlagen",
-  "transfers.kind.unknown.hint": "Kopieren Sie die Details und teilen Sie sie, falls das Problem bestehen bleibt."
+  "transfers.kind.unknown.hint": "Kopieren Sie die Details und teilen Sie sie, falls das Problem bestehen bleibt.",
+  "transfers.kind.specialEntry.title": "Links und Spezialdateien übersprungen",
+  "transfers.kind.specialEntry.hint": "Symbolische Links, Sockets und Gerätedateien können nicht direkt übertragen werden."
 }

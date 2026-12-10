@@ -23,7 +23,7 @@
   "home.checklistHost": "Добавьте сервер или импортируйте ~/.ssh/config",
   "home.checklistPalette": "Попробуйте палитру команд",
   "home.checklistPaletteOpen": "Открыть",
-  "home.checklistTheme": "Выберите тему и акцентный цвет",
+  "home.checklistTheme": "Выберите тему",
   "home.checklistThemeOpen": "Настройки внешнего вида",
   "home.clearRecent": "Очистить",
   "home.clearRecentLabel": "Очистить недавние сеансы"

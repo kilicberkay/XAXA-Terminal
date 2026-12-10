@@ -151,10 +151,6 @@
   "settings.shortcutToggleRecording": "بدء / إيقاف التسجيل",
   "settings.shortcutToggleBroadcast": "تبديل التنفيذ المتعدد",
   "settings.shortcutList": "عرض اختصارات لوحة المفاتيح",
-  "settings.uiScale": "حجم الواجهة",
-  "settings.accentColor": "لون التمييز",
-  "settings.accentColorHelp": "يُعدَّل تلقائيًا عند الحاجة لتبقى النصوص وعناصر التحكم مقروءة في كلا السمتين.",
-  "settings.accentReset": "استخدام الافتراضي",
   "settings.lineHeightHelp": "{min}–{max} × حجم الخط",
   "settings.backup": "ملف الإعدادات",
   "settings.backupHelp": "انقل إعداداتك إلى حاسوب آخر كملف JSON. تبقى الملفات الشخصية وكلمات المرور في الخزنة؛ استخدم التصدير المشفّر لها.",
@@ -171,5 +167,6 @@
   "settings.programTabTitle": "السماح للبرامج بتعيين عنوان علامة التبويب",
   "settings.programTabTitleHelp": "يمكن لبرامج مثل htop أو vim إعادة تسمية علامة التبويب واللوحة (عنوان OSC). عند الإيقاف تحتفظ علامة التبويب باسم الجلسة ويظهر عنوان البرنامج في التلميح.",
   "settings.shortcutAltWarning": "{keys} مفتاح تستخدمه الصدفة أيضًا (مثل Alt+B / Alt+F للتنقل بين الكلمات): في الطرفية يأخذه هذا الاختصار من الصدفة.",
-  "settings.shortcutFmSwitchPane": "مدير الملفات: الانتقال من اللوحة المحلية إلى البعيدة (Tab في اللوحة البعيدة يخرج من مدير الملفات)"
+  "settings.shortcutFmSwitchPane": "مدير الملفات: الانتقال من اللوحة المحلية إلى البعيدة (Tab في اللوحة البعيدة يخرج من مدير الملفات)",
+  "settings.shortcutResetAll": "إعادة تعيين الكل"
 }

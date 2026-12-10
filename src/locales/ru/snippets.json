@@ -24,5 +24,7 @@
   "snippets.deleted": "Команда «{name}» удалена",
   "snippets.undo": "Отменить",
   "snippets.runFocused": "Выполнить только в активной панели",
-  "snippets.runFocusedFor": "Выполнить команду {name} только в активной панели"
+  "snippets.runFocusedFor": "Выполнить команду {name} только в активной панели",
+  "snippets.varsHint": "Переменные: {{name}} запрашивается перед запуском; {{date}} и {{clipboard}} подставляются автоматически.",
+  "snippets.copy": "Копировать команду"
 }

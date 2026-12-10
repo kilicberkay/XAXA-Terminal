@@ -6,9 +6,11 @@ mod fs_local;
 mod ftp;
 mod importers;
 mod keygen;
+mod launch;
 mod local;
 mod net;
 mod profiles;
+mod scp;
 mod secrets;
 mod serial;
 mod session_log;
@@ -243,6 +245,12 @@ fn set_close_to_tray(
     Ok(())
 }
 
+fn enqueue_launch_requests(app: &AppHandle, reqs: Vec<launch::LaunchRequest>) {
+    if app.state::<launch::LaunchQueue>().push(reqs) {
+        let _ = app.emit_to("main", "launch-request", ());
+    }
+}
+
 fn show_main_window(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.show();
@@ -388,11 +396,13 @@ fn updates_managed_externally_at(marker: &std::path::Path) -> bool {
 /// in-app updates are disabled.
 #[tauri::command]
 fn updates_managed_externally() -> bool {
-    updates_managed_externally_at(std::path::Path::new(
-        "/usr/share/xaxa-terminal/package-manager",
-    )) || (cfg!(target_os = "linux")
-        && !cfg!(debug_assertions)
-        && std::env::var_os("APPIMAGE").is_none())
+    vault::portable_data_dir().is_some()
+        || updates_managed_externally_at(std::path::Path::new(
+            "/usr/share/xaxa-terminal/package-manager",
+        ))
+        || (cfg!(target_os = "linux")
+            && !cfg!(debug_assertions)
+            && std::env::var_os("APPIMAGE").is_none())
 }
 
 fn validate_external_url(url: &str) -> types::CmdResult<&str> {
@@ -493,8 +503,9 @@ pub fn run() {
     let builder = tauri::Builder::default();
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     let builder = builder
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
             show_main_window(app);
+            enqueue_launch_requests(app, launch::parse_args(args.iter().skip(1)));
         }))
         .plugin(tauri_plugin_autostart::init(
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
@@ -538,6 +549,7 @@ pub fn run() {
         .manage(external_edit::EditState::default())
         .manage(CloseToTray::default())
         .manage(QuitConfirm::default())
+        .manage(launch::LaunchQueue::default())
         .on_menu_event(|app, event| match event.id().as_ref() {
             "tray-show" => show_main_window(app),
             "tray-quit" | APP_QUIT_MENU_ID => quit_with_confirmation(app),
@@ -588,8 +600,12 @@ pub fn run() {
             sftp::init(app.handle());
             external_edit::cleanup(app.handle());
             sftp::clean_drag_cache(app.handle());
+            let initial_launch = launch::parse_args(std::env::args().skip(1));
+            let has_launch = !initial_launch.is_empty();
+            app.state::<launch::LaunchQueue>().push(initial_launch);
             // If the tray cannot be set up the window does not stay hidden: otherwise the app is unreachable (XPL-01).
-            let in_tray = should_start_minimized(app.handle())
+            let in_tray = !has_launch
+                && should_start_minimized(app.handle())
                 && tray_host_available()
                 && set_close_to_tray(
                     app.handle().clone(),
@@ -619,6 +635,7 @@ pub fn run() {
             app_show,
             tab_window_open,
             tab_window_close,
+            launch::launch_take,
             term::term_write,
             term::term_write_raw,
             term::term_ack,
@@ -765,6 +782,15 @@ pub fn run() {
             } => {
                 show_main_window(app);
             }
+            #[cfg(target_os = "macos")]
+            tauri::RunEvent::Opened { urls } => {
+                show_main_window(app);
+                let reqs: Vec<_> = urls
+                    .iter()
+                    .filter_map(|u| launch::parse_uri(u.as_str()))
+                    .collect();
+                enqueue_launch_requests(app, reqs);
+            }
             _ => {}
         });
 }
@@ -879,6 +905,7 @@ mod tests {
             "history_clear",
             "profile_restore",
             "trash_empty",
+            "launch_take",
             "unknown",
         ] {
             assert!(!allowed_while_locked(bad), "{bad}");

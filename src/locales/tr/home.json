@@ -23,7 +23,7 @@
   "home.checklistHost": "Bir sunucu ekle ya da ~/.ssh/config dosyanı içe aktar",
   "home.checklistPalette": "Komut paletini dene",
   "home.checklistPaletteOpen": "Aç",
-  "home.checklistTheme": "Bir tema ve vurgu rengi seç",
+  "home.checklistTheme": "Bir tema seç",
   "home.checklistThemeOpen": "Görünüm ayarları",
   "home.clearRecent": "Temizle",
   "home.clearRecentLabel": "Son oturumları temizle"
