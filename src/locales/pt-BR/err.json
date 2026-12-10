@@ -227,5 +227,7 @@
   "err.x11.xauthMissing": "O encaminhamento X11 não confiável precisa do xauth, que os servidores X do Windows normalmente não fornecem. Ative 'Encaminhamento X11 confiável (-Y)' em Editar sessão › Mais opções e reconecte.",
   "err.log.autoOpen": "Não foi possível criar o log automático de sessão em {dir}: {error}. Escolha outra pasta de logs em Configurações › Terminal ou desative “Registrar sessões automaticamente” para esta sessão.",
   "err.profile.tags": "No máximo 20 tags, cada uma com até 32 caracteres e sem vírgulas.",
-  "err.profile.notes": "As notas podem ter no máximo 2000 caracteres."
+  "err.profile.notes": "As notas podem ter no máximo 2000 caracteres.",
+  "err.fs.special": "Links e arquivos especiais não são transferidos",
+  "err.window.notTab": "Esta janela não pode ser fechada desta forma"
 }

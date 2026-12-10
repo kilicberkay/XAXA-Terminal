@@ -161,6 +161,19 @@ describe("ChmodDialog: owner and group", () => {
     const { ipc } = setup([owned("a", 1000, 100), owned("b", 1001, 100)], { sftp_chmod: () => {}, sftp_chown: () => {} });
     expect(uidBox().value).toBe("");
     expect(gidBox().value).toBe("100");
+    await fireEvent.input(gidBox(), { target: { value: "33" } });
+    await fireEvent.click(applyBtn());
+    await flush();
+    expect(ipc.argsOf("sftp_chown")).toEqual([
+      { connId: "c1", path: "/srv/a", uid: null, gid: 33, recursive: false },
+      { connId: "c1", path: "/srv/b", uid: null, gid: 33, recursive: false },
+    ]);
+  });
+
+  it("a uid-only change sends null for the group: the backend keeps each file's own gid", async () => {
+    // Contract of sftp_chown: null means "unchanged"; the backend fills it per file from stat (never 0 = root).
+    const { ipc } = setup([owned("a", 1000, 100), owned("b", 1001, 101)], { sftp_chmod: () => {}, sftp_chown: () => {} });
+    expect(gidBox().value).toBe("");
     await fireEvent.input(uidBox(), { target: { value: "33" } });
     await fireEvent.click(applyBtn());
     await flush();

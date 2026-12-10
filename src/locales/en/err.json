@@ -227,5 +227,7 @@
   "err.x11.xauthMissing": "Untrusted X11 forwarding needs xauth, which Windows X servers usually don't provide. Turn on 'Trusted X11 forwarding (-Y)' under Edit session › More options, then reconnect.",
   "err.log.autoOpen": "Couldn't create the automatic session log in {dir}: {error}. Choose another log folder in Settings › Terminal, or turn off “Log sessions automatically” for this session.",
   "err.profile.tags": "At most 20 tags, each at most 32 characters, without commas.",
-  "err.profile.notes": "Notes can be at most 2000 characters."
+  "err.profile.notes": "Notes can be at most 2000 characters.",
+  "err.fs.special": "Links and special files are not transferred",
+  "err.window.notTab": "This window cannot be closed this way"
 }

@@ -227,5 +227,7 @@
   "err.x11.xauthMissing": "El reenvío X11 no fiable necesita xauth, que los servidores X de Windows normalmente no incluyen. Active «Reenvío X11 de confianza (-Y)» en Editar sesión › Más opciones y vuelva a conectarse.",
   "err.log.autoOpen": "No se pudo crear el registro automático de sesión en {dir}: {error}. Elige otra carpeta de registros en Ajustes › Terminal o desactiva «Registrar sesiones automáticamente» para esta sesión.",
   "err.profile.tags": "Como máximo 20 etiquetas, de hasta 32 caracteres cada una y sin comas.",
-  "err.profile.notes": "Las notas pueden tener como máximo 2000 caracteres."
+  "err.profile.notes": "Las notas pueden tener como máximo 2000 caracteres.",
+  "err.fs.special": "Los enlaces y archivos especiales no se transfieren",
+  "err.window.notTab": "Esta ventana no se puede cerrar de esta forma"
 }

@@ -8,7 +8,7 @@ use std::time::{Duration, Instant, UNIX_EPOCH};
 use russh::ChannelMsg;
 use russh_sftp::client::SftpSession;
 use russh_sftp::client::error::Error as SftpError;
-use russh_sftp::protocol::{FileAttributes, FileType, OpenFlags, StatusCode};
+use russh_sftp::protocol::{FileAttributes, FileType, OpenFlags, Status, StatusCode};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, Runtime, State, Window};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncSeekExt, AsyncWrite, AsyncWriteExt};
@@ -540,6 +540,10 @@ fn remote_name_ok(name: &str) -> bool {
     !name.contains(['/', '\0', '\u{fffd}']) && !matches!(name, "" | "." | "..")
 }
 
+/// A symlink or special file (FIFO, socket, device) inside a folder is never copied; it is reported as skipped so
+/// the transfer does not count as complete (a move must not delete a source folder that still holds it).
+pub(crate) const SPECIAL_ENTRY: &str = "err.fs.special";
+
 fn too_many() -> String {
     crate::err!("err.ftp.tooManyEntries", limit = MAX_RECURSIVE_ENTRIES)
 }
@@ -925,6 +929,34 @@ async fn list_level(
 
 const MAX_RECURSIVE_ENTRIES: usize = 100_000;
 
+/// The id `attrs` leaves unchanged when an owner change sets only one of uid/gid: russh-sftp sends both whenever
+/// either is set (a missing one as 0, root), so it is taken from the file's current attributes. `None` if the server
+/// did not report it.
+fn fill_owner(mut attrs: FileAttributes, current: &FileAttributes) -> Option<FileAttributes> {
+    attrs.uid = attrs.uid.or(current.uid);
+    attrs.gid = attrs.gid.or(current.gid);
+    (attrs.uid.is_some() && attrs.gid.is_some()).then_some(attrs)
+}
+
+/// `set_metadata` that keeps the other owner id when only uid or gid is changed (see `fill_owner`).
+async fn set_meta(s: &SftpSession, path: String, attrs: FileAttributes) -> Result<(), SftpError> {
+    let attrs = if attrs.uid.is_some() != attrs.gid.is_some() {
+        // stat follows a link like setstat does.
+        let current = s.metadata(path.as_str()).await?;
+        fill_owner(attrs, &current).ok_or_else(|| {
+            SftpError::Status(Status {
+                id: 0,
+                status_code: StatusCode::Failure,
+                error_message: "the server did not report the file's owner".into(),
+                language_tag: String::new(),
+            })
+        })?
+    } else {
+        attrs
+    };
+    s.set_metadata(path, attrs).await
+}
+
 async fn apply_metadata_recursive(
     st: &SftpState,
     conn_id: &str,
@@ -935,13 +967,13 @@ async fn apply_metadata_recursive(
 ) -> CmdResult<()> {
     let err = |e| session_err(st, conn_id, s, e);
     if !recursive {
-        return s.set_metadata(path, attrs).await.map_err(err);
+        return set_meta(s, path, attrs).await.map_err(err);
     }
     if is_protected_remove_path(&path) {
         return Err("err.fs.protected".into());
     }
     if !s.symlink_metadata(&path).await.map_err(err)?.is_dir() {
-        return s.set_metadata(path, attrs).await.map_err(err);
+        return set_meta(s, path, attrs).await.map_err(err);
     }
     // Folders are changed last, deepest level first: a mode that removes x/r (0644)
     // must not cut off access to subfolders before the walk finishes. Each level runs in parallel.
@@ -978,7 +1010,7 @@ async fn apply_metadata_recursive(
                         match real_type(&s, &p, ft).await? {
                             FileType::Symlink => Ok(None),
                             FileType::Dir => Ok(Some(p)),
-                            _ => s.set_metadata(p, attrs).await.map(|()| None),
+                            _ => set_meta(&s, p, attrs).await.map(|()| None),
                         }
                     }
                 })
@@ -1000,7 +1032,7 @@ async fn apply_metadata_recursive(
                 .into_iter()
                 .map(|d| {
                     let (s, attrs) = (s.clone(), attrs.clone());
-                    async move { s.set_metadata(d, attrs).await }
+                    async move { set_meta(&s, d, attrs).await }
                 })
                 .collect(),
         )
@@ -2039,7 +2071,7 @@ pub async fn sftp_download(
             done: 0,
             last: Instant::now(),
         };
-        // A selected item that is a symlink is followed; links inside folders are skipped.
+        // A selected item that is a symlink is followed; links inside folders are skipped and reported.
         let mut plan: Plan<String, PathBuf> = Plan::default();
         let meta = s.metadata(&remote_path).await.map_err(|e| session_err(st, conn, &s, e))?;
         if meta.is_dir() {
@@ -2089,7 +2121,7 @@ pub async fn sftp_download(
                         match e.file_type() {
                             ft if ft.is_dir() => dirs.push((rp, lp, e.metadata())),
                             FileType::File => files.push((rp, lp, e.metadata())),
-                            _ => {}
+                            _ => plan.skipped.push((rp, SPECIAL_ENTRY.into())),
                         }
                     }
                 }
@@ -2106,7 +2138,7 @@ pub async fn sftp_download(
                         Err(e) => return Err(e),
                         Ok(FileType::Dir) => level.push((rp, lp)),
                         Ok(FileType::File) => files.push((rp, lp, attrs)),
-                        Ok(_) => {}
+                        Ok(_) => plan.skipped.push((rp, SPECIAL_ENTRY.into())),
                     }
                 }
                 for (rp, lp, attrs) in files {
@@ -2561,6 +2593,8 @@ pub async fn sftp_upload(
                             continue;
                         }
                         plan.files.push((e.path(), join(&rdir, &name), m.len()));
+                    } else {
+                        plan.skipped.push((e.path().display().to_string(), SPECIAL_ENTRY.into()));
                     }
                 }
                 prog.scanned(plan.files.len());
@@ -2949,7 +2983,7 @@ async fn plan_remote_copy(
                 match e.file_type() {
                     ft if ft.is_dir() => dirs.push((sp, dp, e.metadata().len())),
                     FileType::File => plan.files.push((sp, dp, e.metadata().len())),
-                    _ => {}
+                    _ => plan.skipped.push((sp, SPECIAL_ENTRY.into())),
                 }
             }
         }
@@ -2971,7 +3005,7 @@ async fn plan_remote_copy(
                 Err(e) => return Err(e),
                 Ok(FileType::Dir) => level.push((sp, dp)),
                 Ok(FileType::File) => plan.files.push((sp, dp, size)),
-                Ok(_) => {}
+                Ok(_) => plan.skipped.push((sp, SPECIAL_ENTRY.into())),
             }
         }
     }
@@ -4126,5 +4160,214 @@ mod tests {
             "'$(id); `whoami` | cat'"
         );
         assert_eq!(shell_quote("line1\nrm -rf /"), "'line1\nrm -rf /'");
+    }
+
+    /// In-memory SFTP server: `fs` maps absolute paths to attributes (the type is in `permissions`); every SETSTAT
+    /// is logged with the attributes as the server received them.
+    struct FakeSftp {
+        fs: std::collections::BTreeMap<String, FileAttributes>,
+        listed: std::collections::HashSet<String>,
+        setstat: Arc<Mutex<Vec<(String, FileAttributes)>>>,
+    }
+
+    impl FakeSftp {
+        fn get(&self, id: u32, path: &str) -> Result<russh_sftp::protocol::Attrs, StatusCode> {
+            let attrs = self.fs.get(path).cloned().ok_or(StatusCode::NoSuchFile)?;
+            Ok(russh_sftp::protocol::Attrs { id, attrs })
+        }
+    }
+
+    fn ok_status(id: u32) -> Status {
+        Status {
+            id,
+            status_code: StatusCode::Ok,
+            error_message: String::new(),
+            language_tag: String::new(),
+        }
+    }
+
+    impl russh_sftp::server::Handler for FakeSftp {
+        type Error = StatusCode;
+
+        fn unimplemented(&self) -> StatusCode {
+            StatusCode::OpUnsupported
+        }
+
+        async fn opendir(
+            &mut self,
+            id: u32,
+            path: String,
+        ) -> Result<russh_sftp::protocol::Handle, StatusCode> {
+            self.listed.remove(&path);
+            Ok(russh_sftp::protocol::Handle {
+                id,
+                handle: path.into(),
+            })
+        }
+
+        async fn readdir(
+            &mut self,
+            id: u32,
+            handle: russh_sftp::protocol::SftpHandle,
+        ) -> Result<russh_sftp::protocol::Name, StatusCode> {
+            let dir = String::from_utf8_lossy(handle.as_ref()).into_owned();
+            if !self.listed.insert(dir.clone()) {
+                return Err(StatusCode::Eof);
+            }
+            let prefix = format!("{}/", dir.trim_end_matches('/'));
+            let files = self
+                .fs
+                .iter()
+                .filter_map(|(p, a)| {
+                    let name = p.strip_prefix(&prefix).filter(|n| !n.contains('/'))?;
+                    Some(russh_sftp::protocol::File::new(name, a.clone()))
+                })
+                .collect();
+            Ok(russh_sftp::protocol::Name { id, files })
+        }
+
+        async fn close(
+            &mut self,
+            id: u32,
+            _: russh_sftp::protocol::SftpHandle,
+        ) -> Result<Status, StatusCode> {
+            Ok(ok_status(id))
+        }
+
+        async fn lstat(
+            &mut self,
+            id: u32,
+            path: String,
+        ) -> Result<russh_sftp::protocol::Attrs, StatusCode> {
+            self.get(id, &path)
+        }
+
+        async fn stat(
+            &mut self,
+            id: u32,
+            path: String,
+        ) -> Result<russh_sftp::protocol::Attrs, StatusCode> {
+            self.get(id, &path)
+        }
+
+        async fn setstat(
+            &mut self,
+            id: u32,
+            path: String,
+            attrs: FileAttributes,
+        ) -> Result<Status, StatusCode> {
+            self.get(id, &path)?;
+            self.setstat.lock().unwrap().push((path, attrs));
+            Ok(ok_status(id))
+        }
+    }
+
+    fn fake_attrs(mode: u32, uid: u32, gid: u32) -> FileAttributes {
+        FileAttributes {
+            size: Some(1),
+            uid: Some(uid),
+            gid: Some(gid),
+            permissions: Some(mode),
+            ..Default::default()
+        }
+    }
+
+    /// A client session to a `FakeSftp` holding `entries` (path, mode, uid, gid) and the server's SETSTAT log.
+    async fn fake_session(
+        entries: &[(&str, u32, u32, u32)],
+    ) -> (Arc<SftpSession>, Arc<Mutex<Vec<(String, FileAttributes)>>>) {
+        let (client, server) = tokio::io::duplex(1 << 16);
+        let setstat = Arc::new(Mutex::new(Vec::new()));
+        let fs = entries
+            .iter()
+            .map(|&(p, mode, uid, gid)| (p.to_string(), fake_attrs(mode, uid, gid)))
+            .collect();
+        russh_sftp::server::run(
+            server,
+            FakeSftp {
+                fs,
+                listed: Default::default(),
+                setstat: setstat.clone(),
+            },
+        )
+        .await;
+        (Arc::new(SftpSession::new(client).await.unwrap()), setstat)
+    }
+
+    #[tokio::test]
+    async fn folder_copy_reports_links_and_special_files_as_skipped() {
+        let (s, _) = fake_session(&[
+            ("/src", 0o040755, 1000, 1000),
+            ("/src/a.txt", 0o100644, 1000, 1000),
+            ("/src/link", 0o120777, 1000, 1000),
+            ("/src/pipe", 0o010644, 1000, 1000),
+            ("/src/sub", 0o040755, 1000, 1000),
+            ("/src/sub/b.txt", 0o100644, 1000, 1000),
+        ])
+        .await;
+        let plan = plan_remote_copy(&s, "/src", "/dst").await.unwrap();
+        let files: Vec<&str> = plan.files.iter().map(|f| f.0.as_str()).collect();
+        assert_eq!(files, ["/src/a.txt", "/src/sub/b.txt"]);
+        let mut skipped = plan.skipped.clone();
+        skipped.sort();
+        assert_eq!(
+            skipped,
+            [
+                ("/src/link".to_string(), SPECIAL_ENTRY.to_string()),
+                ("/src/pipe".to_string(), SPECIAL_ENTRY.to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn fill_owner_keeps_the_unchanged_id() {
+        let current = fake_attrs(0o100644, 1000, 1001);
+        let uid_only = FileAttributes {
+            uid: Some(42),
+            ..Default::default()
+        };
+        let filled = fill_owner(uid_only.clone(), &current).unwrap();
+        assert_eq!((filled.uid, filled.gid), (Some(42), Some(1001)));
+        let gid_only = FileAttributes {
+            gid: Some(7),
+            ..Default::default()
+        };
+        let filled = fill_owner(gid_only, &current).unwrap();
+        assert_eq!((filled.uid, filled.gid), (Some(1000), Some(7)));
+        // An owner the server did not report is never guessed (it would become root).
+        assert!(fill_owner(uid_only, &FileAttributes::default()).is_none());
+    }
+
+    #[tokio::test]
+    async fn chown_with_one_id_keeps_the_other_on_every_file() {
+        let (s, setstat) = fake_session(&[
+            ("/d", 0o040755, 1000, 1000),
+            ("/d/a", 0o100644, 1000, 1001),
+            ("/d/b", 0o100644, 1000, 1002),
+        ])
+        .await;
+        let st = SftpState::default();
+        let uid_only = FileAttributes {
+            uid: Some(42),
+            ..Default::default()
+        };
+        apply_metadata_recursive(&st, "c", &s, "/d".into(), uid_only, true)
+            .await
+            .unwrap();
+        let mut owners: Vec<(String, Option<u32>, Option<u32>)> = setstat
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(p, a)| (p.clone(), a.uid, a.gid))
+            .collect();
+        owners.sort();
+        assert_eq!(
+            owners,
+            [
+                ("/d".into(), Some(42), Some(1000)),
+                ("/d/a".into(), Some(42), Some(1001)),
+                ("/d/b".into(), Some(42), Some(1002)),
+            ]
+        );
     }
 }

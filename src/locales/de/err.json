@@ -227,5 +227,7 @@
   "err.x11.xauthMissing": "Die nicht vertrauenswürdige X11-Weiterleitung benötigt xauth, das X-Server unter Windows meist nicht mitbringen. Aktivieren Sie „Vertrauenswürdige X11-Weiterleitung (-Y)“ unter Sitzung bearbeiten › Weitere Optionen und verbinden Sie sich erneut.",
   "err.log.autoOpen": "Das automatische Sitzungsprotokoll konnte in {dir} nicht erstellt werden: {error}. Wählen Sie unter Einstellungen › Terminal einen anderen Protokollordner oder deaktivieren Sie „Sitzungen automatisch protokollieren“ für diese Sitzung.",
   "err.profile.tags": "Höchstens 20 Tags mit je höchstens 32 Zeichen, ohne Kommas.",
-  "err.profile.notes": "Notizen dürfen höchstens 2000 Zeichen lang sein."
+  "err.profile.notes": "Notizen dürfen höchstens 2000 Zeichen lang sein.",
+  "err.fs.special": "Verknüpfungen und Spezialdateien werden nicht übertragen",
+  "err.window.notTab": "Dieses Fenster kann nicht auf diese Weise geschlossen werden"
 }

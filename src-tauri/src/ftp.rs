@@ -2580,13 +2580,13 @@ async fn download<T: TokioTlsStream + Send>(
                 return Err(too_many());
             }
             // The name from the server is appended to a local path: it must be a single, safe path component.
-            if !crate::sftp::safe_name(&e.name) || validate_ftp_arg(&e.name, "").is_err() {
-                continue;
-            }
-            // On case-insensitive file systems a second name must not overwrite the first.
-            if cfg!(any(target_os = "windows", target_os = "macos"))
-                && !seen_lower.insert(e.name.to_lowercase())
+            // On case-insensitive file systems a second name must not overwrite the first. Either is reported.
+            if !crate::sftp::safe_name(&e.name)
+                || validate_ftp_arg(&e.name, "").is_err()
+                || (cfg!(any(target_os = "windows", target_os = "macos"))
+                    && !seen_lower.insert(e.name.to_lowercase()))
             {
+                skipped.push((e.path, crate::err!("err.fs.unsafeName", name = e.name)));
                 continue;
             }
             let item = Item {
@@ -2601,7 +2601,7 @@ async fn download<T: TokioTlsStream + Send>(
                 EntryKind::Dir => dirs.push(item),
                 EntryKind::File => files.push(item),
                 // A link's target type cannot be known safely via LIST; special files may hang when read.
-                _ => {}
+                _ => skipped.push((item.remote, crate::sftp::SPECIAL_ENTRY.into())),
             }
         }
     }
@@ -2763,6 +2763,8 @@ async fn upload<T: TokioTlsStream + Send>(
         mtime: None,
     }];
     let mut files = Vec::new();
+    // Entries that are not uploaded (links, special files, names FTP cannot carry) and files the server refused.
+    let mut skipped = Vec::new();
     let mut touched = 0usize;
     let mut i = 0usize;
     while let Some(dir) = dirs.get(i) {
@@ -2776,13 +2778,16 @@ async fn upload<T: TokioTlsStream + Send>(
                 return Err(too_many());
             }
             // The name goes into the FTP command line: it must be UTF-8 and contain no CR/LF/NUL.
-            let Ok(name) = entry.file_name().into_string() else {
-                continue;
+            let name = match entry.file_name().into_string() {
+                Ok(name) if validate_ftp_arg(&name, "").is_ok() => name,
+                name => {
+                    let name = name.unwrap_or_else(|n| n.to_string_lossy().into_owned());
+                    let err = crate::err!("err.fs.unsafeName", name = name);
+                    skipped.push((join_remote(&rdir, &name), err));
+                    continue;
+                }
             };
-            if validate_ftp_arg(&name, "").is_err() {
-                continue;
-            }
-            // DirEntry type does not follow links: symlinks inside the folder are skipped.
+            // DirEntry type does not follow links: symlinks and special files inside the folder are skipped.
             let kind = entry.file_type().await.map_err(io_err)?;
             let mut item = Item {
                 local: entry.path(),
@@ -2799,6 +2804,8 @@ async fn upload<T: TokioTlsStream + Send>(
                 item.size = m.len();
                 item.mtime = local_mtime(&m);
                 files.push(item);
+            } else {
+                skipped.push((item.remote, crate::sftp::SPECIAL_ENTRY.into()));
             }
         }
     }
@@ -2858,7 +2865,6 @@ async fn upload<T: TokioTlsStream + Send>(
         _ => None,
     };
     // Files the server refused (e.g. 553 for a name it does not allow): the rest is still uploaded.
-    let mut skipped = Vec::new();
     for f in &files {
         let resumed = resuming.as_ref() == Some(&f.remote);
         let existing = listed[f.parent].as_ref().and_then(|m| m.get(&f.name));
@@ -3795,6 +3801,8 @@ mod tests {
         for f in ["a.txt", "sub/dir/file.php", "sub/c.txt"] {
             std::fs::write(root.join(f), b"").unwrap();
         }
+        // A link is not uploaded but reported, so a move keeps the source folder.
+        std::os::unix::fs::symlink(root.join("a.txt"), root.join("link")).unwrap();
         let (addr, server) = fake_server(logged_in(|cmd| match cmd {
             "PWD" => ("257 \"/\"", vec![]),
             "CWD /up" => ("550 No such directory.", vec![]),
@@ -3851,17 +3859,21 @@ mod tests {
         let (key, params) = e.split_once('|').unwrap();
         assert_eq!(key, "err.ftp.skipped", "{e}");
         let params: serde_json::Value = serde_json::from_str(params).unwrap();
-        assert_eq!(params["count"], "1");
-        assert_eq!(params["names"], "file.php");
+        assert_eq!(params["count"], "2");
+        assert_eq!(params["names"], "link, file.php");
         let items: serde_json::Value =
             serde_json::from_str(params["items"].as_str().unwrap()).unwrap();
         assert_eq!(
             items,
-            serde_json::json!([{
-                "rel": "sub/dir/file.php",
-                "error": r#"err.ftp.nameRefused|{"code":"553","reply":"553 Could not create file."}"#,
-            }])
+            serde_json::json!([
+                { "rel": "link", "error": crate::sftp::SPECIAL_ENTRY },
+                {
+                    "rel": "sub/dir/file.php",
+                    "error": r#"err.ftp.nameRefused|{"code":"553","reply":"553 Could not create file."}"#,
+                },
+            ])
         );
+        assert!(!seen.iter().any(|c| c.contains("link")), "{seen:?}");
         for stored in [
             "STOR /up/a.txt",
             "STOR /up/sub/c.txt",

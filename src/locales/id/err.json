@@ -227,5 +227,7 @@
   "err.x11.xauthMissing": "Penerusan X11 tidak tepercaya memerlukan xauth, yang biasanya tidak disediakan server X di Windows. Aktifkan 'Penerusan X11 tepercaya (-Y)' di Edit sesi › Opsi lainnya, lalu sambungkan ulang.",
   "err.log.autoOpen": "Tidak dapat membuat log sesi otomatis di {dir}: {error}. Pilih folder log lain di Pengaturan › Terminal, atau nonaktifkan “Catat sesi secara otomatis” untuk sesi ini.",
   "err.profile.tags": "Maksimal 20 tag, masing-masing maksimal 32 karakter, tanpa koma.",
-  "err.profile.notes": "Catatan maksimal 2000 karakter."
+  "err.profile.notes": "Catatan maksimal 2000 karakter.",
+  "err.fs.special": "Tautan dan file khusus tidak ditransfer",
+  "err.window.notTab": "Jendela ini tidak dapat ditutup dengan cara ini"
 }

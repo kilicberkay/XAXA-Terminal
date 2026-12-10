@@ -227,5 +227,7 @@
   "err.x11.xauthMissing": "不受信任的 X11 转发需要 xauth，而 Windows 上的 X 服务器通常不提供。请在“编辑会话 › 更多选项”中开启“受信任的 X11 转发 (-Y)”，然后重新连接。",
   "err.log.autoOpen": "无法在 {dir} 中创建自动会话日志：{error}。请在“设置 › 终端”中选择其他日志文件夹，或为此会话关闭“自动记录会话”。",
   "err.profile.tags": "最多 20 个标签，每个最多 32 个字符，且不能包含逗号。",
-  "err.profile.notes": "备注最多 2000 个字符。"
+  "err.profile.notes": "备注最多 2000 个字符。",
+  "err.fs.special": "不传输链接和特殊文件",
+  "err.window.notTab": "无法以此方式关闭此窗口"
 }
