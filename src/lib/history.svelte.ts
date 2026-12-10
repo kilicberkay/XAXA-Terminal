@@ -159,6 +159,7 @@ export async function clearHistory(): Promise<void> {
   kept = null;
   if (timer) clearTimeout(timer);
   timer = null;
+  await flushing;
   await api.historyClear();
   await api.trashEmpty();
   history.events = [];

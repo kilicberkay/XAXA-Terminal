@@ -173,7 +173,7 @@
       {:else}
         <Icon name={item.icon} size={14} />
       {/if}
-      <span class="min-w-0 truncate" title={item.label}>{item.label}</span>
+      <span class="min-w-0 flex-1 truncate" title={item.label}>{item.label}</span>
       {#if item.hint}<span class="ms-auto ps-3 truncate text-xs text-muted">{item.hint}</span>{/if}
       {#if item.checked}<Icon name="check" size={12} class="ms-auto shrink-0" />{/if}
       {#if item.children}<Icon name="chevron-right" size={12} class="ms-auto text-muted rtl:-scale-x-100" />{/if}

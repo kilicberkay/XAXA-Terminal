@@ -8,7 +8,7 @@
   "settingsTransfer.overwrite": "Hedefte aynı ad varsa",
   "settingsTransfer.policy.ask": "Sor",
   "settingsTransfer.policy.overwrite": "Üzerine yaz",
-  "settingsTransfer.policy.newer": "Kaynak daha yeniyse üzerine yaz",
+  "settingsTransfer.policy.newer": "Daha yeniyse üzerine yaz",
   "settingsTransfer.policy.resume": "Kaldığı yerden sürdür",
   "settingsTransfer.policy.rename": "Yeni adla kaydet",
   "settingsTransfer.policy.skip": "Atla",

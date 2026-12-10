@@ -534,7 +534,6 @@ describe("SettingsDialog", () => {
     ["confirm before closing", "General"],
     ["download updates", "About & Updates"],
     ["transfer finished", "General"],
-    ["accent", "General"],
     ["export settings", "General"],
   ])("settings without a search label before are found: %j → %s", async (q, cat) => {
     render(SettingsDialog);
@@ -555,21 +554,6 @@ describe("SettingsDialog", () => {
     await fireEvent.change(field, { target: { value: "7" } });
     expect(settings.lineHeight).toBe(2);
     expect(field.value).toBe("2");
-  });
-
-  it("interface size and accent colour", async () => {
-    render(SettingsDialog);
-    const group = screen.getByRole("group", { name: "Interface size" });
-    await fireEvent.click(within(group).getByRole("button", { name: "110%" }));
-    expect(settings.uiScale).toBe(110);
-    expect(within(group).getByRole("button", { name: "110%" }).getAttribute("aria-pressed")).toBe("true");
-    const color = screen.getByLabelText("Accent color") as HTMLInputElement;
-    expect(color.value).toBe("#f74a87");
-    await fireEvent.change(color, { target: { value: "#22c55e" } });
-    expect(settings.accentColor).toBe("#22c55e");
-    await fireEvent.click(btn("Use default"));
-    expect(settings.accentColor).toBe("");
-    expect(screen.queryByRole("button", { name: "Use default" })).toBeNull();
   });
 
   it("exports settings to a JSON file and imports them back", async () => {

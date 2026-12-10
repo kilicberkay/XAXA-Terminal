@@ -13,5 +13,6 @@
   "common.retry": "Try again",
   "common.copyMessage": "Copy message",
   "common.copied": "Copied to clipboard",
-  "common.copyFailed": "Could not copy to the clipboard"
+  "common.copyFailed": "Could not copy to the clipboard",
+  "common.dismissAll": "Dismiss all"
 }

@@ -393,4 +393,45 @@ describe("ServerStats", () => {
     window.dispatchEvent(esc);
     expect(esc.defaultPrevented).toBe(false);
   });
+
+  it("lists listening TCP ports and starts a local -L tunnel on click (handles errors without marking forwarded)", async () => {
+    let fail = false;
+    const m = mockApi({
+      ssh_stats: () =>
+        sample({
+          ports: [
+            { port: 5432, bind: "127.0.0.1", process: "postgres" },
+            { port: 6379, bind: "0.0.0.0", process: null },
+          ],
+        }),
+      forward_start: () => {
+        if (fail) throw "err.forward.inUse";
+        return "fwd-1";
+      },
+    });
+    render(ServerStats, { connId: "c1", active: true });
+    await step();
+    await fireEvent.click(group()!);
+    const pop = screen.getByRole("region", { name: "Server details" });
+    expect(within(pop).getByText(":5432")).toBeTruthy();
+    expect(within(pop).getByText("postgres (127.0.0.1)")).toBeTruthy();
+
+    const btns = within(pop).getAllByRole("button", { name: /-L/ });
+    await fireEvent.click(btns[0]);
+    await step();
+    expect(m.argsOf("forward_start")).toEqual([
+      {
+        connId: "c1",
+        spec: { kind: "local", bindHost: "127.0.0.1", bindPort: 5432, destHost: "127.0.0.1", destPort: 5432 },
+      },
+    ]);
+    // Button is now disabled and shows the forwarded address
+    expect((within(pop).getByRole("button", { name: /127\.0\.0\.1:5432/ }) as HTMLButtonElement).disabled).toBe(true);
+
+    // Failed forward keeps button enabled for retry
+    fail = true;
+    await fireEvent.click(btns[1]);
+    await step();
+    expect((btns[1] as HTMLButtonElement).disabled).toBe(false);
+  });
 });

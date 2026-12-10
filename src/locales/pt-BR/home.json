@@ -23,7 +23,7 @@
   "home.checklistHost": "Adicione um servidor ou importe seu ~/.ssh/config",
   "home.checklistPalette": "Experimente a paleta de comandos",
   "home.checklistPaletteOpen": "Abrir",
-  "home.checklistTheme": "Escolha um tema e uma cor de destaque",
+  "home.checklistTheme": "Escolha um tema",
   "home.checklistThemeOpen": "Configurações de aparência",
   "home.clearRecent": "Limpar",
   "home.clearRecentLabel": "Limpar sessões recentes"

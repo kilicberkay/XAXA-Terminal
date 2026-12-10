@@ -151,10 +151,6 @@
   "settings.shortcutToggleRecording": "Mulai / hentikan rekaman",
   "settings.shortcutToggleBroadcast": "Alihkan multi-eksekusi",
   "settings.shortcutList": "Tampilkan pintasan keyboard",
-  "settings.uiScale": "Ukuran antarmuka",
-  "settings.accentColor": "Warna aksen",
-  "settings.accentColorHelp": "Disesuaikan otomatis bila perlu agar teks dan kontrol tetap terbaca di kedua tema.",
-  "settings.accentReset": "Gunakan bawaan",
   "settings.lineHeightHelp": "{min}–{max} × ukuran fon",
   "settings.backup": "Berkas pengaturan",
   "settings.backupHelp": "Pindahkan pengaturan Anda ke komputer lain sebagai berkas JSON. Profil dan kata sandi tetap di brankas; gunakan ekspor terenkripsi untuk itu.",
@@ -171,5 +167,6 @@
   "settings.programTabTitle": "Izinkan program mengatur judul tab",
   "settings.programTabTitleHelp": "Program seperti htop atau vim dapat mengganti nama tab dan panel (judul OSC). Jika nonaktif, tab tetap memakai nama sesi dan judul program ditampilkan di tooltip.",
   "settings.shortcutAltWarning": "{keys} juga tombol shell (mis. Alt+B / Alt+F berpindah per kata): di terminal pintasan ini mengambilnya dari shell.",
-  "settings.shortcutFmSwitchPane": "Pengelola file: pindah dari panel lokal ke panel remote (Tab di panel remote keluar dari pengelola file)"
+  "settings.shortcutFmSwitchPane": "Pengelola file: pindah dari panel lokal ke panel remote (Tab di panel remote keluar dari pengelola file)",
+  "settings.shortcutResetAll": "Reset semua"
 }

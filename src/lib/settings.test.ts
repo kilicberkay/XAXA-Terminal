@@ -65,8 +65,6 @@ const DEFAULTS = {
   autoLogDir: "",
   autoLogPlain: true,
   autoLogTimestamps: true,
-  uiScale: 100,
-  accentColor: "",
   checklist: { palette: false, theme: false, hidden: false },
 };
 
@@ -140,8 +138,6 @@ describe("loading", () => {
       autoLogDir: "/home/u/audit",
       autoLogPlain: false,
       autoLogTimestamps: false,
-      uiScale: 90,
-      accentColor: "#4a90e2",
       checklist: { palette: true, theme: false, hidden: true },
     };
     expect({ ...(await load(v)).settings }).toEqual(v);
@@ -326,30 +322,6 @@ describe("other windows", () => {
   });
 });
 
-describe("ui scale and accent colour", () => {
-  const root = () => document.documentElement;
-  afterEach(() => root().removeAttribute("style"));
-
-  it("apply at startup and follow changes; invalid values fall back", async () => {
-    const m = await load({ uiScale: 125, accentColor: "#22C55E" });
-    expect(m.settings.uiScale).toBe(125);
-    expect(m.settings.accentColor).toBe("#22c55e");
-    expect(root().style.fontSize).toBe("125%");
-    expect(root().style.getPropertyValue("--color-primary-500")).not.toBe("");
-    m.settings.uiScale = 100;
-    m.settings.accentColor = "";
-    flushSync();
-    expect(root().style.fontSize).toBe("");
-    expect(root().style.getPropertyValue("--color-primary-500")).toBe("");
-    expect(root().style.getPropertyValue("--primary-rgb")).toBe("");
-
-    const bad = await load({ uiScale: 300, accentColor: "red;}", checklist: "x" });
-    expect(bad.settings.uiScale).toBe(100);
-    expect(bad.settings.accentColor).toBe("");
-    expect(bad.settings.checklist).toEqual(DEFAULTS.checklist);
-  });
-});
-
 describe("export, import and reset", () => {
   it("an export imports back; missing values keep the current setting, invalid ones get the default", async () => {
     const m = await load({ fontSize: 20, theme: "dark" });
@@ -419,7 +391,7 @@ describe("export, import and reset", () => {
   });
 
   it("reset restores every default", async () => {
-    const m = await load({ fontSize: 20, theme: "dark", shortcuts: { newTab: "Ctrl+Shift+N" }, uiScale: 90 });
+    const m = await load({ fontSize: 20, theme: "dark", shortcuts: { newTab: "Ctrl+Shift+N" } });
     m.resetSettings();
     expect({ ...m.settings }).toEqual(DEFAULTS);
   });

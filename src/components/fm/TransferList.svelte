@@ -89,14 +89,40 @@
   });
 
   let collapsed = $state(false);
+  let listHeight = $state(180);
+  const clampHeight = (h: number) => Math.round(Math.max(110, Math.min(Math.max(220, window.innerHeight * 0.5), h)));
+  function startResize(e: PointerEvent): void {
+    const el = e.currentTarget as HTMLElement;
+    const startY = e.clientY;
+    const startH = listHeight;
+    el.setPointerCapture?.(e.pointerId);
+    const move = (ev: PointerEvent) => (listHeight = clampHeight(startH + (startY - ev.clientY)));
+    const stop = () => {
+      el.removeEventListener("pointermove", move);
+      el.removeEventListener("pointerup", stop);
+      el.removeEventListener("pointercancel", stop);
+      el.removeEventListener("lostpointercapture", stop);
+    };
+    el.addEventListener("pointermove", move);
+    el.addEventListener("pointerup", stop);
+    el.addEventListener("pointercancel", stop);
+    el.addEventListener("lostpointercapture", stop);
+  }
+
   let logOpen = $state(false);
-  const log = $derived(transferLog.filter((x) => x.connId === connId));
+  const log = $derived(transferLog.filter((x) => x.connId === connId || x.dstConnId === connId));
   let detailsOpen = $state(false);
   let detailsId = $state("");
   const details = $derived(transfers.find((x) => x.id === detailsId));
 
   const expanded = new SvelteSet<string>();
   const selected = new SvelteSet<string>();
+  $effect(() => {
+    if (detailsOpen && !details) detailsOpen = false;
+    const ids = new Set(list.map((x) => x.id));
+    for (const id of [...expanded]) if (!ids.has(id)) expanded.delete(id);
+    for (const id of [...selected]) if (!ids.has(id)) selected.delete(id);
+  });
   let cursorId = $state<string | null>(null);
   let anchorId: string | null = null;
   /** Roving tabindex: the row (and its buttons) in the Tab order */
@@ -204,9 +230,11 @@
       .join(" · ");
   }
 
-  /** Transferred files of a partial job; unknown (null) when the failed entries (folders, unreadable ones too)
-   * outnumber the reported file count */
-  const okCount = (x: Stats, failed: number) => (x.files !== undefined && x.files >= failed ? x.files - failed : null);
+  /** Transferred files of a partial job; unknown (null) when failed + retried entries outnumber the reported file count */
+  const okCount = (x: Stats & { retried?: number }, failed: number) => {
+    const rem = failed + (x.retried ?? 0);
+    return x.files !== undefined && x.files >= rem ? x.files - rem : null;
+  };
 
   /** Real number of failed entries of a partial job: the backend's count, its item list is bounded */
   function failedCount(raw: string): number {
@@ -248,8 +276,12 @@
     if (x.status === "queued") return t("fmTransfers.queuedAt", { n: queuePos(x) });
     if (x.status === "running" && !x.total && x.files !== undefined) return t("fm.scanning", { count: x.files });
     if (x.status === "done") {
+      const base =
+        x.retried && x.files !== undefined
+          ? `${fmtNumber(okCount(x, 0) ?? x.files)}/${fmtNumber(x.files)} · ${t("fmTransfers.retried", { count: fmtNumber(x.retried) })}`
+          : statusText(x);
       const skipped = x.skippedByPolicy ? `⤼ ${t("fmTransfers.skipped", { count: fmtNumber(x.skippedByPolicy) })}` : "";
-      return [statusText(x), summary(x), skipped].filter(Boolean).join(" · ");
+      return [base, summary(x), skipped].filter(Boolean).join(" · ");
     }
     if (x.status === "paused" && isAutoPaused(x.id)) return t("fmTransfers.waitingReconnect");
     if (x.status !== "running" || !x.total) return statusText(x);
@@ -496,7 +528,30 @@
 <div class="sr-only" aria-live="polite">{announcement}</div>
 
 {#if list.length || log.length}
-  <section class="@container shrink-0 border-t border-line bg-surface text-xs" aria-label={t("fmTransfers.title")}>
+  <section class="@container relative shrink-0 border-t border-line bg-surface text-xs" aria-label={t("fmTransfers.title")}>
+    {#if !collapsed && list.length}
+      <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
+      <div
+        class="h-1.5 w-full cursor-row-resize transition-colors hover:bg-primary-500/35 focus-visible:bg-primary-500/50 focus-visible:outline-none"
+        role="separator"
+        aria-orientation="horizontal"
+        aria-label={t("fmTransfers.resize")}
+        aria-valuenow={listHeight}
+        aria-valuemin={110}
+        aria-valuemax={500}
+        tabindex="0"
+        onpointerdown={startResize}
+        onkeydown={(e) => {
+          if (e.key === "ArrowUp") {
+            e.preventDefault();
+            listHeight = clampHeight(listHeight + 24);
+          } else if (e.key === "ArrowDown") {
+            e.preventDefault();
+            listHeight = clampHeight(listHeight - 24);
+          }
+        }}
+      ></div>
+    {/if}
     <div class="flex min-h-8 flex-wrap items-center gap-1 ps-1 pe-1.5 py-0.5">
       <button
         type="button"
@@ -560,6 +615,17 @@
             <Icon name="play" size={14} />
           </button>
         {/if}
+        {#if log.length}
+          <button
+            type="button"
+            class="btn-icon size-6"
+            aria-label={t("fmTransfers.log")}
+            title={t("fmTransfers.log")}
+            onclick={() => (logOpen = true)}
+          >
+            <Icon name="clock" size={14} />
+          </button>
+        {/if}
         <button
           type="button"
           class="btn-icon size-6"
@@ -610,7 +676,14 @@
           {/if}
         </div>
       {/if}
-      <div bind:this={grid} id="{uid}-list" role="list" aria-label={t("fmTransfers.listLabel")} class="max-h-[min(9rem,22vh)] overflow-auto border-t border-hairline">
+      <div
+        bind:this={grid}
+        id="{uid}-list"
+        role="list"
+        aria-label={t("fmTransfers.listLabel")}
+        class="overflow-auto border-t border-hairline"
+        style:max-height="{listHeight}px"
+      >
         {#each view as x, i (x.id)}
           {@const pct = x.total ? Math.min(100, Math.round((x.done / x.total) * 100)) : x.status === "done" ? 100 : 0}
           {@const st = stateOf(x)}
@@ -922,7 +995,11 @@
         {#each logView as entry (entry)}
           <li class="py-2">
             <p class="flex flex-wrap items-center gap-x-2">
-              <Icon name={entry.direction === "upload" ? "upload" : "download"} size={14} />
+              {#if entry.direction === "remote"}
+                <span class="text-muted" title={t("fmTransfers.remoteCopy")} aria-hidden="true">⇄</span>
+              {:else}
+                <Icon name={entry.direction === "upload" ? "upload" : "download"} size={14} />
+              {/if}
               <strong class="break-all" dir="auto">{entry.name}</strong>
               <span>{[statusText(entry), entry.status === "done" ? summary(entry) : ""].filter(Boolean).join(" · ")}</span>
               <time datetime={new Date(entry.at).toISOString()}>{when(entry.at)}</time>
@@ -1020,6 +1097,9 @@
           {/if}
           {#if failed}
             <span class="inline-flex items-center gap-1"><Icon name="alert" size={12} class="text-warning" />{t("fmTransfers.failedCount", { count: fmtNumber(failed) })}</span>
+          {/if}
+          {#if x.retried}
+            <span class="inline-flex items-center gap-1"><Icon name="refresh" size={12} class="text-muted" />{t("fmTransfers.retried", { count: fmtNumber(x.retried) })}</span>
           {/if}
           {#if x.skippedByPolicy}
             <span><span aria-hidden="true">⤼</span> {t("fmTransfers.skipped", { count: fmtNumber(x.skippedByPolicy) })}</span>

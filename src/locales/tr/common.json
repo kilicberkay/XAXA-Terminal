@@ -13,5 +13,6 @@
   "common.retry": "Tekrar dene",
   "common.copyMessage": "Mesajı kopyala",
   "common.copied": "Panoya kopyalandı",
-  "common.copyFailed": "Panoya kopyalanamadı"
+  "common.copyFailed": "Panoya kopyalanamadı",
+  "common.dismissAll": "Tümünü kapat"
 }

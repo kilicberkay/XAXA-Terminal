@@ -24,5 +24,7 @@
   "snippets.deleted": "Snippet „{name}“ gelöscht",
   "snippets.undo": "Rückgängig",
   "snippets.runFocused": "Nur im fokussierten Bereich ausführen",
-  "snippets.runFocusedFor": "Snippet {name} nur im fokussierten Bereich ausführen"
+  "snippets.runFocusedFor": "Snippet {name} nur im fokussierten Bereich ausführen",
+  "snippets.varsHint": "Variablen: {{name}} fragt vor dem Ausführen; {{date}} und {{clipboard}} werden automatisch ausgefüllt.",
+  "snippets.copy": "Befehl kopieren"
 }

@@ -88,10 +88,14 @@ function waitFor(key: string): Promise<void> {
   });
 }
 
+const movingTabs = new Map<string, Tab>();
+
 /** Moves the tab with its live sessions into another window; a new one opens when `to` is missing */
 export async function moveTabToWindow(tab: Tab, to?: string): Promise<void> {
+  if (movingTabs.get(tab.id) === tab) return;
   const blocker = moveBlocker(tab);
   if (blocker) return toast(tr(blocker), "error");
+  movingTabs.set(tab.id, tab);
   try {
     let target = to;
     if (!target) {
@@ -138,6 +142,8 @@ export async function moveTabToWindow(tab: Tab, to?: string): Promise<void> {
     if (target === MAIN_WINDOW) api.appShow().catch(() => {});
   } catch (e) {
     toast(tr("tabs.moveFailed", { error: errorText(e) }), "error");
+  } finally {
+    if (movingTabs.get(tab.id) === tab) movingTabs.delete(tab.id);
   }
 }
 

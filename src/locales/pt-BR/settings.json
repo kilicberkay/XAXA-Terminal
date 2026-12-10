@@ -151,10 +151,6 @@
   "settings.shortcutToggleRecording": "Iniciar / parar gravação",
   "settings.shortcutToggleBroadcast": "Alternar multiexecução",
   "settings.shortcutList": "Mostrar atalhos de teclado",
-  "settings.uiScale": "Tamanho da interface",
-  "settings.accentColor": "Cor de destaque",
-  "settings.accentColorHelp": "Ajustada automaticamente quando necessário para que textos e controles continuem legíveis nos dois temas.",
-  "settings.accentReset": "Usar padrão",
   "settings.lineHeightHelp": "{min}–{max} × o tamanho da fonte",
   "settings.backup": "Arquivo de configurações",
   "settings.backupHelp": "Leve suas configurações para outro computador como arquivo JSON. Perfis e senhas ficam no cofre; para eles use a exportação criptografada.",
@@ -171,5 +167,6 @@
   "settings.programTabTitle": "Permitir que programas definam o título da aba",
   "settings.programTabTitleHelp": "Programas como htop ou vim podem renomear a aba e o painel (título OSC). Desativado, a aba mantém o nome da sessão e o título do programa aparece na dica.",
   "settings.shortcutAltWarning": "{keys} também é uma tecla do shell (ex.: Alt+B / Alt+F movem por palavra): no terminal este atalho a toma do shell.",
-  "settings.shortcutFmSwitchPane": "Gerenciador de arquivos: passar do painel local para o remoto (Tab no painel remoto sai do gerenciador)"
+  "settings.shortcutFmSwitchPane": "Gerenciador de arquivos: passar do painel local para o remoto (Tab no painel remoto sai do gerenciador)",
+  "settings.shortcutResetAll": "Redefinir tudo"
 }

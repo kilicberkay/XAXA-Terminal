@@ -52,5 +52,6 @@
   "forwards.stopped": "Tunnel yang dihentikan",
   "forwards.restart": "Mulai ulang",
   "forwards.restartLabel": "Mulai ulang tunnel {addr}",
-  "forwards.dismissLabel": "Hapus {addr} dari daftar"
+  "forwards.dismissLabel": "Hapus {addr} dari daftar",
+  "forwards.edit": "Muat ke formulir"
 }

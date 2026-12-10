@@ -238,6 +238,7 @@ pub async fn serial_open<R: Runtime>(
     baud: u32,
     settings: SerialSettings,
     on_data: Channel<InvokeResponseBody>,
+    log: Option<crate::session_log::AutoLog>,
 ) -> CmdResult<String> {
     let (port_name, config) = validate_open_args(&port, baud, settings)?;
     let port_name = port_name.to_string();
@@ -248,6 +249,7 @@ pub async fn serial_open<R: Runtime>(
             .await
             .map_err(|e| crate::err!("err.serial.open", error = e))?
             .map_err(|e| crate::err!("err.serial.open", error = e))?;
+    let log = crate::session_log::open_auto(&app, log).await?;
 
     let (write_tx, write_rx) = std::sync::mpsc::sync_channel::<Vec<u8>>(1024);
     let closed = Arc::new(AtomicBool::new(false));
@@ -260,6 +262,9 @@ pub async fn serial_open<R: Runtime>(
         closed: closed.clone(),
     });
     terms.insert(id.clone(), handle.clone());
+    if let Some(log) = log {
+        log.start(id.clone());
+    }
     let out = terms.output(&id, on_data);
 
     let term_id = id.clone();

@@ -52,5 +52,6 @@
   "forwards.stopped": "Durdurulan tüneller",
   "forwards.restart": "Yeniden başlat",
   "forwards.restartLabel": "{addr} tünelini yeniden başlat",
-  "forwards.dismissLabel": "{addr} adresini listeden kaldır"
+  "forwards.dismissLabel": "{addr} adresini listeden kaldır",
+  "forwards.edit": "Forma yükle"
 }

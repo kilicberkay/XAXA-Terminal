@@ -83,5 +83,7 @@
   "fmTransfers.retryFailedItems": "Повторить неудачные элементы",
   "fmTransfers.moreActions": "Другие действия с передачами",
   "fmTransfers.selected": "Выбрано",
-  "fmTransfers.waitingReconnect": "Ожидание переподключения"
+  "fmTransfers.waitingReconnect": "Ожидание переподключения",
+  "fmTransfers.retried": "повторено: {count}",
+  "fmTransfers.resize": "Изменить размер списка передач"
 }

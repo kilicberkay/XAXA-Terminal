@@ -10,7 +10,7 @@
   "session.profileMissing": "Bu bölmenin oturumu silinmiş",
   "session.splitNeedsConnection": "Bölmek için bağlantı açık olmalı",
   "session.unsafeFolder": "Bu klasör adı terminale gönderilemez",
-  "session.openTerminalFirst": "Önce bir terminal açın",
+  "session.openTerminalFirst": "Önce bir terminal aç",
   "session.connectionLost": "{label}: bağlantı koptu",
   "session.connectionLostReason": "{label}: bağlantı koptu ({reason})",
   "session.terminalNotOpen": "Terminal açık değil",

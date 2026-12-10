@@ -39,7 +39,7 @@
 {#if unlocked && settings.checkUpdates === null && !updates.managed}
   <!-- Existing users are asked once; no request is sent until they answer -->
   <div
-    class="toast fixed start-4 bottom-10 z-50 w-80 max-w-[calc(100vw-2rem)] text-xs"
+    class="toast fixed end-4 bottom-10 z-50 w-80 max-w-[calc(100vw-2rem)] text-xs"
     role="region"
     aria-labelledby="upd-consent-title"
   >
@@ -106,7 +106,7 @@
           disabled={updates.phase === "downloading"}
           onclick={downloadAndInstall}
         >
-          <Icon name="download" size={14} />{t("update.install")}
+          <Icon name="download" size={14} />{t(updates.phase === "ready" ? "update.apply" : "update.install")}
         </button>
       {/if}
     {/snippet}

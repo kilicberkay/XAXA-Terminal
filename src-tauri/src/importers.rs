@@ -232,6 +232,7 @@ fn protocol_key(p: Protocol) -> u8 {
         Protocol::Ftps => 2,
         Protocol::Ftpes => 3,
         Protocol::Telnet => 4,
+        Protocol::Serial => 5,
     }
 }
 

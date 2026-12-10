@@ -1,8 +1,6 @@
-import { tick, untrack } from "svelte";
-import { ACCENT_VARS, accentVars, validAccent } from "./accent";
+import { untrack } from "svelte";
 import { cleanRules, defaultRules, type HighlightRule } from "./keywordHighlight";
 import { isLocale, type Language } from "./locales";
-import { reveal } from "./theme-reveal";
 
 export type Theme = "light" | "dark" | "system";
 export type CursorStyle = "block" | "bar" | "underline";
@@ -298,15 +296,9 @@ export interface Settings {
   autoLogPlain: boolean;
   /** Automatic plain logs: [YYYY-MM-DD HH:MM:SS] before each line */
   autoLogTimestamps: boolean;
-  /** Interface size in percent (root font size) */
-  uiScale: number;
-  /** Custom accent colour (#rrggbb); empty = brand pink */
-  accentColor: string;
   /** First-run checklist on Home: steps the user did and whether it was dismissed */
   checklist: { palette: boolean; theme: boolean; hidden: boolean };
 }
-
-export const UI_SCALES = [90, 100, 110, 125];
 
 export const AUTO_LOCK_OPTIONS = [0, 5, 15, 30, 60];
 
@@ -357,8 +349,6 @@ const DEFAULTS: Settings = {
   autoLogDir: "",
   autoLogPlain: true,
   autoLogTimestamps: true,
-  uiScale: 100,
-  accentColor: "",
   checklist: { palette: false, theme: false, hidden: false },
 };
 
@@ -442,8 +432,6 @@ function parseSettings(raw: Partial<Settings>): Settings {
     autoLogDir: typeof raw.autoLogDir === "string" ? raw.autoLogDir.slice(0, 1024) : "",
     autoLogPlain: typeof raw.autoLogPlain === "boolean" ? raw.autoLogPlain : DEFAULTS.autoLogPlain,
     autoLogTimestamps: typeof raw.autoLogTimestamps === "boolean" ? raw.autoLogTimestamps : DEFAULTS.autoLogTimestamps,
-    uiScale: UI_SCALES.includes(raw.uiScale as number) ? (raw.uiScale as number) : DEFAULTS.uiScale,
-    accentColor: validAccent(raw.accentColor) ? raw.accentColor.toLowerCase() : "",
     checklist: {
       palette: checklist.palette === true,
       theme: checklist.theme === true,
@@ -514,23 +502,36 @@ export const ui = $state({ dark: false });
 
 const media = matchMedia("(prefers-color-scheme: dark)");
 
-/** Button the wave starts from on the next theme change */
-let revealOrigin: Element | null = null;
+let themeTimer: ReturnType<typeof setTimeout> | undefined;
 
-function applyTheme(): void {
+function applyTheme(animate = false): void {
   const dark = settings.theme === "system" ? media.matches : settings.theme === "dark";
-  const origin = revealOrigin;
-  revealOrigin = null;
   if (dark === ui.dark && document.documentElement.classList.contains("dark") === dark) return;
-  reveal(async () => {
+  const commit = () => {
     ui.dark = dark;
     document.documentElement.classList.toggle("dark", dark);
-    // Update icons etc. before the new view is captured
-    await tick();
-  }, origin);
+  };
+  if (!animate || matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    commit();
+    return;
+  }
+  const doc = document as Document & { startViewTransition?: (cb: () => void) => unknown };
+  if (typeof doc.startViewTransition === "function") {
+    try {
+      doc.startViewTransition(commit);
+      return;
+    } catch {
+      // Fallback to CSS property transition if View Transitions fail
+    }
+  }
+  const root = document.documentElement;
+  root.classList.add("theme-transition");
+  commit();
+  clearTimeout(themeTimer);
+  themeTimer = setTimeout(() => root.classList.remove("theme-transition"), 240);
 }
 
-media.addEventListener("change", applyTheme);
+media.addEventListener("change", () => applyTheme(true));
 
 // Another window (moved tabs) changed the settings: theme, language and the rest follow. The value written back is the
 // same parsed record, so the windows settle instead of echoing each other.
@@ -550,32 +551,18 @@ $effect.root(() => {
   });
   $effect(() => {
     void settings.theme;
-    untrack(() => applyTheme());
+    untrack(() => applyTheme(true));
   });
-  $effect(applyLook);
 });
 
 applyTheme();
-applyLook();
 
-/** UI scale (rem-based layout follows the root font size) and accent colour, applied before the first render */
-function applyLook(): void {
-  const root = document.documentElement;
-  root.style.fontSize = settings.uiScale === 100 ? "" : `${settings.uiScale}%`;
-  const vars = accentVars(settings.accentColor);
-  for (const name of ACCENT_VARS) root.style.removeProperty(name);
-  for (const [name, value] of Object.entries(vars)) root.style.setProperty(name, value);
-}
-
-/** origin: the clicked button; the new theme spreads from there as a wave */
-export function setTheme(theme: Theme, origin?: Element | null): void {
-  // The effect won't run if the theme doesn't change: clear the origin so the DOM element isn't kept in memory
-  revealOrigin = theme === settings.theme ? null : (origin ?? null);
+export function setTheme(theme: Theme, _origin?: Element | null): void {
   settings.theme = theme;
 }
 
-export function toggleTheme(origin?: Element | null): void {
-  setTheme(ui.dark ? "light" : "dark", origin);
+export function toggleTheme(_origin?: Element | null): void {
+  setTheme(ui.dark ? "light" : "dark");
 }
 
 /** A regex rule timed out in the worker: it stays off (and Settings says so) until its pattern changes */

@@ -37,5 +37,7 @@
   "transfers.kind.partial.title": "فشلت بعض العناصر",
   "transfers.kind.partial.hint": "نُقل الباقي؛ أعد محاولة العناصر الفاشلة فقط.",
   "transfers.kind.unknown.title": "فشل النقل",
-  "transfers.kind.unknown.hint": "انسخ التفاصيل وشاركها إذا استمرت المشكلة."
+  "transfers.kind.unknown.hint": "انسخ التفاصيل وشاركها إذا استمرت المشكلة.",
+  "transfers.kind.specialEntry.title": "تم تخطي الروابط والملفات الخاصة",
+  "transfers.kind.specialEntry.hint": "لا يمكن نقل الروابط الرمزية والمآخذ والملفات الخاصة مباشرة."
 }

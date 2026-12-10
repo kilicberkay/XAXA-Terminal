@@ -81,5 +81,7 @@
   "fmTransfers.retryFailedItems": "Fehlgeschlagene Elemente wiederholen",
   "fmTransfers.moreActions": "Weitere Übertragungsaktionen",
   "fmTransfers.selected": "Ausgewählt",
-  "fmTransfers.waitingReconnect": "Wartet auf erneute Verbindung"
+  "fmTransfers.waitingReconnect": "Wartet auf erneute Verbindung",
+  "fmTransfers.retried": "{count} erneut versucht",
+  "fmTransfers.resize": "Größe der Übertragungsliste ändern"
 }

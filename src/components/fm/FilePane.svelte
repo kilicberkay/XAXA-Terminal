@@ -459,6 +459,49 @@
     return selection;
   }
 
+  $effect(() => {
+    const q = filter.trim().toLowerCase();
+    if (!q || !view.length) return;
+    const hit = view.findIndex((en) => en.name.toLowerCase().startsWith(q));
+    const idx = hit >= 0 ? hit : 0;
+    untrack(() => {
+      if (cursor !== idx) {
+        cursor = idx;
+        scrollTo(idx);
+      }
+    });
+  });
+
+  async function onFilterKeydown(e: KeyboardEvent) {
+    if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      if (filter) filter = "";
+      else table?.focus();
+    } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      if (!view.length) return;
+      e.preventDefault();
+      const base = cursor >= 0 && cursor < view.length ? cursor : 0;
+      const next = Math.max(0, Math.min(view.length - 1, base + (e.key === "ArrowDown" ? 1 : -1)));
+      selectOnly(next);
+    } else if (e.key === "Enter" && view.length) {
+      e.preventDefault();
+      const target = view[cursor >= 0 && cursor < view.length ? cursor : 0];
+      if (!target) return;
+      if (target.kind === "dir" || target.kind === "symlink") {
+        const ok = await navigate(target.path, { quiet: target.kind === "symlink" });
+        if (ok && !destroyed) filterInputEl?.focus();
+        else if (target.kind === "symlink" && !destroyed) await openEntry(target);
+      } else {
+        void openEntry(target);
+      }
+    } else if (e.key === "Backspace" && !filter && up !== null) {
+      e.preventDefault();
+      const ok = await navigate(up);
+      if (ok && !destroyed) filterInputEl?.focus();
+    }
+  }
+
   export function focusFilter() {
     filterInputEl?.focus();
     filterInputEl?.select();
@@ -551,6 +594,7 @@
   // --- Quick look (Space): read-only text, or the image preview ---
   const QUICK_MAX = 512 * 1024;
   let quick = $state<{ name: string; path: string; text: string | null; error: string | null } | null>(null);
+  let quickSeq = 0;
 
   async function quickLook(e: FileEntry) {
     if (e.kind === "dir") return;
@@ -560,16 +604,17 @@
       quick = { name: e.name, path: e.path, text: null, error: tooLarge() };
       return;
     }
+    const seq = ++quickSeq;
     quick = { name: e.name, path: e.path, text: null, error: null };
     try {
       // Binary files are rejected by the backend (err.sftp.notText). A link's size is its target's: the backend
       // stats the target (reads stop at 5 MiB) and the cap is checked on what came back.
       const text = await (isFtp ? api.ftpReadText(connId, e.path) : remote ? api.sftpReadText(connId, e.path) : api.fsReadText(e.path));
-      if (quick?.path !== e.path) return;
+      if (destroyed || seq !== quickSeq || quick?.path !== e.path) return;
       if (new TextEncoder().encode(text).length > QUICK_MAX) quick.error = tooLarge();
       else quick.text = text;
     } catch (err) {
-      if (quick?.path === e.path) quick.error = errorText(err);
+      if (!destroyed && seq === quickSeq && quick?.path === e.path) quick.error = errorText(err);
     }
   }
 
@@ -578,22 +623,26 @@
   let findQuery = $state("");
   let findBusy = $state(false);
   let findResults = $state<FileEntry[] | null>(null);
+  let findSeq = 0;
 
   async function runFind(ev: SubmitEvent) {
     ev.preventDefault();
     const q = findQuery.trim();
     if (!q || findBusy) return;
+    const seq = ++findSeq;
     findBusy = true;
     try {
       const paths = await api.sshRemoteFind(connId, path, q);
+      if (destroyed || seq !== findSeq) return;
       // Size and type for the results; without them the paths are still listed
       const stats = paths.length ? await api.sftpStat(connId, paths).catch(() => [] as FileEntry[]) : [];
+      if (destroyed || seq !== findSeq) return;
       const byPath = new Map(stats.map((en) => [en.path, en]));
       findResults = paths.map((p) => byPath.get(p) ?? { name: p.split("/").pop() || p, path: p, kind: "other", size: 0, mtime: null, perms: null });
     } catch (err) {
-      toast(errorText(err), "error");
+      if (!destroyed && seq === findSeq) toast(errorText(err), "error");
     } finally {
-      findBusy = false;
+      if (seq === findSeq) findBusy = false;
     }
   }
 
@@ -1181,7 +1230,8 @@
       if (destroyed) return;
       const to = joinPath(dir, name);
       try {
-        if (replace) await removeOne(replace);
+        // sftpRemoteCopy writes atomically over an existing file; only pre-remove when replacing a directory/mismatch or local copy
+        if (replace && !(remote && replace.kind === "file" && it.kind === "file")) await removeOne(replace);
         if (remote) {
           // A server-side copy goes through the transfer queue (progress and cancel live there)
           enqueue({ connId, dstConnId: connId, direction: "remote", from: it.path, to, name }, () => {
@@ -1704,7 +1754,7 @@
       </button>
       {#if !remote}
         <button type="button" class="btn-icon" aria-label={t("dnd.moveTo")} title={t("dnd.moveTo")} disabled={!selection.length} onclick={() => openMove(selection)}>
-          <Icon name="arrow-right" class="rtl:-scale-x-100" />
+          <Icon name="folder" />
         </button>
       {/if}
       {#if onupload}
@@ -1743,13 +1793,7 @@
         title={t("fm.filterGlobHint")}
         aria-label={t("fm.filterLabel")}
         bind:value={filter}
-        onkeydown={(e) => {
-          if (e.key === "Escape" && filter) {
-            e.preventDefault();
-            e.stopPropagation();
-            filter = "";
-          }
-        }}
+        onkeydown={(e) => void onFilterKeydown(e)}
       />
       {#if filter}
         <button

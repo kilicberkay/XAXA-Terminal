@@ -58,5 +58,6 @@
   "fmEditor.conflict": "Diese Datei wurde auf dem Server geändert. Neu laden oder überschreiben?",
   "fmEditor.reload": "Neu laden",
   "fmEditor.overwrite": "Überschreiben",
-  "fmEditor.keptUnsaved": "Verbindung beim Bearbeiten von {path} verloren. Ihre ungespeicherten Änderungen bleiben erhalten; der Editor öffnet sich nach dem erneuten Verbinden wieder."
+  "fmEditor.keptUnsaved": "Verbindung beim Bearbeiten von {path} verloren. Ihre ungespeicherten Änderungen bleiben erhalten; der Editor öffnet sich nach dem erneuten Verbinden wieder.",
+  "fmEditor.reviewTooLarge": "Diese Datei ist zu groß für einen Inline-Vergleich. Sie können die geänderte Datei trotzdem hochladen oder lokale Änderungen verwerfen."
 }

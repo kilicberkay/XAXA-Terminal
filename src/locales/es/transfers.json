@@ -37,5 +37,7 @@
   "transfers.kind.partial.title": "Algunos elementos fallaron",
   "transfers.kind.partial.hint": "El resto se transfirió; reintenta solo los elementos fallidos.",
   "transfers.kind.unknown.title": "Transferencia fallida",
-  "transfers.kind.unknown.hint": "Copia los detalles y compártelos si el problema continúa."
+  "transfers.kind.unknown.hint": "Copia los detalles y compártelos si el problema continúa.",
+  "transfers.kind.specialEntry.title": "Enlaces y archivos especiales omitidos",
+  "transfers.kind.specialEntry.hint": "Los enlaces simbólicos, sockets y archivos especiales no se pueden transferir directamente."
 }

@@ -139,5 +139,6 @@
   "sidebar.tagsEdit": "Añadir o quitar etiquetas…",
   "sidebar.tagsAdd": "Añadir etiquetas",
   "sidebar.tagsRemove": "Quitar etiquetas",
-  "sidebar.actions": "Acciones…"
+  "sidebar.actions": "Acciones…",
+  "sidebar.searchHint": "Filtrar por nombre, usuario, host, grupo o etiqueta"
 }

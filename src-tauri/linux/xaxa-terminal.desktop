@@ -1,8 +1,9 @@
 [Desktop Entry]
 Type=Application
 Name=XAXA Terminal
-Exec=xaxa-terminal
+Exec=xaxa-terminal %u
 Icon=xaxa-terminal
 StartupWMClass=xaxa-terminal
 Categories=Development;Network;TerminalEmulator;
+MimeType=x-scheme-handler/ssh;x-scheme-handler/sftp;x-scheme-handler/telnet;
 NoDisplay=true

@@ -24,5 +24,7 @@
   "snippets.deleted": "Snippet “{name}” deleted",
   "snippets.undo": "Undo",
   "snippets.runFocused": "Run in focused pane only",
-  "snippets.runFocusedFor": "Run snippet {name} in focused pane only"
+  "snippets.runFocusedFor": "Run snippet {name} in focused pane only",
+  "snippets.varsHint": "Variables: {{name}} prompts before running; {{date}} and {{clipboard}} fill automatically.",
+  "snippets.copy": "Copy command"
 }

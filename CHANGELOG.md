@@ -2,6 +2,16 @@
 
 All notable changes to XAXA Terminal are documented in this file.
 
+## [0.9.13]
+
+Command line and link launcher, workspaces, serial, SCP and expect support, and portable and package-manager builds.
+
+- **Launcher**: open hosts and sessions from the command line or a URI link.
+- **Workspaces**: save and reopen a set of tabs.
+- **Serial, SCP and expect**: serial ports, SCP transfers and expect-style scripted sessions.
+- **Packaging**: a Windows portable zip (data stays next to the executable), and Homebrew, Scoop and Winget manifests. Windows installers are signed when signing is configured.
+- **UX guardrails**: additional confirmations and safeguards on destructive or risky actions.
+
 ## [0.9.12]
 
 UX release: bulk actions, tags and notes for hosts, a footer drawer (snippets, history, transfers, connections, What's new), an encrypted local history with Restore, terminal tabs that move to their own window, and many file manager, keyboard and accessibility improvements. Existing profiles and vaults load unchanged.

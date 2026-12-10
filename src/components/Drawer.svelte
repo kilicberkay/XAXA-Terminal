@@ -91,15 +91,24 @@
   }
 </script>
 
-<svelte:window onresize={measure} />
+<svelte:window
+  onresize={() => {
+    width = clamp(width);
+    measure();
+  }}
+/>
+
+{#if overlay}
+  <div class="absolute inset-0 z-20 bg-black/20 dark:bg-black/40" aria-hidden="true" onclick={onclose}></div>
+{/if}
 
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 <aside
   bind:this={aside}
   id="app-drawer"
-  class="flex min-h-0 shrink-0 flex-col border-s border-line bg-surface {overlay
-    ? 'absolute inset-y-0 end-0 z-30 max-w-full shadow-xl'
-    : 'relative'}"
+  class="flex min-h-0 shrink-0 flex-col border-s border-line {overlay
+    ? 'absolute inset-y-0 end-0 z-30 max-w-full bg-raised shadow-[var(--shadow-pop)]'
+    : 'relative bg-surface'}"
   style:width="{width}px"
   data-overlay={overlay || undefined}
   aria-labelledby="{uid}-title"
@@ -129,14 +138,14 @@
       }
     }}
   ></div>
-  <header class="flex h-9 shrink-0 items-center gap-1 border-b border-line ps-3 pe-1">
+  <header class="flex h-9 shrink-0 items-center gap-1 border-b border-line ps-3 pe-2">
     <h2 id="{uid}-title" class="min-w-0 flex-1 truncate text-sm font-medium text-fg-strong">{title}</h2>
     {@render actions?.()}
     <button type="button" class="btn-icon size-7" aria-label={t("drawer.close")} title={t("drawer.close")} onclick={onclose}>
       <Icon name="x" size={14} />
     </button>
   </header>
-  <div bind:this={body} class="min-h-0 flex-1 overflow-y-auto">
+  <div bind:this={body} class="flex min-h-0 flex-1 flex-col overflow-y-auto">
     {@render children()}
   </div>
 </aside>

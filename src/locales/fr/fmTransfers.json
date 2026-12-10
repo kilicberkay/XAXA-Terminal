@@ -84,5 +84,7 @@
   "fmTransfers.retryFailedItems": "Réessayer les éléments en échec",
   "fmTransfers.moreActions": "Autres actions de transfert",
   "fmTransfers.selected": "Sélectionné",
-  "fmTransfers.waitingReconnect": "En attente de reconnexion"
+  "fmTransfers.waitingReconnect": "En attente de reconnexion",
+  "fmTransfers.retried": "{count} réessayés",
+  "fmTransfers.resize": "Redimensionner la liste des transferts"
 }

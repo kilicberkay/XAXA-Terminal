@@ -1,0 +1,33 @@
+{
+  "version": "@PKGVER@",
+  "description": "Local-only SSH, SFTP, FTP/FTPS, Telnet, serial and local terminal client. No account. No cloud. No telemetry.",
+  "homepage": "https://github.com/kilicberkay/XAXA-Terminal",
+  "license": "MIT",
+  "architecture": {
+    "64bit": {
+      "url": "https://github.com/kilicberkay/XAXA-Terminal/releases/download/v@PKGVER@/@ZIP_ASSET@",
+      "hash": "@ZIP_SHA256@"
+    }
+  },
+  "bin": "xaxa-terminal.exe",
+  "shortcuts": [
+    [
+      "xaxa-terminal.exe",
+      "XAXA Terminal"
+    ]
+  ],
+  "persist": "data",
+  "checkver": {
+    "github": "https://github.com/kilicberkay/XAXA-Terminal"
+  },
+  "autoupdate": {
+    "architecture": {
+      "64bit": {
+        "url": "https://github.com/kilicberkay/XAXA-Terminal/releases/download/v$version/XAXA.Terminal_$version_x64-portable.zip"
+      }
+    },
+    "hash": {
+      "url": "$baseurl/SHA256SUMS.txt"
+    }
+  }
+}

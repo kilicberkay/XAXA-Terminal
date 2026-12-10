@@ -29,8 +29,7 @@
   "history.restoreFor": "Geri yükle: {name}",
   "history.restored": "Geri yüklendi",
   "history.showMore": {
-    "one": "{count} tane daha göster",
-    "other": "{count} tane daha göster"
+    "other": "{count} kayıt daha göster"
   },
   "history.noGroup": "grupsuz",
   "history.ev.conn.open": "{name} sunucusuna bağlanıldı",

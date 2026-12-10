@@ -25,5 +25,6 @@
   "update.close": "Fechar",
   "update.restart": "Reiniciar",
   "update.install": "Baixar e instalar",
-  "update.ready": "Atualização baixada e verificada. Clique em Instalar."
+  "update.ready": "Atualização baixada e verificada. Clique em Instalar.",
+  "update.apply": "Instalar"
 }

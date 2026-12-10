@@ -151,10 +151,6 @@
   "settings.shortcutToggleRecording": "开始 / 停止录制",
   "settings.shortcutToggleBroadcast": "切换多终端同步",
   "settings.shortcutList": "显示键盘快捷键",
-  "settings.uiScale": "界面大小",
-  "settings.accentColor": "强调色",
-  "settings.accentColorHelp": "必要时会自动调整，确保文字和控件在两种主题下都清晰可读。",
-  "settings.accentReset": "使用默认值",
   "settings.lineHeightHelp": "字号的 {min}–{max} 倍",
   "settings.backup": "设置文件",
   "settings.backupHelp": "以 JSON 文件形式将设置迁移到另一台电脑。配置文件和密码保留在保险库中，请使用加密导出来迁移它们。",
@@ -171,5 +167,6 @@
   "settings.programTabTitle": "允许程序设置标签页标题",
   "settings.programTabTitleHelp": "htop 或 vim 等程序可以重命名标签页和窗格（OSC 标题）。关闭时，标签页保留会话名称，程序标题显示在提示中。",
   "settings.shortcutAltWarning": "{keys} 也是 Shell 按键（例如 Alt+B / Alt+F 按单词移动）：在终端中此快捷键会从 Shell 抢占该按键。",
-  "settings.shortcutFmSwitchPane": "文件管理器：从本地窗格切换到远程窗格（在远程窗格中按 Tab 会离开文件管理器）"
+  "settings.shortcutFmSwitchPane": "文件管理器：从本地窗格切换到远程窗格（在远程窗格中按 Tab 会离开文件管理器）",
+  "settings.shortcutResetAll": "全部重置"
 }

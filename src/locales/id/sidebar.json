@@ -125,5 +125,6 @@
   "sidebar.tagsEdit": "Tambah atau hapus tag…",
   "sidebar.tagsAdd": "Tambah tag",
   "sidebar.tagsRemove": "Hapus tag",
-  "sidebar.actions": "Tindakan…"
+  "sidebar.actions": "Tindakan…",
+  "sidebar.searchHint": "Filter menurut nama, pengguna, host, grup, atau tag"
 }

@@ -76,28 +76,29 @@ built with Tauri 2 (Rust) and Svelte 5.
 
 ### Terminal
 
-- Tabs and split panes in grid or main + stack layouts (up to 3×3); each pane can run its own local shell or SSH session.
-- **Multi-exec**: type once, send to every selected pane.
-- WebGL-accelerated `xterm.js` rendering, in-terminal search, clickable links, session recording (plain text or raw ANSI).
+- Tabs and split panes in grid or main + stack layouts (up to 3×3); each pane can run its own local shell or SSH session, and layouts can be saved as **named workspaces** (`Ctrl+K`).
+- **Multi-exec** with **production guardrails**: type once, send to every selected pane; red-tagged (production) panes show a top accent bar, are excluded from auto-join, and confirm risky or multi-line pastes.
+- WebGL-accelerated `xterm.js` rendering, in-terminal search, clickable links, terminal path actions (open selected remote path in external editor or download via SFTP), session recording (plain text or raw ANSI).
 - Local shells: anything in `/etc/shells` on Linux and macOS; PowerShell 7, Windows PowerShell, Command Prompt, Git Bash and WSL on Windows.
-- Serial ports (COM / `/dev/tty*`) and Telnet sessions as terminal tabs.
+- Saved **serial port** (COM / `/dev/tty*`) and Telnet profiles as terminal tabs, with automatic session logging and **Expect / auto-respond triggers**.
 - Automatic per-profile session logs with optional timestamps.
 - **Keyword highlighting** (off by default): color words or regex matches in the output, with optional notifications when a background tab matches.
 
 ### Files
 
-- SFTP side panel next to the shell, or a full local ↔ remote dual-pane file manager with folder comparison, synchronized browsing and bookmarks.
+- SFTP side panel next to the shell (with automatic **SCP fallback** for devices without an SFTP subsystem), or a full local ↔ remote dual-pane file manager with folder comparison, synchronized browsing and bookmarks.
 - Standalone FTP, FTPS and FTPES connections.
 - Resumable transfer queue with parallel and speed limits, conflict rules and automatic retry of temporary errors.
 - Folder follow (OSC 7), external editor round-trip, built-in text editor, remote find, archive / extract and recursive `chmod` / `chown`.
 
 ### Connections
 
-- Password, private key, OpenSSH certificates, SSH agent and keyboard-interactive / 2FA, with optional TOTP autofill.
+- Password, private key, OpenSSH certificates, SSH agent (including FIDO2 / YubiKey hardware keys via `ssh-agent`) and keyboard-interactive / 2FA, with optional TOTP autofill.
 - ProxyJump chains, HTTP CONNECT and SOCKS5 proxies, local / remote / dynamic port forwarding.
 - X11 forwarding (`-X` / `-Y`); on Windows with an X server such as VcXsrv or X410.
 - Strict `known_hosts` verification with a built-in Known Hosts manager.
-- Session groups (nested), favorites, color tags, quick connect from `user@host:port` or an `ssh …` command, tab restore.
+- Session groups (nested), favorites, color tags, reusable SSH identity presets, tag-aware snippet ranking, quick connect (`user@host:port`, `ssh …`), CLI arguments (`--profile`, `--sftp`, `--local`) and OS protocol handlers (`ssh://`, `sftp://`, `telnet://`), tab restore.
+- **Synced vault auto-reload**: place `vault.xaxa` in a Syncthing / Nextcloud / iCloud / OneDrive folder and external changes are merged and reloaded live without conflicts.
 
 <details>
 <summary><b>Full feature reference</b></summary>
@@ -139,7 +140,7 @@ built with Tauri 2 (Rust) and Svelte 5.
 #### Networking and monitoring
 
 - **Port forwarding**: local (`-L`), remote (`-R`) and dynamic SOCKS5 (`-D`) tunnels from a dedicated view; tunnels can be saved to a profile and started automatically.
-- **Server stats**: a status bar with CPU, load, memory, network throughput, uptime, logged-in users and disk usage for connected Linux servers.
+- **Server stats**: a status bar with CPU, load, memory, network throughput, uptime, logged-in users, disk usage and listening TCP ports with **one-click `-L` port forwarding** for connected Linux servers.
 
 #### Desktop integration
 
@@ -152,18 +153,18 @@ built with Tauri 2 (Rust) and Svelte 5.
 
 ## How it compares
 
-| | XAXA Terminal | MobaXterm | Termius | Tabby | PuTTY + WinSCP |
-| --- | :---: | :---: | :---: | :---: | :---: |
-| Open source | MIT | No (freeware EULA) | — | MIT | MIT + GPLv3 |
-| Windows / Linux / macOS | ✅ / ✅ / ✅ | Windows | ✅ / ✅ / ✅ | ✅ / ✅ / ✅ | Windows ¹ |
-| SFTP file browser | ✅ | ✅ | ✅ | — | ✅ (WinSCP) |
-| FTP / FTPS | ✅ / ✅ | ✅ / — | — | — | ✅ / ✅ (WinSCP) |
-| Telnet / serial | ✅ / ✅ | ✅ / ✅ | ✅ / ✅ | ✅ / ✅ | ✅ / ✅ (PuTTY) |
-| Local shell tabs | ✅ | ✅ | ✅ | ✅ | — |
-| Credential storage | Master-password vault | Master password | Encrypted vault | Encrypted container | Master password (WinSCP) |
-| Cloud sync | None, by design | — | Paid plans | — | — |
-| RDP / VNC | ❌ | ✅ | — | — | — |
-| Runtime | Tauri (system WebView) | — | — | Electron | — |
+| | XAXA Terminal | MobaXterm | Termius | Tabby | WindTerm | Electerm | PuTTY + WinSCP |
+| --- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| Open source | MIT | No (freeware EULA) | — | MIT | Partial (Apache-2.0) | MIT | MIT + GPLv3 |
+| Windows / Linux / macOS | ✅ / ✅ / ✅ | Windows | ✅ / ✅ / ✅ | ✅ / ✅ / ✅ | ✅ / ✅ / ✅ | ✅ / ✅ / ✅ | Windows ¹ |
+| SFTP file browser | ✅ | ✅ | ✅ | Plugin | ✅ | ✅ | ✅ (WinSCP) |
+| FTP / FTPS | ✅ / ✅ | ✅ / — | — | — | — | — | ✅ / ✅ (WinSCP) |
+| Telnet / serial | ✅ / ✅ | ✅ / ✅ | ✅ / ✅ | ✅ / ✅ | ✅ / ✅ | ✅ / ✅ | ✅ / ✅ (PuTTY) |
+| Local shell tabs | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | — |
+| Credential storage | Master-password vault | Master password | Encrypted vault | Encrypted container | Local vault | Local / WebDAV | Master password (WinSCP) |
+| Cloud sync | BYO-Sync (no account) | — | Paid plans | — | — | GitHub / WebDAV | — |
+| RDP / VNC | ❌ | ✅ | — | — | — | ✅ | — |
+| Runtime | Tauri (system WebView) | Native | Electron | Electron | C++ / Qt | Electron | Native |
 
 — means the vendor's official pages do not state it (checked December 2026). ¹ PuTTY also runs on Unix; WinSCP is Windows-only.
 If you need RDP or VNC, MobaXterm still covers that; XAXA focuses on SSH, file transfer and terminals.
@@ -175,6 +176,7 @@ Pre-built packages for every release are on the [Releases](https://github.com/ki
 | Platform | Package | How to install |
 | --- | --- | --- |
 | Windows (x64) | `XAXA.Terminal_<version>_x64-setup.exe` | Run the installer (per-user, no administrator rights). |
+| Windows Portable (x64) | `XAXA.Terminal_<version>_x64-portable.zip` | Unzip anywhere (including USB) and run `xaxa-terminal.exe`; data stays in the local `data/` folder. |
 | macOS 10.15+ (Apple Silicon / Intel) | `XAXA.Terminal_<version>_aarch64.dmg` / `_x64.dmg` | Open the disk image and drag **XAXA Terminal** to **Applications**. |
 | Debian / Ubuntu | `XAXA.Terminal_<version>_amd64.deb` | `sudo apt install ./XAXA.Terminal_<version>_amd64.deb` |
 | Fedora / openSUSE | `XAXA.Terminal-<version>-1.x86_64.rpm` | `sudo dnf install ./XAXA.Terminal-<version>-1.x86_64.rpm` or `sudo zypper install ./…rpm` |
@@ -186,7 +188,7 @@ Pre-built packages for every release are on the [Releases](https://github.com/ki
 > ```sh
 > xattr -dr com.apple.quarantine "/Applications/XAXA Terminal.app"
 > ```
-> Every release ships `SHA256SUMS.txt` and a GitHub build provenance attestation, so you can verify downloads.
+> Every release ships `SHA256SUMS.txt` and a GitHub build provenance attestation, so you can verify downloads. Free code signing on Windows is provided by [SignPath.io](https://signpath.io/), certificate by [SignPath Foundation](https://signpath.org/) (see [code signing policy](docs/CODE_SIGNING.md)).
 
 > [!NOTE]
 > In-app updates work for the Windows installer, macOS and the AppImage, and are verified with the project's minisign key. Installs from `.deb`, `.rpm` or the `PKGBUILD` do not self-update; install the newer package instead.

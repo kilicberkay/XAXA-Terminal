@@ -47,9 +47,15 @@
     }
   }
 
-  async function copy(message: string): Promise<void> {
+  let copiedId = $state<number | null>(null);
+  let copyIconTimer: ReturnType<typeof setTimeout> | undefined;
+
+  async function copy(id: number, message: string): Promise<void> {
     try {
       await navigator.clipboard.writeText(message);
+      copiedId = id;
+      clearTimeout(copyIconTimer);
+      copyIconTimer = setTimeout(() => (copiedId = null), 1500);
       toast(t("common.copied"), "success");
     } catch {
       toast(t("common.copyFailed"), "error");
@@ -60,11 +66,18 @@
 <div
   bind:this={container}
   popover="manual"
-  class="pointer-events-none fixed inset-auto end-4 bottom-10 z-50 m-0 flex max-h-[calc(100vh-6rem)] w-80 max-w-[calc(100vw-2rem)] flex-col gap-2 overflow-y-auto border-0 bg-transparent p-0"
+  class="pointer-events-none fixed inset-auto end-4 bottom-10 z-50 m-0 flex max-h-[calc(100vh-6rem)] w-96 max-w-[calc(100vw-2rem)] flex-col gap-2 overflow-y-auto border-0 bg-transparent p-0"
 >
+  {#if toasts.length >= 3}
+    <div class="pointer-events-auto flex justify-end">
+      <button type="button" class="btn btn-xs bg-raised shadow-sm" onclick={() => [...toasts].forEach((x) => dismiss(x.id, true))}>
+        {t("common.dismissAll")}
+      </button>
+    </div>
+  {/if}
   {#each toasts.slice(-5) as item (item.id)}
     <div
-      class="toast pointer-events-auto"
+      class="toast group/toast relative overflow-hidden pointer-events-auto"
       role="group"
       onpointerenter={() => pauseToast(item.id)}
       onpointerleave={() => resumeToast(item.id)}
@@ -73,28 +86,39 @@
     >
       <Icon
         name={item.kind === "error" ? "alert" : item.kind === "success" ? "check" : "info"}
-        class="mt-0.5 {item.kind === 'error' ? 'text-danger' : item.kind === 'success' ? 'text-success' : 'text-link'}"
+        class="mt-0.5 shrink-0 {item.kind === 'error' ? 'text-danger' : item.kind === 'success' ? 'text-success' : 'text-link'}"
       />
       <span class="sr-only">{t(item.kind === "error" ? "common.toastError" : item.kind === "success" ? "common.toastSuccess" : "common.toastInfo")}</span>
-      <p class="min-w-0 flex-1 leading-5 break-words text-fg-2 select-text">{item.message}</p>
+      <div class="min-w-0 flex-1 space-y-1.5">
+        <p class="leading-5 break-words text-fg-2 select-text">{item.message}</p>
+        {#if item.action}
+          {@const action = item.action}
+          <div>
+            <button type="button" class="btn btn-ghost btn-xs -ms-2 h-6 px-2 text-link" onclick={() => { action.run(); dismiss(item.id); }}>{action.label}</button>
+          </div>
+        {/if}
+      </div>
       {#if item.kind === "error"}
         <button
           type="button"
           class="btn-icon -my-0.5 size-6 shrink-0"
           aria-label={t("common.copyMessage")}
           title={t("common.copyMessage")}
-          onclick={() => copy(item.message)}
+          onclick={() => copy(item.id, item.message)}
         >
-          <Icon name="copy" size={13} />
+          <Icon name={copiedId === item.id ? "check" : "copy"} size={13} class={copiedId === item.id ? "text-success" : ""} />
         </button>
       {/if}
-      {#if item.action}
-        {@const action = item.action}
-        <button type="button" class="btn btn-ghost btn-sm shrink-0" onclick={() => { action.run(); dismiss(item.id); }}>{action.label}</button>
-      {/if}
-      <button type="button" class="btn-icon -my-0.5 -me-1.5 size-6" aria-label={t("common.dismissToast")} onclick={() => dismiss(item.id, true)}>
+      <button type="button" class="btn-icon -my-0.5 -me-1.5 size-6 shrink-0" aria-label={t("common.dismissToast")} onclick={() => dismiss(item.id, true)}>
         <Icon name="x" size={14} />
       </button>
+      {#if item.action && item.durationMs}
+        <div
+          class="pointer-events-none absolute inset-x-0 bottom-0 h-0.5 origin-left bg-primary-500/50 animate-[toast-shrink_linear_forwards] group-hover/toast:[animation-play-state:paused] group-focus-within/toast:[animation-play-state:paused]"
+          style:animation-duration="{item.durationMs}ms"
+          aria-hidden="true"
+        ></div>
+      {/if}
     </div>
   {/each}
   <div class="sr-only" role="alert">{alertText}</div>
@@ -102,6 +126,14 @@
 </div>
 
 <style>
+  @keyframes toast-shrink {
+    from {
+      transform: scaleX(1);
+    }
+    to {
+      transform: scaleX(0);
+    }
+  }
   [popover] {
     display: flex;
     margin: 0;

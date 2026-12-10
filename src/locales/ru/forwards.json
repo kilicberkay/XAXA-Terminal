@@ -55,5 +55,6 @@
   "forwards.stopped": "Остановленные туннели",
   "forwards.restart": "Перезапустить",
   "forwards.restartLabel": "Перезапустить туннель {addr}",
-  "forwards.dismissLabel": "Убрать {addr} из списка"
+  "forwards.dismissLabel": "Убрать {addr} из списка",
+  "forwards.edit": "Загрузить в форму"
 }

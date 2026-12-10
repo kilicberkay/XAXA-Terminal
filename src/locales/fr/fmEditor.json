@@ -60,5 +60,6 @@
   "fmEditor.conflict": "Ce fichier a été modifié sur le serveur depuis son ouverture. Recharger ou écraser ?",
   "fmEditor.reload": "Recharger",
   "fmEditor.overwrite": "Écraser",
-  "fmEditor.keptUnsaved": "Connexion perdue pendant la modification de {path}. Vos modifications non enregistrées sont conservées et l'éditeur se rouvrira après la reconnexion."
+  "fmEditor.keptUnsaved": "Connexion perdue pendant la modification de {path}. Vos modifications non enregistrées sont conservées et l'éditeur se rouvrira après la reconnexion.",
+  "fmEditor.reviewTooLarge": "Ce fichier est trop volumineux pour une comparaison en ligne. Vous pouvez tout de même téléverser le fichier modifié ou annuler les modifications locales."
 }

@@ -33,6 +33,7 @@
   } = $props();
 
   let dialog: HTMLDialogElement | undefined = $state();
+  let backdropDown = false;
   let textarea: HTMLTextAreaElement | undefined = $state();
   let findInput: HTMLInputElement | undefined = $state();
   let text = $state("");
@@ -291,6 +292,7 @@
     } catch (e) {
       if (destroyed || seq !== loadSeq) return false;
       if (!force && isConflictError(e)) {
+        confirmClose = false;
         saveConflict = true;
       } else {
         toast(errorText(e), "error");
@@ -397,6 +399,14 @@
   bind:this={dialog}
   aria-label={t("fmEditor.dialogLabel", { path })}
   class="modal m-auto flex h-[85vh] w-[min(1100px,95vw)] max-w-none flex-col rounded-xl border border-line bg-surface p-0 text-fg backdrop:bg-black/40 backdrop:backdrop-blur-[2px] not-open:hidden dark:backdrop:bg-black/60"
+  onpointerdown={(e) => (backdropDown = e.target === dialog)}
+  onclick={(e) => {
+    if (backdropDown && e.target === dialog) {
+      if (findOpen) closeFind();
+      else requestClose();
+    }
+    backdropDown = false;
+  }}
   oncancel={(e) => {
     e.preventDefault();
     if (findOpen) closeFind();

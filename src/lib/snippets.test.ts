@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { fillSnippet, mergeSnippets, NAME_MAX, parseSnippets, snippetError, snippetVars } from "./snippets";
+import { fillSnippet, mergeSnippets, NAME_MAX, parseSnippets, rankSnippetsForProfile, snippetError, snippetVars } from "./snippets";
 
 describe("snippetError", () => {
   it("basic validation rules", () => {
@@ -91,5 +91,21 @@ describe("snippetVars / fillSnippet", () => {
   it("fills in values, a missing value becomes empty", () => {
     expect(fillSnippet("tail -n {{n}} {{file}}", { n: "50" })).toBe("tail -n 50 ");
     expect(fillSnippet("echo {{ a }}{{a}}", { a: "$1" })).toBe("echo $1$1");
+  });
+});
+
+describe("rankSnippetsForProfile", () => {
+  it("floats snippets matching profile tags or group segments to the top stably", () => {
+    const list = [
+      { id: "1", name: "Disk free", command: "df -h", execute: true },
+      { id: "2", name: "Docker ps", command: "docker ps -a", execute: true },
+      { id: "3", name: "Postgres logs", command: "journalctl -u postgresql", execute: false },
+    ];
+    expect(rankSnippetsForProfile(list, { tags: ["docker"], group: "Prod/Postgres" }).map((s) => s.id)).toEqual([
+      "2",
+      "3",
+      "1",
+    ]);
+    expect(rankSnippetsForProfile(list, null)).toBe(list);
   });
 });

@@ -57,5 +57,6 @@
   "forwards.stopped": "الأنفاق المتوقفة",
   "forwards.restart": "إعادة التشغيل",
   "forwards.restartLabel": "إعادة تشغيل النفق {addr}",
-  "forwards.dismissLabel": "إزالة {addr} من القائمة"
+  "forwards.dismissLabel": "إزالة {addr} من القائمة",
+  "forwards.edit": "تحميل في النموذج"
 }

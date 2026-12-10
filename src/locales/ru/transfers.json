@@ -37,5 +37,7 @@
   "transfers.kind.partial.title": "Некоторые элементы не переданы",
   "transfers.kind.partial.hint": "Остальное передано; повторите только неудавшиеся элементы.",
   "transfers.kind.unknown.title": "Ошибка передачи",
-  "transfers.kind.unknown.hint": "Если проблема не исчезнет, скопируйте подробности и поделитесь ими."
+  "transfers.kind.unknown.hint": "Если проблема не исчезнет, скопируйте подробности и поделитесь ими.",
+  "transfers.kind.specialEntry.title": "Ссылки и особые файлы пропущены",
+  "transfers.kind.specialEntry.hint": "Символические ссылки, сокеты и специальные файлы нельзя передать напрямую."
 }

@@ -21,7 +21,7 @@
   },
   "tabs.noClosedTabs": "Yakın zamanda kapatılan sekme yok",
   "tabs.moveShared": "Bu sekme bağlantısını başka bir sekmeyle paylaşıyor, bu yüzden başka bir pencereye taşınamaz.",
-  "tabs.moveBusy": "Bağlantı hazır olana ve aktarımlar ile düzenlemeler bitene kadar bekleyin, sonra sekmeyi taşıyın.",
+  "tabs.moveBusy": "Bağlantı hazır olana ve aktarımlar ile düzenlemeler bitene kadar bekle, sonra sekmeyi taşı.",
   "tabs.moveUnsupported": "Yalnızca terminal sekmeleri başka bir pencereye taşınabilir.",
   "tabs.moveFailed": "Sekme taşınamadı: {error}",
   "tabs.releaseToDetach": "Yeni pencereye taşımak için bırak"

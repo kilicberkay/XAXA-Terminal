@@ -9,7 +9,7 @@ import { connLabel, record as recordHistory } from "./history.svelte";
 import { notifyTransfer } from "./notify";
 import { settings } from "./settings.svelte";
 import { errorText, dismiss, toast, toasts } from "./toast.svelte";
-import { classify, failedItems, kindTitle, RETRY_DELAYS, type FailedItem } from "./transferErrors";
+import { classify, failedItems, kindTitle, RETRY_DELAYS, type ErrorKind, type FailedItem } from "./transferErrors";
 
 export type TransferStatus = "queued" | "running" | "paused" | "done" | "error" | "cancelled";
 export type TransferDirection = "upload" | "download" | "remote";
@@ -54,29 +54,47 @@ export interface Transfer {
   retryAt: number | null;
   /** Files the conflict rule skipped (set by the caller) */
   skippedByPolicy?: number;
+  /** Number of failed entries split out into individual retries from this folder transfer */
+  retried?: number;
+  /** Parent folder transfer id when created by retryFailedItems */
+  parentId?: string;
 }
 
 /** Rust ends a paused transfer with this error: not counted as a failure */
 const PAUSED = "err.transfer.paused";
+const LOG_KEY = "xaxa.transferLog";
+
+function loadLog(): TransferLogEntry[] {
+  try {
+    const raw = JSON.parse(localStorage.getItem(LOG_KEY) ?? "[]");
+    return Array.isArray(raw) ? raw.slice(0, 100) : [];
+  } catch {
+    return [];
+  }
+}
 
 export const transfers = $state<Transfer[]>([]);
 export type TransferLogEntry = Pick<
   Transfer,
-  "connId" | "direction" | "name" | "from" | "to" | "status" | "error" | "startedAt" | "finishedAt" | "done" | "resumedDone" | "total" | "files" | "paths"
+  "connId" | "dstConnId" | "direction" | "name" | "from" | "to" | "status" | "error" | "startedAt" | "finishedAt" | "done" | "resumedDone" | "total" | "files" | "paths" | "skippedByPolicy"
 > & { at: number };
-export const transferLog = $state<TransferLogEntry[]>([]);
+export const transferLog = $state<TransferLogEntry[]>(loadLog());
 
 function record(t: Transfer) {
   t.finishedAt = Date.now();
   t.rate = 0;
-  const { connId, direction, name, from, to, status, error, startedAt, finishedAt, done, resumedDone, total, files, paths } = t;
-  transferLog.unshift({ connId, direction, name, from, to, status, error, startedAt, finishedAt, done, resumedDone, total, files, paths, at: finishedAt });
+  const { connId, dstConnId, direction, name, from, to, status, error, startedAt, finishedAt, done, resumedDone, total, files, paths, skippedByPolicy } = t;
+  transferLog.unshift({ connId, dstConnId, direction, name, from, to, status, error, startedAt, finishedAt, done, resumedDone, total, files, paths, skippedByPolicy, at: finishedAt });
   if (status === "done" || status === "error") {
     const arrow = direction === "upload" ? "↑" : direction === "download" ? "↓" : "⇄";
     recordHistory(status === "done" ? "transfer.done" : "transfer.fail", name, { target: `${arrow} ${connLabel(connId) ?? ""}`.trim() });
   }
-  // ponytail: keeps the last 200 results in memory. Limit: cleared when the app closes. Upgrade: when a persistent audit log is needed.
-  if (transferLog.length > 200) transferLog.pop();
+  if (transferLog.length > 100) transferLog.length = 100;
+  try {
+    localStorage.setItem(LOG_KEY, JSON.stringify(transferLog));
+  } catch {
+    // storage full or restricted
+  }
 }
 const onFinish = new Map<string, () => void>();
 const cancelRequested = new Set<string>();
@@ -116,12 +134,15 @@ function cancelRetry(t: Transfer): void {
   t.retryAt = null;
 }
 
-/** When the queue last went from idle to busy: transferSummary's progress also counts jobs done since then */
-let batchStart = 0;
+/** When each connection's queue last went from idle to busy */
+const batchStart = new Map<string, number>();
 /** Call before a job becomes queued */
-function markBatch(): void {
-  if (!transfers.some((t) => t.status === "running" || t.status === "queued" || (t.status === "error" && t.retryAt !== null)))
-    batchStart = Date.now();
+function markBatch(conns: string[]): void {
+  const now = Date.now();
+  for (const c of conns) {
+    if (!transfers.some((t) => usesConn(t, c) && (t.status === "running" || t.status === "queued" || (t.status === "error" && t.retryAt !== null))))
+      batchStart.set(c, now);
+  }
 }
 
 let parallel = settings.transferParallel;
@@ -183,12 +204,12 @@ function listenProgress(): Promise<unknown> {
 }
 
 export function enqueue(
-  t: Pick<Transfer, "connId" | "dstConnId" | "direction" | "from" | "to" | "name" | "ftp" | "policy" | "skippedByPolicy"> & { resume?: boolean },
+  t: Pick<Transfer, "connId" | "dstConnId" | "direction" | "from" | "to" | "name" | "ftp" | "policy" | "skippedByPolicy" | "parentId"> & { resume?: boolean },
   onDone?: () => void,
   held = false,
 ): Transfer {
   void listenProgress();
-  if (!held) markBatch();
+  if (!held) markBatch(t.dstConnId && t.dstConnId !== t.connId ? [t.connId, t.dstConnId] : [t.connId]);
   const id = crypto.randomUUID();
   const index = transfers.length;
   transfers.push({ resume: false, ...t, id, status: held ? "paused" : "queued", done: 0, total: 0, current: "", error: null, startedAt: 0, resumedDone: 0, rate: 0, attempt: 0, retryAt: null });
@@ -236,6 +257,8 @@ function pump(): void {
 }
 
 async function run(t: Transfer): Promise<void> {
+  cancelRequested.delete(t.id);
+  pauseRequested.delete(t.id);
   t.status = "running";
   t.startedAt = Date.now();
   t.resumedDone = t.done;
@@ -247,6 +270,15 @@ async function run(t: Transfer): Promise<void> {
   failedAt.delete(t.id);
   try {
     await listenProgress();
+    if (cancelRequested.has(t.id)) {
+      t.status = "cancelled";
+      return;
+    }
+    if (pauseRequested.has(t.id)) {
+      t.status = "paused";
+      t.resume = true;
+      return;
+    }
     if (t.ftp) {
       const policy = t.policy ?? "overwrite";
       if (t.direction === "upload") await api.ftpUpload(t.connId, t.from, t.to, t.id, policy, t.resume);
@@ -379,7 +411,7 @@ export async function pauseTransfer(id: string): Promise<void> {
 }
 
 function requeue(t: Transfer): void {
-  markBatch();
+  markBatch(connsOf(t));
   autoPaused.delete(t.id);
   cancelRetry(t);
   if (t.status === "error") t.resume = true;
@@ -404,7 +436,7 @@ export function restartTransfer(id: string): void {
   const t = transfers.find((x) => x.id === id);
   if (t?.status !== "paused" && t?.status !== "error" && t?.status !== "cancelled") return;
   t.attempt = 0;
-  markBatch();
+  markBatch(connsOf(t));
   autoPaused.delete(t.id);
   cancelRetry(t);
   Object.assign(t, { status: "queued", error: null, resume: false, done: 0, resumedDone: 0 });
@@ -414,12 +446,13 @@ export function restartTransfer(id: string): void {
 /** Path below a transfer root; rel uses "/" separators, turned into backslashes under a Windows local root */
 const below = (root: string, rel: string): string => joinPath(root, isWinPath(root) ? rel.replaceAll("/", "\\") : rel);
 
-/** Whether a failed folder entry may be transferred again (an unsafe name would overwrite the sibling it collides with) */
-const retryable = (i: FailedItem): boolean => classify(i.error).kind !== "unsafeName";
+/** Whether a failed folder entry may be transferred again */
+const NON_RETRYABLE = new Set<ErrorKind>(["unsafeName", "specialEntry"]);
+const retryable = (i: FailedItem): boolean => !NON_RETRYABLE.has(classify(i.error).kind);
 
 /**
- * Queues the failed entries of a partial folder transfer (all, or only rels) as single-file transfers. They leave the
- * parent's failure list; a parent with no failure left is removed (one with failures beyond the listed items stays).
+ * Queues the failed entries of a partial folder transfer (all, or only rels) as single-file transfers while keeping
+ * the parent folder transfer in the list so already-completed files and total stats remain visible.
  */
 export function retryFailedItems(id: string, rels?: string[]): void {
   const t = transfers.find((x) => x.id === id);
@@ -430,15 +463,19 @@ export function retryFailedItems(id: string, rels?: string[]): void {
   const onDone = onFinish.get(t.id);
   for (const { rel } of picked) {
     const { connId, dstConnId, direction, ftp, policy } = t;
-    enqueue({ connId, dstConnId, direction, ftp, policy, from: below(t.from, rel), to: below(t.to, rel), name: rel }, onDone);
+    enqueue({ connId, dstConnId, direction, ftp, policy, from: below(t.from, rel), to: below(t.to, rel), name: rel, parentId: t.id }, onDone);
   }
+  t.retried = (t.retried ?? 0) + picked.length;
   const left = items.filter((i) => !picked.includes(i));
   const [key, json] = t.error.split(/\|(.*)/s);
   const params = JSON.parse(json) as Record<string, unknown>;
   // count also covers entries beyond the backend's item cap and ones failedItems dropped
   const count = Math.max(left.length, Number(params.count) - picked.length || 0);
   if (!count) {
-    removeTransfers([t.id]);
+    t.status = "done";
+    t.error = null;
+    t.finishedAt ??= Date.now();
+    onFinish.delete(t.id);
     return;
   }
   t.error = `${key}|${JSON.stringify({ ...params, ...skippedParams(count, left) })}`;
@@ -474,7 +511,7 @@ export function moveTransfer(id: string, delta: -1 | 1): void {
   const t = transfers[i];
   if (t?.status !== "queued") return;
   let j = i + delta;
-  while (j >= 0 && j < transfers.length && (transfers[j].connId !== t.connId || transfers[j].status !== "queued")) j += delta;
+  while (j >= 0 && j < transfers.length && (!usesConn(transfers[j], t.connId) || transfers[j].status !== "queued")) j += delta;
   if (j < 0 || j >= transfers.length) return;
   [transfers[i], transfers[j]] = [transfers[j], transfers[i]];
 }
@@ -544,7 +581,7 @@ export function transferSummary(connId?: string) {
     }
     const active = t.status === "running" || t.status === "queued" || t.retryAt !== null;
     busy ||= active;
-    if (t.total > 0 && (active || (t.status === "done" && (t.finishedAt ?? 0) >= batchStart))) {
+    if (t.total > 0 && (active || (t.status === "done" && (t.finishedAt ?? 0) >= (batchStart.get(connId ?? t.connId) ?? 0)))) {
       done += t.done;
       total += t.total;
     }

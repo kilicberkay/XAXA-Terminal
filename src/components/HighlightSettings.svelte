@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { tick } from "svelte";
+  import { onDestroy, tick } from "svelte";
   import { t } from "../lib/i18n.svelte";
   import {
     compileRules,
@@ -28,6 +28,10 @@
   /** Syntax errors are shown after a pause or on blur, not on every keystroke */
   let shown = $state<Record<string, boolean>>({});
   const timers = new Map<string, ReturnType<typeof setTimeout>>();
+  onDestroy(() => {
+    for (const id of timers.values()) clearTimeout(id);
+    timers.clear();
+  });
 
   // Same palette as the terminal: the scheme, and --term-bg of the (always dark) pane for the default one
   const theme = $derived.by(() => {
@@ -119,6 +123,8 @@
   async function remove(i: number): Promise<void> {
     const [rule] = settings.highlightRules.splice(i, 1);
     clearTimeout(timers.get(rule.id));
+    timers.delete(rule.id);
+    delete shown[rule.id];
     await tick();
     // The next row (now at the same index), else the previous one, else Add
     const next = settings.highlightRules[i] ?? settings.highlightRules[i - 1];

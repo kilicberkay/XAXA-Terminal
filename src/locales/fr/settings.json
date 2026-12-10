@@ -151,10 +151,6 @@
   "settings.shortcutToggleRecording": "Démarrer / arrêter l'enregistrement",
   "settings.shortcutToggleBroadcast": "Basculer la multi-exécution",
   "settings.shortcutList": "Afficher les raccourcis clavier",
-  "settings.uiScale": "Taille de l’interface",
-  "settings.accentColor": "Couleur d’accentuation",
-  "settings.accentColorHelp": "Ajustée automatiquement si nécessaire pour que le texte et les contrôles restent lisibles dans les deux thèmes.",
-  "settings.accentReset": "Utiliser la valeur par défaut",
   "settings.lineHeightHelp": "{min}–{max} × la taille de police",
   "settings.backup": "Fichier de paramètres",
   "settings.backupHelp": "Transférez vos paramètres vers un autre ordinateur sous forme de fichier JSON. Les profils et mots de passe restent dans le coffre ; utilisez l’export chiffré pour eux.",
@@ -171,5 +167,6 @@
   "settings.programTabTitle": "Laisser les programmes définir le titre de l'onglet",
   "settings.programTabTitleHelp": "Des programmes comme htop ou vim peuvent renommer l'onglet et le volet (titre OSC). Désactivé, l'onglet garde le nom de la session et le titre du programme s'affiche dans l'infobulle.",
   "settings.shortcutAltWarning": "{keys} est aussi une touche du shell (p. ex. Alt+B / Alt+F se déplacent par mot) : dans le terminal, ce raccourci la prend au shell.",
-  "settings.shortcutFmSwitchPane": "Gestionnaire de fichiers : passer du volet local au volet distant (Tab dans le volet distant quitte le gestionnaire)"
+  "settings.shortcutFmSwitchPane": "Gestionnaire de fichiers : passer du volet local au volet distant (Tab dans le volet distant quitte le gestionnaire)",
+  "settings.shortcutResetAll": "Tout réinitialiser"
 }

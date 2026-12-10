@@ -2068,7 +2068,13 @@ pub async fn sftp_download(
     let st = st.inner();
     let conn = conn_id.as_str();
     let r = run_transfer(st, id, |state| async move {
-        let s = session(&ssh, st, conn).await?;
+        let s = match session(&ssh, st, conn).await {
+            Ok(s) => s,
+            Err(e) if e.starts_with("err.sftp.subsystem") => {
+                return crate::scp::download(&ssh, conn, &remote_path, &local).await;
+            }
+            Err(e) => return Err(e),
+        };
         let mut prog = Progress {
             app: &app,
             id,
@@ -2524,7 +2530,13 @@ pub async fn sftp_upload(
     let st = st.inner();
     let conn = conn_id.as_str();
     let r = run_transfer(st, id, |state| async move {
-        let s = session(&ssh, st, conn).await?;
+        let s = match session(&ssh, st, conn).await {
+            Ok(s) => s,
+            Err(e) if e.starts_with("err.sftp.subsystem") => {
+                return crate::scp::upload(&ssh, conn, &local, &remote_path).await;
+            }
+            Err(e) => return Err(e),
+        };
         let mut prog = Progress {
             app: &app,
             id,

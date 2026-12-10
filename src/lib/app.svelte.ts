@@ -19,6 +19,7 @@ import {
   type HostKeyInfo,
   type Hop,
   type InteractivePrompt,
+  type LaunchRequest,
   type Profile,
   type ProfileColor,
   type SerialSettings,
@@ -367,7 +368,16 @@ export async function vaultOpened(): Promise<void> {
   const [profilesOk] = await Promise.all([loadProfiles(), loadSnippets()]);
   if (gen !== vaultGen || app.vault !== "unlocked") return;
   // A tab window only holds tabs moved into it: it neither restores nor saves the session
-  if (profilesOk && !tabWindow) void restoreSession();
+  if (profilesOk && !tabWindow) {
+    void restoreSession();
+    void drainLaunchRequests();
+  }
+}
+
+/** Silently reloads profiles and snippets after an external sync tool updated vault.xaxa */
+export async function reloadVaultData(): Promise<void> {
+  if (app.vault !== "unlocked") return;
+  await Promise.all([loadProfiles(), loadSnippets()]);
 }
 
 /** Before this window does something that may lock the vault: pending deletes run, history is written */
@@ -594,10 +604,11 @@ export function openForwards(): void {
   else addTab({ kind: "forwards", title: tr("session.forwardsTitle") });
 }
 
-const DEFAULT_PROFILE_PORT = { ssh: 22, ftp: 21, ftpes: 21, ftps: 990, telnet: 23 };
+const DEFAULT_PROFILE_PORT = { ssh: 22, ftp: 21, ftpes: 21, ftps: 990, telnet: 23, serial: 1 };
 
-export function profileTarget(profile: Pick<Profile, "protocol" | "username" | "host" | "port">): string {
-  const { host, port, protocol, username } = profile;
+export function profileTarget(profile: Pick<Profile, "protocol" | "username" | "host" | "port" | "serial">): string {
+  const { host, port, protocol, username, serial } = profile;
+  if (protocol === "serial") return `${host} @ ${serial?.baud ?? 115200}`;
   const defaultPort = DEFAULT_PROFILE_PORT[protocol ?? "ssh"] ?? 22;
   const bracketed = host.includes(":") && !host.startsWith("[") ? `[${host}]` : host;
   const address = port === defaultPort ? host : `${bracketed}:${port}`;
@@ -629,7 +640,11 @@ const liveConn = (profileId: string): string | null =>
   Object.entries(app.connections).find(([, c]) => c.profileId === profileId && c.status === "connected")?.[0] ?? null;
 
 /** Resolves when the connection attempt ends (to connect sequentially during session restore) */
-export function openProfile(p: Profile, kind: "ssh" | "sftp" = "ssh"): Promise<void> {
+export function openProfile(
+  p: Profile,
+  kind: "ssh" | "sftp" = "ssh",
+  fmPaths?: { local?: string; remote?: string },
+): Promise<void> {
   touchRecent(p.id);
   const proto = p.protocol ?? "ssh";
   if (proto === "ftp" || proto === "ftps" || proto === "ftpes") {
@@ -643,18 +658,35 @@ export function openProfile(p: Profile, kind: "ssh" | "sftp" = "ssh"): Promise<v
       saveSecret: false,
       ...(p.ftpActive ? { ftpActive: true } : {}),
     };
-    return connectFtpTab(addTab({ kind: "ftp", title: p.name, ftpReq }));
+    return connectFtpTab(addTab({ kind: "ftp", title: p.name, ftpReq, ...(fmPaths ? { fmPaths } : {}) }));
   }
   if (proto === "telnet") {
     addTab({ kind: "telnet", title: p.name, telnet: { host: p.host, port: p.port, profileId: p.id } });
+    return Promise.resolve();
+  }
+  if (proto === "serial") {
+    const s = p.serial ?? { baud: 115200, ...SERIAL_DEFAULTS };
+    addTab({
+      kind: "serial",
+      title: p.name,
+      serial: {
+        port: p.host,
+        baud: s.baud,
+        dataBits: s.dataBits,
+        parity: s.parity,
+        stopBits: s.stopBits,
+        flowControl: s.flowControl,
+        profileId: p.id,
+      },
+    });
     return Promise.resolve();
   }
   const req = profileReq(p);
   const title = kind === "sftp" ? `SFTP: ${p.name}` : p.name;
   // SFTP uses the same profile's open connection (no re-authentication needed)
   const live = kind === "sftp" ? liveConn(p.id) : null;
-  if (live) addTab({ kind, title, req, connId: live });
-  else return connectTab(addTab({ kind, title, req }));
+  if (live) addTab({ kind, title, req, connId: live, ...(fmPaths ? { fmPaths } : {}) });
+  else return connectTab(addTab({ kind, title, req, ...(fmPaths ? { fmPaths } : {}) }));
   return Promise.resolve();
 }
 
@@ -741,6 +773,110 @@ export function quickConnect(text: string): boolean {
   };
   void connectTab(addTab({ kind: "ssh", title: `${username}@${host}`, req, offerSave: true }));
   return true;
+}
+
+/** Executes a single CLI / URI launch request once the vault is unlocked */
+export function applyLaunchRequest(req: LaunchRequest): void {
+  if (req.kind === "local") {
+    openLocal(null);
+    return;
+  }
+  if (req.kind === "profile") {
+    const q = req.name.trim();
+    const found =
+      app.profiles.find((p) => p.name === q) ??
+      app.profiles.find((p) => p.name.trim().toLowerCase() === q.toLowerCase());
+    if (found) void openProfile(found, req.sftp ? "sftp" : "ssh");
+    else toast(`${tr("err.profile.notFound")}: ${q}`, "error");
+    return;
+  }
+  if (req.kind === "telnet") {
+    const h = req.host.toLowerCase();
+    const saved = app.profiles.find(
+      (p) => p.protocol === "telnet" && p.host.toLowerCase() === h && (!req.portGiven || p.port === req.port),
+    );
+    if (saved) void openProfile(saved, "ssh");
+    else {
+      const title = req.portGiven ? `${req.host}:${req.port}` : req.host;
+      addTab({ kind: "telnet", title, telnet: { host: req.host, port: req.port } });
+    }
+    return;
+  }
+  if (req.kind === "ftp") {
+    const h = req.host.toLowerCase();
+    const fmPaths = req.remotePath ? { remote: req.remotePath } : undefined;
+    const saved = app.profiles.find(
+      (p) =>
+        p.protocol === req.protocol &&
+        p.host.toLowerCase() === h &&
+        (!req.portGiven || p.port === req.port) &&
+        (!req.username || p.username === req.username),
+    );
+    if (saved) {
+      void openProfile(saved, "ssh", fmPaths);
+      return;
+    }
+    if (!req.username) {
+      app.editor = { profile: null, draft: { name: req.host, host: req.host, port: req.port, protocol: req.protocol } };
+      return;
+    }
+    const ftpReq: FtpConnectRequest = {
+      host: req.host,
+      port: req.port,
+      protocol: req.protocol,
+      username: req.username,
+      profileId: null,
+      secret: null,
+      saveSecret: false,
+    };
+    void connectFtpTab(
+      addTab({ kind: "ftp", title: `${req.username}@${req.host}`, ftpReq, offerSave: true, ...(fmPaths ? { fmPaths } : {}) }),
+    );
+    return;
+  }
+  // req.kind === "ssh" (SSH or SFTP)
+  const h = req.host.toLowerCase();
+  const kind = req.sftp ? "sftp" : "ssh";
+  const fmPaths = req.sftp && req.remotePath ? { remote: req.remotePath } : undefined;
+  const saved = app.profiles.find(
+    (p) =>
+      (!p.protocol || p.protocol === "ssh") &&
+      p.host.toLowerCase() === h &&
+      (!req.portGiven || p.port === req.port) &&
+      (!req.username || (p.username === req.username && !req.keyPath)),
+  );
+  if (saved) {
+    void openProfile(saved, kind, fmPaths);
+    return;
+  }
+  if (!req.username) {
+    app.editor = {
+      profile: null,
+      draft: { name: req.host, host: req.host, port: req.port, ...(req.keyPath ? { auth: "key", keyPath: req.keyPath } : {}) },
+    };
+    return;
+  }
+  const connectReq: ConnectRequest = {
+    host: req.host,
+    port: req.port,
+    username: req.username,
+    auth: req.keyPath ? "key" : "agent",
+    keyPath: req.keyPath,
+    profileId: null,
+    secret: null,
+    saveSecret: false,
+    jumpProfileId: null,
+  };
+  const title = req.sftp ? `SFTP: ${req.username}@${req.host}` : `${req.username}@${req.host}`;
+  void connectTab(addTab({ kind, title, req: connectReq, offerSave: true, ...(fmPaths ? { fmPaths } : {}) }));
+}
+
+/** Drains and executes pending CLI / URI launch requests from the backend */
+export async function drainLaunchRequests(): Promise<void> {
+  if (app.vault !== "unlocked" || tabWindow) return;
+  const reqs = await api.launchTake().catch(() => []);
+  if (!Array.isArray(reqs) || reqs.length === 0 || app.vault !== "unlocked") return;
+  for (const r of reqs) applyLaunchRequest(r);
 }
 
 /** Dialog to save a quick connection tab; once saved, the tab and connection are linked to the new profile */
@@ -1134,6 +1270,16 @@ export function setTabColor(tab: Tab, color: ProfileColor | null): void {
 /** This tab's own color first, then its profile's */
 export const tabColor = (tab: Tab): ProfileColor | undefined => tab.color ?? tabProfile(tab)?.color ?? undefined;
 
+/** Color tag for a specific pane (its own SSH profile color, falling back to the tab's color) */
+export const paneColor = (tab: Tab, pane: Pane): ProfileColor | undefined => {
+  const pid = pane.source?.kind === "ssh" ? pane.source.profileId : null;
+  const prof = pid ? app.profiles.find((p) => p.id === pid) : null;
+  return prof?.color ?? tabColor(tab);
+};
+
+/** Red-tagged panes (production) are excluded from auto-join in Multi-Exec and get extra paste protection */
+export const isProdPane = (tab: Tab, pane: Pane): boolean => paneColor(tab, pane) === "red";
+
 export function setTabBell(tab: Tab, on: boolean): void {
   tab.bell = on;
 }
@@ -1297,6 +1443,7 @@ export function splitPane(tab: Tab, orientation?: "row" | "col", init: Partial<P
   const p = addPane(tab, at, init);
   tab.focusedPane = p.id;
   tab.zoomed = null;
+  syncTitle(tab);
   return p;
 }
 
@@ -1332,6 +1479,7 @@ export function showPane(tab: Tab, pane: Pane): void {
   [tab.panes[i], tab.panes[j]] = [tab.panes[j], tab.panes[i]];
   tab.focusedPane = pane.id;
   tab.zoomed = null;
+  syncTitle(tab);
 }
 
 /** Closes hidden panes after confirmation (processes in them end) */
@@ -1385,6 +1533,7 @@ export function closePane(tab: Tab, paneId: string): void {
     tab.layout = next;
     tab.sizes = null;
   }
+  syncTitle(tab);
 }
 
 /** Temporarily maximizes the focused pane to the whole area / restores it */
@@ -1430,6 +1579,7 @@ export function focusAdjacentPane(tab: Tab, delta: number, vertical = false): vo
   const i = tab.panes.findIndex((p) => p.id === tab.focusedPane);
   const next = i < 0 ? 0 : (((i + step) % n) + n) % n;
   tab.focusedPane = tab.panes[next].id;
+  syncTitle(tab);
 }
 const earlyTermExits = new Map<string, number | null>();
 
@@ -1652,15 +1802,20 @@ export function setMultiExec(on: boolean): void {
     const active = activeTab();
     for (const t of app.tabs) {
       const isActive = t === active;
-      for (const p of t.panes) p.joined = isActive;
+      const cap = capacity(t.layout);
+      t.panes.forEach((p, i) => {
+        p.joined = isActive && i < cap && !isProdPane(t, p);
+      });
     }
   }
 }
 
-/** Every pane in every tab takes part in broadcast input */
+/** Every non-production pane in every tab takes part in broadcast input (red/prod panes must be joined explicitly) */
 export function broadcastAll(): void {
   app.multiExec = true;
-  for (const p of allPanes()) p.joined = true;
+  for (const t of app.tabs) {
+    for (const p of t.panes) p.joined = !isProdPane(t, p);
+  }
 }
 
 /** Every pane leaves broadcast input; the mode stays on so panes can join again one by one */
@@ -2242,7 +2397,9 @@ export function autoLogFor(tab: Tab, pane: Pane): AutoLog | undefined {
     ? src.kind !== "local" && src.profileId
     : tab.kind === "ssh"
       ? tab.req?.profileId
-      : tab.kind === "telnet" && tab.telnet?.profileId;
+      : tab.kind === "telnet"
+        ? tab.telnet?.profileId
+        : tab.kind === "serial" && tab.serial?.profileId;
   const p = profileId ? app.profiles.find((x) => x.id === profileId) : undefined;
   if (!p?.autoLog) return undefined;
   return {
@@ -2470,6 +2627,88 @@ function restoreSources(tab: Tab, raw: unknown, sshLater: [Pane, Profile][]): vo
   });
 }
 
+/** Opens a saved session's tabs in order (used by both startup restore and named workspaces). Returns true if locked mid-open. */
+async function openSavedTabs(
+  saved: SavedSession,
+  opts?: { startAt?: number; onStep?: (next: number) => void },
+): Promise<boolean> {
+  await shellsLoaded;
+  let activeId: string | null = null;
+  const sshLater: [Pane, Profile][] = [];
+  const startAt = opts?.startAt ?? 0;
+  for (const [i, s] of saved.tabs.entries()) {
+    if (i < startAt) continue;
+    if (app.vault !== "unlocked") return true;
+    opts?.onStep?.(i + 1);
+    if (!s || typeof s !== "object") continue;
+    let pending: Promise<void> = Promise.resolve();
+    if (s.kind === "local") {
+      const id = typeof s.shell === "string" && s.shell ? s.shell : null;
+      const known = id ? app.shells.find((x) => x.id === id) ?? app.shells.find((x) => x.path === id && !x.args.length) : null;
+      openLocal(id ? (known ?? { id, name: id.split(/[\\/]/).pop() || id, path: id, args: [] }) : null);
+    } else if (s.kind === "forwards") {
+      openForwards();
+    } else if (s.kind === "serial") {
+      const port = typeof s.serial?.port === "string" ? s.serial.port : "";
+      const baud = Number(s.serial?.baud);
+      if (!port || !Number.isInteger(baud) || baud <= 0 || !(await serialPorts()).includes(port)) continue;
+      openSerial(port, baud, savedSerialSettings(s.serial));
+    } else if (s.kind === "ssh" || s.kind === "sftp") {
+      const p = app.profiles.find((x) => x.id === s.profileId);
+      if (!p) continue;
+      pending = openProfile(p, s.kind);
+    } else if (s.kind === "ftp") {
+      const p = app.profiles.find((x) => x.id === s.profileId);
+      if (!p) continue;
+      pending = openProfile(p, "ssh");
+    } else if (s.kind === "telnet") {
+      const host = typeof s.telnet?.host === "string" ? s.telnet.host.trim() : "";
+      const port = Number(s.telnet?.port);
+      if (!host || !Number.isInteger(port) || port < 1 || port > 65535) continue;
+      const profileId = typeof s.telnet?.profileId === "string" ? s.telnet.profileId : undefined;
+      addTab({ kind: "telnet", title: host, telnet: { host, port, ...(profileId ? { profileId } : {}) } });
+    } else continue;
+    const tab = activeTab();
+    if (!tab) continue;
+    if (tab.kind === "local" || tab.kind === "ssh") {
+      let n = Math.min(MAX_PANES, Math.max(1, Math.trunc(Number(s.panes)) || 1));
+      const valid = validLayout(s.layout);
+      if (!valid) n = Math.min(n, MAX_LINE);
+      const layout = valid ?? (s.orientation === "col" ? { cols: 1, rows: n } : { cols: n, rows: 1 });
+      while (tab.panes.length < n) tab.panes.push(newPane());
+      tab.layout = n < capacity(layout) ? shrink(layout, n) : layout;
+      if (s.sizes && Array.isArray(s.sizes.cols) && Array.isArray(s.sizes.rows)) {
+        tab.sizes = {
+          cols: s.sizes.cols.filter((v) => typeof v === "number" && Number.isFinite(v) && v > 0),
+          rows: s.sizes.rows.filter((v) => typeof v === "number" && Number.isFinite(v) && v > 0),
+        };
+      }
+      if (typeof s.zoomed === "number" && Number.isInteger(s.zoomed) && tab.panes[s.zoomed]) {
+        tab.zoomed = tab.panes[s.zoomed].id;
+      }
+      restoreSources(tab, s.sources, sshLater);
+      const names: unknown = s.paneNames;
+      if (Array.isArray(names)) tab.panes.forEach((p, k) => typeof names[k] === "string" && renamePane(p, names[k]));
+    }
+    if (typeof s.color === "string" && Object.hasOwn(COLOR_CLASS, s.color)) tab.color = s.color;
+    if (typeof s.sidePanel === "boolean") tab.sidePanel = s.sidePanel;
+    if (typeof s.title === "string") renameTab(tab.id, s.title.slice(0, 200));
+    if (i === saved.active) activeId = tab.id;
+    await pending;
+    let lockedMid = false;
+    for (const [pane, profile] of sshLater.splice(0)) {
+      if (app.vault !== "unlocked") {
+        lockedMid = true;
+        pane.connecting = false;
+        resetPane(pane);
+      } else if (app.tabs.some((t) => t.id === tab.id)) await openInPane(tab, pane, { kind: "ssh", profile });
+    }
+    if (lockedMid) return true;
+  }
+  if (activeId && app.tabs.some((t) => t.id === activeId)) app.activeId = activeId;
+  return false;
+}
+
 /** The first time the vault unlocks in this run, opens the last tabs in order (connection dialogs come one by one) */
 async function restoreSession(): Promise<void> {
   if (restoreStarted) return;
@@ -2479,86 +2718,10 @@ async function restoreSession(): Promise<void> {
     await shellsLoaded;
     const saved = settings.restoreTabs ? loadSession() : null;
     if (!saved) return;
-    let activeId: string | null = null;
-    const sshLater: [Pane, Profile][] = [];
-    for (const [i, s] of saved.tabs.entries()) {
-      if (i < restoreNext) continue;
-      if (app.vault !== "unlocked") {
-        lockedMidRestore = true;
-        return;
-      }
-      restoreNext = i + 1;
-      if (!s || typeof s !== "object") continue;
-      let pending: Promise<void> = Promise.resolve();
-      if (s.kind === "local") {
-        // The record holds the shell id; old records hold the path (the same for most shells)
-        const id = typeof s.shell === "string" && s.shell ? s.shell : null;
-        const known = id ? app.shells.find((x) => x.id === id) ?? app.shells.find((x) => x.path === id && !x.args.length) : null;
-        openLocal(id ? (known ?? { id, name: id.split(/[\\/]/).pop() || id, path: id, args: [] }) : null);
-      } else if (s.kind === "forwards") {
-        openForwards();
-      } else if (s.kind === "serial") {
-        const port = typeof s.serial?.port === "string" ? s.serial.port : "";
-        const baud = Number(s.serial?.baud);
-        // If the device isn't plugged in the tab doesn't open (no empty tab left with an error)
-        if (!port || !Number.isInteger(baud) || baud <= 0 || !(await serialPorts()).includes(port)) continue;
-        openSerial(port, baud, savedSerialSettings(s.serial));
-      } else if (s.kind === "ssh" || s.kind === "sftp") {
-        const p = app.profiles.find((x) => x.id === s.profileId);
-        if (!p) continue; // profile deleted
-        pending = openProfile(p, s.kind);
-      } else if (s.kind === "ftp") {
-        const p = app.profiles.find((x) => x.id === s.profileId);
-        if (!p) continue;
-        pending = openProfile(p, "ssh");
-      } else if (s.kind === "telnet") {
-        const host = typeof s.telnet?.host === "string" ? s.telnet.host.trim() : "";
-        const port = Number(s.telnet?.port);
-        if (!host || !Number.isInteger(port) || port < 1 || port > 65535) continue;
-        const profileId = typeof s.telnet?.profileId === "string" ? s.telnet.profileId : undefined;
-        addTab({ kind: "telnet", title: host, telnet: { host, port, ...(profileId ? { profileId } : {}) } });
-      } else continue;
-      const tab = activeTab();
-      if (!tab) continue;
-      if (tab.kind === "local" || tab.kind === "ssh") {
-        let n = Math.min(MAX_PANES, Math.max(1, Math.trunc(Number(s.panes)) || 1));
-        const valid = validLayout(s.layout);
-        // Old records had an orientation instead of a layout and at most 4 panes
-        if (!valid) n = Math.min(n, MAX_LINE);
-        const layout = valid ?? (s.orientation === "col" ? { cols: 1, rows: n } : { cols: n, rows: 1 });
-        while (tab.panes.length < n) tab.panes.push(newPane());
-        tab.layout = n < capacity(layout) ? shrink(layout, n) : layout;
-        if (s.sizes && Array.isArray(s.sizes.cols) && Array.isArray(s.sizes.rows)) {
-          tab.sizes = {
-            cols: s.sizes.cols.filter((v) => typeof v === "number" && Number.isFinite(v) && v > 0),
-            rows: s.sizes.rows.filter((v) => typeof v === "number" && Number.isFinite(v) && v > 0),
-          };
-        }
-        if (typeof s.zoomed === "number" && Number.isInteger(s.zoomed) && tab.panes[s.zoomed]) {
-          tab.zoomed = tab.panes[s.zoomed].id;
-        }
-        restoreSources(tab, s.sources, sshLater);
-        const names: unknown = s.paneNames;
-        if (Array.isArray(names)) tab.panes.forEach((p, k) => typeof names[k] === "string" && renamePane(p, names[k]));
-      }
-      if (typeof s.color === "string" && Object.hasOwn(COLOR_CLASS, s.color)) tab.color = s.color;
-      if (typeof s.sidePanel === "boolean") tab.sidePanel = s.sidePanel;
-      if (typeof s.title === "string") renameTab(tab.id, s.title.slice(0, 200));
-      if (i === saved.active) activeId = tab.id;
-      await pending;
-      // Panes connecting to other servers come after the tab's connection, in order (so dialogs don't stack)
-      // If the tab's connection was cancelled the tab is closed: no dialogs for the panes
-      for (const [pane, profile] of sshLater.splice(0)) {
-        if (app.vault !== "unlocked") {
-          // No connecting while locked: the pane opens with the tab's source
-          lockedMidRestore = true;
-          pane.connecting = false;
-          resetPane(pane);
-        } else if (app.tabs.some((t) => t.id === tab.id)) await openInPane(tab, pane, { kind: "ssh", profile });
-      }
-      if (lockedMidRestore) return;
-    }
-    if (activeId && app.tabs.some((t) => t.id === activeId)) app.activeId = activeId;
+    lockedMidRestore = await openSavedTabs(saved, {
+      startAt: restoreNext,
+      onStep: (n) => (restoreNext = n),
+    });
   } finally {
     if (lockedMidRestore) {
       restoreStarted = false;
@@ -2566,6 +2729,76 @@ async function restoreSession(): Promise<void> {
       session.restored = true;
     }
   }
+}
+
+// ---- Named Workspaces (saved tab & split-pane layouts; same local-only model as session restore) ----
+
+export interface SavedWorkspace {
+  id: string;
+  name: string;
+  savedAt: number;
+  session: SavedSession;
+}
+
+const WORKSPACES_KEY = "xaxa.workspaces.v1";
+const MAX_WORKSPACES = 20;
+
+function loadWorkspaces(): SavedWorkspace[] {
+  try {
+    const raw = JSON.parse(readStore(WORKSPACES_KEY) ?? "[]");
+    if (!Array.isArray(raw)) return [];
+    return raw.filter(
+      (w): w is SavedWorkspace =>
+        !!w &&
+        typeof w === "object" &&
+        typeof w.id === "string" &&
+        typeof w.name === "string" &&
+        w.session &&
+        Array.isArray(w.session.tabs),
+    );
+  } catch {
+    return [];
+  }
+}
+
+export const workspaces = $state<SavedWorkspace[]>(loadWorkspaces());
+
+function persistWorkspaces(): void {
+  writeStore(WORKSPACES_KEY, JSON.stringify(workspaces));
+}
+
+/** Saves the current open tabs and split-pane layouts as a named workspace (overwrites same name). */
+export function saveWorkspace(rawName: string): SavedWorkspace | null {
+  const name = rawName.trim().slice(0, 60);
+  if (!name) return null;
+  const snap = snapshot();
+  if (snap.tabs.length === 0) return null;
+  const idx = workspaces.findIndex((w) => w.name.toLowerCase() === name.toLowerCase());
+  const ws: SavedWorkspace = {
+    id: idx >= 0 ? workspaces[idx].id : `ws-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+    name,
+    savedAt: Date.now(),
+    session: snap,
+  };
+  if (idx >= 0) workspaces.splice(idx, 1);
+  workspaces.unshift(ws);
+  if (workspaces.length > MAX_WORKSPACES) workspaces.length = MAX_WORKSPACES;
+  persistWorkspaces();
+  return ws;
+}
+
+export function deleteWorkspace(id: string): void {
+  const idx = workspaces.findIndex((w) => w.id === id);
+  if (idx < 0) return;
+  workspaces.splice(idx, 1);
+  persistWorkspaces();
+}
+
+export async function openWorkspace(id: string): Promise<boolean> {
+  const ws = workspaces.find((w) => w.id === id);
+  if (!ws || app.vault !== "unlocked") return false;
+  await openSavedTabs(ws.session);
+  return true;
 }
 
 // ---- Connect flow and dialogs ----

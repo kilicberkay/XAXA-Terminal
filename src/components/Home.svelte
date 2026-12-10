@@ -1,7 +1,7 @@
 <script lang="ts">
   import { app, forgetRecent, loadProfiles, openForwards, openLocal, openProfile, profileTarget } from "../lib/app.svelte";
   import { t } from "../lib/i18n.svelte";
-  import { settings, shortcut } from "../lib/settings.svelte";
+  import { keyLabel, settings, shortcut } from "../lib/settings.svelte";
   import BrandLockup from "./BrandLockup.svelte";
   import Icon, { type IconName } from "./Icon.svelte";
   import SshConfigImport from "./SshConfigImport.svelte";
@@ -47,14 +47,14 @@
   ];
   // The user's own assignments (Settings > Shortcuts); Ctrl+K is fixed
   const KEYS: [string, string][] = $derived([
-    [`Ctrl+K / ${shortcut("palette")}`, "home.keyCommandPalette"],
-    [shortcut("newTab"), "home.keyNewLocal"],
-    [shortcut("closeTab"), "home.keyCloseTab"],
-    [shortcut("nextTab"), "home.keyNextTab"],
-    [shortcut("prevTab"), "home.keyPrevTab"],
-    [shortcut("splitPane"), "home.keySplit"],
-    [shortcut("toggleSidebar"), "home.keySidebar"],
-    [shortcut("lock"), "home.keyLockVault"],
+    [[keyLabel("Ctrl+K"), keyLabel(shortcut("palette"))].filter(Boolean).join(" / "), "home.keyCommandPalette"],
+    [keyLabel(shortcut("newTab")), "home.keyNewLocal"],
+    [keyLabel(shortcut("closeTab")), "home.keyCloseTab"],
+    [keyLabel(shortcut("nextTab")), "home.keyNextTab"],
+    [keyLabel(shortcut("prevTab")), "home.keyPrevTab"],
+    [keyLabel(shortcut("splitPane")), "home.keySplit"],
+    [keyLabel(shortcut("toggleSidebar")), "home.keySidebar"],
+    [keyLabel(shortcut("lock")), "home.keyLockVault"],
   ]);
 </script>
 
@@ -109,11 +109,12 @@
               <span class="min-w-0 flex-1 {step.done ? 'text-muted line-through' : 'text-fg'}">
                 {t(step.key)}{#if step.done}<span class="sr-only"> ({t("home.checklistDone")})</span>{/if}
               </span>
-              <!-- The first step's buttons (new / import) are in the empty Recent list below -->
-              {#if !step.done && i > 0}
-                {#if i === 1}
+              {#if !step.done}
+                {#if i === 0}
+                  <button type="button" class="btn btn-sm" onclick={() => { app.editor = { profile: null }; }}>{t("home.newSsh")}</button>
+                {:else if i === 1}
                   <button type="button" class="btn btn-sm" onclick={tryPalette}>
-                    {t("home.checklistPaletteOpen")} <kbd class="kbd" dir="ltr">Ctrl+K</kbd>
+                    {t("home.checklistPaletteOpen")} <kbd class="kbd" dir="ltr">{keyLabel("Ctrl+K")}</kbd>
                   </button>
                 {:else}
                   <button type="button" class="btn btn-sm" onclick={pickTheme}>{t("home.checklistThemeOpen")}</button>
@@ -177,10 +178,14 @@
       <section aria-labelledby="home-keys">
         <h2 id="home-keys" class="eyebrow">{t("home.shortcuts")}</h2>
         <dl class="mt-2 space-y-2 text-sm">
-          {#each KEYS as [k, d] (k)}
+          {#each KEYS as [k, d] (d)}
             <div class="flex items-center justify-between gap-6">
               <dt class="text-subtle">{t(d)}</dt>
-              <dd class="shrink-0"><kbd class="kbd whitespace-nowrap" dir="ltr">{k}</kbd></dd>
+              {#if k}
+                <dd class="shrink-0"><kbd class="kbd whitespace-nowrap" dir="ltr">{k}</kbd></dd>
+              {:else}
+                <dd class="shrink-0 text-xs text-muted">{t("settings.shortcutOff")}</dd>
+              {/if}
             </div>
           {/each}
         </dl>

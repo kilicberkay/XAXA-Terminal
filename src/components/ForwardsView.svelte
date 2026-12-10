@@ -77,13 +77,26 @@
     return id ? app.profiles.find((p) => p.id === id) : undefined;
   });
 
+  const sameSpec = (a: ForwardSpec, b: ForwardSpec): boolean =>
+    a.kind === b.kind &&
+    a.bindHost === b.bindHost &&
+    a.bindPort === b.bindPort &&
+    (a.destHost ?? null) === (b.destHost ?? null) &&
+    (a.destPort ?? null) === (b.destPort ?? null);
+
   async function saveToProfile() {
     submitted = true;
     if (!valid || !profile || busy) return;
+    const spec = buildSpec();
+    if (profile.tunnels?.some((x) => sameSpec(x, spec))) {
+      toast(t("forwards.savedToProfile", { name: profile.name }), "success");
+      submitted = false;
+      return;
+    }
     const { hasSecret: _, ...rest } = profile;
     busy = true;
     try {
-      await api.profileSave({ ...rest, tunnels: [...(profile.tunnels ?? []), buildSpec()] });
+      await api.profileSave({ ...rest, tunnels: [...(profile.tunnels ?? []), spec] });
       record("profile.edit", profile.name, { restore: { kind: "profileEdit", before: profileInput(profile) } });
       await loadProfiles();
       toast(t("forwards.savedToProfile", { name: profile.name }), "success");
@@ -114,27 +127,37 @@
     }
   }
 
+  const rowBusy = new Set<string>();
+
   function remember(f: ActiveForward | undefined) {
-    if (f && !stopped.some((s) => s.id === f.id)) stopped.push(f);
+    if (f && !stopped.some((s) => s.id === f.id || (s.connId === f.connId && sameSpec(s.spec, f.spec)))) stopped.push(f);
   }
 
   async function restart(f: ActiveForward) {
+    if (rowBusy.has(f.id)) return;
+    rowBusy.add(f.id);
     try {
       await api.forwardStart(f.connId, f.spec);
       stopped = stopped.filter((s) => s.id !== f.id);
       toast(t("forwards.started", { addr: addr(f.spec.bindHost, f.spec.bindPort) }), "success");
     } catch (e) {
       toast(errorText(e), "error");
+    } finally {
+      rowBusy.delete(f.id);
     }
     void load();
   }
 
   async function stop(f: ActiveForward) {
+    if (rowBusy.has(f.id)) return;
+    rowBusy.add(f.id);
     try {
       await api.forwardStop(f.id);
       remember(f);
     } catch (e) {
       toast(errorText(e), "error");
+    } finally {
+      rowBusy.delete(f.id);
     }
     void load();
   }
@@ -147,6 +170,16 @@
     const firstErr = results.find((r): r is PromiseRejectedResult => r.status === "rejected");
     if (firstErr) toast(errorText(firstErr.reason), "error");
     void load();
+  }
+
+  function loadIntoForm(f: ActiveForward) {
+    if (connections.some((c) => c.connId === f.connId)) connId = f.connId;
+    kind = f.spec.kind;
+    bindHost = f.spec.bindHost;
+    bindPort = String(f.spec.bindPort);
+    destHost = f.spec.destHost ?? "";
+    destPort = f.spec.destPort !== null ? String(f.spec.destPort) : "";
+    submitted = false;
   }
 
   async function copyAddr(address: string) {
@@ -176,7 +209,7 @@
       void load();
     }).then(
       (fn) => (destroyed ? fn() : (unlisten = fn)),
-      (e) => console.error("forward-closed dinlenemedi:", e),
+      (e) => console.error("forward-closed listener failed:", e),
     );
     return () => {
       destroyed = true;
@@ -323,7 +356,7 @@
         </h2>
         <div class="flex items-center gap-1">
           {#if forwards.length > 1}
-            <button type="button" class="btn btn-sm btn-ghost text-danger hover:bg-danger-soft" onclick={() => (stopAllOpen = true)}>
+            <button type="button" class="btn btn-sm btn-danger-ghost" onclick={() => (stopAllOpen = true)}>
               <Icon name="stop" size={12} /> {t("forwards.stopAll")}
             </button>
           {/if}
@@ -349,7 +382,7 @@
               <th class="ps-4">{t("forwards.kind")}</th>
               <th>{t("forwards.localAddress")}</th>
               <th>{t("forwards.destination")}</th>
-              <th class="hidden @lg:table-cell">{t("forwards.connection")}</th>
+              <th>{t("forwards.connection")}</th>
               <th class="pe-4"><span class="sr-only">{t("forwards.actions")}</span></th>
             </tr>
           </thead>
@@ -391,7 +424,7 @@
                     </span>
                   </div>
                 </td>
-                <td class="hidden text-subtle @lg:table-cell">
+                <td class="text-subtle">
                   <div class="max-w-48 truncate" title={labelOf(f.connId)}>{labelOf(f.connId)}</div>
                 </td>
                 <td class="pe-4 text-end">
@@ -422,10 +455,22 @@
             {@const localAddr = addr(f.spec.bindHost, f.spec.bindPort)}
             <li class="flex items-center gap-3 ps-4 pe-2 py-2 text-xs">
               <span class="badge">{KIND_FLAG[f.spec.kind]}</span>
-              <span class="min-w-0 flex-1 truncate font-mono" dir="ltr">
-                {localAddr} → {f.spec.kind === "dynamic" ? "SOCKS5" : addr(f.spec.destHost ?? "", f.spec.destPort)}
+              <span class="min-w-0 flex-1">
+                <span class="block truncate font-mono" dir="ltr">
+                  {localAddr} → {f.spec.kind === "dynamic" ? "SOCKS5" : addr(f.spec.destHost ?? "", f.spec.destPort)}
+                </span>
+                <span class="block truncate text-[11px] text-subtle @lg:hidden" title={labelOf(f.connId)}>{labelOf(f.connId)}</span>
               </span>
               <span class="hidden max-w-48 truncate text-subtle @lg:block" title={labelOf(f.connId)}>{labelOf(f.connId)}</span>
+              <button
+                type="button"
+                class="btn-icon size-7"
+                aria-label={t("forwards.edit")}
+                title={t("forwards.edit")}
+                onclick={() => loadIntoForm(f)}
+              >
+                <Icon name="pencil" size={13} />
+              </button>
               <!-- Restarting needs the original SSH connection -->
               <button
                 type="button"

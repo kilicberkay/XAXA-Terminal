@@ -6,7 +6,6 @@
   import { api } from "../lib/api";
   import { app, syncTitle } from "../lib/app.svelte";
   import { AVAILABLE, rich, t } from "../lib/i18n.svelte";
-  import { DEFAULT_ACCENT } from "../lib/accent";
   import { detectLocale, LOCALES } from "../lib/locales";
   import {
     BELL_STYLES,
@@ -32,7 +31,6 @@
     SHORTCUT_LABELS,
     SHORTCUTS,
     TERMINAL_SCHEMES,
-    UI_SCALES,
     validX11Display,
     type CursorStyle,
     type ShortcutId,
@@ -99,7 +97,7 @@
       icon: "settings",
       label: () => t("settings.catGeneral"),
       keywords: () =>
-        `${t("settings.catGeneral")} ${t("settings.appearance")} ${t("settings.theme")} ${t("settings.language")} ${t("settings.uiScale")} ${t("settings.accentColor")} ${t("settings.closeToTray")} ${t("settings.sessions")} ${t("settings.restoreTabs")} ${t("settings.autoReconnect")} ${t("settings.confirmCloseTab")} ${t("settings.x11Display")} ${t("settings.autostart")} ${t("settings.startMinimized")} ${t("settings.notifications")} ${t("settings.notifyDisconnect")} ${t("settings.notifyTransfer")} ${t("settings.notifyBell")} ${t("settings.backup")} ${t("settings.exportSettings")} ${t("settings.importSettings")} ${t("settings.resetSettings")} theme language scale zoom size accent colour color tray sessions tabs reconnect close confirm x11 display autostart startup minimized notifications export import backup reset defaults`,
+        `${t("settings.catGeneral")} ${t("settings.appearance")} ${t("settings.theme")} ${t("settings.language")} ${t("settings.closeToTray")} ${t("settings.sessions")} ${t("settings.restoreTabs")} ${t("settings.autoReconnect")} ${t("settings.confirmCloseTab")} ${t("settings.x11Display")} ${t("settings.autostart")} ${t("settings.startMinimized")} ${t("settings.notifications")} ${t("settings.notifyDisconnect")} ${t("settings.notifyTransfer")} ${t("settings.notifyBell")} ${t("settings.backup")} ${t("settings.exportSettings")} ${t("settings.importSettings")} ${t("settings.resetSettings")} theme language tray sessions tabs reconnect close confirm x11 display autostart startup minimized notifications export import backup reset defaults`,
     },
     {
       id: "terminal",
@@ -158,7 +156,14 @@
     if (!panel || !q) return null;
     const labels = panel.querySelectorAll<HTMLElement>("label, .label, h3, h4, [data-search]");
     const hit = [...labels].find((el) => (el.dataset.search ?? el.textContent ?? "").toLowerCase().includes(q));
-    return hit?.closest<HTMLElement>("[data-setting]") ?? hit?.parentElement ?? null;
+    if (!hit) return null;
+    const linked = hit instanceof HTMLLabelElement && hit.htmlFor ? document.getElementById(hit.htmlFor) : null;
+    return (
+      hit.closest<HTMLElement>("[data-setting]") ??
+      (linked && hit.parentElement && !hit.parentElement.contains(linked) ? hit.parentElement.parentElement : null) ??
+      hit.parentElement ??
+      null
+    );
   }
 
   // Jumps to and highlights the matching setting, not only the category
@@ -291,10 +296,18 @@
       recording = null;
       return;
     }
+    if ((e.key === "Backspace" || e.key === "Delete") && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      conflict = altWarning = "";
+      if (SHORTCUTS[id] === "") delete settings.shortcuts[id];
+      else settings.shortcuts[id] = "";
+      recording = null;
+      return;
+    }
     const combo = comboOf(e);
     if (!combo) return; // only a modifier, or no Ctrl: keep waiting
     const other = SHORTCUT_IDS.find((x) => x !== id && shortcut(x) === combo);
-    if (other || FIXED_SHORTCUTS.includes(combo)) {
+    const fixedCopyPaste = settings.ctrlCopyPaste && (combo === "Ctrl+C" || combo === "Ctrl+V");
+    if (other || FIXED_SHORTCUTS.includes(combo) || fixedCopyPaste) {
       conflict = t("settings.shortcutConflict", {
         keys: keyLabel(combo),
         action: other ? t(SHORTCUT_LABELS[other]) : t("settings.shortcutFixed"),
@@ -347,7 +360,7 @@
   flush={true}
   onclose={() => (filter = "")}
 >
-  <div class="flex h-[min(640px,calc(85vh-3rem))]">
+  <div class="flex h-[min(640px,calc(85vh-3rem-2px))] min-h-0 flex-1">
     <aside class="flex w-[210px] shrink-0 flex-col gap-2 border-e border-line bg-wash/40 p-2.5">
       <div class="relative">
         <Icon name="search" size={14} class="pointer-events-none absolute start-2.5 top-1/2 -translate-y-1/2 text-muted" />
@@ -426,40 +439,6 @@
                 {/each}
               </select>
             </div>
-            <div>
-              <span class="label" id="st-ui-scale">{t("settings.uiScale")}</span>
-              <div class="segmented" role="group" aria-labelledby="st-ui-scale">
-                {#each UI_SCALES as scale (scale)}
-                  <button
-                    type="button"
-                    class="segment"
-                    aria-pressed={settings.uiScale === scale}
-                    onclick={() => (settings.uiScale = scale)}
-                  >
-                    {scale}%
-                  </button>
-                {/each}
-              </div>
-            </div>
-            <div>
-              <label class="label" for="st-accent">{t("settings.accentColor")}</label>
-              <div class="flex items-center gap-2">
-                <input
-                  id="st-accent"
-                  type="color"
-                  class="h-8 w-12 cursor-pointer rounded-md border border-line bg-transparent p-0.5"
-                  aria-describedby="st-accent-help"
-                  value={settings.accentColor || DEFAULT_ACCENT}
-                  onchange={(e) => (settings.accentColor = e.currentTarget.value)}
-                />
-                {#if settings.accentColor}
-                  <button type="button" class="btn btn-ghost btn-sm" onclick={() => (settings.accentColor = "")}>
-                    {t("settings.accentReset")}
-                  </button>
-                {/if}
-              </div>
-              <p id="st-accent-help" class="help">{t("settings.accentColorHelp")}</p>
-            </div>
             <div class="flex items-start justify-between gap-4">
               <div>
                 <label class="text-sm text-fg" for="st-close-to-tray">{t("settings.closeToTray")}</label>
@@ -495,7 +474,7 @@
                 }}
               />
             </div>
-            <div class="flex items-start justify-between gap-4">
+            <div class="flex items-start justify-between gap-4 transition-opacity {autostart ? '' : 'opacity-60'}">
               <div>
                 <label class="text-sm text-fg" for="st-start-minimized">{t("settings.startMinimized")}</label>
                 <p id="st-start-minimized-help" class="help">{t("settings.startMinimizedHelp")}</p>
@@ -506,6 +485,7 @@
                 class="switch mt-0.5"
                 role="switch"
                 aria-describedby="st-start-minimized-help"
+                disabled={!autostart}
                 bind:checked={settings.startMinimized}
               />
             </div>
@@ -586,7 +566,7 @@
               <button type="button" class="btn btn-sm" onclick={importFromFile}>
                 <Icon name="upload" size={13} />{t("settings.importSettings")}
               </button>
-              <button type="button" class="btn btn-ghost btn-sm text-danger" onclick={() => (resetOpen = true)}>
+              <button type="button" class="btn btn-danger-outline btn-sm ms-auto" onclick={() => (resetOpen = true)}>
                 <Icon name="refresh" size={13} />{t("settings.resetSettings")}
               </button>
             </div>
@@ -1041,10 +1021,27 @@
           </div>
 
           <div class="space-y-2">
-            <h4 class="eyebrow">
-              {t("settings.shortcutsEditable")}
-            </h4>
+            <div class="flex items-center justify-between gap-2">
+              <h4 class="eyebrow">
+                {t("settings.shortcutsEditable")}
+              </h4>
+              {#if Object.keys(settings.shortcuts).length}
+                <button
+                  type="button"
+                  class="btn btn-xs btn-danger-ghost"
+                  onclick={() => {
+                    for (const k of SHORTCUT_IDS) delete settings.shortcuts[k];
+                    conflict = altWarning = "";
+                    recording = null;
+                  }}
+                >
+                  {t("settings.shortcutResetAll")}
+                </button>
+              {/if}
+            </div>
             <p class="help">{t("settings.shortcutsEditableHelp")}</p>
+            {#if conflict}<p class="sticky top-0 z-10 rounded-md border border-danger-border/40 bg-danger-soft px-2.5 py-1.5 text-xs text-danger" role="alert">{conflict}</p>{/if}
+            {#if altWarning}<p class="sticky top-0 z-10 rounded-md border border-warn-line bg-warn-soft px-2.5 py-1.5 text-xs text-warning" role="status">{altWarning}</p>{/if}
             <ul class="space-y-1 text-xs text-fg-2">
               {#each SHORTCUT_IDS as id (id)}
                 <li class="flex items-center justify-between gap-3">
@@ -1082,8 +1079,6 @@
                 </li>
               {/each}
             </ul>
-            {#if conflict}<p class="text-xs text-danger" role="alert">{conflict}</p>{/if}
-            {#if altWarning}<p class="text-xs text-warning" role="status">{altWarning}</p>{/if}
           </div>
 
           <div class="space-y-2">
@@ -1116,7 +1111,7 @@
               onchange={(e) => (settings.checkUpdates = e.currentTarget.checked)}
             />
           </div>
-          <div class="flex items-start justify-between gap-4">
+          <div class="flex items-start justify-between gap-4 transition-opacity {settings.checkUpdates === true ? '' : 'opacity-60'}">
             <div>
               <label class="text-sm text-fg" for="st-autoDownloadUpdates">{t("settings.autoDownloadUpdates")}</label>
               <p id="st-autoDownloadUpdates-help" class="help">{t("settings.autoDownloadUpdatesHelp")}</p>

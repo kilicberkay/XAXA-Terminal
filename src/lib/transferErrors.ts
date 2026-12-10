@@ -6,7 +6,7 @@ import type { Transfer } from "./transfers.svelte";
 
 export type ErrorKind =
   | "permission" | "notFound" | "space" | "quota" | "readOnly" | "busy" | "server"
-  | "connection" | "closed" | "auth" | "resume" | "locked" | "diskFull" | "nameRefused" | "unsafeName" | "partial"
+  | "connection" | "closed" | "auth" | "resume" | "locked" | "diskFull" | "nameRefused" | "unsafeName" | "specialEntry" | "partial"
   | "unknown";
 export type ErrorAction = "retry" | "restart" | "reveal" | "copy";
 export interface ErrorInfo {
@@ -50,6 +50,7 @@ const KINDS: Record<string, ErrorKind> = {
   "err.fs.diskFull": "diskFull",
   "err.fs.unsafeName": "unsafeName",
   "err.fs.notUtf8": "unsafeName",
+  "err.fs.special": "specialEntry",
   "err.sftp.skipped": "partial",
   "err.ftp.skipped": "partial",
 };
@@ -69,6 +70,7 @@ const ACTIONS: Partial<Record<ErrorKind, ErrorAction[]>> = {
   nameRefused: ["retry", "reveal", "copy"],
   // Retrying would write over the sibling the name collides with
   unsafeName: ["reveal", "copy"],
+  specialEntry: ["reveal", "copy"],
   notFound: ["reveal", "copy"],
   readOnly: ["reveal", "copy"],
   quota: ["copy"],

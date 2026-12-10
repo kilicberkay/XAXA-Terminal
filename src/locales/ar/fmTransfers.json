@@ -90,5 +90,7 @@
   "fmTransfers.retryFailedItems": "إعادة محاولة العناصر الفاشلة",
   "fmTransfers.moreActions": "إجراءات نقل إضافية",
   "fmTransfers.selected": "محدد",
-  "fmTransfers.waitingReconnect": "بانتظار إعادة الاتصال"
+  "fmTransfers.waitingReconnect": "بانتظار إعادة الاتصال",
+  "fmTransfers.retried": "تمت إعادة محاولة {count}",
+  "fmTransfers.resize": "تغيير حجم قائمة النقل"
 }

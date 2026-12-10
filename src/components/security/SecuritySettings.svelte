@@ -68,6 +68,7 @@
   }
 
   async function resetVaultDir(): Promise<void> {
+    if (locBusy) return;
     locBusy = true;
     try {
       // Switching to a folder that holds another vault locks this one
@@ -165,7 +166,6 @@
       dlgOpen = false;
     } catch (err) {
       error = errorText(err);
-      busy = false;
       await tick();
       document.getElementById(`${uid}-form`)?.querySelector("input")?.focus();
     } finally {

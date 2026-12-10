@@ -10,6 +10,7 @@
     closeTab,
     confirmCloseTabs,
     cycleTab,
+    deleteWorkspace,
     duplicateTab,
     hasTerminal,
     focusedPane,
@@ -20,18 +21,22 @@
     openLocal,
     openProfile,
     openSearch,
+    openWorkspace,
     paneActions,
     reconnectState,
     reconnectTab,
     reopenClosedTab,
     requestClosePane,
     runSnippet,
+    saveWorkspace,
     setLayout,
     setMultiExec,
     splitPane,
+    tabProfile,
     toggleRecording,
     toggleSidePanel,
     toggleZoom,
+    workspaces,
     type TabKind,
   } from "../lib/app.svelte";
   import { version } from "../../package.json";
@@ -42,6 +47,7 @@
   import { moveTabToWindow } from "../lib/tabWindows.svelte";
   import { MAIN_WINDOW, tabWindow } from "../lib/windowRole";
   import { fold } from "../lib/fold";
+  import { rankSnippetsForProfile } from "../lib/snippets";
   import { t } from "../lib/i18n.svelte";
   import {
     FIXED_KEYS,
@@ -147,7 +153,7 @@
           id,
           t(SHORTCUT_LABELS[id]),
           // The palette's own key and the fixed Ctrl+K share one entry
-          id === "palette" ? fixedKeys([shortcut(id), ...FIXED_KEYS.palette].filter(Boolean)) : shortcut(id),
+          id === "palette" ? fixedKeys([shortcut(id), ...FIXED_KEYS.palette].filter(Boolean)) : keyLabel(shortcut(id)),
           () => {
             if (id !== "palette" && id !== "shortcutList") onshortcut?.(id);
           },
@@ -206,8 +212,10 @@
     }
 
     const snippetCat = t("palette.snippets");
-    for (const s of app.snippets) {
-      const needsConfirm = app.multiExec && s.execute;
+    const curTab = activeTab();
+    const rankedSnippets = rankSnippetsForProfile(app.snippets, curTab ? tabProfile(curTab) : null);
+    for (const s of rankedSnippets) {
+      const needsConfirm = app.multiExec && (s.execute || s.command.includes("\n"));
       items.push({
         id: `snippet:${s.id}`,
         category: "snippet",
@@ -216,11 +224,41 @@
         detail: s.command,
         icon: "zap",
         confirmMultiExec: needsConfirm,
-        run: () => void runSnippet(s.command, s.execute, s.name),
+        run: () => void runSnippet(s.command, s.execute, s.name).then(() => app.focusSeq++),
       });
     }
 
     const actionCat = t("palette.actions");
+    for (const ws of workspaces) {
+      items.push({
+        id: `workspace:${ws.id}`,
+        category: "action",
+        categoryLabel: actionCat,
+        label: ws.name,
+        detail: `${ws.session.tabs.length} ${t("palette.tabs").toLowerCase()}`,
+        icon: "split-h",
+        shortcut: "Shift+Enter: ✕",
+        run: (shift) => {
+          if (shift) deleteWorkspace(ws.id);
+          else void openWorkspace(ws.id);
+        },
+      });
+    }
+    if (app.tabs.length > 0 && !tabWindow) {
+      items.push({
+        id: "action:save-workspace",
+        category: "action",
+        categoryLabel: actionCat,
+        label: `${t("common.save")} workspace`,
+        detail: activeTab()?.title ?? undefined,
+        icon: "split-h",
+        run: () => {
+          const name = activeTab()?.title || `Workspace ${workspaces.length + 1}`;
+          const ws = saveWorkspace(name);
+          if (ws) toast(`${ws.name} (${ws.session.tabs.length})`, "success", 2000);
+        },
+      });
+    }
     items.push(
       {
         id: "action:new-local",
@@ -319,6 +357,31 @@
         label: t("status.history"),
         icon: "clock",
         run: () => openDrawer("history"),
+      },
+      {
+        id: "action:transfers",
+        category: "action",
+        categoryLabel: actionCat,
+        label: t("status.transfers"),
+        icon: "upload",
+        run: () => openDrawer("transfers"),
+      },
+      {
+        id: "action:connections",
+        category: "action",
+        categoryLabel: actionCat,
+        label: t("status.connections"),
+        icon: "plug",
+        run: () => openDrawer("connections"),
+      },
+      {
+        id: "action:toggle-sidebar",
+        category: "action",
+        categoryLabel: actionCat,
+        label: t("tabs.toggleSidebar"),
+        icon: "panel-left",
+        shortcut: keyLabel(shortcut("toggleSidebar")),
+        run: () => (app.sidebarOpen = !app.sidebarOpen),
       },
       {
         id: "action:report-bug",
@@ -487,7 +550,7 @@
           categoryLabel: actionCat,
           label: t("terminal.search"),
           icon: "search",
-          shortcut: "Ctrl+Shift+F",
+          shortcut: keyLabel(FIXED_KEYS.search[0]),
           run: () => openSearch(pane),
         },
         {
@@ -829,7 +892,9 @@
               {/if}
               {#if item.shortcut}
                 <kbd class="shrink-0 rounded border border-line bg-surface px-1.5 py-0.5 font-mono text-[10px] text-muted">
-                  {keyLabel(item.shortcut)}
+                  {item.category === "profile" || mode === "shortcuts" || item.id === "action:find" || item.id === "action:toggle-sidebar"
+                    ? item.shortcut
+                    : keyLabel(item.shortcut)}
                 </kbd>
               {/if}
             </div>

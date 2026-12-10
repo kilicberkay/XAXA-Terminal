@@ -32,3 +32,37 @@ export const unsafeForTerminal = (path: string): boolean => /[\x00-\x1f\x7f\\!]/
 
 /** ` cd -- '<path>'` + Enter; single quotes escaped as `'\''`, leading space keeps it out of history */
 export const cdLine = (path: string): string => ` cd -- '${path.replaceAll("'", "'\\''")}'\r`;
+
+/**
+ * Extracts a likely POSIX remote file path from a terminal text selection.
+ * Strips surrounding quotes, trailing punctuation and `:line[:col]` suffixes (compiler/log output).
+ * Resolves relative paths (`./foo`, `../bar`, `a/b`) against `cwd` when known.
+ */
+export function extractRemotePath(selection: string, cwd: string | null): string | null {
+  let s = selection.trim();
+  if (!s || /[\r\n\x00-\x1f\x7f]/.test(s) || s.length > 512) return null;
+  // Strip matching or stray outer quotes / brackets
+  s = s.replace(/^['"`(<[]+/, "").replace(/['"`>),;\]]+$/, "");
+  // Strip trailing :line or :line:col (e.g. /var/log/app.log:42:5)
+  s = s.replace(/:\d+(?::\d+)?$/, "");
+  if (!s || /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(s)) return null; // ignore URLs
+  if (/[*?<>|&;$`\\]/.test(s)) return null;
+
+  // Absolute or home-relative path
+  if (s.startsWith("/") || s.startsWith("~/")) {
+    return s.length > 1 ? s : null;
+  }
+  // Relative path with a slash or explicit dot-slash, resolved against cwd
+  if (cwd && (s.startsWith("./") || s.startsWith("../") || s.includes("/"))) {
+    const base = cwd.endsWith("/") ? cwd.slice(0, -1) : cwd;
+    const parts = `${base}/${s}`.split("/");
+    const norm: string[] = [];
+    for (const part of parts) {
+      if (!part || part === ".") continue;
+      if (part === "..") norm.pop();
+      else norm.push(part);
+    }
+    return norm.length ? `/${norm.join("/")}` : null;
+  }
+  return null;
+}

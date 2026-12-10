@@ -31,6 +31,7 @@
 <script lang="ts">
   import { isTauri } from "@tauri-apps/api/core";
   import { getCurrentWebview } from "@tauri-apps/api/webview";
+  import { open as openDialog } from "@tauri-apps/plugin-dialog";
   import { onMount, tick, untrack } from "svelte";
   import { Terminal, type ITheme } from "@xterm/xterm";
   import { FitAddon } from "@xterm/addon-fit";
@@ -39,6 +40,8 @@
   import { WebLinksAddon } from "@xterm/addon-web-links";
   import { Unicode11Addon } from "@xterm/addon-unicode11";
   import { api, onSessionLogError, type FileEntry, type FolderPolicy } from "../lib/api";
+  import { ExpectRunner } from "../lib/expect";
+  import { openExternal } from "../lib/externalEdits.svelte";
   import { compileRules, highlightTerminal, paletteColors } from "../lib/keywordHighlight";
   import { notifyBell, notifyCommandDone, notifyKeyword } from "../lib/notify";
   import { enqueue, transfers } from "../lib/transfers.svelte";
@@ -55,6 +58,7 @@
     openInPane,
     openSearch,
     paneActions,
+    paneColor,
     paneConnId,
     paneLabel,
     RECONNECT_TRIES,
@@ -90,7 +94,7 @@
     zoomFont,
     type OverwritePolicy,
   } from "../lib/settings.svelte";
-  import { parseOsc7 } from "../lib/shell";
+  import { extractRemotePath, parseOsc7 } from "../lib/shell";
   import { schemeBackground, terminalTheme } from "../lib/terminalTheme";
   // tr: in terminal setup the local `t` is the xterm instance, so translation is called as tr there
   import { isRtl, rich, t, t as tr } from "../lib/i18n.svelte";
@@ -441,13 +445,23 @@
     term?.focus();
   }
 
-  /** Returns true if the text was sent for confirmation (multi-line, or a risky command while broadcasting) */
+  const paneTagColor = $derived(paneColor(tab, pane));
+  const isProd = $derived(paneTagColor === "red");
+  const PANE_COLOR_CLASS = {
+    red: "bg-danger",
+    amber: "bg-warning",
+    green: "bg-success",
+    blue: "bg-info",
+    purple: "bg-purple-500",
+  } as const;
+
+  /** Returns true if the text was sent for confirmation (multi-line, or a risky command while broadcasting or on a red/prod pane) */
   function holdMultiline(text: string): boolean {
     // With bracketed paste on (bash 5.1+, fish, zsh, vim, Claude Code…) the program gets the text as one block, lines do not run as commands.
-    // Broadcast input also reaches other panes whose programs may not have it on: always ask then.
+    // Broadcast input and red/production panes always confirm risky or multi-line pastes.
     const broadcast = app.multiExec && pane.joined;
-    pasteDanger = broadcast && RISKY_PASTE.test(text);
-    const ask = settings.confirmMultilinePaste && !(term?.modes.bracketedPasteMode && !broadcast) && /\r?\n/.test(text);
+    pasteDanger = (broadcast || isProd) && RISKY_PASTE.test(text);
+    const ask = settings.confirmMultilinePaste && !(term?.modes.bracketedPasteMode && !broadcast && !isProd) && /\r?\n/.test(text);
     if (!ask && !pasteDanger) return false;
     pendingPaste = text;
     return true;
@@ -478,8 +492,9 @@
     }
   }
 
-  // shortcut: a fixed pattern (sudo, rm -rf/-fr) catches the common cases only; a configurable list if users ask
-  const RISKY_PASTE = /(^|[\s;&|(])(sudo|rm\s+(-\w+\s+)*-\w*(rf|fr)\w*)(\s|$)/;
+  // shortcut: a fixed pattern catches common destructive commands; a configurable list if users ask
+  const RISKY_PASTE =
+    /(^|[\s;&|(])(sudo|rm\s+(-\w+\s+)*-\w*(rf|fr)\w*|reboot|shutdown|poweroff|mkfs(\.\w+)?|dd\s+if=|drop\s+(table|database)|truncate\s+table)(\s|$)/i;
 
   // ---- Pane name (header) ----
   let editingName = $state(false);
@@ -510,12 +525,51 @@
   // ---- Context menu ----
   let menu = $state<{ x: number; y: number; items: MenuItem[] } | null>(null);
 
+  async function resolveRemotePath(cId: string, rawPath: string): Promise<string> {
+    if (!rawPath.startsWith("~/")) return rawPath;
+    const home = await api.sftpHome(cId);
+    const base = home.endsWith("/") ? home.slice(0, -1) : home;
+    return `${base}/${rawPath.slice(2)}`;
+  }
+
+  async function openSelectedInEditor(cId: string, rawPath: string): Promise<void> {
+    try {
+      const remotePath = await resolveRemotePath(cId, rawPath);
+      await openExternal(cId, remotePath);
+    } catch (e) {
+      toast(errorText(e), "error");
+    }
+  }
+
+  async function downloadSelectedPath(cId: string, rawPath: string): Promise<void> {
+    try {
+      const remotePath = await resolveRemotePath(cId, rawPath);
+      const dir = await openDialog({ directory: true, title: t("fmMenu.download") });
+      if (typeof dir !== "string" || !dir) return;
+      const name = baseName(remotePath);
+      enqueue({ connId: cId, direction: "download", from: remotePath, to: joinPath(dir, name), name });
+    } catch (e) {
+      toast(errorText(e), "error");
+    }
+  }
+
   function openMenu(x: number, y: number): void {
     const items: MenuItem[] = [];
-    if (term?.hasSelection()) items.push({ label: t("termMenu.copy"), icon: "copy", run: copy });
+    const hasSel = !!term?.hasSelection();
+    if (hasSel) items.push({ label: t("termMenu.copy"), icon: "copy", run: copy });
     items.push(
       { label: t("termMenu.paste"), icon: "import", run: () => void paste() },
       { label: t("termMenu.selectAll"), icon: "check", run: () => term?.selectAll() },
+    );
+    const liveSsh = paneConnId(tab, pane);
+    const selectedPath = hasSel && liveSsh ? extractRemotePath(term!.getSelection(), pane.cwd ?? null) : null;
+    if (liveSsh && selectedPath) {
+      items.push(
+        { label: t("fmMenu.openExternal"), icon: "edit", sep: true, run: () => void openSelectedInEditor(liveSsh, selectedPath) },
+        { label: t("fmMenu.download"), icon: "download", run: () => void downloadSelectedPath(liveSsh, selectedPath) },
+      );
+    }
+    items.push(
       { label: t("termMenu.find"), icon: "search", sep: true, run: () => openSearch(pane) },
       { label: t("termMenu.clear"), icon: "trash", run: () => term?.clear() },
       { label: t("termMenu.reset"), icon: "refresh", run: () => term?.reset?.() },
@@ -856,9 +910,30 @@
     // is buffered: if term.write() runs before termId is set, xterm's automatic reply (onData) is lost.
     let earlyOut: Uint8Array[] | null = [];
     let id: string | null = null;
+    // Expect / auto-respond triggers for this pane's profile (SSH, Telnet, Serial)
+    const expectProfileId = pane.source
+      ? pane.source.kind !== "local"
+        ? pane.source.profileId
+        : null
+      : tab.kind === "ssh"
+        ? tab.req?.profileId
+        : tab.kind === "telnet"
+          ? tab.telnet?.profileId
+          : tab.kind === "serial"
+            ? tab.serial?.profileId
+            : null;
+    const expectRules = expectProfileId ? (app.profiles.find((p) => p.id === expectProfileId)?.expectRules ?? []) : [];
+    const expectRunner = expectRules.length ? new ExpectRunner(expectRules) : null;
+    const expectDecoder = expectRunner ? new TextDecoder() : null;
     // Flow control: bytes processed by xterm are reported to the backend in chunks (term_ack)
     let processed = 0;
-    const write = (b: Uint8Array) =>
+    const write = (b: Uint8Array) => {
+      if (expectRunner && expectDecoder && id && live()) {
+        const text = expectDecoder.decode(b, { stream: true });
+        for (const reply of expectRunner.feed(text)) {
+          api.termWrite(id, reply).catch(() => {});
+        }
+      }
       t.write(b, () => {
         processed += b.length;
         if (processed >= ACK_STEP && id && live()) {
@@ -866,6 +941,7 @@
           processed = 0;
         }
       });
+    };
     const out = (b: Uint8Array) => {
       if (!live()) return;
       if (earlyOut) earlyOut.push(b);
@@ -907,7 +983,7 @@
               : tab.kind === "ssh"
                 ? await api.sshOpenShell(tab.connId!, size.cols, size.rows, out, log)
                 : tab.kind === "serial" && tab.serial
-                  ? await api.serialOpen(tab.serial, out)
+                  ? await api.serialOpen(tab.serial, out, log)
                   : await api.localOpen(tab.shell, null, size.cols, size.rows, out);
       if (!live()) {
         api.termClose(id).catch(() => {});
@@ -1080,15 +1156,21 @@
     }
   });
 
-  // In the active tab the focused pane takes keyboard focus (without stealing it from interactive controls inside the pane)
+  // In the active tab the focused pane takes keyboard focus (without stealing it from interactive controls or tab keyboard navigation)
+  let lastFocusSeq = app.focusSeq;
   $effect(() => {
-    void app.focusSeq; // focus is requested again when a tab/pane closes
+    const seq = app.focusSeq;
+    const seqChanged = seq !== lastFocusSeq;
+    lastFocusSeq = seq;
     if (!term || app.activeId !== tab.id || !focused || pendingPaste !== null) return;
     // Focus is not stolen while a dialog (settings, profile, command palette) is open
     if (document.querySelector("dialog[open]")) return;
     const active = document.activeElement;
-    // Text fields outside the pane (e.g. the sidebar search) keep their focus
-    if (active instanceof HTMLElement && !root?.contains(active) && active.closest("input, textarea, select, [contenteditable]")) return;
+    // Text fields outside the pane (e.g. the sidebar search) and tab bar buttons during arrow navigation keep their focus
+    if (active instanceof HTMLElement && !root?.contains(active)) {
+      if (active.closest("input, textarea, select, [contenteditable]")) return;
+      if (!seqChanged && active.closest("header")) return;
+    }
     if (active instanceof HTMLElement && root?.contains(active) && !host?.contains(active)) {
       if (active.closest("button, input, select, textarea, a, [tabindex]")) return;
       if (untrack(() => searchOpen) && active.closest('[role="search"]')) return;
@@ -1100,9 +1182,13 @@
 <div
   bind:this={root}
   class="dark relative flex min-h-0 min-w-0 flex-1 flex-col bg-term-bg"
+  data-pane-color={paneTagColor}
   style:background-color={schemeBg}
   onfocusin={() => focusPane(tab, pane)}
 >
+  {#if paneTagColor}
+    <span class="pointer-events-none absolute inset-x-0 top-0 z-20 h-[2px] {PANE_COLOR_CLASS[paneTagColor]}" aria-hidden="true"></span>
+  {/if}
   {#if header}
     <div
       class="flex h-7 shrink-0 items-center gap-2 border-b border-hairline ps-2 pe-1 text-xs {multi

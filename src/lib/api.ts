@@ -3,7 +3,7 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { emit, listen, type UnlistenFn } from "@tauri-apps/api/event";
 
-export type Protocol = "ssh" | "ftp" | "ftps" | "ftpes" | "telnet";
+export type Protocol = "ssh" | "ftp" | "ftps" | "ftpes" | "telnet" | "serial";
 export type ProxyKind = "http" | "socks5";
 export interface ProxyConfig {
   kind: ProxyKind;
@@ -22,7 +22,9 @@ export interface SerialSettings {
   flowControl: SerialFlowControl;
 }
 /** A serial tab's device, speed and line settings */
-export type SerialTarget = { port: string; baud: number } & SerialSettings;
+export type SerialTarget = { port: string; baud: number; profileId?: string } & SerialSettings;
+/** Saved serial profile line configuration */
+export type SerialProfileConfig = { baud: number } & SerialSettings;
 export const SERIAL_DEFAULTS: SerialSettings = { dataBits: 8, parity: "none", stopBits: 1, flowControl: "none" };
 export const SERIAL_DATA_BITS = [5, 6, 7, 8];
 export const SERIAL_PARITIES: SerialParity[] = ["none", "odd", "even"];
@@ -38,6 +40,13 @@ export const splitTags = (s: string): string[] =>
     .split(",")
     .map((x) => x.trim())
     .filter(Boolean);
+
+/** Auto-respond (Expect) rule run on terminal output */
+export interface ExpectRule {
+  pattern: string;
+  send: string;
+  once: boolean;
+}
 
 export interface Profile {
   id: string;
@@ -82,6 +91,10 @@ export interface Profile {
   tags?: string[];
   /** Free-form notes shown in the host tooltip (at most 2000 characters) */
   notes?: string;
+  /** Serial port settings when protocol is "serial" */
+  serial?: SerialProfileConfig | null;
+  /** Auto-respond (Expect) rules run on terminal output */
+  expectRules?: ExpectRule[];
   /** Whether a password/passphrase is saved in the vault (the value itself never reaches the frontend) */
   hasSecret: boolean;
   /** Whether a TOTP (2FA) secret is saved in the vault */
@@ -415,6 +428,8 @@ export interface ServerStats {
   users: { name: string; sessions: number }[];
   /** real file systems ("/" first, at most 8), bytes */
   disks: { mount: string; total: number; used: number }[];
+  /** listening TCP sockets (at most 12), sorted by port */
+  ports?: { port: number; bind: string; process: string | null }[];
 }
 
 export type ExternalEditStatus = "opened" | "draft" | "offline" | "uploading" | "uploaded" | "error" | "closed";
@@ -437,12 +452,40 @@ export interface ExternalEditEvent {
 /** The vault was locked (manually, on timeout or from another window) */
 export const onVaultLocked = (cb: () => void): Promise<UnlistenFn> => listen("vault-locked", () => cb());
 
+export const onVaultSynced = (cb: () => void): Promise<UnlistenFn> => listen("vault-synced", () => cb());
+
 /** Another window unlocked the vault (the backend only announces locking) */
 export const onVaultUnlocked = (cb: () => void): Promise<UnlistenFn> => listen("vault-unlocked", () => cb());
 export const announceVaultUnlocked = (): Promise<void> => emit("vault-unlocked");
 
 /** Closing the main window or tray Quit while the frontend asked to confirm quitting (setQuitConfirm) */
+export type LaunchRequest =
+  | { kind: "profile"; name: string; sftp: boolean }
+  | { kind: "local" }
+  | {
+      kind: "ssh";
+      host: string;
+      port: number;
+      portGiven: boolean;
+      username: string | null;
+      keyPath: string | null;
+      sftp: boolean;
+      remotePath: string | null;
+    }
+  | {
+      kind: "ftp";
+      protocol: "ftp" | "ftps" | "ftpes";
+      host: string;
+      port: number;
+      portGiven: boolean;
+      username: string | null;
+      remotePath: string | null;
+    }
+  | { kind: "telnet"; host: string; port: number; portGiven: boolean };
+
 export const onQuitRequested = (cb: () => void): Promise<UnlistenFn> => listen("quit-requested", () => cb());
+
+export const onLaunchRequest = (cb: () => void): Promise<UnlistenFn> => listen("launch-request", () => cb());
 
 export const onExternalEdit = (cb: (e: ExternalEditEvent) => void): Promise<UnlistenFn> =>
   listen<ExternalEditEvent>("external-edit", (e) => cb(e.payload));
@@ -704,13 +747,16 @@ export const api = {
 
   // Serial port and Telnet sessions
   serialPorts: () => invoke<string[]>("serial_ports"),
-  serialOpen: ({ port, baud, ...settings }: SerialTarget, onOutput: (data: Uint8Array) => void) =>
-    invoke<string>("serial_open", { port, baud, settings, onData: outputChannel(onOutput) }),
+  serialOpen: ({ port, baud, profileId: _profileId, ...settings }: SerialTarget, onOutput: (data: Uint8Array) => void, log?: AutoLog) =>
+    invoke<string>("serial_open", { port, baud, settings, onData: outputChannel(onOutput), ...(log ? { log } : {}) }),
   telnetOpen: (host: string, port: number, cols: number, rows: number, onOutput: TermOutput, log?: AutoLog) =>
     invoke<string>("telnet_open", { host, port, cols, rows, onData: outputChannel(onOutput), log }),
 
   // External URL opener (http/https only)
   openExternalUrl: (url: string) => invoke<void>("open_external_url", { url }),
+
+  // Pending CLI / protocol-handler launch requests (drained once unlocked)
+  launchTake: () => invoke<LaunchRequest[]>("launch_take"),
 
   // SFTP image preview, remote search and archiving
   sftpReadBytes: (connId: string, path: string) => invoke<string>("sftp_read_bytes", { connId, path }),

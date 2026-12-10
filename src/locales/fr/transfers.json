@@ -37,5 +37,7 @@
   "transfers.kind.partial.title": "Certains éléments ont échoué",
   "transfers.kind.partial.hint": "Le reste a été transféré ; relancez uniquement les éléments en échec.",
   "transfers.kind.unknown.title": "Échec du transfert",
-  "transfers.kind.unknown.hint": "Copiez les détails et partagez-les si le problème persiste."
+  "transfers.kind.unknown.hint": "Copiez les détails et partagez-les si le problème persiste.",
+  "transfers.kind.specialEntry.title": "Liens et fichiers spéciaux ignorés",
+  "transfers.kind.specialEntry.hint": "Les liens symboliques, sockets et fichiers spéciaux ne peuvent pas être transférés directement."
 }

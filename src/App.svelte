@@ -2,7 +2,7 @@
   import { onMount, tick, untrack } from "svelte";
   import { version } from "../package.json";
   import type { UnlistenFn } from "@tauri-apps/api/event";
-  import { api, onFtpClosed, onSshClosed, onSshWarning, onTermExit, onVaultLocked } from "./lib/api";
+  import { api, onFtpClosed, onLaunchRequest, onSshClosed, onSshWarning, onTermExit, onVaultLocked, onVaultSynced } from "./lib/api";
   import {
     activeTab,
     app,
@@ -11,6 +11,7 @@
     connectFtpTab,
     connectTab,
     cycleTab,
+    drainLaunchRequests,
     focusAdjacentPane,
     focusedPane,
     focusPane,
@@ -26,6 +27,7 @@
     readStore,
     openLocal,
     paneConnId,
+    reloadVaultData,
     reopenClosedTab,
     requestClosePane,
     runSnippet,
@@ -135,6 +137,12 @@
       onSshWarning(handleSshWarning),
       onFtpClosed(handleFtpClosed),
       onVaultLocked(vaultLocked),
+      onVaultSynced(() => {
+        if (!locked && !tabWindow) void reloadVaultData();
+      }),
+      onLaunchRequest(() => {
+        if (!locked && !tabWindow) void drainLaunchRequests();
+      }),
     ]) {
       p.then(
         (fn) => {
@@ -259,8 +267,9 @@
       paletteOpen = !(paletteOpen && paletteMode === mode);
       paletteMode = mode;
     } else if (id) {
-      // Only in the terminal: Ctrl+Shift+Z stays redo in text fields
-      if (id === "zoomPane" && !inTerminal) return blockBrowserKeys(e, inTerminal);
+      // Only Ctrl+Shift+Z stays redo inside editable text fields
+      const inEditable = e.target instanceof Element && !!e.target.closest("input, textarea, [contenteditable]");
+      if (id === "zoomPane" && combo === "Ctrl+Shift+Z" && !inTerminal && inEditable) return blockBrowserKeys(e, inTerminal);
       runShortcut(id);
     } else if (/^Ctrl\+[1-9]$/.test(combo) && !shellKey) switchTab(combo);
     else return blockBrowserKeys(e, inTerminal);
@@ -329,10 +338,12 @@
 
 <!-- While locked the app is not unmounted (terminals and sessions keep running), only hidden and made inert -->
 <div class="flex h-screen flex-col bg-page text-fg {locked ? 'invisible' : ''}" inert={locked}>
-  <TabBar />
   <div class="relative flex min-h-0 flex-1">
     {#if app.sidebarOpen && !tabWindow}<Sidebar />{/if}
-    <main class="relative min-w-0 flex-1">
+    <div class="flex min-w-0 flex-1 flex-col">
+      <TabBar />
+      <div class="relative flex min-h-0 flex-1">
+        <main class="relative min-w-0 flex-1">
       {#if app.tabs.length === 0 && !tabWindow}<Home />{/if}
       <!-- Tabs are hidden but not removed: terminals survive tab switches -->
       {#each app.tabs as tab (tab.id)}
@@ -487,6 +498,8 @@
         </Drawer>
       {/key}
     {/if}
+      </div>
+    </div>
   </div>
   <ExternalEditList />
   <StatusBar />

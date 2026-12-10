@@ -54,3 +54,29 @@ export function snippetVars(command: string): string[] {
 export function fillSnippet(command: string, values: Record<string, string>): string {
   return command.replace(VAR_RE, (_, name: string) => values[name] ?? "");
 }
+
+/**
+ * Ranks snippets matching the active server's tags or group segments first (stable order within groups).
+ * Returns the original array unchanged when no context tokens exist.
+ */
+export function rankSnippetsForProfile(
+  snippets: Snippet[],
+  profile: { tags?: string[]; group?: string | null } | null | undefined,
+): Snippet[] {
+  if (!profile || snippets.length < 2) return snippets;
+  const tokens = [
+    ...(profile.tags ?? []),
+    ...(profile.group ? profile.group.split("/") : []),
+  ]
+    .map((x) => x.trim().toLowerCase())
+    .filter((x) => x.length >= 2);
+  if (!tokens.length) return snippets;
+  const matched: Snippet[] = [];
+  const rest: Snippet[] = [];
+  for (const s of snippets) {
+    const hay = `${s.name}\n${s.command}`.toLowerCase();
+    if (tokens.some((tok) => hay.includes(tok))) matched.push(s);
+    else rest.push(s);
+  }
+  return matched.length ? [...matched, ...rest] : snippets;
+}

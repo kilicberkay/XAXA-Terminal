@@ -93,10 +93,10 @@
   "terminal.restartHint": "Yeniden başlatmak için Enter veya R",
   "terminal.reconnectHint": "Yeniden bağlanmak için Enter veya R",
   "terminal.recordingTo": "Kaydediliyor: {path}",
-  "terminal.splitColTitle": "Üst üste böl ({keys})",
+  "terminal.splitColTitle": "Alt alta böl ({keys})",
   "terminal.splitUnavailable": "Seri port ve telnet sekmelerinde bölme yapılamaz",
   "terminal.renamePane": "Bölmeyi yeniden adlandır",
-  "terminal.pasteOneLine": "Satır sonları olmadan yapıştır",
+  "terminal.pasteOneLine": "Tek satır yapıştır",
   "terminal.riskyPasteTitle": "Riskli bir komut yapıştırılsın mı?",
   "terminal.riskyPasteBody": {
     "other": "Çoklu komut açık: bu sudo / rm -rf komutu {count} terminale gidecek."

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cdLine, OSC7_HOOK, parseOsc7, unsafeForTerminal } from "./shell";
+import { cdLine, extractRemotePath, OSC7_HOOK, parseOsc7, unsafeForTerminal } from "./shell";
 
 describe("parseOsc7", () => {
   it("basic paths, percent-encoding and invalid input", () => {
@@ -78,5 +78,24 @@ describe("cdLine / unsafeForTerminal", () => {
     expect(OSC7_HOOK).toContain("local r=$?");
     expect(OSC7_HOOK).toContain("return $r");
     expect(OSC7_HOOK).toContain("*__xaxa_osc7*) ;;");
+  });
+});
+
+describe("extractRemotePath", () => {
+  it("extracts absolute, home-relative and :line:col paths", () => {
+    expect(extractRemotePath("  '/etc/nginx/nginx.conf' ", null)).toBe("/etc/nginx/nginx.conf");
+    expect(extractRemotePath("/var/log/app.log:128:4", null)).toBe("/var/log/app.log");
+    expect(extractRemotePath("~/docker-compose.yml", null)).toBe("~/docker-compose.yml");
+    expect(extractRemotePath("(/srv/app/config.json),", null)).toBe("/srv/app/config.json");
+  });
+
+  it("resolves relative paths against cwd and rejects non-paths", () => {
+    expect(extractRemotePath("./src/main.rs:12", "/srv/app")).toBe("/srv/app/src/main.rs");
+    expect(extractRemotePath("../shared/.env", "/srv/app")).toBe("/srv/shared/.env");
+    expect(extractRemotePath("./src/main.rs", null)).toBeNull();
+    expect(extractRemotePath("https://example.com/a/b", "/srv")).toBeNull();
+    expect(extractRemotePath("line1\nline2", "/srv")).toBeNull();
+    expect(extractRemotePath("plainword", "/srv")).toBeNull();
+    expect(extractRemotePath("/", "/srv")).toBeNull();
   });
 });

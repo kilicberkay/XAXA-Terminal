@@ -207,6 +207,7 @@ async fn lab_serial_write_and_read() {
         115_200,
         serial::SerialSettings::default(),
         channel,
+        None,
     )
     .await
     .unwrap();
