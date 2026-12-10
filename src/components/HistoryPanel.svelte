@@ -1,0 +1,220 @@
+<script lang="ts">
+  import { onMount } from "svelte";
+  import { canRestore, clearHistory, history, loadHistory, restore, type HistoryEvent } from "../lib/history.svelte";
+  import { fold } from "../lib/fold";
+  import { fmtDate, locale, t } from "../lib/i18n.svelte";
+  import { errorText, toast } from "../lib/toast.svelte";
+  import Icon, { type IconName } from "./Icon.svelte";
+  import Modal from "./Modal.svelte";
+
+  const FILTERS = ["all", "conn", "hosts", "snippets", "files", "settings", "tabs", "alerts"] as const;
+  type Filter = (typeof FILTERS)[number];
+  const FILTER_LABEL: Record<Filter, string> = {
+    all: "history.filterAll",
+    conn: "history.filterConn",
+    hosts: "history.filterHosts",
+    snippets: "history.filterSnippets",
+    files: "history.filterFiles",
+    settings: "history.filterSettings",
+    tabs: "history.filterTabs",
+    alerts: "history.filterAlerts",
+  };
+  const RANGES = ["today", "7", "30", "all"] as const;
+  type Range = (typeof RANGES)[number];
+  const RANGE_LABEL: Record<Range, string> = {
+    today: "history.rangeToday",
+    "7": "history.range7",
+    "30": "history.range30",
+    all: "history.rangeAll",
+  };
+  const PAGE = 200;
+  const DAY = 86_400_000;
+
+  /** Filter group and icon of an event type */
+  function kindOf(type: string): { filter: Filter; icon: IconName } {
+    if (type.startsWith("conn.")) return { filter: "conn", icon: type === "conn.open" ? "plug" : "unplug" };
+    if (type.startsWith("profile.") || type.startsWith("group.") || type === "hosts.import" || type === "vault.import")
+      return { filter: "hosts", icon: "server" };
+    if (type.startsWith("snippet.")) return { filter: "snippets", icon: "terminal" };
+    if (type.startsWith("transfer.")) return { filter: "files", icon: type === "transfer.fail" ? "alert" : "check" };
+    if (type.startsWith("settings.") || type === "vault.export" || type === "vault.lock") return { filter: "settings", icon: "settings" };
+    if (type === "tab.close") return { filter: "tabs", icon: "x" };
+    if (type === "alert") return { filter: "alerts", icon: "alert" };
+    return { filter: "all", icon: "refresh" };
+  }
+
+  const uid = $props.id();
+  let query = $state("");
+  let filter = $state<Filter>("all");
+  let range = $state<Range>("all");
+  let limit = $state(PAGE);
+  let loadError = $state("");
+  let confirmClear = $state(false);
+  let busy = $state(false);
+  let now = $state(Date.now());
+
+  onMount(() => {
+    loadHistory().catch((e) => (loadError = errorText(e)));
+    const tick = setInterval(() => (now = Date.now()), 60_000);
+    return () => clearInterval(tick);
+  });
+
+  const startOfDay = (ms: number): number => new Date(ms).setHours(0, 0, 0, 0);
+
+  const text = (e: HistoryEvent): string =>
+    t(`history.ev.${e.type}`, { name: e.label || (e.type.startsWith("group.") ? t("history.noGroup") : ""), count: e.count ?? 0 });
+  const restoredIds = $derived(new Set(history.events.flatMap((x) => (x.type === "history.restore" && x.ref ? [x.ref] : []))));
+
+  const matches = $derived.by(() => {
+    const q = fold(query.trim());
+    const since = range === "all" ? 0 : range === "today" ? startOfDay(now) : now - Number(range) * DAY;
+    return history.events
+      .filter(
+        (e) =>
+          e.at >= since &&
+          (filter === "all" || kindOf(e.type).filter === filter) &&
+          (!q || fold(`${text(e)} ${e.target ?? ""}`).includes(q)),
+      )
+      .reverse();
+  });
+
+  /** Newest first, grouped by calendar day */
+  const days = $derived.by(() => {
+    const out: { day: number; events: HistoryEvent[] }[] = [];
+    for (const e of matches.slice(0, limit)) {
+      const day = startOfDay(e.at);
+      if (out.at(-1)?.day !== day) out.push({ day, events: [] });
+      out.at(-1)!.events.push(e);
+    }
+    return out;
+  });
+
+  function dayTitle(day: number): string {
+    const today = startOfDay(now);
+    if (day === today) return t("history.today");
+    if (day === startOfDay(today - 1)) return t("history.yesterday");
+    return fmtDate(day, { dateStyle: "medium" });
+  }
+
+  function ago(at: number): string {
+    const s = Math.round((at - now) / 1000);
+    const rtf = new Intl.RelativeTimeFormat(locale(), { numeric: "auto" });
+    if (Math.abs(s) < 60) return rtf.format(0, "second");
+    if (Math.abs(s) < 3600) return rtf.format(Math.round(s / 60), "minute");
+    if (Math.abs(s) < 86400) return rtf.format(Math.round(s / 3600), "hour");
+    return rtf.format(Math.round(s / 86400), "day");
+  }
+
+  async function doRestore(e: HistoryEvent): Promise<void> {
+    if (busy) return;
+    busy = true;
+    try {
+      await restore(e);
+    } catch (err) {
+      toast(errorText(err), "error");
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function doClear(): Promise<void> {
+    confirmClear = false;
+    try {
+      await clearHistory();
+      toast(t("history.cleared"), "success");
+    } catch (err) {
+      toast(errorText(err), "error");
+    }
+  }
+</script>
+
+<div class="flex h-full min-h-0 flex-col text-sm">
+  <div class="space-y-2 border-b border-line p-2">
+    <div class="flex items-center gap-2">
+      <div class="relative min-w-0 flex-1">
+        <Icon name="search" size={12} class="pointer-events-none absolute start-2 top-1/2 -translate-y-1/2 text-muted" />
+        <input type="search" class="field field-sm ps-7" placeholder={t("history.search")} aria-label={t("history.search")} bind:value={query} />
+      </div>
+      <select class="field field-sm w-auto" aria-label={t("history.range")} bind:value={range}>
+        {#each RANGES as r (r)}<option value={r}>{t(RANGE_LABEL[r])}</option>{/each}
+      </select>
+    </div>
+    <div class="flex flex-wrap gap-1" role="group" aria-label={t("history.filters")}>
+      {#each FILTERS as f (f)}
+        <button
+          type="button"
+          class="btn btn-xs {filter === f ? 'btn-primary' : 'btn-ghost'}"
+          aria-pressed={filter === f}
+          onclick={() => {
+            filter = f;
+            limit = PAGE;
+          }}>{t(FILTER_LABEL[f])}</button
+        >
+      {/each}
+    </div>
+    <div class="flex justify-end">
+      <button type="button" class="btn btn-ghost btn-xs" disabled={!history.events.length} onclick={() => (confirmClear = true)}>
+        <Icon name="trash" size={13} />{t("history.clear")}
+      </button>
+    </div>
+  </div>
+
+  <div class="min-h-0 flex-1 overflow-y-auto p-1">
+    {#if loadError}
+      <p class="px-3 py-2 text-xs text-danger" role="alert">{t("history.loadFailed", { error: loadError })}</p>
+    {:else if !history.loaded}
+      <p class="px-3 py-2 text-xs text-muted">{t("history.loading")}</p>
+    {:else if !history.events.length}
+      <p class="px-3 py-2 text-xs text-muted">{t("history.empty")}</p>
+    {:else if !matches.length}
+      <p class="px-3 py-2 text-xs text-muted">{t("history.noMatch")}</p>
+    {:else}
+      {#each days as d (d.day)}
+        <section aria-labelledby="{uid}-d{d.day}">
+          <h3 id="{uid}-d{d.day}" class="px-2 pb-1 pt-2 text-[11px] font-semibold uppercase tracking-wide text-muted">{dayTitle(d.day)}</h3>
+          <ul>
+            {#each d.events as e (e.id)}
+              {@const k = kindOf(e.type)}
+              <li class="flex items-start gap-2 rounded-md px-2 py-1.5 hover:bg-wash">
+                <Icon name={k.icon} size={13} class="mt-0.5 shrink-0 {e.type === 'alert' || e.type === 'transfer.fail' ? 'text-danger' : 'text-muted'}" />
+                <div class="min-w-0 flex-1">
+                  <p class="break-words text-fg">{text(e)}</p>
+                  {#if e.target}<p class="truncate font-mono text-[11px] text-muted" dir="ltr" title={e.target}>{e.target}</p>{/if}
+                  <time class="text-[11px] text-muted" datetime={new Date(e.at).toISOString()} title={fmtDate(e.at, { dateStyle: "medium", timeStyle: "medium" })}
+                    >{ago(e.at)}</time
+                  >
+                </div>
+                {#if e.restore && restoredIds.has(e.id)}
+                  <span class="shrink-0 text-[11px] text-muted">{t("history.restored")}</span>
+                {:else if e.restore}
+                  <button
+                    type="button"
+                    class="btn btn-xs shrink-0"
+                    disabled={busy || !canRestore(e, history.events)}
+                    aria-label={t("history.restoreFor", { name: text(e) })}
+                    onclick={() => doRestore(e)}>{t("history.restore")}</button
+                  >
+                {/if}
+              </li>
+            {/each}
+          </ul>
+        </section>
+      {/each}
+      {#if matches.length > limit}
+        <div class="p-2 text-center">
+          <button type="button" class="btn btn-ghost btn-xs" onclick={() => (limit += PAGE)}>
+            {t("history.showMore", { count: matches.length - limit })}
+          </button>
+        </div>
+      {/if}
+    {/if}
+  </div>
+</div>
+
+<Modal open={confirmClear} title={t("history.clearTitle")} onclose={() => (confirmClear = false)}>
+  <p class="text-fg-2">{t("history.clearBody")}</p>
+  {#snippet footer()}
+    <button type="button" class="btn" onclick={() => (confirmClear = false)}>{t("common.cancel")}</button>
+    <button type="button" class="btn btn-danger" onclick={doClear}>{t("history.clearConfirm")}</button>
+  {/snippet}
+</Modal>

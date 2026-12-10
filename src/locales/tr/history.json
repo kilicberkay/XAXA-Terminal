@@ -1,0 +1,75 @@
+{
+  "history.search": "Geçmişte ara",
+  "history.range": "Zaman aralığı",
+  "history.rangeToday": "Bugün",
+  "history.range7": "Son 7 gün",
+  "history.range30": "Son 30 gün",
+  "history.rangeAll": "Tüm zamanlar",
+  "history.filters": "Türe göre süz",
+  "history.filterAll": "Tümü",
+  "history.filterConn": "Bağlantılar",
+  "history.filterHosts": "Sunucular",
+  "history.filterSnippets": "Parçacıklar",
+  "history.filterFiles": "Dosyalar",
+  "history.filterSettings": "Ayarlar",
+  "history.filterTabs": "Sekmeler",
+  "history.filterAlerts": "Uyarılar",
+  "history.clear": "Geçmişi temizle…",
+  "history.clearTitle": "Geçmişi temizle",
+  "history.clearBody": "Etkinlik geçmişini ve geri yüklemek için saklanan silinmiş oturumları siler. Bu işlem geri alınamaz.",
+  "history.clearConfirm": "Temizle",
+  "history.cleared": "Geçmiş temizlendi",
+  "history.loadFailed": "Geçmiş yüklenemedi: {error}",
+  "history.loading": "Yükleniyor…",
+  "history.empty": "Henüz etkinlik yok",
+  "history.noMatch": "Eşleşen etkinlik yok",
+  "history.today": "Bugün",
+  "history.yesterday": "Dün",
+  "history.restore": "Geri yükle",
+  "history.restoreFor": "Geri yükle: {name}",
+  "history.restored": "Geri yüklendi",
+  "history.showMore": {
+    "one": "{count} tane daha göster",
+    "other": "{count} tane daha göster"
+  },
+  "history.noGroup": "grupsuz",
+  "history.ev.conn.open": "{name} sunucusuna bağlanıldı",
+  "history.ev.conn.close": "{name} bağlantısı kapatıldı",
+  "history.ev.conn.lost": "Bağlantı koptu: {name}",
+  "history.ev.profile.create": "Oturum oluşturuldu: {name}",
+  "history.ev.profile.edit": "Oturum düzenlendi: {name}",
+  "history.ev.profile.delete": "Oturum silindi: {name}",
+  "history.ev.group.rename": "Grup yeniden adlandırıldı: {name}",
+  "history.ev.group.move": {
+    "one": "{count} oturum taşındı: {name}",
+    "other": "{count} oturum taşındı: {name}"
+  },
+  "history.ev.group.remove": "Grup kaldırıldı: {name}",
+  "history.ev.snippet.create": "Parçacık oluşturuldu: {name}",
+  "history.ev.snippet.edit": "Parçacık düzenlendi: {name}",
+  "history.ev.snippet.delete": "Parçacık silindi: {name}",
+  "history.ev.snippet.run": "Parçacık çalıştırıldı: {name}",
+  "history.ev.transfer.done": "Aktarım tamamlandı: {name}",
+  "history.ev.transfer.fail": "Aktarım başarısız: {name}",
+  "history.ev.settings.change": {
+    "one": "{count} ayar değişti",
+    "other": "{count} ayar değişti"
+  },
+  "history.ev.settings.import": {
+    "one": "Ayarlar içe aktarıldı: {count} değişiklik",
+    "other": "Ayarlar içe aktarıldı: {count} değişiklik"
+  },
+  "history.ev.vault.import": {
+    "one": "{name} içe aktarıldı: {count} oturum eklendi",
+    "other": "{name} içe aktarıldı: {count} oturum eklendi"
+  },
+  "history.ev.vault.export": "Şifreli dışa aktarma kaydedildi: {name}",
+  "history.ev.hosts.import": {
+    "one": "{name} kaynağından {count} sunucu içe aktarıldı",
+    "other": "{name} kaynağından {count} sunucu içe aktarıldı"
+  },
+  "history.ev.tab.close": "Sekme kapatıldı: {name}",
+  "history.ev.vault.lock": "Kasa kilitlendi",
+  "history.ev.history.restore": "Geri yüklendi: {name}",
+  "history.ev.alert": "{name}"
+}

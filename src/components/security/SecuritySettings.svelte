@@ -5,7 +5,8 @@
   import { loadProfiles, loadSnippets, lockVault, remember, setRemember } from "../../lib/app.svelte";
   import { rich, t } from "../../lib/i18n.svelte";
   import { newPasswordErrors } from "../../lib/password";
-  import { AUTO_LOCK_OPTIONS, settings, shortcut } from "../../lib/settings.svelte";
+  import { record } from "../../lib/history.svelte";
+  import { applySettings, AUTO_LOCK_OPTIONS, settings, shortcut } from "../../lib/settings.svelte";
   import { errorText, toast } from "../../lib/toast.svelte";
   import Icon from "../Icon.svelte";
   import Modal from "../Modal.svelte";
@@ -125,6 +126,8 @@
     }
   }
 
+  const fileName = (p: string): string => p.split(/[\\/]/).pop() ?? p;
+
   async function submit(e: SubmitEvent): Promise<void> {
     e.preventDefault();
     if (busy) return;
@@ -141,11 +144,15 @@
         await api.vaultChangePassword(cur, nw);
         toast(t("security.changed"), "success");
       } else if (a === "export") {
-        await api.vaultExport(path, nw);
+        await api.vaultExport(path, nw, $state.snapshot(settings));
         toast(t("security.exported"), "success");
+        record("vault.export", fileName(path));
       } else {
-        const n = await api.vaultImport(path, cur);
-        toast(t("security.imported", { count: n }), "success");
+        const res = await api.vaultImport(path, cur);
+        // Settings from the file are validated like a settings import; History can undo them
+        if (res.settings) applySettings(res.settings, true);
+        toast(t("security.imported", { count: res.added }), "success");
+        record("vault.import", fileName(path), { count: res.added });
         await Promise.all([loadProfiles(), loadSnippets()]);
       }
       dlgOpen = false;

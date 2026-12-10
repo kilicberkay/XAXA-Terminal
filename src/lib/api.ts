@@ -450,10 +450,12 @@ export const api = {
   vaultChangePassword: (current: string, next: string) => invoke<void>("vault_change_password", { current, next }),
   /** Permanently deletes the vault and everything in it (irreversible) */
   vaultReset: () => invoke<void>("vault_reset"),
-  /** Writes profiles, passwords, snippets and known_hosts to a file encrypted with a separate password */
-  vaultExport: (path: string, password: string) => invoke<void>("vault_export", { path, password }),
-  /** Merges an encrypted export file; returns the number of profiles added */
-  vaultImport: (path: string, password: string) => invoke<number>("vault_import", { path, password }),
+  /** Writes profiles, passwords, snippets, known_hosts and the app settings to a file encrypted with a separate password */
+  vaultExport: (path: string, password: string, settings: object | null) =>
+    invoke<void>("vault_export", { path, password, settings }),
+  /** Merges an encrypted export file; returns the number of profiles added and the settings it carries (if any) */
+  vaultImport: (path: string, password: string) =>
+    invoke<{ added: number; settings?: Record<string, unknown> }>("vault_import", { path, password }),
   /** Vault folder (BYO sync: Syncthing/Nextcloud/iCloud/Git) */
   vaultLocationGet: () => invoke<VaultLocation>("vault_location_get"),
   vaultLocationSet: (dir: string | null) => invoke<VaultLocation>("vault_location_set", { dir }),
@@ -478,7 +480,16 @@ export const api = {
   // Profiles and secrets (in the vault)
   profilesList: () => invoke<Profile[]>("profiles_list"),
   profileSave: (profile: ProfileInput) => invoke<Profile>("profile_save", { profile }),
+  /** Moves the profile and its secrets to the vault trash */
   profileDelete: (id: string) => invoke<void>("profile_delete", { id }),
+  /** Brings a deleted profile back from the trash with its secrets */
+  profileRestore: (id: string) => invoke<Profile>("profile_restore", { id }),
+  trashEmpty: () => invoke<void>("trash_empty"),
+
+  // Local activity history (encrypted with the vault key)
+  historyGet: () => invoke<unknown[]>("history_get"),
+  historyAppend: (events: object[]) => invoke<void>("history_append", { events }),
+  historyClear: () => invoke<void>("history_clear"),
   secretSet: (profileId: string, secret: string) => invoke<void>("secret_set", { profileId, secret }),
   secretClear: (profileId: string) => invoke<void>("secret_clear", { profileId }),
   totpSet: (profileId: string, secret: string) => invoke<void>("totp_set", { profileId, secret }),

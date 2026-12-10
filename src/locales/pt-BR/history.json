@@ -1,0 +1,81 @@
+{
+  "history.search": "Pesquisar no histórico",
+  "history.range": "Período",
+  "history.rangeToday": "Hoje",
+  "history.range7": "Últimos 7 dias",
+  "history.range30": "Últimos 30 dias",
+  "history.rangeAll": "Tudo",
+  "history.filters": "Filtrar por tipo",
+  "history.filterAll": "Tudo",
+  "history.filterConn": "Conexões",
+  "history.filterHosts": "Hosts",
+  "history.filterSnippets": "Snippets",
+  "history.filterFiles": "Arquivos",
+  "history.filterSettings": "Configurações",
+  "history.filterTabs": "Abas",
+  "history.filterAlerts": "Alertas",
+  "history.clear": "Limpar histórico…",
+  "history.clearTitle": "Limpar histórico",
+  "history.clearBody": "Exclui o histórico de atividades e os perfis excluídos guardados para restauração. Isso não pode ser desfeito.",
+  "history.clearConfirm": "Limpar",
+  "history.cleared": "Histórico limpo",
+  "history.loadFailed": "Não foi possível carregar o histórico: {error}",
+  "history.loading": "Carregando…",
+  "history.empty": "Nenhuma atividade ainda",
+  "history.noMatch": "Nenhuma atividade correspondente",
+  "history.today": "Hoje",
+  "history.yesterday": "Ontem",
+  "history.restore": "Restaurar",
+  "history.restoreFor": "Restaurar: {name}",
+  "history.restored": "Restaurado",
+  "history.showMore": {
+    "one": "Mostrar mais {count}",
+    "many": "Mostrar mais {count}",
+    "other": "Mostrar mais {count}"
+  },
+  "history.noGroup": "sem grupo",
+  "history.ev.conn.open": "Conectado a {name}",
+  "history.ev.conn.close": "Desconectado de {name}",
+  "history.ev.conn.lost": "Conexão perdida: {name}",
+  "history.ev.profile.create": "Perfil criado: {name}",
+  "history.ev.profile.edit": "Perfil editado: {name}",
+  "history.ev.profile.delete": "Perfil excluído: {name}",
+  "history.ev.group.rename": "Grupo renomeado: {name}",
+  "history.ev.group.move": {
+    "one": "{count} perfil movido para {name}",
+    "many": "{count} de perfis movidos para {name}",
+    "other": "{count} perfis movidos para {name}"
+  },
+  "history.ev.group.remove": "Grupo removido: {name}",
+  "history.ev.snippet.create": "Snippet criado: {name}",
+  "history.ev.snippet.edit": "Snippet editado: {name}",
+  "history.ev.snippet.delete": "Snippet excluído: {name}",
+  "history.ev.snippet.run": "Snippet executado: {name}",
+  "history.ev.transfer.done": "Transferência concluída: {name}",
+  "history.ev.transfer.fail": "Falha na transferência: {name}",
+  "history.ev.settings.change": {
+    "one": "{count} configuração alterada",
+    "many": "{count} de configurações alteradas",
+    "other": "{count} configurações alteradas"
+  },
+  "history.ev.settings.import": {
+    "one": "Configurações importadas: {count} alteração",
+    "many": "Configurações importadas: {count} de alterações",
+    "other": "Configurações importadas: {count} alterações"
+  },
+  "history.ev.vault.import": {
+    "one": "{name} importado: {count} perfil adicionado",
+    "many": "{name} importado: {count} de perfis adicionados",
+    "other": "{name} importado: {count} perfis adicionados"
+  },
+  "history.ev.vault.export": "Exportação criptografada salva: {name}",
+  "history.ev.hosts.import": {
+    "one": "{count} host importado de {name}",
+    "many": "{count} de hosts importados de {name}",
+    "other": "{count} hosts importados de {name}"
+  },
+  "history.ev.tab.close": "Aba fechada: {name}",
+  "history.ev.vault.lock": "Cofre bloqueado",
+  "history.ev.history.restore": "Restaurado: {name}",
+  "history.ev.alert": "{name}"
+}

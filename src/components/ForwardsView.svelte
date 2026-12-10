@@ -4,6 +4,7 @@
   import { app, loadProfiles } from "../lib/app.svelte";
   import { rich, t } from "../lib/i18n.svelte";
   import { errorText, toast } from "../lib/toast.svelte";
+  import { profileInput, record } from "../lib/history.svelte";
   import { isLoopback, parsePort } from "./fm/util";
   import Icon from "./Icon.svelte";
   import Modal from "./Modal.svelte";
@@ -83,6 +84,7 @@
     busy = true;
     try {
       await api.profileSave({ ...rest, tunnels: [...(profile.tunnels ?? []), buildSpec()] });
+      record("profile.edit", profile.name, { restore: { kind: "profileEdit", before: profileInput(profile) } });
       await loadProfiles();
       toast(t("forwards.savedToProfile", { name: profile.name }), "success");
       submitted = false;

@@ -16,6 +16,8 @@ interface TimerEntry {
 }
 
 let next = 1;
+/** onError sees every new error toast (History keeps them as alerts) */
+export const toastHooks: { onError: ((message: string) => void) | null } = { onError: null };
 export const toasts = $state<Toast[]>([]);
 const timers = new Map<number, TimerEntry>();
 /** Keep an error burst from filling the screen: the oldest toast is dropped */
@@ -39,6 +41,7 @@ export function toast(message: string, kind: ToastKind = "info", ms = kind === "
     scheduleDismiss(existing.id, ms);
     return;
   }
+  if (kind === "error") toastHooks.onError?.(message);
   const id = next++;
   toasts.push({ id, kind, message, ...(action ? { action } : {}) });
   scheduleDismiss(id, ms);

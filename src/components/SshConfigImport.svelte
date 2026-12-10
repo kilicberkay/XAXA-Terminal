@@ -14,6 +14,7 @@
   import { onWindows } from "../lib/settings.svelte";
   import { isRtl, rich, t } from "../lib/i18n.svelte";
   import { errorText, toast } from "../lib/toast.svelte";
+  import { record } from "../lib/history.svelte";
   import { isLoopback } from "./fm/util";
   import Icon from "./Icon.svelte";
   import Modal from "./Modal.svelte";
@@ -21,6 +22,13 @@
   let { open = $bindable(false), onImported }: { open: boolean; onImported: () => void } = $props();
 
   type SourceKind = "ssh" | "filezilla" | "mobaxterm" | "putty" | "winscp";
+  const SOURCE_NAMES: Record<SourceKind, string> = {
+    ssh: "~/.ssh/config",
+    filezilla: "FileZilla",
+    mobaxterm: "MobaXterm",
+    putty: "PuTTY",
+    winscp: "WinSCP",
+  };
 
   const isNonSsh = (h: ImportedHost): boolean => !!h.protocol && h.protocol !== "ssh";
   const isFtpProtocol = (p?: ImportedHost["protocol"]): boolean => p === "ftp" || p === "ftps" || p === "ftpes";
@@ -380,7 +388,10 @@
     if (failed) toast(t("sshImport.importedFailed", { count: ok, failed }), "error");
     else toast(t("sshImport.imported", { count: ok }), "success");
     if (secretFailed) toast(t("sshImport.secretsFailed", { count: secretFailed }), "error");
-    if (ok) onImported();
+    if (ok) {
+      record("hosts.import", SOURCE_NAMES[source], { count: ok });
+      onImported();
+    }
     if (!failed && !secretFailed) open = false;
   }
 
