@@ -992,7 +992,13 @@ fn keep_part(error: &str, part: &Part) -> bool {
         src_size,
         ..
     }) = part;
-    (error == PAUSED || ends_session(error)) && src_mtime.is_some() && src_size.is_some()
+    (error == PAUSED || interrupted(error)) && src_mtime.is_some() && src_size.is_some()
+}
+
+/// Cut off rather than refused: the session ended, or the data connection failed mid-file (425/426), like an SFTP
+/// connection loss. The part so far is worth resuming.
+fn interrupted(error: &str) -> bool {
+    ends_session(error) || error.starts_with("err.ftp.dataFailed")
 }
 
 /// The kept part matching `same`: this transfer's own or, when resuming, one an earlier transfer left. Returns its key.
@@ -2193,6 +2199,8 @@ async fn download_from<T: TokioTlsStream + Send>(
             prog.add(n as u64, current);
         }
         ftp_step(closed, async { file.flush().await.map_err(io_err) }).await?;
+        // On disk before the rename makes it the real file: a crash must not leave a renamed, empty file.
+        ftp_step(closed, async { file.sync_all().await.map_err(io_err) }).await?;
         Ok::<_, String>(written)
     }
     .await;
@@ -2220,7 +2228,7 @@ async fn download_from<T: TokioTlsStream + Send>(
     match &result {
         Ok(()) => *resume.partial.lock().unwrap() = None,
         // Refused or failed (not cut off or stopped): the part is of no use.
-        Err(e) if !ends_session(e) => {
+        Err(e) if !interrupted(e) => {
             if resume.partial.lock().unwrap().take().is_some() {
                 let _ = tokio::fs::remove_file(&part_path).await;
             }
@@ -3609,7 +3617,7 @@ mod tests {
             assert_eq!(file_refused(&e), matches!(code, 450 | 550 | 553), "{e}");
             assert_eq!(ends_session(&e), closing, "{e}");
             assert_eq!(server_closed(&e), closing, "{e}");
-            assert_eq!(keep_part(&e, &known), closing, "{e}");
+            assert_eq!(keep_part(&e, &known), closing || matches!(code, 425 | 426), "{e}");
         }
         // The old keys answer as before.
         let old = crate::err!("err.ftp.error", error = "550");
