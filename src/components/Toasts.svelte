@@ -65,6 +65,7 @@
   {#each toasts.slice(-5) as item (item.id)}
     <div
       class="toast pointer-events-auto"
+      role="group"
       onpointerenter={() => pauseToast(item.id)}
       onpointerleave={() => resumeToast(item.id)}
       onfocusin={() => pauseToast(item.id)}

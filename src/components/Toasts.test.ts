@@ -156,7 +156,7 @@ describe("Toasts", () => {
     expect(alert.textContent).toBe("Critical error");
     expect(status.textContent).toBe("");
     const list = items();
-    expect(list.every((el) => !el.hasAttribute("role") && !el.hasAttribute("aria-live"))).toBe(true);
+    expect(list.every((el) => el.getAttribute("role") === "group" && !el.hasAttribute("aria-live"))).toBe(true);
     expect(list[1].querySelector("p")?.className).toContain("select-text");
     // Cleared again so showing the popover once more does not repeat it
     await vi.advanceTimersByTimeAsync(3000);
