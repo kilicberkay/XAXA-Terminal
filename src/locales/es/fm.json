@@ -200,5 +200,6 @@
     "one": "{count} elemento movido a {dir}",
     "many": "{count} de elementos movidos a {dir}",
     "other": "{count} elementos movidos a {dir}"
-  }
+  },
+  "fm.moveSourceKept": "“{name}” no se eliminó: algunos elementos no se movieron (consulta Transferencias)."
 }

@@ -200,5 +200,6 @@
     "one": "{count} élément déplacé vers {dir}",
     "many": "{count} d’éléments déplacés vers {dir}",
     "other": "{count} éléments déplacés vers {dir}"
-  }
+  },
+  "fm.moveSourceKept": "« {name} » n’a pas été supprimé : certains éléments n’ont pas été déplacés (voir Transferts)."
 }

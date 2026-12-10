@@ -178,5 +178,6 @@
   "fm.bookmarkSave": "保存书签",
   "fm.movedCount": {
     "other": "已将 {count} 个项目移动到 {dir}"
-  }
+  },
+  "fm.moveSourceKept": "未删除“{name}”：部分项目未能移动（见“传输”）。"
 }

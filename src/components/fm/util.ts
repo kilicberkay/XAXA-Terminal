@@ -170,7 +170,8 @@ export function crumbStart(labels: string[], availPx: number): { start: number; 
 }
 
 /** Transfer source; conflict rules use size/date/type when known */
-export type Source = { path: string; name: string } & Partial<Pick<FileEntry, "kind" | "size" | "mtime">>;
+/** askOverwrite: an existing target is always asked about, whatever the overwrite rule (Copy differences: a newer target) */
+export type Source = { path: string; name: string; askOverwrite?: boolean } & Partial<Pick<FileEntry, "kind" | "size" | "mtime">>;
 export type Decision = { action: "skip" } | { action: "write"; name: string; resume: boolean };
 
 /** "Resume" only makes sense when the target is a file smaller than the source */

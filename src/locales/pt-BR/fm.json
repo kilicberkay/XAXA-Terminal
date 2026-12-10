@@ -198,5 +198,6 @@
     "one": "{count} item movido para {dir}",
     "many": "{count} de itens movidos para {dir}",
     "other": "{count} itens movidos para {dir}"
-  }
+  },
+  "fm.moveSourceKept": "“{name}” não foi removido: alguns itens não foram movidos (veja Transferências)."
 }

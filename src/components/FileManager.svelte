@@ -5,11 +5,12 @@
   export type CompareMark = "only" | "different" | "newer" | "older";
   export type CompareMode = "size" | "time";
 
-  function differences(entries: FileEntry[], others: FileEntry[], mode: CompareMode) {
-    const byName = new Map(others.map((entry) => [entry.name, entry]));
+  /** fold: name key (lower case when the local folder is case-insensitive, so "A.txt" pairs with "a.txt") */
+  function differences(entries: FileEntry[], others: FileEntry[], mode: CompareMode, fold: (name: string) => string) {
+    const byName = new Map(others.map((entry) => [fold(entry.name), entry]));
     const result = new Map<string, CompareMark>();
     for (const entry of entries) {
-      const other = byName.get(entry.name);
+      const other = byName.get(fold(entry.name));
       if (!other) {
         result.set(entry.name, "only");
       } else if (entry.kind !== other.kind) {
@@ -118,8 +119,9 @@
   let remoteEntries = $state<FileEntry[]>([]);
   let comparing = $state(false);
   let compareBy = $state<CompareMode>("size");
-  const localDiff = $derived(comparing ? differences(localEntries, remoteEntries, compareBy) : undefined);
-  const remoteDiff = $derived(comparing ? differences(remoteEntries, localEntries, compareBy) : undefined);
+  const compareFold = $derived(caseInsensitiveLocal(localPath) ? (n: string) => n.toLowerCase() : (n: string) => n);
+  const localDiff = $derived(comparing ? differences(localEntries, remoteEntries, compareBy, compareFold) : undefined);
+  const remoteDiff = $derived(comparing ? differences(remoteEntries, localEntries, compareBy, compareFold) : undefined);
 
   type Paths = { local: string; remote: string };
   let syncRoots = $state<Paths | null>(null);
@@ -409,6 +411,8 @@
     ).map((job) => fold(baseName(job.to))));
     for (const name of reserved) taken.add(name);
     let all: Exclude<OverwritePolicy, "ask"> | null = settings.overwritePolicy === "ask" ? null : settings.overwritePolicy;
+    // An "apply to all" answer in this batch also answers the items that must always be asked about
+    let answeredAll = false;
     const conflicts = (name: string) => reserved.has(fold(name)) || existing.has(fold(name));
     // Items the conflict rule skipped are reported on the batch's first job (a batch with no job reports nothing)
     let skipped = 0;
@@ -427,12 +431,15 @@
       // Folder onto an existing folder: merged, the rule applies to every file inside (except "Rename")
       let inner: FolderPolicy | undefined;
       if (dst) {
-        let policy = all;
+        let policy = s.askOverwrite && !answeredAll ? null : all;
         if (policy === null) {
           const remaining = sources.slice(i + 1).filter((x) => isSafeName(x.name) && conflicts(x.name)).length;
           const r = await askOverwrite(s, dst, remaining);
           policy = r.policy;
-          if (r.all) all = r.policy;
+          if (r.all) {
+            all = r.policy;
+            answeredAll = true;
+          }
         }
         if (s.kind === "dir" && dst.kind === "dir" && policy !== "rename") {
           inner = policy === "resume" ? "overwrite" : policy;
@@ -448,6 +455,7 @@
       taken.add(fold(d.name));
       reserved.add(fold(d.name));
       const destPath = joinPath(targetDir, d.name);
+      let keptShown = false;
       const job = enqueue(
         {
           connId,
@@ -463,6 +471,11 @@
           if (!destroyed) (direction === "upload" ? remotePane : localPane)?.refreshAfterTransfer();
           // A move deletes the source once it is fully copied; a folder merged under a rule that may skip files is kept
           if (move && job.status === "done" && (inner === undefined || inner === "overwrite")) void removeSource(direction, s);
+          // Skipped or failed entries (links, special files, no access): the source stays, said once
+          else if (move && job.status === "error" && job.retryAt === null && !keptShown) {
+            keptShown = true;
+            toast(t("fm.moveSourceKept", { name: s.name }), "info");
+          }
         },
         held,
       );
@@ -735,9 +748,14 @@
   function copyDifferences() {
     const fromLocal = activeSide === "local";
     const diff = fromLocal ? localDiff : remoteDiff;
-    const items = (fromLocal ? localEntries : remoteEntries).filter((e) => {
+    const targets = new Map((fromLocal ? remoteEntries : localEntries).map((e) => [compareFold(e.name), e]));
+    // Compared by size, a "different" file may be older than the target: that overwrite is always asked about
+    const items = (fromLocal ? localEntries : remoteEntries).flatMap((e) => {
       const mark = diff?.get(e.name);
-      return mark !== undefined && mark !== "older";
+      if (mark === undefined || mark === "older") return [];
+      const dst = targets.get(compareFold(e.name));
+      const newerTarget = mark === "different" && dst?.mtime != null && e.mtime != null && dst.mtime - e.mtime > 2;
+      return [newerTarget ? { ...e, askOverwrite: true } : e];
     });
     if (!items.length) return toast(t("fm.noDifferences"));
     requestTransfer(fromLocal ? "upload" : "download", items);

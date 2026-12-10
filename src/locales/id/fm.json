@@ -178,5 +178,6 @@
   "fm.bookmarkSave": "Simpan markah",
   "fm.movedCount": {
     "other": "{count} item dipindahkan ke {dir}"
-  }
+  },
+  "fm.moveSourceKept": "“{name}” tidak dihapus: beberapa item tidak dipindahkan (lihat Transfer)."
 }

@@ -1249,6 +1249,17 @@ describe("FileManager: keyboard, clipboard, compare and OS drops", () => {
     expect(ipc.called("sftp_remove")).toBe(false);
   });
 
+  it("a moved folder with skipped entries (links, special files) keeps its source and says so", async () => {
+    settings.confirmTransfer = false;
+    const skipped = `err.sftp.skipped|${JSON.stringify({ count: 1, names: "link", items: JSON.stringify([{ rel: "b.txt/link", error: "err.sftp.notRegular" }]) })}`;
+    const { ipc } = await setup({}, { sftp_download: () => Promise.reject(skipped), sftp_remove: () => {} });
+    await fireEvent.click(rowIn("Remote", "b.txt"));
+    await fireEvent.keyDown(gridOf("Remote"), { key: "F6", shiftKey: true });
+    await flush();
+    expect(ipc.called("sftp_remove")).toBe(false);
+    expect(toasts.map((x) => x.message)).toContain("“b.txt” was not removed: some items were not moved (see Transfers).");
+  });
+
   it("Ctrl+C in one pane and Ctrl+V in the other transfers after the confirmation", async () => {
     const { ipc } = await setup();
     await fireEvent.click(rowIn("Remote", "d.txt"));
@@ -1277,6 +1288,35 @@ describe("FileManager: keyboard, clipboard, compare and OS drops", () => {
     await fireEvent.click(within(dlg).getByRole("button", { name: "Download 2 items" }));
     await flush();
     expect(xfer(ipc, "sftp_download").map((x) => x.remotePath)).toEqual(["/srv/b.txt", "/srv/d.txt"]);
+  });
+
+  it("compare by size: Copy differences asks before overwriting a newer target even when the rule is Overwrite", async () => {
+    settings.overwritePolicy = "overwrite";
+    settings.confirmTransfer = false;
+    local["/home/me"][0] = { ...ent("/home/me/a.txt"), size: 1, mtime: 1_000_000 };
+    remote["/srv"].push({ ...ent("/srv/a.txt"), size: 5, mtime: 2_000_000 });
+    const { ipc } = await setup();
+    await fireEvent.click(screen.getByRole("button", { name: "Compare folders" }));
+    await fireEvent.focusIn(gridOf("Local"));
+    await fireEvent.click(screen.getByRole("button", { name: "Copy differences to remote" }));
+    await flush();
+    expect(screen.getByRole("dialog", { name: "File already exists" })).toBeTruthy();
+    expect(xfer(ipc, "sftp_upload").map((x) => x.remotePath)).not.toContain("/srv/a.txt");
+    await fireEvent.click(screen.getByRole("button", { name: "Skip" }));
+    await flush();
+    // Only the missing items are copied
+    expect(xfer(ipc, "sftp_upload").map((x) => x.remotePath)).not.toContain("/srv/a.txt");
+    expect(xfer(ipc, "sftp_upload").map((x) => x.remotePath)).toContain("/srv/c.txt");
+  });
+
+  it("compare pairs names case-insensitively when the local folder is on Windows", async () => {
+    remote["/srv"].push(ent("/srv/A.TXT"));
+    await setup({ initialPaths: { local: "C:\\Users\\me", remote: "/srv" } });
+    expect(pathOf("Local")).toBe("C:\\Users\\me");
+    await fireEvent.click(screen.getByRole("button", { name: "Compare folders" }));
+    expect(within(rowIn("Local", "a.txt")).queryByText("Only here")).toBeNull();
+    expect(within(rowIn("Remote", "A.TXT")).queryByText("Only here")).toBeNull();
+    expect(within(rowIn("Remote", "b.txt")).getByText("Only here")).toBeTruthy();
   });
 
   it("an OS drop onto the local panel copies into its folder; onto a remote folder row it uploads into that folder", async () => {

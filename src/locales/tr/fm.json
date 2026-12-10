@@ -178,5 +178,6 @@
   "fm.bookmarkSave": "Yer imini kaydet",
   "fm.movedCount": {
     "other": "{count} öğe {dir} klasörüne taşındı"
-  }
+  },
+  "fm.moveSourceKept": "“{name}” silinmedi: bazı öğeler taşınamadı (Aktarımlar'a bakın)."
 }
