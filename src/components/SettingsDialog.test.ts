@@ -93,6 +93,8 @@ describe("SettingsDialog", () => {
     ["line height", "Terminal"],
     ["screen reader", "Terminal"],
     ["log folder", "Terminal"],
+    ["reopen closed tab", "Shortcuts"],
+    ["multi-exec", "Shortcuts"],
   ])("newer settings are searchable too: %j → %s", async (q, cat) => {
     render(SettingsDialog);
     await fireEvent.input(screen.getByRole("searchbox", { name: "Search settings" }), { target: { value: q } });
@@ -422,6 +424,20 @@ describe("SettingsDialog", () => {
     expect(screen.getByRole("button", { name: "New local terminal tab Ctrl+Shift+T" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Lock vault Ctrl+Shift+L" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Increase font size Ctrl+=" })).toBeTruthy();
+  });
+
+  it("shows shortcuts with ⌘/⌥/⇧ on macOS", async () => {
+    const platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+    try {
+      render(SettingsDialog);
+      await openCat("Shortcuts");
+      const keys = screen.getByRole("region", { name: "Shortcuts" });
+      const dts = [...keys.querySelectorAll("dt")].map((dt) => dt.textContent?.replace(/\s+/g, " ").trim());
+      expect(dts).toEqual(expect.arrayContaining(["⌘⇧C / ⌘⇧V", "⌘1..9 / ⌘⌥1..9", "⌘K"]));
+      expect(screen.getByRole("button", { name: "New local terminal tab ⌘⇧T" })).toBeTruthy();
+    } finally {
+      platform.mockRestore();
+    }
   });
 
   it("records a shortcut; warns on conflicts, Esc cancels, reset restores the default", async () => {

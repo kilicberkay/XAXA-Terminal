@@ -18,6 +18,8 @@
     FONT_MAX,
     FONT_MIN,
     importSettings,
+    isMac,
+    keyLabel,
     MAX_EDITOR_LEN,
     MAX_LIMIT_KBPS,
     OVERWRITE_POLICIES,
@@ -51,7 +53,6 @@
   const SWITCHES = ["cursorBlink", "copyOnSelect", "ctrlCopyPaste"] as const;
   const SESSION_SWITCHES = ["restoreTabs", "autoReconnect", "confirmCloseTab"] as const;
   const NOTIFY_SWITCHES = ["notifyDisconnect", "notifyTransfer", "notifyBell"] as const;
-  const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent);
   let autostart = $state(false);
   let autostartBusy = $state(false);
   /** Resolved default folder of automatic session logs (empty until the backend answers) */
@@ -125,7 +126,7 @@
       icon: "zap",
       label: () => t("settings.shortcuts"),
       keywords: () =>
-        `${t("settings.shortcuts")} ${t("settings.shortcutCopyPaste")} ${t("settings.shortcutSearch")} ${t("settings.shortcutLock")} ${t("settings.shortcutsEditable")} keyboard keybindings hotkeys ctrl`,
+        `${t("settings.shortcuts")} ${t("settings.shortcutCopyPaste")} ${t("settings.shortcutSearch")} ${SHORTCUT_IDS.map((id) => t(SHORTCUT_LABELS[id])).join(" ")} ${t("settings.shortcutsEditable")} keyboard keybindings hotkeys ctrl`,
     },
     {
       id: "about",
@@ -292,7 +293,7 @@
     const other = SHORTCUT_IDS.find((x) => x !== id && shortcut(x) === combo);
     if (other || FIXED_SHORTCUTS.includes(combo)) {
       conflict = t("settings.shortcutConflict", {
-        keys: combo,
+        keys: keyLabel(combo),
         action: other ? t(SHORTCUT_LABELS[other]) : t("settings.shortcutFixed"),
       });
       return;
@@ -791,7 +792,7 @@
               />
             </div>
 
-            {#if isMac}
+            {#if isMac()}
               <div class="flex items-start justify-between gap-4">
                 <div>
                   <label class="text-sm text-fg" for="st-macOptionIsMeta">{t("settings.macOptionIsMeta")}</label>
@@ -990,11 +991,11 @@
             <h4 class="eyebrow">{t("settings.terminal")}</h4>
             <dl class="grid grid-cols-[14rem_1fr] gap-x-4 gap-y-1.5 text-xs text-fg-2">
               <dt dir="ltr">
-                <span class="kbd">Ctrl+Shift+C</span> / <span class="kbd">Ctrl+Shift+V</span>{#if settings.ctrlCopyPaste}
+                <span class="kbd">{keyLabel("Ctrl+Shift+C")}</span> / <span class="kbd">{keyLabel("Ctrl+Shift+V")}</span>{#if settings.ctrlCopyPaste}
                   / <span class="kbd">Ctrl+C</span> / <span class="kbd">Ctrl+V</span>{/if}
               </dt>
               <dd>{t("settings.shortcutCopyPaste")}</dd>
-              <dt dir="ltr"><span class="kbd">Ctrl+Shift+F</span></dt>
+              <dt dir="ltr"><span class="kbd">{keyLabel("Ctrl+Shift+F")}</span></dt>
               <dd>{t("settings.shortcutSearch")}</dd>
               <dt dir="ltr"><span class="kbd">Ctrl+{t("settings.wheel")}</span></dt>
               <dd>{t("settings.shortcutZoom")}</dd>
@@ -1008,11 +1009,11 @@
               {t("settings.shortcutsTabs")}
             </h4>
             <dl class="grid grid-cols-[14rem_1fr] gap-x-4 gap-y-1.5 text-xs text-fg-2">
-              <dt dir="ltr"><span class="kbd">Ctrl+1..9</span> / <span class="kbd">Ctrl+Alt+1..9</span></dt>
+              <dt dir="ltr"><span class="kbd">{keyLabel("Ctrl+1..9")}</span> / <span class="kbd">{keyLabel("Ctrl+Alt+1..9")}</span></dt>
               <dd>{t("settings.shortcutSwitchTab")}</dd>
-              <dt dir="ltr"><span class="kbd">Ctrl+Alt+Arrow</span></dt>
+              <dt dir="ltr"><span class="kbd">{keyLabel("Ctrl+Alt+Arrow")}</span></dt>
               <dd>{t("settings.shortcutFocusPane")}</dd>
-              <dt dir="ltr"><span class="kbd">Ctrl+K</span></dt>
+              <dt dir="ltr"><span class="kbd">{keyLabel("Ctrl+K")}</span></dt>
               <dd>{t("settings.shortcutCommandPalette")}</dd>
             </dl>
           </div>
@@ -1032,7 +1033,7 @@
                         type="button"
                         class="btn-icon size-6"
                         aria-label="{t('settings.shortcutReset')}: {t(SHORTCUT_LABELS[id])}"
-                        title="{t('settings.shortcutReset')} ({SHORTCUTS[id]})"
+                        title="{t('settings.shortcutReset')} ({keyLabel(SHORTCUTS[id])})"
                         onclick={() => delete settings.shortcuts[id]}
                       >
                         <Icon name="refresh" size={12} />
@@ -1053,7 +1054,7 @@
                       onkeydown={(e) => recordKey(e, id)}
                       onblur={() => recording === id && (recording = null)}
                     >
-                      {recording === id ? t("settings.shortcutRecord") : shortcut(id)}
+                      {recording === id ? t("settings.shortcutRecord") : keyLabel(shortcut(id))}
                     </button>
                   </span>
                 </li>
@@ -1067,9 +1068,9 @@
               {t("settings.shortcutsEditor")}
             </h4>
             <dl class="grid grid-cols-[14rem_1fr] gap-x-4 gap-y-1.5 text-xs text-fg-2">
-              <dt dir="ltr"><span class="kbd">Ctrl+S</span></dt>
+              <dt dir="ltr"><span class="kbd">{keyLabel("Ctrl+S")}</span></dt>
               <dd>{t("settings.shortcutEditorSave")}</dd>
-              <dt dir="ltr"><span class="kbd">Ctrl+F</span></dt>
+              <dt dir="ltr"><span class="kbd">{keyLabel("Ctrl+F")}</span></dt>
               <dd>{t("settings.shortcutEditorFind")}</dd>
             </dl>
           </div>
