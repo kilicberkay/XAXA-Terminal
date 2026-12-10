@@ -20,6 +20,13 @@
   let mode = $state(0o644);
   let octal = $state("644");
   let recursive = $state(false);
+  // Owner/group as numeric ids (SFTP has no names); empty = unchanged. FTP cannot change ownership.
+  let uid = $state("");
+  let gid = $state("");
+  let startUid = "";
+  let startGid = "";
+  const idOk = (v: string) => v.trim() === "" || (/^\d{1,10}$/.test(v.trim()) && Number(v.trim()) <= 0xfffffffe);
+  const ownerValid = $derived(idOk(uid) && idOk(gid));
   // FTP (SITE CHMOD) has no recursive apply
   const hasDir = $derived(!ftp && entries.some((e) => e.kind === "dir"));
   const valid = $derived(parseOctal(octal) !== null);
@@ -34,6 +41,13 @@
     mode = m;
     octal = toOctal(m);
     recursive = false;
+    // Prefilled only when every item has the same id
+    const same = (k: "uid" | "gid") => {
+      const v = entries[0]?.[k];
+      return v != null && entries.every((e) => e[k] === v) ? String(v) : "";
+    };
+    uid = startUid = same("uid");
+    gid = startGid = same("gid");
   });
 
   const bit = (who: number, what: number) => 1 << (8 - (who * 3 + what));
@@ -50,17 +64,21 @@
 
   async function apply(e: SubmitEvent) {
     e.preventDefault();
-    if (!valid) return;
+    if (!valid || !ownerValid) return;
     const targetConn = connId;
     const targetFtp = ftp;
     const targetMode = mode;
     const targetRecursive = recursive && hasDir;
     const targets = [...entries];
+    const newUid = !targetFtp && uid.trim() !== startUid ? (uid.trim() === "" ? null : Number(uid.trim())) : null;
+    const newGid = !targetFtp && gid.trim() !== startGid ? (gid.trim() === "" ? null : Number(gid.trim())) : null;
     open = false;
     for (const en of targets) {
       try {
         if (targetFtp) await api.ftpChmod(targetConn, en.path, targetMode);
         else await api.sftpChmod(targetConn, en.path, targetMode, targetRecursive && en.kind === "dir" ? true : undefined);
+        if (newUid !== null || newGid !== null)
+          await api.sftpChown(targetConn, en.path, newUid, newGid, targetRecursive && en.kind === "dir");
       } catch (err) {
         toast(`${en.name}: ${errorText(err)}`, "error");
       }
@@ -121,6 +139,23 @@
         <p class="field-error" role="alert">{t("fmChmod.invalid")}</p>
       {/if}
     </div>
+    <div class="grid grid-cols-2 gap-x-3">
+      <div>
+        <label class="label" for="chmod-uid">{t("fmChmod.ownerId")}</label>
+        <input id="chmod-uid" class="field font-mono" inputmode="numeric" dir="ltr" bind:value={uid} aria-invalid={!idOk(uid)} disabled={ftp} />
+      </div>
+      <div>
+        <label class="label" for="chmod-gid">{t("fmChmod.groupId")}</label>
+        <input id="chmod-gid" class="field font-mono" inputmode="numeric" dir="ltr" bind:value={gid} aria-invalid={!idOk(gid)} disabled={ftp} />
+      </div>
+      {#if ftp}
+        <p class="help col-span-2">{t("fmChmod.ownerFtp")}</p>
+      {:else if !ownerValid}
+        <p class="field-error col-span-2" role="alert">{t("fmChmod.ownerInvalid")}</p>
+      {:else}
+        <p class="help col-span-2">{t("fmChmod.ownerHelp")}</p>
+      {/if}
+    </div>
     {#if hasDir}
       <label class="check">
         <input type="checkbox" bind:checked={recursive} />
@@ -130,6 +165,6 @@
   </form>
   {#snippet footer()}
     <button type="button" class="btn" onclick={() => (open = false)}>{t("fm.cancel")}</button>
-    <button type="submit" form="chmod-form" class="btn btn-primary" disabled={!valid}>{t("fmChmod.apply")}</button>
+    <button type="submit" form="chmod-form" class="btn btn-primary" disabled={!valid || !ownerValid}>{t("fmChmod.apply")}</button>
   {/snippet}
 </Modal>

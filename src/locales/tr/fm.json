@@ -77,9 +77,7 @@
   "fm.onlyHere": "Yalnız burada",
   "fm.different": "Farklı",
   "fm.bookmarks": "Yer imleri",
-  "fm.bookmarkOpen": "Aç",
   "fm.bookmarkAdd": "Yer imi ekle",
-  "fm.bookmarkRemove": "Kaldır",
   "fm.confirmUploadTitle": "Yüklemeyi onayla",
   "fm.confirmDownloadTitle": "İndirmeyi onayla",
   "fm.confirmUploadText": {
@@ -93,16 +91,12 @@
   "fm.localSystem": "Yerel sistem",
   "fm.transferItems": "Aktarılacak öğeler",
   "fm.confirmDontAsk": "Bir daha sorma",
-  "fm.deletingCount": {
-    "other": "{count} öğe siliniyor…"
-  },
   "fm.uploadCount": {
     "other": "{count} öğeyi yükle"
   },
   "fm.downloadCount": {
     "other": "{count} öğeyi indir"
   },
-  "fm.dropToUpload": "Yüklemek için dosyaları bırak",
   "fm.breadcrumbs": "Klasör yolu",
   "fm.editPath": "Yolu düzenle",
   "fm.newFile": "Yeni dosya",
@@ -134,5 +128,55 @@
   "fm.deletePermanent": "Kalıcı olarak sil",
   "fm.scanning": {
     "other": "Taranıyor… {count} dosya"
+  },
+  "fm.colExt": "Uzantı",
+  "fm.colOwner": "Sahip",
+  "fm.resizeColumn": "{name} sütununu yeniden boyutlandır",
+  "fm.onlyHereLabel": "Yalnız bu tarafta",
+  "fm.newerLabel": "Diğer taraftakinden daha yeni",
+  "fm.olderLabel": "Diğer taraftakinden daha eski",
+  "fm.differentLabel": "Diğer taraftakinden farklı",
+  "fm.quickTooLarge": "Bu dosya hızlı önizleme için çok büyük (sınır {size}).",
+  "fm.quickLabel": "{name} içeriği",
+  "fm.ftpCopyUnsupported": "FTP sunucuları dosya kopyalayamaz. İndirmek için yerel panele yapıştırın.",
+  "fm.selectPattern": "Desene göre seç…",
+  "fm.selectPatternLabel": "Desen",
+  "fm.selectPatternHelp": "* herhangi bir karakter dizisiyle, ? tek bir karakterle eşleşir; ör. *.log",
+  "fm.select": "Seç",
+  "fm.showExtColumn": "Uzantı sütununu göster",
+  "fm.hideExtColumn": "Uzantı sütununu gizle",
+  "fm.newFolderTitle": "Yeni klasör (F7)",
+  "fm.filterGlobHint": "Ada göre süz; * ve ? joker karakter olarak çalışır (ör. *.log)",
+  "fm.remoteFindEmpty": "{path} altında aramak için dosya adının bir kısmını ya da *.log gibi bir desen yazın.",
+  "fm.kindFolder": "Klasör",
+  "fm.kindLink": "Bağlantı",
+  "fm.kindFile": "Dosya",
+  "fm.remoteFindDownloadAll": {
+    "other": "{count} sonucun tümünü indir"
+  },
+  "fm.deletingProgress": "Siliniyor… {done}/{count}",
+  "fm.deleteStop": "Silmeyi durdur",
+  "fm.deleteStopTitle": "Şu an silinen öğeden sonra durdur",
+  "fm.confirmOffHint": "Aktarım onayı kapalı. Ayarlar → Dosyalar ve Aktarımlar bölümünden yeniden açabilirsiniz.",
+  "fm.confirmMoveNote": "Taşıma: her kaynak öğe aktarıldıktan sonra silinir.",
+  "fm.dropToUploadInto": "{dir} klasörüne yüklemek için bırakın",
+  "fm.dropToCopyInto": "{dir} klasörüne kopyalamak için bırakın",
+  "fm.selectDifferences": "Farkları seç",
+  "fm.copyDifferencesToRemote": "Farkları uzağa kopyala",
+  "fm.copyDifferencesToLocal": "Farkları yerele kopyala",
+  "fm.copyDifferencesTitle": "Son kullandığınız paneldeki, diğer tarafta eksik, daha yeni veya farklı olan öğeleri kopyalar",
+  "fm.noDifferences": "Kopyalanacak bir şey yok: bu tarafta eksik, daha yeni veya farklı öğe yok.",
+  "fm.bookmarkExists": "Bu klasörler zaten yer imlerinde.",
+  "fm.bookmarkAddTitle": "Geçerli klasörleri yer imlerine ekle (Ctrl+D)",
+  "fm.bookmarkOpenTitle": "Bu yer imini aç",
+  "fm.bookmarkUp": "{name} öğesini yukarı taşı",
+  "fm.bookmarkDown": "{name} öğesini aşağı taşı",
+  "fm.bookmarkRemoveNamed": "{name} yer imini kaldır",
+  "fm.bookmarksEmpty": "Henüz yer imi yok. Geçerli klasörleri eklemek için Ctrl+D'ye basın.",
+  "fm.bookmarkName": "Ad (isteğe bağlı)",
+  "fm.bookmarkNameHelp": "Ad verilmezse yer imi klasörlerini gösterir.",
+  "fm.bookmarkSave": "Yer imini kaydet",
+  "fm.movedCount": {
+    "other": "{count} öğe {dir} klasörüne taşındı"
   }
 }

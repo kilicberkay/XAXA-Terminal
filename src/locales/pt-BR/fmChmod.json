@@ -12,5 +12,10 @@
   "fmChmod.help": "As caixas de seleção e o valor octal se atualizam mutuamente.",
   "fmChmod.invalid": "Digite um valor octal de 3 ou 4 dígitos (ex.: 755).",
   "fmChmod.apply": "Aplicar",
-  "fmChmod.recursive": "Aplicar recursivamente a subpastas e arquivos"
+  "fmChmod.recursive": "Aplicar recursivamente a subpastas e arquivos",
+  "fmChmod.ownerId": "ID do proprietário (uid)",
+  "fmChmod.groupId": "ID do grupo (gid)",
+  "fmChmod.ownerFtp": "O FTP não pode alterar o proprietário nem o grupo.",
+  "fmChmod.ownerInvalid": "Digite um número de 0 a 4294967294 ou deixe em branco.",
+  "fmChmod.ownerHelp": "IDs numéricos. Deixe em branco para manter o proprietário ou grupo atual."
 }

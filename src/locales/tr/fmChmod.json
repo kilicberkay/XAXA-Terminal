@@ -12,5 +12,10 @@
   "fmChmod.help": "Kutular ve sekizlik değer birbirini günceller.",
   "fmChmod.invalid": "3 veya 4 haneli sekizlik değer gir (ör. 755).",
   "fmChmod.apply": "Uygula",
-  "fmChmod.recursive": "Alt klasörlere ve dosyalara özyinelemeli uygula"
+  "fmChmod.recursive": "Alt klasörlere ve dosyalara özyinelemeli uygula",
+  "fmChmod.ownerId": "Sahip kimliği (uid)",
+  "fmChmod.groupId": "Grup kimliği (gid)",
+  "fmChmod.ownerFtp": "FTP sahibi veya grubu değiştiremez.",
+  "fmChmod.ownerInvalid": "0 ile 4294967294 arasında bir sayı girin ya da boş bırakın.",
+  "fmChmod.ownerHelp": "Sayısal kimlikler. Geçerli sahibi veya grubu korumak için boş bırakın."
 }

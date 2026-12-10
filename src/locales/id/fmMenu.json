@@ -16,5 +16,6 @@
   "fmMenu.compress": "Kompres (.tar.gz)",
   "fmMenu.extractHere": "Ekstrak di sini",
   "fmMenu.preview": "Pratinjau",
-  "fmMenu.showLinkTarget": "Tampilkan target tautan"
+  "fmMenu.showLinkTarget": "Tampilkan target tautan",
+  "fmMenu.reveal": "Tampilkan di pengelola berkas"
 }
