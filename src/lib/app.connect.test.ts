@@ -87,6 +87,38 @@ describe("connected", () => {
     expect(a.toasts).toHaveLength(1);
   });
 
+  it("a dropped or failed FTP connection keeps its error on the tab until it connects again", async () => {
+    a.io.handlers.ftp_connect = () => "ftp1";
+    await a.openProfile({ ...jump, protocol: "ftp", port: 21 });
+    const tab = a.app.tabs[0]!;
+    expect(tab.lastError ?? null).toBeNull();
+    a.handleFtpClosed({ connId: "ftp1", reason: "err.sftp.timeout" });
+    expect(tab.lastError).toBe("The remote command timed out.");
+
+    a.io.handlers.ftp_connect = () => Promise.reject("Connection refused by 192.0.2.10");
+    await a.connectFtpTab(tab);
+    expect(tab.lastError).toBe("Connection refused by 192.0.2.10");
+
+    a.io.handlers.ftp_connect = () => "ftp2";
+    await a.connectFtpTab(tab);
+    expect(tab.lastError).toBeNull();
+  });
+
+  it("an SFTP tab keeps the reason of a dropped SSH connection and of a failed reconnect", async () => {
+    a.settings.autoReconnect = false;
+    script([connected]);
+    await a.openProfile(jump, "sftp");
+    const tab = a.app.tabs[0]!;
+    a.handleSshClosed({ connId: "c1", reason: "err.ssh.timeout" } as never);
+    expect(tab.lastError).toBe("Connection timed out");
+    script([new Error("Network unreachable")]);
+    await a.connectTab(tab);
+    expect(tab.lastError).toBe("Network unreachable");
+    script([{ status: "connected", connId: "c2" }]);
+    await a.connectTab(tab);
+    expect(tab.lastError).toBeNull();
+  });
+
   it("an FTP profile in active mode asks for it on connect and reconnect", async () => {
     a.io.handlers.ftp_connect = () => "ftp1";
     await a.openProfile({ ...jump, protocol: "ftp", port: 21, ftpActive: true });

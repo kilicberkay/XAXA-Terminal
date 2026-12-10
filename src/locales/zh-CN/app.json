@@ -2,5 +2,6 @@
   "app.contentProtectionFailed": "无法启用屏幕捕获保护：{error}",
   "app.connecting": "正在连接…",
   "app.disconnected": "连接已断开",
-  "app.reconnect": "重新连接"
+  "app.reconnect": "重新连接",
+  "app.editProfile": "编辑配置文件"
 }

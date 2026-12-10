@@ -264,6 +264,49 @@ describe("App", () => {
     expect(appMod.lockVault).not.toHaveBeenCalled();
   });
 
+  it("locks after the OS slept (a timer tick arrives minutes late) unless auto-lock is off", async () => {
+    vi.useFakeTimers();
+    settings.autoLockMinutes = 60;
+    render(App);
+    await vi.advanceTimersByTimeAsync(10_000);
+    fireEvent.mouseDown(window);
+    // Suspended for 5 minutes: the clock moves on, the interval does not fire meanwhile
+    vi.setSystemTime(Date.now() + 5 * 60_000);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(appMod.lockVault).toHaveBeenCalledOnce();
+
+    vi.mocked(appMod.lockVault).mockClear();
+    settings.autoLockMinutes = 0;
+    vi.setSystemTime(Date.now() + 5 * 60_000);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(appMod.lockVault).not.toHaveBeenCalled();
+  });
+
+  it.each(["sftp", "ftp"] as const)(
+    "a disconnected %s tab shows the last error with Reconnect and Edit profile",
+    async (kind) => {
+      const profile = { id: "p1", name: "web", group: null, host: "192.0.2.10", port: 22, username: "u", auth: "password" as const, keyPath: null, jumpProfileId: null, hasSecret: false };
+      app.profiles = [profile];
+      const req = { profileId: "p1" } as never;
+      app.tabs = [
+        {
+          id: "t1", kind, title: "web", shell: null, req: kind === "sftp" ? req : null, ftpReq: kind === "ftp" ? req : null,
+          connId: null, connecting: false, panes: [], layout: { cols: 1, rows: 1 }, focusedPane: "", sidePanel: false,
+          follow: false, offerSave: false, reconnect: null, lastError: "Connection reset by 192.0.2.10",
+        },
+      ];
+      app.order = ["t1"];
+      app.activeId = "t1";
+      const { getByText, getByRole } = render(App);
+      await flush();
+      expect(getByText("Connection reset by 192.0.2.10")).toBeTruthy();
+      expect(getByRole("button", { name: "Reconnect" })).toBeTruthy();
+      await fireEvent.click(getByRole("button", { name: "Edit profile" }));
+      expect(app.editor?.profile).toEqual(profile);
+      app.editor = null;
+    },
+  );
+
   it("the screenshot protection setting is passed to the backend; an error is reported if it can't be enabled", async () => {
     settings.contentProtection = true;
     render(App);

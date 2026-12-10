@@ -2,5 +2,6 @@
   "app.contentProtectionFailed": "Не удалось включить защиту от захвата экрана: {error}",
   "app.connecting": "Подключение…",
   "app.disconnected": "Соединение потеряно",
-  "app.reconnect": "Переподключиться"
+  "app.reconnect": "Переподключиться",
+  "app.editProfile": "Изменить профиль"
 }
