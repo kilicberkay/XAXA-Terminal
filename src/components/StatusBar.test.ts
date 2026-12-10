@@ -148,8 +148,16 @@ describe("StatusBar", () => {
     zoomFont(0);
     render(StatusBar);
     const info = document.querySelector("[data-session-info]")!;
-    expect(info.textContent).toContain("deploy@192.0.2.10:22");
+    // A terminal tab shows its target in its own toolbar: the footer keeps only the recording state
+    expect(info.textContent).not.toContain("deploy@192.0.2.10:22");
     expect(info.textContent).toContain("Rec");
+    app.tabs[0].panes[0].logging = false;
+    await tick();
+    expect(document.querySelector("[data-session-info]")).toBeNull();
+    // A file manager tab has no such toolbar: the footer shows where it is connected
+    app.tabs[0].kind = "sftp";
+    await tick();
+    expect(document.querySelector("[data-session-info]")!.textContent).toContain("deploy@192.0.2.10:22");
     expect(screen.queryByRole("button", { name: /Reset terminal zoom/ })).toBeNull();
     zoomFont(1);
     zoomFont(1);

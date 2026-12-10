@@ -37,7 +37,9 @@
     const tab = activeTab();
     if (!tab || tab.kind === "forwards") return null;
     const pane = focusedPane(tab);
-    return { target: paneTarget(tab, pane), recording: !!pane?.logging };
+    // Terminal tabs show the target in their own toolbar (TerminalTab): not repeated here
+    const toolbar = tab.kind === "local" || tab.kind === "ssh" || tab.kind === "serial" || tab.kind === "telnet";
+    return { target: toolbar ? null : paneTarget(tab, pane), recording: !!pane?.logging };
   });
   const zoomPct = $derived(fmtNumber(termFontSize() / settings.fontSize, { style: "percent", maximumFractionDigits: 0 }));
 
@@ -94,9 +96,9 @@
     </button>
   {/if}
 
-  {#if session}
+  {#if session && (session.target || session.recording)}
     <span class="flex min-w-0 items-center gap-1.5" data-session-info>
-      <span class="truncate font-mono" dir="auto" title={session.target}>{session.target}</span>
+      {#if session.target}<span class="truncate font-mono" dir="auto" title={session.target}>{session.target}</span>{/if}
       {#if session.recording}
         <span class="flex shrink-0 items-center gap-1 text-danger">
           <span class="size-1.5 rounded-full bg-danger-border" aria-hidden="true"></span>{t("terminal.recording")}
@@ -144,7 +146,7 @@
       title={t("status.snippets")}
       {...toggle("snippets")}
     >
-      <Icon name="terminal" size={14} />
+      <Icon name="code" size={14} />
     </button>
     <button
       type="button"
@@ -189,7 +191,7 @@
     </button>
     <button
       type="button"
-      class="rounded px-1 font-mono text-muted hover:bg-wash hover:text-fg"
+      class="rounded px-1 font-mono text-muted underline-offset-2 hover:bg-wash hover:text-link hover:underline focus-visible:text-link focus-visible:underline"
       title={t("status.releaseNotes", { version })}
       onclick={() => openUrl(releaseUrl(version))}
     >
