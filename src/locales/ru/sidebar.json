@@ -142,5 +142,8 @@
   "sidebar.mergeConfirm": "Группа «{name}» уже существует. Сохраните ещё раз, чтобы объединить группы.",
   "sidebar.merge": "Объединить",
   "sidebar.rowHelpFtp": "{name} — двойной щелчок или Enter: файловый браузер {proto}",
-  "sidebar.rowHelpTelnet": "{name} — двойной щелчок или Enter: терминал Telnet"
+  "sidebar.rowHelpTelnet": "{name} — двойной щелчок или Enter: терминал Telnet",
+  "sidebar.tagsEdit": "Добавить или удалить теги…",
+  "sidebar.tagsAdd": "Добавить теги",
+  "sidebar.tagsRemove": "Удалить теги"
 }

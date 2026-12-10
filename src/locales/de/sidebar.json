@@ -128,5 +128,8 @@
   "sidebar.mergeConfirm": "Eine Gruppe „{name}“ gibt es bereits. Erneut speichern, um beide Gruppen zusammenzuführen.",
   "sidebar.merge": "Zusammenführen",
   "sidebar.rowHelpFtp": "{name} — Doppelklick oder Enter: {proto}-Dateibrowser",
-  "sidebar.rowHelpTelnet": "{name} — Doppelklick oder Enter: Telnet-Terminal"
+  "sidebar.rowHelpTelnet": "{name} — Doppelklick oder Enter: Telnet-Terminal",
+  "sidebar.tagsEdit": "Tags hinzufügen oder entfernen…",
+  "sidebar.tagsAdd": "Tags hinzufügen",
+  "sidebar.tagsRemove": "Tags entfernen"
 }

@@ -223,5 +223,7 @@
   "err.x11.refused": "X11 转发：服务器拒绝了该请求（其 sshd_config 中可能禁用了 X11Forwarding，或服务器上缺少 xauth）。",
   "err.x11.badDisplay": "X11 转发：“{display}”不是有效的 X 显示（应类似 :0、localhost:10.0 或 127.0.0.1:0.0）。请在设置中修正。",
   "err.x11.xauthMissing": "不受信任的 X11 转发需要 xauth，而 Windows 上的 X 服务器通常不提供。请在“编辑会话 › 更多选项”中开启“受信任的 X11 转发 (-Y)”，然后重新连接。",
-  "err.log.autoOpen": "无法在 {dir} 中创建自动会话日志：{error}。请在“设置 › 终端”中选择其他日志文件夹，或为此会话关闭“自动记录会话”。"
+  "err.log.autoOpen": "无法在 {dir} 中创建自动会话日志：{error}。请在“设置 › 终端”中选择其他日志文件夹，或为此会话关闭“自动记录会话”。",
+  "err.profile.tags": "最多 20 个标签，每个最多 32 个字符，且不能包含逗号。",
+  "err.profile.notes": "备注最多 2000 个字符。"
 }

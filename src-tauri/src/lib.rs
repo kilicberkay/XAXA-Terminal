@@ -636,6 +636,7 @@ pub fn run() {
             ftp::ftp_rename,
             ftp::ftp_remove,
             ftp::ftp_read_text,
+            ftp::ftp_read_bytes,
             ftp::ftp_write_text,
             ftp::ftp_download,
             ftp::ftp_upload,

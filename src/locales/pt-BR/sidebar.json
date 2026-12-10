@@ -135,5 +135,8 @@
   "sidebar.mergeConfirm": "Já existe um grupo chamado \"{name}\". Salve novamente para mesclar os dois grupos.",
   "sidebar.merge": "Mesclar",
   "sidebar.rowHelpFtp": "{name} — clique duplo ou Enter: navegador de arquivos {proto}",
-  "sidebar.rowHelpTelnet": "{name} — clique duplo ou Enter: terminal Telnet"
+  "sidebar.rowHelpTelnet": "{name} — clique duplo ou Enter: terminal Telnet",
+  "sidebar.tagsEdit": "Adicionar ou remover tags…",
+  "sidebar.tagsAdd": "Adicionar tags",
+  "sidebar.tagsRemove": "Remover tags"
 }

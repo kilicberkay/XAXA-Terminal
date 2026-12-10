@@ -707,6 +707,7 @@ describe("Sidebar — multi-select and grouping", () => {
     expect(items).toEqual([
       "Open all",
       "Color label",
+      "Tags",
       "Add to favorites",
       "Edit fields…",
       "Copy as ~/.ssh/config",
@@ -1074,6 +1075,70 @@ describe("Sidebar — bulk actions and copy", () => {
     await selectAndOpenMenu("db-1", "nas");
     await fireEvent.click(screen.getByRole("menuitem", { name: "Open all" }));
     expect((screen.getByRole("menuitem", { name: "Tiled in one tab (broadcast input)" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("tags show as chips, notes in the tooltip; search matches both and tag: filters", async () => {
+    app.profiles = app.profiles.map((p) =>
+      p.id === "p1" ? { ...p, tags: ["prod", "frontend"], notes: "Behind the load balancer" } : p.id === "p4" ? { ...p, tags: ["backup"] } : p,
+    );
+    render(Sidebar);
+    const row = profileButton("web-1");
+    expect([...row.querySelectorAll("[data-tags] > span")].map((e) => e.textContent)).toEqual(["prod", "frontend"]);
+    expect(row.title).toContain("#prod #frontend");
+    expect(row.title).toContain("Behind the load balancer");
+    const search = screen.getByRole("searchbox", { name: "Search sessions" });
+    await fireEvent.input(search, { target: { value: "tag:BACK" } });
+    expect(visibleNames()).toEqual(["nas"]);
+    await fireEvent.input(search, { target: { value: "tag:prod group:üretim" } });
+    expect(visibleNames()).toEqual(["web-1"]);
+    await fireEvent.input(search, { target: { value: "load balancer" } });
+    expect(visibleNames()).toEqual(["web-1"]);
+    await fireEvent.input(search, { target: { value: "tag:none" } });
+    expect(visibleNames()).toEqual([]);
+  });
+
+  it("Tags submenu adds a tag to all selected or, when all have it, removes it", async () => {
+    // The list reloads from profiles_list after each save
+    saved = PROFILES.map((p) => (p.id === "p2" ? { ...p, tags: ["db", "prod"] } : p.id === "p4" ? { ...p, tags: ["prod"] } : p));
+    app.profiles = structuredClone(saved);
+    render(Sidebar);
+    await selectAndOpenMenu("db-1", "nas");
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Tags" }));
+    expect(menuItems()).toEqual(["db", "prod", "Add or remove tags…"]);
+    await fireEvent.click(screen.getByRole("menuitem", { name: "db" }));
+    await flush();
+    // db-1 already has it: only nas is saved
+    expect(saves()).toMatchObject([{ id: "p4", tags: ["prod", "db"] }]);
+
+    ipc.calls.length = 0;
+    await selectAndOpenMenu("db-1", "nas");
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Tags" }));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "prod" }));
+    await flush();
+    expect(saves()).toMatchObject([
+      { id: "p2", tags: ["db"] },
+      { id: "p4", tags: [] },
+    ]);
+  });
+
+  it("bulk edit adds and removes comma-separated tags", async () => {
+    app.profiles = app.profiles.map((p) => (p.id === "p2" ? { ...p, tags: ["old", "keep"] } : p));
+    render(Sidebar);
+    await selectAndOpenMenu("db-1", "nas");
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Edit fields…" }));
+    const dlg = screen.getByRole("dialog", { name: "Edit 2 sessions" });
+    await fireEvent.click(within(dlg).getByRole("checkbox", { name: "Add tags" }));
+    await fireEvent.input(within(dlg).getByRole("textbox", { name: "Add tags" }), { target: { value: "x".repeat(33) } });
+    expect(within(dlg).getByRole("alert").textContent).toBe("A tag can be at most 32 characters.");
+    await fireEvent.input(within(dlg).getByRole("textbox", { name: "Add tags" }), { target: { value: " web, ,KEEP " } });
+    await fireEvent.click(within(dlg).getByRole("checkbox", { name: "Remove tags" }));
+    await fireEvent.input(within(dlg).getByRole("textbox", { name: "Remove tags" }), { target: { value: "OLD" } });
+    await fireEvent.click(within(dlg).getByRole("button", { name: "Save" }));
+    await flush();
+    expect(saves()).toMatchObject([
+      { id: "p2", tags: ["keep", "web"] },
+      { id: "p4", tags: ["web", "KEEP"] },
+    ]);
   });
 
   it("bulk edit applies only the ticked fields; SSH-only fields skip FTP profiles", async () => {

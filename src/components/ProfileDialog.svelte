@@ -4,6 +4,9 @@
   import {
     api,
     PROFILE_COLORS,
+    splitTags,
+    TAG_MAX,
+    TAGS_MAX,
     type AuthMethod,
     type ForwardKind,
     type GeneratedKey,
@@ -98,6 +101,8 @@
     compression: src?.compression ?? false,
     ftpActive: src?.ftpActive ?? false,
     autoLog: src?.autoLog ?? false,
+    tags: [...(src?.tags ?? [])],
+    notes: src?.notes ?? "",
     tunnels: (src?.tunnels ?? []).map(
       (x): TunnelRow => ({
         kind: x.kind,
@@ -291,6 +296,39 @@
       (p) => p.id !== f.id && ((!p.protocol || p.protocol === "ssh") || p.id === f.jump) && (!createsJumpCycle(p.id) || p.id === f.jump),
     ),
   );
+  // ---- Tags: chips; Enter or comma adds the typed tag, Backspace in the empty field removes the last one ----
+  let tagDraft = $state("");
+  const hasTag = (tag: string) => f.tags.some((x) => x.toLowerCase() === tag.toLowerCase());
+  const tagSuggestions = $derived(
+    [...new Set(app.profiles.flatMap((p) => p.tags ?? []))].filter((x) => !hasTag(x)).sort((a, b) => a.localeCompare(b)),
+  );
+  const tagError = $derived.by(() => {
+    const parts = splitTags(tagDraft);
+    if (parts.some((x) => x.length > TAG_MAX)) return t("profile.tagTooLong", { max: TAG_MAX });
+    if (f.tags.length + parts.filter((x) => !hasTag(x)).length > TAGS_MAX) return t("profile.tagsTooMany", { max: TAGS_MAX });
+    return "";
+  });
+
+  /** Moves the typed tags into the list; with `keepLast`, the text after the last comma stays in the field */
+  function commitTags(keepLast = false): void {
+    if (tagError) return;
+    const parts = tagDraft.split(",");
+    const rest = keepLast ? (parts.pop() ?? "") : "";
+    for (const tag of splitTags(parts.join(","))) if (!hasTag(tag)) f.tags.push(tag);
+    tagDraft = rest;
+  }
+
+  function onTagKeydown(e: KeyboardEvent): void {
+    if (e.key === "Enter" || e.key === ",") {
+      if (e.key === "Enter" && !tagDraft.trim()) return; // an empty field: Enter submits the form
+      e.preventDefault();
+      commitTags();
+    } else if (e.key === "Backspace" && !tagDraft && f.tags.length) {
+      e.preventDefault();
+      f.tags.pop();
+    }
+  }
+
   const secretLabel = $derived(t(isSsh && f.auth === "key" ? "profile.passphrase" : "profile.password"));
 
   // Same rules as the backend; the final check is still server-side
@@ -329,6 +367,7 @@
         : t("profile.keepaliveRange"),
     startupCommand: isSsh && f.startupCommand.trim().length > 500 ? t("profile.startupTooLong", { max: 500 }) : "",
     tunnels: isSsh && f.tunnels.some(tunnelInvalid) ? t("profile.tunnelInvalid") : "",
+    tags: tagError,
   });
   const err = (k: keyof typeof errors) => (tried ? errors[k] : "");
 
@@ -386,6 +425,7 @@
     if (busy) return;
     tried = true;
     saveError = null;
+    commitTags(); // a typed but not yet added tag is saved too
     if (errors.proxyHost || errors.proxyPort || errors.proxySecret || errors.keepaliveSecs || errors.startupCommand || errors.tunnels) {
       moreOpen = true; // do not leave the error inside a collapsed section
     }
@@ -429,6 +469,8 @@
         compression: isSsh ? f.compression : false,
         ftpActive: isFtp && f.ftpActive,
         autoLog: !isFtp && f.autoLog,
+        tags: f.tags,
+        notes: f.notes.trimEnd(),
         tunnels: isSsh
           ? f.tunnels.map((r) => ({
               kind: r.kind,
@@ -840,6 +882,60 @@
       </div>
     {/if}
 
+    <div class="col-span-6">
+      <label class="label" for="pf-tags">{t("profile.tags")}</label>
+      <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+      <div
+        class="textarea flex min-h-8 cursor-text flex-wrap items-center gap-1 py-1 focus-within:[border-color:var(--color-primary-500)] {tagError
+          ? '[border-color:var(--danger-border)]'
+          : ''}"
+        onclick={(e) => e.currentTarget.querySelector("input")?.focus()}
+      >
+        {#each f.tags as tag, i (tag)}
+          <span class="inline-flex max-w-40 items-center gap-0.5 rounded bg-wash ps-1.5 text-xs text-fg-2" data-tag>
+            <span class="truncate">{tag}</span>
+            <button
+              type="button"
+              class="btn-icon size-5"
+              aria-label={t("profile.removeTag", { tag })}
+              onclick={() => f.tags.splice(i, 1)}
+            >
+              <Icon name="x" size={10} />
+            </button>
+          </span>
+        {/each}
+        <input
+          id="pf-tags"
+          class="min-w-24 flex-1 bg-transparent outline-none"
+          list="pf-tag-list"
+          bind:value={tagDraft}
+          oninput={() => tagDraft.includes(",") && commitTags(true)}
+          onkeydown={onTagKeydown}
+          onblur={() => commitTags()}
+          placeholder={f.tags.length ? "" : t("profile.tagsPlaceholder")}
+          spellcheck="false"
+          autocomplete="off"
+          aria-invalid={!!tagError}
+          aria-describedby={tagError ? "pf-tags-err pf-tags-help" : "pf-tags-help"}
+        />
+      </div>
+      <datalist id="pf-tag-list">
+        {#each tagSuggestions as s (s)}<option value={s}></option>{/each}
+      </datalist>
+      {#if tagError}<p id="pf-tags-err" class="field-error" role="alert">{tagError}</p>{/if}
+      <p id="pf-tags-help" class="help">{t("profile.tagsHelp")}</p>
+    </div>
+    <div class="col-span-6">
+      <label class="label" for="pf-notes">{t("profile.notes")}</label>
+      <textarea
+        id="pf-notes"
+        class="textarea resize-y"
+        rows="3"
+        maxlength="2000"
+        bind:value={f.notes}
+        placeholder={t("profile.optional")}
+      ></textarea>
+    </div>
     <details class="col-span-6 rounded-lg border border-line" bind:open={moreOpen}>
       <summary class="cursor-pointer px-3 py-2 text-sm font-medium text-fg-2 select-none">{t("profile.moreOptions")}</summary>
       <div class="space-y-4 border-t border-line p-3">

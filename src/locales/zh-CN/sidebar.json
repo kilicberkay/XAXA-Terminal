@@ -121,5 +121,8 @@
   "sidebar.mergeConfirm": "已存在名为“{name}”的分组。再次保存即可合并两个分组。",
   "sidebar.merge": "合并",
   "sidebar.rowHelpFtp": "{name} — 双击或按 Enter：{proto} 文件浏览器",
-  "sidebar.rowHelpTelnet": "{name} — 双击或按 Enter：Telnet 终端"
+  "sidebar.rowHelpTelnet": "{name} — 双击或按 Enter：Telnet 终端",
+  "sidebar.tagsEdit": "添加或移除标签…",
+  "sidebar.tagsAdd": "添加标签",
+  "sidebar.tagsRemove": "移除标签"
 }

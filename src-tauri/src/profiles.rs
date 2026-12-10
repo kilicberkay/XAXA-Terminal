@@ -104,6 +104,12 @@ pub struct ProfileInput {
     /// Record every terminal session of this profile to the log folder (SSH, Telnet; off by default)
     #[serde(default)]
     pub auto_log: bool,
+    /// Free-form labels for search and filtering (at most 20, each at most 32 characters)
+    #[serde(default)]
+    pub tags: Vec<String>,
+    /// Free-form notes shown in the host tooltip (at most 2000 characters)
+    #[serde(default)]
+    pub notes: String,
 }
 
 #[derive(Serialize)]
@@ -245,6 +251,29 @@ pub(crate) fn validate(p: &mut ProfileInput) -> CmdResult<()> {
     }
     if p.startup_command.as_deref().is_some_and(|s| len(s) > 500) {
         return Err("err.profile.startupCommand".into());
+    }
+    // Trimmed, empty ones and case-insensitive duplicates dropped (first spelling wins)
+    let mut tags: Vec<String> = Vec::new();
+    for t in p.tags.iter().map(|t| t.trim()).filter(|t| !t.is_empty()) {
+        if !tags.iter().any(|k| k.to_lowercase() == t.to_lowercase()) {
+            tags.push(t.to_string());
+        }
+    }
+    p.tags = tags;
+    if p.tags.len() > 20
+        || p.tags
+            .iter()
+            .any(|t| len(t) > 32 || has_ctrl(t) || t.contains(','))
+    {
+        return Err("err.profile.tags".into());
+    }
+    p.notes = p.notes.trim_end().to_string();
+    if len(&p.notes) > 2000
+        || p.notes
+            .chars()
+            .any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t'))
+    {
+        return Err("err.profile.notes".into());
     }
     // Format is checked here; address/port validity when the tunnel starts (forward_start)
     let bad_host = |h: &str| h.trim().is_empty() || len(h) > 255 || has_ctrl(h);
@@ -578,6 +607,8 @@ mod tests {
             compression: false,
             ftp_active: false,
             auto_log: false,
+            tags: Vec::new(),
+            notes: String::new(),
         }
     }
 
@@ -765,10 +796,12 @@ mod tests {
             "keepaliveSecs",
             "keyPath",
             "name",
+            "notes",
             "port",
             "protocol",
             "proxy",
             "startupCommand",
+            "tags",
             "tunnels",
             "username",
         ];
@@ -1076,6 +1109,52 @@ mod tests {
         let mut max_cmd = input();
         max_cmd.startup_command = Some("x".repeat(500));
         validate(&mut max_cmd).unwrap();
+    }
+
+    #[test]
+    fn validate_tags_and_notes() {
+        let mut p = input();
+        p.tags = vec![" web ".into(), "".into(), "Web".into(), "prod".into()];
+        p.notes = "line 1\n\tline 2\r\n  ".into();
+        validate(&mut p).unwrap();
+        assert_eq!(p.tags, ["web", "prod"]);
+        assert_eq!(p.notes, "line 1\n\tline 2");
+
+        let cases: Vec<fn(&mut ProfileInput)> = vec![
+            |p| p.tags = (0..21).map(|i| format!("t{i}")).collect(),
+            |p| p.tags = vec!["a".repeat(33)],
+            |p| p.tags = vec!["a,b".into()],
+            |p| p.tags = vec!["a\u{7}".into()],
+        ];
+        for (i, f) in cases.into_iter().enumerate() {
+            let mut p = input();
+            f(&mut p);
+            assert_eq!(
+                validate(&mut p).unwrap_err(),
+                "err.profile.tags",
+                "case {i}"
+            );
+        }
+        let mut max = input();
+        max.tags = (0..20).map(|i| format!("{i}{}", "x".repeat(30))).collect();
+        max.notes = "n".repeat(2000);
+        validate(&mut max).unwrap();
+        for notes in ["n".repeat(2001), "a\u{1b}[31m".into()] {
+            let mut p = input();
+            p.notes = notes;
+            assert_eq!(validate(&mut p).unwrap_err(), "err.profile.notes");
+        }
+
+        // Vaults and backups written before tags/notes existed load with none; both round-trip through JSON.
+        let old: ProfileInput = serde_json::from_value(serde_json::json!({
+            "id": "", "name": "Web", "group": null, "host": "192.0.2.10", "port": 22, "username": "root",
+            "auth": "password", "keyPath": null
+        }))
+        .unwrap();
+        assert!(old.tags.is_empty() && old.notes.is_empty());
+        let back: ProfileInput =
+            serde_json::from_value(serde_json::to_value(&max).unwrap()).unwrap();
+        assert_eq!((back.tags, back.notes), (max.tags, max.notes));
     }
 
     #[test]

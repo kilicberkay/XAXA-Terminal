@@ -156,5 +156,8 @@
   "sidebar.mergeConfirm": "توجد مجموعة باسم \"{name}\" بالفعل. احفظ مرة أخرى لدمج المجموعتين.",
   "sidebar.merge": "دمج",
   "sidebar.rowHelpFtp": "{name} — نقر مزدوج أو Enter: متصفح ملفات {proto}",
-  "sidebar.rowHelpTelnet": "{name} — نقر مزدوج أو Enter: طرفية Telnet"
+  "sidebar.rowHelpTelnet": "{name} — نقر مزدوج أو Enter: طرفية Telnet",
+  "sidebar.tagsEdit": "إضافة وسوم أو إزالتها…",
+  "sidebar.tagsAdd": "إضافة وسوم",
+  "sidebar.tagsRemove": "إزالة وسوم"
 }

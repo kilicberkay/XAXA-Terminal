@@ -121,5 +121,8 @@
   "sidebar.mergeConfirm": "Grup bernama \"{name}\" sudah ada. Simpan lagi untuk menggabungkan kedua grup.",
   "sidebar.merge": "Gabungkan",
   "sidebar.rowHelpFtp": "{name} — klik ganda atau Enter: penjelajah file {proto}",
-  "sidebar.rowHelpTelnet": "{name} — klik ganda atau Enter: terminal Telnet"
+  "sidebar.rowHelpTelnet": "{name} — klik ganda atau Enter: terminal Telnet",
+  "sidebar.tagsEdit": "Tambah atau hapus tag…",
+  "sidebar.tagsAdd": "Tambah tag",
+  "sidebar.tagsRemove": "Hapus tag"
 }

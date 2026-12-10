@@ -135,5 +135,8 @@
   "sidebar.mergeConfirm": "Un groupe nommé « {name} » existe déjà. Enregistrez à nouveau pour fusionner les deux groupes.",
   "sidebar.merge": "Fusionner",
   "sidebar.rowHelpFtp": "{name} — double-clic ou Entrée : navigateur de fichiers {proto}",
-  "sidebar.rowHelpTelnet": "{name} — double-clic ou Entrée : terminal Telnet"
+  "sidebar.rowHelpTelnet": "{name} — double-clic ou Entrée : terminal Telnet",
+  "sidebar.tagsEdit": "Ajouter ou retirer des étiquettes…",
+  "sidebar.tagsAdd": "Ajouter des étiquettes",
+  "sidebar.tagsRemove": "Retirer des étiquettes"
 }

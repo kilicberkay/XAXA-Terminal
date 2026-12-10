@@ -30,6 +30,14 @@ export const SERIAL_STOP_BITS = [1, 2];
 export const SERIAL_FLOW_CONTROLS: SerialFlowControl[] = ["none", "software", "hardware"];
 export type ProfileColor = "red" | "amber" | "green" | "blue" | "purple";
 export const PROFILE_COLORS: ProfileColor[] = ["red", "amber", "green", "blue", "purple"];
+/** Tag limits per profile (the backend enforces the same; commas separate tags) */
+export const TAG_MAX = 32;
+export const TAGS_MAX = 20;
+export const splitTags = (s: string): string[] =>
+  s
+    .split(",")
+    .map((x) => x.trim())
+    .filter(Boolean);
 
 export interface Profile {
   id: string;
@@ -70,6 +78,10 @@ export interface Profile {
   ftpActive?: boolean;
   /** SSH/Telnet: record every terminal session to the log folder (Settings) */
   autoLog?: boolean;
+  /** Free-form labels for search and the `tag:` filter (at most 20, each at most 32 characters, no commas) */
+  tags?: string[];
+  /** Free-form notes shown in the host tooltip (at most 2000 characters) */
+  notes?: string;
   /** Whether a password/passphrase is saved in the vault (the value itself never reaches the frontend) */
   hasSecret: boolean;
   /** Whether a TOTP (2FA) secret is saved in the vault */
@@ -624,6 +636,8 @@ export const api = {
   ftpRemove: (connId: string, path: string, recursive: boolean) =>
     invoke<void>("ftp_remove", { connId, path, recursive }),
   ftpReadText: (connId: string, path: string) => invoke<string>("ftp_read_text", { connId, path }),
+  /** Image preview: base64 of a file up to 5 MiB (like sftpReadBytes) */
+  ftpReadBytes: (connId: string, path: string) => invoke<string>("ftp_read_bytes", { connId, path }),
   ftpWriteText: (connId: string, path: string, content: string) =>
     invoke<void>("ftp_write_text", { connId, path, content }),
   /**
