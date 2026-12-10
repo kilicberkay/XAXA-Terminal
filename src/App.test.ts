@@ -478,6 +478,16 @@ describe("App", () => {
     }
   });
 
+  it("the Home checklist's palette step opens the command palette", async () => {
+    Object.assign(settings.checklist, { palette: false, theme: false, hidden: false });
+    const { getByRole } = render(App);
+    await flush();
+    await fireEvent.click(getByRole("button", { name: "Open Ctrl+K" }));
+    await flush();
+    expect(document.querySelector('[role="combobox"]')).not.toBeNull();
+    settings.checklist.palette = false;
+  });
+
   it("Ctrl+K and Ctrl+Shift+P open and close the command palette; search and keyboard run a command", async () => {
     render(App);
     await flush();

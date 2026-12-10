@@ -1,7 +1,7 @@
 <script lang="ts">
-  import { app, loadProfiles, openForwards, openLocal, openProfile, profileTarget } from "../lib/app.svelte";
+  import { app, forgetRecent, loadProfiles, openForwards, openLocal, openProfile, profileTarget } from "../lib/app.svelte";
   import { t } from "../lib/i18n.svelte";
-  import { shortcut } from "../lib/settings.svelte";
+  import { settings, shortcut } from "../lib/settings.svelte";
   import BrandLockup from "./BrandLockup.svelte";
   import Icon, { type IconName } from "./Icon.svelte";
   import SshConfigImport from "./SshConfigImport.svelte";
@@ -11,6 +11,28 @@
   const recent = $derived(
     app.recent.map((id) => app.profiles.find((p) => p.id === id)).filter((p) => p !== undefined),
   );
+
+  const steps = $derived([
+    { key: "home.checklistHost", done: app.profiles.length > 0 },
+    { key: "home.checklistPalette", done: settings.checklist.palette },
+    { key: "home.checklistTheme", done: settings.checklist.theme },
+  ]);
+  const showChecklist = $derived(!settings.checklist.hidden && steps.some((s) => !s.done));
+
+  function tryPalette(): void {
+    settings.checklist.palette = true;
+    // The palette's open state lives in App.svelte: the fixed Ctrl+K shortcut toggles it from anywhere outside the terminal
+    dispatchEvent(new KeyboardEvent("keydown", { key: "k", code: "KeyK", ctrlKey: true, bubbles: true }));
+  }
+
+  function pickTheme(): void {
+    settings.checklist.theme = true;
+    app.settingsOpen = true;
+  }
+
+  function clearRecent(): void {
+    for (const id of [...app.recent]) forgetRecent(id);
+  }
 
   function profileIcon(protocol?: string): IconName {
     if (protocol === "ftp" || protocol === "ftps" || protocol === "ftpes") return "sftp";
@@ -59,9 +81,63 @@
       {/each}
     </div>
 
+    {#if showChecklist}
+      <section class="card mt-8 p-4" aria-labelledby="home-checklist">
+        <div class="flex items-center justify-between gap-3">
+          <h2 id="home-checklist" class="text-sm font-semibold text-fg-strong">{t("home.checklist")}</h2>
+          <button
+            type="button"
+            class="btn-icon size-7"
+            aria-label={t("home.checklistHide")}
+            title={t("home.checklistHide")}
+            onclick={() => (settings.checklist.hidden = true)}
+          >
+            <Icon name="x" size={14} />
+          </button>
+        </div>
+        <ul class="mt-2 space-y-2 text-sm">
+          {#each steps as step, i (step.key)}
+            <li class="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+              <span
+                class="grid size-5 shrink-0 place-items-center rounded-full border {step.done
+                  ? 'border-transparent bg-accent-soft text-link'
+                  : 'border-line text-muted'}"
+                aria-hidden="true"
+              >
+                {#if step.done}<Icon name="check" size={12} />{:else}<span class="text-[10px]">{i + 1}</span>{/if}
+              </span>
+              <span class="min-w-0 flex-1 {step.done ? 'text-muted line-through' : 'text-fg'}">
+                {t(step.key)}{#if step.done}<span class="sr-only"> ({t("home.checklistDone")})</span>{/if}
+              </span>
+              <!-- The first step's buttons (new / import) are in the empty Recent list below -->
+              {#if !step.done && i > 0}
+                {#if i === 1}
+                  <button type="button" class="btn btn-sm" onclick={tryPalette}>
+                    {t("home.checklistPaletteOpen")} <kbd class="kbd" dir="ltr">Ctrl+K</kbd>
+                  </button>
+                {:else}
+                  <button type="button" class="btn btn-sm" onclick={pickTheme}>{t("home.checklistThemeOpen")}</button>
+                {/if}
+              {/if}
+            </li>
+          {/each}
+        </ul>
+      </section>
+    {/if}
+
     <div class="mt-10 grid gap-8 @lg:grid-cols-[minmax(0,1fr)_auto]">
       <section class="min-w-0" aria-labelledby="home-recent">
-        <h2 id="home-recent" class="eyebrow">{t("home.recent")}</h2>
+        <div class="flex items-center justify-between gap-3">
+          <h2 id="home-recent" class="eyebrow">{t("home.recent")}</h2>
+          {#if recent.length}
+            <button
+              type="button"
+              class="text-xs text-link hover:underline"
+              aria-label={t("home.clearRecentLabel")}
+              onclick={clearRecent}>{t("home.clearRecent")}</button
+            >
+          {/if}
+        </div>
         {#if recent.length}
           <ul class="card mt-2 divide-y divide-hairline overflow-hidden">
             {#each recent as p (p.id)}
@@ -73,6 +149,9 @@
                 >
                   <Icon name={profileIcon(p.protocol)} size={14} class="shrink-0 text-muted" />
                   <span class="min-w-0 flex-1 truncate text-fg">{p.name}</span>
+                  <span class="shrink-0 rounded border border-line px-1 font-mono text-[10px] leading-4 text-muted uppercase" dir="ltr"
+                    >{p.protocol ?? "ssh"}</span
+                  >
                   <span class="max-w-[50%] shrink-[2] truncate font-mono text-xs text-muted" dir="ltr">{profileTarget(p)}</span>
                 </button>
               </li>

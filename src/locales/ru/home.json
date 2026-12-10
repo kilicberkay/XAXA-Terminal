@@ -16,5 +16,15 @@
   "home.shortcuts": "Сочетания клавиш",
   "home.keyCommandPalette": "Палитра команд",
   "home.keyPrevTab": "Предыдущая вкладка",
-  "home.keyLockVault": "Заблокировать хранилище"
+  "home.keyLockVault": "Заблокировать хранилище",
+  "home.checklist": "Начало работы",
+  "home.checklistHide": "Скрыть «Начало работы»",
+  "home.checklistDone": "готово",
+  "home.checklistHost": "Добавьте сервер или импортируйте ~/.ssh/config",
+  "home.checklistPalette": "Попробуйте палитру команд",
+  "home.checklistPaletteOpen": "Открыть",
+  "home.checklistTheme": "Выберите тему и акцентный цвет",
+  "home.checklistThemeOpen": "Настройки внешнего вида",
+  "home.clearRecent": "Очистить",
+  "home.clearRecentLabel": "Очистить недавние сеансы"
 }
