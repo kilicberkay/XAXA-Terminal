@@ -2,6 +2,32 @@
 
 All notable changes to XAXA Terminal are documented in this file.
 
+## [0.9.12]
+
+UX release: bulk actions, tags and notes for hosts, a footer drawer (snippets, history, transfers, connections, What's new), an encrypted local history with Restore, terminal tabs that move to their own window, and many file manager, keyboard and accessibility improvements. Existing profiles and vaults load unchanged.
+
+- **Changed shortcuts**: Ctrl+Shift+W closes the tab and the new Ctrl+Shift+X closes the pane; Ctrl+Shift+D always splits right and Ctrl+Shift+O splits down; Ctrl+Shift+Y reopens the last closed tab. Also new: rename tab (Ctrl+Shift+F2), move tab (Ctrl+Shift+PageUp/PageDown) and the shortcut list (Ctrl+Shift+H). Shortcuts you changed yourself win over new defaults.
+- **Sidebar and hosts**:
+  - Select several hosts to open them all (as tabs or tiled), edit shared fields and tags, move them to a group or delete them, from an Actions… button, group menus or keyboard shortcuts.
+  - Host tags and notes, shown as chips and searchable with `tag:`.
+  - Deleting a profile no longer asks for confirmation: it hides at once and an Undo toast (or Ctrl+Z) brings it back. Deleted profiles also go to a profile trash.
+  - Context menus have submenus, disabled items and a filter for long menus. Home has a getting-started checklist and can clear recent sessions.
+- **Footer drawer**: Snippets, History, Transfers, Connections, What's new (with a release notes link) and GitHub open from the status bar. Snippets moved here from the sidebar.
+- **History and restore**: activity is recorded to an encrypted local history in the vault and can be restored from the History panel (a disabled Restore says why). Vault exports include settings; importing applies them only when you opt in.
+- **Tabs and terminal**:
+  - Drag a terminal tab out to move it to a new window with its live session, and back. Tab windows are not restored on the next launch.
+  - Tabs keep the session name; titles set by programs (OSC) are opt-in and off by default.
+  - Telnet hosts open in split panes. Pasted bracketed-paste markers are stripped, and OSC 8 links go through the same Ctrl/Cmd+click check as other links.
+- **File manager**: keyboard navigation with type-ahead, compare, bookmarks with a star in the path bar, better drag and drop, owner ids, symlink targets and "Show in file manager". Ctrl+D and Tab stay in the file manager. Images can be previewed over FTP (size-capped), and quick look previews local images.
+- **Settings and app**: a settings file with reset, UI scale, accent color and setting search. SFTP/FTP tabs show why they disconnected, and the vault locks after the OS sleeps.
+- **Accessibility**: dialogs are named by their heading and start focus in their content; error toasts stay until dismissed and have a Copy button.
+- **Security**: connect once to an unknown host without saving its key, and host key prompts name the jump host they belong to. Updated `p521` and `ecdsa` for a published advisory.
+- **Protocol fixes**:
+  - FTP: a download's part file is kept on 425/426 and synced before the rename; names keep leading and trailing spaces in LIST output; names skipped as unsafe in a folder download are reported, like SFTP.
+  - SFTP: an upload cut off mid-write keeps its part file; temp and part file names stay within 255 bytes.
+  - Folder transfers report links and special files they skip.
+  - Telnet: a bare CR is sent as CR NUL, and TCP keepalive ends sessions whose peer vanished.
+
 ## [0.9.11]
 
 Feature release: SSH sessions can forward X11 (`-X` / `-Y`, with an X server such as VcXsrv or X410 on Windows), SSH and Telnet sessions can be logged automatically to timestamped files, and keyword highlighting colors matches in terminal output with optional notifications from background tabs. All three are off by default; existing profiles and vaults load unchanged.
