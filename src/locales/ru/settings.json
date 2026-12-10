@@ -141,5 +141,21 @@
   "settings.clearLogFolder": "Использовать папку журналов по умолчанию",
   "settings.logFormat": "Формат",
   "settings.logTimestamps": "Метка времени в каждой строке",
-  "settings.logTimestampsHelp": "Добавляет [YYYY-MM-DD HH:MM:SS] по местному времени перед каждой строкой. Только для обычного текста."
+  "settings.logTimestampsHelp": "Добавляет [YYYY-MM-DD HH:MM:SS] по местному времени перед каждой строкой. Только для обычного текста.",
+  "settings.uiScale": "Размер интерфейса",
+  "settings.accentColor": "Акцентный цвет",
+  "settings.accentColorHelp": "При необходимости корректируется автоматически, чтобы текст и элементы управления оставались читаемыми в обеих темах.",
+  "settings.accentReset": "По умолчанию",
+  "settings.lineHeightHelp": "{min}–{max} × размер шрифта",
+  "settings.backup": "Файл настроек",
+  "settings.backupHelp": "Перенесите настройки на другой компьютер в виде JSON-файла. Профили и пароли остаются в хранилище; для них используйте зашифрованный экспорт.",
+  "settings.settingsFile": "Настройки XAXA",
+  "settings.exportSettings": "Экспорт настроек",
+  "settings.importSettings": "Импорт настроек",
+  "settings.exported": "Настройки экспортированы",
+  "settings.imported": "Настройки импортированы",
+  "settings.importInvalid": "Этот файл не является экспортом настроек XAXA.",
+  "settings.resetSettings": "Сбросить по умолчанию",
+  "settings.resetConfirm": "Все настройки, включая сочетания клавиш, тему и язык, вернутся к значениям по умолчанию. Профили, пароли и известные хосты не изменятся.",
+  "settings.resetDone": "Настройки сброшены по умолчанию"
 }

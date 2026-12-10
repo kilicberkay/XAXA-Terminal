@@ -1,23 +1,27 @@
 <script lang="ts">
   import { disable as disableAutostart, enable as enableAutostart, isEnabled as isAutostartEnabled } from "@tauri-apps/plugin-autostart";
-  import { open as openFile } from "@tauri-apps/plugin-dialog";
+  import { open as openFile, save as saveFile } from "@tauri-apps/plugin-dialog";
   import { tick } from "svelte";
   import { version } from "../../package.json";
   import { api } from "../lib/api";
   import { app } from "../lib/app.svelte";
   import { AVAILABLE, rich, t } from "../lib/i18n.svelte";
+  import { DEFAULT_ACCENT } from "../lib/accent";
   import { detectLocale, LOCALES } from "../lib/locales";
   import {
     BELL_STYLES,
     clamp,
     cleanEditor,
     comboOf,
+    exportSettings,
     FIXED_SHORTCUTS,
     FONT_MAX,
     FONT_MIN,
+    importSettings,
     MAX_EDITOR_LEN,
     MAX_LIMIT_KBPS,
     OVERWRITE_POLICIES,
+    resetSettings,
     setTheme,
     settings,
     shortcut,
@@ -25,6 +29,7 @@
     SHORTCUT_LABELS,
     SHORTCUTS,
     TERMINAL_SCHEMES,
+    UI_SCALES,
     validX11Display,
     type CursorStyle,
     type ShortcutId,
@@ -92,7 +97,7 @@
       icon: "settings",
       label: () => t("settings.catGeneral"),
       keywords: () =>
-        `${t("settings.catGeneral")} ${t("settings.appearance")} ${t("settings.theme")} ${t("settings.language")} ${t("settings.closeToTray")} ${t("settings.sessions")} ${t("settings.restoreTabs")} ${t("settings.autoReconnect")} ${t("settings.x11Display")} ${t("settings.autostart")} ${t("settings.startMinimized")} ${t("settings.notifications")} theme language tray sessions tabs reconnect x11 display autostart startup minimized notifications`,
+        `${t("settings.catGeneral")} ${t("settings.appearance")} ${t("settings.theme")} ${t("settings.language")} ${t("settings.uiScale")} ${t("settings.accentColor")} ${t("settings.closeToTray")} ${t("settings.sessions")} ${t("settings.restoreTabs")} ${t("settings.autoReconnect")} ${t("settings.confirmCloseTab")} ${t("settings.x11Display")} ${t("settings.autostart")} ${t("settings.startMinimized")} ${t("settings.notifications")} ${t("settings.notifyDisconnect")} ${t("settings.notifyTransfer")} ${t("settings.notifyBell")} ${t("settings.backup")} ${t("settings.exportSettings")} ${t("settings.importSettings")} ${t("settings.resetSettings")} theme language scale zoom size accent colour color tray sessions tabs reconnect close confirm x11 display autostart startup minimized notifications export import backup reset defaults`,
     },
     {
       id: "terminal",
@@ -113,7 +118,7 @@
       icon: "shield",
       label: () => t("settings.catSecurity"),
       keywords: () =>
-        `${t("settings.catSecurity")} ${t("settings.security")} ${t("security.autoLock")} ${t("security.contentProtection")} ${t("security.khTitle")} ${t("security.changeTitle")} ${t("security.exportTitle")} ${t("security.importTitle")} ${t("security.resetTitle")} vault password lock known hosts`,
+        `${t("settings.catSecurity")} ${t("settings.security")} ${t("security.autoLock")} ${t("security.contentProtection")} ${t("security.khTitle")} ${t("security.changeTitle")} ${t("security.exportTitle")} ${t("security.importTitle")} ${t("security.resetTitle")} ${t("security.remember")} ${t("security.vaultLocation")} vault password lock known hosts remember keychain keyring device sync folder location`,
     },
     {
       id: "shortcuts",
@@ -127,7 +132,7 @@
       icon: "info",
       label: () => t("settings.catAbout"),
       keywords: () =>
-        `${t("settings.catAbout")} ${t("settings.updates")} ${t("settings.checkUpdates")} ${t("settings.checkNow")} version update about`,
+        `${t("settings.catAbout")} ${t("settings.updates")} ${t("settings.checkUpdates")} ${t("settings.autoDownloadUpdates")} ${t("settings.checkNow")} version update download about`,
     },
   ];
 
@@ -142,6 +147,50 @@
     // focus() also scrolls the section into view
     const el = document.querySelector<HTMLElement>("#st-highlight input");
     el?.focus();
+  }
+
+  let panel: HTMLDivElement | undefined = $state();
+
+  /** The first setting in the open category whose label matches the filter */
+  function searchHit(q: string): HTMLElement | null {
+    if (!panel || !q) return null;
+    const labels = panel.querySelectorAll<HTMLElement>("label, .label, h3, h4, [data-search]");
+    const hit = [...labels].find((el) => (el.dataset.search ?? el.textContent ?? "").toLowerCase().includes(q));
+    return hit?.closest<HTMLElement>("[data-setting]") ?? hit?.parentElement ?? null;
+  }
+
+  // Jumps to and highlights the matching setting, not only the category
+  $effect(() => {
+    const q = filter.trim().toLowerCase();
+    void active;
+    void tick().then(() => {
+      if (q !== filter.trim().toLowerCase()) return;
+      panel?.querySelectorAll(".search-hit").forEach((el) => el.classList.remove("search-hit"));
+      const row = searchHit(q);
+      row?.classList.add("search-hit");
+      row?.scrollIntoView?.({ block: "nearest" });
+    });
+  });
+
+  /** Enter in the search field moves focus to the highlighted setting */
+  function focusHit(e: KeyboardEvent): void {
+    if (e.key !== "Enter") return;
+    const row = panel?.querySelector<HTMLElement>(".search-hit");
+    const control = row?.querySelector<HTMLElement>("input, select, button, textarea");
+    if (!control) return;
+    e.preventDefault();
+    control.focus();
+  }
+
+  /** Vertical tablist: arrows move between categories (and open them), Home/End to the ends */
+  function tabKey(e: KeyboardEvent, i: number): void {
+    const n = visibleCategories.length;
+    const keys: Record<string, number> = { ArrowDown: (i + 1) % n, ArrowUp: (i - 1 + n) % n, Home: 0, End: n - 1 };
+    const next = keys[e.key];
+    if (next === undefined) return;
+    e.preventDefault();
+    active = visibleCategories[next].id;
+    document.getElementById(`st-tab-${active}`)?.focus();
   }
 
   const visibleCategories = $derived.by(() => {
@@ -173,6 +222,38 @@
   function commitNum(input: HTMLInputElement, key: NumKey, min: number, max: number, writeBack: boolean): void {
     settings[key] = clamp(input.valueAsNumber, min, max, settings[key]);
     if (writeBack) input.value = String(settings[key]);
+  }
+
+  function commitLineHeight(input: HTMLInputElement, writeBack: boolean): void {
+    const n = input.valueAsNumber;
+    if (Number.isFinite(n)) settings.lineHeight = Math.min(2, Math.max(1, Math.round(n * 10) / 10));
+    if (writeBack) input.value = String(settings.lineHeight);
+  }
+
+  // ---- Settings file / reset ----
+  let resetOpen = $state(false);
+  const settingsFilters = () => [{ name: t("settings.settingsFile"), extensions: ["json"] }];
+
+  async function exportToFile(): Promise<void> {
+    try {
+      const path = await saveFile({ title: t("settings.exportSettings"), defaultPath: "xaxa-settings.json", filters: settingsFilters() });
+      if (!path) return;
+      await api.fsWriteText(path, exportSettings());
+      toast(t("settings.exported"), "success");
+    } catch (e) {
+      toast(errorText(e), "error");
+    }
+  }
+
+  async function importFromFile(): Promise<void> {
+    try {
+      const path = await openFile({ title: t("settings.importSettings"), multiple: false, directory: false, filters: settingsFilters() });
+      if (typeof path !== "string") return;
+      if (importSettings(await api.fsReadText(path))) toast(t("settings.imported"), "success");
+      else toast(t("settings.importInvalid"), "error");
+    } catch (e) {
+      toast(errorText(e), "error");
+    }
   }
 
   function commitEditor(input: HTMLInputElement, writeBack: boolean): void {
@@ -271,27 +352,45 @@
           placeholder={t("settings.searchPlaceholder")}
           aria-label={t("settings.search")}
           bind:value={filter}
+          onkeydown={focusHit}
         />
       </div>
-      <nav class="flex flex-1 flex-col gap-0.5 overflow-y-auto" aria-label={t("settings.title")}>
-        {#each visibleCategories as cat (cat.id)}
+      <div
+        class="flex flex-1 flex-col gap-0.5 overflow-y-auto"
+        role="tablist"
+        aria-orientation="vertical"
+        aria-label={t("settings.title")}
+      >
+        {#each visibleCategories as cat, i (cat.id)}
           <button
             type="button"
+            role="tab"
+            id="st-tab-{cat.id}"
+            aria-selected={active === cat.id}
+            aria-controls="st-panel"
+            tabindex={active === cat.id ? 0 : -1}
+            onkeydown={(e) => tabKey(e, i)}
             class="flex items-center gap-2 rounded-lg px-2.5 py-2 text-start text-xs font-medium transition-colors {active === cat.id
               ? 'bg-accent-soft text-link'
               : 'text-fg-2 hover:bg-wash hover:text-fg-strong'}"
             title={cat.label()}
-            aria-current={active === cat.id ? "page" : undefined}
             onclick={() => (active = cat.id)}
           >
             <Icon name={cat.icon} size={15} />
             <span class="min-w-0 break-words">{cat.label()}</span>
           </button>
         {/each}
-      </nav>
+      </div>
     </aside>
 
-    <div class="min-w-0 flex-1 overflow-y-auto p-5">
+    <div
+      bind:this={panel}
+      id="st-panel"
+      class="min-w-0 flex-1 overflow-y-auto p-5"
+      role={visibleCategories.length ? "tabpanel" : undefined}
+      aria-labelledby={visibleCategories.length ? `st-tab-${active}` : undefined}
+      tabindex="-1"
+    >
       {#if !visibleCategories.length}
         <p class="empty">{t("settings.noMatch")}</p>
       {:else if active === "general"}
@@ -321,6 +420,40 @@
                   <option value={l.code} lang={l.code}>{l.name}</option>
                 {/each}
               </select>
+            </div>
+            <div>
+              <span class="label" id="st-ui-scale">{t("settings.uiScale")}</span>
+              <div class="segmented" role="group" aria-labelledby="st-ui-scale">
+                {#each UI_SCALES as scale (scale)}
+                  <button
+                    type="button"
+                    class="segment"
+                    aria-pressed={settings.uiScale === scale}
+                    onclick={() => (settings.uiScale = scale)}
+                  >
+                    {scale}%
+                  </button>
+                {/each}
+              </div>
+            </div>
+            <div>
+              <label class="label" for="st-accent">{t("settings.accentColor")}</label>
+              <div class="flex items-center gap-2">
+                <input
+                  id="st-accent"
+                  type="color"
+                  class="h-8 w-12 cursor-pointer rounded-md border border-line bg-transparent p-0.5"
+                  aria-describedby="st-accent-help"
+                  value={settings.accentColor || DEFAULT_ACCENT}
+                  onchange={(e) => (settings.accentColor = e.currentTarget.value)}
+                />
+                {#if settings.accentColor}
+                  <button type="button" class="btn btn-ghost btn-sm" onclick={() => (settings.accentColor = "")}>
+                    {t("settings.accentReset")}
+                  </button>
+                {/if}
+              </div>
+              <p id="st-accent-help" class="help">{t("settings.accentColorHelp")}</p>
             </div>
             <div class="flex items-start justify-between gap-4">
               <div>
@@ -412,7 +545,7 @@
             </div>
           </section>
 
-          <section class="space-y-3 pt-5" aria-labelledby="st-h-notify">
+          <section class="space-y-3 py-5" aria-labelledby="st-h-notify">
             <h3 id="st-h-notify" class="text-sm font-semibold text-fg-strong">{t("settings.notifications")}</h3>
             {#each NOTIFY_SWITCHES as key (key)}
               <div class="flex items-start justify-between gap-4">
@@ -436,6 +569,22 @@
                 >{t("highlight.openSettings")}</button
               >
             </p>
+          </section>
+
+          <section class="space-y-3 pt-5" aria-labelledby="st-h-backup">
+            <h3 id="st-h-backup" class="text-sm font-semibold text-fg-strong">{t("settings.backup")}</h3>
+            <p class="help">{t("settings.backupHelp")}</p>
+            <div class="flex flex-wrap gap-2">
+              <button type="button" class="btn btn-sm" onclick={exportToFile}>
+                <Icon name="download" size={13} />{t("settings.exportSettings")}
+              </button>
+              <button type="button" class="btn btn-sm" onclick={importFromFile}>
+                <Icon name="upload" size={13} />{t("settings.importSettings")}
+              </button>
+              <button type="button" class="btn btn-ghost btn-sm text-danger" onclick={() => (resetOpen = true)}>
+                <Icon name="refresh" size={13} />{t("settings.resetSettings")}
+              </button>
+            </div>
           </section>
         </div>
       {:else if active === "terminal"}
@@ -610,13 +759,12 @@
                   min="1"
                   max="2"
                   step="0.1"
+                  aria-describedby="st-line-height-help"
                   value={settings.lineHeight}
-                  onchange={(e) => {
-                    const n = Number(e.currentTarget.value);
-                    settings.lineHeight = Number.isFinite(n) ? Math.min(2, Math.max(1, Math.round(n * 10) / 10)) : 1.2;
-                    e.currentTarget.value = String(settings.lineHeight);
-                  }}
+                  oninput={(e) => commitLineHeight(e.currentTarget, false)}
+                  onchange={(e) => commitLineHeight(e.currentTarget, true)}
                 />
+                <p id="st-line-height-help" class="help">{t("settings.lineHeightHelp", { min: "1.0", max: "2.0" })}</p>
               </div>
               <div>
                 <label class="label" for="st-bell">{t("settings.bellStyle")}</label>
@@ -974,4 +1122,23 @@
       {/if}
     </div>
   </div>
+</Modal>
+
+<Modal bind:open={resetOpen} title={t("settings.resetSettings")} describedby="st-reset-body">
+  <p id="st-reset-body" class="text-fg-2">{t("settings.resetConfirm")}</p>
+  {#snippet footer()}
+    <!-- svelte-ignore a11y_autofocus -->
+    <button type="button" class="btn" autofocus onclick={() => (resetOpen = false)}>{t("common.cancel")}</button>
+    <button
+      type="button"
+      class="btn btn-danger"
+      onclick={() => {
+        resetSettings();
+        resetOpen = false;
+        toast(t("settings.resetDone"), "success");
+      }}
+    >
+      {t("settings.resetSettings")}
+    </button>
+  {/snippet}
 </Modal>

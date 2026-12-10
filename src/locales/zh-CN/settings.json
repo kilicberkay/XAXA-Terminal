@@ -141,5 +141,21 @@
   "settings.clearLogFolder": "使用默认日志文件夹",
   "settings.logFormat": "格式",
   "settings.logTimestamps": "为每行添加时间戳",
-  "settings.logTimestampsHelp": "在每行前添加本地时间 [YYYY-MM-DD HH:MM:SS]。仅限纯文本。"
+  "settings.logTimestampsHelp": "在每行前添加本地时间 [YYYY-MM-DD HH:MM:SS]。仅限纯文本。",
+  "settings.uiScale": "界面大小",
+  "settings.accentColor": "强调色",
+  "settings.accentColorHelp": "必要时会自动调整，确保文字和控件在两种主题下都清晰可读。",
+  "settings.accentReset": "使用默认值",
+  "settings.lineHeightHelp": "字号的 {min}–{max} 倍",
+  "settings.backup": "设置文件",
+  "settings.backupHelp": "以 JSON 文件形式将设置迁移到另一台电脑。配置文件和密码保留在保险库中，请使用加密导出来迁移它们。",
+  "settings.settingsFile": "XAXA 设置",
+  "settings.exportSettings": "导出设置",
+  "settings.importSettings": "导入设置",
+  "settings.exported": "设置已导出",
+  "settings.imported": "设置已导入",
+  "settings.importInvalid": "此文件不是 XAXA 设置导出文件。",
+  "settings.resetSettings": "恢复默认设置",
+  "settings.resetConfirm": "所有设置（包括快捷键、主题和语言）都将恢复为默认值。配置文件、密码和已知主机不会改变。",
+  "settings.resetDone": "设置已恢复为默认值"
 }

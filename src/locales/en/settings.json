@@ -141,5 +141,21 @@
   "settings.clearLogFolder": "Use the default log folder",
   "settings.logFormat": "Format",
   "settings.logTimestamps": "Timestamp each line",
-  "settings.logTimestampsHelp": "Adds [YYYY-MM-DD HH:MM:SS] in local time before each line. Plain text only."
+  "settings.logTimestampsHelp": "Adds [YYYY-MM-DD HH:MM:SS] in local time before each line. Plain text only.",
+  "settings.uiScale": "Interface size",
+  "settings.accentColor": "Accent color",
+  "settings.accentColorHelp": "Adjusted automatically where needed so text and controls stay readable in both themes.",
+  "settings.accentReset": "Use default",
+  "settings.lineHeightHelp": "{min}–{max} × the font size",
+  "settings.backup": "Settings file",
+  "settings.backupHelp": "Move your settings to another computer as a JSON file. Profiles and passwords stay in the vault; use the encrypted export for them.",
+  "settings.settingsFile": "XAXA settings",
+  "settings.exportSettings": "Export settings",
+  "settings.importSettings": "Import settings",
+  "settings.exported": "Settings exported",
+  "settings.imported": "Settings imported",
+  "settings.importInvalid": "This file is not an XAXA settings export.",
+  "settings.resetSettings": "Reset to defaults",
+  "settings.resetConfirm": "Every setting, including shortcuts, theme and language, returns to its default. Profiles, passwords and known hosts are not changed.",
+  "settings.resetDone": "Settings reset to defaults"
 }
