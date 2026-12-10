@@ -569,6 +569,11 @@ pub fn run() {
             profiles::profiles_list,
             profiles::profile_save,
             profiles::profile_delete,
+            profiles::profile_restore,
+            profiles::trash_empty,
+            vault::history_get,
+            vault::history_append,
+            vault::history_clear,
             profiles::secret_set,
             profiles::secret_clear,
             profiles::totp_set,
@@ -753,6 +758,11 @@ mod tests {
             "forward_start",
             "external_edit_open",
             "open_external_url",
+            "history_get",
+            "history_append",
+            "history_clear",
+            "profile_restore",
+            "trash_empty",
             "unknown",
         ] {
             assert!(!allowed_while_locked(bad), "{bad}");
