@@ -8,6 +8,5 @@
   "tabMenu.rename": "إعادة تسمية التبويب",
   "tabMenu.reconnectForce": "إعادة الاتصال (إجباري)",
   "tabMenu.restart": "إعادة التشغيل",
-  "tabMenu.color": "اللون: {color}",
-  "tabMenu.colorDefault": "اللون: افتراضي الملف الشخصي"
+  "tabMenu.colorDefault": "افتراضي الملف الشخصي"
 }

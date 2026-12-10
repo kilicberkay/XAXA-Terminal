@@ -1155,6 +1155,36 @@ describe("pane sources", () => {
     await settle();
     expect(t.panes[1].source).toMatchObject({ kind: "ssh", connId: "c10" });
   });
+
+  it("Telnet pane: its own session, no SSH connection; restart reopens it and broadcast reaches it", async () => {
+    const tel = prof("t1", { protocol: "telnet", port: 23, autoLog: true });
+    a.app.profiles = [tel];
+    a.openLocal(null);
+    const t = tab();
+    await a.launchInNewPane(t, { kind: "telnet", profile: tel });
+    const p = t.panes[1];
+    expect(p.source).toEqual({ kind: "telnet", host: "t1.example", port: 23, profileId: "t1", title: "server-t1" });
+    expect(p.connecting).toBeFalsy();
+    expect(a.io.of("ssh_connect")).toEqual([]);
+    expect(a.paneConnId(t, p)).toBeNull();
+    // Automatic logging follows the Telnet profile, as in a Telnet tab
+    expect(a.autoLogFor(t, p)).toMatchObject({ name: "server-t1" });
+
+    a.markExited(p, 0);
+    const key = p.key;
+    a.restartPane(t, p);
+    expect(p).toMatchObject({ exited: false, key: key + 1, source: { kind: "telnet" } });
+
+    a.setPaneTerm(t.panes[0], "term-0");
+    a.setPaneTerm(p, "term-1");
+    a.setMultiExec(true);
+    a.sendInput(t.panes[0], "ls\r");
+    await settle();
+    expect(a.io.of("term_write").map((w) => w.termId).sort()).toEqual(["term-0", "term-1"]);
+    a.splitPane(t);
+    expect(t.panes).toHaveLength(3);
+    expect(t.panes[2].source ?? null).toBeNull();
+  });
 });
 
 describe("pane size and zoom", () => {

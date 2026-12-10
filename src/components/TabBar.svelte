@@ -161,18 +161,23 @@
       const label = terminalOnly ? "tabMenu.restart" : reconnect === "force" ? "tabMenu.reconnectForce" : "tabMenu.reconnect";
       items.push({ label: t(label), icon: "refresh", run: () => reconnectTab(tab) });
     }
-    // shortcut: flat color items; a submenu once ContextMenu supports one
     if (tab.kind !== "forwards") {
       const current = tab.color ?? null;
-      items.push(
-        ...COLORS.map((c, i) => ({
-          label: t("tabMenu.color", { color: t(`profile.color_${c}`) }),
-          icon: current === c ? ("check" as const) : ("dot" as const),
-          sep: i === 0,
-          run: () => setTabColor(tab, c),
-        })),
-        { label: t("tabMenu.colorDefault"), icon: current === null ? "check" : "dot", run: () => setTabColor(tab, null) },
-      );
+      items.push({
+        label: t("profile.color"),
+        icon: "check",
+        sep: true,
+        children: [
+          { label: t("tabMenu.colorDefault"), icon: "x", checked: current === null, run: () => setTabColor(tab, null) },
+          ...COLORS.map((c): MenuItem => ({
+            label: t(`profile.color_${c}`),
+            icon: "dot",
+            swatch: COLOR_CLASS[c],
+            checked: current === c,
+            run: () => setTabColor(tab, c),
+          })),
+        ],
+      });
     }
     menu = { x, y, items, opener };
   }
@@ -205,10 +210,10 @@
       x: isRtl() ? r.left : r.right,
       y: r.bottom,
       opener: el,
-      // shortcut: the active tab is marked with the check icon; menuitemradio needs ContextMenu support
       items: ordered.map((tab) => ({
         label: tab.title,
-        icon: tab.id === app.activeId ? "check" : ICON[tab.kind],
+        icon: ICON[tab.kind],
+        checked: tab.id === app.activeId,
         run: () => (app.activeId = tab.id),
       })),
     };

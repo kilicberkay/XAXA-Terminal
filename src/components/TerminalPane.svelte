@@ -824,18 +824,20 @@
     t.options.windowsPty = isWindows && local ? { backend: "conpty", buildNumber: 22621 } : {};
     const size = { cols: t.cols, rows: t.rows };
     const log = autoLogFor(tab, pane);
+    // A Telnet pane source, else the Telnet tab's target
+    const telnet = src?.kind === "telnet" ? src : !src && tab.kind === "telnet" ? tab.telnet : null;
     try {
       id =
         src?.kind === "local"
           ? await api.localOpen(src.shell, null, size.cols, size.rows, out)
           : src?.kind === "ssh"
             ? await api.sshOpenShell(src.connId, size.cols, size.rows, out, log)
-            : tab.kind === "ssh"
-              ? await api.sshOpenShell(tab.connId!, size.cols, size.rows, out, log)
-              : tab.kind === "serial" && tab.serial
-                ? await api.serialOpen(tab.serial, out)
-                : tab.kind === "telnet" && tab.telnet
-                  ? await api.telnetOpen(tab.telnet.host, tab.telnet.port, size.cols, size.rows, out, log)
+            : telnet
+              ? await api.telnetOpen(telnet.host, telnet.port, size.cols, size.rows, out, log)
+              : tab.kind === "ssh"
+                ? await api.sshOpenShell(tab.connId!, size.cols, size.rows, out, log)
+                : tab.kind === "serial" && tab.serial
+                  ? await api.serialOpen(tab.serial, out)
                   : await api.localOpen(tab.shell, null, size.cols, size.rows, out);
       if (!live()) {
         api.termClose(id).catch(() => {});

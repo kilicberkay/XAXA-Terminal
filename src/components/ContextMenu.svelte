@@ -15,6 +15,8 @@
     hint?: string;
     /** Color dot class shown instead of the icon (e.g. bg-red-500) */
     swatch?: string;
+    /** One choice of a set (e.g. the active tab): set on every item of the set, true on the selected one */
+    checked?: boolean;
   }
   /** Long menus (e.g. the pane launcher with many hosts) get a filter field */
   const FILTER_MIN = 12;
@@ -154,7 +156,8 @@
     {#if item.sep && !filter.trim()}<div class="menu-sep" role="separator"></div>{/if}
     <button
       type="button"
-      role="menuitem"
+      role={item.checked === undefined ? "menuitem" : "menuitemradio"}
+      aria-checked={item.checked}
       class="menu-item {item.danger ? 'menu-item-danger' : ''}"
       disabled={item.disabled}
       aria-haspopup={item.children ? "menu" : undefined}
@@ -172,6 +175,7 @@
       {/if}
       <span class="min-w-0 truncate" title={item.label}>{item.label}</span>
       {#if item.hint}<span class="ms-auto ps-3 truncate text-xs text-muted">{item.hint}</span>{/if}
+      {#if item.checked}<Icon name="check" size={12} class="ms-auto shrink-0" />{/if}
       {#if item.children}<Icon name="chevron-right" size={12} class="ms-auto text-muted rtl:-scale-x-100" />{/if}
     </button>
   {/each}

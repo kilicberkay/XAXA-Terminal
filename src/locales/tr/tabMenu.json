@@ -8,6 +8,5 @@
   "tabMenu.rename": "Sekmeyi yeniden adlandır",
   "tabMenu.reconnectForce": "Yeniden bağlan (zorla)",
   "tabMenu.restart": "Yeniden başlat",
-  "tabMenu.color": "Renk: {color}",
-  "tabMenu.colorDefault": "Renk: profil varsayılanı"
+  "tabMenu.colorDefault": "Profil varsayılanı"
 }

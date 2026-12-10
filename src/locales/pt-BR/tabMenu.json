@@ -8,6 +8,5 @@
   "tabMenu.rename": "Renomear aba",
   "tabMenu.reconnectForce": "Reconectar (forçar)",
   "tabMenu.restart": "Reiniciar",
-  "tabMenu.color": "Cor: {color}",
-  "tabMenu.colorDefault": "Cor: padrão do perfil"
+  "tabMenu.colorDefault": "Padrão do perfil"
 }

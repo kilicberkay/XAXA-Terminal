@@ -8,6 +8,5 @@
   "tabMenu.rename": "Renommer l'onglet",
   "tabMenu.reconnectForce": "Reconnecter (forcer)",
   "tabMenu.restart": "Redémarrer",
-  "tabMenu.color": "Couleur : {color}",
-  "tabMenu.colorDefault": "Couleur : celle du profil"
+  "tabMenu.colorDefault": "Celle du profil"
 }

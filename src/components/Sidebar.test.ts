@@ -1060,19 +1060,29 @@ describe("Sidebar — bulk actions and copy", () => {
     expect(app.tabs.map((t) => t.title)).toEqual(["db-1", "nas"]);
   });
 
-  it("Open all › Tiled opens the SSH profiles as panes of one tab with broadcast input on", async () => {
+  it("Open all › Tiled opens the SSH and Telnet profiles as panes of one tab with broadcast input on", async () => {
     app.profiles = app.profiles.map((p) => (p.id === "p3" ? { ...p, protocol: "telnet", port: 23 } : p));
     render(Sidebar);
     await selectAndOpenMenu("db-1", "nas", "web-1", "test-box");
     await fireEvent.click(screen.getByRole("menuitem", { name: "Open all" }));
     await fireEvent.click(screen.getByRole("menuitem", { name: "Tiled in one tab (broadcast input)" }));
     expect(app.tabs).toHaveLength(1);
-    expect(app.tabs[0].panes).toHaveLength(3);
+    expect(app.tabs[0].kind).toBe("ssh");
+    expect(app.tabs[0].panes).toHaveLength(4);
+    expect(app.tabs[0].panes.filter((p) => p.source?.kind === "telnet").map((p) => p.source?.title)).toEqual(["test-box"]);
     expect(app.multiExec).toBe(true);
     expect(app.tabs[0].panes.every((p) => p.joined)).toBe(true);
   });
 
-  it("Tiled is disabled with fewer than two SSH profiles", async () => {
+  it("Tiled is disabled without an SSH profile to host the tab", async () => {
+    app.profiles = app.profiles.map((p) => (p.id === "p2" || p.id === "p4" ? { ...p, protocol: "telnet", port: 23 } : p));
+    render(Sidebar);
+    await selectAndOpenMenu("db-1", "nas");
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Open all" }));
+    expect((screen.getByRole("menuitem", { name: "Tiled in one tab (broadcast input)" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("Tiled is disabled with fewer than two SSH or Telnet profiles", async () => {
     app.profiles = app.profiles.map((p) => (p.id === "p4" ? { ...p, protocol: "ftp", port: 21 } : p));
     render(Sidebar);
     await selectAndOpenMenu("db-1", "nas");

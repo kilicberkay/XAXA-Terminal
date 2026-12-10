@@ -40,7 +40,7 @@ describe("launchItems", () => {
     expect(pick).toHaveBeenCalledWith({ kind: "ssh", profile: app.profiles[2] });
   });
 
-  it("shows each profile's group as a hint and its color label as a dot; non-SSH profiles are left out", () => {
+  it("shows each profile's group as a hint and its color label as a dot; FTP profiles are left out", () => {
     app.shells = [];
     app.profiles = [
       { ...prof("p1", "web"), group: " Prod ", color: "red" },
@@ -53,5 +53,26 @@ describe("launchItems", () => {
       ["plain", undefined, undefined],
       ["web", "Prod", "bg-red-500"],
     ]);
+  });
+
+  it("lists Telnet profiles marked as Telnet; picking one launches a Telnet target", () => {
+    app.shells = [];
+    app.profiles = [
+      { ...prof("p1", "web") },
+      { ...prof("t1", "switch"), protocol: "telnet", port: 23, group: "Lab" },
+      { ...prof("t2", "router"), protocol: "telnet", port: 23 },
+    ];
+    const pick = vi.fn();
+    const items = launchItems(pick);
+    expect(items.map((i) => [i.label, i.hint, i.icon])).toEqual([
+      ["Local terminal", undefined, "terminal"],
+      ["router", "Telnet", "terminal"],
+      ["switch", "Lab · Telnet", "terminal"],
+      ["web", undefined, "server"],
+    ]);
+    items[2].run!();
+    expect(pick).toHaveBeenCalledWith({ kind: "telnet", profile: app.profiles[1] });
+    items[3].run!();
+    expect(pick).toHaveBeenLastCalledWith({ kind: "ssh", profile: app.profiles[0] });
   });
 });

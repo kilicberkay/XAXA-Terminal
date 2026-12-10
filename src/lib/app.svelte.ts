@@ -68,10 +68,14 @@ export interface Pane {
 /** Different sources in the same grid: a local shell or another server in any tab */
 export type PaneSource =
   | { kind: "local"; shell: string | null; title: string }
-  | { kind: "ssh"; connId: string; profileId: string; title: string };
+  | { kind: "ssh"; connId: string; profileId: string; title: string }
+  | { kind: "telnet"; host: string; port: number; profileId: string; title: string };
 
 /** What to open in the pane (the user's choice); becomes a PaneSource once connected */
-export type LaunchTarget = { kind: "local"; shell: ShellInfo | null } | { kind: "ssh"; profile: Profile };
+export type LaunchTarget =
+  | { kind: "local"; shell: ShellInfo | null }
+  | { kind: "ssh"; profile: Profile }
+  | { kind: "telnet"; profile: Profile };
 
 /** Automatic reconnect state */
 export interface Reconnect {
@@ -1311,6 +1315,9 @@ const localSource = (shell: ShellInfo | null): PaneSource => {
   return { kind: "local", shell: s?.id ?? null, title: s?.name ?? tr("session.localTitle") };
 };
 
+/** Telnet needs no shared connection: like a local shell, each pane opens its own session */
+const telnetSource = (p: Profile): PaneSource => ({ kind: "telnet", host: p.host, port: p.port, profileId: p.id, title: p.name });
+
 const paneConnectSeq = new WeakMap<Pane, number>();
 /** Panes waiting for a profile connection: while any wait, a cancelled pane must not close the shared connection */
 const profileWaiters = new Map<string, number>();
@@ -1327,9 +1334,10 @@ function releaseUnclaimed(profileId: string, connId: string | null): void {
 export async function openInPane(tab: Tab, pane: Pane, target: LaunchTarget): Promise<boolean> {
   const seq = (paneConnectSeq.get(pane) ?? 0) + 1;
   paneConnectSeq.set(pane, seq);
-  if (target.kind === "local") {
+  if (target.kind !== "ssh") {
     pane.connecting = false;
-    setSource(pane, localSource(target.shell));
+    if (target.kind === "telnet") touchRecent(target.profile.id);
+    setSource(pane, target.kind === "local" ? localSource(target.shell) : telnetSource(target.profile));
     return true;
   }
   const p = target.profile;
@@ -1360,8 +1368,9 @@ export async function openInPane(tab: Tab, pane: Pane, target: LaunchTarget): Pr
 
 /** Opens the selected source in a new pane (empty cell or split); the pane closes if the SSH connection fails */
 export async function launchInNewPane(tab: Tab, target: LaunchTarget): Promise<void> {
-  if (target.kind === "local") {
-    splitPane(tab, undefined, { source: localSource(target.shell) });
+  if (target.kind !== "ssh") {
+    if (target.kind === "telnet") touchRecent(target.profile.id);
+    splitPane(tab, undefined, { source: target.kind === "local" ? localSource(target.shell) : telnetSource(target.profile) });
     return;
   }
   const pane = splitPane(tab, undefined, { connecting: true });
@@ -1959,7 +1968,7 @@ async function autoReconnect(tab: Tab): Promise<void> {
 export function autoLogFor(tab: Tab, pane: Pane): AutoLog | undefined {
   const src = pane.source;
   const profileId = src
-    ? src.kind === "ssh" && src.profileId
+    ? src.kind !== "local" && src.profileId
     : tab.kind === "ssh"
       ? tab.req?.profileId
       : tab.kind === "telnet" && tab.telnet?.profileId;
@@ -2064,13 +2073,13 @@ interface SavedTab {
   /** Pane names given by the user (in order; null: automatic) */
   paneNames?: (string | null)[];
 }
-type SavedSource = { kind: "local"; shell: string | null } | { kind: "ssh"; profileId: string };
+type SavedSource = { kind: "local"; shell: string | null } | { kind: "ssh" | "telnet"; profileId: string };
 
 const savedSource = (p: Pane): SavedSource | null =>
   p.source?.kind === "local"
     ? { kind: "local", shell: p.source.shell }
-    : p.source?.kind === "ssh"
-      ? { kind: "ssh", profileId: p.source.profileId }
+    : p.source
+      ? { kind: p.source.kind, profileId: p.source.profileId }
       : null;
 interface SavedSession {
   tabs: SavedTab[];
@@ -2183,6 +2192,9 @@ function restoreSources(tab: Tab, raw: unknown, sshLater: [Pane, Profile][]): vo
       if (!profile) return;
       pane.connecting = true; // the tab's shell must not open; the connection is set up later
       sshLater.push([pane, profile]);
+    } else if (kind === "telnet" && typeof profileId === "string") {
+      const profile = app.profiles.find((p) => p.id === profileId && p.protocol === "telnet");
+      if (profile) pane.source = telnetSource(profile);
     }
   });
 }
