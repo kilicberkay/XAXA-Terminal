@@ -8,6 +8,5 @@
   "tabMenu.rename": "Rename tab",
   "tabMenu.reconnectForce": "Reconnect (force)",
   "tabMenu.restart": "Restart",
-  "tabMenu.color": "Color: {color}",
-  "tabMenu.colorDefault": "Color: profile default"
+  "tabMenu.colorDefault": "Profile default"
 }

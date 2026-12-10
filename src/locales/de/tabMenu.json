@@ -8,6 +8,5 @@
   "tabMenu.rename": "Tab umbenennen",
   "tabMenu.reconnectForce": "Neu verbinden (erzwingen)",
   "tabMenu.restart": "Neu starten",
-  "tabMenu.color": "Farbe: {color}",
-  "tabMenu.colorDefault": "Farbe: Profilstandard"
+  "tabMenu.colorDefault": "Profilstandard"
 }

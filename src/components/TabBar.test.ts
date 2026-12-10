@@ -286,8 +286,8 @@ describe("TabBar — toolbar buttons", () => {
 
 describe("TabBar — tab menu", () => {
   const allLabels = () => screen.queryAllByRole("menuitem").map((b) => b.textContent?.trim());
-  // The color items close every tab menu
-  const labels = () => allLabels().filter((l) => !l?.startsWith("Color:"));
+  // The color submenu closes every tab menu
+  const labels = () => allLabels().filter((l) => l !== "Color label");
 
   it("context menu: close items depend on position and work", async () => {
     render(TabBar);
@@ -369,15 +369,19 @@ describe("TabBar — colors, restart and indicators", () => {
   it("the tab menu sets a color for this tab only and goes back to the profile's", async () => {
     render(TabBar);
     await fireEvent.contextMenu(tabButton("bash"));
-    const colors = labels().filter((l) => l?.startsWith("Color:"));
-    expect(colors).toHaveLength(6);
-    expect(colors.at(-1)).toBe("Color: profile default");
-    await fireEvent.click(screen.getByRole("menuitem", { name: /^Color: Green/ }));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Color label" }));
+    const radios = () => screen.getAllByRole("menuitemradio");
+    expect(radios().map((r) => r.textContent?.trim())).toEqual(["Profile default", "Red (production)", "Amber (staging)", "Green (development)", "Blue", "Purple"]);
+    expect(screen.getByRole("menuitemradio", { name: "Profile default" }).getAttribute("aria-checked")).toBe("true");
+    await fireEvent.click(screen.getByRole("menuitemradio", { name: "Green (development)" }));
     await tick();
     expect(app.tabs[0].color).toBe("green");
     expect(tabGroup("bash").querySelector("[data-tab-color]")?.getAttribute("data-tab-color")).toBe("green");
+    expect(screen.queryByRole("menu")).toBeNull();
     await fireEvent.contextMenu(tabButton("bash"));
-    await fireEvent.click(screen.getByRole("menuitem", { name: "Color: profile default" }));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Color label" }));
+    expect(radios().filter((r) => r.getAttribute("aria-checked") === "true").map((r) => r.textContent?.trim())).toEqual(["Green (development)"]);
+    await fireEvent.click(screen.getByRole("menuitemradio", { name: "Profile default" }));
     await tick();
     expect(app.tabs[0].color).toBeNull();
     expect(tabGroup("bash").querySelector("[data-tab-color]")).toBeNull();
@@ -432,9 +436,11 @@ describe("TabBar — overflow and rename request", () => {
       observers.forEach((cb) => cb());
       await flush();
       await fireEvent.click(screen.getByRole("button", { name: "All tabs" }));
-      const items = screen.getAllByRole("menuitem").map((m) => m.textContent?.trim());
-      expect(items).toEqual(["bash", "web-1", "SFTP: web-1"]);
-      await fireEvent.click(screen.getByRole("menuitem", { name: "SFTP: web-1" }));
+      const items = screen.getAllByRole("menuitemradio");
+      expect(items.map((m) => m.textContent?.trim())).toEqual(["bash", "web-1", "SFTP: web-1"]);
+      // The active tab is the checked radio item, not just an icon
+      expect(items.map((m) => m.getAttribute("aria-checked"))).toEqual(["true", "false", "false"]);
+      await fireEvent.click(screen.getByRole("menuitemradio", { name: "SFTP: web-1" }));
       expect(app.activeId).toBe("t3");
     } finally {
       vi.unstubAllGlobals();

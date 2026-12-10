@@ -134,6 +134,24 @@ describe("ContextMenu — submenus, disabled items and filter", () => {
     return { pick, onclose };
   }
 
+  it("checked items are menuitemradio with aria-checked and stay keyboard-navigable", async () => {
+    const pick = vi.fn();
+    const items: MenuItem[] = [
+      { label: "One", icon: "terminal", checked: true, run: () => pick(1) },
+      { label: "Two", icon: "terminal", checked: false, run: () => pick(2) },
+    ];
+    render(ContextMenu, { x: 0, y: 0, items, onclose: vi.fn() });
+    await tick();
+    expect(screen.queryAllByRole("menuitem")).toHaveLength(0);
+    const radios = screen.getAllByRole("menuitemradio");
+    expect(radios.map((r) => r.getAttribute("aria-checked"))).toEqual(["true", "false"]);
+    expect(document.activeElement).toBe(radios[0]);
+    await fireEvent.keyDown(screen.getByRole("menu"), { key: "ArrowDown" });
+    expect(document.activeElement).toBe(radios[1]);
+    await fireEvent.click(radios[1]);
+    expect(pick).toHaveBeenCalledWith(2);
+  });
+
   it("a disabled item can't run and arrow keys skip it", async () => {
     const { pick, onclose } = setupSub();
     await tick();

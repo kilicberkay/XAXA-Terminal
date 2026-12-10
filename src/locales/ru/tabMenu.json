@@ -8,6 +8,5 @@
   "tabMenu.rename": "Переименовать вкладку",
   "tabMenu.reconnectForce": "Переподключиться (принудительно)",
   "tabMenu.restart": "Перезапустить",
-  "tabMenu.color": "Цвет: {color}",
-  "tabMenu.colorDefault": "Цвет: как в профиле"
+  "tabMenu.colorDefault": "Как в профиле"
 }

@@ -8,6 +8,5 @@
   "tabMenu.rename": "Renombrar pestaña",
   "tabMenu.reconnectForce": "Reconectar (forzar)",
   "tabMenu.restart": "Reiniciar",
-  "tabMenu.color": "Color: {color}",
-  "tabMenu.colorDefault": "Color: el del perfil"
+  "tabMenu.colorDefault": "El del perfil"
 }
