@@ -189,5 +189,7 @@
     "one": "Moved {count} item to {dir}",
     "other": "Moved {count} items to {dir}"
   },
-  "fm.moveSourceKept": "“{name}” was not removed: some items were not moved (see Transfers)."
+  "fm.moveSourceKept": "“{name}” was not removed: some items were not moved (see Transfers).",
+  "fm.bookmarkThis": "Bookmark these folders",
+  "fm.bookmarkRemoveCurrent": "Remove the bookmark for these folders"
 }

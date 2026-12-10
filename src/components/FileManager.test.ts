@@ -104,8 +104,10 @@ async function dragTo(from: "Local" | "Remote", names: string[], to: "Local" | "
   }
 }
 
+const gridOf = (side: "Local" | "Remote") => within(pane(side)).getByRole("grid");
+
 async function addBookmark(name: string) {
-  await fireEvent.click(screen.getByRole("button", { name: "Add bookmark" }));
+  await fireEvent.click(screen.getByRole("button", { name: "Bookmark these folders" }));
   const dlg = screen.getByRole("dialog", { name: "Add bookmark" });
   await fireEvent.input(within(dlg).getByRole("textbox", { name: "Name (optional)" }), { target: { value: name } });
   await fireEvent.click(within(dlg).getByRole("button", { name: "Save bookmark" }));
@@ -1045,14 +1047,26 @@ describe("FileManager: hidden tab drop guard and bookmark reset", () => {
     expectAccessibleNames(document.body);
     await fireEvent.click(within(list).getAllByRole("button", { name: "Close" }).at(-1)!);
 
-    // The current folders are bookmarked already: Ctrl+D says so
+    // Ctrl+D works only with focus inside the file manager (not from the terminal or the page)
     await fireEvent.keyDown(window, { key: "d", code: "KeyD", ctrlKey: true });
+    expect(toasts).toEqual([]);
+    // The current folders are bookmarked already: Ctrl+D says so, and the star shows it
+    gridOf("Remote").focus();
+    await fireEvent.keyDown(gridOf("Remote"), { key: "d", code: "KeyD", ctrlKey: true });
     expect(toasts.map((x) => x.message)).toEqual(["These folders are already bookmarked."]);
+    const star = screen.getByRole("button", { name: "Bookmark these folders" });
+    expect(star.getAttribute("aria-pressed")).toBe("true");
     await goTo("Remote", "/var/log");
-    await fireEvent.keyDown(window, { key: "d", code: "KeyD", ctrlKey: true });
+    expect(star.getAttribute("aria-pressed")).toBe("false");
+    gridOf("Remote").focus();
+    await fireEvent.keyDown(gridOf("Remote"), { key: "d", code: "KeyD", ctrlKey: true });
     const add = screen.getByRole("dialog", { name: "Add bookmark" });
     await fireEvent.click(within(add).getByRole("button", { name: "Save bookmark" }));
     expect(JSON.parse(localStorage.getItem("xaxa.fm.bookmarks.s1")!).at(-1)).toEqual({ local: "/home/me", remote: "/var/log" });
+    // The pressed star removes the bookmark of these folders
+    expect(star.getAttribute("aria-pressed")).toBe("true");
+    await fireEvent.click(star);
+    expect(JSON.parse(localStorage.getItem("xaxa.fm.bookmarks.s1")!)).toEqual([{ local: "/home/me", remote: "/srv", name: "Home" }]);
   });
 
   it("without a scope, bookmarks are keyed by the connection's label (stable across reconnects), not its id", async () => {
@@ -1205,7 +1219,6 @@ describe("FileManager: FTP", () => {
 });
 
 describe("FileManager: keyboard, clipboard, compare and OS drops", () => {
-  const gridOf = (side: "Local" | "Remote") => within(pane(side)).getByRole("grid");
   const selectedIn = (side: "Local" | "Remote") =>
     within(gridOf(side))
       .getAllByRole("row")
@@ -1235,8 +1248,9 @@ describe("FileManager: keyboard, clipboard, compare and OS drops", () => {
     gridOf("Local").focus();
     await fireEvent.keyDown(gridOf("Local"), { key: "Tab" });
     expect(document.activeElement).toBe(gridOf("Remote"));
-    await fireEvent.keyDown(gridOf("Remote"), { key: "Tab" });
-    expect(document.activeElement).toBe(gridOf("Local"));
+    // Tab in the second (remote) pane is not trapped: the browser moves focus on
+    expect((await fireEvent.keyDown(gridOf("Remote"), { key: "Tab" })) as boolean).toBe(true);
+    expect(document.activeElement).toBe(gridOf("Remote"));
   });
 
   it("a failed move transfer keeps its source", async () => {

@@ -12,7 +12,7 @@
 </script>
 
 <script lang="ts">
-  import { onDestroy, tick, untrack } from "svelte";
+  import { onDestroy, tick, untrack, type Snippet } from "svelte";
   import { SvelteSet } from "svelte/reactivity";
   import { api, type FileEntry } from "../../lib/api";
   import { openExternal } from "../../lib/externalEdits.svelte";
@@ -53,6 +53,7 @@
     onpastefrom,
     onconflict,
     osdropdir = null,
+    pathActions,
   }: {
     side: Side;
     connId: string;
@@ -82,6 +83,8 @@
     onsend?: (entries: FileEntry[], move: boolean) => void;
     /** Tab: focus the other pane */
     onswitch?: () => void;
+    /** Extra buttons at the end of the path bar (the file manager's bookmark star) */
+    pathActions?: Snippet;
     /** Ctrl+V of items copied/cut in the other pane */
     onpastefrom?: (entries: FileEntry[], move: boolean) => void;
     /** Name conflict in a move/paste within this side: the overwrite question (Resume is not offered) */
@@ -1672,6 +1675,7 @@
         }
       }}
     />
+    {@render pathActions?.()}
   </div>
 
   <!-- Toolbar: one fixed-height row of actions, then the filter row; the same in both panes so their lists align -->

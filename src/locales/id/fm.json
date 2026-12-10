@@ -179,5 +179,7 @@
   "fm.movedCount": {
     "other": "{count} item dipindahkan ke {dir}"
   },
-  "fm.moveSourceKept": "“{name}” tidak dihapus: beberapa item tidak dipindahkan (lihat Transfer)."
+  "fm.moveSourceKept": "“{name}” tidak dihapus: beberapa item tidak dipindahkan (lihat Transfer).",
+  "fm.bookmarkThis": "Tandai folder ini",
+  "fm.bookmarkRemoveCurrent": "Hapus penanda untuk folder ini"
 }

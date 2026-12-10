@@ -170,5 +170,6 @@
   "settings.shortcutOff": "Nonaktif",
   "settings.programTabTitle": "Izinkan program mengatur judul tab",
   "settings.programTabTitleHelp": "Program seperti htop atau vim dapat mengganti nama tab dan panel (judul OSC). Jika nonaktif, tab tetap memakai nama sesi dan judul program ditampilkan di tooltip.",
-  "settings.shortcutAltWarning": "{keys} juga tombol shell (mis. Alt+B / Alt+F berpindah per kata): di terminal pintasan ini mengambilnya dari shell."
+  "settings.shortcutAltWarning": "{keys} juga tombol shell (mis. Alt+B / Alt+F berpindah per kata): di terminal pintasan ini mengambilnya dari shell.",
+  "settings.shortcutFmSwitchPane": "Pengelola file: pindah dari panel lokal ke panel remote (Tab di panel remote keluar dari pengelola file)"
 }

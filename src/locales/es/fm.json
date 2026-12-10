@@ -201,5 +201,7 @@
     "many": "{count} de elementos movidos a {dir}",
     "other": "{count} elementos movidos a {dir}"
   },
-  "fm.moveSourceKept": "“{name}” no se eliminó: algunos elementos no se movieron (consulta Transferencias)."
+  "fm.moveSourceKept": "“{name}” no se eliminó: algunos elementos no se movieron (consulta Transferencias).",
+  "fm.bookmarkThis": "Añadir estas carpetas a marcadores",
+  "fm.bookmarkRemoveCurrent": "Quitar el marcador de estas carpetas"
 }

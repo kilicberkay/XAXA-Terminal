@@ -189,5 +189,7 @@
     "one": "{count} Element nach {dir} verschoben",
     "other": "{count} Elemente nach {dir} verschoben"
   },
-  "fm.moveSourceKept": "„{name}“ wurde nicht entfernt: Einige Elemente wurden nicht verschoben (siehe Übertragungen)."
+  "fm.moveSourceKept": "„{name}“ wurde nicht entfernt: Einige Elemente wurden nicht verschoben (siehe Übertragungen).",
+  "fm.bookmarkThis": "Lesezeichen für diese Ordner",
+  "fm.bookmarkRemoveCurrent": "Lesezeichen für diese Ordner entfernen"
 }

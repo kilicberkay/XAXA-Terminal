@@ -1035,6 +1035,8 @@
               <dd>{t("settings.shortcutFocusPane")}</dd>
               <dt dir="ltr"><span class="kbd">{keyLabel("Ctrl+K")}</span></dt>
               <dd>{t("settings.shortcutCommandPalette")}</dd>
+              <dt dir="ltr"><span class="kbd">Tab</span></dt>
+              <dd>{t("settings.shortcutFmSwitchPane")}</dd>
             </dl>
           </div>
 

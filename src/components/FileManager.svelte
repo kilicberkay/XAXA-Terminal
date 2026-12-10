@@ -99,14 +99,15 @@
   /** Pane focused last (Tab switches; "Copy differences" copies from it) */
   let activeSide = $state<"local" | "remote">("remote");
 
-  // Ctrl+F (also Ctrl+Shift+F): opens the active tab's filter even if the list is not focused; Ctrl+D adds a bookmark.
-  // Ignored when the terminal or another field outside the file manager has focus
+  // Ctrl+F (also Ctrl+Shift+F): opens the active tab's filter even if the list is not focused.
+  // Ctrl+D adds a bookmark only with focus inside the file manager. Ignored when the terminal or another field has focus
   function onWindowKey(e: KeyboardEvent): void {
     if (e.defaultPrevented || !(e.ctrlKey || e.metaKey) || e.altKey || (e.code !== "KeyF" && e.code !== "KeyD")) return;
     if (!root || root.closest("[inert]")) return;
     const active = document.activeElement;
     const inside = !!active && root.contains(active);
     if (!inside && active && active !== document.body) return;
+    if (e.code === "KeyD" && !inside) return;
     e.preventDefault();
     if (e.code === "KeyD") return openAddBookmark();
     const pane = inside && localPane && !remoteBox?.contains(active) ? localPane : remotePane;
@@ -203,6 +204,14 @@
   let bookmarksOpen = $state(false);
   let addBookmarkOpen = $state(false);
   let bookmarkName = $state("");
+
+  /** The star in the path bar: bookmarks the current folders, or removes their bookmark */
+  function toggleBookmark() {
+    if (!currentBookmarked) return openAddBookmark();
+    saveBookmarks(
+      bookmarks.filter((item) => (layout === "dual" ? item.local !== localPath || item.remote !== remotePath : item.remote !== remotePath)),
+    );
+  }
 
   function openAddBookmark() {
     if (!canBookmark) {
@@ -779,10 +788,36 @@
   </div>
 {/snippet}
 
+{#snippet bookmarkActions()}
+  <span class="flex shrink-0 items-center">
+    <button
+      type="button"
+      class="btn-icon size-7"
+      aria-label={t("fm.bookmarkThis")}
+      title={t(currentBookmarked ? "fm.bookmarkRemoveCurrent" : "fm.bookmarkAddTitle")}
+      aria-pressed={currentBookmarked}
+      disabled={!currentBookmarked && !canBookmark}
+      onclick={toggleBookmark}
+    >
+      <Icon name="star" size={14} class={currentBookmarked ? "fill-current text-warning" : ""} />
+    </button>
+    <button
+      type="button"
+      class="btn-icon size-7"
+      aria-haspopup="dialog"
+      aria-label="{t('fm.bookmarks')}{bookmarks.length ? ` (${bookmarks.length})` : ''}"
+      title={t("fm.bookmarks")}
+      onclick={() => (bookmarksOpen = true)}
+    >
+      <Icon name="chevron-down" size={14} />
+    </button>
+  </span>
+{/snippet}
+
 <!-- Busy cursor while a held drag waits for the download: releasing now would not drop anything -->
 <div class="flex h-full min-h-0 flex-col bg-page {desktopGesture ? '**:cursor-progress' : ''}" bind:this={root}>
-  <div class="flex shrink-0 flex-wrap items-center gap-1 border-b border-line bg-surface p-1">
-    {#if layout === "dual"}
+  {#if layout === "dual"}
+    <div class="flex shrink-0 flex-wrap items-center gap-1 border-b border-line bg-surface p-1">
       <button type="button" class="btn btn-xs" aria-pressed={comparing} onclick={() => (comparing = !comparing)}>
         {t("fm.compare")}
       </button>
@@ -813,17 +848,8 @@
       <button type="button" class="btn btn-xs" aria-pressed={!!syncRoots} disabled={!localPath || !remotePath} onclick={toggleSync}>
         {t("fm.sync")}
       </button>
-    {/if}
-    <div class="ms-auto flex shrink-0 items-center gap-1">
-      <button type="button" class="btn btn-xs" aria-haspopup="dialog" onclick={() => (bookmarksOpen = true)}>
-        <Icon name="star" size={12} />
-        {t("fm.bookmarks")}{bookmarks.length ? ` (${bookmarks.length})` : ""}
-      </button>
-      <button type="button" class="btn btn-xs" title={t("fm.bookmarkAddTitle")} disabled={!canBookmark} onclick={openAddBookmark}>
-        {t("fm.bookmarkAdd")}
-      </button>
     </div>
-  </div>
+  {/if}
   <!-- The remote pane keeps its place in both layouts, so switching layouts does not remount it (path, selection, editor) -->
   <div class="flex min-h-0 flex-1 gap-px bg-line">
     {#if layout === "dual"}
@@ -896,8 +922,8 @@
         oncd={onCd}
         {editScope}
         onsend={(entries, move) => requestTransfer("download", entries, move)}
-        onswitch={layout === "dual" ? () => localPane?.focusList() : undefined}
         onpastefrom={layout === "dual" ? (entries, move) => requestTransfer("upload", entries, move) : undefined}
+        pathActions={bookmarkActions}
         onconflict={(src, dst, remaining) => askOverwrite(src, dst, remaining, true)}
         osdropdir={osDrop?.side === "remote" && osDrop.row ? osDrop.dir : null}
       />

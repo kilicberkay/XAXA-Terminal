@@ -179,5 +179,7 @@
   "fm.movedCount": {
     "other": "{count} öğe {dir} klasörüne taşındı"
   },
-  "fm.moveSourceKept": "“{name}” silinmedi: bazı öğeler taşınamadı (Aktarımlar'a bakın)."
+  "fm.moveSourceKept": "“{name}” silinmedi: bazı öğeler taşınamadı (Aktarımlar'a bakın).",
+  "fm.bookmarkThis": "Bu klasörleri yer imlerine ekle",
+  "fm.bookmarkRemoveCurrent": "Bu klasörlerin yer imini kaldır"
 }

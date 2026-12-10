@@ -170,5 +170,6 @@
   "settings.shortcutOff": "Désactivé",
   "settings.programTabTitle": "Laisser les programmes définir le titre de l'onglet",
   "settings.programTabTitleHelp": "Des programmes comme htop ou vim peuvent renommer l'onglet et le volet (titre OSC). Désactivé, l'onglet garde le nom de la session et le titre du programme s'affiche dans l'infobulle.",
-  "settings.shortcutAltWarning": "{keys} est aussi une touche du shell (p. ex. Alt+B / Alt+F se déplacent par mot) : dans le terminal, ce raccourci la prend au shell."
+  "settings.shortcutAltWarning": "{keys} est aussi une touche du shell (p. ex. Alt+B / Alt+F se déplacent par mot) : dans le terminal, ce raccourci la prend au shell.",
+  "settings.shortcutFmSwitchPane": "Gestionnaire de fichiers : passer du volet local au volet distant (Tab dans le volet distant quitte le gestionnaire)"
 }

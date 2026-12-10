@@ -380,6 +380,11 @@ describe("CommandPalette", () => {
       expect(keys("Copy / paste")).toBe("⌘⇧C / ⌘⇧V");
       expect(keys("Move focus between panes")).toBe("⌘⌥←↑→↓");
       expect(getAllByRole("option").every((o) => !o.querySelector("kbd")?.textContent?.includes("Ctrl"))).toBe(true);
+      // One entry for the palette (its own key and the fixed Ctrl+K); no repeated "Shortcuts" category on each row
+      expect(getAllByRole("option").filter((o) => o.textContent?.includes("command palette"))).toHaveLength(1);
+      expect(keys("command palette")).toBe("⌘⇧P / ⌘K");
+      expect(getAllByRole("option").some((o) => o.textContent?.includes("Shortcuts"))).toBe(false);
+      expect(keys("File manager: switch")).toBe("Tab");
     } finally {
       platform.mockRestore();
     }

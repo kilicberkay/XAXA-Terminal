@@ -170,5 +170,6 @@
   "settings.shortcutOff": "Aus",
   "settings.programTabTitle": "Programme dürfen den Tab-Titel setzen",
   "settings.programTabTitleHelp": "Programme wie htop oder vim können Tab und Bereich umbenennen (OSC-Titel). Wenn aus, behält der Tab den Sitzungsnamen und der Programmtitel erscheint im Tooltip.",
-  "settings.shortcutAltWarning": "{keys} ist auch eine Shell-Taste (z. B. springen Alt+B / Alt+F wortweise): Im Terminal nimmt dieses Kürzel sie der Shell weg."
+  "settings.shortcutAltWarning": "{keys} ist auch eine Shell-Taste (z. B. springen Alt+B / Alt+F wortweise): Im Terminal nimmt dieses Kürzel sie der Shell weg.",
+  "settings.shortcutFmSwitchPane": "Dateimanager: vom lokalen zum entfernten Bereich wechseln (Tab im entfernten Bereich verlässt den Dateimanager)"
 }

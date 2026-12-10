@@ -201,5 +201,7 @@
     "many": "{count} d’éléments déplacés vers {dir}",
     "other": "{count} éléments déplacés vers {dir}"
   },
-  "fm.moveSourceKept": "« {name} » n’a pas été supprimé : certains éléments n’ont pas été déplacés (voir Transferts)."
+  "fm.moveSourceKept": "« {name} » n’a pas été supprimé : certains éléments n’ont pas été déplacés (voir Transferts).",
+  "fm.bookmarkThis": "Ajouter ces dossiers aux favoris",
+  "fm.bookmarkRemoveCurrent": "Retirer le favori de ces dossiers"
 }

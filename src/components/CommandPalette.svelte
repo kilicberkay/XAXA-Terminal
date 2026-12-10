@@ -143,16 +143,22 @@
     });
     return [
       ...SHORTCUT_IDS.map((id) =>
-        item(id, t(SHORTCUT_LABELS[id]), shortcut(id), () => {
-          if (id !== "palette" && id !== "shortcutList") onshortcut?.(id);
-        }),
+        item(
+          id,
+          t(SHORTCUT_LABELS[id]),
+          // The palette's own key and the fixed Ctrl+K share one entry
+          id === "palette" ? fixedKeys([shortcut(id), ...FIXED_KEYS.palette].filter(Boolean)) : shortcut(id),
+          () => {
+            if (id !== "palette" && id !== "shortcutList") onshortcut?.(id);
+          },
+        ),
       ),
-      item("palette-k", t("settings.shortcutCommandPalette"), fixedKeys(FIXED_KEYS.palette)),
       // Ranges: the first combo of each kind with its last digit / every arrow
       item("switch-tab", t("settings.shortcutSwitchTab"), fixedKeys(FIXED_KEYS.switchTab.slice(0, 2)).replaceAll("1", "1…9")),
       item("focus-pane", t("settings.shortcutFocusPane"), keyLabel(FIXED_KEYS.focusPane[0]).replace("ArrowUp", "←↑→↓")),
       item("copy-paste", t("settings.shortcutCopyPaste"), fixedKeys(FIXED_KEYS.copyPaste)),
       item("search", t("settings.shortcutSearch"), fixedKeys(FIXED_KEYS.search)),
+      item("fm-switch", t("settings.shortcutFmSwitchPane"), "Tab"),
     ];
   }
 
@@ -815,9 +821,12 @@
                   <div class="truncate font-mono text-xs text-muted" dir="ltr">{item.detail}</div>
                 {/if}
               </div>
-              <span class="shrink-0 rounded bg-surface px-1.5 py-0.5 text-[10px] text-muted">
-                {item.categoryLabel}
-              </span>
+              <!-- In the shortcut list every item has the same category: not repeated on each row -->
+              {#if mode !== "shortcuts"}
+                <span class="shrink-0 rounded bg-surface px-1.5 py-0.5 text-[10px] text-muted">
+                  {item.categoryLabel}
+                </span>
+              {/if}
               {#if item.shortcut}
                 <kbd class="shrink-0 rounded border border-line bg-surface px-1.5 py-0.5 font-mono text-[10px] text-muted">
                   {keyLabel(item.shortcut)}
