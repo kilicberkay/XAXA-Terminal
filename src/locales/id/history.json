@@ -65,5 +65,6 @@
   "history.ev.tab.close": "Tab ditutup: {name}",
   "history.ev.vault.lock": "Brankas dikunci",
   "history.ev.history.restore": "Dipulihkan: {name}",
-  "history.ev.alert": "{name}"
+  "history.ev.alert": "{name}",
+  "history.restoreUnavailable": "Perubahan ini tidak dapat dipulihkan lagi: item telah diubah, dipulihkan, atau dihapus permanen sejak itu."
 }

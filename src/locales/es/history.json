@@ -77,5 +77,6 @@
   "history.ev.tab.close": "Pestaña cerrada: {name}",
   "history.ev.vault.lock": "Bóveda bloqueada",
   "history.ev.history.restore": "Restaurado: {name}",
-  "history.ev.alert": "{name}"
+  "history.ev.alert": "{name}",
+  "history.restoreUnavailable": "Este cambio ya no se puede restaurar: el elemento se ha modificado, restaurado o eliminado definitivamente desde entonces."
 }

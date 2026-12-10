@@ -77,5 +77,6 @@
   "history.ev.tab.close": "Onglet fermé : {name}",
   "history.ev.vault.lock": "Coffre verrouillé",
   "history.ev.history.restore": "Restauré : {name}",
-  "history.ev.alert": "{name}"
+  "history.ev.alert": "{name}",
+  "history.restoreUnavailable": "Cette modification ne peut plus être restaurée : l'élément a depuis été modifié, restauré ou supprimé définitivement."
 }

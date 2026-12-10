@@ -95,5 +95,6 @@
   "history.ev.tab.close": "تم إغلاق علامة التبويب: {name}",
   "history.ev.vault.lock": "تم قفل الخزنة",
   "history.ev.history.restore": "تمت الاستعادة: {name}",
-  "history.ev.alert": "{name}"
+  "history.ev.alert": "{name}",
+  "history.restoreUnavailable": "لم يعد بالإمكان استعادة هذا التغيير: تم تعديل العنصر أو استعادته أو حذفه نهائيًا منذ ذلك الحين."
 }

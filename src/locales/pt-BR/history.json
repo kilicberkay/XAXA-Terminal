@@ -77,5 +77,6 @@
   "history.ev.tab.close": "Aba fechada: {name}",
   "history.ev.vault.lock": "Cofre bloqueado",
   "history.ev.history.restore": "Restaurado: {name}",
-  "history.ev.alert": "{name}"
+  "history.ev.alert": "{name}",
+  "history.restoreUnavailable": "Esta alteração não pode mais ser restaurada: o item foi alterado, restaurado ou excluído definitivamente desde então."
 }

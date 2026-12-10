@@ -71,5 +71,6 @@
   "history.ev.tab.close": "Tab closed: {name}",
   "history.ev.vault.lock": "Vault locked",
   "history.ev.history.restore": "Restored: {name}",
-  "history.ev.alert": "{name}"
+  "history.ev.alert": "{name}",
+  "history.restoreUnavailable": "This change can't be restored anymore: the item was changed, restored or deleted for good since."
 }

@@ -64,17 +64,16 @@ describe("HistoryPanel", () => {
     expectAccessibleNames(container);
   });
 
-  it("type chips, date range and search filter the list", async () => {
+  it("type filter, date range and search filter the list", async () => {
     await setup([
       ev("conn.open", "web"),
       ev("snippet.run", "Disk"),
       ev("alert", "Disk full"),
       ev("transfer.done", "backup.tar", { at: now - 10 * DAY }),
     ]);
-    await fireEvent.click(screen.getByRole("button", { name: "Alerts" }));
+    await fireEvent.change(screen.getByLabelText("Filter by type"), { target: { value: "alerts" } });
     expect(rows()).toEqual(["Disk full"]);
-    expect(screen.getByRole("button", { name: "Alerts" }).getAttribute("aria-pressed")).toBe("true");
-    await fireEvent.click(screen.getByRole("button", { name: "All" }));
+    await fireEvent.change(screen.getByLabelText("Filter by type"), { target: { value: "all" } });
     await fireEvent.change(screen.getByLabelText("Time range"), { target: { value: "7" } });
     expect(rows()).toHaveLength(3);
     await fireEvent.change(screen.getByLabelText("Time range"), { target: { value: "all" } });
@@ -94,6 +93,8 @@ describe("HistoryPanel", () => {
       profiles_list: () => [],
     });
     expect((screen.getByRole("button", { name: "Restore: Session deleted: web" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByRole("button", { name: "Restore: Session deleted: web" }).title).toMatch(/can't be restored/);
+    expect(screen.getByRole("button", { name: "Restore: Session deleted: db" }).title).toBe("");
     expect(screen.queryByRole("button", { name: "Restore: Session deleted: old" })).toBeNull();
     expect(screen.getAllByText("Restored")).toHaveLength(1);
 

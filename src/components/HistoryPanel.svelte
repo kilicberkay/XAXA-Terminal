@@ -139,19 +139,14 @@
         {#each RANGES as r (r)}<option value={r}>{t(RANGE_LABEL[r])}</option>{/each}
       </select>
     </div>
-    <div class="flex flex-wrap gap-1" role="group" aria-label={t("history.filters")}>
-      {#each FILTERS as f (f)}
-        <button
-          type="button"
-          class="btn btn-xs {filter === f ? 'btn-primary' : 'btn-ghost'}"
-          aria-pressed={filter === f}
-          onclick={() => {
-            filter = f;
-            limit = PAGE;
-          }}>{t(FILTER_LABEL[f])}</button
-        >
-      {/each}
-    </div>
+    <select
+      class="field field-sm w-auto self-start"
+      aria-label={t("history.filters")}
+      bind:value={filter}
+      onchange={() => (limit = PAGE)}
+    >
+      {#each FILTERS as f (f)}<option value={f}>{t(FILTER_LABEL[f])}</option>{/each}
+    </select>
     <div class="flex justify-end">
       <button type="button" class="btn btn-ghost btn-xs" disabled={!history.events.length} onclick={() => (confirmClear = true)}>
         <Icon name="trash" size={13} />{t("history.clear")}
@@ -191,6 +186,7 @@
                     type="button"
                     class="btn btn-xs shrink-0"
                     disabled={busy || !canRestore(e, history.events)}
+                    title={canRestore(e, history.events) ? undefined : t("history.restoreUnavailable")}
                     aria-label={t("history.restoreFor", { name: text(e) })}
                     onclick={() => doRestore(e)}>{t("history.restore")}</button
                   >

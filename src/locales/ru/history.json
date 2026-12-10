@@ -83,5 +83,6 @@
   "history.ev.tab.close": "Вкладка закрыта: {name}",
   "history.ev.vault.lock": "Хранилище заблокировано",
   "history.ev.history.restore": "Восстановлено: {name}",
-  "history.ev.alert": "{name}"
+  "history.ev.alert": "{name}",
+  "history.restoreUnavailable": "Это изменение больше нельзя восстановить: с тех пор элемент был изменён, восстановлен или удалён окончательно."
 }

@@ -71,5 +71,6 @@
   "history.ev.tab.close": "Tab geschlossen: {name}",
   "history.ev.vault.lock": "Tresor gesperrt",
   "history.ev.history.restore": "Wiederhergestellt: {name}",
-  "history.ev.alert": "{name}"
+  "history.ev.alert": "{name}",
+  "history.restoreUnavailable": "Diese Änderung lässt sich nicht mehr wiederherstellen: Das Element wurde seitdem geändert, wiederhergestellt oder endgültig gelöscht."
 }

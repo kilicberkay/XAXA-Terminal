@@ -71,5 +71,6 @@
   "history.ev.tab.close": "Sekme kapatıldı: {name}",
   "history.ev.vault.lock": "Kasa kilitlendi",
   "history.ev.history.restore": "Geri yüklendi: {name}",
-  "history.ev.alert": "{name}"
+  "history.ev.alert": "{name}",
+  "history.restoreUnavailable": "Bu değişiklik artık geri alınamaz: öğe o zamandan beri değiştirildi, geri yüklendi veya kalıcı olarak silindi."
 }

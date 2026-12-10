@@ -65,5 +65,6 @@
   "history.ev.tab.close": "已关闭标签页：{name}",
   "history.ev.vault.lock": "保险库已锁定",
   "history.ev.history.restore": "已恢复：{name}",
-  "history.ev.alert": "{name}"
+  "history.ev.alert": "{name}",
+  "history.restoreUnavailable": "此更改已无法恢复：该项目此后已被修改、恢复或永久删除。"
 }
