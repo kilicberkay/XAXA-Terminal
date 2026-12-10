@@ -22,5 +22,7 @@
   "snippets.varsRun": "Отправить",
   "snippets.varsTitle": "Введите значения",
   "snippets.deleted": "Команда «{name}» удалена",
-  "snippets.undo": "Отменить"
+  "snippets.undo": "Отменить",
+  "snippets.runFocused": "Выполнить только в активной панели",
+  "snippets.runFocusedFor": "Выполнить команду {name} только в активной панели"
 }

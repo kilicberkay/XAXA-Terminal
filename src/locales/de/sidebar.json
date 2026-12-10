@@ -21,7 +21,6 @@
   "sidebar.more": "Weitere Aktionen",
   "sidebar.noMatch": "Keine passenden Sitzungen.",
   "sidebar.empty": "Noch keine gespeicherten Sitzungen. Fügen Sie mit + eine hinzu.",
-  "sidebar.snippets": "Snippets",
   "sidebar.localTerminal": "Lokales Terminal",
   "sidebar.openDefaultShell": "Lokales Terminal mit der Standard-Shell öffnen",
   "sidebar.localTerminalShortcut": "Lokales Terminal ({keys})",

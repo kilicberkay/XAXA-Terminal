@@ -499,20 +499,6 @@ describe("Sidebar — top buttons and local shells", () => {
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
     expect(screen.queryByText("No shells found")).toBeNull();
   });
-
-  it("the Snippets section collapses and the preference is stored", async () => {
-    const { unmount } = render(Sidebar);
-    const toggle = screen.getByRole("button", { name: "Snippets" });
-    expect(toggle.getAttribute("aria-expanded")).toBe("true");
-    expect(screen.getByRole("button", { name: "New snippet" })).toBeTruthy();
-    await fireEvent.click(toggle);
-    expect(toggle.getAttribute("aria-expanded")).toBe("false");
-    expect(screen.queryByRole("button", { name: "New snippet" })).toBeNull();
-    expect(localStorage.getItem("xaxa.snippetsOpen")).toBe("0");
-    unmount();
-    render(Sidebar);
-    expect(screen.getByRole("button", { name: "Snippets" }).getAttribute("aria-expanded")).toBe("false");
-  });
 });
 
 describe("Sidebar — accessibility", () => {

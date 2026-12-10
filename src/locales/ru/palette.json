@@ -26,5 +26,6 @@
   "palette.broadcastNone": "Мультивыполнение: отключить все терминалы",
   "palette.reopenTab": "Открыть закрытую вкладку",
   "palette.layout": "Раскладка: {name}",
-  "palette.startRecording": "Начать запись (обычный текст)"
+  "palette.startRecording": "Начать запись (обычный текст)",
+  "palette.reportBug": "Сообщить об ошибке"
 }

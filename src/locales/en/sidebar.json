@@ -21,7 +21,6 @@
   "sidebar.more": "More actions",
   "sidebar.noMatch": "No matching sessions.",
   "sidebar.empty": "No saved sessions yet. Add one with +.",
-  "sidebar.snippets": "Snippets",
   "sidebar.localTerminal": "Local terminal",
   "sidebar.openDefaultShell": "Open a local terminal with the default shell",
   "sidebar.localTerminalShortcut": "Local terminal ({keys})",

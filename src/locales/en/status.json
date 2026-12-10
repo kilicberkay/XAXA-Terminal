@@ -30,5 +30,9 @@
   },
   "status.broadcastHiddenTitle": "Joined panes hidden by maximize or the layout don't get multi-exec input until they are shown again",
   "status.zoomReset": "Reset terminal zoom ({pct})",
-  "status.zoomResetShortcut": "Terminal zoom: click to go back to the saved font size ({keys})"
+  "status.zoomResetShortcut": "Terminal zoom: click to go back to the saved font size ({keys})",
+  "status.github": "GitHub",
+  "status.snippets": "Snippets",
+  "status.history": "History",
+  "status.releaseNotes": "Release notes for v{version}"
 }

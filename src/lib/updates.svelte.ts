@@ -2,10 +2,42 @@ import { relaunch } from "@tauri-apps/plugin-process";
 import { check, type Update } from "@tauri-apps/plugin-updater";
 import { api } from "./api";
 import { t } from "./i18n.svelte";
-import { settings } from "./settings.svelte";
+import { isMac, onWindows, settings } from "./settings.svelte";
 import { errorText, toast } from "./toast.svelte";
 
 const DAY = 24 * 60 * 60 * 1000;
+
+/** Same repo as the updater endpoint in tauri.conf.json */
+export const REPO_URL = "https://github.com/kilicberkay/xaxa-terminal";
+/** New-issue form prefilled with the app version and OS only: no hosts, paths or other user data */
+export function bugReportUrl(version: string): string {
+  const os = isMac() ? "macOS" : onWindows() ? "Windows" : "Linux";
+  return `${REPO_URL}/issues/new?body=${encodeURIComponent(`XAXA Terminal v${version}\nOS: ${os}\n\n`)}`;
+}
+export const releaseUrl = (version: string): string => `${REPO_URL}/releases/tag/v${encodeURIComponent(version)}`;
+
+/** Release notes of a downloaded update, shown once after the app restarts into that version */
+const NOTES_KEY = "xaxa.whatsNew";
+
+function keepNotes(u: Update): void {
+  try {
+    if (u.body?.trim()) localStorage.setItem(NOTES_KEY, JSON.stringify({ version: u.version, notes: u.body.trim() }));
+  } catch {
+    // storage full or restricted: the notes are just not shown after the restart
+  }
+}
+
+/** Notes saved for the running version; removed once read. Notes of a version not installed yet stay. */
+export function takeWhatsNew(current: string): string | null {
+  try {
+    const saved = JSON.parse(localStorage.getItem(NOTES_KEY) ?? "null");
+    if (saved?.version !== current || typeof saved.notes !== "string") return null;
+    localStorage.removeItem(NOTES_KEY);
+    return saved.notes;
+  } catch {
+    return null;
+  }
+}
 
 /** idle → downloading → ready (downloaded in the background) → installed (awaiting restart) */
 export type UpdatePhase = "idle" | "downloading" | "ready" | "installed";
@@ -94,6 +126,7 @@ export async function downloadInBackground(): Promise<void> {
       } else updates.progress = 1;
     });
     updates.phase = "ready";
+    keepNotes(u);
   } catch (e) {
     updates.phase = "idle";
     updates.progress = null;
@@ -132,6 +165,7 @@ export async function downloadAndInstall(): Promise<void> {
       });
     }
     updates.phase = "installed";
+    keepNotes(u);
   } catch (e) {
     updates.phase = alreadyDownloaded ? "ready" : "idle";
     updates.progress = null;

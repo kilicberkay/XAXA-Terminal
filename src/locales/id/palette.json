@@ -26,5 +26,6 @@
   "palette.broadcastNone": "Multi-eksekusi: keluarkan semua terminal",
   "palette.reopenTab": "Buka kembali tab yang ditutup",
   "palette.layout": "Tata letak: {name}",
-  "palette.startRecording": "Mulai merekam (teks biasa)"
+  "palette.startRecording": "Mulai merekam (teks biasa)",
+  "palette.reportBug": "Laporkan bug"
 }

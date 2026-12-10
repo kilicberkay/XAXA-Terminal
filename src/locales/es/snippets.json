@@ -22,5 +22,7 @@
   "snippets.varsRun": "Enviar",
   "snippets.varsTitle": "Introduce los valores",
   "snippets.deleted": "Fragmento “{name}” eliminado",
-  "snippets.undo": "Deshacer"
+  "snippets.undo": "Deshacer",
+  "snippets.runFocused": "Ejecutar solo en el panel enfocado",
+  "snippets.runFocusedFor": "Ejecutar el fragmento {name} solo en el panel enfocado"
 }

@@ -22,5 +22,7 @@
   "snippets.varsHelp": "Bu komutta değişkenler var. Değerler yazıldığı gibi terminale gönderilir.",
   "snippets.varsRun": "Gönder",
   "snippets.deleted": "“{name}” komutu silindi",
-  "snippets.undo": "Geri al"
+  "snippets.undo": "Geri al",
+  "snippets.runFocused": "Yalnızca odaktaki bölmede çalıştır",
+  "snippets.runFocusedFor": "{name} komutunu yalnızca odaktaki bölmede çalıştır"
 }

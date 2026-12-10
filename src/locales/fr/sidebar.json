@@ -21,7 +21,6 @@
   "sidebar.more": "Autres actions",
   "sidebar.noMatch": "Aucune session correspondante.",
   "sidebar.empty": "Aucune session enregistrée pour l’instant. Ajoutez-en une avec +.",
-  "sidebar.snippets": "Commandes",
   "sidebar.localTerminal": "Terminal local",
   "sidebar.openDefaultShell": "Ouvrir un terminal local avec le shell par défaut",
   "sidebar.localTerminalShortcut": "Terminal local ({keys})",

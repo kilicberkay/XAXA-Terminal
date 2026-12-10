@@ -21,7 +21,6 @@
   "sidebar.more": "Дополнительные действия",
   "sidebar.noMatch": "Нет подходящих сеансов.",
   "sidebar.empty": "Сохранённых сеансов пока нет. Добавьте сеанс кнопкой +.",
-  "sidebar.snippets": "Команды",
   "sidebar.localTerminal": "Локальный терминал",
   "sidebar.openDefaultShell": "Открыть локальный терминал с оболочкой по умолчанию",
   "sidebar.localTerminalShortcut": "Локальный терминал ({keys})",

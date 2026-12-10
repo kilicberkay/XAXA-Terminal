@@ -1437,8 +1437,8 @@ export function sendInput(pane: Pane, data: string, broadcast = true): void {
   writeAll(members.includes(pane) ? members : [pane], data);
 }
 
-/** Sends a saved snippet to the active terminal (to all joined panes if broadcast input is on) */
-export async function runSnippet(command: string, execute: boolean, name = ""): Promise<void> {
+/** Sends a saved snippet to the active terminal (to all joined panes if broadcast input is on, unless broadcast is false) */
+export async function runSnippet(command: string, execute: boolean, name = "", { broadcast = true } = {}): Promise<void> {
   const tab = activeTab();
   const pane = tab && focusedPane(tab);
   if (!pane?.termId) return toast(tr("session.openTerminalFirst"));
@@ -1454,7 +1454,7 @@ export async function runSnippet(command: string, execute: boolean, name = ""): 
   const targetPane = targetTab && focusedPane(targetTab);
   if (!targetPane?.termId) return toast(tr("session.openTerminalFirst"));
   // A command run from a focused pane removed from the group must not go to the other servers
-  sendInput(targetPane, command.replace(/\r?\n/g, "\r") + (execute ? "\r" : ""));
+  sendInput(targetPane, command.replace(/\r?\n/g, "\r") + (execute ? "\r" : ""), broadcast);
 }
 
 // ---- Profile extras: color, startup command, saved tunnels ----

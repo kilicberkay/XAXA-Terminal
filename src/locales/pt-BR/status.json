@@ -34,5 +34,9 @@
   },
   "status.broadcastHiddenTitle": "Painéis incluídos ocultos pela maximização ou pelo layout não recebem a multiexecução até serem mostrados de novo",
   "status.zoomReset": "Redefinir o zoom do terminal ({pct})",
-  "status.zoomResetShortcut": "Zoom do terminal: clique para voltar ao tamanho de fonte salvo ({keys})"
+  "status.zoomResetShortcut": "Zoom do terminal: clique para voltar ao tamanho de fonte salvo ({keys})",
+  "status.github": "GitHub",
+  "status.snippets": "Snippets",
+  "status.history": "Histórico",
+  "status.releaseNotes": "Notas da versão v{version}"
 }

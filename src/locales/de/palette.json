@@ -26,5 +26,6 @@
   "palette.broadcastNone": "Multi-Exec: alle Terminals entfernen",
   "palette.reopenTab": "Geschlossenen Tab wieder öffnen",
   "palette.layout": "Layout: {name}",
-  "palette.startRecording": "Aufzeichnung starten (Klartext)"
+  "palette.startRecording": "Aufzeichnung starten (Klartext)",
+  "palette.reportBug": "Fehler melden"
 }

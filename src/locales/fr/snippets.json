@@ -22,5 +22,7 @@
   "snippets.varsRun": "Envoyer",
   "snippets.varsTitle": "Renseigner les valeurs",
   "snippets.deleted": "Commande « {name} » supprimée",
-  "snippets.undo": "Annuler"
+  "snippets.undo": "Annuler",
+  "snippets.runFocused": "Exécuter uniquement dans le volet actif",
+  "snippets.runFocusedFor": "Exécuter la commande {name} uniquement dans le volet actif"
 }

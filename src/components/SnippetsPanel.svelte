@@ -7,7 +7,9 @@
   import Icon from "./Icon.svelte";
   import Modal from "./Modal.svelte";
 
-  let { onRun }: { onRun: (command: string, execute: boolean, name: string) => unknown } = $props();
+  let {
+    onRun,
+  }: { onRun: (command: string, execute: boolean, name: string, opts?: { broadcast?: boolean }) => unknown } = $props();
 
   const uid = $props.id();
   /** Deleted snippets stay hidden until the Undo toast expires */
@@ -193,6 +195,20 @@
                 </span>
               </button>
               <div class="flex shrink-0 items-center pe-1 opacity-0 group-focus-within:opacity-100 group-hover:opacity-100">
+                {#if app.multiExec}
+                  <button
+                    type="button"
+                    class="btn-icon size-6"
+                    aria-label={t("snippets.runFocusedFor", { name: s.name })}
+                    title={t("snippets.runFocused")}
+                    onclick={() => {
+                      confirmId = null;
+                      onRun(s.command, s.execute, s.name, { broadcast: false });
+                    }}
+                  >
+                    <Icon name="locate" size={13} />
+                  </button>
+                {/if}
                 <button type="button" class="btn-icon size-6" aria-label={t("snippets.editFor", { name: s.name })} title={t("snippets.edit")} onclick={() => edit(s)}>
                   <Icon name="pencil" size={13} />
                 </button>

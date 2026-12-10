@@ -26,5 +26,6 @@
   "palette.broadcastNone": "Multi-exec: leave all terminals",
   "palette.reopenTab": "Reopen closed tab",
   "palette.layout": "Layout: {name}",
-  "palette.startRecording": "Start recording (plain text)"
+  "palette.startRecording": "Start recording (plain text)",
+  "palette.reportBug": "Report a bug"
 }

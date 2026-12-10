@@ -361,6 +361,20 @@ describe("SnippetsPanel", () => {
     expect(btn.className).toContain("focus-visible:ring-2");
   });
 
+  it("Run in focused pane only shows only with multi-exec on and runs without broadcast or confirmation", async () => {
+    const { onRun } = setup();
+    expect(screen.queryByRole("button", { name: "Run snippet Disk in focused pane only" })).toBeNull();
+    app.multiExec = true;
+    try {
+      await tick();
+      await fireEvent.click(screen.getByRole("button", { name: "Run snippet Disk in focused pane only" }));
+      expect(onRun).toHaveBeenCalledWith("df -h", true, "Disk", { broadcast: false });
+      expect(screen.queryByText("Broadcast to all panes?")).toBeNull();
+    } finally {
+      app.multiExec = false;
+    }
+  });
+
   it("with multi-exec on, execute=true and multi-line snippets ask for inline broadcast confirmation", async () => {
     app.multiExec = true;
     try {

@@ -13,11 +13,23 @@
   import { keyLabel, settings, shortcut, termFontSize, toggleTheme, ui, zoom, zoomFont } from "../lib/settings.svelte";
   import { fmtNumber, locale, t } from "../lib/i18n.svelte";
   import { transferSummary } from "../lib/transfers.svelte";
+  import { api } from "../lib/api";
+  import { drawer, toggleDrawer, type DrawerId } from "../lib/drawer.svelte";
+  import { errorText, toast } from "../lib/toast.svelte";
+  import { releaseUrl, REPO_URL } from "../lib/updates.svelte";
   import { formatSize } from "./fm/util";
   import Icon from "./Icon.svelte";
   import UpdateNotice from "./UpdateNotice.svelte";
 
   const live = $derived(liveConnections().length);
+  const openUrl = (url: string) => api.openExternalUrl(url).catch((e) => toast(errorText(e), "error"));
+  /** Props shared by the footer buttons that open a drawer view */
+  const toggle = (id: DrawerId) => ({
+    "aria-expanded": drawer.open === id,
+    "aria-controls": "app-drawer",
+    "data-drawer-toggle": id,
+    onclick: (e: MouseEvent) => toggleDrawer(id, e.currentTarget as Element),
+  });
   const scope = $derived(app.multiExec ? broadcastScope() : null);
   /** The active tab's focused session: where it runs and whether it is recorded */
   const session = $derived.by(() => {
@@ -53,13 +65,23 @@
 </script>
 
 <footer class="flex h-7 shrink-0 items-center gap-3 border-t border-line bg-surface px-2 text-xs text-subtle">
-  <span class="flex items-center gap-1.5" title={t("status.openConnections")}>
+  <button
+    type="button"
+    class="flex items-center gap-1.5 rounded px-1 hover:bg-wash hover:text-fg {drawer.open === 'connections' ? 'bg-wash text-fg' : ''}"
+    title={t("status.openConnections")}
+    {...toggle("connections")}
+  >
     <Icon name="plug" size={13} class={live ? "text-success" : ""} />
     {t("status.connections", { count: live })}
-  </span>
+  </button>
 
   {#if moving || failed}
-    <span class="flex items-center gap-1.5 tabular-nums" title={xferText}>
+    <button
+      type="button"
+      class="flex items-center gap-1.5 rounded px-1 tabular-nums hover:bg-wash hover:text-fg {drawer.open === 'transfers' ? 'bg-wash text-fg' : ''}"
+      title={xferText}
+      {...toggle("transfers")}
+    >
       <span class="sr-only">{xferText}</span>
       {#if moving}<span aria-hidden="true">⇅ {fmtNumber(moving)} · {pct}</span>{/if}
       {#if failed}
@@ -68,7 +90,7 @@
           ><Icon name="alert" size={13} />{fmtNumber(failed)}</span
         >
       {/if}
-    </span>
+    </button>
   {/if}
 
   {#if session}
@@ -115,6 +137,25 @@
     <UpdateNotice />
     <button
       type="button"
+      class="btn-icon size-6 {drawer.open === 'snippets' ? 'bg-wash text-fg' : ''}"
+      aria-label={t("status.snippets")}
+      title={t("status.snippets")}
+      {...toggle("snippets")}
+    >
+      <Icon name="terminal" size={14} />
+    </button>
+    <button
+      type="button"
+      class="btn-icon size-6 {drawer.open === 'history' ? 'bg-wash text-fg' : ''}"
+      aria-label={t("status.history")}
+      title={t("status.history")}
+      {...toggle("history")}
+    >
+      <Icon name="clock" size={14} />
+    </button>
+    <span class="mx-1 h-4 w-px bg-line" aria-hidden="true"></span>
+    <button
+      type="button"
       class="btn-icon size-6"
       aria-label={t("status.lockVault")}
       aria-keyshortcuts={["Control", "Meta"].map((m) => shortcut("lock").replace(/^Ctrl\+/, `${m}+`)).join(" ")}
@@ -141,6 +182,16 @@
     >
       <Icon name="settings" size={14} />
     </button>
-    <span class="ps-1 font-mono text-muted">v{version}</span>
+    <button type="button" class="btn-icon size-6" aria-label={t("status.github")} title={t("status.github")} onclick={() => openUrl(REPO_URL)}>
+      <Icon name="github" size={14} />
+    </button>
+    <button
+      type="button"
+      class="rounded px-1 font-mono text-muted hover:bg-wash hover:text-fg"
+      title={t("status.releaseNotes", { version })}
+      onclick={() => openUrl(releaseUrl(version))}
+    >
+      v{version}
+    </button>
   </div>
 </footer>

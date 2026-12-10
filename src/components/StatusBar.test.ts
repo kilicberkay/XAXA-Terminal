@@ -21,6 +21,8 @@ import { version } from "../../package.json";
 import { app, type Pane, type Tab } from "../lib/app.svelte";
 import { settings, termFontSize, ui, zoomFont } from "../lib/settings.svelte";
 import { transfers, type Transfer } from "../lib/transfers.svelte";
+import { drawer } from "../lib/drawer.svelte";
+import { REPO_URL } from "../lib/updates.svelte";
 import StatusBar from "./StatusBar.svelte";
 
 const job = (o: Partial<Transfer> & Pick<Transfer, "status">): Transfer => ({
@@ -93,6 +95,7 @@ beforeEach(() => {
 afterEach(() => {
   clearMocks();
   transfers.splice(0);
+  drawer.open = null;
 });
 
 describe("StatusBar", () => {
@@ -255,6 +258,50 @@ describe("StatusBar", () => {
   it("shows the app version", () => {
     render(StatusBar);
     expect(screen.getByText(`v${version}`)).toBeTruthy();
+  });
+
+  it("the GitHub button is icon-only with the name GitHub and opens the repo", async () => {
+    render(StatusBar);
+    const btn = screen.getByRole("button", { name: "GitHub" });
+    expect(btn.textContent?.trim()).toBe("");
+    await fireEvent.click(btn);
+    expect(ipc.argsOf("open_external_url")).toEqual([{ url: REPO_URL }]);
+  });
+
+  it("the version opens the release notes of the running version", async () => {
+    render(StatusBar);
+    await fireEvent.click(screen.getByRole("button", { name: `v${version}` }));
+    expect(ipc.argsOf("open_external_url")).toEqual([{ url: `${REPO_URL}/releases/tag/v${version}` }]);
+  });
+
+  it("the Snippets, History and connections toggles open their drawer view and flip aria-expanded", async () => {
+    render(StatusBar);
+    const snippets = screen.getByRole("button", { name: "Snippets" });
+    const history = screen.getByRole("button", { name: "History" });
+    const conns = screen.getByRole("button", { name: /connections/ });
+    for (const b of [snippets, history, conns]) {
+      expect(b.getAttribute("aria-expanded")).toBe("false");
+      expect(b.getAttribute("aria-controls")).toBe("app-drawer");
+    }
+    await fireEvent.click(snippets);
+    expect(drawer.open).toBe("snippets");
+    expect(snippets.getAttribute("aria-expanded")).toBe("true");
+    await fireEvent.click(history);
+    expect(drawer.open).toBe("history");
+    expect(snippets.getAttribute("aria-expanded")).toBe("false");
+    expect(history.getAttribute("aria-expanded")).toBe("true");
+    await fireEvent.click(history);
+    expect(drawer.open).toBeNull();
+    await fireEvent.click(conns);
+    expect(drawer.open).toBe("connections");
+  });
+
+  it("the transfer summary is a button that opens the transfer list", async () => {
+    transfers.push(job({ status: "running", total: 100, done: 50 }));
+    render(StatusBar);
+    await tick();
+    await fireEvent.click(screen.getByRole("button", { name: /Transfers/ }));
+    expect(drawer.open).toBe("transfers");
   });
 
   it("all controls have accessible names (multi-exec off and on)", () => {

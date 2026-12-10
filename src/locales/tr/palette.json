@@ -26,5 +26,6 @@
   "palette.broadcastNone": "Çoklu komut: tüm terminalleri çıkar",
   "palette.reopenTab": "Kapatılan sekmeyi yeniden aç",
   "palette.layout": "Düzen: {name}",
-  "palette.startRecording": "Kaydı başlat (düz metin)"
+  "palette.startRecording": "Kaydı başlat (düz metin)",
+  "palette.reportBug": "Hata bildir"
 }

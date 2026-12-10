@@ -22,5 +22,7 @@
   "snippets.varsRun": "发送",
   "snippets.varsTitle": "填写值",
   "snippets.deleted": "已删除代码片段“{name}”",
-  "snippets.undo": "撤销"
+  "snippets.undo": "撤销",
+  "snippets.runFocused": "仅在聚焦的窗格中运行",
+  "snippets.runFocusedFor": "仅在聚焦的窗格中运行片段 {name}"
 }

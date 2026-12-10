@@ -22,5 +22,7 @@
   "snippets.varsRun": "إرسال",
   "snippets.varsTitle": "أدخل القيم",
   "snippets.deleted": "حُذف المقتطف “{name}”",
-  "snippets.undo": "تراجع"
+  "snippets.undo": "تراجع",
+  "snippets.runFocused": "تشغيل في اللوحة المحددة فقط",
+  "snippets.runFocusedFor": "تشغيل المقتطف {name} في اللوحة المحددة فقط"
 }

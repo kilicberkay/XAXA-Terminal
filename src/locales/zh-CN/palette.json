@@ -26,5 +26,6 @@
   "palette.broadcastNone": "多终端同步：移出所有终端",
   "palette.reopenTab": "重新打开已关闭的标签页",
   "palette.layout": "布局：{name}",
-  "palette.startRecording": "开始录制（纯文本）"
+  "palette.startRecording": "开始录制（纯文本）",
+  "palette.reportBug": "报告问题"
 }

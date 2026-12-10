@@ -26,5 +26,9 @@
   },
   "status.broadcastHiddenTitle": "Büyütme veya düzen yüzünden gizlenen dahil bölmeler, yeniden görünene kadar çoklu komut almaz",
   "status.zoomReset": "Terminal yakınlaştırmasını sıfırla ({pct})",
-  "status.zoomResetShortcut": "Terminal yakınlaştırması: kayıtlı yazı boyutuna dönmek için tıkla ({keys})"
+  "status.zoomResetShortcut": "Terminal yakınlaştırması: kayıtlı yazı boyutuna dönmek için tıkla ({keys})",
+  "status.github": "GitHub",
+  "status.snippets": "Komutlar",
+  "status.history": "Geçmiş",
+  "status.releaseNotes": "v{version} sürüm notları"
 }

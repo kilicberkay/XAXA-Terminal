@@ -22,5 +22,7 @@
   "snippets.varsRun": "Enviar",
   "snippets.varsTitle": "Preencha os valores",
   "snippets.deleted": "Comando “{name}” excluído",
-  "snippets.undo": "Desfazer"
+  "snippets.undo": "Desfazer",
+  "snippets.runFocused": "Executar só no painel em foco",
+  "snippets.runFocusedFor": "Executar o comando {name} só no painel em foco"
 }
