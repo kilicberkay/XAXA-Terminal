@@ -27,6 +27,16 @@ function keepNotes(u: Update): void {
   }
 }
 
+/** Release notes (Markdown) as plain text: headings, bullets, bold and links lose their markup */
+export function plainNotes(md: string): string {
+  return md
+    .replace(/^#{1,6}\s+/gm, "")
+    .replace(/^(\s*)[-*+]\s+/gm, "$1• ")
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/(\*\*|__)(.+?)\1/g, "$2")
+    .replace(/`([^`\n]+)`/g, "$1");
+}
+
 /** Notes saved for the running version; removed once read. Notes of a version not installed yet stay. */
 export function takeWhatsNew(current: string): string | null {
   try {

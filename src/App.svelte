@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, untrack } from "svelte";
+  import { onMount, tick, untrack } from "svelte";
   import { version } from "../package.json";
   import type { UnlistenFn } from "@tauri-apps/api/event";
   import { api, onFtpClosed, onSshClosed, onSshWarning, onTermExit, onVaultLocked } from "./lib/api";
@@ -44,7 +44,7 @@
   import { errorText, toast } from "./lib/toast.svelte";
   import { closeDrawer, drawer, openDrawer } from "./lib/drawer.svelte";
   import { transfers } from "./lib/transfers.svelte";
-  import { takeWhatsNew } from "./lib/updates.svelte";
+  import { plainNotes, releaseUrl, takeWhatsNew } from "./lib/updates.svelte";
   import CommandPalette from "./components/CommandPalette.svelte";
   import Drawer from "./components/Drawer.svelte";
   import HistoryPanel from "./components/HistoryPanel.svelte";
@@ -110,8 +110,15 @@
     }
   }
 
-  function disconnect(connId: string): void {
+  /** After the inline confirm closes, focus goes back to the row's disconnect button (the confirm buttons are gone) */
+  async function endConfirm(connId: string): Promise<void> {
     confirmDisconnect = null;
+    await tick();
+    document.querySelector<HTMLElement>(`[data-disconnect="${CSS.escape(connId)}"]`)?.focus();
+  }
+
+  function disconnect(connId: string): void {
+    void endConfirm(connId);
     // ssh-closed with no reason follows: tabs show disconnected and no auto-reconnect starts
     api.sshDisconnect(connId).catch((e) => toast(errorText(e), "error"));
   }
@@ -432,7 +439,10 @@
                   <Icon name="plug" size={13} class="text-success" />
                   <span class="min-w-0 flex-1 truncate font-mono text-xs" dir="ltr">{c.label}</span>
                   {#if confirmDisconnect === c.connId}
-                    <button type="button" class="btn btn-xs" onclick={() => (confirmDisconnect = null)}>{t("common.cancel")}</button>
+                    <!-- Focus moves to Cancel when the confirm appears: the safe choice, and the clicked button is gone -->
+                    <button type="button" class="btn btn-xs" {@attach (el) => el.focus()} onclick={() => endConfirm(c.connId)}>
+                      {t("common.cancel")}
+                    </button>
                     <button type="button" class="btn btn-xs btn-danger" onclick={() => disconnect(c.connId)}>
                       {t("drawer.disconnectConfirm")}
                     </button>
@@ -448,6 +458,7 @@
                     <button
                       type="button"
                       class="btn-icon size-6 hover:text-danger"
+                      data-disconnect={c.connId}
                       aria-label={t("drawer.disconnectFor", { name: c.label })}
                       title={t("drawer.disconnect")}
                       onclick={() => (confirmDisconnect = c.connId)}
@@ -462,7 +473,16 @@
             </ul>
           {:else}
             <!-- Plain text: Svelte escapes it, HTML is not interpreted -->
-            <pre class="p-3 font-sans text-xs leading-5 whitespace-pre-wrap text-fg-2 select-text">{whatsNew}</pre>
+            <pre class="p-3 font-sans text-xs leading-5 whitespace-pre-wrap text-fg-2 select-text">{plainNotes(whatsNew)}</pre>
+            <div class="px-3 pb-3">
+              <button
+                type="button"
+                class="btn btn-ghost btn-xs"
+                onclick={() => api.openExternalUrl(releaseUrl(version)).catch((e) => toast(errorText(e), "error"))}
+              >
+                {t("drawer.viewReleaseNotes")}
+              </button>
+            </div>
           {/if}
         </Drawer>
       {/key}

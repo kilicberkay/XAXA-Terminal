@@ -8,5 +8,6 @@
   "drawer.showTabFor": "显示 {name} 的标签页",
   "drawer.disconnect": "断开连接",
   "drawer.disconnectFor": "断开 {name}",
-  "drawer.disconnectConfirm": "断开连接"
+  "drawer.disconnectConfirm": "断开连接",
+  "drawer.viewReleaseNotes": "查看发行说明"
 }

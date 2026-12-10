@@ -8,5 +8,6 @@
   "drawer.showTabFor": "{name} sekmesini göster",
   "drawer.disconnect": "Bağlantıyı kes",
   "drawer.disconnectFor": "{name} bağlantısını kes",
-  "drawer.disconnectConfirm": "Bağlantıyı kes"
+  "drawer.disconnectConfirm": "Bağlantıyı kes",
+  "drawer.viewReleaseNotes": "Sürüm notlarını görüntüle"
 }

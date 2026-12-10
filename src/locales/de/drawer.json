@@ -8,5 +8,6 @@
   "drawer.showTabFor": "Tab von {name} anzeigen",
   "drawer.disconnect": "Trennen",
   "drawer.disconnectFor": "{name} trennen",
-  "drawer.disconnectConfirm": "Trennen"
+  "drawer.disconnectConfirm": "Trennen",
+  "drawer.viewReleaseNotes": "Versionshinweise anzeigen"
 }

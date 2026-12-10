@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render } from "@testing-library/svelte";
+import { cleanup, fireEvent, render, screen } from "@testing-library/svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearMocks, flush, mockApi } from "./components/test-utils";
 
@@ -255,13 +255,38 @@ describe("App", () => {
   });
 
   it("after an update, the saved release notes open once in the What's new drawer", async () => {
-    localStorage.setItem("xaxa.whatsNew", JSON.stringify({ version, notes: "Fixed <b>things</b>" }));
+    localStorage.setItem(
+      "xaxa.whatsNew",
+      JSON.stringify({ version, notes: "## Fixes\n- Fixed <b>things</b> in **SFTP** ([#12](https://example.com/12))\n* `ls` works" }),
+    );
     render(App);
     await flush();
     const aside = document.getElementById("app-drawer")!;
     expect(aside.textContent).toContain(`What's new in v${version}`);
-    expect(aside.querySelector("pre")!.textContent).toBe("Fixed <b>things</b>");
+    // Markdown is stripped; HTML is shown as text, not interpreted
+    expect(aside.querySelector("pre")!.textContent).toBe("Fixes\n• Fixed <b>things</b> in SFTP (#12)\n• ls works");
+    await fireEvent.click(screen.getByRole("button", { name: "View release notes" }));
+    expect(ipc.argsOf("open_external_url")).toEqual([{ url: `https://github.com/kilicberkay/xaxa-terminal/releases/tag/v${version}` }]);
     expect(localStorage.getItem("xaxa.whatsNew")).toBeNull();
+  });
+
+  it("connections drawer: the disconnect confirm takes focus on Cancel; focus comes back to the row afterwards", async () => {
+    app.connections["c9"] = { label: "ops@192.0.2.20:22", profileId: null, status: "connected" };
+    try {
+      drawer.open = "connections";
+      render(App);
+      await flush();
+      const disc = screen.getByRole("button", { name: "Disconnect ops@192.0.2.20:22" });
+      await fireEvent.click(disc);
+      await flush();
+      expect(document.activeElement).toBe(screen.getByRole("button", { name: "Cancel" }));
+      await fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+      await flush();
+      expect(document.activeElement).toBe(screen.getByRole("button", { name: "Disconnect ops@192.0.2.20:22" }));
+      expect(ipc.called("ssh_disconnect")).toBe(false);
+    } finally {
+      delete app.connections["c9"];
+    }
   });
 
   it("while locked shortcuts don't work, the app is hidden and inert, the lock screen is visible", async () => {

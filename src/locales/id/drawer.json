@@ -8,5 +8,6 @@
   "drawer.showTabFor": "Tampilkan tab {name}",
   "drawer.disconnect": "Putuskan",
   "drawer.disconnectFor": "Putuskan {name}",
-  "drawer.disconnectConfirm": "Putuskan"
+  "drawer.disconnectConfirm": "Putuskan",
+  "drawer.viewReleaseNotes": "Lihat catatan rilis"
 }

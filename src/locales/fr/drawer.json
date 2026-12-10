@@ -8,5 +8,6 @@
   "drawer.showTabFor": "Afficher l’onglet de {name}",
   "drawer.disconnect": "Déconnecter",
   "drawer.disconnectFor": "Déconnecter {name}",
-  "drawer.disconnectConfirm": "Déconnecter"
+  "drawer.disconnectConfirm": "Déconnecter",
+  "drawer.viewReleaseNotes": "Voir les notes de version"
 }

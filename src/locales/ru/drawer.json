@@ -8,5 +8,6 @@
   "drawer.showTabFor": "Показать вкладку {name}",
   "drawer.disconnect": "Отключить",
   "drawer.disconnectFor": "Отключить {name}",
-  "drawer.disconnectConfirm": "Отключить"
+  "drawer.disconnectConfirm": "Отключить",
+  "drawer.viewReleaseNotes": "Открыть примечания к выпуску"
 }

@@ -8,5 +8,6 @@
   "drawer.showTabFor": "عرض علامة تبويب {name}",
   "drawer.disconnect": "قطع الاتصال",
   "drawer.disconnectFor": "قطع الاتصال بـ {name}",
-  "drawer.disconnectConfirm": "قطع الاتصال"
+  "drawer.disconnectConfirm": "قطع الاتصال",
+  "drawer.viewReleaseNotes": "عرض ملاحظات الإصدار"
 }

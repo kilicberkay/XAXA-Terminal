@@ -8,5 +8,6 @@
   "drawer.showTabFor": "Mostrar aba de {name}",
   "drawer.disconnect": "Desconectar",
   "drawer.disconnectFor": "Desconectar {name}",
-  "drawer.disconnectConfirm": "Desconectar"
+  "drawer.disconnectConfirm": "Desconectar",
+  "drawer.viewReleaseNotes": "Ver notas da versão"
 }
