@@ -167,5 +167,7 @@
   "settings.resetSettings": "Restaurar padrões",
   "settings.resetConfirm": "Todas as configurações, incluindo atalhos, tema e idioma, voltam ao padrão. Perfis, senhas e hosts conhecidos não são alterados.",
   "settings.resetDone": "Configurações restauradas para o padrão",
-  "settings.shortcutOff": "Desativado"
+  "settings.shortcutOff": "Desativado",
+  "settings.programTabTitle": "Permitir que programas definam o título da aba",
+  "settings.programTabTitleHelp": "Programas como htop ou vim podem renomear a aba e o painel (título OSC). Desativado, a aba mantém o nome da sessão e o título do programa aparece na dica."
 }

@@ -47,6 +47,7 @@ const DEFAULTS = {
   x11Display: "",
   terminalScheme: "default",
   confirmMultilinePaste: true,
+  programTabTitle: false,
   osc52Clipboard: "off",
   defaultShell: "",
   startMinimized: false,
@@ -119,6 +120,7 @@ describe("loading", () => {
       x11Display: "192.0.2.10:0.0",
       terminalScheme: "dracula",
       confirmMultilinePaste: false,
+      programTabTitle: true,
       osc52Clipboard: "write",
       defaultShell: "wsl:Ubuntu 24.04",
       startMinimized: true,
@@ -208,6 +210,7 @@ describe("loading", () => {
     ["overwritePolicy", "delete", "ask"],
     ["confirmTransfer", "false", true],
     ["rightClickPaste", "true", false],
+    ["programTabTitle", "true", false],
     ["ctrlCopyPaste", "yes", false],
     [
       "shortcuts",

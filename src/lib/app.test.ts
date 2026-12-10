@@ -474,11 +474,15 @@ describe("tabs", () => {
 });
 
 describe("tab extras", () => {
-  it("OSC title names a tab the user didn't rename; it follows the focused pane; pane names and labels", () => {
+  it("OSC title is only a tooltip by default; when allowed it names a tab the user didn't rename; it follows the focused pane", () => {
     a.openLocal(null);
     const t = tab();
     const p1 = t.panes[0];
     a.setPaneTitle(t, p1, "vim notes.txt");
+    expect(t.title).toBe("Local terminal");
+    expect(a.paneLabel(t, p1)).toBe("Local terminal #1");
+    a.settings.programTabTitle = true;
+    a.syncTitle(t);
     expect(t.title).toBe("vim notes.txt");
     const p2 = a.splitPane(t)!;
     a.focusPane(t, p2);
@@ -499,6 +503,7 @@ describe("tab extras", () => {
     expect(t.title).toBe("Build");
     a.renameTab(t.id, "");
     expect(t.title).toBe("make");
+    a.settings.programTabTitle = false;
   });
 
   it("reopens the last closed tabs (at most 10) with their name and color; nothing left shows a note", () => {

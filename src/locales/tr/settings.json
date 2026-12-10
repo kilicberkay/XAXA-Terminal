@@ -167,5 +167,7 @@
   "settings.resetSettings": "Varsayılanlara sıfırla",
   "settings.resetConfirm": "Kısayollar, tema ve dil dahil tüm ayarlar varsayılana döner. Profiller, parolalar ve bilinen sunucular değişmez.",
   "settings.resetDone": "Ayarlar varsayılanlara sıfırlandı",
-  "settings.shortcutOff": "Kapalı"
+  "settings.shortcutOff": "Kapalı",
+  "settings.programTabTitle": "Programlar sekme başlığını değiştirebilsin",
+  "settings.programTabTitleHelp": "htop veya vim gibi programlar sekmeyi ve bölmeyi yeniden adlandırabilir (OSC başlığı). Kapalıyken sekme oturum adını korur, programın başlığı ipucunda gösterilir."
 }

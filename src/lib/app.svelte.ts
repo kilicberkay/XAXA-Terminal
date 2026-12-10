@@ -1089,9 +1089,14 @@ export function renameTab(id: string, title: string): void {
   }
 }
 
-/** A tab not renamed by the user shows its focused pane's program title (OSC 0/2) */
-function syncTitle(tab: Tab): void {
-  if (!tab.renamed) tab.title = focusedPane(tab)?.termTitle || tab.autoTitle || tab.title;
+/** A program's title (OSC 0/2) when the user lets programs name tabs (settings.programTabTitle) */
+function programTitle(pane: Pane | undefined): string | null | undefined {
+  return settings.programTabTitle ? pane?.termTitle : null;
+}
+
+/** A tab not renamed by the user shows its profile/shell name, or its focused pane's program title if allowed */
+export function syncTitle(tab: Tab): void {
+  if (!tab.renamed) tab.title = programTitle(focusedPane(tab)) || tab.autoTitle || tab.title;
 }
 
 export function setPaneTitle(tab: Tab, pane: Pane, title: string): void {
@@ -1107,7 +1112,7 @@ export function renamePane(pane: Pane, name: string): void {
 /** Pane name for its header and the hidden panes list */
 export function paneLabel(tab: Tab, pane: Pane): string {
   if (pane.name) return pane.name;
-  const base = pane.termTitle || pane.source?.title || tab.autoTitle || tab.title;
+  const base = programTitle(pane) || pane.source?.title || tab.autoTitle || tab.title;
   return `${base} #${tab.panes.indexOf(pane) + 1}`;
 }
 

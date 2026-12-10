@@ -4,7 +4,7 @@
   import { tick } from "svelte";
   import { version } from "../../package.json";
   import { api } from "../lib/api";
-  import { app } from "../lib/app.svelte";
+  import { app, syncTitle } from "../lib/app.svelte";
   import { AVAILABLE, rich, t } from "../lib/i18n.svelte";
   import { DEFAULT_ACCENT } from "../lib/accent";
   import { detectLocale, LOCALES } from "../lib/locales";
@@ -105,7 +105,7 @@
       icon: "terminal",
       label: () => t("settings.terminal"),
       keywords: () =>
-        `${t("settings.terminal")} ${t("settings.fontSize")} ${t("settings.fontFamily")} ${t("settings.terminalScheme")} ${t("settings.scrollback")} ${t("settings.cursorStyle")} ${t("settings.cursorBlink")} ${t("settings.copyOnSelect")} ${t("settings.ctrlCopyPaste")} ${t("settingsTransfer.rightClickPaste")} ${t("settings.confirmMultilinePaste")} ${t("settings.defaultShell")} ${t("settings.osc52Clipboard")} ${t("settings.lineHeight")} ${t("settings.bellStyle")} ${t("settings.screenReaderMode")} ${t("settings.macOptionIsMeta")} ${t("settings.sessionLogs")} ${t("settings.logFolder")} ${t("highlight.title")} keyword highlight regex font color scheme scrollback cursor paste shell wsl powershell bash osc52 clipboard line height bell screen reader accessibility option meta macos log logging audit`,
+        `${t("settings.terminal")} ${t("settings.fontSize")} ${t("settings.fontFamily")} ${t("settings.terminalScheme")} ${t("settings.scrollback")} ${t("settings.cursorStyle")} ${t("settings.cursorBlink")} ${t("settings.copyOnSelect")} ${t("settings.ctrlCopyPaste")} ${t("settingsTransfer.rightClickPaste")} ${t("settings.confirmMultilinePaste")} ${t("settings.programTabTitle")} ${t("settings.defaultShell")} ${t("settings.osc52Clipboard")} ${t("settings.lineHeight")} ${t("settings.bellStyle")} ${t("settings.screenReaderMode")} ${t("settings.macOptionIsMeta")} ${t("settings.sessionLogs")} ${t("settings.logFolder")} ${t("highlight.title")} keyword highlight regex font color scheme scrollback cursor paste shell wsl powershell bash osc52 clipboard line height bell screen reader accessibility option meta macos log logging audit`,
     },
     {
       id: "files",
@@ -732,6 +732,22 @@
                 role="switch"
                 aria-describedby="st-confirmMultilinePaste-help"
                 bind:checked={settings.confirmMultilinePaste}
+              />
+            </div>
+
+            <div class="flex items-start justify-between gap-4">
+              <div>
+                <label class="text-sm text-fg" for="st-programTabTitle">{t("settings.programTabTitle")}</label>
+                <p id="st-programTabTitle-help" class="help">{t("settings.programTabTitleHelp")}</p>
+              </div>
+              <input
+                id="st-programTabTitle"
+                type="checkbox"
+                class="switch mt-0.5"
+                role="switch"
+                aria-describedby="st-programTabTitle-help"
+                bind:checked={settings.programTabTitle}
+                onchange={() => app.tabs.forEach(syncTitle)}
               />
             </div>
 

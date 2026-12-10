@@ -167,5 +167,7 @@
   "settings.resetSettings": "Auf Standard zurücksetzen",
   "settings.resetConfirm": "Alle Einstellungen, auch Tastenkürzel, Design und Sprache, werden auf den Standard zurückgesetzt. Profile, Passwörter und bekannte Hosts bleiben unverändert.",
   "settings.resetDone": "Einstellungen auf Standard zurückgesetzt",
-  "settings.shortcutOff": "Aus"
+  "settings.shortcutOff": "Aus",
+  "settings.programTabTitle": "Programme dürfen den Tab-Titel setzen",
+  "settings.programTabTitleHelp": "Programme wie htop oder vim können Tab und Bereich umbenennen (OSC-Titel). Wenn aus, behält der Tab den Sitzungsnamen und der Programmtitel erscheint im Tooltip."
 }

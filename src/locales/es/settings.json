@@ -167,5 +167,7 @@
   "settings.resetSettings": "Restablecer valores predeterminados",
   "settings.resetConfirm": "Todos los ajustes, incluidos atajos, tema e idioma, vuelven a su valor predeterminado. Los perfiles, contraseñas y hosts conocidos no cambian.",
   "settings.resetDone": "Configuración restablecida",
-  "settings.shortcutOff": "Desactivado"
+  "settings.shortcutOff": "Desactivado",
+  "settings.programTabTitle": "Permitir que los programas cambien el título de la pestaña",
+  "settings.programTabTitleHelp": "Programas como htop o vim pueden renombrar la pestaña y el panel (título OSC). Si está desactivado, la pestaña conserva el nombre de la sesión y el título del programa aparece en su información emergente."
 }

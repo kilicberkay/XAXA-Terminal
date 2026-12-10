@@ -96,6 +96,7 @@ beforeEach(() => {
   settings.fontFamily = "";
   settings.terminalScheme = "default";
   settings.confirmMultilinePaste = true;
+  settings.programTabTitle = false;
   settings.ctrlCopyPaste = false;
   settings.fontSize = 13;
   settings.confirmCloseTab = false;
@@ -1001,8 +1002,14 @@ describe("TerminalPane — clipboard", () => {
     expect(ipc.argsOf("term_write")).toHaveLength(2);
   });
 
-  it("OSC title names the tab and the pane header; the pane can be renamed from its header", async () => {
+  it("OSC title stays a tooltip by default; when allowed it names the tab and the pane header; panes can be renamed", async () => {
     const { tab, pane, term } = await mountLocal();
+    const before = tab.title;
+    term.setTitle("htop");
+    await flush();
+    expect(tab.title).toBe(before);
+    expect(pane.termTitle).toBe("htop");
+    settings.programTabTitle = true;
     term.setTitle("htop");
     await flush();
     expect(tab.title).toBe("htop");

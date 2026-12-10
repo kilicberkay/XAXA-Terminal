@@ -254,6 +254,8 @@ export interface Settings {
   terminalScheme: TerminalScheme;
   /** Ask for confirmation when pasting multi-line text */
   confirmMultilinePaste: boolean;
+  /** A program's title (OSC 0/2) names the tab and pane instead of the profile/shell name; otherwise it is only a tooltip */
+  programTabTitle: boolean;
   /** OSC 52 clipboard access (remote tmux/vim copy): off / write only / read+write */
   osc52Clipboard: Osc52Mode;
   /** Shell id of a new local terminal (ShellInfo.id); the backend's first shell if empty */
@@ -327,6 +329,7 @@ const DEFAULTS: Settings = {
   x11Display: "",
   terminalScheme: "default",
   confirmMultilinePaste: true,
+  programTabTitle: false,
   osc52Clipboard: "off",
   defaultShell: "",
   startMinimized: false,
@@ -405,6 +408,7 @@ function parseSettings(raw: Partial<Settings>): Settings {
       : "default",
     confirmMultilinePaste:
       typeof raw.confirmMultilinePaste === "boolean" ? raw.confirmMultilinePaste : DEFAULTS.confirmMultilinePaste,
+    programTabTitle: raw.programTabTitle === true,
     osc52Clipboard: OSC52_MODES.includes(raw.osc52Clipboard as Osc52Mode)
       ? (raw.osc52Clipboard as Osc52Mode)
       : "off",

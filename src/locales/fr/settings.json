@@ -167,5 +167,7 @@
   "settings.resetSettings": "Rétablir les valeurs par défaut",
   "settings.resetConfirm": "Tous les paramètres, y compris les raccourcis, le thème et la langue, reviennent à leur valeur par défaut. Les profils, mots de passe et hôtes connus ne changent pas.",
   "settings.resetDone": "Paramètres réinitialisés",
-  "settings.shortcutOff": "Désactivé"
+  "settings.shortcutOff": "Désactivé",
+  "settings.programTabTitle": "Laisser les programmes définir le titre de l'onglet",
+  "settings.programTabTitleHelp": "Des programmes comme htop ou vim peuvent renommer l'onglet et le volet (titre OSC). Désactivé, l'onglet garde le nom de la session et le titre du programme s'affiche dans l'infobulle."
 }

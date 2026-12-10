@@ -167,5 +167,7 @@
   "settings.resetSettings": "Setel ulang ke bawaan",
   "settings.resetConfirm": "Semua pengaturan, termasuk pintasan, tema, dan bahasa, kembali ke bawaan. Profil, kata sandi, dan host dikenal tidak berubah.",
   "settings.resetDone": "Pengaturan disetel ulang ke bawaan",
-  "settings.shortcutOff": "Nonaktif"
+  "settings.shortcutOff": "Nonaktif",
+  "settings.programTabTitle": "Izinkan program mengatur judul tab",
+  "settings.programTabTitleHelp": "Program seperti htop atau vim dapat mengganti nama tab dan panel (judul OSC). Jika nonaktif, tab tetap memakai nama sesi dan judul program ditampilkan di tooltip."
 }

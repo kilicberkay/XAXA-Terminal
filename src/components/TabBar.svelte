@@ -9,6 +9,7 @@
     closeTabsAfter,
     confirmCloseTabs,
     duplicateTab,
+    focusedPane,
     hasTerminal,
     moveTab,
     openForwards,
@@ -286,6 +287,7 @@
       {@const st = tabStatus(tab)}
       {@const broadcasting = app.multiExec && tab.panes.some((p) => p.joined)}
       {@const color = tabColor(tab)}
+      {@const program = focusedPane(tab)?.termTitle}
       <div
         data-tab={tab.id}
         data-tab-index={i}
@@ -325,7 +327,7 @@
             type="button"
             class="flex h-full min-w-0 flex-1 items-center gap-2 pe-1 ps-3 focus-visible:-outline-offset-2"
             aria-current={active ? "page" : undefined}
-            title={tab.title}
+            title={program && program !== tab.title ? `${tab.title} — ${program}` : tab.title}
             onclick={() => {
               if (!suppressClick) app.activeId = tab.id;
             }}
