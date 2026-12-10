@@ -1,6 +1,7 @@
 <script lang="ts">
-  import { onMount, type Snippet } from "svelte";
-  import { readStore, writeStore } from "../lib/app.svelte";
+  import { onMount, tick, type Snippet } from "svelte";
+  import { app, readStore, writeStore } from "../lib/app.svelte";
+  import { settings } from "../lib/settings.svelte";
   import { isRtl, t } from "../lib/i18n.svelte";
   import Icon from "./Icon.svelte";
 
@@ -19,6 +20,34 @@
 
   let width = $state(clamp(Number(readStore(WIDTH_KEY)) || 360));
   let body: HTMLElement | undefined = $state();
+  let aside: HTMLElement | undefined = $state();
+  // Docked, the drawer must not squeeze the main content (terminal + file panel) below this: it floats over it instead
+  const MIN_MAIN = 480;
+  let overlay = $state(false);
+
+  function measure(): void {
+    const row = aside?.parentElement;
+    if (!aside || !row?.clientWidth) return;
+    let others = 0;
+    for (const el of row.children) if (el !== aside && el.tagName !== "MAIN") others += (el as HTMLElement).offsetWidth;
+    // The preferred panel width, not the current one: docking shrinks the panel, which must not flip the decision back
+    const panel = row.querySelector("main > :not(.invisible) [data-file-panel]") ? settings.sidePanelWidth : 0;
+    overlay = row.clientWidth - others - width - panel < MIN_MAIN;
+  }
+
+  $effect(() => {
+    void [width, settings.sidePanelWidth, app.activeId, app.tabs.find((x) => x.id === app.activeId)?.sidePanel];
+    void tick().then(measure);
+  });
+
+  $effect(() => {
+    const row = aside?.parentElement;
+    if (!row || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => measure());
+    ro.observe(row);
+    for (const el of row.children) if (el !== aside) ro.observe(el);
+    return () => ro.disconnect();
+  });
 
   function setWidth(w: number): void {
     width = clamp(w);
@@ -62,11 +91,17 @@
   }
 </script>
 
+<svelte:window onresize={measure} />
+
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 <aside
+  bind:this={aside}
   id="app-drawer"
-  class="relative flex min-h-0 shrink-0 flex-col border-s border-line bg-surface"
+  class="flex min-h-0 shrink-0 flex-col border-s border-line bg-surface {overlay
+    ? 'absolute inset-y-0 end-0 z-30 max-w-full shadow-xl'
+    : 'relative'}"
   style:width="{width}px"
+  data-overlay={overlay || undefined}
   aria-labelledby="{uid}-title"
   onkeydown={onKey}
 >

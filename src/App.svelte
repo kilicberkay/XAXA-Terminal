@@ -316,7 +316,7 @@
 <!-- While locked the app is not unmounted (terminals and sessions keep running), only hidden and made inert -->
 <div class="flex h-screen flex-col bg-page text-fg {locked ? 'invisible' : ''}" inert={locked}>
   <TabBar />
-  <div class="flex min-h-0 flex-1">
+  <div class="relative flex min-h-0 flex-1">
     {#if app.sidebarOpen && !tabWindow}<Sidebar />{/if}
     <main class="relative min-w-0 flex-1">
       {#if app.tabs.length === 0 && !tabWindow}<Home />{/if}
@@ -400,7 +400,8 @@
         </div>
       {/each}
     </main>
-    <!-- Docked at the end edge: TerminalTab's file panel is at the start edge, so they never overlap (LTR or RTL) -->
+    <!-- Docked at the end edge: TerminalTab's file panel is at the start edge, so they never overlap (LTR or RTL).
+         With too little room the drawer floats over the main content instead (Drawer.svelte). -->
     {#if drawer.open}
       {#key drawer.open}
         <Drawer title={t(DRAWER_TITLE[drawer.open], { version })} onclose={() => closeDrawer()}>

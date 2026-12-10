@@ -388,7 +388,7 @@
 
   <div bind:this={body} class="flex min-h-0 flex-1">
     {#if hasRemote && tab.sidePanel}
-      <aside class="flex min-w-[220px] shrink-0 flex-col overflow-hidden bg-surface" style="width: {sideWidth}px; max-width: 60%">
+      <aside data-file-panel class="flex min-w-[220px] shrink-0 flex-col overflow-hidden bg-surface" style="width: {sideWidth}px; max-width: 60%">
         {#if fileConn && fileStatus === "connected"}
           {#key fileConn}
             <FileManager

@@ -122,4 +122,32 @@ describe("Drawer", () => {
     renderDrawer();
     expect(document.getElementById("app-drawer")!.style.width).toBe("600px");
   });
+
+  it("floats over the main content when docking would leave it under 480 px (sidebar + file panel at 900 px)", async () => {
+    const row = document.createElement("div");
+    const sidebar = document.createElement("nav");
+    const main = document.createElement("main");
+    main.innerHTML = "<div><aside data-file-panel></aside></div>";
+    row.append(sidebar, main);
+    document.body.append(row);
+    const size = (el: HTMLElement, prop: "clientWidth" | "offsetWidth", value: number) =>
+      Object.defineProperty(el, prop, { configurable: true, value });
+    size(row, "clientWidth", 900);
+    size(sidebar, "offsetWidth", 240);
+    settings.sidePanelWidth = 300;
+    const onclose = vi.fn();
+    render(Drawer, { target: row, props: { title: "Snippets", onclose, children: content } });
+    const aside = document.getElementById("app-drawer")!;
+    await waitFor(() => expect(aside.dataset.overlay).toBe("true"));
+    expect(aside.className).toContain("absolute");
+    // Esc still closes it
+    await fireEvent.keyDown(screen.getByLabelText("Field"), { key: "Escape" });
+    expect(onclose).toHaveBeenCalled();
+
+    // A wide window docks it again
+    size(row, "clientWidth", 1800);
+    window.dispatchEvent(new Event("resize"));
+    await waitFor(() => expect(aside.dataset.overlay).toBeUndefined());
+    expect(aside.className).toContain("relative");
+  });
 });
