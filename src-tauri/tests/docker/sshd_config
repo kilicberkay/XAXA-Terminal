@@ -8,3 +8,5 @@ KbdInteractiveAuthentication no
 AllowTcpForwarding yes
 StrictModes no
 Subsystem sftp internal-sftp
+X11Forwarding yes
+X11UseLocalhost yes

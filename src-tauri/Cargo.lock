@@ -7063,6 +7063,7 @@ dependencies = [
  "serde_json",
  "serial2",
  "sha2 0.10.9",
+ "socket2",
  "suppaftp",
  "tauri",
  "tauri-build",

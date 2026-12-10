@@ -376,6 +376,15 @@ describe("TerminalPane — input and output", () => {
     expect(ipc.argsOf("open_external_url")).toEqual([{ url: "https://example.com" }]);
   });
 
+  it("an OSC 8 hyperlink opens only with Ctrl/Cmd+click and through the backend URL check", async () => {
+    const { ipc, term } = await mountLocal({ open_external_url: () => undefined });
+    const activate = (term.options.linkHandler as { activate: (e: MouseEvent, uri: string) => void }).activate;
+    activate(new MouseEvent("click"), "javascript:alert(1)");
+    activate(new MouseEvent("click", { ctrlKey: true }), "file:///etc/passwd");
+    await flush();
+    expect(ipc.argsOf("open_external_url")).toEqual([{ url: "file:///etc/passwd" }]);
+  });
+
   it("if the shell cannot open, the error is written to the terminal and the pane shows as ended", async () => {
     const { pane, term } = await mountLocal({ local_open: () => Promise.reject("shell not found") });
     expect(term.text()).toContain("shell not found");
@@ -1032,6 +1041,30 @@ describe("TerminalPane — clipboard", () => {
       vi.useRealTimers();
       vi.restoreAllMocks();
     }
+  });
+
+  it("bracketed paste markers are stripped from every paste path so pasted text cannot end the paste early", async () => {
+    settings.confirmMultilinePaste = true;
+    const evil = "a\x1b[201~b\x1b[20\x1b[201~1~c";
+    clipboard.readText.mockResolvedValue(evil);
+    const { ipc, term, container } = await mountLocal();
+    term.pressCtrlShift("KeyV");
+    await flush();
+    const host = container.querySelector('[role="presentation"][dir="ltr"]')!;
+    const ev = new Event("paste", { bubbles: true, cancelable: true });
+    Object.defineProperty(ev, "clipboardData", { value: { getData: () => evil } });
+    host.dispatchEvent(ev);
+    expect(ev.defaultPrevented).toBe(true);
+    clipboard.readText.mockResolvedValue("x\n\x1b[200~y");
+    term.pressCtrlShift("KeyV");
+    await flush();
+    await fireEvent.click(screen.getByRole("button", { name: "Paste" }));
+    await flush();
+    expect(ipc.argsOf("term_write")).toEqual([
+      { termId: "t1", data: "abc" },
+      { termId: "t1", data: "abc" },
+      { termId: "t1", data: "x\ry" },
+    ]);
   });
 
   it("right-click opens the menu; Copy appears with a selection; items work", async () => {

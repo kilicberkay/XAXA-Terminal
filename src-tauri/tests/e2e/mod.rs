@@ -13,7 +13,9 @@
 //! the user's real vault, ~/.ssh files and agent are never touched.
 mod bench;
 mod conn;
+mod faults;
 mod files;
+mod lab;
 mod ports;
 mod server;
 
@@ -150,6 +152,8 @@ struct Backend {
 /// The OS reuses ports: the vault key of an earlier test server (or proxy) on the same port in this run
 /// must not cause a "key changed" warning for the new server.
 fn forget_port(port: u16) {
+    // The vault lives in the app's work dir: build the app first.
+    let _ = app();
     let pattern = host_pattern("127.0.0.1", port);
     edit_known_hosts(|t| {
         t.lines()
@@ -625,7 +629,8 @@ fn pattern(len: usize, seed: u32) -> Vec<u8> {
 }
 
 /// Proxy that relays TCP to the server: after `freeze` no bytes pass but sockets stay open
-/// (unresponsive server); dropping it cuts all connections.
+/// (unresponsive server); dropping it cuts all connections. `start_delayed` holds every segment for up to
+/// `delay` (jitter, order kept) to mimic a slow, jittery link.
 struct Proxy {
     port: u16,
     frozen: Arc<std::sync::atomic::AtomicBool>,
@@ -634,6 +639,10 @@ struct Proxy {
 
 impl Proxy {
     async fn start(upstream: (String, u16)) -> Proxy {
+        Proxy::start_delayed(upstream, Duration::ZERO).await
+    }
+
+    async fn start_delayed(upstream: (String, u16), delay: Duration) -> Proxy {
         let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = l.local_addr().unwrap().port();
         forget_port(port);
@@ -647,8 +656,8 @@ impl Proxy {
                 };
                 let (cr, cw) = client.into_split();
                 let (sr, sw) = server.into_split();
-                conns.spawn(Proxy::pipe(cr, sw, flag.clone()));
-                conns.spawn(Proxy::pipe(sr, cw, flag.clone()));
+                conns.spawn(Proxy::pipe(cr, sw, flag.clone(), delay));
+                conns.spawn(Proxy::pipe(sr, cw, flag.clone(), delay));
             }
         });
         Proxy { port, frozen, task }
@@ -658,8 +667,10 @@ impl Proxy {
         mut r: tokio::net::tcp::OwnedReadHalf,
         mut w: tokio::net::tcp::OwnedWriteHalf,
         frozen: Arc<std::sync::atomic::AtomicBool>,
+        delay: Duration,
     ) {
         let mut buf = vec![0; 64 * 1024];
+        let mut segment = 0u32;
         while let Ok(n) = r.read(&mut buf).await {
             if n == 0 {
                 break;
@@ -667,6 +678,11 @@ impl Proxy {
             if frozen.load(std::sync::atomic::Ordering::Relaxed) {
                 // Sockets stay open, data is swallowed.
                 std::future::pending::<()>().await;
+            }
+            if !delay.is_zero() {
+                // Deterministic jitter: 0..=100% of `delay`, varying per segment.
+                segment = segment.wrapping_add(1);
+                tokio::time::sleep(delay * (segment * 7 % 11) / 10).await;
             }
             if w.write_all(&buf[..n]).await.is_err() {
                 break;

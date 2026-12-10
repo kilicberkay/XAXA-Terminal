@@ -10,3 +10,6 @@ vite.config.ts.timestamp-*
 # Claude Code local files
 .claude/worktrees/
 .claude/settings.local.json
+
+# Local protocol lab state (keys, serial port pair)
+/src-tauri/tests/docker/.lab/

@@ -1611,10 +1611,17 @@ fn same_mtime(local_secs: Option<u32>, remote_secs: Option<u32>) -> bool {
     }
 }
 
-/// The `<prefix><name><suffix>` path in the target's folder.
+/// The `<prefix><name><suffix>` path in the target's folder. The name is shortened so the file name stays within
+/// 255 bytes (NAME_MAX): a long target name would otherwise make the temp file fail with "name too long".
 fn sibling(target: &str, prefix: &str, suffix: &str) -> String {
     let (dir, name) = target.rsplit_once('/').unwrap_or(("", target));
-    let file = format!("{prefix}{name}{suffix}");
+    let mut end = name
+        .len()
+        .min(255usize.saturating_sub(prefix.len() + suffix.len()));
+    while !name.is_char_boundary(end) {
+        end -= 1;
+    }
+    let file = format!("{prefix}{}{suffix}", &name[..end]);
     if target.contains('/') {
         join(if dir.is_empty() { "/" } else { dir }, &file)
     } else {
@@ -3411,8 +3418,10 @@ async fn upload_file<S: AsyncRead + tokio::io::AsyncSeek + Unpin>(
     .await;
     match &result {
         Err(e) if e == CANCELLED || !part_valid => {
-            if kept.take().is_some() {
-                let _ = s.remove_file(part.as_str()).await;
+            // A part that cannot be removed (connection lost mid-write) stays recorded instead of being orphaned on
+            // the server: a resume compares its content before continuing it, and discarding the transfer deletes it.
+            if kept.is_some() && s.remove_file(part.as_str()).await.is_ok() {
+                *kept = None;
             }
         }
         Ok(()) => *kept = None,
@@ -4090,6 +4099,20 @@ mod tests {
         assert_eq!(tar_compress_flag("a.tbz2"), "j");
         assert_eq!(tar_compress_flag("a.tar.gz"), "z");
         assert_eq!(tar_compress_flag("a.tgz"), "z");
+    }
+
+    #[test]
+    fn sibling_names_stay_within_name_max() {
+        assert_eq!(
+            sibling("/d/a.txt", ".xaxa-", ".part"),
+            "/d/.xaxa-a.txt.part"
+        );
+        assert_eq!(sibling("a", ".", ".tmp"), ".a.tmp");
+        let long = format!("/d/{}", "ç".repeat(127));
+        let part = sibling(&long, ".xaxa-", &format!("{}.part", Uuid::new_v4()));
+        let file = part.strip_prefix("/d/").unwrap();
+        assert!(file.len() <= 255 && file.len() > 250, "{}", file.len());
+        assert!(file.starts_with(".xaxa-ç") && file.ends_with(".part"));
     }
 
     #[test]

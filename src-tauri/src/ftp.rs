@@ -992,7 +992,13 @@ fn keep_part(error: &str, part: &Part) -> bool {
         src_size,
         ..
     }) = part;
-    (error == PAUSED || ends_session(error)) && src_mtime.is_some() && src_size.is_some()
+    (error == PAUSED || interrupted(error)) && src_mtime.is_some() && src_size.is_some()
+}
+
+/// Cut off rather than refused: the session ended, or the data connection failed mid-file (425/426), like an SFTP
+/// connection loss. The part so far is worth resuming.
+fn interrupted(error: &str) -> bool {
+    ends_session(error) || error.starts_with("err.ftp.dataFailed")
 }
 
 /// The kept part matching `same`: this transfer's own or, when resuming, one an earlier transfer left. Returns its key.
@@ -1460,10 +1466,44 @@ fn is_posix_line(line: &str) -> bool {
         .is_some_and(|tok| parse_posix_mode_str(tok).is_some())
 }
 
+/// The name column of a POSIX LIST line (with ` -> target` for links): after mode, links, owner, group, size and the
+/// date (`Mon DD HH:MM|YYYY` or ISO `YYYY-MM-DD HH:MM`) comes exactly one space, so names may begin with spaces.
+fn posix_raw_name(line: &str) -> Option<&str> {
+    let mut rest = line;
+    let mut cols = 8;
+    let mut col = 0;
+    while col < cols {
+        rest = rest.trim_start();
+        let end = rest.find(char::is_whitespace)?;
+        let tok = &rest.as_bytes()[..end];
+        if col == 5 && tok.len() == 10 && tok[4] == b'-' && tok[7] == b'-' {
+            cols = 7;
+        }
+        rest = &rest[end..];
+        col += 1;
+    }
+    let mut chars = rest.chars();
+    chars.next();
+    Some(chars.as_str()).filter(|name| !name.is_empty())
+}
+
+/// The entry name from a POSIX name column: a link's ` -> target` is dropped.
+fn posix_name(kind: EntryKind, raw_name: &str) -> &str {
+    if kind == EntryKind::Symlink {
+        raw_name
+            .split_once(" -> ")
+            .map(|(n, _)| n)
+            .unwrap_or(raw_name)
+    } else {
+        raw_name
+    }
+}
+
 /// Parses POSIX or DOS LIST lines when the standard `suppaftp::list::File::from_str` fails.
 fn parse_list_fallback(dir: &str, line: &str) -> Option<FileEntry> {
-    let trimmed = line.trim();
-    if trimmed.is_empty() || trimmed.starts_with("total ") {
+    // Names may end with spaces: only the start of the line is trimmed.
+    let trimmed = line.trim_start();
+    if trimmed.trim_end().is_empty() || trimmed.starts_with("total ") {
         return None;
     }
 
@@ -1471,48 +1511,20 @@ fn parse_list_fallback(dir: &str, line: &str) -> Option<FileEntry> {
     if let Some(first_tok) = trimmed.split_whitespace().next()
         && let Some((kind, perms)) = parse_posix_mode_str(first_tok)
     {
-        // First 5 columns: mode, links, owner, group, size
-        let mut rest = trimmed;
-        let mut tokens = Vec::with_capacity(8);
-        for _ in 0..5 {
-            rest = rest.trim_start();
-            let end = rest.find(char::is_whitespace)?;
-            tokens.push(&rest[..end]);
-            rest = &rest[end..];
-        }
-        // Date column: ISO (`YYYY-MM-DD HH:MM`, 2 columns) or classic (`Mon DD HH:MM|YYYY`, 3 columns)
-        rest = rest.trim_start();
-        let date_end = rest.find(char::is_whitespace)?;
-        let date_tok = &rest[..date_end];
-        rest = &rest[date_end..];
-        let extra_date_cols = if date_tok.len() == 10
-            && date_tok.as_bytes()[4] == b'-'
-            && date_tok.as_bytes()[7] == b'-'
-        {
-            1
-        } else {
-            2
-        };
-        for _ in 0..extra_date_cols {
-            rest = rest.trim_start();
-            let end = rest.find(char::is_whitespace)?;
-            rest = &rest[end..];
-        }
-        let raw_name = rest.trim_start();
-        if raw_name.is_empty() {
-            return None;
-        }
-        let (name, target) = match raw_name.split_once(" -> ") {
-            Some((n, t)) if kind == EntryKind::Symlink => (n, Some(t.to_string())),
-            _ => (raw_name, None),
-        };
+        // Fifth column: size
+        let size = trimmed
+            .split_whitespace()
+            .nth(4)
+            .and_then(|s| s.parse::<u64>().ok())
+            .unwrap_or(0);
+        let raw_name = posix_raw_name(trimmed)?;
+        let name = posix_name(kind, raw_name);
+        let target = (kind == EntryKind::Symlink)
+            .then(|| raw_name.split_once(" -> ").map(|(_, t)| t.to_string()))
+            .flatten();
         if name == "." || name == ".." {
             return None;
         }
-        let size = tokens
-            .get(4)
-            .and_then(|s| s.parse::<u64>().ok())
-            .unwrap_or(0);
         return Some(FileEntry {
             name: name.to_string(),
             path: join_remote(dir, name),
@@ -1570,13 +1582,20 @@ fn parse_list_fallback(dir: &str, line: &str) -> Option<FileEntry> {
 }
 
 fn parse_list_line(dir: &str, line: &str) -> Option<FileEntry> {
-    let trimmed = line.trim();
-    if trimmed.is_empty() || trimmed.starts_with("total ") {
+    // Names may end with spaces: only the start of the line is trimmed.
+    let trimmed = line.trim_start();
+    if trimmed.trim_end().is_empty() || trimmed.starts_with("total ") {
         return None;
     }
 
     if let Ok(f) = FtpListFile::from_str(trimmed) {
-        let name = f.name().to_string();
+        let posix = is_posix_line(trimmed);
+        // suppaftp drops the leading spaces of a name.
+        let name = match posix_raw_name(trimmed).filter(|_| posix) {
+            Some(raw) if f.is_symlink() => posix_name(EntryKind::Symlink, raw).to_string(),
+            Some(raw) => raw.to_string(),
+            None => f.name().to_string(),
+        };
         if name.is_empty() || name == "." || name == ".." {
             return None;
         }
@@ -1589,7 +1608,7 @@ fn parse_list_line(dir: &str, line: &str) -> Option<FileEntry> {
         } else {
             EntryKind::Other
         };
-        let perms = if is_posix_line(trimmed) {
+        let perms = if posix {
             Some(posix_perms_from_file(&f))
         } else {
             None
@@ -2208,6 +2227,8 @@ async fn download_from<T: TokioTlsStream + Send>(
             prog.add(n as u64, current);
         }
         ftp_step(closed, async { file.flush().await.map_err(io_err) }).await?;
+        // On disk before the rename makes it the real file: a crash must not leave a renamed, empty file.
+        ftp_step(closed, async { file.sync_all().await.map_err(io_err) }).await?;
         Ok::<_, String>(written)
     }
     .await;
@@ -2235,7 +2256,7 @@ async fn download_from<T: TokioTlsStream + Send>(
     match &result {
         Ok(()) => *resume.partial.lock().unwrap() = None,
         // Refused or failed (not cut off or stopped): the part is of no use.
-        Err(e) if !ends_session(e) => {
+        Err(e) if !interrupted(e) => {
             if resume.partial.lock().unwrap().take().is_some() {
                 let _ = tokio::fs::remove_file(&part_path).await;
             }
@@ -2510,8 +2531,8 @@ async fn join_all(futures: Vec<impl Future<Output = ()>>) {
     .await;
 }
 
-/// Downloads a file or folder (recursively). Symlinks, special files and names unsafe for a local path
-/// inside the folder are skipped; `policy` is applied to existing files.
+/// Downloads a file or folder (recursively). Symlinks and special files inside the folder are skipped; names unsafe
+/// for a local path are skipped and reported; `policy` is applied to existing files.
 #[allow(clippy::too_many_arguments)]
 async fn download<T: TokioTlsStream + Send>(
     stream: &mut ImplAsyncFtpStream<T>,
@@ -2579,8 +2600,8 @@ async fn download<T: TokioTlsStream + Send>(
             if touched > MAX_RECURSIVE_ENTRIES {
                 return Err(too_many());
             }
-            // The name from the server is appended to a local path: it must be a single, safe path component.
-            // On case-insensitive file systems a second name must not overwrite the first. Either is reported.
+            // The name from the server is appended to a local path: it must be a single, safe path component. On
+            // case-insensitive file systems a second name must not overwrite the first. Either is reported (like SFTP).
             if !crate::sftp::safe_name(&e.name)
                 || validate_ftp_arg(&e.name, "").is_err()
                 || (cfg!(any(target_os = "windows", target_os = "macos"))
@@ -3649,7 +3670,7 @@ mod tests {
             assert_eq!(file_refused(&e), matches!(code, 450 | 550 | 553), "{e}");
             assert_eq!(ends_session(&e), closing, "{e}");
             assert_eq!(server_closed(&e), closing, "{e}");
-            assert_eq!(keep_part(&e, &known), closing, "{e}");
+            assert_eq!(keep_part(&e, &known), closing || matches!(code, 425 | 426), "{e}");
         }
         // The old keys answer as before.
         let old = crate::err!("err.ftp.error", error = "550");
@@ -4125,6 +4146,48 @@ mod tests {
         assert!(parse_mlsd_line("/", "type=cdir;modify=20240102030405; /pub").is_none());
         assert!(parse_mlsd_line("/", "type=pdir; ..").is_none());
         assert!(parse_mlsd_line("/", "no facts").is_none());
+    }
+
+    #[test]
+    fn list_names_keep_leading_and_trailing_spaces() {
+        let lines = [
+            "-rw-r--r--    1 1000     1000            5 Dec 10 12:00  lead",
+            "-rw-r--r--    1 1000     1000            5 Feb 02  2024 trail ",
+            "-rw-r--r--    1 1000     1000            5 Feb 02  2024   both  ",
+            "lrwxrwxrwx    1 1000     1000            1 Feb 02  2024  a b  -> x",
+            "-rw-r--r-- 1 1000 1000 9 2024-01-01 00:00  iso ",
+            "12-09-26  10:15PM       <DIR>          dos dir ",
+            "12-09-26  10:15PM                  7 dos file",
+        ];
+        let got: Vec<_> = lines
+            .iter()
+            .map(|l| parse_list_line("/d", l).unwrap())
+            .map(|e| (e.name, e.path, e.kind))
+            .collect();
+        let want = [
+            (" lead", EntryKind::File),
+            ("trail ", EntryKind::File),
+            ("  both  ", EntryKind::File),
+            (" a b ", EntryKind::Symlink),
+            (" iso ", EntryKind::File),
+            ("dos dir ", EntryKind::Dir),
+            ("dos file", EntryKind::File),
+        ];
+        for ((name, path, kind), (want_name, want_kind)) in got.into_iter().zip(want) {
+            assert_eq!((name.as_str(), kind), (want_name, want_kind));
+            assert_eq!(path, format!("/d/{want_name}"));
+        }
+        // A year means midnight UTC of that day; a time means this year (or last, if it would be in the future).
+        let year = parse_list_line("/d", lines[1]).unwrap().mtime;
+        assert_eq!(year, Some(1_706_832_000));
+        assert!(parse_list_line("/d", lines[0]).unwrap().mtime.is_some());
+        // Sizes past 4 GiB stay exact.
+        let big = "-rw-r--r-- 1 u g 5000000000 Feb 02  2024 big.iso";
+        assert_eq!(parse_list_line("/d", big).unwrap().size, 5_000_000_000);
+        let big = "12-09-26  10:15PM           5000000000 big.iso";
+        assert_eq!(parse_list_line("/d", big).unwrap().size, 5_000_000_000);
+        let big = "type=file;size=5000000000; big.iso";
+        assert_eq!(parse_mlsd_line("/d", big).unwrap().size, 5_000_000_000);
     }
 
     #[test]

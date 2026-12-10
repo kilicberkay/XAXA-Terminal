@@ -421,8 +421,19 @@
   function confirmPaste(oneLine = false): void {
     const text = pendingPaste;
     pendingPaste = null;
-    if (text) term?.paste(oneLine ? text.replace(/(\r?\n)+$/, "").replace(/\r?\n/g, " ") : text);
+    if (text) pasteText(oneLine ? text.replace(/(\r?\n)+$/, "").replace(/\r?\n/g, " ") : text);
     term?.focus();
+  }
+
+  // xterm does not filter pasted text: a pasted "\x1b[201~" would end bracketed paste early and the rest would run
+  // as typed commands. Removing a marker can join its neighbours into a new one, so repeat until none is left.
+  function pasteText(text: string): void {
+    let prev;
+    do {
+      prev = text;
+      text = text.replace(/\x1b\[20[01]~/g, "");
+    } while (text !== prev);
+    term?.paste(text);
   }
 
   function cancelPaste(): void {
@@ -444,9 +455,12 @@
 
   // Shift+Insert, middle click and menu paste reach xterm's textarea as a native paste event
   function onNativePaste(e: ClipboardEvent): void {
-    if (!holdMultiline(e.clipboardData?.getData("text/plain") ?? "")) return;
+    const text = e.clipboardData?.getData("text/plain") ?? "";
+    const held = holdMultiline(text);
+    if (!held && !text.includes("\x1b")) return;
     e.preventDefault();
     e.stopPropagation();
+    if (!held) pasteText(text);
   }
 
   async function paste(): Promise<void> {
@@ -457,7 +471,7 @@
         return;
       }
       if (holdMultiline(text)) return;
-      term?.paste(text);
+      pasteText(text);
       term?.focus();
     } catch (e) {
       toast(t("terminal.pasteFailed", { error: errorText(e) }), "error");
@@ -548,7 +562,15 @@
       await document.fonts.ready;
       if (disposed) return;
 
+      // Links open with Ctrl/Cmd+click: a plain click is left for selection and mouse-aware programs.
+      // OSC 8 hyperlinks come from remote output: without this handler xterm would open any scheme (javascript:, file:).
+      const openLink = (ev: MouseEvent, uri: string) => {
+        if (!ev.ctrlKey && !ev.metaKey) return;
+        ev.preventDefault();
+        api.openExternalUrl(uri).catch((e) => toast(errorText(e), "error"));
+      };
       const tTerm = new Terminal({
+        linkHandler: { activate: openLink },
         fontFamily: font,
         fontSize: termFontSize(),
         lineHeight: settings.lineHeight,
@@ -572,14 +594,7 @@
       t.loadAddon(fit);
       search = new SearchAddon();
       t.loadAddon(search);
-      // Links open with Ctrl/Cmd+click: a plain click is left for selection and mouse-aware programs
-      t.loadAddon(
-        new WebLinksAddon((ev, uri) => {
-          if (!ev.ctrlKey && !ev.metaKey) return;
-          ev.preventDefault();
-          api.openExternalUrl(uri).catch((e) => toast(errorText(e), "error"));
-        }),
-      );
+      t.loadAddon(new WebLinksAddon(openLink));
       search.onDidChangeResults(({ resultIndex, resultCount }) => {
         results = { index: resultIndex, count: resultCount };
       });
