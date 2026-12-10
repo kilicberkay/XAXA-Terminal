@@ -437,9 +437,7 @@ fn delete(d: &mut vault::Payload, id: &str) -> CmdResult<()> {
     };
     let profile = d.profiles.remove(i);
     let now = vault::now_ms();
-    d.trash.retain(|t| {
-        t.profile.id != id && now.saturating_sub(t.deleted_at) <= vault::TRASH_MAX_AGE_MS
-    });
+    d.trash.retain(|t| t.profile.id != id);
     d.trash.push(vault::TrashedProfile {
         profile,
         secret: d.secrets.remove(id),
@@ -447,12 +445,12 @@ fn delete(d: &mut vault::Payload, id: &str) -> CmdResult<()> {
         proxy_secret: d.proxy_secrets.remove(id),
         deleted_at: now,
     });
-    let over = d.trash.len().saturating_sub(vault::TRASH_MAX);
-    d.trash.drain(..over);
+    d.purge_trash(now);
     Ok(())
 }
 
-/// Puts a deleted profile back with its secrets; a jump host deleted since then is cleared.
+/// Puts a deleted profile back with its secrets, and its jump host if that is in the trash too; a jump host that is
+/// gone for good is cleared.
 fn restore(d: &mut vault::Payload, id: &str) -> CmdResult<Profile> {
     if d.profiles.iter().any(|p| p.id == id) {
         return Err("err.profile.exists".into());
@@ -464,6 +462,14 @@ fn restore(d: &mut vault::Payload, id: &str) -> CmdResult<Profile> {
         .ok_or("err.profile.notFound")?;
     let t = d.trash.remove(i);
     let mut profile = t.profile.clone();
+    // A jump host deleted after this profile comes back with it. Each step takes an entry out of the trash, so a
+    // chain ends; if it cannot come back, the link is cleared below.
+    if let Some(j) = profile.jump_profile_id.clone()
+        && !d.profiles.iter().any(|p| p.id == j)
+        && d.trash.iter().any(|t| t.profile.id == j)
+    {
+        let _ = restore(d, &j);
+    }
     if profile
         .jump_profile_id
         .as_ref()
@@ -602,6 +608,12 @@ pub fn profile_delete(id: String) -> CmdResult<()> {
 #[tauri::command(async)]
 pub fn profile_restore(id: String) -> CmdResult<Profile> {
     vault::update(|d| restore(d, &id))
+}
+
+/// Ids of the deleted profiles that can still be restored (no secrets, no profile data).
+#[tauri::command(async)]
+pub fn profile_trash_ids() -> CmdResult<Vec<String>> {
+    vault::read(|d| Ok(d.trash.iter().map(|t| t.profile.id.clone()).collect()))
 }
 
 /// Permanently drops deleted profiles and their secrets.
@@ -1046,18 +1058,26 @@ mod tests {
             "err.profile.notFound"
         );
 
-        // The jump host is gone by the time the profile comes back: the link is cleared.
+        // The jump host was deleted after the profile: restoring the profile brings it back and keeps the link.
         delete(&mut d, &jump.id).unwrap();
         let back = restore(&mut d, &p.id).unwrap();
         assert!(back.has_secret && back.has_totp && back.has_proxy_secret);
-        assert_eq!(back.profile.jump_profile_id, None);
+        assert_eq!(back.profile.jump_profile_id, Some(jump.id.clone()));
+        assert!(d.profiles.iter().any(|x| x.id == jump.id));
         assert_eq!(d.secrets[&p.id].0, "pw");
         assert_eq!(d.totp[&p.id].0, "JBSWY3DPEHPK3PXP");
         assert_eq!(d.proxy_secrets[&p.id].0, "proxy-pw");
-        assert_eq!(d.trash.len(), 1, "only the jump host is left in the trash");
+        assert!(d.trash.is_empty());
+
+        // The jump host is gone for good (purged from the trash): the link is cleared.
+        delete(&mut d, &p.id).unwrap();
+        delete(&mut d, &jump.id).unwrap();
+        d.trash.retain(|t| t.profile.id != jump.id);
+        let back = restore(&mut d, &p.id).unwrap();
+        assert_eq!(back.profile.jump_profile_id, None);
 
         // Restoring an id that exists again fails and keeps the trash entry.
-        restore(&mut d, &jump.id).unwrap();
+        save(&mut d, jump.clone()).unwrap();
         delete(&mut d, &jump.id).unwrap();
         save(&mut d, jump.clone()).unwrap();
         assert_eq!(

@@ -1,11 +1,10 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "tab-window",
-  "description": "Windows holding tabs moved out of the main window: the app's own commands, local file picker and confirmation dialogs, notifications and closing itself; no updater, restart or autostart",
+  "description": "Windows holding tabs moved out of the main window: the app's own commands, local file picker and confirmation dialogs, notifications; it closes itself with the tab_window_close command (no window-destroy permission); no updater, restart or autostart",
   "windows": ["tab-*"],
   "permissions": [
     "core:default",
-    "core:window:allow-destroy",
     "dialog:allow-open",
     "dialog:allow-save",
     "dialog:allow-message",

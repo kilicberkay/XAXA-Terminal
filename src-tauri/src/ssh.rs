@@ -256,6 +256,11 @@ impl SshState {
             .ok_or_else(|| "err.ssh.notFound".to_string())
     }
 
+    /// Forgets the "Connect once" trust: it belongs to the unlocked vault's session, not to whoever unlocks next.
+    pub(crate) fn forget_session_keys(&self) {
+        self.session_keys.lock().unwrap().clear();
+    }
+
     /// Called on app exit (outside tokio, main thread): servers are notified of a clean disconnect;
     /// if the network hangs, exit is delayed by at most 1 s.
     pub fn drop_all(app: &AppHandle) {
@@ -3275,6 +3280,18 @@ mod tests {
             HostStatus::Changed(fingerprint(&k1))
         );
         assert_eq!(host_status("", "", "h", 22, &k1), HostStatus::Unknown);
+    }
+
+    #[test]
+    fn forgetting_session_keys_ends_connect_once_trust() {
+        let st = SshState::default();
+        *st.session_keys.lock().unwrap() = add_known_host("", "h", 22, &key(K1), false).unwrap();
+        st.forget_session_keys();
+        let session = st.session_keys.lock().unwrap().clone();
+        assert_eq!(
+            session_host_status("", "", &session, "h", 22, &key(K1)),
+            HostStatus::Unknown
+        );
     }
 
     #[test]

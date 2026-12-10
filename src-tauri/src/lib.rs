@@ -94,6 +94,33 @@ async fn tab_window_open(app: AppHandle, protected: bool) -> types::CmdResult<St
     Ok(label)
 }
 
+/// Closes a tab window. Tab windows get no window-destroy permission: one closes only itself (`label` None or its
+/// own); the main window may close a tab window by label (one whose page never loaded cannot close itself).
+#[tauri::command]
+fn tab_window_close(window: tauri::WebviewWindow, label: Option<String>) -> types::CmdResult<()> {
+    let target = tab_close_target(window.label(), label.as_deref()).ok_or("err.window.notTab")?;
+    match window.app_handle().get_webview_window(target) {
+        Some(w) => w.destroy().map_err(|e| e.to_string()),
+        None => Ok(()),
+    }
+}
+
+fn is_tab_window(label: &str) -> bool {
+    label
+        .strip_prefix(TAB_WINDOW_PREFIX)
+        .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// The window `tab_window_close` may destroy for `caller`, if any (see there).
+fn tab_close_target<'a>(caller: &'a str, label: Option<&'a str>) -> Option<&'a str> {
+    match label {
+        None if is_tab_window(caller) => Some(caller),
+        Some(l) if l == caller && is_tab_window(l) => Some(l),
+        Some(l) if caller == "main" && is_tab_window(l) => Some(l),
+        _ => None,
+    }
+}
+
 /// Shows the main window (it may be hidden in the tray) before the frontend asks to confirm quitting.
 #[tauri::command]
 fn app_show(app: AppHandle) {
@@ -417,6 +444,7 @@ const ALLOWED_WHILE_LOCKED: &[&str] = &[
     "set_quit_confirm",
     "app_quit",
     "app_show",
+    "tab_window_close",
     "updates_managed_externally",
     "local_shells",
     "term_resize",
@@ -534,6 +562,14 @@ pub fn run() {
             {
                 startup_trace::log(format_args!("main focused={focused}"));
             }
+            // Told even when the tab window's page crashed and could not say goodbye itself.
+            if let WindowEvent::Destroyed = event
+                && is_tab_window(window.label())
+            {
+                let _ = window
+                    .app_handle()
+                    .emit_to("main", "tab-window-destroyed", window.label());
+            }
             if let WindowEvent::CloseRequested { api, .. } = event
                 && window.label() == "main"
                 && ((window.state::<CloseToTray>().0.load(Ordering::Relaxed)
@@ -582,6 +618,7 @@ pub fn run() {
             app_quit,
             app_show,
             tab_window_open,
+            tab_window_close,
             term::term_write,
             term::term_write_raw,
             term::term_ack,
@@ -615,6 +652,7 @@ pub fn run() {
             profiles::profile_delete,
             profiles::profile_restore,
             profiles::trash_empty,
+            profiles::profile_trash_ids,
             vault::history_get,
             vault::history_append,
             vault::history_clear,
@@ -733,6 +771,30 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tab_windows_close_only_themselves_and_main_closes_tab_windows() {
+        for tab in ["tab-1", "tab-12"] {
+            assert!(is_tab_window(tab), "{tab}");
+        }
+        for other in ["main", "tab-", "tab-x", "tabs-1", "main-tab-1", ""] {
+            assert!(!is_tab_window(other), "{other}");
+        }
+        assert_eq!(tab_close_target("tab-1", None), Some("tab-1"));
+        assert_eq!(tab_close_target("tab-1", Some("tab-1")), Some("tab-1"));
+        assert_eq!(tab_close_target("main", Some("tab-2")), Some("tab-2"));
+        for (caller, label) in [
+            ("tab-1", Some("tab-2")),
+            ("tab-1", Some("main")),
+            ("main", None),
+            ("main", Some("main")),
+            ("main", Some("tab-x")),
+            ("other", Some("tab-1")),
+            ("other", None),
+        ] {
+            assert_eq!(tab_close_target(caller, label), None, "{caller} {label:?}");
+        }
+    }
 
     #[test]
     fn tab_window_labels_reuse_the_lowest_free_number() {
