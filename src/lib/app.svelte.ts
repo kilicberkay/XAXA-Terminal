@@ -470,6 +470,9 @@ function touchRecent(id: string): void {
   writeStore(RECENT_KEY, JSON.stringify(app.recent));
 }
 
+/** Deferred work that must finish before the app quits (e.g. deletes still waiting for Undo) */
+export const beforeQuit = new Set<() => Promise<unknown>>();
+
 export function forgetRecent(id: string): void {
   app.recent = app.recent.filter((x) => x !== id);
   writeStore(RECENT_KEY, JSON.stringify(app.recent));
@@ -789,6 +792,7 @@ export async function requestQuit(): Promise<void> {
   try {
     // The window may be hidden in the tray: shown only when there is something to ask
     if (!(await confirmLive(hasLiveTabs(app.tabs), pendingWork(null), api.appShow))) return;
+    await Promise.all([...beforeQuit].map((f) => f()));
     flushSession(); // the debounced save may not have run yet
     await api.appQuit();
   } catch (e) {
@@ -1353,7 +1357,7 @@ function startSavedTunnels(tab: Tab, connId: string): void {
 }
 
 export async function toggleFavorite(p: Profile): Promise<void> {
-  const { hasSecret: _, hasTotp: __, ...rest } = p;
+  const { hasSecret: _, hasTotp: __, hasProxySecret: ___, ...rest } = p;
   try {
     await api.profileSave({ ...rest, favorite: !p.favorite });
     await loadProfiles();

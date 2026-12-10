@@ -13,8 +13,6 @@
   "snippets.command": "Команда",
   "snippets.multilineHelp": "Многострочные команды отправляются построчно.",
   "snippets.executeOnEnter": "Выполнять по Enter",
-  "snippets.deleteTitle": "Удаление команды",
-  "snippets.deleteConfirm": "Команда «{name}» будет удалена.",
   "snippets.search": "Фильтр сниппетов",
   "snippets.searchPlaceholder": "Фильтр сниппетов…",
   "snippets.noMatch": "Подходящих сниппетов нет.",
@@ -22,5 +20,7 @@
   "snippets.broadcastRun": "Выполнить",
   "snippets.varsHelp": "В этом сниппете есть переменные. Значения вводятся в терминал как есть.",
   "snippets.varsRun": "Отправить",
-  "snippets.varsTitle": "Введите значения"
+  "snippets.varsTitle": "Введите значения",
+  "snippets.deleted": "Команда «{name}» удалена",
+  "snippets.undo": "Отменить"
 }

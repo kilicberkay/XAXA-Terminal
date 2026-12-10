@@ -13,8 +13,6 @@
   "snippets.command": "命令",
   "snippets.multilineHelp": "多行命令将逐行发送。",
   "snippets.executeOnEnter": "按 Enter 运行",
-  "snippets.deleteTitle": "删除片段",
-  "snippets.deleteConfirm": "将删除片段“{name}”。",
   "snippets.search": "筛选命令片段",
   "snippets.searchPlaceholder": "筛选命令片段…",
   "snippets.noMatch": "没有匹配的命令片段。",
@@ -22,5 +20,7 @@
   "snippets.broadcastRun": "运行",
   "snippets.varsHelp": "此代码片段包含变量。输入的值将原样键入终端。",
   "snippets.varsRun": "发送",
-  "snippets.varsTitle": "填写值"
+  "snippets.varsTitle": "填写值",
+  "snippets.deleted": "已删除代码片段“{name}”",
+  "snippets.undo": "撤销"
 }

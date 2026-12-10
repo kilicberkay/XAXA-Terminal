@@ -13,8 +13,6 @@
   "snippets.command": "Comando",
   "snippets.multilineHelp": "Los comandos de varias líneas se envían línea por línea.",
   "snippets.executeOnEnter": "Ejecutar con Intro",
-  "snippets.deleteTitle": "Eliminar fragmento",
-  "snippets.deleteConfirm": "Se eliminará el fragmento “{name}”.",
   "snippets.search": "Filtrar fragmentos",
   "snippets.searchPlaceholder": "Filtrar fragmentos…",
   "snippets.noMatch": "No hay fragmentos coincidentes.",
@@ -22,5 +20,7 @@
   "snippets.broadcastRun": "Ejecutar",
   "snippets.varsHelp": "Este fragmento tiene variables. Los valores se escriben en el terminal tal como se introducen.",
   "snippets.varsRun": "Enviar",
-  "snippets.varsTitle": "Introduce los valores"
+  "snippets.varsTitle": "Introduce los valores",
+  "snippets.deleted": "Fragmento “{name}” eliminado",
+  "snippets.undo": "Deshacer"
 }

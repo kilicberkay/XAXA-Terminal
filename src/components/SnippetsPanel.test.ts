@@ -232,45 +232,88 @@ describe("SnippetsPanel", () => {
     expect(openDialogs()).toEqual([]);
   });
 
-  it("delete asks for confirmation; once confirmed, saves the list without it", async () => {
-    const { m } = setup();
-    await fireEvent.click(screen.getByRole("button", { name: "Delete: Disk" }));
-    expect(openDialogs()).toEqual(["Delete snippet"]);
-    expect(within(dialog("Delete snippet")).getByText("The snippet “Disk” will be deleted.")).toBeTruthy();
-    expect(m.called("snippets_set")).toBe(false);
+  describe("delete with Undo", () => {
+    beforeEach(() => vi.useFakeTimers());
+    afterEach(() => vi.useRealTimers());
+    const undoToast = () => toasts.find((t) => t.action?.label === "Undo");
 
-    await fireEvent.click(within(dialog("Delete snippet")).getByRole("button", { name: "Delete" }));
-    await flush();
-    expect(m.argsOf("snippets_set")).toEqual([{ snippets: [s2] }]);
-    expect(app.snippets).toEqual([s2]);
-    expect(openDialogs()).toEqual([]);
-    expect(screen.queryByRole("button", { name: "Run snippet Disk" })).toBeNull();
-  });
-
-  it("saves nothing when the delete is cancelled", async () => {
-    const { m } = setup();
-    await fireEvent.click(screen.getByRole("button", { name: "Delete: Disk" }));
-    await fireEvent.click(within(dialog("Delete snippet")).getByRole("button", { name: "Cancel" }));
-    expect(openDialogs()).toEqual([]);
-    expect(m.called("snippets_set")).toBe(false);
-    expect(app.snippets).toEqual([s1, s2]);
-  });
-
-  it("reports a delete error and keeps the confirmation dialog open", async () => {
-    setup({
-      snippets_set: () => {
-        throw "disk full";
-      },
+    it("hides the snippet at once and saves the list without it when the Undo toast expires", async () => {
+      const { m } = setup();
+      await fireEvent.click(screen.getByRole("button", { name: "Delete: Disk" }));
+      expect(screen.queryByRole("button", { name: "Run snippet Disk" })).toBeNull();
+      expect(openDialogs()).toEqual([]);
+      expect(undoToast()?.message).toBe("Snippet “Disk” deleted");
+      expect(m.called("snippets_set")).toBe(false);
+      await vi.advanceTimersByTimeAsync(6000);
+      expect(m.argsOf("snippets_set")).toEqual([{ snippets: [s2] }]);
+      expect(app.snippets).toEqual([s2]);
+      expect(undoToast()).toBeUndefined();
     });
-    await fireEvent.click(screen.getByRole("button", { name: "Delete: Disk" }));
-    await fireEvent.click(within(dialog("Delete snippet")).getByRole("button", { name: "Delete" }));
-    await flush();
-    expect(toasts.map((t) => t.message)).toEqual(["Couldn't save snippets: disk full"]);
-    expect(openDialogs()).toEqual(["Delete snippet"]);
-    expect(app.snippets).toEqual([s1, s2]);
+
+    it("Undo brings the snippet back and saves nothing", async () => {
+      const { m } = setup();
+      await fireEvent.click(screen.getByRole("button", { name: "Delete: Disk" }));
+      undoToast()!.action!.run();
+      await vi.advanceTimersByTimeAsync(6000);
+      expect(screen.getByRole("button", { name: "Run snippet Disk" })).toBeTruthy();
+      expect(m.called("snippets_set")).toBe(false);
+      expect(app.snippets).toEqual([s1, s2]);
+    });
+
+    it("a second delete commits the first one at once", async () => {
+      const { m } = setup();
+      await fireEvent.click(screen.getByRole("button", { name: "Delete: Disk" }));
+      await fireEvent.click(screen.getByRole("button", { name: "Delete: Update" }));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(m.argsOf("snippets_set")).toEqual([{ snippets: [s2] }]);
+      await vi.advanceTimersByTimeAsync(6000);
+      expect(m.argsOf("snippets_set")).toEqual([{ snippets: [s2] }, { snippets: [] }]);
+    });
+
+    it("unmounting (section collapsed) commits a pending delete", async () => {
+      const { m, unmount } = setup();
+      await fireEvent.click(screen.getByRole("button", { name: "Delete: Disk" }));
+      unmount();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(m.argsOf("snippets_set")).toEqual([{ snippets: [s2] }]);
+    });
+
+    it("editing another snippet while a delete waits keeps the deleted one undoable", async () => {
+      const { m } = setup();
+      await fireEvent.click(screen.getByRole("button", { name: "Delete: Disk" }));
+      await fireEvent.click(screen.getByRole("button", { name: "Edit: Update" }));
+      await type("Name", "Upgrade");
+      await fireEvent.click(saveBtn());
+      await vi.advanceTimersByTimeAsync(0);
+      expect((m.argsOf("snippets_set")[0].snippets as Snippet[]).map((s) => s.id)).toEqual(["s1", "s2"]);
+      undoToast()!.action!.run();
+      await tick();
+      expect(screen.getByRole("button", { name: "Run snippet Disk" })).toBeTruthy();
+    });
+
+    it("a failed save reports the error and shows the snippet again", async () => {
+      setup({
+        snippets_set: () => {
+          throw "disk full";
+        },
+      });
+      await fireEvent.click(screen.getByRole("button", { name: "Delete: Disk" }));
+      await vi.advanceTimersByTimeAsync(6000);
+      expect(toasts.map((t) => t.message)).toEqual(["Couldn't save snippets: disk full"]);
+      expect(app.snippets).toEqual([s1, s2]);
+      expect(screen.getByRole("button", { name: "Run snippet Disk" })).toBeTruthy();
+    });
+
+    it("a vault lock before the timeout saves nothing (the emptied list must not be written)", async () => {
+      const { m } = setup();
+      await fireEvent.click(screen.getByRole("button", { name: "Delete: Disk" }));
+      app.snippets = [];
+      await vi.advanceTimersByTimeAsync(6000);
+      expect(m.called("snippets_set")).toBe(false);
+    });
   });
 
-  it("accessibility: controls have names in the list, form and delete confirmation", async () => {
+  it("accessibility: controls have names in the list and form", async () => {
     setup();
     expectAccessibleNames(document.body);
     await fireEvent.click(screen.getByRole("button", { name: "New snippet" }));

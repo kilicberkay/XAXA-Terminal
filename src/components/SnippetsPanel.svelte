@@ -1,15 +1,18 @@
 <script lang="ts">
-  import { app, saveSnippets } from "../lib/app.svelte";
+  import { app, beforeQuit, saveSnippets } from "../lib/app.svelte";
   import { NAME_MAX, snippetError, type Snippet } from "../lib/snippets";
   import { fold } from "../lib/fold";
   import { t } from "../lib/i18n.svelte";
+  import { dismiss, toast, toasts } from "../lib/toast.svelte";
   import Icon from "./Icon.svelte";
   import Modal from "./Modal.svelte";
 
   let { onRun }: { onRun: (command: string, execute: boolean, name: string) => unknown } = $props();
 
   const uid = $props.id();
-  const snippets = $derived(app.snippets);
+  /** Deleted snippets stay hidden until the Undo toast expires */
+  let hiddenIds = $state<string[]>([]);
+  const snippets = $derived(app.snippets.filter((s) => !hiddenIds.includes(s.id)));
   let filter = $state("");
   const filtered = $derived.by(() => {
     const q = fold(filter.trim());
@@ -30,8 +33,6 @@
   const nameBad = $derived(tried && (!form.name.trim() || form.name.trim().length > NAME_MAX));
   const cmdBad = $derived(tried && !nameBad && !form.command.trim());
 
-  let deleting = $state<Snippet | null>(null);
-  let deleteOpen = $state(false);
 
   async function persist(next: Snippet[]): Promise<boolean> {
     busy = true;
@@ -68,7 +69,8 @@
     tried = true;
     if (busy || snippetError(form.name, form.command)) return;
     const s: Snippet = { ...form, id: form.id || crypto.randomUUID(), name: form.name.trim() };
-    const next = form.id ? snippets.map((x) => (x.id === s.id ? s : x)) : [...snippets, s];
+    // From the full list: a snippet waiting for Undo must not be dropped by this save
+    const next = form.id ? app.snippets.map((x) => (x.id === s.id ? s : x)) : [...app.snippets, s];
     if (await persist(next)) formOpen = false;
   }
 
@@ -87,26 +89,66 @@
     onRun(s.command, s.execute, s.name);
   }
 
-  function askDelete(s: Snippet) {
-    deleting = s;
-    deleteOpen = true;
+  // ---- Delete with Undo: hidden at once, saved when the Undo toast expires ----
+  const UNDO_MS = 6000;
+  interface PendingDelete {
+    id: string;
+    timer: ReturnType<typeof setTimeout>;
+    undo: () => void;
+  }
+  let pendingDelete: PendingDelete | null = null;
+
+  function deleteSnippet(s: Snippet) {
+    // shortcut: one pending delete at a time; a new delete commits the previous one at once
+    void flushDelete();
+    hiddenIds = [...hiddenIds, s.id];
+    const entry: PendingDelete = {
+      id: s.id,
+      timer: setTimeout(() => void commitDelete(entry), UNDO_MS),
+      undo: () => {
+        if (pendingDelete !== entry) return;
+        clearTimeout(entry.timer);
+        pendingDelete = null;
+        hiddenIds = hiddenIds.filter((id) => id !== s.id);
+      },
+    };
+    pendingDelete = entry;
+    toast(t("snippets.deleted", { name: s.name }), "info", UNDO_MS, { label: t("snippets.undo"), run: entry.undo });
   }
 
-  // A lock clears the vault's snippets from memory: the form and delete dialog drop their copies too
+  function flushDelete(): Promise<void> {
+    const entry = pendingDelete;
+    if (!entry) return Promise.resolve();
+    clearTimeout(entry.timer);
+    return commitDelete(entry);
+  }
+
+  /** On failure saveSnippets reports the error and the snippet shows again */
+  async function commitDelete(entry: PendingDelete): Promise<void> {
+    if (pendingDelete === entry) pendingDelete = null;
+    for (const x of toasts.filter((x) => x.action?.run === entry.undo)) dismiss(x.id);
+    // A lock empties the list meanwhile: saving that would wipe every snippet
+    if (app.snippets.some((x) => x.id === entry.id)) await saveSnippets(app.snippets.filter((x) => x.id !== entry.id));
+    hiddenIds = hiddenIds.filter((id) => id !== entry.id);
+  }
+
+  // The panel unmounts when its section collapses; quitting must not drop the delete either
+  $effect(() => {
+    beforeQuit.add(flushDelete);
+    return () => {
+      beforeQuit.delete(flushDelete);
+      void flushDelete();
+    };
+  });
+
+  // A lock clears the vault's snippets from memory: the form drops its copy too
   $effect(() => {
     if (app.vault !== "locked" && app.vault !== "setup") return;
     const empty = { id: "", name: "", command: "", execute: false };
     initial = JSON.stringify(empty);
     form = empty;
     formOpen = false;
-    deleteOpen = false;
-    deleting = null;
   });
-
-  async function doDelete() {
-    const s = deleting;
-    if (s && !busy && (await persist(snippets.filter((x) => x.id !== s.id)))) deleteOpen = false;
-  }
 </script>
 
 <div class="text-sm">
@@ -154,7 +196,7 @@
                 <button type="button" class="btn-icon size-6" aria-label={t("snippets.editFor", { name: s.name })} title={t("snippets.edit")} onclick={() => edit(s)}>
                   <Icon name="pencil" size={13} />
                 </button>
-                <button type="button" class="btn-icon size-6 hover:text-danger" aria-label={t("snippets.deleteFor", { name: s.name })} title={t("common.delete")} onclick={() => askDelete(s)}>
+                <button type="button" class="btn-icon size-6 hover:text-danger" aria-label={t("snippets.deleteFor", { name: s.name })} title={t("common.delete")} onclick={() => deleteSnippet(s)}>
                   <Icon name="trash" size={13} />
                 </button>
               </div>
@@ -264,17 +306,7 @@
     <p id="{uid}-err" class="field-error min-h-4" role="alert">{formError ? t(formError, { max: NAME_MAX }) : ""}</p>
   </form>
   {#snippet footer()}
-    <button type="button" class="btn" onclick={() => beforeClose() && (formOpen = false)}>{t("common.dismiss")}</button>
+    <button type="button" class="btn" onclick={() => beforeClose() && (formOpen = false)}>{t("common.cancel")}</button>
     <button type="submit" form="{uid}-form" class="btn btn-primary" disabled={busy}>{t("common.save")}</button>
-  {/snippet}
-</Modal>
-
-<Modal bind:open={deleteOpen} title={t("snippets.deleteTitle")}>
-  <p>{t("snippets.deleteConfirm", { name: deleting?.name ?? "" })}</p>
-  {#snippet footer()}
-    <button type="button" class="btn" onclick={() => (deleteOpen = false)}>{t("common.dismiss")}</button>
-    <button type="button" class="btn btn-danger" disabled={busy} onclick={doDelete}>
-      <Icon name="trash" size={14} /> {t("common.delete")}
-    </button>
   {/snippet}
 </Modal>

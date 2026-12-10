@@ -13,8 +13,6 @@
   "snippets.command": "Comando",
   "snippets.multilineHelp": "Comandos de várias linhas são enviados linha por linha.",
   "snippets.executeOnEnter": "Executar com Enter",
-  "snippets.deleteTitle": "Excluir comando",
-  "snippets.deleteConfirm": "O comando “{name}” será excluído.",
   "snippets.search": "Filtrar snippets",
   "snippets.searchPlaceholder": "Filtrar snippets…",
   "snippets.noMatch": "Nenhum snippet correspondente.",
@@ -22,5 +20,7 @@
   "snippets.broadcastRun": "Executar",
   "snippets.varsHelp": "Este snippet tem variáveis. Os valores são digitados no terminal como foram informados.",
   "snippets.varsRun": "Enviar",
-  "snippets.varsTitle": "Preencha os valores"
+  "snippets.varsTitle": "Preencha os valores",
+  "snippets.deleted": "Comando “{name}” excluído",
+  "snippets.undo": "Desfazer"
 }
