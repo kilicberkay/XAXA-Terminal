@@ -30,5 +30,9 @@
   "connect.tlsCertTitle": "不受信任的 TLS 证书",
   "connect.tlsCertBody": "无法验证 {host} 的 TLS 证书（自签名或无效）。仍要连接吗？",
   "connect.tlsCertAccept": "信任并连接",
-  "connect.fillTotp": "填入 TOTP 验证码"
+  "connect.fillTotp": "填入 TOTP 验证码",
+  "connect.connectOnce": "仅本次连接",
+  "connect.connectOnceHelp": "仅本次连接：在 XAXA Terminal 退出前信任此密钥，不会保存到 known_hosts。",
+  "connect.hostKeyHopJump": "此密钥属于跳板机 <b>{target}</b>，而不是目标服务器。",
+  "connect.hostKeyHopTarget": "此密钥属于通过跳板机访问的目标服务器 <b>{target}</b>。"
 }

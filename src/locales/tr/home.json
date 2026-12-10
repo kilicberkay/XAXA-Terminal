@@ -20,10 +20,10 @@
   "home.checklist": "Başlarken",
   "home.checklistHide": "Başlarken listesini gizle",
   "home.checklistDone": "tamamlandı",
-  "home.checklistHost": "Bir sunucu ekleyin ya da ~/.ssh/config dosyanızı içe aktarın",
-  "home.checklistPalette": "Komut paletini deneyin",
+  "home.checklistHost": "Bir sunucu ekle ya da ~/.ssh/config dosyanı içe aktar",
+  "home.checklistPalette": "Komut paletini dene",
   "home.checklistPaletteOpen": "Aç",
-  "home.checklistTheme": "Bir tema ve vurgu rengi seçin",
+  "home.checklistTheme": "Bir tema ve vurgu rengi seç",
   "home.checklistThemeOpen": "Görünüm ayarları",
   "home.clearRecent": "Temizle",
   "home.clearRecentLabel": "Son oturumları temizle"

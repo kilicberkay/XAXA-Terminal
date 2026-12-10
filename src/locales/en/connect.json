@@ -30,5 +30,9 @@
   "connect.tlsCertTitle": "Untrusted TLS certificate",
   "connect.tlsCertBody": "The TLS certificate for {host} could not be verified (self-signed or invalid). Connect anyway?",
   "connect.tlsCertAccept": "Trust and connect",
-  "connect.fillTotp": "Fill TOTP code"
+  "connect.fillTotp": "Fill TOTP code",
+  "connect.connectOnce": "Connect once",
+  "connect.connectOnceHelp": "Connect once: the key is trusted until XAXA Terminal quits and is not saved to known_hosts.",
+  "connect.hostKeyHopJump": "This key belongs to the jump host <b>{target}</b>, not to the destination server.",
+  "connect.hostKeyHopTarget": "This key belongs to the destination server <b>{target}</b>, reached through the jump host."
 }

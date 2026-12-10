@@ -148,7 +148,7 @@
   "settings.accentReset": "Varsayılanı kullan",
   "settings.lineHeightHelp": "Yazı boyutunun {min}–{max} katı",
   "settings.backup": "Ayar dosyası",
-  "settings.backupHelp": "Ayarlarınızı JSON dosyası olarak başka bir bilgisayara taşıyın. Profiller ve parolalar kasada kalır; onlar için şifreli dışa aktarmayı kullanın.",
+  "settings.backupHelp": "Ayarlarını JSON dosyası olarak başka bir bilgisayara taşı. Profiller ve parolalar kasada kalır; onlar için şifreli dışa aktarmayı kullan.",
   "settings.settingsFile": "XAXA ayarları",
   "settings.exportSettings": "Ayarları dışa aktar",
   "settings.importSettings": "Ayarları içe aktar",

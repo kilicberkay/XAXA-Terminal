@@ -2131,8 +2131,9 @@ export interface SecretAnswer {
   save: boolean;
 }
 export type Prompt =
-  | { type: "hostKeyUnknown"; info: HostKeyInfo }
-  | { type: "hostKeyChanged"; info: HostKeyInfo; previous: string }
+  /** hop/target: which hop presented the key; viaJump: the chain has a jump host. Answer: true, "once" or false */
+  | { type: "hostKeyUnknown"; info: HostKeyInfo; hop: Hop; target: string; viaJump: boolean }
+  | { type: "hostKeyChanged"; info: HostKeyInfo; previous: string; hop: Hop; target: string; viaJump: boolean }
   | { type: "secret"; kind: SecretKind; hop: Hop; target: string; error: string | null; canSave: boolean }
   | {
       type: "interactive";
@@ -2216,15 +2217,22 @@ export async function connectSsh(base: ConnectRequest, target: string, owner?: s
           if (saveSecret || saveProxySecret) void loadProfiles(); // so hasSecret/hasProxySecret update
           if (res.warnings?.length) connWarnings.set(res.connId, res.warnings);
           return res.connId;
-        case "hostKeyUnknown":
-          if (!(await ask<boolean>({ type: "hostKeyUnknown", info: res }, owner))) return null;
-          await api.sshTrustHostKey(res.host, res.port, res.fingerprint, false);
+        case "hostKeyUnknown": {
+          if (res.hop === "jump" && res.jumpId) jumpId = res.jumpId;
+          const hop = { hop: res.hop, target: label(res.hop), viaJump: !!base.jumpProfileId };
+          const trust = await ask<boolean | "once">({ type: "hostKeyUnknown", info: res, ...hop }, owner);
+          if (!trust) return null;
+          await api.sshTrustHostKey(res.host, res.port, res.fingerprint, false, trust === "once");
           break;
-        case "hostKeyChanged":
-          if (!(await ask<boolean>({ type: "hostKeyChanged", info: res, previous: res.previousFingerprint }, owner)))
+        }
+        case "hostKeyChanged": {
+          if (res.hop === "jump" && res.jumpId) jumpId = res.jumpId;
+          const hop = { hop: res.hop, target: label(res.hop), viaJump: !!base.jumpProfileId };
+          if (!(await ask<boolean>({ type: "hostKeyChanged", info: res, previous: res.previousFingerprint, ...hop }, owner)))
             return null;
           await api.sshTrustHostKey(res.host, res.port, res.fingerprint, true);
           break;
+        }
         case "needInteractive": {
           interactive = true;
           const { pendingId, hop, name, instructions, prompts } = res;

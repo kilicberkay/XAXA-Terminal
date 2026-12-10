@@ -30,5 +30,9 @@
   "connect.tlsCertTitle": "Недоверенный TLS-сертификат",
   "connect.tlsCertBody": "Не удалось проверить TLS-сертификат для {host} (самоподписанный или недействительный). Всё равно подключиться?",
   "connect.tlsCertAccept": "Доверять и подключиться",
-  "connect.fillTotp": "Подставить код TOTP"
+  "connect.fillTotp": "Подставить код TOTP",
+  "connect.connectOnce": "Подключиться один раз",
+  "connect.connectOnceHelp": "Подключиться один раз: ключу доверяют до закрытия XAXA Terminal, в known_hosts он не сохраняется.",
+  "connect.hostKeyHopJump": "Этот ключ принадлежит промежуточному хосту <b>{target}</b>, а не целевому серверу.",
+  "connect.hostKeyHopTarget": "Этот ключ принадлежит целевому серверу <b>{target}</b>, доступному через промежуточный хост."
 }

@@ -239,6 +239,16 @@ async fn respond(pending_id: &str, answers: &[&str]) -> CmdResult<ConnectResult>
 }
 
 fn trust(host: &str, port: u16, fingerprint: &str, replace: bool) -> CmdResult<()> {
+    trust_with(host, port, fingerprint, replace, false)
+}
+
+fn trust_with(
+    host: &str,
+    port: u16,
+    fingerprint: &str,
+    replace: bool,
+    once: bool,
+) -> CmdResult<()> {
     tokio::task::block_in_place(|| {
         tokio::runtime::Handle::current().block_on(ssh_trust_host_key(
             app().clone(),
@@ -247,6 +257,7 @@ fn trust(host: &str, port: u16, fingerprint: &str, replace: bool) -> CmdResult<(
             port,
             fingerprint.into(),
             replace,
+            once,
         ))
     })
 }
@@ -695,6 +706,8 @@ async fn host_key_unknown_then_trusted() {
             port,
             algorithm,
             fingerprint: fp,
+            hop: HOP_TARGET,
+            jump_id: None,
         }) = connect(&r).await
         else {
             panic!("{}: expected an unknown key", b.name);
@@ -714,6 +727,54 @@ async fn host_key_unknown_then_trusted() {
         };
         disconnect(&conn_id).await;
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
+async fn host_key_connect_once() {
+    let b = in_process(Opts::default()).await;
+    let pattern = host_pattern(&b.host, b.port);
+    let in_vault = || {
+        vault::known_hosts_get()
+            .unwrap()
+            .lines()
+            .any(|l| line_matches(l, &pattern))
+    };
+    let r = req(&b);
+    let Ok(ConnectResult::HostKeyUnknown {
+        fingerprint: fp, ..
+    }) = connect(&r).await
+    else {
+        panic!("expected an unknown key");
+    };
+    trust_with(&b.host, b.port, &fp, false, true).unwrap();
+    let conn_id = connect_ok(&r).await;
+    disconnect(&conn_id).await;
+    assert!(!in_vault(), "a key trusted once must not be saved");
+
+    // A key the vault knows differently is still reported as changed, and cannot be trusted "once".
+    let stale = PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519).unwrap();
+    edit_known_hosts(|t| add_known_host(t, &b.host, b.port, stale.public_key(), true).unwrap());
+    let res = connect(&r).await;
+    let Ok(ConnectResult::HostKeyChanged {
+        fingerprint: fp, ..
+    }) = res
+    else {
+        panic!("expected a changed key: {}", show(&res));
+    };
+    assert!(trust_with(&b.host, b.port, &fp, false, true).is_err());
+    edit_known_hosts(|t| {
+        t.lines()
+            .filter(|l| !line_matches(l, &pattern))
+            .map(|l| format!("{l}\n"))
+            .collect()
+    });
+    app()
+        .state::<SshState>()
+        .session_keys
+        .lock()
+        .unwrap()
+        .clear();
 }
 
 #[tokio::test(flavor = "multi_thread")]

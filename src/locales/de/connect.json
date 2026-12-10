@@ -30,5 +30,9 @@
   "connect.tlsCertTitle": "Nicht vertrauenswürdiges TLS-Zertifikat",
   "connect.tlsCertBody": "Das TLS-Zertifikat für {host} konnte nicht überprüft werden (selbstsigniert oder ungültig). Trotzdem verbinden?",
   "connect.tlsCertAccept": "Vertrauen und verbinden",
-  "connect.fillTotp": "TOTP-Code einfügen"
+  "connect.fillTotp": "TOTP-Code einfügen",
+  "connect.connectOnce": "Einmal verbinden",
+  "connect.connectOnceHelp": "Einmal verbinden: Der Schlüssel gilt als vertrauenswürdig, bis XAXA Terminal beendet wird, und wird nicht in known_hosts gespeichert.",
+  "connect.hostKeyHopJump": "Dieser Schlüssel gehört zum Jump-Host <b>{target}</b>, nicht zum Zielserver.",
+  "connect.hostKeyHopTarget": "Dieser Schlüssel gehört zum Zielserver <b>{target}</b>, der über den Jump-Host erreicht wird."
 }

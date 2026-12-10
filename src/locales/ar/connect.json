@@ -30,5 +30,9 @@
   "connect.tlsCertTitle": "شهادة TLS غير موثوقة",
   "connect.tlsCertBody": "تعذّر التحقق من شهادة TLS لـ {host} (موقّعة ذاتيًا أو غير صالحة). هل تريد الاتصال على أي حال؟",
   "connect.tlsCertAccept": "الوثوق والاتصال",
-  "connect.fillTotp": "ملء رمز TOTP"
+  "connect.fillTotp": "ملء رمز TOTP",
+  "connect.connectOnce": "الاتصال مرة واحدة",
+  "connect.connectOnceHelp": "الاتصال مرة واحدة: يُوثق بالمفتاح حتى إغلاق XAXA Terminal ولا يُحفظ في known_hosts.",
+  "connect.hostKeyHopJump": "هذا المفتاح يخص الخادم الوسيط <b>{target}</b> وليس الخادم الوجهة.",
+  "connect.hostKeyHopTarget": "هذا المفتاح يخص الخادم الوجهة <b>{target}</b> الذي يُوصَل إليه عبر الخادم الوسيط."
 }

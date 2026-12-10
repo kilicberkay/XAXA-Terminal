@@ -31,7 +31,7 @@ const jump: Profile = {
   jumpProfileId: null,
   hasSecret: false,
 };
-const hostKey = { host: "h", port: 2222, algorithm: "ssh-ed25519", fingerprint: "SHA256:new" };
+const hostKey = { host: "h", port: 2222, algorithm: "ssh-ed25519", fingerprint: "SHA256:new", hop: "target" as const };
 const connected: ConnectResult = { status: "connected", connId: "c1" };
 
 /** ssh_connect and ssh_auth_respond return these results in order (Error → rejection) */
@@ -289,8 +289,16 @@ describe("host key", () => {
     const p = a.connectSsh(base(), "web-1");
     await reply({ type: "hostKeyUnknown", info: { status: "hostKeyUnknown", ...hostKey } }, true);
     expect(await p).toBe("c1");
-    expect(a.io.of("ssh_trust_host_key")).toEqual([{ host: "h", port: 2222, fingerprint: "SHA256:new", replace: false }]);
+    expect(a.io.of("ssh_trust_host_key")).toEqual([{ host: "h", port: 2222, fingerprint: "SHA256:new", replace: false, once: false }]);
     expect(reqs()).toHaveLength(2);
+  });
+
+  it('"once" trusts an unknown key for this session; the prompt names the hop', async () => {
+    script([{ status: "hostKeyUnknown", ...hostKey }, connected]);
+    const p = a.connectSsh(base(), "web-1");
+    await reply({ type: "hostKeyUnknown", hop: "target", target: "web-1", viaJump: false }, "once");
+    expect(await p).toBe("c1");
+    expect(a.io.of("ssh_trust_host_key")).toEqual([{ host: "h", port: 2222, fingerprint: "SHA256:new", replace: false, once: true }]);
   });
 
   it("a changed key is shown with the previous fingerprint; replaced once confirmed", async () => {
@@ -298,7 +306,7 @@ describe("host key", () => {
     const p = a.connectSsh(base(), "web-1");
     await reply({ type: "hostKeyChanged", previous: "SHA256:old", info: { fingerprint: "SHA256:new" } }, true);
     expect(await p).toBe("c1");
-    expect(a.io.of("ssh_trust_host_key")).toEqual([{ host: "h", port: 2222, fingerprint: "SHA256:new", replace: true }]);
+    expect(a.io.of("ssh_trust_host_key")).toEqual([{ host: "h", port: 2222, fingerprint: "SHA256:new", replace: true, once: false }]);
   });
 
   it.each([
