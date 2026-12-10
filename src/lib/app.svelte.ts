@@ -360,7 +360,8 @@ export async function vaultOpened(): Promise<void> {
   if (el instanceof HTMLElement) void tick().then(() => el.isConnected && el.focus());
   // Which vault is open: history kept over a lock from elsewhere is written only to the same one
   api.vaultStatus().then(
-    (s) => gen === vaultGen && historyVaultOpened(s.id ?? null),
+    // No status in the answer (e.g. a mocked IPC) counts as unknown, like an error
+    (s) => gen === vaultGen && historyVaultOpened(s?.id ?? null),
     () => gen === vaultGen && historyVaultOpened(null),
   );
   const [profilesOk] = await Promise.all([loadProfiles(), loadSnippets()]);
