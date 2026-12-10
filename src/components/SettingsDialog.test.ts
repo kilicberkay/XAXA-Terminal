@@ -474,6 +474,16 @@ describe("SettingsDialog", () => {
     await fireEvent.click(screen.getByRole("button", { name: "Reset to default: New local terminal tab" }));
     expect(settings.shortcuts).toEqual({});
     expect(rec.textContent?.trim()).toBe("Ctrl+Shift+T");
+    // An Alt+letter is a shell key too (readline): saved, with a warning; turned-off defaults show "Off"
+    await fireEvent.click(rec);
+    await fireEvent.keyDown(rec, { key: "b", code: "KeyB", altKey: true });
+    expect(settings.shortcuts).toEqual({ newTab: "Alt+B" });
+    expect(screen.getByRole("status").textContent).toContain("Alt+B");
+    await fireEvent.click(rec);
+    expect(screen.queryByRole("status")).toBeNull();
+    await fireEvent.keyDown(rec, { key: "Escape" });
+    expect(screen.getByRole("button", { name: "Toggle multi-exec Off" })).toBeTruthy();
+    settings.shortcuts = {};
   });
 
   it("categories are tabs: one tab stop, arrows/Home/End move and open, the panel is labelled by the tab", async () => {

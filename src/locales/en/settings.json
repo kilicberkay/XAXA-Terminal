@@ -169,5 +169,6 @@
   "settings.resetDone": "Settings reset to defaults",
   "settings.shortcutOff": "Off",
   "settings.programTabTitle": "Let programs set the tab title",
-  "settings.programTabTitleHelp": "Programs like htop or vim can rename the tab and pane (OSC title). When off, the tab keeps the session name and the program's title is shown in its tooltip."
+  "settings.programTabTitleHelp": "Programs like htop or vim can rename the tab and pane (OSC title). When off, the tab keeps the session name and the program's title is shown in its tooltip.",
+  "settings.shortcutAltWarning": "{keys} is also a shell key (e.g. Alt+B / Alt+F move by word): in the terminal this shortcut takes it from the shell."
 }

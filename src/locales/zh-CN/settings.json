@@ -169,5 +169,6 @@
   "settings.resetDone": "设置已恢复为默认值",
   "settings.shortcutOff": "关闭",
   "settings.programTabTitle": "允许程序设置标签页标题",
-  "settings.programTabTitleHelp": "htop 或 vim 等程序可以重命名标签页和窗格（OSC 标题）。关闭时，标签页保留会话名称，程序标题显示在提示中。"
+  "settings.programTabTitleHelp": "htop 或 vim 等程序可以重命名标签页和窗格（OSC 标题）。关闭时，标签页保留会话名称，程序标题显示在提示中。",
+  "settings.shortcutAltWarning": "{keys} 也是 Shell 按键（例如 Alt+B / Alt+F 按单词移动）：在终端中此快捷键会从 Shell 抢占该按键。"
 }

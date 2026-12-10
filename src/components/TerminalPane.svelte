@@ -81,7 +81,7 @@
   } from "../lib/app.svelte";
   import {
     isMac,
-    keyLabel,
+    keyHint,
     markRuleSlow,
     settings,
     shortcut,
@@ -1152,7 +1152,7 @@
           class="btn-icon size-5"
           aria-label={t(tab.zoomed ? "terminal.restorePane" : "terminal.zoomPane")}
           aria-pressed={tab.zoomed === pane.id}
-          title="{t(tab.zoomed ? 'terminal.restorePane' : 'terminal.zoomPane')} ({keyLabel(shortcut('zoomPane'))})"
+          title={keyHint(t(tab.zoomed ? "terminal.restorePane" : "terminal.zoomPane"), shortcut("zoomPane"))}
           onclick={() => {
             focusPane(tab, pane);
             toggleZoom(tab);
@@ -1179,7 +1179,7 @@
         type="button"
         class="btn-icon size-5"
         aria-label={t("terminal.closePane")}
-        title="{t('terminal.closePane')} ({keyLabel(shortcut('closePane'))})"
+        title={keyHint(t("terminal.closePane"), shortcut("closePane"))}
         onclick={() => void requestClosePane(tab, pane.id)}
       >
         <Icon name="x" size={12} />

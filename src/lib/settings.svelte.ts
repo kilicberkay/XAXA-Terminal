@@ -52,8 +52,9 @@ export const SHORTCUTS = {
   prevTab: "Ctrl+Shift+Tab",
   moveTabLeft: "Ctrl+Shift+PageUp",
   moveTabRight: "Ctrl+Shift+PageDown",
-  toggleRecording: "Ctrl+Shift+E",
-  toggleBroadcast: "Ctrl+Shift+A",
+  // No default: Ctrl+Shift+E is the IBus emoji picker; one keystroke must not start typing into every pane
+  toggleRecording: "",
+  toggleBroadcast: "",
   toggleSidebar: "Ctrl+B",
   togglePanels: "Ctrl+Shift+B",
   palette: "Ctrl+Shift+P",
@@ -106,6 +107,15 @@ export const FIXED_SHORTCUTS = Object.values(FIXED_KEYS).flat();
 /** Display form of a combo: on macOS Ctrl (Cmd) and Alt (Option) show as ⌘ and ⌥ */
 export const keyLabel = (combo: string): string =>
   isMac() ? combo.replace(/^Ctrl\+/, "⌘").replace(/(^|\+|⌘)Alt\+/, "$1⌥").replace("Shift+", "⇧") : combo;
+
+/**
+ * Tooltip text with its shortcut: "{keys}" in a translation is filled in, otherwise " (keys)" is appended.
+ * A turned-off shortcut ("") leaves no empty "()".
+ */
+export function keyHint(text: string, combo: string): string {
+  if (combo) return text.includes("{keys}") ? text.replace("{keys}", keyLabel(combo)) : `${text} (${keyLabel(combo)})`;
+  return text.replace(/\s*[(（]\{keys\}[)）]/u, "").replace("{keys}", "");
+}
 
 const KEY_NAMES: Record<string, string> = {
   Tab: "Tab",

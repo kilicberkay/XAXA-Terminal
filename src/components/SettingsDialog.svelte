@@ -19,6 +19,7 @@
     FONT_MIN,
     importSettings,
     isMac,
+    keyHint,
     keyLabel,
     MAX_EDITOR_LEN,
     MAX_LIMIT_KBPS,
@@ -278,6 +279,8 @@
   // ---- Shortcut binding ----
   let recording = $state<ShortcutId | null>(null);
   let conflict = $state("");
+  /** Alt+letter/digit/punctuation is also a shell key (readline Alt+B/F/.): allowed, with a warning */
+  let altWarning = $state("");
 
   function recordKey(e: KeyboardEvent, id: ShortcutId): void {
     if (recording !== id) return;
@@ -299,6 +302,7 @@
       return;
     }
     conflict = "";
+    altWarning = /^Alt\+(Shift\+)?[^+]$/.test(combo) ? t("settings.shortcutAltWarning", { keys: keyLabel(combo) }) : "";
     if (combo === SHORTCUTS[id]) delete settings.shortcuts[id];
     else settings.shortcuts[id] = combo;
     recording = null;
@@ -1049,7 +1053,7 @@
                         type="button"
                         class="btn-icon size-6"
                         aria-label="{t('settings.shortcutReset')}: {t(SHORTCUT_LABELS[id])}"
-                        title="{t('settings.shortcutReset')} ({keyLabel(SHORTCUTS[id])})"
+                        title={keyHint(t("settings.shortcutReset"), SHORTCUTS[id])}
                         onclick={() => delete settings.shortcuts[id]}
                       >
                         <Icon name="refresh" size={12} />
@@ -1064,7 +1068,7 @@
                       aria-labelledby="sc-{id} scb-{id}"
                       aria-pressed={recording === id}
                       onclick={() => {
-                        conflict = "";
+                        conflict = altWarning = "";
                         recording = recording === id ? null : id;
                       }}
                       onkeydown={(e) => recordKey(e, id)}
@@ -1077,6 +1081,7 @@
               {/each}
             </ul>
             {#if conflict}<p class="text-xs text-danger" role="alert">{conflict}</p>{/if}
+            {#if altWarning}<p class="text-xs text-warning" role="status">{altWarning}</p>{/if}
           </div>
 
           <div class="space-y-2">

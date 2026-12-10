@@ -26,7 +26,7 @@
   } from "../lib/app.svelte";
   import type { ProfileColor } from "../lib/api";
   import { isRtl, t } from "../lib/i18n.svelte";
-  import { keyLabel, shortcut } from "../lib/settings.svelte";
+  import { keyHint, shortcut } from "../lib/settings.svelte";
   import { moveTabToWindow } from "../lib/tabWindows.svelte";
   import { MAIN_WINDOW, tabWindow } from "../lib/windowRole";
   import ContextMenu, { type MenuItem } from "./ContextMenu.svelte";
@@ -266,7 +266,7 @@
         class="btn-icon aria-pressed:bg-transparent aria-pressed:text-fg aria-pressed:hover:bg-wash"
         aria-label={t("tabs.toggleSidebar")}
         aria-pressed={app.sidebarOpen}
-        title={t("tabs.sidebarShortcut", { keys: keyLabel(shortcut("toggleSidebar")) })}
+        title={keyHint(t("tabs.sidebarShortcut"), shortcut("toggleSidebar"))}
         onclick={() => (app.sidebarOpen = !app.sidebarOpen)}
       >
         <Icon name="panel-left" class="rtl:-scale-x-100" />
@@ -386,7 +386,7 @@
             ? 'me-1'
             : 'absolute inset-e-1 top-1/2 -translate-y-1/2 bg-wash opacity-0 group-focus-within:opacity-100 group-hover:opacity-100'}"
           aria-label={t("tabs.closeTab", { title: tab.title })}
-          title={t("tabs.closeShortcut", { keys: keyLabel(shortcut("closeTab")) })}
+          title={keyHint(t("tabs.closeShortcut"), shortcut("closeTab"))}
           onclick={() => void requestClose(tab)}
         >
           <Icon name="x" size={14} />
@@ -413,7 +413,7 @@
       type="button"
       class="btn-icon"
       aria-label={t("tabs.newLocal")}
-      title={t("tabs.newLocalShortcut", { keys: keyLabel(shortcut("newTab")) })}
+      title={keyHint(t("tabs.newLocalShortcut"), shortcut("newTab"))}
       onclick={() => openLocal(null)}
     >
       <Icon name="plus" />
@@ -427,7 +427,7 @@
       type="button"
       class="btn btn-sm {app.multiExec ? 'btn-primary' : 'btn-ghost text-subtle'}"
       aria-pressed={app.multiExec}
-      title="{t('tabs.multiExecHelp')} ({keyLabel(shortcut('toggleBroadcast'))})"
+      title={keyHint(t("tabs.multiExecHelp"), shortcut("toggleBroadcast"))}
       onclick={() => setMultiExec(!app.multiExec)}
     >
       <Icon name="broadcast" size={14} />

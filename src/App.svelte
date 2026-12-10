@@ -233,7 +233,14 @@
     // macOS Cmd never reaches the shell, so Cmd+B / Cmd+K / Cmd+1..9 work in the terminal too.
     const shellKey = inTerminal && !(isMac() && e.metaKey);
     const plainLetter = /^Ctrl\+[A-Z]$/.test(combo);
-    const id = shellKey && plainLetter ? undefined : SHORTCUT_IDS.find((x) => shortcut(x) === combo);
+    // Alt+letter/digit/punctuation is the shell's too (readline Alt+B/F/.): in the terminal only a binding the user chose takes it
+    const altPrintable = /^Alt\+(Shift\+)?[^+]$/.test(combo);
+    const id =
+      shellKey && plainLetter
+        ? undefined
+        : SHORTCUT_IDS.find(
+            (x) => shortcut(x) === combo && !(shellKey && altPrintable && settings.shortcuts[x] === undefined),
+          );
     const paletteKey = id === "palette" || (combo === "Ctrl+K" && !shellKey);
 
     // While a modal (<dialog open> or alertdialog) is open, shortcuts must not change tabs behind it; only closing the palette and lock work

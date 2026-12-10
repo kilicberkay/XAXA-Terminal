@@ -169,5 +169,6 @@
   "settings.resetDone": "Ayarlar varsayılanlara sıfırlandı",
   "settings.shortcutOff": "Kapalı",
   "settings.programTabTitle": "Programlar sekme başlığını değiştirebilsin",
-  "settings.programTabTitleHelp": "htop veya vim gibi programlar sekmeyi ve bölmeyi yeniden adlandırabilir (OSC başlığı). Kapalıyken sekme oturum adını korur, programın başlığı ipucunda gösterilir."
+  "settings.programTabTitleHelp": "htop veya vim gibi programlar sekmeyi ve bölmeyi yeniden adlandırabilir (OSC başlığı). Kapalıyken sekme oturum adını korur, programın başlığı ipucunda gösterilir.",
+  "settings.shortcutAltWarning": "{keys} kabukta da kullanılır (ör. Alt+B / Alt+F kelime kelime ilerler): terminalde bu kısayol tuşu kabuktan alır."
 }

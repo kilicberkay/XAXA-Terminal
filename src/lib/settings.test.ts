@@ -600,9 +600,20 @@ describe("shortcuts", () => {
       platform.mockRestore();
     }
     expect(m.FIXED_SHORTCUTS).toEqual(expect.arrayContaining(["Ctrl+Alt+1", "Ctrl+Alt+ArrowLeft", "Ctrl+9"]));
-    // Every default is unique and none is a fixed shortcut
-    const defaults = Object.values(m.SHORTCUTS);
+    // Every default is unique and none is a fixed shortcut; multi-exec and recording have none (one keystroke
+    // must not start typing into every pane; Ctrl+Shift+E is the IBus emoji picker)
+    expect([m.SHORTCUTS.toggleBroadcast, m.SHORTCUTS.toggleRecording]).toEqual(["", ""]);
+    const defaults = Object.values(m.SHORTCUTS).filter(Boolean);
     expect(new Set(defaults).size).toBe(defaults.length);
     expect(defaults.filter((c) => m.FIXED_SHORTCUTS.includes(c))).toEqual([]);
+  });
+
+  it("keyHint appends or fills in the shortcut and leaves no empty parentheses when it is off", async () => {
+    const m = await load();
+    expect(m.keyHint("Multi-exec", "Ctrl+Alt+M")).toBe("Multi-exec (Ctrl+Alt+M)");
+    expect(m.keyHint("Multi-exec", "")).toBe("Multi-exec");
+    expect(m.keyHint("Close ({keys})", "Ctrl+W")).toBe("Close (Ctrl+W)");
+    expect(m.keyHint("Close ({keys})", "")).toBe("Close");
+    expect(m.keyHint("关闭（{keys}）", "")).toBe("关闭");
   });
 });

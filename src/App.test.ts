@@ -498,6 +498,15 @@ describe("App", () => {
       app.renameId = null;
       // An unbound Alt key stays with the program
       expect(key({ key: "b", code: "KeyB", altKey: true }).defaultPrevented).toBe(false);
+      // In the terminal an Alt+letter the user bound still works; an unbound one (readline Alt+B) goes to the shell
+      const xterm = document.createElement("div");
+      xterm.className = "xterm";
+      document.body.append(xterm);
+      expect(key({ key: "m", code: "KeyM", altKey: true }, xterm).defaultPrevented).toBe(true);
+      expect(app.multiExec).toBe(true);
+      key({ key: "m", code: "KeyM", altKey: true }, xterm);
+      expect(key({ key: "b", code: "KeyB", altKey: true }, xterm).defaultPrevented).toBe(false);
+      xterm.remove();
       // Ctrl+Shift+H opens the shortcut list; Ctrl+Shift+P switches it to the commands
       key({ key: "H", code: "KeyH", ctrlKey: true, shiftKey: true });
       await flush();

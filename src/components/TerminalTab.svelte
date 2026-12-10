@@ -31,7 +31,7 @@
     type Tab,
   } from "../lib/app.svelte";
   import { isRtl, t } from "../lib/i18n.svelte";
-  import { keyLabel, settings, shortcut } from "../lib/settings.svelte";
+  import { keyHint, settings, shortcut } from "../lib/settings.svelte";
   import { errorText, toast } from "../lib/toast.svelte";
   import ContextMenu, { type MenuItem } from "./ContextMenu.svelte";
   import FileManager from "./FileManager.svelte";
@@ -352,7 +352,7 @@
       type="button"
       class="btn-icon aria-disabled:cursor-not-allowed aria-disabled:opacity-40 aria-disabled:hover:bg-transparent"
       aria-label={t("terminal.splitRow")}
-      title={canSplit ? t("terminal.splitRowTitle", { keys: keyLabel(shortcut("splitPane")) }) : t("terminal.splitUnavailable")}
+      title={canSplit ? keyHint(t("terminal.splitRowTitle"), shortcut("splitPane")) : t("terminal.splitUnavailable")}
       aria-disabled={!canSplit}
       onclick={() => splitPane(tab, "row")}
     >
@@ -362,7 +362,7 @@
       type="button"
       class="btn-icon aria-disabled:cursor-not-allowed aria-disabled:opacity-40 aria-disabled:hover:bg-transparent"
       aria-label={t("terminal.splitCol")}
-      title={canSplit ? t("terminal.splitColTitle", { keys: keyLabel(shortcut("splitDown")) }) : t("terminal.splitUnavailable")}
+      title={canSplit ? keyHint(t("terminal.splitColTitle"), shortcut("splitDown")) : t("terminal.splitUnavailable")}
       aria-disabled={!canSplit}
       onclick={() => splitPane(tab, "col")}
     >

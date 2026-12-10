@@ -10,7 +10,7 @@
     paneTarget,
     setMultiExec,
   } from "../lib/app.svelte";
-  import { keyLabel, settings, shortcut, termFontSize, toggleTheme, ui, zoom, zoomFont } from "../lib/settings.svelte";
+  import { keyHint, settings, shortcut, termFontSize, toggleTheme, ui, zoom, zoomFont } from "../lib/settings.svelte";
   import { fmtNumber, locale, t } from "../lib/i18n.svelte";
   import { transferSummary } from "../lib/transfers.svelte";
   import { api } from "../lib/api";
@@ -129,7 +129,7 @@
         type="button"
         class="btn btn-ghost btn-xs tabular-nums"
         aria-label={t("status.zoomReset", { pct: zoomPct })}
-        title={t("status.zoomResetShortcut", { keys: keyLabel(shortcut("fontReset")) })}
+        title={keyHint(t("status.zoomResetShortcut"), shortcut("fontReset"))}
         onclick={() => zoomFont(0)}
       >
         {zoomPct}
@@ -161,7 +161,7 @@
       class="btn-icon size-6"
       aria-label={t("status.lockVault")}
       aria-keyshortcuts={["Control", "Meta"].map((m) => shortcut("lock").replace(/^Ctrl\+/, `${m}+`)).join(" ")}
-      title={t("status.lockVaultShortcut", { keys: keyLabel(shortcut("lock")) })}
+      title={keyHint(t("status.lockVaultShortcut"), shortcut("lock"))}
       onclick={lockVault}
     >
       <Icon name="lock" size={14} />
