@@ -8,5 +8,7 @@
   "tabMenu.rename": "Ganti nama tab",
   "tabMenu.reconnectForce": "Sambungkan ulang (paksa)",
   "tabMenu.restart": "Mulai ulang",
-  "tabMenu.colorDefault": "Bawaan profil"
+  "tabMenu.colorDefault": "Bawaan profil",
+  "tabMenu.moveToWindow": "Pindahkan ke jendela baru",
+  "tabMenu.moveToMain": "Pindahkan ke jendela utama"
 }

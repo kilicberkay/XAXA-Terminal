@@ -8,5 +8,7 @@
   "tabMenu.rename": "إعادة تسمية التبويب",
   "tabMenu.reconnectForce": "إعادة الاتصال (إجباري)",
   "tabMenu.restart": "إعادة التشغيل",
-  "tabMenu.colorDefault": "افتراضي الملف الشخصي"
+  "tabMenu.colorDefault": "افتراضي الملف الشخصي",
+  "tabMenu.moveToWindow": "نقل إلى نافذة جديدة",
+  "tabMenu.moveToMain": "نقل إلى النافذة الرئيسية"
 }

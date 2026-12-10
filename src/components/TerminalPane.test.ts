@@ -2,7 +2,7 @@ import { ask as askDialog } from "@tauri-apps/plugin-dialog";
 import { emit } from "@tauri-apps/api/event";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { app, handleSshClosed, handleTermExit, launchInNewPane, openLocal, openProfile, openSerial, paneActions, quickConnect, setMultiExec, splitPane } from "../lib/app.svelte";
+import { adoptTab, app, closeTab, movedTerms, packTab, handleSshClosed, handleTermExit, launchInNewPane, openLocal, openProfile, openSerial, paneActions, quickConnect, setMultiExec, splitPane } from "../lib/app.svelte";
 import type { Profile } from "../lib/api";
 import { settings, termFontSize, ui, zoomFont } from "../lib/settings.svelte";
 import { toasts } from "../lib/toast.svelte";
@@ -1409,5 +1409,42 @@ describe("TerminalPane — dropping files onto an SSH terminal", () => {
     unmount();
     await flush();
     expect(uploads()).toEqual([]);
+  });
+});
+
+describe("TerminalPane — moving between windows", () => {
+  it("a pane moved here shows the earlier text and the live output without opening a new shell", async () => {
+    vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(800);
+    vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(600);
+    const ipc = mockApi({});
+    openLocal(null);
+    const original = app.tabs[0];
+    const moved = packTab(original);
+    moved.tab.panes[0].termId = "t5";
+    moved.scrollback[original.panes[0].id] = "old text";
+    closeTab(original.id);
+
+    await adoptTab(moved);
+    const tab = app.tabs[0];
+    const { unmount } = render(TerminalPane, { tab, pane: tab.panes[0] });
+    await flush();
+    const [attach] = ipc.argsOf("term_attach");
+    expect(attach.termId).toBe("t5");
+    (attach.onData as { onmessage: (b: ArrayBuffer) => void }).onmessage(new TextEncoder().encode("live").buffer);
+    const term = terms[0];
+    expect(term.text()).toContain("old text");
+    expect(term.text()).toContain("live");
+    expect(ipc.called("local_open")).toBe(false);
+    expect(ipc.argsOf("term_resize")).toEqual([{ termId: "t5", cols: 80, rows: 24 }]);
+
+    // Its text for the next move: wrapped lines join, the cursor column comes back (the prompt's space included)
+    term.lines = [{ text: "$ echo a" }, { text: "bbbb" }, { text: "cc", wrapped: true }, { text: "$ " }];
+    expect(paneActions.get(tab.panes[0].id)!.text()).toBe("$ echo a\r\nbbbbcc\r\n$\x1b[3G");
+
+    // Moved on to another window: unmounting leaves the session running
+    movedTerms.add("t5");
+    unmount();
+    await flush();
+    expect(ipc.called("term_close")).toBe(false);
   });
 });

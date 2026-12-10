@@ -82,6 +82,7 @@ const cases: Case[] = [
   ["termAck", ["t1", 131072], "term_ack", { termId: "t1", bytes: 131072 }],
   ["termResize", ["t1", 80, 24], "term_resize", { termId: "t1", cols: 80, rows: 24 }],
   ["termClose", ["t1"], "term_close", { termId: "t1" }],
+  ["tabWindowOpen", [true], "tab_window_open", { protected: true }],
   ["sshConnect", [req], "ssh_connect", { req }],
   ["sshDefaultKeys", [], "ssh_default_keys", {}],
   ["sshTrustHostKey", ["h", 2222, "SHA256:x", true], "ssh_trust_host_key", { host: "h", port: 2222, fingerprint: "SHA256:x", replace: true, once: false }],
@@ -187,7 +188,7 @@ const cases: Case[] = [
 
 describe("api wrappers", () => {
   it("the table covers all functions", () => {
-    const tested = new Set([...cases.map((c) => c[0]), "localOpen", "sshOpenShell", "serialOpen", "telnetOpen"]);
+    const tested = new Set([...cases.map((c) => c[0]), "localOpen", "sshOpenShell", "serialOpen", "telnetOpen", "termAttach"]);
     expect(Object.keys(api).filter((k) => !tested.has(k as keyof typeof api))).toEqual([]);
   });
 
@@ -218,6 +219,7 @@ describe("terminal output channel", () => {
       "serial_open",
       { port: "/dev/ttyUSB0", baud: 115200, settings: { dataBits: 7, parity: "odd", stopBits: 2, flowControl: "software" } },
     ],
+    ["termAttach", (cb: (b: Uint8Array) => void) => api.termAttach("t9", cb), "term_attach", { termId: "t9" }],
     ["telnetOpen", (cb: (b: Uint8Array) => void) => api.telnetOpen("switch.example", 23, 80, 24, cb), "telnet_open", { host: "switch.example", port: 23, cols: 80, rows: 24 }],
     [
       "telnetOpen (auto log)",

@@ -8,5 +8,7 @@
   "tabMenu.rename": "Sekmeyi yeniden adlandır",
   "tabMenu.reconnectForce": "Yeniden bağlan (zorla)",
   "tabMenu.restart": "Yeniden başlat",
-  "tabMenu.colorDefault": "Profil varsayılanı"
+  "tabMenu.colorDefault": "Profil varsayılanı",
+  "tabMenu.moveToWindow": "Yeni pencereye taşı",
+  "tabMenu.moveToMain": "Ana pencereye taşı"
 }

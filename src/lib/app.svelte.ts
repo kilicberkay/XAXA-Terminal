@@ -2,6 +2,7 @@ import { tick } from "svelte";
 import { ask as askDialog, save } from "@tauri-apps/plugin-dialog";
 import { notifyDisconnect } from "./notify";
 import {
+  announceVaultUnlocked,
   api,
   onQuitRequested,
   SERIAL_DATA_BITS,
@@ -26,7 +27,9 @@ import {
   type SshClosedEvent,
   type SshWarningEvent,
   type TermExitEvent,
+  type TermOutput,
 } from "./api";
+import { tabWindow } from "./windowRole";
 import { cdLine, OSC7_HOOK, unsafeForTerminal } from "./shell";
 import { fillSnippet, LEGACY_SNIPPETS_KEY, mergeSnippets, parseSnippets, snippetVars } from "./snippets";
 import { t as tr } from "./i18n.svelte";
@@ -255,7 +258,15 @@ export const app = $state({
 });
 
 /** Terminal actions of panes (for the command palette); registered by TerminalPane */
-export const paneActions = new Map<string, { clear(): void; reset(): void }>();
+export const paneActions = new Map<
+  string,
+  {
+    clear(): void;
+    reset(): void;
+    /** Terminal text so far, replayed when the pane moves to another window */
+    text(): string;
+  }
+>();
 
 let seq = 0;
 const uid = () => String(++seq);
@@ -304,7 +315,8 @@ let quitListening: Promise<unknown> | null = null;
 
 export async function initVault(): Promise<void> {
   // Until the listener is up the backend quits without asking: a frontend that failed to load never blocks closing.
-  quitListening ??= onQuitRequested(() => void requestQuit())
+  // Tab windows leave quitting to the main window (they report their sessions to it, see otherWindows).
+  if (!tabWindow) quitListening ??= onQuitRequested(() => void requestQuit())
     .then((unlisten) =>
       api.setQuitConfirm(true).catch((e: unknown) => {
         unlisten(); // the next initVault listens again: no second listener
@@ -334,6 +346,7 @@ export async function initVault(): Promise<void> {
 export async function vaultOpened(): Promise<void> {
   const gen = vaultGen;
   app.vault = "unlocked";
+  announceVaultUnlocked().catch(() => {}); // other windows follow (tabWindows.svelte.ts)
   app.legacyProfiles = false;
   holdTransfers(false);
   if (lockedEditor) app.editor = lockedEditor;
@@ -344,7 +357,8 @@ export async function vaultOpened(): Promise<void> {
   if (el instanceof HTMLElement) void tick().then(() => el.isConnected && el.focus());
   const [profilesOk] = await Promise.all([loadProfiles(), loadSnippets()]);
   if (gen !== vaultGen || app.vault !== "unlocked") return;
-  if (profilesOk) void restoreSession();
+  // A tab window only holds tabs moved into it: it neither restores nor saves the session
+  if (profilesOk && !tabWindow) void restoreSession();
 }
 
 export function lockVault(): void {
@@ -514,7 +528,7 @@ const newPane = (joined = !app.multiExec): Pane => ({
   searchSeq: 0,
 });
 
-const hasTerminal = (kind: TabKind): boolean =>
+export const hasTerminal = (kind: TabKind): boolean =>
   kind === "local" || kind === "ssh" || kind === "serial" || kind === "telnet";
 
 function addTab(init: Pick<Tab, "kind" | "title"> & Partial<Tab>): Tab {
@@ -805,6 +819,12 @@ async function confirmLive(hasLive: boolean, work = 0, beforeAsk?: () => Promise
 
 let quitting = false;
 
+/** Main window: open tab windows → what quitting would end there (they report it on every change) */
+export const otherWindows = new Map<string, { live: boolean; work: number }>();
+
+/** What closing this window would end: live sessions and pending work (transfers, edits) */
+export const closeCost = (): { live: boolean; work: number } => ({ live: hasLiveTabs(app.tabs), work: pendingWork(null) });
+
 /**
  * Window close / tray Quit: asks like closing every tab, then quits. Everything is counted, also work of connections no tab
  * uses anymore (offline external edit drafts, kept editor text).
@@ -815,7 +835,10 @@ export async function requestQuit(): Promise<void> {
   quitting = true;
   try {
     // The window may be hidden in the tray: shown only when there is something to ask
-    if (!(await confirmLive(hasLiveTabs(app.tabs), pendingWork(null), api.appShow))) return;
+    const others = [...otherWindows.values()];
+    const live = hasLiveTabs(app.tabs) || others.some((w) => w.live);
+    const work = pendingWork(null) + others.reduce((n, w) => n + w.work, 0);
+    if (!(await confirmLive(live, work, api.appShow))) return;
     await Promise.all([...beforeQuit].map((f) => f()));
     flushSession(); // the debounced save may not have run yet
     await api.appQuit();
@@ -826,21 +849,28 @@ export async function requestQuit(): Promise<void> {
   }
 }
 
-export function closeTab(id: string): void {
+/** Takes the tab out of the window; its sessions and connections are left to the caller */
+function removeTab(id: string): Tab | undefined {
   const i = app.tabs.findIndex((t) => t.id === id);
-  if (i < 0) return;
+  if (i < 0) return undefined;
   app.focusSeq++;
   const [tab] = app.tabs.splice(i, 1);
   const o = app.order.indexOf(id);
   if (o >= 0) app.order.splice(o, 1);
   if (app.activeId === id) app.activeId = app.order[Math.min(Math.max(0, o), app.order.length - 1)] ?? null;
-  rememberClosed(tab);
-  if (tab.req || tab.ftpReq || tab.telnet || tab.serial)
-    record("tab.close", tab.title, { target: paneTarget(tab), restore: { kind: "tab", snapshot: closedSnapshot(tab) } });
   if (tab.reconnect) cancelReconnect(tab);
   dismissPrompts(tab.id);
   if (app.editor?.tabId === id) app.editor = null;
   if (lockedEditor?.tabId === id) lockedEditor = null;
+  return tab;
+}
+
+export function closeTab(id: string): void {
+  const tab = removeTab(id);
+  if (!tab) return;
+  rememberClosed(tab);
+  if (tab.req || tab.ftpReq || tab.telnet || tab.serial)
+    record("tab.close", tab.title, { target: paneTarget(tab), restore: { kind: "tab", snapshot: closedSnapshot(tab) } });
   if (tab.kind === "ftp") {
     if (tab.connId) {
       const connId = tab.connId;
@@ -866,6 +896,113 @@ export function closeTabsAfter(id: string): void {
 
 export function closeAllTabs(): void {
   for (const id of [...app.order]) closeTab(id);
+}
+
+// ---- Moving tabs between windows ----
+
+/** A tab as it travels to another window (event payload). Connect requests never hold secrets. */
+export interface MovedTab {
+  tab: Tab;
+  /** The tab's connections; nothing else in the old window used them */
+  connections: Record<string, Connection>;
+  /** Pane id → terminal text so far (plain text: colors are not kept) */
+  scrollback: Record<string, string>;
+}
+
+/**
+ * Why the tab cannot move with its live sessions (an i18n key), or null. A connection shared with another tab, a connection
+ * being set up or reconnected, or transfers and edits on it would split one connection's state over two windows.
+ */
+export function moveBlocker(tab: Tab): string | null {
+  if (!hasTerminal(tab.kind)) return "tabs.moveUnsupported";
+  const conns = new Set(tabConns(tab).filter((c): c is string => !!c));
+  const alone = connsClosedWith([tab]);
+  if ([...conns].some((c) => !alone.has(c))) return "tabs.moveShared";
+  if (tab.connecting || tab.reconnect || tab.panes.some((p) => p.connecting) || [...conns].some((c) => paneReconnecting.has(c)))
+    return "tabs.moveBusy";
+  return pendingWork(conns) ? "tabs.moveBusy" : null;
+}
+
+export function packTab(tab: Tab): MovedTab {
+  const connections: Record<string, Connection> = {};
+  for (const c of tabConns(tab)) if (c && app.connections[c]) connections[c] = $state.snapshot(app.connections[c]);
+  const scrollback: Record<string, string> = {};
+  for (const p of tab.panes) {
+    const text = paneActions.get(p.id)?.text();
+    if (text) scrollback[p.id] = text;
+  }
+  return { tab: $state.snapshot(tab), connections, scrollback };
+}
+
+/** Terminals now shown by another window: TerminalPane must not close them when its tab goes away */
+export const movedTerms = new Set<string>();
+
+/** The tab lives in another window now: it leaves this one without closing its terminals or connections */
+export function releaseMovedTab(id: string): void {
+  const tab = app.tabs.find((t) => t.id === id);
+  if (!tab) return;
+  for (const p of tab.panes) if (p.termId) movedTerms.add(p.termId);
+  for (const c of tabConns(tab)) {
+    if (!c) continue;
+    delete app.connections[c];
+    startupDone.delete(c);
+  }
+  removeTab(id);
+}
+
+/** Output of a moved terminal until its pane takes it over (the pane mounts after the attach starts) */
+export class AdoptedOutput {
+  private buf: Uint8Array[] = [];
+  private sink: TermOutput | null = null;
+  constructor(readonly text: string) {}
+  push = (b: Uint8Array): void => {
+    if (this.sink) this.sink(b);
+    else this.buf.push(b);
+  };
+  attach(sink: TermOutput): void {
+    this.sink = sink;
+    for (const b of this.buf.splice(0)) sink(b);
+  }
+}
+/** Pane id → output of a terminal moved into this window */
+const adopted = new Map<string, AdoptedOutput>();
+export function takeAdopted(paneId: string): AdoptedOutput | undefined {
+  const a = adopted.get(paneId);
+  adopted.delete(paneId);
+  return a;
+}
+
+/** Adds a tab moved from another window; resolves once its terminals send their output here */
+export async function adoptTab({ tab: src, connections, scrollback }: MovedTab): Promise<void> {
+  // Ids are per window: the tab and its panes get new ones
+  const ids = new Map(src.panes.map((p) => [p.id, uid()]));
+  const fresh = (old: string | null | undefined) => (old ? (ids.get(old) ?? null) : null);
+  for (const p of src.panes) adopted.set(ids.get(p.id)!, new AdoptedOutput(scrollback[p.id] ?? ""));
+  Object.assign(app.connections, connections);
+  app.tabs.push({
+    ...src,
+    id: uid(),
+    panes: src.panes.map((p) => ({ ...p, id: ids.get(p.id)! })),
+    focusedPane: fresh(src.focusedPane) ?? "",
+    zoomed: fresh(src.zoomed),
+    reconnect: null,
+    bell: false,
+  });
+  const tab = app.tabs[app.tabs.length - 1];
+  app.order.push(tab.id);
+  app.activeId = tab.id;
+  await Promise.all(
+    tab.panes.map(async (pane) => {
+      const out = adopted.get(pane.id);
+      if (!pane.termId || !out) return;
+      try {
+        await api.termAttach(pane.termId, out.push);
+      } catch {
+        // Ended while moving
+        markExited(pane, null);
+      }
+    }),
+  );
 }
 
 /** An empty name gives the tab its automatic name back (the program's title or the name it was opened with) */

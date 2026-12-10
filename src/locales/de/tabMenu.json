@@ -8,5 +8,7 @@
   "tabMenu.rename": "Tab umbenennen",
   "tabMenu.reconnectForce": "Neu verbinden (erzwingen)",
   "tabMenu.restart": "Neu starten",
-  "tabMenu.colorDefault": "Profilstandard"
+  "tabMenu.colorDefault": "Profilstandard",
+  "tabMenu.moveToWindow": "In neues Fenster verschieben",
+  "tabMenu.moveToMain": "In Hauptfenster verschieben"
 }

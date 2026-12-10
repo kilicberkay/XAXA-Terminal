@@ -3,7 +3,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use tauri::ipc::{Channel, InvokeResponseBody};
+use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager, Runtime};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
@@ -526,13 +526,14 @@ pub async fn telnet_open<R: Runtime>(
         log.start(id.clone());
     }
 
+    let out = app.state::<Terminals>().output(&id, on_data);
     let term_id = id.clone();
     let finish_app = app.clone();
     let finish_id = id.clone();
     parts.spawn(
         move |chunk| {
             crate::session_log::tee(&term_id, &chunk);
-            on_data.send(InvokeResponseBody::Raw(chunk)).is_ok()
+            out.send(chunk)
         },
         move || {
             term::finished(&finish_app, &finish_id, None);

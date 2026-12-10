@@ -16,7 +16,7 @@ use russh::keys::{
 };
 use russh::{ChannelMsg, ChannelReadHalf, ChannelWriteHalf, Disconnect, MethodKind, MethodSet};
 use serde::{Deserialize, Serialize};
-use tauri::ipc::{Channel, InvokeResponseBody};
+use tauri::ipc::Channel;
 use tauri::{AppHandle, Emitter, Manager, State};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
@@ -2370,7 +2370,7 @@ async fn shell_reader(
     id: String,
     mut r: ChannelReadHalf,
     mut early: VecDeque<ChannelMsg>,
-    on_data: Channel,
+    out: Arc<term::Output>,
     flow: Arc<term::Flow>,
     close_tx: tokio::sync::watch::Sender<bool>,
 ) {
@@ -2391,7 +2391,7 @@ async fn shell_reader(
             }
             flow.wait().await;
             flow.sent(chunk.len());
-            if on_data.send(InvokeResponseBody::Raw(chunk)).is_err() {
+            if !out.send(chunk) {
                 break;
             }
         }
@@ -2599,12 +2599,13 @@ pub async fn ssh_open_shell(
         log.start(id.clone());
     }
     let flow = terms.flow(&id);
+    let out = terms.output(&id, on_data);
     tokio::spawn(shell_reader(
         app,
         id.clone(),
         read,
         early,
-        on_data,
+        out,
         flow,
         close_for_reader,
     ));

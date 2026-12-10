@@ -11,6 +11,7 @@
     confirmCloseTabs,
     cycleTab,
     duplicateTab,
+    hasTerminal,
     focusedPane,
     LAYOUTS,
     lockVault,
@@ -38,6 +39,8 @@
   import { openDrawer } from "../lib/drawer.svelte";
   import { errorText, toast } from "../lib/toast.svelte";
   import { bugReportUrl } from "../lib/updates.svelte";
+  import { moveTabToWindow } from "../lib/tabWindows.svelte";
+  import { MAIN_WINDOW, tabWindow } from "../lib/windowRole";
   import { fold } from "../lib/fold";
   import { t } from "../lib/i18n.svelte";
   import {
@@ -558,6 +561,24 @@
         run: () => duplicateTab(cur),
       });
     }
+    if (cur && hasTerminal(cur.kind) && (!tabWindow || app.order.length > 1))
+      items.push({
+        id: "action:move-tab-window",
+        category: "action",
+        categoryLabel: actionCat,
+        label: t("tabMenu.moveToWindow"),
+        icon: "maximize",
+        run: () => void moveTabToWindow(cur),
+      });
+    if (cur && tabWindow && hasTerminal(cur.kind))
+      items.push({
+        id: "action:move-tab-main",
+        category: "action",
+        categoryLabel: actionCat,
+        label: t("tabMenu.moveToMain"),
+        icon: "monitor",
+        run: () => void moveTabToWindow(cur, MAIN_WINDOW),
+      });
     if (cur) {
       items.push({
         id: "action:rename-tab",

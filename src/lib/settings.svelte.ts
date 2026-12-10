@@ -485,6 +485,13 @@ function applyTheme(): void {
 
 media.addEventListener("change", applyTheme);
 
+// Another window (moved tabs) changed the settings: theme, language and the rest follow. The value written back is the
+// same parsed record, so the windows settle instead of echoing each other.
+addEventListener("storage", (e) => {
+  if (e.key !== KEY || e.newValue === null || e.newValue === JSON.stringify(settings)) return;
+  Object.assign(settings, load());
+});
+
 $effect.root(() => {
   $effect(() => {
     try {

@@ -9,6 +9,7 @@
     closeTabsAfter,
     confirmCloseTabs,
     duplicateTab,
+    hasTerminal,
     moveTab,
     openForwards,
     openLocal,
@@ -25,6 +26,8 @@
   import type { ProfileColor } from "../lib/api";
   import { isRtl, t } from "../lib/i18n.svelte";
   import { keyLabel, shortcut } from "../lib/settings.svelte";
+  import { moveTabToWindow } from "../lib/tabWindows.svelte";
+  import { MAIN_WINDOW, tabWindow } from "../lib/windowRole";
   import ContextMenu, { type MenuItem } from "./ContextMenu.svelte";
   import Icon, { type IconName } from "./Icon.svelte";
 
@@ -42,6 +45,10 @@
 
   const ordered = $derived(app.order.map((id) => app.tabs.find((t) => t.id === id)).filter((t) => t !== undefined));
   const DRAG_THRESHOLD = 4;
+  /** A tab dropped this far below the tab bar (or outside the window) moves to a new window */
+  const DETACH_DISTANCE = 120;
+  /** Another window can take it: a terminal tab, and not the only tab of a tab window */
+  const detachable = (tab: Tab): boolean => hasTerminal(tab.kind) && (!tabWindow || app.order.length > 1);
   let press: { x: number; y: number; from: number; pointer: number } | null = null;
   let dragging = $state(false);
   let dropAt = $state(-1);
@@ -124,7 +131,11 @@
     if (!wasDragging) return;
     suppressClick = true;
     setTimeout(() => (suppressClick = false));
-    if (target >= 0 && target !== from) moveTab(from, target);
+    const dragged = ordered[from];
+    const bottom = strip?.getBoundingClientRect().bottom ?? 0;
+    const outside = e.clientY < 0 || e.clientX < 0 || e.clientX > innerWidth || e.clientY > Math.min(innerHeight, bottom + DETACH_DISTANCE);
+    if (hit < 0 && outside && dragged && detachable(dragged)) void moveTabToWindow(dragged);
+    else if (target >= 0 && target !== from) moveTab(from, target);
   }
 
   async function requestClose(tab: Tab): Promise<void> {
@@ -154,6 +165,9 @@
     items.push({ label: t("tabMenu.rename"), icon: "pencil", sep: true, run: () => void startRename(tab) });
     if (tab.kind !== "forwards" && tab.kind !== "serial")
       items.push({ label: t("tabMenu.duplicate"), icon: "copy", run: () => duplicateTab(tab) });
+    if (detachable(tab)) items.push({ label: t("tabMenu.moveToWindow"), icon: "maximize", run: () => void moveTabToWindow(tab) });
+    if (tabWindow && hasTerminal(tab.kind))
+      items.push({ label: t("tabMenu.moveToMain"), icon: "monitor", run: () => void moveTabToWindow(tab, MAIN_WINDOW) });
     // A live session offers no plain Reconnect; SSH can still be forced onto a new connection
     const reconnect = reconnectState(tab);
     if (reconnect) {
@@ -243,18 +257,21 @@
 />
 
 <header class="flex h-10 shrink-0 items-stretch border-b border-line bg-page">
-  <div class="flex items-center px-1.5">
-    <button
-      type="button"
-      class="btn-icon aria-pressed:bg-transparent aria-pressed:text-fg aria-pressed:hover:bg-wash"
-      aria-label={t("tabs.toggleSidebar")}
-      aria-pressed={app.sidebarOpen}
-      title={t("tabs.sidebarShortcut", { keys: keyLabel(shortcut("toggleSidebar")) })}
-      onclick={() => (app.sidebarOpen = !app.sidebarOpen)}
-    >
-      <Icon name="panel-left" class="rtl:-scale-x-100" />
-    </button>
-  </div>
+  <!-- Tab windows have no sidebar -->
+  {#if !tabWindow}
+    <div class="flex items-center px-1.5">
+      <button
+        type="button"
+        class="btn-icon aria-pressed:bg-transparent aria-pressed:text-fg aria-pressed:hover:bg-wash"
+        aria-label={t("tabs.toggleSidebar")}
+        aria-pressed={app.sidebarOpen}
+        title={t("tabs.sidebarShortcut", { keys: keyLabel(shortcut("toggleSidebar")) })}
+        onclick={() => (app.sidebarOpen = !app.sidebarOpen)}
+      >
+        <Icon name="panel-left" class="rtl:-scale-x-100" />
+      </button>
+    </div>
+  {/if}
 
   <!-- On overflow, tabs shrink first, then scroll horizontally (the wheel scrolls horizontally too) -->
   <div

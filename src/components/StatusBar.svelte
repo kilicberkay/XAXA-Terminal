@@ -20,6 +20,7 @@
   import { formatSize } from "./fm/util";
   import Icon from "./Icon.svelte";
   import UpdateNotice from "./UpdateNotice.svelte";
+  import { tabWindow } from "../lib/windowRole";
 
   const live = $derived(liveConnections().length);
   const openUrl = (url: string) => api.openExternalUrl(url).catch((e) => toast(errorText(e), "error"));
@@ -134,7 +135,8 @@
         {zoomPct}
       </button>
     {/if}
-    <UpdateNotice />
+    <!-- Updates are the main window's (tab windows have no updater permission) -->
+    {#if !tabWindow}<UpdateNotice />{/if}
     <button
       type="button"
       class="btn-icon size-6 {drawer.open === 'snippets' ? 'bg-wash text-fg' : ''}"
