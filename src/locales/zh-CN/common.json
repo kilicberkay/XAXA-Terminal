@@ -10,5 +10,8 @@
   "common.cancel": "取消",
   "common.save": "保存",
   "common.loading": "正在加载…",
-  "common.retry": "重试"
+  "common.retry": "重试",
+  "common.copyMessage": "复制消息",
+  "common.copied": "已复制到剪贴板",
+  "common.copyFailed": "无法复制到剪贴板"
 }

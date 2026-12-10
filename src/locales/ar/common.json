@@ -10,5 +10,8 @@
   "common.cancel": "إلغاء",
   "common.save": "حفظ",
   "common.loading": "جارٍ التحميل…",
-  "common.retry": "إعادة المحاولة"
+  "common.retry": "إعادة المحاولة",
+  "common.copyMessage": "نسخ الرسالة",
+  "common.copied": "تم النسخ إلى الحافظة",
+  "common.copyFailed": "تعذّر النسخ إلى الحافظة"
 }

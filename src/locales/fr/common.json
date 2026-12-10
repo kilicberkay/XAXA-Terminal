@@ -10,5 +10,8 @@
   "common.cancel": "Annuler",
   "common.save": "Enregistrer",
   "common.loading": "Chargement…",
-  "common.retry": "Réessayer"
+  "common.retry": "Réessayer",
+  "common.copyMessage": "Copier le message",
+  "common.copied": "Copié dans le presse-papiers",
+  "common.copyFailed": "Impossible de copier dans le presse-papiers"
 }

@@ -10,5 +10,8 @@
   "common.cancel": "Abbrechen",
   "common.save": "Speichern",
   "common.loading": "Wird geladen …",
-  "common.retry": "Erneut versuchen"
+  "common.retry": "Erneut versuchen",
+  "common.copyMessage": "Meldung kopieren",
+  "common.copied": "In die Zwischenablage kopiert",
+  "common.copyFailed": "Kopieren in die Zwischenablage fehlgeschlagen"
 }

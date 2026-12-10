@@ -10,5 +10,8 @@
   "common.cancel": "Cancelar",
   "common.save": "Guardar",
   "common.loading": "Cargando…",
-  "common.retry": "Reintentar"
+  "common.retry": "Reintentar",
+  "common.copyMessage": "Copiar mensaje",
+  "common.copied": "Copiado al portapapeles",
+  "common.copyFailed": "No se pudo copiar al portapapeles"
 }
