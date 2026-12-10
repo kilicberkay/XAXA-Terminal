@@ -172,8 +172,8 @@
         {/snippet}
       </Modal>
     {:else if p.type === "confirm"}
-      <Modal open title={p.title} onclose={() => answer(p, false)}>
-        <p class="text-fg-2">{p.body}</p>
+      <Modal open title={p.title} describedby="confirm-body" onclose={() => answer(p, false)}>
+        <p id="confirm-body" class="text-fg-2">{p.body}</p>
         {#snippet footer()}
           <!-- svelte-ignore a11y_autofocus -->
           <button type="button" class="btn" autofocus onclick={() => answer(p, false)}>{t("common.cancel")}</button>

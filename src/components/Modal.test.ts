@@ -21,6 +21,8 @@ describe("Modal", () => {
     expect(dialog().open).toBe(true);
     expect(isModal(dialog())).toBe(true);
     expect(dialog().getAttribute("aria-label")).toBe("Profile");
+    const labelId = dialog().getAttribute("aria-labelledby")!;
+    expect(document.getElementById(labelId)?.tagName).toBe("H2");
     expect(screen.getByRole("dialog", { name: "Profile" })).toBe(dialog());
     expect(screen.getByRole("heading", { name: "Profile" })).toBeTruthy();
     expect(screen.getByText(/Content/)).toBeTruthy();
@@ -54,6 +56,26 @@ describe("Modal", () => {
     await rerender({ open: true });
     expect(dialog().open).toBe(true);
     expect(screen.getByText(/Content/)).toBeTruthy();
+  });
+
+  it("focuses the first field of the content instead of the Close button", async () => {
+    render(Modal, { open: true, title: "X", children, footer });
+    await tick();
+    expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Field" }));
+  });
+
+  it("without a field the content container gets focus; an autofocus element is left alone", async () => {
+    const text = createRawSnippet(() => ({ render: () => `<p id="m-body">Delete it?</p>` }));
+    render(Modal, { open: true, title: "X", children: text, footer, describedby: "m-body" });
+    await tick();
+    expect(document.activeElement).toBe(screen.getByText("Delete it?").parentElement);
+    expect(dialog().getAttribute("aria-describedby")).toBe("m-body");
+
+    const auto = createRawSnippet(() => ({ render: () => `<div><input aria-label="A" /><button autofocus>Go</button></div>` }));
+    document.body.innerHTML = "";
+    render(Modal, { open: true, title: "Y", children: auto });
+    await tick();
+    expect(document.activeElement).not.toBe(screen.getByRole("textbox", { name: "A" }));
   });
 
   it("footer is not rendered when not given", () => {

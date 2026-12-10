@@ -5,7 +5,7 @@
   import { loadProfiles, loadSnippets, lockVault, remember, setRemember } from "../../lib/app.svelte";
   import { rich, t } from "../../lib/i18n.svelte";
   import { newPasswordErrors } from "../../lib/password";
-  import { AUTO_LOCK_OPTIONS, settings } from "../../lib/settings.svelte";
+  import { AUTO_LOCK_OPTIONS, settings, shortcut } from "../../lib/settings.svelte";
   import { errorText, toast } from "../../lib/toast.svelte";
   import Icon from "../Icon.svelte";
   import Modal from "../Modal.svelte";
@@ -169,7 +169,7 @@
       {/each}
     </select>
     <p id="{uid}-autolock-help" class="help">
-      {#each rich("security.autoLockHelp", { keys: "Ctrl+Shift+L" }) as s, i (i)}{#if s.tag}<span class="kbd" dir="ltr"
+      {#each rich("security.autoLockHelp", { keys: shortcut("lock") }) as s, i (i)}{#if s.tag}<span class="kbd" dir="ltr"
             >{s.text}</span
           >{:else}{s.text}{/if}{/each}
     </p>
@@ -305,7 +305,7 @@
     {#if error}<p class="field-error" role="alert">{error}</p>{/if}
   </form>
   {#snippet footer()}
-    <button type="button" class="btn" onclick={() => (dlgOpen = false)}>{t("security.cancel")}</button>
+    <button type="button" class="btn" onclick={() => (dlgOpen = false)}>{t("common.cancel")}</button>
     <button type="submit" form="{uid}-form" class="btn btn-primary" disabled={busy}>
       {#if busy}<Icon name="refresh" size={14} class="animate-spin" />{/if}
       {t(action === "change" ? "security.change" : action === "export" ? "security.export" : "security.importTitle")}
