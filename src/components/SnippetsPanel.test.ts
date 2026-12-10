@@ -400,7 +400,7 @@ describe("SnippetsPanel", () => {
       await tick();
       await fireEvent.click(screen.getByRole("button", { name: "Run snippet Disk in focused pane only" }));
       expect(onRun).toHaveBeenCalledWith("df -h", true, "Disk", { broadcast: false });
-      expect(screen.queryByText("Broadcast to all panes?")).toBeNull();
+      expect(screen.queryByText("Run in all multi-exec terminals?")).toBeNull();
     } finally {
       app.multiExec = false;
     }
@@ -417,17 +417,17 @@ describe("SnippetsPanel", () => {
       // multi-line execute=false: its line breaks run every line but the last, so it asks too
       await fireEvent.click(screen.getByRole("button", { name: "Type snippet Update into the terminal" }));
       expect(onRun).toHaveBeenCalledTimes(1);
-      expect(screen.getByText("Broadcast to all panes?")).toBeTruthy();
+      expect(screen.getByText("Run in all multi-exec terminals?")).toBeTruthy();
       await fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
 
       // execute=true asks for confirmation first
       await fireEvent.click(screen.getByRole("button", { name: "Run snippet Disk" }));
       expect(onRun).toHaveBeenCalledTimes(1);
-      expect(screen.getByText("Broadcast to all panes?")).toBeTruthy();
+      expect(screen.getByText("Run in all multi-exec terminals?")).toBeTruthy();
 
       // Cancel closes the confirmation without running
       await fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
-      expect(screen.queryByText("Broadcast to all panes?")).toBeNull();
+      expect(screen.queryByText("Run in all multi-exec terminals?")).toBeNull();
       expect(onRun).toHaveBeenCalledTimes(1);
 
       // Clicking again and confirming with Run runs it

@@ -16,7 +16,7 @@
   "snippets.search": "筛选命令片段",
   "snippets.searchPlaceholder": "筛选命令片段…",
   "snippets.noMatch": "没有匹配的命令片段。",
-  "snippets.confirmBroadcast": "广播到所有窗格？",
+  "snippets.confirmBroadcast": "在所有多终端同步的终端中运行？",
   "snippets.broadcastRun": "运行",
   "snippets.varsHelp": "此代码片段包含变量。输入的值将原样键入终端。",
   "snippets.varsRun": "发送",

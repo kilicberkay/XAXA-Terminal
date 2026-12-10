@@ -16,7 +16,7 @@
   "snippets.search": "Filtrar fragmentos",
   "snippets.searchPlaceholder": "Filtrar fragmentos…",
   "snippets.noMatch": "No hay fragmentos coincidentes.",
-  "snippets.confirmBroadcast": "¿Transmitir a todos los paneles?",
+  "snippets.confirmBroadcast": "¿Ejecutar en todos los terminales de la multiejecución?",
   "snippets.broadcastRun": "Ejecutar",
   "snippets.varsHelp": "Este fragmento tiene variables. Los valores se escriben en el terminal tal como se introducen.",
   "snippets.varsRun": "Enviar",

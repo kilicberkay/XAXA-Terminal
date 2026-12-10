@@ -16,7 +16,7 @@
   "snippets.search": "Filtrar snippets",
   "snippets.searchPlaceholder": "Filtrar snippets…",
   "snippets.noMatch": "Nenhum snippet correspondente.",
-  "snippets.confirmBroadcast": "Transmitir para todos os painéis?",
+  "snippets.confirmBroadcast": "Executar em todos os terminais da multiexecução?",
   "snippets.broadcastRun": "Executar",
   "snippets.varsHelp": "Este snippet tem variáveis. Os valores são digitados no terminal como foram informados.",
   "snippets.varsRun": "Enviar",

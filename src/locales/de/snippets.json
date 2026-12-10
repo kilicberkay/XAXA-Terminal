@@ -16,7 +16,7 @@
   "snippets.search": "Snippets filtern",
   "snippets.searchPlaceholder": "Snippets filtern…",
   "snippets.noMatch": "Keine passenden Snippets.",
-  "snippets.confirmBroadcast": "An alle Bereiche senden?",
+  "snippets.confirmBroadcast": "In allen Multi-Exec-Terminals ausführen?",
   "snippets.broadcastRun": "Ausführen",
   "snippets.varsHelp": "Dieses Snippet enthält Variablen. Die Werte werden so, wie sie eingegeben wurden, ins Terminal geschrieben.",
   "snippets.varsRun": "Senden",

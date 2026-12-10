@@ -1105,7 +1105,7 @@ describe("Sidebar — bulk actions and copy", () => {
     render(Sidebar);
     await selectAndOpenMenu("db-1", "nas", "web-1", "test-box");
     await fireEvent.click(screen.getByRole("menuitem", { name: "Open all" }));
-    await fireEvent.click(screen.getByRole("menuitem", { name: "Tiled in one tab (broadcast input)" }));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Tiled in one tab (multi-exec)" }));
     expect(app.tabs).toHaveLength(1);
     expect(app.tabs[0].kind).toBe("ssh");
     expect(app.tabs[0].panes).toHaveLength(4);
@@ -1119,7 +1119,7 @@ describe("Sidebar — bulk actions and copy", () => {
     render(Sidebar);
     await selectAndOpenMenu("db-1", "nas");
     await fireEvent.click(screen.getByRole("menuitem", { name: "Open all" }));
-    expect((screen.getByRole("menuitem", { name: "Tiled in one tab (broadcast input)" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole("menuitem", { name: "Tiled in one tab (multi-exec)" }) as HTMLButtonElement).disabled).toBe(true);
   });
 
   it("Tiled is disabled with fewer than two SSH or Telnet profiles", async () => {
@@ -1127,7 +1127,7 @@ describe("Sidebar — bulk actions and copy", () => {
     render(Sidebar);
     await selectAndOpenMenu("db-1", "nas");
     await fireEvent.click(screen.getByRole("menuitem", { name: "Open all" }));
-    expect((screen.getByRole("menuitem", { name: "Tiled in one tab (broadcast input)" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole("menuitem", { name: "Tiled in one tab (multi-exec)" }) as HTMLButtonElement).disabled).toBe(true);
   });
 
   it("tags show as chips, notes in the tooltip; search matches both and tag: filters", async () => {

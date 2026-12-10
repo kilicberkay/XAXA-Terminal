@@ -16,7 +16,7 @@
   "snippets.search": "Filtrer les extraits",
   "snippets.searchPlaceholder": "Filtrer les extraits…",
   "snippets.noMatch": "Aucun extrait correspondant.",
-  "snippets.confirmBroadcast": "Diffuser vers tous les volets ?",
+  "snippets.confirmBroadcast": "Exécuter dans tous les terminaux en multi-exécution ?",
   "snippets.broadcastRun": "Exécuter",
   "snippets.varsHelp": "Ce snippet contient des variables. Les valeurs sont saisies dans le terminal telles qu'elles ont été entrées.",
   "snippets.varsRun": "Envoyer",

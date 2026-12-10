@@ -11,7 +11,7 @@
   "tabs.multiExecHelp": "Multi-eksekusi: input yang diketik di satu terminal dikirim ke semua terminal yang dipilih",
   "tabs.multiExec": "Multi-eksekusi",
   "tabs.forwards": "Penerusan port",
-  "tabs.broadcasting": "Eksekusi ganda aktif",
+  "tabs.broadcasting": "Multi-eksekusi aktif",
   "tabs.activity": "Aktivitas baru",
   "tabs.confirmCloseTitle": "Tutup sesi aktif?",
   "tabs.confirmCloseBody": "Sesi terminal atau SSH masih berjalan. Tetap tutup?",

@@ -16,7 +16,7 @@
   "snippets.search": "تصفية المقتطفات",
   "snippets.searchPlaceholder": "تصفية المقتطفات…",
   "snippets.noMatch": "لا توجد مقتطفات مطابقة.",
-  "snippets.confirmBroadcast": "البث إلى جميع الأجزاء؟",
+  "snippets.confirmBroadcast": "التشغيل في جميع طرفيات التنفيذ المتعدد؟",
   "snippets.broadcastRun": "تشغيل",
   "snippets.varsHelp": "يحتوي هذا المقطع على متغيرات. تُكتب القيم في الطرفية كما أُدخلت.",
   "snippets.varsRun": "إرسال",

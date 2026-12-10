@@ -16,7 +16,7 @@
   "snippets.search": "Filter cuplikan",
   "snippets.searchPlaceholder": "Filter cuplikan…",
   "snippets.noMatch": "Tidak ada cuplikan yang cocok.",
-  "snippets.confirmBroadcast": "Siarkan ke semua panel?",
+  "snippets.confirmBroadcast": "Jalankan di semua terminal multi-eksekusi?",
   "snippets.broadcastRun": "Jalankan",
   "snippets.varsHelp": "Snippet ini memiliki variabel. Nilainya diketik ke terminal apa adanya.",
   "snippets.varsRun": "Kirim",

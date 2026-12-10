@@ -92,7 +92,7 @@
   "sidebar.copied": "Disalin ke papan klip",
   "sidebar.openAll": "Buka semua",
   "sidebar.openEachTab": "Masing-masing di tab baru",
-  "sidebar.openTiled": "Berdampingan dalam satu tab (input siaran)",
+  "sidebar.openTiled": "Berdampingan dalam satu tab (multi-eksekusi)",
   "sidebar.bulkEdit": "Edit kolom…",
   "sidebar.bulkEditTitle": {
     "other": "Edit {count} sesi"

@@ -98,7 +98,7 @@
   "sidebar.copied": "In die Zwischenablage kopiert",
   "sidebar.openAll": "Alle öffnen",
   "sidebar.openEachTab": "Jede in einem neuen Tab",
-  "sidebar.openTiled": "Gekachelt in einem Tab (Eingabe an alle)",
+  "sidebar.openTiled": "Gekachelt in einem Tab (Multi-Exec)",
   "sidebar.bulkEdit": "Felder bearbeiten…",
   "sidebar.bulkEditTitle": {
     "one": "{count} Sitzung bearbeiten",

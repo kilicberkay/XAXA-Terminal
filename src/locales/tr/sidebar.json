@@ -92,7 +92,7 @@
   "sidebar.copied": "Panoya kopyalandı",
   "sidebar.openAll": "Tümünü aç",
   "sidebar.openEachTab": "Her biri yeni sekmede",
-  "sidebar.openTiled": "Tek sekmede yan yana (toplu giriş)",
+  "sidebar.openTiled": "Tek sekmede yan yana (çoklu komut)",
   "sidebar.bulkEdit": "Alanları düzenle…",
   "sidebar.bulkEditTitle": {
     "other": "{count} oturumu düzenle"

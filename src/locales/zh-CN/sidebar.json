@@ -92,7 +92,7 @@
   "sidebar.copied": "已复制到剪贴板",
   "sidebar.openAll": "全部打开",
   "sidebar.openEachTab": "各自在新标签页中",
-  "sidebar.openTiled": "在一个标签页中平铺（广播输入）",
+  "sidebar.openTiled": "在一个标签页中平铺（多终端同步）",
   "sidebar.bulkEdit": "编辑字段…",
   "sidebar.bulkEditTitle": {
     "other": "编辑 {count} 个会话"

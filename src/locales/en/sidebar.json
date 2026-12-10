@@ -98,7 +98,7 @@
   "sidebar.copied": "Copied to clipboard",
   "sidebar.openAll": "Open all",
   "sidebar.openEachTab": "Each in a new tab",
-  "sidebar.openTiled": "Tiled in one tab (broadcast input)",
+  "sidebar.openTiled": "Tiled in one tab (multi-exec)",
   "sidebar.bulkEdit": "Edit fields…",
   "sidebar.bulkEditTitle": {
     "one": "Edit {count} session",

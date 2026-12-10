@@ -110,7 +110,7 @@
   "sidebar.copied": "Скопировано в буфер обмена",
   "sidebar.openAll": "Открыть все",
   "sidebar.openEachTab": "Каждый в новой вкладке",
-  "sidebar.openTiled": "Плиткой в одной вкладке (ввод во все)",
+  "sidebar.openTiled": "Плиткой в одной вкладке (мультивыполнение)",
   "sidebar.bulkEdit": "Изменить поля…",
   "sidebar.bulkEditTitle": {
     "one": "Изменить {count} сеанс",

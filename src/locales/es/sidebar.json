@@ -104,7 +104,7 @@
   "sidebar.copied": "Copiado al portapapeles",
   "sidebar.openAll": "Abrir todas",
   "sidebar.openEachTab": "Cada una en una pestaña nueva",
-  "sidebar.openTiled": "En mosaico en una pestaña (entrada a todos)",
+  "sidebar.openTiled": "En mosaico en una pestaña (multiejecución)",
   "sidebar.bulkEdit": "Editar campos…",
   "sidebar.bulkEditTitle": {
     "one": "Editar {count} sesión",

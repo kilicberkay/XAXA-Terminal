@@ -104,7 +104,7 @@
   "sidebar.copied": "Copié dans le presse-papiers",
   "sidebar.openAll": "Tout ouvrir",
   "sidebar.openEachTab": "Chacune dans un nouvel onglet",
-  "sidebar.openTiled": "En mosaïque dans un onglet (saisie diffusée)",
+  "sidebar.openTiled": "En mosaïque dans un onglet (multi-exécution)",
   "sidebar.bulkEdit": "Modifier les champs…",
   "sidebar.bulkEditTitle": {
     "one": "Modifier {count} session",

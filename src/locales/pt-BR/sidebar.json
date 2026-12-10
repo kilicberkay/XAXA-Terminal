@@ -104,7 +104,7 @@
   "sidebar.copied": "Copiado para a área de transferência",
   "sidebar.openAll": "Abrir todas",
   "sidebar.openEachTab": "Cada uma em uma nova aba",
-  "sidebar.openTiled": "Lado a lado em uma aba (entrada para todos)",
+  "sidebar.openTiled": "Lado a lado em uma aba (multiexecução)",
   "sidebar.bulkEdit": "Editar campos…",
   "sidebar.bulkEditTitle": {
     "one": "Editar {count} sessão",

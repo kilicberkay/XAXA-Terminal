@@ -16,7 +16,7 @@
   "snippets.search": "Filter snippets",
   "snippets.searchPlaceholder": "Filter snippets…",
   "snippets.noMatch": "No matching snippets.",
-  "snippets.confirmBroadcast": "Broadcast to all panes?",
+  "snippets.confirmBroadcast": "Run in all multi-exec terminals?",
   "snippets.broadcastRun": "Run",
   "snippets.varsTitle": "Fill in values",
   "snippets.varsHelp": "This snippet has variables. The values are typed into the terminal as entered.",

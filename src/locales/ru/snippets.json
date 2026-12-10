@@ -16,7 +16,7 @@
   "snippets.search": "Фильтр сниппетов",
   "snippets.searchPlaceholder": "Фильтр сниппетов…",
   "snippets.noMatch": "Подходящих сниппетов нет.",
-  "snippets.confirmBroadcast": "Отправить во все панели?",
+  "snippets.confirmBroadcast": "Выполнить во всех терминалах мультивыполнения?",
   "snippets.broadcastRun": "Выполнить",
   "snippets.varsHelp": "В этом сниппете есть переменные. Значения вводятся в терминал как есть.",
   "snippets.varsRun": "Отправить",
