@@ -1329,9 +1329,23 @@ async fn ftp_folder_transfers_conflicts_and_chmod() {
         )
     };
     let remote = |p: &str| fs.lock().unwrap().get(p).cloned();
+    // The symlink (Unix only) is not uploaded and is reported as skipped; everything else is.
+    let uploaded = |res: CmdResult<()>| {
+        if cfg!(unix) {
+            let e = res.unwrap_err();
+            assert!(
+                e.starts_with("err.ftp.skipped|")
+                    && e.contains("err.fs.special")
+                    && e.contains(r#""names":"link""#),
+                "{e}"
+            );
+        } else {
+            res.unwrap();
+        }
+    };
 
     // Folder upload: the subfolder is created, a symlink inside the folder is skipped.
-    tokio::time::timeout(WAIT, up(None)).await.unwrap().unwrap();
+    uploaded(tokio::time::timeout(WAIT, up(None)).await.unwrap());
     assert_eq!(remote("/target"), Some(None));
     assert_eq!(remote("/target/sub"), Some(None));
     assert_eq!(remote("/target/a.txt"), Some(Some(b"A".to_vec())));
@@ -1343,14 +1357,11 @@ async fn ftp_folder_transfers_conflicts_and_chmod() {
         .unwrap()
         .insert("/target/a.txt".into(), Some(b"SERVER".to_vec()));
     let skip = Some(ftp::Conflict::Skip);
-    tokio::time::timeout(WAIT, up(skip)).await.unwrap().unwrap();
+    uploaded(tokio::time::timeout(WAIT, up(skip)).await.unwrap());
     assert_eq!(remote("/target/a.txt"), Some(Some(b"SERVER".to_vec())));
     // The date in the server listing (2024) is older than the local file: "newer" overwrites.
     let newer = Some(ftp::Conflict::Newer);
-    tokio::time::timeout(WAIT, up(newer))
-        .await
-        .unwrap()
-        .unwrap();
+    uploaded(tokio::time::timeout(WAIT, up(newer)).await.unwrap());
     assert_eq!(remote("/target/a.txt"), Some(Some(b"A".to_vec())));
 
     // Folder download: the same tree is created locally.
@@ -2110,9 +2121,21 @@ async fn sftp_symlinks() {
         .map(|(n, k)| (n.to_string(), k));
         assert_eq!(kinds, expected, "{}", b.name);
 
-        // A folder download does not follow the links inside it.
+        // A folder download does not follow the links inside it; they are reported as skipped.
         let dest = local_temp().join("links");
-        s.download(&links, &dest, "e2e-links-down").await.unwrap();
+        let e = s
+            .download(&links, &dest, "e2e-links-down")
+            .await
+            .unwrap_err();
+        assert!(
+            e.starts_with("err.sftp.skipped|")
+                && e.contains(r#""count":"3""#)
+                && ["dangling", "dir-link", "file-link"].iter().all(
+                    |n| e.contains(&format!(r#"\"error\":\"err.fs.special\",\"rel\":\"{n}\""#))
+                ),
+            "{}: {e}",
+            b.name
+        );
         let got: Vec<_> = local_tree(&dest).into_keys().collect();
         assert_eq!(got, ["normal.txt", "sub"], "{}", b.name);
         // A local folder that is a symlink is not written through (it could lead outside the target).
