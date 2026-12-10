@@ -526,6 +526,10 @@ async fn lab_ftp_edge_case_files() {
         .into_iter()
         .filter_map(|(case, var)| lab_addr(var).map(|a| (case, a)))
         .collect();
+    // Without the lab (e.g. on Windows, where some of these names are not valid local file names) there is nothing to test
+    if servers.is_empty() {
+        return;
+    }
     let src = local_temp();
     write_edge_files(&src);
     for (case, (host, port)) in servers {
