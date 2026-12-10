@@ -1,10 +1,10 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { api, onForwardClosed, type ActiveForward, type ForwardKind, type ForwardSpec } from "../lib/api";
+  import { api, onForwardClosed, profileInput, type ActiveForward, type ForwardKind, type ForwardSpec } from "../lib/api";
   import { app, loadProfiles } from "../lib/app.svelte";
   import { rich, t } from "../lib/i18n.svelte";
   import { errorText, toast } from "../lib/toast.svelte";
-  import { profileInput, record } from "../lib/history.svelte";
+  import { record } from "../lib/history.svelte";
   import { isLoopback, parsePort } from "./fm/util";
   import Icon from "./Icon.svelte";
   import Modal from "./Modal.svelte";

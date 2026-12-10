@@ -4,6 +4,7 @@ import { notifyDisconnect } from "./notify";
 import {
   announceVaultUnlocked,
   api,
+  profileInput,
   onQuitRequested,
   SERIAL_DATA_BITS,
   SERIAL_DEFAULTS,
@@ -37,7 +38,7 @@ import { errorText, toast } from "./toast.svelte";
 import { settings } from "./settings.svelte";
 import { dropConnTransfers, holdTransfers, pauseConnTransfers, rebindConnTransfers, transfers } from "./transfers.svelte";
 import { externalEdits } from "./externalEdits.svelte";
-import { flushHistory, record, recordSnippetChanges, resetHistory } from "./history.svelte";
+import { commitSettingsChange, flushHistory, historyLocked, historyVaultOpened, record, recordSnippetChanges, resetHistory } from "./history.svelte";
 
 export type TabKind = "local" | "ssh" | "sftp" | "ftp" | "telnet" | "forwards" | "serial";
 export type Status = "connecting" | "connected" | "closed";
@@ -263,8 +264,10 @@ export const paneActions = new Map<
   {
     clear(): void;
     reset(): void;
-    /** Terminal text so far, replayed when the pane moves to another window */
-    text(): string;
+    /** Terminal text so far (after the output xterm still has queued), replayed when the pane moves to another window */
+    text(): Promise<string>;
+    /** Takes the terminal's output back after a failed move to another window */
+    reattach(): Promise<void>;
   }
 >();
 
@@ -355,16 +358,27 @@ export async function vaultOpened(): Promise<void> {
   const el = focusBeforeLock;
   focusBeforeLock = null;
   if (el instanceof HTMLElement) void tick().then(() => el.isConnected && el.focus());
+  // Which vault is open: history kept over a lock from elsewhere is written only to the same one
+  api.vaultStatus().then(
+    (s) => gen === vaultGen && historyVaultOpened(s.id ?? null),
+    () => gen === vaultGen && historyVaultOpened(null),
+  );
   const [profilesOk] = await Promise.all([loadProfiles(), loadSnippets()]);
   if (gen !== vaultGen || app.vault !== "unlocked") return;
   // A tab window only holds tabs moved into it: it neither restores nor saves the session
   if (profilesOk && !tabWindow) void restoreSession();
 }
 
+/** Before this window does something that may lock the vault: pending deletes run, history is written */
+export async function settleBeforeLock(): Promise<void> {
+  await Promise.all([...beforeLock].map((f) => f()));
+  await flushHistory();
+}
+
 export function lockVault(): void {
   if (app.vault !== "unlocked") return;
   record("vault.lock", "");
-  void flushHistory()
+  void settleBeforeLock()
     .then(() => api.vaultLock())
     .then(
       () => vaultLocked(),
@@ -396,7 +410,7 @@ export function vaultLocked(): void {
   // Don't keep vault contents in UI memory while locked either; reloaded on unlock
   app.profiles = [];
   app.snippets = [];
-  resetHistory();
+  historyLocked();
   lockedEditor = app.editor;
   app.editor = null;
   app.settingsOpen = false;
@@ -508,6 +522,8 @@ function touchRecent(id: string): void {
 
 /** Deferred work that must finish before the app quits (e.g. deletes still waiting for Undo) */
 export const beforeQuit = new Set<() => Promise<unknown>>();
+/** Deferred vault work that must finish before this window locks the vault (deletes still waiting for Undo) */
+export const beforeLock = new Set<() => Promise<unknown>>();
 
 export function forgetRecent(id: string): void {
   app.recent = app.recent.filter((x) => x !== id);
@@ -841,6 +857,8 @@ export async function requestQuit(): Promise<void> {
     if (!(await confirmLive(live, work, api.appShow))) return;
     await Promise.all([...beforeQuit].map((f) => f()));
     flushSession(); // the debounced save may not have run yet
+    commitSettingsChange();
+    await flushHistory();
     await api.appQuit();
   } catch (e) {
     toast(errorText(e), "error");
@@ -865,11 +883,14 @@ function removeTab(id: string): Tab | undefined {
   return tab;
 }
 
-export function closeTab(id: string): void {
+/** remember: false for a tab that never connected (nothing to reopen or undo) */
+export function closeTab(id: string, remember = true): void {
+  // Handed over to another window: it leaves through releaseMovedTab, its sessions live on there
+  if (leavingTabs.has(id)) return;
   const tab = removeTab(id);
   if (!tab) return;
-  rememberClosed(tab);
-  if (tab.req || tab.ftpReq || tab.telnet || tab.serial)
+  if (remember) rememberClosed(tab);
+  if (remember && (tab.req || tab.ftpReq || tab.telnet || tab.serial))
     record("tab.close", tab.title, { target: paneTarget(tab), restore: { kind: "tab", snapshot: closedSnapshot(tab) } });
   if (tab.kind === "ftp") {
     if (tab.connId) {
@@ -900,14 +921,18 @@ export function closeAllTabs(): void {
 
 // ---- Moving tabs between windows ----
 
-/** A tab as it travels to another window (event payload). Connect requests never hold secrets. */
+/**
+ * A tab as it travels to another window (event payload), without secrets. Its terminal text follows once the receiver
+ * has taken the output over (tabScrollback), so nothing printed during the move is lost.
+ */
 export interface MovedTab {
   tab: Tab;
   /** The tab's connections; nothing else in the old window used them */
   connections: Record<string, Connection>;
-  /** Pane id → terminal text so far (plain text: colors are not kept) */
-  scrollback: Record<string, string>;
 }
+
+/** Pane id → terminal text so far (plain text: colors are not kept) */
+export type Scrollback = Record<string, string>;
 
 /**
  * Why the tab cannot move with its live sessions (an i18n key), or null. A connection shared with another tab, a connection
@@ -926,19 +951,31 @@ export function moveBlocker(tab: Tab): string | null {
 export function packTab(tab: Tab): MovedTab {
   const connections: Record<string, Connection> = {};
   for (const c of tabConns(tab)) if (c && app.connections[c]) connections[c] = $state.snapshot(app.connections[c]);
-  const scrollback: Record<string, string> = {};
-  for (const p of tab.panes) {
-    const text = paneActions.get(p.id)?.text();
-    if (text) scrollback[p.id] = text;
-  }
-  return { tab: $state.snapshot(tab), connections, scrollback };
+  const snap = $state.snapshot(tab);
+  return { tab: { ...snap, req: noSecrets(snap.req), ftpReq: noSecrets(snap.ftpReq) }, connections };
+}
+
+/** Text of the tab's terminals, once the output their xterms still have queued is in (a pane gone meanwhile is skipped) */
+export async function tabScrollback(tab: Tab): Promise<Scrollback> {
+  const out: Scrollback = {};
+  await Promise.all(
+    tab.panes.map(async (p) => {
+      const text = await paneActions.get(p.id)?.text();
+      if (text) out[p.id] = text;
+    }),
+  );
+  return out;
 }
 
 /** Terminals now shown by another window: TerminalPane must not close them when its tab goes away */
 export const movedTerms = new Set<string>();
 
+/** Tabs handed over to another window and about to leave: closing them here must not end their sessions */
+export const leavingTabs = new Set<string>();
+
 /** The tab lives in another window now: it leaves this one without closing its terminals or connections */
 export function releaseMovedTab(id: string): void {
+  leavingTabs.delete(id);
   const tab = app.tabs.find((t) => t.id === id);
   if (!tab) return;
   for (const p of tab.panes) if (p.termId) movedTerms.add(p.termId);
@@ -950,18 +987,39 @@ export function releaseMovedTab(id: string): void {
   removeTab(id);
 }
 
-/** Output of a moved terminal until its pane takes it over (the pane mounts after the attach starts) */
+/**
+ * Output of a moved terminal: buffered from the attach until both the sender's text (snapshot) and the pane are there,
+ * then the text is written first and the buffered output after it.
+ */
 export class AdoptedOutput {
   private buf: Uint8Array[] = [];
   private sink: TermOutput | null = null;
-  constructor(readonly text: string) {}
+  private writeText: ((text: string) => void) | null = null;
+  /** null until the sender's text arrives */
+  private text: string | null = null;
+  private live = false;
+  /** Ack generation of this window's attachment (term_attach) */
+  gen = 0;
   push = (b: Uint8Array): void => {
-    if (this.sink) this.sink(b);
+    if (this.live) this.sink!(b);
     else this.buf.push(b);
   };
-  attach(sink: TermOutput): void {
+  /** The sender's terminal text ("" if it never came) */
+  snapshot(text: string): void {
+    if (this.text !== null) return;
+    this.text = text;
+    this.flush();
+  }
+  attach(writeText: (text: string) => void, sink: TermOutput): void {
+    this.writeText = writeText;
     this.sink = sink;
-    for (const b of this.buf.splice(0)) sink(b);
+    this.flush();
+  }
+  private flush(): void {
+    if (this.live || !this.sink || !this.writeText || this.text === null) return;
+    this.live = true;
+    if (this.text) this.writeText(this.text);
+    for (const b of this.buf.splice(0)) this.sink(b);
   }
 }
 /** Pane id → output of a terminal moved into this window */
@@ -972,12 +1030,17 @@ export function takeAdopted(paneId: string): AdoptedOutput | undefined {
   return a;
 }
 
-/** Adds a tab moved from another window; resolves once its terminals send their output here */
-export async function adoptTab({ tab: src, connections, scrollback }: MovedTab): Promise<void> {
+/**
+ * Adds a tab moved from another window; resolves once its terminals send their output here (buffered until the
+ * sender's text arrives). The returned function finishes the move with that text, or with null when the sender
+ * kept the tab after all: then it leaves this window again without ending its sessions.
+ */
+export async function adoptTab({ tab: src, connections }: MovedTab): Promise<(scrollback: Scrollback | null) => void> {
   // Ids are per window: the tab and its panes get new ones
   const ids = new Map(src.panes.map((p) => [p.id, uid()]));
   const fresh = (old: string | null | undefined) => (old ? (ids.get(old) ?? null) : null);
-  for (const p of src.panes) adopted.set(ids.get(p.id)!, new AdoptedOutput(scrollback[p.id] ?? ""));
+  const outputs = new Map(src.panes.map((p) => [p.id, new AdoptedOutput()]));
+  for (const [old, out] of outputs) adopted.set(ids.get(old)!, out);
   Object.assign(app.connections, connections);
   app.tabs.push({
     ...src,
@@ -996,13 +1059,20 @@ export async function adoptTab({ tab: src, connections, scrollback }: MovedTab):
       const out = adopted.get(pane.id);
       if (!pane.termId || !out) return;
       try {
-        await api.termAttach(pane.termId, out.push);
+        out.gen = await api.termAttach(pane.termId, out.push);
       } catch {
         // Ended while moving
         markExited(pane, null);
       }
     }),
   );
+  return (scrollback) => {
+    if (scrollback) for (const [old, out] of outputs) out.snapshot(scrollback[old] ?? "");
+    else {
+      for (const p of tab.panes) adopted.delete(p.id);
+      releaseMovedTab(tab.id);
+    }
+  };
 }
 
 /** An empty name gives the tab its automatic name back (the program's title or the name it was opened with) */
@@ -1683,9 +1753,8 @@ function startSavedTunnels(tab: Tab, connId: string): void {
 }
 
 export async function toggleFavorite(p: Profile): Promise<void> {
-  const { hasSecret: _, hasTotp: __, hasProxySecret: ___, ...rest } = p;
   try {
-    await api.profileSave({ ...rest, favorite: !p.favorite });
+    await api.profileSave({ ...profileInput(p), favorite: !p.favorite });
     await loadProfiles();
   } catch (e) {
     toast(errorText(e), "error");
@@ -1755,7 +1824,7 @@ export async function connectTab(tab: Tab): Promise<void> {
     return;
   }
   if (!connId || !attachConn(tab, connId, tab.req.profileId)) {
-    if (!tab.connId) closeTab(tab.id); // don't leave a tab that never connected
+    if (!tab.connId) closeTab(tab.id, false); // don't leave a tab that never connected
   } else {
     tab.lastError = null;
     record("conn.open", tab.title, { target: paneTarget(tab) });
@@ -1847,7 +1916,7 @@ export async function connectFtpTab(tab: Tab): Promise<void> {
     return;
   }
   if (!connId) {
-    if (!tab.connId) closeTab(tab.id);
+    if (!tab.connId) closeTab(tab.id, false);
     return;
   }
   const old = tab.connId;

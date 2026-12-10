@@ -982,7 +982,7 @@ mod tests {
                         *late_sink.lock().unwrap() += b.len();
                     }
                     sink.lock().unwrap().extend_from_slice(&b);
-                    crate::term::term_ack(terms, id, b.len());
+                    crate::term::term_ack(terms, id, b.len(), 0);
                 }
                 Ok(())
             });

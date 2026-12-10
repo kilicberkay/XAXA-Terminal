@@ -131,6 +131,10 @@
   let disposed = false;
   /** The terminal this component opened (pane.termId becomes null first when the pane resets) */
   let openedId: string | null = null;
+  /** The open terminal's output handler (attached again if a move to another window fails) */
+  let output: ((b: Uint8Array) => void) | null = null;
+  /** Attachment generation sent with acks: 0 for a terminal opened here, else what term_attach returned */
+  let ackGen: () => number = () => 0;
   /** pane.key whose shell is open; when key increments a new shell opens in the same xterm (history kept) */
   let openedKey: number | null = null;
   /** Shell open sequence: late output from the old shell must not leak into the new session */
@@ -747,7 +751,17 @@
         if (!disposed && host.offsetWidth) showSize(cols, rows);
       });
       ro.observe(host);
-      paneActions.set(pane.id, { clear: () => t.clear(), reset: () => t.reset(), text: () => bufferText(t) });
+      paneActions.set(pane.id, {
+        clear: () => t.clear(),
+        reset: () => t.reset(),
+        // After the output already handed to xterm is processed
+        text: () => new Promise((resolve) => t.write("", () => resolve(bufferText(t)))),
+        reattach: async () => {
+          if (!openedId || !output) return;
+          const g = await api.termAttach(openedId, output);
+          ackGen = () => g;
+        },
+      });
       // Ctrl+wheel changes the font size (before xterm scrolling and page zoom)
       host.addEventListener(
         "wheel",
@@ -833,7 +847,7 @@
       t.write(b, () => {
         processed += b.length;
         if (processed >= ACK_STEP && id && live()) {
-          api.termAck(id, processed).catch(() => {});
+          api.termAck(id, processed, ackGen()).catch(() => {});
           processed = 0;
         }
       });
@@ -842,15 +856,18 @@
       if (earlyOut) earlyOut.push(b);
       else write(b);
     };
+    output = out;
+    ackGen = () => 0;
     // Moved here from another window: the session is already open, its output was redirected to this window
     const moved = again ? undefined : takeAdopted(pane.id);
     if (moved) {
       earlyOut = null;
-      if (moved.text) t.write(moved.text);
       id = pane.termId;
       if (!id) return; // it had already ended
       openedId = id;
-      moved.attach(out);
+      ackGen = () => moved.gen;
+      // The sender's text comes first, then the output that arrived here since the attach
+      moved.attach((text) => t.write(text), out);
       sent = { cols: 0, rows: 0 }; // the backend gets this window's size
       refit();
       return;

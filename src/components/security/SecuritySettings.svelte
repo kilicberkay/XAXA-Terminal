@@ -2,7 +2,7 @@
   import { tick } from "svelte";
   import { open as openFile, save as saveFile } from "@tauri-apps/plugin-dialog";
   import { api, type VaultLocation } from "../../lib/api";
-  import { loadProfiles, loadSnippets, lockVault, remember, setRemember } from "../../lib/app.svelte";
+  import { loadProfiles, loadSnippets, lockVault, remember, setRemember, settleBeforeLock } from "../../lib/app.svelte";
   import { rich, t } from "../../lib/i18n.svelte";
   import { newPasswordErrors } from "../../lib/password";
   import { record } from "../../lib/history.svelte";
@@ -36,6 +36,8 @@
   let tried = $state(false);
   let busy = $state(false);
   let error = $state("");
+  /** Import: settings in the file are applied only when ticked */
+  let withSettings = $state(false);
 
   let rememberBusy = $state(false);
   let vaultLoc = $state<VaultLocation | null>(null);
@@ -54,6 +56,8 @@
     try {
       const picked = await openFile({ directory: true, multiple: false, title: t("security.vaultLocationChoose") });
       if (typeof picked !== "string") return;
+      // Switching to a folder that holds another vault locks this one
+      await settleBeforeLock();
       vaultLoc = await api.vaultLocationSet(picked);
       toast(t("security.vaultLocationUpdated"), "success");
     } catch (e) {
@@ -66,6 +70,8 @@
   async function resetVaultDir(): Promise<void> {
     locBusy = true;
     try {
+      // Switching to a folder that holds another vault locks this one
+      await settleBeforeLock();
       vaultLoc = await api.vaultLocationSet(null);
       toast(t("security.vaultLocationUpdated"), "success");
     } catch (e) {
@@ -101,6 +107,7 @@
     clear();
     action = a;
     path = p;
+    withSettings = false;
     dlgOpen = true;
   }
 
@@ -149,8 +156,8 @@
         record("vault.export", fileName(path));
       } else {
         const res = await api.vaultImport(path, cur);
-        // Settings from the file are validated like a settings import; History can undo them
-        if (res.settings) applySettings(res.settings, true);
+        // Settings from the file only when asked; validated and guarded like a settings import, History can undo them
+        if (withSettings && res.settings) applySettings(res.settings, true);
         toast(t("security.imported", { count: res.added }), "success");
         record("vault.import", fileName(path), { count: res.added });
         await Promise.all([loadProfiles(), loadSnippets()]);
@@ -297,6 +304,22 @@
         autofocus
         disabled={busy}
       />
+    {/if}
+    {#if action === "import"}
+      <div class="flex items-start gap-2">
+        <input
+          id="{uid}-imp-settings"
+          type="checkbox"
+          class="mt-0.5"
+          bind:checked={withSettings}
+          disabled={busy}
+          aria-describedby="{uid}-imp-settings-help"
+        />
+        <div>
+          <label class="text-sm text-fg" for="{uid}-imp-settings">{t("security.importSettings")}</label>
+          <p id="{uid}-imp-settings-help" class="help">{t("security.importSettingsHelp")}</p>
+        </div>
+      </div>
     {/if}
     {#if action !== "import"}
       <NewPassword

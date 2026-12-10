@@ -105,6 +105,9 @@ export interface AutoLog {
 /** A new profile is created if id is empty */
 export type ProfileInput = Omit<Profile, "hasSecret" | "hasTotp" | "hasProxySecret">;
 
+/** A profile to save: vault flags are not sent, so saved passwords, TOTP and proxy passwords stay as they are */
+export const profileInput = ({ hasSecret: _, hasTotp: __, hasProxySecret: ___, ...rest }: Profile): ProfileInput => rest;
+
 export interface ConnectRequest {
   host: string;
   port: number;
@@ -203,6 +206,8 @@ export interface VaultStatus {
   unlocked: boolean;
   /** An unencrypted profiles.json from an old version exists: imported and deleted once the vault is created */
   legacyProfiles: boolean;
+  /** Identifies the open vault (stable over lock/unlock); missing while locked */
+  id?: string | null;
 }
 
 export interface VaultLocation {
@@ -494,6 +499,8 @@ export const api = {
   appShow: () => invoke<void>("app_show"),
   /** Opens an empty tab window (label tab-N) that asks for its tab with the tab-window-ready event */
   tabWindowOpen: (contentProtected: boolean) => invoke<string>("tab_window_open", { protected: contentProtected }),
+  /** Closes this tab window; the main window may pass the label of a tab window that never loaded */
+  tabWindowClose: (label?: string) => invoke<void>("tab_window_close", { label: label ?? null }),
 
   // Profiles and secrets (in the vault)
   profilesList: () => invoke<Profile[]>("profiles_list"),
@@ -502,6 +509,8 @@ export const api = {
   profileDelete: (id: string) => invoke<void>("profile_delete", { id }),
   /** Brings a deleted profile back from the trash with its secrets */
   profileRestore: (id: string) => invoke<Profile>("profile_restore", { id }),
+  /** Ids of deleted profiles still in the trash (restorable) */
+  profileTrashIds: () => invoke<string[]>("profile_trash_ids"),
   trashEmpty: () => invoke<void>("trash_empty"),
 
   // Local activity history (encrypted with the vault key)
@@ -524,12 +533,15 @@ export const api = {
     invoke<string>("ssh_open_shell", { connId, cols, rows, onData: outputChannel(onOutput), log }),
   termWrite: (termId: string, data: string) => invoke<void>("term_write", { termId, data }),
   termWriteRaw: (termId: string, data: number[]) => invoke<void>("term_write_raw", { termId, data }),
-  /** Flow control: bytes processed by xterm (the local terminal pauses reading at 4 MiB of unacknowledged data) */
-  termAck: (termId: string, bytes: number) => invoke<void>("term_ack", { termId, bytes }),
+  /**
+   * Flow control: bytes processed by xterm (the local terminal pauses reading at 4 MiB of unacknowledged data).
+   * generation: the attachment generation from termAttach (0 for a terminal opened in this window); stale ones are ignored.
+   */
+  termAck: (termId: string, bytes: number, generation = 0) => invoke<void>("term_ack", { termId, bytes, generation }),
   termResize: (termId: string, cols: number, rows: number) => invoke<void>("term_resize", { termId, cols, rows }),
   termClose: (termId: string) => invoke<void>("term_close", { termId }),
-  /** Sends the open terminal's further output to this window (a tab moved here); the session stays open */
-  termAttach: (termId: string, onOutput: TermOutput) => invoke<void>("term_attach", { termId, onData: outputChannel(onOutput) }),
+  /** Sends the open terminal's further output to this window (a tab moved here); the session stays open. Returns the ack generation. */
+  termAttach: (termId: string, onOutput: TermOutput) => invoke<number>("term_attach", { termId, onData: outputChannel(onOutput) }),
 
   // SSH connection and host keys
   sshConnect: (req: ConnectRequest) => invoke<ConnectResult>("ssh_connect", { req }),

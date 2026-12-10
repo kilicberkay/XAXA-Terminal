@@ -12,6 +12,7 @@
     TAG_MAX,
     type Profile,
     type ProfileColor,
+    profileInput,
     type ProfileInput,
     type SerialSettings,
   } from "../lib/api";
@@ -19,6 +20,7 @@
   import {
     activeTab,
     app,
+    beforeLock,
     beforeQuit,
     closeTab,
     COLOR_CLASS,
@@ -302,9 +304,6 @@
     anchor = row;
   }
 
-  /** Vault fields are not sent: saved passwords, TOTP and proxy passwords stay as they are */
-  const toInput = ({ hasSecret: _, hasTotp: __, hasProxySecret: ___, ...rest }: Profile): ProfileInput => rest;
-
   /**
    * Saves a change for many profiles one by one (change null = nothing to do for that one), then refreshes the list once.
    * A failed save does not stop the rest; a partial result is reported as "X of N updated".
@@ -316,7 +315,7 @@
   ): Promise<void> {
     const todo = list.flatMap((p) => {
       const c = change(p);
-      return c ? [{ ...toInput(p), ...c }] : [];
+      return c ? [{ ...profileInput(p), ...c }] : [];
     });
     if (!todo.length) return;
     let ok = 0;
@@ -946,10 +945,20 @@
   // Unmounting or quitting must not drop a delete the user already made
   $effect(() => {
     beforeQuit.add(flushDelete);
+    beforeLock.add(flushDelete);
     return () => {
       beforeQuit.delete(flushDelete);
+      beforeLock.delete(flushDelete);
       void flushDelete();
     };
+  });
+
+  // Locked from another window or the backend: the delete cannot run anymore, so the item comes back
+  $effect(() => {
+    if (app.vault === "unlocked" || !pendingDelete) return;
+    const entry = pendingDelete;
+    entry.undo();
+    for (const x of toasts.filter((x) => x.action?.run === entry.undo)) dismiss(x.id);
   });
 
   function confirmDelete(): void {

@@ -17,7 +17,8 @@ vi.hoisted(() => {
 });
 
 import type { Profile } from "../lib/api";
-import { app, beforeQuit } from "../lib/app.svelte";
+import { flushSync } from "svelte";
+import { app, beforeLock, beforeQuit } from "../lib/app.svelte";
 import { toasts } from "../lib/toast.svelte";
 import Sidebar from "./Sidebar.svelte";
 
@@ -352,6 +353,22 @@ describe("Sidebar — delete with Undo", () => {
     unmount();
     await vi.advanceTimersByTimeAsync(0);
     expect(ipc.argsOf("profile_delete")).toEqual([{ id: "p4" }]);
+  });
+
+  it("the beforeLock hook commits a pending delete; a lock from elsewhere brings the row back instead", async () => {
+    render(Sidebar);
+    await deleteViaMenu("nas");
+    await Promise.all([...beforeLock].map((f) => f()));
+    expect(ipc.argsOf("profile_delete")).toEqual([{ id: "p4" }]);
+
+    await deleteViaMenu("web-1");
+    app.vault = "locked"; // vault-locked from another window: the delete could only fail now
+    flushSync();
+    await expire();
+    expect(ipc.argsOf("profile_delete")).toEqual([{ id: "p4" }]);
+    expect(undoToast()).toBeUndefined();
+    expect(toasts.filter((t) => t.kind === "error")).toEqual([]);
+    app.vault = "loading";
   });
 
   it("the beforeQuit hook waits for a pending delete", async () => {

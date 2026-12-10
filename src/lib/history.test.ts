@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearMocks } from "@tauri-apps/api/mocks";
 import type { Profile } from "./api";
-import { disposeApp, loadApp, settle, type AppCtx } from "./test-utils";
+import { deferred, disposeApp, loadApp, settle, type AppCtx } from "./test-utils";
 
 let a: AppCtx;
 let h: typeof import("./history.svelte");
@@ -75,10 +75,95 @@ describe("queue", () => {
     h.record("conn.open", "web");
     expect(h.history.events).toHaveLength(1);
     a.vaultLocked();
-    expect(h.history).toEqual({ events: [], loaded: false });
+    expect(h.history).toEqual({ events: [], loaded: false, trash: [] });
     h.record("conn.open", "web");
     await flushTimers();
     expect(a.io.of("history_append")).toEqual([]);
+  });
+
+  it("quitting writes the queue and a settings change still in its debounce", async () => {
+    h.record("conn.open", "web");
+    a.settings.cursorStyle = "bar";
+    a.flushSync();
+    await a.requestQuit();
+    const order = a.io.calls.map((c) => c.cmd).filter((c) => c === "history_append" || c === "app_quit");
+    expect(order[order.length - 1]).toBe("app_quit");
+    expect(types()).toEqual(["conn.open", "settings.change"]);
+  });
+
+  it("overlapping flushes send each event once, in order", async () => {
+    const gate = deferred<void>();
+    a.io.handlers.history_append = () => gate.promise;
+    h.record("conn.open", "a");
+    const first = h.flushHistory();
+    h.record("conn.close", "b");
+    const second = h.flushHistory();
+    await settle();
+    expect(a.io.of("history_append")).toHaveLength(1);
+    gate.resolve();
+    await Promise.all([first, second]);
+    expect(types()).toEqual(["conn.open", "conn.close"]);
+  });
+
+  it("a failed write stays queued for the next flush", async () => {
+    let fail = true;
+    a.io.handlers.history_append = () => {
+      if (fail) throw "err.vault.write";
+    };
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    h.record("conn.open", "a");
+    await h.flushHistory();
+    fail = false;
+    await h.flushHistory();
+    const sent = a.io.of("history_append").map((x) => (x.events as { type: string }[]).map((e) => e.type));
+    expect(sent).toEqual([["conn.open"], ["conn.open"]]);
+  });
+
+  it("measures the event size in UTF-8 bytes, like the backend", async () => {
+    // 6000 UTF-16 chars, 18000 bytes: over the limit only when counted in bytes
+    const snippet = { id: "s1", name: "big", command: "€".repeat(6000), execute: false };
+    h.record("snippet.delete", "big", { restore: { kind: "snippet", snippet } });
+    await flushTimers();
+    expect(appended()[0]).not.toHaveProperty("restore");
+    expect(new TextEncoder().encode(JSON.stringify(appended()[0])).length).toBeLessThan(16 * 1024);
+  });
+
+  it("a lock from elsewhere keeps the queue and writes it after unlocking the same vault", async () => {
+    let id = "vault-a";
+    a.io.handlers.vault_status = () => ({ exists: true, unlocked: true, legacyProfiles: false, id });
+    await a.vaultOpened();
+    await settle();
+    h.record("conn.open", "web");
+    a.vaultLocked(); // vault-locked event: this window did not flush first
+    await flushTimers();
+    expect(a.io.of("history_append")).toEqual([]);
+    await a.vaultOpened();
+    await settle();
+    expect(types()).toEqual(["conn.open"]);
+
+    // Another vault (location switched, reset): the kept events are dropped, not written into it
+    h.record("conn.close", "web");
+    a.vaultLocked();
+    id = "vault-b";
+    await a.vaultOpened();
+    await flushTimers();
+    expect(types()).toEqual(["conn.open"]);
+  });
+
+  it("lockVault runs the beforeLock hooks before writing the history and locking", async () => {
+    const order: string[] = [];
+    const hook = async () => {
+      order.push("hook");
+      h.record("profile.delete", "web");
+    };
+    a.beforeLock.add(hook);
+    a.io.handlers.history_append = () => void order.push("history_append");
+    a.io.handlers.vault_lock = () => void order.push("vault_lock");
+    a.lockVault();
+    await settle();
+    a.beforeLock.delete(hook);
+    expect(order).toEqual(["hook", "history_append", "vault_lock"]);
+    expect(types()).toEqual(["vault.lock", "profile.delete"]);
   });
 
   it("loadHistory keeps valid events from the file and the ones not written yet", async () => {
@@ -142,6 +227,19 @@ describe("emitters", () => {
     expect(appended()).toHaveLength(1);
   });
 
+  it("a settings change from another window is recorded only there", async () => {
+    const next = { ...JSON.parse(JSON.stringify(a.settings)), cursorStyle: "bar" };
+    localStorage.setItem("xaxa.settings", JSON.stringify(next));
+    dispatchEvent(new StorageEvent("storage", { key: "xaxa.settings", newValue: JSON.stringify(next) }));
+    await flushTimers();
+    expect(a.settings.cursorStyle).toBe("bar");
+    expect(appended().map((e) => [e.type, e.target])).toEqual([]);
+    // A later local change is recorded against the synced state
+    a.settings.cursorStyle = "underline";
+    await flushTimers();
+    expect(appended()).toMatchObject([{ type: "settings.change", target: "cursorStyle" }]);
+  });
+
   it("settings import is labelled as an import", async () => {
     const { importSettings } = await import("./settings.svelte");
     expect(importSettings(JSON.stringify({ format: "xaxa-terminal-settings", version: 1, settings: { scrollback: 5000 } }))).toBe(true);
@@ -171,6 +269,8 @@ describe("restore", () => {
 
   it("profile: restored from the trash; disabled once it is back", async () => {
     a.io.handlers.profile_restore = () => prof("p1");
+    a.io.handlers.profile_trash_ids = () => [];
+    h.history.trash = ["p1"];
     const e = ev({ kind: "profile", id: "p1" });
     await run(e);
     expect(a.io.of("profile_restore")).toEqual([{ id: "p1" }]);
@@ -178,6 +278,16 @@ describe("restore", () => {
     const again = ev({ kind: "profile", id: "p1" });
     a.app.profiles = [prof("p1")];
     expect(h.canRestore(again, [again])).toBe(false);
+  });
+
+  it("profile: not offered once the trash dropped it (the trash keeps less than the history)", async () => {
+    a.io.handlers.history_get = () => [ev({ kind: "profile", id: "old" }), ev({ kind: "profile", id: "p2" })];
+    a.io.handlers.profile_trash_ids = () => ["p2"];
+    await h.loadHistory();
+    expect(h.history.events.map((e) => h.canRestore(e, h.history.events))).toEqual([false, true]);
+    // Deleted after the panel read the trash
+    h.record("profile.delete", "web", { restore: { kind: "profile", id: "p3" } });
+    expect(h.canRestore(h.history.events.at(-1)!, h.history.events)).toBe(true);
   });
 
   it("profileEdit: saves the old version; disabled if the profile was deleted", async () => {

@@ -7,6 +7,7 @@
     splitTags,
     TAG_MAX,
     TAGS_MAX,
+    profileInput,
     type AuthMethod,
     type ForwardKind,
     type GeneratedKey,
@@ -22,7 +23,7 @@
   import { isRtl, t } from "../lib/i18n.svelte";
   import { onWindows } from "../lib/settings.svelte";
   import { errorText, toast } from "../lib/toast.svelte";
-  import { profileInput, record } from "../lib/history.svelte";
+  import { record } from "../lib/history.svelte";
   import GroupPicker from "./GroupPicker.svelte";
   import Icon from "./Icon.svelte";
   import Modal from "./Modal.svelte";

@@ -33,7 +33,7 @@ const ev = (type: HistoryEvent["type"], label: string, extra: Partial<HistoryEve
 });
 
 async function setup(events: HistoryEvent[], handlers: Record<string, Handler> = {}) {
-  const m = mockApi({ history_get: () => events, ...handlers });
+  const m = mockApi({ history_get: () => events, profile_trash_ids: () => ["p1", "p2", "p3"], ...handlers });
   const r = render(HistoryPanel);
   await flush();
   return { m, ...r };

@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, within } from "@testing-library/svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { tick } from "svelte";
+import { flushSync, tick } from "svelte";
 
 // settings.svelte.ts (via app.svelte.ts) needs matchMedia when it loads; jsdom has none
 vi.hoisted(() => {
@@ -17,7 +17,7 @@ vi.hoisted(() => {
 });
 
 import type { Snippet } from "../lib/api";
-import { app } from "../lib/app.svelte";
+import { app, beforeLock } from "../lib/app.svelte";
 import { toasts } from "../lib/toast.svelte";
 import SnippetsPanel from "./SnippetsPanel.svelte";
 import { clearMocks, expectAccessibleNames, flush, mockApi, type Handler } from "./test-utils";
@@ -248,6 +248,21 @@ describe("SnippetsPanel", () => {
       expect(m.argsOf("snippets_set")).toEqual([{ snippets: [s2] }]);
       expect(app.snippets).toEqual([s2]);
       expect(undoToast()).toBeUndefined();
+    });
+
+    it("the beforeLock hook commits a pending delete; a lock from elsewhere drops it and its Undo toast", async () => {
+      const { m } = setup();
+      await fireEvent.click(screen.getByRole("button", { name: "Delete: Disk" }));
+      await Promise.all([...beforeLock].map((f) => f()));
+      expect(m.argsOf("snippets_set")).toEqual([{ snippets: [s2] }]);
+
+      await fireEvent.click(screen.getByRole("button", { name: /^Delete: / }));
+      app.vault = "locked";
+      flushSync();
+      expect(undoToast()).toBeUndefined();
+      await vi.advanceTimersByTimeAsync(6000);
+      expect(m.argsOf("snippets_set")).toHaveLength(1);
+      app.vault = "loading";
     });
 
     it("Undo brings the snippet back and saves nothing", async () => {

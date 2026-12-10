@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { app, beforeQuit, saveSnippets } from "../lib/app.svelte";
+  import { app, beforeLock, beforeQuit, saveSnippets } from "../lib/app.svelte";
   import { NAME_MAX, snippetError, type Snippet } from "../lib/snippets";
   import { fold } from "../lib/fold";
   import { t } from "../lib/i18n.svelte";
@@ -137,10 +137,20 @@
   // The panel unmounts when its section collapses; quitting must not drop the delete either
   $effect(() => {
     beforeQuit.add(flushDelete);
+    beforeLock.add(flushDelete);
     return () => {
       beforeQuit.delete(flushDelete);
+      beforeLock.delete(flushDelete);
       void flushDelete();
     };
+  });
+
+  // Locked from another window or the backend: the delete cannot run anymore, so the item comes back
+  $effect(() => {
+    if (app.vault === "unlocked" || !pendingDelete) return;
+    const entry = pendingDelete;
+    entry.undo();
+    for (const x of toasts.filter((x) => x.action?.run === entry.undo)) dismiss(x.id);
   });
 
   // A lock clears the vault's snippets from memory: the form drops its copy too

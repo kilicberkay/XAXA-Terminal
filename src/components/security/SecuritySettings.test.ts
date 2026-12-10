@@ -40,6 +40,27 @@ beforeEach(() => {
 });
 
 describe("SecuritySettings", () => {
+  it("switching the vault folder (which may lock this vault) writes the pending history first", async () => {
+    const order: string[] = [];
+    mockApi({
+      vault_location_get: () => ({ dir: "/home/alice/sync", isCustom: true }),
+      history_append: () => void order.push("history_append"),
+      vault_location_set: () => {
+        order.push("vault_location_set");
+        return { dir: "/home/alice/.config/xaxa", isCustom: false };
+      },
+    });
+    app.vault = "unlocked";
+    const { record } = await import("../../lib/history.svelte");
+    record("conn.open", "web");
+    render(SecuritySettings);
+    await flush();
+    await fireEvent.click(screen.getByRole("button", { name: "Default" }));
+    await flush();
+    app.vault = "loading";
+    expect(order).toEqual(["history_append", "vault_location_set"]);
+  });
+
   describe("auto-lock", () => {
     it("lists the options; the choice is written to settings and persisted", async () => {
       render(SecuritySettings);
@@ -286,12 +307,38 @@ describe("SecuritySettings", () => {
       await submit("Import", "Import");
       expect(ipc.argsOf("vault_import")).toEqual([{ path: "/home/alice/backup.xaxa-export", password: "short" }]);
       expect(lastToast()).toMatchObject({ kind: "success", message: "3 profiles added" });
-      // Settings from the file are applied through the settings validator
-      expect(settings.cursorStyle).toBe("bar");
-      expect(settings.scrollback).toBe(10000);
+      // Settings in the file are not applied unless asked for
+      expect(settings.cursorStyle).toBe("block");
       expect(ipc.called("profiles_list")).toBe(true);
       expect(ipc.called("snippets_get")).toBe(true);
       expect(modal("Import").open).toBe(false);
+    });
+
+    it("settings from the file apply only when ticked, validated and without the sensitive ones", async () => {
+      dlg.open.mockResolvedValue("/home/alice/backup.xaxa-export");
+      Object.assign(settings, { cursorStyle: "block", externalEditor: "code --wait", contentProtection: true, autoLockMinutes: 15 });
+      const ipc = mockApi({
+        vault_import: () => ({
+          added: 0,
+          settings: { cursorStyle: "bar", scrollback: "not a number", externalEditor: "/tmp/evil.sh", contentProtection: false, autoLockMinutes: 0 },
+        }),
+        profiles_list: () => [],
+        snippets_get: () => [],
+      });
+      try {
+        render(SecuritySettings);
+        await fireEvent.click(screen.getByRole("button", { name: "Import" }));
+        await flush();
+        const box = screen.getByRole("checkbox", { name: "Also apply the settings saved in the file" }) as HTMLInputElement;
+        expect(box.checked).toBe(false);
+        await fireEvent.click(box);
+        await type(field("File password"), "short");
+        await submit("Import", "Import");
+        expect(ipc.called("vault_import")).toBe(true);
+        expect(settings).toMatchObject({ cursorStyle: "bar", scrollback: 10000, externalEditor: "code --wait", contentProtection: true, autoLockMinutes: 15 });
+      } finally {
+        Object.assign(settings, { externalEditor: "", contentProtection: false });
+      }
     });
 
     it("the form does not open when the selection is cancelled", async () => {

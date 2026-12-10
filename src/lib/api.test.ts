@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearMocks } from "@tauri-apps/api/mocks";
 import { Channel } from "@tauri-apps/api/core";
 import { api, onDragOutFetch, onExternalEdit, onForwardClosed, onFtpClosed, onSshClosed, onSshWarning, onTermExit, onTransferProgress,
-  onTransferScan, onVaultLocked, type ConnectRequest, type ForwardSpec, type FtpConnectRequest, type ProfileInput, type Snippet } from "./api";
+  onTransferScan, onVaultLocked, profileInput, type ConnectRequest, type ForwardSpec, type FtpConnectRequest, type ProfileInput, type Snippet } from "./api";
 import { ipc } from "./test-utils";
 
 let io: ReturnType<typeof ipc>;
@@ -79,10 +79,14 @@ const cases: Case[] = [
   ["localShells", [], "local_shells", {}],
   ["termWrite", ["t1", "ls\r"], "term_write", { termId: "t1", data: "ls\r" }],
   ["termWriteRaw", ["t1", [0x7f, 0xff]], "term_write_raw", { termId: "t1", data: [0x7f, 0xff] }],
-  ["termAck", ["t1", 131072], "term_ack", { termId: "t1", bytes: 131072 }],
+  ["termAck", ["t1", 131072], "term_ack", { termId: "t1", bytes: 131072, generation: 0 }],
+  ["termAck", ["t1", 131072, 2], "term_ack", { termId: "t1", bytes: 131072, generation: 2 }],
   ["termResize", ["t1", 80, 24], "term_resize", { termId: "t1", cols: 80, rows: 24 }],
   ["termClose", ["t1"], "term_close", { termId: "t1" }],
   ["tabWindowOpen", [true], "tab_window_open", { protected: true }],
+  ["tabWindowClose", [], "tab_window_close", { label: null }],
+  ["profileTrashIds", [], "profile_trash_ids", {}],
+  ["tabWindowClose", ["tab-2"], "tab_window_close", { label: "tab-2" }],
   ["sshConnect", [req], "ssh_connect", { req }],
   ["sshDefaultKeys", [], "ssh_default_keys", {}],
   ["sshTrustHostKey", ["h", 2222, "SHA256:x", true], "ssh_trust_host_key", { host: "h", port: 2222, fingerprint: "SHA256:x", replace: true, once: false }],
@@ -272,5 +276,16 @@ describe("events", () => {
     await onVaultLocked(cb);
     await io.emit("vault-locked", { unused: 1 });
     expect(cb).toHaveBeenCalledWith();
+  });
+});
+
+describe("profileInput", () => {
+  it("drops only the vault flags, so a save keeps the stored secrets", () => {
+    const p = {
+      id: "p1", name: "web", group: "prod", host: "192.0.2.10", port: 22, username: "root", auth: "password" as const,
+      keyPath: null, jumpProfileId: "j1", favorite: true, hasSecret: true, hasTotp: true, hasProxySecret: true,
+    };
+    const { hasSecret: _, hasTotp: __, hasProxySecret: ___, ...rest } = p;
+    expect(profileInput(p)).toEqual(rest);
   });
 });

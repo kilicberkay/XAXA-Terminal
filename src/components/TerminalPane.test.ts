@@ -174,12 +174,12 @@ describe("TerminalPane — input and output", () => {
     expect(ipc.argsOf("term_ack")).toEqual([]);
     term.flushWrites();
     // 192 KiB processed: reported once after passing 128 KiB, together with what accumulated
-    expect(ipc.argsOf("term_ack")).toEqual([{ termId: "t1", bytes: 128 * 1024 }]);
+    expect(ipc.argsOf("term_ack")).toEqual([{ termId: "t1", bytes: 128 * 1024, generation: 0 }]);
     outputs[0].onmessage(chunk);
     term.flushWrites();
     expect(ipc.argsOf("term_ack")).toEqual([
-      { termId: "t1", bytes: 128 * 1024 },
-      { termId: "t1", bytes: 128 * 1024 },
+      { termId: "t1", bytes: 128 * 1024, generation: 0 },
+      { termId: "t1", bytes: 128 * 1024, generation: 0 },
     ]);
   });
 
@@ -1416,30 +1416,38 @@ describe("TerminalPane — moving between windows", () => {
   it("a pane moved here shows the earlier text and the live output without opening a new shell", async () => {
     vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(800);
     vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(600);
-    const ipc = mockApi({});
+    const ipc = mockApi({ term_attach: () => 3, term_ack: () => undefined });
     openLocal(null);
     const original = app.tabs[0];
     const moved = packTab(original);
     moved.tab.panes[0].termId = "t5";
-    moved.scrollback[original.panes[0].id] = "old text";
+    const oldPane = original.panes[0].id;
     closeTab(original.id);
 
-    await adoptTab(moved);
+    const finish = await adoptTab(moved);
     const tab = app.tabs[0];
     const { unmount } = render(TerminalPane, { tab, pane: tab.panes[0] });
     await flush();
     const [attach] = ipc.argsOf("term_attach");
     expect(attach.termId).toBe("t5");
+    // Output after the attach waits for the sender's text, then follows it
     (attach.onData as { onmessage: (b: ArrayBuffer) => void }).onmessage(new TextEncoder().encode("live").buffer);
     const term = terms[0];
-    expect(term.text()).toContain("old text");
-    expect(term.text()).toContain("live");
+    expect(term.text()).not.toContain("live");
+    finish({ [oldPane]: "old text" });
+    expect(term.text()).toMatch(/old text[^]*live/);
+    // Acks carry this window's attachment generation, so the old window's late acks do not count for it
+    (attach.onData as { onmessage: (b: ArrayBuffer) => void }).onmessage(new Uint8Array(128 * 1024).buffer as ArrayBuffer);
+    term.flushWrites();
+    expect(ipc.argsOf("term_ack")).toEqual([{ termId: "t5", bytes: 128 * 1024 + 4, generation: 3 }]);
     expect(ipc.called("local_open")).toBe(false);
     expect(ipc.argsOf("term_resize")).toEqual([{ termId: "t5", cols: 80, rows: 24 }]);
 
     // Its text for the next move: wrapped lines join, the cursor column comes back (the prompt's space included)
     term.lines = [{ text: "$ echo a" }, { text: "bbbb" }, { text: "cc", wrapped: true }, { text: "$ " }];
-    expect(paneActions.get(tab.panes[0].id)!.text()).toBe("$ echo a\r\nbbbbcc\r\n$\x1b[3G");
+    const text = paneActions.get(tab.panes[0].id)!.text();
+    term.flushWrites();
+    expect(await text).toBe("$ echo a\r\nbbbbcc\r\n$\x1b[3G");
 
     // Moved on to another window: unmounting leaves the session running
     movedTerms.add("t5");

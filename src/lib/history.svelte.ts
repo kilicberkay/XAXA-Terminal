@@ -1,7 +1,7 @@
 // Local activity history: events are queued, then appended to the encrypted history.xaxa (vault key) in batches.
 // Never recorded: terminal input, values typed into snippet {{variables}}, passwords or other secrets.
 import { untrack } from "svelte";
-import { api, type Profile, type ProfileInput, type Snippet } from "./api";
+import { api, profileInput, type ProfileInput, type Snippet } from "./api";
 import { app, loadProfiles, reopenTab, saveSnippets, type ClosedTab } from "./app.svelte";
 import { applySettings, settings, settingsSource, type Settings } from "./settings.svelte";
 import { toastHooks } from "./toast.svelte";
@@ -60,39 +60,81 @@ type Extra = Pick<HistoryEvent, "target" | "count" | "ref" | "restore">;
 export const FLUSH_MS = 2000;
 const BATCH = 100;
 const MAX_LABEL = 300;
-/** Keeps an event under the backend's 16 KiB limit: a bigger restore payload is dropped */
-const MAX_EVENT_CHARS = 15000;
+/** Keeps an event under the backend's 16 KiB (UTF-8 bytes) limit: a bigger restore payload is dropped */
+const MAX_EVENT_BYTES = 15000;
 /** Settings that change too often to be worth a history entry */
 const QUIET_SETTINGS = ["sidePanelWidth", "fontSize", "checklist"] as const;
 
-/** events: oldest first; loaded once the panel has read the file */
-export const history = $state({ events: [] as HistoryEvent[], loaded: false });
+/** events: oldest first; loaded once the panel has read the file. trash: ids of deleted profiles still restorable. */
+export const history = $state({ events: [] as HistoryEvent[], loaded: false, trash: [] as string[] });
 let queue: HistoryEvent[] = [];
 let timer: ReturnType<typeof setTimeout> | null = null;
+/** Flushes run one after another: two overlapping ones would send the same batch twice */
+let flushing: Promise<void> = Promise.resolve();
+/** Id of the open vault (VaultStatus.id); null while locked or unknown */
+let vaultId: string | null = null;
+/** Events not written when another window or the backend locked the vault; written after unlocking the same vault */
+let kept: { vault: string; events: HistoryEvent[] } | null = null;
+
+const encoder = new TextEncoder();
 
 export function record(type: HistoryType, label: string, extra: Extra = {}): void {
   if (app.vault !== "unlocked") return;
   const e: HistoryEvent = { id: crypto.randomUUID(), at: Date.now(), type, label: label.slice(0, MAX_LABEL), ...extra };
   if (e.target) e.target = e.target.slice(0, MAX_LABEL);
-  if (JSON.stringify(e).length > MAX_EVENT_CHARS) delete e.restore;
+  if (encoder.encode(JSON.stringify(e)).length > MAX_EVENT_BYTES) delete e.restore;
   queue.push(e);
   if (history.loaded) history.events.push(e);
+  // Just moved to the trash (the panel's list was read before)
+  if (e.restore?.kind === "profile" && !history.trash.includes(e.restore.id)) history.trash.push(e.restore.id);
   if (timer) clearTimeout(timer);
   timer = setTimeout(() => void flushHistory(), FLUSH_MS);
 }
 
-/** Writes the queued events now (before a lock); never throws */
-export async function flushHistory(): Promise<void> {
+/** Writes the queued events now (before a lock or quit); never throws. A failed batch stays queued for the next flush. */
+export function flushHistory(): Promise<void> {
   if (timer) clearTimeout(timer);
   timer = null;
-  while (queue.length) {
-    const batch = queue.splice(0, BATCH);
+  flushing = flushing.then(writeQueue);
+  return flushing;
+}
+
+async function writeQueue(): Promise<void> {
+  while (queue.length && app.vault === "unlocked") {
+    const q = queue;
+    const batch = q.slice(0, BATCH);
     try {
       await api.historyAppend(batch);
     } catch (e) {
       console.warn("history not saved", e);
+      return;
     }
+    // A reset meanwhile replaced the queue; events recorded meanwhile are behind the batch
+    if (q === queue) q.splice(0, batch.length);
   }
+}
+
+/** The vault locked (this window, another one, or the backend): unwritten events wait in memory for the same vault */
+export function historyLocked(): void {
+  if (timer) clearTimeout(timer);
+  timer = null;
+  if (queue.length && vaultId) kept = { vault: vaultId, events: [...(kept?.vault === vaultId ? kept.events : []), ...queue] };
+  queue = [];
+  vaultId = null;
+  history.events = [];
+  history.loaded = false;
+  history.trash = [];
+}
+
+/** A vault was opened: events kept from a lock are written if it is the vault they belong to, else dropped */
+export function historyVaultOpened(id: string | null): void {
+  vaultId = id;
+  const back = kept && kept.vault === id ? kept.events : [];
+  kept = null;
+  if (!back.length) return;
+  queue.unshift(...back);
+  if (history.loaded) history.events = [...back, ...history.events];
+  void flushHistory();
 }
 
 const isEvent = (v: unknown): v is HistoryEvent => {
@@ -102,7 +144,10 @@ const isEvent = (v: unknown): v is HistoryEvent => {
 
 /** Reads the history file (when the panel opens); events not written yet are kept */
 export async function loadHistory(): Promise<void> {
-  const saved = (await api.historyGet()).filter(isEvent);
+  // The trash keeps fewer and shorter than the history: a profile event is restorable only while its entry is there
+  const [got, trash] = await Promise.all([api.historyGet(), api.profileTrashIds()]);
+  const saved = got.filter(isEvent);
+  history.trash = trash;
   const ids = new Set(saved.map((e) => e.id));
   history.events = [...saved, ...queue.filter((e) => !ids.has(e.id))];
   history.loaded = true;
@@ -111,20 +156,25 @@ export async function loadHistory(): Promise<void> {
 /** Deletes the history file and the deleted-profiles trash */
 export async function clearHistory(): Promise<void> {
   queue = [];
+  kept = null;
   if (timer) clearTimeout(timer);
   timer = null;
   await api.historyClear();
   await api.trashEmpty();
   history.events = [];
+  history.trash = [];
 }
 
-/** Lock or vault reset: nothing stays in memory */
+/** Vault reset: nothing stays in memory */
 export function resetHistory(): void {
   queue = [];
+  kept = null;
+  vaultId = null;
   if (timer) clearTimeout(timer);
   timer = null;
   history.events = [];
   history.loaded = false;
+  history.trash = [];
 }
 
 export const isRestored = (e: HistoryEvent, all: HistoryEvent[]): boolean =>
@@ -136,14 +186,11 @@ const hasProfile = (id: string): boolean => app.profiles.some((p) => p.id === id
 export function canRestore(e: HistoryEvent, all: HistoryEvent[]): boolean {
   const r = e.restore;
   if (!r || isRestored(e, all)) return false;
-  if (r.kind === "profile") return !hasProfile(r.id);
+  if (r.kind === "profile") return !hasProfile(r.id) && history.trash.includes(r.id);
   if (r.kind === "profileEdit") return hasProfile(r.before.id);
   if (r.kind === "groups") return r.moves.some((m) => hasProfile(m.id));
   return true;
 }
-
-/** Vault fields are not part of a profile save: saved passwords, TOTP and proxy passwords stay as they are */
-export const profileInput = ({ hasSecret: _, hasTotp: __, hasProxySecret: ___, ...rest }: Profile): ProfileInput => rest;
 
 /** Undoes the event; errors are thrown to the caller. The restore is logged as its own event. */
 export async function restore(e: HistoryEvent): Promise<void> {
@@ -151,6 +198,8 @@ export async function restore(e: HistoryEvent): Promise<void> {
   if (!r || !canRestore(e, history.events)) return;
   if (r.kind === "profile") {
     await api.profileRestore(r.id);
+    // A jump host in the trash comes back with it
+    history.trash = await api.profileTrashIds().catch(() => history.trash.filter((id) => id !== r.id));
     await loadProfiles();
   } else if (r.kind === "profileEdit") {
     await api.profileSave(r.before);
@@ -203,6 +252,12 @@ function commitSettings(): void {
   const now = $state.snapshot(settings);
   const before = savedSettings;
   savedSettings = now;
+  // Applied from another window's change: that window records it
+  if (settingsSource.remote) {
+    settingsSource.remote = false;
+    settingsSource.imported = false;
+    return;
+  }
   const type = settingsSource.imported ? "settings.import" : "settings.change";
   settingsSource.imported = false;
   const quiet: readonly string[] = QUIET_SETTINGS;
@@ -211,6 +266,13 @@ function commitSettings(): void {
   );
   if (changed.length)
     record(type, "", { target: changed.join(", "), count: changed.length, restore: { kind: "settings", before } });
+}
+
+/** Records a settings change still waiting for its debounce (before quitting) */
+export function commitSettingsChange(): void {
+  if (!settingsTimer) return;
+  clearTimeout(settingsTimer);
+  commitSettings();
 }
 
 $effect.root(() => {

@@ -119,6 +119,21 @@ describe("connected", () => {
     expect(tab.lastError).toBeNull();
   });
 
+  it("a tab that never connected is not remembered as closed or recorded", async () => {
+    a.app.vault = "unlocked";
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    script([new Error("Connection refused by 192.0.2.10")]);
+    await a.openProfile(jump);
+    a.io.handlers.ftp_connect = () => Promise.reject("Connection refused by 192.0.2.11");
+    await a.openProfile({ ...jump, id: "p2", protocol: "ftp", port: 21 });
+    await settle();
+    expect(a.app.tabs).toEqual([]);
+    expect(a.closedTabCount()).toBe(0);
+    await (await import("./history.svelte")).flushHistory();
+    const types = a.io.of("history_append").flatMap((x) => (x.events as { type: string }[]).map((e) => e.type));
+    expect(types).not.toContain("tab.close");
+  });
+
   it("an FTP profile in active mode asks for it on connect and reconnect", async () => {
     a.io.handlers.ftp_connect = () => "ftp1";
     await a.openProfile({ ...jump, protocol: "ftp", port: 21, ftpActive: true });
