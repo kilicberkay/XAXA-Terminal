@@ -519,7 +519,7 @@ pub async fn telnet_open<R: Runtime>(
         .await
         .map_err(|_| "err.ssh.timeout".to_string())?
         .map_err(|e| crate::err!("err.ssh.connect", error = e))?;
-    let _ = stream.set_nodelay(true);
+    tune(&stream);
     let log = crate::session_log::open_auto(&app, log).await?;
 
     let id = Terminals::new_id();
@@ -543,6 +543,13 @@ pub async fn telnet_open<R: Runtime>(
     );
 
     Ok(id)
+}
+
+/// Telnet has no keepalive of its own: TCP keepalive notices a peer that vanished without closing.
+fn tune(stream: &tokio::net::TcpStream) {
+    let _ = stream.set_nodelay(true);
+    let keepalive = socket2::TcpKeepalive::new().with_time(Duration::from_secs(30));
+    let _ = socket2::SockRef::from(stream).set_tcp_keepalive(&keepalive);
 }
 
 #[cfg(test)]
@@ -778,6 +785,8 @@ mod tests {
         });
 
         let stream = TcpStream::connect(addr).await.unwrap();
+        tune(&stream);
+        assert!(socket2::SockRef::from(&stream).keepalive().unwrap());
         let (out_tx, mut out_rx) = mpsc::unbounded_channel::<Vec<u8>>();
         let (done_tx, done_rx) = tokio::sync::oneshot::channel::<()>();
         let done_tx = Mutex::new(Some(done_tx));
