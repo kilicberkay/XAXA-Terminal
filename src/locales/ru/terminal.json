@@ -99,12 +99,13 @@
   "terminal.splitColTitle": "Разделить по вертикали ({keys})",
   "terminal.splitUnavailable": "Разделение недоступно во вкладках последовательного порта и telnet",
   "terminal.renamePane": "Переименовать панель",
-  "terminal.pasteOneLine": "Вставить одной строкой",
+  "terminal.pasteOneLine": "Вставить без переносов строк",
   "terminal.riskyPasteTitle": "Вставить рискованную команду?",
   "terminal.riskyPasteBody": {
     "one": "Мультивыполнение включено: эта команда sudo / rm -rf уйдёт в {count} терминал.",
     "few": "Мультивыполнение включено: эта команда sudo / rm -rf уйдёт в {count} терминала.",
     "many": "Мультивыполнение включено: эта команда sudo / rm -rf уйдёт в {count} терминалов.",
     "other": "Мультивыполнение включено: эта команда sudo / rm -rf уйдёт в {count} терминала."
-  }
+  },
+  "terminal.pasteOneLineNote": "Без переносов строки объединяются пробелами в одну команду; ничего не выполнится, пока вы не нажмёте Enter."
 }

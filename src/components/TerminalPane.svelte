@@ -1305,6 +1305,9 @@
           {t("terminal.cancel")}
         </button>
       </div>
+      {#if pasteLines > 1}
+        <p class="text-subtle" data-paste-join-note>{t("terminal.pasteOneLineNote")}</p>
+      {/if}
       {#if pasteDanger}
         <p class="text-warning" data-paste-danger>{t("terminal.riskyPasteBody", { count: joinedCount() })}</p>
       {/if}
@@ -1315,6 +1318,7 @@
   {#if sizeBadge}
     <div
       class="pointer-events-none absolute top-1/2 left-1/2 z-20 -translate-x-1/2 -translate-y-1/2 rounded-md bg-black/70 px-2 py-1 font-mono text-xs text-fg"
+      dir="ltr"
       aria-hidden="true"
       data-size-badge
     >

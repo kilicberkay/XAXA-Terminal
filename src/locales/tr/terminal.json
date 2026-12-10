@@ -96,9 +96,10 @@
   "terminal.splitColTitle": "Üst üste böl ({keys})",
   "terminal.splitUnavailable": "Seri port ve telnet sekmelerinde bölme yapılamaz",
   "terminal.renamePane": "Bölmeyi yeniden adlandır",
-  "terminal.pasteOneLine": "Tek satır olarak yapıştır",
+  "terminal.pasteOneLine": "Satır sonları olmadan yapıştır",
   "terminal.riskyPasteTitle": "Riskli bir komut yapıştırılsın mı?",
   "terminal.riskyPasteBody": {
     "other": "Çoklu komut açık: bu sudo / rm -rf komutu {count} terminale gidecek."
-  }
+  },
+  "terminal.pasteOneLineNote": "Satır sonları olmadan satırlar boşlukla birleştirilip tek komut olur; Enter'a basana kadar hiçbir şey çalışmaz."
 }

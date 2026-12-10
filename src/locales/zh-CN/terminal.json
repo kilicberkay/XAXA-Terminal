@@ -96,9 +96,10 @@
   "terminal.splitColTitle": "上下拆分 ({keys})",
   "terminal.splitUnavailable": "串口和 telnet 标签页不支持拆分",
   "terminal.renamePane": "重命名窗格",
-  "terminal.pasteOneLine": "合并为一行粘贴",
+  "terminal.pasteOneLine": "去掉换行后粘贴",
   "terminal.riskyPasteTitle": "粘贴有风险的命令？",
   "terminal.riskyPasteBody": {
     "other": "多终端同步已开启：此 sudo / rm -rf 命令将发送到 {count} 个终端。"
-  }
+  },
+  "terminal.pasteOneLineNote": "去掉换行后，各行会用空格合并为一条命令；按 Enter 之前不会执行任何内容。"
 }

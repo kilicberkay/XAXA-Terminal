@@ -97,10 +97,11 @@
   "terminal.splitColTitle": "Split top and bottom ({keys})",
   "terminal.splitUnavailable": "Splitting isn't available in serial and telnet tabs",
   "terminal.renamePane": "Rename pane",
-  "terminal.pasteOneLine": "Paste as one line",
+  "terminal.pasteOneLine": "Paste without line breaks",
   "terminal.riskyPasteTitle": "Paste a risky command?",
   "terminal.riskyPasteBody": {
     "one": "Multi-exec is on: this sudo / rm -rf command goes to {count} terminal.",
     "other": "Multi-exec is on: this sudo / rm -rf command goes to {count} terminals."
-  }
+  },
+  "terminal.pasteOneLineNote": "Without line breaks the lines are joined with spaces into one command; nothing runs until you press Enter."
 }

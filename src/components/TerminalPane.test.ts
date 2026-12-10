@@ -961,14 +961,15 @@ describe("TerminalPane — clipboard", () => {
     expect(ipc.called("term_write")).toBe(false);
   });
 
-  it("multi-line paste can be sent as one line; the dialog counts lines without the trailing newline", async () => {
+  it("multi-line paste can be sent without line breaks (with a note that lines are joined); the dialog counts lines without the trailing newline", async () => {
     settings.confirmMultilinePaste = true;
     clipboard.readText.mockResolvedValue("echo 1\necho 2\n");
     const { ipc, term } = await mountLocal();
     term.pressCtrlShift("KeyV");
     await flush();
     expect(screen.getByRole("alertdialog", { name: "Paste 2 lines?" })).toBeTruthy();
-    await fireEvent.click(screen.getByRole("button", { name: "Paste as one line" }));
+    expect(document.querySelector("[data-paste-join-note]")?.textContent).toContain("joined");
+    await fireEvent.click(screen.getByRole("button", { name: "Paste without line breaks" }));
     await flush();
     expect(ipc.argsOf("term_write")).toEqual([{ termId: "t1", data: "echo 1 echo 2" }]);
   });
@@ -990,7 +991,7 @@ describe("TerminalPane — clipboard", () => {
       await flush();
       const dialog = screen.getByRole("alertdialog", { name: "Paste a risky command?" });
       expect(dialog.querySelector("[data-paste-danger]")).not.toBeNull();
-      expect(screen.queryByRole("button", { name: "Paste as one line" })).toBeNull();
+      expect(screen.queryByRole("button", { name: "Paste without line breaks" })).toBeNull();
       await fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
       await flush();
     }
@@ -1042,6 +1043,7 @@ describe("TerminalPane — clipboard", () => {
       term.resize(120, 40);
       await vi.advanceTimersByTimeAsync(0);
       expect(container.querySelector("[data-size-badge]")?.textContent?.trim()).toBe("120×40");
+      expect(container.querySelector("[data-size-badge]")?.getAttribute("dir")).toBe("ltr");
       await vi.advanceTimersByTimeAsync(1100);
       expect(container.querySelector("[data-size-badge]")).toBeNull();
     } finally {

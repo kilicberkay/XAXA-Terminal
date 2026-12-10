@@ -97,10 +97,11 @@
   "terminal.splitColTitle": "Übereinander teilen ({keys})",
   "terminal.splitUnavailable": "Teilen ist in seriellen und Telnet-Tabs nicht verfügbar",
   "terminal.renamePane": "Bereich umbenennen",
-  "terminal.pasteOneLine": "Als eine Zeile einfügen",
+  "terminal.pasteOneLine": "Ohne Zeilenumbrüche einfügen",
   "terminal.riskyPasteTitle": "Riskanten Befehl einfügen?",
   "terminal.riskyPasteBody": {
     "one": "Multi-Exec ist aktiv: Dieser sudo-/rm -rf-Befehl geht an {count} Terminal.",
     "other": "Multi-Exec ist aktiv: Dieser sudo-/rm -rf-Befehl geht an {count} Terminals."
-  }
+  },
+  "terminal.pasteOneLineNote": "Ohne Zeilenumbrüche werden die Zeilen mit Leerzeichen zu einem Befehl verbunden; nichts läuft, bevor Sie Enter drücken."
 }

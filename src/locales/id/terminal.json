@@ -96,9 +96,10 @@
   "terminal.splitColTitle": "Pisah atas dan bawah ({keys})",
   "terminal.splitUnavailable": "Pemisahan tidak tersedia di tab serial dan telnet",
   "terminal.renamePane": "Ganti nama panel",
-  "terminal.pasteOneLine": "Tempel sebagai satu baris",
+  "terminal.pasteOneLine": "Tempel tanpa jeda baris",
   "terminal.riskyPasteTitle": "Tempel perintah berisiko?",
   "terminal.riskyPasteBody": {
     "other": "Multi-eksekusi aktif: perintah sudo / rm -rf ini akan dikirim ke {count} terminal."
-  }
+  },
+  "terminal.pasteOneLineNote": "Tanpa jeda baris, baris-baris digabung dengan spasi menjadi satu perintah; tidak ada yang berjalan sampai Anda menekan Enter."
 }

@@ -106,7 +106,7 @@
   "terminal.splitColTitle": "تقسيم أعلى وأسفل ({keys})",
   "terminal.splitUnavailable": "التقسيم غير متاح في تبويبات المنفذ التسلسلي وtelnet",
   "terminal.renamePane": "إعادة تسمية الجزء",
-  "terminal.pasteOneLine": "لصق كسطر واحد",
+  "terminal.pasteOneLine": "لصق بدون فواصل أسطر",
   "terminal.riskyPasteTitle": "لصق أمر خطير؟",
   "terminal.riskyPasteBody": {
     "zero": "التنفيذ المتعدد قيد التشغيل: سيُرسل أمر sudo / rm -rf هذا إلى {count} طرفية.",
@@ -115,5 +115,6 @@
     "few": "التنفيذ المتعدد قيد التشغيل: سيُرسل أمر sudo / rm -rf هذا إلى {count} طرفيات.",
     "many": "التنفيذ المتعدد قيد التشغيل: سيُرسل أمر sudo / rm -rf هذا إلى {count} طرفية.",
     "other": "التنفيذ المتعدد قيد التشغيل: سيُرسل أمر sudo / rm -rf هذا إلى {count} طرفية."
-  }
+  },
+  "terminal.pasteOneLineNote": "بدون فواصل الأسطر تُدمج الأسطر بمسافات في أمر واحد؛ لا يُنفَّذ شيء حتى تضغط Enter."
 }
