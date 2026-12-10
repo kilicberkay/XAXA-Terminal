@@ -7,6 +7,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
+use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::{AppHandle, Emitter, Manager, Runtime, State};
 
 use crate::types::CmdResult;
@@ -22,6 +23,22 @@ pub trait TermHandle: Send + Sync {
 pub struct Terminals {
     inner: Mutex<HashMap<String, Arc<dyn TermHandle>>>,
     flows: Mutex<HashMap<String, Arc<Flow>>>,
+    outputs: Mutex<HashMap<String, Arc<Output>>>,
+}
+
+/// Where a terminal's output goes. `term_attach` swaps the channel, so a tab moved to another window keeps
+/// its live session: the reader never sees the change.
+pub struct Output(Mutex<Channel>);
+
+impl Output {
+    /// false: the receiving webview is gone (the reader then ends the session).
+    pub fn send(&self, chunk: Vec<u8>) -> bool {
+        self.0
+            .lock()
+            .unwrap()
+            .send(InvokeResponseBody::Raw(chunk))
+            .is_ok()
+    }
 }
 
 /// Flow control: bytes sent to the webview that xterm has not processed yet. The local PTY reader waits
@@ -115,6 +132,34 @@ impl Terminals {
             .clone()
     }
 
+    /// Registers the terminal's output channel; the reader sends through the returned handle.
+    pub fn output(&self, id: &str, channel: Channel) -> Arc<Output> {
+        let out = Arc::new(Output(Mutex::new(channel)));
+        self.outputs
+            .lock()
+            .unwrap()
+            .insert(id.to_string(), out.clone());
+        out
+    }
+
+    /// Sends further output to `channel` (another window took the tab over). Bytes the old window never
+    /// acknowledged are forgotten, so flow control does not wait on a webview that no longer shows them.
+    fn attach(&self, id: &str, channel: Channel) -> CmdResult<()> {
+        let out = self
+            .outputs
+            .lock()
+            .unwrap()
+            .get(id)
+            .cloned()
+            .ok_or_else(|| "err.term.notFound".to_string())?;
+        // The old channel drops here: its webview gets the end-of-stream message and frees the callback.
+        drop(std::mem::replace(&mut *out.0.lock().unwrap(), channel));
+        if let Some(f) = self.flows.lock().unwrap().get(id) {
+            f.ack(usize::MAX);
+        }
+        Ok(())
+    }
+
     pub fn contains(&self, id: &str) -> bool {
         self.inner.lock().unwrap().contains_key(id)
     }
@@ -134,6 +179,7 @@ impl Terminals {
     }
 
     fn remove(&self, id: &str) -> Option<Arc<dyn TermHandle>> {
+        self.outputs.lock().unwrap().remove(id);
         if let Some(f) = self.flows.lock().unwrap().remove(id) {
             f.close();
         }
@@ -141,6 +187,7 @@ impl Terminals {
     }
 
     pub fn close_all(&self) {
+        self.outputs.lock().unwrap().clear();
         for (_, f) in self.flows.lock().unwrap().drain() {
             f.close();
         }
@@ -255,6 +302,16 @@ pub fn term_resize(
         return Ok(());
     }
     terms.get(&term_id)?.resize(cols, rows)
+}
+
+/// Routes the terminal's output to this window's channel (a tab moved between windows); the session stays open.
+#[tauri::command]
+pub fn term_attach(
+    terms: State<'_, Terminals>,
+    term_id: String,
+    on_data: Channel,
+) -> CmdResult<()> {
+    terms.attach(&term_id, on_data)
 }
 
 #[tauri::command]
@@ -557,6 +614,49 @@ mod tests {
         assert!(term_write_raw(app.state(), "missing".into(), vec![0xff]).is_err());
         assert!(term_resize(app.state(), "missing".into(), 80, 24).is_err());
         term_close(app.state(), "missing".into()).unwrap();
+        let none = Channel::new(|_| Ok(()));
+        assert!(term_attach(app.state(), "missing".into(), none).is_err());
+    }
+
+    /// Collects the raw chunks a channel receives.
+    fn sink() -> (Channel, Arc<Mutex<Vec<Vec<u8>>>>) {
+        let got = Arc::new(Mutex::new(Vec::new()));
+        let g = got.clone();
+        let ch = Channel::new(move |body| {
+            if let InvokeResponseBody::Raw(b) = body {
+                g.lock().unwrap().push(b);
+            }
+            Ok(())
+        });
+        (ch, got)
+    }
+
+    #[test]
+    fn attach_moves_output_to_the_new_channel() {
+        let app = mock_app();
+        let (id, fake) = register(&app);
+        let terms = app.state::<Terminals>();
+        let (old, old_got) = sink();
+        let out = terms.output(&id, old);
+        assert!(out.send(b"before".to_vec()));
+        terms.flow(&id).sent(FLOW_HIGH + 1);
+
+        let (new, new_got) = sink();
+        term_attach(app.state(), id.clone(), new).unwrap();
+        assert!(out.send(b"after".to_vec()));
+        assert_eq!(*old_got.lock().unwrap(), vec![b"before".to_vec()]);
+        assert_eq!(*new_got.lock().unwrap(), vec![b"after".to_vec()]);
+        // Unacked bytes of the old window are dropped: the reader does not stall on them.
+        let t = Instant::now();
+        terms.flow(&id).wait_blocking();
+        assert!(t.elapsed() < Duration::from_millis(100));
+        // The session itself is untouched.
+        assert_eq!(fake.closed.load(Ordering::SeqCst), 0);
+
+        // A closed terminal cannot be attached again.
+        term_close(app.state(), id.clone()).unwrap();
+        let (again, _) = sink();
+        assert!(term_attach(app.state(), id, again).is_err());
     }
 
     #[test]

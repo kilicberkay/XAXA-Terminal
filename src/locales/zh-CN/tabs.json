@@ -19,5 +19,9 @@
   "tabs.confirmCloseWorkBody": {
     "other": "{count} 个未完成的传输或未保存的编辑将会丢失。仍要关闭吗？"
   },
-  "tabs.noClosedTabs": "没有最近关闭的标签页"
+  "tabs.noClosedTabs": "没有最近关闭的标签页",
+  "tabs.moveShared": "此标签页与其他标签页共用连接，无法移到其他窗口。",
+  "tabs.moveBusy": "请等待连接就绪且其传输和编辑完成后再移动标签页。",
+  "tabs.moveUnsupported": "只有终端标签页可以移到其他窗口。",
+  "tabs.moveFailed": "无法移动标签页：{error}"
 }

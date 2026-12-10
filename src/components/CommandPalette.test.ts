@@ -241,12 +241,30 @@ describe("CommandPalette", () => {
     settings.confirmCloseTab = false;
   });
 
+  it("Move to new window opens a tab window for a terminal tab; the main window offers no move back", async () => {
+    const ipc = mockApi({ tab_window_open: () => new Promise(() => {}) });
+    openLocal(null);
+    const { getByRole, queryAllByRole } = render(CommandPalette, { props: { open: true } });
+    await flush();
+    const input = getByRole("combobox");
+    await fireEvent.input(input, { target: { value: "window" } });
+    await flush();
+    const options = queryAllByRole("option").map((o) => o.textContent ?? "");
+    expect(options.some((o) => o.includes("Move to new window"))).toBe(true);
+    expect(options.some((o) => o.includes("Move to main window"))).toBe(false);
+    await fireEvent.input(input, { target: { value: "Move to new window" } });
+    await flush();
+    await fireEvent.keyDown(input, { key: "Enter" });
+    await flush();
+    expect(ipc.argsOf("tab_window_open")).toEqual([{ protected: false }]);
+  });
+
   it("terminal actions: search, clear, reset, font size, rename, split, close pane", async () => {
     openLocal(null);
     const tab = app.tabs[0];
     const pane = tab.panes[0];
     const calls: string[] = [];
-    paneActions.set(pane.id, { clear: () => calls.push("clear"), reset: () => calls.push("reset") });
+    paneActions.set(pane.id, { clear: () => calls.push("clear"), reset: () => calls.push("reset"), text: () => "" });
     settings.fontSize = 13;
     const run = async (label: string) => {
       const { getByRole, unmount } = render(CommandPalette, { props: { open: true } });

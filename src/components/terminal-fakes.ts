@@ -28,6 +28,24 @@ export class Terminal {
   /** Selected text (empty: no selection) */
   selection = "";
   modes = { bracketedPasteMode: false, mouseTrackingMode: "none" };
+  /** Normal screen buffer lines; the cursor sits at the end of the last one */
+  lines: { text: string; wrapped?: boolean }[] = [];
+  get buffer() {
+    const lines = this.lines;
+    const normal = {
+      type: "normal",
+      length: lines.length,
+      baseY: 0,
+      cursorY: lines.length - 1,
+      cursorX: lines.at(-1)?.text.length ?? 0,
+      getLine: (i: number) =>
+        lines[i] && {
+          isWrapped: !!lines[i].wrapped,
+          translateToString: (trim = false) => (trim ? lines[i].text.trimEnd() : lines[i].text),
+        },
+    };
+    return { normal, active: normal };
+  }
   /** Last pressCtrlShift event */
   lastKey?: KeyboardEvent;
   private keyHandler?: (e: KeyboardEvent) => boolean;

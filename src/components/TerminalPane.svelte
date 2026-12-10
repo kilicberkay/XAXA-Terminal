@@ -51,6 +51,7 @@
     focusPane,
     joinedCount,
     markExited,
+    movedTerms,
     openInPane,
     openSearch,
     paneActions,
@@ -73,6 +74,7 @@
     splitPane,
     stopSessionLog,
     tabStatus,
+    takeAdopted,
     toggleZoom,
     type Pane,
     type Tab,
@@ -745,7 +747,7 @@
         if (!disposed && host.offsetWidth) showSize(cols, rows);
       });
       ro.observe(host);
-      paneActions.set(pane.id, { clear: () => t.clear(), reset: () => t.reset() });
+      paneActions.set(pane.id, { clear: () => t.clear(), reset: () => t.reset(), text: () => bufferText(t) });
       // Ctrl+wheel changes the font size (before xterm scrolling and page zoom)
       host.addEventListener(
         "wheel",
@@ -777,9 +779,32 @@
     };
   });
 
+  /**
+   * Plain text of the normal screen buffer up to the cursor, with the cursor column restored, so the shell prompt
+   * continues where it was. A full-screen program (alternate screen) redraws itself on the next resize or key.
+   */
+  function bufferText(t: Terminal): string {
+    const b = t.buffer.normal;
+    const onNormal = t.buffer.active.type === "normal";
+    const last = onNormal ? b.baseY + b.cursorY : b.length - 1;
+    let text = "";
+    for (let i = 0; i <= last; i++) {
+      const line = b.getLine(i);
+      if (!line) break;
+      if (i > 0 && !line.isWrapped) text += "\r\n";
+      text += line.translateToString(true);
+    }
+    return onNormal ? `${text}\x1b[${b.cursorX + 1}G` : `${text}\r\n`;
+  }
+
   /** When the pane closes or a new shell opens, the old one closes; recording stops too (a no-op in the backend without one) */
   function closeOpened(): void {
     if (!openedId) return;
+    // The pane moved to another window: the session lives on there
+    if (movedTerms.delete(openedId)) {
+      openedId = null;
+      return;
+    }
     api.sessionLogStop(openedId).catch(() => {});
     api.termClose(openedId).catch(() => {});
     openedId = null;
@@ -817,6 +842,19 @@
       if (earlyOut) earlyOut.push(b);
       else write(b);
     };
+    // Moved here from another window: the session is already open, its output was redirected to this window
+    const moved = again ? undefined : takeAdopted(pane.id);
+    if (moved) {
+      earlyOut = null;
+      if (moved.text) t.write(moved.text);
+      id = pane.termId;
+      if (!id) return; // it had already ended
+      openedId = id;
+      moved.attach(out);
+      sent = { cols: 0, rows: 0 }; // the backend gets this window's size
+      refit();
+      return;
+    }
     const src = pane.source;
     // Local shells on Windows run in ConPTY, which adds empty rows when the window grows instead of pulling scrollback back.
     // The bundled conpty.dll reflows, so a build >= 21376 keeps xterm's reflow on. SSH/serial/telnet are not ConPTY.

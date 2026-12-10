@@ -292,15 +292,52 @@ describe("TabBar — tab menu", () => {
   it("context menu: close items depend on position and work", async () => {
     render(TabBar);
     await fireEvent.contextMenu(tabButton("web-1"));
-    expect(labels()).toEqual(["Close", "Close other tabs", "Close tabs to the right", "Close all tabs", "Rename tab", "Duplicate"]);
+    expect(labels()).toEqual(["Close", "Close other tabs", "Close tabs to the right", "Close all tabs", "Rename tab", "Duplicate", "Move to new window"]);
     await fireEvent.click(screen.getByRole("menuitem", { name: "Close tabs to the right" }));
     await tick();
     expect(tabTitles()).toEqual(["bash", "web-1"]);
     await fireEvent.contextMenu(tabButton("web-1"));
-    expect(labels()).toEqual(["Close", "Close other tabs", "Close all tabs", "Rename tab", "Duplicate"]);
+    expect(labels()).toEqual(["Close", "Close other tabs", "Close all tabs", "Rename tab", "Duplicate", "Move to new window"]);
     await fireEvent.click(screen.getByRole("menuitem", { name: "Close other tabs" }));
     await tick();
     expect(tabTitles()).toEqual(["web-1"]);
+  });
+
+  it("Move to new window: offered for terminal tabs only; a tab sharing its connection stays and says why", async () => {
+    render(TabBar);
+    await fireEvent.contextMenu(tabButton("SFTP: web-1"));
+    expect(labels()).not.toContain("Move to new window");
+    await fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+
+    // web-1 shares c1 with the SFTP tab
+    await fireEvent.contextMenu(tabButton("web-1"));
+    expect(labels()).not.toContain("Move to main window");
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Move to new window" }));
+    await flush();
+    expect(ipc.called("tab_window_open")).toBe(false);
+    expect(tabTitles()).toContain("web-1");
+
+    await fireEvent.contextMenu(tabButton("bash"));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Move to new window" }));
+    await flush();
+    expect(ipc.argsOf("tab_window_open")).toEqual([{ protected: false }]);
+  });
+
+  it("dropping a dragged tab far below the tab bar moves it to a new window; dropping on the strip only reorders", async () => {
+    render(TabBar);
+    await fireEvent.pointerDown(tabGroup("bash"), { button: 0, clientX: 10, clientY: 10, pointerId: 1 });
+    await fireEvent.pointerMove(document.body, { clientX: 10, clientY: 400, pointerId: 1, buttons: 1 });
+    await fireEvent.pointerUp(document.body, { clientX: 10, clientY: 400, pointerId: 1 });
+    await flush();
+    expect(ipc.argsOf("tab_window_open")).toHaveLength(1);
+    expect(tabTitles()).toEqual(["bash", "web-1", "SFTP: web-1"]);
+
+    // An SFTP tab cannot move: the drop does nothing
+    await fireEvent.pointerDown(tabGroup("SFTP: web-1"), { button: 0, clientX: 10, clientY: 10, pointerId: 2 });
+    await fireEvent.pointerMove(document.body, { clientX: 10, clientY: 400, pointerId: 2, buttons: 1 });
+    await fireEvent.pointerUp(document.body, { clientX: 10, clientY: 400, pointerId: 2 });
+    await flush();
+    expect(ipc.argsOf("tab_window_open")).toHaveLength(1);
   });
 
   it("renaming a tab and closing all tabs work; a connected SSH tab offers a forced Reconnect", async () => {

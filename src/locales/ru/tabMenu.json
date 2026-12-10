@@ -8,5 +8,7 @@
   "tabMenu.rename": "Переименовать вкладку",
   "tabMenu.reconnectForce": "Переподключиться (принудительно)",
   "tabMenu.restart": "Перезапустить",
-  "tabMenu.colorDefault": "Как в профиле"
+  "tabMenu.colorDefault": "Как в профиле",
+  "tabMenu.moveToWindow": "Переместить в новое окно",
+  "tabMenu.moveToMain": "Переместить в главное окно"
 }

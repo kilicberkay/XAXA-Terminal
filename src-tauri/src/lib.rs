@@ -54,6 +54,46 @@ fn app_quit(app: AppHandle) {
     app.exit(0);
 }
 
+/// Windows that hold tabs moved out of another window are `tab-1`, `tab-2`, …; the capability
+/// `tab-window.json` grants them exactly this label pattern.
+const TAB_WINDOW_PREFIX: &str = "tab-";
+
+/// Lowest free `tab-N` label: labels are reused, so the window-state file does not grow with every move.
+fn free_tab_label(taken: impl Fn(&str) -> bool) -> String {
+    (1u32..)
+        .map(|n| format!("{TAB_WINDOW_PREFIX}{n}"))
+        .find(|l| !taken(l))
+        .expect("a free label")
+}
+
+/// Opens an empty window running the same frontend; it asks for its tab with the `tab-window-ready` event.
+/// Async: creating a window from a sync command deadlocks on Windows.
+#[tauri::command]
+async fn tab_window_open(app: AppHandle, protected: bool) -> types::CmdResult<String> {
+    let label = free_tab_label(|l| app.get_webview_window(l).is_some());
+    let builder =
+        tauri::WebviewWindowBuilder::new(&app, &label, tauri::WebviewUrl::App("index.html".into()))
+            .title("XAXA Terminal")
+            .inner_size(960.0, 640.0)
+            .min_inner_size(480.0, 320.0)
+            .content_protected(protected);
+    // WebView2 refuses a second webview whose browser arguments differ from the main window's.
+    #[cfg(windows)]
+    let builder = match app
+        .config()
+        .app
+        .windows
+        .iter()
+        .find(|w| w.label == "main")
+        .and_then(|w| w.additional_browser_args.clone())
+    {
+        Some(args) => builder.additional_browser_args(&args),
+        None => builder,
+    };
+    builder.build().map_err(|e| e.to_string())?;
+    Ok(label)
+}
+
 /// Shows the main window (it may be hidden in the tray) before the frontend asks to confirm quitting.
 #[tauri::command]
 fn app_show(app: AppHandle) {
@@ -382,6 +422,8 @@ const ALLOWED_WHILE_LOCKED: &[&str] = &[
     "term_resize",
     "term_close",
     "term_ack",
+    // Only re-routes the output of an already open terminal (a tab moving between windows).
+    "term_attach",
     "ssh_disconnect",
     "ssh_probe",
     "ftp_disconnect",
@@ -539,10 +581,12 @@ pub fn run() {
             set_quit_confirm,
             app_quit,
             app_show,
+            tab_window_open,
             term::term_write,
             term::term_write_raw,
             term::term_ack,
             term::term_resize,
+            term::term_attach,
             term::term_close,
             local::local_shells,
             local::local_open,
@@ -684,6 +728,13 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tab_window_labels_reuse_the_lowest_free_number() {
+        assert_eq!(free_tab_label(|_| false), "tab-1");
+        let taken = ["tab-1", "tab-2", "tab-4"];
+        assert_eq!(free_tab_label(|l| taken.contains(&l)), "tab-3");
+    }
 
     #[test]
     fn external_url_validation() {

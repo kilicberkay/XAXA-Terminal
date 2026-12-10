@@ -1,7 +1,7 @@
 // IPC contract with the Rust backend. Command names and fields must match src-tauri/src/*.rs exactly.
 // Rust uses serde `rename_all = "camelCase"`; Tauri command arguments are sent in camelCase too.
 import { Channel, invoke } from "@tauri-apps/api/core";
-import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { emit, listen, type UnlistenFn } from "@tauri-apps/api/event";
 
 export type Protocol = "ssh" | "ftp" | "ftps" | "ftpes" | "telnet";
 export type ProxyKind = "http" | "socks5";
@@ -432,6 +432,10 @@ export interface ExternalEditEvent {
 /** The vault was locked (manually, on timeout or from another window) */
 export const onVaultLocked = (cb: () => void): Promise<UnlistenFn> => listen("vault-locked", () => cb());
 
+/** Another window unlocked the vault (the backend only announces locking) */
+export const onVaultUnlocked = (cb: () => void): Promise<UnlistenFn> => listen("vault-unlocked", () => cb());
+export const announceVaultUnlocked = (): Promise<void> => emit("vault-unlocked");
+
 /** Closing the main window or tray Quit while the frontend asked to confirm quitting (setQuitConfirm) */
 export const onQuitRequested = (cb: () => void): Promise<UnlistenFn> => listen("quit-requested", () => cb());
 
@@ -486,6 +490,8 @@ export const api = {
   appQuit: () => invoke<void>("app_quit"),
   /** Shows, restores and focuses the main window (e.g. hidden in the tray) */
   appShow: () => invoke<void>("app_show"),
+  /** Opens an empty tab window (label tab-N) that asks for its tab with the tab-window-ready event */
+  tabWindowOpen: (contentProtected: boolean) => invoke<string>("tab_window_open", { protected: contentProtected }),
 
   // Profiles and secrets (in the vault)
   profilesList: () => invoke<Profile[]>("profiles_list"),
@@ -511,6 +517,8 @@ export const api = {
   termAck: (termId: string, bytes: number) => invoke<void>("term_ack", { termId, bytes }),
   termResize: (termId: string, cols: number, rows: number) => invoke<void>("term_resize", { termId, cols, rows }),
   termClose: (termId: string) => invoke<void>("term_close", { termId }),
+  /** Sends the open terminal's further output to this window (a tab moved here); the session stays open */
+  termAttach: (termId: string, onOutput: TermOutput) => invoke<void>("term_attach", { termId, onData: outputChannel(onOutput) }),
 
   // SSH connection and host keys
   sshConnect: (req: ConnectRequest) => invoke<ConnectResult>("ssh_connect", { req }),

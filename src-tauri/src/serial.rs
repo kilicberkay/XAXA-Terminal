@@ -260,6 +260,7 @@ pub async fn serial_open<R: Runtime>(
         closed: closed.clone(),
     });
     terms.insert(id.clone(), handle.clone());
+    let out = terms.output(&id, on_data);
 
     let term_id = id.clone();
     std::thread::spawn(move || {
@@ -269,10 +270,7 @@ pub async fn serial_open<R: Runtime>(
                 Ok(0) => break,
                 Ok(n) => {
                     crate::session_log::tee(&term_id, &buf[..n]);
-                    if on_data
-                        .send(InvokeResponseBody::Raw(buf[..n].to_vec()))
-                        .is_err()
-                    {
+                    if !out.send(buf[..n].to_vec()) {
                         break;
                     }
                 }

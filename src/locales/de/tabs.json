@@ -20,5 +20,9 @@
     "one": "{count} unvollständige Übertragung oder ungespeicherte Bearbeitung geht verloren. Trotzdem schließen?",
     "other": "{count} unvollständige Übertragungen oder ungespeicherte Bearbeitungen gehen verloren. Trotzdem schließen?"
   },
-  "tabs.noClosedTabs": "Keine kürzlich geschlossenen Tabs"
+  "tabs.noClosedTabs": "Keine kürzlich geschlossenen Tabs",
+  "tabs.moveShared": "Dieser Tab teilt seine Verbindung mit einem anderen Tab und kann daher nicht in ein anderes Fenster verschoben werden.",
+  "tabs.moveBusy": "Warte, bis die Verbindung bereit ist und ihre Übertragungen und Bearbeitungen abgeschlossen sind, und verschiebe den Tab dann.",
+  "tabs.moveUnsupported": "Nur Terminal-Tabs können in ein anderes Fenster verschoben werden.",
+  "tabs.moveFailed": "Tab konnte nicht verschoben werden: {error}"
 }

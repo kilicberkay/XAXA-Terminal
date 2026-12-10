@@ -8,5 +8,7 @@
   "tabMenu.rename": "Rename tab",
   "tabMenu.reconnectForce": "Reconnect (force)",
   "tabMenu.restart": "Restart",
-  "tabMenu.colorDefault": "Profile default"
+  "tabMenu.colorDefault": "Profile default",
+  "tabMenu.moveToWindow": "Move to new window",
+  "tabMenu.moveToMain": "Move to main window"
 }

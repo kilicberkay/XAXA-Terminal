@@ -8,5 +8,7 @@
   "tabMenu.rename": "Renommer l'onglet",
   "tabMenu.reconnectForce": "Reconnecter (forcer)",
   "tabMenu.restart": "Redémarrer",
-  "tabMenu.colorDefault": "Celle du profil"
+  "tabMenu.colorDefault": "Celle du profil",
+  "tabMenu.moveToWindow": "Déplacer vers une nouvelle fenêtre",
+  "tabMenu.moveToMain": "Déplacer vers la fenêtre principale"
 }

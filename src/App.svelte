@@ -23,6 +23,7 @@
     loadShells,
     lockVault,
     moveActiveTab,
+    readStore,
     openLocal,
     paneConnId,
     reopenClosedTab,
@@ -34,7 +35,10 @@
     toggleZoom,
     tabStatus,
     vaultLocked,
+    writeStore,
   } from "./lib/app.svelte";
+  import { linkWindows } from "./lib/tabWindows.svelte";
+  import { tabWindow } from "./lib/windowRole";
   import { isRtl, t } from "./lib/i18n.svelte";
   import { comboOf, isMac, settings, shortcut, SHORTCUT_IDS, zoomFont, type ShortcutId } from "./lib/settings.svelte";
   import { errorText, toast } from "./lib/toast.svelte";
@@ -77,7 +81,7 @@
   // After an update: the release notes saved with the download, once, after the first unlock
   let whatsNew = $state("");
   $effect(() => {
-    if (locked) return;
+    if (locked || tabWindow) return;
     const notes = takeWhatsNew(version);
     if (notes) {
       whatsNew = notes;
@@ -117,7 +121,7 @@
     void initVault();
     void loadShells();
     let disposed = false;
-    const unlisten: UnlistenFn[] = [];
+    const unlisten: UnlistenFn[] = [linkWindows()];
     for (const p of [
       onTermExit(handleTermExit),
       onSshClosed(handleSshClosed),
@@ -143,7 +147,8 @@
       const slept = now - lastTick > SLEEP_GAP_MS;
       lastTick = now;
       const min = settings.autoLockMinutes;
-      if (min > 0 && (slept || now - lastActivity >= min * 60_000)) lockVault();
+      const last = Math.max(lastActivity, Number(readStore(ACTIVITY_KEY)) || 0);
+      if (min > 0 && (slept || now - last >= min * 60_000)) lockVault();
     }, 10_000);
     return () => {
       disposed = true;
@@ -161,6 +166,7 @@
   });
 
   $effect(() => {
+    if (tabWindow) return; // tray and startup settings belong to the main window
     const enabled = settings.closeToTray;
     api.setCloseToTray(enabled, t("settings.trayShow"), t("settings.trayQuit")).catch((e) => {
       if (enabled) toast(t("settings.trayFailed", { error: errorText(e) }), "error");
@@ -168,14 +174,22 @@
   });
 
   $effect(() => {
-    api.setStartMinimized(settings.startMinimized).catch(() => {});
+    if (!tabWindow) api.setStartMinimized(settings.startMinimized).catch(() => {});
   });
 
   // Larger than background timer throttling (WebViews may delay hidden-window timers to once a minute)
   const SLEEP_GAP_MS = 3 * 60_000;
   // Auto-lock: last keyboard/mouse/touch activity in the window (xterm included)
   let lastActivity = Date.now();
-  const touch = () => (lastActivity = Date.now());
+  // Shared with the other windows (moved tabs) at most every 10 s: work in any window keeps the vault open
+  const ACTIVITY_KEY = "xaxa.lastActivity";
+  let lastShared = 0;
+  function touch(): void {
+    lastActivity = Date.now();
+    if (lastActivity - lastShared < 10_000) return;
+    lastShared = lastActivity;
+    writeStore(ACTIVITY_KEY, String(lastActivity));
+  }
 
   // In the capture phase: takes only app shortcuts before xterm sees them.
   // Plain Ctrl+letter is left to the terminal (Ctrl+B / Ctrl+K only outside the terminal).
@@ -301,9 +315,9 @@
 <div class="flex h-screen flex-col bg-page text-fg {locked ? 'invisible' : ''}" inert={locked}>
   <TabBar />
   <div class="flex min-h-0 flex-1">
-    {#if app.sidebarOpen}<Sidebar />{/if}
+    {#if app.sidebarOpen && !tabWindow}<Sidebar />{/if}
     <main class="relative min-w-0 flex-1">
-      {#if app.tabs.length === 0}<Home />{/if}
+      {#if app.tabs.length === 0 && !tabWindow}<Home />{/if}
       <!-- Tabs are hidden but not removed: terminals survive tab switches -->
       {#each app.tabs as tab (tab.id)}
         <div class="absolute inset-0 {tab.id === app.activeId ? '' : 'invisible'}" inert={tab.id !== app.activeId}>
