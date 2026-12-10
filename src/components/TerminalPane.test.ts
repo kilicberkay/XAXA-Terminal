@@ -2,7 +2,7 @@ import { ask as askDialog } from "@tauri-apps/plugin-dialog";
 import { emit } from "@tauri-apps/api/event";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { app, handleSshClosed, handleTermExit, openLocal, openProfile, openSerial, paneActions, quickConnect, setMultiExec, splitPane } from "../lib/app.svelte";
+import { app, handleSshClosed, handleTermExit, launchInNewPane, openLocal, openProfile, openSerial, paneActions, quickConnect, setMultiExec, splitPane } from "../lib/app.svelte";
 import type { Profile } from "../lib/api";
 import { settings, termFontSize, ui, zoomFont } from "../lib/settings.svelte";
 import { toasts } from "../lib/toast.svelte";
@@ -763,6 +763,21 @@ describe("TerminalPane — automatic session logs", () => {
       expect.objectContaining({ host: "web.example", port: 23, log: expect.objectContaining({ name: "sw" }) }),
     ]);
     expect(tab.panes[0].logging).toBe(true);
+  });
+
+  it("Telnet pane in a local tab: telnet_open gets the pane's host, port and log request", async () => {
+    const ipc = mockApi({ telnet_open: () => "tn2", session_log_path: () => "/l/sw.log" });
+    const sw = profile({ id: "t1", name: "sw", protocol: "telnet", host: "192.0.2.23", port: 2323 });
+    app.profiles = [sw];
+    openLocal(null);
+    const tab = app.tabs.at(-1)!;
+    await launchInNewPane(tab, { kind: "telnet", profile: sw });
+    render(TerminalPane, { tab, pane: tab.panes[1] });
+    await flush();
+    expect(ipc.argsOf("telnet_open")).toEqual([
+      expect.objectContaining({ host: "192.0.2.23", port: 2323, log: expect.objectContaining({ name: "sw" }) }),
+    ]);
+    expect(ipc.argsOf("local_open")).toEqual([]);
   });
 
   it("local shells and serial ports never send a log request", async () => {

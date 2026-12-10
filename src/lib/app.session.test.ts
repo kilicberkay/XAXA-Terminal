@@ -259,6 +259,27 @@ describe("restore", () => {
     expect(t.panes[2]).toMatchObject({ connecting: false, source: { connId: "c2", profileId: "p1" } });
   });
 
+  it("a Telnet pane source is stored by profile and restored from it; a non-Telnet or missing profile falls back", async () => {
+    const tel: Profile = { ...prof("t1"), protocol: "telnet", port: 23 };
+    await unlock([tel, prof("p1")]);
+    a.openLocal(null);
+    await a.launchInNewPane(tab(), { kind: "telnet", profile: tel });
+    await persist();
+    const raw = saved().tabs[0];
+    expect(raw.sources).toEqual([null, { kind: "telnet", profileId: "t1" }]);
+
+    await disposeApp(a);
+    a = await loadApp();
+    store([{ ...raw, sources: [null, { kind: "telnet", profileId: "t1" }, { kind: "telnet", profileId: "p1" }, { kind: "telnet", profileId: "missing" }], panes: 4, layout: { cols: 2, rows: 2 } }]);
+    await unlock([{ ...tel, port: 2323 }, prof("p1")]);
+    const t = tab();
+    expect(t.panes.map((p) => p.source?.kind ?? null)).toEqual([null, "telnet", null, null]);
+    // The current profile is used: an edited port applies after restore
+    expect(t.panes[1].source).toMatchObject({ host: "t1.example", port: 2323, title: "server-t1" });
+    expect(t.panes[1].connecting).toBeFalsy();
+    expect(a.io.of("ssh_connect")).toEqual([]);
+  });
+
   it("a renamed tab's name is stored and restored; not stored if not renamed", async () => {
     await unlock([prof("p1")]);
     a.openLocal(null);

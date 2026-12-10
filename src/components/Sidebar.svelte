@@ -421,14 +421,18 @@
 
   const openEach = (list: Profile[]): void => list.forEach((p) => void openProfile(p, "ssh"));
 
-  /** SSH profiles side by side in one tab with broadcast input on (panes host only local shells and SSH) */
+  const tileable = (list: Profile[]): Profile[] => list.filter((p) => isSshProfile(p) || p.protocol === "telnet");
+
+  /** SSH and Telnet profiles side by side in one tab with broadcast input on; the tab itself is the first SSH profile's */
   function openTiled(list: Profile[]): void {
-    const [first, ...rest] = list.filter(isSshProfile);
+    const all = tileable(list);
+    const first = all.find(isSshProfile);
     if (!first) return;
     void openProfile(first, "ssh");
     const tab = activeTab();
     if (!tab) return;
-    for (const p of rest) void launchInNewPane(tab, { kind: "ssh", profile: p });
+    for (const p of all)
+      if (p !== first) void launchInNewPane(tab, isSshProfile(p) ? { kind: "ssh", profile: p } : { kind: "telnet", profile: p });
     setMultiExec(true);
   }
 
@@ -680,7 +684,7 @@
             label: t("sidebar.openAll"),
             children: [
               { icon: "plus", label: t("sidebar.openEachTab"), run: () => openEach(list) },
-              { icon: "layout-grid", label: t("sidebar.openTiled"), disabled: ssh.length < 2, run: () => openTiled(list) },
+              { icon: "layout-grid", label: t("sidebar.openTiled"), disabled: !ssh.length || tileable(list).length < 2, run: () => openTiled(list) },
             ],
           },
           colorItem,
