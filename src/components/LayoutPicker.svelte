@@ -25,11 +25,11 @@
   let opener: HTMLButtonElement | undefined = $state();
   let panel: HTMLDivElement | undefined = $state();
   let timer: ReturnType<typeof setTimeout> | undefined;
-  /** The panel opened on hover or focus: the following click must not close it */
+  /** The panel opened on hover: the following click must not close it */
   let autoOpened = false;
-  /** Focus is moving back to the button by code (after a pick): it must not reopen the panel */
-  let refocusing = false;
-  let pointerDown = false;
+  /** Roving tabindex: the grid is one tab stop, on the last focused cell (first: the current layout) */
+  let rove = $state(-1);
+  const current = $derived(Math.max(0, LAYOUTS.findIndex((l) => sameLayout(l, tab.layout))));
 
   // Opens on hover; closes after a short delay so moving from the button to the panel does not close it
   function show(e: PointerEvent): void {
@@ -43,20 +43,15 @@
   }
   function close(): void {
     open = autoOpened = false;
+    rove = -1;
   }
   function toggle(): void {
     if (autoOpened) autoOpened = false;
     else open = !open;
   }
-  // Keyboard focus opens the panel too (a mouse press focuses the button first: its click toggles instead)
-  function onOpenerFocus(): void {
-    if (refocusing || pointerDown || open) return;
-    open = autoOpened = true;
-  }
+  // Opens only on click, Enter/Space (a click) or ArrowDown: not on focus, so tabbing past it does not pop it up
   function backToOpener(): void {
-    refocusing = true;
     opener?.focus();
-    refocusing = false;
   }
   $effect(() => () => clearTimeout(timer));
 
@@ -65,9 +60,9 @@
   async function focusCell(): Promise<void> {
     open = true;
     autoOpened = false;
+    rove = current;
     await tick();
-    const list = cells();
-    (list.find((b) => b.getAttribute("aria-pressed") === "true") ?? list[0])?.focus();
+    cells()[rove]?.focus();
   }
 
   // All cells of the hovered layout are light, the cell under the cursor is dark: the focused pane moves to the clicked cell.
@@ -111,8 +106,6 @@
   }
 </script>
 
-<svelte:window onpointerup={() => (pointerDown = false)} />
-
 <div
   bind:this={wrap}
   class="relative"
@@ -133,8 +126,6 @@
     aria-expanded={open}
     aria-haspopup="dialog"
     aria-controls={open ? popoverId : undefined}
-    onpointerdown={() => (pointerDown = true)}
-    onfocus={onOpenerFocus}
     onclick={toggle}
   >
     <Icon name="layout-grid" />
@@ -147,9 +138,11 @@
       aria-label={t("terminal.layout")}
       class="menu absolute end-0 top-full z-30 mt-1 grid w-max min-w-0 grid-cols-5 gap-1.5"
     >
-      {#each LAYOUTS as l (layoutLabel(l))}
+      {#each LAYOUTS as l, i (layoutLabel(l))}
         <button
           type="button"
+          tabindex={i === (rove < 0 ? current : rove) ? 0 : -1}
+          onfocus={() => (rove = i)}
           class="grid h-10 w-14 cursor-pointer gap-0.5 rounded-md border border-line p-0.5 outline-none hover:border-primary-500 focus-visible:border-primary-500 aria-pressed:border-primary-500 [&:focus-visible>span]:bg-primary-500/40 [&:hover>span]:bg-primary-500/40 [&>span:hover]:bg-primary-500!"
           style:grid-template-columns="repeat({l.cols}, minmax(0, 1fr))"
           style:grid-template-rows="repeat({l.rows}, minmax(0, 1fr))"

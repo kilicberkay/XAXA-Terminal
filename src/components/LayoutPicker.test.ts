@@ -45,7 +45,7 @@ describe("LayoutPicker", () => {
     expect(document.activeElement).toBe(opener);
   });
 
-  it("keyboard: focus opens it, ArrowDown enters the grid, arrows move in the grid, Enter picks like a click", async () => {
+  it("keyboard: focus does not open it; Enter or ArrowDown does; the grid is one tab stop; arrows move; Enter picks", async () => {
     app.tabs = [];
     app.order = [];
     app.activeId = null;
@@ -54,11 +54,14 @@ describe("LayoutPicker", () => {
 
     render(LayoutPicker, { tab });
     const opener = screen.getByRole("button", { name: "Pane layout" });
+    opener.focus();
     await fireEvent.focus(opener);
-    expect(opener.getAttribute("aria-expanded")).toBe("true");
-    // The Enter (click) that follows a focus-open keeps it open
+    expect(opener.getAttribute("aria-expanded")).toBe("false");
+    // Enter on a button is a click
     await fireEvent.click(opener);
     expect(opener.getAttribute("aria-expanded")).toBe("true");
+    await fireEvent.click(opener);
+    expect(opener.getAttribute("aria-expanded")).toBe("false");
     await fireEvent.keyDown(opener, { key: "ArrowDown" });
     await tick();
     const cells = screen.getAllByRole("button").filter((b) => b !== opener);
@@ -66,6 +69,9 @@ describe("LayoutPicker", () => {
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "Single pane" }));
     await fireEvent.keyDown(document.activeElement!, { key: "ArrowRight" });
     expect(document.activeElement).toBe(cells[1]);
+    // One tab stop: the focused cell
+    await tick();
+    expect(cells.filter((c) => c.tabIndex === 0)).toEqual([cells[1]]);
     await fireEvent.keyDown(document.activeElement!, { key: "ArrowDown" });
     expect(document.activeElement).toBe(cells[6]);
     await fireEvent.keyDown(document.activeElement!, { key: "End" });
