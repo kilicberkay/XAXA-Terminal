@@ -312,7 +312,18 @@ describe("ForwardsView", () => {
     expect(toastList()).toEqual([["success", "Copied: 127.0.0.1:8080"]]);
   });
 
-  it("with several active tunnels the Stop all button shows and stops them all", async () => {
+  it("Stop all asks for confirmation; Cancel stops nothing", async () => {
+    const { m } = await setup({ forward_list: () => [fwd("f1"), fwd("f2", { bindPort: 9090 })] });
+    await fireEvent.click(screen.getByRole("button", { name: "Stop all" }));
+    const dialog = screen.getByRole("dialog", { name: "Stop all tunnels?" });
+    expect(within(dialog).getByText("2 active tunnels will stop.")).toBeTruthy();
+    await fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await flush();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(m.called("forward_stop")).toBe(false);
+  });
+
+  it("confirming Stop all stops every tunnel and lists them as stopped", async () => {
     let list = [fwd("f1"), fwd("f2", { bindPort: 9090 })];
     const { m } = await setup({
       forward_list: () => list,
@@ -320,11 +331,50 @@ describe("ForwardsView", () => {
         list = list.filter((f) => f.id !== a.forwardId);
       },
     });
-    const stopAllBtn = screen.getByRole("button", { name: "Stop all" });
-    await fireEvent.click(stopAllBtn);
+    await fireEvent.click(screen.getByRole("button", { name: "Stop all" }));
+    const dialog = screen.getByRole("dialog", { name: "Stop all tunnels?" });
+    await fireEvent.click(within(dialog).getByRole("button", { name: "Stop all" }));
     await flush();
     expect(m.argsOf("forward_stop")).toEqual([{ forwardId: "f1" }, { forwardId: "f2" }]);
+    expect(screen.queryByRole("dialog")).toBeNull();
     expect(screen.queryByRole("button", { name: "Stop all" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Restart tunnel 127.0.0.1:8080" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Restart tunnel 127.0.0.1:9090" })).toBeTruthy();
+  });
+
+  it("a stopped tunnel can be restarted with the same spec on its connection, or dismissed", async () => {
+    const spec = { kind: "remote" as const, bindHost: "192.0.2.10", bindPort: 9000, destHost: "localhost", destPort: 3000 };
+    let list = [fwd("f1", spec, "c2"), fwd("f2", { bindPort: 9090 })];
+    const { m } = await setup({
+      forward_list: () => list,
+      forward_stop: (a) => {
+        list = list.filter((f) => f.id !== a.forwardId);
+      },
+    });
+    await fireEvent.click(screen.getByRole("button", { name: "Stop tunnel 192.0.2.10:9000" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Stop tunnel 127.0.0.1:9090" }));
+    await flush();
+    expect(screen.getByRole("heading", { name: /Stopped tunnels/ })).toBeTruthy();
+    await fireEvent.click(screen.getByRole("button", { name: "Restart tunnel 192.0.2.10:9000" }));
+    await flush();
+    expect(m.argsOf("forward_start")).toEqual([{ connId: "c2", spec }]);
+    expect(toastList()).toEqual([["success", "Tunnel started: 192.0.2.10:9000"]]);
+    expect(screen.queryByRole("button", { name: "Restart tunnel 192.0.2.10:9000" })).toBeNull();
+    await fireEvent.click(screen.getByRole("button", { name: "Remove 127.0.0.1:9090 from the list" }));
+    expect(screen.queryByRole("heading", { name: /Stopped tunnels/ })).toBeNull();
+  });
+
+  it("a closed tunnel is listed as stopped; Restart is disabled once its connection is gone", async () => {
+    let list = [fwd("f1")];
+    const { rerender } = await setup({ forward_list: () => list });
+    list = [];
+    await emit("forward-closed", { forwardId: "f1", error: null });
+    await flush();
+    const restart = screen.getByRole("button", { name: "Restart tunnel 127.0.0.1:8080" }) as HTMLButtonElement;
+    expect(restart.disabled).toBe(false);
+    await rerender({ connections: [conns[1]] });
+    await flush();
+    expect(restart.disabled).toBe(true);
   });
 
   it("Stop all is hidden with a single tunnel", async () => {
@@ -410,7 +460,10 @@ describe("ForwardsView", () => {
   });
 
   it("accessibility: controls are named in form, error and list states", async () => {
-    const { container } = await setup({ forward_list: () => [fwd("f1")] });
+    const { container } = await setup({ forward_list: () => [fwd("f1")], forward_stop: () => undefined });
+    expectAccessibleNames(container);
+    await fireEvent.click(screen.getByRole("button", { name: "Stop tunnel 127.0.0.1:8080" }));
+    await flush();
     expectAccessibleNames(container);
     await submit();
     expectAccessibleNames(container);

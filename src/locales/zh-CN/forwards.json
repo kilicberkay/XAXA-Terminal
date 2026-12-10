@@ -44,5 +44,13 @@
   "forwards.remoteHelp": "在 SSH 服务器上打开一个端口，并将其转发到本机可访问的地址（例如把本地开发服务器暴露给服务器）。",
   "forwards.saveToProfile": "保存到“{name}”",
   "forwards.saveToProfileTitle": "将此隧道保存到会话中；每次连接时自动启动",
-  "forwards.savedToProfile": "隧道已保存到“{name}”"
+  "forwards.savedToProfile": "隧道已保存到“{name}”",
+  "forwards.stopAllTitle": "停止所有隧道？",
+  "forwards.stopAllWarning": {
+    "other": "将停止 {count} 个活动隧道。"
+  },
+  "forwards.stopped": "已停止的隧道",
+  "forwards.restart": "重新启动",
+  "forwards.restartLabel": "重新启动隧道 {addr}",
+  "forwards.dismissLabel": "从列表中移除 {addr}"
 }

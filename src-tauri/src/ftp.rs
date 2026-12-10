@@ -1502,13 +1502,9 @@ fn parse_list_fallback(dir: &str, line: &str) -> Option<FileEntry> {
         if raw_name.is_empty() {
             return None;
         }
-        let name = if kind == EntryKind::Symlink {
-            raw_name
-                .split_once(" -> ")
-                .map(|(n, _)| n)
-                .unwrap_or(raw_name)
-        } else {
-            raw_name
+        let (name, target) = match raw_name.split_once(" -> ") {
+            Some((n, t)) if kind == EntryKind::Symlink => (n, Some(t.to_string())),
+            _ => (raw_name, None),
         };
         if name == "." || name == ".." {
             return None;
@@ -1524,6 +1520,9 @@ fn parse_list_fallback(dir: &str, line: &str) -> Option<FileEntry> {
             size,
             mtime: None,
             perms: Some(perms),
+            uid: None,
+            gid: None,
+            target,
         });
     }
 
@@ -1548,6 +1547,9 @@ fn parse_list_fallback(dir: &str, line: &str) -> Option<FileEntry> {
             size: 0,
             mtime: None,
             perms: None,
+            uid: None,
+            gid: None,
+            target: None,
         });
     }
     if let Ok(size) = cols[2].parse::<u64>() {
@@ -1558,6 +1560,9 @@ fn parse_list_fallback(dir: &str, line: &str) -> Option<FileEntry> {
             size,
             mtime: None,
             perms: None,
+            uid: None,
+            gid: None,
+            target: None,
         });
     }
 
@@ -1596,6 +1601,9 @@ fn parse_list_line(dir: &str, line: &str) -> Option<FileEntry> {
             size: f.size() as u64,
             mtime: system_time_to_unix(f.modified()),
             perms,
+            uid: None,
+            gid: None,
+            target: f.symlink().map(|t| t.to_string_lossy().into_owned()),
         });
     }
 
@@ -1628,6 +1636,9 @@ fn parse_mlsd_line(dir: &str, line: &str) -> Option<FileEntry> {
         size: 0,
         mtime: None,
         perms: None,
+        uid: None,
+        gid: None,
+        target: None,
     };
     for fact in facts.split(';') {
         let Some((key, value)) = fact.split_once('=') else {
@@ -3962,6 +3973,8 @@ mod tests {
         assert_eq!(entries[2].name, "link");
         assert_eq!(entries[2].kind, EntryKind::Symlink);
         assert_eq!(entries[2].path, "/pub/link");
+        assert_eq!(entries[2].target.as_deref(), Some("readme.txt"));
+        assert_eq!(entries[3].target, None);
 
         assert_eq!(entries[3].name, "my report.pdf");
         assert_eq!(entries[3].kind, EntryKind::File);
@@ -4049,6 +4062,18 @@ mod tests {
         assert_eq!(entry.kind, EntryKind::File);
         assert_eq!(entry.size, 9999);
         assert_eq!(entry.perms, Some(0o5755));
+        assert_eq!(entry.target, None);
+
+        // A symlink keeps its target; " -> " in a regular file name stays part of the name.
+        let line = "lrwxrwxrwx 1 1000 1000 6 2024-01-01 00:00 my link -> ../a b";
+        let entry = parse_list_fallback("/bin", line).unwrap();
+        assert_eq!(
+            (entry.name.as_str(), entry.target.as_deref()),
+            ("my link", Some("../a b"))
+        );
+        let line = "-rw-r--r-- 1 1000 1000 6 2024-01-01 00:00 a -> b";
+        let entry = parse_list_fallback("/bin", line).unwrap();
+        assert_eq!((entry.name.as_str(), entry.target), ("a -> b", None));
     }
 
     #[test]

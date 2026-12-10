@@ -1,4 +1,6 @@
 // Pure helpers for the file manager (no DOM; tested with Vitest: util.test.ts).
+import type { FileEntry } from "../../lib/api";
+import type { OverwritePolicy } from "../../lib/settings.svelte";
 
 /** Marks changed lines in small texts, accounting for shifts after insertions/deletions. */
 export function reviewLines(before: string, after: string) {
@@ -166,3 +168,55 @@ export function crumbStart(labels: string[], availPx: number): { start: number; 
   }
   return { start, root: start === 1 || width(labels[0]) + ELLIPSIS + width(labels[n - 1]) <= availPx };
 }
+
+/** Transfer source; conflict rules use size/date/type when known */
+export type Source = { path: string; name: string } & Partial<Pick<FileEntry, "kind" | "size" | "mtime">>;
+export type Decision = { action: "skip" } | { action: "write"; name: string; resume: boolean };
+
+/** "Resume" only makes sense when the target is a file smaller than the source */
+export const canResume = (src: Source, dst: FileEntry): boolean =>
+  dst.kind === "file" && src.kind !== "dir" && src.size != null && dst.size < src.size;
+
+/** "name (1).ext", "name (2).ext"…; appended at the end for folders and names without an extension; a dotfile's leading dot is not an extension */
+export function uniqueName(name: string, taken: Pick<Set<string>, "has">, isDir: boolean): string {
+  const dot = isDir ? -1 : name.lastIndexOf(".");
+  const [stem, ext] = dot > 0 ? [name.slice(0, dot), name.slice(dot)] : [name, ""];
+  for (let i = 1; ; i++) {
+    const n = `${stem} (${i})${ext}`;
+    if (!taken.has(n)) return n;
+  }
+}
+
+/** Decision by rule when the target has an item with the same name (dst) ("ask" never arrives here: the user is asked first) */
+export function decide(policy: Exclude<OverwritePolicy, "ask">, src: Source, dst: FileEntry, taken: Pick<Set<string>, "has">): Decision {
+  switch (policy) {
+    case "overwrite":
+      return { action: "write", name: src.name, resume: false };
+    case "newer":
+      return src.mtime != null && dst.mtime != null && src.mtime > dst.mtime
+        ? { action: "write", name: src.name, resume: false }
+        : { action: "skip" };
+    case "resume":
+      return canResume(src, dst) ? { action: "write", name: src.name, resume: true } : { action: "skip" };
+    case "rename":
+      return { action: "write", name: uniqueName(src.name, taken, src.kind === "dir"), resume: false };
+    case "skip":
+      return { action: "skip" };
+  }
+}
+
+/** Filter text: "*" / "?" make a glob over the whole name, otherwise a substring; case-insensitive */
+export function nameMatcher(pattern: string): (name: string) => boolean {
+  const q = pattern.trim().toLowerCase();
+  if (!q) return () => true;
+  if (!/[*?]/.test(q)) return (name) => name.toLowerCase().includes(q);
+  const body = q.replace(/[.+^$(){}|[\]\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".");
+  const re = new RegExp("^" + body + "$", "i");
+  return (name) => re.test(name);
+}
+
+/** Extension shown in the extension column: "gz" for "a.tar.gz", none for folders and dotfiles like ".bashrc" */
+export const extOf = (e: Pick<FileEntry, "name" | "kind">): string => {
+  const dot = e.kind === "dir" ? -1 : e.name.lastIndexOf(".");
+  return dot > 0 ? e.name.slice(dot + 1).toLowerCase() : "";
+};

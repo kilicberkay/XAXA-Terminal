@@ -3,10 +3,12 @@ import { SvelteMap } from "svelte/reactivity";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { emit } from "@tauri-apps/api/event";
 import type { FileEntry } from "../lib/api";
+import { app } from "../lib/app.svelte";
 import { settings } from "../lib/settings.svelte";
 import { toasts } from "../lib/toast.svelte";
 import { transferLog, transfers, type Transfer } from "../lib/transfers.svelte";
-import FileManager, { decide, uniqueName } from "./FileManager.svelte";
+import FileManager from "./FileManager.svelte";
+import { decide, uniqueName } from "./fm/util";
 import { clearMocks, expectAccessibleNames, flush, mockApi, type Handler } from "./test-utils";
 
 // settings.svelte.ts needs matchMedia at load; jsdom lacks it. vi.hoisted runs before imports.
@@ -102,6 +104,14 @@ async function dragTo(from: "Local" | "Remote", names: string[], to: "Local" | "
   }
 }
 
+async function addBookmark(name: string) {
+  await fireEvent.click(screen.getByRole("button", { name: "Add bookmark" }));
+  const dlg = screen.getByRole("dialog", { name: "Add bookmark" });
+  await fireEvent.input(within(dlg).getByRole("textbox", { name: "Name (optional)" }), { target: { value: name } });
+  await fireEvent.click(within(dlg).getByRole("button", { name: "Save bookmark" }));
+  await flush();
+}
+
 const uploadCount = (n: number) => `Upload ${n} item${n === 1 ? "" : "s"}`;
 const downloadCount = (n: number) => `Download ${n} item${n === 1 ? "" : "s"}`;
 
@@ -195,15 +205,16 @@ describe("FileManager: dual panel", () => {
     expect(sync.getAttribute("aria-pressed")).toBe("false");
   });
 
-  it("a bookmark is stored per connection scope and opens both folders", async () => {
+  it("a named bookmark is stored per connection scope and opens both folders from the list", async () => {
     const view = await setup({ bookmarkScope: "p1" });
     await goTo("Local", "/dl");
     await goTo("Remote", "/var/log");
-    await fireEvent.click(screen.getByRole("button", { name: "Add bookmark" }));
+    await addBookmark("Logs");
     view.unmount();
     await setup({ bookmarkScope: "p1" });
-    await fireEvent.change(screen.getByRole("combobox", { name: "Bookmarks" }), { target: { value: "0" } });
-    await fireEvent.click(screen.getByRole("button", { name: "Open" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Bookmarks (1)" }));
+    const list = screen.getByRole("dialog", { name: "Bookmarks" });
+    await fireEvent.click(within(list).getByRole("button", { name: "Logs /dl ↔ /var/log" }));
     await flush();
     expect(pathOf("Local")).toBe("/dl");
     expect(pathOf("Remote")).toBe("/var/log");
@@ -450,6 +461,8 @@ describe("FileManager: dual panel", () => {
     await fireEvent.click(within(dlg).getByRole("button", { name: "Upload 1 item" }));
     await flush();
     expect(settings.confirmTransfer).toBe(false);
+    // Says where to turn it back on
+    expect(toasts.map((x) => x.message)).toContain("Transfer confirmation is off. Turn it back on in Settings → Files & Transfers.");
     expect(xfer(ipc, "sftp_upload")).toEqual([{ connId: "c1", localPath: "/home/me/a.txt", remotePath: "/srv/a.txt" }]);
 
     await fireEvent.click(rowIn("Remote", "b.txt"));
@@ -871,6 +884,10 @@ describe("FileManager: single panel", () => {
     await menuAction(rowIn("Remote", "b.txt"), "Download");
     expect(dialogOpen).toHaveBeenLastCalledWith({ directory: true, title: "Choose download folder" });
     expect(xfer(ipc, "sftp_download")).toEqual([{ connId: "c1", remotePath: "/srv/b.txt", localPath: "/dl/b.txt" }]);
+    // The next download starts in the folder chosen last
+    dialogOpen.mockResolvedValueOnce(null);
+    await menuAction(rowIn("Remote", "b.txt"), "Download");
+    expect(dialogOpen).toHaveBeenLastCalledWith({ directory: true, title: "Choose download folder", defaultPath: "/dl" });
   });
 
   it("Upload files with multi-select and Upload folder with one folder call sftp_upload", async () => {
@@ -1015,23 +1032,37 @@ describe("FileManager: hidden tab drop guard and bookmark reset", () => {
     expect(ipc.called("sftp_upload")).toBe(false);
   });
 
-  it("changing bookmarkScope resets the selected bookmark index", async () => {
-    localStorage.setItem("xaxa.fm.bookmarks.s1", JSON.stringify([{ local: "/home/me", remote: "/srv" }]));
-    localStorage.setItem("xaxa.fm.bookmarks.s2", JSON.stringify([{ local: "/home/me", remote: "/var/log" }]));
-    const scope = new SvelteMap([["s", "s1"]]);
-    await setup({
-      layout: "dual",
-      get bookmarkScope() {
-        return scope.get("s") ?? "";
-      },
-    });
-    const select = screen.getByLabelText("Bookmarks") as HTMLSelectElement;
-    await fireEvent.change(select, { target: { value: "0" } });
-    expect(select.value).toBe("0");
+  it("bookmark list: reorder and remove; Ctrl+D adds; an unnamed one shows its folders", async () => {
+    localStorage.setItem("xaxa.fm.bookmarks.s1", JSON.stringify([{ local: "/home/me", remote: "/srv", name: "Home" }, { local: "/dl", remote: "/var/log" }]));
+    await setup({ bookmarkScope: "s1" });
+    await fireEvent.click(screen.getByRole("button", { name: "Bookmarks (2)" }));
+    const list = screen.getByRole("dialog", { name: "Bookmarks" });
+    expect((within(list).getByRole("button", { name: "Move Home up" }) as HTMLButtonElement).disabled).toBe(true);
+    await fireEvent.click(within(list).getByRole("button", { name: "Move Home down" }));
+    expect(JSON.parse(localStorage.getItem("xaxa.fm.bookmarks.s1")!).map((b: { remote: string }) => b.remote)).toEqual(["/var/log", "/srv"]);
+    await fireEvent.click(within(list).getByRole("button", { name: "Remove bookmark /dl ↔ /var/log" }));
+    expect(JSON.parse(localStorage.getItem("xaxa.fm.bookmarks.s1")!)).toEqual([{ local: "/home/me", remote: "/srv", name: "Home" }]);
+    expectAccessibleNames(document.body);
+    await fireEvent.click(within(list).getAllByRole("button", { name: "Close" }).at(-1)!);
 
-    scope.set("s", "s2");
-    await flush();
-    expect(select.value).toBe("-1");
+    // The current folders are bookmarked already: Ctrl+D says so
+    await fireEvent.keyDown(window, { key: "d", code: "KeyD", ctrlKey: true });
+    expect(toasts.map((x) => x.message)).toEqual(["These folders are already bookmarked."]);
+    await goTo("Remote", "/var/log");
+    await fireEvent.keyDown(window, { key: "d", code: "KeyD", ctrlKey: true });
+    const add = screen.getByRole("dialog", { name: "Add bookmark" });
+    await fireEvent.click(within(add).getByRole("button", { name: "Save bookmark" }));
+    expect(JSON.parse(localStorage.getItem("xaxa.fm.bookmarks.s1")!).at(-1)).toEqual({ local: "/home/me", remote: "/var/log" });
+  });
+
+  it("without a scope, bookmarks are keyed by the connection's label (stable across reconnects), not its id", async () => {
+    app.connections["c1"] = { label: "user@192.0.2.10", profileId: null, status: "connected" };
+    onTestFinished(() => void delete app.connections["c1"]);
+    await setup();
+    await goTo("Remote", "/var/log");
+    await addBookmark("");
+    expect(JSON.parse(localStorage.getItem("xaxa.fm.bookmarks.user@192.0.2.10")!)).toEqual([{ local: "/home/me", remote: "/var/log" }]);
+    expect(localStorage.getItem("xaxa.fm.bookmarks.c1")).toBeNull();
   });
 
   it("OS drag enter/over/leave overlay shows only on the visible remote panel", async () => {
@@ -1044,25 +1075,25 @@ describe("FileManager: hidden tab drop guard and bookmark reset", () => {
 
     osDrop.cb?.({ payload: { type: "enter", paths: [], position: { toLogical: () => ({ x: 200, y: 100 }) } } });
     await flush();
-    expect(screen.getByText("Drop files to upload")).toBeTruthy();
+    expect(screen.getByText("Drop to upload to /srv")).toBeTruthy();
 
     osDrop.cb?.({ payload: { type: "over", paths: [], position: { toLogical: () => ({ x: 10, y: 100 }) } } });
     await flush();
-    expect(screen.queryByText("Drop files to upload")).toBeNull();
+    expect(screen.queryByText("Drop to upload to /srv")).toBeNull();
 
     osDrop.cb?.({ payload: { type: "over", paths: [], position: { toLogical: () => ({ x: 200, y: 100 }) } } });
     await flush();
-    expect(screen.getByText("Drop files to upload")).toBeTruthy();
+    expect(screen.getByText("Drop to upload to /srv")).toBeTruthy();
 
     osDrop.cb?.({ payload: { type: "leave", paths: [], position: { toLogical: () => ({ x: 200, y: 100 }) } } });
     await flush();
-    expect(screen.queryByText("Drop files to upload")).toBeNull();
+    expect(screen.queryByText("Drop to upload to /srv")).toBeNull();
 
     // Not shown on a hidden tab
     (container as HTMLElement).style.visibility = "hidden";
     osDrop.cb?.({ payload: { type: "enter", paths: [], position: { toLogical: () => ({ x: 200, y: 100 }) } } });
     await flush();
-    expect(screen.queryByText("Drop files to upload")).toBeNull();
+    expect(screen.queryByText("Drop to upload to /srv")).toBeNull();
   });
 
   it("dual-panel arrow buttons are disabled without a selection and show a count badge with one", async () => {
@@ -1082,15 +1113,16 @@ describe("FileManager: hidden tab drop guard and bookmark reset", () => {
     expect(dlBtn.textContent?.trim()).toBe("1");
   });
 
-  it("bookmarks work in single panel too and navigate as soon as the selection changes", async () => {
+  it("bookmarks work in single panel too", async () => {
     const view = await setup({ layout: "single", bookmarkScope: "single-bm" });
     await goTo("Remote", "/var/log");
-    await fireEvent.click(screen.getByRole("button", { name: "Add bookmark" }));
+    await addBookmark("");
     view.unmount();
 
     await setup({ layout: "single", bookmarkScope: "single-bm" });
     expect(pathOf("Remote")).toBe("/srv");
-    await fireEvent.change(screen.getByRole("combobox", { name: "Bookmarks" }), { target: { value: "0" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Bookmarks (1)" }));
+    await fireEvent.click(within(screen.getByRole("dialog", { name: "Bookmarks" })).getByRole("button", { name: "/var/log" }));
     await flush();
     expect(pathOf("Remote")).toBe("/var/log");
   });
@@ -1169,5 +1201,132 @@ describe("FileManager: FTP", () => {
     await fireEvent.click(screen.getByRole("button", { name: "Apply" }));
     await flush();
     expect(ipc.argsOf("ftp_chmod")).toEqual([{ connId: "c1", path: "/srv/b.txt", mode: 0o644 }]);
+  });
+});
+
+describe("FileManager: keyboard, clipboard, compare and OS drops", () => {
+  const gridOf = (side: "Local" | "Remote") => within(pane(side)).getByRole("grid");
+  const selectedIn = (side: "Local" | "Remote") =>
+    within(gridOf(side))
+      .getAllByRole("row")
+      .filter((r) => r.getAttribute("aria-selected") === "true")
+      .map((r) => (r as HTMLTableRowElement).cells[0].querySelector("[data-name]")?.textContent);
+
+  it("F6 / Ctrl+Enter copy the selection to the other side, Shift+F6 moves it (the source is deleted once done); Tab switches panes", async () => {
+    settings.confirmTransfer = false;
+    const { ipc } = await setup({}, { sftp_remove: () => {} });
+    await fireEvent.click(rowIn("Local", "a.txt"));
+    await fireEvent.keyDown(gridOf("Local"), { key: "F6" });
+    await flush();
+    expect(xfer(ipc, "sftp_upload")).toEqual([{ connId: "c1", localPath: "/home/me/a.txt", remotePath: "/srv/a.txt" }]);
+    expect(ipc.called("fs_remove")).toBe(false);
+
+    await fireEvent.click(rowIn("Local", "c.txt"));
+    await fireEvent.keyDown(gridOf("Local"), { key: "Enter", ctrlKey: true });
+    await flush();
+    expect(xfer(ipc, "sftp_upload").at(-1)).toEqual({ connId: "c1", localPath: "/home/me/c.txt", remotePath: "/srv/c.txt" });
+
+    await fireEvent.click(rowIn("Remote", "b.txt"));
+    await fireEvent.keyDown(gridOf("Remote"), { key: "F6", shiftKey: true });
+    await flush();
+    expect(xfer(ipc, "sftp_download")).toEqual([{ connId: "c1", remotePath: "/srv/b.txt", localPath: "/home/me/b.txt" }]);
+    expect(ipc.argsOf("sftp_remove")).toEqual([{ connId: "c1", path: "/srv/b.txt", recursive: false }]);
+
+    gridOf("Local").focus();
+    await fireEvent.keyDown(gridOf("Local"), { key: "Tab" });
+    expect(document.activeElement).toBe(gridOf("Remote"));
+    await fireEvent.keyDown(gridOf("Remote"), { key: "Tab" });
+    expect(document.activeElement).toBe(gridOf("Local"));
+  });
+
+  it("a failed move transfer keeps its source", async () => {
+    settings.confirmTransfer = false;
+    const { ipc } = await setup({}, { sftp_download: () => Promise.reject("err.sftp.error"), sftp_remove: () => {} });
+    await fireEvent.click(rowIn("Remote", "b.txt"));
+    await fireEvent.keyDown(gridOf("Remote"), { key: "F6", shiftKey: true });
+    await flush();
+    expect(ipc.called("sftp_download")).toBe(true);
+    expect(ipc.called("sftp_remove")).toBe(false);
+  });
+
+  it("Ctrl+C in one pane and Ctrl+V in the other transfers after the confirmation", async () => {
+    const { ipc } = await setup();
+    await fireEvent.click(rowIn("Remote", "d.txt"));
+    await fireEvent.keyDown(gridOf("Remote"), { key: "c", ctrlKey: true });
+    await fireEvent.keyDown(gridOf("Local"), { key: "v", ctrlKey: true });
+    await flush();
+    const dlg = screen.getByRole("dialog", { name: "Confirm download" });
+    await fireEvent.click(within(dlg).getByRole("button", { name: "Download 1 item" }));
+    await flush();
+    expect(xfer(ipc, "sftp_download")).toEqual([{ connId: "c1", remotePath: "/srv/d.txt", localPath: "/home/me/d.txt" }]);
+  });
+
+  it("compare: Select differences marks both panes; Copy differences copies from the pane used last", async () => {
+    remote["/srv"].push(ent("/srv/a.txt"));
+    const { ipc } = await setup();
+    await fireEvent.click(screen.getByRole("button", { name: "Compare folders" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Select differences" }));
+    expect(selectedIn("Local")).toEqual(["proj", "c.txt"]);
+    expect(selectedIn("Remote")).toEqual(["b.txt", "d.txt"]);
+    // The badges carry a full description for screen readers
+    expect(within(rowIn("Local", "c.txt")).getByText("Only on this side")).toBeTruthy();
+
+    await fireEvent.focusIn(gridOf("Remote"));
+    await fireEvent.click(screen.getByRole("button", { name: "Copy differences to local" }));
+    const dlg = screen.getByRole("dialog", { name: "Confirm download" });
+    await fireEvent.click(within(dlg).getByRole("button", { name: "Download 2 items" }));
+    await flush();
+    expect(xfer(ipc, "sftp_download").map((x) => x.remotePath)).toEqual(["/srv/b.txt", "/srv/d.txt"]);
+  });
+
+  it("an OS drop onto the local panel copies into its folder; onto a remote folder row it uploads into that folder", async () => {
+    osDrop.tauri = true;
+    settings.confirmTransfer = false;
+    remote["/srv"].push(ent("/srv/up", "dir"));
+    remote["/srv/up"] = [];
+    local["/home/me/Desktop"] = [ent("/home/me/Desktop/note.txt")];
+    const { ipc } = await setup({}, { fs_copy: () => {} });
+    vi.spyOn(pane("Remote").parentElement!, "getBoundingClientRect").mockReturnValue({ left: 100, right: 400, top: 0, bottom: 300, width: 300, height: 300 } as DOMRect);
+    vi.spyOn(pane("Local").parentElement!, "getBoundingClientRect").mockReturnValue({ left: 0, right: 99, top: 0, bottom: 300, width: 99, height: 300 } as DOMRect);
+    const at = (x: number) => ({ toLogical: () => ({ x, y: 100 }) });
+    const hit = { el: null as Element | null };
+    document.elementFromPoint = () => hit.el;
+    onTestFinished(() => void delete (document as { elementFromPoint?: unknown }).elementFromPoint);
+
+    hit.el = (rowIn("Remote", "up") as HTMLTableRowElement).cells[0];
+    osDrop.cb?.({ payload: { type: "over", paths: [], position: at(200) } });
+    await flush();
+    expect(screen.getByText("Drop to upload to /srv/up")).toBeTruthy();
+    expect(rowIn("Remote", "up").className).toContain("outline-primary-500");
+    osDrop.cb?.({ payload: { type: "drop", paths: ["/home/me/Desktop/note.txt"], position: at(200) } });
+    await flush();
+    expect(xfer(ipc, "sftp_upload")).toEqual([{ connId: "c1", localPath: "/home/me/Desktop/note.txt", remotePath: "/srv/up/note.txt" }]);
+
+    hit.el = pane("Local");
+    osDrop.cb?.({ payload: { type: "over", paths: [], position: at(50) } });
+    await flush();
+    expect(screen.getByText("Drop to copy to /home/me")).toBeTruthy();
+    osDrop.cb?.({ payload: { type: "drop", paths: ["/home/me/Desktop/note.txt"], position: at(50) } });
+    await flush();
+    expect(ipc.argsOf("fs_copy")).toEqual([{ from: "/home/me/Desktop/note.txt", to: "/home/me/note.txt" }]);
+  });
+
+  it("a move within the remote pane asks about a name conflict with the overwrite dialog; Overwrite replaces the file", async () => {
+    remote["/srv"].push(ent("/srv/sub", "dir"));
+    remote["/srv/sub"] = [ent("/srv/sub/b.txt")];
+    const { ipc } = await setup({}, { sftp_remove: () => {}, sftp_rename: () => {} });
+    await fireEvent.click(rowIn("Remote", "b.txt"));
+    await fireEvent.keyDown(gridOf("Remote"), { key: "x", ctrlKey: true });
+    await fireEvent.dblClick(rowIn("Remote", "sub"));
+    await flush();
+    await fireEvent.keyDown(gridOf("Remote"), { key: "v", ctrlKey: true });
+    await flush();
+    const dlg = screen.getByRole("dialog", { name: "File already exists" });
+    expect((within(dlg).getByRole("button", { name: "Resume" }) as HTMLButtonElement).disabled).toBe(true);
+    await fireEvent.click(within(dlg).getByRole("button", { name: "Overwrite" }));
+    await flush();
+    expect(ipc.argsOf("sftp_remove")).toEqual([{ connId: "c1", path: "/srv/sub/b.txt", recursive: false }]);
+    expect(ipc.argsOf("sftp_rename")).toEqual([{ connId: "c1", from: "/srv/b.txt", to: "/srv/sub/b.txt" }]);
+    expect(within(pane("Remote")).getByText("Moved 1 item to /srv/sub")).toBeTruthy();
   });
 });

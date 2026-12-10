@@ -16,5 +16,6 @@
   "fmMenu.preview": "Önizle",
   "fmMenu.compress": "Sıkıştır (.tar.gz)",
   "fmMenu.extractHere": "Buraya çıkar",
-  "fmMenu.showLinkTarget": "Bağlantı hedefini göster"
+  "fmMenu.showLinkTarget": "Bağlantı hedefini göster",
+  "fmMenu.reveal": "Dosya yöneticisinde göster"
 }

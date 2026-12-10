@@ -77,9 +77,7 @@
   "fm.onlyHere": "仅在此处",
   "fm.different": "不同",
   "fm.bookmarks": "书签",
-  "fm.bookmarkOpen": "打开",
   "fm.bookmarkAdd": "添加书签",
-  "fm.bookmarkRemove": "移除",
   "fm.confirmUploadTitle": "确认上传",
   "fm.confirmDownloadTitle": "确认下载",
   "fm.confirmUploadText": {
@@ -93,16 +91,12 @@
   "fm.localSystem": "本地系统",
   "fm.transferItems": "要传输的项目",
   "fm.confirmDontAsk": "不再询问",
-  "fm.deletingCount": {
-    "other": "正在删除 {count} 个项目…"
-  },
   "fm.uploadCount": {
     "other": "上传 {count} 个项目"
   },
   "fm.downloadCount": {
     "other": "下载 {count} 个项目"
   },
-  "fm.dropToUpload": "拖放文件以上传",
   "fm.breadcrumbs": "路径导航",
   "fm.editPath": "编辑路径",
   "fm.newFile": "新建文件",
@@ -134,5 +128,55 @@
   "fm.deletePermanent": "永久删除",
   "fm.scanning": {
     "other": "正在扫描… {count} 个文件"
+  },
+  "fm.colExt": "扩展名",
+  "fm.colOwner": "所有者",
+  "fm.resizeColumn": "调整 {name} 列宽度",
+  "fm.onlyHereLabel": "仅在此侧",
+  "fm.newerLabel": "比另一侧新",
+  "fm.olderLabel": "比另一侧旧",
+  "fm.differentLabel": "与另一侧不同",
+  "fm.quickTooLarge": "此文件过大，无法快速查看（上限 {size}）。",
+  "fm.quickLabel": "{name} 的内容",
+  "fm.ftpCopyUnsupported": "FTP 服务器无法复制文件。请粘贴到本地窗格以下载。",
+  "fm.selectPattern": "按模式选择…",
+  "fm.selectPatternLabel": "模式",
+  "fm.selectPatternHelp": "* 匹配任意字符，? 匹配单个字符，例如 *.log",
+  "fm.select": "选择",
+  "fm.showExtColumn": "显示扩展名列",
+  "fm.hideExtColumn": "隐藏扩展名列",
+  "fm.newFolderTitle": "新建文件夹 (F7)",
+  "fm.filterGlobHint": "按名称筛选；* 和 ? 可用作通配符（例如 *.log）",
+  "fm.remoteFindEmpty": "输入文件名的一部分或 *.log 之类的模式，在 {path} 下搜索。",
+  "fm.kindFolder": "文件夹",
+  "fm.kindLink": "链接",
+  "fm.kindFile": "文件",
+  "fm.remoteFindDownloadAll": {
+    "other": "下载全部 {count} 个结果"
+  },
+  "fm.deletingProgress": "正在删除… {done}/{count}",
+  "fm.deleteStop": "停止删除",
+  "fm.deleteStopTitle": "删除完当前项目后停止",
+  "fm.confirmOffHint": "传输确认已关闭。可在 设置 → 文件与传输 中重新开启。",
+  "fm.confirmMoveNote": "移动：每个源项目在传输完成后删除。",
+  "fm.dropToUploadInto": "拖放以上传到 {dir}",
+  "fm.dropToCopyInto": "拖放以复制到 {dir}",
+  "fm.selectDifferences": "选择差异项",
+  "fm.copyDifferencesToRemote": "将差异复制到远程",
+  "fm.copyDifferencesToLocal": "将差异复制到本地",
+  "fm.copyDifferencesTitle": "从您上次使用的窗格中复制另一侧缺失、较新或不同的项目",
+  "fm.noDifferences": "无需复制：此侧没有缺失、较新或不同的项目。",
+  "fm.bookmarkExists": "这些文件夹已添加书签。",
+  "fm.bookmarkAddTitle": "为当前文件夹添加书签 (Ctrl+D)",
+  "fm.bookmarkOpenTitle": "打开此书签",
+  "fm.bookmarkUp": "上移 {name}",
+  "fm.bookmarkDown": "下移 {name}",
+  "fm.bookmarkRemoveNamed": "移除书签 {name}",
+  "fm.bookmarksEmpty": "暂无书签。按 Ctrl+D 为当前文件夹添加书签。",
+  "fm.bookmarkName": "名称（可选）",
+  "fm.bookmarkNameHelp": "未命名时，书签显示其文件夹。",
+  "fm.bookmarkSave": "保存书签",
+  "fm.movedCount": {
+    "other": "已将 {count} 个项目移动到 {dir}"
   }
 }

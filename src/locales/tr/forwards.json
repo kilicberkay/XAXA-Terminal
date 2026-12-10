@@ -44,5 +44,13 @@
   "forwards.remote": "Uzak",
   "forwards.saveToProfile": "“{name}” oturumuna kaydet",
   "forwards.saveToProfileTitle": "Bu tüneli oturuma kaydet; her bağlantıda otomatik başlar",
-  "forwards.savedToProfile": "Tünel “{name}” oturumuna kaydedildi"
+  "forwards.savedToProfile": "Tünel “{name}” oturumuna kaydedildi",
+  "forwards.stopAllTitle": "Tüm tüneller durdurulsun mu?",
+  "forwards.stopAllWarning": {
+    "other": "{count} etkin tünel durdurulacak."
+  },
+  "forwards.stopped": "Durdurulan tüneller",
+  "forwards.restart": "Yeniden başlat",
+  "forwards.restartLabel": "{addr} tünelini yeniden başlat",
+  "forwards.dismissLabel": "{addr} adresini listeden kaldır"
 }

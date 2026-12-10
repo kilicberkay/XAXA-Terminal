@@ -80,9 +80,7 @@
   "fm.onlyHere": "Only here",
   "fm.different": "Different",
   "fm.bookmarks": "Bookmarks",
-  "fm.bookmarkOpen": "Open",
   "fm.bookmarkAdd": "Add bookmark",
-  "fm.bookmarkRemove": "Remove",
   "fm.confirmUploadTitle": "Confirm upload",
   "fm.confirmDownloadTitle": "Confirm download",
   "fm.confirmUploadText": {
@@ -98,10 +96,6 @@
   "fm.localSystem": "Local system",
   "fm.transferItems": "Items to transfer",
   "fm.confirmDontAsk": "Don't ask again",
-  "fm.deletingCount": {
-    "one": "Deleting {count} item…",
-    "other": "Deleting {count} items…"
-  },
   "fm.uploadCount": {
     "one": "Upload {count} item",
     "other": "Upload {count} items"
@@ -110,7 +104,6 @@
     "one": "Download {count} item",
     "other": "Download {count} items"
   },
-  "fm.dropToUpload": "Drop files to upload",
   "fm.breadcrumbs": "Path breadcrumbs",
   "fm.editPath": "Edit path",
   "fm.newFile": "New file",
@@ -143,5 +136,57 @@
   "fm.scanning": {
     "one": "Scanning… {count} file",
     "other": "Scanning… {count} files"
+  },
+  "fm.colExt": "Ext.",
+  "fm.colOwner": "Owner",
+  "fm.resizeColumn": "Resize the {name} column",
+  "fm.onlyHereLabel": "Only on this side",
+  "fm.newerLabel": "Newer than on the other side",
+  "fm.olderLabel": "Older than on the other side",
+  "fm.differentLabel": "Different from the other side",
+  "fm.quickTooLarge": "This file is too large for a quick look (limit {size}).",
+  "fm.quickLabel": "Contents of {name}",
+  "fm.ftpCopyUnsupported": "FTP servers can't copy files. Paste into the local pane to download instead.",
+  "fm.selectPattern": "Select by pattern…",
+  "fm.selectPatternLabel": "Pattern",
+  "fm.selectPatternHelp": "* matches any characters and ? one character, e.g. *.log",
+  "fm.select": "Select",
+  "fm.showExtColumn": "Show extension column",
+  "fm.hideExtColumn": "Hide extension column",
+  "fm.newFolderTitle": "New folder (F7)",
+  "fm.filterGlobHint": "Filter by name; * and ? work as wildcards (e.g. *.log)",
+  "fm.remoteFindEmpty": "Type part of a file name, or a pattern like *.log, to search below {path}.",
+  "fm.kindFolder": "Folder",
+  "fm.kindLink": "Link",
+  "fm.kindFile": "File",
+  "fm.remoteFindDownloadAll": {
+    "one": "Download {count} result",
+    "other": "Download all {count} results"
+  },
+  "fm.deletingProgress": "Deleting… {done}/{count}",
+  "fm.deleteStop": "Stop deleting",
+  "fm.deleteStopTitle": "Stop after the item being deleted now",
+  "fm.confirmOffHint": "Transfer confirmation is off. Turn it back on in Settings → Files & Transfers.",
+  "fm.confirmMoveNote": "Moving: each source item is deleted after it has been transferred.",
+  "fm.dropToUploadInto": "Drop to upload to {dir}",
+  "fm.dropToCopyInto": "Drop to copy to {dir}",
+  "fm.selectDifferences": "Select differences",
+  "fm.copyDifferencesToRemote": "Copy differences to remote",
+  "fm.copyDifferencesToLocal": "Copy differences to local",
+  "fm.copyDifferencesTitle": "Copies the items that are missing, newer or different on the other side, from the pane you used last",
+  "fm.noDifferences": "Nothing to copy: no missing, newer or different items on this side.",
+  "fm.bookmarkExists": "These folders are already bookmarked.",
+  "fm.bookmarkAddTitle": "Bookmark the current folders (Ctrl+D)",
+  "fm.bookmarkOpenTitle": "Open this bookmark",
+  "fm.bookmarkUp": "Move {name} up",
+  "fm.bookmarkDown": "Move {name} down",
+  "fm.bookmarkRemoveNamed": "Remove bookmark {name}",
+  "fm.bookmarksEmpty": "No bookmarks yet. Press Ctrl+D to bookmark the current folders.",
+  "fm.bookmarkName": "Name (optional)",
+  "fm.bookmarkNameHelp": "Without a name, the bookmark shows its folders.",
+  "fm.bookmarkSave": "Save bookmark",
+  "fm.movedCount": {
+    "one": "Moved {count} item to {dir}",
+    "other": "Moved {count} items to {dir}"
   }
 }

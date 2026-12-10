@@ -12,5 +12,10 @@
   "fmChmod.help": "Kotak centang dan nilai oktal saling memperbarui.",
   "fmChmod.invalid": "Masukkan nilai oktal 3 atau 4 digit (mis. 755).",
   "fmChmod.apply": "Terapkan",
-  "fmChmod.recursive": "Terapkan secara rekursif ke subfolder dan berkas"
+  "fmChmod.recursive": "Terapkan secara rekursif ke subfolder dan berkas",
+  "fmChmod.ownerId": "ID pemilik (uid)",
+  "fmChmod.groupId": "ID grup (gid)",
+  "fmChmod.ownerFtp": "FTP tidak dapat mengubah pemilik atau grup.",
+  "fmChmod.ownerInvalid": "Masukkan angka dari 0 hingga 4294967294, atau biarkan kosong.",
+  "fmChmod.ownerHelp": "ID numerik. Biarkan kosong untuk mempertahankan pemilik atau grup saat ini."
 }

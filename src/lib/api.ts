@@ -229,6 +229,11 @@ export interface FileEntry {
   mtime: number | null;
   /** unix permission bits (e.g. 0o755); null if unknown */
   perms: number | null;
+  /** numeric owner/group ids (SFTP, local unix); null if unknown */
+  uid?: number | null;
+  gid?: number | null;
+  /** symlink target as stored in the link; null if unknown or not a link */
+  target?: string | null;
 }
 
 export type ForwardKind = "local" | "dynamic" | "remote";
@@ -532,6 +537,8 @@ export const api = {
   fsCopy: (from: string, to: string) => invoke<void>("fs_copy", { from, to }),
   fsReadText: (path: string) => invoke<string>("fs_read_text", { path }),
   fsWriteText: (path: string, content: string) => invoke<void>("fs_write_text", { path, content }),
+  /** Opens the system file manager showing this local path */
+  fsReveal: (path: string) => invoke<void>("fs_reveal", { path }),
 
   // SFTP (one SFTP session per connection, opened on demand)
   sftpHome: (connId: string) => invoke<string>("sftp_home", { connId }),
@@ -545,6 +552,8 @@ export const api = {
   sftpChown: (connId: string, path: string, uid: number | null, gid: number | null, recursive = false) =>
     invoke<void>("sftp_chown", { connId, path, uid, gid, recursive }),
   sftpReadlink: (connId: string, path: string) => invoke<string>("sftp_readlink", { connId, path }),
+  /** Metadata of these paths; paths that cannot be read are left out */
+  sftpStat: (connId: string, paths: string[]) => invoke<FileEntry[]>("sftp_stat", { connId, paths }),
   sftpSymlink: (connId: string, target: string, linkPath: string) =>
     invoke<void>("sftp_symlink", { connId, target, linkPath }),
   /** At most 5 MiB; error if larger */

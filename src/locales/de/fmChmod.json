@@ -12,5 +12,10 @@
   "fmChmod.help": "Die Kontrollkästchen und der Oktalwert aktualisieren sich gegenseitig.",
   "fmChmod.invalid": "Geben Sie einen 3- oder 4-stelligen Oktalwert ein (z. B. 755).",
   "fmChmod.apply": "Anwenden",
-  "fmChmod.recursive": "Rekursiv auf Unterordner und Dateien anwenden"
+  "fmChmod.recursive": "Rekursiv auf Unterordner und Dateien anwenden",
+  "fmChmod.ownerId": "Besitzer-ID (uid)",
+  "fmChmod.groupId": "Gruppen-ID (gid)",
+  "fmChmod.ownerFtp": "Über FTP lassen sich Besitzer und Gruppe nicht ändern.",
+  "fmChmod.ownerInvalid": "Geben Sie eine Zahl von 0 bis 4294967294 ein oder lassen Sie das Feld leer.",
+  "fmChmod.ownerHelp": "Numerische IDs. Leer lassen, um den aktuellen Besitzer bzw. die Gruppe beizubehalten."
 }

@@ -6,6 +6,7 @@
   import { errorText, toast } from "../lib/toast.svelte";
   import { isLoopback, parsePort } from "./fm/util";
   import Icon from "./Icon.svelte";
+  import Modal from "./Modal.svelte";
 
   let { connections }: { connections: { connId: string; label: string }[] } = $props();
 
@@ -21,6 +22,9 @@
   let loadError = $state<string | null>(null);
   // Show loading instead of the empty state until the first response
   let loaded = $state(false);
+  // Tunnels stopped or closed during this session, kept so they can be restarted (not persisted)
+  let stopped = $state<ActiveForward[]>([]);
+  let stopAllOpen = $state(false);
 
   // If the selected connection closed, switch to the first one
   $effect(() => {
@@ -108,9 +112,25 @@
     }
   }
 
+  function remember(f: ActiveForward | undefined) {
+    if (f && !stopped.some((s) => s.id === f.id)) stopped.push(f);
+  }
+
+  async function restart(f: ActiveForward) {
+    try {
+      await api.forwardStart(f.connId, f.spec);
+      stopped = stopped.filter((s) => s.id !== f.id);
+      toast(t("forwards.started", { addr: addr(f.spec.bindHost, f.spec.bindPort) }), "success");
+    } catch (e) {
+      toast(errorText(e), "error");
+    }
+    void load();
+  }
+
   async function stop(f: ActiveForward) {
     try {
       await api.forwardStop(f.id);
+      remember(f);
     } catch (e) {
       toast(errorText(e), "error");
     }
@@ -118,8 +138,10 @@
   }
 
   async function stopAll() {
+    stopAllOpen = false;
     const list = [...forwards];
     const results = await Promise.allSettled(list.map((f) => api.forwardStop(f.id)));
+    results.forEach((r, i) => r.status === "fulfilled" && remember(list[i]));
     const firstErr = results.find((r): r is PromiseRejectedResult => r.status === "rejected");
     if (firstErr) toast(errorText(firstErr.reason), "error");
     void load();
@@ -147,6 +169,7 @@
     let unlisten: (() => void) | undefined;
     let destroyed = false;
     onForwardClosed((ev) => {
+      remember(forwards.find((f) => f.id === ev.forwardId));
       if (ev.error) toast(t("forwards.closed", { error: errorText(ev.error) }), "error");
       void load();
     }).then(
@@ -298,7 +321,7 @@
         </h2>
         <div class="flex items-center gap-1">
           {#if forwards.length > 1}
-            <button type="button" class="btn btn-sm btn-ghost text-danger hover:bg-danger-soft" onclick={stopAll}>
+            <button type="button" class="btn btn-sm btn-ghost text-danger hover:bg-danger-soft" onclick={() => (stopAllOpen = true)}>
               <Icon name="stop" size={12} /> {t("forwards.stopAll")}
             </button>
           {/if}
@@ -386,5 +409,54 @@
         </div>
       {/if}
     </section>
+
+    {#if stopped.length}
+      <section class="card" aria-labelledby="fw-stopped">
+        <h2 id="fw-stopped" class="flex h-11 items-center gap-2 border-b border-line ps-4 text-sm font-semibold text-fg-strong">
+          {t("forwards.stopped")} <span class="badge">{stopped.length}</span>
+        </h2>
+        <ul class="divide-y divide-line">
+          {#each stopped as f (f.id)}
+            {@const localAddr = addr(f.spec.bindHost, f.spec.bindPort)}
+            <li class="flex items-center gap-3 ps-4 pe-2 py-2 text-xs">
+              <span class="badge">{KIND_FLAG[f.spec.kind]}</span>
+              <span class="min-w-0 flex-1 truncate font-mono" dir="ltr">
+                {localAddr} → {f.spec.kind === "dynamic" ? "SOCKS5" : addr(f.spec.destHost ?? "", f.spec.destPort)}
+              </span>
+              <span class="hidden max-w-48 truncate text-subtle @lg:block" title={labelOf(f.connId)}>{labelOf(f.connId)}</span>
+              <!-- Restarting needs the original SSH connection -->
+              <button
+                type="button"
+                class="btn btn-sm"
+                disabled={!connections.some((c) => c.connId === f.connId)}
+                aria-label={t("forwards.restartLabel", { addr: localAddr })}
+                onclick={() => restart(f)}
+              >
+                <Icon name="play" size={12} class="rtl:-scale-x-100" /> {t("forwards.restart")}
+              </button>
+              <button
+                type="button"
+                class="btn-icon"
+                aria-label={t("forwards.dismissLabel", { addr: localAddr })}
+                title={t("forwards.dismissLabel", { addr: localAddr })}
+                onclick={() => (stopped = stopped.filter((s) => s.id !== f.id))}
+              >
+                <Icon name="x" size={14} />
+              </button>
+            </li>
+          {/each}
+        </ul>
+      </section>
+    {/if}
   </div>
 </div>
+
+<Modal bind:open={stopAllOpen} title={t("forwards.stopAllTitle")}>
+  <p class="text-fg-2">{t("forwards.stopAllWarning", { count: forwards.length })}</p>
+  {#snippet footer()}
+    <button type="button" class="btn" onclick={() => (stopAllOpen = false)}>{t("common.cancel")}</button>
+    <button type="button" class="btn btn-danger" onclick={stopAll}>
+      <Icon name="stop" size={14} /> {t("forwards.stopAll")}
+    </button>
+  {/snippet}
+</Modal>

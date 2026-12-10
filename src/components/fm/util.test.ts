@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   baseName,
+  extOf,
+  nameMatcher,
   crumbStart,
   formatSize,
   isLoopback,
@@ -101,5 +103,22 @@ describe("crumbStart", () => {
   });
   it("drops the root when root, ellipsis and last do not fit", () => {
     expect(crumbStart(deep, 10)).toEqual({ start: 4, root: false });
+  });
+});
+
+describe("nameMatcher / extOf", () => {
+  it("plain text matches a substring, * and ? make a case-insensitive glob over the whole name", () => {
+    expect(["app.log", "x.LOG", "log.txt", "a.log.gz"].filter(nameMatcher("*.log"))).toEqual(["app.log", "x.LOG"]);
+    expect(["a1.txt", "a12.txt"].filter(nameMatcher("a?.txt"))).toEqual(["a1.txt"]);
+    expect(["Readme.md", "notes"].filter(nameMatcher("READ"))).toEqual(["Readme.md"]);
+    expect(["a+b(1).txt", "ab1.txt"].filter(nameMatcher("a+b(*).txt"))).toEqual(["a+b(1).txt"]);
+    expect(nameMatcher("  ")("anything")).toBe(true);
+  });
+
+  it("extension: last part, lowercased; none for folders and dotfiles", () => {
+    expect(extOf({ name: "a.tar.GZ", kind: "file" })).toBe("gz");
+    expect(extOf({ name: ".bashrc", kind: "file" })).toBe("");
+    expect(extOf({ name: "v1.2", kind: "dir" })).toBe("");
+    expect(extOf({ name: "Makefile", kind: "file" })).toBe("");
   });
 });

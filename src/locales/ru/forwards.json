@@ -44,5 +44,16 @@
   "forwards.remoteHelp": "Открывает порт на SSH-сервере и перенаправляет его на адрес, доступный с этого компьютера (напр. открыть серверу доступ к локальному серверу разработки).",
   "forwards.saveToProfile": "Сохранить в «{name}»",
   "forwards.saveToProfileTitle": "Сохранить этот туннель в сеансе; он запускается автоматически при каждом подключении",
-  "forwards.savedToProfile": "Туннель сохранён в «{name}»"
+  "forwards.savedToProfile": "Туннель сохранён в «{name}»",
+  "forwards.stopAllTitle": "Остановить все туннели?",
+  "forwards.stopAllWarning": {
+    "one": "Будет остановлен {count} активный туннель.",
+    "few": "Будут остановлены {count} активных туннеля.",
+    "many": "Будут остановлены {count} активных туннелей.",
+    "other": "Будут остановлены {count} активного туннеля."
+  },
+  "forwards.stopped": "Остановленные туннели",
+  "forwards.restart": "Перезапустить",
+  "forwards.restartLabel": "Перезапустить туннель {addr}",
+  "forwards.dismissLabel": "Убрать {addr} из списка"
 }

@@ -651,6 +651,41 @@ pub async fn sftp_home(
         .map_err(|e| session_err(&st, &conn_id, &s, e))
 }
 
+fn file_entry(name: String, path: String, m: &FileAttributes) -> FileEntry {
+    FileEntry {
+        name,
+        path,
+        kind: match m.file_type() {
+            FileType::Dir => EntryKind::Dir,
+            FileType::File => EntryKind::File,
+            FileType::Symlink => EntryKind::Symlink,
+            FileType::Other => EntryKind::Other,
+        },
+        size: m.len(),
+        mtime: m.mtime.map(i64::from),
+        perms: m.permissions.map(|p| p & 0o7777),
+        uid: m.uid,
+        gid: m.gid,
+        target: None,
+    }
+}
+
+/// Fills `target` of symlink entries. Best effort: a failed readlink leaves it empty and never fails the caller.
+async fn fill_link_targets(s: &Arc<SftpSession>, list: &mut [FileEntry]) {
+    let jobs = list
+        .iter()
+        .enumerate()
+        .filter(|(_, e)| e.kind == EntryKind::Symlink)
+        .map(|(i, e)| {
+            let (s, path) = (s.clone(), e.path.clone());
+            async move { Ok::<_, ()>((i, s.read_link(path).await.ok())) }
+        })
+        .collect();
+    for (i, target) in run_bounded(jobs).await.unwrap_or_default() {
+        list[i].target = target;
+    }
+}
+
 #[tauri::command]
 pub async fn sftp_list(
     ssh: State<'_, SshState>,
@@ -663,23 +698,9 @@ pub async fn sftp_list(
         .read_dir(&path)
         .await
         .map_err(|e| session_err(&st, &conn_id, &s, e))?
-        .map(|e| {
-            let m = e.metadata();
-            FileEntry {
-                name: e.file_name(),
-                path: join(&path, &e.file_name()),
-                kind: match e.file_type() {
-                    FileType::Dir => EntryKind::Dir,
-                    FileType::File => EntryKind::File,
-                    FileType::Symlink => EntryKind::Symlink,
-                    FileType::Other => EntryKind::Other,
-                },
-                size: m.len(),
-                mtime: m.mtime.map(i64::from),
-                perms: m.permissions.map(|p| p & 0o7777),
-            }
-        })
+        .map(|e| file_entry(e.file_name(), join(&path, &e.file_name()), &e.metadata()))
         .collect();
+    fill_link_targets(&s, &mut list).await;
     list.sort_by_cached_key(|e| {
         (
             e.kind != EntryKind::Dir,
@@ -687,6 +708,55 @@ pub async fn sftp_list(
             e.name.clone(),
         )
     });
+    Ok(list)
+}
+
+const STAT_MAX_PATHS: usize = 200;
+
+/// Absolute paths to stat; more than `STAT_MAX_PATHS` is rejected, invalid ones are skipped.
+fn stat_paths(paths: Vec<String>) -> CmdResult<Vec<String>> {
+    if paths.len() > STAT_MAX_PATHS {
+        return Err("err.fs.invalidPath".into());
+    }
+    Ok(paths.into_iter().filter(|p| remote_abs(p)).collect())
+}
+
+/// Entries of the given paths (links are not followed) in input order; a path that cannot be stat'ed is skipped.
+#[tauri::command]
+pub async fn sftp_stat(
+    ssh: State<'_, SshState>,
+    st: State<'_, SftpState>,
+    conn_id: String,
+    paths: Vec<String>,
+) -> CmdResult<Vec<FileEntry>> {
+    let paths = stat_paths(paths)?;
+    let s = session(&ssh, &st, &conn_id).await?;
+    let jobs = paths
+        .into_iter()
+        .enumerate()
+        .map(|(i, path)| {
+            let s = s.clone();
+            async move {
+                let m = s.symlink_metadata(path.as_str()).await.ok();
+                Ok::<_, ()>(m.map(|m| (i, path, m)))
+            }
+        })
+        .collect();
+    let mut found: Vec<_> = run_bounded(jobs)
+        .await
+        .unwrap_or_default()
+        .into_iter()
+        .flatten()
+        .collect();
+    found.sort_by_key(|(i, ..)| *i);
+    let mut list: Vec<FileEntry> = found
+        .into_iter()
+        .map(|(_, path, m)| {
+            let name = path.rsplit('/').next().unwrap_or_default().to_string();
+            file_entry(name, path, &m)
+        })
+        .collect();
+    fill_link_targets(&s, &mut list).await;
     Ok(list)
 }
 
@@ -3644,6 +3714,24 @@ mod tests {
         assert!(!super::remote_abs("srv"));
         assert!(!super::remote_abs(""));
         assert!(!super::remote_abs("/srv\nrm"));
+    }
+
+    #[test]
+    fn stat_paths_limits_and_filters() {
+        assert_eq!(
+            super::stat_paths(vec![
+                "/srv/a".into(),
+                "rel".into(),
+                "/srv\nb".into(),
+                "/".into()
+            ]),
+            Ok(vec!["/srv/a".to_string(), "/".to_string()])
+        );
+        assert!(super::stat_paths(vec!["/a".into(); super::STAT_MAX_PATHS]).is_ok());
+        assert_eq!(
+            super::stat_paths(vec!["/a".into(); super::STAT_MAX_PATHS + 1]),
+            Err("err.fs.invalidPath".into())
+        );
     }
 
     use super::*;

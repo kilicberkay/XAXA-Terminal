@@ -115,7 +115,7 @@ describe("FilePane: listing", () => {
     expectAccessibleNames(document.body);
   });
 
-  it("local: uses fs_home + fs_list; no remote action buttons", async () => {
+  it("local: uses fs_home + fs_list; create and Move to… in the toolbar, no remote actions", async () => {
     const ipc = mockApi({ fs_home: () => "/home/me", fs_list: () => [ent("/home/me", "x.txt", "file", 1)] });
     render(FilePane, { side: "local", connId: "c1" });
     await flush();
@@ -124,7 +124,11 @@ describe("FilePane: listing", () => {
     expect(names()).toEqual(["x.txt"]);
     expect(screen.getByRole("region", { name: "Local files" })).toBeTruthy();
     expect(screen.getByRole("grid", { name: "Local file list" })).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "New folder" })).toBeNull();
+    expect(screen.getByRole("button", { name: "New folder" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "New file" })).toBeTruthy();
+    expect((screen.getByRole("button", { name: "Move to…" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.queryByRole("button", { name: "Search on server" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Upload files" })).toBeNull();
     expectAccessibleNames(document.body);
   });
 
@@ -136,7 +140,8 @@ describe("FilePane: listing", () => {
   // jsdom has no table layout: guard the structure. WebKit's table-fixed gives a column that exists in any row but is
   // hidden (0 wide) a share of the free width, so Name collapsed; every row must span exactly the visible columns.
   it.each([
-    [800, false, 4],
+    [800, false, 5],
+    [500, false, 4],
     [400, false, 3],
     [300, false, 2],
     [800, true, 2],
@@ -691,6 +696,10 @@ describe("FilePane: create folder / rename / delete", () => {
   });
 
   const inlineBox = () => within(grid()).queryByRole("textbox", { name: "Rename" }) as HTMLInputElement | null;
+  const renameError = () => {
+    const id = inlineBox()?.getAttribute("aria-describedby");
+    return id ? (document.getElementById(id)?.textContent ?? null) : null;
+  };
   /** Runs the inline box's focus/selection frame */
   const frame = () => new Promise((r) => requestAnimationFrame(r));
 
@@ -733,20 +742,26 @@ describe("FilePane: create folder / rename / delete", () => {
     expect(ipc.argsOf("sftp_rename")).toEqual([{ connId: "c1", from: "/home/u/a.txt", to: "/home/u/y.txt" }]);
   });
 
-  it("an invalid name is reported: the box stays open on Enter and cancels on blur", async () => {
+  it("an invalid name is shown in the box, which stays open on Enter and on blur", async () => {
     const { ipc } = await remote();
     await fireEvent.click(row("a.txt"));
     await key("F2");
     await fireEvent.input(inlineBox()!, { target: { value: "docs" } });
     await fireEvent.keyDown(inlineBox()!, { key: "Enter" });
     await flush();
-    expect(toastMessages()).toEqual(["An item with this name already exists."]);
-    expect(inlineBox()).not.toBeNull();
+    expect(renameError()).toBe("An item with this name already exists.");
+    expect(inlineBox()!.getAttribute("aria-invalid")).toBe("true");
     await fireEvent.input(inlineBox()!, { target: { value: "a/b" } });
+    expect(renameError()).toBeNull();
     await fireEvent.blur(inlineBox()!);
     await flush();
+    // The typed name is kept with the error; Escape cancels
+    expect(inlineBox()!.value).toBe("a/b");
+    expect(renameError()).toBe("Name cannot contain “/”.");
+    await fireEvent.keyDown(inlineBox()!, { key: "Escape" });
     expect(inlineBox()).toBeNull();
     expect(ipc.called("sftp_rename")).toBe(false);
+    expect(toastMessages()).toEqual([]);
   });
 
   it("a slow second click on the selected item's name renames; a double-click does not", async () => {
@@ -831,11 +846,11 @@ describe("FilePane: create folder / rename / delete", () => {
     await fireEvent.click(screen.getByRole("button", { name: "Delete 1 item" }));
     await flush();
     expect((dlg as HTMLDialogElement).open).toBe(false);
-    expect(screen.getByText("Deleting 1 item…")).toBeTruthy();
+    expect(screen.getByText("Deleting… 0/1")).toBeTruthy();
     expect(listCalls(ipc)).toEqual(["/home/u"]);
     finish();
     await flush();
-    expect(screen.queryByText("Deleting 1 item…")).toBeNull();
+    expect(screen.queryByText("Deleting… 0/1")).toBeNull();
     expect(listCalls(ipc)).toEqual(["/home/u", "/home/u"]);
   });
 
@@ -922,7 +937,7 @@ describe("FilePane: create folder / rename / delete", () => {
     await fireEvent.input(inlineBox()!, { target: { value: "Notes.TXT" } });
     await fireEvent.keyDown(inlineBox()!, { key: "Enter" });
     await flush();
-    expect(toastMessages()).toEqual(["An item with this name already exists."]);
+    expect(renameError()).toBe("An item with this name already exists.");
     expect(ipc.called("fs_rename")).toBe(false);
 
     await fireEvent.input(inlineBox()!, { target: { value: "TODO.txt" } });
@@ -986,7 +1001,16 @@ describe("FilePane: context menu", () => {
     await fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
     await fireEvent.contextMenu(grid().parentElement!);
     expect(selectedNames()).toEqual([]);
-    expect(menuItems()).toEqual(["Go here in terminal", "Upload…", "Copy path", "New file", "New folder", "Refresh"]);
+    expect(menuItems()).toEqual([
+      "Go here in terminal",
+      "Upload…",
+      "Copy path",
+      "New file",
+      "New folder",
+      "Refresh",
+      "Select by pattern…",
+      "Show extension column",
+    ]);
   });
 
   it("items whose callbacks are not given do not appear", async () => {
@@ -1025,7 +1049,15 @@ describe("FilePane: context menu", () => {
 
   it("double-clicking an image previews it; a remote search result opens its folder", async () => {
     tree["/home/u"].push(ent("/home/u", "logo.png", "file", 10));
-    const { ipc } = await remote({}, { sftp_read_bytes: () => "iVBORw0KGgo=", ssh_remote_find: () => ["/home/u/docs/readme.md"] });
+    const ontransfer = vi.fn();
+    const { ipc } = await remote(
+      { ontransfer },
+      {
+        sftp_read_bytes: () => "iVBORw0KGgo=",
+        ssh_remote_find: () => ["/home/u/docs/readme.md", "/home/u/docs"],
+        sftp_stat: () => [ent("/home/u/docs", "readme.md", "file", 2048), ent("/home/u", "docs", "dir", 4096)],
+      },
+    );
     await fireEvent.dblClick(row("logo.png"));
     await flush();
     expect(ipc.argsOf("sftp_read_text")).toEqual([]);
@@ -1038,7 +1070,16 @@ describe("FilePane: context menu", () => {
     await fireEvent.click(screen.getByRole("button", { name: "Search" }));
     await flush();
     expect(ipc.argsOf("ssh_remote_find")).toEqual([{ connId: "c1", dir: "/home/u", query: "readme" }]);
-    await fireEvent.click(screen.getByRole("button", { name: "/home/u/docs/readme.md" }));
+    expect(ipc.argsOf("sftp_stat")).toEqual([{ connId: "c1", paths: ["/home/u/docs/readme.md", "/home/u/docs"] }]);
+    // Each result shows its type and, for files, its size
+    expect(screen.getByRole("button", { name: "File /home/u/docs/readme.md 2.0 KiB" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Folder /home/u/docs" })).toBeTruthy();
+    await fireEvent.click(screen.getByRole("button", { name: "Download all 2 results" }));
+    expect(ontransfer).toHaveBeenCalledWith([expect.objectContaining({ path: "/home/u/docs/readme.md" }), expect.objectContaining({ path: "/home/u/docs" })]);
+    await fireEvent.click(screen.getByRole("button", { name: "Search on server" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Search" }));
+    await flush();
+    await fireEvent.click(screen.getByRole("button", { name: "File /home/u/docs/readme.md 2.0 KiB" }));
     await flush();
     expect(ipc.argsOf("sftp_list").at(-1)).toEqual({ connId: "c1", path: "/home/u/docs" });
   });
@@ -1049,14 +1090,36 @@ describe("FilePane: context menu", () => {
     render(FilePane, { side: "local", connId: "c1", ontransfer });
     await flush();
     await fireEvent.contextMenu(row("x"));
-    expect(menuItems()).toEqual(["Edit", "Upload", "Rename", "Delete", "Add to queue", "Copy path", "New file", "New folder", "Refresh"]);
+    expect(menuItems()).toEqual([
+      "Edit",
+      "Upload",
+      "Rename",
+      "Move to…",
+      "Show in file manager",
+      "Delete",
+      "Add to queue",
+      "Copy path",
+      "New file",
+      "New folder",
+      "Refresh",
+    ]);
     await fireEvent.click(screen.getByRole("menuitem", { name: "Edit" }));
     expect(ipc.argsOf("external_edit_local")).toEqual([{ path: "/h/x", editor: null }]);
     await fireEvent.contextMenu(row("x"));
     await fireEvent.click(screen.getByRole("menuitem", { name: "Upload" }));
     expect(ontransfer).toHaveBeenCalledWith([ent("/h", "x", "file")]);
     await fireEvent.contextMenu(grid().parentElement!);
-    expect(menuItems()).toEqual(["Copy path", "New file", "New folder", "Refresh"]);
+    expect(menuItems()).toEqual([
+      "Show in file manager",
+      "Copy path",
+      "New file",
+      "New folder",
+      "Refresh",
+      "Select by pattern…",
+      "Show extension column",
+    ]);
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Show in file manager" }));
+    expect(ipc.argsOf("fs_reveal")).toEqual([{ path: "/h" }]);
   });
 
   it("Download, Upload…, Go here in terminal callbacks get the right values", async () => {
@@ -1354,14 +1417,15 @@ describe("FilePane: cut / copy / paste", () => {
     expect(ipc.argsOf("fs_rename")).toEqual([{ from: "/h/x.txt", to: "/h/d/x.txt" }]);
   });
 
-  it("local Windows: a pasted copy gets a new name when only the case differs", async () => {
+  it("local Windows: a name that differs only in case is a conflict; the overwrite question decides", async () => {
     const win = (dir: string, name: string, kind: Kind): FileEntry => ({ name, path: `${dir}\\${name}`, kind, size: 0, mtime: null, perms: null });
     const local: Record<string, FileEntry[]> = {
       "C:\\h": [win("C:\\h", "d", "dir"), win("C:\\h", "README", "file")],
       "C:\\h\\d": [win("C:\\h\\d", "Readme", "file")],
     };
     const ipc = mockApi({ fs_home: () => "C:\\h", fs_list: lister(local), fs_copy: () => {} });
-    render(FilePane, { side: "local", connId: "c1" });
+    const onconflict = vi.fn(async () => ({ policy: "rename" as const, all: false }));
+    render(FilePane, { side: "local", connId: "c1", onconflict });
     await flush();
     await fireEvent.click(row("README"));
     await key("c", { ctrlKey: true });
@@ -1369,6 +1433,7 @@ describe("FilePane: cut / copy / paste", () => {
     await flush();
     await key("v", { ctrlKey: true });
     await flush();
+    expect(onconflict).toHaveBeenCalledWith(expect.objectContaining({ name: "README" }), expect.objectContaining({ name: "Readme" }), 0);
     expect(ipc.argsOf("fs_copy")).toEqual([{ from: "C:\\h\\README", to: "C:\\h\\d\\README (1)" }]);
   });
 
@@ -1508,5 +1573,190 @@ describe("FilePane: cursor clamping, narrow error column and hidden file sync", 
     await fireEvent.click(row("a.txt"));
     await fireEvent.click(row("b.log"), { ctrlKey: true });
     expect(status()).toBe("5 items · 2 selected · 400 B");
+  });
+});
+
+describe("FilePane: keyboard shortcuts, quick look and history", () => {
+  it("F7 opens New folder; Insert toggles the item and moves down; F6, Shift+F6, Ctrl+Enter and Tab call their callbacks", async () => {
+    const onsend = vi.fn();
+    const onswitch = vi.fn();
+    await remote({ onsend, onswitch });
+    await fireEvent.click(row("docs"));
+    await key("Insert");
+    await key("Insert");
+    expect(selectedNames()).toEqual(["src"]);
+    await key("Insert");
+    expect(selectedNames()).toEqual(["src", "a.txt"]);
+    await key("F6");
+    expect(onsend).toHaveBeenLastCalledWith([expect.objectContaining({ name: "src" }), expect.objectContaining({ name: "a.txt" })], false);
+    await key("F6", { shiftKey: true });
+    expect(onsend.mock.lastCall?.[1]).toBe(true);
+    await key("Enter", { ctrlKey: true });
+    expect(onsend.mock.lastCall?.[1]).toBe(false);
+    expect(names()).toEqual(["docs", "src", "a.txt", "b.log", "link"]);
+    await key("Tab");
+    expect(onswitch).toHaveBeenCalledOnce();
+    await key("F7");
+    expect(modal("New folder")).toBeTruthy();
+  });
+
+  it("Alt+Left/Right and the mouse back/forward buttons go through this pane's history", async () => {
+    const { ipc } = await remote();
+    await fireEvent.dblClick(row("docs"));
+    await flush();
+    expect(pathBox().value).toBe("/home/u/docs");
+    await key("ArrowLeft", { altKey: true });
+    await flush();
+    expect(pathBox().value).toBe("/home/u");
+    await key("ArrowRight", { altKey: true });
+    await flush();
+    expect(pathBox().value).toBe("/home/u/docs");
+    const section = screen.getByRole("region", { name: "Remote files" });
+    await fireEvent.mouseUp(section, { button: 3 });
+    await flush();
+    expect(pathBox().value).toBe("/home/u");
+    await fireEvent.mouseUp(section, { button: 4 });
+    await flush();
+    expect(pathBox().value).toBe("/home/u/docs");
+    // Going back and forth does not grow the history: one more Back ends at the start, a second does nothing
+    await key("ArrowLeft", { altKey: true });
+    await flush();
+    const calls = listCalls(ipc).length;
+    await key("ArrowLeft", { altKey: true });
+    await flush();
+    expect(listCalls(ipc).length).toBe(calls);
+  });
+
+  it("Up and Home are disabled while a listing loads", async () => {
+    let release!: () => void;
+    const slow = lister(tree);
+    await remote({}, { sftp_list: (a) => (a.path === "/home/u/docs" ? new Promise((r) => (release = () => r(slow(a)))) : slow(a)) });
+    await fireEvent.dblClick(row("docs"));
+    expect((screen.getByRole("button", { name: "Up" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole("button", { name: "Home folder" }) as HTMLButtonElement).disabled).toBe(true);
+    release();
+    await flush();
+    expect((screen.getByRole("button", { name: "Up" }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("Space shows a read-only quick look of a text file; a large file is not read", async () => {
+    tree["/home/u"].push(ent("/home/u", "big.log", "file", 10 * 1024 * 1024));
+    const { ipc } = await remote({}, { sftp_read_text: () => "hello\nworld" });
+    await fireEvent.click(row("a.txt"));
+    await key(" ");
+    await flush();
+    const dlg = modal("a.txt");
+    expect(within(dlg).getByLabelText("Contents of a.txt").textContent).toBe("hello\nworld");
+    await fireEvent.keyDown(dlg, { key: "Escape" });
+    await fireEvent.click(row("big.log"));
+    await key(" ");
+    await flush();
+    expect(within(modal("big.log")).getByRole("alert").textContent).toContain("too large");
+    expect(ipc.argsOf("sftp_read_text")).toEqual([{ connId: "c1", path: "/home/u/a.txt" }]);
+  });
+
+  it("Ctrl+C on FTP says server-side copy is not supported; the copy is kept for the other pane", async () => {
+    mockApi({ ftp_home: () => "/home/u", ftp_list: lister(tree) });
+    render(FilePane, { side: "remote", connId: "c1", protocol: "ftp" });
+    await flush();
+    await fireEvent.click(row("a.txt"));
+    await key("c", { ctrlKey: true });
+    expect(toastMessages()).toEqual(["FTP servers can't copy files. Paste into the local pane to download instead."]);
+  });
+});
+
+describe("FilePane: columns, filter patterns and links", () => {
+  it("a glob in the filter matches whole names; Select by pattern adds the matches to the selection", async () => {
+    await remote();
+    await fireEvent.input(screen.getByRole("textbox", { name: "Filter by file name" }), { target: { value: "*.log" } });
+    await flush();
+    expect(names()).toEqual(["b.log"]);
+    await fireEvent.input(screen.getByRole("textbox", { name: "Filter by file name" }), { target: { value: "" } });
+    await flush();
+    await fireEvent.keyDown(grid(), { key: "+", code: "NumpadAdd" });
+    const dlg = modal("Select by pattern…");
+    await fireEvent.input(within(dlg).getByRole("textbox", { name: "Pattern" }), { target: { value: "?.*" } });
+    await fireEvent.click(within(dlg).getByRole("button", { name: "Select" }));
+    await flush();
+    expect(selectedNames()).toEqual(["a.txt", "b.log"]);
+  });
+
+  it("symlink targets show inline; SFTP shows an Owner column in a wide pane", async () => {
+    tree["/home/u"] = [{ ...ent("/home/u", "link", "symlink", 10), target: "/etc/hosts", uid: 0, gid: 0 }, { ...ent("/home/u", "a.txt", "file", 1), uid: 1000, gid: 100 }];
+    await remote();
+    const link = rows().find((r) => r.querySelector("[data-name]")?.textContent === "link")!;
+    expect(within(link).getByText("→ /etc/hosts")).toBeTruthy();
+    expect(screen.getAllByRole("columnheader").map((h) => h.getAttribute("aria-label") ?? h.textContent?.trim())).toEqual(["Name", "Size", "Modified", "Permissions", "Owner"]);
+    expect((row("a.txt") as HTMLTableRowElement).cells[4].textContent).toBe("1000:100");
+  });
+
+  it("the extension column toggles from the menu; column widths resize by keyboard and are stored per side", async () => {
+    await remote();
+    await fireEvent.contextMenu(grid().parentElement!);
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Show extension column" }));
+    expect(screen.getAllByRole("columnheader")[1].getAttribute("aria-label")).toBe("Ext.");
+    expect((row("b.log") as HTMLTableRowElement).cells[1].textContent).toBe("log");
+    expect(localStorage.getItem("xaxa.fm.ext.remote")).toBe("1");
+    const handle = screen.getByRole("separator", { name: "Resize the Size column" });
+    await fireEvent.keyDown(handle, { key: "ArrowLeft" });
+    expect(handle.getAttribute("aria-valuenow")).toBe("88");
+    expect(JSON.parse(localStorage.getItem("xaxa.fm.cols.remote")!).size).toBe(88);
+    expectAccessibleNames(document.body);
+  });
+});
+
+describe("FilePane: delete progress, rename errors and archive status", () => {
+  it("remote delete shows progress; Stop skips the items not started yet", async () => {
+    let finish!: () => void;
+    const { ipc } = await remote({}, { sftp_remove: () => new Promise<void>((r) => (finish = r)) });
+    await fireEvent.click(row("a.txt"));
+    await fireEvent.click(row("b.log"), { ctrlKey: true });
+    await key("Delete");
+    await fireEvent.click(screen.getByRole("button", { name: "Delete 2 items" }));
+    await flush();
+    expect(screen.getByText("Deleting… 0/2")).toBeTruthy();
+    await fireEvent.click(screen.getByRole("button", { name: "Stop deleting" }));
+    finish();
+    await flush();
+    expect(ipc.argsOf("sftp_remove")).toHaveLength(1);
+    expect(screen.queryByText(/Deleting…/)).toBeNull();
+  });
+
+  it("a rename the server refuses opens the box again with the typed name and the error", async () => {
+    await remote({}, { sftp_rename: () => Promise.reject("Permission denied") });
+    await fireEvent.click(row("a.txt"));
+    await key("F2");
+    const box = () => within(grid()).queryByRole("textbox", { name: "Rename" }) as HTMLInputElement | null;
+    await fireEvent.input(box()!, { target: { value: "new.txt" } });
+    await fireEvent.keyDown(box()!, { key: "Enter" });
+    await flush();
+    expect(box()!.value).toBe("new.txt");
+    expect(document.getElementById(box()!.getAttribute("aria-describedby")!)?.textContent).toBe("Permission denied");
+  });
+
+  it("compressing shows its progress in the pane's status bar until it ends", async () => {
+    let done!: () => void;
+    await remote({}, { ssh_remote_archive: () => new Promise<void>((r) => (done = r)) });
+    await fireEvent.contextMenu(row("a.txt"));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Compress (.tar.gz)" }));
+    await flush();
+    const bar = screen.getByRole("region", { name: "Remote files" });
+    expect(within(bar).getByText("Compressing a.txt.tar.gz…")).toBeTruthy();
+    done();
+    await flush();
+    expect(within(bar).queryByText("Compressing a.txt.tar.gz…")).toBeNull();
+  });
+
+  it("without onconflict a move onto an existing name is skipped with a message", async () => {
+    tree["/home/u/docs"].push(ent("/home/u/docs", "a.txt", "file", 1));
+    const { ipc } = await remote({}, { sftp_rename: () => {} });
+    await fireEvent.click(row("a.txt"));
+    await key("x", { ctrlKey: true });
+    await fireEvent.dblClick(row("docs"));
+    await flush();
+    await key("v", { ctrlKey: true });
+    await flush();
+    expect(ipc.called("sftp_rename")).toBe(false);
+    expect(toastMessages()).toContain("a.txt already exists in the target folder; skipped.");
   });
 });

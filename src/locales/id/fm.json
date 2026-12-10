@@ -77,9 +77,7 @@
   "fm.onlyHere": "Hanya di sini",
   "fm.different": "Berbeda",
   "fm.bookmarks": "Markah",
-  "fm.bookmarkOpen": "Buka",
   "fm.bookmarkAdd": "Tambah markah",
-  "fm.bookmarkRemove": "Hapus",
   "fm.confirmUploadTitle": "Konfirmasi unggahan",
   "fm.confirmDownloadTitle": "Konfirmasi unduhan",
   "fm.confirmUploadText": {
@@ -93,16 +91,12 @@
   "fm.localSystem": "Sistem lokal",
   "fm.transferItems": "Item yang akan ditransfer",
   "fm.confirmDontAsk": "Jangan tanya lagi",
-  "fm.deletingCount": {
-    "other": "Menghapus {count} item…"
-  },
   "fm.uploadCount": {
     "other": "Unggah {count} item"
   },
   "fm.downloadCount": {
     "other": "Unduh {count} item"
   },
-  "fm.dropToUpload": "Lepaskan berkas untuk mengunggah",
   "fm.breadcrumbs": "Jejak jalur",
   "fm.editPath": "Edit jalur",
   "fm.newFile": "Berkas baru",
@@ -134,5 +128,55 @@
   "fm.deletePermanent": "Hapus permanen",
   "fm.scanning": {
     "other": "Memindai… {count} file"
+  },
+  "fm.colExt": "Eks.",
+  "fm.colOwner": "Pemilik",
+  "fm.resizeColumn": "Ubah ukuran kolom {name}",
+  "fm.onlyHereLabel": "Hanya di sisi ini",
+  "fm.newerLabel": "Lebih baru daripada di sisi lain",
+  "fm.olderLabel": "Lebih lama daripada di sisi lain",
+  "fm.differentLabel": "Berbeda dari sisi lain",
+  "fm.quickTooLarge": "Berkas ini terlalu besar untuk pratinjau cepat (batas {size}).",
+  "fm.quickLabel": "Isi {name}",
+  "fm.ftpCopyUnsupported": "Server FTP tidak dapat menyalin berkas. Tempel ke panel lokal untuk mengunduhnya.",
+  "fm.selectPattern": "Pilih menurut pola…",
+  "fm.selectPatternLabel": "Pola",
+  "fm.selectPatternHelp": "* cocok dengan karakter apa pun dan ? dengan satu karakter, mis. *.log",
+  "fm.select": "Pilih",
+  "fm.showExtColumn": "Tampilkan kolom ekstensi",
+  "fm.hideExtColumn": "Sembunyikan kolom ekstensi",
+  "fm.newFolderTitle": "Folder baru (F7)",
+  "fm.filterGlobHint": "Filter menurut nama; * dan ? berfungsi sebagai wildcard (mis. *.log)",
+  "fm.remoteFindEmpty": "Ketik sebagian nama berkas, atau pola seperti *.log, untuk mencari di bawah {path}.",
+  "fm.kindFolder": "Folder",
+  "fm.kindLink": "Tautan",
+  "fm.kindFile": "Berkas",
+  "fm.remoteFindDownloadAll": {
+    "other": "Unduh semua {count} hasil"
+  },
+  "fm.deletingProgress": "Menghapus… {done}/{count}",
+  "fm.deleteStop": "Hentikan penghapusan",
+  "fm.deleteStopTitle": "Berhenti setelah item yang sedang dihapus",
+  "fm.confirmOffHint": "Konfirmasi transfer nonaktif. Aktifkan lagi di Pengaturan → Berkas & Transfer.",
+  "fm.confirmMoveNote": "Memindahkan: setiap item sumber dihapus setelah ditransfer.",
+  "fm.dropToUploadInto": "Lepas untuk mengunggah ke {dir}",
+  "fm.dropToCopyInto": "Lepas untuk menyalin ke {dir}",
+  "fm.selectDifferences": "Pilih perbedaan",
+  "fm.copyDifferencesToRemote": "Salin perbedaan ke jarak jauh",
+  "fm.copyDifferencesToLocal": "Salin perbedaan ke lokal",
+  "fm.copyDifferencesTitle": "Menyalin item yang tidak ada, lebih baru, atau berbeda di sisi lain, dari panel yang terakhir Anda gunakan",
+  "fm.noDifferences": "Tidak ada yang perlu disalin: tidak ada item yang hilang, lebih baru, atau berbeda di sisi ini.",
+  "fm.bookmarkExists": "Folder ini sudah ada di markah.",
+  "fm.bookmarkAddTitle": "Markahi folder saat ini (Ctrl+D)",
+  "fm.bookmarkOpenTitle": "Buka markah ini",
+  "fm.bookmarkUp": "Pindahkan {name} ke atas",
+  "fm.bookmarkDown": "Pindahkan {name} ke bawah",
+  "fm.bookmarkRemoveNamed": "Hapus markah {name}",
+  "fm.bookmarksEmpty": "Belum ada markah. Tekan Ctrl+D untuk memarkahi folder saat ini.",
+  "fm.bookmarkName": "Nama (opsional)",
+  "fm.bookmarkNameHelp": "Tanpa nama, markah menampilkan foldernya.",
+  "fm.bookmarkSave": "Simpan markah",
+  "fm.movedCount": {
+    "other": "{count} item dipindahkan ke {dir}"
   }
 }
