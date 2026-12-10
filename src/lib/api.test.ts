@@ -153,6 +153,7 @@ const cases: Case[] = [
   ["ftpRename", ["f1", "/a", "/b"], "ftp_rename", { connId: "f1", from: "/a", to: "/b" }],
   ["ftpRemove", ["f1", "/d", true], "ftp_remove", { connId: "f1", path: "/d", recursive: true }],
   ["ftpReadText", ["f1", "/f.txt"], "ftp_read_text", { connId: "f1", path: "/f.txt" }],
+  ["ftpReadBytes", ["f1", "/img.png"], "ftp_read_bytes", { connId: "f1", path: "/img.png" }],
   ["ftpWriteText", ["f1", "/f.txt", "x"], "ftp_write_text", { connId: "f1", path: "/f.txt", content: "x" }],
   ["ftpDownload", ["f1", "/r", "/l", "tr"], "ftp_download", { connId: "f1", remotePath: "/r", localPath: "/l", transferId: "tr", policy: "overwrite", resume: false }],
   ["ftpDownload", ["f1", "/r", "/l", "tr", "newer", true], "ftp_download", { connId: "f1", remotePath: "/r", localPath: "/l", transferId: "tr", policy: "newer", resume: true }],

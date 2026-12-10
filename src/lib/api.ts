@@ -624,6 +624,8 @@ export const api = {
   ftpRemove: (connId: string, path: string, recursive: boolean) =>
     invoke<void>("ftp_remove", { connId, path, recursive }),
   ftpReadText: (connId: string, path: string) => invoke<string>("ftp_read_text", { connId, path }),
+  /** Image preview: base64 of a file up to 5 MiB (like sftpReadBytes) */
+  ftpReadBytes: (connId: string, path: string) => invoke<string>("ftp_read_bytes", { connId, path }),
   ftpWriteText: (connId: string, path: string, content: string) =>
     invoke<void>("ftp_write_text", { connId, path, content }),
   /**

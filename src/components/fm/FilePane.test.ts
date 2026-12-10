@@ -1384,6 +1384,18 @@ describe("FilePane: cut / copy / paste", () => {
     expect(ipc.calls.map((c) => c.cmd).filter((c) => c !== "ftp_list" && c !== "ftp_home")).toEqual([]);
   });
 
+  it("FTP: double-clicking an image previews it with ftp_read_bytes", async () => {
+    tree["/home/u"].push(ent("/home/u", "logo.png", "file", 10));
+    const ipc = mockApi({ ftp_home: () => "/home/u", ftp_list: lister(tree), ftp_read_bytes: () => "iVBORw0KGgo=" });
+    render(FilePane, { side: "remote", connId: "c1", protocol: "ftp" });
+    await flush();
+    await fireEvent.dblClick(row("logo.png"));
+    await flush();
+    expect(ipc.argsOf("ftp_read_bytes")).toEqual([{ connId: "c1", path: "/home/u/logo.png" }]);
+    expect(ipc.called("sftp_read_bytes")).toBe(false);
+    expect((screen.getByRole("img", { name: "logo.png" }) as HTMLImageElement).src).toBe("data:image/png;base64,iVBORw0KGgo=");
+  });
+
   it("local: Ctrl+C / Ctrl+V copies with fs_copy, Ctrl+X / Ctrl+V moves with fs_rename", async () => {
     const local: Record<string, FileEntry[]> = {
       "/h": [ent("/h", "d", "dir"), ent("/h", "x.txt", "file")],

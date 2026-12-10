@@ -1888,11 +1888,11 @@ async fn remote_mtime<T: TokioTlsStream + Send>(
     }
 }
 
-async fn read_text_from<T: TokioTlsStream + Send>(
+async fn read_bytes_from<T: TokioTlsStream + Send>(
     stream: &mut ImplAsyncFtpStream<T>,
     closed: &watch::Sender<bool>,
     path: &str,
-) -> CmdResult<String> {
+) -> CmdResult<Vec<u8>> {
     if remote_size(stream, path)
         .await?
         .is_some_and(|size| size > TEXT_LIMIT)
@@ -1929,6 +1929,15 @@ async fn read_text_from<T: TokioTlsStream + Send>(
     }
 
     transfer.finish().await.map_err(ftp_err)?;
+    Ok(buf)
+}
+
+async fn read_text_from<T: TokioTlsStream + Send>(
+    stream: &mut ImplAsyncFtpStream<T>,
+    closed: &watch::Sender<bool>,
+    path: &str,
+) -> CmdResult<String> {
+    let buf = read_bytes_from(stream, closed, path).await?;
     if buf.contains(&0) {
         return Err(crate::err!("err.sftp.notText"));
     }
@@ -3274,6 +3283,25 @@ pub async fn ftp_read_text(
         .await
 }
 
+/// Image preview: the file as base64, capped like `ftp_read_text` (same as `sftp_read_bytes`).
+#[tauri::command]
+pub async fn ftp_read_bytes(
+    state: State<'_, FtpState>,
+    conn_id: String,
+    path: String,
+) -> CmdResult<String> {
+    validate_ftp_arg(&path, "err.fs.invalidPath")?;
+    let buf = state
+        .command(&conn_id, || {
+            async |session, closed| match &mut session.stream {
+                FtpStream::Plain(s) => read_bytes_from(s, closed, &path).await,
+                FtpStream::Tls(s) => read_bytes_from(s, closed, &path).await,
+            }
+        })
+        .await?;
+    Ok(crate::sftp::encode_base64(&buf))
+}
+
 #[tauri::command]
 pub async fn ftp_write_text(
     state: State<'_, FtpState>,
@@ -3719,6 +3747,40 @@ mod tests {
                 .unwrap()
                 .contains(&"STOR /up/bad.php".to_string())
         );
+    }
+
+    /// Binary reads (image preview) keep NUL bytes the text read rejects; a file over the cap is refused by SIZE
+    /// before RETR.
+    #[tokio::test]
+    async fn read_bytes_keeps_binary_and_honors_the_cap() {
+        let (addr, server) = fake_server(logged_in(|cmd| match cmd {
+            "SIZE /img.png" => ("213 6", vec![]),
+            "RETR /img.png" => ("150", vec!["PN\0G"]),
+            "SIZE /big.png" => ("213 99999999", vec![]),
+            _ => ("500 unknown", vec![]),
+        }))
+        .await;
+        let mut session = open_session(&test_params(addr, Protocol::Ftp, data_mode(false)))
+            .await
+            .unwrap();
+        let FtpStream::Plain(s) = &mut session.stream else {
+            panic!("plain FTP");
+        };
+        let (closed, _) = watch::channel(false);
+        assert_eq!(
+            read_bytes_from(s, &closed, "/img.png").await.unwrap(),
+            b"PN\0G\r\n"
+        );
+        assert_eq!(
+            read_text_from(s, &closed, "/img.png").await.unwrap_err(),
+            "err.sftp.notText"
+        );
+        assert_eq!(
+            read_bytes_from(s, &closed, "/big.png").await.unwrap_err(),
+            "err.sftp.tooBig"
+        );
+        drop(session);
+        assert!(!server.await.unwrap().contains(&"RETR /big.png".to_string()));
     }
 
     /// A folder upload skips the file the server refuses, uploads the rest and reports it with its reason; a single

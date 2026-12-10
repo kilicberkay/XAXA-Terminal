@@ -502,8 +502,8 @@
   async function openEntry(e: FileEntry) {
     if (e.kind === "dir") return void navigate(e.path);
     if (e.kind === "symlink" && (await navigate(e.path, { quiet: true }))) return;
-    if (isSftp && imageMime(e.name)) void openPreview(e);
-    else if (remote && !(isFtp && imageMime(e.name))) openEditor(e);
+    if (remote && imageMime(e.name)) void openPreview(e);
+    else if (remote) openEditor(e);
     else if (!remote && e.kind === "file") {
       api.externalEditLocal(e.path, settings.externalEditor || null).catch((err) => toast(errorText(err), "error"));
     }
@@ -525,13 +525,13 @@
   let previewSeq = 0;
 
   async function openPreview(e: FileEntry) {
-    if (!isSftp) return;
+    if (!remote) return;
     const mime = imageMime(e.name);
     if (!mime) return;
     const seq = ++previewSeq;
     preview = { name: e.name, path: e.path, url: null };
     try {
-      const b64 = await api.sftpReadBytes(connId, e.path);
+      const b64 = await (isFtp ? api.ftpReadBytes(connId, e.path) : api.sftpReadBytes(connId, e.path));
       // SVG in <img> runs no scripts; the data URL is used only in this preview
       if (seq === previewSeq && preview?.path === e.path) preview.url = `data:${mime};base64,${b64}`;
     } catch (err) {
@@ -548,7 +548,7 @@
 
   async function quickLook(e: FileEntry) {
     if (e.kind === "dir") return;
-    if (isSftp && imageMime(e.name)) return openPreview(e);
+    if (remote && imageMime(e.name)) return openPreview(e);
     if (e.kind === "file" && e.size > QUICK_MAX) {
       quick = { name: e.name, path: e.path, text: null, error: t("fm.quickTooLarge", { size: formatSize(QUICK_MAX, locale()) }) };
       return;
@@ -874,7 +874,7 @@
               .catch((e) => toast(errorText(e), "error"));
           },
         });
-      if (isSftp && one && one.kind !== "dir" && imageMime(one.name))
+      if (remote && one && one.kind !== "dir" && imageMime(one.name))
         items.push({ label: t("fmMenu.preview"), icon: "image", run: () => void openPreview(one) });
       if (one && one.kind !== "dir") {
         items.push({ label: t("fmMenu.edit"), icon: "edit", run: () => openEditor(one) });
@@ -2045,9 +2045,6 @@
 
 {#if remote}
   <ChmodDialog bind:open={chmodOpen} {connId} ftp={isFtp} entries={chmodTargets} ondone={refresh} />
-{/if}
-{#if isSftp}
-
   <Modal open={!!preview} title={preview?.name ?? ""} width="max-w-4xl" onclose={() => (preview = null)}>
     {#if preview?.url}
       <img src={preview.url} alt={preview.name} class="mx-auto max-h-[70vh] max-w-full object-contain" />
@@ -2055,6 +2052,8 @@
       <p class="empty"><Icon name="refresh" size={14} class="animate-spin" />{t("fm.loading")}</p>
     {/if}
   </Modal>
+{/if}
+{#if isSftp}
 
   <Modal bind:open={findOpen} title={t("fm.remoteFind")} width="max-w-xl">
     <form id="{uid}-find" class="flex gap-2" onsubmit={runFind}>
