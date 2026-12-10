@@ -509,7 +509,7 @@
     }
   }
 
-  // --- Image preview (remote) ---
+  // --- Image preview ---
   const IMAGE_MIME: Record<string, string> = {
     png: "image/png",
     jpg: "image/jpeg",
@@ -525,13 +525,16 @@
   let previewSeq = 0;
 
   async function openPreview(e: FileEntry) {
-    if (!remote) return;
     const mime = imageMime(e.name);
     if (!mime) return;
     const seq = ++previewSeq;
     preview = { name: e.name, path: e.path, url: null };
     try {
-      const b64 = await (isFtp ? api.ftpReadBytes(connId, e.path) : api.sftpReadBytes(connId, e.path));
+      const b64 = await (isFtp
+        ? api.ftpReadBytes(connId, e.path)
+        : remote
+          ? api.sftpReadBytes(connId, e.path)
+          : api.fsReadBytes(e.path));
       // SVG in <img> runs no scripts; the data URL is used only in this preview
       if (seq === previewSeq && preview?.path === e.path) preview.url = `data:${mime};base64,${b64}`;
     } catch (err) {
@@ -548,15 +551,20 @@
 
   async function quickLook(e: FileEntry) {
     if (e.kind === "dir") return;
-    if (remote && imageMime(e.name)) return openPreview(e);
+    if (imageMime(e.name)) return openPreview(e);
+    const tooLarge = () => t("fm.quickTooLarge", { size: formatSize(QUICK_MAX, locale()) });
     if (e.kind === "file" && e.size > QUICK_MAX) {
-      quick = { name: e.name, path: e.path, text: null, error: t("fm.quickTooLarge", { size: formatSize(QUICK_MAX, locale()) }) };
+      quick = { name: e.name, path: e.path, text: null, error: tooLarge() };
       return;
     }
     quick = { name: e.name, path: e.path, text: null, error: null };
     try {
+      // Binary files are rejected by the backend (err.sftp.notText). A link's size is its target's: the backend
+      // stats the target (reads stop at 5 MiB) and the cap is checked on what came back.
       const text = await (isFtp ? api.ftpReadText(connId, e.path) : remote ? api.sftpReadText(connId, e.path) : api.fsReadText(e.path));
-      if (quick?.path === e.path) quick.text = text.length > QUICK_MAX ? text.slice(0, QUICK_MAX) : text;
+      if (quick?.path !== e.path) return;
+      if (new TextEncoder().encode(text).length > QUICK_MAX) quick.error = tooLarge();
+      else quick.text = text;
     } catch (err) {
       if (quick?.path === e.path) quick.error = errorText(err);
     }
@@ -806,7 +814,8 @@
       shared.clip = { op, items: [...selection], dir: path, pane: uid, side, conn: connId };
       // FTP has no server-side copy: the copy can only be pasted into the other pane
       if (op === "copy" && isFtp) toast(t("fm.ftpCopyUnsupported"));
-    } else if (!mod && !e.altKey && (e.code === "Space" || e.key === " ")) {
+    } else if (!mod && !e.altKey && (e.code === "Space" || e.key === " ") && !typeAhead) {
+      // During type-ahead a space is part of the name ("my file")
       e.preventDefault();
       if (view[cursor]) void quickLook(view[cursor]);
     } else if (mod && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "v") {
@@ -823,7 +832,7 @@
         else selected.add(item.path);
         anchor = cursor;
       }
-    } else if (!mod && !e.altKey && e.key.length === 1 && e.key.trim() && n > 0) {
+    } else if (!mod && !e.altKey && e.key.length === 1 && (e.key.trim() || typeAhead) && n > 0) {
       clearTimeout(typeAheadTimer);
       typeAhead += e.key.toLowerCase();
       typeAheadTimer = setTimeout(() => (typeAhead = ""), 700);
@@ -2045,14 +2054,14 @@
 
 {#if remote}
   <ChmodDialog bind:open={chmodOpen} {connId} ftp={isFtp} entries={chmodTargets} ondone={refresh} />
-  <Modal open={!!preview} title={preview?.name ?? ""} width="max-w-4xl" onclose={() => (preview = null)}>
-    {#if preview?.url}
-      <img src={preview.url} alt={preview.name} class="mx-auto max-h-[70vh] max-w-full object-contain" />
-    {:else}
-      <p class="empty"><Icon name="refresh" size={14} class="animate-spin" />{t("fm.loading")}</p>
-    {/if}
-  </Modal>
 {/if}
+<Modal open={!!preview} title={preview?.name ?? ""} width="max-w-4xl" onclose={() => (preview = null)}>
+  {#if preview?.url}
+    <img src={preview.url} alt={preview.name} class="mx-auto max-h-[70vh] max-w-full object-contain" />
+  {:else}
+    <p class="empty"><Icon name="refresh" size={14} class="animate-spin" />{t("fm.loading")}</p>
+  {/if}
+</Modal>
 {#if isSftp}
 
   <Modal bind:open={findOpen} title={t("fm.remoteFind")} width="max-w-xl">

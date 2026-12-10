@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from "@testing-library/svelte";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/svelte";
 import { tick } from "svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { FileEntry } from "../../lib/api";
@@ -1665,6 +1665,39 @@ describe("FilePane: keyboard shortcuts, quick look and history", () => {
     await flush();
     expect(within(modal("big.log")).getByRole("alert").textContent).toContain("too large");
     expect(ipc.argsOf("sftp_read_text")).toEqual([{ connId: "c1", path: "/home/u/a.txt" }]);
+  });
+
+  it("Space during type-ahead is part of the name, not a quick look", async () => {
+    tree["/home/u"].push(ent("/home/u", "b c.txt", "file", 1));
+    const { ipc } = await remote();
+    await fireEvent.click(row("a.txt"));
+    await key("b");
+    await key(" ");
+    await key("c");
+    await flush();
+    expect(selectedNames()).toEqual(["b c.txt"]);
+    expect(ipc.called("sftp_read_text")).toBe(false);
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("quick look: a link to a large file is capped too; a local image opens the image preview", async () => {
+    const { ipc } = await remote({}, { sftp_read_text: () => "x".repeat(600 * 1024) });
+    await fireEvent.click(row("link"));
+    await key(" ");
+    await flush();
+    expect(within(modal("link")).getByRole("alert").textContent).toContain("too large");
+    expect(ipc.argsOf("sftp_read_text")).toEqual([{ connId: "c1", path: "/home/u/link" }]);
+    cleanup();
+
+    const local = mockApi({ fs_home: () => "/home/me", fs_list: () => [ent("/home/me", "shot.png", "file", 3)], fs_read_bytes: () => "iVBO" });
+    render(FilePane, { side: "local", connId: "c1" });
+    await flush();
+    await fireEvent.click(row("shot.png"));
+    await key(" ");
+    await flush();
+    expect(local.argsOf("fs_read_bytes")).toEqual([{ path: "/home/me/shot.png" }]);
+    expect(local.called("fs_read_text")).toBe(false);
+    expect(document.querySelector('img[src^="data:image/png;base64,iVBO"]')).not.toBeNull();
   });
 
   it("Ctrl+C on FTP says server-side copy is not supported; the copy is kept for the other pane", async () => {

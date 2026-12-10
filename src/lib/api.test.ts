@@ -109,6 +109,7 @@ const cases: Case[] = [
   ["fsTrash", [["/home/a", "/home/b"]], "fs_trash", { paths: ["/home/a", "/home/b"] }],
   ["fsCopy", ["/home/a", "/home/b"], "fs_copy", { from: "/home/a", to: "/home/b" }],
   ["fsReadText", ["/home/f.txt"], "fs_read_text", { path: "/home/f.txt" }],
+  ["fsReadBytes", ["/home/f.png"], "fs_read_bytes", { path: "/home/f.png" }],
   ["fsWriteText", ["/home/f.txt", "hi"], "fs_write_text", { path: "/home/f.txt", content: "hi" }],
   ["externalEditLocal", ["/f", null], "external_edit_local", { path: "/f", editor: null }],
   ["sftpHome", ["c1"], "sftp_home", { connId: "c1" }],

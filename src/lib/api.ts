@@ -581,6 +581,8 @@ export const api = {
   /** Does not overwrite what exists at the target */
   fsCopy: (from: string, to: string) => invoke<void>("fs_copy", { from, to }),
   fsReadText: (path: string) => invoke<string>("fs_read_text", { path }),
+  /** Image preview: base64 of a local file up to 5 MiB (like sftpReadBytes) */
+  fsReadBytes: (path: string) => invoke<string>("fs_read_bytes", { path }),
   fsWriteText: (path: string, content: string) => invoke<void>("fs_write_text", { path, content }),
   /** Opens the system file manager showing this local path */
   fsReveal: (path: string) => invoke<void>("fs_reveal", { path }),

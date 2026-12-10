@@ -350,14 +350,23 @@ fn copy_tree(src: &Path, dst: &Path, meta: &std::fs::Metadata) -> std::io::Resul
     Ok(())
 }
 
+/// A regular file (links followed) up to the text limit, the same cap as remote reads
+fn read_capped(path: &str) -> CmdResult<Vec<u8>> {
+    let p = require_abs(path)?;
+    crate::types::read_bytes_capped(p, crate::sftp::TEXT_LIMIT).map_err(|e| match e {
+        crate::types::ReadCappedErr::NotFile => "err.fs.invalidPath".to_string(),
+        crate::types::ReadCappedErr::TooBig => "err.sftp.tooBig".to_string(),
+        crate::types::ReadCappedErr::Io(io) => crate::err!("err.fs.read", error = io),
+    })
+}
+
+/// Image preview of a local file: base64, capped like `fs_read_text` (same as `sftp_read_bytes`)
+pub fn fs_read_bytes(path: String) -> CmdResult<String> {
+    Ok(crate::sftp::encode_base64(&read_capped(&path)?))
+}
+
 pub fn fs_read_text(path: String) -> CmdResult<String> {
-    let p = require_abs(&path)?;
-    let bytes =
-        crate::types::read_bytes_capped(p, crate::sftp::TEXT_LIMIT).map_err(|e| match e {
-            crate::types::ReadCappedErr::NotFile => "err.fs.invalidPath".to_string(),
-            crate::types::ReadCappedErr::TooBig => "err.sftp.tooBig".to_string(),
-            crate::types::ReadCappedErr::Io(io) => crate::err!("err.fs.read", error = io),
-        })?;
+    let bytes = read_capped(&path)?;
     if bytes.contains(&0) {
         return Err("err.sftp.notText".into());
     }
@@ -525,6 +534,11 @@ pub mod cmd {
     #[tauri::command]
     pub async fn fs_read_text(path: String) -> CmdResult<String> {
         blocking(move || super::fs_read_text(path)).await
+    }
+
+    #[tauri::command]
+    pub async fn fs_read_bytes(path: String) -> CmdResult<String> {
+        blocking(move || super::fs_read_bytes(path)).await
     }
 
     #[tauri::command]
@@ -869,6 +883,8 @@ mod tests {
         let file = sub.join("not.txt");
         fs_write_text(file.display().to_string(), "hello".into()).unwrap();
         assert_eq!(fs_read_text(file.display().to_string()).unwrap(), "hello");
+        assert_eq!(fs_read_bytes(file.display().to_string()).unwrap(), "aGVsbG8=");
+        assert_eq!(fs_read_bytes("relative".into()).unwrap_err(), "err.fs.absolute");
 
         let renamed = sub.join("new.txt");
         fs_rename(file.display().to_string(), renamed.display().to_string()).unwrap();
