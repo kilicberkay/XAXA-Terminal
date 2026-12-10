@@ -201,7 +201,10 @@ describe("SecuritySettings", () => {
       await type(field("File password"), GOOD_PW);
       await type(field("Repeat password"), GOOD_PW);
       await submit("Encrypted export", "Export");
-      expect(ipc.argsOf("vault_export")).toEqual([{ path: "/home/alice/backup.xaxa-export", password: GOOD_PW }]);
+      // The app settings travel inside the encrypted export
+      expect(ipc.argsOf("vault_export")).toEqual([
+        { path: "/home/alice/backup.xaxa-export", password: GOOD_PW, settings: expect.objectContaining({ theme: settings.theme }) },
+      ]);
       expect(lastToast()).toMatchObject({ kind: "success", message: "Encrypted export saved" });
       expect(modal("Encrypted export").open).toBe(false);
     });
@@ -257,7 +260,12 @@ describe("SecuritySettings", () => {
   describe("import", () => {
     it("the open dialog opens with the right arguments; imports with the file password, announces the count and reloads data", async () => {
       dlg.open.mockResolvedValue("/home/alice/backup.xaxa-export");
-      const ipc = mockApi({ vault_import: () => 3, profiles_list: () => [], snippets_get: () => [] });
+      settings.cursorStyle = "block";
+      const ipc = mockApi({
+        vault_import: () => ({ added: 3, settings: { cursorStyle: "bar", scrollback: "not a number" } }),
+        profiles_list: () => [],
+        snippets_get: () => [],
+      });
       render(SecuritySettings);
       await fireEvent.click(screen.getByRole("button", { name: "Import" }));
       await flush();
@@ -278,6 +286,9 @@ describe("SecuritySettings", () => {
       await submit("Import", "Import");
       expect(ipc.argsOf("vault_import")).toEqual([{ path: "/home/alice/backup.xaxa-export", password: "short" }]);
       expect(lastToast()).toMatchObject({ kind: "success", message: "3 profiles added" });
+      // Settings from the file are applied through the settings validator
+      expect(settings.cursorStyle).toBe("bar");
+      expect(settings.scrollback).toBe(10000);
       expect(ipc.called("profiles_list")).toBe(true);
       expect(ipc.called("snippets_get")).toBe(true);
       expect(modal("Import").open).toBe(false);

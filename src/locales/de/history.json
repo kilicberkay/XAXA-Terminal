@@ -1,0 +1,75 @@
+{
+  "history.search": "Verlauf durchsuchen",
+  "history.range": "Zeitraum",
+  "history.rangeToday": "Heute",
+  "history.range7": "Letzte 7 Tage",
+  "history.range30": "Letzte 30 Tage",
+  "history.rangeAll": "Gesamter Zeitraum",
+  "history.filters": "Nach Typ filtern",
+  "history.filterAll": "Alle",
+  "history.filterConn": "Verbindungen",
+  "history.filterHosts": "Hosts",
+  "history.filterSnippets": "Snippets",
+  "history.filterFiles": "Dateien",
+  "history.filterSettings": "Einstellungen",
+  "history.filterTabs": "Tabs",
+  "history.filterAlerts": "Warnungen",
+  "history.clear": "Verlauf löschen…",
+  "history.clearTitle": "Verlauf löschen",
+  "history.clearBody": "Löscht den Aktivitätsverlauf und die zum Wiederherstellen aufbewahrten gelöschten Profile. Das kann nicht rückgängig gemacht werden.",
+  "history.clearConfirm": "Löschen",
+  "history.cleared": "Verlauf gelöscht",
+  "history.loadFailed": "Verlauf konnte nicht geladen werden: {error}",
+  "history.loading": "Wird geladen…",
+  "history.empty": "Noch keine Aktivität",
+  "history.noMatch": "Keine passende Aktivität",
+  "history.today": "Heute",
+  "history.yesterday": "Gestern",
+  "history.restore": "Wiederherstellen",
+  "history.restoreFor": "Wiederherstellen: {name}",
+  "history.restored": "Wiederhergestellt",
+  "history.showMore": {
+    "one": "{count} weiteren anzeigen",
+    "other": "{count} weitere anzeigen"
+  },
+  "history.noGroup": "keine Gruppe",
+  "history.ev.conn.open": "Verbunden mit {name}",
+  "history.ev.conn.close": "Getrennt von {name}",
+  "history.ev.conn.lost": "Verbindung verloren: {name}",
+  "history.ev.profile.create": "Profil erstellt: {name}",
+  "history.ev.profile.edit": "Profil bearbeitet: {name}",
+  "history.ev.profile.delete": "Profil gelöscht: {name}",
+  "history.ev.group.rename": "Gruppe umbenannt: {name}",
+  "history.ev.group.move": {
+    "one": "{count} Profil verschoben nach {name}",
+    "other": "{count} Profile verschoben nach {name}"
+  },
+  "history.ev.group.remove": "Gruppe entfernt: {name}",
+  "history.ev.snippet.create": "Snippet erstellt: {name}",
+  "history.ev.snippet.edit": "Snippet bearbeitet: {name}",
+  "history.ev.snippet.delete": "Snippet gelöscht: {name}",
+  "history.ev.snippet.run": "Snippet ausgeführt: {name}",
+  "history.ev.transfer.done": "Übertragung abgeschlossen: {name}",
+  "history.ev.transfer.fail": "Übertragung fehlgeschlagen: {name}",
+  "history.ev.settings.change": {
+    "one": "{count} Einstellung geändert",
+    "other": "{count} Einstellungen geändert"
+  },
+  "history.ev.settings.import": {
+    "one": "Einstellungen importiert: {count} Änderung",
+    "other": "Einstellungen importiert: {count} Änderungen"
+  },
+  "history.ev.vault.import": {
+    "one": "{name} importiert: {count} Profil hinzugefügt",
+    "other": "{name} importiert: {count} Profile hinzugefügt"
+  },
+  "history.ev.vault.export": "Verschlüsselter Export gespeichert: {name}",
+  "history.ev.hosts.import": {
+    "one": "{count} Host aus {name} importiert",
+    "other": "{count} Hosts aus {name} importiert"
+  },
+  "history.ev.tab.close": "Tab geschlossen: {name}",
+  "history.ev.vault.lock": "Tresor gesperrt",
+  "history.ev.history.restore": "Wiederhergestellt: {name}",
+  "history.ev.alert": "{name}"
+}

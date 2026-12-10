@@ -1,0 +1,81 @@
+{
+  "history.search": "Rechercher dans l’historique",
+  "history.range": "Période",
+  "history.rangeToday": "Aujourd’hui",
+  "history.range7": "7 derniers jours",
+  "history.range30": "30 derniers jours",
+  "history.rangeAll": "Tout",
+  "history.filters": "Filtrer par type",
+  "history.filterAll": "Tout",
+  "history.filterConn": "Connexions",
+  "history.filterHosts": "Hôtes",
+  "history.filterSnippets": "Extraits",
+  "history.filterFiles": "Fichiers",
+  "history.filterSettings": "Paramètres",
+  "history.filterTabs": "Onglets",
+  "history.filterAlerts": "Alertes",
+  "history.clear": "Effacer l’historique…",
+  "history.clearTitle": "Effacer l’historique",
+  "history.clearBody": "Supprime l’historique d’activité et les profils supprimés conservés pour être restaurés. Cette action est irréversible.",
+  "history.clearConfirm": "Effacer",
+  "history.cleared": "Historique effacé",
+  "history.loadFailed": "Impossible de charger l’historique : {error}",
+  "history.loading": "Chargement…",
+  "history.empty": "Aucune activité pour l’instant",
+  "history.noMatch": "Aucune activité correspondante",
+  "history.today": "Aujourd’hui",
+  "history.yesterday": "Hier",
+  "history.restore": "Restaurer",
+  "history.restoreFor": "Restaurer : {name}",
+  "history.restored": "Restauré",
+  "history.showMore": {
+    "one": "Afficher {count} de plus",
+    "many": "Afficher {count} de plus",
+    "other": "Afficher {count} de plus"
+  },
+  "history.noGroup": "aucun groupe",
+  "history.ev.conn.open": "Connecté à {name}",
+  "history.ev.conn.close": "Déconnecté de {name}",
+  "history.ev.conn.lost": "Connexion perdue : {name}",
+  "history.ev.profile.create": "Profil créé : {name}",
+  "history.ev.profile.edit": "Profil modifié : {name}",
+  "history.ev.profile.delete": "Profil supprimé : {name}",
+  "history.ev.group.rename": "Groupe renommé : {name}",
+  "history.ev.group.move": {
+    "one": "{count} profil déplacé vers {name}",
+    "many": "{count} de profils déplacés vers {name}",
+    "other": "{count} profils déplacés vers {name}"
+  },
+  "history.ev.group.remove": "Groupe retiré : {name}",
+  "history.ev.snippet.create": "Extrait créé : {name}",
+  "history.ev.snippet.edit": "Extrait modifié : {name}",
+  "history.ev.snippet.delete": "Extrait supprimé : {name}",
+  "history.ev.snippet.run": "Extrait exécuté : {name}",
+  "history.ev.transfer.done": "Transfert terminé : {name}",
+  "history.ev.transfer.fail": "Échec du transfert : {name}",
+  "history.ev.settings.change": {
+    "one": "{count} paramètre modifié",
+    "many": "{count} de paramètres modifiés",
+    "other": "{count} paramètres modifiés"
+  },
+  "history.ev.settings.import": {
+    "one": "Paramètres importés : {count} modification",
+    "many": "Paramètres importés : {count} de modifications",
+    "other": "Paramètres importés : {count} modifications"
+  },
+  "history.ev.vault.import": {
+    "one": "{name} importé : {count} profil ajouté",
+    "many": "{name} importé : {count} de profils ajoutés",
+    "other": "{name} importé : {count} profils ajoutés"
+  },
+  "history.ev.vault.export": "Export chiffré enregistré : {name}",
+  "history.ev.hosts.import": {
+    "one": "{count} hôte importé depuis {name}",
+    "many": "{count} d’hôtes importés depuis {name}",
+    "other": "{count} hôtes importés depuis {name}"
+  },
+  "history.ev.tab.close": "Onglet fermé : {name}",
+  "history.ev.vault.lock": "Coffre verrouillé",
+  "history.ev.history.restore": "Restauré : {name}",
+  "history.ev.alert": "{name}"
+}

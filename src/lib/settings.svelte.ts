@@ -444,8 +444,17 @@ export function importSettings(text: string): boolean {
   if (!file || typeof file !== "object" || file.format !== SETTINGS_FILE_FORMAT || !file.settings || typeof file.settings !== "object") {
     return false;
   }
-  Object.assign(settings, parseSettings({ ...$state.snapshot(settings), ...(file.settings as Partial<Settings>) }));
+  applySettings(file.settings, true);
   return true;
+}
+
+/** Tells History that the next settings change came from an import (read and cleared there) */
+export const settingsSource = { imported: false };
+
+/** Applies a settings object over the current ones; values it lacks are kept, invalid ones get the default */
+export function applySettings(raw: object, imported = false): void {
+  settingsSource.imported ||= imported;
+  Object.assign(settings, parseSettings({ ...$state.snapshot(settings), ...(raw as Partial<Settings>) }));
 }
 
 export function resetSettings(): void {

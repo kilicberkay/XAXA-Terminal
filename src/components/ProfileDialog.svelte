@@ -22,6 +22,7 @@
   import { isRtl, t } from "../lib/i18n.svelte";
   import { onWindows } from "../lib/settings.svelte";
   import { errorText, toast } from "../lib/toast.svelte";
+  import { profileInput, record } from "../lib/history.svelte";
   import GroupPicker from "./GroupPicker.svelte";
   import Icon from "./Icon.svelte";
   import Modal from "./Modal.svelte";
@@ -446,6 +447,7 @@
               username: f.proxyUsername.trim() || null,
             }
           : null;
+      const old = f.id ? app.profiles.find((p) => p.id === f.id) : undefined;
       const saved = await api.profileSave({
         id: f.id,
         name: f.name.trim(),
@@ -482,6 +484,9 @@
           : [],
       });
       f.id = saved.id; // if saving the secret fails, a retry must not create a duplicate
+      const target = `${saved.username ? `${saved.username}@` : ""}${saved.host}:${saved.port}`;
+      if (old) record("profile.edit", saved.name, { target, restore: { kind: "profileEdit", before: profileInput(old) } });
+      else record("profile.create", saved.name, { target });
       // A lock closed the dialog mid-save: the profile is saved, it must not reopen after unlock as an unsaved form
       if (destroyed) dropLockedEditor();
       if (saveSecret && secret && canSaveSecret) await api.secretSet(saved.id, secret);

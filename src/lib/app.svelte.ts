@@ -34,6 +34,7 @@ import { errorText, toast } from "./toast.svelte";
 import { settings } from "./settings.svelte";
 import { dropConnTransfers, holdTransfers, pauseConnTransfers, rebindConnTransfers, transfers } from "./transfers.svelte";
 import { externalEdits } from "./externalEdits.svelte";
+import { flushHistory, record, recordSnippetChanges, resetHistory } from "./history.svelte";
 
 export type TabKind = "local" | "ssh" | "sftp" | "ftp" | "telnet" | "forwards" | "serial";
 export type Status = "connecting" | "connected" | "closed";
@@ -348,10 +349,13 @@ export async function vaultOpened(): Promise<void> {
 
 export function lockVault(): void {
   if (app.vault !== "unlocked") return;
-  api.vaultLock().then(
-    () => vaultLocked(),
-    (e) => toast(tr("session.lockFailed", { error: errorText(e) }), "error"),
-  );
+  record("vault.lock", "");
+  void flushHistory()
+    .then(() => api.vaultLock())
+    .then(
+      () => vaultLocked(),
+      (e) => toast(tr("session.lockFailed", { error: errorText(e) }), "error"),
+    );
 }
 
 /** Profile editor closed by a lock: reopened after unlock with its unsaved form (keepEditorForm) */
@@ -378,6 +382,7 @@ export function vaultLocked(): void {
   // Don't keep vault contents in UI memory while locked either; reloaded on unlock
   app.profiles = [];
   app.snippets = [];
+  resetHistory();
   lockedEditor = app.editor;
   app.editor = null;
   app.settingsOpen = false;
@@ -404,6 +409,7 @@ export async function resetVault(): Promise<void> {
   app.recent = [];
   writeStore(RECENT_KEY, null);
   closedTabs.length = 0;
+  resetHistory();
   app.settingsOpen = false;
   app.editor = null;
   lockedEditor = null;
@@ -439,6 +445,7 @@ export async function saveSnippets(next: Snippet[]): Promise<boolean> {
   try {
     await api.snippetsSet(next);
     if (gen !== vaultGen) return false;
+    recordSnippetChanges(app.snippets, next);
     app.snippets = next;
     return true;
   } catch (e) {
@@ -828,6 +835,8 @@ export function closeTab(id: string): void {
   if (o >= 0) app.order.splice(o, 1);
   if (app.activeId === id) app.activeId = app.order[Math.min(Math.max(0, o), app.order.length - 1)] ?? null;
   rememberClosed(tab);
+  if (tab.req || tab.ftpReq || tab.telnet || tab.serial)
+    record("tab.close", tab.title, { target: paneTarget(tab), restore: { kind: "tab", snapshot: closedSnapshot(tab) } });
   if (tab.reconnect) cancelReconnect(tab);
   dismissPrompts(tab.id);
   if (app.editor?.tabId === id) app.editor = null;
@@ -835,6 +844,7 @@ export function closeTab(id: string): void {
   if (tab.kind === "ftp") {
     if (tab.connId) {
       const connId = tab.connId;
+      if (app.connections[connId]?.status === "connected") record("conn.close", tab.title, { target: paneTarget(tab) });
       delete app.connections[connId];
       // A paused upload's part sits under its real name on the server: delete it before the connection goes
       void dropConn(connId).then(() => api.ftpDisconnect(connId).catch(() => {}));
@@ -945,15 +955,41 @@ export function duplicateTab(tab: Tab): void {
 // ---- Reopening closed tabs ----
 
 const MAX_CLOSED = 10;
-type ClosedTab = LaunchParams & { renamed: boolean; color: ProfileColor | null };
+export type ClosedTab = LaunchParams & { renamed: boolean; color: ProfileColor | null };
 const closedTabs = $state<ClosedTab[]>([]);
 export const closedTabCount = (): number => closedTabs.length;
 
-function rememberClosed(tab: Tab): void {
-  if (tab.kind === "forwards") return;
+type SecretField = "secret" | "saveSecret" | "jumpSecrets" | "proxySecret" | "saveProxySecret";
+
+/** Request without its secret fields (the key itself is left out, not set to null) */
+function noSecrets<T extends object>(r: T | null | undefined): T | null {
+  if (!r) return null;
+  const { secret: _, saveSecret: __, jumpSecrets: ___, proxySecret: ____, saveProxySecret: _____, ...rest } = r as T &
+    Partial<Record<SecretField, unknown>>;
+  return rest as T;
+}
+
+/** What reopens the tab; it also goes into History, so it holds no secrets */
+function closedSnapshot(tab: Tab): ClosedTab {
   const { kind, shell, req, offerSave, serial, telnet, ftpReq } = $state.snapshot(tab);
   const title = tab.renamed ? tab.title : (tab.autoTitle ?? tab.title);
-  closedTabs.push({ kind, title, shell, req, offerSave, serial, telnet, ftpReq, renamed: !!tab.renamed, color: tab.color ?? null });
+  return {
+    kind,
+    title,
+    shell,
+    req: noSecrets(req),
+    offerSave,
+    serial,
+    telnet,
+    ftpReq: noSecrets(ftpReq),
+    renamed: !!tab.renamed,
+    color: tab.color ?? null,
+  };
+}
+
+function rememberClosed(tab: Tab): void {
+  if (tab.kind === "forwards") return;
+  closedTabs.push(closedSnapshot(tab));
   if (closedTabs.length > MAX_CLOSED) closedTabs.shift();
 }
 
@@ -961,6 +997,16 @@ function rememberClosed(tab: Tab): void {
 export function reopenClosedTab(): void {
   const src = closedTabs.pop();
   if (!src) return void toast(tr("tabs.noClosedTabs"));
+  reopenTab(src);
+}
+
+/** Opens a closed tab from its snapshot (reopen shortcut, History); secrets are asked for as usual */
+export function reopenTab(snapshot: ClosedTab): void {
+  const src: ClosedTab = {
+    ...snapshot,
+    req: snapshot.req && { ...snapshot.req, secret: null, saveSecret: false },
+    ftpReq: snapshot.ftpReq && { ...snapshot.ftpReq, secret: null, saveSecret: false },
+  };
   const tab = relaunch(src);
   if (!tab) return;
   if (src.renamed) renameTab(tab.id, src.title);
@@ -1437,8 +1483,13 @@ export function sendInput(pane: Pane, data: string, broadcast = true): void {
   writeAll(members.includes(pane) ? members : [pane], data);
 }
 
-/** Sends a saved snippet to the active terminal (to all joined panes if broadcast input is on, unless broadcast is false) */
-export async function runSnippet(command: string, execute: boolean, name = "", { broadcast = true } = {}): Promise<void> {
+/** Sends a saved snippet to the active terminal (to all joined panes if broadcast input is on, unless broadcast: false) */
+export async function runSnippet(
+  command: string,
+  execute: boolean,
+  name = "",
+  { broadcast = true }: { broadcast?: boolean } = {},
+): Promise<void> {
   const tab = activeTab();
   const pane = tab && focusedPane(tab);
   if (!pane?.termId) return toast(tr("session.openTerminalFirst"));
@@ -1455,6 +1506,8 @@ export async function runSnippet(command: string, execute: boolean, name = "", {
   if (!targetPane?.termId) return toast(tr("session.openTerminalFirst"));
   // A command run from a focused pane removed from the group must not go to the other servers
   sendInput(targetPane, command.replace(/\r?\n/g, "\r") + (execute ? "\r" : ""), broadcast);
+  // Only the name: the command may hold the values typed for its {{variables}}
+  record("snippet.run", name);
 }
 
 // ---- Profile extras: color, startup command, saved tunnels ----
@@ -1528,6 +1581,7 @@ function releaseConn(connId: string): void {
   delete app.connections[connId];
   startupDone.delete(connId);
   dropConn(connId);
+  if (c?.status === "connected") record("conn.close", c.label);
   if (c?.status !== "closed") api.sshDisconnect(connId).catch((e) => toast(errorText(e), "error"));
 }
 
@@ -1565,7 +1619,10 @@ export async function connectTab(tab: Tab): Promise<void> {
   }
   if (!connId || !attachConn(tab, connId, tab.req.profileId)) {
     if (!tab.connId) closeTab(tab.id); // don't leave a tab that never connected
-  } else tab.lastError = null;
+  } else {
+    tab.lastError = null;
+    record("conn.open", tab.title, { target: paneTarget(tab) });
+  }
 }
 
 export function handleFtpClosed({ connId, reason }: FtpClosedEvent): void {
@@ -1661,6 +1718,7 @@ export async function connectFtpTab(tab: Tab): Promise<void> {
   tab.ftpReq = { ...base, secret: null, saveSecret: false, acceptInvalidCerts };
   tab.connId = connId;
   app.connections[connId] = { label: tab.title, profileId: base.profileId, status: "connected" };
+  record("conn.open", tab.title, { target: paneTarget(tab) });
   if (old && old !== connId) {
     delete app.connections[old];
     rebindConn(old, connId);
@@ -1819,6 +1877,7 @@ export function handleSshClosed(e: SshClosedEvent): void {
   const lostMsg = e.reason
     ? tr("session.connectionLostReason", { label: c.label, reason: errorText(e.reason) })
     : tr("session.connectionLost", { label: c.label });
+  if (e.reason) record("conn.lost", c.label, { target: errorText(e.reason) });
   toast(lostMsg, "error");
   notifyDisconnect(c.label, lostMsg);
   // reason null: the user closed it; ones we closed ourselves (releaseConn) are already removed from connections

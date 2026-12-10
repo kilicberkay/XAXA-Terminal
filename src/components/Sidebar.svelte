@@ -38,6 +38,7 @@
   import { fold } from "../lib/fold";
   import { isRtl, locale, rich, t } from "../lib/i18n.svelte";
   import { dismiss, errorText, toast, toasts } from "../lib/toast.svelte";
+  import { record, type HistoryType } from "../lib/history.svelte";
   import ContextMenu, { type MenuItem } from "./ContextMenu.svelte";
   import GroupPicker from "./GroupPicker.svelte";
   import Icon from "./Icon.svelte";
@@ -334,13 +335,22 @@
     await loadProfiles();
   }
 
-  function setGroup(list: Profile[], group: string | ((p: Profile) => string), done?: string): Promise<void> {
+  async function setGroup(
+    list: Profile[],
+    group: string | ((p: Profile) => string),
+    done?: string,
+    type: HistoryType = "group.move",
+    name = typeof group === "string" ? group : "",
+  ): Promise<void> {
     const target = (p: Profile) => (typeof group === "string" ? group : group(p)).trim() || null;
-    return saveMany(
+    // History restores each profile's old group
+    const moves = list.filter((p) => (p.group?.trim() || null) !== target(p)).map((p) => ({ id: p.id, group: p.group ?? null }));
+    await saveMany(
       list,
       (p) => ((p.group?.trim() || null) === target(p) ? null : { group: target(p) }),
       (count) => done ?? t("sidebar.moved", { count }),
     );
+    if (moves.length) record(type, name, { count: moves.length, restore: { kind: "groups", moves } });
   }
 
   const updated = (count: number): string => t("sidebar.updated", { count });
@@ -581,14 +591,20 @@
     }
     renaming = null;
     // Subgroups move to the new prefix too ("Staging/DB" → "Test/DB")
-    void setGroup(inGroup(from), (p) => to + groupPath(p).slice(from.length), t("sidebar.groupRenamed", { name: to }));
+    void setGroup(
+      inGroup(from),
+      (p) => to + groupPath(p).slice(from.length),
+      t("sidebar.groupRenamed", { name: to }),
+      "group.rename",
+      `${from} → ${to}`,
+    );
   }
 
   function removeGroup(): void {
     if (removingGroup === null) return;
     const g = removingGroup;
     removingGroup = null;
-    void setGroup(inGroup(g), "", t("sidebar.groupRemoved", { name: g }));
+    void setGroup(inGroup(g), "", t("sidebar.groupRemoved", { name: g }), "group.remove", g);
   }
 
   // ---- Drag and drop: dropping a row (or the selection) on a group header changes its group ----
@@ -915,6 +931,7 @@
     try {
       for (const p of order) {
         await api.profileDelete(p.id);
+        record("profile.delete", p.name, { target: `${p.host}:${p.port}`, restore: { kind: "profile", id: p.id } });
         forgetRecent(p.id);
       }
     } catch (e) {

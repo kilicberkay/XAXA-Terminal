@@ -5,6 +5,7 @@ import { SvelteSet } from "svelte/reactivity";
 import { caseInsensitiveLocal, isWinPath, joinPath } from "../components/fm/util";
 import { api, onTransferProgress, onTransferScan, type FtpConflict } from "./api";
 import { t as tr } from "./i18n.svelte";
+import { connLabel, record as recordHistory } from "./history.svelte";
 import { notifyTransfer } from "./notify";
 import { settings } from "./settings.svelte";
 import { errorText, dismiss, toast, toasts } from "./toast.svelte";
@@ -70,6 +71,10 @@ function record(t: Transfer) {
   t.rate = 0;
   const { connId, direction, name, from, to, status, error, startedAt, finishedAt, done, resumedDone, total, files, paths } = t;
   transferLog.unshift({ connId, direction, name, from, to, status, error, startedAt, finishedAt, done, resumedDone, total, files, paths, at: finishedAt });
+  if (status === "done" || status === "error") {
+    const arrow = direction === "upload" ? "↑" : direction === "download" ? "↓" : "⇄";
+    recordHistory(status === "done" ? "transfer.done" : "transfer.fail", name, { target: `${arrow} ${connLabel(connId) ?? ""}`.trim() });
+  }
   // ponytail: keeps the last 200 results in memory. Limit: cleared when the app closes. Upgrade: when a persistent audit log is needed.
   if (transferLog.length > 200) transferLog.pop();
 }
