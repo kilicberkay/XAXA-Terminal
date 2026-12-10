@@ -7,6 +7,8 @@ export interface Toast {
   message: string;
   /** Optional button (e.g. open the profile editor) */
   action?: { label: string; run: () => void };
+  /** Runs when the toast times out, is closed or is pushed out, not when its action runs (e.g. a delete waiting for Undo) */
+  onExpire?: () => void;
 }
 
 interface TimerEntry {
@@ -31,21 +33,29 @@ function scheduleDismiss(id: number, ms: number): void {
     timers.delete(id);
     return;
   }
-  const timer = setTimeout(() => dismiss(id), ms);
+  const timer = setTimeout(() => dismiss(id, true), ms);
   timers.set(id, { timer, remaining: ms, startedAt: Date.now() });
 }
 
-export function toast(message: string, kind: ToastKind = "info", ms = kind === "error" ? 0 : 3500, action?: Toast["action"]): void {
-  const existing = toasts.find((t) => t.message === message && t.kind === kind);
+export function toast(
+  message: string,
+  kind: ToastKind = "info",
+  ms = kind === "error" ? 0 : 3500,
+  action?: Toast["action"],
+  onExpire?: () => void,
+): void {
+  // A toast with its own expiry callback is never merged: the earlier callback would be lost
+  const existing = !onExpire && toasts.find((t) => t.message === message && t.kind === kind && !t.onExpire);
   if (existing) {
     scheduleDismiss(existing.id, ms);
     return;
   }
   if (kind === "error") toastHooks.onError?.(message);
   const id = next++;
-  toasts.push({ id, kind, message, ...(action ? { action } : {}) });
+  toasts.push({ id, kind, message, ...(action ? { action } : {}), ...(onExpire ? { onExpire } : {}) });
   scheduleDismiss(id, ms);
-  while (toasts.length > MAX_TOASTS) dismiss(toasts[0].id);
+  // The oldest toast without a button goes first: an Undo must not vanish because of an error burst
+  while (toasts.length > MAX_TOASTS) dismiss((toasts.find((t) => !t.action) ?? toasts[0]).id, true);
 }
 
 export function pauseToast(id: number): void {
@@ -63,16 +73,19 @@ export function resumeToast(id: number): void {
     timers.delete(id);
     return;
   }
-  if (entry.remaining <= 0) dismiss(id);
+  if (entry.remaining <= 0) dismiss(id, true);
   else scheduleDismiss(id, entry.remaining);
 }
 
-export function dismiss(id: number): void {
+/** expired: timed out, closed by the user or pushed out (runs onExpire); false when its action ran or its owner removes it */
+export function dismiss(id: number, expired = false): void {
   const entry = timers.get(id);
   if (entry?.timer !== null && entry?.timer !== undefined) clearTimeout(entry.timer);
   timers.delete(id);
   const i = toasts.findIndex((t) => t.id === id);
-  if (i >= 0) toasts.splice(i, 1);
+  if (i < 0) return;
+  const [gone] = toasts.splice(i, 1);
+  if (expired) gone.onExpire?.();
 }
 
 /** Turns invoke errors (an "err.*" key from Rust or plain text) into a readable message in the active language */

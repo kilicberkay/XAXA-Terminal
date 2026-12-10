@@ -275,6 +275,22 @@ describe("SnippetsPanel", () => {
       expect(app.snippets).toEqual([s1, s2]);
     });
 
+    it("Ctrl+Z in the panel undoes the pending delete; from the terminal it does nothing", async () => {
+      const { m } = setup();
+      await fireEvent.click(screen.getByRole("button", { name: "Delete: Disk" }));
+      const term = document.createElement("div");
+      term.tabIndex = 0;
+      document.body.append(term);
+      await fireEvent.keyDown(term, { key: "z", ctrlKey: true });
+      term.remove();
+      expect(undoToast()).toBeTruthy();
+      await fireEvent.keyDown(screen.getByRole("button", { name: "Edit: Update" }), { key: "z", ctrlKey: true });
+      expect(undoToast()).toBeUndefined();
+      expect(screen.getByRole("button", { name: "Run snippet Disk" })).toBeTruthy();
+      await vi.advanceTimersByTimeAsync(6000);
+      expect(m.called("snippets_set")).toBe(false);
+    });
+
     it("a second delete commits the first one at once", async () => {
       const { m } = setup();
       await fireEvent.click(screen.getByRole("button", { name: "Delete: Disk" }));

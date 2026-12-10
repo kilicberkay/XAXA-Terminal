@@ -92,7 +92,7 @@
         {@const action = item.action}
         <button type="button" class="btn btn-ghost btn-sm shrink-0" onclick={() => { action.run(); dismiss(item.id); }}>{action.label}</button>
       {/if}
-      <button type="button" class="btn-icon -my-0.5 -me-1.5 size-6" aria-label={t("common.dismissToast")} onclick={() => dismiss(item.id)}>
+      <button type="button" class="btn-icon -my-0.5 -me-1.5 size-6" aria-label={t("common.dismissToast")} onclick={() => dismiss(item.id, true)}>
         <Icon name="x" size={14} />
       </button>
     </div>

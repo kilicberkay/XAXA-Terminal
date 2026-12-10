@@ -19,7 +19,7 @@ vi.hoisted(() => {
 import type { Profile } from "../lib/api";
 import { flushSync } from "svelte";
 import { app, beforeLock, beforeQuit } from "../lib/app.svelte";
-import { toasts } from "../lib/toast.svelte";
+import { pauseToast, resumeToast, toasts } from "../lib/toast.svelte";
 import Sidebar from "./Sidebar.svelte";
 
 const prof = (o: Partial<Profile> & Pick<Profile, "id" | "name">): Profile => ({
@@ -335,6 +335,27 @@ describe("Sidebar — delete with Undo", () => {
     await expire();
     expect(ipc.called("profile_delete")).toBe(false);
     expect(within(nav()).getByRole("button", { name: /^nas/ })).toBeTruthy();
+  });
+
+  it("the delete waits while its toast is paused (hover/focus); Ctrl+Z undoes it outside text fields", async () => {
+    render(Sidebar);
+    await deleteViaMenu("nas");
+    const id = undoToast()!.id;
+    pauseToast(id);
+    await expire();
+    expect(ipc.called("profile_delete")).toBe(false);
+    resumeToast(id);
+    await expire();
+    expect(ipc.argsOf("profile_delete")).toEqual([{ id: "p4" }]);
+
+    await deleteViaMenu("web-1");
+    await fireEvent.keyDown(screen.getByRole("searchbox", { name: "Search sessions" }), { key: "z", ctrlKey: true });
+    expect(undoToast()).toBeTruthy();
+    await fireEvent.keyDown(document.body, { key: "z", ctrlKey: true });
+    expect(undoToast()).toBeUndefined();
+    expect(within(nav()).getByRole("button", { name: /^web-1/ })).toBeTruthy();
+    await expire();
+    expect(ipc.argsOf("profile_delete")).toEqual([{ id: "p4" }]);
   });
 
   it("a second delete commits the first one at once", async () => {

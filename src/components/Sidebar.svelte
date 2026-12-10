@@ -865,7 +865,6 @@
   let hiddenIds = $state<string[]>([]);
   interface PendingDelete {
     list: Profile[];
-    timer: ReturnType<typeof setTimeout>;
     undo: () => void;
   }
   let pendingDelete: PendingDelete | null = null;
@@ -888,11 +887,10 @@
     selectedIds = selectedIds.filter((id) => !ids.includes(id));
     const entry: PendingDelete = {
       list,
-      timer: setTimeout(() => void commitDelete(entry), UNDO_MS),
       undo: () => {
         if (pendingDelete !== entry) return;
-        clearTimeout(entry.timer);
         pendingDelete = null;
+        for (const x of toasts.filter((x) => x.action?.run === entry.undo)) dismiss(x.id);
         hiddenIds = hiddenIds.filter((id) => !ids.includes(id));
       },
     };
@@ -902,13 +900,14 @@
       "info",
       UNDO_MS,
       { label: t("sidebar.undo"), run: entry.undo },
+      // The toast's timer (paused while hovered or focused) decides when the delete runs
+      () => void commitDelete(entry),
     );
   }
 
   function flushDelete(): Promise<void> {
     const entry = pendingDelete;
     if (!entry) return Promise.resolve();
-    clearTimeout(entry.timer);
     return commitDelete(entry);
   }
 
@@ -958,8 +957,21 @@
     if (app.vault === "unlocked" || !pendingDelete) return;
     const entry = pendingDelete;
     entry.undo();
-    for (const x of toasts.filter((x) => x.action?.run === entry.undo)) dismiss(x.id);
   });
+
+  /**
+   * Ctrl/Cmd+Z in this panel (or with focus lost after the deleted row went) undoes the pending delete. Not from the
+   * terminal or other views; text fields keep their own undo.
+   */
+  let undoScope: HTMLElement | undefined = $state();
+  function undoKey(e: KeyboardEvent): void {
+    if (!pendingDelete || e.key.toLowerCase() !== "z" || !(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey) return;
+    if (!(e.target instanceof Element)) return;
+    if (e.target !== document.body && !undoScope?.contains(e.target)) return;
+    if (e.target.closest("input, textarea, select, [contenteditable='true']")) return;
+    e.preventDefault();
+    pendingDelete.undo();
+  }
 
   function confirmDelete(): void {
     if (!deleting) return;
@@ -971,6 +983,7 @@
 </script>
 
 <aside
+  bind:this={undoScope}
   class="relative flex shrink-0 flex-col border-e border-line bg-surface"
   style="width: {width}px"
   aria-label={t("sidebar.sessions")}
@@ -1375,7 +1388,7 @@
   onpointermove={onWindowPointerMove}
   onpointerup={onWindowPointerUp}
   onpointercancel={endDrag}
-  onkeydown={onWindowKeydown}
+  onkeydown={(e) => (onWindowKeydown(e), undoKey(e))}
   onbeforeunload={() => void flushDelete()}
 />
 
