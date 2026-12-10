@@ -22,5 +22,7 @@
   "snippets.varsHelp": "This snippet has variables. The values are typed into the terminal as entered.",
   "snippets.varsRun": "Send",
   "snippets.deleted": "Snippet “{name}” deleted",
-  "snippets.undo": "Undo"
+  "snippets.undo": "Undo",
+  "snippets.runFocused": "Run in focused pane only",
+  "snippets.runFocusedFor": "Run snippet {name} in focused pane only"
 }

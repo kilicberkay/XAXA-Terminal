@@ -30,7 +30,6 @@
     profileTarget,
     quickConnect,
     readStore,
-    runSnippet,
     setMultiExec,
     writeStore,
   } from "../lib/app.svelte";
@@ -41,12 +40,10 @@
   import GroupPicker from "./GroupPicker.svelte";
   import Icon from "./Icon.svelte";
   import Modal from "./Modal.svelte";
-  import SnippetsPanel from "./SnippetsPanel.svelte";
   import SshConfigImport from "./SshConfigImport.svelte";
 
   const COLLAPSED_KEY = "xaxa.sidebarCollapsed";
   const SHELLS_KEY = "xaxa.shellsOpen";
-  const SNIPPETS_KEY = "xaxa.snippetsOpen";
   const WIDTH_KEY = "xaxa.sidebarWidth";
   const SORT_KEY = "xaxa.sidebarSort";
   const MIN_WIDTH = 200;
@@ -76,7 +73,6 @@
   let quickError = $state(false);
   let collapsed = $state<Record<string, boolean>>(loadCollapsed());
   let shellsOpen = $state(readStore(SHELLS_KEY) !== "0");
-  let snippetsOpen = $state(readStore(SNIPPETS_KEY) !== "0");
   /** Multi-selection; the range anchor is the last clicked row button */
   let selectedIds = $state<string[]>([]);
   let anchor: HTMLElement | null = null;
@@ -100,11 +96,6 @@
   function toggleShells(): void {
     shellsOpen = !shellsOpen;
     writeStore(SHELLS_KEY, shellsOpen ? "1" : "0");
-  }
-
-  function toggleSnippets(): void {
-    snippetsOpen = !snippetsOpen;
-    writeStore(SNIPPETS_KEY, snippetsOpen ? "1" : "0");
   }
 
   function profileStatus(id: string): "connected" | "connecting" | null {
@@ -1206,23 +1197,6 @@
 
   <!-- Bottom sections scroll together so they never squeeze the session list out on short windows -->
   <div class="max-h-[40vh] shrink-0 overflow-y-auto">
-  <div class="border-t border-line p-1.5 text-sm">
-    <button
-      type="button"
-      class="flex h-7 w-full items-center gap-1 rounded-md px-1.5 hover:bg-wash focus-visible:-outline-offset-2"
-      aria-expanded={snippetsOpen}
-      onclick={toggleSnippets}
-    >
-      <Icon name={snippetsOpen ? "chevron-down" : "chevron-right"} size={14} class="text-muted rtl:-scale-x-100" />
-      <span class="eyebrow">{t("sidebar.snippets")}</span>
-    </button>
-    {#if snippetsOpen}
-      <div>
-        <SnippetsPanel onRun={runSnippet} />
-      </div>
-    {/if}
-  </div>
-
   <div class="border-t border-line p-1.5 text-sm">
     <div class="flex items-center">
       <button

@@ -21,7 +21,6 @@
   "sidebar.more": "Diğer işlemler",
   "sidebar.noMatch": "Eşleşen oturum yok.",
   "sidebar.empty": "Henüz kayıtlı oturum yok. + ile yeni oturum ekle.",
-  "sidebar.snippets": "Komutlar",
   "sidebar.localTerminal": "Yerel terminal",
   "sidebar.openDefaultShell": "Varsayılan kabukla yerel terminal aç",
   "sidebar.localTerminalShortcut": "Yerel terminal ({keys})",

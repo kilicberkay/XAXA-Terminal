@@ -30,5 +30,9 @@
   },
   "status.broadcastHiddenTitle": "Einbezogene Bereiche, die durch Maximieren oder das Layout ausgeblendet sind, erhalten erst wieder Multi-Exec-Eingaben, wenn sie sichtbar sind",
   "status.zoomReset": "Terminal-Zoom zurücksetzen ({pct})",
-  "status.zoomResetShortcut": "Terminal-Zoom: Klicken, um zur gespeicherten Schriftgröße zurückzukehren ({keys})"
+  "status.zoomResetShortcut": "Terminal-Zoom: Klicken, um zur gespeicherten Schriftgröße zurückzukehren ({keys})",
+  "status.github": "GitHub",
+  "status.snippets": "Snippets",
+  "status.history": "Verlauf",
+  "status.releaseNotes": "Versionshinweise zu v{version}"
 }

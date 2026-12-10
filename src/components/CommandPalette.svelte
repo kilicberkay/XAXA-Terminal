@@ -33,6 +33,11 @@
     toggleZoom,
     type TabKind,
   } from "../lib/app.svelte";
+  import { version } from "../../package.json";
+  import { api } from "../lib/api";
+  import { openDrawer } from "../lib/drawer.svelte";
+  import { errorText, toast } from "../lib/toast.svelte";
+  import { bugReportUrl } from "../lib/updates.svelte";
   import { fold } from "../lib/fold";
   import { t } from "../lib/i18n.svelte";
   import {
@@ -285,6 +290,30 @@
         icon: "zap",
         shortcut: shortcut("shortcutList"),
         run: () => {},
+      },
+      {
+        id: "action:snippets",
+        category: "action",
+        categoryLabel: actionCat,
+        label: t("status.snippets"),
+        icon: "terminal",
+        run: () => openDrawer("snippets"),
+      },
+      {
+        id: "action:history",
+        category: "action",
+        categoryLabel: actionCat,
+        label: t("status.history"),
+        icon: "clock",
+        run: () => openDrawer("history"),
+      },
+      {
+        id: "action:report-bug",
+        category: "action",
+        categoryLabel: actionCat,
+        label: t("palette.reportBug"),
+        icon: "alert",
+        run: () => void api.openExternalUrl(bugReportUrl(version)).catch((e) => toast(errorText(e), "error")),
       },
       {
         id: "action:copy-on-select",

@@ -21,7 +21,6 @@
   "sidebar.more": "Mais ações",
   "sidebar.noMatch": "Nenhuma sessão correspondente.",
   "sidebar.empty": "Nenhuma sessão salva ainda. Adicione uma com +.",
-  "sidebar.snippets": "Comandos salvos",
   "sidebar.localTerminal": "Terminal local",
   "sidebar.openDefaultShell": "Abrir um terminal local com o shell padrão",
   "sidebar.localTerminalShortcut": "Terminal local ({keys})",

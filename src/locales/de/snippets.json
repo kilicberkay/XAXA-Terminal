@@ -22,5 +22,7 @@
   "snippets.varsRun": "Senden",
   "snippets.varsTitle": "Werte eingeben",
   "snippets.deleted": "Snippet „{name}“ gelöscht",
-  "snippets.undo": "Rückgängig"
+  "snippets.undo": "Rückgängig",
+  "snippets.runFocused": "Nur im fokussierten Bereich ausführen",
+  "snippets.runFocusedFor": "Snippet {name} nur im fokussierten Bereich ausführen"
 }

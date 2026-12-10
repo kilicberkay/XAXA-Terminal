@@ -34,5 +34,9 @@
   },
   "status.broadcastHiddenTitle": "Los paneles unidos ocultos por maximizar o por el diseño no reciben la multiejecución hasta que vuelven a mostrarse",
   "status.zoomReset": "Restablecer el zoom del terminal ({pct})",
-  "status.zoomResetShortcut": "Zoom del terminal: haz clic para volver al tamaño de fuente guardado ({keys})"
+  "status.zoomResetShortcut": "Zoom del terminal: haz clic para volver al tamaño de fuente guardado ({keys})",
+  "status.github": "GitHub",
+  "status.snippets": "Fragmentos",
+  "status.history": "Historial",
+  "status.releaseNotes": "Notas de la versión v{version}"
 }

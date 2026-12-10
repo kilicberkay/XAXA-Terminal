@@ -26,5 +26,6 @@
   "palette.broadcastNone": "Multi-exécution : retirer tous les terminaux",
   "palette.reopenTab": "Rouvrir l'onglet fermé",
   "palette.layout": "Disposition : {name}",
-  "palette.startRecording": "Démarrer l'enregistrement (texte brut)"
+  "palette.startRecording": "Démarrer l'enregistrement (texte brut)",
+  "palette.reportBug": "Signaler un bug"
 }

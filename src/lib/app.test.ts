@@ -1336,6 +1336,15 @@ describe("broadcast input", () => {
     expect(writes()).toEqual([["t1", "uptime\r"], ["t2", "uptime\r"]]);
   });
 
+  it("runSnippet: broadcast false sends only to the focused pane even with multi-exec on", async () => {
+    threePanes();
+    a.app.activeId = a.app.tabs[0].id;
+    a.setMultiExec(true);
+    a.runSnippet("uptime", true, "Up", { broadcast: false });
+    await settle();
+    expect(writes()).toEqual([["t2", "uptime\r"]]);
+  });
+
   it("runSnippet: if the focused pane was removed from the group the command goes only to it (same rule as sendInput)", async () => {
     const [, , p3] = threePanes();
     a.setMultiExec(true);

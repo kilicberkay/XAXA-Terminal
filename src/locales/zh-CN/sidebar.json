@@ -21,7 +21,6 @@
   "sidebar.more": "更多操作",
   "sidebar.noMatch": "没有匹配的会话。",
   "sidebar.empty": "尚无已保存的会话。点击 + 添加。",
-  "sidebar.snippets": "命令片段",
   "sidebar.localTerminal": "本地终端",
   "sidebar.openDefaultShell": "使用默认 Shell 打开本地终端",
   "sidebar.localTerminalShortcut": "本地终端 ({keys})",

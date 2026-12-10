@@ -21,7 +21,6 @@
   "sidebar.more": "Tindakan lainnya",
   "sidebar.noMatch": "Tidak ada sesi yang cocok.",
   "sidebar.empty": "Belum ada sesi tersimpan. Tambahkan dengan +.",
-  "sidebar.snippets": "Snippet",
   "sidebar.localTerminal": "Terminal lokal",
   "sidebar.openDefaultShell": "Buka terminal lokal dengan shell bawaan",
   "sidebar.localTerminalShortcut": "Terminal lokal ({keys})",

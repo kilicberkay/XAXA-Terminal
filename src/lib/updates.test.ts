@@ -313,3 +313,22 @@ describe("restart", () => {
     expect(toasts.at(-1)).toMatchObject({ kind: "error", message: "Could not restart: permission denied" });
   });
 });
+
+describe("links and release notes", () => {
+  it("the bug report URL carries only the version and OS", () => {
+    const url = new URL(m.bugReportUrl("1.2.3"));
+    expect(url.origin + url.pathname).toBe(`${m.REPO_URL}/issues/new`);
+    expect([...url.searchParams.keys()]).toEqual(["body"]);
+    expect(url.searchParams.get("body")).toMatch(/^XAXA Terminal v1\.2\.3\nOS: (Linux|macOS|Windows)\n\n$/);
+  });
+
+  it("notes of an installed update are kept for that version and read once", async () => {
+    const { u } = fakeUpdate([{ event: "Finished" }]);
+    (u as { body?: string }).body = " Notes ";
+    m.updates.available = u;
+    await m.downloadAndInstall();
+    expect(m.takeWhatsNew("1.0.0")).toBeNull();
+    expect(m.takeWhatsNew("9.9.9")).toBe("Notes");
+    expect(m.takeWhatsNew("9.9.9")).toBeNull();
+  });
+});

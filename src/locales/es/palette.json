@@ -26,5 +26,6 @@
   "palette.broadcastNone": "Multiejecución: quitar todos los terminales",
   "palette.reopenTab": "Reabrir pestaña cerrada",
   "palette.layout": "Diseño: {name}",
-  "palette.startRecording": "Iniciar grabación (texto plano)"
+  "palette.startRecording": "Iniciar grabación (texto plano)",
+  "palette.reportBug": "Informar de un error"
 }

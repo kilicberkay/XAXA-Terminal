@@ -1,0 +1,12 @@
+{
+  "drawer.resize": "Panelgröße ändern",
+  "drawer.close": "Panel schließen",
+  "drawer.whatsNew": "Neu in v{version}",
+  "drawer.noTransfers": "Keine Übertragungen",
+  "drawer.noConnections": "Keine offenen SSH-Verbindungen",
+  "drawer.showTab": "Anzeigen",
+  "drawer.showTabFor": "Tab von {name} anzeigen",
+  "drawer.disconnect": "Trennen",
+  "drawer.disconnectFor": "{name} trennen",
+  "drawer.disconnectConfirm": "Trennen"
+}

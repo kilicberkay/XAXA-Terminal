@@ -1,0 +1,12 @@
+{
+  "drawer.resize": "Redimensionner le panneau",
+  "drawer.close": "Fermer le panneau",
+  "drawer.whatsNew": "Nouveautés de v{version}",
+  "drawer.noTransfers": "Aucun transfert",
+  "drawer.noConnections": "Aucune connexion SSH ouverte",
+  "drawer.showTab": "Afficher",
+  "drawer.showTabFor": "Afficher l’onglet de {name}",
+  "drawer.disconnect": "Déconnecter",
+  "drawer.disconnectFor": "Déconnecter {name}",
+  "drawer.disconnectConfirm": "Déconnecter"
+}

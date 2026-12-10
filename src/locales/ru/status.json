@@ -38,5 +38,9 @@
   },
   "status.broadcastHiddenTitle": "Подключённые панели, скрытые разворачиванием или раскладкой, не получают ввод мультивыполнения, пока снова не станут видны",
   "status.zoomReset": "Сбросить масштаб терминала ({pct})",
-  "status.zoomResetShortcut": "Масштаб терминала: нажмите, чтобы вернуть сохранённый размер шрифта ({keys})"
+  "status.zoomResetShortcut": "Масштаб терминала: нажмите, чтобы вернуть сохранённый размер шрифта ({keys})",
+  "status.github": "GitHub",
+  "status.snippets": "Сниппеты",
+  "status.history": "История",
+  "status.releaseNotes": "Примечания к выпуску v{version}"
 }

@@ -5,6 +5,7 @@ import type { Profile } from "../lib/api";
 import { app, openLocal, paneActions } from "../lib/app.svelte";
 import { settings, termFontSize } from "../lib/settings.svelte";
 import { holdTransfers, transfers, type Transfer } from "../lib/transfers.svelte";
+import { drawer } from "../lib/drawer.svelte";
 import CommandPalette from "./CommandPalette.svelte";
 import { clearMocks, expectAccessibleNames, flush, isModal, mockApi } from "./test-utils";
 
@@ -151,6 +152,30 @@ describe("CommandPalette", () => {
     expect(app.multiExec).toBe(true);
     expect(document.activeElement).toBe(btn);
     btn.remove();
+  });
+
+  it("Snippets and History open their drawer; Report a bug opens a prefilled GitHub issue", async () => {
+    const ipc = mockApi();
+    const run = async (q: string) => {
+      const { getByRole, unmount } = render(CommandPalette, { props: { open: true } });
+      await flush();
+      const input = getByRole("combobox");
+      await fireEvent.input(input, { target: { value: q } });
+      await flush();
+      await fireEvent.keyDown(input, { key: "Enter" });
+      await flush();
+      unmount();
+    };
+    try {
+      await run("History");
+      expect(drawer.open).toBe("history");
+      drawer.open = null;
+      await run("Report a bug");
+      const [{ url }] = ipc.argsOf("open_external_url") as { url: string }[];
+      expect(url).toMatch(/^https:\/\/github\.com\/kilicberkay\/xaxa-terminal\/issues\/new\?body=/);
+    } finally {
+      drawer.open = null;
+    }
   });
 
   it("Toggle keyword highlighting flips the setting", async () => {

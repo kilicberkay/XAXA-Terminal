@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, untrack } from "svelte";
+  import { version } from "../package.json";
   import type { UnlistenFn } from "@tauri-apps/api/event";
   import { api, onFtpClosed, onSshClosed, onSshWarning, onTermExit, onVaultLocked } from "./lib/api";
   import {
@@ -12,6 +13,7 @@
     cycleTab,
     focusAdjacentPane,
     focusedPane,
+    focusPane,
     handleFtpClosed,
     handleSshClosed,
     handleSshWarning,
@@ -22,8 +24,10 @@
     lockVault,
     moveActiveTab,
     openLocal,
+    paneConnId,
     reopenClosedTab,
     requestClosePane,
+    runSnippet,
     setMultiExec,
     splitPane,
     toggleRecording,
@@ -34,7 +38,14 @@
   import { isRtl, t } from "./lib/i18n.svelte";
   import { comboOf, isMac, settings, shortcut, SHORTCUT_IDS, zoomFont, type ShortcutId } from "./lib/settings.svelte";
   import { errorText, toast } from "./lib/toast.svelte";
+  import { closeDrawer, drawer, openDrawer } from "./lib/drawer.svelte";
+  import { transfers } from "./lib/transfers.svelte";
+  import { takeWhatsNew } from "./lib/updates.svelte";
   import CommandPalette from "./components/CommandPalette.svelte";
+  import Drawer from "./components/Drawer.svelte";
+  import HistoryPanel from "./components/HistoryPanel.svelte";
+  import SnippetsPanel from "./components/SnippetsPanel.svelte";
+  import TransferList from "./components/fm/TransferList.svelte";
   import ConnectDialogs from "./components/ConnectDialogs.svelte";
   import FileManager from "./components/FileManager.svelte";
   import ExternalEditList from "./components/fm/ExternalEditList.svelte";
@@ -57,6 +68,49 @@
   $effect(() => {
     if (locked) paletteOpen = false;
   });
+
+  // The drawer shows vault data (snippets, history, hosts): it closes on lock
+  $effect(() => {
+    if (locked) untrack(() => closeDrawer(false));
+  });
+
+  // After an update: the release notes saved with the download, once, after the first unlock
+  let whatsNew = $state("");
+  $effect(() => {
+    if (locked) return;
+    const notes = takeWhatsNew(version);
+    if (notes) {
+      whatsNew = notes;
+      untrack(() => openDrawer("whatsnew"));
+    }
+  });
+
+  const DRAWER_TITLE = {
+    snippets: "status.snippets",
+    history: "status.history",
+    transfers: "status.transfers",
+    connections: "status.openConnections",
+    whatsnew: "drawer.whatsNew",
+  } as const;
+  const transferConns = $derived([...new Set(transfers.map((x) => x.connId))]);
+  let confirmDisconnect = $state<string | null>(null);
+
+  function showConnection(connId: string): void {
+    for (const tab of app.tabs) {
+      const pane = tab.panes.find((p) => paneConnId(tab, p) === connId);
+      if (tab.connId !== connId && !pane) continue;
+      app.activeId = tab.id;
+      if (pane) focusPane(tab, pane);
+      app.focusSeq++;
+      return;
+    }
+  }
+
+  function disconnect(connId: string): void {
+    confirmDisconnect = null;
+    // ssh-closed with no reason follows: tabs show disconnected and no auto-reconnect starts
+    api.sshDisconnect(connId).catch((e) => toast(errorText(e), "error"));
+  }
 
   // Profiles and snippets load when the vault unlocks (initVault → vaultOpened)
   onMount(() => {
@@ -330,6 +384,65 @@
         </div>
       {/each}
     </main>
+    <!-- Docked at the end edge: TerminalTab's file panel is at the start edge, so they never overlap (LTR or RTL) -->
+    {#if drawer.open}
+      {#key drawer.open}
+        <Drawer title={t(DRAWER_TITLE[drawer.open], { version })} onclose={() => closeDrawer()}>
+          {#if drawer.open === "snippets"}
+            <SnippetsPanel
+              onRun={(command, execute, name, opts) => runSnippet(command, execute, name, opts).then(() => app.focusSeq++)}
+            />
+          {:else if drawer.open === "history"}
+            <HistoryPanel />
+          {:else if drawer.open === "transfers"}
+            {#each transferConns as connId (connId)}
+              <h3 class="px-3 pt-2 text-xs font-medium text-fg-2" dir="auto">{app.connections[connId]?.label ?? connId}</h3>
+              <TransferList {connId} />
+            {:else}
+              <p class="p-3 text-sm text-muted">{t("drawer.noTransfers")}</p>
+            {/each}
+          {:else if drawer.open === "connections"}
+            <ul class="p-1 text-sm">
+              {#each liveConnections() as c (c.connId)}
+                <li class="flex items-center gap-1 rounded-md py-1 ps-2 pe-1 hover:bg-wash">
+                  <Icon name="plug" size={13} class="text-success" />
+                  <span class="min-w-0 flex-1 truncate font-mono text-xs" dir="ltr">{c.label}</span>
+                  {#if confirmDisconnect === c.connId}
+                    <button type="button" class="btn btn-xs" onclick={() => (confirmDisconnect = null)}>{t("common.cancel")}</button>
+                    <button type="button" class="btn btn-xs btn-danger" onclick={() => disconnect(c.connId)}>
+                      {t("drawer.disconnectConfirm")}
+                    </button>
+                  {:else}
+                    <button
+                      type="button"
+                      class="btn btn-ghost btn-xs"
+                      aria-label={t("drawer.showTabFor", { name: c.label })}
+                      onclick={() => showConnection(c.connId)}
+                    >
+                      {t("drawer.showTab")}
+                    </button>
+                    <button
+                      type="button"
+                      class="btn-icon size-6 hover:text-danger"
+                      aria-label={t("drawer.disconnectFor", { name: c.label })}
+                      title={t("drawer.disconnect")}
+                      onclick={() => (confirmDisconnect = c.connId)}
+                    >
+                      <Icon name="unplug" size={13} />
+                    </button>
+                  {/if}
+                </li>
+              {:else}
+                <li class="p-2 text-muted">{t("drawer.noConnections")}</li>
+              {/each}
+            </ul>
+          {:else}
+            <!-- Plain text: Svelte escapes it, HTML is not interpreted -->
+            <pre class="p-3 font-sans text-xs leading-5 whitespace-pre-wrap text-fg-2 select-text">{whatsNew}</pre>
+          {/if}
+        </Drawer>
+      {/key}
+    {/if}
   </div>
   <ExternalEditList />
   <StatusBar />

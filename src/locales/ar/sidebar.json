@@ -21,7 +21,6 @@
   "sidebar.more": "المزيد من الإجراءات",
   "sidebar.noMatch": "لا توجد جلسات مطابقة.",
   "sidebar.empty": "لا توجد جلسات محفوظة بعد. أضف واحدة بالزر +.",
-  "sidebar.snippets": "المقتطفات",
   "sidebar.localTerminal": "طرفية محلية",
   "sidebar.openDefaultShell": "فتح طرفية محلية بالصَدَفة الافتراضية",
   "sidebar.localTerminalShortcut": "طرفية محلية ({keys})",

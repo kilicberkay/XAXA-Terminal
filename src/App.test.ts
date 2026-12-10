@@ -47,6 +47,8 @@ import * as appMod from "./lib/app.svelte";
 import { app } from "./lib/app.svelte";
 import { settings, termFontSize, zoomFont } from "./lib/settings.svelte";
 import { toasts } from "./lib/toast.svelte";
+import { drawer } from "./lib/drawer.svelte";
+import { version } from "../package.json";
 import App from "./App.svelte";
 
 const key = (init: KeyboardEventInit, target: EventTarget = window) => {
@@ -75,6 +77,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  drawer.open = null;
   cleanup();
   vi.useRealTimers();
   clearMocks();
@@ -234,6 +237,31 @@ describe("App", () => {
     expect(key({ key: "Tab", ctrlKey: true, metaKey: true }).defaultPrevented).toBe(false);
     expect(appMod.openLocal).not.toHaveBeenCalled();
     expect(appMod.cycleTab).not.toHaveBeenCalled();
+  });
+
+  it("Snippets live in the footer drawer (not the sidebar); the drawer sits after <main> and closes on lock", async () => {
+    const { container, getByRole, queryByRole } = render(App);
+    await flush();
+    expect(queryByRole("button", { name: "New snippet" })).toBeNull();
+    const toggle = getByRole("button", { name: "Snippets" });
+    await fireEvent.click(toggle);
+    const aside = document.getElementById("app-drawer")!;
+    expect(container.querySelector("main")!.nextElementSibling).toBe(aside);
+    expect(aside.contains(getByRole("button", { name: "New snippet" }))).toBe(true);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    app.vault = "locked";
+    await flush();
+    expect(document.getElementById("app-drawer")).toBeNull();
+  });
+
+  it("after an update, the saved release notes open once in the What's new drawer", async () => {
+    localStorage.setItem("xaxa.whatsNew", JSON.stringify({ version, notes: "Fixed <b>things</b>" }));
+    render(App);
+    await flush();
+    const aside = document.getElementById("app-drawer")!;
+    expect(aside.textContent).toContain(`What's new in v${version}`);
+    expect(aside.querySelector("pre")!.textContent).toBe("Fixed <b>things</b>");
+    expect(localStorage.getItem("xaxa.whatsNew")).toBeNull();
   });
 
   it("while locked shortcuts don't work, the app is hidden and inert, the lock screen is visible", async () => {

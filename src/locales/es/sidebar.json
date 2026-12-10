@@ -21,7 +21,6 @@
   "sidebar.more": "Más acciones",
   "sidebar.noMatch": "No hay sesiones coincidentes.",
   "sidebar.empty": "Aún no hay sesiones guardadas. Añade una con +.",
-  "sidebar.snippets": "Fragmentos",
   "sidebar.localTerminal": "Terminal local",
   "sidebar.openDefaultShell": "Abrir un terminal local con el shell predeterminado",
   "sidebar.localTerminalShortcut": "Terminal local ({keys})",
