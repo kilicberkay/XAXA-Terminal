@@ -25,7 +25,7 @@ describe("launchItems", () => {
     const pick = vi.fn();
     const items = launchItems(pick);
     expect(items).toHaveLength(1);
-    items[0].run();
+    items[0].run!();
     expect(pick).toHaveBeenCalledWith({ kind: "local", shell: null });
   });
 
@@ -36,7 +36,22 @@ describe("launchItems", () => {
     const items = launchItems(pick);
     expect(items.map((i) => i.label)).toEqual(["bash", "zsh", "Zeta", "Alpha", "Beta"]);
     expect(items[2].sep).toBe(true);
-    items[2].run();
+    items[2].run!();
     expect(pick).toHaveBeenCalledWith({ kind: "ssh", profile: app.profiles[2] });
+  });
+
+  it("shows each profile's group as a hint and its color label as a dot; non-SSH profiles are left out", () => {
+    app.shells = [];
+    app.profiles = [
+      { ...prof("p1", "web"), group: " Prod ", color: "red" },
+      { ...prof("p2", "plain") },
+      { ...prof("p3", "files"), protocol: "ftp" },
+    ];
+    const items = launchItems(vi.fn());
+    expect(items.map((i) => [i.label, i.hint, i.swatch])).toEqual([
+      ["Local terminal", undefined, undefined],
+      ["plain", undefined, undefined],
+      ["web", "Prod", "bg-red-500"],
+    ]);
   });
 });
