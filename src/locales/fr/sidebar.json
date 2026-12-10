@@ -27,7 +27,6 @@
   "sidebar.localTerminalShortcut": "Terminal local ({keys})",
   "sidebar.noShells": "Aucun shell trouvé",
   "sidebar.deleteTitle": "Supprimer la session",
-  "sidebar.deleteConfirm": "La session <b>{name}</b> et son mot de passe enregistré dans le coffre seront supprimés. Cette action est irréversible.",
   "sidebar.statusConnected": "Connecté",
   "sidebar.statusConnecting": "Connexion",
   "sidebar.jumpBadge": "Rebond",
@@ -62,11 +61,6 @@
   "sidebar.removeFromGroup": "Retirer du groupe",
   "sidebar.deleteCount": "Supprimer ({count})",
   "sidebar.deleteManyTitle": "Supprimer les sessions",
-  "sidebar.deleteManyConfirm": {
-    "one": "{count} session et son mot de passe enregistré dans le coffre seront supprimés. Cette action est irréversible.",
-    "many": "{count} sessions et leurs mots de passe enregistrés dans le coffre seront supprimés. Cette action est irréversible.",
-    "other": "{count} sessions et leurs mots de passe enregistrés dans le coffre seront supprimés. Cette action est irréversible."
-  },
   "sidebar.deletedMany": {
     "one": "{count} session supprimée",
     "many": "{count} sessions supprimées",
@@ -100,5 +94,47 @@
   "sidebar.duplicateNoSecret": "Les mots de passe et le TOTP enregistrés ne sont pas copiés ; saisissez-les pour la copie si besoin.",
   "sidebar.sort": "Ordre des sessions",
   "sidebar.sortName": "Par nom",
-  "sidebar.sortRecent": "Utilisées récemment"
+  "sidebar.sortRecent": "Utilisées récemment",
+  "sidebar.filterMenu": "Filtrer…",
+  "sidebar.updated": {
+    "one": "{count} session mise à jour",
+    "many": "{count} sessions mises à jour",
+    "other": "{count} sessions mises à jour"
+  },
+  "sidebar.updatedPartial": "{done} sur {count} sessions mises à jour : {error}",
+  "sidebar.copied": "Copié dans le presse-papiers",
+  "sidebar.openAll": "Tout ouvrir",
+  "sidebar.openEachTab": "Chacune dans un nouvel onglet",
+  "sidebar.openTiled": "En mosaïque dans un onglet (saisie diffusée)",
+  "sidebar.bulkEdit": "Modifier les champs…",
+  "sidebar.bulkEditTitle": {
+    "one": "Modifier {count} session",
+    "many": "Modifier {count} sessions",
+    "other": "Modifier {count} sessions"
+  },
+  "sidebar.bulkEditHelp": "Seuls les champs cochés changent. Clé, hôte de rebond, keepalive et transfert d'agent ne s'appliquent qu'aux sessions SSH ; la journalisation automatique ignore FTP.",
+  "sidebar.bulkOn": "Activé",
+  "sidebar.bulkOff": "Désactivé",
+  "sidebar.copySshConfig": "Copier au format ~/.ssh/config",
+  "sidebar.moveToGroupCount": "Déplacer vers un groupe ({count})…",
+  "sidebar.goToSession": "Aller à la session",
+  "sidebar.disconnect": "Déconnecter",
+  "sidebar.copySshCommand": "Copier la commande ssh",
+  "sidebar.copyHost": "Copier l'hôte",
+  "sidebar.connectAll": "Tout connecter",
+  "sidebar.selectAll": "Tout sélectionner",
+  "sidebar.colorAll": "Couleur pour toutes",
+  "sidebar.newSessionInGroup": "Nouvelle session dans ce groupe",
+  "sidebar.newGroup": "Nouveau groupe…",
+  "sidebar.newGroupTitle": "Nouveau groupe",
+  "sidebar.newGroupHelp": "Un groupe apparaît dès qu'il contient une session : l'éditeur de nouvelle session s'ouvre ensuite avec ce groupe.",
+  "sidebar.next": "Suivant",
+  "sidebar.collapseAll": "Tout réduire",
+  "sidebar.expandAll": "Tout développer",
+  "sidebar.undo": "Annuler",
+  "sidebar.jumpDependents": "Ces sessions utilisent une session supprimée comme hôte de rebond et seront supprimées avec elle :",
+  "sidebar.mergeConfirm": "Un groupe nommé « {name} » existe déjà. Enregistrez à nouveau pour fusionner les deux groupes.",
+  "sidebar.merge": "Fusionner",
+  "sidebar.rowHelpFtp": "{name} — double-clic ou Entrée : navigateur de fichiers {proto}",
+  "sidebar.rowHelpTelnet": "{name} — double-clic ou Entrée : terminal Telnet"
 }

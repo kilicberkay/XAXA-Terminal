@@ -2,19 +2,27 @@
   import { onDestroy } from "svelte";
   import {
     api,
+    PROFILE_COLORS,
     SERIAL_DATA_BITS,
     SERIAL_DEFAULTS,
     SERIAL_FLOW_CONTROLS,
     SERIAL_PARITIES,
     SERIAL_STOP_BITS,
     type Profile,
+    type ProfileColor,
+    type ProfileInput,
     type SerialSettings,
   } from "../lib/api";
   import { shortcut } from "../lib/settings.svelte";
   import {
+    activeTab,
     app,
+    beforeQuit,
+    closeTab,
     COLOR_CLASS,
+    confirmCloseTabs,
     forgetRecent,
+    launchInNewPane,
     loadProfiles,
     openLocal,
     openProfile,
@@ -23,12 +31,12 @@
     quickConnect,
     readStore,
     runSnippet,
-    toggleFavorite,
+    setMultiExec,
     writeStore,
   } from "../lib/app.svelte";
   import { fold } from "../lib/fold";
   import { isRtl, locale, rich, t } from "../lib/i18n.svelte";
-  import { errorText, toast } from "../lib/toast.svelte";
+  import { dismiss, errorText, toast, toasts } from "../lib/toast.svelte";
   import ContextMenu, { type MenuItem } from "./ContextMenu.svelte";
   import GroupPicker from "./GroupPicker.svelte";
   import Icon from "./Icon.svelte";
@@ -170,11 +178,14 @@
     }
   }
   let menu = $state<{ x: number; y: number; items: MenuItem[]; trigger: HTMLElement | null } | null>(null);
-  let deleting = $state<Profile[] | null>(null);
+  /** Delete confirmation, only asked when other sessions use the deleted ones as their jump host */
+  let deleting = $state<{ list: Profile[]; dependents: Profile[] } | null>(null);
   let moving = $state<Profile[] | null>(null);
   let moveTarget = $state("");
-  let renaming = $state<{ from: string; to: string } | null>(null);
+  /** from null: "New group…" (the new session editor opens with the group filled in) */
+  let renaming = $state<{ from: string | null; to: string; merge?: boolean } | null>(null);
   let removingGroup = $state<string | null>(null);
+  let bulk = $state<BulkEdit | null>(null);
 
   // A lock empties app.profiles: menus, dialogs and selections holding profile data close with it
   $effect(() => {
@@ -184,6 +195,7 @@
     moving = null;
     renaming = null;
     removingGroup = null;
+    bulk = null;
     selectedIds = [];
     importOpen = false;
   });
@@ -193,8 +205,9 @@
   const FAVORITES = "\u0000favorites";
 
   /** "/" separates nested groups ("Staging/DB"); the data model stays plain text */
-  const groupPath = (p: Profile): string =>
-    (p.group ?? "")
+  const groupPath = (p: Profile): string => cleanPath(p.group ?? "");
+  const cleanPath = (g: string): string =>
+    g
       .split("/")
       .map((s) => s.trim())
       .filter(Boolean)
@@ -214,13 +227,29 @@
     return x.length - y.length;
   };
 
+  const colorLabel = (p: Profile): string => (p.color ? `${p.color} ${t(`profile.color_${p.color}`)}` : "");
+
+  /** Free text plus `color:`, `proto:` and `group:` filters (each matches a part of the value) */
+  const matcher = $derived.by(() => {
+    const filters: [string, string][] = [];
+    const words: string[] = [];
+    for (const tok of search.trim().split(/\s+/)) {
+      const m = /^(color|proto|group):(.*)$/i.exec(tok);
+      if (m) filters.push([m[1].toLowerCase(), fold(m[2])]);
+      else if (tok) words.push(tok);
+    }
+    const q = fold(words.join(" "));
+    return (p: Profile): boolean =>
+      filters.every(([k, v]) =>
+        fold(k === "color" ? colorLabel(p) : k === "proto" ? (p.protocol ?? "ssh") : groupPath(p)).includes(v),
+      ) && fold(`${p.name} ${p.protocol ?? "ssh"} ${p.username}@${p.host} ${p.group ?? ""} ${colorLabel(p)}`).includes(q);
+  });
+
   const groups = $derived.by(() => {
-    const q = fold(search.trim());
     const map = new Map<string, Profile[]>();
     const favs: Profile[] = [];
     for (const p of app.profiles) {
-      const hay = fold(`${p.name} ${p.protocol ?? "ssh"} ${p.username}@${p.host} ${p.group ?? ""}`);
-      if (q && !hay.includes(q)) continue;
+      if (hiddenIds.includes(p.id) || (searching && !matcher(p))) continue;
       const g = groupPath(p) || UNGROUPED;
       map.set(g, [...(map.get(g) ?? []), p]);
       // Parent groups without direct profiles also show as headers
@@ -246,7 +275,7 @@
           ? map.get(path)!.length
           : paths.filter((o) => underGroup(o, path)).reduce((n, o) => n + map.get(o)!.length, 0),
     }));
-    return favs.length && !q ? [{ path: FAVORITES, depth: 0, list: favs, total: favs.length }, ...sections] : sections;
+    return favs.length && !searching ? [{ path: FAVORITES, depth: 0, list: favs, total: favs.length }, ...sections] : sections;
   });
 
   // Bulk actions apply only to visible (search-matching) selected rows, so a hidden profile is not deleted by mistake
@@ -274,21 +303,202 @@
     anchor = row;
   }
 
-  /** Changes the profiles' group (leaves vault passwords alone); saves one by one, then refreshes the list once */
-  async function setGroup(list: Profile[], group: string | ((p: Profile) => string), done?: string): Promise<void> {
-    const target = (p: Profile) => (typeof group === "string" ? group : group(p)).trim() || null;
-    const todo = list.filter((p) => (p.group?.trim() || null) !== target(p));
+  /** Vault fields are not sent: saved passwords, TOTP and proxy passwords stay as they are */
+  const toInput = ({ hasSecret: _, hasTotp: __, hasProxySecret: ___, ...rest }: Profile): ProfileInput => rest;
+
+  /**
+   * Saves a change for many profiles one by one (change null = nothing to do for that one), then refreshes the list once.
+   * A failed save does not stop the rest; a partial result is reported as "X of N updated".
+   */
+  async function saveMany(
+    list: Profile[],
+    change: (p: Profile) => Partial<ProfileInput> | null,
+    done: (count: number) => string,
+  ): Promise<void> {
+    const todo = list.flatMap((p) => {
+      const c = change(p);
+      return c ? [{ ...toInput(p), ...c }] : [];
+    });
     if (!todo.length) return;
-    try {
-      for (const p of todo) {
-        const { hasSecret: _, hasTotp: __, ...rest } = p;
-        await api.profileSave({ ...rest, group: target(p) });
+    let ok = 0;
+    let error: unknown = null;
+    for (const p of todo) {
+      try {
+        await api.profileSave(p);
+        ok++;
+      } catch (e) {
+        error ??= e;
       }
-      toast(done ?? t("sidebar.moved", { count: todo.length }), "success");
+    }
+    if (error === null) toast(done(ok), "success");
+    else if (ok) toast(t("sidebar.updatedPartial", { done: ok, count: todo.length, error: errorText(error) }), "error");
+    else toast(errorText(error), "error");
+    await loadProfiles();
+  }
+
+  function setGroup(list: Profile[], group: string | ((p: Profile) => string), done?: string): Promise<void> {
+    const target = (p: Profile) => (typeof group === "string" ? group : group(p)).trim() || null;
+    return saveMany(
+      list,
+      (p) => ((p.group?.trim() || null) === target(p) ? null : { group: target(p) }),
+      (count) => done ?? t("sidebar.moved", { count }),
+    );
+  }
+
+  const updated = (count: number): string => t("sidebar.updated", { count });
+
+  function setColor(list: Profile[], color: ProfileColor | null): Promise<void> {
+    return saveMany(list, (p) => ((p.color ?? null) === color ? null : { color }), updated);
+  }
+
+  function setFavorite(list: Profile[], favorite: boolean): Promise<void> {
+    return saveMany(list, (p) => (!!p.favorite === favorite ? null : { favorite }), updated);
+  }
+
+  function colorItems(list: Profile[]): MenuItem[] {
+    return [
+      { icon: "x", label: t("profile.colorNone"), run: () => void setColor(list, null) },
+      ...PROFILE_COLORS.map((c): MenuItem => ({
+        icon: "check",
+        label: t(`profile.color_${c}`),
+        swatch: COLOR_CLASS[c],
+        run: () => void setColor(list, c),
+      })),
+    ];
+  }
+
+  // ---- Copy, open, live sessions ----
+  /** Quotes a shell argument only when needed */
+  const shq = (s: string): string => (/^[\w@%+=:,./~-]+$/.test(s) ? s : `'${s.replace(/'/g, `'\\''`)}'`);
+  const hostPort = (p: Profile): string => `${p.username ? `${p.username}@` : ""}${p.host.includes(":") ? `[${p.host}]` : p.host}:${p.port}`;
+  const jumpOf = (p: Profile): Profile | undefined =>
+    p.jumpProfileId ? app.profiles.find((x) => x.id === p.jumpProfileId) : undefined;
+
+  function sshCommand(p: Profile): string {
+    const jump = jumpOf(p);
+    return [
+      "ssh",
+      "-p",
+      String(p.port),
+      ...(p.auth === "key" && p.keyPath ? ["-i", shq(p.keyPath)] : []),
+      ...(jump ? ["-J", hostPort(jump)] : []),
+      `${p.username ? `${p.username}@` : ""}${p.host}`,
+    ].join(" ");
+  }
+
+  /** OpenSSH config blocks for the SSH profiles (passwords are never part of it) */
+  function sshConfig(list: Profile[]): string {
+    const quote = (s: string) => (/\s/.test(s) ? `"${s}"` : s);
+    return list
+      .filter(isSshProfile)
+      .map((p) => {
+        const jump = jumpOf(p);
+        return [
+          `Host ${p.name.trim().replace(/[\s*?!,]+/g, "-")}`,
+          `  HostName ${p.host}`,
+          `  Port ${p.port}`,
+          p.username && `  User ${p.username}`,
+          p.auth === "key" && p.keyPath && `  IdentityFile ${quote(p.keyPath)}`,
+          jump && `  ProxyJump ${hostPort(jump)}`,
+          p.forwardAgent && "  ForwardAgent yes",
+          p.keepaliveSecs && `  ServerAliveInterval ${p.keepaliveSecs}`,
+        ]
+          .filter(Boolean)
+          .join("\n");
+      })
+      .join("\n\n")
+      .concat("\n");
+  }
+
+  async function copy(text: string): Promise<void> {
+    try {
+      await navigator.clipboard.writeText(text);
+      toast(t("sidebar.copied"), "success");
     } catch (e) {
       toast(errorText(e), "error");
     }
-    await loadProfiles();
+  }
+
+  const openEach = (list: Profile[]): void => list.forEach((p) => void openProfile(p, "ssh"));
+
+  /** SSH profiles side by side in one tab with broadcast input on (panes host only local shells and SSH) */
+  function openTiled(list: Profile[]): void {
+    const [first, ...rest] = list.filter(isSshProfile);
+    if (!first) return;
+    void openProfile(first, "ssh");
+    const tab = activeTab();
+    if (!tab) return;
+    for (const p of rest) void launchInNewPane(tab, { kind: "ssh", profile: p });
+    setMultiExec(true);
+  }
+
+  const profileTabs = (id: string) =>
+    app.tabs.filter((tab) => (tab.req?.profileId ?? tab.ftpReq?.profileId ?? tab.telnet?.profileId) === id);
+
+  async function disconnect(id: string): Promise<void> {
+    const tabs = profileTabs(id);
+    if (await confirmCloseTabs(tabs)) for (const tab of tabs) closeTab(tab.id);
+  }
+
+  // ---- Bulk edit: only ticked fields are applied ----
+  type BulkField = "username" | "keyPath" | "jump" | "keepalive" | "agent" | "autoLog";
+  interface BulkEdit {
+    list: Profile[];
+    on: Record<BulkField, boolean>;
+    username: string;
+    keyPath: string;
+    jump: string;
+    keepalive: string;
+    agent: boolean;
+    autoLog: boolean;
+  }
+
+  function startBulk(list: Profile[]): void {
+    bulk = {
+      list,
+      on: { username: false, keyPath: false, jump: false, keepalive: false, agent: false, autoLog: false },
+      username: "",
+      keyPath: "",
+      jump: "",
+      keepalive: "",
+      agent: true,
+      autoLog: true,
+    };
+  }
+
+  /** A jump host can't use a jump itself */
+  const jumpChoices = $derived(app.profiles.filter((p) => isSshProfile(p) && !p.jumpProfileId && !hiddenIds.includes(p.id)));
+
+  const bulkError = $derived.by(() => {
+    if (!bulk) return null;
+    if (bulk.on.username && !bulk.username.trim()) return t("profile.usernameRequired");
+    if (bulk.on.keyPath && !bulk.keyPath.trim()) return t("profile.keyFileRequired");
+    const k = bulk.keepalive.trim();
+    if (bulk.on.keepalive && k && !(/^\d+$/.test(k) && (Number(k) === 0 || (Number(k) >= 5 && Number(k) <= 3600))))
+      return t("profile.keepaliveRange");
+    return null;
+  });
+
+  function submitBulk(e: SubmitEvent): void {
+    e.preventDefault();
+    if (!bulk || bulkError || !Object.values(bulk.on).some(Boolean)) return;
+    const b = bulk;
+    bulk = null;
+    void saveMany(
+      b.list,
+      (p) => {
+        const ssh = isSshProfile(p);
+        const c: Partial<ProfileInput> = {};
+        if (b.on.username) c.username = b.username.trim();
+        if (ssh && b.on.keyPath) Object.assign(c, { auth: "key", keyPath: b.keyPath.trim() });
+        if (ssh && b.on.jump && p.id !== b.jump) c.jumpProfileId = b.jump || null;
+        if (ssh && b.on.keepalive) c.keepaliveSecs = b.keepalive.trim() ? Number(b.keepalive.trim()) : null;
+        if (ssh && b.on.agent) c.forwardAgent = b.agent;
+        if (!isFtpProfile(p) && b.on.autoLog) c.autoLog = b.autoLog;
+        return Object.keys(c).length ? c : null;
+      },
+      updated,
+    );
   }
 
   function submitMove(e: SubmitEvent): void {
@@ -301,11 +511,27 @@
 
   function submitRename(e: SubmitEvent): void {
     e.preventDefault();
-    if (!renaming?.to.trim()) return;
-    const { from, to } = renaming;
+    if (!renaming) return;
+    const { from } = renaming;
+    const to = cleanPath(renaming.to);
+    if (!to) return;
+    if (from === null) {
+      renaming = null;
+      app.editor = { profile: null, draft: { group: to } };
+      return;
+    }
+    if (to === from) {
+      renaming = null;
+      return;
+    }
+    // Renaming onto an existing group merges both: asked once
+    if (!renaming.merge && app.profiles.some((p) => underGroup(groupPath(p), to) && !underGroup(groupPath(p), from))) {
+      renaming.merge = true;
+      return;
+    }
     renaming = null;
     // Subgroups move to the new prefix too ("Staging/DB" → "Test/DB")
-    void setGroup(inGroup(from), (p) => to.trim() + groupPath(p).slice(from.length), t("sidebar.groupRenamed", { name: to.trim() }));
+    void setGroup(inGroup(from), (p) => to + groupPath(p).slice(from.length), t("sidebar.groupRenamed", { name: to }));
   }
 
   function removeGroup(): void {
@@ -328,7 +554,8 @@
     const el = document.elementFromPoint
       ? document.elementFromPoint(e.clientX, e.clientY)
       : e.target instanceof Element ? e.target : null;
-    return el?.closest<HTMLElement>("[data-drop-group]")?.dataset.dropGroup ?? null;
+    const h = el?.closest<HTMLElement>("[data-drop-group], [data-drop-favorites]");
+    return !h ? null : h.dataset.dropGroup ?? FAVORITES;
   }
 
   function endDrag(): void {
@@ -361,7 +588,9 @@
     // The click that follows the drop must not change the selection
     suppressClick = true;
     setTimeout(() => (suppressClick = false));
-    if (target !== null) void setGroup(d.list, target);
+    // Dropping on Favorites pins the rows (they keep their group)
+    if (target === FAVORITES) void setFavorite(d.list, true);
+    else if (target !== null) void setGroup(d.list, target);
   }
 
   function onWindowKeydown(e: KeyboardEvent): void {
@@ -412,22 +641,54 @@
     if (!quickError) quick = "";
   }
 
+  /** Right-click, the "…" button and the keyboard all act on the selection when the row is part of it */
+  const targetsOf = (p: Profile): Profile[] =>
+    selectedProfiles.length > 1 && selectedIds.includes(p.id) ? selectedProfiles : [p];
+
   function openMenu(p: Profile, x: number, y: number, trigger: HTMLElement | null = null): void {
-    const list = selectedProfiles.length > 1 && selectedIds.includes(p.id) ? selectedProfiles : [p];
+    const list = targetsOf(p);
+    const allFav = list.every((q) => q.favorite);
+    const favItem: MenuItem = {
+      icon: "star",
+      label: t(allFav ? "sidebar.unfavorite" : "sidebar.favorite"),
+      run: () => void setFavorite(list, !allFav),
+    };
+    const colorItem: MenuItem = { icon: "check", label: t("profile.color"), children: colorItems(list) };
     const groupItems: MenuItem[] = [
-      { icon: "arrow-right", label: t("sidebar.moveToGroup"), run: () => { moveTarget = ""; moving = list; } },
+      {
+        icon: "arrow-right",
+        label: list.length > 1 ? t("sidebar.moveToGroupCount", { count: list.length }) : t("sidebar.moveToGroup"),
+        sep: true,
+        run: () => {
+          moveTarget = "";
+          moving = list;
+        },
+      },
       ...(list.some((q) => q.group?.trim())
         ? [{ icon: "x", label: t("sidebar.removeFromGroup"), run: () => void setGroup(list, "") } satisfies MenuItem]
         : []),
     ];
     if (list.length > 1) {
+      const ssh = list.filter(isSshProfile);
       menu = {
         x,
         y,
         trigger,
         items: [
+          {
+            icon: "plug",
+            label: t("sidebar.openAll"),
+            children: [
+              { icon: "plus", label: t("sidebar.openEachTab"), run: () => openEach(list) },
+              { icon: "layout-grid", label: t("sidebar.openTiled"), disabled: ssh.length < 2, run: () => openTiled(list) },
+            ],
+          },
+          colorItem,
+          favItem,
+          { icon: "pencil", label: t("sidebar.bulkEdit"), run: () => startBulk(list) },
+          { icon: "copy", label: t("sidebar.copySshConfig"), disabled: !ssh.length, run: () => void copy(sshConfig(list)) },
           ...groupItems,
-          { icon: "trash", label: t("sidebar.deleteCount", { count: list.length }), danger: true, sep: true, run: () => (deleting = list) },
+          { icon: "trash", label: t("sidebar.deleteCount", { count: list.length }), danger: true, sep: true, run: () => askDelete(list) },
         ],
       };
       return;
@@ -440,33 +701,83 @@
       : isFtpProfile(p)
         ? [{ icon: "sftp", label: (p.protocol ?? "ftp").toUpperCase(), run: () => openProfile(p, "ssh") }]
         : [{ icon: "terminal", label: "Telnet", run: () => openProfile(p, "ssh") }];
+    const live = profileTabs(p.id);
+    const liveItems: MenuItem[] = live.length
+      ? [
+          { icon: "arrow-right", label: t("sidebar.goToSession"), run: () => (app.activeId = live[0].id) },
+          { icon: "unplug", label: t("sidebar.disconnect"), run: () => void disconnect(p.id) },
+        ]
+      : [];
+    const sshItems: MenuItem[] = isSshProfile(p)
+      ? [{ icon: "copy", label: t("sidebar.copySshCommand"), run: () => void copy(sshCommand(p)) }]
+      : [];
     menu = {
       x,
       y,
       trigger,
       items: [
         ...connectItems,
-        { icon: "pencil", label: t("sidebar.edit"), run: () => { app.editor = { profile: p }; } },
+        ...liveItems,
+        { icon: "pencil", label: t("sidebar.edit"), sep: true, run: () => (app.editor = { profile: p }) },
         { icon: "copy", label: t("sidebar.duplicate"), run: () => duplicate(p) },
-        {
-          icon: "star",
-          label: t(p.favorite ? "sidebar.unfavorite" : "sidebar.favorite"),
-          run: () => void toggleFavorite(p),
-        },
+        favItem,
+        colorItem,
+        ...sshItems,
+        { icon: "copy", label: t("sidebar.copyHost"), run: () => void copy(p.host) },
         ...groupItems,
-        { icon: "trash", label: t("common.delete"), danger: true, sep: true, run: () => (deleting = [p]) },
+        { icon: "trash", label: t("common.delete"), danger: true, sep: true, run: () => askDelete([p]) },
       ],
     };
   }
 
+  /** Profiles under a header: the favorites, the ungrouped ones or a group with its subgroups */
+  const membersOf = (group: string): Profile[] =>
+    (group === FAVORITES
+      ? app.profiles.filter((p) => p.favorite)
+      : group === UNGROUPED
+        ? app.profiles.filter((p) => !groupPath(p))
+        : inGroup(group)
+    ).filter((p) => !hiddenIds.includes(p.id));
+
   function openGroupMenu(group: string, x: number, y: number, trigger: HTMLElement | null = null): void {
+    const editable = group !== FAVORITES && group !== UNGROUPED;
+    const members = membersOf(group);
+    const anyOpen = groups.some((s) => !collapsed[s.path]);
+    const groupOnly: MenuItem[] = editable
+      ? [
+          { icon: "check", label: t("sidebar.colorAll"), children: colorItems(members) },
+          { icon: "plus", label: t("sidebar.newSessionInGroup"), run: () => (app.editor = { profile: null, draft: { group } }) },
+        ]
+      : [];
+    const manage: MenuItem[] = editable
+      ? [
+          { icon: "pencil", label: t("sidebar.renameGroup"), sep: true, run: () => (renaming = { from: group, to: group }) },
+          { icon: "trash", label: t("sidebar.removeGroup"), danger: true, run: () => (removingGroup = group) },
+        ]
+      : [];
     menu = {
       x,
       y,
       trigger,
       items: [
-        { icon: "pencil", label: t("sidebar.renameGroup"), run: () => (renaming = { from: group, to: group }) },
-        { icon: "trash", label: t("sidebar.removeGroup"), danger: true, sep: true, run: () => (removingGroup = group) },
+        { icon: "plug", label: t("sidebar.connectAll"), disabled: !members.length, run: () => openEach(members) },
+        {
+          icon: "check",
+          label: t("sidebar.selectAll"),
+          run: () => (selectedIds = members.filter((p) => visibleIds.has(p.id)).map((p) => p.id)),
+        },
+        ...groupOnly,
+        { icon: "folder-plus", label: t("sidebar.newGroup"), run: () => (renaming = { from: null, to: editable ? `${group}/` : "" }) },
+        {
+          icon: anyOpen ? "chevron-right" : "chevron-down",
+          label: t(anyOpen ? "sidebar.collapseAll" : "sidebar.expandAll"),
+          sep: true,
+          run: () => {
+            collapsed = anyOpen ? Object.fromEntries(groups.map((s) => [s.path, true])) : {};
+            writeStore(COLLAPSED_KEY, JSON.stringify(collapsed));
+          },
+        },
+        ...manage,
       ],
     };
   }
@@ -483,14 +794,66 @@
     if (hasSecret || hasTotp || hasProxySecret) toast(t("sidebar.duplicateNoSecret"), "info");
   }
 
-  async function remove(): Promise<void> {
-    if (!deleting) return;
-    const list = deleting;
-    deleting = null;
+  // ---- Delete with Undo: rows hide at once, the real delete runs when the Undo toast expires ----
+  const UNDO_MS = 6000;
+  let hiddenIds = $state<string[]>([]);
+  interface PendingDelete {
+    list: Profile[];
+    timer: ReturnType<typeof setTimeout>;
+    undo: () => void;
+  }
+  let pendingDelete: PendingDelete | null = null;
+
+  /** Other sessions using a deleted one as their jump host would block the delete: asked first, listing them */
+  function askDelete(list: Profile[]): void {
+    const ids = new Set(list.map((p) => p.id));
+    const dependents = app.profiles.filter(
+      (p) => !ids.has(p.id) && !hiddenIds.includes(p.id) && !!p.jumpProfileId && ids.has(p.jumpProfileId),
+    );
+    if (dependents.length) deleting = { list, dependents };
+    else deleteProfiles(list);
+  }
+
+  function deleteProfiles(list: Profile[]): void {
+    // shortcut: one pending delete at a time; a new delete commits the previous one at once
+    void flushDelete();
+    const ids = list.map((p) => p.id);
+    hiddenIds = [...hiddenIds, ...ids];
+    selectedIds = selectedIds.filter((id) => !ids.includes(id));
+    const entry: PendingDelete = {
+      list,
+      timer: setTimeout(() => void commitDelete(entry), UNDO_MS),
+      undo: () => {
+        if (pendingDelete !== entry) return;
+        clearTimeout(entry.timer);
+        pendingDelete = null;
+        hiddenIds = hiddenIds.filter((id) => !ids.includes(id));
+      },
+    };
+    pendingDelete = entry;
+    toast(
+      list.length > 1 ? t("sidebar.deletedMany", { count: list.length }) : t("sidebar.deleted", { name: list[0].name }),
+      "info",
+      UNDO_MS,
+      { label: t("sidebar.undo"), run: entry.undo },
+    );
+  }
+
+  function flushDelete(): Promise<void> {
+    const entry = pendingDelete;
+    if (!entry) return Promise.resolve();
+    clearTimeout(entry.timer);
+    return commitDelete(entry);
+  }
+
+  async function commitDelete(entry: PendingDelete): Promise<void> {
+    if (pendingDelete === entry) pendingDelete = null;
+    // Undo no longer works: its toast goes
+    for (const x of toasts.filter((x) => x.action?.run === entry.undo)) dismiss(x.id);
     // The backend deletes the password/TOTP with the profile; not deleted separately (so a rejected jump host keeps its password).
     // In bulk delete, a jump host is deleted after the profiles that use it.
     const order: Profile[] = [];
-    let rest = list;
+    let rest = entry.list;
     while (rest.length) {
       const free = rest.filter((p) => !rest.some((o) => o.jumpProfileId === p.id));
       // The backend prevents cycles; if one happens anyway, the rest are tried in turn
@@ -503,16 +866,29 @@
         await api.profileDelete(p.id);
         forgetRecent(p.id);
       }
-      toast(
-        list.length > 1 ? t("sidebar.deletedMany", { count: list.length }) : t("sidebar.deleted", { name: list[0].name }),
-        "success",
-      );
-      await loadProfiles();
     } catch (e) {
+      // The rows come back; the reload drops the ones already deleted
       toast(errorText(e), "error");
-      // If a bulk delete stopped halfway, drop the deleted ones from the list
-      if (list.length > 1) await loadProfiles();
     }
+    await loadProfiles();
+    const ids = entry.list.map((p) => p.id);
+    hiddenIds = hiddenIds.filter((id) => !ids.includes(id));
+  }
+
+  // Unmounting or quitting must not drop a delete the user already made
+  $effect(() => {
+    beforeQuit.add(flushDelete);
+    return () => {
+      beforeQuit.delete(flushDelete);
+      void flushDelete();
+    };
+  });
+
+  function confirmDelete(): void {
+    if (!deleting) return;
+    const { list, dependents } = deleting;
+    deleting = null;
+    deleteProfiles([...list, ...dependents]);
   }
 
 </script>
@@ -583,7 +959,7 @@
   </div>
 
   <div aria-live="polite">
-    {#if selectedProfiles.length > 1}
+    {#if selectedProfiles.length}
       <div class="flex h-8 items-center gap-1 border-b border-line pe-1.5 ps-3 text-xs text-subtle">
         <span class="flex-1 truncate">{t("sidebar.selectedCount", { count: selectedProfiles.length })}</span>
         <button
@@ -599,11 +975,23 @@
     {/if}
   </div>
 
-  <nav class="min-h-0 flex-1 overflow-y-auto p-1.5 text-sm {drag ? 'cursor-grabbing select-none' : ''}" aria-label={t("sidebar.sessionList")}>
+  <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+  <nav
+    class="min-h-0 flex-1 overflow-y-auto p-1.5 text-sm {drag ? 'cursor-grabbing select-none' : ''}"
+    aria-label={t("sidebar.sessionList")}
+    onkeydown={(e) => {
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.code === "KeyA") {
+        e.preventDefault();
+        selectedIds = [...new Set(rowsOf(e.currentTarget).map((r) => r.dataset.id ?? ""))];
+      } else if (e.key === "Escape" && selectedIds.length) {
+        e.preventDefault();
+        selectedIds = [];
+      }
+    }}
+  >
     {#each groups as { path: group, depth, list, total } (group)}
       {@const showHeader = groups.length > 1 || group !== UNGROUPED}
       {@const isExpanded = searching || !collapsed[group]}
-      {@const editable = group !== FAVORITES && group !== UNGROUPED}
       <!-- Subgroups of a collapsed parent group are hidden -->
       {#if searching || !ancestors(group).some((a) => collapsed[a])}
       {#if showHeader}
@@ -616,17 +1004,28 @@
           title={depth ? group : undefined}
           aria-expanded={isExpanded}
           data-drop-group={group === FAVORITES ? undefined : group}
+          data-drop-favorites={group === FAVORITES || undefined}
+          data-header={group}
           onclick={() => toggleGroup(group)}
           oncontextmenu={(e) => {
-            if (!editable) return;
             e.preventDefault();
             openGroupMenu(group, e.clientX, e.clientY);
           }}
           onkeydown={(e) => {
-            if (editable && (e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey))) {
+            const back = isRtl() ? "ArrowRight" : "ArrowLeft";
+            const forward = isRtl() ? "ArrowLeft" : "ArrowRight";
+            if (e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey)) {
               e.preventDefault();
               const r = e.currentTarget.getBoundingClientRect();
               openGroupMenu(group, isRtl() ? r.right - 24 : r.left + 24, r.bottom, e.currentTarget);
+            } else if ((e.key === back && isExpanded) || (e.key === forward && !isExpanded)) {
+              e.preventDefault();
+              if (!searching) toggleGroup(group);
+            } else if (e.key === "ArrowDown") {
+              // Into the group's rows (or the next header's)
+              e.preventDefault();
+              const from = e.currentTarget;
+              rowsOf(from).find((r) => from.compareDocumentPosition(r) & Node.DOCUMENT_POSITION_FOLLOWING)?.focus();
             }
           }}
         >
@@ -657,7 +1056,10 @@
                 type="button"
                 class="flex min-w-0 flex-1 items-center gap-2 rounded-md py-1.5 pe-2 focus-visible:-outline-offset-2 {showHeader ? 'ps-6' : 'ps-2'}"
                 style={depth ? `padding-inline-start: ${1.5 + depth * 0.75}rem` : undefined}
-                title={t("sidebar.rowHelp", { name: p.name })}
+                title={t(isFtp ? "sidebar.rowHelpFtp" : isSsh ? "sidebar.rowHelp" : "sidebar.rowHelpTelnet", {
+                  name: p.name,
+                  proto: (p.protocol ?? "ftp").toUpperCase(),
+                })}
                 data-row
                 data-id={p.id}
                 onclick={(e) => {
@@ -682,12 +1084,26 @@
                     if (e.shiftKey && (!anchor || !rows.includes(anchor))) anchor = e.currentTarget;
                     if (e.shiftKey) selectRow(e, next);
                     next.focus();
-                  } else if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.code === "KeyA") {
+                  } else if (e.key === "Home" || e.key === "End") {
                     e.preventDefault();
-                    selectedIds = [...new Set(rowsOf(e.currentTarget).map((r) => r.dataset.id ?? ""))];
-                  } else if (e.key === "Escape" && selectedIds.length > 1) {
+                    const rows = rowsOf(e.currentTarget);
+                    rows[e.key === "Home" ? 0 : rows.length - 1]?.focus();
+                  } else if (e.key === "Delete") {
                     e.preventDefault();
-                    selectedIds = [];
+                    askDelete(targetsOf(p));
+                  } else if (e.key === "F2") {
+                    e.preventDefault();
+                    app.editor = { profile: p };
+                  } else if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.code === "KeyD") {
+                    e.preventDefault();
+                    duplicate(p);
+                  } else if (e.key === (isRtl() ? "ArrowRight" : "ArrowLeft") && showHeader) {
+                    // Back to the group header, collapsing the group
+                    e.preventDefault();
+                    const headers = e.currentTarget.closest("nav")?.querySelectorAll<HTMLElement>("[data-header]") ?? [];
+                    const h = [...headers].find((x) => x.dataset.header === group);
+                    if (!searching && !collapsed[group]) toggleGroup(group);
+                    h?.focus();
                   } else if (e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey)) {
                     e.preventDefault();
                     const r = e.currentTarget.getBoundingClientRect();
@@ -762,6 +1178,8 @@
                   aria-haspopup="menu"
                   title={t("sidebar.more")}
                   onclick={(e) => {
+                    // Same as right-click: a row outside the selection becomes the selection
+                    if (!selected) selectedIds = [p.id];
                     const r = e.currentTarget.getBoundingClientRect();
                     openMenu(p, isRtl() ? r.right : r.left, r.bottom + 4, e.currentTarget);
                   }}
@@ -778,6 +1196,11 @@
       <p class="empty">
         {t(search ? "sidebar.noMatch" : "sidebar.empty")}
       </p>
+      {#if !search && !app.profiles.length}
+        <button type="button" class="btn btn-sm mx-auto flex" onclick={() => (importOpen = true)}>
+          <Icon name="import" size={14} />{t("sidebar.importSshConfig")}
+        </button>
+      {/if}
     {/each}
   </nav>
 
@@ -880,6 +1303,7 @@
   onpointerup={onWindowPointerUp}
   onpointercancel={endDrag}
   onkeydown={onWindowKeydown}
+  onbeforeunload={() => void flushDelete()}
 />
 
 {#if drag}
@@ -968,21 +1392,23 @@
   {/snippet}
 </Modal>
 
-<Modal
-  open={!!deleting}
-  title={t((deleting?.length ?? 0) > 1 ? "sidebar.deleteManyTitle" : "sidebar.deleteTitle")}
-  onclose={() => (deleting = null)}
->
-  <p class="text-fg-2">
-    {#each (deleting?.length ?? 0) > 1
-      ? rich("sidebar.deleteManyConfirm", { count: deleting?.length ?? 0 })
-      : rich("sidebar.deleteConfirm", { name: deleting?.[0]?.name ?? "" }) as s, i (i)}{#if s.tag}<strong class="text-fg-strong">{s.text}</strong>{:else}{s.text}{/if}{/each}
-  </p>
+<Modal open={!!deleting} title={t((deleting?.list.length ?? 0) > 1 ? "sidebar.deleteManyTitle" : "sidebar.deleteTitle")} onclose={() => (deleting = null)}>
+  {#if deleting}
+    <div class="flex gap-2 rounded-lg border border-warn-line bg-warn-soft p-3 text-xs text-warn-fg" role="alert">
+      <Icon name="alert" size={14} class="mt-0.5 shrink-0 text-warn-strong" />
+      <div>
+        <p>{t("sidebar.jumpDependents")}</p>
+        <ul class="mt-1 list-disc ps-4">
+          {#each deleting.dependents as d (d.id)}<li><strong class="text-fg-strong">{d.name}</strong></li>{/each}
+        </ul>
+      </div>
+    </div>
+  {/if}
   {#snippet footer()}
-    <button type="button" class="btn" onclick={() => (deleting = null)}>{t("common.dismiss")}</button>
-    <button type="button" class="btn btn-danger" onclick={remove}>
+    <button type="button" class="btn" onclick={() => (deleting = null)}>{t("common.cancel")}</button>
+    <button type="button" class="btn btn-danger" onclick={confirmDelete}>
       <Icon name="trash" size={14} />
-      {t("common.delete")}
+      {t("sidebar.deleteCount", { count: (deleting?.list.length ?? 0) + (deleting?.dependents.length ?? 0) })}
     </button>
   {/snippet}
 </Modal>
@@ -999,7 +1425,11 @@
   {/snippet}
 </Modal>
 
-<Modal open={!!renaming} title={t("sidebar.renameGroup")} onclose={() => (renaming = null)}>
+<Modal
+  open={!!renaming}
+  title={t(renaming?.from === null ? "sidebar.newGroupTitle" : "sidebar.renameGroup")}
+  onclose={() => (renaming = null)}
+>
   {#if renaming}
     <form id="rename-group-form" onsubmit={submitRename}>
       <label class="label" for="rename-group">{t("sidebar.groupName")}</label>
@@ -1008,6 +1438,7 @@
         id="rename-group"
         class="field"
         bind:value={renaming.to}
+        oninput={() => renaming && (renaming.merge = false)}
         maxlength="100"
         autofocus
         spellcheck="false"
@@ -1016,12 +1447,18 @@
         aria-describedby={renaming.to.trim() ? undefined : "rename-group-err"}
       />
       {#if !renaming.to.trim()}<p id="rename-group-err" class="field-error">{t("sidebar.groupNameRequired")}</p>{/if}
+      {#if renaming.from === null}<p class="help">{t("sidebar.newGroupHelp")}</p>{/if}
+      {#if renaming.merge}
+        <p class="mt-2 rounded-lg border border-warn-line bg-warn-soft p-2 text-xs text-warn-fg" role="alert">
+          {t("sidebar.mergeConfirm", { name: cleanPath(renaming.to) })}
+        </p>
+      {/if}
     </form>
   {/if}
   {#snippet footer()}
     <button type="button" class="btn" onclick={() => (renaming = null)}>{t("common.cancel")}</button>
     <button type="submit" form="rename-group-form" class="btn btn-primary" disabled={!renaming?.to.trim()}>
-      {t("common.save")}
+      {t(renaming?.merge ? "sidebar.merge" : renaming?.from === null ? "sidebar.next" : "common.save")}
     </button>
   {/snippet}
 </Modal>
@@ -1031,7 +1468,62 @@
     {#each rich("sidebar.removeGroupConfirm", { name: removingGroup ?? "" }) as s, i (i)}{#if s.tag}<strong class="text-fg-strong">{s.text}</strong>{:else}{s.text}{/if}{/each}
   </p>
   {#snippet footer()}
-    <button type="button" class="btn" onclick={() => (removingGroup = null)}>{t("common.dismiss")}</button>
+    <button type="button" class="btn" onclick={() => (removingGroup = null)}>{t("common.cancel")}</button>
     <button type="button" class="btn btn-danger" onclick={removeGroup}>{t("sidebar.removeGroup")}</button>
+  {/snippet}
+</Modal>
+
+<Modal open={!!bulk} title={t("sidebar.bulkEditTitle", { count: bulk?.list.length ?? 0 })} onclose={() => (bulk = null)}>
+  {#if bulk}
+    <form id="bulk-form" class="space-y-3" onsubmit={submitBulk} novalidate>
+      <p class="help mt-0">{t("sidebar.bulkEditHelp")}</p>
+      <div>
+        <label class="check"><input type="checkbox" bind:checked={bulk.on.username} />{t("profile.username")}</label>
+        <input class="field" aria-label={t("profile.username")} disabled={!bulk.on.username} bind:value={bulk.username} spellcheck="false" autocomplete="off" />
+      </div>
+      <div>
+        <label class="check"><input type="checkbox" bind:checked={bulk.on.keyPath} />{t("profile.keyFile")}</label>
+        <input class="field font-mono text-xs" dir="ltr" aria-label={t("profile.keyFile")} disabled={!bulk.on.keyPath} bind:value={bulk.keyPath} spellcheck="false" autocomplete="off" />
+      </div>
+      <div>
+        <label class="check"><input type="checkbox" bind:checked={bulk.on.jump} />{t("profile.jump")}</label>
+        <select class="field" aria-label={t("profile.jump")} disabled={!bulk.on.jump} bind:value={bulk.jump}>
+          <option value="">{t("profile.jumpNone")}</option>
+          {#each jumpChoices as j (j.id)}<option value={j.id}>{j.name}</option>{/each}
+        </select>
+      </div>
+      <div>
+        <label class="check"><input type="checkbox" bind:checked={bulk.on.keepalive} />{t("profile.keepaliveSecs")}</label>
+        <input class="field" inputmode="numeric" aria-label={t("profile.keepaliveSecs")} disabled={!bulk.on.keepalive} bind:value={bulk.keepalive} placeholder="30" />
+      </div>
+      <div class="grid grid-cols-2 gap-3">
+        <div>
+          <label class="check"><input type="checkbox" bind:checked={bulk.on.agent} />{t("profile.forwardAgent")}</label>
+          <select class="field" aria-label={t("profile.forwardAgent")} disabled={!bulk.on.agent} bind:value={bulk.agent}>
+            <option value={true}>{t("sidebar.bulkOn")}</option>
+            <option value={false}>{t("sidebar.bulkOff")}</option>
+          </select>
+        </div>
+        <div>
+          <label class="check"><input type="checkbox" bind:checked={bulk.on.autoLog} />{t("profile.autoLog")}</label>
+          <select class="field" aria-label={t("profile.autoLog")} disabled={!bulk.on.autoLog} bind:value={bulk.autoLog}>
+            <option value={true}>{t("sidebar.bulkOn")}</option>
+            <option value={false}>{t("sidebar.bulkOff")}</option>
+          </select>
+        </div>
+      </div>
+      <p class="field-error min-h-4" role="alert">{bulkError ?? ""}</p>
+    </form>
+  {/if}
+  {#snippet footer()}
+    <button type="button" class="btn" onclick={() => (bulk = null)}>{t("common.cancel")}</button>
+    <button
+      type="submit"
+      form="bulk-form"
+      class="btn btn-primary"
+      disabled={!!bulkError || !bulk || !Object.values(bulk.on).some(Boolean)}
+    >
+      {t("common.save")}
+    </button>
   {/snippet}
 </Modal>

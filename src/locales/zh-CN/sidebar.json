@@ -27,7 +27,6 @@
   "sidebar.localTerminalShortcut": "本地终端 ({keys})",
   "sidebar.noShells": "未找到 Shell",
   "sidebar.deleteTitle": "删除会话",
-  "sidebar.deleteConfirm": "将删除会话 <b>{name}</b> 及其保存在保管库中的密码。此操作无法撤销。",
   "sidebar.statusConnected": "已连接",
   "sidebar.statusConnecting": "正在连接",
   "sidebar.jumpBadge": "跳板",
@@ -60,9 +59,6 @@
   "sidebar.removeFromGroup": "移出分组",
   "sidebar.deleteCount": "删除 ({count})",
   "sidebar.deleteManyTitle": "删除会话",
-  "sidebar.deleteManyConfirm": {
-    "other": "将删除 {count} 个会话及其保存在保管库中的密码。此操作无法撤销。"
-  },
   "sidebar.deletedMany": {
     "other": "已删除 {count} 个会话"
   },
@@ -88,5 +84,43 @@
   "sidebar.duplicateNoSecret": "已保存的密码和 TOTP 不会被复制；如有需要请为副本重新输入。",
   "sidebar.sort": "会话排序",
   "sidebar.sortName": "按名称",
-  "sidebar.sortRecent": "最近使用"
+  "sidebar.sortRecent": "最近使用",
+  "sidebar.filterMenu": "筛选…",
+  "sidebar.updated": {
+    "other": "已更新 {count} 个会话"
+  },
+  "sidebar.updatedPartial": "已更新 {done}/{count} 个会话：{error}",
+  "sidebar.copied": "已复制到剪贴板",
+  "sidebar.openAll": "全部打开",
+  "sidebar.openEachTab": "各自在新标签页中",
+  "sidebar.openTiled": "在一个标签页中平铺（广播输入）",
+  "sidebar.bulkEdit": "编辑字段…",
+  "sidebar.bulkEditTitle": {
+    "other": "编辑 {count} 个会话"
+  },
+  "sidebar.bulkEditHelp": "只更改勾选的字段。密钥、跳板机、keepalive 和代理转发仅适用于 SSH 会话；自动记录会跳过 FTP。",
+  "sidebar.bulkOn": "开启",
+  "sidebar.bulkOff": "关闭",
+  "sidebar.copySshConfig": "复制为 ~/.ssh/config",
+  "sidebar.moveToGroupCount": "移动到分组（{count}）…",
+  "sidebar.goToSession": "转到会话",
+  "sidebar.disconnect": "断开连接",
+  "sidebar.copySshCommand": "复制 ssh 命令",
+  "sidebar.copyHost": "复制主机",
+  "sidebar.connectAll": "全部连接",
+  "sidebar.selectAll": "全选",
+  "sidebar.colorAll": "为全部设置颜色",
+  "sidebar.newSessionInGroup": "在此分组中新建会话",
+  "sidebar.newGroup": "新建分组…",
+  "sidebar.newGroupTitle": "新建分组",
+  "sidebar.newGroupHelp": "分组中有会话时才会显示：接下来会打开已填好此分组的新建会话编辑器。",
+  "sidebar.next": "下一步",
+  "sidebar.collapseAll": "全部折叠",
+  "sidebar.expandAll": "全部展开",
+  "sidebar.undo": "撤销",
+  "sidebar.jumpDependents": "以下会话将被删除的会话用作跳板机，会一并删除：",
+  "sidebar.mergeConfirm": "已存在名为“{name}”的分组。再次保存即可合并两个分组。",
+  "sidebar.merge": "合并",
+  "sidebar.rowHelpFtp": "{name} — 双击或按 Enter：{proto} 文件浏览器",
+  "sidebar.rowHelpTelnet": "{name} — 双击或按 Enter：Telnet 终端"
 }

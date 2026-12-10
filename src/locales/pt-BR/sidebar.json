@@ -27,7 +27,6 @@
   "sidebar.localTerminalShortcut": "Terminal local ({keys})",
   "sidebar.noShells": "Nenhum shell encontrado",
   "sidebar.deleteTitle": "Excluir sessão",
-  "sidebar.deleteConfirm": "A sessão <b>{name}</b> e a senha salva dela no cofre serão excluídas. Esta ação não pode ser desfeita.",
   "sidebar.statusConnected": "Conectado",
   "sidebar.statusConnecting": "Conectando",
   "sidebar.jumpBadge": "Salto",
@@ -62,11 +61,6 @@
   "sidebar.removeFromGroup": "Remover do grupo",
   "sidebar.deleteCount": "Excluir ({count})",
   "sidebar.deleteManyTitle": "Excluir sessões",
-  "sidebar.deleteManyConfirm": {
-    "one": "{count} sessão e a senha salva dela no cofre serão excluídas. Esta ação não pode ser desfeita.",
-    "many": "{count} sessões e as senhas salvas delas no cofre serão excluídas. Esta ação não pode ser desfeita.",
-    "other": "{count} sessões e as senhas salvas delas no cofre serão excluídas. Esta ação não pode ser desfeita."
-  },
   "sidebar.deletedMany": {
     "one": "{count} sessão excluída",
     "many": "{count} sessões excluídas",
@@ -100,5 +94,47 @@
   "sidebar.duplicateNoSecret": "Senhas e TOTP salvos não são copiados; informe-os na cópia se necessário.",
   "sidebar.sort": "Ordem das sessões",
   "sidebar.sortName": "Por nome",
-  "sidebar.sortRecent": "Usadas recentemente"
+  "sidebar.sortRecent": "Usadas recentemente",
+  "sidebar.filterMenu": "Filtrar…",
+  "sidebar.updated": {
+    "one": "{count} sessão atualizada",
+    "many": "{count} sessões atualizadas",
+    "other": "{count} sessões atualizadas"
+  },
+  "sidebar.updatedPartial": "{done} de {count} sessões atualizadas: {error}",
+  "sidebar.copied": "Copiado para a área de transferência",
+  "sidebar.openAll": "Abrir todas",
+  "sidebar.openEachTab": "Cada uma em uma nova aba",
+  "sidebar.openTiled": "Lado a lado em uma aba (entrada para todos)",
+  "sidebar.bulkEdit": "Editar campos…",
+  "sidebar.bulkEditTitle": {
+    "one": "Editar {count} sessão",
+    "many": "Editar {count} sessões",
+    "other": "Editar {count} sessões"
+  },
+  "sidebar.bulkEditHelp": "Só os campos marcados mudam. Chave, host de salto, keepalive e encaminhamento do agente valem só para sessões SSH; o registro automático ignora FTP.",
+  "sidebar.bulkOn": "Ativado",
+  "sidebar.bulkOff": "Desativado",
+  "sidebar.copySshConfig": "Copiar como ~/.ssh/config",
+  "sidebar.moveToGroupCount": "Mover para grupo ({count})…",
+  "sidebar.goToSession": "Ir para a sessão",
+  "sidebar.disconnect": "Desconectar",
+  "sidebar.copySshCommand": "Copiar comando ssh",
+  "sidebar.copyHost": "Copiar host",
+  "sidebar.connectAll": "Conectar todas",
+  "sidebar.selectAll": "Selecionar todas",
+  "sidebar.colorAll": "Cor para todas",
+  "sidebar.newSessionInGroup": "Nova sessão neste grupo",
+  "sidebar.newGroup": "Novo grupo…",
+  "sidebar.newGroupTitle": "Novo grupo",
+  "sidebar.newGroupHelp": "Um grupo aparece quando contém uma sessão: em seguida abre o editor de nova sessão com este grupo.",
+  "sidebar.next": "Avançar",
+  "sidebar.collapseAll": "Recolher tudo",
+  "sidebar.expandAll": "Expandir tudo",
+  "sidebar.undo": "Desfazer",
+  "sidebar.jumpDependents": "Estas sessões usam uma sessão excluída como host de salto e serão excluídas com ela:",
+  "sidebar.mergeConfirm": "Já existe um grupo chamado \"{name}\". Salve novamente para mesclar os dois grupos.",
+  "sidebar.merge": "Mesclar",
+  "sidebar.rowHelpFtp": "{name} — clique duplo ou Enter: navegador de arquivos {proto}",
+  "sidebar.rowHelpTelnet": "{name} — clique duplo ou Enter: terminal Telnet"
 }

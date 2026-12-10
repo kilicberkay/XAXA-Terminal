@@ -27,7 +27,6 @@
   "sidebar.localTerminalShortcut": "Lokales Terminal ({keys})",
   "sidebar.noShells": "Keine Shells gefunden",
   "sidebar.deleteTitle": "Sitzung löschen",
-  "sidebar.deleteConfirm": "Die Sitzung <b>{name}</b> und ihr im Tresor gespeichertes Passwort werden gelöscht. Dies kann nicht rückgängig gemacht werden.",
   "sidebar.statusConnected": "Verbunden",
   "sidebar.statusConnecting": "Verbindet…",
   "sidebar.jumpBadge": "Jump",
@@ -61,10 +60,6 @@
   "sidebar.removeFromGroup": "Aus Gruppe entfernen",
   "sidebar.deleteCount": "Löschen ({count})",
   "sidebar.deleteManyTitle": "Sitzungen löschen",
-  "sidebar.deleteManyConfirm": {
-    "one": "{count} Sitzung und ihr im Tresor gespeichertes Passwort werden gelöscht. Dies kann nicht rückgängig gemacht werden.",
-    "other": "{count} Sitzungen und ihre im Tresor gespeicherten Passwörter werden gelöscht. Dies kann nicht rückgängig gemacht werden."
-  },
   "sidebar.deletedMany": {
     "one": "{count} Sitzung gelöscht",
     "other": "{count} Sitzungen gelöscht"
@@ -94,5 +89,45 @@
   "sidebar.duplicateNoSecret": "Gespeicherte Passwörter und TOTP werden nicht kopiert; bei Bedarf für die Kopie eingeben.",
   "sidebar.sort": "Sitzungsreihenfolge",
   "sidebar.sortName": "Nach Name",
-  "sidebar.sortRecent": "Zuletzt verwendet"
+  "sidebar.sortRecent": "Zuletzt verwendet",
+  "sidebar.filterMenu": "Filtern…",
+  "sidebar.updated": {
+    "one": "{count} Sitzung aktualisiert",
+    "other": "{count} Sitzungen aktualisiert"
+  },
+  "sidebar.updatedPartial": "{done} von {count} Sitzungen aktualisiert: {error}",
+  "sidebar.copied": "In die Zwischenablage kopiert",
+  "sidebar.openAll": "Alle öffnen",
+  "sidebar.openEachTab": "Jede in einem neuen Tab",
+  "sidebar.openTiled": "Gekachelt in einem Tab (Eingabe an alle)",
+  "sidebar.bulkEdit": "Felder bearbeiten…",
+  "sidebar.bulkEditTitle": {
+    "one": "{count} Sitzung bearbeiten",
+    "other": "{count} Sitzungen bearbeiten"
+  },
+  "sidebar.bulkEditHelp": "Nur angehakte Felder werden geändert. Schlüssel, Jump-Host, Keepalive und Agent-Weiterleitung gelten nur für SSH-Sitzungen; automatische Protokollierung überspringt FTP.",
+  "sidebar.bulkOn": "Ein",
+  "sidebar.bulkOff": "Aus",
+  "sidebar.copySshConfig": "Als ~/.ssh/config kopieren",
+  "sidebar.moveToGroupCount": "In Gruppe verschieben ({count})…",
+  "sidebar.goToSession": "Zur Sitzung wechseln",
+  "sidebar.disconnect": "Trennen",
+  "sidebar.copySshCommand": "ssh-Befehl kopieren",
+  "sidebar.copyHost": "Host kopieren",
+  "sidebar.connectAll": "Alle verbinden",
+  "sidebar.selectAll": "Alle auswählen",
+  "sidebar.colorAll": "Farbe für alle festlegen",
+  "sidebar.newSessionInGroup": "Neue Sitzung in dieser Gruppe",
+  "sidebar.newGroup": "Neue Gruppe…",
+  "sidebar.newGroupTitle": "Neue Gruppe",
+  "sidebar.newGroupHelp": "Eine Gruppe erscheint, sobald eine Sitzung darin ist: Als Nächstes öffnet sich der Editor für eine neue Sitzung mit dieser Gruppe.",
+  "sidebar.next": "Weiter",
+  "sidebar.collapseAll": "Alle einklappen",
+  "sidebar.expandAll": "Alle ausklappen",
+  "sidebar.undo": "Rückgängig",
+  "sidebar.jumpDependents": "Diese Sitzungen nutzen eine gelöschte Sitzung als Jump-Host und werden mit ihr gelöscht:",
+  "sidebar.mergeConfirm": "Eine Gruppe „{name}“ gibt es bereits. Erneut speichern, um beide Gruppen zusammenzuführen.",
+  "sidebar.merge": "Zusammenführen",
+  "sidebar.rowHelpFtp": "{name} — Doppelklick oder Enter: {proto}-Dateibrowser",
+  "sidebar.rowHelpTelnet": "{name} — Doppelklick oder Enter: Telnet-Terminal"
 }

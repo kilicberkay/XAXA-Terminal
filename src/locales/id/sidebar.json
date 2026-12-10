@@ -27,7 +27,6 @@
   "sidebar.localTerminalShortcut": "Terminal lokal ({keys})",
   "sidebar.noShells": "Shell tidak ditemukan",
   "sidebar.deleteTitle": "Hapus sesi",
-  "sidebar.deleteConfirm": "Sesi <b>{name}</b> beserta kata sandi tersimpannya di brankas akan dihapus. Tindakan ini tidak dapat dibatalkan.",
   "sidebar.statusConnected": "Terhubung",
   "sidebar.statusConnecting": "Menghubungkan",
   "sidebar.jumpBadge": "Jump",
@@ -60,9 +59,6 @@
   "sidebar.removeFromGroup": "Keluarkan dari grup",
   "sidebar.deleteCount": "Hapus ({count})",
   "sidebar.deleteManyTitle": "Hapus sesi",
-  "sidebar.deleteManyConfirm": {
-    "other": "{count} sesi beserta kata sandi tersimpannya di brankas akan dihapus. Tindakan ini tidak dapat dibatalkan."
-  },
   "sidebar.deletedMany": {
     "other": "{count} sesi dihapus"
   },
@@ -88,5 +84,43 @@
   "sidebar.duplicateNoSecret": "Kata sandi dan TOTP tersimpan tidak disalin; masukkan untuk salinan bila perlu.",
   "sidebar.sort": "Urutan sesi",
   "sidebar.sortName": "Menurut nama",
-  "sidebar.sortRecent": "Terakhir dipakai"
+  "sidebar.sortRecent": "Terakhir dipakai",
+  "sidebar.filterMenu": "Saring…",
+  "sidebar.updated": {
+    "other": "{count} sesi diperbarui"
+  },
+  "sidebar.updatedPartial": "{done} dari {count} sesi diperbarui: {error}",
+  "sidebar.copied": "Disalin ke papan klip",
+  "sidebar.openAll": "Buka semua",
+  "sidebar.openEachTab": "Masing-masing di tab baru",
+  "sidebar.openTiled": "Berdampingan dalam satu tab (input siaran)",
+  "sidebar.bulkEdit": "Edit kolom…",
+  "sidebar.bulkEditTitle": {
+    "other": "Edit {count} sesi"
+  },
+  "sidebar.bulkEditHelp": "Hanya kolom yang dicentang yang berubah. Kunci, jump host, keepalive, dan penerusan agen hanya berlaku untuk sesi SSH; log otomatis melewati FTP.",
+  "sidebar.bulkOn": "Aktif",
+  "sidebar.bulkOff": "Nonaktif",
+  "sidebar.copySshConfig": "Salin sebagai ~/.ssh/config",
+  "sidebar.moveToGroupCount": "Pindahkan ke grup ({count})…",
+  "sidebar.goToSession": "Buka sesi",
+  "sidebar.disconnect": "Putuskan",
+  "sidebar.copySshCommand": "Salin perintah ssh",
+  "sidebar.copyHost": "Salin host",
+  "sidebar.connectAll": "Hubungkan semua",
+  "sidebar.selectAll": "Pilih semua",
+  "sidebar.colorAll": "Atur warna untuk semua",
+  "sidebar.newSessionInGroup": "Sesi baru di grup ini",
+  "sidebar.newGroup": "Grup baru…",
+  "sidebar.newGroupTitle": "Grup baru",
+  "sidebar.newGroupHelp": "Grup muncul setelah berisi sesi: editor sesi baru akan terbuka dengan grup ini terisi.",
+  "sidebar.next": "Lanjut",
+  "sidebar.collapseAll": "Ciutkan semua",
+  "sidebar.expandAll": "Bentangkan semua",
+  "sidebar.undo": "Urungkan",
+  "sidebar.jumpDependents": "Sesi berikut memakai sesi yang dihapus sebagai jump host dan akan ikut dihapus:",
+  "sidebar.mergeConfirm": "Grup bernama \"{name}\" sudah ada. Simpan lagi untuk menggabungkan kedua grup.",
+  "sidebar.merge": "Gabungkan",
+  "sidebar.rowHelpFtp": "{name} — klik ganda atau Enter: penjelajah file {proto}",
+  "sidebar.rowHelpTelnet": "{name} — klik ganda atau Enter: terminal Telnet"
 }
