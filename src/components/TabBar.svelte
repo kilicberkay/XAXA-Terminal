@@ -180,7 +180,7 @@
       const current = tab.color ?? null;
       items.push({
         label: t("profile.color"),
-        icon: "check",
+        icon: "palette",
         sep: true,
         children: [
           { label: t("tabMenu.colorDefault"), icon: "x", checked: current === null, run: () => setTabColor(tab, null) },

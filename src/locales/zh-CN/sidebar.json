@@ -124,5 +124,6 @@
   "sidebar.rowHelpTelnet": "{name} — 双击或按 Enter：Telnet 终端",
   "sidebar.tagsEdit": "添加或移除标签…",
   "sidebar.tagsAdd": "添加标签",
-  "sidebar.tagsRemove": "移除标签"
+  "sidebar.tagsRemove": "移除标签",
+  "sidebar.actions": "操作…"
 }

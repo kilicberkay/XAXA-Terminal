@@ -124,5 +124,6 @@
   "sidebar.rowHelpTelnet": "{name} — çift tıkla veya Enter: Telnet terminali",
   "sidebar.tagsEdit": "Etiket ekle veya kaldır…",
   "sidebar.tagsAdd": "Etiket ekle",
-  "sidebar.tagsRemove": "Etiket kaldır"
+  "sidebar.tagsRemove": "Etiket kaldır",
+  "sidebar.actions": "İşlemler…"
 }

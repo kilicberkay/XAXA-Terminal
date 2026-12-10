@@ -138,5 +138,6 @@
   "sidebar.rowHelpTelnet": "{name} — double-clic ou Entrée : terminal Telnet",
   "sidebar.tagsEdit": "Ajouter ou retirer des étiquettes…",
   "sidebar.tagsAdd": "Ajouter des étiquettes",
-  "sidebar.tagsRemove": "Retirer des étiquettes"
+  "sidebar.tagsRemove": "Retirer des étiquettes",
+  "sidebar.actions": "Actions…"
 }

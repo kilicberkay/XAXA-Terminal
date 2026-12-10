@@ -124,5 +124,6 @@
   "sidebar.rowHelpTelnet": "{name} — klik ganda atau Enter: terminal Telnet",
   "sidebar.tagsEdit": "Tambah atau hapus tag…",
   "sidebar.tagsAdd": "Tambah tag",
-  "sidebar.tagsRemove": "Hapus tag"
+  "sidebar.tagsRemove": "Hapus tag",
+  "sidebar.actions": "Tindakan…"
 }

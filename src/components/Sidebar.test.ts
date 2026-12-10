@@ -736,6 +736,21 @@ describe("Sidebar — multi-select and grouping", () => {
     expect(selectedNames()).toEqual([]);
   });
 
+  it("rows expose their selection (aria-pressed); Ctrl+Space toggles one; the selection bar's Actions opens the bulk menu", async () => {
+    render(Sidebar);
+    await fireEvent.click(profileButton("db-1"));
+    expect(profileButton("db-1").getAttribute("aria-pressed")).toBe("true");
+    expect(profileButton("nas").getAttribute("aria-pressed")).toBe("false");
+    await fireEvent.keyDown(profileButton("nas"), { key: " ", ctrlKey: true });
+    expect(selectedNames()).toEqual(["db-1", "nas"]);
+    await fireEvent.keyDown(profileButton("nas"), { key: " ", metaKey: true });
+    expect(selectedNames()).toEqual(["db-1"]);
+    await fireEvent.keyDown(profileButton("nas"), { key: " ", ctrlKey: true });
+    await fireEvent.click(screen.getByRole("button", { name: "Actions…" }));
+    const items = within(screen.getByRole("menu")).getAllByRole("menuitem").map((b) => b.textContent?.trim());
+    expect(items).toContain("Delete (2)");
+  });
+
   it("with multi-select the context menu shows bulk actions; Move to group saves the selection in order", async () => {
     render(Sidebar);
     await fireEvent.click(profileButton("db-1"));

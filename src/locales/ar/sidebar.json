@@ -159,5 +159,6 @@
   "sidebar.rowHelpTelnet": "{name} — نقر مزدوج أو Enter: طرفية Telnet",
   "sidebar.tagsEdit": "إضافة وسوم أو إزالتها…",
   "sidebar.tagsAdd": "إضافة وسوم",
-  "sidebar.tagsRemove": "إزالة وسوم"
+  "sidebar.tagsRemove": "إزالة وسوم",
+  "sidebar.actions": "الإجراءات…"
 }

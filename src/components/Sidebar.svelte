@@ -366,7 +366,7 @@
     return [
       { icon: "x", label: t("profile.colorNone"), run: () => void setColor(list, null) },
       ...PROFILE_COLORS.map((c): MenuItem => ({
-        icon: "check",
+        icon: "dot",
         label: t(`profile.color_${c}`),
         swatch: COLOR_CLASS[c],
         run: () => void setColor(list, c),
@@ -718,7 +718,7 @@
       label: t(allFav ? "sidebar.unfavorite" : "sidebar.favorite"),
       run: () => void setFavorite(list, !allFav),
     };
-    const colorItem: MenuItem = { icon: "check", label: t("profile.color"), children: colorItems(list) };
+    const colorItem: MenuItem = { icon: "palette", label: t("profile.color"), children: colorItems(list) };
     const groupItems: MenuItem[] = [
       {
         icon: "arrow-right",
@@ -749,7 +749,7 @@
             ],
           },
           colorItem,
-          { icon: "check", label: t("profile.tags"), children: tagItems(list) },
+          { icon: "tag", label: t("profile.tags"), children: tagItems(list) },
           favItem,
           { icon: "pencil", label: t("sidebar.bulkEdit"), run: () => startBulk(list) },
           { icon: "copy", label: t("sidebar.copySshConfig"), disabled: !ssh.length, run: () => void copy(sshConfig(list)) },
@@ -811,7 +811,7 @@
     const anyOpen = groups.some((s) => !collapsed[s.path]);
     const groupOnly: MenuItem[] = editable
       ? [
-          { icon: "check", label: t("sidebar.colorAll"), children: colorItems(members) },
+          { icon: "palette", label: t("sidebar.colorAll"), children: colorItems(members) },
           { icon: "plus", label: t("sidebar.newSessionInGroup"), run: () => (app.editor = { profile: null, draft: { group } }) },
         ]
       : [];
@@ -828,7 +828,7 @@
       items: [
         { icon: "plug", label: t("sidebar.connectAll"), disabled: !members.length, run: () => openEach(members) },
         {
-          icon: "check",
+          icon: "list-checks",
           label: t("sidebar.selectAll"),
           run: () => (selectedIds = members.filter((p) => visibleIds.has(p.id)).map((p) => p.id)),
         },
@@ -1054,6 +1054,17 @@
         <span class="flex-1 truncate">{t("sidebar.selectedCount", { count: selectedProfiles.length })}</span>
         <button
           type="button"
+          class="btn btn-ghost btn-xs"
+          aria-haspopup="menu"
+          onclick={(e) => {
+            const r = e.currentTarget.getBoundingClientRect();
+            openMenu(selectedProfiles[0], isRtl() ? r.right : r.left, r.bottom + 4, e.currentTarget);
+          }}
+        >
+          {t("sidebar.actions")}
+        </button>
+        <button
+          type="button"
           class="btn-icon size-6"
           aria-label={t("sidebar.clearSelection")}
           title={t("sidebar.clearSelection")}
@@ -1158,6 +1169,7 @@
                   .join("\n\n")}
                 data-row
                 data-id={p.id}
+                aria-pressed={selected}
                 onclick={(e) => {
                   if (!suppressClick) selectRow(e, e.currentTarget);
                 }}
@@ -1171,6 +1183,10 @@
                   if (e.key === "Enter") {
                     e.preventDefault();
                     openProfile(p, "ssh");
+                  } else if (e.key === " " && (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey) {
+                    // Ctrl/Cmd+Space toggles the row in the selection (Space alone would select only it)
+                    e.preventDefault();
+                    selectRow(e, e.currentTarget);
                   } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
                     // Arrow keys move between rows (each row's buttons stay on Tab); Shift extends the selection
                     e.preventDefault();

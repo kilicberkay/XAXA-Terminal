@@ -138,5 +138,6 @@
   "sidebar.rowHelpTelnet": "{name} — clique duplo ou Enter: terminal Telnet",
   "sidebar.tagsEdit": "Adicionar ou remover tags…",
   "sidebar.tagsAdd": "Adicionar tags",
-  "sidebar.tagsRemove": "Remover tags"
+  "sidebar.tagsRemove": "Remover tags",
+  "sidebar.actions": "Ações…"
 }

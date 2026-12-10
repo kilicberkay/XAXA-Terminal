@@ -145,5 +145,6 @@
   "sidebar.rowHelpTelnet": "{name} — двойной щелчок или Enter: терминал Telnet",
   "sidebar.tagsEdit": "Добавить или удалить теги…",
   "sidebar.tagsAdd": "Добавить теги",
-  "sidebar.tagsRemove": "Удалить теги"
+  "sidebar.tagsRemove": "Удалить теги",
+  "sidebar.actions": "Действия…"
 }
