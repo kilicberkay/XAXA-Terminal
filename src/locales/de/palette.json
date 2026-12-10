@@ -15,5 +15,16 @@
   "palette.off": "Aus",
   "palette.clearTerminal": "Terminal leeren",
   "palette.retryFailedTransfers": "Fehlgeschlagene Übertragungen wiederholen",
-  "palette.clearFinishedTransfers": "Abgeschlossene Übertragungen entfernen"
+  "palette.clearFinishedTransfers": "Abgeschlossene Übertragungen entfernen",
+  "palette.shortcuts": "Tastenkürzel",
+  "palette.shortcutsTitle": "Tastenkürzel",
+  "palette.shortcutsPlaceholder": "Tastenkürzel suchen…",
+  "palette.showShortcuts": "Tastenkürzel anzeigen",
+  "palette.toggleCopyOnSelect": "Kopieren bei Auswahl umschalten",
+  "palette.broadcastAll": "Multi-Exec: alle Terminals einbeziehen",
+  "palette.broadcastTab": "Multi-Exec: nur dieser Tab",
+  "palette.broadcastNone": "Multi-Exec: alle Terminals entfernen",
+  "palette.reopenTab": "Geschlossenen Tab wieder öffnen",
+  "palette.layout": "Layout: {name}",
+  "palette.startRecording": "Aufzeichnung starten (Klartext)"
 }

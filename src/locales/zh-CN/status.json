@@ -17,5 +17,14 @@
   "status.transfersActive": "进行中：{count}",
   "status.transfersDone": "已完成 {pct}",
   "status.transfersLeft": "剩余 {time}",
-  "status.transfersFailed": "失败或未完成：{count}"
+  "status.transfersFailed": "失败或未完成：{count}",
+  "status.broadcastTabs": {
+    "other": "（{count} 个标签页）"
+  },
+  "status.broadcastHidden": {
+    "other": "{count} 个已隐藏，不接收输入"
+  },
+  "status.broadcastHiddenTitle": "因最大化或布局而隐藏的已加入窗格在重新显示前不会接收同步输入",
+  "status.zoomReset": "重置终端缩放（{pct}）",
+  "status.zoomResetShortcut": "终端缩放：点击恢复为已保存的字号（{keys}）"
 }

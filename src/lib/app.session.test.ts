@@ -281,6 +281,27 @@ describe("restore", () => {
     ]);
   });
 
+  it("a tab's own color and pane names are stored and restored; unknown values are dropped", async () => {
+    await unlock();
+    a.openLocal(null);
+    const t = tab();
+    a.splitPane(t);
+    a.setTabColor(t, "purple");
+    a.renamePane(t.panes[1], "logs");
+    await persist();
+    const raw = saved().tabs[0];
+    expect(raw).toMatchObject({ color: "purple", paneNames: [null, "logs"] });
+
+    await disposeApp(a);
+    a = await loadApp();
+    store([raw, { ...raw, color: "toString", paneNames: [7, "x".repeat(300)] }]);
+    await unlock();
+    expect(tab(0).color).toBe("purple");
+    expect(tab(0).panes.map((p) => p.name ?? null)).toEqual([null, "logs"]);
+    expect(tab(1).color).toBeUndefined();
+    expect(tab(1).panes.map((p) => p.name?.length ?? null)).toEqual([null, 200]);
+  });
+
   it("a corrupt source record is ignored", async () => {
     store([{ kind: "local", shell: null, panes: 2, layout: { cols: 2, rows: 1 }, sources: [{ kind: "ssh" }, "x"] }]);
     await unlock();

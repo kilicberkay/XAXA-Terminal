@@ -45,7 +45,7 @@ vi.mock("./lib/api", async (orig) => {
 import * as apiMod from "./lib/api";
 import * as appMod from "./lib/app.svelte";
 import { app } from "./lib/app.svelte";
-import { settings } from "./lib/settings.svelte";
+import { settings, termFontSize, zoomFont } from "./lib/settings.svelte";
 import { toasts } from "./lib/toast.svelte";
 import App from "./App.svelte";
 
@@ -69,6 +69,7 @@ beforeEach(() => {
   app.profiles = [];
   app.snippets = [];
   settings.fontSize = 13;
+  zoomFont(0);
   settings.autoLockMinutes = 15;
   settings.contentProtection = false;
 });
@@ -327,28 +328,32 @@ describe("App", () => {
     key({ key: "9", code: "Digit9", ctrlKey: true });
     expect(app.activeId).toBe("t2");
 
-    // Font size (+1, -1, reset, 10..36 range; Ctrl++ zooms in too)
+    // Zoom (+1, -1, reset to the saved size, 10..36 range; Ctrl++ zooms in too); the saved size is untouched
     settings.fontSize = 35;
     key({ key: "=", code: "Equal", ctrlKey: true });
-    expect(settings.fontSize).toBe(36);
+    expect(termFontSize()).toBe(36);
     key({ key: "+", code: "Equal", ctrlKey: true, shiftKey: true });
-    expect(settings.fontSize).toBe(36);
+    expect(termFontSize()).toBe(36);
     key({ key: "-", code: "Minus", ctrlKey: true });
-    expect(settings.fontSize).toBe(35);
+    key({ key: "-", code: "Minus", ctrlKey: true });
+    expect(termFontSize()).toBe(34);
     key({ key: "0", code: "Digit0", ctrlKey: true });
-    expect(settings.fontSize).toBe(13);
+    expect(termFontSize()).toBe(35);
+    expect(settings.fontSize).toBe(35);
 
     // Turkish Q: "-" sits on the US "=" key and "*" on the US "-" key; the produced character decides
+    settings.fontSize = 13;
     key({ key: "-", code: "Equal", ctrlKey: true });
-    expect(settings.fontSize).toBe(12);
+    expect(termFontSize()).toBe(12);
     key({ key: "*", code: "Minus", ctrlKey: true });
     key({ key: "*", code: "Minus", ctrlKey: true });
-    expect(settings.fontSize).toBe(14);
+    expect(termFontSize()).toBe(14);
+    expect(settings.fontSize).toBe(13);
     key({ key: ",", code: "Backslash", ctrlKey: true });
     expect(app.settingsOpen).toBe(true);
   });
 
-  it("Ctrl+Shift+W closes the focused pane first if there are several; Ctrl+Alt+Arrow moves between panes", async () => {
+  it("Ctrl+Shift+X closes the focused pane, Ctrl+Shift+W the whole tab; Ctrl+Alt+Arrow moves between panes", async () => {
     const p1 = { id: "p1", key: 0, termId: null, exited: false, exitCode: null, joined: true, cwd: null, logging: false, searchSeq: 0 };
     const p2 = { id: "p2", key: 0, termId: null, exited: false, exitCode: null, joined: true, cwd: null, logging: false, searchSeq: 0 };
     const tab = {
@@ -381,8 +386,53 @@ describe("App", () => {
     }
 
     // Confirmation (if enabled) and closing the tab on the last pane are in requestClosePane
-    key({ key: "W", code: "KeyW", ctrlKey: true, shiftKey: true });
+    key({ key: "X", code: "KeyX", ctrlKey: true, shiftKey: true });
     expect(appMod.requestClosePane).toHaveBeenCalledWith(app.tabs[0], "p2");
+    key({ key: "W", code: "KeyW", ctrlKey: true, shiftKey: true });
+    await flush();
+    expect(appMod.closeTab).toHaveBeenCalledWith("t1");
+  });
+
+  it("new shortcuts: split down, move tab, reopen, rename, multi-exec, Alt combos and the shortcut list", async () => {
+    const t = (id: string) => ({
+      id, kind: "local" as const, title: id, shell: null, req: null, connId: null, connecting: false, panes: [],
+      layout: { cols: 1, rows: 1 }, focusedPane: "", sidePanel: true, follow: true, offerSave: false, reconnect: null,
+    });
+    app.tabs = [t("t1"), t("t2")];
+    app.order = ["t1", "t2"];
+    app.activeId = "t1";
+    settings.shortcuts = { toggleBroadcast: "Alt+M", renameTab: "Ctrl+Alt+R" };
+    try {
+      render(App);
+      await flush();
+      key({ key: "O", code: "KeyO", ctrlKey: true, shiftKey: true });
+      expect(appMod.splitPane).toHaveBeenLastCalledWith(app.tabs[0], "col");
+      key({ key: "D", code: "KeyD", ctrlKey: true, shiftKey: true });
+      expect(appMod.splitPane).toHaveBeenLastCalledWith(app.tabs[0], "row");
+      expect(key({ key: "PageDown", code: "PageDown", ctrlKey: true, shiftKey: true }).defaultPrevented).toBe(true);
+      expect(app.order).toEqual(["t2", "t1"]);
+      key({ key: "PageUp", code: "PageUp", ctrlKey: true, shiftKey: true });
+      expect(app.order).toEqual(["t1", "t2"]);
+      // Custom Alt and Ctrl+Alt combos
+      key({ key: "m", code: "KeyM", altKey: true });
+      expect(app.multiExec).toBe(true);
+      key({ key: "m", code: "KeyM", altKey: true });
+      expect(app.multiExec).toBe(false);
+      key({ key: "r", code: "KeyR", ctrlKey: true, altKey: true });
+      expect(app.renameId).toBe("t1");
+      app.renameId = null;
+      // An unbound Alt key stays with the program
+      expect(key({ key: "b", code: "KeyB", altKey: true }).defaultPrevented).toBe(false);
+      // Ctrl+Shift+H opens the shortcut list; Ctrl+Shift+P switches it to the commands
+      key({ key: "H", code: "KeyH", ctrlKey: true, shiftKey: true });
+      await flush();
+      expect(document.querySelector('[role="combobox"]')?.getAttribute("placeholder")).toBe("Search shortcuts…");
+      key({ key: "P", code: "KeyP", ctrlKey: true, shiftKey: true });
+      await flush();
+      expect(document.querySelector('[role="combobox"]')?.getAttribute("placeholder")).toMatch(/^Type a command/);
+    } finally {
+      settings.shortcuts = {};
+    }
   });
 
   it("in the terminal Ctrl+1..9 stay with the shell, Ctrl+Alt+1..9 switch tabs; an AltGr character goes to the terminal", async () => {

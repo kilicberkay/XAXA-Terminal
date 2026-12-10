@@ -5,5 +5,9 @@
   "tabMenu.duplicate": "复制标签页",
   "tabMenu.reconnect": "重新连接",
   "tabMenu.closeAll": "关闭所有标签页",
-  "tabMenu.rename": "重命名标签页"
+  "tabMenu.rename": "重命名标签页",
+  "tabMenu.reconnectForce": "重新连接（强制）",
+  "tabMenu.restart": "重新启动",
+  "tabMenu.color": "颜色：{color}",
+  "tabMenu.colorDefault": "颜色：使用配置默认值"
 }

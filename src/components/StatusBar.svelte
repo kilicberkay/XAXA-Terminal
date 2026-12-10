@@ -1,7 +1,16 @@
 <script lang="ts">
   import { version } from "../../package.json";
-  import { app, joinedCount, liveConnections, lockVault, setMultiExec } from "../lib/app.svelte";
-  import { shortcut, toggleTheme, ui } from "../lib/settings.svelte";
+  import {
+    activeTab,
+    app,
+    broadcastScope,
+    focusedPane,
+    liveConnections,
+    lockVault,
+    paneTarget,
+    setMultiExec,
+  } from "../lib/app.svelte";
+  import { keyLabel, settings, shortcut, termFontSize, toggleTheme, ui, zoom, zoomFont } from "../lib/settings.svelte";
   import { fmtNumber, locale, t } from "../lib/i18n.svelte";
   import { transferSummary } from "../lib/transfers.svelte";
   import { formatSize } from "./fm/util";
@@ -9,6 +18,15 @@
   import UpdateNotice from "./UpdateNotice.svelte";
 
   const live = $derived(liveConnections().length);
+  const scope = $derived(app.multiExec ? broadcastScope() : null);
+  /** The active tab's focused session: where it runs and whether it is recorded */
+  const session = $derived.by(() => {
+    const tab = activeTab();
+    if (!tab || tab.kind === "forwards") return null;
+    const pane = focusedPane(tab);
+    return { target: paneTarget(tab, pane), recording: !!pane?.logging };
+  });
+  const zoomPct = $derived(fmtNumber(termFontSize() / settings.fontSize, { style: "percent", maximumFractionDigits: 0 }));
 
   const xfer = $derived(transferSummary());
   const moving = $derived(xfer.active + xfer.queued);
@@ -53,10 +71,25 @@
     </span>
   {/if}
 
-  {#if app.multiExec}
+  {#if session}
+    <span class="flex min-w-0 items-center gap-1.5" data-session-info>
+      <span class="truncate font-mono" dir="auto" title={session.target}>{session.target}</span>
+      {#if session.recording}
+        <span class="flex shrink-0 items-center gap-1 text-danger">
+          <span class="size-1.5 rounded-full bg-danger-border" aria-hidden="true"></span>{t("terminal.recording")}
+        </span>
+      {/if}
+    </span>
+  {/if}
+
+  {#if scope}
     <div class="flex items-center gap-2 rounded bg-primary-700 py-0.5 pe-0.5 ps-2 font-medium text-on-accent" role="status">
       <Icon name="broadcast" size={13} />
-      {t("status.multiExecOn", { count: joinedCount() })}
+      {t("status.multiExecOn", { count: scope.panes })}
+      {t("status.broadcastTabs", { count: scope.tabs })}
+      {#if scope.hidden}
+        <span class="rounded bg-white/20 px-1" title={t("status.broadcastHiddenTitle")}>{t("status.broadcastHidden", { count: scope.hidden })}</span>
+      {/if}
       <button
         type="button"
         class="rounded px-1.5 py-px hover:bg-white/20 focus-visible:outline-white"
@@ -68,13 +101,24 @@
   {/if}
 
   <div class="ms-auto flex items-center gap-1">
+    {#if zoom.offset}
+      <button
+        type="button"
+        class="btn btn-ghost btn-xs tabular-nums"
+        aria-label={t("status.zoomReset", { pct: zoomPct })}
+        title={t("status.zoomResetShortcut", { keys: keyLabel(shortcut("fontReset")) })}
+        onclick={() => zoomFont(0)}
+      >
+        {zoomPct}
+      </button>
+    {/if}
     <UpdateNotice />
     <button
       type="button"
       class="btn-icon size-6"
       aria-label={t("status.lockVault")}
       aria-keyshortcuts={["Control", "Meta"].map((m) => shortcut("lock").replace(/^Ctrl\+/, `${m}+`)).join(" ")}
-      title={t("status.lockVaultShortcut", { keys: shortcut("lock") })}
+      title={t("status.lockVaultShortcut", { keys: keyLabel(shortcut("lock")) })}
       onclick={lockVault}
     >
       <Icon name="lock" size={14} />

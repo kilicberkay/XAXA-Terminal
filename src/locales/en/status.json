@@ -19,5 +19,16 @@
   "status.transfersActive": "In progress: {count}",
   "status.transfersDone": "{pct} done",
   "status.transfersLeft": "{time} left",
-  "status.transfersFailed": "Failed or incomplete: {count}"
+  "status.transfersFailed": "Failed or incomplete: {count}",
+  "status.broadcastTabs": {
+    "one": "in {count} tab",
+    "other": "in {count} tabs"
+  },
+  "status.broadcastHidden": {
+    "one": "{count} hidden, not receiving",
+    "other": "{count} hidden, not receiving"
+  },
+  "status.broadcastHiddenTitle": "Joined panes hidden by maximize or the layout don't get multi-exec input until they are shown again",
+  "status.zoomReset": "Reset terminal zoom ({pct})",
+  "status.zoomResetShortcut": "Terminal zoom: click to go back to the saved font size ({keys})"
 }

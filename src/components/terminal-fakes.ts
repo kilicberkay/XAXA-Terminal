@@ -70,6 +70,25 @@ export class Terminal {
     this.binaryHandlers.push(h);
     return disposable;
   }
+  private titleHandlers: ((title: string) => void)[] = [];
+  onTitleChange(h: (title: string) => void) {
+    this.titleHandlers.push(h);
+    return disposable;
+  }
+  /** As if the program set the window title (OSC 0/2) */
+  setTitle(title: string): void {
+    for (const h of this.titleHandlers) h(title);
+  }
+  private resizeHandlers: ((size: { cols: number; rows: number }) => void)[] = [];
+  onResize(h: (size: { cols: number; rows: number }) => void) {
+    this.resizeHandlers.push(h);
+    return disposable;
+  }
+  /** As if a fit changed the grid size */
+  resize(cols: number, rows: number): void {
+    Object.assign(this, { cols, rows });
+    for (const h of this.resizeHandlers) h({ cols, rows });
+  }
   onSelectionChange(h: () => void) {
     this.selectionHandlers.push(h);
     return disposable;

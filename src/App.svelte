@@ -5,10 +5,13 @@
   import {
     activeTab,
     app,
+    closeTab,
+    confirmCloseTabs,
     connectFtpTab,
     connectTab,
     cycleTab,
     focusAdjacentPane,
+    focusedPane,
     handleFtpClosed,
     handleSshClosed,
     handleSshWarning,
@@ -17,15 +20,19 @@
     liveConnections,
     loadShells,
     lockVault,
+    moveActiveTab,
     openLocal,
+    reopenClosedTab,
     requestClosePane,
+    setMultiExec,
     splitPane,
+    toggleRecording,
     toggleZoom,
     tabStatus,
     vaultLocked,
   } from "./lib/app.svelte";
   import { isRtl, t } from "./lib/i18n.svelte";
-  import { comboOf, settings, shortcut, SHORTCUT_IDS, zoomFont, type ShortcutId } from "./lib/settings.svelte";
+  import { comboOf, isMac, settings, shortcut, SHORTCUT_IDS, zoomFont, type ShortcutId } from "./lib/settings.svelte";
   import { errorText, toast } from "./lib/toast.svelte";
   import CommandPalette from "./components/CommandPalette.svelte";
   import ConnectDialogs from "./components/ConnectDialogs.svelte";
@@ -45,6 +52,7 @@
 
   const locked = $derived(app.vault !== "unlocked");
   let paletteOpen = $state(false);
+  let paletteMode = $state<"commands" | "shortcuts">("commands");
   // The command palette closes on lock (other dialogs are closed in vaultLocked)
   $effect(() => {
     if (locked) paletteOpen = false;
@@ -104,8 +112,6 @@
     api.setStartMinimized(settings.startMinimized).catch(() => {});
   });
 
-  const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent);
-
   // Auto-lock: last keyboard/mouse/touch activity in the window (xterm included)
   let lastActivity = Date.now();
   const touch = () => (lastActivity = Date.now());
@@ -127,21 +133,20 @@
 
     // Ctrl+Alt+Arrow: focus between split panes; Ctrl+Alt+1..9: tab (in the terminal Ctrl+1..9 are control characters)
     if (e.ctrlKey && e.altKey && !e.metaKey && !e.shiftKey) {
-      if (document.querySelector('dialog[open], [role="alertdialog"][aria-modal="true"]')) return;
       const vertical = e.key === "ArrowUp" || e.key === "ArrowDown";
-      // In RTL the grid columns run right to left
-      const back = vertical ? "ArrowUp" : isRtl() ? "ArrowRight" : "ArrowLeft";
-      if (vertical || e.key === "ArrowLeft" || e.key === "ArrowRight") {
-        if (tab) focusAdjacentPane(tab, e.key === back ? -1 : 1, vertical);
-      } else if (/^Digit[1-9]$/.test(e.code) && e.key === e.code.slice(5) && !e.getModifierState?.("AltGraph")) {
-        // If e.key is not a digit, a character is typed with AltGr (e.g. AltGr+7 = "{" on Turkish Q): left to the terminal
-        switchTab(e.code);
-      } else {
+      const arrow = vertical || e.key === "ArrowLeft" || e.key === "ArrowRight";
+      // If e.key is not a digit, a character is typed with AltGr (e.g. AltGr+7 = "{" on Turkish Q): left to the terminal
+      const digit = /^Digit[1-9]$/.test(e.code) && e.key === e.code.slice(5) && !e.getModifierState?.("AltGraph");
+      if (arrow || digit) {
+        if (document.querySelector('dialog[open], [role="alertdialog"][aria-modal="true"]')) return;
+        // In RTL the grid columns run right to left
+        const back = vertical ? "ArrowUp" : isRtl() ? "ArrowRight" : "ArrowLeft";
+        if (!arrow) switchTab(e.code);
+        else if (tab) focusAdjacentPane(tab, e.key === back ? -1 : 1, vertical);
+        e.preventDefault();
+        e.stopPropagation();
         return;
       }
-      e.preventDefault();
-      e.stopPropagation();
-      return;
     }
 
     const combo = comboOf(e);
@@ -151,16 +156,20 @@
     if (e.target instanceof Element && e.target.closest("[data-shortcut-recorder]")) return;
     // Plain Ctrl+letter/digit belongs to the shell in the terminal (Ctrl+B, Ctrl+K ...); a shortcut only outside the terminal.
     // macOS Cmd never reaches the shell, so Cmd+B / Cmd+K / Cmd+1..9 work in the terminal too.
-    const shellKey = inTerminal && !(isMac && e.metaKey);
+    const shellKey = inTerminal && !(isMac() && e.metaKey);
     const plainLetter = /^Ctrl\+[A-Z]$/.test(combo);
     const id = shellKey && plainLetter ? undefined : SHORTCUT_IDS.find((x) => shortcut(x) === combo);
     const paletteKey = id === "palette" || (combo === "Ctrl+K" && !shellKey);
 
     // While a modal (<dialog open> or alertdialog) is open, shortcuts must not change tabs behind it; only closing the palette and lock work
-    if (dialogOpen && !(paletteOpen && paletteKey) && id !== "lock") return blockBrowserKeys(e, inTerminal);
+    if (dialogOpen && !(paletteOpen && (paletteKey || id === "shortcutList")) && id !== "lock")
+      return blockBrowserKeys(e, inTerminal);
 
-    if (paletteKey) paletteOpen = !paletteOpen;
-    else if (id) {
+    if (paletteKey || id === "shortcutList") {
+      const mode = paletteKey ? "commands" : "shortcuts";
+      paletteOpen = !(paletteOpen && paletteMode === mode);
+      paletteMode = mode;
+    } else if (id) {
       // Only in the terminal: Ctrl+Shift+Z stays redo in text fields
       if (id === "zoomPane" && !inTerminal) return blockBrowserKeys(e, inTerminal);
       runShortcut(id);
@@ -177,11 +186,18 @@
 
   function runShortcut(id: ShortcutId): void {
     const tab = activeTab();
+    const pane = tab && focusedPane(tab);
     if (id === "newTab") openLocal(null);
-    else if (id === "closeTab") tab && void requestClosePane(tab, tab.focusedPane);
-    else if (id === "splitPane") tab && splitPane(tab);
+    else if (id === "reopenTab") reopenClosedTab();
+    else if (id === "closeTab") tab && void confirmCloseTabs([tab]).then((ok) => ok && closeTab(tab.id));
+    else if (id === "closePane") tab && void requestClosePane(tab, tab.focusedPane);
+    else if (id === "renameTab") tab && (app.renameId = tab.id);
+    else if (id === "splitPane" || id === "splitDown") tab && splitPane(tab, id === "splitDown" ? "col" : "row");
     else if (id === "zoomPane") tab && toggleZoom(tab);
     else if (id === "nextTab" || id === "prevTab") cycleTab(id === "prevTab" ? -1 : 1);
+    else if (id === "moveTabLeft" || id === "moveTabRight") moveActiveTab(id === "moveTabLeft" ? -1 : 1);
+    else if (id === "toggleRecording") tab && pane && toggleRecording(tab, pane);
+    else if (id === "toggleBroadcast") setMultiExec(!app.multiExec);
     else if (id === "toggleSidebar") app.sidebarOpen = !app.sidebarOpen;
     else if (id === "togglePanels") {
       if (tab?.kind === "ssh") tab.sidePanel = !tab.sidePanel;
@@ -302,7 +318,7 @@
     onclose={() => (app.editor = null)}
   />
 {/if}
-<CommandPalette bind:open={paletteOpen} />
+<CommandPalette bind:open={paletteOpen} bind:mode={paletteMode} onshortcut={runShortcut} />
 <SettingsDialog />
 <ConnectDialogs />
 <Toasts />

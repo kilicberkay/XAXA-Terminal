@@ -8,21 +8,23 @@
     closeTab,
     closeTabsAfter,
     confirmCloseTabs,
-    connectFtpTab,
-    connectTab,
     duplicateTab,
     moveTab,
     openForwards,
     openLocal,
+    reconnectState,
+    reconnectTab,
     renameTab,
     setMultiExec,
-    tabProfile,
+    setTabColor,
+    tabColor,
     tabStatus,
     type Tab,
     type TabKind,
   } from "../lib/app.svelte";
+  import type { ProfileColor } from "../lib/api";
   import { isRtl, t } from "../lib/i18n.svelte";
-  import { shortcut } from "../lib/settings.svelte";
+  import { keyLabel, shortcut } from "../lib/settings.svelte";
   import ContextMenu, { type MenuItem } from "./ContextMenu.svelte";
   import Icon, { type IconName } from "./Icon.svelte";
 
@@ -36,6 +38,7 @@
     serial: "usb",
   };
   const DOT = { connecting: "bg-warning-border animate-pulse", connected: "bg-success-border", closed: "bg-muted" };
+  const COLORS = Object.keys(COLOR_CLASS) as ProfileColor[];
 
   const ordered = $derived(app.order.map((id) => app.tabs.find((t) => t.id === id)).filter((t) => t !== undefined));
   const DRAG_THRESHOLD = 4;
@@ -149,11 +152,28 @@
     if (app.order.length > 1)
       items.push({ label: t("tabMenu.closeAll"), icon: "x", run: () => void requestCloseAll() });
     items.push({ label: t("tabMenu.rename"), icon: "pencil", sep: true, run: () => void startRename(tab) });
-    if (tab.kind !== "forwards") items.push({ label: t("tabMenu.duplicate"), icon: "copy", run: () => duplicateTab(tab) });
-    if (tab.req && (tab.kind === "ssh" || (tab.kind === "sftp" && tabStatus(tab) === "closed")))
-      items.push({ label: t("tabMenu.reconnect"), icon: "refresh", run: () => void connectTab(tab) });
-    else if (tab.kind === "ftp" && tab.ftpReq && tabStatus(tab) === "closed")
-      items.push({ label: t("tabMenu.reconnect"), icon: "refresh", run: () => void connectFtpTab(tab) });
+    if (tab.kind !== "forwards" && tab.kind !== "serial")
+      items.push({ label: t("tabMenu.duplicate"), icon: "copy", run: () => duplicateTab(tab) });
+    // A live session offers no plain Reconnect; SSH can still be forced onto a new connection
+    const reconnect = reconnectState(tab);
+    if (reconnect) {
+      const terminalOnly = tab.kind === "local" || tab.kind === "telnet" || tab.kind === "serial";
+      const label = terminalOnly ? "tabMenu.restart" : reconnect === "force" ? "tabMenu.reconnectForce" : "tabMenu.reconnect";
+      items.push({ label: t(label), icon: "refresh", run: () => reconnectTab(tab) });
+    }
+    // shortcut: flat color items; a submenu once ContextMenu supports one
+    if (tab.kind !== "forwards") {
+      const current = tab.color ?? null;
+      items.push(
+        ...COLORS.map((c, i) => ({
+          label: t("tabMenu.color", { color: t(`profile.color_${c}`) }),
+          icon: current === c ? ("check" as const) : ("dot" as const),
+          sep: i === 0,
+          run: () => setTabColor(tab, c),
+        })),
+        { label: t("tabMenu.colorDefault"), icon: current === null ? "check" : "dot", run: () => setTabColor(tab, null) },
+      );
+    }
     menu = { x, y, items, opener };
   }
 
@@ -185,9 +205,10 @@
       x: isRtl() ? r.left : r.right,
       y: r.bottom,
       opener: el,
+      // shortcut: the active tab is marked with the check icon; menuitemradio needs ContextMenu support
       items: ordered.map((tab) => ({
-        label: tab.id === app.activeId ? `${tab.title} ✓` : tab.title,
-        icon: ICON[tab.kind],
+        label: tab.title,
+        icon: tab.id === app.activeId ? "check" : ICON[tab.kind],
         run: () => (app.activeId = tab.id),
       })),
     };
@@ -223,7 +244,7 @@
       class="btn-icon aria-pressed:bg-transparent aria-pressed:text-fg aria-pressed:hover:bg-wash"
       aria-label={t("tabs.toggleSidebar")}
       aria-pressed={app.sidebarOpen}
-      title={t("tabs.sidebarShortcut", { keys: shortcut("toggleSidebar") })}
+      title={t("tabs.sidebarShortcut", { keys: keyLabel(shortcut("toggleSidebar")) })}
       onclick={() => (app.sidebarOpen = !app.sidebarOpen)}
     >
       <Icon name="panel-left" class="rtl:-scale-x-100" />
@@ -242,7 +263,7 @@
       {@const active = tab.id === app.activeId}
       {@const st = tabStatus(tab)}
       {@const broadcasting = app.multiExec && tab.panes.some((p) => p.joined)}
-      {@const color = tabProfile(tab)?.color}
+      {@const color = tabColor(tab)}
       <div
         data-tab={tab.id}
         data-tab-index={i}
@@ -315,11 +336,9 @@
             <span class="truncate {active ? 'font-medium' : ''}">{tab.title}</span>
             {#if color}<span class="sr-only">({t(`profile.color_${color}`)})</span>{/if}
             {#if broadcasting}
-              <span
-                class="size-2 shrink-0 rounded-full bg-warning-border"
-                data-broadcast-badge
-                title={t("tabs.broadcasting")}
-              ></span>
+              <span class="shrink-0 text-warning" data-broadcast-badge title={t("tabs.broadcasting")}>
+                <Icon name="broadcast" size={12} />
+              </span>
               <span class="sr-only">({t("tabs.broadcasting")})</span>
             {/if}
             {#if tab.bell && !active}
@@ -343,7 +362,7 @@
             ? 'me-1'
             : 'absolute inset-e-1 top-1/2 -translate-y-1/2 bg-wash opacity-0 group-focus-within:opacity-100 group-hover:opacity-100'}"
           aria-label={t("tabs.closeTab", { title: tab.title })}
-          title={t("tabs.closeShortcut", { keys: shortcut("closeTab") })}
+          title={t("tabs.closeShortcut", { keys: keyLabel(shortcut("closeTab")) })}
           onclick={() => void requestClose(tab)}
         >
           <Icon name="x" size={14} />
@@ -370,7 +389,7 @@
       type="button"
       class="btn-icon"
       aria-label={t("tabs.newLocal")}
-      title={t("tabs.newLocalShortcut", { keys: shortcut("newTab") })}
+      title={t("tabs.newLocalShortcut", { keys: keyLabel(shortcut("newTab")) })}
       onclick={() => openLocal(null)}
     >
       <Icon name="plus" />
@@ -384,7 +403,7 @@
       type="button"
       class="btn btn-sm {app.multiExec ? 'btn-primary' : 'btn-ghost text-subtle'}"
       aria-pressed={app.multiExec}
-      title={t("tabs.multiExecHelp")}
+      title="{t('tabs.multiExecHelp')} ({keyLabel(shortcut('toggleBroadcast'))})"
       onclick={() => setMultiExec(!app.multiExec)}
     >
       <Icon name="broadcast" size={14} />

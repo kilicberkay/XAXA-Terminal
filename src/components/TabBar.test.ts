@@ -18,6 +18,7 @@ vi.hoisted(() => {
 });
 
 import { app, type Pane, type Tab } from "../lib/app.svelte";
+import { settings } from "../lib/settings.svelte";
 import TabBar from "./TabBar.svelte";
 
 const pane = (o: Partial<Pane> = {}): Pane => ({
@@ -284,7 +285,9 @@ describe("TabBar — toolbar buttons", () => {
 });
 
 describe("TabBar — tab menu", () => {
-  const labels = () => screen.queryAllByRole("menuitem").map((b) => b.textContent?.trim());
+  const allLabels = () => screen.queryAllByRole("menuitem").map((b) => b.textContent?.trim());
+  // The color items close every tab menu
+  const labels = () => allLabels().filter((l) => !l?.startsWith("Color:"));
 
   it("context menu: close items depend on position and work", async () => {
     render(TabBar);
@@ -300,13 +303,14 @@ describe("TabBar — tab menu", () => {
     expect(tabTitles()).toEqual(["web-1"]);
   });
 
-  it("renaming a tab and closing all tabs work; a connected SSH tab offers Reconnect", async () => {
+  it("renaming a tab and closing all tabs work; a connected SSH tab offers a forced Reconnect", async () => {
     app.tabs[1].req = { host: "h", port: 22, username: "u" } as unknown as Tab["req"];
     render(TabBar);
 
-    // Reconnect also shows on a connected SSH tab
+    // A connected SSH tab only offers the forced reconnect
     await fireEvent.contextMenu(tabButton("web-1"));
-    expect(labels()).toContain("Reconnect");
+    expect(labels()).toContain("Reconnect (force)");
+    expect(labels()).not.toContain("Reconnect");
     await fireEvent.click(screen.getByRole("menuitem", { name: "Rename tab" }));
     await tick();
     const input = screen.getByRole("textbox", { name: "Rename tab" }) as HTMLInputElement;
@@ -315,7 +319,17 @@ describe("TabBar — tab menu", () => {
     await tick();
     expect(tabTitles()).toContain("prod-api");
 
+    // An empty name gives the automatic name back
     await fireEvent.contextMenu(tabButton("prod-api"));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Rename tab" }));
+    await tick();
+    const again = screen.getByRole("textbox", { name: "Rename tab" }) as HTMLInputElement;
+    await fireEvent.input(again, { target: { value: "  " } });
+    await fireEvent.keyDown(again, { key: "Enter" });
+    await tick();
+    expect(tabTitles()).toContain("web-1");
+
+    await fireEvent.contextMenu(tabButton("web-1"));
     await fireEvent.click(screen.getByRole("menuitem", { name: "Close all tabs" }));
     await tick();
     expect(screen.queryAllByRole("group")).toHaveLength(0);
@@ -349,6 +363,52 @@ describe("TabBar — tab menu", () => {
   });
 });
 
+describe("TabBar — colors, restart and indicators", () => {
+  const labels = () => screen.queryAllByRole("menuitem").map((b) => b.textContent?.trim());
+
+  it("the tab menu sets a color for this tab only and goes back to the profile's", async () => {
+    render(TabBar);
+    await fireEvent.contextMenu(tabButton("bash"));
+    const colors = labels().filter((l) => l?.startsWith("Color:"));
+    expect(colors).toHaveLength(6);
+    expect(colors.at(-1)).toBe("Color: profile default");
+    await fireEvent.click(screen.getByRole("menuitem", { name: /^Color: Green/ }));
+    await tick();
+    expect(app.tabs[0].color).toBe("green");
+    expect(tabGroup("bash").querySelector("[data-tab-color]")?.getAttribute("data-tab-color")).toBe("green");
+    await fireEvent.contextMenu(tabButton("bash"));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Color: profile default" }));
+    await tick();
+    expect(app.tabs[0].color).toBeNull();
+    expect(tabGroup("bash").querySelector("[data-tab-color]")).toBeNull();
+  });
+
+  it("a local tab with an ended pane offers Restart; a live one does not", async () => {
+    render(TabBar);
+    await fireEvent.contextMenu(tabButton("bash"));
+    expect(labels()).not.toContain("Restart");
+    await fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+    app.tabs[0].panes[0].exited = true;
+    await tick();
+    await fireEvent.contextMenu(tabButton("bash"));
+    expect(labels()).toContain("Restart");
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Restart" }));
+    expect(app.tabs[0].panes[0]).toMatchObject({ exited: false, key: 1 });
+  });
+
+  it("the broadcast badge is an icon, unlike the status dot; the close tooltip names the close-tab shortcut", async () => {
+    render(TabBar);
+    await fireEvent.click(screen.getByRole("button", { name: /Multi-exec/ }));
+    const badge = tabGroup("bash").querySelector("[data-broadcast-badge]");
+    expect(badge?.querySelector("svg")).not.toBeNull();
+    expect(screen.getByRole("button", { name: "Close tab: bash" }).title).toBe("Close (Ctrl+Shift+W)");
+    settings.shortcuts = { closeTab: "Ctrl+Alt+W" };
+    await tick();
+    expect(screen.getByRole("button", { name: "Close tab: bash" }).title).toBe("Close (Ctrl+Alt+W)");
+    settings.shortcuts = {};
+  });
+});
+
 describe("TabBar — overflow and rename request", () => {
   it("shows the All tabs list when tabs overflow; the chosen tab is activated", async () => {
     const observers: (() => void)[] = [];
@@ -373,7 +433,7 @@ describe("TabBar — overflow and rename request", () => {
       await flush();
       await fireEvent.click(screen.getByRole("button", { name: "All tabs" }));
       const items = screen.getAllByRole("menuitem").map((m) => m.textContent?.trim());
-      expect(items).toEqual(["bash ✓", "web-1", "SFTP: web-1"]);
+      expect(items).toEqual(["bash", "web-1", "SFTP: web-1"]);
       await fireEvent.click(screen.getByRole("menuitem", { name: "SFTP: web-1" }));
       expect(app.activeId).toBe("t3");
     } finally {
