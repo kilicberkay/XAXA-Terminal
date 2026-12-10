@@ -67,5 +67,7 @@
   "security.vaultLocationHelp": "Store vault.xaxa in a synced folder (Syncthing, Nextcloud, iCloud, Git). External changes are merged automatically.",
   "security.vaultLocationChoose": "Choose folder",
   "security.vaultLocationReset": "Default",
-  "security.vaultLocationUpdated": "Vault folder updated."
+  "security.vaultLocationUpdated": "Vault folder updated.",
+  "security.importSettings": "Also apply the settings saved in the file",
+  "security.importSettingsHelp": "Editor, shell, log folder, clipboard, X11 and update settings stay as they are; screen capture protection and auto-lock can only become stricter."
 }

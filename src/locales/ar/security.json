@@ -75,5 +75,7 @@
   "security.vaultLocationHelp": "احفظ vault.xaxa في مجلد متزامن (Syncthing أو Nextcloud أو iCloud أو Git).",
   "security.vaultLocationChoose": "اختر مجلدًا",
   "security.vaultLocationReset": "الافتراضي",
-  "security.vaultLocationUpdated": "تم تحديث مجلد الخزنة."
+  "security.vaultLocationUpdated": "تم تحديث مجلد الخزنة.",
+  "security.importSettings": "تطبيق الإعدادات المحفوظة في الملف أيضًا",
+  "security.importSettingsHelp": "تبقى إعدادات المحرر والصدفة ومجلد السجلات والحافظة وX11 والتحديثات كما هي؛ ويمكن لحماية لقطات الشاشة والقفل التلقائي أن تصبح أكثر صرامة فقط."
 }

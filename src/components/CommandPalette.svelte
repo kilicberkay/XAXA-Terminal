@@ -44,6 +44,7 @@
   import { fold } from "../lib/fold";
   import { t } from "../lib/i18n.svelte";
   import {
+    FIXED_KEYS,
     keyLabel,
     settings,
     shortcut,
@@ -126,6 +127,8 @@
     return qi === q.length ? score : -1;
   }
 
+  const fixedKeys = (combos: string[]): string => combos.map(keyLabel).join(" / ");
+
   /** Cheat sheet: every app shortcut with its current keys, then the fixed ones; Enter runs the action */
   function shortcutItems(): PaletteItem[] {
     const categoryLabel = t("palette.shortcuts");
@@ -144,11 +147,12 @@
           if (id !== "palette" && id !== "shortcutList") onshortcut?.(id);
         }),
       ),
-      item("palette-k", t("settings.shortcutCommandPalette"), "Ctrl+K"),
-      item("switch-tab", t("settings.shortcutSwitchTab"), "Ctrl+1…9 / Ctrl+Alt+1…9"),
-      item("focus-pane", t("settings.shortcutFocusPane"), "Ctrl+Alt+←↑→↓"),
-      item("copy-paste", t("settings.shortcutCopyPaste"), "Ctrl+Shift+C / Ctrl+Shift+V"),
-      item("search", t("settings.shortcutSearch"), "Ctrl+Shift+F"),
+      item("palette-k", t("settings.shortcutCommandPalette"), fixedKeys(FIXED_KEYS.palette)),
+      // Ranges: the first combo of each kind with its last digit / every arrow
+      item("switch-tab", t("settings.shortcutSwitchTab"), fixedKeys(FIXED_KEYS.switchTab.slice(0, 2)).replaceAll("1", "1…9")),
+      item("focus-pane", t("settings.shortcutFocusPane"), keyLabel(FIXED_KEYS.focusPane[0]).replace("ArrowUp", "←↑→↓")),
+      item("copy-paste", t("settings.shortcutCopyPaste"), fixedKeys(FIXED_KEYS.copyPaste)),
+      item("search", t("settings.shortcutSearch"), fixedKeys(FIXED_KEYS.search)),
     ];
   }
 

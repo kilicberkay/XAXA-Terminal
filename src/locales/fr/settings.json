@@ -166,5 +166,6 @@
   "settings.importInvalid": "Ce fichier n’est pas un export de paramètres XAXA.",
   "settings.resetSettings": "Rétablir les valeurs par défaut",
   "settings.resetConfirm": "Tous les paramètres, y compris les raccourcis, le thème et la langue, reviennent à leur valeur par défaut. Les profils, mots de passe et hôtes connus ne changent pas.",
-  "settings.resetDone": "Paramètres réinitialisés"
+  "settings.resetDone": "Paramètres réinitialisés",
+  "settings.shortcutOff": "Désactivé"
 }

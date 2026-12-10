@@ -166,5 +166,6 @@
   "settings.importInvalid": "此文件不是 XAXA 设置导出文件。",
   "settings.resetSettings": "恢复默认设置",
   "settings.resetConfirm": "所有设置（包括快捷键、主题和语言）都将恢复为默认值。配置文件、密码和已知主机不会改变。",
-  "settings.resetDone": "设置已恢复为默认值"
+  "settings.resetDone": "设置已恢复为默认值",
+  "settings.shortcutOff": "关闭"
 }

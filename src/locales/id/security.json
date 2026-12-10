@@ -65,5 +65,7 @@
   "security.vaultLocationHelp": "Simpan vault.xaxa di folder tersinkron (Syncthing, Nextcloud, iCloud, Git).",
   "security.vaultLocationChoose": "Pilih folder",
   "security.vaultLocationReset": "Bawaan",
-  "security.vaultLocationUpdated": "Folder brankas diperbarui."
+  "security.vaultLocationUpdated": "Folder brankas diperbarui.",
+  "security.importSettings": "Terapkan juga pengaturan yang tersimpan di file",
+  "security.importSettingsHelp": "Pengaturan editor, shell, folder log, papan klip, X11, dan pembaruan tetap seperti semula; perlindungan tangkapan layar dan kunci otomatis hanya bisa menjadi lebih ketat."
 }

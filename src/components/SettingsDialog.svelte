@@ -1028,7 +1028,7 @@
                 <li class="flex items-center justify-between gap-3">
                   <span id="sc-{id}">{t(SHORTCUT_LABELS[id])}</span>
                   <span class="flex items-center gap-1">
-                    {#if settings.shortcuts[id]}
+                    {#if settings.shortcuts[id] !== undefined}
                       <button
                         type="button"
                         class="btn-icon size-6"
@@ -1054,7 +1054,7 @@
                       onkeydown={(e) => recordKey(e, id)}
                       onblur={() => recording === id && (recording = null)}
                     >
-                      {recording === id ? t("settings.shortcutRecord") : keyLabel(shortcut(id))}
+                      {recording === id ? t("settings.shortcutRecord") : keyLabel(shortcut(id)) || t("settings.shortcutOff")}
                     </button>
                   </span>
                 </li>

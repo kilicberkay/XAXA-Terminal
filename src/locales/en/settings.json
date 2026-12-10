@@ -166,5 +166,6 @@
   "settings.importInvalid": "This file is not an XAXA settings export.",
   "settings.resetSettings": "Reset to defaults",
   "settings.resetConfirm": "Every setting, including shortcuts, theme and language, returns to its default. Profiles, passwords and known hosts are not changed.",
-  "settings.resetDone": "Settings reset to defaults"
+  "settings.resetDone": "Settings reset to defaults",
+  "settings.shortcutOff": "Off"
 }

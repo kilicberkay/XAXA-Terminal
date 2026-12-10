@@ -71,5 +71,7 @@
   "security.vaultLocationHelp": "Храните vault.xaxa в синхронизируемой папке (Syncthing, Nextcloud, iCloud, Git).",
   "security.vaultLocationChoose": "Выбрать папку",
   "security.vaultLocationReset": "По умолчанию",
-  "security.vaultLocationUpdated": "Папка хранилища обновлена."
+  "security.vaultLocationUpdated": "Папка хранилища обновлена.",
+  "security.importSettings": "Также применить настройки, сохранённые в файле",
+  "security.importSettingsHelp": "Настройки редактора, оболочки, папки журналов, буфера обмена, X11 и обновлений не меняются; защита от снимков экрана и автоблокировка могут стать только строже."
 }

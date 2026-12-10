@@ -288,8 +288,10 @@
    * Browser-specific shortcuts (Save/Print/Reload) are blocked;
    * Ctrl+Shift+R is blocked in the terminal too, so WebView2 doesn't reload the page and drop sessions.
    * stopPropagation is not called, so an open text editor (Ctrl+S) can get the event.
+   * Only with Ctrl/Cmd: Alt alone (macOS Option) types characters such as ß or ®.
    */
   function blockBrowserKeys(e: KeyboardEvent, inTerminal: boolean): void {
+    if (!e.ctrlKey && !e.metaKey) return;
     if (
       (e.shiftKey && e.code === "KeyR") ||
       (!inTerminal && (e.code === "KeyS" || (!e.shiftKey && e.code === "KeyP") || e.code === "KeyR"))

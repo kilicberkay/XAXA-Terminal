@@ -364,6 +364,10 @@ describe("App", () => {
     expect(key({ key: "p", code: "KeyP", ctrlKey: true }).defaultPrevented).toBe(true);
     expect(key({ key: "r", code: "KeyR", ctrlKey: true }).defaultPrevented).toBe(true);
     expect(key({ key: "F5", code: "F5" }).defaultPrevented).toBe(true);
+    // macOS Option types characters (Option+S = ß, Option+R = ®, Option+P = π): unbound Alt combos pass through
+    expect(key({ key: "ß", code: "KeyS", altKey: true }).defaultPrevented).toBe(false);
+    expect(key({ key: "®", code: "KeyR", altKey: true }).defaultPrevented).toBe(false);
+    expect(key({ key: "∏", code: "KeyP", altKey: true, shiftKey: true }).defaultPrevented).toBe(false);
 
     const xterm = document.createElement("div");
     xterm.className = "xterm";

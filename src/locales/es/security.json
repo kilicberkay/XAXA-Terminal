@@ -69,5 +69,7 @@
   "security.vaultLocationHelp": "Guarda vault.xaxa en una carpeta sincronizada (Syncthing, Nextcloud, iCloud, Git).",
   "security.vaultLocationChoose": "Elegir carpeta",
   "security.vaultLocationReset": "Predeterminado",
-  "security.vaultLocationUpdated": "Carpeta de bóveda actualizada."
+  "security.vaultLocationUpdated": "Carpeta de bóveda actualizada.",
+  "security.importSettings": "Aplicar también los ajustes guardados en el archivo",
+  "security.importSettingsHelp": "Los ajustes de editor, shell, carpeta de registros, portapapeles, X11 y actualizaciones no cambian; la protección contra capturas de pantalla y el bloqueo automático solo pueden volverse más estrictos."
 }

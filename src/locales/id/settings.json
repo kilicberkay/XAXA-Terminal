@@ -166,5 +166,6 @@
   "settings.importInvalid": "Berkas ini bukan ekspor pengaturan XAXA.",
   "settings.resetSettings": "Setel ulang ke bawaan",
   "settings.resetConfirm": "Semua pengaturan, termasuk pintasan, tema, dan bahasa, kembali ke bawaan. Profil, kata sandi, dan host dikenal tidak berubah.",
-  "settings.resetDone": "Pengaturan disetel ulang ke bawaan"
+  "settings.resetDone": "Pengaturan disetel ulang ke bawaan",
+  "settings.shortcutOff": "Nonaktif"
 }

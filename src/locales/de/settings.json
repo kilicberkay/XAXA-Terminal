@@ -166,5 +166,6 @@
   "settings.importInvalid": "Diese Datei ist kein XAXA-Einstellungsexport.",
   "settings.resetSettings": "Auf Standard zurücksetzen",
   "settings.resetConfirm": "Alle Einstellungen, auch Tastenkürzel, Design und Sprache, werden auf den Standard zurückgesetzt. Profile, Passwörter und bekannte Hosts bleiben unverändert.",
-  "settings.resetDone": "Einstellungen auf Standard zurückgesetzt"
+  "settings.resetDone": "Einstellungen auf Standard zurückgesetzt",
+  "settings.shortcutOff": "Aus"
 }

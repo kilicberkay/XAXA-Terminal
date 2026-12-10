@@ -264,7 +264,7 @@ describe("CommandPalette", () => {
     const tab = app.tabs[0];
     const pane = tab.panes[0];
     const calls: string[] = [];
-    paneActions.set(pane.id, { clear: () => calls.push("clear"), reset: () => calls.push("reset"), text: () => "" });
+    paneActions.set(pane.id, { clear: () => calls.push("clear"), reset: () => calls.push("reset"), text: async () => "", reattach: async () => {} });
     settings.fontSize = 13;
     const run = async (label: string) => {
       const { getByRole, unmount } = render(CommandPalette, { props: { open: true } });
@@ -366,6 +366,22 @@ describe("CommandPalette", () => {
       expect(onshortcut).toHaveBeenCalledWith("newTab");
     } finally {
       settings.shortcuts = {};
+    }
+  });
+
+  it("the fixed shortcuts in the list use the platform's key labels for every combo", async () => {
+    const platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+    try {
+      const { getByRole, getAllByRole } = render(CommandPalette, { props: { open: true, mode: "shortcuts" } });
+      await flush();
+      expect(getByRole("combobox").getAttribute("placeholder")).toBe("Search shortcuts…");
+      const keys = (label: string) => getAllByRole("option").find((o) => o.textContent?.includes(label))!.querySelector("kbd")!.textContent!.trim();
+      expect(keys("Switch to tab 1")).toBe("⌘1…9 / ⌘⌥1…9");
+      expect(keys("Copy / paste")).toBe("⌘⇧C / ⌘⇧V");
+      expect(keys("Move focus between panes")).toBe("⌘⌥←↑→↓");
+      expect(getAllByRole("option").every((o) => !o.querySelector("kbd")?.textContent?.includes("Ctrl"))).toBe(true);
+    } finally {
+      platform.mockRestore();
     }
   });
 

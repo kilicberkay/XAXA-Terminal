@@ -69,5 +69,7 @@
   "security.vaultLocationHelp": "Armazene vault.xaxa em uma pasta sincronizada (Syncthing, Nextcloud, iCloud, Git).",
   "security.vaultLocationChoose": "Escolher pasta",
   "security.vaultLocationReset": "Padrão",
-  "security.vaultLocationUpdated": "Pasta do cofre atualizada."
+  "security.vaultLocationUpdated": "Pasta do cofre atualizada.",
+  "security.importSettings": "Aplicar também as configurações salvas no arquivo",
+  "security.importSettingsHelp": "As configurações de editor, shell, pasta de logs, área de transferência, X11 e atualizações permanecem como estão; a proteção contra captura de tela e o bloqueio automático só podem ficar mais rígidos."
 }

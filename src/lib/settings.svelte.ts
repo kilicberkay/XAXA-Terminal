@@ -92,15 +92,16 @@ export const SHORTCUT_LABELS: Record<ShortcutId, string> = {
   shortcutList: "settings.shortcutList",
 };
 export const SHORTCUT_IDS = Object.keys(SHORTCUTS) as ShortcutId[];
-/** Fixed shortcuts (in-terminal, Ctrl+K, tab numbers, pane focus): assigning them counts as a conflict */
-export const FIXED_SHORTCUTS = [
-  "Ctrl+K",
-  "Ctrl+Shift+C",
-  "Ctrl+Shift+V",
-  "Ctrl+Shift+F",
-  ..."123456789".split("").flatMap((d) => [`Ctrl+${d}`, `Ctrl+Alt+${d}`]),
-  ...["Up", "Down", "Left", "Right"].map((d) => `Ctrl+Alt+Arrow${d}`),
-];
+/** Fixed shortcuts by action (in-terminal, Ctrl+K, tab numbers, pane focus) */
+export const FIXED_KEYS = {
+  palette: ["Ctrl+K"],
+  copyPaste: ["Ctrl+Shift+C", "Ctrl+Shift+V"],
+  search: ["Ctrl+Shift+F"],
+  switchTab: "123456789".split("").flatMap((d) => [`Ctrl+${d}`, `Ctrl+Alt+${d}`]),
+  focusPane: ["Up", "Down", "Left", "Right"].map((d) => `Ctrl+Alt+Arrow${d}`),
+};
+/** Assigning one of these counts as a conflict */
+export const FIXED_SHORTCUTS = Object.values(FIXED_KEYS).flat();
 
 /** Display form of a combo: on macOS Ctrl (Cmd) and Alt (Option) show as ⌘ and ⌥ */
 export const keyLabel = (combo: string): string =>
@@ -177,7 +178,23 @@ export function comboOf(e: KeyboardEvent): string | null {
 const validCombo = (v: unknown): v is string =>
   typeof v === "string" && v.length <= 24 && /^(Ctrl\+(Alt\+)?|Alt\+)(Shift\+)?[^+]+$/.test(v);
 
+/** "" = turned off */
 export const shortcut = (id: ShortcutId): string => settings.shortcuts[id] ?? SHORTCUTS[id];
+
+/**
+ * Custom assignments ("" = off). A default (e.g. one added in an update) that equals another action's custom combo is
+ * turned off: the user's binding wins.
+ */
+function cleanShortcuts(raw: unknown): Settings["shortcuts"] {
+  const out: Settings["shortcuts"] = {};
+  for (const id of SHORTCUT_IDS) {
+    const v: unknown = raw && typeof raw === "object" ? (raw as Record<string, unknown>)[id] : undefined;
+    if (v === "" || validCombo(v)) out[id] = v;
+  }
+  const custom = new Set(SHORTCUT_IDS.filter((id) => out[id] && out[id] !== SHORTCUTS[id]).map((id) => out[id]));
+  for (const id of SHORTCUT_IDS) if (out[id] === undefined && custom.has(SHORTCUTS[id])) out[id] = "";
+  return out;
+}
 
 /** Session zoom: an offset on top of the saved font size, never written to the settings */
 export const zoom = $state({ offset: 0 });
@@ -361,12 +378,7 @@ function parseSettings(raw: Partial<Settings>): Settings {
     cursorBlink: typeof raw.cursorBlink === "boolean" ? raw.cursorBlink : DEFAULTS.cursorBlink,
     copyOnSelect: raw.copyOnSelect === true,
     ctrlCopyPaste: typeof raw.ctrlCopyPaste === "boolean" ? raw.ctrlCopyPaste : DEFAULTS.ctrlCopyPaste,
-    shortcuts: Object.fromEntries(
-      SHORTCUT_IDS.flatMap((id) => {
-        const v: unknown = raw.shortcuts && typeof raw.shortcuts === "object" ? raw.shortcuts[id] : undefined;
-        return validCombo(v) ? [[id, v]] : [];
-      }),
-    ),
+    shortcuts: cleanShortcuts(raw.shortcuts),
     sidePanelWidth: clamp(raw.sidePanelWidth, 220, 4000, DEFAULTS.sidePanelWidth),
     externalEditor: cleanEditor(raw.externalEditor),
     autoLockMinutes: AUTO_LOCK_OPTIONS.includes(raw.autoLockMinutes as number)
@@ -448,13 +460,34 @@ export function importSettings(text: string): boolean {
   return true;
 }
 
-/** Tells History that the next settings change came from an import (read and cleared there) */
-export const settingsSource = { imported: false };
+/**
+ * Tells History where the next settings change came from (read and cleared there): an import, or another window
+ * (remote: that window already recorded it)
+ */
+export const settingsSource = { imported: false, remote: false };
 
-/** Applies a settings object over the current ones; values it lacks are kept, invalid ones get the default */
+/** Settings that run programs, write files, reach the clipboard or the network: a file never changes them */
+const KEPT_ON_IMPORT = ["externalEditor", "defaultShell", "autoLogDir", "osc52Clipboard", "x11Display", "checkUpdates"] as const;
+
+/** An imported file keeps the sensitive settings and may only make screen protection and auto-lock stricter */
+export function guardImport(current: Settings, next: Settings): Settings {
+  const kept = Object.fromEntries(KEPT_ON_IMPORT.map((k) => [k, current[k]]));
+  const out: Settings = { ...next, ...kept, contentProtection: current.contentProtection || next.contentProtection };
+  // 0 = never locks (least strict); otherwise the shorter time wins
+  const [a, b] = [current.autoLockMinutes, next.autoLockMinutes];
+  out.autoLockMinutes = a === 0 ? b : b === 0 ? a : Math.min(a, b);
+  return out;
+}
+
+/**
+ * Applies a settings object over the current ones; values it lacks are kept, invalid ones get the default.
+ * imported: from a file (settings or vault export), see guardImport.
+ */
 export function applySettings(raw: object, imported = false): void {
   settingsSource.imported ||= imported;
-  Object.assign(settings, parseSettings({ ...$state.snapshot(settings), ...(raw as Partial<Settings>) }));
+  const current = $state.snapshot(settings);
+  const next = parseSettings({ ...current, ...(raw as Partial<Settings>) });
+  Object.assign(settings, imported ? guardImport(current, next) : next);
 }
 
 export function resetSettings(): void {
@@ -489,6 +522,7 @@ media.addEventListener("change", applyTheme);
 // same parsed record, so the windows settle instead of echoing each other.
 addEventListener("storage", (e) => {
   if (e.key !== KEY || e.newValue === null || e.newValue === JSON.stringify(settings)) return;
+  settingsSource.remote = true;
   Object.assign(settings, load());
 });
 

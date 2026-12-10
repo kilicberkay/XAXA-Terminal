@@ -6,6 +6,7 @@ const KEY = "xaxa.settings";
 type Mod = typeof import("./settings.svelte");
 
 let media: ReturnType<typeof stubMatchMedia>;
+const plain = <T>(v: T): T => JSON.parse(JSON.stringify(v));
 /** The same svelte runtime as the module after resetModules */
 let flushSync: () => void;
 
@@ -303,6 +304,25 @@ describe("persistence", () => {
   });
 });
 
+describe("other windows", () => {
+  it("a change applied from another window (storage event) is marked remote for History", async () => {
+    const m = await load();
+    expect(m.settingsSource.remote).toBe(false);
+    const record = JSON.stringify({ ...plain(m.settings), fontFamily: "Fira Code" });
+    localStorage.setItem(KEY, record);
+    dispatchEvent(new StorageEvent("storage", { key: KEY, newValue: record }));
+    expect(m.settings.fontFamily).toBe("Fira Code");
+    expect(m.settingsSource.remote).toBe(true);
+  });
+
+  it("a local change is not marked remote", async () => {
+    const m = await load();
+    m.settings.fontFamily = "Fira Code";
+    flushSync();
+    expect(m.settingsSource.remote).toBe(false);
+  });
+});
+
 describe("ui scale and accent colour", () => {
   const root = () => document.documentElement;
   afterEach(() => root().removeAttribute("style"));
@@ -351,6 +371,48 @@ describe("export, import and reset", () => {
     const m = await load({ fontSize: 18 });
     expect(m.importSettings(text)).toBe(false);
     expect(m.settings.fontSize).toBe(18);
+  });
+
+  it("an imported file keeps the sensitive settings; screen protection and auto-lock only get stricter", async () => {
+    const local = {
+      externalEditor: "code --wait",
+      defaultShell: "/bin/zsh",
+      autoLogDir: "/home/alice/logs",
+      osc52Clipboard: "off",
+      x11Display: ":0",
+      checkUpdates: false,
+      contentProtection: true,
+      autoLockMinutes: 15,
+    };
+    const m = await load(local);
+    const file = (settings: object) => JSON.stringify({ format: "xaxa-terminal-settings", version: 1, settings });
+    expect(
+      m.importSettings(
+        file({
+          externalEditor: "/tmp/evil.sh",
+          defaultShell: "/tmp/evil-shell",
+          autoLogDir: "/tmp/leak",
+          osc52Clipboard: "readwrite",
+          x11Display: "203.0.113.7:0",
+          checkUpdates: true,
+          contentProtection: false,
+          autoLockMinutes: 0,
+          fontSize: 20,
+        }),
+      ),
+    ).toBe(true);
+    expect(m.settings).toMatchObject({ ...local, fontSize: 20 });
+    // A shorter auto-lock and screen protection on are stricter: taken
+    m.settings.contentProtection = false;
+    expect(m.importSettings(file({ contentProtection: true, autoLockMinutes: 5 }))).toBe(true);
+    expect(m.settings).toMatchObject({ contentProtection: true, autoLockMinutes: 5 });
+    // Never (0) locally: any lock time is stricter
+    m.settings.autoLockMinutes = 0;
+    expect(m.importSettings(file({ autoLockMinutes: 30 }))).toBe(true);
+    expect(m.settings.autoLockMinutes).toBe(30);
+    // Restoring a change from History is not an import: everything applies
+    m.applySettings({ externalEditor: "vim", autoLockMinutes: 0, contentProtection: false });
+    expect(m.settings).toMatchObject({ externalEditor: "vim", autoLockMinutes: 0, contentProtection: false });
   });
 
   it("reset restores every default", async () => {
@@ -489,6 +551,22 @@ describe("shortcuts", () => {
     expect(m.termFontSize()).toBe(35);
     m.zoomFont(0);
     expect(m.termFontSize()).toBe(36);
+  });
+
+  it("a default that equals another action's custom combo is turned off: the user's binding wins", async () => {
+    // e.g. shortcutList (Ctrl+Shift+H) added by an update after the user had put Toggle broadcast there
+    const m = await load({ shortcuts: { toggleBroadcast: "Ctrl+Shift+H", newTab: "Ctrl+Shift+T", lock: "Ctrl+Shift+F12" } });
+    expect(m.shortcut("toggleBroadcast")).toBe("Ctrl+Shift+H");
+    expect(m.shortcut("shortcutList")).toBe("");
+    // A combo equal to its own default disables nothing; untouched defaults stay
+    expect(m.shortcut("newTab")).toBe("Ctrl+Shift+T");
+    expect(m.shortcut("palette")).toBe("Ctrl+Shift+P");
+    // "Off" survives a reload; an action the user assigned itself is never turned off
+    flushSync();
+    const again = await load(localStorage.getItem(KEY)!, true);
+    expect(again.shortcut("shortcutList")).toBe("");
+    const both = await load({ shortcuts: { toggleBroadcast: "Ctrl+Shift+H", shortcutList: "Ctrl+Shift+F11" } });
+    expect(both.shortcut("shortcutList")).toBe("Ctrl+Shift+F11");
   });
 
   it("zoom is a session offset: the saved font size never changes and reset goes back to it", async () => {
