@@ -123,5 +123,12 @@
   "profile.forwardX11Help": "X server needed; on Windows default 127.0.0.1:0.0, see Settings.",
   "profile.forwardX11TrustedHelpWin": "Most Windows X servers only work in trusted mode. Remote X apps can see other X windows and the shared clipboard.",
   "profile.autoLog": "Log sessions automatically",
-  "profile.autoLogHelp": "Every connection of this session is recorded to a new file in the log folder (Settings › Terminal). Logs may contain sensitive output and are stored unencrypted."
+  "profile.autoLogHelp": "Every connection of this session is recorded to a new file in the log folder (Settings › Terminal). Logs may contain sensitive output and are stored unencrypted.",
+  "profile.tags": "Tags",
+  "profile.tagsPlaceholder": "web, prod",
+  "profile.tagsHelp": "Enter or comma adds a tag; search with tag:name.",
+  "profile.removeTag": "Remove tag {tag}",
+  "profile.tagTooLong": "A tag can be at most {max} characters.",
+  "profile.tagsTooMany": "At most {max} tags.",
+  "profile.notes": "Notes"
 }

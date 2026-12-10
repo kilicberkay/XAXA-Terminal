@@ -122,5 +122,8 @@
   "sidebar.mergeConfirm": "\"{name}\" adında bir grup zaten var. İki grubu birleştirmek için tekrar kaydedin.",
   "sidebar.merge": "Birleştir",
   "sidebar.rowHelpFtp": "{name} — çift tıkla veya Enter: {proto} dosya tarayıcısı",
-  "sidebar.rowHelpTelnet": "{name} — çift tıkla veya Enter: Telnet terminali"
+  "sidebar.rowHelpTelnet": "{name} — çift tıkla veya Enter: Telnet terminali",
+  "sidebar.tagsEdit": "Etiket ekle veya kaldır…",
+  "sidebar.tagsAdd": "Etiket ekle",
+  "sidebar.tagsRemove": "Etiket kaldır"
 }

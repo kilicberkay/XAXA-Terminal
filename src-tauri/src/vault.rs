@@ -1446,6 +1446,8 @@ mod tests {
             compression: false,
             ftp_active: false,
             auto_log: false,
+            tags: Vec::new(),
+            notes: String::new(),
         }
     }
 
@@ -1749,6 +1751,8 @@ mod tests {
         let mut jumper = profile("Jumper");
         jumper.jump_profile_id = Some(uuid::Uuid::new_v4().to_string()); // unresolvable jump
         jumper.auto_log = true;
+        jumper.tags = vec!["db".into()];
+        jumper.notes = "Backup host".into();
         let mut via_shared = profile("Via shared");
         via_shared.jump_profile_id = Some(shared.id.clone());
         a.update(|d| {
@@ -1795,6 +1799,10 @@ mod tests {
         assert_eq!(d.secrets[&jumper.id].0, "j-secret");
         assert_eq!(find(&jumper.id).jump_profile_id, None);
         assert!(find(&jumper.id).auto_log && !find(&via_shared.id).auto_log);
+        assert_eq!(
+            (&find(&jumper.id).tags, find(&jumper.id).notes.as_str()),
+            (&jumper.tags, "Backup host")
+        );
         assert_eq!(
             find(&via_shared.id).jump_profile_id.as_deref(),
             Some(shared.id.as_str())

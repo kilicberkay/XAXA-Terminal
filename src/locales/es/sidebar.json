@@ -136,5 +136,8 @@
   "sidebar.mergeConfirm": "Ya existe un grupo llamado \"{name}\". Guarda de nuevo para combinar ambos grupos.",
   "sidebar.merge": "Combinar",
   "sidebar.rowHelpFtp": "{name} — doble clic o Enter: explorador de archivos {proto}",
-  "sidebar.rowHelpTelnet": "{name} — doble clic o Enter: terminal Telnet"
+  "sidebar.rowHelpTelnet": "{name} — doble clic o Enter: terminal Telnet",
+  "sidebar.tagsEdit": "Añadir o quitar etiquetas…",
+  "sidebar.tagsAdd": "Añadir etiquetas",
+  "sidebar.tagsRemove": "Quitar etiquetas"
 }

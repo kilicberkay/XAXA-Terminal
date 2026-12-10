@@ -123,5 +123,12 @@
   "profile.forwardX11Help": "Server X diperlukan; di Windows defaultnya 127.0.0.1:0.0, lihat Pengaturan.",
   "profile.forwardX11TrustedHelpWin": "Sebagian besar server X di Windows hanya berfungsi dalam mode tepercaya. Aplikasi X jarak jauh dapat melihat jendela X lain dan clipboard bersama.",
   "profile.autoLog": "Catat sesi secara otomatis",
-  "profile.autoLogHelp": "Setiap koneksi sesi ini direkam ke berkas baru di folder log (Pengaturan › Terminal). Log dapat berisi output sensitif dan disimpan tanpa enkripsi."
+  "profile.autoLogHelp": "Setiap koneksi sesi ini direkam ke berkas baru di folder log (Pengaturan › Terminal). Log dapat berisi output sensitif dan disimpan tanpa enkripsi.",
+  "profile.tags": "Tag",
+  "profile.tagsPlaceholder": "web, prod",
+  "profile.tagsHelp": "Enter atau koma menambahkan tag; cari dengan tag:nama.",
+  "profile.removeTag": "Hapus tag {tag}",
+  "profile.tagTooLong": "Tag maksimal {max} karakter.",
+  "profile.tagsTooMany": "Maksimal {max} tag.",
+  "profile.notes": "Catatan"
 }

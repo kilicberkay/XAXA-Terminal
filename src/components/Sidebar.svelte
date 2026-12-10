@@ -8,6 +8,8 @@
     SERIAL_FLOW_CONTROLS,
     SERIAL_PARITIES,
     SERIAL_STOP_BITS,
+    splitTags,
+    TAG_MAX,
     type Profile,
     type ProfileColor,
     type ProfileInput,
@@ -229,20 +231,25 @@
 
   const colorLabel = (p: Profile): string => (p.color ? `${p.color} ${t(`profile.color_${p.color}`)}` : "");
 
-  /** Free text plus `color:`, `proto:` and `group:` filters (each matches a part of the value) */
+  /** Free text plus `color:`, `proto:`, `group:` and `tag:` filters (each matches a part of the value) */
   const matcher = $derived.by(() => {
     const filters: [string, string][] = [];
     const words: string[] = [];
     for (const tok of search.trim().split(/\s+/)) {
-      const m = /^(color|proto|group):(.*)$/i.exec(tok);
+      const m = /^(color|proto|group|tag):(.*)$/i.exec(tok);
       if (m) filters.push([m[1].toLowerCase(), fold(m[2])]);
       else if (tok) words.push(tok);
     }
     const q = fold(words.join(" "));
     return (p: Profile): boolean =>
       filters.every(([k, v]) =>
-        fold(k === "color" ? colorLabel(p) : k === "proto" ? (p.protocol ?? "ssh") : groupPath(p)).includes(v),
-      ) && fold(`${p.name} ${p.protocol ?? "ssh"} ${p.username}@${p.host} ${p.group ?? ""} ${colorLabel(p)}`).includes(q);
+        k === "tag"
+          ? (p.tags ?? []).some((tag) => fold(tag).includes(v))
+          : fold(k === "color" ? colorLabel(p) : k === "proto" ? (p.protocol ?? "ssh") : groupPath(p)).includes(v),
+      ) &&
+      fold(
+        `${p.name} ${p.protocol ?? "ssh"} ${p.username}@${p.host} ${p.group ?? ""} ${colorLabel(p)} ${(p.tags ?? []).join(" ")} ${p.notes ?? ""}`,
+      ).includes(q);
   });
 
   const groups = $derived.by(() => {
@@ -367,6 +374,46 @@
     ];
   }
 
+  /** Every tag in use, case-insensitively unique (first spelling wins), sorted */
+  const allTags = $derived.by(() => {
+    const seen = new Map<string, string>();
+    for (const p of app.profiles) for (const tag of p.tags ?? []) if (!seen.has(tag.toLowerCase())) seen.set(tag.toLowerCase(), tag);
+    return [...seen.values()].sort((a, b) => a.localeCompare(b, locale()));
+  });
+  const hasTag = (p: Profile, tag: string): boolean => (p.tags ?? []).some((x) => x.toLowerCase() === tag.toLowerCase());
+
+  /** Adds `add` and drops `remove` (case-insensitive); null when nothing changes */
+  function retag(p: Profile, add: string[], remove: string[]): Partial<ProfileInput> | null {
+    const drop = new Set(remove.map((x) => x.toLowerCase()));
+    const tags = (p.tags ?? []).filter((x) => !drop.has(x.toLowerCase()));
+    for (const tag of add) if (!tags.some((x) => x.toLowerCase() === tag.toLowerCase())) tags.push(tag);
+    const same = tags.length === (p.tags ?? []).length && tags.every((x, i) => x === p.tags?.[i]);
+    return same ? null : { tags };
+  }
+
+  /** Each existing tag toggles on all of `list`: checked = every profile has it (click removes it), otherwise adds it */
+  function tagItems(list: Profile[]): MenuItem[] {
+    return [
+      ...allTags.map((tag): MenuItem => {
+        const all = list.every((p) => hasTag(p, tag));
+        return {
+          icon: all ? "check" : "plus",
+          label: tag,
+          run: () => void saveMany(list, (p) => (all ? retag(p, [], [tag]) : retag(p, [tag], [])), updated),
+        };
+      }),
+      {
+        icon: "pencil",
+        label: t("sidebar.tagsEdit"),
+        sep: allTags.length > 0,
+        run: () => {
+          startBulk(list);
+          if (bulk) bulk.on.tagsAdd = true;
+        },
+      },
+    ];
+  }
+
   // ---- Copy, open, live sessions ----
   /** Quotes a shell argument only when needed */
   const shq = (s: string): string => (/^[\w@%+=:,./~-]+$/.test(s) ? s : `'${s.replace(/'/g, `'\\''`)}'`);
@@ -445,7 +492,7 @@
   }
 
   // ---- Bulk edit: only ticked fields are applied ----
-  type BulkField = "username" | "keyPath" | "jump" | "keepalive" | "agent" | "autoLog";
+  type BulkField = "username" | "keyPath" | "jump" | "keepalive" | "agent" | "autoLog" | "tagsAdd" | "tagsRemove";
   interface BulkEdit {
     list: Profile[];
     on: Record<BulkField, boolean>;
@@ -455,18 +502,23 @@
     keepalive: string;
     agent: boolean;
     autoLog: boolean;
+    /** Comma-separated */
+    tagsAdd: string;
+    tagsRemove: string;
   }
 
   function startBulk(list: Profile[]): void {
     bulk = {
       list,
-      on: { username: false, keyPath: false, jump: false, keepalive: false, agent: false, autoLog: false },
+      on: { username: false, keyPath: false, jump: false, keepalive: false, agent: false, autoLog: false, tagsAdd: false, tagsRemove: false },
       username: "",
       keyPath: "",
       jump: "",
       keepalive: "",
       agent: true,
       autoLog: true,
+      tagsAdd: "",
+      tagsRemove: "",
     };
   }
 
@@ -480,6 +532,7 @@
     const k = bulk.keepalive.trim();
     if (bulk.on.keepalive && k && !(/^\d+$/.test(k) && (Number(k) === 0 || (Number(k) >= 5 && Number(k) <= 3600))))
       return t("profile.keepaliveRange");
+    if (bulk.on.tagsAdd && splitTags(bulk.tagsAdd).some((x) => x.length > TAG_MAX)) return t("profile.tagTooLong", { max: TAG_MAX });
     return null;
   });
 
@@ -499,6 +552,8 @@
         if (ssh && b.on.keepalive) c.keepaliveSecs = b.keepalive.trim() ? Number(b.keepalive.trim()) : null;
         if (ssh && b.on.agent) c.forwardAgent = b.agent;
         if (!isFtpProfile(p) && b.on.autoLog) c.autoLog = b.autoLog;
+        if (b.on.tagsAdd || b.on.tagsRemove)
+          Object.assign(c, retag(p, b.on.tagsAdd ? splitTags(b.tagsAdd) : [], b.on.tagsRemove ? splitTags(b.tagsRemove) : []));
         return Object.keys(c).length ? c : null;
       },
       updated,
@@ -688,6 +743,7 @@
             ],
           },
           colorItem,
+          { icon: "check", label: t("profile.tags"), children: tagItems(list) },
           favItem,
           { icon: "pencil", label: t("sidebar.bulkEdit"), run: () => startBulk(list) },
           { icon: "copy", label: t("sidebar.copySshConfig"), disabled: !ssh.length, run: () => void copy(sshConfig(list)) },
@@ -1060,10 +1116,16 @@
                 type="button"
                 class="flex min-w-0 flex-1 items-center gap-2 rounded-md py-1.5 pe-2 focus-visible:-outline-offset-2 {showHeader ? 'ps-6' : 'ps-2'}"
                 style={depth ? `padding-inline-start: ${1.5 + depth * 0.75}rem` : undefined}
-                title={t(isFtp ? "sidebar.rowHelpFtp" : isSsh ? "sidebar.rowHelp" : "sidebar.rowHelpTelnet", {
-                  name: p.name,
-                  proto: (p.protocol ?? "ftp").toUpperCase(),
-                })}
+                title={[
+                  t(isFtp ? "sidebar.rowHelpFtp" : isSsh ? "sidebar.rowHelp" : "sidebar.rowHelpTelnet", {
+                    name: p.name,
+                    proto: (p.protocol ?? "ftp").toUpperCase(),
+                  }),
+                  p.tags?.length ? p.tags.map((tag) => `#${tag}`).join(" ") : "",
+                  p.notes ?? "",
+                ]
+                  .filter(Boolean)
+                  .join("\n\n")}
                 data-row
                 data-id={p.id}
                 onclick={(e) => {
@@ -1149,6 +1211,13 @@
                         title={jumpTitle(p.jumpProfileId)}
                       >
                         {t("sidebar.jumpBadge")}
+                      </span>
+                    {/if}
+                    {#if p.tags?.length}
+                      <span class="flex min-w-0 gap-1 overflow-hidden" data-tags>
+                        {#each p.tags as tag (tag)}
+                          <span class="max-w-16 shrink-0 truncate rounded bg-wash px-1 text-[10px] leading-4 text-muted">{tag}</span>
+                        {/each}
                       </span>
                     {/if}
                   </span>
@@ -1514,6 +1583,16 @@
             <option value={true}>{t("sidebar.bulkOn")}</option>
             <option value={false}>{t("sidebar.bulkOff")}</option>
           </select>
+        </div>
+      </div>
+      <div class="grid grid-cols-2 gap-3">
+        <div>
+          <label class="check"><input type="checkbox" bind:checked={bulk.on.tagsAdd} />{t("sidebar.tagsAdd")}</label>
+          <input class="field" aria-label={t("sidebar.tagsAdd")} disabled={!bulk.on.tagsAdd} bind:value={bulk.tagsAdd} placeholder="web, prod" spellcheck="false" autocomplete="off" />
+        </div>
+        <div>
+          <label class="check"><input type="checkbox" bind:checked={bulk.on.tagsRemove} />{t("sidebar.tagsRemove")}</label>
+          <input class="field" aria-label={t("sidebar.tagsRemove")} disabled={!bulk.on.tagsRemove} bind:value={bulk.tagsRemove} spellcheck="false" autocomplete="off" />
         </div>
       </div>
       <p class="field-error min-h-4" role="alert">{bulkError ?? ""}</p>
