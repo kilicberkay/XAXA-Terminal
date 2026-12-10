@@ -65,7 +65,7 @@ describe("Toasts", () => {
     expect(toasts.map((t) => t.message)).toEqual(["Second"]);
   });
 
-  it("info/success close after 3.5 s, errors after 7 s", async () => {
+  it("info/success close after 3.5 s, errors stay until dismissed", async () => {
     render(Toasts);
     toast("Info");
     toast("Done", "success");
@@ -78,10 +78,23 @@ describe("Toasts", () => {
     await vi.advanceTimersByTimeAsync(1);
     expect(texts()).toEqual(["Error"]);
 
-    await vi.advanceTimersByTimeAsync(3499);
-    expect(items()).toHaveLength(1);
-    await vi.advanceTimersByTimeAsync(1);
-    expect(items()).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(600_000);
+    expect(texts()).toEqual(["Error"]);
+  });
+
+  it("error toasts have a Copy button that copies the message", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    render(Toasts);
+    toast("Info only");
+    toast("Disk full at 192.0.2.10", "error");
+    await tick();
+    const copyButtons = screen.getAllByRole("button", { name: "Copy message" });
+    expect(copyButtons).toHaveLength(1);
+    await fireEvent.click(copyButtons[0]);
+    expect(writeText).toHaveBeenCalledWith("Disk full at 192.0.2.10");
+    await tick();
+    expect(texts()).toContain("Copied to clipboard");
   });
 
   it("the timer of a manually closed toast does not close another toast later", async () => {
@@ -99,7 +112,7 @@ describe("Toasts", () => {
     expect(items()).toHaveLength(0);
   });
 
-  it("goes to the top layer with popover='manual' and hides when no toasts remain", async () => {
+  it("goes to the top layer with popover='manual', stays open and re-raises only above an open dialog", async () => {
     render(Toasts);
     const el = region();
     expect(el.getAttribute("popover")).toBe("manual");
@@ -113,19 +126,42 @@ describe("Toasts", () => {
 
     await fireEvent.click(screen.getByRole("button", { name: "Dismiss notification" }));
     await tick();
-    expect(hideSpy).toHaveBeenCalled();
-    expect(el.hasAttribute("data-popover-open")).toBe(false);
+    // The live regions stay mounted and shown: hiding and reshowing would announce old alerts again
+    expect(hideSpy).not.toHaveBeenCalled();
+    toast("Second");
+    await tick();
+    expect(hideSpy).not.toHaveBeenCalled();
+
+    const dialog = document.createElement("dialog");
+    dialog.setAttribute("open", "");
+    document.body.append(dialog);
+    toast("Above the dialog");
+    await tick();
+    expect(hideSpy).toHaveBeenCalledTimes(1);
+    expect(showSpy).toHaveBeenCalledTimes(2);
+    dialog.remove();
   });
 
-  it("toast text is selectable and error toasts have role='alert'", async () => {
+  it("toast text is selectable; only the newest toast is announced, through mounted live regions", async () => {
     render(Toasts);
+    const alert = region().querySelector('[role="alert"]')!;
+    const status = region().querySelector('[role="status"]')!;
     toast("Info", "info");
+    await tick();
+    await vi.advanceTimersByTimeAsync(50);
+    expect(status.textContent).toBe("Info: Info");
     toast("Critical error", "error");
     await tick();
+    await vi.advanceTimersByTimeAsync(50);
+    expect(alert.textContent).toBe("Critical error");
+    expect(status.textContent).toBe("");
     const list = items();
-    expect(list[0].getAttribute("role")).toBe("status");
-    expect(list[1].getAttribute("role")).toBe("alert");
+    expect(list.every((el) => el.getAttribute("role") === "group" && !el.hasAttribute("aria-live"))).toBe(true);
     expect(list[1].querySelector("p")?.className).toContain("select-text");
+    // Cleared again so showing the popover once more does not repeat it
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(alert.textContent).toBe("");
+    expect(region().contains(alert)).toBe(true);
   });
 
   it("pauses the timer on hover and resumes with the remaining time on leave", async () => {

@@ -608,6 +608,12 @@
   .field-error {
     @apply mt-1.5 text-xs leading-4 text-danger;
   }
+  /* Settings search: the setting that matches the filter */
+  .search-hit {
+    @apply rounded-lg bg-accent-soft;
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 4px;
+  }
 
   /* Inline checkbox: <label class="check"><input type="checkbox"> Text</label> */
   .check {

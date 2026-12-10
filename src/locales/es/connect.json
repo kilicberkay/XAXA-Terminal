@@ -30,5 +30,9 @@
   "connect.tlsCertTitle": "Certificado TLS no confiable",
   "connect.tlsCertBody": "No se pudo verificar el certificado TLS de {host} (autofirmado o no válido). ¿Conectar de todos modos?",
   "connect.tlsCertAccept": "Confiar y conectar",
-  "connect.fillTotp": "Rellenar código TOTP"
+  "connect.fillTotp": "Rellenar código TOTP",
+  "connect.connectOnce": "Conectar una vez",
+  "connect.connectOnceHelp": "Conectar una vez: se confía en la clave hasta que se cierre XAXA Terminal y no se guarda en known_hosts.",
+  "connect.hostKeyHopJump": "Esta clave pertenece al host de salto <b>{target}</b>, no al servidor de destino.",
+  "connect.hostKeyHopTarget": "Esta clave pertenece al servidor de destino <b>{target}</b>, al que se llega a través del host de salto."
 }

@@ -27,8 +27,8 @@ const num = (label: string) => screen.getByLabelText(label) as HTMLInputElement;
 const status = () => screen.getByRole("status");
 
 async function openCat(name: string): Promise<void> {
-  const nav = screen.getByRole("navigation", { name: "Settings" });
-  await fireEvent.click(within(nav).getByRole("button", { name }));
+  const nav = screen.getByRole("tablist", { name: "Settings" });
+  await fireEvent.click(within(nav).getByRole("tab", { name }));
   await tick();
 }
 
@@ -78,8 +78,8 @@ describe("SettingsDialog", () => {
     const search = screen.getByRole("searchbox", { name: "Search settings" });
     await fireEvent.input(search, { target: { value: "scrollback" } });
     await tick();
-    const nav = screen.getByRole("navigation", { name: "Settings" });
-    expect(within(nav).getAllByRole("button").map((b) => b.textContent?.trim())).toEqual(["Terminal"]);
+    const nav = screen.getByRole("tablist", { name: "Settings" });
+    expect(within(nav).getAllByRole("tab").map((b) => b.textContent?.trim())).toEqual(["Terminal"]);
     expect(screen.getByLabelText("Scrollback")).toBeTruthy();
     await fireEvent.input(search, { target: { value: "zzzz-no-match" } });
     await tick();
@@ -97,8 +97,8 @@ describe("SettingsDialog", () => {
     render(SettingsDialog);
     await fireEvent.input(screen.getByRole("searchbox", { name: "Search settings" }), { target: { value: q } });
     await tick();
-    const nav = screen.getByRole("navigation", { name: "Settings" });
-    expect(within(nav).getAllByRole("button").map((b) => b.textContent?.trim())).toContain(cat);
+    const nav = screen.getByRole("tablist", { name: "Settings" });
+    expect(within(nav).getAllByRole("tab").map((b) => b.textContent?.trim())).toContain(cat);
   });
 
   it.each([
@@ -458,6 +458,142 @@ describe("SettingsDialog", () => {
     await fireEvent.click(screen.getByRole("button", { name: "Reset to default: New local terminal tab" }));
     expect(settings.shortcuts).toEqual({});
     expect(rec.textContent?.trim()).toBe("Ctrl+Shift+T");
+  });
+
+  it("categories are tabs: one tab stop, arrows/Home/End move and open, the panel is labelled by the tab", async () => {
+    render(SettingsDialog);
+    const tabs = within(screen.getByRole("tablist", { name: "Settings" })).getAllByRole("tab");
+    expect(tabs.map((t) => t.tabIndex)).toEqual([0, -1, -1, -1, -1, -1]);
+    expect(tabs[0].getAttribute("aria-selected")).toBe("true");
+    tabs[0].focus();
+    await fireEvent.keyDown(tabs[0], { key: "ArrowDown" });
+    await tick();
+    expect(document.activeElement).toBe(tabs[1]);
+    expect(tabs[1].getAttribute("aria-selected")).toBe("true");
+    expect(screen.getByRole("tabpanel", { name: "Terminal" })).toBeTruthy();
+    await fireEvent.keyDown(tabs[1], { key: "End" });
+    await tick();
+    expect(document.activeElement).toBe(tabs[5]);
+    await fireEvent.keyDown(tabs[5], { key: "ArrowDown" });
+    await tick();
+    expect(document.activeElement).toBe(tabs[0]);
+    await fireEvent.keyDown(tabs[0], { key: "ArrowUp" });
+    await tick();
+    expect(document.activeElement).toBe(tabs[5]);
+    await fireEvent.keyDown(tabs[5], { key: "Home" });
+    await tick();
+    expect(document.activeElement).toBe(tabs[0]);
+  });
+
+  it("search highlights the matching setting and Enter moves focus to it", async () => {
+    render(SettingsDialog);
+    const search = screen.getByRole("searchbox", { name: "Search settings" });
+    await fireEvent.input(search, { target: { value: "line height" } });
+    await flush();
+    const hits = document.querySelectorAll(".search-hit");
+    expect(hits).toHaveLength(1);
+    const field = screen.getByLabelText("Line height");
+    expect(hits[0].contains(field)).toBe(true);
+    await fireEvent.keyDown(search, { key: "Enter" });
+    expect(document.activeElement).toBe(field);
+    await fireEvent.input(search, { target: { value: "" } });
+    await flush();
+    expect(document.querySelectorAll(".search-hit")).toHaveLength(0);
+  });
+
+  it.each([
+    ["keychain", "Security & Vault"],
+    ["remember on this device", "Security & Vault"],
+    ["vault folder", "Security & Vault"],
+    ["confirm before closing", "General"],
+    ["download updates", "About & Updates"],
+    ["transfer finished", "General"],
+    ["accent", "General"],
+    ["export settings", "General"],
+  ])("settings without a search label before are found: %j → %s", async (q, cat) => {
+    render(SettingsDialog);
+    await fireEvent.input(screen.getByRole("searchbox", { name: "Search settings" }), { target: { value: q } });
+    await tick();
+    const nav = screen.getByRole("tablist", { name: "Settings" });
+    expect(within(nav).getAllByRole("tab").map((b) => b.textContent?.trim())).toContain(cat);
+  });
+
+  it("line height saves while typing, is clamped on change and has its range as help", async () => {
+    render(SettingsDialog);
+    await openCat("Terminal");
+    const field = num("Line height");
+    expect(field.getAttribute("aria-describedby")).toBe("st-line-height-help");
+    expect(document.getElementById("st-line-height-help")?.textContent).toBe("1.0–2.0 × the font size");
+    await fireEvent.input(field, { target: { value: "1.5" } });
+    expect(settings.lineHeight).toBe(1.5);
+    await fireEvent.change(field, { target: { value: "7" } });
+    expect(settings.lineHeight).toBe(2);
+    expect(field.value).toBe("2");
+  });
+
+  it("interface size and accent colour", async () => {
+    render(SettingsDialog);
+    const group = screen.getByRole("group", { name: "Interface size" });
+    await fireEvent.click(within(group).getByRole("button", { name: "110%" }));
+    expect(settings.uiScale).toBe(110);
+    expect(within(group).getByRole("button", { name: "110%" }).getAttribute("aria-pressed")).toBe("true");
+    const color = screen.getByLabelText("Accent color") as HTMLInputElement;
+    expect(color.value).toBe("#f74a87");
+    await fireEvent.change(color, { target: { value: "#22c55e" } });
+    expect(settings.accentColor).toBe("#22c55e");
+    await fireEvent.click(btn("Use default"));
+    expect(settings.accentColor).toBe("");
+    expect(screen.queryByRole("button", { name: "Use default" })).toBeNull();
+  });
+
+  it("exports settings to a JSON file and imports them back", async () => {
+    const { save } = await import("@tauri-apps/plugin-dialog");
+    let written = "";
+    const api = mockApi({
+      fs_write_text: (a) => {
+        written = a.content as string;
+      },
+      fs_read_text: () => written,
+    });
+    settings.fontSize = 21;
+    vi.mocked(save).mockResolvedValueOnce("/home/u/xaxa-settings.json");
+    render(SettingsDialog);
+    await fireEvent.click(btn("Export settings"));
+    await flush();
+    expect(api.argsOf("fs_write_text")[0].path).toBe("/home/u/xaxa-settings.json");
+    expect(JSON.parse(written).settings.fontSize).toBe(21);
+    expect(toasts.at(-1)?.message).toBe("Settings exported");
+
+    settings.fontSize = 13;
+    vi.mocked(openFile).mockResolvedValueOnce("/home/u/xaxa-settings.json");
+    await fireEvent.click(btn("Import settings"));
+    await flush();
+    expect(settings.fontSize).toBe(21);
+    expect(toasts.at(-1)?.message).toBe("Settings imported");
+
+    written = '{"hosts": []}';
+    vi.mocked(openFile).mockResolvedValueOnce("/home/u/other.json");
+    await fireEvent.click(btn("Import settings"));
+    await flush();
+    expect(toasts.at(-1)).toMatchObject({ kind: "error", message: "This file is not an XAXA settings export." });
+  });
+
+  it("reset to defaults asks first; Cancel keeps the settings", async () => {
+    settings.fontSize = 22;
+    render(SettingsDialog);
+    await fireEvent.click(btn("Reset to defaults"));
+    await tick();
+    const dlg = screen.getByRole("dialog", { name: "Reset to defaults" });
+    expect(dlg.getAttribute("aria-describedby")).toBe("st-reset-body");
+    await fireEvent.click(within(dlg).getByRole("button", { name: "Cancel" }));
+    await tick();
+    expect(settings.fontSize).toBe(22);
+    await fireEvent.click(btn("Reset to defaults"));
+    await tick();
+    await fireEvent.click(within(screen.getByRole("dialog", { name: "Reset to defaults" })).getByRole("button", { name: "Reset to defaults" }));
+    await tick();
+    expect(settings.fontSize).toBe(13);
+    expect(toasts.at(-1)?.message).toBe("Settings reset to defaults");
   });
 
   it("accessibility: controls in every category have names", async () => {

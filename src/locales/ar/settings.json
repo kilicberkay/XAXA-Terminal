@@ -150,5 +150,21 @@
   "settings.shortcutMoveTabRight": "نقل التبويب إلى الأمام",
   "settings.shortcutToggleRecording": "بدء / إيقاف التسجيل",
   "settings.shortcutToggleBroadcast": "تبديل التنفيذ المتعدد",
-  "settings.shortcutList": "عرض اختصارات لوحة المفاتيح"
+  "settings.shortcutList": "عرض اختصارات لوحة المفاتيح",
+  "settings.uiScale": "حجم الواجهة",
+  "settings.accentColor": "لون التمييز",
+  "settings.accentColorHelp": "يُعدَّل تلقائيًا عند الحاجة لتبقى النصوص وعناصر التحكم مقروءة في كلا السمتين.",
+  "settings.accentReset": "استخدام الافتراضي",
+  "settings.lineHeightHelp": "{min}–{max} × حجم الخط",
+  "settings.backup": "ملف الإعدادات",
+  "settings.backupHelp": "انقل إعداداتك إلى حاسوب آخر كملف JSON. تبقى الملفات الشخصية وكلمات المرور في الخزنة؛ استخدم التصدير المشفّر لها.",
+  "settings.settingsFile": "إعدادات XAXA",
+  "settings.exportSettings": "تصدير الإعدادات",
+  "settings.importSettings": "استيراد الإعدادات",
+  "settings.exported": "تم تصدير الإعدادات",
+  "settings.imported": "تم استيراد الإعدادات",
+  "settings.importInvalid": "هذا الملف ليس تصديرًا لإعدادات XAXA.",
+  "settings.resetSettings": "الاستعادة إلى الافتراضي",
+  "settings.resetConfirm": "تعود كل الإعدادات، بما فيها الاختصارات والسمة واللغة، إلى قيمها الافتراضية. لا تتغير الملفات الشخصية وكلمات المرور والمضيفون المعروفون.",
+  "settings.resetDone": "تمت استعادة الإعدادات الافتراضية"
 }

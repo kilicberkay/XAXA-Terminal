@@ -2,5 +2,6 @@
   "app.contentProtectionFailed": "Ekran görüntüsü koruması açılamadı: {error}",
   "app.connecting": "Bağlanıyor…",
   "app.disconnected": "Bağlantı koptu",
-  "app.reconnect": "Yeniden bağlan"
+  "app.reconnect": "Yeniden bağlan",
+  "app.editProfile": "Profili düzenle"
 }

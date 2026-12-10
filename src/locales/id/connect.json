@@ -30,5 +30,9 @@
   "connect.tlsCertTitle": "Sertifikat TLS tidak tepercaya",
   "connect.tlsCertBody": "Sertifikat TLS untuk {host} tidak dapat diverifikasi (ditandatangani sendiri atau tidak valid). Tetap sambungkan?",
   "connect.tlsCertAccept": "Percayai dan sambungkan",
-  "connect.fillTotp": "Isi kode TOTP"
+  "connect.fillTotp": "Isi kode TOTP",
+  "connect.connectOnce": "Hubungkan sekali",
+  "connect.connectOnceHelp": "Hubungkan sekali: kunci dipercaya sampai XAXA Terminal ditutup dan tidak disimpan ke known_hosts.",
+  "connect.hostKeyHopJump": "Kunci ini milik host lompat <b>{target}</b>, bukan server tujuan.",
+  "connect.hostKeyHopTarget": "Kunci ini milik server tujuan <b>{target}</b>, yang dijangkau melalui host lompat."
 }

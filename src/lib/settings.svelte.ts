@@ -1,4 +1,5 @@
 import { tick, untrack } from "svelte";
+import { ACCENT_VARS, accentVars, validAccent } from "./accent";
 import { cleanRules, defaultRules, type HighlightRule } from "./keywordHighlight";
 import { isLocale, type Language } from "./locales";
 import { reveal } from "./theme-reveal";
@@ -268,7 +269,15 @@ export interface Settings {
   autoLogPlain: boolean;
   /** Automatic plain logs: [YYYY-MM-DD HH:MM:SS] before each line */
   autoLogTimestamps: boolean;
+  /** Interface size in percent (root font size) */
+  uiScale: number;
+  /** Custom accent colour (#rrggbb); empty = brand pink */
+  accentColor: string;
+  /** First-run checklist on Home: steps the user did and whether it was dismissed */
+  checklist: { palette: boolean; theme: boolean; hidden: boolean };
 }
+
+export const UI_SCALES = [90, 100, 110, 125];
 
 export const AUTO_LOCK_OPTIONS = [0, 5, 15, 30, 60];
 
@@ -318,6 +327,9 @@ const DEFAULTS: Settings = {
   autoLogDir: "",
   autoLogPlain: true,
   autoLogTimestamps: true,
+  uiScale: 100,
+  accentColor: "",
+  checklist: { palette: false, theme: false, hidden: false },
 };
 
 export const MAX_EDITOR_LEN = 260;
@@ -335,6 +347,12 @@ function load(): Settings {
   } catch {
     // corrupt record: continue with defaults
   }
+  return parseSettings(raw);
+}
+
+/** Validates every field (stored record, imported file); anything missing or invalid gets its default */
+function parseSettings(raw: Partial<Settings>): Settings {
+  const checklist: Partial<Settings["checklist"]> = raw.checklist && typeof raw.checklist === "object" ? raw.checklist : {};
   return {
     theme: raw.theme === "light" || raw.theme === "dark" ? raw.theme : "system",
     fontSize: clamp(raw.fontSize, FONT_MIN, FONT_MAX, DEFAULTS.fontSize),
@@ -398,7 +416,40 @@ function load(): Settings {
     autoLogDir: typeof raw.autoLogDir === "string" ? raw.autoLogDir.slice(0, 1024) : "",
     autoLogPlain: typeof raw.autoLogPlain === "boolean" ? raw.autoLogPlain : DEFAULTS.autoLogPlain,
     autoLogTimestamps: typeof raw.autoLogTimestamps === "boolean" ? raw.autoLogTimestamps : DEFAULTS.autoLogTimestamps,
+    uiScale: UI_SCALES.includes(raw.uiScale as number) ? (raw.uiScale as number) : DEFAULTS.uiScale,
+    accentColor: validAccent(raw.accentColor) ? raw.accentColor.toLowerCase() : "",
+    checklist: {
+      palette: checklist.palette === true,
+      theme: checklist.theme === true,
+      hidden: checklist.hidden === true,
+    },
   };
+}
+
+const SETTINGS_FILE_FORMAT = "xaxa-terminal-settings";
+
+/** Settings as the text of an export file */
+export function exportSettings(): string {
+  return JSON.stringify({ format: SETTINGS_FILE_FORMAT, version: 1, settings: $state.snapshot(settings) }, null, 2);
+}
+
+/** Applies an export file; values it lacks keep their current setting, invalid ones get the default. false: not a settings export */
+export function importSettings(text: string): boolean {
+  let file: { format?: unknown; settings?: unknown } | null;
+  try {
+    file = JSON.parse(text);
+  } catch {
+    return false;
+  }
+  if (!file || typeof file !== "object" || file.format !== SETTINGS_FILE_FORMAT || !file.settings || typeof file.settings !== "object") {
+    return false;
+  }
+  Object.assign(settings, parseSettings({ ...$state.snapshot(settings), ...(file.settings as Partial<Settings>) }));
+  return true;
+}
+
+export function resetSettings(): void {
+  Object.assign(settings, parseSettings({}));
 }
 
 export const settings = $state<Settings>(load());
@@ -437,9 +488,20 @@ $effect.root(() => {
     void settings.theme;
     untrack(() => applyTheme());
   });
+  $effect(applyLook);
 });
 
 applyTheme();
+applyLook();
+
+/** UI scale (rem-based layout follows the root font size) and accent colour, applied before the first render */
+function applyLook(): void {
+  const root = document.documentElement;
+  root.style.fontSize = settings.uiScale === 100 ? "" : `${settings.uiScale}%`;
+  const vars = accentVars(settings.accentColor);
+  for (const name of ACCENT_VARS) root.style.removeProperty(name);
+  for (const [name, value] of Object.entries(vars)) root.style.setProperty(name, value);
+}
 
 /** origin: the clicked button; the new theme spreads from there as a wave */
 export function setTheme(theme: Theme, origin?: Element | null): void {

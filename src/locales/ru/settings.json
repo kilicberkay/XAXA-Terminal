@@ -150,5 +150,21 @@
   "settings.shortcutMoveTabRight": "Переместить вкладку вправо",
   "settings.shortcutToggleRecording": "Начать / остановить запись",
   "settings.shortcutToggleBroadcast": "Переключить мультивыполнение",
-  "settings.shortcutList": "Показать сочетания клавиш"
+  "settings.shortcutList": "Показать сочетания клавиш",
+  "settings.uiScale": "Размер интерфейса",
+  "settings.accentColor": "Акцентный цвет",
+  "settings.accentColorHelp": "При необходимости корректируется автоматически, чтобы текст и элементы управления оставались читаемыми в обеих темах.",
+  "settings.accentReset": "По умолчанию",
+  "settings.lineHeightHelp": "{min}–{max} × размер шрифта",
+  "settings.backup": "Файл настроек",
+  "settings.backupHelp": "Перенесите настройки на другой компьютер в виде JSON-файла. Профили и пароли остаются в хранилище; для них используйте зашифрованный экспорт.",
+  "settings.settingsFile": "Настройки XAXA",
+  "settings.exportSettings": "Экспорт настроек",
+  "settings.importSettings": "Импорт настроек",
+  "settings.exported": "Настройки экспортированы",
+  "settings.imported": "Настройки импортированы",
+  "settings.importInvalid": "Этот файл не является экспортом настроек XAXA.",
+  "settings.resetSettings": "Сбросить по умолчанию",
+  "settings.resetConfirm": "Все настройки, включая сочетания клавиш, тему и язык, вернутся к значениям по умолчанию. Профили, пароли и известные хосты не изменятся.",
+  "settings.resetDone": "Настройки сброшены по умолчанию"
 }

@@ -150,5 +150,21 @@
   "settings.shortcutMoveTabRight": "Mover pestaña a la derecha",
   "settings.shortcutToggleRecording": "Iniciar / detener grabación",
   "settings.shortcutToggleBroadcast": "Alternar multiejecución",
-  "settings.shortcutList": "Mostrar atajos de teclado"
+  "settings.shortcutList": "Mostrar atajos de teclado",
+  "settings.uiScale": "Tamaño de la interfaz",
+  "settings.accentColor": "Color de acento",
+  "settings.accentColorHelp": "Se ajusta automáticamente cuando hace falta para que el texto y los controles sigan siendo legibles en ambos temas.",
+  "settings.accentReset": "Usar predeterminado",
+  "settings.lineHeightHelp": "{min}–{max} × el tamaño de fuente",
+  "settings.backup": "Archivo de configuración",
+  "settings.backupHelp": "Lleva tu configuración a otro equipo como archivo JSON. Los perfiles y contraseñas se quedan en la bóveda; para ellos usa la exportación cifrada.",
+  "settings.settingsFile": "Configuración de XAXA",
+  "settings.exportSettings": "Exportar configuración",
+  "settings.importSettings": "Importar configuración",
+  "settings.exported": "Configuración exportada",
+  "settings.imported": "Configuración importada",
+  "settings.importInvalid": "Este archivo no es una exportación de configuración de XAXA.",
+  "settings.resetSettings": "Restablecer valores predeterminados",
+  "settings.resetConfirm": "Todos los ajustes, incluidos atajos, tema e idioma, vuelven a su valor predeterminado. Los perfiles, contraseñas y hosts conocidos no cambian.",
+  "settings.resetDone": "Configuración restablecida"
 }

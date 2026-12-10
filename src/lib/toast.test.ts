@@ -25,7 +25,7 @@ describe("toast", () => {
     expect(toasts[1].id).toBeGreaterThan(toasts[0].id);
   });
 
-  it("info/success close by themselves after 3.5 s, error after 7 s", () => {
+  it("info/success close by themselves after 3.5 s, errors stay until dismissed", () => {
     toast("i", "info");
     toast("s", "success");
     toast("e", "error");
@@ -33,9 +33,20 @@ describe("toast", () => {
     expect(toasts).toHaveLength(3);
     vi.advanceTimersByTime(1);
     expect(toasts.map((t) => t.message)).toEqual(["e"]);
-    vi.advanceTimersByTime(3499);
+    vi.advanceTimersByTime(600_000);
+    expect(toasts.map((t) => t.message)).toEqual(["e"]);
+    // Hovering a sticky toast must not dismiss it on leave
+    pauseToast(toasts[0].id);
+    resumeToast(toasts[0].id);
+    vi.advanceTimersByTime(600_000);
     expect(toasts).toHaveLength(1);
-    vi.advanceTimersByTime(1);
+    dismiss(toasts[0].id);
+    expect(toasts).toHaveLength(0);
+  });
+
+  it("an explicit duration still closes an error toast", () => {
+    toast("e", "error", 5000);
+    vi.advanceTimersByTime(5000);
     expect(toasts).toHaveLength(0);
   });
 

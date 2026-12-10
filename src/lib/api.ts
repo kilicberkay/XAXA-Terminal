@@ -158,8 +158,9 @@ export interface HostKeyInfo {
 export type ConnectResult =
   /** warnings: X11 problems found while connecting (error keys), omitted when empty */
   | { status: "connected"; connId: string; warnings?: string[] }
-  | ({ status: "hostKeyUnknown" } & HostKeyInfo)
-  | ({ status: "hostKeyChanged"; previousFingerprint: string } & HostKeyInfo)
+  /** hop: which hop presented the key; jumpId: the jump host's profile id (hop "jump") */
+  | ({ status: "hostKeyUnknown"; hop: Hop; jumpId?: string } & HostKeyInfo)
+  | ({ status: "hostKeyChanged"; previousFingerprint: string; hop: Hop; jumpId?: string } & HostKeyInfo)
   /** jumpId: profile id of the jump host that asks (hop "jump") */
   | { status: "needSecret"; kind: "password" | "passphrase" | "proxyPassword"; hop: Hop; jumpId?: string }
   | { status: "authFailed"; message: string; hop: Hop; jumpId?: string }
@@ -503,8 +504,9 @@ export const api = {
   sshConnect: (req: ConnectRequest) => invoke<ConnectResult>("ssh_connect", { req }),
   sshDefaultKeys: () => invoke<string[]>("ssh_default_keys"),
   /** Writes the key seen in the last connection attempt to known_hosts; replace=true replaces a changed key */
-  sshTrustHostKey: (host: string, port: number, fingerprint: string, replace: boolean) =>
-    invoke<void>("ssh_trust_host_key", { host, port, fingerprint, replace }),
+  /** once: trust an unknown key until the app quits, without saving it */
+  sshTrustHostKey: (host: string, port: number, fingerprint: string, replace: boolean, once = false) =>
+    invoke<void>("ssh_trust_host_key", { host, port, fingerprint, replace, once }),
   sshDisconnect: (connId: string) => invoke<void>("ssh_disconnect", { connId }),
   /** Pings the server; a dead connection is closed as lost (ssh-closed) */
   sshProbe: (connId: string) => invoke<void>("ssh_probe", { connId }),

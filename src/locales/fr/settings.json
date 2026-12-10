@@ -150,5 +150,21 @@
   "settings.shortcutMoveTabRight": "Déplacer l'onglet à droite",
   "settings.shortcutToggleRecording": "Démarrer / arrêter l'enregistrement",
   "settings.shortcutToggleBroadcast": "Basculer la multi-exécution",
-  "settings.shortcutList": "Afficher les raccourcis clavier"
+  "settings.shortcutList": "Afficher les raccourcis clavier",
+  "settings.uiScale": "Taille de l’interface",
+  "settings.accentColor": "Couleur d’accentuation",
+  "settings.accentColorHelp": "Ajustée automatiquement si nécessaire pour que le texte et les contrôles restent lisibles dans les deux thèmes.",
+  "settings.accentReset": "Utiliser la valeur par défaut",
+  "settings.lineHeightHelp": "{min}–{max} × la taille de police",
+  "settings.backup": "Fichier de paramètres",
+  "settings.backupHelp": "Transférez vos paramètres vers un autre ordinateur sous forme de fichier JSON. Les profils et mots de passe restent dans le coffre ; utilisez l’export chiffré pour eux.",
+  "settings.settingsFile": "Paramètres XAXA",
+  "settings.exportSettings": "Exporter les paramètres",
+  "settings.importSettings": "Importer les paramètres",
+  "settings.exported": "Paramètres exportés",
+  "settings.imported": "Paramètres importés",
+  "settings.importInvalid": "Ce fichier n’est pas un export de paramètres XAXA.",
+  "settings.resetSettings": "Rétablir les valeurs par défaut",
+  "settings.resetConfirm": "Tous les paramètres, y compris les raccourcis, le thème et la langue, reviennent à leur valeur par défaut. Les profils, mots de passe et hôtes connus ne changent pas.",
+  "settings.resetDone": "Paramètres réinitialisés"
 }

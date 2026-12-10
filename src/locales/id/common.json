@@ -10,5 +10,8 @@
   "common.cancel": "Batal",
   "common.save": "Simpan",
   "common.loading": "Memuat…",
-  "common.retry": "Coba lagi"
+  "common.retry": "Coba lagi",
+  "common.copyMessage": "Salin pesan",
+  "common.copied": "Disalin ke papan klip",
+  "common.copyFailed": "Tidak dapat menyalin ke papan klip"
 }

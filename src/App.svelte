@@ -82,9 +82,14 @@
   // Ctrl+wheel must not zoom the page (TerminalPane changes the font size in the terminal)
     const noZoom = (e: WheelEvent) => e.ctrlKey && e.preventDefault();
     addEventListener("wheel", noZoom, { passive: false });
+    // Timers do not run while the OS sleeps: a tick that comes much later than planned means the machine slept
+    let lastTick = Date.now();
     const idleTimer = setInterval(() => {
+      const now = Date.now();
+      const slept = now - lastTick > SLEEP_GAP_MS;
+      lastTick = now;
       const min = settings.autoLockMinutes;
-      if (min > 0 && Date.now() - lastActivity >= min * 60_000) lockVault();
+      if (min > 0 && (slept || now - lastActivity >= min * 60_000)) lockVault();
     }, 10_000);
     return () => {
       disposed = true;
@@ -112,6 +117,8 @@
     api.setStartMinimized(settings.startMinimized).catch(() => {});
   });
 
+  // Larger than background timer throttling (WebViews may delay hidden-window timers to once a minute)
+  const SLEEP_GAP_MS = 3 * 60_000;
   // Auto-lock: last keyboard/mouse/touch activity in the window (xterm included)
   let lastActivity = Date.now();
   const touch = () => (lastActivity = Date.now());
@@ -264,11 +271,20 @@
                 {#if tab.connecting}
                   <span class="flex items-center gap-2"><Icon name="refresh" class="animate-spin" />{t("app.connecting")}</span>
                 {:else}
-                  <div class="flex flex-col items-center gap-3">
+                  {@const profile = app.profiles.find((p) => p.id === tab.req?.profileId)}
+                  <div class="flex max-w-md flex-col items-center gap-3 px-6 text-center">
                     <span class="flex items-center gap-2"><Icon name="unplug" class="text-danger" />{t("app.disconnected")}</span>
-                    <button type="button" class="btn btn-primary" onclick={() => connectTab(tab)}>
-                      <Icon name="refresh" size={14} />{t("app.reconnect")}
-                    </button>
+                    {#if tab.lastError}<p class="text-xs break-words text-fg-2 select-text">{tab.lastError}</p>{/if}
+                    <div class="flex flex-wrap justify-center gap-2">
+                      <button type="button" class="btn btn-primary" onclick={() => connectTab(tab)}>
+                        <Icon name="refresh" size={14} />{t("app.reconnect")}
+                      </button>
+                      {#if profile}
+                        <button type="button" class="btn" onclick={() => (app.editor = { profile })}>
+                          <Icon name="pencil" size={14} />{t("app.editProfile")}
+                        </button>
+                      {/if}
+                    </div>
                   </div>
                 {/if}
               </div>
@@ -290,11 +306,20 @@
                 {#if tab.connecting}
                   <span class="flex items-center gap-2"><Icon name="refresh" class="animate-spin" />{t("app.connecting")}</span>
                 {:else}
-                  <div class="flex flex-col items-center gap-3">
+                  {@const profile = app.profiles.find((p) => p.id === tab.ftpReq?.profileId)}
+                  <div class="flex max-w-md flex-col items-center gap-3 px-6 text-center">
                     <span class="flex items-center gap-2"><Icon name="unplug" class="text-danger" />{t("app.disconnected")}</span>
-                    <button type="button" class="btn btn-primary" onclick={() => connectFtpTab(tab)}>
-                      <Icon name="refresh" size={14} />{t("app.reconnect")}
-                    </button>
+                    {#if tab.lastError}<p class="text-xs break-words text-fg-2 select-text">{tab.lastError}</p>{/if}
+                    <div class="flex flex-wrap justify-center gap-2">
+                      <button type="button" class="btn btn-primary" onclick={() => connectFtpTab(tab)}>
+                        <Icon name="refresh" size={14} />{t("app.reconnect")}
+                      </button>
+                      {#if profile}
+                        <button type="button" class="btn" onclick={() => (app.editor = { profile })}>
+                          <Icon name="pencil" size={14} />{t("app.editProfile")}
+                        </button>
+                      {/if}
+                    </div>
                   </div>
                 {/if}
               </div>

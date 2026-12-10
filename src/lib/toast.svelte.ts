@@ -24,11 +24,16 @@ const MAX_TOASTS = 5;
 function scheduleDismiss(id: number, ms: number): void {
   const prev = timers.get(id);
   if (prev?.timer !== null && prev?.timer !== undefined) clearTimeout(prev.timer);
+  // ms <= 0: stays until dismissed (errors by default, so the message can be read and copied)
+  if (ms <= 0) {
+    timers.delete(id);
+    return;
+  }
   const timer = setTimeout(() => dismiss(id), ms);
   timers.set(id, { timer, remaining: ms, startedAt: Date.now() });
 }
 
-export function toast(message: string, kind: ToastKind = "info", ms = kind === "error" ? 7000 : 3500, action?: Toast["action"]): void {
+export function toast(message: string, kind: ToastKind = "info", ms = kind === "error" ? 0 : 3500, action?: Toast["action"]): void {
   const existing = toasts.find((t) => t.message === message && t.kind === kind);
   if (existing) {
     scheduleDismiss(existing.id, ms);

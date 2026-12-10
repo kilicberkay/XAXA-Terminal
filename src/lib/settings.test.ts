@@ -63,6 +63,9 @@ const DEFAULTS = {
   autoLogDir: "",
   autoLogPlain: true,
   autoLogTimestamps: true,
+  uiScale: 100,
+  accentColor: "",
+  checklist: { palette: false, theme: false, hidden: false },
 };
 
 beforeEach(() => {
@@ -134,6 +137,9 @@ describe("loading", () => {
       autoLogDir: "/home/u/audit",
       autoLogPlain: false,
       autoLogTimestamps: false,
+      uiScale: 90,
+      accentColor: "#4a90e2",
+      checklist: { palette: true, theme: false, hidden: true },
     };
     expect({ ...(await load(v)).settings }).toEqual(v);
   });
@@ -294,6 +300,63 @@ describe("persistence", () => {
     flushSync();
     expect(m.ui.dark).toBe(false);
     spy.mockRestore();
+  });
+});
+
+describe("ui scale and accent colour", () => {
+  const root = () => document.documentElement;
+  afterEach(() => root().removeAttribute("style"));
+
+  it("apply at startup and follow changes; invalid values fall back", async () => {
+    const m = await load({ uiScale: 125, accentColor: "#22C55E" });
+    expect(m.settings.uiScale).toBe(125);
+    expect(m.settings.accentColor).toBe("#22c55e");
+    expect(root().style.fontSize).toBe("125%");
+    expect(root().style.getPropertyValue("--color-primary-500")).not.toBe("");
+    m.settings.uiScale = 100;
+    m.settings.accentColor = "";
+    flushSync();
+    expect(root().style.fontSize).toBe("");
+    expect(root().style.getPropertyValue("--color-primary-500")).toBe("");
+    expect(root().style.getPropertyValue("--primary-rgb")).toBe("");
+
+    const bad = await load({ uiScale: 300, accentColor: "red;}", checklist: "x" });
+    expect(bad.settings.uiScale).toBe(100);
+    expect(bad.settings.accentColor).toBe("");
+    expect(bad.settings.checklist).toEqual(DEFAULTS.checklist);
+  });
+});
+
+describe("export, import and reset", () => {
+  it("an export imports back; missing values keep the current setting, invalid ones get the default", async () => {
+    const m = await load({ fontSize: 20, theme: "dark" });
+    const file = m.exportSettings();
+    m.settings.fontSize = 14;
+    expect(m.importSettings(file)).toBe(true);
+    expect(m.settings.fontSize).toBe(20);
+
+    const partial = JSON.stringify({ format: "xaxa-terminal-settings", version: 1, settings: { scrollback: 99_999_999, cursorBlink: false } });
+    expect(m.importSettings(partial)).toBe(true);
+    expect(m.settings.fontSize).toBe(20);
+    expect(m.settings.cursorBlink).toBe(false);
+    expect(m.settings.scrollback).toBe(100000);
+  });
+
+  it.each([
+    ["not JSON", "{oops"],
+    ["null", "null"],
+    ["another format", JSON.stringify({ format: "other", settings: { fontSize: 20 } })],
+    ["no settings object", JSON.stringify({ format: "xaxa-terminal-settings", settings: 5 })],
+  ])("rejects %s without changing anything", async (_, text) => {
+    const m = await load({ fontSize: 18 });
+    expect(m.importSettings(text)).toBe(false);
+    expect(m.settings.fontSize).toBe(18);
+  });
+
+  it("reset restores every default", async () => {
+    const m = await load({ fontSize: 20, theme: "dark", shortcuts: { newTab: "Ctrl+Shift+N" }, uiScale: 90 });
+    m.resetSettings();
+    expect({ ...m.settings }).toEqual(DEFAULTS);
   });
 });
 

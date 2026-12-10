@@ -157,9 +157,9 @@
   {/snippet}
 </Modal>
 
-<Modal bind:open={confirmOpen} title={t("security.khRemoveTitle")}>
+<Modal bind:open={confirmOpen} title={t("security.khRemoveTitle")} describedby="kh-remove-body">
   {#if target}
-    <div class="space-y-2">
+    <div id="kh-remove-body" class="space-y-2">
       <p>
         {#each rich("security.khRemoveConfirm", { host: hostName(target.host), algorithm: target.algorithm }) as s, i (i)}{#if s.tag}<code
               class="font-mono text-fg-strong">{s.text}</code
@@ -170,7 +170,7 @@
     </div>
   {/if}
   {#snippet footer()}
-    <button type="button" class="btn" onclick={() => (confirmOpen = false)}>{t("security.cancel")}</button>
+    <button type="button" class="btn" onclick={() => (confirmOpen = false)}>{t("common.cancel")}</button>
     <button type="button" class="btn btn-danger" disabled={busy} onclick={remove}>
       <Icon name={busy ? "refresh" : "trash"} size={14} class={busy ? "animate-spin" : ""} />{t("security.khRemove")}
     </button>

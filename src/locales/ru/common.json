@@ -10,5 +10,8 @@
   "common.cancel": "Отмена",
   "common.save": "Сохранить",
   "common.loading": "Загрузка…",
-  "common.retry": "Повторить"
+  "common.retry": "Повторить",
+  "common.copyMessage": "Копировать сообщение",
+  "common.copied": "Скопировано в буфер обмена",
+  "common.copyFailed": "Не удалось скопировать в буфер обмена"
 }

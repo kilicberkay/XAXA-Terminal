@@ -120,6 +120,8 @@ export interface Tab {
   autoTitle?: string;
   /** Tab color chosen for this tab only (otherwise the profile's color) */
   color?: ProfileColor | null;
+  /** SFTP/FTP: why the connection last dropped or failed (shown on the disconnected screen) */
+  lastError?: string | null;
 }
 
 /** Pane grid. main: the first pane fills the whole left column, the others stack on the right (cols = 2) */
@@ -1554,7 +1556,7 @@ export async function connectTab(tab: Tab): Promise<void> {
   }
   if (!connId || !attachConn(tab, connId, tab.req.profileId)) {
     if (!tab.connId) closeTab(tab.id); // don't leave a tab that never connected
-  }
+  } else tab.lastError = null;
 }
 
 export function handleFtpClosed({ connId, reason }: FtpClosedEvent): void {
@@ -1562,6 +1564,7 @@ export function handleFtpClosed({ connId, reason }: FtpClosedEvent): void {
   const connection = app.connections[connId];
   if (connection?.status !== "connected") return;
   connection.status = "closed";
+  for (const tab of app.tabs) if (tab.connId === connId) tab.lastError = errorText(reason);
   // Like SSH: the queue is kept (paused) and moves to the new connection on reconnect instead of failing item by item.
   pauseConnTransfers(connId);
   toast(tr("session.labeledError", { label: connection.label, error: errorText(reason) }), "error");
@@ -1626,7 +1629,8 @@ export async function connectFtpTab(tab: Tab): Promise<void> {
           saveSecret = a.save;
           continue;
         }
-        toast(tr("session.labeledError", { label: tab.title, error: errorText(e) }), "error");
+        tab.lastError = errorText(e);
+        toast(tr("session.labeledError", { label: tab.title, error: tab.lastError }), "error");
         connId = null;
         break;
       }
@@ -1644,6 +1648,7 @@ export async function connectFtpTab(tab: Tab): Promise<void> {
     return;
   }
   const old = tab.connId;
+  tab.lastError = null;
   tab.ftpReq = { ...base, secret: null, saveSecret: false, acceptInvalidCerts };
   tab.connId = connId;
   app.connections[connId] = { label: tab.title, profileId: base.profileId, status: "connected" };
@@ -1799,6 +1804,7 @@ export function handleSshClosed(e: SshClosedEvent): void {
   }
   if (c.status === "closed") return;
   c.status = "closed";
+  if (e.reason) for (const tab of app.tabs) if (tab.connId === e.connId) tab.lastError = errorText(e.reason);
   // On a temporary disconnect the transfer queue and .part files are kept; deleted when the tab closes (releaseConn).
   pauseConnTransfers(e.connId);
   const lostMsg = e.reason
@@ -2287,8 +2293,9 @@ export interface SecretAnswer {
   save: boolean;
 }
 export type Prompt =
-  | { type: "hostKeyUnknown"; info: HostKeyInfo }
-  | { type: "hostKeyChanged"; info: HostKeyInfo; previous: string }
+  /** hop/target: which hop presented the key; viaJump: the chain has a jump host. Answer: true, "once" or false */
+  | { type: "hostKeyUnknown"; info: HostKeyInfo; hop: Hop; target: string; viaJump: boolean }
+  | { type: "hostKeyChanged"; info: HostKeyInfo; previous: string; hop: Hop; target: string; viaJump: boolean }
   | { type: "secret"; kind: SecretKind; hop: Hop; target: string; error: string | null; canSave: boolean }
   | {
       type: "interactive";
@@ -2372,15 +2379,22 @@ export async function connectSsh(base: ConnectRequest, target: string, owner?: s
           if (saveSecret || saveProxySecret) void loadProfiles(); // so hasSecret/hasProxySecret update
           if (res.warnings?.length) connWarnings.set(res.connId, res.warnings);
           return res.connId;
-        case "hostKeyUnknown":
-          if (!(await ask<boolean>({ type: "hostKeyUnknown", info: res }, owner))) return null;
-          await api.sshTrustHostKey(res.host, res.port, res.fingerprint, false);
+        case "hostKeyUnknown": {
+          if (res.hop === "jump" && res.jumpId) jumpId = res.jumpId;
+          const hop = { hop: res.hop, target: label(res.hop), viaJump: !!base.jumpProfileId };
+          const trust = await ask<boolean | "once">({ type: "hostKeyUnknown", info: res, ...hop }, owner);
+          if (!trust) return null;
+          await api.sshTrustHostKey(res.host, res.port, res.fingerprint, false, trust === "once");
           break;
-        case "hostKeyChanged":
-          if (!(await ask<boolean>({ type: "hostKeyChanged", info: res, previous: res.previousFingerprint }, owner)))
+        }
+        case "hostKeyChanged": {
+          if (res.hop === "jump" && res.jumpId) jumpId = res.jumpId;
+          const hop = { hop: res.hop, target: label(res.hop), viaJump: !!base.jumpProfileId };
+          if (!(await ask<boolean>({ type: "hostKeyChanged", info: res, previous: res.previousFingerprint, ...hop }, owner)))
             return null;
           await api.sshTrustHostKey(res.host, res.port, res.fingerprint, true);
           break;
+        }
         case "needInteractive": {
           interactive = true;
           const { pendingId, hop, name, instructions, prompts } = res;
@@ -2450,6 +2464,8 @@ export async function connectSsh(base: ConnectRequest, target: string, owner?: s
       }
     }
   } catch (e) {
+    const tab = app.tabs.find((t) => t.id === owner);
+    if (tab) tab.lastError = errorText(e);
     toast(tr("session.labeledError", { label: target, error: errorText(e) }), "error");
     return null;
   } finally {

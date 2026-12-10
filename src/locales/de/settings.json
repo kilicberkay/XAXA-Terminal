@@ -150,5 +150,21 @@
   "settings.shortcutMoveTabRight": "Tab nach rechts verschieben",
   "settings.shortcutToggleRecording": "Aufzeichnung starten / stoppen",
   "settings.shortcutToggleBroadcast": "Multi-Exec umschalten",
-  "settings.shortcutList": "Tastenkürzel anzeigen"
+  "settings.shortcutList": "Tastenkürzel anzeigen",
+  "settings.uiScale": "Größe der Oberfläche",
+  "settings.accentColor": "Akzentfarbe",
+  "settings.accentColorHelp": "Wird bei Bedarf automatisch angepasst, damit Text und Bedienelemente in beiden Designs lesbar bleiben.",
+  "settings.accentReset": "Standard verwenden",
+  "settings.lineHeightHelp": "{min}–{max} × Schriftgröße",
+  "settings.backup": "Einstellungsdatei",
+  "settings.backupHelp": "Übertragen Sie Ihre Einstellungen als JSON-Datei auf einen anderen Computer. Profile und Passwörter bleiben im Tresor; dafür gibt es den verschlüsselten Export.",
+  "settings.settingsFile": "XAXA-Einstellungen",
+  "settings.exportSettings": "Einstellungen exportieren",
+  "settings.importSettings": "Einstellungen importieren",
+  "settings.exported": "Einstellungen exportiert",
+  "settings.imported": "Einstellungen importiert",
+  "settings.importInvalid": "Diese Datei ist kein XAXA-Einstellungsexport.",
+  "settings.resetSettings": "Auf Standard zurücksetzen",
+  "settings.resetConfirm": "Alle Einstellungen, auch Tastenkürzel, Design und Sprache, werden auf den Standard zurückgesetzt. Profile, Passwörter und bekannte Hosts bleiben unverändert.",
+  "settings.resetDone": "Einstellungen auf Standard zurückgesetzt"
 }

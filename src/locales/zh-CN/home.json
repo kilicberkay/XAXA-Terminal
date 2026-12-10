@@ -16,5 +16,15 @@
   "home.shortcuts": "快捷键",
   "home.keyCommandPalette": "命令面板",
   "home.keyPrevTab": "上一个标签页",
-  "home.keyLockVault": "锁定保险库"
+  "home.keyLockVault": "锁定保险库",
+  "home.checklist": "快速上手",
+  "home.checklistHide": "隐藏快速上手",
+  "home.checklistDone": "已完成",
+  "home.checklistHost": "添加服务器或导入 ~/.ssh/config",
+  "home.checklistPalette": "试用命令面板",
+  "home.checklistPaletteOpen": "打开",
+  "home.checklistTheme": "选择主题和强调色",
+  "home.checklistThemeOpen": "外观设置",
+  "home.clearRecent": "清除",
+  "home.clearRecentLabel": "清除最近的会话"
 }

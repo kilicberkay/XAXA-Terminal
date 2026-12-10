@@ -2,5 +2,6 @@
   "app.contentProtectionFailed": "Impossible d’activer la protection contre la capture d’écran : {error}",
   "app.connecting": "Connexion…",
   "app.disconnected": "Connexion perdue",
-  "app.reconnect": "Se reconnecter"
+  "app.reconnect": "Se reconnecter",
+  "app.editProfile": "Modifier le profil"
 }

@@ -56,6 +56,16 @@ describe("SecuritySettings", () => {
       expect(settings.autoLockMinutes).toBe(0);
       expect(stored().autoLockMinutes).toBe(0);
     });
+
+    it("the help names the configured lock shortcut", () => {
+      settings.shortcuts.lock = "Ctrl+Shift+K";
+      try {
+        render(SecuritySettings);
+        expect(document.querySelector(".help .kbd")?.textContent).toBe("Ctrl+Shift+K");
+      } finally {
+        delete settings.shortcuts.lock;
+      }
+    });
   });
 
   describe("screen capture protection", () => {

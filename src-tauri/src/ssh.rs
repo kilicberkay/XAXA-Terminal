@@ -153,6 +153,11 @@ pub enum ConnectResult {
         port: u16,
         algorithm: String,
         fingerprint: String,
+        /// Which hop presented the key: "jump" or "target"
+        hop: &'static str,
+        /// Profile id of the jump host (hop == "jump")
+        #[serde(skip_serializing_if = "Option::is_none")]
+        jump_id: Option<String>,
     },
     #[serde(rename_all = "camelCase")]
     HostKeyChanged {
@@ -161,6 +166,9 @@ pub enum ConnectResult {
         algorithm: String,
         fingerprint: String,
         previous_fingerprint: String,
+        hop: &'static str,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        jump_id: Option<String>,
     },
     #[serde(rename_all = "camelCase")]
     NeedSecret {
@@ -231,6 +239,8 @@ pub struct SshState {
     conns: Mutex<HashMap<String, Conn>>,
     /// Not-yet-trusted keys seen in recent connection attempts: (host, port, fingerprint) → (sequence, key).
     pending: Mutex<PendingMap>,
+    /// Keys trusted only until the app quits ("Connect once"), in known_hosts format; never written to the vault.
+    session_keys: Mutex<String>,
     pending_seq: AtomicU64,
     /// Interactive logins waiting for the user's answer: wait id → channel to the flow.
     auth_waiters: Mutex<HashMap<String, AuthWaiter>>,
@@ -419,12 +429,14 @@ fn classify(stored: &[PublicKey], key: &PublicKey) -> HostStatus {
     }
 }
 
-/// The two known_hosts texts used in one connection attempt.
+/// The known_hosts texts used in one connection attempt.
 #[derive(Clone)]
 struct KnownHosts {
     vault: Arc<str>,
     /// The user's ~/.ssh/known_hosts file (read-only); empty if missing.
     user: Arc<str>,
+    /// Keys trusted for this app session only (SshState::session_keys).
+    session: Arc<str>,
 }
 
 /// The file is read async: the tokio thread does not block on disk.
@@ -471,6 +483,22 @@ fn host_status(
         return classify(&stored, key);
     }
     classify(&stored_keys(user_text, host, port), key)
+}
+
+/// host_status, plus keys trusted for this app session; those count only when neither the vault nor
+/// ~/.ssh/known_hosts knows the host, so they can never hide a changed or revoked key.
+fn session_host_status(
+    vault_text: &str,
+    user_text: &str,
+    session_text: &str,
+    host: &str,
+    port: u16,
+    key: &PublicKey,
+) -> HostStatus {
+    match host_status(vault_text, user_text, host, port, key) {
+        HostStatus::Unknown => classify(&stored_keys(session_text, host, port), key),
+        status => status,
+    }
 }
 
 /// Adds the key and returns the new text; with replace=true, old entries for this host:port are removed.
@@ -543,7 +571,15 @@ impl client::Handler for Client {
     ) -> Result<bool, Self::Error> {
         let key = key.public_key();
         let kh = &self.known_hosts;
-        let previous = match host_status(&kh.vault, &kh.user, &self.host, self.port, &key) {
+        let status = session_host_status(
+            &kh.vault,
+            &kh.user,
+            &kh.session,
+            &self.host,
+            self.port,
+            &key,
+        );
+        let previous = match status {
             HostStatus::Trusted => return Ok(true),
             HostStatus::Unknown => None,
             HostStatus::Changed(prev) => Some(prev),
@@ -789,7 +825,14 @@ enum Creds {
 /// Result that stops a connection attempt: a command error or a ConnectResult returned to the user.
 enum Stop {
     Fail(String),
-    Result(ConnectResult),
+    /// Boxed: keeps every Result<_, Stop> small (clippy::result_large_err)
+    Result(Box<ConnectResult>),
+}
+
+impl From<ConnectResult> for Stop {
+    fn from(r: ConnectResult) -> Self {
+        Stop::Result(Box::new(r))
+    }
 }
 
 impl From<String> for Stop {
@@ -1226,7 +1269,7 @@ impl Hop {
             return e.into();
         }
         let (hop, jump_id) = (self.label, self.jump_id());
-        Stop::Result(if sent_password {
+        Stop::from(if sent_password {
             ConnectResult::AuthFailed {
                 message: e,
                 hop,
@@ -1251,7 +1294,7 @@ impl Hop {
         let label = self.label;
         let jump_id = self.jump_id();
         let need = |kind| {
-            Stop::Result(ConnectResult::NeedSecret {
+            Stop::from(ConnectResult::NeedSecret {
                 kind,
                 hop: label,
                 jump_id: jump_id.clone(),
@@ -1322,7 +1365,7 @@ impl Hop {
                         .await
                         .map_err(|e| crate::err!("err.ssh.keyParse", error = e))?;
                         let Ok(k) = decoded else {
-                            return Err(Stop::Result(ConnectResult::AuthFailed {
+                            return Err(Stop::from(ConnectResult::AuthFailed {
                                 message: "err.ssh.badPassphrase".into(),
                                 hop: label,
                                 jump_id: jump_id.clone(),
@@ -1467,12 +1510,15 @@ impl Hop {
                     (key.algorithm().as_str().to_string(), fingerprint(&key));
                 app.state::<SshState>()
                     .insert_pending((host.clone(), port, fingerprint.clone()), key);
-                return Err(Stop::Result(match previous {
+                let (hop, jump_id) = (self.label, self.jump_id());
+                return Err(Stop::from(match previous {
                     None => ConnectResult::HostKeyUnknown {
                         host,
                         port,
                         algorithm,
                         fingerprint,
+                        hop,
+                        jump_id,
                     },
                     Some(previous_fingerprint) => ConnectResult::HostKeyChanged {
                         host,
@@ -1480,6 +1526,8 @@ impl Hop {
                         algorithm,
                         fingerprint,
                         previous_fingerprint,
+                        hop,
+                        jump_id,
                     },
                 }));
             }
@@ -1490,7 +1538,7 @@ impl Hop {
             authenticate(&mut handle, &self.username, creds, totp, asker, self.label).await;
         if !matches!(outcome, Ok(None)) {
             let _ = handle.disconnect(Disconnect::ByApplication, "", "en").await;
-            return Err(Stop::Result(ConnectResult::AuthFailed {
+            return Err(Stop::from(ConnectResult::AuthFailed {
                 message: outcome?.unwrap_or_default(),
                 hop: self.label,
                 jump_id: self.jump_id(),
@@ -1579,7 +1627,7 @@ impl Asker {
                     conn_id,
                     warnings: self.warnings,
                 }),
-                Err(Stop::Result(r)) => Ok(r),
+                Err(Stop::Result(r)) => Ok(*r),
                 Err(Stop::Fail(e)) => Err(e),
             });
         }
@@ -1612,6 +1660,13 @@ async fn connect(
     let known_hosts = KnownHosts {
         vault: blocking(vault::known_hosts_get).await?.into(),
         user: user_known_hosts(app).await,
+        session: app
+            .state::<SshState>()
+            .session_keys
+            .lock()
+            .unwrap()
+            .as_str()
+            .into(),
     };
     let home = app.path().home_dir().ok();
     let save_target_secret = req.save_secret;
@@ -2132,6 +2187,7 @@ pub async fn ssh_trust_host_key(
     port: u16,
     fingerprint: String,
     replace: bool,
+    once: bool,
 ) -> CmdResult<()> {
     let host = host.to_lowercase();
     let pending_key = (host.clone(), port, fingerprint);
@@ -2143,6 +2199,20 @@ pub async fn ssh_trust_host_key(
         .map(|(_, k)| k.clone())
         .ok_or("err.ssh.noPendingKey")?;
     let user = user_known_hosts(&app).await;
+    if once {
+        // Only an unknown host can be trusted for the session: a changed or revoked key still needs the
+        // explicit replace confirmation and is saved to the vault.
+        let vault_text = blocking(vault::known_hosts_get).await?;
+        let mut session = state.session_keys.lock().unwrap();
+        match session_host_status(&vault_text, &user, &session, &host, port, &key) {
+            HostStatus::Trusted => {}
+            HostStatus::Changed(_) => return Err("err.ssh.keyMismatch".into()),
+            HostStatus::Unknown => *session = add_known_host(&session, &host, port, &key, false)?,
+        }
+        drop(session);
+        state.pending.lock().unwrap().remove(&pending_key);
+        return Ok(());
+    }
     blocking(move || {
         vault::known_hosts_update(|text| {
             if is_revoked(text, &user, &host, port, &key) {
@@ -2730,10 +2800,25 @@ mod tests {
             algorithm: "ssh-ed25519".into(),
             fingerprint: "SHA256:a".into(),
             previous_fingerprint: "SHA256:b".into(),
+            hop: HOP_TARGET,
+            jump_id: None,
         })
         .unwrap();
         assert_eq!(v["status"], "hostKeyChanged");
         assert_eq!(v["previousFingerprint"], "SHA256:b");
+        assert_eq!(v["hop"], "target");
+        assert!(v.get("jumpId").is_none());
+        let v = serde_json::to_value(ConnectResult::HostKeyUnknown {
+            host: "h".into(),
+            port: 22,
+            algorithm: "ssh-ed25519".into(),
+            fingerprint: "SHA256:a".into(),
+            hop: HOP_JUMP,
+            jump_id: Some("j1".into()),
+        })
+        .unwrap();
+        assert_eq!(v["hop"], "jump");
+        assert_eq!(v["jumpId"], "j1");
         let v = serde_json::to_value(ConnectResult::Connected {
             conn_id: "c".into(),
             warnings: Vec::new(),
@@ -3189,6 +3274,41 @@ mod tests {
             HostStatus::Changed(fingerprint(&k1))
         );
         assert_eq!(host_status("", "", "h", 22, &k1), HostStatus::Unknown);
+    }
+
+    #[test]
+    fn session_keys_only_apply_to_hosts_nobody_knows() {
+        let (k1, k2) = (key(K1), key(K2));
+        let session = add_known_host("", "h", 22, &k1, false).unwrap();
+        // Unknown in the vault and ~/.ssh: the session key is trusted, another key is reported as changed.
+        assert_eq!(
+            session_host_status("", "", &session, "h", 22, &k1),
+            HostStatus::Trusted
+        );
+        assert_eq!(
+            session_host_status("", "", &session, "h", 22, &k2),
+            HostStatus::Changed(fingerprint(&k1))
+        );
+        assert_eq!(
+            session_host_status("", "", &session, "other", 22, &k1),
+            HostStatus::Unknown
+        );
+        // A session entry never hides a changed key known to the vault or ~/.ssh/known_hosts (MITM warning).
+        let vault_k2 = format!("h {K2}\n");
+        assert_eq!(
+            session_host_status(&vault_k2, "", &session, "h", 22, &k1),
+            HostStatus::Changed(fingerprint(&k2))
+        );
+        assert_eq!(
+            session_host_status("", &vault_k2, &session, "h", 22, &k1),
+            HostStatus::Changed(fingerprint(&k2))
+        );
+        // Nor a revoked key.
+        let revoked = format!("@revoked h {K1}\n");
+        assert_eq!(
+            session_host_status("", &revoked, &session, "h", 22, &k1),
+            HostStatus::Changed(fingerprint(&k1))
+        );
     }
 
     #[test]

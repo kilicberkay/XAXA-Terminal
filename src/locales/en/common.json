@@ -10,5 +10,8 @@
   "common.cancel": "Cancel",
   "common.save": "Save",
   "common.loading": "Loading…",
-  "common.retry": "Try again"
+  "common.retry": "Try again",
+  "common.copyMessage": "Copy message",
+  "common.copied": "Copied to clipboard",
+  "common.copyFailed": "Could not copy to the clipboard"
 }

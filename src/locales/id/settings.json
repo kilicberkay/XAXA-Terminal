@@ -150,5 +150,21 @@
   "settings.shortcutMoveTabRight": "Pindahkan tab ke kanan",
   "settings.shortcutToggleRecording": "Mulai / hentikan rekaman",
   "settings.shortcutToggleBroadcast": "Alihkan multi-eksekusi",
-  "settings.shortcutList": "Tampilkan pintasan keyboard"
+  "settings.shortcutList": "Tampilkan pintasan keyboard",
+  "settings.uiScale": "Ukuran antarmuka",
+  "settings.accentColor": "Warna aksen",
+  "settings.accentColorHelp": "Disesuaikan otomatis bila perlu agar teks dan kontrol tetap terbaca di kedua tema.",
+  "settings.accentReset": "Gunakan bawaan",
+  "settings.lineHeightHelp": "{min}–{max} × ukuran fon",
+  "settings.backup": "Berkas pengaturan",
+  "settings.backupHelp": "Pindahkan pengaturan Anda ke komputer lain sebagai berkas JSON. Profil dan kata sandi tetap di brankas; gunakan ekspor terenkripsi untuk itu.",
+  "settings.settingsFile": "Pengaturan XAXA",
+  "settings.exportSettings": "Ekspor pengaturan",
+  "settings.importSettings": "Impor pengaturan",
+  "settings.exported": "Pengaturan diekspor",
+  "settings.imported": "Pengaturan diimpor",
+  "settings.importInvalid": "Berkas ini bukan ekspor pengaturan XAXA.",
+  "settings.resetSettings": "Setel ulang ke bawaan",
+  "settings.resetConfirm": "Semua pengaturan, termasuk pintasan, tema, dan bahasa, kembali ke bawaan. Profil, kata sandi, dan host dikenal tidak berubah.",
+  "settings.resetDone": "Pengaturan disetel ulang ke bawaan"
 }
