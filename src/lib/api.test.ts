@@ -109,6 +109,8 @@ const cases: Case[] = [
   ["sftpChmod", ["c1", "/d", 0o755, true], "sftp_chmod", { connId: "c1", path: "/d", mode: 0o755, recursive: true }],
   ["sftpChown", ["c1", "/f", 1000, 1000, false], "sftp_chown", { connId: "c1", path: "/f", uid: 1000, gid: 1000, recursive: false }],
   ["sftpReadlink", ["c1", "/l"], "sftp_readlink", { connId: "c1", path: "/l" }],
+  ["sftpStat", ["c1", ["/a", "/b"]], "sftp_stat", { connId: "c1", paths: ["/a", "/b"] }],
+  ["fsReveal", ["/home/f.txt"], "fs_reveal", { path: "/home/f.txt" }],
   ["sftpSymlink", ["c1", "/t", "/l"], "sftp_symlink", { connId: "c1", target: "/t", linkPath: "/l" }],
   ["sftpReadText", ["c1", "/f"], "sftp_read_text", { connId: "c1", path: "/f" }],
   ["sftpWriteText", ["c1", "/f", "x"], "sftp_write_text", { connId: "c1", path: "/f", content: "x" }],

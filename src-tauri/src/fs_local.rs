@@ -26,6 +26,9 @@ fn list_drives() -> Vec<FileEntry> {
             size: 0,
             mtime: None,
             perms: None,
+            uid: None,
+            gid: None,
+            target: None,
         })
         .collect()
 }
@@ -58,8 +61,18 @@ pub fn fs_list(path: String) -> CmdResult<Vec<FileEntry>> {
             };
             #[cfg(unix)]
             let perms = Some(std::os::unix::fs::PermissionsExt::mode(&meta.permissions()) & 0o7777);
+            #[cfg(unix)]
+            let (uid, gid) = {
+                use std::os::unix::fs::MetadataExt;
+                (Some(meta.uid()), Some(meta.gid()))
+            };
             #[cfg(not(unix))]
-            let perms = None;
+            let (perms, uid, gid) = (None, None, None);
+            let target = ft
+                .is_symlink()
+                .then(|| std::fs::read_link(e.path()).ok())
+                .flatten()
+                .map(|t| t.to_string_lossy().into_owned());
             Some(FileEntry {
                 name: e.file_name().to_string_lossy().into_owned(),
                 path: e.path().to_string_lossy().into_owned(),
@@ -71,6 +84,9 @@ pub fn fs_list(path: String) -> CmdResult<Vec<FileEntry>> {
                     .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
                     .map(|d| d.as_secs() as i64),
                 perms,
+                uid,
+                gid,
+                target,
             })
         })
         .collect();
@@ -403,6 +419,66 @@ fn write_atomic(
     result
 }
 
+/// Program and arguments that show `p` in the OS file manager (Windows/macOS select it, others open its folder).
+#[cfg(windows)]
+fn reveal_command(p: &Path) -> CmdResult<(&'static str, RevealArgs)> {
+    let s = p.to_string_lossy();
+    // The argument is passed raw (explorer parses its own command line), so a quote must not end it early.
+    if s.contains('"') {
+        return Err("err.fs.invalidPath".into());
+    }
+    Ok(("explorer", format!("/select,\"{s}\"")))
+}
+
+#[cfg(target_os = "macos")]
+fn reveal_command(p: &Path) -> CmdResult<(&'static str, RevealArgs)> {
+    Ok(("open", vec!["-R".into(), p.into()]))
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+fn reveal_command(p: &Path) -> CmdResult<(&'static str, RevealArgs)> {
+    let dir = if p.is_dir() {
+        p
+    } else {
+        p.parent().unwrap_or(p)
+    };
+    Ok(("xdg-open", vec![dir.into()]))
+}
+
+#[cfg(windows)]
+type RevealArgs = String;
+#[cfg(not(windows))]
+type RevealArgs = Vec<std::ffi::OsString>;
+
+/// Validates `path` and builds the file manager command without launching anything.
+fn reveal_args(path: &str) -> CmdResult<(&'static str, RevealArgs)> {
+    let p = require_abs(path)?;
+    if std::fs::symlink_metadata(p).is_err() {
+        return Err("err.fs.notFound".into());
+    }
+    reveal_command(p)
+}
+
+pub fn fs_reveal(path: String) -> CmdResult<()> {
+    let (program, args) = reveal_args(&path)?;
+    let mut cmd = std::process::Command::new(program);
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::raw_arg(&mut cmd, args);
+    #[cfg(not(windows))]
+    cmd.args(args);
+    let mut child = cmd
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map_err(|e| crate::err!("err.fs.error", error = e))?;
+    // Not awaited; only reaped so no zombie process remains.
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+    Ok(())
+}
+
 /// Tauri commands: file system calls run on a separate thread. A slow or unresponsive
 /// (network/USB) disk must not block the tokio worker and stall SSH/SFTP sessions (RUST-05).
 pub mod cmd {
@@ -454,6 +530,11 @@ pub mod cmd {
     #[tauri::command]
     pub async fn fs_write_text(path: String, content: String) -> CmdResult<()> {
         blocking(move || super::fs_write_text(path, content)).await
+    }
+
+    #[tauri::command]
+    pub async fn fs_reveal(path: String) -> CmdResult<()> {
+        blocking(move || super::fs_reveal(path)).await
     }
 }
 
@@ -646,6 +727,18 @@ mod tests {
             );
         }
         assert_eq!(entry(&e, "file-link").size, "target.txt".len() as u64);
+        assert_eq!(entry(&e, "file-link").target.as_deref(), Some("target.txt"));
+        assert_eq!(
+            entry(&e, "broken-link").target,
+            Some(p.join("missing").display().to_string())
+        );
+        assert_eq!(entry(&e, "target.txt").target, None);
+        use std::os::unix::fs::MetadataExt;
+        let meta = std::fs::metadata(p.join("target.txt")).unwrap();
+        assert_eq!(
+            (entry(&e, "target.txt").uid, entry(&e, "target.txt").gid),
+            (Some(meta.uid()), Some(meta.gid()))
+        );
         assert_eq!(entry(&e, "socket").kind, EntryKind::Other);
         assert_eq!(entry(&e, "target.txt").perms, Some(0o640));
         // File type bits are dropped, setuid/setgid/sticky are kept.
@@ -654,6 +747,37 @@ mod tests {
             entry(&e, "line\nbreak").path,
             p.join("line\nbreak").display().to_string()
         );
+    }
+
+    #[test]
+    fn reveal_validates_path() {
+        assert_eq!(reveal_args("relative/x"), Err("err.fs.absolute".into()));
+        let d = tempfile::tempdir().unwrap();
+        let missing = d.path().join("missing");
+        assert_eq!(
+            reveal_args(&missing.display().to_string()),
+            Err("err.fs.notFound".into())
+        );
+        let f = d.path().join("f.txt");
+        std::fs::write(&f, "").unwrap();
+        let (program, args) = reveal_args(&f.display().to_string()).unwrap();
+        #[cfg(windows)]
+        assert_eq!(
+            (program, args),
+            ("explorer", format!("/select,\"{}\"", f.display()))
+        );
+        #[cfg(target_os = "macos")]
+        assert_eq!(
+            (program, args),
+            ("open", vec!["-R".into(), f.clone().into_os_string()])
+        );
+        #[cfg(all(unix, not(target_os = "macos")))]
+        {
+            // A file opens its folder, a folder opens itself.
+            assert_eq!((program, args), ("xdg-open", vec![d.path().into()]));
+            let (_, args) = reveal_args(&d.path().display().to_string()).unwrap();
+            assert_eq!(args, vec![d.path().as_os_str().to_owned()]);
+        }
     }
 
     /// Names that differ only in case (case-sensitive file system) sort stably.
